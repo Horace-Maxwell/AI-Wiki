@@ -12,6 +12,8 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "regression-quantiles-1978": ["learning"],
+  "valiant-learnable-journal-1984": ["learning"],
   "cimatti-roveri-conformant-2000": ["search"],
   "shop-report-1999": ["search"],
   "pddl-1-2-manual-1998": ["search"],
@@ -61,6 +63,8 @@ type Row = [
   string?,
 ];
 const rows: Row[] = [
+  [1978, "regression-quantiles-1978", "Koenker与Bassett发表回归分位数论文", "Koenker and Bassett publish Regression Quantiles", "论文把分位数的不对称绝对损失推广到线性模型，并刻画满秩设计下的最优基本解。此处采用原刊1978年1月，不把扫描下载日期当发表日期。", "The paper extends asymmetric absolute-loss quantiles to linear models and characterizes optimal basic solutions under full-rank designs. The date follows the January 1978 journal issue, not the scan download date.", ["quantile-regression"], ["koenker-bassett-quantiles-1978"], "research", "1978-01"],
+  [1984, "valiant-learnable-journal-1984", "Valiant发表可学习性的计算框架", "Valiant publishes a computational framework for learnability", "论文以信息获取协议、误差条件和多项式计算资源研究可学习性。所引CACM期刊版发表于1984年11月，首页另注明同年较早的STOC版本；本章区分原文协议与现代带标签IID的PAC定义。", "The paper studies learnability through information protocols, error conditions and polynomial computational resources. The cited CACM journal version is November 1984; its first page identifies an earlier STOC version that year. The chapter distinguishes the original protocol from the modern labeled-IID PAC definition.", ["pac-learning"], ["valiant-learnable-1984"], "research", "1984-11"],
   [2000, "cimatti-roveri-conformant-2000", "Cimatti与Roveri发表符号模型检查的一致规划研究", "Cimatti and Roveri publish conformant planning via symbolic model checking", "论文研究初态不确定、动作可非确定且执行时没有观测的规划，以符号表示处理可能状态集合。本文显式小集合程序检查同一序列是否对全部可能执行有效，没有复现原系统的BDD表示或性能实验。", "The paper studies planning with uncertain initial states, potentially nondeterministic actions and no execution-time observations, using symbolic representations of possible-state sets. The chapter’s explicit small-set program checks a common sequence against all possible executions without reproducing the original BDD implementation or benchmarks.", ["planning-uncertainty"], ["cimatti-roveri-conformant-2000"], "research"],
   [1999, "shop-report-1999", "SHOP技术报告提出总序层次规划方法", "The SHOP report presents ordered hierarchical planning", "CS-TR-3981/UMIACS-TR-99-04报告描述沿执行顺序分解任务的SHOP规划方法。此处使用报告的1999年，不把报告编号末尾04当成月份；本文有限落地教学程序另行规定方法次数和搜索预算，不声称复现完整系统。", "Report CS-TR-3981/UMIACS-TR-99-04 describes SHOP task decomposition in execution order. The event uses its 1999 year; the report suffix 04 is not interpreted as a month. The chapter’s finite ground teaching program separately defines method and search budgets and does not claim to reproduce the full system.", ["htn-planning"], ["nau-shop-1999"], "research"],
   [1998, "pddl-1-2-manual-1998", "PDDL 1.2手册记录统一规划问题语言", "The PDDL 1.2 manual documents a shared planning language", "AIPS-98规划竞赛委员会手册标为1998年10月，由McDermott任主席，列出领域、问题、需求及动作描述。它服务于规划系统的比较；支持一种PDDL片段，不意味着支持手册的全部功能。按首页月份记录，不推定某一天。", "The AIPS-98 Planning Competition Committee manual, chaired by McDermott, is dated October 1998 and documents domains, problems, requirements and actions for comparing planning systems. Supporting one PDDL fragment does not establish support for the entire manual. Recorded at title-page month precision without inventing a day.", ["pddl"], ["pddl-manual-1-2-1998"], "research", "1998-10"],

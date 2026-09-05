@@ -44,6 +44,51 @@ test('learning foundations preserve complete bilingual reading, search and numer
   expect(errors).toEqual([]);
 });
 
+test('learning theory and discriminants preserve bilingual reading, numerical models and history', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["pac-learning", "在规定假设下，训练产生总体错误超过 20% 输出的概率至多为 5%。", 6], ["nearest-centroid", "每个点都平局，全部交给训练中先出现的类别。", 3], ["linear-discriminant-analysis", "能；对数先验改变分数截距。", 5], ["quadratic-discriminant", "协方差为 I 的类；二维中后验为 4/5。", 5], ["robust-regression", "不能，回归得分仍把截断残差乘以预测变量。", 5], ["quantile-regression", "分别拟合的直线可能交叉，优化成功不保证分位顺序或条件覆盖。", 4], ["vc-dimension", "没有。一组不共线三角形被打散就提供下界，上界需要排除每个四点集。", 6], ["online-learning", "1，比较的是整段序列中固定的一位专家。", 6]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'quadratic-discriminant') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-qda-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'online-learning') await page.screenshot({ path: '/tmp/ai-wiki-online-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('VC');
+  await page.locator('.search-results a[href="/zh/wiki/vc-dimension/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/vc-dimension\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/pac-learning/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/pac-learning\/$/);
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1970');
+  await expect(page.locator('#regression-quantiles-1978 [data-date-precision="month"]')).toHaveText('1978-01 · 精度: 月');
+  await page.locator('#regression-quantiles-1978 a[href="/zh/wiki/quantile-regression/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/quantile-regression\/$/);
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1980');
+  await expect(page.locator('#valiant-learnable-journal-1984 [data-date-precision="month"]')).toHaveText('1984-11 · 精度: 月');
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
