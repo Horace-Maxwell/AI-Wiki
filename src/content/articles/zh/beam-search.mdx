@@ -1,0 +1,172 @@
+---
+{"topic":"beam-search","locale":"zh","title":"束搜索：给序列候选分配有限名额","description":"逐步核对序列概率、EOS和剪枝，用可运行反例检查更大的束宽为何不保证更优答案。","kind":"concept","level":"intermediate","sources":["huang-beam-stopping-2017","gnmt-decoder-v2","cs188-local-search"],"version":1,"review":"checked","reviewRecord":"beam-search","reviewedAt":"2026-09-05","reviewMethod":"Codex technical check:primary-source locations,original executable examples,independent finite-state oracles,bilingual review and a second Codex agent cross-check;not independent human peer review."}
+---
+
+<h2 id="intuition">给几个没写完的句子留个位置</h2>
+
+解码器给开头 A 分配概率 0.6，给开头 B 分配概率 0.4。贪心解码会选 A。接下来，A 有两个概率相同的续写，B 却会直接结束。完整 B 序列的概率是 0.4，两个完整 A 序列的概率各为 0.3。第一步最可能的选项，遮住了整体最可能的答案。
+
+束搜索把决定往后推一步。它保留最多 $B$ 个候选，把尚未结束的候选各延长一个词元，再将全部结果放在一起排序，只留下前 $B$ 个。束宽 $B$ 决定一轮之后还能留下多少种可能。某个前缀一旦被丢弃，它后面的所有续写也一起消失，包括本来可能胜出的答案。
+
+“束搜索”是一类方法的名称。本文实现的是限制前沿大小的序列解码。局部束搜索处理的则是一批完整配置，例如几种皇后摆法；它汇总所有配置的邻居，挑出下一轮的配置。各条搜索轨迹共享候选，这与分别运行多次爬山算法不同。伯克利课程单独介绍了这种方法。[CS188，第 1.5.3 节](https://inst.eecs.berkeley.edu/~cs188/textbook/search/local.html)
+
+图搜索里的贪心最佳优先搜索又有不同：它从优先队列里取出最有希望的节点，队列中可以混有不同深度的节点。本文解码器在每一轮把所有活跃前缀各延长一个词元，然后按束宽删减候选。比较保证、内存和停止条件时，要先分清具体算法。
+
+<h2 id="theory">先定义分数，再定义什么叫写完</h2>
+
+固定输入 $x$、包含结束词元 EOS 的有限词表，以及最多生成的长度 $L$。长度计入 EOS，所以只有一个词元的 `(EOS,)` 表示可见内容为空的完整答案。初始空前缀的概率为 1。完整序列以第一个 EOS 结束，此后不再扩展。自回归分数依赖全部已有前缀：
+
+$$P(y\mid x)=\prod_{t=1}^{|y|}p(y_t\mid x,y_{<t}),\qquad s(y)=\sum_{t=1}^{|y|}\log p(y_t\mid x,y_{<t}).$$
+
+目标是在不超过 $L$ 个词元的完整序列中，找出 $s(y)$ 最大的答案。概率为零的转移不进入候选。使用对数把连乘变为累加，避免许多小概率相乘引起的常见下溢；它不会修正模型本身估计错的概率。
+
+每个条件概率都不超过 1，因此前缀分数给出了后代分数的上界：
+
+$$s(y\circ z)=s(y)+\sum_j\log p(z_j\mid x,y,z_{<j})\le s(y).$$
+
+其中 $\circ$ 表示拼接。若一个已完成答案的分数不低于任何活跃前缀，那么这些前缀继续延长也无法超过它。这个证据不涉及已经删掉的分支。Huang、Zhao 和 Ma 的停止保证明确受束宽剪枝限制；他们也解释了为什么加入长度奖励后必须换一个上界。[Huang 等，第 2–4 节](https://aclanthology.org/D17-1227.pdf)
+
+本文教学版本不单独预留活跃候选名额。此前保留下来的完整答案也可以占据束中的位置。我们另存一份曾保留的最佳完整答案，让它每轮重新参与竞争。规则如下：
+
+1. 从空前缀出发，分数为 0。
+2. 为每个活跃前缀枚举所有正概率词元；若已有最佳完整答案，把它也放入同一个候选池。
+3. 只保留前 $B$ 项。用本次筛选后仍在束中的完整答案更新存档。浮点分数完全相同时，按词元元组的字典序决定先后。
+4. 束中全部候选都有 EOS，或已运行 $L$ 轮时停止。有完整答案存档就返回它，否则返回当前最佳前缀，状态标为 `truncated`。
+
+只需存一份最佳完整答案：在原始分数下，一个分数更低的完整序列以后不会反过来更优。在精确算术下，只有筛选后留下来的 EOS 答案才进入存档，会让 $B=1$ 遵循贪心解码，包括贪心决定何时生成 EOS。若在剪枝前记录每一个刚生成的 EOS，就变成了另一种算法。 浮点实现还可能把加上相同前缀分数后的微小对数概率差舍入成同分，随后按字典序选择；即使束宽为1，也可能与按原始局部概率选最大项不同。数学上的分数保证不能消除这个数值限制。
+
+在精确算术下，束宽足够大，所有新生成候选（包括刚生成的EOS结尾答案）都不因束宽筛选被剪掉时，这种有限枚举能找出长度上限内分数最高的完整序列。只保护活跃前缀还不够：如果模型在每个前缀都给x分配0.6、EOS分配0.4，活跃续写始终只有一条，但束宽1会删掉每个新生成的EOS。长度上限为2时，它返回截断前缀，尽管立即EOS就是概率0.4的合法完整答案。固定的小束宽没有这个保证。即使真的找到了模型分数最高的答案，也不能由此证明事实正确、翻译准确或内容有用。
+
+<h2 id="implementation">每一步都能手算的解码器</h2>
+
+下面是只依赖 Python 标准库的完整程序。`model(prefix)` 必须确定性地返回非空字典，键为词元字符串，值为 $[0,1]$ 内的有限数值概率。程序只检查实际查询到的概率行。允许各项之和因舍入而与 1 相差不超过 $10^{-12}$，取对数前再除以该总和；更大的误差会被拒绝，零概率会被跳过。示例表未列出的前缀都以概率 1 生成 EOS。
+
+`max_length=0` 表示不能生成任何词元，返回空的截断前缀。代码不会因到达长度上限就偷偷补上 EOS。`hit_limit` 表示循环结束时是否还有活跃候选；返回的答案可以已经结束，同时还留下未完成的其他候选。函数明确实现上面的存档和筛选规则，读者不必猜测某个生产库的默认做法。
+
+```python
+from math import exp, fsum, isclose, isfinite, log
+
+EOS = '<eos>'
+
+def beam_search(model, width=2, max_length=8):
+    # model(prefix) is a deterministic dict: token string -> int/float probability.
+    if type(width) is not int or width < 1:
+        raise ValueError('width must be a positive integer')
+    if type(max_length) is not int or max_length < 0:
+        raise ValueError('max_length must be a nonnegative integer')
+    def rank(item):
+        tokens, score = item
+        return -score, tokens  # Higher score first; exact float ties lexicographic.
+    def completed(item):
+        return bool(item[0]) and item[0][-1] == EOS
+    beam, best_done = [((), 0.0)], None
+    for _ in range(max_length):
+        # One archived completion competes for a slot, even if pruned earlier.
+        candidates = [] if best_done is None else [best_done]
+        for prefix, score in beam:
+            if prefix and prefix[-1] == EOS:
+                continue
+            row = model(prefix)
+            if not isinstance(row, dict) or not row:
+                raise ValueError('model must return a nonempty probability dict')
+            for token, probability in row.items():
+                if not isinstance(token, str) or not token:
+                    raise ValueError('tokens must be nonempty strings')
+                if (type(probability) not in (int, float)
+                        or not 0 <= probability <= 1 or not isfinite(probability)):
+                    raise ValueError('probabilities must be finite numbers in [0, 1]')
+            total = fsum(row.values())
+            if not isclose(total, 1.0, rel_tol=0.0, abs_tol=1e-12):
+                raise ValueError('probabilities must sum to one')
+            for token, probability in row.items():
+                if probability > 0:
+                    candidates.append((prefix+(token,), score+log(probability/total)))
+        beam = sorted(candidates, key=rank)[:width]
+        for item in beam:
+            if completed(item) and (best_done is None or rank(item) < rank(best_done)):
+                best_done = item
+        if all(completed(item) for item in beam):
+            break
+    answer = best_done if best_done is not None else beam[0]
+    return {'tokens': answer[0], 'log_probability': answer[1],
+            'status': 'complete' if completed(answer) else 'truncated',
+            'hit_limit': any(not completed(item) for item in beam)}
+
+# Unlisted prefixes end immediately. These are toy models, not trained networks.
+def table_model(table):
+    return lambda prefix: table.get(prefix, {EOS: 1.0})
+
+greedy_trap = table_model({(): {'A': .6, 'B': .4},
+                           ('A',): {EOS: .5, 'x': .5}})
+assert beam_search(greedy_trap, 1)['tokens'] == ('A', EOS)
+assert beam_search(greedy_trap, 2)['tokens'] == ('B', EOS)
+
+width_trap = table_model({
+    (): {'A': .55, 'B': .45},
+    ('A',): {'a': .3, 'b': .25, 'c': .25, 'd': .2},
+    ('B',): {'a': .5, 'b': .5},
+    ('B', 'a'): {'x': .5, 'y': .5},
+    ('B', 'b'): {'x': .5, 'y': .5},
+})
+assert isclose(exp(beam_search(width_trap, 1)['log_probability']), .165)
+assert isclose(exp(beam_search(width_trap, 2)['log_probability']), .1125)
+assert isclose(exp(beam_search(width_trap, 3)['log_probability']), .165)
+assert beam_search(lambda _: {'x': 1.0}, 2, 3)['status'] == 'truncated'
+for width in (1, 2, 3):
+    result = beam_search(width_trap, width)
+    print(width, result['tokens'], round(exp(result['log_probability']), 4))
+```
+
+第一张表就是开头的例子。束宽 1 返回 `(A, EOS)`，概率 0.3；束宽 2 把 B 保留到下一轮，返回 `(B, EOS)`，概率 0.4。`(A, EOS)` 与 `(A, x)` 同分时选择 EOS，因为字符串 `'<eos>'` 的字典序排在 `'x'` 前面。
+
+第二张表展示了一个不太直觉的结果：**增大束宽，返回答案的概率反而可能下降**。所有未列出的前缀都会立刻结束，因此这是定义完整的有限例子，不需要借助一个内部未知的语言模型。
+
+| 轮 | 束宽 1 | 束宽 2 |
+|---|---|---|
+| 1 | A：0.55 | A：0.55；B：0.45 |
+| 2 | A a：0.165 | B a：0.225；B b：0.225 |
+| 3 | A a EOS：0.165 | B a x：0.1125；B a y：0.1125 |
+| 4 | 已结束 | B a x EOS：0.1125，同分时胜出 |
+
+束宽 2 新容纳的 B 前缀，产生了把 A 挤出束的后代；这些后代的下一步概率又变小。束宽 3 会留下 A a，重新得到 0.165，这也是整张表穷举得到的最优值。不同束宽的候选集合经过几轮后并不相互包含。这个例子否定了本文算法的普遍单调改进保证，并不预测某个语料上的通常表现。
+
+分析复杂度时，令 $V$ 为一次查询最多返回的词元数，并把模型自身的计算和存储另计。每轮剪枝前至多创建 $BV+1$ 个候选。假设分数、序列句柄及比较都是常数成本，排序每轮需要 $O(BV\log(BV+1))$。本实现实际复制长度最多为 $L$ 的词元元组，分数完全相同时还可能比较整个元组。因此，保守的最坏时间界为 $O(L^2BV\log(BV+1))$，临时候选的词元存储为 $O(BVL)$，保留束的存储为 $O(BL)$，模型调用最多 $LB$ 次。若直接宣称本程序只需 $O(B)$ 内存，就漏算了候选池和历史复制。回溯指针和流式选择前 $B$ 项可以降低这些成本，但本例没有使用它们。
+
+<h2 id="limitations">束宽、长度和停止条件要分别设定</h2>
+
+一个固定前缀每延长一步，原始对数分数只会下降或保持不变。这不表示任意短句都比任意长句分数高，因为不同分支起初就有不同概率。它说明，在允许不同输出长度时，EOS、长度和评分规则都需要说清楚。
+
+例如，对非空序列定义归一化分数：
+
+$$s_\alpha(y)=\frac{s(y)}{|y|^\alpha},\qquad \alpha\ge0.$$
+
+这改变了优化目标。长度为 1、分数为 $-1$ 的前缀，若接上对数概率为 $-0.1$ 的词元，长度为 2 时的平均分数变成 $-0.55$，反而更高。基于原始前缀分数的停止上界不能照搬。GNMT 使用自己的长度因子 $((5+|Y|)/6)^\alpha$，还加入覆盖项；它的公式、调参和额外剪枝规则，都与这里的简单示例不同。[GNMT v2，第 7 节、式 14](https://arxiv.org/pdf/1609.08144v2)
+
+本程序只使用原始分数。加入归一化时，要重新定义如何排序未完成前缀、如何比较完整答案、长度是否计入 EOS，以及什么上界允许提前停止。只改最后一次排序，前面的剪枝仍然沿用旧目标。
+
+有两项检查能避免误读结果。第一，把 EOS 结束与长度预算耗尽分开报告。前缀概率是生成过程以这些词元开头的概率，其中可能包含超过长度上限甚至永不产生 EOS 的续写，不能冒充某个完整句子的概率。第二，写明具体变体：完整答案是否占位、是否存档、是否对候选去重。即使束宽相同，这些约定也会改变输出。
+
+神经网络解码还会存储模型状态，例如循环状态或注意力缓存，并花时间计算词元概率。这个查表程序没有测量那些成本。用于自然语言时，更高的模型概率仍可能对应重复、过短或错误的文本。评测必须检查应用实际收到的答案，不能只看搜索分数。
+
+<h2 id="exercises">跟踪、构造反例，再核对答案</h2>
+
+1. 在 `greedy_trap` 中列出最多 3 个词元的全部完整答案。束宽 1 丢掉了哪一个？
+2. 解释束宽反例表格的第二行。若对每个父节点分别保留两个最佳孩子，是否等于束宽 2？
+3. 根节点给 EOS 概率 0.1，给 A 概率 0.9。A 等概率分成 x、y，两者又各自等概率分成 a 到 e 共五个词元，随后都确定结束。用束宽 2 搜索。为什么必须记住此前保留过的 EOS？
+4. 对始终返回 `{'x': 1.0}` 的模型，分别设置 `max_length=3` 和 0。写出两次结果的状态与对数概率。它们是否含有完整答案？
+
+<details>
+<summary>参考解答</summary>
+
+1. 完整答案是 A EOS，概率 $0.6\times0.5=0.3$；A x EOS，概率 0.3；以及 B EOS，概率 0.4。束宽 1 在第一轮就删掉了 B。
+2. B a 和 B b 的概率各为 $0.45\times0.5=0.225$，超过 A a 的 $0.55\times0.3=0.165$。每个父节点留两个孩子，此处最多会保留四个活跃孩子，使用了不同的总预算。代码先汇总全部孩子，再统一选择。
+3. EOS 留在第一轮的束中，却在第二轮被两个概率 0.45 的前缀挤出。它们的孩子概率各为 0.09。存档把概率 0.1 的完整答案重新放回候选池，最终使它胜出。忘记它，就会丢失已经保留过的最佳完整答案。另有十个长度为 4 的答案，各自概率 0.09，加上立即 EOS 的 0.1，总和恰为 1。
+4. 第一次返回 `(x,x,x)`，状态 `truncated`，对数概率 0，`hit_limit=True`。第二次返回 `()`，状态和分数相同，`hit_limit=True`。两者都没有 EOS。每步概率为 1 的续写，也可能永远没有写完。
+
+</details>
+
+<h2 id="research">比较解码器之前，先读清它的约定</h2>
+
+这些资料分别回答不同问题。伯克利局部搜索章节讲配置邻域上的群体筛选；2017 年停止条件论文研究完整序列及受束宽剪枝限制的证据；GNMT v2 记录一种特定翻译解码器和修改后的目标。本文的小概率表、束宽反例和存档练习都是原创教学案例，程序不复现这些系统的实验结果。
+
+仓库测试独立于解码器的排序实现，用精确有理数枚举完整玩具序列，将足够宽的束与穷举答案对照，确认小束宽反例，并检查 EOS、同分、零概率和长度限制。增加一种评分规则前，应按新目标重做这些检查。搜索算法完全可以忠实地优化一个不适合应用的分数。

@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "beam-search": ["heuristic-search", "conditional-probability"],
+  "simulated-annealing": ["hill-climbing", "conditional-probability"],
+  "hill-climbing": ["local-search"],
+  "local-search": ["state-spaces"],
   "pattern-databases": ["admissible-heuristics", "uniform-cost-search"],
   "admissible-heuristics": ["heuristic-search", "uniform-cost-search"],
   "ida-star": ["a-star", "iterative-deepening"],
@@ -106,6 +110,18 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["beam-search", "decoding-constraints"],
+  ["beam-search", "top-k-top-p"],
+  ["beam-search", "autoregressive-models"],
+  ["beam-search", "local-search"],
+  ["simulated-annealing", "gradient-descent"],
+  ["simulated-annealing", "markov-decision-processes"],
+  ["hill-climbing", "gradient-descent"],
+  ["hill-climbing", "simulated-annealing"],
+  ["hill-climbing", "constraint-satisfaction"],
+  ["local-search", "model-evaluation"],
+  ["local-search", "simulated-annealing"],
+  ["local-search", "hill-climbing"],
   ["pattern-databases", "state-spaces"],
   ["pattern-databases", "ida-star"],
   ["pattern-databases", "a-star"],

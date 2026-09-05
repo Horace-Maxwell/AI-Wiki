@@ -12,6 +12,7 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "annealing-1983": ["search"], "hajek-cooling-1988": ["search"], "beam-stopping-2017": ["search", "language"],
   'boole-laws': ['logic'], 'maxwell-governors': ['control'],
   'church-unsolvable': ['logic'], 'turing-computable': ['logic'],
   'shannon-switching': ['logic'], 'behavior-purpose-teleology': ['control', 'foundations'],
@@ -38,6 +39,10 @@ type Row = [
   string?,
 ];
 const rows: Row[] = [
+  [1983, "annealing-1983", "模拟退火与组合优化的联系发表于Science", "Simulated annealing for combinatorial optimization appears in Science", "Kirkpatrick、Gelatt与Vecchi讨论Metropolis接受规则、有效温度及电子系统优化。5月13日为所引Science期号日期；它与更早的采样方法、后来的严格收敛条件分开记录。", "Kirkpatrick, Gelatt and Vecchi discuss Metropolis acceptance, effective temperature and electronic-system optimization. May13 is the cited Science issue date; earlier sampling methods and later convergence theorems are distinct developments.", ["simulated-annealing", "local-search"], ["kirkpatrick-annealing-1983"], "research", "1983-05-13"],
+  [1988, "hajek-cooling-1988", "Hajek给出带条件的退火降温判据", "Hajek gives a conditional annealing cooling criterion", "1988年5月期的论文用非全局局部谷地的深度刻画有限状态退火的渐近收敛。不可约、弱可逆和温度趋零是条件；结论不等于有限计算预算内必定找到最优解。", "The May1988 paper relates finite-state annealing convergence to the depth of nonglobal local minima. Irreducibility, weak reversibility and temperature tending to zero are conditions; it does not guarantee optimality within a finite budget.", ["simulated-annealing"], ["hajek-cooling-1988"], "research", "1988-05"],
+  [2017, "beam-stopping-2017", "束搜索的停止保证明确保留束宽限制", "Beam-search stopping guarantees retain the beam-size qualification", "Huang、Zhao与Ma研究生成序列何时可以停止，并提出有界长度奖励。保证基于已保留候选，不能恢复已被束宽剪掉的分支；这里按论文年份记录，不把会议首日当作发表日。", "Huang, Zhao and Ma study when sequence decoding can stop and introduce bounded length rewards. The guarantee concerns retained candidates and cannot recover pruned branches. Recorded by paper year; the first conference day is not treated as publication day.", ["beam-search"], ["huang-beam-stopping-2017"], "research"],
+
   [1854, "boole-laws", "布尔《思维规律的研究》出版", "Boole publishes The Laws of Thought", "布尔把类的选择与代数规则联系起来，并研究概率应用。原书的类加法有互不重叠的解释条件，不能直接替换成今天允许重叠的OR；现代排印文件的日期也不是原作年份。", "Boole connects class selection with algebraic rules and investigates probability. His initial class-addition interpretation requires disjointness,unlike inclusive OR. The date of a modern typeset file is separate from the original book.", ["boolean-logic-history"], ["boole-laws-1854"], "ideas"],
   [1868, "maxwell-governors", "麦克斯韦的调速器论文在会议上宣读", "Maxwell’s On Governors is read at a meeting", "原会议录记载3月5日宣读、2月20日收稿。论文分析扰动与振荡的增长和衰减，为调节机制的稳定性提出数学问题；此处日期是会议日，不是推定的出版日。", "The proceedings record a March5 reading and February20 receipt. Maxwell analyzes growing and decaying disturbances and oscillations in regulation. The date shown identifies the meeting,not an inferred publication day.", ["cybernetics-history"], ["maxwell-governors-1868"], "research", "1868-03-05"],
   [1936, "church-unsolvable", "丘奇发表有效可计算性与不可解问题研究", "Church publishes work on effective calculability and unsolvability", "1936年4月期的论文提出形式化有效计算的定义，并给出不可解问题。开篇注明克利尼、埃尔布朗、哥德尔与罗瑟等人的相关贡献；不能把一种研究脉络写成图灵单独发明的成果。", "The April1936 issue contains Church’s proposed formal account of effective calculability and an unsolvable problem. The opening credits related contributions by Kleene,Herbrand,Gödel and Rosser. It places computability within a shared research history.", ["turing-computability"], ["church-unsolvable-1936"], "research", "1936-04"],
