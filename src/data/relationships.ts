@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "minimax": ["state-spaces", "depth-first-search"],
+  "game-evaluation-functions": ["minimax"],
+  "expectimax": ["minimax", "expectation-variance"],
+  "alpha-beta": ["minimax"],
   "beam-search": ["heuristic-search", "conditional-probability"],
   "simulated-annealing": ["hill-climbing", "conditional-probability"],
   "hill-climbing": ["local-search"],
@@ -110,6 +114,22 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["minimax", "game-theory"],
+  ["minimax", "transposition-tables"],
+  ["minimax", "game-evaluation-functions"],
+  ["minimax", "expectimax"],
+  ["minimax", "alpha-beta"],
+  ["game-evaluation-functions", "game-theory"],
+  ["game-evaluation-functions", "model-evaluation"],
+  ["game-evaluation-functions", "transposition-tables"],
+  ["game-evaluation-functions", "alpha-beta"],
+  ["expectimax", "bayesian-decision-theory"],
+  ["expectimax", "markov-decision-processes"],
+  ["expectimax", "game-evaluation-functions"],
+  ["expectimax", "conditional-probability"],
+  ["alpha-beta", "iterative-deepening"],
+  ["alpha-beta", "transposition-tables"],
+  ["alpha-beta", "expectimax"],
   ["beam-search", "decoding-constraints"],
   ["beam-search", "top-k-top-p"],
   ["beam-search", "autoregressive-models"],

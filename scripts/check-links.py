@@ -38,6 +38,8 @@ for file, page in pages.items():
                 errors.append(f'{url}: expected {expected} display equations, rendered {page.math_count}')
     if re.search(r'\*\*(?:答案|参考答案|参考做法|示例|Answer|Example)[：:]\*\*', ''.join(page.visible)):
         errors.append(f'{url}: unrendered answer emphasis in visible text')
+    elif re.search(r'\*\*[^*\n]{1,100}\*\*', ''.join(page.visible)):
+        errors.append(f'{url}: unrendered strong-emphasis delimiters in visible prose')
     for href in page.links:
         parsed=urlsplit(href)
         if parsed.scheme or parsed.netloc: continue
