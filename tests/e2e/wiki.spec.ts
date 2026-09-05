@@ -1,4 +1,48 @@
 import { test, expect } from '@playwright/test';
+test('reviewed sample articles preserve teaching evidence across languages and mobile layouts', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto('/zh/wiki/transformer/');
+  await expect(page.locator('.learning-figure').getByRole('img')).toHaveAccessibleName(
+    /未使用因果掩码/,
+  );
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(4);
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.learning-figure').getByRole('img')).toHaveAccessibleName(
+    /no causal mask/,
+  );
+  await page.getByText('View technical check record (AI)', { exact: true }).click();
+  await expect(page.locator('.review-record')).toContainText('cubic work');
+  await page.goto('/zh/wiki/q-learning/');
+  await expect(page.locator('.article-prose')).toContainText('有限次');
+  await expect(
+    page.locator('.article-prose').getByRole('link', { name: '作者勘误', exact: true }),
+  ).toHaveAttribute('href', 'https://www.gatsby.ucl.ac.uk/~dayan/papers/cjcherr.pdf');
+  await page.goto('/en/wiki/diffusion-models/');
+  await expect(page.locator('.article-prose')).toContainText('time-dependent weights');
+  await expect(page.locator('.katex-display')).toHaveCount(3);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/model-evaluation/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(6);
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-evaluation-mobile.png', fullPage: false });
+  await page.goto('/zh/wiki/ai-origins/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(3);
+  await expect(page.locator('.article-prose')).toContainText('实际日程');
+  await expect(page.locator('.article-prose pre')).toHaveCount(0);
+  await page.goto('/zh/wiki/transformer/');
+  await page.locator('.learning-figure').scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-transformer-sample-mobile.png', fullPage: false });
+  expect(errors).toEqual([]);
+});
 test('attention and evaluation chapters keep bilingual exercises, formulas, and mobile tables usable', async ({
   page,
 }) => {

@@ -2,7 +2,7 @@
 
 人工智能双语百科。用原理、历史证据、可运行的小实验和练习，把一个概念讲清楚，再连接到下一步。
 
-**当前是建设中的预览版，尚未完成千篇百科。** 目录包含 24 卷、1,000 个独立主题；当前有 50 个主题的 100 篇中英文正文。目录条目不计作已完成文章，自动检查通过也不等于专家审校完成。实际数量见 [覆盖报告](docs/coverage.json)，后续任务见 [建设记录](docs/PROGRESS.md)。
+**当前是建设中的预览版，尚未完成千篇百科。** 目录包含 24 卷、1,000 个独立主题；当前有 50 个主题的 100 篇中英文正文，均附检查范围明确的 AI 技术记录。目录条目不计作已完成文章，自动检查通过也不等于专家审校完成。实际数量见 [覆盖报告](docs/coverage.json)，后续任务见 [建设记录](docs/PROGRESS.md)。
 
 ## 本地运行
 
@@ -29,7 +29,8 @@ npm run check                  # Astro / TypeScript
 npm run validate:content       # 结构、双语对应、引用 ID、先修图
 npm test                      # 24 个实验与学习记录逻辑
 npm run test:projects          # 12 个项目的小数据基线
-npm run test:article-code      # 执行正文中的独立 Python 例子
+npm run test:article-code
+npm run test:sample-math      # 执行正文中的独立 Python 例子
 npm run lint:prose             # 提醒常见套话，不能替代编辑判断
 npm run build
 python3 scripts/check-links.py

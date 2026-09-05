@@ -2,6 +2,33 @@ import type { Source } from '../lib/types';
 type Row = [string, string, string, string, Source['kind'], number?, string?];
 const rows: Row[] = [
   [
+    'qlearning-errata',
+    'Errata to Q-learning',
+    'Chris Watkins; Peter Dayan',
+    'https://www.gatsby.ucl.ac.uk/~dayan/papers/cjcherr.pdf',
+    'paper',
+    undefined,
+    '2026-09-05',
+  ],
+  [
+    'd2l-padding',
+    'Dive into Deep Learning — Padding and Stride',
+    'Aston Zhang; Zachary C. Lipton; Mu Li; Alexander J. Smola',
+    'https://d2l.ai/chapter_convolutional-neural-networks/padding-and-strides.html',
+    'book',
+    2023,
+    '2026-09-05',
+  ],
+  [
+    'cs229-trees',
+    'CS229 Lecture Notes: Decision Trees (revision 26 August 2023)',
+    'Selwin George',
+    'https://cs229.stanford.edu/summer2023/cs229-notes-decision_trees.pdf',
+    'course',
+    2023,
+    '2026-09-05',
+  ],
+  [
     'sklearn-pitfalls',
     'scikit-learn — Common pitfalls and recommended practices',
     'scikit-learn developers',

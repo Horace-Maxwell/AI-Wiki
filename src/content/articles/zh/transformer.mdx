@@ -1,5 +1,5 @@
 ---
-{"topic":"transformer","locale":"zh","title":"Transformer","description":"通过注意力机制，在序列中建立上下文联系。理解矩阵形状、信息流、位置与生成约束。","kind":"concept","level":"advanced","sources":["attention-2017","llm-scratch","transformer-explainer"],"lab":"attention","version":1,"review":"written"}
+{"topic":"transformer","locale":"zh","title":"Transformer","description":"通过注意力机制，在序列中建立上下文联系。理解矩阵形状、信息流、位置与生成约束。","kind":"concept","level":"advanced","sources":["attention-2017","llm-scratch","transformer-explainer","d2l-self-attention"],"lab":"attention","version":2,"review":"checked","reviewedAt":"2026-09-05","reviewRecord":"transformer","reviewMethod":"Codex 技术检查：对照指定来源、重新推导与计算、比较双语论点，并执行 Python 断言；未经过独立人工同行评审。"}
 ---
 
 <h2 id="intuition">为什么需要注意力？</h2>
@@ -22,6 +22,23 @@ $QK^\top$ 的形状是 $n\times n$。第 $i$ 行比较第 $i$ 个查询与所有
 
 对于标准稠密注意力，构造权重矩阵需要 $O(n^2d_k)$ 的计算，显式保存它需要 $O(n^2)$ 的空间。增大上下文会迅速提高成本。实现优化可以减少内存读写或避免物化完整矩阵，但不能据此声称所有标准注意力计算都已变成线性复杂度。
 
+原始架构有两组堆叠，它们的信息边界不同：
+
+| 模块 | 可以读取哪些输入 | 提供什么 |
+|---|---|---|
+| 编码器自注意力 | 全部有效源位置 | 带上下文的源表示 |
+| 解码器自注意力 | 更早目标输入与当前已错位输入 | 自回归目标上下文 |
+| 解码器交叉注意力 | 解码器查询，以及编码器键和值 | 访问源信息 |
+| 逐位置前馈网络 | 每次只处理一个位置 | 跨位置共享的非线性变换 |
+
+模型宽度为 $d$ 时，原始形式的前馈子层先扩展到 $d_{ff}$，再返回 $d$：
+
+$$\operatorname{FFN}(x)=\operatorname{ReLU}(xW_1+b_1)W_2+b_2,\qquad W_1\in\mathbb R^{d\times d_{ff}},\quad W_2\in\mathbb R^{d_{ff}\times d}.$$
+
+2017 年模型在每个子层周围使用残差相加与层归一化，后来的变体可以改变两者顺序。残差要求宽度匹配，前馈操作本身不混合词元位置。教师强制时，用 BOS、A、B 预测目标 A、B、EOS。若输入没有错位、已经包含当前答案，单靠因果掩码也修不好泄漏。[原论文第 3.1–3.5 节](https://arxiv.org/html/1706.03762v7)
+
+编码器型、解码器型和编码器—解码器模型保留这套结构的不同部分，因此 Transformer 不只有一条注意力公式。[编码器—解码器篇](/zh/wiki/encoder-decoder/)区分源表示、目标条件与停止规则；[自注意力篇](/zh/wiki/self-attention/)单独分析掩码与置换性质。
+
 <h2 id="implementation">可运行的最小注意力</h2>
 
 下面的标准库 Python 示例只实现单头注意力，包含可选的因果掩码；它不是完整 Transformer，也没有训练参数。真实模型的逐步实现可参考 [LLMs from Scratch](https://github.com/rasbt/LLMs-from-scratch)。
@@ -30,28 +47,51 @@ $QK^\top$ 的形状是 $n\times n$。第 $i$ 行比较第 $i$ 个查询与所有
 import math
 
 def attention(q, k, v, causal=False):
-    d = len(q[0])
+    if not q or not k or not v or not q[0] or not v[0] or len(k) != len(v):
+        raise ValueError("nonempty compatible matrices required")
+    d, dv = len(q[0]), len(v[0])
+    if any(len(row) != d for row in q+k) or any(len(row) != dv for row in v):
+        raise ValueError("ragged or incompatible dimensions")
+    if any(not math.isfinite(x) for row in q+k+v for x in row):
+        raise ValueError("finite matrix entries required")
+    if causal and len(q) != len(k):
+        raise ValueError("this causal example assumes aligned query/key positions")
     output, weights = [], []
     for i, query in enumerate(q):
-        scores = [sum(x*y for x, y in zip(query, key)) / math.sqrt(d)
-                  for key in k]
+        scores = [sum(x*y for x,y in zip(query,key))/math.sqrt(d) for key in k]
+        if not all(math.isfinite(s) for s in scores):
+            raise ArithmeticError("nonfinite score")
         allowed = [j <= i or not causal for j in range(len(k))]
-        peak = max(s for s, ok in zip(scores, allowed) if ok)
-        exps = [math.exp(s-peak) if ok else 0.0
-                for s, ok in zip(scores, allowed)]
-        row = [e/sum(exps) for e in exps]
+        peak = max(s for s,ok in zip(scores,allowed) if ok)
+        exps = [math.exp(s-peak) if ok else 0.0 for s,ok in zip(scores,allowed)]
+        normalizer = sum(exps)
+        row = [e/normalizer for e in exps]
+        result = [sum(row[j]*v[j][c] for j in range(len(v))) for c in range(dv)]
+        if not all(math.isfinite(x) for x in result):
+            raise ArithmeticError("nonfinite pooled value")
         weights.append(row)
-        output.append([sum(row[j]*v[j][c] for j in range(len(v)))
-                       for c in range(len(v[0]))])
+        output.append(result)
     return output, weights
 
-x = [[1., 0.], [0., 1.], [1., 1.]]
-out, weights = attention(x, x, x, causal=True)
-assert weights[0] == [1., 0., 0.]
+x = [[1.,0.], [0.,1.], [1.,1.]]
+out, weights = attention(x,x,x,causal=True)
+assert weights[0] == [1.,0.,0.]
 assert all(abs(sum(row)-1) < 1e-12 for row in weights)
+changed = x[:2]+[[8.,-3.]]
+assert attention(changed,changed,changed,True)[0][:2] == out[:2]
+cross,_ = attention([[1.,0.]]*5,[[0.,1.]]*7,[[2.,3.,4.]]*7)
+assert len(cross) == 5 and all(len(row) == 3 for row in cross)
+assert all(abs(a-b) < 1e-12 for a,b in zip(cross[0],[2,3,4]))
+for invalid in [([],x,x), ([[1.]],x,x), (x,x,[[1.],[2.]])]:
+    try:
+        attention(*invalid)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid shapes accepted")
 ```
 
-此例假设输入非空、形状一致，且每个查询至少有一个允许访问的键。生产代码需要检查这些条件，并处理批次、填充掩码、数值精度和梯度。
+例子验证非空矩阵、兼容形状和有限输入。因果模式假设查询与键位置对齐，并允许对角位置；不加该掩码时支持长宽不同的交叉注意力。m 个查询与 n 个键的打分、汇聚成本为 O(mn(d_k+d_v))，每行只计算一次 softmax 分母。返回的权重占用 O(mn) 空间。批次、填充掩码、dropout、梯度和完整 Transformer 模块不在这个教学函数内。
 
 <h2 id="limitations">局限与常见误解</h2>
 
@@ -64,7 +104,7 @@ assert all(abs(sum(row)-1) < 1e-12 for row in weights)
 1. 若 $Q$ 为 $5\times4$、$K$ 为 $7\times4$、$V$ 为 $7\times3$，输出是什么形状？<strong>答案：</strong>$5\times3$。
 2. 为什么自回归训练要加因果掩码？<strong>答案：</strong>防止训练时通过未来词元获取预测目标的信息。
 3. 把实验温度降低，权重会如何变化？<strong>答案：</strong>在最大分数唯一时，分布通常更集中；相同分数仍保持相同概率。
-4. 删除位置表示并同时置换全部词元，注意力结构会发生什么？<strong>答案：</strong>没有其他顺序信息时，自注意力对一致的输入置换是等变的，不能自行识别原来的顺序。
+4. 删除位置表示与因果掩码，并同时置换全部词元，注意力结构会发生什么？<strong>答案：</strong>没有其他顺序信息时，自注意力对一致的输入置换是等变的，不能自行识别原来的顺序。
 
 <h2 id="research">研究脉络</h2>
 
