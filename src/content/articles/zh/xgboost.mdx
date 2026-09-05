@@ -1,0 +1,194 @@
+---
+{"topic":"xgboost","locale":"zh","title":"XGBoost：用梯度与曲率给下一棵树评分","description":"推导正则二阶叶权与分裂增益，精确核查树桩提升及学习率缩减。","kind":"concept","level":"intermediate","sources":["xgboost-2016","xgboost-model-3-0"],"version":1,"review":"checked","reviewRecord":"xgboost","reviewedAt":"2026-09-05","reviewMethod":"Codex technical check: primary-source locations, original runnable models, independent mathematical and computational references, bilingual review and second-agent cross-checks; not independent human peer review."}
+---
+
+<h2 id="intuition">让下一棵树补上一个修正</h2>
+
+四条样本的特征值为 0、1、2、3，目标为 0、0、4、4。假设当前模型处处预测零，下一棵树应保持前两条样本不变，提高后两条的预测。但修正该有多大，增加一个叶子又是否值得？
+
+XGBoost 把这个问题接到正则化目标上：用当前损失的导数给候选树评分，在结构固定时求最佳叶修正，再贪心搜索结构。Chen 与 Guestrin 的 2016 年论文还通过分裂搜索和内存布局设计，研究如何将这些计算用于大规模稀疏数据。[原论文，第 2—4 节](https://arxiv.org/pdf/1603.02754)。
+
+本章实现目标计算，以及单特征回归树桩的多轮更新，每项算术结果都精确。它不实现 XGBoost 库、分布式训练或该库的全部目标。逐轮提升的整体思想属于[梯度提升](/zh/wiki/gradient-boosting/)；本章专门研究二阶、正则化的树评分。
+
+<h2 id="theory">从导数得到叶评分</h2>
+
+令 Fᵢ 为当前预测，f 为下一棵树的修正。本轮中，之前的树保持固定。对二次可微损失，取关于预测的一阶与二阶导数，并在 Fᵢ 处求值。去掉与 f 无关的项，局部二次目标为：
+
+$$Q(f)=\sum_i\left[g_i f(x_i)+\frac12 h_i f(x_i)^2\right]+\gamma T+\frac\lambda2\sum_{j=1}^T w_j^2,\qquad g_i=\partial_{F_i}\ell(y_i,F_i),\quad h_i=\partial_{F_i}^2\ell(y_i,F_i).$$
+
+T 为叶子数，wⱼ 为叶修正，非负参数 γ、λ 分别惩罚叶数和修正的平方大小。一般情况下这是泰勒近似，不是原损失本身。对本章半平方损失 ℓ(y,F)=(F−y)²/2，它则完全精确：g=F−y、h=1。目标对样本求和，不是取平均；改变损失的倍数约定却不改变惩罚，会改变优化问题。[论文公式 2—4](https://arxiv.org/pdf/1603.02754#page=2)；[固定发行线教程](https://xgboost.readthedocs.io/en/release_3.0.0/tutorials/model.html#tree-boosting)。
+
+按叶子归组，令 Gⱼ 为叶 j 的梯度之和，Hⱼ 为 Hessian 之和。该叶依赖权重的贡献为 Gⱼwⱼ+(Hⱼ+λ)wⱼ²/2。当 Hⱼ+λ 严格为正时，配方得到：
+
+$$G_jw_j+\frac{H_j+\lambda}{2}w_j^2=\frac{H_j+\lambda}{2}\left(w_j+\frac{G_j}{H_j+\lambda}\right)^2-\frac{G_j^2}{2(H_j+\lambda)},\qquad w_j^*=-\frac{G_j}{H_j+\lambda}.$$
+
+负号不能丢：平方损失下，预测过低时梯度为负，修正为正。Hⱼ 表示曲率，不一定是记录数；只有本例每项 h=1 时才等于样本数。固定叶子后，增加 λ 会缩小权重绝对值。如果 Hⱼ+λ 为零或负，就不能据此声称存在唯一的凸最小值。程序有意要求每个输入 Hessian 严格为正。
+
+汇总各叶的最小贡献，便得到固定结构的评分：
+
+$$Q^*(q)=-\frac12\sum_{j=1}^T\frac{G_j^2}{H_j+\lambda}+\gamma T.$$
+
+评分越低越好。它优化了该结构内部的叶权，没有在全部树中找到最佳结构。对一个候选分裂，比较双叶评分与原来的单叶评分。用 D 表示尚未扣掉新增叶惩罚的改善：
+
+$$D=\frac12\left[\frac{G_L^2}{H_L+\lambda}+\frac{G_R^2}{H_R+\lambda}-\frac{(G_L+G_R)^2}{H_L+H_R+\lambda}\right],\qquad \operatorname{Gain}=D-\gamma.$$
+
+严格有益的分裂要求净 Gain 大于零，等价于 D 大于 γ。不要先减 γ，再要求净值超过 γ。一个叶子拆成两个，只增加一份叶子代价，尽管出现了两个新叶。本章同分时保留未分裂父节点；多个同样好的分裂并列时保留较小阈值。[论文公式 7](https://arxiv.org/pdf/1603.02754#page=3)。
+
+### 先求叶权，再按学习率缩减
+
+学习率 η 缩放选中的修正，再加到 F 上；缩放后的权重并不是同一个二次目标的另一个最优解。固定结构下，缩放评分为：
+
+$$Q(\eta w^*)=\gamma T-\left(\eta-\frac{\eta^2}{2}\right)\sum_j\frac{G_j^2}{H_j+\lambda},\qquad 0<\eta\leq1.$$
+
+把 ηw* 代入每个叶子的二次式即可得到这个等式。η=1 时回到最优评分；学习率变小时，γT 仍在，改善却被缩减。因此，未缩减评分为负，并不能单独保证应用学习率后的实际目标变化也为负。非二次损失还多了一层泰勒近似的区别。原论文在[第 2.3 节](https://arxiv.org/pdf/1603.02754#page=3)将缩减与正则叶解分别介绍。
+
+<h2 id="implementation">追加一轮之前，先看清它的评分</h2>
+
+`propose` 接收一维特征、梯度和严格为正的 Hessian，评估父节点，以及每一对相邻不同特征值之间的阈值。重复特征值不会拆开。输入与非负惩罚必须是整数或 `Fraction`，拒绝布尔值和浮点数。返回评分对每个叶子计一次 γ，`net_gain` 比较选中树与父节点。
+
+`fit` 专门使用半平方损失的导数，追加指定轮数的树桩。固定基础预测不受惩罚；`rounds=0` 返回该基础模型。每棵追加树均按叶数计费，即使它只有一个权重为零的根叶。这是明确的固定轮数流程：它不比较“不追加任何树”的选项，不选择轮数，也不在整体目标即将增加时自动停止。轨迹同时报告实际变化和未缩减评分。
+
+```python
+from collections import namedtuple
+from fractions import Fraction as F
+
+Stump = namedtuple('Stump', 'threshold left right score')
+
+
+def number(value):
+    if type(value) not in (int, F):
+        raise ValueError('use integers or Fractions')
+    return F(value)
+
+
+def vector(values):
+    if type(values) not in (list, tuple) or not values:
+        raise ValueError('nonempty list or tuple required')
+    return tuple(number(x) for x in values)
+
+
+def propose(xs, gradients, hessians, lam=1, gamma=0):
+    xs, g, h = map(vector, (xs, gradients, hessians))
+    lam, gamma = map(number, (lam, gamma))
+    if len(xs) != len(g) or len(g) != len(h):
+        raise ValueError('matching lengths required')
+    if lam < 0 or gamma < 0 or any(v <= 0 for v in h):
+        raise ValueError('nonnegative penalties and strictly positive Hessians required')
+
+    def leaf(indices):
+        G = sum((g[i] for i in indices), F())
+        H = sum((h[i] for i in indices), F())
+        return -G / (H + lam), -G*G / (2*(H + lam))
+
+    w, objective = leaf(range(len(xs)))
+    root = Stump(None, w, w, objective + gamma)
+    candidates, chosen = [], root
+    values = sorted(set(xs))
+    for lo, hi in zip(values, values[1:]):
+        threshold = (lo + hi) / 2
+        left = tuple(i for i,x in enumerate(xs) if x <= threshold)
+        right = tuple(i for i,x in enumerate(xs) if x > threshold)
+        a, qa = leaf(left)
+        b, qb = leaf(right)
+        candidate = Stump(threshold, a, b, qa + qb + 2*gamma)
+        candidates.append(candidate)
+        if candidate.score < chosen.score:
+            chosen = candidate
+    return {'root': root, 'candidates': tuple(candidates), 'chosen': chosen,
+            'net_gain': root.score - chosen.score}
+
+
+def value(tree, x):
+    return tree.left if tree.threshold is None or x <= tree.threshold else tree.right
+
+
+def fit(xs, targets, rounds=3, lam=1, gamma=F(1,2), eta=F(1,2), base=0):
+    xs, y = map(vector, (xs, targets))
+    lam, gamma, eta, base = map(number, (lam, gamma, eta, base))
+    if len(xs) != len(y) or type(rounds) is not int or rounds < 0:
+        raise ValueError('matching data and nonnegative integer rounds required')
+    if lam < 0 or gamma < 0 or not 0 < eta <= 1:
+        raise ValueError('nonnegative penalties and 0 < eta <= 1 required')
+    predictions = (base,) * len(y)
+    loss = sum(((p-t)**2 for p,t in zip(predictions,y)),F()) / 2
+    trace = []
+    for _ in range(rounds):
+        g = tuple(p-t for p,t in zip(predictions,y))
+        audit = propose(xs,g,(1,)*len(y),lam,gamma)
+        tree = audit['chosen']
+        predictions = tuple(p + eta*value(tree,x) for p,x in zip(predictions,xs))
+        new_loss = sum(((p-t)**2 for p,t in zip(predictions,y)),F()) / 2
+        weights = (tree.left,) if tree.threshold is None else (tree.left,tree.right)
+        penalty = gamma*len(weights) + lam*sum(((eta*w)**2 for w in weights),F())/2
+        trace.append({'audit':audit,'predictions':predictions,'half_sse':new_loss,
+                      'applied_objective_change':new_loss-loss+penalty})
+        loss = new_loss
+    return {'base':base,'eta':eta,'trace':tuple(trace),'predictions':predictions}
+
+
+def predict(model, xs):
+    # model is the unmodified result of fit; empty query sequences are allowed.
+    if type(xs) not in (list,tuple):
+        raise ValueError('list or tuple of queries required')
+    queries = tuple(number(x) for x in xs)
+    return tuple(model['base'] + model['eta']*sum(
+        (value(step['audit']['chosen'],x) for step in model['trace']),F())
+        for x in queries)
+
+
+if __name__ == '__main__':
+    model = fit((0,1,2,3),(0,0,4,4))
+    for i,step in enumerate(model['trace']):
+        audit=step['audit'];tree=audit['chosen']
+        print('round',i,'threshold',tree.threshold,'weights',str(tree.left),str(tree.right),
+              'net gain',str(audit['net_gain']),'half SSE',str(step['half_sse']))
+    first=model['trace'][0]
+    print('first unshrunk / applied:',str(first['audit']['chosen'].score),
+          str(first['applied_objective_change']))
+    print('predictions:',tuple(str(x) for x in predict(model,(0,1,2,3))))
+    tiny=fit((0,1),(-1,1),rounds=1,lam=0,gamma=F(1,10),eta=F(1,100))['trace'][0]
+    print('tiny eta unshrunk / applied:',str(tiny['audit']['chosen'].score),
+          str(tiny['applied_objective_change']))
+```
+
+实际输出：
+
+```text
+round 0 threshold 3/2 weights 0 8/3 net gain 113/30 half SSE 64/9
+round 1 threshold 3/2 weights 0 16/9 net gain 377/270 half SSE 256/81
+round 2 threshold 3/2 weights 0 32/27 net gain 833/2430 half SSE 1024/729
+first unshrunk / applied: -29/3 -7
+predictions: ('0', '0', '76/27', '76/27')
+tiny eta unshrunk / applied: -4/5 1801/10000
+```
+
+编号零的第一轮，右叶 G=−8、H=2，因此 λ=1 给出的权重为 8/3，而非无正则残差均值 4。η=1/2 只应用其中的 4/3。根评分为 −59/10，分裂评分为 −29/3，相减为 113/30，即报告的净增益。缩减后的实际正则目标变化为 −7，不是 −29/3。
+
+后续轮次根据更新后的预测重算梯度。右叶权重变为 16/9、32/27，最终该区域预测为 76/27。这些是加到当前模型上的修正，不是应该取平均的独立预测。报告的 half SSE 不含正则项；`applied_objective_change` 把新树惩罚加到该损失的变化上，之前各树的惩罚保持不变。
+
+最后一行使用目标 −1、1，λ=0、γ=1/10、η=1/100。未缩减的分裂评分为 −4/5，但真正应用微小修正并计入两叶惩罚后，目标增加了 1801/10000。原始半 SSE 仍然下降。这个例子区分了两个说法：修正降低平方误差，以及固定轮数下的正则目标下降。
+
+n 条样本时，`propose` 需要 O(n²) 次算术或比较操作、O(n) 额外槽位：至多 n−1 个阈值分别重新扫描样本，候选记录大小为常数。M 轮 `fit` 的操作上界为 O(n+Mn²)，已计入 M=0 时的输入校验。保存的逐轮预测与候选审计占 O(n+Mn) 槽位。查询 m 个点需要 O(1+m(M+1)) 次操作、O(1+m) 额外槽位。这些计数按精确有理数操作及期望常数哈希计费，分子分母增长另加位成本；程序用于小例子。`predict` 要求未经修改的 `fit` 返回值，也接受空查询列表。
+
+<h2 id="limitations">有评分公式，还不等于有完整搜索系统</h2>
+
+树桩搜索只对自身的一次分裂候选做了穷举。一般树构建往往先选眼前分裂，再重复；局部胜者可能挡住更好的后续划分，正则叶权不会消除这个结构搜索问题。[CART](/zh/wiki/cart/)有一个固定树的具体反例。因此，“精确”阈值搜索不等于全局最优的集成学习。
+
+导数接口也有假设：损失可能不可微、曲率不合适，或需要标量叶权没有表达的约束。分类中，原始相加分数与概率是不同量，需要与目标对应的链接函数。本例既不实现逻辑概率，也不实现排序分组。半平方损失使泰勒计算完全精确，并自动保证 Hessian 为正。
+
+原始系统处理了小程序未涉及的成本。带权分位数摘要按 Hessian 质量提出近似阈值；稀疏感知搜索扫描已观测条目，同时学习缺失条目的默认分支；列块复用排序数据，缓冲访问缓解获取导数时的缓存停顿。这些设计组织相同的梯度统计，同时改变检查哪些候选、怎样使用内存。它们不表示省略的稀疏条目与真正的数值零始终同义。[论文第 3.3—4.2 节](https://arxiv.org/pdf/1603.02754#page=4)。
+
+深度、采样、正则化、轮数都影响模型族。应在适当验证流程中调参，并保留最终测试集。训练目标低，只说明规定优化目标的情况，不保证新数据表现。较小 η 通常需要考虑不同轮数预算；本章缩减例子也说明，不能笼统保证目标每轮单调下降。
+
+<h2 id="exercises">核对负号，数清新增叶子</h2>
+
+1. 一个叶子 G=−6、H=2，求 λ=1 与 λ=4 时的权重。H 始终是样本数吗？<strong>答案：</strong>权重分别为 2、1。H 是损失曲率之和；只有每项 Hessian 为一时才等于样本数，例如本章半平方损失。
+2. 两条样本梯度为 −1、1，Hessian 均为一，λ=0、γ=3/4，应该保留分开它们的分裂吗？<strong>答案：</strong>D=1，净增益为 1/4，应保留。再把净增益与 γ 比较，会误拒绝分裂。γ=1 时与父节点打平，本章约定保留父节点。
+3. 第一例最优右叶权重为 8/3，为什么实际只加 4/3？评分 −29/3 是实际变化吗？<strong>答案：</strong>η=1/2 在求最优权重之后进行缩放。未缩减评分是 −29/3，实际正则目标变化是 −7，它们对应不同修正。
+4. 将半平方损失改为完整平方损失，梯度与 Hessian 都翻倍，λ、γ 应怎样变化，才能保留未缩减时的树选择与叶权？<strong>答案：</strong>两项惩罚也翻倍。所有目标与增益翻倍，而 −G/(H+λ) 不变。保留旧惩罚则会改变其相对数据损失的强度。
+
+<h2 id="research">评分与系统处理不同瓶颈</h2>
+
+2016 年论文明确将二阶表述接到更早的提升研究；贡献还包括稀疏分裂搜索、带权分位数摘要和可扩展的集成实现。[固定发行线教程](https://xgboost.readthedocs.io/en/release_3.0.0/tutorials/model.html)推导叶评分及贪心结构搜索。两者共同解释了为什么复现叶公式有用，却不足以复现大规模训练系统。
+
+下一步可以比较 [LightGBM](/zh/wiki/lightgbm/)：保持目标不变，再改变直方图构建、叶扩展和采样。也可以固定同一组导数，对照精确候选扫描与较粗的提议。这能把候选集导致的优化误差，与损失、惩罚或数据划分变化导致的差异分开。

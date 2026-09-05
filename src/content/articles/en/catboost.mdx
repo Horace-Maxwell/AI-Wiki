@@ -1,0 +1,233 @@
+---
+{"topic":"catboost","locale":"en","title":"CatBoost: decide which answers each row may see","description":"Trace ordered target statistics and prefix residuals with exact small examples, and distinguish them from ordinary cross-fitted encoding.","kind":"concept","level":"intermediate","sources":["catboost-neurips-2018","catboost-categorical-v1-2-8","catboost-common-v1-2-8","sklearn-target-encoder-1-7"],"version":1,"review":"checked","reviewRecord":"catboost","reviewedAt":"2026-09-05","reviewMethod":"Codex technical check: primary-source locations, original runnable models, independent mathematical and computational references, bilingual review and second-agent cross-checks; not independent human peer review."}
+---
+
+<h2 id="intuition">A feature that has already seen the answer</h2>
+
+A quality inspector records a batch label such as `red` or `blue` and whether an item failed inspection. Replacing each batch label with its historical failure rate sounds reasonable. But if an item's own inspection result contributes to its training feature, changing the answer changes the question shown to the model.
+
+**CatBoost is a gradient-boosted tree system whose ordering principle addresses two related dependencies:** how categorical target statistics are constructed, and which fitted predictions are used to calculate the next round's residuals. Its 2018 paper develops both; neither name means that every fitted prediction is an unbiased estimate of the real response. [Original paper](https://proceedings.neurips.cc/paper_files/paper/2018/file/14491b756b3a51daac41c24863285549-Paper.pdf)
+
+Our six inspection records are `red, blue, red, green, blue, red`, with labels `1, 0, 0, 1, 1, 1`. Give each new category a fixed prior of one half with strength one. Before the third record is processed, red has one previous failure, so that record's feature is three quarters. Only after recording this feature may its zero label enter the red summary. This is a question about information flow, not about sorting categories into a meaningful numerical order.
+
+The executable example contains a prefix encoder and a separate constant-model residual experiment. Read [decision trees](/en/wiki/decision-trees/) first; [gradient boosting](/en/wiki/gradient-boosting/) explains the broader additive-model framework.
+
+<h2 id="theory">What each row is allowed to know</h2>
+
+Let the supplied permutation list be π, with π(t) denoting the original row at position t. For row i, let Hᵢ contain only earlier rows of the same category; mᵢ is its size. Binary targets, a fixed prior p in [0,1] and strength a greater than zero give
+
+$$
+z_i=\frac{a p+\sum_{j\in H_i}y_j}{a+m_i},\qquad
+H_i=\{\pi(s):s<t,\ c_{\pi(s)}=c_i\},\quad i=\pi(t).
+$$
+
+The prior is the result when history is empty. With a nonempty history, this is a weighted average of p and the observed category mean. Larger a keeps sparse estimates closer to p. It is also the unique minimizer of a(z−p)² plus the sum of (z−yⱼ)² over that history: the quadratic coefficient a+mᵢ is positive.
+
+The crucial implementation order is **read, emit, update**. At every step the dictionary contains exactly the already visited rows, an invariant established by induction. After all rows, that same dictionary is suitable for encoding new records without their labels. The fixed version of the [CatBoost categorical guide](https://github.com/catboost/catboost/blob/v1.2.8/catboost/docs/en/concepts/algorithm-main-stages_cat-to-numberic.md) describes prior-smoothed statistics from previous records; our strength parameter makes this small binary case explicit.
+
+Compare using the full training-category mean as a feature for a training row. If that category contains N_c records and its label changes by Δ, with categories, prior, strength and ordering held fixed,
+
+$$
+\Delta z_i^{\mathrm{full}}=\frac{\Delta}{N_c+a},\qquad
+\Delta z_i^{\mathrm{ordered}}=0.
+$$
+
+This zero sensitivity is an exact dependency statement. It does not prove identical train/test feature distributions, low estimation variance or good predictions. Earlier positions have shorter histories. If p is instead calculated as the mean of all n labels, an excluded current label still contributes through the prior:
+
+$$
+\Delta z_i^{\mathrm{ordered,\ global\ prior}}
+=\frac{a\,\Delta}{n(a+m_i)}.
+$$
+
+The program therefore takes p as an externally fixed input. Label-dependent ordering also breaks the exclusion argument. For IID statistical reasoning, choose permutations independently of labels; for time-dependent records, respect the actual information available at prediction time.
+
+**Ordered encoding and ordered boosting are separate operations.** For squared loss, ordinary boosting computes a residual from a model that may already have fitted that record. The paper calls the resulting training-versus-new-record conditional prediction discrepancy *prediction shift*. Its conceptual ordered procedure maintains one model per prefix and obtains a row's residual from the previous prefix. A practical tree implementation shares structures and manages multiple permutations; it is more than precomputing one encoded column. [Paper, §§4–5](https://proceedings.neurips.cc/paper_files/paper/2018/file/14491b756b3a51daac41c24863285549-Paper.pdf)
+
+To make those dependencies inspectable, restrict each model to a single constant. Number rows by permutation position, start every constant at zero, freeze the previous round, and update
+
+$$
+r_j^{(t)}=y_{\pi(j)}-M_{j-1}^{(t-1)},\qquad
+M_i^{(t)}=M_i^{(t-1)}+\eta\frac{1}{i}\sum_{j=1}^{i}r_j^{(t)},\qquad
+M_0^{(t)}=0.
+$$
+
+Here i and j start at one, and η is in (0,1]. The mean residual is the least-squares constant fit on that prefix. By induction, Mᵢ depends only on the first i targets; the prediction used in rⱼ excludes y at position j. The residual itself must include that target. A single round's updates use the same frozen family, so this is not an in-place sweep in which early updates affect later residuals.
+
+<h2 id="implementation">Two small experiments with visible dependencies</h2>
+
+This complete Python 3.10+ program uses exact rational arithmetic. Categories are nonempty strings, labels are integer zero or one, and the order is a complete permutation of zero-based row indices. Booleans, floats, missing categories, empty training data and invalid permutations are rejected. An empty prediction query is allowed. `encode` expects its own returned model and never updates it.
+
+`ordered_constants` has no categorical feature, tree search or classifier threshold: it isolates the prefix-residual recurrence. Its constants can leave [0,1]; they are regression values, not probabilities. Zero rounds returns the zero initial model. The first prefix can grow without bound as rounds increase, so this experiment carries no optimization or generalization guarantee.
+
+```python
+from fractions import Fraction as F
+
+
+def sequence(value):
+    if type(value) not in (list, tuple):
+        raise ValueError('expected list or tuple')
+    return value
+
+
+def rational(value):
+    if type(value) not in (int, F):
+        raise ValueError('expected integer or Fraction, not bool or float')
+    return F(value)
+
+
+def names(values):
+    values = tuple(sequence(values))
+    if any(type(v) is not str or not v for v in values):
+        raise ValueError('categories must be nonempty strings')
+    return values
+
+
+def data(categories, labels, order):
+    categories = names(categories)
+    labels, order = tuple(sequence(labels)), tuple(sequence(order))
+    n = len(categories)
+    if not n or len(labels) != n or any(type(y) is not int or y not in (0, 1) for y in labels):
+        raise ValueError('nonempty matching binary labels required')
+    if len(order) != n or any(type(i) is not int for i in order) or set(order) != set(range(n)):
+        raise ValueError('order must be a permutation of row indices')
+    return categories, labels, order
+
+
+def ordered_stats(categories, labels, order, prior=F(1, 2), strength=1):
+    categories, labels, order = data(categories, labels, order)
+    prior, strength = rational(prior), rational(strength)
+    if not 0 <= prior <= 1 or strength <= 0:
+        raise ValueError('prior in [0,1] and positive strength required')
+    stats, scores, audit = {}, [None] * len(labels), []
+    for i in order:
+        count, total = stats.get(categories[i], (0, 0))
+        score = (total + strength * prior) / (count + strength)
+        scores[i] = score
+        audit.append((i, count, total, score))
+        stats[categories[i]] = (count + 1, total + labels[i])
+    return {'scores': tuple(scores), 'audit': tuple(audit),
+            'model': {'prior': prior, 'strength': strength, 'stats': stats}}
+
+
+def encode(model, categories):
+    # model is returned by ordered_stats; no labels or updates are accepted here.
+    output = []
+    for category in names(categories):
+        count, total = model['stats'].get(category, (0, 0))
+        output.append((total + model['strength'] * model['prior']) /
+                      (count + model['strength']))
+    return tuple(output)
+
+
+def ordered_constants(labels, order, rounds=2, rate=1):
+    labels = tuple(sequence(labels))
+    _, labels, order = data(('group',) * len(labels), labels, order)
+    if type(rounds) is not int or rounds < 0:
+        raise ValueError('rounds must be a nonnegative integer')
+    rate = rational(rate)
+    if not 0 < rate <= 1:
+        raise ValueError('rate must be in (0,1]')
+    y = tuple(F(labels[i]) for i in order)
+    models, trace = (F(0),) * (len(y) + 1), []
+    for _ in range(rounds):
+        # Freeze the old family before calculating this round's residuals.
+        residuals = tuple(y[j] - models[j] for j in range(len(y)))
+        total, updated = F(0), [F(0)]
+        for i, residual in enumerate(residuals, 1):
+            total += residual
+            updated.append(models[i] + rate * total / i)
+        models = tuple(updated)
+        trace.append((residuals, models))
+    return {'order': order, 'models': models, 'trace': tuple(trace),
+            'prediction': models[-1]}
+
+
+if __name__ == '__main__':
+    categories = ('red', 'blue', 'red', 'green', 'blue', 'red')
+    labels = (1, 0, 0, 1, 1, 1)
+    order = tuple(range(6))
+    result = ordered_stats(categories, labels, order)
+    print('prefix scores:', tuple(map(str, result['scores'])))
+    print('full-data scores:', tuple(map(str, encode(result['model'], categories))))
+    print('new red / unseen:', tuple(map(str, encode(result['model'], ('red', 'violet')))))
+    changed = ordered_stats(categories, (1, 0, 1, 1, 1, 1), order)
+    print('row 2 before / after:', result['scores'][2], changed['scores'][2])
+    print('row 5 before / after:', result['scores'][5], changed['scores'][5])
+    toy = ordered_constants((1, 0, 1, 0), (0, 1, 2, 3), rounds=2)
+    for i, (residuals, models) in enumerate(toy['trace'], 1):
+        print('round', i, 'residuals', tuple(map(str, residuals)), 'models', tuple(map(str, models)))
+    print('ordered constant / ordinary two-step constant:', toy['prediction'], F(1, 2))
+```
+
+The output is
+
+```text
+prefix scores: ('1/2', '1/2', '3/4', '1/2', '1/4', '1/2')
+full-data scores: ('5/8', '1/2', '5/8', '3/4', '1/2', '5/8')
+new red / unseen: ('5/8', '1/2')
+row 2 before / after: 3/4 3/4
+row 5 before / after: 1/2 5/6
+round 1 residuals ('1', '0', '1', '0') models ('0', '1', '1/2', '2/3', '1/2')
+round 2 residuals ('1', '-1', '1/2', '-2/3') models ('0', '2', '1/2', '5/6', '11/24')
+ordered constant / ordinary two-step constant: 11/24 1/2
+```
+
+Changing record 2 from zero to one leaves its own ordered feature at 3/4, but changes record 5 from 1/2 to 5/6. New red items use 5/8 from the original complete training table; unseen violet uses 1/2. Re-encoding the training table with the deployment encoder produces the printed `full-data scores`, not the original training features.
+
+In the constant experiment, round two uses residuals 1, −1, 1/2, −2/3. Their sum is −1/6, so the full-prefix constant moves from 1/2 to 1/2−1/24=11/24. Ordinary constant boosting with the same zero start and unit step reaches the sample mean 1/2 in round one and then stays there. The difference verifies a mechanism; it does not show which predictor is better on new inspections.
+
+For n records and C distinct categories, validation plus one encoding pass uses expected O(n+1) dictionary operations and O(n+C+1) stored items, including returned scores and audit. Encoding q new names uses expected O(q+1) operations and O(q+1) extra items. The constant experiment takes O(n(T+1)) arithmetic operations and storage for T rounds because it retains every residual and model family. Without the trace, its working storage could be linear in n. These are unit-cost arithmetic/hash bounds; rational bit lengths and category-string lengths also affect actual time and memory.
+
+<h2 id="limitations">Excluding one label does not finish the evaluation design</h2>
+
+Ordinary out-of-fold target encoding trains a statistic on other folds and applies it to the held-out fold. That can be a useful pipeline component, but it does not construct the prefix model families used in ordered boosting. In [scikit-learn 1.7.2](https://scikit-learn.org/1.7/modules/generated/sklearn.preprocessing.TargetEncoder.html), `fit_transform` uses cross-fitting whereas `fit(...).transform(...)` uses fitted full-data encodings. Those calls deliberately have different training semantics. Its global-mean/automatic-smoothing behavior also differs from our fixed prior.
+
+A leave-one-out statistic deserves its own audit: removing a row's label from one computation does not establish independence of the jointly constructed features and fitted downstream model. Likewise, a random row split can place the same customer or future information on both sides. Choose evaluation units before encoding, fit statistics within the allowed training data, and reserve validation labels for selecting or assessing the intended procedure. Artificial permutation order does not repair an invalid temporal or grouped split.
+
+The fixed [CatBoost parameter reference](https://github.com/catboost/catboost/blob/v1.2.8/catboost/docs/en/references/training-parameters/common.md) distinguishes Ordered and Plain boosting, input-order handling, and multiple tree-growth policies. Consequently, “CatBoost always uses ordered boosting” and “all supported trees must be symmetric” are both too broad. The paper's symmetric trees apply one split condition across a level; the library interface has evolved beyond that single construction.
+
+Our code omits category combinations, target quantization, multiple permutations, tree structures, regularization, categorical-statistic selection and production memory optimizations. A prior score for an unseen category is a fallback estimate, not evidence that the new category behaves like the population average. Evaluate its coverage and errors separately when new categories matter.
+
+<h2 id="exercises">Check the information boundary</h2>
+
+1. For the original red category, what is record 2's full-data encoding? How much does it change if its label is flipped from zero to one, with p=1/2 and a=1 fixed?
+
+<details>
+<summary>Show answer</summary>
+
+<strong>Answer:</strong> There are three red records with target sum two, so the encoding is (2+1/2)/4=5/8. The flipped version is 7/8, an increase of 1/4. Its ordered encoding stays 3/4 because only the earlier red record is available.
+
+</details>
+
+2. If the first record's encoding uses a prior calculated from the mean of all six targets, is that encoding independent of its own target?
+
+<details>
+<summary>Show answer</summary>
+
+<strong>Answer:</strong> No. With no history it equals that prior. Changing its target by one changes the encoding by 1/6. Excluding it from a category sum does not remove the global-prior dependency.
+
+</details>
+
+3. Recalculate the final constant after two rounds for ordered labels 1,0,1,0, unit rate and zero initialization. Why must all residuals be computed before any model update?
+
+<details>
+<summary>Show answer</summary>
+
+<strong>Answer:</strong> Round one gives prefix constants 0,1,1/2,2/3,1/2. Round two residuals are 1,−1,1/2,−2/3, summing to −1/6. The final constant is 11/24. Updating a prefix early and using that new value in a later residual would implement a different recurrence.
+
+</details>
+
+4. A model uses out-of-fold target encoding followed by an ordinary boosted tree estimator. Has it implemented CatBoost's ordered boosting? What can the pipeline still do correctly?
+
+<details>
+<summary>Show answer</summary>
+
+<strong>Answer:</strong> No prefix family of boosting predictions has been constructed, so the boosting procedure remains ordinary. Properly isolated cross-fitting can still avoid directly using a row's label in the statistic fitted on its other folds. Validation, group/time separation, smoothing and deployment encodings still need an explicit design.
+
+</details>
+
+<h2 id="research">Follow the dependency, then the implementation</h2>
+
+The [2018 CatBoost paper](https://proceedings.neurips.cc/paper_files/paper/2018/file/14491b756b3a51daac41c24863285549-Paper.pdf) links two uses of ordering: categorical statistics and residual construction. Its conceptual prefix algorithm explains the statistical motivation; the practical algorithm changes representation and computation to make tree boosting feasible. The title's “unbiased” claim should be read with those models and assumptions, not as a blanket guarantee about every fitted function.
+
+The [versioned categorical guide](https://github.com/catboost/catboost/blob/v1.2.8/catboost/docs/en/concepts/algorithm-main-stages_cat-to-numberic.md) connects that reasoning to configurable statistics and category combinations. The [fixed TargetEncoder interface](https://scikit-learn.org/1.7/modules/generated/sklearn.preprocessing.TargetEncoder.html) provides a useful contrasting design: fold-based encoding is a reusable transformation, while CatBoost coordinates encoding with boosting. Continue with [data leakage](/en/catalogue/?q=data-leakage#data-leakage) and [train/validation/test splits](/en/wiki/train-test-splits/) to place either method inside an evaluation protocol.

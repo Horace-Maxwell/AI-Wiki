@@ -126,6 +126,43 @@ test('tree ensembles and cost decisions preserve bilingual reading and numerical
   expect(errors).toEqual([]);
 });
 
+test('boosting, stacking and kernels preserve bilingual reading and numerical models', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["stacking", "不是。这是元模型的训练成绩，应在独立数据上评价整个组合。", 5], ["isolation-forest", "1/2，因为分母是 c(4)=13/6。", 4], ["kernel-trick", "不够，每个有限 Gram 矩阵还必须是 PSD。", 6], ["gradient-boosting", "每次较小更新都会改变后续树的拟合残差。", 6], ["xgboost", "1/4，通过净增益严格为正的检查。", 5], ["svm", "不必。该约束来自对自由且未惩罚的截距最小化。", 8], ["catboost", "不足以。它证明一项具体依赖被排除，不是普遍统计保证。", 4], ["lightgbm", "不，平方均值等于 64 加估计方差。", 5]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'stacking') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-stacking-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'kernel-trick') await page.screenshot({ path: '/tmp/ai-wiki-kernel-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('OOF');
+  await page.locator('.search-results a[href="/zh/wiki/stacking/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/stacking\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/ridge-regression/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/ridge-regression\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
