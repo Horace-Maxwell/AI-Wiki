@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "kl-divergence": ["entropy", "convexity", "conditional-probability"],
+  "cross-entropy": ["entropy", "categorical-multinomial", "log-sum-exp", "law-large-numbers"],
+  "bootstrap": ["confidence-intervals", "expectation-variance", "law-large-numbers"],
+  "confidence-intervals": ["central-limit-theorem", "bernoulli-binomial", "hypothesis-testing"],
+  "posterior-predictive": ["conjugate-priors", "bernoulli-binomial", "covariance-correlation"],
+  "conjugate-priors": ["likelihood", "beta-dirichlet", "exponential-poisson"],
+  "map-estimation": ["maximum-likelihood", "beta-dirichlet", "likelihood", "derivatives"],
+  "maximum-likelihood": ["likelihood", "bernoulli-binomial", "gaussian", "derivatives", "law-large-numbers"],
   "central-limit-theorem": ["law-large-numbers", "gaussian", "bernoulli-binomial", "taylor-expansion"],
   "law-large-numbers": ["expectation-variance", "independence", "bernoulli-binomial"],
   "likelihood": ["conditional-probability", "independence", "bernoulli-binomial"],
@@ -75,6 +83,21 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["bootstrap", "maximum-likelihood"],
+  ["confidence-intervals", "bootstrap"],
+  ["confidence-intervals", "posterior-predictive"],
+  ["maximum-likelihood", "map-estimation"],
+  ["kl-divergence", "variational-inference"],
+  ["cross-entropy", "binary-cross-entropy"],
+  ["cross-entropy", "maximum-likelihood"],
+  ["cross-entropy", "kl-divergence"],
+  ["posterior-predictive", "cross-validation"],
+  ["posterior-predictive", "uncertainty-calibration"],
+  ["posterior-predictive", "log-sum-exp"],
+  ["posterior-predictive", "beta-dirichlet"],
+  ["conjugate-priors", "bayes-theorem"],
+  ["conjugate-priors", "map-estimation"],
+  ["conjugate-priors", "posterior-predictive"],
   ["likelihood", "bernoulli-binomial"],
   ["law-large-numbers", "central-limit-theorem"],
   ["beta-dirichlet", "likelihood"],

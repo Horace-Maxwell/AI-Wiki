@@ -1,4 +1,4 @@
-"""Run the independent checks for the eight probability foundations."""
+"""Run independent probability and statistical-inference article checks."""
 from pathlib import Path
 import sys
 import unittest
@@ -11,6 +11,10 @@ for pattern in [
     'test_count_process_articles.py',
     'test_probability_inference_articles.py',
     'test_limit_theorem_articles.py',
+    'test_estimation_articles.py',
+    'test_bayesian_prediction_articles.py',
+    'test_interval_bootstrap_articles.py',
+    'test_information_objectives_articles.py',
 ]:
     suite.addTests(loader.discover(str(root / 'tests'), pattern=pattern))
 result = unittest.TextTestRunner(verbosity=1).run(suite)
