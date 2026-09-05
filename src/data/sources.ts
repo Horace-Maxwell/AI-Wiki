@@ -1,6 +1,13 @@
 import type { Source } from '../lib/types';
 type Row = [string, string, string, string, Source['kind'], number?, string?];
 const rows: Row[] = [
+  ["scipy-logsumexp", "SciPy \u2014 scipy.special.logsumexp", "SciPy developers", "https://docs.scipy.org/doc/scipy/reference/generated/scipy.special.logsumexp.html", "documentation", undefined, "2026-09-05"],
+  ["higham-stability", "What is Numerical Stability?", "Nicholas J. Higham", "https://nhigham.com/2020/08/04/what-is-numerical-stability/", "documentation", 2020, "2026-09-05"],
+  ["higham-conditioning", "What Is a Condition Number?", "Nicholas J. Higham", "https://nhigham.com/2020/03/19/what-is-a-condition-number/", "documentation", 2020, "2026-09-05"],
+  ["python-math", "Python \u2014 math: Mathematical functions", "Python Software Foundation", "https://docs.python.org/3/library/math.html", "documentation", undefined, "2026-09-05"],
+  ["python-floating-point", "Python \u2014 Floating-Point Arithmetic: Issues and Limitations", "Python Software Foundation", "https://docs.python.org/3/tutorial/floatingpoint.html", "documentation", undefined, "2026-09-05"],
+  ["goldberg-floating-point", "What Every Computer Scientist Should Know About Floating-Point Arithmetic \u2014 Oracle edited reprint", "David Goldberg", "https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html", "paper", 1991, "2026-09-05"],
+  ["hunter-real-analysis", "An Introduction to Real Analysis", "John K. Hunter", "https://www.math.ucdavis.edu/~hunter/intro_analysis_pdf/intro_analysis.pdf", "book", undefined, "2026-09-05"],
   [
     'convex-optimization-book',
     'Convex Optimization',

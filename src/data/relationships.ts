@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "log-sum-exp": ["softmax", "numerical-stability", "convexity"],
+  "conditioning": ["svd", "norms", "linear-systems", "jacobian"],
+  "numerical-stability": ["floating-point", "derivatives"],
+  "floating-point": ["scalars-vectors"],
+  "convexity": ["hessian", "positive-definite"],
+  "taylor-expansion": ["derivatives", "hessian"],
+  "hessian": ["jacobian", "quadratic-forms", "positive-definite"],
+  "jacobian": ["partial-derivatives", "chain-rule", "matrix-multiplication"],
   'positive-definite': ['quadratic-forms', 'determinants'],
   'quadratic-forms': ['matrix-multiplication', 'partial-derivatives', 'spectral-theorem'],
   pseudoinverse: ['svd', 'orthogonal-projection', 'linear-systems'],
@@ -59,6 +67,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["conditioning", "pseudoinverse"],
+  ["numerical-stability", "conditioning"],
+  ["floating-point", "numerical-stability"],
+  ["convexity", "log-sum-exp"],
+  ["hessian", "taylor-expansion"],
+  ["jacobian", "hessian"],
   ['quadratic-forms', 'positive-definite'],
   ['spectral-theorem', 'quadratic-forms'],
   ['svd', 'pseudoinverse'],

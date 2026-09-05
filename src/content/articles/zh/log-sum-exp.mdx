@@ -1,0 +1,101 @@
+---
+{"topic":"log-sum-exp","locale":"zh","title":"Log-sum-exp 技巧","description":"在对数空间做求和，推导 softmax 梯度与凸性，并明确处理无穷值和对数概率的精度。","kind":"concept","level":"intermediate","sources":["dl-numerical","scipy-logsumexp","convex-optimization-book"],"version":1,"review":"checked","reviewedAt":"2026-09-05","reviewRecord":"log-sum-exp","reviewMethod":"Codex 技术检查：指定来源对照、推导重算、独立数值检查与双语逐段比较；未经过独立人工同行评审。"}
+---
+
+<h2 id="intuition">最后的答案装得下，中间值却装不下</h2>
+
+两个候选项的未归一化对数分数为 1000 和 1001，总对数权重是 $\log(e^{1000}+e^{1001})$，约为 1001.313262。最后这个答案很容易存储，中间的指数却会在普通 binary64 计算中溢出。
+
+Log-sum-exp 技巧在取指数之前先把计算移到安全尺度。它适合在对数空间相加很小的概率、归一化分类分数或合并多条备选路径。概率相乘变成对数相加，概率**相加**才需要 log-sum-exp。混淆这两种运算，会直接改变概率模型。[Deep Learning，第 4.1 节](https://www.deeplearningbook.org/contents/numerical.html)
+
+<h2 id="theory">减去最大值，最后再补回来</h2>
+
+对非空有限实向量 x，定义 $L(x)=\log\sum_i e^{x_i}$。任取有限 c，都能从和中提出 $e^c$；选择 $m=\max_i x_i$，得到
+
+$$L(x)=m+\log\sum_i e^{x_i-m}.$$
+
+所有指数都不为正，对应指数函数值至多为一；至少一个指数为零，所以总和至少为一。小项仍可能下溢为零，但整个分母不会因此变成零。有 n 个元素时，还能得到
+
+$$m\leq L(x)\leq m+\log n.$$
+
+所有分数相同时，上界取等。L 是最大值的光滑近似，但通常不等于最大值。全部输入同时加 c，L 也加 c，归一化概率则不变。
+
+对有限输入的精确表达式求导，梯度就是 softmax；再求导得到
+
+$$p_i=\frac{e^{x_i}}{\sum_j e^{x_j}},\qquad \nabla L=p,\qquad \nabla^2L=\operatorname{diag}(p)-pp^\top.$$
+
+对任意 v，海森矩阵的二次型为
+
+$$v^\top\nabla^2L\,v=\sum_i p_i(v_i-\bar v)^2\geq0,\qquad \bar v=\sum_i p_iv_i.$$
+
+这是加权方差，所以 L 为凸函数。全一方向曲率为零，因为共同平移只产生线性变化；L 在整个空间上不是严格凸的。稳定实现里的最大值在并列时有拐点，数学上的 L 却没有，因为精确表达式中的平移量会抵消。[Convex Optimization，附录 A.4.2–A.4.4](https://www.seas.ucla.edu/~vandenbe/cvxbook/bv_cvxbook.pdf#page=657)
+
+<h2 id="implementation">对数概率要留在平移后的坐标里</h2>
+
+下面的标准库实现明确规定边界：无权求和遇到空输入或全负无穷，返回负无穷；出现正无穷返回正无穷；拒绝 NaN。归一化则要求至少一个有限分数，拒绝正无穷，同时允许用负无穷表示零权重遮罩。
+
+```python
+import math
+
+def logsumexp(values):
+    x = list(values)
+    if any(math.isnan(t) for t in x):
+        raise ValueError("NaN logits are rejected")
+    if not x:
+        return -math.inf
+    maximum = max(x)
+    if maximum in (-math.inf, math.inf):
+        return maximum
+    shifted = [t-maximum for t in x]
+    total = math.fsum(math.exp(t) for t in shifted)
+    return maximum+math.log(total)
+
+def log_softmax(values):
+    x = list(values)
+    if not x or any(math.isnan(t) or t==math.inf for t in x) or max(x)==-math.inf:
+        raise ValueError("need a finite logit; NaN and positive infinity are rejected")
+    maximum = max(x)
+    shifted = [t-maximum for t in x]
+    log_total = math.log(math.fsum(math.exp(t) for t in shifted))
+    return [t-log_total for t in shifted]
+
+assert abs(logsumexp([1000.,1001.])-(1001+math.log1p(math.exp(-1))))<1e-12
+assert logsumexp([]) == -math.inf
+assert logsumexp([-math.inf,-math.inf]) == -math.inf
+assert logsumexp([0.,math.inf]) == math.inf
+logs = log_softmax([1e16,1e16])
+assert all(abs(t+math.log(2))<1e-15 for t in logs)
+assert log_softmax([0.,-math.inf]) == [0.,-math.inf]
+assert math.isfinite(log_softmax([0.,-1000.])[1])
+assert math.exp(log_softmax([0.,-1000.])[1]) == 0.
+for x in [[],[-math.inf],[math.inf],[math.nan]]:
+    try:
+        log_softmax(x)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid normalization accepted")
+```
+
+两个函数都是 $O(n)$ 次算术运算和存储。求和返回的已舍入标量，不一定适合再从极大的原始 logit 中减去。若两个分数同为 $10^{16}$，最大值加 $\log2$ 可能仍舍入成 $10^{16}$。此时 `x - logsumexp(x)` 会给出零，但正确的对数概率应是 $-\log2$。`log_softmax` 从已经平移的值中减 `log_total`，保住了这个差值。
+
+代码只实现无权实向量归约，不包含 SciPy 例程的全部轴选择、广播、带符号权重或复数参数；那些选项需要各自的约定。[SciPy logsumexp 文档](https://docs.scipy.org/doc/scipy/reference/generated/scipy.special.logsumexp.html)
+
+<h2 id="limitations">有限的对数概率，取指数后仍可能变成零</h2>
+
+分数为 $(0,-1000)$ 时，第二个对数概率仍是接近 −1000 的有限数。精确算术中的概率为正，binary64 中却下溢为零。保留对数，避免了在丢失信息后再去计算 `log(0)`。如果两个有限分数相差极大，减最大值本身也可能溢出成负无穷；浮点输出无法表示超出自身范围的对数概率。
+
+含正无穷分数时，L 的值明确为正无穷，但多个无穷分数的归一化不能单由这些符号值唯一确定。趋向无穷的不同有限序列可能保持不同分数差，从而产生不同的极限概率。全被遮罩的向量也没有可归一化的概率分布，因此实现拒绝这些归一化输入，不悄悄编造分布。
+
+对目标类别 y，损失为 $L(x)-x_y$。实现时可用 $(m-x_y)+\log\sum_i e^{x_i-m}$，或直接取所算 log-softmax 对应值的负数，同样注意定义域与范围。数学上不改变概率的平移，不应通过最后两个巨大的舍入值相减，把小损失弄丢。
+
+<h2 id="exercises">别把运算记反</h2>
+
+1. $L(0,0,0)$ 等于多少？<strong>答案：</strong>$\log3$，各归一化概率为三分之一。
+2. 为什么不减均值，而要减最大值？<strong>答案：</strong>减均值并补偿后，精确值也不变，但仍可能留下很大的正指数而溢出。
+3. L 沿全一方向严格凸吗？<strong>答案：</strong>不是，共同平移使 L 线性变化，二阶导数为零。
+4. 两个 logit 都是 $10^{16}$，对数概率是多少？<strong>答案：</strong>都是 $-\log2$，直接在平移坐标中归一化可以保留它。
+
+<h2 id="research">许多模型共用的一条小恒等式</h2>
+
+对数空间动态规划、能量模型归一化和概率混合计算，都反复用到这个恒等式。有效的实现检查应结合适中输入对照、极端数量级、遮罩、平移行为和梯度有限差分。[Softmax](/zh/wiki/softmax/)讲解概率归一化，[数值稳定性](/zh/wiki/numerical-stability/)则解释代数等价的表达式为什么在机器上表现不同。
