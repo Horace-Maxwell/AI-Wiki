@@ -163,6 +163,43 @@ test('boosting, stacking and kernels preserve bilingual reading and numerical mo
   expect(errors).toEqual([]);
 });
 
+test('kernel models and clustering preserve bilingual reading and numerical models', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["kernel-ridge", "n 倍 lambda。", 6], ["support-vector-regression", "不，边界系数可以为零，主例 C=2 就展示了这一点。", 6], ["one-class-svm", "不违反：1/4 ≤ 3/8 ≤ 1/2。", 5], ["unsupervised-learning", "不能。它们完整的可观测分布相同。", 4], ["kmeans-initialization", "不能。它约束规定随机选择下的平方距离成本期望。", 4], ["hierarchical-clustering", "不包含，真实高度 √27 大于 5，应比较 27 与 25。", 4], ["dbscan", "不必。它可能有两种边界归属，但不能继续密度扩展。", 4], ["hdbscan", "合格子分量延续父簇身份，离开的点记录退出时刻。", 6]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'dbscan') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-dbscan-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'hierarchical-clustering') await page.screenshot({ path: '/tmp/ai-wiki-hierarchical-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('DBSCAN');
+  await page.locator('.search-results a[href="/zh/wiki/dbscan/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/dbscan\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/unsupervised-learning/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/unsupervised-learning\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
