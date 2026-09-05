@@ -200,6 +200,43 @@ test('kernel models and clustering preserve bilingual reading and numerical mode
   expect(errors).toEqual([]);
 });
 
+test('cluster evaluation and representation methods preserve bilingual reading and numerical models', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["gaussian-mixtures", "没有。实际例子从分开的均值出发得到更高似然。", 5], ["cluster-evaluation", "筛选规则和保留覆盖率，因为被评估的人群变了。", 4], ["spectral-clustering", "返回的特征对近似满足矩阵方程。", 6], ["local-outlier-factor", "259/24，即邻居平均密度除以自身密度。", 4], ["manifold-learning", "选定矩阵分解准确，但图仍可能编码了错误几何。", 6], ["kernel-pca", "v 除以 lambda 的平方根。", 6], ["ica", "只能说明不区分正负号的方向检查通过，输出仍可能依赖。", 4], ["nmf", "可行因子满足一阶 KKT 条件，但联合改变因子仍能降低损失。", 4]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'cluster-evaluation') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-cluster-evaluation-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'spectral-clustering') await page.screenshot({ path: '/tmp/ai-wiki-spectral-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('ARI');
+  await page.locator('.search-results a[href="/zh/wiki/cluster-evaluation/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/cluster-evaluation\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/unsupervised-learning/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/unsupervised-learning\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
