@@ -1,0 +1,221 @@
+---
+{"topic":"dataframes","locale":"zh","title":"数据框：标签、缺失值与经过验证的连接","description":"用 pandas 验证连接基数、核对每条扫描去向，并区分缺失测量与零值。","kind":"concept","level":"intermediate","sources":["pandas-dsintro-2-2-3","pandas-merge-2-2-3","pandas-missing-2-2-3","pandas-groupby-sum-2-2"],"version":1,"review":"checked","reviewRecord":"dataframes","reviewedAt":"2026-09-05","reviewMethod":"Codex technical check: primary-source locations, original runnable models, independent mathematical and computational references, bilingual review and second-agent cross-checks; not independent human peer review."}
+---
+
+<h2 id="intuition">表格里的记录有身份，不只有位置</h2>
+
+一份扫描日志记录扫描 ID、站点与页数；另一张表把站点映射到区域。我们想得到区域报告，同时避免悄悄复制扫描记录、丢失未匹配记录，或把未知页数变成零。
+
+pandas 的 `DataFrame` 是带标签的二维结构，各列可以有不同 dtype。标签影响算术和构造，连接则引入表与表之间的关系。一个看起来合理的数字，可能早在聚合之前就因记录身份对齐错误而失真。[数据结构指南](https://pandas.pydata.org/pandas-docs/version/2.2.3/user_guide/dsintro.html)明确说明了这种标签对齐。
+
+本流程采用一条报告规则：只有站点已知的扫描进入区域报告。页数缺失的扫描仍保留在这些已接纳记录中。未知站点与缺失站点进入单独的拒绝表，并注明不同原因。每条记录都能查明去向。
+
+<h2 id="theory">先声明模式，再声明关系</h2>
+
+### 标签可以对齐顺序不同的数据
+
+一个 Series 在标签 `a,b` 下保存 10、20，另一个在标签 `b,a` 下保存 1、2。两者相加得到 `a:12,b:21`，因为 pandas 匹配标签，不匹配物理位置。标签集合不同，还可能在对齐后引入缺失值。如果先把两者转成无标签数组，运算就改成了按位置相加。
+
+`.loc` 按标签选择，`.iloc` 按位置选择。索引不会自动成为已验证的主键，重复行标签也是可能的。本例把 `scan_id` 作为另一列，要求非空且唯一；输入索引没有业务含义。按列合并时忽略该索引，输出获得新的行位置。[标签对齐](https://pandas.pydata.org/pandas-docs/version/2.2.3/user_guide/dsintro.html)、[merge API](https://pandas.pydata.org/pandas-docs/version/2.2.3/reference/api/pandas.merge.html)
+
+### 缺失、零和假，是不同值
+
+可空 `Int64` dtype 同时保存整数页数和 `pd.NA`，不同于普通 NumPy `int64` 列。零表示实际测得零页，缺失表示页数未知。因此比较 `pages > 0` 可能包含真、假和未知。把 `pd.NA` 本身转换成 Python 布尔值会报错，因为真假不明确。检测缺失应使用 `.isna()`，而不是 `== pd.NA`。[缺失值语义](https://pandas.pydata.org/pandas-docs/version/2.2.3/user_guide/missing_data.html)
+
+如果规则要求页数<strong>已知且为正</strong>，应使用 `pages.gt(0).fillna(False)` 明确表达。本流程没有使用该过滤条件：它在已接纳作业中保留缺失页数，让报告披露测量不完整的情况。
+
+### 左连接也会放大行数
+
+对非缺失键 k，令 m(k) 为查找表中匹配的行数。本流程的查找键不允许缺失，因此对缺失扫描键定义 m(NA)=0。左连接为每次匹配输出一行，无匹配则输出一条未匹配行：
+
+$$
+n_{\mathrm{joined}}=\sum_{i=1}^{n}\max\{1,m(k_i)\}.
+$$
+
+如果查找键唯一，左连接后的每个输入扫描恰好出现一次。没有这个限制，重复站点就可能放大作业数与页数总量。`validate='many_to_one'` 检查右表键唯一，同时允许左表站点重复。`indicator` 列随后区分匹配和未匹配记录。关系验证与匹配状态回答不同问题。[合并验证与标记](https://pandas.pydata.org/pandas-docs/version/2.2.3/reference/api/pandas.merge.html)
+
+pandas 还会让空键匹配空键，不同于通常的 SQL 等值连接行为。本例查找表禁止缺失站点键和缺失区域，因此缺失站点的扫描不会通过这种匹配获得区域。缺失扫描站点被明确拒绝，不会先填成可能意外连接的统一“未知”键。
+
+### 分组报告必须说清分母
+
+对已接纳区域 g，A_g 包含该区域的扫描行，K_g 是其中页数已知的子集。定义作业数 J_g、已测数 M_g 和已观测页数小计 T_g：
+
+$$
+J_g=|A_g|,\qquad M_g=|K_g|,\qquad
+T_g=\begin{cases}\sum_{i\in K_g}p_i&M_g>0,\\\mathrm{NA}&M_g=0.\end{cases}
+$$
+
+M_g 为正时，均值是 `T_g/M_g`，否则缺失。`size()` 数行，`count()` 数非缺失页数，`sum(min_count=1)` 让全缺失组仍然缺失，而不是赋成零。[分组求和参考](https://pandas.pydata.org/pandas-docs/version/2.2/reference/api/pandas.core.groupby.SeriesGroupBy.sum.html)说明了这个最少已知值条件。小计不表示未测扫描没有页数。
+
+<h2 id="implementation">先连接，记录拒绝原因，再聚合</h2>
+
+完整示例在 Python 3.12 上使用 pandas 2.2.3。文本列须使用 pandas `string` dtype，页数须为可空 `Int64`；函数不会猜测字符串或浮点数应怎样转换。允许空表，但每张表至多 10,000 行。已知页数须在零到一百万之间，这也保证所有观测小计都安全落在有符号 64 位范围内。
+
+扫描 ID 须存在、非空且唯一；查找表站点与区域须存在且非空。重复站点键会使合并验证失败，即便该重复项没有在当前批次中用到。扫描可以具有缺失或未知站点 ID。返回的 `accepted`、`rejected` 在各自分区内保持扫描顺序，汇总表按区域排序；未使用的查找区域不会被凭空补成零作业组。
+
+```python
+import pandas as pd
+
+
+def schema(frame, names, integer_columns=()):
+    if type(frame) is not pd.DataFrame or not frame.columns.is_unique or set(frame.columns) != set(names):
+        raise ValueError('unexpected or duplicate columns')
+    if len(frame) > 10000:
+        raise ValueError('teaching tables are limited to 10000 rows')
+    out = frame.loc[:, list(names)].copy(deep=True)
+    for name in names:
+        if name in integer_columns:
+            if out[name].dtype != pd.Int64Dtype():
+                raise ValueError('pages must use nullable Int64 dtype')
+            known = out[name].dropna()
+            if ((known < 0) | (known > 1000000)).any():
+                raise ValueError('known page counts must be in [0,1000000]')
+        elif not isinstance(out[name].dtype, pd.StringDtype):
+            raise ValueError('text columns must use pandas string dtype')
+    return out
+
+
+def summarize_scans(scans, stations):
+    scans = schema(scans, ('scan_id', 'station', 'pages'), ('pages',))
+    stations = schema(stations, ('station', 'zone'))
+    if scans['scan_id'].isna().any() or scans['scan_id'].eq('').any() or scans['scan_id'].duplicated().any():
+        raise ValueError('scan IDs must be present, nonempty and unique')
+    for column in ('station', 'zone'):
+        if stations[column].isna().any() or stations[column].eq('').any():
+            raise ValueError('station lookup keys and zones must be present and nonempty')
+    joined = scans.merge(stations, on='station', how='left', sort=False,
+                         validate='many_to_one', indicator=True)
+    matched = joined['_merge'].eq('both')
+    accepted = joined.loc[matched, ['scan_id', 'station', 'pages', 'zone']].copy()
+    rejected = joined.loc[~matched, ['scan_id', 'station', 'pages']].copy()
+    rejected['reason'] = 'unknown_station'
+    rejected.loc[rejected['station'].isna(), 'reason'] = 'missing_station'
+    groups = accepted.groupby('zone', sort=True, observed=True, dropna=False)
+    summary = pd.DataFrame({
+        'jobs': groups.size(),
+        'measured': groups['pages'].count(),
+        'observed_pages': groups['pages'].sum(min_count=1),
+        'mean_pages': groups['pages'].mean(),
+    }).reset_index()
+    return {'accepted': accepted.reset_index(drop=True),
+            'rejected': rejected.reset_index(drop=True), 'summary': summary}
+
+
+def records(frame):
+    # Stable display only; the returned DataFrames retain nullable dtypes.
+    return [tuple(None if pd.isna(v) else v for v in row)
+            for row in frame.itertuples(index=False, name=None)]
+
+
+def main():
+    scans = pd.DataFrame({
+        'scan_id': pd.array(['s1','s2','s3','s4','s5','s6','s7'], dtype='string'),
+        'station': pd.array(['n','n','s','s','e','gone',None], dtype='string'),
+        'pages': pd.array([10,None,0,6,None,8,4], dtype='Int64'),
+    })
+    stations = pd.DataFrame({
+        'station': pd.array(['n','s','e'], dtype='string'),
+        'zone': pd.array(['A','B','C'], dtype='string'),
+    })
+    result = summarize_scans(scans, stations)
+    print('accepted IDs:', result['accepted']['scan_id'].tolist())
+    print('rejected:', records(result['rejected']))
+    print('summary columns:', result['summary'].columns.tolist())
+    print('summary:', records(result['summary']))
+    left = pd.Series([10,20], index=['a','b'], dtype='Int64')
+    right = pd.Series([1,2], index=['b','a'], dtype='Int64')
+    print('label-aligned sum:', (left + right).to_dict())
+    print('positive-or-unknown:', scans['pages'].gt(0).tolist())
+    try:
+        bool(pd.NA)
+    except TypeError:
+        print('missing truth value: ambiguous')
+    null_left = pd.DataFrame({'key': pd.array([None], dtype='string')})
+    null_right = pd.DataFrame({'key': pd.array([None], dtype='string')})
+    print('pandas null-key matches:', len(null_left.merge(null_right, on='key')))
+    duplicate = pd.concat([stations, stations.iloc[:1]], ignore_index=True)
+    try:
+        summarize_scans(scans, duplicate)
+    except pd.errors.MergeError:
+        print('duplicate lookup: rejected')
+
+
+if __name__ == '__main__':
+    main()
+```
+
+输出：
+
+```text
+accepted IDs: ['s1', 's2', 's3', 's4', 's5']
+rejected: [('s6', 'gone', 8, 'unknown_station'), ('s7', None, 4, 'missing_station')]
+summary columns: ['zone', 'jobs', 'measured', 'observed_pages', 'mean_pages']
+summary: [('A', 2, 1, 10, 10.0), ('B', 2, 2, 6, 3.0), ('C', 1, 0, None, None)]
+label-aligned sum: {'a': 12, 'b': 21}
+positive-or-unknown: [True, <NA>, False, True, <NA>, True, True]
+missing truth value: ambiguous
+pandas null-key matches: 1
+duplicate lookup: rejected
+```
+
+区域 A 有两个作业，但只有一次已知测量。已观测小计与已测均值都是十，并没有给未测作业赋零页。区域 B 包含实际零和六，所以小计为六、均值为三。区域 C 有一个作业，没有已知测量，因此小计和均值都保持缺失。
+
+汇总表构造器组合了以区域为索引的 Series。pandas 先按标签对齐，再由 `reset_index` 把区域变成普通列。这是有用的对齐，不同于仅因长度相同就把两个无关 Series 相加。`records` 只在稳定显示时把缺失标记换成 `None`，返回的 DataFrame 仍保留可空 dtype。
+
+两种拒绝原因互不重叠，每个输入行恰好进入一个输出分区。因此，已接纳行数等于汇总作业数之和，已接纳加拒绝等于输入行数。这些是有用的审计不变量，但不能证明站点目录正确或及时。
+
+设扫描表有 n 行、查找表有 k 行、报告有 g 个区域。通过关系验证后，合并结果的大小保持为 n 的线性量级。通常的哈希连接与分组成本模型给出期望 `O(n+k+g*log(g))` 工作量，包含分组排序，中间表为线性大小。这是在哈希和固定大小值假设下的算法模型，不是 pandas API 的延迟保证。字符串哈希、dtype、分配与实现细节都会影响真实成本。没有关系限制时，高度重复键的连接仅输出本身就可能增长到平方量级。
+
+<h2 id="limitations">算术正确，也可能汇总了错误的样本范围</h2>
+
+均值只报告已接纳且已测量的扫描。没有关于缺失测量与拒绝站点的额外假设，它不能估计所有扫描。丢掉拒绝行又不报告，会隐藏这种选择；把未知页数填成零，则是在回答另一道题。
+
+查找表没有生效日期。如果站点随时间改变区域，需要时间相关的关系，而不是这种静态键匹配。扫描 ID 唯一也是已声明的应用规则；另一份数据可能有意为一次扫描保存多个事件，需要复合键。理解含义之前，不要用 `drop_duplicates()` 来“修复”意外重复。
+
+函数复制输入，并在自己持有的表上使用明确的 `.loc` 赋值，不依赖链式赋值去修改某个更早的视图。它也不为任意嵌套 object 列定义通用存储归属保证，因为模式排除了这些列。迁移到其他 pandas 版本，需要检查实际使用的 dtype 与复制约定。
+
+这是内存中的批量报告，不是数据库事务，也不是实时监控。文件解析、站点名协调、填补规则选择，以及后续模型特征的训练/测试泄漏防范，仍是另外的决定。DataFrame 看起来整洁，不能证明这些决定正确。
+
+<h2 id="exercises">解释汇总之前，先核对记录</h2>
+
+1. <strong>预测标签对齐。</strong>Series L 为 `a:10,b:20`，R 按顺序保存 `b:1,a:2`。L+R 是什么？为什么不是 11 和 22？
+
+<details>
+<summary>匹配标签，不匹配位置</summary>
+
+<strong>答案：</strong>结果是 `a:12,b:21`。尽管存储顺序不同，pandas 仍把同标签的值相加。按位置的数组加法会把第一项、第二项分别配对，那是另一种操作。
+
+</details>
+
+2. <strong>发现重复查找键。</strong>两条扫描记录引用站点 n，查找表却意外包含两条 n。未检查的合并会输出多少匹配行？本例会怎样？
+
+<details>
+<summary>应用关系限制</summary>
+
+<strong>答案：</strong>会输出四条匹配行，每条扫描分别配上两条查找记录。本例的 `validate='many_to_one'` 改为抛出 `MergeError`。只看合并标记会发现四条都已匹配，却不能说明关系已经失效。
+
+</details>
+
+3. <strong>区分未测和零。</strong>一个区域的两个已接纳作业，页数为 `[0,NA]`。给出作业数、已测数、观测小计与已测均值，再考虑 `[NA,NA]`。
+
+<details>
+<summary>把分母留在报告里</summary>
+
+<strong>答案：</strong>`[0,NA]` 对应 2、1、0、0；`[NA,NA]` 对应 2、0、缺失、缺失。`min_count=1` 避免全缺失小计看起来像实际测得零。
+
+</details>
+
+4. <strong>检查空连接键。</strong>为什么程序拒绝查找表中的空站点键，而不直接假设它不会匹配空扫描键？
+
+<details>
+<summary>明确使用 pandas 的语义</summary>
+
+<strong>答案：</strong>pandas 会让空连接键相互匹配，空查找键可能因此给无法识别的站点分配区域。拒绝空查找键、另行分类缺失扫描键，才能落实预定规则，不能只依赖 SQL 直觉。
+
+</details>
+
+<h2 id="research">带标签计算与关系检查相互补充</h2>
+
+pandas 的[数据结构](https://pandas.pydata.org/pandas-docs/version/2.2.3/user_guide/dsintro.html)、[合并](https://pandas.pydata.org/pandas-docs/version/2.2.3/user_guide/merging.html)和[缺失数据](https://pandas.pydata.org/pandas-docs/version/2.2.3/user_guide/missing_data.html)指南描述三种不同约定：标签怎样对齐数值、键怎样形成记录对，以及未知值怎样传播。可靠的表格流程需要说明三者，分组聚合还需明确分母与缺失值规则。
+
+可与主要按位置运算的 [NumPy 数组](/zh/wiki/numpy-arrays/)对照，也可联系同样重视键身份与重复次数的[数据结构](/zh/wiki/data-structures/)。将表转成模型输入之前，应核对行身份、特征顺序、查找表时间，以及哪些记录参与了每个统计量。这些检查通常比缩短方法调用链更重要。

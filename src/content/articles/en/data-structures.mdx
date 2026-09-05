@@ -1,0 +1,208 @@
+---
+{"topic":"data-structures","locale":"en","title":"Data structures: order, identity and the cost of stale work","description":"Choose containers by their operations, then build and verify a versioned priority queue with explicit cancellation and memory costs.","kind":"concept","level":"intermediate","sources":["python-datastructures-3-12","python-heapq-3-12","python-collections-3-12","mit-data-structures-2020"],"version":1,"review":"checked","reviewRecord":"data-structures","reviewedAt":"2026-09-05","reviewMethod":"Codex technical check: primary-source locations, original runnable models, independent mathematical and computational references, bilingual review and second-agent cross-checks; not independent human peer review."}
+---
+
+<h2 id="intuition">Choose the operation before the container</h2>
+
+An indexing service has three pending jobs. One job becomes urgent; another is cancelled. “Store the jobs in a list” is easy. “Always take the most urgent current job, with predictable ties” is a more useful specification.
+
+A data structure combines a representation with operations that preserve its rules. A queue is an interface: take items in arrival order. A priority queue is a different interface: take the smallest or largest priority. Neither interface requires a particular Python container. The [MIT data-structures lecture](https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/79a07dc1cb47d76dae2ffedc701e3d2b_MIT6_006S20_lec2.pdf) separates the operations an interface promises from the representation used to implement them.
+
+We will build one small priority queue using a heap and a dictionary, then use a bounded deque for recent history. Each container has a separate job. The example schedules labels; it does not launch processes or connect to an indexing service.
+
+<h2 id="theory">Order, identity and validity are different rules</h2>
+
+### Common choices in Python
+
+| Need | Useful structure | What to remember |
+|---|---|---|
+| Read item i; append a batch result | `list` | Indexing is constant time in the usual array model; middle/front changes move references. |
+| Keep a fixed record of fields | `tuple` | Its slots cannot be reassigned; an object inside a slot may still be mutable. |
+| Track whether an ID has appeared | `set` | Stores membership, not a meaningful sorted order. Keys must be hashable. |
+| Map an ID to its current record | `dict` | Keys are unique; insertion order is not priority order. |
+| Add and remove at both ends | `deque` | Good for FIFO work; arbitrary middle access is not its strength. |
+| Repeatedly extract a minimum | `heapq` over a list | Only the root is guaranteed to be minimal; the list is not fully sorted. |
+
+A Python list stores references to objects; it is not the same thing as a packed numerical tensor. A tuple containing a list is not a deeply frozen record and cannot be used as a dictionary key. More generally, hashability requires a stable hash consistent with equality, not merely a type name that sounds immutable. In the example, IDs are nonempty strings, priorities are integers, and queue entries contain only these values and a sequence number. [Python data-structures tutorial](https://docs.python.org/3.12/tutorial/datastructures.html)
+
+List `append` and end `pop` have amortized constant cost in the dynamic-array model. That means occasional expensive resizing is spread over a sequence of operations; it does not promise constant latency for each call. For a simple doubling design, all copied capacities before reaching N items obey:
+
+$$1+2+4+\cdots+2^k<2^{k+1}=O(N).$$
+
+Together with N ordinary writes, this gives linear total work over N appends. The doubling argument explains amortization; it is not a claim that CPython uses exactly that growth factor. Repeated `pop(0)` on a list shifts the remaining elements and can take quadratic total work. A deque supports efficient end operations; a full `deque(maxlen=k)` discards old items from the opposite end when new items are appended. That makes it suitable for a short history, not for pending work that must never be dropped. [MIT notes](https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/79a07dc1cb47d76dae2ffedc701e3d2b_MIT6_006S20_lec2.pdf), [deque documentation](https://docs.python.org/3.12/library/collections.html#collections.deque)
+
+### A heap orders entries; a dictionary identifies the current version
+
+For a zero-indexed min-heap, each existing child is no smaller than its parent:
+
+$$h_i\le h_{2i+1},\qquad h_i\le h_{2i+2}.$$
+
+Following parent links proves that the root is a minimum. Removing that root and restoring the invariant takes logarithmically many heap comparisons. The invariant does not order siblings or unrelated branches. Python's `heapify` builds a heap in linear time, whereas inserting every element separately has a logarithmic factor in its general upper bound. [heapq documentation](https://docs.python.org/3.12/library/heapq.html)
+
+Our heap entries are `(priority, serial, ID)`. Lower priorities run first. Every successful `put` gets a new serial, including a replacement with the same priority. Thus a replacement goes behind already-pending jobs with that priority. Serials never repeat within a queue, so heap comparisons never need to compare IDs after equal priorities and serials.
+
+The dictionary A holds one current `(priority, serial)` pair per active ID. A heap entry is live exactly when it matches that pair:
+
+$$\operatorname{live}(p,s,k)\iff k\in A\ \land\ A[k]=(p,s).$$
+
+Updating an ID inserts a fresh entry and changes A; the old heap entry becomes stale. Cancelling removes the dictionary entry. We do not search the heap to delete an arbitrary item, and we do not mutate a priority in place, which could break the heap invariant.
+
+Why is extraction correct? Every active record has exactly one matching heap entry. `pop` repeatedly removes the heap minimum and discards stale versions. When it finds a live entry, no smaller live entry can remain: such an entry would have preceded it in the heap's extraction order. If the heap is exhausted, no active record remains. Compaction preserves the same live entries and serials, so it preserves future results. The official heap documentation discusses the same general priority-update problem; the version-matching implementation below uses immutable entries instead of marking a mutable entry as removed.
+
+<h2 id="implementation">A current-record table beside the heap</h2>
+
+Run this complete program with Python 3.12. `put` returns the new serial. `cancel` returns whether a live ID was removed. `pop` returns `(ID, priority, serial)` or `None`; it never returns a stale version. `sizes` reports **live records first, physically stored heap entries second**. `compact` rebuilds both containers and returns the number of discarded heap entries. Input validation occurs before changing state. The underscored containers are internal; mutating them externally would void the invariants.
+
+```python
+import heapq
+from collections import deque
+
+
+class WorkQueue:
+    """Single-threaded queue; lower integer priorities run first."""
+    def __init__(self):
+        self._heap = []
+        self._active = {}
+        self._next = 0
+
+    @staticmethod
+    def _key(key):
+        if type(key) is not str or not key:
+            raise ValueError('task ID must be a nonempty string')
+
+    def put(self, key, priority):
+        self._key(key)
+        if type(priority) is not int:
+            raise ValueError('priority must be an integer, not bool')
+        serial = self._next
+        self._next += 1
+        self._active[key] = (priority, serial)
+        heapq.heappush(self._heap, (priority, serial, key))
+        return serial
+
+    def cancel(self, key):
+        self._key(key)
+        return self._active.pop(key, None) is not None
+
+    def pop(self):
+        while self._heap:
+            priority, serial, key = heapq.heappop(self._heap)
+            if self._active.get(key) == (priority, serial):
+                del self._active[key]
+                return key, priority, serial
+        return None
+
+    def compact(self):
+        old_size = len(self._heap)
+        active = {key: entry for key, entry in self._active.items()}
+        heap = [(priority, serial, key)
+                for key, (priority, serial) in active.items()]
+        heapq.heapify(heap)
+        self._active, self._heap = active, heap
+        return old_size - len(heap)
+
+    def sizes(self):
+        return len(self._active), len(self._heap)
+
+
+def main():
+    queue = WorkQueue()
+    history = deque(maxlen=2)
+    queue.put('embed', 4)
+    queue.put('index', 2)
+    queue.put('rerank', 2)
+    queue.put('embed', 1)
+    print('live / stored:', queue.sizes())
+    print('cancel index:', queue.cancel('index'))
+    print('removed by compaction:', queue.compact())
+    while (task := queue.pop()) is not None:
+        history.append(task)
+    print('completed:', tuple(history))
+    print('empty:', queue.pop(), queue.sizes())
+    queue.put('first', 5)
+    queue.put('second', 5)
+    queue.put('first', 5)
+    print('replacement tie:', queue.pop(), queue.pop())
+    history.append(('later', 0, 99))
+    print('bounded history:', tuple(history))
+    print('cancel missing:', queue.cancel('missing'))
+
+
+if __name__ == '__main__':
+    main()
+```
+
+Output:
+
+```text
+live / stored: (3, 4)
+cancel index: True
+removed by compaction: 2
+completed: (('embed', 1, 3), ('rerank', 2, 2))
+empty: None (0, 0)
+replacement tie: ('second', 5, 5) ('first', 5, 6)
+bounded history: (('rerank', 2, 2), ('later', 0, 99))
+cancel missing: False
+```
+
+Initially three jobs are live but four entries are stored, because `embed` has two versions. After cancelling `index`, compaction discards two stale entries. In the later tie, `first` was replaced after `second`, so `second` runs first. The history deque deliberately keeps only its two newest records.
+
+### Account for stored work, not just live jobs
+
+Let H be the physical heap length and L the live dictionary size. Under expected constant-time hash lookup and constant-time integer comparisons, `put` uses `O(log(H+2))` heap comparisons; its list-allocation cost is amortized. `cancel` uses expected constant dictionary work. A `pop` that removes t stale entries before one live entry uses `O(1+(t+1)*log(H+1))` comparisons. An individual call may drain the entire stale heap, even when L is zero. Over a sequence, each inserted heap entry is extracted at most once or discarded by compaction.
+
+Compaction's new list construction and `heapify` cost `O(1+L)`. That is not the whole Python operation: the old heap must be released, and a dictionary can retain allocated capacity after deletions. If P is the dictionary's physical storage that must be scanned or released, this implementation costs `O(1+H+P+L)` for compaction, with `O(1+H+P+L)` transient storage slots while rebuilding. Without compaction, memory follows retained heap entries and dictionary capacity, not just L. As a simple conservative bound, both are at most linear in the number of submissions since creation.
+
+These are container-operation bounds. Hashing a long new string, comparing very large integers, allocation and object storage add their own costs. Hash-table constant-time behavior is conditional on hashing and load assumptions; collisions can make lookup linear in the table's entries. No timing benchmark is needed to establish that repeatedly updating one live job can leave many stale records.
+
+<h2 id="limitations">The interface should expose its tradeoffs</h2>
+
+Lazy deletion trades cheap cancellation for deferred cleanup and memory. It is useful when extraction or periodic compaction will reclaim old entries. It is a poor default if a service needs a strict bound on the latency of every extraction. An indexed heap can support direct updates, but it must maintain an additional ID-to-position invariant through every swap.
+
+This queue is single-threaded and in memory. Several container operations together are not one atomic transaction, even if an individual built-in operation happens to be safe under a particular interpreter. It has no persistence, fairness guarantee between different priorities, retry policy or task execution. A stream of urgent submissions can delay a low-priority job indefinitely.
+
+Container choice also affects semantics. A set discards multiplicity; a dictionary replacement discards the old value unless another structure keeps it; a bounded deque silently forgets old history on append. Decide whether duplicate IDs mean a replacement, a repeated observation or a distinct task before choosing a key. The example chooses replacement and states its tie rule explicitly.
+
+<h2 id="exercises">Predict the next operation</h2>
+
+1. **Live does not mean stored.** Start empty, update the same ID ten times, then cancel it. What are the two sizes before extraction or compaction?
+
+<details>
+<summary>Count versions separately</summary>
+
+<strong>Answer:</strong> There are zero live records and ten stored heap entries: `(0,10)`. Each successful `put` inserted one version; cancellation removed only the current dictionary entry. `pop` can then discard all ten entries before returning `None`.
+
+</details>
+
+2. **Read the tie rule.** Submit A with priority 3, submit B with priority 3, then replace A with priority 3. Which runs first?
+
+<details>
+<summary>Use the current serial</summary>
+
+<strong>Answer:</strong> B runs first. A's replacement has a newer serial and its original entry is stale. If a product needs replacement to retain the original arrival position, it requires a different contract and separate handling of version identity.
+
+</details>
+
+3. **Pick a FIFO representation.** Why can removing N items with repeated list `pop(0)` take quadratic work? Would a bounded deque be safe for jobs that must all run?
+
+<details>
+<summary>Track movement and eviction</summary>
+
+<strong>Answer:</strong> Front removal shifts approximately N−1, N−2, …, 0 references, whose sum is quadratic. A deque avoids those shifts. An unbounded deque is the appropriate FIFO starting point; a full bounded deque can evict pending work when appending, so its capacity policy must not be mistaken for harmless storage optimization.
+
+</details>
+
+4. **Check immutability.** Can `([1,2],)` serve as a dictionary key? What about `('job',7)`?
+
+<details>
+<summary>Inspect the contained values</summary>
+
+<strong>Answer:</strong> The first tuple contains an unhashable list and cannot be a key, even though the tuple's slot cannot be reassigned. The second contains a string and an integer and is hashable. A tuple does not recursively freeze the objects it references.
+
+</details>
+
+<h2 id="research">Interfaces make algorithmic costs visible</h2>
+
+The [MIT sequence-interface analysis](https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/79a07dc1cb47d76dae2ffedc701e3d2b_MIT6_006S20_lec2.pdf) compares arrays, linked lists and dynamic arrays by the operations they support. It is a useful habit: first write the required operations and invariants, then compare implementations under the expected workload. “A linked structure is faster” or “hashing is constant time” omits the operation and its conditions.
+
+The [Python tutorial](https://docs.python.org/3.12/tutorial/datastructures.html), [heap documentation](https://docs.python.org/3.12/library/heapq.html) and [deque reference](https://docs.python.org/3.12/library/collections.html#collections.deque) connect these abstractions to concrete language behavior. In AI work, the same choices appear in [search frontiers](/en/wiki/uniform-cost-search/), ID deduplication and the tables used by [dynamic programming](/en/wiki/recursion-dynamic-programming/). Changing a container is safe only when it preserves the algorithm's intended order, identity and update rules.

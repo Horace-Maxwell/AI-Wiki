@@ -13,4 +13,6 @@ Their original copyright and license texts are in the corresponding `vendor/edit
 
 JavaScript dependencies are locked in `package-lock.json`; their licenses remain in their distributed packages. Generated builds contain assets from those dependencies, including KaTeX fonts and Pagefind. `design/` contains the design images approved for this project.
 
+Python packages used by the authored NumPy and pandas examples are pinned, including runtime dependencies, in `requirements-examples.txt`. Their licenses remain with the installed distributions. These examples call the public APIs; they do not copy the libraries' source implementations. The packages are installed for checks and reader exercises, and are not bundled into the static website or the 12 standard-library project archives.
+
 The private repository does not currently grant a general open-source or content-reuse license for the original project material. A publication license can be selected as part of a later release task; third-party license obligations remain applicable.

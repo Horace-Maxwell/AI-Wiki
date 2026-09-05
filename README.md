@@ -2,11 +2,11 @@
 
 人工智能双语百科。用原理、历史证据、可运行的小实验和练习，把一个概念讲清楚，再连接到下一步。
 
-**当前是建设中的预览版，尚未完成千篇百科。** 目录包含 24 卷、1,000 个独立主题；当前有 198 个主题的 396 篇中英文正文，均附检查范围明确的 AI 技术记录。目录条目不计作已完成文章，自动检查通过也不等于专家审校完成。实际数量见 [覆盖报告](docs/coverage.json)，后续任务见 [建设记录](docs/PROGRESS.md)。
+**当前是建设中的预览版，尚未完成千篇百科。** 目录包含 24 卷、1,000 个独立主题；当前有 206 个主题的 412 篇中英文正文，均附检查范围明确的 AI 技术记录。目录条目不计作已完成文章，自动检查通过也不等于专家审校完成。实际数量见 [覆盖报告](docs/coverage.json)，后续任务见 [建设记录](docs/PROGRESS.md)。
 
 ## 本地运行
 
-需要 Node.js 26.7.0（当前验证环境）、npm，以及 Python 3.10+。项目练习只依赖 Python 标准库。
+网站使用 Node.js 26.7.0（当前验证环境）与 npm。完整正文的 Python 检查使用 Python 3.12 及锁定的数值库；12 个项目练习仍只依赖 Python 标准库。构建和阅读静态网站不需要安装这些 Python 第三方包。
 
 ```sh
 npm ci
@@ -23,6 +23,16 @@ npm run preview
 静态产物在 `dist/`。可直接部署到支持目录索引的静态主机；无需账号、数据库或模型 API。此仓库没有配置公开部署。
 
 ## 检查
+
+先为正文中的真实 NumPy / pandas 示例准备隔离环境：
+
+```sh
+python3 -m venv .venv         # 使用 Python 3.12
+source .venv/bin/activate
+python -m pip install -r requirements-examples.txt
+```
+
+NumPy 1.26.4、pandas 2.2.3 和传递依赖均固定版本，GitHub Actions 使用同一清单。这是示例的复现环境，不是关于最新库版本的声明。
 
 ```sh
 npm run check                  # Astro / TypeScript
@@ -62,6 +72,6 @@ CI 使用 Playwright Chromium。首次在 CI 环境安装浏览器时运行 `npx
 
 ## English
 
-AI Wiki is a work-in-progress, bilingual reference built with Astro, MDX, React islands, KaTeX, and Pagefind. It currently contains a 1,000-topic directory, 198 bilingual topics (396 locale articles), 24 computed teaching labs, and 12 downloadable Python baselines. These counts must not be described as a finished 1,000-article encyclopedia. The full-edition release gate intentionally remains closed.
+AI Wiki is a work-in-progress, bilingual reference built with Astro, MDX, React islands, KaTeX, and Pagefind. It currently contains a 1,000-topic directory, 206 bilingual topics (412 locale articles), 24 computed teaching labs, and 12 downloadable Python baselines. These counts must not be described as a finished 1,000-article encyclopedia. The full-edition release gate intentionally remains closed.
 
 Run `npm ci`, `npm run build`, and `npm run dev`, then open `/en/`. No login or paid API is required. All third-party editorial reference files retain their original licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).

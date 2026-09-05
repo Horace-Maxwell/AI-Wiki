@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "dataframes": ["python-ai", "data-structures"],
+  "numpy-arrays": ["python-ai", "matrix-multiplication"],
+  "recursion-dynamic-programming": ["python-ai", "data-structures"],
+  "data-structures": ["python-ai"],
+  "algorithms-complexity": ["python-ai"],
+  "python-ai": [],
+  "umap": ["knn", "cross-entropy", "gradient-descent"],
+  "tsne": ["kl-divergence", "gradient-descent"],
   "nmf": ["matrix-multiplication", "linear-regression"],
   "ica": ["independence", "covariance-correlation", "pca"],
   "kernel-pca": ["pca", "kernel-trick"],
@@ -198,6 +206,28 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["dataframes", "debugging-models"],
+  ["dataframes", "testing-numerical-code"],
+  ["numpy-arrays", "backpropagation"],
+  ["numpy-arrays", "linear-regression"],
+  ["numpy-arrays", "dataframes"],
+  ["recursion-dynamic-programming", "uniform-cost-search"],
+  ["data-structures", "uniform-cost-search"],
+  ["data-structures", "recursion-dynamic-programming"],
+  ["algorithms-complexity", "vectorization"],
+  ["algorithms-complexity", "profiling"],
+  ["algorithms-complexity", "recursion-dynamic-programming"],
+  ["algorithms-complexity", "data-structures"],
+  ["python-ai", "git-reproducibility"],
+  ["python-ai", "environments"],
+  ["python-ai", "data-formats"],
+  ["python-ai", "overfitting"],
+  ["python-ai", "supervised-learning"],
+  ["umap", "unsupervised-learning"],
+  ["umap", "spectral-clustering"],
+  ["tsne", "unsupervised-learning"],
+  ["tsne", "umap"],
+  ["tsne", "pca"],
   ["nmf", "matrix-factorization-recsys"],
   ["nmf", "sparse-autoencoders"],
   ["nmf", "pca"],

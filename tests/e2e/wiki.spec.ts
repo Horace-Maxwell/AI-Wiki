@@ -237,6 +237,43 @@ test('cluster evaluation and representation methods preserve bilingual reading a
   expect(errors).toEqual([]);
 });
 
+test('computing foundations and manifold methods preserve bilingual reading and numerical models', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["tsne", "只满足所述驻点停止条件；实际另一初始化的 KL 更低。", 4], ["umap", "0.64，使用模糊并集，之后不做全局归一化。", 4], ["python-ai", "列出的改变都不允许：倒序 CSV 行或修改留出标签。", 4], ["algorithms-complexity", "非空输入随 n 增长时为 Theta(n)。", 4], ["data-structures", "(0,10)：没有活跃记录，但堆内存储十项。", 3], ["recursion-dynamic-programming", "不能；上一步影响合法后续，必须在状态中表示。", 4], ["numpy-arrays", "向量按 (1,3) 对齐，两个单例轴分别扩展。", 2], ["dataframes", "2、1、0、0", 2]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'numpy-arrays') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-numpy-arrays-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'dataframes') await page.screenshot({ path: '/tmp/ai-wiki-dataframes-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('ndarray');
+  await page.locator('.search-results a[href="/zh/wiki/numpy-arrays/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/numpy-arrays\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/dataframes/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/dataframes\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

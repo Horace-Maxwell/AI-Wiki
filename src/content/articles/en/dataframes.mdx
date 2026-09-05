@@ -1,0 +1,221 @@
+---
+{"topic":"dataframes","locale":"en","title":"Dataframes: labels, missing values and validated joins","description":"Build a pandas report that validates join cardinality, accounts for every scan and distinguishes missing measurements from zeros.","kind":"concept","level":"intermediate","sources":["pandas-dsintro-2-2-3","pandas-merge-2-2-3","pandas-missing-2-2-3","pandas-groupby-sum-2-2"],"version":1,"review":"checked","reviewRecord":"dataframes","reviewedAt":"2026-09-05","reviewMethod":"Codex technical check: primary-source locations, original runnable models, independent mathematical and computational references, bilingual review and second-agent cross-checks; not independent human peer review."}
+---
+
+<h2 id="intuition">A table has identities, not just positions</h2>
+
+A scanning log records a scan ID, a station and a page count. A second table assigns each station to a zone. We want a zone report without silently duplicating scans, losing unmatched records or turning unknown page counts into zeros.
+
+A pandas `DataFrame` is a labeled two-dimensional structure whose columns can have different dtypes. Labels influence arithmetic and construction, while joins introduce relationships between tables. A plausible-looking number can be wrong because records were aligned by the wrong identity long before aggregation. The [data-structures guide](https://pandas.pydata.org/pandas-docs/version/2.2.3/user_guide/dsintro.html) describes this label alignment explicitly.
+
+Our pipeline has one reporting policy: only scans with a known station enter the zone report. Missing page counts remain among those accepted scans. Unmatched and missing station IDs go into a separate rejection table, with different reasons. No record disappears without an accounting entry.
+
+<h2 id="theory">State the schema and the relationship</h2>
+
+### Labels can align data that appear in a different order
+
+Consider a Series with values 10 and 20 at labels `a,b`, and another with values 1 and 2 at labels `b,a`. Their sum is `a:12, b:21`, because pandas matches labels, not physical positions. With different label sets, alignment may introduce missing values. Converting both to unlabeled arrays would change that operation to positional arithmetic.
+
+Use `.loc` for label-based selection and `.iloc` for positional selection. An index is not automatically a validated primary key: duplicate row labels are possible. Here `scan_id` is a separate, required unique column; the input index has no business meaning. The column-to-column merge ignores that index, and outputs receive fresh row positions. [Label alignment](https://pandas.pydata.org/pandas-docs/version/2.2.3/user_guide/dsintro.html), [merge API](https://pandas.pydata.org/pandas-docs/version/2.2.3/reference/api/pandas.merge.html)
+
+### Missing, zero and false are different values
+
+The nullable `Int64` dtype holds integer page counts together with `pd.NA`. It is different from a plain NumPy `int64` column. Zero means a measured zero-page scan; missing means the page count is unknown. The comparison `pages > 0` can therefore contain true, false and unknown results. Converting `pd.NA` itself to a Python boolean raises an error because its truth value is ambiguous. Use `.isna()` to detect missingness, not `== pd.NA`. [Missing-data semantics](https://pandas.pydata.org/pandas-docs/version/2.2.3/user_guide/missing_data.html)
+
+If a rule requires positive **known** page counts, encode that policy explicitly with `pages.gt(0).fillna(False)`. The pipeline below does not apply that filter: it keeps missing page counts in accepted jobs so the report can disclose incomplete measurement.
+
+### A left join can multiply rows
+
+For a nonmissing key k, let m(k) be the number of matching lookup rows. In this pipeline, define m(NA)=0 for a missing scan key because lookup keys cannot be missing. A left join emits one row per match, or one unmatched row when there is no match:
+
+$$
+n_{\mathrm{joined}}=\sum_{i=1}^{n}\max\{1,m(k_i)\}.
+$$
+
+If each lookup key is unique, every input scan appears exactly once after the left join. Without that constraint, a repeated station can multiply both job counts and page totals. `validate='many_to_one'` checks uniqueness on the right while allowing repeated stations on the left. The `indicator` column then identifies matched and unmatched records. Validation and match status answer different questions. [Merge validation and indicator](https://pandas.pydata.org/pandas-docs/version/2.2.3/reference/api/pandas.merge.html)
+
+Pandas also matches null keys to null keys, unlike the usual SQL equality-join behavior. Our lookup forbids missing station keys and missing zones, so a missing scan station cannot acquire a zone through that behavior. Missing scan stations are explicitly rejected; they are not filled with a common “unknown” key that might accidentally join.
+
+### A group report must reveal its denominator
+
+For accepted zone g, let A_g contain its scan rows and K_g the subset with known page counts. Define job count J_g, measured count M_g and observed page subtotal T_g:
+
+$$
+J_g=|A_g|,\qquad M_g=|K_g|,\qquad
+T_g=\begin{cases}\sum_{i\in K_g}p_i&M_g>0,\\\mathrm{NA}&M_g=0.\end{cases}
+$$
+
+The mean is `T_g/M_g` when M_g is positive, otherwise missing. `size()` counts rows; `count()` counts nonmissing page values. `sum(min_count=1)` leaves an all-missing group missing instead of assigning it zero. The [grouped-sum reference](https://pandas.pydata.org/pandas-docs/version/2.2/reference/api/pandas.core.groupby.SeriesGroupBy.sum.html) specifies this minimum-known-count condition. The subtotal is not a claim that unmeasured scans contained no pages.
+
+<h2 id="implementation">Join, account for rejected rows, then aggregate</h2>
+
+The complete example uses pandas 2.2.3 on Python 3.12. Text columns must use pandas `string` dtype, and pages must use nullable `Int64`; the function does not guess how strings or floats should be converted. Tables may be empty, but each is limited to 10,000 rows. Known page counts must lie between zero and one million. These bounds also keep every observed subtotal safely within signed 64-bit range.
+
+Scan IDs must be present, nonempty and unique. Lookup stations and zones must be present and nonempty. Repeated lookup station keys fail merge validation, even if the duplicate would not be used by this batch. Scans may have missing or unknown station IDs. The returned `accepted` and `rejected` tables preserve scan order within their partition; the summary is sorted by zone. Unused lookup zones are not invented as zero-job groups.
+
+```python
+import pandas as pd
+
+
+def schema(frame, names, integer_columns=()):
+    if type(frame) is not pd.DataFrame or not frame.columns.is_unique or set(frame.columns) != set(names):
+        raise ValueError('unexpected or duplicate columns')
+    if len(frame) > 10000:
+        raise ValueError('teaching tables are limited to 10000 rows')
+    out = frame.loc[:, list(names)].copy(deep=True)
+    for name in names:
+        if name in integer_columns:
+            if out[name].dtype != pd.Int64Dtype():
+                raise ValueError('pages must use nullable Int64 dtype')
+            known = out[name].dropna()
+            if ((known < 0) | (known > 1000000)).any():
+                raise ValueError('known page counts must be in [0,1000000]')
+        elif not isinstance(out[name].dtype, pd.StringDtype):
+            raise ValueError('text columns must use pandas string dtype')
+    return out
+
+
+def summarize_scans(scans, stations):
+    scans = schema(scans, ('scan_id', 'station', 'pages'), ('pages',))
+    stations = schema(stations, ('station', 'zone'))
+    if scans['scan_id'].isna().any() or scans['scan_id'].eq('').any() or scans['scan_id'].duplicated().any():
+        raise ValueError('scan IDs must be present, nonempty and unique')
+    for column in ('station', 'zone'):
+        if stations[column].isna().any() or stations[column].eq('').any():
+            raise ValueError('station lookup keys and zones must be present and nonempty')
+    joined = scans.merge(stations, on='station', how='left', sort=False,
+                         validate='many_to_one', indicator=True)
+    matched = joined['_merge'].eq('both')
+    accepted = joined.loc[matched, ['scan_id', 'station', 'pages', 'zone']].copy()
+    rejected = joined.loc[~matched, ['scan_id', 'station', 'pages']].copy()
+    rejected['reason'] = 'unknown_station'
+    rejected.loc[rejected['station'].isna(), 'reason'] = 'missing_station'
+    groups = accepted.groupby('zone', sort=True, observed=True, dropna=False)
+    summary = pd.DataFrame({
+        'jobs': groups.size(),
+        'measured': groups['pages'].count(),
+        'observed_pages': groups['pages'].sum(min_count=1),
+        'mean_pages': groups['pages'].mean(),
+    }).reset_index()
+    return {'accepted': accepted.reset_index(drop=True),
+            'rejected': rejected.reset_index(drop=True), 'summary': summary}
+
+
+def records(frame):
+    # Stable display only; the returned DataFrames retain nullable dtypes.
+    return [tuple(None if pd.isna(v) else v for v in row)
+            for row in frame.itertuples(index=False, name=None)]
+
+
+def main():
+    scans = pd.DataFrame({
+        'scan_id': pd.array(['s1','s2','s3','s4','s5','s6','s7'], dtype='string'),
+        'station': pd.array(['n','n','s','s','e','gone',None], dtype='string'),
+        'pages': pd.array([10,None,0,6,None,8,4], dtype='Int64'),
+    })
+    stations = pd.DataFrame({
+        'station': pd.array(['n','s','e'], dtype='string'),
+        'zone': pd.array(['A','B','C'], dtype='string'),
+    })
+    result = summarize_scans(scans, stations)
+    print('accepted IDs:', result['accepted']['scan_id'].tolist())
+    print('rejected:', records(result['rejected']))
+    print('summary columns:', result['summary'].columns.tolist())
+    print('summary:', records(result['summary']))
+    left = pd.Series([10,20], index=['a','b'], dtype='Int64')
+    right = pd.Series([1,2], index=['b','a'], dtype='Int64')
+    print('label-aligned sum:', (left + right).to_dict())
+    print('positive-or-unknown:', scans['pages'].gt(0).tolist())
+    try:
+        bool(pd.NA)
+    except TypeError:
+        print('missing truth value: ambiguous')
+    null_left = pd.DataFrame({'key': pd.array([None], dtype='string')})
+    null_right = pd.DataFrame({'key': pd.array([None], dtype='string')})
+    print('pandas null-key matches:', len(null_left.merge(null_right, on='key')))
+    duplicate = pd.concat([stations, stations.iloc[:1]], ignore_index=True)
+    try:
+        summarize_scans(scans, duplicate)
+    except pd.errors.MergeError:
+        print('duplicate lookup: rejected')
+
+
+if __name__ == '__main__':
+    main()
+```
+
+Output:
+
+```text
+accepted IDs: ['s1', 's2', 's3', 's4', 's5']
+rejected: [('s6', 'gone', 8, 'unknown_station'), ('s7', None, 4, 'missing_station')]
+summary columns: ['zone', 'jobs', 'measured', 'observed_pages', 'mean_pages']
+summary: [('A', 2, 1, 10, 10.0), ('B', 2, 2, 6, 3.0), ('C', 1, 0, None, None)]
+label-aligned sum: {'a': 12, 'b': 21}
+positive-or-unknown: [True, <NA>, False, True, <NA>, True, True]
+missing truth value: ambiguous
+pandas null-key matches: 1
+duplicate lookup: rejected
+```
+
+Zone A has two jobs but only one known measurement. Its observed subtotal and measured mean are both ten; the unmeasured job has not been assigned zero pages. Zone B includes a real zero and a six, giving subtotal six and mean three. Zone C has one job and no known measurements, so both its subtotal and mean remain missing.
+
+The summary constructor combines Series indexed by zone. Pandas aligns them by that label before `reset_index` makes zone a regular column. This is useful alignment, unlike silently adding two unrelated Series just because they have the same length. The `records` helper replaces missing markers with `None` only for stable display; returned DataFrames retain their nullable dtypes.
+
+The two rejection reasons are mutually exclusive, and every input row belongs to exactly one output partition. Consequently the accepted row count equals the sum of reported job counts, and accepted plus rejected equals the input count. These are useful audit invariants. They do not prove that the station directory was correct or current.
+
+For n scan rows, k lookup rows and g reported zones, the validated relationship keeps the joined result linear in n. A conventional hash-join/grouping cost model gives expected `O(n+k+g*log(g))` work including sorted groups, with linear-sized intermediate tables. This is an algorithmic model under hashing and fixed-size-value assumptions, not a pandas API latency guarantee. String hashing, dtype choices, allocation and implementation details affect real costs. Without the relationship constraint, the join's output alone can grow quadratically for heavily duplicated keys.
+
+<h2 id="limitations">Correct arithmetic can still summarize the wrong population</h2>
+
+The mean reports only measured accepted scans. It does not estimate all scans without additional assumptions about missing measurements and rejected stations. Discarding rejected rows without reporting them would hide that selection. Filling unknown page counts with zero would answer a different question.
+
+The lookup has no effective dates. A station that changed zones over time would require a time-aware relationship rather than this static key match. Scan ID uniqueness is also a stated application rule; another dataset might intentionally contain several events for one scan and need a compound key. Avoid “fixing” unexpected duplicates with `drop_duplicates()` until their meaning is understood.
+
+The function copies its inputs and uses explicit `.loc` assignments on its owned tables. It does not depend on a chained assignment modifying some earlier view. It also does not define a general ownership guarantee for arbitrary nested object columns; those are excluded by the schema. Moving to another pandas version requires checking the actual dtype and copying contracts used there.
+
+This is an in-memory batch report, not a database transaction or a live monitor. Parsing files, reconciling station names, choosing imputation, and preventing train/test leakage in downstream model features remain separate decisions. A clean DataFrame is not evidence that those decisions were correct.
+
+<h2 id="exercises">Audit the rows before interpreting the summary</h2>
+
+1. **Predict label alignment.** Series L has `a:10,b:20`; Series R stores `b:1,a:2`. What is L+R? Why not 11 and 22?
+
+<details>
+<summary>Match labels, not positions</summary>
+
+<strong>Answer:</strong> The result is `a:12,b:21`. Pandas adds values with the same label despite their different storage order. Positional array addition would instead pair the first values and the second values, which is a different operation.
+
+</details>
+
+2. **Catch a duplicated lookup key.** Two scan rows reference station n, and the lookup accidentally contains two rows for n. How many matched rows would an unchecked join emit? What happens here?
+
+<details>
+<summary>Apply the relationship constraint</summary>
+
+<strong>Answer:</strong> It would emit four matched rows: each scan pairs with both lookup records. Here `validate='many_to_one'` raises `MergeError` instead. A merge indicator alone would mark all four as matched and would not reveal that the relationship was invalid.
+
+</details>
+
+3. **Distinguish unmeasured from zero.** A zone has two accepted jobs with page counts `[0, NA]`. Give its job count, measured count, observed subtotal and measured mean. Then consider `[NA, NA]`.
+
+<details>
+<summary>Keep the denominator visible</summary>
+
+<strong>Answer:</strong> For `[0,NA]`, the values are 2, 1, 0 and 0. For `[NA,NA]`, they are 2, 0, missing and missing. `min_count=1` prevents an all-missing subtotal from appearing as a measured zero.
+
+</details>
+
+4. **Check null join keys.** Why does the program reject null station keys in the lookup instead of assuming they never match null scan keys?
+
+<details>
+<summary>Use pandas semantics explicitly</summary>
+
+<strong>Answer:</strong> Pandas matches null join keys to one another. A null lookup key could therefore assign a zone to an unidentified station. Rejecting null lookup keys and classifying missing scan keys separately implements the intended policy instead of relying on SQL-style intuition.
+
+</details>
+
+<h2 id="research">Labeled computation and relational checks complement each other</h2>
+
+The pandas guides on [data structures](https://pandas.pydata.org/pandas-docs/version/2.2.3/user_guide/dsintro.html), [merging](https://pandas.pydata.org/pandas-docs/version/2.2.3/user_guide/merging.html) and [missing data](https://pandas.pydata.org/pandas-docs/version/2.2.3/user_guide/missing_data.html) describe three different contracts: how labels align values, how keys form row pairs, and how unknown values propagate. A reliable table workflow states all three. Grouped aggregates then need a declared denominator and missing-value policy.
+
+Compare this workflow with [NumPy arrays](/en/wiki/numpy-arrays/), whose arithmetic is primarily positional, and [data structures](/en/wiki/data-structures/), where key identity and multiplicity also matter. Before turning a table into model inputs, verify row identity, feature order, lookup timing and which records contributed to each statistic. Those checks often matter more than shortening the method chain.

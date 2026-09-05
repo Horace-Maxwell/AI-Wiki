@@ -1,0 +1,195 @@
+---
+{"topic":"numpy-arrays","locale":"zh","title":"NumPy 数组：形状、广播与存储归属","description":"用真实 NumPy 拟合向量化训练统计，并检查形状、轴、视图/副本和整数类型边界。","kind":"concept","level":"intermediate","sources":["numpy-broadcasting-1-26","numpy-copies-1-26","numpy-types-1-26","numpy-std-1-26"],"version":1,"review":"checked","reviewRecord":"numpy-arrays","reviewedAt":"2026-09-05","reviewMethod":"Codex technical check: primary-source locations, original runnable models, independent mathematical and computational references, bilingual review and second-agent cross-checks; not independent human peer review."}
+---
+
+<h2 id="intuition">数字可以没错，形状却错了</h2>
+
+三个观测各有三个特征。我们想减去每项特征的训练均值，再除以训练标准差。Python 循环可以逐值计算；NumPy 将同一计算写成数组操作，但仍须说明哪条轴表示“观测”、哪条轴表示“特征”，以及哪些值允许共享内存。
+
+`ndarray` 有形状、数据类型，以及把索引对应到存储值的布局。向量化把大量操作交给编译后的数组例程，并不会替我们选择数学运算。两种形状即便广播成功，也可能表示错误的问题。[广播指南](https://numpy.org/doc/1.26/user/basics.broadcasting.html)既解释匹配规则，也说明了输出意外变大的情况。
+
+主例在训练观测上拟合标准化变换，再将它用于新的一行。旁边的三个小计算分别暴露广播错误、共享缓冲区编辑和整数溢出。
+
+<h2 id="theory">形状、轴和 dtype 都属于接口约定</h2>
+
+### 沿观测方向归约，保留特征
+
+设 X 有 n 行和 p 个特征列。每列以 n 为分母计算经验均值、方差：
+
+$$\mu_j=\frac1n\sum_{i=1}^n X_{ij},\qquad \sigma_j^2=\frac1n\sum_{i=1}^n(X_{ij}-\mu_j)^2.$$
+
+在二维数组中，`axis=0` 沿行轴归约，每列得到一个统计量。设置 `keepdims=True` 后，该轴保留但长度为一，结果形状为 `(1,p)`。如果改成 `axis=1`，就会为每个观测计算一个统计量；省略轴则相当于对所有元素归约，不是逐特征标准化。
+
+NumPy 的 [`std` 参考](https://numpy.org/doc/1.26/reference/generated/numpy.std.html)把分母定义为 `N-ddof`。这里 `ddof=0` 是明确的预处理约定。使用 `ddof=1` 会改变尺度；两种设置都不会自动让开平方后的统计量成为总体标准差的无偏估计。
+
+常量训练列方差为零，不能除以其标准差。对转换后训练数组中精确恒定的列，本例选择尺度一：
+
+$$s_j=\begin{cases}1&\forall i,\ X_{ij}=X_{1j},\\\sigma_j&\exists i,\ X_{ij}\ne X_{1j},\end{cases}\qquad Z_{ij}=\frac{X_{ij}-\mu_j}{s_j}.$$
+
+常量训练列变成零。未来值若不同于该训练常量，在尺度一的规则下会变成原始偏差，不会被强制归零。非恒定训练列在变换后近似零均值、单位方差，仍受浮点误差影响；新观测不必满足这两项性质。标准化也不会让分布变成高斯分布。
+
+### 广播从末尾轴开始匹配
+
+NumPy 从右侧比较形状。对应维数须相等，或其中一个为一；缺少的前导维度按一处理。因此 `(1,p)` 均值和尺度可以沿 `(n,p)` 观测广播，不必构造 n 份统计量副本。[广播规则](https://numpy.org/doc/1.26/user/basics.broadcasting.html)
+
+规则不认识我们的标签。当 n 大于一时，形状 `(n,1)` 的列加上 `(n,)` 向量，会生成 `(n,n)`：向量相当于 `(1,n)`。如果本意是每行加一个值，就应显式把第二个操作数变成 `(n,1)`。意外的输出形状通常先是正确性问题，然后才是内存问题。
+
+还要区分 `*` 与 `@`：前者乘对应的广播元素，后者对二维操作数执行矩阵乘法。点积、逐列归约和逐元素乘法是不同操作，即便输入包含同一批数字。
+
+### 视图共享存储，dtype 限定算术
+
+基本切片通常返回同一数据缓冲区上的视图，修改它可能改到源数组。通过高级索引读取，例如用列索引列表，会创建副本。但直接对 `a[:, [0,2]]` 赋值会写入 a，因此不能用“高级索引产生副本”来判断索引赋值无害。`reshape` 是否能返回视图、是否需要复制，取决于布局。需要独立存储时显式 `.copy()`；共享关系重要时，应检查它。[副本与视图](https://numpy.org/doc/1.26/user/basics.copies.html)
+
+数值 dtype 具有有限精度与范围。八位有符号整数范围为 −128 到 127。两个 `int8` 数组相加可能溢出；事后再转换已经溢出的结果，不能恢复丢失值。应在运算前提升类型。Python 的任意精度 `int` 与 NumPy 固定宽度整数是不同类型，行为也不同。[NumPy 数据类型](https://numpy.org/doc/1.26/user/basics.types.html)
+
+<h2 id="implementation">拟合一次，沿用同一组统计量</h2>
+
+以下完整程序使用 Python 3.12 与 NumPy 1.26.4。它接受普通二维数值数组，复制为 `float64`，不修改输入。训练至少需要一行、一项特征；查询可以零行，但须保持训练特征数。布尔、object、字符串、复数数组被拒绝，非有限值或转换后绝对值超过一百万的值也被拒绝。这些限制控制了数值例子的范围。
+
+常量列按转换后的精确相等关系判断，均值设为观测到的那个常数，避免重复求和舍入产生微小的伪残差。对非恒定列，标准差小于 `1e-12` 时拒绝计算，不会悄悄替换为 epsilon。这个保护阈值带有单位，会排除部分数学上有效的数据，并不是通用的近常量判据。应把未经修改的拟合模型传给 `transform`。
+
+```python
+import numpy as np
+
+
+def matrix(array, features=None, allow_empty=False):
+    if type(array) is not np.ndarray or array.ndim != 2 or array.shape[1] == 0:
+        raise ValueError('expected a plain two-dimensional ndarray with features')
+    if not allow_empty and array.shape[0] == 0:
+        raise ValueError('training requires at least one row')
+    if features is not None and array.shape[1] != features:
+        raise ValueError('feature count differs from training')
+    if array.dtype.kind not in 'iuf':
+        raise ValueError('use real integer or floating arrays, not bool/object/complex')
+    try:
+        with np.errstate(over='raise', invalid='raise'):
+            x = np.array(array, dtype=np.float64, copy=True)
+    except FloatingPointError as exc:
+        raise ValueError('conversion to float64 failed') from exc
+    if not np.isfinite(x).all() or np.any(np.abs(x) > 1e6):
+        raise ValueError('finite coordinates with magnitude at most 1e6 required')
+    return x
+
+
+def fit_standardizer(train):
+    x = matrix(train)
+    mean = x.mean(axis=0, keepdims=True)
+    constant = np.all(x == x[:1], axis=0, keepdims=True)
+    # Preserve the observed constant exactly despite mean-summation rounding.
+    mean = np.where(constant, x[:1], mean)
+    std = x.std(axis=0, ddof=0, keepdims=True)
+    if np.any((~constant) & (std < 1e-12)):
+        raise ValueError('nonconstant column has unresolved teaching-scale variance')
+    scale = np.where(constant, 1.0, std)
+    return {'mean': mean, 'scale': scale, 'constant': constant,
+            'features': x.shape[1]}
+
+
+def transform(model, data):
+    # model must be an unmodified fit_standardizer result.
+    x = matrix(data, model['features'], allow_empty=True)
+    return (x - model['mean']) / model['scale']
+
+
+def main():
+    train = np.array([[2, 10, 5], [4, 14, 5], [6, 18, 5]], dtype=np.int16)
+    model = fit_standardizer(train)
+    print('mean shape / values:', model['mean'].shape, model['mean'].tolist())
+    print('scale:', model['scale'].round(6).tolist())
+    print('constant:', model['constant'].tolist())
+    print('training:', transform(model, train).round(6).tolist())
+    print('new row:', transform(model, np.array([[8, 22, 7]])).round(6).tolist())
+    column = np.array([[1], [2], [3]])
+    vector = np.array([10, 20, 30])
+    print('broadcast shapes:', (column + vector).shape, (column + vector[:, None]).shape)
+    base = np.arange(6).reshape(2, 3)
+    view = base[:, 1:]
+    gathered = base[:, [0, 2]]
+    view[0, 0] = 99
+    gathered[0, 0] = -7
+    print('base after edits:', base.tolist())
+    print('shared buffers:', np.shares_memory(base, view), np.shares_memory(base, gathered))
+    small = np.array([100, 110], dtype=np.int8)
+    print('int8 sum:', (small + small).tolist())
+    promoted = small.astype(np.int64)
+    print('promoted sum:', (promoted + promoted).tolist())
+
+
+if __name__ == '__main__':
+    main()
+```
+
+输出：
+
+```text
+mean shape / values: (1, 3) [[4.0, 14.0, 5.0]]
+scale: [[1.632993, 3.265986, 1.0]]
+constant: [[False, False, True]]
+training: [[-1.224745, -1.224745, 0.0], [0.0, 0.0, 0.0], [1.224745, 1.224745, 0.0]]
+new row: [[2.44949, 2.44949, 2.0]]
+broadcast shapes: (3, 3) (3, 1)
+base after edits: [[0, 99, 2], [3, 4, 5]]
+shared buffers: True False
+int8 sum: [-56, -36]
+promoted sum: [200, 220]
+```
+
+前两项尺度是 `sqrt(8/3)` 和 `sqrt(32/3)`，第三项按规则取一。新行的前两项变成 `sqrt(6)`，第三项变成 2。如果只在这条查询上重新拟合，就会把每列都当成常量，改变变换的含义。
+
+`(3,3)` 广播结果是合法数组运算，却不符合“为列中的每一行加一个偏移”的要求。编辑例中，只有基本切片的赋值传回源数组。溢出例中，正确和 200、220 需要在相加前使用更宽 dtype；那些负的 `int8` 结果不是异常偏小的观测值。
+
+对 n 行、p 项特征，拟合执行 `O(n*p)` 次数值操作，使用 `O(n*p)` 临时存储及 `O(p)` 拟合统计量。变换 m 行需要 `O(m*p)` 次操作与输出存储，并使用同阶临时副本。广播统计量不复制它们的缓冲区，但输出和算术中间量仍是稠密数组。一次错误的外运算，可以把两个线性大小输入变成平方大小输出。这些界说明工作与存储，不代表它对任何 Python 循环都测得了加速。
+
+<h2 id="limitations">数组算术不会验证数据集语义</h2>
+
+拟合状态记录位置，不记录特征名。交换新数据的两个列，可能通过形状检查，却产生没有意义的结果。应在外部模式中保留特征顺序，或在转成数组之前使用带标签的数据。视图也可能在原先假设失效后仍被使用；共享缓冲区的后续编辑，会改变读取者看到的值。
+
+`float64` 是明确选定的计算类型，不是精确实数算术。更高精度输入在转换时可能舍入，低精度输入则可能早已丢失信息。本实现拒绝非有限值和极小的非恒定尺度，但它不是稳健估计器，也不能普遍解决病态问题。异常值可能强烈影响均值和标准差。
+
+本例没有缺失值填补。没有明确规则就把缺失值替换为零，会改变数据。预处理只应在训练划分上拟合，随后用于验证或测试行；把这些行纳入均值和尺度估计，会改变评测流程。
+
+当运算与数组语义一致时，向量化很有用；它也可能分配过多内存，或让错误轴更难被注意到。优化吞吐量之前，先检查形状、dtype、几个标量结果及修改是否传播。
+
+<h2 id="exercises">预测形状、数值和共享关系</h2>
+
+1. <strong>读懂轴。</strong>训练数组形状为 `(8,4)`，`mean(axis=0, keepdims=True)` 的形状是什么？`axis=1` 又表示什么？
+
+<details>
+<summary>保留被归约的轴</summary>
+
+<strong>答案：</strong>前者为 `(1,4)`，每个特征一个均值。沿轴一归约并保留维数，得到 `(8,1)`，每个观测一个均值。两种形状都可能广播，但描述不同的预处理操作。
+
+</details>
+
+2. <strong>避免意外生成方阵。</strong>为什么 `(3,1)+(3,)` 生成 `(3,3)`？怎样表示每行一个偏移？
+
+<details>
+<summary>对齐末尾维度</summary>
+
+<strong>答案：</strong>NumPy 广播时将一维形状看成 `(1,3)`，两个维度都扩展为三。先用 `offset[:,None]` 把偏移变成 `(3,1)`，再与列相加。
+
+</details>
+
+3. <strong>解释常量特征。</strong>某训练列全为 5，新值为 7，按本程序规则变换后是多少？
+
+<details>
+<summary>复用拟合尺度</summary>
+
+<strong>答案：</strong>训练均值为 5、尺度为一，所以变成 2。常量训练项变成了零，但未来值不会被强制相同。在查询上重算均值，会使用另一组统计量。
+
+</details>
+
+4. <strong>分清复制与提升类型。</strong>为什么 `.copy()` 与 `.astype(np.int64)` 解决不同问题？在 `int8` 相加之后转换，能修复溢出吗？
+
+<details>
+<summary>分别追踪存储和算术</summary>
+
+<strong>答案：</strong>显式复制分离数据缓冲区，转换为 `int64` 则选择更宽的整数表示。保持 `int8` dtype 的副本仍然可能溢出。事后转换会保留已经错误的值，应在相加之前提升操作数类型。
+
+</details>
+
+<h2 id="research">数组语义是数值程序的基础</h2>
+
+NumPy 的[广播](https://numpy.org/doc/1.26/user/basics.broadcasting.html)、[副本](https://numpy.org/doc/1.26/user/basics.copies.html)与[类型](https://numpy.org/doc/1.26/user/basics.types.html)指南描述了数值程序中相互作用的不同约定：广播控制索引兼容，视图控制存储归属，dtype 控制数值表示。[标准差参考](https://numpy.org/doc/1.26/reference/generated/numpy.std.html)再补上归约和精度约定。理解这些约定，比记忆很长的 API 清单更有助于审查数组代码。
+
+同样的习惯适用于[线性回归](/zh/wiki/linear-regression/)与[反向传播](/zh/wiki/backpropagation/)：轴不匹配或预处理泄漏，会在优化开始之前改变模型。[数据框](/zh/wiki/dataframes/)加入标签与关系操作，解决部分对齐问题，也带来缺失值与连接规则。

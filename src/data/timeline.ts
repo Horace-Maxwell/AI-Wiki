@@ -12,6 +12,8 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "umap-preprint-2018": ["learning"],
+  "tsne-jmlr-2008": ["learning"],
   "nmf-multiplicative-nips-2000": ["learning"],
   "isomap-science-2000": ["learning"],
   "lof-sigmod-2000": ["learning"],
@@ -90,6 +92,8 @@ type Row = [
   string?,
 ];
 const rows: Row[] = [
+  [2018, "umap-preprint-2018", "UMAP预印本提出局部模糊图与低维匹配", "The UMAP preprint introduces local fuzzy graphs and low-dimensional matching", "McInnes与Healy首次提交UMAP预印本，把局部尺度、模糊并集和低维布局联系起来。日期为arXiv首版提交日；本百科算法说明引用含Melville的2020年修订版，两个版本不混作同一次发表。", "McInnes and Healy submit the first UMAP preprint, connecting local scales, fuzzy union and low-dimensional layout. The date is the initial arXiv submission; this encyclopedia’s algorithm discussion cites the 2020 revision including Melville, keeping the versions distinct.", ["umap"], ["mcinnes-umap-2018-v3"], "research", "2018-02-09"],
+  [2008, "tsne-jmlr-2008", "t-SNE论文用重尾分布改善低维可视化", "The t-SNE paper uses a heavy-tailed distribution for low-dimensional visualization", "van der Maaten与Hinton在JMLR发表t-SNE，用局部相似度、低维Student t分布与KL目标组织可视化。这里记录原刊标明的2008年11月，不把收稿和修订月份当作发表日期；图中簇间距离不能直接视为原空间距离。", "Van der Maaten and Hinton publish t-SNE in JMLR, combining local similarities, a low-dimensional Student t distribution and a KL objective. This records the original November 2008 publication month, distinct from submission and revision. Distances between displayed clusters are not automatically original-space distances.", ["tsne"], ["vandermaaten-hinton-tsne-2008"], "research", "2008-11"],
   [2000, "nmf-multiplicative-nips-2000", "NMF算法论文分析两种损失的乘法更新", "An NMF algorithms paper analyzes multiplicative updates for two losses", "Lee与Seung分析平方误差和广义KL散度下的非负矩阵分解更新及辅助函数。这里按官方NIPS 2000会议卷记录，后续文献也可采用2001年书目年份。目标不增、因子收敛、驻点和局部最优需要分别判断。", "Lee and Seung analyze nonnegative-factor updates and auxiliary functions for squared error and generalized KL divergence. This follows the official NIPS 2000 proceedings year; later references may use a 2001 bibliographic year. Objective descent, factor convergence, stationarity and local optimality are separate claims.", ["nmf"], ["lee-seung-nmf-algorithms-2000", "lin-projected-gradient-nmf-2007"], "research"],
   [2000, "isomap-science-2000", "Isomap把邻域路线转成全局几何表示", "Isomap turns neighborhood routes into a global geometric representation", "Tenenbaum、de Silva与Langford在Science发表Isomap，将近邻图、图最短路和经典MDS结合。恢复结论依赖采样与几何条件；邻域过大会引入捷径。日期采用原刊2000年12月22日。", "Tenenbaum, de Silva and Langford publish Isomap in Science, combining a neighborhood graph, graph shortest paths and classical MDS. Recovery statements depend on sampling and geometry; large neighborhoods can introduce shortcuts. The date is the original issue’s December 22, 2000.", ["manifold-learning"], ["tenenbaum-isomap-2000"], "research", "2000-12-22"],
   [2000, "lof-sigmod-2000", "LOF用局部密度比较为异常赋分", "LOF scores outliers through local density comparisons", "Breunig、Kriegel、Ng与Sander在SIGMOD论文中定义基于可达距离的局部密度比，区分局部异常与全局稀疏。近邻半径的并列、自身排除及重复点条件属于定义的一部分；分数不是异常概率。", "Breunig, Kriegel, Ng and Sander define local density ratios based on reachability distances at SIGMOD, separating local outlierness from global sparsity. Radius ties, self exclusion and duplicate-point conditions belong to the definition. The score is not an anomaly probability.", ["local-outlier-factor"], ["breunig-lof-2000"], "research"],
