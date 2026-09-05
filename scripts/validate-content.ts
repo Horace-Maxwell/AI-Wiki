@@ -1,0 +1,233 @@
+import { readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { volumes } from '../src/data/volumes';
+import { sources } from '../src/data/sources';
+import { labs } from '../src/data/labs';
+import { timeline } from '../src/data/timeline';
+import { paths } from '../src/data/paths';
+import projects from '../src/data/projects.json';
+import { edition } from '../src/lib/types';
+import { prerequisites, relatedPairs, historicalInfluences } from '../src/data/relationships';
+const errors: string[] = [];
+const ensure = (condition: unknown, message: string) => {
+  if (!condition) errors.push(message);
+};
+const catalogue = new Map<string, { volume: string; zh: string; en: string }>();
+let volume = '';
+for (const line of readFileSync('src/data/catalogue.txt', 'utf8').split('\n')) {
+  if (line.startsWith('# ')) {
+    volume = line.slice(2);
+    continue;
+  }
+  if (!line.trim()) continue;
+  const [id, zh, en] = line.split('|');
+  ensure(!catalogue.has(id), `Duplicate topic ${id}`);
+  ensure(id && zh && en && /^[a-z0-9-]+$/.test(id), `Malformed topic ${line}`);
+  catalogue.set(id, { volume, zh, en });
+}
+ensure(
+  catalogue.size === edition.topics,
+  `Catalogue must contain ${edition.topics} topics, found ${catalogue.size}`,
+);
+for (const v of volumes)
+  ensure(
+    [...catalogue.values()].filter((t) => t.volume === v.id).length === v.target,
+    `Volume ${v.id} does not match its target`,
+  );
+const sourceIds = new Set(sources.map((s) => s.id));
+for (const locale of ['zh', 'en'] as const) {
+  const titles = [...catalogue.values()].map((t) => t[locale].toLowerCase());
+  ensure(new Set(titles).size === titles.length, `Duplicate ${locale} catalogue titles`);
+}
+for (const [topic, dependencies] of Object.entries(prerequisites)) {
+  ensure(catalogue.has(topic), `Unknown prerequisite owner ${topic}`);
+  ensure(new Set(dependencies).size === dependencies.length, `Duplicate prerequisites ${topic}`);
+  for (const id of dependencies) ensure(catalogue.has(id), `Unknown prerequisite ${id}`);
+}
+const visiting = new Set<string>(),
+  visited = new Set<string>();
+function visit(id: string, path: string[] = []) {
+  if (visiting.has(id)) {
+    errors.push(`Prerequisite cycle: ${[...path, id].join(' -> ')}`);
+    return;
+  }
+  if (visited.has(id)) return;
+  visiting.add(id);
+  for (const next of prerequisites[id] ?? []) visit(next, [...path, id]);
+  visiting.delete(id);
+  visited.add(id);
+}
+for (const id of catalogue.keys()) visit(id);
+for (const [a, b] of relatedPairs)
+  ensure(a !== b && catalogue.has(a) && catalogue.has(b), `Invalid related pair ${a}/${b}`);
+for (const edge of historicalInfluences) {
+  ensure(
+    edge.from !== edge.to && catalogue.has(edge.from) && catalogue.has(edge.to),
+    `Invalid influence ${edge.from}/${edge.to}`,
+  );
+  ensure(sourceIds.has(edge.source), `Unsourced influence ${edge.from}/${edge.to}`);
+}
+ensure(sourceIds.size === sources.length, 'Duplicate source IDs');
+for (const s of sources) {
+  try {
+    ensure(['https:', 'http:'].includes(new URL(s.url).protocol), `Unsafe source URL ${s.id}`);
+  } catch {
+    errors.push(`Invalid source URL ${s.id}`);
+  }
+}
+for (const v of volumes)
+  for (const id of v.sources) ensure(sourceIds.has(id), `Unknown candidate source ${id}`);
+const articles: {
+  topic: string;
+  locale: string;
+  review: string;
+  file: string;
+  anchors: string[];
+  code: string[];
+  sources: string[];
+  equations: string[];
+}[] = [];
+function walk(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(join(dir, e.name)) : e.name.endsWith('.mdx') ? [join(dir, e.name)] : [],
+  );
+}
+for (const file of walk('src/content/articles')) {
+  const text = readFileSync(file, 'utf8'),
+    match = text.match(/^---\s*\n([\s\S]*?)\n---\s*\n/);
+  if (!match) {
+    errors.push(`Missing frontmatter ${file}`);
+    continue;
+  }
+  let data: any;
+  try {
+    data = JSON.parse(match[1]);
+  } catch {
+    errors.push(`Frontmatter must be a JSON object (valid YAML) in ${file}`);
+    continue;
+  }
+  const body = text.slice(match[0].length);
+  ensure(catalogue.has(data.topic), `Unknown article topic ${file}`);
+  ensure(['zh', 'en'].includes(data.locale), `Invalid locale ${file}`);
+  ensure(file.includes(`/${data.locale}/`), `Locale path mismatch ${file}`);
+  ensure(data.title && data.description, `Missing title or description ${file}`);
+  ensure(['concept', 'history', 'engineering'].includes(data.kind), `Unknown article kind ${file}`);
+  ensure(['written', 'checked'].includes(data.review), `Invalid review state ${file}`);
+  ensure(
+    data.review !== 'checked' || (data.reviewedAt && data.reviewMethod),
+    `Checked article needs review evidence ${file}`,
+  );
+  ensure(
+    Array.isArray(data.sources) && new Set(data.sources).size >= 2,
+    `At least two distinct references needed ${file}`,
+  );
+  for (const id of data.sources ?? [])
+    ensure(sourceIds.has(id), `Unknown reference ${id} in ${file}`);
+  const anchors = [...body.matchAll(/<h2 id="([a-z-]+)">/g)].map((m) => m[1]);
+  for (const anchor of [
+    'intuition',
+    'theory',
+    'implementation',
+    'limitations',
+    'exercises',
+    'research',
+  ])
+    ensure(anchors.includes(anchor), `Missing section ${anchor} in ${file}`);
+  ensure(anchors.length === new Set(anchors).size, `Duplicate anchors ${file}`);
+  ensure(body.length >= 1500, `Article is too short for structural acceptance ${file}`);
+  ensure(!/\b(TODO|FIXME|Lorem ipsum)\b/.test(body), `Placeholder found ${file}`);
+  ensure(!data.lab || labs.some((l) => l.id === data.lab), `Unknown lab in ${file}`);
+  articles.push({
+    topic: data.topic,
+    locale: data.locale,
+    review: data.review,
+    file,
+    anchors,
+    code: [...body.matchAll(/```python\n([\s\S]*?)```/g)].map((m) => m[1].trim()),
+    sources: [...(data.sources ?? [])].sort(),
+    equations: [...body.matchAll(/\$\$([\s\S]*?)\$\$/g)].map((m) => m[1].replace(/\s+/g, '')),
+  });
+}
+const articleKeys = new Set(articles.map((a) => `${a.locale}/${a.topic}`));
+ensure(articleKeys.size === articles.length, 'Duplicate topic/locale articles');
+const bilingual = [...catalogue.keys()].filter((id) =>
+  ['zh', 'en'].every((l) => articleKeys.has(`${l}/${id}`)),
+);
+for (const id of new Set(articles.map((a) => a.topic))) {
+  const pair = articles.filter((a) => a.topic === id);
+  ensure(pair.length === 2, `Missing translation ${id}`);
+  if (pair.length === 2) {
+    ensure(
+      JSON.stringify(pair[0].anchors) === JSON.stringify(pair[1].anchors),
+      `Anchor mismatch ${id}`,
+    );
+    ensure(
+      JSON.stringify(pair[0].code) === JSON.stringify(pair[1].code),
+      `Code mismatch between translations ${id}`,
+    );
+    ensure(
+      JSON.stringify(pair[0].sources) === JSON.stringify(pair[1].sources),
+      `Reference mismatch ${id}`,
+    );
+    ensure(
+      JSON.stringify(pair[0].equations) === JSON.stringify(pair[1].equations),
+      `Display equation mismatch ${id}`,
+    );
+  }
+}
+for (const l of labs) ensure(catalogue.has(l.topic), `Lab references unknown topic ${l.id}`);
+ensure(labs.length === edition.labs, 'Expected 24 labs');
+for (const e of timeline) {
+  ensure(e.year <= 2026, `Timeline outside edition ${e.id}`);
+  for (const id of e.topics) ensure(catalogue.has(id), `Timeline topic missing ${id}`);
+  for (const id of e.sources) ensure(sourceIds.has(id), `Timeline source missing ${id}`);
+  ensure(e.sources.length > 0, `Unsourced event ${e.id}`);
+  if (e.date) ensure(e.date <= edition.cutoff, `Date beyond cutoff ${e.id}`);
+}
+for (const p of paths)
+  for (const stage of p.stages)
+    for (const id of stage.topics) ensure(catalogue.has(id), `Learning path topic missing ${id}`);
+ensure(new Set(timeline.map((e) => e.id)).size === timeline.length, 'Duplicate timeline IDs');
+ensure(new Set(projects.map((p) => p.id)).size === projects.length, 'Duplicate project IDs');
+const checked = bilingual.filter((id) =>
+  articles.filter((a) => a.topic === id).every((a) => a.review === 'checked'),
+);
+const report = {
+  editionCutoff: edition.cutoff,
+  targets: edition,
+  actual: {
+    catalogueTopics: catalogue.size,
+    bilingualTopics: bilingual.length,
+    articles: articles.length,
+    technicallyCheckedTopics: checked.length,
+    timelineRecords: timeline.length,
+    paperGuides: 0,
+    labs: labs.length,
+    projectBaselines: projects.length,
+    projectDownloads: projects.filter((p) => existsSync(`public/projects/${p.id}.zip`)).length,
+  },
+  volumes: volumes.map((v) => ({
+    id: v.id,
+    target: v.target,
+    written: bilingual.filter((id) => catalogue.get(id)!.volume === v.id).length,
+  })),
+  complete: false,
+  structuralErrors: errors,
+};
+const complete =
+  checked.length === edition.topics &&
+  timeline.length >= edition.timeline &&
+  report.actual.paperGuides >= edition.papers &&
+  labs.length === edition.labs &&
+  report.actual.projectDownloads === edition.projects;
+report.complete = complete;
+if (process.argv.includes('--report'))
+  writeFileSync('docs/coverage.json', JSON.stringify(report, null, 2) + '\n');
+console.log(JSON.stringify({ structuralErrors: errors, actual: report.actual, complete }, null, 2));
+if (process.argv.includes('--release') && !complete) {
+  console.error(
+    'Full-edition release blocked: editorial and coverage targets are not yet complete.',
+  );
+  process.exitCode = 1;
+}
+if (errors.length) process.exitCode = 1;

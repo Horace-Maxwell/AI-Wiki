@@ -1,0 +1,180 @@
+import { test, expect } from '@playwright/test';
+test('home, article, formulas, bilingual navigation, and reading progress', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/');
+  await expect(page.getByRole('heading', { name: '人工智能，全景知识库' })).toBeVisible();
+  await page.screenshot({ path: '/tmp/ai-wiki-home.png', fullPage: false });
+  await page.getByRole('link', { name: '注意力机制在计算什么？' }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/transformer\//);
+  await expect(page.locator('.katex').first()).toBeVisible();
+  await expect(page.locator('.learning-figure')).toBeVisible();
+  await page.screenshot({ path: '/tmp/ai-wiki-article.png', fullPage: false });
+  await page.getByRole('button', { name: '收藏', exact: true }).click();
+  await expect(page.getByRole('button', { name: '已收藏', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.getByRole('button', { name: '标记已读', exact: true }).click();
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/transformer\//);
+  await expect(page.getByRole('button', { name: 'Bookmarked', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.getByRole('link', { name: 'My learning', exact: true }).click();
+  await expect(
+    page.locator('.topic-list').getByRole('link', { name: 'Transformer' }),
+  ).toBeVisible();
+  expect(errors).toEqual([]);
+});
+test('full-text search and editorial status filters', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('decrease-key');
+  await expect(
+    page.locator('.search-results').getByRole('link').filter({ hasText: 'A* 搜索' }),
+  ).toBeVisible();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('Transformer');
+  await page.getByLabel('内容状态', { exact: true }).selectOption('article');
+  await expect(
+    page
+      .locator('.search-results')
+      .getByRole('link')
+      .filter({ hasText: /^Transformer/ })
+      .first(),
+  ).toBeVisible();
+  await expect(page.locator('.search-results')).not.toContainText('正文待编写');
+  await page.getByRole('button', { name: '关闭搜索' }).click();
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  expect(errors).toEqual([]);
+});
+test('catalogue filters and timeline filters', async ({ page }) => {
+  await page.goto('/zh/catalogue/?volume=math');
+  await expect(page.locator('.topic-item:visible')).toHaveCount(45);
+  await page.getByLabel('筛选主题', { exact: true }).fill('SVD');
+  await expect(page.locator('.topic-item:visible')).toHaveCount(1);
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('2010');
+  await expect(page.locator('.history-entry:visible')).toHaveCount(5);
+});
+test('lab sliders recompute and reset; checks explain answers', async ({ page }) => {
+  await page.goto('/zh/labs/bayes/');
+  const value = page.locator('.lab-stat strong').first();
+  const before = await value.textContent();
+  const slider = page.getByRole('slider', { name: '先验概率', exact: true });
+  await slider.focus();
+  await slider.press('ArrowRight');
+  await expect(value).not.toHaveText(before!);
+  await page.getByRole('button', { name: '重置实验' }).click();
+  await expect(value).toHaveText(before!);
+  await page.goto('/zh/wiki/transformer/');
+  await page.getByRole('radio', { name: '每个查询对应的一行' }).check();
+  await page.getByRole('button', { name: '检查答案' }).click();
+  await expect(page.getByRole('status').filter({ hasText: '答对了' })).toBeVisible();
+});
+test('mobile navigation fits the viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/');
+  await expect(page.getByRole('button', { name: '打开目录' })).toBeVisible();
+  await page.getByRole('button', { name: '打开目录' }).click();
+  await expect(page.getByRole('button', { name: '打开目录' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await page.getByRole('link', { name: '深度学习', exact: true }).click();
+  await expect(page).toHaveURL(/volume=neural/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.goto('/zh/wiki/transformer/');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-mobile.png', fullPage: false });
+});
+test('project downloads are zip files', async ({ request }) => {
+  const r = await request.get('/projects/tabular.zip');
+  expect(r.status()).toBe(200);
+  const b = await r.body();
+  expect(b.subarray(0, 2).toString()).toBe('PK');
+});
+test('knowledge graph distinguishes dependencies from sourced historical influence', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/graph/?topic=transformer');
+  await expect(page.getByRole('heading', { name: '历史影响', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Attention Is All You Need ↗' })).toHaveAttribute('href', 'https://arxiv.org/abs/1706.03762');
+  await page.locator('.graph-connections').getByRole('button', { name: 'Softmax', exact: true }).click();
+  await expect(page).toHaveURL(/topic=softmax/);
+  await expect(page.getByLabel('中心主题', { exact: true })).toHaveValue('softmax');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/graph\/\?topic=softmax/);
+  await expect(page.getByLabel('Central topic', { exact: true })).toHaveValue('softmax');
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+});
+test('project assessment and versioned progress import/export', async ({ page }) => {
+  await page.goto('/zh/projects/');
+  await page.locator('#tabular').getByRole('checkbox').check();
+  await expect(page.locator('#tabular').getByRole('status')).toContainText('已保存');
+  await page.goto('/zh/learning/');
+  await expect(
+    page.locator('.lab-stat').filter({ hasText: '自己标记达标的项目' }).locator('strong'),
+  ).toHaveText('1');
+  const input = page.locator('input[type="file"]');
+  const fixture = {
+    schemaVersion: 1,
+    read: ['transformer'],
+    bookmarks: ['a-star'],
+    quizzes: { transformer: true },
+    projects: { tabular: true },
+  };
+  await input.setInputFiles({
+    name: 'progress.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(fixture)),
+  });
+  await expect(page.getByRole('status')).toHaveText('学习记录已导入。');
+  await expect(page.locator('.topic-list')).toContainText('A* 搜索');
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: '导出学习记录' }).click();
+  const download = await downloadPromise;
+  const stream = await download.createReadStream();
+  const chunks = [];
+  for await (const chunk of stream!) chunks.push(chunk);
+  expect(JSON.parse(Buffer.concat(chunks).toString())).toEqual(fixture);
+  await input.setInputFiles({
+    name: 'future.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ ...fixture, schemaVersion: 2 })),
+  });
+  await expect(page.getByRole('status')).toContainText('原有记录未被替换');
+  await expect(page.locator('.topic-list')).toContainText('A* 搜索');
+  await page.goto('/zh/catalogue/?status=ready');
+  await expect(page.locator('.topic-item.planned:visible')).toHaveCount(0);
+});
+test('English full text, empty searches, keyboard close, and storage failure', async ({ page }) => {
+  await page.goto('/en/');
+  await page.getByRole('button', { name: 'Search encyclopedia' }).click();
+  await page.getByRole('textbox', { name: 'Search query' }).fill('decrease-key');
+  await expect(page.locator('.search-results')).toContainText('A* search');
+  await page.getByRole('textbox', { name: 'Search query' }).fill('no-such-topic-827442');
+  await expect(page.locator('.search-results')).toContainText('No matches');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+    });
+  });
+  await page.goto('/zh/wiki/transformer/');
+  await expect(page.getByRole('heading', { name: 'Transformer', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '收藏', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('保存');
+});

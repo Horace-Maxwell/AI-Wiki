@@ -1,0 +1,75 @@
+export type Locale = 'zh' | 'en';
+export type Bilingual = Record<Locale, string>;
+export type Level = 'beginner' | 'intermediate' | 'advanced';
+export interface Volume {
+  id: string;
+  title: Bilingual;
+  target: number;
+  group: number;
+  sources: string[];
+}
+export interface Topic {
+  id: string;
+  title: Bilingual;
+  volume: string;
+  level: Level;
+  prerequisites: string[];
+  related: string[];
+  aliases: string[];
+  candidateSources: string[];
+}
+export interface Source {
+  id: string;
+  title: string;
+  authors: string;
+  url: string;
+  kind: 'paper' | 'book' | 'course' | 'documentation' | 'archive' | 'project';
+  year?: number;
+  accessed?: string;
+  note: Bilingual;
+}
+export interface TimelineEvent {
+  id: string;
+  year: number;
+  endYear?: number;
+  date?: string;
+  precision: 'year' | 'day' | 'range';
+  title: Bilingual;
+  description: Bilingual;
+  category: 'ideas' | 'research' | 'systems' | 'society';
+  topics: string[];
+  sources: string[];
+}
+export interface LearningPath {
+  id: string;
+  title: Bilingual;
+  description: Bilingual;
+  prerequisites: Bilingual;
+  stages: { title: Bilingual; topics: string[]; task: Bilingual }[];
+}
+export interface Lab {
+  id: string;
+  title: Bilingual;
+  description: Bilingual;
+  topic: string;
+  group: string;
+}
+export interface PaperGuide {
+  id: string;
+  source: string;
+  topics: string[];
+  question: Bilingual;
+  contribution: Bilingual;
+  limitations: Bilingual;
+}
+export const locales: Locale[] = ['zh', 'en'];
+export const isLocale = (v: string | undefined): v is Locale => v === 'zh' || v === 'en';
+export const edition = {
+  cutoff: '2026-09-04',
+  topics: 1000,
+  articles: 2000,
+  timeline: 300,
+  papers: 200,
+  labs: 24,
+  projects: 12,
+};

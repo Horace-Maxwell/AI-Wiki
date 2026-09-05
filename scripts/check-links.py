@@ -1,0 +1,33 @@
+"""Check generated local links and fragment identifiers without network access."""
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlsplit, unquote
+import posixpath
+
+root = Path('dist').resolve()
+class Page(HTMLParser):
+    def __init__(self, text):
+        super().__init__(); self.ids=set(); self.links=[]; self.feed(text)
+    def handle_starttag(self, tag, attrs):
+        attrs=dict(attrs)
+        if 'id' in attrs: self.ids.add(attrs['id'])
+        if tag == 'a' and 'href' in attrs: self.links.append(attrs['href'])
+
+pages={file:Page(file.read_text()) for file in root.rglob('*.html')}
+errors=[]
+for file, page in pages.items():
+    url='/' + file.relative_to(root).as_posix()
+    if url.endswith('index.html'): url=url[:-10]
+    for href in page.links:
+        parsed=urlsplit(href)
+        if parsed.scheme or parsed.netloc: continue
+        target_path=unquote(parsed.path) or url
+        if not target_path.startswith('/'):
+            target_path=posixpath.normpath(posixpath.join(posixpath.dirname(url),target_path))
+        target=root/target_path.lstrip('/')
+        if target.is_dir(): target=target/'index.html'
+        if not target.exists(): errors.append(f'{url}: missing {href}')
+        elif parsed.fragment and target in pages and unquote(parsed.fragment) not in pages[target].ids:
+            errors.append(f'{url}: missing fragment {href}')
+if errors: raise SystemExit('\n'.join(errors))
+print(f'All internal links and fragments resolve across {len(pages)} generated HTML pages.')

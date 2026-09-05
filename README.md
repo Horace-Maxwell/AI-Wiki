@@ -1,0 +1,58 @@
+# AI Wiki
+
+人工智能双语百科。用原理、历史证据、可运行的小实验和练习，把一个概念讲清楚，再连接到下一步。
+
+**当前是建设中的预览版，尚未完成千篇百科。** 目录包含 24 卷、1,000 个独立主题；当前有 10 个主题的 20 篇中英文正文。目录条目不计作已完成文章，自动检查通过也不等于专家审校完成。实际数量见 [覆盖报告](docs/coverage.json)，后续任务见 [建设记录](docs/PROGRESS.md)。
+
+## 本地运行
+
+需要 Node.js 26.7.0（当前验证环境）、npm，以及 Python 3.10+。项目练习只依赖 Python 标准库。
+
+```sh
+npm ci
+npm run build
+npm run dev
+```
+
+打开 <http://127.0.0.1:4321/zh/> 或 <http://127.0.0.1:4321/en/>。开发预览随源码更新。首次构建会生成并复制 Pagefind 索引；新增或修改正文后，重新运行 `npm run build` 更新全文搜索。没有索引时，目录标题和缩写搜索仍可用。
+
+```sh
+npm run preview
+```
+
+静态产物在 `dist/`。可直接部署到支持目录索引的静态主机；无需账号、数据库或模型 API。此仓库没有配置公开部署。
+
+## 检查
+
+```sh
+npm run check                  # Astro / TypeScript
+npm run validate:content       # 结构、双语对应、引用 ID、先修图
+npm test                      # 24 个实验与学习记录逻辑
+npm run test:projects          # 12 个项目的小数据基线
+npm run test:article-code      # 执行正文中的独立 Python 例子
+npm run lint:prose             # 提醒常见套话，不能替代编辑判断
+npm run build
+python3 scripts/check-links.py
+npm run test:e2e               # 本机使用已安装的 Chrome
+```
+
+CI 使用 Playwright Chromium。首次在 CI 环境安装浏览器时运行 `npx playwright install --with-deps chromium`。端到端测试使用独立的 4322 端口，不占用实时预览。
+
+`npm run validate:release` 是完整版门禁：当前**应当失败**，因为全文、审校、时间线和论文导读尚未达到目标。不要删除门禁或降低数量来发布“完整版”。
+
+## 内容与写作
+
+- [编辑规范](docs/EDITORIAL.md)：三种文章模板、引用、翻译与完成标准。
+- [文案规范](docs/STYLE.md)：参考 [blader/humanizer](https://github.com/blader/humanizer) 与 [op7418/Humanizer-zh](https://github.com/op7418/Humanizer-zh)，删除套话与宣传腔，保护术语、公式、代码和证据。固定提交与 MIT 许可证保存在 `vendor/editorial/`。
+- [视觉规范](docs/DESIGN.md)：浅色科技工具风；设计稿在 `design/`。
+- [已知限制与验证记录](docs/QA.md)：说明实际做了哪些检查，以及尚未确认的事项。
+
+正文在 `src/content/articles/{zh,en}/`。每个主题使用同一个 slug，并保存两份完整正文；前置信息采用 JSON 对象形式的合法 YAML，便于严格校验。来源、时间线、实验和学习路线在 `src/data/`。构建期间不抓取外部内容。
+
+学习记录只保存在浏览器本地。收藏、已读、知识检查和项目自评分开记录，支持版本 1 JSON 导入导出；导入会替换当前记录。完成阅读不自动授予“精通”标记。
+
+## English
+
+AI Wiki is a work-in-progress, bilingual reference built with Astro, MDX, React islands, KaTeX, and Pagefind. It currently contains a 1,000-topic directory, 10 bilingual articles (20 locale articles), 24 computed teaching labs, and 12 downloadable Python baselines. These counts must not be described as a finished 1,000-article encyclopedia. The full-edition release gate intentionally remains closed.
+
+Run `npm ci`, `npm run build`, and `npm run dev`, then open `/en/`. No login or paid API is required. All third-party editorial reference files retain their original licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
