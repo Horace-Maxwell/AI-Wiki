@@ -1,4 +1,69 @@
 import { test, expect } from '@playwright/test';
+test('matrix articles show computed geometry, bilingual checks, and mobile factor shapes', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/wiki/determinants/');
+  const diagram = page.locator('[data-matrix-geometry="determinant"]');
+  await expect(diagram.getByRole('img')).toHaveCount(3);
+  await expect(diagram.getByRole('img').nth(2)).toHaveAccessibleName(/行列式 -6，面积 6/);
+  const area = await diagram
+    .locator('polygon')
+    .nth(1)
+    .evaluate((element) => {
+      const points = element
+        .getAttribute('points')!
+        .split(' ')
+        .map((p) => p.split(',').map(Number));
+      return (
+        Math.abs(
+          points.reduce((total, p, i) => {
+            const next = points[(i + 1) % points.length];
+            return total + p[0] * next[1] - next[0] * p[1];
+          }, 0),
+        ) /
+        2 /
+        (48 * 48)
+      );
+    });
+  expect(area).toBe(6);
+  await page.getByRole('radio', { name: '9', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(diagram.getByRole('img').nth(2)).toHaveAccessibleName(/determinant -6, area 6/);
+  await diagram.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-determinant-desktop.png', fullPage: false });
+  await page.goto('/zh/wiki/eigenvalues/');
+  await page.getByRole('radio', { name: '得到了一个正确但非主导的特征对', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.goto('/zh/wiki/pseudoinverse/');
+  await expect(page.locator('.article-prose pre')).toContainText('Fraction(13,10)');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/orthogonal-matrices/');
+  const rotation = page.locator('[data-matrix-geometry="orthogonal"]');
+  await expect(rotation.getByRole('img').nth(1)).toHaveAccessibleName(
+    /向量为 \(-4, 3\)，欧氏长度为 5/,
+  );
+  await rotation.screenshot({ path: '/tmp/ai-wiki-orthogonal-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.goto('/zh/wiki/svd/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(3);
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-svd-mobile.png', fullPage: false });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.goto('/en/wiki/positive-definite/');
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  await page.getByText('View technical check record (AI)', { exact: true }).click();
+  await expect(page.locator('.review-record')).toContainText('48 positive-definite matrices');
+  expect(errors).toEqual([]);
+});
 test('reviewed sample articles preserve teaching evidence across languages and mobile layouts', async ({
   page,
 }) => {

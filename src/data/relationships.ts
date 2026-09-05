@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  'positive-definite': ['quadratic-forms', 'determinants'],
+  'quadratic-forms': ['matrix-multiplication', 'partial-derivatives', 'spectral-theorem'],
+  pseudoinverse: ['svd', 'orthogonal-projection', 'linear-systems'],
+  svd: ['spectral-theorem', 'basis-rank'],
+  'spectral-theorem': ['eigenvalues', 'orthogonal-matrices', 'partial-derivatives'],
+  eigenvalues: ['determinants', 'linear-systems', 'linear-transformations'],
+  determinants: ['matrix-multiplication', 'linear-systems'],
+  'orthogonal-matrices': ['inner-products', 'matrix-multiplication', 'linear-transformations'],
   'train-test-splits': ['supervised-learning'],
   'hypothesis-testing': ['random-variables', 'conditional-probability', 'expectation-variance'],
   'encoder-decoder': ['conditional-probability', 'computational-graphs', 'softmax'],
@@ -51,6 +59,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ['quadratic-forms', 'positive-definite'],
+  ['spectral-theorem', 'quadratic-forms'],
+  ['svd', 'pseudoinverse'],
+  ['spectral-theorem', 'svd'],
+  ['determinants', 'eigenvalues'],
+  ['orthogonal-matrices', 'spectral-theorem'],
   ['train-test-splits', 'hypothesis-testing'],
   ['hypothesis-testing', 'statistical-power'],
   ['attention', 'encoder-decoder'],

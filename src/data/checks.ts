@@ -19,6 +19,102 @@ const make = (
   explanation: { zh: ez, en: ee },
 });
 export const checks: Record<string, KnowledgeCheck> = {
+  'positive-definite': make(
+    '对称矩阵的全部对角元为正，就一定正定吗？',
+    'Must a symmetric matrix with positive diagonal entries be positive definite?',
+    [
+      ['是，因为所有坐标轴都通过检查', 'Yes; every coordinate axis passes'],
+      ['不是，还要检查方向组合', 'No; combinations of directions also matter'],
+      ['只要行列式不为零就行', 'Only a nonzero determinant is additionally needed'],
+    ],
+    1,
+    '[[1,2],[2,1]] 的对角元为正，但在 (1,−1) 方向取负值。',
+    '[[1,2],[2,1]] has positive diagonal entries but a negative quadratic value at (1,−1).',
+  ),
+  'quadratic-forms': make(
+    'A=[[2,3],[1,4]]，x=(1,−1)，xᵀAx 的梯度是多少？',
+    'For A=[[2,3],[1,4]] and x=(1,−1), what is the gradient of xᵀAx?',
+    [
+      ['(0,−4)', '(0,−4)'],
+      ['(−2,−6)', '(−2,−6)'],
+      ['(2,0)', '(2,0)'],
+    ],
+    0,
+    'A 不对称，应计算 (A+Aᵀ)x，不能直接使用 2Ax。',
+    'A is not symmetric, so use (A+Aᵀ)x rather than 2Ax.',
+  ),
+  pseudoinverse: make(
+    'x₁+x₂=2 的最小欧氏范数解是哪个？',
+    'Which solution of x₁+x₂=2 has minimum Euclidean norm?',
+    [
+      ['(0,2)', '(0,2)'],
+      ['(2,0)', '(2,0)'],
+      ['(1,1)', '(1,1)'],
+    ],
+    2,
+    '三个向量都拟合方程，但 (1,1) 的范数平方为二，其余为四。',
+    'All three fit, but (1,1) has squared norm two while the others have four.',
+  ),
+  svd: make(
+    '奇异值为 4、2，截断到秩一，Frobenius 误差平方是多少？',
+    'With singular values 4 and 2, what is the squared Frobenius error after rank-one truncation?',
+    [
+      ['2', '2'],
+      ['4', '4'],
+      ['16', '16'],
+    ],
+    1,
+    '丢掉的奇异值为二，因此误差平方为 2²=4；谱范数误差才是二。',
+    'The discarded singular value is two, so squared error is 2²=4; the spectral error is two.',
+  ),
+  'spectral-theorem': make(
+    '2I₂ 的标准正交特征基是否唯一？',
+    'Is the orthonormal eigenbasis of 2I₂ unique?',
+    [
+      ['是，只能用标准坐标轴', 'Yes; only the standard coordinate axes work'],
+      ['不是，任意标准正交基都可以', 'No; any orthonormal basis works'],
+      ['不存在标准正交特征基', 'No orthonormal eigenbasis exists'],
+    ],
+    1,
+    '整个二维空间对应同一个特征值二，子空间内可以改变标准正交基。',
+    'The whole two-dimensional space has eigenvalue two, so its orthonormal basis can vary.',
+  ),
+  eigenvalues: make(
+    'diag(3,1) 从 (0,1) 开始幂迭代返回 1，说明什么？',
+    'Power iteration on diag(3,1) starts at (0,1) and returns 1. What does this establish?',
+    [
+      ['最大特征值为 1', 'The largest eigenvalue is 1'],
+      ['得到了一个正确但非主导的特征对', 'It found a correct but non-dominant eigenpair'],
+      ['矩阵不可对角化', 'The matrix is not diagonalizable'],
+    ],
+    1,
+    '初始向量缺少第一坐标方向，残差为零只证明特征方程成立。',
+    'The start lacks the first coordinate direction; zero residual only verifies the eigenpair equation.',
+  ),
+  determinants: make(
+    '2×2 矩阵每个元素乘以 3，行列式乘以多少？',
+    'If every entry of a 2×2 matrix is multiplied by 3, what multiplies its determinant?',
+    [
+      ['3', '3'],
+      ['6', '6'],
+      ['9', '9'],
+    ],
+    2,
+    '两列分别缩放三倍，所以总倍数为 3²=9。',
+    'Both columns scale by three, giving a total factor of 3²=9.',
+  ),
+  'orthogonal-matrices': make(
+    '3×2 矩阵 Q 的两列标准正交，QQᵀ 一定是什么？',
+    'For a 3×2 Q with orthonormal columns, what must QQᵀ be?',
+    [
+      ['3×3 单位矩阵', 'The 3×3 identity'],
+      ['投向列空间的正交投影', 'The orthogonal projector onto its column space'],
+      ['零矩阵', 'The zero matrix'],
+    ],
+    1,
+    'QᵀQ=I₂，但 QQᵀ 只有秩二，不能等于秩三的 I₃。',
+    'QᵀQ=I₂, but QQᵀ has rank two and cannot equal rank-three I₃.',
+  ),
   'train-test-splits': make(
     '要评价从未见过的设备，同一设备的记录应该怎样处理？',
     'To evaluate previously unseen devices, how should records from one device be handled?',
