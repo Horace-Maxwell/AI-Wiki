@@ -1,5 +1,53 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { timeline } from '../../src/data/timeline';
+
+async function expectHistory(page: Page, decade: number, direction?: string, category?: string) {
+  const expected = timeline.filter(event => event.year >= decade && event.year < decade + 10 &&
+    (!direction || event.directions.some(value => value === direction)) &&
+    (!category || event.category === category)).map(event => event.id).sort();
+  await expect.poll(() => page.locator('.history-entry:visible').evaluateAll(nodes => nodes.map(node => node.id).sort())).toEqual(expected);
+}
+test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [
+    ['partial-order-planning', '扫描先于重置；重置不能被安排在 start 之前。', 4],
+    ['htn-planning', '不能，还必须按顺序验证每个原子任务，失败后可回溯到其他方法。', 5],
+    ['pddl', '这段序列在给定模型中不可执行；另一种顺序仍可能有效。', 2],
+    ['planning-uncertainty', '不能：每个可能状态都必须满足可用性。', 6],
+  ];
+  for (const [slug, answer, formulas] of cases) {
+    await page.goto(`/zh/wiki/${slug}/`);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    if (slug === 'pddl') {
+      await page.setViewportSize({ width: 1536, height: 1024 });
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-pddl-desktop.png' });
+    }
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('[data-language-switch]').click();
+    const table = page.locator('.article-prose table').first();
+    await (await table.count() ? table : page.locator('.article-prose .katex-display').first()).scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'planning-uncertainty') await page.screenshot({ path: '/tmp/ai-wiki-planning-uncertainty-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1990');
+  const event = page.locator('#pddl-1-2-manual-1998');
+  await expect(event.locator('[data-date-precision="month"]')).toHaveText('1998-10 · 精度: 月');
+  await event.locator('a[href="/zh/wiki/pddl/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/pddl\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('knowledge alternatives and planning models preserve their distinct guarantees', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -462,9 +510,7 @@ test('agents, transposition tables and CSPs preserve model and stopping distinct
   await page.goto('/zh/history/');
   await page.getByLabel('年代筛选').selectOption('1970');
   await page.getByLabel('技术方向', { exact: true }).selectOption('search');
-  const expected = timeline.filter(event => event.year >= 1970 && event.year < 1980 && event.directions.includes('search')).map(event => event.id).sort();
-  await expect(page.locator('.history-entry:visible')).toHaveCount(expected.length);
-  expect(await page.locator('.history-entry:visible').evaluateAll(nodes => nodes.map(node => node.id).sort())).toEqual(expected);
+  await expectHistory(page, 1970, 'search');
   const report = page.locator('#zobrist-report-1970');
   await expect(report.locator('[data-date-precision="month"]')).toHaveText('1970-04 · 精度: 月');
   await report.locator('a[href="/zh/wiki/transposition-tables/"]').click();
@@ -533,7 +579,7 @@ test('game chapters connect guarantees, chance, evaluation, and bilingual board 
   await page.goto('/zh/history/');
   await page.getByLabel('年代筛选').selectOption('1950');
   await page.getByLabel('技术方向', { exact: true }).selectOption('search');
-  await expect(page.locator('.history-entry:visible')).toHaveCount(1);
+  await expectHistory(page, 1950, 'search');
   await expect(page.locator('#shannon-chess-1950 [data-date-precision="month"]')).toHaveText('1950-03 · 精度: 月');
   await page.locator('#shannon-chess-1950').getByRole('link', { name: /香农发表计算机下棋/ }).click();
   await expect(page).toHaveURL(/#shannon-chess-1950$/);
@@ -603,7 +649,7 @@ test('local-search group preserves certificates, EOS, and bilingual annealing di
   await page.goto('/zh/history/');
   await page.getByLabel('年代筛选').selectOption('1980');
   await page.getByLabel('技术方向', { exact: true }).selectOption('search');
-  await expect(page.locator('.history-entry:visible')).toHaveCount(2);
+  await expectHistory(page, 1980, 'search');
   await expect(page.locator('#annealing-1983')).toContainText('1983-05-13');
   await expect(page.locator('#hajek-cooling-1988')).toContainText('1988-05');
   await page.locator('#annealing-1983').getByRole('link', { name: '模拟退火 →', exact: true }).click();
@@ -768,11 +814,11 @@ test('foundational history keeps bilingual evidence and usable mobile tables', a
 test('historical events preserve month precision and include pre-AI eras', async ({ page }) => {
   await page.goto('/zh/history/');
   await page.getByLabel('年代筛选').selectOption('1850');
-  await expect(page.locator('.history-entry:visible')).toHaveCount(1);
+  await expectHistory(page, 1850);
   await page.getByLabel('年代筛选').selectOption('1950');
   await page.getByLabel('事件类型', { exact: true }).selectOption('research');
   await page.getByLabel('技术方向', { exact: true }).selectOption('learning');
-  await expect(page.locator('.history-entry:visible')).toHaveCount(1);
+  await expectHistory(page, 1950, 'learning', 'research');
   const report = page.locator('#rosenblatt-para-report');
   await expect(report).toBeVisible();
   await expect(report.locator('[data-date-precision="month"]')).toHaveText('1957-01 · 精度: 月');
@@ -1289,7 +1335,7 @@ test('catalogue filters and timeline filters', async ({ page }) => {
   await expect(page.locator('.topic-item:visible')).toHaveCount(1);
   await page.goto('/zh/history/');
   await page.getByLabel('年代筛选').selectOption('2010');
-  await expect(page.locator('.history-entry:visible')).toHaveCount(6);
+  await expectHistory(page, 2010);
 });
 test('lab sliders recompute and reset; checks explain answers', async ({ page }) => {
   await page.goto('/zh/labs/bayes/');

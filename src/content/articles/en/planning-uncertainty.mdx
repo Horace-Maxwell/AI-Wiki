@@ -1,0 +1,241 @@
+---
+{"topic":"planning-uncertainty","locale":"en","title":"Planning under uncertainty: guarantees without observations","description":"Search finite belief states for one action sequence that works despite unknown initial states and nondeterministic outcomes.","kind":"concept","level":"advanced","sources":["cimatti-roveri-conformant-2000","lavalle-information-planning","pistore-vardi-planning-spectrum-2007"],"version":1,"review":"checked","reviewRecord":"planning-uncertainty","reviewedAt":"2026-09-05","reviewMethod":"Codex technical check: primary-source locations, original runnable models, independent finite-state oracles, bilingual review and second-agent cross-checks; not independent human peer review."}
+---
+
+<h2 id="intuition">One procedure must work from every possible starting state</h2>
+
+Consider a hypothetical kiln controller. The empty kiln is either `cold` or `warm`, but the controller cannot observe which. Loading is permitted only when it is cold. A cooling action makes either starting state cold. After loading, a quick firing procedure can produce `ready` or `failed`; a controlled procedure produces `ready` in this deliberately small model.
+
+The sequence `cool, load, controlled_fire` works from both possible initial states. `load, controlled_fire` does not: loading may be inapplicable. And `cool, load, quick_fire` has a successful execution, but also a failed one. The model assigns no probabilities to these outcomes.
+
+These are two different uncertainties. The initial state is unknown before acting. The firing action can have more than one result even from a known state. An observation would be a third component: information available to the controller during execution. Here there are no observations, so the controller must choose one fixed action sequence.
+
+This chapter implements **conformant planning** with a strong guarantee: every action must be applicable throughout the possible executions, and every final state must satisfy the goal. Cimatti and Roveri distinguish this from conditional plans whose actions depend on information collected during execution. [Original paper, introduction and §3](https://arxiv.org/pdf/1106.0252#page=2).
+
+<h2 id="theory">Search over sets of possible states</h2>
+
+Let $S$ be a finite nonempty set of fully specified world states. An action $a$ has a successor set $T_a(s)$ at state $s$. An empty successor set means the action is inapplicable there, not that it leaves the state unchanged. A **belief state** $B$ is a nonempty set of possible current states:
+
+$$0<|S|<\infty,\qquad T_a(s)\subseteq S,\qquad\varnothing\ne B\subseteq S.$$
+
+This is a set of possibilities, not a probability distribution or a set of propositions jointly true. Exactly one world state is actual. The set records which states remain possible given the initial information, the model and the actions performed. The state description must contain everything that influences later transitions. For example, a persistent hidden fault type must be part of the state if it correlates successive outcomes; omitting it and allowing a new fault choice at every step would describe a different system.
+
+An action is usable only when it is usable in every member of the current belief. Its next belief includes every successor of every possible current state:
+
+$$Applicable(B,a)\Longleftrightarrow\forall s\in B:T_a(s)\ne\varnothing,\qquad F(B,a)=\bigcup_{s\in B}T_a(s)\quad\text{when applicable}.$$
+
+The universal applicability check comes before the union. Otherwise, a state with no successor would silently disappear, falsely making uncertainty look resolved. Cimatti and Roveri give this nonempty-belief applicability requirement and action image separately. [Definitions 2–4, printed pp309–310](https://arxiv.org/pdf/1106.0252#page=5).
+
+Let $I$ be the initial belief and $G$ the set of acceptable goal states. A conformant plan is a finite action word with defined belief updates all the way through and a final belief contained in $G$:
+
+$$\pi=(a_1,\ldots,a_h),\quad B_0=I,\quad B_{i+1}=F(B_i,a_{i+1})\ (0\leq i<h),\quad B_h\subseteq G.$$
+
+For the empty word, the final belief is simply $I$. Success does not require knowing one exact state: several possible states can all be acceptable. Our interface also accepts an empty goal set as an impossible target. The cited paper's planning-problem definition instead assumes a nonempty goal set; the program's extension adds no successful empty-belief cases because initial beliefs and applicable successors stay nonempty.
+
+The belief update is deterministic even when the underlying action is not. From `loaded`, quick firing produces the known set `{ready, failed}`; the controller cannot select which member becomes actual. Cooling moves `{cold, warm}` to `{cold}` without sensing. It establishes a known current condition rather than discovering which initial condition held. LaValle explains why a sensorless information-state trajectory can be predictable although the world-state trajectory is not. [Planning Algorithms, §12.1.1](https://lavalle.pl/planning/node592.html).
+
+If a sensor were added, prediction and observation would be separate operations. For an exact observation function $O$ of the next state, observing $y$ would filter the predicted belief:
+
+$$B'_{y}=\{s'\in F(B,a):O(s')=y\}.$$
+
+Different possible observations could lead to different later actions. That is a policy with branches, not the fixed word implemented here. An empty filtered set would indicate an observation inconsistent with the stated model, not permission to declare success. No observation function or filtering routine is part of the program.
+
+<h2 id="implementation">Breadth-first search with universal action checks</h2>
+
+The program takes state names, an action table, an initial belief and a goal set. Each action is `(name, transition_rows)`; each transition row is `(origin, successors)`. Lists or tuples are required throughout. State and action declarations must be unique nonempty strings, and each origin can appear at most once per action. Repeated states inside a belief or successor collection are normalized. Every referenced state must be declared.
+
+A missing origin row and an explicit empty successor list both mean inapplicability. An action with no rows is legal but never applicable. A state with no available action is also legal: it may be a terminal success or a dead end. The implementation does not insert self-loops.
+
+A queue explores beliefs in nondecreasing action length. The parent map records one predecessor and action for each discovered belief. `found` includes the action word and its complete belief trace. `no-conformant-plan` requires exhausting all reachable beliefs. `unknown` means an expansion budget stopped a nonempty frontier; no partial plan is returned.
+
+`max_expansions` counts beliefs removed from the queue to generate successors. Validation and initial-goal checking happen first. Success is also checked immediately when a new successor belief is discovered, so finishing an allowed expansion can return a solution at the exact budget limit. The initial belief can yield an empty plan even at budget zero. Within an expansion, `action_checks` counts action tables tried, including inapplicable actions; the final expansion may stop early on success. Action declaration order breaks ties among equally short plans.
+
+```python
+from collections import deque
+
+
+def sequence(value):
+    if type(value) not in (list, tuple):
+        raise ValueError('Expected a list or tuple')
+    return tuple(value)
+
+
+def name(value):
+    if type(value) is not str or not value:
+        raise ValueError('Expected a nonempty string name')
+    return value
+
+
+def conformant_plan(states, actions, initial, goals, max_expansions=None):
+    states = tuple(name(s) for s in sequence(states))
+    if not states or len(set(states)) != len(states):
+        raise ValueError('Declare a nonempty list of distinct states')
+    universe = frozenset(states)
+
+    def subset(values):
+        values = frozenset(name(s) for s in sequence(values))
+        if not values <= universe:
+            raise ValueError('Undeclared state')
+        return values
+
+    initial, goals = subset(initial), subset(goals)
+    if not initial:
+        raise ValueError('The initial belief must be nonempty')
+    if max_expansions is not None and (type(max_expansions) is not int
+                                      or max_expansions < 0):
+        raise ValueError('max_expansions must be nonnegative integer or None')
+    model = {}
+    for row in sequence(actions):
+        row = sequence(row)
+        if len(row) != 2:
+            raise ValueError('Action: (name, transition rows)')
+        action = name(row[0])
+        if action in model:
+            raise ValueError('Duplicate action name')
+        table = {}
+        for transition in sequence(row[1]):
+            transition = sequence(transition)
+            if len(transition) != 2:
+                raise ValueError('Transition: (origin, successors)')
+            origin = name(transition[0])
+            if origin not in universe or origin in table:
+                raise ValueError('Unknown or repeated transition origin')
+            table[origin] = subset(transition[1])
+        model[action] = table
+    queue = deque([initial])
+    parent = {initial: None}
+    expanded = action_checks = 0
+
+    def answer(status, target=None):
+        plan, beliefs = None, None
+        if target is not None:
+            moves, trace = [], [target]
+            while parent[target] is not None:
+                previous, action = parent[target]
+                moves.append(action)
+                trace.append(previous)
+                target = previous
+            plan = tuple(reversed(moves))
+            beliefs = tuple(tuple(s for s in states if s in b)
+                            for b in reversed(trace))
+        return dict(status=status, plan=plan, beliefs=beliefs,
+                    expanded=expanded, discovered=len(parent), action_checks=action_checks)
+
+    if initial <= goals:
+        return answer('found', initial)
+    while queue:
+        if max_expansions is not None and expanded >= max_expansions:
+            return answer('unknown')
+        belief = queue.popleft()
+        expanded += 1
+        for action, table in model.items():
+            action_checks += 1
+            if not all(table.get(s) for s in belief):
+                continue
+            following = frozenset(t for s in belief for t in table[s])
+            if following in parent:
+                continue
+            parent[following] = (belief, action)
+            if following <= goals:
+                return answer('found', following)
+            queue.append(following)
+    return answer('no-conformant-plan')
+
+
+def kiln_example(include_controlled=True):
+    states = ('cold', 'warm', 'loaded', 'ready', 'failed')
+    actions = [
+        ('cool', (('cold', ('cold',)), ('warm', ('cold',)))),
+        ('load', (('cold', ('loaded',)),)),
+        ('quick_fire', (('loaded', ('ready', 'failed')),)),
+    ]
+    if include_controlled:
+        actions.append(('controlled_fire', (('loaded', ('ready',)),)))
+    return states, actions, ('cold', 'warm'), ('ready',)
+
+
+if __name__ == '__main__':
+    result = conformant_plan(*kiln_example())
+    print('plan:', result['plan'])
+    print('beliefs:', result['beliefs'])
+    print('work:', result['expanded'], result['discovered'], result['action_checks'])
+    print('budget 2:', conformant_plan(*kiln_example(), max_expansions=2)['status'])
+    print('quick only:', conformant_plan(*kiln_example(False))['status'])
+    retry = [('try', [('waiting', ['waiting', 'done']), ('done', ['done'])])]
+    print('retry:', conformant_plan(['waiting', 'done'], retry, ['waiting'], ['done'])['status'])
+```
+
+Running the complete file prints:
+
+```text
+plan: ('cool', 'load', 'controlled_fire')
+beliefs: (('cold', 'warm'), ('cold',), ('loaded',), ('ready',))
+work: 3 5 12
+budget 2: unknown
+quick only: no-conformant-plan
+retry: no-conformant-plan
+```
+
+The fifth discovered belief is `{ready}`; `{ready, failed}` was discovered earlier from quick firing, but did not pass the goal test. The returned trace follows only the successful parent chain. The word has three actions, and both possible initial histories end in `ready`.
+
+| Action from the current belief | Result | Interpretation |
+|---|---|---|
+| `load` from `{cold, warm}` | Inapplicable | `warm` does not permit loading |
+| `cool` from `{cold, warm}` | `{cold}` | Current uncertainty shrinks without observation |
+| `load` from `{cold}` | `{loaded}` | Loading is guaranteed applicable |
+| `quick_fire` from `{loaded}` | `{ready, failed}` | A successful outcome is insufficient |
+| `controlled_fire` from `{loaded}` | `{ready}` | Every outcome is acceptable |
+
+Why does merging equal beliefs preserve correctness? The transition model is time independent, there is no observation history affecting available actions, and future feasibility depends only on the current possible-state set. If two prefixes reach the same belief, any usable suffix works after either. Keeping the first prefix preserves a shortest solution because breadth-first search discovered it at the smallest depth.
+
+Induction over the returned trace shows that each listed belief is exactly the set of possible states after that prefix: the base is $I$, and the action image includes all and only permitted successors. The universal applicability check prevents losing stuck histories. Therefore the final subset test proves the stated guarantee. Conversely, every applicable finite word follows edges in this belief graph. Exhaustion explores all its reachable vertices, so it cannot miss a conformant solution.
+
+For $n=|S|$, there are at most $2^n-1$ nonempty beliefs. A shortest solution never repeats a belief, since the intervening loop could be removed:
+
+$$D\leq 2^n-1,\qquad\text{if a solution exists, its minimum length }h\leq 2^n-2.$$
+
+Here $D$ is the number of discovered beliefs, including the initial one. This gives finite termination, not practical scalability. A world state may itself encode many Boolean facts; enumerating $n$ world states can already be expensive before the additional power set is considered. [LaValle, §12.1.2](https://lavalle.pl/planning/node593.html).
+
+Let $A$ be the action count, $R$ the number of expanded beliefs and $L$ the raw input size including one constant unit. Under expected hashing and unit-cost state names/counters, each action can inspect $n$ origins and up to $n^2$ successor entries. A loose bound including validation, hashing, parent recovery and the returned trace is:
+
+$$T=O\bigl(L+(R+1)(A+1)(n+1)^2\bigr),\qquad S=O\bigl(L+D(n+1)\bigr).$$
+
+The parent map stores one edge per belief, rather than copying entire plans into the queue. The trace can have at most $D$ beliefs, each with at most $n$ names. Long names and large integer bit lengths add costs. An expansion budget does not bound validation cost, one expansion's work or total memory.
+
+<h2 id="limitations">A lucky run, a fixed word and a reactive policy answer different questions</h2>
+
+An optimistic execution can choose a favorable initial state and favorable action outcomes. In this chapter, that is the weak success test: at least one execution reaches a goal. The conformant guarantee instead quantifies over every possible initial state and every possible outcome at every step. Removing the controlled firing action leaves a weakly successful route through `quick_fire`, but no conformant plan. Reporting the quick route as reliable would discard a real model outcome.
+
+A lack of conformant plans does not imply a lack of conditional plans. Suppose the initial state is `left` or `right`. Action `L` works only from `left`, and `R` only from `right`; each reaches a goal. Neither is safely usable from the combined belief. An exact sensor could distinguish the two states, permitting “observe; if left use L, otherwise use R.” The current interface cannot observe, split beliefs or synthesize that policy.
+
+A different limitation appears with retry. From `waiting`, `try` can return `waiting` or `done`; from `done`, it stays `done`. After one try, the belief is `{waiting, done}`, and every additional fixed retry keeps it there. No finite word guarantees completion: an allowed execution can keep returning `waiting`. A policy that observes completion and retries otherwise has a different specification. A strong-cyclic policy keeps a goal-reaching continuation available after every finite execution; treating retries as eventually successful additionally requires an appropriate fairness assumption that excludes endlessly postponing progress. Neither that assumption nor such a policy is implemented here. No probability of success can be calculated from these unweighted sets. [Pistore and Vardi, introduction, p102](https://ai.dmi.unibas.ch/research/reading_group/pistore-vardi-jair2007.pdf#page=2).
+
+The transitions are supplied as an exact, finite model. Missing a possible outcome can create a false guarantee; adding impossible outcomes can hide a real plan. The program does not learn transitions, optimize risk, model partial sensor accuracy, plan with deadlines or solve a POMDP. It finds a shortest fixed word by action count under its stated model, not the cheapest, fastest or most likely real-world procedure.
+
+<h2 id="exercises">Keep the unfavorable branch in view</h2>
+
+1. Why must the kiln plan begin with `cool`? Does that action reveal the initial temperature?
+
+<strong>Answer:</strong> `load` is not applicable in `warm`, so it cannot be chosen from `{cold, warm}`. Cooling is applicable in both states and makes the current state cold. It does not reveal whether the kiln was initially cold or warm. The resulting plan is `cool, load, controlled_fire`.
+
+2. Quick firing yields `{ready, failed}`. Would changing the goal test to “belief intersects goal” be a harmless optimization? What if both states are acceptable goals?
+
+<strong>Answer:</strong> No. Nonempty intersection would accept one lucky outcome while ignoring failure. With goal `{ready}`, the plan fails the strong test. If the goal is deliberately changed to `{ready, failed}`, both outcomes are acceptable and quick firing succeeds under that different specification; knowing one exact final state is unnecessary.
+
+3. An action maps `left` to `goal` and has no row for `right`. Starting from `{left, right}`, why not remove `right` and keep `{goal}`?
+
+<strong>Answer:</strong> The missing row means the action cannot be applied in `right`. It is not an observation proving that the state was `left`. Discarding that history turns inapplicability into false knowledge. The entire action must be rejected for this belief. An exact sensor would require an explicit observation model and a branching policy.
+
+4. Why does the retry model have no conformant plan? How do a zero expansion budget and a two-expansion budget differ?
+
+<strong>Answer:</strong> The first try produces `{waiting, done}` and further tries repeat it. The `waiting` outcome can occur on every trial, so no finite number guarantees completion. Zero budget returns `unknown` before exploring a non-goal initial belief. Two expansions exhaust this model's two reachable beliefs and return `no-conformant-plan`. If the initial belief were already `{done}`, the empty plan would succeed even at zero budget.
+
+<h2 id="research">Explicit beliefs are the small version of a larger research problem</h2>
+
+Cimatti and Roveri's *Conformant Planning via Symbolic Model Checking* appeared in JAIR 13, pp305–338, in 2000. The archived PDF carries that journal header; its later arXiv upload date is not the publication year. Definitions 1–5 specify nondeterministic domains, applicability, action images and conformant solutions. Section 4 searches backward with strong preimages; its BDD implementation is separate from this chapter's original forward, explicit-set code. No original example, program or historical performance result is reproduced. [Paper](https://arxiv.org/pdf/1106.0252), [university publication record](https://iris.unitn.it/handle/11572/258740).
+
+LaValle's *Planning Algorithms* explains information states as a new planning space. Sections 12.1.1–12.1.2 distinguish possible-state sets from probabilities, derive guaranteed goal membership and explain why sensorless belief evolution becomes deterministic. They also expose the exponential state-space cost. [Author's textbook](https://lavalle.pl/planning/node592.html).
+
+The tests independently search backward through maximal starting sets for a common suffix, then replay complete outcome histories for each returned witness. They cover 279 small problems, including every two-state single-action relation with each nonempty initial belief and each goal set. Targeted checks exercise inapplicability, adverse outcomes, the hypothetical sensor policy, retry loops and budget boundaries. This is an AI technical check of the finite implementation, not a human peer-review claim.
+
+See the chapters on [classical planning](/en/wiki/classical-planning/), [Markov decision processes](/en/wiki/markov-decision-processes/) and [temporal planning](/en/catalogue/?q=temporal-planning#temporal-planning) for adjacent questions about known states, probabilistic decisions and time constraints.

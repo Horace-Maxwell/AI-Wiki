@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "planning-uncertainty": ["classical-planning", "breadth-first-search"],
+  "pddl": ["strips"],
+  "htn-planning": ["classical-planning", "depth-first-search"],
+  "partial-order-planning": ["strips", "classical-planning"],
   "planning-graphs": ["strips", "constraint-satisfaction"],
   "strips": ["state-spaces", "breadth-first-search", "propositional-logic"],
   "classical-planning": ["breadth-first-search", "propositional-logic"],
@@ -146,6 +150,20 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["planning-uncertainty", "planning-graphs"],
+  ["planning-uncertainty", "intelligent-agents"],
+  ["planning-uncertainty", "temporal-logic"],
+  ["planning-uncertainty", "markov-decision-processes"],
+  ["pddl", "model-evaluation"],
+  ["pddl", "temporal-logic"],
+  ["pddl", "classical-planning"],
+  ["htn-planning", "intelligent-agents"],
+  ["htn-planning", "planning-graphs"],
+  ["htn-planning", "strips"],
+  ["partial-order-planning", "constraint-satisfaction"],
+  ["partial-order-planning", "htn-planning"],
+  ["partial-order-planning", "temporal-planning"],
+  ["partial-order-planning", "planning-graphs"],
   ["planning-graphs", "pddl"],
   ["planning-graphs", "heuristic-search"],
   ["strips", "backward-chaining"],
