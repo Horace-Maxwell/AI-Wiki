@@ -30,4 +30,17 @@ describe('authored equation rendering', () => {
     expect(result).toContain('$$literal$$');
     expect(result).toContain('$$not an equation$$');
   });
+  it.each([
+    '$$c_R<1,\\qquadc_R<2$$',
+    'Inline $\\qquadc_R$ must fail.',
+    '$$\n\\qquadc_R\n$$',
+    '```math\n\\qquadc_R\n```',
+  ])('rejects invalid TeX instead of publishing KaTeX red-text fallback: %s', async (source) => {
+    await expect(html(source)).rejects.toThrow('Could not render math with KaTeX');
+  });
+  it('keeps malformed-looking TeX inside literal code', async () => {
+    const result = await html('`\\qquadc_R`\n\n```text\n\\qquadc_R\n```');
+    expect(result).toContain('\\qquadc_R');
+    expect(result).not.toContain('class="katex"');
+  });
 });

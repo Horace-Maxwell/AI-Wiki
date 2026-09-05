@@ -41,7 +41,12 @@ export default function remarkDisplayMath() {
 // Keep KaTeX's MathML semantics while making overflowing display formulas
 // reachable and horizontally scrollable from the keyboard.
 export function rehypeMathFocus() {
-  return (tree) => {
+  return (tree, file) => {
+    // rehype-katex retries invalid TeX as red text, sometimes without a
+    // katex-error class. Its diagnostic must fail publication before that
+    // fallback can be mistaken for a successfully rendered formula.
+    const failure = file.messages.find((message) => message.source === 'rehype-katex');
+    if (failure) file.fail(failure);
     function walk(node) {
       if (node.type === 'element' && node.properties?.className?.includes('katex-display'))
         node.properties.tabIndex = 0;

@@ -89,6 +89,43 @@ test('learning theory and discriminants preserve bilingual reading, numerical mo
   expect(errors).toEqual([]);
 });
 
+test('tree ensembles and cost decisions preserve bilingual reading and numerical models', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["cart", "1/24，因为收缩少三个叶子。", 5], ["id3-c45", "弱传感器，因为稀有分裂低于平均增益。", 4], ["bagging", "1/3：只有记录 2 缺席。", 6], ["random-forests", "不说明。拟合模型与并列规则可以把全部功劳分给两个冗余信号中的一个。", 6], ["adaboost", "停止，不添加它，也不改变样本权重。", 6], ["cost-sensitive-learning", "预测正类：期望代价0.8，低于预测负类的1.8。", 4], ["imbalanced-learning", "从 4/9 降为 76/571。", 4], ["extra-trees", "4/5，因为间隙占总范围的十分之八。", 5]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'random-forests') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-forest-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'cost-sensitive-learning') await page.screenshot({ path: '/tmp/ai-wiki-cost-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('AdaBoost');
+  await page.locator('.search-results a[href="/zh/wiki/adaboost/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/adaboost\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/online-learning/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/online-learning\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

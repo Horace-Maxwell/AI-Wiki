@@ -12,6 +12,12 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "quinlan-id3-paper-1986": ["learning"],
+  "breiman-bagging-report-1994": ["learning"],
+  "adaboost-extended-abstract-1995": ["learning"],
+  "random-forests-manuscript-2001": ["learning"],
+  "extra-trees-online-2006": ["learning"],
+
   "regression-quantiles-1978": ["learning"],
   "valiant-learnable-journal-1984": ["learning"],
   "cimatti-roveri-conformant-2000": ["search"],
@@ -63,6 +69,12 @@ type Row = [
   string?,
 ];
 const rows: Row[] = [
+  [1986, "quinlan-id3-paper-1986", "Quinlan系统介绍ID3决策树归纳", "Quinlan details ID3 decision-tree induction", "论文系统解释从样例归纳决策树，并讨论噪声、缺失信息与信息增益的偏好。日期采用原刊1986年；首页的1985年8月1日是收稿日。", "The paper explains induction from examples and discusses noise, missing information and information-gain preferences. Dated by the 1986 journal year; August 1, 1985 on its first page is the receipt date.", ["id3-c45"], ["quinlan-id3-1986"], "research"],
+  [1994, "breiman-bagging-report-1994", "Breiman发布Bagging技术报告", "Breiman issues the Bagging technical report", "Berkeley第421号技术报告署期1994年9月，研究把bootstrap样本上的多个预测器聚合。这里标明技术报告版本，不把后来的期刊出版年份当成这份报告的日期。", "Berkeley Technical Report 421 is dated September 1994. It studies aggregation of predictors fitted to bootstrap samples. This event identifies the technical report rather than assigning it the date of the later journal publication.", ["bagging"], ["breiman-bagging-tr421-1994"], "research", "1994-09"],
+  [1995, "adaboost-extended-abstract-1995", "自适应Boosting工作的扩展摘要发表", "Adaptive boosting work appears as an extended abstract", "Freund与Schapire把在线决策的乘法权重思想用于boosting，每轮组合系数适应实际加权错误。作者期刊稿首页记载扩展摘要发表于1995年3月Barcelona的EuroCOLT，期刊版为1997年；不推定具体某日。", "Freund and Schapire connect multiplicative online weights with boosting whose contributions adapt to achieved weighted errors. Their journal manuscript identifies a March 1995 EuroCOLT extended abstract in Barcelona and a 1997 journal version; no specific day is inferred.", ["adaboost", "online-learning"], ["freund-schapire-boosting-1997"], "research", "1995-03"],
+  [2001, "random-forests-manuscript-2001", "Breiman的随机森林作者稿形成", "Breiman dates his Random Forests manuscript", "2001年1月作者稿定义随机树集合，并研究bootstrap与逐节点随机输入选择，分析强度和错误依赖。它承认先前的随机树工作；这里记录稿件署期，不把它写成首次随机化决策树的日期。", "The January 2001 manuscript defines randomized-tree ensembles and studies bootstrap with node-wise input sampling, strength and error dependence. It credits earlier randomized-tree work. This is the manuscript date, not a claim that tree randomization began then.", ["random-forests"], ["breiman-random-forests-january-2001"], "research", "2001-01"],
+  [2006, "extra-trees-online-2006", "Extra Trees论文在线发表", "The Extra Trees paper is published online", "Geurts、Ernst与Wehenkel研究同时随机化特征与候选切点的树集合，并讨论其偏差方差与计算代价。原文首页明确写在线发表日为2006年3月2日，区别于2005年的收稿、修订与接收日期。", "Geurts, Ernst and Wehenkel study ensembles that randomize attributes and candidate cut points, with bias–variance and computational analyses. The first page explicitly gives March 2, 2006 as online publication, separate from receipt, revision and acceptance in 2005.", ["extra-trees"], ["extra-trees-2006"], "research", "2006-03-02"],
+
   [1978, "regression-quantiles-1978", "Koenker与Bassett发表回归分位数论文", "Koenker and Bassett publish Regression Quantiles", "论文把分位数的不对称绝对损失推广到线性模型，并刻画满秩设计下的最优基本解。此处采用原刊1978年1月，不把扫描下载日期当发表日期。", "The paper extends asymmetric absolute-loss quantiles to linear models and characterizes optimal basic solutions under full-rank designs. The date follows the January 1978 journal issue, not the scan download date.", ["quantile-regression"], ["koenker-bassett-quantiles-1978"], "research", "1978-01"],
   [1984, "valiant-learnable-journal-1984", "Valiant发表可学习性的计算框架", "Valiant publishes a computational framework for learnability", "论文以信息获取协议、误差条件和多项式计算资源研究可学习性。所引CACM期刊版发表于1984年11月，首页另注明同年较早的STOC版本；本章区分原文协议与现代带标签IID的PAC定义。", "The paper studies learnability through information protocols, error conditions and polynomial computational resources. The cited CACM journal version is November 1984; its first page identifies an earlier STOC version that year. The chapter distinguishes the original protocol from the modern labeled-IID PAC definition.", ["pac-learning"], ["valiant-learnable-1984"], "research", "1984-11"],
   [2000, "cimatti-roveri-conformant-2000", "Cimatti与Roveri发表符号模型检查的一致规划研究", "Cimatti and Roveri publish conformant planning via symbolic model checking", "论文研究初态不确定、动作可非确定且执行时没有观测的规划，以符号表示处理可能状态集合。本文显式小集合程序检查同一序列是否对全部可能执行有效，没有复现原系统的BDD表示或性能实验。", "The paper studies planning with uncertain initial states, potentially nondeterministic actions and no execution-time observations, using symbolic representations of possible-state sets. The chapter’s explicit small-set program checks a common sequence against all possible executions without reproducing the original BDD implementation or benchmarks.", ["planning-uncertainty"], ["cimatti-roveri-conformant-2000"], "research"],
