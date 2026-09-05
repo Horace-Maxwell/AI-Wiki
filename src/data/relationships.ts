@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "central-limit-theorem": ["law-large-numbers", "gaussian", "bernoulli-binomial", "taylor-expansion"],
+  "law-large-numbers": ["expectation-variance", "independence", "bernoulli-binomial"],
+  "likelihood": ["conditional-probability", "independence", "bernoulli-binomial"],
+  "beta-dirichlet": ["random-variables", "expectation-variance", "jacobian"],
+  "exponential-poisson": ["random-variables", "expectation-variance", "independence", "conditional-probability", "derivatives"],
+  "categorical-multinomial": ["random-variables", "independence", "expectation-variance", "bernoulli-binomial"],
+  "bernoulli-binomial": ["random-variables", "expectation-variance", "independence"],
+  "covariance-correlation": ["expectation-variance", "independence", "inner-products", "matrix-multiplication"],
   "log-sum-exp": ["softmax", "numerical-stability", "convexity"],
   "conditioning": ["svd", "norms", "linear-systems", "jacobian"],
   "numerical-stability": ["floating-point", "derivatives"],
@@ -67,6 +75,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["likelihood", "bernoulli-binomial"],
+  ["law-large-numbers", "central-limit-theorem"],
+  ["beta-dirichlet", "likelihood"],
+  ["bernoulli-binomial", "exponential-poisson"],
+  ["bernoulli-binomial", "categorical-multinomial"],
+  ["covariance-correlation", "categorical-multinomial"],
   ["conditioning", "pseudoinverse"],
   ["numerical-stability", "conditioning"],
   ["floating-point", "numerical-stability"],

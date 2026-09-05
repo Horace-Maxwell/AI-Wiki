@@ -26,3 +26,5 @@ Use the upstream reference/technical voice: neutral, concrete, and plain. Do not
 Read the article; identify stock wording and weak explanations; rewrite the relevant paragraphs; compare every factual claim with the original and its references; check both languages; run content and code checks.
 
 `npm run lint:prose` catches a small set of conspicuous stock phrases. Passing it does not replace editorial judgment or prove that writing was produced by a human. Automated flags must not remove valid technical usage.
+
+中文习题答案请使用 `<strong>答案：</strong>`。紧贴中文的 `**答案：**` 在当前 MDX 管线中可能保留为字面符号；静态渲染检查会拒绝这种输出。答案内容、公式和数字不得因格式修正而改写。

@@ -1,6 +1,25 @@
 import type { Source } from '../lib/types';
-type Row = [string, string, string, string, Source['kind'], number?, string?];
+type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["mit-clt-2018", "Introduction to Probability — Lecture 19: The Central Limit Theorem (CLT)", "John Tsitsiklis; Patrick Jaillet; MIT OpenCourseWare", "https://ocw.mit.edu/courses/res-6-012-introduction-to-probability-spring-2018/0f6325b76d575e9ed438b871203ab4c0_MITRES_6_012S18_L19.pdf", "course", 2018, "2026-09-05", undefined],
+  ["mit-strong-law-2014", "Probability and Random Variables — Lecture 32: Strong law of large numbers and Jensen’s inequality", "Scott Sheffield; MIT OpenCourseWare", "https://ocw.mit.edu/courses/18-440-probability-and-random-variables-spring-2014/99b6e10537945cfdc8fcf4d4ac9720c3_MIT18_440S14_Lecture32.pdf", "course", 2014, "2026-09-05", undefined],
+  ["mit-limit-proof-2018", "Fundamentals of Probability — Lecture 17: Laws of Large Numbers and Central Limit Theorem", "Yury Polyanskiy; MIT OpenCourseWare", "https://ocw.mit.edu/courses/6-436j-fundamentals-of-probability-fall-2018/f44fa78f05ac31a4ba2bd82f599dcf60_MIT6_436JF18_lec17.pdf", "course", 2018, "2026-09-05", undefined],
+  ["mit-lln-2018", "Introduction to Probability — Lecture 18: Inequalities, Convergence, and the Weak Law of Large Numbers", "John Tsitsiklis; Patrick Jaillet; MIT OpenCourseWare", "https://ocw.mit.edu/courses/res-6-012-introduction-to-probability-spring-2018/d39c57e82b51b495f67aa61cbc29d054_MITRES_6_012S18_L18.pdf", "course", 2018, "2026-09-05", undefined],
+  ["stan-parameter-blocks", "Stan Reference Manual — Program Blocks: Constraining inverse transform", "Stan Development Team", "https://mc-stan.org/docs/reference-manual/blocks.html", "documentation", undefined, "2026-09-05", undefined],
+  ["mit-likelihood-2006", "Statistics for Applications — Lecture 2: Maximum Likelihood Estimators", "Dmitry Panchenko; MIT OpenCourseWare", "https://ocw.mit.edu/courses/18-443-statistics-for-applications-fall-2006/bd79a856f16cfa336fd4c0cf13ea2611_lecture2.pdf", "course", 2006, "2026-09-05", undefined],
+  ["scipy-dirichlet", "SciPy — scipy.stats.dirichlet", "SciPy developers", "https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.dirichlet.html", "documentation", undefined, "2026-09-05", undefined],
+  ["scipy-beta", "SciPy — scipy.stats.beta", "SciPy developers", "https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.beta.html", "documentation", undefined, "2026-09-05", undefined],
+  ["pishro-exponential", "Introduction to Probability, Statistics, and Random Processes — Section 4.2.2: Exponential Distribution", "Hossein Pishro-Nik", "https://www.probabilitycourse.com/chapter4/4_2_2_exponential.php", "book", 2014, "2026-09-05", undefined],
+  ["gallager-poisson", "Discrete Stochastic Processes — Chapter 2: Poisson Processes (MIT 6.262, Spring 2011)", "Robert G. Gallager", "https://ocw.mit.edu/courses/6-262-discrete-stochastic-processes-spring-2011/3a19ce0e02d0008877351bfa24f3716a_MIT6_262S11_chap02.pdf", "course", 2011, "2026-09-05", undefined],
+  ["pishro-poisson-process", "Introduction to Probability, Statistics, and Random Processes — Section 11.1.2: Basic Concepts of the Poisson Process", "Hossein Pishro-Nik", "https://www.probabilitycourse.com/chapter11/11_1_2_basic_concepts_of_the_poisson_process.php", "book", 2014, "2026-09-05", undefined],
+  ["scipy-poisson", "SciPy — scipy.stats.poisson", "SciPy developers", "https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.poisson.html", "documentation", undefined, "2026-09-05", undefined],
+  ["scipy-multinomial", "SciPy — scipy.stats.multinomial", "SciPy developers", "https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.multinomial.html", "documentation", undefined, "2026-09-05", undefined],
+  ["pishro-multinomial", "Introduction to Probability, Statistics, and Random Processes — Section 2.1.3: Multinomial coefficients", "Hossein Pishro-Nik", "https://www.probabilitycourse.com/chapter2/2_1_3_unordered_without_replacement.php", "book", 2014, "2026-09-05", undefined],
+  ["berkeley-multinomial", "SticiGui — The Multinomial Distribution and the Chi-Squared Test for Goodness of Fit", "Philip B. Stark", "https://www.stat.berkeley.edu/~stark/SticiGui/Text/chiSquare.htm", "course", undefined, "2026-09-05", undefined],
+  ["poisson-binomial-learning", "Learning Poisson Binomial Distributions (v4, revised 17 February 2015)", "Constantinos Daskalakis; Ilias Diakonikolas; Rocco A. Servedio", "https://arxiv.org/abs/1107.2702v4", "paper", 2015, "2026-09-05", {"zh": "首次提交于 2011 年；正文仅引用已读摘要中的泊松二项分布定义，不宣称复现论文算法。", "en": "Initially submitted in 2011; the article cites only the inspected abstract’s definition of a Poisson-binomial distribution and does not claim to reproduce the paper’s algorithms."}],
+  ["nist-binomial", "NIST/SEMATECH e-Handbook — Binomial Distribution", "NIST and SEMATECH", "https://www.itl.nist.gov/div898/handbook/eda/section3/eda366i.htm", "documentation", undefined, "2026-09-05", {"zh": "正文所引用的原始课程或研究资料；具体已核验范围见审校记录。", "en": "Primary course or research material cited in the article; review records identify the inspected scope."}],
+  ["berkeley-discrete-counts", "Statistics 240 — Some Discrete Distributions", "Philip B. Stark", "https://www.stat.berkeley.edu/~stark/Teach/S240/Notes/ch2.htm", "course", undefined, "2026-09-05", {"zh": "正文所引用的原始课程或研究资料；具体已核验范围见审校记录。", "en": "Primary course or research material cited in the article; review records identify the inspected scope."}],
+  ["mit-covariance", "Introduction to Probability — Lecture 12: Sums of Independent Random Variables; Covariance and Correlation", "John Tsitsiklis; Patrick Jaillet; MIT OpenCourseWare", "https://ocw.mit.edu/courses/res-6-012-introduction-to-probability-spring-2018/a3615409c89553af632c2321d57ce513_MITRES_6_012S18_L12.pdf", "course", 2018, "2026-09-05", {"zh": "正文所引用的原始课程或研究资料；具体已核验范围见审校记录。", "en": "Primary course or research material cited in the article; review records identify the inspected scope."}],
   ["scipy-logsumexp", "SciPy \u2014 scipy.special.logsumexp", "SciPy developers", "https://docs.scipy.org/doc/scipy/reference/generated/scipy.special.logsumexp.html", "documentation", undefined, "2026-09-05"],
   ["higham-stability", "What is Numerical Stability?", "Nicholas J. Higham", "https://nhigham.com/2020/08/04/what-is-numerical-stability/", "documentation", 2020, "2026-09-05"],
   ["higham-conditioning", "What Is a Condition Number?", "Nicholas J. Higham", "https://nhigham.com/2020/03/19/what-is-a-condition-number/", "documentation", 2020, "2026-09-05"],
@@ -721,7 +740,7 @@ const rows: Row[] = [
     '2026-09-04',
   ],
 ];
-export const sources: Source[] = rows.map(([id, title, authors, url, kind, year, accessed]) => ({
+export const sources: Source[] = rows.map(([id, title, authors, url, kind, year, accessed, note]) => ({
   id,
   title,
   authors,
@@ -729,7 +748,7 @@ export const sources: Source[] = rows.map(([id, title, authors, url, kind, year,
   kind,
   year,
   accessed,
-  note: {
+  note: note ?? {
     zh: '原始资料与延伸阅读。具体论点以正文中的引用为准。',
     en: 'Source material and further reading. See individual article citations for supported claims.',
   },
