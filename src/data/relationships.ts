@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "propositional-logic": [],
+  "smt": ["sat"],
+  "cdcl": ["dpll"],
+  "dpll": ["sat"],
   "sat": ["constraint-satisfaction"],
   "constraint-propagation": ["constraint-satisfaction"],
   "forward-checking": ["backtracking-csp"],
@@ -122,6 +126,18 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["propositional-logic", "forward-chaining"],
+  ["propositional-logic", "resolution"],
+  ["propositional-logic", "smt"],
+  ["propositional-logic", "first-order-logic"],
+  ["smt", "automated-theorem-proving"],
+  ["smt", "constraint-propagation"],
+  ["smt", "constraint-satisfaction"],
+  ["cdcl", "constraint-propagation"],
+  ["cdcl", "resolution"],
+  ["dpll", "resolution"],
+  ["dpll", "constraint-propagation"],
+  ["dpll", "cdcl"],
   ["sat", "cdcl"],
   ["sat", "dpll"],
   ["sat", "propositional-logic"],
