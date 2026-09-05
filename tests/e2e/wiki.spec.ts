@@ -79,11 +79,17 @@ test('mobile navigation fits the viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/zh/');
   await expect(page.getByRole('button', { name: '打开目录' })).toBeVisible();
+  await expect(page.locator('.sidebar')).toBeHidden();
   await page.getByRole('button', { name: '打开目录' }).click();
   await expect(page.getByRole('button', { name: '打开目录' })).toHaveAttribute(
     'aria-expanded',
     'true',
   );
+  await page.getByRole('link', { name: '深度学习', exact: true }).focus();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.sidebar')).toBeHidden();
+  await expect(page.getByRole('button', { name: '打开目录' })).toBeFocused();
+  await page.getByRole('button', { name: '打开目录' }).click();
   await page.getByRole('link', { name: '深度学习', exact: true }).click();
   await expect(page).toHaveURL(/volume=neural/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
