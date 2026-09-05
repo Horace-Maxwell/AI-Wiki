@@ -1,4 +1,69 @@
 import { test, expect } from '@playwright/test';
+test('search and decision articles expose assumptions, translations, and computed lab links', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/wiki/markov-decision-processes/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(4);
+  await expect(page.locator('.article-prose table')).toContainText('0.75');
+  await page.getByRole('radio', { name: '2.75', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/markov-decision-processes\//);
+  await expect(page.locator('.article-prose')).toContainText('working draft');
+  await page.goto('/zh/wiki/bellman-equations/');
+  await expect(page.locator('.katex-display')).toHaveCount(5);
+  await page.getByRole('radio', { name: '0.2', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#theory').scrollIntoViewIfNeeded();
+  const formula = page.locator('.katex-display').first();
+  await formula.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => formula.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-bellman-mobile.png', fullPage: false });
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/en/wiki/gradient-descent/');
+  await page.getByRole('link', { name: 'Open interactive lab →', exact: true }).click();
+  await expect(page).toHaveURL(/\/en\/labs\/gradient-descent\//);
+  await page.goto('/zh/wiki/uniform-cost-search/');
+  await expect(page.locator('.article-prose')).toContainText('负边');
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  await page.goto('/en/wiki/heuristic-search/');
+  await expect(page.locator('.article-prose')).toContainText('101');
+  await expect(page.locator('.article-prose')).toContainText('consistent');
+  expect(errors).toEqual([]);
+});
+test('BFS and MDP aliases find the same topic in each language without a full-text index', async ({
+  page,
+}) => {
+  await page.route('**/pagefind/**', (route) => route.abort());
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('BFS');
+  await page
+    .locator('.search-results')
+    .getByRole('link')
+    .filter({ hasText: '广度优先搜索' })
+    .click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/breadth-first-search\//);
+  await page.locator('[data-language-switch]').click();
+  await page.getByRole('button', { name: 'Search encyclopedia', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Search query', exact: true }).fill('MDP');
+  await page
+    .locator('.search-results')
+    .getByRole('link')
+    .filter({ hasText: 'Markov decision processes' })
+    .click();
+  await expect(page).toHaveURL(/\/en\/wiki\/markov-decision-processes\//);
+});
+
 test('probability articles render tables, math, bilingual checks, and narrow layouts', async ({
   page,
 }) => {

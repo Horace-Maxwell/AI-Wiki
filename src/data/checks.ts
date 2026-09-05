@@ -19,6 +19,103 @@ const make = (
   explanation: { zh: ez, en: ee },
 });
 export const checks: Record<string, KnowledgeCheck> = {
+  softmax: make(
+    '给每个 logit 同时加 100，softmax 概率在精确算术下怎样变化？',
+    'What happens to softmax probabilities in exact arithmetic when 100 is added to every logit?',
+    [
+      ['保持不变', 'They stay unchanged'],
+      ['全部翻倍', 'They all double'],
+      ['变成均匀分布', 'They become uniform'],
+    ],
+    0,
+    '共同平移在分子分母中相消，概率只依赖分数差。',
+    'The common shift cancels between numerator and denominator; probabilities depend on score differences.',
+  ),
+  'gradient-descent': make(
+    '对 f=(x²+9y²)/2，要从任意起点收敛到零，固定学习率应满足什么？',
+    'For f=(x²+9y²)/2, which fixed learning-rate interval gives convergence to zero from every start?',
+    [
+      ['η>0 即可', 'Any η>0'],
+      ['0<η<2/9', '0<η<2/9'],
+      ['η≥2/9', 'η≥2/9'],
+    ],
+    1,
+    '两个坐标分别乘以 1−η 和 1−9η，两者绝对值都小于一才会缩小。',
+    'The coordinates multiply by 1−η and 1−9η; both absolute factors must be below one.',
+  ),
+  'state-spaces': make(
+    '同一大厅，有钥匙和无钥匙的合法动作不同，应怎样建模？',
+    'Legal actions in the same hall differ depending on key possession. How should it be modeled?',
+    [
+      ['只记录房间名称', 'Store only the room name'],
+      ['把钥匙信息放进状态', 'Include key possession in the state'],
+      ['禁止再次进入大厅', 'Forbid returning to the hall'],
+    ],
+    1,
+    '两种访问的未来动作不同，合并会漏掉取钥匙后返回的解。',
+    'The visits have different future actions; merging them can lose the solution that returns with a key.',
+  ),
+  'breadth-first-search': make(
+    '一条边花费 10，两条边共花费 2，BFS 保证的是哪一种最优？',
+    'One edge costs 10; a two-edge route costs 2. What does BFS guarantee?',
+    [
+      ['最低总代价', 'Minimum total cost'],
+      ['最少边数', 'Minimum edge count'],
+      ['最快实际运行', 'Fastest actual execution'],
+    ],
+    1,
+    'BFS 按层处理边数；边权不同就不能把最少边数当作最低代价。',
+    'BFS processes edge-count layers; unequal weights break the equivalence between fewest edges and least cost.',
+  ),
+  'uniform-cost-search': make(
+    '非负边图中，UCS 何时可以安全返回目标？',
+    'With nonnegative edges, when may UCS safely return a goal?',
+    [
+      ['第一次生成目标时', 'When the goal is first generated'],
+      ['目标的最小有效条目出队时', 'When the goal’s minimum nonstale entry is popped'],
+      ['任意相邻状态被发现时', 'When any adjacent state is discovered'],
+    ],
+    1,
+    '刚发现的路线可能随后改善；当前最低有效代价出队时，非负边条件支持确定距离。',
+    'A discovered route may improve later; minimum nonstale removal supports finalization under nonnegative costs.',
+  ),
+  'heuristic-search': make(
+    '一致启发式是否单独保证按 h 排序的贪心搜索最优？',
+    'Does consistency alone guarantee optimality for greedy search ordered by h?',
+    [
+      ['是', 'Yes'],
+      ['只要 h 非负就保证', 'Yes whenever h is nonnegative'],
+      ['不保证，还要考虑搜索排序', 'No; the search ordering also matters'],
+    ],
+    2,
+    '示例中的一致启发式仍让贪心返回代价 101，另有代价仅为 4 的路线。',
+    'The consistent heuristic in the example still makes greedy search return cost 101 while a cost-4 route exists.',
+  ),
+  'markov-decision-processes': make(
+    '标准尝试成功概率 0.75，成功奖励 4，失败奖励 −1，即期期望奖励是多少？',
+    'A standard attempt succeeds with probability 0.75, earning 4 on success and −1 on failure. What is its immediate expected reward?',
+    [
+      ['0.75', '0.75'],
+      ['3', '3'],
+      ['2.75', '2.75'],
+    ],
+    2,
+    '0.75×4+0.25×(−1)=2.75；成功概率和期望奖励不是同一量。',
+    '0.75×4+0.25×(−1)=2.75; success probability and expected reward are different quantities.',
+  ),
+  'bellman-equations': make(
+    'γ=0.9、贝尔曼残差为 0.02，精确模型下价值误差上界是多少？',
+    'With γ=0.9 and Bellman residual 0.02, what is the value-error bound for the exact model?',
+    [
+      ['0.002', '0.002'],
+      ['0.2', '0.2'],
+      ['2', '2'],
+    ],
+    1,
+    '残差除以 1−γ，得到 0.02/0.1=0.2；模型估计误差不包含在这个界里。',
+    'Divide residual by 1−γ: 0.02/0.1=0.2. Model-estimation error is not covered by this bound.',
+  ),
+
   'random-variables': make(
     '在某区间内密度恒为 5，取其中长度 0.05 的小区间，概率是多少？',
     'A density is constant at 5 over an interval. What is the probability of a subinterval of width 0.05?',
