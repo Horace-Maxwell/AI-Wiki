@@ -19,6 +19,105 @@ const make = (
   explanation: { zh: ez, en: ee },
 });
 export const checks: Record<string, KnowledgeCheck> = {
+  'vector-spaces': make(
+    '非负且分量之和为 1 的概率向量，按通常加法和数乘构成向量空间吗？',
+    'Do nonnegative probability vectors summing to one form a vector space under usual addition and scaling?',
+    [
+      ['是，只要能写成数组', 'Yes, because they are arrays'],
+      ['否，它们不包含零向量', 'No, they do not contain the zero vector'],
+      ['是，只要维数固定', 'Yes, if their dimension is fixed'],
+    ],
+    1,
+    '零向量的分量之和为 0；任意数乘也会破坏归一化或非负约束。它们位于一个向量空间里，但这个集合不是子空间。',
+    'The zero vector sums to zero, and arbitrary scaling can violate normalization or nonnegativity. These vectors lie in an ambient vector space, but their set is not a subspace.',
+  ),
+  'basis-rank': make(
+    '一个有 5 列、秩为 3 的实矩阵，其零空间维数是多少？',
+    'A real matrix has five columns and rank three. What is its nullity?',
+    [
+      ['2', '2'],
+      ['3', '3'],
+      ['5', '5'],
+    ],
+    0,
+    '秩与零空间维数之和等于输入维数，也就是列数：5−3=2。',
+    'Rank plus nullity equals the input dimension, the number of columns: 5−3=2.',
+  ),
+  'linear-systems': make(
+    'x+2y=3 与 2x+4y=7 能同时成立吗？',
+    'Can x+2y=3 and 2x+4y=7 both hold?',
+    [
+      ['可以，有唯一解', 'Yes, with one unique solution'],
+      ['可以，有无穷多解', 'Yes, with infinitely many solutions'],
+      ['不可以，第二行消元后得到 0=1', 'No, elimination gives 0=1 in the second row'],
+    ],
+    2,
+    '第二个等式减去第一个等式的两倍，左边为 0，右边为 1，因此约束矛盾。',
+    'Subtracting twice the first equation from the second gives zero on the left and one on the right, so the constraints are inconsistent.',
+  ),
+  derivatives: make(
+    '用中心差分计算 |x| 在 0 处的斜率得到 0，能证明它在那里可微吗？',
+    'A central difference for |x| at zero returns zero. Does that prove differentiability there?',
+    [
+      ['能，数值结果就是导数', 'Yes, the numerical value is the derivative'],
+      ['不能，左右导数分别为 −1 和 1', 'No, the left and right derivatives are −1 and 1'],
+      ['能，只要把步长减小', 'Yes, with a smaller step'],
+    ],
+    1,
+    '对称差分会抵消两侧变化；普通导数要求两侧差商趋于同一个极限。',
+    'A symmetric difference cancels the changes on both sides. An ordinary derivative requires the two one-sided difference quotients to approach the same limit.',
+  ),
+  'partial-derivatives': make(
+    'f(x,y)=x²+xy+2y²，沿 y=x 在 x=1 处的变化率是多少？',
+    'For f(x,y)=x²+xy+2y², what is the rate along y=x at x=1?',
+    [
+      ['3', '3'],
+      ['5', '5'],
+      ['8', '8'],
+    ],
+    2,
+    '代入路径得到 4x²，导数为 8x。也可把偏导 3 与 5 相加；只取 x 偏导会漏掉 y 随路径变化的贡献。',
+    'Substitution gives 4x², with derivative 8x. Equivalently, add partials 3 and 5; using only the x partial misses the changing y contribution.',
+  ),
+  'chain-rule': make(
+    'L=(2x−1)³，在 x=2 处的导数是多少？',
+    'For L=(2x−1)³, what is the derivative at x=2?',
+    [
+      ['54', '54'],
+      ['27', '27'],
+      ['24', '24'],
+    ],
+    0,
+    '外层导数要在中间值 3 处计算，得到 3×3²，再乘以内层导数 2。',
+    'Evaluate the outer derivative at the intermediate value 3 to obtain 3×3², then multiply by the inner derivative 2.',
+  ),
+  'computational-graphs': make(
+    'L=v×v，在 v=8 时，为什么反向贡献是 16？',
+    'For L=v×v at v=8, why is the reverse contribution 16?',
+    [
+      ['一次乘法只传播 8', 'A multiplication propagates only 8'],
+      [
+        '两个操作数位置各贡献 8，需要相加',
+        'Each operand position contributes 8, so they must be added',
+      ],
+      ['因为所有梯度都要乘以 2', 'Every gradient must be doubled'],
+    ],
+    1,
+    '同一个值占据两个输入位置。只按变量名去重并丢掉一个局部贡献，会把导数算成一半。',
+    'The same value occupies two input positions. Deduplicating the variable name while dropping one local contribution halves the derivative.',
+  ),
+  'automatic-differentiation': make(
+    '对标量函数 f(x,y)，前向种子 (1,2) 得到什么？',
+    'For scalar f(x,y), what does forward seed (1,2) produce?',
+    [
+      ['完整的两个偏导数组', 'The full array of two partial derivatives'],
+      ['函数值的两倍', 'Twice the function value'],
+      ['一个方向导数：∂f/∂x+2∂f/∂y', 'One directional derivative: ∂f/∂x+2∂f/∂y'],
+    ],
+    2,
+    '前向模式把雅可比矩阵乘以输入种子。一个方向给出一个组合结果，不能据此单独恢复两个未知偏导。',
+    'Forward mode multiplies the Jacobian by the input seed. One direction gives one combined result, insufficient to recover two unknown partials separately.',
+  ),
   'scalars-vectors': make(
     '两份长度相同的特征列表，一份先写价格、一份先写重量，能直接逐项相加吗？',
     'Two feature lists have equal length, but one starts with price and the other with weight. Can they be added directly?',

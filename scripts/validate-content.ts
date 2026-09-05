@@ -150,6 +150,7 @@ for (const file of walk('src/content/articles')) {
           reviewedAt: string;
           sourceChecks: { source: string }[];
           files: Record<string, string>;
+          dependencies?: Record<string, string>;
         }
       >
     )[data.reviewRecord];
@@ -162,6 +163,15 @@ for (const file of walk('src/content/articles')) {
         record.files[data.locale] === createHash('sha256').update(text).digest('hex'),
         `Article changed after its recorded review: ${file}`,
       );
+      for (const [path, hash] of Object.entries(record.dependencies ?? {})) {
+        const safePath = path.startsWith('src/') && !path.split('/').includes('..');
+        ensure(safePath && existsSync(path), `Missing review dependency ${file}/${path}`);
+        if (safePath && existsSync(path))
+          ensure(
+            createHash('sha256').update(readFileSync(path)).digest('hex') === hash,
+            `Illustration or component changed after its recorded review: ${path}`,
+          );
+      }
       ensure(
         new Set(record.sourceChecks.map((s) => s.source)).size >= 2,
         `Insufficient reviewed sources ${file}`,

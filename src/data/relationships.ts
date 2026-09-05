@@ -3,13 +3,17 @@ import type { Bilingual } from '../lib/types';
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
   'matrix-multiplication': ['scalars-vectors'],
+  'vector-spaces': ['scalars-vectors'],
+  'basis-rank': ['vector-spaces', 'matrix-multiplication'],
+  'linear-systems': ['basis-rank', 'matrix-multiplication'],
   'linear-transformations': ['matrix-multiplication'],
   'inner-products': ['scalars-vectors'],
   norms: ['inner-products'],
   'orthogonal-projection': ['inner-products', 'norms', 'linear-transformations'],
-  'partial-derivatives': ['derivatives'],
-  'chain-rule': ['derivatives'],
+  'partial-derivatives': ['derivatives', 'inner-products'],
+  'chain-rule': ['derivatives', 'partial-derivatives'],
   'computational-graphs': ['chain-rule'],
+  'automatic-differentiation': ['computational-graphs'],
   'conditional-probability': ['probability-axioms'],
   'bayes-theorem': ['conditional-probability'],
   gaussian: ['probability-axioms'],
@@ -34,6 +38,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ['vector-spaces', 'basis-rank'],
+  ['basis-rank', 'linear-systems'],
+  ['linear-systems', 'orthogonal-projection'],
+  ['derivatives', 'partial-derivatives'],
+  ['partial-derivatives', 'gradient-descent'],
+  ['chain-rule', 'computational-graphs'],
+  ['computational-graphs', 'automatic-differentiation'],
+  ['automatic-differentiation', 'backpropagation'],
   ['scalars-vectors', 'matrix-multiplication'],
   ['matrix-multiplication', 'linear-transformations'],
   ['inner-products', 'norms'],

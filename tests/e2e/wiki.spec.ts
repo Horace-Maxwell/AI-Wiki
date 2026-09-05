@@ -1,4 +1,48 @@
 import { test, expect } from '@playwright/test';
+test('calculus articles preserve repeated operands, translations, and mobile reading', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/wiki/computational-graphs/');
+  const figure = page.locator('.computation-figure');
+  await expect(figure).toContainText('u = xy = 6');
+  await expect(figure).toContainText('v = u + x = 8');
+  await expect(figure).toContainText('L = v × v = 64');
+  await expect(figure.getByRole('img')).toHaveAccessibleName(/v 在乘法中使用两次/);
+  await figure.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-computation-desktop.png', fullPage: false });
+  await page.getByRole('radio', { name: '两个操作数位置各贡献 8，需要相加', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/computational-graphs\//);
+  await expect(figure.getByRole('img')).toHaveAccessibleName(/final multiplication uses v twice/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await figure.scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-computation-mobile.png', fullPage: false });
+  const scrollRegion = figure.getByRole('region', {
+    name: 'Computational graph, horizontally scrollable',
+  });
+  await scrollRegion.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => scrollRegion.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  await page.goto('/en/wiki/automatic-differentiation/');
+  await expect(
+    page.getByRole('heading', { name: 'Automatic differentiation', exact: true }),
+  ).toBeVisible();
+  await expect(page.locator('.article-prose pre')).toContainText('class Dual:');
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  await page
+    .locator('#prerequisites')
+    .getByRole('link', { name: 'Computational graphs', exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/en\/wiki\/computational-graphs\//);
+  expect(errors).toEqual([]);
+});
 test('foundation articles connect prerequisites, objectives, checks, and review evidence', async ({
   page,
 }) => {

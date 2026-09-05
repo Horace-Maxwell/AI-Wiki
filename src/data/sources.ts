@@ -1,6 +1,9 @@
 import type { Source } from '../lib/types';
 type Row = [string, string, string, string, Source['kind'], number?, string?];
 const rows: Row[] = [
+  ['d2l-calculus', 'Dive into Deep Learning — Calculus', 'Aston Zhang; Zachary C. Lipton; Mu Li; Alexander J. Smola', 'https://d2l.ai/chapter_preliminaries/calculus.html', 'book', 2023, '2026-09-05'],
+  ['d2l-autograd', 'Dive into Deep Learning — Automatic Differentiation', 'Aston Zhang; Zachary C. Lipton; Mu Li; Alexander J. Smola', 'https://d2l.ai/chapter_preliminaries/autograd.html', 'book', 2023, '2026-09-05'],
+  ['autodiff-survey-2018', 'Automatic Differentiation in Machine Learning: a Survey', 'Atilim Gunes Baydin; Barak A. Pearlmutter; Alexey Andreyevich Radul; Jeffrey Mark Siskind', 'https://jmlr.org/papers/v18/17-468.html', 'paper', 2018, '2026-09-05'],
   [
     'mit-probability-axioms',
     'Introduction to Probability — Lecture 1: Probability Models and Axioms',
