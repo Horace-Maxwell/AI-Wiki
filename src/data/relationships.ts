@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "pattern-databases": ["admissible-heuristics", "uniform-cost-search"],
+  "admissible-heuristics": ["heuristic-search", "uniform-cost-search"],
   "ida-star": ["a-star", "iterative-deepening"],
   "bidirectional-search": ["breadth-first-search"],
   "iterative-deepening": ["depth-first-search", "breadth-first-search"],
@@ -104,6 +106,11 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["pattern-databases", "state-spaces"],
+  ["pattern-databases", "ida-star"],
+  ["pattern-databases", "a-star"],
+  ["admissible-heuristics", "pattern-databases"],
+  ["admissible-heuristics", "a-star"],
   ["ida-star", "transposition-tables"],
   ["ida-star", "admissible-heuristics"],
   ["bidirectional-search", "ida-star"],
