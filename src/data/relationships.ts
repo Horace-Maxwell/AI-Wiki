@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "temporal-logic": ["propositional-logic", "breadth-first-search"],
+  "case-based-reasoning": ["knn", "train-test-splits"],
+  "abductive-reasoning": ["horn-clauses", "forward-chaining"],
+  "default-logic": ["propositional-logic"],
   "nonmonotonic-reasoning": ["propositional-logic", "horn-clauses", "forward-chaining"],
   "frames-scripts": ["propositional-logic"],
   "semantic-networks": ["first-order-logic", "breadth-first-search"],
@@ -138,6 +142,23 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["temporal-logic", "intelligent-agents"],
+  ["temporal-logic", "constraint-propagation"],
+  ["temporal-logic", "sat"],
+  ["temporal-logic", "classical-planning"],
+  ["temporal-logic", "modal-epistemic-logic"],
+  ["case-based-reasoning", "model-evaluation"],
+  ["case-based-reasoning", "rag"],
+  ["case-based-reasoning", "abductive-reasoning"],
+  ["case-based-reasoning", "frames-scripts"],
+  ["abductive-reasoning", "causal-inference"],
+  ["abductive-reasoning", "inductive-logic-programming"],
+  ["abductive-reasoning", "default-logic"],
+  ["abductive-reasoning", "nonmonotonic-reasoning"],
+  ["abductive-reasoning", "sat"],
+  ["default-logic", "modal-epistemic-logic"],
+  ["default-logic", "prolog"],
+  ["default-logic", "horn-clauses"],
   ["nonmonotonic-reasoning", "first-order-logic"],
   ["nonmonotonic-reasoning", "backward-chaining"],
   ["nonmonotonic-reasoning", "default-logic"],

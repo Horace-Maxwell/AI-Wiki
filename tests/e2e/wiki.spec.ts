@@ -1,4 +1,67 @@
 import { test, expect } from '@playwright/test';
+test('search becomes clickable only when its delayed component is ready', async ({ page }) => {
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/_astro/SearchDialog.*.js', async route => { await ready; await route.continue(); });
+  await page.goto('/zh/', { waitUntil: 'domcontentloaded' });
+  const button = page.getByRole('button', { name: '搜索百科', exact: true });
+  await expect(button).toBeDisabled();
+  release();
+  await expect(button).toBeEnabled();
+  await button.click();
+  await expect(page.getByRole('textbox', { name: '搜索词', exact: true })).toBeVisible();
+});
+
+test('revisable beliefs, explanations, case memory and infinite paths remain distinct', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/wiki/nonmonotonic-reasoning/');
+  await page.locator('.article-prose a[href="/zh/wiki/default-logic/"]').click();
+  const cases = [
+    ['default-logic', '从当前构造推出前提，每项理由分别与固定最终候选E相容。', 'Gamma', 'def extensions'],
+    ['abductive-reasoning', '两者均为子集极小；主板解释基数最小，双故障解释费用最低，但都没有确认真实原因。', 'subset', 'from itertools import combinations'],
+    ['case-based-reasoning', '应存观察38并保留原误差2；再次命中展示记忆，不能计为留出预测成功。', 'observed', 'from fractions import Fraction'],
+    ['temporal-logic', '存在完成路径，且每个可达状态都保留完成可能，但并非每条路径最终完成。', 'infinite', 'class CTL'],
+  ];
+  for (const [slug, answer, englishTerm, codeFragment] of cases) {
+    await page.goto(`/zh/wiki/${slug}/`);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await expect(page.locator('.article-prose pre').first()).toContainText(codeFragment);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    if (await page.locator('.article-prose summary').count()) {
+      await page.locator('.article-prose summary').first().click();
+      await expect(page.locator('.article-prose details').first()).toContainText('答案');
+    } else {
+      await expect(page.locator('.article-prose strong').filter({ hasText: '答案' })).toHaveCount(4);
+    }
+    await page.locator('h1').scrollIntoViewIfNeeded();
+    if (slug === 'default-logic') await page.screenshot({ path: '/tmp/ai-wiki-default-logic-desktop.png' });
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose')).toContainText(englishTerm);
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('[data-language-switch]').click();
+    const table = page.locator('.article-prose table').first();
+    if (await table.count()) await table.scrollIntoViewIfNeeded();
+    else await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `/tmp/ai-wiki-${slug}-mobile.png` });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.goto('/en/wiki/temporal-logic/');
+  await expect(page.locator('.article-prose')).toContainText('infinitely many occurrences');
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1990');
+  const event = page.locator('#aamodt-plaza-cbr-cycle-1994');
+  await expect(event.locator('[data-date-precision="month"]')).toHaveText('1994-03 · 精度: 月');
+  await event.locator('a[href="/zh/wiki/case-based-reasoning/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/case-based-reasoning\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('knowledge representation separates typing, default provenance and script expectations', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

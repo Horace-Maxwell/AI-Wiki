@@ -79,11 +79,14 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
         else void open();
       }
     };
-    document.querySelector('[data-open-search]')?.addEventListener('click', trigger);
+    const button = document.querySelector<HTMLButtonElement>('[data-open-search]');
+    button?.addEventListener('click', trigger);
+    if (button) button.disabled = false;
     document.addEventListener('keydown', key);
     return () => {
       alive = false;
-      document.querySelector('[data-open-search]')?.removeEventListener('click', trigger);
+      button?.removeEventListener('click', trigger);
+      if (button) button.disabled = true;
       document.removeEventListener('keydown', key);
     };
   }, [locale, zh]);
