@@ -7,6 +7,43 @@ async function expectHistory(page: Page, decade: number, direction?: string, cat
     (!category || event.category === category)).map(event => event.id).sort();
   await expect.poll(() => page.locator('.history-entry:visible').evaluateAll(nodes => nodes.map(node => node.id).sort())).toEqual(expected);
 }
+test('learning foundations preserve complete bilingual reading, search and numerical examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["machine-learning", "本程序推断只使用已拟合参数；重新学习需要显式调用fit并提供配对经验。", 2], ["empirical-risk", "不是。精确优化样本目标不保证总体最优。", 6], ["generalization", "21%；变化来自混合权重。", 4], ["polynomial-regression", "多项式匹配这些观测响应，新输入表现仍需评估。", 5], ["elastic-net", "lambda=1，l1_ratio=0.3。", 4], ["multinomial-logistic", "概率和本章斜率惩罚均不变。", 6], ["overfitting", "它对独立新标签的错误仍为二分之一，选择可以产生完美验证分数。", 6], ["generalized-linear-models", "预期次数6，实际次数仍有随机性。", 5]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'machine-learning') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-machine-learning-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'elastic-net') await page.screenshot({ path: '/tmp/ai-wiki-elastic-net-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('ERM');
+  await page.locator('.search-results a[href="/zh/wiki/empirical-risk/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/empirical-risk\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/generalization/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/generalization\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
