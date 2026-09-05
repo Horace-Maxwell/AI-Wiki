@@ -12,6 +12,7 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  'zobrist-report-1970': ['search'],
   'shannon-chess-1950': ['search'], 'knuth-moore-alpha-beta-1975': ['search'],
   "annealing-1983": ["search"], "hajek-cooling-1988": ["search"], "beam-stopping-2017": ["search", "language"],
   'boole-laws': ['logic'], 'maxwell-governors': ['control'],
@@ -40,6 +41,7 @@ type Row = [
   string?,
 ];
 const rows: Row[] = [
+  [1970, 'zobrist-report-1970', 'Zobrist报告描述博弈局面的哈希方法', 'Zobrist describes a hashing method for game positions', '技术报告88的封面日期为1970年4月。报告讨论重复局面、搜索层级与值域、异或更新及哈希冲突，并区分错误取回与覆盖后重新计算。快速查表仍需正确保存状态身份与搜索结果的含义。', 'Technical Report 88 is dated April 1970 on its cover. It discusses repeated positions, search levels and value ranges, XOR updates and hash clashes, distinguishing incorrect retrieval from overwriting followed by recomputation. Fast lookup still requires correct state identity and interpretation of the stored search result.', ['transposition-tables'], ['zobrist-hashing-tr88'], 'research', '1970-04'],
   [1950, 'shannon-chess-1950', '香农发表计算机下棋的程序设计论文', 'Shannon publishes a program-design paper on computer chess', '1950年3月刊的论文区分精确胜负值与近似局面评估，并讨论搜索深度、强制变化和较稳定局面。日期按期刊月份记录；1949年收稿与更早报告另属事件，论文不等于完成了一个实战棋力已获验证的系统。', 'The March 1950 article distinguishes exact outcomes from approximate position evaluation and discusses search depth, forcing variations and relatively stable positions. The date is the issue month; receipt in 1949 and an earlier presentation are separate events. Publication does not establish a completed system with validated playing strength.', ['minimax', 'game-evaluation-functions'], ['shannon-chess-evaluation-1950'], 'research', '1950-03'],
   [1975, 'knuth-moore-alpha-beta-1975', 'Knuth与Moore分析Alpha–Beta剪枝', 'Knuth and Moore analyze alpha–beta pruning', '论文给出剪枝的正确性论证，并分析特定树形、排序与随机数据假设下的计算量。1975年是这篇分析的发表年份，不能当作剪枝方法的发明年份；规则树的最佳情形叶数也不是任意游戏的速度保证。', 'The paper proves pruning correctness and analyzes work under specified tree, ordering and random-data assumptions. 1975 dates this analysis, not the invention of pruning; the regular-tree best-case leaf count is not a speed guarantee for arbitrary games.', ['alpha-beta', 'minimax'], ['knuth-moore-alpha-beta-1975'], 'research'],
   [1983, "annealing-1983", "模拟退火与组合优化的联系发表于Science", "Simulated annealing for combinatorial optimization appears in Science", "Kirkpatrick、Gelatt与Vecchi讨论Metropolis接受规则、有效温度及电子系统优化。5月13日为所引Science期号日期；它与更早的采样方法、后来的严格收敛条件分开记录。", "Kirkpatrick, Gelatt and Vecchi discuss Metropolis acceptance, effective temperature and electronic-system optimization. May13 is the cited Science issue date; earlier sampling methods and later convergence theorems are distinct developments.", ["simulated-annealing", "local-search"], ["kirkpatrick-annealing-1983"], "research", "1983-05-13"],

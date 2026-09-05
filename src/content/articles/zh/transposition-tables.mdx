@@ -1,0 +1,216 @@
+---
+{"topic":"transposition-tables","locale":"zh","title":"置换表：缓存搜索真正证明的结果","description":"复用博弈搜索结果，同时保留上下界、深度、完整状态身份与估值上下文。","kind":"concept","level":"intermediate","sources":["zobrist-hashing-tr88","stockfish-17-1-tt","stockfish-17-1-search"],"version":1,"review":"checked","reviewRecord":"transposition-tables","reviewedAt":"2026-09-05","reviewMethod":"Codex technical check: primary-source locations, original runnable models, independent finite-state oracles, bilingual review and second-agent cross-checks; not independent human peer review."}
+---
+
+<h2 id="intuition">两条路径可能到达同一个问题</h2>
+
+博弈搜索沿动作 A 到达局面 S，算完它的后续；稍后沿动作 B 又到达 S。如果两次访问问的是同一个问题，第二次就能复用第一次的答案。**置换表**保存这样的搜索结果，让不同走法顺序共享已经做过的计算。
+
+难点在于分清答案的含义。一次 Alpha-beta 调用可能只看一个回应就返回5；它证明的也许只是“最多5”，而尚未查看的回应会让精确值降到−9。只保存数字、不保存界的类型，就把尚未算完的结果当成了确定事实。
+
+Zobrist 的1970年4月报告已经讨论重复局面、搜索层级与值域的存储，并区分“取错了答案”和“条目被覆盖后需要重算”。哈希方法解决快速查找问题，不会免除解释结果的责任。[技术报告88，印刷页1至3](https://minds.wisc.edu/bitstreams/395342ad-9744-46a2-9275-0da33c855968/download)
+
+本章为 [Alpha-beta](/zh/wiki/alpha-beta/)加一张小表，使用有限图和完整状态键，让缓存约定可以在无需搭建国际象棋引擎的情况下检查。
+
+<h2 id="theory">一个值属于特定状态、深度和模型</h2>
+
+记 $V_d(s,p;\theta)$ 为深度 $d$ 的 Minimax 问题价值，其中 $s$ 是完整状态，$p$ 是行动者，$\theta$ 是固定上下文，包含规则、终局效用约定、估值器和截断方式。真实终局使用实际效用，尚未结束的零深度节点使用给定估计；全部数值始终使用同一个 Max 玩家视角。
+
+一个条目保存数值 $v$，以及下面三种含义之一：
+
+$$\begin{aligned}\mathrm{EXACT}:&\quad V_d(s,p;\theta)=v,\\\mathrm{LOWER}:&\quad V_d(s,p;\theta)\ge v,\\\mathrm{UPPER}:&\quad V_d(s,p;\theta)\le v.\end{aligned}$$
+
+“精确”指对这个深度问题精确，不表示游戏已经完全解出。对请求窗口 $\alpha<\beta$，一个兼容条目在三种情况下能直接回答：它是精确值；它给出的下界不小于 $\beta$；或者它给出的上界不大于 $\alpha$。后两种情况提供了所需的截断信息，并不冒充精确价值。
+
+其他情况下，条目信息还不足以结束调用。更复杂的实现可以用已有上下界收紧窗口；本文代码此时保持原窗口并重新搜索。这个较简单的探测规则仍然会在能够决定截断时使用两种界。
+
+对刚搜索的非终端节点，在检查孩子前保存入口窗口 $[\alpha_0,\beta_0]$。fail-soft 返回值 $v$ 使用保守标签
+
+$$\operatorname{flag}(v)=\begin{cases}\mathrm{UPPER},&v\le\alpha_0,\\\mathrm{LOWER},&v\ge\beta_0,\\\mathrm{EXACT},&\alpha_0<v<\beta_0.\end{cases}$$
+
+比较的是入口窗口，而不是搜索结束时已经更新过的 alpha、beta。MAX 节点发现一个孩子不低于 beta，就建立了下界；MIN 节点发现一个孩子不高于 alpha，就建立了上界。落在原始窗口内部的返回值，对所搜深度是精确的。只在上述三种探测情形中复用有效条目，会保留同样的窗口约定；按剩余深度归纳，把这一点与 Alpha-beta 本身的界结合起来即可。
+
+本实现的缓存键是
+
+$$K=(s,d,p).$$
+
+持有表的对象提供固定上下文 $\theta$。复用时，完整状态和上下文都必须一致。不能只因棋盘外观相同就省略行动者。同样，X 搜到深度2可以返回精确值9，深度1却返回估值器给出的−4；两个答案都可能正确。保存的更深数值，不会自动等于浅层替代问题的数值。
+
+生产引擎可能按照自己的搜索约定，主动接受足够深的条目。Stockfish 17.1 的部分置换截断同时检查深度和界类型，还附有其他条件。这些规则属于它的选择性搜索，不构成两个任意固定深度 Minimax 值相等的证明。[Stockfish 17.1，search.cpp 的置换截断段](https://github.com/official-stockfish/Stockfish/blob/03e27488f3d21d8ff4dbf3065603afa21dbd0ef3/src/search.cpp)
+
+<h2 id="implementation">复用共享子树，保留原来的价值</h2>
+
+完整程序只使用 Python 标准库。图是有限无环映射：键是可哈希的状态 ID，值是整数终局效用，或非空的孩子 ID 元组。每条边消耗一单位深度，并切换行动者。估值器接受 `(状态, 是否由Max行动)`，返回 Max 视角的整数。本例处理小型教学图，没有全图或环检测；只检查实际访问的记录与查询到的估计。
+
+深度必须是非负整数，行动者标志必须是布尔值。窗口端点可以是整数或浮点数，包括无穷，但不接受布尔值和 NaN；分数仍是整数。`use_table=False` 同时禁用读取与写入，并保留已有表内容不变。同一个搜索对象复用表时，图、估值器、效用和规则上下文必须固定；发生变化后，应新建对象或清空表。
+
+表保存完整的 Python 键，不保存截短指纹。它只缓存分数与界类型，没有走法排序或最佳走法字段。终局或零深度估计，对其自身的键可以存为精确值。调用返回的标签仍按调用者窗口分类，因此已知精确值若落在窗口外，也可能被保守地报告为上界或下界。
+
+```python
+from dataclasses import dataclass
+from math import inf
+
+
+@dataclass(frozen=True)
+class Entry:
+    value: int
+    bound: str
+
+
+class TableSearch:
+    # Keep graph and evaluator unchanged while reusing this object's table.
+    def __init__(self, graph, evaluate=None):
+        if evaluate is not None and not callable(evaluate):
+            raise ValueError('evaluate must be callable or None')
+        self.graph, self.evaluate = graph, evaluate
+        self.table = {}
+
+    def search(self, node, depth, maximizing=True, alpha=-inf, beta=inf,
+               use_table=True):
+        if type(depth) is not int or depth < 0 or type(maximizing) is not bool:
+            raise ValueError('need nonnegative integer depth and Boolean player')
+        if type(use_table) is not bool:
+            raise ValueError('use_table must be Boolean')
+        if (any(type(v) not in (int, float) or v != v for v in (alpha, beta))
+                or alpha >= beta):
+            raise ValueError('need numeric non-NaN alpha < beta')
+        stats = {'calls': 0, 'evaluations': 0, 'hits': 0, 'cache_returns': 0}
+
+        def visit(state, left, is_max, a, b):
+            stats['calls'] += 1
+            key = state, left, is_max
+            if use_table and key in self.table:
+                stats['hits'] += 1
+                entry = self.table[key]
+                if (entry.bound == 'exact'
+                        or entry.bound == 'lower' and entry.value >= b
+                        or entry.bound == 'upper' and entry.value <= a):
+                    stats['cache_returns'] += 1
+                    return entry.value
+                # A nondecisive bound is valid, but this variant searches again.
+            data = self.graph[state]
+            if type(data) is int:
+                value, flag = data, 'exact'
+                stats['evaluations'] += 1
+            else:
+                if type(data) is not tuple or not data:
+                    raise ValueError('nodes need nonempty successor tuples or integer utilities')
+                if left == 0:
+                    if self.evaluate is None:
+                        raise ValueError('nonterminal cutoff needs an evaluator')
+                    value = self.evaluate(state, is_max)
+                    if type(value) is not int:
+                        raise ValueError('the evaluator must return an integer')
+                    flag = 'exact'  # Exact for this depth-zero surrogate only.
+                    stats['evaluations'] += 1
+                else:
+                    a0, b0 = a, b
+                    value = -inf if is_max else inf
+                    for child in data:
+                        score = visit(child, left - 1, not is_max, a, b)
+                        value = max(value, score) if is_max else min(value, score)
+                        if is_max:
+                            a = max(a, value)
+                        else:
+                            b = min(b, value)
+                        if a >= b:
+                            break
+                    flag = 'upper' if value <= a0 else 'lower' if value >= b0 else 'exact'
+            if use_table:
+                self.table[key] = Entry(value, flag)
+            return value
+
+        value = visit(node, depth, maximizing, alpha, beta)
+        flag = 'upper' if value <= alpha else 'lower' if value >= beta else 'exact'
+        return {'value': value, 'bound': flag, **stats}
+
+
+graph = {'R': ('A', 'B'), 'A': ('S', 'T'), 'B': ('S', 'U'),
+         'S': ('s1', 's2'), 'T': ('t1', 't2'), 'U': ('u1', 'u2'),
+         's1': 2, 's2': 5, 't1': 4, 't2': 8, 'u1': 6, 'u2': 7}
+plain = TableSearch(graph).search('R', 3, use_table=False)
+engine = TableSearch(graph)
+cached = engine.search('R', 3)
+assert plain['value'] == cached['value'] == 5
+print('plain', plain)
+print('cached', cached)
+print('warm', engine.search('R', 3))
+
+# A narrow MIN search observes 5, stops, and only proves an upper bound.
+trap = TableSearch({'B': ('first', 'hidden'), 'first': 5, 'hidden': -9})
+assert trap.search('B', 1, maximizing=False, alpha=5)['value'] == 5
+assert trap.table['B', 1, False] == Entry(5, 'upper')
+assert trap.search('B', 1, maximizing=False)['value'] == -9
+# Deliberate corruption demonstrates the consequence of lying about the bound.
+trap.table['B', 1, False] = Entry(5, 'exact')
+assert trap.search('B', 1, maximizing=False)['value'] == 5
+print('incorrect exact label returns 5 instead of -9')
+
+# Deeper and shallower exact entries solve different horizon problems.
+layered = TableSearch({'X': ('Y',), 'Y': ('Z',), 'Z': 9},
+                      evaluate=lambda state, is_max: -4)
+assert layered.search('X', 2)['value'] == 9
+assert layered.search('X', 1)['value'] == -4
+assert layered.table['X', 2, True].value != layered.table['X', 1, True].value
+```
+
+共享图的根 R 是 MAX，孩子 A、B 是 MIN，两条路径都能到达 MAX 节点 S。S 的终局孩子为2和5，因此值为5。A 还考虑值为8的 T，所以 A 的值为5。R 已经知道这个选择后，B 的第一个回应 S 就足以表明 B 不能超过5，另一个回应 U 不必再查。
+
+三行分别比较无表搜索、从空表开始，以及重复查询同一根节点的热表。“返回”只统计直接使用缓存结束的调用。
+
+| 运行 | 根值 | 调用 | 评分 | 返回 |
+|---|---:|---:|---:|---:|
+| 无表 | 5 | 12 | 6 | 0 |
+| 空表 | 5 | 10 | 4 | 1 |
+| 热表 | 5 | 1 | 0 | 1 |
+
+“调用”包含访问后立即从表返回；“评分”才是实际计算终局或截断估计。空表运行避免了对 S 的叶子重复评分。最后一次测量复用已经解过的查询，不是全新搜索基准。这些计数只针对本图和本走法顺序，没有普遍加速率含义。
+
+后面的例子先为 MIN 节点 B 保存 `Entry(5, 'upper')`。完整窗口重试时，这个界不足以结束搜索，程序便找到−9。随后故意篡改为 `Entry(5, 'exact')`，就得到错误结果5。直接修改表是在演示缺陷；正常使用必须保留搜索实际证明的条目信息。
+
+查到条目不一定能从缓存直接返回：本变体遇到不能决定截断的界，还需要继续搜索。一个精确命中可能省掉整棵子树，一次没命中的查询则增加开销。若运行产生 $M$ 次递归调用、扫描 $E$ 个孩子记录，在哈希期望常数时间、分数运算单位成本的假设下，耗时为 $O(M+E)$，再加估值器工作。昂贵的键哈希或相等比较要另计，碰撞也可能使字典查询变慢。保存 $Q$ 个键、深度为 $d$ 时，额外存储为 $O(Q+d)$，不含输入图、状态键本身或大整数占用。本表没有容量上限，并可能保存多个深度；它不是一个只按棋盘布局数量计空间的缓存。
+
+<h2 id="limitations">区分身份错误、哈希碰撞与替换</h2>
+
+完整的国际象棋状态不只有棋子所在格子：行动者、合法权利和相关历史都会影响搜索。重复局面结果与回合计数规则，可能让同一个棋盘在不同路径后表现不同。如果键遗漏这些区别，或复用规则不兼容，再正确的哈希表也会取到另一个问题的答案。核读的 Stockfish 代码明确把高回合计数下的截断限制称为处理图历史交互问题的部分办法；它说明问题存在，没有宣称解决全部历史情形。[Stockfish 17.1，search.cpp 第731至734行](https://github.com/official-stockfish/Stockfish/blob/03e27488f3d21d8ff4dbf3065603afa21dbd0ef3/src/search.cpp)
+
+哈希碰撞是另一个问题：即使状态建模都正确，两个不同完整状态仍可能得到同一个数字指纹。Zobrist 哈希为每个相关特征分配随机位串，把活跃特征对应的位串异或起来：
+
+$$H(s)=\bigoplus_{f\in F(s)}R_f.$$
+
+一个动作若移除特征 $a$、加入特征 $b$，指纹可增量更新为
+
+$$H(s')=H(s)\oplus R_a\oplus R_b.$$
+
+行动者或规则特征若改变，也要一起切换；吃子还可能移除其他特征。同一位串异或两次会抵消，因此可以这样更新。但这没有证明不同状态之间不会重复。例如 `0011 XOR 0101` 与 `0000 XOR 0110` 都等于 `0110`。Zobrist 的报告同时讨论了查找冲突以及相关冲突之间的依赖。[TR88，印刷页2至4](https://minds.wisc.edu/bitstreams/395342ad-9744-46a2-9275-0da33c855968/download)
+
+常见的两种冲突分别是：不同指纹映射到同一表槽，以及不同状态共享保存的指纹本身。比较槽内标签能发现许多第一种冲突，但截短标签不能证明完整状态相同。这里的 Python 字典保存完整键并检查相等；测试故意让所有自定义状态的哈希都相同，仍得到正确值。若只以 `hash(state)` 为键，就失去了这层保护。
+
+Stockfish 17.1 的条目包含16位键片段、深度、界、走法、估值和代际信息。它的探测与替换代码展示了不同于完整键字典的空间和性能取舍；代码还注明非原子更新与竞争风险。本文没有复现它的并发实现，也没有复现棋力实验。[Stockfish 17.1，tt.cpp](https://github.com/official-stockfish/Stockfish/blob/03e27488f3d21d8ff4dbf3065603afa21dbd0ef3/src/tt.cpp)
+
+淘汰一个正确条目，通常只是失去一次复用机会，不能把被淘汰的值当作另一个状态的证据。固定容量实现需要替换规则，并在每次探测时核对键。用较弱但有效的界覆盖精确值，可能仍然正确，却更难带来复用。例子总写入最近证明的结果，把容量管理留作单独设计。
+
+缓存走法也要审慎解释。截断时关联的动作可能适合优先检查，却未必已经被证明最优。分数命中本身不能重建主要变化路线，保存的动作也必须在当前状态合法。若分数含有相对根的距离，例如将杀距离，在另一个半回合位置复用前还需兼容的换算。Stockfish 为这种分数提供局面相对与根相对转换函数；本文效用没有根距离调整。[Stockfish 17.1，value_to_tt/value_from_tt](https://github.com/official-stockfish/Stockfish/blob/03e27488f3d21d8ff4dbf3065603afa21dbd0ef3/src/search.cpp)
+
+<h2 id="exercises">检查一个条目究竟回答什么</h2>
+
+1. 同深度条目保存下界8。它能结束 beta 为7的调用吗？能结束窗口 `(0,12)` 的调用吗？同深度上界5在 alpha 为6时又能做什么？
+2. 重现孩子为5和−9的 MIN 例子。为什么第一次结果是上界？把它标成精确值后，为什么会污染下一次完整窗口搜索？
+3. X 通向 Y，Y 通向终局值9；全部未结束的截断都估为−4，X 由 MAX 行动。深度1和2的值分别是什么？能把一个深度的条目当成另一个的精确值吗？
+4. 两个不同状态共享哈希，另两份记录共享棋盘外观却有不同的相关历史。哪个问题需要相等检查，哪个需要补全状态键？淘汰条目本身会造成其中任何一种错误吗？
+
+<details>
+<summary>参考解答</summary>
+
+1. <strong>答案：</strong> 下界8能结束 beta 为7的调用，因为真实值至少8，已经不低于 beta。它不能结束 `(0,12)`，因为精确值可能仍在窗口内。上界5能结束 alpha 为6的调用，因为真实值最多5。前提是状态、深度、行动者及估值和规则上下文相同。
+2. <strong>答案：</strong> alpha 为5时，MIN 读到5就能停止，因为最小值不会超过已经检查过的孩子。真实最小值可能更小，这里就是−9。精确标签会让查表无视窗口、直接相信5，从而跳过后一次调用本应补做的计算。
+3. <strong>答案：</strong> 深度1时，Y 是未结束的截断节点，值为−4；深度2时到达终局，值为9。两者对自己的深度都精确。更深的结果可以指导另一种搜索策略，但不是浅层问题的精确答案。
+4. <strong>答案：</strong> 哈希碰撞需要核对保存的身份，例如比较完整键；漏历史则意味着键描述的状态本来就不完整，再仔细比较这个键也补不回缺失信息。身份核对和管理正确时，淘汰只会造成未命中及可能的重算，不允许返回另一个状态的值。
+
+</details>
+
+<h2 id="research">先测缓存约定，再测速度</h2>
+
+原始报告提供哈希与查找错误的背景，固定版本 Stockfish 源码展示生产引擎如何保存并解释条目。Python 程序是原创教学代码，不是 Stockfish 实现的翻译。它使用严格同深度键、单线程执行和完整身份核对，形成一个能与精确有限图直接对照的明确约定。
+
+配套测试不使用 Alpha-beta 或界标签，自底向上建立各深度的精确值；再用不同窗口、不同深度逐步填表，逐个核对所有保存条目的不等式。另有碰撞、估值上下文变化、终局优先、标签篡改与正文调用计数检查。速度实验应说明初始表内容、容量、替换策略、走法顺序、估值成本和命中定义，否则一次热缓存查询与一次新局面搜索可能被误当成同一种实验。

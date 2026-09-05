@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "backtracking-csp": ["constraint-satisfaction", "depth-first-search"],
+  "constraint-satisfaction": ["state-spaces"],
+  "intelligent-agents": [],
+  "transposition-tables": ["alpha-beta"],
   "minimax": ["state-spaces", "depth-first-search"],
   "game-evaluation-functions": ["minimax"],
   "expectimax": ["minimax", "expectation-variance"],
@@ -114,6 +118,22 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["backtracking-csp", "constraint-propagation"],
+  ["backtracking-csp", "arc-consistency"],
+  ["backtracking-csp", "forward-checking"],
+  ["constraint-satisfaction", "local-search"],
+  ["constraint-satisfaction", "sat"],
+  ["constraint-satisfaction", "constraint-propagation"],
+  ["constraint-satisfaction", "arc-consistency"],
+  ["constraint-satisfaction", "backtracking-csp"],
+  ["intelligent-agents", "model-evaluation"],
+  ["intelligent-agents", "reinforcement-learning"],
+  ["intelligent-agents", "agent-memory"],
+  ["intelligent-agents", "agent-architectures"],
+  ["intelligent-agents", "expectation-variance"],
+  ["intelligent-agents", "state-spaces"],
+  ["transposition-tables", "expectimax"],
+  ["transposition-tables", "iterative-deepening"],
   ["minimax", "game-theory"],
   ["minimax", "transposition-tables"],
   ["minimax", "game-evaluation-functions"],
