@@ -1,4 +1,81 @@
 import { test, expect } from '@playwright/test';
+test('learning theory and neural chapters preserve computed values and bilingual choices', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/zh/wiki/bias-variance/');
+  const figure = page.locator('[data-bias-figure]');
+  await expect(figure.getByRole('img')).toHaveCount(3);
+  const middle = figure.locator('[data-shrink="1/3"]');
+  await expect(middle.getByRole('img')).toHaveAccessibleName(/偏差平方 1\/9.*预测方差 1\/18.*MSE 7\/6/);
+  await expect(middle.locator('[data-term="variance"]')).toHaveAttribute('data-value', '1/18');
+  const fractions = await middle.locator('[data-term]').evaluateAll(elements => elements.map(e =>
+    e.getBoundingClientRect().width / e.parentElement!.getBoundingClientRect().width));
+  expect(fractions[0]).toBeCloseTo(2/3,2);
+  expect(fractions[1]).toBeCloseTo(2/27,2);
+  expect(fractions[2]).toBeCloseTo(1/27,2);
+  await page.getByRole('radio', { name: '不一定，方差也参与均方误差', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await figure.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-bias-desktop.png', fullPage: false });
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/bias-variance\/$/);
+  await expect(middle.getByRole('img')).toHaveAccessibleName(/Squared bias 1\/9.*Prediction variance 1\/18/);
+  await page.goto('/zh/wiki/regularization/');
+  await expect(page.locator('.article-prose pre')).toContainText('F(49,15),F(4,3)');
+  await page.getByRole('radio', { name: '惩罚值不增，训练数据损失不减', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.goto('/zh/wiki/perceptron/');
+  await page.getByRole('radio', { name: '仍更新，因为要求严格正的带符号分数', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.goto('/en/wiki/activation-functions/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(6);
+  await expect(page.locator('.article-prose')).toContainText('The second moment halves; the variance generally does not.');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/bias-variance/');
+  await figure.screenshot({ path: '/tmp/ai-wiki-bias-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.goto('/zh/wiki/activation-functions/');
+  await page.getByRole('radio', { name: '4/3', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('early history distinguishes proposals, partial records and logical-neuron assumptions', async ({ page }) => {
+  await page.goto('/zh/wiki/ai-origins/');
+  await page.locator('.article-prose').getByRole('link', { name: '达特茅斯夏季研究项目', exact: true }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/dartmouth\/$/);
+  await expect(page.locator('.article-prose pre')).toHaveCount(0);
+  await expect(page.locator('.article-prose')).toContainText('1955 年 8 月 31 日');
+  await expect(page.locator('.article-prose')).toContainText('IR-00057');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(3);
+  await expect(page.locator('.article-prose a[href*="q=logic-theorist"]')).toContainText('计划专篇');
+  await page.getByRole('radio', { name: '不矛盾，文件范围不同', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('Friday, July 27, 1956');
+  await expect(page.locator('.article-prose')).toContainText('summer 1956');
+  await page.goto('/en/wiki/mcculloch-pitts/');
+  await expect(page.locator('.article-prose pre')).toHaveCount(0);
+  await expect(page.locator('.article-prose')).toContainText('December 1943');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(4);
+  await page.getByText('View technical check record (AI)', { exact: true }).click();
+  await expect(page.locator('.review-record')).toContainText('page129');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-language-switch]').click();
+  await page.getByRole('radio', { name: '不能，缺少兴奋来源或额外编码条件', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-mcp-mobile.png', fullPage: false });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+});
 test('matrix articles show computed geometry, bilingual checks, and mobile factor shapes', async ({
   page,
 }) => {

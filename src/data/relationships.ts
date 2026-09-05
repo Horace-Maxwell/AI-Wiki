@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "mcculloch-pitts": ["ai-origins"],
+  "dartmouth": ["ai-origins"],
+  "activation-functions": ["chain-rule", "partial-derivatives", "gaussian", "matrix-multiplication"],
+  "perceptron": ["inner-products", "norms", "supervised-learning"],
+  "regularization": ["bias-variance", "ridge-regression", "lasso", "gradient-descent"],
+  "bias-variance": ["expectation-variance", "independence", "mean-squared-error", "supervised-learning"],
   "pca": ["covariance-correlation", "orthogonal-projection", "spectral-theorem", "svd"],
   "kmeans": ["norms", "expectation-variance", "convexity"],
   "knn": ["supervised-learning", "norms", "train-test-splits"],
@@ -90,6 +96,25 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["mcculloch-pitts", "backprop-history"],
+  ["mcculloch-pitts", "turing-computability"],
+  ["mcculloch-pitts", "boolean-logic-history"],
+  ["mcculloch-pitts", "perceptron"],
+  ["dartmouth", "turing-test"],
+  ["dartmouth", "logic-theorist"],
+  ["dartmouth", "cybernetics-history"],
+  ["dartmouth", "mcculloch-pitts"],
+  ["activation-functions", "softmax"],
+  ["activation-functions", "backpropagation"],
+  ["perceptron", "perceptron-history"],
+  ["perceptron", "logistic-regression"],
+  ["perceptron", "activation-functions"],
+  ["regularization", "activation-functions"],
+  ["regularization", "train-test-splits"],
+  ["regularization", "map-estimation"],
+  ["bias-variance", "train-test-splits"],
+  ["bias-variance", "regularization"],
+  ["bias-variance", "ridge-regression"],
   ["knn", "kmeans"],
   ["pca", "data-leakage"],
   ["pca", "svd"],
