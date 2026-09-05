@@ -19,6 +19,102 @@ const make = (
   explanation: { zh: ez, en: ee },
 });
 export const checks: Record<string, KnowledgeCheck> = {
+  'random-variables': make(
+    '在某区间内密度恒为 5，取其中长度 0.05 的小区间，概率是多少？',
+    'A density is constant at 5 over an interval. What is the probability of a subinterval of width 0.05?',
+    [
+      ['5', '5'],
+      ['0.25', '0.25'],
+      ['0.05', '0.05'],
+    ],
+    1,
+    '概率是密度曲线下的面积：5×0.05=0.25。密度高度不是单点概率。',
+    'Probability is area under the density: 5×0.05=0.25. Density height is not point probability.',
+  ),
+  'expectation-variance': make(
+    'X 的均值为 3、方差为 9，2X+7 的方差是多少？',
+    'X has mean 3 and variance 9. What is the variance of 2X+7?',
+    [
+      ['36', '36'],
+      ['25', '25'],
+      ['18', '18'],
+    ],
+    0,
+    '平移不改变方差，缩放系数要平方，所以是 2²×9=36。',
+    'Translation leaves variance unchanged, and the scale factor is squared: 2²×9=36.',
+  ),
+  independence: make(
+    '三个二元变量两两独立，是否就能把任意三元联合概率写成三个边缘概率的乘积？',
+    'Three binary variables are pairwise independent. Must every triple probability equal the product of three marginals?',
+    [
+      ['一定能', 'Always'],
+      ['只要均值相同就能', 'Yes, if their means agree'],
+      ['不一定，异或例子是反例', 'Not necessarily; the XOR example is a counterexample'],
+    ],
+    2,
+    '异或例子的每一对都独立，但 (0,0,0) 的联合概率为 1/4，三个边缘概率的乘积为 1/8。',
+    'Each pair in the XOR example is independent, but the joint probability of (0,0,0) is 1/4 while the product of three marginals is 1/8.',
+  ),
+  gaussian: make(
+    'X 服从 N(10,4)，观测 12 对应多少个标准差的偏离？',
+    'X follows N(10,4). How many standard deviations above the mean is 12?',
+    [
+      ['0.5', '0.5'],
+      ['1', '1'],
+      ['2', '2'],
+    ],
+    1,
+    '第二个参数是方差，标准差为 √4=2，所以 (12−10)/2=1。',
+    'The second parameter is variance, so the standard deviation is √4=2 and (12−10)/2=1.',
+  ),
+  entropy: make(
+    '模型对某个类别始终给概率 1，预测熵为零，可以得出什么？',
+    'A model always assigns probability 1 to one class and has zero predictive entropy. What follows?',
+    [
+      ['它一定正确', 'It must be correct'],
+      ['它一定见过全部数据', 'It must have seen all data'],
+      ['预测分布很确定，但可能答错', 'Its prediction is certain, but it may be wrong'],
+    ],
+    2,
+    '熵衡量指定分布中的不确定性。是否正确还要对照标签、事实和评测条件。',
+    'Entropy measures uncertainty in the specified distribution. Correctness still requires comparison with labels, facts, and evaluation conditions.',
+  ),
+  'supervised-learning': make(
+    '两个已拟合候选模型需要选择一个，哪份数据应承担选择任务？',
+    'You must choose between two fitted candidate models. Which data should serve that selection role?',
+    [
+      ['验证集', 'Validation set'],
+      ['仍声称未参与选择的最终测试集', 'A final test set still claimed to be untouched'],
+      ['新用户的真实结果，先不记录', 'Unrecorded outcomes from new users'],
+    ],
+    0,
+    '验证集参与模型选择；最终测试评估选定流程，不能一边用于反复选择一边仍声称独立。',
+    'Validation data participate in selection. A final test evaluates the selected procedure and cannot remain independent while repeatedly guiding choices.',
+  ),
+  'loss-functions': make(
+    '按有效词元取平均损失时，正确的分母是什么？',
+    'When averaging loss over valid tokens, what is the correct denominator?',
+    [
+      ['包含填充的总位置数', 'All positions including padding'],
+      ['有效位置的数量', 'The number of valid positions'],
+      ['序列的最大长度', 'The maximum sequence length'],
+    ],
+    1,
+    '分母应对应实际计入损失的位置。全部被掩码排除时，必须另行处理没有定义的均值。',
+    'The denominator must match the positions contributing loss. If every position is masked, the undefined mean needs an explicit policy.',
+  ),
+  'mean-squared-error': make(
+    '同一个输入下，目标等概率为 −1 和 1，平方损失最优的常数预测是什么？',
+    'At the same input, the target is equally likely to be −1 or 1. Which constant minimizes squared loss?',
+    [
+      ['−1', '−1'],
+      ['1', '1'],
+      ['0', '0'],
+    ],
+    2,
+    '条件均值为 0，它使期望平方损失最小，即使真实目标从不取 0。',
+    'The conditional mean is 0 and minimizes expected squared loss, even though the target never equals 0.',
+  ),
   'vector-spaces': make(
     '非负且分量之和为 1 的概率向量，按通常加法和数乘构成向量空间吗？',
     'Do nonnegative probability vectors summing to one form a vector space under usual addition and scaling?',

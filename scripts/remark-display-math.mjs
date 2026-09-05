@@ -1,0 +1,52 @@
+// The editorial format permits $$equation$$ on a line by itself. remark-math
+// treats that spelling as inline math, so promote only a whole math paragraph.
+export default function remarkDisplayMath() {
+  return (tree, file) => {
+    const source = String(file.value);
+    function walk(parent) {
+      if (!parent.children) return;
+      parent.children = parent.children.map((node) => {
+        const single =
+          node.type === 'paragraph' && node.children?.length === 1 ? node.children[0] : undefined;
+        if (single?.type === 'inlineMath' && node.position) {
+          const raw = source.slice(node.position.start.offset, node.position.end.offset).trim();
+          if (raw.startsWith('$$') && !raw.startsWith('$$$') && raw.endsWith('$$')) {
+            return {
+              type: 'math',
+              value: single.value,
+              meta: null,
+              position: node.position,
+              data: {
+                hName: 'pre',
+                hChildren: [
+                  {
+                    type: 'element',
+                    tagName: 'code',
+                    properties: { className: ['language-math', 'math-display'] },
+                    children: [{ type: 'text', value: single.value }],
+                  },
+                ],
+              },
+            };
+          }
+        }
+        walk(node);
+        return node;
+      });
+    }
+    walk(tree);
+  };
+}
+
+// Keep KaTeX's MathML semantics while making overflowing display formulas
+// reachable and horizontally scrollable from the keyboard.
+export function rehypeMathFocus() {
+  return (tree) => {
+    function walk(node) {
+      if (node.type === 'element' && node.properties?.className?.includes('katex-display'))
+        node.properties.tabIndex = 0;
+      for (const child of node.children ?? []) walk(child);
+    }
+    walk(tree);
+  };
+}

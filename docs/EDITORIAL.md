@@ -28,3 +28,7 @@ Use existing projects to identify knowledge gaps and good teaching methods. Writ
 ## Batches
 
 Twenty batches of fifty topics. The ten exemplar topics belong to batch one. Preserve editorial status and coverage after every batch. Do not relax release checks to make an unfinished edition appear complete.
+
+## 公式的仓库写法
+
+独立公式可写成单独一行的 `$$公式$$`，也可使用起止 `$$` 各占一行的形式。渲染管线会把前一种整段数学转换为显示模式；正文句子内的 `$公式$` 或 `$$公式$$` 仍按行内数学处理。代码示例中的美元符号保持字面含义。静态校验会逐篇比对独立公式数量，并拒绝 KaTeX 错误输出。

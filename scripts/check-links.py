@@ -8,10 +8,13 @@ import re
 root = Path('dist').resolve()
 class Page(HTMLParser):
     def __init__(self, text):
-        super().__init__(); self.ids=set(); self.links=[]; self.visible=[]; self.ignored=0; self.feed(text)
+        super().__init__(); self.ids=set(); self.links=[]; self.visible=[]; self.ignored=0; self.math_count=0; self.math_error=False; self.feed(text)
     def handle_starttag(self, tag, attrs):
         if tag in {'pre', 'code', 'script', 'style'}: self.ignored += 1
         attrs=dict(attrs)
+        classes=(attrs.get('class') or '').split()
+        if 'katex-display' in classes: self.math_count += 1
+        if 'katex-error' in classes: self.math_error = True
         if 'id' in attrs: self.ids.add(attrs['id'])
         if tag == 'a' and 'href' in attrs: self.links.append(attrs['href'])
     def handle_endtag(self, tag):
@@ -24,6 +27,15 @@ errors=[]
 for file, page in pages.items():
     url='/' + file.relative_to(root).as_posix()
     if url.endswith('index.html'): url=url[:-10]
+    if page.math_error: errors.append(f'{url}: KaTeX rendering error')
+    parts=url.strip('/').split('/')
+    if len(parts)==3 and parts[1]=='wiki':
+        source=Path('src/content/articles')/parts[0]/(parts[2]+'.mdx')
+        if source.exists():
+            body=re.sub(r'```[\s\S]*?```','',source.read_text())
+            expected=len(re.findall(r'^\$\$[\s\S]*?\$\$$',body,re.M))
+            if page.math_count != expected:
+                errors.append(f'{url}: expected {expected} display equations, rendered {page.math_count}')
     if re.search(r'\*\*(?:答案|参考答案|参考做法|示例|Answer|Example)[：:]\*\*', ''.join(page.visible)):
         errors.append(f'{url}: unrendered answer emphasis in visible text')
     for href in page.links:
@@ -38,4 +50,4 @@ for file, page in pages.items():
         elif parsed.fragment and target in pages and unquote(parsed.fragment) not in pages[target].ids:
             errors.append(f'{url}: missing fragment {href}')
 if errors: raise SystemExit('\n'.join(errors))
-print(f'All internal links and fragments resolve across {len(pages)} generated HTML pages.')
+print(f'Internal links, fragments, and {sum(p.math_count for p in pages.values())} display equations verified across {len(pages)} HTML pages.')

@@ -3,6 +3,7 @@ import { volumes } from '../data/volumes';
 import type { Topic } from './types';
 import { prerequisites, relatedPairs } from '../data/relationships';
 import guides from '../data/topic-guides.json';
+import aliases from '../data/aliases.json';
 
 let volume = '';
 export const topics: Topic[] = raw.split('\n').flatMap((line) => {
@@ -34,18 +35,7 @@ export const topics: Topic[] = raw.split('\n').flatMap((line) => {
             : 'advanced') as Topic['level']),
       prerequisites: prerequisites[id] ?? [],
       related: relatedPairs.flatMap(([a, b]) => (a === id ? [b] : b === id ? [a] : [])),
-      aliases: [
-        zh,
-        en,
-        id,
-        ...(id === 'transformer'
-          ? ['变换器', 'Transformer 模型']
-          : id === 'backpropagation'
-            ? ['反传', 'backprop']
-            : id === 'a-star'
-              ? ['A星', 'A*']
-              : []),
-      ],
+      aliases: [...new Set([zh, en, id, ...((aliases as Record<string, string[]>)[id] ?? [])])],
       candidateSources: guide?.sources ?? section.sources,
       objectives: guide?.objectives ?? [],
     },

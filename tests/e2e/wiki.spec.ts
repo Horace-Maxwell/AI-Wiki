@@ -1,4 +1,58 @@
 import { test, expect } from '@playwright/test';
+test('probability articles render tables, math, bilingual checks, and narrow layouts', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/wiki/random-variables/');
+  await expect(page.locator('.article-prose table')).toContainText('命中缓存');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(3);
+  await page.getByRole('radio', { name: '0.25', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/random-variables\//);
+  await expect(page.locator('.article-prose table')).toContainText('Ordinary calculation');
+  await page.goto('/en/wiki/independence/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(4);
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  await page.goto('/en/wiki/loss-functions/');
+  await expect(page.locator('.article-prose pre')).toContainText('math.log1p');
+  await page.getByRole('radio', { name: 'The number of valid positions', exact: true }).check();
+  await page.getByRole('button', { name: 'Check answer', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Correct');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/gaussian/#theory');
+  await expect(page.locator('.katex').first()).toBeAttached();
+  await expect(page.locator('.katex-display')).toHaveCount(3);
+  const formula = page.locator('.katex-display').nth(1);
+  await formula.scrollIntoViewIfNeeded();
+  await formula.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => formula.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-gaussian-mobile.png', fullPage: false });
+  expect(errors).toEqual([]);
+});
+test('abbreviations and bilingual aliases remain searchable without Pagefind', async ({ page }) => {
+  await page.route('**/pagefind/**', (route) => route.abort());
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('MSE');
+  await page.locator('.search-results').getByRole('link').filter({ hasText: '均方误差' }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/mean-squared-error\//);
+  await page.locator('[data-language-switch]').click();
+  await page.getByRole('button', { name: 'Search encyclopedia', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Search query', exact: true }).fill('正态分布');
+  await page
+    .locator('.search-results')
+    .getByRole('link')
+    .filter({ hasText: 'Gaussian distributions' })
+    .click();
+  await expect(page).toHaveURL(/\/en\/wiki\/gaussian\//);
+});
 test('calculus articles preserve repeated operands, translations, and mobile reading', async ({
   page,
 }) => {

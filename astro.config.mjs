@@ -4,12 +4,16 @@ import mdx from '@astrojs/mdx';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { unified } from '@astrojs/markdown-remark';
+import remarkDisplayMath, { rehypeMathFocus } from './scripts/remark-display-math.mjs';
 
 export default defineConfig({
   output: 'static',
   integrations: [react(), mdx()],
   markdown: {
-    processor: unified({ remarkPlugins: [remarkMath], rehypePlugins: [rehypeKatex] }),
+    processor: unified({
+      remarkPlugins: [remarkMath, remarkDisplayMath],
+      rehypePlugins: [rehypeKatex, rehypeMathFocus],
+    }),
     shikiConfig: { theme: 'github-light' },
   },
   vite: { build: { sourcemap: true } },

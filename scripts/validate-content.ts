@@ -9,6 +9,7 @@ import projects from '../src/data/projects.json';
 import { edition } from '../src/lib/types';
 import { createHash } from 'node:crypto';
 import guides from '../src/data/topic-guides.json';
+import aliases from '../src/data/aliases.json';
 import reviewRecords from '../src/data/reviews.json';
 import { checks as quizzes } from '../src/data/checks';
 import { prerequisites, relatedPairs, historicalInfluences } from '../src/data/relationships';
@@ -39,6 +40,17 @@ for (const v of volumes)
     `Volume ${v.id} does not match its target`,
   );
 const sourceIds = new Set(sources.map((s) => s.id));
+for (const [id, names] of Object.entries(aliases)) {
+  ensure(catalogue.has(id), `Unknown alias owner ${id}`);
+  ensure(
+    names.length > 0 && names.every((name) => name.trim() === name && name.length > 0),
+    `Invalid aliases ${id}`,
+  );
+  ensure(
+    new Set(names.map((name) => name.toLowerCase())).size === names.length,
+    `Duplicate aliases ${id}`,
+  );
+}
 for (const [id, guide] of Object.entries(guides)) {
   ensure(catalogue.has(id), `Unknown topic guide ${id}`);
   ensure(
@@ -48,6 +60,7 @@ for (const [id, guide] of Object.entries(guides)) {
   for (const source of guide.sources)
     ensure(sourceIds.has(source), `Unknown guide source ${id}/${source}`);
 }
+const batches: { id: string; target: number; topics: string[] }[] = [];
 for (const file of readdirSync('docs/batches').filter((name) => name.endsWith('.json'))) {
   const batch = JSON.parse(readFileSync(join('docs/batches', file), 'utf8'));
   ensure(
@@ -55,7 +68,14 @@ for (const file of readdirSync('docs/batches').filter((name) => name.endsWith('.
     `Invalid batch size ${file}`,
   );
   for (const id of batch.topics) ensure(catalogue.has(id), `Unknown batch topic ${file}/${id}`);
+  batches.push(batch);
 }
+ensure(new Set(batches.map((b) => b.id)).size === batches.length, 'Duplicate batch IDs');
+const batchedTopics = batches.flatMap((b) => b.topics);
+ensure(
+  new Set(batchedTopics).size === batchedTopics.length,
+  'Topic belongs to multiple writing batches',
+);
 for (const locale of ['zh', 'en'] as const) {
   const titles = [...catalogue.values()].map((t) => t[locale].toLowerCase());
   ensure(new Set(titles).size === titles.length, `Duplicate ${locale} catalogue titles`);
@@ -279,10 +299,19 @@ const report = {
     target: v.target,
     written: bilingual.filter((id) => catalogue.get(id)!.volume === v.id).length,
   })),
+  batches: batches.map((batch) => ({
+    id: batch.id,
+    target: batch.target,
+    written: batch.topics.filter((id) => bilingual.includes(id)),
+    technicallyChecked: batch.topics.filter((id) => checked.includes(id)),
+    reviewPending: batch.topics.filter((id) => bilingual.includes(id) && !checked.includes(id)),
+    remaining: batch.topics.filter((id) => !bilingual.includes(id)),
+  })),
   complete: false,
   structuralErrors: errors,
 };
 const complete =
+  errors.length === 0 &&
   checked.length === edition.topics &&
   timeline.length >= edition.timeline &&
   report.actual.paperGuides >= edition.papers &&
