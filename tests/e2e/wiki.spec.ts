@@ -1,4 +1,43 @@
 import { test, expect } from '@playwright/test';
+test('bidirectional layers and IDA contours retain direction, bounds and keyboard access', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/wiki/iterative-deepening/');
+  await page.locator('.article-prose').getByRole('link', { name: 'IDA*专篇', exact: true }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/ida-star\/$/);
+  await expect(page.locator('.article-prose table')).toContainText('下一阈值3');
+  await page.getByRole('radio', { name: '先按阈值拒绝，继续寻找允许的路线', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.goto('/zh/wiki/bidirectional-search/');
+  const figure = page.locator('[data-bidirectional-figure]');
+  await expect(figure.locator('[data-wave-node]')).toHaveCount(6);
+  await expect(figure.locator('[data-wave-edge]')).toHaveCount(6);
+  await expect(figure.getByRole('img')).toHaveAccessibleName(/目前没有交集/);
+  await figure.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-bidirectional-desktop.png' });
+  await page.getByRole('radio', { name: 'G的入边前驱', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(figure.getByRole('img')).toHaveAccessibleName(/sets do not yet intersect/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-language-switch]').click();
+  const diagram = figure.getByRole('group');
+  await diagram.focus();
+  await diagram.press('ArrowRight');
+  await expect.poll(() => diagram.evaluate(e => e.scrollLeft)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: '/tmp/ai-wiki-bidirectional-mobile.png' });
+  await page.goto('/zh/wiki/ida-star/');
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-ida-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('depth search articles are discoverable and distinguish exhausted budgets', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
