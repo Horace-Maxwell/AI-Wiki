@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "nonmonotonic-reasoning": ["propositional-logic", "horn-clauses", "forward-chaining"],
+  "frames-scripts": ["propositional-logic"],
+  "semantic-networks": ["first-order-logic", "breadth-first-search"],
+  "ontologies": ["first-order-logic"],
   "description-logics": ["first-order-logic"],
   "prolog": ["first-order-logic", "unification"],
   "horn-clauses": ["sat", "propositional-logic"],
@@ -134,6 +138,20 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["nonmonotonic-reasoning", "first-order-logic"],
+  ["nonmonotonic-reasoning", "backward-chaining"],
+  ["nonmonotonic-reasoning", "default-logic"],
+  ["frames-scripts", "nonmonotonic-reasoning"],
+  ["frames-scripts", "default-logic"],
+  ["frames-scripts", "description-logics"],
+  ["frames-scripts", "ontologies"],
+  ["semantic-networks", "default-logic"],
+  ["semantic-networks", "frames-scripts"],
+  ["semantic-networks", "knowledge-graphs"],
+  ["semantic-networks", "ontologies"],
+  ["ontologies", "constraint-satisfaction"],
+  ["ontologies", "forward-chaining"],
+  ["ontologies", "knowledge-graphs"],
   ["description-logics", "automated-theorem-proving"],
   ["description-logics", "modal-epistemic-logic"],
   ["description-logics", "semantic-networks"],
