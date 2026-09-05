@@ -1,0 +1,91 @@
+---
+{"topic":"attention","locale":"zh","title":"注意力机制","description":"计算随查询变化的加权平均，核对查询、键、值的形状，并区分注意力权重与因果解释。","kind":"concept","level":"intermediate","sources":["bahdanau-attention","attention-2017"],"version":1,"review":"checked","lab":"attention","reviewedAt":"2026-09-05","reviewRecord":"attention","reviewMethod":"Codex 技术检查：对照指定来源、重新推导与计算、比较双语论点，并执行 Python 断言；未经过独立人工同行评审。"}
+---
+
+<h2 id="intuition">问题不同，要取的信息也不同</h2>
+
+两条记录分别存着数值 2 和 10。某个查询给它们的分数是 0 和 $\log3$。Softmax 得到权重 $1/4$ 与 $3/4$，取出的值便是 $2/4+30/4=8$。即使存储值不变，换一个查询也能改变权重。
+
+这就是软注意力的核心：为候选信息打分，把分数归一化，再组合值。输出通常是混合，而非只选一条记录。翻译时，不同输出位置可以取用不同的源表示组合。Bahdanau、Cho 与 Bengio 在 2014 年预印本中发展了这种学习对齐的方法，论文被 ICLR 2015 接收。[原论文第 3.1 节](https://arxiv.org/html/1409.0473v7)
+
+<h2 id="theory">键负责匹配，值负责提供内容</h2>
+
+对查询 $q$、键 $k_j$、值 $v_j$ 和打分函数 $s$，定义：
+
+$$e_j=s(q,k_j),\qquad \alpha_j=\frac{\exp(e_j)}{\sum_r\exp(e_r)},\qquad o=\sum_j\alpha_jv_j.$$
+
+查询和键要符合打分函数的要求，值则可以是另一种维度。精确算术下，权重非负且和为一，所以汇聚输出位于各个值的凸包内。后续投影、残差相加或非线性层不必保留这一性质。
+
+可学习的加性打分可以采用 $u^\top\tanh(W_q q+W_k k_j+b)$。缩放点积打分则用 $q^\top k_j/\sqrt{d_k}$。后者可一次计算全部查询：
+
+$$Q\in\mathbb R^{m\times d_k},\quad K\in\mathbb R^{n\times d_k},\quad V\in\mathbb R^{n\times d_v},\qquad O=\operatorname{softmax}_{\mathrm{rows}}\left(\frac{QK^\top}{\sqrt{d_k}}\right)V.$$
+
+分数矩阵形状为 $m\times n$，输出为 $m\times d_v$。每一行针对一个查询，在所有键上归一化。若用一个说明性的假设：查询与键的各分量相互独立、均值为零且方差为一，则点积方差为 $d_k$；除以 $\sqrt{d_k}$ 可避免这个尺度随维度增长。实际学到的向量未必严格满足这些假设。[Vaswani 等，第 3.2 节](https://arxiv.org/html/1706.03762v7)
+
+掩码在归一化之前移除不允许的查询与键配对。填充键的权重应为零，其余允许位置需要重新归一化。如果先做 softmax，再直接把概率乘以掩码却不重新归一化，概率和及输出含义通常都会改变。
+
+<h2 id="implementation">一个查询，就能核对计算</h2>
+
+完整例子为单个查询计算缩放点积注意力，显式检查形状和掩码。归一化只使用允许的分数，同时返回输出与权重。开头的键维度为一，因此缩放因子也是一。
+
+```python
+import math
+
+def attend(query, keys, values, allowed=None):
+    n, dk = len(keys), len(query)
+    if not n or not dk or len(values) != n or not values[0]:
+        raise ValueError("nonempty matching query/key/value shapes required")
+    dv = len(values[0])
+    if any(len(k) != dk for k in keys) or any(len(v) != dv for v in values):
+        raise ValueError("ragged or incompatible dimensions")
+    if any(not math.isfinite(x) for row in [query]+keys+values for x in row):
+        raise ValueError("finite inputs required")
+    if allowed is None:
+        allowed = [True]*n
+    if len(allowed) != n or any(type(a) is not bool for a in allowed) or not any(allowed):
+        raise ValueError("Boolean mask needs at least one permitted key")
+    scores = [sum(q*k for q,k in zip(query,key))/math.sqrt(dk) for key in keys]
+    if not all(math.isfinite(s) for s in scores):
+        raise ArithmeticError("nonfinite score")
+    maximum = max(s for s,a in zip(scores,allowed) if a)
+    raw = [math.exp(s-maximum) if a else 0.0 for s,a in zip(scores,allowed)]
+    normalizer = sum(raw)
+    weights = [r/normalizer for r in raw]
+    output = [sum(w*v[d] for w,v in zip(weights,values)) for d in range(dv)]
+    if not all(math.isfinite(v) for v in output):
+        raise ArithmeticError("nonfinite output")
+    return output, weights
+
+output, weights = attend([math.log(3)],[[0],[1]],[[2],[10]])
+assert math.isclose(output[0],8)
+assert all(math.isclose(a,b) for a,b in zip(weights,[0.25,0.75]))
+assert attend([0],[[0],[1]],[[2],[10]])[0] == [6]
+assert attend([1],[[0],[1]],[[2],[10]],[True,False]) == ([2.0],[1.0,0.0])
+try:
+    attend([1],[[0],[1]],[[2],[10]],[False,False])
+except ValueError:
+    pass
+else:
+    raise AssertionError("all-masked query accepted")
+```
+
+对 $m$ 个查询、$n$ 个键，打分和汇聚花费 $O(mn(d_k+d_v))$，投影成本另计。显式保存全部权重需要 $O(mn)$ 空间。这里的单查询实现在输入之外额外存储 $O(n+d_v)$ 个值。分块流式计算或重算中间量可以改变内存占用，而不改变数学结果。
+
+<h2 id="limitations">权重大，不等于已经找到了原因</h2>
+
+较大的注意力权重，说明某个值在这一次加权和中贡献较强。它本身不能证明对应输入词元导致了最终决策。值可能已经混合多个词元的信息，其他层和残差路径也影响输出。因果主张需要合适的干预或分析，不能只看热力图。
+
+软注意力可能把不兼容的值平均起来。开头得到的 8 不是任何一个存储值。这对连续表示有用，但如果任务要求一条离散记录，可能还需要另外的决策或检索步骤。注意力并不自动等于精确数据库查询。
+
+每个查询必须至少有一个允许的键。整行都被屏蔽时，不存在类别分布，这个实现会报错。即使 softmax 减去最大值，极大输入的乘积仍可能先溢出。程序会检查分数与输出是否为有限数；稳定归一化修复不了更早发生的溢出。
+
+<h2 id="exercises">先预测加权结果</h2>
+
+1. 开头两个分数都为零，输出是多少？<strong>答案：</strong>权重相等，得到 6。
+2. 屏蔽第二条记录后，输出是多少？<strong>答案：</strong>2，权重为 $[1,0]$。
+3. 五个查询、七个键、值宽度为三，输出是什么形状？<strong>答案：</strong>$5\times3$；权重矩阵为 $5\times7$。
+4. 键与值必须同宽吗？<strong>答案：</strong>不必。键与查询配合打分，值决定输出宽度。
+
+<h2 id="research">多种架构共用的一步计算</h2>
+
+自注意力从同一序列取得查询、键和值；交叉注意力从一个信息流取得查询，从另一个取得键和值；多头注意力则学习多组投影后计算，再组合输出。这些选择建立在汇聚操作上，但仍然需要明确掩码、张量维度和各信息流的用途。

@@ -19,6 +19,109 @@ const make = (
   explanation: { zh: ez, en: ee },
 });
 export const checks: Record<string, KnowledgeCheck> = {
+  'train-test-splits': make(
+    '要评价从未见过的设备，同一设备的记录应该怎样处理？',
+    'To evaluate previously unseen devices, how should records from one device be handled?',
+    [
+      ['分到同一个训练或评测组', 'Keep them within one training or evaluation group'],
+      ['随机散到所有分区', 'Scatter them randomly across all partitions'],
+      ['只平衡标签比例就够了', 'Only balance label proportions'],
+    ],
+    0,
+    '按设备分组，才能避免训练记录直接泄露同一测试设备的信息；实际划分还要匹配时间等使用条件。',
+    'Grouping by device prevents direct shared-device leakage; the split must also match deployment conditions such as time.',
+  ),
+  'hypothesis-testing': make(
+    'p 值为 0.01929，准确解释是什么？',
+    'What is the accurate interpretation of p=0.01929?',
+    [
+      ['原假设有 1.929% 概率为真', 'The null has a 1.929% probability of being true'],
+      [
+        '原假设模型下出现至少同样极端统计量的概率',
+        'The null-model probability of a statistic at least as extreme',
+      ],
+      ['模型准确率为 98.071%', 'The model accuracy is 98.071%'],
+    ],
+    1,
+    'p 值在指定原假设和抽样条件下计算尾概率，不是原假设的后验概率。',
+    'A p-value is a tail probability under the specified null and sampling conditions, not a posterior probability of the null.',
+  ),
+  attention: make(
+    '值为 2 和 10，权重为 1/4 和 3/4，加权输出是多少？',
+    'Values are 2 and 10 with weights 1/4 and 3/4. What is the pooled output?',
+    [
+      ['6', '6'],
+      ['8', '8'],
+      ['10', '10'],
+    ],
+    1,
+    '2×1/4+10×3/4=8；软注意力通常返回混合，不一定选中某一个值。',
+    '2×1/4+10×3/4=8; soft attention generally returns a mixture rather than one selected value.',
+  ),
+  'self-attention': make(
+    '自注意力中的“自”指什么？',
+    'What does “self” mean in self-attention?',
+    [
+      ['只能读取当前位置', 'Only the current position is readable'],
+      ['查询、键和值来自同一序列', 'Queries, keys, and values originate in the same sequence'],
+      ['三种投影矩阵必须相等', 'All three projection matrices must be equal'],
+    ],
+    1,
+    '来源相同不要求投影相同；哪些位置可读由掩码决定。',
+    'A shared source does not require identical projections; masks determine which positions are readable.',
+  ),
+  'encoder-decoder': make(
+    '目标是 A、B、EOS，教师强制输入应怎样排列？',
+    'For target A, B, EOS, what are the teacher-forced decoder inputs?',
+    [
+      ['A、B、EOS', 'A, B, EOS'],
+      ['BOS、A、B', 'BOS, A, B'],
+      ['EOS、B、A', 'EOS, B, A'],
+    ],
+    1,
+    '输入向右错开一位，避免把当前答案直接送入预测自己的位置。',
+    'Shift the inputs right by one position so the current answer is not supplied to its own prediction.',
+  ),
+  'gradient-checking': make(
+    '中心有限差分的扰动 h 是否越小越好？',
+    'Is a smaller perturbation h always better for central differences?',
+    [
+      ['是，越小越精确', 'Yes, smaller is always more accurate'],
+      ['不是，舍入与消去误差会被放大', 'No; rounding and cancellation errors can be amplified'],
+      ['只要损失下降就无需检查', 'No check is needed if loss decreases'],
+    ],
+    1,
+    '截断误差随 h 缩小，但函数值误差经减法和除以 h 会放大，需要选合适尺度。',
+    'Truncation error shrinks with h, but function-value errors are amplified by subtraction and division by h; the scale must be chosen appropriately.',
+  ),
+  'backprop-history': make(
+    '1986 年 Nature 论文对生物学习的解释是什么态度？',
+    'What does the 1986 Nature paper say about biological learning?',
+    [
+      ['证明大脑实现该算法', 'It proves that brains implement the algorithm'],
+      [
+        '明确限制，文中形式不是可信的脑学习模型',
+        'It explicitly limits the claim: the presented form is not a plausible brain-learning model',
+      ],
+      ['没有任何相关说明', 'It makes no related statement'],
+    ],
+    1,
+    '第 536 页结论明确写出这一限制，不能把人工网络的实验改写成生物机制证明。',
+    'The conclusion on page 536 states this limitation; artificial-network experiments cannot be rewritten as proof of a biological mechanism.',
+  ),
+  'turing-test': make(
+    '图灵在 1950 年文中提到五分钟与 70%，属于哪类陈述？',
+    'Turing’s five-minute and 70% statement in the 1950 paper is what kind of claim?',
+    [
+      ['已完成实验的结果', 'A completed experimental result'],
+      ['对未来的预测', 'A prediction about the future'],
+      ['所有测试通用的智能证明阈值', 'A universal threshold proving intelligence'],
+    ],
+    1,
+    '这是第 6 节的未来预测，不能当作实测结果或不依赖规则的通过标准。',
+    'It is a future prediction in Section 6, not an observed result or a protocol-independent passing rule.',
+  ),
+
   softmax: make(
     '给每个 logit 同时加 100，softmax 概率在精确算术下怎样变化？',
     'What happens to softmax probabilities in exact arithmetic when 100 is added to every logit?',

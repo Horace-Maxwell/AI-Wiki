@@ -1,4 +1,67 @@
 import { test, expect } from '@playwright/test';
+test('attention and evaluation chapters keep bilingual exercises, formulas, and mobile tables usable', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/wiki/attention/');
+  await page.getByRole('radio', { name: '8', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/attention\//);
+  await expect(page.locator('.article-prose')).toContainText('convex hull');
+  await page.getByRole('link', { name: 'Open interactive lab →', exact: true }).click();
+  await expect(page).toHaveURL(/\/en\/labs\/attention\//);
+  await page.goto('/en/wiki/self-attention/');
+  await expect(page.locator('.katex-display')).toHaveCount(2);
+  await expect(page.locator('.article-prose')).toContainText('permutation equivariance');
+  await page.goto('/zh/wiki/hypothesis-testing/');
+  await page
+    .getByRole('radio', { name: '原假设模型下出现至少同样极端统计量的概率', exact: true })
+    .check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/encoder-decoder/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(3);
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-encoder-mobile.png', fullPage: false });
+  await page.goto('/zh/wiki/train-test-splits/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(4);
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  await page.goto('/en/wiki/gradient-checking/');
+  await expect(page.locator('.article-prose pre')).toContainText('wrong[1] += 0.1');
+  expect(errors).toEqual([]);
+});
+test('historical chapters use historical navigation and distinguish predictions from evidence', async ({
+  page,
+}) => {
+  await page.goto('/zh/wiki/backprop-history/');
+  await expect(page.locator('.article-tabs')).toContainText('时间与证据');
+  await expect(page.locator('.article-tabs')).not.toContainText('代码实现');
+  await expect(page.locator('.article-prose pre')).toHaveCount(0);
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(5);
+  await expect(page.locator('.article-prose')).toContainText('1986 年 10 月 9 日');
+  await page
+    .getByRole('radio', { name: '明确限制，文中形式不是可信的脑学习模型', exact: true })
+    .check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.goto('/zh/wiki/turing-test/');
+  await page.getByRole('radio', { name: '对未来的预测', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/turing-test\//);
+  await expect(page.locator('.article-tabs')).toContainText('Dates and evidence');
+  await expect(page.locator('.article-prose')).toContainText('forecast, not a reported experiment');
+  await page.screenshot({ path: '/tmp/ai-wiki-turing-desktop.png', fullPage: false });
+});
+
 test('search and decision articles expose assumptions, translations, and computed lab links', async ({
   page,
 }) => {

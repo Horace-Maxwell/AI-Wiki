@@ -1,0 +1,108 @@
+---
+{"topic":"encoder-decoder","locale":"zh","title":"编码器—解码器","description":"分清源输入编码与条件生成，对齐教师强制输入和目标，并区分结束符与长度上限。","kind":"concept","level":"intermediate","sources":["d2l-encoder-decoder","seq2seq-2014","bahdanau-attention"],"version":1,"review":"checked","reviewedAt":"2026-09-05","reviewRecord":"encoder-decoder","reviewMethod":"Codex 技术检查：对照指定来源、重新推导与计算、比较双语论点，并执行 Python 断言；未经过独立人工同行评审。"}
+---
+
+<h2 id="intuition">读一段输入，再生成另一种长度的答案</h2>
+
+四个词的请求，可能需要十个词回答。当输出长度和对齐关系未知时，给每个输入位置分配一个标签就不够。编码器把源输入变成表示，解码器再根据这个表示生成输出序列。
+
+表示可以是一个向量、一串向量，或其他结构化记忆。“编码器—解码器”描述的是角色分工，不要求所有源输入都压进同一个固定向量。自回归解码器既以源输入为条件，也以此前输出的词元为条件。[D2L，第 10.6 节](https://d2l.ai/chapter_recurrent-modern/encoder-decoder.html)
+
+<h2 id="theory">按照生成顺序分解概率</h2>
+
+令 $H=E_\theta(x)$ 为源输入编码。目标 $y$ 包含序列结束符。自回归解码器建模：
+
+$$p_\theta(y\mid x)=\prod_{t=1}^{T}p_\theta(y_t\mid y_{<t},H),\qquad \mathcal L=-\sum_{t=1}^{T}\log p_\theta(y_t\mid y_{<t},H).$$
+
+概率分解来自链式法则，架构则为每个条件分布提供参数化形式。循环编码器可以更新 $h_i=f(h_{i-1},x_i)$，把最终状态交给循环解码器。Sutskever、Vinyals 与 Le 在 2014 年的序列到序列工作中，使用多层 LSTM 和固定维度源表示。但这一具体实现，不是全部编码器—解码器的定义。[原论文](https://arxiv.org/abs/1409.3215)
+
+加入注意力后，解码器可以在每个输出步骤查询一串编码器状态。Bahdanau 等人在翻译模型中提出这种方式，处理单个源摘要的局限。它改变了访问源信息的方式，仍然是在做条件序列生成。[原注意力论文第 2–3 节](https://arxiv.org/html/1409.0473v7)
+
+教师强制训练时，解码器接收真实的前一个目标词元。目标为 A、B、EOS 时，对齐方式如下：
+
+| 步骤 | 解码器输入 | 要预测的目标 |
+|---|---|---|
+| 1 | BOS | A |
+| 2 | A | B |
+| 3 | B | EOS |
+
+BOS 是开始标记，EOS 是结束标记。把当前目标直接作为预测自己的输入，会泄漏答案。推理时，真实前一个词元换成模型自己生成的前一个词元，因此错误可能改变后续输入。填充位置不应计入训练目标；归一化应使用有效目标位置数。
+
+<h2 id="implementation">追踪一个极小循环网络的前向计算</h2>
+
+完整程序用固定且未训练的权重实现标量循环编码器和解码器。它计算教师强制目标的分数，并进行贪心生成。这是连接方式的演示，不是训练好的翻译器。刻意保留的有限行为让两件事可检查：改变源输入会改变输出概率；模型也可能一直没生成 EOS，就先碰到长度上限。
+
+```python
+import math
+
+TOKENS = ('A','B','EOS')
+EMBED = {'BOS':0.0,'A':1.0,'B':-1.0,'EOS':0.0}
+
+def encode(source):
+    h = 0.0
+    for x in source:
+        if not math.isfinite(x):
+            raise ValueError("finite source values required")
+        h = math.tanh(0.5*h+x)
+    return h
+
+def step(previous, state, context):
+    state = math.tanh(0.4*state+0.3*EMBED[previous]+0.6*context)
+    logits = [state,-state,0.2]
+    m = max(logits)
+    weights = [math.exp(z-m) for z in logits]
+    total = sum(weights)
+    return {t:w/total for t,w in zip(TOKENS,weights)},state
+
+def teacher_loss(source,target):
+    if not target or target[-1] != 'EOS' or 'EOS' in target[:-1]:
+        raise ValueError("target must have exactly one final EOS")
+    if any(t not in TOKENS for t in target):
+        raise ValueError("unknown target token")
+    context, state, previous, loss = encode(source),0.0,'BOS',0.0
+    for actual in target:
+        probabilities,state = step(previous,state,context)
+        loss -= math.log(probabilities[actual])
+        previous = actual
+    return loss
+
+def generate(source, limit=5):
+    if type(limit) is not int or limit < 1:
+        raise ValueError("positive integer length limit required")
+    context, state, previous, output = encode(source),0.0,'BOS',[]
+    for _ in range(limit):
+        probabilities,state = step(previous,state,context)
+        previous = max(probabilities,key=probabilities.get)
+        if previous == 'EOS':
+            return output,True
+        output.append(previous)
+    return output,False
+
+assert encode([1,0]) != encode([0,1])
+assert step('BOS',0,encode([1]))[0] != step('BOS',0,encode([-1]))[0]
+assert math.isfinite(teacher_loss([1,0],['A','B','EOS']))
+assert generate([0]) == ([],True)
+assert generate([1],3) == (['A','A','A'],False)
+assert math.isclose(sum(step('BOS',0,encode([1]))[0].values()),1)
+```
+
+若源长度为 $S$、目标长度为 $T$、词表大小为 $V$，标量实现花费 $O(S+TV)$ 时间。贪心输出存储为 $O(T)$，循环状态为常数规模，临时概率占用 $O(V)$。更大的隐藏矩阵和源注意力记忆另添成本。生成时，下一个词元依赖此前选择，因此即使单步内部可以并行，输出步骤仍是串行的。
+
+<h2 id="limitations">编码器丢掉的区别，解码器补不回来</h2>
+
+如果两个源输入被映射为完全相同的编码表示，那么同一解码器在相同输出前缀下，就会给出相同的下一个词元分布。这直接由它的输入决定。若任务要求不同输出，表示就不充分。例如，只记数量的编码会合并 “A B” 与 “B A”；没有额外信息，就无法完成对顺序敏感的复制。
+
+不过，在无限精度下，一个固定宽度实数向量并不能简单证明绝对信息上限。实际限制涉及有限精度、训练、架构和数据，不应把这些问题改写成“一个向量在数学上只能装多少个词”。
+
+贪心解码逐步最大化当前词元概率，不一定最大化完整序列概率。束搜索探索更多候选，但仍是近似搜索，也有自己的长度和评分选择。达到最大长度是外部停止条件，不代表模型认为序列已经完整。
+
+<h2 id="exercises">检查两个部分之间的接口</h2>
+
+1. 源长度和目标长度必须相同吗？<strong>答案：</strong>不必，解码器通过生成过程与停止规则决定输出长度。
+2. 教师强制时，第一个目标词元之前应输入什么？<strong>答案：</strong>开始标记或等价的初始解码器输入，不是第一个目标自身。
+3. 最终状态循环编码器涵盖所有编码器—解码器设计吗？<strong>答案：</strong>没有。解码器也可以访问状态序列或其他结构化编码记忆。
+4. 两个不同输入编码相同，相同输出前缀下，这个确定性解码器能区分它们吗？<strong>答案：</strong>不能，它收到的输入相同。
+
+<h2 id="research">架构、训练和解码，分别说清楚</h2>
+
+翻译、摘要、语音识别和以图像为条件的生成，都可以使用编码器—解码器结构。Seq2seq 训练流程、注意力机制和解码搜索规则回答的是不同设计问题。分别报告，才能把输出质量改善连接到具体变化，而不是笼统归功于一个架构名称。

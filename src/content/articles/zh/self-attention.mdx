@@ -1,0 +1,89 @@
+---
+{"topic":"self-attention","locale":"zh","title":"自注意力","description":"追踪序列内部的信息流，推导置换等变性，并验证因果掩码阻止未来词元影响过去。","kind":"concept","level":"intermediate","sources":["attention-2017","d2l-self-attention"],"version":1,"review":"checked","reviewedAt":"2026-09-05","reviewRecord":"self-attention","reviewMethod":"Codex 技术检查：对照指定来源、重新推导与计算、比较双语论点，并执行 Python 断言；未经过独立人工同行评审。"}
+---
+
+<h2 id="intuition">每个位置，都带着不同的问题读序列</h2>
+
+取三个标量词元表示：1、2、-1。让每个表示同时充当自己的查询、键和值。第一个位置给全序列的分数为 $[1,2,-1]$，第二个位置的分数为 $[2,4,-2]$。因此，它们从同一输入中取出不同的加权组合。
+
+“自”表示查询、键和值来自同一序列，不表示词元只能看自己。实际通常用不同的可学习投影产生这三种角色，所以自注意力也不要求它们的数值相同。[D2L，第 11.6.1 节](https://d2l.ai/chapter_attention-mechanisms-and-transformers/self-attention-and-positional-encoding.html)
+
+<h2 id="theory">投影、混合与位置</h2>
+
+输入 $X$ 按行存储，有 $n$ 个位置、表示宽度为 $d$。一个注意力头计算：
+
+$$Q=XW_Q,\qquad K=XW_K,\qquad V=XW_V,\qquad F(X)=\operatorname{softmax}_{\mathrm{rows}}\left(\frac{QK^\top}{\sqrt{d_k}}+M\right)V.$$
+
+$W_Q,W_K$ 的形状为 $d\times d_k$；$W_V$ 为 $d\times d_v$。数学记法中，掩码 $M$ 在允许位置为零，禁止位置为负无穷。分数矩阵的行对应查询，列对应键。因果注意力中，第 $i$ 行只允许 $j\le i$ 的列，包括自己。[Vaswani 等，第 3.2.2–3.2.3 节](https://arxiv.org/html/1706.03762v7)
+
+考虑没有掩码、也没有位置信息的注意力。若 $P$ 置换输入行，投影后的查询、键和值也接受同一置换。分数矩阵变成 $P(QK^\top)P^\top$，逐行 softmax 相应置换，于是：
+
+$$F(PX)=P F(X).$$
+
+这叫置换等变性：改变词元顺序，输出也按同样方式改变顺序。它不是置换不变性；后者要求输出不变。这个操作能区分词元内容，却不能仅从某行存在哪个数组槽位，就获得绝对位置。位置编码或其他对顺序敏感的结构负责提供这类信息。[D2L，第 11.6.3 节](https://d2l.ai/chapter_attention-mechanisms-and-transformers/self-attention-and-positional-encoding.html)
+
+固定因果掩码破坏任意置换对称性，因为早晚位置允许的连接不同。训练下一个词元预测时，整个计算都必须满足因果约束。若预处理或更早的层已经引入未来信息，后加一层因果注意力也无法消除泄漏。目标标签还需要正确错位。
+
+<h2 id="implementation">改变未来，检查过去</h2>
+
+完整程序采用一维恒等投影，单独展示混合操作。它验证无掩码注意力的等变性，再把末尾词元从 -1 改为 100，检查更早的因果输出不变。每个因果行都包含自己的键，因此没有整行屏蔽的情况。
+
+```python
+import math
+
+def scalar_self_attention(tokens, causal=False):
+    if not tokens or any(not math.isfinite(x) for x in tokens):
+        raise ValueError("nonempty finite scalar tokens required")
+    outputs, matrix = [], []
+    for i,q in enumerate(tokens):
+        permitted = list(range(i+1 if causal else len(tokens)))
+        scores = [q*tokens[j] for j in permitted]
+        if not all(math.isfinite(s) for s in scores):
+            raise ArithmeticError("nonfinite score")
+        maximum = max(scores)
+        raw = [math.exp(s-maximum) for s in scores]
+        total = sum(raw)
+        weights = [0.0]*len(tokens)
+        for j,r in zip(permitted,raw):
+            weights[j] = r/total
+        outputs.append(sum(w*v for w,v in zip(weights,tokens)))
+        matrix.append(weights)
+    return outputs, matrix
+
+x = [1.0,2.0,-1.0]
+full, weights = scalar_self_attention(x)
+permutation = [2,0,1]
+reordered,_ = scalar_self_attention([x[j] for j in permutation])
+assert all(abs(a-full[j]) < 1e-12 for a,j in zip(reordered,permutation))
+causal, mask_weights = scalar_self_attention(x,True)
+changed,_ = scalar_self_attention([1.0,2.0,100.0],True)
+assert causal[:2] == changed[:2]
+assert causal[0] == 1.0
+assert all(row[j] == 0 for i,row in enumerate(mask_weights) for j in range(i+1,3))
+assert all(math.isclose(sum(row),1) for row in weights+mask_weights)
+assert abs(scalar_self_attention([1.0,2.0,100.0])[0][0]-full[0]) > 90
+assert scalar_self_attention([3.0],True) == ([3.0],[[1.0]])
+```
+
+第一个因果位置只允许一个值，所以权重为一，输出恰好是 1。第二个位置只混合 1 和 2，最后一个位置可以混合全部三个。无掩码注意力则让每一行都能访问改变后的末尾词元。
+
+稠密分数计算需要 $O(n^2d_k)$，值混合需要 $O(n^2d_v)$，再加上忽略常数因子的 $O(nd(d_k+d_v))$ 投影工作。显式权重占用 $O(n^2)$ 内存。标量教学程序的时间与权重存储均为 $O(n^2)$。层内工作可并行，不表示自回归生成未知的后续词元也可以完全并行。
+
+<h2 id="limitations">能连接，不等于会推理</h2>
+
+一个无掩码层让任意两个位置之间都有直接计算路径，却仍可能分配无用权重、学到很差的表示。路径短本身不能证明可靠推理、长上下文记忆或正确翻译。
+
+填充掩码与因果掩码解决不同问题：前者标记不存在的数据，后者限制读取未来。当完整源输入已经可用时，源编码器可以双向处理，目标解码器仍需因果约束。混淆这些角色，可能泄漏答案，也可能无谓隐藏有用输入。
+
+位置编码也不会自动保证推广到更长序列。其数值、训练长度、注意力计算与任务都有关。完整 Transformer 还有多头投影、输出混合、残差、归一化和前馈模块；恒等投影例子只是一段自注意力计算。
+
+<h2 id="exercises">沿着信息边界检查</h2>
+
+1. 第一个因果行能读末尾词元吗？<strong>答案：</strong>不能；按这里的下标约定，它只允许自己的位置。
+2. 自注意力要求 $W_Q=W_K=W_V$ 吗？<strong>答案：</strong>不要求。来源序列相同，投影可以不同。
+3. $F(PX)=PF(X)$ 是不变性还是等变性？<strong>答案：</strong>等变性，因为输出也被置换。
+4. 若更早的层已把未来词元混进每一行，后加因果掩码会清除这些信息吗？<strong>答案：</strong>不会，更早的表示已经包含了它们。
+
+<h2 id="research">效率改动也要说明保留了什么信息模式</h2>
+
+稀疏模式限制哪些位置配对，分块精确内核改变允许交互的计算与存储方式，近似注意力则改变计算本身。应分别评估内存、耗时、数值一致性和任务表现，并说明方法是保留原稠密注意力结果，还是有意改变它。

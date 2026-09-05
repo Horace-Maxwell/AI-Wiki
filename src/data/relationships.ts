@@ -2,6 +2,11 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  'train-test-splits': ['supervised-learning'],
+  'hypothesis-testing': ['random-variables', 'conditional-probability', 'expectation-variance'],
+  'encoder-decoder': ['conditional-probability', 'computational-graphs', 'softmax'],
+  'gradient-checking': ['partial-derivatives', 'automatic-differentiation'],
+
   'matrix-multiplication': ['scalars-vectors'],
   'vector-spaces': ['scalars-vectors'],
   'basis-rank': ['vector-spaces', 'matrix-multiplication'],
@@ -46,6 +51,15 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ['train-test-splits', 'hypothesis-testing'],
+  ['hypothesis-testing', 'statistical-power'],
+  ['attention', 'encoder-decoder'],
+  ['attention', 'self-attention'],
+  ['gradient-checking', 'backpropagation'],
+  ['backprop-history', 'automatic-differentiation'],
+  ['backprop-history', 'backpropagation'],
+  ['turing-test', 'model-evaluation'],
+
   ['softmax', 'loss-functions'],
   ['softmax', 'attention'],
   ['gradient-descent', 'mean-squared-error'],
