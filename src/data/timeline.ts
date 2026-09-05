@@ -1,4 +1,30 @@
-import type { TimelineEvent } from '../lib/types';
+import type { Bilingual, TimelineDirection, TimelineEvent } from '../lib/types';
+export const timelineDirections: Record<TimelineDirection, Bilingual> = {
+  foundations: { zh: '基础与思想', en: 'Foundations & ideas' },
+  logic: { zh: '逻辑与计算', en: 'Logic & computation' },
+  control: { zh: '控制与反馈', en: 'Control & feedback' },
+  learning: { zh: '机器学习', en: 'Machine learning' },
+  vision: { zh: '计算机视觉', en: 'Computer vision' },
+  language: { zh: '语言', en: 'Language' },
+  search: { zh: '搜索与规划', en: 'Search & planning' },
+  decision: { zh: '强化学习与决策', en: 'Reinforcement learning & decision' },
+  generation: { zh: '生成建模', en: 'Generative modeling' },
+  evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
+};
+const eventDirections: Record<string, TimelineDirection[]> = {
+  'boole-laws': ['logic'], 'maxwell-governors': ['control'],
+  'church-unsolvable': ['logic'], 'turing-computable': ['logic'],
+  'shannon-switching': ['logic'], 'behavior-purpose-teleology': ['control', 'foundations'],
+  'mcculloch-pitts-calculus': ['logic', 'foundations'], 'wiener-cybernetics': ['control'],
+  'ashby-introduction': ['control'], 'rosenblatt-para-report': ['learning', 'vision'],
+  'mark-i-perceptron': ['learning', 'vision'], 'perceptrons-book': ['learning', 'vision'],
+  'neocognitron-paper': ['learning', 'vision'], turing: ['foundations'],
+  'dartmouth-proposal': ['foundations'], dartmouth: ['foundations'], astar: ['search'],
+  'backprop-1986': ['learning'], qlearning: ['decision'], 'selection-bias': ['evaluation'],
+  alexnet: ['learning', 'vision'], 'diffusion-2015': ['generation'],
+  'deep-learning-book': ['learning'], transformer: ['learning', 'language'],
+  ddpm: ['generation'],
+};
 type Row = [
   number,
   string,
@@ -12,6 +38,20 @@ type Row = [
   string?,
 ];
 const rows: Row[] = [
+  [1854, "boole-laws", "布尔《思维规律的研究》出版", "Boole publishes The Laws of Thought", "布尔把类的选择与代数规则联系起来，并研究概率应用。原书的类加法有互不重叠的解释条件，不能直接替换成今天允许重叠的OR；现代排印文件的日期也不是原作年份。", "Boole connects class selection with algebraic rules and investigates probability. His initial class-addition interpretation requires disjointness,unlike inclusive OR. The date of a modern typeset file is separate from the original book.", ["boolean-logic-history"], ["boole-laws-1854"], "ideas"],
+  [1868, "maxwell-governors", "麦克斯韦的调速器论文在会议上宣读", "Maxwell’s On Governors is read at a meeting", "原会议录记载3月5日宣读、2月20日收稿。论文分析扰动与振荡的增长和衰减，为调节机制的稳定性提出数学问题；此处日期是会议日，不是推定的出版日。", "The proceedings record a March5 reading and February20 receipt. Maxwell analyzes growing and decaying disturbances and oscillations in regulation. The date shown identifies the meeting,not an inferred publication day.", ["cybernetics-history"], ["maxwell-governors-1868"], "research", "1868-03-05"],
+  [1936, "church-unsolvable", "丘奇发表有效可计算性与不可解问题研究", "Church publishes work on effective calculability and unsolvability", "1936年4月期的论文提出形式化有效计算的定义，并给出不可解问题。开篇注明克利尼、埃尔布朗、哥德尔与罗瑟等人的相关贡献；不能把一种研究脉络写成图灵单独发明的成果。", "The April1936 issue contains Church’s proposed formal account of effective calculability and an unsolvable problem. The opening credits related contributions by Kleene,Herbrand,Gödel and Rosser. It places computability within a shared research history.", ["turing-computability"], ["church-unsolvable-1936"], "research", "1936-04"],
+  [1936, "turing-computable", "图灵可计算数论文开始分册发表", "Turing’s computable-numbers paper begins publication", "霍奇斯书目记载论文两部分在1936年11月和12月出现，而所在卷册标为1937年。机器规则编码、通用模拟与不可判定性属于这篇论文的线索，应与1950年的模仿游戏分开。", "Hodges’s bibliography dates the two parts to November and December1936 within a volume marked1937. Encoded machine rules,universal simulation and undecidability belong to this paper; the1950 imitation game addresses a different question.", ["turing-computability"], ["turing-computable-transcription", "hodges-turing-bibliography"], "research", "1936-11"],
+  [1938, "shannon-switching", "香农发表继电器与开关电路分析", "Shannon publishes his switching-circuit analysis", "论文用符号运算研究电路行为和构造。其阻碍编码把闭路记为0、开路记为1，串联与并联的记号应据此解释。所引重印本的页码与1938年期刊页码不同。", "The paper uses symbolic operations to analyze and construct switching circuits. Its hindrance convention assigns0 to closed and1 to open,which determines the series/parallel notation. The linked reprint has different pagination from the1938 journal.", ["boolean-logic-history"], ["shannon-switching-1938"], "research"],
+  [1943, "behavior-purpose-teleology", "行为、目的与反馈进入共同分析", "Behavior,purpose and feedback enter a shared analysis", "罗森布鲁特、维纳和比奇洛以输入、输出及目标组织行为分类，并比较有无持续反馈的行为。它是带有明确作者立场的理论提议，不能当成机器拥有意识的实验结果。", "Rosenblueth,Wiener and Bigelow classify behavior through inputs,outputs and goals,including behavior with and without ongoing feedback. This is an attributed theoretical proposal,not an experimental demonstration of machine consciousness.", ["cybernetics-history"], ["rosenblueth-teleology-1943"], "ideas"],
+  [1943, "mcculloch-pitts-calculus", "麦卡洛克—皮茨逻辑神经元论文", "McCulloch and Pitts publish their logical-neuron calculus", "出版记录给出1943年12月。论文在二元活动、固定连接与同步延迟等假设下分析网络与逻辑的对应。通用计算的比较包含纸带等额外装置，不能省略。", "The publication record gives December1943. The paper studies a logic/network correspondence under binary activity,fixed connections and synchronized delays. Its universal-computation comparison includes additional equipment such as a tape.", ["mcculloch-pitts", "boolean-logic-history"], ["mcculloch-pitts-1943"], "research", "1943-12"],
+  [1948, "wiener-cybernetics", "维纳《控制论》出版", "Wiener publishes Cybernetics", "控制与通信被放入跨机器和生物的共同讨论。原版引言回顾1947年夏采用名称及更早的研究；1961年增补和2019年重印，不能回填成1948年已经发表的内容。", "Control and communication are discussed across machines and organisms. The original introduction recalls adopting the name in summer1947 and earlier research. The1961 additions and2019 reissue must not be backdated into the1948 text.", ["cybernetics-history"], ["wiener-cybernetics-reissue"], "ideas"],
+  [1956, "ashby-introduction", "阿什比《控制论导论》出版", "Ashby publishes An Introduction to Cybernetics", "阿什比从可能的行为和变换研究系统，使调节问题可以在不依赖某种制作材料的情况下提出。作者遗产管理方授权的1999年电子版是后来的版本记录。", "Ashby studies systems through possible behaviors and transformations,allowing regulation questions to be posed independently of particular materials. The estate-authorized1999 digital edition is a later publication record.", ["cybernetics-history"], ["ashby-introduction-1956"], "ideas"],
+  [1957, "rosenblatt-para-report", "罗森布拉特的感知机可行性报告", "Rosenblatt’s perceptron feasibility report", "康奈尔航空实验室85-460-1号报告署于1957年1月。序言把技术与经济可行性列为当前目标，并注明内部研究支持；这是研究计划的证据，不能代表全部设想能力已经实现。", "Cornell Aeronautical Laboratory report85-460-1 is dated January1957. Its preface identifies technical/economic feasibility as the immediate goal and internal research support. A research program does not establish that all proposed abilities were already implemented.", ["perceptron-history"], ["rosenblatt-report-1957"], "research", "1957-01"],
+  [1958, "mark-i-perceptron", "Mark I感知机的实体记录", "The Mark I Perceptron apparatus", "史密森尼馆藏把制造年代记为1958年，记录布法罗康奈尔航空实验室的机器及其感觉、联想、反应部分。馆藏提供装置和来源证据，不提供现代基准中的性能排名。", "The Smithsonian collection dates manufacture to1958 and describes the Cornell Aeronautical Laboratory machine in Buffalo,including sensory,association and response sections. The artifact record documents apparatus and provenance,not a modern benchmark ranking.", ["perceptron-history", "perceptron"], ["smithsonian-mark-i"], "systems"],
+  [1969, "perceptrons-book", "《感知机》初版出版", "The first edition of Perceptrons is published", "明斯基与佩珀特研究规定特征观察和阈值组合下的识别系统。讨论数学限制时需要保留模型条件；关于经费与研究衰退的后续解释，应与定理本身分开核查。", "Minsky and Papert study recognition systems with specified feature observers and threshold combinations. Mathematical limitations depend on those model conditions. Later explanations of funding and research decline require evidence beyond the theorems themselves.", ["perceptron-history"], ["minsky-papert-1969", "bottou-perceptrons-2017"], "research"],
+  [1980, "neocognitron-paper", "福岛邦彦发表新认知机研究", "Fukushima publishes the neocognitron", "1980年4月期的论文摘要描述自组织多层视觉识别模型，并报告数字计算机模拟。它直接证明神经网络工作仍在继续；本文没有据摘要声称复现性能或核验全部实验。", "The April1980 abstract describes a self-organizing multilayer visual-recognition model and reports digital simulation. It directly documents continuing neural-network work; this record does not claim replicated performance or a full experimental audit.", ["perceptron-history"], ["fukushima-neocognitron-1980"], "research", "1980-04"],
+
   [
     1950,
     'turing',
@@ -146,7 +186,7 @@ const rows: Row[] = [
     'research',
   ],
 ];
-export const timeline: TimelineEvent[] = rows.map(
+export const timeline: TimelineEvent[] = rows.map<TimelineEvent>(
   ([year, id, zh, en, dz, de, topics, sources, category, date]) => ({
     id,
     year,
@@ -154,8 +194,9 @@ export const timeline: TimelineEvent[] = rows.map(
     description: { zh: dz, en: de },
     topics,
     sources,
+    directions: eventDirections[id],
     category,
-    precision: date ? 'day' : 'year',
+    precision: date ? (date.length === 7 ? 'month' : 'day') : 'year',
     ...(date ? { date } : {}),
   }),
-);
+).sort((a, b) => a.year - b.year || (a.date ?? String(a.year)).localeCompare(b.date ?? String(b.year)));

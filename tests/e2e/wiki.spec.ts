@@ -1,4 +1,59 @@
 import { test, expect } from '@playwright/test';
+test('foundational history keeps bilingual evidence and usable mobile tables', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/wiki/boolean-logic-history/');
+  await expect(page).toHaveTitle(/计算机之前的布尔逻辑/);
+  await expect(page.locator('.article-tabs')).toContainText('贡献与方法');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(4);
+  await page.screenshot({ path: '/tmp/ai-wiki-boolean-desktop.png' });
+  await page.getByRole('radio', { name: '0', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/boolean-logic-history\/$/);
+  await expect(page.locator('.article-prose')).toContainText('0 for a closed circuit and 1 for an open circuit');
+  await page.goto('/zh/wiki/turing-computability/');
+  await expect(page.locator('.article-prose')).toContainText('1936年11月和12月');
+  await page.getByRole('radio', { name: 'circular：指定输出数字有限', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/cybernetics-history/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(6);
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-cybernetics-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.article-prose').getByRole('link', { name: '马尔可夫决策过程', exact: true }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/markov-decision-processes\/$/);
+  await page.goto('/en/wiki/perceptron-history/');
+  await expect(page.locator('.article-prose')).toContainText('April 1980');
+  await expect(page.locator('.article-prose pre')).toHaveCount(0);
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('historical events preserve month precision and include pre-AI eras', async ({ page }) => {
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1850');
+  await expect(page.locator('.history-entry:visible')).toHaveCount(1);
+  await page.getByLabel('年代筛选').selectOption('1950');
+  await page.getByLabel('事件类型', { exact: true }).selectOption('research');
+  await page.getByLabel('技术方向', { exact: true }).selectOption('learning');
+  await expect(page.locator('.history-entry:visible')).toHaveCount(1);
+  const report = page.locator('#rosenblatt-para-report');
+  await expect(report).toBeVisible();
+  await expect(report.locator('[data-date-precision="month"]')).toHaveText('1957-01 · 精度: 月');
+  await report.getByRole('link', { name: '罗森布拉特的感知机可行性报告', exact: true }).click();
+  await expect(page).toHaveURL(/#rosenblatt-para-report$/);
+  await page.goto('/en/history/#church-unsolvable');
+  await expect(page.locator('#church-unsolvable [data-date-precision="month"]')).toHaveText('1936-04 · Precision: month');
+  await page.locator('#church-unsolvable').getByRole('link', { name: /Turing and computability/ }).click();
+  await expect(page).toHaveURL(/\/en\/wiki\/turing-computability\/$/);
+});
+
 test('learning theory and neural chapters preserve computed values and bilingual choices', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));

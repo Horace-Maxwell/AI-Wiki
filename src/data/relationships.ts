@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "perceptron-history": ["mcculloch-pitts"],
+  "cybernetics-history": [],
+  "boolean-logic-history": [],
+  "turing-computability": [],
   "mcculloch-pitts": ["ai-origins"],
   "dartmouth": ["ai-origins"],
   "activation-functions": ["chain-rule", "partial-derivatives", "gaussian", "matrix-multiplication"],
@@ -96,6 +100,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["perceptron-history", "backprop-history"],
+  ["perceptron-history", "activation-functions"],
+  ["cybernetics-history", "q-learning"],
+  ["cybernetics-history", "markov-decision-processes"],
+  ["cybernetics-history", "mcculloch-pitts"],
+  ["boolean-logic-history", "perceptron-history"],
+  ["turing-computability", "boolean-logic-history"],
+  ["turing-computability", "turing-test"],
   ["mcculloch-pitts", "backprop-history"],
   ["mcculloch-pitts", "turing-computability"],
   ["mcculloch-pitts", "boolean-logic-history"],

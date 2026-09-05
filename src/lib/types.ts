@@ -34,13 +34,15 @@ export interface TimelineEvent {
   year: number;
   endYear?: number;
   date?: string;
-  precision: 'year' | 'day' | 'range';
+  precision: 'year' | 'month' | 'day' | 'range';
   title: Bilingual;
   description: Bilingual;
   category: 'ideas' | 'research' | 'systems' | 'society';
   topics: string[];
   sources: string[];
+  directions: TimelineDirection[];
 }
+export type TimelineDirection = 'foundations' | 'logic' | 'control' | 'learning' | 'vision' | 'language' | 'search' | 'decision' | 'generation' | 'evaluation';
 export interface LearningPath {
   id: string;
   title: Bilingual;

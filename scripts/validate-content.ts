@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { volumes } from '../src/data/volumes';
 import { sources } from '../src/data/sources';
 import { labs } from '../src/data/labs';
-import { timeline } from '../src/data/timeline';
+import { timeline, timelineDirections } from '../src/data/timeline';
+import { timelineDateIssue } from '../src/lib/timeline-date';
 import { paths } from '../src/data/paths';
 import projects from '../src/data/projects.json';
 import { edition } from '../src/lib/types';
@@ -264,10 +265,15 @@ for (const id of new Set(articles.map((a) => a.topic))) {
 for (const l of labs) ensure(catalogue.has(l.topic), `Lab references unknown topic ${l.id}`);
 ensure(labs.length === edition.labs, 'Expected 24 labs');
 for (const e of timeline) {
-  ensure(e.year <= 2026, `Timeline outside edition ${e.id}`);
+  const dateIssue = timelineDateIssue(e, edition.cutoff);
+  ensure(!dateIssue, `Invalid timeline date ${e.id}: ${dateIssue}`);
   for (const id of e.topics) ensure(catalogue.has(id), `Timeline topic missing ${id}`);
   for (const id of e.sources) ensure(sourceIds.has(id), `Timeline source missing ${id}`);
   ensure(e.sources.length > 0, `Unsourced event ${e.id}`);
+  ensure(Array.isArray(e.directions) && e.directions.length > 0 &&
+    new Set(e.directions).size === e.directions.length &&
+    e.directions.every(direction => Object.hasOwn(timelineDirections, direction)),
+    `Missing or invalid timeline directions ${e.id}`);
   if (e.date) ensure(e.date <= edition.cutoff, `Date beyond cutoff ${e.id}`);
 }
 for (const p of paths)
