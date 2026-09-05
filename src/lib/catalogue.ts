@@ -2,6 +2,7 @@ import raw from '../data/catalogue.txt?raw';
 import { volumes } from '../data/volumes';
 import type { Topic } from './types';
 import { prerequisites, relatedPairs } from '../data/relationships';
+import guides from '../data/topic-guides.json';
 
 let volume = '';
 export const topics: Topic[] = raw.split('\n').flatMap((line) => {
@@ -12,17 +13,25 @@ export const topics: Topic[] = raw.split('\n').flatMap((line) => {
   if (!line.trim()) return [];
   const [id, zh, en] = line.split('|');
   const section = volumes.find((v) => v.id === volume);
+  const guide = (
+    guides as Record<
+      string,
+      { level: Topic['level']; objectives: Topic['objectives']; sources: string[] }
+    >
+  )[id];
   if (!section || !id || !zh || !en) throw new Error(`Invalid catalogue entry: ${line}`);
   return [
     {
       id,
       title: { zh, en },
       volume,
-      level: (['history', 'computing'].includes(volume)
-        ? 'beginner'
-        : ['math', 'probability', 'ml', 'neural', 'applications'].includes(volume)
-          ? 'intermediate'
-          : 'advanced') as Topic['level'],
+      level:
+        guide?.level ??
+        ((['history', 'computing'].includes(volume)
+          ? 'beginner'
+          : ['math', 'probability', 'ml', 'neural', 'applications'].includes(volume)
+            ? 'intermediate'
+            : 'advanced') as Topic['level']),
       prerequisites: prerequisites[id] ?? [],
       related: relatedPairs.flatMap(([a, b]) => (a === id ? [b] : b === id ? [a] : [])),
       aliases: [
@@ -37,7 +46,8 @@ export const topics: Topic[] = raw.split('\n').flatMap((line) => {
               ? ['A星', 'A*']
               : []),
       ],
-      candidateSources: section.sources,
+      candidateSources: guide?.sources ?? section.sources,
+      objectives: guide?.objectives ?? [],
     },
   ];
 });

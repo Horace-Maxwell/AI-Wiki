@@ -52,7 +52,16 @@ export const paths: LearningPath[] = [
     stages: [
       {
         title: { zh: '数学工具箱', en: 'Build a mathematical toolkit' },
-        topics: ['matrix-multiplication', 'partial-derivatives', 'chain-rule', 'bayes-theorem'],
+        topics: [
+          'scalars-vectors',
+          'matrix-multiplication',
+          'inner-products',
+          'norms',
+          'partial-derivatives',
+          'chain-rule',
+          'conditional-probability',
+          'bayes-theorem',
+        ],
         task: {
           zh: '手算矩阵乘法、梯度和条件概率。',
           en: 'Compute matrix products, gradients, and conditional probabilities by hand.',

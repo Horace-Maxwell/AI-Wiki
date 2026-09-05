@@ -17,6 +17,7 @@ export interface Topic {
   related: string[];
   aliases: string[];
   candidateSources: string[];
+  objectives: Bilingual[];
 }
 export interface Source {
   id: string;

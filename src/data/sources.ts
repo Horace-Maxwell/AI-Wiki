@@ -2,6 +2,42 @@ import type { Source } from '../lib/types';
 type Row = [string, string, string, string, Source['kind'], number?, string?];
 const rows: Row[] = [
   [
+    'mit-probability-axioms',
+    'Introduction to Probability — Lecture 1: Probability Models and Axioms',
+    'John Tsitsiklis; MIT OpenCourseWare',
+    'https://ocw.mit.edu/courses/res-6-012-introduction-to-probability-spring-2018/4da14680987c076bd5aa2860da2d1afb_MITRES_6_012S18_L01AS.pdf',
+    'course',
+    2018,
+    '2026-09-05',
+  ],
+  [
+    'mml-foundations',
+    'Mathematics for Machine Learning — mathematical foundations (2024-01-15 draft)',
+    'Marc Peter Deisenroth; A. Aldo Faisal; Cheng Soon Ong',
+    'https://mml-book.github.io/book/mml-book.pdf',
+    'book',
+    2020,
+    '2026-09-05',
+  ],
+  [
+    'dl-linear-algebra',
+    'Deep Learning — Chapter 2: Linear Algebra',
+    'Ian Goodfellow; Yoshua Bengio; Aaron Courville',
+    'https://www.deeplearningbook.org/contents/linear_algebra.html',
+    'book',
+    2016,
+    '2026-09-05',
+  ],
+  [
+    'dl-probability',
+    'Deep Learning — Chapter 3: Probability and Information Theory',
+    'Ian Goodfellow; Yoshua Bengio; Aaron Courville',
+    'https://www.deeplearningbook.org/contents/prob.html',
+    'book',
+    2016,
+    '2026-09-05',
+  ],
+  [
     'aima',
     'Artificial Intelligence: A Modern Approach',
     'Stuart Russell; Peter Norvig',

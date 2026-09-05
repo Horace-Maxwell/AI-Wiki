@@ -5,7 +5,8 @@ export const prerequisites: Record<string, string[]> = {
   'matrix-multiplication': ['scalars-vectors'],
   'linear-transformations': ['matrix-multiplication'],
   'inner-products': ['scalars-vectors'],
-  'orthogonal-projection': ['inner-products'],
+  norms: ['inner-products'],
+  'orthogonal-projection': ['inner-products', 'norms', 'linear-transformations'],
   'partial-derivatives': ['derivatives'],
   'chain-rule': ['derivatives'],
   'computational-graphs': ['chain-rule'],
@@ -33,6 +34,11 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ['scalars-vectors', 'matrix-multiplication'],
+  ['matrix-multiplication', 'linear-transformations'],
+  ['inner-products', 'norms'],
+  ['inner-products', 'orthogonal-projection'],
+  ['probability-axioms', 'conditional-probability'],
   ['ai-origins', 'dartmouth'],
   ['ai-origins', 'turing-test'],
   ['bayes-theorem', 'model-evaluation'],

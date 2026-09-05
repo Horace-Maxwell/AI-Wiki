@@ -7,6 +7,10 @@ import { timeline } from '../src/data/timeline';
 import { paths } from '../src/data/paths';
 import projects from '../src/data/projects.json';
 import { edition } from '../src/lib/types';
+import { createHash } from 'node:crypto';
+import guides from '../src/data/topic-guides.json';
+import reviewRecords from '../src/data/reviews.json';
+import { checks as quizzes } from '../src/data/checks';
 import { prerequisites, relatedPairs, historicalInfluences } from '../src/data/relationships';
 const errors: string[] = [];
 const ensure = (condition: unknown, message: string) => {
@@ -35,6 +39,23 @@ for (const v of volumes)
     `Volume ${v.id} does not match its target`,
   );
 const sourceIds = new Set(sources.map((s) => s.id));
+for (const [id, guide] of Object.entries(guides)) {
+  ensure(catalogue.has(id), `Unknown topic guide ${id}`);
+  ensure(
+    guide.objectives.length >= 2 && guide.objectives.every((g) => g.zh && g.en),
+    `Missing learning objectives ${id}`,
+  );
+  for (const source of guide.sources)
+    ensure(sourceIds.has(source), `Unknown guide source ${id}/${source}`);
+}
+for (const file of readdirSync('docs/batches').filter((name) => name.endsWith('.json'))) {
+  const batch = JSON.parse(readFileSync(join('docs/batches', file), 'utf8'));
+  ensure(
+    batch.topics.length === batch.target && new Set(batch.topics).size === batch.target,
+    `Invalid batch size ${file}`,
+  );
+  for (const id of batch.topics) ensure(catalogue.has(id), `Unknown batch topic ${file}/${id}`);
+}
 for (const locale of ['zh', 'en'] as const) {
   const titles = [...catalogue.values()].map((t) => t[locale].toLowerCase());
   ensure(new Set(titles).size === titles.length, `Duplicate ${locale} catalogue titles`);
@@ -108,6 +129,9 @@ for (const file of walk('src/content/articles')) {
   }
   const body = text.slice(match[0].length);
   ensure(catalogue.has(data.topic), `Unknown article topic ${file}`);
+  const guide = (guides as Record<string, { sources: string[] }>)[data.topic];
+  ensure(guide, `Written article needs topic-specific objectives and sources: ${file}`);
+  ensure(quizzes[data.topic], `Written article needs a knowledge check: ${file}`);
   ensure(['zh', 'en'].includes(data.locale), `Invalid locale ${file}`);
   ensure(file.includes(`/${data.locale}/`), `Locale path mismatch ${file}`);
   ensure(data.title && data.description, `Missing title or description ${file}`);
@@ -117,6 +141,38 @@ for (const file of walk('src/content/articles')) {
     data.review !== 'checked' || (data.reviewedAt && data.reviewMethod),
     `Checked article needs review evidence ${file}`,
   );
+  if (data.review === 'checked') {
+    const record = (
+      reviewRecords as Record<
+        string,
+        {
+          topic: string;
+          reviewedAt: string;
+          sourceChecks: { source: string }[];
+          files: Record<string, string>;
+        }
+      >
+    )[data.reviewRecord];
+    ensure(
+      record && record.topic === data.topic && record.reviewedAt === data.reviewedAt,
+      `Missing or mismatched technical review ${file}`,
+    );
+    if (record) {
+      ensure(
+        record.files[data.locale] === createHash('sha256').update(text).digest('hex'),
+        `Article changed after its recorded review: ${file}`,
+      );
+      ensure(
+        new Set(record.sourceChecks.map((s) => s.source)).size >= 2,
+        `Insufficient reviewed sources ${file}`,
+      );
+      for (const check of record.sourceChecks)
+        ensure(
+          sourceIds.has(check.source) && data.sources.includes(check.source),
+          `Invalid reviewed source ${file}/${check.source}`,
+        );
+    }
+  }
   ensure(
     Array.isArray(data.sources) && new Set(data.sources).size >= 2,
     `At least two distinct references needed ${file}`,
@@ -205,6 +261,8 @@ const report = {
     labs: labs.length,
     projectBaselines: projects.length,
     projectDownloads: projects.filter((p) => existsSync(`public/projects/${p.id}.zip`)).length,
+    topicGuides: Object.keys(guides).length,
+    knowledgeChecks: Object.keys(quizzes).length,
   },
   volumes: volumes.map((v) => ({
     id: v.id,

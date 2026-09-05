@@ -14,6 +14,7 @@ const articles = defineCollection({
     version: z.number().int().positive().default(1),
     review: z.enum(['written', 'checked']).default('written'),
     reviewedAt: z.string().optional(),
+    reviewRecord: z.string().optional(),
     reviewMethod: z.string().default('Original exposition; editorial verification pending.'),
     lab: z.string().optional(),
   }),

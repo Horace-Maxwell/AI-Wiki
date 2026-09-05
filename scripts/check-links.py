@@ -3,21 +3,29 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit, unquote
 import posixpath
+import re
 
 root = Path('dist').resolve()
 class Page(HTMLParser):
     def __init__(self, text):
-        super().__init__(); self.ids=set(); self.links=[]; self.feed(text)
+        super().__init__(); self.ids=set(); self.links=[]; self.visible=[]; self.ignored=0; self.feed(text)
     def handle_starttag(self, tag, attrs):
+        if tag in {'pre', 'code', 'script', 'style'}: self.ignored += 1
         attrs=dict(attrs)
         if 'id' in attrs: self.ids.add(attrs['id'])
         if tag == 'a' and 'href' in attrs: self.links.append(attrs['href'])
+    def handle_endtag(self, tag):
+        if tag in {'pre', 'code', 'script', 'style'}: self.ignored = max(0, self.ignored-1)
+    def handle_data(self, data):
+        if self.ignored == 0: self.visible.append(data)
 
 pages={file:Page(file.read_text()) for file in root.rglob('*.html')}
 errors=[]
 for file, page in pages.items():
     url='/' + file.relative_to(root).as_posix()
     if url.endswith('index.html'): url=url[:-10]
+    if re.search(r'\*\*(?:答案|参考答案|参考做法|示例|Answer|Example)[：:]\*\*', ''.join(page.visible)):
+        errors.append(f'{url}: unrendered answer emphasis in visible text')
     for href in page.links:
         parsed=urlsplit(href)
         if parsed.scheme or parsed.netloc: continue

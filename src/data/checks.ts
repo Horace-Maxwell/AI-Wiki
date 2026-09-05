@@ -19,6 +19,102 @@ const make = (
   explanation: { zh: ez, en: ee },
 });
 export const checks: Record<string, KnowledgeCheck> = {
+  'scalars-vectors': make(
+    '两份长度相同的特征列表，一份先写价格、一份先写重量，能直接逐项相加吗？',
+    'Two feature lists have equal length, but one starts with price and the other with weight. Can they be added directly?',
+    [
+      ['能，长度相同就足够', 'Yes, equal length is sufficient'],
+      ['先对齐坐标含义与单位', 'Align coordinate meanings and units first'],
+      ['任何向量都不能相加', 'Vectors can never be added'],
+    ],
+    1,
+    '维数相同只是数学形状的条件。特征的顺序和单位还决定运算是否有意义。',
+    'Matching dimension is only a shape condition. Feature order and units determine whether the operation is meaningful.',
+  ),
+  'matrix-multiplication': make(
+    'A 的形状为 7×3，B 为 3×2，AB 的形状是什么？',
+    'A has shape 7×3 and B has shape 3×2. What is the shape of AB?',
+    [
+      ['7×2', '7×2'],
+      ['3×3', '3×3'],
+      ['7×3', '7×3'],
+    ],
+    0,
+    '乘法汇总中间的三个坐标，保留 A 的七行与 B 的两列。',
+    'Multiplication sums over the three shared coordinates, retaining seven rows and two columns.',
+  ),
+  'inner-products': make(
+    '把候选向量乘以正数 5，查询向量不变，余弦相似度怎样变化？',
+    'Multiply a candidate vector by positive 5 while keeping the query fixed. What happens to cosine similarity?',
+    [
+      ['乘以 5', 'It increases fivefold'],
+      ['变成原来的五分之一', 'It becomes one fifth as large'],
+      ['非零向量之间保持不变', 'It is unchanged for nonzero vectors'],
+    ],
+    2,
+    '分子和候选长度同时乘以 5，比例抵消；点积分数本身则会改变。',
+    'Both the numerator and candidate length scale by 5, so their ratio is unchanged. The raw dot product changes.',
+  ),
+  norms: make(
+    '残差 a=(5,0)、b=(3,3)，哪一句正确？',
+    'For residuals a=(5,0) and b=(3,3), which statement is correct?',
+    [
+      ['L1 偏好 a，L2 偏好 b', 'L1 prefers a; L2 prefers b'],
+      ['所有范数都偏好 a', 'Every norm prefers a'],
+      ['L1 与 L2 都是 5 对 6', 'L1 and L2 both compare 5 with 6'],
+    ],
+    0,
+    'L1 分别是 5 与 6；L2 分别是 5 与 √18。不同汇总表达不同误差偏好。',
+    'The L1 values are 5 and 6; the L2 values are 5 and √18. Different aggregates express different error preferences.',
+  ),
+  'linear-transformations': make(
+    '只观察到 T(0)=0，能否证明 T 是线性变换？',
+    'Does observing T(0)=0 prove that T is linear?',
+    [
+      ['能，这是完整定义', 'Yes, this is the complete definition'],
+      ['不能，平方函数就是反例', 'No, squaring is a counterexample'],
+      ['不能，因为线性变换必须把零变成一', 'No, linear maps must send zero to one'],
+    ],
+    1,
+    '平方函数把零送到零，却不满足 T(1+1)=T(1)+T(1)。还必须检查可加性与齐次性。',
+    'Squaring maps zero to zero but fails T(1+1)=T(1)+T(1). Additivity and homogeneity are also required.',
+  ),
+  'orthogonal-projection': make(
+    '把直线的方向向量 u 换成 -3u，正交投影点会怎样？',
+    'Replace a line direction u with -3u. What happens to its orthogonal projection point?',
+    [
+      ['变成 -3 倍', 'It is multiplied by -3'],
+      ['保持不变', 'It stays unchanged'],
+      ['必定变成零', 'It necessarily becomes zero'],
+    ],
+    1,
+    '非零缩放没有改变所张成的直线，最接近原数据的点也没有改变。',
+    'Nonzero scaling leaves the spanned line unchanged, so its closest point to the data stays the same.',
+  ),
+  'probability-axioms': make(
+    '什么时候可以直接用 P(A)+P(B) 计算并集概率？',
+    'When can P(A)+P(B) directly give the union probability?',
+    [
+      ['只要 A 与 B 名字不同', 'Whenever A and B have different names'],
+      ['只要 A 与 B 独立', 'Whenever A and B are independent'],
+      ['当交集概率为零', 'When the intersection has probability zero'],
+    ],
+    2,
+    '容斥公式需要扣除交集。互不相交足以保证交集概率为零，但独立不等于互不相交。',
+    'Inclusion–exclusion subtracts the intersection. Disjointness ensures zero intersection probability, but independence does not imply disjointness.',
+  ),
+  'conditional-probability': make(
+    '四格表中有 26 台报警设备，其中 18 台故障。已知报警，故障概率的分母是什么？',
+    'There are 26 alarming machines, including 18 faulty ones. Given an alarm, what is the denominator for fault probability?',
+    [
+      ['全部 100 台设备', 'All 100 machines'],
+      ['26 台报警设备', 'The 26 alarming machines'],
+      ['20 台故障设备', 'The 20 faulty machines'],
+    ],
+    1,
+    '条件是已经报警，因此应在报警组中归一化，得到 18/26。',
+    'The condition is that an alarm occurred, so normalization uses the alarm group, giving 18/26.',
+  ),
   'ai-origins': make(
     '1955 年提案和 1956 年项目应怎样记录？',
     'How should the 1955 proposal and 1956 project be recorded?',

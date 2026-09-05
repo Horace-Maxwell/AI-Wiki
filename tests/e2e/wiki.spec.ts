@@ -1,4 +1,38 @@
 import { test, expect } from '@playwright/test';
+test('foundation articles connect prerequisites, objectives, checks, and review evidence', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/wiki/matrix-multiplication/');
+  await expect(page.getByRole('heading', { name: '矩阵乘法', exact: true })).toBeVisible();
+  await expect(page.locator('.katex').first()).toBeVisible();
+  await page.getByText('查看技术检查记录（AI）', { exact: true }).click();
+  await expect(page.locator('.review-record')).toContainText('40,000/800');
+  await expect(page.locator('.review-record')).toContainText('未经过独立人工同行评审');
+  await page.getByRole('radio', { name: '7×2', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page
+    .locator('#prerequisites')
+    .getByRole('link', { name: '标量与向量', exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/scalars-vectors\//);
+  await page.locator('[data-language-switch]').click();
+  await expect(
+    page.getByRole('heading', { name: 'Scalars and vectors', exact: true }),
+  ).toBeVisible();
+  await expect(page.locator('#prerequisites')).toContainText('Learning objectives');
+  await page.goto('/en/wiki/conditional-probability/');
+  await expect(page.locator('.article-prose table')).toContainText('Healthy');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/matrix-multiplication/');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-foundation-mobile.png', fullPage: false });
+  expect(errors).toEqual([]);
+});
 test('home, article, formulas, bilingual navigation, and reading progress', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -107,20 +141,30 @@ test('project downloads are zip files', async ({ request }) => {
   const b = await r.body();
   expect(b.subarray(0, 2).toString()).toBe('PK');
 });
-test('knowledge graph distinguishes dependencies from sourced historical influence', async ({ page }) => {
+test('knowledge graph distinguishes dependencies from sourced historical influence', async ({
+  page,
+}) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/zh/graph/?topic=transformer');
   await expect(page.getByRole('heading', { name: '历史影响', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Attention Is All You Need ↗' })).toHaveAttribute('href', 'https://arxiv.org/abs/1706.03762');
-  await page.locator('.graph-connections').getByRole('button', { name: 'Softmax', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Attention Is All You Need ↗' })).toHaveAttribute(
+    'href',
+    'https://arxiv.org/abs/1706.03762',
+  );
+  await page
+    .locator('.graph-connections')
+    .getByRole('button', { name: 'Softmax', exact: true })
+    .click();
   await expect(page).toHaveURL(/topic=softmax/);
   await expect(page.getByLabel('中心主题', { exact: true })).toHaveValue('softmax');
   await page.locator('[data-language-switch]').click();
   await expect(page).toHaveURL(/\/en\/graph\/\?topic=softmax/);
   await expect(page.getByLabel('Central topic', { exact: true })).toHaveValue('softmax');
   await page.setViewportSize({ width: 390, height: 844 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
   expect(errors).toEqual([]);
 });
 test('project assessment and versioned progress import/export', async ({ page }) => {
