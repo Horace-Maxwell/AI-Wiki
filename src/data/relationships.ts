@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "description-logics": ["first-order-logic"],
+  "prolog": ["first-order-logic", "unification"],
+  "horn-clauses": ["sat", "propositional-logic"],
+  "backward-chaining": ["propositional-logic"],
   "forward-chaining": ["propositional-logic"],
   "resolution": ["sat", "propositional-logic"],
   "unification": ["first-order-logic"],
@@ -130,6 +134,20 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["description-logics", "automated-theorem-proving"],
+  ["description-logics", "modal-epistemic-logic"],
+  ["description-logics", "semantic-networks"],
+  ["description-logics", "ontologies"],
+  ["prolog", "constraint-satisfaction"],
+  ["prolog", "resolution"],
+  ["prolog", "horn-clauses"],
+  ["prolog", "backward-chaining"],
+  ["horn-clauses", "first-order-logic"],
+  ["horn-clauses", "dpll"],
+  ["horn-clauses", "resolution"],
+  ["backward-chaining", "unification"],
+  ["backward-chaining", "resolution"],
+  ["backward-chaining", "horn-clauses"],
   ["forward-chaining", "forward-checking"],
   ["forward-chaining", "first-order-logic"],
   ["forward-chaining", "resolution"],

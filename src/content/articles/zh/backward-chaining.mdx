@@ -1,0 +1,228 @@
+---
+{"topic":"backward-chaining","locale":"zh","title":"后向链推理：沿目标找证明，别把分支失败当成命题为假","description":"构造可核查的命题证明树，剪掉祖先循环、回溯规则选择，区分未被蕴含与规则尝试预算中断。","kind":"concept","level":"intermediate","sources":["poole-definite-clauses-3e","poole-backward-cycles-1e","cmu-goal-stacks-2023"],"version":1,"review":"checked","reviewRecord":"backward-chaining","reviewedAt":"2026-09-05","reviewMethod":"Codex technical check: primary-source locations, original runnable models, independent finite-state oracles, bilingual review and second-agent cross-checks; not independent human peer review."}
+---
+
+<h2 id="intuition">从需要证明的主张出发</h2>
+
+一份符号清单规定，`entry` 必须同时具备 `approved` 与 `cleared`。`approved` 可以由 `cleared` 或 `badge` 支持，`cleared` 又可以由 `approved` 支持。唯一给定的事实是 `badge`。
+
+| 规则 ID | 所需前提 | 结论 |
+|---|---|---|
+| 0 | approved 和 cleared | entry |
+| 1 | cleared | approved |
+| 2 | badge | approved |
+| 3 | approved | cleared |
+
+**后向链推理**从查询出发寻找证明。要证明 `entry`，可以选择规则 0，并证明它的两个前提；要证明 `approved`，则在规则 1 和 2 中选择。前一种连接是 **AND**：所有前提都需要。后一种连接是 **OR**：只要某一条规则的全部前提得到证明，就足够了。
+
+按表中顺序尝试，会先走到 `entry → approved → cleared → approved`。最后这个批准条件依赖于正在试图证明的那个批准条件。求解器剪掉这条分支，再尝试徽章规则。稍后，它还会在另一种上下文中证明 `cleared`，这一次能够成功。如果把先前的失败记成“cleared 永远不可证明”，就会丢掉一个合法证明。
+
+下面的完整例子访问九次目标、尝试七次规则，返回一个六节点证明。这是有限命题系统：原子名是不可拆分的符号，规则中没有逻辑变量。[Poole 与 Mackworth，第三版，自顶向下证明过程](https://artint.info/3e/html/ArtInt3e.Ch5.S3.html)
+
+<h2 id="theory">一条分支失败，不等于整个查询失败</h2>
+
+令 F 为给定事实，R 为规则集合。命题<strong>确定子句（definite clause）</strong>用若干正前提的合取支持一个正结论：
+
+$$b_1\land\cdots\land b_k\Rightarrow h.$$
+
+k = 0 时没有条件。本章不包含否定、析取结论、完整性约束、副作用，也不消耗事实；同一个前提可以在多个证明里使用。更广的 [Horn 子句主题](/zh/wiki/horn-clauses/)还讨论没有正文字的子句，本程序不处理它们。
+
+证明树要么以给定事实结束，要么引用一条规则，并为它的每个前提提供证明：
+
+$$\frac{KB\vdash b_1\quad\cdots\quad KB\vdash b_k}{KB\vdash h}\quad\text{when }(b_1\land\cdots\land b_k\Rightarrow h)\in R.$$
+
+无条件规则没有子证明。这棵树为查询提供依据，不列举知识库能推出的所有事实；这种围绕目标的组织方式不同于[前向链推理](/zh/wiki/forward-chaining/)计算的闭包。
+
+对一次递归调用，令 A 保存目标的祖先：当前仍在处理、且通过所选规则引出了这个目标的那些目标。给定事实立即成功；若再次遇到 A 中的非事实目标，就剪掉这条分支。其他情况下，尝试目标对应的各条规则，要求其中一条规则的所有前提成功。暂时忽略可选预算，可写成：
+
+$$P(g,A)=\begin{cases}\top&g\in F,\\\bot&g\notin F\text{ and }g\in A,\\\displaystyle\bigvee_{(B\Rightarrow g)\in R}\ \bigwedge_{b\in B}P(b,A\cup\{g\})&\text{otherwise}.\end{cases}$$
+
+空 OR 为假，表示没有规则能支持目标；空 AND 为真，表示无条件规则不需要前提。**兄弟子目标获得相同的父级祖先集合**，已经成功的前一个前提，不是下一个前提的祖先。Poole 与 Mackworth 第一版的处理为每个子目标保留独立祖先集合，只在父集合上加入父目标。[第 5.3.4.3 节，Infinite Loops](https://www.cs.ubc.ca/~poole/aibook/html1e/ArtInt_120.html)
+
+主例中，`cleared` 第一次失败时的祖先为 `(entry, approved)`：它唯一的规则会再次访问正在处理的 `approved`。规则 2 用徽章证明批准后，规则 0 接着要求的 `cleared` 只有祖先 `(entry)`。此时规则 3 可以尝试批准，批准又可以使用规则 2。目标的名字没变，搜索限制却变了。
+
+因此，内部结果 `failed` 表示“在这组祖先限制下找不到证明”，不是关于该原子的普遍定理。只有祖先列表为空、且已完整搜索的根调用，才能把这种失败转为 `NOT_ENTAILED`。预算中断使用另一种结果 `UNKNOWN`。
+
+<h2 id="implementation">返回选中的证明，保留规则身份</h2>
+
+下面的 Python 3.10+ 完整程序接收 `facts`、`rules` 和一个原子查询 `query`。事实、规则以及规则体必须是列表或元组，原子必须是非空字符串。字符串是原子 ID，不会被解析成逻辑表达式。原子和预算都拒绝布尔值。每条规则写成 `(body, head)`，与前向链例子相同。规则体中的重复原子会按首次出现顺序去重；重复的整条规则仍是不同候选，保留各自从 0 开始的 ID。
+
+程序复制并规范化输入，再按结论建立规则索引。先查给定事实，再按输入顺序尝试规则，按从左到右的顺序处理前提。祖先记录使用不可变元组。每个递归分支得到扩展后的自身祖先记录，并建立自己的成功前提证明列表。失败后丢弃这个局部列表，不把某个原子标记为全局假。
+
+一个前提失败，所选规则就无法完成证明，于是尝试该结论的下一条规则。不必重新寻找之前已成功前提的其他证明：在这个**没有副作用的命题系统**中，同一原子的另一种证明，不会改变其他前提的真值或祖先限制。若存在共享的一阶变量，先前答案就可能以不同方式绑定变量，那是另一种搜索问题。Pfenning 的目标栈讲义明确区分了选规则和继续处理其余合取目标。[第 20 讲，第 1、2 节](https://www.cs.cmu.edu/~fp/courses/15317-s23/lectures/20-goalstack.pdf)
+
+`max_rules` 限制**规则尝试次数**，失败尝试和空体规则都计数。给定事实不消耗规则尝试；祖先检查和目标访问也不消耗这项预算。只有即将尝试下一条规则时才检查上限。到达上限不会取消已经完成的证明，也不会阻止程序在候选全部试完后认定失败。
+
+| 状态／停止原因 | 含义 |
+|---|---|
+| `ENTAILED` / `proof` | 查询有返回的有限证明。 |
+| `NOT_ENTAILED` / `exhausted` | 在规定的有限确定规则假设下，根搜索结束但没有证明。 |
+| `UNKNOWN` / `budget` | 达到上限后，仍需要另一次规则尝试。 |
+
+只有 `ENTAILED` 带有证明。事实节点为 `('fact', atom)`，规则节点为 `('rule', atom, rule_id, children)`。检查器可以核对事实或规则 ID、结论，以及对应规范化规则体的每个子节点。事件轨迹包含失败探索，返回的证明则只包含成功推导。
+
+```python
+def backward_chain(facts, rules, query, max_rules=None, trace=False):
+    def atom(value):
+        if type(value) is not str or not value:
+            raise ValueError('atoms must be nonempty strings')
+        return value
+
+    def sequence(value):
+        if type(value) not in (list, tuple):
+            raise ValueError('use a list or tuple')
+        return value
+
+    atom(query)
+    if max_rules is not None and (type(max_rules) is not int or max_rules < 0):
+        raise ValueError('max_rules must be None or a nonnegative integer')
+    if type(trace) is not bool:
+        raise ValueError('trace must be Boolean')
+    known = frozenset(atom(p) for p in sequence(facts))
+    normalized, by_head = [], {}
+    for row in sequence(rules):
+        if len(sequence(row)) != 2:
+            raise ValueError('a rule is (body, head)')
+        body, head = row
+        body = tuple(dict.fromkeys(atom(p) for p in sequence(body)))
+        head = atom(head)
+        by_head.setdefault(head, []).append(len(normalized))
+        normalized.append((body, head))
+    stats = dict(goals=0, rule_attempts=0, fact_hits=0, cycle_cuts=0, failed_rules=0)
+    events = []
+
+    def emit(*event):
+        if trace:
+            events.append(event)
+
+    def prove(goal, ancestors):
+        stats['goals'] += 1
+        emit('enter', goal, ancestors)
+
+        def finish(status, proof=None):
+            emit('return', goal, status)
+            return status, proof
+
+        if goal in known:
+            stats['fact_hits'] += 1
+            emit('fact', goal)
+            return finish('proved', ('fact', goal))
+        if goal in ancestors:
+            stats['cycle_cuts'] += 1
+            emit('cycle', goal)
+            return finish('failed')
+        child_ancestors = ancestors + (goal,)
+        for rule_id in by_head.get(goal, ()):
+            if max_rules is not None and stats['rule_attempts'] >= max_rules:
+                return finish('unknown')
+            stats['rule_attempts'] += 1
+            emit('try', goal, rule_id)
+            body, _ = normalized[rule_id]
+            children = []
+            for subgoal in body:
+                status, proof = prove(subgoal, child_ancestors)
+                if status == 'unknown':
+                    return finish('unknown')
+                if status == 'failed':
+                    stats['failed_rules'] += 1
+                    emit('reject', goal, rule_id)
+                    break
+                children.append(proof)
+            else:
+                emit('rule', goal, rule_id)
+                return finish('proved', ('rule', goal, rule_id, tuple(children)))
+        return finish('failed')
+
+    status, proof = prove(query, ())
+    verdict, stop = {'proved': ('ENTAILED', 'proof'),
+                     'failed': ('NOT_ENTAILED', 'exhausted'),
+                     'unknown': ('UNKNOWN', 'budget')}[status]
+    return dict(status=verdict, stop=stop, proof=proof, **stats, events=tuple(events))
+
+
+def proof_size(proof):
+    if proof is None:
+        return 0
+    return 1 + (sum(proof_size(child) for child in proof[3]) if proof[0] == 'rule' else 0)
+
+
+FACTS = ('badge',)
+RULES = (
+    (('approved', 'cleared'), 'entry'),
+    (('cleared',), 'approved'),
+    (('badge',), 'approved'),
+    (('approved',), 'cleared'),
+)
+result = backward_chain(FACTS, RULES, 'entry', trace=True)
+print('main:', result['status'], {k: result[k] for k in ('goals', 'rule_attempts', 'fact_hits', 'cycle_cuts', 'failed_rules')})
+print('proof:', result['proof'])
+for cap in (0, 3, 4, 6, 7):
+    r = backward_chain(FACTS, RULES, 'entry', max_rules=cap)
+    print('cap', cap, r['status'], r['rule_attempts'], proof_size(r['proof']))
+print('seedless cycle:', backward_chain((), ((('a',), 'b'), (('b',), 'a')), 'a')['status'])
+print('fact at zero:', backward_chain(('a',), (), 'a', max_rules=0)['status'])
+print('empty body at zero:', backward_chain((), (((), 'a'),), 'a', max_rules=0)['status'])
+```
+
+主例得到 `goals=9`、`rule_attempts=7`、`fact_hits=2`、`cycle_cuts=2`、`failed_rules=3`。目标访问包括事实命中和立即被剪掉的循环。`failed_rules` 统计因前提返回 `failed` 而被放弃的规则尝试，不包括预算中断和未尝试候选，也不表示这些规则在逻辑上无效。
+
+返回证明的形状为：
+
+```text
+entry [rule 0]
+├─ approved [rule 2]
+│  └─ badge [fact]
+└─ cleared [rule 3]
+   └─ approved [rule 2]
+      └─ badge [fact]
+```
+
+徽章出现两次，是因为这里使用没有共享子证明的树，并非事实被消耗了两次。规则 1 出现在失败探索中，但没有进入最终证明。
+
+预算 0 至 6 返回 `UNKNOWN`，预算 7 已能完成证明，共六个证明节点。给定事实在预算 0 时成功；一个没有任何支持规则的未提及目标，在预算 0 时返回 `NOT_ENTAILED`。若把同一个命题改为用空体规则表示，就需要一次规则尝试，预算 0 返回 `UNKNOWN`，预算 1 才成功。这两种表示在逻辑上等价，但在明示的计数约定下成本不同。前向链章节使用的出队次数预算又是另一种单位，不能用原始上限数字直接比较用时。
+
+<h2 id="limitations">为什么这种循环检查会终止，失败又说明不了什么</h2>
+
+对于固定的有限命题知识库，祖先剪枝让搜索有限。每个继续展开的调用都会向当前路径加入一个新原子；重复出现的非事实会立即被拒绝。原子和规则候选都有限。如果没有剪枝，即使在这里，普通深度优先后向链也可能无限循环：先尝试 `a ← a`，就会一直要求再次证明 a，永远轮不到可用的其他规则。第三版教材明确区分了自顶向下证明方法与可能卡在循环中的深度优先策略。[例 5.13](https://artint.info/3e/html/ArtInt3e.Ch5.S3.html)
+
+剪枝还必须保持完备性。对有限正规则，可以考察通常的推导层次：
+
+$$C_0=F,\qquad C_{i+1}=C_i\cup\{h:(B\Rightarrow h)\in R,\ B\subseteq C_i\}.$$
+
+一个被蕴含的原子，总有它第一次出现的层。选择首次产生它的规则，每个前提都来自更早的层；再递归选择这些更早的依据。沿着通向叶子的路径，层号严格下降，因此同一原子不会重复。于是，每个被蕴含的查询都有祖先剪枝保留的证明。完整尝试规则候选，并分别证明合取子目标，就能找到这样的证明。这说明无预算时根调用完备，不代表受限的内部失败能变成全局负事实。
+
+若只有 `a ← b`、`b ← a`，没有事实或其他起点，两个原子都没有有限证明，程序返回 `NOT_ENTAILED`。这不是 ¬a 的证明：把两个原子都设为真的解释，也满足知识库。事实上，每个正的确定规则知识库都有全真模型。不能在没有推导时，悄悄改用失败即否定。
+
+主例暴露了比漏掉循环检查更隐蔽的错误。测试会实际运行一个故意修改的版本，按原子名缓存每个完整失败的递归目标。它记住 `cleared` 的第一次失败，随后在祖先更少的调用中仍沿用这个结果。错误版本会把 `entry` 报告为 `NOT_ENTAILED`，而正确程序返回的证明可以直接核验。失败搜索结果必须连同其限制和停止原因理解，本章不做全局失败缓存。表格化推理需要进一步处理依赖关系和仍在等待的循环调用，不能只加这样一个真假缓存。
+
+祖先剪枝并不保证运行很快；同一子目标可能在很多分支中被反复证明。令 N 计入输入事实、规则头和规则体出现次数，再加 1；U 为包含查询在内的不同原子数，G 为目标访问次数，T 为规则尝试次数，H 为保留的轨迹数据总大小，也计入祖先元组。在符号操作为单位成本、哈希操作具有期望常数成本的假设下，时间为 O(N + G(1+U) + T + H)。祖先检查和扩展各自最多需要 O(U)，构造证明元组的成本计入访问过的前提；单看计数器会漏掉每次访问的这些成本。
+
+空间的一个保守上界是 O(N + U² + S + H)，S 表示当前成功前提列表或返回证明中同时保留的证明节点总数的最大值。活动调用栈至多有 U+1 个目标调用，其中包括最后一次重复目标检查；复制的祖先元组贡献 U²。重复搜索和显式展开的证明树都可能迅速变大，这些界没有承诺多项式时间或小证明。`trace=False` 不保留事件，但成功时仍返回证明。Python 递归深度和可用内存依然限制实现。
+
+程序没有一阶项、合一、新鲜规则变量、答案替换、否定、cut 或副作用。把原子从字符串换成带变量的项，并不足以实现 Prolog；规则实例、替换、备选答案回溯和终止都需要新的不变量。
+
+<h2 id="exercises">核对成功、受限失败和中断</h2>
+
+1. **检查六节点证明。** 为什么其中有两个徽章叶子，却没有使用规则 1？
+
+   <strong>答案：</strong>规则 0 要求分别证明 approved 和 cleared。批准用规则 2 加徽章事实；cleared 条件用规则 3，其批准前提又用规则 2 和徽章。共一个 entry 节点、两个 approved 节点、一个 cleared 节点和两个 badge 叶子。规则 1 被尝试过，但其循环分支失败。证明树记录成功依据，搜索轨迹还会记录被丢弃的尝试。
+
+2. **解释不安全的缓存。** 为什么 cleared 第一次失败，不能决定第二次调用的结果？
+
+   <strong>答案：</strong>第一次的祖先为 `(entry, approved)`，cleared 唯一的规则会再次访问正在处理的 approved，因此被剪枝。第二次只有 `(entry)`，允许继续探索 approved，并从徽章证明它。按原子名缓存第一次失败，会抹掉这个区别。实际运行的错误版本返回 `NOT_ENTAILED`，正确求解器则返回正文的证明。兄弟子目标不能把已完成的兄弟当成祖先。
+
+3. **按精确预算单位判断。** 主例的预算 6 和 7 各表示什么？预算 0 时，比较给定事实、空体规则和没有支持规则的原子。
+
+   <strong>答案：</strong>预算 6 在第七次所需规则尝试之前中断，返回 `UNKNOWN`，没有完整的查询证明；预算 7 返回 `ENTAILED`。给定事实在零预算成功；空体规则需要一次尝试，所以零预算为 `UNKNOWN`；没有支持的原子试完零个候选后返回 `NOT_ENTAILED`。达到上限本身不等于中断：只有自规则 `a ← a` 而没有其他候选时，一次尝试和一次循环剪枝后，就能返回 `NOT_ENTAILED`。
+
+4. **分清蕴含与某个模型中的真值。** 没有事实，只有 a ← b、b ← a，为什么 a 不被蕴含？¬a 被蕴含吗？不剪循环的深度优先求解器一定停止吗？
+
+   <strong>答案：</strong>把两个原子都设为假，满足两条蕴含式，因此 a 并非在每个模型中都为真；把两个原子都设为真，也满足它们，所以 ¬a 也不被蕴含。不剪循环的搜索可以沿着 a、b、a、b 无限继续。本程序用有限祖先检查结束这条分支，再在根处试完全部候选后报告不被蕴含。
+
+<h2 id="research">把证明规则与搜索策略分开</h2>
+
+Poole 与 Mackworth 的 **Artificial Intelligence: Foundations of Computational Agents** 第三版第 5.3 节介绍命题确定子句、查询回答“否”的含义，以及自顶向下的证明构造。第一版第 5.3.4.3 节给出了这里用于说明剪枝策略的逐子目标祖先更新。它们是同一本教材的不同版本，不是两次独立实验复现。[第三版](https://artint.info/3e/html/ArtInt3e.Ch5.S3.html)、[第一版循环讨论](https://www.cs.ubc.ca/~poole/aibook/html1e/ArtInt_120.html)。
+
+Frank Pfenning 的 **Goal Stacks** 是 CMU 15-317 第 20 讲，日期为 2023 年 4 月 4 日。它区分子句选择、子目标顺序和合一，再通过续延栈显式记录剩余目标。本文借鉴这种概念区分，Python 使用普通递归调用，没有复刻讲义的带量词 Horn 演算或 Prolog 元解释器。[第 1 至 4 节](https://www.cs.cmu.edu/~fp/courses/15317-s23/lectures/20-goalstack.pdf)
+
+验证时，测试对小型原始知识库枚举全部真值赋值，不依赖搜索自身的递归结论。每个返回证明都独立对照事实与原始规则 ID 核查，轨迹则检查活动祖先和规则顺序，另测精确预算边界。主例还遍历了四条规则的全部排列。改变顺序可以改变成本和选中的证明，但不能改变无预算时的蕴含结论。没有复制历史实现、性能表或来源代码。

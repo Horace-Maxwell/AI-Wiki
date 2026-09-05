@@ -2,7 +2,7 @@
 
 人工智能双语百科。用原理、历史证据、可运行的小实验和练习，把一个概念讲清楚，再连接到下一步。
 
-**当前是建设中的预览版，尚未完成千篇百科。** 目录包含 24 卷、1,000 个独立主题；当前有 130 个主题的 260 篇中英文正文，均附检查范围明确的 AI 技术记录。目录条目不计作已完成文章，自动检查通过也不等于专家审校完成。实际数量见 [覆盖报告](docs/coverage.json)，后续任务见 [建设记录](docs/PROGRESS.md)。
+**当前是建设中的预览版，尚未完成千篇百科。** 目录包含 24 卷、1,000 个独立主题；当前有 134 个主题的 268 篇中英文正文，均附检查范围明确的 AI 技术记录。目录条目不计作已完成文章，自动检查通过也不等于专家审校完成。实际数量见 [覆盖报告](docs/coverage.json)，后续任务见 [建设记录](docs/PROGRESS.md)。
 
 ## 本地运行
 
@@ -42,6 +42,8 @@ npm run build
 python3 scripts/check-links.py
 npm run test:e2e               # 本机使用已安装的 Chrome
 ```
+
+Prolog 章另附真实 SWI-Prolog 运行包；在根目录运行 `npm run setup:prolog` 安装固定依赖，然后执行 `npm run demo:prolog` 和 `npm run test:prolog`。这套运行包不影响静态网站构建；环境、范围与许可见[配套说明](src/examples/prolog/README.md)。
 
 CI 使用 Playwright Chromium。首次在 CI 环境安装浏览器时运行 `npx playwright install --with-deps chromium`。端到端测试使用独立的 4322 端口，不占用实时预览。
 
