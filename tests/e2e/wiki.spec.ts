@@ -1,4 +1,36 @@
 import { test, expect } from '@playwright/test';
+test('depth search articles are discoverable and distinguish exhausted budgets', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('DFS');
+  await page.locator('.search-results').getByRole('link').filter({ hasText: '深度优先搜索' }).first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/depth-first-search\/$/);
+  await expect(page.locator('.article-prose pre')).toContainText('stack = [(start, iter(graph.get(start, ())))]');
+  await page.getByRole('radio', { name: '不可以，还要计入所有已发现状态', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/depth-first-search\/$/);
+  await page.locator('.article-prose').getByRole('link', { name: 'Iterative deepening', exact: true }).click();
+  await expect(page).toHaveURL(/\/en\/wiki\/iterative-deepening\/$/);
+  await expect(page.locator('.article-prose table').first()).toContainText('cutoff');
+  await page.screenshot({ path: '/tmp/ai-wiki-iterative-desktop.png' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-language-switch]').click();
+  await page.locator('.article-prose table').last().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-iterative-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('radio', { name: '不能，只能说预算内未判定', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await expect(page.locator('.article-prose pre')).toContainText("return 'limit', None, trace");
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('foundational history keeps bilingual evidence and usable mobile tables', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

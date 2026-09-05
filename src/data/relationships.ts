@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "iterative-deepening": ["depth-first-search", "breadth-first-search"],
+  "depth-first-search": ["state-spaces"],
   "perceptron-history": ["mcculloch-pitts"],
   "cybernetics-history": [],
   "boolean-logic-history": [],
@@ -100,6 +102,11 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["iterative-deepening", "ida-star"],
+  ["iterative-deepening", "breadth-first-search"],
+  ["depth-first-search", "uniform-cost-search"],
+  ["depth-first-search", "iterative-deepening"],
+  ["depth-first-search", "breadth-first-search"],
   ["perceptron-history", "backprop-history"],
   ["perceptron-history", "activation-functions"],
   ["cybernetics-history", "q-learning"],
