@@ -1,4 +1,45 @@
 import { test, expect } from '@playwright/test';
+import { timeline } from '../../src/data/timeline';
+test('knowledge alternatives and planning models preserve their distinct guarantees', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/zh/wiki/temporal-logic/');
+  await page.locator('.article-prose a[href="/zh/wiki/modal-epistemic-logic/"]').click();
+  const cases: [string, string, number][] = [
+    ['modal-epistemic-logic', '人人知道为真，但共同知识为假。', 5],
+    ['classical-planning', 'unknown：仍有状态未展开，尚未证明无解。', 6],
+    ['strips', '无计划；seal会删除仍被目标要求的painted，应当被回归的威胁检查排除。', 4],
+    ['planning-graphs', '尚未排除这些目标，联合计划仍需证明。', 6],
+  ];
+  for (const [slug, answer, formulas] of cases) {
+    await page.goto(`/zh/wiki/${slug}/`);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    if (slug === 'modal-epistemic-logic') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-modal-desktop.png' });
+    }
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('[data-language-switch]').click();
+    const table = page.locator('.article-prose table').first();
+    await (await table.count() ? table : page.locator('.article-prose .katex-display').first()).scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'planning-graphs') await page.screenshot({ path: '/tmp/ai-wiki-planning-graphs-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1970');
+  await page.locator('#strips-paper-1971 a[href="/zh/wiki/strips/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/strips\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('search becomes clickable only when its delayed component is ready', async ({ page }) => {
   let release!: () => void;
   const ready = new Promise<void>(resolve => { release = resolve; });
@@ -421,7 +462,9 @@ test('agents, transposition tables and CSPs preserve model and stopping distinct
   await page.goto('/zh/history/');
   await page.getByLabel('年代筛选').selectOption('1970');
   await page.getByLabel('技术方向', { exact: true }).selectOption('search');
-  await expect(page.locator('.history-entry:visible')).toHaveCount(4);
+  const expected = timeline.filter(event => event.year >= 1970 && event.year < 1980 && event.directions.includes('search')).map(event => event.id).sort();
+  await expect(page.locator('.history-entry:visible')).toHaveCount(expected.length);
+  expect(await page.locator('.history-entry:visible').evaluateAll(nodes => nodes.map(node => node.id).sort())).toEqual(expected);
   const report = page.locator('#zobrist-report-1970');
   await expect(report.locator('[data-date-precision="month"]')).toHaveText('1970-04 · 精度: 月');
   await report.locator('a[href="/zh/wiki/transposition-tables/"]').click();

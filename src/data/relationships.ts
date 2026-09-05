@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "planning-graphs": ["strips", "constraint-satisfaction"],
+  "strips": ["state-spaces", "breadth-first-search", "propositional-logic"],
+  "classical-planning": ["breadth-first-search", "propositional-logic"],
+  "modal-epistemic-logic": ["propositional-logic"],
   "temporal-logic": ["propositional-logic", "breadth-first-search"],
   "case-based-reasoning": ["knn", "train-test-splits"],
   "abductive-reasoning": ["horn-clauses", "forward-chaining"],
@@ -142,6 +146,21 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["planning-graphs", "pddl"],
+  ["planning-graphs", "heuristic-search"],
+  ["strips", "backward-chaining"],
+  ["strips", "frame-problem-history"],
+  ["strips", "planning-graphs"],
+  ["classical-planning", "temporal-planning"],
+  ["classical-planning", "planning-uncertainty"],
+  ["classical-planning", "a-star"],
+  ["classical-planning", "uniform-cost-search"],
+  ["classical-planning", "partial-order-planning"],
+  ["classical-planning", "planning-graphs"],
+  ["classical-planning", "strips"],
+  ["modal-epistemic-logic", "first-order-logic"],
+  ["modal-epistemic-logic", "knowledge-graphs"],
+  ["modal-epistemic-logic", "multi-agent-systems"],
   ["temporal-logic", "intelligent-agents"],
   ["temporal-logic", "constraint-propagation"],
   ["temporal-logic", "sat"],

@@ -65,7 +65,7 @@ const batches: { id: string; target: number; topics: string[] }[] = [];
 for (const file of readdirSync('docs/batches').filter((name) => name.endsWith('.json'))) {
   const batch = JSON.parse(readFileSync(join('docs/batches', file), 'utf8'));
   ensure(
-    batch.topics.length === batch.target && new Set(batch.topics).size === batch.target,
+    batch.target === 50 && batch.topics.length === batch.target && new Set(batch.topics).size === batch.target,
     `Invalid batch size ${file}`,
   );
   for (const id of batch.topics) ensure(catalogue.has(id), `Unknown batch topic ${file}/${id}`);
@@ -77,6 +77,8 @@ ensure(
   new Set(batchedTopics).size === batchedTopics.length,
   'Topic belongs to multiple writing batches',
 );
+ensure(batches.length === 20, 'Expected 20 writing batches');
+ensure(batchedTopics.length === catalogue.size, 'Every catalogue topic needs a writing batch');
 for (const locale of ['zh', 'en'] as const) {
   const titles = [...catalogue.values()].map((t) => t[locale].toLowerCase());
   ensure(new Set(titles).size === titles.length, `Duplicate ${locale} catalogue titles`);
