@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {compile,evaluate} from '@mdx-js/mdx';
+import * as runtime from 'react/jsx-runtime';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
+import remarkDisplayMath,{rehypeMathFocus} from './scripts/remark-display-math.mjs';
+const decode=s=>s.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/&amp;/g,'&');
+const dir='/tmp/aiwiki-next-sql-ai';
+const options={remarkPlugins:[remarkMath,remarkDisplayMath],rehypePlugins:[[rehypeKatex,{strict:'error',throwOnError:true}],rehypeMathFocus]};
+const all=[];const summary={};
+for(const lang of ['en','zh']) {
+ const path=`${dir}/${lang}.mdx`,text=readFileSync(path,'utf8');
+ const value=text.replace(/^---[\s\S]*?\n---\n/,'');
+ const compiled=await compile({path,value},options);assert.equal(compiled.messages.length,0);
+ const module=await evaluate({path,value},{...options,...runtime});
+ const html=renderToStaticMarkup(createElement(module.default));
+ const prose=html.replace(/<pre\b[\s\S]*?<\/pre>/g,'').replace(/<code\b[\s\S]*?<\/code>/g,'');
+ assert(!html.includes('katex-error'));assert(!prose.includes('**'));
+ const formulas=[...html.matchAll(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g)].map(x=>decode(x[1]));
+ const displays=[...text.matchAll(/\$\$([\s\S]*?)\$\$/g)].map(x=>x[1].trim());
+ for(const f of displays)assert(formulas.includes(f),f);
+ const headings=[...html.matchAll(/<h2 id="([^"]+)"/g)].map(x=>decode(x[1]));
+ assert.deepEqual(headings,['intuition','theory','implementation','limitations','exercises','research']);
+ assert.equal((html.match(/class="katex-display"/g)||[]).length,3);
+ assert.equal(html.split(lang==='en'?'<strong>Answer:</strong>':'<strong>答案：</strong>').length-1,4);
+ all.push(displays);summary[lang]={displayFormulas:displays,headings,answers:4};
+ writeFileSync(`${dir}/${lang}.html`,html);
+}
+assert.deepEqual(...all);
+writeFileSync(`${dir}/render-results.json`,JSON.stringify(summary,null,2)+'\n');
+console.log('Both strict MDX/KaTeX and React HTML renders pass: 3 matching displays, 6 anchors and 4 answers.');

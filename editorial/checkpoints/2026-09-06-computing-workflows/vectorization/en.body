@@ -1,0 +1,85 @@
+<h2 id="intuition">Remove the inner loop without buying a giant temporary</h2>
+
+A sensor station matches each two-channel reading to the nearest of three reference settings. The rule is simple: compute squared distances, choose the smallest, and use the first reference when computed distances tie. The implementation becomes interesting when five readings turn into five million.
+
+A Python loop can perform each scalar subtraction and multiplication. A NumPy expression can move those element operations into compiled loops. But writing all point–reference differences at once creates an array with one dimension for points, one for references and one for features. The arithmetic is unchanged; the memory demand is not.
+
+We will vectorize within blocks of points and keep a short outer Python loop. [NumPy's broadcasting guide](https://numpy.org/doc/1.26/user/basics.broadcasting.html) explains both the compiled-loop benefit and why large broadcast results can make an outer loop worthwhile. Here the reference settings are given; we are not fitting clusters or learning a distance metric.
+
+<h2 id="theory">Name the axes and the temporary arrays</h2>
+
+Let X contain N points with D features and C contain K reference vectors, with K and D positive. For each point, compute:
+
+$$s_{ij}=\sum_{d=1}^{D}(X_{id}-C_{jd})^2,\qquad a_i=\min\operatorname*{arg\,min}_{0\le j<K}s_{ij}.$$
+
+The outer minimum chooses the smallest reference index among ties. Square roots are unnecessary because they preserve the order of nonnegative distances. Feature units still matter: doubling one feature multiplies its squared contribution by four. Any fitted scaling must be learned under the experiment's training-data rules, not improvised from evaluation data.
+
+For b points, `X_block[:,None,:]` has shape `(b,1,D)` and `C[None,:,:]` has shape `(1,K,D)`. Subtraction produces `(b,K,D)`. Broadcasting need not copy the operands into that shape, but the subtraction result must exist in this implementation. Contracting the feature axis then yields `(b,K)`:
+
+$$\text{difference}_{ijd}=X_{id}-C_{jd},\qquad \text{squared}_{ij}=\sum_d\text{difference}_{ijd}\text{difference}_{ijd}.$$
+
+`einsum('bkd,bkd->bk', ...)` states which axis disappears. With an explicit output buffer, this contraction avoids writing a separate full squared-difference array at the Python expression level. The [`einsum` reference](https://numpy.org/doc/1.26/reference/generated/numpy.einsum.html) documents the output and contraction syntax. This is not a promise that a numerical library never uses internal workspace.
+
+Two named float64 distance buffers therefore occupy exactly:
+
+$$M_{\mathrm{distance}}=8bK(D+1)\text{ bytes},\qquad b=\min(B,N),$$
+
+where B is the positive block-row limit. Processing all points together would use the same expression with b=N. This count excludes copied inputs, output labels and distances, small indexing arrays, validation temporaries, allocator overhead and library workspace. It is not a measured process-memory peak.
+
+Each point belongs to exactly one block, and each block compares its points with every reference. Therefore blocking preserves the mathematical problem and the number of pair-feature calculations. It reduces temporary storage rather than the order of arithmetic work.
+
+<h2 id="implementation">Reuse two buffers across the blocks</h2>
+
+Run the following with Python 3.12 and NumPy 1.26.4. `nearest_blocks` accepts plain two-dimensional NumPy arrays with real integer or floating dtypes; Boolean, object and complex arrays are rejected. Inputs are copied into contiguous float64 arrays, so the computation is defined on those converted values, which may differ from higher-precision inputs. Coordinates after conversion must be finite and have magnitude at most one million. Points may have zero rows; references may not. Feature dimensions must agree and be nonzero.
+
+`block_rows` must be a positive Python integer, not a Boolean. The function returns labels, squared distances, the number of processed blocks and the two distance-buffer byte counts. It does not modify either input. [`argmin`](https://numpy.org/doc/1.26/reference/generated/numpy.argmin.html) returns the first occurrence of a computed minimum; a mathematical near-tie can still be affected by floating-point rounding.
+
+@@CODE@@
+
+Output:
+
+@@OUTPUT@@
+
+The second point, `(2,0)`, is equally far from references 0 and 1, so index 0 wins. The final point has squared distances 32, 16 and 16; index 1 wins that tie. With five points, three references and two features, block size two needs 144 bytes for the named distance buffers, versus 360 for the full block. There are three blocks because the last contains one point.
+
+The close-point example is a numerical counterexample to replacing the direct differences with the algebraically equivalent identity:
+
+$$\lVert x-c\rVert^2=\lVert x\rVert^2+\lVert c\rVert^2-2x^\top c.$$
+
+The direct calculation selects reference 1. The expanded expression rounds both tiny distances to zero in this run, so it selects reference 0. Clipping negative roundoff to zero would not recover the lost distinction. Matrix multiplication can be an effective alternative for well-scaled data, but an algebraic rewrite needs numerical checks as well as a memory estimate.
+
+Under a constant-cost float64 arithmetic model, validation/copying and assignment take O((N+K)D+NKD+1) work. The named array-storage bound, including input copies and results, is O((N+K)D+N+bKD+1). Only O(N) result entries survive the call. Both full and blocked vectorization still examine all NK pairs.
+
+<h2 id="limitations">A shorter expression is not always a faster algorithm</h2>
+
+Choose a block size that fits a deliberate workspace budget, then benchmark representative inputs. A very small block reduces distance-buffer memory but increases Python dispatches; a very large block can stress memory. If K or D is huge, point-only blocking may still be too large. Blocking references as well requires keeping a running minimum and handling cross-block ties consistently; that is a further implementation, not something this function already does.
+
+NumPy's [`vectorize`](https://numpy.org/doc/1.26/reference/generated/numpy.vectorize.html) wraps a Python callable with array-shaped behavior. It is a convenience mechanism, not a way to compile an arbitrary Python loop. Use operations with suitable compiled kernels, or consider a different implementation when the computation has irregular control flow. Removing every visible loop is not the objective.
+
+Float64 is finite-precision arithmetic. Very small squared differences can underflow to zero; reductions and algebraic rewrites may round differently. The code does not certify the nearest reference over exact real numbers. Its magnitude bound limits overflow exposure, but it does not remove near-tie sensitivity. Likewise, successful computation says nothing about whether Euclidean distance is meaningful for the chosen features.
+
+The input-copy policy makes ownership simple but adds memory and preparation time. A service with validated immutable arrays could use a different contract to avoid those copies. Measure that complete path separately rather than subtracting its setup cost from one implementation and leaving it in another.
+
+<h2 id="exercises">Predict the shape, the memory and the answer</h2>
+
+1. N=1000, K=20, D=8 and B=25. How much storage do the two named distance buffers use? What would the full block use?
+
+<strong>Answer:</strong> The block uses `8*25*20*9 = 36,000` bytes; the full block uses `8*1000*20*9 = 1,440,000` bytes. Neither number is total process memory. Both methods still compute 20,000 point–reference distances.
+
+2. Why does `(4,4)` select reference 1 rather than reference 2 in the main example?
+
+<strong>Answer:</strong> The squared distances are 32, 16 and 16. The contract chooses the first minimum, hence index 1. A replacement using the last minimum would change the interface even though its distance value matched.
+
+3. Can `maximum(expanded_distances,0)` repair the close-point example?
+
+<strong>Answer:</strong> No. Both expanded values are already zero, so clipping leaves them tied. Subtraction before squaring retains the distinguishing differences in this example; clipping cannot reconstruct information lost during cancellation.
+
+4. If the references are processed in several blocks, what must be retained for each point, and how should exact computed ties be handled?
+
+<strong>Answer:</strong> Retain the best squared distance and its global reference index. Replace a winner for a smaller distance, or for an equal distance with a smaller global index. Using each block's local index or unconditionally replacing on equality can change the result.
+
+<h2 id="research">Read the operation contract and the allocation together</h2>
+
+The [broadcasting guide](https://numpy.org/doc/1.26/user/basics.broadcasting.html) treats vectorization as a way of arranging computations, while also identifying oversized intermediates. The [`einsum` API](https://numpy.org/doc/1.26/reference/generated/numpy.einsum.html) makes contractions and output placement explicit. The [`argmin` contract](https://numpy.org/doc/1.26/reference/generated/numpy.argmin.html) supplies the tie behavior needed to preserve results when changing execution strategy. The [`vectorize` notes](https://numpy.org/doc/1.26/reference/generated/numpy.vectorize.html) explain why an array-shaped wrapper is not itself a speedup.
+
+Continue from [NumPy arrays](/en/catalogue/?q=numpy-arrays#numpy-arrays) to [profiling](/en/catalogue/?q=profiling#profiling) and [numerical testing](/en/catalogue/?q=testing-numerical-code#testing-numerical-code). A useful optimization report records the unchanged mathematical contract, the changed allocation pattern, numerical counterexamples and the workload on which timing was measured.

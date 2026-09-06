@@ -1,0 +1,256 @@
+---
+{"topic": "git-reproducibility", "locale": "zh", "title": "Git 与实验复现：保留实际运行的版本", "description": "运行一次性 Git 实验，区分提交快照、暂存改动、被忽略数据与可重建证据。", "kind": "engineering", "level": "beginner", "sources": ["pro-git-three-states", "git-diff-2-52", "git-status", "gitignore-2-52"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">“同一提交”没有得到同一结果</h2>
+
+同事给出一个结果和对应的 Git 提交。你检出该提交，运行命令，却得到另一个数字。两个人都未必算错：一人可能运行了尚未暂存的配置，另一人可能使用了被 Git 忽略的另一份数据。
+
+Git 保存选定的项目快照。实验还依赖实际输入字节、配置、运行环境和执行选择。本章在一次性仓库中展示这种区别：同一个配置同时存在三个版本；稍后只改数据，结果就变了，`git status` 却仍然干净。
+
+计算刻意保持简单：将两个观测的和乘以配置中的系数。没有训练模型或随机优化器，以免遮住真正变化的依赖。
+
+<h2 id="theory">提交只是实验记录的一部分</h2>
+
+### 工作区、暂存区、提交是三份状态
+
+<strong>工作区</strong>是普通程序读取的文件；<strong>索引</strong>也叫暂存区，保存为下次提交准备的版本。本例中，`HEAD` 指向当前提交。`git add` 后再编辑文件，不会自动更新已暂存版本；不带其他选项的 `git commit` 记录索引。[Pro Git 第二版](https://git-scm.com/book/en/v2/Getting-Started-What-is-Git%3F)解释了这些快照概念。
+
+系数依次经历以下状态：
+
+| 时刻 | HEAD | 索引 | 工作区 | 对 [2,3] 的计算结果 |
+|---|---:|---:|---:|---:|
+| 初始提交 | 1 | 1 | 1 | 5 |
+| 暂存 2，再编辑为 3 | 1 | 2 | 3 | 15 |
+| 提交索引 | 2 | 2 | 3 | 15 |
+| 从索引恢复工作文件 | 2 | 2 | 2 | 10 |
+
+`git diff` 比较工作区与索引；`git diff --cached` 默认比较索引与 `HEAD`。重建未提交状态下的运行时，两份差异都重要。写在指标旁边的提交 ID，不会自动包含它们。[Git diff 参考](https://git-scm.com/docs/git-diff/2.52.0)
+
+### 干净状态有明确范围
+
+对普通已跟踪路径，status 区分索引变化和工作区变化。程序请求稳定的 porcelain 版本 1、以 NUL 分隔的路径，并显示全部未跟踪文件。`MM config.json` 表示索引不同于 `HEAD`，工作文件又不同于索引；`?? note.txt` 表示未跟踪。本例没有冲突、重命名或子模块。[Git status 参考](https://git-scm.com/docs/git-status)
+
+被忽略的未跟踪文件通常不会出现。`.gitignore` 不会归档该文件，也不会让 Git 停止跟踪已经入库的文件。这里故意排除 `observations.json`，代表单独管理的数据；状态干净，并不说明它的字节没有变化。[Git ignore 参考](https://git-scm.com/docs/gitignore/2.52.0)
+
+### 记录依赖边界
+
+对本例的确定性计算，结果依赖执行的源码、配置和观测：
+
+$$r=F(S,C,D)=C.\mathrm{factor}\;\sum_{x\in D}x.$$
+
+实验报告记录提交、状态、这三个文件的 SHA-256、结果，以及实际 Python 和 Git 版本。文件哈希标识记录器看到的字节，不会保存这些字节，也不证明其来源；产物仍须保留在能够取得的位置。Git 提交 ID 与单独计算的 SHA-256 文件指纹是不同标识。
+
+本例展示以下推断不成立：
+
+$$\mathrm{same\ commit}\ \land\ \mathrm{clean\ status}\ \not\Rightarrow\ \mathrm{same\ input\ bytes\ or\ result}.$$
+
+也就是：提交相同且状态干净，并不推出输入字节或结果相同。训练流水线还应记录预处理、划分 ID、超参数、种子及相关环境细节。种子在指定条件下约束随机流，却不能固定数据集、库实现或非确定性的硬件执行。
+
+<h2 id="implementation">运行失败例，再重建结果</h2>
+
+完整程序需要 Python 3.12 和可执行的 Git。它创建一个临时仓库，不配置远程，只运行自己写出的短 Python 计算，最后删除该仓库。Git 设置与示例作者身份传给子进程，并排除全局/系统配置及继承的 Git 覆盖变量。空模板与空 hook 目录让演示不依赖用户 hook，不修改现有仓库或全局配置。
+
+固定作者日期让演示提交更少变化，不表示真实实验发生于该日。仓库显式采用 SHA-1 Git 对象；程序使用的 SHA-256 文件指纹不受这一选择影响。
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import hashlib
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+
+
+RUNNER = '''from pathlib import Path
+import json
+config = json.loads(Path('config.json').read_text())
+data = json.loads(Path('observations.json').read_text())
+print(config['factor'] * sum(data))
+'''
+
+
+def encode(value):
+    return (json.dumps(value, sort_keys=True, separators=(',', ':')) + '\n').encode()
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def experiment():
+    executable = shutil.which('git')
+    if executable is None:
+        raise RuntimeError('Git must be installed and available on PATH')
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_TERMINAL_PROMPT='0', LC_ALL='C',
+               GIT_AUTHOR_DATE='2026-01-01T00:00:00+00:00',
+               GIT_COMMITTER_DATE='2026-01-01T00:00:00+00:00')
+    with TemporaryDirectory(prefix='aiwiki-git-example-') as name:
+        root = Path(name)
+        repo = root / 'repo'
+        template = root / 'empty-template'
+        template.mkdir()
+        options = [executable, '-c', 'user.name=AI Wiki Example',
+                   '-c', 'user.email=example@example.invalid',
+                   '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false',
+                   '-c', 'core.excludesFile=' + os.devnull,
+                   '-c', 'core.hooksPath=' + str(template)]
+
+        def git(*args):
+            return subprocess.run(options + ['-C', str(repo), *args],
+                                  env=env, check=True, capture_output=True).stdout
+
+        subprocess.run(options + ['init', '--quiet', '--initial-branch=main',
+                       '--object-format=sha1', '--template=' + str(template),
+                       str(repo)], env=env, check=True, capture_output=True)
+        (repo / 'run.py').write_text(RUNNER)
+        (repo / '.gitignore').write_text('/observations.json\n')
+        (repo / 'config.json').write_bytes(encode({'factor': 1}))
+        data = encode([2, 3])
+        (repo / 'observations.json').write_bytes(data)
+        git('add', '--', 'run.py', '.gitignore', 'config.json')
+        git('commit', '--quiet', '-m', 'Record calculation and configuration')
+
+        def record():
+            names = ('run.py', 'config.json', 'observations.json')
+            before = {n: (repo / n).read_bytes() for n in names}
+            result = subprocess.run([sys.executable, '-I', '-B', 'run.py'],
+                         cwd=repo, env=env, check=True, capture_output=True).stdout
+            after = {n: (repo / n).read_bytes() for n in names}
+            if before != after:
+                raise RuntimeError('inputs changed while the example ran')
+            return {'commit': git('rev-parse', 'HEAD').decode().strip(),
+                    'status': git('status', '--porcelain=v1', '-z',
+                                  '--untracked-files=all').decode(),
+                    'sha256': {n: digest(b) for n, b in before.items()},
+                    'result': int(result), 'python': platform.python_version(),
+                    'git': git('--version').decode().strip()}
+
+        baseline = record()
+        (repo / 'config.json').write_bytes(encode({'factor': 2}))
+        git('add', '--', 'config.json')
+        (repo / 'config.json').write_bytes(encode({'factor': 3}))
+        layers = {'head': json.loads(git('show', 'HEAD:config.json'))['factor'],
+                  'index': json.loads(git('show', ':config.json'))['factor'],
+                  'worktree': json.loads((repo / 'config.json').read_bytes())['factor'],
+                  'staged_diff': git('diff', '--cached', '--', 'config.json').decode(),
+                  'unstaged_diff': git('diff', '--', 'config.json').decode()}
+        staged = record()
+        git('commit', '--quiet', '-m', 'Commit the staged factor two')
+        committed = record()
+        committed_factor = json.loads(git('show', 'HEAD:config.json'))['factor']
+        # Only this disposable repository is restored.
+        git('restore', '--worktree', '--', 'config.json')
+        restored = record()
+        (repo / 'observations.json').write_bytes(encode([2, 4]))
+        changed_data = record()
+        ignored = git('check-ignore', '--', 'observations.json').decode().strip()
+        (repo / 'observations.json').write_bytes(data)
+        replayed = record()
+        (repo / 'note.txt').write_text('An untracked note.\n')
+        with_untracked = record()
+        return {'layers': layers, 'committed_factor': committed_factor,
+                'ignored': ignored, 'baseline': baseline, 'staged': staged,
+                'committed': committed, 'restored': restored,
+                'changed_data': changed_data, 'replayed': replayed,
+                'with_untracked': with_untracked}
+
+
+def main():
+    r = experiment()
+    print('HEAD / index / worktree:', r['layers']['head'],
+          r['layers']['index'], r['layers']['worktree'])
+    print('staged status / run:', repr(r['staged']['status']), r['staged']['result'])
+    print('committed factor / worktree run:', r['committed_factor'], r['committed']['result'])
+    a, b = r['restored'], r['changed_data']
+    print('same commit / both clean:', a['commit'] == b['commit'],
+          a['status'] == b['status'] == '')
+    print('ignored-data results / hash changed:', a['result'], b['result'],
+          a['sha256']['observations.json'] != b['sha256']['observations.json'])
+    print('restored bytes / result:', r['replayed']['sha256'] == a['sha256'],
+          r['replayed']['result'])
+    print('untracked status:', repr(r['with_untracked']['status']))
+
+
+if __name__ == '__main__':
+    main()
+```
+
+输出：
+
+```text
+HEAD / index / worktree: 1 2 3
+staged status / run: 'MM config.json\x00' 15
+committed factor / worktree run: 2 15
+same commit / both clean: True True
+ignored-data results / hash changed: 10 12 True
+restored bytes / result: True 10
+untracked status: '?? note.txt\x00'
+```
+
+暂存系数 2、再编辑为 3 后，实际计算仍读取 3，得到 15；提交也不会替换工作文件。后面的 `restore` 只作用于这个临时仓库，将索引里的系数 2 复制到工作区，得到 10。
+
+把被忽略的观测从 `[2,3]` 改为 `[2,4]`，结果变成 12，提交和干净状态却相同；数据指纹变了。恢复保存的输入字节，又得到 10。最后，新建的未跟踪笔记会出现在状态里，尽管计算不读取它。状态不干净意味着要检查依赖，并不证明每个变化都影响结果。
+
+`record` 比较执行前后的三个文件，可发现运行期间普通的持续修改，但不是原子文件系统快照：并发进程可能在两次读取之间修改又恢复文件。本演示没有并发写者，生产记录器需要不可变输入位置或更强的快照机制。
+
+设三个记录文件共有 B 字节，哈希和前后字节快照需要 `O(B)` 工作与内存。这个简单计算的工作量与读取的观测数成正比。Git 状态、对象查询、提交的成本还受仓库规模和存储影响，本例不声称常数时间或吞吐量。返回报告是少数固定输入的证据，不是完整实验追踪服务。
+
+<h2 id="limitations">重建需要的不只是指纹</h2>
+
+报告范围只有三个文件与两个版本字符串，未冻结 Python 可执行文件、操作系统、间接依赖或外部服务。本整数例在本地重现，但 GPU 训练可能更适合带容差的检查，而非要求输出逐位一致。比较重跑之前，应先定义验收：输入身份相同、指标在规定容差内相同、科学结论相同，是不同要求。
+
+Git 不负责制定数据保留策略。大型或受限产物可以保存在独立存储中，记录不可变标识和取得方法。哈希可以检查取回的产物；产物丢失时，无法从哈希重建。忽略文件也不会清除其过去已提交的版本。
+
+共享实验宜对应已经记录并保留的提交，分支名会移动。探索性运行若使用未提交改动，应保存实际源码快照，或适用的暂存与未暂存补丁，同时记录依赖。本例的小记录器不覆盖任意未跟踪代码、重命名路径、子模块状态或文件权限。
+
+临时例不含凭据或私人数据。它说明复现需要保留哪些证据，不意味着所有数据集或配置值都应进入仓库。
+
+<h2 id="exercises">找出缺失的证据</h2>
+
+1. <strong>读懂三个版本。</strong>系数 2 暂存后，工作文件又编辑为 3。普通提交保存哪个版本，程序运行哪个版本？
+
+<details>
+<summary>追踪两次读取</summary>
+
+<strong>答案：</strong>提交保存暂存的系数 2，程序读取工作区系数 3，因此 `[2,3]` 得到 15。提交前可分别通过 `git diff --cached` 和 `git diff` 查看两份差异。
+
+</details>
+
+2. <strong>审查干净的运行。</strong>为什么例中同一干净提交可以分别得到 10 与 12？
+
+<details>
+<summary>看看已跟踪文件之外</summary>
+
+<strong>答案：</strong>被忽略的观测从 `[2,3]` 改成 `[2,4]`，已跟踪的系数 2 没变。独立输入哈希能区分这两次运行，普通干净状态不能。
+
+</details>
+
+3. <strong>恢复输入。</strong>报告保存了数据 SHA-256，但产物被删除，足够重跑吗？
+
+<details>
+<summary>标识不是存储</summary>
+
+<strong>答案：</strong>不够。哈希可校验候选字节，却不提供字节本身。应保留产物，或保留带不可变来源版本的可复现获取过程，再用已记录指纹核对恢复出的字节。
+
+</details>
+
+4. <strong>解释变化的状态。</strong>最后一份报告出现 `?? note.txt`，结果仍为 10。未跟踪文件一定让计算失效吗？
+
+<details>
+<summary>检查依赖关系</summary>
+
+<strong>答案：</strong>不会。这个计算从不读取笔记。状态揭示提交之外还有文件，应判断其影响，而不是悄悄忽略。如果它是程序会导入的未跟踪模块，就属于应保存的缺失依赖。
+
+</details>
+
+<h2 id="research">把版本控制连接到实验证据</h2>
+
+[Pro Git](https://git-scm.com/book/en/v2/Getting-Started-What-is-Git%3F)给出快照和暂存模型，[diff](https://git-scm.com/docs/git-diff/2.52.0)、[status](https://git-scm.com/docs/git-status)及[忽略规则](https://git-scm.com/docs/gitignore/2.52.0)参考进一步明确可观察边界。对 AI 实验而言，它们帮助确定保留了哪个源码版本，以及哪些差异仍在其外。
+
+继续阅读[环境与依赖管理](/zh/catalogue/?q=environments#environments)，理解运行时隔离；阅读[随机数与随机种子](/zh/catalogue/?q=random-seeds#random-seeds)，理解随机执行。[AI 数据工作的 SQL](/zh/catalogue/?q=sql-ai#sql-ai)则说明，保留查询之后，还须记录源数据与信息时间边界。

@@ -1,0 +1,97 @@
+<h2 id="intuition">The file opens, but the meaning may already have changed</h2>
+
+A measurement archive exports three records. One ID is `0007`, one reading is missing, one note is empty, and another note contains a comma, a line break and quotation marks. A decimal reading is `9007199254740993.01`.
+
+A careless import can turn the ID into 7, treat the missing reading as zero, split the note into several records or round the decimal. The file may still be syntactically valid. The problem is that serialization has not preserved the application's data model.
+
+We will define one small record protocol with CSV and JSON encodings. Both must preserve record order, exact ID and note strings, missingness and decimal numerical values. This is a codec for a stated schema, not a universal exporter for arbitrary Python objects.
+
+<h2 id="theory">Define types and missingness before choosing punctuation</h2>
+
+### The logical record
+
+A record contains a nonempty string ID, a reading that is either a finite `Decimal` or `None`, and a string note that may be empty. IDs are unique within the collection. `None` means “no reading supplied”; it is different from decimal zero and from an empty text note.
+
+A finite decimal represents a sign, coefficient and exponent:
+
+$$v=(-1)^s\,c\,10^e.$$
+
+The codec stores the reading as fixed-point decimal text. Parsing that text into `Decimal` preserves its numerical value without first passing through binary floating point. It does not promise to preserve every original exponent/significance annotation: `Decimal('1E+3')` becomes the text `1000`. If scale itself is meaningful metadata, give it a separate field or encode the decimal tuple explicitly. Python's [decimal reference](https://docs.python.org/3.12/library/decimal.html) distinguishes numerical value, significance and arithmetic context.
+
+### Two representations of the same record
+
+| Logical field | CSV protocol | JSON protocol |
+|---|---|---|
+| ID | `id` text column | `id` string member |
+| Present reading | `reading_present` is `1`; `reading` holds decimal text | `reading` is a decimal string |
+| Missing reading | `reading_present` is `0`; `reading` must be empty | `reading` is `null` |
+| Note | Text, with CSV quoting when needed | String, with JSON escapes when needed |
+| Version | This exact four-column header is the version-1 CSV contract | Top-level integer `schema` equals 1 |
+
+CSV does not supply this field typing by itself. The [Python CSV documentation](https://docs.python.org/3.12/library/csv.html) describes its ordinary string-returning parser and quoting rules; the application adds the presence flag and schema. Writing `None` directly through a CSV writer would produce an empty field and lose the distinction unless the surrounding protocol restores it.
+
+JSON has a null value and distinguishes strings from numbers, but its number syntax does not force every consumer to use arbitrary precision. [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) discusses numeric interoperability limits and the unpredictable handling of duplicate object names. Our protocol uses decimal strings, rejects numeric readings and duplicate members, and requires every declared field. A missing `reading` key is a malformed record; an explicit `null` is a valid missing reading.
+
+### Round trips need an explicit equivalence relation
+
+For valid records, the requirement is:
+
+$$\operatorname{decode}(\operatorname{encode}(R))\equiv R.$$
+
+Here equivalence means the same ordered records, string contents, missing-value positions and exact decimal numerical values. It does not require identical original file bytes, quoting choices, JSON member order or Decimal exponent metadata. This distinction matters when deciding whether a round-trip test is strong enough.
+
+Checking only a round trip is insufficient: an encoder and decoder can share the same mistake. Inspect the wire representation independently, test hand-authored input and compare numeric values with a separate exact representation.
+
+<h2 id="implementation">A schema-aware CSV and JSON codec</h2>
+
+The Python 3.12 program uses only the standard library and returns text or tuples of `Record` objects. To write a file, explicitly encode the returned text as UTF-8; when using a text file with the CSV reader/writer, use `newline=''`. The code's `StringIO` already applies that newline convention.
+
+Collections must be lists or tuples of plain `Record` instances; an empty collection is valid. IDs and notes must be UTF-8-encodable strings of at most 4096 characters. The CSV functions require the interpreter’s parser field limit to be at least 4096 and do not change that global setting. Reading values must be finite `Decimal` instances with at most 80 coefficient digits, exponent between −20 and 20, and fixed-point output no longer than 80 characters. These teaching limits bound individual numeric conversions. On the wire, decimal text permits an optional minus sign, ordinary integer digits and an optional fractional part; it does not permit a plus sign, exponent notation, extra leading zeros or whitespace.
+
+Both decoders validate every record. Unknown or missing JSON fields, wrong types, duplicate IDs, inconsistent CSV presence flags and unsupported versions fail. JSON duplicate keys and nonstandard `NaN`/`Infinity` literals are rejected during parsing. Ordinary syntax/domain errors raise `ValueError`; this is not a streaming parser or a resource-isolation layer for unlimited input.
+
+@@CODE@@
+
+Output:
+
+@@OUTPUT@@
+
+The ID `0007` remains text. The missing reading remains `None`, while `-0.00` remains a present zero. The quoted note survives both encodings, including its embedded newline. The displayed CSV uses Python `repr`, so visible `\r\n` sequences describe actual record-ending characters in the returned string.
+
+The decimal also survives both codecs. The separate float conversion fails the exact-value comparison because information is lost before decoding could help. Constructing a `Decimal` from an already-rounded float preserves that float's value, not the original decimal text. [Decimal construction behavior](https://docs.python.org/3.12/library/decimal.html#quick-start-tutorial)
+
+For a valid collection, let B be the total text size processed or produced and N the record count. With bounded numeric fields and expected dictionary/set operations, each codec uses O(B+N+1) work and O(B+N+1) memory, including its full text and record representation. Record order is retained; the program does not sort the collection. It materializes the entire input/output rather than claiming streaming memory usage.
+
+<h2 id="limitations">A format does not supply the whole protocol</h2>
+
+The schema still needs external meaning. These records do not specify measurement units, collection time, calibration version or why a reading is missing. Add those fields when the application needs them, and define a migration rather than silently changing version 1. Rejecting unknown fields prevents an older reader from pretending to understand a newer record, but also means compatibility changes must be intentional.
+
+Opening CSV in a spreadsheet can invoke type inference that ignores this protocol. A leading-zero ID or high-precision reading is safe only if the consumer keeps the declared text types. Similarly, another JSON consumer must know that `reading` is a decimal string, not ordinary descriptive text. The agreement between producer and consumer is what preserves meaning.
+
+Decimal storage avoids binary conversion at the interchange boundary; it does not make later arithmetic exact under every context. Division or multiplication may still round according to the configured precision. This codec performs no reading arithmetic. Its fixed-point representation preserves value, while applications that require significant-place metadata need a richer schema.
+
+For large tables, a row-oriented text format may be expensive to parse and awkward for selective column access. For arrays, shape and dtype also need representation. Those are reasons to evaluate typed binary formats for the actual workload, not to assume that changing a file extension solves missingness, units or compatibility.
+
+<h2 id="exercises">Look for information that can disappear</h2>
+
+1. Why does the CSV protocol need `reading_present` if it already has a reading column?
+
+<strong>Answer:</strong> An empty field alone has no universal missing-value meaning. The explicit flag distinguishes a missing reading from a present decimal value and lets the decoder reject contradictory input, such as flag `0` with payload `12.5`. Empty notes remain independent text values.
+
+2. A consumer converts the decimal string to a float, then constructs `Decimal` from that float. Has it followed the precision contract?
+
+<strong>Answer:</strong> No. The binary conversion may discard decimal information. The consumer should construct its exact decimal representation directly from the string. A later exact conversion cannot infer digits already lost.
+
+3. Should `{"id":"0007","id":"0008"}` be accepted by keeping the last ID?
+
+<strong>Answer:</strong> Not under this protocol. Duplicate member names are rejected, so records do not depend on a parser's first/last-value policy. This object also lacks required fields; either defect is sufficient to reject it.
+
+4. `Decimal('1E+3')` returns as `Decimal('1000')`. Has the round-trip contract failed? What if the original exponent carries measurement significance?
+
+<strong>Answer:</strong> Numerical value is preserved, so this contract succeeds. It deliberately does not preserve all exponent/significance metadata. If that metadata matters, store a scale or the sign/coefficient/exponent tuple in a revised schema and test that stronger equivalence.
+
+<h2 id="research">Standards describe syntax; applications choose semantics</h2>
+
+[RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) defines JSON's value types and documents interoperability issues. The [Python JSON reference](https://docs.python.org/3.12/library/json.html) exposes parser hooks and serialization options; these allow the stricter duplicate-key and numeric policies used here. Neither source defines what a measurement ID or missing reading means.
+
+The [CSV reference](https://docs.python.org/3.12/library/csv.html) explains quoting and newline handling, while the [decimal reference](https://docs.python.org/3.12/library/decimal.html) explains numerical values and significance. Read them alongside the application schema. Continue with [data frames](/en/catalogue/?q=dataframes#dataframes) for column-level operations and [experiment reproducibility](/en/catalogue/?q=git-reproducibility#git-reproducibility) for tying a stored artifact to its producing code and inputs.

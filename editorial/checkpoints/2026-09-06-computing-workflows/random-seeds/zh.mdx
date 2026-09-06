@@ -1,0 +1,187 @@
+---
+{"topic": "random-seeds", "locale": "zh", "title": "随机种子：状态、重放与任务归属", "description": "控制私有随机状态、检查点与任务身份，理解跨版本及并行重放的边界。", "kind": "engineering", "level": "beginner", "sources": ["python-random-3-12", "cpython-random-core-3-12-4", "numpy-parallel-random-1-26", "numpy-random-compatibility-1-26"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">多抽一个数，也能改变后续实验</h2>
+
+图像流水线给三个图块生成随机增强。开发者为了调试，多生成了一张随机预览。种子没变，后面的增强却变了。另一次运行将同样的图块按不同顺序分给工作进程，结果又不一样。
+
+种子负责初始化伪随机生成器，不会自动把某个随机值绑定到某张图像。这个对应关系还取决于使用哪个生成器、哪些方法消耗它、调用顺序如何。可复现性属于整套执行契约，不属于一个孤立的种子数字。
+
+本章用标准库实现私有生成器、内存检查点，以及按任务身份确定的随机流。示例展示调度改变时如何保留结果，不会把确定的流构造冒充统计独立性证明。
+
+<h2 id="theory">生成器有状态，程序决定抽样的含义</h2>
+
+### 种子确定起点
+
+固定实现后，一次生成器调用可以表示为依赖方法及其参数的状态转移：
+
+$$(u_t,S_{t+1})=T_{m_t,a_t}(S_t),\qquad S_0=\operatorname{initialize}(\text{seed}).$$
+
+输出和下一状态由此确定。相同种子、兼容实现和相同调用序列，会重复结果。换用其他方法，或插入额外抽样，都可能改变后续状态。不同分布方法不必消耗同样数量的底层随机字。
+
+Python 的 [`random` 文档](https://docs.python.org/3.12/library/random.html)区分了私有 `Random` 实例与模块级函数使用的隐藏生成器，并提供 `getstate`、`setstate` 来保存和恢复状态。重新设种子回到初始状态，恢复检查点则回到保存位置。完整状态可能包含分布方法缓存的值，而不只是核心生成器的字数组。
+
+例如，CPython 的 [`random()` 实现](https://raw.githubusercontent.com/python/cpython/v3.12.4/Modules/_randommodule.c)从两个生成的 32 位字组成具有 53 位分辨率的浮点数。这是该固定源码版本的细节，不是所有伪随机接口的通用规则。一次 `gauss` 调用还可能缓存第二个高斯值，留待后续调用使用。
+
+### 把随机流绑定到有语义的任务身份
+
+多个任务共享一个生成器时，谁先调用，谁得到接下来的值。加锁可以保护状态，却仍可能由调度决定哪个任务分到哪些值。本例改为从主种子、阶段名和任务 ID 推导各任务的起始种子：
+
+$$s_j=\operatorname{int}_{\mathrm{big\ endian}}\!\left(\operatorname{SHA256}(\operatorname{frame}(s_{\mathrm{master}},\mathrm{stage},\mathrm{ID}_j))\right).$$
+
+编码包含协议标记、固定宽度的主种子，再写入各自带字节长度的 UTF-8 字符串。因此，`(stage='ab', ID='c')` 在哈希之前就不会与 `('a','bc')` 混淆。程序不做 Unicode 规范化，不同的合法字符串仍是不同协议输入。但哈希碰撞仍有可能，这种构造也不能证明所得随机流是统计独立的随机变量。
+
+实际保证更窄，却很有用：只要任务自身的调用序列不变，调整任务执行顺序就不会改变它的初始化和结果。同一阶段、同一任务 ID 会重新开始同一条流。新训练轮次若应产生新增强，就把轮次写进阶段身份，不能指望工作进程碰巧先执行了不同数量的作业。
+
+NumPy 的[并行随机数指南](https://numpy.org/doc/1.26/reference/random/parallel.html)提供了 `SeedSequence` 派生和确定性整数身份等专门机制，并有各自的统计分析。下面的 SHA 分帧 Python 示例用于说明执行时的状态归属，不继承 NumPy 的碰撞估计，也没有实现它的派生算法。
+
+### 说清哪些条件必须兼容
+
+Python 对兼容播种方式下的 `random()` 给出兼容性保证，同时允许其他算法与播种函数改变。这不表示所有高层分布方法永远逐值相同。NumPy 的[兼容性政策](https://numpy.org/doc/1.26/reference/random/compatibility.html)也以位生成器、种子、调用序列与参数、构建及环境等条件为前提；请求的数组形状同样属于参数。
+
+应记录数据和代码版本、运行环境、生成器、种子推导协议、任务身份和分布调用。即便模型接收了相同随机输入，也可能因浮点归约顺序、非确定性计算内核或外部数据不同而发生变化。种子不控制这些机制。
+
+<h2 id="implementation">私有随机流与完整状态检查点</h2>
+
+以下完整 Python 3.12 程序只使用标准库。主种子为 `[0,2**128)` 内的 Python 整数，拒绝布尔值。阶段名和任务 ID 是能编码为 UTF-8 的非空字符串。`draw_batch` 接收普通 `random.Random` 实例与非负整数次数，恰好执行指定数量的 `random()` 调用；零次抽样不改变状态。
+
+`checkpoint` 返回包含完整生成器状态的内存 Python 对象。`resume` 接收本接口在兼容环境中产生、可信且未被修改的检查点，并检查结构版本、解释器名称和补丁版本字符串。这项兼容性门槛有意比 Python 对 `random()` 播种的承诺更严格，但它不是通用环境指纹，也不是处理不可信文件的解码器。若要持久保存，还需要一种能保留状态类型和版本语义的数据格式。
+
+```python
+from hashlib import sha256
+import platform
+import random
+
+
+PROTOCOL = b'aiwiki-rng-v1\x00'
+
+
+def task_stream(master_seed, stage, task_id):
+    if type(master_seed) is not int or not 0 <= master_seed < 2**128:
+        raise ValueError('master_seed must be an integer in [0, 2**128)')
+    fields = []
+    for value in (stage, task_id):
+        if type(value) is not str or not value:
+            raise ValueError('stage and task ID must be nonempty strings')
+        try:
+            fields.append(value.encode('utf-8'))
+        except UnicodeEncodeError as exc:
+            raise ValueError('stage and task ID must be valid UTF-8 text') from exc
+    payload = PROTOCOL + master_seed.to_bytes(16, 'big')
+    for field in fields:
+        payload += len(field).to_bytes(8, 'big') + field
+    digest = sha256(payload).digest()
+    return random.Random(int.from_bytes(digest, 'big'))
+
+
+def draw_batch(rng, count):
+    if type(rng) is not random.Random:
+        raise ValueError('use a plain random.Random instance')
+    if type(count) is not int or count < 0:
+        raise ValueError('count must be a nonnegative integer, not bool')
+    return tuple(rng.random() for _ in range(count))
+
+
+def checkpoint(rng):
+    if type(rng) is not random.Random:
+        raise ValueError('use a plain random.Random instance')
+    return {'schema': 1, 'implementation': platform.python_implementation(),
+            'python': platform.python_version(), 'state': rng.getstate()}
+
+
+def resume(saved):
+    # Trusted, unmodified checkpoint from this API in a compatible environment.
+    if type(saved) is not dict or set(saved) != {'schema', 'implementation', 'python', 'state'}:
+        raise ValueError('invalid checkpoint envelope')
+    if type(saved['schema']) is not int or saved['schema'] != 1:
+        raise ValueError('unknown checkpoint schema')
+    if (saved['implementation'] != platform.python_implementation()
+            or saved['python'] != platform.python_version()):
+        raise ValueError('checkpoint interpreter/version differs')
+    rng = random.Random(0)
+    rng.setstate(saved['state'])
+    return rng
+
+
+def main():
+    rng = task_stream(2026, 'augment/epoch-1', 'tile-7')
+    prefix = draw_batch(rng, 2)
+    saved = checkpoint(rng)
+    suffix = draw_batch(rng, 3)
+    print('prefix', [round(x, 6) for x in prefix])
+    print('resume suffix', draw_batch(resume(saved), 3) == suffix)
+    fresh = task_stream(2026, 'augment/epoch-1', 'tile-7')
+    print('reseed restarts', draw_batch(fresh, 2) == prefix)
+    ids = ('tile-7', 'tile-8', 'tile-9')
+    first = {key: draw_batch(task_stream(2026, 'augment/epoch-1', key), 2) for key in ids}
+    reversed_order = {key: draw_batch(task_stream(2026, 'augment/epoch-1', key), 2) for key in reversed(ids)}
+    print('task order invariant', first == reversed_order)
+    shared = random.Random(31)
+    ordered = {key: draw_batch(shared, 2) for key in ids}
+    shared = random.Random(31)
+    reordered = {key: draw_batch(shared, 2) for key in reversed(ids)}
+    print('shared order invariant', ordered == reordered)
+    unchanged = task_stream(2026, 'augment/epoch-1', 'tile-7')
+    perturbed = task_stream(2026, 'augment/epoch-1', 'tile-7')
+    perturbed.random()
+    print('extra draw preserves sequence', draw_batch(unchanged, 3) == draw_batch(perturbed, 3))
+    gaussian = task_stream(2026, 'noise', 'tile-7')
+    gaussian.gauss(0, 1)
+    saved_gaussian = checkpoint(gaussian)
+    print('Gaussian cache resumes', gaussian.gauss(0, 1) == resume(saved_gaussian).gauss(0, 1))
+
+
+if __name__ == '__main__':
+    main()
+```
+
+输出：
+
+```text
+prefix [0.756797, 0.963013]
+resume suffix True
+reseed restarts True
+task order invariant True
+shared order invariant False
+extra draw preserves sequence False
+Gaussian cache resumes True
+```
+
+恢复后的生成器重现了后续三个值；重新播种则又产生最初的值。反转图块顺序后，私有流仍保留每块的两个抽样结果，共享生成器却不能。最后一行确认完整检查点也保留了缓存的高斯值。
+
+设 L 为阶段名与任务 ID 的 UTF-8 总字节数，n 为抽样次数。对固定大小的生成器，初始化和分帧需要 O(1+L) 时间与辅助字节；生成并返回一个批次需要 O(1+n) 时间及输出项。检查点的生成器状态大小相对于 n 是固定的。若每抽一个数都重新创建任务流，就会反复从头开始；应在预定任务生命周期内保留同一个生成器。
+
+<h2 id="limitations">重放、稳健性与安全，是不同目标</h2>
+
+序列可重复，不等于统计实验设计良好。如果结果对种子很敏感，应在明确的评估程序下报告这种变化。挑选测试成绩最好的种子，仍然是在测试数据上做选择；完美重放该种子不能消除偏差。
+
+按任务分配生成器可以减少调度依赖，但任务身份必须稳定。按完成顺序编号，会改变映射。派生进程时可能复制生成器状态，子进程若未明确初始化，就可能重复同一条流。本例顺序执行，用于展示状态归属规则，没有实现进程池。
+
+只保存生成器，不等于保存整个应用。恢复训练还需要兼容的模型参数、优化器状态、数据位置及其他生成器。如果只恢复一个生成器，数据加载器却使用另一个，运行仍有部分未受控制。
+
+Python 的伪随机生成器不适合生成安全令牌。把公开主种子先做哈希，再交给 `Random`，不会使结果变成密码学安全随机流。这里的用途是控制实验与重放。
+
+<h2 id="exercises">预测重启之后改变了什么</h2>
+
+1. 生成器已产生 20 个值，此时保存状态，再生成五个值。重新设种子与恢复状态，各会重放哪一段？
+
+<strong>答案：</strong>重新设种子重放开头；恢复保存的状态，则在相关实现和调用兼容时，重放第 20 次之后的五个值。如果之前使用的方法消耗状态的方式不同，单独记录“20 次”并不是完整检查点。
+
+2. 两个任务使用相同主种子和任务 ID，阶段名分别为 `augment/epoch-1`、`augment/epoch-2`。它们的第一个值一定不同吗？什么一定改变了？
+
+<strong>答案：</strong>分帧后的输入字节一定不同，但哈希碰撞、生成器状态碰撞或单个输出相同仍有可能，因此不能在数学上保证首值不同。不同阶段身份有意请求不同的派生流初始化；偶然输出相同，本身不能证明程序错误。
+
+3. 为什么增加一次调试抽样，可能不影响其他任务的私有流，却改变当前任务后面的结果？
+
+<strong>答案：</strong>每个任务拥有自己的生成器。多消耗一个值会改变该生成器之后的位置，不会消耗其他任务的状态。如果连当前任务也不应受调试影响，就给调试分配独立阶段，或查看另行恢复的副本。
+
+4. 多个线程安全地访问一个生成器，能保证每个任务在每次并行运行中得到相同的值吗？
+
+<strong>答案：</strong>不能。内部状态可以受到保护，但调用者顺序仍可能改变。稳定的“任务到随机流”映射将数值归属与调度分开；任务内部的调用序列及其他相关输入也必须保持一致。
+
+<h2 id="research">阅读兼容性承诺</h2>
+
+[Python random 文档](https://docs.python.org/3.12/library/random.html)区分初始化、状态保存、分布方法和兼容性。[固定 CPython 源码](https://raw.githubusercontent.com/python/cpython/v3.12.4/Modules/_randommodule.c)展示了一种实现里从随机字到浮点数的具体映射。两种资料回答不同问题：接口承诺可以比某一种内部表示存在得更久。
+
+NumPy 的[并行随机流指南](https://numpy.org/doc/1.26/reference/random/parallel.html)与[兼容性政策](https://numpy.org/doc/1.26/reference/random/compatibility.html)把讨论扩展到子流、稳定身份和数组抽样。可继续查阅[实验复现](/zh/catalogue/?q=git-reproducibility#git-reproducibility)与[数据格式](/zh/catalogue/?q=data-formats#data-formats)，把随机状态与可重放产物的其他部分接起来。
