@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "mutual-information": ["entropy", "kl-divergence"],
+  "sampling-bias": ["expectation-variance", "conditional-probability"],
+  "permutation-tests": ["p-values", "probability-axioms"],
+  "multiple-testing": ["p-values", "statistical-power"],
   "statistical-power": ["p-values", "hypothesis-testing", "bernoulli-binomial"],
   "p-values": ["hypothesis-testing", "bernoulli-binomial"],
   "credible-intervals": ["bayes-theorem", "beta-dirichlet", "conjugate-priors"],
@@ -238,6 +242,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["mutual-information", "bayesian-networks"],
+  ["mutual-information", "feature-importance"],
+  ["mutual-information", "permutation-tests"],
+  ["sampling-bias", "randomized-experiments"],
+  ["sampling-bias", "importance-sampling"],
+  ["permutation-tests", "randomized-experiments"],
+  ["permutation-tests", "sampling-bias"],
+  ["multiple-testing", "permutation-tests"],
+  ["multiple-testing", "confidence-intervals"],
+  ["multiple-testing", "hypothesis-testing"],
   ["statistical-power", "randomized-experiments"],
   ["statistical-power", "confidence-intervals"],
   ["statistical-power", "multiple-testing"],

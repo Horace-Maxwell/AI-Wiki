@@ -1,6 +1,14 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["shalizi-information-2020", "Information Theory I — Scene Setting and Statistical Applications, Lecture9", "Cosma Shalizi", "https://www.stat.cmu.edu/~cshalizi/dm/20/lectures/09/lecture-09.html", "course", 2020, "2026-09-06", undefined],
+  ["mit-information-course-2016", "MIT 6.441 — Course Notes, Chapters2–3", "Yury Polyanskiy; Yihong Wu", "https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/5d8f16adc3385c9ff2975b121bd620e4_MIT6_441S16_course_notes.pdf", "course", 2016, "2026-09-06", undefined],
+  ["census-nonsampling-error-2020", "Understanding and Using ACS Data — Chapter11: Measures of Nonsampling Error", "U.S. Census Bureau", "https://www.census.gov/content/dam/Census/library/publications/2020/acs/acs_general_handbook_2020_ch11.pdf", "archive", 2020, "2026-09-06", undefined],
+  ["psu-unequal-probability-sampling", "STAT 506 — Unequal Probability Sampling", "Penn State Department of Statistics", "https://online.stat.psu.edu/stat506/Lesson03", "course", undefined, "2026-09-06", undefined],
+  ["scipy-permutation-test-1-14-1", "SciPy 1.14.1 — permutation_test", "SciPy developers", "https://docs.scipy.org/doc/scipy-1.14.1/reference/generated/scipy.stats.permutation_test.html", "documentation", undefined, "2026-09-06", undefined],
+  ["statlab-permute-guide", "permute 0.2 — User Guide", "K. Jarrod Millman; Kellie Ottoboni; Philip B. Stark", "https://statlab.github.io/permute/user/index.html", "documentation", undefined, "2026-09-06", undefined],
+  ["r-stats-p-adjust", "R stats — Adjust P-values for Multiple Comparisons", "R Core Team", "https://stat.ethz.ch/R-manual/R-devel/library/stats/html/p.adjust.html", "documentation", undefined, "2026-09-06", undefined],
+  ["katsevich-multiple-testing", "STAT 9610 — Multiple testing", "Eugene Katsevich", "https://katsevich-teaching.github.io/stat-9610-notes/multiple-testing-chapter.html", "course", undefined, "2026-09-06", undefined],
   ["nist-testing-power", "NIST/SEMATECH e-Handbook — Quantitative Techniques: hypothesis tests and power", "NIST and SEMATECH", "https://www.itl.nist.gov/div898/handbook/eda/section3/eda35.htm", "documentation", undefined, "2026-09-06", undefined],
   ["nist-beta-distribution", "NIST/SEMATECH e-Handbook — Beta Distribution", "NIST and SEMATECH", "https://www.itl.nist.gov/div898/handbook/eda/section3/eda366h.htm", "documentation", undefined, "2026-09-06", undefined],
   ["stanford-bayesian-intervals-2016", "STATS 200 Lecture 20 — Bayesian analysis", "Stanford University, STATS 200 course notes", "https://web.stanford.edu/class/stats200/Lecture20.pdf", "course", 2016, "2026-09-06", undefined],
