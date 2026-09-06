@@ -1,0 +1,139 @@
+---
+{"topic":"bptt","locale":"zh","title":"时间反向传播：沿时间求梯度","description":"执行完整与边界切断的BPTT，核对精确有理数梯度、真实更新及独立前向敏感度。","kind":"concept","level":"advanced","sources":["dl-recurrent-networks","pascanu-rnn-gradients-2013"],"version":1,"review":"checked","reviewRecord":"bptt","reviewedAt":"2026-09-06","reviewMethod":"Codex single-agent authored technical review: cited primary-source scope, explicit assumptions, original calculations and counterexamples, runnable tests and bilingual review; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">一个状态，同时接收当前与未来损失</h2>
+
+第三时刻的损失可能依赖第一、第二、第三时刻使用的权重。时间反向传播BPTT沿展开计算汇总这些路线；它不为每个时刻创建独立学习权重，也不是反向循环走到某次使用就立刻更新。
+
+[《深度学习》第10.2.2节](https://www.deeplearningbook.org/contents/rnn.html)推导展开RNN的反向累积；[Pascanu、Mikolov与Bengio的2013年论文第2.1节](https://proceedings.mlr.press/v28/pascanu13.pdf)分析使循环训练困难的时间导数乘积。本篇用线性标量递推，通过精确分数核对完整算法，包括故意截断的梯度。
+
+<h2 id="theory">直接误差加上后续状态贡献</h2>
+
+输入xₜ、目标yₜ，共享参数w、u、b，初态h₀固定。模型与平均损失为：
+
+$$
+h_t=wh_{t-1}+ux_t+b,\qquad
+L=\frac1{2T}\sum_{t=1}^T(h_t-y_t)^2.
+$$
+
+输出就是状态。这是用于单独观察微分的线性RNN，不是前篇的tanh模型；任何更新之前，都先用同一参数算完前向状态。
+
+δₜ表示总损失对hₜ的导数，末步之后的δ设为零。反向累积为：
+
+$$
+\delta_t=\frac{h_t-y_t}{T}+w\delta_{t+1},\qquad
+\frac{\partial L}{\partial w}=\sum_t\delta_th_{t-1},\quad
+\frac{\partial L}{\partial u}=\sum_t\delta_tx_t,\quad
+\frac{\partial L}{\partial b}=\sum_t\delta_t.
+$$
+
+第一项是当前损失的直接导数，第二项汇总通过下一状态传来的全部后续损失。各共享参数导数累加所有使用位置的贡献；输入导数为uδₜ，初态导数为wδ₁。若输入来自可学习嵌入或编码器，这些输入导数还必须继续向上传递。
+
+若递推使用tanh，还要计入激活导数；向量模型中的w乘法则换成相应的转置雅可比乘法。它们仍遵循同一链式法则，不能把线性公式直接复制过去而漏掉激活导数。
+
+### 三步，逐项手算
+
+取x=(1,2,−1)、y=(0,1,0)、w=1/2、u=1、b=0、h₀=0，状态为1、5/2、1/4，损失53/96。从末尾开始，δ₃=1/12，继而δ₂=13/24、δ₁=29/48。
+
+参数梯度为dw=3/4、du=77/48、db=59/48，dh₀=29/96。学习率1/10完整更新一次，得到w=17/40、u=403/480、b=−59/480；程序再计算新参数的完整损失。
+
+<h2 id="implementation">改变反向边界，不重置数值</h2>
+
+完整Python 3.12程序执行前向递推和反向循环。可选`cuts`指出某些时刻之后的边界：保留后续前向所需的状态数值，但移除未来伴随量对这个状态的贡献：
+
+$$
+\delta_t^{\mathcal C}=\frac{h_t-y_t}{T}
++\mathbf1[t\notin\mathcal C]w\delta_{t+1}^{\mathcal C}.
+$$
+
+C包含内部边界索引。这个明确政策表示状态边界的导数切断，不是所有截断BPTT调度的通用实现。教学程序仍保存全部状态，以便直接比较完整和切断后的计算。
+
+```python
+from fractions import Fraction as F
+
+
+def scalar(x):
+    if type(x) not in (int,F) or abs(x)>32:raise ValueError('bounded rational required')
+    return F(x)
+
+
+def bptt(inputs,targets,w,u,b,h0=0,cuts=()):
+    x,y=[tuple(scalar(v) for v in seq) for seq in (inputs,targets)]
+    if not 1<=len(x)<=16 or len(x)!=len(y):raise ValueError('matching sequences of length 1 through 16 required')
+    w,u,b,h0=[scalar(v) for v in (w,u,b,h0)];n=len(x)
+    if any(type(t) is not int or not 1<=t<n for t in cuts) or len(set(cuts))!=len(cuts):raise ValueError('unique interior cut boundaries required')
+    h=[h0]
+    for value in x:h.append(w*h[-1]+u*value+b)
+    loss=sum(((h[t+1]-y[t])**2 for t in range(n)),F(0))/(2*n)
+    gw=gu=gb=carry=F(0);deltas=[F(0)]*n
+    for t in range(n,0,-1):
+        delta=(h[t]-y[t-1])/n+(F(0) if t in cuts else w*carry)
+        gw+=delta*h[t-1];gu+=delta*x[t-1];gb+=delta
+        deltas[t-1]=delta;carry=delta
+    return dict(states=h[1:],loss=loss,w=gw,u=gu,b=gb,h0=w*carry,
+                inputs=[u*d for d in deltas],deltas=deltas)
+
+
+if __name__=='__main__':
+    x,y=[1,2,-1],[0,1,0];w,u,b=F(1,2),F(1),F(0)
+    full=bptt(x,y,w,u,b);cut=bptt(x,y,w,u,b,cuts=(1,))
+    print('states:',[str(v) for v in full['states']],'loss:',full['loss'])
+    print('full adjoints:',[str(v) for v in full['deltas']])
+    print('full gradients w,u,b,h0:',*[full[k] for k in ('w','u','b','h0')])
+    print('cut after1 gradients w,u,b,h0:',*[cut[k] for k in ('w','u','b','h0')])
+    updated=[value-F(1,10)*full[k] for value,k in zip((w,u,b),('w','u','b'))]
+    print('updated parameters:',[str(v) for v in updated])
+    print('new full loss:',f'{float(bptt(x,y,*updated)["loss"]):.9f}')
+```
+
+实际输出：
+
+```text
+states: ['1', '5/2', '1/4'] loss: 53/96
+full adjoints: ['29/48', '13/24', '1/12']
+full gradients w,u,b,h0: 3/4 77/48 59/48 29/96
+cut after1 gradients w,u,b,h0: 3/4 4/3 23/24 1/6
+updated parameters: ['17/40', '403/480', '-59/480']
+new full loss: 0.214017905
+```
+
+第一时刻后切断，状态和损失都不变，但du变为4/3、db变为23/24。本例h₀为零，循环权重梯度恰好仍是3/4；一个参数数值相同，不说明整个梯度相同。
+
+测试用独立前向敏感度递推和有限差分核对完整梯度，并把切断梯度与“边界状态冻结为基线值”的代理计算比较。对原始目标作完整重算的有限差分，应匹配完整BPTT，而非故意切断后的梯度。
+
+本标量例子的前向和反向均为O(T)，保存状态占O(T)空间。实际截断实现可以通过分块减少历史存储，但本审计不声称做了这种内存优化；它用有界输入和精确有理数，不需要自动微分库。
+
+<h2 id="limitations">截断改变哪些依赖能训练权重</h2>
+
+切断边界可以保留前向上下文，同时阻止较晚误差跨越该边界直接更新更早计算。这有助于控制训练规模，但所得梯度一般不是原始序列损失的完整梯度，也不必保证使完整目标下降。
+
+切断导数历史、重置隐藏数值、执行优化器更新，是三个独立操作；不同调度会用不同方式组合它们。比较“截断BPTT”实现前，要记录块长、损失位置、边界政策和更新时机。
+
+长乘积可能使梯度过小或过大；裁剪按所选规则控制幅度，却不能恢复截断移除的路径。共享梯度要在更新前汇总，已经按序列平均的损失也不应再除一次长度。
+
+BPTT是展开图的反向微分，不是计算循环导数的唯一方法。本篇前向敏感度提供独立对照；其他循环微分方法有不同计算代价。程序的小损失下降，不证明序列学习任务表现。
+
+<h2 id="exercises">哪些损失路径还在？</h2>
+
+1. 三步例子中，u的完整梯度是多少？
+
+**答案1：** 77/48。
+
+2. 第一时刻之后切断导数路径，会变成什么？
+
+**答案2：** 变为4/3，前向状态与所示损失不变。
+
+3. 设置切断点会自动重置隐藏状态数值吗？
+
+**答案3：** 不会，本程序只切断导数路径。
+
+4. 哪个有限差分目标应匹配截断梯度？
+
+**答案4：** 冻结边界值的局部代理目标，而非扰动参数后重新计算该值的原始目标。
+
+<h2 id="research">展开图就是计算规格</h2>
+
+教材提供反向递推和共享权重求和，循环梯度论文提供时间乘积分析。本篇精确三步计算、前向敏感度对照、切断代理及完整参数更新为原创，没有复现来源训练基准。
+
+阅读[RNN](/zh/wiki/rnn/)了解前向状态传递，用[参数共享](/zh/wiki/parameter-sharing/)理解累加，用[梯度裁剪](/zh/wiki/gradient-clipping/)控制幅度。三者处理循环训练的不同部分。

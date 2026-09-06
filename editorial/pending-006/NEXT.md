@@ -71,3 +71,5 @@
 - https://docs.pytorch.org/docs/2.8/generated/torch.nn.LSTM.html （公式正文尚未核读）
 - https://docs.pytorch.org/docs/2.8/generated/torch.nn.GRU.html （公式正文尚未核读，注意reset放在矩阵乘法内外的不同约定）
 - https://arxiv.org/abs/1406.1078 ：只发现Cho等RNN Encoder–Decoder论文地址，原GRU定义/版本仍需读取。原始1997 LSTM和后续遗忘门的来源仍待核对，不从现代接口倒推历史结构。
+
+2026-09-06：第十一组完成，全站294主题/588正文、559来源，第6批44/50。下一组建议一次完成本批剩余六篇bidirectional-rnn、neural-network-debugging、learning-curves、sgd、momentum、nesterov，减少重复构建和协调开销。需保留内容深度，不用复述旧文章凑数：双向处理与未来信息边界；真实故障定位；有重复划分/不确定性的学习曲线；SGD实际随机更新与采样假设；动量状态/符号约定；Nesterov前瞻梯度与框架重参数化。先核对具体来源。发布统计从实际正文生成；六篇全过才计六篇，不能提前完成本批。

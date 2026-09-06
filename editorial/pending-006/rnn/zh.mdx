@@ -1,0 +1,136 @@
+---
+{"topic": "rnn", "locale": "zh", "title": "循环神经网络：状态怎样传下去", "description": "执行双单元循环层，对比分块与重置，区分时间状态、参数及因果信息。", "kind": "concept", "level": "intermediate", "sources": ["dl-recurrent-networks", "pytorch-rnn-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">带着状态继续，而不是每次重来</h2>
+
+序列模型收到一个新值，同时保留此前形成的状态。若每个元素之前都重置状态，小网络可能照样运行、形状也不报错，但已经失去循环上下文；若把状态带入无关序列，又可能混入本该隔开的信息。
+
+[《深度学习》第10.1—10.2节](https://www.deeplearningbook.org/contents/rnn.html)通过时间展开描述共享转移；固定的[PyTorch 2.8 RNN文档](https://docs.pytorch.org/docs/2.8/generated/torch.nn.RNN.html)给出带tanh或ReLU的Elman式递推。本篇实现一层tanh网络，分清状态数值、可训练参数与可选输出读出。
+
+<h2 id="theory">同一转移，每次接收不同状态</h2>
+
+输入列向量xₜ有D个特征，隐藏状态hₜ有H个特征，使用：
+
+$$
+a_t=W_xx_t+W_hh_{t-1}+b,\qquad
+h_t=\tanh(a_t),\qquad
+y_t=Vh_t+c.
+$$
+
+tanh逐坐标作用。Wx形状为H乘D，Wh为H乘H，b有H项；可选读出V把隐藏特征映射到所需输出空间。本程序返回隐藏状态，展示的读出只是第一个隐藏坐标减第二个。
+
+转移参数数目为HD+H²+H，不随序列长度增加。参数固定时，隐藏激活仍会逐步变化。PyTorch接口把输入与循环偏置分开；两者之和等于b时，与上面的前向仿射式一致，但参数计数约定不同。
+
+将转移记为Fθ(h,x)，展开两步得到：
+
+$$
+h_2=F_\theta(F_\theta(h_0,x_1),x_2).
+$$
+
+两个θ表示共享参数。紧凑图虽有循环边，展开后却是有限有向无环计算。在时刻t，单向递推可以依赖h₀及截至t的输入，不能依赖还没处理的未来输入。
+
+### 简单记忆模型让顺序的作用可见
+
+暂时把非线性向量转移换成标量线性规则hₜ=ρhₜ₋₁+xₜ，反复代入得到：
+
+$$
+h_T=\rho^Th_0+\sum_{t=1}^{T}\rho^{T-t}x_t.
+$$
+
+ρ=1/2、h₀=0时，输入(1,0)的终态为1/2，输入(0,1)却为1。这是另外的线性说明，不是tanh程序的精确表达式；它说明共享参数仍能让不同时间位置有不同影响。真实非线性状态不必无损记录全部过去输入。
+
+### 序列边界是一项建模决定
+
+将序列拆成两块，并把第一块终态传给第二块，在参数及全部相关状态不变时，会复现整段一次处理的确定性前向计算。在块边界重置状态，则换了计算。
+
+传递前向状态，也不等于传递跨块的微分图。训练实现可以保留状态数值，同时切断更早的导数历史；这样未必改变前向数值，却会改变训练梯度。[BPTT](/zh/catalogue/?q=bptt#bptt)会明确展示这个区别。
+
+<h2 id="implementation">观察四个状态与一个分块边界</h2>
+
+完整Python 3.12 / NumPy 1.26.4程序接收T乘D序列、H乘D输入矩阵、H乘H循环矩阵和一份合并偏置，返回新数组形式的全部状态及终态。输入、维度和幅度有界；空序列返回空历史与不变的初态。
+
+```python
+import numpy as np
+
+
+def bounded(value):
+    a=np.array(value,dtype=np.float64,copy=True)
+    if not np.isfinite(a).all() or np.any(np.abs(a)>8):raise ValueError('finite entries with magnitude at most 8 required')
+    return a
+
+
+def rnn(sequence,wx,wh,b,h0=None):
+    wx,wh,b=[bounded(v) for v in (wx,wh,b)]
+    if wx.ndim!=2 or not 1<=wx.shape[0]<=4 or not 1<=wx.shape[1]<=4:raise ValueError('bounded H by D input matrix required')
+    hsize,d=wx.shape
+    if wh.shape!=(hsize,hsize) or b.shape!=(hsize,):raise ValueError('recurrent matrix or bias shape mismatch')
+    x=bounded(sequence)
+    if x.ndim==1 and x.size==0:x=x.reshape(0,d)
+    if x.ndim!=2 or x.shape[1]!=d or len(x)>32:raise ValueError('bounded T by D sequence required')
+    h=np.zeros(hsize) if h0 is None else bounded(h0)
+    if h.shape!=(hsize,):raise ValueError('initial state must have H entries')
+    history=[]
+    for item in x:
+        h=np.tanh(wx@item+wh@h+b)
+        history.append(h.copy())
+    return np.array(history).reshape(len(x),hsize),h.copy()
+
+
+if __name__=='__main__':
+    x=[[1],[0],[-1],[2]];wx=[[.5],[-.5]];wh=[[.5,.25],[-.25,.5]];b=[0,.1]
+    states,last=rnn(x,wx,wh,b)
+    first,carry=rnn(x[:2],wx,wh,b);second,_=rnn(x[2:],wx,wh,b,carry)
+    reset_states=np.array([rnn([item],wx,wh,b)[1] for item in x])
+    print('states:',np.round(states,9).tolist())
+    print('readout h[0]-h[1]:',np.round(states[:,0]-states[:,1],9).tolist())
+    print('chunked state carry matches:',np.array_equal(states,np.concatenate((first,second))))
+    print('reset-each-step states:',np.round(reset_states,9).tolist())
+```
+
+实际输出：
+
+```text
+states: [[0.462117157, -0.379948962], [0.135237706, -0.202658887], [-0.448679626, 0.434037869], [0.708502052, -0.515954748]]
+readout h[0]-h[1]: [0.84206612, 0.337896593, -0.882717496, 1.2244568]
+chunked state carry matches: True
+reset-each-step states: [[0.462117157, -0.379948962], [0.0, 0.099667995], [-0.462117157, 0.537049567], [0.761594156, -0.71629787]]
+```
+
+第一步两个预激活为0.5和−0.4，状态为(tanh(0.5),tanh(−0.4))。第二步输入虽然为零，先前状态仍通过Wh贡献；若在该输入前重置，结果会变成(0,tanh(0.1))。所示差异来自记忆上下文，不是多给了一项输入特征。
+
+测试核对字面状态、分块的精确一致性、前缀因果性，并以有限差分检查初态导数；也覆盖空输入、形状不匹配及非有限值。T步前向需要O(T(HD+H²))计算，展示的历史占O(TH)空间；流式推理若不需要早先输出，只需保留当前H维状态。
+
+<h2 id="limitations">隐藏状态不自动成为有用记忆</h2>
+
+转移可能丢弃信息、饱和或放大敏感度。tanh限制输出坐标范围，却不保证长时间展开中的参数梯度良好；状态有界与导数有界是不同性质。
+
+本例无batch、只有一层。堆叠RNN中，一层接收较低层的当前时刻输出，以及本层的上一时刻隐藏状态，这是两条不同边；混淆层索引与时间索引，就改变了网络。固定API的`batch_first`改变输入/输出布局，不改变隐藏状态布局；dropout选项作用于循环层之间，最后一层后不加。本篇不实现这些额外模式。
+
+给短序列补零并继续递推，一般不等于在真实结尾停止；有状态分批也需要可靠对应数据流与隐藏状态。本程序没有掩码、打包序列或跨调用自动保存状态。
+
+本篇没有拟合参数，而是先建立正确前向机制，再添加训练目标；读出值不是概率，也不代表任务准确率。梯度、损失与评测属于模型规格的后续部分。
+
+<h2 id="exercises">什么跨过了边界？</h2>
+
+1. 展开四步会创建四份独立Wx与Wh吗？
+
+**答案1：** 不会，同一参数在四步复用。
+
+2. 要复现这里的前向计算，分块之间必须传递什么？
+
+**答案2：** 前块终态，同时保持参数不变且不遗漏其他相关状态。
+
+3. 输入为零，下一隐藏状态就一定为零吗？
+
+**答案3：** 不一定，循环项和偏置仍可贡献。
+
+4. 这个单向模型里，后来的输入能改变已经计算的状态吗？
+
+**答案4：** 若早先输入、初态与参数不变，就不能。
+
+<h2 id="research">区分时间状态与学习权重</h2>
+
+教材提供展开与参数共享形式，固定API提供具体递推和布局约定。本篇双单元网络、分块对比及数值检查为原创，没有复刻库实现或训练序列基准。
+
+继续阅读[参数共享](/zh/catalogue/?q=parameter-sharing#parameter-sharing)、[BPTT](/zh/catalogue/?q=bptt#bptt)和[LSTM](/zh/catalogue/?q=lstm#lstm)，了解共享权重怎样训练，以及门控转移怎样改变信息留存的路线。

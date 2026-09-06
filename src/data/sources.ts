@@ -1,6 +1,13 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["pytorch-gru-2-8", "GRU — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.GRU.html", "documentation", undefined, "2026-09-06", undefined],
+  ["cho-gated-encoder-decoder-2014", "Learning Phrase Representations using RNN Encoder–Decoder for Statistical Machine Translation — arXiv1406.1078v3", "Kyunghyun Cho; Bart van Merriënboer; Caglar Gulcehre; Dzmitry Bahdanau; Fethi Bougares; Holger Schwenk; Yoshua Bengio", "https://arxiv.org/pdf/1406.1078v3", "paper", 2014, "2026-09-06", undefined],
+  ["pytorch-lstm-2-8", "LSTM — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.LSTM.html", "documentation", undefined, "2026-09-06", undefined],
+  ["gers-forget-gates-2000", "Learning to Forget: Continual Prediction with LSTM — accepted manuscript", "Felix A. Gers; Jürgen Schmidhuber; Fred Cummins", "https://sferics.idsia.ch/pub/juergen/FgGates-NC.pdf", "paper", 2000, "2026-09-06", undefined],
+  ["hochreiter-lstm-1997", "Long Short-Term Memory", "Sepp Hochreiter; Jürgen Schmidhuber", "https://www.bioinf.jku.at/publications/older/2604.pdf", "paper", 1997, "2026-09-06", undefined],
+  ["pytorch-rnn-2-8", "RNN — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.RNN.html", "documentation", undefined, "2026-09-06", undefined],
+  ["dl-recurrent-networks", "Deep Learning — Chapter 10: Sequence Modeling: Recurrent and Recursive Nets", "Ian Goodfellow; Yoshua Bengio; Aaron Courville", "https://www.deeplearningbook.org/contents/rnn.html", "book", 2016, "2026-09-06", undefined],
   ["pytorch-maxpool-2-8", "MaxPool2d — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.MaxPool2d.html", "documentation", undefined, "2026-09-06", undefined],
   ["pytorch-avgpool-2-8", "AvgPool2d — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.AvgPool2d.html", "documentation", undefined, "2026-09-06", undefined],
   ["araujo-receptive-fields-2019", "Computing Receptive Fields of Convolutional Neural Networks", "André Araujo; Wade Norris; Jack Sim", "https://distill.pub/2019/computing-receptive-fields/", "paper", 2019, "2026-09-06", undefined],

@@ -1,0 +1,136 @@
+---
+{"topic": "rnn", "locale": "en", "title": "Recurrent neural networks: carry the state", "description": "Execute a two-unit recurrent layer, compare chunking with resets, and separate temporal state, parameters and causal information.", "kind": "concept", "level": "intermediate", "sources": ["dl-recurrent-networks", "pytorch-rnn-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Carry a state instead of restarting the calculation</h2>
+
+A sequence model receives a new value while retaining a state from earlier values. If the state is reset before every element, the same small network may still run without a shape error—but it has lost its recurrent context. If the state is carried into an unrelated sequence, it can mix information that should have been separated.
+
+[Deep Learning, Sections 10.1–10.2](https://www.deeplearningbook.org/contents/rnn.html) describes recurrence by unfolding a shared transition through time. The fixed [PyTorch 2.8 RNN documentation](https://docs.pytorch.org/docs/2.8/generated/torch.nn.RNN.html) describes an Elman-style recurrence with tanh or ReLU. This chapter implements one tanh layer, keeping state values, trainable parameters and optional output readout distinct.
+
+<h2 id="theory">The same transition receives a different state each time</h2>
+
+For an input column vector xₜ with D features and hidden state hₜ with H features, use:
+
+$$
+a_t=W_xx_t+W_hh_{t-1}+b,\qquad
+h_t=\tanh(a_t),\qquad
+y_t=Vh_t+c.
+$$
+
+Tanh acts coordinate by coordinate. Wx has shape H by D, Wh is H by H, and b has H entries. The optional readout V maps hidden features to the desired output space. Our program returns hidden states; its displayed readout simply subtracts the second hidden coordinate from the first.
+
+The transition has HD+H²+H parameters, independent of sequence length. Hidden activations change at every step even when parameters stay fixed. The PyTorch interface uses separate input and recurrent bias vectors; the combined bias above describes the same forward affine expression when their sum equals b, but is not the same parameter-count convention.
+
+Write Fθ(h,x) for the transition. Unfolding two steps gives:
+
+$$
+h_2=F_\theta(F_\theta(h_0,x_1),x_2).
+$$
+
+The two appearances of θ refer to shared parameters. This is a finite directed acyclic computation when unfolded, even though the compact diagram has a recurrent edge. At time t, a forward-only recurrence can depend on h₀ and inputs through t, but not on a future input that has not been processed.
+
+### A simple memory model makes the role of order visible
+
+Temporarily replace the nonlinear vector transition by the scalar linear rule hₜ=ρhₜ₋₁+xₜ. Repeated substitution gives:
+
+$$
+h_T=\rho^Th_0+\sum_{t=1}^{T}\rho^{T-t}x_t.
+$$
+
+For ρ=1/2 and h₀=0, inputs (1,0) yield final state 1/2, whereas (0,1) yield one. This is a separate linear illustration, not an exact expression for the tanh program. It shows how shared parameters can still give different influence to different time positions. An actual nonlinear state need not be a lossless record of all earlier inputs.
+
+### A sequence boundary is a modeling decision
+
+Splitting a sequence into two chunks while carrying the final state of the first chunk reproduces the same deterministic forward computation as processing it in one pass, provided the parameters and all relevant state remain unchanged. Resetting the state at the chunk boundary computes something else.
+
+Forward state carry is also different from carrying a differentiation graph across chunks. A training implementation may preserve state values while detaching their earlier derivative history. That affects training gradients without necessarily changing the forward numbers; [BPTT](/en/catalogue/?q=bptt#bptt) makes the distinction explicit.
+
+<h2 id="implementation">Inspect four states and a chunk boundary</h2>
+
+The complete Python 3.12 / NumPy 1.26.4 program accepts a T-by-D sequence, H-by-D input matrix, H-by-H recurrent matrix and one combined bias. It returns all states and the final state as fresh arrays. Inputs, dimensions and magnitudes are bounded; an empty sequence returns an empty history and the unchanged initial state.
+
+```python
+import numpy as np
+
+
+def bounded(value):
+    a=np.array(value,dtype=np.float64,copy=True)
+    if not np.isfinite(a).all() or np.any(np.abs(a)>8):raise ValueError('finite entries with magnitude at most 8 required')
+    return a
+
+
+def rnn(sequence,wx,wh,b,h0=None):
+    wx,wh,b=[bounded(v) for v in (wx,wh,b)]
+    if wx.ndim!=2 or not 1<=wx.shape[0]<=4 or not 1<=wx.shape[1]<=4:raise ValueError('bounded H by D input matrix required')
+    hsize,d=wx.shape
+    if wh.shape!=(hsize,hsize) or b.shape!=(hsize,):raise ValueError('recurrent matrix or bias shape mismatch')
+    x=bounded(sequence)
+    if x.ndim==1 and x.size==0:x=x.reshape(0,d)
+    if x.ndim!=2 or x.shape[1]!=d or len(x)>32:raise ValueError('bounded T by D sequence required')
+    h=np.zeros(hsize) if h0 is None else bounded(h0)
+    if h.shape!=(hsize,):raise ValueError('initial state must have H entries')
+    history=[]
+    for item in x:
+        h=np.tanh(wx@item+wh@h+b)
+        history.append(h.copy())
+    return np.array(history).reshape(len(x),hsize),h.copy()
+
+
+if __name__=='__main__':
+    x=[[1],[0],[-1],[2]];wx=[[.5],[-.5]];wh=[[.5,.25],[-.25,.5]];b=[0,.1]
+    states,last=rnn(x,wx,wh,b)
+    first,carry=rnn(x[:2],wx,wh,b);second,_=rnn(x[2:],wx,wh,b,carry)
+    reset_states=np.array([rnn([item],wx,wh,b)[1] for item in x])
+    print('states:',np.round(states,9).tolist())
+    print('readout h[0]-h[1]:',np.round(states[:,0]-states[:,1],9).tolist())
+    print('chunked state carry matches:',np.array_equal(states,np.concatenate((first,second))))
+    print('reset-each-step states:',np.round(reset_states,9).tolist())
+```
+
+Actual output:
+
+```text
+states: [[0.462117157, -0.379948962], [0.135237706, -0.202658887], [-0.448679626, 0.434037869], [0.708502052, -0.515954748]]
+readout h[0]-h[1]: [0.84206612, 0.337896593, -0.882717496, 1.2244568]
+chunked state carry matches: True
+reset-each-step states: [[0.462117157, -0.379948962], [0.0, 0.099667995], [-0.462117157, 0.537049567], [0.761594156, -0.71629787]]
+```
+
+At the first step, the two preactivations are 0.5 and −0.4, so the hidden state is (tanh(0.5),tanh(−0.4)). At the second step, the input is zero, yet the previous state contributes through Wh. Resetting before that input would instead yield (0,tanh(0.1)); the displayed difference is genuine remembered context, not an extra input feature.
+
+Tests check literal states, exact chunk equivalence, prefix causality and initial-state derivatives against finite differences. They also cover empty input, shape mismatches and nonfinite values. A T-step forward pass costs O(T(HD+H²)); the displayed history uses O(TH) storage. Streaming inference can retain only the current H-dimensional state when earlier outputs are not required.
+
+<h2 id="limitations">A hidden state is not automatically useful memory</h2>
+
+The transition can discard information, saturate or amplify sensitivity. Tanh bounds its output coordinates, but that alone does not guarantee well-behaved parameter gradients through a long unrolled sequence. Bounded states and bounded derivatives are different properties.
+
+The example is unbatched and single-layer. In a stacked RNN, a layer receives the lower layer's current-time output and its own previous-time hidden state. Those are different edges; confusing layer index with time index changes the network. The fixed API's `batch_first` changes input/output layout, not the hidden-state layout, and its dropout option applies between recurrent layers except after the last layer. We do not implement these additional modes.
+
+Padding a shorter sequence and continuing transitions is not generally equivalent to stopping at its true end. A stateful batching scheme also needs a reliable mapping between streams and hidden states. The program has no masking, packed sequences or automatic persistence across calls.
+
+No parameters are fitted here. The point is to establish the correct forward mechanism before adding a training objective; the readout values are not probabilities or task-accuracy claims. Gradients, losses and evaluation belong to the next parts of the model specification.
+
+<h2 id="exercises">What crosses the boundary?</h2>
+
+1. Does a four-step unrolling create four independent copies of Wx and Wh?
+
+**Answer 1:** No. The same parameters are reused at all four steps.
+
+2. What must be passed between chunks to reproduce this forward calculation?
+
+**Answer 2:** The preceding chunk's final hidden state, with unchanged parameters and no omitted relevant state.
+
+3. Does a zero input imply a zero next hidden state?
+
+**Answer 3:** No. The recurrent term and bias can still contribute.
+
+4. Can a later input change a previously computed state in this forward-only model?
+
+**Answer 4:** No, if the earlier inputs, initial state and parameters are unchanged.
+
+<h2 id="research">Separate temporal state from learned weights</h2>
+
+The textbook supplies the unrolling and parameter-sharing formulation. The fixed API supplies a concrete recurrence and layout conventions. Our two-unit network, chunk comparison and numerical checks are original; no library implementation or trained sequence benchmark was reproduced.
+
+Continue with [parameter sharing](/en/catalogue/?q=parameter-sharing#parameter-sharing), [BPTT](/en/catalogue/?q=bptt#bptt) and [LSTM](/en/catalogue/?q=lstm#lstm). These explain how shared weights are trained and how gated transitions change the route by which state information persists.

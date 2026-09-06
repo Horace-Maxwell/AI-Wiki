@@ -1,0 +1,151 @@
+---
+{"topic": "gru", "locale": "zh", "title": "GRU：两扇门与两种公式", "description": "用相同参数、精确预激活和完整状态雅可比检查，对比前置与后置重置GRU。", "kind": "concept", "level": "advanced", "sources": ["cho-gated-encoder-decoder-2014", "pytorch-gru-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">只有两扇门，公式仍要看清</h2>
+
+GRU使用一个隐藏状态向量和两个sigmoid门：更新门混合旧状态与候选，重置门改变旧信息进入候选的方式。它没有LSTM那样独立的单元状态向量，但较小的状态接口不代表所有GRU实现都相同。
+
+[Cho等人的2014年论文第2.3节、式5—8](https://arxiv.org/pdf/1406.1078v3)把重置操作放在循环矩阵乘法前；固定的[PyTorch 2.8 GRU文档](https://docs.pytorch.org/docs/2.8/generated/torch.nn.GRU.html)明确采用另一种候选计算，并解释其差异。本篇实现两种约定，让检查点复现能按方程核对，而不只看GRU这个名字。
+
+<h2 id="theory">这里的更新门表示保留比例</h2>
+
+对重置门r和更新门z，计算当前输入xₜ与前一隐藏状态hₜ₋₁的仿射函数：
+
+$$
+q_t=\sigma(W_{iq}x_t+b_{iq}+W_{hq}h_{t-1}+b_{hq}),\qquad q\in\{r,z\}.
+$$
+
+向量门与向量相乘时，采用逐坐标操作。本约定中，z接近1保留更多旧状态；某些描述用互补的门表示写入量，因此只看门名，不能知道哪个系数乘哪个项。
+
+aₜ表示候选的输入侧仿射项，U为循环矩阵，bₕ为循环偏置，两种候选公式是：
+
+$$
+n_t^{\mathrm{before}}=\tanh\!\left(a_t+U(r_t\odot h_{t-1})+b_h\right),\qquad
+n_t^{\mathrm{after}}=\tanh\!\left(a_t+r_t\odot(Uh_{t-1}+b_h)\right).
+$$
+
+before、after分别表示在循环仿射计算前后重置。原论文展示的是没有显式偏置项的前置形式；上面的扩展偏置记法来自固定API文档中的对比，PyTorch采用后置。对角重置乘法一般不与稠密循环矩阵交换，偏置位置也不同；有循环偏置时，标量例子也会不同。
+
+### 两个坐标，就能看出明显差别
+
+令h=(1,2)、r=(1/4,3/4)、z=(1/2,1/2)，输入候选项和循环偏置均为零，U交换两个坐标。前置重置先得到(1/4,3/2)，再交换为(3/2,1/4)；后置重置先把h交换为(2,1)，再门控为(1/2,3/4)。还没混合状态，tanh接收的值就不同了。
+
+最后状态分别约为(0.952574127,1.122459331)和(0.731058579,1.317574476)。相同数值权重与门值没有复现同一个单元。本例初态第二坐标为2，不声称任意初态都已经在tanh范围内。
+
+### 直接保留项不是完整雅可比
+
+无论选择哪个候选n，更新与完整隐藏状态雅可比为：
+
+$$
+h_t=z_t\odot h_{t-1}+(1-z_t)\odot n_t,\qquad
+J_t=\operatorname{diag}(z_t)
++\operatorname{diag}(h_{t-1}-n_t)D_z
++\operatorname{diag}(1-z_t)D_n.
+$$
+
+Dz、Dn分别是z、n对前一隐藏状态的导数。第一项是直接保留路线，其他项来自乘积法则。Dn必须按所选重置位置求导，并计入r对h的依赖；一般单元中把门当常数，会漏掉这些项。
+
+固定在[0,1]内的门值时，每个输出坐标处于旧状态与候选值之间。如果初态逐坐标在[−1,1]，tanh候选与混合就能在实数算术中保持该区间。状态有界，不等于参数或前态的全部导数有界。
+
+<h2 id="implementation">返回候选，也返回完整导数</h2>
+
+完整Python 3.12 / NumPy 1.26.4程序按r、z、n排列参数块，使用分开的输入/循环偏置及列向量；返回候选预激活与完整状态雅可比。输入与参数形状经过检查，重置位置可以明确指定，否则采用声明的后置默认值。
+
+例子将门权重设零，选择偏置使sigmoid产生r=(1/4,3/4)、z=(1/2,1/2)，但仍正常执行门计算；最后一个循环权重块是坐标交换矩阵。
+
+```python
+import numpy as np
+
+
+def bounded(value):
+    a=np.array(value,dtype=np.float64,copy=True)
+    if not np.isfinite(a).all() or np.any(np.abs(a)>8):raise ValueError('finite entries with magnitude at most 8 required')
+    return a
+
+
+def sigmoid(a):
+    a=np.asarray(a,dtype=float);out=np.empty_like(a);positive=a>=0
+    out[positive]=1/(1+np.exp(-a[positive]));e=np.exp(a[~positive]);out[~positive]=e/(1+e)
+    return out
+
+
+def gru(x,h,wi,wh,bi,bh,mode='after'):
+    x,h,wi,wh,bi,bh=[bounded(v) for v in (x,h,wi,wh,bi,bh)]
+    if x.ndim!=1 or h.ndim!=1 or not 1<=len(x)<=4 or not 1<=len(h)<=4:raise ValueError('bounded feature/state vectors required')
+    size=len(h)
+    if wi.shape!=(3*size,len(x)) or wh.shape!=(3*size,size) or bi.shape!=(3*size,) or bh.shape!=(3*size,):raise ValueError('r,z,n parameter shapes required')
+    if mode not in ('before','after'):raise ValueError('reset mode must be before or after')
+    affine=wi@x+bi+wh@h+bh;r=sigmoid(affine[:size]);z=sigmoid(affine[size:2*size])
+    dr=np.diag(r*(1-r))@wh[:size];dz=np.diag(z*(1-z))@wh[size:2*size]
+    un=wh[2*size:];recurrent_bias=bh[2*size:];incoming=wi[2*size:]@x+bi[2*size:]
+    if mode=='before':
+        pre=incoming+un@(r*h)+recurrent_bias
+        dpre=un@(np.diag(r)+np.diag(h)@dr)
+    else:
+        rec=un@h+recurrent_bias;pre=incoming+r*rec
+        dpre=np.diag(r)@un+np.diag(rec)@dr
+    candidate=np.tanh(pre);dn=np.diag(1-candidate*candidate)@dpre
+    new_h=z*h+(1-z)*candidate
+    jac=np.diag(z)+np.diag(h-candidate)@dz+np.diag(1-z)@dn
+    return dict(h=new_h,r=r,z=z,candidate=candidate,pre=pre,jacobian=jac)
+
+
+if __name__=='__main__':
+    wi=np.zeros((6,1));wh=np.zeros((6,2));wh[4:]=[[0,1],[1,0]]
+    bi=np.array([-np.log(3),np.log(3),0,0,0,0]);bh=np.zeros(6)
+    for mode in ('before','after'):
+        result=gru([0],[1,2],wi,wh,bi,bh,mode)
+        print(mode,'reset:',np.round(result['r'],6).tolist(),'update:',result['z'].tolist())
+        print('candidate preactivation:',result['pre'].tolist(),'new state:',np.round(result['h'],9).tolist())
+        print('state Jacobian:',np.round(result['jacobian'],9).tolist())
+```
+
+实际输出：
+
+```text
+before reset: [0.25, 0.75] update: [0.5, 0.5]
+candidate preactivation: [1.5, 0.25] new state: [0.952574127, 1.122459331]
+state Jacobian: [[0.5, 0.06776499], [0.117501856, 0.5]]
+after reset: [0.25, 0.75] update: [0.5, 0.5]
+candidate preactivation: [0.5, 0.75] new state: [0.731058579, 1.317574476]
+state Jacobian: [[0.5, 0.098305967], [0.223719678, 0.5]]
+```
+
+测试核对字面预激活与状态、一个标量循环偏置反例，并在非零循环门权重下，用有限差分核对两种完整雅可比；也检查合法初态下的有界区间，拒绝形状、模式与非有限输入错误。
+
+普通向量GRU单步为O(H(D+H))计算；本程序还构造稠密状态雅可比，可增加O(H³)计算和O(H²)空间，因此隐藏宽度限制为4。代码保存两份偏置，参数数目为3HD+3H²+6H；没有实现batch、堆叠层、序列打包或训练优化器。
+
+<h2 id="limitations">重置候选，不是擦除全部路线</h2>
+
+即使重置门让候选忽略循环内容，更新式仍能通过z保留旧h。候选为零、z为一半时，新状态仍是旧状态的一半。“重置”描述候选内部操作，不是无条件重置全部状态。
+
+改变门约定而不转换完整方程，可能反转某参数的含义，或悄悄改变模型。一般不能把前置重置检查点原样放进后置单元，就期待一致结果；偏置、门顺序与矩阵朝向也要检查。
+
+sigmoid、tanh可能数值饱和。门接近1可以提供有用保留路线，但依赖隐藏状态的门导数和循环候选导数仍影响总梯度。长序列训练还需要损失、BPTT政策、初始化和验证。
+
+所引论文研究特定编码器—解码器及翻译设置，文档定义软件操作；本篇双坐标对比不是GRU与LSTM、或不同框架之间的性能比较。
+
+<h2 id="exercises">放在什么操作前后？</h2>
+
+1. 本更新约定中，z接近1偏向旧状态还是候选？
+
+**答案1：** 旧状态。
+
+2. 交换例子的前置重置产生哪些候选预激活？
+
+**答案2：** (3/2,1/4)。
+
+3. 相同数值的后置重置产生哪些预激活？
+
+**答案3：** (1/2,3/4)。
+
+4. diag(z)单独就是一般GRU的完整状态雅可比吗？
+
+**答案4：** 不是，门与候选都依赖前态，还需Dz和Dn两项。
+
+<h2 id="research">从候选方程开始谈复现</h2>
+
+本篇核对了2014年9月3日的固定v3论文与固定PyTorch 2.8方程，包括重置顺序说明。双模式实现、交换/偏置反例、乘积法则雅可比及测试均为原创，没有复现翻译实验或复制框架内核。
+
+继续阅读[LSTM](/zh/catalogue/?q=lstm#lstm)比较状态接口，再用[BPTT](/zh/catalogue/?q=bptt#bptt)沿重复单元训练。相似门名不足以证明两个循环模型计算同一函数。

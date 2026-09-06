@@ -1,0 +1,147 @@
+---
+{"topic":"lstm","locale":"zh","title":"LSTM：保留、写入与读出","description":"执行现代标量LSTM及完整状态雅可比，区分直接记忆路径、完整梯度和历史变体。","kind":"concept","level":"advanced","sources":["hochreiter-lstm-1997","gers-forget-gates-2000","pytorch-lstm-2-8"],"version":1,"review":"checked","reviewRecord":"lstm","reviewedAt":"2026-09-06","reviewMethod":"Codex single-agent authored technical review: cited primary-source scope, explicit assumptions, original calculations and counterexamples, runnable tests and bilingual review; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">保存单元状态，再决定露出多少</h2>
+
+LSTM维持两个相关状态：单元状态c和可见隐藏状态h。门决定旧内容保留多少、新内容写入多少，以及通过h露出多少。把c与压缩后的输出分开，为信息和导数提供了一条特定路线，但不保证无限长的有用记忆。
+
+[Hochreiter与Schmidhuber的1997年论文第4节](https://www.bioinf.jku.at/publications/older/2604.pdf)描述带输入/输出门及固定自连接的加法记忆单元。遗忘门属于后续发展，包括[Gers、Schmidhuber与Cummins于2000年接受发表的稿件](https://sferics.idsia.ch/pub/juergen/FgGates-NC.pdf)。本篇实现与固定[PyTorch 2.8 LSTM文档](https://docs.pytorch.org/docs/2.8/generated/torch.nn.LSTM.html)门方程一致的现代无窥孔、无投影形式，不重建1997架构的每个细节。
+
+<h2 id="theory">三扇门，一个候选值</h2>
+
+输入门i、遗忘门f、输出门o使用sigmoid，候选g使用tanh。共享权重，每个仿射变换采用一份合并偏置：
+
+$$
+q_t=\sigma(W_qx_t+U_qh_{t-1}+b_q),\quad q\in\{i,f,o\},\qquad
+g_t=\tanh(W_gx_t+U_gh_{t-1}+b_g).
+$$
+
+实数算术中，门的逐坐标值介于零和一之间，由当前输入与前一隐藏状态计算，不是预先指定的二元开关。候选值表示拟写入内容，把四者全部称作sigmoid门并不准确。
+
+状态更新为：
+
+$$
+c_t=f_t\odot c_{t-1}+i_t\odot g_t,\qquad
+h_t=o_t\odot\tanh(c_t).
+$$
+
+第一项保留内容，第二项加入内容。输入门与遗忘门独立参数化，不要求两者之和为1。单元状态可超出tanh范围，可见h则经过压缩与门控；输出门可以隐藏内容，却不立刻从c中删除它。
+
+### 直接单元路线只是导数的一条路线
+
+在无窥孔形式中，对单步单元更新求前一单元值的导数时，先固定前一隐藏状态。标量单元的直接路线为：
+
+$$
+\left.\frac{\partial c_t}{\partial c_{t-1}}\right|_{h_{t-1}\ \mathrm{fixed}}=f_t,
+\qquad P_{\mathrm{direct}}=\prod_{t=1}^{T}f_t,
+\qquad
+c_T=f^Tc_0+ig\frac{1-f^T}{1-f}\quad(0<f<1).
+$$
+
+fixed表示固定前一h，direct表示直接单元路线；最后的闭式还额外假设门与候选恒定，由展开仿射递推得到，不是一般LSTM的完整解。遗忘门接近1时，这条路可能更好地保留梯度，但小于1的值反复相乘，仍会衰减。
+
+对完整状态而言，h与c相连：门依赖h，h又依赖更早的c，完整雅可比必须包含额外路线。标量程序中新c对旧h的导数为c f′+g i′+i g′，输出导数还包含o′及tanh斜率。将所得二乘二雅可比相乘，才能检查完整状态敏感度，而不只是直接单元乘积。
+
+<h2 id="implementation">能写出精确递推的恒定门例子</h2>
+
+完整Python 3.12程序实现标量单元，包含四个输入权重、四个循环权重、四个合并偏置，按i、f、g、o排列；返回全部门值和状态顺序为(h,c)的解析雅可比。序列运行器同时传递两个状态，并合成雅可比。
+
+全部输入和循环权重设零，偏置为(0,log3,log3,0)，初态为零，则i=o=1/2、f=3/4、g=4/5。每步保留c的四分之三，再加2/5，前三个单元值为2/5、7/10、37/40。这些门确实由sigmoid/tanh计算，不是直接填写的输出。
+
+```python
+import math
+
+
+def scalar(x):
+    if type(x) not in (int,float) or not math.isfinite(x) or abs(x)>32:raise ValueError('finite scalar with magnitude at most 32 required')
+    return float(x)
+
+
+def sigmoid(x):
+    if x>=0:return 1/(1+math.exp(-x))
+    e=math.exp(x);return e/(1+e)
+
+
+def cell(x,h,c,wi,wh,bias):
+    x,h,c=[scalar(v) for v in (x,h,c)]
+    wi,wh,bias=[tuple(scalar(v) for v in row) for row in (wi,wh,bias)]
+    if any(len(row)!=4 for row in (wi,wh,bias)):raise ValueError('four coefficients in i,f,g,o order required')
+    a=[u*x+v*h+b for u,v,b in zip(wi,wh,bias)]
+    i,f,g,o=sigmoid(a[0]),sigmoid(a[1]),math.tanh(a[2]),sigmoid(a[3])
+    new_c=f*c+i*g;t=math.tanh(new_c);new_h=o*t
+    di=i*(1-i)*wh[0];df=f*(1-f)*wh[1];dg=(1-g*g)*wh[2];do=o*(1-o)*wh[3]
+    dc_dh=c*df+g*di+i*dg;read=o*(1-t*t)
+    jacobian=[[t*do+read*dc_dh,read*f],[dc_dh,f]]
+    return dict(h=new_h,c=new_c,i=i,f=f,g=g,o=o,jacobian=jacobian)
+
+
+def run(inputs,wi,wh,bias,h0=0,c0=0):
+    if not 1<=len(inputs)<=32:raise ValueError('1 through 32 time steps required')
+    h,c=h0,c0;history=[];total=[[1.,0.],[0.,1.]]
+    for x in inputs:
+        state=cell(x,h,c,wi,wh,bias);j=state['jacobian']
+        total=[[sum(j[a][k]*total[k][b] for k in range(2)) for b in range(2)] for a in range(2)]
+        history.append(state);h,c=state['h'],state['c']
+    return history,total
+
+
+if __name__=='__main__':
+    biases=[0,math.log(3),math.log(3),0]
+    history,jac=run([0,0,0],[0]*4,[0]*4,biases)
+    for t,state in enumerate(history,1):
+        print('step:',t,'i,f,g,o:',*[f'{state[k]:.6f}' for k in ('i','f','g','o')],
+              'c,h:',f'{state["c"]:.9f}',f'{state["h"]:.9f}')
+    print('dc3/dc0:',f'{jac[1][1]:.9f}','dh3/dc0:',f'{jac[0][1]:.9f}')
+    print('twenty-step direct retention:',f'{(.75**20):.9f}')
+```
+
+实际输出：
+
+```text
+step: 1 i,f,g,o: 0.500000 0.750000 0.800000 0.500000 c,h: 0.400000000 0.189974481
+step: 2 i,f,g,o: 0.500000 0.750000 0.800000 0.500000 c,h: 0.700000000 0.302183889
+step: 3 i,f,g,o: 0.500000 0.750000 0.800000 0.500000 c,h: 0.925000000 0.364127103
+dc3/dc0: 0.421875000 dh3/dc0: 0.099065913
+twenty-step direct retention: 0.003171212
+```
+
+由于本次门独立于前态，dc₃/dc₀=(3/4)³=27/64；到达h₃的导数还受输出门和tanh影响，因此更小。二十步后，直接保留量仅约0.003171212；加法状态并不会消除反复遗忘的影响。
+
+测试核对字面单元值与闭式，并在非零循环门权重下，以有限差分检查单步和多步完整状态雅可比；也检查有界输入与形状契约。稳定标量sigmoid避免大正负预激活导致溢出，但浮点饱和仍可能让门被舍入到端点。
+
+标量运行需要O(T)计算和O(T)历史。隐藏宽H、输入宽D的向量单元有四个H乘D和四个H乘H变换，加上偏置，计算为O(T H(D+H))，常数比简单RNN更大。分离偏置或投影实现的参数数目与状态形状有所不同。
+
+<h2 id="limitations">记忆路线不是完整学习保证</h2>
+
+输入门近乎关闭可能阻碍有效写入，输出门近乎关闭可能让损失看不见存储内容；sigmoid饱和导数也可能使门参数难以更新。较大的循环权重会引入额外梯度路线，所以门值有界不等于所有状态或参数导数都受控。
+
+重置状态必须符合序列边界。只传h、不传c，不能复现同样的LSTM续算；截断训练时切断任一状态，会改变BPTT路径。本恒定门前向例子不实现参数学习或截断调度。
+
+窥孔变体让门依赖单元值，投影变体可以让h与c宽度不同，需要修改导数与形状处理。本程序是所声明形式的小型有界标量实现，不声称框架全功能兼容。
+
+原论文和后续论文的结果属于各自训练流程；这里用它们区分架构发展，不声称复现基准，也不为现代LSTM给出普遍记忆时长。
+
+<h2 id="exercises">存着、忘了，还是暂时藏起来？</h2>
+
+1. 恒定门例子的前三个单元值是什么？
+
+**答案1：** 2/5、7/10、37/40。
+
+2. 该例dc₃/dc₀是多少？
+
+**答案2：** 27/64，因为门不依赖前态。
+
+3. 输出门关闭，一定立刻擦除单元状态吗？
+
+**答案3：** 不一定。它隐藏可见输出，单元更新另有保留与写入项。
+
+4. 遗忘门乘积总是一般LSTM的完整导数吗？
+
+**答案4：** 不是，门与候选对隐藏状态的依赖还会产生额外路线。
+
+<h2 id="research">复现之前，先说明变体</h2>
+
+1997年的记忆单元、后续遗忘门研究和固定现代API是三份不同参考。本篇标量代码、恒定门计算及完整状态导数审计均为原创，没有复制或复现来源插图、训练算法及实验结果。
+
+继续阅读[BPTT](/zh/wiki/bptt/)了解沿状态图训练，再用[GRU](/zh/wiki/gru/)比较只有一个状态向量的门控递推。不同名称的门是否可互换，要先看实际公式。

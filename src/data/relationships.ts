@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "gru": ["rnn", "sigmoid-tanh", "bptt"],
+  "lstm": ["rnn", "bptt", "sigmoid-tanh"],
+  "bptt": ["rnn", "backpropagation", "parameter-sharing"],
+  "rnn": ["parameter-sharing", "forward-pass"],
   "pooling": ["convolution", "backpropagation"],
   "receptive-fields": ["convolution", "chain-rule"],
   "embedding-layers": ["parameter-sharing", "matrix-multiplication"],
@@ -290,6 +294,15 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["gru", "parameter-sharing"],
+  ["lstm", "vanishing-gradients"],
+  ["lstm", "gru"],
+  ["bptt", "exploding-gradients"],
+  ["bptt", "vanishing-gradients"],
+  ["bptt", "gradient-clipping"],
+  ["rnn", "gru"],
+  ["rnn", "lstm"],
+  ["rnn", "bptt"],
   ["pooling", "equivariant-networks"],
   ["receptive-fields", "convolution"],
   ["receptive-fields", "skip-connections"],
