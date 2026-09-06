@@ -38,3 +38,7 @@
 下一组按清单：initialization、xavier-initialization、he-initialization、vanishing-gradients。初始化讲打破对称与随机种子/分布的区别；Xavier明确线性化、独立、零均值、fan_in/fan_out及折中；He明确ReLU二阶矩不是方差，前向/反向与模式；梯度消失用链式乘积和奇异值路径，不将单层斜率当整个网络保证。先查已存source id与正文，避免重复激活总览/随机种子/本组；独立算例和适用论文位置仍需准备。
 
 下一组来源发现（本轮只核对PMLR题录/摘要，尚未读论文推导）：Glorot/Bengio2010，PMLR9:249–256，https://proceedings.mlr.press/v9/glorot10a.html，原PDF链接http://proceedings.mlr.press/v9/glorot10a/glorot10a.pdf。页面BibTeX会议May13–15与RIS日期2010/03/31不同，不要编具体发表日。Pascanu/Mikolov/Bengio2013，PMLR28(3):1310–1318，https://proceedings.mlr.press/v28/pascanu13.html；梯度链和充分条件需读正文，摘要只作发现线索。He2015已有source id，其第2.2节初始化推导仍待新篇细读，当前ReLU篇只用第2.1节。
+
+2026-09-06：第六组完成，全站274主题/548正文，第6批24/50。严格渲染通过后才集成。He初稿补齐实际Gaussian sampler，不把moment审计冒充初始化器；sigmoid链公式使用纯数学条件，避免英文说明留在中文公式。下一组：exploding-gradients、gradient-clipping、minibatches、epochs-steps。梯度爆炸区分矩阵方向与有限步放大；裁剪区分global norm/value/逐层，不能冒称修复已溢出的梯度；小批量讲无偏条件、方差和不放回相关性；epoch/step讲batch尾部、drop_last、梯度累积与优化器步数。新例子尚待准备。
+
+后续可复用的已读来源：pascanu-rnn-gradients-2013官方PDF第1—2.1节已读梯度乘积；梯度裁剪方案第3节本组未细读，须新篇核验。D2L第5.4.1.2有放大例子，但不能用一次随机矩阵大数输出代替方向/范数分析。小批量与epoch/step应另外查优化教材及固定数据加载器文档，不按某个框架默认值推成通用定义。

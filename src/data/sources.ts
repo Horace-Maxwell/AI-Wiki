@@ -1,6 +1,9 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["pascanu-rnn-gradients-2013", "On the difficulty of training recurrent neural networks", "Razvan Pascanu; Tomas Mikolov; Yoshua Bengio", "https://proceedings.mlr.press/v28/pascanu13.pdf", "paper", 2013, "2026-09-06", undefined],
+  ["glorot-bengio-initialization-2010", "Understanding the difficulty of training deep feedforward neural networks", "Xavier Glorot; Yoshua Bengio", "https://proceedings.mlr.press/v9/glorot10a/glorot10a.pdf", "paper", 2010, "2026-09-06", undefined],
+  ["d2l-numerical-initialization", "Numerical Stability and Initialization — Dive into Deep Learning 1.0.3", "D2L authors", "https://d2l.ai/chapter_multilayer-perceptrons/numerical-stability-and-init.html", "book", 2023, "2026-09-06", undefined],
   ["pytorch-bce-logits-2-8", "BCEWithLogitsLoss — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.BCEWithLogitsLoss.html", "documentation", undefined, "2026-09-06", undefined],
   ["cybenko-universal-approximation-1989", "Approximation by Superpositions of a Sigmoidal Function", "George Cybenko", "https://web.njit.edu/~usman/courses/cs675_fall20/10.1.1.441.7873.pdf", "paper", 1989, "2026-09-06", undefined],
   ["dl-feedforward-networks", "Deep Learning — Chapter 6: Deep Feedforward Networks", "Ian Goodfellow; Yoshua Bengio; Aaron Courville", "https://www.deeplearningbook.org/contents/mlp.html", "book", 2016, "2026-09-06", undefined],

@@ -1,0 +1,149 @@
+---
+{"topic": "he-initialization", "locale": "zh", "title": "He初始化：保持正确的矩", "description": "推导整流二阶矩缩放，用精确符号枚举区分方差，并检查反向零点概率原子的例外。", "kind": "concept", "level": "intermediate", "sources": ["he-rectifier-initialization", "glorot-bengio-initialization-2010"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">ReLU丢掉一半平方信号，不是一半方差</h2>
+
+对称的预激活在分布上平等对待正负两侧。ReLU丢弃负侧，因此响应平方保留预激活的一半二阶矩。但响应现在有正均值，所以方差小于二阶矩。混淆二者，就会丢掉He初始化中因子2的来由。
+
+[He等人的ICCV2015论文第2.2节](https://www.cv-foundation.org/openaccess/content_iccv_2015/papers/He_Delving_Deep_into_ICCV_2015_paper.pdf#page=4)明确区分平方的期望与方差。[Glorot和Bengio的2010年论文第4.2.1节](https://proceedings.mlr.press/v9/glorot10a/glorot10a.pdf#page=5)提供线性化比较。先读[ReLU](/zh/wiki/relu/)、[期望与方差](/zh/wiki/expectation-variance/)和[Xavier初始化](/zh/catalogue/?q=xavier-initialization#xavier-initialization)。
+
+<h2 id="theory">追踪激活前后的二阶矩</h2>
+
+设Z的分布关于零对称，二阶矩有限。令H=ReLU(Z)，则：
+
+$$
+\mathbb E[H^2]=\frac12\mathbb E[Z^2],\qquad
+\mathbb E[H]=\frac12\mathbb E[|Z|],\qquad
+\operatorname{Var}(H)=\frac12\mathbb E[Z^2]-\frac14\bigl(\mathbb E[|Z|]\bigr)^2.
+$$
+
+正负值贡献相同的平方质量，零不贡献平方。因此，即使零点存在概率质量，第一个恒等式也成立。Z为标准正态时，H二阶矩为1/2，均值为1/√(2π)，方差为1/2−1/(2π)，它们是不同数字。
+
+再令预激活Z=ΣWᵢXᵢ，偏置为零，fan为n。假设权重独立、零均值、方差v，与输入独立，交叉项为零，输入有共同二阶矩q，于是E[Z²]=nvq。在这个设定下，对称权重使Z具有所需对称性。经过ReLU：
+
+$$
+q_{\mathrm{out}}=\frac{nv}{2}\,q_{\mathrm{in}},\qquad
+v_{\mathrm{He}}=\frac2n,\qquad
+\operatorname{std}(W)=\sqrt{\frac2n}.
+$$
+
+2/n是方差，√(2/n)是标准差。原论文的前向初始化选择具有该方差的零均值高斯分布。这个等式针对初始化模型中的激活二阶矩，没有让ReLU激活变成零均值，也不会在训练产生相关性后自动成立。
+
+### 固定负斜率会改变倍数
+
+对正侧取z、负侧取az的rₐ(z)，由对称性得到：
+
+$$
+\mathbb E[r_a(Z)^2]=\frac{1+a^2}{2}\mathbb E[Z^2],\qquad
+v=\frac2{n(1+a^2)}.
+$$
+
+a=0是ReLU，a=1是恒等函数。fan2、a=1/4时，该规则给出的方差为16/17，不是1。它使用初始化时的斜率；PReLU之后学到不同斜率，并不会因这条起始规则自动重新缩放权重。
+
+<h2 id="implementation">枚举一个能看清差异的分布</h2>
+
+完整Python 3.12程序实现局部种子的高斯权重初始化器，再独立枚举输入符号与权重符号。输入各取±1，权重各取±s。fan2、s=1时，权重方差为1=2/fan，因此精确满足ReLU前向二阶矩规则。
+
+```python
+from fractions import Fraction as F
+from itertools import product
+from math import sqrt
+from random import Random
+
+
+def moment_audit(fan_in=2, weight_scale=1, alpha=0):
+    if type(fan_in) is not int or not 1<=fan_in<=4:raise ValueError('fan from 1 to 4 required')
+    if any(type(v) not in (int,F) or not 0<=v<=4 for v in (weight_scale,alpha)):
+        raise ValueError('nonnegative bounded rational scale and slope required')
+    scale=F(weight_scale);alpha=F(alpha);count=0
+    sz=sz2=sh=sh2=active=F(0)
+    for x in product((-1,1),repeat=fan_in):
+        for signs in product((-1,1),repeat=fan_in):
+            z=scale*sum(a*b for a,b in zip(x,signs))
+            h=z if z>0 else alpha*z
+            sz+=z;sz2+=z*z;sh+=h;sh2+=h*h;active+=int(z>0);count+=1
+    mean=sh/count
+    return dict(z_mean=sz/count,z_second=sz2/count,h_mean=mean,
+                h_second=sh2/count,h_variance=sh2/count-mean*mean,active_probability=active/count)
+
+
+def weight_variance(fan_in, alpha=0):
+    if type(fan_in) is not int or not 1<=fan_in<=1024:raise ValueError('positive bounded fan required')
+    if type(alpha) not in (int,F) or not 0<=alpha<=4:raise ValueError('bounded rational slope required')
+    return F(2,fan_in)/(1+F(alpha)**2)
+
+
+def gaussian_weights(fan_in, fan_out, seed, alpha=0):
+    variance=weight_variance(fan_in,alpha)
+    if type(fan_out) is not int or not 1<=fan_out<=64 or type(seed) is not int or not 0<=seed<=1000000:
+        raise ValueError('bounded integer output fan and seed required')
+    rng=Random(seed);std=sqrt(float(variance))
+    return [[rng.gauss(0,std) for _ in range(fan_in)] for _ in range(fan_out)]
+
+
+if __name__=='__main__':
+    for scale,alpha in [(F(1),F(0)),(F(1,2),F(0)),(F(1),F(1,4))]:
+        print('weight scale:',scale,'negative slope:',alpha)
+        print('moments:',{key:str(value) for key,value in moment_audit(2,scale,alpha).items()})
+    print('fan2 desired variance: ReLU',weight_variance(2),'slope1/4',weight_variance(2,F(1,4)))
+    weights=gaussian_weights(2,3,7)
+    print('Gaussian matrix shape:',len(weights),len(weights[0]),'first row:',*[f'{v:.9f}' for v in weights[0]])
+```
+
+实际输出：
+
+```text
+weight scale: 1 negative slope: 0
+moments: {'z_mean': '0', 'z_second': '2', 'h_mean': '1/2', 'h_second': '1', 'h_variance': '3/4', 'active_probability': '1/4'}
+weight scale: 1/2 negative slope: 0
+moments: {'z_mean': '0', 'z_second': '1/2', 'h_mean': '1/4', 'h_second': '1/4', 'h_variance': '3/16', 'active_probability': '1/4'}
+weight scale: 1 negative slope: 1/4
+moments: {'z_mean': '0', 'z_second': '2', 'h_mean': '3/8', 'h_second': '17/16', 'h_variance': '59/64', 'active_probability': '1/4'}
+fan2 desired variance: ReLU 1 slope1/4 16/17
+Gaussian matrix shape: 3 2 first row: -0.255880288 0.511431513
+```
+
+fan2、权重尺度1时，Z以1/4、1/2、1/4的概率取−2、0、2。因此H均值为1/2，二阶矩为1，方差为3/4。输入二阶矩1被保持了，输出方差却不是1。十六个输入与权重联合配置全部计算过，这种差异不是采样误差。
+
+把权重尺度缩小到1/2，其方差变成1/4，输出二阶矩也变为1/4。保持单位尺度、改用负斜率1/4，输出二阶矩则为17/16，这说明斜率修正为何重要。符号检查与高斯采样器分开，后者的有限样本不要求恰好具有总体矩。两种检查都不能证明所有矩相同的分布具有相同训练行为。
+
+### 零点的概率质量会改变反向捷径
+
+在这个离散例子中，P(Z>0)=1/4，不是1/2，因为一半概率恰好落在零。选择ReLU′(0)=0时，激活导数平方的期望为1/4。前向的一半二阶矩恒等式仍然精确成立，但反向计算若直接把门当成一半概率，就错了。
+
+原论文的反向论证使用导数零与一等概率，以及上游梯度、权重相关的独立近似。这些条件必须与前向对称性分别检查。连续、对称且非退化的预激活没有零点概率原子，但梯度独立性仍是额外假设。
+
+一次检查需要O(n4ⁿ)算术，程序把fan限制到4。除符号元组外，只保留常数累加状态。测试核对字面矩、多个fan与斜率下的对称恒等式，以及非法参数。高斯采样器需要O(fan_in·fan_out)时间和存储，逐权重独立抽取。这是小型实现与精确矩参照，不是训练后的网络。
+
+<h2 id="limitations">Fan-in与fan-out对应不同目标</h2>
+
+前向规则使用一个单元的输入连接数。相应反向近似下，保持梯度方差则使用fan-out。对未分组的k×k卷积，两者分别是k²乘输入与输出通道数；分组和转置操作需要按实际连接核算。
+
+平均保持各坐标二阶矩，不等于保持每个方向、奇异值或样本。有限抽样仍可能条件数差、产生死亡单元或大响应。输入归一化、偏置、激活与架构仍然重要。
+
+论文特别提到第一层约定：原始输入尚未经过前一个ReLU，因此按预激活到预激活写递推时，需要留意索引。本篇明确讨论仿射映射后接ReLU，保持其输入到输出的二阶矩。两种说法使用不同层边界，不能不说明保留的量就混用。
+
+<h2 id="exercises">哪个一半因子有依据？</h2>
+
+1. fan2符号例子中的ReLU输出均值、二阶矩和方差是多少？
+
+**答案1：** 均值1/2，二阶矩1，方差3/4。
+
+2. 按所选零点导数，为什么E[ReLU′(Z)²]=1/4？
+
+**答案2：** 只有Z=2的结果活跃，其概率为1/4；零点按约定不活跃。
+
+3. fan2、负斜率1/4时，规则指定什么方差？
+
+**答案3：** 16/17，来自2/[2(1+1/16)]。
+
+4. 前向对称恒等式能独自保证全部反向独立性假设吗？
+
+**答案4：** 不能，门概率及其与梯度、权重的依赖需要另行分析。
+
+<h2 id="research">读清论文保持的是哪个矩</h2>
+
+原ICCV2015论文的式8—12区分E[X²]和Var(X)，再推导前向尺度；式13—16单独陈述反向假设，下一页给出PReLU扩展。该方法也常叫Kaiming初始化。本篇没有复现来源的ImageNet实验。
+
+符号枚举与零点概率原子反例为原创，为论文的矩分析加入具体核对，避免用“保持方差不变”的口号替代假设。接着读[梯度消失](/zh/catalogue/?q=vanishing-gradients#vanishing-gradients)，检查特定导数路径上的行为。

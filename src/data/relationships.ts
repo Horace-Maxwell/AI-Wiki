@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "vanishing-gradients": ["chain-rule", "jacobian", "sigmoid-tanh"],
+  "he-initialization": ["relu", "expectation-variance", "xavier-initialization"],
+  "xavier-initialization": ["initialization", "expectation-variance"],
+  "initialization": ["multilayer-perceptron", "gradient-descent"],
   "binary-cross-entropy": ["bernoulli-binomial", "sigmoid-tanh"],
   "forward-pass": ["matrix-multiplication", "multilayer-perceptron"],
   "gelu-silu": ["sigmoid-tanh", "gaussian"],
@@ -270,6 +274,19 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["vanishing-gradients", "residual-connections"],
+  ["vanishing-gradients", "gradient-clipping"],
+  ["vanishing-gradients", "exploding-gradients"],
+  ["he-initialization", "activation-functions"],
+  ["he-initialization", "vanishing-gradients"],
+  ["xavier-initialization", "random-seeds"],
+  ["xavier-initialization", "matrix-multiplication"],
+  ["xavier-initialization", "vanishing-gradients"],
+  ["xavier-initialization", "he-initialization"],
+  ["initialization", "vanishing-gradients"],
+  ["initialization", "he-initialization"],
+  ["initialization", "xavier-initialization"],
+  ["initialization", "random-seeds"],
   ["binary-cross-entropy", "calibration-metrics"],
   ["binary-cross-entropy", "bayesian-decision-theory"],
   ["binary-cross-entropy", "logistic-regression"],

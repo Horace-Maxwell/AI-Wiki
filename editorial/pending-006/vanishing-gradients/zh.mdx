@@ -1,0 +1,141 @@
+---
+{"topic": "vanishing-gradients", "locale": "zh", "title": "梯度消失：沿导数方向追踪", "description": "用精确收缩、扩张与抵消的雅可比乘积，对照中心sigmoid链和有条件范数界。", "kind": "concept", "level": "intermediate", "sources": ["pascanu-rnn-gradients-2013", "d2l-numerical-initialization"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">误差信号可能变得小到不起作用</h2>
+
+预测误差还很大，早期层收到的导数却可能很小，因为中间计算链在信号到达前不断缩小它。这不同于模型已接近有用最优点而梯度小，也不同于计算图断开导致零梯度。
+
+前馈网络的深度和展开循环网络的时间步都会产生导数乘积。[Pascanu、Mikolov和Bengio的2013年论文第1—2.1节](https://proceedings.mlr.press/v28/pascanu13.pdf#page=2)用雅可比分析时间贡献。[D2L第5.4.1节](https://d2l.ai/chapter_multilayer-perceptrons/numerical-stability-and-init.html)引入前馈问题。本篇用精确二维例子，把界与实际方向分开。
+
+先读[链式法则](/zh/wiki/chain-rule/)、[雅可比矩阵](/zh/wiki/jacobian/)以及[sigmoid与tanh](/zh/wiki/sigmoid-tanh/)。程序在固定参数下测量输入导数与传递梯度，没有训练循环模型。
+
+<h2 id="theory">链中有矩阵，不只有激活斜率</h2>
+
+对列向量状态hₗ=fₗ(hₗ₋₁)，令Jₗ为实际求值状态处的层雅可比。如果g_L是末端标量目标对h_L的梯度：
+
+$$
+g_0=J_1^TJ_2^T\cdots J_L^Tg_L,\qquad
+\|g_0\|_2\le\left(\prod_{\ell=1}^{L}\|J_\ell\|_2\right)\|g_L\|_2.
+$$
+
+矩阵2范数是最大奇异值。如果每个因子范数都不超过固定且严格小于1的ρ，传递梯度就被ρᴸ乘末端范数控制。这是充分收缩条件。上界乘积大于1，不表示每个向量都会放大，实际方向与乘积同样重要。
+
+仿射层后接逐元素激活时，J=D W，D包含激活导数。因此除了激活斜率，还要看权重大小与方向。循环参数跨时间共享时，完整参数梯度还会对不同时间步贡献求和。长距离贡献很小，不表示总参数梯度必然很小。
+
+### 相同因子范数，可以隐藏相反结果
+
+考虑：
+
+$$
+A=\begin{bmatrix}2&0\\0&1/2\end{bmatrix},\qquad
+B=\begin{bmatrix}1/2&0\\0&2\end{bmatrix},\qquad
+\|A\|_2=\|B\|_2=2,\qquad BA=I.
+$$
+
+十个A把末端方向(0,1)传成(0,1/1024)，却把(1,0)传成(1024,0)。A与B交替十层，则得到恒等映射。每个因子的范数都是2，一条路径却缩小，另一条放大，还有一条保持两个坐标。
+
+它们是线性映射，雅可比不依赖状态，为“只看单个因子范数”的结论提供精确反例。一般雅可比不一定交换，反向遍历与转置必须保持正确顺序。测试加入一个不交换矩阵对，防止程序只是碰巧在对角矩阵上算对。
+
+### sigmoid即使在中心也可能逐层缩小
+
+取h₀=1/2，每层使用相同标量权重w和偏置−w/2：
+
+$$
+h_\ell=\sigma\!\left(w(h_{\ell-1}-1/2)\right),\qquad
+h_0=1/2\Longrightarrow h_\ell=1/2,\qquad
+\frac{\partial h_L}{\partial h_0}=\left(\frac w4\right)^L.
+$$
+
+这个输入下，各层预激活均为零，sigmoid在此有最大导数1/4。但w=2时，二十层导数仍为2⁻²⁰，约9.54×10⁻⁷。w=4时，这个特定输入处的导数为1。两者都不是全局训练保证：其他输入会让链偏离中心，权重变化也会改变行为。
+
+<h2 id="implementation">沿实际给定方向传递</h2>
+
+完整Python 3.12程序以精确分数逆序应用转置后的2×2雅可比，另用浮点求值器和稳定指数分支计算sigmoid链及解析导数。
+
+```python
+from fractions import Fraction as F
+from math import exp, isfinite
+
+
+def backward(matrices, terminal):
+    matrices=[[list(row) for row in a] for a in matrices];g=list(terminal)
+    if len(matrices)>20 or len(g)!=2 or any(len(a)!=2 or any(len(row)!=2 for row in a) for a in matrices):
+        raise ValueError('at most 20 two-by-two matrices and a two-vector required')
+    entries=g+[v for a in matrices for row in a for v in row]
+    if any(type(v) not in (int,F) or abs(v)>4 for v in entries):
+        raise ValueError('rational entries bounded by 4 required')
+    g=list(map(F,g))
+    for a in reversed(matrices):
+        g=[sum((F(a[i][j])*g[i] for i in range(2)),F(0)) for j in range(2)]
+    return g
+
+
+def sigmoid_chain(x, weight, depth):
+    if type(depth) is not int or not 0<=depth<=20:raise ValueError('depth from zero to 20 required')
+    if any(type(v) not in (int,float) or not isfinite(v) or abs(v)>4 for v in (x,weight)):
+        raise ValueError('finite bounded input and weight required')
+    derivative=1.0;h=float(x)
+    for _ in range(depth):
+        z=weight*(h-0.5);e=exp(-abs(z))
+        h=1/(1+e) if z>=0 else e/(1+e)
+        derivative*=weight*e/(1+e)**2
+    return h,derivative
+
+
+if __name__=='__main__':
+    a=[[2,0],[0,F(1,2)]];b=[[F(1,2),0],[0,2]]
+    for name,matrices,g in [('same, shrinking direction',[a]*10,[0,1]),
+                            ('same, expanding direction',[a]*10,[1,0]),
+                            ('alternating directions',[a,b]*5,[1,1])]:
+        print(name,':',[str(v) for v in backward(matrices,g)])
+    for weight in (2,4):
+        value,derivative=sigmoid_chain(0.5,weight,20)
+        print('centered sigmoid weight:',weight,'output:',value,'input derivative:',f'{derivative:.12g}')
+```
+
+实际输出：
+
+```text
+same, shrinking direction : ['0', '1/1024']
+same, expanding direction : ['1024', '0']
+alternating directions : ['1', '1']
+centered sigmoid weight: 2 output: 0.5 input derivative: 9.53674316406e-07
+centered sigmoid weight: 4 output: 0.5 input derivative: 1
+```
+
+前三组是精确有理数乘积。中心sigmoid数值也特别容易核对，因为0.5和这些深度下的二的幂都能被二进制精确表示。测试比较中心解析公式、中等深度的有限差分、不交换矩阵对，以及非法输入。
+
+对固定2×2矩阵，逆向传递需要O(L)次有理数运算，输入矩阵物化后，只保留O(1)变化中的梯度状态。分子分母位数影响位运算成本。宽度d的稠密版本需要O(Ld²)矩阵向量运算；只传递一个梯度时，无需显式构造完整矩阵乘积。
+
+<h2 id="limitations">先诊断梯度为何小</h2>
+
+小导数不自动等于数值下溢。精确值1/1024很小，却能精确表示。链更长时，某种数值格式可能最终下溢，在本已很小的数学信号上再加数值失败。提高精度不能消除原本的收缩。
+
+应结合多个层的梯度、激活、损失与参数更新一起检查。计算图断开、掩码去掉所有样本、损失平均方式错误、已到驻点，都可能因不同原因产生小梯度。提高学习率可能放大其他梯度、破坏后层稳定性，却没有恢复丢失的方向信息。
+
+[He初始化](/zh/catalogue/?q=he-initialization#he-initialization)和[Xavier初始化](/zh/catalogue/?q=xavier-initialization#xavier-initialization)追求有用的初始矩，不会强迫每个雅可比奇异值都为1。残差连接、门控与归一化会改变导数路径，效果取决于具体形式。梯度裁剪限制大梯度，不能重建已经消失的梯度。
+
+<h2 id="exercises">范数界不是那个向量</h2>
+
+1. 末端方向(0,1)经过十个A会怎样？
+
+**答案1：** 变成(0,1/1024)，尽管每个因子的范数为2。
+
+2. 经过五组交替的A、B会怎样？
+
+**答案2：** 完整映射和传递梯度不变，因为每组乘积是恒等矩阵。
+
+3. w=2的二十层中心sigmoid链，其输入导数是多少？
+
+**答案3：** 2⁻²⁰，即1/1048576。每层居中不能消除权重乘斜率的连乘。
+
+4. 循环模型的长时间贡献消失，能证明整个共享参数梯度很小吗？
+
+**答案4：** 不能。参数梯度是贡献之和，短距离项仍可能很大。
+
+<h2 id="research">保留梯度结论的适用范围</h2>
+
+2013年ICML论文刊于PMLR28(3):1310—1318，其乘积求和分析区分时间贡献与完整参数梯度，并用奇异值界给出充分收缩条件。本篇采用这些区分，没有声称局部激活导数可以预测所有训练结果。
+
+有理对角例子、不交换检查和中心sigmoid链为原创，没有复现论文的循环基准或提出的正则项。继续读计划中的[梯度爆炸](/zh/catalogue/?q=exploding-gradients#exploding-gradients)、[梯度裁剪](/zh/catalogue/?q=gradient-clipping#gradient-clipping)和[残差连接](/zh/catalogue/?q=residual-connections#residual-connections)，检查其他路径与干预方式。
