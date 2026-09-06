@@ -348,6 +348,43 @@ test('computing and tensor chapters preserve bilingual reading and executable ex
   expect(errors).toEqual([]);
 });
 
+test('quadrature and optimization chapters preserve bilingual reading and executable examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["integration", "2x³", 4], ["lagrange-multipliers", "不必，符号不受此限制。", 4], ["kkt", "可以。", 4], ["duality", "当前上下界尚未相遇，最优对偶间隙仍可能为零。", 4], ["newton-method", "不保证；需用线搜索等方式检查实际步长。", 4], ["coordinate-descent", "刚更新的 x。", 4], ["proximal-methods", "tλ", 4], ["constrained-optimization", "不能；投影使用由约束决定的加法阈值。", 4]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'integration') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-integration-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'constrained-optimization') await page.screenshot({ path: '/tmp/ai-wiki-constrained-optimization-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('Simpson');
+  await page.locator('.search-results a[href="/zh/wiki/integration/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/integration\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/derivatives/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/derivatives\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

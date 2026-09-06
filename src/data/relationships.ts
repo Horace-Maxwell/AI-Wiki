@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "constrained-optimization": ["kkt", "proximal-methods", "convexity"],
+  "proximal-methods": ["convexity", "lasso", "gradient-descent"],
+  "coordinate-descent": ["partial-derivatives", "quadratic-forms"],
+  "newton-method": ["hessian", "taylor-expansion", "gradient-descent"],
+  "duality": ["lagrange-multipliers", "kkt", "convexity"],
+  "kkt": ["lagrange-multipliers", "convexity"],
+  "lagrange-multipliers": ["partial-derivatives", "orthogonal-projection"],
+  "integration": ["limits-continuity", "derivatives"],
   "limits-continuity": ["scalars-vectors"],
   "tensor-products": ["vector-spaces", "matrix-multiplication", "tensors"],
   "tensors": ["matrix-multiplication", "vectorization"],
@@ -222,6 +230,24 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["constrained-optimization", "orthogonal-projection"],
+  ["constrained-optimization", "numerical-stability"],
+  ["proximal-methods", "constrained-optimization"],
+  ["coordinate-descent", "proximal-methods"],
+  ["coordinate-descent", "lasso"],
+  ["newton-method", "numerical-stability"],
+  ["newton-method", "constrained-optimization"],
+  ["newton-method", "coordinate-descent"],
+  ["duality", "gradient-descent"],
+  ["duality", "constrained-optimization"],
+  ["kkt", "constrained-optimization"],
+  ["kkt", "duality"],
+  ["lagrange-multipliers", "constrained-optimization"],
+  ["lagrange-multipliers", "duality"],
+  ["lagrange-multipliers", "kkt"],
+  ["integration", "numerical-stability"],
+  ["integration", "monte-carlo-integration"],
+  ["integration", "expectation-variance"],
   ["limits-continuity", "numerical-stability"],
   ["limits-continuity", "floating-point"],
   ["limits-continuity", "derivatives"],
