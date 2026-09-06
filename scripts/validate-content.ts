@@ -187,7 +187,7 @@ for (const file of walk('src/content/articles')) {
         `Article changed after its recorded review: ${file}`,
       );
       for (const [path, hash] of Object.entries(record.dependencies ?? {})) {
-        const safePath = path.startsWith('src/') && !path.split('/').includes('..');
+        const safePath = (path.startsWith('src/') || path.startsWith('public/examples/')) && !path.split('/').includes('..');
         ensure(safePath && existsSync(path), `Missing review dependency ${file}/${path}`);
         if (safePath && existsSync(path))
           ensure(

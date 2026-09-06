@@ -1,0 +1,213 @@
+---
+{"topic":"gpu-computing","locale":"en","title":"GPU computing: tiles, barriers and data movement","description":"Implement a bounded tiled matrix product in real WebGPU and distinguish device correctness from performance claims.","kind":"engineering","level":"intermediate","sources":["wgsl-2026-08-31","mdn-gpu-dispatch","mdn-gpu-mapasync","mdn-gpu-writebuffer"],"version":1,"review":"checked","reviewRecord":"gpu-computing","reviewedAt":"2026-09-06","reviewMethod":"Codex single-agent authored technical review: primary-source locations, derivations, literal or exact computational checks, real runtime experiments where stated, and bilingual review; not independent human or second-agent peer review."}
+---
+
+<h2 id="intuition">Thirty-five outputs, sixty-four invocations</h2>
+
+Multiplying a 7×9 matrix by a 9×5 matrix produces 35 numbers. Our GPU example launches four workgroups of sixteen invocations, or 64 invocations. Some never write an output, but they still participate in loading shared tiles and reaching barriers. Returning early can break the algorithm.
+
+A GPU program describes many related computations and how they exchange data. This chapter implements a complete small matrix product in WebGPU, using WGSL for the device program and JavaScript for allocation, dispatch and readback. A CPU reference checks the result. The example was actually run through an Apple Metal adapter; that observation is not a speed benchmark.
+
+<h2 id="theory">Give each invocation an output and each group a tile</h2>
+
+For A with shape M×K and B with shape K×N, row-major matrix multiplication is:
+
+$$
+C_{ij}=\sum_{h=0}^{K-1}A_{ih}B_{hj},\qquad 0\le i<M,\quad 0\le j<N.
+$$
+
+A naive output computation reloads its A row and B column independently. A tile lets neighboring invocations reuse values. Our group has four rows and four columns of invocations. Each invocation accumulates one output, while the group cooperatively loads a 4×4 tile from each input into workgroup memory.
+
+A complete pair of tiles needs 32 scalar loads, followed by 64 multiply-and-add contributions across sixteen outputs. Computing those contributions through independent direct loads would use 128 scalar loads. This is an algorithmic access count for a full tile, not a fourfold runtime guarantee: caches, compiler decisions, transfers and scheduling also affect time.
+
+### Convert group coordinates into matrix coordinates
+
+With local coordinates l and workgroup coordinates g:
+
+$$
+i=4g_y+l_y,\qquad j=4g_x+l_x,\qquad
+G_x=\lceil N/4\rceil,\quad G_y=\lceil M/4\rceil.
+$$
+
+`dispatchWorkgroups(Gx,Gy)` specifies groups, not individual invocations. Each group contains sixteen invocations because the shader declares `workgroup_size(4,4)`. The [dispatch reference](https://developer.mozilla.org/en-US/docs/Web/API/GPUComputePassEncoder/dispatchWorkgroups) defines that distinction.
+
+For each inner-dimension tile, the group loads valid input positions and writes zero into padding positions. The first barrier makes the tile available before it is consumed. The second prevents an invocation from overwriting that tile for the next iteration while others still read it. Every invocation traverses the same tile loop, including invocations whose final output is outside the matrix.
+
+WGSL requires these synchronization calls to occur in uniform control flow. The output-bound check therefore guards only the final store, not an early return before barriers. See the [fixed WGSL specification](https://www.w3.org/TR/2026/CRD-WGSL-20260831/#workgroupBarrier-builtin).
+
+### Upload, compute and read back are separate stages
+
+JavaScript numbers are packed into float32 input buffers and uploaded with [writeBuffer](https://developer.mozilla.org/en-US/docs/Web/API/GPUQueue/writeBuffer). A uniform buffer carries M, N and K. The shader writes a storage buffer; the command encoder then copies it into a separate buffer with MAP_READ usage. Awaiting `mapAsync` makes its mapped contents accessible to JavaScript. The code copies those values before unmapping, then destroys its buffers and device. [Buffer mapping](https://developer.mozilla.org/en-US/docs/Web/API/GPUBuffer/mapAsync)
+
+Submitting commands is not the same as observing their completion. Timing only `queue.submit` would mostly measure submission, excluding much of the workload. Our code does not report a performance ratio.
+
+<h2 id="implementation">A complete browser module with explicit bounds</h2>
+
+Save the module as `gpu-matmul.mjs` and import it from a browser page served over HTTPS or a browser-trusted local origin. WebGPU and an available adapter are required. Unsupported environments raise an error; the CPU function is a separately named reference, not a silently substituted GPU result.
+
+Inputs are dense rectangular JavaScript arrays with 1–32 rows and columns, compatible inner dimensions, and integer elements in [−8,8]. Sparse arrays, NaNs and fractional values are rejected. These bounds make every product and partial sum exactly representable in float32:
+
+$$
+|A_{ih}B_{hj}|\le64,\qquad
+\left|\sum_h A_{ih}B_{hj}\right|\le32\cdot64=2048.
+$$
+
+This exact comparison domain is deliberate. General floating-point GEMM requires a numerical error policy; the example does not claim exact equality for arbitrary float inputs.
+
+```javascript
+const TILE = 4;
+const SHADER = `
+@group(0) @binding(0) var<storage, read> a: array<f32>;
+@group(0) @binding(1) var<storage, read> b: array<f32>;
+@group(0) @binding(2) var<storage, read_write> c: array<f32>;
+@group(0) @binding(3) var<uniform> dims: vec4<u32>;
+var<workgroup> ta: array<array<f32, 4>, 4>;
+var<workgroup> tb: array<array<f32, 4>, 4>;
+@compute @workgroup_size(4, 4)
+fn main(@builtin(workgroup_id) group: vec3<u32>,
+        @builtin(local_invocation_id) local: vec3<u32>) {
+  let row = group.y * 4u + local.y;
+  let col = group.x * 4u + local.x;
+  var total = 0.0;
+  for (var start = 0u; start < dims.z; start += 4u) {
+    ta[local.y][local.x] = 0.0;
+    tb[local.y][local.x] = 0.0;
+    if (row < dims.x && start + local.x < dims.z) {
+      ta[local.y][local.x] = a[row * dims.z + start + local.x];
+    }
+    if (start + local.y < dims.z && col < dims.y) {
+      tb[local.y][local.x] = b[(start + local.y) * dims.y + col];
+    }
+    workgroupBarrier();
+    for (var k = 0u; k < 4u; k += 1u) {
+      total += ta[local.y][k] * tb[k][local.x];
+    }
+    workgroupBarrier();
+  }
+  if (row < dims.x && col < dims.y) { c[row * dims.y + col] = total; }
+}`;
+
+function inputs(a, b) {
+  for (const matrix of [a,b]) {
+    if (!Array.isArray(matrix) || matrix.length < 1 || matrix.length > 32 ||
+        !Array.isArray(matrix[0]) || matrix[0].length < 1 || matrix[0].length > 32) {
+      throw new Error('Use nonempty matrices with at most 32 rows and columns.');
+    }
+    const width = matrix[0].length;
+    for (let i=0; i<matrix.length; i++) {
+      const row=matrix[i];
+      if (!Array.isArray(row) || row.length !== width) throw new Error('Use dense rectangular matrices.');
+      for(let j=0;j<width;j++) {
+        if (!Number.isInteger(row[j]) || Math.abs(row[j]) > 8) {
+          throw new Error('Use dense matrices of integers in [-8,8].');
+        }
+      }
+    }
+  }
+  if (a[0].length !== b.length) throw new Error('Inner dimensions must match.');
+  return {m:a.length, k:b.length, n:b[0].length};
+}
+
+export function multiplyCPU(a,b) {
+  const {m,k,n} = inputs(a,b);
+  return Array.from({length:m}, (_,i) => Array.from({length:n}, (_,j) => {
+    let total=0;
+    for(let h=0;h<k;h++) total+=a[i][h]*b[h][j];
+    return total;
+  }));
+}
+
+export async function multiplyGPU(a,b) {
+  const {m,k,n} = inputs(a,b);
+  const av=new Float32Array(a.flat()), bv=new Float32Array(b.flat());
+  if (!globalThis.navigator?.gpu) throw new Error('WebGPU is unavailable.');
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) throw new Error('No WebGPU adapter is available.');
+  const device = await adapter.requestDevice();
+  const buffers=[];
+  let scope=true;
+  device.pushErrorScope('validation');
+  try {
+    const make = (size,usage) => {
+      const buffer=device.createBuffer({size,usage});buffers.push(buffer);return buffer;
+    };
+    const ab=make(m*k*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST);
+    const bb=make(k*n*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST);
+    const cb=make(m*n*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC);
+    const db=make(16,GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST);
+    const read=make(m*n*4,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ);
+    device.queue.writeBuffer(ab,0,av);
+    device.queue.writeBuffer(bb,0,bv);
+    device.queue.writeBuffer(db,0,new Uint32Array([m,n,k,0]));
+    const module=device.createShaderModule({code:SHADER});
+    const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'main'}});
+    const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:
+      [ab,bb,cb,db].map((buffer,binding)=>({binding,resource:{buffer}}))});
+    const encoder=device.createCommandEncoder();
+    const pass=encoder.beginComputePass();pass.setPipeline(pipeline);pass.setBindGroup(0,group);
+    pass.dispatchWorkgroups(Math.ceil(n/TILE),Math.ceil(m/TILE));pass.end();
+    encoder.copyBufferToBuffer(cb,0,read,0,m*n*4);device.queue.submit([encoder.finish()]);
+    await read.mapAsync(GPUMapMode.READ);
+    const values=new Float32Array(read.getMappedRange()).slice();read.unmap();
+    const error=await device.popErrorScope();scope=false;
+    if(error) throw new Error(error.message);
+    return {matrix:Array.from({length:m},(_,i)=>Array.from(values.slice(i*n,(i+1)*n))),
+      workgroups:[Math.ceil(n/TILE),Math.ceil(m/TILE)],invocationsPerGroup:TILE*TILE};
+  } finally {
+    if(scope) await device.popErrorScope().catch(()=>{});
+    for(const buffer of buffers) buffer.destroy();
+    device.destroy();
+  }
+}
+```
+
+For example, from a module script on the same origin:
+
+```javascript
+import { multiplyCPU, multiplyGPU } from './gpu-matmul.mjs';
+const a = [[1,2,3],[4,5,6]];
+const b = [[1,0],[0,1],[1,1]];
+const expected = multiplyCPU(a,b); // [[4,5],[10,11]]
+const measured = await multiplyGPU(a,b);
+console.log(measured.matrix, expected);
+```
+
+Both matrices are copied into typed arrays before the first await. Changing the caller's array while adapter creation is pending therefore does not change this computation. The pipeline includes validation error handling and cleanup even when an asynchronous operation fails.
+
+Six actual device checks covered 1×1 products, full tiles, partial outer tiles, a non-multiple inner dimension and bounds of 32 in the row or inner dimension. All 125 output entries matched the CPU reference exactly. A separate asynchronous input-mutation check retained the original input value. The recorded environment was Chrome 152.0.7977.76, adapter vendor `apple`, architecture `metal-3`, with software fallback reported false on 2026-09-06.
+
+The 7×9 by 9×5 case dispatches 2×2 groups and has three inner tile iterations. Its 29 padded output invocations still cross both barriers in each iteration. Zero-filled inner padding does not contribute to the result.
+
+<h2 id="limitations">Tiling is an organization technique, not a performance verdict</h2>
+
+Useful arithmetic scales approximately as 2MNK floating-point operations when a multiply and add count separately. This implementation also computes padding positions. It stores both inputs and the output on the device, keeps a readback buffer, and uses 128 bytes of explicit workgroup tile arrays per group. Those arrays are not a description of total device memory or runtime overhead.
+
+The four-by-four tile is chosen for inspection. Production kernels may choose different tiles, register blocking, subgroups or specialized matrix hardware. WGSL workgroups are programming abstractions; their mapping to physical execution units is implementation-dependent.
+
+For these tiny matrices, creating a device, compiling a pipeline and moving results can dominate arithmetic. Reusing pipelines and buffers changes the workload and should be measured explicitly. Unified-memory hardware and discrete devices also have different physical costs behind the same API operations.
+
+The experiment does not validate CUDA, ROCm, every browser or all GPU vendors. It checks this WebGPU implementation and stated input domain. An unavailable adapter is a capability result, not a reason to relabel CPU output as GPU output.
+
+<h2 id="exercises">Trace the padded invocations</h2>
+
+1. For a 7×9 by 9×5 product, how many workgroups, invocations and useful outputs are there?
+
+<strong>Answer:</strong> 2×2 workgroups, sixteen invocations each, and 7×5=35 useful outputs. There are 64 invocations; 29 do not perform a final output store.
+
+2. Why should an out-of-range output invocation not return before the tile loop?
+
+<strong>Answer:</strong> It still participates in workgroup tile loading and synchronization. Returning early would make barrier participation nonuniform and can prevent the group's valid outputs from receiving required data. Guard loads and the final store instead.
+
+3. Why does the code copy mapped results before calling `unmap()`?
+
+<strong>Answer:</strong> The mapping's accessible storage belongs to the mapped buffer. The separate copied Float32Array retains values after that mapping is released; the code can then clean up GPU resources.
+
+4. Does four times fewer logical input loads for a full tile prove four times faster end-to-end execution?
+
+<strong>Answer:</strong> No. The count excludes cache behavior, instruction scheduling, padded computation, device setup and transfers. Compare complete equivalent workloads after checking correctness.
+
+<h2 id="research">Connect shader rules to matrix reasoning</h2>
+
+The WGSL specification defines workgroup memory and synchronization requirements. WebGPU API references define dispatch counts, upload and readback behavior. The tile algorithm is original code; no vendor kernel or example implementation was copied.
+
+Continue with [matrix multiplication](/en/wiki/matrix-multiplication/), [parallel computing](/en/wiki/parallel-computing/) and [profiling](/en/wiki/profiling/). Keep arithmetic correctness, API synchronization and performance measurement as separate checks.

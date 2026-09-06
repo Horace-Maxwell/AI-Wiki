@@ -311,6 +311,43 @@ test('reproducible computing workflows preserve bilingual reading and executable
   expect(errors).toEqual([]);
 });
 
+test('computing and tensor chapters preserve bilingual reading and executable examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["profiling", "build_and_query", 2], ["parallel-computing", "原输入位置或稳定ID。", 3], ["gpu-computing", "全组协作加载分块，并要求一致同步。", 3], ["notebook-practice", "不能；需要在新内核运行当前源码。", 2], ["matrix-calculus", "d×p", 3], ["tensors", "transpose(X,(1,0,2))", 3], ["tensor-products", "B ⊗ A", 3], ["limits-continuity", "2", 3]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'tensor-products') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-tensor-products-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'matrix-calculus') await page.screenshot({ path: '/tmp/ai-wiki-matrix-calculus-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('Kronecker');
+  await page.locator('.search-results a[href="/zh/wiki/tensor-products/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/tensor-products\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/matrix-calculus/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/matrix-calculus\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "limits-continuity": ["scalars-vectors"],
+  "tensor-products": ["vector-spaces", "matrix-multiplication", "tensors"],
+  "tensors": ["matrix-multiplication", "vectorization"],
+  "matrix-calculus": ["matrix-multiplication", "partial-derivatives"],
+  "notebook-practice": ["python-ai", "environments"],
+  "gpu-computing": ["matrix-multiplication", "parallel-computing"],
+  "parallel-computing": ["python-ai", "algorithms-complexity"],
+  "profiling": ["python-ai", "algorithms-complexity"],
   "debugging-models": ["linear-regression", "gradient-descent", "testing-numerical-code"],
   "testing-numerical-code": ["numpy-arrays", "partial-derivatives"],
   "environments": ["python-ai"],
@@ -214,6 +222,26 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["limits-continuity", "numerical-stability"],
+  ["limits-continuity", "floating-point"],
+  ["limits-continuity", "derivatives"],
+  ["tensor-products", "vectorization"],
+  ["tensors", "attention"],
+  ["tensors", "matrix-calculus"],
+  ["tensors", "tensor-products"],
+  ["matrix-calculus", "tensor-products"],
+  ["matrix-calculus", "automatic-differentiation"],
+  ["matrix-calculus", "gradient-checking"],
+  ["notebook-practice", "model-evaluation"],
+  ["notebook-practice", "random-seeds"],
+  ["notebook-practice", "git-reproducibility"],
+  ["gpu-computing", "tensors"],
+  ["gpu-computing", "vectorization"],
+  ["gpu-computing", "profiling"],
+  ["parallel-computing", "vectorization"],
+  ["parallel-computing", "gpu-computing"],
+  ["profiling", "environments"],
+  ["profiling", "parallel-computing"],
   ["debugging-models", "learning-rate-schedules"],
   ["debugging-models", "overfitting"],
   ["debugging-models", "generalization"],

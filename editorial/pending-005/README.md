@@ -7,3 +7,5 @@
 来源、实际运行范围和草稿SHA在各主题目录内，原始工作目录为/tmp/aiwiki-next-主题ID。
 
 GPU章的模块、可移植测试和真实设备检查脚本已保存；实际Chrome/Apple Metal非软件回退适配器通过六种形状、125输出及异步输入快照检查。GPU检查需从项目根目录运行`node editorial/pending-005/gpu-computing/test-gpu.mjs`，并保持4323预览或设置AI_WIKI_PREVIEW_URL；不把无GPU环境或CPU参照当作硬件验收。
+
+2026-09-06更新：本目录保存出版前快照，不作为正式文章来源或额外主题计数。上述三篇与Notebook、矩阵微积分、张量、张量积、极限连续性现已迁入src/content/articles，两语最终SHA及实际检查方法见src/data/reviews.json。文件形式的Python正文执行器已在0b9b188提交启用，并通过当时204个示例回归。原始候选材料保留供追溯。Notebook真实内核记录及单独环境快照见相应目录。
