@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "mcmc": ["markov-chains", "monte-carlo-integration"],
+  "markov-chains": ["conditional-probability", "matrix-multiplication"],
+  "expectation-maximization": ["likelihood", "bayes-theorem", "kl-divergence"],
+  "belief-propagation": ["factor-graphs", "markov-random-fields"],
   "factor-graphs": ["bayesian-networks", "markov-random-fields"],
   "markov-random-fields": ["conditional-probability", "bayesian-networks"],
   "bayesian-networks": ["conditional-probability", "bayes-theorem", "independence"],
@@ -246,6 +250,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["mcmc", "sampling-bias"],
+  ["mcmc", "bayes-theorem"],
+  ["markov-chains", "markov-random-fields"],
+  ["markov-chains", "markov-decision-processes"],
+  ["markov-chains", "mcmc"],
+  ["expectation-maximization", "bayesian-networks"],
+  ["expectation-maximization", "variational-inference"],
+  ["belief-propagation", "mcmc"],
+  ["belief-propagation", "variational-inference"],
+  ["belief-propagation", "bayesian-networks"],
   ["factor-graphs", "constraint-satisfaction"],
   ["factor-graphs", "belief-propagation"],
   ["markov-random-fields", "mcmc"],

@@ -1,6 +1,12 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["aldous-fill-mcmc-schemes", "Reversible Markov Chains and Random Walks on Graphs — Section11.2", "David Aldous; James Allen Fill", "https://www.stat.berkeley.edu/~aldous/RWG/Book_Ralph/Ch11.S2.html", "book", 2001, "2026-09-06", undefined],
+  ["hastings-mcmc-1970", "Monte Carlo sampling methods using Markov chains and their applications", "W. K. Hastings", "https://probability.ca/hastings/hastings.pdf", "paper", 1970, "2026-09-06", undefined],
+  ["aldous-fill-markov-basics", "Reversible Markov Chains and Random Walks on Graphs — Section2.1", "David Aldous; James Allen Fill", "https://www.stat.berkeley.edu/~aldous/RWG/Book_Ralph/Ch2.S1.html", "book", 1999, "2026-09-06", undefined],
+  ["mit-markov-2018", "Introduction to Probability — Lecture24: Finite-State Markov Chains", "John Tsitsiklis; Patrick Jaillet", "https://ocw.mit.edu/courses/res-6-012-introduction-to-probability-spring-2018/48594a4aecbbf32e3f336de0b22097cf_MITRES_6_012S18_L24.pdf", "course", 2018, "2026-09-06", undefined],
+  ["ng-general-em-notes", "CS229 Lecture Notes, PartIX — The EM Algorithm", "Andrew Ng", "https://see.stanford.edu/materials/aimlcs229/cs229-notes8.pdf", "course", undefined, "2026-09-06", undefined],
+  ["yedidia-belief-propagation-2001", "Understanding Belief Propagation and its Generalizations — TR2001-22", "Jonathan S. Yedidia; William T. Freeman; Yair Weiss", "https://www.merl.com/publications/docs/TR2001-22.pdf", "paper", 2001, "2026-09-06", {"en": "Cover dated November2001; inner colophon says final draftJanuary2002. Reference only; no source text, diagrams or code reproduced.", "zh": "封面为2001年11月，内页说明最终稿2002年1月；仅作引用，未复用原文、图或代码。"}],
   ["kschischang-factor-graphs-2001", "Factor Graphs and the Sum-Product Algorithm", "Frank R. Kschischang; Brendan J. Frey; Hans-Andrea Loeliger", "https://www.isiweb.ee.ethz.ch/papers/arch/aloe-2001-1.pdf", "paper", 2001, "2026-09-06", undefined],
   ["shalizi-mrf-2020", "Markov Random Fields — Data over Space and Time", "Cosma Shalizi", "https://stat.cmu.edu/~cshalizi/dst/20/lectures/22/lecture-22.html", "course", 2020, "2026-09-06", undefined],
   ["sontag-pgm-lecture1-2012", "Graphical Models — Lecture1, January26,2012", "David Sontag", "https://people.csail.mit.edu/dsontag/courses/pgm12/slides/lecture1.pdf", "course", 2012, "2026-09-06", undefined],

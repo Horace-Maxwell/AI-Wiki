@@ -19,3 +19,5 @@
 - expectation-maximization：复查仓库既有dempster-laird-rubin-em-1977原论文；另读[Stanford一般EM讲义](https://see.stanford.edu/materials/aimlcs229/cs229-notes8.pdf)，目前仅定位，待读。用固定成分分布、待估混合权重的小模型展示后验责任度、下界与似然变化，避免与已有高斯混合正文重复。
 - markov-chains：二状态精确矩阵递推、平稳分布与闭式收敛；同时给出恒等矩阵的多平稳分布和周期翻转的反例，分开不可约、周期与收敛条件。
 - mcmc：有限三状态非对称提议，构造含Hastings比的精确转移矩阵，逐项核对详细平衡，再运行固定种子采样；实际频数与理论概率分开，不把烧入长度或单链外观当收敛保证。[Aldous/Fill第11.2节](https://www.stat.berkeley.edu/~aldous/RWG/Book_Ralph/Ch11.S2.html)目前仅定位，待核对适用提议条件。
+
+2026-09-06完成更新：上述四篇已正式出版，第5批50/50；全站250主题/500正文。一般EM讲义、Aldous/Fill马尔可夫与MH段落、Hastings1970原论文均已实读相关段落。Dempster原扫描复查39物理页与第3节；MERL报告封面2001-11、内页最终稿2002-01，正文文本编码损坏，限定引用封面摘要的Bethe固定点关系，没有冒称全文推导已核验。下一步执行docs/batches/006.json。
