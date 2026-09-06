@@ -1,6 +1,12 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["santurkar-batchnorm-2018", "How Does Batch Normalization Help Optimization?", "Shibani Santurkar; Dimitris Tsipras; Andrew Ilyas; Aleksander Madry", "https://papers.nips.cc/paper_files/paper/2018/hash/905056c1ac1dad141560467e0a99e1cf-Abstract.html", "paper", 2018, "2026-09-06", undefined],
+  ["pytorch-batchnorm-2-8", "BatchNorm1d — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.BatchNorm1d.html", "documentation", undefined, "2026-09-06", undefined],
+  ["ioffe-batchnorm-2015", "Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift", "Sergey Ioffe; Christian Szegedy", "https://proceedings.mlr.press/v37/ioffe15.pdf", "paper", 2015, "2026-09-06", undefined],
+  ["keras2-early-stopping", "EarlyStopping — Keras 2 API", "Keras contributors", "https://keras.io/2/api/callbacks/early_stopping/", "documentation", undefined, "2026-09-06", undefined],
+  ["pytorch-dropout-2-8", "Dropout — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.Dropout.html", "documentation", undefined, "2026-09-06", undefined],
+  ["srivastava-dropout-2014", "Dropout: A Simple Way to Prevent Neural Networks from Overfitting", "Nitish Srivastava; Geoffrey Hinton; Alex Krizhevsky; Ilya Sutskever; Ruslan Salakhutdinov", "https://jmlr.org/papers/volume15/srivastava14a/srivastava14a.pdf", "paper", 2014, "2026-09-06", undefined],
   ["pytorch-data-loader-2-8", "torch.utils.data — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/data.html", "documentation", undefined, "2026-09-06", undefined],
   ["d2l-minibatch-sgd", "Minibatch Stochastic Gradient Descent — Dive into Deep Learning 1.0.3", "D2L authors", "https://d2l.ai/chapter_optimization/minibatch-sgd.html", "book", 2023, "2026-09-06", undefined],
   ["dl-training-optimization", "Deep Learning — Chapter 8: Optimization for Training Deep Models", "Ian Goodfellow; Yoshua Bengio; Aaron Courville", "https://www.deeplearningbook.org/contents/optimization.html", "book", 2016, "2026-09-06", undefined],

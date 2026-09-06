@@ -1,0 +1,159 @@
+---
+{"topic": "early-stopping", "locale": "zh", "title": "提前停止：恢复真正选中的模型", "description": "实际运行带检查点的控制器，区分耐心、改善门槛、停止参数与恢复参数。", "kind": "engineering", "level": "intermediate", "sources": ["dl-regularization", "keras2-early-stopping"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">停在这里，却要回到那里</h2>
+
+验证曲线已经越过最低点，训练曲线仍可能继续改善。早停规则会等一等，避免对每次波动都作出反应；但等到耐心用完，最后一份参数可能已经不如之前的检查点。“自动停止”和“恢复最佳模型”是两件事。
+
+[《深度学习》第7.8节及算法7.1](https://www.deeplearningbook.org/contents/regularization.html)描述检查验证表现、保存改善时的参数、耐心耗尽后返回保存模型的流程。归档的[Keras 2 EarlyStopping接口](https://keras.io/2/api/callbacks/early_stopping/)分别提供监测量、改善门槛、耐心、预热与恢复选项；文档中`restore_best_weights`默认值为false。
+
+下面真正执行一个会停止、会返回早先参数的微型训练循环。检查点决定可以直接核对，不必只靠曲线猜测应该停在哪儿。
+
+<h2 id="theory">训练目标与验证目标不同</h2>
+
+使用标量预测器θ：一个合成训练观测的目标为2，另一个验证观测的目标为1。从θ₀=0、学习率1/4开始，损失与梯度下降轨迹为：
+
+$$
+L_{\mathrm{train}}(\theta)=\tfrac12(\theta-2)^2,\quad
+L_{\mathrm{val}}(\theta)=\tfrac12(\theta-1)^2,\qquad
+\theta_{t+1}=\tfrac34\theta_t+\tfrac12,\quad
+\theta_t=2\left[1-(\tfrac34)^t\right].
+$$
+
+从θ减去训练梯度θ−2的四分之一，就得到递推；两边减去训练最优点2，可见剩余距离每次乘3/4，因此得到闭式。训练没有使用验证梯度。
+
+第1、2轮θ为1/2、7/8，验证损失降至1/8、1/128；第3、4轮θ为37/32、175/128，验证损失反而升至25/2048、2209/32768。训练损失在整个过程中继续下降。
+
+### 把改善和耐心定义准确
+
+本篇监视器最小化非负验证损失v。只有新损失比之前接受的最佳损失b低超过δ，才接受新检查点；否则连续未达标检查计数c加一：
+
+$$
+(b^+,c^+)=
+\begin{cases}(v,0),&v<b-\delta,\\
+(b,c+1),&v\ge b-\delta,
+\end{cases}
+\qquad c^+\ge p\ \Longrightarrow\ \mathrm{STOP}.
+$$
+
+STOP表示停止。δ非负，p为正的耐心次数；第一次观测初始化b和快照。严格不等式意味着平局不重置耐心，恰好改善δ也不重置。δ为正时，接受的检查点未必对应观测到的原始最低损失。这是本篇明确声明的政策，不声称与所有框架回调完全兼容。
+
+我们先观测第0轮未训练基线，再在每次更新后观测。δ=0、p=2时，第2轮成为最佳检查点，第3、4轮耗尽耐心，第4轮停止。返回θ=175/128只是返回最后模型；恢复θ=7/8才是返回选中的模型，其验证损失为1/128。
+
+### 为什么训练时长能起正则化作用
+
+只对这个一维二次问题，岭惩罚的最优点可以匹配提前停止的迭代点：
+
+$$
+\theta_{\lambda}^*=\arg\min_\theta\left[\tfrac12(\theta-2)^2+\tfrac\lambda2\theta^2\right]
+=\frac{2}{1+\lambda},\qquad
+\lambda_t=\frac{(3/4)^t}{1-(3/4)^t}\quad(t>0).
+$$
+
+对惩罚目标求导，得到(1+λ)θ−2=0，再求让最优点匹配θₜ的λ。t=2时，λ=9/7给出θ=7/8。这个原创计算展示了该轨迹上的隐式缩小效应；它不证明多维或非线性模型的早停普遍等价于一个标量L2惩罚。
+
+<h2 id="implementation">保存选中状态，然后停止计算</h2>
+
+完整Python 3.12程序用不可变分数保存快照。改变监视器状态前，先检查轮次递增、损失为非负有界有理数、监视器尚未停止。耐心限制为1—32次检查，另有最大训练轮数预算。无论因耐心还是预算结束，都返回选中的检查点；如果未训练基线仍然最优，也会返回它。
+
+```python
+from fractions import Fraction as F
+
+
+def scalar(x):
+    if type(x) not in (int,F) or abs(x)>1000:raise ValueError('bounded rational required')
+    return F(x)
+
+
+class EarlyStop:
+    def __init__(self, patience=2, min_delta=0):
+        if type(patience) is not int or not 1<=patience<=32:raise ValueError('patience must be 1 through 32')
+        delta=scalar(min_delta)
+        if delta<0:raise ValueError('nonnegative min_delta required')
+        self.patience,self.delta=patience,delta
+        self.best=None;self.snapshot=None;self.bad=0;self.last=-1;self.stopped=False
+
+    def observe(self, epoch, theta, metric):
+        if self.stopped:raise ValueError('monitor already stopped')
+        if type(epoch) is not int or not self.last<epoch<=64:raise ValueError('strictly increasing epoch required')
+        theta,metric=scalar(theta),scalar(metric)
+        if metric<0:raise ValueError('nonnegative loss required')
+        if self.best is None or metric<self.best-self.delta:
+            self.best=metric;self.snapshot=(epoch,theta);self.bad=0
+        else:self.bad+=1
+        self.last=epoch;self.stopped=self.bad>=self.patience
+        return self.stopped
+
+
+def train(max_epochs=20, patience=2, min_delta=0):
+    if type(max_epochs) is not int or not 0<=max_epochs<=64:raise ValueError('epoch budget must be 0 through 64')
+    monitor=EarlyStop(patience,min_delta);theta=F(0);trace=[]
+    monitor.observe(0,theta,(theta-1)**2/2)
+    for epoch in range(1,max_epochs+1):
+        theta-=F(1,4)*(theta-2)
+        train_loss=(theta-2)**2/2;val_loss=(theta-1)**2/2
+        stopped=monitor.observe(epoch,theta,val_loss)
+        trace.append((epoch,theta,train_loss,val_loss))
+        if stopped:break
+    return dict(trace=trace,last_theta=theta,restored_theta=monitor.snapshot[1],
+                best_epoch=monitor.snapshot[0],best_loss=monitor.best,
+                reason='patience' if monitor.stopped else 'budget')
+
+
+if __name__=='__main__':
+    result=train()
+    for epoch,theta,loss,val in result['trace']:
+        print('epoch:',epoch,'theta:',theta,'train:',loss,'validation:',val)
+    for key in ('reason','last_theta','restored_theta','best_epoch','best_loss'):print(key+':',result[key])
+```
+
+实际输出：
+
+```text
+epoch: 1 theta: 1/2 train: 9/8 validation: 1/8
+epoch: 2 theta: 7/8 train: 81/128 validation: 1/128
+epoch: 3 theta: 37/32 train: 729/2048 validation: 25/2048
+epoch: 4 theta: 175/128 train: 6561/32768 validation: 2209/32768
+reason: patience
+last_theta: 175/128
+restored_theta: 7/8
+best_epoch: 2
+best_loss: 1/128
+```
+
+默认运行只做四次参数更新，没有先算完后面的状态再隐藏。测试核对字面轨迹、恢复损失、平台期、恰好达到门槛、零轮预算和非法观测。完成T次更新需要O(T)标量计算，教学轨迹占O(T)空间；真实模型有P个参数时，一份内存检查点通常需要O(P)空间，另计轨迹和训练状态。
+
+<h2 id="limitations">验证集参与了决定</h2>
+
+反复查看验证表现、选择训练时长，就已经把验证集用于模型选择；它不能同时提供未参与选择的最终测试估计。在小验证集上尝试很多架构和停止政策，还可能挑中它的噪声。两个观测的例子证明控制器怎样运行，不估计现实泛化表现。
+
+本篇耐心按验证检查次数计。如果每五轮才验证一次，耐心二就不是两轮。噪声较大的指标可能需要更长耐心、明确的平滑规则或重复评估；每一种都会改变选择流程，应记录清楚。
+
+推理检查点需要选中模型的参数及相关非参数状态，例如归一化统计量；若要忠实恢复训练，还可能需要优化器动量、调度位置和随机生成器状态。本篇标量例子没有这些额外状态，所以只有在这里，恢复一个分数就够了。
+
+监测方向也有区别：损失通常越小越好，准确率通常越大越好。本控制器只支持最小化，没有预热或目标基线选项，也没有复刻Keras接口；非有限指标会被拒绝，而不是悄悄算作普通失败轮次。
+
+<h2 id="exercises">最终会返回哪个模型？</h2>
+
+1. 默认运行、耐心二时，停止轮次和选中轮次分别是什么？
+
+**答案1：** 第4轮停止，选中第2轮。
+
+2. 恢复选中参数，会恢复到什么损失？
+
+**答案2：** θ=7/8，验证损失1/128。
+
+3. 按本篇严格政策，恰好改善min_delta能重置耐心吗？
+
+**答案3：** 不能，改善量必须超过min_delta。
+
+4. 这个标量例子的第二次迭代，对应哪个岭系数？
+
+**答案4：** λ=9/7，因为2/(1+9/7)=7/8。
+
+<h2 id="research">选择检查点也是算法的一部分</h2>
+
+教材提供验证与检查点流程，归档接口说明恢复与停止有各自开关。本篇精确轨迹、标量岭计算、监视器及测试为原创，没有运行Keras，也不声称复现基准实验。
+
+解释选中分数前，先读[训练、验证与测试划分](/zh/catalogue/?q=train-test-splits#train-test-splits)。再用[权重衰减](/zh/catalogue/?q=weight-decay#weight-decay)比较显式更新干预，用[epoch与step](/zh/catalogue/?q=epochs-steps#epochs-steps)核对耐心和训练预算的单位。

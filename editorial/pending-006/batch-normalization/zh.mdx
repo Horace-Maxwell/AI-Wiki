@@ -1,0 +1,162 @@
+---
+{"topic": "batch-normalization", "locale": "zh", "title": "批量归一化：统计量也有训练模式", "description": "分别计算批方差与运行方差，对比训练与评估，并核对跨样本雅可比。", "kind": "concept", "level": "advanced", "sources": ["ioffe-batchnorm-2015", "pytorch-batchnorm-2-8", "santurkar-batchnorm-2018"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">同批的邻居，会改变你的归一化结果</h2>
+
+一个特征值为3，放在1、2、3这一批里算高，放在3、10、20这一批里却算低。批归一化把这种比较放进网络：利用一批激活的统计量做中心化与缩放，再应用可学习的尺度和平移。
+
+[Ioffe与Szegedy的2015年论文算法1](https://proceedings.mlr.press/v37/ioffe15.pdf)定义了这个操作。它分别处理各特征维度，不会消除特征之间的所有相关性。训练时，一条样本的结果依赖同批伙伴；普通推理使用已存统计量，同一条样本可以单独处理。
+
+复现模型时，这个区别很实际。固定的[PyTorch 2.8 BatchNorm1d文档](https://docs.pytorch.org/docs/2.8/generated/torch.nn.BatchNorm1d.html)对训练前向和运行方差更新使用不同分母；把两者都简称“方差”，可能掩盖真实数值差异。
+
+<h2 id="theory">一个特征，两条统计量路径</h2>
+
+考虑m条训练观测上的同一个特征，μ为批均值，v为使用分母m的批方差。归一化值与仿射输出为：
+
+$$
+\mu=\frac1m\sum_i x_i,\qquad
+v=\frac1m\sum_i(x_i-\mu)^2,\qquad
+\widehat x_i=\frac{x_i-\mu}{\sqrt{v+\epsilon}},\qquad
+y_i=\gamma\widehat x_i+\beta.
+$$
+
+正数ε避免分母为零；可训练的γ、β允许归一化后再缩放和平移。它们是参数，运行统计量则是另按规则更新的状态，不是普通的梯度学习参数。
+
+即使还没应用γ、β，归一化激活的经验方差也是v/(v+ε)，ε为正时并不严格等于1。其经验均值为零，数值上有浮点误差；逐坐标标准化也不会让联合分布自动变成高斯或让各维独立。
+
+### 运行方差多一个修正
+
+对本篇记录状态的二维实现，m是行数。按固定文档约定，令a为新统计量的权重，接口将其叫作momentum：
+
+$$
+\overline\mu^+=(1-a)\overline\mu+a\mu,\qquad
+\overline v^+=(1-a)\overline v+a\frac{m}{m-1}v,\qquad
+y_i^{\mathrm{eval}}=\gamma\frac{x_i-\overline\mu^+}{\sqrt{\overline v^++\epsilon}}+\beta.
+$$
+
+在独立同分布且有限方差的观测假设下，m/(m−1)把批方差变为通常的无偏样本方差估计；这并不让任意移动平均都等于精确总体方差，尤其是在模型与数据分布持续变化时。训练前向仍使用不加这项修正的v。
+
+a=1只用最新统计量，a=0保留旧统计量。这是运行统计量的约定，不是梯度优化器的动量方程。所示评估式使用刚处理该批后的状态，此后推理保持该状态不变。
+
+### 梯度把同批样本连起来
+
+中心化与分母都依赖批量，因此导数不只是γ除以标准差。固定γ，对一个特征记s=√(v+ε)：
+
+$$
+\frac{\partial y_i}{\partial x_j}
+=\frac{\gamma}{s}\left[\delta_{ij}-\frac1m
+-\frac{(x_i-\mu)(x_j-\mu)}{m(v+\epsilon)}\right].
+$$
+
+均值导数为1/m，v的导数为2(xⱼ−μ)/m，再用链式法则与乘积法则即可得到此式。非对角元素可以非零：改变另一条样本，也能改变当前样本的归一化输出。每行之和为零，因为给所有输入同时加相同常数，训练归一化不变；ε为正时，任意缩放却不具有严格尺度不变性。
+
+<h2 id="implementation">同样三行，分别训练与评估</h2>
+
+完整程序使用Python 3.12和NumPy 1.26.4。输入形状为N乘C，行是观测，列是特征。它实现记录运行状态的训练与评估，返回新数组，不修改传入状态。例子特意把ε设为1/3，远大于文档默认1e−5，以便读者手算。
+
+三行为(1,2)、(2,4)、(3,6)，均值(2,4)，前向方差(2/3,8/3)。取γ=(2,√3)、β=(1,−1)，实数算术下训练输出恰为(−1,−3)、(1,−1)、(3,1)。初始运行均值为零、方差为一，a=1/2更新后，运行均值为(1,2)，方差为(1,5/2)。
+
+```python
+import numpy as np
+
+
+def array(value):
+    a=np.array(value,dtype=np.float64,copy=True)
+    if not np.isfinite(a).all() or np.any(np.abs(a)>1000):
+        raise ValueError('finite entries with magnitude at most 1000 required')
+    return a
+
+
+def batchnorm(x,gamma,beta,running_mean,running_var,training=True,eps=1e-5,momentum=0.1):
+    x=array(x)
+    if x.ndim!=2 or not 1<=x.shape[0]<=32 or not 1<=x.shape[1]<=8:raise ValueError('bounded N by C array required')
+    gamma,beta,old_mean,old_var=[array(v) for v in (gamma,beta,running_mean,running_var)]
+    if any(v.shape!=(x.shape[1],) for v in (gamma,beta,old_mean,old_var)):raise ValueError('C-element state vectors required')
+    if np.any(old_var<0):raise ValueError('nonnegative running variance required')
+    if type(training) is not bool:raise ValueError('Boolean training flag required')
+    if type(eps) not in (int,float) or not np.isfinite(eps) or not 1e-12<=eps<=1000:raise ValueError('bounded positive epsilon required')
+    if type(momentum) not in (int,float) or not np.isfinite(momentum) or not 0<=momentum<=1:raise ValueError('momentum must be in [0,1]')
+    if training:
+        n=len(x)
+        if n<2:raise ValueError('tracked training needs at least two observations')
+        mean=x.mean(axis=0);var=((x-mean)**2).mean(axis=0)
+        new_mean=(1-momentum)*old_mean+momentum*mean
+        new_var=(1-momentum)*old_var+momentum*var*n/(n-1)
+    else:
+        mean,var=old_mean,old_var
+        new_mean,new_var=old_mean.copy(),old_var.copy()
+    normalized=(x-mean)/np.sqrt(var+eps)
+    return gamma*normalized+beta,new_mean,new_var
+
+
+def training_jacobians(x,gamma,eps):
+    x=array(x);gamma=array(gamma)
+    # Reuse the public forward contract before constructing a dense Jacobian.
+    c=x.shape[1] if x.ndim==2 else 0
+    batchnorm(x,gamma,np.zeros(c),np.zeros(c),np.ones(c),eps=eps)
+    n=len(x);centered=x-x.mean(axis=0);var=(centered**2).mean(axis=0)
+    result=[]
+    for j in range(c):
+        v=centered[:,j];s=np.sqrt(var[j]+eps)
+        result.append(gamma[j]/s*(np.eye(n)-np.ones((n,n))/n-np.outer(v,v)/(n*(var[j]+eps))))
+    return np.stack(result)
+
+
+if __name__=='__main__':
+    x=np.array([[1,2],[2,4],[3,6]],dtype=float)
+    gamma=np.array([2,np.sqrt(3)]);beta=np.array([1,-1])
+    y,mean,var=batchnorm(x,gamma,beta,[0,0],[1,1],eps=1/3,momentum=0.5)
+    evaluated,_,_=batchnorm(x,gamma,beta,mean,var,training=False,eps=1/3,momentum=0.5)
+    print('training output:',np.round(y,6).tolist())
+    print('running mean:',mean.tolist(),'running variance:',var.tolist())
+    print('evaluation output:',np.round(evaluated,6).tolist())
+    print('first-channel Jacobian:',np.round(training_jacobians(x,gamma,1/3)[0],6).tolist())
+```
+
+实际输出，只在显示时舍入：
+
+```text
+training output: [[-1.0, -3.0], [1.0, -1.0], [3.0, 1.0]]
+running mean: [1.0, 2.0] running variance: [1.0, 2.5]
+evaluation output: [[1.0, -1.0], [2.732051, 1.057983], [4.464102, 3.115966]]
+first-channel Jacobian: [[0.666667, -0.666667, 0.0], [-0.666667, 1.333333, -0.666667], [0.0, -0.666667, 0.666667]]
+```
+
+同一条首行输入，评估时输出(1,−1)，训练时却是(−1,−3)。这是使用不同统计量的正常结果。测试核对字面训练结果与状态，用有限差分检查两个通道的完整雅可比，验证平移不变性，并检查常数批量、单行评估、非法方差和非有限输入。
+
+前向计算需要O(NC)。可选的稠密雅可比审计需要O(CN²)时间和空间；普通反向传播可以不显式构造矩阵，直接做雅可比乘法，保持O(NC)计算。本例固定γ、β来观察归一化，没有运行优化器学习它们。
+
+<h2 id="limitations">切换模式就是改变计算</h2>
+
+本篇记录状态的训练至少需要两行，因为运行方差修正要除以m−1；评估接受一行。这是小型N乘C实现的契约，不代表所有归一化在数学上都必须有多个样本。其他层变体可以把空间或序列轴也计入观测。
+
+文档中的`track_running_stats=False`在评估时也使用批统计量，本例没有实现这个选项。因此，微批量累积不能自动复现一个大批量的归一化：即使后续梯度相加正确，每次前向仍可能用了不同伙伴。
+
+保存的统计量可能不适合部署输入。让测试输入经过训练模式，会改变输出，也可能改变状态；恢复权重却忘了运行均值和方差，同样可能改变预测。检查点和评估流程必须考虑这些状态。
+
+原论文用内部协变量偏移解释其动机。[Santurkar等人的2018年论文](https://papers.nips.cc/paper_files/paper/2018/hash/905056c1ac1dad141560467e0a99e1cf-Abstract.html)质疑这种解释，转而研究优化平滑性。这是后续研究解释，不是证明所有归一化架构只有一种已经普遍确立的改善机制。
+
+<h2 id="exercises">你用的是哪一种方差？</h2>
+
+1. 第一特征取值1、2、3，前向方差与无偏样本方差分别是多少？
+
+**答案1：** 分别为2/3和1。
+
+2. 旧运行方差(1,1)、a=1/2，本例批量之后的方差状态是什么？
+
+**答案2：** 运行方差(1,5/2)。
+
+3. ε为正时，归一化的经验方差严格为1吗？
+
+**答案3：** 不是；应用γ、β前为v/(v+ε)。
+
+4. 为什么只改变另一行，也可能改变当前行的训练输出？
+
+**答案4：** 另一行改变共享批均值和方差；雅可比的非对角元素表达了这种依赖。
+
+<h2 id="research">区分操作、状态约定与原因解释</h2>
+
+原论文定义批归一化并区分推理统计量；固定API说明两个方差估计量及运行平均约定；后续论文摘要只用于支持“存在另一种解释”的有限陈述，不代表复现其证明或基准。
+
+NumPy实现、三行计算、导数审计与习题均为原创，没有实际运行PyTorch。接着阅读[小批量](/zh/catalogue/?q=minibatches#minibatches)与[前向传播](/zh/catalogue/?q=forward-pass#forward-pass)，把这种跨样本计算放回完整训练循环。

@@ -46,3 +46,12 @@
 2026-09-06：第七组完成，全站278主题/556正文，第6批28/50。暂态矩阵t32的分量为1/4194304，初稿数字误差由实际递推/闭式对照修正，未进入正式错稿。两语公式用WR/WOR和d/f策略变量代替未译说明；严格渲染通过后才集成。下一组weight-decay、dropout、early-stopping、batch-normalization。权重衰减区分普通SGD下L2等价与自适应解耦；dropout区分训练掩码/期望和非线性推理；早停使用验证规则与恢复最佳状态；BN说明训练/推理统计、方差分母、epsilon和小批量依赖。先检查已存source id及旧正文，不重复概念总览，准备独立算例。
 
 下一组来源发现（本轮只读题录/摘要，正文仍需核验）：dropout原JMLR页https://jmlr.org/papers/v15/srivastava14a.html，Srivastava/Hinton/Krizhevsky/Sutskever/Salakhutdinov，15(56):1929–1958,2014。BN原PMLR页https://proceedings.mlr.press/v37/ioffe15.html，Ioffe/Szegedy，37:448–456,2015。不要把BN标题中的internal covariate shift直接写成已确定的唯一机制，需区别作者解释与后续研究。已有adamw-2019固定1711.05101v3和dl-regularization第7章来源，可复用旧对象，按新篇重新记录实际读取位置。下一组实现尚未开始，不计入完成数。
+
+2026-09-06：第八组完成，全站282主题/564正文、539来源，第6批32/50。权重衰减限定SGD等价及系数约定；Dropout穷举掩码、期望损失和非线性反例；早停实际在epoch4停止并恢复epoch2；BN区分有偏前向与无偏批方差的运行更新，用有限差分核对跨样本雅可比。严格渲染通过后才出版。下一组layer-normalization、group-normalization、residual-connections、skip-connections。应分别建立归一化轴/样本独立性、小组统计、残差分支及路径梯度的原创算例，避免残差与跳跃连接重复文章；未做来源核读前不计完成。
+
+下一组来源发现（仅作续做线索，未计入出版）：
+- Layer Normalization，Jimmy Lei Ba/Jamie Ryan Kiros/Geoffrey E.Hinton，arXiv1607.06450v1，2016-07-21。实际读摘要：单样本层内统计、逐时间步处理、训练/测试相同运算。https://arxiv.org/abs/1607.06450v1 ；仍需读原文定义与适用范围。
+- 固定PyTorch2.8 LayerNorm正文已读：normalized_shape的最后D维统计，有偏方差，每元素gamma/beta，训练评估均用输入统计。https://docs.pytorch.org/docs/2.8/generated/torch.nn.LayerNorm.html 。GroupNorm文档只发现地址，正文仍需读：https://docs.pytorch.org/docs/2.8/generated/torch.nn.GroupNorm.html 。
+- Group Normalization，Yuxin Wu/Kaiming He，ECCV2018 pp3—19。官方摘要与第3节开头搜索摘要已读，原算法/组轴仍需定位：https://www.ecva.net/papers/eccv_2018/papers_ECCV/papers/Yuxin_Wu_Group_Normalization_ECCV_2018_paper.pdf 。不要把摘要特定ResNet50/ImageNet小batch数字当普遍结论。
+- Deep Residual Learning for Image Recognition官方CVPR2016 PDF已发现，未读定义：https://www.cv-foundation.org/openaccess/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf 。
+- Identity Mappings in Deep Residual Networks，He/Zhang/Ren/Sun，arXiv1603.05027，初稿2016-03-16，v3为2016-07-25；摘要说明identity skip及加法后identity的传播分析，公式仍需核读：https://arxiv.org/abs/1603.05027v3 。分清2018年另一篇Learning Strict Identity Mappings，不能误认成此文。

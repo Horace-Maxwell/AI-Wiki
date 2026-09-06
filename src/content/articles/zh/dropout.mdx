@@ -1,0 +1,141 @@
+---
+{"topic":"dropout","locale":"zh","title":"Dropout：均值没变，损失变了","description":"穷举四种掩码，推导反向缩放Dropout、精确期望损失梯度及非线性模型平均反例。","kind":"concept","level":"intermediate","sources":["srivastava-dropout-2014","pytorch-dropout-2-8"],"version":1,"review":"checked","reviewRecord":"dropout","reviewedAt":"2026-09-06","reviewMethod":"Codex single-agent authored technical review: cited primary-source scope, explicit assumptions, original calculations and counterexamples, runnable tests and bilingual review; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">删掉一个特征，再补偿它缺席的概率</h2>
+
+两个特征分别贡献+2和−2，合起来恰好抵消。如果各自独立地以一半概率缺席，预测有时会明显偏正，有时明显偏负。平均预测没变，不代表额外的不确定性消失了；平方损失会把它算进去。
+
+Dropout在训练中插入随机掩码。[2014年论文第1、4节](https://jmlr.org/papers/volume15/srivastava14a/srivastava14a.pdf)描述独立保留单元、让所得子网络共享参数，基本约定是在推理时缩放输出权重。固定的[PyTorch 2.8 Dropout文档](https://docs.pytorch.org/docs/2.8/generated/torch.nn.Dropout.html)则在训练时放大保留下来的激活，使评估阶段的Dropout操作成为恒等映射。
+
+本篇采用后一种约定，即反向缩放Dropout。为避开常见符号混淆，q始终表示**保留概率**；PyTorch参数p是丢弃概率，因此p=1−q，而原论文用p表示保留概率。
+
+<h2 id="theory">均值不变，损失仍会改变</h2>
+
+固定激活向量h，独立抽取掩码mⱼ：概率q时为1，否则为0；q严格大于零且不超过1。掩码后的激活及其矩为：
+
+$$
+\widetilde h_j=\frac{m_jh_j}{q},\quad m_j\sim\operatorname{Bernoulli}(q),\qquad
+\mathbb E[\widetilde h_j]=h_j,\qquad
+\operatorname{Var}(\widetilde h_j)=\frac{1-q}{q}h_j^2.
+$$
+
+均值来自E[mⱼ]=q；二元掩码平方仍等于自身，计算二阶矩再减去均值平方，就得到方差。这里固定输入，只对掩码取平均，不是在估计数据集的不确定性。
+
+对线性预测wᵀh、固定目标y和半平方损失，独立性消除了跨坐标协方差项：
+
+$$
+\mathbb E_m\left[\frac12(w^\top\widetilde h-y)^2\right]
+=\frac12(w^\top h-y)^2
++\frac{1-q}{2q}\sum_j(w_jh_j)^2.
+$$
+
+推导时，把随机预测拆成均值与零均值波动，再展开平方；一次交叉项平均后为零，额外项就是预测方差的一半。对这个固定线性例子，它像逐坐标加权的二次惩罚；这不意味着深层网络的Dropout普遍等同于普通L2正则化。
+
+### 四种掩码，已经足够看清楚
+
+取h=(1, 2)、w=(2, −1)、y=1、q=1/2。四种等概率掩码(0,0)、(0,1)、(1,0)、(1,1)分别产生预测0、−4、4、0：均值零、方差八。普通半平方损失是1/2，Dropout期望损失却为9/2。
+
+对有限期望求导，得到关于w的精确梯度：
+
+$$
+\nabla_w\mathbb E_m[\ell]
+=(w^\top h-y)h+\frac{1-q}{q}(w\odot h\odot h).
+$$
+
+数据项为(−1, −2)，额外项为(2, −4)，总梯度(1, −6)。学习率1/10更新一步，得到w=(19/10, −2/5)，期望损失降为213/100。这是在完整掩码平均目标上的梯度步，不是一次随机SGD抽样结果。
+
+还可以构造一个“网络精确平均”的反例。在随机预测后接ReLU，四种输出为0、0、4、0，平均为1；先取预测均值再做ReLU，结果却是0。期望一般不能穿过非线性层。
+
+<h2 id="implementation">穷举每一种掩码</h2>
+
+完整Python 3.12程序用标准库分数枚举掩码，使用**同一个**掩码计算前向值、损失和梯度，再按精确概率合并。最多八个坐标，所有可能性都能在小型审计中展开。输入为有界整数或分数；q=0会被拒绝，因为反向缩放表达式要除以q。
+
+```python
+from fractions import Fraction as F
+from itertools import product
+
+
+def scalar(x, bound=32):
+    if type(x) not in (int,F) or abs(x)>bound:raise ValueError('bounded rational required')
+    return F(x)
+
+
+def audit(h, w, target, keep):
+    if not 1<=len(h)<=8 or len(h)!=len(w):raise ValueError('matching vectors of length 1 through 8 required')
+    h,w=[tuple(scalar(x) for x in v) for v in (h,w)]
+    y,q=scalar(target),scalar(keep,1)
+    if q<=0:raise ValueError('keep probability must be in (0,1]')
+    rows=[];mean=second=loss=relu=F(0);gradient=[F(0)]*len(h)
+    for mask in product((0,1),repeat=len(h)):
+        ones=sum(mask);prob=q**ones*(1-q)**(len(h)-ones)
+        masked=tuple(F(m)*x/q for m,x in zip(mask,h))
+        prediction=sum((v*x for v,x in zip(w,masked)),F(0))
+        residual=prediction-y
+        mean+=prob*prediction;second+=prob*prediction**2
+        loss+=prob*residual**2/2;relu+=prob*max(F(0),prediction)
+        for j,x in enumerate(masked):gradient[j]+=prob*residual*x
+        rows.append((mask,prob,prediction))
+    return dict(rows=rows,mean=mean,variance=second-mean**2,
+                loss=loss,gradient=tuple(gradient),expected_relu=relu)
+
+
+if __name__=='__main__':
+    h,w,y,q=(1,2),(2,-1),1,F(1,2)
+    result=audit(h,w,y,q)
+    for mask,prob,pred in result['rows']:print('mask:',mask,'probability:',prob,'prediction:',pred)
+    for key in ('mean','variance','loss','gradient','expected_relu'):print(key+':',result[key])
+    updated=tuple(F(v)-F(1,10)*g for v,g in zip(w,result['gradient']))
+    print('updated weights:',tuple(str(v) for v in updated),'expected loss:',audit(h,updated,y,q)['loss'])
+```
+
+实际输出：
+
+```text
+mask: (0, 0) probability: 1/4 prediction: 0
+mask: (0, 1) probability: 1/4 prediction: -4
+mask: (1, 0) probability: 1/4 prediction: 4
+mask: (1, 1) probability: 1/4 prediction: 0
+mean: 0
+variance: 8
+loss: 9/2
+gradient: (Fraction(1, 1), Fraction(-6, 1))
+expected_relu: 1
+updated weights: ('19/10', '-2/5') expected loss: 213/100
+```
+
+测试核对四个字面预测、各阶矩、期望梯度和更新后的损失；也用精确期望目标的对称有限差分核对梯度，并验证q=1恢复确定性结果。完整审计需要O(d·2ᵈ)次算术和轨迹空间，而抽取一次Dropout掩码只需O(d)。穷举适合检查机制，不适合训练宽层。
+
+<h2 id="limitations">随机掩码不承诺稳健性</h2>
+
+反向缩放Dropout的普通评估操作是恒等映射。若仍启用训练掩码，重复预测就会随机变化。这可以是另行定义的不确定性程序的一部分，但不应仅仅因为忘了切换评估模式而发生；其他有状态层也会受模式切换影响。
+
+保留概率、插入位置与独立模式都是算法的一部分。逐元素、整通道或序列共享特征的掩码是不同选择。本例对单个固定输入的特征独立掩码，没有批归一化或循环状态。
+
+q接近零时，放大倍率与方差都会增长。更激进的遮蔽可能破坏有效信息、增加优化困难。上述玩具损失下降，不能证明某个丢弃率改善测试表现；还需要留出评测和可比的训练预算。
+
+“许多子网络”描述的是共享参数的掩码计算，不代表每个子网络都独立优化过，也不代表确定性非线性网络能计算它们的精确平均。四掩码ReLU例子让这个区别可以直接看见。
+
+<h2 id="exercises">平均之后留下什么？</h2>
+
+1. 保留概率q=3/4，对应PyTorch丢弃概率p是多少？
+
+**答案1：** p=1/4，训练时保留下来的激活乘4/3。
+
+2. 四掩码例子的期望预测与期望半平方损失分别是多少？
+
+**答案2：** 分别是零与9/2。
+
+3. 为什么在平均预测处计算的损失只有1/2？
+
+**答案3：** 它省略了预测方差的一半，本例这部分等于四。
+
+4. 先用均值替换随机预测、再接ReLU，会得到精确的平均ReLU输出吗？
+
+**答案4：** 不会。前者为零，四种掩码后的ReLU输出平均为一。
+
+<h2 id="research">区分缩放约定与随机机制</h2>
+
+原论文提供掩码模型及近似模型组合的解释，固定API文档提供训练缩放和评估约定。本篇有限分布计算、梯度步与非线性反例为原创，没有运行或复制论文基准实验与库实现。
+
+可以把[权重衰减](/zh/wiki/weight-decay/)与本篇依赖输入的惩罚比较，再把[早停](/zh/wiki/early-stopping/)与训练时长的变化比较。即使都称为正则化，它们介入计算的位置也不同。

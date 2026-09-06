@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "batch-normalization": ["expectation-variance", "forward-pass", "jacobian"],
+  "early-stopping": ["gradient-descent", "train-test-splits"],
+  "dropout": ["expectation-variance", "forward-pass"],
+  "weight-decay": ["gradient-descent", "regularization"],
   "epochs-steps": ["minibatches", "gradient-descent"],
   "minibatches": ["empirical-risk", "expectation-variance"],
   "gradient-clipping": ["norms", "exploding-gradients"],
@@ -278,6 +282,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["batch-normalization", "epochs-steps"],
+  ["batch-normalization", "dropout"],
+  ["batch-normalization", "minibatches"],
+  ["early-stopping", "reproducibility"],
+  ["early-stopping", "epochs-steps"],
+  ["early-stopping", "weight-decay"],
+  ["dropout", "relu"],
+  ["dropout", "early-stopping"],
+  ["dropout", "weight-decay"],
+  ["weight-decay", "adam"],
+  ["weight-decay", "epochs-steps"],
   ["epochs-steps", "forward-pass"],
   ["epochs-steps", "random-seeds"],
   ["epochs-steps", "reproducibility"],

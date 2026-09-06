@@ -1,0 +1,130 @@
+---
+{"topic":"weight-decay","locale":"zh","title":"权重衰减：沿着更新规则检查","description":"用精确SGD恒等式、预条件反例和调度核对，区分目标惩罚与直接缩小参数。","kind":"concept","level":"intermediate","sources":["dl-regularization","adamw-2019"],"version":1,"review":"checked","reviewRecord":"weight-decay","reviewedAt":"2026-09-06","reviewMethod":"Codex single-agent authored technical review: cited primary-source scope, explicit assumptions, original calculations and counterexamples, runnable tests and bilingual review; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">惩罚从更新的哪一步进入？</h2>
+
+两次训练都写“权重衰减0.2”，一次把向量(2, −1)变成(1.96, −0.92)，另一次得到(1.96, −0.98)。只看这两个数，还不能判定谁写错了。缺少的关键信息是：衰减先进入梯度、接受逐坐标缩放，还是直接作用于参数？
+
+L2惩罚改变目标函数，解耦权重衰减改变更新规则。普通梯度下降中，系数约定一致时，两者可以产生同一步更新；优化器开始区别对待各坐标后，就得重新核对。[《深度学习》第7.1.1节，式7.2—7.5](https://www.deeplearningbook.org/contents/regularization.html)推导普通梯度情形；[Loshchilov与Hutter固定v3论文第2节](https://arxiv.org/abs/1711.05101v3)明确讨论自适应优化中的区别。
+
+<h2 id="theory">先说明系数的含义</h2>
+
+数据损失记为L，梯度为g，学习率为η；惩罚是欧氏范数平方的一半乘λ。普通梯度更新为：
+
+$$
+L_\lambda(\theta)=L(\theta)+\frac{\lambda}{2}\|\theta\|_2^2,
+\qquad
+\theta^+=\theta-\eta(g+\lambda\theta)
+=(1-\eta\lambda)\theta-\eta g.
+$$
+
+惩罚的梯度是λθ，展开减法就得到最后一式，不需要统计假设。但两种写法必须惩罚相同坐标，且数据梯度都在原来的θ处求值。若先缩小θ，再重新计算g，已经换了算法。
+
+本篇λ会乘学习率。所引论文式1则把其衰减系数直接写进逐步保留因子；把那个系数叫δ，则这里δ=ηλ。不转换约定、直接复制数值，通常不是同一种更新。
+
+### 两个坐标就足以看出区别
+
+令P为正对角预条件矩阵，也就是给各梯度坐标分配不同的正缩放量。本次比较固定P：
+
+$$
+\theta^+_{\mathrm{coupled}}=\theta-\eta P(g+\lambda\theta),\qquad
+\theta^+_{\mathrm{decoupled}}=(1-\eta\lambda)\theta-\eta Pg,\qquad
+\theta^+_{\mathrm{coupled}}-\theta^+_{\mathrm{decoupled}}
+=\eta\lambda(I-P)\theta.
+$$
+
+取θ=(2, −1)、g=(0, 0)、η=1/10、λ=1/5、P=diag(1, 4)。耦合L2的惩罚梯度在第二坐标被放大四倍，得到(49/25, −23/25)；解耦衰减得到(49/25, −49/50)，第二坐标相差3/50。
+
+P=I时，对所有θ和g，差都为零；某个特定向量也可能偶然抵消，因此不是每一步必然不同。这个反例证明的是两种规则一般不等价。它没有实现Adam；真正的自适应动量状态，还可能因惩罚混入历史梯度而变化。
+
+### 训练安排决定累计缩小多少
+
+若数据梯度始终为零，只执行本篇解耦规则，反复代入得到：
+
+$$
+\theta_T=\left[\prod_{t=0}^{T-1}(1-\eta_t\lambda)\right]\theta_0.
+$$
+
+有非零数据梯度时，这个乘积不代表完整参数轨迹；它用来单独观察衰减。学习率1/10、λ=1/5时，每步保留49/50，十步约保留0.817073，二十步约保留0.667608。不同分批策略若改变更新次数，“epoch相同、权重衰减相同”仍不足以保证可比。
+
+<h2 id="implementation">用精确分数比较两条更新规则</h2>
+
+完整Python 3.12程序使用标准库有理数，返回新元组，不修改输入。它接受短向量、有界有理数、不超过1的非负学习率与惩罚系数，以及不超过32的正对角缩放量。这是教学程序的输入契约，不是优化器的普遍限制。
+
+```python
+from fractions import Fraction as F
+
+
+def rational(x, bound=32):
+    if type(x) not in (int, F) or abs(x)>bound:
+        raise ValueError('bounded integer or Fraction required')
+    return F(x)
+
+
+def step(theta, gradient, lr, decay, scales, mode):
+    if not 1<=len(theta)<=8 or len(theta)!=len(gradient) or len(theta)!=len(scales):
+        raise ValueError('matching vectors of length 1 through 8 required')
+    t,g,p=[tuple(rational(x) for x in v) for v in (theta,gradient,scales)]
+    eta,lam=rational(lr,1),rational(decay,1)
+    if eta<0 or lam<0 or any(x<=0 for x in p):raise ValueError('invalid rate, decay or scales')
+    if mode=='coupled':return tuple(x-eta*s*(v+lam*x) for x,v,s in zip(t,g,p))
+    if mode=='decoupled':return tuple((1-eta*lam)*x-eta*s*v for x,v,s in zip(t,g,p))
+    raise ValueError('mode must be coupled or decoupled')
+
+
+if __name__=='__main__':
+    for scales in [(1,1),(1,4)]:
+        for mode in ('coupled','decoupled'):
+            result=step((2,-1),(0,0),F(1,10),F(1,5),scales,mode)
+            print('scales:',scales,mode,tuple(str(x) for x in result))
+    for count in (10,20):
+        theta=(F(1),)
+        for _ in range(count):theta=step(theta,(0,),F(1,10),F(1,5),(1,),'decoupled')
+        print('zero-gradient steps:',count,'retained:',f'{float(theta[0]):.9f}')
+```
+
+实际输出：
+
+```text
+scales: (1, 1) coupled ('49/25', '-49/50')
+scales: (1, 1) decoupled ('49/25', '-49/50')
+scales: (1, 4) coupled ('49/25', '-23/25')
+scales: (1, 4) decoupled ('49/25', '-49/50')
+zero-gradient steps: 10 retained: 0.817072807
+zero-gradient steps: 20 retained: 0.667607972
+```
+
+测试核对反例的两组字面向量，在多种梯度和学习率下检查普通SGD等价性，并核对变化学习率下的累计乘积。同时检查零学习率、零惩罚、形状不匹配、非有限输入及错误模式。d个坐标的一步需要O(d)次算术、O(d)输出空间；多步精确分数的位数可能增长，实际张量优化器通常使用浮点数。
+
+<h2 id="limitations">参数变小不保证泛化变好</h2>
+
+欧氏惩罚偏好当前参数表示下的小坐标。缩放输入特征，就可能改变同一惩罚数值的含义；神经网络也可能用不同参数尺度表示同一函数。因此，权重范数较小本身不能证明预测函数更简单或测试表现更好。
+
+是否衰减偏置、归一化的缩放参数，是模型规格的一部分。本例衰减所有提供的坐标，不建立最优排除策略、衰减系数或学习率安排；这些选择需要在实际数据划分和目标下验证。
+
+本篇系数仍通过ηλ与学习率共同起作用。“解耦”指所示规则中的衰减绕过了预条件梯度路径，不代表所有超参数从此独立。同时加入显式L2损失和优化器衰减，可能执行两份惩罚，应先检查实际更新，不要假设一项会覆盖另一项。
+
+<h2 id="exercises">两份衰减配置可以直接比较吗？</h2>
+
+1. 本篇η=1/10、λ=1/5，对应逐步系数δ是多少？
+
+**答案1：** δ=1/50，每步保留49/50。
+
+2. 零梯度例子中，P=diag(1, 4)时，两种规则的第二坐标是多少？
+
+**答案2：** 耦合L2为−23/25，解耦衰减为−49/50。
+
+3. P=I时，非零数据梯度本身能打破单步等价吗？
+
+**答案3：** 不能。约定一致、使用同一g时，代数恒等式对所有梯度成立。
+
+4. 为什么零梯度步数翻倍，保留的范数也会改变？
+
+**答案4：** 相同保留因子被多乘了若干次；二十步的保留因子是十步因子的平方。
+
+<h2 id="research">先比较公式，再比较名称</h2>
+
+教材提供普通梯度恒等式，AdamW论文区分自适应更新中的目标惩罚与衰减。本篇有理数反例、调度核对与习题为原创，没有复制优化器源码，也没有复现所引论文的训练实验。
+
+继续阅读[正则化](/zh/wiki/regularization/)了解更广的统计问题，以及[epoch与step](/zh/wiki/epochs-steps/)核对更新计数。可用的实验记录应写清：惩罚哪些参数、损失如何归约、更新规则、系数约定，以及优化器实际更新了多少步。

@@ -661,3 +661,15 @@ Notebook真实内核与GPU真实设备证据的范围详见`research/005-computi
 对照28571a4，1483旧跟踪文件保留，548旧正式MDX与6旧草稿字节一致，274旧审校、529来源、81事件和旧别名/目标/关系保全。16针对性测试、实际来源位置和修正记录见research/006-training-loop.md；仍为单AI作者技术检查，不冒称独立人工或原论文实验复现。
 
 完整门禁complete=false、structuralErrors=[]，第6批28 written、28 technicallyChecked、0待复核、22待写；全站278主题/556正文。尚缺722主题、219事件、200论文导读及整版深化。下一组weight-decay、dropout、early-stopping、batch-normalization，只有来源发现，不提前计完成；新提交云端运行需对应核对。
+
+278主题提交d98de670f663bdf15ab866aa97832ac8826511fa的GitHub运行34062469013已实查completed/success，headSha一致。
+
+## 2026-09-06：衰减、掩码、检查点与批统计，282主题
+
+新增四主题八正文。793项计算专项、271个正文Python程序、53单元测试通过；71文件类型检查零错误/警告/提示，文案与内容校验通过。八稿严格MDX/KaTeX通过后才入库。构建634个HTML页面，Pagefind索引564篇正文，2052显示公式与站内链接/片段检查通过。
+
+64组Playwright浏览器回归通过（45.8秒）。Browser plugin not available，沿用仓库Chrome测试。新增流程为中文首页搜索weight decay→权重衰减→正则化；四篇逐一验证六锚点、三显示公式、知识检查、同主题中英切换、无错误覆盖层/运行时页面错误，以及390px无整页横向溢出。实际查看1536×1024权重衰减桌面图与390×844批归一化手机图，标题、正文和引用可读，宽公式在自身容器滚动。4323批归一化预览实查HTTP200；open_in_codex返回queued，未冒称已前台显示。没有重做全站所有浏览器/视口或新一轮原设计稿逐项比对。
+
+对照d98de67，1524旧跟踪文件保留，556旧正式MDX加6旧草稿字节一致，278旧审校、533来源、81事件及原别名/目标/先修/关联保全。新章16针对性测试、来源定位、原创反例与实现边界见research/006-regularization-and-normalization.md。仍为单AI作者技术检查；没有人工独立审校、框架全API复刻或原论文训练实验复现。
+
+完整门禁complete=false、structuralErrors=[]。第6批32 written、32 technicallyChecked、0待复核、18待写；累计282主题/564正文、539来源。整版还缺718主题、219事件、200篇实质论文导读及深化工作。下一组层/组归一化、残差/跳跃连接；新提交云端运行需核对具体headSha。
