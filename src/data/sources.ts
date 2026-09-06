@@ -1,6 +1,16 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["nist-testing-power", "NIST/SEMATECH e-Handbook — Quantitative Techniques: hypothesis tests and power", "NIST and SEMATECH", "https://www.itl.nist.gov/div898/handbook/eda/section3/eda35.htm", "documentation", undefined, "2026-09-06", undefined],
+  ["nist-beta-distribution", "NIST/SEMATECH e-Handbook — Beta Distribution", "NIST and SEMATECH", "https://www.itl.nist.gov/div898/handbook/eda/section3/eda366h.htm", "documentation", undefined, "2026-09-06", undefined],
+  ["stanford-bayesian-intervals-2016", "STATS 200 Lecture 20 — Bayesian analysis", "Stanford University, STATS 200 course notes", "https://web.stanford.edu/class/stats200/Lecture20.pdf", "course", 2016, "2026-09-06", undefined],
+  ["owen-simple-monte-carlo", "Monte Carlo theory, methods and examples — Chapters 1–2", "Art B. Owen", "https://artowen.su.domains/mc/Ch-intro.pdf", "book", 2013, "2026-09-06", undefined],
+  ["openstax-euler", "Calculus Volume 2 — 4.2 Direction Fields and Numerical Methods", "Gilbert Strang; Edwin Herman; OpenStax", "https://openstax.org/books/calculus-volume-2/pages/4-2-direction-fields-and-numerical-methods", "book", 2016, "2026-09-06", undefined],
+  ["openstax-ode-basics", "Calculus Volume 2 — 4.1 Basics of Differential Equations", "Gilbert Strang; Edwin Herman; OpenStax", "https://openstax.org/books/calculus-volume-2/pages/4-1-basics-of-differential-equations", "book", 2016, "2026-09-06", undefined],
+  ["numpy-fft-1-26", "Discrete Fourier Transform — NumPy 1.26", "NumPy developers", "https://numpy.org/doc/1.26/reference/routines.fft.html", "documentation", undefined, "2026-09-06", undefined],
+  ["dlmf-integral-transforms", "DLMF §1.14 — Integral Transforms", "NIST Digital Library of Mathematical Functions", "https://dlmf.nist.gov/1.14", "documentation", undefined, "2026-09-06", undefined],
+  ["python-floating-point-3-12", "Floating-Point Arithmetic: Issues and Limitations — Python 3.12", "Python Software Foundation", "https://docs.python.org/3.12/tutorial/floatingpoint.html", "documentation", undefined, "2026-09-06", undefined],
+  ["dlmf-numerical-differentiation", "DLMF §3.4 — Differentiation", "NIST Digital Library of Mathematical Functions", "https://dlmf.nist.gov/3.4", "documentation", undefined, "2026-09-06", undefined],
   ["pytorch-softshrink-2-8", "Softshrink — PyTorch 2.8 documentation", "PyTorch developers", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.Softshrink.html", "documentation", undefined, "2026-09-06", undefined],
   ["parikh-boyd-proximal-draft-2013", "Proximal Algorithms — author PDF with 2013 draft cover", "Neal Parikh; Stephen Boyd", "https://web.stanford.edu/~boyd/papers/pdf/prox_algs.pdf", "paper", 2013, "2026-09-06", {"en": "Read the author-hosted PDF whose cover prints 2013, pages 123–231 and a placeholder DOI. This identifies the inspected draft, not a claim about the final journal publication date.", "zh": "实读作者托管PDF，封面写2013、123–231页及占位DOI；这里标识所读草稿，不冒充正式期刊出版日期。"}],
   ["wright-coordinate-descent-v1", "Coordinate Descent Algorithms — arXiv v1", "Stephen J. Wright", "https://arxiv.org/pdf/1502.04759v1", "paper", 2015, "2026-09-06", undefined],

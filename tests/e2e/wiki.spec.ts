@@ -385,6 +385,43 @@ test('quadrature and optimization chapters preserve bilingual reading and execut
   expect(errors).toEqual([]);
 });
 
+test('numerical and inference chapters preserve bilingual reading and executable examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["finite-differences", "不会，舍入和求值噪声可能主导。", 3], ["fourier-transform", "更密频率采样，没有新观测。", 3], ["differential-equations", "不保证，稳定步长仍可能有较大近似误差。", 3], ["monte-carlo-integration", "乘以四。", 3], ["concentration-inequalities", "不能。", 3], ["credible-intervals", "声明模型下成功率的后验概率。", 3], ["p-values", "不给。", 3], ["statistical-power", "不等于。", 3]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'fourier-transform') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-fourier-transform-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'credible-intervals') await page.screenshot({ path: '/tmp/ai-wiki-credible-intervals-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('FFT');
+  await page.locator('.search-results a[href="/zh/wiki/fourier-transform/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/fourier-transform\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/convolution/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/convolution\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
