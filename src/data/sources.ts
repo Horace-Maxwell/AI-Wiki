@@ -1,6 +1,7 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["pytorch-bce-logits-2-8", "BCEWithLogitsLoss — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.BCEWithLogitsLoss.html", "documentation", undefined, "2026-09-06", undefined],
   ["cybenko-universal-approximation-1989", "Approximation by Superpositions of a Sigmoidal Function", "George Cybenko", "https://web.njit.edu/~usman/courses/cs675_fall20/10.1.1.441.7873.pdf", "paper", 1989, "2026-09-06", undefined],
   ["dl-feedforward-networks", "Deep Learning — Chapter 6: Deep Feedforward Networks", "Ian Goodfellow; Yoshua Bengio; Aaron Courville", "https://www.deeplearningbook.org/contents/mlp.html", "book", 2016, "2026-09-06", undefined],
   ["sugiyama-iwcv-2007", "Covariate Shift Adaptation by Importance Weighted Cross Validation", "Masashi Sugiyama; Matthias Krauledat; Klaus-Robert Müller", "https://www.jmlr.org/papers/volume8/sugiyama07a/sugiyama07a.pdf", "paper", 2007, "2026-09-06", undefined],

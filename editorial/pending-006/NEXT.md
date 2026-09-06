@@ -32,3 +32,9 @@
 下一组按清单：relu、gelu-silu、forward-pass、binary-cross-entropy。ReLU需说清0处不可微及实现约定，不能沿用D2L“输入可能永远不是0”作为理由；拟用死单元/负半轴与Leaky/PReLU对比。GELU/SiLU需原论文及固定公式/近似、导数检验。前向传播做批量形状、缓存与独立标量参照；BCE深化伯努利似然、批量reduction/标签权重和损失从logit计算，避免只复制sigmoid篇的局部导数例子。来源及新算例尚待研究，不提前计入checked。
 
 下一组可复用的已存来源ID与版本：silu-rl-original(arXiv1702.03118v3)、gelu-original(1606.08415v5)、swish-activation-search(1710.05941v2)、he-rectifier-initialization(ICCV2015官方PDF)。旧记录已有其历史核对范围，下一组需重新定位适用正文并核对拟采用的导数/近似；保持旧来源对象不变。dl-feedforward-networks作者官网HTML临时文件/tmp/aiwiki-dl-mlp.html与文本/tmp/aiwiki-dl-mlp.txt可复用已读部分，6.3隐藏单元段落仍需按新主题细读。不要再次在线抓取同一4MB章节后才发现web上限。
+
+2026-09-06第五组完成更新：四篇已正式出版，全站270主题/540正文，第6批20/50。原稿ReLU损失跨零点不光滑，已经删除错误的全局Lipschitz下降论据，改用实际精确序列核对；BCE连写0<η<1在MDX被当JSX，改成双语行内KaTeX，最终八正文严格渲染通过。前向程序先转float64再检查幅度，防止int64最小值取abs溢出绕过上界，已有针对性用例。后续渲染与出版必须用&&串联，不允许渲染失败后仍执行集成脚本。英文空格处理保护D2L专名。
+
+下一组按清单：initialization、xavier-initialization、he-initialization、vanishing-gradients。初始化讲打破对称与随机种子/分布的区别；Xavier明确线性化、独立、零均值、fan_in/fan_out及折中；He明确ReLU二阶矩不是方差，前向/反向与模式；梯度消失用链式乘积和奇异值路径，不将单层斜率当整个网络保证。先查已存source id与正文，避免重复激活总览/随机种子/本组；独立算例和适用论文位置仍需准备。
+
+下一组来源发现（本轮只核对PMLR题录/摘要，尚未读论文推导）：Glorot/Bengio2010，PMLR9:249–256，https://proceedings.mlr.press/v9/glorot10a.html，原PDF链接http://proceedings.mlr.press/v9/glorot10a/glorot10a.pdf。页面BibTeX会议May13–15与RIS日期2010/03/31不同，不要编具体发表日。Pascanu/Mikolov/Bengio2013，PMLR28(3):1310–1318，https://proceedings.mlr.press/v28/pascanu13.html；梯度链和充分条件需读正文，摘要只作发现线索。He2015已有source id，其第2.2节初始化推导仍待新篇细读，当前ReLU篇只用第2.1节。

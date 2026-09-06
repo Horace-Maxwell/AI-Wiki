@@ -1,0 +1,152 @@
+---
+{"topic": "binary-cross-entropy", "locale": "zh", "title": "二元交叉熵：加权改变什么", "description": "拟合常数伯努利模型，推导加权最优点，并核对logit梯度与归约分母。", "kind": "concept", "level": "intermediate", "sources": ["dl-feedforward-networks", "pytorch-bce-logits-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">相同准确率，可以掩盖不同概率错误</h2>
+
+两个二分类模型都把一个正例判对，却分别给出0.51和0.99的概率。零一准确率把两次预测都算作正确，二元交叉熵BCE则区分模型给实际结果分配了多少概率，也会强烈惩罚自信的错误预测。
+
+BCE既可以是训练目标，也可以是对概率敏感的评测量。它不同于分类准确率、决策阈值或成本矩阵。[《深度学习》第6.2.2.2节](https://www.deeplearningbook.org/contents/mlp.html)推导伯努利输出损失。固定的[PyTorch2.8 BCEWithLogitsLoss文档](https://docs.pytorch.org/docs/2.8/generated/torch.nn.BCEWithLogitsLoss.html)规定logit输入、正类加权与归约语义。下面使用独立标准库程序，没有执行PyTorch。
+
+先读[伯努利与二项分布](/zh/wiki/bernoulli-binomial/)以及[sigmoid与tanh](/zh/wiki/sigmoid-tanh/)。本篇集中解释损失估计什么、加权改变什么，不重复激活篇的饱和比较。
+
+<h2 id="theory">伯努利似然如何变成损失</h2>
+
+设y为0或1，预测正类概率p严格在0与1之间。伯努利模型给出：
+
+$$
+P(y\mid p)=p^y(1-p)^{1-y},\qquad
+\ell(p,y)=-y\log p-(1-y)\log(1-p),\qquad
+R(p;\eta)=-\eta\log p-(1-\eta)\log(1-p).
+$$
+
+自然对数使损失以nat为单位。真实条件正类概率为η时，R是期望损失。对R求导得到(p−η)/(p(1−p))，所以$0<\eta<1$时，唯一最小值在p=η处。这是允许自由选择概率的总体结论。模型失配、有限数据与优化失败，都可能使拟合系统无法恢复η。
+
+把各样本负对数似然相加，使用了模型中的条件独立假设。除以元素个数只会缩放同一个有限目标，不改变最小值位置，却会改变梯度幅度。[0,1]中的软目标y给出伯努利目标分布的交叉熵，不是一条真的观测到的小数伯努利结果。
+
+### 正类加权会移动最优点
+
+只把正类项乘c>0。在固定输入、真实正类概率为η时：
+
+$$
+R_c(p;\eta)=-c\eta\log p-(1-\eta)\log(1-p),\qquad
+p_c^*=\frac{c\eta}{1-\eta+c\eta},\qquad
+\eta=\frac{p_c^*}{c-(c-1)p_c^*}.
+$$
+
+令导数为零就得到最小值。逆关系假设达到这个理想总体最优点，且加权模型完全如上；把它用于不完美网络，不会自动完成校准。η=1/4、c=3时，最优加权输出从1/4变成1/2，因此不能直接把加权分数报告为原始正类概率。
+
+在理想最优点，给加权输出设1/2阈值，等价于给η设1/(c+1)阈值。加权因此可以改变决策，但不能无条件保证每个有限训练模型都提高召回率或精确率。权重和阈值应根据适合应用的验证标准选择。
+
+### 直接从logit计算加权损失
+
+给定logit z，定义稳定softplus：s(z)=max(z,0)+log(1+exp(−|z|))。于是：
+
+$$
+\ell_c(z,y)=(1-y)s(z)+cy\,s(-z),\qquad
+\frac{\partial\ell_c}{\partial z}=(1-y)\sigma(z)-cy\sigma(-z),\qquad
+L_{\mathrm{mean}}=\frac1N\sum_{i=1}^{N}\ell_c(z_i,y_i).
+$$
+
+硬目标和软目标都适用。两个带符号的sigmoid项避免对已经舍入成1的输出做减法。取均值时，每个logit导数再除以N。这里N统计损失元素，不是类别权重之和；换一个归一化分母，就是另一种缩放约定。
+
+<h2 id="implementation">拟合常数预测器，再核对归约</h2>
+
+完整Python 3.12程序对标签[1,0,0,0]拟合一个只有截距的模型。两类都出现时，最优logit有闭式解log(c·n₊/n₋)。程序随后计算该拟合分数处的加权损失与各logit导数。
+
+```python
+from math import exp, log, log1p, isfinite
+
+
+def binary_objective(logits, targets, positive_weight=1, reduction='mean'):
+    logits=list(logits);targets=list(targets);c=positive_weight
+    if not 1<=len(logits)==len(targets)<=128:
+        raise ValueError('matching nonempty vectors of at most 128 elements required')
+    if type(c) not in (int,float) or not isfinite(c) or not 0<c<=100:
+        raise ValueError('positive finite weight at most 100 required')
+    if reduction not in ('mean','sum'):raise ValueError('mean or sum required')
+    if any(type(z) not in (int,float) or not isfinite(z) or abs(z)>1000 for z in logits):
+        raise ValueError('bounded finite logits required')
+    if any(type(y) not in (int,float) or not isfinite(y) or not 0<=y<=1 for y in targets):
+        raise ValueError('targets in [0,1] required')
+    values=[];gradients=[]
+    for z,y in zip(logits,targets):
+        e=exp(-abs(z));p=1/(1+e) if z>=0 else e/(1+e)
+        q=e/(1+e) if z>=0 else 1/(1+e)
+        softplus=log1p(e)
+        values.append((1-y)*(max(z,0)+softplus)+c*y*(max(-z,0)+softplus))
+        gradients.append((1-y)*p-c*y*q)
+    divisor=len(values) if reduction=='mean' else 1
+    return sum(values)/divisor,[g/divisor for g in gradients]
+
+
+def fit_constant(targets, positive_weight=1):
+    targets=list(targets)
+    binary_objective([0]*len(targets),targets,positive_weight)
+    if any(type(y) is not int or y not in (0,1) for y in targets):
+        raise ValueError('constant fit uses hard binary integer labels')
+    positives=sum(targets);negatives=len(targets)-positives
+    if not positives or not negatives:raise ValueError('both classes needed for finite optimum')
+    return log(positive_weight*positives/negatives)
+
+
+if __name__=='__main__':
+    y=[1,0,0,0]
+    for c in (1,3):
+        z=fit_constant(y,c);loss,grad=binary_objective([z]*4,y,c)
+        p=1/(1+exp(-z))
+        print('positive weight:',c,'fitted logit/probability/mean loss:',*[f'{v:.9f}' for v in (z,p,loss)],
+              'shared-logit gradient:',f'{sum(grad):.9f}')
+    mean,g=binary_objective([0]*4,y,3)
+    total,_=binary_objective([0]*4,y,3,'sum')
+    print('weighted per-element gradients:',g)
+    print('mean by 4 elements:',f'{mean:.9f}','sum:',f'{total:.9f}',
+          'alternative normalized by total class weight 6:',f'{total/6:.9f}')
+```
+
+实际输出：
+
+```text
+positive weight: 1 fitted logit/probability/mean loss: -1.098612289 0.250000000 0.562335145 shared-logit gradient: 0.000000000
+positive weight: 3 fitted logit/probability/mean loss: 0.000000000 0.500000000 1.039720771 shared-logit gradient: 0.000000000
+weighted per-element gradients: [-0.375, 0.125, 0.125, 0.125]
+mean by 4 elements: 1.039720771 sum: 4.158883083 alternative normalized by total class weight 6: 0.693147181
+```
+
+不加权时，拟合概率为1/4；c=3时变成1/2。后一种拟合处，各元素均值梯度为[−3/8,1/8,1/8,1/8]，相加为零，因为所有样本共享一个截距。假如每个logit都是独立可训练参数，它们并没有全部达到驻点。
+
+logit全为零、c=3时，损失总和为6 log2。除以4个元素得到(3/2)log2，改为除以类别总权重6则得到log2。二者不是数值错误，而是不同归一化选择。复制整批样本会使损失和翻倍，但均值与常数拟合最优点不变。
+
+求值需要O(N)次标量操作，返回导数占O(N)存储。常数拟合用O(N)计数标签。测试检查解析最优点、归约、软目标有限差分、极端有限logit，以及拒绝单类别有限最优点的行为。本篇没有训练通用分类器。
+
+<h2 id="limitations">对数损失好，不等于决策问题全解决</h2>
+
+如果数据只含一个类别，无正则的截距模型最优点位于无穷logit。程序会拒绝在这种情况下返回有限最优点，不编造有限的最大似然估计。先验、正则化或概率约束会改变问题，可能得到有限答案。
+
+多标签预测常把各标签BCE相加，这对应独立的伯努利边缘，不捕获全部标签依赖。互斥类别通常需要归一化的分类分布。填充掩码、缺失标签、样本权重和类别权重都需要明确广播方式与分母；悄悄把填充元素也平均进去会改变训练。
+
+低BCE不能证明公平、鲁棒或某个行动合适。应在留出数据上，同时报告概率质量和实际关心的决策指标。行动成本不对称时，[贝叶斯决策理论](/zh/wiki/bayesian-decision-theory/)会把概率估计与行动选择分开。
+
+<h2 id="exercises">权重究竟改了什么？</h2>
+
+1. 标签[1,0,0,0]的未加权BCE由哪个常数概率最小化？
+
+**答案1：** 1/4，对应logit为−log3。
+
+2. 正类权重c=3时，哪个概率最小化加权版本？
+
+**答案2：** 1/2。类别权重改变最优点，不只是整体缩放损失。
+
+3. logit全为零、c=3时，按四个元素平均的损失是多少？
+
+**答案3：** (3/2)log2。如果改除以类别总权重，则为log2。
+
+4. 单个logit梯度非零，共享截距梯度为什么仍可以为零？
+
+**答案4：** 截距影响每个logit，其导数等于这些导数之和，正负贡献可以抵消。
+
+<h2 id="research">把目标写到足够复现</h2>
+
+教材提供似然解释，固定版本文档提供明确接口约定。常数拟合、最优点修正、归约比较和测试为原创。我们采用文档所述的按元素数量取均值，没有采用类别加权必然改善某项指标的普遍说法。
+
+报告实验时，应写明输入是logit还是概率、目标语义、正类与样本权重、掩码和归约方式。这些信息比只写“BCE损失”更有用。继续读[模型评测](/zh/wiki/model-evaluation/)和[校准](/zh/catalogue/?q=calibration-metrics#calibration-metrics)，检查训练目标之外的表现。

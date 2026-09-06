@@ -1,0 +1,141 @@
+---
+{"topic":"gelu-silu","locale":"zh","title":"GELU与SiLU：门、驻点与近似","description":"推导随机门的矩，定位负侧驻点，并核对GELU近似函数自己的导数。","kind":"concept","level":"intermediate","sources":["gelu-original","silu-rl-original"],"version":1,"review":"checked","reviewRecord":"gelu-silu","reviewedAt":"2026-09-06","reviewMethod":"Codex single-agent authored technical review: cited primary-source scope, explicit assumptions, original calculations and counterexamples, runnable tests and bilingual review; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">平滑的门，也会向零以下凹下去</h2>
+
+ReLU保留正输入、丢弃负输入。GELU与SiLU则把输入乘以一个零到一之间的平滑权重，部分保留负输入，却给很负的输入很小的权重。因此曲线会在零以下先下降、再上升：它们平滑，但不单调。
+
+这会影响局部导数的解释。负导数不一定是代码错误，它可能正是所选激活的性质。反过来，“平滑”也不表示“处处导数非零”，两种函数在负侧都有驻点。
+
+[Hendrycks与Gimpel的GELU论文固定v5第2节](https://arxiv.org/pdf/1606.08415v5#page=2)定义高斯加权与近似。[Elfwing、Uchibe与Doya固定v3第2.2节](https://arxiv.org/pdf/1702.03118v3#page=3)定义SiLU和以其导数为基础的dSiLU。先读[sigmoid与tanh](/zh/wiki/sigmoid-tanh/)以及[高斯分布](/zh/wiki/gaussian/)。
+
+<h2 id="theory">门的期望值是确定性的</h2>
+
+用Φ、φ分别表示标准正态CDF和密度，σ表示logistic sigmoid。固定实数输入x，设想一个成功概率为Φ(x)的伯努利门M：
+
+$$
+G(x)=x\Phi(x),\qquad S(x)=x\sigma(x),\qquad
+\mathbb E[xM\mid x]=G(x),\qquad
+\operatorname{Var}(xM\mid x)=x^2\Phi(x)(1-\Phi(x)).
+$$
+
+G是标准GELU，S是SiLU。随机门可以用来解释GELU的动机，不表示通常求值时要抽随机数。枚举M=1与M=0就能得到期望。又因M²=M，二阶矩为x²Φ(x)，减去均值平方便得到方差。
+
+这个确定性均值不能任意替代下游非线性中的随机门。x=−1时，随机门输出平方的期望约0.158655，而确定性GELU输出的平方约0.025171，差值就是门的方差。期望可以与仿射运算交换，但通常不能与平方或整个非线性网络交换。不能把论文中的动机改写成“普通GELU精确平均了所有随机网络”。
+
+### 曲线不同，驻点也不同
+
+乘积法则给出：
+
+$$
+G'(x)=\Phi(x)+x\phi(x),\qquad
+S'(x)=\sigma(x)+x\sigma(x)(1-\sigma(x)).
+$$
+
+两者在原点都取零，斜率都是1/2；离开零点就不同。GELU导数在约−0.751792处穿过零，函数值约−0.169971；SiLU在约−1.278465处穿过零，函数值约−0.278465。程序用带括区间定位这些过零点。
+
+GELU再求一次导数，得到G″(x)=(2−x²)φ(x)，在[−1,0]上为正。因此G′在该区间的变号确定了其中唯一的局部极小点。SiLU的S′=0等价于1+eˣ+x=0，左侧严格递增，在−2为负、在−1为正，所以恰好有一个根，导数由负转正。这些论证支持数值求根，不把曲线图当证明。
+
+### 近似函数有自己的导数
+
+常见的GELU近似是：
+
+$$
+\widetilde G(x)=\frac x2\bigl(1+\tanh u(x)\bigr),\qquad
+u(x)=\sqrt{2/\pi}(x+0.044715x^3),\qquad
+\widetilde G'(x)=\frac{1+\tanh u}{2}+\frac x2(1-\tanh^2u)u'(x).
+$$
+
+其中u′(x)=√(2/π)(1+3·0.044715x²)。如果前向传播用这个近似，解析反向传播就应对这个表达式求导。直接复用精确CDF定义的GELU导数，会使二者在数学上不一致，即使数值差别可能很小。
+
+<h2 id="implementation">找驻点，也量近似误差</h2>
+
+完整Python 3.12程序计算标准GELU、SiLU及tanh近似，同时返回值与导数。正态CDF用erfc计算，避免负尾减法抵消。这些仍然是精确数学定义的浮点求值。
+
+```python
+from math import exp, erfc, sqrt, pi, tanh, isfinite
+
+
+def smooth_unit(x, kind):
+    if type(x) not in (int,float) or not isfinite(x) or abs(x)>100:
+        raise ValueError('finite input in [-100,100] required')
+    if kind=='gelu':
+        cdf=erfc(-x/sqrt(2))/2;density=exp(-x*x/2)/sqrt(2*pi)
+        return x*cdf,cdf+x*density
+    if kind=='silu':
+        e=exp(-abs(x));p=1/(1+e) if x>=0 else e/(1+e)
+        return x*p,p+x*e/(1+e)**2
+    if kind=='gelu_tanh':
+        c=sqrt(2/pi);u=c*(x+0.044715*x**3);t=tanh(u)
+        e=exp(-2*abs(u));dt=4*e/(1+e)**2
+        return x*(1+t)/2,(1+t)/2+x*dt*c*(1+3*0.044715*x*x)/2
+    raise ValueError('unknown activation')
+
+
+def stationary(kind):
+    if kind not in ('gelu','silu'):raise ValueError('exact-definition activation required')
+    lo,hi=(-1.0,0.0) if kind=='gelu' else (-2.0,-1.0)
+    for _ in range(60):
+        mid=(lo+hi)/2
+        if smooth_unit(mid,kind)[1]<0:lo=mid
+        else:hi=mid
+    x=(lo+hi)/2
+    return x,smooth_unit(x,kind)[0]
+
+
+if __name__=='__main__':
+    for kind in ('gelu','silu'):
+        x,value=stationary(kind)
+        print(kind,'bracketed stationary x/value:',f'{x:.9f}',f'{value:.9f}')
+    grid=[i/100 for i in range(-500,501)]
+    error=max(abs(smooth_unit(x,'gelu')[0]-smooth_unit(x,'gelu_tanh')[0]) for x in grid)
+    print('tanh approximation maximum value error on 1001-point [-5,5] grid:',f'{error:.9f}')
+    x=-1;p=erfc(-x/sqrt(2))/2
+    print('random gate: E[(xM)^2], (E[xM])^2, variance:',*[f'{v:.9f}' for v in (x*x*p,(x*p)**2,x*x*p*(1-p))])
+```
+
+实际输出：
+
+```text
+gelu bracketed stationary x/value: -0.751791525 -0.169971207
+silu bracketed stationary x/value: -1.278464543 -0.278464543
+tanh approximation maximum value error on 1001-point [-5,5] grid: 0.000473235
+random gate: E[(xM)^2], (E[xM])^2, variance: 0.158655254 0.025171490 0.133483764
+```
+
+二分法更新括区间60次。近似比较恰好使用[−5,5]上的1001个等距点，所得最大值是采样统计量，不是已证明的区间或全实轴一致误差界。靠近零时相对误差容易误导，因此程序报告绝对数值误差。
+
+单点求值的操作数为常数，但特殊函数比一次比较更贵。求根固定60步，网格扫描成本随点数线性增长。测试比较已知数值、三种导数的有限差分、驻点残差，以及两个门结果的精确矩恒等式。
+
+<h2 id="limitations">一条好看的曲线，不是任务基准</h2>
+
+激活发生细微变化，也会改变输出、梯度，以及可能合适的初始化。比较训练模型时，应使用相同数据划分与评测预算，标量曲线无法决定任务排名。本程序没有复现两篇论文的图像、语言、语音或强化学习实验。
+
+GELU和SiLU没有上界，负尾从零下方趋近零。导数可以为负，也可以超过1，因此不能当作单调的概率变换。乘法权重在数学构造中是概率，激活输出本身不是类别概率。
+
+tanh近似的负尾可能比erfc实现更早舍入为零。计算内核与数值格式不同，也会产生不同尾部行为。复现模型时应记录近似选择，尤其是在比较梯度或导出后的推理结果时。
+
+<h2 id="exercises">经过非线性，还剩哪些等式？</h2>
+
+1. 通常的确定性GELU每次都会采样门M吗？
+
+**答案1：** 不会，它计算加权输入的期望xΦ(x)。
+
+2. 对这个伯努利门，E[(xM)²]−(E[xM])²是什么？
+
+**答案2：** x²Φ(x)(1−Φ(x))，即固定x时的条件方差。
+
+3. 前向采用tanh近似GELU时，应匹配哪个导数？
+
+**答案3：** 应对该近似求导，包括u′项，而不是使用精确CDF定义的导数。
+
+4. 程序的1001点最大值证明了一致近似误差界吗？
+
+**答案4：** 没有，网格点之间与采样区间之外仍需要额外控制。
+
+<h2 id="research">写清版本，也写清函数</h2>
+
+GELU首次arXiv提交为2016-06-27，本篇读的是2023-06-06的v5。SiLU论文首次提交为2017-02-10，本篇用2017-11-02的v3。不能根据较晚稿件的措辞，倒推较早年份的命名优先权。SiLU论文中的dSiLU是独立激活，其前向值就是SiLU导数，不只是软件反向计算的标签。
+
+相对[激活函数总览](/zh/wiki/activation-functions/)，本篇新增随机门矩的反例、括区间论证、近似导数与数值核对。计算为原创，没有复制来源代码、图或实验表。接下来查看这些输出如何进入[前向传播](/zh/wiki/forward-pass/)。

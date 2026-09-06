@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "binary-cross-entropy": ["bernoulli-binomial", "sigmoid-tanh"],
+  "forward-pass": ["matrix-multiplication", "multilayer-perceptron"],
+  "gelu-silu": ["sigmoid-tanh", "gaussian"],
+  "relu": ["artificial-neuron", "chain-rule"],
   "sigmoid-tanh": ["artificial-neuron", "chain-rule"],
   "universal-approximation": ["multilayer-perceptron", "norms"],
   "multilayer-perceptron": ["matrix-multiplication", "artificial-neuron"],
@@ -266,6 +270,20 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["binary-cross-entropy", "calibration-metrics"],
+  ["binary-cross-entropy", "bayesian-decision-theory"],
+  ["binary-cross-entropy", "logistic-regression"],
+  ["forward-pass", "model-evaluation"],
+  ["forward-pass", "computational-graphs"],
+  ["forward-pass", "binary-cross-entropy"],
+  ["forward-pass", "backpropagation"],
+  ["gelu-silu", "gradient-checking"],
+  ["gelu-silu", "forward-pass"],
+  ["gelu-silu", "activation-functions"],
+  ["relu", "gradient-checking"],
+  ["relu", "he-initialization"],
+  ["relu", "gelu-silu"],
+  ["relu", "activation-functions"],
   ["sigmoid-tanh", "backpropagation"],
   ["sigmoid-tanh", "gradient-checking"],
   ["sigmoid-tanh", "logistic-regression"],
