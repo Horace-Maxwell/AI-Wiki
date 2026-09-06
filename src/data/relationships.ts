@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "pooling": ["convolution", "backpropagation"],
+  "receptive-fields": ["convolution", "chain-rule"],
+  "embedding-layers": ["parameter-sharing", "matrix-multiplication"],
+  "parameter-sharing": ["chain-rule", "backpropagation"],
   "skip-connections": ["computational-graphs", "chain-rule"],
   "residual-connections": ["forward-pass", "gradient-descent", "jacobian"],
   "group-normalization": ["layer-normalization", "tensors"],
@@ -286,6 +290,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["pooling", "equivariant-networks"],
+  ["receptive-fields", "convolution"],
+  ["receptive-fields", "skip-connections"],
+  ["receptive-fields", "pooling"],
+  ["embedding-layers", "gradient-descent"],
+  ["embedding-layers", "tensors"],
+  ["embedding-layers", "contextual-embeddings"],
+  ["parameter-sharing", "computational-graphs"],
+  ["parameter-sharing", "convolution"],
+  ["parameter-sharing", "embedding-layers"],
   ["skip-connections", "exploding-gradients"],
   ["skip-connections", "vanishing-gradients"],
   ["residual-connections", "initialization"],

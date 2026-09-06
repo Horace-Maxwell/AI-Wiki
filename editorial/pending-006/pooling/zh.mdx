@@ -1,0 +1,140 @@
+---
+{"topic": "pooling", "locale": "zh", "title": "池化：数值、边界与反向路线", "description": "计算带明确填充分母、重叠梯度及平局政策的最大/平均池化。", "kind": "concept", "level": "intermediate", "sources": ["dl-convolutional-networks", "pytorch-avgpool-2-8", "pytorch-maxpool-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">汇总邻域，也丢掉一些细节</h2>
+
+最大值告诉我们窗口里是否出现较大的激活，平均值描述整体水平；二者都不保留完整模式，(1,3)和(3,1)的最大值与平均值相同。池化用局部摘要换掉一些空间细节；步幅大于1时，还可以减少输出位置。
+
+[《深度学习》第9.3节](https://www.deeplearningbook.org/contents/convnets.html)介绍局部池化及其动机。固定的[PyTorch 2.8 AvgPool2d](https://docs.pytorch.org/docs/2.8/generated/torch.nn.AvgPool2d.html)和[MaxPool2d](https://docs.pytorch.org/docs/2.8/generated/torch.nn.MaxPool2d.html)文档明确了影响实际数值的选择：填充、步幅、取整与平均分母。这里用完整一维例子，让每个前向值和反向贡献都能核对。
+
+<h2 id="theory">窗口和归约，是两个选择</h2>
+
+Wₜ表示窗口t里观测到的输入索引。平均池化分母dₜ可以是完整填充窗口宽度，也可以是实际观测数，取决于政策；零填充不改变分子。于是：
+
+$$
+y_t^{\mathrm{mean}}=\frac1{d_t}\sum_{i\in W_t}x_i,\qquad
+y_t^{\mathrm{max}}=\max_{i\in W_t}x_i.
+$$
+
+所引API的最大池化把缺失填充位置视为负无穷，它们不会击败有限观测值。若改用零参与最大值，当观测全为负数时就会得到不同结果。本实现直接略去填充候选；在有限输入、观测窗口非空时二者等价。
+
+输入长度N、核宽k、步幅s、左右填充p，向下取整时，输出数为：
+
+$$
+N_{\mathrm{out}}=1+\left\lfloor\frac{N+2p-k}{s}\right\rfloor.
+$$
+
+这里没有膨胀，并要求输出数为正。步幅1不一定降采样；固定API还提供向上取整，本例不实现。改变取整可能产生额外边界窗口，还需遵守文档对起点落在右侧填充区域的窗口的规则。
+
+### 窗口重叠时，反向贡献要累加
+
+uₜ为从输出t传来的导数。平均池化中，观测位置aₜᵢ为1/dₜ；最大池化中，选中的最大值位置为1，其他为0。于是：
+
+$$
+\frac{\partial L}{\partial x_i}=\sum_{t:i\in W_t}u_t a_{t,i}.
+$$
+
+最大值唯一时，导数传到对应输入；平局时max不可微，选择一个最大坐标，是max操作的合法局部次梯度规则。本程序确定地选第一个合法最大值；这是声明本例政策，不承诺所有框架或设备都采用相同规则。
+
+输入(1,3,3,0)，k=2、步幅1，最大池化输出(3,3,3)；按首最大值规则，输出之和的梯度为(0,2,1,0)。平均输出(2,3,3/2)，输出和的梯度为(1/2,1,1,1/2)。内部输入属于两个窗口，若覆盖而非累加贡献，就错了。
+
+### 边界平均取决于分母
+
+输入(2,4)，k=3、步幅1、填充1，两个窗口都含这两个观测值和一个填充零。计入填充，输出(2,2)；不计填充，输出(3,3)。上游导数都为1时，输入梯度分别为(2/3,2/3)与(1,1)。分母政策同时改变前向结果和训练信号。
+
+<h2 id="implementation">保存前向所用的传递路线</h2>
+
+完整Python 3.12程序使用精确分数，逐窗口计算归约，保存贡献输入的路线，累加指定的上游导数；没有指定时，计算输出之和的导数。输入和几何有界，填充不超过核宽一半，拒绝没有输出的窗口设置。
+
+```python
+from fractions import Fraction as F
+
+
+def scalar(x):
+    if type(x) not in (int,F) or abs(x)>32:raise ValueError('bounded rational required')
+    return F(x)
+
+
+def pool(values,kernel,stride,pad=0,mode='max',include_pad=True,upstream=None):
+    x=[scalar(v) for v in values];n=len(x)
+    if not 1<=n<=32 or any(type(v) is not int for v in (kernel,stride,pad)):raise ValueError('bounded input and integer geometry required')
+    if not 1<=kernel<=8 or not 1<=stride<=8 or not 0<=pad<=kernel//2:raise ValueError('invalid bounded geometry')
+    if mode not in ('max','mean') or type(include_pad) is not bool:raise ValueError('invalid mode or padding policy')
+    count=1+(n+2*pad-kernel)//stride
+    if count<1:raise ValueError('no output windows')
+    seeds=[F(1)]*count if upstream is None else [scalar(v) for v in upstream]
+    if len(seeds)!=count:raise ValueError('upstream length mismatch')
+    output=[];gradient=[F(0)]*n;routes=[]
+    for t in range(count):
+        valid=[i for i in range(t*stride-pad,t*stride-pad+kernel) if 0<=i<n]
+        if not valid:raise ValueError('window has no observed values')
+        if mode=='max':
+            winner=max(valid,key=lambda i:x[i])  # First valid maximum wins ties.
+            output.append(x[winner]);route=[(winner,F(1))]
+        else:
+            divisor=kernel if include_pad else len(valid)
+            output.append(sum((x[i] for i in valid),F(0))/divisor)
+            route=[(i,F(1,divisor)) for i in valid]
+        for i,weight in route:gradient[i]+=seeds[t]*weight
+        routes.append(route)
+    return dict(output=output,gradient=gradient,routes=routes)
+
+
+if __name__=='__main__':
+    for mode in ('max','mean'):
+        r=pool([1,3,3,0],2,1,mode=mode)
+        print(mode,'output:',[str(v) for v in r['output']],'gradient of sum:',[str(v) for v in r['gradient']])
+    for include in (True,False):
+        r=pool([2,4],3,1,1,'mean',include)
+        print('include padding:',include,'output:',[str(v) for v in r['output']],'gradient:',[str(v) for v in r['gradient']])
+    print('negative max boundary:',pool([-4,-2],3,1,1)['output'])
+    print('one-pixel shift:',pool([0,1,0,0],2,2)['output'],pool([0,0,1,0],2,2)['output'])
+```
+
+实际输出：
+
+```text
+max output: ['3', '3', '3'] gradient of sum: ['0', '2', '1', '0']
+mean output: ['2', '3', '3/2'] gradient of sum: ['1/2', '1', '1', '1/2']
+include padding: True output: ['2', '2'] gradient: ['2/3', '2/3']
+include padding: False output: ['3', '3'] gradient: ['1', '1']
+negative max boundary: [Fraction(-2, 1), Fraction(-2, 1)]
+one-pixel shift: [Fraction(1, 1), Fraction(0, 1)] [Fraction(0, 1), Fraction(1, 1)]
+```
+
+测试核对字面重叠与边界结果，用不相等的上游值，对平均池化和唯一最大值导数作有限差分检查；另行核对平局规则，不在折点上假装验证可微性。负最大值、错误几何、上游形状不匹配也被覆盖。
+
+m个宽度k的窗口，本透明实现需要O(mk)计算和路线空间，另有O(N)输入梯度空间。最大池化可以改为每窗口只存一个胜出索引；平均池化可从几何重新生成简单路线。本例两种操作都没有可训练权重。
+
+<h2 id="limitations">局部稳定，不是普遍平移不变</h2>
+
+k=2、步幅2时，输入(0,1,0,0)的最大输出为(1,0)；把峰值右移一个位置，输入变为(0,0,1,0)，输出为(0,1)。一个像素的位移跨过了窗口边界。池化可能抑制某些窗口内部移动，却不保证所有小平移都不改变输出。
+
+池化通常多对一。保存最大值索引有助于把保留值放回较大网格，但不能重建所有被丢弃的值。用步幅卷积替换池化，会改变操作并增加学习参数；它是需要评估的替代方法，不是精确逆操作或普遍改善。
+
+最大值路线依赖当前输入；平均路线在几何和分母固定时不变。NaN、无穷、膨胀、自适应输出尺寸及框架向上取整规则都需要独立契约，本有限一维程序不实现；小池化操作算对，也不等于证明模型准确率或稳健性。
+
+<h2 id="exercises">每个梯度传到哪里？</h2>
+
+1. 采用首最大值平局规则，(1,3,3,0)的最大池化输出和梯度是什么？
+
+**答案1：** 核宽2、步幅1时，为(0,2,1,0)。
+
+2. 同样重叠模式下，平均池化给出什么梯度？
+
+**答案2：** (1/2,1,1,1/2)。
+
+3. 为什么填充输入(2,4)的边界平均可以是二或三？
+
+**答案3：** 分子为六；计填充时除以三，不计时除以二。
+
+4. 为什么负输入例子不能用零填充参与最大值候选？
+
+**答案4：** 零会胜过观测负值，而负无穷填充不应胜出。
+
+<h2 id="research">池化结果需要附带边界政策</h2>
+
+教材提供局部摘要动机，固定API提供填充、分母区别及取整选项。本篇窗口、精确反向路线、平局约定和平移反例为原创，没有复刻库代码、来源插图或图像识别实验。
+
+继续阅读[感受野](/zh/catalogue/?q=receptive-fields#receptive-fields)了解局部窗口如何改变支持，再用[卷积](/zh/catalogue/?q=convolution#convolution)比较可学习局部算子。精确复现需要时，应记录窗口大小、步幅、填充、取整、分母和平局政策。

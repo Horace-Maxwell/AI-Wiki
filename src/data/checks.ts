@@ -19,6 +19,10 @@ const make = (
   explanation: { zh: ez, en: ee },
 });
 export const checks: Record<string, KnowledgeCheck> = {
+  "pooling": make("输入(2,4)、核宽3、填充1，计入填充零时平均是多少？","For input(2,4), width3 and padding1, what average results when padded zero counts?",[["2", "2"], ["3", "3"], ["6", "6"]],0,"分子6，完整窗口分母3。","The numerator is6 and the full window divisor is3."),
+  "receptive-fields": make("跨度五的膨胀例子，首输出依赖哪些输入位置？","A span-five dilated example depends on which first-output input positions?",[["0,2,4", "0,2,4"], ["0,1,2,3,4", "0,1,2,3,4"], ["只有2", "Only2"]],0,"包围跨度中有空洞，结构只使用三个间隔位置。","The bounding span contains holes; the architecture uses only the three spaced positions."),
+  "embedding-layers": make("本例第1行的梯度是什么？","What is the gradient of row1 in the example?",[["(0,-2/3)", "(0,-2/3)"], ["(-1,-1)", "(-1,-1)"], ["(1,-1)", "(1,-1)"]],0,"两次贡献之和为(0,-2)，再按三个有效位置除以3。","The two contributions sum to(0,-2), then the three-position mean divides by3."),
+  "parameter-sharing": make("两次使用绑定权重w=2时，用哪个梯度更新共享参数？","At w2 in the tied two-use example, what gradient updates the shared parameter?",[["12", "12"], ["6", "6"], ["3", "3"]],0,"每次使用贡献6，链式法则求和得到12。","Each use contributes6; the chain rule sums them to12."),
   "skip-connections": make("恒等跳连、分支斜率−1和3时，总输入导数是多少？","With identity skips and branch slopes-1 and3, what is the total input derivative?",[["0", "0"], ["1", "1"], ["4", "4"]],0,"贡献1、−1、3、−3抵消，尽管全恒等路径仍然存在。","The contributions1,-1,3,-3 cancel, although the all-identity path exists."),
   "residual-connections": make("加法恒等块中，残差分支恒为零时会怎样？","In an additive identity block, what happens if the residual branch is identically zero?",[["合并返回输入本身", "The merge returns its input"], ["合并返回零", "The merge returns zero"], ["输入维度翻倍", "The input dimension doubles"]],0,"在任何加法后操作之前，x+0=x。","x+0=x before any operation applied after the addition."),
   "group-normalization": make("C4、S2、G2时，每组统计由几个值计算？","For C4,S2,G2, how many values contribute to each group statistic?",[["4", "4"], ["8", "8"], ["2", "2"]],0,"一条样本内，两个通道乘两个位置。","Two channels times two positions, within one sample."),

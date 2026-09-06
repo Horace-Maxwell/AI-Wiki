@@ -63,3 +63,11 @@
 - https://www.deeplearningbook.org/contents/convnets.html ：web打开内部错误，正文尚未读取；可用作者官网HTML按第9章参数共享/池化位置有界提取，先检查临时目录是否已有文件。
 - https://distill.pub/2019/computing-receptive-fields/ ：已发现并打开，尚未读取作者、公式和支持范围；下一步核对理论感受野递推、padding/stride和多路径对齐，勿先写有效感受野实验结论。
 - https://docs.pytorch.org/docs/2.8/generated/torch.nn.AvgPool2d.html ：只打开地址，正文尚未读；应核对ceil_mode、count_include_pad及divisor_override；MaxPool固定2.8及重复最大值梯度选择仍需另查，不假定不同框架一致。
+
+2026-09-06：第十组完成，全站290主题/580正文、552来源，第6批40/50。共享权重不等于相等副本；嵌入散射累加并明示填充损失掩码；感受野区分包围跨度/潜在结构/实际导数；池化明确分母、首最大值平局政策及位移反例。下一组rnn、bptt、lstm、gru。需区分循环前向、时间展开反向、原始LSTM与含遗忘门的后续变体、GRU公式约定。已存pascanu-rnn-gradients-2013可复用相关来源，具体新来源和原公式仍需核读；不把门控说成永远不丢失/不爆炸的保证。
+
+下一组来源发现：固定2.8的RNN/LSTM/GRU官方页面均已打开。RNN正文已读，单层公式、tanh/ReLU、stacked输入、batch_first只改变输入输出而非hidden状态、层间dropout仅非最后层、output/h_n形状；未复制文档代码。文档中“previous layer at t-1”的散文易混淆，实际递推是同一层上一时刻状态，堆叠层另外接收上一层当前时刻输出。
+- https://docs.pytorch.org/docs/2.8/generated/torch.nn.RNN.html
+- https://docs.pytorch.org/docs/2.8/generated/torch.nn.LSTM.html （公式正文尚未核读）
+- https://docs.pytorch.org/docs/2.8/generated/torch.nn.GRU.html （公式正文尚未核读，注意reset放在矩阵乘法内外的不同约定）
+- https://arxiv.org/abs/1406.1078 ：只发现Cho等RNN Encoder–Decoder论文地址，原GRU定义/版本仍需读取。原始1997 LSTM和后续遗忘门的来源仍待核对，不从现代接口倒推历史结构。

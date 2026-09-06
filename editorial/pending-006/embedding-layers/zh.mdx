@@ -1,0 +1,145 @@
+---
+{"topic": "embedding-layers", "locale": "zh", "title": "嵌入层：查找一行，累加多次贡献", "description": "执行含重复索引与明确填充损失掩码的可训练查表，区分行操作与学到的语义。", "kind": "concept", "level": "intermediate", "sources": ["bengio-neural-language-model-2003", "pytorch-embedding-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">整数选一行，不衡量含义</h2>
+
+token编号12并不比编号6“有两倍含义”。编号只是从嵌入表选择行的标签；选出的实数向量供后续计算使用。重复编号会再次选择同一参数行，因此各次出现的梯度必须累加。
+
+[Bengio等人的2003年论文第2节](https://jmlr.org/papers/volume3/bengio03a/bengio03a.pdf)把词特征写成词表大小乘特征维度的矩阵，与语言模型联合学习；固定的[PyTorch 2.8 Embedding文档](https://docs.pytorch.org/docs/2.8/generated/torch.nn.Embedding.html)将其描述为根据输入索引返回向量的查找表。查表是层操作，有用的表示则来自任务、数据与周围模型。
+
+<h2 id="theory">查表与独热乘法选出同一行</h2>
+
+E有V行、D列。索引i对应V维独热向量eᵢ，只在i处为1；位置t的索引为iₜ：
+
+$$
+h_t=E_{i_t,:}=e_{i_t}^{\top}E,\qquad
+E\in\mathbb R^{V\times D},\quad h_t\in\mathbb R^D.
+$$
+
+其他独热系数都为零，所以乘法只选出一行。直接查找可以避免构造很长的独热向量和执行稠密矩阵乘法；但表本身仍保存VD个参数，索引并没有压缩这张表。
+
+查找对选中行的数值可微，整数索引却不是普通的连续可微输入。若要放松离散选择，需要另行定义操作，不能直接对整数ID取常规导数。
+
+### 重复索引需要散射累加
+
+教学目标为每个非填充位置指定向量yₜ。A为计入损失的位置集合，K为其正数大小；平均半平方损失与行梯度为：
+
+$$
+L(E)=\frac1{2K}\sum_{t\in A}\|E_{i_t,:}-y_t\|_2^2,\qquad
+\frac{\partial L}{\partial E_{v,:}}
+=\frac1K\sum_{\substack{t\in A\\i_t=v}}(E_{v,:}-y_t).
+$$
+
+不同位置可能贡献到同一行。如果用最后一次出现的梯度赋值覆盖，就丢掉了前面的位置。没有被任何有效位置选中的行，对此目标的数据损失梯度为零。
+
+取E各行为(0,0)、(1,−1)、(2,1)、(−1,2)，索引(1,2,1,0)，目标(0,0)、(1,1)、(2,0)、(9,9)。本例明确把ID零的位置排除在损失之外，因此K=3。第一行收到(1,−1)与(−1,−1)，先求和为(0,−2)，再除以3；第二行梯度为(1/3,0)，零行和第三行为零。
+
+初始损失5/6，学习率1/2更新后，第一行变为(1,−2/3)，第二行变为(11/6,1)，其余两行不变，新损失43/72。这是监督向量拟合，不是语言模型目标，也不证明学到了语义。
+
+### 坐标本身不具有唯一含义
+
+若后续线性映射先用E再乘W，一个可逆的D乘D坐标变换A可以保持乘积：
+
+$$
+E'=EA,\qquad W'=A^{-1}W,\qquad E'W'=EW.
+$$
+
+相同预测可以由不同嵌入坐标表示，非正交变换还能改变欧氏距离。这段代数假设中间就是所示线性复合，非线性、归一化或正则化可能破坏这种自由度。它说明，不能脱离上下文，只从表本身推断某一坐标或距离的含义。
+
+<h2 id="implementation">只训练损失涉及的行</h2>
+
+完整Python 3.12程序使用精确分数，返回新表；通过索引取输出，明确在损失中遮蔽填充位置，按有效位置数平均，并对重复行累加梯度。每个ID、表宽与目标宽都被检查；全部为填充时拒绝计算，避免除以零。
+
+```python
+from fractions import Fraction as F
+
+
+def scalar(x):
+    if type(x) not in (int,F) or abs(x)>32:raise ValueError('bounded rational required')
+    return F(x)
+
+
+def loss_gradient(table,ids,targets,pad=None):
+    if not 1<=len(table)<=32 or not 1<=len(table[0])<=8:raise ValueError('bounded table required')
+    d=len(table[0]);e=[tuple(scalar(v) for v in row) for row in table]
+    if any(len(row)!=d for row in e):raise ValueError('rectangular table required')
+    if not 1<=len(ids)<=32 or len(ids)!=len(targets):raise ValueError('matching nonempty positions and targets required')
+    if any(type(i) is not int or not 0<=i<len(e) for i in ids):raise ValueError('valid integer indices required')
+    if pad is not None and (type(pad) is not int or not 0<=pad<len(e)):raise ValueError('invalid padding index')
+    targets=[tuple(scalar(v) for v in row) for row in targets]
+    if any(len(row)!=d for row in targets):raise ValueError('target width mismatch')
+    valid=[t for t,i in enumerate(ids) if i!=pad]
+    if not valid:raise ValueError('at least one non-padding position required')
+    output=[e[i] for i in ids];gradient=[[F(0)]*d for _ in e];loss=F(0)
+    for t in valid:
+        for j in range(d):
+            error=output[t][j]-targets[t][j]
+            loss+=error**2/(2*len(valid));gradient[ids[t]][j]+=error/len(valid)
+    return output,loss,gradient
+
+
+def train_step(table,ids,targets,rate,pad=None):
+    rate=scalar(rate)
+    if not 0<=rate<=1:raise ValueError('rate must be in [0,1]')
+    _,loss,g=loss_gradient(table,ids,targets,pad)
+    updated=[tuple(F(v)-rate*delta for v,delta in zip(row,grad)) for row,grad in zip(table,g)]
+    return updated,loss,g
+
+
+if __name__=='__main__':
+    table=[(0,0),(1,-1),(2,1),(-1,2)]
+    ids=[1,2,1,0];targets=[(0,0),(1,1),(2,0),(9,9)]
+    updated,loss,g=train_step(table,ids,targets,F(1,2),pad=0)
+    print('initial loss:',loss)
+    print('gradient:',[[str(v) for v in row] for row in g])
+    print('updated table:',[[str(v) for v in row] for row in updated])
+    print('new loss:',loss_gradient(updated,ids,targets,pad=0)[1])
+```
+
+实际输出：
+
+```text
+initial loss: 5/6
+gradient: [['0', '0'], ['0', '-2/3'], ['1/3', '0'], ['0', '0']]
+updated table: [['0', '0'], ['1', '-2/3'], ['11/6', '1'], ['-1', '2']]
+new loss: 43/72
+```
+
+测试核对字面梯度与更新，以有限差分检查全部表坐标导数，并将重复查找与另行构造的独热乘法比较。在本例普通SGD规则下，填充行和未使用行保持不变；还检查形状错误、负数/越界ID与全填充输入。
+
+T个位置的查找和行贡献需要O(TD)计算。稀疏累加器可以只存涉及的行，但本实现为便于检查，分配并更新稠密V乘D梯度表，因此总计算和梯度内存还包括O(VD)。它没有冒充稀疏优化器。
+
+<h2 id="limitations">填充选项不是完整的掩码政策</h2>
+
+固定PyTorch接口的`padding_idx`抑制该行对嵌入操作梯度的贡献，但不会单独规定后续损失或注意力怎样遮蔽。本例明确排除损失位置、按K平均，是额外的教学选择，不是完整复刻库行为。
+
+数据梯度为零，不总意味着参数不变：优化器还可能应用权重衰减或历史动量。自定义非零填充向量若受其他更新影响，就需要留意。本例没有动量或衰减，只按所示梯度更新。
+
+文档还区分稀疏梯度、逆频率梯度缩放和`max_norm`；后者可以在前向调用时原地改变表。本例都没有启用或实现。把重复行梯度除以出现频率，会改变相对上述非加权目标的更新，并不是处理重复ID本身所必需。
+
+未知token需要词表政策，例如明确的未知项，或能拆解它的分词器；表不能检索越界行。语义相似、推荐价值与迁移表现需要合适目标和评测，不会因为查表返回了向量就自动获得。
+
+<h2 id="exercises">哪些行收到哪些梯度？</h2>
+
+1. 本例第一行的两次出现合成什么梯度？
+
+**答案1：** (0,−2/3)，先累加，再除以三个有效位置。
+
+2. 普通SGD更新中，哪些行不变？
+
+**答案2：** 被排除的零号填充行，以及未使用的第三行。
+
+3. 直接查表需要真的构造V维独热向量吗？
+
+**答案3：** 不需要。独热乘法是等价数学描述，不是必需实现。
+
+4. 嵌入数据梯度为零，能保证所有优化器下参数永不变化吗？
+
+**答案4：** 不能，衰减或已有动量等其他更新项仍可能改变它。
+
+<h2 id="research">学到表示，不只是完成查表</h2>
+
+语言模型论文提供联合学习分布式词特征的历史实例，并承认更早的表示思想；固定API提供查找与可选更新的契约。本篇微型表、掩码向量损失、散射累加、坐标变换论证和测试均为原创，没有复用预训练向量或来源基准。
+
+阅读[参数共享](/zh/catalogue/?q=parameter-sharing#parameter-sharing)理解重复使用为何累加梯度，用[矩阵乘法](/zh/catalogue/?q=matrix-multiplication#matrix-multiplication)检查独热恒等式。网络后来形成的上下文表示，也不应与同一token最初的表行混为一谈。

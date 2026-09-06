@@ -1,0 +1,150 @@
+---
+{"topic": "receptive-fields", "locale": "zh", "title": "感受野：跨度、支持与实际影响", "description": "追踪卷积几何和精确输入导数，区分填充、膨胀空洞、不均匀影响与抵消。", "kind": "concept", "level": "intermediate", "sources": ["dl-convolutional-networks", "araujo-receptive-fields-2019"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">窗口很宽，中间仍可能有空洞</h2>
+
+一个输出的感受野跨度可以是五个输入位置，却只依赖0、2、4。另一个输出有七个潜在贡献位置，但对中心的敏感度是端点的二十倍。跨度、连接到的输入、实际影响，回答的是三个不同问题。
+
+[《深度学习》第9.2节](https://www.deeplearningbook.org/contents/convnets.html)解释局部操作叠加如何扩展感受野；[Araujo、Norris与Sim的2019年Distill文章](https://distill.pub/2019/computing-receptive-fields/)推导大小和位置，并明确指出空洞与边界效应。下面同时计算小型线性网络的几何范围和实际导数，不把理论跨度当作测得的影响图。
+
+<h2 id="theory">除了大小，还要追踪间距</h2>
+
+使用一维互相关，左右零填充p，核大小k，膨胀率d，步幅s。输出t从上一层取这些索引，输出数向下取整：
+
+$$
+i_j=ts-p+jd\quad(0\le j<k),\qquad
+k_{\mathrm{eff}}=1+d(k-1),\qquad
+N^+=1+\left\lfloor\frac{N+2p-k_{\mathrm{eff}}}{s}\right\rfloor.
+$$
+
+膨胀率拉开核采样点，步幅拉开输出位置。越界索引对应零填充，不是额外观测到的输入。公式要求输出数为正，并采用上述填充约定。
+
+记r为原始输入坐标中的包围跨度，j为相邻输出中心以输入索引单位计算的间距，a为输出零的左端点。从r₀=j₀=1、a₀=0开始，每层更新：
+
+$$
+r_l=r_{l-1}+(k_{\mathrm{eff},l}-1)j_{l-1},\qquad
+j_l=s_lj_{l-1},\qquad
+a_l=a_{l-1}-p_lj_{l-1}.
+$$
+
+核新增覆盖范围以此前层的步为单位，每步跨jₗ₋₁个原始输入位置。输出t的包围区间从aₗ+t jₗ到aₗ+t jₗ+rₗ−1。填充改变位置，步幅改变间距；对单链反复代入，就得到“核扩展乘之前步幅”的常见求和式，有效核宽额外计入膨胀。
+
+### 三种支持范围问题
+
+对本篇线性网络，每个输出还可写为原始输入的精确加权和：
+
+$$
+y_t=\sum_i c_{t,i}x_i,\qquad
+\frac{\partial y_t}{\partial x_i}=c_{t,i},\qquad
+\{i:c_{t,i}\ne0\}\subseteq\mathcal P_t.
+$$
+
+Pₜ是追踪合法结构采样点得到的潜在输入集合，不取决于当前权重。包围区间可能因膨胀或步幅而包含Pₜ之外的位置；实际非零导数集合还可能更小，因为权重为零或路径贡献抵消。非线性网络的导数还依赖当前输入与激活状态。
+
+先用三点核、步幅2、填充1，再接两点核、步幅1、不填充，权重均为1：最终跨度5、间距2、左端点−1。输出零区间为[−1,3]，实际观测输入只有0、1、2、3，系数为1、2、1、1；填充位置不贡献观测像素。
+
+两个膨胀率2的两点层跨度为5，但首输出只连接0、2、4，系数1、2、1。三个普通核(1,2,1)得到七个系数1、6、15、20、15、6、1；而先用(1,1)、再用(1,−1)，结构支持为0、1、2，导数却为1、0、−1，中间路径抵消了。
+
+<h2 id="implementation">让输入系数向量穿过整个网络</h2>
+
+完整Python 3.12程序传播数值、潜在支持集合和精确系数向量。它真正执行互相关，不把填充计入观测支持。每个中间系数向量，就是该线性特征对原始输入的导数。
+
+```python
+from fractions import Fraction as F
+
+
+def scalar(x):
+    if type(x) not in (int,F) or abs(x)>32:raise ValueError('bounded rational required')
+    return F(x)
+
+
+def trace_network(inputs,layers):
+    values=[scalar(x) for x in inputs];n=len(values)
+    if not 1<=n<=32 or not 0<=len(layers)<=8:raise ValueError('bounded input and layer count required')
+    coefficients=[[F(int(i==j)) for j in range(n)] for i in range(n)]
+    supports=[{i} for i in range(n)];span=jump=1;left=0
+    for kernel,stride,dilation,pad in layers:
+        kernel=[scalar(w) for w in kernel]
+        if not 1<=len(kernel)<=5:raise ValueError('kernel length must be 1 through 5')
+        if any(type(v) is not int for v in (stride,dilation,pad)) or not 1<=stride<=4 or not 1<=dilation<=4 or not 0<=pad<=8:raise ValueError('invalid bounded geometry')
+        effective=1+dilation*(len(kernel)-1);count=1+(len(values)+2*pad-effective)//stride
+        if not 1<=count<=64:raise ValueError('output size outside teaching contract')
+        new_values=[];new_coefficients=[];new_supports=[]
+        for t in range(count):
+            value=F(0);row=[F(0)]*n;support=set()
+            for j,w in enumerate(kernel):
+                index=t*stride-pad+j*dilation
+                if 0<=index<len(values):
+                    value+=w*values[index];support.update(supports[index])
+                    for i,c in enumerate(coefficients[index]):row[i]+=w*c
+            new_values.append(value);new_coefficients.append(row);new_supports.append(support)
+        left-=pad*jump;span+=(effective-1)*jump;jump*=stride
+        values,coefficients,supports=new_values,new_coefficients,new_supports
+    return dict(values=values,coefficients=coefficients,supports=supports,span=span,jump=jump,left=left)
+
+
+if __name__=='__main__':
+    cases=[('strided boundary',list(range(8)),[([1,1,1],2,1,1),([1,1],1,1,0)]),
+           ('dilation holes',list(range(7)),[([1,1],1,2,0)]*2),
+           ('binomial influence',list(range(1,8)),[([1,2,1],1,1,0)]*3),
+           ('cancellation',[1,2,3],[([1,1],1,1,0),([1,-1],1,1,0)])]
+    for name,inputs,layers in cases:
+        r=trace_network(inputs,layers)
+        print(name,'span/jump/left:',r['span'],r['jump'],r['left'])
+        print('first output:',r['values'][0],'potential inputs:',sorted(r['supports'][0]))
+        print('input derivative:',[str(c) for c in r['coefficients'][0]])
+```
+
+实际输出：
+
+```text
+strided boundary span/jump/left: 5 2 -1
+first output: 7 potential inputs: [0, 1, 2, 3]
+input derivative: ['1', '2', '1', '1', '0', '0', '0', '0']
+dilation holes span/jump/left: 5 1 0
+first output: 8 potential inputs: [0, 2, 4]
+input derivative: ['1', '0', '2', '0', '1', '0', '0']
+binomial influence span/jump/left: 7 1 0
+first output: 256 potential inputs: [0, 1, 2, 3, 4, 5, 6]
+input derivative: ['1', '6', '15', '20', '15', '6', '1']
+cancellation span/jump/left: 3 1 0
+first output: -2 potential inputs: [0, 1, 2]
+input derivative: ['1', '0', '-1']
+```
+
+测试核对四种字面例子，逐个扰动输入检查导数，并验证恒等核几何与错误形状。系数审计有意比普通前向昂贵：每层至多M个特征、n个原始输入、核宽k、L层，需要O(LMkn)算术和O(Mn)系数空间；单独几何只需O(L)，只求数值的前向需要O(LMk)。
+
+<h2 id="limitations">大小公式不是重要性评分</h2>
+
+二项系数只展示这个线性滤波链的不均匀敏感度，不证明所有训练网络都有高斯形状的有效感受野。经验影响测量必须说明输入、选中输出、梯度或扰动方法、聚合与归一化方式。
+
+多分支需要先追踪坐标对齐，再对支持集合取并。两个同尺寸张量可能因填充对应错开的输入网格。本程序只实现单链；Distill对任意图的处理是另一个扩展，不是这条递推悄悄覆盖的功能。
+
+注意力、全局池化以及跨空间位置的归一化，可能引入局部卷积范围之外的依赖。因此，只算卷积可能低估完整网络支持。预处理和图像缩放也会改变张量坐标与原始图像的对应。
+
+感受野大，不保证模型会充分使用所有上下文；反过来，某个输入处局部导数为零，可能只是门控结果，不证明有限改变后该输入永远不能影响输出。
+
+<h2 id="exercises">分别计算像素、位置和影响</h2>
+
+1. 步幅边界例子首输出的观测支持是什么？
+
+**答案1：** 位置0、1、2、3；包围区间还包括填充位置−1。
+
+2. 两个膨胀率2的两点层，会使用跨度内全部五个位置吗？
+
+**答案2：** 不会，首输出使用0、2、4。
+
+3. 二项例子中，三个核之后中心和端点导数分别是多少？
+
+**答案3：** 分别为二十与一。
+
+4. 为什么(1,1)后接(1,−1)，中间导数为零？
+
+**答案4：** 通过中间输入的两条路径系数相反，互相抵消。
+
+<h2 id="research">几何与有效贡献应有各自证据</h2>
+
+教材提供分层连接动机，Distill提供单链几何、位置及空洞/边界区别。本篇膨胀扩展、字面滤波链、系数审计和抵消例子为原创，没有复制来源可视化、库实现或训练网络影响实验。
+
+阅读[卷积](/zh/catalogue/?q=convolution#convolution)了解基本算子，用[池化](/zh/catalogue/?q=pooling#pooling)观察局部归约，用[跳连](/zh/catalogue/?q=skip-connections#skip-connections)检查路径贡献。可靠的示意图应标明坐标系，以及展示的是哪一种支持范围。

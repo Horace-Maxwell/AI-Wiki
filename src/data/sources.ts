@@ -1,6 +1,12 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["pytorch-maxpool-2-8", "MaxPool2d — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.MaxPool2d.html", "documentation", undefined, "2026-09-06", undefined],
+  ["pytorch-avgpool-2-8", "AvgPool2d — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.AvgPool2d.html", "documentation", undefined, "2026-09-06", undefined],
+  ["araujo-receptive-fields-2019", "Computing Receptive Fields of Convolutional Neural Networks", "André Araujo; Wade Norris; Jack Sim", "https://distill.pub/2019/computing-receptive-fields/", "paper", 2019, "2026-09-06", undefined],
+  ["pytorch-embedding-2-8", "Embedding — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.Embedding.html", "documentation", undefined, "2026-09-06", undefined],
+  ["bengio-neural-language-model-2003", "A Neural Probabilistic Language Model", "Yoshua Bengio; Réjean Ducharme; Pascal Vincent; Christian Jauvin", "https://jmlr.org/papers/volume3/bengio03a/bengio03a.pdf", "paper", 2003, "2026-09-06", undefined],
+  ["dl-convolutional-networks", "Deep Learning — Chapter 9: Convolutional Networks", "Ian Goodfellow; Yoshua Bengio; Aaron Courville", "https://www.deeplearningbook.org/contents/convnets.html", "book", 2016, "2026-09-06", undefined],
   ["ronneberger-unet-2015", "U-Net: Convolutional Networks for Biomedical Image Segmentation — arXiv1505.04597v1", "Olaf Ronneberger; Philipp Fischer; Thomas Brox", "https://arxiv.org/pdf/1505.04597v1", "paper", 2015, "2026-09-06", undefined],
   ["he-identity-mappings-2016", "Identity Mappings in Deep Residual Networks — arXiv1603.05027v3", "Kaiming He; Xiangyu Zhang; Shaoqing Ren; Jian Sun", "https://arxiv.org/pdf/1603.05027v3", "paper", 2016, "2026-09-06", undefined],
   ["he-resnet-cvpr-2016", "Deep Residual Learning for Image Recognition", "Kaiming He; Xiangyu Zhang; Shaoqing Ren; Jian Sun", "https://www.cv-foundation.org/openaccess/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf", "paper", 2016, "2026-09-06", undefined],
