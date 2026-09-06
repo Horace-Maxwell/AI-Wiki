@@ -1,0 +1,182 @@
+---
+{"topic": "parallel-computing", "locale": "zh", "title": "并行计算：让工作进程保住数据身份", "description": "运行真实spawn工作进程，按输入顺序组合结果，区分取消与终止已运行任务。", "kind": "engineering", "level": "intermediate", "sources": ["python-executors-3-12", "python-multiprocessing-3-12", "python-threading-3-12"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">先完成，不该改变答案属于哪条样本</h2>
+
+预处理流水线把六个独立任务交给工作进程。小任务可能先于大任务完成。如果按到达顺序把结果贴回数据行，就可能把正确答案悄悄交给错误样本。
+
+并行计算因此不只是增加工作进程，还需要独立工作、稳定身份、明确的组合规则与失败处理。本章运行真实 Python 子进程，恢复输入顺序，并传播工作进程异常；不会仅凭进程数量宣称加速。
+
+并发表示多个任务可以同时处于进行状态，并行执行表示工作在时间上真正重叠。两个进程 ID 证明进程不同，不证明它们同时占用两个 CPU 核心；调度与资源限制仍会影响执行。
+
+<h2 id="theory">先选分解方式，再选进程池大小</h2>
+
+### 独立任务可以携带自己的身份
+
+本例任务计算小于 n 的整数平方和，闭式公式提供独立的正确性参照：
+
+$$s(n)=\sum_{i=0}^{n-1}i^2=\frac{n(n-1)(2n-1)}6,\qquad n\ge0.$$
+
+每个任务收到 ID 和界限，返回 ID、总和与工作进程 ID，无需等待另一个任务的结果。父进程把每个 Future 映射到输入位置，再把返回值写回那里。`as_completed` 反映完成情况，映射则保留数据对应关系。见[执行器参考](https://docs.python.org/3.12/library/concurrent.futures.html)。
+
+### 进程与线程的成本不同
+
+在这里讨论的 CPython 3.12 中，GIL 限制同一解释器的线程同时执行普通 Python 代码；一些原生库会释放它。线程仍可重叠 I/O，并共享地址空间。独立进程各有解释器，也要支付启动、序列化与通信成本。[Python threading](https://docs.python.org/3.12/library/threading.html)
+
+程序显式选择 `spawn`，启动新的解释器。提交的函数和参数必须可 pickle，主模块也必须能被导入，因此任务函数放在顶层，主入口加保护。只在交互窗口定义的函数，不具有同样的执行环境。[多进程启动方式](https://docs.python.org/3.12/library/multiprocessing.html)
+
+假设有效工作总量为 W，最长依赖链耗时为 L，有 P 个相同工作单元，理想调度也不能突破：
+
+$$T\ge\max(W/P,L).$$
+
+这个下界忽略启动和通信，不是运行时间预测。小任务的计算可能比发送给另一个进程还便宜；一条慢依赖链或一个过大任务，也可能让其他进程闲置。应测完整工作负载，包括多久重建一次池与输入。
+
+### 结果怎样合并，也是 AI 算法的一部分
+
+一些 AI 流程并行处理独立预处理任务或模型配置，另一些把样本分给不同工作单元，或把一个模型拆到多台设备；同步要求并不相同。
+
+若目标是独立样本损失的平均，而且都在同一参数向量上计算，局部平均梯度必须按局部样本数加权：
+
+$$g=\frac{\sum_k n_k g_k}{\sum_k n_k}.$$
+
+一份样本的局部均值为 2，三份样本的局部均值为 6，总均值是 5，不是 4。这依赖声明的可加目标；批内耦合操作或不一致的参数状态需要另行分析。可执行示例计算独立整数和，没有实现分布式训练系统。
+
+<h2 id="implementation">运行可导入的工作函数，按身份收集</h2>
+
+将完整程序保存为 `.py` 文件，用 Python 3.12 运行，只需标准库。公开函数接收至多十二个唯一命名任务，以及一至四个请求工作进程。ID 是长度不超过 40 的非空字符串。提交前把整数界限限制在 −100 至 200,000；任务定义的非负条件在工作进程内检查，因此负界限会演示真实的远程异常。拒绝布尔值。
+
+空任务列表立即返回，不创建进程池。每次非空调用新建自己的池，提交全部任务并等待完成。这里队列规模很小；生产数据流可能需要背压，不能一次提交所有工作。
+
+```python
+from concurrent.futures import ProcessPoolExecutor, as_completed
+import json
+import multiprocessing
+import os
+
+
+def task_sum(task):
+    identity, n = task
+    if n < 0:
+        raise ValueError('a sum task requires a nonnegative bound')
+    return {'id': identity, 'sum': sum(i*i for i in range(n)), 'pid': os.getpid()}
+
+
+def run_jobs(jobs, workers=2):
+    if type(workers) is not int or not 1 <= workers <= 4:
+        raise ValueError('request one to four workers')
+    if type(jobs) not in (list, tuple) or len(jobs) > 12:
+        raise ValueError('provide at most twelve jobs')
+    prepared = []
+    identities = set()
+    for job in jobs:
+        if type(job) not in (tuple, list) or len(job) != 2:
+            raise ValueError('each job is an identity/bound pair')
+        identity, n = job
+        if type(identity) is not str or not 1 <= len(identity) <= 40 or identity in identities:
+            raise ValueError('unique nonempty text identities required')
+        if type(n) is not int or not -100 <= n <= 200000:
+            raise ValueError('integer bound outside teaching resource limits')
+        identities.add(identity)
+        prepared.append((identity,n))
+    if not prepared:
+        return []
+    results = [None] * len(prepared)
+    with ProcessPoolExecutor(max_workers=workers,
+                             mp_context=multiprocessing.get_context('spawn')) as pool:
+        positions = {pool.submit(task_sum, job): i for i,job in enumerate(prepared)}
+        try:
+            for future in as_completed(positions):
+                results[positions[future]] = future.result()
+        except Exception:
+            for future in positions:
+                future.cancel()  # Running tasks need not be cancelled.
+            raise
+    return results
+
+
+def main():
+    jobs = [('empty',0),('one',1),('two',2),('a',100000),('b',150000),('c',200000)]
+    results = run_jobs(jobs)
+    report = {'workers_requested':2,
+              'workers_observed':len({r['pid'] for r in results}),
+              'all_outside_parent':all(r['pid'] != os.getpid() for r in results),
+              'ordered_ids':[r['id'] for r in results],
+              'sums':[r['sum'] for r in results]}
+    try:
+        run_jobs([('bad',-1)])
+    except ValueError as error:
+        report['worker_failure'] = str(error)
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == '__main__':
+    main()
+```
+
+一次真实运行：
+
+```text
+{
+  "workers_requested": 2,
+  "workers_observed": 2,
+  "all_outside_parent": true,
+  "ordered_ids": [
+    "empty",
+    "one",
+    "two",
+    "a",
+    "b",
+    "c"
+  ],
+  "sums": [
+    0,
+    0,
+    1,
+    333328333350000,
+    1124988750025000,
+    2666646666700000
+  ],
+  "worker_failure": "a sum task requires a nonnegative bound"
+}
+```
+
+六个总和与闭式一致。工作进程数量是这次运行的观察，另一次可以不同：请求的池大小是上限，不承诺每个进程都会执行任务。返回的任务进程均不同于父进程，没有用计时结果来声称加速。
+
+负界限在工作进程中引发 `ValueError`，`future.result()` 在父进程再次抛出。失败时，代码尝试取消其他 Future，再重新抛出异常。取消不能停止已经运行的任务；退出执行器上下文会等待关闭，因此这不是立即失败返回，也不是硬超时机制。[Future 与关闭约定](https://docs.python.org/3.12/library/concurrent.futures.html)说明了这些边界。
+
+固定字长算术下，每个求和任务需要 O(n) 工作与常量累加器状态；一般分析还要计入 Python 任意精度整数的位成本。有界示例的父进程保存 O(J) 个任务、Future 和结果记录；各子进程还有解释器内存，不能用这些 O(J) 记录概括。
+
+<h2 id="limitations">更多工作进程，会暴露隐藏的共享假设</h2>
+
+发送普通参数给这些进程，不会创建一个共享可变列表。复制大数组可能让内存和通信成为主要成本；共享内存设计需要所有权与同步规则。返回小结果，与反复传输整个模型状态是不同负担。
+
+稳定任务 ID 也有助于分配可重放的随机流。种子若只绑定工作进程，调度改变后，同一数据可能拿到不同抽样。见[随机种子](/zh/catalogue/?q=random-seeds#random-seeds)。
+
+本例没有重试。增加重试之前，需要区分失败尝试与外部副作用已经发生的任务；Future 或进程池不会自动保证恰好执行一次。本例工作进程只计算数值，无需撤销外部写入。
+
+结果使用整数和，避免浮点归约顺序带来的歧义。并行浮点归约即使没有丢数据，也可能产生不同末位。应选择合适的数值约定，并验证分区完整：不缺失、不重复、不配错。
+
+<h2 id="exercises">检查身份、聚合与失败</h2>
+
+1. 先提交的大任务最后完成，应把结果追加到最后一条输出吗？
+
+<strong>答案：</strong>不应。恢复到原输入位置，或使用稳定 ID 对应结果。完成顺序是调度观察，不是数据行身份。
+
+2. 两个工作单元分别用一条、三条样本得到局部平均梯度 2、6。在声明的可加目标下，总均值是多少？
+
+<strong>答案：</strong>`(1×2+3×6)/4=5`。简单平均两个局部均值，是给工作单元等权，而不是给样本等权。
+
+3. 调用 `cancel()` 时 Future 已经运行，会终止工作进程吗？
+
+<strong>答案：</strong>不会。开始运行后取消可以失败。本程序在关闭执行器时等待，没有实现强制终止或硬截止时间。
+
+4. 观察到两个工作进程 PID，能证明两倍加速吗？
+
+<strong>答案：</strong>不能。启动、调度、通信和负载均衡共同决定耗时。应与串行基线比较等价的完整任务，并保留相同结果语义。
+
+<h2 id="research">把执行约定与算法假设放在一起读</h2>
+
+执行器文档说明完成、异常与取消；multiprocessing 说明进程启动和导入要求；threading 说明 CPython 3.12 的 GIL 范围。这些是理解并行行为的前提，任何一份资料都不自动保证加速。
+
+继续阅读[性能分析](/zh/catalogue/?q=profiling#profiling)、[GPU 计算](/zh/catalogue/?q=gpu-computing#gpu-computing)与[向量化](/zh/catalogue/?q=vectorization#vectorization)。优化工作进程数量之前，先保住数据身份与组合语义。

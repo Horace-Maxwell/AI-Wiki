@@ -274,6 +274,43 @@ test('computing foundations and manifold methods preserve bilingual reading and 
   expect(errors).toEqual([]);
 });
 
+test('reproducible computing workflows preserve bilingual reading and executable examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["vectorization", "它限制距离临时存储，同时保留编译后的内层操作。", 4], ["random-seeds", "完整 getstate 结果及兼容的实现上下文。", 2], ["data-formats", "明确写出 reading:null，并提供其他必需字段。", 2], ["sql-ai", "不能：发生与可用时间都必须早于预测。", 3], ["git-reproducibility", "不必；执行结果还依赖已跟踪快照之外的数据。", 2], ["environments", "身份不同；实际工作负载在单独记录的解释器下通过。", 2], ["testing-numerical-code", "两者可能局部一致，但都不符合预定目标。", 4], ["debugging-models", "更新是否作用于预测真正使用的参数。", 4]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'sql-ai') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-sql-ai-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'debugging-models') await page.screenshot({ path: '/tmp/ai-wiki-debugging-models-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('SQL');
+  await page.locator('.search-results a[href="/zh/wiki/sql-ai/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/sql-ai\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/dataframes/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/dataframes\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

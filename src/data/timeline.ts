@@ -12,6 +12,7 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "json-rfc8259-2017": ["foundations"],
   "umap-preprint-2018": ["learning"],
   "tsne-jmlr-2008": ["learning"],
   "nmf-multiplicative-nips-2000": ["learning"],
@@ -92,6 +93,7 @@ type Row = [
   string?,
 ];
 const rows: Row[] = [
+  [2017, "json-rfc8259-2017", "RFC 8259澄清JSON的互操作约定", "RFC 8259 clarifies JSON interoperability", "RFC 8259于2017年12月发布，说明JSON对象、数组与数值的语法及互操作问题，包括重复成员名与数值精度差异。这是交换格式的修订记录，不是JSON的诞生日；AI数据流程仍需另行规定ID类型、缺失与测量单位。", "Published in December 2017, RFC 8259 specifies JSON objects, arrays and numbers and discusses interoperability issues including duplicate member names and numerical precision. This records a format revision, not the birth of JSON. AI data pipelines still need their own contracts for identity types, missingness and measurement units.", ["data-formats"], ["rfc8259-json"], "systems", "2017-12"],
   [2018, "umap-preprint-2018", "UMAP预印本提出局部模糊图与低维匹配", "The UMAP preprint introduces local fuzzy graphs and low-dimensional matching", "McInnes与Healy首次提交UMAP预印本，把局部尺度、模糊并集和低维布局联系起来。日期为arXiv首版提交日；本百科算法说明引用含Melville的2020年修订版，两个版本不混作同一次发表。", "McInnes and Healy submit the first UMAP preprint, connecting local scales, fuzzy union and low-dimensional layout. The date is the initial arXiv submission; this encyclopedia’s algorithm discussion cites the 2020 revision including Melville, keeping the versions distinct.", ["umap"], ["mcinnes-umap-2018-v3"], "research", "2018-02-09"],
   [2008, "tsne-jmlr-2008", "t-SNE论文用重尾分布改善低维可视化", "The t-SNE paper uses a heavy-tailed distribution for low-dimensional visualization", "van der Maaten与Hinton在JMLR发表t-SNE，用局部相似度、低维Student t分布与KL目标组织可视化。这里记录原刊标明的2008年11月，不把收稿和修订月份当作发表日期；图中簇间距离不能直接视为原空间距离。", "Van der Maaten and Hinton publish t-SNE in JMLR, combining local similarities, a low-dimensional Student t distribution and a KL objective. This records the original November 2008 publication month, distinct from submission and revision. Distances between displayed clusters are not automatically original-space distances.", ["tsne"], ["vandermaaten-hinton-tsne-2008"], "research", "2008-11"],
   [2000, "nmf-multiplicative-nips-2000", "NMF算法论文分析两种损失的乘法更新", "An NMF algorithms paper analyzes multiplicative updates for two losses", "Lee与Seung分析平方误差和广义KL散度下的非负矩阵分解更新及辅助函数。这里按官方NIPS 2000会议卷记录，后续文献也可采用2001年书目年份。目标不增、因子收敛、驻点和局部最优需要分别判断。", "Lee and Seung analyze nonnegative-factor updates and auxiliary functions for squared error and generalized KL divergence. This follows the official NIPS 2000 proceedings year; later references may use a 2001 bibliographic year. Objective descent, factor convergence, stationarity and local optimality are separate claims.", ["nmf"], ["lee-seung-nmf-algorithms-2000", "lin-projected-gradient-nmf-2007"], "research"],

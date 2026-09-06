@@ -1,0 +1,221 @@
+---
+{"topic": "profiling", "locale": "zh", "title": "性能分析：分清调用、计时与内存分配", "description": "分别观察计数任务的调用、时间与分配，明确准备成本并保留正确性。", "kind": "engineering", "level": "beginner", "sources": ["python-profile-3-12", "python-timeit-3-12", "python-tracemalloc-3-12"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">一个小函数，也可能反复做昂贵的事</h2>
+
+特征流水线要统计每个传感器 ID 在事件档案里出现了几次。每查一个 ID，就重新扫描整份档案。答案没错，计数函数也很简单；让它变慢的是重复工作。
+
+改写之前，先分清三个问题：时间花在哪里，一项明确任务跑多快，以及运行期间分配了哪些内存。Python 为这些问题提供不同工具。剖析器定位工作，计时器测量规定的实验，分配追踪观察内存行为的一个特定部分。
+
+本例比较反复扫描、建频数索引后查询，以及查询已经建好的索引。它们返回相同计数，但包含的准备成本不同。这些边界也是结果的一部分。
+
+<h2 id="theory">测量结论真正指向的量</h2>
+
+事件 ID 为 x，查询 ID 为 q，所需特征是：
+
+$$c(q)=\sum_{i=1}^{R}\mathbf{1}\{x_i=q\}.$$
+
+两个相同 ID 是两次观测，用集合替换档案会丢掉计数，频数字典则保留次数。R 条事件、Q 次查询，逐次扫描需要 O(RQ) 工作；在通常哈希表假设下，建字典再查询的期望工作为 O(R+Q)。跨批次保留索引，会改变需要支付几次建索引成本。
+
+### 找到函数调用，不把剖析器当计时器
+
+`cProfile` 记录函数调用及执行统计。常见表格中，`tottime` 不包含子调用，`cumtime` 包含子调用；把嵌套函数的累计时间相加，会重复计算共享执行。本例提取 `scan_one` 的调用次数：120 次查询调用它 120 次，每次扫描 1,000 条事件。
+
+[Python 剖析器文档](https://docs.python.org/3.12/library/profile.html)明确区分剖析与基准计时。插桩会改变执行成本，比较 Python 循环和 C 层函数时尤其要小心。本程序停止剖析之后才计时。
+
+### 为完整且有名字的任务计时
+
+每种计时用 `timeit.Timer` 执行三轮，每轮调用一次。`scan` 包含全部扫描；`build_and_query` 包含新建 Counter；`query_existing_index` 的索引已经存在，所以排除建设成本。不说明差别就比较后二者，会误报端到端加速。
+
+报告保留原始秒数及最小值。[timeit 文档](https://docs.python.org/3.12/library/timeit.html)说明了外部干扰、可调用对象的额外开销，以及默认暂时关闭循环垃圾回收的行为。最小值是这组条件下干扰较少的一次观察，不是延迟承诺或总体百分位。三次短测量用于教学；性能主张还需要更长的重复运行，并明确冷热状态。
+
+### 在规定区间追踪分配
+
+`tracemalloc` 报告当前追踪字节与追踪字节的峰值，不是进程 RSS，也不覆盖全部原生/GPU 内存。追踪开始之前分配的对象不属于这次观察。见 [tracemalloc 文档](https://docs.python.org/3.12/library/tracemalloc.html)。
+
+两次内存探测分别测扫描与建设后查询。输入元组在追踪前已经存在；返回列表保留到测量时，临时 Counter 却可能已经释放，因此峰值和保留字节回答不同问题。探测器拒绝覆盖已有分配追踪，并在 `finally` 中停止自己开启的追踪。
+
+<h2 id="implementation">先计数，再测量</h2>
+
+以下完整程序使用 Python 3.12 标准库。事件与查询须为列表或元组，ID 是 0 到 1000 的整数，事件至多 5,000 条、查询至多 200 条。拒绝布尔值，允许空输入。`prepare` 在计时前验证一次，内部计数函数处理已经验证的元组。
+
+示例的 1,000 条事件均匀分布在 50 个 ID 上，查询把 0–59 各问两次。因此一百次查询返回 20，二十次返回零，结果总和为 2,000。解释计时之前先核对这个已知答案。
+
+```python
+from collections import Counter
+import cProfile
+import json
+import platform
+import pstats
+import timeit
+import tracemalloc
+
+
+def prepare(rows, queries):
+    for name, values, limit in [('rows', rows, 5000), ('queries', queries, 200)]:
+        if type(values) not in (list, tuple) or len(values) > limit:
+            raise ValueError(name + ' exceeds the list/tuple contract')
+        if any(type(v) is not int or not 0 <= v <= 1000 for v in values):
+            raise ValueError('integer event IDs in [0,1000] required')
+    return tuple(rows), tuple(queries)
+
+
+def scan_one(rows, key):
+    total = 0
+    for value in rows:
+        if value == key:
+            total += 1
+    return total
+
+
+def scan(rows, queries):
+    return [scan_one(rows, key) for key in queries]
+
+
+def query_index(index, queries):
+    return [index.get(key, 0) for key in queries]
+
+
+def build_and_query(rows, queries):
+    return query_index(Counter(rows), queries)
+
+
+def traced_peak(work):
+    if tracemalloc.is_tracing():
+        raise RuntimeError('use this probe without another active allocation trace')
+    tracemalloc.start(1)
+    try:
+        baseline, _ = tracemalloc.get_traced_memory()
+        result = work()  # Keep the returned list alive during measurement.
+        current, peak = tracemalloc.get_traced_memory()
+        return result, {'retained_bytes': current-baseline, 'peak_bytes': peak-baseline}
+    finally:
+        tracemalloc.stop()
+
+
+def experiment(rows, queries):
+    rows, queries = prepare(rows, queries)
+    expected = scan(rows, queries)
+    index = Counter(rows)
+    if build_and_query(rows, queries) != expected or query_index(index, queries) != expected:
+        raise AssertionError('implementations disagree')
+    profiler = cProfile.Profile()
+    profiled_result = profiler.runcall(scan, rows, queries)
+    stats = pstats.Stats(profiler).stats
+    calls = sum(value[1] for key, value in stats.items() if key[2] == 'scan_one')
+    timing = {}
+    methods = {'scan': lambda: scan(rows, queries),
+               'build_and_query': lambda: build_and_query(rows, queries),
+               'query_existing_index': lambda: query_index(index, queries)}
+    for name, work in methods.items():
+        samples = timeit.Timer(work).repeat(repeat=3, number=1)
+        timing[name] = {'seconds': samples, 'minimum': min(samples)}
+    memory = {}
+    for name in ('scan', 'build_and_query'):
+        result, memory[name] = traced_peak(methods[name])
+        if result != expected:
+            raise AssertionError('allocation probe changed the answer')
+    return {'python': platform.python_version(), 'implementation': platform.python_implementation(),
+            'rows': len(rows), 'queries': len(queries), 'result_sum': sum(expected),
+            'results_equal': profiled_result == expected, 'scan_one_calls': calls,
+            'timing': timing, 'traced_memory': memory}
+
+
+if __name__ == '__main__':
+    events = tuple(i % 50 for i in range(1000))
+    queries = tuple(i % 60 for i in range(120))
+    print(json.dumps(experiment(events, queries), indent=2, sort_keys=True))
+```
+
+下面是一次真实运行。时间与分配数值随解释器、机器和并发工作变化，不是跨环境的固定预期值；计数及任务名称是确定的。
+
+```text
+{
+  "implementation": "CPython",
+  "python": "3.12.4",
+  "queries": 120,
+  "result_sum": 2000,
+  "results_equal": true,
+  "rows": 1000,
+  "scan_one_calls": 120,
+  "timing": {
+    "build_and_query": {
+      "minimum": 1.3249926269054413e-05,
+      "seconds": [
+        1.5249941498041153e-05,
+        1.3750046491622925e-05,
+        1.3249926269054413e-05
+      ]
+    },
+    "query_existing_index": {
+      "minimum": 2.6670750230550766e-06,
+      "seconds": [
+        3.00002284348011e-06,
+        2.8330832719802856e-06,
+        2.6670750230550766e-06
+      ]
+    },
+    "scan": {
+      "minimum": 0.0008344999514520168,
+      "seconds": [
+        0.0008545839227735996,
+        0.0008471249602735043,
+        0.0008344999514520168
+      ]
+    }
+  },
+  "traced_memory": {
+    "build_and_query": {
+      "peak_bytes": 3496,
+      "retained_bytes": 1024
+    },
+    "scan": {
+      "peak_bytes": 1120,
+      "retained_bytes": 1024
+    }
+  }
+}
+```
+
+最快的纯查询数字不包含已有索引的建设或常驻存储。如果应用每处理一次请求都重建索引，它与整批复用索引是不同任务。应报告应用真正执行的行为。
+
+本实验分别剖析调用、计时未插桩函数、追踪分配，没有把所有工具同时打开后再测总时间。验证与构造输入不在计时间隔内；若要测完整流水线延迟，就必须把它们加回去。
+
+<h2 id="limitations">局部提速，对整体的作用有限</h2>
+
+假设计数阶段占原总时间的比例为 f，即使让它瞬间完成，整条流水线的最大加速也只有：
+
+$$S_{\max}=\frac{1}{1-f},\qquad 0\le f<1.$$
+
+剩余部分仍要花时间。如果计数只占 20%，而其他阶段不变，上限就是 1.25 倍。这解释了为什么微基准改进很明显，应用整体却可能变化不大。
+
+缓存可能把工作与内存转移到别处，而不是消除它们。要明确缓存寿命、失效规则、建设成本与常驻大小。优化也必须保留语义：缺失 ID、重复事件与输出顺序都属于特征约定。
+
+本例不测文件 I/O、网络、多工作进程或加速器。设备任务可能异步执行，主机调用耗时未必包含任务完成；扩展到设备时，应使用对应设备支持的同步与剖析工具。不能把这些 CPU 结果写成 GPU 实测。
+
+测试核对答案、调用次数、报告结构与追踪清理，不要求固定秒数、字节数或固定获胜方法。后台繁忙导致一次运行变慢，不自动意味着算法退化。
+
+<h2 id="exercises">审查测量边界</h2>
+
+1. 档案为 `[7,7,9]`，查询为 `[7,8,7]`，每种方法必须返回什么？
+
+<strong>答案：</strong>`[2,0,2]`。集合会丢掉重复次数；给查询排序也可能改变输出顺序。
+
+2. 为什么“查询已有索引”的计时，不能说明“每个请求都重建索引”的速度？
+
+<strong>答案：</strong>建设成本不在测量的调用里。应测建设加查询，或另行测实际复用寿命，并在应用估算中同时计入两种成本。
+
+3. 保留下来的追踪内存很少，能证明运行中的峰值也低吗？
+
+<strong>答案：</strong>不能。临时分配可能在查看结果前已经释放，峰值可以大得多；预先存在或未被追踪的分配，也不属于这两个数字。
+
+4. 计数占总时间 20%，如果计数无限快，整体加速上限是多少？
+
+<strong>答案：</strong>其余 80% 仍在，周围工作不变时最大加速为 1/0.8=1.25，不会让整条流水线无限快。
+
+<h2 id="research">让工具各自回答对应问题</h2>
+
+Python profiler、timeit 和 tracemalloc 文档说明了各自观察包含什么。把测量写成主张之前，先看这些边界。频数索引例子为原创，没有复制上游基准、数据或代码。
+
+可以继续阅读[算法复杂度](/zh/catalogue/?q=algorithms-complexity#algorithms-complexity)、[向量化](/zh/catalogue/?q=vectorization#vectorization)与[并行计算](/zh/catalogue/?q=parallel-computing#parallel-computing)。先建立正确性再测量，优化之后重新检查完整任务。
