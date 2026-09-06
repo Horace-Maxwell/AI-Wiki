@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "factor-graphs": ["bayesian-networks", "markov-random-fields"],
+  "markov-random-fields": ["conditional-probability", "bayesian-networks"],
+  "bayesian-networks": ["conditional-probability", "bayes-theorem", "independence"],
+  "maximum-entropy": ["entropy", "lagrange-multipliers", "kl-divergence"],
   "mutual-information": ["entropy", "kl-divergence"],
   "sampling-bias": ["expectation-variance", "conditional-probability"],
   "permutation-tests": ["p-values", "probability-axioms"],
@@ -242,6 +246,15 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["factor-graphs", "constraint-satisfaction"],
+  ["factor-graphs", "belief-propagation"],
+  ["markov-random-fields", "mcmc"],
+  ["markov-random-fields", "factor-graphs"],
+  ["bayesian-networks", "markov-random-fields"],
+  ["bayesian-networks", "factor-graphs"],
+  ["maximum-entropy", "softmax"],
+  ["maximum-entropy", "markov-random-fields"],
+  ["maximum-entropy", "mutual-information"],
   ["mutual-information", "bayesian-networks"],
   ["mutual-information", "feature-importance"],
   ["mutual-information", "permutation-tests"],

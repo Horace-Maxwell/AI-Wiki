@@ -459,6 +459,43 @@ test('selection and information chapters preserve bilingual reading and executab
   expect(errors).toEqual([]);
 });
 
+test('maximum entropy and graphical chapters preserve bilingual reading and executable examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["maximum-entropy", "没有，这些选择定义问题。", 3], ["bayesian-networks", "不会，特殊参数可增加独立性。", 3], ["markov-random-fields", "不必，全局归一化。", 3], ["factor-graphs", "会，形成四边环。", 3]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'factor-graphs') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-factor-graphs-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'bayesian-networks') await page.screenshot({ path: '/tmp/ai-wiki-bayesian-networks-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('sum-product');
+  await page.locator('.search-results a[href="/zh/wiki/factor-graphs/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/factor-graphs\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/markov-random-fields/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/markov-random-fields\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

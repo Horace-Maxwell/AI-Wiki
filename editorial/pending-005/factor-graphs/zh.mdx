@@ -1,0 +1,159 @@
+---
+{"topic": "factor-graphs", "locale": "zh", "title": "因子图：在真正的树上做 sum-product", "description": "计算精确有理消息，保留归一化，拒绝环而不误称近似推断已完成。", "kind": "concept", "level": "intermediate", "sources": ["kschischang-factor-graphs-2001", "dl-graphical-models"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">除了变量，也把函数画出来</h2>
+
+u(A)f(A,B)g(B,C)这个乘积，比“A 与 B 相连”说明得更多：它明确命名三个函数，也说明每个函数读哪些参数。因子图把函数也变成节点；变量节点与因子节点相连，边表示该变量是该因子的参数。变量之间、因子之间不直接连边。
+
+这个乘积的图是一棵树：u—A—f—B—g—C。一个因子也可同时涉及三个或更多变量；图看起来小，参数个数仍影响计算。先读[马尔可夫随机场](/zh/catalogue/?q=markov-random-fields#markov-random-fields)与[贝叶斯网络](/zh/catalogue/?q=bayesian-networks#bayesian-networks)。
+
+<h2 id="theory">先表示乘积，再选择推断运算</h2>
+
+有限变量上的非负因子，归一化联合分布与单变量边缘为：
+
+$$
+p(x)=\frac1Z\prod_a f_a(x_{N(a)}),\qquad
+p(x_i)=\frac1Z\sum_{x_{-i}}\prod_a f_a(x_{N(a)}).
+$$
+
+N(a)列出因子 a 涉及的变量。因子不必是条件概率：贝叶斯网络的条件表可以作因子，无向势也可以。[Deep Learning 结构概率模型章节](https://www.deeplearningbook.org/contents/graphical_models.html)解释这些乘积表示。具体分解决定具体因子图；同一个分布可能有不同分解和图形。
+
+[Kschischang、Frey、Loeliger2001年论文第II节](https://www.isiweb.ee.ethz.ch/papers/arch/aloe-2001-1.pdf)讨论图上的 sum-product。边上的消息是该边变量的函数；变量发给因子的消息，乘起其他入消息：
+
+$$
+m_{i\to a}(x_i)=\prod_{b\in N(i)\setminus\{a\}}m_{b\to i}(x_i).
+$$
+
+排除目的地，是为了不立刻把消息当成自己的证据送回去。叶变量的空乘积对每个状态都是1。因子发给变量时，将因子与其他入消息相乘，再消去其他参数：
+
+$$
+m_{a\to i}(x_i)=\sum_{x_{N(a)\setminus\{i\}}}
+ f_a(x_{N(a)})
+ \prod_{j\in N(a)\setminus\{i\}}m_{j\to a}(x_j).
+$$
+
+一元因子的消息就是自身表。最后乘起到达某变量的全部消息，并归一化向量。
+
+### 树为何保证精确
+
+删除树的一条边，会得到两个不相交部分。向另一侧发送的消息，把发送侧所有因子的乘积汇总起来，对除共享参数外的变量求和。从叶子归纳：不同入消息的子树互不重叠，因子可以相乘而不重复计数。到达某变量时，入消息覆盖其余整棵树，乘积就是未归一化边缘。
+
+消息不缩放时，这个向量求和，在每个变量处都会得到相同全局 Z。若为数值稳定而分别缩放消息，正缩放不影响归一化边缘，但恢复 Z 要保留缩放系数。本例有理实现不丢弃尺度。
+
+<h2 id="implementation">接口明确的小型树推断器</h2>
+
+完整 Python3.12 程序支持1–8个二元变量、至多12个因子、每因子1–3个参数。表项是[0,1000]内的有理权重，按作用域顺序对应二进制赋值的字典序。递归前验证连通二分树，缓存两个方向的消息，并拒绝全零联合权重。单个孤立变量也是合法树，边缘均匀，Z=2。
+
+```python
+from fractions import Fraction as F
+from functools import lru_cache
+from itertools import product
+from math import prod
+
+
+def tree_marginals(n, factors):
+    if type(n) is not int or not 1<=n<=8:
+        raise ValueError('one to eight binary variables required')
+    factors=list(factors)
+    if len(factors)>12:raise ValueError('at most twelve factors')
+    parsed=[];adj=[[] for _ in range(n+len(factors))]
+    for j,(scope,weights) in enumerate(factors):
+        scope=tuple(scope);weights=tuple(weights)
+        if not 1<=len(scope)<=3 or len(set(scope))!=len(scope):
+            raise ValueError('one to three distinct variables per factor')
+        if any(type(v) is not int or not 0<=v<n for v in scope):
+            raise ValueError('variable index outside graph')
+        if len(weights)!=2**len(scope) or any(type(w) not in (int,F) or not 0<=w<=1000 for w in weights):
+            raise ValueError('nonnegative rational binary table at most1000 required')
+        parsed.append((scope,dict(zip(product((0,1),repeat=len(scope)),map(F,weights)))))
+        for v in scope:adj[v].append(n+j);adj[n+j].append(v)
+    seen=set();stack=[(0,-1)]
+    while stack:
+        node,parent=stack.pop()
+        if node in seen:raise ValueError('factor graph contains a cycle')
+        seen.add(node)
+        stack.extend((other,node) for other in adj[node] if other!=parent)
+    if len(seen)!=len(adj):raise ValueError('connected tree required')
+    @lru_cache(None)
+    def message(node,destination):
+        if node<n:
+            return tuple(prod((message(other,node)[x] for other in adj[node] if other!=destination),start=F(1)) for x in (0,1))
+        scope,table=parsed[node-n];position=scope.index(destination);out=[F(0),F(0)]
+        for state,weight in table.items():
+            incoming=prod((message(v,node)[state[k]] for k,v in enumerate(scope) if v!=destination),start=F(1))
+            out[state[position]]+=weight*incoming
+        return tuple(out)
+    marginals=[];partition=None
+    for v in range(n):
+        raw=[prod((message(f,v)[x] for f in adj[v]),start=F(1)) for x in (0,1)]
+        z=sum(raw,F(0))
+        if z==0:raise ValueError('all configurations have zero weight')
+        if partition is not None and z!=partition:raise ArithmeticError('inconsistent tree normalization')
+        partition=z;marginals.append(tuple(x/z for x in raw))
+    return marginals,partition
+
+
+if __name__ == '__main__':
+    factors=[((0,),[1,2]),((0,1),[3,1,1,3]),((1,2),[2,1,1,2])]
+    marginals,z=tree_marginals(3,factors)
+    print('partition:',z)
+    for i,m in enumerate(marginals):print('variable',i,':',*[str(v) for v in m])
+    observed,z=tree_marginals(3,factors+[((1,),[0,1])])
+    print('B=1 weight:',z)
+    for i,m in enumerate(observed):print('conditioned',i,':',*[str(v) for v in m])
+    parity=[((0,1,2),[1,0,0,1,0,1,1,0])]
+    print('even-parity normalizer:',tree_marginals(3,parity)[1])
+```
+
+输出：
+
+```text
+partition: 36
+variable 0 : 1/3 2/3
+variable 1 : 5/12 7/12
+variable 2 : 17/36 19/36
+B=1 weight: 21
+conditioned 0 : 1/7 6/7
+conditioned 1 : 0 1
+conditioned 2 : 1/3 2/3
+even-parity normalizer: 4
+```
+
+第一个模型对应前面的随机场章节：Z=36，A=1、B=1、C=1的概率为2/3、7/12、19/36。给 B 加一元指示因子[0,1]，就是条件化于 B=1。新的未归一化总量为21，因此原归一化模型中的证据概率为21/36，条件端点概率变成6/7与2/3。
+
+奇偶因子只允许1的个数为偶数的赋值，合法赋值四个，Z=4。这是真正的三变量因子，不是若干没有说明的成对边。零表项表示硬约束；约束矛盾使 Z=0，应报告错误，不能继续归一化。
+
+二元因子的度为 d_a 时，这个直接实现为全部缓存消息使用 O(Σ_a d_a²2^d_a + Σ_i deg(i)²) 次算术运算，另需因子表存储与 O(E) 消息项。为让更新规则直观，程序重复了部分乘积；前缀后缀积可以减少开销。成本不含有理数位增长。相比之下，即使局部因子很小，全枚举仍访问2ⁿ个全局赋值。
+
+<h2 id="limitations">多一个环，保证就变了</h2>
+
+变量图是树，不自动证明所选因子图无环。两个因子若共同涉及两个变量，已形成四边二分环，程序会拒绝。对有环图反复套同样的局部更新是另一算法，收敛与精确性通常都不保证。原论文第V节明确区分这一点。
+
+边缘推断对替代状态求和；MAP 寻找最大权重配置。把求和换成取最大，可形成 max-product 或 max-sum 变体，还需要各自的配置恢复规则。分别取每个边缘最可能状态，未必得到联合合法或最大权重配置，硬约束下尤其明显。
+
+图没有说明参数如何学得，也不能保证模型假设适合应用。一个又大又密的因子，就能把指数级计算藏在一个节点中。选择作用域与近似方法时，要看真实状态空间。
+
+<h2 id="exercises">追踪一条边传了什么</h2>
+
+1. 没有其他因子的叶变量发送什么？
+
+**答案1：** 常数向量(1,1)，因为空乘积为1。
+
+2. 为什么消息必须排除发送目标那条边？
+
+**答案2：** 消息汇总的是发送侧部分；包含目的地的消息会把贡献反馈回去，造成重复计数。
+
+3. 链例子中，由新旧归一化量如何得到 p(B=1)？
+
+**答案3：** 21/36=7/12。新总量使用原未归一化因子加 B=1指示。
+
+4. 三变量奇偶因子一定产生环吗？
+
+**答案4：** 不会。一个因子连三个变量是星形树；因子元数与图环是两件事。
+
+<h2 id="research">一个局部规则，连接几类算法</h2>
+
+2001年论文把 sum-product 与概率推断、编码中的消息传递联系起来。本章使用其精确树论证；论文中的广泛应用不构成本小引擎的性能主张。[信念传播](/zh/catalogue/?q=belief-propagation#belief-propagation)将另行讨论调度与近似。
+
+项目练习：把合流网络的三个条件表转为因子，加入警报证据指示，逐项与联合枚举后验比较。再故意添加环，确认树求解器拒绝输入。不要把拒绝重新命名为成功的近似推断。

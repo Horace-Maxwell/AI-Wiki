@@ -1,6 +1,11 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["kschischang-factor-graphs-2001", "Factor Graphs and the Sum-Product Algorithm", "Frank R. Kschischang; Brendan J. Frey; Hans-Andrea Loeliger", "https://www.isiweb.ee.ethz.ch/papers/arch/aloe-2001-1.pdf", "paper", 2001, "2026-09-06", undefined],
+  ["shalizi-mrf-2020", "Markov Random Fields — Data over Space and Time", "Cosma Shalizi", "https://stat.cmu.edu/~cshalizi/dst/20/lectures/22/lecture-22.html", "course", 2020, "2026-09-06", undefined],
+  ["sontag-pgm-lecture1-2012", "Graphical Models — Lecture1, January26,2012", "David Sontag", "https://people.csail.mit.edu/dsontag/courses/pgm12/slides/lecture1.pdf", "course", 2012, "2026-09-06", undefined],
+  ["dl-graphical-models", "Deep Learning — Chapter16: Structured Probabilistic Models", "Ian Goodfellow; Yoshua Bengio; Aaron Courville", "https://www.deeplearningbook.org/contents/graphical_models.html", "book", 2016, "2026-09-06", undefined],
+  ["jaynes-maxent-1957", "Information Theory and Statistical Mechanics", "E. T. Jaynes", "https://wwwusers.ts.infn.it/~milotti/Didattica/Bayes/pdfs/Jaynes_1957a.pdf", "paper", 1957, "2026-09-06", undefined],
   ["shalizi-information-2020", "Information Theory I — Scene Setting and Statistical Applications, Lecture9", "Cosma Shalizi", "https://www.stat.cmu.edu/~cshalizi/dm/20/lectures/09/lecture-09.html", "course", 2020, "2026-09-06", undefined],
   ["mit-information-course-2016", "MIT 6.441 — Course Notes, Chapters2–3", "Yury Polyanskiy; Yihong Wu", "https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/5d8f16adc3385c9ff2975b121bd620e4_MIT6_441S16_course_notes.pdf", "course", 2016, "2026-09-06", undefined],
   ["census-nonsampling-error-2020", "Understanding and Using ACS Data — Chapter11: Measures of Nonsampling Error", "U.S. Census Bureau", "https://www.census.gov/content/dam/Census/library/publications/2020/acs/acs_general_handbook_2020_ch11.pdf", "archive", 2020, "2026-09-06", undefined],

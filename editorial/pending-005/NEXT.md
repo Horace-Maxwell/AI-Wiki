@@ -10,3 +10,12 @@
 | factor-graphs | [Kschischang/Frey/Loeliger2001作者机构PDF](https://www.isiweb.ee.ethz.ch/papers/arch/aloe-2001-1.pdf)已定位22页、可抽取文本；标题页与消息更新段落待详细核验 | 独立于正文枚举的树上sum-product，对照完整联合边缘；变量和因子分开、空邻域乘积为1、非法循环输入不冒称树算法 |
 
 下一步：逐篇来源定位→完整两语稿与对应四道练习→约四项有效测试→严格公式渲染→统一出版与浏览器回归。四主题之后，还需belief-propagation、expectation-maximization、markov-chains、mcmc完成第5批50/50；完整百科目标不变。
+
+2026-09-06后续更新：上表四主题现已正式出版，累计246主题/492正文。Jaynes扫描已实际查看印刷页620–623，核对标题、收稿/发表日期区别及第2节方程；树消息已与显式联合枚举核对。原准备记录保留追溯。下一步为belief-propagation、expectation-maximization、markov-chains、mcmc，仍未计入完成数。
+
+本批最后四篇的计算安排（待实现，非验收结果）：
+
+- belief-propagation：沿用已核对的2001因子图原论文第II/V节；比较树上的精确消息与有环同步迭代，用穷举参照检查“数值收敛不等于正确”，不将有限轮运行当一般收敛证明。
+- expectation-maximization：复查仓库既有dempster-laird-rubin-em-1977原论文；另读[Stanford一般EM讲义](https://see.stanford.edu/materials/aimlcs229/cs229-notes8.pdf)，目前仅定位，待读。用固定成分分布、待估混合权重的小模型展示后验责任度、下界与似然变化，避免与已有高斯混合正文重复。
+- markov-chains：二状态精确矩阵递推、平稳分布与闭式收敛；同时给出恒等矩阵的多平稳分布和周期翻转的反例，分开不可约、周期与收敛条件。
+- mcmc：有限三状态非对称提议，构造含Hastings比的精确转移矩阵，逐项核对详细平衡，再运行固定种子采样；实际频数与理论概率分开，不把烧入长度或单链外观当收敛保证。[Aldous/Fill第11.2节](https://www.stat.berkeley.edu/~aldous/RWG/Book_Ralph/Ch11.S2.html)目前仅定位，待核对适用提议条件。
