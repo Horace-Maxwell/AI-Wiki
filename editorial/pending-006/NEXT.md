@@ -10,3 +10,13 @@
 - 生存分析可从Stanford STAT331 Kaplan–Meier讲义和ISLR第11章作者官网查起，尚未核验具体原文URL。拟用事件/删失并列时刻的精确乘积极限，注明风险集和同刻处理约定，展示把删失当事件的错误。
 - RankNet官方入口https://www.microsoft.com/en-us/research/publication/learning-to-rank-using-gradient-descent/。摘要定位MSR-TR-2005-06与August2005，论文会议/报告日期须分别实查。拟从成对logistic损失、分数平移不变性和梯度有限差分入手，与按查询评测分开。
 - Settles《Active Learning Literature Survey》作者托管https://burrsettles.com/pub/settles.activelearning.pdf，大学档案https://minds.wisconsin.edu/handle/1793/60660。发现记录2009/TR1648；需实读版本日期与不确定性查询假设。拟用有限阈值假设空间穷举标签查询，比较查询代价与随机选择，不宣称不确定性抽样普遍最优。
+
+2026-09-06完成更新：上述四篇现已出版，累计258主题/516正文，第6批8/50。Zhu报告原PDF乱码已通过查看实际页面核对；Settles使用更新2010-01-26版、保留其建议引用年2009；RankNet原PDF第3节与2010综述第3–4节实读；KM使用实读Stanford讲义，原始1958 DOI本次获取失败，未声称原文实读；Hanneke固定v1.1封面与引言实读。
+
+下一组按清单推进multi-label-learning、multi-task-learning、transfer-learning、domain-adaptation，再接artificial-neuron、multilayer-perceptron、universal-approximation、sigmoid-tanh。先设互不重复的问题与独立小算例：多标签的逐标签与整样本评价、多任务共享带来的帮助与负迁移、迁移中的冻结/微调与目标域评测、领域自适应的分布假设及重要性比。来源尚待核验，不提前填checked。别名元数据必须是string[]，不要再次写成{en,zh}对象。
+
+下一组已定位的一手材料（仅发现摘要，正文仍待逐节核验）：
+- Zhang/Zhou多标签综述：https://www.lamda.nju.edu.cn/publication/tkde13rev.pdf，稿件与期刊年份须区分；先核对定义和评价指标。
+- Caruana多任务论文：https://www.cs.cornell.edu/~caruana/mlj97.pdf，先核对共享表示、相关任务与实验边界。
+- Pan/Yang迁移综述：https://home.cse.ust.hk/~qyang/Docs/2009/tkde_transfer_learning.pdf，检索页显示accepted/future issue稿，不把路径2009当最终期刊年份。
+- Sugiyama/Krauledat/Müller2007 IWCV：https://www.jmlr.org/beta/papers/v8/sugiyama07a.html，JMLR8(35):985–1005。摘要明确P(X)变、P(Y|X)不变；正文尚待读，不照搬“唯一可用方法”等特定语境结论。

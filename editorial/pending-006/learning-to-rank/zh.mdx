@@ -1,0 +1,157 @@
+---
+{"topic": "learning-to-rank", "locale": "zh", "title": "排序学习：从两两偏好到结果列表", "description": "训练共享标量成对评分器，核对梯度，区分成对损失与NDCG。", "kind": "concept", "level": "intermediate", "sources": ["ranknet-2005", "burges-ranking-overview-2010"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">哪个结果应该排第一？</h2>
+
+搜索系统找到了几篇相关网页，顺序却仍可能不合用。排序学习从数据学习评分规则，在一个查询内部排列候选项。训练观察可以是相关性等级、成对偏好，或用户反馈。
+
+查询不能丢。一篇文档对一个问题高度相关，对另一个问题可能无关；比较和评测都应保留查询分组。本章在两个小查询上训练一个共享标量权重，检查梯度，再衡量排序。先读[逻辑回归](/zh/wiki/logistic-regression/)与[梯度下降](/zh/wiki/gradient-descent/)。
+
+<h2 id="theory">从偏好学习分数差</h2>
+
+逐点方法预测单个相关性目标，成对方法比较候选，列表方法使用列表级训练目标。这些分类描述目标，不规定评分器必须是神经网络还是树。
+
+对文档 i 优于 j 的有序对，令 Δ=sᵢ−sⱼ。Logistic 偏好模型及负对数似然为：
+
+$$
+P(i\succ j)=\sigma(\Delta)=\frac1{1+e^{-\Delta}},\qquad
+\ell_{ij}=\log(1+e^{-\Delta}).
+$$
+
+[RankNet 论文第3节](https://www.microsoft.com/en-us/research/wp-content/uploads/2005/08/icml_ranking.pdf#page=3)推导概率成对成本，也包含软偏好目标。这里保留等级不同的文档对作为硬目标，省略同等级对。标量线性评分器是教学简化，不是原论文完整神经模型。
+
+令 sᵢ=w xᵢ，对损失求导：
+
+$$
+\frac{\partial\ell_{ij}}{\partial w}
+=(\sigma(w(x_i-x_j))-1)(x_i-x_j),\qquad
+J(w)=\frac1Q\sum_{q=1}^Q\frac1{|\mathcal P_q|}\sum_{(i,j)\in\mathcal P_q}\ell_{ij}+\frac\lambda2w^2.
+$$
+
+先在每个查询内部平均文档对，再平均查询，避免文档对多的查询自动占主导。这是明确的权重设计。同一查询共享的截距在分数差中消去；给该查询所有分数加同一常数，也不改变成对损失与顺序。
+
+### 手算第一步梯度
+
+第一个查询的特征(0,1,2)，相关等级(2,1,0)，偏好对的特征差为−1、−2、−1。w=0时，偏好概率全为1/2，平均损失 log2，梯度(1/2+1+1/2)/3=2/3。下降一步让 w 变负，使较小特征值排在前面，符合这些等级。
+
+第二个查询特征(1,3)，等级(1,0)，也偏好负权重。演示从 w=1开始，λ=0.1。即使可分数据的无正则损失随分数绝对值增大而不断降低，惩罚仍使最优点有限。
+
+<h2 id="implementation">训练小评分器，逐查询评估</h2>
+
+完整 Python3.12 程序使用稳定 softplus 与稳定 logistic 导数，实际更新共享参数，再排序结果分数评估。分数相同按原索引排序，约定明确且确定。
+
+```python
+from math import exp, isfinite, log1p, log2
+
+
+def real(v,bound):
+    return type(v) in (int,float) and isfinite(v) and abs(v)<=bound
+
+
+def pairwise_objective(queries, weight, penalty=.1):
+    queries=[list(q) for q in queries]
+    if not 1<=len(queries)<=8 or not real(weight,1000) or not real(penalty,10) or penalty<0:
+        raise ValueError('bounded queries, weight and nonnegative penalty required')
+    losses=[];gradients=[]
+    for query in queries:
+        if not 2<=len(query)<=16 or any(len(row)!=2 or not real(row[0],10) or type(row[1]) is not int or not 0<=row[1]<=4 for row in query):
+            raise ValueError('each query needs two to16 feature/grade pairs')
+        loss=gradient=0.;count=0
+        for xi,ri in query:
+            for xj,rj in query:
+                if ri<=rj:continue
+                difference=xi-xj;margin=weight*difference
+                loss+=max(-margin,0)+log1p(exp(-abs(margin)))
+                wrong=exp(-margin)/(1+exp(-margin)) if margin>=0 else 1/(1+exp(margin))
+                gradient-=wrong*difference;count+=1
+        if not count:raise ValueError('each training query must contain an unequal-grade pair')
+        losses.append(loss/count);gradients.append(gradient/count)
+    return sum(losses)/len(queries)+penalty*weight*weight/2,sum(gradients)/len(queries)+penalty*weight
+
+
+def fit_ranker(queries, steps=300, rate=.1):
+    queries=[list(q) for q in queries]
+    if type(steps) is not int or not 1<=steps<=2000 or not real(rate,.1) or rate<=0:
+        raise ValueError('one to2000 steps and learning rate in(0,.1] required')
+    weight=1.;history=[pairwise_objective(queries,weight)[0]]
+    for _ in range(steps):
+        _,gradient=pairwise_objective(queries,weight)
+        weight-=rate*gradient;history.append(pairwise_objective(queries,weight)[0])
+    return weight,history
+
+
+def ndcg(scores, grades, k):
+    scores,grades=list(scores),list(grades);n=len(scores)
+    if not 1<=n<=16 or len(grades)!=n or any(not real(v,1e6) for v in scores) or any(type(r) is not int or not 0<=r<=4 for r in grades):
+        raise ValueError('matching bounded scores and integer grades required')
+    if type(k) is not int or not 1<=k<=n:raise ValueError('valid integer cutoff required')
+    order=sorted(range(n),key=lambda i:(-scores[i],i))
+    dcg=sum((2**grades[i]-1)/log2(pos+2) for pos,i in enumerate(order[:k]))
+    ideal=sum((2**r-1)/log2(pos+2) for pos,r in enumerate(sorted(grades,reverse=True)[:k]))
+    return dcg/ideal if ideal else None
+
+
+if __name__=='__main__':
+    queries=[[(0,2),(1,1),(2,0)],[(1,1),(3,0)]]
+    weight,history=fit_ranker(queries)
+    print('initial and final objective:',f'{history[0]:.12f}',f'{history[-1]:.12f}')
+    print('fitted scalar weight:',f'{weight:.12f}')
+    for i,query in enumerate(queries):
+        x=[v for v,_ in query];grades=[r for _,r in query]
+        print('query',i,'NDCG before/after:',f'{ndcg(x,grades,len(x)):.12f}',f'{ndcg([weight*v for v in x],grades,len(x)):.12f}')
+    print('zero-weight single-query loss/gradient:',*[f'{v:.12f}' for v in pairwise_objective([queries[0]],0)])
+```
+
+输出：
+
+```text
+initial and final objective: 1.905705903201 0.210818201574
+fitted scalar weight: -1.407893063105
+query 0 NDCG before/after: 0.586882671436 1.000000000000
+query 1 NDCG before/after: 0.630929753571 1.000000000000
+zero-weight single-query loss/gradient: 0.693147180560 0.666666666667
+```
+
+输入为1–8个查询，每个训练查询2–16篇文档，有限有界标量特征，整数等级0–4；每个训练查询至少有一个不同等级对。代码报告训练目标，没有声称固定学习率对所有允许数据都稳定。测试核对展示数据的目标改善，并用中心有限差分比较梯度。
+
+每次目标/梯度求值穷举文档对需 O(Σn_q²)，评测排序需 O(n_qlogn_q)。生产评分器还要计特征和模型成本；采样文档对、汇总分数梯度可减少工作。这里有意保留所有小查询文档对，便于检查。
+
+<h2 id="limitations">平滑损失与好用的排序是不同的量</h2>
+
+非负相关等级 r 的一个常见指标为：
+
+$$
+\operatorname{DCG}@k=\sum_{j=1}^k\frac{2^{r_{(j)}}-1}{\log_2(j+1)},\qquad
+\operatorname{NDCG}@k=\frac{\operatorname{DCG}@k}{\operatorname{IDCG}@k}.
+$$
+
+IDCG 把该查询等级按理想降序排列。等级全为零时分母为零，本函数返回 `None`；其他系统可以采用不同约定，但要在跨查询平均前声明。[Burges2010年综述第3–4节](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/MSR-TR-2010-82.pdf#page=5)讨论排序指标及其与均匀成对目标的失配。
+
+NDCG 随名次变化；logistic 损失即使顺序不变，也随分数间隔变化。降低训练损失，不保证每个查询的 NDCG 都上升。两个训练列表达到 NDCG1，不能说明未见查询或未见候选分布的表现。
+
+点击受位置、曝光影响，没点的项目可能根本没被看见。按查询或其他符合部署场景的单位划分评估，避免泄漏。候选生成也限制了排序器能挽回什么。报告指标时同时报告截断位置、增益约定、平局规则与汇总权重。
+
+<h2 id="exercises">先追踪偏好，再检查列表</h2>
+
+1. 第一个查询在零权重时梯度是多少？
+
+**答案1：** 2/3，下降使权重变负。
+
+2. 某查询所有分数都加10，会改变成对损失吗？
+
+**答案2：** 不会，所有分数差不变。
+
+3. 成对损失降低，是否强迫每个查询 NDCG 提高？
+
+**答案3：** 不会，两者响应分数与顺序的不同方面。
+
+4. 全零相关等级列表返回什么？
+
+**答案4：** `None`，因为理想 DCG 为零，汇总策略必须明确处理。
+
+<h2 id="research">让训练选择对应评测问题</h2>
+
+项目：建立留出查询组，比较固定特征顺序基线与训练评分器，报告每查询及平均 NDCG。复制某一查询中的文档，检查文档对权重如何改变目标；不在最终测试查询上调参。
+
+RankNet 是一种成对构造。LambdaRank 用对排名敏感的变化调整分数梯度权重，LambdaMART 使用提升树。它们的实验证据和实现细节要回到原始报告，不能由本标量演示推断。继续读[排序评测指标](/zh/catalogue/?q=ranking-metrics#ranking-metrics)和[信息检索基础](/zh/catalogue/?q=information-retrieval#information-retrieval)，补齐评测与候选生成背景。

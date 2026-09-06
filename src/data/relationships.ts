@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "active-learning": ["supervised-learning", "conditional-probability"],
+  "learning-to-rank": ["logistic-regression", "gradient-descent"],
+  "survival-analysis": ["conditional-probability", "likelihood"],
+  "semi-supervised-learning": ["supervised-learning", "linear-systems"],
   "bayesian-decision-theory": ["bayes-theorem", "expectation-variance"],
   "gaussian-processes": ["gaussian", "linear-systems"],
   "variational-inference": ["kl-divergence", "bayes-theorem"],
@@ -254,6 +258,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["learning-to-rank", "information-retrieval"],
+  ["learning-to-rank", "ranking-metrics"],
+  ["survival-analysis", "causal-inference"],
+  ["survival-analysis", "confidence-intervals"],
+  ["semi-supervised-learning", "spectral-clustering"],
+  ["semi-supervised-learning", "active-learning"],
   ["bayesian-decision-theory", "active-learning"],
   ["gaussian-processes", "bayesian-optimization"],
   ["gaussian-processes", "bayesian-decision-theory"],

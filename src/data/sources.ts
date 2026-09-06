@@ -1,6 +1,13 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["hanneke-active-theory-v1-1", "Theory of Active Learning — Version1.1, September22,2014", "Steve Hanneke", "https://web.ics.purdue.edu/~hanneke/docs/active-survey/active-survey.pdf", "paper", 2014, "2026-09-06", undefined],
+  ["burges-ranking-overview-2010", "From RankNet to LambdaRank to LambdaMART: An Overview", "Christopher J. C. Burges", "https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/MSR-TR-2010-82.pdf", "paper", 2010, "2026-09-06", undefined],
+  ["ranknet-2005", "Learning to Rank using Gradient Descent", "Chris Burges; Tal Shaked; Erin Renshaw; Ari Lazier; Matt Deeds; Nicole Hamilton; Greg Hullender", "https://www.microsoft.com/en-us/research/wp-content/uploads/2005/08/icml_ranking.pdf", "paper", 2005, "2026-09-06", undefined],
+  ["stanford-305b-survival", "STATS305B — Survival analysis", "Stanford STATS305B course staff", "https://web.stanford.edu/class/stats305b/notes/Survival_I.html", "course", undefined, "2026-09-06", undefined],
+  ["stanford-stat331-km", "STAT331 Unit3: Kaplan–Meier Estimator", "Lu Tian", "https://web.stanford.edu/~lutian/coursepdf/STAT331unit3.pdf", "course", undefined, "2026-09-06", undefined],
+  ["settles-active-survey-2010", "Active Learning Literature Survey — updated January26,2010", "Burr Settles", "https://burrsettles.com/pub/settles.activelearning.pdf", "paper", 2010, "2026-09-06", undefined],
+  ["zhu-label-propagation-2002", "Learning from Labeled and Unlabeled Data with Label Propagation", "Xiaojin Zhu; Zoubin Ghahramani", "https://pages.cs.wisc.edu/~jerryzhu/pub/CMU-CALD-02-107.pdf", "paper", 2002, "2026-09-06", undefined],
   ["shalizi-decision-theory-2021", "Predictions and Decision Theory — Lecture 2, February 4, 2021", "Cosma Rohilla Shalizi", "https://www.stat.cmu.edu/~cshalizi/sml/21/lectures/02/lecture-02.html", "course", 2021, "2026-09-06", undefined],
   ["numpy-cholesky-1-26", "numpy.linalg.cholesky — NumPy 1.26", "NumPy developers", "https://numpy.org/doc/1.26/reference/generated/numpy.linalg.cholesky.html", "documentation", undefined, "2026-09-06", undefined],
   ["gpml-regression-ch2", "Gaussian Processes for Machine Learning — Chapter 2: Regression", "Carl Edward Rasmussen; Christopher K. I. Williams", "https://gaussianprocess.org/gpml/chapters/RW2.pdf", "book", 2006, "2026-09-06", undefined],
