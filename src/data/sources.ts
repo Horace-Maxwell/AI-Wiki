@@ -1,6 +1,11 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["shalizi-decision-theory-2021", "Predictions and Decision Theory — Lecture 2, February 4, 2021", "Cosma Rohilla Shalizi", "https://www.stat.cmu.edu/~cshalizi/sml/21/lectures/02/lecture-02.html", "course", 2021, "2026-09-06", undefined],
+  ["numpy-cholesky-1-26", "numpy.linalg.cholesky — NumPy 1.26", "NumPy developers", "https://numpy.org/doc/1.26/reference/generated/numpy.linalg.cholesky.html", "documentation", undefined, "2026-09-06", undefined],
+  ["gpml-regression-ch2", "Gaussian Processes for Machine Learning — Chapter 2: Regression", "Carl Edward Rasmussen; Christopher K. I. Williams", "https://gaussianprocess.org/gpml/chapters/RW2.pdf", "book", 2006, "2026-09-06", undefined],
+  ["blei-variational-review-v9", "Variational Inference: A Review for Statisticians — arXiv v9", "David M. Blei; Alp Kucukelbir; Jon D. McAuliffe", "https://arxiv.org/pdf/1601.00670v9", "paper", 2018, "2026-09-06", undefined],
+  ["owen-importance-sampling-ch9", "Monte Carlo theory, methods and examples — Chapter 9: Importance sampling", "Art B. Owen", "https://artowen.su.domains/mc/Ch-var-is.pdf", "book", 2018, "2026-09-06", undefined],
   ["aldous-fill-mcmc-schemes", "Reversible Markov Chains and Random Walks on Graphs — Section11.2", "David Aldous; James Allen Fill", "https://www.stat.berkeley.edu/~aldous/RWG/Book_Ralph/Ch11.S2.html", "book", 2001, "2026-09-06", undefined],
   ["hastings-mcmc-1970", "Monte Carlo sampling methods using Markov chains and their applications", "W. K. Hastings", "https://probability.ca/hastings/hastings.pdf", "paper", 1970, "2026-09-06", undefined],
   ["aldous-fill-markov-basics", "Reversible Markov Chains and Random Walks on Graphs — Section2.1", "David Aldous; James Allen Fill", "https://www.stat.berkeley.edu/~aldous/RWG/Book_Ralph/Ch2.S1.html", "book", 1999, "2026-09-06", undefined],

@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "bayesian-decision-theory": ["bayes-theorem", "expectation-variance"],
+  "gaussian-processes": ["gaussian", "linear-systems"],
+  "variational-inference": ["kl-divergence", "bayes-theorem"],
+  "importance-sampling": ["expectation-variance", "monte-carlo-integration"],
   "mcmc": ["markov-chains", "monte-carlo-integration"],
   "markov-chains": ["conditional-probability", "matrix-multiplication"],
   "expectation-maximization": ["likelihood", "bayes-theorem", "kl-divergence"],
@@ -250,6 +254,11 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["bayesian-decision-theory", "active-learning"],
+  ["gaussian-processes", "bayesian-optimization"],
+  ["gaussian-processes", "bayesian-decision-theory"],
+  ["variational-inference", "mcmc"],
+  ["importance-sampling", "mcmc"],
   ["mcmc", "sampling-bias"],
   ["mcmc", "bayes-theorem"],
   ["markov-chains", "markov-random-fields"],

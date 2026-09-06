@@ -533,6 +533,43 @@ test('message passing and stochastic inference chapters preserve bilingual readi
   expect(errors).toEqual([]);
 });
 
+test('importance weighting, variational inference and Bayesian prediction chapters preserve bilingual reading and executable examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["importance-sampling", "观察权重相同；仍可能漏掉未访问区域。", 3], ["variational-inference", "协方差为零，而非1/12。", 3], ["gaussian-processes", "它另含1/4的独立观察噪声方差。", 3], ["bayesian-decision-theory", "完美检查，风险1/2。", 3]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'importance-sampling') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-importance-sampling-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'gaussian-processes') await page.screenshot({ path: '/tmp/ai-wiki-gaussian-processes-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('SNIS');
+  await page.locator('.search-results a[href="/zh/wiki/importance-sampling/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/importance-sampling\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/sampling-bias/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/sampling-bias\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
