@@ -503,3 +503,7 @@ Browser插件未提供，使用仓库Playwright/Chrome、本机4322静态预览�
 - `--release`按预期退出1，结构错误为空，完整状态为false；还缺786主题、219事件、200篇论文导读等整版工作。性能分析与并行计算两份后续完整双语草稿有实际代码测试和严格渲染记录，单列待出版，不重复计数。
 
 已核对206主题提交`74617287bdcd0f0dfc0f56f9ab40738eb5d74167`的check与prolog全部成功：[GitHub Actions 33998929908](https://github.com/Horace-Maxwell/AI-Wiki/actions/runs/33998929908)。本组云端验收以对应提交的实际运行记录为准。
+
+214主题提交`899b042c727ce569f88a9a6c7d2b6d6ab353622c`的check与prolog已核对为成功：[GitHub Actions 34040488692](https://github.com/Horace-Maxwell/AI-Wiki/actions/runs/34040488692)。
+
+后续草稿阶段将正文Python检查从`python -c`改为实际临时`.py`文件，支持spawn导入主模块；204个既有程序回归通过。新增GPU待出版稿在Chrome 152.0.7977.76、Apple metal-3非软件回退适配器上核对六种形状、125个输出及输入快照，保存了可复跑脚本和环境记录；三项CPU/结构测试及严格双语渲染通过。71文件类型检查无错误、警告和提示。这些待出版稿不增加214主题计数。

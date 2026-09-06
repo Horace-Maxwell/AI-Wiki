@@ -1,0 +1,213 @@
+---
+{"topic": "gpu-computing", "locale": "zh", "title": "GPU计算：分块、屏障与数据搬运", "description": "在真实WebGPU中实现有界分块矩阵乘法，区分设备计算正确性与性能主张。", "kind": "engineering", "level": "intermediate", "sources": ["wgsl-2026-08-31", "mdn-gpu-dispatch", "mdn-gpu-mapasync", "mdn-gpu-writebuffer"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">35个输出，64个调用</h2>
+
+7×9 矩阵乘 9×5 矩阵，得到 35 个数。本例却启动四个工作组，每组十六个调用，共 64 个调用。有些调用不写输出，仍要参与加载共享分块和到达屏障；提前返回可能破坏算法。
+
+GPU 程序描述许多相关计算，以及它们怎样交换数据。本章用 WebGPU 实现完整的小型矩阵乘法：设备程序使用 WGSL，分配、调度和读回使用 JavaScript，另有 CPU 参照核对结果。示例实际通过 Apple Metal 适配器运行；这项观察不是速度基准。
+
+<h2 id="theory">每个调用负责一个输出，每个组共享分块</h2>
+
+A 为 M×K，B 为 K×N，按行存放的矩阵乘法是：
+
+$$
+C_{ij}=\sum_{h=0}^{K-1}A_{ih}B_{hj},\qquad 0\le i<M,\quad 0\le j<N.
+$$
+
+朴素实现独立为每个输出重新加载 A 的一行和 B 的一列。分块让相邻调用复用数据。本组调用按四行、四列排列；每个调用累加一个输出，全组协作把两个输入各自的 4×4 分块加载到工作组内存。
+
+一对完整分块需要 32 次标量加载，随后为十六个输出计算 64 项乘加贡献；若独立直接加载这些贡献，需要 128 次标量加载。这是完整分块的算法访问计数，不保证四倍提速：缓存、编译器决策、传输与调度也影响耗时。
+
+### 从组坐标找到矩阵坐标
+
+局部坐标为 l，工作组坐标为 g，则：
+
+$$
+i=4g_y+l_y,\qquad j=4g_x+l_x,\qquad
+G_x=\lceil N/4\rceil,\quad G_y=\lceil M/4\rceil.
+$$
+
+`dispatchWorkgroups(Gx,Gy)` 指定组数，不是单个调用数。着色器声明 `workgroup_size(4,4)`，所以每组十六个调用。[调度参考](https://developer.mozilla.org/en-US/docs/Web/API/GPUComputePassEncoder/dispatchWorkgroups)明确了这种区别。
+
+沿内部维度逐块处理时，全组加载有效输入，并把填充位置设为零。第一次屏障让分块加载完成后再被读取；第二次防止某个调用已覆盖下一块数据，其他调用却仍在读上一块。包括最终输出越界的调用在内，所有调用都走相同分块循环。
+
+WGSL 要求这些同步调用位于一致控制流，因此输出边界检查只保护最终写入，不能在屏障之前提前返回。见[固定 WGSL 规范](https://www.w3.org/TR/2026/CRD-WGSL-20260831/#workgroupBarrier-builtin)。
+
+### 上传、计算、读回是不同阶段
+
+JavaScript 数值先装入 float32 输入缓冲区，并通过 [writeBuffer](https://developer.mozilla.org/en-US/docs/Web/API/GPUQueue/writeBuffer) 上传；uniform 缓冲区携带 M、N、K。着色器写入存储缓冲区，命令编码器再把结果复制到具有 MAP_READ 用途的独立缓冲区。等待 `mapAsync` 完成后，JavaScript 才能访问映射内容；代码在解除映射前复制数值，最后销毁自己的缓冲区与设备。[缓冲区映射](https://developer.mozilla.org/en-US/docs/Web/API/GPUBuffer/mapAsync)
+
+提交命令不等于已经观察到计算完成。只给 `queue.submit` 计时，主要测到提交过程，会漏掉不少工作。本例不报告性能比值。
+
+<h2 id="implementation">明确边界的完整浏览器模块</h2>
+
+将模块保存为 `gpu-matmul.mjs`，在 HTTPS 或浏览器信任的本地来源页面中导入。需要 WebGPU 与可用适配器；不支持时抛出错误。CPU 函数是单独命名的参照，不会被悄悄代替成GPU结果。
+
+输入为密集、矩形的 JavaScript 数组，行列数各在 1–32，内部维度相容，元素为 [−8,8] 内的整数。稀疏数组、NaN 和小数被拒绝。这些界限让每个乘积及部分和都能被 float32 精确表示：
+
+$$
+|A_{ih}B_{hj}|\le64,\qquad
+\left|\sum_h A_{ih}B_{hj}\right|\le32\cdot64=2048.
+$$
+
+这份精确比较定义域是有意选定的。一般浮点 GEMM 需要数值误差约定；本例不承诺任意浮点输入都能精确一致。
+
+```javascript
+const TILE = 4;
+const SHADER = `
+@group(0) @binding(0) var<storage, read> a: array<f32>;
+@group(0) @binding(1) var<storage, read> b: array<f32>;
+@group(0) @binding(2) var<storage, read_write> c: array<f32>;
+@group(0) @binding(3) var<uniform> dims: vec4<u32>;
+var<workgroup> ta: array<array<f32, 4>, 4>;
+var<workgroup> tb: array<array<f32, 4>, 4>;
+@compute @workgroup_size(4, 4)
+fn main(@builtin(workgroup_id) group: vec3<u32>,
+        @builtin(local_invocation_id) local: vec3<u32>) {
+  let row = group.y * 4u + local.y;
+  let col = group.x * 4u + local.x;
+  var total = 0.0;
+  for (var start = 0u; start < dims.z; start += 4u) {
+    ta[local.y][local.x] = 0.0;
+    tb[local.y][local.x] = 0.0;
+    if (row < dims.x && start + local.x < dims.z) {
+      ta[local.y][local.x] = a[row * dims.z + start + local.x];
+    }
+    if (start + local.y < dims.z && col < dims.y) {
+      tb[local.y][local.x] = b[(start + local.y) * dims.y + col];
+    }
+    workgroupBarrier();
+    for (var k = 0u; k < 4u; k += 1u) {
+      total += ta[local.y][k] * tb[k][local.x];
+    }
+    workgroupBarrier();
+  }
+  if (row < dims.x && col < dims.y) { c[row * dims.y + col] = total; }
+}`;
+
+function inputs(a, b) {
+  for (const matrix of [a,b]) {
+    if (!Array.isArray(matrix) || matrix.length < 1 || matrix.length > 32 ||
+        !Array.isArray(matrix[0]) || matrix[0].length < 1 || matrix[0].length > 32) {
+      throw new Error('Use nonempty matrices with at most 32 rows and columns.');
+    }
+    const width = matrix[0].length;
+    for (let i=0; i<matrix.length; i++) {
+      const row=matrix[i];
+      if (!Array.isArray(row) || row.length !== width) throw new Error('Use dense rectangular matrices.');
+      for(let j=0;j<width;j++) {
+        if (!Number.isInteger(row[j]) || Math.abs(row[j]) > 8) {
+          throw new Error('Use dense matrices of integers in [-8,8].');
+        }
+      }
+    }
+  }
+  if (a[0].length !== b.length) throw new Error('Inner dimensions must match.');
+  return {m:a.length, k:b.length, n:b[0].length};
+}
+
+export function multiplyCPU(a,b) {
+  const {m,k,n} = inputs(a,b);
+  return Array.from({length:m}, (_,i) => Array.from({length:n}, (_,j) => {
+    let total=0;
+    for(let h=0;h<k;h++) total+=a[i][h]*b[h][j];
+    return total;
+  }));
+}
+
+export async function multiplyGPU(a,b) {
+  const {m,k,n} = inputs(a,b);
+  const av=new Float32Array(a.flat()), bv=new Float32Array(b.flat());
+  if (!globalThis.navigator?.gpu) throw new Error('WebGPU is unavailable.');
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) throw new Error('No WebGPU adapter is available.');
+  const device = await adapter.requestDevice();
+  const buffers=[];
+  let scope=true;
+  device.pushErrorScope('validation');
+  try {
+    const make = (size,usage) => {
+      const buffer=device.createBuffer({size,usage});buffers.push(buffer);return buffer;
+    };
+    const ab=make(m*k*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST);
+    const bb=make(k*n*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST);
+    const cb=make(m*n*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC);
+    const db=make(16,GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST);
+    const read=make(m*n*4,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ);
+    device.queue.writeBuffer(ab,0,av);
+    device.queue.writeBuffer(bb,0,bv);
+    device.queue.writeBuffer(db,0,new Uint32Array([m,n,k,0]));
+    const module=device.createShaderModule({code:SHADER});
+    const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'main'}});
+    const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:
+      [ab,bb,cb,db].map((buffer,binding)=>({binding,resource:{buffer}}))});
+    const encoder=device.createCommandEncoder();
+    const pass=encoder.beginComputePass();pass.setPipeline(pipeline);pass.setBindGroup(0,group);
+    pass.dispatchWorkgroups(Math.ceil(n/TILE),Math.ceil(m/TILE));pass.end();
+    encoder.copyBufferToBuffer(cb,0,read,0,m*n*4);device.queue.submit([encoder.finish()]);
+    await read.mapAsync(GPUMapMode.READ);
+    const values=new Float32Array(read.getMappedRange()).slice();read.unmap();
+    const error=await device.popErrorScope();scope=false;
+    if(error) throw new Error(error.message);
+    return {matrix:Array.from({length:m},(_,i)=>Array.from(values.slice(i*n,(i+1)*n))),
+      workgroups:[Math.ceil(n/TILE),Math.ceil(m/TILE)],invocationsPerGroup:TILE*TILE};
+  } finally {
+    if(scope) await device.popErrorScope().catch(()=>{});
+    for(const buffer of buffers) buffer.destroy();
+    device.destroy();
+  }
+}
+```
+
+例如，在同一来源的模块脚本中运行：
+
+```javascript
+import { multiplyCPU, multiplyGPU } from './gpu-matmul.mjs';
+const a = [[1,2,3],[4,5,6]];
+const b = [[1,0],[0,1],[1,1]];
+const expected = multiplyCPU(a,b); // [[4,5],[10,11]]
+const measured = await multiplyGPU(a,b);
+console.log(measured.matrix, expected);
+```
+
+两个输入矩阵在第一次 await 之前复制到类型化数组，因此等待创建适配器时，即使调用者修改原数组，也不会改变本次计算。流程包含验证错误处理，即使异步操作失败也会清理资源。
+
+六项真实设备检查覆盖 1×1 乘法、完整分块、外部边缘分块、非四倍数的内部维度，以及行或内部维度达到 32 的情况。125 个输出逐项与 CPU 参照精确一致。另一次异步输入修改检查保留了原输入值。记录环境为2026-09-06的 Chrome 152.0.7977.76，适配器厂商 `apple`、架构 `metal-3`，软件回退标志为 false。
+
+7×9 乘 9×5 时调度 2×2 组，内部循环走三块。29 个填充输出调用仍在每轮到达两次屏障；内部补零不对结果贡献数值。
+
+<h2 id="limitations">分块是一种组织方式，不是性能判决</h2>
+
+按一次乘法和一次加法分别计数，有效算术约为 2MNK 个浮点操作；本实现还计算填充位置。设备上保存两个输入与输出，另有读回缓冲区，每组显式声明的共享分块数组为 128 字节。这些数组不代表设备总内存或运行开销。
+
+四乘四分块为了便于检查而选定。生产内核可能选择不同块大小、寄存器分块、子组或专用矩阵硬件。WGSL 工作组是编程抽象，怎样映射到物理执行单元由实现决定。
+
+对如此小的矩阵，创建设备、编译流水线与搬运结果可能比算术更费时。复用流水线和缓冲区会改变任务，需要明确测量。统一内存硬件与独立设备，在相同API操作背后的物理成本也不同。
+
+实验没有验证 CUDA、ROCm、所有浏览器或全部 GPU 厂商，只核对这份 WebGPU 实现和声明输入范围。适配器不可用是能力检查结果，不能据此把 CPU 输出改名为 GPU 输出。
+
+<h2 id="exercises">追踪填充调用</h2>
+
+1. 7×9 乘 9×5 时，有多少组、调用和有效输出？
+
+<strong>答案：</strong>2×2 组，每组十六个调用，有 7×5=35 个有效输出。共 64 个调用，其中 29 个不执行最终输出写入。
+
+2. 为什么输出越界的调用不能在分块循环之前返回？
+
+<strong>答案：</strong>它仍参与工作组加载和同步。提前返回会使屏障参与不一致，也可能让组内有效输出缺少所需数据。应保护输入加载和最终写入。
+
+3. 为什么在 `unmap()` 之前复制映射结果？
+
+<strong>答案：</strong>可访问存储属于映射中的缓冲区；另行复制的 Float32Array 在映射解除后仍保留数值，随后便可清理GPU资源。
+
+4. 一个完整分块的逻辑输入加载少四倍，能证明端到端快四倍吗？
+
+<strong>答案：</strong>不能。这个计数不包括缓存、指令调度、填充计算、设备准备和传输。先核对正确性，再比较完整且等价的工作负载。
+
+<h2 id="research">把着色器规则接到矩阵推理</h2>
+
+WGSL 规范定义工作组内存与同步要求；WebGPU 接口参考定义调度数量、上传与读回行为。分块算法为原创代码，没有复制厂商内核或示例实现。
+
+继续阅读[矩阵乘法](/zh/catalogue/?q=matrix-multiplication#matrix-multiplication)、[并行计算](/zh/catalogue/?q=parallel-computing#parallel-computing)与[性能分析](/zh/catalogue/?q=profiling#profiling)，分别检查算术正确性、API同步与性能测量。
