@@ -1,6 +1,10 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["pytorch-data-loader-2-8", "torch.utils.data — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/data.html", "documentation", undefined, "2026-09-06", undefined],
+  ["d2l-minibatch-sgd", "Minibatch Stochastic Gradient Descent — Dive into Deep Learning 1.0.3", "D2L authors", "https://d2l.ai/chapter_optimization/minibatch-sgd.html", "book", 2023, "2026-09-06", undefined],
+  ["dl-training-optimization", "Deep Learning — Chapter 8: Optimization for Training Deep Models", "Ian Goodfellow; Yoshua Bengio; Aaron Courville", "https://www.deeplearningbook.org/contents/optimization.html", "book", 2016, "2026-09-06", undefined],
+  ["pytorch-clip-norm-2-8", "torch.nn.utils.clip_grad_norm_ — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.utils.clip_grad_norm_.html", "documentation", undefined, "2026-09-06", undefined],
   ["pascanu-rnn-gradients-2013", "On the difficulty of training recurrent neural networks", "Razvan Pascanu; Tomas Mikolov; Yoshua Bengio", "https://proceedings.mlr.press/v28/pascanu13.pdf", "paper", 2013, "2026-09-06", undefined],
   ["glorot-bengio-initialization-2010", "Understanding the difficulty of training deep feedforward neural networks", "Xavier Glorot; Yoshua Bengio", "https://proceedings.mlr.press/v9/glorot10a/glorot10a.pdf", "paper", 2010, "2026-09-06", undefined],
   ["d2l-numerical-initialization", "Numerical Stability and Initialization — Dive into Deep Learning 1.0.3", "D2L authors", "https://d2l.ai/chapter_multilayer-perceptrons/numerical-stability-and-init.html", "book", 2023, "2026-09-06", undefined],

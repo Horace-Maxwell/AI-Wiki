@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "epochs-steps": ["minibatches", "gradient-descent"],
+  "minibatches": ["empirical-risk", "expectation-variance"],
+  "gradient-clipping": ["norms", "exploding-gradients"],
+  "exploding-gradients": ["vanishing-gradients", "chain-rule"],
   "vanishing-gradients": ["chain-rule", "jacobian", "sigmoid-tanh"],
   "he-initialization": ["relu", "expectation-variance", "xavier-initialization"],
   "xavier-initialization": ["initialization", "expectation-variance"],
@@ -274,6 +278,19 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["epochs-steps", "forward-pass"],
+  ["epochs-steps", "random-seeds"],
+  ["epochs-steps", "reproducibility"],
+  ["minibatches", "sgd"],
+  ["minibatches", "gradient-descent"],
+  ["minibatches", "epochs-steps"],
+  ["gradient-clipping", "gradient-descent"],
+  ["gradient-clipping", "epochs-steps"],
+  ["gradient-clipping", "minibatches"],
+  ["exploding-gradients", "spectral-theorem"],
+  ["exploding-gradients", "initialization"],
+  ["exploding-gradients", "minibatches"],
+  ["exploding-gradients", "gradient-clipping"],
   ["vanishing-gradients", "residual-connections"],
   ["vanishing-gradients", "gradient-clipping"],
   ["vanishing-gradients", "exploding-gradients"],

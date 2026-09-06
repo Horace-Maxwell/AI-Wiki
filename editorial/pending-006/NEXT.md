@@ -42,3 +42,7 @@
 2026-09-06：第六组完成，全站274主题/548正文，第6批24/50。严格渲染通过后才集成。He初稿补齐实际Gaussian sampler，不把moment审计冒充初始化器；sigmoid链公式使用纯数学条件，避免英文说明留在中文公式。下一组：exploding-gradients、gradient-clipping、minibatches、epochs-steps。梯度爆炸区分矩阵方向与有限步放大；裁剪区分global norm/value/逐层，不能冒称修复已溢出的梯度；小批量讲无偏条件、方差和不放回相关性；epoch/step讲batch尾部、drop_last、梯度累积与优化器步数。新例子尚待准备。
 
 后续可复用的已读来源：pascanu-rnn-gradients-2013官方PDF第1—2.1节已读梯度乘积；梯度裁剪方案第3节本组未细读，须新篇核验。D2L第5.4.1.2有放大例子，但不能用一次随机矩阵大数输出代替方向/范数分析。小批量与epoch/step应另外查优化教材及固定数据加载器文档，不按某个框架默认值推成通用定义。
+
+2026-09-06：第七组完成，全站278主题/556正文，第6批28/50。暂态矩阵t32的分量为1/4194304，初稿数字误差由实际递推/闭式对照修正，未进入正式错稿。两语公式用WR/WOR和d/f策略变量代替未译说明；严格渲染通过后才集成。下一组weight-decay、dropout、early-stopping、batch-normalization。权重衰减区分普通SGD下L2等价与自适应解耦；dropout区分训练掩码/期望和非线性推理；早停使用验证规则与恢复最佳状态；BN说明训练/推理统计、方差分母、epsilon和小批量依赖。先检查已存source id及旧正文，不重复概念总览，准备独立算例。
+
+下一组来源发现（本轮只读题录/摘要，正文仍需核验）：dropout原JMLR页https://jmlr.org/papers/v15/srivastava14a.html，Srivastava/Hinton/Krizhevsky/Sutskever/Salakhutdinov，15(56):1929–1958,2014。BN原PMLR页https://proceedings.mlr.press/v37/ioffe15.html，Ioffe/Szegedy，37:448–456,2015。不要把BN标题中的internal covariate shift直接写成已确定的唯一机制，需区别作者解释与后续研究。已有adamw-2019固定1711.05101v3和dl-regularization第7章来源，可复用旧对象，按新篇重新记录实际读取位置。下一组实现尚未开始，不计入完成数。

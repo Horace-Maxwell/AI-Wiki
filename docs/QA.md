@@ -649,3 +649,15 @@ Notebook真实内核与GPU真实设备证据的范围详见`research/005-computi
 与a50340e比较，1442旧跟踪文件保留，540旧正式MDX加6旧草稿字节一致，270旧审校、526旧来源、81事件及原别名/目标/关系保全。单AI作者技术检查、16针对性测试、来源定位与反例边界见research/006-initialization-and-gradients.md；不冒称人工独立审校、原论文实验复现或通用训练保证。
 
 完整门禁complete=false、structuralErrors=[]。第6批24 written、24 technicallyChecked、0待复核、26待写；累计274主题/548正文，尚缺726主题、219事件、200论文导读及深化工作。新提交云端运行待核对，下一组梯度爆炸、梯度裁剪、小批量、epoch/step。
+
+274主题提交28571a49a35a2057747066b4236ecbf42ffa5400的GitHub运行34061311012已实查completed/success，headSha一致。
+
+## 2026-09-06：梯度与训练循环，278主题
+
+新增四主题八正文。777项计算专项、267正文Python程序、53单元测试通过；71文件类型检查零错误/警告/提示，文案与内容校验通过。八稿严格MDX/KaTeX通过后才集成。最终构建626个HTML页面，Pagefind索引556篇正文，2028显示公式及全部站内链接/片段检查通过。
+
+63组浏览器回归通过（47.4秒）。新增组覆盖四篇六锚点、三显示公式、测验、同主题中英切换和390px无整页溢出；gradient explosion搜索进入梯度爆炸，再跳转梯度消失。实际查看1536×1024梯度爆炸桌面及390×844 epoch/step手机截图，标题、引用、文字与公式可读，尾部策略变量在两语正文中解释。4323 epoch/step HTTP200，open_in_codex返回queued，只记已请求打开。
+
+对照28571a4，1483旧跟踪文件保留，548旧正式MDX与6旧草稿字节一致，274旧审校、529来源、81事件和旧别名/目标/关系保全。16针对性测试、实际来源位置和修正记录见research/006-training-loop.md；仍为单AI作者技术检查，不冒称独立人工或原论文实验复现。
+
+完整门禁complete=false、structuralErrors=[]，第6批28 written、28 technicallyChecked、0待复核、22待写；全站278主题/556正文。尚缺722主题、219事件、200论文导读及整版深化。下一组weight-decay、dropout、early-stopping、batch-normalization，只有来源发现，不提前计完成；新提交云端运行需对应核对。

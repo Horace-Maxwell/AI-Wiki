@@ -1,0 +1,141 @@
+---
+{"topic":"epochs-steps","locale":"zh","title":"Epoch与step：核对训练循环","description":"执行精确梯度累积循环，区分送达样本、加载尾部、丢弃梯度与优化器更新。","kind":"engineering","level":"intermediate","sources":["pytorch-data-loader-2-8","dl-training-optimization"],"version":1,"review":"checked","reviewRecord":"epochs-steps","reviewedAt":"2026-09-06","reviewMethod":"Codex single-agent authored technical review: cited primary-source scope, explicit assumptions, original calculations and counterexamples, runnable tests and bilingual review; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">读了一批，不一定更新一次</h2>
+
+日志写着“两轮训练，批量大小四”，仍不足以知道参数更新了多少次。数据集可能有短尾批量，梯度可能跨多批累积，epoch边界还可能执行或丢弃未满的累积窗口。
+
+对有限数据集，epoch通常指在所选采样器下计划遍历一轮；微批量是一次共同求值的数据组；优化器step是一次应用参数更新规则。哪怕在微型单进程循环中，这三个计数也会不同。
+
+固定的[PyTorch2.8数据加载文档](https://docs.pytorch.org/docs/2.8/data.html)区分采样顺序、分批与`drop_last`。[《深度学习》第8.3.1节算法8.1](https://www.deeplearningbook.org/contents/optimization.html)把梯度估计与应用更新分开。下面的完整循环记录三个计数，并真正执行有理数更新。
+
+<h2 id="theory">先声明尾部策略，再计算步数</h2>
+
+N条样本、批量大小B，顺序有限加载器每轮产生M个微批量：
+
+$$
+M=\begin{cases}\lceil N/B\rceil&d=0\\
+\lfloor N/B\rfloor&d=1.\end{cases}
+$$
+
+其中d=0保留加载尾批，d=1丢弃。这里假设单进程对N个索引遍历一次，普通固定大小分批。它不是无限数据流、自定义采样器、分布式分片或重复采样的通用公式。文档提醒，可迭代加载器的长度可能只是估计，多个工作进程也可能各有不完整尾批。
+
+每K个微批量累积后更新一次，并在每个epoch结尾明确执行或丢弃剩余窗口，E轮的更新数为：
+
+$$
+S=\begin{cases}E\lceil M/K\rceil&f=1\\
+E\lfloor M/K\rfloor&f=0.\end{cases}
+$$
+
+其中f=1执行剩余窗口，f=0丢弃。一般不等于ceil(E M/K)，后者对应另一种跨epoch累积政策。N=10、B=4、K=2、E=2时，保留加载尾批并执行剩余窗口，得到六个微批量、四次优化器更新，分别使用8、2、8、2条样本。不是每次更新的有效批量都等于8。
+
+### 批量不同大，损失应按样本加权
+
+微批量j有bⱼ条样本，在相同参数处计算平均梯度gⱼ。要匹配所有样本合并后的平均梯度，应使用：
+
+$$
+g_{\mathrm{window}}=\frac{\sum_j b_j g_j}{\sum_j b_j}.
+$$
+
+不加权地平均各批均值，只有批量一样大或出现特殊抵消时才与此一致。将目标0到9分成4、4、2条，各批目标均值为3/2、11/2、17/2；直接平均得到31/6，整体目标均值却是9/2。
+
+逐样本半平方损失(θ−i)²/2的梯度为θ−i，因此正确窗口应在固定θ处累加所有样本梯度，再除以实际使用数。未满窗口也能得到有意义的更新，不需要假装缺失样本已经处理。
+
+<h2 id="implementation">追踪送达样本与完成的更新</h2>
+
+完整Python 3.12程序使用“目标等于索引”的合成数据，标量预测器从θ=0开始，顺序遍历，学习率1/10，记录每次优化器更新使用的ID。这里“fetched”表示以微批量送到模型循环，不指物理磁盘读取或预取记录。
+
+```python
+from fractions import Fraction as F
+
+
+def train_epochs(n, batch_size, accumulation, epochs, drop_last=False, flush=True):
+    if type(n) is not int or not 0<=n<=64 or type(epochs) is not int or not 0<=epochs<=5:
+        raise ValueError('bounded dataset size and epoch count required')
+    if type(batch_size) is not int or not 1<=batch_size<=64 or type(accumulation) is not int or not 1<=accumulation<=16:
+        raise ValueError('positive bounded batch and accumulation sizes required')
+    if type(drop_last) is not bool or type(flush) is not bool:raise ValueError('Boolean policies required')
+    theta=F(0);records=[];fetched=used=discarded=microbatches=0
+    for epoch in range(1,epochs+1):
+        pending=[];gradient_sum=F(0);count=0
+        for start in range(0,n,batch_size):
+            ids=list(range(start,min(start+batch_size,n)))
+            if drop_last and len(ids)<batch_size:continue
+            fetched+=len(ids);microbatches+=1;count+=1
+            pending.extend(ids);gradient_sum+=sum((theta-i for i in ids),F(0))
+            if count==accumulation:
+                theta-=F(1,10)*gradient_sum/len(pending)
+                records.append(dict(epoch=epoch,ids=pending.copy(),theta=theta));used+=len(pending)
+                pending=[];gradient_sum=F(0);count=0
+        if pending:
+            if flush:
+                theta-=F(1,10)*gradient_sum/len(pending)
+                records.append(dict(epoch=epoch,ids=pending.copy(),theta=theta));used+=len(pending)
+            else:discarded+=len(pending)
+    return dict(theta=theta,microbatches=microbatches,fetched=fetched,used=used,
+                discarded_gradients=discarded,steps=len(records),records=records)
+
+
+if __name__=='__main__':
+    for drop_last,flush in [(False,True),(True,True),(False,False)]:
+        result=train_epochs(10,4,2,2,drop_last,flush)
+        print('drop_last:',drop_last,'flush:',flush,'microbatches/steps/fetched/used/discarded:',
+              *[result[k] for k in ('microbatches','steps','fetched','used','discarded_gradients')])
+        print('examples per update:',[len(r['ids']) for r in result['records']],
+              'final theta:',result['theta'],f'({float(result["theta"]):.6f})')
+    batches=[list(range(0,4)),list(range(4,8)),list(range(8,10))]
+    naive=sum(F(sum(b),len(b)) for b in batches)/len(batches)
+    weighted=F(sum(sum(b) for b in batches),sum(map(len,batches)))
+    print('equal average of batch target means:',naive,'example-weighted target mean:',weighted)
+```
+
+实际输出：
+
+```text
+drop_last: False flush: True microbatches/steps/fetched/used/discarded: 6 4 20 20 0
+examples per update: [8, 2, 8, 2] final theta: 42173/20000 (2.108650)
+drop_last: True flush: True microbatches/steps/fetched/used/discarded: 4 2 16 16 0
+examples per update: [8, 8] final theta: 133/200 (0.665000)
+drop_last: False flush: False microbatches/steps/fetched/used/discarded: 6 2 20 16 4
+examples per update: [8, 8] final theta: 133/200 (0.665000)
+equal average of batch target means: 31/6 example-weighted target mean: 9/2
+```
+
+保留并执行全部尾部，两轮送达且使用20条样本。丢弃加载器尾批只送达16条；保留加载尾批但丢弃不满梯度窗口，则送达20条，却只有16条用于更新。在这个固定顺序例子中，两种遗漏都排除了索引8和9，但发生阶段与计数不同。
+
+第一个满窗口使用目标0到7，均值7/2，θ从0变为7/20。下一个两样本窗口目标均值17/2，把θ变为233/200。第二轮继续使用该参数，不会重新初始化。测试核对这些字面更新、逐步ID、多种计数组合、空输入和批量大于数据集的情况。
+
+循环需要O(E N)次逐样本算术，审计记录保存O(E N)个ID。实际系统可以只保留计数与有界日志。本程序没有加速器、异步工作进程或混合精度跳步，不声称实现这些框架行为。
+
+<h2 id="limitations">计数也是实验的一部分</h2>
+
+使用`drop_last`的epoch不一定用到每条样本。本例的顺序遍历会反复丢掉同一尾部；打乱可以改变遗漏的样本，也会改变更新顺序。自定义采样器还可能重复某些样本、完全不访问另一些，因此“一轮”不自动等于每条唯一记录被访问一次。
+
+梯度累积只有在目标与模型允许等价时，才匹配更大批量。批量相关归一化、跨样本损失、状态变化或不同随机操作，都可能破坏等价。即使梯度相同，优化器步数变化也会改变动量、自适应状态和按更新推进的学习率安排。
+
+可复现的调度必须说明单位是epoch、微批量、样本、token还是优化器step。序列长度变化时，样本数量还会掩盖处理token量的差异。窗口中途恢复，也需要知道待累积梯度和样本位置，不只是屏幕上的epoch编号。
+
+<h2 id="exercises">缺少的样本去了哪里？</h2>
+
+1. N=10、B=4、K=2、两轮，保留并执行尾部时，有多少微批量和更新？
+
+**答案1：** 六个微批量，四次更新，分别使用8、2、8、2条样本。
+
+2. 该情形前两次更新后的θ是多少？
+
+**答案2：** 先为7/20，再为233/200。
+
+3. 本例丢掉加载尾批与丢掉未满累积窗口，有什么区别？
+
+**答案3：** 前者只送达16条，后者送达20条但丢弃4条的梯度；固定顺序下两者都用16条更新。
+
+4. 大小4、4、2的批均值，为什么通常不能等权平均？
+
+**答案4：** 等权会高估短批量的权重。参数固定时，按样本数加权才能恢复合并均值。
+
+<h2 id="research">进度条不等于更新审计</h2>
+
+库文档给出具体加载政策与长度估计边界，教材区分梯度估计和更新。本篇计数公式、合成循环、ID轨迹与精确更新为原创，没有复制库源码，也不需要PyTorch运行环境。
+
+阅读[小批量](/zh/wiki/minibatches/)检查采样假设，再读[梯度裁剪](/zh/wiki/gradient-clipping/)，了解另一个会受累积顺序影响的操作。应记录循环实际做了什么，而不是只从一个“step”标签推断。

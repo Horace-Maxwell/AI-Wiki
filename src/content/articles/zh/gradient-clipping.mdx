@@ -1,0 +1,136 @@
+---
+{"topic":"gradient-clipping","locale":"zh","title":"梯度裁剪：方向、范围与顺序","description":"将范数裁剪推导为投影，比较逐坐标裁剪，并稳定处理巨大有限向量。","kind":"concept","level":"intermediate","sources":["pascanu-rnn-gradients-2013","pytorch-clip-norm-2-8"],"version":1,"review":"checked","reviewRecord":"gradient-clipping","reviewedAt":"2026-09-06","reviewMethod":"Codex single-agent authored technical review: cited primary-source scope, explicit assumptions, original calculations and counterexamples, runnable tests and bilingual review; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">限制信号时，先说清是哪种范数</h2>
+
+梯度向量(3,4)的欧氏范数为5。要保持方向并把整体范数限制到2，应把两个分量都乘2/5，得到(1.2,1.6)。如果分别把坐标裁到[−2,2]，却得到(2,2)，范数是√8，方向也变了。这是两种不同操作。
+
+[Pascanu、Mikolov和Bengio的2013年论文第3.2节算法1](https://proceedings.mlr.press/v28/pascanu13.pdf#page=6)在超过阈值时缩放范数。固定的[PyTorch2.8 clip_grad_norm_文档](https://docs.pytorch.org/docs/2.8/generated/torch.nn.utils.clip_grad_norm_.html)将范数定义在所提供参数集合的梯度上。本篇实现独立的纯列表操作，用这些定义说清范数范围。
+
+先读[向量范数](/zh/wiki/norms/)与[梯度爆炸](/zh/wiki/exploding-gradients/)。裁剪能限制有限梯度，不能重建已经被非有限算术丢掉的信息。
+
+<h2 id="theory">全局范数裁剪是到球的投影</h2>
+
+梯度为g、阈值τ≥0时，欧氏范数裁剪定义为：
+
+$$
+C_\tau(g)=\begin{cases}g&\|g\|_2\le\tau\\
+\tau g/\|g\|_2&\|g\|_2>\tau,\end{cases}\qquad
+C_\tau(g)=\underset{\|u\|_2\le\tau}{\arg\min}\ \frac12\|u-g\|_2^2.
+$$
+
+g已在球内时，自身就是最近点。否则展开距离平方，固定u长度后，Cauchy–Schwarz不等式说明与g同向时uᵀg最大；沿该方向最近的允许半径就是τ。由此得到投影公式，零梯度不需要除法。
+
+g非零且τ为正时，全局裁剪保留方向，只缩小幅度。逐坐标裁剪则是到盒子的投影。分别裁剪参数组，约束的是多个独立球，不是整个拼接梯度上的同一个球。
+
+对学习率η≥0的普通SGD：
+
+$$
+\Delta\theta=-\eta C_\tau(g),\qquad
+\|\Delta\theta\|_2\le\eta\tau.
+$$
+
+这是指定规则的更新长度界，不是损失下降定理。动量可能加入已有速度，权重衰减可能增加另一项，自适应优化器可能重缩放坐标；这些情况下，仅限制输入梯度，并不能给完整参数更新同样形式的界。
+
+### 裁剪与平均不能随意交换
+
+设标量随机梯度G以相同概率取−1或3，均值为1。τ=1时：
+
+$$
+\mathbb E[G]=1,\qquad \mathbb E[C_1(G)]=0,\qquad
+C_1(\mathbb E[G])=1.
+$$
+
+因此，对无偏随机梯度裁剪可能引入偏差。先裁每个微批量再累积，通常不同于先正确缩放并累积梯度、最后裁一次。复现时不能悄悄替换顺序。
+
+共同的梯度缩放因子也会改变数值阈值的含义。如果为数值计算而放大过梯度，应让阈值对应预期的未缩放梯度，或一致地调整阈值。这来自范数缩放性质，不依赖某个框架默认行为。
+
+<h2 id="implementation">有限向量的范数，也可能先算溢出</h2>
+
+完整Python 3.12程序先把各分量除以最大绝对值，使平方和不超过向量长度；再把归一化半径与τ/scale比较，构造裁剪结果。它不直接形成可能溢出的原范数，也不让巨大分量乘上已经下溢的缩放系数。
+
+```python
+from math import sqrt, isfinite, hypot
+
+
+def clip_gradient(gradient, threshold, mode='global'):
+    g=list(gradient);tau=threshold
+    if not 1<=len(g)<=64 or any(type(v) not in (int,float) or abs(v)>1e308 or not isfinite(v) for v in g):
+        raise ValueError('one to 64 finite gradient values bounded by 1e308 required')
+    if type(tau) not in (int,float) or abs(tau)>1e300 or not isfinite(tau) or tau<0:
+        raise ValueError('finite nonnegative threshold at most 1e300 required')
+    if mode not in ('global','value'):raise ValueError('global or value mode required')
+    g=list(map(float,g));tau=float(tau)
+    if mode=='value':return [min(tau,max(-tau,v)) for v in g]
+    scale=max(abs(v) for v in g)
+    if scale==0 or tau==0:return [0.0]*len(g)
+    normalized=[v/scale for v in g]
+    radius=sqrt(sum(v*v for v in normalized))
+    if radius<=tau/scale:return g
+    return [v*(tau/radius) for v in normalized]
+
+
+if __name__=='__main__':
+    g=[3,4]
+    for mode in ('global','value'):
+        result=clip_gradient(g,2,mode)
+        print(mode,'result:',result,'norm:',f'{hypot(*result):.9f}')
+    separate=clip_gradient([3],2)+clip_gradient([4],2)
+    print('two separately clipped scalar parameters:',separate)
+    print('mean of clipped samples (-1,3):',sum(clip_gradient([g],1)[0] for g in (-1,3))/2)
+    print('clip of mean sample:',clip_gradient([1],1)[0])
+    for tau in (1.0,1e-300):
+        result=clip_gradient([1e308]*64,tau)
+        print('large finite vector: threshold',tau,'clipped norm',f'{hypot(*result):.9g}')
+```
+
+实际输出：
+
+```text
+global result: [1.2000000000000002, 1.6] norm: 2.000000000
+value result: [2.0, 2.0] norm: 2.828427125
+two separately clipped scalar parameters: [2.0, 2.0]
+mean of clipped samples (-1,3): 0.0
+clip of mean sample: 1.0
+large finite vector: threshold 1.0 clipped norm 1
+large finite vector: threshold 1e-300 clipped norm 1e-300
+```
+
+64维向量的每个分量都是有限的10³⁰⁸，数学范数却超过binary64最大有限数。程序仍能算出有限的裁剪方向，阈值为10⁻³⁰⁰时也保留非零输出分量。舍入和过小分量无法表示的问题仍然存在，稳定求值没有提供无限精度。
+
+函数返回新列表，并拒绝NaN与无穷。文档中的PyTorch操作会原地修改梯度、返回总范数；本篇没有声称复现其完整API、内核或epsilon约定，也不需要PyTorch依赖。
+
+求值需要O(d)次标量操作与O(d)存储。测试检查(3,4)参照、球内不变、零阈值、方向比例、平均反例、巨大有限输入与非法值拒绝。浮点范数界使用明确容差核对。
+
+<h2 id="limitations">裁过的更新，仍可能不合适</h2>
+
+有界步长仍可能朝着较差的小批量目标移动，或相对局部曲率过大。反复裁剪还会改变实际优化行为，并掩盖损失尺度错误。应记录裁剪频率及相关裁前幅度，再检查原因，不能把结果有限当成训练健康的证明。
+
+分布式或分片训练尤其需要说清范数范围，参与计算的梯度集合应匹配预期全局量。逐层、逐工作进程裁剪是不同算法，除非聚合在明确条件下使它们等价。本程序只有一个向量，没有实现分布式归约。
+
+零梯度和非有限梯度需要另一种诊断。裁剪不能恢复断开的计算图、修复无效数据，或找回已经变成NaN的方向。真实梯度很小时，压低其他大分量也不会凭空产生缺失信号。
+
+<h2 id="exercises">被约束的到底是什么？</h2>
+
+1. (3,4)按全局欧氏范数裁到2，结果是什么？
+
+**答案1：** (1.2,1.6)，范数为2，方向不变。
+
+2. 两个标量参数分别裁到2，能保证全局范数不超过2吗？
+
+**答案2：** 不能，得到(2,2)，范数为√8。
+
+3. 等概率梯度−1和3分别裁到1之后，均值是多少？
+
+**答案3：** 零，而先求均值再裁得到1。
+
+4. ητ必然限制动量优化器的完整更新吗？
+
+**答案4：** 不必然，已有速度和其他更新项可能贡献额外变化。
+
+<h2 id="research">记录阈值，也记录聚合顺序</h2>
+
+原范数裁剪论文说明缩放动机，将阈值作为超参数，其经验选择不是所有模型的通用答案。固定版本文档说明参数集合范围与非有限错误选项；本实现选择显式拒绝，并使用自己的返回约定。
+
+投影证明、期望不可交换例子与缩放数值算法为原创。报告训练时，应写清范数类型、参数范围、阈值、损失归约、累积顺序和优化器。继续读[小批量](/zh/wiki/minibatches/)与[epoch和step](/zh/wiki/epochs-steps/)，让训练循环选择有据可查。
