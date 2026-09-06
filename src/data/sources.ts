@@ -1,6 +1,8 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["cybenko-universal-approximation-1989", "Approximation by Superpositions of a Sigmoidal Function", "George Cybenko", "https://web.njit.edu/~usman/courses/cs675_fall20/10.1.1.441.7873.pdf", "paper", 1989, "2026-09-06", undefined],
+  ["dl-feedforward-networks", "Deep Learning — Chapter 6: Deep Feedforward Networks", "Ian Goodfellow; Yoshua Bengio; Aaron Courville", "https://www.deeplearningbook.org/contents/mlp.html", "book", 2016, "2026-09-06", undefined],
   ["sugiyama-iwcv-2007", "Covariate Shift Adaptation by Importance Weighted Cross Validation", "Masashi Sugiyama; Matthias Krauledat; Klaus-Robert Müller", "https://www.jmlr.org/papers/volume8/sugiyama07a/sugiyama07a.pdf", "paper", 2007, "2026-09-06", undefined],
   ["yosinski-transfer-features-v1", "How transferable are features in deep neural networks? — arXiv v1", "Jason Yosinski; Jeff Clune; Yoshua Bengio; Hod Lipson", "https://arxiv.org/pdf/1411.1792v1", "paper", 2014, "2026-09-06", undefined],
   ["pan-yang-transfer-manuscript", "A Survey on Transfer Learning — accepted author manuscript", "Sinno Jialin Pan; Qiang Yang", "https://home.cse.ust.hk/~qyang/Docs/2009/tkde_transfer_learning.pdf", "paper", undefined, "2026-09-06", undefined],

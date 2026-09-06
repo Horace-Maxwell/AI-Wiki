@@ -26,3 +26,9 @@
 下一组按清单：artificial-neuron、multilayer-perceptron、universal-approximation、sigmoid-tanh。避免重复已发表perceptron与历史卷：人工神经元讲仿射、偏置、激活与生物类比边界；MLP讲层组合、形状、参数和非线性表示；通用逼近写清存在定理的域/范数/激活假设，不许偷换成训练保证；sigmoid/tanh讲稳定求值、导数与饱和，和后续ReLU、GELU/SiLU分开。来源与算例仍待准备。
 
 下一组来源准备：已有source id d2l-activation-functions指向https://d2l.ai/chapter_multilayer-perceptrons/mlp.html，可复用但需读当前适用段落；另定位Deep Learning第6章https://www.deeplearningbook.org/contents/mlp.html。Cybenko原始论文扫描在大学课程托管https://web.njit.edu/~usman/courses/cs675_fall20/10.1.1.441.7873.pdf，当前只实读检索提供的首页：MCSS1989,2:303–314，收到1988-10-21、修订1989-02-17；不能混作发表日。连续sigmoidal、单位立方体上的连续函数、一隐层有限和的密度结论已定位，定理正文与证明仍待实读。不要用有限网格测试冒称证明任意连续函数的统一逼近。
+
+2026-09-06第四组完成更新：上述四篇已正式出版，全站266主题/532正文，第6批16/50。Cybenko物理3–6页（印刷305–308）实际读到定义、定理1、引理1及证明、定理2；严格区分连续目标一致逼近与其他误差意义。D2L5.1.1.2–5.1.2.3及Deep Learning第6章开篇、6.2.2.2、6.4.1已读相关段落。教科书宽泛“任意函数”不能当不带范数/连续性条件的正式定理。旧source条目未改。
+
+下一组按清单：relu、gelu-silu、forward-pass、binary-cross-entropy。ReLU需说清0处不可微及实现约定，不能沿用D2L“输入可能永远不是0”作为理由；拟用死单元/负半轴与Leaky/PReLU对比。GELU/SiLU需原论文及固定公式/近似、导数检验。前向传播做批量形状、缓存与独立标量参照；BCE深化伯努利似然、批量reduction/标签权重和损失从logit计算，避免只复制sigmoid篇的局部导数例子。来源及新算例尚待研究，不提前计入checked。
+
+下一组可复用的已存来源ID与版本：silu-rl-original(arXiv1702.03118v3)、gelu-original(1606.08415v5)、swish-activation-search(1710.05941v2)、he-rectifier-initialization(ICCV2015官方PDF)。旧记录已有其历史核对范围，下一组需重新定位适用正文并核对拟采用的导数/近似；保持旧来源对象不变。dl-feedforward-networks作者官网HTML临时文件/tmp/aiwiki-dl-mlp.html与文本/tmp/aiwiki-dl-mlp.txt可复用已读部分，6.3隐藏单元段落仍需按新主题细读。不要再次在线抓取同一4MB章节后才发现web上限。

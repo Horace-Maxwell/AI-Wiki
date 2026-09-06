@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "sigmoid-tanh": ["artificial-neuron", "chain-rule"],
+  "universal-approximation": ["multilayer-perceptron", "norms"],
+  "multilayer-perceptron": ["matrix-multiplication", "artificial-neuron"],
+  "artificial-neuron": ["inner-products", "chain-rule"],
   "domain-adaptation": ["importance-sampling", "generalization"],
   "transfer-learning": ["linear-regression", "gradient-descent"],
   "multi-task-learning": ["bias-variance", "regularization"],
@@ -262,6 +266,21 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["sigmoid-tanh", "backpropagation"],
+  ["sigmoid-tanh", "gradient-checking"],
+  ["sigmoid-tanh", "logistic-regression"],
+  ["sigmoid-tanh", "activation-functions"],
+  ["universal-approximation", "model-evaluation"],
+  ["universal-approximation", "bias-variance"],
+  ["universal-approximation", "relu"],
+  ["multilayer-perceptron", "relu"],
+  ["multilayer-perceptron", "universal-approximation"],
+  ["multilayer-perceptron", "backpropagation"],
+  ["multilayer-perceptron", "perceptron"],
+  ["artificial-neuron", "logistic-regression"],
+  ["artificial-neuron", "sigmoid-tanh"],
+  ["artificial-neuron", "multilayer-perceptron"],
+  ["artificial-neuron", "perceptron"],
   ["domain-adaptation", "sampling-bias"],
   ["transfer-learning", "domain-adaptation"],
   ["multi-task-learning", "transfer-learning"],
