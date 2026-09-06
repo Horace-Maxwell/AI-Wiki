@@ -1,0 +1,136 @@
+---
+{"topic": "group-normalization", "locale": "en", "title": "Group normalization: define the channel neighborhood", "description": "Expose group statistics, affine sharing, independence across samples and the exact conditions for matching layer normalization.", "kind": "concept", "level": "intermediate", "sources": ["wu-groupnorm-2018", "pytorch-groupnorm-2-8", "pytorch-layernorm-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Keep the sample, choose its channel neighbors</h2>
+
+An image may have hundreds of feature channels but a training batch of only one image. Group normalization computes statistics within that image: it divides channels into groups, and each group pools its channel and spatial values. Another image in the batch contributes nothing to that group's mean.
+
+[Wu and He's 2018 paper, Section 3](https://www.ecva.net/papers/eccv_2018/papers_ECCV/papers/Yuxin_Wu_Group_Normalization_ECCV_2018_paper.pdf) defines these groups through index sets. The fixed [PyTorch 2.8 GroupNorm documentation](https://docs.pytorch.org/docs/2.8/generated/torch.nn.GroupNorm.html) requires the group count to divide the channel count, uses a biased variance and learns one scale and shift per channel. Training and evaluation both use current input statistics.
+
+The grouping is a specified partition, not a clustering algorithm that discovers similar channels. It also does not require grouped convolutions in the preceding layer.
+
+<h2 id="theory">Write down the values in one group</h2>
+
+Use input shape (N,C,S), where S flattens the spatial positions. Let G divide C, and let c and s be zero-based channel and spatial indices. For example n and group g, the normalized set is:
+
+$$
+\mathcal S_{n,g}=\{(n,c,s):gC/G\le c<(g+1)C/G,\ 0\le s<S\},
+\qquad m=|\mathcal S_{n,g}|=(C/G)S.
+$$
+
+Only one sample index appears in this set. Each group contains adjacent channel indices under the chosen layout and all S positions. Rearranging channels across group boundaries changes the operation unless the grouping and parameters are rearranged consistently.
+
+For the group containing channel c, compute:
+
+$$
+\mu_{n,g}=\frac1m\sum_{i\in\mathcal S_{n,g}}x_i,\quad
+v_{n,g}=\frac1m\sum_{i\in\mathcal S_{n,g}}(x_i-\mu_{n,g})^2,\quad
+y_{n,c,s}=\gamma_c\frac{x_{n,c,s}-\mu_{n,g}}{\sqrt{v_{n,g}+\epsilon}}+\beta_c.
+$$
+
+The mean and variance are shared within a group, but γ and β remain channel-specific. Two channels in the same group need not have the same output mean after this affine transform. The variance divisor is m; no running population estimate is being updated here.
+
+### One group, two groups, four groups
+
+Our single sample has four channels, each with two positions: (0,2), (4,6), (10,12), (14,16). With two groups, the groups have means 3 and 13 and variances 5 and 5. Choosing ε=4 gives denominator three, so both normalized groups are (−1,−1/3,1/3,1).
+
+With one group, all eight numbers share mean 8 and variance 30. With four groups, every channel uses its own spatial mean (1,5,11,15), each with variance one. Changing G changes which offsets and contrasts remain; it is not merely a speed setting.
+
+### When does one group match layer normalization?
+
+Before the affine transform, one group normalizes the same values as layer normalization over the full (C,S) slice. Including affine transforms, equality requires:
+
+$$
+\operatorname{GN}_{G=1}(x;\gamma_c,\beta_c)
+=\operatorname{LN}_{(C,S)}(x;\Gamma_{c,s},B_{c,s})
+\quad\text{if}\quad
+\Gamma_{c,s}=\gamma_c,\ B_{c,s}=\beta_c
+$$
+
+This also assumes the same ε and variance convention. GroupNorm has 2C affine parameters; a general LayerNorm over (C,S) has 2CS. Its unconstrained per-position parameters need not match the channel-shared transform. GroupNorm with G=C has per-sample, per-channel spatial normalization statistics, as in instance normalization, but state and affine options must still be matched when comparing APIs.
+
+<h2 id="implementation">Expose the group statistics</h2>
+
+The complete Python 3.12 / NumPy 1.26.4 example explicitly loops over samples and groups. It handles an N-by-C-by-S tensor, returns the group means and variances, and broadcasts affine parameters only along sample and spatial axes. S can represent a flattened image grid, but this program performs no convolution or image loading.
+
+```python
+import numpy as np
+
+
+def groupnorm(x, groups, gamma, beta, eps=1e-5):
+    x=np.array(x,dtype=np.float64,copy=True)
+    if x.ndim!=3 or not 0<x.size<=4096 or any(d==0 for d in x.shape):raise ValueError('bounded nonempty N,C,S tensor required')
+    n,c,s=x.shape
+    if type(groups) is not int or not 1<=groups<=c or c%groups:raise ValueError('group count must divide channels')
+    gamma,beta=[np.array(v,dtype=np.float64,copy=True) for v in (gamma,beta)]
+    if gamma.shape!=(c,) or beta.shape!=(c,):raise ValueError('one affine pair per channel required')
+    if any(not np.isfinite(v).all() or np.any(np.abs(v)>1000) for v in (x,gamma,beta)):raise ValueError('finite bounded entries required')
+    if type(eps) not in (int,float) or not np.isfinite(eps) or not 1e-12<=eps<=1000:raise ValueError('bounded positive epsilon required')
+    width=c//groups;out=np.empty_like(x);means=np.empty((n,groups));variances=np.empty_like(means)
+    for sample in range(n):
+        for group in range(groups):
+            start=group*width;stop=start+width
+            block=x[sample,start:stop,:];mean=block.mean();var=((block-mean)**2).mean()
+            out[sample,start:stop,:]=(block-mean)/np.sqrt(var+eps)
+            means[sample,group]=mean;variances[sample,group]=var
+    return out*gamma[None,:,None]+beta[None,:,None],means,variances
+
+
+if __name__=='__main__':
+    x=np.array([[[0,2],[4,6],[10,12],[14,16]]],dtype=float)
+    for groups in (1,2,4):
+        y,m,v=groupnorm(x,groups,[1,1,1,1],[0,0,0,0],eps=4)
+        print('groups:',groups,'means:',m.tolist(),'variances:',v.tolist())
+        print('output:',np.round(y,6).tolist())
+    affine=groupnorm(x,2,[1,2,1,2],[0,1,0,1],eps=4)[0]
+    print('per-channel affine output:',np.round(affine,6).tolist())
+```
+
+Actual output, rounded for display:
+
+```text
+groups: 1 means: [[8.0]] variances: [[30.0]]
+output: [[[-1.371989, -1.028992], [-0.685994, -0.342997], [0.342997, 0.685994], [1.028992, 1.371989]]]
+groups: 2 means: [[3.0, 13.0]] variances: [[5.0, 5.0]]
+output: [[[-1.0, -0.333333], [0.333333, 1.0], [-1.0, -0.333333], [0.333333, 1.0]]]
+groups: 4 means: [[1.0, 5.0, 11.0, 15.0]] variances: [[1.0, 1.0, 1.0, 1.0]]
+output: [[[-0.447214, 0.447214], [-0.447214, 0.447214], [-0.447214, 0.447214], [-0.447214, 0.447214]]]
+per-channel affine output: [[[-1.0, -0.333333], [1.666667, 3.0], [-1.0, -0.333333], [1.666667, 3.0]]]
+```
+
+With two groups, setting γ=(1,2,1,2) and β=(0,1,0,1) changes channels 1 and 3 to (5/3,3), while channels 0 and 2 remain (−1,−1/3). The shared statistics did not force shared affine parameters.
+
+Tests check the literal statistics for all three group counts, compare one-group results with a separately calculated full-slice normalization, and verify per-channel affine broadcasting. Changing another sample or a different group leaves the first group unchanged. Invalid divisibility, shapes, nonfinite values, zero ε and a constant one-element group are also covered. Work and output storage are O(NCS), group-statistic storage O(NG), and affine storage O(C).
+
+<h2 id="limitations">Independent statistics do not imply identical training runs</h2>
+
+Changing batch size alone does not alter this layer's per-sample normalization. It can still change gradient estimates, update counts and other layers in the network. Therefore the same GroupNorm operation does not guarantee the same optimizer trajectory or model accuracy across batch sizes.
+
+A large group pools more values but removes a broader shared offset. A small group centers each subset separately, removing differences between group means, and may have too few values for a useful normalization. With one value in a group, centering makes the normalized value zero and the output equals its channel bias. Our mathematical teaching implementation allows that case; a framework may impose additional input checks.
+
+Spatial padding contributes to statistics here. If padding should be ignored, a separate masked definition is needed. The original paper's reported small-batch results concern specific architectures, data and training conditions; this example does not reproduce those measurements or establish a universally best group count.
+
+<h2 id="exercises">How many values contribute?</h2>
+
+1. With C=4, S=2 and G=2, how many values form each statistic?
+
+**Answer 1:** Four: two channels times two positions, from one sample.
+
+2. What are the two group means in the example?
+
+**Answer 2:** Three and thirteen.
+
+3. Does G=1 always equal an arbitrary LayerNorm(C,S) including affine parameters?
+
+**Answer 3:** No. The LayerNorm affine parameters must be shared across spatial positions to match GroupNorm's per-channel parameters.
+
+4. What happens when one group contains a single value?
+
+**Answer 4:** Its centered value is zero, so output is the affine bias.
+
+<h2 id="research">A normalization family can be compared by index sets</h2>
+
+The original paper provides the group-index formulation and relates its extremes to earlier methods. The fixed API makes the affine and variance conventions concrete. The loop implementation, literal tensor and equivalence checks here are original; no paper figure, TensorFlow snippet or trained model was copied.
+
+Compare [layer normalization](/en/catalogue/?q=layer-normalization#layer-normalization) for trailing-axis choices and [batch normalization](/en/catalogue/?q=batch-normalization#batch-normalization) for cross-sample statistics and running state. Always compare the selected values, divisor, ε, affine sharing and evaluation behavior together.

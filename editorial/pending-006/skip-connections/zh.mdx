@@ -1,0 +1,158 @@
+---
+{"topic": "skip-connections", "locale": "zh", "title": "跳跃连接：把每条梯度路径加起来", "description": "比较加法与拼接跳连，核对精确路径贡献，在实际计算图中检验抵消、增长和衰减。", "kind": "concept", "level": "intermediate", "sources": ["he-identity-mappings-2016", "ronneberger-unet-2015"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">路短了，贡献仍可能抵消</h2>
+
+增加跳连，就是让信号在计算图中多一条路线；它并不决定各条路线的贡献如何合并。两个导数可以相互加强，可以有一路被阻断，也可以恰好抵消。
+
+[2016年恒等映射论文第2节](https://arxiv.org/pdf/1603.05027v3)在跳连和加法后操作都为恒等时分析残差单元的直接传播；这针对一种具体合并。另一种跳连出现在[U-Net的2015年架构第2节](https://arxiv.org/pdf/1505.04597v1)：收缩路径的特征经过裁剪，与上采样特征拼接。拼接表示与逐元素相加不是同一个操作。
+
+本篇研究图路径与反向累加；[残差连接](/zh/catalogue/?q=residual-connections#residual-connections)则单独讨论如何相对基线映射学习修正。
+
+<h2 id="theory">相加与拼接，导数也不同</h2>
+
+对向量x和兼容分支F，比较两种合并及其雅可比：
+
+$$
+y_{\mathrm{add}}=x+F(x),\quad J_{\mathrm{add}}=I+J_F;\qquad
+z_{\mathrm{cat}}=\begin{bmatrix}x\\F(x)\end{bmatrix},\quad
+J_{\mathrm{cat}}=\begin{bmatrix}I\\J_F\end{bmatrix}.
+$$
+
+相加要求形状兼容，并立即混合数值；拼接把二者存在不同坐标中，增加特征宽度，再由后续映射决定如何使用。若标量F(x)=2x，线性读出为−2x+F(x)，最终导数仍为零，尽管拼接表示明确保留了x。
+
+标量有向无环图的链式法则，可以展开为从输入到输出的全部有向路径之和：
+
+$$
+\frac{\partial y}{\partial x}
+=\sum_{p:x\leadsto y}\ \prod_{e\in p}d_e,
+\qquad d_e=\frac{\partial v_{\mathrm{child}(e)}}{\partial v_{\mathrm{parent}(e)}}\Big|_{\mathrm{edge}\ e}.
+$$
+
+child、parent分别表示边的子节点与父节点，edge表示沿该条边的局部贡献。每个乘积是一条路径的贡献，所有局部导数都在同一次前向状态求值。线性加权边的dₑ就是权重；非线性网络要使用该状态下的局部导数。向量边则变为有顺序的雅可比乘法，交换顺序可能改变结果。
+
+反向微分不必枚举路径，就能高效求这个和。每处理一个节点，都向所有父节点加上贡献；若覆盖父节点已有梯度，之前处理过的路径就丢了。
+
+### 两个残差块已经有四条路径
+
+两个标量分支斜率为a、b，跳连恒等，加法后没有激活，则：
+
+$$
+x_1=(1+a)x_0,\qquad x_2=(1+b)x_1,\qquad
+\frac{\partial x_2}{\partial x_0}=(1+b)(1+a)=1+a+b+ba.
+$$
+
+a=2、b=3时，四项贡献1、2、3、6，导数为12；a=−1、b=3时，贡献为1、−1、3、−3，总和为零。全恒等路径仍贡献1，被抵消的是**总**导数。这直接反驳“有恒等跳连就不可能梯度消失”的无条件说法。
+
+二十个相同分支的导数为(1+a)²⁰。a=0时保持1，a=1/2时约为3325.256730，a=−1/2时为1/1048576。这是受控线性例子，不测量训练后深层模型出现各情形的频率。
+
+<h2 id="implementation">反向累加与路径穷举互相核对</h2>
+
+完整Python 3.12程序将每个计算节点表示为来自更早节点的加权边。节点0为输入，最后节点为输出；两条边可以有相同父节点，在标量残差块中，一条表示恒等路，另一条表示分支路。图是线性的，计算输入导数时输出伴随量为1；若要得到损失梯度，还要乘损失对输出的导数。
+
+```python
+from fractions import Fraction as F
+
+
+def graph(rows):
+    if not 1<=len(rows)<=24:raise ValueError('1 through 24 computed nodes required')
+    checked=[]
+    for node,row in enumerate(rows,1):
+        if not 1<=len(row)<=4:raise ValueError('1 through 4 incoming edges required')
+        edges=[]
+        for parent,weight in row:
+            if type(parent) is not int or not 0<=parent<node:raise ValueError('parents must precede the node')
+            if type(weight) not in (int,F) or abs(weight)>16:raise ValueError('bounded rational edge weight required')
+            edges.append((parent,F(weight)))
+        checked.append(edges)
+    return checked
+
+
+def evaluate(rows,x=1):
+    rows=graph(rows)
+    if type(x) not in (int,F) or abs(x)>16:raise ValueError('bounded rational input required')
+    values=[F(x)]
+    for edges in rows:values.append(sum((values[p]*w for p,w in edges),F(0)))
+    adjoints=[F(0)]*len(values);adjoints[-1]=F(1)
+    for node in range(len(rows),0,-1):
+        for parent,weight in rows[node-1]:adjoints[parent]+=adjoints[node]*weight
+    edge_grads=[[adjoints[node]*values[p] for p,_ in edges] for node,edges in enumerate(rows,1)]
+    return dict(values=values,input_derivative=adjoints[0],edge_derivatives=edge_grads)
+
+
+def paths(rows):
+    weights=[[F(1)]]
+    for edges in graph(rows):
+        count=sum(len(weights[parent]) for parent,_ in edges)
+        if count>4096:raise ValueError('path audit exceeds 4096 paths')
+        weights.append([previous*w for parent,w in edges for previous in weights[parent]])
+    return weights[-1]
+
+
+def chain(coefficients):
+    return [[(i,1),(i,a)] for i,a in enumerate(coefficients)]
+
+
+if __name__=='__main__':
+    for coefficients in [(2,3),(-1,3)]:
+        rows=chain(coefficients);r=evaluate(rows,2)
+        print('branch slopes:',coefficients,'path contributions:',[str(v) for v in paths(rows)])
+        print('output:',r['values'][-1],'input derivative:',r['input_derivative'])
+    for slope in (F(0),F(1,2),F(-1,2)):
+        d=evaluate(chain([slope]*20))['input_derivative']
+        print('twenty blocks, branch slope:',slope,'derivative:',f'{float(d):.9f}')
+    readout=evaluate([[(0,2)],[(0,-2),(1,1)]],2)
+    print('concatenation-style readout derivative:',readout['input_derivative'])
+```
+
+实际输出：
+
+```text
+branch slopes: (2, 3) path contributions: ['1', '2', '3', '6']
+output: 24 input derivative: 12
+branch slopes: (-1, 3) path contributions: ['1', '-1', '3', '-3']
+output: 0 input derivative: 0
+twenty blocks, branch slope: 0 derivative: 1.000000000
+twenty blocks, branch slope: 1/2 derivative: 3325.256730080
+twenty blocks, branch slope: -1/2 derivative: 0.000000954
+concatenation-style readout derivative: 0
+```
+
+程序返回节点值、输入导数及每条边权重的导数。测试将反向累加与字面路径之和比较，用有限差分核对输入和边导数，验证二十块公式，并拒绝前向引用、环、非有限权重及过大的路径审计。
+
+V个节点、E条边的前向与反向需要O(V+E)计算和空间。单独的路径审计可能指数增长；二十个双路块有超过百万条路径，因此程序对这种情形只做反向累加，将显式穷举限制为4096条。这个上限限制检查展开量，不限制图导数的计算。
+
+<h2 id="limitations">一张图没有写全每个导数</h2>
+
+跳连变成投影或门控，恒等论证就改变。加法后的ReLU也能阻断路径：零残差分支配合负标量输入，ReLU(x)的导数为零；合并后归一化则引入它自己的雅可比。求路径之和前，必须把这些操作计入局部导数。
+
+输出对输入的导数非零，不保证每个分支参数都有有用梯度。参数可能位于饱和单元后、接收零输入，或影响损失忽略的方向。程序明确区分边参数导数与整体输入导数。
+
+拼接能保留高分辨率特征，但会占用特征存储，往往也使后续层变宽；空间维度必须对齐。原U-Net使用未填充卷积导致尺寸变化，因此裁剪跳连特征。本篇没有实现图像编码器—解码器，也不声称所有现代U-Net都使用同样裁剪政策。
+
+恒等映射论文在其目标训练环境中认为完全抵消不太可能；本篇线性构造不提供这种现象的经验频率。它说明一种有用的架构直觉，不能被改写成无条件数学保证。
+
+<h2 id="exercises">先数贡献，再给现象命名</h2>
+
+1. 两个恒等跳连块的分支斜率为2和3，导数是多少？
+
+**答案1：** 十二，来自1+2+3+6。
+
+2. 全恒等路径仍在，总导数可以为零吗？
+
+**答案2：** 可以。斜率−1和3产生1−1+3−3=0。
+
+3. 为什么反向传播在共享父节点处要累加？
+
+**答案3：** 多条出边路线对同一个导数都有贡献，覆盖会丢失部分路线。
+
+4. 拼接x与2x，能保证后续标量读出导数非零吗？
+
+**答案4：** 不能。读出−2x+2x会把它抵消。
+
+<h2 id="research">区分存在路径与最终梯度</h2>
+
+残差传播分析提供跳连和加法后映射的明确假设，U-Net提供另一种合并多尺度特征的实例。本篇标量图、精确路径抵消、反向累加及有限差分测试为原创，没有复制源码、图像模型或基准实验。
+
+继续阅读[计算图](/zh/catalogue/?q=computational-graphs#computational-graphs)了解反向微分记账，用[梯度消失](/zh/catalogue/?q=vanishing-gradients#vanishing-gradients)检查长乘积，再用[残差连接](/zh/catalogue/?q=residual-connections#residual-connections)理解修正参数化。

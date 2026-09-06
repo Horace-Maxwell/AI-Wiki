@@ -55,3 +55,11 @@
 - Group Normalization，Yuxin Wu/Kaiming He，ECCV2018 pp3—19。官方摘要与第3节开头搜索摘要已读，原算法/组轴仍需定位：https://www.ecva.net/papers/eccv_2018/papers_ECCV/papers/Yuxin_Wu_Group_Normalization_ECCV_2018_paper.pdf 。不要把摘要特定ResNet50/ImageNet小batch数字当普遍结论。
 - Deep Residual Learning for Image Recognition官方CVPR2016 PDF已发现，未读定义：https://www.cv-foundation.org/openaccess/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf 。
 - Identity Mappings in Deep Residual Networks，He/Zhang/Ren/Sun，arXiv1603.05027，初稿2016-03-16，v3为2016-07-25；摘要说明identity skip及加法后identity的传播分析，公式仍需核读：https://arxiv.org/abs/1603.05027v3 。分清2018年另一篇Learning Strict Identity Mappings，不能误认成此文。
+
+2026-09-06：第九组完成，全站286主题/572正文、546来源，第6批36/50。层归一化区分token特征轴与时间特征轴；组归一化区分统计集合和仿射共享；残差用真实拟合及初始函数匹配对照；跳连用完整线性DAG反向累加/路径枚举展示抵消。下一组parameter-sharing、embedding-layers、receptive-fields、pooling。参数共享需要累计同一参数的多处梯度，嵌入表区分查表/one-hot矩阵乘法及稀疏更新，感受野区分理论支持与有效贡献，池化区分max/mean与padding/反向分配；先读实际来源，再写独立模型，不重复卷积篇。
+
+下一组来源线索与已读范围：
+- https://docs.pytorch.org/docs/2.8/generated/torch.nn.Embedding.html ：固定2.8正文已读，lookup table、(V,D)权重、输入索引和附加D输出轴、padding_idx不贡献该操作梯度、scale_grad_by_freq、sparse、max_norm前向原地改权重。不要把“padding不贡献梯度”扩大为任意优化器/权重衰减下自定义非零pad永不变。未实际运行PyTorch。
+- https://www.deeplearningbook.org/contents/convnets.html ：web打开内部错误，正文尚未读取；可用作者官网HTML按第9章参数共享/池化位置有界提取，先检查临时目录是否已有文件。
+- https://distill.pub/2019/computing-receptive-fields/ ：已发现并打开，尚未读取作者、公式和支持范围；下一步核对理论感受野递推、padding/stride和多路径对齐，勿先写有效感受野实验结论。
+- https://docs.pytorch.org/docs/2.8/generated/torch.nn.AvgPool2d.html ：只打开地址，正文尚未读；应核对ceil_mode、count_include_pad及divisor_override；MaxPool固定2.8及重复最大值梯度选择仍需另查，不假定不同框架一致。

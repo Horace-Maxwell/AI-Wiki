@@ -1,0 +1,150 @@
+---
+{"topic": "residual-connections", "locale": "zh", "title": "残差连接：学习需要修正的部分", "description": "精确拟合残差修正，对比匹配的初始函数、检查投影形状，并给出有条件的敏感度界。", "kind": "concept", "level": "intermediate", "sources": ["he-resnet-cvpr-2016", "he-identity-mappings-2016"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">在已有信号上学习修正</h2>
+
+假设目标映射接近恒等：输入x大体应直接通过，只需要小幅修正。残差块把这个基线写进结构，一条路传递x，另一条路计算F(x)，输出把二者相加。修正为零时，输入自然保留，不需要学习分支重新造出它。
+
+[He等人的CVPR 2016论文第3.1—3.2节](https://www.cv-foundation.org/openaccess/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf)把修正目标写为H(x)−x，并讨论维度变化时的投影捷径。后续[恒等映射论文第2节](https://arxiv.org/pdf/1603.05027v3)区分跳连映射与加法后的激活。这很关键：对负数x，ReLU(x+0)不是恒等映射。
+
+<h2 id="theory">相加需要兼容的表示</h2>
+
+x有d个坐标，F(x)有k个，线性跳连S必须把d维映射到k维。在导数存在处：
+
+$$
+H(x)=Sx+F(x),\qquad J_H(x)=S+J_F(x),\qquad
+S=I\ \Longrightarrow\ H(x)=x+F(x).
+$$
+
+恒等情形要求维度一致。可学习投影或明确的降采样可以对齐形状，但已经不是恒等路径。来源论文的标准块在相加后还有非线性；上式表示加法合并本身，或加法后操作为恒等的单元。
+
+残差分支不一定表示预测与数据标签之间的误差；它的目标是某个理想中间映射与所选跳连映射的差，两者是网络内部的表示。这与提升法对标签残差拟合新模型有所不同，虽然都叫residual。
+
+### 拟合一个能精确核对的修正
+
+取四个输入−2、−1、1、2，目标为x+x²/4。使用Hₐ(x)=x+ax²，固定恒等跳连，只学习二次项系数。这是透明的基函数模型，不是卷积ResNet。平均半平方损失为：
+
+$$
+L(a)=\frac{17}{4}(a-\tfrac14)^2,\qquad
+\nabla_aL=\frac{17}{2}(a-\tfrac14),\qquad
+\eta=\frac1{17},\ a_0=0\ \Longrightarrow\
+a_t=\frac14(1-2^{-t}).
+$$
+
+系数来自四条输入的x⁴均值17/2。每步将系数误差减半，初始损失17/64，五次更新后a=31/128、损失17/65536。程序直接计算逐样本损失和梯度，没有用闭式代替训练更新。
+
+为了更公平地比较，也让跳连系数可学习：Hₐ,ᵦ(x)=bx+ax²。若b从1开始，在对称数据上其梯度始终为零，整个轨迹与固定跳连相同；若b从0开始，则初始函数已经不同，训练轨迹也会不同。仅凭后一种差异，不能证明残差连接有普遍优化优势。
+
+### 局部稳定性需要条件
+
+对一个同宽加法块，假设当前点的JF谱范数不超过严格小于1的ρ。对任意扰动u：
+
+$$
+(1-\rho)\|u\|_2\le\|(I+J_F)u\|_2
+\le(1+\rho)\|u\|_2,\qquad \|J_F\|_2\le\rho<1.
+$$
+
+上界来自三角不等式，下界来自反三角不等式；它只在给定导数界时控制局部敏感度。分支在某点输出为零，导数仍可能很大。长链还要另行分析，许多因子相乘仍可能缩小或放大信号。
+
+<h2 id="implementation">追踪修正学习，再核对一个投影</h2>
+
+完整Python 3.12程序使用精确分数。`fit`每步从四条观测计算梯度，`merge`另外检查恒等或显式投影的维度，返回新向量；输入大小及有理数幅度为小型可运行例子设定了边界。
+
+```python
+from fractions import Fraction as F
+
+
+def rational(x):
+    if type(x) not in (int,F) or abs(x)>1000:raise ValueError('bounded rational required')
+    return F(x)
+
+
+def merge(x, branch, projection=None):
+    x=tuple(rational(v) for v in x);branch=tuple(rational(v) for v in branch)
+    if not 1<=len(x)<=8 or not 1<=len(branch)<=8:raise ValueError('short nonempty vectors required')
+    if projection is None:
+        if len(x)!=len(branch):raise ValueError('identity skip requires matching dimensions')
+        skip=x
+    else:
+        rows=[tuple(rational(v) for v in row) for row in projection]
+        if len(rows)!=len(branch) or any(len(row)!=len(x) for row in rows):raise ValueError('projection must map input to branch shape')
+        skip=tuple(sum((a*b for a,b in zip(row,x)),F(0)) for row in rows)
+    return tuple(a+b for a,b in zip(skip,branch))
+
+
+def loss_grad(a,b):
+    a,b=rational(a),rational(b);loss=da=db=F(0)
+    for x in (-2,-1,1,2):
+        residual=b*x+a*x*x-(x+F(1,4)*x*x)
+        loss+=residual**2/8;da+=residual*x*x/4;db+=residual*x/4
+    return loss,da,db
+
+
+def fit(steps=5,b0=1,learn_skip=False):
+    if type(steps) is not int or not 0<=steps<=32 or type(learn_skip) is not bool:raise ValueError('bounded step count and Boolean policy required')
+    a,b=F(0),rational(b0);trace=[(0,a,b,loss_grad(a,b)[0])]
+    for step in range(1,steps+1):
+        _,da,db=loss_grad(a,b);a-=da/17
+        if learn_skip:b-=db/17
+        trace.append((step,a,b,loss_grad(a,b)[0]))
+    return trace
+
+
+if __name__=='__main__':
+    for row in fit():print('step,a,b,loss:',tuple(str(v) for v in row))
+    matched=fit(b0=1,learn_skip=True);zero=fit(b0=0,learn_skip=True)
+    print('matched learned-skip trajectory equals fixed identity:',matched==fit())
+    print('zero-start learned-skip final loss:',f'{float(zero[-1][3]):.9f}')
+    print('projected merge:',tuple(str(v) for v in merge((2,-1),(F(1,2),1,F(-1,2)),((1,0),(0,1),(1,1)))))
+```
+
+实际输出：
+
+```text
+step,a,b,loss: ('0', '0', '1', '17/64')
+step,a,b,loss: ('1', '1/8', '1', '17/256')
+step,a,b,loss: ('2', '3/16', '1', '17/1024')
+step,a,b,loss: ('3', '7/32', '1', '17/4096')
+step,a,b,loss: ('4', '15/64', '1', '17/16384')
+step,a,b,loss: ('5', '31/128', '1', '17/65536')
+matched learned-skip trajectory equals fixed identity: True
+zero-start learned-skip final loss: 0.255001556
+projected merge: ('5/2', '0', '1/2')
+```
+
+投影例子先用S把(2,−1)映射为(2,−1,1)，再加(1/2,1,−1/2)，得到(5/2,0,1/2)。二维恒等跳连不能不作映射就与三维分支相加。
+
+测试将全部六个训练状态与解析轨迹比较，以有限差分核对两个梯度，并检查初始函数匹配时的比较结果；也验证投影结果、零分支恒等和形状错误。n条标量观测训练T步需要O(Tn)计算，本例保存O(T)轨迹。稠密d到k投影需要O(kd)计算；恒等跳连没有可学习投影参数，只需O(d)合并加法。
+
+<h2 id="limitations">一条捷径不能认证整个模型</h2>
+
+令分支输出为零，不总等于把非线性分支所有参数安全地初始化为零；后一种操作可能阻断内部有用梯度，仍需检查激活和参数化。
+
+加法后的激活、归一化、投影或门控都会改变简单恒等论证。即使没有门控，加法恒等路径也不能阻止学习分支的导数把它抵消。上面的局部界假设导数较小，不能只看示意图就得出。
+
+玩具拟合只有一个二次系数，使用精确算术，没有随机批量；它展示修正参数化与公平比较，不验证ResNet训练速度、图像识别表现或最优深度。架构实验需要对齐数据、必要时的初始函数、参数预算及训练设置。
+
+<h2 id="exercises">究竟有什么直接通过？</h2>
+
+1. 加法恒等块的F恒为零时，H(x)是什么？
+
+**答案1：** 在任何加法后操作之前，为x。
+
+2. 玩具拟合更新五次后的系数与损失是什么？
+
+**答案2：** a=31/128，损失17/65536。
+
+3. 为什么本例b=1初始化的可学习跳连模型，与固定跳连轨迹相同？
+
+**答案3：** 对称性使b梯度为零，且两者有相同初始函数和a。
+
+4. 某点F(x)=0，就意味着该点JF(x)=0吗？
+
+**答案4：** 不意味着。例如F(x)=10x在零点输出为零，导数却为十。
+
+<h2 id="research">参数化与传播分析回答不同问题</h2>
+
+原ResNet论文提供修正形式及投影选项，后续恒等映射论文明确传播假设。本篇基函数拟合、匹配比较、投影算术与局部范数界为原创教学计算，没有复现两篇论文的图像实验或复制架构代码。
+
+继续阅读[跳跃连接与梯度流](/zh/catalogue/?q=skip-connections#skip-connections)，观察路径导数之和与抵消；决定如何启动残差分支前，再读[参数初始化](/zh/catalogue/?q=initialization#initialization)。

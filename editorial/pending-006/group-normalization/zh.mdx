@@ -1,0 +1,136 @@
+---
+{"topic": "group-normalization", "locale": "zh", "title": "组归一化：定义通道的邻域", "description": "展开组统计量、仿射共享、样本独立性及匹配层归一化的准确条件。", "kind": "concept", "level": "intermediate", "sources": ["wu-groupnorm-2018", "pytorch-groupnorm-2-8", "pytorch-layernorm-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">固定这条样本，选择它的通道邻居</h2>
+
+图像可能有几百个特征通道，训练batch却只有一张图。组归一化在这张图内部计算统计量：把通道分组，每组汇集组内通道及空间位置的值。同批另一张图不参与它的均值。
+
+[Wu与He的2018年论文第3节](https://www.ecva.net/papers/eccv_2018/papers_ECCV/papers/Yuxin_Wu_Group_Normalization_ECCV_2018_paper.pdf)通过索引集合定义分组。固定的[PyTorch 2.8 GroupNorm文档](https://docs.pytorch.org/docs/2.8/generated/torch.nn.GroupNorm.html)要求组数整除通道数，使用有偏方差，每个通道学习一个尺度与偏移；训练和评估都用当前输入统计量。
+
+这里的组是指定的划分，不是自动发现相似通道的聚类算法；前一层也不必使用分组卷积。
+
+<h2 id="theory">列出一个组里有哪些值</h2>
+
+输入形状为(N,C,S)，S把空间位置展平。令G整除C，c与s为从零开始的通道和空间索引。样本n、第g组的归一化集合是：
+
+$$
+\mathcal S_{n,g}=\{(n,c,s):gC/G\le c<(g+1)C/G,\ 0\le s<S\},
+\qquad m=|\mathcal S_{n,g}|=(C/G)S.
+$$
+
+这个集合只包含一条样本；每组包含当前布局下相邻的若干通道及全部S个位置。跨组边界重排通道，会改变操作，除非分组与参数也作对应调整。
+
+对通道c所在的组，计算：
+
+$$
+\mu_{n,g}=\frac1m\sum_{i\in\mathcal S_{n,g}}x_i,\quad
+v_{n,g}=\frac1m\sum_{i\in\mathcal S_{n,g}}(x_i-\mu_{n,g})^2,\quad
+y_{n,c,s}=\gamma_c\frac{x_{n,c,s}-\mu_{n,g}}{\sqrt{v_{n,g}+\epsilon}}+\beta_c.
+$$
+
+组内共享均值、方差，γ和β仍按通道区分；同组两个通道经过仿射变换后，输出均值不必相同。方差分母为m，这里没有更新运行总体估计。
+
+### 一组、两组、四组
+
+本例一条样本有四个通道，各两个位置：(0,2)、(4,6)、(10,12)、(14,16)。分成两组，均值为3、13，方差都是5；取ε=4，分母就是3，两组归一化后都为(−1,−1/3,1/3,1)。
+
+只有一组，八个数共用均值8、方差30；四组时，每个通道只用自己的空间均值(1,5,11,15)，方差都是1。改变G会改变哪些偏移与对比被保留，不只是改变速度。
+
+### 一组什么时候等于层归一化？
+
+仿射变换前，一组与对完整(C,S)切片做层归一化使用相同的值。计入仿射变换后，等价需要：
+
+$$
+\operatorname{GN}_{G=1}(x;\gamma_c,\beta_c)
+=\operatorname{LN}_{(C,S)}(x;\Gamma_{c,s},B_{c,s})
+\quad\text{if}\quad
+\Gamma_{c,s}=\gamma_c,\ B_{c,s}=\beta_c
+$$
+
+式中if表示所需条件，并假设ε和方差约定相同。GroupNorm有2C个仿射参数，一般的LayerNorm(C,S)有2CS个；后者不受约束的逐位置参数未必匹配前者的通道共享变换。G=C时，GroupNorm使用逐样本、逐通道的空间统计量，与实例归一化的统计范围相同；比较API时，状态和仿射选项仍要对应。
+
+<h2 id="implementation">把组统计量直接返回</h2>
+
+完整Python 3.12 / NumPy 1.26.4示例明确遍历样本和组，处理N乘C乘S张量，返回组均值与方差；仿射参数只沿样本和空间轴广播。S可以表示展平的图像网格，但程序没有卷积或图像加载。
+
+```python
+import numpy as np
+
+
+def groupnorm(x, groups, gamma, beta, eps=1e-5):
+    x=np.array(x,dtype=np.float64,copy=True)
+    if x.ndim!=3 or not 0<x.size<=4096 or any(d==0 for d in x.shape):raise ValueError('bounded nonempty N,C,S tensor required')
+    n,c,s=x.shape
+    if type(groups) is not int or not 1<=groups<=c or c%groups:raise ValueError('group count must divide channels')
+    gamma,beta=[np.array(v,dtype=np.float64,copy=True) for v in (gamma,beta)]
+    if gamma.shape!=(c,) or beta.shape!=(c,):raise ValueError('one affine pair per channel required')
+    if any(not np.isfinite(v).all() or np.any(np.abs(v)>1000) for v in (x,gamma,beta)):raise ValueError('finite bounded entries required')
+    if type(eps) not in (int,float) or not np.isfinite(eps) or not 1e-12<=eps<=1000:raise ValueError('bounded positive epsilon required')
+    width=c//groups;out=np.empty_like(x);means=np.empty((n,groups));variances=np.empty_like(means)
+    for sample in range(n):
+        for group in range(groups):
+            start=group*width;stop=start+width
+            block=x[sample,start:stop,:];mean=block.mean();var=((block-mean)**2).mean()
+            out[sample,start:stop,:]=(block-mean)/np.sqrt(var+eps)
+            means[sample,group]=mean;variances[sample,group]=var
+    return out*gamma[None,:,None]+beta[None,:,None],means,variances
+
+
+if __name__=='__main__':
+    x=np.array([[[0,2],[4,6],[10,12],[14,16]]],dtype=float)
+    for groups in (1,2,4):
+        y,m,v=groupnorm(x,groups,[1,1,1,1],[0,0,0,0],eps=4)
+        print('groups:',groups,'means:',m.tolist(),'variances:',v.tolist())
+        print('output:',np.round(y,6).tolist())
+    affine=groupnorm(x,2,[1,2,1,2],[0,1,0,1],eps=4)[0]
+    print('per-channel affine output:',np.round(affine,6).tolist())
+```
+
+实际输出，显示时舍入：
+
+```text
+groups: 1 means: [[8.0]] variances: [[30.0]]
+output: [[[-1.371989, -1.028992], [-0.685994, -0.342997], [0.342997, 0.685994], [1.028992, 1.371989]]]
+groups: 2 means: [[3.0, 13.0]] variances: [[5.0, 5.0]]
+output: [[[-1.0, -0.333333], [0.333333, 1.0], [-1.0, -0.333333], [0.333333, 1.0]]]
+groups: 4 means: [[1.0, 5.0, 11.0, 15.0]] variances: [[1.0, 1.0, 1.0, 1.0]]
+output: [[[-0.447214, 0.447214], [-0.447214, 0.447214], [-0.447214, 0.447214], [-0.447214, 0.447214]]]
+per-channel affine output: [[[-1.0, -0.333333], [1.666667, 3.0], [-1.0, -0.333333], [1.666667, 3.0]]]
+```
+
+两组时，取γ=(1,2,1,2)、β=(0,1,0,1)，通道1、3变为(5/3,3)，通道0、2仍是(−1,−1/3)。共享统计量没有强迫仿射参数共享。
+
+测试核对三种组数的字面统计，将一组结果与另行计算的整片归一化比较，并验证逐通道仿射广播。改变另一条样本或另一个组，第一组结果不变；还覆盖不能整除、形状错误、非有限输入、零ε及单元素常数组。计算和输出空间为O(NCS)，组统计量空间O(NG)，仿射参数空间O(C)。
+
+<h2 id="limitations">统计量独立，不代表训练运行相同</h2>
+
+只改变batch大小，不会改变该层逐样本的归一化；但仍可能改变梯度估计、更新次数或网络其他层。因此，相同GroupNorm操作不保证不同batch大小下有相同优化器轨迹或准确率。
+
+大组汇集更多值，但也消除了范围更广的共享偏移；小组分别对各子集中心化，移除组均值之间的差异，也可能没有足够数值形成有用归一化。组内只有一个值时，中心化后为零，输出等于该通道偏置。本篇数学教学实现允许这个情形，框架可能另有输入检查。
+
+空间填充也会参与这里的统计；若要忽略填充，需要另外定义掩码规则。原论文的小batch结果对应特定架构、数据和训练条件；本例没有复现那些测量，也不建立普遍最优组数。
+
+<h2 id="exercises">多少个值参与一次统计？</h2>
+
+1. C=4、S=2、G=2时，每组统计量由几个值计算？
+
+**答案1：** 四个，来自一条样本的两个通道、两个位置。
+
+2. 本例两组的均值是多少？
+
+**答案2：** 三与十三。
+
+3. G=1包含仿射参数时，是否总等于任意LayerNorm(C,S)？
+
+**答案3：** 不是。LayerNorm的仿射参数必须沿空间位置共享，才能匹配GroupNorm的逐通道参数。
+
+4. 一组只有一个值时会怎样？
+
+**答案4：** 中心化后为零，输出为仿射偏置。
+
+<h2 id="research">用索引集合比较归一化家族</h2>
+
+原论文提供组索引公式，并联系两个极端与已有方法；固定API明确仿射与方差约定。本篇循环实现、字面张量及等价检查均为原创，没有复制论文插图、TensorFlow代码片段或训练模型。
+
+用[层归一化](/zh/catalogue/?q=layer-normalization#layer-normalization)比较末尾轴选择，用[批归一化](/zh/catalogue/?q=batch-normalization#batch-normalization)比较跨样本统计与运行状态。所选数值、分母、ε、仿射共享及评估行为应一起核对。

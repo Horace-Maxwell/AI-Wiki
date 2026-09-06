@@ -1,6 +1,13 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["ronneberger-unet-2015", "U-Net: Convolutional Networks for Biomedical Image Segmentation — arXiv1505.04597v1", "Olaf Ronneberger; Philipp Fischer; Thomas Brox", "https://arxiv.org/pdf/1505.04597v1", "paper", 2015, "2026-09-06", undefined],
+  ["he-identity-mappings-2016", "Identity Mappings in Deep Residual Networks — arXiv1603.05027v3", "Kaiming He; Xiangyu Zhang; Shaoqing Ren; Jian Sun", "https://arxiv.org/pdf/1603.05027v3", "paper", 2016, "2026-09-06", undefined],
+  ["he-resnet-cvpr-2016", "Deep Residual Learning for Image Recognition", "Kaiming He; Xiangyu Zhang; Shaoqing Ren; Jian Sun", "https://www.cv-foundation.org/openaccess/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf", "paper", 2016, "2026-09-06", undefined],
+  ["pytorch-groupnorm-2-8", "GroupNorm — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.GroupNorm.html", "documentation", undefined, "2026-09-06", undefined],
+  ["wu-groupnorm-2018", "Group Normalization", "Yuxin Wu; Kaiming He", "https://www.ecva.net/papers/eccv_2018/papers_ECCV/papers/Yuxin_Wu_Group_Normalization_ECCV_2018_paper.pdf", "paper", 2018, "2026-09-06", undefined],
+  ["pytorch-layernorm-2-8", "LayerNorm — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.LayerNorm.html", "documentation", undefined, "2026-09-06", undefined],
+  ["ba-layernorm-2016", "Layer Normalization — arXiv1607.06450v1", "Jimmy Lei Ba; Jamie Ryan Kiros; Geoffrey E. Hinton", "https://arxiv.org/pdf/1607.06450v1", "paper", 2016, "2026-09-06", undefined],
   ["santurkar-batchnorm-2018", "How Does Batch Normalization Help Optimization?", "Shibani Santurkar; Dimitris Tsipras; Andrew Ilyas; Aleksander Madry", "https://papers.nips.cc/paper_files/paper/2018/hash/905056c1ac1dad141560467e0a99e1cf-Abstract.html", "paper", 2018, "2026-09-06", undefined],
   ["pytorch-batchnorm-2-8", "BatchNorm1d — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.BatchNorm1d.html", "documentation", undefined, "2026-09-06", undefined],
   ["ioffe-batchnorm-2015", "Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift", "Sergey Ioffe; Christian Szegedy", "https://proceedings.mlr.press/v37/ioffe15.pdf", "paper", 2015, "2026-09-06", undefined],

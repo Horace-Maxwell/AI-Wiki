@@ -1,0 +1,127 @@
+---
+{"topic":"layer-normalization","locale":"zh","title":"层归一化：选择统计量的范围","description":"对比逐特征与时间特征联合归一化、仿射形状、样本局部性及中心化移除的信息。","kind":"concept","level":"intermediate","sources":["ba-layernorm-2016","pytorch-layernorm-2-8"],"version":1,"review":"checked","reviewRecord":"layer-normalization","reviewedAt":"2026-09-06","reviewMethod":"Codex single-agent authored technical review: cited primary-source scope, explicit assumptions, original calculations and counterexamples, runnable tests and bilingual review; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">归一化一个token，还是整段序列？</h2>
+
+张量形状是(2, 2, 3)：两条样本、两个时间位置、三个特征。“做层归一化”仍没说完整。只归一化最后的特征轴，每个token有自己的统计量；归一化最后两个轴，两个时间位置就共享统计量。两种操作都能通过LayerNorm接口表达，做的事却不同。
+
+[Ba、Kiros与Hinton的2016年论文第3节](https://arxiv.org/pdf/1607.06450v1)对单条训练样本的一层隐藏单元计算统计量，循环形式则在每个时间步分别计算。固定的[PyTorch 2.8 LayerNorm文档](https://docs.pytorch.org/docs/2.8/generated/torch.nn.LayerNorm.html)通过`normalized_shape`指定最后若干维，并使用逐元素仿射参数；训练和评估都从当前输入计算统计量。
+
+<h2 id="theory">归约轴决定操作的含义</h2>
+
+固定所选末尾轴之外的索引，把这一片数据展成长度D的向量x，归一化为：
+
+$$
+\mu=\frac1D\sum_{j=1}^D x_j,\qquad
+v=\frac1D\sum_{j=1}^D(x_j-\mu)^2,\qquad
+y_j=\gamma_j\frac{x_j-\mu}{\sqrt{v+\epsilon}}+\beta_j.
+$$
+
+方差除以D，不作样本估计修正。当前切片提供均值和方差，不需要运行平均；只要没有把batch轴归约进去，同批另一条样本就不能改变这个操作的输出。
+
+对(N,T,D)，只归约D，统计量属于每个“样本、时间”对；归约T、D，统计量只按样本区分。这也决定仿射参数的数量：
+
+$$
+\mathrm{shape}=(D)\Rightarrow 2D\ \mathrm{parameters},\qquad
+\mathrm{shape}=(T,D)\Rightarrow 2TD\ \mathrm{parameters}.
+$$
+
+式中parameters指参数个数，二倍来自γ和β。第一种选择在所有时间位置共享同一组特征参数；第二种允许各位置有不同参数，并要求末尾形状符合配置。两种数量都不依赖batch大小。
+
+本例第一条样本的两个token是(1,2,3)和(11,12,13)。只按特征归一化，均值为2、12，方差都为2/3；两个轴一起归约，均值为7、方差77/3。逐token中心化会消除它自身的偏移，联合中心化则保留它相对另一token的位置。
+
+### 哪些信息被移除了？
+
+记zε(x)为应用γ、β前的归一化向量。对标量偏移c和正缩放a：
+
+$$
+z_\epsilon(x+c\mathbf1)=z_\epsilon(x),\qquad
+z_\epsilon(ax+c\mathbf1)
+=\frac{a\sqrt{v+\epsilon}}{\sqrt{a^2v+\epsilon}}z_\epsilon(x).
+$$
+
+中心化消除了偏移，方差随a²缩放，因此得到第二式。ε为正时，任意正缩放不是严格不变的；归一化经验方差为v/(v+ε)。常数切片的方差为零、输出为β。尤其是只有一个特征时，输入值总会在中心化时消失。层归一化不是对任意输入都可逆的缩放。
+
+<h2 id="implementation">换一个归约轴，检查结果</h2>
+
+完整程序使用Python 3.12和NumPy 1.26.4，明确接收并检查末尾形状，排除batch轴，保留归约维度以便广播；γ、β的形状必须与归一化形状完全一致。输入为小型有限张量，ε有严格正下界。程序返回新输出和统计量，没有训练/评估开关，因为该操作没有运行状态分支。
+
+```python
+import numpy as np
+
+
+def layernorm(x, shape, gamma, beta, eps=1e-5):
+    x=np.array(x,dtype=np.float64,copy=True)
+    if not 2<=x.ndim<=4 or not 0<x.size<=4096 or any(d==0 for d in x.shape):raise ValueError('bounded nonempty tensor required')
+    if not isinstance(shape,tuple) or not 1<=len(shape)<x.ndim or any(type(d) is not int or d<1 for d in shape):raise ValueError('positive trailing shape excluding batch axis required')
+    if x.shape[-len(shape):]!=shape:raise ValueError('normalized shape must match trailing dimensions')
+    gamma,beta=[np.array(v,dtype=np.float64,copy=True) for v in (gamma,beta)]
+    if gamma.shape!=shape or beta.shape!=shape:raise ValueError('affine arrays must match normalized shape')
+    if any(not np.isfinite(v).all() or np.any(np.abs(v)>1000) for v in (x,gamma,beta)):raise ValueError('finite bounded entries required')
+    if type(eps) not in (int,float) or not np.isfinite(eps) or not 1e-12<=eps<=1000:raise ValueError('bounded positive epsilon required')
+    axes=tuple(range(x.ndim-len(shape),x.ndim))
+    mean=x.mean(axis=axes,keepdims=True)
+    var=((x-mean)**2).mean(axis=axes,keepdims=True)
+    return gamma*(x-mean)/np.sqrt(var+eps)+beta,mean,var
+
+
+if __name__=='__main__':
+    x=np.array([[[1,2,3],[11,12,13]],[[2,4,6],[4,8,12]]],dtype=float)
+    y,mean,var=layernorm(x,(3,),[2,1,.5],[0,1,-1],eps=1/3)
+    print('last-feature output:',np.round(y,6).tolist())
+    print('last-feature means:',mean[...,0].tolist())
+    _,wide_mean,wide_var=layernorm(x,(2,3),np.ones((2,3)),np.zeros((2,3)),eps=1/3)
+    print('time-feature means:',wide_mean[:,0,0].tolist())
+    print('time-feature variances:',np.round(wide_var[:,0,0],6).tolist())
+    singleton=layernorm([[7]],(1,),[3],[2])[0]
+    print('one-feature output:',singleton.tolist())
+```
+
+实际输出：
+
+```text
+last-feature output: [[[-2.0, 1.0, -0.5], [-2.0, 1.0, -0.5]], [[-2.309401, 1.0, -0.42265], [-2.412091, 1.0, -0.396977]]]
+last-feature means: [[2.0, 12.0], [4.0, 8.0]]
+time-feature means: [7.0, 6.0]
+time-feature variances: [25.666667, 10.666667]
+one-feature output: [[2.0]]
+```
+
+前两个token取ε=1/3后分母为1，γ=(2,1,1/2)、β=(0,1,−1)，两者输出均为(−2,1,−1/2)。第二条样本的token方差更大，分母不同。时间与特征联合归约时，两条样本均值为7、6，方差为77/3、32/3。
+
+测试核对字面统计与输出，通过改变另一条样本或另一token检查局部性，并数值核对偏移与缩放恒等式。常数切片、单特征、错误末尾形状和非有限输入另行检查。计算和输出空间都与张量元素数成正比；仿射参数空间与归一化维度乘积成正比。
+
+<h2 id="limitations">样本独立性只描述当前操作</h2>
+
+本实现的层归一化不混合样本，但周围网络仍可能有依赖batch的损失或层，整个训练流程未必按样本独立。同样，逐token归一化不妨碍其他位置的注意力或循环操作混合时间信息。
+
+跨时间归一化时，如果切片同时包含过去与未来，就会混合二者的数值。因果模型必须选择符合信息边界的轴；填充位置也可能影响联合切片，需要明确处理。本程序没有实现掩码、变长联合归一化或因果注意力模型。
+
+与其他归一化层比较时，逐元素γ、β不可忽略。被归一化的值集合相同，但仿射参数共享方式不同，仍不等价。比较[组归一化](/zh/wiki/group-normalization/)前，要先固定这两项。
+
+原论文报告了所研究模型中的改善；本次数值审计检查操作和信息损失，不验证收敛速度，也不证明它普遍优于批归一化。
+
+<h2 id="exercises">哪些数共用一个分母？</h2>
+
+1. 第一条样本只归一化三个特征，均值分别是多少？
+
+**答案1：** 二与十二，每个token各一个均值。
+
+2. 时间和特征一起归一化时，该样本的均值是多少？
+
+**答案2：** 七。
+
+3. 形状(3,)和(2,3)分别需要多少仿射参数？
+
+**答案3：** 六个与十二个。
+
+4. 一个特征的切片输出什么？
+
+**答案4：** β，因为中心化输入和方差都为零。
+
+<h2 id="research">看清归约轴，不只看层名</h2>
+
+论文提供逐样本公式和循环模型动机，固定API提供末尾轴及仿射形状约定。本篇张量、轴对比、不变性计算及测试为原创，没有复刻框架实现或论文基准。
+
+阅读[批归一化](/zh/wiki/batch-normalization/)，了解训练时跨样本的统计量；改变数据布局前，再读[张量形状](/zh/wiki/tensors/)。形状合法，仍可能表达错误的统计比较。
