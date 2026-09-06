@@ -20,3 +20,9 @@
 - Caruana多任务论文：https://www.cs.cornell.edu/~caruana/mlj97.pdf，先核对共享表示、相关任务与实验边界。
 - Pan/Yang迁移综述：https://home.cse.ust.hk/~qyang/Docs/2009/tkde_transfer_learning.pdf，检索页显示accepted/future issue稿，不把路径2009当最终期刊年份。
 - Sugiyama/Krauledat/Müller2007 IWCV：https://www.jmlr.org/beta/papers/v8/sugiyama07a.html，JMLR8(35):985–1005。摘要明确P(X)变、P(Y|X)不变；正文尚待读，不照搬“唯一可用方法”等特定语境结论。
+
+2026-09-06第三组完成更新：四篇已正式出版，全站262主题/524正文。多标签采用作者综述及固定scikit-learn1.7指标文档；多任务用Caruana原文和原创耦合均值风险；迁移用Pan/Yang接收稿及Yosinski固定v1；领域自适应用Sugiyama2007原文的已知比值假设与原创条件漂移反例。Ben-David2010作者页定位ML10.pdf但访问失败，未冒称读到原文。
+
+下一组按清单：artificial-neuron、multilayer-perceptron、universal-approximation、sigmoid-tanh。避免重复已发表perceptron与历史卷：人工神经元讲仿射、偏置、激活与生物类比边界；MLP讲层组合、形状、参数和非线性表示；通用逼近写清存在定理的域/范数/激活假设，不许偷换成训练保证；sigmoid/tanh讲稳定求值、导数与饱和，和后续ReLU、GELU/SiLU分开。来源与算例仍待准备。
+
+下一组来源准备：已有source id d2l-activation-functions指向https://d2l.ai/chapter_multilayer-perceptrons/mlp.html，可复用但需读当前适用段落；另定位Deep Learning第6章https://www.deeplearningbook.org/contents/mlp.html。Cybenko原始论文扫描在大学课程托管https://web.njit.edu/~usman/courses/cs675_fall20/10.1.1.441.7873.pdf，当前只实读检索提供的首页：MCSS1989,2:303–314，收到1988-10-21、修订1989-02-17；不能混作发表日。连续sigmoidal、单位立方体上的连续函数、一隐层有限和的密度结论已定位，定理正文与证明仍待实读。不要用有限网格测试冒称证明任意连续函数的统一逼近。

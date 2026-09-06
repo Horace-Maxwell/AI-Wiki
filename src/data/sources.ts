@@ -1,6 +1,12 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["sugiyama-iwcv-2007", "Covariate Shift Adaptation by Importance Weighted Cross Validation", "Masashi Sugiyama; Matthias Krauledat; Klaus-Robert Müller", "https://www.jmlr.org/papers/volume8/sugiyama07a/sugiyama07a.pdf", "paper", 2007, "2026-09-06", undefined],
+  ["yosinski-transfer-features-v1", "How transferable are features in deep neural networks? — arXiv v1", "Jason Yosinski; Jeff Clune; Yoshua Bengio; Hod Lipson", "https://arxiv.org/pdf/1411.1792v1", "paper", 2014, "2026-09-06", undefined],
+  ["pan-yang-transfer-manuscript", "A Survey on Transfer Learning — accepted author manuscript", "Sinno Jialin Pan; Qiang Yang", "https://home.cse.ust.hk/~qyang/Docs/2009/tkde_transfer_learning.pdf", "paper", undefined, "2026-09-06", undefined],
+  ["caruana-multitask-1997", "Multitask Learning", "Rich Caruana", "https://www.cs.cornell.edu/~caruana/mlj97.pdf", "paper", 1997, "2026-09-06", undefined],
+  ["sklearn-f1-1-7", "f1_score — scikit-learn1.7 documentation", "scikit-learn developers", "https://scikit-learn.org/1.7/modules/generated/sklearn.metrics.f1_score.html", "documentation", undefined, "2026-09-06", undefined],
+  ["zhang-zhou-multilabel-review", "A Review on Multi-Label Learning Algorithms — author manuscript", "Min-Ling Zhang; Zhi-Hua Zhou", "https://www.lamda.nju.edu.cn/publication/tkde13rev.pdf", "paper", 2014, "2026-09-06", undefined],
   ["hanneke-active-theory-v1-1", "Theory of Active Learning — Version1.1, September22,2014", "Steve Hanneke", "https://web.ics.purdue.edu/~hanneke/docs/active-survey/active-survey.pdf", "paper", 2014, "2026-09-06", undefined],
   ["burges-ranking-overview-2010", "From RankNet to LambdaRank to LambdaMART: An Overview", "Christopher J. C. Burges", "https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/MSR-TR-2010-82.pdf", "paper", 2010, "2026-09-06", undefined],
   ["ranknet-2005", "Learning to Rank using Gradient Descent", "Chris Burges; Tal Shaked; Erin Renshaw; Ari Lazier; Matt Deeds; Nicole Hamilton; Greg Hullender", "https://www.microsoft.com/en-us/research/wp-content/uploads/2005/08/icml_ranking.pdf", "paper", 2005, "2026-09-06", undefined],

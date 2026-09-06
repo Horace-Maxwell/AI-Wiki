@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "domain-adaptation": ["importance-sampling", "generalization"],
+  "transfer-learning": ["linear-regression", "gradient-descent"],
+  "multi-task-learning": ["bias-variance", "regularization"],
+  "multi-label-learning": ["bernoulli-binomial"],
   "active-learning": ["supervised-learning", "conditional-probability"],
   "learning-to-rank": ["logistic-regression", "gradient-descent"],
   "survival-analysis": ["conditional-probability", "likelihood"],
@@ -258,6 +262,11 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["domain-adaptation", "sampling-bias"],
+  ["transfer-learning", "domain-adaptation"],
+  ["multi-task-learning", "transfer-learning"],
+  ["multi-label-learning", "logistic-regression"],
+  ["multi-label-learning", "multi-task-learning"],
   ["learning-to-rank", "information-retrieval"],
   ["learning-to-rank", "ranking-metrics"],
   ["survival-analysis", "causal-inference"],

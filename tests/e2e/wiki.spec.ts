@@ -607,6 +607,43 @@ test('semi-supervised, survival, ranking and active learning chapters preserve b
   expect(errors).toEqual([]);
 });
 
+test('multi-label, multi-task and transfer chapters preserve bilingual reading and executable examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["multi-label-learning", "不需要；加法风险取决于边缘概率。", 3], ["multi-task-learning", "两个拟合均值的平均。", 3], ["transfer-learning", "源表示只保留第一坐标。", 3], ["domain-adaptation", "目标标签机制改变，尽管输入比例相同。", 3]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'multi-label-learning') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-multi-label-learning-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'transfer-learning') await page.screenshot({ path: '/tmp/ai-wiki-transfer-learning-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('binary relevance');
+  await page.locator('.search-results a[href="/zh/wiki/multi-label-learning/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/multi-label-learning\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/bernoulli-binomial/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/bernoulli-binomial\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
