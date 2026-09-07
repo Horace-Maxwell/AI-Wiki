@@ -1015,3 +1015,10 @@ Browser plugin not available，沿用仓库Playwright。流程为六题中文→
 保全以f90b55659eed2271e119e02b3f20dab52654392e为基线：3098旧跟踪文件均在，444旧审校/目标、421旧别名、836旧来源、210旧事件保持原语义，旧先修/关联/测验保留。前期preflight-009i原型完整保留并标注历史阶段，正式内容不依赖临时路径。上批精确CI34141672043已成功，新提交另核CI，不套用旧绿灯。
 
 009i终检：最后文案构建完成后再次运行链接和同组浏览器测试，970HTML/2674公式通过，整组1测试4.7秒通过（含GoogleNet大小写查询）。最终桌面图像分类1536宽与手机ResNet390宽分别HTTP200、标题/h1正确、scrollWidth等于视口宽，console warning/error和pageerror均为空；实际查看这两张最终截图。4323实时图像分类页HTTP200，无重启、无新标签。
+
+
+## 2026-09-07：元指导复核与第10批研究预检
+
+确认AGENTS.md与docs/governance登记的16份元指导、65个本地链接、命令和目标一致；validate:guidance通过，test:guidance的4项测试通过。固定版本Humanizer及Humanizer-zh来源与MIT许可仍保存在vendor/editorial；未更新上游或执行外部代码。
+
+第10批仅新增DenseNet研究和NumPy预检，7项测试通过；一次独立手算表漏计第三过渡层BN的1,024个参数已修正，详见research/010-densenet-preparation.md。未新增正文、Source、review或完成计数；新程序位于editorial/pending-010/preflight-010a，不冒充已发表示例。第九批出版提交e553a80的远端CI在本记录写入时仍运行，必须按准确SHA另查结果。
