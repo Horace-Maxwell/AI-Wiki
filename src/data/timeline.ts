@@ -12,6 +12,10 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "resnet-cvpr-paper-2016": ["vision", "learning"],
+  "inception-cvpr-paper-2015": ["vision", "learning"],
+  "vgg-iclr-paper-2015": ["vision", "learning"],
+  "lenet5-document-recognition-paper-1998": ["vision", "learning"],
   "dalal-triggs-hog-paper-2005": ["vision"],
   "zhang-planar-calibration-report-1998": ["vision"],
   "harris-stephens-corner-response-1988": ["vision"],
@@ -223,6 +227,10 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2016, "resnet-cvpr-paper-2016", "ResNet论文报告残差学习与退化对照", "The ResNet paper reports residual learning and degradation comparisons", "CVPR2016论文把残差参数化与较深普通网络的训练退化对照，区分基本/瓶颈块及投影方案；其2015竞赛结果与2016论文年份分别处理。", "The CVPR 2016 paper compares residual parameterization with training degradation in deeper plain networks, distinguishing basic/bottleneck blocks and projection choices. Its 2015 competition result is separate from the 2016 paper year.", ["resnet"], ["he-resnet-cvpr2016-architecture-method"], "research"],
+  [2015, "inception-cvpr-paper-2015", "Inception论文记录并行分支与降维", "The Inception paper documents parallel branches and reduction", "CVPR2015论文描述1×1降维、多空间分支及GoogLeNet辅助训练头；记录的是2014竞赛工作后的论文，不宣称所有后续Inception版本相同。", "The CVPR 2015 paper describes 1-by-1 reduction, multiple spatial branches and GoogLeNet auxiliary training heads. It follows the 2014 competition work; later Inception versions are not assumed identical.", ["inception"], ["szegedy-inception-cvpr2015-method"], "research"],
+  [2015, "vgg-iclr-paper-2015", "VGG会议论文比较小核与深度", "The VGG conference paper compares small filters and depth", "ICLR2015作者论文列出D/E等配置、讨论小滤波器堆叠与训练条件；研究包含2014年竞赛工作，不把会议年份当成模型思想第一次出现。", "The ICLR 2015 author paper lists configurations including D/E and discusses small-filter stacks and training. It includes 2014 competition work; the conference year is not treated as the first appearance of the ideas.", ["vgg"], ["simonyan-zisserman-vgg-2015-method"], "research"],
+  [1998, "lenet5-document-recognition-paper-1998", "文档识别论文详细说明LeNet-5", "The document-recognition paper details LeNet-5", "1998年11月作者稿说明部分连接的C3、可训练下采样、84维表示及RBF/竞争损失；这是论文整理日期，不把LeNet家族的起点移到1998年。", "The November 1998 author paper details sparse C 3, learned subsampling, an 84-dimensional representation and RBF/competitive loss. This records the paper, not the origin of the whole LeNet family.", ["lenet", "lecun"], ["lecun-lenet5-1998-architecture-method"], "research", "1998-11"],
   [2005, "dalal-triggs-hog-paper-2005", "Dalal与Triggs研究行人检测的梯度直方图", "Dalal and Triggs study gradient histograms for human detection", "2005年论文比较梯度、方向投票及局部块归一化，并把特征与分类器结合。3780维是所述64×128默认配置的结果，不等于所有HOG定义。", "The 2005 paper studies gradients, orientation voting and local block normalization together with a classifier. The 3780 dimensions follow from its stated 64-by-128 default configuration, not every HOG definition.", ["hog"], ["dalal-triggs-2005-hog-method"], "research"],
   [1998, "zhang-planar-calibration-report-1998", "Zhang技术报告讨论平面图案相机标定", "Zhang’s technical report discusses planar-pattern camera calibration", "MSR-TR-98-71题头日期为1998年12月2日，并列出后续修正；此处记录报告版本，不把它当作2000年期刊排版或宣称本项目复现全部实验。", "MSR-TR-98-71 is dated December 2,1998 and lists later corrections. This event records the report version, not the 2000 journal layout or a reproduction of all its experiments.", ["image-formation"], ["zhang-calibration-tr98-71-model"], "research", "1998-12-02"],
   [1988, "harris-stephens-corner-response-1988", "Harris与Stephens连接局部变化和角点响应", "Harris and Stephens connect local change to corner response", "1988年会议论文从局部窗口变化及特征值解释平坦、边缘和角点，提出行列式与迹构成的响应；响应图与完整角点选择过程分开。", "The 1988 conference paper uses local-window change and eigenvalues to distinguish flat, edge and corner regions, with a determinant/trace response. A response map is distinct from the complete point-selection process.", ["edges-corners"], ["harris-stephens-1988-method"], "research"],

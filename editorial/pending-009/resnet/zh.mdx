@@ -1,0 +1,159 @@
+---
+{"topic": "resnet", "locale": "zh", "title": "ResNet：残差块与优化", "description": "实现基本块与瓶颈块，检查捷径维度和归一化，并检验恒等路径的保证边界。", "kind": "concept", "level": "intermediate", "sources": ["he-resnet-cvpr2016-architecture-method", "d2l-103-resnet-method"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">先看一个实验</h2>
+
+把残差分支设为零，整个块就变成恒等映射了吗？在原始加法后激活的形式中，输出是ReLU(x)。非负输入时它等于x，负值则被截掉。讲解时必须同时考虑捷径和它周围的激活。
+
+ResNet以捷径为参照重新参数化变换。2016年论文处理的是退化问题：某些更深的普通网络，训练误差反而高于较浅网络。这与仅凭验证结果变差就诊断过拟合不同。作者还报告了特定批归一化对照中正常的梯度范数，因此不能把解释缩成“所有深网络都因梯度消失而失败”。[Deep Residual Learning for Image Recognition — architecture and comparison passages](https://www.cv-foundation.org/openaccess/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf)
+
+下面实现基本残差块和瓶颈块，包括改变形状的捷径及推理模式归一化。例子检验局部计算和梯度，不是训练好的ImageNet网络。
+
+<h2 id="theory">模型与假设</h2>
+
+令F为可学习残差分支，S为捷径，本篇考察的加法后激活形式是：
+
+$$y=\operatorname{ReLU}(F(x)+S(x)).$$
+
+恒等捷径满足$S(x)=x$。空间尺寸或通道宽度变化时，捷径必须把x变成与残差分支完全相同的形状，1×1带步幅投影是一种选择。论文比较了无额外参数的维度处理、仅维度变化时投影、以及处处投影，它们是不同配置。[Deep Residual Learning for Image Recognition — architecture and comparison passages](https://www.cv-foundation.org/openaccess/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf)
+
+基本块先做3×3卷积、BN、ReLU，再做3×3卷积与BN，然后相加；瓶颈块则采用1×1、3×3、1×1，在空间算子周围压缩并恢复通道。最终激活位于加法之后。本代码把指定步幅放在残差路径首个卷积和投影上；若移到瓶颈的另一层，就形成另一种约定。
+
+可以从论文表格重建主路径深度。起始卷积和最终分类器额外贡献两层；这种命名口径不把BN、池化或独立捷径投影另外累加。
+
+| 模型 | 四阶段块数 | 每块卷积数 | 主路径计数 |
+|---|---|---:|---|
+|18|2,2,2,2|2|2+8×2=18|
+|34|3,4,6,3|2|2+16×2=34|
+|50|3,4,6,3|3|2+16×3=50|
+|101|3,4,23,3|3|2+33×3=101|
+|152|3,8,36,3|3|2+50×3=152|
+
+在这些ImageNet配置中，基本块各阶段输出为64、128、256、512通道，瓶颈块则为256、512、1024、2048。原表与基本块解释单独核对，不与后续家族变体混合。[Deep Residual Learning for Image Recognition — architecture and comparison passages](https://www.cv-foundation.org/openaccess/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf) [Dive into Deep Learning1.0.3 — resnet](https://d2l.ai/chapter_convolutional-modern/resnet.html)
+
+在避开ReLU拐点的激活区域内，令D为选择正预激活的对角矩阵，恒等捷径给出：
+
+$$J_y=D(J_F+I).$$
+
+恒等项提供直接导数路径，却不能证明处处都有非零梯度或优化总能成功。学习分支的导数可能抵消它，不活跃输出门也可能去掉它。典型的加法后激活堆栈中，前一ReLU常提供非负x，因此零残差在实际输入域内可以表现为恒等。
+
+程序的推理BN使用给定通道统计与仿射参数：
+
+$$\operatorname{BN}_{\mathrm{infer}}(a)=\gamma\frac{a-\mu}{\sqrt{v+\varepsilon}}+\beta,\qquad \varepsilon=10^{-5}.$$
+
+它不估计批均值，也不更新运行统计。本例投影路径同样使用归一化，所以推理变换可以是仿射，而不只是裸矩阵乘法。这些细节会影响数值和参数计数。
+
+<h2 id="implementation">完整小程序</h2>
+
+使用Python3.12与NumPy1.26.4。7×7四通道输入经过步幅二、八输出通道的基本块，再经过瓶颈块。新采样权重与默认运行统计使它成为数值演示。实际只执行选定的两个块；上面的表格不意味着程序训练或运行每个完整ResNet。
+
+```python
+import numpy as np
+
+EPS=1e-5
+
+def conv(image,weights,stride=1):
+    a,w=np.asarray(image,dtype=float),np.asarray(weights,dtype=float)
+    if a.ndim!=3 or w.ndim!=4 or w.shape[1]!=a.shape[2] or w.shape[2]!=w.shape[3] or w.shape[2]%2!=1:
+        raise ValueError('need compatible HWC input and odd square OIKK weights')
+    if type(stride) is not int or stride<1 or min(a.shape)<1 or min(w.shape)<1 or not np.isfinite(a).all() or not np.isfinite(w).all():
+        raise ValueError('invalid convolution values')
+    radius=w.shape[2]//2;a=np.pad(a,((radius,radius),(radius,radius),(0,0)))
+    windows=np.lib.stride_tricks.sliding_window_view(a,w.shape[2:],axis=(0,1))[::stride,::stride]
+    return np.einsum('hwcij,ocij->hwo',windows,w)
+
+def bn_inference(x,stats):
+    # Supplied running statistics; this is not training-mode batch normalization.
+    a=np.asarray(x,dtype=float);mean,var,gamma,beta=[np.asarray(v,dtype=float) for v in stats]
+    if a.ndim!=3 or min(a.shape)<1 or any(v.shape!=(a.shape[2],) for v in (mean,var,gamma,beta)):
+        raise ValueError('one BN value per output channel required')
+    if not all(np.isfinite(v).all() for v in (a,mean,var,gamma,beta)) or np.any(var<0):
+        raise ValueError('finite statistics and nonnegative variance required')
+    return (a-mean)/np.sqrt(var+EPS)*gamma+beta
+
+def init_block(cin,cout,stride=1,bottleneck=False,seed=23):
+    if any(type(n) is not int or n<1 for n in (cin,cout,stride)) or type(bottleneck) is not bool or (bottleneck and cout%4):
+        raise ValueError('positive widths/stride; bottleneck output must divide by four')
+    rng=np.random.default_rng(seed)
+    def layer(incoming,outgoing,k,s):
+        weights=rng.normal(size=(outgoing,incoming,k,k))*np.sqrt(2/(incoming*k*k))
+        stats=(np.zeros(outgoing),np.ones(outgoing),np.ones(outgoing),np.zeros(outgoing))
+        return weights,stats,s
+    kernels=(1,3,1) if bottleneck else (3,3)
+    widths=(cout//4,cout//4,cout) if bottleneck else (cout,cout)
+    layers=[];incoming=cin
+    for i,(k,outgoing) in enumerate(zip(kernels,widths)):
+        layers.append(layer(incoming,outgoing,k,stride if i==0 else 1));incoming=outgoing
+    shortcut=layer(cin,cout,1,stride) if cin!=cout or stride!=1 else None
+    return dict(layers=layers,shortcut=shortcut)
+
+def forward(image,block):
+    x=np.asarray(image,dtype=float);a=x
+    for i,(w,stats,stride) in enumerate(block['layers']):
+        a=bn_inference(conv(a,w,stride),stats)
+        if i<len(block['layers'])-1:a=np.maximum(a,0)
+    if block['shortcut'] is None:skip=x
+    else:
+        w,stats,stride=block['shortcut'];skip=bn_inference(conv(x,w,stride),stats)
+    if a.shape!=skip.shape:raise ValueError('shortcut and residual shapes must match exactly')
+    return np.maximum(a+skip,0)
+
+def parameter_count(block):
+    layers=block['layers']+([block['shortcut']] if block['shortcut'] is not None else [])
+    return sum(w.size+stats[2].size+stats[3].size for w,stats,stride in layers)
+
+if __name__=='__main__':
+    x=np.random.default_rng(6).normal(size=(7,7,4))
+    basic=init_block(4,8,stride=2);y=forward(x,basic)
+    bottle=init_block(8,8,bottleneck=True);z=forward(y,bottle)
+    print('basic projection block:',x.shape,'->',y.shape,'parameters:',parameter_count(basic))
+    print('bottleneck block:',y.shape,'->',z.shape,'parameters:',parameter_count(bottle))
+    identity=init_block(4,4)
+    for w,stats,stride in identity['layers']:w.fill(0)
+    print('zero residual yields ReLU(x):',np.allclose(forward(x,identity),np.maximum(x,0)))
+    print('zero residual equals signed x:',np.allclose(forward(x,identity),x))
+```
+
+```text
+basic projection block: (7, 7, 4) -> (4, 4, 8) parameters: 944
+bottleneck block: (4, 4, 8) -> (4, 4, 8) parameters: 92
+zero residual yields ReLU(x): True
+zero residual equals signed x: False
+```
+
+参数计数包括卷积权重及BN的gamma/beta，不含运行均值和方差。基本投影块有944个参数，随后的瓶颈有92个。一个保持四通道形状、内部一通道的瓶颈，有17个卷积权重和12个归一化仿射参数。这些是明确的小模型计数，不是完整ResNet18或50的参数总量。
+
+独立检查覆盖字面带步幅卷积、手算推理BN、奇数空间尺寸、构造的投影、两种块与非法形状/统计。方向有限差分测试把保持通道的中心权重设为0.2、0.3，以已知gamma消去BN缩放，并停留在正激活区域；块局部等于1.06x，测得方向导数与之吻合。零分支测试另外展示有符号输入的ReLU边界。
+
+<h2 id="limitations">局限与比较</h2>
+
+捷径改变参数化方式和优化路径，没有取消数据、目标函数与稳定训练过程的需要。改变归一化位置，或把激活移到加法前，就改变了块。使用当前测试图像的批统计，也会改变计算，不能当成本例指定运行统计的无害替换。
+
+论文报告了带批归一化、momentum、weight decay及增强的ImageNet训练，验证表格还区分推理方案：最佳报告的单模型ResNet152 top-five验证误差为4.49%，集成测试结果为3.57%。后者不是单个152层模型的结果，两者也都不是本演示产出。作者观察到的优化改善支持所报告场景，不等于证明增加残差块一定改善任意任务。[Deep Residual Learning for Image Recognition — architecture and comparison passages](https://www.cv-foundation.org/openaccess/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf)
+
+投影、额外块数与瓶颈宽度都会影响计算和内存。没有参数的恒等捷径仍需逐项加法，训练也仍需考虑激活存储。应按实际输入、延迟约束与一致评测方案衡量候选，不能只凭深度推断实际成本或质量。
+
+<h2 id="exercises">练习与答案</h2>
+
+**1. 3、4、6、3个基本块为何得到34层主路径？**
+
+<strong>答案：</strong> 共16块，每块两个卷积，再加起始层和分类器：16×2+2=34。这种命名不另加捷径投影数。
+
+**2. F=0、x=(−1,2)，加法后激活的恒等捷径块返回什么？**
+
+<strong>答案：</strong> ReLU(x)=(0,2)。它在非负域保留x，不是在所有有符号输入上都恒等。
+
+**3. 步幅二残差分支把7×7×4变成4×4×8，能直接加原x吗？**
+
+<strong>答案：</strong> 不能，空间和通道都不同，需要匹配的步幅二投影或另一种明确的形状变换。
+
+**4. I+JF中的恒等项是否保证导数非零？**
+
+<strong>答案：</strong> 不保证。JF=−I时两项抵消，输出激活门也可能抑制导数；捷径是优化机制，不是普遍保证。
+
+<h2 id="research">来源与下一步</h2>
+
+CVPR2016论文提供残差表述、原始架构表和限定比较。表格经过目视核对，没有靠混列PDF文本恢复。D2L基本Residual类提供第二项范围明确的教学参考，其投影细节没有被悄悄替换成本例实现约定。[Deep Residual Learning for Image Recognition — architecture and comparison passages](https://www.cv-foundation.org/openaccess/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf) [Dive into Deep Learning1.0.3 — resnet](https://d2l.ai/chapter_convolutional-modern/resnet.html)
+
+可复习[批量归一化](/zh/wiki/batch-normalization/)与[残差连接](/zh/wiki/residual-connections/)这些组成思想，再对照[VGG](/zh/wiki/vgg/)和[Inception](/zh/wiki/inception/)，分清顺序深度、并行通道拼接和残差加法。

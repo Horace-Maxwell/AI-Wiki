@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "resnet": ["convolution", "batch-normalization", "residual-connections"],
+  "inception": ["convolution", "pooling"],
+  "vgg": ["alexnet", "convolution"],
+  "alexnet": ["lenet", "dropout"],
+  "lenet": ["convolution", "pooling", "activation-functions"],
+  "image-classification": ["logistic-regression", "model-evaluation"],
   "optical-flow": ["edges-corners", "eigenvalues"],
   "hog": ["image-filtering"],
   "sift": ["edges-corners", "image-filtering"],
@@ -444,6 +450,21 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["resnet", "model-evaluation"],
+  ["inception", "sift"],
+  ["inception", "resnet"],
+  ["vgg", "pooling"],
+  ["vgg", "resnet"],
+  ["vgg", "inception"],
+  ["alexnet", "image-classification"],
+  ["alexnet", "alexnet-history"],
+  ["alexnet", "inception"],
+  ["alexnet", "vgg"],
+  ["lenet", "lecun"],
+  ["lenet", "alexnet"],
+  ["image-classification", "supervised-learning"],
+  ["image-classification", "convolution"],
+  ["image-classification", "lenet"],
   ["optical-flow", "image-filtering"],
   ["optical-flow", "image-formation"],
   ["hog", "model-evaluation"],

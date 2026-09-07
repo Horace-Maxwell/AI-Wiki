@@ -1,0 +1,162 @@
+---
+{"topic": "alexnet", "locale": "zh", "title": "AlexNet：架构、计算与评测", "description": "重建分组卷积、LRN与重叠池化，并明确实现及基准评测约定。", "kind": "concept", "level": "intermediate", "sources": ["krizhevsky-2012-architecture-method", "d2l-103-alexnet-method"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">先看一个实验</h2>
+
+2012年的网络难以装进单张3GB显卡，作者把计算分到两张GPU，并限制跨卡通信。这项硬件选择体现在连接方式里：有些卷积层只能看到前一层的一半特征图，另一些层则混合两半的信息。
+
+AlexNet适合放在完整实验设计中研究：大规模标签数据、可学习卷积特征、ReLU、正则化、数据增强以及相应计算投入。仅有层列表，不能复现结果。本篇用小型CPU程序重建分组架构与若干操作，并把程序的明确约定、论文和其他教学版本分开。[ImageNet Classification with Deep Convolutional Neural Networks — architecture and training passages](https://proceedings.neurips.cc/paper_files/paper/2012/file/c399862d3b9d6b76c8436e924a68c45b-Paper.pdf)
+
+<h2 id="theory">模型与假设</h2>
+
+论文描述五个卷积层，随后是两个4096单元的隐藏全连接层和1000类输出。卷积输出通道依次为96、256、384、384、256；第2、4、5层分成两组，第3层连接前面全部特征图。ReLU为$\max(0,a)$，在正输入处保留非零导数，负侧仍可能出现不活跃单元。
+
+对输入边长L、核边长K、步幅s和对称填充p，本例采用向下取整约定：
+
+$$L_{\mathrm{out}}=\left\lfloor\frac{L+2p-K}{s}\right\rfloor+1.$$
+
+论文写明224像素输入、首层11像素核、步幅4。如果不规定填充，这些数不能单独确定55像素输出：p=0得到54，p=2得到55。本程序明确选择p=2，不声称恢复原GPU实现的每个细节。实际核读的D2L PyTorch教学类使用padding1，也未显式分组或使用局部响应归一化；它的各框架版本同样并非完全一致。[ImageNet Classification with Deep Convolutional Neural Networks — architecture and training passages](https://proceedings.neurips.cc/paper_files/paper/2012/file/c399862d3b9d6b76c8436e924a68c45b-Paper.pdf) [Dive into Deep Learning1.0.3 — alexnet](https://d2l.ai/chapter_convolutional-modern/alexnet.html)
+
+若g组均匀划分输入和输出通道，带偏置卷积的参数量为：
+
+$$P=C_{\mathrm{out}}\left(K^2\frac{C_{\mathrm{in}}}{g}+1\right).$$
+
+空间计算需要$H_{\mathrm{out}}W_{\mathrm{out}}C_{\mathrm{out}}K^2C_{\mathrm{in}}/g$次乘累加，未包含偏置、激活与池化工作。分组改变滤波器能够使用哪些输入，不只是改变实现速度。
+
+原始局部响应归一化在同一像素的邻近通道之间运算，位于ReLU之后：
+
+$$b_c=\frac{a_c}{\left(2+10^{-4}\sum_{j\in\mathcal N_c}a_j^2\right)^{0.75}}.$$
+
+邻域最多含五个通道，在两端截断。这里求和，不除以五；若加上除法却保留原系数，就改变了运算。它也不同于批量归一化，不减去批均值。前三个池化位置分别位于前两层归一化之后和第五层卷积之后，均使用3×3最大池化、步幅二，因此相邻窗口重叠。[ImageNet Classification with Deep Convolutional Neural Networks — architecture and training passages](https://proceedings.neurips.cc/paper_files/paper/2012/file/c399862d3b9d6b76c8436e924a68c45b-Paper.pdf)
+
+前两个隐藏全连接层使用dropout。论文的非inverted约定在训练时以0.5概率丢弃单元，测试时把输出乘0.5；inverted dropout则在训练时放缩保留的激活。两种平均激活约定可以换算，但确定性测试网络不等于所有非线性随机掩码网络的精确平均。本程序采用论文式确定性因子，不执行训练dropout。[ImageNet Classification with Deep Convolutional Neural Networks — architecture and training passages](https://proceedings.neurips.cc/paper_files/paper/2012/file/c399862d3b9d6b76c8436e924a68c45b-Paper.pdf)
+
+<h2 id="implementation">完整小程序</h2>
+
+全尺寸规划不会分配全尺寸权重，只跟踪形状并计算参数。前向演示保留八个带权阶段、分组、LRN、重叠池化和隐藏层放缩，但使用64×64 RGB输入、更窄通道、16单元隐藏层及十个输出。权重重新采样，不是预训练识别特征。运行环境为Python3.12与NumPy1.26.4。
+
+```python
+import numpy as np
+
+def plan(side=224,channels=(96,256,384,384,256),hidden=4096,classes=1000):
+    if type(side) is not int or side<1 or len(channels)!=5 or any(type(n) is not int or n<1 for n in (*channels,hidden,classes)):
+        raise ValueError('positive integer dimensions required')
+    # Explicit teaching convention: first convolution uses symmetric padding 2.
+    specs=zip(channels,(11,5,3,3,3),(4,1,1,1,1),(2,2,1,1,1),(1,2,1,2,2))
+    n,cin=side,3;layers=[]
+    for i,(cout,k,stride,padding,groups) in enumerate(specs,1):
+        if cin%groups or cout%groups:raise ValueError('channel counts must divide into groups')
+        n=(n+2*padding-k)//stride+1
+        if n<1:raise ValueError('spatial extent collapsed')
+        layers.append(dict(kind='conv',name=f'conv{i}',cin=cin,cout=cout,k=k,stride=stride,padding=padding,groups=groups,
+                           shape=(n,n,cout),parameters=cout*(cin//groups*k*k+1)))
+        cin=cout
+        if i in (1,2):layers.append(dict(kind='lrn',name=f'lrn{i}',parameters=0))
+        if i in (1,2,5):
+            n=(n-3)//2+1
+            if n<1:raise ValueError('pooling extent collapsed')
+            layers.append(dict(kind='pool',name=f'pool{i}',shape=(n,n,cout),parameters=0))
+    cin=n*n*cin
+    for i,cout in enumerate((hidden,hidden,classes),1):
+        layers.append(dict(kind='fc',name=f'fc{i}',cin=cin,cout=cout,parameters=cin*cout+cout));cin=cout
+    return layers
+
+def grouped_conv(image,weights,bias,stride=1,padding=0,groups=1):
+    a,w,b=np.asarray(image,dtype=float),np.asarray(weights,dtype=float),np.asarray(bias,dtype=float)
+    if any(type(n) is not int or n<1 for n in (stride,groups)) or type(padding) is not int or padding<0:
+        raise ValueError('invalid stride, padding or group count')
+    if a.ndim!=3 or w.ndim!=4 or w.shape[2]!=w.shape[3] or a.shape[2]%groups or w.shape[0]%groups or w.shape[1]!=a.shape[2]//groups or b.shape!=(w.shape[0],):
+        raise ValueError('incompatible grouped-convolution shapes')
+    if min(a.shape)<1 or min(w.shape)<1 or not all(np.isfinite(v).all() for v in (a,w,b)):
+        raise ValueError('finite nonempty arrays required')
+    padded=np.pad(a,((padding,padding),(padding,padding),(0,0)));k=w.shape[2]
+    if min(padded.shape[:2])<k:raise ValueError('kernel larger than padded input')
+    windows=np.lib.stride_tricks.sliding_window_view(padded,(k,k),axis=(0,1))[::stride,::stride]
+    ci,co=a.shape[2]//groups,w.shape[0]//groups
+    return np.concatenate([np.einsum('hwcij,ocij->hwo',windows[:,:,g*ci:(g+1)*ci],w[g*co:(g+1)*co])+b[g*co:(g+1)*co] for g in range(groups)],axis=2)
+
+def lrn(image):
+    a=np.asarray(image,dtype=float)
+    if a.ndim!=3 or min(a.shape)<1 or not np.isfinite(a).all():raise ValueError('finite HWC array required')
+    # The paper uses alpha times a sum; no division by the window size.
+    return np.stack([a[:,:,c]/(2+1e-4*(a[:,:,max(0,c-2):c+3]**2).sum(axis=2))**.75 for c in range(a.shape[2])],axis=2)
+
+def max_pool(image):
+    a=np.asarray(image,dtype=float)
+    if a.ndim!=3 or min(a.shape[:2])<3 or a.shape[2]<1 or not np.isfinite(a).all():raise ValueError('finite HWC input at least 3x3 required')
+    return np.lib.stride_tricks.sliding_window_view(a,(3,3),axis=(0,1))[::2,::2].max(axis=(-1,-2))
+
+def tiny_forward(image,seed=13):
+    a=np.asarray(image,dtype=float)
+    if a.shape!=(64,64,3) or not np.isfinite(a).all():raise ValueError('tiny model expects finite 64x64 RGB input')
+    rng=np.random.default_rng(seed);trace=[]
+    for l in plan(64,(4,8,12,12,8),16,10):
+        if l['kind']=='conv':
+            w=rng.normal(scale=.01,size=(l['cout'],l['cin']//l['groups'],l['k'],l['k']))
+            b=np.full(l['cout'],1. if l['name'] in ('conv2','conv4','conv5') else 0.)
+            a=np.maximum(grouped_conv(a,w,b,l['stride'],l['padding'],l['groups']),0)
+        elif l['kind']=='lrn':a=lrn(a)
+        elif l['kind']=='pool':a=max_pool(a)
+        else:
+            w=rng.normal(scale=.01,size=(l['cin'],l['cout']));a=a.ravel()@w
+            # Original non-inverted dropout convention: deterministic test-time factor.
+            if l['name']!='fc3':a=.5*np.maximum(a+1,0)
+        trace.append((l['name'],a.shape))
+    probabilities=np.exp(a-a.max());probabilities/=probabilities.sum()
+    return probabilities,trace
+
+if __name__=='__main__':
+    full=plan()
+    print('weight layers:',sum(l['kind'] in ('conv','fc') for l in full))
+    print('parameters with stated padding/groups:',sum(l['parameters'] for l in full))
+    print('full convolution shapes:',[l['shape'] for l in full if l['kind']=='conv'])
+    print('224, k11, stride4, padding0 versus2:',(224-11)//4+1,(224+4-11)//4+1)
+    p,trace=tiny_forward(np.random.default_rng(9).normal(size=(64,64,3)))
+    print('untrained tiny probabilities:',p.round(5).tolist());print('sum:',round(float(p.sum()),12))
+```
+
+```text
+weight layers: 8
+parameters with stated padding/groups: 60965224
+full convolution shapes: [(55, 55, 96), (27, 27, 256), (13, 13, 384), (13, 13, 384), (13, 13, 256)]
+224, k11, stride4, padding0 versus2: 54 55
+untrained tiny probabilities: [0.10117, 0.09986, 0.09909, 0.10199, 0.09972, 0.10444, 0.10064, 0.09667, 0.10044, 0.09596]
+sum: 1.0
+```
+
+60965224来自已声明的通道、分组、偏置和最终6×6池化特征图。不能只因为另一实现也叫AlexNet，就把这个数字套过去。小程序输出概率和为一，同样不能证明识别准确率。
+
+测试采用独立字面的多通道/分组/步幅参照，验证改变一组输入不会影响另一组输出，检查LRN边界求和与重叠池化，并执行完整窄版前向图。非法分组和空间尺寸塌缩会被拒绝。
+
+<h2 id="limitations">局限与比较</h2>
+
+论文报告的训练配置包括批量128、momentum0.9、weight decay0.0005，以及随机裁剪、水平翻转与颜色扰动；约1.2百万训练图像经过约90轮，在两张GTX5803GB GPU上耗时五到六天。这些是历史实验条件，不是当前硬件或本程序的耗时估计。小例子没有复现训练、增强、优化器状态或跨GPU通信。[ImageNet Classification with Deep Convolutional Neural Networks — architecture and training passages](https://proceedings.neurips.cc/paper_files/paper/2012/file/c399862d3b9d6b76c8436e924a68c45b-Paper.pdf)
+
+数字需要附带评测条件。会议PDF表2区分单个CNN的18.2% top-five验证误差，以及含预训练的七模型集成的15.3%测试误差。后者不是任意单个AlexNet实例的表现。作者在部分正文中合并讨论验证和测试误差，但解释结果时应保留表格的标签。[ImageNet Classification with Deep Convolutional Neural Networks — architecture and training passages](https://proceedings.neurips.cc/paper_files/paper/2012/file/c399862d3b9d6b76c8436e924a68c45b-Paper.pdf)
+
+后续实现可能改变LRN、分组与池化，训练权重也依赖这些约定。即使层名相同，连接方式或预处理不同的检查点也不自动兼容。导入权重前，先比较张量形状和运算。[图像分类](/zh/wiki/image-classification/)提供一个小反例，说明熟悉分布上的亮眼分数为何还需要合理测试设计。
+
+<h2 id="exercises">练习与答案</h2>
+
+**1. L=224、K=11、s=4，分别取p=0和p=2，首层边长是多少？**
+
+<strong>答案：</strong> 向下取整公式分别得到54与55。填充必须明确，网络名称不能替你决定。
+
+**2. 分组后的第二个卷积层有多少参数？**
+
+<strong>答案：</strong> 256个输出，每个使用48个输入通道，每通道25个权重，另加一个偏置：256×(48×25+1)=307456。
+
+**3. alpha乘五个响应平方的平均，与alpha乘其总和相同吗？**
+
+<strong>答案：</strong> 不相同。同一个alpha下，完整五通道窗口的平均项小五倍。移植超参数时要同时核对公式与边界规则。
+
+**4. 能把15.3%测试误差当成18.2%那一行单模型的误差吗？**
+
+<strong>答案：</strong> 不能。模型数量、预训练与评测划分都不同，应保留单模型验证和集成测试的区别。
+
+<h2 id="research">来源与下一步</h2>
+
+来源为2012年会议PDF，核对范围包括架构、正则化、训练与比较的限定段。D2L提供可比较的教学变体，不代替原论文规范。没有再分发上游模型代码或权重。[ImageNet Classification with Deep Convolutional Neural Networks — architecture and training passages](https://proceedings.neurips.cc/paper_files/paper/2012/file/c399862d3b9d6b76c8436e924a68c45b-Paper.pdf) [Dive into Deep Learning1.0.3 — alexnet](https://d2l.ai/chapter_convolutional-modern/alexnet.html)
+
+接着可读[VGG](/zh/wiki/vgg/)，研究重复的小滤波块；再读[Inception](/zh/wiki/inception/)，看并行分支如何分配计算。[AlexNet历史](/zh/wiki/alexnet-history/)单独讨论历史背景。

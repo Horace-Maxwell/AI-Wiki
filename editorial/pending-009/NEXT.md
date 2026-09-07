@@ -1,3 +1,19 @@
+# 第9批50/50：图像分类与经典视觉架构六题完成
+
+当前450主题/900正文、848来源、214事件、373Python程序。第1—9批均已完成各自记录范围内的双语写作与AI技术检查；全版仍缺550主题、86历史事件、200实质论文导读与实验/项目深化，不宣称独立人工审校或完整版。
+
+本组image-classification、lenet、alexnet、vgg、inception、resnet。详细研究在docs/research/009-vision-architectures.md；完整冻结稿、代码、stdout、测试及SHA在本目录各主题。preflight-009i保存早期快照，部分程序早于LeNet竞争损失/AlexNet原式测试缩放，不能覆盖最终文件。六作者、prepare、stage、integrate、finalize、record、citation-labels均已执行，不要重跑。
+
+43项正式数学/边界/双语检查通过：分类6、LeNet9、AlexNet6、VGG8、Inception6、ResNet8。正文源链接由单AI作者限定核读，LeNet C3表/竞争损失/激活常数、VGG表1/2、ResNet表1实际目视核对。程序均原创NumPy，不复制训练权重；各自实现范围、随机初始化及缺少的训练过程明确。
+
+内容检查发现GoogLeNet/GoogleNet大小写归一后重复，正式别名仅留规范GoogLeNet，冻结元数据保留；浏览器检查增加GoogleNet查询。视觉核对后改成简短双语行内引文标签，所有链接目标、公式、代码和HTML保护段不变，重新绑定新文章SHA。原创分类位移图同时区分无噪示意与带噪统计，SVG与生成器证据保存。
+
+73文件类型检查零错误/警告/提示、文案与内容检查通过。首轮整组E2E4.7秒通过；最终文案构建含900索引正文，970HTML/2674公式通过；含GoogleNet查询的整组E2E最终4.7秒通过，桌面/手机最终截图实际查看且console/pageerror为空。上一基线f90b55659eed2271e119e02b3f20dab52654392e的准确CI34141672043已success，新提交必须查自己的CI。保全基线3098旧跟踪文件、444旧审校/目标、421别名记录、836来源、210事件及旧关系/测验均保持。
+
+下一批见editorial/pending-010/NEXT.md，先densenet、mobilenet、efficientnet、vision-transformers、swin-transformer。恢复检出/tmp/ai-wiki-recovery-20260906，实时4323/静态4322，复用进程和标签；check/build串行，最终构建后测试。原AdviceTaker日期纠错和所有旧稿均保留。
+
+以下保留此前记录：
+
 # 第9批44/50：视觉基础六题完成
 
 当前444主题/888正文、836来源、210事件、367Python程序；第9批余6题：image-classification、lenet、alexnet、vgg、inception、resnet。全版还缺556主题、90事件、200实质论文导读与实验/项目深化。历史75、符号60已完成各自双语正文；这里的checked仅指记录范围内单AI作者检查，非独立人工审校。
@@ -8,7 +24,7 @@
 
 手机首次发现原创角点SVG自然宽度864px把390px页面撑至884px；新增.article-prose img最大宽度及自动高度约束，重建后同一测试通过，实际查看角点图与光流手机截图。原有warmup图也过三尺寸检查。图生成器在scripts/figures/vision-patches.py；SVG绑定审校依赖，生成器SHA记录checks，不扩大现有验证路径契约。
 
-保全基线7950c5a9e8ddf3dc2734c5bb58cdad532b453503：3010旧文件均在，438旧审校/学习目标、415别名记录、824来源和205事件保持原内容；先修/关联及旧测验保留。README英文发现停留在366主题，现已与生成报告同步444，不改历史研究记录。新提交与自身CI状态须从远端实查。
+保全基线7950c5a9e8ddf3dc2734c5bb58cdad532b453503：3010旧文件均在，438旧审校/学习目标、415别名记录、824来源和205事件保持原内容；先修/关联及旧测验保留。README英文发现停留在366主题，现已与生成报告同步444，不改历史研究记录。本组提交f90b55659eed2271e119e02b3f20dab52654392e已推送私有main，准确CI34141672043的check/prolog均success。
 
 工作目录/tmp/ai-wiki-recovery-20260906；4323实时预览新角点页HTTP200，复用现有进程和标签；静态测试4322。Astro check/build串行。下一组先核完整算法原文与实验条件：历史LeCun/AlexNet来源的限定读取范围不可冒充新架构复现，尤其区分单模型/集成及验证/测试集指标。还未写下一组六题正文。
 

@@ -1,0 +1,162 @@
+---
+{"topic":"image-classification","locale":"zh","title":"图像分类","description":"训练小型分类器，揭示从100%到0%的分布变化失败，并与明确的不学习基线比较。","kind":"concept","level":"intermediate","sources":["cifar-official-label-contract","ilsvrc-2015-v3-classification-method"],"version":1,"review":"checked","reviewRecord":"image-classification","reviewedAt":"2026-09-07","reviewMethod":"Codex single-AI-author technical check: bounded primary-source passages, explicit image classification experiments and CNN architecture models, executed programs, independent mathematical references, input boundaries and bilingual alignment. Not independent human or second-agent review; no full-system research reproduction claimed."}
+---
+
+<h2 id="intuition">先看一个实验</h2>
+
+分类器在训练图像上得到100%，在新生成的验证图像上也得到100%。把物体挪到画面另一处，它却把测试图全部判错。训练失败了吗？下面的实验里，训练恰恰完成了数据和表示方式鼓励它做的事。
+
+任务刻意保持很小：把8×8图像分成横条纹与竖条纹。训练和验证使用位置一、二，单独的位移测试使用位置五、六。每个划分含48个观测，底层图案不变，噪声独立生成。熟悉位置上的新噪声，不足以证明模型学会了完整的方向概念。
+
+图像分类为图像赋予标签。选择网络之前，先定义标签含义、什么算一个样本，以及哪些变化应保持标签。产品类型、场景类别和多个物体是否出现，是不同的预测问题，即使输入都是RGB数组。
+
+![四幅条纹图：横/竖条纹在熟悉位置判对，位移后预测反转。](/examples/vision/classification-shift.svg)
+
+A/B采用熟悉的条纹位置；C/D移动条纹，但方向标签不变。y为真实标签，带帽y为预测，p₁是模型预测竖条纹的概率。这四幅示意图为看清结构而不加噪声，使用同一拟合模型；程序的划分统计基于独立加噪图像。
+
+<h2 id="theory">模型与假设</h2>
+
+图像数组需要明确坐标约定、尺寸、通道、数值范围和标签映射。这些都是模型输入契约的一部分。例如，CIFAR官网说明CIFAR-10使用32×32彩色图像，训练/测试划分为50,000/10,000张，汽车与卡车的类别定义还明确排除了皮卡。标签是一套标注规则，不是对世界的完整定义。本实验没有使用CIFAR图像。[CIFAR数据集说明](https://cave.cs.toronto.edu/kriz/cifar.html)
+
+对于二分类例子，把图像展平为$x_i\in\mathbb R^{64}$，令$y_i=1$表示竖条纹。逻辑回归计算分数与概率：
+
+$$z_i=w^Tx_i+b,\qquad p_i=\frac{1}{1+e^{-z_i}}.$$
+
+平均二元交叉熵可写成便于数值稳定计算的形式：
+
+$$L=\frac1N\sum_{i=1}^N\left[\log(1+e^{z_i})-y_i z_i\right].$$
+
+对对数项求导得到sigmoid，因此程序使用的梯度为：
+
+$$\nabla_wL=\frac1N\sum_i(p_i-y_i)x_i,\qquad \frac{\partial L}{\partial b}=\frac1N\sum_i(p_i-y_i).$$
+
+某个像素的权重始终对应那个位置。这种线性表示没有要求规则随着条纹移动。卷积共享局部滤波器，但卷积模型仍需要合适的架构、数据与评测；名字里有CNN，不等于保证不变性。
+
+本例在p至少为0.5时预测竖条纹。混淆矩阵的行是真实标签，列是预测标签。准确率表示判对的比例，不能衡量概率是否校准。
+
+互斥多分类可用softmax代替二元sigmoid；多个彼此独立的存在标签，需要另一种输出与损失约定。Russakovsky等人描述的ILSVRC方案为每幅图标注一个类别，但图里可能还有其他物体。Top-five评测只要该标注类别出现在五个候选中就算命中，top-one则要求排第一；两者回答不同的问题。[ILSVRC评测报告](https://arxiv.org/pdf/1409.0575v3)
+
+<h2 id="implementation">完整小程序</h2>
+
+这份完整NumPy程序会实际训练模型，不调用远程服务。运行环境是Python3.12与NumPy1.26.4，使用400次全批量梯度更新、学习率0.5，以及标准差0.02的高斯像素噪声。划分位置与随机种子在训练前固定，验证和测试图像不进入`fit`。
+
+另外设置两种不学习的对照。常量标签规则给出类别均衡时的基线；方向规则比较水平与竖直差分绝对值，直接编码任务已说明的几何性质。两种对照都不声称能够识别任意照片。
+
+```python
+import numpy as np
+
+def stripes(positions, repeats=12, seed=0, noise=.02):
+    positions=tuple(positions)
+    if not positions or any(type(p) is not int or not 0<=p<8 for p in positions):
+        raise ValueError('positions must be nonempty integers from 0 through 7')
+    if type(repeats) is not int or repeats<1 or not np.isfinite(noise) or noise<0:
+        raise ValueError('need positive repeats and finite nonnegative noise')
+    rng=np.random.default_rng(seed);images=[];labels=[]
+    for label in (0,1):
+        for position in positions:
+            for _ in range(repeats):
+                a=np.zeros((8,8))
+                if label==0:a[position,:]=1
+                else:a[:,position]=1
+                images.append(a+rng.normal(scale=noise,size=a.shape));labels.append(label)
+    return np.array(images),np.array(labels)
+
+def sigmoid(scores):
+    # This branch-free identity avoids exp overflow for large logits.
+    return np.exp(-np.logaddexp(0,-scores))
+
+def fit(images, labels, steps=400, rate=.5):
+    a=np.asarray(images,dtype=float);y=np.asarray(labels)
+    if a.ndim!=3 or a.shape[1:]!=(8,8) or len(a)<1 or y.shape!=(len(a),):
+        raise ValueError('need N grayscale 8x8 images and N labels')
+    if not np.isfinite(a).all() or not np.isin(y,[0,1]).all():
+        raise ValueError('need finite images and binary labels')
+    if type(steps) is not int or steps<1 or not np.isfinite(rate) or rate<=0:
+        raise ValueError('invalid training settings')
+    x=a.reshape(len(a),-1);w=np.zeros(64);bias=0.
+    for _ in range(steps):
+        residual=sigmoid(x@w+bias)-y
+        w-=rate*(x.T@residual)/len(x);bias-=rate*residual.mean()
+    return w,bias
+
+def probabilities(images,model):
+    a=np.asarray(images,dtype=float)
+    if a.ndim!=3 or a.shape[1:]!=(8,8) or not np.isfinite(a).all():
+        raise ValueError('need finite N by 8 by 8 images')
+    w,bias=model;return sigmoid(a.reshape(len(a),64)@w+bias)
+
+def orientation_rule(images):
+    a=np.asarray(images,dtype=float)
+    if a.ndim!=3 or a.shape[1:]!=(8,8) or not np.isfinite(a).all():
+        raise ValueError('need finite N by 8 by 8 images')
+    horizontal=np.abs(np.diff(a,axis=2)).sum(axis=(1,2))
+    vertical=np.abs(np.diff(a,axis=1)).sum(axis=(1,2))
+    return (horizontal>vertical).astype(int)
+
+def measure(labels,probability):
+    y,p=np.asarray(labels),np.asarray(probability,dtype=float)
+    if y.ndim!=1 or not len(y) or p.shape!=y.shape or not np.isin(y,[0,1]).all() or not np.isfinite(p).all() or np.any((p<0)|(p>1)):
+        raise ValueError('need binary labels and matching probabilities in [0,1]')
+    predicted=(p>=.5).astype(int)
+    matrix=np.zeros((2,2),dtype=int)
+    np.add.at(matrix,(y.astype(int),predicted),1)
+    return dict(accuracy=float((predicted==y).mean()),confusion=matrix.tolist())
+
+if __name__=='__main__':
+    train,y_train=stripes([1,2],seed=1)
+    validation,y_validation=stripes([1,2],seed=2)
+    shifted,y_shifted=stripes([5,6],seed=3)
+    model=fit(train,y_train)
+    for name,x,y in [('train',train,y_train),('same-position validation',validation,y_validation),('shifted test',shifted,y_shifted)]:
+        result=measure(y,probabilities(x,model))
+        print(name,'accuracy:',result['accuracy'],'confusion:',result['confusion'])
+        print('constant-label baseline:',float((y==0).mean()),'orientation rule:',float((orientation_rule(x)==y).mean()))
+    clean,labels=stripes(range(8),repeats=1,noise=0)
+    print('all-position class-mean images equal:',np.allclose(clean[labels==0].mean(axis=0),clean[labels==1].mean(axis=0)))
+```
+
+```text
+train accuracy: 1.0 confusion: [[24, 0], [0, 24]]
+constant-label baseline: 0.5 orientation rule: 1.0
+same-position validation accuracy: 1.0 confusion: [[24, 0], [0, 24]]
+constant-label baseline: 0.5 orientation rule: 1.0
+shifted test accuracy: 0.0 confusion: [[0, 24], [24, 0]]
+constant-label baseline: 0.5 orientation rule: 1.0
+all-position class-mean images equal: True
+```
+
+位移后的混淆矩阵显示系统性反转，不是几次随机失误。学到的像素权重奖励训练中出现的列，惩罚出现过的行。位移后的横条纹穿过被奖励的列，却没有占据那些被惩罚的行；竖条纹情况相反。方向规则在局部测量变化，因而在这些采样位移上成功。
+
+若更新T次、共有N幅图、每幅展平后d个像素，本实现训练成本为O(TNd)，存储为O(Nd+d)，预测为O(Nd)。检查包括独立计算的第一次梯度更新、混淆矩阵方向、极端logit稳定性、无噪声的全部条纹位置，以及非法输入契约。
+
+<h2 id="limitations">局限与比较</h2>
+
+验证分数高，只能支持验证方案实际考察到的泛化。处理真实图像时，要按真正重要的独立单位划分，例如物体、人物、拍摄批次或来源集合。同一照片的多个裁剪，不应悄悄被当成独立训练/测试样本。预处理统计量应从训练数据拟合，增强也只有在保持任务标签时才能使用。本例旋转九十度会交换横/竖类别，因此不是保持标签的增强。
+
+这个失败还涉及表示能力。把八个可能位置的干净横条纹图像平均，每个像素都为1/8；平均八个竖条纹图像，得到相同结果。严格线性分离要求正类平均分数高于阈值、负类平均分数低于阈值，但两类平均输入相同，无法同时满足。单靠增加例子，不能让这两组原始像素严格线性可分。方向差分的绝对值是非线性特征，不必保留这种均值相等关系。
+
+这没有证明所有线性分类器永远只有50%，也没有证明手工规则胜过自然图像模型。它指出一种具体障碍，以及一个与任务有关的替代方案。真实评测还要检查类别不均衡、各类错误、置信度校准、采集条件和标签歧义。先看失败样本，再决定改变数据、特征、架构还是任务定义。
+
+<h2 id="exercises">练习与答案</h2>
+
+**1. 模型把48张熟悉位置的验证图全部判对，证明了什么？**
+
+<strong>答案：</strong> 它正确预测了这些熟悉位置上的独立加噪观测。这个分数没有测试新位置，也没有测试新的场景类别。
+
+**2. 标签为[0,0,1,1]，概率为[0.1,0.9,0.4,0.8]，计算准确率与混淆矩阵。**
+
+<strong>答案：</strong> 预测为[0,1,0,1]，准确率1/2。真实为行、预测为列时，矩阵为[[1,1],[1,1]]。
+
+**3. 把每个条纹旋转九十度却保留标签，是合法增强吗？**
+
+<strong>答案：</strong> 不是。横条纹变成竖条纹，反之亦然。应一致地变换标签，或选择保持标签的变换。
+
+**4. 为什么二分类任务的top-five准确率没有区分价值？**
+
+<strong>答案：</strong> 返回两个可用标签就已经包含答案。Top-k必须结合标签空间与方案解释，不能在这里代替top-one判别能力。
+
+<h2 id="research">来源与下一步</h2>
+
+CIFAR说明提供具体的图像、标签和划分契约；ILSVRC报告解释分类评测与每图标注不完整的问题。这里核读指定段落，没有审查每项基准实验，也没有报告任一数据集上的成绩。[CIFAR数据集说明](https://cave.cs.toronto.edu/kriz/cifar.html) [ILSVRC评测报告](https://arxiv.org/pdf/1409.0575v3)
+
+可按需复习[逻辑回归](/zh/wiki/logistic-regression/)与[工程评测](/zh/wiki/model-evaluation/)，再读[LeNet](/zh/wiki/lenet/)，观察可学习的空间特征层级，同时区分原架构与后来的教学变体。
