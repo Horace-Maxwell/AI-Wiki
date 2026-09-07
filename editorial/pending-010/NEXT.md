@@ -2,7 +2,7 @@
 
 当前分支 `codex/ssd-detr`，从已推送私有main的YOLO提交 `d2baf40bc0d3d9cd9ad3f4a12308ea418e08e875` 开始。该提交CI运行34165853619最后实际状态为in_progress，尚未确认终态。正式计数459主题/918正文/236事件，YOLO本地最终检查和保全均已通过。
 
-本阶段新增[SSD/DETR研究记录](../../docs/research/010-ssd-detr-preparation.md)、source-evidence-010g.json及ssd-matching-fixture.json。SSD v5物理2–6页、DETR v3物理4–7页与指定官方源码已限定核读，公式图也已查看；其余下载文件继续明确标为未读。实际矩形IoU反例已核对，但SSD/DETR完整程序与双语稿仍未做，不能增加计数。接下来按研究记录补配置/前向/归一化定义，再实现两章。
+本阶段新增[SSD/DETR研究记录](../../docs/research/010-ssd-detr-preparation.md)、source-evidence-010g.json及ssd-matching-fixture.json。SSD v5物理2–6页、DETR v3物理4–7页与指定官方源码已限定核读，公式图也已查看；其余下载文件继续明确标为未读。实际矩形IoU反例已核对，但SSD/DETR完整程序与双语稿仍未做，不能增加计数。 后续又单独核定PyTorch v2.2.0类别索引交叉熵的加权mean分母；全无目标时统一正权重会抵消，测试预期与SSD空正例不同，详见研究记录。接下来按研究记录补配置/前向/归一化定义，再实现两章。
 
 原YOLO八份冻结文件与两项纠错全部保留，不能重跑010f出版脚本。仍缺541主题、64事件、200篇实质导读及配套深化/整版审查；保持单代理，复用4323，不增加用户标签。
 
