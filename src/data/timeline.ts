@@ -12,6 +12,17 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "yolo-v1-cvpr2016-paper": ["vision"],
+  "yolo9000-v1-preprint": ["vision"],
+  "yolov3-v1-preprint": ["vision"],
+  "yolov4-v1-preprint": ["vision"],
+  "yolox-v1-preprint": ["vision"],
+  "yolov7-v1-preprint": ["vision"],
+  "yolov6-v1-preprint": ["vision"],
+  "yolov9-v1-preprint": ["vision"],
+  "yolov10-v1-preprint": ["vision"],
+  "yolov12-v1-preprint": ["vision"],
+  "yolov13-v1-preprint": ["vision"],
   "rcnn-first-preprint-2013": ["vision"],
   "fast-rcnn-iccv-paper-2015": ["vision"],
   "faster-rcnn-v1-preprint-2015": ["vision"],
@@ -238,6 +249,18 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2016, "yolo-v1-cvpr2016-paper", "YOLO论文将整图检测写成统一预测", "The YOLO paper formulates whole-image detection as unified prediction", "CVPR2016版本使用格子责任和共享类别输出，把定位与分类放入统一网络；记录会议年份，不冒充首次预印本日期。", "The CVPR2016 version uses grid responsibility and shared class outputs in a unified network. This records the conference year, not the first preprint date.", ["yolo"], ["yolo-v1-cvpr2016-grid-method"], "research"],
+  [2016, "yolo9000-v1-preprint", "YOLO9000首版介绍YOLOv2与联合训练", "YOLO9000 v1 introduces YOLOv2 and joint training", "首版报告改进YOLOv2表示，并提出利用检测与分类数据联合训练YOLO9000；这两个名称不完全等价。", "The first report improves the YOLOv2 representation and proposes joint detection/classification training for YOLO9000; the names are not fully interchangeable.", ["yolo"], ["yolo-v2-v1-method"], "research", "2016-12-25"],
+  [2018, "yolov3-v1-preprint", "YOLOv3首版描述多尺度与逐框类别", "YOLOv3 v1 describes multiple scales and per-box classes", "报告结合anchor解码、独立sigmoid类别与三个检测尺度；不把它写成anchor-free模型。", "The report combines anchor decoding, independent sigmoid classes and three detection scales; it is not an anchor-free detector.", ["yolo"], ["yolo-v3-v1-method"], "research", "2018-04-08"],
+  [2020, "yolov4-v1-preprint", "YOLOv4首版报告架构与训练组合", "YOLOv4 v1 reports architecture and training combinations", "Bochkovskiy、Wang与Liao的首版论文将多种架构、增强和训练选择组合用于检测；此记录基于摘要，不复述性能排名。", "The first paper by Bochkovskiy, Wang and Liao combines architecture, augmentation and training choices for detection. This abstract-based event makes no performance ranking.", ["yolo"], ["yolo-v4-v1-abstract"], "research", "2020-04-23"],
+  [2021, "yolox-v1-preprint", "YOLOX首版提出anchor-free与SimOTA组合", "YOLOX v1 proposes an anchor-free design with SimOTA", "Ge等人的首版摘要描述anchor-free、分离头与SimOTA标签分配；这些是不同于原YOLO格子类别共享的设计方向。", "The first abstract by Ge and colleagues describes an anchor-free design, a decoupled head and SimOTA label assignment, distinct from original YOLO shared cell classes.", ["yolo"], ["yolo-x-v1-abstract", "yolo-v1-cvpr2016-grid-method"], "research", "2021-07-18"],
+  [2022, "yolov7-v1-preprint", "YOLOv7首版报告实时检测训练方法", "YOLOv7 v1 reports training methods for real-time detection", "首版预印本在2022年7月出现，早于所引YOLOv6首篇预印本；版本数字不能代替发表时间。", "The first preprint appears in July 2022, before the cited first YOLOv6 preprint; version numbers cannot replace publication dates.", ["yolo"], ["yolo-v7-v1-abstract", "yolo-v6-v1-abstract"], "research", "2022-07-06"],
+  [2022, "yolov6-v1-preprint", "YOLOv6首版聚焦工业应用检测", "YOLOv6 v1 focuses on industrial detection", "首篇预印本摘要讨论网络设计、训练与量化等部署相关工作；记录论文日期，不把它当项目首次发布日。", "The first preprint abstract discusses network design, training and quantization for deployment. Its date is a paper date, not a claimed first software release.", ["yolo"], ["yolo-v6-v1-abstract"], "research", "2022-09-07"],
+  [2024, "yolov9-v1-preprint", "YOLOv9首版提出PGI与GELAN", "YOLOv9 v1 proposes PGI and GELAN", "Wang、Yeh与Liao的摘要将梯度信息与网络聚合列为方法设计对象；该记录不宣称所有梯度信息得到无损保证。", "The abstract by Wang, Yeh and Liao targets gradient information and network aggregation; this event does not claim a guarantee of lossless gradient information.", ["yolo"], ["yolo-v9-v1-abstract"], "research", "2024-02-21"],
+  [2024, "yolov10-v1-preprint", "YOLOv10首版提出免NMS训练与推理设计", "YOLOv10 v1 proposes an NMS-free training/inference design", "首版摘要提出一致性双重分配来支持免NMS检测；这不是对所有YOLO推理的描述。", "The first abstract proposes consistent dual assignments to support NMS-free detection; this does not describe every YOLO inference path.", ["yolo"], ["yolo-v10-v1-abstract"], "research", "2024-05-23"],
+  [2025, "yolov12-v1-preprint", "YOLOv12首版研究以注意力为核心的检测器", "YOLOv12 v1 studies attention-centric detectors", "Tian、Ye与Doermann的首版摘要关注实时约束下的注意力检测设计；这里不采用作者的成绩比较。", "The first abstract by Tian, Ye and Doermann focuses on attention-centric detection under real-time constraints; no reported performance comparisons are adopted here.", ["yolo"], ["yolo-v12-v1-abstract"], "research", "2025-02-18"],
+  [2025, "yolov13-v1-preprint", "YOLOv13首版提出超图特征关系方法", "YOLOv13 v1 proposes hypergraph feature relationships", "Lei等人的首版摘要提出HyperACE与FullPAD；记录作者提出的方向，不把摘要阅读等同完整方法审校。", "The first abstract by Lei and colleagues proposes HyperACE and FullPAD. This records the proposed direction, not a full-method review.", ["yolo"], ["yolo-v13-v1-abstract"], "research", "2025-06-21"],
+
   [2013, "rcnn-first-preprint-2013", "R-CNN首版预印本提交", "The first R-CNN preprint is submitted", "arXiv提交历史记录v1于2013年11月11日出现，早于CVPR2014会议版；本记录区分首次预印本与会议发表。", "arXiv records version 1 on 11 November 2013, before the CVPR2014 conference version. This event distinguishes the initial preprint from conference publication.", ["rcnn"], ["arxiv-rcnn-v1-submission-history", "girshick-rcnn-cvpr2014-method"], "research", "2013-11-11"],
   [2015, "fast-rcnn-iccv-paper-2015", "Fast R-CNN论文提出共享特征与多任务训练", "The Fast R-CNN paper describes shared features and multi-task training", "ICCV2015论文在整图特征上池化各候选，并联合优化分类与前景定位；背景不承担框回归损失。", "The ICCV2015 paper pools proposals from image features and jointly optimizes classification and foreground localization. Background regions do not incur box-regression loss.", ["rcnn"], ["girshick-fast-rcnn-iccv2015-method"], "research"],
   [2015, "faster-rcnn-v1-preprint-2015", "Faster R-CNN首版预印本介绍RPN", "The first Faster R-CNN preprint introduces RPNs", "2015年6月4日的arXiv v1在共享特征上预测anchor的objectness与偏移，并描述四步交替训练；不把后续修订的训练细节写成首版。", "The 4 June 2015 arXiv v1 predicts anchor objectness and offsets from shared features and describes four-step alternating training. Later training revisions are not attributed to this first version.", ["rcnn"], ["ren-faster-rcnn-v1-method"], "research", "2015-06-04"],

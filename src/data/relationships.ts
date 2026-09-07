@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "yolo": ["object-detection", "convolution", "gradient-descent"],
   "rcnn": ["object-detection", "convolution", "softmax"],
   "nonmaximum-suppression": ["object-detection"],
   "object-detection": ["image-classification"],
@@ -458,6 +459,10 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["yolo", "ssd"],
+  ["yolo", "detr"],
+  ["yolo", "image-classification"],
+
   ["rcnn", "nonmaximum-suppression"],
   ["rcnn", "image-classification"],
   ["rcnn", "yolo"],

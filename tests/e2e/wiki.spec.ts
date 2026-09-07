@@ -3918,6 +3918,81 @@ test('batch-ten efficient architectures preserve checked programs, bilingual for
   expect(errors).toEqual([]);
 });
 
+test('batch-ten YOLO preserves grid reasoning and bilingual interactions', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (['error', 'warning'].includes(message.type())) errors.push(message.text());
+  });
+  for (const locale of ['zh', 'en']) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    const response = await page.goto(`/${locale}/wiki/yolo/`);
+    expect(response?.status()).toBe(200);
+    await expect(page).toHaveTitle(locale === 'zh' ? /YOLO 系列/ : /The YOLO family/);
+    await page.screenshot({ path: `/tmp/aiwiki-010f-${locale}-opening-desktop.png` });
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(6);
+    await expect(page.locator('.article-prose')).toContainText('0.125');
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+    await page.getByRole('radio', { name: locale === 'zh' ? '其置信值被推向零，不承担该目标的框回归项。' : 'Its confidence is pushed toward zero; it gets no target-box regression term.', exact: true }).check();
+    await page.getByRole('button', { name: locale === 'zh' ? '检查答案' : 'Check answer', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText(locale === 'zh' ? '答对了' : 'Correct');
+    const pre = page.locator('.article-prose pre[data-language="python"]');
+    const displayed = await pre.locator('code').textContent();
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async (value: string) => { (window as Window & { __copiedCode?: string }).__copiedCode = value; }
+      }});
+    });
+    await pre.getByRole('button', { name: locale === 'zh' ? '复制' : 'Copy', exact: true }).click();
+    expect(await page.evaluate(() => (window as Window & { __copiedCode?: string }).__copiedCode)).toBe(displayed);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/${locale === 'zh' ? 'en' : 'zh'}/wiki/yolo/$`));
+    await page.goto(`/${locale}/wiki/yolo/`);
+    for (const width of [390, 768, 1536]) {
+      await page.setViewportSize({ width, height: 1024 });
+      if (width === 390) {
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({ path: `/tmp/aiwiki-010f-${locale}-opening-mobile.png` });
+      }
+      for (const selector of ['.article-prose table', '.article-prose .katex-display', '.article-prose pre[data-language="python"]']) {
+        await page.locator(selector).first().scrollIntoViewIfNeeded();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      }
+      if (locale === 'zh' && width === 390) {
+        for (const equation of await page.locator('.article-prose .katex-display').all()) {
+          await equation.scrollIntoViewIfNeeded();
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        }
+        await page.locator('.article-prose .katex-display').nth(3).scrollIntoViewIfNeeded();
+        await page.screenshot({ path: '/tmp/aiwiki-010f-zh-loss-mobile.png' });
+      }
+      if (locale === 'zh' && width !== 768) {
+        await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `/tmp/aiwiki-010f-yolo-${width}.png` });
+      }
+    }
+    await page.goto(`/${locale}/history/#yolo-v1-cvpr2016-paper`);
+    await expect(page.locator('#yolo-v1-cvpr2016-paper [data-date-precision="year"]')).toContainText('2016');
+    await expect(page.locator('#yolo9000-v1-preprint [data-date-precision="day"]')).toContainText('2016-12-25');
+    await expect(page.locator('#yolov3-v1-preprint [data-date-precision="day"]')).toContainText('2018-04-08');
+    await expect(page.locator('#yolov4-v1-preprint [data-date-precision="day"]')).toContainText('2020-04-23');
+    await expect(page.locator('#yolox-v1-preprint [data-date-precision="day"]')).toContainText('2021-07-18');
+    await expect(page.locator('#yolov7-v1-preprint [data-date-precision="day"]')).toContainText('2022-07-06');
+    await expect(page.locator('#yolov6-v1-preprint [data-date-precision="day"]')).toContainText('2022-09-07');
+    await expect(page.locator('#yolov9-v1-preprint [data-date-precision="day"]')).toContainText('2024-02-21');
+    await expect(page.locator('#yolov10-v1-preprint [data-date-precision="day"]')).toContainText('2024-05-23');
+    await expect(page.locator('#yolov12-v1-preprint [data-date-precision="day"]')).toContainText('2025-02-18');
+    await expect(page.locator('#yolov13-v1-preprint [data-date-precision="day"]')).toContainText('2025-06-21');
+    await page.goto(`/${locale}/`);
+    await page.getByRole('button', { name: locale === 'zh' ? '搜索百科' : 'Search encyclopedia', exact: true }).click();
+    await page.getByRole('textbox', { name: locale === 'zh' ? '搜索词' : 'Search query', exact: true }).fill('YOLO26');
+    await page.locator(`.search-results a[href="/${locale}/wiki/yolo/"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/${locale}/wiki/yolo/$`));
+  }
+  expect(errors).toEqual([]);
+});
+
 test('batch-ten R-CNN preserves box reasoning and bilingual interactions', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
