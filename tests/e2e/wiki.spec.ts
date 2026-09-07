@@ -3918,6 +3918,63 @@ test('batch-ten efficient architectures preserve checked programs, bilingual for
   expect(errors).toEqual([]);
 });
 
+test('batch-ten detection foundation preserves AP reasoning and bilingual interactions', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (['error', 'warning'].includes(message.type())) errors.push(message.text());
+  });
+  for (const locale of ['zh', 'en']) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    const response = await page.goto(`/${locale}/wiki/object-detection/`);
+    expect(response?.status()).toBe(200);
+    await expect(page).toHaveTitle(locale === 'zh' ? /目标检测/ : /Object detection/);
+    await page.screenshot({ path: `/tmp/aiwiki-010c-${locale}-opening-desktop.png` });
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(3);
+    await expect(page.locator('.article-prose')).toContainText('0.834983');
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+    await page.getByRole('radio', { name: '5/6', exact: true }).check();
+    await page.getByRole('button', { name: locale === 'zh' ? '检查答案' : 'Check answer', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText(locale === 'zh' ? '答对了' : 'Correct');
+    const pre = page.locator('.article-prose pre[data-language="python"]');
+    const displayed = await pre.locator('code').textContent();
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async (value: string) => { (window as Window & { __copiedCode?: string }).__copiedCode = value; }
+      }});
+    });
+    await pre.getByRole('button', { name: locale === 'zh' ? '复制' : 'Copy', exact: true }).click();
+    expect(await page.evaluate(() => (window as Window & { __copiedCode?: string }).__copiedCode)).toBe(displayed);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/${locale === 'zh' ? 'en' : 'zh'}/wiki/object-detection/$`));
+    await page.goto(`/${locale}/wiki/object-detection/`);
+    for (const width of [390, 768, 1536]) {
+      await page.setViewportSize({ width, height: 1024 });
+      if (width === 390) {
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({ path: `/tmp/aiwiki-010c-${locale}-opening-mobile.png` });
+      }
+      for (const selector of ['.article-prose table', '.article-prose .katex-display', '.article-prose pre[data-language="python"]']) {
+        await page.locator(selector).first().scrollIntoViewIfNeeded();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      }
+      if (locale === 'zh' && width !== 768) {
+        await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `/tmp/aiwiki-010c-detection-${width}.png` });
+      }
+    }
+    await page.goto(`/${locale}/history/#voc2010-ap-protocol`);
+    await expect(page.locator('#voc2010-ap-protocol [data-date-precision="year"]')).toContainText('2010');
+    await page.goto(`/${locale}/`);
+    await page.getByRole('button', { name: locale === 'zh' ? '搜索百科' : 'Search encyclopedia', exact: true }).click();
+    await page.getByRole('textbox', { name: locale === 'zh' ? '搜索词' : 'Search query', exact: true }).fill('IoU');
+    await page.locator(`.search-results a[href="/${locale}/wiki/object-detection/"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/${locale}/wiki/object-detection/$`));
+  }
+  expect(errors).toEqual([]);
+});
+
 test('batch-ten vision transformers preserve checked programs, bilingual formulas and scoped evidence', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

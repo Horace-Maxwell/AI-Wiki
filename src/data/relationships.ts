@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "object-detection": ["image-classification"],
   "swin-transformer": ["vision-transformers", "multihead-attention", "layer-normalization"],
   "vision-transformers": ["transformer", "multihead-attention", "layer-normalization", "positional-encoding"],
   "efficientnet": ["mobilenet", "batch-normalization"],
@@ -455,6 +456,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["object-detection", "rcnn"],
+  ["object-detection", "yolo"],
+  ["object-detection", "ssd"],
+  ["object-detection", "detr"],
+  ["object-detection", "nonmaximum-suppression"],
+  ["object-detection", "model-evaluation"],
+
   ["swin-transformer", "positional-encoding"],
   ["swin-transformer", "convolution"],
   ["swin-transformer", "image-classification"],

@@ -1,0 +1,1933 @@
+import { test, expect, type Page } from '@playwright/test';
+import { timeline } from '../../src/data/timeline';
+
+async function expectHistory(page: Page, decade: number, direction?: string, category?: string) {
+  const expected = timeline.filter(event => event.year >= decade && event.year < decade + 10 &&
+    (!direction || event.directions.some(value => value === direction)) &&
+    (!category || event.category === category)).map(event => event.id).sort();
+  await expect.poll(() => page.locator('.history-entry:visible').evaluateAll(nodes => nodes.map(node => node.id).sort())).toEqual(expected);
+}
+test('learning foundations preserve complete bilingual reading, search and numerical examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["machine-learning", "本程序推断只使用已拟合参数；重新学习需要显式调用fit并提供配对经验。", 2], ["empirical-risk", "不是。精确优化样本目标不保证总体最优。", 6], ["generalization", "21%；变化来自混合权重。", 4], ["polynomial-regression", "多项式匹配这些观测响应，新输入表现仍需评估。", 5], ["elastic-net", "lambda=1，l1_ratio=0.3。", 4], ["multinomial-logistic", "概率和本章斜率惩罚均不变。", 6], ["overfitting", "它对独立新标签的错误仍为二分之一，选择可以产生完美验证分数。", 6], ["generalized-linear-models", "预期次数6，实际次数仍有随机性。", 5]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'machine-learning') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-machine-learning-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'elastic-net') await page.screenshot({ path: '/tmp/ai-wiki-elastic-net-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('ERM');
+  await page.locator('.search-results a[href="/zh/wiki/empirical-risk/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/empirical-risk\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/generalization/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/generalization\/$/);
+  expect(errors).toEqual([]);
+});
+
+test('learning theory and discriminants preserve bilingual reading, numerical models and history', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["pac-learning", "在规定假设下，训练产生总体错误超过 20% 输出的概率至多为 5%。", 6], ["nearest-centroid", "每个点都平局，全部交给训练中先出现的类别。", 3], ["linear-discriminant-analysis", "能；对数先验改变分数截距。", 5], ["quadratic-discriminant", "协方差为 I 的类；二维中后验为 4/5。", 5], ["robust-regression", "不能，回归得分仍把截断残差乘以预测变量。", 5], ["quantile-regression", "分别拟合的直线可能交叉，优化成功不保证分位顺序或条件覆盖。", 4], ["vc-dimension", "没有。一组不共线三角形被打散就提供下界，上界需要排除每个四点集。", 6], ["online-learning", "1，比较的是整段序列中固定的一位专家。", 6]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'quadratic-discriminant') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-qda-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'online-learning') await page.screenshot({ path: '/tmp/ai-wiki-online-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('VC');
+  await page.locator('.search-results a[href="/zh/wiki/vc-dimension/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/vc-dimension\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/pac-learning/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/pac-learning\/$/);
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1970');
+  await expect(page.locator('#regression-quantiles-1978 [data-date-precision="month"]')).toHaveText('1978-01 · 精度: 月');
+  await page.locator('#regression-quantiles-1978 a[href="/zh/wiki/quantile-regression/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/quantile-regression\/$/);
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1980');
+  await expect(page.locator('#valiant-learnable-journal-1984 [data-date-precision="month"]')).toHaveText('1984-11 · 精度: 月');
+  expect(errors).toEqual([]);
+});
+
+test('tree ensembles and cost decisions preserve bilingual reading and numerical models', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["cart", "1/24，因为收缩少三个叶子。", 5], ["id3-c45", "弱传感器，因为稀有分裂低于平均增益。", 4], ["bagging", "1/3：只有记录 2 缺席。", 6], ["random-forests", "不说明。拟合模型与并列规则可以把全部功劳分给两个冗余信号中的一个。", 6], ["adaboost", "停止，不添加它，也不改变样本权重。", 6], ["cost-sensitive-learning", "预测正类：期望代价0.8，低于预测负类的1.8。", 4], ["imbalanced-learning", "从 4/9 降为 76/571。", 4], ["extra-trees", "4/5，因为间隙占总范围的十分之八。", 5]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'random-forests') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-forest-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'cost-sensitive-learning') await page.screenshot({ path: '/tmp/ai-wiki-cost-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('AdaBoost');
+  await page.locator('.search-results a[href="/zh/wiki/adaboost/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/adaboost\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/online-learning/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/online-learning\/$/);
+  expect(errors).toEqual([]);
+});
+
+test('boosting, stacking and kernels preserve bilingual reading and numerical models', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["stacking", "不是。这是元模型的训练成绩，应在独立数据上评价整个组合。", 5], ["isolation-forest", "1/2，因为分母是 c(4)=13/6。", 4], ["kernel-trick", "不够，每个有限 Gram 矩阵还必须是 PSD。", 6], ["gradient-boosting", "每次较小更新都会改变后续树的拟合残差。", 6], ["xgboost", "1/4，通过净增益严格为正的检查。", 5], ["svm", "不必。该约束来自对自由且未惩罚的截距最小化。", 8], ["catboost", "不足以。它证明一项具体依赖被排除，不是普遍统计保证。", 4], ["lightgbm", "不，平方均值等于 64 加估计方差。", 5]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'stacking') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-stacking-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'kernel-trick') await page.screenshot({ path: '/tmp/ai-wiki-kernel-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('OOF');
+  await page.locator('.search-results a[href="/zh/wiki/stacking/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/stacking\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/ridge-regression/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/ridge-regression\/$/);
+  expect(errors).toEqual([]);
+});
+
+test('kernel models and clustering preserve bilingual reading and numerical models', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["kernel-ridge", "n 倍 lambda。", 6], ["support-vector-regression", "不，边界系数可以为零，主例 C=2 就展示了这一点。", 6], ["one-class-svm", "不违反：1/4 ≤ 3/8 ≤ 1/2。", 5], ["unsupervised-learning", "不能。它们完整的可观测分布相同。", 4], ["kmeans-initialization", "不能。它约束规定随机选择下的平方距离成本期望。", 4], ["hierarchical-clustering", "不包含，真实高度 √27 大于 5，应比较 27 与 25。", 4], ["dbscan", "不必。它可能有两种边界归属，但不能继续密度扩展。", 4], ["hdbscan", "合格子分量延续父簇身份，离开的点记录退出时刻。", 6]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'dbscan') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-dbscan-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'hierarchical-clustering') await page.screenshot({ path: '/tmp/ai-wiki-hierarchical-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('DBSCAN');
+  await page.locator('.search-results a[href="/zh/wiki/dbscan/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/dbscan\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/unsupervised-learning/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/unsupervised-learning\/$/);
+  expect(errors).toEqual([]);
+});
+
+test('cluster evaluation and representation methods preserve bilingual reading and numerical models', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["gaussian-mixtures", "没有。实际例子从分开的均值出发得到更高似然。", 5], ["cluster-evaluation", "筛选规则和保留覆盖率，因为被评估的人群变了。", 4], ["spectral-clustering", "返回的特征对近似满足矩阵方程。", 6], ["local-outlier-factor", "259/24，即邻居平均密度除以自身密度。", 4], ["manifold-learning", "选定矩阵分解准确，但图仍可能编码了错误几何。", 6], ["kernel-pca", "v 除以 lambda 的平方根。", 6], ["ica", "只能说明不区分正负号的方向检查通过，输出仍可能依赖。", 4], ["nmf", "可行因子满足一阶 KKT 条件，但联合改变因子仍能降低损失。", 4]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'cluster-evaluation') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-cluster-evaluation-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'spectral-clustering') await page.screenshot({ path: '/tmp/ai-wiki-spectral-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('ARI');
+  await page.locator('.search-results a[href="/zh/wiki/cluster-evaluation/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/cluster-evaluation\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/unsupervised-learning/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/unsupervised-learning\/$/);
+  expect(errors).toEqual([]);
+});
+
+test('computing foundations and manifold methods preserve bilingual reading and numerical models', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["tsne", "只满足所述驻点停止条件；实际另一初始化的 KL 更低。", 4], ["umap", "0.64，使用模糊并集，之后不做全局归一化。", 4], ["python-ai", "列出的改变都不允许：倒序 CSV 行或修改留出标签。", 4], ["algorithms-complexity", "非空输入随 n 增长时为 Theta(n)。", 4], ["data-structures", "(0,10)：没有活跃记录，但堆内存储十项。", 3], ["recursion-dynamic-programming", "不能；上一步影响合法后续，必须在状态中表示。", 4], ["numpy-arrays", "向量按 (1,3) 对齐，两个单例轴分别扩展。", 2], ["dataframes", "2、1、0、0", 2]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'numpy-arrays') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-numpy-arrays-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'dataframes') await page.screenshot({ path: '/tmp/ai-wiki-dataframes-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('ndarray');
+  await page.locator('.search-results a[href="/zh/wiki/numpy-arrays/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/numpy-arrays\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/dataframes/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/dataframes\/$/);
+  expect(errors).toEqual([]);
+});
+
+test('reproducible computing workflows preserve bilingual reading and executable examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["vectorization", "它限制距离临时存储，同时保留编译后的内层操作。", 4], ["random-seeds", "完整 getstate 结果及兼容的实现上下文。", 2], ["data-formats", "明确写出 reading:null，并提供其他必需字段。", 2], ["sql-ai", "不能：发生与可用时间都必须早于预测。", 3], ["git-reproducibility", "不必；执行结果还依赖已跟踪快照之外的数据。", 2], ["environments", "身份不同；实际工作负载在单独记录的解释器下通过。", 2], ["testing-numerical-code", "两者可能局部一致，但都不符合预定目标。", 4], ["debugging-models", "更新是否作用于预测真正使用的参数。", 4]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'sql-ai') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-sql-ai-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'debugging-models') await page.screenshot({ path: '/tmp/ai-wiki-debugging-models-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('SQL');
+  await page.locator('.search-results a[href="/zh/wiki/sql-ai/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/sql-ai\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/dataframes/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/dataframes\/$/);
+  expect(errors).toEqual([]);
+});
+
+test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [
+    ['partial-order-planning', '扫描先于重置；重置不能被安排在 start 之前。', 4],
+    ['htn-planning', '不能，还必须按顺序验证每个原子任务，失败后可回溯到其他方法。', 5],
+    ['pddl', '这段序列在给定模型中不可执行；另一种顺序仍可能有效。', 2],
+    ['planning-uncertainty', '不能：每个可能状态都必须满足可用性。', 6],
+  ];
+  for (const [slug, answer, formulas] of cases) {
+    await page.goto(`/zh/wiki/${slug}/`);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    if (slug === 'pddl') {
+      await page.setViewportSize({ width: 1536, height: 1024 });
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-pddl-desktop.png' });
+    }
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('[data-language-switch]').click();
+    const table = page.locator('.article-prose table').first();
+    await (await table.count() ? table : page.locator('.article-prose .katex-display').first()).scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'planning-uncertainty') await page.screenshot({ path: '/tmp/ai-wiki-planning-uncertainty-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1990');
+  const event = page.locator('#pddl-1-2-manual-1998');
+  await expect(event.locator('[data-date-precision="month"]')).toHaveText('1998-10 · 精度: 月');
+  await event.locator('a[href="/zh/wiki/pddl/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/pddl\/$/);
+  expect(errors).toEqual([]);
+});
+
+test('knowledge alternatives and planning models preserve their distinct guarantees', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/zh/wiki/temporal-logic/');
+  await page.locator('.article-prose a[href="/zh/wiki/modal-epistemic-logic/"]').click();
+  const cases: [string, string, number][] = [
+    ['modal-epistemic-logic', '人人知道为真，但共同知识为假。', 5],
+    ['classical-planning', 'unknown：仍有状态未展开，尚未证明无解。', 6],
+    ['strips', '无计划；seal会删除仍被目标要求的painted，应当被回归的威胁检查排除。', 4],
+    ['planning-graphs', '尚未排除这些目标，联合计划仍需证明。', 6],
+  ];
+  for (const [slug, answer, formulas] of cases) {
+    await page.goto(`/zh/wiki/${slug}/`);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    if (slug === 'modal-epistemic-logic') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-modal-desktop.png' });
+    }
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('[data-language-switch]').click();
+    const table = page.locator('.article-prose table').first();
+    await (await table.count() ? table : page.locator('.article-prose .katex-display').first()).scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'planning-graphs') await page.screenshot({ path: '/tmp/ai-wiki-planning-graphs-mobile.png' });
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1970');
+  await page.locator('#strips-paper-1971 a[href="/zh/wiki/strips/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/strips\/$/);
+  expect(errors).toEqual([]);
+});
+
+test('search becomes clickable only when its delayed component is ready', async ({ page }) => {
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/_astro/SearchDialog.*.js', async route => { await ready; await route.continue(); });
+  await page.goto('/zh/', { waitUntil: 'domcontentloaded' });
+  const button = page.getByRole('button', { name: '搜索百科', exact: true });
+  await expect(button).toBeDisabled();
+  release();
+  await expect(button).toBeEnabled();
+  await button.click();
+  await expect(page.getByRole('textbox', { name: '搜索词', exact: true })).toBeVisible();
+});
+
+test('revisable beliefs, explanations, case memory and infinite paths remain distinct', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/wiki/nonmonotonic-reasoning/');
+  await page.locator('.article-prose a[href="/zh/wiki/default-logic/"]').click();
+  const cases = [
+    ['default-logic', '从当前构造推出前提，每项理由分别与固定最终候选E相容。', 'Gamma', 'def extensions'],
+    ['abductive-reasoning', '两者均为子集极小；主板解释基数最小，双故障解释费用最低，但都没有确认真实原因。', 'subset', 'from itertools import combinations'],
+    ['case-based-reasoning', '应存观察38并保留原误差2；再次命中展示记忆，不能计为留出预测成功。', 'observed', 'from fractions import Fraction'],
+    ['temporal-logic', '存在完成路径，且每个可达状态都保留完成可能，但并非每条路径最终完成。', 'infinite', 'class CTL'],
+  ];
+  for (const [slug, answer, englishTerm, codeFragment] of cases) {
+    await page.goto(`/zh/wiki/${slug}/`);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await expect(page.locator('.article-prose pre').first()).toContainText(codeFragment);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    if (await page.locator('.article-prose summary').count()) {
+      await page.locator('.article-prose summary').first().click();
+      await expect(page.locator('.article-prose details').first()).toContainText('答案');
+    } else {
+      await expect(page.locator('.article-prose strong').filter({ hasText: '答案' })).toHaveCount(4);
+    }
+    await page.locator('h1').scrollIntoViewIfNeeded();
+    if (slug === 'default-logic') await page.screenshot({ path: '/tmp/ai-wiki-default-logic-desktop.png' });
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose')).toContainText(englishTerm);
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('[data-language-switch]').click();
+    const table = page.locator('.article-prose table').first();
+    if (await table.count()) await table.scrollIntoViewIfNeeded();
+    else await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `/tmp/ai-wiki-${slug}-mobile.png` });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.goto('/en/wiki/temporal-logic/');
+  await expect(page.locator('.article-prose')).toContainText('infinitely many occurrences');
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1990');
+  const event = page.locator('#aamodt-plaza-cbr-cycle-1994');
+  await expect(event.locator('[data-date-precision="month"]')).toHaveText('1994-03 · 精度: 月');
+  await event.locator('a[href="/zh/wiki/case-based-reasoning/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/case-based-reasoning\/$/);
+  expect(errors).toEqual([]);
+});
+
+test('knowledge representation separates typing, default provenance and script expectations', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/wiki/description-logics/');
+  await page.locator('.article-prose a[href="/zh/wiki/ontologies/"]').click();
+  await page.getByRole('radio', { name: '把 work7 推成两个类；不会把两个定义域当任选其一或自动报不一致。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('h1').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-ontologies-desktop.png' });
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/ontologies\/$/);
+  await expect(page.locator('.article-prose')).toContainText('explicit');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-language-switch]').click();
+  await page.locator('.article-prose table').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-ontologies-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.article-prose summary').nth(2).click();
+  await expect(page.locator('.article-prose details').nth(2)).toContainText('createdBy');
+  await page.goto('/zh/wiki/semantic-networks/');
+  await page.getByRole('radio', { name: '不能据此证明胶囊属于设备类，也不能证明它不属于；需要额外成员记录或合理规则。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').last().scrollIntoViewIfNeeded();
+  await expect(page.locator('.article-prose table').last()).toContainText('(6,3,0)');
+  await page.screenshot({ path: '/tmp/ai-wiki-semantic-networks-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(page.locator('.article-prose a[href="/zh/catalogue/?q=knowledge-graphs#knowledge-graphs"]')).toContainText('待写');
+  await page.goto('/zh/wiki/frames-scripts/');
+  await page.getByRole('radio', { name: '保留两项来源，状态conflict，value为None。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').last().scrollIntoViewIfNeeded();
+  await expect(page.locator('.article-prose table').last()).toContainText('conflict');
+  await page.screenshot({ path: '/tmp/ai-wiki-frames-scripts-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('trailing optional event');
+  await page.goto('/zh/wiki/nonmonotonic-reasoning/');
+  await page.getByRole('radio', { name: '状态no-stable-model，两种查询字段都为None。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-nonmonotonic-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('one empty stable model');
+  const math = await page.locator('.article-prose annotation[encoding="application/x-tex"]').allTextContents();
+  for (const cost of ['O(2^n(n+1)s)', 'O(s+k(n+1))', 'O(2^n(n+r+1))']) expect(math).toContain(cost);
+
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1970');
+  const event = page.locator('#minsky-frames-proposal-1974');
+  await expect(event.locator('[data-date-precision="month"]')).toHaveText('1974-06 · 精度: 月');
+  await event.locator('a[href="/zh/wiki/frames-scripts/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/frames-scripts\/$/);
+  await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('rule languages preserve proof budgets, negative queries and actual Prolog examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/wiki/forward-chaining/');
+  await page.locator('.article-prose a[href="/zh/wiki/backward-chaining/"]').click();
+  await expect(page.locator('.article-prose')).toContainText('预算 0 至 6 返回');
+  await page.getByRole('radio', { name: '在新的祖先限制下重新搜索；它此时可以由 approved 和 badge 证明。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('h1').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-backward-desktop.png' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.article-prose table').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-backward-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.article-prose a[href="/zh/wiki/horn-clauses/"]').click();
+  await page.getByRole('radio', { name: 'F不蕴含p；是否蕴含非p，还需检查F加事实p是否不可满足。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').last().scrollIntoViewIfNeeded();
+  await expect(page.locator('.article-prose table').last()).toContainText('非灯测试');
+  await page.screenshot({ path: '/tmp/ai-wiki-horn-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.goto('/zh/wiki/prolog/');
+  await expect(page.locator('.article-prose pre').first()).toContainText('route(X, Y, [X,Y])');
+  await expect(page.locator('.article-prose pre').first().locator('span[style]')).not.toHaveCount(0);
+  await expect(page.locator('.article-prose')).toContainText('npm run setup:prolog');
+  await page.getByRole('radio', { name: '完整枚举被预算中止，部分答案袋已丢弃；不否定先前成功。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose pre').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-prolog-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/prolog\/$/);
+  await expect(page.locator('.article-prose')).toContainText('base_first_all(unknown,[])');
+  await expect(page.locator('.article-prose')).toContainText('wasm-emscripten');
+  await page.locator('.article-prose summary').first().click();
+  await expect(page.locator('.article-prose details').first()).toContainText('[atrium,lab,garden,exit]');
+  await page.goto('/zh/wiki/description-logics/');
+  await page.getByRole('radio', { name: '不推出：一个没有r后继的个体满足前者，却不满足后者。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-description-logics-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('#exercises').scrollIntoViewIfNeeded();
+  await expect(page.locator('.article-prose')).toContainText('所以两元素模型也可行');
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('TBox');
+  await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('symbolic reasoning preserves scope, variable identity, refutations and queue status', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/wiki/propositional-logic/');
+  await page.locator('.article-prose a[href="/zh/wiki/first-order-logic/"]').click();
+  await expect(page).toHaveTitle(/一阶逻辑/);
+  await page.getByRole('radio', { name: '∀x∃y Helps(x,y)为真，∃y∀x Helps(x,y)为假。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('h1').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-first-order-desktop.png' });
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText("scope {'value': False");
+  await expect(page.locator('.article-prose')).toContainText('343');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-language-switch]').click();
+  await page.locator('.article-prose table').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-first-order-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.article-prose a[href="/zh/wiki/unification/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/unification\/$/);
+  await page.getByRole('radio', { name: '应用已有绑定后得到Y=f(Y)，出现检查失败。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('#theory').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-unification-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText("main: unified {('query', 'X'): 'wrap(a)'");
+  await expect(page.locator('.article-prose')).toContainText('actual (scope, name) pairs');
+  await page.locator('.article-prose a[href="/en/wiki/resolution/"]').first().click();
+  await page.locator('[data-language-switch]').click();
+  await page.getByRole('radio', { name: '不合法；一次只消去一对，两个合法结果都永真，父句其实有两个模型。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-resolution-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.goto('/zh/wiki/forward-chaining/');
+  await page.getByRole('radio', { name: 'UNKNOWN：manual未出现，而且队列还没有处理完。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-forward-chaining-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.article-prose summary').first().click();
+  await expect(page.locator('.article-prose details').first()).toContainText('complete=False');
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('first justification');
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1960');
+  const event = page.locator('#robinson-resolution-1965');
+  await expect(event.locator('[data-date-precision="month"]')).toHaveText('1965-01 · 精度: 月');
+  await event.locator('a[href="/zh/wiki/resolution/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/resolution\/$/);
+  await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('logic chapters connect witnesses, learned clauses, integer meaning and proof checks', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('DPLL');
+  await page.locator('.search-results').getByRole('link').filter({ hasText: 'DPLL' }).first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/dpll\/$/);
+  await page.getByRole('radio', { name: 'UNKNOWN，停止原因budget；一条失败分支不足以证明UNSAT。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('h1').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-dpll-desktop.png' });
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('root propagation UNSAT 0 4');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-language-switch]').click();
+  await page.locator('.article-prose table').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-dpll-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.article-prose a[href="/zh/wiki/cdcl/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/cdcl\/$/);
+  await page.getByRole('radio', { name: '回到第1层，撤销更高层赋值，再由该子句强制¬x4。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-cdcl-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('The first UIP is x₄');
+  await page.goto('/zh/wiki/smt/');
+  await page.getByRole('radio', { name: 'Y−X≤−4。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('#theory').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-smt-mobile.png' });
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText("SAT {'$0': 0, 'A': -2, 'B': 0}");
+  await page.goto('/zh/wiki/propositional-logic/');
+  await page.getByRole('radio', { name: '结论被前提蕴含；这份证明不合检查器规则，两种结果可以同时成立。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-propositional-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.article-prose summary').click();
+  await expect(page.locator('.article-prose details')).toContainText('None');
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('The empty dictionary');
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1960');
+  const event = page.locator('#dpll-splitting-1962');
+  await expect(event.locator('[data-date-precision="month"]')).toHaveText('1962-07 · 精度: 月');
+  await event.locator('a[href="/zh/wiki/dpll/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/dpll\/$/);
+  await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('constraint filtering and SAT distinguish local support, witnesses and completion', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('SAT');
+  await page.locator('.search-results').getByRole('link').filter({ hasText: '布尔可满足性' }).first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/sat\/$/);
+  await expect(page).toHaveTitle(/布尔可满足性/);
+  await expect(page.locator('.article-prose')).toContainText('NP完全问题');
+  await page.getByRole('radio', { name: '已有合法见证，但还不能断言只有一个解。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('h1').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-sat-desktop.png' });
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('Unused variables need not be written in that certificate');
+  await page.locator('.article-prose summary').click();
+  await expect(page.locator('.article-prose details')).toContainText('175');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-language-switch]').click();
+  await page.locator('#theory').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-sat-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.goto('/zh/wiki/constraint-satisfaction/');
+  await page.locator('.article-prose').getByRole('link', { name: '弧一致性', exact: true }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/arc-consistency\/$/);
+  await expect(page.locator('.article-prose')).toContainText('最大弧一致子域向量');
+  await expect(page.locator('.article-prose table').first().locator('tbody tr')).toHaveCount(4);
+  await page.locator('.article-prose table').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-arc-mobile.png' });
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('12, \'pair_checks\': 34');
+  await page.goto('/zh/wiki/forward-checking/');
+  await page.getByRole('radio', { name: 'exhausted；达到上限不妨碍已经证明搜索穷尽。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').last().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-forward-checking-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.article-prose').getByRole('link', { name: '约束传播', exact: true }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/constraint-propagation\/$/);
+  await page.getByRole('radio', { name: '这些传播器达到共同固定点，但模型仍无解。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-propagation-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('8 combinations');
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1970');
+  await page.getByLabel('技术方向', { exact: true }).selectOption('search');
+  const event = page.locator('#mackworth-consistency-1977');
+  await expect(event.locator('[data-date-precision="year"]')).toHaveText('1977 · 精度: 年');
+  await event.locator('a[href="/zh/wiki/arc-consistency/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/arc-consistency\/$/);
+  await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('agents, transposition tables and CSPs preserve model and stopping distinctions', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('TT');
+  await page.locator('.search-results').getByRole('link').filter({ hasText: '置换表' }).first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/transposition-tables\/$/);
+  await expect(page).toHaveTitle(/置换表/);
+  await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  await page.screenshot({ path: '/tmp/ai-wiki-tt-desktop.png' });
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(3);
+  await page.getByRole('radio', { name: '不能，下界没有确定窗口内的精确值。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('A table hit is not always a cache return');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-language-switch]').click();
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-tt-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.goto('/zh/wiki/minimax/');
+  await page.locator('.article-prose').getByRole('link', { name: '置换表', exact: true }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/transposition-tables\/$/);
+  await page.goto('/zh/wiki/intelligent-agents/');
+  await expect(page).toHaveTitle(/智能体/);
+  await expect(page.locator('.article-prose')).toContainText('第七次请求被预算拒绝');
+  await page.getByRole('radio', { name: '不能；停机与内部信念需要同真实结果分开核查', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('13/2');
+  await page.locator('.article-prose table').last().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-agents-mobile.png' });
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('Its seventh request is denied');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.goto('/zh/wiki/constraint-satisfaction/');
+  await expect(page).toHaveTitle(/约束满足/);
+  await page.getByRole('radio', { name: '不能，两条关系分别需要Y=1和Y=0，支持无法共同成立。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-csp-mobile.png' });
+  await page.locator('.article-prose a[href="/zh/wiki/backtracking-csp/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/backtracking-csp\/$/);
+  await expect(page.locator('.article-prose table').first()).toContainText('66');
+  await page.getByRole('radio', { name: '这个解合法，但尚不能断言已经找到全部解。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-backtracking-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.article-prose summary').click();
+  await expect(page.locator('.article-prose details')).toHaveAttribute('open', '');
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('The budget excludes input validation');
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1970');
+  await page.getByLabel('技术方向', { exact: true }).selectOption('search');
+  await expectHistory(page, 1970, 'search');
+  const report = page.locator('#zobrist-report-1970');
+  await expect(report.locator('[data-date-precision="month"]')).toHaveText('1970-04 · 精度: 月');
+  await report.locator('a[href="/zh/wiki/transposition-tables/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/transposition-tables\/$/);
+  expect(errors).toEqual([]);
+});
+
+test('game chapters connect guarantees, chance, evaluation, and bilingual board values', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('negamax');
+  await page.locator('.search-results').getByRole('link').filter({ hasText: 'Minimax' }).first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/minimax\/$/);
+  await expect(page).toHaveTitle(/Minimax 博弈搜索/);
+  await expect(page.locator('.article-prose strong').first()).toHaveText('Minimax（极小极大搜索）');
+  await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  await page.screenshot({ path: '/tmp/ai-wiki-minimax-desktop-top.png' });
+  const figure = page.locator('[data-minimax-figure]');
+  await expect(figure.getByRole('listitem')).toHaveCount(18);
+  await expect(figure.getByRole('listitem', { name: '格4：落子后X收益0，最佳选择', exact: true })).toHaveCount(1);
+  await expect(figure.getByRole('listitem', { name: '格2：落子后X收益+1，最佳选择', exact: true })).toHaveCount(1);
+  await figure.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-minimax-desktop.png' });
+  await page.getByRole('radio', { name: 'O走中心格4可以保住平局；0是X视角价值，不是胜率。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/minimax\/$/);
+  await expect(figure.getByRole('listitem', { name: 'Square 4: X utility 0 after this move, best choice', exact: true })).toHaveCount(1);
+  await expect(page.locator('.article-prose')).toContainText('AIMA’s public function returns only an action');
+  await page.locator('.article-prose summary').click();
+  await expect(page.locator('.article-prose details')).toContainText('All nine');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-language-switch]').click();
+  await figure.scrollIntoViewIfNeeded();
+  const boards = figure.locator('.position');
+  const first = await boards.nth(0).boundingBox();
+  const second = await boards.nth(1).boundingBox();
+  expect(second!.y).toBeGreaterThan(first!.y + first!.height);
+  await page.screenshot({ path: '/tmp/ai-wiki-minimax-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.article-prose').getByRole('link', { name: 'Alpha–Beta剪枝', exact: true }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/alpha-beta\/$/);
+  await page.getByRole('radio', { name: '不能，B返回的5可能只是上界。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await expect(page.locator('.article-prose pre').last()).toContainText("'bound': 'upper'");
+  await page.locator('.article-prose table').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-alpha-beta-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.goto('/zh/wiki/expectimax/');
+  await expect(page.locator('.article-prose')).toContainText('剩余深度');
+  await page.locator('.article-prose summary').click();
+  await expect(page.locator('.article-prose details')).toHaveAttribute('open', '');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/expectimax\/$/);
+  await expect(page.locator('.article-prose')).toContainText('remaining depth');
+  await page.goto('/zh/wiki/game-evaluation-functions/');
+  await expect(page.locator('.article-prose table').last()).toContainText('0.994277');
+  await page.locator('.article-prose table').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-game-evaluation-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1950');
+  await page.getByLabel('技术方向', { exact: true }).selectOption('search');
+  await expectHistory(page, 1950, 'search');
+  await expect(page.locator('#shannon-chess-1950 [data-date-precision="month"]')).toHaveText('1950-03 · 精度: 月');
+  await page.locator('#shannon-chess-1950').getByRole('link', { name: /香农发表计算机下棋/ }).click();
+  await expect(page).toHaveURL(/#shannon-chess-1950$/);
+  await page.goto('/en/history/#knuth-moore-alpha-beta-1975');
+  await expect(page.locator('#knuth-moore-alpha-beta-1975 [data-date-precision="year"]')).toHaveText('1975 · Precision: year');
+  expect(errors).toEqual([]);
+});
+
+test('local-search group preserves certificates, EOS, and bilingual annealing diagrams', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/wiki/local-search/');
+  await expect(page).toHaveTitle(/局部搜索与邻域设计/);
+  await expect(page.locator('.article-prose table').first()).toContainText('budget');
+  await page.getByRole('radio', { name: '它是已找到的可行分组，尚不一定有局部最优证明', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose').getByRole('link', { name: '爬山算法', exact: true }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/hill-climbing\/$/);
+  await expect(page.locator('.article-prose')).toContainText("'solved': 101");
+  await page.getByRole('radio', { name: '在这个单皇后移动邻域下，它是一个局部极小。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.goto('/zh/wiki/simulated-annealing/');
+  await expect(page).toHaveTitle(/模拟退火/);
+  await page.screenshot({ path: '/tmp/ai-wiki-annealing-desktop-top.png' });
+  const figure = page.locator('[data-annealing-figure]');
+  await expect(figure.locator('[data-landscape-state]')).toHaveCount(13);
+  await expect(figure.getByRole('img')).toHaveAccessibleName(/势垒高度为7/);
+  await expect(figure.locator('[data-temperature="4"]')).toContainText('77.9%');
+  await expect(figure.locator('[data-temperature="0.25"]')).toContainText('1.8%');
+  await figure.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-annealing-desktop.png' });
+  await page.getByRole('radio', { name: '同时保存当前状态与历来最好状态', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(figure.getByRole('img')).toHaveAccessibleName(/barrier of 7/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-language-switch]').click();
+  const chart = figure.getByRole('group');
+  await chart.focus();
+  await chart.press('ArrowRight');
+  await expect.poll(() => chart.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  await figure.locator('svg').scrollIntoViewIfNeeded();
+  await expect(figure.locator('.scroll-hint')).toBeVisible();
+  await page.screenshot({ path: '/tmp/ai-wiki-annealing-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.goto('/zh/wiki/beam-search/');
+  await expect(page).toHaveTitle(/束搜索/);
+  await expect(page.locator('.article-prose')).toContainText('包括刚生成的EOS结尾答案');
+  await expect(page.locator('.article-prose')).toContainText('数学上的分数保证不能消除这个数值限制');
+  await page.getByRole('radio', { name: '不保证，新加入分支的后代可能挤掉小束保留的好前缀', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-beam-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('In exact arithmetic');
+  await page.goto('/zh/wiki/local-search/');
+  await page.locator('.article-prose table').last().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-local-search-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1980');
+  await page.getByLabel('技术方向', { exact: true }).selectOption('search');
+  await expectHistory(page, 1980, 'search');
+  await expect(page.locator('#annealing-1983')).toContainText('1983-05-13');
+  await expect(page.locator('#hajek-cooling-1988')).toContainText('1988-05');
+  await page.locator('#annealing-1983').getByRole('link', { name: '模拟退火 →', exact: true }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/simulated-annealing\/$/);
+  expect(errors).toEqual([]);
+});
+
+test('pattern database search, cost illustration and heuristic checks stay bilingual', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('PDB');
+  await page.locator('.search-results').getByRole('link').filter({ hasText: '模式数据库' }).first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/pattern-databases\/$/);
+  await expect(page).toHaveTitle(/模式数据库/);
+  const figure = page.locator('[data-pdb-figure]');
+  await expect(figure.getByRole('img')).toHaveCount(2);
+  await expect(figure.locator('[data-puzzle-tile]')).toHaveCount(12);
+  await expect(figure.getByRole('img').first()).toHaveAccessibleName('只差一步: 1, 2, 3, 4, 空格, 5');
+  await expect(figure.locator('.totals')).toContainText('3 · 高估');
+  await expect(figure.locator('.totals')).toContainText('1 · 下界');
+  await page.screenshot({ path: '/tmp/ai-wiki-pdb-desktop-top.png' });
+  await figure.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-pdb-desktop.png' });
+  await page.getByRole('radio', { name: '不能，同一动作被重复计费', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/pattern-databases\/$/);
+  await expect(figure.getByRole('img').first()).toHaveAccessibleName('One move away: 1, 2, 3, 4, blank, 5');
+  await page.locator('.article-prose').getByRole('link', { name: 'Admissible heuristics', exact: true }).click();
+  await expect(page).toHaveURL(/\/en\/wiki\/admissible-heuristics\/$/);
+  await page.getByRole('radio', { name: 'Take the maximum,4', exact: true }).check();
+  await page.getByRole('button', { name: 'Check answer', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Correct');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-language-switch]').click();
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-heuristic-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.goto('/zh/wiki/pattern-databases/');
+  await figure.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-pdb-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-pdb-mobile-table.png' });
+  await page.getByText('4. 查表有有限值，能证明完整棋盘可解吗？', { exact: true }).click();
+  await expect(page.locator('details[open]')).toContainText('抽象解未必能还原为真实解');
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('bidirectional layers and IDA contours retain direction, bounds and keyboard access', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/wiki/iterative-deepening/');
+  await page.locator('.article-prose').getByRole('link', { name: 'IDA*专篇', exact: true }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/ida-star\/$/);
+  await expect(page.locator('.article-prose table')).toContainText('下一阈值3');
+  await page.getByRole('radio', { name: '先按阈值拒绝，继续寻找允许的路线', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.goto('/zh/wiki/bidirectional-search/');
+  const figure = page.locator('[data-bidirectional-figure]');
+  await expect(figure.locator('[data-wave-node]')).toHaveCount(6);
+  await expect(figure.locator('[data-wave-edge]')).toHaveCount(6);
+  await expect(figure.getByRole('img')).toHaveAccessibleName(/目前没有交集/);
+  await figure.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-bidirectional-desktop.png' });
+  await page.getByRole('radio', { name: 'G的入边前驱', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(figure.getByRole('img')).toHaveAccessibleName(/sets do not yet intersect/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-language-switch]').click();
+  const diagram = figure.getByRole('group');
+  await diagram.focus();
+  await diagram.press('ArrowRight');
+  await expect.poll(() => diagram.evaluate(e => e.scrollLeft)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: '/tmp/ai-wiki-bidirectional-mobile.png' });
+  await page.goto('/zh/wiki/ida-star/');
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-ida-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('depth search articles are discoverable and distinguish exhausted budgets', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('DFS');
+  await page.locator('.search-results').getByRole('link').filter({ hasText: '深度优先搜索' }).first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/depth-first-search\/$/);
+  await expect(page.locator('.article-prose pre')).toContainText('stack = [(start, iter(graph.get(start, ())))]');
+  await page.getByRole('radio', { name: '不可以，还要计入所有已发现状态', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/depth-first-search\/$/);
+  await page.locator('.article-prose').getByRole('link', { name: 'Iterative deepening', exact: true }).click();
+  await expect(page).toHaveURL(/\/en\/wiki\/iterative-deepening\/$/);
+  await expect(page.locator('.article-prose table').first()).toContainText('cutoff');
+  await page.screenshot({ path: '/tmp/ai-wiki-iterative-desktop.png' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-language-switch]').click();
+  await page.locator('.article-prose table').last().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-iterative-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('radio', { name: '不能，只能说预算内未判定', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await expect(page.locator('.article-prose pre')).toContainText("return 'limit', None, trace");
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('foundational history keeps bilingual evidence and usable mobile tables', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/zh/wiki/boolean-logic-history/');
+  await expect(page).toHaveTitle(/计算机之前的布尔逻辑/);
+  await expect(page.locator('.article-tabs')).toContainText('贡献与方法');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(4);
+  await page.screenshot({ path: '/tmp/ai-wiki-boolean-desktop.png' });
+  await page.getByRole('radio', { name: '0', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/boolean-logic-history\/$/);
+  await expect(page.locator('.article-prose')).toContainText('0 for a closed circuit and 1 for an open circuit');
+  await page.goto('/zh/wiki/turing-computability/');
+  await expect(page.locator('.article-prose')).toContainText('1936年11月和12月');
+  await page.getByRole('radio', { name: 'circular：指定输出数字有限', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/cybernetics-history/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(6);
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-cybernetics-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.article-prose').getByRole('link', { name: '马尔可夫决策过程', exact: true }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/markov-decision-processes\/$/);
+  await page.goto('/en/wiki/perceptron-history/');
+  await expect(page.locator('.article-prose')).toContainText('April 1980');
+  await expect(page.locator('.article-prose pre')).toHaveCount(0);
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('historical events preserve month precision and include pre-AI eras', async ({ page }) => {
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('1850');
+  await expectHistory(page, 1850);
+  await page.getByLabel('年代筛选').selectOption('1950');
+  await page.getByLabel('事件类型', { exact: true }).selectOption('research');
+  await page.getByLabel('技术方向', { exact: true }).selectOption('learning');
+  await expectHistory(page, 1950, 'learning', 'research');
+  const report = page.locator('#rosenblatt-para-report');
+  await expect(report).toBeVisible();
+  await expect(report.locator('[data-date-precision="month"]')).toHaveText('1957-01 · 精度: 月');
+  await report.getByRole('link', { name: '罗森布拉特的感知机可行性报告', exact: true }).click();
+  await expect(page).toHaveURL(/#rosenblatt-para-report$/);
+  await page.goto('/en/history/#church-unsolvable');
+  await expect(page.locator('#church-unsolvable [data-date-precision="month"]')).toHaveText('1936-04 · Precision: month');
+  await page.locator('#church-unsolvable').getByRole('link', { name: /Turing and computability/ }).click();
+  await expect(page).toHaveURL(/\/en\/wiki\/turing-computability\/$/);
+});
+
+test('learning theory and neural chapters preserve computed values and bilingual choices', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/zh/wiki/bias-variance/');
+  const figure = page.locator('[data-bias-figure]');
+  await expect(figure.getByRole('img')).toHaveCount(3);
+  const middle = figure.locator('[data-shrink="1/3"]');
+  await expect(middle.getByRole('img')).toHaveAccessibleName(/偏差平方 1\/9.*预测方差 1\/18.*MSE 7\/6/);
+  await expect(middle.locator('[data-term="variance"]')).toHaveAttribute('data-value', '1/18');
+  const fractions = await middle.locator('[data-term]').evaluateAll(elements => elements.map(e =>
+    e.getBoundingClientRect().width / e.parentElement!.getBoundingClientRect().width));
+  expect(fractions[0]).toBeCloseTo(2/3,2);
+  expect(fractions[1]).toBeCloseTo(2/27,2);
+  expect(fractions[2]).toBeCloseTo(1/27,2);
+  await page.getByRole('radio', { name: '不一定，方差也参与均方误差', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await figure.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-bias-desktop.png', fullPage: false });
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/bias-variance\/$/);
+  await expect(middle.getByRole('img')).toHaveAccessibleName(/Squared bias 1\/9.*Prediction variance 1\/18/);
+  await page.goto('/zh/wiki/regularization/');
+  await expect(page.locator('.article-prose pre')).toContainText('F(49,15),F(4,3)');
+  await page.getByRole('radio', { name: '惩罚值不增，训练数据损失不减', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.goto('/zh/wiki/perceptron/');
+  await page.getByRole('radio', { name: '仍更新，因为要求严格正的带符号分数', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.goto('/en/wiki/activation-functions/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(6);
+  await expect(page.locator('.article-prose')).toContainText('The second moment halves; the variance generally does not.');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/bias-variance/');
+  await figure.screenshot({ path: '/tmp/ai-wiki-bias-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.goto('/zh/wiki/activation-functions/');
+  await page.getByRole('radio', { name: '4/3', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('early history distinguishes proposals, partial records and logical-neuron assumptions', async ({ page }) => {
+  await page.goto('/zh/wiki/ai-origins/');
+  await page.locator('.article-prose').getByRole('link', { name: '达特茅斯夏季研究项目', exact: true }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/dartmouth\/$/);
+  await expect(page.locator('.article-prose pre')).toHaveCount(0);
+  await expect(page.locator('.article-prose')).toContainText('1955 年 8 月 31 日');
+  await expect(page.locator('.article-prose')).toContainText('IR-00057');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(3);
+  await expect(page.locator('.article-prose a[href*="q=logic-theorist"]')).toContainText('计划专篇');
+  await page.getByRole('radio', { name: '不矛盾，文件范围不同', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.article-prose')).toContainText('Friday, July 27, 1956');
+  await expect(page.locator('.article-prose')).toContainText('summer 1956');
+  await page.goto('/en/wiki/mcculloch-pitts/');
+  await expect(page.locator('.article-prose pre')).toHaveCount(0);
+  await expect(page.locator('.article-prose')).toContainText('December 1943');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(4);
+  await page.getByText('View technical check record (AI)', { exact: true }).click();
+  await expect(page.locator('.review-record')).toContainText('page129');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-language-switch]').click();
+  await page.getByRole('radio', { name: '不能，缺少兴奋来源或额外编码条件', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-mcp-mobile.png', fullPage: false });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+});
+test('matrix articles show computed geometry, bilingual checks, and mobile factor shapes', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/wiki/determinants/');
+  const diagram = page.locator('[data-matrix-geometry="determinant"]');
+  await expect(diagram.getByRole('img')).toHaveCount(3);
+  await expect(diagram.getByRole('img').nth(2)).toHaveAccessibleName(/行列式 -6，面积 6/);
+  const area = await diagram
+    .locator('polygon')
+    .nth(1)
+    .evaluate((element) => {
+      const points = element
+        .getAttribute('points')!
+        .split(' ')
+        .map((p) => p.split(',').map(Number));
+      return (
+        Math.abs(
+          points.reduce((total, p, i) => {
+            const next = points[(i + 1) % points.length];
+            return total + p[0] * next[1] - next[0] * p[1];
+          }, 0),
+        ) /
+        2 /
+        (48 * 48)
+      );
+    });
+  expect(area).toBe(6);
+  await page.getByRole('radio', { name: '9', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(diagram.getByRole('img').nth(2)).toHaveAccessibleName(/determinant -6, area 6/);
+  await diagram.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-determinant-desktop.png', fullPage: false });
+  await page.goto('/zh/wiki/eigenvalues/');
+  await page.getByRole('radio', { name: '得到了一个正确但非主导的特征对', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.goto('/zh/wiki/pseudoinverse/');
+  await expect(page.locator('.article-prose pre')).toContainText('Fraction(13,10)');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/orthogonal-matrices/');
+  const rotation = page.locator('[data-matrix-geometry="orthogonal"]');
+  await expect(rotation.getByRole('img').nth(1)).toHaveAccessibleName(
+    /向量为 \(-4, 3\)，欧氏长度为 5/,
+  );
+  await rotation.screenshot({ path: '/tmp/ai-wiki-orthogonal-mobile.png' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.goto('/zh/wiki/svd/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(3);
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-svd-mobile.png', fullPage: false });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.goto('/en/wiki/positive-definite/');
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  await page.getByText('View technical check record (AI)', { exact: true }).click();
+  await expect(page.locator('.review-record')).toContainText('48 positive-definite matrices');
+  expect(errors).toEqual([]);
+});
+test('reviewed sample articles preserve teaching evidence across languages and mobile layouts', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto('/zh/wiki/transformer/');
+  await expect(page.locator('.learning-figure').getByRole('img')).toHaveAccessibleName(
+    /未使用因果掩码/,
+  );
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(4);
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.learning-figure').getByRole('img')).toHaveAccessibleName(
+    /no causal mask/,
+  );
+  await page.getByText('View technical check record (AI)', { exact: true }).click();
+  await expect(page.locator('.review-record')).toContainText('cubic work');
+  await page.goto('/zh/wiki/q-learning/');
+  await expect(page.locator('.article-prose')).toContainText('有限次');
+  await expect(
+    page.locator('.article-prose').getByRole('link', { name: '作者勘误', exact: true }),
+  ).toHaveAttribute('href', 'https://www.gatsby.ucl.ac.uk/~dayan/papers/cjcherr.pdf');
+  await page.goto('/en/wiki/diffusion-models/');
+  await expect(page.locator('.article-prose')).toContainText('time-dependent weights');
+  await expect(page.locator('.katex-display')).toHaveCount(3);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/model-evaluation/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(6);
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-evaluation-mobile.png', fullPage: false });
+  await page.goto('/zh/wiki/ai-origins/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(3);
+  await expect(page.locator('.article-prose')).toContainText('实际日程');
+  await expect(page.locator('.article-prose pre')).toHaveCount(0);
+  await page.goto('/zh/wiki/transformer/');
+  await page.locator('.learning-figure').scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-transformer-sample-mobile.png', fullPage: false });
+  expect(errors).toEqual([]);
+});
+test('attention and evaluation chapters keep bilingual exercises, formulas, and mobile tables usable', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/wiki/attention/');
+  await page.getByRole('radio', { name: '8', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/attention\//);
+  await expect(page.locator('.article-prose')).toContainText('convex hull');
+  await page.getByRole('link', { name: 'Open interactive lab →', exact: true }).click();
+  await expect(page).toHaveURL(/\/en\/labs\/attention\//);
+  await page.goto('/en/wiki/self-attention/');
+  await expect(page.locator('.katex-display')).toHaveCount(2);
+  await expect(page.locator('.article-prose')).toContainText('permutation equivariance');
+  await page.goto('/zh/wiki/hypothesis-testing/');
+  await page
+    .getByRole('radio', { name: '原假设模型下出现至少同样极端统计量的概率', exact: true })
+    .check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/encoder-decoder/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(3);
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-encoder-mobile.png', fullPage: false });
+  await page.goto('/zh/wiki/train-test-splits/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(4);
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  await page.goto('/en/wiki/gradient-checking/');
+  await expect(page.locator('.article-prose pre')).toContainText('wrong[1] += 0.1');
+  expect(errors).toEqual([]);
+});
+test('historical chapters use historical navigation and distinguish predictions from evidence', async ({
+  page,
+}) => {
+  await page.goto('/zh/wiki/backprop-history/');
+  await expect(page.locator('.article-tabs')).toContainText('时间与证据');
+  await expect(page.locator('.article-tabs')).not.toContainText('代码实现');
+  await expect(page.locator('.article-prose pre')).toHaveCount(0);
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(5);
+  await expect(page.locator('.article-prose')).toContainText('1986 年 10 月 9 日');
+  await page
+    .getByRole('radio', { name: '明确限制，文中形式不是可信的脑学习模型', exact: true })
+    .check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.goto('/zh/wiki/turing-test/');
+  await page.getByRole('radio', { name: '对未来的预测', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/turing-test\//);
+  await expect(page.locator('.article-tabs')).toContainText('Dates and evidence');
+  await expect(page.locator('.article-prose')).toContainText('forecast, not a reported experiment');
+  await page.screenshot({ path: '/tmp/ai-wiki-turing-desktop.png', fullPage: false });
+});
+
+test('search and decision articles expose assumptions, translations, and computed lab links', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/wiki/markov-decision-processes/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(4);
+  await expect(page.locator('.article-prose table')).toContainText('0.75');
+  await page.getByRole('radio', { name: '2.75', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/markov-decision-processes\//);
+  await expect(page.locator('.article-prose')).toContainText('working draft');
+  await page.goto('/zh/wiki/bellman-equations/');
+  await expect(page.locator('.katex-display')).toHaveCount(5);
+  await page.getByRole('radio', { name: '0.2', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#theory').scrollIntoViewIfNeeded();
+  const formula = page.locator('.katex-display').first();
+  await formula.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => formula.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-bellman-mobile.png', fullPage: false });
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/en/wiki/gradient-descent/');
+  await page.getByRole('link', { name: 'Open interactive lab →', exact: true }).click();
+  await expect(page).toHaveURL(/\/en\/labs\/gradient-descent\//);
+  await page.goto('/zh/wiki/uniform-cost-search/');
+  await expect(page.locator('.article-prose')).toContainText('负边');
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  await page.goto('/en/wiki/heuristic-search/');
+  await expect(page.locator('.article-prose')).toContainText('101');
+  await expect(page.locator('.article-prose')).toContainText('consistent');
+  expect(errors).toEqual([]);
+});
+test('BFS and MDP aliases find the same topic in each language without a full-text index', async ({
+  page,
+}) => {
+  await page.route('**/pagefind/**', (route) => route.abort());
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('BFS');
+  await page
+    .locator('.search-results')
+    .getByRole('link')
+    .filter({ hasText: '广度优先搜索' })
+    .click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/breadth-first-search\//);
+  await page.locator('[data-language-switch]').click();
+  await page.getByRole('button', { name: 'Search encyclopedia', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Search query', exact: true }).fill('MDP');
+  await page
+    .locator('.search-results')
+    .getByRole('link')
+    .filter({ hasText: 'Markov decision processes' })
+    .click();
+  await expect(page).toHaveURL(/\/en\/wiki\/markov-decision-processes\//);
+});
+
+test('probability articles render tables, math, bilingual checks, and narrow layouts', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/wiki/random-variables/');
+  await expect(page.locator('.article-prose table')).toContainText('命中缓存');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(3);
+  await page.getByRole('radio', { name: '0.25', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/random-variables\//);
+  await expect(page.locator('.article-prose table')).toContainText('Ordinary calculation');
+  await page.goto('/en/wiki/independence/');
+  await expect(page.locator('.article-prose table tbody tr')).toHaveCount(4);
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  await page.goto('/en/wiki/loss-functions/');
+  await expect(page.locator('.article-prose pre')).toContainText('math.log1p');
+  await page.getByRole('radio', { name: 'The number of valid positions', exact: true }).check();
+  await page.getByRole('button', { name: 'Check answer', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Correct');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/gaussian/#theory');
+  await expect(page.locator('.katex').first()).toBeAttached();
+  await expect(page.locator('.katex-display')).toHaveCount(3);
+  const formula = page.locator('.katex-display').nth(1);
+  await formula.scrollIntoViewIfNeeded();
+  await formula.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => formula.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-gaussian-mobile.png', fullPage: false });
+  expect(errors).toEqual([]);
+});
+test('abbreviations and bilingual aliases remain searchable without Pagefind', async ({ page }) => {
+  await page.route('**/pagefind/**', (route) => route.abort());
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('MSE');
+  await page.locator('.search-results').getByRole('link').filter({ hasText: '均方误差' }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/mean-squared-error\//);
+  await page.locator('[data-language-switch]').click();
+  await page.getByRole('button', { name: 'Search encyclopedia', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Search query', exact: true }).fill('正态分布');
+  await page
+    .locator('.search-results')
+    .getByRole('link')
+    .filter({ hasText: 'Gaussian distributions' })
+    .click();
+  await expect(page).toHaveURL(/\/en\/wiki\/gaussian\//);
+});
+test('calculus articles preserve repeated operands, translations, and mobile reading', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/wiki/computational-graphs/');
+  const figure = page.locator('.computation-figure');
+  await expect(figure).toContainText('u = xy = 6');
+  await expect(figure).toContainText('v = u + x = 8');
+  await expect(figure).toContainText('L = v × v = 64');
+  await expect(figure.getByRole('img')).toHaveAccessibleName(/v 在乘法中使用两次/);
+  await figure.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-computation-desktop.png', fullPage: false });
+  await page.getByRole('radio', { name: '两个操作数位置各贡献 8，需要相加', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/computational-graphs\//);
+  await expect(figure.getByRole('img')).toHaveAccessibleName(/final multiplication uses v twice/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await figure.scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-computation-mobile.png', fullPage: false });
+  const scrollRegion = figure.getByRole('region', {
+    name: 'Computational graph, horizontally scrollable',
+  });
+  await scrollRegion.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => scrollRegion.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  await page.goto('/en/wiki/automatic-differentiation/');
+  await expect(
+    page.getByRole('heading', { name: 'Automatic differentiation', exact: true }),
+  ).toBeVisible();
+  await expect(page.locator('.article-prose pre')).toContainText('class Dual:');
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  await page
+    .locator('#prerequisites')
+    .getByRole('link', { name: 'Computational graphs', exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/en\/wiki\/computational-graphs\//);
+  expect(errors).toEqual([]);
+});
+test('foundation articles connect prerequisites, objectives, checks, and review evidence', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/wiki/matrix-multiplication/');
+  await expect(page.getByRole('heading', { name: '矩阵乘法', exact: true })).toBeVisible();
+  await expect(page.locator('.katex').first()).toBeVisible();
+  await page.getByText('查看技术检查记录（AI）', { exact: true }).click();
+  await expect(page.locator('.review-record')).toContainText('40,000/800');
+  await expect(page.locator('.review-record')).toContainText('未经过独立人工同行评审');
+  await page.getByRole('radio', { name: '7×2', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('答对了');
+  await page
+    .locator('#prerequisites')
+    .getByRole('link', { name: '标量与向量', exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/scalars-vectors\//);
+  await page.locator('[data-language-switch]').click();
+  await expect(
+    page.getByRole('heading', { name: 'Scalars and vectors', exact: true }),
+  ).toBeVisible();
+  await expect(page.locator('#prerequisites')).toContainText('Learning objectives');
+  await page.goto('/en/wiki/conditional-probability/');
+  await expect(page.locator('.article-prose table')).toContainText('Healthy');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/matrix-multiplication/');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-foundation-mobile.png', fullPage: false });
+  expect(errors).toEqual([]);
+});
+test('home, article, formulas, bilingual navigation, and reading progress', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/');
+  await expect(page.getByRole('heading', { name: '人工智能，全景知识库' })).toBeVisible();
+  await page.screenshot({ path: '/tmp/ai-wiki-home.png', fullPage: false });
+  await page.getByRole('link', { name: '注意力机制在计算什么？' }).click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/transformer\//);
+  await expect(page.locator('.katex').first()).toBeVisible();
+  await expect(page.locator('.learning-figure')).toBeVisible();
+  await page.screenshot({ path: '/tmp/ai-wiki-article.png', fullPage: false });
+  await page.getByRole('button', { name: '收藏', exact: true }).click();
+  await expect(page.getByRole('button', { name: '已收藏', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.getByRole('button', { name: '标记已读', exact: true }).click();
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/transformer\//);
+  await expect(page.getByRole('button', { name: 'Bookmarked', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.getByRole('link', { name: 'My learning', exact: true }).click();
+  await expect(
+    page.locator('.topic-list').getByRole('link', { name: 'Transformer' }),
+  ).toBeVisible();
+  expect(errors).toEqual([]);
+});
+test('full-text search and editorial status filters', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('decrease-key');
+  await expect(
+    page.locator('.search-results').getByRole('link').filter({ hasText: 'A* 搜索' }),
+  ).toBeVisible();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('Transformer');
+  await page.getByLabel('内容状态', { exact: true }).selectOption('article');
+  await expect(
+    page
+      .locator('.search-results')
+      .getByRole('link')
+      .filter({ hasText: /^Transformer/ })
+      .first(),
+  ).toBeVisible();
+  await expect(page.locator('.search-results')).not.toContainText('正文待编写');
+  await page.getByRole('button', { name: '关闭搜索' }).click();
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  expect(errors).toEqual([]);
+});
+test('catalogue filters and timeline filters', async ({ page }) => {
+  await page.goto('/zh/catalogue/?volume=math');
+  await expect(page.locator('.topic-item:visible')).toHaveCount(45);
+  await page.getByLabel('筛选主题', { exact: true }).fill('SVD');
+  await expect(page.locator('.topic-item:visible')).toHaveCount(1);
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('2010');
+  await expectHistory(page, 2010);
+});
+test('lab sliders recompute and reset; checks explain answers', async ({ page }) => {
+  await page.goto('/zh/labs/bayes/');
+  const value = page.locator('.lab-stat strong').first();
+  const before = await value.textContent();
+  const slider = page.getByRole('slider', { name: '先验概率', exact: true });
+  await slider.focus();
+  await slider.press('ArrowRight');
+  await expect(value).not.toHaveText(before!);
+  await page.getByRole('button', { name: '重置实验' }).click();
+  await expect(value).toHaveText(before!);
+  await page.goto('/zh/wiki/transformer/');
+  await page.getByRole('radio', { name: '每个查询对应的一行' }).check();
+  await page.getByRole('button', { name: '检查答案' }).click();
+  await expect(page.getByRole('status').filter({ hasText: '答对了' })).toBeVisible();
+});
+test('mobile navigation fits the viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/');
+  await expect(page.getByRole('button', { name: '打开目录' })).toBeVisible();
+  await expect(page.locator('.sidebar')).toBeHidden();
+  await page.getByRole('button', { name: '打开目录' }).click();
+  await expect(page.getByRole('button', { name: '打开目录' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await page.getByRole('link', { name: '深度学习', exact: true }).focus();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.sidebar')).toBeHidden();
+  await expect(page.getByRole('button', { name: '打开目录' })).toBeFocused();
+  await page.getByRole('button', { name: '打开目录' }).click();
+  await page.getByRole('link', { name: '深度学习', exact: true }).click();
+  await expect(page).toHaveURL(/volume=neural/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.goto('/zh/wiki/transformer/');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '/tmp/ai-wiki-mobile.png', fullPage: false });
+});
+test('project downloads are zip files', async ({ request }) => {
+  const r = await request.get('/projects/tabular.zip');
+  expect(r.status()).toBe(200);
+  const b = await r.body();
+  expect(b.subarray(0, 2).toString()).toBe('PK');
+});
+test('knowledge graph distinguishes dependencies from sourced historical influence', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/zh/graph/?topic=transformer');
+  await expect(page.getByRole('heading', { name: '历史影响', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Attention Is All You Need ↗' })).toHaveAttribute(
+    'href',
+    'https://arxiv.org/abs/1706.03762',
+  );
+  await page
+    .locator('.graph-connections')
+    .getByRole('button', { name: 'Softmax', exact: true })
+    .click();
+  await expect(page).toHaveURL(/topic=softmax/);
+  await expect(page.getByLabel('中心主题', { exact: true })).toHaveValue('softmax');
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/graph\/\?topic=softmax/);
+  await expect(page.getByLabel('Central topic', { exact: true })).toHaveValue('softmax');
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  expect(errors).toEqual([]);
+});
+test('project assessment and versioned progress import/export', async ({ page }) => {
+  await page.goto('/zh/projects/');
+  await page.locator('#tabular').getByRole('checkbox').check();
+  await expect(page.locator('#tabular').getByRole('status')).toContainText('已保存');
+  await page.goto('/zh/learning/');
+  await expect(
+    page.locator('.lab-stat').filter({ hasText: '自己标记达标的项目' }).locator('strong'),
+  ).toHaveText('1');
+  const input = page.locator('input[type="file"]');
+  const fixture = {
+    schemaVersion: 1,
+    read: ['transformer'],
+    bookmarks: ['a-star'],
+    quizzes: { transformer: true },
+    projects: { tabular: true },
+  };
+  await input.setInputFiles({
+    name: 'progress.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(fixture)),
+  });
+  await expect(page.getByRole('status')).toHaveText('学习记录已导入。');
+  await expect(page.locator('.topic-list')).toContainText('A* 搜索');
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: '导出学习记录' }).click();
+  const download = await downloadPromise;
+  const stream = await download.createReadStream();
+  const chunks = [];
+  for await (const chunk of stream!) chunks.push(chunk);
+  expect(JSON.parse(Buffer.concat(chunks).toString())).toEqual(fixture);
+  await input.setInputFiles({
+    name: 'future.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ ...fixture, schemaVersion: 2 })),
+  });
+  await expect(page.getByRole('status')).toContainText('原有记录未被替换');
+  await expect(page.locator('.topic-list')).toContainText('A* 搜索');
+  await page.goto('/zh/catalogue/?status=ready');
+  await expect(page.locator('.topic-item.planned:visible')).toHaveCount(0);
+});
+test('English full text, empty searches, keyboard close, and storage failure', async ({ page }) => {
+  await page.goto('/en/');
+  await page.getByRole('button', { name: 'Search encyclopedia' }).click();
+  await page.getByRole('textbox', { name: 'Search query' }).fill('decrease-key');
+  await expect(page.locator('.search-results')).toContainText('A* search');
+  await page.getByRole('textbox', { name: 'Search query' }).fill('no-such-topic-827442');
+  await expect(page.locator('.search-results')).toContainText('No matches');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+    });
+  });
+  await page.goto('/zh/wiki/transformer/');
+  await expect(page.getByRole('heading', { name: 'Transformer', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '收藏', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('保存');
+});
+
+test('calculus examples show computed Taylor error and preserve bilingual learning checks', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/zh/wiki/taylor-expansion/');
+  const figure = page.locator('[data-taylor-figure]');
+  await expect(figure.locator('[data-curve]')).toHaveCount(3);
+  await expect(figure).toContainText('2.120000');
+  await expect(figure).toContainText('0.105541');
+  await expect(figure).toContainText('0.189913');
+  await expect(figure.getByRole('img')).toHaveAccessibleName(/真实值 2.225541/);
+  await figure.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-taylor-desktop.png' });
+  await page.getByRole('radio', { name: '不一定，收敛值也可能与原函数不同', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '答对了' })).toBeVisible();
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/taylor-expansion\//);
+  await expect(page.locator('[data-taylor-figure]').getByRole('img')).toHaveAccessibleName(/true value 2.225541/);
+  await expect(page.locator('.article-prose')).toContainText('The series converges, but it converges to the wrong function');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/taylor-expansion/');
+  const scroll = page.getByRole('region', { name: '泰勒曲线，可横向滚动' });
+  await scroll.focus();
+  await scroll.press('ArrowRight');
+  await expect.poll(() => scroll.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: '/tmp/ai-wiki-taylor-mobile.png' });
+  await page.goto('/zh/wiki/log-sum-exp/');
+  await page.getByRole('radio', { name: '−log 2', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '答对了' })).toBeVisible();
+  await page.getByText('查看技术检查记录（AI）', { exact: true }).click();
+  await expect(page.locator('#references')).toContainText('100 位 Decimal');
+  expect(errors).toEqual([]);
+});
+
+test('probability chapters connect exact CDFs, assumptions, and bilingual knowledge checks', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/zh/wiki/central-limit-theorem/');
+  const figure = page.locator('[data-limit-figure]');
+  await expect(figure.getByRole('img')).toHaveCount(2);
+  await expect(figure.getByRole('img').nth(0)).toHaveAccessibleName(/精确值 0.982400，近似 0.982136/);
+  await expect(figure.getByRole('img').nth(1)).toHaveAccessibleName(/绝对误差 0.096514/);
+  await expect(figure.locator('[data-exact-cdf]')).toHaveCount(2);
+  await expect(figure.locator('[data-normal-cdf]')).toHaveCount(2);
+  await figure.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-clt-desktop.png' });
+  await page.getByRole('radio', { name: '中心化后除以标准差的和', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '答对了' })).toBeVisible();
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/central-limit-theorem\//);
+  await expect(figure.getByRole('img').nth(1)).toHaveAccessibleName(/absolute error 0.096514/);
+  await expect(page.locator('.article-prose')).toContainText('individual observations become normal');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/central-limit-theorem/');
+  const first = await figure.locator('section').nth(0).boundingBox();
+  const second = await figure.locator('section').nth(1).boundingBox();
+  expect(second!.y).toBeGreaterThan(first!.y+first!.height);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await figure.screenshot({ path: '/tmp/ai-wiki-clt-mobile.png' });
+  await page.goto('/zh/wiki/covariance-correlation/');
+  await page.getByRole('radio', { name: '两者仍可有依赖关系；Y=0 会确定 X=0。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '答对了' })).toBeVisible();
+  await page.goto('/zh/wiki/beta-dirichlet/');
+  await page.getByRole('radio', { name: '均值不变，各分量方差缩小到原来的 11/101。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '答对了' })).toBeVisible();
+  await page.goto('/zh/wiki/law-large-numbers/');
+  await expect(page.locator('.article-prose table')).toContainText('0.056888');
+  await page.goto('/zh/wiki/likelihood/');
+  await expect(page.locator('.article-prose')).toContainText('两个离散假设');
+  await page.getByText('查看技术检查记录（AI）', { exact: true }).click();
+  await expect(page.locator('#references')).toContainText('离散假设');
+  expect(errors).toEqual([]);
+});
+
+test('inference articles preserve search aliases, uncertainty distinctions, and mobile reading', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('MAP');
+  await page.locator('.search-results').getByRole('link').filter({ hasText: '最大后验' }).first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/map-estimation\//);
+  await page.getByRole('radio', { name: '5/8，因为变换密度要乘 p(1−p)。', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '答对了' })).toBeVisible();
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/map-estimation\//);
+  await expect(page.locator('.article-prose')).toContainText('A change of coordinates can move a density peak');
+  await page.goto('/zh/wiki/confidence-intervals/');
+  await expect(page.locator('.article-prose table')).toContainText('0.924516');
+  await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-confidence-desktop.png' });
+  await page.getByRole('radio', { name: '约 92.45%', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '答对了' })).toBeVisible();
+  await page.getByText('查看技术检查记录（AI）', { exact: true }).click();
+  await expect(page.locator('.review-record')).toContainText('70 位 Decimal');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/posterior-predictive/');
+  await expect(page.locator('.article-prose')).toContainText('21/22');
+  await page.locator('#theory').scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: '/tmp/ai-wiki-predictive-mobile.png' });
+  await page.goto('/zh/wiki/bootstrap/');
+  await expect(page.locator('.article-prose pre')).toContainText('exact_center = mean(values)');
+  await expect(page.locator('.article-prose')).toContainText('有放回');
+  await page.goto('/zh/wiki/conjugate-priors/');
+  await expect(page.locator('.article-prose')).toContainText('正规先验（proper priors）');
+  await page.goto('/en/wiki/kl-divergence/');
+  await expect(page.locator('.article-prose')).toContainText('not a metric distance');
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('classical models show fitted geometry and distinguish local solutions from guarantees', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/zh/wiki/linear-regression/');
+  const line = page.locator('[data-regression-figure="line"]');
+  await expect(line.locator('[data-training-point]')).toHaveCount(3);
+  await expect(line.locator('[data-heldout-point]')).toHaveCount(1);
+  await expect(line.getByRole('img')).toHaveAccessibleName(/橙色空心点.*留出观测/);
+  await line.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-linear-desktop.png' });
+  await page.goto('/zh/wiki/ridge-regression/');
+  const ridge = page.locator('[data-regression-figure="ridge"]');
+  await expect(ridge.locator('[data-ridge-curve]')).toHaveCount(2);
+  await expect(ridge.getByRole('img')).toHaveAccessibleName(/单列斜率1，重复两列的合并斜率4\/3/);
+  await page.getByRole('radio', { name: '单列用λ/2', exact: true }).check();
+  await page.getByRole('button', { name: '检查答案', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '答对了' })).toBeVisible();
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/ridge-regression\//);
+  await expect(ridge.getByRole('img')).toHaveAccessibleName(/one column gives slope 1/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/zh/wiki/ridge-regression/');
+  await ridge.scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await ridge.screenshot({ path: '/tmp/ai-wiki-ridge-mobile.png' });
+  await page.goto('/en/wiki/kmeans/');
+  await expect(page.locator('.article-prose')).toContainText('local minimum');
+  await expect(page.getByRole('link', { name: 'k-means++ directory entry (article pending)', exact: true })).toHaveAttribute('href', '/en/catalogue/?q=kmeans-initialization#kmeans-initialization');
+  await page.goto('/zh/wiki/pca/');
+  await expect(page.locator('.article-prose pre')).toContainText('fit_pca2');
+  await expect(page.locator('.article-prose')).toContainText('80%');
+  await page.goto('/en/wiki/logistic-regression/');
+  await expect(page.locator('.article-prose')).toContainText('no finite MLE');
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

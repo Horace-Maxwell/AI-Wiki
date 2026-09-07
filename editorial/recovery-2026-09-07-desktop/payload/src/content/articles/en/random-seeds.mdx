@@ -1,0 +1,187 @@
+---
+{"topic":"random-seeds","locale":"en","title":"Random seeds: state, replay and task ownership","description":"Control private random state, checkpoints, task identities and the limits of cross-version or parallel replay.","kind":"engineering","level":"beginner","sources":["python-random-3-12","cpython-random-core-3-12-4","numpy-parallel-random-1-26","numpy-random-compatibility-1-26"],"version":1,"review":"checked","reviewRecord":"random-seeds","reviewedAt":"2026-09-06","reviewMethod":"Codex technical check: primary-source locations, original runnable models, independent mathematical and computational references, bilingual review and second-agent cross-checks; not independent human peer review."}
+---
+
+<h2 id="intuition">One extra draw can change the rest of an experiment</h2>
+
+An image pipeline creates random augmentations for three tiles. A developer adds one random preview for debugging. The seed has not changed, yet later augmentations do. Another run assigns the same tiles to workers in a different order and changes them again.
+
+A seed initializes a pseudorandom generator. It does not attach a particular random value to a particular image. That association also depends on which generator is used, which methods consume it and in what order. Reproducibility is a property of this execution contract, not of a seed number alone.
+
+This chapter builds a small standard-library example with private generators, in-memory checkpoints and task-addressed streams. It demonstrates reproducibility under changed scheduling without claiming that deterministic stream construction proves statistical independence.
+
+<h2 id="theory">The generator has state; the program gives draws meaning</h2>
+
+### A seed selects a starting point
+
+For a fixed implementation, a generator call can be described by a transition depending on the method and its arguments:
+
+$$(u_t,S_{t+1})=T_{m_t,a_t}(S_t),\qquad S_0=\operatorname{initialize}(\text{seed}).$$
+
+The result and next state are determined. Repeating the same seed, compatible implementation and sequence of calls repeats the results. Calling a different method or inserting another draw can change later states. There is no requirement that every distribution method consume the same number of underlying random words.
+
+Python's [`random` reference](https://docs.python.org/3.12/library/random.html) distinguishes private `Random` instances from the hidden generator used by module-level functions. It provides `getstate` and `setstate` for capturing and restoring state. Reseeding returns to an initial state; restoring a checkpoint returns to the saved position. A complete state may include distribution-specific cached values, not just the core generator's word array.
+
+For example, CPython's [`random()` implementation](https://raw.githubusercontent.com/python/cpython/v3.12.4/Modules/_randommodule.c) constructs a 53-bit-resolution float from two generated 32-bit words. That is an implementation detail of this fixed source version, not a universal rule for all pseudorandom APIs. A call to `gauss` may also leave a second Gaussian value cached for a later call.
+
+### Assign streams to semantic task identities
+
+A shared generator assigns its next values to whichever task calls it next. Locking access can protect state while still allowing scheduling to determine which task receives which values. Instead, this example derives each task's starting seed from a master seed, a stage name and a task ID:
+
+$$s_j=\operatorname{int}_{\mathrm{big\ endian}}\!\left(\operatorname{SHA256}(\operatorname{frame}(s_{\mathrm{master}},\mathrm{stage},\mathrm{ID}_j))\right).$$
+
+The frame contains a protocol tag, a fixed-width master seed, then UTF-8 strings preceded by byte lengths. Thus `(stage='ab', ID='c')` cannot be confused with `('a','bc')` before hashing. Unicode normalization is not performed: distinct valid strings remain distinct protocol inputs. Hash collisions remain possible, and this construction does not prove that resulting streams are independent random variables.
+
+The practical guarantee is narrower and useful: reordering task execution does not change a task's initialization or its results when its own call sequence is unchanged. Reusing the same stage and task ID restarts that same stream. If a new epoch should receive new augmentation, put the epoch in the stage identity; do not rely on a worker happening to execute a different number of earlier jobs.
+
+NumPy's [parallel-generation guide](https://numpy.org/doc/1.26/reference/random/parallel.html) provides designed mechanisms such as `SeedSequence` spawning and deterministic integer identities. Those methods have their own statistical reasoning. The SHA-framed Python example below illustrates execution ownership; it does not inherit NumPy's collision estimates or reproduce its spawning algorithm.
+
+### State exactly what must stay compatible
+
+Python documents a compatibility guarantee for `random()` with a compatible seeder, while allowing other algorithms and seeding functions to change. That is not a promise that every high-level distribution method is identical forever. NumPy's [compatibility policy](https://numpy.org/doc/1.26/reference/random/compatibility.html) is also conditional on the bit generator, seed, call sequence and arguments, build and environment; requested array shape is part of those arguments.
+
+Record the data and code versions, runtime, generator, seed-derivation protocol, task identities and distribution calls. A model can receive identical random inputs and still differ because of floating-point reduction order, nondeterministic kernels or different external data. Seeds do not control those mechanisms.
+
+<h2 id="implementation">Private streams and a full-state checkpoint</h2>
+
+This complete Python 3.12 program uses only the standard library. The master seed is a Python integer in `[0,2**128)`; Booleans are rejected. Stage and task ID are nonempty strings encodable as UTF-8. `draw_batch` accepts a plain `random.Random` and a nonnegative integer count, and makes exactly that many `random()` calls. Zero draws leave state unchanged.
+
+`checkpoint` returns an in-memory Python object containing the full generator state. `resume` accepts a trusted, unmodified checkpoint from this API and checks its schema, interpreter name and patch-version string. This deliberate compatibility guard is stricter than Python's documented `random()` seeding guarantee. It is not a universal environment fingerprint or an untrusted-file decoder. A durable storage format would also need to preserve the state's types and versioned meaning.
+
+```python
+from hashlib import sha256
+import platform
+import random
+
+
+PROTOCOL = b'aiwiki-rng-v1\x00'
+
+
+def task_stream(master_seed, stage, task_id):
+    if type(master_seed) is not int or not 0 <= master_seed < 2**128:
+        raise ValueError('master_seed must be an integer in [0, 2**128)')
+    fields = []
+    for value in (stage, task_id):
+        if type(value) is not str or not value:
+            raise ValueError('stage and task ID must be nonempty strings')
+        try:
+            fields.append(value.encode('utf-8'))
+        except UnicodeEncodeError as exc:
+            raise ValueError('stage and task ID must be valid UTF-8 text') from exc
+    payload = PROTOCOL + master_seed.to_bytes(16, 'big')
+    for field in fields:
+        payload += len(field).to_bytes(8, 'big') + field
+    digest = sha256(payload).digest()
+    return random.Random(int.from_bytes(digest, 'big'))
+
+
+def draw_batch(rng, count):
+    if type(rng) is not random.Random:
+        raise ValueError('use a plain random.Random instance')
+    if type(count) is not int or count < 0:
+        raise ValueError('count must be a nonnegative integer, not bool')
+    return tuple(rng.random() for _ in range(count))
+
+
+def checkpoint(rng):
+    if type(rng) is not random.Random:
+        raise ValueError('use a plain random.Random instance')
+    return {'schema': 1, 'implementation': platform.python_implementation(),
+            'python': platform.python_version(), 'state': rng.getstate()}
+
+
+def resume(saved):
+    # Trusted, unmodified checkpoint from this API in a compatible environment.
+    if type(saved) is not dict or set(saved) != {'schema', 'implementation', 'python', 'state'}:
+        raise ValueError('invalid checkpoint envelope')
+    if type(saved['schema']) is not int or saved['schema'] != 1:
+        raise ValueError('unknown checkpoint schema')
+    if (saved['implementation'] != platform.python_implementation()
+            or saved['python'] != platform.python_version()):
+        raise ValueError('checkpoint interpreter/version differs')
+    rng = random.Random(0)
+    rng.setstate(saved['state'])
+    return rng
+
+
+def main():
+    rng = task_stream(2026, 'augment/epoch-1', 'tile-7')
+    prefix = draw_batch(rng, 2)
+    saved = checkpoint(rng)
+    suffix = draw_batch(rng, 3)
+    print('prefix', [round(x, 6) for x in prefix])
+    print('resume suffix', draw_batch(resume(saved), 3) == suffix)
+    fresh = task_stream(2026, 'augment/epoch-1', 'tile-7')
+    print('reseed restarts', draw_batch(fresh, 2) == prefix)
+    ids = ('tile-7', 'tile-8', 'tile-9')
+    first = {key: draw_batch(task_stream(2026, 'augment/epoch-1', key), 2) for key in ids}
+    reversed_order = {key: draw_batch(task_stream(2026, 'augment/epoch-1', key), 2) for key in reversed(ids)}
+    print('task order invariant', first == reversed_order)
+    shared = random.Random(31)
+    ordered = {key: draw_batch(shared, 2) for key in ids}
+    shared = random.Random(31)
+    reordered = {key: draw_batch(shared, 2) for key in reversed(ids)}
+    print('shared order invariant', ordered == reordered)
+    unchanged = task_stream(2026, 'augment/epoch-1', 'tile-7')
+    perturbed = task_stream(2026, 'augment/epoch-1', 'tile-7')
+    perturbed.random()
+    print('extra draw preserves sequence', draw_batch(unchanged, 3) == draw_batch(perturbed, 3))
+    gaussian = task_stream(2026, 'noise', 'tile-7')
+    gaussian.gauss(0, 1)
+    saved_gaussian = checkpoint(gaussian)
+    print('Gaussian cache resumes', gaussian.gauss(0, 1) == resume(saved_gaussian).gauss(0, 1))
+
+
+if __name__ == '__main__':
+    main()
+```
+
+Output:
+
+```text
+prefix [0.756797, 0.963013]
+resume suffix True
+reseed restarts True
+task order invariant True
+shared order invariant False
+extra draw preserves sequence False
+Gaussian cache resumes True
+```
+
+The restored generator produces the same three-value suffix. The newly seeded generator produces the beginning again. Private streams preserve each tile's two draws when the tile order is reversed; the shared generator does not. The last line confirms that the full checkpoint retains the cached Gaussian result too.
+
+Let L be the combined UTF-8 length of stage and task ID and n the requested draw count. For the fixed-size generator, initialization and framing take O(1+L) time and auxiliary bytes; generating and returning a batch takes O(1+n) time and output entries. A checkpoint has fixed-size generator state relative to n. Constructing a fresh task stream for every single draw would repeatedly restart it; retain the generator for the intended task lifetime.
+
+<h2 id="limitations">Replay, robustness and security are different goals</h2>
+
+A repeatable sequence does not establish a good statistical experiment. If a result varies strongly across seeds, report that variability under a specified evaluation procedure. Selecting the seed with the best test score is another form of selection on test data. Replaying that seed perfectly does not remove the bias.
+
+Separate task generators reduce scheduling dependence, but workers still need stable task identities. Numbering jobs by completion order changes the mapping. Forking a process can copy generator state, so children may repeat the same stream unless initialized deliberately. This example executes sequentially; it demonstrates the ownership rule without implementing a process pool.
+
+Checkpointing only the generator does not checkpoint the whole application. Resuming training also needs compatible model parameters, optimizer state, data position and other generators. Restoring one generator while a loader uses another leaves part of the run uncontrolled.
+
+Python's pseudorandom generator is unsuitable for security tokens. Hashing a public master seed before passing it to `Random` does not make the resulting stream cryptographically secure. The purpose here is controlled experiments and replay.
+
+<h2 id="exercises">Predict what changes after a restart</h2>
+
+1. A generator has produced 20 draws. You save its state and generate five more. What do reseeding and restoring each replay?
+
+<strong>Answer:</strong> Reseeding replays the beginning. Restoring the saved state replays the five values after draw 20, provided the relevant implementation and calls remain compatible. The count 20 alone is not a complete checkpoint if earlier methods consumed state differently.
+
+2. Two workers use the same master seed and task ID, but different stage strings `augment/epoch-1` and `augment/epoch-2`. Is a difference in their first values guaranteed? What has changed for certain?
+
+<strong>Answer:</strong> The framed input bytes differ. A hash collision, generator-state collision or equal individual outputs is still possible, so different first values are not a mathematical guarantee. The stage identities deliberately request different derived stream initializations; identical output would not by itself prove a bug.
+
+3. Why can adding one debugging draw leave other task-addressed streams unchanged but alter the rest of the current task?
+
+<strong>Answer:</strong> Each task owns its generator. Consuming one extra value changes that generator's later position; it does not consume another task's state. If debugging must not perturb the task either, give debugging its own stage or inspect a separately restored copy.
+
+4. Does thread-safe access to one generator ensure each task gets the same values on every parallel run?
+
+<strong>Answer:</strong> No. It can protect the generator's internal state while the order of callers still changes. Stable task-to-stream assignment separates values from scheduling. The rest of each task must also preserve its own call sequence and other relevant inputs.
+
+<h2 id="research">Read the compatibility guarantee</h2>
+
+The [Python random documentation](https://docs.python.org/3.12/library/random.html) separates initialization, state capture, distribution methods and compatibility. The [fixed CPython source](https://raw.githubusercontent.com/python/cpython/v3.12.4/Modules/_randommodule.c) shows the specific word-to-float mapping behind one implementation. These sources answer different questions: an API promise can outlive a particular internal representation.
+
+NumPy's [parallel stream guide](https://numpy.org/doc/1.26/reference/random/parallel.html) and [compatibility policy](https://numpy.org/doc/1.26/reference/random/compatibility.html) extend the discussion to child streams, stable identities and array-shaped draws. Continue with [experiment reproducibility](/en/wiki/git-reproducibility/) and [data formats](/en/wiki/data-formats/) to connect random state with the rest of a replayable artifact.

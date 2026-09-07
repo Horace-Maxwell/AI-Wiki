@@ -1,0 +1,249 @@
+---
+{"topic": "testing-numerical-code", "locale": "zh", "title": "数值代码测试：先找证据，再谈容差", "description": "用精确检查点、独立参照、有限差分和明确容差，检验损失与梯度约定。", "kind": "concept", "level": "intermediate", "sources": ["numpy-allclose-1-26", "numpy-assert-allclose-1-26", "cs231n-learning"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">测试必须说明为什么相信预期答案</h2>
+
+训练时损失下降了，所以梯度一定正确。这个结论很诱人，却不可靠：错误梯度也可能在少量样本上指向下降方向。两个实现结果一致，也可能只是复制了同一个错误。
+
+我们用几类不同证据检验一个小型二元逻辑回归损失：可以手算的点、独立高精度公式、有限差分，以及应当保留结果的输入变换。它们回答不同问题。目标是让失败提供线索，而不是拿同一个不可靠参照做上千次比较。
+
+先声明接口。本章要求有限的 float64 数组、准确的形状、一个标量平均损失，以及每个参数对应一个元素的梯度。形状错误、意外 dtype 或 NaN，首先是接口失败，不应先讨论放宽容差。
+
+<h2 id="theory">把比较规则与数学主张分开</h2>
+
+### 绝对容差与相对容差分工不同
+
+对实际值 a 与参照值 b，NumPy 使用：
+
+$$
+|a-b|\le \mathrm{atol}+\mathrm{rtol}|b|.
+$$
+
+绝对项在零附近提供尺度，相对项随参照值增长，因此规则并不对称。例如绝对容差为零、相对容差为 0.1 时，实际 1 对参照 1.11 会通过，交换顺序却失败。应根据所需准确度与误差机制选择容差，修改之前先检查失败。看到结果后才挑一个能通过的阈值，可能把原本要发现的缺陷藏起来。[NumPy allclose](https://numpy.org/doc/1.26/reference/generated/numpy.allclose.html)
+
+近似数值检查不等于模式检查。`allclose` 允许广播；NumPy 1.26 的 `assert_allclose` 检查数组形状，却对标量有特殊处理，默认还允许对应位置的 NaN 相等。我们的包装先要求相同的一维 float64 形状与有限数值，再显式传入容差和 `equal_nan=False`。空数组比较可以真空通过，并不说明非空案例正确。[assert_allclose 约定](https://numpy.org/doc/1.26/reference/generated/numpy.testing.assert_allclose.html)
+
+### 数值导数也是近似
+
+对坐标 j 和正步长 h，中心差分为：
+
+$$
+\widehat g_j=\frac{f(w+h e_j)-f(w-h e_j)}{2h}.
+$$
+
+e_j 只改变第 j 个坐标。如果沿该坐标的标量函数在区间内有连续三阶导数，且其绝对值不超过 M，Taylor 定理给出精确算术的截断误差上界 Mh²/6。若每次函数求值还各有至多 δ 的绝对误差，暂不计坐标构造和算术本身的另行舍入，则：
+
+$$
+|\widehat g_j-g_j|\le \frac{Mh^2}{6}+\frac{\delta}{h}.
+$$
+
+这解释了为什么 h 并非越小越好：截断误差减小，相消却放大求值误差。h 足够小时，浮点坐标甚至完全不变。代码拒绝这个可以检测的情况，但不估计 M 或 δ，也不会把上式变成自动误差证书。[CS231n 梯度检查讲义](https://cs231n.github.io/neural-networks-3/)讨论了中心差分、精度、步长和不可微点。
+
+各次求值应固定输入与随机性。在绝对值的零点这类折点，中心差分结果不能证明普通导数存在。一个参数向量上的成功，也不能证明梯度处处正确。因此需要几个有针对性的点，以及独立预期值。
+
+### 带有手算检查点的光滑函数
+
+对二元标签 y_i，令 t_i=2y_i−1，间隔 m_i=t_i x_iᵀw。平均损失与梯度为：
+
+$$
+f(w)=\frac1n\sum_i\log(1+e^{-m_i}),\qquad
+\nabla f(w)=-\frac1n\sum_i t_i x_i\sigma(-m_i),\qquad
+\sigma(z)=\frac1{1+e^{-z}}.
+$$
+
+对每个对数项求导，其对间隔的导数为 −1/(1+exp(m_i))，再用链式法则。w=0 时所有间隔为零，损失为 log 2，梯度是 −t_i x_i/2 的平均值，不用运行有限差分就能得到这个检查点。
+
+实现用 `logaddexp` 计算损失，用 exp(−|m|) 组织梯度，避免直接对很大的正间隔取指数而溢出。极小正数仍可能舍入为零。数值稳定处理减少了一种失败方式，并没有让浮点数变得精确。
+
+<h2 id="implementation">先测约定，再测数值</h2>
+
+用 Python 3.12 与 NumPy 1.26.4 运行以下完整示例。模型允许 1–64 行、1–16 个特征、二元标签、绝对值至多 1000 的特征，以及绝对值至多 10 的参数。没有正则项；除非显式提供常量特征，否则没有截距。梯度检查器另行允许至多 16 个参数、参数绝对值至多一百万，步长在 (0,1] 内；回调函数也必须允许自身定义域中的这些扰动点。
+
+检查器在调用回调前复制参数，验证每次返回的损失与梯度，并以计算出的有限差分向量为参照来比较解析梯度。它返回两种值、绝对误差、容差判定与求值次数。失败是调查线索，不代表解析一侧必然错误。
+
+```python
+import math
+import numpy as np
+
+
+def finite_array(value, ndim):
+    if type(value) is not np.ndarray or value.ndim != ndim or value.dtype != np.dtype('float64'):
+        raise ValueError('expected a float64 ndarray of the stated rank')
+    if not np.isfinite(value).all():
+        raise ValueError('nonfinite values are outside this contract')
+    return value.copy()
+
+
+def tolerances(atol, rtol):
+    for value in (atol, rtol):
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            raise ValueError('finite nonnegative tolerances required')
+
+
+def assert_result(actual, reference, atol, rtol):
+    tolerances(atol, rtol)
+    a = finite_array(actual, 1)
+    b = finite_array(reference, 1)
+    if a.shape != b.shape:
+        raise ValueError('shape mismatch')
+    np.testing.assert_allclose(a, b, atol=atol, rtol=rtol, equal_nan=False)
+
+
+def binary_loss_gradient(theta, x, y):
+    w, a, target = finite_array(theta, 1), finite_array(x, 2), finite_array(y, 1)
+    n, d = a.shape
+    if not 1 <= n <= 64 or not 1 <= d <= 16 or w.shape != (d,) or target.shape != (n,):
+        raise ValueError('incompatible or oversized teaching arrays')
+    if np.any(np.abs(a) > 1000) or np.any(np.abs(w) > 10) or not np.isin(target, [0., 1.]).all():
+        raise ValueError('coordinate, parameter or binary-label domain violation')
+    sign = 2 * target - 1
+    margin = sign * (a @ w)
+    # exp(-abs(margin)) cannot overflow; underflow is allowed here.
+    with np.errstate(under='ignore'):
+        e = np.exp(-np.abs(margin))
+        probability_wrong = np.where(margin >= 0, e / (1 + e), 1 / (1 + e))
+        loss = np.logaddexp(0, -margin).mean()
+    gradient = ((-sign * probability_wrong) @ a) / n
+    return float(loss), gradient
+
+
+def check_gradient(value_gradient, point, step, atol=1e-8, rtol=1e-6):
+    w = finite_array(point, 1)
+    tolerances(atol, rtol)
+    if not 1 <= len(w) <= 16 or np.any(np.abs(w) > 1e6):
+        raise ValueError('small finite parameter vector required')
+    if type(step) not in (int, float) or not math.isfinite(step) or not 0 < step <= 1:
+        raise ValueError('step must lie in (0,1]')
+    def evaluate(v):
+        loss, gradient = value_gradient(v.copy())
+        if type(loss) not in (int, float) or not math.isfinite(loss):
+            raise ValueError('callback loss must be a finite Python number')
+        g = finite_array(gradient, 1)
+        if g.shape != w.shape:
+            raise ValueError('callback gradient shape mismatch')
+        return float(loss), g
+    _, analytic = evaluate(w)
+    numeric = np.empty_like(w)
+    for j in range(len(w)):
+        plus, minus = w.copy(), w.copy()
+        plus[j] += step
+        minus[j] -= step
+        if plus[j] == w[j] or minus[j] == w[j]:
+            raise ValueError('step does not change this floating-point coordinate')
+        high, _ = evaluate(plus)
+        low, _ = evaluate(minus)
+        numeric[j] = (high - low) / (2 * step)
+    if not np.isfinite(numeric).all():
+        raise ValueError('nonfinite finite-difference estimate')
+    errors = np.abs(analytic - numeric)
+    return {'analytic': analytic, 'numeric': numeric, 'absolute_error': errors,
+            'passed': bool(np.all(errors <= atol + rtol * np.abs(numeric))),
+            'evaluations': 1 + 2 * len(w)}
+
+
+if __name__ == '__main__':
+    x = np.array([[1,0],[0,1],[1,1],[-1,1]], dtype=np.float64)
+    y = np.array([1,0,1,0], dtype=np.float64)
+    f = lambda w: binary_loss_gradient(w, x, y)
+    loss, gradient = f(np.zeros(2))
+    print('zero loss:', round(loss, 12))
+    print('zero gradient:', gradient.tolist())
+    point = np.array([.25,-.5])
+    print('step checks:', [check_gradient(f, point, h)['passed'] for h in (1e-4,1e-6)])
+    def faulty(w):
+        loss, gradient = f(w)
+        return loss, -gradient
+    print('sign mutant passes:', check_gradient(faulty, point, 1e-5)['passed'])
+    print('callback evaluations:', check_gradient(f, point, 1e-5)['evaluations'])
+    try:
+        check_gradient(f, point, 1e-20)
+    except ValueError:
+        print('invisible step: rejected')
+    large = binary_loss_gradient(np.array([1.]), np.array([[1000.]]), np.array([0.]))
+    print('large wrong margin:', large[0], large[1].tolist())
+    try:
+        assert_result(np.ones(2), np.ones(1), 1e-8, 1e-6)
+    except ValueError:
+        print('broadcastable wrong shape: rejected')
+    try:
+        assert_result(np.array([np.nan]), np.array([np.nan]), 1e-8, 1e-6)
+    except ValueError:
+        print('matching NaNs: rejected')
+```
+
+输出：
+
+```text
+zero loss: 0.69314718056
+zero gradient: [-0.375, 0.125]
+step checks: [True, True]
+sign mutant passes: False
+callback evaluations: 5
+invisible step: rejected
+large wrong margin: 1000.0 [1000.0]
+broadcastable wrong shape: rejected
+matching NaNs: rejected
+```
+
+手算得到零点梯度 `[-3/8,1/8]`。非零点的两种步长在指定容差下通过，故意注入的梯度符号错误则失败。刻意设置的错误间隔 −1000 仍得到有限损失与梯度。极小步长、可广播但错误的形状、对应位置 NaN，分别触发不同边界。
+
+只测零点不够：在对称数据上，一些遗漏系数或索引错误可能不显现。应在几个非对称点上，与另一种组织方式的标量计算比较。对这个小模型，高精度 Decimal 可以在适中间隔上直接计算概率与负对数似然。把实际二进制浮点值准确转入参照算术，否则可能悄悄比较了两个不同输入。
+
+变形关系可以补充预期值检查。数学上，重排行不会改变平均损失与梯度；把每行重复相同次数也不改变它们；同步置换特征列与参数项，则会按同样方式置换梯度。有限精度归约可能略有差异。这些关系能发现归一化或轴错误，但一个始终错误的公式也可能全部满足。
+
+本例一次损失与梯度求值需要 O(nd) 算术，包含防御性复制的临时存储为 O(nd+n+d)。检查器调用回调 2d+1 次，因此完整逐坐标检查需要 O(nd²) 工作，峰值临时存储 O(nd+n+d)，返回 O(d) 个诊断量。大模型可以只检查部分坐标或方向来降低求值次数，但覆盖范围也更窄。
+
+<h2 id="limitations">一致可能掩盖共同错误</h2>
+
+如果损失与梯度同时乘以二，有限差分仍可能完全一致，但它们违反了要求的平均损失约定。因此 log 2 检查点和独立损失参照很重要。自动微分也能提供证据，不过共享的预处理错误或错误目标，仍可能让两种导数实现一致。
+
+随机测试应与确定性算术检查分开。相同种子不能证明不同实现按相同方式消耗随机数；重复运行需要统计验收规则，不能任意套逐元素容差。本例模型与检查器没有随机性。
+
+这个示例不认证所有 float64 输入，不估计条件性，不验证 GPU 内核，也不检验完整训练系统。接近饱和时，真实梯度可能小于所选绝对容差；此时“通过”对相对准确度提供的证据很弱。应查看实际量级及后续计算需要的敏感程度。
+
+测试失败时，先保留失败输入、预期值、实际值、形状、dtype 与环境，再区分接口不符、模型公式错误、参照不稳定和容差不合适。统一放宽所有容差，不是修复方案。
+
+<h2 id="exercises">让测试因正确的理由失败</h2>
+
+1. atol=0、rtol=0.1，先比较实际 1 与参照 1.11，再交换两者。
+
+<details>
+<summary>相对项使用参照值</summary>
+
+<strong>答案：</strong>差值为 0.11。第一次阈值为 0.111，因此通过；交换后阈值为 0.1，因此失败。公式不对称，而且参照为零时，单独的相对容差不给任何正的误差余量。
+
+</details>
+
+2. 为什么平均损失与梯度都错误地扩大二倍，有限差分仍可能通过？
+
+<details>
+<summary>区分一致性与正确性</summary>
+
+<strong>答案：</strong>求导保留常数缩放。检查器验证两个已实现量在局部是否一致，不验证它们是否符合指定目标。已知损失值或独立推导的参照可以揭露共同系数错误。
+
+</details>
+
+3. 不用有限差分，推导示例 w=0 的损失和第一项梯度。
+
+<details>
+<summary>使用零间隔</summary>
+
+<strong>答案：</strong>每个样本贡献 log 2。第一项梯度贡献为 −1/2、0、−1/2、−1/2，平均得到 −3/8；第二项为 1/8。如果误用总和而不是平均，两项梯度都会扩大四倍。
+
+</details>
+
+4. f(x)=|x| 在 x=0 的中心差分为零，能证明导数为零吗？
+
+<details>
+<summary>先检查可微性</summary>
+
+<strong>答案：</strong>不能。左右导数分别为 −1、1，普通导数不存在；对称求值恰好抵消。中心差分误差界所需的光滑假设在折点不成立。
+
+</details>
+
+<h2 id="research">选用失败方式不同的参照</h2>
+
+NumPy 的比较接口给出直接影响测试的操作细节：相对尺度、广播、标量特例和 NaN 处理。CS231n 讲义把导数检查与参数尺度、局部行为联系起来，其中的实践经验并不提供适合所有函数与 dtype 的通用容差。
+
+可以继续阅读[浮点数](/zh/catalogue/?q=floating-point#floating-point)、[数值稳定性](/zh/catalogue/?q=numerical-stability#numerical-stability)和[模型调试](/zh/catalogue/?q=debugging-models#debugging-models)。有用的测试集合结合精确案例、独立组织的参照与不变量，并说明每项通过到底建立了什么证据。
