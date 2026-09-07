@@ -3918,6 +3918,78 @@ test('batch-ten efficient architectures preserve checked programs, bilingual for
   expect(errors).toEqual([]);
 });
 
+test('batch-ten SSD preserves default-box reasoning and bilingual interactions', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (['error', 'warning'].includes(message.type())) errors.push(message.text());
+  });
+  for (const locale of ['zh', 'en']) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    const response = await page.goto(`/${locale}/wiki/ssd/`);
+    expect(response?.status()).toBe(200);
+    await expect(page).toHaveTitle(locale === 'zh' ? /SSD：/ : /SSD:/);
+    await page.screenshot({ path: `/tmp/aiwiki-010g-${locale}-opening-desktop.png` });
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(6);
+    await expect(page.locator('.article-prose')).toContainText('6.022782');
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+    const ordinaryProse = await page.locator('.article-prose p').evaluateAll(nodes => nodes.map(node => {
+      const copy = node.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll('.katex, code').forEach(element => element.remove());
+      return copy.textContent;
+    }).join(' '));
+    expect(ordinaryProse).not.toMatch(/\b(?:H_s|W_s|A_s|p_0|y_i|l_i|t_i|v_x|v_w|t_x|t_w)\b/);
+
+    await page.getByRole('radio', { name: locale === 'zh' ? '九个：预算按正匹配框数计算。' : 'Nine: the budget uses matched positive boxes.', exact: true }).check();
+    await page.getByRole('button', { name: locale === 'zh' ? '检查答案' : 'Check answer', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText(locale === 'zh' ? '答对了' : 'Correct');
+    const pre = page.locator('.article-prose pre[data-language="python"]');
+    const displayed = await pre.locator('code').textContent();
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async (value: string) => { (window as Window & { __copiedCode?: string }).__copiedCode = value; }
+      }});
+    });
+    await pre.getByRole('button', { name: locale === 'zh' ? '复制' : 'Copy', exact: true }).click();
+    expect(await page.evaluate(() => (window as Window & { __copiedCode?: string }).__copiedCode)).toBe(displayed);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/${locale === 'zh' ? 'en' : 'zh'}/wiki/ssd/$`));
+    await page.goto(`/${locale}/wiki/ssd/`);
+    for (const width of [390, 768, 1536]) {
+      await page.setViewportSize({ width, height: 1024 });
+      if (width === 390) {
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({ path: `/tmp/aiwiki-010g-${locale}-opening-mobile.png` });
+      }
+      for (const selector of ['.article-prose table', '.article-prose .katex-display', '.article-prose pre[data-language="python"]']) {
+        await page.locator(selector).first().scrollIntoViewIfNeeded();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      }
+      if (locale === 'zh' && width === 390) {
+        for (const equation of await page.locator('.article-prose .katex-display').all()) {
+          await equation.scrollIntoViewIfNeeded();
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        }
+        await page.locator('.article-prose .katex-display').nth(3).scrollIntoViewIfNeeded();
+        await page.screenshot({ path: '/tmp/aiwiki-010g-zh-loss-mobile.png' });
+      }
+      if (locale === 'zh' && width !== 768) {
+        await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `/tmp/aiwiki-010g-ssd-${width}.png` });
+      }
+    }
+    await page.goto(`/${locale}/history/#ssd-first-preprint-2015`);
+    await expect(page.locator('#ssd-first-preprint-2015 [data-date-precision="day"]')).toContainText('2015-12-08');
+    await page.goto(`/${locale}/`);
+    await page.getByRole('button', { name: locale === 'zh' ? '搜索百科' : 'Search encyclopedia', exact: true }).click();
+    await page.getByRole('textbox', { name: locale === 'zh' ? '搜索词' : 'Search query', exact: true }).fill('Single Shot MultiBox Detector');
+    await page.locator(`.search-results a[href="/${locale}/wiki/ssd/"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/${locale}/wiki/ssd/$`));
+  }
+  expect(errors).toEqual([]);
+});
+
 test('batch-ten YOLO preserves grid reasoning and bilingual interactions', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

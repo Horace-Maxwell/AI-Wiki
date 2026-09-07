@@ -12,6 +12,7 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "ssd-first-preprint-2015": ["vision"],
   "yolo-v1-cvpr2016-paper": ["vision"],
   "yolo9000-v1-preprint": ["vision"],
   "yolov3-v1-preprint": ["vision"],
@@ -249,6 +250,8 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2015, "ssd-first-preprint-2015", "SSD首版预印本提交", "The first SSD preprint is submitted", "arXiv记录首版于2015年12月8日提交；本章的方法核读使用2016年12月29日v5，明确区分首次公开与后续修订。", "arXiv records the first submission on 8 December 2015. The chapter reads the 29 December 2016 v5 method and separates initial disclosure from revision.", ["ssd"], ["ssd-arxiv-submission-history"], "research", "2015-12-08"],
+
   [2016, "yolo-v1-cvpr2016-paper", "YOLO论文将整图检测写成统一预测", "The YOLO paper formulates whole-image detection as unified prediction", "CVPR2016版本使用格子责任和共享类别输出，把定位与分类放入统一网络；记录会议年份，不冒充首次预印本日期。", "The CVPR2016 version uses grid responsibility and shared class outputs in a unified network. This records the conference year, not the first preprint date.", ["yolo"], ["yolo-v1-cvpr2016-grid-method"], "research"],
   [2016, "yolo9000-v1-preprint", "YOLO9000首版介绍YOLOv2与联合训练", "YOLO9000 v1 introduces YOLOv2 and joint training", "首版报告改进YOLOv2表示，并提出利用检测与分类数据联合训练YOLO9000；这两个名称不完全等价。", "The first report improves the YOLOv2 representation and proposes joint detection/classification training for YOLO9000; the names are not fully interchangeable.", ["yolo"], ["yolo-v2-v1-method"], "research", "2016-12-25"],
   [2018, "yolov3-v1-preprint", "YOLOv3首版描述多尺度与逐框类别", "YOLOv3 v1 describes multiple scales and per-box classes", "报告结合anchor解码、独立sigmoid类别与三个检测尺度；不把它写成anchor-free模型。", "The report combines anchor decoding, independent sigmoid classes and three detection scales; it is not an anchor-free detector.", ["yolo"], ["yolo-v3-v1-method"], "research", "2018-04-08"],
