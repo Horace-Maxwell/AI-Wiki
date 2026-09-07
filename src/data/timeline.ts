@@ -12,6 +12,7 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "detr-first-preprint-2020": ["vision"],
   "ssd-first-preprint-2015": ["vision"],
   "yolo-v1-cvpr2016-paper": ["vision"],
   "yolo9000-v1-preprint": ["vision"],
@@ -250,6 +251,8 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2020, "detr-first-preprint-2020", "DETR首版预印本提交", "The first DETR preprint is submitted", "arXiv记录首版于2020年5月26日提交；本章核读5月28日v3方法，区分首次提交与后续修订。", "arXiv records the first submission on 26 May 2020. The chapter reads the 28 May v3 method and distinguishes the initial submission from revision.", ["detr"], ["detr-submission-history"], "research", "2020-05-26"],
+
   [2015, "ssd-first-preprint-2015", "SSD首版预印本提交", "The first SSD preprint is submitted", "arXiv记录首版于2015年12月8日提交；本章的方法核读使用2016年12月29日v5，明确区分首次公开与后续修订。", "arXiv records the first submission on 8 December 2015. The chapter reads the 29 December 2016 v5 method and separates initial disclosure from revision.", ["ssd"], ["ssd-arxiv-submission-history"], "research", "2015-12-08"],
 
   [2016, "yolo-v1-cvpr2016-paper", "YOLO论文将整图检测写成统一预测", "The YOLO paper formulates whole-image detection as unified prediction", "CVPR2016版本使用格子责任和共享类别输出，把定位与分类放入统一网络；记录会议年份，不冒充首次预印本日期。", "The CVPR2016 version uses grid responsibility and shared class outputs in a unified network. This records the conference year, not the first preprint date.", ["yolo"], ["yolo-v1-cvpr2016-grid-method"], "research"],

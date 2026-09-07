@@ -1,0 +1,430 @@
+---
+{"topic":"detr","locale":"zh","title":"DETR：先预测一组目标，再决定谁与谁配对","description":"沿图像特征追踪并行目标查询，求解全局分配，推导GIoU与归一化集合损失，并运行完整小模型前向。","kind":"concept","level":"intermediate","sources":["detr-v3-set-method","detr-fixed-transformer","detr-fixed-model-criterion","detr-fixed-matcher","detr-fixed-positions","detr-fixed-defaults","detr-fixed-boxes","giou-original-geometry","kuhn-original-assignment-duality","scipy-112-assignment","pytorch-22-weighted-ce","detr-submission-history"],"version":1,"review":"checked","reviewRecord":"detr","reviewedAt":"2026-09-07","reviewMethod":"Codex single-AI-author technical check: bounded DETR/GIoU/Kuhn primary reading, fixed official forward/criterion, global dual certificates, hand geometry/attention, permutation invariants, class-logit finite differences and complete bilingual comparison. Not independent human review, full detector training or benchmark reproduction."}
+---
+
+<h2 id="intuition">两个人，四个预测位置</h2>
+
+设想一张照片里有两个人，检测器输出四个框。究竟哪个预测该学习左边的人？如果四个预测各自都去学习他，模型就可能重复检出同一个人，却漏掉另一个。把标注从左到右排序也不稳妥：两个人可能交错移动，而且检测任务本来就不要求答案有固定顺序。
+
+DETR 是 <strong>DEtection TRansformer</strong> 的缩写。它把答案当成集合：固定数量的可学习目标查询（object queries）并行产生类别分数和框。训练时，全局分配把每个标注目标配给一个不同的预测；未配对的预测接受“无目标”类别监督。下一次前向传播时，配对可以改变。查询是一个可学习的预测槽，并不是写死的“最左边那个人”标签。[原论文3.1–3.2节](https://arxiv.org/pdf/2005.12872v3)
+
+这改变了检测器各部分的分工。[SSD](/zh/wiki/ssd/) 从几何默认框出发，一个目标可以对应多个默认框；DETR 学习查询向量，采用一对一的集合监督。其初始设计省去了锚框生成与常见的 [NMS](/zh/wiki/nonmaximum-suppression/) 阶段。这是架构和训练方案的选择，不是一个数学保证：未经训练或训练失败的模型仍可能输出重合的错误框。
+
+Carion 等人于 <strong>2020年5月26日</strong>提交首版预印本。本章核读5月28日的 v3 方法，以及官方代码提交 `29901c51d7fe8712168b8d0d64351170bc0f83e0` 中的指定部分。代码快照晚于论文，用来明确实现行为，不能据此声称原实验安装的正是这套软件。[提交历史](https://arxiv.org/abs/2005.12872v3)
+
+<h2 id="theory">把前向模型、匹配代价和学习损失分开</h2>
+
+### 一个目标查询能读到什么？
+
+CNN 先把图像变成特征图，1×1 投影将通道宽度改为 D，再把空间维展平为 L 个图像 token。图像位置向量保留二维布局。编码器让每个 token 读取图像上下文，解码器则用 N 个可学习的查询位置向量读取编码后的图像。类别头为每个查询产生 K 个前景 logit 和一个无目标 logit。三层 MLP 产生四个数，再经 sigmoid 得到归一化中心坐标与尺寸。[论文架构](https://arxiv.org/pdf/2005.12872v3)、[固定模型与预测头](https://github.com/facebookresearch/detr/blob/29901c51d7fe8712168b8d0d64351170bc0f83e0/models/detr.py)
+
+对单个注意力头，Q、K、V 分别表示投影后的查询、键和值矩阵；这里公式中的 K 是矩阵，前段表示类别数量的 K 则是标量。每个头的通道宽度为 d。注意力计算值向量的加权和：
+
+$$\operatorname{Attention}(Q,K,V)=\operatorname{softmax}_{\text{keys}}\!\left(\frac{QK^\top}{\sqrt d}\right)V.$$
+
+多头注意力在几组投影后的通道上分别计算，再拼接各头输出并做一次投影。被标为填充的键在 softmax 前得到负无穷分数；只要至少剩一个有效键，它的概率就为零。屏蔽填充键很有必要：特征向量即使为零，其位置向量仍可能非零，从而吸引注意力。
+
+在固定的<strong>后归一化（post-norm）</strong>路径中，位置向量加到形成 Q、K 的输入上，V 则承载内容。编码器的 Q/K 使用图像内容加图像位置。解码器自注意力的 Q/K 使用查询内容加可学习查询位置。解码器交叉注意力的 Q 使用查询内容加查询位置，K 使用编码器记忆加图像位置，V 只使用记忆。每个注意力或前馈子层之后，都先做残差相加再做 LayerNorm；解码器堆叠外还保留一次最终归一化。[Transformer 实现](https://github.com/facebookresearch/detr/blob/29901c51d7fe8712168b8d0d64351170bc0f83e0/models/transformer.py)
+
+解码器初始的<strong>内容为零</strong>，但查询位置向量是可学习参数，不是零。这一区别解释了为什么不同槽可以从同一图像读取不同部分，而不需要自回归生成或因果掩码。在本章单层、零偏置示例里，第一次自注意力的值向量全为零，因此注意力权重即使不同，输出仍为零。随后的交叉注意力才第一次为各槽填入依赖图像的内容。更深的解码器之后可以在查询之间交换这些已取得的内容。
+
+归一化正弦位置方案沿两个轴累加有效像素数，除以该轴最终有效计数加 1e-6，再缩放到约 2π。它采用由10,000确定的频率，交错排列正弦和余弦，最后先放 y 轴特征、再放 x 轴特征。本章 float64 实现遵循这一计算方案，不宣称与 float32 逐位相同。[位置编码](https://github.com/facebookresearch/detr/blob/29901c51d7fe8712168b8d0d64351170bc0f83e0/models/position_encoding.py)
+
+### 框具有几何关系，不只是四个独立数字
+
+将预测框记为 b=(cx,cy,w,h)，分别表示相对于图像尺寸的水平中心、垂直中心、宽和高。中心减去、加上宽高的一半，就得到角点。例如 [0.5,0.5,0.4,0.2] 转成 [0.3,0.4,0.7,0.6]。sigmoid 约束的是四个中心与尺寸分量；如果中心靠近边缘而宽度较大，角点仍可能落在图像外。
+
+固定模型的前向 docstring 把 height 和 width 两个词写反了，但转换函数与损失实际使用 <strong>cx,cy,w,h</strong>，本章遵循这个数组契约。因此，核对真正执行的几何转换，比照抄注释可靠。[框转换与 GIoU](https://github.com/facebookresearch/detr/blob/29901c51d7fe8712168b8d0d64351170bc0f83e0/util/box_ops.py)
+
+普通 IoU 用交集面积除以并集面积。两个框只要不相交，无论隔多远，IoU 都是零。对正面积、轴对齐的矩形 A 和 B，令 C 为同时包围它们的最小<strong>轴对齐矩形</strong>。广义交并比（Generalized IoU，GIoU）额外惩罚 C 内未被并集占据的面积：
+
+$$\operatorname{GIoU}(A,B)=\frac{|A\cap B|}{|A\cup B|}-\frac{|C|-|A\cup B|}{|C|},\qquad \ell_G=1-\operatorname{GIoU}(A,B).$$
+
+两个框完全相同时 GIoU=1。取 A=[0,0,1,1]、B=[t,0,t+1,1]，其中 t 大于1，坐标使用任意共同单位。交集为空，并集面积为2，包围矩形面积为 t+1。因此：
+
+$$\operatorname{GIoU}=\frac{1-t}{1+t},\qquad \ell_G=\frac{2t}{1+t},\qquad \frac{d\ell_G}{dt}=\frac{2}{(1+t)^2}\quad(t>1).$$
+
+t=2 时，GIoU 为 −1/3，损失斜率为 2/9。这个不相交区间上的 IoU 始终为零，但 GIoU 损失会随水平距离变化。这个例子不能证明所有框配置都有有用的非零梯度。min/max 操作使表达式分段可导，在分支边界要说明导数约定。本例两框距离趋于无穷时，GIoU 趋近 −1。[GIoU 原论文算法1–2](https://giou.stanford.edu/GIoU.pdf)
+
+### 用全局代价决定配对
+
+设一张图有 M 个标注目标和 N 个预测，且 M 不超过 N。目标 i 的前景类别为 $c_i$，框为 $g_i$；查询 j 的类别概率为 $p_j$，框为 $b_j$。本章代价矩阵以目标为行、查询为列：
+
+$$C_{ij}=-\lambda_c p_j(c_i)+\lambda_1\lVert g_i-b_j\rVert_1-\lambda_G\operatorname{GIoU}(g_i,b_j).$$
+
+计算 GIoU 前，先把中心与尺寸转换为角点。若将负 GIoU 换成一减 GIoU，只是为每个已匹配目标增加同一个常数，不会改变最优分配。无目标标签不作为这个长方形矩阵的额外行；完成匹配后，才把无目标标签给未用预测。官方固定默认系数为 (1,5,2)。本例匹配和对应训练项都使用这三个值，但官方参数允许分别配置两组系数。[匹配器](https://github.com/facebookresearch/detr/blob/29901c51d7fe8712168b8d0d64351170bc0f83e0/models/matcher.py)、[默认参数](https://github.com/facebookresearch/detr/blob/29901c51d7fe8712168b8d0d64351170bc0f83e0/main.py)
+
+令 σ 把每个目标映射到不同的查询，分配需要最小化所有目标的代价之和：
+
+$$\hat\sigma=\underset{\sigma:\{1,\ldots,M\}\hookrightarrow\{1,\ldots,N\}}{\arg\min}\;\sum_{i=1}^{M}C_{i,\sigma(i)}.$$
+
+对于矩阵 [[1,2],[2,100]]，先贪心挑最小元素，会得到总成本101；把第0行分给第1列、第1行分给第0列，总成本只有4。局部最好的边，不一定属于全局最好的组合。
+
+本例求解器维护行价格 u 与列价格 v。可行性要求 $u_i+v_j\le C_{ij}$ 且 $v_j\le0$。用每行最小值初始化 u、用零初始化 v，即可满足约束。算法沿已占用列扩展交替树，调整价格与松弛量，直到新边取等号；到达空闲列时，就沿交替路径反转配对。匹配边保持等号，未用列的价格为零。这些条件给出可核验的最优性证书：
+
+$$\sum_i C_{i,\hat\sigma(i)}=\sum_i u_i+\sum_j v_j\le\sum_i C_{i,\sigma(i)}\quad\text{for every feasible }\sigma.$$
+
+下界的来由是：沿任意分配对价格可行不等式求和。未选列的价格都非正，所以已选列的价格之和不小于全部列价格之和。对本例得到的匹配，匹配边取等号且未用列价格为零，因此达到该下界。这个推导能证明最优性，不只是“几个例子碰巧算对了”。
+
+程序采用现代长方形原始—对偶 Hungarian 增广路径变体。M≤N 时，耗时 O(M²N)，输入代价矩阵之外的额外存储为 O(M+N)：第 k 次搜索至多访问 k 个已占用行，每个行扫描 N 列。Kuhn 原论文提供方阵最大评分形式下的分配与对偶预算背景；不能把本例具体的长方形流程或复杂度说成其1955年原程序。官方 DETR 匹配器调用 SciPy；固定 SciPy 1.12 文档说明内部方法为修改版 Jonker–Volgenant，求解同一个分配问题，但实现不同。[Kuhn 引言及印刷第87页](https://www.math.toronto.edu/mccann/1855/KuhnNRL55.pdf)、[SciPy 1.12](https://docs.scipy.org/doc/scipy-1.12.0/reference/generated/scipy.optimize.linear_sum_assignment.html)
+
+### 负概率与负对数概率为何不能互换？
+
+匹配用负概率，分类训练用负<strong>对数</strong>概率。虽然对数对正数单调，这一区别仍能改变匹配。考虑两个预测，它们的框相同，类别分布如下，每行都是合法的概率分布：
+
+| 查询 | 类别0 | 类别1 | 无目标 |
+|---|---:|---:|---:|
+| 0 | 0.60 | 0.35 | 0.05 |
+| 1 | 0.25 | 0.05 | 0.70 |
+
+两个前景类别各有一个目标。按目标0→查询0、目标1→查询1配对，负概率和为 −0.65；交换配对后为 −0.60，所以前一种胜出。若用负对数概率，比较的则是 −log(0.60×0.05)=3.506558 与 −log(0.25×0.35)=2.436116，交换配对反而胜出。单调变换保留单条边的大小顺序，并不保留不同边相加后的大小顺序。两种分配中，相同的框项贡献相同总量。[论文匹配讨论](https://arxiv.org/pdf/2005.12872v3)
+
+### 训练损失应在哪些地方归一化？
+
+匹配确定后，为每个查询定义 $y_j$：有匹配就取相应前景类别，否则为无目标。令前景权重 $a_j$ 为1，无目标权重为 ε=0.1。对<strong>单张图像</strong>，加权平均分类损失为：
+
+$$L_{\mathrm{cls}}=-\lambda_c\frac{\sum_{j=1}^{N}a_j\log p_j(y_j)}{\sum_{j=1}^{N}a_j},\qquad \sum_j a_j=M+\varepsilon(N-M).$$
+
+分母是目标类别权重之和，不是直接取 N。如果整张图都没有目标，所有权重均为 ε，会在分子、分母中约掉。三个查询各自给两个类别相同概率时，损失是 log 2≈0.693147，不是零，也不是 0.1 log 2。无目标是接受监督的类别，不是忽略标签。[固定 criterion](https://github.com/facebookresearch/detr/blob/29901c51d7fe8712168b8d0d64351170bc0f83e0/models/detr.py)、[PyTorch 2.2 类别索引目标的加权平均](https://github.com/pytorch/pytorch/blob/v2.2.0/torch/nn/modules/loss.py)
+
+只有匹配到前景的框参与定位损失。以目标数量归一化、且分母至少为1，本例单图损失为：
+
+$$L=L_{\mathrm{cls}}+\frac{\lambda_1\sum_i\lVert g_i-b_{\hat\sigma(i)}\rVert_1+\lambda_G\sum_i[1-\operatorname{GIoU}(g_i,b_{\hat\sigma(i)})]}{\max(M,1)}.$$
+
+没有目标时，框项是空和，值为零，但分类仍学习背景。官方批处理 criterion 对合并后的预测做分类归约；框项分母使用跨设备汇总后除以设备数的目标计数，并限制至少为1。把每张图分别归一化后再取平均，通常不是同一结果。辅助解码层的输出会在各自层重新匹配；本例只有一层，不含辅助项。[criterion 前向与辅助损失](https://github.com/facebookresearch/detr/blob/29901c51d7fe8712168b8d0d64351170bc0f83e0/models/detr.py)
+
+分配在求导之外计算。固定配对后，类别 k 的 logit 导数为：
+
+$$\frac{\partial L}{\partial z_{jk}}=\lambda_c\frac{a_j}{\sum_r a_r}\left[p_j(k)-\mathbf1\{k=y_j\}\right].$$
+
+这个导数由 log-softmax 得到；固定的框项不贡献类别 logit 导数。匹配切换处可能进入另一条分支，不能像对普通连续输出那样，对离散查询索引直接反向传播。本章有限差分检查固定匹配，检验的正是上述导数。
+
+<h2 id="implementation">运行完整的小前向路径</h2>
+
+下列独立程序使用 Python 3.12 和 NumPy 1.26.4。保存为 `detr.py`，在已有 NumPy 的环境中运行 `python detr.py`。输入是给定的2×2、三通道特征图，其中一个位置为填充；投影宽度 D=8，使用两个头、一层编码器、一层解码器、四个查询与两个前景类别。前馈隐藏宽度为16，随机种子13固定本例。
+
+官方固定默认配置更大：六层编码器、六层解码器、D=256、八个头、100个查询、前馈宽度2048。本例 LayerNorm 的增益为1、偏置为零，注意力投影偏置为零，省略 dropout。不包含 CNN 特征提取器、预训练识别能力、解码器辅助损失、框梯度或 Transformer 反向传播。程序计算前向、精确分配与全部三项损失，然后<strong>只对类别 logit 本身走一步</strong>，模型权重与框都不变。这是在演示梯度，不是在训练检测器。[固定配置](https://github.com/facebookresearch/detr/blob/29901c51d7fe8712168b8d0d64351170bc0f83e0/main.py)
+
+推理时不使用匹配，因此不需要目标标注。固定后处理先对全部类别做 softmax，再取每个查询的最大前景概率，不把无目标概率去掉后重新归一化。它将框转为角点，水平坐标乘图像宽，垂直坐标乘图像高。该函数为每个查询返回一个分数和框，本身不做分数阈值过滤或 NMS；展示时采用什么阈值，是另一个选择。[PostProcess](https://github.com/facebookresearch/detr/blob/29901c51d7fe8712168b8d0d64351170bc0f83e0/models/detr.py)
+
+```python
+"""Original small DETR-style forward and set loss from supplied image features, using NumPy."""
+import numpy as np
+
+
+def minimum_assignment(cost):
+    """Assign every target row to a distinct query column; return assignment and dual prices.
+
+    Finite, moderate-magnitude costs; target count must not exceed query count.
+    This is a primal-dual augmenting-path Hungarian variant, not SciPy's JV implementation.
+    """
+    c = np.asarray(cost,float)
+    if c.ndim != 2 or not np.isfinite(c).all():
+        raise ValueError('finite two-dimensional assignment costs required')
+    targets,queries = c.shape
+    if targets > queries:
+        raise ValueError('more targets than query slots; cannot cover every target')
+    if targets == 0:
+        return np.empty(0,dtype=int),np.empty(0),np.zeros(queries)
+    # Feasible prices: u_i + v_j <= c_ij, with v_j <= 0.
+    u = np.r_[0.,c.min(axis=1)]
+    v = np.zeros(queries+1)
+    owner = np.zeros(queries+1,dtype=int)
+    predecessor = np.zeros(queries+1,dtype=int)
+    for target in range(1,targets+1):
+        owner[0] = target  # Column zero is the alternating-tree root, not a query.
+        used = np.zeros(queries+1,dtype=bool)
+        slack = np.full(queries+1,np.inf)
+        column = 0
+        while True:
+            used[column] = True
+            row = owner[column]
+            delta,next_column = np.inf,-1
+            for j in range(1,queries+1):
+                if used[j]:
+                    continue
+                reduced = c[row-1,j-1]-u[row]-v[j]
+                if reduced < slack[j]:
+                    slack[j] = reduced
+                    predecessor[j] = column
+                if slack[j] < delta:
+                    delta,next_column = slack[j],j
+            if next_column < 0 or not np.isfinite(delta):
+                raise ValueError('assignment exceeds numerical range')
+            for j in range(queries+1):
+                if used[j]:
+                    u[owner[j]] += delta
+                    v[j] -= delta
+                else:
+                    slack[j] -= delta
+            column = next_column
+            if owner[column] == 0:
+                break
+        # Reverse matched/unmatched edges along the path to a free query.
+        while column:
+            previous = predecessor[column]
+            owner[column] = owner[previous]
+            column = previous
+    assigned = np.full(targets,-1,dtype=int)
+    for j in range(1,queries+1):
+        if owner[j]:
+            assigned[owner[j]-1] = j-1
+    return assigned,u[1:],v[1:]
+
+
+def softmax(values):
+    z = np.asarray(values,float)
+    shifted = z-z.max(axis=-1,keepdims=True)
+    exp = np.exp(shifted)
+    return exp/exp.sum(axis=-1,keepdims=True)
+
+
+def sigmoid(values):
+    z = np.asarray(values,float)
+    exp = np.exp(-np.abs(z))
+    return np.where(z >= 0,1/(1+exp),exp/(1+exp))
+
+
+def layer_norm(values, epsilon=1e-5):
+    """Per-token normalization; unit gain and zero bias in this small forward profile."""
+    z = np.asarray(values,float)
+    centered = z-z.mean(axis=-1,keepdims=True)
+    return centered/np.sqrt(np.mean(centered**2,axis=-1,keepdims=True)+epsilon)
+
+
+def sine_positions(padding, width=8):
+    """Normalized cumulative valid-pixel coordinates, y features before x features."""
+    mask = np.asarray(padding)
+    if mask.ndim != 2 or mask.dtype.kind != 'b' or min(mask.shape) < 1:
+        raise ValueError('a nonempty boolean H-by-W padding mask is required')
+    if type(width) is not int or width < 4 or width % 4:
+        raise ValueError('position width must be a positive multiple of four')
+    valid = ~mask
+    y,x = valid.cumsum(axis=0,dtype=float),valid.cumsum(axis=1,dtype=float)
+    y = y/(y[-1:,:]+1e-6)*(2*np.pi)
+    x = x/(x[:,-1:]+1e-6)*(2*np.pi)
+    half = width//2
+    frequency = 10000.**(2*(np.arange(half)//2)/half)
+    axes=[]
+    for coordinate in [y,x]:
+        phase=coordinate[...,None]/frequency
+        axes.append(np.stack([np.sin(phase[...,0::2]),np.cos(phase[...,1::2])],axis=-1).reshape(*mask.shape,half))
+    return np.concatenate(axes,axis=-1).reshape(-1,width)
+
+
+def attention(query, key, value, matrices, heads=2, padding=None):
+    """Multi-head attention with zero projection biases; padding marks ignored keys."""
+    q,k,v = (np.asarray(a,float) for a in [query,key,value])
+    if q.ndim != 2 or k.ndim != 2 or v.shape != k.shape or q.shape[1] != k.shape[1] or len(k) == 0:
+        raise ValueError('compatible nonempty-key attention matrices required')
+    width=q.shape[1]
+    if type(heads) is not int or heads < 1 or width == 0 or width % heads:
+        raise ValueError('head count must divide model width')
+    if len(matrices) != 4 or any(np.shape(w) != (width,width) for w in matrices):
+        raise ValueError('four square attention projection matrices required')
+    if not all(np.isfinite(a).all() for a in [q,k,v,*matrices]):
+        raise ValueError('finite attention inputs required')
+    mask=np.zeros(len(k),dtype=bool) if padding is None else np.asarray(padding)
+    if mask.shape != (len(k),) or mask.dtype.kind != 'b' or mask.all():
+        raise ValueError('padding must leave at least one valid key')
+    dim=width//heads
+    q,k,v=[(a @ w).reshape(len(a),heads,dim).transpose(1,0,2) for a,w in zip([q,k,v],matrices[:3])]
+    scores=q @ k.transpose(0,2,1)/np.sqrt(dim)
+    scores[...,mask]=-np.inf
+    probabilities=softmax(scores)
+    result=(probabilities @ v).transpose(1,0,2).reshape(-1,width) @ matrices[3]
+    return result,probabilities
+
+
+def initialize(input_width=3,width=8,classes=2,queries=4,seed=13):
+    """Small random weights, not pretrained recognition; each decoder query is a parameter."""
+    if any(type(n) is not int or n < 1 for n in [input_width,width,classes,queries]):
+        raise ValueError('positive integer dimensions required')
+    rng=np.random.default_rng(seed)
+    def linear(a,b):return rng.normal(0,1/np.sqrt(a),(a,b)),np.zeros(b)
+    def attn():return [linear(width,width)[0] for _ in range(4)]
+    return {'input':linear(input_width,width),'queries':rng.normal(size=(queries,width)),
+            'encoder':attn(),'encoder_ff':[linear(width,2*width),linear(2*width,width)],
+            'self':attn(),'cross':attn(),'decoder_ff':[linear(width,2*width),linear(2*width,width)],
+            'classes':linear(width,classes+1),'box':[linear(width,width),linear(width,width),linear(width,4)]}
+
+
+def affine(x,weights):
+    w,b=weights
+    return x @ w+b
+
+
+def feed_forward(x,layers):
+    for layer in layers[:-1]:x=np.maximum(affine(x,layer),0)
+    return affine(x,layers[-1])
+
+
+def forward(features,positions,parameters,heads=2,padding=None,query_positions=None):
+    """One post-norm encoder and one parallel decoder; no CNN backbone or training dropout."""
+    x,pos=np.asarray(features,float),np.asarray(positions,float)
+    queries=np.asarray(parameters['queries'] if query_positions is None else query_positions,float)
+    if x.ndim != 2 or len(x) == 0 or pos.ndim != 2 or len(pos) != len(x) or queries.ndim != 2 or len(queries) == 0:
+        raise ValueError('nonempty image-feature, position and query matrices required')
+    if not all(np.isfinite(a).all() for a in [x,pos,queries]):raise ValueError('finite inputs required')
+    memory=affine(x,parameters['input'])
+    if memory.shape != pos.shape or queries.shape[1] != memory.shape[1]:
+        raise ValueError('projected features, positions and queries must share model width')
+    encoded,encoder_weights=attention(memory+pos,memory+pos,memory,parameters['encoder'],heads,padding)
+    memory=layer_norm(memory+encoded)
+    memory=layer_norm(memory+feed_forward(memory,parameters['encoder_ff']))
+    content=np.zeros_like(queries)
+    decoded,self_weights=attention(content+queries,content+queries,content,parameters['self'],heads)
+    content=layer_norm(content+decoded)
+    decoded,cross_weights=attention(content+queries,memory+pos,memory,parameters['cross'],heads,padding)
+    content=layer_norm(content+decoded)
+    content=layer_norm(content+feed_forward(content,parameters['decoder_ff']))
+    content=layer_norm(content)  # The outer decoder also applies its final normalization.
+    return {'logits':affine(content,parameters['classes']),
+            'boxes':sigmoid(feed_forward(content,parameters['box'])),
+            'memory':memory,'hidden':content,'encoder_attention':encoder_weights,
+            'self_attention':self_weights,'cross_attention':cross_weights}
+
+
+def corners(center_size):
+    b=np.asarray(center_size,float)
+    if b.ndim != 2 or b.shape[1] != 4 or not np.isfinite(b).all() or (b[:,2:] <= 0).any():
+        raise ValueError('finite cx,cy,w,h with positive sizes required')
+    return np.c_[b[:,:2]-b[:,2:]/2,b[:,:2]+b[:,2:]/2]
+
+
+def generalized_iou(first,second):
+    """Pairwise GIoU for positive-area xyxy boxes and their smallest enclosing rectangle."""
+    a,b=np.asarray(first,float),np.asarray(second,float)
+    for boxes in [a,b]:
+        if boxes.ndim != 2 or boxes.shape[1] != 4 or not np.isfinite(boxes).all() or (boxes[:,2:] <= boxes[:,:2]).any():
+            raise ValueError('positive-area finite xyxy boxes required')
+    lower=np.maximum(a[:,None,:2],b[None,:,:2])
+    upper=np.minimum(a[:,None,2:],b[None,:,2:])
+    intersection=np.maximum(upper-lower,0).prod(axis=-1)
+    union=(a[:,2:]-a[:,:2]).prod(axis=1)[:,None]+(b[:,2:]-b[:,:2]).prod(axis=1)[None,:]-intersection
+    enclosure=(np.maximum(a[:,None,2:],b[None,:,2:])-np.minimum(a[:,None,:2],b[None,:,:2])).prod(axis=-1)
+    return intersection/union-(enclosure-union)/enclosure
+
+
+def validate_set(logits,predictions,truth,labels,weights):
+    z,b,g,y,w=(np.asarray(a) for a in [logits,predictions,truth,labels,weights])
+    if z.ndim != 2 or len(z) < 1 or z.shape[1] < 2 or not np.isfinite(z).all():
+        raise ValueError('finite query-by-class logits including no-object required')
+    corners(b);corners(g)
+    if b.shape != (len(z),4) or len(g) > len(b) or y.shape != (len(g),):
+        raise ValueError('box/label counts must fit the query capacity')
+    if any(((a < 0) | (a > 1)).any() for a in [b,g]):
+        raise ValueError('set-loss cxcywh coordinates must be image-normalized')
+    if len(y) and (y.dtype.kind not in 'iu' or (y < 0).any() or (y >= z.shape[1]-1).any()):
+        raise ValueError('target labels must be foreground integer class indices')
+    if w.shape != (3,) or not np.isfinite(w).all() or (w < 0).any() or not w.any():
+        raise ValueError('nonnegative class/L1/GIoU weights, at least one positive, required')
+    return z.astype(float),b.astype(float),g.astype(float),y.astype(int),w.astype(float)
+
+
+def matching_cost(logits,predictions,truth,labels,weights=(1.,5.,2.)):
+    z,b,g,y,w=validate_set(logits,predictions,truth,labels,weights)
+    probability=softmax(z)
+    l1=np.abs(g[:,None,:]-b[None,:,:]).sum(axis=-1)
+    giou=generalized_iou(corners(g),corners(b))
+    return -w[0]*probability[:,y].T+w[1]*l1-w[2]*giou
+
+
+def set_loss(logits,predictions,truth,labels,eos=.1,weights=(1.,5.,2.),assignment=None):
+    """Actual normalized losses and class-logit gradient; no Transformer/box backprop here."""
+    z,b,g,y,w=validate_set(logits,predictions,truth,labels,weights)
+    if not np.isfinite(eos) or eos <= 0:raise ValueError('positive no-object class weight required')
+    selected=minimum_assignment(matching_cost(z,b,g,y,w))[0] if assignment is None else np.asarray(assignment)
+    if selected.shape != (len(g),) or selected.dtype.kind not in 'iu' or len(set(selected)) != len(g) or ((selected < 0) | (selected >= len(b))).any():
+        raise ValueError('one distinct valid query per target required')
+    target=np.full(len(z),z.shape[1]-1,dtype=int)
+    target[selected]=y
+    sample_weight=np.where(target == z.shape[1]-1,eos,1.)
+    shifted=z-z.max(axis=1,keepdims=True)
+    logp=shifted-np.log(np.exp(shifted).sum(axis=1,keepdims=True))
+    classification=-w[0]*np.sum(sample_weight*logp[np.arange(len(z)),target])/sample_weight.sum()
+    gradient=np.exp(logp)
+    gradient[np.arange(len(z)),target]-=1
+    gradient*=w[0]*sample_weight[:,None]/sample_weight.sum()
+    normalizer=max(len(g),1)
+    l1=w[1]*np.abs(b[selected]-g).sum()/normalizer
+    giou=w[2]*np.sum(1-np.diag(generalized_iou(corners(b[selected]),corners(g))))/normalizer
+    parts={'classification':float(classification),'L1':float(l1),'GIoU':float(giou)}
+    return float(sum(parts.values())),parts,selected,gradient
+
+
+if __name__ == '__main__':
+    features=np.array([[1.,0,.2],[.3,.8,.1],[.1,.1,1.],[0,0,0]])
+    padding=np.array([[False,False],[False,True]])
+    positions=sine_positions(padding)
+    parameters=initialize()
+    result=forward(features,positions,parameters,padding=padding.ravel())
+    truth=np.array([[.25,.3,.2,.2],[.7,.65,.3,.25]])
+    labels=np.array([0,1])
+    value,parts,assignment,gradient=set_loss(result['logits'],result['boxes'],truth,labels)
+    updated=set_loss(result['logits']-.2*gradient,result['boxes'],truth,labels,assignment=assignment)[0]
+    print('query boxes cxcywh:',np.round(result['boxes'],6).tolist())
+    print('queries per target:',assignment.tolist())
+    print('loss parts:',{k:round(v,6) for k,v in parts.items()})
+    print('fixed-assignment logit step:',round(value,6),'->',round(updated,6))
+    print('first cross-attention row:',np.round(result['cross_attention'][0,0],6).tolist())
+    empty=set_loss(np.zeros((3,2)),np.tile([.5,.5,.2,.2],(3,1)),np.empty((0,4)),[])[0]
+    print('empty-target loss:',round(empty,6))
+```
+
+在该环境中的实际输出：
+
+```text
+query boxes cxcywh: [[0.411589, 0.34556, 0.450477, 0.531124], [0.405195, 0.368582, 0.446128, 0.519977], [0.433959, 0.383451, 0.46347, 0.523163], [0.409145, 0.342303, 0.448986, 0.531673]]
+queries per target: [1, 2]
+loss parts: {'classification': 0.945795, 'L1': 4.397764, 'GIoU': 2.137218}
+fixed-assignment logit step: 7.480777 -> 7.438932
+first cross-attention row: [0.192459, 0.395386, 0.412155, 0.0]
+empty-target loss: 0.693147
+```
+
+最后一个交叉注意力权重为零，因为第四个图像位置是填充。查询1与2配给两个目标，其余查询接受无目标标签。logit 更新降低了分类损失，所以总损失下降；框不变，L1 和 GIoU 就不能改善。四个随机框仍挤在一起：前向过程能运行，不等于已经学会识别开场例子中的两个人。
+
+测试把小规模分配与全部可能分配的穷举结果比较，并用对偶证书核查31×44浮点矩阵。其他检查包括手算注意力平均、逐标量多头参照、字面框几何、不相交框的损失斜率、固定匹配下的 logit 有限差分，以及查询与目标置换。图像特征连同位置和掩码一起置换，预测集合不变；只置换特征则是换了输入。更改填充内容不会影响有效输出。把所有查询位置向量换成同一个向量，会得到完全相同的预测，直接显示模型没有硬性的几何唯一性约束。
+
+<h2 id="limitations">计算代价和容量限制在哪里？</h2>
+
+令图像 token 数为 L、查询数为 N、通道宽度为 D，稠密注意力分数计算在编码器为 O(L²D)，在解码器自注意力为 O(N²D)，在交叉注意力为 O(NLD)。每个头显式保存的注意力矩阵共需 O(L²+N²+NL) 个元素。投影与前馈层还有各自的开销，省略的 CNN 也不是免费计算。因此，查询不多时，提高空间分辨率仍可能很昂贵。分配矩阵有 MN 个元素，本地求解器另耗 O(M²N) 时间。这些是此稠密实现的复杂度，不是实测耗时。
+
+N 是一对一监督的容量上限。如果图像目标数超过 N，就不存在覆盖所有目标的单射。本例会拒绝这样的输入。长方形求解器如果只返回较小一侧数量的配对，可能让部分标注静默失配；这时需要增加容量或调整训练设计。
+
+取消 NMS 不会消除漏检、重复框、定位误差或概率校准问题。之后再加 NMS，就改变了推理流程，需要按改后的流程评测。把锚框换成可学习查询，也不意味着图像分辨率、特征质量和优化不再重要。原论文报告过实验；本章没有复现其数据集、训练预算或基准数字。
+
+比较默认框方案，可读 [SSD](/zh/wiki/ssd/)；研究可复用的组成模块，可读 [Transformer](/zh/wiki/transformer/)；核对两者共同面对的评测问题，可读[目标检测](/zh/wiki/object-detection/)。这些关联用于解释替代方案，不把某个架构说成普遍优胜者。
+
+<h2 id="exercises">检验判断，不只记住名字</h2>
+
+### 1. 理解：查询是否绑定一个目标身份？
+
+某个槽在一张训练图上配到了左边的人。它在下一张图上也必须配到左边的人吗？
+
+<strong>答案：</strong>不必须。可学习查询是读取图像内容的参数，配对则根据当前预测与目标重新计算。槽索引不是标注身份，也不是强制的从左到右顺序。查询可以学出偏好，但并不因此成为某个具体目标的固定标签。
+
+### 2. 手算：哪种配对真的更便宜？
+
+使用上面的两查询概率表，并令所有框相同。分别计算负概率与负对数概率下，两种分配的总成本。
+
+<strong>答案：</strong>目标到查询保持直接顺序时，两种总成本分别为 −0.65 和 3.506558；交换后为 −0.60 和 2.436116。负概率选直接顺序，负对数概率选交换。框项在比较中抵消。每条边代价的单调性，不保留整个分配总成本的大小关系。
+
+### 3. 边界：一张空图
+
+三个查询都认为前景与无目标两个类别等可能。没有真实目标，ε=0.1。分类损失与框损失各是多少？将 ε 改成0.01会怎样？
+
+<strong>答案：</strong>分类损失是 log 2≈0.693147，两个框项均为零。共同的正无目标权重在加权平均中约掉，因此改成0.01不会改变这项全背景损失。批次中同时存在前景与背景时，权重会改变相对贡献。把无目标当忽略标签，就成了另一个目标函数。
+
+### 4. 迁移：拥挤图像与重复框
+
+检测器只有四个查询，但一张图有六个目标。另一张图有两个目标，四个查询却全预测同一个框。只靠全局分配能解决这两种问题吗？
+
+<strong>答案：</strong>四个不同槽无法覆盖六个目标，需要改变容量或设计。两个目标可以配给不同查询索引，但坐标仍可能重合。集合监督提供的是训练信号，不是坐标硬约束。应检查容量、特征、学习过程与实际预测；求解器的最优性只证明当前代价矩阵已被最小化。
+
+<h2 id="research">让每份资料回答它能回答的问题</h2>
+
+原论文3.1–3.2节解释集合匹配与并行预测。固定 matcher 明确负概率、L1 和负 GIoU；固定 criterion 明确类别权重、框归一化和辅助层重新匹配。Transformer、位置编码与框工具解决位置究竟加在哪里、坐标顺序是什么。GIoU 论文给出几何构造；Kuhn 原文与固定 SciPy 手册帮助区分分配问题和某一种求解器。
+
+记录中的核读范围包括 DETR v3 物理4–7页方法、指定官方前向与 criterion 代码及配置、GIoU 物理3–4页，以及前述 Kuhn 引言与对偶段落。不据此声称完成实验复现、覆盖全部后续 DETR 变体或所有可选代码路径。上面的完整程序与数值反例是原创教学材料，没有复制或执行上游实现。这些范围是证据的一部分，不应为了叙述流畅而隐藏。
