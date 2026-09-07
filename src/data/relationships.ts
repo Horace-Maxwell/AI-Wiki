@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "neural-architecture-search": ["hyperparameter-search", "backpropagation"],
+  "lottery-ticket": ["backpropagation", "initialization"],
+  "neural-tangent-kernel": ["jacobian", "eigenvalues", "backpropagation"],
+  "double-descent": ["bias-variance", "svd", "linear-regression"],
+  "loss-landscapes": ["hessian", "eigenvalues", "multilayer-perceptron"],
+  "sam-optimization": ["sgd", "hessian", "norms"],
+  "cutmix": ["mixup", "cross-entropy"],
+  "mixup": ["cross-entropy", "label-smoothing"],
   "label-smoothing": ["cross-entropy", "softmax"],
   "curriculum-learning": ["sgd", "empirical-risk"],
   "activation-checkpointing": ["backpropagation"],
@@ -316,6 +324,21 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["neural-architecture-search", "population-based-training"],
+  ["lottery-ticket", "pruning"],
+  ["lottery-ticket", "neural-architecture-search"],
+  ["lottery-ticket", "loss-landscapes"],
+  ["neural-tangent-kernel", "kernel-trick"],
+  ["neural-tangent-kernel", "gaussian-processes"],
+  ["double-descent", "overfitting"],
+  ["double-descent", "ridge-regression"],
+  ["loss-landscapes", "weight-decay"],
+  ["sam-optimization", "mixed-precision"],
+  ["sam-optimization", "loss-landscapes"],
+  ["cutmix", "convolution"],
+  ["cutmix", "visual-data-augmentation"],
+  ["mixup", "visual-data-augmentation"],
+  ["mixup", "cutmix"],
   ["label-smoothing", "uncertainty-calibration"],
   ["label-smoothing", "knowledge-distillation"],
   ["curriculum-learning", "hyperparameter-search"],

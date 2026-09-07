@@ -1,0 +1,136 @@
+---
+{"topic": "cutmix", "locale": "zh", "title": "CutMix：换一块图，重算标签", "description": "计算裁剪后的替换掩码，保留像素边界，并按实际面积生成软目标。", "kind": "concept", "level": "intermediate", "sources": ["cutmix-2019", "torchvision-mixup-cutmix-0-23"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+Mixup混合每个输入特征；CutMix则保留大部分原图，把一块矩形区域换成另一张图的对应区域，再按两张图贡献的面积混合分类目标。图像拼接与标签更新是同一个增强操作。
+
+[Yun等人的论文](https://openaccess.thecvf.com/content_ICCV_2019/papers/Yun_CutMix_Regularization_Strategy_to_Train_Strong_Classifiers_With_Localizable_Features_ICCV_2019_paper.pdf)第3.1节用二值掩码定义这种替换。矩形靠近图像边缘时可能被裁剪，真正插入的面积就不同于请求面积。下面把差异设计得足够明显，数四个像素就能核查。
+
+<h2 id="theory">定义与推导</h2>
+
+令M在保留A图处为1，在替换区为0；所有通道使用同一空间掩码。对概率目标向量qA、qB：
+
+$$
+\tilde x=M\odot x_A+(1-M)\odot x_B,\qquad
+\tilde q=\lambda q_A+(1-\lambda)q_B,\quad M\in\{0,1\}^{H\times W}.
+$$
+
+论文从Beta分布抽期望混合比例，再构造矩形掩码。本实现直接接收一个矩形，便于不依赖随机框约定就检验几何效果。坐标采用左闭右开、上闭下开的区间：包含左上边界，不包含右下边界；x索引列，y索引行。
+
+先把有序坐标裁进图像边界，再计算有效目标系数：
+
+$$
+A_{\rm patch}=(x_2'-x_1')(y_2'-y_1'),\qquad
+\lambda=1-\frac{A_{\rm patch}}{HW},\quad
+x_i'=\operatorname{clip}(x_i,0,W),\quad y_i'=\operatorname{clip}(y_i,0,H).
+$$
+
+面积比例不含通道数，因为每个空间位置会替换全部通道。空框或完全落在图外的框面积为零，保留qA；全图框得到qB。随机框构造时的整数取整，即使尚未裁剪，也可能改变面积。
+
+对4×4图，请求框(−1,−1,2,2)名义上有九个像素，但裁剪后只插入左上2×2块。损失梯度必须使用修正后的目标：
+
+$$
+\nabla_z\operatorname{CE}(\tilde q,\operatorname{softmax}(z))=p-\tilde q,\qquad
+\lambda_{\rm actual}=1-\frac4{16}=\frac34,\quad
+\lambda_{\rm requested}=1-\frac9{16}=\frac7{16}.
+$$
+
+即使像素相同，在固定logit处改系数也会改变监督。[固定torchvision实现](https://github.com/pytorch/vision/blob/v0.23.0/torchvision/transforms/v2/_augment.py)明确先根据裁剪框计算修正系数，再混标签。它的随机框取整方式与本文显式给框的约定不同，共同原则是使用实际几何。
+
+<figure style={{margin:"24px 0"}}>
+<img src="/examples/regularization-and-search/cutmix/zh.svg" alt="计算得到的4×4图像：裁剪后的左上2×2区域来自B，替换16个空间位置中的4个。颜色表示像素值，不表示类别概率。" width="700" height="400" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+<figcaption>计算得到的4×4图像：裁剪后的左上2×2区域来自B，替换16个空间位置中的4个。颜色表示像素值，不表示类别概率。</figcaption>
+</figure>
+
+<h2 id="implementation">动手计算</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序使用全一和全零图像，替换位置一目了然。函数返回新图、目标、保留A图的系数，以及裁剪后的框。在logit(2,−1)处计算交叉熵，就能看到面积错误的后果。
+
+```python
+import numpy as np
+
+
+def cutmix(a, b, qa, qb, box):
+    a, b, qa, qb = [np.asarray(v, dtype=float) for v in (a, b, qa, qb)]
+    if a.ndim != 3 or b.shape != a.shape or not all(1 <= d <= 16 for d in a.shape) or qa.ndim != 1 or qb.shape != qa.shape or not 2 <= qa.size <= 8:
+        raise ValueError('Use matching small HWC images and target vectors.')
+    if not all(np.isfinite(v).all() for v in (a, b, qa, qb)) or any(np.any(q < 0) or not np.isclose(q.sum(), 1) for q in (qa, qb)):
+        raise ValueError('Use finite images and probability targets.')
+    if len(box) != 4 or any(type(v) is not int or abs(v) > 64 for v in box):
+        raise ValueError('Box coordinates must be four bounded integers.')
+    x1, y1, x2, y2 = box
+    if x2 < x1 or y2 < y1:
+        raise ValueError('Use ordered half-open box coordinates.')
+    h, w, _ = a.shape
+    x1, x2 = np.clip([x1, x2], 0, w)
+    y1, y2 = np.clip([y1, y2], 0, h)
+    area = int((x2 - x1) * (y2 - y1))
+    lam = 1 - area / (h * w)
+    out = a.copy()
+    out[y1:y2, x1:x2, :] = b[y1:y2, x1:x2, :]
+    return out, lam * qa + (1 - lam) * qb, lam, (int(x1), int(y1), int(x2), int(y2))
+
+
+def cross_entropy(logits, q):
+    z = np.asarray(logits, dtype=float)
+    shifted = z - z.max()
+    logp = shifted - np.log(np.exp(shifted).sum())
+    return float(-np.asarray(q) @ logp)
+
+
+if __name__ == '__main__':
+    a, b = np.ones((4, 4, 1)), np.zeros((4, 4, 1))
+    out, q, lam, clipped = cutmix(a, b, [1, 0], [0, 1], (-1, -1, 2, 2))
+    print('clipped box', clipped, 'actual source weight', lam, 'target', q.tolist())
+    print('mixed pixels', out[:, :, 0].tolist())
+    nominal = 1 - 9 / 16
+    print('unclipped-area weight', nominal)
+    print('correct / wrong target loss', round(cross_entropy([2, -1], q), 9),
+          round(cross_entropy([2, -1], [nominal, 1 - nominal]), 9))
+    same, same_q, _, _ = cutmix(a, a, [1, 0], [0, 1], (-1, -1, 2, 2))
+    print('same-image changed pixels', int(np.count_nonzero(same != a)), 'policy target', same_q.tolist())
+```
+
+实际输出：
+
+```text
+clipped box (0, 0, 2, 2) actual source weight 0.75 target [0.75, 0.25]
+mixed pixels [[0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]]
+unclipped-area weight 0.4375
+correct / wrong target loss 0.798587352 1.736087352
+same-image changed pixels 0 policy target [0.75, 0.25]
+```
+
+正确目标为(0.75,0.25)，损失0.798587352；用请求面积而非裁剪面积，则得到1.736087352。这些是增强与损失计算，没有训练模型。最后故意用相同像素替换区域，却提供不同标签：虽然一个像素都没变，几何规则仍改变目标。这说明面积加权是监督规则，不是语义识别。
+
+复制整图成本O(HWC)，插入补丁成本O(Apatch C)，混合K个目标分量成本O(K)。返回新图可保护原图不被误改。生产流程还应约定数据类型、取值范围、布局，以及增强在归一化之前还是之后进行。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+补丁可能全是背景，可能盖住唯一目标，也可能同时含几个物体。像素面积不一定等于类别证据。识别拼接碎片所需线索，也可能不同于识别原图。这些是假设，需要检验，不能把每个合成目标都当成事实标注。
+
+检测框和分割掩码需要各自的空间处理，仅混全局类别向量并不够。Mixup改变所有强度，CutMix保留拼接区外强度，而只擦掉区域不填补又是另一种操作。应在一致训练预算下比较策略，并检查失败切片。原论文的定位与分类结果属于其模型和数据设置，本文4×4计算没有复现那些成绩。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 4×4图替换四个像素位置，目标是什么？
+
+**答案1：** 0.75qA+0.25qB，与通道数量无关。
+
+2. 抽到的λ为什么可能不同于最终标签系数？
+
+**答案2：** 整数框构造和边界裁剪都可能改变替换面积。
+
+3. 像素数组没变，是否意味着目标也不能变？
+
+**答案3：** 不意味着。源图像素相同但给定标签不同，仍会触发面积目标规则，这暴露了语义假设。
+
+4. 完全在图外的矩形在本实现中会怎样？
+
+**答案4：** 裁剪面积为零，因此保留A图与qA。
+
+<h2 id="research">来源与延伸</h2>
+
+论文式1提供掩码与目标混合，官方固定版本代码用于核对修正面积的实现。显式框接口、边界测试及同像素反例为原创。可回看[Mixup](/zh/catalogue/?q=mixup#mixup)的目标线性交叉熵，以及[卷积](/zh/wiki/convolution/)中局部图像结构如何进入模型。

@@ -1,0 +1,135 @@
+---
+{"topic":"mixup","locale":"zh","title":"Mixup：样本与标签一起混合","description":"拟合凸组合样本的软目标，并检验标签线性插值的假设。","kind":"concept","level":"intermediate","sources":["mixup-2018-v2","torchvision-mixup-cutmix-0-23"],"version":1,"review":"checked","reviewRecord":"mixup","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+把两张训练图像叠起来：一张贡献四分之一的像素强度，另一张贡献四分之三，标签该怎么写？Mixup对输入和目标向量使用同样的混合系数。结果是在样本之间加上一种训练约束，不是声称混合图像属于某个明确单类。
+
+[Zhang等人的论文](https://arxiv.org/pdf/1710.09412v2)通过邻域风险最小化介绍这一构造：在观测数据附近、由规则指定的分布上训练。这个邻域由增强规则定义，并非独立核实过的真值。混合产生不合理输入，或真实目标在两端之间非线性变化时，这个区别尤其要紧。
+
+<h2 id="theory">定义与推导</h2>
+
+取两份形状兼容的输入，以及概率目标向量qᵢ、qⱼ。用[0,1]内系数作凸组合：
+
+$$
+\tilde x=\lambda x_i+(1-\lambda)x_j,\qquad
+\tilde q=\lambda q_i+(1-\lambda)q_j,\qquad
+\lambda\sim\operatorname{Beta}(\alpha,\alpha),\quad\alpha>0.
+$$
+
+对称Beta分布控制混合程度：α=1时均匀，小的正α使抽样集中在端点附近，大α使抽样集中在中点附近。趋近端点的极限行为恢复普通样本，但α=0不是合法Beta分布参数。如何配对、一个批次是否共用系数，属于实现选择。
+
+固定预测概率p=softmax(z)时，交叉熵对目标是线性的：
+
+$$
+\operatorname{CE}(\tilde q,p)=\lambda\operatorname{CE}(q_i,p)+(1-\lambda)\operatorname{CE}(q_j,p),\qquad
+\nabla_z\operatorname{CE}(\tilde q,p)=p-\tilde q.
+$$
+
+右边两项都必须使用同一个混合输入的预测。分别计算f(xᵢ)、f(xⱼ)后再平均损失，不是同一操作；把软目标取argmax，也会丢掉原本的比例。
+
+训练目标对所选配对与系数分布取损失期望：
+
+$$
+R_{\rm mix}(\theta)=\mathbb E_{i,j,\lambda}\!\left[
+\ell\!\left(f_\theta(\lambda x_i+(1-\lambda)x_j),\lambda q_i+(1-\lambda)q_j\right)\right].
+$$
+
+它表达一种归纳偏置：在这些输入线段上，预测应与目标插值相容，而不是让网络处处线性。与[标签平滑](/zh/wiki/label-smoothing/)不同，Mixup软目标依赖另一条样本，输入也同时变化。混合同类样本时，独热目标不变。
+
+<h2 id="implementation">动手计算</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序固定λ=0.25，交换配对两条四特征样本，再在混合样本上训练两类线性softmax模型200步。固定这一小份增强数据，便于核查计算，不是复现论文每次训练迭代都随机重采样的流程。
+
+```python
+import numpy as np
+
+
+def mixup(x, targets, permutation, lam):
+    x, q = np.asarray(x, dtype=float), np.asarray(targets, dtype=float)
+    order = np.asarray(permutation)
+    if x.ndim != 2 or q.ndim != 2 or not 2 <= len(x) <= 16 or len(q) != len(x) or not 1 <= x.shape[1] <= 64 or not 2 <= q.shape[1] <= 8:
+        raise ValueError('Use matching small feature and class matrices.')
+    if not np.isfinite(x).all() or not np.isfinite(q).all() or np.any(q < 0) or not np.allclose(q.sum(axis=1), 1):
+        raise ValueError('Features must be finite and targets must be probability rows.')
+    if order.dtype.kind not in 'iu' or order.shape != (len(x),) or sorted(order.tolist()) != list(range(len(x))):
+        raise ValueError('Pairing must be a permutation of row indices.')
+    if not np.isfinite(lam) or not 0 <= lam <= 1:
+        raise ValueError('Mixing coefficient must be in [0, 1].')
+    return lam * x + (1 - lam) * x[order], lam * q + (1 - lam) * q[order]
+
+
+def loss_gradient(x, q, weights):
+    z = x @ weights
+    shifted = z - z.max(axis=1, keepdims=True)
+    logp = shifted - np.log(np.exp(shifted).sum(axis=1, keepdims=True))
+    p = np.exp(logp)
+    return float(-np.sum(q * logp) / len(x)), x.T @ (p - q) / len(x), p
+
+
+def train(steps=200):
+    if type(steps) is not int or not 0 <= steps <= 500:
+        raise ValueError('Use 0 to 500 training steps.')
+    x = np.array([[1, 1, 0, 0], [0, 0, 1, 1]], dtype=float)
+    q = np.eye(2)
+    mixed_x, mixed_q = mixup(x, q, [1, 0], 0.25)
+    w = np.zeros((4, 2))
+    for _ in range(steps):
+        _, grad, _ = loss_gradient(mixed_x, mixed_q, w)
+        w -= 0.5 * grad
+    return x, q, mixed_x, mixed_q, w
+
+
+if __name__ == '__main__':
+    x, q, mx, mq, w = train()
+    print('mixed features', mx.tolist(), 'mixed targets', mq.tolist())
+    value, _, p = loss_gradient(mx, mq, w)
+    print('mixed predictions', p.round(9).tolist(), 'loss', round(value, 9))
+    print('original predictions', loss_gradient(x, q, w)[2].round(9).tolist())
+    print('target entropy', round(float(-mq[0] @ np.log(mq[0])), 9))
+    print('parabola counterexample: mixed input', 0.5 * (-1) + 0.5 * 1,
+          'mixed label', 0.5 * 1 + 0.5 * 1, 'true squared value', 0 ** 2)
+```
+
+实际输出：
+
+```text
+mixed features [[0.25, 0.25, 0.75, 0.75], [0.75, 0.75, 0.25, 0.25]] mixed targets [[0.25, 0.75], [0.75, 0.25]]
+mixed predictions [[0.250011008, 0.749988992], [0.749988992, 0.250011008]] loss 0.562335145
+original predictions [[0.899989432, 0.100010568], [0.100010568, 0.899989432]]
+target entropy 0.562335145
+parabola counterexample: mixed input 0.0 mixed label 1.0 true squared value 0
+```
+
+混合输入预测趋近(0.25,0.75)，原始端点预测则趋近(0.9,0.1)。后者来自拟合logit关系的外推，不是Mixup保证的目标概率。混合目标熵约为0.562335145，所以即使p=q，交叉熵也应非零。最后的反例取x=−1与x=1，目标为x²：平均输入为零，混合标签却为一，而真实平方值是零。
+
+B条样本、d个特征、K个类别，生成混合数组需O(Bd+BK)时间与存储，模型前反向成本另计。辅助函数返回新数组，并检查配对与概率行。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+混合要求表示兼容、目标语义也适用。像素强度可以数值组合，但两个类别ID平均后不会自动变成有意义的类别。目标检测、分割和序列任务需要各自的标签处理，分类概率向量不是万能替代。
+
+[torchvision v0.23.0实现](https://github.com/pytorch/vision/blob/v0.23.0/torchvision/transforms/v2/_augment.py)把批次标签混成概率向量，并通过批内循环移位配对；文档注明配对属于实现细节，批次应打乱。实际比较应保留不混合基线，统一总训练预算，并使用同一份未参与调优的评估数据。本文演示机制及插值假设失败的情况，不据此声称准确率提升。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 用λ=0.25混合(1,0)与(0,1)，得到什么？
+
+**答案1：** (0.25,0.75)，总质量仍为一。
+
+2. 分解的两个交叉熵项能分别使用两张原图的预测吗？
+
+**答案2：** 在上面的分解中不能；两项使用同一张混合图的预测。
+
+3. 为何混合交叉熵的最优值不趋近零？
+
+**答案3：** 非独热目标具有正熵；p=q时最低交叉熵等于该熵。
+
+4. 平方目标反例否定了什么？
+
+**答案4：** 否定混合标签总等于混合输入真实目标的假设，不是否定Mixup可能起正则化作用。
+
+<h2 id="research">来源与延伸</h2>
+
+论文物理第3页定义邻域分布、Beta抽样和配对插值；固定官方实现给出具体批次标签约定。本文softmax拟合、熵检查和抛物线反例均为原创。继续阅读[CutMix](/zh/wiki/cutmix/)：它替换区域，而不是混合每个特征。

@@ -1,0 +1,149 @@
+---
+{"topic":"sam-optimization","locale":"zh","title":"SAM：优化邻域，也检查近似","description":"比较双梯度SAM更新、二次目标的精确内层最大化与等梯度预算基线。","kind":"concept","level":"advanced","sources":["sam-2021-v3","sharp-minima-generalize-2017"],"version":1,"review":"checked","reviewRecord":"sam-optimization","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+一个参数点损失很低，附近却可能有很高的损失。锐度感知最小化SAM希望整个邻域都比较好，而不只找到一个好点。[Foret等人的论文](https://arxiv.org/pdf/2010.01412v3)第2节把这一想法变成每步计算两次梯度的实用更新。
+
+要分清两个对象：球内真正的最坏损失，以及训练使用的廉价近似。本文二次函数能独立求解内层最大化，因此可以实际衡量近似误差，不必默认它精确；同时按训练梯度评估次数，与普通梯度下降作等预算比较。
+
+<h2 id="theory">定义与推导</h2>
+
+固定欧氏半径ρ，先不加其他权重正则，稳健训练目标为：
+
+$$
+L_\rho(\theta)=\max_{\|\epsilon\|_2\le\rho}L(\theta+\epsilon),\qquad
+\min_\theta L_\rho(\theta).
+$$
+
+把球内损失换成一阶展开L(θ)+gᵀε。由柯西—施瓦茨不等式，最大化扰动沿梯度方向；SAM再在扰动点计算梯度：
+
+$$
+g=\nabla L(\theta),\qquad
+\hat\epsilon=\rho\frac{g}{\|g\|_2},\qquad
+\theta^+=\theta-\eta\nabla L(\theta+\hat\epsilon),\quad g\ne0.
+$$
+
+实际参数更新从θ出发，不是从θ+ε̂出发；扰动只是临时的。实用梯度把ε̂视为固定量，省略它对θ的导数。若对完整表达式L(θ+ε̂(θ))求导，就会加入额外项，成为另一种更新。g=0时，本教学实现设ε̂=0，避免除零，但这并未求解一般内层最大化。
+
+作为独立参照，选各向异性二次目标。半径ρ球面上的一个全局最大点满足：
+
+$$
+L(\theta)=\tfrac12\theta^\top H\theta,\quad H=\operatorname{diag}(1,9),\qquad
+(H-\mu I)\epsilon^*=-H\theta,\quad
+\|\epsilon^*\|_2=\rho,\quad \mu\ge\lambda_{\max}(H).
+$$
+
+μ大于9时，解ε*=(μI−H)⁻¹Hθ，再二分寻找使范数等于ρ的μ。程序还处理最大曲率方向梯度为零的困难情形：μ可以等于9，把剩余半径分给该方向。
+
+这些条件可以证明最大性。对任意可行位移u，在ε*处展开二次函数；驻点条件将线性项变成με*ᵀ(u−ε*)，范数约束使它不超过−μ‖u−ε*‖²/2。H不超过μI，因此剩余二次项不超过μ‖u−ε*‖²/2，两项和非正。这个参照求解器只适用于给定二次函数，不是通用精确SAM实现。
+
+<h2 id="implementation">动手计算</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序从(1,1)出发，ρ=0.2，学习率0.05。SAM更新六次，对照更新十二次，各花十二次训练梯度评估。精确邻域评估是额外诊断工作，不计入这一训练预算。
+
+```python
+import numpy as np
+
+H = np.array([1.0, 9.0])
+
+
+def loss(theta):
+    theta = np.asarray(theta, dtype=float)
+    return float(np.sum(H * theta ** 2) / 2)
+
+
+def perturbation(theta, rho=0.2, exact=False):
+    theta = np.asarray(theta, dtype=float)
+    if theta.shape != (2,) or not np.isfinite(theta).all() or not np.isfinite(rho) or not 0 <= rho <= 1:
+        raise ValueError('Use two finite parameters and radius in [0, 1].')
+    g = H * theta
+    norm = np.linalg.norm(g)
+    if rho == 0:
+        return np.zeros(2)
+    if not exact:
+        return rho * g / norm if norm else np.zeros(2)
+    # The hard case: no gradient in the largest-curvature eigendirection.
+    if g[1] == 0 and abs(g[0]) / 8 <= rho:
+        first = g[0] / 8
+        return np.array([first, np.sqrt(max(0, rho ** 2 - first ** 2))])
+    lower, upper = 9.0, 10.0
+    while np.linalg.norm(g / (upper - H)) > rho:
+        upper = 2 * upper - 9
+    for _ in range(100):
+        middle = (lower + upper) / 2
+        if np.linalg.norm(g / (middle - H)) > rho:
+            lower = middle
+        else:
+            upper = middle
+    return g / (upper - H)
+
+
+def train(mode, gradient_budget=12):
+    if mode not in ('sgd', 'sam') or type(gradient_budget) is not int or not 2 <= gradient_budget <= 64 or gradient_budget % 2:
+        raise ValueError('Use sgd or sam and an even gradient budget from 2 to 64.')
+    theta = np.array([1.0, 1.0])
+    cost = 2 if mode == 'sam' else 1
+    for _ in range(gradient_budget // cost):
+        eps = perturbation(theta) if mode == 'sam' else np.zeros(2)
+        theta -= 0.05 * H * (theta + eps)
+    worst = perturbation(theta, exact=True)
+    return theta, loss(theta), loss(theta + worst)
+
+
+if __name__ == '__main__':
+    theta = np.ones(2)
+    for exact in (False, True):
+        eps = perturbation(theta, exact=exact)
+        print('exact inner', exact, 'perturbation', eps.round(9).tolist(),
+              'perturbed loss', round(loss(theta + eps), 9))
+    for mode in ('sgd', 'sam'):
+        theta, ordinary, robust = train(mode)
+        print(mode, 'gradient calls 12', 'point', theta.round(9).tolist(),
+              'ordinary / robust loss', round(ordinary, 9), round(robust, 9))
+    print('zero-gradient point: approximate / exact robust loss',
+          loss(perturbation([0, 0])), loss(perturbation([0, 0], exact=True)))
+```
+
+实际输出：
+
+```text
+exact inner False perturbation [0.022086305, 0.198776747] perturbed loss 6.989125808
+exact inner True perturbation [0.018796967, 0.199114726] perturbed loss 6.989416195
+sgd gradient calls 12 point [0.540360088, 0.000766218] ordinary / robust loss 0.145997154 0.345545006
+sam gradient calls 12 point [0.699586054, -0.001367929] ordinary / robust loss 0.244718744 0.457524182
+zero-gradient point: approximate / exact robust loss 0.0 0.18000000000000005
+```
+
+近似与精确内层损失分别为6.989125808、6.989416195。在这份预算下，普通梯度下降的两项最终损失都更低，例子没有刻意让SAM获胜。θ=0时，一阶扰动报告损失零，精确邻域损失却是0.18；这说明近似有限，并不表示零点不是这个对称稳健问题的好解。
+
+实用步骤需两次梯度，加向量范数和扰动存储。d个参数的向量操作为O(d)，模型前反向通常占主要成本。原地实现必须先恢复原权重再执行优化器更新，异常路径也不能漏掉恢复。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+半径只有相对于参数化方式才有意义。[Dinh等人](https://proceedings.mlr.press/v70/dinh17b/dinh17b.pdf)说明，保持函数不变的缩放也能改变表观锐度。因此任意坐标下的平坦性，不是普遍泛化证书。SAM论文中的提升是给定训练设置下的经验发现。
+
+批次统计、随机掩码和混合精度会让两遍计算更复杂。要说明是否使用相同微批次、有状态层如何更新，并比较训练梯度预算或实测时间，而不是只比优化器步数。ρ大时内层线性近似可能不准，ρ小也不能单独证明泛化有益。本篇扰动的是参数，不是对输入图像做对抗扰动。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 真正的优化器更新从哪个点出发？
+
+**答案1：** 从未扰动θ出发，扰动点只用于计算第二次梯度。
+
+2. ε̂总是精确最坏扰动吗？
+
+**答案2：** 不是。它最大化线性化内层损失，各向异性二次例子的精确值与近似值不同。
+
+3. 本例θ=0、半径0.2时，精确邻域损失是多少？
+
+**答案3：** 9×0.2²/2=0.18，沿第二坐标达到。
+
+4. 为什么用六步SAM对照十二步普通更新？
+
+**答案4：** SAM每步使用两次训练梯度，两边才都是十二次。只比相同步数会掩盖计算差异。
+
+<h2 id="research">来源与延伸</h2>
+
+SAM论文物理3—4页给出极小极大目标、一阶扰动及省略扰动导数的更新；Dinh论文物理第4页提供缩放提醒。带最大性证明的二次内层求解和等梯度预算比较均为原创。继续阅读[损失曲面](/zh/wiki/loss-landscapes/)，观察坐标选择怎样改变锐度图像。

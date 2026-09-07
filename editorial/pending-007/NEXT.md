@@ -1,3 +1,13 @@
+# 当前续做：第7批24/50
+
+全站324主题/648正文。Mixup、CutMix、SAM、损失曲面、双下降、NTK、彩票假说、NAS八题已出版。完整原稿、程序、输出、测试和三组双语图表数据保留。下一组为efficient-architectures、mixture-of-experts、expert-routing、state-space-models、mamba、graph-neural-networks、graph-convolutions、graph-attention（docs/batches/007.json索引24起）。尚未核读/写作，不提前计入完成。
+
+本轮/tmp/aiwiki_007c_common.py、write_007c_*.py、prepare_007c.py、stage_007c.py、preserve_007c.py、record_007c.py供适配，不可直接重跑已集成/冻结步骤。图表生成器为plot-regularization-search.py。每题明确一手来源范围与CPU教学模型，不用结构绿灯冒充研究复现或独立人工审校。
+
+显式工作树/tmp/ai-wiki-recovery-20260906；原Desktop旧文件访问问题不重试、不覆盖。下一轮先实查git及当前提交的云端headSha结果，详见docs/QA.md。Git空白检查对自动生成SVG需单独排除路径中的常规尾部空格，避免输出海量生成路径；不要为格式空白反复重画和重建。
+
+以下保留此前续做记录：
+
 # 当前续做：第7批16/50
 
 全站316主题/632正文。第二组八题已出版，原稿、程序、输出、测试与三组图表生成器保留。下一组候选为mixup、cutmix、sam-optimization、loss-landscapes、double-descent、neural-tangent-kernel、lottery-ticket、neural-architecture-search（docs/batches/007.json索引16起）。这些题尚未核读和写作；先查正式目录与既有来源，不能重复计数。

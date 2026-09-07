@@ -1083,6 +1083,57 @@ test('search budgets and training workflow semantics preserve bilingual reading 
   expect(errors).toEqual([]);
 });
 
+test('augmentation, interpolation and neural architecture experiments preserve bilingual reading and executable examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["mixup", "在混合输入上", 3], ["cutmix", "真正替换的裁剪后区域", 3], ["sam-optimization", "更新近似中省略该导数", 3], ["loss-landscapes", "坐标Hessian锐度", 3], ["double-descent", "设计矩阵中的小奇异值", 3], ["neural-tangent-kernel", "初始Jacobian J₀", 3], ["lottery-ticket", "把保留值恢复到原始初始化", 3], ["neural-architecture-search", "在声明种子间平均的验证数据结果", 3]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    if (await page.locator('.article-prose figure img').count()) {
+      const chart = page.locator('.article-prose figure img');
+      await chart.scrollIntoViewIfNeeded();
+      await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    }
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    if (await page.locator('.article-prose figure img').count()) {
+      const chart = page.locator('.article-prose figure img');
+      await chart.scrollIntoViewIfNeeded();
+      await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    }
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'mixup') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-mixup-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'double-descent') {
+      await page.locator('figure img').scrollIntoViewIfNeeded();
+      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await page.screenshot({ path: '/tmp/ai-wiki-double-descent-mobile.png' });
+    }
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('Mixup');
+  await page.locator('.search-results a[href="/zh/wiki/mixup/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/mixup\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/label-smoothing/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/label-smoothing\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

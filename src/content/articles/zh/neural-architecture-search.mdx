@@ -1,0 +1,144 @@
+---
+{"topic":"neural-architecture-search","locale":"zh","title":"神经架构搜索：先定空间，再做搜索","description":"训练六种明确架构，区分权重拟合与结构选择，并核查验证及计算预算。","kind":"engineering","level":"intermediate","sources":["nas-reinforcement-2017-v2","darts-2019-v2"],"version":1,"review":"checked","reviewRecord":"neural-architecture-search","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+小网络用一个隐藏单元还是四个，激活用tanh还是ReLU？神经架构搜索NAS把这些结构选择变成实验变量。它不遍历所有可能的网络，也不会自动发现未包含在搜索空间里的架构。
+
+[Zoph与Le](https://arxiv.org/pdf/1611.01578v2)用循环控制器生成架构描述，再根据验证奖励学习；[DARTS](https://arxiv.org/pdf/1806.09055v2)则把离散操作选择松弛成可微混合。两者都将结构选择与普通权重训练分开。先做六候选的穷举基线，可以看清这种区别，再考虑引入学习型搜索控制器。
+
+<h2 id="theory">定义与推导</h2>
+
+令α表示架构，θ表示其可训练权重，理想化嵌套目标为：
+
+$$
+\alpha^*=\arg\min_{\alpha\in\mathcal A}L_{\rm val}(\theta^*(\alpha),\alpha),\qquad
+\theta^*(\alpha)=\arg\min_\theta L_{\rm train}(\theta,\alpha).
+$$
+
+内层使用训练数据，外层使用验证数据。本例有限预算实现把θ*换成实际做300次梯度更新得到的θT，不声称每个候选都已达到权重全局最优。部分训练后的排名可能不同于充分训练后的排名。
+
+强化学习控制器从πφ抽架构。若R为验证奖励，b为不依赖所抽架构的基线，则评分函数恒等式给出：
+
+$$
+J(\phi)=\mathbb E_{\alpha\sim\pi_\phi}[R(\alpha)],\qquad
+\nabla_\phi J=\mathbb E\!\left[(R(\alpha)-b)\nabla_\phi\log\pi_\phi(\alpha)\right].
+$$
+
+对抽样概率求导，把导数写成概率乘对数概率导数。概率和为一，所以基线项期望为零。序列控制器再把log π展开为各token对数概率之和，这就解释了原始NAS的策略梯度路径，但下方程序没有实现该控制器。
+
+DARTS采用另一条路：把边上的离散操作换成softmax加权混合，学习混合参数，再选择离散操作：
+
+$$
+\bar o(x)=\sum_{o\in\mathcal O}\frac{\exp(a_o)}{\sum_{o'}\exp(a_{o'})}\,o(x),\qquad
+ o_{\rm final}=\arg\max_{o\in\mathcal O}a_o.
+$$
+
+松弛混合网络与最终离散网络的表现不一定相同，共享权重及优化近似也会影响排名。搜索还可以加入参数约束或延迟目标，但参数数量只是设备实际延迟的一个代理指标。
+
+<h2 id="implementation">动手计算</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序搜索宽度`{1,2,4}`、激活`{tanh,ReLU}`。六种架构各用种子7、11，在同一16行x²回归任务上更新300次。按两种子平均验证MSE选择，同分时依次比较参数数目和激活名称。
+
+```python
+import numpy as np
+
+
+def fit(width, activation, seed, steps=300):
+    if width not in (1, 2, 4) or activation not in ('tanh', 'relu') or type(steps) is not int or not 0 <= steps <= 500:
+        raise ValueError('Choose a declared width, activation and bounded training budget.')
+    rng = np.random.default_rng(seed)
+    a, w, b, c = rng.normal(0, 0.5, width), rng.normal(0, 0.5, width), rng.normal(0, 0.2, width), 0.0
+    x = np.linspace(-1, 1, 16); y = x ** 2
+    for _ in range(steps):
+        pre = x[:, None] * w + b
+        hidden = np.tanh(pre) if activation == 'tanh' else np.maximum(pre, 0)
+        derivative = 1 - hidden ** 2 if activation == 'tanh' else (pre > 0)
+        residual = (hidden @ a + c - y) / len(x)
+        local = residual[:, None] * a * derivative
+        ga, gw, gb, gc = hidden.T @ residual, (local * x[:, None]).sum(axis=0), local.sum(axis=0), residual.sum()
+        a -= 0.1 * ga; w -= 0.1 * gw; b -= 0.1 * gb; c -= 0.1 * gc
+    return (a, w, b, c, activation)
+
+
+def predict(model, x):
+    a, w, b, c, activation = model
+    pre = np.asarray(x)[:, None] * w + b
+    hidden = np.tanh(pre) if activation == 'tanh' else np.maximum(pre, 0)
+    return hidden @ a + c
+
+
+def search():
+    valid_x = np.array([-0.9, -0.6, -0.3, 0.1, 0.4, 0.7, 0.95])
+    records = []
+    for width in (1, 2, 4):
+        for activation in ('tanh', 'relu'):
+            models = [fit(width, activation, seed) for seed in (7, 11)]
+            scores = [float(np.mean((predict(model, valid_x) - valid_x ** 2) ** 2)) for model in models]
+            records.append(dict(width=width, activation=activation, parameters=3*width+1,
+                                validation_mean=float(np.mean(scores)), scores=scores, model=models[0]))
+    winner = min(records, key=lambda r: (r['validation_mean'], r['parameters'], r['activation']))
+    return winner, records
+
+
+if __name__ == '__main__':
+    winner, records = search()
+    for row in records:
+        print(row['width'], row['activation'], 'parameters', row['parameters'],
+              'two-seed validation MSE', round(row['validation_mean'], 9))
+    # Evaluate the selected architecture's predeclared seed-7 model once.
+    test_x = np.linspace(-0.97, 0.97, 31)
+    print('winner', winner['width'], winner['activation'], 'locked test MSE',
+          round(float(np.mean((predict(winner['model'], test_x) - test_x**2)**2)), 9))
+    train_x = np.linspace(-1, 1, 16)
+    baseline = np.linalg.lstsq(np.column_stack((train_x, np.ones(16))), train_x**2, rcond=None)[0]
+    print('linear baseline validation MSE', round(float(np.mean((baseline[0]*np.array([-0.9,-0.6,-0.3,0.1,0.4,0.7,0.95])+baseline[1]-np.array([-0.9,-0.6,-0.3,0.1,0.4,0.7,0.95])**2)**2)), 9))
+    print('search cost: 6 architectures × 2 seeds × 300 updates = 3600 updates; per-update costs differ')
+```
+
+实际输出：
+
+```text
+1 tanh parameters 4 two-seed validation MSE 0.106418432
+1 relu parameters 4 two-seed validation MSE 0.085701992
+2 tanh parameters 7 two-seed validation MSE 0.104968806
+2 relu parameters 7 two-seed validation MSE 0.050045662
+4 tanh parameters 13 two-seed validation MSE 0.104941221
+4 relu parameters 13 two-seed validation MSE 0.066569282
+winner 2 relu locked test MSE 0.067002642
+linear baseline validation MSE 0.10579472
+search cost: 6 architectures × 2 seeds × 300 updates = 3600 updates; per-update costs differ
+```
+
+这份验证比较中，宽度2的ReLU胜出。已经训练好的种子7模型是预先规定的代表，只用于一次最终测试计算；程序不根据测试分数挑更好的种子。另拟合线性回归作为简单基线。这些很小的合成分数不能替其他数据集排序架构。
+
+宽度h的模型有h个输入权重、h个隐藏偏置、h个输出权重和一个输出偏置，共3h+1参数。搜索花6×2×300=3600次参数更新，但较宽模型每次做更多算术。n个标量输入样本的前反向成本为O(nh)，若比较耗时还需实际计时。本程序候选之间不共享权重。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+狭窄搜索空间可能让复杂控制器看起来很成功，却排除了有用方案；为某架构调好的训练配方，也可能让另一架构吃亏。验证估计有噪声，反复搜索还可能过拟合验证集，即使每个候选的权重只看训练行。
+
+应报告空间、候选预算、种子、训练日程、选择指标、失败记录及最终评估流程。把提升归因于搜索算法前，随机或穷举搜索是重要基线。使用超网时，要检验共享权重排名能否预测独立训练表现；硬件感知搜索则需目标设备与负载。本例确实选择并训练了架构，但不是原论文的大规模搜索系统或基准纪录复现。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 声明的搜索有多少架构、多少训练运行？
+
+**答案1：** 六种架构、十二次运行，因为每种使用两个种子。
+
+2. 宽度4为何有十三个参数？
+
+**答案2：** 四个输入权重、四个隐藏偏置、四个输出权重及一个输出偏置。
+
+3. DARTS选最大混合权重操作，会精确保留混合模型输出吗？
+
+**答案3：** 一般不会。用一个操作替换操作加权和，会改变函数。
+
+4. 验证胜出者为何不是普遍最佳架构？
+
+**答案4：** 排名依赖空间、数据、种子、优化预算和评分规则，且验证集已经参与选择。
+
+<h2 id="research">来源与延伸</h2>
+
+Zoph与Le物理第3页第3.1—3.2节解释架构token、验证奖励及REINFORCE；DARTS物理第3页式2—4解释操作松弛和双层优化。六模型基线及可复现CPU训练为原创。可继续阅读[超参数搜索](/zh/wiki/hyperparameter-search/)的选择规范，以及[彩票假说](/zh/wiki/lottery-ticket/)中通过剪枝发现结构的思路。
