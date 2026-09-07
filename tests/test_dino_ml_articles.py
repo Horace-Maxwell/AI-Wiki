@@ -26,7 +26,10 @@ class TestDino(unittest.TestCase):
         self.assertGreater(np.max(np.abs(n['softmax'](x)-n['softmax'](x-np.array([.2,.7,-.3])))),.05)
     def test_stationary_and_training(self):
         import numpy as np
-        n=self.ns;z=np.zeros((2,3));loss,g,pairs=n['objective'](z,n['targets'](z,np.zeros(3)));self.assertAlmostEqual(loss,np.log(3));np.testing.assert_array_equal(g,0)
+        n=self.ns;z=np.zeros((2,3));loss,g,pairs=n['objective'](z,n['targets'](z,np.zeros(3)));self.assertAlmostEqual(loss,np.log(3))
+        # exp(-log(3)) and 1/3 can differ by one ulp across libm/NumPy builds.
+        # With bounded crops and temperature 0.5, allow only machine-scale residuals.
+        np.testing.assert_allclose(g,0,rtol=0,atol=8*np.finfo(float).eps)
         s=n['initial']();t=s.copy();c=np.zeros(3)
         for _ in range(150):s,t,c,_=n['step'](s,t,c)
         self.assertLess(n['objective'](s,n['targets'](t,c))[0],.13);p=np.concatenate(n['targets'](t,c));np.testing.assert_allclose(p.sum(axis=1),1);np.testing.assert_allclose(p.mean(axis=0),1/3,atol=.001)

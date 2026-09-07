@@ -836,3 +836,10 @@ Notebook真实内核与GPU真实设备证据的范围详见`research/005-computi
 - 相对72714bf4250d1a72d9e17a26c09468aae6530d71，2419旧跟踪文件全保留，716旧正式正文及6旧草稿字节一致，358旧审校、664旧来源、83旧事件、旧关系/目标/别名全保留。正式新稿导航与SHA同步；六SVG和数据依赖绑定SHA，冻结原稿、程序、实跑输出及测试保留。
 - Co-training源PDF文本乱码，前3页实际渲染目视后才记录核读；无法下载的伪标签讲义不进入来源。新源版本、日期和细节见research/008-representation-audits.md。图和代码原创，无在线构建依赖。
 - 日志/tmp/aiwiki-008b-{integrate,render,math,code,types,unit-prose,build,links,e2e,release,preserve}.log；plot-representation-audits.py可由冻结程序再生数值及图表。原Desktop路径未改，工作树仍为/tmp/ai-wiki-recovery-20260906。
+
+
+## 2026-09-07 Linux浮点零断言修正
+
+366主题提交9cc49b95e8948092afa1a421a9ea03024f9eab73的GitHub运行34090622098失败于DINO均匀驻点的逐位零断言。1129项中仅此一项失败；Python3.12.14/Linux报告最大残差9.25185854e-18，而本地Python3.12.4得到精确浮点零。根因为教师的1/3与学生的exp(-log(3))计算路径可有末位差异，不是数学结论或模型更新错误。改为rtol=0、atol=8*float64 epsilon，保留原有限差分与更新顺序检查；数学、源码、双语正文、SHA与冻结稿均不改，DINO审校附追加说明。
+
+修正后本地DINO4项检查、全站1129数学检查和内容结构校验通过；算法与页面未改，无需重复页面测试。后续以修正提交的Linux CI结果确认跨平台表现。
