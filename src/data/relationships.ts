@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "openai-history": [],
+  "deepmind-history": [],
+  "bell-labs-ai": [],
+  "cmu-ai": [],
+  "stanford-ai-lab": [],
+  "mit-ai-lab": [],
   "sutton-barto": [],
   "feifei-li": [],
   "bengio": [],
@@ -422,6 +428,24 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["openai-history", "ai-funding-history"],
+  ["openai-history", "chatgpt-history"],
+  ["openai-history", "open-models-history"],
+  ["deepmind-history", "model-evaluation"],
+  ["deepmind-history", "sutton-barto"],
+  ["deepmind-history", "alphago-history"],
+  ["bell-labs-ai", "model-evaluation"],
+  ["bell-labs-ai", "lecun"],
+  ["bell-labs-ai", "shannon"],
+  ["cmu-ai", "ai-funding-history"],
+  ["cmu-ai", "general-problem-solver"],
+  ["cmu-ai", "newell-simon"],
+  ["stanford-ai-lab", "shakey"],
+  ["stanford-ai-lab", "frame-problem-history"],
+  ["stanford-ai-lab", "mccarthy"],
+  ["mit-ai-lab", "embodied-cognition-history"],
+  ["mit-ai-lab", "frames-scripts"],
+  ["mit-ai-lab", "minsky"],
   ["sutton-barto", "actor-critic"],
   ["sutton-barto", "temporal-difference"],
   ["sutton-barto", "reinforcement-learning"],

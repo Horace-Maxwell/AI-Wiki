@@ -3539,3 +3539,48 @@ test('batch-nine modern researchers preserve bilingual boundaries, teaching tabl
   await expect(page).toHaveURL(/\/en\/wiki\/lecun\/$/);
   expect(errors).toEqual([]);
 });
+
+test('batch-nine research institutions preserve bilingual boundaries, teaching tables and dated evidence', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string,string][] = [["mit-ai-lab", "两名研究者的完成时间改变"], ["stanford-ai-lab", "明确解释以及覆盖、时序假设"], ["cmu-ai", "去除共享成员之前的成员关系"], ["bell-labs-ai", "给定条件下，可用性下降超过识别提升带来的收益"], ["deepmind-history", "学习流程，而不必共享相同已学参数"], ["openai-history", "明确的任命规则"]];
+  for (const [slug, answer] of cases) {
+    await page.setViewportSize({width:1536,height:1024});
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await page.getByRole('radio',{name:answer,exact:true}).check();
+    await page.getByRole('button',{name:'检查答案',exact:true}).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await page.setViewportSize({width:390,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/zh/wiki/${slug}/$`));
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    if (true) {
+      await expect(page.locator('.article-prose table tbody tr')).toHaveCount(['mit-ai-lab','openai-history'].includes(slug)?2:3);
+      await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      await page.screenshot({path:`/tmp/ai-wiki-${slug}-mobile.png`});
+    }
+  }
+  for(const lang of ['zh','en']) {
+    await page.goto(`/${lang}/history/`);
+    for(const [id,date] of [['bell-telephone-laboratories-established','1925-01-01'],['openai-founding-announcement','2015-12-11'],['google-deepmind-combination-announced','2023-04-20']]) await expect(page.locator(`#${id} [data-date-precision="day"]`)).toContainText(date);
+    await expect(page.locator('#cmu-scs-formation-1988 [data-date-precision="year"]')).toContainText('1988');
+  }
+  await page.goto('/zh/');
+  await page.getByRole('button',{name:'搜索百科',exact:true}).click();
+  await page.getByRole('textbox',{name:'搜索词',exact:true}).fill('OpenAI Foundation');
+  await page.locator('.search-results a[href="/zh/wiki/openai-history/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/openai-history\/$/);
+  await page.goto('/en/');
+  await page.getByRole('button',{name:'Search encyclopedia',exact:true}).click();
+  await page.getByRole('textbox',{name:'Search query',exact:true}).fill('SAIL');
+  await page.locator('.search-results a[href="/en/wiki/stanford-ai-lab/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/stanford-ai-lab\/$/);
+  expect(errors).toEqual([]);
+});

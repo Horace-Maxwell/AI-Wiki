@@ -1,3 +1,17 @@
+# 第9批28/50：六个研究机构专题完成
+
+当前428主题/856正文、804来源、189事件；356Python程序未变。全版还缺572主题、111事件、200实质论文导读及深化。六机构各六节、四练习与原创表格，组织、研究与治理证据分别记录。
+
+下一组按docs/batches/009.json：neural-translation-history、speech-recognition-history、computer-vision-history、ai-art-history、ai-historical-method，再temporal-planning、automated-theorem-proving、program-synthesis、inductive-logic-programming、common-sense-reasoning，后视觉算法。下一组尚未检索、未写稿；后面算法篇恢复可执行代码与相应数学检查，历史篇不强塞程序。
+
+本组/tmp/aiwiki_author_009e_1.py至6.py、polish、stage、record已执行，不能重跑覆盖冻结稿。正式导航与SHA已独立绑定。研究范围见docs/research/009-research-institutions.md。CMU1988形成/1989公告、SAIL1963与McCarthy1962/1965任职区分；SRI不是SAIL。DeepMind公司总览2015世界冠军表述不采用，仍用旧AlphaGo精确记录。OpenAI2015资助是承诺，2023理由按声明归属，2025架构按公司自述而非独立法律审查。
+
+元指导文件已落库：先读AGENTS.md和docs/governance/README.md；16份规范与四种模板统一登记，validate:guidance检查链接、命令和目标。不必每次重读全文；复用现有预览标签，避免继续增加标签数量。
+
+工作目录/tmp/ai-wiki-recovery-20260906；实时4323、静态4322；Astro check与build串行，最终构建后链接/E2E。上一批c95ce7be5548f204fcee6e77bf03bd6a12a6b5de精确CI34124391856已success；当前新提交必须检查自身CI。旧AdviceTaker1958年11月纠错和所有前期材料保留。
+
+以下保留前期记录：
+
 # 第9批22/50：现代研究者六题完成
 
 当前422主题/844正文、790来源、174事件；356Python程序不变。整版还缺578主题、126事件、200实质论文导读及深化。六题各六节、四练习与原创表；原始合著者和版本边界保留。
