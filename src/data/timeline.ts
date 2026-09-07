@@ -12,6 +12,9 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "rcnn-first-preprint-2013": ["vision"],
+  "fast-rcnn-iccv-paper-2015": ["vision"],
+  "faster-rcnn-v1-preprint-2015": ["vision"],
   "soft-nms-iccv-paper-2017": ["vision"],
   "voc2010-ap-protocol": ["vision"],
   "swin-iccv-paper-2021": ["vision", "learning"],
@@ -235,6 +238,10 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2013, "rcnn-first-preprint-2013", "R-CNN首版预印本提交", "The first R-CNN preprint is submitted", "arXiv提交历史记录v1于2013年11月11日出现，早于CVPR2014会议版；本记录区分首次预印本与会议发表。", "arXiv records version 1 on 11 November 2013, before the CVPR2014 conference version. This event distinguishes the initial preprint from conference publication.", ["rcnn"], ["arxiv-rcnn-v1-submission-history", "girshick-rcnn-cvpr2014-method"], "research", "2013-11-11"],
+  [2015, "fast-rcnn-iccv-paper-2015", "Fast R-CNN论文提出共享特征与多任务训练", "The Fast R-CNN paper describes shared features and multi-task training", "ICCV2015论文在整图特征上池化各候选，并联合优化分类与前景定位；背景不承担框回归损失。", "The ICCV2015 paper pools proposals from image features and jointly optimizes classification and foreground localization. Background regions do not incur box-regression loss.", ["rcnn"], ["girshick-fast-rcnn-iccv2015-method"], "research"],
+  [2015, "faster-rcnn-v1-preprint-2015", "Faster R-CNN首版预印本介绍RPN", "The first Faster R-CNN preprint introduces RPNs", "2015年6月4日的arXiv v1在共享特征上预测anchor的objectness与偏移，并描述四步交替训练；不把后续修订的训练细节写成首版。", "The 4 June 2015 arXiv v1 predicts anchor objectness and offsets from shared features and describes four-step alternating training. Later training revisions are not attributed to this first version.", ["rcnn"], ["ren-faster-rcnn-v1-method"], "research", "2015-06-04"],
+
   [2017, "soft-nms-iccv-paper-2017", "Soft-NMS论文提出对重叠候选降分", "The Soft-NMS paper proposes decaying overlapping candidates", "ICCV2017论文给出线性与Gaussian降分规则，每轮按更新分数重新选择；方法仍为贪心，不能从连续衰减推断全局最优或完整流程可微。", "The ICCV2017 paper gives linear and Gaussian score-decay rules with selection after each update. The method remains greedy; continuous decay does not imply global optimality or a differentiable full pipeline.", ["nonmaximum-suppression"], ["bodla-softnms-iccv2017-method"], "research"],
   [2010, "voc2010-ap-protocol", "VOC2010改用全点插值AP", "VOC2010 adopts all-point interpolated AP", "开发包文档记录从固定11点召回采样改为积分单调精确率包络；改变评测口径不等于检测模型本身取得进步。", "The development-kit documentation records a change from fixed 11-point recall sampling to integration of the monotone precision envelope. A metric change does not itself indicate a better detector.", ["object-detection"], ["voc2010-devkit-detection-ap"], "research"],
   [2021, "swin-iccv-paper-2021", "Swin论文提出移位窗口与层次表示", "The Swin paper introduces shifted windows and hierarchical representations", "ICCV2021论文交替使用普通与移位窗口，并用掩码限制循环打包产生的错误连接；patch合并构造多尺度表示，相对位置偏置另行学习。", "The ICCV2021 paper alternates regular and shifted windows, masking artificial connections from cyclic packing. Patch merging builds multiscale representations, while relative position bias is learned separately.", ["swin-transformer"], ["liu-swin-iccv2021-method"], "research"],
