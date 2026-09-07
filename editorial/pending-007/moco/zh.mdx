@@ -1,0 +1,118 @@
+---
+{"topic": "moco", "locale": "zh", "title": "MoCo：保留队列，让键编码器慢慢更新", "description": "执行两个带队列的对比训练步，明确键停止梯度、动量编码器及FIFO更新顺序。", "kind": "concept", "level": "intermediate", "sources": ["moco-2020", "contrastive-predictive-coding-2018-v2"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+不必把每个候选对应的图像都放进当前训练批次，也能使用较大的负候选集合。MoCo把此前编码的键保存进队列。难点在一致性：旧键由旧参数产生，键编码器变化太快会让字典不稳定。
+
+[Momentum Contrast](https://openaccess.thecvf.com/content_CVPR_2020/papers/He_Momentum_Contrast_for_Unsupervised_Visual_Representation_Learning_CVPR_2020_paper.pdf)用缓慢更新的键编码器处理这个问题，分类损失沿用[CPC](https://arxiv.org/pdf/1807.03748v2)的候选结构。本文在二维例子中显式执行队列与参数更新，包括留给下一步的状态。
+
+<h2 id="theory">定义与推导</h2>
+
+每个当前对象提供查询视图与键视图。归一化查询和正键，再将查询与自身正键及队列Q比较：
+
+$$
+q=\operatorname{norm}(f_{\theta_q}(x_q)),\quad
+k^+=\operatorname{sg}(\operatorname{norm}(f_{\theta_k}(x_k))),\qquad
+\ell=-\log\frac{e^{q^\top k^+/\tau}}{e^{q^\top k^+/\tau}+\sum_{k\in Q}e^{q^\top k/\tau}}.
+$$
+
+停止梯度算子sg保持键的数值，但阻止当前损失通过该路径更新其编码器。队列条目在当前反向传播中也视为常量。Q有K项时共有K+1候选，队列存的是向量，不是每步会自动重新编码的原始样本。
+
+实现遵循论文算法1顺序：用当前键编码器计算当前键，对旧队列算损失，梯度下降更新查询权重，再以指数移动平均更新键权重，并将已经算好的键入队：
+
+$$
+\theta_q^{\rm new}=\theta_q-\eta\nabla_{\theta_q}L,\qquad
+\theta_k^{\rm new}=m\theta_k+(1-m)\theta_q^{\rm new},\qquad
+Q^{\rm new}=\operatorname{FIFO}(Q,k^+_{1:B}).
+$$
+
+FIFO丢弃最早B项，再追加B个当前键，保持队列长度。若算损失前插入当前正键，可能让同一个向量同时充当负样本。查询更新后再改键权重，不会追溯改变本批已经生成的键。
+
+展开移动平均可看清动量含义：
+
+$$
+\theta_{k,t}=m^t\theta_{k,0}+(1-m)\sum_{s=1}^{t}m^{t-s}\theta_{q,s}.
+$$
+
+θq,s指第s次更新后的查询权重。m=0时，下一键权重复制更新后的查询权重；m=1时键权重冻结，中间值平滑参数变化。它不是优化器动量，也不是为每个样本单独平均保存嵌入。队列仍含不同历史编码器产生的键，EMA只是减少漂移，不会让全部键都来自当前时刻。
+
+只有查询权重接收当前梯度。固定当前正键与队列，对查询归一化及点积softmax求导。本例对四个线性查询参数，用这一固定键目标做独立有限差分。键编码器执行状态更新，而非接收第二份损失梯度。
+
+<h2 id="implementation">动手计算</h2>
+
+完整Python 3.12 / NumPy 1.26.4程序：
+
+```python
+import numpy as np
+
+
+def normalize(x):
+    norm=np.linalg.norm(x,axis=1,keepdims=True)
+    if np.any(norm<1e-10):raise ValueError('Nonzero rows are required.')
+    return x/norm,norm
+
+
+def query_objective(weight,x,positive,queue,temperature=.3):
+    q,norm=normalize(x@weight);keys=np.concatenate([positive[:,None,:],np.broadcast_to(queue,(len(x),*queue.shape))],axis=1);logits=np.einsum('nd,nkd->nk',q,keys)/temperature;shift=logits.max(axis=1,keepdims=True);p=np.exp(logits-shift);p/=p.sum(axis=1,keepdims=True)
+    loss=float(np.mean(-np.log(p[:,0])));gq=(np.einsum('nk,nkd->nd',p,keys)-positive)/(temperature*len(x));gr=(gq-q*np.sum(gq*q,axis=1,keepdims=True))/norm
+    return loss,x.T@gr
+
+
+def step(query_weight,key_weight,queue,xq,xk,momentum=.9,rate=.05):
+    if not 0<=momentum<=1 or rate<0 or len(queue)<len(xq):raise ValueError('Use valid EMA/rate and a queue at least as large as the batch.')
+    positive,_=normalize(xk@key_weight);loss,gradient=query_objective(query_weight,xq,positive,queue)
+    next_query=query_weight-rate*gradient
+    next_key=momentum*key_weight+(1-momentum)*next_query
+    next_queue=np.concatenate([queue[len(xq):],positive],axis=0)
+    return next_query,next_key,next_queue,loss,positive
+
+
+def initial():
+    w=np.array([[1.,.2],[-.1,.8]]);queue=np.array([[1.,0],[0,1],[-1,0],[0,-1]]);xq=np.array([[1.,.1],[-.2,1]]);xk=np.array([[.9,-.1],[.1,.9]])
+    return w,w.copy(),queue,xq,xk
+
+
+if __name__=='__main__':
+    w,v,queue,xq,xk=initial()
+    for i in range(2):
+        old=w.copy();w,v,queue,loss,positive=step(w,v,queue,xq,xk);print('step',i+1,'loss',round(loss,9),'encoder lag',round(float(np.linalg.norm(w-v)),9),'queue',queue.round(6).tolist())
+    print('query / key encoder',w.round(9).tolist(),v.round(9).tolist())
+```
+
+实际输出：
+
+队列四行，批次两行。第一步后最旧两行移除，当前两个归一化键占末尾；第二步后所有原始队列行都已替换。m=0.9时查询/键滞后范数先约0.009019133，再约0.016364638。
+
+两步损失从0.746128331升至0.761602180，因为分母已换成不同键，其中包括重复出现的同一批合成对象的键，所以比较的是不同目标。损失上升本身不说明梯度更新有错；这里没有测下游准确率。
+
+模型使用固定已给视图、线性编码器与小队列，没有实现原图像骨干、分布式批打乱或训练日程。队列存储O(Kd)，B查询与K个d维存储键比较需O(BKd)，另加当前编码工作；旧键不需保留当前激活图。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+队列可能含语义假负样本或重复身份。过旧的键会陈旧，编码器过度平滑也会减慢适应；队列长度与动量是相互关联的设计选择，不是各自独立的质量保证。
+
+解释训练结果前，应检查更新顺序、归一化、队列替换及梯度是否泄入键分支。评测应使用预定编码器特征，与批内方法比较时匹配数据和预算。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 队列向量每步用最新编码器重算吗？
+
+**答案1：** 不会，它们保留历史值，直到FIFO替换。
+
+2. 哪些权重接收当前损失梯度？
+
+**答案2：** 查询编码器权重，键编码器通过EMA更新。
+
+3. 查询梯度正确时，连续损失为何也可能升高？
+
+**答案3：** 队列变化导致候选集合与目标随步改变。
+
+4. 查询更新后m=0做什么？
+
+**答案4：** 将更新后查询权重复制给下一键编码器，已算键保持不变。
+
+<h2 id="research">来源与延伸</h2>
+
+MoCo物理3—4页说明队列与动量编码器，第4页算法1规定本例采用的顺序。CPC物理3—4页提供候选损失背景。精确队列轨迹与梯度检查原创。可读[SimCLR](/zh/catalogue/?q=simclr#simclr)比较批内键，或读[BYOL](/zh/catalogue/?q=byol#byol)观察不带负队列的EMA。

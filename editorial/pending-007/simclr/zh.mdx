@@ -1,0 +1,109 @@
+---
+{"topic": "simclr", "locale": "zh", "title": "SimCLR：两种视图，共享编码，批内竞争", "description": "用对称NT-Xent训练小型非线性编码器与投影头，检查掩码、梯度和退化批次。", "kind": "concept", "level": "intermediate", "sources": ["simclr-2020", "contrastive-predictive-coding-2018-v2"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+每张图独立增强出两个视图，用同一网络编码，再让每个视图从批内其他视图中认出自己的伙伴。SimCLR将这一构造变成具体训练框架。
+
+[原论文](https://proceedings.mlr.press/v119/chen20j/chen20j.pdf)区分下游使用的表示，与计算对比损失的投影，其候选目标联系[InfoNCE](https://arxiv.org/pdf/1807.03748v2)。本篇对三个对象、每个对象两份已给二维视图，完整实现对称损失和反向传播，采用小型非线性编码器及非线性投影头。
+
+<h2 id="theory">定义与推导</h2>
+
+N个原始对象产生2N视图。伙伴相邻存放，配对交换0↔1、2↔3等。共享编码器f产生h，投影器g产生z，再归一化每个非零行：
+
+$$
+h_i=f_\theta(\widetilde x_i),\quad z_i=g_\phi(h_i),\quad u_i=\frac{z_i}{\|z_i\|},\qquad
+h_i=\tanh(\widetilde x_iW),\quad z_i=\tanh(h_iV)\ \text{in this example}.
+$$
+
+W、V均为2×2，共八个训练参数。原框架使用更大网络和不同投影架构，此tanh组合是明确的教学模型。下游表示是h，投影头用于塑造训练目标，原论文的表示评测通常将它丢弃。
+
+归一化温度缩放交叉熵排除自身，但在分母保留正样本：
+
+$$
+\ell_{i,j}=-\log\frac{\exp(u_i^\top u_j/\tau)}{\sum_{k\ne i}\exp(u_i^\top u_k/\tau)},\qquad
+L=\frac1{2N}\sum_{i=1}^{2N}\ell_{i,\pi(i)}.
+$$
+
+每锚点有2N−1个候选：一个正样本、2N−2个负样本。对称平均让每个视图都当一次锚点。将正样本从分母排除，或把锚点自己放进去，都会变成不同目标。代码使用负无穷自身掩码、稳定行softmax和相邻配对映射。
+
+所有嵌入既作为锚点也作为候选接收梯度。p为掩码行概率矩阵时，对共享Gram矩阵求导：
+
+$$
+G_{ik}=\frac{p_{ik}-\mathbf1[k=\pi(i)]}{2N},\quad G_{ii}=0,\qquad
+\nabla_U L=\frac{(G+G^\top)U}{\tau},\quad
+\nabla_{z_i}L=\frac{(I-u_i u_i^\top)\nabla_{u_i}L}{\|z_i\|}.
+$$
+
+Gᵀ项不可缺少，因为其他锚点也将本嵌入当候选。归一化导数消去径向分量，所以梯度改变方向，而非直接奖励向量尺度。再依次通过投影tanh、V、编码tanh与W反传。本例没有停止梯度的目标分支。
+
+N=1时只剩正候选，所有损失和完整编码器梯度都为零，即使两视图不同。批次中投影向量全部相同且非零时，损失log(2N−1)，共享归一化模型也可能梯度为零。负样本使坍塌损失高于分离解，但不消除所有坍塌驻点。
+
+<h2 id="implementation">动手计算</h2>
+
+完整Python 3.12 / NumPy 1.26.4程序：
+
+```python
+import numpy as np
+
+
+def views():return np.array([[1.,.1],[.8,-.1],[-.2,1],[.1,.9],[-1,-.4],[-.8,-.6]])
+
+
+def objective(theta,x=None,temperature=.4):
+    x=views() if x is None else np.asarray(x,dtype=float);t=np.asarray(theta,dtype=float)
+    if t.shape!=(8,) or x.ndim!=2 or x.shape[1]!=2 or len(x)<2 or len(x)%2 or len(x)>16 or not np.isfinite(x).all() or not np.isfinite(t).all() or temperature<=0:raise ValueError('Use paired adjacent 2D views and eight finite encoder/projector parameters.')
+    w=t[:4].reshape(2,2);v=t[4:].reshape(2,2);h=np.tanh(x@w);raw=np.tanh(h@v);norm=np.linalg.norm(raw,axis=1,keepdims=True)
+    if np.any(norm<1e-10):raise ValueError('The teaching normalization requires nonzero projections.')
+    z=raw/norm;count=len(z);positive=np.arange(count)^1;logits=z@z.T/temperature;np.fill_diagonal(logits,-np.inf);shift=logits.max(axis=1,keepdims=True);p=np.exp(logits-shift);p/=p.sum(axis=1,keepdims=True)
+    loss=float(np.mean(-np.log(p[np.arange(count),positive])));g=p.copy();g[np.arange(count),positive]-=1;g/=count
+    gz=(g+g.T)@z/temperature;gr=(gz-z*np.sum(gz*z,axis=1,keepdims=True))/norm
+    pre=gr*(1-raw*raw);gv=h.T@pre;gw=x.T@((pre@v.T)*(1-h*h))
+    return loss,np.r_[gw.ravel(),gv.ravel()],z,p
+
+
+def initial():return np.r_[np.array([[.7,.2],[-.1,1.]]).ravel(),np.array([[1.,.1],[.2,.8]]).ravel()]
+
+
+if __name__=='__main__':
+    t=initial();start=objective(t)[0]
+    for _ in range(150):t-=.03*objective(t)[1]
+    loss,g,z,p=objective(t);print('NT-Xent before/after',round(start,9),round(loss,9),'positive probabilities',p[np.arange(6),np.arange(6)^1].round(9).tolist());print('self probabilities',np.diag(p).tolist())
+    one=objective(initial(),views()[:2]);print('one-object batch loss / gradient norm',one[0],float(np.linalg.norm(one[1])))
+    collapsed=objective(initial(),np.tile([[1.,0]],(6,1)));print('collapsed loss',round(collapsed[0],9),'log(5)',round(float(np.log(5)),9),'gradient norm',float(np.linalg.norm(collapsed[1])))
+```
+
+实际输出：
+
+τ=0.4、更新150次，NT-Xent从0.303506059降至0.122182199，伙伴概率约0.875—0.899，每个自身概率精确为零。单对象批次损失与梯度零；相同视图得到log 5≈1.609437912，梯度仅舍入量级。
+
+视图是固定已给坐标，不是每次重采样的图像裁剪。训练检查损失和共享梯度路径，没有复现ImageNet准确率、增强消融、全局批归一化或大批优化器行为。d维投影的稠密相似度矩阵需O((2N)²d)运算、O(N²)分数存储，另加网络激活。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+增强选择定义伙伴应共享哪些信息。更强增强可能有用，也可能抹掉对象；按实例划分的负样本，仍可能与锚点属于同一语义类。温度、批次构成和投影头应一起评估。
+
+表示比较要使用相同评测阶段：一次用h、另一次用z，会改变比较内容。不要将验证或测试标签泄漏到未声明的增强与超参数选择中。不同批大小下损失更低，也不自动表示更好，因为竞争者数量和难度已经变化。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. N对象时每锚点多少负样本？
+
+**答案1：** 2N−2；分母含正样本，所以候选数2N−1。
+
+2. 嵌入梯度为何包含Gᵀ？
+
+**答案2：** 每个嵌入也是其他锚点的候选，这些路径共享编码参数。
+
+3. 只有一个对象时还剩什么训练信号？
+
+**答案3：** NT-Xent没有信号，唯一候选总是正样本。
+
+4. 原下游流程通常保留哪个输出？
+
+**答案4：** 丢弃投影头g后保留编码表示h。
+
+<h2 id="research">来源与延伸</h2>
+
+SimCLR物理2—3页介绍编码/投影角色、损失与算法1，第3页还说明大批与归一化条件。CPC物理3—4页提供候选损失脉络。八参数非线性实现及退化批次测试原创。可继续读采用队列候选的[MoCo](/zh/catalogue/?q=moco#moco)，以及没有显式负样本的[BYOL](/zh/catalogue/?q=byol#byol)。

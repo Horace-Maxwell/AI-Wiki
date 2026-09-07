@@ -1,3 +1,15 @@
+# 第7批50/50；下一步第8批
+
+全站350主题/700正文、653来源、82事件。第7批五十主题全部完成注明范围的写作与AI技术检查，未冒充独立人工审校。下一组按docs/batches/008.json起始：VICReg、DINO、masked autoencoders、predictive coding、metric learning、triplet loss、siamese networks、disentanglement。新主题未写，不能提前计数。VICReg来源已作为Barlow对照初步核读第4页，完整主题仍需补充研究与实现。
+
+第7批末组/tmp/aiwiki_007f_common.py、write_007f_*.py、prepare_007f.py、stage_007f.py、preserve_007f.py、record_007f.py供适配，不可重跑已冻结/集成步骤。新文章审校日期和新来源访问日为2026-09-07，旧来源对象不改。plot-self-supervised-objectives.py与实际样本数据已入仓。
+
+固定讲义ng-sparse-autoencoder-notes第16页实际图像核验，KL增补项印在sigmoid导数之外；按第15页目标重新推导时必须乘h(1-h)，正文和17参数独立有限差分明确说明。MoCo采用论文算法1的先query更新、后key EMA、再旧key入队顺序。SimCLR模型增加真实非线性投影tanh。停止梯度测试必须固定目标值，不能错用全部目标重算的全导数。
+
+冻结元数据沿用的通用清单在正式reviews中按本批实际检查范围收窄，旧文件保留；下一轮直接从实际测试总结编写清单，避免继续复制不适用的检查项。显式工作树/tmp/ai-wiki-recovery-20260906；原Desktop访问问题不重试不覆盖。先核实git和当前提交CI headSha结果，见docs/QA.md。Git空白检查排除生成SVG，更新数字时不要改变固定目标300事件。
+
+以下保留此前记录：
+
 # 当前续做：第7批40/50
 
 全站340主题/680正文、641来源、82事件。消息传递、等变网络、神经ODE、胶囊网络、神经能量、表示学习、分布式表示、自编码器八题已出版。下一组按docs/batches/007.json索引40起：去噪/稀疏/收缩自编码器、对比学习、InfoNCE、SimCLR、MoCo、BYOL、SimSiam、Barlow Twins。尚未核读写作，不提前计数。

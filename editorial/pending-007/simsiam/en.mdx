@@ -1,0 +1,119 @@
+---
+{"topic": "simsiam", "locale": "en", "title": "SimSiam: the same value can have a different training gradient", "description": "Compare stopped-target and full gradients at identical parameters, train a shared Siamese encoder and test constant solutions.", "kind": "concept", "level": "intermediate", "sources": ["simsiam-2021", "byol-2020-v3"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Start with the problem</h2>
+
+SimSiam matches predictions between two views with a shared encoder and a predictor, without a negative queue or a separate momentum encoder. Its distinctive operation is stopping the gradient through the target of each directional comparison.
+
+[Chen and He](https://openaccess.thecvf.com/content/CVPR2021/papers/Chen_Exploring_Simple_Siamese_Representation_Learning_CVPR_2021_paper.pdf) show that this design can learn useful representations in their studied training setup. It is related to [BYOL](https://arxiv.org/pdf/2006.07733v3), but shares current encoder weights instead of maintaining an EMA target. We make the backward-pass distinction visible by computing two gradients for exactly the same forward loss.
+
+<h2 id="theory">Definitions and derivation</h2>
+
+Both views pass through the same encoder/projector f and predictor q. Use negative cosine similarity between a prediction and the other view's projection:
+
+$$
+z_1=f_\theta(v_1),\quad z_2=f_\theta(v_2),\quad p_1=q_\phi(z_1),\quad p_2=q_\phi(z_2),\qquad
+D(p,z)=-\frac{p^\top z}{\|p\|\|z\|}.
+$$
+
+The paper's f includes a backbone and projection MLP. In our teaching model f is one linear 2×2 encoder with identity projector, and q is a linear 2×2 predictor. There are eight shared trainable parameters. The original normalization layers and image network are not reproduced.
+
+The loss averages two directed comparisons, each with a stopped target:
+
+$$
+L=\tfrac12 D(p_1,\operatorname{sg}(z_2))+\tfrac12 D(p_2,\operatorname{sg}(z_1)),\qquad
+\operatorname{sg}(z)=z\text{ forward},\quad\frac{\partial\operatorname{sg}(z)}{\partial z}=0\text{ backward}.
+$$
+
+Stopping z₂ as the target of the first term does not freeze view 2 everywhere. The second term still propagates through p₂ and hence z₂. Both views receive prediction-path gradients through the same encoder weights. There is no separate target parameter state to update; target values are recomputed using current weights at the next step.
+
+For nonzero vectors, the ordinary cosine derivatives are:
+
+$$
+\nabla_p D=-\frac{\bar z-\bar p(\bar p^\top\bar z)}{\|p\|},\qquad
+\nabla_z D=-\frac{\bar p-\bar z(\bar p^\top\bar z)}{\|z\|},\qquad
+\bar p=\bar z\ \Longrightarrow\ D=-1.
+$$
+
+The stopped loss keeps the prediction derivative and discards the corresponding target derivative in each direction. A fully differentiated comparison includes both. Their forward values are identical because sg is identity in the forward pass, yet the training update differs. Thus naïvely finite-differencing the recomputed full scalar function would test the full derivative, not the stopped update.
+
+To verify the stopped gradient, first cache the current z₁,z₂ target values, then hold those arrays fixed while perturbing encoder and predictor parameters. We separately verify the full gradient while allowing targets to change. This tests both the chain rule and the intended gradient barrier, instead of treating a loss value as proof that the backward graph is correct.
+
+Equal normalized prediction and target vectors achieve D=−1. If every example produces the same such vector, the objective is also minimized. The original paper's noncollapse results concern the complete training system, including architectural and optimization details; stop-gradient alone does not mathematically forbid constant solutions.
+
+<h2 id="implementation">Run the calculation</h2>
+
+Complete Python 3.12 / NumPy 1.26.4 program:
+
+```python
+import numpy as np
+
+X1=np.array([[1.,.1],[.2,1],[-1,-.2],[-.1,-1]])
+X2=np.array([[.8,-.1],[-.1,.9],[-.9,.1],[.1,-.8]])
+
+
+def cosine_loss(a,b):
+    na=np.linalg.norm(a,axis=1,keepdims=True);nb=np.linalg.norm(b,axis=1,keepdims=True)
+    if np.any(na<1e-10) or np.any(nb<1e-10):raise ValueError('Nonzero representations are required.')
+    ua=a/na;ub=b/nb;dot=np.sum(ua*ub,axis=1,keepdims=True);n=len(a)
+    return -float(dot.mean()),-(ub-ua*dot)/(n*na),-(ua-ub*dot)/(n*nb)
+
+
+def objective(theta,stop=True,frozen=None):
+    w=theta[:4].reshape(2,2);p=theta[4:].reshape(2,2);z1=X1@w;z2=X2@w;targets=(z1,z2) if frozen is None else frozen;loss=0.;gw=np.zeros_like(w);gp=np.zeros_like(p)
+    for x,z,target_input,target in ((X1,z1,X2,targets[1]),(X2,z2,X1,targets[0])):
+        value,gpred,gtarget=cosine_loss(z@p,target);loss+=value/2;gw+=x.T@gpred@p.T/2;gp+=z.T@gpred/2
+        if not stop and frozen is None:gw+=target_input.T@gtarget/2
+    return loss,np.r_[gw.ravel(),gp.ravel()]
+
+
+def initial():return np.r_[np.array([[1.,.2],[-.3,.7]]).ravel(),np.array([[.7,-.1],[.2,1.1]]).ravel()]
+
+
+if __name__=='__main__':
+    t=initial();ls,gs=objective(t);lf,gf=objective(t,False);print('same stop/full loss',round(ls,9),round(lf,9),'gradient difference',round(float(np.linalg.norm(gs-gf)),9))
+    for _ in range(100):t-=.05*objective(t)[1]
+    print('stop-gradient training loss',round(objective(t)[0],9),'feature variances',(X1@t[:4].reshape(2,2)).var(axis=0).round(9).tolist())
+    constant=np.tile([[1.,0]],(4,1));print('matched constant negative cosine loss',cosine_loss(constant,constant)[0])
+```
+
+Actual output:
+
+```text
+same stop/full loss -0.940286009 -0.940286009 gradient difference 0.178216313
+stop-gradient training loss -0.977444965 feature variances [0.509306487, 0.154763396]
+matched constant negative cosine loss -1.0
+```
+
+At initialization, stopped and full losses are both −0.940286009, but their parameter gradients differ in norm by 0.178216313. One hundred stopped-gradient updates produce loss −0.977444965, with two feature variances around 0.50931 and 0.15476. The separate matched-constant construction gives −1, demonstrating why the loss alone does not certify diversity.
+
+These fixed two-dimensional views illustrate the update rule and do not establish image-representation quality. Both view encodings and predictions are computed each step. Stopping the target derivative removes a backward path, not its forward computation. Memory and work still depend on the network, batch size and normalization implementation.
+
+<h2 id="limitations">When the method fails</h2>
+
+A predictor, stop-gradient and normalization interact with the data and optimizer. Removing or altering one component may change behavior, but a successful small run cannot rank their importance for every architecture. Report the complete setup when comparing variants.
+
+Cosine similarity requires a convention for zero norms; this reference rejects near-zero rows rather than silently assigning an arbitrary direction. Monitor per-dimension variance and effective rank, preserve preprocessing and architecture in checkpoints, and evaluate downstream features using a declared frozen or fine-tuned protocol.
+
+<h2 id="exercises">Exercises with answers</h2>
+
+1. Does stopping z₂ in the first term freeze the second view completely?
+
+**Answer 1:** No. The second directional term still backpropagates through p₂ and the shared encoder.
+
+2. Why can forward losses match while gradients differ?
+
+**Answer 2:** Stop-gradient is identity for values but suppresses a chosen backward path.
+
+3. What must be frozen when finite-differencing the stopped update?
+
+**Answer 3:** The target projection arrays from the unperturbed parameter state.
+
+4. Does loss −1 certify a useful representation?
+
+**Answer 4:** No. Matched constant vectors also attain −1.
+
+<h2 id="research">Sources and next steps</h2>
+
+SimSiam physical pages 2–3, Algorithm 1 and the method discussion, define symmetric stopped cosine loss and distinguish prediction and target roles. BYOL physical pages 3–4 specify the contrasting EMA target. Our explicit stopped/full gradient comparison is an original calculation. Continue with [BYOL](/en/catalogue/?q=byol#byol) and [Barlow Twins](/en/catalogue/?q=barlow-twins#barlow-twins) to compare target-state and cross-correlation approaches.

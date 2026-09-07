@@ -1,0 +1,117 @@
+---
+{"topic": "barlow-twins", "locale": "zh", "title": "Barlow Twins：匹配特征，也减少重复", "description": "用交叉相关损失训练共享线性映射，对批标准化求导，并检查常量与秩受限批次。", "kind": "concept", "level": "intermediate", "sources": ["barlow-twins-2021", "vicreg-2022-v3"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+两个视图应在同一特征上达成一致，但不同特征坐标不应全都重复同一信号。Barlow Twins用跨批次的两视图嵌入交叉相关矩阵表达这两个目标，不显式构造负样本对。
+
+[原论文](https://proceedings.mlr.press/v139/zbontar21a/zbontar21a.pdf)惩罚对角失配与非对角冗余；[VICReg](https://arxiv.org/pdf/2105.04906v3)后来分开处理不变性、方差保持与协方差正则。本篇计算Barlow Twins目标及完整梯度，包括让常量批次变得微妙的标准化操作。
+
+<h2 id="theory">定义与推导</h2>
+
+A、B每行是对应视图嵌入，每列是一个特征，共N行、d列。按批次对每个特征中心化、标准化，不是按每个样本的特征归一化：
+
+$$
+Z^A_{ni}=\frac{A_{ni}-\mu_i^A}{\sqrt{N^{-1}\sum_n(A_{ni}-\mu_i^A)^2+\epsilon}},\qquad
+C=\frac1N(Z^A)^\top Z^B.
+$$
+
+实现使用分母N的总体方差与ε=10⁻⁸。约定应明确：若用分母N−1的样本标准差，交叉相关却仍除N，就引入尺度不匹配。ε>0时，即使相同且有限方差的列，对角相关也略低于一；稳定项避免除零，也轻微改变精确尺度不变性。
+
+d×d交叉相关目标为：
+
+$$
+L=\sum_i(1-C_{ii})^2+\lambda\sum_{i\ne j}C_{ij}^2,\qquad \lambda>0.
+$$
+
+对角项鼓励跨视图同坐标匹配，非对角项抑制不同坐标携带同一相关信号。零相关不等于完整统计独立，非线性依赖仍可能存在。理想无稳定项情况下，C=I表示标准化视图对齐且坐标互不相关，不一定恢复了解耦因果因素。
+
+先对加权矩阵误差求导，再传给两个归一化视图：
+
+$$
+G_{ii}=2(C_{ii}-1),\quad G_{ij}=2\lambda C_{ij}\ (i\ne j),\qquad
+\nabla_{Z^A}L=\frac1NZ^BG^\top,\quad
+\nabla_{Z^B}L=\frac1NZ^AG.
+$$
+
+对标准化列z、尺度s，经中心化和方差反传使用`(g−mean(g)−z·mean(g·z))/s`。固定批均值或尺度会遗漏必要项。两个视图分支都接收梯度，这里没有停止梯度、EMA编码器或负队列。
+
+中心化使每个视图矩阵秩至多N−1，因此交叉相关秩至多min(d,N−1)。d大于N−1时，C不可能等于d维单位阵。这是有限批次秩限制，不意味着大维度Barlow Twins不能训练；仍可在多个批次与参数更新中优化损失。
+
+常量列也值得注意。在本ε稳定项下，其标准化值为零。所有列都恒定时C=0、损失为d，但两个嵌入梯度仍为零，因为它们乘上零标准化视图。目标惩罚坍塌，实现却仍有坍塌驻点；惩罚坏解，不证明所有优化器都能逃离。
+
+<figure style={{margin:"24px 0"}}>
+<img src="/examples/self-supervised-objectives/barlow-twins/zh.svg" alt="共享线性映射训练前后的实际交叉相关，两图共用−1至+1色阶。最终矩阵接近而非精确等于单位阵，仍有epsilon稳定项和有限优化误差。" width="700" height="450" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+<figcaption>共享线性映射训练前后的实际交叉相关，两图共用−1至+1色阶。最终矩阵接近而非精确等于单位阵，仍有epsilon稳定项和有限优化误差。</figcaption>
+</figure>
+
+<h2 id="implementation">动手计算</h2>
+
+完整Python 3.12 / NumPy 1.26.4程序：
+
+```python
+import numpy as np
+
+
+def standardize(x,epsilon=1e-8):
+    centered=x-x.mean(axis=0);std=np.sqrt(np.mean(centered**2,axis=0)+epsilon);return centered/std,std
+
+
+def loss_gradient(a,b,weight=.1):
+    a,b=np.asarray(a,dtype=float),np.asarray(b,dtype=float)
+    if a.ndim!=2 or a.shape!=b.shape or len(a)<2 or not np.isfinite(a).all() or not np.isfinite(b).all() or weight<0:raise ValueError('Use matching finite view matrices and nonnegative off-diagonal weight.')
+    za,sa=standardize(a);zb,sb=standardize(b);n=len(a);corr=za.T@zb/n;error=corr-np.eye(corr.shape[0]);scale=np.full_like(corr,weight);np.fill_diagonal(scale,1);loss=float(np.sum(scale*error**2));gc=2*scale*error;ga=zb@gc.T/n;gb=za@gc/n
+    ga=(ga-ga.mean(axis=0)-za*np.mean(ga*za,axis=0))/sa;gb=(gb-gb.mean(axis=0)-zb*np.mean(gb*zb,axis=0))/sb
+    return loss,ga,gb,corr
+
+
+def views():
+    a=np.array([[1.,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]])
+    return a,a*np.array([2.,1.,.5])+[.1,0,.3]
+
+
+if __name__=='__main__':
+    a,b=views();w=np.array([[1.,.3,0],[.1,1,.2],[.3,-.1,1]]);start=loss_gradient(a@w,b@w)[0]
+    for _ in range(400):
+        loss,ga,gb,c=loss_gradient(a@w,b@w);w-=.1*(a.T@ga+b.T@gb)
+    end,ga,gb,c=loss_gradient(a@w,b@w);print('redundancy loss before/after',round(start,9),round(end,9),'cross-correlation',c.round(6).tolist())
+    constant=np.ones((4,3));loss,ga,gb,c=loss_gradient(constant,constant);print('constant loss',loss,'gradient norms',float(np.linalg.norm(ga)),float(np.linalg.norm(gb)))
+    small=np.array([[1.,2,3],[-1,-2,-3]]);loss,ga,gb,c=loss_gradient(small,small);print('two-row three-feature correlation rank',np.linalg.matrix_rank(c),'loss',round(loss,9))
+```
+
+实际输出：
+
+四个已给三维视图通过已知特征缩放和偏移配对，共享3×3线性映射用λ=0.1训练400次。损失从0.062171597降至约8.752×10⁻⁵，最终相关接近但不等于单位阵。这是真实九参数优化，不是只画一个理想矩阵。
+
+常量4×3批次损失三，两个梯度均零；两行三特征批次相关秩一，损失约0.6，说明秩限制。这些诊断情况不是图像骨干性能或原高维投影网络复现。
+
+交叉相关需O(Nd²)运算、O(d²)矩阵存储，另加嵌入及网络激活。分布式训练中，预定批统计与交叉乘积必须正确聚合样本数；局部与全局归一化定义不同计算。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+冗余减少依赖所选坐标与二阶统计，不保证每个特征有意义；数值稳定项还影响低方差维度。应查看对角值、非对角大小和特征方差，不只报告总损失。
+
+VICReg增加显式方差保持项，采用视图内协方差惩罚，因此不是交叉相关目标的另一个名字。方法比较应匹配增强与评测流程，自监督低损失仍需与已证明的下游用途区分。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 沿哪个维度标准化特征？
+
+**答案1：** 批次维度，每个特征列跨样本中心化并缩放。
+
+2. d>N−1时C为何不能等于I？
+
+**答案2：** 中心化视图矩阵秩至多N−1，交叉乘积不能满秩d。
+
+3. 零交叉相关意味着独立吗？
+
+**答案3：** 不意味着，它约束二阶关系，不排除所有非线性依赖。
+
+4. 稳定化常量视图为何梯度为零？
+
+**答案4：** 中心化使两归一化视图为零，相关梯度再乘这些零矩阵。
+
+<h2 id="research">来源与延伸</h2>
+
+Barlow Twins物理2—3页式1—2与算法1定义归一化交叉相关及对角/非对角目标；VICReg物理第4页明确对照其方差、协方差设计与Barlow Twins。共享线性实验、完整归一化导数及秩/常量反例原创。可比较[SimSiam](/zh/catalogue/?q=simsiam#simsiam)、[BYOL](/zh/catalogue/?q=byol#byol)及[对比学习](/zh/catalogue/?q=contrastive-learning#contrastive-learning)。

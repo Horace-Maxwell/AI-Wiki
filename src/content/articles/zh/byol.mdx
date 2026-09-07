@@ -1,0 +1,113 @@
+---
+{"topic":"byol","locale":"zh","title":"BYOL：预测缓慢变化的目标","description":"训练在线预测器匹配停止梯度的EMA编码器，并检查梯度与坍塌零损失构造。","kind":"concept","level":"intermediate","sources":["byol-2020-v3","simsiam-2021"],"version":1,"review":"checked","reviewRecord":"byol","reviewedAt":"2026-09-07","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+BYOL让一个视图预测另一视图的表示，不显式用负样本对比。在线网络通过梯度学习，目标网络跟随移动平均，只有在线侧带预测头。
+
+[BYOL论文](https://arxiv.org/pdf/2006.07733v3)定义这些不对称结构并报告实验行为；[SimSiam](https://openaccess.thecvf.com/content/CVPR2021/papers/Chen_Exploring_Simple_Siamese_Representation_Learning_CVPR_2021_paper.pdf)后来研究不带动量目标的相关设计。本篇实现小型BYOL式循环，明确区分一次有用训练轨迹与普遍防坍塌保证。
+
+<h2 id="theory">定义与推导</h2>
+
+原在线流程含编码器f、投影器g与预测器q。目标侧有对应编码/投影参数ξ，却没有预测器：
+
+$$
+y=f_\theta(v),\quad z=g_\theta(y),\quad p=q_\theta(z),\qquad
+z'=g_\xi(f_\xi(v')),\quad \bar p=\frac p{\|p\|},\quad\bar z'=\frac{z'}{\|z'\|}.
+$$
+
+两个增强视图交换角色，归一化预测匹配停止梯度的目标投影。本篇对两方向取平均，原论文取和；比较学习率时要计入二倍因子。在线梯度更新后，对匹配的编码/投影参数做EMA：
+
+$$
+L=\tfrac12\mathbb E\left[2-2\bar p(v)^\top\operatorname{sg}(\bar z'(v'))+
+2-2\bar p(v')^\top\operatorname{sg}(\bar z'(v))\right],\qquad
+\xi\leftarrow m\xi+(1-m)\theta_{\rm encoder/projector}.
+$$
+
+预测器会训练，但不复制到目标侧。目标参数变化时，其输出也会重算，所以停止梯度不表示永远冻结，而是当前在线优化步不对这些目标值继续求导。EMA是导数之外的显式状态更新。
+
+教学模型使用2×2线性编码器W、恒等投影器与2×2线性预测器P，另有2×2目标编码矩阵V。在线梯度参数八个，目标状态值四个。这里刻意省略原MLP投影器、归一化层与图像骨干，但损失仍完整使用在线独有预测器、归一化回归、停止目标及更新后EMA，并计算两个视图方向。
+
+对单个预测/目标对，经单位归一化求导：
+
+$$
+\nabla_p\big(2-2\bar p^\top\bar z'\big)
+=-\frac2{\|p\|}\left[\bar z'-\bar p(\bar p^\top\bar z')\right],\qquad
+\bar p_i=\bar z'_i=u\ \forall i\quad\Longrightarrow\quad L=0.
+$$
+
+第一个等式给出在线预测梯度，其沿p分量被归一化消去。有限差分检查时，扰动W或P必须固定目标矩阵V；若目标跟随在线参数一起变，检查的就是另一种导数。程序从不向V加入损失梯度。
+
+第二个等式揭示关键限制：若全部预测和目标投影等于同一个非零单位向量，目标为零。BYOL的训练动态和架构可在所研究设置中避免这种解，但标量目标本身没有禁止它。一次小运行有非零方差，只说明该次运行，不证明EMA或停止梯度普遍防止坍塌。
+
+<h2 id="implementation">动手计算</h2>
+
+完整Python 3.12 / NumPy 1.26.4程序：
+
+```python
+import numpy as np
+
+X1=np.array([[1.,.1],[.2,1],[-1,-.2],[-.1,-1]])
+X2=np.array([[.8,-.1],[-.1,.9],[-.9,.1],[.1,-.8]])
+
+
+def normalize(x):
+    norm=np.linalg.norm(x,axis=1,keepdims=True)
+    if np.any(norm<1e-10):raise ValueError('Nonzero vectors are required for this exact normalization.')
+    return x/norm,norm
+
+
+def objective(theta,target_weight):
+    w=theta[:4].reshape(2,2);p=theta[4:].reshape(2,2);loss=0.;gw=np.zeros_like(w);gp=np.zeros_like(p)
+    for x,target_input in ((X1,X2),(X2,X1)):
+        h=x@w;prediction=h@p;pn,norm=normalize(prediction);tn,_=normalize(target_input@target_weight);dot=np.sum(pn*tn,axis=1,keepdims=True)
+        loss+=float(np.mean(2-2*dot))/2;gradient=-(tn-pn*dot)/(len(x)*norm);gp+=h.T@gradient;gw+=x.T@gradient@p.T
+    return loss,np.r_[gw.ravel(),gp.ravel()]
+
+
+def initial():return np.r_[np.array([[1.,.2],[-.3,.7]]).ravel(),np.array([[.7,-.1],[.2,1.1]]).ravel()]
+
+
+if __name__=='__main__':
+    theta=initial();target=theta[:4].reshape(2,2).copy();start=objective(theta,target)[0]
+    for _ in range(100):
+        loss,gradient=objective(theta,target);theta-=.05*gradient;target=.9*target+.1*theta[:4].reshape(2,2)
+    print('BYOL-style loss before/after',round(start,9),round(objective(theta,target)[0],9),'encoder / EMA lag',round(float(np.linalg.norm(theta[:4].reshape(2,2)-target)),9))
+    embedding=X1@theta[:4].reshape(2,2);print('online feature variances',embedding.var(axis=0).round(9).tolist())
+    constant=np.tile([[1.,0]],(4,1));unit,_=normalize(constant);print('constant matched representation loss',float(np.mean(2-2*np.sum(unit*unit,axis=1))))
+```
+
+实际输出：
+
+步长0.05、m=0.9更新一百次，两方向平均损失从0.119427982降至0.039050400。在线特征方差约0.51368和0.13854，编码器/EMA滞后约0.02006；另构造匹配的非零常向量，损失精确为零。
+
+视图为固定小数组，没有在下游数据集评测学得特征。恒等投影、线性预测使状态更新可检查，但不复现原骨干、增强或优化器消融。在线和目标前向都需计算，只有在线路径保留梯度图；EMA工作随匹配参数数量线性增长。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+学习成功依赖增强、预测器、归一化、优化与目标更新的相互作用。把成功简化成某个单独组件必然保证，超出了实验。输入恒定时，仅加停止梯度也不会让确定性表示产生多样性。
+
+实现中应分开目标更新和在线优化，并保存两份状态以精确续训。除损失外，还应监测表示方差与维度秩，直接评估保留的编码器，不假设小回归损失就有有用语义。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 目标网络也有在线预测器吗？
+
+**答案1：** 没有，EMA对应编码/投影参数，不包含预测器。
+
+2. 在线有限差分梯度检查中固定什么？
+
+**答案2：** 当前目标参数，以及相应目标值。
+
+3. 恒定表示能达到零回归损失吗？
+
+**答案3：** 能，只要归一化预测与目标是同一非零常向量。
+
+4. 续训为何保存目标状态？
+
+**答案4：** 其EMA历史不能只从当前在线权重恢复。
+
+<h2 id="research">来源与延伸</h2>
+
+BYOL物理3—4页式1—3定义在线/目标流程、归一化回归、对称损失与步后EMA。SimSiam物理第2页对照共享编码器加停止梯度、不用EMA的设计。小型线性动态与坍塌构造原创。可继续读[SimSiam](/zh/wiki/simsiam/)及[Barlow Twins](/zh/wiki/barlow-twins/)，比较不同无负样本目标。

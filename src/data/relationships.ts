@@ -2,6 +2,16 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "barlow-twins": ["covariance-correlation", "backpropagation"],
+  "simsiam": ["backpropagation", "byol"],
+  "byol": ["backpropagation", "representation-learning"],
+  "moco": ["infonce", "momentum"],
+  "simclr": ["infonce", "backpropagation"],
+  "infonce": ["softmax", "mutual-information"],
+  "contrastive-learning": ["representation-learning", "gradient-descent"],
+  "contractive-autoencoders": ["autoencoders", "jacobian"],
+  "sparse-autoencoders": ["autoencoders", "kl-divergence"],
+  "denoising-autoencoders": ["autoencoders", "covariance-correlation"],
   "autoencoders": ["pca", "chain-rule"],
   "distributed-representations": ["linear-regression", "linear-transformations"],
   "representation-learning": ["pca", "linear-regression"],
@@ -340,6 +350,22 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["barlow-twins", "contrastive-learning"],
+  ["simsiam", "simclr"],
+  ["simsiam", "barlow-twins"],
+  ["byol", "barlow-twins"],
+  ["byol", "simsiam"],
+  ["moco", "byol"],
+  ["simclr", "byol"],
+  ["simclr", "moco"],
+  ["infonce", "moco"],
+  ["infonce", "simclr"],
+  ["contrastive-learning", "simclr"],
+  ["contrastive-learning", "infonce"],
+  ["sparse-autoencoders", "lasso"],
+  ["sparse-autoencoders", "contractive-autoencoders"],
+  ["denoising-autoencoders", "contractive-autoencoders"],
+  ["denoising-autoencoders", "sparse-autoencoders"],
   ["autoencoders", "denoising-autoencoders"],
   ["distributed-representations", "word2vec"],
   ["representation-learning", "autoencoders"],

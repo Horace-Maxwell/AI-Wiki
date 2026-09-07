@@ -795,3 +795,16 @@ Notebook真实内核与GPU真实设备证据的范围详见`research/005-computi
 - 实际查看1536px消息传递文章与390px表示学习图表页面，正文/目录/公式没有遮挡，图表和图注明确；另查看三张中文计算图。表示学习实时预览4323返回HTTP200，应用打开请求返回queued，未声称已前置。
 - 相对a52a5aadd77ea9197496393b25b22d05cd4e9d12，2122旧跟踪文件全保留，664旧正文及6旧草稿字节一致，332旧审校、627旧来源、82事件及旧关系/别名/目标保全。新增图、数据与正式双语正文绑定SHA；冻结原稿和运行输出保留。
 - 日志/tmp/aiwiki-007e-{freeze,render,integrate,math,code,types,unit-prose,build,links,e2e,release,preserve}.log；源码生成器已入仓，所有正式程序检查直接读MDX，不回退临时文件。
+
+340主题提交25ff2f664795ab7b39299e29270e8f89b81a2a5a的GitHub运行34081715508已实查completed/success，headSha一致。
+
+## 2026-09-07 第7批收尾：350主题
+
+- 十个新主题/二十正文、十二新来源，累计350/700、653来源、82事件。第7批报告实查written50/technicallyChecked50/reviewPending0/remaining0，第8批仍0/50。AI技术检查不等同于独立人工审校。
+- 40项新检查通过，包含稀疏KL目标的17参数梯度、CAE绑定路径、InfoNCE精确二项参照、SimCLR双角色梯度、MoCo FIFO/EMA顺序、BYOL固定目标、SimSiam停止/完整导数、Barlow批统计及秩反例。原始讲义第16页公式因子差异经页面图像与独立求导核验。
+- 全站1065项数学检查、339个Python示例、53项单元测试通过；Astro检查71文件零错误/警告/提示，文案扫描无规则命中；二十篇严格MDX/KaTeX编译通过。
+- 构建770静态页面、Pagefind双语索引700正文；全部内部链接/锚点及2462显示公式验证通过。结构错误为空，完整版本门禁正确保持未完成：尚缺650主题、218事件、200实质论文导读及深化任务。
+- 74项真实Chrome浏览器测试通过（57.5秒）。新增组覆盖十篇双语切换、主锚点、公式数、知识问答、图像加载、390px无横向溢出、InfoNCE搜索与SimCLR正文跳转。
+- 实际查看1536px InfoNCE首屏和390px Barlow Twins图表页：标题/导航/正文/公式无遮挡，图和图注明确；另查看三张中文计算图。InfoNCE实时预览4323返回HTTP200，应用打开请求返回queued，未声称已前置。
+- 相对25ff2f664795ab7b39299e29270e8f89b81a2a5a，2213旧跟踪文件全保留，680旧正文及6草稿字节一致，340旧审校、641旧来源、82事件与旧目标/别名/关系保全。正式新稿导航和SHA已同步，冻结原稿/程序/输出/检查保留；正式清单按实际本批检查范围修正，未篡改旧审校对象。
+- 日志/tmp/aiwiki-007f-{freeze,render,integrate,math,code,types,unit-prose,build,links,e2e,release,preserve}.log，三组双语图和数据/生成器入仓；项目继续保持静态离线构建。
