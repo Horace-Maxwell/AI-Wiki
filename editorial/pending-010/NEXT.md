@@ -1,6 +1,6 @@
 # 续做：YOLO、SSD、DETR研究分支
 
-当前分支codex/detection-heads，从R-CNN正式提交3c62d59c60d8ee1a6f50638a0c826fbb878805f5开始。该提交已推送私有main；CI运行34163163544最近查询为in_progress，须查询终态，不借用NMS提交的成功。正式458主题/916正文/225事件，R-CNN的12项正式检查、构建/链接/页面和保全均通过。
+当前分支codex/detection-heads，从R-CNN正式提交3c62d59c60d8ee1a6f50638a0c826fbb878805f5开始。该提交已推送私有main；CI运行34163163544已实际确认completed/success，对应本次R-CNN提交。正式458主题/916正文/225事件，R-CNN的12项正式检查、构建/链接/页面和保全均通过。
 
 下一组准备见[检测头研究](../../docs/research/010-detection-heads-preparation.md)及source-evidence-010f.json。YOLO v1已核读物理2–4页方法/损失/推理/限制并目视第4页损失；SSD v5与DETR v3目前只核标题/作者/简介/版本页脚，方法尚未核读。没有这三题的程序或双语正文，不能计数。
 
