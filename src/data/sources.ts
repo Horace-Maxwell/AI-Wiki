@@ -1,6 +1,14 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["beck-teboulle-fista-2009", "A Fast Iterative Shrinkage-Thresholding Algorithm for Linear Inverse Problems", "Amir Beck; Marc Teboulle", "https://www.tau.ac.il/~becka/FISTA.pdf", "paper", 2009, "2026-09-06", undefined],
+  ["sutskever-momentum-2013", "On the importance of initialization and momentum in deep learning", "Ilya Sutskever; James Martens; George Dahl; Geoffrey Hinton", "https://proceedings.mlr.press/v28/sutskever13.pdf", "paper", 2013, "2026-09-06", undefined],
+  ["pytorch-sgd-2-8", "SGD — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.optim.SGD.html", "documentation", undefined, "2026-09-06", undefined],
+  ["d2l-stochastic-gradient", "Stochastic Gradient Descent — Dive into Deep Learning 1.0.3", "D2L authors", "https://d2l.ai/chapter_optimization/sgd.html", "book", 2023, "2026-09-06", undefined],
+  ["sklearn-learning-curve-api-1-7", "learning_curve — scikit-learn 1.7", "scikit-learn developers", "https://scikit-learn.org/1.7/modules/generated/sklearn.model_selection.learning_curve.html", "documentation", undefined, "2026-09-06", undefined],
+  ["sklearn-learning-curves-1-7", "Validation curves and learning curves — scikit-learn 1.7", "scikit-learn developers", "https://scikit-learn.org/1.7/modules/learning_curve.html", "documentation", undefined, "2026-09-06", undefined],
+  ["dl-practical-methodology", "Deep Learning — Chapter 11: Practical Methodology", "Ian Goodfellow; Yoshua Bengio; Aaron Courville", "https://www.deeplearningbook.org/contents/guidelines.html", "book", 2016, "2026-09-06", undefined],
+  ["d2l-bidirectional-rnn", "Bidirectional Recurrent Neural Networks — Dive into Deep Learning 1.0.3", "D2L authors", "https://d2l.ai/chapter_recurrent-modern/bi-rnn.html", "book", 2023, "2026-09-06", undefined],
   ["pytorch-gru-2-8", "GRU — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.GRU.html", "documentation", undefined, "2026-09-06", undefined],
   ["cho-gated-encoder-decoder-2014", "Learning Phrase Representations using RNN Encoder–Decoder for Statistical Machine Translation — arXiv1406.1078v3", "Kyunghyun Cho; Bart van Merriënboer; Caglar Gulcehre; Dzmitry Bahdanau; Fethi Bougares; Holger Schwenk; Yoshua Bengio", "https://arxiv.org/pdf/1406.1078v3", "paper", 2014, "2026-09-06", undefined],
   ["pytorch-lstm-2-8", "LSTM — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.nn.LSTM.html", "documentation", undefined, "2026-09-06", undefined],

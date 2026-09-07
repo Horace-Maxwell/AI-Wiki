@@ -940,6 +940,47 @@ test('RNN, BPTT, LSTM and GRU state computations preserve bilingual reading and 
   expect(errors).toEqual([]);
 });
 
+test('bidirectional context, debugging, learning curves and momentum methods preserve bilingual reading and executable examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["bidirectional-rnn", "原位置1的反向状态", 3], ["neural-network-debugging", "声明的更新是否实际执行", 3], ["learning-curves", "指定划分之间的波动", 3], ["sgd", "不保证；它是期望恒等式", 3], ["momentum", "后续优化轨迹", 3], ["nesterov", "前瞻坐标p", 4]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'nesterov') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-nesterov-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'learning-curves') {
+      await page.locator('figure img').scrollIntoViewIfNeeded();
+      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await page.screenshot({ path: '/tmp/ai-wiki-learning-curves-mobile.png' });
+    }
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('NAG');
+  await page.locator('.search-results a[href="/zh/wiki/nesterov/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/nesterov\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/momentum/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/momentum\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

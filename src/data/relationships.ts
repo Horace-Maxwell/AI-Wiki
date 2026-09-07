@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "nesterov": ["momentum", "gradient-descent"],
+  "momentum": ["sgd"],
+  "sgd": ["gradient-descent", "expectation-variance"],
+  "learning-curves": ["cross-validation", "bias-variance"],
+  "neural-network-debugging": ["backpropagation", "multilayer-perceptron"],
+  "bidirectional-rnn": ["rnn"],
   "gru": ["rnn", "sigmoid-tanh", "bptt"],
   "lstm": ["rnn", "bptt", "sigmoid-tanh"],
   "bptt": ["rnn", "backpropagation", "parameter-sharing"],
@@ -294,6 +300,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["nesterov", "convexity"],
+  ["momentum", "weight-decay"],
+  ["momentum", "nesterov"],
+  ["sgd", "nesterov"],
+  ["sgd", "momentum"],
+  ["learning-curves", "early-stopping"],
+  ["neural-network-debugging", "gradient-clipping"],
+  ["neural-network-debugging", "learning-curves"],
+  ["bidirectional-rnn", "gru"],
+  ["bidirectional-rnn", "lstm"],
+  ["bidirectional-rnn", "bptt"],
   ["gru", "parameter-sharing"],
   ["lstm", "vanishing-gradients"],
   ["lstm", "gru"],

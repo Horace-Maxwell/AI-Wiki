@@ -1,0 +1,133 @@
+---
+{"topic":"sgd","locale":"zh","title":"随机梯度下降：跟着样本走","description":"实际抽样更新并穷举短轨迹，区分梯度无偏与残留噪声。","kind":"concept","level":"intermediate","sources":["d2l-stochastic-gradient","pytorch-sgd-2-8"],"version":1,"review":"checked","reviewRecord":"sgd","reviewedAt":"2026-09-06","reviewMethod":"Codex single-agent authored technical review: cited primary-source scope, explicit assumptions, original calculations and counterexamples, runnable tests and bilingual review; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">一步有噪声，仍可对准同一个目标</h2>
+
+假设设备不断从单次测量中估计典型传感器数值。每次更新前都读完整个历史数据集，未必必要。随机选一条观测，就能获得便宜的更新方向，但这一步不一定改善完整目标。
+
+[D2L第12.4.1节](https://d2l.ai/chapter_optimization/sgd.html)定义均匀抽样梯度及其无偏性；固定的[PyTorch 2.8 SGD接口](https://docs.pytorch.org/docs/2.8/generated/torch.optim.SGD.html)规定参数更新，选择观测则由调用方负责。优化器名字叫SGD，本身不证明训练循环真的进行了随机抽样。
+
+<h2 id="theory">期望要以当前参数为条件</h2>
+
+对N个可微的逐样本损失，令Iₜ为新抽取的均匀索引；给定当前状态时，它独立于此前抽样：
+
+$$
+F(\theta)=\frac1N\sum_{i=1}^N\ell_i(\theta),\qquad
+\theta_{t+1}=\theta_t-\eta_t\nabla\ell_{I_t}(\theta_t),\qquad
+\mathbb E[\nabla\ell_{I_t}(\theta_t)\mid\theta_t]=\nabla F(\theta_t).
+$$
+
+等式来自在同一个θₜ处平均N个梯度，不意味着每个抽到的梯度都对F指向下坡。如果每个epoch只打乱一次，再不放回逐条访问，访问部分样本后的条件抽样分布已经不同；不能不加说明地沿用每步独立抽样的恒等式。
+
+令标量损失ℓᵢ(θ)=(θ−yᵢ)²/2，目标为(−1,1,3)。目标均值为1，方差σ²=8/3。展开完整目标，使用固定学习率：
+
+$$
+F(\theta)=\frac12(\theta-1)^2+\frac43,\qquad
+\theta_{t+1}=(1-\eta)\theta_t+\eta Y_t,\qquad
+\mathbb E\theta_t=1+(1-\eta)^t(\theta_0-1).
+$$
+
+Yₜ为第t步选中的目标，θ₀固定。合适学习率下，参数均值接近最优点，但单条轨迹仍不断受到新噪声影响。Yₜ与此前抽样独立，所以新方差等于旧方差乘(1−η)²，再加η²σ²。对几何级数求和，当固定学习率严格位于0与2之间时：
+
+$$
+\operatorname{Var}(\theta_t)=\frac{\eta\sigma^2}{2-\eta}
+\left[1-(1-\eta)^{2t}\right],\qquad
+\eta_t=\frac1{t+1}\ \Longrightarrow\ 
+\theta_T=\frac1T\sum_{t=0}^{T-1}Y_t.
+$$
+
+第二个结论使用另一种调度：第一次学习率为1，归纳可得参数就是已抽样本的平均数；独立抽样时，其方差为σ²/T。程序把固定学习率进一步限制为不超过1，这是更窄的教学接口。η=1/2时，极限方差为8/9，期望超额损失趋于4/9。均值趋向最优点，不等于均方误差趋于零。
+
+### 偏置抽样需要配套修正
+
+在θ=0处，三个样本梯度为(1,−1,−3)，均匀平均为−1。若以(1/2,1/4,1/4)的概率抽取，平均却变成−1/2。要保留原来的均匀目标，应把抽中梯度除以N乘其正抽样概率，期望才恢复为−1，方差则可能改变。只改抽样器而不配套修改更新，通常会改变所优化的目标。
+
+<h2 id="implementation">重放一次运行，穷举所有短运行</h2>
+
+完整的Python 3.12标准库程序实际执行有放回抽样，记录每个索引，更新使用精确分数。另一项计算穷举全部3⁵条五步索引序列；等权平均来自独立均匀抽样，而不是从一个表现好的随机种子近似猜测。
+
+```python
+from fractions import Fraction as F
+from itertools import product
+from random import Random
+
+
+def objective(theta,targets):
+    if not targets:raise ValueError('targets required')
+    return sum((theta-F(y))**2 for y in targets)/(2*len(targets))
+
+
+def replay(targets,indices,theta=F(0),rate=F(1,2),schedule='constant'):
+    y=tuple(F(v) for v in targets);theta=F(theta);rate=F(rate)
+    if not 1<=len(y)<=16 or any(abs(v)>100 for v in y):raise ValueError('one to 16 bounded targets required')
+    if schedule not in ('constant','mean') or not 0<rate<=1:raise ValueError('supported schedule and rate in (0,1] required')
+    ids=tuple(indices)
+    if len(ids)>64 or any(type(i) is not int or not 0<=i<len(y) for i in ids):raise ValueError('up to 64 valid integer sample indices required')
+    history=[theta]
+    for t,i in enumerate(ids,1):
+        eta=rate if schedule=='constant' else F(1,t)
+        theta-=eta*(theta-y[i]);history.append(theta)
+    return history
+
+
+def sampled(targets,steps,seed=7,schedule='constant'):
+    if type(steps) is not int or not 0<=steps<=64 or not targets:raise ValueError('bounded step count and nonempty targets required')
+    rng=Random(seed);ids=[rng.randrange(len(targets)) for _ in range(steps)]
+    return ids,replay(targets,ids,schedule=schedule)
+
+
+if __name__=='__main__':
+    y=(-1,1,3);ids,history=sampled(y,8)
+    print('sample indices:',ids)
+    print('constant-rate parameters:',[str(v) for v in history])
+    print('full objective after each update:',[str(objective(v,y)) for v in history])
+    for schedule in ('constant','mean'):
+        endings=[replay(y,ids,schedule=schedule)[-1] for ids in product(range(3),repeat=5)]
+        mu=sum(endings)/len(endings);variance=sum((v-mu)**2 for v in endings)/len(endings)
+        print(schedule,'five-step exact mean / variance:',str(mu),str(variance))
+```
+
+实际输出：
+
+```text
+sample indices: [1, 0, 1, 2, 0, 0, 2, 0]
+constant-rate parameters: ['0', '1/2', '-1/4', '3/8', '27/16', '11/32', '-21/64', '171/128', '43/256']
+full objective after each update: ['11/6', '35/24', '203/96', '587/384', '2411/1536', '9515/6144', '54443/24576', '136619/98304', '660395/393216']
+constant five-step exact mean / variance: 31/32 341/384
+mean five-step exact mean / variance: 1 8/15
+```
+
+即使抽中样本的误差下降，完整目标也可能上升。五次更新后，固定学习率的参数均值为31/32，递减学习率的均值为1，两者方差也如推导所示不同。穷举验证的是这个小二次问题，不是神经网络性能榜单。
+
+对d个参数、逐样本稠密梯度的模型，一次更新通常需要O(d)工作，加上该样本的前向与反向计算。它省去了完整遍历的N倍因子，却不是对模型规模恒定的成本。普通SGD保留O(d)参数与梯度状态；本例记录历史、指数级穷举，都是可选教学诊断。
+
+<h2 id="limitations">学习率调度需要假设，而不是好运种子</h2>
+
+样本均值恒等式只适用于当前二次目标及1/(t+1)学习率，不是通用神经网络调度。一般收敛结论需要光滑性、凸性或驻点标准、梯度噪声和步长条件。非凸训练不会仅因梯度无偏，就获得全局最优保证。
+
+增加稀有样本抽取频率、按类别抽样、损失加权、批内平均，是不同选择，应该与目标函数一致。实验应保存抽样记录或种子、损失归约约定及优化器设置。要精确续训，还应保存抽样器状态；只保存θ，不能重现后续随机抽取。
+
+本篇使用固定有限数据，没有动量、正则化、裁剪或自适应缩放；加入这些操作会改变递推。某个抽中样本梯度为零，不是全数据的停止证明；单条轨迹的最终损失，也不代表方法的典型表现。
+
+<h2 id="exercises">跟踪抽样与期望</h2>
+
+1. 三个目标在θ=0处的完整梯度是多少？
+
+**答案1：** −1，即1、−1、−3的平均数。
+
+2. η=1/2会让极限参数方差为零吗？
+
+**答案2：** 不会。在声明的独立抽样模型下，它趋于8/9。
+
+3. 递减学习率运行T次后，参数等于什么？
+
+**答案3：** 已抽T个目标的算术平均数，因为首个学习率为1，随后是样本计数的倒数。
+
+4. optimizer.step()会选择下一个训练样本吗？
+
+**答案4：** 引用的SGD接口不会。样本由数据加载与损失计算代码决定。
+
+<h2 id="research">区分随机梯度与优化器状态</h2>
+
+教材章节提供有限和目标的抽样定义，固定接口提供实现约定；带噪均值的精确计算、偏置抽样修正和五步穷举为原创。可继续读[小批量](/zh/wiki/minibatches/)、[动量](/zh/wiki/momentum/)和[Nesterov加速](/zh/wiki/nesterov/)。

@@ -1,0 +1,155 @@
+---
+{"topic":"nesterov","locale":"zh","title":"Nesterov加速：梯度在哪儿算","description":"推导前瞻与缓冲区坐标变换，执行假设明确的光滑加速调度。","kind":"concept","level":"advanced","sources":["sutskever-momentum-2013","pytorch-sgd-2-8","beck-teboulle-fista-2009"],"version":1,"review":"checked","reviewRecord":"nesterov","reviewedAt":"2026-09-06","reviewMethod":"Codex single-agent authored technical review: cited primary-source scope, explicit assumptions, original calculations and counterexamples, runnable tests and bilingual review; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">在动量即将带你到达的位置测坡度</h2>
+
+想象当前位置，以及已经指向前方的速度。经典动量在当前位置测坡度；Nesterov式速度更新先形成一个暂定位置，再在那里测坡度。只改变一次求值的位置，影响却会沿后续更新不断积累。
+
+[Sutskever等人论文第2节](https://proceedings.mlr.press/v28/sutskever13.pdf)明确写出前瞻更新；固定的[PyTorch 2.8 SGD文档](https://docs.pytorch.org/docs/2.8/generated/torch.optim.SGD.html)使用缓冲区形式。下面推导为什么重参数化后两者可以一致，而程序保存的“参数”却不对应同一坐标序列。
+
+<h2 id="theory">两个位置，每步只求一次梯度</h2>
+
+固定正学习率η、位于[0,1)的β，初始速度为零，前瞻坐标记为p：
+
+$$
+p_t=\theta_t+\beta v_t,\qquad
+v_{t+1}=\beta v_t-\eta\nabla f(p_t),\qquad
+\theta_{t+1}=\theta_t+v_{t+1}.
+$$
+
+暂定移动βvₜ不是第二次梯度步，而是复用已有速度。对f(θ)=θ²/2，θ₀=1、η=1/4、β=1/2，第一次更新后的θ为3/4。下次梯度在3/4−1/8=5/8处求值，得到θ₂=15/32；经典动量得到的则是7/16。
+
+### 推导缓冲区形式，而不是比较变量名
+
+令bₜ=−vₜ/η，把pₜ作为保存的参数。将速度更新代入pₜ₊₁=θₜ₊₁+βvₜ₊₁，可得：
+
+$$
+b_{t+1}=\beta b_t+g_t,\qquad
+p_{t+1}=p_t-\eta(g_t+\beta b_{t+1}),\qquad
+g_t=\nabla f(p_t),\quad v_t=-\eta b_t.
+$$
+
+在p₀=θ₀、b₀=0下，缓冲区方法第一步保存的是p₁=5/8，而不是θ₁=3/4。若误把两者都当成θ比较，就会错误报告实现不一致；二者通过声明的坐标变换联系。这一推导要求系数固定、零抑制、无权重衰减且初始状态匹配，不能原封不动套到变学习率调度或所有优化器选项。
+
+对曲率λ的标量二次函数，消去前瞻方法中的速度，可得特征多项式：
+
+$$
+r^2-(1+\beta)(1-\eta\lambda)r+\beta(1-\eta\lambda)=0.
+$$
+
+与经典动量相比，曲率也乘进了有效动量项。这有助于解释振荡差异，却不保证任意学习率都稳定。测试包含一个故意选择的不稳定配置。
+
+### 加速速率属于具体算法
+
+一个明确的光滑加速方案，是[Beck与Teboulle的FISTA第4节及定理4.4](https://www.tau.ac.il/~becka/FISTA.pdf)在正则项为零时的特例。设a₀=1、y₀=x₀；函数在欧氏空间上凸且可微，梯度为L-Lipschitz，存在达到的最小点x*，使用精确梯度和正L：
+
+$$
+\begin{aligned}
+x_{k+1}&=y_k-L^{-1}\nabla f(y_k),&a_{k+1}&=\frac{1+\sqrt{1+4a_k^2}}2,\\
+y_{k+1}&=x_{k+1}+\frac{a_k-1}{a_{k+1}}(x_{k+1}-x_k),&
+f(x_k)-f(x^*)&\leq\frac{2L\|x_0-x^*\|^2}{(k+1)^2}\quad(k\geq1).
+\end{aligned}
+$$
+
+原文辅助序列的索引比这里偏移一位。该界约束目标误差，不是到最小点的距离或分类准确率。变化的系数(aₖ−1)/aₖ₊₁属于算法定义。前面固定β=1/2的演示，不会仅因使用前瞻就继承这个界。这里引用定理，后面的几个数值检查不冒充证明。
+
+<h2 id="implementation">验证坐标变换，再运行带调度的方法</h2>
+
+完整的Python 3.12标准库程序独立实现前瞻与缓冲区形式，使用精确分数。程序还在f(x,y)=(x²+4y²)/2、L=4、初始点(1,1)上执行已声明的变系数方案，仅这个含平方根的调度使用浮点数。
+
+```python
+from fractions import Fraction as F
+from math import sqrt,isfinite
+
+
+def lookahead(gradient,steps,initial=F(1),rate=F(1,4),beta=F(1,2),classic=False):
+    theta=F(initial);rate=F(rate);beta=F(beta);v=F(0)
+    if type(steps) is not int or not 0<=steps<=32 or not 0<rate<=1 or not 0<=beta<1:raise ValueError('bounded steps, positive rate and beta in [0,1) required')
+    rows=[(theta,v,theta+beta*v)]
+    for _ in range(steps):
+        point=theta if classic else theta+beta*v
+        v=beta*v-rate*F(gradient(point));theta+=v
+        rows.append((theta,v,theta+beta*v))
+    return rows
+
+
+def buffer_nag(gradient,steps,initial=F(1),rate=F(1,4),beta=F(1,2)):
+    p=F(initial);b=F(0);rows=[(p,b)]
+    for _ in range(steps):
+        g=F(gradient(p));b=beta*b+g;p-=rate*(g+beta*b);rows.append((p,b))
+    return rows
+
+
+def accelerated_quadratic(initial,curvatures,L,steps):
+    x=tuple(float(v) for v in initial);lam=tuple(float(v) for v in curvatures);L=float(L)
+    if len(x)!=len(lam) or not 1<=len(x)<=8 or not all(isfinite(v) for v in (*x,*lam,L)):raise ValueError('finite matching bounded dimensions required')
+    if not all(0<v<=L for v in lam) or type(steps) is not int or not 0<=steps<=100:raise ValueError('positive curvatures bounded by L and integer steps required')
+    if any(abs(v)>100 for v in x) or L>100:raise ValueError('teaching magnitude limit exceeded')
+    y=x;a=1.;rows=[x]
+    for _ in range(steps):
+        new=tuple((1-l/L)*v for l,v in zip(lam,y))
+        next_a=(1+sqrt(1+4*a*a))/2
+        y=tuple(n+(a-1)/next_a*(n-old) for n,old in zip(new,x))
+        x=new;a=next_a;rows.append(x)
+    return rows
+
+
+if __name__=='__main__':
+    nag=lookahead(lambda x:x,4);buf=buffer_nag(lambda x:x,4);cm=lookahead(lambda x:x,4,classic=True)
+    print('step / NAG position / lookahead / buffer-stored parameter / classical position')
+    for k,(n,b,c) in enumerate(zip(nag,buf,cm)):print(k,str(n[0]),str(n[2]),str(b[0]),str(c[0]))
+    print('reparameterized sequences agree:',all(n[2]==b[0] and n[1]==-F(1,4)*b[1] for n,b in zip(nag,buf)))
+    rows=accelerated_quadratic((1,1),(1,4),4,10)
+    loss=(rows[-1][0]**2+4*rows[-1][1]**2)/2
+    print('scheduled ten-step point:',[round(v,9) for v in rows[-1]])
+    print('scheduled loss / theoretical upper bound:',round(loss,9),round(16/121,9))
+```
+
+实际输出：
+
+```text
+step / NAG position / lookahead / buffer-stored parameter / classical position
+0 1 1 1 1
+1 3/4 5/8 5/8 3/4
+2 15/32 21/64 21/64 7/16
+3 63/256 69/512 69/512 11/64
+4 207/2048 117/4096 117/4096 -1/256
+reparameterized sequences agree: True
+scheduled ten-step point: [-0.029492797, 0.0]
+scheduled loss / theoretical upper bound: 0.000434913 0.132231405
+```
+
+固定系数的每一步，缓冲区保存参数都等于前瞻坐标，速度也等于−η乘缓冲区。测试还在非线性多项式梯度上检查这个恒等式，因此不是只在二次函数上碰巧一致。
+
+调度例子的最小点在原点、最小值为零，初始距离平方为2，所以k=10时界为16/121。实现会拒绝小于最大对角曲率的L。这些明确的二次假设允许合法地对照定理，而不是对深网络训练作经验保证。两类方法的普通d维步骤都只需一次梯度求值和O(d)额外向量状态。
+
+<h2 id="limitations">不要把凸定理贴到任意训练循环上</h2>
+
+小批量噪声、非凸损失、变化学习率、裁剪及非零抑制，都可能破坏某个等价关系或收敛定理的假设。框架的nesterov=True选项，不会断言用户目标是凸的，也不说明设置实现了前面的变系数定理。
+
+前瞻不是预测下一次精确最优点，也没有计算Hessian；它改变当前梯度的测量位置。更大动量仍可能导致过冲或发散，加速方法的目标值也未必单调下降。
+
+缓冲区函数展示引用的零抑制更新，没有复刻框架所有选项或调用PyTorch。FISTA只用到光滑、正则项为零的特例，没有实现一般近端步、回溯、图像去模糊实验或非光滑正则项。
+
+<h2 id="exercises">比较数值前，先说清坐标</h2>
+
+1. 为什么第一步的3/4与5/8都可以正确？
+
+**答案1：** 前者是θ₁，后者是p₁=θ₁+βv₁；它们是相关形式中的不同坐标。
+
+2. 前瞻更新需要求两次梯度吗？
+
+**答案2：** 不需要。复用已有速度选点，然后在那里求一次梯度。
+
+3. 固定β=1/2，是否自动满足展示的O(1/k²)界？
+
+**答案3：** 不满足这一推断。展示的定理有特定系数调度和光滑凸假设。
+
+4. 收敛界衡量的是什么？
+
+**答案4：** 目标次优性f(xₖ)−f(x*)，不是分类准确率，也不必然是参数距离。
+
+<h2 id="research">算法名字不是完整规格</h2>
+
+2013年论文提供深度学习中的前瞻形式，固定接口提供缓冲区更新；2009年FISTA论文为光滑特例提供明确加速调度和定理。有理数轨迹、重参数化检查与小型对角实验为原创。可继续读[动量](/zh/wiki/momentum/)、[凸性](/zh/wiki/convexity/)和[SGD](/zh/wiki/sgd/)。

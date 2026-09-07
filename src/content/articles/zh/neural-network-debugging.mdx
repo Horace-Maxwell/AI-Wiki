@@ -1,0 +1,137 @@
+---
+{"topic":"neural-network-debugging","locale":"zh","title":"神经网络调试：让故障留下证据","description":"用可表示的小网络和数值检查定位漏导数与未执行更新。","kind":"engineering","level":"intermediate","sources":["dl-practical-methodology","cs231n-learning"],"version":1,"review":"checked","reviewRecord":"neural-network-debugging","reviewedAt":"2026-09-06","reviewMethod":"Codex single-agent authored technical review: cited primary-source scope, explicit assumptions, original calculations and counterexamples, runnable tests and bilingual review; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">损失在下降，程序就对了吗？</h2>
+
+损失下降，说明某些部分在适应数据，却不能证明每个部分都正确。错误导数也可能大致指向下坡；可训练偏置可能补偿坏掉的特征；评分程序的错误甚至能把坏模型包装成好结果。
+
+[《深度学习》第11.5节](https://www.deeplearningbook.org/contents/guidelines.html)建议隔离部件，构造行为可预测的小问题；[Stanford CS231n的梯度检查讲义](https://cs231n.github.io/neural-networks-3/)讨论了数值精度、扰动步长和不可微点。这里把原则落实成三项检查：梯度是否对应声明的损失，参数是否按要求改变，模型能否拟合一个确实可表示的极小数据集。
+
+<h2 id="theory">让每项检查都有明确对象</h2>
+
+网络只有一个tanh隐藏单元和仿射输出，四个参数为θ=(a,b,c,d)。对n组标量输入与目标：
+
+$$
+h_i=\tanh(ax_i+b),\qquad r_i=ch_i+d-y_i,\qquad
+L=\frac{1}{2n}\sum_{i=1}^n r_i^2.
+$$
+
+目标是均方误差的一半，不是平方误差总和。沿每个残差应用链式法则：
+
+$$
+\begin{aligned}
+L_a&=\frac1n\sum_i r_ic(1-h_i^2)x_i,&L_b&=\frac1n\sum_i r_ic(1-h_i^2),\\
+L_c&=\frac1n\sum_i r_ih_i,&L_d&=\frac1n\sum_i r_i.
+\end{aligned}
+$$
+
+故意设置的错误实现漏掉a、b导数里的tanh因子，却保留正确的c、d导数。因此，只检查一个输出层梯度，会漏掉这个故障。
+
+令eⱼ为坐标单位向量，ε为数值扰动，τₐ、τᵣ分别为绝对和相对容差，检查：
+
+$$
+g_j^{\mathrm{FD}}=\frac{L(\theta+\varepsilon e_j)-L(\theta-\varepsilon e_j)}{2\varepsilon},\qquad
+\left|g_j-g_j^{\mathrm{FD}}\right|\leq\tau_a+\tau_r\max(|g_j|,|g_j^{\mathrm{FD}}|).
+$$
+
+FD表示有限差分。对足够光滑的函数，中心差分的截断误差为二阶；ε继续缩小时，浮点相消最终会占主导。本例使用光滑函数、float64及ε=10⁻⁵，测试还覆盖多个步长与参数点。接近零的梯度需要绝对容差，不能只看相对误差。没有一种通用阈值能证明所有网络正确。
+
+导数检查核对的是程序实际实现的损失，无法判断它是否符合任务意图。对普通梯度下降，另做更新检查：使用新拷贝，验证θafter−θbefore是否等于−ηg。若梯度正确而这个残差不对，应先检查优化器调用、冻结参数、被覆盖的张量或陈旧状态，而不是立即重设计网络。
+
+<h2 id="implementation">给四参数网络注入两个故障</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序用一个已知网络生成三个标签，因此在训练前就知道模型能表示这些数据。程序打印漏导数造成的偏差，并对比正常训练与故意跳过参数更新的结果。形状检查拒绝n乘1的目标数组，防止它与n维向量广播后，意外计算n乘n的损失。
+
+```python
+import numpy as np
+
+
+def evaluate(parameters,x,y,broken=False):
+    p=np.asarray(parameters,dtype=np.float64);x=np.asarray(x,dtype=np.float64);y=np.asarray(y,dtype=np.float64)
+    if p.shape!=(4,) or x.ndim!=1 or y.shape!=x.shape or not 1<=x.size<=16:raise ValueError('four parameters and matched nonempty 1D data required')
+    if not all(np.isfinite(v).all() and np.all(np.abs(v)<=100) for v in (p,x,y)):raise ValueError('finite bounded values required')
+    a,b,c,d=p;h=np.tanh(a*x+b);r=c*h+d-y
+    loss=float(np.mean(r*r)/2)
+    chain=np.ones_like(h) if broken else 1-h*h
+    grad=np.array([np.mean(r*c*chain*x),np.mean(r*c*chain),np.mean(r*h),np.mean(r)])
+    return loss,grad
+
+
+def numerical(parameters,x,y,step=1e-5):
+    if not np.isfinite(step) or not 0<step<.1:raise ValueError('positive finite small step required')
+    p=np.array(parameters,dtype=np.float64,copy=True);g=np.zeros(4)
+    for j in range(4):
+        delta=np.zeros(4);delta[j]=step
+        g[j]=(evaluate(p+delta,x,y)[0]-evaluate(p-delta,x,y)[0])/(2*step)
+    return g
+
+
+def fit(parameters,x,y,steps=1000,rate=.1,frozen=False):
+    if type(steps) is not int or not 0<=steps<=2000:raise ValueError('bounded integer steps required')
+    if not np.isfinite(rate) or not 0<=rate<=1:raise ValueError('rate must be in [0,1]')
+    p=np.array(parameters,dtype=np.float64,copy=True);history=[evaluate(p,x,y)[0]]
+    for _ in range(steps):
+        loss,g=evaluate(p,x,y)
+        if not frozen:p=p-rate*g
+        history.append(evaluate(p,x,y)[0])
+    return p,np.array(history)
+
+
+if __name__=='__main__':
+    x=np.array([-1.,0.,1.]);y=.8*np.tanh(1.2*x-.2)+.1;p=np.array([.5,.1,.5,0.])
+    good=evaluate(p,x,y)[1];bad=evaluate(p,x,y,broken=True)[1];reference=numerical(p,x,y)
+    trained,losses=fit(p,x,y);_,stuck=fit(p,x,y,frozen=True)
+    after=p-.1*good
+    print('analytic gradient:',np.round(good,9).tolist())
+    print('correct max absolute discrepancy:',format(float(np.max(np.abs(good-reference))),'.3g'))
+    print('missing-tanh-derivative discrepancy:',round(float(np.max(np.abs(bad-reference))),9))
+    print('update residual:',round(float(np.max(np.abs((after-p)+.1*good))),12))
+    print('loss initial / fitted / frozen:',[round(float(v),9) for v in (losses[0],losses[-1],stuck[-1])])
+    print('fitted predictions:',np.round(trained[2]*np.tanh(trained[0]*x+trained[1])+trained[3],9).tolist())
+```
+
+实际输出：
+
+```text
+analytic gradient: [-0.11192464, 0.025159221, -0.128300826, 0.028430183]
+correct max absolute discrepancy: 2.74e-12
+missing-tanh-derivative discrepancy: 0.03125159
+update residual: 0.0
+loss initial / fitted / frozen: [0.06347472, 3.202e-06, 0.06347472]
+fitted predictions: [-0.610522933, -0.054577293, 0.707501709]
+```
+
+正常运行拟合了这三个值，却不证明泛化能力，也不保证恢复唯一的真实参数。冻结运行虽然计算出有效梯度，损失仍停在初始值。错误导数与正确导数在同一初始参数处对比，没有偷偷用错误导数生成参照。
+
+这个四参数模型的一次解析梯度需要O(n)工作。对P个参数做中心差分，需要2P次损失求值，这里为O(Pn)。大模型应先检查局部部件和选定方向，再考虑完整坐标扫描。记录数据切片、权重、精度、损失归约、扰动与随机状态，才能重现故障。
+
+<h2 id="limitations">用症状决定下一次实验</h2>
+
+有效的调试顺序由小而可证伪的步骤组成。先查看几条解码后的样本和目标形状，再对比简单基线；随后固定随机性，暂时关闭随机层，分别核对前向损失、梯度和一次更新；最后拟合可表示的小数据集，再逐项恢复正则化与数据变换。
+
+训练与验证误差都高，可能来自容量不足、标签错误、优化不佳或实现故障。两者差距很大，可能是过拟合，也可能是预处理不同或检查点重载失败。任何一种曲线都不能唯一确定原因。应查看具体错误样本，用手算预测核对指标。
+
+对dropout或数据增强，两次数值扰动若使用不同随机样本，比较的就不是同一个函数。对ReLU或max，跨过折点会改变适用的导数区间。小数据拟合失败，可能因为相同输入被赋予矛盾标签；拟合成功，也可能仍有大数据加载器故障。这些检查缩小排查范围，不是给整个生产流水线颁发正确性证明。
+
+<h2 id="exercises">选能区分原因的检查</h2>
+
+1. 输出偏置梯度检查通过，能证明隐藏单元导数正确吗？
+
+**答案1：** 不能。这里注入的错误只影响a、b，c、d仍正确。
+
+2. 梯度与数值差分吻合，但参数不变，接下来检查什么？
+
+**答案2：** 对照优化器声明的更新与实际参数差值，并检查更新是否真的执行。
+
+3. 为什么用同一模型族生成极小数据的目标？
+
+**答案3：** 这样能排除无法表示目标这一原因，但仍要实际验证优化成功。
+
+4. ε越小，数值梯度就越准确吗？
+
+**答案4：** 不一定。截断误差最初会减小，但扰动过小时，舍入与相减误差可能占主导。
+
+<h2 id="research">保存失败用例，而不只保存修复</h2>
+
+教材与课程讲义提供隔离检查的思路；tanh漏导数、跳过更新及严格形状约定是原创实验，未调用外部训练框架。可继续读[反向传播](/zh/wiki/backpropagation/)、[学习曲线](/zh/wiki/learning-curves/)和[梯度裁剪](/zh/wiki/gradient-clipping/)。修好故障后保留小型回归测试，比以后只看损失下降更可靠。

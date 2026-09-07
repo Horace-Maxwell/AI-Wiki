@@ -1,0 +1,136 @@
+---
+{"topic": "momentum", "locale": "zh", "title": "动量优化：把更新状态算清楚", "description": "追踪精确二次轨迹、非单调损失，以及重置或缩放动量的影响。", "kind": "concept", "level": "intermediate", "sources": ["sutskever-momentum-2013", "pytorch-sgd-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">更新本身也有记忆</h2>
+
+普通梯度步依赖当前梯度，动量步还携带此前梯度形成的优化器状态。它不是神经网络的隐藏状态，也不是输入特征，而是改变训练中权重移动的方式。
+
+[Sutskever等人论文第2节](https://proceedings.mlr.press/v28/sutskever13.pdf)用位移速度表示经典动量；固定的[PyTorch 2.8文档](https://docs.pytorch.org/docs/2.8/generated/torch.optim.SGD.html)特别说明了另一种缓冲区约定。下面实际优化一个双坐标二次函数，检查两种约定，并展示第一次动量更新反而增大损失的情况。
+
+<h2 id="theory">先确定状态的符号和单位</h2>
+
+令β位于[0,1)，ηₜ为正，v₀为零。在位移约定中，v与θ具有相同单位：
+
+$$
+v_{t+1}=\beta v_t-\eta_t\nabla f(\theta_t),\qquad
+\theta_{t+1}=\theta_t+v_{t+1},\qquad
+v_{t+1}=-\sum_{j=0}^{t}\beta^{t-j}\eta_j\nabla f(\theta_j)
+\quad(v_0=0).
+$$
+
+最后一个式子由反复代入得到。方向持续的梯度会积累，持续错误的方向也可能积累。在梯度与学习率都固定的人工梯度场中，速度趋于−ηg/(1−β)；因此，动量与普通SGD使用相同名义学习率，并不意味着长期位移匹配。
+
+对正曲率λ的二次坐标f(x)=λx²/2，固定η，将vₜ=xₜ−xₜ₋₁代入，可得二阶递推：
+
+$$
+x_{t+1}=(1+\beta-\eta\lambda)x_t-\beta x_{t-1},\qquad
+r^2-(1+\beta-\eta\lambda)r+\beta=0.
+$$
+
+根决定该坐标上的收缩、振荡或发散。同一个学习率可能让普通梯度下降不稳定，却让动量稳定，但增加β不能免除选择η的工作。对这里的正曲率标量递推，β位于[0,1)，ηλ严格位于0与2(1+β)之间时，两根都在单位圆内；端点不包括在内。
+
+### 一个精确的双坐标例子
+
+取f(x,y)=(x²+9y²)/2，初始位置(1,1)、零速度，η=1/4、β=1/4。x方向有二重根1/2，y方向有二重根−1/2。用前两个位置确定系数，得到下面前两个恒等式；后两个式子引入以梯度为单位的缓冲区b：
+
+$$
+x_t=(1+t/2)2^{-t},\qquad
+y_t=(1+3t/2)(-1/2)^t,\qquad
+b_{t+1}=\beta b_t+g_t,\qquad
+\theta_{t+1}=\theta_t-\eta_t b_{t+1}.
+$$
+
+第一步到达(3/4,−5/4)，损失从5升到117/16，随后振荡幅度缩小。程序与使用自身固定学习率1/5的普通梯度下降比较六步结果，没有故意给基线使用不稳定的1/4。
+
+固定学习率且初始化匹配时，用vₜ=−ηbₜ可证明两种约定等价。一旦学习率改变，位移状态保留的是此前步长的影响；把未缩放的梯度积累量乘以新步长，会得到另一种更新。精确续训还必须保存速度，不能只保存位置。
+
+<h2 id="implementation">检查位置、损失与检查点</h2>
+
+完整的Python 3.12标准库程序用有理数优化正定对角二次函数。heavy_ball接收明确的学习率序列，也可传入初始速度；单独的标量缓冲区例子使用f(θ)=θ²/2，规模足够小，可以手算。
+
+```python
+from fractions import Fraction as F
+
+
+def heavy_ball(initial,curvatures,rates,beta=F(1,4),velocity=None):
+    theta=tuple(F(v) for v in initial);lam=tuple(F(v) for v in curvatures);rates=tuple(F(v) for v in rates);beta=F(beta)
+    velocity=tuple(F(0) for _ in theta) if velocity is None else tuple(F(v) for v in velocity)
+    if not 1<=len(theta)<=8 or len(lam)!=len(theta) or len(velocity)!=len(theta):raise ValueError('matching dimensions from one to eight required')
+    if any(not 0<v<=100 for v in lam) or not 0<=beta<1 or len(rates)>64 or any(not 0<v<=1 for v in rates):raise ValueError('bounded positive curvature/rates and beta in [0,1) required')
+    history=[(theta,velocity,sum(l*t*t for l,t in zip(lam,theta))/2)]
+    for rate in rates:
+        velocity=tuple(beta*v-rate*l*t for v,l,t in zip(velocity,lam,theta))
+        theta=tuple(t+v for t,v in zip(theta,velocity))
+        history.append((theta,velocity,sum(l*t*t for l,t in zip(lam,theta))/2))
+    return history
+
+
+def gradient_buffer(rates,beta=F(1,4)):
+    theta=F(1);buffer=F(0);history=[theta]
+    for rate in rates:
+        buffer=beta*buffer+theta
+        theta-=F(rate)*buffer;history.append(theta)
+    return history
+
+
+if __name__=='__main__':
+    run=heavy_ball((1,1),(1,9),[F(1,4)]*6)
+    gd=heavy_ball((1,1),(1,9),[F(1,5)]*6,beta=0)
+    for t,(theta,velocity,loss) in enumerate(run):print(t,[str(v) for v in theta],str(loss))
+    print('six-step gradient-descent loss:',str(gd[-1][2]))
+    rates=(F(1,4),F(1,8))
+    print('changed-rate displacement / gradient-buffer endpoints:',str(heavy_ball((1,),(1,),rates)[-1][0][0]),str(gradient_buffer(rates)[-1]))
+    prefix=heavy_ball((1,1),(1,9),[F(1,4)]*3)
+    continued=heavy_ball(prefix[-1][0],(1,9),[F(1,4)]*3,velocity=prefix[-1][1])
+    print('checkpoint continuation matches:',continued[-1]==run[-1])
+```
+
+实际输出：
+
+```text
+0 ['1', '1'] 5
+1 ['3/4', '-5/4'] 117/16
+2 ['1/2', '1'] 37/8
+3 ['5/16', '-11/16'] 557/256
+4 ['3/16', '7/16'] 225/256
+5 ['7/64', '-17/64'] 1325/4096
+6 ['1/16', '5/32'] 229/2048
+six-step gradient-descent loss: 16777216/48828125
+changed-rate displacement / gradient-buffer endpoints: 19/32 5/8
+checkpoint continuation matches: True
+```
+
+六步后的动量位置为(1/16,5/32)，损失229/2048。这个短对照不能证明动量在所有函数、所有停止时刻都更好。两步变学习率例子中，位移动量停在19/32，梯度缓冲区停在5/8。差异来自约定，而不是浮点误差。
+
+续训需要(θ,v)、剩余调度；随机训练还需要抽样器状态。测试在第3步恢复，得到与不中断运行精确相同的终点。若在边界将v重置，通常会改变结果。对这个对角目标，普通d坐标更新需要O(d)工作及O(d)额外速度存储；返回完整历史是可选功能。
+
+<h2 id="limitations">动量不是损失单调下降规则</h2>
+
+速度可以把参数带过狭窄谷底，也可能带过最小点。过冲可能属于收敛轨迹，本例已精确展示；也可能意味着发散。应结合明确目标、有限运行与稳定性分析判断，而不是凭一次夸张更新下结论。
+
+这里没有抑制系数、权重衰减、裁剪或自适应预条件。引用的PyTorch接口用首次梯度初始化动量缓冲区，抑制系数影响后续更新；若要声称复刻，必须先匹配这些细节。数值约定对照使用零抑制，没有实际执行PyTorch。
+
+确定性二次函数能清晰展示曲率；随机梯度会增加噪声，非凸模型沿途的局部曲率也会变化。对某个二次函数推导的参数，不是深度学习通用默认值。检查点、学习率调度和状态重置都属于算法本身，不只是文件管理细节。
+
+<h2 id="exercises">正确地接续轨迹</h2>
+
+1. 第一步损失上升，与本例收敛矛盾吗？
+
+**答案1：** 不矛盾。精确坐标公式表明，初始过冲后仍趋于零。
+
+2. 确定性运行要精确续训，除θ还需要什么？
+
+**答案2：** 速度状态与后续优化器调度。
+
+3. 什么时候v=−ηb能作为两种约定之间的固定转换？
+
+**答案3：** η固定，初始化与更新选项匹配时；改变η通常会破坏这一固定转换。
+
+4. β=0时会怎样？
+
+**答案4：** 位移更新退化成使用给定学习率的普通梯度下降。
+
+<h2 id="research">比较算法时，把状态定义一并带上</h2>
+
+论文提供经典位移形式，文档明确实现差异；当前二次函数、根的闭式分析、基线比较和恢复测试为原创，没有复现论文的深网络实验。可继续读[SGD](/zh/catalogue/?q=sgd#sgd)、[Nesterov加速](/zh/catalogue/?q=nesterov#nesterov)与[权重衰减](/zh/catalogue/?q=weight-decay#weight-decay)。

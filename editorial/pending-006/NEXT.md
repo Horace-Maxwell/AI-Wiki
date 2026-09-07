@@ -1,3 +1,7 @@
+# 当前续做位置：第6批已完成
+
+全站300主题/600正文；本批50篇均完成记录范围内的写作、翻译和单AI技术检查。下一批见[第7批续做](../pending-007/NEXT.md)。以下保留本批历次编辑记录，不作为当前待办。
+
 # 第6批续做
 
 首四篇已出版，全站254主题/508正文，第6批4/50。下一组按docs/batches/006.json：semi-supervised-learning、survival-analysis、learning-to-rank、active-learning。

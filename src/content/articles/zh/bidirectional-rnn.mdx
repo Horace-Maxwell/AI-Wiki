@@ -1,0 +1,123 @@
+---
+{"topic":"bidirectional-rnn","locale":"zh","title":"双向循环网络：把两个方向对齐","description":"执行完整双向递推，核对未来信息、端点摘要与输入雅可比。","kind":"concept","level":"intermediate","sources":["d2l-bidirectional-rnn","dl-recurrent-networks"],"version":1,"review":"checked","reviewRecord":"bidirectional-rnn","reviewedAt":"2026-09-06","reviewMethod":"Codex single-agent authored technical review: cited primary-source scope, explicit assumptions, original calculations and counterexamples, runnable tests and bilingual review; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">读到后半句，前半句才明白</h2>
+
+英语句子“The seal was damaged”里的seal，可能是海豹，也可能是封口。后半句常常能消除歧义。如果标注系统先拿到整句话，再逐词回答，利用后文很合理；如果必须在下一个词到来前回答，能用的信息就不同了。
+
+[D2L第10.4节](https://d2l.ai/chapter_recurrent-modern/bi-rnn.html)用两套独立参数的递推构造双向层，将输出按原位置对齐后拼接。[《深度学习》第10.3节](https://www.deeplearningbook.org/contents/rnn.html)把两个时间方向放进同一预测图。关键在于输出可以使用哪些输入，而不只是图中箭头多了一倍。
+
+<h2 id="theory">反着计算，再按原位置放回</h2>
+
+在位置0和T+1设置零边界状态。两个方向各用一个标量单元：
+
+$$
+\overrightarrow h_t=\tanh(a_fx_t+r_f\overrightarrow h_{t-1}+b_f),\qquad
+\overleftarrow h_t=\tanh(a_bx_t+r_b\overleftarrow h_{t+1}+b_b).
+$$
+
+正向按1、2、…、T计算，反向按T、…、2、1计算。这里“反向”指对逆序输入进行前向求值，既不是反向传播，也没有求导，更不是让物理时间倒流。训练时仍要分别穿过这两条计算链求导。
+
+反向状态必须存回产生它的输入位置。如果把逆序计算所得列表直接与正向列表拼接，会把位置t与T+1−t错配。令z为逐位置特征，s为整段序列的端点摘要；向量层的输入宽度为D、单向状态宽度为H，则：
+
+$$
+z_t=[\overrightarrow h_t,\overleftarrow h_t],\qquad
+s=[\overrightarrow h_T,\overleftarrow h_1],\qquad
+P=2(HD+H^2+H).
+$$
+
+P计算两个独立方向的转移参数，每个方向使用一个合并偏置；输出头另算。整段摘要取正向T处和反向1处状态。最后一行逐位置特征取的却是反向T处状态，它只处理了最后一个输入。这两种对象都可以使用，但表达的内容不同。
+
+程序还传播每个状态对所有输入的导数。正向敏感度满足：
+
+$$
+\frac{\partial\overrightarrow h_t}{\partial x_j}
+=(1-\overrightarrow h_t^2)\left(a_f\mathbf1_{j=t}
++r_f\frac{\partial\overrightarrow h_{t-1}}{\partial x_j}\right).
+$$
+
+指示函数仅在j=t时为1。边界敏感度为零；反向导数把上一状态换成下一状态，使用反向参数。正向状态对未来输入的导数为零，反向状态对更早输入的导数为零。因此，拼接状态可以同时依赖两侧。某组参数下导数恰好为零，不等于网络结构保证这种独立性。
+
+<h2 id="implementation">改最后一个输入，观察第一个输出</h2>
+
+下面是完整的Python 3.12 / NumPy 1.26.4程序，计算两套独立参数的标量tanh递推、对齐输出、整段端点摘要及完整输入雅可比。空序列无法提供这里定义的端点摘要，因此明确拒绝。
+
+```python
+import numpy as np
+
+
+def birnn(sequence,forward=(.5,.25,0),backward=(-.4,.5,.1)):
+    x=np.array(sequence,dtype=np.float64,copy=True)
+    weights=np.array([forward,backward],dtype=np.float64)
+    if x.ndim!=1 or not 1<=len(x)<=32:raise ValueError('one to 32 scalar inputs required')
+    if weights.shape!=(2,3):raise ValueError('each direction needs input weight, recurrent weight, bias')
+    if not np.isfinite(x).all() or not np.isfinite(weights).all():raise ValueError('finite inputs and weights required')
+    if np.any(np.abs(x)>8) or np.any(np.abs(weights)>8):raise ValueError('magnitude limit is 8')
+    n=len(x);states=np.zeros((n,2));jac=np.zeros((n,2,n))
+    for direction,order in enumerate((range(n),range(n-1,-1,-1))):
+        a,r,b=weights[direction];h=0.;sensitivity=np.zeros(n)
+        for t in order:
+            h=float(np.tanh(a*x[t]+r*h+b))
+            sensitivity=r*sensitivity
+            sensitivity[t]+=a
+            sensitivity*=1-h*h
+            states[t,direction]=h
+            jac[t,direction]=sensitivity
+    endpoints=np.array([states[-1,0],states[0,1]])
+    return states,endpoints,jac
+
+
+if __name__=='__main__':
+    x=[1,0,-1,2];states,endpoints,jac=birnn(x)
+    changed,_,_=birnn([1,0,-1,3])
+    print('aligned states:',np.round(states,9).tolist())
+    print('whole-sequence endpoints:',np.round(endpoints,9).tolist())
+    print('last aligned row:',np.round(states[-1],9).tolist())
+    print('change in first row from future input:',np.round(changed[0]-states[0],9).tolist())
+    print('first-row input Jacobian:',np.round(jac[0],9).tolist())
+```
+
+实际输出：
+
+```text
+aligned states: [[0.462117157, -0.199726768], [0.115018028, 0.195104093], [-0.4392051, 0.195275608], [0.711491872, -0.604367777]]
+whole-sequence endpoints: [0.711491872, -0.199726768]
+last aligned row: [0.711491872, -0.604367777]
+change in first row from future input: [0.0, -0.022216411]
+first-row input Jacobian: [[0.393223866, 0.0, 0.0, 0.0], [-0.384043687, -0.184712416, -0.088834429, -0.028193364]]
+```
+
+只改变最后一个输入，第一个正向特征不动，反向特征改变。这直接检验了信息可达性。打印的两种摘要还暴露另一种错误：把最后一行误当成两个方向都已读完整段序列的结果。
+
+标量前向计算需要O(T)工作；保留所有输入敏感度需要O(T²)时间和内存，这是额外审计成本，不是普通推理的要求。对H维状态、D维输入，普通双向求值需要O(T(HD+H²))工作，保留对齐输出需要O(TH)内存。本例没有拟合分类器。
+
+<h2 id="limitations">预测时，信息必须已经存在</h2>
+
+离线序列标注可以把整段已观测序列作为输入。自回归的下词预测若让反向编码器看到待预测词，就把答案泄漏进了输入。打乱样本、按时间划分训练集与测试集，都不能消除单个样本内部的这种泄漏。
+
+预测任务并非一律不能用双向网络：编码器可以双向读取一段已经完整观测的历史窗口，再预测更晚的目标。边界是预测发生的时刻。流式应用若等整段结束才回答，就要付出延迟；有限前瞻窗口或分块模型改变了可用上下文，需要单独评测。
+
+补齐后的尾部不会自动被反向递推忽略。必须明确每条序列的真实终点、重置政策与对齐方式。本例只处理一条完整序列，没有填充、掩码、堆叠层或外部传入状态。两个方向也不保证准确率提高；这需要任务、训练以及可用信息一致的公平对照。
+
+<h2 id="exercises">追踪信息走过的路径</h2>
+
+1. 反向递推就是自动微分的反向传播吗？
+
+**答案1：** 不是。它是按逆时间顺序访问输入的前向求值。
+
+2. 整段序列的端点摘要应该取哪个反向状态？
+
+**答案2：** 原位置1的状态，此时反向递推已处理全部输入。
+
+3. 能否双向读取昨天完整的测量序列，再预测明天？
+
+**答案3：** 可以，前提是预测截止时刻所有编码器输入都已可得，预处理也没有混入目标信息。
+
+4. 为什么改最后一个输入会影响第一个反向状态？
+
+**答案4：** 反向递推最先处理最后一个输入，再把其影响逐步带到位置1。
+
+<h2 id="research">方向规定了信息边界</h2>
+
+两篇教材章节提供双向计算的定义；端点对照、敏感度审计和截止时刻例子为原创，没有复制上游代码或复现训练榜单。可继续读[RNN](/zh/wiki/rnn/)的状态传递与[BPTT](/zh/wiki/bptt/)的训练梯度；组合二者前，应先分清“反向”的两种含义。
