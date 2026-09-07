@@ -1,3 +1,15 @@
+# 第9批10/50：人物与机构
+
+当前410主题/820正文、773来源、157事件；356个Python程序不变。全版仍缺590主题、143事件、200实质论文导读及深化。四思想专题各6节/4练习和原创表格；哲学主张、反对意见与实测分开。
+
+下一组按docs/batches/009.json：mccarthy、minsky、newell-simon、rosenblatt、shannon、wiener、pearl、hinton、lecun、bengio、feifei-li、sutton-barto等人物，再机构。尚未为本组之后的人物写稿。可复用既有原论文，人物篇重点生涯、实际贡献、合作及历史语境，不能把算法正文换标题凑数。
+
+本组作者/tmp/aiwiki_author_009b_1.py至4.py与polish/stage/record已执行，不重跑。冻结稿在本目录，正式导航与SHA另存。证据/tmp/aiwiki-009b-*；Fodor原刊分两扫描文件30+39页，已读限定原页，原先仅摘要的来源/审校保留。Reiter.PS.Z要大写Z，Ghostscript安全转换22页，公式8原图核对Poss和一致性；不把OCR当数学原文。Searle40页含同行评论，Dennett观点单独归属；图灵核读Oxford托管2004转录21页，非原刊扫描。Wilson只核限定段落，Brooks无中央表征不等于无内部状态。
+
+工作目录/tmp/ai-wiki-recovery-20260906；预览4323、静态4322。Astro check与build串行，构建完再跑链接/浏览器。新时间线7事件只增不改旧记录。完整CI必须对应本组最终HEAD；此前308442f/CI34115723078已成功。
+
+以下保留上一组记录：
+
 # 第9批6/50：思想争论与人物机构继续
 
 当前406主题/812正文、768来源、150事件；356个Python程序不变。第1–8批400主题原稿/正式稿/程序全部保留。全版仍缺594主题、150事件、200实质论文导读及深化。

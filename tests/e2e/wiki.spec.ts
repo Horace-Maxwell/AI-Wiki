@@ -3405,3 +3405,48 @@ test('batch-nine institutions histories preserve bilingual boundaries, teaching 
   await expect(page).toHaveURL(/\/en\/wiki\/ai-europe-history\/$/);
   expect(errors).toEqual([]);
 });
+
+test('batch-nine debates preserve bilingual boundaries, teaching tables and dated evidence', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string,string][] = [["symbolic-connectionist-debate", "这个编码丢掉了角色区别"], ["chinese-room", "仅执行程序是否足以产生理解"], ["frame-problem-history", "明确的持续性与作用完整性说明"], ["embodied-cognition-history", "它仍可能储存状态并使用设计好的控制策略"]];
+  for (const [slug, answer] of cases) {
+    await page.setViewportSize({width:1536,height:1024});
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await page.getByRole('radio',{name:answer,exact:true}).check();
+    await page.getByRole('button',{name:'检查答案',exact:true}).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await page.setViewportSize({width:390,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/zh/wiki/${slug}/$`));
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    if (true) {
+      await expect(page.locator('.article-prose table tbody tr')).toHaveCount(['frame-problem-history','embodied-cognition-history'].includes(slug)?3:2);
+      await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      await page.screenshot({path:`/tmp/ai-wiki-${slug}-mobile.png`});
+    }
+  }
+  for(const lang of ['zh','en']) {
+    await page.goto(`/${lang}/history/`);
+    await expect(page.locator('#physical-symbol-hypothesis-paper-1976 [data-date-precision="month"]')).toContainText('1976-03');
+    for(const [id,date] of [['chinese-room-target-article-1980','1980'],['wilson-six-embodiment-claims-2002','2002']]) await expect(page.locator(`#${id} [data-date-precision="year"]`)).toContainText(date);
+  }
+  await page.goto('/zh/');
+  await page.getByRole('button',{name:'搜索百科',exact:true}).click();
+  await page.getByRole('textbox',{name:'搜索词',exact:true}).fill('中文房间');
+  await page.locator('.search-results a[href="/zh/wiki/chinese-room/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/chinese-room\/$/);
+  await page.goto('/en/');
+  await page.getByRole('button',{name:'Search encyclopedia',exact:true}).click();
+  await page.getByRole('textbox',{name:'Search query',exact:true}).fill('Subsumption');
+  await page.locator('.search-results a[href="/en/wiki/embodied-cognition-history/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/embodied-cognition-history\/$/);
+  expect(errors).toEqual([]);
+});

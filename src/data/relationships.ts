@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "embodied-cognition-history": [],
+  "frame-problem-history": [],
+  "chinese-room": [],
+  "symbolic-connectionist-debate": [],
   "ai-europe-history": [],
   "ai-china-history": [],
   "ai-funding-history": [],
@@ -406,6 +410,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["embodied-cognition-history", "embodied-evaluation"],
+  ["embodied-cognition-history", "robotics-overview"],
+  ["frame-problem-history", "frames-scripts"],
+  ["frame-problem-history", "classical-planning"],
+  ["chinese-room", "chatgpt-history"],
+  ["chinese-room", "embodied-cognition-history"],
+  ["chinese-room", "turing-test"],
+  ["symbolic-connectionist-debate", "neurosymbolic-ai"],
+  ["symbolic-connectionist-debate", "distributed-representations"],
+  ["symbolic-connectionist-debate", "connectionism"],
   ["ai-europe-history", "ai-china-history"],
   ["ai-europe-history", "lighthill"],
   ["ai-europe-history", "prolog"],
