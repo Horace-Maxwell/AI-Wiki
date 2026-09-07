@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "disentanglement": ["representation-learning", "equivariant-networks"],
+  "siamese-networks": ["backpropagation", "metric-learning"],
+  "triplet-loss": ["metric-learning", "backpropagation"],
+  "metric-learning": ["knn", "eigenvalues"],
+  "predictive-coding": ["bayes-theorem", "gradient-descent"],
+  "masked-autoencoders": ["autoencoders", "backpropagation"],
+  "dino": ["byol", "softmax"],
+  "vicreg": ["barlow-twins", "covariance-correlation"],
   "barlow-twins": ["covariance-correlation", "backpropagation"],
   "simsiam": ["backpropagation", "byol"],
   "byol": ["backpropagation", "representation-learning"],
@@ -350,6 +358,28 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["disentanglement", "autoencoders"],
+  ["disentanglement", "ica"],
+  ["disentanglement", "unsupervised-learning"],
+  ["siamese-networks", "knn"],
+  ["siamese-networks", "simsiam"],
+  ["triplet-loss", "knn"],
+  ["triplet-loss", "contrastive-learning"],
+  ["triplet-loss", "siamese-networks"],
+  ["metric-learning", "contrastive-learning"],
+  ["metric-learning", "siamese-networks"],
+  ["metric-learning", "triplet-loss"],
+  ["predictive-coding", "autoencoders"],
+  ["predictive-coding", "infonce"],
+  ["predictive-coding", "energy-based-networks"],
+  ["masked-autoencoders", "dino"],
+  ["masked-autoencoders", "denoising-autoencoders"],
+  ["masked-autoencoders", "vision-transformers"],
+  ["dino", "vision-transformers"],
+  ["dino", "self-distillation"],
+  ["vicreg", "dino"],
+  ["vicreg", "byol"],
+  ["vicreg", "contrastive-learning"],
   ["barlow-twins", "contrastive-learning"],
   ["simsiam", "simclr"],
   ["simsiam", "barlow-twins"],

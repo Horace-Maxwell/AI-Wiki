@@ -1,0 +1,121 @@
+---
+{"topic": "dino", "locale": "zh", "title": "DINO", "description": "逐步计算视图配对、教师目标、中心与移动平均，并区分 DINO 的不同版本。", "kind": "concept", "level": "intermediate", "sources": ["dino-2021-v2", "dinov2-2023-v1", "dinov3-2025-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+学生只看图像的一小块，教师能看到同一场景的更大范围。没有人告诉它们类别，但它们需要给出一致的概率向量。DINO 用这样的安排进行自监督学习，名称来自“无标签自蒸馏”。教师不接收损失的反向梯度，而是通过学生参数的指数移动平均更新。[Emerging Properties in Self-Supervised Vision Transformers — arXiv v2](https://arxiv.org/pdf/2104.14294v2)
+
+向量的各维是学出来的输出单元，并不是事先列好的动物类别。只有不同图像还能得到有意义的不同输出，一致性才有用。DINO 用教师的逐维中心、较尖锐的教师分布和多视图裁剪来调节训练。
+
+下面用三个小型向量视图算清 2021 年原始机制，再介绍 DINOv2、DINOv3 的位置。后续版本包含额外的训练与规模化工作，给这个小程序换个名称并不能复现它们。
+
+<h2 id="theory">定义与推导</h2>
+
+用 $u_t,u_s$ 表示教师与学生的 logits；中心 $c$ 每个输出维度有一个值；两个温度均为正。只有教师做中心化：
+
+$$
+p_t=\operatorname{softmax}((u_t-c)/\tau_t),\qquad p_s=\operatorname{softmax}(u_s/\tau_s).
+$$
+
+本例有两个全局视图、一个局部视图。教师只处理全局视图，学生处理全部三个。排除完全相同的全局视图配对，剩下 4 组有方向的教师—学生组合，每组含相同的 3 个底层样本。交叉熵对组合与样本取平均，教师目标停止梯度：
+
+$$
+L=-\frac1{|\mathcal P|N}\sum_{(g,v)\in\mathcal P}\sum_{i,k}\operatorname{sg}(p_{t,ik}^{g})\log p_{s,ik}^{v},\qquad \frac{\partial H_i}{\partial u_{s,ik}}=\frac{p_{s,ik}-p_{t,ik}}{\tau_s}.
+$$
+
+右侧导数对应尚未进行外层平均的单个样本。程序将各组合的 $X_v^\top(p_s-p_t)/(N\tau_s)$ 相加，再除以 4。学生更新后，再更新教师参数与中心。中心使用此前已经算好的、**旧教师在两个全局视图上的原始 logits**：
+
+$$
+\theta_t^+=m\theta_t+(1-m)\theta_s^+,\qquad c^+=\beta c+(1-\beta)\frac1{2N}\sum_{g=1}^{2}\sum_i u_{t,i}^{g}.
+$$
+
+本例设 $m=0.9$、$\beta=0.8$、$\tau_s=0.5$、$\tau_t=0.2$，用于教学计算，不是原训练日程。中心化为不同输出维度减去不同的值；若只是给某行统一减一个标量，softmax 完全不变。原始 DINO 的视图排除、停止梯度与更新顺序见论文第 3 节、算法 1。[Emerging Properties in Self-Supervised Vision Transformers — arXiv v2](https://arxiv.org/pdf/2104.14294v2)
+
+<figure style={{margin:"24px 0"}}>
+<img src="/examples/representation-methods/dino/zh.svg" alt="第一个全局视图的教师概率实算值，共用0至1色阶。输出单元是学习坐标，不是预先给定的语义类别；本次小型训练使单样本输出变尖锐。" width="700" height="480" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+<figcaption>第一个全局视图的教师概率实算值，共用0至1色阶。输出单元是学习坐标，不是预先给定的语义类别；本次小型训练使单样本输出变尖锐。</figcaption>
+</figure>
+
+<h2 id="implementation">动手计算</h2>
+
+程序使用 NumPy 1.26.4，权重是 2×3 线性矩阵，并非 Vision Transformer。在 CPython 3.12.4 下，以 0.03 学习率更新 150 步，随目标变化的损失从 0.749139160 降到 0.121499467。各样本的教师输出变尖锐，批次平均仍接近每维三分之一，平均熵约为 0.012123172。这些数据只描述构造批次，不能证明语义分割或迁移准确率。教师每步变化，因此整段损失轨迹也不是在优化一个目标固定的函数。
+
+```python
+import numpy as np
+
+
+def views():return [np.array(x,dtype=float) for x in ([[1,.1],[.1,1],[-.9,-.7]],[[.9,-.1],[-.1,.9],[-.8,-.8]],[[.8,0],[0,.8],[-.7,-.5]])]
+
+
+def softmax(x):
+    z=x-x.max(axis=-1,keepdims=True);e=np.exp(z);return e/e.sum(axis=-1,keepdims=True)
+
+
+def targets(teacher,center):return [softmax((x@teacher-center)/.2) for x in views()[:2]]
+
+
+def objective(student,frozen_targets):
+    crops=views();loss=0.;gradient=np.zeros_like(student);pairs=0
+    for ti,target in enumerate(frozen_targets):
+        for si,x in enumerate(crops):
+            if ti==si:continue
+            logits=x@student/.5;maximum=logits.max(axis=1,keepdims=True);logp=logits-maximum-np.log(np.exp(logits-maximum).sum(axis=1,keepdims=True));p=np.exp(logp);loss-=np.mean(np.sum(target*logp,axis=1));gradient+=x.T@(p-target)/(.5*len(x));pairs+=1
+    return loss/pairs,gradient/pairs,pairs
+
+
+def step(student,teacher,center,rate=.03):
+    frozen=targets(teacher,center);loss,g,pairs=objective(student,frozen);raw_mean=np.concatenate([x@teacher for x in views()[:2]]).mean(axis=0)
+    new_student=student-rate*g;new_teacher=.9*teacher+.1*new_student;new_center=.8*center+.2*raw_mean
+    return new_student,new_teacher,new_center,loss
+
+
+def initial():return np.array([[.4,-.2,.1],[-.1,.5,-.3]])
+
+
+if __name__=='__main__':
+    s=initial();t=s.copy();c=np.zeros(3);start=objective(s,targets(t,c))[0]
+    for _ in range(150):s,t,c,loss=step(s,t,c)
+    p=np.concatenate(targets(t,c));print('DINO-style loss before/after',round(start,9),round(objective(s,targets(t,c))[0],9),'center',c.round(9).tolist());print('teacher mean probabilities',p.mean(axis=0).round(9).tolist(),'mean entropy',round(float(-np.mean(np.sum(p*np.log(p),axis=1))),9))
+    s=np.zeros((2,3));z=objective(s,targets(s,np.zeros(3)));print('uniform stationary loss',round(z[0],9),'gradient norm',float(np.linalg.norm(z[1])),'cross-view pairs',z[2])
+```
+
+```text
+DINO-style loss before/after 0.74913916 0.121499467 center [0.01975189, 0.066152346, -0.069237569]
+teacher mean probabilities [0.333235839, 0.333127933, 0.333636228] mean entropy 0.012123172
+uniform stationary loss 1.098612289 gradient norm 0.0 cross-view pairs 4
+```
+
+<h2 id="limitations">什么时候会失效</h2>
+
+中心化与锐化针对不同的退化输出，但不是普适的收敛证明。把学生、教师权重和中心都设为零，所有输出均匀，损失为 $\log 3$，学生梯度恰好为零。程序保留这个反例，而不是用重新随机初始化把它藏起来。
+
+裁剪也可能删掉一致性所需的证据。如果局部视图只有空白天空，全局视图却包含自行车，要求两者保留完全相同的实例信息就不合理。增强规则决定了模型会受到怎样的奖励。
+
+计算量取决于学生裁剪数与两次教师前向传播。在线性输入维度 d、输出 K 维时，每个视图的投影量为 $O(NdK)$，实际骨干网络另计。教师不用保留反向计算图，但参数与前向计算仍有成本。检查停止梯度时，有限差分必须固定教师目标；若扰动学生后又通过它重算教师目标，就在检查另一个导数。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 为什么是 4 组视图组合？
+
+**答案1：** 每个教师全局视图都监督另一个全局视图和局部视图，即 2×2。
+
+2. 三维输出均匀时损失是多少？
+
+**答案2：** 交叉熵为 log(3)，约 1.098612289；若目标也均匀，学生梯度为零。
+
+3. 减去每行均值能实现教师中心吗？
+
+**答案3：** 不能。行内统一平移会在 softmax 中抵消；DINO 用批次统计维护逐输出维度的向量。
+
+4. 中心更新使用哪个教师？
+
+**答案4：** 使用参数更新前旧教师已经算出的原始 logits，对全局视图取平均。
+
+<h2 id="research">来源与延伸</h2>
+
+原始 DINO 提供本章计算的自蒸馏机制。DINOv2（2023）围绕整理后的图像数据、稳定训练与规模扩展完善方案，也将大模型蒸馏为较小模型。“无监督”描述预训练方式，不代表所有下游评测都不需要标签。[Emerging Properties in Self-Supervised Vision Transformers — arXiv v2](https://arxiv.org/pdf/2104.14294v2)；[DINOv2: Learning Robust Visual Features without Supervision — arXiv v1](https://arxiv.org/pdf/2304.07193v1)
+
+DINOv3 的 arXiv 首版提交于 **2025-08-13**，早于百科的 2026-09-04 事实截点。报告提出 Gram anchoring，应对长时间训练中稠密特征退化的问题，并包含规模化和训练后处理工作。这些是报告提出的贡献，本章线性示例没有实现它们。[DINOv3 — arXiv v1](https://arxiv.org/abs/2508.10104v1)
+
+继续读 [BYOL](/zh/wiki/byol/)，比较向量回归目标；再读 [VICReg](/zh/catalogue/?q=vicreg#vicreg)，理解显式方差、协方差正则化。评估 DINO 系列时，应记录确切版本、权重、裁剪规则、骨干是否冻结或微调，以及下游用了哪些标签。

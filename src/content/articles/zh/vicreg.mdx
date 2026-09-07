@@ -1,0 +1,103 @@
+---
+{"topic":"vicreg","locale":"zh","title":"VICReg","description":"让视图保持一致，也让表示保留变化：推导并检验三项正则化。","kind":"concept","level":"intermediate","sources":["vicreg-2022-v3","barlow-twins-2021"],"version":1,"review":"checked","reviewRecord":"vicreg","reviewedAt":"2026-09-07","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+同一辆自行车的两张照片，表示应该相近。可如果所有照片都输出同一个向量，这条要求也能完美满足，表示却没用了。VICReg 再加两条要求：每一维在不同样本间要有变化，不同维度不要靠协方差重复传递信息。三项损失各管一件事。Bardes、Ponce 和 LeCun 在 ICLR 2022 发表了这一方法。[VICReg: Variance-Invariance-Covariance Regularization for Self-Supervised Learning — arXiv v3](https://arxiv.org/pdf/2105.04906v3)
+
+把一个批次想成班级测量表：两次测量应当一致，但不能给每个学生填同一行，也不该让几列只是反复记录同一个量。这并不意味着某列一定对应“年龄”或“车轮”。数值分散和语义明确是两回事。
+
+下面从一个可手算的批次推导完整梯度，明确样本方差的分母，再检查一个容易被漏掉的边界：常数表示的方差罚项很大，梯度却可能恰好为零。
+
+<h2 id="theory">定义与推导</h2>
+
+设两个视图的表示为 $A,B\in\mathbb R^{N\times d}$，且 $N>1$。先减去每列均值。这里采用样本协方差，在平方根内加 $\epsilon=10^{-4}$，标准差下限设为 1：
+
+$$
+C(X)=\frac{X_c^\top X_c}{N-1},\qquad \sigma_j(X)=\sqrt{C_{jj}(X)+\epsilon},\qquad X_c=X-\mathbf1\bar X.
+$$
+
+一致性项对所有元素取平均；方差项对两个分支取平均；协方差项把两个分支相加。这是本例明确采用的归一化约定，不能不看这些系数就照搬论文中的权重。
+
+$$
+\begin{aligned}I&=\frac{\|A-B\|_F^2}{Nd},& V&=\frac1{2d}\sum_{X\in\{A,B\}}\sum_j[1-\sigma_j(X)]_+,\\ K&=\frac1d\sum_{X\in\{A,B\}}\sum_{j\ne k}C_{jk}(X)^2,& L&=25I+25V+K.\end{aligned}
+$$
+
+对分支 A 求导。减均值会产生中心化算子，但中心化后的列和为零，最终表达式可以简化。用 $C_{\rm off}$ 表示将协方差对角线清零后的矩阵：
+
+$$
+\nabla_A L=\frac{50(A-B)}{Nd}-\frac{25}{2d(N-1)}A_c\operatorname{diag}\!\left(\frac{\mathbf1[\sigma_j(A)<1]}{\sigma_j(A)}\right)+\frac{4A_c C_{\rm off}(A)}{(N-1)d}.
+$$
+
+B 分支的一致性梯度符号相反，其余两项用 B 自己的统计量。在铰链折点，程序选取零次梯度。共享线性编码器满足 $A=XW,B=YW$，因此参数梯度是 $X^\top\nabla_A L+Y^\top\nabla_B L$。稠密协方差计算量为 $O(Nd^2)$，额外存储为 $O(d^2)$。分布式实现还必须交代统计量来自单卡批次还是全局批次，两者对应不同目标。三项正则化来自原论文，本例的具体尺度以上式为准。[VICReg: Variance-Invariance-Covariance Regularization for Self-Supervised Learning — arXiv v3](https://arxiv.org/pdf/2105.04906v3)
+
+<h2 id="implementation">动手计算</h2>
+
+使用 CPython 3.12.4、NumPy 1.26.4。四行正交符号模式组成第一个视图，对各维缩放后得到第二个视图。9 个共享权重以 0.003 学习率更新 600 步，损失从 15.934080915 降到 0.159309453；三项未加权值约为 0.006270174、0、0.002555108。这只是一个构造批次上的优化，没有图像数据，也没有下游评测。
+
+```python
+import numpy as np
+
+
+def loss_gradient(a,b):
+    a,b=np.asarray(a,dtype=float),np.asarray(b,dtype=float)
+    if a.ndim!=2 or a.shape!=b.shape or not 2<=len(a)<=16 or not 1<=a.shape[1]<=8 or not np.isfinite(a).all() or not np.isfinite(b).all():raise ValueError('Use matching finite batches with at least two rows.')
+    n,d=a.shape;invariance=float(np.mean((a-b)**2));ga=50*(a-b)/(n*d);gb=-ga;variance=0.;covariance=0.
+    for x,g in ((a,ga),(b,gb)):
+        centered=x-x.mean(axis=0);std=np.sqrt(np.sum(centered**2,axis=0)/(n-1)+1e-4);variance+=.5*np.mean(np.maximum(0,1-std));g-=25*centered*(std<1)/(2*d*(n-1)*std)
+        cov=centered.T@centered/(n-1);np.fill_diagonal(cov,0);covariance+=np.sum(cov**2)/d;g+=4*centered@cov/((n-1)*d)
+    return 25*invariance+25*variance+covariance,ga,gb,np.array([invariance,variance,covariance])
+
+
+def views():
+    x=np.array([[1.,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]])
+    return x,x*np.array([1.1,.9,1.05])
+
+
+def train(steps=600):
+    a,b=views();w=.3*np.array([[1.,.3,0],[.1,1,.2],[.3,-.1,1]]);start=loss_gradient(a@w,b@w)[0]
+    for _ in range(steps):loss,ga,gb,parts=loss_gradient(a@w,b@w);w-=.003*(a.T@ga+b.T@gb)
+    return w,start,loss_gradient(a@w,b@w)
+
+
+if __name__=='__main__':
+    w,start,(end,ga,gb,parts)=train();a,b=views();print('VICReg-style objective before/after',round(start,9),round(end,9),'unweighted invariance/variance/covariance',parts.round(9).tolist());print('view-A sample standard deviations',np.std(a@w,axis=0,ddof=1).round(9).tolist())
+    c=np.ones((4,3));loss,ga,gb,parts=loss_gradient(c,c);print('constant objective',loss,'gradient norms',float(np.linalg.norm(ga)),float(np.linalg.norm(gb)))
+```
+
+```text
+VICReg-style objective before/after 15.934080915 0.159309453 unweighted invariance/variance/covariance [0.006270174, 0.0, 0.002555108]
+view-A sample standard deviations [1.009271848, 1.11470797, 1.001057148]
+constant objective 24.749999999999996 gradient norms 0.0 0.0
+```
+
+<h2 id="limitations">什么时候会失效</h2>
+
+当两个批次都是完全相同的常数时，加稳定项后的标准差为 0.01，目标值因此是 24.75。但所有中心化元素为零，两个分支的梯度也都为零。“惩罚坍塌”不等于“梯度下降一定能离开精确坍塌的驻点”。初始化和训练动态仍然重要。
+
+批次大小也有约束：中心化协方差的秩最多为 $N-1$。如果 $d>N-1$，就不可能同时让所有维度方差非零、两两协方差为零。即使尚未触及这个秩限制，小批次的统计量也可能很不稳定。
+
+协方差罚项只约束二阶矩。零协方差不等于独立，方差非零也不等于表示有用。可以对照 [Barlow Twins](/zh/wiki/barlow-twins/)：它把跨视图相关矩阵推向单位阵，VICReg 则分别约束视图内部的协方差。两者都需要选择保留任务信息的数据增强。[Barlow Twins: Self-Supervised Learning via Redundancy Reduction](https://proceedings.mlr.press/v139/zbontar21a/zbontar21a.pdf)
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 为什么拒绝只有一行的批次？
+
+**答案1：** 样本协方差分母 N−1 为零。
+
+2. 计算 epsilon 为 0.0001 时常数批次的罚项。
+
+**答案2：** 标准差均为 0.01；I=K=0，V=0.99，L=24.75。
+
+3. 3 个中心化样本能否有 4 个不相关且非常数的维度？
+
+**答案3：** 不能。协方差秩最多为 2，而四维正对角协方差秩为 4。
+
+4. 怎样检查共享编码器的梯度？
+
+**答案4：** 逐个扰动共享权重，重新计算两个分支。只改变一个分支检查的是另一个函数。
+
+<h2 id="research">来源与延伸</h2>
+
+读 VICReg 的损失定义时，把归一化系数一起写下来；再看 Barlow Twins 的跨视图相关目标，辨认哪些统计量真正连接两个视图。本例没有负样本、目标教师或停止梯度分支。扩展实验时，分别改变批次大小和表示维度，并分别报告方差、协方差与下游准确率。[VICReg: Variance-Invariance-Covariance Regularization for Self-Supervised Learning — arXiv v3](https://arxiv.org/pdf/2105.04906v3)；[Barlow Twins: Self-Supervised Learning via Redundancy Reduction](https://proceedings.mlr.press/v139/zbontar21a/zbontar21a.pdf)

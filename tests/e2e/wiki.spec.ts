@@ -1300,6 +1300,71 @@ test('regularized autoencoders and self-supervised learning experiments preserve
   expect(errors).toEqual([]);
 });
 
+test('representation learning, masked reconstruction and metric experiments preserve bilingual reading and executable examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["vicreg", "它仍可能是零梯度驻点", 3], ["dino", "减去逐输出维度的中心向量", 3], ["masked-autoencoders", "在可见图块处", 3], ["predictive-coding", "为固定观测更新 r 和 s", 3], ["metric-learning", "不同输入的距离可能为零", 3], ["triplet-loss", "4", 3], ["siamese-networks", "两路输入使用同一套编码器参数", 3], ["disentanglement", "与所选坐标块的对齐变差", 3]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    if (await page.locator('.article-prose figure img').count()) {
+      const chart = page.locator('.article-prose figure img');
+      await chart.scrollIntoViewIfNeeded();
+      await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    }
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    if (await page.locator('.article-prose figure img').count()) {
+      const chart = page.locator('.article-prose figure img');
+      await chart.scrollIntoViewIfNeeded();
+      await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    }
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'vicreg') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-vicreg-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'masked-autoencoders') {
+      await page.locator('figure img').scrollIntoViewIfNeeded();
+      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await expect.poll(() => page.locator('figure img').evaluate((img: HTMLImageElement) => img.currentSrc)).toContain('zh-mobile.svg');
+      await page.screenshot({ path: '/tmp/ai-wiki-masked-autoencoders-mobile.png' });
+    }
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('VICReg');
+  await page.locator('.search-results a[href="/zh/wiki/vicreg/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/vicreg\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/barlow-twins/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/barlow-twins\/$/);
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('2020');
+  await page.getByLabel('事件类型', { exact: true }).selectOption('research');
+  await page.getByLabel('技术方向', { exact: true }).selectOption('vision');
+  await expectHistory(page, 2020, 'vision', 'research');
+  const event = page.locator('#dinov3-preprint-2025');
+  await expect(event.locator('[data-date-precision="day"]')).toHaveText('2025-08-13 · 精度: 日');
+  await event.getByRole('link', { name: 'DINOv3 首版预印本提交', exact: true }).click();
+  await expect(page).toHaveURL(/#dinov3-preprint-2025$/);
+  await page.goto('/en/history/#dinov3-preprint-2025');
+  await expect(page.locator('#dinov3-preprint-2025 [data-date-precision="day"]')).toHaveText('2025-08-13 · Precision: day');
+  await page.locator('#dinov3-preprint-2025 a[href="/en/wiki/dino/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/dino\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

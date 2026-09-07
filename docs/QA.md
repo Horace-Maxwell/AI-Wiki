@@ -808,3 +808,17 @@ Notebook真实内核与GPU真实设备证据的范围详见`research/005-computi
 - 实际查看1536px InfoNCE首屏和390px Barlow Twins图表页：标题/导航/正文/公式无遮挡，图和图注明确；另查看三张中文计算图。InfoNCE实时预览4323返回HTTP200，应用打开请求返回queued，未声称已前置。
 - 相对25ff2f664795ab7b39299e29270e8f89b81a2a5a，2213旧跟踪文件全保留，680旧正文及6草稿字节一致，340旧审校、641旧来源、82事件与旧目标/别名/关系保全。正式新稿导航和SHA已同步，冻结原稿/程序/输出/检查保留；正式清单按实际本批检查范围修正，未篡改旧审校对象。
 - 日志/tmp/aiwiki-007f-{freeze,render,integrate,math,code,types,unit-prose,build,links,e2e,release,preserve}.log，三组双语图和数据/生成器入仓；项目继续保持静态离线构建。
+
+350主题提交bf24bc4094d47a0b4c846134baaef85f039d7989的GitHub运行34084294211已实查completed/success，headSha一致；私有仓库属性isPrivate=true再次核验。
+
+## 2026-09-07 第8批首组：358主题
+
+- 八个新主题/十六正文、十一新来源、一条DINOv3日精度事件，累计358/716、664来源、83事件。第8批written8/technicallyChecked8/reviewPending0/remaining42；全版缺642主题、217事件、200实质论文导读及深化。AI检查不冒充独立人工或第二代理审校。
+- 新增32项检查：有限差分、VICReg样本统计/共享路径、DINO固定目标和EMA/center顺序、MAE39参数及隐藏输入隔离、预测编码独立最小二乘、PSD投影、三元组可行间隔、孪生双路径、解耦的坐标敏感度与变换后的作用。16稿严格MDX/KaTeX编译通过。
+- 全站1097数学检查、347个Python程序、53单元测试通过；Astro 71文件零错误/警告/提示，文案扫描通过。审校记录直接绑定正式两语SHA和图表依赖，程序测试只读正式MDX。
+- 完整静态构建786页面，Pagefind索引716正文；全部内部链接/锚点及2510显示公式通过。整版门禁按预期失败，structuralErrors为空，不把未完成清单当作成功交付。
+- 75项真实Chrome浏览器检查通过（报告1.0m）。新增组覆盖八篇语言切换、六锚点、公式、知识问答、图像加载、390px无横向溢出、VICReg搜索与Barlow正文跳转、DINOv3历史筛选/日精度/分享及英文文章关联。
+- 实际查看1536px VICReg首屏和390px MAE图表。桌面目录/标题/正文/公式清楚；初版三栏图手机数字偏小，新增使用相同数值JSON的纵向手机SVG，并更新正式MDX的picture source和SHA。此纯展示修改后重新完整构建、检查链接/2510公式，并通过受影响八篇浏览器组（1项，5.8s），实查currentSrc为zh-mobile.svg。未重复执行未改动的算法检查。
+- 三组双语计算图实看；DINO概率、MAE填补、指定基底Jacobian解释均与程序一致。额外两幅手机SVG及生成器保留。MAE实时预览http://127.0.0.1:4323/zh/wiki/masked-autoencoders/返回HTTP200，应用打开请求返回queued，未声称已前置。
+- 相对bf24bc4094d47a0b4c846134baaef85f039d7989，2324旧跟踪文件全部保留，700旧正式正文和6旧草稿字节一致，350旧审校、653旧来源、82旧事件与旧关系/别名/目标保全。原Desktop路径未覆盖，工作树仍为/tmp/ai-wiki-recovery-20260906。
+- 日志/tmp/aiwiki-008a-{integrate,render,math,code,types,unit-prose,build,links,e2e,mobile-build,mobile-links,mobile-e2e,release,preserve}.log。冻结稿/程序/输出/四项测试、双语图片/数值与再生脚本已保留；内容构建不依赖在线抓取。

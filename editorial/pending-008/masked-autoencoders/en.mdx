@@ -1,0 +1,116 @@
+---
+{"topic": "masked-autoencoders", "locale": "en", "title": "Masked autoencoders", "description": "Trace visible-only encoding, restored patch positions and hidden-pixel gradients in a four-patch model.", "kind": "concept", "level": "intermediate", "sources": ["masked-autoencoders-2022", "stacked-denoising-autoencoders-2010"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Start with the problem</h2>
+
+Cover three quarters of a picture and ask a model to reconstruct the missing part. A successful answer must use relationships between what remains and what was hidden. A masked autoencoder makes this a pretraining task: the encoder sees only visible patches, while a decoder restores the full patch layout and predicts pixels. The original MAE uses an asymmetric Transformer encoder–decoder. [Masked Autoencoders Are Scalable Vision Learners](https://openaccess.thecvf.com/content/CVPR2022/papers/He_Masked_Autoencoders_Are_Scalable_Vision_Learners_CVPR_2022_paper.pdf)
+
+There are two separate masks to track. The **input mask** decides what the encoder may see. The **loss mask** decides which predictions receive direct supervision. If hidden pixels accidentally reach the encoder, the task leaks its answer. If the loss is computed only on hidden patches, the visible-patch decoder outputs are not directly trained to match their pixels.
+
+We will build a four-patch model with both masks visible in the code. Its tiny decoder mixes tokens by a mean rather than attention; it illustrates data flow and gradients, not the accuracy or speed of the paper's Vision Transformer.
+
+<h2 id="theory">Definitions and derivation</h2>
+
+Let $V$ be visible patch IDs and $M$ the complementary hidden set. Each patch $x_i$ has $p$ pixel values. Gather $x_i$ only for $i\in V$, append its known position indicator, and encode it. Restore the original order before decoding:
+
+$$
+h_i=\tanh([x_i,\operatorname{onehot}(i)]E)\ (i\in V),\qquad t_i=\begin{cases}h_i&i\in V,\\m&i\in M.\end{cases}
+$$
+
+Here $m$ is one shared learned mask vector, not a separate hidden image measurement. Give the decoder its own learned positions $r_i$. Our mean-mixing decoder and hidden-pixel objective are:
+
+$$
+\bar t=\frac1P\sum_i t_i,\qquad a_i=\tanh(t_i+\bar t+r_i),\qquad \hat x_i=a_iD,\qquad L=\frac1{|M|p}\sum_{i\in M}\|\hat x_i-x_i\|_2^2.
+$$
+
+The mask removes direct pixel gradients at visible outputs, but does not block the encoder gradient. Let $g_i$ be the gradient after the decoder's tanh derivative. Mean mixing sends every output's signal to every input token:
+
+$$
+\frac{\partial L}{\partial\hat x_i}=\frac{2\mathbf1[i\in M](\hat x_i-x_i)}{|M|p},\qquad g_i=\left(\frac{\partial L}{\partial\hat x_i}D^\top\right)\odot(1-a_i^2),\qquad \frac{\partial L}{\partial t_j}=g_j+\frac1P\sum_i g_i.
+$$
+
+Sum hidden-token gradients into the shared mask vector; send visible-token gradients through the encoder; sum the outer products for $D$. The program averages over four images and all four possible single-visible-patch masks: 16 cases. It evaluates an exact finite mask expectation, rather than drawing new random masks each step. The original paper likewise restores positions and evaluates masked-pixel MSE, but uses Transformer blocks and also studies normalized-pixel targets. [Masked Autoencoders Are Scalable Vision Learners](https://openaccess.thecvf.com/content/CVPR2022/papers/He_Masked_Autoencoders_Are_Scalable_Vision_Learners_CVPR_2022_paper.pdf)
+
+<figure style={{margin:"24px 0"}}>
+<img src="/examples/representation-methods/masked-autoencoders/en.svg" alt="Four two-pixel patches, with only patch 2 visible. Gray marks hidden input, not zero-valued pixels. The filled result keeps the observed visible pixels and predicts only hidden patches; all panels share the same −0.8 to 1 color scale." width="700" height="480" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+<figcaption>Four two-pixel patches, with only patch 2 visible. Gray marks hidden input, not zero-valued pixels. The filled result keeps the observed visible pixels and predicts only hidden patches; all panels share the same −0.8 to 1 color scale.</figcaption>
+</figure>
+
+<h2 id="implementation">Run the calculation</h2>
+
+Run with CPython 3.12.4 and NumPy 1.26.4. Each constructed image has four two-pixel patches. One visible patch gives a 75% masking ratio. The 39 parameters comprise an 18-parameter encoder, a three-entry shared mask, 12 decoder positions and a six-parameter output map. With 1,800 steps at rate 0.05, hidden-pixel MSE falls from 0.430531732 to 0.002074965. The printed example shows raw decoder predictions, including the unsupervised visible output. For a displayed reconstruction, keep the actual visible patch and fill only hidden patches.
+
+```python
+import numpy as np
+
+
+def initial():return np.random.default_rng(7).normal(0,.2,39)
+
+
+def unpack(theta):return theta[:18].reshape(6,3),theta[18:21],theta[21:33].reshape(4,3),theta[33:39].reshape(3,2)
+
+
+def predict(patches,visible,theta,cache=False):
+    patches=np.asarray(patches,dtype=float);ids=np.asarray(visible,dtype=int)
+    if patches.shape!=(4,2) or not 1<=len(ids)<=3 or len(set(ids.tolist()))!=len(ids) or np.any(ids<0) or np.any(ids>=4):raise ValueError('Use four two-pixel patches and 1..3 unique visible patch IDs.')
+    e,mask,pos,d=unpack(theta);features=np.c_[patches[ids],np.eye(4)[ids]];encoded=np.tanh(features@e);tokens=np.tile(mask,(4,1));tokens[ids]=encoded;hidden=np.tanh(tokens+tokens.mean(axis=0)+pos);prediction=hidden@d
+    return (prediction,(features,encoded,tokens,hidden,ids)) if cache else prediction
+
+
+def objective(theta):
+    e,mask,pos,d=unpack(theta);loss=0.;gradient=np.zeros(39);count=0
+    offsets=np.array([[-.3,.1],[-.1,-.1],[.1,.2],[.3,-.2]])
+    for signal in ([ -.8,-.4],[-.4,.7],[.5,-.6],[.8,.6]):
+        patches=np.array(signal)+offsets
+        for visible in range(4):
+            pred,(features,encoded,tokens,hidden,ids)=predict(patches,[visible],theta,True);masked=np.ones(4,dtype=bool);masked[ids]=False;error=(pred-patches)*masked[:,None];loss+=np.sum(error**2)/6;gp=2*error/6;gd=hidden.T@gp;gh=(gp@d.T)*(1-hidden**2);gt=gh+gh.sum(axis=0)/4;ge=features.T@(gt[ids]*(1-encoded**2));gm=gt[masked].sum(axis=0);gradient+=np.r_[ge.ravel(),gm,gh.ravel(),gd.ravel()];count+=1
+    return loss/count,gradient/count
+
+
+def train(steps=1800):
+    theta=initial();start=objective(theta)[0]
+    for _ in range(steps):theta-=.05*objective(theta)[1]
+    return theta,start,objective(theta)[0]
+
+
+if __name__=='__main__':
+    t,start,end=train();patches=np.array([.5,-.6])+np.array([[-.3,.1],[-.1,-.1],[.1,.2],[.3,-.2]]);out=predict(patches,[2],t);print('masked pixel MSE before/after',round(start,9),round(end,9));print('visible IDs',[2],'encoded tokens',1,'decoder tokens',4,'prediction',out.round(6).tolist())
+    corrupted=patches.copy();corrupted[[0,1,3]]+=100;print('hidden-input leakage discrepancy',float(np.max(np.abs(predict(corrupted,[2],t)-out))))
+```
+
+```text
+masked pixel MSE before/after 0.430531732 0.002074965
+visible IDs [2] encoded tokens 1 decoder tokens 4 prediction [[0.192277, -0.388868], [0.403135, -0.589391], [2.017513, -2.040388], [0.816682, -0.702959]]
+hidden-input leakage discrepancy 0.0
+```
+
+<h2 id="limitations">When the method fails</h2>
+
+The visible patch in the printed example is actually $[0.6,-0.4]$, yet the decoder predicts roughly $[2.02,-2.04]$ there. That is consistent with the declared hidden-only loss. It would be misleading to silently score those visible predictions as if they had received the same supervision.
+
+A low training reconstruction error does not establish a useful recognition representation. A decoder can exploit simple image regularities, and pixel MSE averages ambiguous possibilities. Evaluate the encoder on a separate task and held-out data; do not use hidden values to construct its input.
+
+With $P$ patches and visible fraction $v$, a real attention encoder's token-pair term depends on $(vP)^2$, but projections, feed-forward layers and the decoder still cost computation. One quarter of the tokens does not prove a measured sixteenfold speedup. Our mean decoder is linear in token count at fixed widths and is not an attention timing benchmark. Compare [denoising autoencoders](/en/wiki/denoising-autoencoders/), whose loss need not be restricted to the corrupted positions. [Stacked Denoising Autoencoders: Learning Useful Representations in a Deep Network with a Local Denoising Criterion](https://www.jmlr.org/papers/volume11/vincent10a/vincent10a.pdf)
+
+<h2 id="exercises">Exercises with answers</h2>
+
+1. Why does changing hidden input pixels leave predictions unchanged?
+
+**Answer 1:** The encoder gathers only visible IDs; hidden values appear as targets only inside the loss.
+
+2. How many values enter the loss for one mask?
+
+**Answer 2:** Three hidden patches times two pixels: six. The MSE divides by six.
+
+3. Can the encoder learn when visible-output loss is zero?
+
+**Answer 3:** Yes. Its token affects the shared token mean and therefore hidden outputs.
+
+4. What should a completed picture show at visible locations?
+
+**Answer 4:** The observed pixels; only hidden locations need decoder predictions. Report raw-output evaluation separately if desired.
+
+<h2 id="research">Sources and next steps</h2>
+
+Read Section 3 of MAE for visible-only encoding, shared mask tokens and the inverse permutation. Then compare the corruption/reconstruction distinction in stacked denoising autoencoders. Extend this example by withholding an entire latent signal during training, enumerating its masks at evaluation, and comparing against a mean-pixel predictor. That tests generalization rather than how well 39 parameters fit four constructed images. [Masked Autoencoders Are Scalable Vision Learners](https://openaccess.thecvf.com/content/CVPR2022/papers/He_Masked_Autoencoders_Are_Scalable_Vision_Learners_CVPR_2022_paper.pdf); [Stacked Denoising Autoencoders: Learning Useful Representations in a Deep Network with a Local Denoising Criterion](https://www.jmlr.org/papers/volume11/vincent10a/vincent10a.pdf)
