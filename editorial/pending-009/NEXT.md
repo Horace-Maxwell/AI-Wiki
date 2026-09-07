@@ -1,3 +1,15 @@
+# 第9批33/50：领域历史与研究方法五题完成
+
+当前433主题/866正文、816来源、201事件；历史卷75题均有双语正文，356Python程序未变。全版还缺567主题、99事件、200实质论文导读及深化。完成计数仍不等于独立专家审校；整版未完成。
+
+下一组：temporal-planning、automated-theorem-proving、program-synthesis、inductive-logic-programming、common-sense-reasoning，再image-formation、image-filtering、edges-corners、sift、hog、optical-flow、image-classification、lenet、alexnet、vgg、inception、resnet。算法篇需真实程序与对应数学检查；下一组尚未研究或写稿。
+
+本组009f五份作者脚本、prepare、stage、integrate、finalize、record已执行，不要重跑覆盖冻结稿。研究范围见docs/research/009-field-histories-and-method.md。1952语音仅核出版方提交Crossref摘要，出版社全文未读；Rabiner/Papert按限定页OCR；Cohen仅1982版；GAN/Gatys/LDM/Whisper只核摘要与版本，不采用宏观性能宣传。三个例子保留源版本和日期动作差异。正式稿及冻结稿已在仓库，临时材料不是唯一交付。
+
+先读AGENTS.md和docs/governance/README.md，按任务补规范；工作目录/tmp/ai-wiki-recovery-20260906，实时4323、静态4322，复用标签。Astro check/build串行，最终构建后链接/E2E。上一提交fb9c00866b1681b3f2e4f9ed477e2dd834cbcd43的CI34128740327已success；本次提交需检查自己的CI。AdviceTaker日期纠错与旧材料保留。
+
+以下保留前期记录：
+
 # 第9批28/50：六个研究机构专题完成
 
 当前428主题/856正文、804来源、189事件；356Python程序未变。全版还缺572主题、111事件、200实质论文导读及深化。六机构各六节、四练习与原创表格，组织、研究与治理证据分别记录。

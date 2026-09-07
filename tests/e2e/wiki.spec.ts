@@ -3584,3 +3584,48 @@ test('batch-nine research institutions preserve bilingual boundaries, teaching t
   await expect(page).toHaveURL(/\/en\/wiki\/stanford-ai-lab\/$/);
   expect(errors).toEqual([]);
 });
+
+test('batch-nine field histories preserve bilingual boundaries, teaching tables and dated evidence', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string,string][] = [["neural-translation-history", "6.6"], ["speech-recognition-history", "50%"], ["computer-vision-history", "3"], ["ai-art-history", "6"], ["ai-historical-method", "同一底层计划，不是发布完成证据"]];
+  for (const [slug, answer] of cases) {
+    await page.setViewportSize({width:1536,height:1024});
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await page.getByRole('radio',{name:answer,exact:true}).check();
+    await page.getByRole('button',{name:'检查答案',exact:true}).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await page.setViewportSize({width:390,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/zh/wiki/${slug}/$`));
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    if (true) {
+      await expect(page.locator('.article-prose table tbody tr')).toHaveCount(slug==='computer-vision-history'?2:slug==='ai-historical-method'?4:3);
+      await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      await page.screenshot({path:`/tmp/ai-wiki-${slug}-mobile.png`});
+    }
+  }
+  for(const lang of ['zh','en']) {
+    await page.goto(`/${lang}/history/`);
+    for(const [id,date] of [['papert-summer-vision-memo-1966','1966-07-07'],['cohen-drawing-talk-1982','1982-12-17'],['seq2seq-first-preprint-2014','2014-09-10']]) await expect(page.locator(`#${id} [data-date-precision="day"]`)).toContainText(date);
+    await expect(page.locator('#davis-spoken-digits-paper-1952 [data-date-precision="month"]')).toContainText('1952-11');
+  }
+  await page.goto('/zh/');
+  await page.getByRole('button',{name:'搜索百科',exact:true}).click();
+  await page.getByRole('textbox',{name:'搜索词',exact:true}).fill('AARON');
+  await page.locator('.search-results a[href="/zh/wiki/ai-art-history/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/ai-art-history\/$/);
+  await page.goto('/en/');
+  await page.getByRole('button',{name:'Search encyclopedia',exact:true}).click();
+  await page.getByRole('textbox',{name:'Search query',exact:true}).fill('source criticism');
+  await page.locator('.search-results a[href="/en/wiki/ai-historical-method/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/ai-historical-method\/$/);
+  expect(errors).toEqual([]);
+});
