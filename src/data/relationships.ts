@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "self-distillation": ["softmax", "cross-entropy", "dino"],
+  "consistency-regularization": ["semi-supervised-learning", "ridge-regression", "jacobian"],
+  "pseudo-labeling": ["semi-supervised-learning", "binary-cross-entropy"],
+  "clustering-self-supervision": ["kmeans", "softmax", "contrastive-learning"],
+  "multiview-learning": ["pca", "svd", "covariance-correlation"],
+  "embedding-evaluation": ["inner-products", "train-test-splits"],
+  "linear-probes": ["representation-learning", "ridge-regression"],
+  "representation-collapse": ["vicreg", "svd"],
   "disentanglement": ["representation-learning", "equivariant-networks"],
   "siamese-networks": ["backpropagation", "metric-learning"],
   "triplet-loss": ["metric-learning", "backpropagation"],
@@ -358,6 +366,24 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["self-distillation", "knowledge-distillation"],
+  ["consistency-regularization", "self-distillation"],
+  ["consistency-regularization", "contractive-autoencoders"],
+  ["pseudo-labeling", "self-distillation"],
+  ["pseudo-labeling", "consistency-regularization"],
+  ["clustering-self-supervision", "representation-collapse"],
+  ["clustering-self-supervision", "pseudo-labeling"],
+  ["clustering-self-supervision", "dino"],
+  ["multiview-learning", "semi-supervised-learning"],
+  ["multiview-learning", "contrastive-learning"],
+  ["multiview-learning", "clustering-self-supervision"],
+  ["embedding-evaluation", "metric-learning"],
+  ["embedding-evaluation", "retrieval-metrics"],
+  ["linear-probes", "train-test-splits"],
+  ["linear-probes", "embedding-evaluation"],
+  ["representation-collapse", "barlow-twins"],
+  ["representation-collapse", "embedding-evaluation"],
+  ["representation-collapse", "linear-probes"],
   ["disentanglement", "autoencoders"],
   ["disentanglement", "ica"],
   ["disentanglement", "unsupervised-learning"],

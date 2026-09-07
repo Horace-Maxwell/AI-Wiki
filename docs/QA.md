@@ -822,3 +822,17 @@ Notebook真实内核与GPU真实设备证据的范围详见`research/005-computi
 - 三组双语计算图实看；DINO概率、MAE填补、指定基底Jacobian解释均与程序一致。额外两幅手机SVG及生成器保留。MAE实时预览http://127.0.0.1:4323/zh/wiki/masked-autoencoders/返回HTTP200，应用打开请求返回queued，未声称已前置。
 - 相对bf24bc4094d47a0b4c846134baaef85f039d7989，2324旧跟踪文件全部保留，700旧正式正文和6旧草稿字节一致，350旧审校、653旧来源、82旧事件与旧关系/别名/目标保全。原Desktop路径未覆盖，工作树仍为/tmp/ai-wiki-recovery-20260906。
 - 日志/tmp/aiwiki-008a-{integrate,render,math,code,types,unit-prose,build,links,e2e,mobile-build,mobile-links,mobile-e2e,release,preserve}.log。冻结稿/程序/输出/四项测试、双语图片/数值与再生脚本已保留；内容构建不依赖在线抓取。
+
+358主题提交72714bf4250d1a72d9e17a26c09468aae6530d71的GitHub运行34087668837已实查completed/success，headSha一致。仓库isPrivate=true再次确认。
+
+## 2026-09-07 第8批第二组：366主题
+
+- 八题/十六正文，新增15来源与一条MTEB日精度事件，累计366主题/732正文、679来源、84事件。第8批written16/technicallyChecked16/reviewPending0/remaining34；全版仍缺634主题、216事件、200实质论文导读及深化，完整门禁不开放。
+- 32项新增计算/结构检查通过。谱和递推对照采用尺度合理的绝对/相对容差；岭探针的平方目标不同于准确率最优，控制任务与简单行置换区分；分级检索增益/分母/并列策略明确；CCA正则化奇异值与普通相关分别核验；SwAV式软边缘、固定目标梯度；伪标签全批分母与确认偏差；16对噪声精确期望；同规模蒸馏九参数梯度与同预算基线均检查。
+- 全站1129项数学检查、355个完整Python程序、53项单元测试通过；Astro检查71文件零错误/警告/提示，文案扫描通过。16新稿严格MDX/KaTeX编译通过。审校为单AI作者技术核验，不冒充独立人工或第二代理。
+- 静态构建802页面，Pagefind两语索引732正文，全部内部链接/锚点及2558显示公式通过。内容结构错误为空，release命令按预期返回未完成；目录、翻译和资料卡不重复计数。
+- 76项真实Chrome浏览器检查通过（报告1.0m）。新增组核验八篇双语切换、六锚点、公式、知识问答、图片加载、390px无横向溢出、MTEB别名搜索与线性探针关联、历史年代/方向/类型筛选、MTEB日精度/分享链接/英文正文跳转。
+- 实际查看1536px嵌入质量评测首屏与390px伪标签图表，标题、目录、正文、公式、刻度与图注清楚，无遮挡或横向页面溢出；三张中文计算图也实看。420px紧凑单图避免手机多栏压缩。实时伪标签预览4323返回HTTP200，应用打开请求为queued，未声称前置。
+- 相对72714bf4250d1a72d9e17a26c09468aae6530d71，2419旧跟踪文件全保留，716旧正式正文及6旧草稿字节一致，358旧审校、664旧来源、83旧事件、旧关系/目标/别名全保留。正式新稿导航与SHA同步；六SVG和数据依赖绑定SHA，冻结原稿、程序、实跑输出及测试保留。
+- Co-training源PDF文本乱码，前3页实际渲染目视后才记录核读；无法下载的伪标签讲义不进入来源。新源版本、日期和细节见research/008-representation-audits.md。图和代码原创，无在线构建依赖。
+- 日志/tmp/aiwiki-008b-{integrate,render,math,code,types,unit-prose,build,links,e2e,release,preserve}.log；plot-representation-audits.py可由冻结程序再生数值及图表。原Desktop路径未改，工作树仍为/tmp/ai-wiki-recovery-20260906。

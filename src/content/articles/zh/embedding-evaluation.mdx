@@ -1,0 +1,118 @@
+---
+{"topic":"embedding-evaluation","locale":"zh","title":"嵌入质量评测","description":"用分级相关性、明确平均方式及表示与索引错误区分，建立小型检索审计。","kind":"engineering","level":"intermediate","sources":["mteb-2022-v1","beir-2021-v1"],"version":1,"review":"checked","reviewRecord":"embedding-evaluation","reviewedAt":"2026-09-07","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+嵌入服务于具体任务。一个擅长聚拢释义句的向量，可能排不好专业查询；高平均分也可能藏着失败的领域。选择模型之前，先确定系统要检索或预测什么、哪些错误更重要，以及拟合阶段允许接触哪些数据。
+
+原始 MTEB 论文区分分类、聚类、句子相似度、检索等任务，不把一个分数当作万能标准。BEIR 跨领域评估检索，说明域内表现强并不一定能迁移。这里把固定论文版本用于方法参考，不将其结果当成当前模型榜单。[MTEB: Massive Text Embedding Benchmark — arXiv v1](https://arxiv.org/pdf/2210.07316v1)；[BEIR: A Heterogenous Benchmark for Zero-shot Evaluation of Information Retrieval Models — arXiv v1](https://arxiv.org/pdf/2104.08663v1)
+
+下面的评估器比较四个查询、六个已有向量的点积与余弦排序，展示范数、分级相关性、领域权重、缺失判断和确定性并列处理的影响。它不运行语言模型，也不复现上述两个基准。
+
+<h2 id="theory">定义与推导</h2>
+
+对查询 q 和文档 d，点积保留向量幅度，余弦则消除幅度。单独给某篇文档乘一个正数，可能改变点积排序，却不改变余弦排序：
+
+$$
+s_{\rm dot}(q,d)=q^\top d,\qquad s_{\rm cos}(q,d)=\frac{q^\top d}{\|q\|_2\|d\|_2}.
+$$
+
+零向量的余弦没有定义，应该拒绝，而不是默默生成 NaN。按分数降序排列，完全并列时按稳定文档 ID 决定顺序；ID 必须唯一，避免同一条结果重复计分。
+
+设 R 为查询的已知正相关集合。Recall 衡量找回多少相关项，截断倒数排名衡量首个命中位置。本例分级 nDCG 明确使用指数增益，并不声称所有基准实现都采用同一增益约定：
+
+$$
+\operatorname{Recall@k}=\frac{|R\cap\operatorname{top}_k|}{|R|},\qquad \operatorname{RR@k}=\begin{cases}1/r_*&r_*\le k,\\0&\text{no hit in top }k,\end{cases}\qquad \operatorname{nDCG@k}=\frac{\sum_{r=1}^{k}(2^{g_r}-1)/\log_2(r+1)}{\operatorname{IDCG@k}}.
+$$
+
+若返回条数不足 k，就只累加实际条数。IDCG 将全部已知正相关等级按理想顺序排列。正相关判断集合为空时，Recall 没有有效分母，理想增益也为零；本评估器返回 `None`，另行报告。这不能证明现实中该查询没有相关文档。
+
+直接对查询取平均，或先按领域平均再汇总，回答的是不同问题：
+
+$$
+\bar m_{\rm query}=\frac1Q\sum_qm_q,\qquad \bar m_{\rm domain}=\frac1G\sum_{g=1}^{G}\frac1{Q_g}\sum_{q\in g}m_q.
+$$
+
+查询平均按查询数量给领域加权；等领域平均则让小领域与大领域获得相同总权重。报告时必须说明选择。BEIR 对排序与分级相关性的讨论支持采用 nDCG，本例 k=2 与增益形式是明确的教学约定。[BEIR: A Heterogenous Benchmark for Zero-shot Evaluation of Information Retrieval Models — arXiv v1](https://arxiv.org/pdf/2104.08663v1)
+
+<h2 id="implementation">动手计算</h2>
+
+使用 CPython 3.12.4、NumPy 1.26.4。三个查询属于领域 A，一个属于 B。一个大范数文档吸引了点积排序的查询。余弦修正了 A 的三个排序，但仍没找对 B 查询。因此，余弦的查询平均 Recall、MRR、nDCG@2 都为 0.75，等领域平均却都为 0.5。点积的查询平均 nDCG@2 约为 0.304089350。本计算没有拟合编码器、调整相关性标签，也没有测量真实文本的速度。
+
+```python
+import numpy as np
+
+DOC_IDS=['d0','d1','d2','d3','d4','d5']
+DOCS=np.array([[1.,0],[.9,.1],[0,1],[.1,.9],[2,2],[-1,0]])
+QUERIES=np.array([[1.,0],[.9,.1],[0,1],[-1,0]])
+JUDGMENTS=[{'d0':2,'d1':1},{'d1':2,'d0':1},{'d2':2,'d3':1},{'d4':1}]
+DOMAINS=['A','A','A','B']
+
+
+def ranking(query,documents,ids,cosine=True):
+    q=np.asarray(query,dtype=float);d=np.asarray(documents,dtype=float)
+    if len(ids)!=len(d) or len(set(ids))!=len(ids) or not np.isfinite(d).all() or not np.isfinite(q).all():raise ValueError('Use finite vectors and unique matching document IDs.')
+    if cosine:
+        norms=np.linalg.norm(d,axis=1);qn=np.linalg.norm(q)
+        if qn==0 or np.any(norms==0):raise ValueError('Cosine similarity needs nonzero vectors.')
+        scores=d@q/(norms*qn)
+    else:scores=d@q
+    return [key for key,score in sorted(zip(ids,scores),key=lambda item:(-item[1],item[0]))]
+
+
+def metrics(order,relevance,k=2):
+    if len(order)!=len(set(order)) or k<1 or any(not np.isfinite(v) or v<0 for v in relevance.values()):raise ValueError('Use unique ranked IDs and positive k.')
+    positives={key for key,value in relevance.items() if value>0}
+    if not positives:return None
+    top=order[:k];hits=[i+1 for i,key in enumerate(top) if key in positives];gains=np.array([2.**relevance.get(key,0)-1 for key in top]);discount=np.log2(np.arange(2,len(top)+2));dcg=float(np.sum(gains/discount));ideal=sorted([2.**v-1 for v in relevance.values() if v>0],reverse=True)[:k];idcg=float(np.sum(np.array(ideal)/np.log2(np.arange(2,len(ideal)+2))))
+    return np.array([len(hits)/len(positives),0. if not hits else 1/hits[0],dcg/idcg])
+
+
+def evaluate(cosine=True):
+    rows=np.array([metrics(ranking(q,DOCS,DOC_IDS,cosine),r) for q,r in zip(QUERIES,JUDGMENTS)]);domain_means=[rows[np.array(DOMAINS)==domain].mean(axis=0) for domain in sorted(set(DOMAINS))];return rows,rows.mean(axis=0),np.mean(domain_means,axis=0)
+
+
+if __name__=='__main__':
+    for cosine in (False,True):
+        rows,micro,macro=evaluate(cosine);print('cosine' if cosine else 'dot product','per-query Recall/MRR/nDCG@2',rows.round(9).tolist());print('query mean',micro.round(9).tolist(),'equal-domain mean',macro.round(9).tolist())
+    print('no positive judgments',metrics(DOC_IDS,{},2),'policy: exclude and report separately, not a measured zero')
+```
+
+```text
+dot product per-query Recall/MRR/nDCG@2 [[0.5, 0.5, 0.521296029], [0.5, 0.5, 0.173765343], [0.5, 0.5, 0.521296029], [0.0, 0.0, 0.0]]
+query mean [0.375, 0.375, 0.30408935] equal-domain mean [0.25, 0.25, 0.202726233]
+cosine per-query Recall/MRR/nDCG@2 [[1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [0.0, 0.0, 0.0]]
+query mean [0.75, 0.75, 0.75] equal-domain mean [0.5, 0.5, 0.5]
+no positive judgments None policy: exclude and report separately, not a measured zero
+```
+
+<h2 id="limitations">什么时候会失效</h2>
+
+相关性标注不完整时，真正有用但未被标注的结果可能受到惩罚。近重复文档可能抬高检索分数，预训练、调参与测试材料重叠也可能让基准变容易，却没有改善目标应用。应把语料版本、查询 ID、相关性文件和划分规则与分数一起保存。
+
+对 M 篇 d 维文档做精确比较，每个查询需要 $O(Md)$，本例完整排序另需 $O(M\log M)$。近似搜索还会引入另一类漏检。条件允许时，先用精确搜索评估表示，再单独测索引的召回与延迟。BM25 是许多文本检索场景应考虑的词法基线；本例只有向量，没有可供运行它的文本。[BEIR: A Heterogenous Benchmark for Zero-shot Evaluation of Information Retrieval Models — arXiv v1](https://arxiv.org/pdf/2104.08663v1)
+
+部署报告应同时包含相关质量指标、内存、编码成本、查询延迟，以及按领域或查询类型拆开的失败。提示词、归一化、分块和池化应使用验证数据选择。MTEB 的任务多样性支持这种评测方式，榜单平均分不能代替用户真实任务的测试。[MTEB: Massive Text Embedding Benchmark — arXiv v1](https://arxiv.org/pdf/2210.07316v1)
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 为什么本例余弦同时得到 0.75 与 0.5 两个合理平均数？
+
+**答案1：** 三个 A 查询各得 1，B 查询得 0；查询平均为 3/4，等领域平均为 (1+0)/2。
+
+2. 文档向量乘以 10，会改变余弦排序吗？
+
+**答案2：** 正数缩放且向量非零时不会，但可能改变点积排序。
+
+3. 本评估器怎样处理空的正相关判断集合？
+
+**答案3：** 返回 None，要求另行报告，不把它称为测得的零召回。
+
+4. 改用近似索引后，还需要什么实验？
+
+**答案4：** 以精确排序为参照测索引召回，并测延迟、内存；不能混淆表示错误与索引错误。
+
+<h2 id="research">来源与延伸</h2>
+
+读 MTEB v1 第 3.2 节的任务协议，以及 BEIR v1 第 4.2 节对分级、位置敏感评测的讨论。复现时保留确切版本，本章指数增益与 k=2 不保证等同于其实现默认值。继续读[线性探针](/zh/wiki/linear-probes/)和目录中的[检索指标](/zh/catalogue/?q=retrieval-metrics#retrieval-metrics)。[MTEB: Massive Text Embedding Benchmark — arXiv v1](https://arxiv.org/pdf/2210.07316v1)；[BEIR: A Heterogenous Benchmark for Zero-shot Evaluation of Information Retrieval Models — arXiv v1](https://arxiv.org/pdf/2104.08663v1)

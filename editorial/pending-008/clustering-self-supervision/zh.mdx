@@ -1,0 +1,123 @@
+---
+{"topic": "clustering-self-supervision", "locale": "zh", "title": "聚类式自监督", "description": "计算平衡软分配与交换视图梯度，区分分配平衡和真正区分样本。", "kind": "concept", "level": "intermediate", "sources": ["deepcluster-2018", "swav-2020"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+没有标签，模型仍可以先把样本分组，再把分组当作临时训练目标。DeepCluster 在当前特征上做 k-means，然后监督模型预测所得聚类 ID；编码器改变，分组也会改变，聚类名称并不自带人类语义。[Deep Clustering for Unsupervised Learning of Visual Features](https://openaccess.thecvf.com/content_ECCV_2018/papers/Mathilde_Caron_Deep_Clustering_for_ECCV_2018_paper.pdf)
+
+SwAV 通过原型分配连接增强视图：一个视图预测另一个视图计算出的分配，同时施加批次级平衡约束。这不要求把每个训练样本当成一个独立命名类别。[Unsupervised Learning of Visual Features by Contrasting Cluster Assignments](https://proceedings.neurips.cc/paper_files/paper/2020/file/70feb62b69f16e0238f741fab228fec2-Paper.pdf)
+
+下面实现小型 SwAV 式计算，使用三个固定原型和四参数编码器。固定原型、不使用图像骨干，是明确的简化；原始 SwAV 联合学习原型与编码器。本章重点是平衡怎么实现、梯度在哪里停止，以及平衡不能保证什么。
+
+<h2 id="theory">定义与推导</h2>
+
+令 $s_{ik}=h_i^\top c_k$ 表示样本 i 与原型 k 的分数。有 B 个样本、K 个原型时，定义软分配矩阵 q，使每行和为 1、每列和为 B/K；熵项让解更平滑：
+
+$$
+\max_{q\ge0}\ \sum_{i,k}q_{ik}s_{ik}+\epsilon H(q),\qquad H(q)=-\sum_{i,k}q_{ik}\log q_{ik},\qquad q\mathbf1_K=\mathbf1_B,\quad q^\top\mathbf1_B=\frac BK\mathbf1_K.
+$$
+
+论文使用转置且总质量为 1 的等价矩阵，本例返回的 q 则是逐样本概率。由指数分数矩阵开始，交替缩放行与列。程序迭代中的 Q 总质量接近 1，最后返回 q=BQ：
+
+$$
+Q_{ik}\propto e^{s_{ik}/\epsilon},\qquad Q_{ik}\leftarrow\frac{Q_{ik}}{B\sum_jQ_{ij}},\qquad Q_{ik}\leftarrow\frac{Q_{ik}}{K\sum_jQ_{jk}},\qquad q=BQ.
+$$
+
+两个缩放式依次作用于当前矩阵。有限次迭代只能近似同时满足两个边缘约束，程序最终归一化行，并检查列残差。epsilon 控制分配平滑程度，tau 则另行控制学生预测分布的温度。
+
+对于 A、B 两个视图，求交换交叉熵的梯度时固定分配：
+
+$$
+L=-\frac1{2B}\sum_{i,k}\left[\operatorname{sg}(q^A_{ik})\log p^B_{ik}+\operatorname{sg}(q^B_{ik})\log p^A_{ik}\right],\qquad p^v_i=\operatorname{softmax}(s^v_i/\tau),\quad \nabla_{s^A_i}L=\frac{p^A_i-q^B_i}{2B\tau}.
+$$
+
+梯度经过固定原型乘法与 tanh 编码器，把共享权重两条路径的贡献相加。参数更新之间重新计算分配。d 维分数计算需要 $O(BKd)$，S 次缩放需要 $O(SBK)$，无需形成 B×B 的两两特征矩阵。这里对应 SwAV 的分配与交换预测机制，架构按前述约定简化。[Unsupervised Learning of Visual Features by Contrasting Cluster Assignments](https://proceedings.neurips.cc/paper_files/paper/2020/file/70feb62b69f16e0238f741fab228fec2-Paper.pdf)
+
+<h2 id="implementation">动手计算</h2>
+
+使用 CPython 3.12.4、NumPy 1.26.4。六个样本在每个原型附近各放两个点。设 epsilon=0.3、tau=0.5，每次平衡迭代 500 次，再以 0.1 学习率更新编码器 150 步。交换损失从 0.914840165 降到 0.144216102，最终各原型软质量约为 2；这次运行的硬 argmax 分配也各有 2 个。硬计数是实际测量结果，不是软平衡必然保证的结论。
+
+```python
+import numpy as np
+
+PROTOTYPES=np.array([[1.,0],[-.5,np.sqrt(3)/2],[-.5,-np.sqrt(3)/2]])
+
+
+def views():
+    x=np.repeat(PROTOTYPES,2,axis=0)+np.tile([[.1,-.15],[-.1,.15]],(3,1));return x,x@np.array([[.9,.1],[-.1,1.1]])
+
+
+def softmax(logits):
+    a=logits-logits.max(axis=1,keepdims=True);e=np.exp(a);return e/e.sum(axis=1,keepdims=True)
+
+
+def assignments(scores,epsilon=.3,steps=500):
+    if scores.ndim!=2 or min(scores.shape)<1 or not np.isfinite(scores).all() or epsilon<=0 or steps<1 or (scores.max()-scores.min())/epsilon>600:raise ValueError('Use a finite score matrix, positive epsilon and positive iteration count.')
+    b,k=scores.shape;q=np.exp((scores-scores.max())/epsilon);q/=q.sum()
+    for _ in range(steps):q*=((1/b)/q.sum(axis=1))[:,None];q*=((1/k)/q.sum(axis=0))[None,:]
+    q*=((1/b)/q.sum(axis=1))[:,None];return b*q
+
+
+def targets(w):return [assignments(np.tanh(x@w)@PROTOTYPES.T) for x in views()]
+
+
+def objective(w,frozen_targets):
+    loss=0.;gradient=np.zeros_like(w)
+    for view,x in enumerate(views()):
+        h=np.tanh(x@w);logits=h@PROTOTYPES.T/.5;p=softmax(logits);target=frozen_targets[1-view];logp=logits-logits.max(axis=1,keepdims=True);logp-=np.log(np.exp(logp).sum(axis=1,keepdims=True));loss-=.5*np.mean(np.sum(target*logp,axis=1));gh=.5*(p-target)@PROTOTYPES/(.5*len(x));gradient+=x.T@(gh*(1-h*h))
+    return float(loss),gradient
+
+
+def initial():return np.array([[.3,1.],[.1,.2]])
+
+
+def train(steps=150):
+    w=initial();start=objective(w,targets(w))[0]
+    for _ in range(steps):w-=.1*objective(w,targets(w))[1]
+    return w,start,objective(w,targets(w))[0]
+
+
+if __name__=='__main__':
+    w,start,end=train();q=targets(w)[0];print('swapped prediction loss',round(start,9),round(end,9),'assignment mass per prototype',q.sum(axis=0).round(9).tolist(),'hard assignment counts',np.bincount(q.argmax(axis=1),minlength=3).tolist())
+    scores=np.tile([2.,0.,0.],(6,1));balanced=assignments(scores);print('biased-score naive counts',np.bincount(scores.argmax(axis=1),minlength=3).tolist(),'balanced row',balanced[0].round(9).tolist(),'soft column masses',balanced.sum(axis=0).round(9).tolist())
+    z=np.zeros((2,2));print('collapsed loss / gradient norm',objective(z,targets(z))[0],float(np.linalg.norm(objective(z,targets(z))[1])))
+```
+
+```text
+swapped prediction loss 0.914840165 0.144216102 assignment mass per prototype [2.0, 2.0, 2.0] hard assignment counts [2, 2, 2]
+biased-score naive counts [6, 0, 0] balanced row [0.333333333, 0.333333333, 0.333333333] soft column masses [2.0, 2.0, 2.0]
+collapsed loss / gradient norm 1.0986122886681093 0.0
+```
+
+<h2 id="limitations">什么时候会失效</h2>
+
+让每个样本都得到相同的偏置分数行 (2,0,0)。普通 argmax 把六个样本全分给第一个原型；平衡后，每个样本得到同一均匀软分配。软质量完全平衡，却没有样本拥有不同的编码。编码器为零时，本例损失为 log(3)，梯度也为零。因此只靠平衡不能证明学到了有意义的区分。
+
+硬分配是额外操作。相同均匀软分配在确定性并列规则下，可能变成全部相同的硬标签。即使 B/K 不是整数，分数分配仍可满足软边缘约束；精确等量的硬划分却可能做不到。这两种论断应分开。
+
+DeepCluster 讨论空聚类与严重不平衡的伪标签，并采用重新分配和平衡策略；SwAV 的熵项与有限批次分配也有各自取舍。它们都不能保证聚类符合下游用户想要的类别。应监测分配熵、原型使用、留出特征与下游质量。[Deep Clustering for Unsupervised Learning of Visual Features](https://openaccess.thecvf.com/content_ECCV_2018/papers/Mathilde_Caron_Deep_Clustering_for_ECCV_2018_paper.pdf)；[Unsupervised Learning of Visual Features by Contrasting Cluster Assignments](https://proceedings.neurips.cc/paper_files/paper/2020/file/70feb62b69f16e0238f741fab228fec2-Paper.pdf)
+
+这里的指数域实现有明确范围：分数范围除以 epsilon 过大时拒绝计算。更大系统应采用数值稳定的缩放或对数域方法，不能把这个小示例当成任意极端输入都可靠的实现。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 软质量相等是否意味着硬 argmax 计数相等？
+
+**答案1：** 不是。相同均匀行的列质量相等，但并列规则可能让所有行都选择第一个原型。
+
+2. 两个样本能给三个原型各分配 2/3 的软质量吗？
+
+**答案2：** 能，每个样本对每个原型给 1/3 概率即可；整数硬分配则无法等量。
+
+3. 视图 A 的梯度使用哪个目标？
+
+**答案3：** 使用从视图 B 得到并停止梯度的分配，不是 A 自己的分配。
+
+4. 本程序是否复现原始 SwAV 训练？
+
+**答案4：** 没有。它固定原型，使用小型 tanh 编码器以及明确的教学温度、迭代次数。
+
+<h2 id="research">来源与延伸</h2>
+
+读 DeepCluster 第 3.2–3.3 节的交替伪标签与退化情况，再读 SwAV 公式 2–5 的交换目标、熵正则分配与缩放。随后比较 [DINO](/zh/wiki/dino/)：它也匹配跨视图分布，但采用动量教师与中心化，而非这里的传输约束。[Deep Clustering for Unsupervised Learning of Visual Features](https://openaccess.thecvf.com/content_ECCV_2018/papers/Mathilde_Caron_Deep_Clustering_for_ECCV_2018_paper.pdf)；[Unsupervised Learning of Visual Features by Contrasting Cluster Assignments](https://proceedings.neurips.cc/paper_files/paper/2020/file/70feb62b69f16e0238f741fab228fec2-Paper.pdf)

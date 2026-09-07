@@ -12,6 +12,7 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "mteb-preprint-2022": ["learning", "language", "evaluation"],
   "dinov3-preprint-2025": ["learning", "vision"],
   "mamba3-preprint-2026": ["learning", "language"],
   "json-rfc8259-2017": ["foundations"],
@@ -95,6 +96,7 @@ type Row = [
   string?,
 ];
 const rows: Row[] = [
+  [2022, "mteb-preprint-2022", "MTEB 首版预印本提交", "MTEB first preprint submitted", "arXiv 首版提交于2022年10月13日。MTEB 将文本嵌入放到分类、聚类、检索等不同任务中评估，提醒读者单一任务成绩不能概括全部用途。此日期指论文提交，不是当前榜单或软件版本。", "The first arXiv version was submitted on 13 October 2022. MTEB evaluates text embeddings across tasks such as classification, clustering and retrieval, illustrating why one task score cannot summarize every use. This dates the paper submission, not a current leaderboard or software version.", ["embedding-evaluation", "representation-learning"], ["mteb-2022-v1"], "research", "2022-10-13"],
   [2025, "dinov3-preprint-2025", "DINOv3 首版预印本提交", "DINOv3 first preprint submitted", "arXiv 记录首版于2025年8月13日提交。报告提出 Gram anchoring，应对长时间训练中稠密特征退化，并介绍规模化视觉表示训练。这是预印本提交日期，不代表代码或产品的发布日期。", "arXiv records the first submission on 13 August 2025. The report introduces Gram anchoring to address dense-feature degradation during long training and describes scaled visual representation training. This is a preprint submission date, not a code or product launch.", ["dino", "self-distillation", "representation-learning"], ["dinov3-2025-v1"], "research", "2025-08-13"],
   [2026, "mamba3-preprint-2026", "Mamba-3首版预印本提交", "Mamba-3 first preprint submitted", "arXiv记录首版于2026年3月16日提交。论文结合指数梯形离散化、复值状态更新及多输入多输出结构，改进状态空间序列建模；此日期指预印本提交，不是代码或产品发布。", "arXiv records the first submission on 16 March 2026. The paper combines exponential-trapezoidal discretization, complex-valued state updates and a multiple-input multiple-output structure for sequence modeling. This is a preprint submission date, not a code or product launch.", ["mamba", "state-space-models", "efficient-architectures"], ["mamba3-2026-v1"], "research", "2026-03-16"],
   [2017, "json-rfc8259-2017", "RFC 8259澄清JSON的互操作约定", "RFC 8259 clarifies JSON interoperability", "RFC 8259于2017年12月发布，说明JSON对象、数组与数值的语法及互操作问题，包括重复成员名与数值精度差异。这是交换格式的修订记录，不是JSON的诞生日；AI数据流程仍需另行规定ID类型、缺失与测量单位。", "Published in December 2017, RFC 8259 specifies JSON objects, arrays and numbers and discusses interoperability issues including duplicate member names and numerical precision. This records a format revision, not the birth of JSON. AI data pipelines still need their own contracts for identity types, missingness and measurement units.", ["data-formats"], ["rfc8259-json"], "systems", "2017-12"],

@@ -1365,6 +1365,70 @@ test('representation learning, masked reconstruction and metric experiments pres
   expect(errors).toEqual([]);
 });
 
+test('representation audits, multi-view and semi-supervised experiments preserve bilingual reading and executable examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["representation-collapse", "它们仍可能只沿一个方向变化", 3], ["linear-probes", "在该协议下，所测读出可以访问标签信息", 3], ["embedding-evaluation", "0.5", 3], ["multiview-learning", "不够，对应行必须是配对观测", 3], ["clustering-self-supervision", "原型软质量平衡，但样本没有被区分", 3], ["pseudo-labeling", "只保留有标签损失与梯度", 3], ["consistency-regularization", "不能，常数预测器也满足", 3], ["self-distillation", "不保证，需要受控评估", 3]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    if (await page.locator('.article-prose figure img').count()) {
+      const chart = page.locator('.article-prose figure img');
+      await chart.scrollIntoViewIfNeeded();
+      await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    }
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    if (await page.locator('.article-prose figure img').count()) {
+      const chart = page.locator('.article-prose figure img');
+      await chart.scrollIntoViewIfNeeded();
+      await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    }
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'embedding-evaluation') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-embedding-evaluation-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'pseudo-labeling') {
+      await page.locator('figure img').scrollIntoViewIfNeeded();
+      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await page.screenshot({ path: '/tmp/ai-wiki-pseudo-labeling-mobile.png' });
+    }
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('MTEB');
+  await page.locator('.search-results a[href="/zh/wiki/embedding-evaluation/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/embedding-evaluation\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/linear-probes/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/linear-probes\/$/);
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('2020');
+  await page.getByLabel('事件类型', { exact: true }).selectOption('research');
+  await page.getByLabel('技术方向', { exact: true }).selectOption('evaluation');
+  await expectHistory(page, 2020, 'evaluation', 'research');
+  const event = page.locator('#mteb-preprint-2022');
+  await expect(event.locator('[data-date-precision="day"]')).toHaveText('2022-10-13 · 精度: 日');
+  await event.getByRole('link', { name: 'MTEB 首版预印本提交', exact: true }).click();
+  await expect(page).toHaveURL(/#mteb-preprint-2022$/);
+  await page.goto('/en/history/#mteb-preprint-2022');
+  await expect(page.locator('#mteb-preprint-2022 [data-date-precision="day"]')).toHaveText('2022-10-13 · Precision: day');
+  await page.locator('#mteb-preprint-2022 a[href="/en/wiki/embedding-evaluation/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/embedding-evaluation\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

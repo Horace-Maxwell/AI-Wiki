@@ -1,0 +1,115 @@
+---
+{"topic": "pseudo-labeling", "locale": "zh", "title": "伪标签学习", "description": "核验置信门控、完整批次损失尺度与单步确认偏差反例。", "kind": "concept", "level": "intermediate", "sources": ["fixmatch-2020", "pseudo-label-confirmation-2019-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+模型给无人标注的样本贴上标签，再用自己的预测训练自己。这可以扩充少量标注数据，也可能把错误变成更强的信念。伪标签学习因此既需要更新规则，也需要检查到底接受了哪些预测。
+
+FixMatch 从弱增强输入生成硬标签，保留足够自信的预测，再要求强增强输入符合这些标签。Arazo 等人分析确认偏差：拟合错误伪标签，会强化原来的错误。其软标签与正则化方法不同于这里实现的硬阈值例子。[FixMatch: Simplifying Semi-Supervised Learning with Consistency and Confidence](https://papers.nips.cc/paper/2020/file/06964dce9addb1c5cb5d6e3d9838f733-Paper.pdf)；[Pseudo-Labeling and Confirmation Bias in Deep Semi-Supervised Learning — arXiv v1](https://arxiv.org/pdf/1908.02983v1)
+
+下面在六个无标签点上计算一次固定目标更新。隐藏的真实类别只用于审计接受的标签，不参与生成目标或梯度。这样可以看见覆盖率与精度的取舍，而不把置信度当成已经校准的正确概率。
+
+<h2 id="theory">定义与推导</h2>
+
+二元分类器通过 sigmoid 输出概率 p，使用更新前的弱视图预测构造硬目标与置信度掩码：
+
+$$
+p_i^w=\sigma((x_i^w)^\top w),\qquad \hat y_i=\mathbf1[p_i^w\ge1/2],\qquad a_i=\mathbf1[\max(p_i^w,1-p_i^w)\ge\tau].
+$$
+
+当前梯度计算固定目标与掩码。若继续自训练，可以下一步重新计算。将有标签 BCE 与强视图掩码 BCE 相加，后者除以**完整无标签批次大小 U**，而非接受的样本数：
+
+$$
+L=\frac1{N_l}\sum_{i\in\mathcal L}\operatorname{BCE}(y_i,p_i)+\frac\lambda U\sum_{i=1}^{U}a_i\operatorname{BCE}(\operatorname{sg}(\hat y_i),p_i^s),\qquad p_i^s=\sigma((x_i^s)^\top w).
+$$
+
+该归一化采用 FixMatch 的无标签批次约定。接受比例下降时，无标签梯度总量自然减小。若改除以接受数，就定义了另一种权重规则，还必须明确全拒绝时的处理。对固定目标和掩码求 sigmoid BCE 导数：
+
+$$
+\nabla_wL=\frac1{N_l}\sum_{i\in\mathcal L}(p_i-y_i)x_i+\frac\lambda U\sum_{i=1}^{U}a_i(p_i^s-\hat y_i)x_i^s.
+$$
+
+程序追加值为 1 的截距坐标，用 `logaddexp(0, logit) − label * logit` 稳定计算 BCE。硬标签选择和门控不接收梯度；有限差分必须复用冻结目标与掩码，才能检查这个导数。弱到强的安排来自论文机制，本例二维扰动不是它的图像增强流水线。[FixMatch: Simplifying Semi-Supervised Learning with Consistency and Confidence](https://papers.nips.cc/paper/2020/file/06964dce9addb1c5cb5d6e3d9838f733-Paper.pdf)
+
+<figure style={{margin:"24px 0"}}>
+<img src="/examples/representation-audits/pseudo-labeling/zh.svg" alt="固定六点教学表上的接受覆盖率与正确比例，阈值按类别等距排列。0.99时没有接受项，精度未定义，因此不画该点。审计真值没有参与生成伪目标。" width="420" height="480" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+<figcaption>固定六点教学表上的接受覆盖率与正确比例，阈值按类别等距排列。0.99时没有接受项，精度未定义，因此不画该点。审计真值没有参与生成伪目标。</figcaption>
+</figure>
+
+<h2 id="implementation">动手计算</h2>
+
+使用 CPython 3.12.4、NumPy 1.26.4。两个有标签点分别锚定两类，另有六个点，其第一坐标有用、第二坐标是干扰。初始权重 (1.5,1,0.1) 由例子给定，没有声称进行过未报告的预热训练。强视图只反转干扰坐标。阈值 0.8 时六个预测全被接受，但仅四个正确；0.9 时接受两个，二者正确；0.99 时全拒绝，审计精度没有定义。以 0.05 步长做一次固定目标更新，损失从 1.105158435 降到 1.085190849。
+
+```python
+import numpy as np
+
+LABELED=np.array([[-1.,0,1],[1,0,1]]);LABELS=np.array([0.,1.])
+WEAK=np.c_[np.array([[-2.,.1],[-1.2,.2],[1.3,-.1],[2.,.2],[-.3,2],[.3,-2]]),np.ones(6)]
+STRONG=WEAK.copy();STRONG[:,1]*=-1
+
+
+def sigmoid(x):return np.exp(-np.logaddexp(0,-x))
+
+
+def pseudo_targets(w,threshold):
+    if not .5<=threshold<=1:raise ValueError('Use a confidence threshold from 0.5 to 1.')
+    probability=sigmoid(WEAK@w);labels=(probability>=.5).astype(float);mask=np.maximum(probability,1-probability)>=threshold;return labels,mask,probability
+
+
+def objective(w,targets,mask,weight=1.):
+    logits=LABELED@w;p=sigmoid(logits);loss=np.mean(np.logaddexp(0,logits)-LABELS*logits);g=LABELED.T@(p-LABELS)/len(LABELED);u=STRONG@w;pu=sigmoid(u);loss+=weight*np.sum(mask*(np.logaddexp(0,u)-targets*u))/len(STRONG);g+=weight*STRONG.T@(mask*(pu-targets))/len(STRONG);return float(loss),g
+
+
+def initial():return np.array([1.5,1.,.1])
+
+
+if __name__=='__main__':
+    w=initial();truth=(WEAK[:,0]>0).astype(float)
+    for threshold in (.5,.8,.9,.95,.99):
+        q,mask,p=pseudo_targets(w,threshold);precision=None if not mask.any() else float(np.mean(q[mask]==truth[mask]));loss,g=objective(w,q,mask);print('threshold',threshold,'accepted',int(mask.sum()),'coverage',float(mask.mean()),'diagnostic precision',precision,'objective',round(loss,9))
+    q,mask,p=pseudo_targets(w,.8);loss,g=objective(w,q,mask);next_w=w-.05*g;print('fixed-target one-step loss',round(loss,9),round(objective(next_w,q,mask)[0],9))
+    x=WEAK[4];p=float(sigmoid(x@w));reinforced=w-.1*(p-1)*x;print('isolated wrong-pseudo-label confidence',round(p,9),round(float(sigmoid(x@reinforced)),9),'true class used only for audit',0)
+```
+
+```text
+threshold 0.5 accepted 6 coverage 1.0 diagnostic precision 0.6666666666666666 objective 1.105158435
+threshold 0.8 accepted 6 coverage 1.0 diagnostic precision 0.6666666666666666 objective 1.105158435
+threshold 0.9 accepted 2 coverage 0.3333333333333333 diagnostic precision 1.0 objective 0.219184097
+threshold 0.95 accepted 1 coverage 0.16666666666666666 diagnostic precision 1.0 objective 0.211086205
+threshold 0.99 accepted 0 coverage 0.0 diagnostic precision None objective 0.202159075
+fixed-target one-step loss 1.105158435 1.085190849
+isolated wrong-pseudo-label confidence 0.83889105 0.849668633 true class used only for audit 0
+```
+
+<h2 id="limitations">什么时候会失效</h2>
+
+最后一个独立计算故意在原视图上强化错误伪标签，对错误类别的置信度从 0.838891050 升至 0.849668633。优化器正确地最小化了给定目标，问题是目标错了。这体现确认偏差的反馈问题，不证明设置置信度阈值就能解决它。[Pseudo-Labeling and Confirmation Bias in Deep Semi-Supervised Learning — arXiv v1](https://arxiv.org/pdf/1908.02983v1)
+
+接受子集可能偏向容易样本或多数类别。应检查各类覆盖与错误模式，而不只看平均置信度。阈值用有标签验证数据调整；教学表的真值列只是审计便利，不是无标签部署数据中现成的信息。
+
+强变换必须保留目标。反转干扰坐标之所以无害，是因为本例类别只取决于第一坐标；反转有用坐标就会让标签失效。分布变化、新类别和系统性模型错误都可能破坏伪标签假设。
+
+U 个无标签样本、d 个模型坐标时，线性更新在有标签计算之外需要 $O(Ud)$。实际神经网络还要算弱、强视图前向与强视图反向。如果接受标签是错的，接受率更高并不自动意味着学习更有效率。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 阈值 0.8 时，覆盖率和审计精度是多少？
+
+**答案1：** 覆盖率 6/6=1，精度 4/6=2/3，置信度本身没有识别出两个错标签。
+
+2. 接受掩码全空时还剩什么？
+
+**答案2：** 只剩有标签损失和梯度；无标签和为零，不发生除以接受数的运算。
+
+3. 有限差分为什么固定伪目标？
+
+**答案3：** 实际更新对学生预测求导，同时固定选出的标签与掩码。
+
+4. 错误伪标签越来越自信，是否一定是梯度实现错了？
+
+**答案4：** 不一定，交叉熵可以正确地强化一个错误的给定目标。
+
+<h2 id="research">来源与延伸</h2>
+
+读 FixMatch 第 2.2 节的完整批次分母与弱到强目标，再读 Arazo 等人第 3.1 节的确认偏差，同时将其软标签方法与本例区分。继续读[一致性正则化](/zh/catalogue/?q=consistency-regularization#consistency-regularization)，检验增强假设究竟要求模型忽略什么。[FixMatch: Simplifying Semi-Supervised Learning with Consistency and Confidence](https://papers.nips.cc/paper/2020/file/06964dce9addb1c5cb5d6e3d9838f733-Paper.pdf)；[Pseudo-Labeling and Confirmation Bias in Deep Semi-Supervised Learning — arXiv v1](https://arxiv.org/pdf/1908.02983v1)
