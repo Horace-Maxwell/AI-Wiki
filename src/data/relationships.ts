@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ai-europe-history": [],
+  "ai-china-history": [],
+  "ai-funding-history": [],
+  "ai-benchmarks-history": [],
+  "ai-hardware-history": [],
+  "open-models-history": [],
   "chatgpt-history": [],
   "foundation-models-history": [],
   "transformer-history": [],
@@ -400,6 +406,25 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ai-europe-history", "ai-china-history"],
+  ["ai-europe-history", "lighthill"],
+  ["ai-europe-history", "prolog"],
+  ["ai-china-history", "ai-benchmarks-history"],
+  ["ai-china-history", "cybernetics-history"],
+  ["ai-funding-history", "ai-china-history"],
+  ["ai-funding-history", "ai-europe-history"],
+  ["ai-funding-history", "fifth-generation"],
+  ["ai-funding-history", "first-ai-winter"],
+  ["ai-benchmarks-history", "alexnet-history"],
+  ["ai-benchmarks-history", "imagenet-history"],
+  ["ai-benchmarks-history", "model-evaluation"],
+  ["ai-hardware-history", "model-evaluation"],
+  ["ai-hardware-history", "alexnet-history"],
+  ["ai-hardware-history", "deep-blue"],
+  ["ai-hardware-history", "lisp-machines"],
+  ["open-models-history", "chatgpt-history"],
+  ["open-models-history", "model-evaluation"],
+  ["open-models-history", "foundation-models-history"],
   ["chatgpt-history", "model-evaluation"],
   ["chatgpt-history", "supervised-finetuning"],
   ["chatgpt-history", "rlhf"],

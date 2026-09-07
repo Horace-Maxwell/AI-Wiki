@@ -3359,3 +3359,49 @@ test('final batch-eight histories preserve bilingual boundaries, teaching tables
   await expect(page).toHaveURL(/\/en\/wiki\/chatgpt-history\/$/);
   expect(errors).toEqual([]);
 });
+
+test('batch-nine institutions histories preserve bilingual boundaries, teaching tables and dated evidence', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string,string][] = [["open-models-history", "该准确模型版本适用的条款"], ["ai-hardware-history", "约快1.82倍"], ["ai-benchmarks-history", "汇总权重变了"], ["ai-funding-history", "重复计算50；总额仍是100"], ["ai-china-history", "一项目标"], ["ai-europe-history", "两个成员国的独立企业"]];
+  for (const [slug, answer] of cases) {
+    await page.setViewportSize({width:1536,height:1024});
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await page.getByRole('radio',{name:answer,exact:true}).check();
+    await page.getByRole('button',{name:'检查答案',exact:true}).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await page.setViewportSize({width:390,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/zh/wiki/${slug}/$`));
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    if (true) {
+      await expect(page.locator('.article-prose table tbody tr')).toHaveCount(slug==='ai-funding-history'?4:['open-models-history','ai-china-history','ai-europe-history'].includes(slug)?3:2);
+      await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      await page.screenshot({path:`/tmp/ai-wiki-${slug}-mobile.png`});
+    }
+  }
+  for(const lang of ['zh','en']) {
+    await page.goto(`/${lang}/history/`);
+    for(const [id,date] of [['china-ai-plan-publication-2017','2017-07-20'],['glue-first-preprint-2018','2018-04-20'],['darpa-ai-next-announced-2018','2018-09-07'],['ec-coordinated-ai-plan-2018','2018-12-07'],['gpt2-final-model-release-2019','2019-11-05'],['osi-osaid-version1-release-2024','2024-10-28']]) await expect(page.locator(`#${id} [data-date-precision="day"]`)).toContainText(date);
+    await expect(page.locator('#esprit-first-programme-1984-1988 [data-date-precision="range"]')).toContainText('1984');
+    await expect(page.locator('#esprit-first-programme-1984-1988 [data-date-precision="range"]')).toContainText('1988');
+  }
+  await page.goto('/zh/');
+  await page.getByRole('button',{name:'搜索百科',exact:true}).click();
+  await page.getByRole('textbox',{name:'搜索词',exact:true}).fill('OSAID');
+  await page.locator('.search-results a[href="/zh/wiki/open-models-history/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/open-models-history\/$/);
+  await page.goto('/en/');
+  await page.getByRole('button',{name:'Search encyclopedia',exact:true}).click();
+  await page.getByRole('textbox',{name:'Search query',exact:true}).fill('ESPRIT');
+  await page.locator('.search-results a[href="/en/wiki/ai-europe-history/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/ai-europe-history\/$/);
+  expect(errors).toEqual([]);
+});
