@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "chatgpt-history": [],
+  "foundation-models-history": [],
+  "transformer-history": [],
+  "alphago-history": [],
   "watson-history": [],
   "deep-learning-revival": [],
   "alexnet-history": [],
@@ -396,6 +400,19 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["chatgpt-history", "model-evaluation"],
+  ["chatgpt-history", "supervised-finetuning"],
+  ["chatgpt-history", "rlhf"],
+  ["foundation-models-history", "chatgpt-history"],
+  ["foundation-models-history", "model-evaluation"],
+  ["foundation-models-history", "pretraining-objectives"],
+  ["foundation-models-history", "transfer-learning"],
+  ["transformer-history", "foundation-models-history"],
+  ["transformer-history", "gpt"],
+  ["transformer-history", "bert"],
+  ["transformer-history", "transformer"],
+  ["alphago-history", "q-learning"],
+  ["alphago-history", "mcts"],
   ["watson-history", "deep-blue"],
   ["watson-history", "rag"],
   ["watson-history", "uncertainty-calibration"],

@@ -3312,3 +3312,50 @@ test('modern milestone histories preserve bilingual boundaries, teaching tables 
   await expect(page).toHaveURL(/\/en\/wiki\/alexnet-history\/$/);
   expect(errors).toEqual([]);
 });
+
+test('final batch-eight histories preserve bilingual boundaries, teaching tables and dated evidence', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string,string][] = [["alphago-history", "人类棋谱示范"], ["transformer-history", "变成四倍"], ["foundation-models-history", "需要适配的共同且不完整的基础"], ["chatgpt-history", "该选定样本上的偏好"]];
+  for (const [slug, answer] of cases) {
+    await page.setViewportSize({width:1536,height:1024});
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await page.getByRole('radio',{name:answer,exact:true}).check();
+    await page.getByRole('button',{name:'检查答案',exact:true}).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await page.setViewportSize({width:390,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/zh/wiki/${slug}/$`));
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    if (true) {
+      await expect(page.locator('.article-prose table tbody tr')).toHaveCount(2);
+      await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      await page.screenshot({path:`/tmp/ai-wiki-${slug}-mobile.png`});
+    }
+  }
+  for(const lang of ['zh','en']) {
+    await page.goto(`/${lang}/history/`);
+    for(const [id,date] of [['alphago-fan-hui-match-2015','2015-10'],['alphago-lee-sedol-match-2016','2016-03']]) {
+      await expect(page.locator(`#${id} [data-date-precision="month"]`)).toContainText(date);
+    }
+    for(const [id,date] of [['foundation-model-report-v1-2021','2021-08-16'],['instructgpt-preprint-2022','2022-03-04'],['chatgpt-research-preview-2022','2022-11-30']]) await expect(page.locator(`#${id} [data-date-precision="day"]`)).toContainText(date);
+  }
+  await page.goto('/zh/');
+  await page.getByRole('button',{name:'搜索百科',exact:true}).click();
+  await page.getByRole('textbox',{name:'搜索词',exact:true}).fill('CRFM');
+  await page.locator('.search-results a[href="/zh/wiki/foundation-models-history/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/foundation-models-history\/$/);
+  await page.goto('/en/');
+  await page.getByRole('button',{name:'Search encyclopedia',exact:true}).click();
+  await page.getByRole('textbox',{name:'Search query',exact:true}).fill('InstructGPT');
+  await page.locator('.search-results a[href="/en/wiki/chatgpt-history/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/chatgpt-history\/$/);
+  expect(errors).toEqual([]);
+});

@@ -12,6 +12,14 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "chatgpt-research-preview-2022": ["language", "learning"],
+  "instructgpt-preprint-2022": ["language", "learning"],
+  "foundation-model-report-v1-2021": ["language", "learning"],
+  "gpt3-few-shot-paper-2020": ["language", "learning"],
+  "bert-naacl-publication-2019": ["language", "learning"],
+  "alphago-zero-paper-2017": ["search", "learning"],
+  "alphago-lee-sedol-match-2016": ["search", "learning"],
+  "alphago-fan-hui-match-2015": ["search", "learning"],
   "watson-jeopardy-contest-2011": ["language", "evaluation"],
   "deepqa-architecture-paper-2010": ["language", "evaluation"],
   "deep-autoencoder-science-2006": ["learning"],
@@ -141,6 +149,14 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2022, "chatgpt-research-preview-2022", "ChatGPT研究预览发布", "The ChatGPT research preview launches", "2022年11月30日公告介绍GPT-3.5系列微调的对话模型、反馈训练及错误和措辞敏感等局限；当时免费预览不是当前价格说明。", "The 30 November announcement introduces a conversational model fine-tuned from the GPT-3.5 series, feedback training and limits including errors and wording sensitivity. The free preview at launch is not a current pricing statement.", ["chatgpt-history"], ["openai-chatgpt-launch-2022"], "systems", "2022-11-30"],
+  [2022, "instructgpt-preprint-2022", "InstructGPT论文提交arXiv", "The InstructGPT paper is submitted to arXiv", "论文研究示范、奖励模型与PPO，评审偏好依赖指定提示分布；这些成绩不能改名为后来ChatGPT的实验结果。", "The paper studies demonstrations, reward models and PPO. Labeler preference depends on the specified prompt distribution; its scores cannot be relabeled as later ChatGPT results.", ["chatgpt-history", "rlhf"], ["ouyang-instructgpt-2022-v1"], "research", "2022-03-04"],
+  [2021, "foundation-model-report-v1-2021", "基础模型报告首版提交arXiv", "The first foundation-model report is submitted to arXiv", "首版将广泛训练、规模与适配能力组织为基础模型概念，强调其共同但不完整的基础角色；不把术语出现当作迁移学习的发明。", "Version 1 organizes broad training, scale and adaptation under the foundation-model concept, emphasizing a shared but incomplete base. The term’s introduction is not the invention of transfer learning.", ["foundation-models-history"], ["bommasani-foundation-models-2021-v1"], "ideas", "2021-08-16"],
+  [2020, "gpt3-few-shot-paper-2020", "GPT-3研究上下文少样本学习", "GPT-3 studies few-shot learning in context", "论文比较零样本、单样本与少样本条件，相关评测不更新梯度；本条按年份记录，正文核读的是七月v4。", "The paper compares zero-, one- and few-shot conditions without gradient updates in those evaluations. This record uses year precision; the reviewed text is July version 4.", ["transformer-history", "foundation-models-history", "chatgpt-history", "gpt"], ["brown-gpt3-2020-v4"], "research"],
+  [2019, "bert-naacl-publication-2019", "BERT论文刊于NAACL会议录", "The BERT paper appears in NAACL proceedings", "2019会议论文说明双向掩码预训练与下游微调；会议录发表与2018年的预印本首次提交分开。", "The 2019 proceedings paper describes bidirectional masked pretraining and downstream fine-tuning. Proceedings publication is distinguished from the preprint’s first submission in 2018.", ["transformer-history", "foundation-models-history", "bert"], ["devlin-bert-naacl-2019"], "research"],
+  [2017, "alphago-zero-paper-2017", "AlphaGo Zero研究自我对弈学习", "AlphaGo Zero studies learning through self-play", "研究使用一个策略与价值共享网络，不用人类棋谱示范或此前快速模拟，但保留规则、设计与搜索；100比0的对手为此前AlphaGo版本。", "The study uses a shared policy–value network without human game demonstrations or earlier fast rollouts, while retaining rules, design and search. The 100–0 opponent is an earlier AlphaGo version.", ["alphago-history"], ["silver-alphago-zero-2017"], "research"],
+  [2016, "alphago-lee-sedol-match-2016", "AlphaGo以4比1战胜李世石", "AlphaGo defeats Lee Sedol 4–1", "三月首尔比赛使用后续版本；不把这一场比赛当作一月Nature论文中的樊麾实验。", "The March match in Seoul uses a subsequent version. It is not the Fan Hui experiment described in the January Nature paper.", ["alphago-history"], ["deepmind-alphago-history", "silver-alphago-zero-2017"], "systems", "2016-03"],
+  [2015, "alphago-fan-hui-match-2015", "AlphaGo赢得与樊麾的正式比赛", "AlphaGo wins its formal match against Fan Hui", "2016年论文报告2015年10月5–9日五局正式比赛，无让子，AlphaGo以5比0获胜。事件保留月份，完整比赛区间写在说明中。", "The 2016 paper reports five formal games on 5–9 October 2015, without handicap, won 5–0 by AlphaGo. The event uses month precision, with the full match interval retained here.", ["alphago-history"], ["silver-alphago-2016"], "systems", "2015-10"],
   [2011, "watson-jeopardy-contest-2011", "Watson在Jeopardy!对抗赛中获胜", "Watson wins the Jeopardy! contest", "IBM历史页记述2011年二月与Brad Rutter、Ken Jennings的比赛。系统使用预先准备的语料，比赛期间不能联网检索。", "IBM’s history records the February 2011 contest against Brad Rutter and Ken Jennings. The system uses a prepared corpus and cannot search the live web during play.", ["watson-history"], ["ibm-watson-jeopardy-history", "ferrucci-deepqa-2010"], "systems", "2011-02"],
   [2010, "deepqa-architecture-paper-2010", "DeepQA架构发表于AI Magazine秋季刊", "The DeepQA architecture appears in AI Magazine’s Fall issue", "原期刊首页标明Fall 2010，描述候选答案、证据评分、合并与置信度估计；与2011年电视比赛分开，亦不把预赛系统配置当作最终硬件。", "The original first page says Fall 2010 and describes candidate answers, evidence scoring, merging and confidence estimation. Publication is separated from the 2011 televised contest and earlier configuration from final hardware.", ["watson-history"], ["ferrucci-deepqa-2010"], "research"],
   [2006, "deep-autoencoder-science-2006", "Science发表深度自编码器降维研究", "Science publishes deep autoencoder dimensionality reduction research", "原期刊页504标明2006年7月28日。论文讨论逐层预训练、展开编码器与解码器、再以反向传播微调；日期不取自同一PDF中的相邻论文。", "Printed page 504 bears 28 July 2006. The article describes layerwise pretraining, unfolding an encoder and decoder, and backpropagation fine-tuning. Dates from an adjacent article in the same PDF are excluded.", ["deep-learning-revival"], ["hinton-salakhutdinov-autoencoders-2006"], "research", "2006-07-28"],

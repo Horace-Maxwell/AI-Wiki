@@ -1,3 +1,15 @@
+# 第8批50/50：转入第9批
+
+当前400主题/800正文、750来源、136事件；356个Python程序与既有实验/项目不变。第8批全部50主题已有正文与如实标注的AI检查；全版仍缺600主题、164事件、200实质论文导读及深化。
+
+下一批使用docs/batches/009.json，先做open-models-history、ai-hardware-history、ai-benchmarks-history、ai-funding-history、ai-china-history、ai-europe-history等历史题，再人物机构、思想争议及视觉算法。尚未为第9批检索；不要将本组论文导读式引用当成200篇实质论文导读。
+
+本组4双语篇有6节/4练习及4张原创教学表。正式集成已执行，不重跑/tmp/aiwiki_author_008h_*、stage或record。原稿和SHA保留本目录。证据在docs/research/008-final-milestones.md；原论文PDF、限定页文本和作者脚本在/tmp/aiwiki-008h-*。工作目录/tmp/ai-wiki-recovery-20260906；预览4323、静态4322；Astro check与build不可并行，共享缓存会冲突。保留Advice Taker第2版纠错及所有旧文/源对象。
+
+前一组992e67d已私有推送，完整CI34111183121成功。下一次提交与CI需另核HEAD，不能沿用这个结果。
+
+以下保留此前记录：
+
 # 第8批46/50：现代AI里程碑续写
 
 当前396主题/792正文、742来源、128事件；356个Python正文程序不变。本组6篇历史主题含双语六节、四组练习、两张原创核算表。全版尚缺604主题、172事件、200实质论文导读及深化。
