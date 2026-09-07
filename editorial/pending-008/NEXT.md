@@ -1,3 +1,17 @@
+# 第8批32/50：进入AI低谷与专家系统浪潮
+
+当前382主题/764正文、716来源、107事件；356个正文Python程序不变。本次8题全部按历史模板完成：Logic Theorist、GPS、Lisp、Advice Taker、ELIZA、Shakey、DENDRAL、MYCIN。第8批32已写/32 AI检查/0待复核/18待写；全版仍缺618主题、193历史事件、200实质论文导读及深化。
+
+下一组：alpac、lighthill、first-ai-winter、expert-systems-boom、fifth-generation、lisp-machines、second-ai-winter、connectionism。尚未检索写作。应优先ALPAC、Lighthill原报告与不同地区/时期的资金和产业记录，不把两次AI低谷简化成单一日期或一句技术失败；专家系统与Lisp机器的商业史需要具体公司/部署证据，不以原型演示替代商用事实。
+
+流程脚本/tmp/aiwiki_008d_common.py、author_008d_1.py至8.py、adjust_008d.py、stage_008d.py、timeline_008d.py、browser_008d.py、record_008d.py与preserve_008d.py供适配。冻结和集成不要重跑；历史稿不需要强塞Python，已有算法测试只在相关内容变化时本地重跑。原稿六锚点、来源核读位置、手工反例、双语与SHA完整保留。两张比较表是原创整理，不是截图。
+
+本轮关键边界：GPS报告初始1958-12-30、修订1959-02-09；LT1956规格与1957JOHNNIAC实跑分开；Lisp1979作者草稿承认贡献归属不全，1960原eq/car域不套用现代方言。Shakey TN323印刷页+10=物理页，实验章81起而非101起；1966–1972项目跨1960/1970筛选都应显示。MYCIN65%=52/80评审判断，70%=7/10多数认可病例，非治愈率。Meta-DENDRAL1976论文实际补读，不把规则形成倒灌进1969性能系统。ELIZA现代CC0重建固定commit，仅核README与许可未运行。
+
+工作树/tmp/ai-wiki-recovery-20260906，实时4323、静态4322，原Desktop目录不要覆盖。最新主线及CI要用精确headSha核验；保全从最新已完成提交开始，旧正文/审校/来源对象保持。Git空白检查排除生成SVG；300事件固定目标不变。
+
+以下保留上一组记录：
+
 # 第8批24/50：转入早期AI系统
 
 当前374主题/748完整正文、697来源、96事件、356已执行Python示例；第8批24已写/24 AI检查/0待复核/26待写。新8题是表示几何与7篇思想史，见docs/research/008-thought-history.md。历史篇没有虚列程序，1个算法篇4项真实测试。

@@ -1489,6 +1489,68 @@ test('thought history and representation geometry preserve bilingual reading and
   expect(errors).toEqual([]);
 });
 
+test('early AI systems preserve bilingual evidence, evaluation denominators and project intervals', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error=>errors.push(error.message));
+  const cases: [string,string][] = [["logic-theorist", "这次搜索在给定条件下没有找到证明"], ["general-problem-solver", "适当表示与领域专用操作符知识"], ["lisp-history", "其结构可以作为数据保存、检查或变换"], ["advice-taker", "一种提议架构及其预期优势"], ["eliza", "生成文字在某些表面方面贴合了互动"], ["shakey", "更新后的观察与对执行的重新判断"], ["dendral", "不能，还必须修复候选生成器的覆盖"], ["mycin", "八十份评审—病例判断中的可接受评价"]];
+  for (const [slug,answer] of cases) {
+    await page.setViewportSize({width:1536,height:1024});
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await page.getByRole('radio',{name:answer,exact:true}).check();
+    await page.getByRole('button',{name:'检查答案',exact:true}).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await page.setViewportSize({width:390,height:844});
+    await page.locator('.article-prose h2').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/zh/wiki/${slug}/$`));
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    if(slug==='mycin'||slug==='dendral') {
+      await expect(page.locator('.article-prose table tbody tr')).toHaveCount(2);
+      await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      if(slug==='mycin') {
+        await expect(page.locator('.article-prose table')).toContainText('52 / 80 = 65%');
+        await expect(page.locator('.article-prose table')).toContainText('7 / 10 = 70%');
+        await page.screenshot({path:'/tmp/ai-wiki-mycin-mobile.png'});
+        await page.setViewportSize({width:1536,height:1024});
+        await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+        await page.screenshot({path:'/tmp/ai-wiki-mycin-desktop.png'});
+      }
+    }
+    await expect(page.locator('astro-error-overlay,.katex-error')).toHaveCount(0);
+  }
+  await page.goto('/zh/history/');
+  await page.getByLabel('事件类型',{exact:true}).selectOption('systems');
+  await page.getByLabel('技术方向',{exact:true}).selectOption('control');
+  for(const decade of ['1960','1970']) {
+    await page.getByLabel('年代筛选').selectOption(decade);
+    await expect(page.locator('#shakey-project-1966-1972')).toBeVisible();
+  }
+  await expect(page.locator('#shakey-project-1966-1972 [data-date-precision="range"]')).toHaveText('1966–1972 · 精度: 年份区间');
+  await page.getByLabel('年代筛选').selectOption('1980');
+  await expect(page.locator('#shakey-project-1966-1972')).toBeHidden();
+  await page.getByLabel('年代筛选').selectOption('1970');
+  await page.locator('#shakey-project-1966-1972 h2 a').click();
+  await expect(page).toHaveURL(/#shakey-project-1966-1972$/);
+  await page.screenshot({path:'/tmp/ai-wiki-shakey-interval-desktop.png'});
+  await page.goto('/en/history/#shakey-project-1966-1972');
+  await expect(page.locator('#shakey-project-1966-1972 [data-date-precision="range"]')).toHaveText('1966–1972 · Precision: year range');
+  await page.locator('#shakey-project-1966-1972 a[href="/en/wiki/shakey/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/shakey\/$/);
+  await page.goto('/zh/');
+  await page.getByRole('button',{name:'搜索百科',exact:true}).click();
+  await page.getByRole('textbox',{name:'搜索词',exact:true}).fill('MYCIN');
+  await page.locator('.search-results a[href="/zh/wiki/mycin/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/mycin\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

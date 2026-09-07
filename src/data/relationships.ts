@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "mycin": [],
+  "dendral": [],
+  "shakey": [],
+  "eliza": [],
+  "advice-taker": [],
+  "lisp-history": [],
+  "general-problem-solver": [],
+  "logic-theorist": [],
   "hebb-history": [],
   "church-lambda-history": [],
   "godel-incompleteness": [],
@@ -374,6 +382,27 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["mycin", "model-evaluation"],
+  ["mycin", "backward-chaining"],
+  ["dendral", "mycin"],
+  ["dendral", "heuristic-search"],
+  ["dendral", "constraint-satisfaction"],
+  ["shakey", "embodied-evaluation"],
+  ["shakey", "robotics-overview"],
+  ["shakey", "strips"],
+  ["eliza", "advice-taker"],
+  ["eliza", "turing-test"],
+  ["eliza", "nlp-overview"],
+  ["advice-taker", "nonmonotonic-reasoning"],
+  ["advice-taker", "frame-problem-history"],
+  ["advice-taker", "ontologies"],
+  ["lisp-history", "recursion-dynamic-programming"],
+  ["lisp-history", "church-lambda-history"],
+  ["general-problem-solver", "htn-planning"],
+  ["general-problem-solver", "strips"],
+  ["logic-theorist", "automated-theorem-proving"],
+  ["logic-theorist", "lisp-history"],
+  ["logic-theorist", "general-problem-solver"],
   ["hebb-history", "mcculloch-pitts"],
   ["hebb-history", "representation-learning"],
   ["hebb-history", "backpropagation"],
