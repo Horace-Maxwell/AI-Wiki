@@ -1032,6 +1032,57 @@ test('adaptive optimizer state and learning-rate schedules preserve bilingual re
   expect(errors).toEqual([]);
 });
 
+test('search budgets and training workflow semantics preserve bilingual reading and executable examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["hyperparameter-search", "验证数据", 3], ["bayesian-optimization", "未查询候选上的期望改进", 3], ["population-based-training", "接收成员先前的计算", 3], ["mixed-precision", "在反向乘法丢失数值之前", 3], ["gradient-accumulation", "各微批次权重质量占总质量的比例", 3], ["activation-checkpointing", "相关前向函数与状态", 3], ["curriculum-learning", "每个检查点都算相同最终目标损失", 3], ["label-smoothing", "是，在1−ε之外还分到ε/K", 3]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    if (await page.locator('.article-prose figure img').count()) {
+      const chart = page.locator('.article-prose figure img');
+      await chart.scrollIntoViewIfNeeded();
+      await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    }
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    if (await page.locator('.article-prose figure img').count()) {
+      const chart = page.locator('.article-prose figure img');
+      await chart.scrollIntoViewIfNeeded();
+      await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    }
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'population-based-training') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-population-based-training-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'activation-checkpointing') {
+      await page.locator('figure img').scrollIntoViewIfNeeded();
+      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await page.screenshot({ path: '/tmp/ai-wiki-activation-checkpointing-mobile.png' });
+    }
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('PBT');
+  await page.locator('.search-results a[href="/zh/wiki/population-based-training/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/population-based-training\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/momentum/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/momentum\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

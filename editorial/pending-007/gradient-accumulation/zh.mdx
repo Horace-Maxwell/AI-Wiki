@@ -1,0 +1,149 @@
+---
+{"topic": "gradient-accumulation", "locale": "zh", "title": "梯度累积：小批次不等大，怎样合成一步", "description": "核对加权整批梯度，揭示错误平均，并识别依赖批次统计的例外。", "kind": "engineering", "level": "intermediate", "sources": ["pytorch-amp-examples-2-8", "pytorch-autograd-notes-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+想用六行数据组成一个批次，但显存一次只能放几行，可以先保持参数不变，分别计算微批次梯度，把贡献累积起来，最后只更新一次。目标是保留原本的训练目标，同时减少需要同时存储的激活。
+
+陷阱藏在“平均”里。把一行微批次的平均梯度与三行微批次的平均梯度等权相加，会让两个组影响一样大，这不是六行数据的平均。有样本权重时，连行数也不够，应按总权重归一化。[PyTorch自动求导说明](https://docs.pytorch.org/docs/2.8/notes/autograd.html)解释了梯度如何累加进叶子张量；下面的数学决定应该累加什么。
+
+<h2 id="theory">定义与推导</h2>
+
+每个样本有非负权重aᵢ和逐样本损失ℓᵢ，总权重A必须为正。我们的目标还惩罚斜率，但不惩罚截距：
+
+$$
+L(\theta)=\frac{\sum_i a_i\ell_i(\theta)}{A}+\frac\lambda2\theta_1^2,
+\qquad A=\sum_i a_i>0,\quad a_i\ge0.
+$$
+
+把数据划成互不重叠的微批次Bⱼ。总权重Aⱼ为正时，该组加权平均梯度记为gⱼ。由求导的线性性得到：
+
+$$
+A_j=\sum_{i\in B_j}a_i,\quad
+ g_j=\frac1{A_j}\sum_{i\in B_j}a_i\nabla\ell_i(\theta),\qquad
+\nabla L=\sum_{j:A_j>0}\frac{A_j}{A}g_j+\lambda(\theta_1,0)^\top.
+$$
+
+所有gⱼ都必须在相同θ处计算。每组均值乘自身权重质量，累加后除总质量，就还原目标梯度。零质量的组没有贡献，应跳过，不能除以零。数据累积结束后只加一次正则梯度；也可以按总和为1的系数分摊到各组，但每组都加完整正则项会重复计数。
+
+本例线性模型有两个参数，每行xᵢ由输入和等于1的截距特征组成。梯度与一次更新为：
+
+$$
+\ell_i=\tfrac12(x_i^\top\theta-y_i)^2,\qquad
+\nabla L=\frac{X^\top\operatorname{diag}(a)(X\theta-y)}{A}+\lambda(\theta_1,0)^\top,
+\qquad\theta^+=\theta-\eta\nabla L.
+$$
+
+这个代数等价依赖损失可按样本相加、参数保持固定。浮点累加顺序不同，与整块矩阵归约仍可能有小误差。若每个微批次后都更新参数，后续梯度的计算位置就变了，动量或Adam状态也会改变，那是另一种训练流程。
+
+<figure style={{margin:"24px 0"}}>
+<img src="/examples/training-workflows/gradient-accumulation/zh.svg" alt="同六行加权数据的计算结果。各组质量为1、1、4；三种计算均只加一次正则梯度。" width="700" height="500" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+<figcaption>同六行加权数据的计算结果。各组质量为1、1、4；三种计算均只加一次正则梯度。</figcaption>
+</figure>
+
+<h2 id="implementation">动手计算</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序使用六行数据，权重为(1,1,0,2,1,1)。微批次大小为(1,2,3)，正权重质量却是(1,1,4)。正则系数为0.2。程序另外计算错误的等权平均，便于比较。
+
+```python
+import numpy as np
+
+
+def check(x, y, weights, theta):
+    x, y, weights, theta = [np.asarray(a, dtype=float) for a in (x, y, weights, theta)]
+    if x.ndim != 2 or not 1 <= len(x) <= 64 or x.shape[1] != 2 or y.shape != (len(x),) or weights.shape != y.shape or theta.shape != (2,):
+        raise ValueError('Expected 1 to 64 rows, two features and matching vectors.')
+    if not all(np.isfinite(a).all() for a in (x, y, weights, theta)) or np.any(weights < 0) or weights.sum() <= 0:
+        raise ValueError('Use finite values and positive total nonnegative weight.')
+    return x, y, weights, theta
+
+
+def full(x, y, weights, theta):
+    x, y, weights, theta = check(x, y, weights, theta)
+    residual = x @ theta - y
+    penalty = np.array([0.2 * theta[0], 0.0])
+    value = (weights * residual ** 2).sum() / (2 * weights.sum()) + 0.1 * theta[0] ** 2
+    grad = x.T @ (weights * residual) / weights.sum() + penalty
+    return float(value), grad
+
+
+def accumulate(x, y, weights, theta, sizes):
+    x, y, weights, theta = check(x, y, weights, theta)
+    if not sizes or any(type(s) is not int or s < 1 for s in sizes) or sum(sizes) != len(x):
+        raise ValueError('Positive integer microbatch sizes must partition all rows.')
+    numerator = np.zeros(2)
+    means, begin = [], 0
+    for size in sizes:
+        end = begin + size
+        mass = weights[begin:end].sum()
+        if mass > 0:
+            g = x[begin:end].T @ (weights[begin:end] * (x[begin:end] @ theta - y[begin:end])) / mass
+            numerator += mass * g
+            means.append(g)
+        begin = end
+    penalty = np.array([0.2 * theta[0], 0.0])
+    return numerator / weights.sum() + penalty, np.mean(means, axis=0) + penalty
+
+
+def data():
+    return np.column_stack(([-2, -1, 0, 1, 2, 3], np.ones(6))), np.array([1, 0, 2, 1, 3, 5]), np.array([1, 1, 0, 2, 1, 1]), np.array([0.3, -0.2])
+
+
+def normalize(values):
+    values = np.asarray(values, dtype=float)
+    return (values - values.mean()) / np.sqrt(values.var() + 1)
+
+
+if __name__ == '__main__':
+    x, y, weights, theta = data()
+    value, reference = full(x, y, weights, theta)
+    actual, wrong = accumulate(x, y, weights, theta, [1, 2, 3])
+    print('loss', round(value, 9), 'full gradient', reference.round(9).tolist())
+    print('weighted accumulation', actual.round(9).tolist(), 'wrong equal means', wrong.round(9).tolist())
+    print('one update', (theta - 0.1 * actual).round(9).tolist())
+    print('normalization whole', normalize([0, 2, 4, 6]).round(6).tolist())
+    print('normalization split', np.concatenate((normalize([0, 2]), normalize([4, 6]))).round(6).tolist())
+```
+
+实际输出：
+
+```text
+loss 2.539 full gradient [-2.573333333, -1.833333333]
+weighted accumulation [-2.573333333, -1.833333333] wrong equal means [-0.231666667, -1.491666667]
+one update [0.557333333, -0.016666667]
+normalization whole [-1.224745, -0.408248, 0.408248, 1.224745]
+normalization split [-0.707107, 0.707107, -0.707107, 0.707107]
+```
+
+正确斜率梯度为−2.573333333，等权平均却得到−0.231666667，更新幅度已明显不同。学习率0.1的一次更新产生(0.557333333,−0.016666667)。测试还通过完整加权目标的有限差分，独立核查两个梯度坐标。
+
+本例n行、d参数的线性模型，数据计算为O(nd)，梯度累积器为O(d)。实际神经网络可以在每个微批次反向后释放该批计算图，但仍需保留参数、优化器状态和累计梯度。梯度累积不能免除这些持续占用。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+如果拆批改变了前向函数，等价就不成立。打印的归一化反例使用批内均值和方差：(0,2,4,6)一起归一化，与分别归一化(0,2)、(4,6)，结果不同。因此，训练模式的普通[批归一化](/zh/wiki/batch-normalization/)不会因为累积梯度就自动拥有大批次行为。Dropout随机性也需明确约定；重新抽掩码不保证复现某次整批计算。
+
+结合[混合精度](/zh/catalogue/?q=mixed-precision#mixed-precision)时，[AMP累积示例](https://docs.pytorch.org/docs/2.8/notes/amp_examples.html)要求整个有效批次使用同一缩放倍率。贡献全部累完再取消缩放、裁剪、更新参数、更新倍率并清空累计梯度。末尾不足的组要按实际质量处理；固定除以名义微批次数，只有在损失归约和各组权重允许时才正确。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 两个微批次质量为1、3，平均梯度为2、6，合并均值是多少？
+
+**答案1：** (1×2+3×6)/4=5，不是等权平均4。
+
+2. 微批次的样本权重全为零，怎么办？
+
+**答案2：** 跳过它的数据梯度贡献；整个有效批次总权重也为零时才拒绝整个批次。
+
+3. 为什么不能每个微批次后调用优化器？
+
+**答案3：** 后续梯度会使用改变后的参数，优化器推进次数也变多，破坏一次更新的等价关系。
+
+4. 梯度累积会让批归一化统计覆盖整个有效批次吗？
+
+**答案4：** 不会。没有额外实现时，每次前向仍使用自身微批次的统计量。
+
+<h2 id="research">来源与延伸</h2>
+
+框架来源说明梯度缓冲行为与AMP顺序。加权拆分、不等组反例、正则项处理和归一化数值，来自原创推导与CPU计算。可与[激活检查点](/zh/catalogue/?q=activation-checkpointing#activation-checkpointing)比较：后者通过重新计算减少保留激活，而不是修改批次划分。

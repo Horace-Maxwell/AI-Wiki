@@ -1,6 +1,20 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["when-label-smoothing-helps-2019", "When Does Label Smoothing Help?", "Rafael Müller; Simon Kornblith; Geoffrey Hinton", "https://papers.neurips.cc/paper/8717-when-does-label-smoothing-help.pdf", "paper", 2019, "2026-09-06", undefined],
+  ["rethinking-inception-2016", "Rethinking the Inception Architecture for Computer Vision", "Christian Szegedy et al.", "https://www.cv-foundation.org/openaccess/content_cvpr_2016/papers/Szegedy_Rethinking_the_Inception_CVPR_2016_paper.pdf", "paper", 2016, "2026-09-06", undefined],
+  ["curriculum-power-2019", "On The Power of Curriculum Learning in Training Deep Networks", "Guy Hacohen; Daphna Weinshall", "https://proceedings.mlr.press/v97/hacohen19a/hacohen19a.pdf", "paper", 2019, "2026-09-06", undefined],
+  ["curriculum-learning-2009", "Curriculum Learning", "Yoshua Bengio; Jérôme Louradour; Ronan Collobert; Jason Weston", "https://ronan.collobert.com/pub/matos/2009_curriculum_icml.pdf", "paper", 2009, "2026-09-06", undefined],
+  ["pytorch-checkpoint-2-8", "torch.utils.checkpoint — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/checkpoint.html", "documentation", undefined, "2026-09-06", undefined],
+  ["training-sublinear-memory-2016-v1", "Training Deep Nets with Sublinear Memory Cost — arXiv v1", "Tianqi Chen; Bing Xu; Chiyuan Zhang; Carlos Guestrin", "https://arxiv.org/pdf/1604.06174v1", "paper", 2016, "2026-09-06", undefined],
+  ["pytorch-autograd-notes-2-8", "Autograd mechanics — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/notes/autograd.html", "documentation", undefined, "2026-09-06", undefined],
+  ["pytorch-amp-examples-2-8", "Automatic Mixed Precision examples — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/notes/amp_examples.html", "documentation", undefined, "2026-09-06", undefined],
+  ["mixed-precision-training-2018-v3", "Mixed Precision Training — ICLR 2018, arXiv v3", "Paulius Micikevicius et al.", "https://arxiv.org/pdf/1710.03740v3", "paper", 2018, "2026-09-06", undefined],
+  ["ray-pbt-2-49", "PopulationBasedTraining — Ray 2.49.0", "Ray contributors", "https://docs.ray.io/en/releases-2.49.0/tune/api/doc/ray.tune.schedulers.PopulationBasedTraining.html", "documentation", undefined, "2026-09-06", undefined],
+  ["population-based-training-2017-v1", "Population Based Training of Neural Networks — arXiv v1", "Max Jaderberg et al.", "https://arxiv.org/pdf/1711.09846v1", "paper", 2017, "2026-09-06", undefined],
+  ["practical-bayesian-optimization-2012", "Practical Bayesian Optimization of Machine Learning Algorithms", "Jasper Snoek; Hugo Larochelle; Ryan P. Adams", "https://www.cs.princeton.edu/~rpa/pubs/snoek2012practical.pdf", "paper", 2012, "2026-09-06", undefined],
+  ["sklearn-grid-search-1-7", "Tuning the hyper-parameters of an estimator — scikit-learn 1.7", "scikit-learn developers", "https://scikit-learn.org/1.7/modules/grid_search.html", "documentation", undefined, "2026-09-06", undefined],
+  ["random-search-bergstra-2012", "Random Search for Hyper-Parameter Optimization", "James Bergstra; Yoshua Bengio", "https://jmlr.org/papers/volume13/bergstra12a/bergstra12a.pdf", "paper", 2012, "2026-09-06", undefined],
   ["pytorch-cycliclr-2-8", "lr_scheduler.CyclicLR — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.optim.lr_scheduler.CyclicLR.html", "documentation", undefined, "2026-09-06", undefined],
   ["smith-cyclical-v6", "Cyclical Learning Rates for Training Neural Networks — arXiv1506.01186v6", "Leslie N. Smith", "https://arxiv.org/pdf/1506.01186v6", "paper", 2017, "2026-09-06", undefined],
   ["pytorch-cosineannealinglr-2-8", "lr_scheduler.CosineAnnealingLR — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.optim.lr_scheduler.CosineAnnealingLR.html", "documentation", undefined, "2026-09-06", undefined],

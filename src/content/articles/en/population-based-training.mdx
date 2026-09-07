@@ -1,0 +1,136 @@
+---
+{"topic":"population-based-training","locale":"en","title":"Population-based training: inherit a run, tune its recipe","description":"Follow three real momentum trajectories, clone a successful state, and compare equal-step training budgets.","kind":"concept","level":"intermediate","sources":["population-based-training-2017-v1","ray-pbt-2-49"],"version":1,"review":"checked","reviewRecord":"population-based-training","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">Start with the problem</h2>
+
+Three models are training with different learning rates. Halfway through, one is doing well and another is going nowhere. Ordinary parallel search lets every run finish independently. Population-based training, or PBT, can replace a weak run with a copy of a better run, change a hyperparameter and continue from the inherited weights.
+
+The “population” consists of ongoing training processes. It is not a bag of final models to average. [Jaderberg and colleagues' Algorithm 1](https://arxiv.org/pdf/1711.09846v1) alternates ordinary parameter updates with exploitation and exploration. Exploitation chooses a useful existing state; exploration changes the training recipe. The original algorithm is asynchronous. Our small synchronous example pauses all workers at a common boundary so the state transfer can be inspected.
+
+<h2 id="theory">Definitions and derivation</h2>
+
+Each worker minimizes the same scalar quadratic with momentum. Write v for a displacement buffer, w for its parameter, and η for the worker's current rate:
+
+$$
+v_{t+1}=\tfrac12v_t+\eta_t(1-w_t),\qquad
+w_{t+1}=w_t+v_{t+1},\qquad L(w)=\tfrac12(w-1)^2.
+$$
+
+This buffer includes the learning rate. It follows the convention explained in [momentum](/en/wiki/momentum/). Training starts with w=v=0 and rates 0.05, 0.1 and 0.4. After three updates the parameters are 0.202625, 0.386 and 1.124. The last worker has the lowest loss even though it has passed the optimum at 1.
+
+Rank by loss, with worker ID breaking ties. The weakest worker inherits the best worker's declared training state. Then apply our deterministic exploration rule:
+
+$$
+s_i\leftarrow\operatorname{copy}(s_j),\qquad
+\eta_i\leftarrow\min(0.5,1.2\eta_j),\qquad s=(w,v,\text{age}).
+$$
+
+The donor's rate 0.4 becomes 0.48 in the child. The copied state includes momentum v=0.284 and its training age. This is our explicit continuation policy, not a claim that every PBT implementation copies all optimizer state. The worker's own identity and resource counter remain local. Deep copying prevents later child updates from modifying the donor.
+
+With N workers, R rounds and K updates per worker per round, the individual gradient-evaluation count is:
+
+$$
+C=\sum_{i=1}^{N}c_i=N R K,\qquad N=3,\ R=2,\ K=3\ \Longrightarrow\ C=18.
+$$
+
+The inherited age records the lineage, not work performed by the receiving machine. Copying it must not erase the child's earlier compute from the budget. In this example copying and scoring are cheap; in large models checkpoint transfer, evaluation and waiting can be substantial additional costs.
+
+<h2 id="implementation">Run the calculation</h2>
+
+The complete Python 3.12 program uses exact rational arithmetic. It runs both a no-transfer control and a PBT variant, each with 18 gradient steps. Fitness is the known toy loss itself; this is an optimization demonstration, not a held-out generalization experiment.
+
+```python
+from copy import deepcopy
+from fractions import Fraction as F
+
+
+def step(worker):
+    state = worker['state']
+    state['v'] = F(1, 2) * state['v'] + worker['rate'] * (1 - state['w'])
+    state['w'] += state['v']
+    state['age'] += 1
+    worker['cost'] += 1
+
+
+def loss(worker):
+    return (worker['state']['w'] - 1) ** 2 / 2
+
+
+def exploit(child, donor, factor=F(6, 5)):
+    if not 0 < factor <= 2 or child is donor:
+        raise ValueError('Choose a different donor and a factor in (0, 2].')
+    child['state'] = deepcopy(donor['state'])
+    child['rate'] = min(F(1, 2), donor['rate'] * factor)
+
+
+def train(use_pbt=True):
+    workers = [dict(id=i, rate=r, cost=0, state=dict(w=F(0), v=F(0), age=0))
+               for i, r in enumerate((F(1, 20), F(1, 10), F(2, 5)))]
+    for worker in workers:
+        for _ in range(3):
+            step(worker)
+    first = deepcopy(workers)
+    if use_pbt:
+        best = min(workers, key=lambda w: (loss(w), w['id']))
+        worst = max(workers, key=lambda w: (loss(w), -w['id']))
+        exploit(worst, best)
+    inherited = deepcopy(workers)
+    for worker in workers:
+        for _ in range(3):
+            step(worker)
+    return first, inherited, workers
+
+
+if __name__ == '__main__':
+    first, inherited, final = train()
+    for worker in first:
+        print('before', worker['id'], 'w', float(worker['state']['w']))
+    print('copied velocity', float(inherited[0]['state']['v']), 'new rate', float(inherited[0]['rate']))
+    for mode in (False, True):
+        end = train(mode)[2]
+        best = min(end, key=loss)
+        print('pbt', mode, 'steps', sum(w['cost'] for w in end),
+              'best w', float(best['state']['w']), 'loss', round(float(loss(best)), 12))
+```
+
+Actual output:
+
+```text
+before 0 w 0.202625
+before 1 w 0.386
+before 2 w 1.124
+copied velocity 0.284 new rate 0.48
+pbt False steps 18 best w 1.085444 loss 0.003650338568
+pbt True steps 18 best w 1.048341792 loss 0.001168464427
+```
+
+The mutated child ends at 1.048341792, compared with 1.085444 for the unmodified fast worker. PBT wins this constructed comparison. Resetting the copied momentum would give a different trajectory even with identical inherited weights and rate. For a model with d parameters and optimizer buffers, state transfer typically scales with the saved state size, and N concurrent workers multiply model-state storage. PBT does not make the population's compute free.
+
+<h2 id="limitations">When the method fails</h2>
+
+Copying an early leader can discard a slower run that would eventually be better. Repeatedly choosing the same lineage reduces diversity. Frequent perturbation can interrupt useful training; infrequent perturbation wastes poor configurations. Validation noise can spread a lucky checkpoint through the population.
+
+A real restore contract must specify model buffers, optimizer state, data position, random generators and how learning-rate changes are applied after restoring. Copying only weights is a valid alternative policy, but it is not exact optimizer continuation. [Ray's fixed PBT interface](https://docs.ray.io/en/releases-2.49.0/tune/api/doc/ray.tune.schedulers.PopulationBasedTraining.html) exposes perturbation intervals, quantile selection, mutation factors and a synchronous option. Those controls do not decide what your trainable saves. Evaluate the selected lineage on untouched data after search, and record the whole hyperparameter schedule rather than just its final rate.
+
+<h2 id="exercises">Exercises with answers</h2>
+
+1. What is the inherited momentum before the child's fourth step?
+
+**Answer 1:** 0.284, or 71/250. It is copied from the best worker after three updates.
+
+2. Does replacing a weak worker erase its first three gradient calls?
+
+**Answer 2:** No. Its local cost stays three and becomes six after the next round.
+
+3. Why use a deep copy rather than assigning the donor state object?
+
+**Answer 3:** A shared mutable dictionary would let child updates change the donor and destroy worker independence.
+
+4. Does the lower final toy loss prove PBT improves generalization?
+
+**Answer 4:** No. The evaluation is the training objective, and the example uses one prescribed mutation. Generalization and robustness require separate data and repeated comparisons.
+
+<h2 id="research">Sources and next steps</h2>
+
+The paper's Section 3 and Algorithm 1 establish the two-timescale train/exploit/explore loop. Ray 2.49.0 illustrates operational controls; it was consulted, not executed here. The exact quadratic trajectories and copy-policy tests are original. Compare [Bayesian optimization](/en/wiki/bayesian-optimization/): it usually proposes configurations for objective evaluations, whereas PBT changes the recipe inside continuing training runs.

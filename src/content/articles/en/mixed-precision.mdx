@@ -1,0 +1,133 @@
+---
+{"topic":"mixed-precision","locale":"en","title":"Mixed precision: which calculation needs more bits?","description":"Observe FP16 underflow, rescue a gradient before it vanishes, retain master updates and skip overflowed steps.","kind":"engineering","level":"intermediate","sources":["mixed-precision-training-2018-v3","pytorch-amp-examples-2-8"],"version":1,"review":"checked","reviewRecord":"mixed-precision","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">Start with the problem</h2>
+
+A small gradient can become zero before an optimizer sees it. A small update can also disappear when added to a much larger weight. These are different failures, and one switch does not repair both.
+
+Mixed-precision training assigns different numerical formats to different operations or stored values. [Micikevicius and colleagues](https://arxiv.org/pdf/1710.03740v3) combine lower-precision computation with FP32 master weights, loss scaling and selected higher-precision arithmetic. Their reported model experiments are hardware and workload results. The CPU program here demonstrates numerical mechanisms only; it does not run GPU kernels or measure a speedup.
+
+<h2 id="theory">Definitions and derivation</h2>
+
+Binary16, commonly called FP16 here, has finite maximum 65504, smallest positive normal value 2⁻¹⁴ and smallest positive subnormal value 2⁻²⁴. Under round-to-nearest, not every number below that last value becomes zero: values sufficiently close to the smallest subnormal can round upward. Our deliberately smaller gradient avoids that ambiguity:
+
+$$
+x=2^{-13},\quad w=1,\quad y=0,\quad
+L=\tfrac12(wx-y)^2,\quad \frac{\partial L}{\partial w}=(wx-y)x=2^{-26}.
+$$
+
+The forward residual x is representable. Its product with x is 2⁻²⁶ and rounds to zero in the demonstrated FP16 multiplication. Scaling the loss before differentiation rescales the backward chain:
+
+$$
+\nabla(SL)=S\nabla L,\qquad
+S=2^8:\quad S\,2^{-26}=2^{-18},\qquad g_{\rm update}=g_{\rm scaled}/S.
+$$
+
+The program first multiplies the residual by S, then by x, and unscales in FP32. Scaling an already-zero raw gradient cannot recover it. This ordering follows the paper's loss-scaling discussion, not a rule to cast every operation to FP16.
+
+A separate problem is storing accumulated updates. Repeatedly subtracting 2⁻¹³ from an FP16 weight at 1 rounds back to 1 in this example. A higher-precision master retains these increments:
+
+$$
+w_{32,t+1}=w_{32,t}-\eta g_{32,t},\qquad
+w_{16,t+1}=\operatorname{cast}_{16}(w_{32,t+1}),\qquad
+1-64\cdot2^{-13}=0.9921875.
+$$
+
+The lower-precision copy is refreshed from the master. This does not make FP32 exact for arbitrary values; it simply supplies enough precision for these powers of two. The first tiny-gradient example and the master-weight example deliberately use different update sizes. Even FP32 can lose a sufficiently small increment near 1.
+
+<h2 id="implementation">Run the calculation</h2>
+
+Run this complete Python 3.12 / NumPy 1.26.4 program on the CPU. It performs explicitly rounded scalar operations; actual autocast policies can keep some operations in FP32 and GPU subnormal handling can differ.
+
+```python
+import numpy as np
+
+
+def small_gradient():
+    x = np.float16(2.0 ** -13)
+    residual = x  # w=1, target=0
+    scale = np.float16(256)
+    raw = np.float16(residual * x)
+    scaled = np.float16(np.float16(scale * residual) * x)
+    rescued = np.float32(scaled) / np.float32(scale)
+    too_late = np.float32(np.float16(scale * raw)) / np.float32(scale)
+    return float(raw), float(rescued), float(too_late)
+
+
+def master_updates(steps=64):
+    if type(steps) is not int or not 0 <= steps <= 128:
+        raise ValueError('Use 0 to 128 integer steps.')
+    half, master = np.float16(1), np.float32(1)
+    delta = np.float32(2.0 ** -13)
+    for _ in range(steps):
+        half = np.float16(half - np.float16(delta))
+        master = np.float32(master - delta)
+    return float(half), float(master), float(np.float16(master))
+
+
+def retry_update():
+    master = np.float32(1)
+    gradient, rate, scale = np.float32(512), np.float32(1 / 1024), 256
+    attempts = []
+    for _ in range(4):
+        with np.errstate(over='ignore'):
+            scaled = np.float16(np.float16(gradient) * np.float16(scale))
+        accepted = bool(np.isfinite(scaled))
+        if accepted:
+            master -= rate * (np.float32(scaled) / np.float32(scale))
+        attempts.append((scale, accepted, float(master)))
+        if accepted:
+            return attempts
+        scale //= 2
+    raise RuntimeError('No finite gradient within the retry budget.')
+
+
+if __name__ == '__main__':
+    print('raw, rescued, scaled too late:', small_gradient())
+    print('half, master, cast master:', master_updates())
+    print('scale, accepted, weight:', retry_update())
+    with np.errstate(over='ignore'):
+        print('forward overflow:', float(np.float16(500) * np.float16(500)))
+```
+
+Actual output:
+
+```text
+raw, rescued, scaled too late: (0.0, 1.4901161193847656e-08, 0.0)
+half, master, cast master: (1.0, 0.9921875, 0.9921875)
+scale, accepted, weight: [(256, False, 1.0), (128, False, 1.0), (64, True, 0.5)]
+forward overflow: inf
+```
+
+The retry example scales a gradient of 512. Scales 256 and 128 overflow FP16; both attempts leave the master at 1. Scale 64 is finite, is unscaled, and yields one accepted update to 0.5. This is a bounded illustrative backoff policy, not an implementation of all GradScaler rules. The final multiplication overflows in the forward pass. Loss scaling cannot repair a forward result that is already infinite.
+
+Format casts, finite checks and scaling are linear in the number of values. A master copy adds storage; savings depend on which activations, parameters and optimizer states use which formats. Report measured end-to-end memory and time on a specified device instead of inferring a universal factor from bit widths.
+
+<h2 id="limitations">When the method fails</h2>
+
+Choose stable forward arithmetic first, then inspect backward ranges. Unscale before gradient clipping, because clipping scaled values changes the effective threshold. A skipped optimizer step must not silently advance optimizer moments as if an update happened.
+
+The [PyTorch 2.8 AMP examples](https://docs.pytorch.org/docs/2.8/notes/amp_examples.html) put forward computation under autocast, scale before backward, unscale before clipping, and skip optimizer updates when relevant gradients are nonfinite. With [gradient accumulation](/en/wiki/gradient-accumulation/), keep one scale for the effective batch and unscale only after accumulation. Check numerical behavior against a higher-precision baseline; a finite output alone does not prove an accurate gradient or a useful trained model.
+
+<h2 id="exercises">Exercises with answers</h2>
+
+1. Why does scaling after computing the raw FP16 gradient fail?
+
+**Answer 1:** The raw value has already rounded to zero. Multiplying zero cannot reconstruct discarded information.
+
+2. What is 256 times 2⁻²⁶?
+
+**Answer 2:** 2⁻¹⁸, which is representable in the demonstrated FP16 format.
+
+3. How many optimizer updates occur in the three retry attempts?
+
+**Answer 3:** One. Two nonfinite attempts are skipped and do not change the master weight.
+
+4. Can loss scaling repair the FP16 product 500×500 after it overflows?
+
+**Answer 4:** No. Change the forward arithmetic or range; scaling the later loss does not restore a finite product.
+
+<h2 id="research">Sources and next steps</h2>
+
+The original mixed-precision paper, Sections 3.1–3.2, separates master weights from loss scaling. The fixed AMP documentation supplies the order of unscaling, clipping and stepping. All numerical outputs above come from original CPU format tests. Continue with [floating point](/en/wiki/floating-point/) for representation errors and [Adam](/en/wiki/adam/) for the optimizer state that also needs a precision policy.

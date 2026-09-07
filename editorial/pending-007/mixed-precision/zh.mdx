@@ -1,0 +1,133 @@
+---
+{"topic": "mixed-precision", "locale": "zh", "title": "混合精度：哪些计算不能省位数", "description": "观察FP16下溢，在梯度消失前缩放，保留主权重更新，并跳过溢出步骤。", "kind": "engineering", "level": "intermediate", "sources": ["mixed-precision-training-2018-v3", "pytorch-amp-examples-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+很小的梯度可能在优化器看见之前就变成零；很小的更新加到较大权重上，也可能直接消失。这是两类不同的故障，不能指望一个开关同时修好。
+
+混合精度训练让不同计算或存储值使用不同数值格式。[Micikevicius等人的论文](https://arxiv.org/pdf/1710.03740v3)将低精度计算与FP32主权重、损失缩放、部分高精度运算结合起来。论文中的模型结果依赖实际硬件与任务；本文CPU程序只演示数值机制，没有运行GPU核，也不测量加速比。
+
+<h2 id="theory">定义与推导</h2>
+
+本文的FP16指binary16：最大有限值65504，最小正正规数2⁻¹⁴，最小正次正规数2⁻²⁴。采用最近舍入时，并非所有小于后者的数都变成零：足够接近最小次正规数的值可以向上舍入。我们特意选得更小，避开这个歧义：
+
+$$
+x=2^{-13},\quad w=1,\quad y=0,\quad
+L=\tfrac12(wx-y)^2,\quad \frac{\partial L}{\partial w}=(wx-y)x=2^{-26}.
+$$
+
+前向残差x可以表示，但它与x相乘得到2⁻²⁶，在本例FP16乘法中舍入为零。在求导前缩放损失，才能沿反向链条放大梯度：
+
+$$
+\nabla(SL)=S\nabla L,\qquad
+S=2^8:\quad S\,2^{-26}=2^{-18},\qquad g_{\rm update}=g_{\rm scaled}/S.
+$$
+
+程序先把残差乘S，再乘x，最后用FP32取消缩放。已经为零的原始梯度，即使再放大也找不回来。这一顺序对应论文的损失缩放讨论，不意味着所有运算都应强制转成FP16。
+
+另一问题是累计权重更新。本例从FP16权重1反复减去2⁻¹³，每次都会舍入回1；精度更高的主权重可以保留这些增量：
+
+$$
+w_{32,t+1}=w_{32,t}-\eta g_{32,t},\qquad
+w_{16,t+1}=\operatorname{cast}_{16}(w_{32,t+1}),\qquad
+1-64\cdot2^{-13}=0.9921875.
+$$
+
+低精度副本从主权重刷新。FP32并不因此对任意数都精确，只是这些二次幂所需精度足够。第一个微小梯度例子与主权重例子，故意采用不同更新量；在1附近，FP32也会丢失足够小的增量。
+
+<h2 id="implementation">动手计算</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序在CPU上运行，显式对标量运算舍入。实际autocast策略可能让某些运算保留FP32，GPU对次正规数的处理也可能不同。
+
+```python
+import numpy as np
+
+
+def small_gradient():
+    x = np.float16(2.0 ** -13)
+    residual = x  # w=1, target=0
+    scale = np.float16(256)
+    raw = np.float16(residual * x)
+    scaled = np.float16(np.float16(scale * residual) * x)
+    rescued = np.float32(scaled) / np.float32(scale)
+    too_late = np.float32(np.float16(scale * raw)) / np.float32(scale)
+    return float(raw), float(rescued), float(too_late)
+
+
+def master_updates(steps=64):
+    if type(steps) is not int or not 0 <= steps <= 128:
+        raise ValueError('Use 0 to 128 integer steps.')
+    half, master = np.float16(1), np.float32(1)
+    delta = np.float32(2.0 ** -13)
+    for _ in range(steps):
+        half = np.float16(half - np.float16(delta))
+        master = np.float32(master - delta)
+    return float(half), float(master), float(np.float16(master))
+
+
+def retry_update():
+    master = np.float32(1)
+    gradient, rate, scale = np.float32(512), np.float32(1 / 1024), 256
+    attempts = []
+    for _ in range(4):
+        with np.errstate(over='ignore'):
+            scaled = np.float16(np.float16(gradient) * np.float16(scale))
+        accepted = bool(np.isfinite(scaled))
+        if accepted:
+            master -= rate * (np.float32(scaled) / np.float32(scale))
+        attempts.append((scale, accepted, float(master)))
+        if accepted:
+            return attempts
+        scale //= 2
+    raise RuntimeError('No finite gradient within the retry budget.')
+
+
+if __name__ == '__main__':
+    print('raw, rescued, scaled too late:', small_gradient())
+    print('half, master, cast master:', master_updates())
+    print('scale, accepted, weight:', retry_update())
+    with np.errstate(over='ignore'):
+        print('forward overflow:', float(np.float16(500) * np.float16(500)))
+```
+
+实际输出：
+
+```text
+raw, rescued, scaled too late: (0.0, 1.4901161193847656e-08, 0.0)
+half, master, cast master: (1.0, 0.9921875, 0.9921875)
+scale, accepted, weight: [(256, False, 1.0), (128, False, 1.0), (64, True, 0.5)]
+forward overflow: inf
+```
+
+重试例子缩放梯度512。倍率256和128都会使FP16溢出，两次都让主权重保持1；倍率64有限，取消缩放后只执行一次有效更新，得到0.5。这是限定次数的教学退避策略，不是完整GradScaler规则。最后的乘法在前向阶段就溢出，损失缩放无法修复已经为无穷的前向结果。
+
+格式转换、有限值检查与缩放成本随数值数量线性增长。主权重副本需要额外存储；能省多少，取决于激活、参数和优化器状态各用何种格式。应在指定设备上测量端到端显存和时间，不能仅根据位宽推定统一加速倍数。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+先选稳定的前向运算，再检查反向数值范围。梯度裁剪应在取消缩放之后进行，否则相当于改变裁剪阈值。跳过优化器更新时，也不能悄悄让优化器矩状态前进一步。
+
+[PyTorch 2.8 AMP示例](https://docs.pytorch.org/docs/2.8/notes/amp_examples.html)把前向计算放进autocast，在反向前缩放，在裁剪前取消缩放，并在相关梯度非有限时跳过优化器更新。结合[梯度累积](/zh/catalogue/?q=gradient-accumulation#gradient-accumulation)时，一个有效批次内应保持相同倍率，累积结束再取消缩放。请与高精度基线比较数值行为；输出有限，并不能证明梯度准确或模型有用。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 为什么算出FP16原始梯度后再缩放无效？
+
+**答案1：** 原值已经舍入为零，乘零无法重建丢失的信息。
+
+2. 256乘2⁻²⁶是多少？
+
+**答案2：** 2⁻¹⁸，在本例FP16格式中可以表示。
+
+3. 三次重试实际执行几次优化器更新？
+
+**答案3：** 一次。两次非有限尝试都跳过，不改变主权重。
+
+4. FP16的500×500溢出后，损失缩放能修好吗？
+
+**答案4：** 不能。应修改前向精度或数值范围；缩放后面的损失无法还原有限乘积。
+
+<h2 id="research">来源与延伸</h2>
+
+混合精度原论文第3.1—3.2节分别讨论主权重与损失缩放，固定AMP文档说明取消缩放、裁剪和更新的顺序。上方数值均来自原创CPU格式测试。继续阅读[浮点数](/zh/catalogue/?q=floating-point#floating-point)理解表示误差，以及[Adam](/zh/wiki/adam/)理解同样需要精度策略的优化器状态。

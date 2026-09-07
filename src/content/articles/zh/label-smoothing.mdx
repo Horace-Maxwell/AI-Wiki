@@ -1,0 +1,130 @@
+---
+{"topic":"label-smoothing","locale":"zh","title":"标签平滑：改软目标，看清梯度","description":"推导平滑交叉熵梯度，区分目标约定，拟合有限logit，不把它当成校准保证。","kind":"concept","level":"intermediate","sources":["rethinking-inception-2016","when-label-smoothing-helps-2019"],"version":1,"review":"checked","reviewRecord":"label-smoothing","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+独热目标把概率1给标注类别，其余类别为0。对于单个无约束样本，softmax交叉熵会持续奖励正确类别logit与其他logit之间更大的差距。标签平滑修改目标分布：大部分概率留给标签，再分出少量概率给各个类别。
+
+[Szegedy等人的Inception研究](https://www.cv-foundation.org/openaccess/content_cvpr_2016/papers/Szegedy_Rethinking_the_Inception_CVPR_2016_paper.pdf)第7节讨论了这种正则化。它在训练时修改目标，不等于训练后把logit除以温度，也不能保证模型报告的概率符合现实频率。
+
+<h2 id="theory">定义与推导</h2>
+
+令K为互斥类别数量，y为类别索引，ε为平滑强度。本文采用“均匀部分也包含正确类别”的约定：
+
+$$
+q_k=(1-\varepsilon)\mathbf1[k=y]+\frac\varepsilon K,\qquad
+p_k=\frac{e^{z_k}}{\sum_j e^{z_j}},\qquad 0\le\varepsilon\le1.
+$$
+
+K=3、y=1、ε=0.2时，目标为(1/15,13/15,1/15)。标注类别既得到保留的独热质量，也分到均匀部分。另一约定只把ε分给错误类别，本例会得到(0.1,0.8,0.1)。因此不同约定下，ε数值相同不代表目标相同。
+
+由log pₖ=zₖ−log Σ exp zⱼ，且目标质量和为1，求导得到：
+
+$$
+L=-\sum_kq_k\log p_k,\qquad
+\frac{\partial L}{\partial z_k}=p_k-q_k,\qquad
+\sum_k\frac{\partial L}{\partial z_k}=0.
+$$
+
+对数归一化项贡献pₖ，目标项贡献−qₖ。梯度和为零，对应所有logit加同一个常数时预测不变。零logit处，本例梯度为(4/15,−8/15,4/15)；学习率0.5更新后得到(−2/15,4/15,−2/15)。
+
+用均匀分布u还可以分解损失：
+
+$$
+L=(1-\varepsilon)(-\log p_y)+\varepsilon H(u,p)
+=(1-\varepsilon)(-\log p_y)+\varepsilon D_{\rm KL}(u\Vert p)+\varepsilon\log K,
+\qquad u_k=1/K.
+$$
+
+KL方向是从u到p，不是从p到u；反过来就是另一种正则项。ε为正且logit可自由调整时，p=q最优，因为交叉熵等于q的熵加KL(q∥p)，后者在零处最小。本例正确与错误类别的最优logit差为log 13，是有限数，不同于独热目标的极限最优。这不意味着共享参数分类器能同时拟合所有训练目标。
+
+<h2 id="implementation">动手计算</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序为一个固定目标拟合三个自由logit。计算log-sum-exp前减去最大logit，避免不必要的指数溢出。程序做120步梯度更新，不是分类器基准。
+
+```python
+import numpy as np
+
+
+def target_distribution(classes, label, epsilon):
+    if type(classes) is not int or not 2 <= classes <= 8 or type(label) is not int or not 0 <= label < classes:
+        raise ValueError('Use 2 to 8 classes and an integer class index.')
+    if not np.isfinite(epsilon) or not 0 <= epsilon <= 1:
+        raise ValueError('Smoothing must be in [0, 1].')
+    q = np.full(classes, epsilon / classes)
+    q[label] += 1 - epsilon
+    return q
+
+
+def loss_grad(logits, label, epsilon):
+    z = np.asarray(logits, dtype=float)
+    if z.ndim != 1 or not np.isfinite(z).all():
+        raise ValueError('Use a finite logit vector.')
+    q = target_distribution(len(z), label, epsilon)
+    shifted = z - z.max()
+    logp = shifted - np.log(np.exp(shifted).sum())
+    return float(-q @ logp), np.exp(logp) - q, np.exp(logp)
+
+
+def train(steps=120):
+    if type(steps) is not int or not 0 <= steps <= 256:
+        raise ValueError('Use 0 to 256 integer steps.')
+    z, losses = np.zeros(3), []
+    for _ in range(steps):
+        value, grad, _ = loss_grad(z, 1, 0.2)
+        losses.append(value)
+        z -= 0.5 * grad
+    return z, loss_grad(z, 1, 0.2), losses
+
+
+if __name__ == '__main__':
+    z, (value, _, p), losses = train()
+    print('target', target_distribution(3, 1, 0.2).round(9).tolist())
+    print('first gradient', loss_grad(np.zeros(3), 1, 0.2)[1].round(9).tolist())
+    print('final probabilities', p.round(9).tolist())
+    print('initial loss', round(losses[0], 9), 'final loss', round(value, 9))
+    print('logit gap', round(z[1] - z[0], 9), 'optimal gap', round(float(np.log(13)), 9))
+```
+
+实际输出：
+
+```text
+target [0.066666667, 0.866666667, 0.066666667]
+first gradient [0.266666667, -0.533333333, 0.266666667]
+final probabilities [0.066667999, 0.866664001, 0.066667999]
+initial loss 1.098612289 final loss 0.485094091
+logit gap 2.564926292 optimal gap 2.564949357
+```
+
+预测概率趋近平滑目标，最终差距趋近log 13。初始预测均匀，因此初始损失为log 3。整个训练保持目标分布与目标函数不变。测试核对有限差分、平移不变性、第一步字面值，并用log q构造驻点。
+
+K个类别的稠密实现，构造目标、计算稳定softmax、损失及梯度的时间和存储均为O(K)。工程实现可以利用损失分解，避免为每个样本另建完整稠密目标；分类器logit本身仍需处理。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+平滑用不同训练目标，换取不那么尖锐的标签拟合。它不自动构成统计上正确的噪声模型。若真实条件概率并不等于平滑目标，即使精确拟合目标，也不代表完美校准。ε=1时标签被丢弃，所有目标都均匀；ε=0时回到普通独热交叉熵。
+
+[Müller、Kornblith与Hinton](https://papers.neurips.cc/paper/8717-when-does-label-smoothing-help.pdf)在实验中报告校准改善，也报告用平滑教师做蒸馏时效果下降，其表示分析为这些观察提供解释。这些都是有实验范围的发现，不是普遍结局。留出准确率、似然、校准及logit下游用途应分别检验。平滑不会自动修好错标数据；不同ε下训练损失更小，也不是在同一目标上作公平比较。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. K=3、ε=0.2时，标注类别得到多少质量？
+
+**答案1：** 1−0.2+0.2/3=13/15，均匀部分也包含标注类别。
+
+2. p=q时梯度是什么？
+
+**答案2：** 零向量。目标质量全为正时，log q加任意公共常数，都能实现该驻点预测。
+
+3. 为何KL(p∥u)不能替换KL(u∥p)？
+
+**答案3：** KL不对称。均匀目标交叉熵分解得到KL(u∥p)，反方向惩罚的是另一种量。
+
+4. 达到打印的目标，能证明测试准确率或校准更好吗？
+
+**答案4：** 不能。程序只拟合一个自由概率向量，没有留出观测，也没有共享分类器。
+
+<h2 id="research">来源与延伸</h2>
+
+Inception论文第7节定义目标混合及交叉熵分解；2019年论文的引言与预备知识区分泛化、校准和蒸馏的实验效果。本文三分类自由拟合与导数测试为原创。把方法用于大分类器前，可回看[交叉熵](/zh/wiki/cross-entropy/)的目标，以及[softmax](/zh/wiki/softmax/)的logit映射。

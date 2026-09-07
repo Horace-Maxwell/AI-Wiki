@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "label-smoothing": ["cross-entropy", "softmax"],
+  "curriculum-learning": ["sgd", "empirical-risk"],
+  "activation-checkpointing": ["backpropagation"],
+  "gradient-accumulation": ["backpropagation", "minibatches"],
+  "mixed-precision": ["floating-point", "backpropagation"],
+  "population-based-training": ["momentum", "hyperparameter-search"],
+  "bayesian-optimization": ["gaussian-processes", "hyperparameter-search"],
+  "hyperparameter-search": ["polynomial-regression", "cross-validation"],
   "cyclical-learning-rates": ["learning-rate-schedules"],
   "cosine-annealing": ["learning-rate-schedules"],
   "warmup": ["learning-rate-schedules"],
@@ -308,6 +316,20 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["label-smoothing", "uncertainty-calibration"],
+  ["label-smoothing", "knowledge-distillation"],
+  ["curriculum-learning", "hyperparameter-search"],
+  ["curriculum-learning", "learning-rate-schedules"],
+  ["activation-checkpointing", "skip-connections"],
+  ["activation-checkpointing", "mixed-precision"],
+  ["gradient-accumulation", "batch-normalization"],
+  ["gradient-accumulation", "activation-checkpointing"],
+  ["mixed-precision", "adam"],
+  ["mixed-precision", "gradient-accumulation"],
+  ["population-based-training", "learning-rate-schedules"],
+  ["bayesian-optimization", "population-based-training"],
+  ["hyperparameter-search", "learning-curves"],
+  ["hyperparameter-search", "bayesian-optimization"],
   ["cyclical-learning-rates", "warmup"],
   ["cosine-annealing", "cyclical-learning-rates"],
   ["warmup", "cosine-annealing"],

@@ -1,0 +1,136 @@
+---
+{"topic":"population-based-training","locale":"zh","title":"群体训练：接力调参","description":"跟踪三条真实动量轨迹，复制较好的训练状态，并比较相同步数预算。","kind":"concept","level":"intermediate","sources":["population-based-training-2017-v1","ray-pbt-2-49"],"version":1,"review":"checked","reviewRecord":"population-based-training","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+三个模型用不同学习率训练。训练到一半，一个表现不错，另一个迟迟没有进展。普通并行搜索让每条训练独立跑完；群体训练PBT则可以用较好的训练状态替换较差的一条，再修改超参数，从继承的权重继续学习。
+
+这里的“群体”是仍在运行的训练过程，不是一袋等着平均的最终模型。[Jaderberg等人的算法1](https://arxiv.org/pdf/1711.09846v1)在常规参数更新之间插入利用和探索：利用已有状态，探索新的训练设置。原算法是异步的。本文小例子在共同边界暂停所有成员，采用同步变体，便于逐项查看状态转移。
+
+<h2 id="theory">定义与推导</h2>
+
+每个成员都用动量法最小化同一个标量二次函数。v为位移缓冲，w为参数，η为该成员当前学习率：
+
+$$
+v_{t+1}=\tfrac12v_t+\eta_t(1-w_t),\qquad
+w_{t+1}=w_t+v_{t+1},\qquad L(w)=\tfrac12(w-1)^2.
+$$
+
+缓冲已经包含学习率，与[动量](/zh/wiki/momentum/)篇解释的约定一致。初始w=v=0，三条学习率分别为0.05、0.1、0.4。三步后参数为0.202625、0.386、1.124。最后一条虽然越过最优点1，损失仍最低。
+
+按损失排序，同分时用成员ID确定顺序。最差成员继承最好成员的已声明训练状态，再按本文确定性的探索规则修改学习率：
+
+$$
+s_i\leftarrow\operatorname{copy}(s_j),\qquad
+\eta_i\leftarrow\min(0.5,1.2\eta_j),\qquad s=(w,v,\text{age}).
+$$
+
+捐赠者的0.4变成接收者的0.48。复制状态包括动量v=0.284和训练年龄。这是本文明确选择的恢复策略，不意味着所有PBT实现都会复制全部优化器状态。成员身份和实际资源计数仍归原成员所有；深复制保证子成员后续更新不会改到捐赠者。
+
+N个成员训练R轮，每轮每个成员更新K次，单次梯度评估总数为：
+
+$$
+C=\sum_{i=1}^{N}c_i=N R K,\qquad N=3,\ R=2,\ K=3\ \Longrightarrow\ C=18.
+$$
+
+继承的年龄记录训练谱系，不是接收机器做过的工作。复制年龄不能抹掉接收者先前的计算预算。本例复制和评分很便宜；大型模型还需计入检查点传输、评估及等待开销。
+
+<h2 id="implementation">动手计算</h2>
+
+完整的Python 3.12程序使用精确有理数，分别运行不转移状态的对照组与PBT变体，两组各做18次梯度更新。适应度就是已知小目标的损失；这是优化演示，不是留出集泛化实验。
+
+```python
+from copy import deepcopy
+from fractions import Fraction as F
+
+
+def step(worker):
+    state = worker['state']
+    state['v'] = F(1, 2) * state['v'] + worker['rate'] * (1 - state['w'])
+    state['w'] += state['v']
+    state['age'] += 1
+    worker['cost'] += 1
+
+
+def loss(worker):
+    return (worker['state']['w'] - 1) ** 2 / 2
+
+
+def exploit(child, donor, factor=F(6, 5)):
+    if not 0 < factor <= 2 or child is donor:
+        raise ValueError('Choose a different donor and a factor in (0, 2].')
+    child['state'] = deepcopy(donor['state'])
+    child['rate'] = min(F(1, 2), donor['rate'] * factor)
+
+
+def train(use_pbt=True):
+    workers = [dict(id=i, rate=r, cost=0, state=dict(w=F(0), v=F(0), age=0))
+               for i, r in enumerate((F(1, 20), F(1, 10), F(2, 5)))]
+    for worker in workers:
+        for _ in range(3):
+            step(worker)
+    first = deepcopy(workers)
+    if use_pbt:
+        best = min(workers, key=lambda w: (loss(w), w['id']))
+        worst = max(workers, key=lambda w: (loss(w), -w['id']))
+        exploit(worst, best)
+    inherited = deepcopy(workers)
+    for worker in workers:
+        for _ in range(3):
+            step(worker)
+    return first, inherited, workers
+
+
+if __name__ == '__main__':
+    first, inherited, final = train()
+    for worker in first:
+        print('before', worker['id'], 'w', float(worker['state']['w']))
+    print('copied velocity', float(inherited[0]['state']['v']), 'new rate', float(inherited[0]['rate']))
+    for mode in (False, True):
+        end = train(mode)[2]
+        best = min(end, key=loss)
+        print('pbt', mode, 'steps', sum(w['cost'] for w in end),
+              'best w', float(best['state']['w']), 'loss', round(float(loss(best)), 12))
+```
+
+实际输出：
+
+```text
+before 0 w 0.202625
+before 1 w 0.386
+before 2 w 1.124
+copied velocity 0.284 new rate 0.48
+pbt False steps 18 best w 1.085444 loss 0.003650338568
+pbt True steps 18 best w 1.048341792 loss 0.001168464427
+```
+
+变异后的子成员最终到达1.048341792，未修改的快成员为1.085444。PBT在这个构造比较中更好。即使继承相同权重和学习率，若重置动量，轨迹也会改变。含d个参数及优化器缓冲的模型，状态传输成本通常随保存状态大小增长；N个并发成员还会增加模型状态存储。PBT并没有让群体计算免费。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+复制早期领先者，可能淘汰后来才会变好的慢成员；反复选择同一谱系会损失多样性。扰动太频繁会打断有效训练，太稀疏则在差配置上浪费预算。验证噪声还可能把一个碰巧走运的检查点传播到整个群体。
+
+实际恢复约定必须说明模型缓冲、优化器状态、数据位置、随机数生成器，以及恢复后如何应用学习率修改。只复制权重也是一种可选策略，但不是优化器的精确续训。[固定Ray PBT接口](https://docs.ray.io/en/releases-2.49.0/tune/api/doc/ray.tune.schedulers.PopulationBasedTraining.html)提供扰动间隔、分位数选择、变异倍率和同步选项；它们不能替你的训练程序决定保存什么。搜索结束后，应用未参与选择的数据评价胜出谱系，并记录整个超参数日程，而非只记最终学习率。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 子成员第四步之前继承多少动量？
+
+**答案1：** 0.284，即71/250，来自最好成员完成前三步后的状态。
+
+2. 替换较差成员，是否可以抹去它前三次梯度调用？
+
+**答案2：** 不可以。它本地成本仍为三，下一轮后变成六。
+
+3. 为何要深复制，而不能直接赋值捐赠者状态对象？
+
+**答案3：** 共享可变字典会让子成员更新改到捐赠者，破坏成员独立性。
+
+4. 小例子的最终损失更低，能证明PBT提升泛化吗？
+
+**答案4：** 不能。评估就是训练目标，且只有一次预定变异。泛化和稳健性需独立数据与重复比较。
+
+<h2 id="research">来源与延伸</h2>
+
+原论文第3节与算法1建立了快尺度训练、慢尺度利用与探索的循环。Ray 2.49.0展示工程控制参数，本文查阅了文档，但没有运行Ray。精确二次函数轨迹和复制策略测试均为原创。可与[贝叶斯优化](/zh/wiki/bayesian-optimization/)比较：后者通常为目标评估提出配置，PBT则在持续训练中改变训练设置。

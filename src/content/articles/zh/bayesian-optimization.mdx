@@ -1,0 +1,137 @@
+---
+{"topic":"bayesian-optimization","locale":"zh","title":"贝叶斯优化：下一次昂贵试验做什么","description":"拟合高斯过程代理，推导期望改进，在有限网格上花掉六次目标评估预算。","kind":"concept","level":"intermediate","sources":["practical-bayesian-optimization-2012","gpml-regression-ch2"],"version":1,"review":"checked","reviewRecord":"bayesian-optimization","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+假设训练一个模型要数小时。遍历所有学习率很贵，而计算下一次该试哪里可能只需几秒。贝叶斯优化用已完成试验构造概率代理模型，再用采集函数挑选新配置。代理预测目标值，采集函数衡量一次试验的价值。
+
+预测损失低的点值得试；不确定的点也可能有价值，因为它有机会超过当前最好结果。[Snoek、Larochelle与Adams论文](https://www.cs.princeton.edu/~rpa/pubs/snoek2012practical.pdf)第2节把这两件事分开说明。完整论文的系统比下方固定核小例子丰富。如果还不熟悉联合高斯条件化，可以先读[高斯过程](/zh/wiki/gaussian-processes/)。
+
+<h2 id="theory">定义与推导</h2>
+
+假定目标是需要最小化的确定性标量函数。使用零均值高斯过程，RBF核的方差和长度尺度都设为1，即k(a,b)=exp(−(a−b)²/2)。K是已查询点的协方差矩阵，kₓ是这些点与x的协方差，δ为正数值抖动。高斯条件化给出潜在函数预测：
+
+$$
+\mu(x)=k_x^\top(K+\delta I)^{-1}y,\qquad
+\sigma^2(x)=k(x,x)-k_x^\top(K+\delta I)^{-1}k_x.
+$$
+
+这是[GPML第2章](https://gaussianprocess.org/gpml/chapters/RW2.pdf)的标准回归公式。程序用Cholesky分解解方程，不显式求逆。微小抖动让数值求解更稳，但它不是从数据拟合的测量噪声。换均值、核或噪声模型，预测也会改变。
+
+以当前已观测的最低损失为基准，把正向下降定义为改进；对高斯预测分布积分，得到：
+
+$$
+I(x)=\max(f_{\rm best}-F(x),0),\quad
+\operatorname{EI}(x)=(f_{\rm best}-\mu)\Phi(z)+\sigma\phi(z),\quad
+z=\frac{f_{\rm best}-\mu}{\sigma}.
+$$
+
+Φ、φ分别是标准正态分布函数与密度，σ须为正。推导时，将(fbest−u)乘预测密度，从负无穷积到fbest，再代入v=(u−μ)/σ，并使用vφ(v)的积分为−φ(v)。第一项奖励较好的均值，第二项反映不确定性；它们不是两个可独立调节的权重。
+
+零方差极限与均值恰好等于当前最好值，是两个便于检查的情况：
+
+$$
+\sigma=0:\ \operatorname{EI}=\max(f_{\rm best}-\mu,0),\qquad
+\mu=f_{\rm best}:\ \operatorname{EI}=\frac{\sigma}{\sqrt{2\pi}}.
+$$
+
+采集值是代理模型下的期望，不是保证能取得的改进，也不是配置最优的概率。程序在未查询的网格点上最大化EI，不会直接偷看昂贵目标。六次预算包含最初的两次查询。
+
+<h2 id="implementation">动手计算</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序最小化刻意选取的廉价函数f(x)=(x−0.35)²+0.1 sin(5x)，把每次选中点的评估当成昂贵试验。搜索网格在−2到2之间共九点，先查询两端；采集值相同时选较小的x。未被选中的点，其目标值不会参与下一次选择。
+
+```python
+import numpy as np
+from math import erf,exp,sqrt,pi
+
+
+def kernel(a,b):return np.exp(-.5*(np.asarray(a)[:,None]-np.asarray(b)[None,:])**2)
+
+
+def posterior(observed,values,candidates,jitter=1e-8):
+    x,y,q=[np.asarray(v,dtype=float) for v in (observed,values,candidates)]
+    if x.ndim!=1 or y.shape!=x.shape or q.ndim!=1 or not 1<=x.size<=32 or not q.size:raise ValueError('matched observations and candidate vector required')
+    if not all(np.isfinite(v).all() for v in (x,y,q)) or len(set(x))!=len(x) or not np.isfinite(jitter) or jitter<=0:raise ValueError('finite unique observations and positive jitter required')
+    L=np.linalg.cholesky(kernel(x,x)+jitter*np.eye(len(x)))
+    alpha=np.linalg.solve(L.T,np.linalg.solve(L,y));cross=kernel(x,q)
+    mu=cross.T@alpha;v=np.linalg.solve(L,cross);variance=1-np.sum(v*v,axis=0)
+    if np.min(variance)<-1e-8:raise ValueError('invalid posterior variance')
+    return mu,np.sqrt(np.maximum(variance,0))
+
+
+def expected_improvement(mu,sigma,best):
+    if not all(np.isfinite(v) for v in (mu,sigma,best)) or sigma<0:raise ValueError('finite mean/best and nonnegative deviation required')
+    delta=best-mu
+    if sigma==0:return max(delta,0.)
+    z=delta/sigma
+    return max(0.,delta*(1+erf(z/sqrt(2)))/2+sigma*exp(-z*z/2)/sqrt(2*pi))
+
+
+def optimize(objective,candidates,budget=6):
+    grid=sorted(set(float(x) for x in candidates))
+    if len(grid)<2 or not all(np.isfinite(x) for x in grid) or type(budget) is not int or not 2<=budget<=min(32,len(grid)):raise ValueError('finite grid and valid evaluation budget required')
+    seen=[grid[0],grid[-1]];values=[float(objective(x)) for x in seen];trace=[]
+    while len(seen)<budget:
+        remaining=[x for x in grid if x not in seen];mu,sd=posterior(seen,values,remaining)
+        ei=[expected_improvement(m,s,min(values)) for m,s in zip(mu,sd)]
+        i=max(range(len(remaining)),key=lambda j:(ei[j],-remaining[j]))
+        x=remaining[i];y=float(objective(x));trace.append((x,mu[i],sd[i],ei[i],y));seen.append(x);values.append(y)
+    return seen,values,trace
+
+
+def objective(x):return (x-.35)**2+.1*np.sin(5*x)
+
+
+if __name__=='__main__':
+    grid=np.linspace(-2,2,9);seen,values,trace=optimize(objective,grid)
+    print('queried points:',seen)
+    print('next x / predicted mean / sigma / EI / observed objective:')
+    for row in trace:print([round(float(v),9) for v in row])
+    i=int(np.argmin(values));print('best observed point / value:',seen[i],round(values[i],9))
+    print('equal mean, more uncertainty:',round(expected_improvement(1,0,1),9),round(expected_improvement(1,1,1),9))
+```
+
+实际输出：
+
+```text
+queried points: [-2.0, 2.0, 0.5, 0.0, 1.0, -0.5]
+next x / predicted mean / sigma / EI / observed objective:
+[0.5, 1.110589955, 0.944817379, 1.57707752, 0.082347214]
+[0.0, 0.156391007, 0.432157947, 0.137908558, 0.1225]
+[1.0, 0.91100391, 0.184629674, 1.36e-07, 0.326607573]
+[-0.5, 0.639212451, 0.157743375, 8.177e-06, 0.662652786]
+best observed point / value: 0.5 0.082347214
+equal mean, more uncertainty: 0 0.39894228
+```
+
+记录把预测均值、不确定性、EI与随后实际测得的值分开。六次查询后，已观测的最好点为0.5，但这并未确定连续空间的全局最小值。n个观测、m个候选的稠密分解成本为O(n³)，三角求解预测成本为O(n²m)，协方差存储为O(n²)。昂贵训练可能远超这些成本；若目标很便宜，代理反而可能比试验更费事。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+平滑核假设不合适时，模型在不连续处可能自信地预测错误。高维空间中，少量观测难以约束大部分区域。类别选择和条件超参数需要合适表示，随意赋予数字距离会引入额外假设。
+
+观测有噪声时，测得的最低损失可能只是运气好。有噪改进准则、重复测量和显式噪声模型，处理的是与本文确定性示例不同的问题。尚未完成的并行试验和不同评估成本也会改变选择方式，不能只把EI改名为“每秒最优”便解决。有限网格实现不提供遗憾界保证。应保留[超参数搜索](/zh/wiki/hyperparameter-search/)基线，并遵守同样的外层测试隔离。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 预测均值等于当前最好损失，σ=1，EI是多少？
+
+**答案1：** 1/√(2π)≈0.39894228。预测均值没有下降，仍有试验价值。
+
+2. σ=0，预测损失还差两个单位，EI是多少？
+
+**答案2：** 零。退化的预测分布没有正改进。
+
+3. 在九个候选上算EI，是否消耗九次训练？
+
+**答案3：** 不是，消耗的是代理计算。本例只把实际目标调用计入训练评估预算。
+
+4. 为什么报告的最好点不能证明全局最优？
+
+**答案4：** 仍有三个网格点未查询，网格之间的位置未纳入搜索，代理假设也可能错误。
+
+<h2 id="research">来源与延伸</h2>
+
+2012年原论文第2.2节说明期望改进；GPML第2.2节与算法2.1提供条件化和Cholesky计算。本文网格、六次查询序列及解析小目标是原创练习，不冒充原论文模型训练基准的复现。可对照[高斯过程](/zh/wiki/gaussian-processes/)理解预测，对照[超参数搜索](/zh/wiki/hyperparameter-search/)管理试验记录。

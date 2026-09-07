@@ -1,3 +1,13 @@
+# 当前续做：第7批16/50
+
+全站316主题/632正文。第二组八题已出版，原稿、程序、输出、测试与三组图表生成器保留。下一组候选为mixup、cutmix、sam-optimization、loss-landscapes、double-descent、neural-tangent-kernel、lottery-ticket、neural-architecture-search（docs/batches/007.json索引16起）。这些题尚未核读和写作；先查正式目录与既有来源，不能重复计数。
+
+本组辅助脚本/tmp/aiwiki_007b_common.py、write_007b_*.py、prepare_007b.py、stage_007b.py、preserve_007b.py、record_007b.py供适配。不要原样重跑已集成或已冻结步骤。图表生成器保存在本目录plot-training-workflows.py。显式工作树/tmp/ai-wiki-recovery-20260906；原Desktop目录旧文件访问问题不重试、不覆盖。
+
+下一轮先核对git、当前提交云端headSha和docs/QA.md。全版未完成；不能把32项自动检查写成独立人工审校，也不能把CPU玩具例子当GPU/框架性能复现。已有知识图谱关系、正文和引用须保全。
+
+以下保留此前续做记录：
+
 # 当前续做：第7批8/50
 
 全站308主题/616正文。首八题已出版，原稿、程序、输出、测试和图表生成器保留。下一组合并8题：hyperparameter-search、bayesian-optimization、population-based-training、mixed-precision、gradient-accumulation、activation-checkpointing、curriculum-learning、label-smoothing。
