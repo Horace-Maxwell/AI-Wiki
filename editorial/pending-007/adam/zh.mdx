@@ -1,0 +1,128 @@
+---
+{"topic": "adam", "locale": "zh", "title": "Adam：修正初值，保留历史", "description": "检查双移动矩、修正恒等式、零梯度移动与检查点状态。", "kind": "concept", "level": "intermediate", "sources": ["kingma-adam-v9", "pytorch-adam-2-8", "reddi-adam-convergence-2018"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">方向和尺度，都做移动平均</h2>
+
+RMSProp用近期梯度平方缩放当前梯度。Adam还平均分子中的梯度，因此即使梯度改了符号或变成零，存储方向仍可能持续；分母则追踪另一段历史。
+
+[Kingma与Ba的算法1](https://arxiv.org/pdf/1412.6980v9)规定了两种历史及初始化修正。这里使用ICLR2015论文在2017年1月更新的固定v9稿。[PyTorch 2.8 Adam接口](https://docs.pytorch.org/docs/2.8/generated/torch.optim.Adam.html)提供具体实现约定；下面只用普通Adam，不启用衰减或AMSGrad。
+
+<h2 id="theory">修正初始零值带来的权重缺口</h2>
+
+令β₁、β₂位于[0,1)，所有运算逐坐标进行，gₜ在θₜ₋₁处求值：
+
+$$
+m_t=\beta_1m_{t-1}+(1-\beta_1)g_t,\qquad
+v_t=\beta_2v_{t-1}+(1-\beta_2)g_t^2,\qquad m_0=v_0=0.
+$$
+
+v估计二阶原点矩，不是中心化方差。下式中的幂是系数的普通标量幂；第一次更新时计数从1开始：
+
+$$
+\widehat m_t=\frac{m_t}{1-\beta_1^t},\qquad
+\widehat v_t=\frac{v_t}{1-\beta_2^t},\qquad
+\theta_t=\theta_{t-1}-\eta\frac{\widehat m_t}{\sqrt{\widehat v_t}+\varepsilon}.
+$$
+
+若梯度恒为c，mₜ=c(1−β₁ᵗ)，vₜ=c²(1−β₂ᵗ)，修正后恢复c与c²，仅有舍入差异。一般而言，修正是在归一化指数权重；零初始化让原来的权重总和小于1。
+
+若进一步说它无偏估计“当前”梯度矩，还需要矩平稳这一假设。沿变化的优化轨迹，梯度未必满足。初始化修正不会消除抽样偏差、模型偏差或非平稳性。
+
+展开第一条递推，可以看清历史权重；代数整理还给出另一种更新顺序：
+
+$$
+m_t=(1-\beta_1)\sum_{i=1}^t\beta_1^{t-i}g_i,\qquad
+\eta\frac{\widehat m_t}{\sqrt{\widehat v_t}+\varepsilon}
+=\frac{\eta\sqrt{1-\beta_2^t}}{1-\beta_1^t}
+\frac{m_t}{\sqrt{v_t}+\varepsilon\sqrt{1-\beta_2^t}}.
+$$
+
+另一种分母里的epsilon必须一起缩放。若把修正移入标量学习率，却保持原epsilon不变，通常会改变结果。首次标量梯度为2，β₁=β₂=1/2、η=ε=0.1时，修正步长为2/21；省略修正则为0.1/(√2+0.1)。
+
+### 零梯度仍可能移动参数
+
+gₜ=0时，m只是衰减，并不必然消失，所以Adam可能在当前明确为零的梯度下继续移动。框架对梯度缺失而被跳过的参数，可能采取另一种处理；本函数始终处理传入的数值梯度。
+
+<h2 id="implementation">两种矩和计数器都要保留</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序使用β₁=β₂=1/2，方便观察状态运算；这是教学取值，不是推荐默认值。预设梯度轨迹检查符号变化与零梯度，另一段运行实际拟合f=(θ₁−1)²/2+4(θ₂+1)²/2。
+
+```python
+import numpy as np
+
+
+def adam_step(state,gradient,rate=.1,betas=(.5,.5),eps=.1):
+    p,m,v,t=state;p,m,v,g=[np.array(x,dtype=np.float64,copy=True) for x in (p,m,v,gradient)]
+    b1,b2=betas
+    if p.ndim!=1 or not 1<=p.size<=8 or any(x.shape!=p.shape for x in (m,v,g)):raise ValueError('matching one-dimensional vectors required')
+    if not all(np.isfinite(x).all() for x in (p,m,v,g)) or np.any(v<0):raise ValueError('finite states and nonnegative second moment required')
+    if type(t) is not int or not 0<=t<10000 or not all(np.isfinite(x) for x in (rate,b1,b2,eps)):raise ValueError('finite options and valid counter required')
+    if not 0<rate<=1 or not 0<=b1<1 or not 0<=b2<1 or not 0<eps<=1:raise ValueError('invalid optimizer options')
+    t+=1;m=b1*m+(1-b1)*g;v=b2*v+(1-b2)*g*g
+    mh=m/(1-b1**t);vh=v/(1-b2**t)
+    p-=rate*mh/(np.sqrt(vh)+eps)
+    if not all(np.isfinite(x).all() for x in (p,m,v)):raise ValueError('nonfinite update')
+    return p,m,v,t
+
+
+def initial(d=2):return np.zeros(d),np.zeros(d),np.zeros(d),0
+
+
+if __name__=='__main__':
+    state=initial(1)
+    for g in (2.,-.5,0.,3.):
+        state=adam_step(state,[g]);p,m,v,t=state
+        print(t,'p / m / v:',[round(float(x[0]),9) for x in (p,m,v)])
+    target=np.array([1.,-1.]);curvature=np.array([1.,4.]);state=initial()
+    for _ in range(12):state=adam_step(state,curvature*(state[0]-target))
+    loss=float(np.sum(curvature*(state[0]-target)**2)/2)
+    print('fitted point / loss:',np.round(state[0],9).tolist(),round(loss,9))
+    corrected=.1*2/(2+.1);uncorrected=.1/(np.sqrt(2)+.1)
+    print('first corrected / uncorrected step magnitude:',round(corrected,9),round(uncorrected,9))
+```
+
+实际输出：
+
+```text
+1 p / m / v: [-0.095238095, 1.0, 2.0]
+2 p / m / v: [-0.120400173, 0.25, 1.125]
+3 p / m / v: [-0.136241792, 0.125, 0.5625]
+4 p / m / v: [-0.206913631, 1.5625, 4.78125]
+fitted point / loss: [0.96398604, -1.046420495] 0.004958227
+first corrected / uncorrected step magnitude: 0.095238095 0.066040883
+```
+
+第三个审计梯度为零，但m非零，参数仍改变。拟合部分每次重新计算当前梯度，没有复用审计序列。测试独立展开加权历史，对照epsilon一致的两种更新形式，并从保存的(θ,m,v,t)恢复。
+
+稠密d维一步需要O(d)工作，额外保存两个d维向量和计数器。保留矩却单独重置计数，会应用错误的初始化修正；保留θ却重置矩，也会改变运行。完整训练检查点还应保存抽样器与调度。
+
+<h2 id="limitations">实用表现与收敛定理是不同证据</h2>
+
+Adam在实践中有用，但名字不是收敛保证。[Reddi、Kale与Kumar的ICLR2018论文](https://arxiv.org/pdf/1904.09237v1)指出早期分析的问题，并构造凸问题上的失败例；链接的arXiv版本发表于2019年。本文不冒称复现该反例，也不把原始遗憾界当成普遍定理。
+
+有限epsilon通常会破坏精确尺度抵消。两个β还让分子与分母平均不同时间窗口，因此不能把其比值当成校准后的统计置信度。当前梯度小或参数步小，都不证明完整训练目标已达到最优。
+
+权重衰减、AMSGrad、裁剪和混合精度会改变相关计算。引用接口既有普通行为，也有可选的解耦行为，应声明选项，不能假定所有叫Adam的调用都采用相同正则化。下一篇专门隔离这个差别。
+
+<h2 id="exercises">哪个状态解释了参数移动？</h2>
+
+1. v估计的是中心化方差吗？
+
+**答案1：** 不是，它移动估计二阶原点矩。
+
+2. 明确的零梯度步为什么仍可能移动Adam参数？
+
+**答案2：** 一阶矩可能仍含有此前非零梯度。
+
+3. 修正零初始化会消除非平稳性吗？
+
+**答案3：** 不会。它归一化历史权重，矩分布变化是另一回事。
+
+4. 把偏差修正移出分母时，还需要改变什么？
+
+**答案4：** 展示的等价公式中，epsilon也要乘sqrt(1−β₂ᵗ)。
+
+<h2 id="research">比较结果前，先说清变体</h2>
+
+原始算法、后来的理论批评和固定接口支持不同层面的论点，应明确区分。状态轨迹、epsilon恒等式和二次拟合为原创。可继续读[RMSProp](/zh/catalogue/?q=rmsprop#rmsprop)、[AdamW](/zh/catalogue/?q=adamw#adamw)和[学习率调度](/zh/catalogue/?q=learning-rate-schedules#learning-rate-schedules)。

@@ -981,6 +981,57 @@ test('bidirectional context, debugging, learning curves and momentum methods pre
   expect(errors).toEqual([]);
 });
 
+test('adaptive optimizer state and learning-rate schedules preserve bilingual reading and executable examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["adagrad", "各坐标的梯度平方", 3], ["rmsprop", "乘以rho衰减", 3], ["adam", "能，一阶矩可能保留此前梯度", 3], ["adamw", "它对矩历史的贡献", 3], ["learning-rate-schedules", "索引2，即第三次更新", 3], ["warmup", "不能，后续乘子仍不稳定", 3], ["cosine-annealing", "调度相位，保留权重", 3], ["cyclical-learning-rates", "上升长度加下降长度", 3]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    if (await page.locator('.article-prose figure img').count()) {
+      const chart = page.locator('.article-prose figure img');
+      await chart.scrollIntoViewIfNeeded();
+      await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    }
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    if (await page.locator('.article-prose figure img').count()) {
+      const chart = page.locator('.article-prose figure img');
+      await chart.scrollIntoViewIfNeeded();
+      await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    }
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'adagrad') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-adagrad-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'cyclical-learning-rates') {
+      await page.locator('figure img').scrollIntoViewIfNeeded();
+      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await page.screenshot({ path: '/tmp/ai-wiki-cyclical-learning-rates-mobile.png' });
+    }
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('AdaGrad');
+  await page.locator('.search-results a[href="/zh/wiki/adagrad/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/adagrad\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/sgd/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/sgd\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

@@ -1,0 +1,132 @@
+---
+{"topic": "adamw", "locale": "zh", "title": "AdamW：把收缩与矩历史分开", "description": "检查衰减掩码、系数约定，以及耦合惩罚留在Adam状态中的影响。", "kind": "concept", "level": "intermediate", "sources": ["adamw-2019", "pytorch-adamw-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">别让收缩混进矩的历史</h2>
+
+给损失加L2惩罚，会把惩罚导数加进梯度。在Adam中，它随后进入两个移动矩。AdamW则单独收缩选中的权重，让矩历史继续表示数据损失梯度。
+
+[Loshchilov与Hutter的ICLR2019论文算法2](https://arxiv.org/abs/1711.05101v3)用不同颜色区分两种方案。实现一种变体时，不能把两套彩色项都加进去。[固定PyTorch 2.8 AdamW接口](https://docs.pytorch.org/docs/2.8/generated/torch.optim.AdamW.html)给出了本程序采用的、按学习率缩放的收缩约定。
+
+<h2 id="theory">掩码、系数与更新顺序都属于定义</h2>
+
+令gₜ为旧权重处的数据损失梯度，M为元素取0或1的坐标掩码，ηₜ为实际学习率，λ为本篇衰减系数。带帽量使用Adam通常的零初始化修正：
+
+$$
+\theta_t=(1-\eta_t\lambda M)\odot\theta_{t-1}
+-\eta_t\frac{\widehat m_t}{\sqrt{\widehat v_t}+\varepsilon},\qquad
+m_t=\beta_1m_{t-1}+(1-\beta_1)g_t,\quad
+v_t=\beta_2v_{t-1}+(1-\beta_2)g_t^2.
+$$
+
+衰减使用旧参数向量，不进入gₜ。M=0让该坐标免于收缩，却不免于数据梯度更新。是否豁免偏置或归一化参数，是需要明确选择的建模政策，代数不会自动识别。
+
+耦合L2正则化会改变进入矩的梯度。若用纯解耦衰减、初始矩为零、数据梯度明确为零，则有简单闭式：
+
+$$
+g_t^{\rm coupled}=g_t+\lambda M\odot\theta_{t-1},\qquad
+\theta_{T,j}=\theta_{0,j}\prod_{t=1}^T(1-\eta_t\lambda M_j)
+\quad(g_t=0,\ m_0=v_0=0).
+$$
+
+这个乘积显示了调度依赖：λ相同，但学习率或更新次数不同，总收缩就不同。论文用基础学习率α和调度乘子sₜ，衰减写成sₜλpaper；本篇接口式约定为ηₜλ=αsₜλ。因此，要匹配定义，需要λpaper=αλ。两个记法之间直接复制相同数字，不一定能匹配实验。
+
+### 先做完整更新，再收缩，会多出交叉项
+
+对标量自适应方向u，比较收缩旧权重与收缩已更新权重：
+
+$$
+(1-\eta\lambda)(\theta-\eta u)
+-\big[(1-\eta\lambda)\theta-\eta u\big]
+=\eta^2\lambda u.
+$$
+
+θ=2、η=0.1、λ=0.2、g=0.3，首次带修正Adam步取ε=0.1，则u=0.75。声明的更新得到1.885；自适应更新后再收缩，得到1.8865。两种算法都可能合理，但代数上不相同。
+
+<h2 id="implementation">关掉系数，再看还剩什么</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序使用β₁=β₂=1/2、ε=0.1，对比耦合与解耦更新。明确的零数据梯度用于隔离正则化，第二步把系数关掉。
+
+```python
+import numpy as np
+
+
+def update(state,gradient,rate=.1,decay=.2,mask=None,decoupled=True,betas=(.5,.5),eps=.1):
+    p,m,v,t=state;p,m,v,g=[np.array(x,dtype=np.float64,copy=True) for x in (p,m,v,gradient)]
+    select=np.ones_like(p) if mask is None else np.asarray(mask,dtype=np.float64)
+    b1,b2=betas
+    if p.ndim!=1 or not 1<=p.size<=8 or any(x.shape!=p.shape for x in (m,v,g,select)):raise ValueError('matching bounded vectors required')
+    if not all(np.isfinite(x).all() for x in (p,m,v,g,select)) or np.any(v<0) or not np.isin(select,[0,1]).all():raise ValueError('finite state, nonnegative moment and binary mask required')
+    if type(t) is not int or not 0<=t<10000 or not all(np.isfinite(x) for x in (rate,decay,b1,b2,eps)):raise ValueError('valid counter and finite options required')
+    if not 0<=rate<=1 or not 0<=decay<=1 or not 0<=b1<1 or not 0<=b2<1 or not 0<eps<=1:raise ValueError('invalid optimizer options')
+    old=p.copy()
+    if not decoupled:g+=decay*select*old
+    t+=1;m=b1*m+(1-b1)*g;v=b2*v+(1-b2)*g*g
+    adaptive=(m/(1-b1**t))/(np.sqrt(v/(1-b2**t))+eps)
+    p=old-rate*adaptive
+    if decoupled:p-=rate*decay*select*old
+    if not all(np.isfinite(x).all() for x in (p,m,v)):raise ValueError('nonfinite update')
+    return p,m,v,t
+
+
+def initial():return np.array([2.,-1.]),np.zeros(2),np.zeros(2),0
+
+
+if __name__=='__main__':
+    for mode in (True,False):
+        state=update(initial(),[0,0],decoupled=mode)
+        later=update(state,[0,0],decay=0,decoupled=mode)
+        print('decoupled' if mode else 'coupled','first position / first moment / second moment:',*[np.round(x,9).tolist() for x in state[:3]])
+        print('coefficient switched off, next position:',np.round(later[0],9).tolist())
+    state=initial()
+    for rate in (.1,.2,.05):state=update(state,[0,0],rate=rate,mask=[1,0])
+    print('masked pure-decay endpoint:',np.round(state[0],9).tolist())
+    state=(np.array([2.]),np.zeros(1),np.zeros(1),0)
+    correct=update(state,[.3])[0][0];wrong=(2-.1*.3/(.3+.1))*(1-.1*.2)
+    print('old-weight decay / shrink-after-update:',round(correct,9),round(wrong,9))
+```
+
+实际输出：
+
+```text
+decoupled first position / first moment / second moment: [1.96, -0.98] [0.0, 0.0] [0.0, 0.0]
+coefficient switched off, next position: [1.96, -0.98]
+coupled first position / first moment / second moment: [1.92, -0.933333333] [0.2, -0.1] [0.08, 0.02]
+coefficient switched off, next position: [1.879710736, -0.902393226]
+masked pure-decay endpoint: [1.862784, -1.0]
+old-weight decay / shrink-after-update: 1.885 1.8865
+```
+
+解耦第一步位置为(1.96,−0.98)，两个矩仍为零；耦合运行已把非零惩罚梯度存入矩。之后将系数设为零，不会抹去历史，因此下一步仍移动参数。这是在隔离机制，不是比较两个已经同等调优的预测模型。
+
+掩码运行只让第一坐标乘0.98×0.96×0.99，第二坐标保持−1。测试用乘积式核对终点，并验证衰减为零时，对于任意给定的数据梯度，两条更新分支一致。普通d维更新的工作与额外矩存储均为O(d)。
+
+<h2 id="limitations">解耦不意味着与所有训练选择无关</h2>
+
+解耦把惩罚移出了自适应矩，却没有让衰减独立于学习率调度、参数化、坐标选择或训练时长。纯衰减乘积式要求初始矩与数据梯度都为零；已有动量仍可能移动权重。
+
+本实现中，学习率为零会让参数不动，但矩和计数器仍更新。框架遇到梯度缺失时，可能连同衰减一起跳过整个参数更新，这与传入数值零不同。本程序没有实现缺失梯度语义。
+
+论文说明解耦动机并报告特定实验，不证明AdamW在所有任务上胜过所有优化器。泛化仍需留出评测与调优基线。这里没有AMSGrad、裁剪、混合精度、稀疏参数或完整框架兼容声明。
+
+<h2 id="exercises">分清今天的系数与昨天的历史</h2>
+
+1. 这里的解耦衰减项会进入m和v吗？
+
+**答案1：** 不会，矩只接收给定的数据梯度。
+
+2. 关掉耦合L2，会抹去它此前对Adam状态的贡献吗？
+
+**答案2：** 不会。此前贡献会保留，直到被矩递推逐渐衰减。
+
+3. 被掩码豁免的坐标会停止接收数据梯度更新吗？
+
+**答案3：** 不会，掩码只控制衰减。
+
+4. 收缩整个梯度更新后的参数，是同一个更新吗？
+
+**答案4：** 通常不是。声明约定下的标量差为η²λu。
+
+<h2 id="research">记录实际使用的是哪个系数</h2>
+
+论文与接口的系数相关，却有不同因子分解。矩历史、掩码和顺序实验为原创，没有复现外部训练榜单。可继续读[Adam](/zh/catalogue/?q=adam#adam)、[权重衰减](/zh/catalogue/?q=weight-decay#weight-decay)和[学习率调度](/zh/catalogue/?q=learning-rate-schedules#learning-rate-schedules)。

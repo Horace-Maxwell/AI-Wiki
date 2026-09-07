@@ -1,0 +1,137 @@
+---
+{"topic": "learning-rate-schedules", "locale": "zh", "title": "学习率调度：先把时钟定好", "description": "对照精确学习率序列，在实际优化循环中暴露微批次与更新时钟错配。", "kind": "engineering", "level": "intermediate", "sources": ["cs231n-learning", "pytorch-steplr-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">调度既是一条函数，也是一只时钟</h2>
+
+“每两步把学习率减半”，还没说完整：一步是什么？两次优化器更新、两个微批次和两个epoch，可能代表完全不同的工作量。公式正确，训练循环仍可能在错误事件上推进时钟。
+
+[Stanford CS231n的退火章节](https://cs231n.github.io/neural-networks-3/)讨论阶梯、指数与逆时间衰减；固定的[PyTorch 2.8 StepLR文档](https://docs.pytorch.org/docs/2.8/generated/torch.optim.lr_scheduler.StepLR.html)展示每个训练epoch之后调用一次调度器。这里明确采用优化器更新时钟，不能凭变量名推断单位。
+
+<h2 id="theory">写清第一次更新实际用哪个学习率</h2>
+
+用t=0表示第一次优化器更新，η₀为初始学习率，K为正整数周期，γ位于(0,1]，c为非负逆时间系数。四种确定性选择为：
+
+$$
+\eta_t=\eta_0,\qquad
+\eta_t=\eta_0\gamma^{\lfloor t/K\rfloor},\qquad
+\eta_t=\eta_0\gamma^t,\qquad
+\eta_t=\frac{\eta_0}{1+ct}.
+$$
+
+γ=exp(−k)时，指数形式等于在整数时刻采样连续指数衰减。按时间推进的调度不同于平台规则；后者等待测得的验证条件，还需要自己的耐心与阈值定义。
+
+程序中二次函数的完整梯度为θ−3，每步都有精确误差递推：
+
+$$
+f(\theta)=\tfrac12(\theta-3)^2,\qquad
+e_{t+1}=(1-\eta_t)e_t,\qquad
+e_T=e_0\prod_{t=0}^{T-1}(1-\eta_t),\quad e_t=\theta_t-3.
+$$
+
+因此，重要的是整条学习率序列，不只是终值。对这个特定误差，严格位于0与1之间的学习率每步都收缩误差；但衰减过快，未必到达最优。ηₜ=2⁻ᵗ⁻¹时，未来总步长有限，收缩因子的无穷乘积仍为正。程序的较长指数运行停在3之前。后期更新很小，可能是调度耗尽了移动能力，而不是梯度已经消失。
+
+### 梯度累积改变事件计数
+
+假设每G个微批次平均后做一次优化器更新，没有不满G的尾部。完成b个微批次，就完成u次更新。在更新u处，如果误用微批次计数，会得到：
+
+$$
+u=\left\lfloor\frac{b}{G}\right\rfloor,\qquad
+\eta^{\rm intended}_u=\eta_0\gamma^{\lfloor u/K\rfloor},\qquad
+\eta^{\rm micro}_u=\eta_0\gamma^{\lfloor Gu/K\rfloor}.
+$$
+
+G=3、K=2时，预期前三个学习率为1/2、1/2、1/4，错误时钟给出1/2、1/4、1/16。在受控例子中，两次运行每步看到同样的梯度，差别仅来自计时。
+
+<figure style={{margin:"24px 0"}}>
+<img src="/examples/optimizer-schedules/learning-rate-schedules/zh.svg" alt="固定、阶梯、指数、逆时间学习率对照" width="700" height="500" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+<figcaption>点表示按调度计算的整数更新索引处学习率，连线用于比较；只有训练实际执行到对应更新，才会使用图中端点。</figcaption>
+</figure>
+
+<h2 id="implementation">把实际学习率与参数更新一起记录</h2>
+
+完整的Python 3.12标准库程序使用精确分数。每个微批次故意产生相同标量梯度，便于核对平均。日志记录更新前实际使用的学习率，而不只是调度器保存的下一个值。
+
+```python
+from fractions import Fraction as F
+
+
+def rate_at(t,kind='step',base=F(1,2),gamma=F(1,2),period=2,c=F(1,2)):
+    base,gamma,c=F(base),F(gamma),F(c)
+    if type(t) is not int or not 0<=t<=1000 or type(period) is not int or period<1:raise ValueError('bounded nonnegative counter and positive period required')
+    if not 0<base<1 or not 0<gamma<=1 or c<0:raise ValueError('invalid schedule parameters')
+    if kind=='constant':return base
+    if kind=='step':return base*gamma**(t//period)
+    if kind=='exponential':return base*gamma**t
+    if kind=='inverse':return base/(1+c*t)
+    raise ValueError('unknown schedule')
+
+
+def train(updates=6,microbatches=3,clock='update',kind='step',start=0,theta=F(0)):
+    if type(updates) is not int or not 0<=updates<=32 or type(microbatches) is not int or not 1<=microbatches<=8:raise ValueError('bounded update and accumulation counts required')
+    if clock not in ('update','microbatch'):raise ValueError('unknown clock')
+    theta=F(theta);rows=[]
+    for t in range(start,start+updates):
+        gradients=[theta-3 for _ in range(microbatches)]
+        gradient=sum(gradients)/microbatches
+        tick=t if clock=='update' else t*microbatches
+        rate=rate_at(tick,kind);theta-=rate*gradient
+        rows.append((tick,rate,theta))
+    return rows
+
+
+if __name__=='__main__':
+    for kind in ('constant','step','exponential','inverse'):
+        rows=train(kind=kind);print(kind,'rates:',[str(r[1]) for r in rows],'endpoint:',str(rows[-1][2]))
+    wrong=train(clock='microbatch');print('microbatch-clock rates:',[str(r[1]) for r in wrong]);print('microbatch-clock endpoint:',str(wrong[-1][2]))
+    prefix=train(updates=3);resumed=train(updates=3,start=3,theta=prefix[-1][2])
+    print('resumed update clock matches:',resumed[-1]==train()[-1])
+    print('32-step exponential endpoint:',round(float(train(updates=32,kind='exponential')[-1][2]),9))
+```
+
+实际输出：
+
+```text
+constant rates: ['1/2', '1/2', '1/2', '1/2', '1/2', '1/2'] endpoint: 189/64
+step rates: ['1/2', '1/2', '1/4', '1/4', '1/8', '1/8'] endpoint: 10965/4096
+exponential rates: ['1/2', '1/4', '1/8', '1/16', '1/32', '1/64'] endpoint: 4445871/2097152
+inverse rates: ['1/2', '1/3', '1/4', '1/5', '1/6', '1/7'] endpoint: 18/7
+microbatch-clock rates: ['1/2', '1/4', '1/16', '1/32', '1/128', '1/256']
+microbatch-clock endpoint: 267121959/134217728
+resumed update clock matches: True
+32-step exponential endpoint: 2.133635715
+```
+
+恢复测试保存θ与已经完成的更新次数；正确使用绝对计数，可以重现连续运行的终点。若把计数重置为零，就会重新使用较大学习率，改变结果。
+
+忽略精确有理数的位数成本，调度本身每步仅需O(1)算术；真实网络中主要开销仍在梯度计算。玩具循环保留完整轨迹供检查，生产日志可以采样学习率，不必保存每个张量。
+
+<h2 id="limitations">解释曲线前，先匹配预算</h2>
+
+数据量或批大小改变时，按epoch的调度也会改变；按更新次数的调度则不会自动保留相同数据访问次数。应报告时钟单位、优化器更新数、累积政策，以及首尾实际学习率。
+
+在框架预期更新之前调用调度器，可能让学习率序列偏移。要检查实际接口，并记录每个边界附近的值。预热或另一调度器可能乘上或覆盖学习率，此时单独的闭式未必还能描述组合运行。
+
+本例使用普通梯度下降与固定凸目标。在动量和自适应优化器中，同一个标量学习率还会与历史状态相互作用。这里的指数平台，或某种看起来更好的衰减形状，都不能推广到全部训练任务。超参数选择需要在预定计算预算下验证。
+
+<h2 id="exercises">审计边界</h2>
+
+1. 阶梯调度在t=0使用什么学习率？
+
+**答案1：** 基础学习率η₀。
+
+2. K=2时，哪次更新首次使用减半学习率？
+
+**答案2：** 索引t=2，即第三次更新。
+
+3. 最后学习率很小，证明收敛了吗？
+
+**答案3：** 没有。指数例子仍有非零梯度，只是更新越来越小。
+
+4. 要精确恢复更新时钟，需要恢复哪个计数？
+
+**答案4：** 已完成的优化器更新次数，并配套恢复参数与优化器状态。
+
+<h2 id="research">先固定时钟，再增加形状</h2>
+
+课程提供衰减类型，固定接口提供明确调用方式；累积时钟反例、收缩乘积与精确恢复测试为原创。可继续读[预热](/zh/catalogue/?q=warmup#warmup)、[余弦退火](/zh/catalogue/?q=cosine-annealing#cosine-annealing)与[循环学习率](/zh/catalogue/?q=cyclical-learning-rates#cyclical-learning-rates)。

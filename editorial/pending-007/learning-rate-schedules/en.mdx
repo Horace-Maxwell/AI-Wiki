@@ -1,0 +1,137 @@
+---
+{"topic": "learning-rate-schedules", "locale": "en", "title": "Learning-rate schedules: define the clock first", "description": "Compare exact rate sequences and expose a microbatch/update clock mismatch in a real optimization loop.", "kind": "engineering", "level": "intermediate", "sources": ["cs231n-learning", "pytorch-steplr-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">A schedule is a function and a clock</h2>
+
+“Halve the learning rate every two steps” is incomplete until a step is defined. Two optimizer updates, two microbatches and two epochs can represent very different amounts of work. The formula may be right while the training loop advances its clock at the wrong event.
+
+[Stanford CS 231n's annealing section](https://cs231n.github.io/neural-networks-3/) discusses step, exponential and inverse-time decay. The fixed [PyTorch 2.8 StepLR documentation](https://docs.pytorch.org/docs/2.8/generated/torch.optim.lr_scheduler.StepLR.html) illustrates a scheduler advanced once after each training epoch. Our example deliberately uses an optimizer-update clock, which must be stated rather than inferred from a variable name.
+
+<h2 id="theory">Write down the rate used by the first update</h2>
+
+Let t=0 label the first optimizer update, η₀ be the initial rate, K a positive integer period, γ in (0,1] a decay factor, and c a nonnegative inverse-time coefficient. Four deterministic choices are:
+
+$$
+\eta_t=\eta_0,\qquad
+\eta_t=\eta_0\gamma^{\lfloor t/K\rfloor},\qquad
+\eta_t=\eta_0\gamma^t,\qquad
+\eta_t=\frac{\eta_0}{1+ct}.
+$$
+
+The exponential form equals continuous exponential decay sampled at integer t when γ=exp(−k). A time-driven schedule differs from a plateau rule, which waits for a measured validation criterion and needs its own patience and threshold definitions.
+
+For the quadratic in our program, the full gradient is θ−3. Every update has an exact error recurrence:
+
+$$
+f(\theta)=\tfrac12(\theta-3)^2,\qquad
+e_{t+1}=(1-\eta_t)e_t,\qquad
+e_T=e_0\prod_{t=0}^{T-1}(1-\eta_t),\quad e_t=\theta_t-3.
+$$
+
+This makes the entire rate sequence—not just its final value—relevant. Rates strictly between zero and one contract this particular error at every step. Yet arbitrarily fast decay need not reach the optimum: with ηₜ=2⁻ᵗ⁻¹, the total future step budget is finite, and the product of contractions stays positive. The program's long exponential run settles short of three. Small late updates can mean the schedule has run out of movement, not that the gradient vanished.
+
+### Gradient accumulation changes the event count
+
+Suppose G microbatches are averaged per optimizer update, with no partial tail. After b completed microbatches there are u completed updates. At update u, accidentally using the microbatch counter produces:
+
+$$
+u=\left\lfloor\frac{b}{G}\right\rfloor,\qquad
+\eta^{\rm intended}_u=\eta_0\gamma^{\lfloor u/K\rfloor},\qquad
+\eta^{\rm micro}_u=\eta_0\gamma^{\lfloor Gu/K\rfloor}.
+$$
+
+For G=3 and K=2, the intended first rates are 1/2,1/2,1/4. The wrong clock gives 1/2,1/4,1/16. Both runs see the same gradients per update in this controlled example; the difference comes solely from timekeeping.
+
+<figure style={{margin:"24px 0"}}>
+<img src="/examples/optimizer-schedules/learning-rate-schedules/en.svg" alt="Scheduled rates: Constant, Step, Exponential, Inverse time" width="700" height="500" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+<figcaption>Points are schedule values computed at integer update indices; connecting lines aid comparison. A plotted endpoint is used only if the training run reaches that update.</figcaption>
+</figure>
+
+<h2 id="implementation">Log the applied rate with each parameter update</h2>
+
+The complete standard-library Python 3.12 program uses exact fractions. Each microbatch deliberately yields the same scalar gradient, so averaging is easy to audit. It logs the rate actually applied before each update, not merely the scheduler's next stored value.
+
+```python
+from fractions import Fraction as F
+
+
+def rate_at(t,kind='step',base=F(1,2),gamma=F(1,2),period=2,c=F(1,2)):
+    base,gamma,c=F(base),F(gamma),F(c)
+    if type(t) is not int or not 0<=t<=1000 or type(period) is not int or period<1:raise ValueError('bounded nonnegative counter and positive period required')
+    if not 0<base<1 or not 0<gamma<=1 or c<0:raise ValueError('invalid schedule parameters')
+    if kind=='constant':return base
+    if kind=='step':return base*gamma**(t//period)
+    if kind=='exponential':return base*gamma**t
+    if kind=='inverse':return base/(1+c*t)
+    raise ValueError('unknown schedule')
+
+
+def train(updates=6,microbatches=3,clock='update',kind='step',start=0,theta=F(0)):
+    if type(updates) is not int or not 0<=updates<=32 or type(microbatches) is not int or not 1<=microbatches<=8:raise ValueError('bounded update and accumulation counts required')
+    if clock not in ('update','microbatch'):raise ValueError('unknown clock')
+    theta=F(theta);rows=[]
+    for t in range(start,start+updates):
+        gradients=[theta-3 for _ in range(microbatches)]
+        gradient=sum(gradients)/microbatches
+        tick=t if clock=='update' else t*microbatches
+        rate=rate_at(tick,kind);theta-=rate*gradient
+        rows.append((tick,rate,theta))
+    return rows
+
+
+if __name__=='__main__':
+    for kind in ('constant','step','exponential','inverse'):
+        rows=train(kind=kind);print(kind,'rates:',[str(r[1]) for r in rows],'endpoint:',str(rows[-1][2]))
+    wrong=train(clock='microbatch');print('microbatch-clock rates:',[str(r[1]) for r in wrong]);print('microbatch-clock endpoint:',str(wrong[-1][2]))
+    prefix=train(updates=3);resumed=train(updates=3,start=3,theta=prefix[-1][2])
+    print('resumed update clock matches:',resumed[-1]==train()[-1])
+    print('32-step exponential endpoint:',round(float(train(updates=32,kind='exponential')[-1][2]),9))
+```
+
+Actual output:
+
+```text
+constant rates: ['1/2', '1/2', '1/2', '1/2', '1/2', '1/2'] endpoint: 189/64
+step rates: ['1/2', '1/2', '1/4', '1/4', '1/8', '1/8'] endpoint: 10965/4096
+exponential rates: ['1/2', '1/4', '1/8', '1/16', '1/32', '1/64'] endpoint: 4445871/2097152
+inverse rates: ['1/2', '1/3', '1/4', '1/5', '1/6', '1/7'] endpoint: 18/7
+microbatch-clock rates: ['1/2', '1/4', '1/16', '1/32', '1/128', '1/256']
+microbatch-clock endpoint: 267121959/134217728
+resumed update clock matches: True
+32-step exponential endpoint: 2.133635715
+```
+
+The resume test saves θ and the completed update count. Reusing the correct absolute counter reproduces the uninterrupted endpoint. Restarting the counter at zero would replay large rates and change the run.
+
+Schedule evaluation here is O(1) arithmetic per update, apart from exact rational-number bit cost. A real network's gradient computation remains dominant. The toy loop stores a trace for inspection; production logging can sample rates without retaining every tensor.
+
+<h2 id="limitations">Match the budget before interpreting the curve</h2>
+
+An epoch-based schedule changes when dataset size or batch size changes; an update-based schedule does not preserve the same number of data exposures automatically. Report the chosen clock, number of optimizer updates, accumulation policy and first/last applied rates.
+
+Calling a framework scheduler before its intended update can shift the rate sequence. Check the actual API contract and log values around every boundary. A warmup or another scheduler can multiply or replace rates, so an isolated closed form may no longer describe the combined run.
+
+The example uses ordinary gradient descent and a fixed convex objective. In momentum and adaptive optimizers, the same scalar rate also interacts with stored state. Neither the exponential plateau here nor a particular preferred decay pattern should be generalized to every training task. Hyperparameter choices need validation under the intended compute budget.
+
+<h2 id="exercises">Audit the boundaries</h2>
+
+1. What rate is applied at t=0 in the step schedule?
+
+**Answer 1:** The base rate η₀.
+
+2. With K=2, which update first uses the halved rate?
+
+**Answer 2:** The update indexed t=2, the third update.
+
+3. Does a very small final learning rate prove convergence?
+
+**Answer 3:** No. The exponential example retains a nonzero gradient while its updates become tiny.
+
+4. What counter must be restored for exact update-clock continuation?
+
+**Answer 4:** The number of completed optimizer updates, together with the optimizer's parameter and state checkpoint.
+
+<h2 id="research">Add shape only after fixing the clock</h2>
+
+The course supplies decay families and the fixed API an explicit call pattern. The accumulation-clock counterexample, contraction product and exact resume test are original. Continue with [warmup](/en/catalogue/?q=warmup#warmup), [cosine annealing](/en/catalogue/?q=cosine-annealing#cosine-annealing) and [cyclical rates](/en/catalogue/?q=cyclical-learning-rates#cyclical-learning-rates).

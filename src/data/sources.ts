@@ -1,6 +1,21 @@
 import type { Source } from '../lib/types';
 type Row = [id: string, title: string, authors: string, url: string, kind: Source['kind'], year?: number, accessed?: string, note?: Source['note']];
 const rows: Row[] = [
+  ["pytorch-cycliclr-2-8", "lr_scheduler.CyclicLR — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.optim.lr_scheduler.CyclicLR.html", "documentation", undefined, "2026-09-06", undefined],
+  ["smith-cyclical-v6", "Cyclical Learning Rates for Training Neural Networks — arXiv1506.01186v6", "Leslie N. Smith", "https://arxiv.org/pdf/1506.01186v6", "paper", 2017, "2026-09-06", undefined],
+  ["pytorch-cosineannealinglr-2-8", "lr_scheduler.CosineAnnealingLR — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.optim.lr_scheduler.CosineAnnealingLR.html", "documentation", undefined, "2026-09-06", undefined],
+  ["sgdr-v1-2016", "SGDR: Stochastic Gradient Descent with Restarts — arXiv1608.03983v1", "Ilya Loshchilov; Frank Hutter", "https://arxiv.org/pdf/1608.03983v1", "paper", 2016, "2026-09-06", undefined],
+  ["pytorch-linearlr-2-8", "lr_scheduler.LinearLR — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.optim.lr_scheduler.LinearLR.html", "documentation", undefined, "2026-09-06", undefined],
+  ["goyal-large-minibatch-v1", "Accurate, Large Minibatch SGD: Training ImageNet in 1 Hour — arXiv1706.02677v1", "Priya Goyal; Piotr Dollár; Ross Girshick; Pieter Noordhuis; Lukasz Wesolowski; Aapo Kyrola; Andrew Tulloch; Yangqing Jia; Kaiming He", "https://arxiv.org/pdf/1706.02677v1", "paper", 2017, "2026-09-06", undefined],
+  ["pytorch-steplr-2-8", "lr_scheduler.StepLR — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.optim.lr_scheduler.StepLR.html", "documentation", undefined, "2026-09-06", undefined],
+  ["pytorch-adamw-2-8", "AdamW — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.optim.AdamW.html", "documentation", undefined, "2026-09-06", undefined],
+  ["reddi-adam-convergence-2018", "On the Convergence of Adam and Beyond — ICLR2018, arXiv1904.09237v1", "Sashank J. Reddi; Satyen Kale; Sanjiv Kumar", "https://arxiv.org/pdf/1904.09237v1", "paper", 2018, "2026-09-06", undefined],
+  ["pytorch-adam-2-8", "Adam — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.optim.Adam.html", "documentation", undefined, "2026-09-06", undefined],
+  ["kingma-adam-v9", "Adam: A Method for Stochastic Optimization — arXiv1412.6980v9", "Diederik P. Kingma; Jimmy Ba", "https://arxiv.org/pdf/1412.6980v9", "paper", 2015, "2026-09-06", undefined],
+  ["pytorch-rmsprop-2-8", "RMSprop — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.optim.RMSprop.html", "documentation", undefined, "2026-09-06", undefined],
+  ["hinton-rmsprop-2012", "Neural Networks for Machine Learning — Lecture 6e: rmsprop", "Geoffrey Hinton; with Nitish Srivastava and Kevin Swersky", "https://www.cs.toronto.edu/~hinton/coursera/lecture6/lec6.pdf", "course", 2012, "2026-09-06", undefined],
+  ["pytorch-adagrad-2-8", "Adagrad — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.optim.Adagrad.html", "documentation", undefined, "2026-09-06", undefined],
+  ["duchi-adagrad-2011", "Adaptive Subgradient Methods for Online Learning and Stochastic Optimization", "John Duchi; Elad Hazan; Yoram Singer", "https://jmlr.org/papers/volume12/duchi11a/duchi11a.pdf", "paper", 2011, "2026-09-06", undefined],
   ["beck-teboulle-fista-2009", "A Fast Iterative Shrinkage-Thresholding Algorithm for Linear Inverse Problems", "Amir Beck; Marc Teboulle", "https://www.tau.ac.il/~becka/FISTA.pdf", "paper", 2009, "2026-09-06", undefined],
   ["sutskever-momentum-2013", "On the importance of initialization and momentum in deep learning", "Ilya Sutskever; James Martens; George Dahl; Geoffrey Hinton", "https://proceedings.mlr.press/v28/sutskever13.pdf", "paper", 2013, "2026-09-06", undefined],
   ["pytorch-sgd-2-8", "SGD — PyTorch 2.8", "PyTorch contributors", "https://docs.pytorch.org/docs/2.8/generated/torch.optim.SGD.html", "documentation", undefined, "2026-09-06", undefined],

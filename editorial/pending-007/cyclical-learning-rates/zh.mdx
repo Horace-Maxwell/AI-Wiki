@@ -1,0 +1,133 @@
+---
+{"topic": "cyclical-learning-rates", "locale": "zh", "title": "循环学习率：一圈有多少步", "description": "计算不对称三角调度、振幅衰减，以及暂时放大后的整圈收缩。", "kind": "concept", "level": "intermediate", "sources": ["smith-cyclical-v6", "pytorch-cycliclr-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">一圈包含上坡，也包含下坡</h2>
+
+学习率不必在整个训练中持续降低。循环政策在指定边界内反复提高、降低学习率。实践中重要的是周期、上下两段长度、振幅规则，以及推进时钟的事件。
+
+[Leslie Smith论文第3节](https://arxiv.org/pdf/1506.01186v6)描述三角政策与学习率范围测试。[固定PyTorch 2.8 CyclicLR接口](https://docs.pytorch.org/docs/2.8/generated/torch.optim.lr_scheduler.CyclicLR.html)允许上升、下降长度不同，也可循环调整动量。这里实现学习率序列与普通梯度更新，不循环调整动量。
+
+<h2 id="theory">只有两段一样长，“半圈”才正好一半</h2>
+
+令U、D分别为上升与下降段的正整数长度，t为从零计的更新索引：
+
+$$
+C=U+D,\qquad q=\left\lfloor\frac tC\right\rfloor,\qquad u=t-qC,
+\quad 0\leq u<C.
+$$
+
+q计已完成周期，u为圈内位置。周期是U+D，不一定是2U。三角形状与两种振幅选择为：
+
+$$
+s(u)=\begin{cases}u/U,&0\leq u\leq U,\\1-(u-U)/D,&U<u<C,\end{cases}
+\qquad \eta_t=\eta_{\min}+(\eta_{\max}-\eta_{\min})a_qs(u),
+\quad a_q\in\{1,2^{-q}\}.
+$$
+
+triangular取a=1，triangular2取a=2⁻ᑫ。后者每完成一圈，把高于下界的距离减半，不是把下界也减半。t=U首次到顶，t=C在下界开启新周期。
+
+U=2、D=3，下界1/10、上界4/5时，第一圈实际使用1/10、9/20、4/5、17/30、1/3。t=5处的1/10属于下一圈。把两端都画出来，会在五次更新周围看到六个采样点，但周期不会因此变成六。
+
+### 局部放大的步骤，也可能属于整体收缩的一圈
+
+程序优化f(θ)=2θ²，每步把θ乘以1−4η。对重复三角调度，整圈乘子固定：
+
+$$
+f(\theta)=2\theta^2,\qquad
+\theta_{kC}=\theta_0\left[\prod_{t=0}^{C-1}(1-4\eta_t)\right]^k
+\quad(a_q=1),\qquad
+\prod_{t=0}^{4}(1-4\eta_t)=\frac{836}{1875}.
+$$
+
+峰值4/5的乘子为−11/5，若一直保持，会放大绝对值；但完整五步乘积的绝对值小于1。因此，这个特定固定标量二次函数在周期端点收缩，圈内损失却可能上升。不能把这项计算当成神经网络训练的一般解释或保证。
+
+triangular2每圈改变振幅，不能再把同一个常数乘积直接取k次幂，应分别计算每圈因子。本例前三次峰值为4/5、9/20、11/40，逐渐接近不变的下界。
+
+<figure style={{margin:"24px 0"}}>
+<img src="/examples/optimizer-schedules/cyclical-learning-rates/zh.svg" alt="不对称三角循环及逐圈减半振幅对照" width="700" height="500" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+<figcaption>点表示按调度计算的整数更新索引处学习率，连线用于比较；只有训练实际执行到对应更新，才会使用图中端点。</figcaption>
+</figure>
+
+<h2 id="implementation">跑完整圈，不凭一个峰值下结论</h2>
+
+完整的Python 3.12标准库程序使用有理数、不等长上下段及两种振幅政策。它打印实际学习率，并分别优化同一个二次函数。
+
+```python
+from fractions import Fraction as F
+
+
+def rate_at(t,up=2,down=3,low=F(1,10),high=F(4,5),mode='triangular'):
+    low,high=F(low),F(high)
+    if type(t) is not int or not 0<=t<=10000 or any(type(v) is not int or not 1<=v<=1000 for v in (up,down)):raise ValueError('bounded integer clock and positive phase lengths required')
+    if not 0<=low<=high<=1 or mode not in ('triangular','triangular2'):raise ValueError('ordered rates and supported mode required')
+    cycle,phase=divmod(t,up+down)
+    shape=F(phase,up) if phase<=up else 1-F(phase-up,down)
+    amplitude=F(1) if mode=='triangular' else F(1,2**cycle)
+    return low+(high-low)*amplitude*shape
+
+
+def train(steps=10,mode='triangular',theta=F(1),start=0):
+    if type(steps) is not int or not 0<=steps<=64:raise ValueError('bounded integer step count required')
+    theta=F(theta);rows=[]
+    for t in range(start,start+steps):
+        rate=rate_at(t,mode=mode);theta-=4*rate*theta;rows.append((rate,theta,2*theta*theta))
+    return rows
+
+
+if __name__=='__main__':
+    for mode in ('triangular','triangular2'):
+        rows=train(mode=mode)
+        print(mode,'rates:',[str(r[0]) for r in rows])
+        print('five / ten-step position:',str(rows[4][1]),str(rows[9][1]))
+        print('largest loss in first cycle:',str(max(r[2] for r in rows[:5])))
+    print('first three triangular2 peaks:',[str(rate_at(t,mode='triangular2')) for t in (2,7,12)])
+    print('zero start stays zero:',all(r[1]==0 for r in train(theta=0)))
+```
+
+实际输出：
+
+```text
+triangular rates: ['1/10', '9/20', '4/5', '17/30', '1/3', '1/10', '9/20', '4/5', '17/30', '1/3']
+five / ten-step position: 836/1875 698896/3515625
+largest loss in first cycle: 1397792/390625
+triangular2 rates: ['1/10', '9/20', '4/5', '17/30', '1/3', '1/10', '11/40', '9/20', '1/3', '13/60']
+five / ten-step position: 836/1875 -3344/3515625
+largest loss in first cycle: 1397792/390625
+first three triangular2 peaks: ['4/5', '9/20', '11/40']
+zero start stays zero: True
+```
+
+第一圈损失可能先超过初始值2，再回到较小端点。两种政策共享第一圈，triangular2随后降低振幅，轨迹才分开。结果没有选出普遍赢家。
+
+最后的零初始化检查是刻意安排的：在精确最小点，梯度为零，即使某些学习率会放大扰动，这条轨迹仍不动。因此，范围测试中平坦的损失本身，不能证明解附近稳定。忽略精确分数位数成本，相位计算只需O(1)算术；梯度开销与状态需求仍由优化器决定。
+
+<h2 id="limitations">范围测试是诊断运行，不是独立实验</h2>
+
+Smith的范围测试在短运行中提高学习率，帮助选择合理边界。后面的测量继承前面学习率形成的权重，并不是从同一初始化分别启动的独立实验。应把轨迹当成诊断，再按完整训练协议验证选中的边界。
+
+引用接口在每个已训练批次后推进，并可让动量与学习率反向循环。使用梯度累积时，要明确自己的集成里“batch”指微批次还是优化器更新。只复现学习率的对照，应关闭动量循环或单独纳入比较。
+
+程序只实现triangular和triangular2。其他缩放、参数组不同边界、变化周期长度，都需要自己的定义。循环不会消除超参数选择、修复泄漏或保证逃离驻点。应比较完整预算，并说明检查点选择规则。
+
+<h2 id="exercises">数清相位，区分局部与整圈行为</h2>
+
+1. U=2、D=3时，周期多长？
+
+**答案1：** 五次更新。
+
+2. triangular2减半的是什么？
+
+**答案2：** 高于固定下界的振幅，每完成一圈减半一次。
+
+3. 峰值一步放大，能证明整圈发散吗？
+
+**答案3：** 不能。本例完整周期的精确乘子是836/1875。
+
+4. 范围测试中损失为零，证明大学习率对扰动稳定吗？
+
+**答案4：** 不证明。精确位于最小点的轨迹可能保持不动，即使附近误差会增长。
+
+<h2 id="research">把学习率轨迹和结果一起保存</h2>
+
+论文提供循环思想与范围测试动机，固定接口说明相位长度、振幅政策及可选动量循环。不对称有理数周期、收缩乘积与驻点提醒为原创。可继续读[余弦退火](/zh/catalogue/?q=cosine-annealing#cosine-annealing)和[学习率调度](/zh/catalogue/?q=learning-rate-schedules#learning-rate-schedules)。

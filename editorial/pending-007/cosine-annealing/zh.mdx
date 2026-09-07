@@ -1,0 +1,133 @@
+---
+{"topic": "cosine-annealing", "locale": "zh", "title": "余弦退火：终点之后怎么走", "description": "检验余弦端点、实际采样学习率与保留权重的重启边界。", "kind": "concept", "level": "intermediate", "sources": ["sgdr-v1-2016", "pytorch-cosineannealinglr-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">余弦容易，周期终点容易踩坑</h2>
+
+余弦斜坡把学习率从上界平滑降到下界。常见错误是画出在T达到最小值的曲线，却只执行0到T−1的更新，然后声称最后一次更新用了最小值。
+
+[Loshchilov与Hutter的SGDR稿件公式5](https://arxiv.org/pdf/1608.03983v1)在重复运行内使用余弦；固定的[PyTorch 2.8 CosineAnnealingLR文档](https://docs.pytorch.org/docs/2.8/generated/torch.optim.lr_scheduler.CosineAnnealingLR.html)明确区分其不重启的计数方式。余弦函数、时长与边界政策一起，才构成完整调度。
+
+<h2 id="theory">区分连续相位与实际整数更新</h2>
+
+令T为正时长，u为一段半余弦内部的位置；两个端点学习率非负且有序：
+
+$$
+\eta(u)=\eta_{\min}+\frac{\eta_{\max}-\eta_{\min}}2
+\left(1+\cos\frac{\pi u}{T}\right),\qquad 0\leq u\leq T.
+$$
+
+导数和三个参照点可以直接用于检查：
+
+$$
+\eta'(u)=-\frac{\pi(\eta_{\max}-\eta_{\min})}{2T}
+\sin\frac{\pi u}{T},\qquad
+\eta(0)=\eta_{\max},\quad\eta(T/2)=\frac{\eta_{\min}+\eta_{\max}}2,\quad\eta(T)=\eta_{\min}.
+$$
+
+两端斜率为零，中间非正。“平滑”形容的是这段相位，不是训练损失的保证。若从最小值重启到较大的最大值，即使每段下降平滑，学习率仍会发生跳跃。
+
+对整数更新索引t，实现三种政策：clamp取u=min(t,T)，时长之后保持最小值；restart取u=t mod T，重置相位但保留参数；raw保持u=t，展示余弦越过T后会重新上升。夹住终值是本文自己的政策，不声称引用的PyTorch调度器会自动这么做。
+
+### 实际用了哪些采样值？
+
+T=4，下界0.1、上界0.5时，0到4的取值为0.5、约0.441421、0.3、约0.158579、0.1。四次更新只使用前四个。每四次整数更新重启，会在t=4开启下个周期，因此该周期的整数更新从未实际使用精确最小值。
+
+配对余弦采样可知，0到T−1处的余弦值总和为1。因此，离散学习率预算和二次轨迹满足：
+
+$$
+\sum_{t=0}^{T-1}\eta(t)
+=\frac{T(\eta_{\min}+\eta_{\max})}{2}+\frac{\eta_{\max}-\eta_{\min}}2,
+\qquad \theta_n=\theta_0\prod_{t=0}^{n-1}(1-\eta_t).
+$$
+
+轨迹式只针对程序中的f(θ)=θ²/2。离散总和不等于T乘端点平均学习率；连续积分才有后一个值，但积分不是离散优化器真正用过的学习率总和。
+
+<figure style={{margin:"24px 0"}}>
+<img src="/examples/optimizer-schedules/cosine-annealing/zh.svg" alt="保持最小值、重启与原式延拓的余弦对照" width="700" height="500" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+<figcaption>点表示按调度计算的整数更新索引处学习率，连线用于比较；只有训练实际执行到对应更新，才会使用图中端点。</figcaption>
+</figure>
+
+<h2 id="implementation">用同一权重起点对比三种边界政策</h2>
+
+完整的Python 3.12标准库程序计算调度，并实际更新标量参数。相位辅助函数允许连续位置，供导数检查；实际学习率函数要求整数更新计数。
+
+```python
+from math import cos,pi,isfinite
+
+
+def phase_rate(u,period,low,high):
+    return low+(high-low)*(1+cos(pi*u/period))/2
+
+
+def rate_at(t,period=4,low=.1,high=.5,mode='clamp'):
+    if type(t) is not int or not 0<=t<=10000 or type(period) is not int or not 1<=period<=1000:raise ValueError('bounded integer clock and positive period required')
+    if not isfinite(low) or not isfinite(high) or not 0<=low<=high<=1:raise ValueError('ordered finite rates in [0,1] required')
+    if mode=='clamp':phase=min(t,period)
+    elif mode=='restart':phase=t%period
+    elif mode=='raw':phase=t
+    else:raise ValueError('unknown boundary policy')
+    return phase_rate(phase,period,low,high)
+
+
+def train(steps=8,mode='clamp',initial=1.,start=0):
+    if type(steps) is not int or not 0<=steps<=64 or not isfinite(initial):raise ValueError('bounded steps and finite initial value required')
+    theta=float(initial);rows=[]
+    for t in range(start,start+steps):
+        rate=rate_at(t,mode=mode);theta-=rate*theta;rows.append((rate,theta,theta*theta/2))
+    return rows
+
+
+if __name__=='__main__':
+    for mode in ('clamp','restart','raw'):
+        rows=train(mode=mode);print(mode,'rates:',[round(r[0],9) for r in rows],'endpoint:',round(rows[-1][1],9))
+    print('closed-interval samples 0..T:',[round(rate_at(t),9) for t in range(5)])
+    print('four applied-rate sum:',round(sum(rate_at(t) for t in range(4)),9))
+    a=train(steps=4,mode='restart');b=train(steps=4,mode='restart',initial=a[-1][1],start=4)
+    print('restart preserves weights:',abs(b[-1][1]-train(mode='restart')[-1][1])<1e-15)
+```
+
+实际输出：
+
+```text
+clamp rates: [0.5, 0.441421356, 0.3, 0.158578644, 0.1, 0.1, 0.1, 0.1] endpoint: 0.10792845
+restart rates: [0.5, 0.441421356, 0.3, 0.158578644, 0.5, 0.441421356, 0.3, 0.158578644] endpoint: 0.02706025
+raw rates: [0.5, 0.441421356, 0.3, 0.158578644, 0.1, 0.158578644, 0.3, 0.441421356] endpoint: 0.04870845
+closed-interval samples 0..T: [0.5, 0.441421356, 0.3, 0.158578644, 0.1]
+four applied-rate sum: 1.4
+restart preserves weights: True
+```
+
+前四次实际学习率总和为1.4，连续四单位时长的积分却是1.2。重启只改变下一学习率，没有重置θ。分段运行检查把已学权重带入第二周期，与不间断运行一致。
+
+每次学习率计算需要O(1)算术和一次余弦求值。调度本身不增加模型大小的状态向量；恢复需要计数、周期政策和优化器检查点。这些曲线与标量轨迹是原创例子，没有复现SGDR的图像分类成绩。
+
+<h2 id="limitations">重启不是重新随机初始化</h2>
+
+SGDR的热重启提高学习率，同时复用当前权重。若重置权重或矩缓冲区，就是额外操作。这里的重启政策使用固定周期和振幅；增长周期或改变振幅，需要进一步规则。
+
+如果每个epoch的更新数改变，用epoch与优化器更新定义时长会产生不同含义。预热还会改变余弦相位的起点。应记录完整分段调度，以及过渡步实际使用的学习率。
+
+余弦退火并非普遍优于阶梯衰减。最大值仍可能对模型不稳定，近零最小值也可能让最终更新几乎无效。周期末检查点的选择要符合验证与部署目标，不能假定任意调度的最后权重自动最好。
+
+<h2 id="exercises">数清真正使用的端点</h2>
+
+1. 四次更新索引为0…3，会使用T=4处的采样吗？
+
+**答案1：** 不会，那是下一个采样。
+
+2. raw越过T后会怎样？
+
+**答案2：** 余弦重新上升，既没有夹住终值，也没有重置。
+
+3. 本文重启会清除已学权重吗？
+
+**答案3：** 不会，只重置相位，保留参数。
+
+4. 本例前四次学习率总和是多少？
+
+**答案4：** 1.4，不是连续积分1.2。
+
+<h2 id="research">把边界政策写在公式旁边</h2>
+
+原论文提供余弦与保留权重的重启思想，固定接口明确自身不重启的约定；夹住终值与原始延拓的对照、离散总和和边界测试为原创。可继续读[预热](/zh/catalogue/?q=warmup#warmup)与[循环学习率](/zh/catalogue/?q=cyclical-learning-rates#cyclical-learning-rates)。

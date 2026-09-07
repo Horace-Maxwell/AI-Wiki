@@ -1,0 +1,133 @@
+---
+{"topic": "cosine-annealing", "locale": "en", "title": "Cosine annealing: decide what happens at the end", "description": "Test cosine endpoints, actual sampled rates and weight-preserving restart boundaries.", "kind": "concept", "level": "intermediate", "sources": ["sgdr-v1-2016", "pytorch-cosineannealinglr-2-8"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">The cosine is easy; the end of the cycle is the trap</h2>
+
+A cosine ramp lowers the learning rate smoothly from an upper value to a lower one. The easy mistake is to draw a curve that reaches its minimum at T, then run only updates 0 through T−1 and claim the last update used that minimum.
+
+[Loshchilov and Hutter's SGDR manuscript, Equation 5](https://arxiv.org/pdf/1608.03983v1), uses a cosine inside repeated runs. The fixed [PyTorch 2.8 CosineAnnealingLR documentation](https://docs.pytorch.org/docs/2.8/generated/torch.optim.lr_scheduler.CosineAnnealingLR.html) explicitly distinguishes its no-restart counter. A cosine formula, a horizon and a boundary policy together define the schedule.
+
+<h2 id="theory">Separate continuous phase from applied integer updates</h2>
+
+Let T be a positive duration and u the position inside one half-cosine. The endpoint rates are nonnegative and ordered:
+
+$$
+\eta(u)=\eta_{\min}+\frac{\eta_{\max}-\eta_{\min}}2
+\left(1+\cos\frac{\pi u}{T}\right),\qquad 0\leq u\leq T.
+$$
+
+The derivative and three reference points give immediate checks:
+
+$$
+\eta'(u)=-\frac{\pi(\eta_{\max}-\eta_{\min})}{2T}
+\sin\frac{\pi u}{T},\qquad
+\eta(0)=\eta_{\max},\quad\eta(T/2)=\frac{\eta_{\min}+\eta_{\max}}2,\quad\eta(T)=\eta_{\min}.
+$$
+
+The slope is zero at both endpoints and nonpositive in between. “Smooth” describes this phase, not a guarantee about training loss. Restarting from the minimum to a larger maximum introduces a jump in the rate even though each individual descent is smooth.
+
+With integer update index t, we implement three policies. `clamp` uses u=min(t,T), holding the minimum after the horizon. `restart` uses u=t mod T, resetting the phase while retaining parameters. `raw` keeps u=t, illustrating that continuing the cosine beyond T makes it rise again. The clamp is our policy; we do not claim the cited PyTorch scheduler automatically clamps.
+
+### Which samples actually get used?
+
+For T=4, lower rate 0.1 and upper rate 0.5, the samples at 0 through 4 are 0.5, about 0.441421, 0.3, about 0.158579, and 0.1. Four updates use only the first four. A reset every four integer updates starts the next cycle at t=4, so it never applies the exact minimum at an integer update in that cycle.
+
+Pairing cosine samples shows that their sum over 0 through T−1 is one. Therefore the discrete rate budget and the quadratic trajectory satisfy:
+
+$$
+\sum_{t=0}^{T-1}\eta(t)
+=\frac{T(\eta_{\min}+\eta_{\max})}{2}+\frac{\eta_{\max}-\eta_{\min}}2,
+\qquad \theta_n=\theta_0\prod_{t=0}^{n-1}(1-\eta_t).
+$$
+
+The trajectory formula is for the program's f(θ)=θ²/2. The discrete sum differs from T times the mean endpoint rate. The continuous integral has that latter value, but an integral is not the sum of the rates actually used by a discrete optimizer.
+
+<figure style={{margin:"24px 0"}}>
+<img src="/examples/optimizer-schedules/cosine-annealing/en.svg" alt="Scheduled rates: Clamp, Restart, Raw continuation" width="700" height="500" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+<figcaption>Points are schedule values computed at integer update indices; connecting lines aid comparison. A plotted endpoint is used only if the training run reaches that update.</figcaption>
+</figure>
+
+<h2 id="implementation">Compare three boundary policies with the same weights</h2>
+
+The complete Python 3.12 standard-library program evaluates the schedule and actually updates a scalar parameter. The phase helper accepts a continuous position for derivative checks; the applied-rate function requires an integer update counter.
+
+```python
+from math import cos,pi,isfinite
+
+
+def phase_rate(u,period,low,high):
+    return low+(high-low)*(1+cos(pi*u/period))/2
+
+
+def rate_at(t,period=4,low=.1,high=.5,mode='clamp'):
+    if type(t) is not int or not 0<=t<=10000 or type(period) is not int or not 1<=period<=1000:raise ValueError('bounded integer clock and positive period required')
+    if not isfinite(low) or not isfinite(high) or not 0<=low<=high<=1:raise ValueError('ordered finite rates in [0,1] required')
+    if mode=='clamp':phase=min(t,period)
+    elif mode=='restart':phase=t%period
+    elif mode=='raw':phase=t
+    else:raise ValueError('unknown boundary policy')
+    return phase_rate(phase,period,low,high)
+
+
+def train(steps=8,mode='clamp',initial=1.,start=0):
+    if type(steps) is not int or not 0<=steps<=64 or not isfinite(initial):raise ValueError('bounded steps and finite initial value required')
+    theta=float(initial);rows=[]
+    for t in range(start,start+steps):
+        rate=rate_at(t,mode=mode);theta-=rate*theta;rows.append((rate,theta,theta*theta/2))
+    return rows
+
+
+if __name__=='__main__':
+    for mode in ('clamp','restart','raw'):
+        rows=train(mode=mode);print(mode,'rates:',[round(r[0],9) for r in rows],'endpoint:',round(rows[-1][1],9))
+    print('closed-interval samples 0..T:',[round(rate_at(t),9) for t in range(5)])
+    print('four applied-rate sum:',round(sum(rate_at(t) for t in range(4)),9))
+    a=train(steps=4,mode='restart');b=train(steps=4,mode='restart',initial=a[-1][1],start=4)
+    print('restart preserves weights:',abs(b[-1][1]-train(mode='restart')[-1][1])<1e-15)
+```
+
+Actual output:
+
+```text
+clamp rates: [0.5, 0.441421356, 0.3, 0.158578644, 0.1, 0.1, 0.1, 0.1] endpoint: 0.10792845
+restart rates: [0.5, 0.441421356, 0.3, 0.158578644, 0.5, 0.441421356, 0.3, 0.158578644] endpoint: 0.02706025
+raw rates: [0.5, 0.441421356, 0.3, 0.158578644, 0.1, 0.158578644, 0.3, 0.441421356] endpoint: 0.04870845
+closed-interval samples 0..T: [0.5, 0.441421356, 0.3, 0.158578644, 0.1]
+four applied-rate sum: 1.4
+restart preserves weights: True
+```
+
+The first four applied rates sum to 1.4, while the continuous four-unit integral is 1.2. A restart changes the next rate without resetting θ. The split-run check carries the learned weight into the second cycle and matches the uninterrupted run.
+
+Computing a rate costs O(1) arithmetic and one cosine evaluation. A schedule does not itself add a model-sized state vector; a resume needs the counter, cycle policy and optimizer checkpoint. These curves and scalar trajectories are original examples, not reproductions of SGDR's image-classification results.
+
+<h2 id="limitations">A restart is not a new random initialization</h2>
+
+SGDR's warm restarts reuse the current weights while increasing the rate. Resetting weights or moment buffers would define additional operations. Our restart policy has fixed period and amplitude; growing periods and changing amplitudes require extra rules.
+
+A horizon in epochs and one in optimizer updates are different if the number of updates per epoch changes. Warmup also changes where the cosine phase begins. Record the complete piecewise schedule and the rate actually used on the transition step.
+
+Cosine annealing is not universally superior to step decay. The maximum can still be unstable for the model, and a near-zero minimum can make the final updates negligible. End-of-cycle checkpoint selection must respect validation and deployment objectives; the last weight in every possible schedule is not automatically the best one.
+
+<h2 id="exercises">Count the consumed endpoints</h2>
+
+1. Does a four-update run indexed 0…3 use the sample at T=4?
+
+**Answer 1:** No. That is the next sample.
+
+2. What does `raw` do after T?
+
+**Answer 2:** The cosine rises again; it is neither clamped nor reset.
+
+3. Does the shown restart erase learned weights?
+
+**Answer 3:** No. It resets the phase while retaining the parameter.
+
+4. What is the sum of the first four rates in the example?
+
+**Answer 4:** 1.4, not the continuous integral 1.2.
+
+<h2 id="research">Keep the boundary policy next to the equation</h2>
+
+The primary paper supplies the cosine and weight-preserving restart idea; the fixed API clarifies its own no-restart convention. Our clamped/raw comparison, discrete sum and boundary tests are original. Continue with [warmup](/en/catalogue/?q=warmup#warmup) and [cyclical learning rates](/en/catalogue/?q=cyclical-learning-rates#cyclical-learning-rates).

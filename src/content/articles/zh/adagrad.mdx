@@ -1,0 +1,123 @@
+---
+{"topic":"adagrad","locale":"zh","title":"Adagrad：每个坐标各算各的账","description":"从梯度历史计算对角缩放，核对稀疏坐标、epsilon与实际拟合。","kind":"concept","level":"intermediate","sources":["duchi-adagrad-2011","pytorch-adagrad-2-8"],"version":1,"review":"checked","reviewRecord":"adagrad","reviewedAt":"2026-09-06","reviewMethod":"Codex single-agent authored technical review: cited primary-source scope, explicit assumptions, original calculations and counterexamples, runnable tests and bilingual review; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">给稀疏坐标保留自己的历史</h2>
+
+两个特征今天产生相同梯度，历史却可能完全不同：一个每批都活跃，另一个刚出现。全局学习率把它们一视同仁。对角Adagrad为每个坐标保留梯度平方和，再用它缩放当前更新。
+
+[Duchi、Hazan与Singer的2011年论文](https://jmlr.org/papers/volume12/duchi11a/duchi11a.pdf)提出一族自适应次梯度方法，本文取其对角构造对应的无正则更新。[固定PyTorch 2.8接口](https://docs.pytorch.org/docs/2.8/generated/torch.optim.Adagrad.html)明确累积量与epsilon约定。这里实现稠密对角情形，不包含原论文的完整矩阵或约束变体。
+
+<h2 id="theory">对角度量改变了移动代价</h2>
+
+令gₜ为旧参数处的梯度，η为固定正基础学习率，ε为正分母偏移。平方、开方与除法都逐坐标执行：
+
+$$
+s_{t,j}=s_{t-1,j}+g_{t,j}^2,\qquad
+\theta_{t,j}=\theta_{t-1,j}-\frac{\eta g_{t,j}}{\sqrt{s_{t,j}}+\varepsilon},\qquad s_{0,j}=0.
+$$
+
+先把当前梯度计入s，再做除法。若用昨天的累积量，就是另一种算法，第一次更新还可能很大。η固定时，s不会减小，所以有效系数η/(√s+ε)不会增加；但后续梯度变大时，实际位移仍可能增大。
+
+这个更新也等价于最小化局部线性损失与二次移动代价之和：
+
+$$
+H_t=\operatorname{diag}(\sqrt{s_t}+\varepsilon),\qquad
+\Delta_t=\arg\min_{\Delta}\left\{g_t^\top\Delta+\frac1{2\eta}\Delta^\top H_t\Delta\right\}
+=-\eta H_t^{-1}g_t.
+$$
+
+对Δ求导得到g+HΔ/η=0。历史累积大的坐标，移动惩罚更高。ε为正使H正定，但H不是测得的Hessian，这个局部代理也不是完整目标。
+
+若某个坐标每步梯度都等于非零常数c：
+
+$$
+g_{t,j}=c\ne0\ \Longrightarrow\ 
+s_{t,j}=tc^2,\qquad
+|\Delta_{t,j}|=\frac{\eta |c|}{|c|\sqrt t+\varepsilon}.
+$$
+
+这解释了持续活跃坐标上的步长大致按平方根倒数衰减。稀疏活跃的坐标累积较少，实际重要性仍由任务决定。梯度尺度或分布改变后，过去的大梯度会一直留在平方和中。
+
+ε=0且分母非零时，把某坐标的全部梯度历史乘一个正常数，分子分母的缩放会抵消。固定非零ε会破坏精确不变性；把ε也乘相同系数，则恢复代数上的抵消。这都不代表对参数空间任意旋转不变。
+
+<h2 id="implementation">先检查累积量，再优化二次函数</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序先给一个坐标四次单位梯度，另一个坐标一次；随后从零开始，实际优化f=(θ₁−1)²/2+9(θ₂+1)²/2。辅助函数返回新数组，明确检查形状与累积量符号。
+
+```python
+import numpy as np
+
+
+def step(theta,accumulator,gradient,rate=.5,eps=.1):
+    p,s,g=[np.array(v,dtype=np.float64,copy=True) for v in (theta,accumulator,gradient)]
+    if p.ndim!=1 or not 1<=p.size<=8 or s.shape!=p.shape or g.shape!=p.shape:raise ValueError('matching one-dimensional vectors required')
+    if not all(np.isfinite(v).all() and np.all(np.abs(v)<=1e6) for v in (p,s,g)) or np.any(s<0):raise ValueError('finite bounded values and nonnegative accumulator required')
+    if not np.isfinite(rate) or not np.isfinite(eps) or not 0<rate<=1 or not 0<eps<=1:raise ValueError('rate and epsilon must be in (0,1]')
+    s+=g*g;effective=rate/(np.sqrt(s)+eps)
+    return p-effective*g,s,effective
+
+
+def fit(steps=8):
+    p=np.zeros(2);s=np.zeros(2);target=np.array([1.,-1.]);curvature=np.array([1.,9.]);rows=[]
+    for _ in range(steps):
+        g=curvature*(p-target);p,s,effective=step(p,s,g)
+        rows.append((p.copy(),s.copy(),float(np.sum(curvature*(p-target)**2)/2)))
+    return rows
+
+
+if __name__=='__main__':
+    p=np.zeros(2);s=np.zeros(2)
+    for g in ([1,0],[1,0],[1,0],[1,1]):p,s,e=step(p,s,g)
+    print('frequent / rare accumulator:',s.tolist())
+    print('same-gradient effective rates:',np.round(e,9).tolist())
+    rows=fit()
+    print('first fitted point:',np.round(rows[0][0],9).tolist())
+    print('eight-step point / loss:',np.round(rows[-1][0],9).tolist(),round(rows[-1][2],9))
+    a=step([0],[0],[1])[0][0];b=step([0],[0],[10])[0][0]
+    print('fixed-epsilon scaling comparison:',round(a,9),round(b,9))
+```
+
+实际输出：
+
+```text
+frequent / rare accumulator: [4.0, 1.0]
+same-gradient effective rates: [0.238095238, 0.454545455]
+first fitted point: [0.454545455, -0.494505495]
+eight-step point / loss: [0.982124472, -0.989701623] 0.000637022
+fixed-epsilon scaling comparison: -0.454545455 -0.495049505
+```
+
+第四次相同梯度面对的分母分别为2.1和1.1。二次函数第一次更新为(5/11,−45/91)，可以手算核对。拟合运行的梯度在变化参数处求值，不能把其累积量误当成上面的常梯度公式。
+
+稠密d维一步需要O(d)时间与O(d)额外累积量存储，不构造完整d乘d矩阵。只保存θ不足以精确续训，还需要累积量、学习率约定和数据顺序。
+
+<h2 id="limitations">自适应并不消除调参</h2>
+
+基础学习率与epsilon仍然重要。用正值初始化累积量，会改变早期更新；引用接口还允许额外的全局学习率衰减，它与坐标自适应是两回事，本例没有启用。
+
+永远累加历史，在分布改变后可能让更新过于保守。RMSProp用移动平均替代总和，以较短记忆换取响应能力。合适实现能利用稀疏梯度节省计算，但本例的稠密数组没有稀疏更新性能。
+
+原始遗憾界有在线凸性和定义域假设。小二次函数拟合成功，不证明神经网络会收敛到全局最优。大的对角尺度可能来自梯度单位、噪声或频繁出现，而不是普遍可信的曲率估计。
+
+<h2 id="exercises">检查变小的是哪个量</h2>
+
+1. s累加梯度，还是梯度平方？
+
+**答案1：** 逐坐标累加梯度平方。
+
+2. 每次位移都必须越来越小吗？
+
+**答案2：** 不必。固定η时有效系数减小，但当前梯度可能增大。
+
+3. 展示的对照中，什么破坏了精确梯度缩放不变性？
+
+**答案3：** 缩放梯度历史时，正epsilon保持不变。
+
+4. 检查点里，参数还应配套保存什么？
+
+**答案4：** 梯度平方累积量，以及相关学习率与抽样状态。
+
+<h2 id="research">从累积历史走向近期历史</h2>
+
+论文提供对角度量，固定接口提供分母约定；重复坐标和二次拟合计算为原创。可继续读[SGD](/zh/wiki/sgd/)、[RMSProp](/zh/wiki/rmsprop/)与[Adam](/zh/wiki/adam/)。

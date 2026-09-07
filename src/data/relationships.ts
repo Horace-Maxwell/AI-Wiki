@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "cyclical-learning-rates": ["learning-rate-schedules"],
+  "cosine-annealing": ["learning-rate-schedules"],
+  "warmup": ["learning-rate-schedules"],
+  "learning-rate-schedules": ["sgd", "epochs-steps"],
+  "adamw": ["adam", "weight-decay"],
+  "adam": ["rmsprop", "momentum"],
+  "rmsprop": ["adagrad"],
+  "adagrad": ["sgd"],
   "nesterov": ["momentum", "gradient-descent"],
   "momentum": ["sgd"],
   "sgd": ["gradient-descent", "expectation-variance"],
@@ -300,6 +308,20 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["cyclical-learning-rates", "warmup"],
+  ["cosine-annealing", "cyclical-learning-rates"],
+  ["warmup", "cosine-annealing"],
+  ["warmup", "adam"],
+  ["learning-rate-schedules", "cyclical-learning-rates"],
+  ["learning-rate-schedules", "cosine-annealing"],
+  ["learning-rate-schedules", "warmup"],
+  ["adamw", "learning-rate-schedules"],
+  ["adam", "learning-rate-schedules"],
+  ["adam", "adamw"],
+  ["rmsprop", "momentum"],
+  ["rmsprop", "adam"],
+  ["adagrad", "adam"],
+  ["adagrad", "rmsprop"],
   ["nesterov", "convexity"],
   ["momentum", "weight-decay"],
   ["momentum", "nesterov"],

@@ -1,3 +1,13 @@
+# 当前续做：第7批8/50
+
+全站308主题/616正文。首八题已出版，原稿、程序、输出、测试和图表生成器保留。下一组合并8题：hyperparameter-search、bayesian-optimization、population-based-training、mixed-precision、gradient-accumulation、activation-checkpointing、curriculum-learning、label-smoothing。
+
+新题需区分搜索预算/验证选择偏差、代理模型与采集函数、真实训练状态继承、数值精度与损失缩放、样本加权累积、重算与随机状态、数据顺序假设、标签平滑目标及校准。准备独立可运行的小实例，先核读一手来源，不能仅重复前面调度/半精度定义。尚未核读下一组来源，不提前计入完成。
+
+当前出版辅助脚本/tmp/aiwiki_prepare_007.py、stage_007.py、preserve_007.py、record_007.py供适配；不可原样重跑已集成步骤。显式工作树/tmp/ai-wiki-recovery-20260906，保留现有稿件。先检查git与本次云端headSha状态，详见docs/QA.md。
+
+以下保留首组准备记录：
+
 # 第7批续做
 
 当前300主题/600正文，已完成前6批写作及记录范围内的检查。第7批50题清单见[007.json](../../docs/batches/007.json)。建议首组一次完成8题：adagrad、rmsprop、adam、adamw、learning-rate-schedules、warmup、cosine-annealing、cyclical-learning-rates；合并构建，不减少逐题来源/数值/双语检查。
