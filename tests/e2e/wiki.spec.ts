@@ -1525,7 +1525,10 @@ test('early AI systems preserve bilingual evidence, evaluation denominators and 
     }
     await expect(page.locator('astro-error-overlay,.katex-error')).toHaveCount(0);
   }
+  await page.goto('/zh/wiki/advice-taker/');
+  await expect(page.locator('.article-prose')).toContainText('1958 年 11 月');
   await page.goto('/zh/history/');
+  await expect(page.locator('#advice-taker-presentation-1958 [data-date-precision="month"]')).toHaveText('1958-11 · 精度: 月');
   await page.getByLabel('事件类型',{exact:true}).selectOption('systems');
   await page.getByLabel('技术方向',{exact:true}).selectOption('control');
   for(const decade of ['1960','1970']) {
@@ -1540,6 +1543,7 @@ test('early AI systems preserve bilingual evidence, evaluation denominators and 
   await expect(page).toHaveURL(/#shakey-project-1966-1972$/);
   await page.screenshot({path:'/tmp/ai-wiki-shakey-interval-desktop.png'});
   await page.goto('/en/history/#shakey-project-1966-1972');
+  await expect(page.locator('#advice-taker-presentation-1958 [data-date-precision="month"]')).toHaveText('1958-11 · Precision: month');
   await expect(page.locator('#shakey-project-1966-1972 [data-date-precision="range"]')).toHaveText('1966–1972 · Precision: year range');
   await page.locator('#shakey-project-1966-1972 a[href="/en/wiki/shakey/"]').click();
   await expect(page).toHaveURL(/\/en\/wiki\/shakey\/$/);
