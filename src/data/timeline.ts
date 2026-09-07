@@ -12,6 +12,8 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "swin-iccv-paper-2021": ["vision", "learning"],
+  "vit-iclr-paper-2021": ["vision", "learning"],
   "efficientnet-icml-paper-2019": ["vision", "learning"],
   "mobilenet-v2-cvpr-paper-2018": ["vision", "learning"],
   "mobilenet-v1-preprint-2017": ["vision", "learning"],
@@ -231,6 +233,8 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2021, "swin-iccv-paper-2021", "Swin论文提出移位窗口与层次表示", "The Swin paper introduces shifted windows and hierarchical representations", "ICCV2021论文交替使用普通与移位窗口，并用掩码限制循环打包产生的错误连接；patch合并构造多尺度表示，相对位置偏置另行学习。", "The ICCV2021 paper alternates regular and shifted windows, masking artificial connections from cyclic packing. Patch merging builds multiscale representations, while relative position bias is learned separately.", ["swin-transformer"], ["liu-swin-iccv2021-method"], "research"],
+  [2021, "vit-iclr-paper-2021", "ViT会议论文描述像素分块与数据规模实验", "The ViT conference paper describes patch tokens and data-scale experiments", "ICLR2021论文用图像块、位置编码与分类token构造Transformer，并比较不同预训练数据与评测条件；这里记录会议论文，不把修订时间当作思想首次出现时间。", "The ICLR2021 paper constructs a Transformer from image patches, position embeddings and a class token, and compares pretraining data and evaluation settings. This records the conference paper, not a first-invention date inferred from a revision.", ["vision-transformers"], ["dosovitskiy-vit-arxiv-v2-method"], "research"],
   [2019, "efficientnet-icml-paper-2019", "EfficientNet论文提出复合缩放与B0基础网络", "The EfficientNet paper proposes compound scaling and a B0 baseline", "ICML2019论文协调深度、宽度与分辨率，在搜索得到的基础网络上构造模型族；计算近似、整数取整与硬件延迟应分别核对。", "The ICML2019 paper coordinates depth, width and resolution around a searched baseline. Compute approximations, integer rounding and hardware latency need separate checks.", ["efficientnet"], ["tan-efficientnet-icml2019-scaling"], "research"],
   [2018, "mobilenet-v2-cvpr-paper-2018", "MobileNetV2论文说明倒残差与线性瓶颈", "The MobileNetV2 paper describes inverted residuals and linear bottlenecks", "CVPR2018论文把捷径放在窄端点之间，在扩展表示上做非线性变换，投影末端不加激活；相关信息保留动机带有表示结构假设。", "The CVPR2018 paper connects narrow endpoints by shortcuts, applies nonlinear transformations in an expanded representation and omits an activation after projection. Its information-preservation motivation has representation assumptions.", ["mobilenet"], ["sandler-mobilenetv2-cvpr2018-method"], "research"],
   [2017, "mobilenet-v1-preprint-2017", "MobileNet预印本给出轻量卷积与缩小规则", "The MobileNet preprint gives lightweight convolutions and shrinking rules", "2017年预印本用逐通道与逐点卷积拆开空间滤波和通道混合，推导宽度及分辨率系数对运算量的影响；运算量不等于设备延迟。", "The 2017 preprint separates spatial filtering from channel mixing using depthwise and pointwise convolutions, and derives width/resolution cost effects. Arithmetic count is distinct from device latency.", ["mobilenet"], ["howard-mobilenet-v1-architecture"], "research"],

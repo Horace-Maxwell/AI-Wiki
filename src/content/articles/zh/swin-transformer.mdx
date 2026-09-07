@@ -1,0 +1,281 @@
+---
+{"topic":"swin-transformer","locale":"zh","title":"Swin Transformer：跨越窗口边界，阻止错误绕回","description":"计算移位窗口注意力，与不绕回的参照核对掩码，运行两阶段层次分类器。","kind":"concept","level":"intermediate","sources":["liu-swin-iccv2021-method","microsoft-swin-e43ac64-method"],"version":1,"review":"checked","reviewRecord":"swin-transformer","reviewedAt":"2026-09-07","reviewMethod":"Codex single-AI-author technical check: bounded original method passages and fixed official code, explicit NumPy teaching models, independent numerical references, boundary cases and corresponding bilingual reasoning. Not independent human or second-agent review; no full training or deployment benchmark reproduction."}
+---
+
+<h2 id="intuition">先做一个预测</h2>
+
+把8×8个patch token分成四个4×4窗口。token(3,3)位于左上窗口，token(4,4)只隔着一条边界，但这一层的普通窗口注意力无法把它们连接起来。把窗口边界移动两个格子，它们就落在同一个新窗口里。
+
+再看图像的角落。循环移动数组，会让底部或右侧的一些token挨到顶部或左侧。这些邻居是实现操作制造出来的，不是真实的空间相邻。Swin用掩码阻止跨越这种绕回边界的注意力：改变分组，不把平面图像接成环面。
+
+该架构把交替窗口与patch合并结合起来，越往后的阶段，空间token越少、通道越多，形成层次特征图。这与原始ViT维持同一空间序列、采用全局注意力的编码器不同。[Swin方法，§3.1–3.2](https://openaccess.thecvf.com/content/ICCV2021/papers/Liu_Swin_Transformer_Hierarchical_Vision_Transformer_Using_Shifted_Windows_ICCV_2021_paper.pdf)
+
+下面的测试只在网格一个位置放入非零值，同时检验两件事：旧窗口边界附近的相邻token变得可见，对角落的token仍被排除。仅画出移动的方框，不能证明这些性质；实际计算输出才可以。
+
+![查询Q位于第3行第3列时，实际计算出的普通与移位注意力邻域。](/examples/vision/swin-window-neighbors.svg)
+
+蓝色区域是Q(3,3)允许读取的16个key。图A中，S(4,4)位于Q的普通窗口之外；图B移动2格后，S进入Q的允许组。坐标从0开始。这张原创图由程序掩码生成，没有展示学到的注意力权重。
+
+<h2 id="theory">跟踪张量与公式</h2>
+
+用h×w表示当前patch网格，C表示通道宽度。一个窗口包含M×M个token；网格能被M整除时，共有hw/M²个窗口。每个窗口内仍然计算Q、K、V，形成分数矩阵并混合value，改变的是邻域，不是注意力的基本算子。
+
+计算四个通道投影以及分数/value矩阵乘积，省略softmax和逐元素运算，得到：
+
+$$\begin{aligned}C_{\mathrm{global}}&=4hwC^2+2(hw)^2C,\\C_{\mathrm{window}}&=4hwC^2+2M^2hwC.\end{aligned}$$
+
+这是所声明稠密投影下的MAC式乘加计数。固定M和C时，窗口注意力随patch数量hw线性增长；不是随图像边长线性增长，也不能直接描述宽度、阶段结构一起变化的整个模型。8×8网格、C=8、M=4时，两种成本为81,920和32,768。[论文公式1–2](https://openaccess.thecvf.com/content/ICCV2021/papers/Liu_Swin_Transformer_Hierarchical_Vision_Transformer_Using_Shifted_Windows_ICCV_2021_paper.pdf)
+
+标准块在注意力、MLP之前分别归一化，之后各加一次残差。相邻块交替采用普通窗口和移位窗口注意力；MLP由两次线性变换组成，中间使用GELU：
+
+$$\begin{aligned}\widehat X&=X+\operatorname{WAttn}(\operatorname{LN}(X)),\\X'&=\widehat X+\operatorname{MLP}(\operatorname{LN}(\widehat X)).\end{aligned}$$
+
+下一个块沿用相同公式，但换成移位邻域。通常移动半个窗口并向下取整。出现跨窗口连接，不等于每个token立刻获得全局上下文；可达范围还取决于块和合并操作的序列。
+
+单个注意力头会在逐行softmax之前，给分数加入相对位置偏置和排除掩码：
+
+$$\begin{aligned}A&=\operatorname{softmax}_{\mathrm{row}}\!\left(QK^\top/\sqrt{d_h}+B+\mathcal M\right),\\O&=AV.\end{aligned}$$
+
+B根据窗口内query位置减key位置的偏移索引。每条轴有2M−1种偏移，所以每头的可学习表包含(2M−1)²个值，不是给每对token都配一个自由参数。相同偏移共享偏置，但这张表本身不保证旋转或平移不变性。[相对偏置与公式4](https://openaccess.thecvf.com/content/ICCV2021/papers/Liu_Swin_Transformer_Hierarchical_Vision_Transformer_Using_Shifted_Windows_ICCV_2021_paper.pdf)
+
+本文数学掩码对允许的配对加0，对排除的配对加负无穷。固定的微软实现则对排除项加入−100。本例的精确排除会使禁止项概率为0，这是明确声明的数值简化，不是对有限掩码逐位等同的复现。[固定注意力与掩码代码](https://github.com/microsoft/Swin-Transformer/blob/e43ac64ce8abfe133ae582741ccaf6761eea05f7/models/swin_transformer.py)
+
+<h2 id="implementation">完整的小型前向计算</h2>
+
+为了独立构造移位掩码，先在原网格上给每个token标注非周期的移位窗口坐标。移动量为s时，位置(r,c)的标签为：
+
+$$g(r,c)=\left(\left\lfloor\frac{r-s}{M}\right\rfloor,\left\lfloor\frac{c-s}{M}\right\rfloor\right).$$
+
+把token向左上循环移动s，再切成规则窗口，只允许标签相同的token互相注意；计算后还原窗口并反向移位。即使数组移动把图像两端放到一起，它们的标签仍不同。这个坐标构造既与官方九区域掩码对照，也与一个完全不循环移动网格的直接注意力计算对照。
+
+Patch合并是另一种操作：把每个2×2组拼接成4C通道，对整个拼接向量做LN，再用无偏置投影映射到2C通道，网格两边各减半。固定代码中四个单元的顺序是左上、左下、右上、右下；比较权重与输出时，这个顺序不能忽略。[PatchMerging实现](https://github.com/microsoft/Swin-Transformer/blob/e43ac64ce8abfe133ae582741ccaf6761eea05f7/models/swin_transformer.py)
+
+作为参照，Swin-T在224×224 RGB图像上使用边长4的patch，层次如下。这些是架构设置，不是运行本文小模型得到的结果。[原始配置，§3.3](https://openaccess.thecvf.com/content/ICCV2021/papers/Liu_Swin_Transformer_Hierarchical_Vision_Transformer_Using_Shifted_Windows_ICCV_2021_paper.pdf)
+
+| 阶段 | token网格 | 通道 | 块数 |
+|---|---|---:|---:|
+| 1 | 56×56 | 96 | 2 |
+| 2 | 28×28 | 192 | 2 |
+| 3 | 14×14 | 384 | 6 |
+| 4 | 7×7 | 768 | 2 |
+
+下面完整的NumPy程序只采用两个小阶段：16×16 RGB图像配边长2的patch，先得到8×8×4；经过两个块后合并为4×4×8，再经过两个块、末端LN、全局均值池化和三类输出。它没有分类token或绝对位置表。第二阶段的4×4窗口已经覆盖整张网格，因此实现会关闭请求的移位。Dropout与随机深度关闭，权重随机、未经训练。
+
+```python
+"""Original two-stage Swin teaching forward; strict grid sizes, no training.
+Uses exact exclusion masks rather than the pinned implementation's finite -100.
+"""
+import math
+import numpy as np
+
+
+def positive(n):
+    if isinstance(n,(bool,np.bool_)) or not isinstance(n,(int,np.integer)) or n<1:
+        raise ValueError('expected a positive integer')
+    return int(n)
+
+
+def finite(x,ndim):
+    x=np.asarray(x,dtype=float)
+    if x.ndim!=ndim or min(x.shape)<1 or not np.isfinite(x).all():
+        raise ValueError('expected finite nonempty tensor of the specified rank')
+    return x
+
+
+def patchify(x,patch):
+    x=finite(x,3);p=positive(patch);h,w,c=x.shape
+    if h%p or w%p:raise ValueError('image sides must be divisible by patch size')
+    return x.reshape(h//p,p,w//p,p,c).transpose(0,2,1,3,4).reshape(-1,p*p*c)
+
+
+def norm_params(width):
+    width=positive(width)
+    return (np.ones(width),np.zeros(width))
+
+
+def layer_norm(x,params,eps=1e-5):
+    x=np.asarray(x,dtype=float);gamma,beta=map(np.asarray,params)
+    if x.ndim<2 or x.shape[-1]<1 or not np.isfinite(x).all():raise ValueError('invalid normalization input')
+    if gamma.shape!=(x.shape[-1],) or beta.shape!=gamma.shape or eps<=0 or not np.isfinite(eps):
+        raise ValueError('normalization shape or epsilon mismatch')
+    if not np.isfinite(gamma).all() or not np.isfinite(beta).all():raise ValueError('invalid normalization parameters')
+    centered=x-x.mean(axis=-1,keepdims=True)
+    return centered/np.sqrt((centered*centered).mean(axis=-1,keepdims=True)+eps)*gamma+beta
+
+
+def softmax(x):
+    x=np.asarray(x,dtype=float)
+    if x.ndim<1 or x.shape[-1]<1 or not np.isfinite(x).all():raise ValueError('invalid logits')
+    z=np.exp(x-x.max(axis=-1,keepdims=True))
+    return z/z.sum(axis=-1,keepdims=True)
+
+
+def gelu(x):
+    x=np.asarray(x,dtype=float)
+    return .5*x*(1+np.vectorize(math.erf,otypes=[float])(x/np.sqrt(2)))
+
+
+def make_block(width,heads,hidden,rng):
+    width,heads,hidden=map(positive,(width,heads,hidden))
+    if width%heads:raise ValueError('width must divide into equal heads')
+    matrix=lambda a,b:rng.normal(0,.1,(a,b))
+    return dict(qkv=matrix(width,3*width),qkv_bias=np.zeros(3*width),
+                projection=matrix(width,width),projection_bias=np.zeros(width),
+                first=matrix(width,hidden),first_bias=np.zeros(hidden),
+                second=matrix(hidden,width),second_bias=np.zeros(width),
+                norm1=norm_params(width),norm2=norm_params(width),heads=heads)
+
+
+
+def settings(h,w,window,shift):
+    h,w,window=map(positive,(h,w,window))
+    if isinstance(shift,(bool,np.bool_)) or not isinstance(shift,(int,np.integer)) or not 0<=shift<window:
+        raise ValueError('shift must be an integer in [0, window)')
+    if min(h,w)<window or h%window or w%window:
+        raise ValueError('grid must be divisible by the fixed window; no implicit padding')
+    return window,0 if min(h,w)==window else int(shift)
+
+
+def partition(x,window):
+    x=finite(x,3);h,w,c=x.shape;window,_=settings(h,w,window,0)
+    return x.reshape(h//window,window,w//window,window,c).transpose(0,2,1,3,4).reshape(-1,window*window,c)
+
+
+def reverse(windows,h,w,window):
+    windows=finite(windows,3);window,_=settings(h,w,window,0)
+    if windows.shape[:2]!=(h//window*(w//window),window*window):raise ValueError('window shape mismatch')
+    c=windows.shape[-1]
+    return windows.reshape(h//window,w//window,window,window,c).transpose(0,2,1,3,4).reshape(h,w,c)
+
+
+def shifted_mask(h,w,window,shift):
+    window,shift=settings(h,w,window,shift)
+    rows,cols=np.indices((h,w))
+    # Labels are non-periodic window coordinates in the ORIGINAL image grid.
+    groups=np.stack(((rows-shift)//window,(cols-shift)//window),axis=-1)
+    packed=partition(np.roll(groups,(-shift,-shift),axis=(0,1)),window)
+    return (packed[:,:,None,:]==packed[:,None,:,:]).all(axis=-1)
+
+
+def relative_index(window):
+    window=positive(window);coords=np.indices((window,window)).reshape(2,-1).T
+    offsets=coords[:,None,:]-coords[None,:,:]+window-1
+    return offsets[:,:,0]*(2*window-1)+offsets[:,:,1]
+
+
+def masked_softmax(scores,allowed):
+    scores=np.asarray(scores,dtype=float);allowed=np.asarray(allowed,dtype=bool)
+    if not np.isfinite(scores).all():raise ValueError('nonfinite attention scores')
+    allowed=np.broadcast_to(allowed,scores.shape)
+    if not allowed.any(axis=-1).all():raise ValueError('every query needs at least one allowed key')
+    z=np.where(allowed,scores,-np.inf);z=np.exp(z-z.max(axis=-1,keepdims=True))
+    return z/z.sum(axis=-1,keepdims=True)
+
+
+def make_window_block(width,heads,hidden,window,rng):
+    block=make_block(width,heads,hidden,rng);window=positive(window)
+    block.update(window=window,relative_bias=rng.normal(0,.02,((2*window-1)**2,heads)))
+    return block
+
+
+def window_attention(x,block,shift=0):
+    x=finite(x,3);h,w,c=x.shape;heads=positive(block['heads']);window,shift=settings(h,w,block['window'],shift)
+    if c%heads:raise ValueError('width must divide into equal heads')
+    tokens=partition(np.roll(x,(-shift,-shift),axis=(0,1)),window);nw,n,_=tokens.shape
+    qkv=(tokens@block['qkv']+block['qkv_bias']).reshape(nw,n,3,heads,c//heads)
+    q,k,v=qkv.transpose(2,0,3,1,4)
+    bias=block['relative_bias'][relative_index(window)].transpose(2,0,1)
+    scores=q@k.transpose(0,1,3,2)/np.sqrt(c//heads)+bias[None]
+    weights=masked_softmax(scores,shifted_mask(h,w,window,shift)[:,None])
+    out=(weights@v).transpose(0,2,1,3).reshape(nw,n,c)
+    out=out@block['projection']+block['projection_bias']
+    return np.roll(reverse(out,h,w,window),(shift,shift),axis=(0,1)),weights
+
+
+def swin_block(x,block,shift=0):
+    x=finite(x,3)
+    delta,weights=window_attention(layer_norm(x,block['norm1']),block,shift)
+    x=x+delta;y=layer_norm(x,block['norm2'])
+    return x+gelu(y@block['first']+block['first_bias'])@block['second']+block['second_bias'],weights
+
+
+def merge(x,projection,norm):
+    x=finite(x,3);h,w,c=x.shape
+    if h%2 or w%2:raise ValueError('patch merging requires even grid sides')
+    if np.asarray(projection).shape!=(4*c,2*c):raise ValueError('merge projection must map 4C to 2C')
+    grouped=np.concatenate((x[0::2,0::2],x[1::2,0::2],x[0::2,1::2],x[1::2,1::2]),axis=-1)
+    return layer_norm(grouped,norm)@projection
+
+
+def tiny_swin(x,seed=13):
+    x=finite(x,3)
+    if x.shape!=(16,16,3):raise ValueError('this complete teaching model expects a 16 by 16 RGB image')
+    rng=np.random.default_rng(seed)
+    z=(patchify(x,2)@rng.normal(0,.1,(12,4))).reshape(8,8,4)
+    z=layer_norm(z,norm_params(4));shapes=[z.shape]
+    for shift in (0,2):
+        z,_=swin_block(z,make_window_block(4,2,8,4,rng),shift)
+    z=merge(z,rng.normal(0,.1,(16,8)),norm_params(16));shapes.append(z.shape)
+    for shift in (0,2):
+        z,_=swin_block(z,make_window_block(8,2,16,4,rng),shift)
+    pooled=layer_norm(z,norm_params(8)).mean(axis=(0,1))
+    probabilities=softmax(pooled@rng.normal(0,.1,(8,3)))
+    return shapes,probabilities
+
+
+if __name__=='__main__':
+    x=np.arange(768.,dtype=float).reshape(16,16,3)/768
+    shapes,probs=tiny_swin(x)
+    print('stage grids:',shapes)
+    print('probabilities:',np.round(probs,6).tolist())
+    allowed=shifted_mask(8,8,4,2)
+    print('allowed entries after shift:',int(allowed.sum()),'of',allowed.size)
+    print('global/window attention MACs, grid8 width8 window4:',4*64*8**2+2*64**2*8,4*64*8**2+2*16*64*8)
+```
+
+Python3.12.4、NumPy1.26.4下的输出：
+
+```text
+stage grids: [(8, 8, 4), (4, 4, 8)]
+probabilities: [0.366298, 0.250201, 0.383501]
+allowed entries after shift: 576 of 1024
+global/window attention MACs, grid8 width8 window4: 81920 32768
+```
+
+四个打包窗口中，每头分配1,024个分数位置，掩码允许其中576项。本实现的排除操作不会减少已分配矩阵的尺寸。类别概率来自合成数值斜坡，不能说明图像识别准确率。
+
+<h2 id="limitations">局限与比较</h2>
+
+掩码边界是算法的一部分。若去掉移位掩码，(0,0)就可能注意到从右下绕回的token。使用已核掩码时，(7,7)处的脉冲对(0,0)没有贡献。若query、key及相对偏置全为零，注意力就成为允许value的均值：该脉冲对自己的2×2角落组贡献1/4。相对地，(4,4)处脉冲在移位后的中央4×4组中，对(3,3)贡献1/16；普通窗口下，这项贡献是零。
+
+程序要求网格两边能被固定窗口尺寸整除，合并时还要求两边为偶数。尺寸不支持时明确拒绝，不静默填充。论文讨论了必要时在底部、右侧填充；若要普遍支持，还需说明哪些填充query、key有效，本例没有实现这项扩展。单窗口关闭移位的规则与核读代码一致，但本例不会把过大的窗口自动适配到任意较小矩形。[窗口与边界讨论](https://openaccess.thecvf.com/content/ICCV2021/papers/Liu_Swin_Transformer_Hierarchical_Vision_Transformer_Using_Shifted_Windows_ICCV_2021_paper.pdf)
+
+Patch合并把token数量减为四分之一，同时把通道加倍。这是学习得到的压缩，不是可逆重排，也不是均值池化。归一化后的4C向量被映射到2C坐标，不能保证可恢复。因此token数量也不能完整衡量保留了多少信息。
+
+这里采用原始Swin式块结构，不覆盖所有后来变体。小分类器没有复现ImageNet训练、目标检测、语义分割、吞吐或预训练检查点。局部注意力还存在投影、MLP、归一化和数据搬运成本；一个随token线性变化的项，不能证明某台设备会获得特定加速。
+
+<h2 id="exercises">练习与答案</h2>
+
+**1. 哪些token变成了邻居？**
+
+<strong>答案：</strong>8×8网格、M=4、s=2时，(3,3)与(4,4)属于行列均为2–5的移位组，它们原来的规则窗口不同。(0,0)与(7,7)即使在循环打包时靠近，仍属于不同的非周期组。
+
+**2. 计算相对偏置参数**
+
+<strong>答案：</strong>7×7窗口的每条轴有13种偏移，每头169个偏置值；3个头共507个参数，不计Q/K/V和输出投影。并不是每头49²个独立偏置参数。
+
+**3. 合并token网格**
+
+<strong>答案：</strong>8×8×4变为4×4×8。每个2×2组先形成16维向量，再做LN及16到8的线性投影。token从64个变16个，不意味着无损压缩。
+
+**4. 审查加速说法**
+
+<strong>答案：</strong>h=w=8、C=8、M=4时，所声明的注意力MAC为全局81,920、窗口32,768，省略softmax与逐元素运算；MLP和内存传输也有影响。声称延迟倍率之前，应固定设备、精度、批量和形状实测。
+
+<h2 id="research">来源与下一步</h2>
+
+把原始层次结构、交替块公式和循环移位/掩码讨论连起来读。相对位置偏置是另一项可学习组件，合并也是独立的压缩步骤。[ICCV2021论文，§3.1–3.3](https://openaccess.thecvf.com/content/ICCV2021/papers/Liu_Swin_Transformer_Hierarchical_Vision_Transformer_Using_Shifted_Windows_ICCV_2021_paper.pdf)
+
+实现参考为微软`models/swin_transformer.py`，固定提交`e43ac64ce8abfe133ae582741ccaf6761eea05f7`，日期2022-07-08。核查范围包括窗口分割/还原、相对索引、九区域掩码、预LN残差块、patch合并和池化分类器，已核看MIT许可。NumPy代码原创，掩码由独立的坐标方法构造，没有执行上游模型或训练代码。[固定源码](https://github.com/microsoft/Swin-Transformer/blob/e43ac64ce8abfe133ae582741ccaf6761eea05f7/models/swin_transformer.py)
+
+进一步可以在每次注意力和合并之后，跟踪哪些输入单元能够影响一个角落。应把图上的可达性与学到的注意力大小分开：图中存在的连接，在具体模型里可能贡献很小。

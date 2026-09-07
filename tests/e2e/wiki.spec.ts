@@ -3917,3 +3917,75 @@ test('batch-ten efficient architectures preserve checked programs, bilingual for
   }
   expect(errors).toEqual([]);
 });
+
+test('batch-ten vision transformers preserve checked programs, bilingual formulas and scoped evidence', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string,string,number][] = [["vision-transformers", "17", 5], ["swin-transformer", "防止图像两端出现人为连接", 4]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({width:1536,height:1024});
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio',{name:answer,exact:true}).check();
+    await page.getByRole('button',{name:'检查答案',exact:true}).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    for (const locale of ['zh','en']) {
+      const pre = page.locator('.article-prose pre[data-language="python"]');
+      await expect(pre).toHaveCount(1);
+      const displayed = await pre.locator('code').textContent();
+      await page.evaluate(() => {
+        Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+          writeText: async (text:string) => { (window as Window & {__copiedCode?:string}).__copiedCode=text; }
+        }});
+      });
+      await pre.getByRole('button',{name:locale==='zh'?'复制':'Copy',exact:true}).click();
+      await expect(pre.getByRole('button')).toHaveText(locale==='zh'?'已复制':'Copied');
+      expect(await page.evaluate(() => (window as Window & {__copiedCode?:string}).__copiedCode)).toBe(displayed);
+      await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+      if (locale==='zh') {
+        await page.locator('[data-language-switch]').click();
+        await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+      }
+    }
+    await page.setViewportSize({width:390,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/zh/wiki/${slug}/$`));
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.screenshot({path:`/tmp/ai-wiki-${slug}-mobile.png`});
+    await page.locator('.article-prose pre[data-language="python"]').scrollIntoViewIfNeeded();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  for(const locale of ['zh','en']) {
+    await page.goto(`/${locale}/history/`);
+    await expect(page.locator('#vit-iclr-paper-2021 [data-date-precision="year"]')).toContainText('2021');
+    await expect(page.locator('#swin-iccv-paper-2021 [data-date-precision="year"]')).toContainText('2021');
+  }
+  await page.goto('/zh/');
+  await page.getByRole('button',{name:'搜索百科',exact:true}).click();
+  await page.getByRole('textbox',{name:'搜索词',exact:true}).fill('ViT-B/16');
+  await page.locator('.search-results a[href="/zh/wiki/vision-transformers/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/vision-transformers\/$/);
+  await page.goto('/en/');
+  await page.getByRole('button',{name:'Search encyclopedia',exact:true}).click();
+  await page.getByRole('textbox',{name:'Search query',exact:true}).fill('Swin-T');
+  await page.locator('.search-results a[href="/en/wiki/swin-transformer/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/swin-transformer\/$/);
+  for(const locale of ['zh','en']) {
+    for (const width of [390,768,1536]) {
+      await page.setViewportSize({width,height:1024});
+      await page.goto(`/${locale}/wiki/swin-transformer/`);
+      const figure=page.locator('.article-prose img[src="/examples/vision/swin-window-neighbors.svg"]');
+      await figure.scrollIntoViewIfNeeded();
+      expect(await figure.evaluate((el:HTMLImageElement)=>el.complete && el.naturalWidth>0 && el.getBoundingClientRect().right<=innerWidth)).toBe(true);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      if(locale==='zh')await page.screenshot({path:`/tmp/aiwiki-010b-swin-${width}.png`});
+      await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    }
+  }
+  expect(errors).toEqual([]);
+});
