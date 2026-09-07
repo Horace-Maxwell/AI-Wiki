@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "wiener": [],
+  "shannon": [],
+  "rosenblatt": [],
+  "newell-simon": [],
+  "minsky": [],
+  "mccarthy": [],
   "embodied-cognition-history": [],
   "frame-problem-history": [],
   "chinese-room": [],
@@ -410,6 +416,24 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["wiener", "embodied-cognition-history"],
+  ["wiener", "shannon"],
+  ["wiener", "cybernetics-history"],
+  ["shannon", "minimax"],
+  ["shannon", "mutual-information"],
+  ["shannon", "entropy"],
+  ["rosenblatt", "symbolic-connectionist-debate"],
+  ["rosenblatt", "perceptron-history"],
+  ["rosenblatt", "perceptron"],
+  ["newell-simon", "symbolic-connectionist-debate"],
+  ["newell-simon", "general-problem-solver"],
+  ["newell-simon", "logic-theorist"],
+  ["minsky", "perceptron-history"],
+  ["minsky", "symbolic-connectionist-debate"],
+  ["minsky", "frames-scripts"],
+  ["mccarthy", "frame-problem-history"],
+  ["mccarthy", "advice-taker"],
+  ["mccarthy", "lisp-history"],
   ["embodied-cognition-history", "embodied-evaluation"],
   ["embodied-cognition-history", "robotics-overview"],
   ["frame-problem-history", "frames-scripts"],

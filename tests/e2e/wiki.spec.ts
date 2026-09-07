@@ -3450,3 +3450,47 @@ test('batch-nine debates preserve bilingual boundaries, teaching tables and date
   await expect(page).toHaveURL(/\/en\/wiki\/embodied-cognition-history\/$/);
   expect(errors).toEqual([]);
 });
+
+test('batch-nine biographies preserve bilingual boundaries, teaching tables and dated evidence', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string,string][] = [["mccarthy", "结论可由已陈述的理论推出"], ["minsky", "交互、优先级与失败情况的说明"], ["newell-simon", "考察过的备选、顺序与停止行为"], ["rosenblatt", "否，学习需要更新过程与证据"], ["shannon", "它能检测每个单比特翻转"], ["wiener", "只确定了它在已给定情况中的误差"]];
+  for (const [slug, answer] of cases) {
+    await page.setViewportSize({width:1536,height:1024});
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await page.getByRole('radio',{name:answer,exact:true}).check();
+    await page.getByRole('button',{name:'检查答案',exact:true}).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await page.setViewportSize({width:390,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/zh/wiki/${slug}/$`));
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    if (true) {
+      await expect(page.locator('.article-prose table tbody tr')).toHaveCount(slug==='shannon'?4:3);
+      await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      await page.screenshot({path:`/tmp/ai-wiki-${slug}-mobile.png`});
+    }
+  }
+  for(const lang of ['zh','en']) {
+    await page.goto(`/${lang}/history/`);
+    for(const [id,date] of [['wiener-mit-appointment-1919','1919'],['mccarthy-stanford-appointment-1962','1962'],['minsky-media-lab-1985','1985']]) await expect(page.locator(`#${id} [data-date-precision="year"]`)).toContainText(date);
+  }
+  await page.goto('/zh/');
+  await page.getByRole('button',{name:'搜索百科',exact:true}).click();
+  await page.getByRole('textbox',{name:'搜索词',exact:true}).fill('麦卡锡');
+  await page.locator('.search-results a[href="/zh/wiki/mccarthy/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/mccarthy\/$/);
+  await page.goto('/en/');
+  await page.getByRole('button',{name:'Search encyclopedia',exact:true}).click();
+  await page.getByRole('textbox',{name:'Search query',exact:true}).fill('Theseus');
+  await page.locator('.search-results a[href="/en/wiki/shannon/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/shannon\/$/);
+  expect(errors).toEqual([]);
+});

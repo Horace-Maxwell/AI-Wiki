@@ -12,6 +12,14 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "minsky-media-lab-1985": ["foundations"],
+  "mccarthy-turing-award-1971": ["foundations"],
+  "mccarthy-stanford-appointment-1962": ["foundations"],
+  "newell-cit-faculty-1961": ["foundations"],
+  "rosenblatt-ithaca-1959": ["foundations", "learning"],
+  "minsky-mit-appointment-1958": ["foundations"],
+  "shannon-bell-appointment-1941": ["foundations"],
+  "wiener-mit-appointment-1919": ["foundations", "control"],
   "wilson-six-embodiment-claims-2002": ["control", "foundations"],
   "brooks-without-representation-journal-1991": ["control", "foundations"],
   "reiter-successor-state-1991": ["logic", "foundations"],
@@ -170,6 +178,14 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [1985, "minsky-media-lab-1985", "明斯基参与建立MIT媒体实验室", "Minsky becomes a founding member of the MIT Media Lab", "MIT讣告记其1985年参与创立媒体实验室；这与早期AI研究组及后来CSAIL沿革是不同机构事件。", "MIT’s obituary records his founding membership in1985. This is distinct from the earlier AI research group and the later CSAIL organization.", ["minsky"], ["minsky-mit-obituary-2016"], "research"],
+  [1971, "mccarthy-turing-award-1971", "麦卡锡获1971年图灵奖", "McCarthy receives the1971Turing Award", "作者简历记录该奖项年份；不据此编造典礼月份或把后来发表的讲稿全部回填到获奖年份。", "The author’s CV records the award year; no ceremony month is invented and later published lecture material is not all backdated to that year.", ["mccarthy"], ["mccarthy-biographical-sketch-1999"], "society"],
+  [1962, "mccarthy-stanford-appointment-1962", "麦卡锡成为斯坦福教授", "McCarthy begins a Stanford professorship", "作者1999年简历记录1962年教授任职；不把这一日期自动当作实验室成立或1965年主任任期的起点。", "The author’s1999CV records the professorship from1962. This date is not automatically treated as a laboratory founding or the beginning of the directorship recorded from1965.", ["mccarthy"], ["mccarthy-biographical-sketch-1999"], "research"],
+  [1961, "newell-cit-faculty-1961", "纽厄尔任职卡内基理工学院", "Newell receives a Carnegie Tech faculty appointment", "CMU档案传记把1961年教授任职与此前RAND研究和1957年博士学位分开，保留跨机构合作线索。", "CMU’s archival biography separates the1961faculty appointment from earlier RAND research and the1957doctorate, preserving the cross-institutional collaboration.", ["newell-simon"], ["newell-cmu-archival-biography"], "research"],
+  [1959, "rosenblatt-ithaca-1959", "罗森布拉特在伊萨卡开展研究", "Rosenblatt begins work in Ithaca", "康奈尔回顾把1959年认知系统研究与此前布法罗航空实验室工作区分；学生参与编程和系统构建。", "Cornell’s retrospective distinguishes the1959cognitive-systems work from earlier work at the Buffalo aeronautical laboratory; students participated in programming and system construction.", ["rosenblatt"], ["rosenblatt-cornell-retrospective-2019"], "research"],
+  [1958, "minsky-mit-appointment-1958", "明斯基来到MIT", "Minsky joins MIT", "MIT职业回顾记为1958年；个人任职、随后AI研究组织与后来CSAIL的沿革分开记录。", "MIT’s career account dates the appointment to1958. The individual appointment, subsequent AI organization and later CSAIL history are distinct.", ["minsky"], ["minsky-mit-obituary-2016"], "research"],
+  [1941, "shannon-bell-appointment-1941", "香农进入贝尔实验室", "Shannon joins Bell Laboratories", "MIT生平记录区分1940年学位与1941年进入贝尔实验室，后者成为通信研究的重要工作环境。", "MIT’s biographical account separates the1940degrees from joining Bell Laboratories in1941, an important setting for the later communication research.", ["shannon"], ["shannon-mit-obituary-2001"], "research"],
+  [1919, "wiener-mit-appointment-1919", "维纳进入MIT数学系", "Wiener joins MIT mathematics", "出版方作者说明把MIT任职起点记为1919年；这是后来跨学科研究的机构背景，不等于控制论在该年已经成立。", "The publisher’s author note dates the MIT appointment from1919. This is an institutional setting for later interdisciplinary work, not a claim that cybernetics was established that year.", ["wiener"], ["wiener-autobiography-publisher-2018"], "research"],
   [2002, "wilson-six-embodiment-claims-2002", "Wilson区分六种具身认知主张", "Wilson distinguishes six claims about embodied cognition", "综述对情境、时间压力、外部卸载、系统边界、行动和离线身体机制分别评价，不把整套主张当作一条已证实理论。", "The review separately evaluates situatedness, time pressure, off-loading, system boundaries, action and offline bodily mechanisms, rather than treating the package as one established theory.", ["embodied-cognition-history"], ["wilson-six-views-embodied-2002"], "ideas"],
   [1991, "brooks-without-representation-journal-1991", "Brooks的无表征论文刊于AI期刊", "Brooks’s representation paper appears in Artificial Intelligence", "期刊年份1991与稿件注明1987年九月收稿分开；实现包含有限状态、寄存器、计时器和消息，无中央表征不等于无内部状态。", "The 1991 journal year is separated from the manuscript’s September1987 receipt. The implementation includes finite states, registers, timers and messages; no central representation does not mean no internal state.", ["embodied-cognition-history"], ["brooks-intelligence-without-representation-1991"], "research"],
   [1991, "reiter-successor-state-1991", "Reiter给出有条件的后继状态说明", "Reiter develops a conditional successor-state account", "章节在作用描述闭合、一致性和可执行性等条件下处理一类框架问题；不宣称解决全部常识相关性或独立复现全部证明。", "The chapter treats a class of frame problems under conditions including effect closure, consistency and executability. It does not claim to settle all commonsense relevance questions, and this record does not claim independent reproduction of all proofs.", ["frame-problem-history"], ["reiter-frame-problem-1991"], "research"],
