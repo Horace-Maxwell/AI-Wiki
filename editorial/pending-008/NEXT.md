@@ -1,3 +1,15 @@
+# 第8批34/50：继续专家系统产业史与低谷
+
+当前384主题/768正文、723来源、111历史事件；356个Python正文程序不变。新增ALPAC与Lighthill两题，每题6节、4组双语练习、明确来源核读范围与AI作者检查。全版尚缺616主题、189事件、200实质论文导读及深化；第8批余16题。
+
+下一组：first-ai-winter、expert-systems-boom、fifth-generation、lisp-machines、second-ai-winter、connectionism。第五代两份官方档案已下载，正文未核读；其他主题须继续检索。ALPAC/Lighthill原报告不能单独证明每一笔经费削减，不编造全球共同停摆日。
+
+工作目录/tmp/ai-wiki-recovery-20260906，实时4323、静态4322。作者/tmp/aiwiki_author_008e.py；冻结、集成、记录脚本均已执行，不重跑。源码在editorial/pending-008/alpac与lighthill冻结；正式文有出版导航修正和审校SHA。Advice Taker第2版日期纠错必须保留，原脚本不得覆盖。
+
+本轮读ALPAC出版方XML重排版，非原排版；首印1966-11与1965-08-20呈送信分开。Lighthill原文1972-07、Sutherland回应1972-08、委员会讨论1972-09、论文论辩1973与BBC播出1973-06分开。Lighthill HTML自动编码识别曾错误，已显式UTF-8解析后核读。Hutchins使用1996版，不套2003重版日期。全部为单AI作者检查，无独立人工或第二代理审校。
+
+以下保留此前记录：
+
 # 第8批32/50：进入AI低谷与专家系统浪潮
 
 当前382主题/764正文、717来源、107事件；356个正文Python程序不变。本次8题全部按历史模板完成：Logic Theorist、GPS、Lisp、Advice Taker、ELIZA、Shakey、DENDRAL、MYCIN。第8批32已写/32 AI检查/0待复核/18待写；全版仍缺618主题、193历史事件、200实质论文导读及深化。

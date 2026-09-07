@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "lighthill": [],
+  "alpac": [],
   "mycin": [],
   "dendral": [],
   "shakey": [],
@@ -382,6 +384,11 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["lighthill", "shakey"],
+  ["lighthill", "heuristic-search"],
+  ["alpac", "lighthill"],
+  ["alpac", "model-evaluation"],
+  ["alpac", "machine-translation"],
   ["mycin", "model-evaluation"],
   ["mycin", "backward-chaining"],
   ["dendral", "mycin"],

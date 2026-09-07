@@ -3175,3 +3175,45 @@ test('classical models show fitted geometry and distinguish local solutions from
   await expect(page.locator('.katex-error')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+
+test('policy histories distinguish recommendations, dates and teaching examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases = [
+    ['alpac', '按科学价值开展计算语言学，并改善翻译流程'],
+    ['lighthill', '把智能行为的可能机制作为科学问题'],
+  ];
+  for (const [slug, answer] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/zh/wiki/${slug}/$`));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.goto('/zh/wiki/alpac/');
+  await expect(page.locator('.article-prose')).toContainText('137 分钟');
+  await page.locator('.article-prose h2#implementation').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/ai-wiki-alpac-mobile.png' });
+  for (const lang of ['zh', 'en']) {
+    await page.goto(`/${lang}/history/`);
+    for (const [id, date] of [['alpac-first-printing-1966','1966-11'],['lighthill-report-prepared-1972','1972-07'],['sutherland-response-prepared-1972','1972-08'],['lighthill-bbc-broadcast-1973','1973-06']]) {
+      await expect(page.locator(`#${id} [data-date-precision="month"]`)).toContainText(date);
+    }
+  }
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('ALPAC');
+  await page.locator('.search-results a[href="/zh/wiki/alpac/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/alpac\/$/);
+  expect(errors).toEqual([]);
+});

@@ -12,6 +12,10 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "lighthill-bbc-broadcast-1973": ["foundations", "search"],
+  "sutherland-response-prepared-1972": ["foundations", "search"],
+  "lighthill-report-prepared-1972": ["foundations", "search"],
+  "alpac-first-printing-1966": ["language", "evaluation"],
   "mycin-blinded-evaluation-1979": ["learning", "evaluation"],
   "metadendral-rule-formation-1976": ["learning", "evaluation"],
   "mycin-inexact-reasoning-1975": ["foundations", "logic"],
@@ -120,6 +124,10 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [1973, "lighthill-bbc-broadcast-1973", "BBC播出Lighthill争论", "The BBC broadcasts the Lighthill controversy", "爱丁堡大学媒体档案标注1973年6月BBC电视节目，列出Lighthill、Michie、Gregory和McCarthy。核读档案说明而非观看录像；报告本身标注1972年7月。", "Edinburgh’s media archive labels the BBC TV programme June 1973 and lists Lighthill, Michie, Gregory and McCarthy. The archive description was read; the video was not watched. The report itself is dated July 1972.", ["lighthill"], ["edinburgh-lighthill-debate-archive"], "ideas", "1973-06"],
+  [1972, "sutherland-response-prepared-1972", "Sutherland为基础AI研究辩护", "Sutherland defends basic AI research", "回应标题标注1972年8月，质疑B类被描述为缺乏独立目标的桥梁，主张研究智能行为的可能机制，并重视真实感知输入暴露的困难。", "The response is headed August 1972. It disputes portraying category B as a bridge without independent aims, defending research on possible intelligent mechanisms and the difficulties exposed by real perceptual input.", ["lighthill"], ["sutherland-lighthill-response-1972"], "ideas", "1972-08"],
+  [1972, "lighthill-report-prepared-1972", "Lighthill报告标注1972年7月", "Lighthill dates his AI survey July 1972", "原报告区分A、B、C研究动机并提出组合爆炸警告。这是成文时间，与1973年论文论辩出版和电视播出分开；不从这一日期推断具体经费削减。", "The report classifies A, B, C research motivations and warns about combinatorial explosion. Its preparation date is separate from the 1973 symposium publication and television broadcast; no individual funding cut is inferred.", ["lighthill"], ["lighthill-survey-1972"], "ideas", "1972-07"],
+  [1966, "alpac-first-printing-1966", "ALPAC报告首次印刷", "The ALPAC report receives its first printing", "印次页记录1966年11月，呈送信则为1965年8月20日。报告怀疑近期自动翻译收益，同时建议支持计算语言学、翻译评测及辅助工具；不是全球语言研究的停摆日。", "The printing page records November 1966; the transmittal is dated 20 August 1965. The report questions near-term autonomous translation benefits while recommending computational linguistics, evaluation and translation aids; this is not a global shutdown date.", ["alpac"], ["alpac-language-machines-1966"], "ideas", "1966-11"],
   [1979, "mycin-blinded-evaluation-1979", "MYCIN研究用盲评比较历史治疗建议", "A MYCIN study compares historical recommendations through blinded review", "1979年研究的修订再版报告十个病例、八名专家评审。65%是52/80份判断可接受，70%是7/10病例获多数认可，二者都不是患者治愈率。", "The revised reprint of the 1979 study reports ten cases and eight expert evaluators. The 65% is 52/80 acceptable judgments, while 70% is 7/10 cases accepted by a majority; neither is a patient cure rate.", ["mycin", "model-evaluation"], ["yu-mycin-evaluation-1979"], "research"],
   [1976, "metadendral-rule-formation-1976", "Meta-DENDRAL报告从已知化合物数据形成规则", "Meta-DENDRAL reports rule formation from known-compound data", "1976年JACS论文描述INTSUM、RULEGEN、RULEMOD及化合物数据上的结果。学习碎裂规则与使用规则辨认结构是不同任务，解释已有数据也不等于无限制泛化。", "The 1976 JACS paper describes INTSUM, RULEGEN and RULEMOD and results on compound data. Learning fragmentation rules and using rules to identify structure are different tasks; explaining supplied data is not unrestricted generalization.", ["dendral"], ["metadendral-rule-formation-1976"], "research"],
   [1975, "mycin-inexact-reasoning-1975", "MYCIN研究提出确定性因子模型", "MYCIN research presents a certainty-factor model", "1975年论文研究不精确推理，所链接版本为1984年编辑再版。确定性因子的定义与组合约定需要一起读，不能直接换成校准后验概率。", "The 1975 paper studies inexact reasoning; the linked version is an edited 1984 reprint. Certainty-factor definitions and combination conventions belong together and cannot simply be replaced by calibrated posterior probabilities.", ["mycin"], ["shortliffe-buchanan-inexact-1975"], "research"],
