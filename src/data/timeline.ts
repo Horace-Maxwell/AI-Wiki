@@ -12,6 +12,7 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "soft-nms-iccv-paper-2017": ["vision"],
   "voc2010-ap-protocol": ["vision"],
   "swin-iccv-paper-2021": ["vision", "learning"],
   "vit-iclr-paper-2021": ["vision", "learning"],
@@ -234,6 +235,7 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2017, "soft-nms-iccv-paper-2017", "Soft-NMS论文提出对重叠候选降分", "The Soft-NMS paper proposes decaying overlapping candidates", "ICCV2017论文给出线性与Gaussian降分规则，每轮按更新分数重新选择；方法仍为贪心，不能从连续衰减推断全局最优或完整流程可微。", "The ICCV2017 paper gives linear and Gaussian score-decay rules with selection after each update. The method remains greedy; continuous decay does not imply global optimality or a differentiable full pipeline.", ["nonmaximum-suppression"], ["bodla-softnms-iccv2017-method"], "research"],
   [2010, "voc2010-ap-protocol", "VOC2010改用全点插值AP", "VOC2010 adopts all-point interpolated AP", "开发包文档记录从固定11点召回采样改为积分单调精确率包络；改变评测口径不等于检测模型本身取得进步。", "The development-kit documentation records a change from fixed 11-point recall sampling to integration of the monotone precision envelope. A metric change does not itself indicate a better detector.", ["object-detection"], ["voc2010-devkit-detection-ap"], "research"],
   [2021, "swin-iccv-paper-2021", "Swin论文提出移位窗口与层次表示", "The Swin paper introduces shifted windows and hierarchical representations", "ICCV2021论文交替使用普通与移位窗口，并用掩码限制循环打包产生的错误连接；patch合并构造多尺度表示，相对位置偏置另行学习。", "The ICCV2021 paper alternates regular and shifted windows, masking artificial connections from cyclic packing. Patch merging builds multiscale representations, while relative position bias is learned separately.", ["swin-transformer"], ["liu-swin-iccv2021-method"], "research"],
   [2021, "vit-iclr-paper-2021", "ViT会议论文描述像素分块与数据规模实验", "The ViT conference paper describes patch tokens and data-scale experiments", "ICLR2021论文用图像块、位置编码与分类token构造Transformer，并比较不同预训练数据与评测条件；这里记录会议论文，不把修订时间当作思想首次出现时间。", "The ICLR2021 paper constructs a Transformer from image patches, position embeddings and a class token, and compares pretraining data and evaluation settings. This records the conference paper, not a first-invention date inferred from a revision.", ["vision-transformers"], ["dosovitskiy-vit-arxiv-v2-method"], "research"],
