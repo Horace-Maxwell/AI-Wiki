@@ -1,3 +1,15 @@
+# 续做：语义分割本地出版完成，第10批12/50
+
+当前分支 `codex/segmentation-foundations`，基线 `c19b9617f7021951982014e83b939b01e109360c`。正式462主题/924正文/908来源/239事件/385Python程序。语义分割15项正式检查、类型/文案/结构、最终构建/994HTML/2794公式、双语页面/图示/交互/搜索与旧3529文件保全通过，详情见QA。新的私有提交与CI仍待按实际SHA核实。此前DETR提交607682eea2241fed9a0d9d5a8adffb747df18657的CI34169695557已最终确认completed/success，两job均成功。
+
+新增研究 `docs/research/010-semantic-segmentation-publication.md`；preflight-010i包含14项检查的小模型与早期算术夹具；semantic-segmentation/六份冻结不改。代码确实对50个参数反传更新，但只用一张训练/一张保留的合成图，阈值0.913866优于网络0.837681，不能声称自然图像优势。4份响应式SVG及data.json由scripts/render-semantic-example.py从正式代码生成，5个SHA绑定review，正式测试核实际混淆计数。
+
+E2E首次因懒加载时序检查过早失败，已改为等待实际加载及正确currentSrc，最终通过；不改正文或算例。010i出版脚本已经执行，禁止重跑；010f/g/h同样禁止。旧冻结/纠错/137恢复载荷完整保留。还缺538主题、61事件、200篇实质导读及配套深化/整版审查。
+
+下一步优先U-Net（语义分割先修已具备），随后实例分割/Mask R-CNN/Segment Anything。原U-Net v1物理2–5页、图1及第4–5页公式已限定核读，572→388尺寸与4/16/40/88裁剪已核算；式1正加权log的符号差异必须保留说明。下一步明确小网络的有效卷积、池化、2×2上采样算子和crop/concat，再做完整前向/算子检查与双语。尚无U-Net完整程序；实例/Mask R-CNN/SAM方法还需新核读。继续复用4323预览，不新增标签，默认单代理。
+
+## 上一增量记录（保留历史状态）
+
 # 续做：分割基础研究已开始，DETR已推送
 
 当前分支 `codex/segmentation-foundations`，来自正式main `607682eea2241fed9a0d9d5a8adffb747df18657`。已核实该SHA在私有远端main；对应CI34169695557仍in_progress，prolog已成功，check的代码运行/数学/构建/链接均已成功，最后观察在全站E2E，尚不能记为整次成功。继续检查同一个运行，不重启或用其他提交结果代替。

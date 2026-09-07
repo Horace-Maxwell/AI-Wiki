@@ -1,0 +1,309 @@
+---
+{"topic":"semantic-segmentation","locale":"zh","title":"语义分割：给每个像素一个类别","description":"训练小型逐像素分类器，推导掩码损失与梯度，理解准确率、逐图平均IoU和数据集IoU为何可能相差很远。","kind":"concept","level":"intermediate","sources":["fcn-v2-dense-method","fcn-fixed-evaluation","fcn-fixed-readme-profile","fcn-submission-history","pytorch-22-weighted-ce"],"version":1,"review":"written"}
+---
+
+<h2 id="intuition">道路轮廓需要的不只是一个框</h2>
+
+矩形框可以定位汽车，但驾驶场景还需要沿真实轮廓区分道路、人行道与天空。<strong>语义分割（semantic segmentation）</strong>为每个参与评估的像素分配类别。答案是一张类别图，不是整幅图像的一个类别，也不是一组矩形。
+
+如果两辆车在图上相接，它们的像素都可以标为“汽车”。单凭这张图，并不知道哪个像素属于哪一辆车。区分具体对象需要[实例分割](/zh/catalogue/?q=instance-segmentation#instance-segmentation)。连通区域也不自动等于对象：同一个对象可能被遮挡分成几块，两个对象也可能相接。
+
+困难常在于判断什么才算好结果。假设100个像素中有99个是背景，始终预测背景的模型就能取得99%的像素准确率，却漏掉唯一的前景像素。后文会算出：把两个类别都纳入平均，它的平均交并比只有 <strong>0.495</strong>。这是手工构造的例子，不是基准成绩。
+
+全卷积网络通过在图像位置之间共享计算，产生这类稠密输出。Long、Shelhamer 与 Darrell 的 FCN 预印本首版发表于<strong>2014年11月14日</strong>；本章核读的方法版本是2015年3月8日的 v2。论文也讨论了更早的全卷积工作，因此这个日期不是所有卷积式稠密预测的发明日期。[方法与相关工作](https://arxiv.org/pdf/1411.4038v2)、[版本历史](https://arxiv.org/abs/1411.4038v2)
+
+<h2 id="theory">从图像张量到有意义的分数</h2>
+
+### 先定义标签，再搭网络
+
+设图像高 H、宽 W、输入通道数 F。对每个位置 (i,j)，模型输出 K 个类别 logit，记为 $z_{ijk}$。logit 是不受范围限制的分数，不是概率。本章每个有效像素只属于一个互斥类别；允许重叠的多标签掩码需要另一套输出与损失约定。softmax 和最大分数决策给出：
+
+$$p_{ijk}=\frac{\exp(z_{ijk})}{\sum_{r=0}^{K-1}\exp(z_{ijr})},\qquad \hat y_{ij}=\arg\max_k p_{ijk}.$$
+
+类别0可以表示背景，它仍然是接受监督的类别。<strong>忽略像素</strong>表示该位置的目标不参加损失或评测，并不说明它是背景。本例将整数255留作忽略值，放在有效类别索引0到 K−1之外。可视化调色板只是给这些整数上色；颜色本身不是类别 ID。[FCN 第5页损失与忽略标签讨论](https://arxiv.org/pdf/1411.4038v2)、[类别索引损失契约](https://github.com/pytorch/pytorch/blob/v2.2.0/torch/nn/modules/loss.py)
+
+空间对齐也是契约的一部分。随机裁剪或翻转必须同时作用于图像和标签图。不能把类别 ID 当普通数字做双线性插值：标签0与2之间的中点，并不意味着类别1。最近邻标签重采样能保留 ID；连续的 logit 或概率则可以按明确的坐标约定插值。输出分辨率较小时，也要先明确裁剪或对齐方式，再与标签比较。
+
+### 全卷积计算为什么有帮助？
+
+分类器的全连接层可以写成卷积，其核覆盖原先输入该层的整个区域。在更大的特征图上，就能将同一局部规则应用到多个位置。前面的卷积结果可以共享，不必为每个相互重叠的图像小块重算。这是 FCN 论文有用的计算视角，但不意味着各像素成了独立训练样本。[FCN 3.1节](https://arxiv.org/pdf/1411.4038v2)
+
+下采样带来取舍：粗尺度特征读取更宽的上下文，但输出步幅32并不能直接保留每一处细边界。论文采用网络内部上采样，并把粗预测与较细层的预测融合。FCN-16s 将上采样后的深层分数图与 pool4 分数图<strong>相加</strong>；FCN-8s 还引入 pool3。上采样提高空间分辨率，却不能唯一还原池化丢失的信息。转置卷积也不是任意卷积运算的逆。[FCN 3.3与4.2节](https://arxiv.org/pdf/1411.4038v2)
+
+本章小实现始终保持完整分辨率。它确实是全卷积分类器，但不复现 FCN-8s 的 VGG 主干、可学习上采样或跳接融合。它依次使用一层零填充3×3空间运算、ReLU、1×1类别头。设隐藏通道数 M，隐藏层激活前值为 A、特征为 T、空间核为 W、类别头矩阵为 U，则：
+
+$$A_{ijf}=b_f+\sum_{u=-1}^{1}\sum_{v=-1}^{1}\sum_{c=0}^{F-1}\widetilde X_{i+u,j+v,c}W_{uvcf},\qquad T_{ijf}=\max(A_{ijf},0),\qquad z_{ijk}=\beta_k+\sum_{f=0}^{M-1}T_{ijf}U_{fk}.$$
+
+这里 $\widetilde X$ 表示在图像边界外补零后的输入。实际操作是互相关，与神经网络卷积接口中的常见约定一致：不把核翻转。1×1头只混合通道，不扩大空间感受野。因此，本例每个输出至多依赖3×3输入邻域。权重共享让它能接受不同的正整数图像尺寸，而输入通道数保持不变。
+
+### 带掩码与类别权重的交叉熵
+
+令 V 为有效像素位置集合，$w_k$ 为正类别权重。对每个真实类别的负对数概率求加权平均：
+
+$$L=-\frac{\sum_{(i,j)\in V}w_{y_{ij}}\log p_{ij,y_{ij}}}{S},\qquad S=\sum_{(i,j)\in V}w_{y_{ij}}.$$
+
+所有权重为1时，S 就是有效像素数。权重不同时，直接除以像素数是另一种归一化。假设两个有效像素在真实类别上的概率为0.8与0.6，权重分别为1与3，损失就是 −[log(0.8)+3log(0.6)]/4。将两个类别权重都乘七，结果不变；起作用的是相对大小。[固定 PyTorch 2.2 加权平均定义](https://github.com/pytorch/pytorch/blob/v2.2.0/torch/nn/modules/loss.py)
+
+所有像素都被忽略时，分母为零，数学上的平均值未定义。本章教学实现明确选择跳过监督：返回零损失、零梯度及有效像素数零。这是一项训练策略，不宣称所有框架都这样处理。后面的评测则对空集合返回未定义分数，不把“没有证据”写成成功。
+
+对有效位置，log-softmax 求导得到一个很实用的误差信号；忽略位置的导数为零：
+
+$$\delta_{ijk}=\frac{\partial L}{\partial z_{ijk}}=\frac{w_{y_{ij}}}{S}\left[p_{ijk}-\mathbf1\{k=y_{ij}\}\right]\quad((i,j)\in V),\qquad \delta_{ijk}=0\quad((i,j)\notin V).$$
+
+因子1/S包含整张图的有效位置。类别权重改变错误如何贡献，却不能创造标签中缺失类别的信息。程序先减去最大的 logit，再计算 log-softmax，以避免通常的大分数引起指数溢出。
+
+### 把误差传回全部模型参数
+
+对于1×1类别头，每个位置用隐藏特征乘以类别 logit 误差，偏置则收集这些误差：
+
+$$\frac{\partial L}{\partial U_{fk}}=\sum_{i,j}T_{ijf}\delta_{ijk},\qquad \frac{\partial L}{\partial\beta_k}=\sum_{i,j}\delta_{ijk}.$$
+
+通过通道混合与 ReLU 继续反传，得到 $q_{ijf}$。同一个空间权重在所有位置复用，因此它的梯度必须加总每次使用的贡献：
+
+$$q_{ijf}=\mathbf1\{A_{ijf}>0\}\sum_k\delta_{ijk}U_{fk},\qquad \frac{\partial L}{\partial W_{uvcf}}=\sum_{i,j}\widetilde X_{i+u,j+v,c}q_{ijf},\qquad \frac{\partial L}{\partial b_f}=\sum_{i,j}q_{ijf}.$$
+
+ReLU 输入恰好为零时，程序选取导数零。输入梯度把每个输出的贡献通过同一个核分散回感受野，重叠处的贡献相加。代码同时实现输入与参数梯度；测试选取远离 ReLU 拐点的小例子，对每个参数与输入坐标做有限差分。
+
+忽略像素的输出位置没有直接损失，但<strong>该位置的输入值仍可影响邻近的有效预测</strong>，所以输入梯度不一定为零。测试单独验证了这个情况。把标签掩码误当输入掩码，会悄悄改变网络能学习的信息。
+
+### 用混淆矩阵记录错误
+
+在所有参与评估的像素上累计 K×K 矩阵 C：行 a 是真实类别，列 b 是预测类别。忽略目标不增加计数。对类别 k，对角线是真阳性，行和是该类全部真实像素数，列和是预测为该类的全部像素数。因此：
+
+$$\operatorname{IoU}_k=\frac{C_{kk}}{\sum_b C_{kb}+\sum_a C_{ak}-C_{kk}},\qquad \operatorname{pixelAcc}=\frac{\sum_k C_{kk}}{\sum_{a,b}C_{ab}}.$$
+
+IoU 的分母是并集：行加列把真阳性算了两次，因此要减去一次对角线。令 A 为并集大于零的类别集合，本章报告的平均值为：
+
+$$\operatorname{mIoU}=\frac{1}{|A|}\sum_{k\in A}\operatorname{IoU}_k.$$
+
+背景和前景都有资格参与。一个类别在真实与预测中<strong>都未出现</strong>，并集为零，应排除而不是赋 IoU 为1。真实标签没有某类、预测却产生了该类假阳性时，并集非零、IoU 为零，要留在平均中。没有任何被评估像素时，准确率和平均 IoU 未定义，程序用 `None` 表示。对非空数据，这些约定遵循固定作者评测代码的混淆矩阵与非 NaN 类别平均；本例另明确了空数据的表示。[固定 FCN 评测代码](https://github.com/shelhamer/fcn.berkeleyvision.org/blob/1305c7378a9f0ab44b2c936f4d60e4687e3d8743/score.py)
+
+对开场的全背景预测，C=[[99,0],[1,0]]。准确率99/100，背景 IoU 为99/100，前景 IoU 为零，平均 IoU 是 (0.99+0)/2=0.495。在多数类上得分很高，并没有解决寻找少数类的任务。
+
+### 报告数据集 IoU 时，先聚合再取比值
+
+固定 FCN 评测器先对数据集累加混淆矩阵，再计算指标，不是先算每张图的平均 IoU 再平均。考虑两张图：
+
+| 图像 | 混淆矩阵，行是真实类别 | 该图平均IoU |
+|---|---|---:|
+| A | [[50,0],[0,50]] | 1 |
+| B | [[0,0],[2,0]] | 0 |
+
+最后一列的平均是0.5。矩阵相加则得到 [[50,0],[2,50]]，两个类别的 IoU 都为50/52，数据集平均 IoU 为 <strong>25/26≈0.961538</strong>。前一种统计先取类别比值，再给图像相同权重；后一种先汇总像素计数，再取比值。互换它们就改变了问题。报告时应说明采用哪一种，以及背景和缺失类别如何处理。[数据集累计方式](https://github.com/shelhamer/fcn.berkeleyvision.org/blob/1305c7378a9f0ab44b2c936f4d60e4687e3d8743/score.py)
+
+<h2 id="implementation">训练一个完整的小像素分类器</h2>
+
+将下面程序保存为 `semantic_segmentation.py`，在 Python 3.12、NumPy 1.26.4 环境中运行 `python semantic_segmentation.py`。它生成一张9×10、噪声中的亮矩形图像，再生成噪声与矩形位置不同的第二张图。类别0为背景、1为矩形，第一行标签被忽略，每张图有80个有效像素。这些合成标签来自构造规则，不是专家标注。
+
+网络有一个输入通道、四个隐藏通道、两个类别：36个空间权重、4个隐藏偏置、8个类别头权重、2个输出偏置，共<strong>50个参数</strong>。种子4初始化模型，种子11与29生成两张场景。程序在第一张图上使用类别权重[1,3]，进行120步、步长0.15的梯度更新。所有参数都通过完整模型获得梯度。第二张图不参与这些更新；只有一张这样的保留图，仍不足以证明泛化能力。
+
+```python
+"""Original small fully convolutional pixel classifier, loss, gradients and metrics."""
+import numpy as np
+
+
+def initialize(channels=1,hidden=4,classes=2,seed=4):
+    if any(type(n) is not int or n < 1 for n in [channels,hidden,classes]) or classes < 2:
+        raise ValueError('positive channel widths and at least two classes required')
+    rng=np.random.default_rng(seed)
+    return {'kernel':rng.normal(0,np.sqrt(2/(9*channels)),(3,3,channels,hidden)),
+            'bias':np.zeros(hidden),'head':rng.normal(0,1/np.sqrt(hidden),(hidden,classes)),
+            'head_bias':np.zeros(classes)}
+
+
+def forward(image,parameters):
+    """HWC image -> HWC class logits; zero-padded 3x3 cross-correlation then 1x1 head."""
+    x=np.asarray(image,float)
+    if x.ndim != 3 or min(x.shape) < 1 or not np.isfinite(x).all():
+        raise ValueError('nonempty finite HWC image required')
+    kernel,bias,head,head_bias=[np.asarray(parameters[k],float) for k in ['kernel','bias','head','head_bias']]
+    if kernel.ndim != 4 or kernel.shape[:3] != (3,3,x.shape[2]) or kernel.shape[3] < 1:
+        raise ValueError('3x3 input-by-hidden kernel required')
+    hidden=kernel.shape[3]
+    if bias.shape != (hidden,) or head.ndim != 2 or head.shape[0] != hidden or head.shape[1] < 2 or head_bias.shape != (head.shape[1],):
+        raise ValueError('compatible hidden and class-head shapes required')
+    if not all(np.isfinite(a).all() for a in [kernel,bias,head,head_bias]):
+        raise ValueError('finite parameters required')
+    height,width=x.shape[:2]
+    padded=np.pad(x,((1,1),(1,1),(0,0)))
+    activation=np.broadcast_to(bias,(height,width,hidden)).copy()
+    for dy in range(3):
+        for dx in range(3):
+            activation+=padded[dy:dy+height,dx:dx+width] @ kernel[dy,dx]
+    features=np.maximum(activation,0)
+    logits=features @ head+head_bias
+    return logits,(padded,activation,features)
+
+
+def pixel_loss(logits,labels,class_weights=None,ignore=255):
+    """Weighted mean CE; all-ignored images explicitly return zero loss/gradient."""
+    z,y=np.asarray(logits,float),np.asarray(labels)
+    if z.ndim != 3 or min(z.shape) < 1 or z.shape[-1] < 2 or not np.isfinite(z).all():
+        raise ValueError('finite HWC logits with at least two classes required')
+    if y.shape != z.shape[:2] or y.dtype.kind not in 'iu':
+        raise ValueError('integer HW labels required')
+    classes=z.shape[-1]
+    if type(ignore) is not int or 0 <= ignore < classes:
+        raise ValueError('ignore label must be outside the class indices')
+    valid=y != ignore
+    if ((y[valid] < 0) | (y[valid] >= classes)).any():
+        raise ValueError('nonignored targets must be valid class indices')
+    weights=np.ones(classes) if class_weights is None else np.asarray(class_weights,float)
+    if weights.shape != (classes,) or not np.isfinite(weights).all() or (weights <= 0).any():
+        raise ValueError('one positive finite weight per class required')
+    gradient=np.zeros_like(z)
+    if not valid.any():return 0.,gradient,0
+    selected=z[valid];truth=y[valid].astype(int)
+    shifted=selected-selected.max(axis=1,keepdims=True)
+    logp=shifted-np.log(np.exp(shifted).sum(axis=1,keepdims=True))
+    pixel_weights=weights[truth];denominator=pixel_weights.sum()
+    loss=-np.sum(pixel_weights*logp[np.arange(len(truth)),truth])/denominator
+    residual=np.exp(logp);residual[np.arange(len(truth)),truth]-=1
+    gradient[valid]=residual*pixel_weights[:,None]/denominator
+    return float(loss),gradient,int(valid.sum())
+
+
+def backward(cache,parameters,logit_gradient):
+    """All parameter gradients plus input gradient; ReLU derivative is zero at zero."""
+    padded,activation,features=cache
+    dz=np.asarray(logit_gradient,float)
+    if dz.shape != (*features.shape[:2],parameters['head'].shape[1]) or not np.isfinite(dz).all():
+        raise ValueError('finite logit gradient matching the forward shape required')
+    dh=(dz @ parameters['head'].T)*(activation > 0)
+    height,width=features.shape[:2]
+    grads={'head':np.einsum('hwf,hwc->fc',features,dz),'head_bias':dz.sum(axis=(0,1)),
+           'bias':dh.sum(axis=(0,1)),'kernel':np.zeros_like(parameters['kernel'])}
+    dpadded=np.zeros_like(padded)
+    for dy in range(3):
+        for dx in range(3):
+            patch=padded[dy:dy+height,dx:dx+width]
+            grads['kernel'][dy,dx]=np.einsum('hwc,hwf->cf',patch,dh)
+            dpadded[dy:dy+height,dx:dx+width]+=dh @ parameters['kernel'][dy,dx].T
+    return grads,dpadded[1:-1,1:-1]
+
+
+def confusion(truth,prediction,classes,ignore=255):
+    """Rows=true class, columns=predicted class; ignored truth contributes no count."""
+    y,p=np.asarray(truth),np.asarray(prediction)
+    if type(classes) is not int or classes < 1 or type(ignore) is not int or 0 <= ignore < classes:
+        raise ValueError('positive class count and out-of-range ignore label required')
+    if y.shape != p.shape or y.dtype.kind not in 'iu' or p.dtype.kind not in 'iu':
+        raise ValueError('same-shape integer truth and predictions required')
+    if ((p < 0) | (p >= classes)).any():raise ValueError('predictions must be valid class indices')
+    valid=y != ignore
+    if ((y[valid] < 0) | (y[valid] >= classes)).any():raise ValueError('invalid nonignored truth')
+    return np.bincount(classes*y[valid].astype(np.int64)+p[valid].astype(np.int64),minlength=classes**2).reshape(classes,classes)
+
+
+def metrics(histogram):
+    """Omit zero-union classes; keep an absent truth class with false positives."""
+    h=np.asarray(histogram,float)
+    if h.ndim != 2 or h.shape[0] != h.shape[1] or len(h) == 0 or not np.isfinite(h).all() or (h < 0).any() or (h != np.floor(h)).any():
+        raise ValueError('nonempty square nonnegative integer counts required')
+    union=h.sum(axis=1)+h.sum(axis=0)-np.diag(h)
+    iou=np.divide(np.diag(h),union,out=np.full(len(h),np.nan),where=union > 0)
+    total=h.sum()
+    return {'accuracy':float(np.trace(h)/total) if total else None,
+            'class_iou':[float(v) if np.isfinite(v) else None for v in iou],
+            'mean_iou':float(iou[union > 0].mean()) if (union > 0).any() else None}
+
+
+def scene(seed,top,left):
+    """Synthetic bright rectangle in noise; labels are generated, not human annotations."""
+    mask=np.zeros((9,10),dtype=int);mask[top:top+3,left:left+4]=1
+    image=(.1+.8*mask+np.random.default_rng(seed).normal(0,.18,mask.shape))[...,None]
+    labels=mask.copy();labels[0]=255
+    return image,labels
+
+
+if __name__ == '__main__':
+    image,labels=scene(11,3,3)
+    test_image,test_labels=scene(29,4,2)
+    parameters=initialize()
+    weights=np.array([1.,3.])
+    first=pixel_loss(forward(image,parameters)[0],labels,weights)[0]
+    for _ in range(120):
+        logits,cache=forward(image,parameters)
+        loss,dz,count=pixel_loss(logits,labels,weights)
+        grads,_=backward(cache,parameters,dz)
+        for name in parameters:parameters[name]-=.15*grads[name]
+    last=pixel_loss(forward(image,parameters)[0],labels,weights)[0]
+    predicted=forward(test_image,parameters)[0].argmax(axis=-1)
+    learned=metrics(confusion(test_labels,predicted,2))
+    majority=metrics(confusion(test_labels,np.zeros_like(test_labels),2))
+    threshold=metrics(confusion(test_labels,(test_image[...,0] > .5).astype(int),2))
+    print('training valid pixels:',count,'parameters:',sum(v.size for v in parameters.values()))
+    print('weighted training CE:',round(first,6),'->',round(last,6))
+    print('held-out confusion:',confusion(test_labels,predicted,2).tolist())
+    print('held-out mean IoU:',round(learned['mean_iou'],6))
+    print('all-background mean IoU:',round(majority['mean_iou'],6))
+    print('intensity-threshold mean IoU:',round(threshold['mean_iou'],6))
+```
+
+实际输出：
+
+```text
+training valid pixels: 80 parameters: 50
+weighted training CE: 0.679344 -> 0.084996
+held-out confusion: [[65, 3], [1, 11]]
+held-out mean IoU: 0.837681
+all-background mean IoU: 0.425
+intensity-threshold mean IoU: 0.913866
+```
+
+<figure style={{margin:"24px 0"}}>
+<picture>
+<source media="(max-width: 600px)" srcSet="/examples/vision/semantic-segmentation/zh-mobile.svg" />
+<img src="/examples/vision/semantic-segmentation/zh.svg" alt="实际程序产生的保留合成图与掩码。蓝色为前景，掩码中的灰色为忽略标签，红框标记有效像素上的错误。网络错四处，固定阈值错两处。输入灰度只在显示时裁剪。" width="860" height="300" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+</picture>
+<figcaption>实际程序产生的保留合成图与掩码。蓝色为前景，掩码中的灰色为忽略标签，红框标记有效像素上的错误。网络错四处，固定阈值错两处。输入灰度只在显示时裁剪。</figcaption>
+</figure>
+
+
+训练损失从0.679344降到0.084996。在第二张图上，网络把三个背景像素判为前景，漏掉一个前景像素。两类 IoU 为65/69与11/15，平均0.837681。全背景基线为0.425。但固定的<strong>0.5亮度阈值比网络更好</strong>，平均 IoU 为0.913866。合成数据本来就是暗背景中的亮形状，因此训练之前就值得检查这个简单规则的优势。这个实验没有证明神经网络是该构造的最佳选择。
+
+改变分辨率不会改变权重数量。前向和反向计算量为 O(HW(9FM+MK))；保存的图像、特征和分数数组为 O(HW(F+M+K))，另加模型参数。采用稠密 K×K 表示时，混淆矩阵累计耗时 O(HW+K²)。这个小模型始终保留每个像素的完整分辨率，因此并未复现 FCN-8s 的上采样或对齐行为。
+
+检查将稠密输出与独立逐标量图像块计算对比，验证非对称核的方向与感受野，并对全部参数、输入和 logit 做有限差分。还覆盖权重共同缩放、忽略标签与输入影响的区别、无符号标签数组、空监督、混淆计数、缺失类别及两种聚合方式。这些测试验证的是所述程序，不是自然图像基准评测。
+
+<h2 id="limitations">平均分会藏住哪些错误？</h2>
+
+平均 IoU 无法说明错误是在危险边界、细小稀有结构，还是不重要的背景块上。应同时查看逐类分数、混淆情况与真实掩码。像素级评测也不能证明找到了不同实例，或区域拓扑结构正确。
+
+应按可能发生泄漏的单位划分数据。同一图像的相邻小块、同一段记录的连续帧，可能共享大部分信息。随机分开像素，测到的可能是熟悉的上下文，而非新场景。整图计算有效率，却不会使相关像素变成独立观测。部署还需要明确模糊边界的标注策略、类别定义与忽略区域。
+
+新相机、光照或组织制备条件下的掩码预测，可能与训练任务不同。这个小模型的3×3感受野用不到远处上下文。提高类别权重可以改变它偏好的错误类型，却修不好缺失信息或不一致标注。更强的主干、可学习上采样，以及 [U-Net](/zh/catalogue/?q=unet#unet) 式特征复用，针对的是不同表示选择，都需要各自检查。
+
+作者仓库的固定 README 描述了与论文初始方案不同的模型训练选择。本章分别核读论文方法和固定评测器，不把仓库模型分数与原论文混合，也不声称复现任一训练过程。[固定仓库说明](https://github.com/shelhamer/fcn.berkeleyvision.org/blob/1305c7378a9f0ab44b2c936f4d60e4687e3d8743/README.md)
+
+<h2 id="exercises">让分数回答正确的问题</h2>
+
+### 1. 理解：背景还是未知？
+
+标注者把一处不确定边界记为255。为什么把这些标签直接改成背景，会改变任务？
+
+<strong>答案：</strong>背景是受监督类别，会进入损失和混淆计数。忽略标签则不在这些位置提供目标。替换成背景，相当于断言该边界属于背景，可能奖励标注者从未确认的预测。对应输入像素仍可以为邻近有效标签提供上下文。
+
+### 2. 手算：99%的准确率
+
+真实图有99个背景像素和1个前景像素，全部预测背景。计算混淆矩阵与包含背景的平均 IoU。
+
+<strong>答案：</strong>行是真实、列是预测时，C=[[99,0],[1,0]]。背景并集100、交集99，前景并集1、交集0。准确率0.99，平均 IoU 却是 (0.99+0)/2=0.495。高像素准确率掩盖了前景完全检出失败。
+
+### 3. 边界：缺失类别与空图
+
+第三类在真实与预测中都未出现。另一张图的真实标签也没有它，但有一个该类假阳性。按本章约定，这两种 IoU 如何进入平均？所有标签都被忽略时又怎样？
+
+<strong>答案：</strong>第一种并集零，IoU 未定义，排除；第二种并集为正而交集零，IoU 零，纳入平均。完全忽略的评估集合没有准确率或平均 IoU，代码返回 `None`。训练时，明确的全忽略策略返回零损失、零梯度和有效计数零，表示没有监督，不是预测完美。
+
+### 4. 迁移：选模型与选聚合方式
+
+图A矩阵为 [[50,0],[0,50]]，图B为 [[0,0],[2,0]]。一份报告说“平均 IoU 为0.5”，另一份说0.961538，都可能算对吗？本例网络胜过全背景基线，是否就足以选择它？
+
+<strong>答案：</strong>可以：0.5是逐图平均值再平均，0.961538是汇总混淆计数后再平均类别 IoU。比较前先说明聚合规则。仅胜过全背景不足以选网络：亮度阈值在保留的合成场景上为0.913866，高于网络的0.837681。部署选择还需要更有代表性的保留数据，以及明确的错误成本。
+
+<h2 id="research">区分方法、实现与实验</h2>
+
+FCN v2 核读范围为物理2–5页：前人工作、卷积式稠密计算、上采样、损失采样、分类器转换和跳接融合讨论。实验表格在这些页上可见，但本章不采用其中性能数字。固定作者评测器规定如何计数像素与平均类别 IoU；固定 README 开头的模型与训练说明则解释，为何不能把仓库变体默认为原实验的同一版本。
+
+PyTorch 2.2 的类别索引交叉熵文档提供明确的加权平均分母与忽略标签契约；独立 NumPy 实现自行选择并说明全忽略策略，既不导入 PyTorch，也不运行 Caffe。代码、合成数据和数值反例均为原创。后续可将小模型扩展为多尺度预测，同时保留对齐、监督和衡量方式这些核查问题。
