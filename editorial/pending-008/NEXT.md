@@ -1,3 +1,13 @@
+# 第8批46/50：现代AI里程碑续写
+
+当前396主题/792正文、742来源、128事件；356个Python正文程序不变。本组6篇历史主题含双语六节、四组练习、两张原创核算表。全版尚缺604主题、172事件、200实质论文导读及深化。
+
+第8批剩余4题：alphago-history、transformer-history、foundation-models-history、chatgpt-history。下一组需检索原始资料；已有模型原理篇不能重复计数。优先核实AlphaGo比赛与论文各自版本、Transformer训练条件、基础模型术语出处、ChatGPT初版与后续产品边界。事实截点2026-09-04。
+
+本组写作、polish、stage、record脚本已执行，不重跑。原稿冻结在本目录六主题中；正式稿SHA另存。工作目录/tmp/ai-wiki-recovery-20260906，实时4323、静态4322；不要覆盖原Desktop。Advice Taker版本2纠错保留。本组仅追加AlexNet既有事件的两个原始来源，其余旧事件与来源对象不变。详见docs/research/008-modern-milestones.md。
+
+以下保留此前记录：
+
 # 第8批40/50：继续统计学习与现代AI里程碑
 
 当前390主题/780正文、732来源、119历史事件；356个Python正文程序不变。新增六题：first-ai-winter、expert-systems-boom、fifth-generation、lisp-machines、second-ai-winter、connectionism。每题6节、4组双语练习，两张原创手算/追踪表。全版尚缺610主题、181事件、200实质论文导读及深化；第8批余10题。

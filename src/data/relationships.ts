@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "watson-history": [],
+  "deep-learning-revival": [],
+  "alexnet-history": [],
+  "imagenet-history": [],
+  "deep-blue": [],
+  "statistical-turn": [],
   "connectionism": [],
   "second-ai-winter": [],
   "lisp-machines": [],
@@ -390,6 +396,25 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["watson-history", "deep-blue"],
+  ["watson-history", "rag"],
+  ["watson-history", "uncertainty-calibration"],
+  ["watson-history", "information-retrieval"],
+  ["deep-learning-revival", "momentum"],
+  ["deep-learning-revival", "initialization"],
+  ["deep-learning-revival", "autoencoders"],
+  ["alexnet-history", "deep-learning-revival"],
+  ["alexnet-history", "dropout"],
+  ["alexnet-history", "convolution"],
+  ["imagenet-history", "data-drift"],
+  ["imagenet-history", "precision-recall"],
+  ["imagenet-history", "alexnet-history"],
+  ["deep-blue", "alphago-history"],
+  ["deep-blue", "alpha-beta"],
+  ["deep-blue", "minimax"],
+  ["statistical-turn", "train-test-splits"],
+  ["statistical-turn", "svm"],
+  ["statistical-turn", "machine-translation"],
   ["connectionism", "hebb-history"],
   ["connectionism", "backpropagation"],
   ["connectionism", "distributed-representations"],

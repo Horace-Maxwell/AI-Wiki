@@ -12,6 +12,15 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "watson-jeopardy-contest-2011": ["language", "evaluation"],
+  "deepqa-architecture-paper-2010": ["language", "evaluation"],
+  "deep-autoencoder-science-2006": ["learning"],
+  "dbn-greedy-learning-2006": ["learning"],
+  "ilsvrc-first-challenge-2010": ["vision", "evaluation"],
+  "imagenet-paper-2009": ["vision", "evaluation"],
+  "deep-blue-rematch-1997": ["search", "evaluation"],
+  "deep-blue-match-1996": ["search", "evaluation"],
+  "statistical-mt-paper-1990": ["language", "evaluation"],
   "klic-sequential-release-1993": ["logic", "evaluation"],
   "fgcs-followon-start-1993": ["logic", "evaluation"],
   "xcon-rime-assessment-1987": ["logic", "evaluation"],
@@ -132,6 +141,15 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2011, "watson-jeopardy-contest-2011", "Watson在Jeopardy!对抗赛中获胜", "Watson wins the Jeopardy! contest", "IBM历史页记述2011年二月与Brad Rutter、Ken Jennings的比赛。系统使用预先准备的语料，比赛期间不能联网检索。", "IBM’s history records the February 2011 contest against Brad Rutter and Ken Jennings. The system uses a prepared corpus and cannot search the live web during play.", ["watson-history"], ["ibm-watson-jeopardy-history", "ferrucci-deepqa-2010"], "systems", "2011-02"],
+  [2010, "deepqa-architecture-paper-2010", "DeepQA架构发表于AI Magazine秋季刊", "The DeepQA architecture appears in AI Magazine’s Fall issue", "原期刊首页标明Fall 2010，描述候选答案、证据评分、合并与置信度估计；与2011年电视比赛分开，亦不把预赛系统配置当作最终硬件。", "The original first page says Fall 2010 and describes candidate answers, evidence scoring, merging and confidence estimation. Publication is separated from the 2011 televised contest and earlier configuration from final hardware.", ["watson-history"], ["ferrucci-deepqa-2010"], "research"],
+  [2006, "deep-autoencoder-science-2006", "Science发表深度自编码器降维研究", "Science publishes deep autoencoder dimensionality reduction research", "原期刊页504标明2006年7月28日。论文讨论逐层预训练、展开编码器与解码器、再以反向传播微调；日期不取自同一PDF中的相邻论文。", "Printed page 504 bears 28 July 2006. The article describes layerwise pretraining, unfolding an encoder and decoder, and backpropagation fine-tuning. Dates from an adjacent article in the same PDF are excluded.", ["deep-learning-revival"], ["hinton-salakhutdinov-autoencoders-2006"], "research", "2006-07-28"],
+  [2006, "dbn-greedy-learning-2006", "深度信念网络研究提出逐层学习方案", "Deep belief network research presents layerwise learning", "2006年作者稿描述顶部无向、下层有向的生成模型，以及逐层初始化和对比唤醒—睡眠微调；不与自编码器的反向传播微调混为一谈。", "The 2006 author manuscript describes an undirected top and directed lower layers, with greedy initialization and contrastive wake-sleep fine-tuning. This is distinguished from autoencoder backpropagation fine-tuning.", ["deep-learning-revival"], ["hinton-osindero-teh-dbn-2006", "sutskever-momentum-2013"], "research"],
+  [2010, "ilsvrc-first-challenge-2010", "ILSVRC年度挑战赛开始", "The annual ILSVRC challenge begins", "2015年综述将年度竞赛起点记为2010年。公开测试图像与保留测试标签共同构成评测安排，数据库与竞赛不是同一个对象。", "The 2015 survey dates the annual challenge to 2010. Released test images and withheld test annotations support evaluation; the database and the competition are distinct objects.", ["imagenet-history"], ["russakovsky-ilsvrc-2015-v3"], "research"],
+  [2009, "imagenet-paper-2009", "ImageNet论文报告层次化图像数据库", "The ImageNet paper reports a hierarchical image database", "论文当时的快照为约320万张图像、5247个词义节点；更大的覆盖数字属于建设目标，不当作已经达到的规模。", "The paper’s snapshot contains about 3.2 million images and 5,247 synsets. Larger coverage figures are construction goals, not achieved scale.", ["imagenet-history"], ["deng-imagenet-2009"], "research"],
+  [1997, "deep-blue-rematch-1997", "深蓝赢得与卡斯帕罗夫的重赛", "Deep Blue wins the rematch against Kasparov", "五月的六局重赛以深蓝3.5比2.5获胜结束。原技术稿说明专用棋子芯片、搜索、评价和棋谱准备，不能把结果归于单一部件。", "The six-game May rematch ends 3.5–2.5 in Deep Blue’s favor. The technical manuscript describes specialized chess chips, search, evaluation and opening preparation; the outcome is not attributed to one component.", ["deep-blue"], ["ibm-deep-blue-history", "campbell-deep-blue-manuscript-2001"], "systems", "1997-05"],
+  [1996, "deep-blue-match-1996", "深蓝赢下一局，但输掉首场对抗赛", "Deep Blue wins a game but loses its first match", "IBM回顾记述二月对抗赛：深蓝赢得第一局，卡斯帕罗夫以4比2赢得整场比赛。单局与整场结果分开记述。", "IBM’s history places the first match in February: Deep Blue wins game one, while Kasparov wins the match 4–2. A game win is distinguished from a match win.", ["deep-blue"], ["ibm-deep-blue-history", "campbell-deep-blue-manuscript-2001"], "systems", "1996-02"],
+  [1990, "statistical-mt-paper-1990", "统计机器翻译论文发表于六月刊", "A statistical machine translation paper appears in the June issue", "Brown等人以噪声信道组织翻译问题；论文试验受词汇和句长限制，不是无限制翻译的证明。", "Brown and colleagues frame translation through a noisy channel. Their pilot has vocabulary and sentence-length constraints; it does not establish unrestricted translation.", ["statistical-turn"], ["brown-statistical-mt-1990"], "research", "1990-06"],
   [1993, "klic-sequential-release-1993", "单机KLIC作为ICOT软件发布", "Sequential KLIC is released as ICOT software", "1994年项目报告记载单机KLIC于1993年11月发布，编译器把KL1翻译为C并配合运行库；不把较早通讯中的计划日期当成实际发布日期。", "The 1994 project report records a November 1993 sequential KLIC release, compiling KL1 to C with a runtime library. Earlier newsletter plans are not substituted for the reported release date.", ["fifth-generation"], ["uchida-fgcs-followon-1994"], "systems", "1993-11"],
   [1993, "fgcs-followon-start-1993", "第五代项目的后续研究启动", "The FGCS follow-on project starts", "Uchida于1994年12月的报告把启动定位在1993年4月，目标包括将KL1环境与主要应用移到Unix机器，以及传播已有技术；不是日本全部AI资助的统计。", "Uchida’s December 1994 report dates the start to April 1993. Goals include porting the KL1 environment and applications to Unix machines and disseminating existing technology; its budget is not all Japanese AI funding.", ["fifth-generation", "second-ai-winter"], ["uchida-fgcs-followon-1994", "icot-ifs-newsletter-5-1993"], "research", "1993-04"],
   [1987, "xcon-rime-assessment-1987", "研究者评估XCON重构的可维护性", "Researchers assess the maintainability of the XCON redesign", "论文区分动态规则互动与多功能规则造成的维护问题，为RIME设计提出论据，并要求进一步测量修改时间、缺陷与长期规则库状态。", "The paper separates dynamic rule interactions from multifunction-rule maintenance problems, argues for RIME’s design and calls for further measures of change time, bugs and long-term rule-base condition.", ["expert-systems-boom", "second-ai-winter"], ["xcon-rime-maintainability-1987"], "research"],
@@ -329,7 +347,7 @@ const rows: Row[] = [
     '大规模图像分类中的深度卷积网络成果，成为现代视觉发展中的重要节点。',
     'A major deep convolutional network result in large-scale image classification.',
     ['alexnet', 'alexnet-history'],
-    ['d2l'],
+    ['d2l', 'krizhevsky-imagenet-cnn-2012', 'russakovsky-ilsvrc-2015-v3'],
     'systems',
   ],
   [

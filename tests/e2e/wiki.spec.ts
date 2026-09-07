@@ -3265,3 +3265,50 @@ test('industry histories preserve bilingual boundaries, teaching tables and date
   await expect(page).toHaveURL(/\/en\/wiki\/expert-systems-boom\/$/);
   expect(errors).toEqual([]);
 });
+
+test('modern milestone histories preserve bilingual boundaries, teaching tables and dated evidence', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string,string][] = [["statistical-turn", "E2，因为结合模型下0.09高于0.06"], ["deep-blue", "改进系统按比赛规则以3.5比2.5赢下六局比赛"], ["imagenet-history", "95%的已接受图片符合目标标签"], ["alexnet-history", "七个CNN，包括两个预训练变体"], ["deep-learning-revival", "预训练与微调，并说明数据访问和评测条件"], ["watson-history", "可帮助判断按规则作答是否值得"]];
+  for (const [slug, answer] of cases) {
+    await page.setViewportSize({width:1536,height:1024});
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await page.getByRole('radio',{name:answer,exact:true}).check();
+    await page.getByRole('button',{name:'检查答案',exact:true}).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await page.setViewportSize({width:390,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/zh/wiki/${slug}/$`));
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    if (slug==='alexnet-history'||slug==='imagenet-history') {
+      await expect(page.locator('.article-prose table tbody tr')).toHaveCount(slug==='alexnet-history'?3:2);
+      await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      await page.screenshot({path:`/tmp/ai-wiki-${slug}-mobile.png`});
+    }
+  }
+  for(const lang of ['zh','en']) {
+    await page.goto(`/${lang}/history/`);
+    for(const [id,date] of [['statistical-mt-paper-1990','1990-06'],['deep-blue-match-1996','1996-02'],['deep-blue-rematch-1997','1997-05'],['watson-jeopardy-contest-2011','2011-02']]) {
+      await expect(page.locator(`#${id} [data-date-precision="month"]`)).toContainText(date);
+    }
+    await expect(page.locator('#deep-autoencoder-science-2006 [data-date-precision="day"]')).toContainText('2006-07-28');
+  }
+  await page.goto('/zh/');
+  await page.getByRole('button',{name:'搜索百科',exact:true}).click();
+  await page.getByRole('textbox',{name:'搜索词',exact:true}).fill('DeepQA');
+  await page.locator('.search-results a[href="/zh/wiki/watson-history/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/watson-history\/$/);
+  await page.goto('/en/');
+  await page.getByRole('button',{name:'Search encyclopedia',exact:true}).click();
+  await page.getByRole('textbox',{name:'Search query',exact:true}).fill('AlexNet');
+  await page.locator('.search-results a[href="/en/wiki/alexnet-history/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/alexnet-history\/$/);
+  expect(errors).toEqual([]);
+});
