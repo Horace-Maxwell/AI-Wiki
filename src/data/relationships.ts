@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "sutton-barto": [],
+  "feifei-li": [],
+  "bengio": [],
+  "lecun": [],
+  "hinton": [],
+  "pearl": [],
   "wiener": [],
   "shannon": [],
   "rosenblatt": [],
@@ -416,6 +422,24 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["sutton-barto", "actor-critic"],
+  ["sutton-barto", "temporal-difference"],
+  ["sutton-barto", "reinforcement-learning"],
+  ["feifei-li", "train-test-splits"],
+  ["feifei-li", "model-evaluation"],
+  ["feifei-li", "imagenet-history"],
+  ["bengio", "ngram-models"],
+  ["bengio", "attention"],
+  ["bengio", "representation-learning"],
+  ["lecun", "model-evaluation"],
+  ["lecun", "representation-learning"],
+  ["lecun", "convolution"],
+  ["hinton", "alexnet-history"],
+  ["hinton", "backpropagation"],
+  ["hinton", "representation-learning"],
+  ["pearl", "do-calculus"],
+  ["pearl", "causal-inference"],
+  ["pearl", "bayesian-networks"],
   ["wiener", "embodied-cognition-history"],
   ["wiener", "shannon"],
   ["wiener", "cybernetics-history"],

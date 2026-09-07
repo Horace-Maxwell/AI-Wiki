@@ -3494,3 +3494,48 @@ test('batch-nine biographies preserve bilingual boundaries, teaching tables and 
   await expect(page).toHaveURL(/\/en\/wiki\/shannon\/$/);
   expect(errors).toEqual([]);
 });
+
+test('batch-nine modern researchers preserve bilingual boundaries, teaching tables and dated evidence', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string,string][] = [["pearl", "它们对Y的机制有不同假设"], ["hinton", "两个给定规则是否依赖不同特征"], ["lecun", "后续概率以前面阶段正确为条件"], ["bengio", "归一化等有效概率构造"], ["feifei-li", "两名标注者是否使用相同标签规则"], ["sutton-barto", "评价标准对延迟奖励赋予不同权重"]];
+  for (const [slug, answer] of cases) {
+    await page.setViewportSize({width:1536,height:1024});
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await page.getByRole('radio',{name:answer,exact:true}).check();
+    await page.getByRole('button',{name:'检查答案',exact:true}).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await page.setViewportSize({width:390,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/zh/wiki/${slug}/$`));
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    if (true) {
+      await expect(page.locator('.article-prose table tbody tr')).toHaveCount(['pearl','hinton','sutton-barto'].includes(slug)?2:3);
+      await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      await page.screenshot({path:`/tmp/ai-wiki-${slug}-mobile.png`});
+    }
+  }
+  for(const lang of ['zh','en']) {
+    await page.goto(`/${lang}/history/`);
+    for(const [id,date] of [['deep-learning-turing-announced-2019','2019-03-27'],['sutton-barto-turing-announced-2025','2025-03-05']]) await expect(page.locator(`#${id} [data-date-precision="day"]`)).toContainText(date);
+    await expect(page.locator('#hopfield-hinton-physics-2024 [data-date-precision="year"]')).toContainText('2024');
+  }
+  await page.goto('/zh/');
+  await page.getByRole('button',{name:'搜索百科',exact:true}).click();
+  await page.getByRole('textbox',{name:'搜索词',exact:true}).fill('珀尔');
+  await page.locator('.search-results a[href="/zh/wiki/pearl/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/pearl\/$/);
+  await page.goto('/en/');
+  await page.getByRole('button',{name:'Search encyclopedia',exact:true}).click();
+  await page.getByRole('textbox',{name:'Search query',exact:true}).fill('GTN');
+  await page.locator('.search-results a[href="/en/wiki/lecun/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/lecun\/$/);
+  expect(errors).toEqual([]);
+});

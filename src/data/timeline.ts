@@ -12,6 +12,15 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "sutton-barto-turing-announced-2025": ["foundations", "decision"],
+  "hopfield-hinton-physics-2024": ["foundations"],
+  "deep-learning-turing-announced-2019": ["foundations"],
+  "rl-textbook-second-hardcover-2018": ["foundations", "decision"],
+  "feifei-stanford-2009": ["foundations", "vision"],
+  "bengio-montreal-1993": ["foundations"],
+  "lecun-bell-1988": ["foundations"],
+  "barto-umass-1977": ["foundations", "decision"],
+  "pearl-ucla-1970": ["foundations"],
   "minsky-media-lab-1985": ["foundations"],
   "mccarthy-turing-award-1971": ["foundations"],
   "mccarthy-stanford-appointment-1962": ["foundations"],
@@ -178,6 +187,15 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2025, "sutton-barto-turing-announced-2025", "Sutton与Barto的2024年图灵奖公布", "Sutton and Barto’s2024Turing Award is announced", "UMass的2025年3月5日公告确认共同获得2024年奖项；两者是公布日期与奖项年份，不能当作互相冲突的日期。", "UMass’s March5,2025announcement confirms the joint2024award. These are the announcement date and award year, not conflicting dates for one event.", ["sutton-barto"], ["barto-sutton-umass-award-2025"], "society", "2025-03-05"],
+  [2024, "hopfield-hinton-physics-2024", "Hopfield与Hinton共享诺贝尔物理学奖", "Hopfield and Hinton share the Nobel Prize in Physics", "诺奖官网索引资料确认2024年共同奖项，Hinton份额为一半；本轮直读失败的边界保存在来源说明中，不把奖项作为产品能力或安全性评测。", "Official Nobel indexed records confirm the joint2024award and Hinton’s half share. The source note records failed direct retrieval; recognition is not a product-capability or safety evaluation.", ["hinton"], ["hinton-nobel-facts-2024-indexed"], "society"],
+  [2019, "deep-learning-turing-announced-2019", "ACM公布三位深度学习研究者获图灵奖", "ACM announces the joint deep-learning Turing Award", "2019年3月27日公告宣布Bengio、Hinton与LeCun获得2018年奖项；公告年份与奖项年份分开，未来典礼计划不当已核实举办记录。", "The March27,2019announcement names Bengio,Hinton andLeCun for the2018award. Announcement and award years are separated, and the planned future ceremony is not treated as a verified occurrence.", ["hinton", "lecun", "bengio"], ["acm-deep-learning-award-announcement-2019"], "society", "2019-03-27"],
+  [2018, "rl-textbook-second-hardcover-2018", "《强化学习导论》第二版精装出版", "The second-edition Reinforcement Learning hardcover is published", "出版方将精装日期列为11月13日，电子版另列10月19日；此事件明确指精装，不把旧工作稿与最终第二版混用。", "The publisher dates the hardcover toNovember13 and separately lists the ebook onOctober19. This event concerns the hardcover and does not conflate an earlier working draft with the final second edition.", ["sutton-barto"], ["rl-second-edition-publisher-2018"], "ideas", "2018-11-13"],
+  [2009, "feifei-stanford-2009", "李飞飞加入斯坦福", "Fei-Fei Li joins Stanford", "大学历史生平记录其2009年加入，后来2013–2018年负责SAIL；ImageNet为多作者团队成果，任职不替代完整贡献记录。", "The university biography records her2009arrival and later2013–2018SAIL leadership. ImageNet is a team contribution, and the appointment does not replace its authorship record.", ["feifei-li"], ["fei-fei-li-stanford-hai-biography"], "research"],
+  [1993, "bengio-montreal-1993", "本吉奥进入蒙特利尔大学任教", "Bengio joins the Université de Montréal faculty", "1998年作者简介把1993年任职与此前MIT、贝尔实验室经历区分；后续语言模型与注意力论文另行定年。", "The1998author biography separates the1993appointment from earlier MIT and Bell Labs work. Later language-model and attention publications retain their own dates.", ["bengio"], ["lecun-document-recognition-1998-author-version"], "research"],
+  [1988, "lecun-bell-1988", "勒昆进入贝尔实验室", "LeCun joins Bell Laboratories", "1998年论文的当时简介记录1988年进入自适应系统研究部门，衔接多伦多研究与后续手写识别工作。", "The contemporary biography in the1998paper records joining the adaptive-systems department in1988, connecting Toronto research with later handwriting-recognition work.", ["lecun"], ["lecun-document-recognition-1998-author-version"], "research"],
+  [1977, "barto-umass-1977", "巴托在UMass开始博士后研究", "Barto begins postdoctoral research at UMass", "大学回顾记录1977年到校参加神经网络研究，后来与Sutton合作；不把任职日期当作所有强化学习思想的起点。", "The university account records his1977arrival for neural-network research and later collaboration with Sutton. This is not treated as the origin of all reinforcement-learning ideas.", ["sutton-barto"], ["barto-sutton-umass-award-2025"], "research"],
+  [1970, "pearl-ucla-1970", "珀尔进入UCLA", "Pearl joins UCLA", "作者简历记录1970年来到UCLA，此前从事器件与存储系统工作；这一任职节点与后来的概率、因果著作日期分开。", "The author’s CV records joining UCLA in1970 after work on devices and memory systems. The appointment is distinct from later probabilistic and causal publications.", ["pearl"], ["pearl-author-biographical-sketch"], "research"],
   [1985, "minsky-media-lab-1985", "明斯基参与建立MIT媒体实验室", "Minsky becomes a founding member of the MIT Media Lab", "MIT讣告记其1985年参与创立媒体实验室；这与早期AI研究组及后来CSAIL沿革是不同机构事件。", "MIT’s obituary records his founding membership in1985. This is distinct from the earlier AI research group and the later CSAIL organization.", ["minsky"], ["minsky-mit-obituary-2016"], "research"],
   [1971, "mccarthy-turing-award-1971", "麦卡锡获1971年图灵奖", "McCarthy receives the1971Turing Award", "作者简历记录该奖项年份；不据此编造典礼月份或把后来发表的讲稿全部回填到获奖年份。", "The author’s CV records the award year; no ceremony month is invented and later published lecture material is not all backdated to that year.", ["mccarthy"], ["mccarthy-biographical-sketch-1999"], "society"],
   [1962, "mccarthy-stanford-appointment-1962", "麦卡锡成为斯坦福教授", "McCarthy begins a Stanford professorship", "作者1999年简历记录1962年教授任职；不把这一日期自动当作实验室成立或1965年主任任期的起点。", "The author’s1999CV records the professorship from1962. This date is not automatically treated as a laboratory founding or the beginning of the directorship recorded from1965.", ["mccarthy"], ["mccarthy-biographical-sketch-1999"], "research"],

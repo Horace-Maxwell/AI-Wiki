@@ -1,3 +1,15 @@
+# 第9批22/50：现代研究者六题完成
+
+当前422主题/844正文、790来源、174事件；356Python程序不变。整版还缺578主题、126事件、200实质论文导读及深化。六题各六节、四练习与原创表；原始合著者和版本边界保留。
+
+下一组按docs/batches/009.json：mit-ai-lab、stanford-ai-lab、cmu-ai、bell-labs-ai、deepmind-history、openai-history，再四个领域历史和ai-historical-method。下一组尚未检索或写稿。研究机构不可只复制个人传记，应写组织问题、合作结构、研究机制和证据边界。
+
+本组脚本/tmp/aiwiki_author_009d_1.py至6.py、polish、stage、record已执行，不重跑。正式英文后追加全正文数字空格处理，保护全部HTML标签与URL，审校SHA已绑定，冻结稿保留。主要证据见docs/research/009-modern-researchers.md；Nobel只有官网索引确认奖项，共同得主与份额保留，直读失败如实记录。Pearl原综述核读到干预机制，未复制疑似排印错误的公式10。LeCun1998资料为46页作者版本，非最终期刊排版。
+
+工作目录/tmp/ai-wiki-recovery-20260906；实时4323、静态4322；Astro check/build串行，完成构建后做链接和浏览器。上一批35b61162768327088a16cabc97193aedb7fb47f4精确CI34121462028已success，当前新提交需检查自身CI。旧AdviceTaker1958年11月纠错与旧原稿全部保留。
+
+以下保留前期记录：
+
 # 第9批16/50：早期人物六题完成
 
 当前416主题/832正文、781来源、165事件；356个Python程序未变。全版还缺584主题、135事件、200实质论文导读及深化。每个人物题有六节、四组双语练习及原创表格，不以算法换标题充数。
