@@ -63,6 +63,8 @@ CI 使用 Playwright Chromium。首次在 CI 环境安装浏览器时运行 `npx
 
 从 [AGENTS.md](AGENTS.md) 与 [元指导文件索引](docs/governance/README.md) 开始。仓库已保存项目章程、研究/双语/架构/出版/验证流程、既有编辑与设计规范，以及研究、交接、纠错和配套内容模板。运行 `npm run validate:guidance` 检查规范文件、相对文件链接、命令和目标一致性。
 
+接手工作见 [CONTRIBUTING.md](CONTRIBUTING.md)；逐篇判断专业性、可理解性与教学效果用 [内容质量表](docs/governance/CONTENT-QUALITY.md)。私有备份与故障恢复见 [运行规程](docs/governance/OPERATIONS.md)，规范变化与迁移见 [决策记录](docs/governance/DECISIONS.md)。
+
 ## 内容与写作
 
 - [编辑规范](docs/EDITORIAL.md)：三种文章模板、引用、翻译与完成标准。
