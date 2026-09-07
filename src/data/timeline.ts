@@ -12,6 +12,10 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "efficientnet-icml-paper-2019": ["vision", "learning"],
+  "mobilenet-v2-cvpr-paper-2018": ["vision", "learning"],
+  "mobilenet-v1-preprint-2017": ["vision", "learning"],
+  "densenet-cvpr-paper-2017": ["vision", "learning"],
   "resnet-cvpr-paper-2016": ["vision", "learning"],
   "inception-cvpr-paper-2015": ["vision", "learning"],
   "vgg-iclr-paper-2015": ["vision", "learning"],
@@ -227,6 +231,10 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2019, "efficientnet-icml-paper-2019", "EfficientNet论文提出复合缩放与B0基础网络", "The EfficientNet paper proposes compound scaling and a B0 baseline", "ICML2019论文协调深度、宽度与分辨率，在搜索得到的基础网络上构造模型族；计算近似、整数取整与硬件延迟应分别核对。", "The ICML2019 paper coordinates depth, width and resolution around a searched baseline. Compute approximations, integer rounding and hardware latency need separate checks.", ["efficientnet"], ["tan-efficientnet-icml2019-scaling"], "research"],
+  [2018, "mobilenet-v2-cvpr-paper-2018", "MobileNetV2论文说明倒残差与线性瓶颈", "The MobileNetV2 paper describes inverted residuals and linear bottlenecks", "CVPR2018论文把捷径放在窄端点之间，在扩展表示上做非线性变换，投影末端不加激活；相关信息保留动机带有表示结构假设。", "The CVPR2018 paper connects narrow endpoints by shortcuts, applies nonlinear transformations in an expanded representation and omits an activation after projection. Its information-preservation motivation has representation assumptions.", ["mobilenet"], ["sandler-mobilenetv2-cvpr2018-method"], "research"],
+  [2017, "mobilenet-v1-preprint-2017", "MobileNet预印本给出轻量卷积与缩小规则", "The MobileNet preprint gives lightweight convolutions and shrinking rules", "2017年预印本用逐通道与逐点卷积拆开空间滤波和通道混合，推导宽度及分辨率系数对运算量的影响；运算量不等于设备延迟。", "The 2017 preprint separates spatial filtering from channel mixing using depthwise and pointwise convolutions, and derives width/resolution cost effects. Arithmetic count is distinct from device latency.", ["mobilenet"], ["howard-mobilenet-v1-architecture"], "research"],
+  [2017, "densenet-cvpr-paper-2017", "DenseNet论文说明密集连接与BC结构", "The DenseNet paper describes dense connections and BC blocks", "CVPR2017论文把同一块中早先的特征图拼接为新层输入，并定义增长率、瓶颈与块间压缩；参数效率须结合具体配置理解。", "The CVPR2017 paper concatenates earlier feature maps within a block and defines growth rate, bottlenecks and transition compression. Parameter efficiency depends on the configuration.", ["densenet"], ["huang-densenet-cvpr2017-method"], "research"],
   [2016, "resnet-cvpr-paper-2016", "ResNet论文报告残差学习与退化对照", "The ResNet paper reports residual learning and degradation comparisons", "CVPR2016论文把残差参数化与较深普通网络的训练退化对照，区分基本/瓶颈块及投影方案；其2015竞赛结果与2016论文年份分别处理。", "The CVPR 2016 paper compares residual parameterization with training degradation in deeper plain networks, distinguishing basic/bottleneck blocks and projection choices. Its 2015 competition result is separate from the 2016 paper year.", ["resnet"], ["he-resnet-cvpr2016-architecture-method"], "research"],
   [2015, "inception-cvpr-paper-2015", "Inception论文记录并行分支与降维", "The Inception paper documents parallel branches and reduction", "CVPR2015论文描述1×1降维、多空间分支及GoogLeNet辅助训练头；记录的是2014竞赛工作后的论文，不宣称所有后续Inception版本相同。", "The CVPR 2015 paper describes 1-by-1 reduction, multiple spatial branches and GoogLeNet auxiliary training heads. It follows the 2014 competition work; later Inception versions are not assumed identical.", ["inception"], ["szegedy-inception-cvpr2015-method"], "research"],
   [2015, "vgg-iclr-paper-2015", "VGG会议论文比较小核与深度", "The VGG conference paper compares small filters and depth", "ICLR2015作者论文列出D/E等配置、讨论小滤波器堆叠与训练条件；研究包含2014年竞赛工作，不把会议年份当成模型思想第一次出现。", "The ICLR 2015 author paper lists configurations including D/E and discusses small-filter stacks and training. It includes 2014 competition work; the conference year is not treated as the first appearance of the ideas.", ["vgg"], ["simonyan-zisserman-vgg-2015-method"], "research"],

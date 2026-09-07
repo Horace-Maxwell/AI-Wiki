@@ -1,0 +1,229 @@
+---
+{"topic": "efficientnet", "locale": "zh", "title": "EfficientNet：在计算预算内缩放网络", "description": "区分复合缩放直觉与整数配置，计算B0–B2成本并运行MBConv-SE块。", "kind": "concept", "level": "intermediate", "sources": ["tan-efficientnet-icml2019-scaling", "tensorflow-tpu-efficientnet-20201215"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">跟着数据看</h2>
+
+有了更多计算预算，至少可以做三种选择：加层、加通道，或者读取更大的图像。它们解决的问题不同。更多像素可能保留细节，但模型仍得把细节有效组合起来；更多通道增加每层的特征表示，更多层则增加变换次数。EfficientNet研究如何协调这三个方向。
+
+方案分成两部分：先通过作者的准确率/计算量搜索选出基础架构EfficientNet-B0，再共同缩放深度、宽度和分辨率。缩放规则提供的是一族候选网络的构造方法，没有证明每个数据集、每种预算下的准确率都一定提升。[Tan与Le，2019，§3–4](https://proceedings.mlr.press/v97/tan19a/tan19a.pdf)
+
+先不看榜单，做一个运算量预测。空间尺寸不变，把普通卷积的输入、输出通道都加倍，权重与MAC约变为四倍；通道不变，把图像的高和宽都加倍，输出位置约变为四倍。若两者一起翻倍，成本便可能约为十六倍。配置表上看似不大的改动，可能消耗很多预算。
+
+<h2 id="theory">定义与计算</h2>
+
+用$d,w,r$分别缩放深度、宽度和图像每一边。先把层数、通道当作连续量，保持卷积核类型不变，并假设普通的通道混合卷积占主要成本，则有：
+
+$$C(d,w,r)\approx C_0dw^2r^2.$$
+
+几个指数的来源不同：深度决定层执行多少次；宽度同时改变输入、输出两个通道轴；分辨率改变两个空间轴。这是成本近似，不是准确率公式。逐通道卷积项随宽度一次变化，起始层、分类器、SE和步幅取整也会带来偏差。
+
+论文用资源系数$\phi$统一参数化这些选择：
+
+$$d=\alpha^\phi,\quad w=\beta^\phi,\quad r=\gamma^\phi,\qquad \alpha\beta^2\gamma^2\approx2,\quad \alpha,\beta,\gamma\ge1.$$
+
+作者搜索得到$\alpha=1.2,\beta=1.1,\gamma=1.15$。代入约束后的乘积是1.92027，接近2，并不等于2；再取$\phi$次幂，得到近似计算倍率。论文明确提醒了取整影响。这组常数来自所研究的基础网络与搜索流程，不是视觉识别的普适规律。[公式3与两步搜索](https://proceedings.mlr.press/v97/tan19a/tan19a.pdf)
+
+真实网络需要整数通道和重复次数。固定版本的官方实现把目标通道取到8的倍数；如果向下取整损失超过10%，再加8。阶段重复次数则向上取整。因此深度系数1.1会把重复次数1、2、3、4变成2、3、4、5：很小的连续变化，也可能增加一个完整的块。[固定2020提交的官方实现](https://github.com/tensorflow/tpu/tree/a2d5e429b9c57e0e63e6230f05046e4c0e4318f7/models/official/efficientnet)
+
+同一来源还明确列出了命名配置：
+
+| 模型 | 宽度 | 深度 | 输入边长 | 分类头dropout设置 |
+|---|---:|---:|---:|---:|
+| B0 | 1.0 | 1.0 | 224 | 0.2 |
+| B1 | 1.0 | 1.1 | 240 | 0.2 |
+| B2 | 1.1 | 1.2 | 260 | 0.3 |
+| B7 | 2.0 | 3.1 | 600 | 0.5 |
+
+复现这些命名版本时应使用配置表，不能把$\phi=1$直接代入理想公式，就说得到了精确的B1。本文固定的代码版本包含后来扩展，但这里只使用所列B0–B7配置，不声称覆盖该仓库的每个模型。
+
+<h2 id="implementation">运行小模型</h2>
+
+B0的主要算子是带压缩与激励（squeeze-and-excitation，SE）的MBConv。在本文核读的实现中，可选的1×1扩展之后，依次是逐通道卷积、通道门控和线性1×1投影。扩展与逐通道输出经过BN及Swish，投影后有BN但没有激活。尺寸匹配且步幅为1时，可以加回输入。这不是把MobileNetV2块原封不动拿来：激活和SE都有变化。[官方构建器与MBConv代码](https://github.com/tensorflow/tpu/tree/a2d5e429b9c57e0e63e6230f05046e4c0e4318f7/models/official/efficientnet)
+
+SE先在空间上对每个扩展通道取均值，再用两次小型学习投影，把摘要变成每通道一个sigmoid门值，最后乘回整张特征图。设$u$有$E$个通道：
+
+$$s=\operatorname{mean}_{h,w}(u),\quad a=\sigma\!\left(W_2\operatorname{Swish}(W_1s+b_1)+b_2\right),\quad v_{h,w,c}=a_cu_{h,w,c}.$$
+
+这里按列向量写公式，NumPy程序采用等价的行向量乘法。固定代码中的SE隐藏宽度根据块输入宽度$M$计算，不根据扩展宽度$E$计算：$R=\max(1,\lfloor M/4\rfloor)$。输入8通道、扩展率6时，门控作用于48通道，但隐藏宽度为2；若取12，就造出了另一个模型。激励投影的权重与偏置均为零时，门值全部为0.5，而不是零。
+
+下面的`plan`只计算指定B0/B1/B2架构的数量，不分配它们的激活；`mbconv`则实际运行一个小型MBConv-SE块。程序为原创NumPy实现，使用确定性随机权重、单位统计的推理BN，epsilon为0.001，并采用对称填充。扩展率为1时省去扩展卷积。没有执行训练dropout或随机深度。
+
+```python
+"""Original cost planner and one small EfficientNet-style MBConv-SE block.
+No full B0 training/inference. Unit-statistic inference BN; symmetric padding.
+"""
+import math
+import numpy as np
+
+
+def positive(n):
+    if isinstance(n, (bool, np.bool_)) or not isinstance(n, (int, np.integer)) or n < 1:
+        raise ValueError('expected a positive integer')
+    return int(n)
+
+
+def image(x):
+    x = np.asarray(x, dtype=float)
+    if x.ndim != 3 or min(x.shape) < 1 or not np.isfinite(x).all():
+        raise ValueError('expected finite nonempty HWC input')
+    return x
+
+
+def depthwise(x, w, stride=1):
+    x, w, stride = image(x), np.asarray(w, dtype=float), positive(stride)
+    if (w.ndim != 3 or w.shape[0] != w.shape[1] or w.shape[0] % 2 != 1
+            or w.shape[2] != x.shape[2] or not np.isfinite(w).all()):
+        raise ValueError('expected odd square KH-KW-C weights')
+    k = w.shape[0]
+    z = np.pad(x, ((k//2,k//2),(k//2,k//2),(0,0)))
+    y = np.empty(((x.shape[0]+stride-1)//stride, (x.shape[1]+stride-1)//stride, x.shape[2]))
+    for i in range(y.shape[0]):
+        for j in range(y.shape[1]):
+            y[i,j] = (z[i*stride:i*stride+k,j*stride:j*stride+k]*w).sum(axis=(0,1))
+    return y
+
+
+def pointwise(x, w):
+    x, w = image(x), np.asarray(w, dtype=float)
+    if w.ndim != 2 or min(w.shape) < 1 or w.shape[0] != x.shape[2] or not np.isfinite(w).all():
+        raise ValueError('pointwise weights must have shape Cin-Cout')
+    return x @ w
+
+
+
+def sigmoid(x):
+    return np.exp(-np.logaddexp(0,-np.asarray(x,dtype=float)))
+
+
+def swish(x):
+    return x*sigmoid(x)
+
+
+def round_channels(channels,width=1.,divisor=8):
+    channels,divisor=positive(channels),positive(divisor)
+    if not np.isfinite(width) or width<=0:
+        raise ValueError('width must be positive and finite')
+    raw=channels*width
+    result=max(divisor,int(raw+divisor/2)//divisor*divisor)
+    return result+divisor if result<.9*raw else result
+
+
+def repeats(count,depth=1.):
+    count=positive(count)
+    if not np.isfinite(depth) or depth<=0:
+        raise ValueError('depth must be positive and finite')
+    return math.ceil(count*depth)
+
+
+# (kernel, expansion, output channels, repeat count, first-block stride)
+STAGES=((3,1,16,1,1),(3,6,24,2,2),(5,6,40,2,2),(3,6,80,3,2),
+        (5,6,112,3,1),(5,6,192,4,2),(3,6,320,1,1))
+
+
+def plan(width=1.,depth=1.,resolution=224,classes=1000):
+    resolution,classes=positive(resolution),positive(classes)
+    c=round_channels(32,width);side=(resolution+1)//2
+    params=3*3*3*c+2*c;macs=side*side*3*3*3*c
+    stages=[]
+    for k,t,out,n,stride in STAGES:
+        out=round_channels(out,width);n=repeats(n,depth)
+        for j in range(n):
+            e=t*c;next_side=(side+(stride if j==0 else 1)-1)//(stride if j==0 else 1)
+            if t!=1:
+                params+=c*e+2*e;macs+=side*side*c*e
+            params+=k*k*e+2*e;macs+=next_side*next_side*k*k*e
+            reduced=max(1,int(c*.25))  # Relative to block INPUT, not expanded width.
+            params+=2*e*reduced+reduced+e;macs+=2*e*reduced
+            params+=e*out+2*out;macs+=next_side*next_side*e*out
+            c,side=out,next_side
+        stages.append((c,n,side))
+    head=round_channels(1280,width)
+    params+=c*head+2*head+head*classes+classes
+    macs+=side*side*c*head+head*classes
+    return dict(stages=stages,blocks=sum(s[1] for s in stages),parameters=params,macs=macs)
+
+
+def make_block(cin,cout,expansion=6,kernel=3,seed=5):
+    cin,cout,expansion,kernel=map(positive,(cin,cout,expansion,kernel))
+    if kernel%2!=1:raise ValueError('odd kernel required')
+    rng=np.random.default_rng(seed);e=cin*expansion;r=max(1,int(cin*.25))
+    return dict(expand=None if expansion==1 else rng.normal(0,.1,(cin,e)),
+                dw=rng.normal(0,.1,(kernel,kernel,e)),project=rng.normal(0,.1,(e,cout)),
+                reduce=rng.normal(0,.1,(e,r)),reduce_bias=np.zeros(r),
+                excite=rng.normal(0,.1,(r,e)),excite_bias=np.zeros(e))
+
+
+def se(x,reduce,reduce_bias,excite,excite_bias):
+    x=image(x);pooled=x.mean(axis=(0,1))
+    hidden=swish(pooled@reduce+reduce_bias)
+    return x*sigmoid(hidden@excite+excite_bias)
+
+
+def mbconv(x,weights,stride=1):
+    x=image(x);z=x
+    if weights['expand'] is not None:
+        z=swish(pointwise(z,weights['expand'])/np.sqrt(1+1e-3))
+    z=swish(depthwise(z,weights['dw'],stride)/np.sqrt(1+1e-3))
+    z=se(z,weights['reduce'],weights['reduce_bias'],weights['excite'],weights['excite_bias'])
+    y=pointwise(z,weights['project'])/np.sqrt(1+1e-3)
+    return x+y if stride==1 and x.shape[2]==y.shape[2] else y
+
+
+if __name__=='__main__':
+    for name,args in [('B0',(1.,1.,224)),('B1',(1.,1.1,240)),('B2',(1.1,1.2,260))]:
+        p=plan(*args);print(name,{k:p[k] for k in ('blocks','parameters','macs')})
+    print('continuous phi=1 cost factor:',round(1.2*1.1**2*1.15**2,6))
+    x=np.arange(5*5*4,dtype=float).reshape(5,5,4)/100
+    w=make_block(4,4,2);print('small block shape:',mbconv(x,w).shape)
+    print('SE width:',w['reduce'].shape[1])
+```
+
+Python3.12.4与NumPy1.26.4下的输出：
+
+```text
+B0 {'blocks': 16, 'parameters': 5288548, 'macs': 385814752}
+B1 {'blocks': 23, 'parameters': 7794184, 'macs': 686802832}
+B2 {'blocks': 23, 'parameters': 9109994, 'macs': 993561872}
+continuous phi=1 cost factor: 1.92027
+small block shape: (5, 5, 4)
+SE width: 1
+```
+
+参数计入BN仿射项、SE权重与偏置、分类头偏置，不计卷积偏置和BN运行缓冲区。MAC计入卷积、SE投影及分类器，不计BN、激活、池化、门值乘法和残差相加。按此口径，B0有5,288,548个参数，规划器计算出385,814,752次MAC。这是明确的运算账本，不是完整FLOP计数，也不是实测延迟。
+
+<h2 id="limitations">模型能说明到哪里</h2>
+
+更多计算也可能花在无信息的像素或过拟合上。缩放公式不知道标签噪声、数据量、迁移学习设置或部署瓶颈。论文搜索目标结合准确率与FLOPS预算，作者明确区分了它与针对某台设备优化延迟的做法。[EfficientNet§4](https://proceedings.mlr.press/v97/tan19a/tan19a.pdf)
+
+论文B0表格与较晚的官方实现属于不同证据。论文解释设计，固定版本的块定义字符串则给出精确步幅与重复次数。这里采用这些字符串：七个MBConv阶段的首块步幅依次为1、2、2、2、1、2、1。每个阶段只有首块可能下采样，后续重复使用步幅1。不要只看相邻表格行，就在未核定义时猜步幅。
+
+本例小块不是训练好的EfficientNet。它省略批统计估计、优化、增强、预训练权重和随机正则化。偶数尺寸、步幅2时，对称填充可能与TensorFlow SAME的对齐不同。形状/MAC规划器采用取整后的输出尺寸，不意味着数值前向与官方模型逐位相同。
+
+参数大小也不等于峰值内存：即使权重不变，更高分辨率仍会扩大中间激活；较窄但较深的网络还可能启动许多小算子。通过[工程评测](/zh/wiki/model-evaluation/)分别测量准确率、MAC、峰值内存和延迟，再用[MobileNet](/zh/catalogue/?q=mobilenet#mobilenet)检查底层分解算子。
+
+<h2 id="exercises">练习与答案</h2>
+
+**1. 预测连续成本倍率**
+
+<strong>答案：</strong>d=2、w=1.5、r=1时，普通卷积成本近似变为2×1.5²=4.5倍。这不是准确率提升预测；逐通道项对宽度的依赖也不同。
+
+**2. 取整通道与重复次数**
+
+<strong>答案：</strong>24×1.1=26.4取为24通道，没有超过10%的向下损失限制。基础重复次数2乘1.1后向上取整为3。整数模型不能连续变化。
+
+**3. SE瓶颈根据哪个宽度计算？**
+
+<strong>答案：</strong>输入8通道、扩展率6时，扩展宽度为48，但固定实现的隐藏宽度是max(1,floor(8/4))=2。输出门仍有48项，每个扩展通道一项。
+
+**4. 为什么B1不一定恰好翻倍？**
+
+<strong>答案：</strong>命名配置使用宽度1.0、深度1.1和输入240；阶段重复次数向上取整，不同算子也有不同缩放关系。应使用声明的配置与运算账本，名称和phi=1都不保证MAC恰好是B0两倍。
+
+<h2 id="research">来源与下一步</h2>
+
+先读原始缩放形式与公式3，再读§4的基础网络和搜索说明。把所报告系数理解为该实验的结果，不要用它解释所有后来的模型家族。[ICML2019论文](https://proceedings.mlr.press/v97/tan19a/tan19a.pdf)
+
+第二项来源是TensorFlow TPU仓库的固定提交`a2d5e429b9c57e0e63e6230f05046e4c0e4318f7`，日期为2020-12-15。核查位置包括`efficientnet_builder.py`的命名配置、阶段字符串与默认值，以及`efficientnet_model.py`的取整、SE和投影/捷径顺序。已核看Apache-2.0许可；NumPy教学实现原创，没有执行或再分发上游代码。[固定源码树](https://github.com/tensorflow/tpu/tree/a2d5e429b9c57e0e63e6230f05046e4c0e4318f7/models/official/efficientnet)
+
+项目练习可以固定数据划分和评测协议，先单独改变一个维度，再尝试协调组合。报告准确率时，同时列出实际整数架构与实测资源。只有这些离散选择可见，平滑的公式才能成为可用的工程方法。

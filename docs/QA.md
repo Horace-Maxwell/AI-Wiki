@@ -1022,3 +1022,18 @@ Browser plugin not available，沿用仓库Playwright。流程为六题中文→
 确认AGENTS.md与docs/governance登记的16份元指导、65个本地链接、命令和目标一致；validate:guidance通过，test:guidance的4项测试通过。固定版本Humanizer及Humanizer-zh来源与MIT许可仍保存在vendor/editorial；未更新上游或执行外部代码。
 
 第10批仅新增DenseNet研究和NumPy预检，7项测试通过；一次独立手算表漏计第三过渡层BN的1,024个参数已修正，详见research/010-densenet-preparation.md。未新增正文、Source、review或完成计数；新程序位于editorial/pending-010/preflight-010a，不冒充已发表示例。第九批出版提交e553a80的远端CI在本记录写入时仍运行，必须按准确SHA另查结果。
+
+
+## 2026-09-07：第10批首组架构（010a）
+
+DenseNet、MobileNet、EfficientNet三主题完成六篇正文；生成报告为453双语主题/906正文/218事件/453目标与测验。来源854项，Python正文程序376份。全版complete仍为false，论文导读仍为0，不能把参考资料卡计作导读。
+
+限定原文与固定官方代码位置、许可证、程序简化、两次解析阶段脚本修正见research/010-efficient-architectures.md；外部源文件指纹在editorial/pending-010/source-evidence-010a.json。单AI作者检查，不是人工或独立同行评审。正式Python与双语检查26项通过（DenseNet8、MobileNet9、EfficientNet9）；23项原型检查与之重叠，不累加成49项。
+
+73个Astro文件零错误/警告/提示；文案扫描通过；生成内容报告structuralErrors为空。最终构建索引906篇。手机目视发现长复合公式初始可见不全，正式双语每种语言7组改为aligned分行；保留冻结稿、程序、数值和引用，记录变更并重绑正式SHA。修正后26项检查复跑通过，再构建与验收。
+
+最终check-links.py验证976个HTML页面、2,696个展示公式及全部站内链接/锚点。新增Playwright组在最终构建通过（单项2.3秒、总2.8秒）：三主题双语六锚点/公式数量、正确答题、当前主题语言切换、页面内clipboard替身验证精确显示代码复制、中文MobileNetV2及英文EfficientNet-B0搜索、三条论文事件年份精度、390/768/1536宽度表格与全页无溢出。复制检查不是操作系统剪贴板权限测试。
+
+实际查看最终DenseNet中文1536宽首页和MobileNet中文390宽分行公式截图，另查看EfficientNet表格桌面/手机截图；最终额外浏览器检查HTTP200、标题正确、无整页水平溢出，console warning/error及pageerror均为空。复用静态4322和开发4323服务，没有新增预览标签。
+
+以fbe8d7c2d9986a5e94b68969533a60d4b2358b9e为保全基线：3,203旧跟踪文件全部存在；450旧审校、450旧目标、427旧别名记录、848旧Source对象和214旧事件保持原值；旧先修/相关关系、测验、正式文章、冻结稿、程序、图片及纠错记录保留。仅在允许的入口、进度、交接、数据追加和E2E文件修改旧文件；准备文档sources.json误写更正为sources.ts并说明。元指导16文档/65链接及命令/目标校验通过。准确新提交CI须推送后查询，未用上批绿色结果代替。

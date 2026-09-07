@@ -1,0 +1,187 @@
+---
+{"topic": "mobilenet", "locale": "zh", "title": "MobileNet：分解滤波与线性瓶颈", "description": "推导V1成本，检查V2倒残差，实验非线性变换会保留或丢弃什么。", "kind": "concept", "level": "intermediate", "sources": ["howard-mobilenet-v1-architecture", "sandler-mobilenetv2-cvpr2018-method"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">跟着数据看</h2>
+
+假设一个卷积接收4个通道，要输出8个通道。每对输入、输出通道都配一个3×3滤波器，需要288个权重。如果先让每个输入通道各自经过空间滤波，再用一个矩阵混合通道呢？权重便变成36+32=68。节省确实存在，但两种算子的表达能力并不相同。
+
+这种拆分是MobileNetV1的起点：逐通道卷积（depthwise convolution）分别过滤各个通道，逐点1×1卷积（pointwise convolution）在每个空间位置混合通道。V1在两次卷积后都使用BN和ReLU。[Howard等，2017，§3.1–3.2](https://arxiv.org/pdf/1704.04861v1)
+
+MobileNetV2进一步追问：网络的什么位置应该窄，什么位置可以执行非线性变换？它先扩展窄表示，在较宽的中间张量上滤波，再投影回窄输出，末端不加激活函数。尺寸一致时，捷径连接两个窄端点，这就是倒残差块。[Sandler等，2018](https://openaccess.thecvf.com/content_cvpr_2018/papers/Sandler_MobileNetV2_Inverted_Residuals_CVPR_2018_paper.pdf)
+
+本文讲V1与V2的机制。不能因为后来模型沿用MobileNet名称，就假设它们具有相同的块、激活函数或架构搜索过程。
+
+<h2 id="theory">定义与计算</h2>
+
+设输入、输出通道数为$M,N$，奇数空间核尺寸为$K$，输出位置数为$A$。暂不计偏置、BN、激活和填充开销。普通卷积给每对通道配一个$K\times K$滤波器；通道乘数为1的逐通道卷积只给每个输入通道配一个，随后逐点卷积使用$M\times N$矩阵：
+
+$$P_{\mathrm{dense}}=K^2MN,\qquad P_{\mathrm{sep}}=K^2M+MN,\qquad \frac{\mathrm{MAC}_{\mathrm{sep}}}{\mathrm{MAC}_{\mathrm{dense}}}=\frac1N+\frac1{K^2}.$$
+
+MAC表示一次乘加。开头的例子若输出为8×8，两种算子分别需要18,432和4,352次MAC。通道乘数大于1的逐通道卷积需要另算，本文不使用那种算子。原始V1论文给出了乘数为1的分解与运算量推导。[V1公式2–5](https://arxiv.org/pdf/1704.04861v1)
+
+节省往往伴随着约束。若两个因子之间没有非线性，它们对应的普通卷积核为：
+
+$$W_{a,b,m,n}=D_{a,b,m}P_{m,n}.$$
+
+固定一个输入通道$m$，把空间与输出切片排成$K^2\times N$矩阵，会得到一个外积，因此秩至多为1；普通卷积核可以有更高的秩。叠加多个块可以形成更丰富的函数，但单个乘数为1的可分离层不能表示任意普通卷积核。V1还在两个因子之间加入了非线性：负的逐通道响应会先被截断，逐点矩阵再也读不到它。上面的等效线性核公式便不再描述整个块。
+
+V1的宽度系数$\alpha$缩放内部输入、输出通道，分辨率系数$\rho$缩放空间尺寸。先忽略整数取整，内部层成本为：
+
+$$\mathrm{MAC}(\alpha,\rho)=A\rho^2\left(K^2\alpha M+\alpha^2MN\right).$$
+
+只有逐点项随宽度二次变化。把开头例子的通道减半，68个权重变成26个，而不是17个。完整网络的RGB输入通道、分类器和取整还需单独处理。V1论文描述的是近似的宽度、分辨率权衡，不是普适且精确的平方规律。[V1§3.3–3.4](https://arxiv.org/pdf/1704.04861v1)
+
+对于V2，设扩展宽度$E=tM$，输入面积$A_i$，输出面积$A_o$。扩展发生在逐通道下采样之前。显式保留扩展卷积时，三次卷积的成本为：
+
+$$P_{\mathrm{V2}}=ME+K^2E+EN,\qquad \mathrm{MAC}_{\mathrm{V2}}=A_iME+A_o(K^2E+EN).$$
+
+步幅为1时，两种面积相同；步幅为2时，若把每一项都按较小的输出面积计算，就会少算扩展成本。扩展与逐通道阶段使用ReLU6，投影阶段有BN但没有激活。本例仅在步幅为1且通道相同时使用捷径。推理BN是仿射变换；“线性瓶颈”指省去逐元素非线性激活，不是禁止BN偏移。[V2表1与图4](https://openaccess.thecvf.com/content_cvpr_2018/papers/Sandler_MobileNetV2_Inverted_Residuals_CVPR_2018_paper.pdf)
+
+<h2 id="implementation">运行小模型</h2>
+
+一个标量例子就能看出瓶颈问题：ReLU把−2和−1都变成零。若把标量扩展成两个坐标，便能保留符号：
+
+$$z(x)=[\max(x,0),\max(-x,0)],\qquad x=z_1(x)-z_2(x).$$
+
+这是精确构造的例子，不保证学到的扩展矩阵也会如此。若改用ReLU6，上述恢复只在[−6,6]区间成立，更大的幅度会因饱和而丢失。V2论文借助低维激活结构解释设计动机，因此讨论信息保留时不能省去假设。线性投影本身也可能因秩不足而丢信息。
+
+下面的完整程序用NumPy1.26.4实际执行单个V1块和V2块。它使用HWC张量、对称零填充及明确的推理BN统计量。偶数尺寸、步幅为2时，这种填充不一定与框架的非对称SAME对齐。程序始终执行提供的V2扩展矩阵，不宣称复现完整网络对扩展率为1时的优化处理。没有复现原分类器训练、量化或设备计时。
+
+```python
+"""Original NumPy blocks; symmetric padding, single-image HWC, inference BN."""
+import numpy as np
+
+
+def positive(n):
+    if isinstance(n, (bool, np.bool_)) or not isinstance(n, (int, np.integer)) or n < 1:
+        raise ValueError('expected a positive integer')
+    return int(n)
+
+
+def image(x):
+    x = np.asarray(x, dtype=float)
+    if x.ndim != 3 or min(x.shape) < 1 or not np.isfinite(x).all():
+        raise ValueError('expected finite nonempty HWC input')
+    return x
+
+
+def depthwise(x, w, stride=1):
+    x, w, stride = image(x), np.asarray(w, dtype=float), positive(stride)
+    if (w.ndim != 3 or w.shape[0] != w.shape[1] or w.shape[0] % 2 != 1
+            or w.shape[2] != x.shape[2] or not np.isfinite(w).all()):
+        raise ValueError('expected odd square KH-KW-C weights')
+    k = w.shape[0]
+    z = np.pad(x, ((k//2,k//2),(k//2,k//2),(0,0)))
+    y = np.empty(((x.shape[0]+stride-1)//stride, (x.shape[1]+stride-1)//stride, x.shape[2]))
+    for i in range(y.shape[0]):
+        for j in range(y.shape[1]):
+            y[i,j] = (z[i*stride:i*stride+k,j*stride:j*stride+k]*w).sum(axis=(0,1))
+    return y
+
+
+def pointwise(x, w):
+    x, w = image(x), np.asarray(w, dtype=float)
+    if w.ndim != 2 or min(w.shape) < 1 or w.shape[0] != x.shape[2] or not np.isfinite(w).all():
+        raise ValueError('pointwise weights must have shape Cin-Cout')
+    return x @ w
+
+
+def bn(x, norm):
+    x = image(x)
+    g,b,m,v = [np.asarray(a,dtype=float) for a in norm]
+    if any(a.shape != (x.shape[2],) or not np.isfinite(a).all() for a in (g,b,m,v)) or (v < 0).any():
+        raise ValueError('invalid inference BN vectors')
+    return g*(x-m)/np.sqrt(v+1e-5)+b
+
+
+def norm(c):
+    c=positive(c)
+    return (np.ones(c),np.zeros(c),np.zeros(c),np.ones(c))
+
+
+def v1(x, dw, pw, norms, stride=1):
+    z=np.maximum(bn(depthwise(x,dw,stride),norms[0]),0)
+    return np.maximum(bn(pointwise(z,pw),norms[1]),0)
+
+
+def v2(x, weights, norms, stride=1):
+    x=image(x)
+    expansion, dw, projection = weights
+    z=np.clip(bn(pointwise(x,expansion),norms[0]),0,6)
+    z=np.clip(bn(depthwise(z,dw,stride),norms[1]),0,6)
+    y=bn(pointwise(z,projection),norms[2])
+    # No ReLU after projection or after the narrow shortcut addition.
+    return x+y if stride==1 and x.shape[2]==y.shape[2] else y
+
+
+def costs(h,w,cin,cout,k=3,expansion=6,stride=1):
+    h,w,cin,cout,k,expansion,stride=map(positive,(h,w,cin,cout,k,expansion,stride))
+    ho,wo=(h+stride-1)//stride,(w+stride-1)//stride
+    e=expansion*cin
+    standard=k*k*cin*cout
+    separable=k*k*cin+cin*cout
+    inverted=cin*e+k*k*e+e*cout
+    return dict(standard_weights=standard,separable_weights=separable,
+                standard_macs=ho*wo*standard,separable_macs=ho*wo*separable,
+                inverted_weights=inverted,
+                inverted_macs=h*w*cin*e+ho*wo*(k*k*e+e*cout))
+
+
+if __name__=='__main__':
+    print('layer costs:',costs(8,8,4,8,expansion=2))
+    rng=np.random.default_rng(3);x=rng.normal(0,1,(5,5,4))
+    weights=(rng.normal(0,.1,(4,8)),rng.normal(0,.1,(3,3,8)),rng.normal(0,.1,(8,4)))
+    norms=(norm(8),norm(8),norm(4))
+    print('V2 stride-1/2 shapes:',v2(x,weights,norms).shape,v2(x,weights,norms,2).shape)
+    print('V1 block shape:',v1(x,np.ones((3,3,4)),np.ones((4,8)),[norm(4),norm(8)]).shape)
+    z=np.linspace(-3,3,7);pair=np.stack((np.maximum(z,0),np.maximum(-z,0)),axis=1)
+    print('signed reconstruction:',(pair[:,0]-pair[:,1]).tolist())
+```
+
+预期输出：
+
+```text
+layer costs: {'standard_weights': 288, 'separable_weights': 68, 'standard_macs': 18432, 'separable_macs': 4352, 'inverted_weights': 168, 'inverted_macs': 10752}
+V2 stride-1/2 shapes: (5, 5, 4) (3, 3, 4)
+V1 block shape: (5, 5, 8)
+signed reconstruction: [-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0]
+```
+
+两个形状来自同一个5×5输入：步幅为1保留5×5网格，步幅为2得到3×3。在通道一致、残差分支全为零的测试中，V2会原样返回有正有负的输入，末尾没有ReLU来截断它。步幅为2时没有捷径，因此零残差分支返回全零。
+
+<h2 id="limitations">模型能说明到哪里</h2>
+
+MAC更少，不代表延迟会按相同比例下降。设备还要加载激活、启动计算核，并在算子间搬运中间结果。1×1矩阵乘法与小型逐通道卷积可能以很不同的方式利用同一硬件。比较速度前，应报告批量大小、数值精度、运行时、输入尺寸和预热方式。V1论文本身也区分了运算量与高效实现。[V1§3.2](https://arxiv.org/pdf/1704.04861v1)
+
+V1原始表格把最后一个1024通道逐通道层标为步幅2，却继续列出7×7张量。仅靠这张表，不足以确定完整网络的精确实现。这里隔离出已核验的算子，并声明填充方式，没有根据这处不一致悄悄重建整个V1。
+
+V2的信息流动机同样不是“所有窄投影都无损”的定理。上面的带符号恢复例子反驳了“ReLU一定会丢信息”，而区间之外的饱和又反驳了“扩大通道一定保留全部信息”。理解架构需要同时看到这两侧边界。
+
+后续可读[EfficientNet](/zh/catalogue/?q=efficientnet#efficientnet)，观察它如何把MBConv相关算子与其他设计、缩放规则组合；再用[工程评测](/zh/wiki/model-evaluation/)建立比较协议。要有具体基线，不能把移动模型的每项提升都归因于一个块。
+
+<h2 id="exercises">练习与答案</h2>
+
+**1. 计算分解节省**
+
+<strong>答案：</strong>K=3、M=4、N=8时，普通卷积核有288个权重，乘数为1的逐通道加逐点卷积有36+32=68个。在64个输出位置上，MAC为18,432和4,352，不计BN与激活。
+
+**2. 一个可分离层能表示任意普通卷积核吗？**
+
+<strong>答案：</strong>不能。没有中间激活时，每个固定输入通道对应的空间/输出矩阵秩至多为1。两个输出分别需要独立空间模式时，秩可以为2，超出了该约束。
+
+**3. 残差分支为零时还剩什么？**
+
+<strong>答案：</strong>尺寸匹配、步幅为1的V2块返回原来的有符号输入。本构造中步幅为2的块没有恒等捷径，返回零。若加上末端ReLU，第一种结果的负坐标就会改变。
+
+**4. 修正步幅为2的成本估计**
+
+<strong>答案：</strong>输入5×5，M=4、N=8、t=2、K=3，采用对称填充。扩展需要25×4×8=800次MAC；3×3输出上的逐通道与投影需要9×(9×8+8×8)=1,224次，共2,024次。按输出面积计算扩展会少算。
+
+<h2 id="research">来源与下一步</h2>
+
+本文使用V1的arXiv初版。阅读分解、BN/ReLU顺序和系数公式时，应把表格不一致与仍成立的算子计算分开。[MobileNets，2017](https://arxiv.org/pdf/1704.04861v1)
+
+阅读V2时，先看瓶颈构造、表1与图4，再理解其流形讨论。小程序检验的是算子顺序、有符号输出、捷径条件和扩展成本，没有检验论文的移动端基准。[MobileNetV2，CVPR2018](https://openaccess.thecvf.com/content_cvpr_2018/papers/Sandler_MobileNetV2_Inverted_Residuals_CVPR_2018_paper.pdf)
+
+实践扩展可以在相同设备、张量尺寸上，预热后分别计时普通卷积与可分离算子。即使计时顺序出乎意料，也应保留运算量比较：差异提供的是实现层面的证据，不是修改公式的理由。

@@ -15,7 +15,7 @@
 | Gao Huang、Zhuang Liu、Laurens van der Maaten、Kilian Q. Weinberger：[Densely Connected Convolutional Networks，CVPR2017](https://openaccess.thecvf.com/content_cvpr_2017/papers/Huang_Densely_Connected_Convolutional_CVPR_2017_paper.pdf)，会议页4700–4708；2026-09-07访问 | 9页PDF物理第3–4页的§3、公式2、增长率、BC定义、实现段；目视核物理第4页表1及相邻方法段。正文提取与表格图对照。 | 没有全读实验、复现训练或采用原论文准确率。首次web访问403、旧cv-foundation域路径404；正式CVF URL随后以正常TLS成功读取，未放宽证书检查。 |
 | Aston Zhang、Zachary C. Lipton、Mu Li、Alexander J. Smola：[D2L1.0.3 §8.7](https://d2l.ai/chapter_convolutional-modern/densenet.html)，2026-09-07访问 | 核读§8.7.1–8.7.4的拼接解释、PyTorch密集块与过渡层、模型搭建。用于教学粒度与张量流校准。 | 该基础密集块没有论文BC版本的1×1瓶颈。未运行或复制上游实现；不采用Taylor类比作为证明，也不采用书中训练成绩。 |
 
-以上来源尚未加入正式`src/data/sources.json`，正式发表时要新建精确范围的Source记录并逐段引用。来源数量达标不代表正文、翻译或知识审校完成。原始PDF/网页仅缓存供阅读，不再分发；仓库内程序原创。
+以上来源尚未加入正式`src/data/sources.ts`，正式发表时要新建精确范围的Source记录并逐段引用。来源数量达标不代表正文、翻译或知识审校完成。原始PDF/网页仅缓存供阅读，不再分发；仓库内程序原创。
 
 ## 数学与实现约定
 

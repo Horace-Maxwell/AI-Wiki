@@ -2,6 +2,9 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "efficientnet": ["mobilenet", "batch-normalization"],
+  "mobilenet": ["convolution", "batch-normalization", "resnet"],
+  "densenet": ["convolution", "batch-normalization", "resnet"],
   "resnet": ["convolution", "batch-normalization", "residual-connections"],
   "inception": ["convolution", "pooling"],
   "vgg": ["alexnet", "convolution"],
@@ -450,6 +453,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["efficientnet", "model-evaluation"],
+  ["efficientnet", "neural-architecture-search"],
+  ["efficientnet", "densenet"],
+  ["mobilenet", "model-evaluation"],
+  ["mobilenet", "efficientnet"],
+  ["densenet", "mobilenet"],
+  ["densenet", "inception"],
   ["resnet", "model-evaluation"],
   ["inception", "sift"],
   ["inception", "resnet"],
