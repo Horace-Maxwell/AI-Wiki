@@ -1,0 +1,155 @@
+---
+{"topic": "mamba", "locale": "en", "title": "Mamba: choose what the state retains", "description": "Inspect input-dependent state updates and associative scanning, with a version map through Mamba-3 in March 2026.", "kind": "concept", "level": "advanced", "sources": ["mamba-2023-v1", "mamba-selective-scan-2-2-2", "mamba2-ssd-2024", "mamba3-2026-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Start with the problem</h2>
+
+A fixed linear state-space layer applies the same memory rule to every token. The original [Mamba](https://arxiv.org/pdf/2312.00752v1) makes parts of that rule depend on the current input: a token can change how much old state is retained and what new information is written or read.
+
+The family has evolved. This chapter's runnable calculation isolates the original selective-scan core. It is not an implementation of a complete Mamba block, Mamba-2 or Mamba-3. The later versions are mapped explicitly below so a 2023 mechanism is not mistaken for the state of the family at the encyclopedia's 2026-09-04 cutoff.
+
+<h2 id="theory">Definitions and derivation</h2>
+
+For two diagonal state coordinates, use a negative fixed A and input-dependent Δ, B and C. Our small real-valued recurrence is:
+
+$$
+\Delta_t=\operatorname{softplus}(u_t),\qquad
+ a_t=\exp(\Delta_t A),\quad b_t=\Delta_t B_tu_t,\qquad
+ h_t=a_t\odot h_{t-1}+b_t,\quad y_t=C_t h_t+D u_t.
+$$
+
+All operations on a and h are coordinatewise. The code sets Bₜ=(1,0.5+0.1uₜ), Cₜ=(1,−0.25uₜ) and D=0.1. Positive softplus steps make the chosen negative-A retention factors lie between zero and one. A larger step reduces old-state retention while also changing the injected term; this is not a guarantee that the hand-chosen rule recognizes useful semantics.
+
+The input term ΔBu follows the [v2.2.2 reference scan](https://github.com/state-spaces/mamba/blob/v2.2.2/mamba_ssm/ops/selective_scan_interface.py). It is not the exact zero-order-hold input integral derived in [state-space models](/en/catalogue/?q=state-space-models#state-space-models). The original paper's discretization notation and this implemented convention must be distinguished.
+
+Once the input has fixed every pair (aₜ,bₜ), each state step is an affine map. Composition gives:
+
+$$
+F_1(h)=a_1\odot h+b_1,\quad F_2(h)=a_2\odot h+b_2,
+\qquad F_2\circ F_1=(a_2\odot a_1,\ a_2\odot b_1+b_2).
+$$
+
+The order matters: the later map multiplies the earlier injected state before adding its own. Composition is associative, which permits a tree of prefix compositions:
+
+$$
+(F_3\circ F_2)\circ F_1=F_3\circ(F_2\circ F_1),\qquad
+A=(-1,-2),\ u_t=0:\quad a_t=(1/2,1/4).
+$$
+
+Associativity is an exact-arithmetic statement; a different floating-point reduction order can give small rounding differences. The coefficients must be available without knowing the evolving state. If they depended on hₜ₋₁ in an arbitrary nonlinear way, this precomputed affine scan would not apply.
+
+Input dependence breaks the single fixed-convolution description. Our program directly checks nonadditivity by comparing outputs for two input sequences and their sum. Conditional on precomputed coefficients the state update is affine, but the overall map from inputs to outputs is nonlinear.
+
+<figure style={{margin:"24px 0"}}>
+<img src="/examples/sequence-and-graphs/mamba/en.svg" alt="Computed input-dependent retention exp(ΔA) in the teaching scan. Coefficients are hand chosen; the curves are neither trained semantic importance nor an implementation of Mamba-2 or Mamba-3." width="700" height="500" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+<figcaption>Computed input-dependent retention exp(ΔA) in the teaching scan. Coefficients are hand chosen; the curves are neither trained semantic importance nor an implementation of Mamba-2 or Mamba-3.</figcaption>
+</figure>
+
+<h2 id="implementation">Run the calculation</h2>
+
+The complete Python 3.12 / NumPy 1.26.4 program computes the same eight-token state history with sequential recurrence and a balanced prefix tree. It pads the tree with identity maps and counts affine compositions. The tree is evaluated serially on the CPU; this is not a GPU throughput test.
+
+```python
+import numpy as np
+
+
+def coefficients(inputs):
+    u = np.asarray(inputs,dtype=float)
+    if u.ndim != 1 or not 1 <= len(u) <= 64 or not np.isfinite(u).all() or np.any(np.abs(u)>10):
+        raise ValueError('Use 1 to 64 finite inputs with magnitude at most 10.')
+    delta = np.logaddexp(0,u)
+    a = np.exp(delta[:,None]*np.array([-1.,-2.]))
+    b = delta[:,None]*np.column_stack((np.ones(len(u)),.5+.1*u))*u[:,None]
+    c = np.column_stack((np.ones(len(u)),-.25*u))
+    return a,b,c
+
+
+def compose(earlier,later):
+    a,b = earlier; c,d = later
+    return c*a,c*b+d
+
+
+def prefix_states(a,b,initial):
+    length = len(a); size = 1 << (length-1).bit_length()
+    identity = (np.ones(2),np.zeros(2)); tree = [identity for _ in range(2*size)]; calls = 0
+    for i in range(length):tree[size+i] = (a[i],b[i])
+    for i in range(size-1,0,-1):tree[i] = compose(tree[2*i],tree[2*i+1]); calls += 1
+    output = np.zeros((length,2))
+    def descend(node,prefix):
+        nonlocal calls
+        if node >= size:
+            i = node-size
+            if i < length:
+                aa,bb = compose(prefix,tree[node]); calls += 1; output[i] = aa*initial+bb
+            return
+        descend(2*node,prefix)
+        right_prefix = compose(prefix,tree[2*node]); calls += 1
+        descend(2*node+1,right_prefix)
+    descend(1,identity)
+    return output,calls
+
+
+def selective_scan(inputs,initial=None):
+    u = np.asarray(inputs,dtype=float); a,b,c = coefficients(u)
+    h = np.zeros(2) if initial is None else np.asarray(initial,dtype=float)
+    if h.shape != (2,) or not np.isfinite(h).all():raise ValueError('Use a finite two-coordinate initial state.')
+    states = []
+    for aa,bb in zip(a,b):
+        h = aa*h+bb; states.append(h.copy())
+    states = np.array(states)
+    return np.sum(c*states,axis=1)+.1*u,states,(a,b,c)
+
+
+if __name__ == '__main__':
+    u = np.array([1.,0,2,-1,0,.5,0,1]); y,states,(a,b,c) = selective_scan(u)
+    tree,calls = prefix_states(a,b,np.zeros(2))
+    print('output',y.round(9).tolist(),'tree / sequential state discrepancy',float(np.max(np.abs(tree-states))))
+    print('affine compositions',calls,'for',len(u),'tokens; tree is evaluated serially on CPU')
+    first = np.array([1.,0,0,0]); second = np.array([0.,1,0,0])
+    discrepancy = selective_scan(first+second)[0]-selective_scan(first)[0]-selective_scan(second)[0]
+    print('superposition discrepancy',discrepancy.round(9).tolist())
+    print('zero-input state retention',selective_scan([0,0,0],[1,-1])[1].tolist())
+```
+
+Actual output:
+
+```text
+output [1.216272434, 0.656630844, 3.041879186, 3.120681058, 1.426888949, 1.035726046, 0.51287355, 1.352758025] tree / sequential state discrepancy 2.220446049250313e-16
+affine compositions 22 for 8 tokens; tree is evaluated serially on CPU
+superposition discrepancy [0.0, -0.317688511, -0.151720189, -0.075860095]
+zero-input state retention [[0.5, -0.25], [0.25, -0.0625], [0.125, -0.015625]]
+```
+
+The state histories differ by about 2.2×10⁻¹⁶. Eight tokens require 22 affine compositions in this tree implementation. The superposition discrepancy is nonzero, ruling out one input-independent linear convolution kernel for this example. With zero inputs and initial state (1,−1), the two coordinates decay by one half and one quarter per step.
+
+A diagonal N-state sequential scan costs O(TN) for T tokens. A work-efficient prefix tree also uses O(TN) arithmetic with O(log T) potential parallel depth, but our reference stores the whole state history for checking. Streaming inference can retain only the current state. The paper's fused implementation manages expanded-state memory and hardware traffic; those properties are not reproduced by this Python tree.
+
+<h2 id="limitations">When the method fails</h2>
+
+A full initial-generation Mamba block also contains projections, local causal processing and output gating. Its task performance comes from trained parameters and the surrounding architecture, not merely from the associative law. Bounded state size is not unlimited exact recall, and linear asymptotic work is not a device-independent speed guarantee.
+
+The version map matters. [Mamba-2, published at ICML 2024](https://proceedings.mlr.press/v235/dao24a.html), develops structured state-space duality between SSMs and variants of attention, and reorganizes the selective core for more efficient computation. [Mamba-3's first arXiv version, submitted 2026-03-16](https://arxiv.org/abs/2603.15569v1), introduces exponential-trapezoidal discretization, complex-valued state updates and a multi-input/multi-output formulation. Its paper also clarifies the earlier discretization convention. These are substantive changes, not just larger copies of the toy scan.
+
+The later papers report performance under their own model scales, hardware and tasks. This chapter does not rerun those experiments, implement their full blocks or infer a universal ranking against Transformers. Its numerical guarantees concern only the explicitly defined recurrence and scan.
+
+<h2 id="exercises">Exercises with answers</h2>
+
+1. Why is a larger Δ associated with less retained state for A＜0?
+
+**Answer 1:** exp(ΔA) decreases as Δ increases. The input injection changes too, so output behavior is not determined by retention alone.
+
+2. May affine maps be reordered because composition is associative?
+
+**Answer 2:** No. Associativity changes parenthesization, not temporal order.
+
+3. What does the nonzero superposition discrepancy show?
+
+**Answer 3:** The whole input-to-output rule is not linear, so one fixed linear convolution cannot represent it.
+
+4. Does this CPU prefix tree implement Mamba-3?
+
+**Answer 4:** No. It checks an original-style selective core. Mamba-3 adds different discretization, complex state and MIMO mechanisms.
+
+<h2 id="research">Sources and next steps</h2>
+
+The original paper's physical pages 3 and 6 distinguish fixed SSMs from input-selected Δ/B/C. The official versioned reference supplies the exponential transition and ΔBu input convention. Mamba-2's primary publication and Mamba-3's dated v1 establish the later family milestones. All coefficients, prefix-tree code and counterexamples here are original; no upstream kernels or paper figures are redistributed.

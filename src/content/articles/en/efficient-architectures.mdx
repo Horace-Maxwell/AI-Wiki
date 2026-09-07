@@ -1,0 +1,129 @@
+---
+{"topic":"efficient-architectures","locale":"en","title":"Efficient architectures: count the work, then measure the device","description":"Compare dense and depthwise-separable convolution exactly, identify its rank constraint and separate operation counts from latency.","kind":"engineering","level":"intermediate","sources":["mobilenets-2017-v1","mobilenetv2-2018","efficientnet-2019"],"version":1,"review":"checked","reviewRecord":"efficient-architectures","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">Start with the problem</h2>
+
+A model can have few weights yet move large activation tensors through memory. Another can use more arithmetic but run faster because its operations fit the accelerator well. An efficient architecture has to meet a task and a hardware budget; parameter count alone is not enough.
+
+[MobileNets](https://arxiv.org/pdf/1704.04861v1) separates spatial filtering from channel mixing. [MobileNetV2](https://openaccess.thecvf.com/content_cvpr_2018/papers/Sandler_MobileNetV2_Inverted_Residuals_CVPR_2018_paper.pdf) uses expanded internal representations with narrow linear bottlenecks. [EfficientNet](https://proceedings.mlr.press/v97/tan19a/tan19a.pdf) coordinates depth, width and resolution. These are distinct design choices. We will calculate one block exactly and use it to explain why arithmetic savings come with assumptions.
+
+<h2 id="theory">Definitions and derivation</h2>
+
+Assume stride one, same-sized spatial output, no biases, and one depthwise filter per input channel. A dense k-by-k convolution mixes every input channel into every output channel. A separable block first filters channels independently, then applies a 1×1 channel map:
+
+$$
+P_{\rm dense}=k^2C_{\rm in}C_{\rm out},\quad
+P_{\rm sep}=k^2C_{\rm in}+C_{\rm in}C_{\rm out},\quad
+\frac{M_{\rm sep}}{M_{\rm dense}}=\frac1{C_{\rm out}}+\frac1{k^2}.
+$$
+
+P counts weight slots. Multiplying each weight count by the number of output positions gives nominal multiply–accumulate counts M, with one MAC counted as one multiplication plus accumulation. Different FLOP conventions can count this as roughly two operations. The ratio is not necessarily below one: with a single output channel and k=3, the separable block costs 10/9 as much arithmetic.
+
+Without a nonlinearity between its two operations, the separable block is equivalent to a constrained dense kernel:
+
+$$
+K_{u,v,i,o}=D_{u,v,i}P_{i,o},\qquad
+\operatorname{rank}\!\left(K_{:,:,i,:}\ \text{reshaped to }k^2\!\times C_{\rm out}\right)\le1.
+$$
+
+For each input channel, all output spatial filters are scalar multiples of one spatial pattern. A dense kernel whose spatial-by-output matrix has rank two cannot be represented by this one-filter factorization. A larger depthwise multiplier changes that constraint. Adding nonlinearities also changes the function class and destroys the simple linear-kernel equivalence. The original MobileNet includes normalization and activations; our equality applies only to the stated linear block.
+
+Compound scaling considers a different resource question. For regular convolutions, increasing depth, channel width and input resolution has approximately this effect:
+
+$$
+d=\alpha^\phi,\quad w=\beta^\phi,\quad r=\gamma^\phi,\qquad
+\text{dense-convolution work}\ \propto\ d\,w^2r^2
+=(\alpha\beta^2\gamma^2)^\phi.
+$$
+
+EfficientNet chooses coefficients with αβ²γ² approximately two, so increasing φ by one roughly doubles the convolutional work. Rounding channel counts, operator mixtures and implementation costs make this a proxy rather than an exact runtime law. A fixed parameter budget does not control the resolution-dependent activation cost.
+
+<h2 id="implementation">Run the calculation</h2>
+
+The complete Python 3.12 / NumPy 1.26.4 program applies both forms to a 5×5 image with two channels and three output channels. It explicitly constructs the equivalent dense kernel and counts scalar MAC terms in the loops. Kernels use the cross-correlation convention common in neural-network libraries.
+
+```python
+import numpy as np
+
+
+def separable_and_dense(x, depthwise, pointwise):
+    x, d, p = [np.asarray(v, dtype=float) for v in (x, depthwise, pointwise)]
+    if x.ndim != 3 or d.ndim != 3 or p.ndim != 2 or not all(1 <= v <= 8 for v in x.shape) or d.shape[:2] not in ((1, 1), (3, 3)) or d.shape[2] != x.shape[2] or p.shape[0] != x.shape[2] or not 1 <= p.shape[1] <= 8:
+        raise ValueError('Use small HWC inputs, a 1x1 or 3x3 depthwise filter and a matching channel map.')
+    if not all(np.isfinite(v).all() for v in (x, d, p)):
+        raise ValueError('All arrays must be finite.')
+    h, w, cin = x.shape; size = d.shape[0]; cout = p.shape[1]
+    padded = np.pad(x, ((size//2, size//2), (size//2, size//2), (0, 0)))
+    middle = np.zeros_like(x); sparse_out = np.zeros((h, w, cout)); dense_out = np.zeros_like(sparse_out)
+    kernel = d[:, :, :, None] * p[None, None, :, :]
+    separable_macs = dense_macs = 0
+    for y in range(h):
+        for z in range(w):
+            patch = padded[y:y+size, z:z+size]
+            for c in range(cin):
+                middle[y, z, c] = np.sum(patch[:, :, c] * d[:, :, c]); separable_macs += size*size
+            for c in range(cout):
+                sparse_out[y, z, c] = middle[y, z] @ p[:, c]; separable_macs += cin
+                dense_out[y, z, c] = np.sum(patch * kernel[:, :, :, c]); dense_macs += patch.size
+    return sparse_out, dense_out, kernel, (separable_macs, dense_macs), (d.size+p.size, kernel.size)
+
+
+def example():
+    x = np.arange(50, dtype=float).reshape(5, 5, 2)
+    d = np.zeros((3, 3, 2)); d[1,1,0] = 2; d[0,1,0] = 1; d[1,0,1] = -1; d[1,2,1] = 1
+    p = np.array([[1,2,-1],[0,1,3]], dtype=float)
+    return x, d, p
+
+
+if __name__ == '__main__':
+    result = separable_and_dense(*example())
+    print('center output', result[0][2,2].tolist(), 'maximum discrepancy', float(np.max(np.abs(result[0]-result[1]))))
+    print('separable / dense MACs', result[3], 'weight slots', result[4])
+    x, d, p = example(); single = separable_and_dense(x,d,p[:,:1])
+    print('one output channel: separable / dense MACs', single[3])
+    not_separable = np.zeros((9,2)); not_separable[0,0] = 1; not_separable[1,1] = 1
+    print('single-input spatial/output matrix rank', int(np.linalg.matrix_rank(not_separable)),
+          'singular values', np.linalg.svd(not_separable,compute_uv=False).tolist())
+```
+
+Actual output:
+
+```text
+center output [62.0, 128.0, -50.0] maximum discrepancy 0.0
+separable / dense MACs (600, 1350) weight slots (24, 54)
+one output channel: separable / dense MACs (500, 450)
+single-input spatial/output matrix rank 2 singular values [1.0, 1.0]
+```
+
+The center output is (62,128,−50) in both implementations. The separable block uses 24 weight slots and 600 nominal MACs versus 54 and 1350. With only one output channel, it instead uses 500 MACs versus 450. The rank-two matrix at the end is a counterexample to unrestricted representational equivalence.
+
+The intermediate depthwise activation has 50 values here. Its allocation and traffic are absent from a weight-count comparison; a fused kernel might handle them differently. This CPU reference is designed for inspection and is not a MobileNet benchmark or a speed-optimized implementation.
+
+<h2 id="limitations">When the method fails</h2>
+
+Grouping, bottlenecks and separable filters constrain how information moves. MobileNetV2's inverted residual connects narrow representations while nonlinear processing happens in a wider internal space; its linear projection should not be summarized as “remove all activations.” The intended balance depends on accuracy and resource constraints.
+
+Measure batch size, input resolution, precision, device, kernel availability, memory peak and end-to-end latency. Tiny per-channel operations can have poor utilization, and repeated small launches can dominate their arithmetic. Quantization, pruning and architecture changes are separate interventions and should be compared separately. A low-MAC candidate still needs a trained-model evaluation; the block equality here establishes neither accuracy nor energy savings.
+
+<h2 id="exercises">Exercises with answers</h2>
+
+1. For k=3 and three output channels, what is the MAC ratio?
+
+**Answer 1:** 1/3+1/9=4/9, matching 600/1350.
+
+2. Why does the one-output-channel example cost more?
+
+**Answer 2:** The depthwise pass already performs the required spatial filtering, and the pointwise pass adds extra work.
+
+3. Can a rank-two spatial/output matrix be represented by one depthwise filter for that input channel?
+
+**Answer 3:** No. Its factorized matrix has rank at most one.
+
+4. Does halving parameter count prove lower latency?
+
+**Answer 4:** No. Activation traffic, operator shape, fusion and hardware utilization also affect latency.
+
+<h2 id="research">Sources and next steps</h2>
+
+MobileNet's physical page 3 supplies the depthwise/pointwise cost decomposition. MobileNetV2's physical page 3 motivates linear bottlenecks and inverted residuals. EfficientNet's physical page 5 gives compound scaling and notes the difference between FLOPs and a hardware-specific latency target. The exact arrays, operation counter and rank counterexample are original. Continue with [convolution](/en/wiki/convolution/) and [neural architecture search](/en/wiki/neural-architecture-search/).

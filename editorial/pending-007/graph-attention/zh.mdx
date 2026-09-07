@@ -1,0 +1,124 @@
+---
+{"topic": "graph-attention", "locale": "zh", "title": "图注意力：权重会变，排序却可能不变", "description": "计算带邻域掩码的注意力，用GATv2式反例检验初代GAT评分的静态排序。", "kind": "concept", "level": "intermediate", "sources": ["graph-attention-networks-2018-v3", "how-attentive-gat-2021-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+图卷积按度数缩放边，图注意力则根据节点特征计算权重。听起来，每个接收节点似乎都能自由选择最重要的邻居。但初代GAT的加性评分做不到这么自由：在共同可用的邻居之间，每个头的排序并不依赖接收查询。
+
+我们先计算四节点的一层、检查精确掩码，再用两个键的例子观察移动非线性后，模型能表达哪些新排序。原方法来自[Veličković等人](https://arxiv.org/pdf/1710.10903v3)，静态注意力诊断和GATv2构造来自[Brody、Alon与Yahav](https://arxiv.org/pdf/2105.14491v1)。
+
+<h2 id="theory">定义与推导</h2>
+
+邻接矩阵第i行列出接收节点i可用的发送节点j，并把节点自身加入每个邻域。先用W投影行向量特征，再用拆成两部分的注意力向量评分：
+
+$$
+z_i=h_iW,\qquad e_{ij}=\ell(a_L^\top z_i+a_R^\top z_j),\qquad
+\ell(x)=\begin{cases}x&x\ge0\\0.2x&x<0.\end{cases}
+$$
+
+这种拆分写法等价于对拼接后的投影特征作一次线性评分，再取LeakyReLU。仅在允许的邻居及自身上做softmax：
+
+$$
+\alpha_{ij}=\frac{\exp(e_{ij})}{\sum_{k\in\mathcal N(i)\cup\{i\}}\exp(e_{ik})}
+\quad(j\in\mathcal N(i)\cup\{i\}),\qquad h'_i=\sum_j\alpha_{ij}z_j.
+$$
+
+邻域外系数设为零。例子采用恒等输出激活，论文允许接非线性。指数运算前减去每行允许分数的最大值，改善数值稳定性。每行和为一，孤立节点自身权重为一；这与对称GCN归一化的行和不同。
+
+排序为何静态？接收节点i固定时，其查询贡献只是加到各邻居分数上的同一个标量。两侧斜率均为正的LeakyReLU严格递增，softmax也保持顺序：
+
+$$
+a_R^\top z_j>a_R^\top z_k\quad\Longrightarrow\quad
+ e_{ij}>e_{ik}\quad\Longrightarrow\quad\alpha_{ij}>\alpha_{ik}
+\quad(j,k\in\mathcal N(i)\cup\{i\}).
+$$
+
+所以任意两个共同候选者的次序只由键项决定。查询变化仍能改变权重，尤其在分数跨过非线性折点时；图邻域不同也能产生不同赢家。此结论讨论一个头内共同可用候选者的排序，不是说每行、每个头的权重相同。
+
+GATv2把可学习向量放在向量非线性之后，而不是先压成标量再取非线性。该族的一个具体成员是`s(q,k)=ℓ(q+k)−ℓ(−q+k)`，投影得到两个坐标`(q+k,−q+k)`，输出向量为`(1,−1)`。键为−1与+1时，查询−1得到(−0.4,−2)，偏好−1；查询+1得到(0.4,2)，偏好+1。经典`ℓ(q+k)`在两个查询下都偏好+1。这是表达力反例，不是训练榜单，也不保证任务准确率更高。
+
+原GAT在中间层拼接多个头，在其描述的最终预测层取平均。每个经典头有自己的静态排序，多头不会改变单个评分的代数性质。
+
+<figure style={{margin:"24px 0"}}>
+<img src="/examples/sequence-and-graphs/graph-attention/zh.svg" alt="原始计算分数共用−2至2色阶，星号标出每行较大值。经典头总偏好键+1，构造的GATv2式评分随查询切换。分数不是概率。" width="700" height="500" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+<figcaption>原始计算分数共用−2至2色阶，星号标出每行较大值。经典头总偏好键+1，构造的GATv2式评分随查询切换。分数不是概率。</figcaption>
+</figure>
+
+<h2 id="implementation">动手计算</h2>
+
+完整Python 3.12 / NumPy 1.26.4程序计算一个固定参数、无dropout的头，并单独比较两个键的评分。
+
+```python
+import numpy as np
+
+
+def leaky(x):return np.where(np.asarray(x)>=0,x,.2*np.asarray(x))
+
+
+def gat(adjacency,features,projection,left,right):
+    a,h,w,left,right = [np.asarray(v,dtype=float) for v in (adjacency,features,projection,left,right)]
+    if a.ndim != 2 or a.shape[0] != a.shape[1] or not 1 <= len(a) <= 16 or h.ndim != 2 or len(h) != len(a) or w.ndim != 2 or w.shape[0] != h.shape[1] or left.shape != (w.shape[1],) or right.shape != left.shape or not all(np.isfinite(v).all() for v in (a,h,w,left,right)) or not np.all((a==0)|(a==1)):
+        raise ValueError('Use a small binary adjacency and compatible finite features and attention parameters.')
+    mask = (a>0)|np.eye(len(a),dtype=bool)  # row=receiver, column=sender
+    z = h@w; scores = leaky((z@left)[:,None]+(z@right)[None,:])
+    scores = np.where(mask,scores,-np.inf); shifted = scores-scores.max(axis=1,keepdims=True)
+    weights = np.exp(shifted); weights /= weights.sum(axis=1,keepdims=True)
+    return weights@z,weights
+
+
+def example():
+    a = np.array([[0,1,0,0],[1,0,1,0],[0,1,0,0],[0,0,0,0]],dtype=float)
+    h = np.array([[1,0],[0,1],[1,1],[2,-1]],dtype=float); w = np.array([[1,.5],[-.5,1]])
+    return a,h,w,np.array([.5,-.25]),np.array([1.,.5])
+
+
+def score_comparison(query,keys):
+    keys = np.asarray(keys,dtype=float)
+    classic = leaky(query+keys)
+    dynamic = leaky(query+keys)-leaky(-query+keys)
+    return classic,dynamic
+
+
+if __name__ == '__main__':
+    output,weights = gat(*example())
+    print('attention rows',weights.round(9).tolist(),'outputs',output.round(9).tolist())
+    for query in (-1.,1.):
+        classic,dynamic = score_comparison(query,[-1.,1.])
+        print('query',query,'classic scores',classic.tolist(),'GATv2-style scores',dynamic.tolist())
+    print('isolated-node attention',weights[3].tolist())
+```
+
+实际输出：
+
+节点0分配给自身约0.77730，给节点1约0.22270，输出约为(0.66595,0.61135)。不可用节点的权重精确为零。节点3孤立，输出等于自身投影特征(2.5,0)。两个查询实验中，只有GATv2式评分翻转偏好的键。
+
+使用合适稀疏布局的边实现，投影需O(N Fᵢₙ Fₒᵤₜ)，每头评分与聚合需O((E+N)Fₒᵤₜ)。本教学实现构造全部N²分数与权重；给稠密矩阵加掩码，不会让构造成本变稀疏。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+注意力系数描述给定特征、参数和图支持下的一次计算，本身不是预测的因果解释。把它当作某种关系重要的证据前，还需扰动检验和针对任务的评测。
+
+本例接受可能有向的二值邻接，并始终加入自身。带权边、带类型边需另选明确评分或消息规则。大度数、邻居采样与头数会改变内存和评测条件。这里参数仅供演示、没有训练，比较准确率前应匹配数据划分与优化条件。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 这里孤立节点的注意力是什么？
+
+**答案1：** 自身系数为一，其余为零，输出是自身投影特征。
+
+2. 经典GAT查询变化能改权重却不改共同邻居排序吗？
+
+**答案2：** 能，LeakyReLU斜率变化和归一化会改大小，严格单调评分仍保持键次序。
+
+3. 计算q=−1、键−1与+1的动态分数。
+
+**答案3：** 分别为−0.4和−2，键−1获胜；q=+1时分数0.4和2，偏好+1。
+
+4. 稠密掩码分数矩阵具有随边数线性增长的内存吗？
+
+**答案4：** 没有，仍分配N×N数组；随边数线性增长需按边表示。
+
+<h2 id="research">来源与延伸</h2>
+
+原GAT物理3—4页定义掩码注意力及头聚合；Brody等人物理第4页证明静态排序，第5页解释GATv2改变算子顺序。本文数值反例实例化该算子族，未复制训练代码。可回到[图卷积](/zh/wiki/graph-convolutions/)比较基于度数与基于特征的权重，或读[图神经网络](/zh/wiki/graph-neural-networks/)检查置换对称与结构盲点。

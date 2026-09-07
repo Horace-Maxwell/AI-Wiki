@@ -1,0 +1,129 @@
+---
+{"topic":"efficient-architectures","locale":"zh","title":"高效架构：先算工作量，再测设备","description":"精确比较普通与深度可分离卷积，识别秩约束，并区分运算量与延迟。","kind":"engineering","level":"intermediate","sources":["mobilenets-2017-v1","mobilenetv2-2018","efficientnet-2019"],"version":1,"review":"checked","reviewRecord":"efficient-architectures","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+模型权重少，仍可能搬运很大的激活张量；另一个模型算术更多，却可能因为运算更适合加速器而跑得更快。高效架构要同时满足任务和硬件预算，参数数目不够说明问题。
+
+[MobileNets](https://arxiv.org/pdf/1704.04861v1)把空间滤波与通道混合分开；[MobileNetV2](https://openaccess.thecvf.com/content_cvpr_2018/papers/Sandler_MobileNetV2_Inverted_Residuals_CVPR_2018_paper.pdf)使用较宽的内部表示和较窄的线性瓶颈；[EfficientNet](https://proceedings.mlr.press/v97/tan19a/tan19a.pdf)协调深度、宽度与分辨率。这些是不同设计选择。下面精确计算一个块，说明节约算术需要哪些假设。
+
+<h2 id="theory">定义与推导</h2>
+
+假定步幅为一、输出空间尺寸不变、不含偏置，且每个输入通道只有一个depthwise滤波器。普通k乘k卷积把每个输入通道混进每个输出通道；可分离块则先独立滤波，再做1×1通道映射：
+
+$$
+P_{\rm dense}=k^2C_{\rm in}C_{\rm out},\quad
+P_{\rm sep}=k^2C_{\rm in}+C_{\rm in}C_{\rm out},\quad
+\frac{M_{\rm sep}}{M_{\rm dense}}=\frac1{C_{\rm out}}+\frac1{k^2}.
+$$
+
+P计权重槽位，各乘输出位置数量即可得到名义乘加次数M。这里一次MAC表示一次乘法加累加，不同FLOP约定可将它计为约两次操作。比值不一定小于一：k=3且只有一个输出通道时，可分离块的算术量反而是普通卷积的10/9。
+
+若两步之间没有非线性，可分离块等价于受约束的普通卷积核：
+
+$$
+K_{u,v,i,o}=D_{u,v,i}P_{i,o},\qquad
+\operatorname{rank}\!\left(K_{:,:,i,:}\ \text{reshaped to }k^2\!\times C_{\rm out}\right)\le1.
+$$
+
+对每个输入通道，所有输出空间滤波器都是同一个空间模式的倍数。空间乘输出矩阵秩为二的普通核，就无法用这种单滤波器分解表示。更大的depthwise倍率会改变约束；加入非线性也会改变函数族，使简单的线性核等价不再成立。原始MobileNet含归一化和激活，本文相等关系只适用于声明的线性块。
+
+复合缩放处理的是另一种资源问题。对普通卷积，增加深度、通道宽度和输入分辨率，工作量近似为：
+
+$$
+d=\alpha^\phi,\quad w=\beta^\phi,\quad r=\gamma^\phi,\qquad
+\text{dense-convolution work}\ \propto\ d\,w^2r^2
+=(\alpha\beta^2\gamma^2)^\phi.
+$$
+
+EfficientNet选择αβ²γ²约等于二的系数，让φ每加一时卷积工作量大致翻倍。通道取整、算子混合和实现开销，使它只能作代理，不能当成精确运行时间定律。固定参数预算也约束不了随分辨率增长的激活成本。
+
+<h2 id="implementation">动手计算</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序在5×5、两输入通道、三输出通道图像上运行两种形式，显式构造等价普通核，并在循环中统计标量MAC项。核使用神经网络库常见的互相关约定。
+
+```python
+import numpy as np
+
+
+def separable_and_dense(x, depthwise, pointwise):
+    x, d, p = [np.asarray(v, dtype=float) for v in (x, depthwise, pointwise)]
+    if x.ndim != 3 or d.ndim != 3 or p.ndim != 2 or not all(1 <= v <= 8 for v in x.shape) or d.shape[:2] not in ((1, 1), (3, 3)) or d.shape[2] != x.shape[2] or p.shape[0] != x.shape[2] or not 1 <= p.shape[1] <= 8:
+        raise ValueError('Use small HWC inputs, a 1x1 or 3x3 depthwise filter and a matching channel map.')
+    if not all(np.isfinite(v).all() for v in (x, d, p)):
+        raise ValueError('All arrays must be finite.')
+    h, w, cin = x.shape; size = d.shape[0]; cout = p.shape[1]
+    padded = np.pad(x, ((size//2, size//2), (size//2, size//2), (0, 0)))
+    middle = np.zeros_like(x); sparse_out = np.zeros((h, w, cout)); dense_out = np.zeros_like(sparse_out)
+    kernel = d[:, :, :, None] * p[None, None, :, :]
+    separable_macs = dense_macs = 0
+    for y in range(h):
+        for z in range(w):
+            patch = padded[y:y+size, z:z+size]
+            for c in range(cin):
+                middle[y, z, c] = np.sum(patch[:, :, c] * d[:, :, c]); separable_macs += size*size
+            for c in range(cout):
+                sparse_out[y, z, c] = middle[y, z] @ p[:, c]; separable_macs += cin
+                dense_out[y, z, c] = np.sum(patch * kernel[:, :, :, c]); dense_macs += patch.size
+    return sparse_out, dense_out, kernel, (separable_macs, dense_macs), (d.size+p.size, kernel.size)
+
+
+def example():
+    x = np.arange(50, dtype=float).reshape(5, 5, 2)
+    d = np.zeros((3, 3, 2)); d[1,1,0] = 2; d[0,1,0] = 1; d[1,0,1] = -1; d[1,2,1] = 1
+    p = np.array([[1,2,-1],[0,1,3]], dtype=float)
+    return x, d, p
+
+
+if __name__ == '__main__':
+    result = separable_and_dense(*example())
+    print('center output', result[0][2,2].tolist(), 'maximum discrepancy', float(np.max(np.abs(result[0]-result[1]))))
+    print('separable / dense MACs', result[3], 'weight slots', result[4])
+    x, d, p = example(); single = separable_and_dense(x,d,p[:,:1])
+    print('one output channel: separable / dense MACs', single[3])
+    not_separable = np.zeros((9,2)); not_separable[0,0] = 1; not_separable[1,1] = 1
+    print('single-input spatial/output matrix rank', int(np.linalg.matrix_rank(not_separable)),
+          'singular values', np.linalg.svd(not_separable,compute_uv=False).tolist())
+```
+
+实际输出：
+
+```text
+center output [62.0, 128.0, -50.0] maximum discrepancy 0.0
+separable / dense MACs (600, 1350) weight slots (24, 54)
+one output channel: separable / dense MACs (500, 450)
+single-input spatial/output matrix rank 2 singular values [1.0, 1.0]
+```
+
+两种实现中心输出都是(62,128,−50)。可分离块使用24个权重槽位、600次名义MAC，普通卷积为54与1350；只有一个输出通道时，前者却需500次、后者450次。末尾的秩二矩阵反驳了不加条件的表示等价。
+
+本例中间depthwise激活有50个值，仅比权重数量看不到它的分配和搬运；融合核可能以不同方式处理。CPU参照实现用于检查计算，不是MobileNet性能基准，也没有做速度优化。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+分组、瓶颈和可分离滤波，都约束信息流动。MobileNetV2的倒残差连接较窄表示，在较宽内部空间做非线性处理；线性投影不能被概括成“删掉所有激活”。所需平衡取决于准确率与资源约束。
+
+测量时应记录批次大小、输入分辨率、精度、设备、可用核、峰值内存及端到端延迟。细小的逐通道操作可能利用率低，重复的小核启动也可能压过算术成本。量化、剪枝和架构改变是不同干预，应分别比较。低MAC候选仍需训练后评估，本文块等价既不证明准确率，也不证明能耗下降。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. k=3、三个输出通道时，MAC比值是多少？
+
+**答案1：** 1/3+1/9=4/9，与600/1350一致。
+
+2. 单输出通道例子为何更费算术？
+
+**答案2：** depthwise步骤已完成所需空间滤波，pointwise步骤又增加额外工作。
+
+3. 某输入通道的空间/输出矩阵秩为二，能用一个depthwise滤波器表示吗？
+
+**答案3：** 不能，这种分解的矩阵秩最多为一。
+
+4. 参数减半能证明延迟降低吗？
+
+**答案4：** 不能，激活搬运、算子形状、融合及硬件利用率都会影响延迟。
+
+<h2 id="research">来源与延伸</h2>
+
+MobileNet物理第3页给出depthwise/pointwise成本拆分；MobileNetV2物理第3页解释线性瓶颈与倒残差；EfficientNet物理第5页给出复合缩放，并区分FLOPs目标与特定硬件延迟目标。数组、操作计数器和秩反例均为原创。继续阅读[卷积](/zh/wiki/convolution/)和[神经架构搜索](/zh/wiki/neural-architecture-search/)。

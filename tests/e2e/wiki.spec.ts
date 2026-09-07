@@ -1134,6 +1134,70 @@ test('augmentation, interpolation and neural architecture experiments preserve b
   expect(errors).toEqual([]);
 });
 
+test('efficient architectures, selective scans and graph experiments preserve bilingual reading and executable examples', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["efficient-architectures", "中间没有非线性，且普通核满足分解形式", 3], ["mixture-of-experts", "全部路由分数", 3], ["expert-routing", "分配计数、接收计数和溢出", 3], ["state-space-models", "线性系数固定且初始状态为零", 3], ["mamba", "仿射映射复合具有结合律", 3], ["graph-neural-networks", "一致重编号特征与边，输出相应重编号", 3], ["graph-convolutions", "增广度数的平方根", 3], ["graph-attention", "共同可用邻居键的排序", 3]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    if (await page.locator('.article-prose figure img').count()) {
+      const chart = page.locator('.article-prose figure img');
+      await chart.scrollIntoViewIfNeeded();
+      await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    }
+    await page.getByRole('radio', { name: answer, exact: true }).check();
+    await page.getByRole('button', { name: '检查答案', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    if (await page.locator('.article-prose figure img').count()) {
+      const chart = page.locator('.article-prose figure img');
+      await chart.scrollIntoViewIfNeeded();
+      await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    }
+    await page.locator('[data-language-switch]').click();
+    if (slug === 'graph-attention') {
+      await page.locator('h1').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/ai-wiki-graph-attention-desktop.png' });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (slug === 'mamba') {
+      await page.locator('figure img').scrollIntoViewIfNeeded();
+      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await page.screenshot({ path: '/tmp/ai-wiki-mamba-mobile.png' });
+    }
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.goto('/zh/');
+  await page.getByRole('button', { name: '搜索百科', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('GAT');
+  await page.locator('.search-results a[href="/zh/wiki/graph-attention/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/graph-attention\/$/);
+  await page.locator('.article-prose a[href="/zh/wiki/graph-convolutions/"]').first().click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/graph-convolutions\/$/);
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('2020');
+  await page.getByLabel('事件类型', { exact: true }).selectOption('research');
+  await page.getByLabel('技术方向', { exact: true }).selectOption('language');
+  await expectHistory(page, 2020, 'language', 'research');
+  const event = page.locator('#mamba3-preprint-2026');
+  await expect(event.locator('[data-date-precision="day"]')).toHaveText('2026-03-16 · 精度: 日');
+  await event.getByRole('link', { name: 'Mamba-3首版预印本提交', exact: true }).click();
+  await expect(page).toHaveURL(/#mamba3-preprint-2026$/);
+  await page.goto('/en/history/#mamba3-preprint-2026');
+  await expect(page.locator('#mamba3-preprint-2026 [data-date-precision="day"]')).toHaveText('2026-03-16 · Precision: day');
+  await page.locator('#mamba3-preprint-2026 a[href="/en/wiki/mamba/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/mamba\/$/);
+  expect(errors).toEqual([]);
+});
+
 test('partial orders, task decompositions, PDDL and conformant plans preserve their scope', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

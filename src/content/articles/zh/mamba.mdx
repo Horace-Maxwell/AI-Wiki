@@ -1,0 +1,155 @@
+---
+{"topic":"mamba","locale":"zh","title":"Mamba：选择状态保留什么","description":"检查依赖输入的状态更新与结合扫描，并梳理到2026年3月Mamba-3的版本脉络。","kind":"concept","level":"advanced","sources":["mamba-2023-v1","mamba-selective-scan-2-2-2","mamba2-ssd-2024","mamba3-2026-v1"],"version":1,"review":"checked","reviewRecord":"mamba","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+固定线性状态空间层对每个token使用相同记忆规则。初代[Mamba](https://arxiv.org/pdf/2312.00752v1)让部分规则依赖当前输入：token可以改变旧状态保留多少，以及写入、读出什么信息。
+
+这个系列已经演进。本文可运行计算只取初代选择性扫描核心，不是完整Mamba块，也不是Mamba-2或Mamba-3实现。下方单独梳理后续版本，避免把2023年的机制当成百科2026-09-04事实截点时整个系列的现状。
+
+<h2 id="theory">定义与推导</h2>
+
+取两个对角状态坐标，固定负A，让Δ、B、C依赖输入，得到小型实值递推：
+
+$$
+\Delta_t=\operatorname{softplus}(u_t),\qquad
+ a_t=\exp(\Delta_t A),\quad b_t=\Delta_t B_tu_t,\qquad
+ h_t=a_t\odot h_{t-1}+b_t,\quad y_t=C_t h_t+D u_t.
+$$
+
+a与h的操作均逐坐标进行。程序设Bₜ=(1,0.5+0.1uₜ)、Cₜ=(1,−0.25uₜ)、D=0.1。正softplus步长配合负A，使保留因子处于零与一之间。步长变大时旧状态保留更少，注入项也改变，但不保证手写规则会辨认有用语义。
+
+输入项ΔBu遵循[v2.2.2参考扫描](https://github.com/state-spaces/mamba/blob/v2.2.2/mamba_ssm/ops/selective_scan_interface.py)，不是[状态空间模型](/zh/wiki/state-space-models/)篇推导的精确零阶保持输入积分。需区分原论文离散化记号与这个实现约定。
+
+输入一旦确定各对(aₜ,bₜ)，每步就是仿射映射，复合得到：
+
+$$
+F_1(h)=a_1\odot h+b_1,\quad F_2(h)=a_2\odot h+b_2,
+\qquad F_2\circ F_1=(a_2\odot a_1,\ a_2\odot b_1+b_2).
+$$
+
+顺序不能颠倒：后一个映射先乘上先前注入状态，再加自己的注入。复合具有结合律，因此可构造前缀复合树：
+
+$$
+(F_3\circ F_2)\circ F_1=F_3\circ(F_2\circ F_1),\qquad
+A=(-1,-2),\ u_t=0:\quad a_t=(1/2,1/4).
+$$
+
+结合律是精确算术结论，浮点归约顺序不同可能出现小舍入差异。系数必须不依赖尚未算出的状态，才能预先得到；若以任意非线性方式依赖hₜ₋₁，就不能使用这个预计算仿射扫描。
+
+输入依赖会破坏单一固定卷积描述。程序直接比较两份输入及其和的输出，检验非可加性。给定预先计算的系数时，状态更新是仿射的，但从输入到输出的整体映射是非线性的。
+
+<figure style={{margin:"24px 0"}}>
+<img src="/examples/sequence-and-graphs/mamba/zh.svg" alt="教学扫描计算的输入依赖保留系数exp(ΔA)。参数手工指定，曲线不是训练得到的语义重要性，也不是Mamba-2或Mamba-3实现。" width="700" height="500" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+<figcaption>教学扫描计算的输入依赖保留系数exp(ΔA)。参数手工指定，曲线不是训练得到的语义重要性，也不是Mamba-2或Mamba-3实现。</figcaption>
+</figure>
+
+<h2 id="implementation">动手计算</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序分别用顺序递推和平衡前缀树计算相同八token状态历史。树用恒等映射补齐，并统计仿射复合次数；这里在CPU上串行执行，不是GPU吞吐测试。
+
+```python
+import numpy as np
+
+
+def coefficients(inputs):
+    u = np.asarray(inputs,dtype=float)
+    if u.ndim != 1 or not 1 <= len(u) <= 64 or not np.isfinite(u).all() or np.any(np.abs(u)>10):
+        raise ValueError('Use 1 to 64 finite inputs with magnitude at most 10.')
+    delta = np.logaddexp(0,u)
+    a = np.exp(delta[:,None]*np.array([-1.,-2.]))
+    b = delta[:,None]*np.column_stack((np.ones(len(u)),.5+.1*u))*u[:,None]
+    c = np.column_stack((np.ones(len(u)),-.25*u))
+    return a,b,c
+
+
+def compose(earlier,later):
+    a,b = earlier; c,d = later
+    return c*a,c*b+d
+
+
+def prefix_states(a,b,initial):
+    length = len(a); size = 1 << (length-1).bit_length()
+    identity = (np.ones(2),np.zeros(2)); tree = [identity for _ in range(2*size)]; calls = 0
+    for i in range(length):tree[size+i] = (a[i],b[i])
+    for i in range(size-1,0,-1):tree[i] = compose(tree[2*i],tree[2*i+1]); calls += 1
+    output = np.zeros((length,2))
+    def descend(node,prefix):
+        nonlocal calls
+        if node >= size:
+            i = node-size
+            if i < length:
+                aa,bb = compose(prefix,tree[node]); calls += 1; output[i] = aa*initial+bb
+            return
+        descend(2*node,prefix)
+        right_prefix = compose(prefix,tree[2*node]); calls += 1
+        descend(2*node+1,right_prefix)
+    descend(1,identity)
+    return output,calls
+
+
+def selective_scan(inputs,initial=None):
+    u = np.asarray(inputs,dtype=float); a,b,c = coefficients(u)
+    h = np.zeros(2) if initial is None else np.asarray(initial,dtype=float)
+    if h.shape != (2,) or not np.isfinite(h).all():raise ValueError('Use a finite two-coordinate initial state.')
+    states = []
+    for aa,bb in zip(a,b):
+        h = aa*h+bb; states.append(h.copy())
+    states = np.array(states)
+    return np.sum(c*states,axis=1)+.1*u,states,(a,b,c)
+
+
+if __name__ == '__main__':
+    u = np.array([1.,0,2,-1,0,.5,0,1]); y,states,(a,b,c) = selective_scan(u)
+    tree,calls = prefix_states(a,b,np.zeros(2))
+    print('output',y.round(9).tolist(),'tree / sequential state discrepancy',float(np.max(np.abs(tree-states))))
+    print('affine compositions',calls,'for',len(u),'tokens; tree is evaluated serially on CPU')
+    first = np.array([1.,0,0,0]); second = np.array([0.,1,0,0])
+    discrepancy = selective_scan(first+second)[0]-selective_scan(first)[0]-selective_scan(second)[0]
+    print('superposition discrepancy',discrepancy.round(9).tolist())
+    print('zero-input state retention',selective_scan([0,0,0],[1,-1])[1].tolist())
+```
+
+实际输出：
+
+```text
+output [1.216272434, 0.656630844, 3.041879186, 3.120681058, 1.426888949, 1.035726046, 0.51287355, 1.352758025] tree / sequential state discrepancy 2.220446049250313e-16
+affine compositions 22 for 8 tokens; tree is evaluated serially on CPU
+superposition discrepancy [0.0, -0.317688511, -0.151720189, -0.075860095]
+zero-input state retention [[0.5, -0.25], [0.25, -0.0625], [0.125, -0.015625]]
+```
+
+两份状态历史差约2.2×10⁻¹⁶；本树实现处理八token需要22次仿射复合。叠加差不为零，说明本例不能由一个独立于输入的线性卷积核表示。零输入、初态(1,−1)时，两坐标每步分别乘二分之一与四分之一。
+
+N维对角状态处理T个token，顺序扫描为O(TN)。工作量高效的前缀树也使用O(TN)算术，潜在并行深度O(log T)；但本文为核查保存整段状态历史，流式推理才可只保留当前状态。论文融合实现另行管理展开状态内存及硬件搬运，这些特性没有在Python树中复现。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+完整初代Mamba块还包含投影、局部因果处理和输出门控。任务表现来自训练参数及周围架构，不是仅靠结合律。状态大小有界不等于无限精确回忆，线性渐近工作量也不是跨设备速度保证。
+
+版本脉络同样重要。[ICML 2024的Mamba-2](https://proceedings.mlr.press/v235/dao24a.html)发展了SSM与部分注意力形式之间的结构化状态空间对偶，并重新组织选择性核心计算。[Mamba-3首个arXiv版本于2026-03-16提交](https://arxiv.org/abs/2603.15569v1)，引入指数梯形离散化、复值状态更新和多输入多输出形式，论文也澄清了先前的离散化约定。这些是实质变化，不只是把小扫描模型放大。
+
+后续论文的性能结论对应其模型规模、硬件和任务。本文没有重跑这些实验、实现完整后续模块，也不据此给出对Transformer的普遍排名。数值保证仅针对明确写出的递推与扫描。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. A＜0时，Δ变大为何旧状态保留更少？
+
+**答案1：** exp(ΔA)随Δ增大而减小；输入注入也改变，因此输出不能只由保留因子判断。
+
+2. 仿射复合有结合律，能重新排列步骤吗？
+
+**答案2：** 不能。结合律只改变括号，不改变时间顺序。
+
+3. 叠加差不为零说明什么？
+
+**答案3：** 整体输入输出规则不是线性的，一个固定线性卷积无法表示它。
+
+4. 这个CPU前缀树实现了Mamba-3吗？
+
+**答案4：** 没有。它核查初代风格的选择性核心，Mamba-3还有不同离散化、复状态及MIMO机制。
+
+<h2 id="research">来源与延伸</h2>
+
+原论文物理第3、6页区分固定SSM与依赖输入的Δ/B/C；官方固定版本参考给出指数转移与ΔBu输入约定。Mamba-2原始出版资料及有明确日期的Mamba-3 v1建立后续系列脉络。本文系数、前缀树代码和反例均为原创，没有分发上游核或论文图片。

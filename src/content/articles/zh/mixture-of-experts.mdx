@@ -1,0 +1,147 @@
+---
+{"topic":"mixture-of-experts","locale":"zh","title":"混合专家：多存几组，少算几组","description":"计算稠密与稀疏门控，训练小型条件混合模型，并区分活跃计算与存储容量。","kind":"concept","level":"intermediate","sources":["adaptive-mixtures-local-experts-1991","sparsely-gated-moe-2017-v1"],"version":1,"review":"checked","reviewRecord":"mixture-of-experts","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+混合专家包含多组独立参数函数，再由门控网络根据当前输入决定怎样组合它们。“专家”是组件名称，不保证组件已经学会某种人类能辨认的专长。
+
+[Jacobs、Jordan、Nowlan与Hinton的1991年论文](https://www.cs.toronto.edu/~hinton/absps/jjnh91.pdf)研究通过门控网络实现监督式专家分工；[Shazeer等人](https://arxiv.org/pdf/1701.06538v1)在深度模型内部使用稀疏门控，让每个位置只需计算选中的专家。本文实现条件加权输出层，采用自己的平方误差训练目标，不复现1991年的原始学习流程。
+
+<h2 id="theory">定义与推导</h2>
+
+在二维输入后追加截距特征。三行门控参数各产生一个分数，三行专家参数各产生一个标量输出；稠密混合计算全部专家：
+
+$$
+z_e(x)=g_e^\top\bar x,\quad p_e(x)=\frac{e^{z_e(x)}}{\sum_j e^{z_j(x)}},\quad
+E_e(x)=w_e^\top\bar x,\qquad \hat y=\sum_e p_e(x)E_e(x),\quad \bar x=(x,1).
+$$
+
+softmax权重和为一，但专家输出可以为负或大于一，因此混合结果是回归输出，不是类别概率。门控依赖x，这不同于固定权重集成。
+
+要让计算稀疏，选择最高的k个分数，只在该集合上归一化：
+
+$$
+T=\operatorname{TopK}(z),\qquad
+\tilde p_e=\frac{e^{z_e}}{\sum_{j\in T}e^{z_j}}\ \ (e\in T),\qquad
+\hat y_{\rm sparse}=\sum_{e\in T}\tilde p_eE_e(x).
+$$
+
+未入选的专家函数不计算。本文使用确定性top-k约定，没有加入Shazeer训练门控中的可学习高斯噪声。若沿用完整softmax概率、不重新归一化，会得到另一个函数。本文这种归一化约定下，k=1时入选权重恰为一；在入选索引不变的区域，输出不会通过门控分数产生梯度。但不能推广到所有top-1路由，[专家路由](/zh/wiki/expert-routing/)篇会介绍保留原门控幅值的约定。
+
+稠密训练时，对加权输出求导，再用softmax的Jacobian：
+
+$$
+L=\tfrac12(\hat y-y)^2,\quad r=\hat y-y,\qquad
+\frac{\partial L}{\partial w_e}=r p_e\bar x,\qquad
+\frac{\partial L}{\partial g_e}=r p_e(E_e-\hat y)\bar x.
+$$
+
+专家梯度乘上自己的门控权重；门控梯度比较该专家输出与当前混合输出。各专家分数导数之和为零，与所有分数同时加常数时结果不变相符。如果专家输出都相同，即使预测错误，任务损失的门控梯度也为零；另设的负载均衡目标仍可能提供信号。
+
+<h2 id="implementation">动手计算</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序先在相同输入与初始参数下比较稠密、top-2、top-1，再用四条明确列出的回归样本训练稠密门控与全部专家参数100步。
+
+```python
+import numpy as np
+
+
+def softmax(scores):
+    values = np.exp(scores - np.max(scores))
+    return values / values.sum()
+
+
+def initial():
+    gates = np.array([[1,-1,0],[.5,-.5,0],[0,0,0]], dtype=float)
+    experts = np.array([[1,0,0],[0,1,3],[-1,1,1]], dtype=float)
+    return gates, experts
+
+
+def mixture(x, gates, experts, k=None):
+    x, gates, experts = [np.asarray(v,dtype=float) for v in (x,gates,experts)]
+    if x.shape != (2,) or gates.shape != (3,3) or experts.shape != (3,3) or not all(np.isfinite(v).all() for v in (x,gates,experts)):
+        raise ValueError('Use a two-feature input and two finite 3x3 parameter matrices.')
+    if k is not None and (type(k) is not int or not 1 <= k <= 3):
+        raise ValueError('Select one, two or three experts.')
+    augmented = np.r_[x,1.0]; scores = gates @ augmented
+    chosen = list(range(3)) if k is None else sorted(range(3),key=lambda i:(-scores[i],i))[:k]
+    weights = softmax(scores[chosen])
+    values = np.array([experts[i] @ augmented for i in chosen])
+    return float(weights @ values), chosen, weights, values
+
+
+def dense_loss_grad(x, target, gates, experts):
+    value, _, probabilities, values = mixture(x,gates,experts)
+    residual = value - target; augmented = np.r_[x,1.0]
+    dg = residual * (probabilities * (values-value))[:,None] * augmented
+    de = residual * probabilities[:,None] * augmented
+    return residual**2/2, dg, de
+
+
+def train(steps=100):
+    if type(steps) is not int or not 0 <= steps <= 300:
+        raise ValueError('Use 0 to 300 training steps.')
+    gates, experts = initial()
+    x = np.array([[1,-1],[-1,1],[1,1],[-1,-1]],dtype=float); y = np.array([.5,.5,1,1])
+    history = []
+    for _ in range(steps):
+        rows = [dense_loss_grad(a,b,gates,experts) for a,b in zip(x,y)]
+        history.append(float(np.mean([r[0] for r in rows])))
+        gates -= .05*np.mean([r[1] for r in rows],axis=0)
+        experts -= .05*np.mean([r[2] for r in rows],axis=0)
+    final = float(np.mean([dense_loss_grad(a,b,gates,experts)[0] for a,b in zip(x,y)]))
+    return gates, experts, history, final
+
+
+if __name__ == '__main__':
+    gates, experts = initial()
+    for k in (None,2,1):
+        value, chosen, weights, _ = mixture([1,-1],gates,experts,k)
+        print('k',k,'chosen',chosen,'weights',weights.round(9).tolist(),'output',round(value,9),'expert evaluations',len(chosen))
+    _, _, history, final = train()
+    print('dense training initial / final loss',round(history[0],9),round(final,9))
+    print('stored parameter entries',gates.size+experts.size,'router dot-product terms 9; expert terms 3 per chosen expert')
+```
+
+实际输出：
+
+```text
+k None chosen [0, 1, 2] weights [0.665240956, 0.244728471, 0.090030573] output 1.064667325 expert evaluations 3
+k 2 chosen [0, 1] weights [0.731058579, 0.268941421] output 1.268941421 expert evaluations 2
+k 1 chosen [0] weights [1.0] output 1.0 expert evaluations 1
+dense training initial / final loss 0.889538366 0.029400843
+stored parameter entries 18 router dot-product terms 9; expert terms 3 per chosen expert
+```
+
+稠密输出1.064667325，top-2输出1.268941421，top-1输出1。这些计算政策不能不加说明地互换，也没有自动的近似误差保证。稠密训练损失从0.889538366降到0.029400843，只说明拟合四条样本，不是泛化基准。
+
+模型存十八个参数项：门控九项、专家九项。每个输入仍需九个路由点积项，每入选一个专家再加三个。因此三选一不等于整个模型工作量变成三分之一。实际稀疏层还要计入分发、选择、归一化与通信。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+稀疏激活减少部分计算，却增加路由复杂度。大部分输入若选中同一专家，部分设备会成为瓶颈，其他参数又缺少训练。即使名义算术很少，每个专家的批次过小也可能无法充分利用加速器；Shazeer专门讨论了这种批次缩小问题。
+
+专家可能趋向相似函数，也可能分工于无法迁移的模式。门控权重大不保证真正擅长。训练规则需明确选择噪声、容量、溢出政策、辅助损失，以及是否重新归一化门控权重。本文稠密模型没有溢出与跨设备通信；稀疏例子只演示条件计算，不是分布式MoE系统。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 为什么尚未重训，稠密与top-2输出就不同？
+
+**答案1：** 删去一个专家并重新归一化保留权重，已经改变加权函数。
+
+2. 只计算一个专家时，还存多少参数？
+
+**答案2：** 仍存十八项。稀疏计算不会删除未入选参数。
+
+3. 所有专家输出相同时，任务损失门控梯度怎样？
+
+**答案3：** 全部为零，因为每个Eₑ−ŷ为零，即使共同输出偏离目标。
+
+4. top-1总意味着门控权重为一吗？
+
+**答案4：** 不是。本文在入选集合内归一化才如此，其他路由可能保留完整softmax幅值。
+
+<h2 id="research">来源与延伸</h2>
+
+1991年扫描论文首页说明监督门控与分工背景；Shazeer物理3—4页定义稀疏加权层、带噪top-k门控和批次缩小问题。仿射专家、稠密梯度与具体路由比较为原创。继续阅读[专家路由](/zh/wiki/expert-routing/)，核查容量及被跳过的专家贡献。

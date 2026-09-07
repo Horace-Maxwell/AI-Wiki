@@ -1,0 +1,139 @@
+---
+{"topic":"expert-routing","locale":"zh","title":"专家路由：分数最高，也可能没位置","description":"跟踪top-1分发、溢出及残差输出，再验证负载均衡梯度，不把标量损失当成均匀流量证明。","kind":"engineering","level":"intermediate","sources":["switch-transformers-2022","gshard-2020-v1"],"version":1,"review":"checked","reviewRecord":"expert-routing","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+路由器可以按分数正确选出专家，却因为专家缓冲已满而无法执行它。因此路由不止argmax，还需要容量政策、接收token的规则，以及溢出处理。
+
+[Switch Transformers](https://jmlr.org/papers/volume23/21-0998/21-0998.pdf)把token发给一个入选专家，用门控概率加权专家输出，并在跳过专家计算时通过残差连接传递表示。[GShard](https://arxiv.org/pdf/2006.16668v1)研究带容量的分组top-2路由，辅助损失约定也不同。本文实现明确的小型top-1政策，逐项查看这些选择。
+
+<h2 id="theory">定义与推导</h2>
+
+设T个token、E个专家，softmax为每个token产生一行概率。选择最大项，同分时取最低专家索引；每个专家按输入顺序接收，直到整数容量C：
+
+$$
+e_t=\arg\max_e p_{t,e},\qquad C=\left\lceil c\frac{T}{E}\right\rceil,\qquad
+y_t=x_t+\mathbf1[\text{accepted}_t]p_{t,e_t}E_{e_t}(x_t).
+$$
+
+向上取整是本文离散缓冲约定。保留的门控概率来自完整softmax，不重新归一化成一。溢出只把专家贡献置零，token残差值仍然保留。其他专家的空位不会自动接手，否则会改变路由政策。
+
+Switch式均衡统计使用分配比例f和平均概率比例P。本文在容量拒绝前统计分配，打印时省略论文另乘的辅助项系数：
+
+$$
+f_e=\frac1T\sum_t\mathbf1[e_t=e],\qquad P_e=\frac1T\sum_t p_{t,e},\qquad
+L_{\rm balance}=E\sum_e f_eP_e.
+$$
+
+两向量都均匀时值为一，但值为一不能证明分配均匀。每行概率均匀、同分又总选专家零时，f=(1,0,0)、P=(1/3,1/3,1/3)，值仍为一。必须同时查看实际计数、空槽及溢出。
+
+固定不可微的分配比例，softmax导数给出：
+
+$$
+\left.\frac{\partial L_{\rm balance}}{\partial z_{t,j}}\right|_{f\ \mathrm{fixed}}
+=\frac ETp_{t,j}\left(f_j-\sum_e f_ep_{t,e}\right).
+$$
+
+梯度通过P，不通过argmax。在均匀同分反例中，虽然损失数值等于均衡参考值，梯度却不为零。因此相同辅助数值可能对应不同训练信号。有限差分应固定f，或选择硬分配不变的邻域。
+
+<h2 id="implementation">动手计算</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序使用六个token、三个专家和容量系数一，专家e返回(e+1)x。简单函数让跳过与加权贡献一眼可查，没有进行分布式训练。
+
+```python
+import numpy as np
+
+
+def route(logits, capacity_factor=1.0):
+    logits = np.asarray(logits,dtype=float)
+    if logits.ndim != 2 or not 1 <= logits.shape[0] <= 32 or not 2 <= logits.shape[1] <= 8 or not np.isfinite(logits).all():
+        raise ValueError('Use a finite token-by-expert logit matrix.')
+    if not np.isfinite(capacity_factor) or not 0 < capacity_factor <= 4:
+        raise ValueError('Capacity factor must be in (0,4].')
+    shifted = logits-logits.max(axis=1,keepdims=True); probabilities = np.exp(shifted); probabilities /= probabilities.sum(axis=1,keepdims=True)
+    tokens, experts = logits.shape; choices = probabilities.argmax(axis=1)
+    capacity = int(np.ceil(capacity_factor*tokens/experts))
+    occupied = np.zeros(experts,dtype=int); accepted = np.zeros(tokens,dtype=bool)
+    for token, expert in enumerate(choices):
+        if occupied[expert] < capacity:
+            accepted[token] = True; occupied[expert] += 1
+    return probabilities, choices, accepted, occupied, capacity
+
+
+def balance(probabilities, fractions):
+    p, f = np.asarray(probabilities,dtype=float), np.asarray(fractions,dtype=float)
+    tokens, experts = p.shape
+    loss = float(experts*np.sum(f*p.mean(axis=0)))
+    gradient = experts/tokens*p*(f-(p*f).sum(axis=1,keepdims=True))
+    return loss, gradient
+
+
+def dispatch(x, logits, capacity_factor=1.0):
+    x = np.asarray(x,dtype=float)
+    p, choices, accepted, occupied, capacity = route(logits,capacity_factor)
+    if x.shape != (len(p),) or not np.isfinite(x).all():
+        raise ValueError('Use one finite scalar feature per token.')
+    output = x.copy(); evaluations = 0
+    for i in np.flatnonzero(accepted):
+        e = choices[i]
+        output[i] += p[i,e]*(e+1)*x[i]; evaluations += 1
+    fractions = np.bincount(choices,minlength=p.shape[1])/len(p)
+    return output, fractions, balance(p,fractions)[0], (choices,accepted,occupied,capacity,evaluations)
+
+
+def example_logits():
+    return np.array([[3,1,0],[4,0,0],[2,1,0],[1,0,0],[0,3,1],[0,1,3]],dtype=float)
+
+
+if __name__ == '__main__':
+    for name, logits in [('uneven',example_logits()),('tied uniform',np.zeros((6,3)))]:
+        output,f,aux,state = dispatch(np.arange(1,7),logits)
+        choice,accepted,occupied,capacity,calls = state
+        print(name,'assigned',np.bincount(choice,minlength=3).tolist(),'accepted',occupied.tolist(),'capacity',capacity)
+        print('dropped contribution rows',np.flatnonzero(~accepted).tolist(),'expert evaluations',calls,'balance loss',round(aux,9))
+        print('residual outputs',output.round(9).tolist())
+```
+
+实际输出：
+
+```text
+uneven assigned [4, 1, 1] accepted [2, 1, 1] capacity 2
+dropped contribution rows [2, 3] expert evaluations 4 balance loss 1.283458966
+residual outputs [1.843794734, 3.929326312, 3.0, 4.0, 13.437947345, 21.188305221]
+tied uniform assigned [6, 0, 0] accepted [2, 0, 0] capacity 2
+dropped contribution rows [2, 3, 4, 5] expert evaluations 2 balance loss 1.0
+residual outputs [1.333333333, 2.666666667, 3.0, 4.0, 5.0, 6.0]
+```
+
+非均匀例子分配(4,1,1)个token，实际只执行(2,1,1)；第2、3行保留残差值3、4。均匀同分例子把六个token全分给专家零，跳过四个专家贡献，但均衡损失仍为一。先到先接政策下，改变token顺序可能改变谁在溢出前被接收。
+
+本实现保存T乘E概率矩阵，评分与归一化工作量随TE增长，top-1分配再扫描各token行。实际分布式系统还需打包缓冲、跨设备移动表示及合并输出。增大容量可减少部分溢出，但也增加预留槽位和潜在填充成本。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+不要把接收后的token比例，当成所示损失中的容量筛选前分配比例，否则被拒token会从统计里消失，掩盖拥堵专家。还应区分跳过专家计算与从序列删除token。
+
+原论文使用特定的均衡系数、分组和分发约定。本文的取整、同分选择与先到先接，都是明确的教学选择，不是所有路由器的统一规范。学习型路由仍需任务损失评估、利用率测量和系统性溢出检查。本例验证语义与固定f梯度，没有训练Switch模型，也没有测量网络通信。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 六token、三专家、容量系数一，每个容量是多少？
+
+**答案1：** 二。总预留容量虽等于六，分配不均仍会让某个专家溢出。
+
+2. 本例专家贡献被跳过后，什么进入下一层？
+
+**答案2：** 原残差x，没有专家加项。
+
+3. 均衡损失一能证明分配均匀吗？
+
+**答案3：** 不能。均匀概率行加确定性同分选择，可能把全部token发给一个专家，仍得到该值。
+
+4. 为什么对辅助损失求导时固定f？
+
+**答案4：** 硬argmax计数不可微，所示训练代理对概率均值P求导。
+
+<h2 id="research">来源与延伸</h2>
+
+Switch物理4—6页定义保留门控幅值、容量、残差绕过及f/P辅助损失；GShard物理6—7页展示不同的分组top-2设计。六token轨迹、均匀同分反例和导数测试均为原创。回看[混合专家](/zh/wiki/mixture-of-experts/)，区分完整softmax加权与入选集合重新归一化。

@@ -1,0 +1,135 @@
+---
+{"topic":"state-space-models","locale":"zh","title":"状态空间模型：一份记忆，两种算法","description":"推导递推与卷积等价，保留分块状态，并计算对角零阶保持离散化。","kind":"concept","level":"intermediate","sources":["structured-state-spaces-s4-v3","mamba-2023-v1"],"version":1,"review":"checked","reviewRecord":"state-space-models","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+累计和能概括一段历史，而不保存每个旧输入。状态空间模型将这个想法推广：每个输入更新一个隐藏向量，再从向量读出输出；不同坐标可以用不同速度保留信息。
+
+这一名称涵盖很广，也包括带噪声和隐藏状态估计的模型。本篇研究确定性的线性时不变序列层。[S4](https://arxiv.org/pdf/2111.00396v3)第2节解释连续、递推和卷积表示如何连接。我们先直接验证这种联系，再到[Mamba](/zh/wiki/mamba/)中加入依赖输入的选择机制。
+
+<h2 id="theory">定义与推导</h2>
+
+连续线性系统含状态h、标量输入u和标量输出y。零阶保持假定每段长度Δ内输入不变，在这个假设下得到精确状态转移：
+
+$$
+\dot h=A_c h+B_c u,\qquad y=Ch+Du,\qquad
+\bar A=e^{\Delta A_c},\quad
+\bar B=\int_0^\Delta e^{\tau A_c}B_c\,d\tau.
+$$
+
+积分写法不需要假定Ac可逆。对对角坐标a，非零时输入系数为(exp(aΔ)−1)/a，a=0时为Δ；程序用expm1避免相近数相减。不同离散化会产生不同转移：S4背景使用双线性规则，[Mamba预备知识](https://arxiv.org/pdf/2312.00752v1)式4展示零阶保持，不能把它们悄悄互换。
+
+离散矩阵选定后，序列层为：
+
+$$
+h_t=\bar A h_{t-1}+\bar B u_t,\qquad y_t=Ch_t+Du_t.
+$$
+
+h₋₁表示尚未消费u₀的状态。反复代入递推，得到：
+
+$$
+y_t=C\bar A^{t+1}h_{-1}+\sum_{\ell=0}^{t}K_\ell u_{t-\ell},\qquad
+K_\ell=C\bar A^\ell\bar B+D\mathbf1[\ell=0].
+$$
+
+初始状态为零时，这是固定核的因果非循环卷积。非零初态还要加第一项；如果把新块当成零初态直接卷积，会丢掉历史。D是输入到输出的直连项，只改变核的零延迟位置。
+
+有限维固定系统的谱半径小于一时，无输入状态影响渐近衰减，但不保证每个中间范数都下降，尤其对非正规矩阵。本例对角转移为0.5、0.8；连续特征值为零则离散成一，可以充当积分器，所以不是每个状态坐标都会遗忘。
+
+<h2 id="implementation">动手计算</h2>
+
+完整的Python 3.12 / NumPy 1.26.4程序使用两个状态坐标、八个输入及D=0.1直连系数，分别计算递推、直接卷积和补零FFT卷积，再将序列分成两块。
+
+```python
+import numpy as np
+
+A = np.array([.5,.8]); B = np.array([1.,.5]); C = np.array([1.,-1.]); D = .1
+
+
+def scan(inputs, state=None):
+    u = np.asarray(inputs,dtype=float); h = np.zeros(2) if state is None else np.array(state,dtype=float,copy=True)
+    if u.ndim != 1 or not 1 <= len(u) <= 64 or h.shape != (2,) or not np.isfinite(np.r_[u,h]).all():
+        raise ValueError('Use 1 to 64 finite inputs and a two-coordinate state.')
+    output = []
+    for value in u:
+        h = A*h+B*value
+        output.append(float(C@h+D*value))
+    return np.array(output),h
+
+
+def impulse_kernel(length):
+    if type(length) is not int or not 1 <= length <= 64:
+        raise ValueError('Kernel length must be an integer from 1 to 64.')
+    result = np.array([C@(A**lag*B) for lag in range(length)])
+    result[0] += D
+    return result
+
+
+def fft_convolution(inputs,kernel):
+    size = len(inputs)+len(kernel)-1
+    padded = 1 << (size-1).bit_length()
+    result = np.fft.irfft(np.fft.rfft(inputs,padded)*np.fft.rfft(kernel,padded),padded)
+    return result[:len(inputs)]
+
+
+def zoh_diagonal(a,b,step):
+    a,b = np.asarray(a,dtype=float),np.asarray(b,dtype=float)
+    if a.ndim != 1 or a.shape != b.shape or not 1 <= a.size <= 8 or not np.isfinite(np.r_[a,b,step]).all() or not 0 < step <= 1:
+        raise ValueError('Use matching finite diagonal coefficients and a step in (0,1].')
+    scaled = a*step; abar = np.exp(scaled)
+    factor = np.full_like(a,step); np.divide(np.expm1(scaled),a,out=factor,where=a!=0)
+    return abar,factor*b
+
+
+if __name__ == '__main__':
+    u = np.array([1.,0,2,-1,0,.5,0,1]); y,state = scan(u); k = impulse_kernel(len(u))
+    direct = np.convolve(u,k)[:len(u)]; fast = fft_convolution(u,k)
+    first, saved = scan(u[:4]); second,_ = scan(u[4:],saved); reset,_ = scan(u[4:])
+    print('kernel first four',k[:4].round(9).tolist(),'output',y.round(9).tolist())
+    print('recurrence / direct discrepancy',float(np.max(np.abs(y-direct))),'FFT discrepancy',float(np.max(np.abs(y-fast))))
+    print('chunk restore discrepancy',float(np.max(np.abs(np.r_[first,second]-y))),'reset discrepancy',round(float(np.max(np.abs(reset-y[4:]))),9))
+    abar,bbar = zoh_diagonal([-1.,0.],[1.,2.],.5)
+    print('ZOH diagonal A',abar.round(9).tolist(),'B',bbar.round(9).tolist())
+```
+
+实际输出：
+
+```text
+kernel first four [0.6, 0.1, -0.07, -0.131] output [0.6, 0.1, 1.13, -0.531, -0.3823, -0.02459, -0.219047, 0.3450749]
+recurrence / direct discrepancy 1.1102230246251565e-16 FFT discrepancy 1.3877787807814457e-16
+chunk restore discrepancy 0.0 reset discrepancy 0.3823
+ZOH diagonal A [0.60653066, 1.0] B [0.39346934, 1.0]
+```
+
+核的前四项为(0.6,0.1,−0.07,−0.131)，两个衰减状态分量组合成带符号响应。两种卷积与递推在浮点精度内一致，恢复分块状态则精确一致；重置会让第二块出现最大0.3823的差异。
+
+N维稠密状态每token更新成本O(N²)，本文对角例子为O(N)。流式推理除固定参数外只需当前状态。T长核与输入的直接卷积成本O(T²)，核已知后的FFT卷积为O(T log T)；补零至少达到完整线性卷积长度，才能避免循环绕回。高效生成长结构化核是S4处理的问题之一，本例两维状态没有解决任意规模的情况。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+固定核等价要求转移与读出固定且线性。依赖输入的系数、非线性状态更新或参数变化，一般会让同一个卷积核不再适用。固定状态也是压缩瓶颈，用N个数表示历史，并不保证能完美恢复每个过去token。
+
+还应区分确定性序列层与概率状态估计器；加入过程噪声、观测噪声或滤波后验，需要额外假设与算法。小例子的脉冲响应或稳定转移，都不能证明训练模型能学好长程任务。S4提出特定结构化参数化，本文刻意采用很小的对角例子。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 直连系数D出现在哪个核项？
+
+**答案1：** 只在零延迟项，因为Duₜ直接影响当前输出。
+
+2. 把新块从零状态开始，会漏掉什么？
+
+**答案2：** 前一块最终隐藏状态携带的历史贡献。
+
+3. 连续a=0、b=2、Δ=0.5，离散系数是多少？
+
+**答案3：** Abar=1、Bbar=1；使用积分极限，不能除以零。
+
+4. FFT为什么要补到超过输入长度？
+
+**答案4：** 未充分补零的离散频谱相乘得到循环卷积，会把核尾部绕回早期输出。
+
+<h2 id="research">来源与延伸</h2>
+
+S4物理3—4页给出状态模型、双线性离散化及递推/卷积推导；Mamba物理第3页给出零阶保持替代。带符号双状态核、分块恢复检查和对角积分极限均为原创计算。继续阅读[Mamba](/zh/wiki/mamba/)：其选择性递推不再对应一个独立于输入的固定卷积核。

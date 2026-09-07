@@ -1,3 +1,13 @@
+# 当前续做：第7批32/50
+
+全站332主题/664正文、627来源、82事件。高效架构、MoE、专家路由、SSM、Mamba、GNN、GCN、GAT八题已出版。原稿、程序、实际输出、测试及三组双语图的数据保留。下一组按docs/batches/007.json索引32起推进，尚未核读/写作，不提前计数。
+
+本轮/tmp/aiwiki_007d_common.py、write_007d_*.py、prepare_007d.py、stage_007d.py、preserve_007d.py、record_007d.py供适配，不可重跑已冻结/集成步骤。图生成器plot-sequence-graphs.py。实际核读了Mamba-2和2026-03-16提交的Mamba-3；初代扫描例子仍明确自身范围，不能称最新系列完整实现。
+
+工作树/tmp/ai-wiki-recovery-20260906；原Desktop旧文件访问问题不重试、不覆盖。先核实git及当前提交云端headSha结果，见docs/QA.md。Git空白检查排除自动SVG，避免大量生成路径尾空格输出。继续按固定Humanizer规范写具体算例，不以模板填充或目录项冒充完整文章。
+
+以下保留此前记录：
+
 # 当前续做：第7批24/50
 
 全站324主题/648正文。Mixup、CutMix、SAM、损失曲面、双下降、NTK、彩票假说、NAS八题已出版。完整原稿、程序、输出、测试和三组双语图表数据保留。下一组为efficient-architectures、mixture-of-experts、expert-routing、state-space-models、mamba、graph-neural-networks、graph-convolutions、graph-attention（docs/batches/007.json索引24起）。尚未核读/写作，不提前计入完成。

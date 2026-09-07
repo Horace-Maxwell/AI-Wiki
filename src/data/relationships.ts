@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "graph-attention": ["graph-neural-networks", "softmax"],
+  "graph-convolutions": ["graph-neural-networks", "matrix-multiplication"],
+  "graph-neural-networks": ["data-structures", "matrix-multiplication"],
+  "mamba": ["state-space-models"],
+  "state-space-models": ["matrix-multiplication", "eigenvalues", "convolution"],
+  "expert-routing": ["mixture-of-experts", "softmax"],
+  "mixture-of-experts": ["softmax", "backpropagation"],
+  "efficient-architectures": ["convolution", "basis-rank"],
   "neural-architecture-search": ["hyperparameter-search", "backpropagation"],
   "lottery-ticket": ["backpropagation", "initialization"],
   "neural-tangent-kernel": ["jacobian", "eigenvalues", "backpropagation"],
@@ -324,6 +332,23 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["graph-attention", "attention"],
+  ["graph-convolutions", "state-space-models"],
+  ["graph-convolutions", "graph-attention"],
+  ["graph-neural-networks", "graph-attention"],
+  ["graph-neural-networks", "graph-convolutions"],
+  ["mamba", "parallel-computing"],
+  ["mamba", "transformer"],
+  ["mamba", "rnn"],
+  ["state-space-models", "kalman-filter"],
+  ["state-space-models", "rnn"],
+  ["state-space-models", "mamba"],
+  ["expert-routing", "data-parallelism"],
+  ["expert-routing", "distributed-training"],
+  ["mixture-of-experts", "deep-ensembles"],
+  ["mixture-of-experts", "expert-routing"],
+  ["efficient-architectures", "pruning"],
+  ["efficient-architectures", "neural-architecture-search"],
   ["neural-architecture-search", "population-based-training"],
   ["lottery-ticket", "pruning"],
   ["lottery-ticket", "neural-architecture-search"],
