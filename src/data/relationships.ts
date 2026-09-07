@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "connectionism": [],
+  "second-ai-winter": [],
+  "lisp-machines": [],
+  "fifth-generation": [],
+  "expert-systems-boom": [],
+  "first-ai-winter": [],
   "lighthill": [],
   "alpac": [],
   "mycin": [],
@@ -384,6 +390,23 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["connectionism", "hebb-history"],
+  ["connectionism", "backpropagation"],
+  ["connectionism", "distributed-representations"],
+  ["second-ai-winter", "connectionism"],
+  ["second-ai-winter", "fifth-generation"],
+  ["second-ai-winter", "expert-systems-boom"],
+  ["lisp-machines", "second-ai-winter"],
+  ["lisp-machines", "lisp-history"],
+  ["fifth-generation", "lisp-machines"],
+  ["fifth-generation", "parallel-computing"],
+  ["fifth-generation", "prolog"],
+  ["expert-systems-boom", "model-evaluation"],
+  ["expert-systems-boom", "mycin"],
+  ["expert-systems-boom", "dendral"],
+  ["first-ai-winter", "expert-systems-boom"],
+  ["first-ai-winter", "lighthill"],
+  ["first-ai-winter", "alpac"],
   ["lighthill", "shakey"],
   ["lighthill", "heuristic-search"],
   ["alpac", "lighthill"],

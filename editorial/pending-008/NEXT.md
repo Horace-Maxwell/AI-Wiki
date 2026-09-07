@@ -1,3 +1,15 @@
+# 第8批40/50：继续统计学习与现代AI里程碑
+
+当前390主题/780正文、732来源、119历史事件；356个Python正文程序不变。新增六题：first-ai-winter、expert-systems-boom、fifth-generation、lisp-machines、second-ai-winter、connectionism。每题6节、4组双语练习，两张原创手算/追踪表。全版尚缺610主题、181事件、200实质论文导读及深化；第8批余10题。
+
+下一组按docs/batches/008.json：statistical-turn、deep-blue、imagenet-history、alexnet-history、deep-learning-revival、watson-history、alphago-history、transformer-history、foundation-models-history、chatgpt-history。尚未检索写作；工程/模型原理已有正文，历史主题重点是原论文条件、机构贡献、同期工作、采用与争议，避免重写同一算法凑数。
+
+工作目录/tmp/ai-wiki-recovery-20260906；预览4323、静态4322。作者/tmp/aiwiki_author_008f_1.py至6.py，polish、stage、record脚本均已执行，不重跑冻结/集成。原稿在editorial/pending-008各主题；正式导航与SHA审校另存。原Desktop目录不可覆盖，Advice Taker第2版纠错继续保留。
+
+关键证据边界：XCON1987原页824核图，6200规则/20000部件/约50%年变更，生产自1980-01；满意表现不等于易维护。FGCS主项目/后续使用财年，1994报告的1995-03结束仍是预测；KLIC单机实际发布1993-11与1993通讯计划不同。Lisp备忘录514的原型没有完整垃圾回收器；全文通过标注增补的转录核读，CMU扫描仅1页。Ida2002为参与者回顾，Symbolics日期只说1990之后，不补精确日。PDP42页扫描按指定页OCR并核标题，反向传播4页PDF混有邻文，排除邻文。Fodor–Pylyshyn仅核出版方摘要摘段，不声称全文；详见研究记录。
+
+以下保留此前记录：
+
 # 第8批34/50：继续专家系统产业史与低谷
 
 当前384主题/768正文、723来源、111历史事件；356个Python正文程序不变。新增ALPAC与Lighthill两题，每题6节、4组双语练习、明确来源核读范围与AI作者检查。全版尚缺616主题、189事件、200实质论文导读及深化；第8批余16题。

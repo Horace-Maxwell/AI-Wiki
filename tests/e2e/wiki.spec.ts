@@ -3217,3 +3217,51 @@ test('policy histories distinguish recommendations, dates and teaching examples'
   await expect(page).toHaveURL(/\/zh\/wiki\/alpac\/$/);
   expect(errors).toEqual([]);
 });
+
+
+test('industry histories preserve bilingual boundaries, teaching tables and dated evidence', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string,string][] = [["first-ai-winter", "总额下降，分项变化仍须分别检查"], ["expert-systems-boom", "表现满意，但不断增长的规则库越来越难修改"], ["fifth-generation", "已发布软件常依赖潜在用户没有的专门机器"], ["lisp-machines", "根S仍能到达共享尾部"], ["second-ai-winter", "正确完成任务本身不保证净收益为正"], ["connectionism", "该编码丢失了区分所需的角色信息"]];
+  for (const [slug, answer] of cases) {
+    await page.setViewportSize({width:1536,height:1024});
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await page.getByRole('radio',{name:answer,exact:true}).check();
+    await page.getByRole('button',{name:'检查答案',exact:true}).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await page.setViewportSize({width:390,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/zh/wiki/${slug}/$`));
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    if (slug==='lisp-machines'||slug==='fifth-generation') {
+      await expect(page.locator('.article-prose table tbody tr')).toHaveCount(3);
+      await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      await page.screenshot({path:`/tmp/ai-wiki-${slug}-mobile.png`});
+    }
+  }
+  for(const lang of ['zh','en']) {
+    await page.goto(`/${lang}/history/`);
+    for(const [id,date] of [['lisp-processor-memo-1979','1979-03'],['xcon-production-use-1980','1980-01'],['fgcs-followon-start-1993','1993-04'],['klic-sequential-release-1993','1993-11']]) {
+      await expect(page.locator(`#${id} [data-date-precision="month"]`)).toContainText(date);
+    }
+    await expect(page.locator('#pdp-volumes-1986')).toBeAttached();
+  }
+  await page.goto('/zh/');
+  await page.getByRole('button',{name:'搜索百科',exact:true}).click();
+  await page.getByRole('textbox',{name:'搜索词',exact:true}).fill('PDP');
+  await page.locator('.search-results a[href="/zh/wiki/connectionism/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/connectionism\/$/);
+  await page.goto('/en/');
+  await page.getByRole('button',{name:'Search encyclopedia',exact:true}).click();
+  await page.getByRole('textbox',{name:'Search query',exact:true}).fill('XCON');
+  await page.locator('.search-results a[href="/en/wiki/expert-systems-boom/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/expert-systems-boom\/$/);
+  expect(errors).toEqual([]);
+});
