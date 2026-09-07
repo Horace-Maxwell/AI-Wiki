@@ -1,21 +1,54 @@
 import type { Locale, TimelineEvent } from './types';
 
+/** Historical year numbering: -1 is 1 BCE; there is no year zero. */
+export function timelineYearLabel(year: number, locale: Locale): string {
+  return year < 0 ? (locale === 'zh' ? `公元前${-year}年` : `${-year} BCE`) : String(year);
+}
+
+export function timelineYearRangeLabel(start: number, end: number, locale: Locale): string {
+  if (start < 0 && end < 0)
+    return locale === 'zh' ? `公元前${-start}–${-end}年` : `${-start}–${-end} BCE`;
+  if (start < 0)
+    return `${timelineYearLabel(start, locale)}–${locale === 'zh' ? `公元${end}年` : `${end} CE`}`;
+  return `${start}–${end}`;
+}
+
+/** An approximate interval belongs to every decade it overlaps. */
+export function timelineMatchesEra(start: number, end: number, era: string): boolean {
+  if (!era) return true;
+  if (era === 'bce') return start < 0;
+  if (!/^\d+$/.test(era)) return false;
+  const decade = Number(era);
+  return start <= decade + 9 && end >= decade;
+}
+
+export function timelineEras(events: TimelineEvent[]): number[] {
+  const years = new Set<number>();
+  for (const event of events) {
+    const end = event.endYear ?? event.year;
+    if (end < 1) continue;
+    for (let year = Math.floor(Math.max(1, event.year) / 10) * 10; year <= end; year += 10)
+      years.add(year);
+  }
+  return [...years].sort((a, b) => a - b);
+}
+
 /** Preserve source precision: a known month never acquires an invented day. */
 export function timelineDateLabel(event: TimelineEvent, locale: Locale): string {
   const label = locale === 'zh'
     ? { year: '年', month: '月', day: '日', range: '年份区间' }
     : { year: 'year', month: 'month', day: 'day', range: 'year range' };
   const value = event.precision === 'range'
-    ? `${event.year}–${event.endYear}`
-    : event.date ?? String(event.year);
+    ? timelineYearRangeLabel(event.year, event.endYear!, locale)
+    : event.date ?? timelineYearLabel(event.year, locale);
   return `${value} · ${locale === 'zh' ? '精度' : 'Precision'}: ${label[event.precision]}`;
 }
 
 export function timelineDateIssue(event: TimelineEvent, cutoff: string): string | undefined {
   const lastYear = Number(cutoff.slice(0, 4));
-  if (!Number.isInteger(event.year) || event.year > lastYear) return 'invalid year';
+  if (!Number.isInteger(event.year) || event.year === 0 || event.year > lastYear) return 'invalid year';
   if (event.precision === 'range') {
-    if (event.date || !Number.isInteger(event.endYear) || event.endYear! < event.year || event.endYear! > lastYear)
+    if (event.date || !Number.isInteger(event.endYear) || event.endYear === 0 || event.endYear! < event.year || event.endYear! > lastYear)
       return 'invalid year range';
     return;
   }

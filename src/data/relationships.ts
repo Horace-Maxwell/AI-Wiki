@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "hebb-history": [],
+  "church-lambda-history": [],
+  "godel-incompleteness": [],
+  "hilbert-program": [],
+  "babbage-lovelace": [],
+  "leibniz-calculus": [],
+  "ancient-logic": [],
+  "representation-geometry": ["representation-learning", "svd"],
   "self-distillation": ["softmax", "cross-entropy", "dino"],
   "consistency-regularization": ["semi-supervised-learning", "ridge-regression", "jacobian"],
   "pseudo-labeling": ["semi-supervised-learning", "binary-cross-entropy"],
@@ -366,6 +374,25 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["hebb-history", "mcculloch-pitts"],
+  ["hebb-history", "representation-learning"],
+  ["hebb-history", "backpropagation"],
+  ["church-lambda-history", "turing-computability"],
+  ["godel-incompleteness", "turing-computability"],
+  ["godel-incompleteness", "church-lambda-history"],
+  ["hilbert-program", "church-lambda-history"],
+  ["hilbert-program", "godel-incompleteness"],
+  ["babbage-lovelace", "ai-origins"],
+  ["babbage-lovelace", "leibniz-calculus"],
+  ["babbage-lovelace", "turing-computability"],
+  ["leibniz-calculus", "turing-computability"],
+  ["leibniz-calculus", "hilbert-program"],
+  ["ancient-logic", "leibniz-calculus"],
+  ["ancient-logic", "first-order-logic"],
+  ["ancient-logic", "propositional-logic"],
+  ["representation-geometry", "multiview-learning"],
+  ["representation-geometry", "embedding-evaluation"],
+  ["representation-geometry", "linear-probes"],
   ["self-distillation", "knowledge-distillation"],
   ["consistency-regularization", "self-distillation"],
   ["consistency-regularization", "contractive-autoencoders"],

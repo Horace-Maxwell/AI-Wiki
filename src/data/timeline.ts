@@ -12,6 +12,18 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "cka-representation-comparison": ["learning"],
+  "bliss-lomo-potentiation": ["learning"],
+  "lomo-initial-potentiation": ["learning"],
+  "hebb-organization-book": ["learning"],
+  "church-rosser-conversion": ["foundations", "logic"],
+  "godel-incompleteness-paper": ["foundations", "logic"],
+  "hilbert-problem-two": ["foundations", "logic"],
+  "lovelace-notes-1843": ["foundations", "logic"],
+  "leibniz-binary-paper": ["foundations", "logic"],
+  "leibniz-gallois-characteristic": ["foundations", "logic"],
+  "later-mohist-dialectics": ["foundations", "logic"],
+  "aristotle-syllogistic": ["foundations", "logic"],
   "mteb-preprint-2022": ["learning", "language", "evaluation"],
   "dinov3-preprint-2025": ["learning", "vision"],
   "mamba3-preprint-2026": ["learning", "language"],
@@ -94,8 +106,21 @@ type Row = [
   string[],
   TimelineEvent['category'],
   string?,
+  number?,
 ];
 const rows: Row[] = [
+  [2019, "cka-representation-comparison", "CKA研究明确表示比较应保留的不变性", "CKA research makes invariances in representation comparison explicit", "Kornblith等在2019年论文中比较表示相似度，分析可逆线性不变性的高维局限。有限样本上的几何相似不等于语义或因果机制相同。", "Kornblith and colleagues compare representation similarities in 2019 and analyze high-dimensional limits of invertible-linear invariance. Geometric similarity on finite samples does not establish semantic or causal identity.", ["representation-geometry"], ["cka-kornblith-2019"], "research"],
+  [1973, "bliss-lomo-potentiation", "Bliss 与 Lømo 报告麻醉兔持久增强实验", "Bliss and Lømo report potentiation experiments in anaesthetized rabbits", "1973年论文报告特定刺激协议下的群体响应持久变化，并区分突触传递和兴奋性解释；这不直接证明所有记忆机制。", "The 1973 paper reports lasting changes in population responses under a specified stimulation protocol and distinguishes transmission from excitability explanations. It does not directly establish every mechanism of memory.", ["hebb-history"], ["bliss-lomo-potentiation-1973"], "research"],
+  [1966, "lomo-initial-potentiation", "Lømo 观察到持久增强的初步现象", "Lømo observes preliminary long-lasting potentiation", "日期来自Lømo在2003年的参与者回忆：1966年麻醉兔穿通路刺激后的响应变化。初步观察与1973年完整论文分开记录。", "The year comes from Lømo’s 2003 participant recollection of response changes after perforant-path stimulation in anaesthetized rabbits in 1966. The preliminary observation is distinct from the full 1973 paper.", ["hebb-history"], ["lomo-discovery-ltp-2003"], "research"],
+  [1949, "hebb-organization-book", "Hebb 出版《行为的组织》", "Hebb publishes The Organization of Behavior", "1949年原书提出连接作用变化、细胞集群与活动序列的解释框架。突触假说不是一条在原段落中已经写成的定量权重更新公式。", "The 1949 book proposes an explanatory framework of changing connection effectiveness, cell assemblies and activity sequences. The synaptic postulate is not a quantitative weight-update equation printed in that passage.", ["hebb-history"], ["hebb-organization-1949-excerpt"], "ideas"],
+  [1936, "church-rosser-conversion", "Church 与 Rosser 发表转换性质论文", "Church and Rosser publish properties of conversion", "刊于1936年5月的论文研究转换与正规形唯一性。文末取消变量出现限制后，强终止结论不再成立，不能把合流性说成任意路径都终止。", "Published in the May 1936 issue, the paper studies conversion and normal-form uniqueness. Removing the occurrence restriction in its final discussion invalidates the stronger termination result; confluence is not termination of every path.", ["church-lambda-history"], ["church-rosser-conversion-1936"], "research", "1936-05"],
+  [1931, "godel-incompleteness-paper", "哥德尔发表不完备性论文", "Gödel publishes his incompleteness paper", "记录1931年原论文。命题VI的omega一致性与命题XI的内部一致性限制均有明确系统条件；不等于所有形式系统都无用或人类必定胜过机器。", "This dates the 1931 original paper. Proposition VI’s omega-consistency and Proposition XI’s internal-consistency limitation have explicit system conditions; neither says all formal systems are useless or humans necessarily outperform machines.", ["godel-incompleteness", "hilbert-program"], ["godel-undecidable-1931-meltzer"], "research"],
+  [1900, "hilbert-problem-two", "希尔伯特提出算术公理一致性问题", "Hilbert poses the consistency problem for arithmetical axioms", "1900年巴黎演讲的第二问题要求证明算术公理不导出矛盾；链接为1902年英文刊本。后来的有穷主义纲领仍有发展过程。", "The second problem in the 1900 Paris lecture asks for a proof that arithmetical axioms yield no contradiction; the linked English publication is from 1902. The later finitary program had a further history of development.", ["hilbert-program"], ["hilbert-problems-1900-1902", "zach-hilbert-program-2024"], "ideas"],
+  [1843, "lovelace-notes-1843", "Lovelace 发表分析机译文与笔记", "Lovelace publishes her translation and Notes on the Analytical Engine", "1843年英文译文附有关于操作、工作变量与伯努利数方案的笔记。Menabrea 是意大利人，原文用法语；发表操作方案不等于分析机实际运行。", "The 1843 English publication includes Notes on operations, working variables and a Bernoulli-number scheme. Menabrea was Italian and the source text was French; publishing a scheme does not establish historical execution.", ["babbage-lovelace"], ["menabrea-lovelace-1843", "chm-babbage-history"], "research"],
+  [1703, "leibniz-binary-paper", "莱布尼茨发表二进制算术说明", "Leibniz publishes his explanation of binary arithmetic", "以1703年原作年份记录，不混同2007年英文翻译草稿。零一位值算术与作者对中国卦象的历史解释须分别评价。", "The date refers to the 1703 original, not the 2007 English draft translation. Positional binary arithmetic and the author’s historical interpretation of Chinese figures require separate evaluation.", ["leibniz-calculus"], ["leibniz-binary-1703"], "research"],
+  [1678, "leibniz-gallois-characteristic", "莱布尼茨向 Gallois 说明通用符号语言设想", "Leibniz explains the characteristic to Gallois", "信件日期为1678年12月19日。莱布尼茨把符号与发现、判断和定义联系起来，同时保留依赖经验的问题；不是已完成的通用推理机器。", "The letter is dated 19 December 1678. Leibniz connects notation with discovery, judgment and definitions while retaining questions dependent on experience; it describes no completed universal reasoning machine.", ["leibniz-calculus"], ["leibniz-gallois-1678"], "ideas", "1678-12-19"],
+  [-400, "later-mohist-dialectics", "后期墨家讨论名称、区别与类推", "Later Mohists examine names, distinctions and analogies", "用公元前四至三世纪的宽区间容纳不确定编纂年代；Fraser 的估计更集中于四世纪晚期至三世纪中期。传世《小取》不能仅因收于《墨子》就署为墨翟亲笔。", "This broad fourth-to-third-century BCE interval accommodates uncertain compilation; Fraser’s estimate is narrower, late fourth to mid-third century. Inclusion of the received Xiaoqu in Mozi does not establish Mo Di’s personal authorship.", ["ancient-logic"], ["mohist-lesser-selection", "fraser-mohist-canons-2024"], "ideas", undefined, -201],
+  [-400, "aristotle-syllogistic", "亚里士多德研究三段论", "Aristotle studies syllogistic inference", "以公元前四世纪为宽年代区间记录《前分析篇》的推理研究，不宣称具体成书年份。有效形式、词项关系与存在性约定需要分开阅读。", "A broad fourth-century BCE interval locates the Prior Analytics without claiming an exact composition year. Inferential form, term relations and existence conventions need separate attention.", ["ancient-logic"], ["aristotle-prior-analytics-book1"], "ideas", undefined, -301],
   [2022, "mteb-preprint-2022", "MTEB 首版预印本提交", "MTEB first preprint submitted", "arXiv 首版提交于2022年10月13日。MTEB 将文本嵌入放到分类、聚类、检索等不同任务中评估，提醒读者单一任务成绩不能概括全部用途。此日期指论文提交，不是当前榜单或软件版本。", "The first arXiv version was submitted on 13 October 2022. MTEB evaluates text embeddings across tasks such as classification, clustering and retrieval, illustrating why one task score cannot summarize every use. This dates the paper submission, not a current leaderboard or software version.", ["embedding-evaluation", "representation-learning"], ["mteb-2022-v1"], "research", "2022-10-13"],
   [2025, "dinov3-preprint-2025", "DINOv3 首版预印本提交", "DINOv3 first preprint submitted", "arXiv 记录首版于2025年8月13日提交。报告提出 Gram anchoring，应对长时间训练中稠密特征退化，并介绍规模化视觉表示训练。这是预印本提交日期，不代表代码或产品的发布日期。", "arXiv records the first submission on 13 August 2025. The report introduces Gram anchoring to address dense-feature degradation during long training and describes scaled visual representation training. This is a preprint submission date, not a code or product launch.", ["dino", "self-distillation", "representation-learning"], ["dinov3-2025-v1"], "research", "2025-08-13"],
   [2026, "mamba3-preprint-2026", "Mamba-3首版预印本提交", "Mamba-3 first preprint submitted", "arXiv记录首版于2026年3月16日提交。论文结合指数梯形离散化、复值状态更新及多输入多输出结构，改进状态空间序列建模；此日期指预印本提交，不是代码或产品发布。", "arXiv records the first submission on 16 March 2026. The paper combines exponential-trapezoidal discretization, complex-valued state updates and a multiple-input multiple-output structure for sequence modeling. This is a preprint submission date, not a code or product launch.", ["mamba", "state-space-models", "efficient-architectures"], ["mamba3-2026-v1"], "research", "2026-03-16"],
@@ -307,7 +332,7 @@ const rows: Row[] = [
   ],
 ];
 export const timeline: TimelineEvent[] = rows.map<TimelineEvent>(
-  ([year, id, zh, en, dz, de, topics, sources, category, date]) => ({
+  ([year, id, zh, en, dz, de, topics, sources, category, date, endYear]) => ({
     id,
     year,
     title: { zh, en },
@@ -316,7 +341,8 @@ export const timeline: TimelineEvent[] = rows.map<TimelineEvent>(
     sources,
     directions: eventDirections[id],
     category,
-    precision: date ? (date.length === 7 ? 'month' : 'day') : 'year',
+    precision: endYear !== undefined ? 'range' : date ? (date.length === 7 ? 'month' : 'day') : 'year',
+    ...(endYear !== undefined ? { endYear } : {}),
     ...(date ? { date } : {}),
   }),
 ).sort((a, b) => a.year - b.year || (a.date ?? String(a.year)).localeCompare(b.date ?? String(b.year)));

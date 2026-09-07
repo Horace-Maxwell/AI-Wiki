@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { timeline } from '../../src/data/timeline';
 
 async function expectHistory(page: Page, decade: number, direction?: string, category?: string) {
-  const expected = timeline.filter(event => event.year >= decade && event.year < decade + 10 &&
+  const expected = timeline.filter(event => (event.endYear ?? event.year) >= decade && event.year < decade + 10 &&
     (!direction || event.directions.some(value => value === direction)) &&
     (!category || event.category === category)).map(event => event.id).sort();
   await expect.poll(() => page.locator('.history-entry:visible').evaluateAll(nodes => nodes.map(node => node.id).sort())).toEqual(expected);
@@ -1426,6 +1426,66 @@ test('representation audits, multi-view and semi-supervised experiments preserve
   await expect(page.locator('#mteb-preprint-2022 [data-date-precision="day"]')).toHaveText('2022-10-13 · Precision: day');
   await page.locator('#mteb-preprint-2022 a[href="/en/wiki/embedding-evaluation/"]').click();
   await expect(page).toHaveURL(/\/en\/wiki\/embedding-evaluation\/$/);
+  expect(errors).toEqual([]);
+});
+
+test('thought history and representation geometry preserve bilingual reading and BCE chronology', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string, string, number][] = [["representation-geometry", "中心化列都张成了整个相同的样本子空间", 3], ["ancient-logic", "全称陈述为真，但不能推出存在性", 0], ["leibniz-calculus", "事实前提，以及规则是否适用于情境", 0], ["babbage-lovelace", "她考虑了对适当表示的非数值关系进行操作", 0], ["hilbert-program", "该推导遵循指定公理与规则", 0], ["godel-incompleteness", "不矛盾，形式系统已经改变", 0], ["church-lambda-history", "它们除束缚变量重命名外相同", 0], ["hebb-history", "指定刺激协议下记录响应的持久变化", 0]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({width:1536,height:1024});
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio',{name:answer,exact:true}).check();
+    await page.getByRole('button',{name:'检查答案',exact:true}).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.locator('[data-language-switch]').click();
+    await page.setViewportSize({width:390,height:844});
+    await page.locator('.article-prose h2').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    if(slug==='representation-geometry') {
+      const chart=page.locator('.article-prose figure img');
+      await chart.scrollIntoViewIfNeeded();
+      await expect.poll(()=>chart.evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true);
+      await page.screenshot({path:'/tmp/ai-wiki-representation-geometry-mobile.png'});
+    }
+    if(slug==='church-lambda-history') await page.screenshot({path:'/tmp/ai-wiki-church-history-mobile.png'});
+    await expect(page.locator('astro-error-overlay,.katex-error')).toHaveCount(0);
+  }
+  await page.setViewportSize({width:1536,height:1024});
+  await page.goto('/zh/history/');
+  await page.getByLabel('年代筛选').selectOption('bce');
+  await expect(page.locator('.history-entry:visible')).toHaveCount(2);
+  await expect(page.locator('#aristotle-syllogistic [data-date-precision="range"]')).toHaveText('公元前400–301年 · 精度: 年份区间');
+  await expect(page.locator('#later-mohist-dialectics [data-date-precision="range"]')).toHaveText('公元前400–201年 · 精度: 年份区间');
+  await page.getByLabel('事件类型',{exact:true}).selectOption('research');
+  await expect(page.locator('#history-empty')).toBeVisible();
+  await page.getByLabel('事件类型',{exact:true}).selectOption('ideas');
+  await page.getByLabel('技术方向',{exact:true}).selectOption('logic');
+  await expect(page.locator('.history-entry:visible')).toHaveCount(2);
+  await page.screenshot({path:'/tmp/ai-wiki-bce-history-desktop.png'});
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('#aristotle-syllogistic').scrollIntoViewIfNeeded();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.screenshot({path:'/tmp/ai-wiki-bce-history-mobile.png'});
+  await page.locator('#aristotle-syllogistic h2 a').click();
+  await expect(page).toHaveURL(/#aristotle-syllogistic$/);
+  await page.goto('/en/history/#aristotle-syllogistic');
+  await page.getByLabel('Filter by era').selectOption('bce');
+  await expect(page.locator('#aristotle-syllogistic [data-date-precision="range"]')).toHaveText('400–301 BCE · Precision: year range');
+  await page.locator('#aristotle-syllogistic a[href="/en/wiki/ancient-logic/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/ancient-logic\/$/);
+  await page.goto('/zh/');
+  await page.getByRole('button',{name:'搜索百科',exact:true}).click();
+  await page.getByRole('textbox',{name:'搜索词',exact:true}).fill('CKA');
+  await page.locator('.search-results a[href="/zh/wiki/representation-geometry/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/representation-geometry\/$/);
   expect(errors).toEqual([]);
 });
 

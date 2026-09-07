@@ -1,3 +1,17 @@
+# 第8批24/50：转入早期AI系统
+
+当前374主题/748完整正文、697来源、96事件、356已执行Python示例；第8批24已写/24 AI检查/0待复核/26待写。新8题是表示几何与7篇思想史，见docs/research/008-thought-history.md。历史篇没有虚列程序，1个算法篇4项真实测试。
+
+下一组：logic-theorist、general-problem-solver、lisp-history、advice-taker、eliza、shakey、dendral、mycin。尚未检索写作；历史与系统篇按问题、同期贡献、原文证据、局限与实际运行状态组织。全版仍缺626主题、204历史记录、200实质论文导读及深化。不要将参考资料卡计为导读。
+
+脚本/tmp/aiwiki_008c_common.py、author_008c_1.py至8.py、stage_008c.py、timeline_008c.py、browser_008c.py、record_008c.py和preserve_008c.py可供适配；冻结/集成不要重跑。历史helper不创建空代码；新类型history与正文6锚点兼容。表示几何负对照采用交换前两行，原六点中心对称，倒序恰好等距不能当作应降分对照。图由editorial/pending-008/plot-representation-geometry.py再生。
+
+时间线支持BCE与range：内部-1=公元前1年，没有年0；两条古代记录用宽世纪区间，不冒充精确成书年。区间加入所有相交年代，BCE单独筛选。新来源访问/审校日期2026-09-07，旧来源/旧正文/旧审校对象不动。Church–Rosser原页482明确解除出现限制后定理2失效，勿误说所有路径终止。Leibniz译文从公开SPA文本常量核读，2007binary草稿不是新版书译。Hebb原文不是后世eta*x*y公式；1949假说、1966回忆中的观察、1973麻醉兔实验证据分开。
+
+工作树/tmp/ai-wiki-recovery-20260906，实时4323、静态测试4322，原Desktop目录不要重试覆盖。Git推送后精确匹配headSha和CI结果；保全基准取最新已完成提交。Git空白检查排除生成SVG，固定300事件目标不变。
+
+以下保留上一组记录：
+
 # 第8批16/50：下一组进入思想前史
 
 全站366主题/732正文、679来源、84事件，355个正文Python程序已执行。新增8题见本目录：表示坍塌、线性探针、嵌入评测、多视图、聚类自监督、伪标签、一致性、自蒸馏。冻结原稿/程序/输出/4测试/SHA保留，正式MDX及图依赖绑定SHA。检查为单AI作者技术核验。
