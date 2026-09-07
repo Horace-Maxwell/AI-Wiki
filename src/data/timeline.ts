@@ -12,6 +12,10 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "lean4-system-description-2021": ["logic", "search"],
+  "finite-sketch-synthesis-2006": ["logic", "search"],
+  "pddl21-jair-publication-2003": ["search", "logic"],
+  "muggleton-ilp-paper-1991": ["logic", "learning"],
   "whitney-aaron-exhibition-2024": ["vision", "generation"],
   "whisper-research-preprint-2022": ["language", "learning"],
   "latent-diffusion-first-preprint-2021": ["vision", "generation"],
@@ -214,6 +218,10 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2021, "lean4-system-description-2021", "Lean4系统说明介绍可扩展证明器", "The Lean4 system description presents an extensible prover", "2021年系统论文记录Lean4的可扩展语言和证明设施，并讨论较小可信内核；本文Python检查器不是Lean实现。", "The2021 system paper describes Lean4 extensibility and proof infrastructure, including a relatively small trusted kernel. The article’s Python checker is not Lean.", ["automated-theorem-proving"], ["lean4-system-description-2021"], "research"],
+  [2006, "finite-sketch-synthesis-2006", "SKETCH论文连接合成与反例验证", "The SKETCH paper connects synthesis and counterexample verification", "ASPLOS2006论文对有限程序提出草图完成及合成—验证循环；输入与执行次数均有界，不推广为任意程序总可合成。", "The ASPLOS2006 paper presents sketch completion and a synthesize-verify loop for finite programs with bounded input and execution. It does not establish universal synthesis of arbitrary programs.", ["program-synthesis"], ["solar-lezama-sketch-2006"], "research"],
+  [2003, "pddl21-jair-publication-2003", "PDDL2.1论文发表时间与资源语义", "The PDDL2.1 paper publishes temporal and resource semantics", "JAIR题头为2003年12月，论文说明时间/数值扩展、持续动作和并发计划验证；与2002竞赛和收稿记录分开。", "The JAIR header dates publication to December2003. The paper specifies temporal/numeric extensions, durative actions and concurrent-plan validation, distinct from2002 competition and submission.", ["temporal-planning", "pddl"], ["fox-long-pddl21-2003"], "research", "2003-12"],
+  [1991, "muggleton-ilp-paper-1991", "Muggleton系统讨论归纳逻辑编程", "Muggleton examines inductive logic programming", "1991年论文连接逻辑编程、学习与背景知识；1990年11月30日是收稿日期，不能与出版年混同。", "The1991 paper connects logic programming, learning and background knowledge. Received30November1990 is distinct from the publication year.", ["inductive-logic-programming"], ["muggleton-ilp-1991"], "research"],
   [2024, "whitney-aaron-exhibition-2024", "Whitney开幕AARON专题展览", "The Whitney opens its AARON exhibition", "官网记录展期为2月3日至5月19日，展示程序、绘图装置与作品的人机分工；不采用所有AI艺术的普遍最早主张。", "The museum records February 3–May 19, exhibiting software, drawing devices and works. The record is not used to assert universal earliest priority for all AI art.", ["ai-art-history"], ["whitney-aaron-exhibition-2024"], "society", "2024-02-03"],
   [2022, "whisper-research-preprint-2022", "Whisper研究论文提交", "The Whisper research paper is submitted", "12月6日提交记录与摘要报告68万小时多语言多任务监督；不把训练小时数当错误率，也不当成软件首次发布日期。", "The December 6 record and abstract report 680,000 hours of multilingual multitask supervision. Training hours are not an error rate or the software’s first release date.", ["speech-recognition-history"], ["whisper-paper-2022-abstract"], "research", "2022-12-06"],
   [2021, "latent-diffusion-first-preprint-2021", "潜扩散论文首稿提交", "The latent-diffusion paper is first submitted", "首稿为12月20日，v2与CVPR记录在2022年。采用摘要中的潜空间及条件输入机制，不把论文日期当后来产品发布日期。", "First submission is December 20; v2 and CVPR records are in 2022. The abstract supports latent-space and conditioning mechanisms, not a later product release date.", ["ai-art-history", "latent-diffusion"], ["rombach-latent-diffusion-abstract"], "research", "2021-12-20"],

@@ -1497,7 +1497,7 @@ test('early AI systems preserve bilingual evidence, evaluation denominators and 
     await page.setViewportSize({width:1536,height:1024});
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
-    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await expect(page.locator('.article-prose pre[data-language="python"] code')).toHaveCount(0);
     await page.getByRole('radio',{name:answer,exact:true}).check();
     await page.getByRole('button',{name:'检查答案',exact:true}).click();
     await expect(page.getByRole('status')).toContainText('答对了');
@@ -3227,7 +3227,7 @@ test('industry histories preserve bilingual boundaries, teaching tables and date
     await page.setViewportSize({width:1536,height:1024});
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
-    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await expect(page.locator('.article-prose pre[data-language="python"] code')).toHaveCount(0);
     await page.getByRole('radio',{name:answer,exact:true}).check();
     await page.getByRole('button',{name:'检查答案',exact:true}).click();
     await expect(page.getByRole('status')).toContainText('答对了');
@@ -3274,7 +3274,7 @@ test('modern milestone histories preserve bilingual boundaries, teaching tables 
     await page.setViewportSize({width:1536,height:1024});
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
-    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await expect(page.locator('.article-prose pre[data-language="python"] code')).toHaveCount(0);
     await page.getByRole('radio',{name:answer,exact:true}).check();
     await page.getByRole('button',{name:'检查答案',exact:true}).click();
     await expect(page.getByRole('status')).toContainText('答对了');
@@ -3321,7 +3321,7 @@ test('final batch-eight histories preserve bilingual boundaries, teaching tables
     await page.setViewportSize({width:1536,height:1024});
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
-    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await expect(page.locator('.article-prose pre[data-language="python"] code')).toHaveCount(0);
     await page.getByRole('radio',{name:answer,exact:true}).check();
     await page.getByRole('button',{name:'检查答案',exact:true}).click();
     await expect(page.getByRole('status')).toContainText('答对了');
@@ -3368,7 +3368,7 @@ test('batch-nine institutions histories preserve bilingual boundaries, teaching 
     await page.setViewportSize({width:1536,height:1024});
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
-    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await expect(page.locator('.article-prose pre[data-language="python"] code')).toHaveCount(0);
     await page.getByRole('radio',{name:answer,exact:true}).check();
     await page.getByRole('button',{name:'检查答案',exact:true}).click();
     await expect(page.getByRole('status')).toContainText('答对了');
@@ -3414,7 +3414,7 @@ test('batch-nine debates preserve bilingual boundaries, teaching tables and date
     await page.setViewportSize({width:1536,height:1024});
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
-    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await expect(page.locator('.article-prose pre[data-language="python"] code')).toHaveCount(0);
     await page.getByRole('radio',{name:answer,exact:true}).check();
     await page.getByRole('button',{name:'检查答案',exact:true}).click();
     await expect(page.getByRole('status')).toContainText('答对了');
@@ -3459,7 +3459,7 @@ test('batch-nine biographies preserve bilingual boundaries, teaching tables and 
     await page.setViewportSize({width:1536,height:1024});
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
-    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await expect(page.locator('.article-prose pre[data-language="python"] code')).toHaveCount(0);
     await page.getByRole('radio',{name:answer,exact:true}).check();
     await page.getByRole('button',{name:'检查答案',exact:true}).click();
     await expect(page.getByRole('status')).toContainText('答对了');
@@ -3503,7 +3503,7 @@ test('batch-nine modern researchers preserve bilingual boundaries, teaching tabl
     await page.setViewportSize({width:1536,height:1024});
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
-    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await expect(page.locator('.article-prose pre[data-language="python"] code')).toHaveCount(0);
     await page.getByRole('radio',{name:answer,exact:true}).check();
     await page.getByRole('button',{name:'检查答案',exact:true}).click();
     await expect(page.getByRole('status')).toContainText('答对了');
@@ -3548,7 +3548,7 @@ test('batch-nine research institutions preserve bilingual boundaries, teaching t
     await page.setViewportSize({width:1536,height:1024});
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
-    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await expect(page.locator('.article-prose pre[data-language="python"] code')).toHaveCount(0);
     await page.getByRole('radio',{name:answer,exact:true}).check();
     await page.getByRole('button',{name:'检查答案',exact:true}).click();
     await expect(page.getByRole('status')).toContainText('答对了');
@@ -3593,7 +3593,7 @@ test('batch-nine field histories preserve bilingual boundaries, teaching tables 
     await page.setViewportSize({width:1536,height:1024});
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
-    await expect(page.locator('.article-prose pre code.language-python')).toHaveCount(0);
+    await expect(page.locator('.article-prose pre[data-language="python"] code')).toHaveCount(0);
     await page.getByRole('radio',{name:answer,exact:true}).check();
     await page.getByRole('button',{name:'检查答案',exact:true}).click();
     await expect(page.getByRole('status')).toContainText('答对了');
@@ -3627,5 +3627,65 @@ test('batch-nine field histories preserve bilingual boundaries, teaching tables 
   await page.getByRole('textbox',{name:'Search query',exact:true}).fill('source criticism');
   await page.locator('.search-results a[href="/en/wiki/ai-historical-method/"]').click();
   await expect(page).toHaveURL(/\/en\/wiki\/ai-historical-method\/$/);
+  expect(errors).toEqual([]);
+});
+
+
+test('batch-nine symbolic algorithms preserve checked programs, bilingual formulas and scoped evidence', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const cases: [string,string,number][] = [["temporal-planning", "7", 3], ["automated-theorem-proving", "q或非q", 2], ["program-synthesis", "该有界语法内没有程序符合声明域", 2], ["inductive-logic-programming", "28", 2], ["common-sense-reasoning", "在声明模型中仍然未知", 2]];
+  for (const [slug, answer, formulas] of cases) {
+    await page.setViewportSize({width:1536,height:1024});
+    await page.goto(`/zh/wiki/${slug}/`);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+    await page.getByRole('radio',{name:answer,exact:true}).check();
+    await page.getByRole('button',{name:'检查答案',exact:true}).click();
+    await expect(page.getByRole('status')).toContainText('答对了');
+    for (const locale of ['zh','en']) {
+      const pre = page.locator('.article-prose pre[data-language="python"]');
+      await expect(pre).toHaveCount(1);
+      const displayed = await pre.locator('code').textContent();
+      await page.evaluate(() => {
+        Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+          writeText: async (text:string) => { (window as Window & {__copiedCode?:string}).__copiedCode=text; }
+        }});
+      });
+      await pre.getByRole('button',{name:locale==='zh'?'复制':'Copy',exact:true}).click();
+      await expect(pre.getByRole('button')).toHaveText(locale==='zh'?'已复制':'Copied');
+      expect(await page.evaluate(() => (window as Window & {__copiedCode?:string}).__copiedCode)).toBe(displayed);
+      await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
+      if (locale==='zh') {
+        await page.locator('[data-language-switch]').click();
+        await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
+      }
+    }
+    await page.setViewportSize({width:390,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/zh/wiki/${slug}/$`));
+    await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.screenshot({path:`/tmp/ai-wiki-${slug}-mobile.png`});
+    await page.locator('.article-prose pre[data-language="python"]').scrollIntoViewIfNeeded();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+  }
+  for(const locale of ['zh','en']) {
+    await page.goto(`/${locale}/history/`);
+    await expect(page.locator('#pddl21-jair-publication-2003 [data-date-precision="month"]')).toContainText('2003-12');
+    await expect(page.locator('#finite-sketch-synthesis-2006 [data-date-precision="year"]')).toContainText('2006');
+  }
+  await page.goto('/zh/');
+  await page.getByRole('button',{name:'搜索百科',exact:true}).click();
+  await page.getByRole('textbox',{name:'搜索词',exact:true}).fill('CEGIS');
+  await page.locator('.search-results a[href="/zh/wiki/program-synthesis/"]').click();
+  await expect(page).toHaveURL(/\/zh\/wiki\/program-synthesis\/$/);
+  await page.goto('/en/');
+  await page.getByRole('button',{name:'Search encyclopedia',exact:true}).click();
+  await page.getByRole('textbox',{name:'Search query',exact:true}).fill('ILP');
+  await page.locator('.search-results a[href="/en/wiki/inductive-logic-programming/"]').click();
+  await expect(page).toHaveURL(/\/en\/wiki\/inductive-logic-programming\/$/);
   expect(errors).toEqual([]);
 });

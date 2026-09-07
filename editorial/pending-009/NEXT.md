@@ -1,3 +1,17 @@
+# 第9批38/50：符号算法五题完成
+
+当前438主题/876正文、824来源、205事件、361Python程序；历史卷75和符号卷60均有双语正文及范围明确的AI检查。全版还缺562主题、95事件、200实质论文导读与深化；不宣称专家独立复核或完整版。
+
+下一组按009批清单剩12视觉题：image-formation、image-filtering、edges-corners、sift、hog、optical-flow、image-classification、lenet、alexnet、vgg、inception、resnet。下一组未写；SIFT可复用已读2004原作者稿1–2页但算法与实验需补读，AlexNet/LeCun已有历史来源不能当完整实现核查。
+
+本组009g五作者、修正、prepare/stage/integrate/finalize/record已执行，不要重跑覆盖冻结稿。准备脚本初次语法错误，旧阶段在下一题ID失败前复制了时间规划原稿；原复制整体保存在editorial/pending-009/preflight-009g，正式正文当时未合入。修正阶段为整组预检后再写入，实际冻结目录保存程序、stdout、测试、双语稿和SHA。详见docs/research/009-symbolic-planning-and-learning.md。
+
+代码复核修正了时间规划的错误前置开始值检查、合成器迭代器例子的校验绕过、归结搜索O(C²n²)复杂度。38测试实际通过；命题真值表512个CNF、ILP512个小图等独立参照在测试中。E2E复制使用浏览器内clipboard替身检查双语按钮与完整代码载荷，不声称操作系统剪贴板验收。旧历史Python选择器改为真实Shiki data-language属性。
+
+先按AGENTS.md和docs/governance索引续做；恢复检出/tmp/ai-wiki-recovery-20260906，实时4323/静态4322，复用既有标签。check/build串行，最终构建后链接/E2E；新文章若开发缓存404，仅确认自身进程后刷新。前一提交464ee1858240e5d7a7047a0ae2a02c58f633c8ac的完整CI34131088687已success；新提交查自己的CI。AdviceTaker纠错、旧正文/冻结稿/来源/图/审校均保留。
+
+以下保留先前记录：
+
 # 第9批33/50：领域历史与研究方法五题完成
 
 当前433主题/866正文、816来源、201事件；历史卷75题均有双语正文，356Python程序未变。全版还缺567主题、99事件、200实质论文导读及深化。完成计数仍不等于独立专家审校；整版未完成。

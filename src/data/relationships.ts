@@ -2,6 +2,11 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "common-sense-reasoning": ["propositional-logic"],
+  "inductive-logic-programming": ["first-order-logic", "forward-chaining"],
+  "program-synthesis": ["state-spaces", "propositional-logic"],
+  "automated-theorem-proving": ["propositional-logic", "resolution"],
+  "temporal-planning": ["classical-planning", "constraint-satisfaction"],
   "ai-historical-method": [],
   "ai-art-history": [],
   "computer-vision-history": [],
@@ -433,6 +438,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["common-sense-reasoning", "ontologies"],
+  ["common-sense-reasoning", "frame-problem-history"],
+  ["common-sense-reasoning", "default-logic"],
+  ["inductive-logic-programming", "automated-theorem-proving"],
+  ["program-synthesis", "sat"],
+  ["program-synthesis", "inductive-logic-programming"],
+  ["automated-theorem-proving", "program-synthesis"],
+  ["automated-theorem-proving", "sat"],
+  ["temporal-planning", "constraint-satisfaction"],
+  ["temporal-planning", "pddl"],
   ["ai-historical-method", "cmu-ai"],
   ["ai-historical-method", "computer-vision-history"],
   ["ai-historical-method", "ai-origins"],
