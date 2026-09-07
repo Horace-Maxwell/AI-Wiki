@@ -1,0 +1,119 @@
+---
+{"topic":"capsule-networks","locale":"zh","title":"胶囊网络：让一致的预测汇到一起","description":"计算按一致性路由，检查softmax轴与压缩函数，并区分胶囊长度和校准概率。","kind":"concept","level":"intermediate","sources":["dynamic-routing-capsules-2017-v2","transforming-autoencoders-2011"],"version":1,"review":"checked","reviewRecord":"capsule-networks","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+检测器可以报告“这里有眼睛”，更丰富的检测器还可以描述位置与朝向。胶囊将多个输出组织成向量，尝试描述某个实体及其实例状态。低层胶囊随后预测可能的上层整体，例如人脸，并比较各自预测是否一致。
+
+[Transforming Auto-encoders](https://www.cs.toronto.edu/~hinton/absps/transauto6.pdf)通过变换图像对发展这种表示想法；[Dynamic Routing Between Capsules](https://arxiv.org/pdf/1710.09829v2)给出迭代一致性机制。本文用显式固定投票计算路由，例子中没有暗藏训练好的图像网络或姿态表示。
+
+<h2 id="theory">定义与推导</h2>
+
+低层胶囊i输出向量uᵢ，可学习变换Wᵢⱼ将其转成对上层胶囊j的预测。本路由示例直接提供这些预测，也叫投票：
+
+$$
+\widehat u_{j|i}=W_{ij}u_i,\qquad
+c_{ij}=\frac{e^{b_{ij}}}{\sum_k e^{b_{ik}}},\qquad s_j=\sum_i c_{ij}\widehat u_{j|i}.
+$$
+
+softmax对每个低层胶囊i的候选父胶囊j进行。每个低层在父节点之间分配总量一，而不是为每个父节点归一化输入子节点。数组布局为低层×上层×维度。路由logit初始为零，所以最初均匀分配。
+
+用squash压缩父节点总和，再按一致性更新logit：
+
+$$
+v_j=\frac{\|s_j\|^2}{1+\|s_j\|^2}\frac{s_j}{\|s_j\|},\quad v_j=0\text{ if }s_j=0,\qquad
+b_{ij}\leftarrow b_{ij}+\widehat u_{j|i}^{\top}v_j.
+$$
+
+输入和长度为r时，输出长度是r²/(1+r²)，有限r下始终小于一；非零输入方向保留，零输入单独定义以避免除零。一致性是点积，因此同时依赖方向和向量长度。
+
+每轮根据累计logit重算系数、求和、压缩。我们省略最后一次logit更新，因为后续没有轮次读取它，返回向量与原算法相同。路由迭代是在单次输入中推断分配，不是对变换矩阵做梯度下降训练。
+
+论文另用基于长度的分类间隔损失：
+
+$$
+L=\sum_k\left[T_k\max(0,0.9-\|v_k\|)^2+
+0.5(1-T_k)\max(0,\|v_k\|-0.1)^2\right].
+$$
+
+Tₖ表示类别k是否存在。例子只有一个正标签，独立类别项也可支持多个实体同时存在。各类别长度不要求和为一，把它作为存在分数也不证明概率已经校准。间隔损失还不同于路由softmax：前者评价输出，后者将低层胶囊分配给父胶囊。
+
+<figure style={{margin:"24px 0"}}>
+<img src="/examples/structure-and-representations/capsule-networks/zh.svg" alt="三个已给低层投票的实际路由系数。每条曲线是一行分给父胶囊0的份额，剩余份额给父胶囊1。连线连接离散轮次，不表示梯度训练步。" width="700" height="500" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+<figcaption>三个已给低层投票的实际路由系数。每条曲线是一行分给父胶囊0的份额，剩余份额给父胶囊1。连线连接离散轮次，不表示梯度训练步。</figcaption>
+</figure>
+
+<h2 id="implementation">动手计算</h2>
+
+完整Python 3.12 / NumPy 1.26.4计算：
+
+```python
+import numpy as np
+
+
+def squash(s):
+    s=np.asarray(s,dtype=float);norm=np.linalg.norm(s,axis=-1,keepdims=True)
+    scale=np.divide(norm,1+norm**2,out=np.zeros_like(norm),where=norm>0)
+    return scale*s
+
+
+def route(votes,rounds=3):
+    u=np.asarray(votes,dtype=float)
+    if u.ndim != 3 or not all(1 <= n <= 8 for n in u.shape) or not np.isfinite(u).all() or np.max(np.abs(u))>10 or type(rounds) is not int or not 1 <= rounds <= 8:
+        raise ValueError('Use bounded lower-by-upper-by-dimension votes and 1..8 rounds.')
+    logits=np.zeros(u.shape[:2]);trace=[]
+    for step in range(rounds):
+        probability=np.exp(logits-logits.max(axis=1,keepdims=True));probability/=probability.sum(axis=1,keepdims=True)
+        output=squash(np.sum(probability[:,:,None]*u,axis=0));trace.append(probability.copy())
+        if step+1<rounds:logits+=np.sum(u*output[None,:,:],axis=2)
+    return output,probability,trace
+
+
+def margin_loss(output,label):
+    length=np.linalg.norm(output,axis=1);positive=np.arange(len(length))==label
+    return float(np.sum(positive*np.maximum(.9-length,0)**2+.5*(~positive)*np.maximum(length-.1,0)**2))
+
+
+def example():return np.array([[[1.,0],[0,.2]],[[.8,.1],[0,-.2]],[[.9,-.1],[.1,0]]])
+
+
+if __name__ == '__main__':
+    for rounds in (1,3):
+        v,c,_=route(example(),rounds);print('rounds',rounds,'couplings',c.round(9).tolist(),'lengths',np.linalg.norm(v,axis=1).round(9).tolist(),'label-0 margin loss',round(margin_loss(v,0),9))
+    print('squash zero / (3,4)',squash(np.array([[0.,0],[3,4]])).round(9).tolist())
+```
+
+实际输出：
+
+三个低层对父胶囊0的投票主要同向。一轮后其长度约0.64570，三轮后约0.81585，收到的系数约为0.80158、0.75340、0.77838。它们不和为一，因为归一化沿每个低层的父节点选择进行。父胶囊1收到的小投票方向不一致，大多抵消。
+
+本例类别0间隔损失下降，但路由不保证对任意输入单调最小化该损失；这里没有训练参数。I个低层、J个父节点、D维投票、R轮，路由成本O(RIJD)，保存O(IJD)投票及logit；用完整可学习矩阵产生投票还需额外成本。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+输出是向量，不代表它自动编码姿态；投票一致也不自动建立几何等变性。这些性质取决于表示、变换与训练数据。本文固定投票只检查路由机制。
+
+大幅度投票可能主导一致性，重复路由增加计算；零投票或相互冲突会让父节点缺乏证据。比较胶囊架构时，应在匹配训练与评测条件下设置强的简单基线；历史论文的具体结果不意味着它普遍优于卷积或注意力。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 路由softmax沿哪个轴？
+
+**答案1：** 对每个低层胶囊，沿上层候选轴，故每个低层行和为一。
+
+2. squash如何处理(3,4)？
+
+**答案2：** 输入长度五，结果(15/26,20/26)，长度25/26。
+
+3. 代码为何省略最后一次一致性更新？
+
+**答案3：** 没有后续softmax使用这些logit，返回胶囊不变。
+
+4. 输出长度组成已校准类别分布吗？
+
+**答案4：** 没有，它们不必和为一，校准也不是squash自带的性质。
+
+<h2 id="research">来源与延伸</h2>
+
+Sabour等人物理2—3页给出squash、投票、路由softmax、流程1与间隔损失。较早变换自编码器论文物理1—2页解释向量实例参数与变换对监督。本文数值投票原创。可比较具有显式对称证明的[等变网络](/zh/wiki/equivariant-networks/)，以及采用另一种路由含义的[混合专家](/zh/wiki/mixture-of-experts/)。

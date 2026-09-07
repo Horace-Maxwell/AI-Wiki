@@ -1,3 +1,13 @@
+# 当前续做：第7批40/50
+
+全站340主题/680正文、641来源、82事件。消息传递、等变网络、神经ODE、胶囊网络、神经能量、表示学习、分布式表示、自编码器八题已出版。下一组按docs/batches/007.json索引40起：去噪/稀疏/收缩自编码器、对比学习、InfoNCE、SimCLR、MoCo、BYOL、SimSiam、Barlow Twins。尚未核读写作，不提前计数。
+
+本轮/tmp/aiwiki_007e_common.py、write_007e_*.py、prepare_007e.py、stage_007e.py、preserve_007e.py、record_007e.py供适配，不可重跑已冻结/集成步骤。生成器plot-structure-representations.py及实际计算数据已保留。新消息传递篇专注可学习距离滤波与批次隔离，区别于GNN总论；AE是线性秩一训练、略高于精确PCA界，不能写成已达到精确最优。
+
+显式工作树/tmp/ai-wiki-recovery-20260906；原Desktop旧文件访问问题不重试不覆盖。先核实git和当前提交云端headSha结果，见docs/QA.md。排除自动SVG的Git尾空格检查；更新文档时用具体计数字段，不要把固定目标300事件随当前主题数量递增。
+
+以下保留此前记录：
+
 # 当前续做：第7批32/50
 
 全站332主题/664正文、627来源、82事件。高效架构、MoE、专家路由、SSM、Mamba、GNN、GCN、GAT八题已出版。原稿、程序、实际输出、测试及三组双语图的数据保留。下一组按docs/batches/007.json索引32起推进，尚未核读/写作，不提前计数。

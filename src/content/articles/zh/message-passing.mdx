@@ -1,0 +1,115 @@
+---
+{"topic":"message-passing","locale":"zh","title":"消息传递网络：让边上的计算学起来","description":"训练连续神经边滤波器，对七个参数求导，并确保批处理中的图不会相互串消息。","kind":"concept","level":"intermediate","sources":["neural-message-passing-2017","schnet-2017-v2"],"version":1,"review":"checked","reviewRecord":"message-passing","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+图神经网络总论已经介绍共享消息和置换对称。本篇进一步解决两个具体问题：边的几何如何改变消息？多个图放进同一训练批次，怎样避免被拼成一张图？
+
+[Gilmer等人](https://proceedings.mlr.press/v70/gilmer17a/gilmer17a.pdf)定义可学习的消息、更新和读出函数；[SchNet](https://arxiv.org/pdf/1706.08566v2)为不规则位置上的对象设计连续滤波器。本文原创一个以距离平方为输入、含两个隐藏单元的滤波器，在一个小图上训练参数，专门检查边上的计算；不作为分子基准或完整SchNet复现。
+
+<h2 id="theory">定义与推导</h2>
+
+每个节点有坐标xᵢ、标量特征hᵢ和图ID Bᵢ。同图内使用除自身外的所有有向对。二元向量a、b、v与标量c组成七个可训练参数：
+
+$$
+z_{ij}=\|x_i-x_j\|^2,\quad w_\theta(z)=v^\top\tanh(az+b)+c,\qquad
+h'_i=h_i+\sum_{j\ne i,\ B_j=B_i}h_jw_\theta(z_{ij}).
+$$
+
+所有消息读取旧h，因此同步更新；自身项只加一次。距离平方在平移、旋转、反射下不变，所以标量滤波器也不变；缩放距离通常会改变它。滤波器可以为负，不是注意力概率。
+
+固定图后，经tanh对滤波器求导：
+
+$$
+\frac{\partial w}{\partial a_k}=v_k(1-u_k^2)z,\quad
+\frac{\partial w}{\partial b_k}=v_k(1-u_k^2),\quad
+\frac{\partial w}{\partial v_k}=u_k,\quad \frac{\partial w}{\partial c}=1,\quad u=\tanh(az+b).
+$$
+
+实现按a、b、v、c排列参数，在每个接收节点累加七维导数。再用求和读出与标量平方误差目标：
+
+$$
+g=\sum_i h'_i,\quad L=\tfrac12(g-y)^2,\qquad
+\nabla_\theta L=(g-y)\sum_i\sum_{j\ne i,\ B_j=B_i}h_j\nabla_\theta w_\theta(z_{ij}).
+$$
+
+这说明训练信号如何进入每条有向边，本质仍是链式法则，不是另起一套图学习算法。更丰富的MPNN可以让消息依赖发送端、接收端与边属性，使用向量特征、重复多层并选择其他读出。
+
+批处理必须保留图划分。拼接坐标和特征，仅在边不越过图ID时才安全。两个三节点完全有向图共有十二条消息，不是三十条；Bᵢ=Bⱼ条件隐含了块对角邻接。若目标属于各图，读出也必须分图计算，不能将整个批次直接求和。
+
+<h2 id="implementation">动手计算</h2>
+
+运行完整Python 3.12 / NumPy 1.26.4程序：
+
+```python
+import numpy as np
+
+
+def example():
+    return np.array([[0.,0],[1,0],[1,2]]),np.array([1.,2.,-1.]),np.array([.3,-.2,.1,.4,.5,-.6,.05])
+
+
+def pass_messages(position,features,theta,batch=None):
+    x,h,t = [np.asarray(a,dtype=float) for a in (position,features,theta)]
+    if x.ndim != 2 or not 1 <= len(x) <= 12 or h.shape != (len(x),) or t.shape != (7,) or not all(np.isfinite(a).all() for a in (x,h,t)):
+        raise ValueError('Use small finite coordinates, scalar node features and seven filter parameters.')
+    group = np.zeros(len(x),dtype=int) if batch is None else np.asarray(batch)
+    if group.shape != (len(x),):raise ValueError('One graph ID per node is required.')
+    out = h.copy(); jac = np.zeros((len(x),7)); edges=0
+    for i in range(len(x)):
+        for j in range(len(x)):
+            if i==j or group[i]!=group[j]:continue
+            d2 = float(np.sum((x[i]-x[j])**2)); hidden = np.tanh(t[:2]*d2+t[2:4]); weight = hidden@t[4:6]+t[6]
+            out[i] += h[j]*weight
+            local = np.r_[t[4:6]*(1-hidden**2)*d2,t[4:6]*(1-hidden**2),hidden,1.]
+            jac[i] += h[j]*local; edges+=1
+    return out,jac,edges
+
+
+def loss_grad(theta,target=1.5):
+    x,h,_ = example();out,jac,_ = pass_messages(x,h,theta);error=out.sum()-target
+    return .5*error**2,error*jac.sum(axis=0)
+
+
+if __name__ == '__main__':
+    x,h,t=example();out,jac,edges=pass_messages(x,h,t);print('node outputs',out.round(9).tolist(),'graph sum',round(float(out.sum()),9),'directed messages',edges)
+    grouped,_,count=pass_messages(np.concatenate([x,x+10]),np.r_[h,h],t,[0,0,0,1,1,1]);print('batched graph sums',[round(float(grouped[:3].sum()),9),round(float(grouped[3:].sum()),9)],'messages',count)
+    start=loss_grad(t)[0]
+    for _ in range(60):loss,grad=loss_grad(t);t-=.01*grad
+    print('filter training loss',round(start,9),round(loss_grad(t)[0],9))
+```
+
+实际输出：
+
+原图读出为3.073478824。复制图并将第二份整体平移十，两个读出仍相同，消息数恰好翻倍。步长0.01更新六十次后拟合演示目标1.5，最终损失保留九位小数显示为零。训练图只有一张，这只是梯度演示，没有留出泛化结论。
+
+隐藏滤波单元K个时，显式边表计算滤波需O(EK)，按此参照方式保存节点参数导数需O(NK)。本循环即使分批也会检查N²节点对；生产批处理应直接构造有效边。加深消息层数会扩大感受范围，同时增加成本，也可能累积数值或信息丢失问题。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+几何应表达任务真正需要的关系。只用距离的滤波器，仅凭标量输入无法区分镜像。固定邻域截断会在边出现或消失时引入不连续；滤波器连续，不等于不连续的建图规则也变平滑。
+
+学到的图和不自动成为物理上合理的能量，程序也未计算力。能量守恒需合适标量能量，并将力一致定义为其坐标负梯度。真正分子应用还要处理原子类型、单位、周期边界、数据划分和力标签。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 两个独立三节点完全图有多少有向消息？
+
+**答案1：** 十二，每图3×2；把六节点全连起来会错误产生三十。
+
+2. 滤波器为何可以为负？
+
+**答案2：** 它是没有softmax或正值约束的可学习消息系数，不是概率。
+
+3. 输出偏置c的导数是什么？
+
+**答案3：** 每个滤波器导数为一，图导数再对有效有向边累加发送节点特征。
+
+4. 拟合这一个目标证明分子预测准确吗？
+
+**答案4：** 没有，只检查训练计算；缺少分子数据、单位、力的一致性及独立评测。
+
+<h2 id="research">来源与延伸</h2>
+
+Gilmer物理2—3页定义MPNN框架；SchNet物理第3页第3节、式2定义连续滤波器乘邻居特征，第2页说明物理目标。本文双单元距离平方滤波器及批处理测试是独立教学计算。可继续读[等变网络](/zh/wiki/equivariant-networks/)，将坐标作为向量更新；一般对称性与表达力见[图神经网络](/zh/wiki/graph-neural-networks/)。

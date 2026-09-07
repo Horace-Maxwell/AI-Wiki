@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "autoencoders": ["pca", "chain-rule"],
+  "distributed-representations": ["linear-regression", "linear-transformations"],
+  "representation-learning": ["pca", "linear-regression"],
+  "energy-based-networks": ["softmax", "maximum-likelihood"],
+  "capsule-networks": ["softmax", "inner-products"],
+  "neural-odes": ["differential-equations", "chain-rule"],
+  "equivariant-networks": ["orthogonal-matrices", "graph-neural-networks"],
+  "message-passing": ["graph-neural-networks", "chain-rule"],
   "graph-attention": ["graph-neural-networks", "softmax"],
   "graph-convolutions": ["graph-neural-networks", "matrix-multiplication"],
   "graph-neural-networks": ["data-structures", "matrix-multiplication"],
@@ -332,6 +340,18 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["autoencoders", "denoising-autoencoders"],
+  ["distributed-representations", "word2vec"],
+  ["representation-learning", "autoencoders"],
+  ["representation-learning", "distributed-representations"],
+  ["energy-based-networks", "score-matching"],
+  ["energy-based-networks", "boltzmann-machines"],
+  ["capsule-networks", "mixture-of-experts"],
+  ["capsule-networks", "equivariant-networks"],
+  ["neural-odes", "resnet"],
+  ["neural-odes", "activation-checkpointing"],
+  ["message-passing", "graph-convolutions"],
+  ["message-passing", "equivariant-networks"],
   ["graph-attention", "attention"],
   ["graph-convolutions", "state-space-models"],
   ["graph-convolutions", "graph-attention"],

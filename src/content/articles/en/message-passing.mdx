@@ -1,0 +1,121 @@
+---
+{"topic":"message-passing","locale":"en","title":"Message-passing networks: learn the edge computation","description":"Train a continuous neural edge filter, differentiate all seven parameters and batch graphs without cross-graph messages.","kind":"concept","level":"intermediate","sources":["neural-message-passing-2017","schnet-2017-v2"],"version":1,"review":"checked","reviewRecord":"message-passing","reviewedAt":"2026-09-06","reviewMethod":"Codex single-AI-author technical check: primary-source scope, explicit assumptions, original calculations, independent mathematical references and bilingual tests; not independent human or second-agent review."}
+---
+
+<h2 id="intuition">Start with the problem</h2>
+
+The general graph-neural-network chapter introduced shared messages and permutation symmetry. Here the design question is narrower: how should an edge's geometry change the message, and how do several graphs share one training batch without becoming one graph?
+
+[Gilmer and colleagues](https://proceedings.mlr.press/v70/gilmer17a/gilmer17a.pdf) describe learned message, update and readout functions. [SchNet](https://arxiv.org/pdf/1706.08566v2) develops continuous filters for irregularly positioned objects. We build an original two-hidden-unit filter driven by squared distance, then train its parameters on one tiny graph. This isolates the edge computation; it is not a molecular benchmark or a reproduction of the complete SchNet architecture.
+
+<h2 id="theory">Definitions and derivation</h2>
+
+Each node has coordinates xᵢ, scalar feature hᵢ and graph ID Bᵢ. Within each graph we use every directed pair except self. Two-element vectors a,b,v and scalar c give seven trainable parameters:
+
+$$
+z_{ij}=\|x_i-x_j\|^2,\quad w_\theta(z)=v^\top\tanh(az+b)+c,\qquad
+h'_i=h_i+\sum_{j\ne i,\ B_j=B_i}h_jw_\theta(z_{ij}).
+$$
+
+All messages read the old h, so the update is synchronous. The self term is added once. Squared distance is unchanged by translation, rotation and reflection; therefore the scalar filter is invariant to those operations. Distance scaling is different and generally changes it. The filter can be negative and is not an attention probability.
+
+For a fixed graph, differentiate the filter through tanh:
+
+$$
+\frac{\partial w}{\partial a_k}=v_k(1-u_k^2)z,\quad
+\frac{\partial w}{\partial b_k}=v_k(1-u_k^2),\quad
+\frac{\partial w}{\partial v_k}=u_k,\quad \frac{\partial w}{\partial c}=1,\quad u=\tanh(az+b).
+$$
+
+The implementation orders parameters as a, b, v, c. It accumulates a seven-component derivative at each receiver. A sum readout and scalar squared-error target then yield:
+
+$$
+g=\sum_i h'_i,\quad L=\tfrac12(g-y)^2,\qquad
+\nabla_\theta L=(g-y)\sum_i\sum_{j\ne i,\ B_j=B_i}h_j\nabla_\theta w_\theta(z_{ij}).
+$$
+
+This shows exactly where the training signal enters every directed edge. It is an ordinary chain-rule calculation, not a separate learning algorithm for graphs. A richer MPNN can condition messages on sender, receiver and edge attributes, use vector features, repeat layers and apply another readout.
+
+Batching must preserve the graph partition. Concatenating coordinates and features is safe only if edges remain within graph IDs. For two three-node complete directed graphs there are twelve messages, not thirty. Their block-diagonal adjacency is implicit in the Bᵢ=Bⱼ condition. Sum readouts must also be computed per graph rather than across the whole batch when targets are graph-specific.
+
+<h2 id="implementation">Run the calculation</h2>
+
+Run the complete Python 3.12 / NumPy 1.26.4 program:
+
+```python
+import numpy as np
+
+
+def example():
+    return np.array([[0.,0],[1,0],[1,2]]),np.array([1.,2.,-1.]),np.array([.3,-.2,.1,.4,.5,-.6,.05])
+
+
+def pass_messages(position,features,theta,batch=None):
+    x,h,t = [np.asarray(a,dtype=float) for a in (position,features,theta)]
+    if x.ndim != 2 or not 1 <= len(x) <= 12 or h.shape != (len(x),) or t.shape != (7,) or not all(np.isfinite(a).all() for a in (x,h,t)):
+        raise ValueError('Use small finite coordinates, scalar node features and seven filter parameters.')
+    group = np.zeros(len(x),dtype=int) if batch is None else np.asarray(batch)
+    if group.shape != (len(x),):raise ValueError('One graph ID per node is required.')
+    out = h.copy(); jac = np.zeros((len(x),7)); edges=0
+    for i in range(len(x)):
+        for j in range(len(x)):
+            if i==j or group[i]!=group[j]:continue
+            d2 = float(np.sum((x[i]-x[j])**2)); hidden = np.tanh(t[:2]*d2+t[2:4]); weight = hidden@t[4:6]+t[6]
+            out[i] += h[j]*weight
+            local = np.r_[t[4:6]*(1-hidden**2)*d2,t[4:6]*(1-hidden**2),hidden,1.]
+            jac[i] += h[j]*local; edges+=1
+    return out,jac,edges
+
+
+def loss_grad(theta,target=1.5):
+    x,h,_ = example();out,jac,_ = pass_messages(x,h,theta);error=out.sum()-target
+    return .5*error**2,error*jac.sum(axis=0)
+
+
+if __name__ == '__main__':
+    x,h,t=example();out,jac,edges=pass_messages(x,h,t);print('node outputs',out.round(9).tolist(),'graph sum',round(float(out.sum()),9),'directed messages',edges)
+    grouped,_,count=pass_messages(np.concatenate([x,x+10]),np.r_[h,h],t,[0,0,0,1,1,1]);print('batched graph sums',[round(float(grouped[:3].sum()),9),round(float(grouped[3:].sum()),9)],'messages',count)
+    start=loss_grad(t)[0]
+    for _ in range(60):loss,grad=loss_grad(t);t-=.01*grad
+    print('filter training loss',round(start,9),round(loss_grad(t)[0],9))
+```
+
+Actual output:
+
+```text
+node outputs [0.410034561, 1.412718332, 1.250725931] graph sum 3.073478824 directed messages 6
+batched graph sums [3.073478824, 3.073478824] messages 12
+filter training loss 1.237917805 0.0
+```
+
+The original graph sum is 3.073478824. Duplicating the graph and translating the second copy by ten leaves both sums equal and exactly doubles the message count. Sixty updates of size 0.01 fit the illustrative target 1.5; the final loss rounds to zero at nine decimal places. There is only one training graph, so this is a gradient demonstration, with no held-out generalization claim.
+
+With K hidden filter units, an explicit edge list takes O(EK) filter work and O(NK) accumulated parameter-derivative storage in this reference style. Our loop checks all N² pairs, even for a partitioned batch; production batching should construct valid edges directly. Increasing message depth increases the receptive field but also cost, and may compound numerical or information-loss effects.
+
+<h2 id="limitations">When the method fails</h2>
+
+Geometry must encode the intended relationships. A distance-only filter cannot distinguish mirror images from scalar inputs alone. A fixed neighborhood cutoff can introduce discontinuities when edges appear or disappear; a smooth filter does not by itself smooth a discontinuous graph-construction rule.
+
+The learned graph sum is not automatically a physically valid energy, and this program does not compute forces. Energy conservation requires a suitable scalar energy and forces defined consistently as its negative coordinate gradient. Atom types, units, periodic boundaries, data splits and force labels would all need explicit treatment in a molecular application.
+
+<h2 id="exercises">Exercises with answers</h2>
+
+1. How many directed messages do two separate three-node complete graphs use?
+
+**Answer 1:** Twelve: each graph contributes 3×2. Connecting all six nodes would incorrectly create thirty.
+
+2. Why can the filter be negative?
+
+**Answer 2:** It is a learned message coefficient with no softmax or positivity constraint; it is not a probability.
+
+3. What is the derivative with respect to output bias c?
+
+**Answer 3:** Each filter derivative is one, then the graph derivative sums sender features over valid directed edges.
+
+4. Does fitting this one target establish molecular accuracy?
+
+**Answer 4:** No. It only checks the training computation; molecular data, units, force consistency and independent evaluation are absent.
+
+<h2 id="research">Sources and next steps</h2>
+
+Gilmer physical pages 2–3 define the MPNN framework. SchNet physical page 3, Section 3 and Equation 2, defines a continuous filter multiplying neighbor features; its physical page 2 states the physical goals. Our two-unit squared-distance filter and batch tests are separate teaching calculations. Continue with [equivariant networks](/en/wiki/equivariant-networks/) to update coordinates as vectors, and [graph neural networks](/en/wiki/graph-neural-networks/) for the general symmetry and expressivity discussion.

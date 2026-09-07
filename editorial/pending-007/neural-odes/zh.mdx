@@ -1,0 +1,120 @@
+---
+{"topic": "neural-odes", "locale": "zh", "title": "神经ODE：求解器也是计算的一部分", "description": "训练非线性连续深度模型，用解析解核对数值灵敏度，并检查反向重建为何有误差。", "kind": "concept", "level": "intermediate", "sources": ["neural-ode-2018-v5", "anode-2019-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">从问题出发</h2>
+
+残差层给输入加上一个学习到的增量。另一种做法是规定瞬时变化率，再让微分方程求解器把状态推进到终止时刻，这就是[神经常微分方程](https://arxiv.org/pdf/1806.07366v5)的核心构造。
+
+把层换成微分方程，并不会消除数值选择。步长、求解器阶数和梯度算法都影响实际程序。本文选择有解析解的单单元非线性向量场，让状态与参数灵敏度误差都能直接测量。
+
+<h2 id="theory">定义与推导</h2>
+
+神经ODE指定向量场fθ和初值；前向Euler用残差步近似连续动态：
+
+$$
+\dot h=f_\theta(h,t),\quad h(0)=h_0,\qquad
+h_{k+1}=h_k+\Delta t\,f_\theta(h_k,t_k).
+$$
+
+这一解释不意味着任意残差网络每层都使用同一向量场；神经ODE也可将时间作为输入。向量场需要足够正则才能定义良好解，本例固定有界θ时的tanh光滑且全局Lipschitz。
+
+取标量场fθ(h)=θ tanh h。沿轨迹对sinh h求导，得到cosh(h)·θ tanh(h)=θ sinh(h)，成为线性方程。解出后再反变换：
+
+$$
+\dot h=\theta\tanh h,\qquad h(t)=\operatorname{arsinh}(e^{\theta t}\sinh h_0),\qquad
+\partial_\theta h(t)=\frac{t e^{\theta t}\sinh h_0}{\sqrt{1+e^{2\theta t}\sinh^2h_0}}.
+$$
+
+h₀=0.4、θ=2、t=1时，精确状态为1.829479230，灵敏度为0.949775103。它确实是非线性向量场，只是可学习参数仅一个标量。
+
+训练时不直接利用解析解求导，而是把前向灵敏度s=∂h/∂θ与h一起积分：
+
+$$
+\dot s=\tanh h+\theta(1-\tanh^2h)s,\quad s(0)=0,\qquad
+L=\tfrac12(h(1)-y)^2,\quad \partial_\theta L=(h(1)-y)s(1).
+$$
+
+代码对两分量使用相同的四阶Runge–Kutta阶段。步序列固定时，这种灵敏度更新等价于对这些RK4操作关于θ求导，但仍是连续精确灵敏度的近似。自适应步长选择分支带来其他问题，不在此固定步长例子范围内。
+
+原论文讨论连续伴随：用向量场Jacobian的转置反向传播损失灵敏度，并积分参数贡献。参数很多时，它可能比前向灵敏度省计算。不过，数值反向解状态方程，不是前向求解器的代数逆。[ANODE](https://arxiv.org/pdf/1902.10298v1)分析重建不稳定，以及“对离散程序求导”与“将连续梯度离散化”的差别。检查点和重计算可用额外工作换取对应实际前向计算的梯度。本程序使用前向灵敏度，没有实现上述两个伴随框架。
+
+<h2 id="implementation">动手计算</h2>
+
+完整Python 3.12 / NumPy 1.26.4程序：
+
+```python
+import numpy as np
+
+
+def solve(theta,steps,initial=.4,method='rk4'):
+    if type(steps) is not int or not 1 <= steps <= 256 or not np.isfinite([theta,initial]).all() or abs(theta)>5 or abs(initial)>5 or method not in ('rk4','euler'):
+        raise ValueError('Use bounded finite parameters and 1..256 fixed steps.')
+    value=np.array([initial,0.]);dt=1/steps
+    def field(z):
+        h,s=z;t=np.tanh(h)
+        return np.array([theta*t,t+theta*(1-t*t)*s])
+    for _ in range(steps):
+        k1=field(value)
+        if method=='euler':value+=dt*k1
+        else:
+            k2=field(value+dt*k1/2);k3=field(value+dt*k2/2);k4=field(value+dt*k3)
+            value+=dt*(k1+2*k2+2*k3+k4)/6
+    return value
+
+
+def exact(theta,initial=.4):
+    v=np.exp(theta)*np.sinh(initial)
+    return np.array([np.arcsinh(v),v/np.sqrt(1+v*v)])
+
+
+def reverse_euler(theta,steps,terminal):
+    h=float(terminal)
+    for _ in range(steps):h-=theta*np.tanh(h)/steps
+    return h
+
+
+if __name__ == '__main__':
+    ref=exact(2.);print('exact state and sensitivity',ref.round(9).tolist())
+    for steps in (4,8,16):
+        value=solve(2.,steps);print('RK4 steps',steps,'state/sensitivity',value.round(9).tolist(),'max error',float(np.max(np.abs(value-ref))))
+    terminal=solve(2.,4,method='euler')[0];print('Euler reverse reconstruction',round(reverse_euler(2.,4,terminal),9),'true initial',.4)
+    theta=0.;loss0=.5*(solve(theta,16)[0]-2)**2
+    for _ in range(150):
+        state,s=solve(theta,16);theta-=.2*(state-2)*s
+    print('trained theta',round(theta,9),'loss',round(loss0,9),round(.5*(solve(theta,16)[0]-2)**2,12),'analytic target theta',round(float(np.log(np.sinh(2)/np.sinh(.4))),9))
+```
+
+实际输出：
+
+RK4步数从4增到8、16，状态/灵敏度最大误差约从4.80×10⁻⁴降到3.53×10⁻⁵、2.39×10⁻⁶。这是本光滑问题的实测误差，不是通用误差上界。四步前向Euler再四步反向，重建为0.227375176，而非0.4。
+
+用十六步RK4训练，目标状态二对应θ约2.178133910；精确连续目标参数约2.178132232。微小差别符合预期，因为优化器拟合的是数值模型。每个RK4步调用向量场四次，本例固定状态流式计算只需常数工作存储。前向灵敏度成本随参数数量增长，因此标量示例不证明大型网络可用常数内存训练。
+
+<h2 id="limitations">什么时候会失效</h2>
+
+刚性动态可能需要大量显式步，或更换求解器。容差影响成本，还可能改变决策边界附近的预测。用某求解器训练的模型，应在计划使用的推理设置下检查。
+
+连续时间也不会自动纳入新到达观测，必须规定观测更新或受控输入。满足唯一性条件时，同一固定ODE的轨迹不能在同一时刻的状态空间相交，这可能限制变换能力；增加状态维度会改变设置。把深度称为连续，并不会自动解决这些问题。
+
+<h2 id="exercises">练习与答案</h2>
+
+1. 如何推导精确解？
+
+**答案1：** 令v=sinh h，则v̇=θv，解得v(t)=exp(θt)sinh h₀，再取arsinh。
+
+2. RK4拟合θ为何与精确目标参数略不同？
+
+**答案2：** 有限步定义近似终态，训练优化的是该数值映射。
+
+3. 这里逆时间Euler步是前向Euler的逆吗？
+
+**答案3：** 不是，在后来的状态计算反向场，并不代数撤销每次前向更新。
+
+4. 向量场参数很多时需考虑什么？
+
+**答案4：** 前向灵敏度需为每个参数跟踪状态导数；伴随与检查点提供其他成本取舍。
+
+<h2 id="research">来源与延伸</h2>
+
+神经ODE物理2—3页讨论连续伴随求导和计算取舍；ANODE物理第1、3页说明重建及梯度一致性问题。本文tanh解析解、RK4灵敏度与Euler反例为独立推导教学案例。可继续读[微分方程](/zh/wiki/differential-equations/)与[激活检查点](/zh/wiki/activation-checkpointing/)。
