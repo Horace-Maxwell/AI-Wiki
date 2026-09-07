@@ -1,0 +1,124 @@
+---
+{"topic": "sift", "locale": "zh", "title": "SIFT特征", "description": "构造128维梯度描述子，分清归一化能保证什么，以及完整SIFT流程还需完成什么。", "kind": "concept", "level": "intermediate", "sources": ["lowe-sift-2004-descriptor-method", "opencv-sift-410-tutorial"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">先试一个问题</h2>
+
+你从更远处拍一本书的封面，又转动了相机。直接比较两张照片中同样大小的16×16像素方块，通常会失败：方块已不再覆盖相同物理区域，也不再具有相同方向。SIFT把任务拆成两步：先建立可重复的局部坐标系，再描述坐标系中的梯度。
+
+SIFT是尺度不变特征变换的缩写。一个关键点包含位置、尺度和方向，描述子则概括其周围图像。描述子本身不是完整方法。本篇实现已经变换到规范坐标系的小区域的直方图构造，并检验这段小程序到底能支持哪些不变性说法。
+
+<h2 id="theory">模型与推导</h2>
+
+Lowe的流程先在高斯差分尺度空间寻找极值，细化位置与尺度，拒绝不稳定候选，再指定方向并构建描述子。同一位置可能得到多个方向。OpenCV教程便于梳理步骤，作者论文提供方法细节。[Distinctive Image Features from Scale-Invariant Keypoints — author version](https://www.cs.ubc.ca/~lowe/papers/ijcv04.pdf) [Introduction to SIFT — OpenCV 4.10.0](https://docs.opencv.org/4.10.0/da/df5/tutorial_py_sift_intro.html)
+
+在尺度$\sigma$上做高斯平滑得到$L$，相邻尺度相减得到$D$：
+
+$$L(x,y,\sigma)=G_\sigma*I(x,y),\qquad D(x,y,\sigma)=L(x,y,k\sigma)-L(x,y,\sigma),\qquad k>1.$$
+
+候选点需要与空间及相邻尺度上的邻居比较。只在固定像素窗口计算梯度直方图，没有完成这项搜索。方向归一化同样要求一致地旋转区域坐标与梯度方向，不能只给直方图箱改名字。
+
+在规范区域内估计梯度，再计算幅值和有向角度：
+
+$$m=\sqrt{I_x^2+I_y^2},\qquad \theta=\operatorname{atan2}(I_y,I_x)\bmod 2\pi.$$
+
+教学描述子使用4×4个空间单元、每单元八个方向箱，共128项。梯度贡献由幅值、高斯空间权重及插值权重共同决定。在x、y、方向三个维度插值，每个贡献最多分到八个相邻箱。软分配避免了微小移动导致整份梯度突然跳箱的不连续。本实现丢弃落在描述子范围外的空间贡献，方向箱则循环连接。
+
+令h为非负直方图拼接向量，本例归一化为：
+
+$$N_\varepsilon(h)=\frac{h}{\sqrt{\lVert h\rVert_2^2+\varepsilon^2}},\qquad d=N_\varepsilon\bigl(\min(N_\varepsilon(h),0.2)\bigr).$$
+
+最小值逐项计算，$\varepsilon=10^{-12}$是本例的数值约定。由于最后还要归一化，最终分量可以超过0.2。裁剪限制的是再次归一化之前的支配程度，不是最终上界。Lowe描述了这套归一化—裁剪—再归一化顺序。[Distinctive Image Features from Scale-Invariant Keypoints — author version](https://www.cs.ubc.ca/~lowe/papers/ijcv04.pdf)
+
+若强度变化为$I'=aI+b$且$a>0$，差分消除b，梯度幅值乘a，方向不变。忽略极小的epsilon项，归一化会消掉这个共同倍数。传感器数值截断、空间上变化的照明以及负a，都会破坏推理中的部分条件。加入epsilon后，不变性只是近似的，接近零的梯度处可能明显变差。
+
+<h2 id="implementation">运行小实验</h2>
+
+输入为有限灰度值组成的18×18区域，其中中央16×16部分**已经按选定尺度与方向重采样**。一像素边框支持中心差分，描述子高斯权重的sigma为八像素。程序没有尺度金字塔、关键点检测器、方向估计器、重采样函数或匹配器。使用Python3.12与NumPy1.26.4运行。
+
+```python
+import numpy as np
+
+def normalise(values):
+    scale=max(float(np.max(np.abs(values),initial=0)),1e-12)
+    scaled=values/scale
+    return scaled/np.sqrt(np.dot(scaled,scaled)+(1e-12/scale)**2)
+
+def sift_descriptor(patch):
+    # Input has already been resampled into a canonical scale/orientation frame.
+    # Its one-pixel border supports derivatives on the central 16x16 region.
+    a=np.asarray(patch,dtype=float)
+    if a.shape!=(18,18) or not np.isfinite(a).all():
+        raise ValueError('need a finite 18x18 canonical grayscale patch')
+    gx=(a[1:-1,2:]-a[1:-1,:-2])/2
+    gy=(a[2:,1:-1]-a[:-2,1:-1])/2
+    magnitude=np.hypot(gx,gy)
+    angle=np.mod(np.arctan2(gy,gx),2*np.pi)*8/(2*np.pi)
+    hist=np.zeros((4,4,8))
+    for y in range(16):
+        for x in range(16):
+            cy,cx=(y+.5)/4-.5,(x+.5)/4-.5
+            by,bx,bo=int(np.floor(cy)),int(np.floor(cx)),int(np.floor(angle[y,x]))
+            fy,fx,fo=cy-by,cx-bx,angle[y,x]-bo
+            weight=magnitude[y,x]*np.exp(-((x-7.5)**2+(y-7.5)**2)/(2*8**2))
+            for iy,wy in ((by,1-fy),(by+1,fy)):
+                for ix,wx in ((bx,1-fx),(bx+1,fx)):
+                    if 0<=iy<4 and 0<=ix<4:
+                        hist[iy,ix,bo%8] += weight*wy*wx*(1-fo)
+                        hist[iy,ix,(bo+1)%8] += weight*wy*wx*fo
+    vector=normalise(hist.ravel())
+    return normalise(np.minimum(vector,.2))
+
+if __name__=='__main__':
+    ramp=np.tile(np.arange(18,dtype=float),(18,1))
+    descriptor=sift_descriptor(ramp)
+    print('dimensions:',descriptor.size,'norm:',round(float(np.linalg.norm(descriptor)),6))
+    print('positive gain and offset:',np.allclose(descriptor,sift_descriptor(3*ramp+7)))
+    print('constant patch norm:',np.linalg.norm(sift_descriptor(np.ones((18,18)))))
+    print('final clipping example:',normalise(np.minimum(normalise(np.array([1.,0.])),.2)).tolist())
+```
+
+```text
+dimensions: 128 norm: 1.0
+positive gain and offset: True
+constant patch norm: 0.0
+final clipping example: [1.0, 0.0]
+```
+
+`normalise`先按最大绝对分量缩放，避免直接对巨大直方图平方造成不必要的溢出；代数上，它实现上面的epsilon归一化式。测试包含10²⁰⁰的大有限增益，但不保证之前的梯度运算在任意浮点极端值下都安全。
+
+若区域有P个采样点、直方图有B项，每个样本投票次数有常数上界，因此投票为O(P)，归一化为O(B)。这里P=256、B=128。这只是描述子成本，不是完整SIFT流程的成本。
+
+独立的斜坡参照检查空间权重与方向箱，其他测试覆盖常量区域、增益与偏移、有向对比度反转、未经规范化的原始旋转，以及最终裁剪的反例。直接旋转原始区域会改变描述子，因为函数没有估计并消除旋转。
+
+<h2 id="limitations">方法在哪里失效</h2>
+
+有区分度的描述子，在重复纹理里仍可能找到错误近邻。比较最近和次近距离，可以检查歧义；但任何距离比阈值都是与数据和评测条件有关的判定规则，不是普遍正确率。多个匹配的几何一致性，提供了单个描述子无法提供的证据。
+
+尺度与方向处理可以改善所建模变换下的可重复性，却不保证对遮挡、透视变化、形变、严重模糊或所有照明变化都不变。描述子还没计算，检测器就可能选中了不同位置。所以匹配失败可能来自检测、坐标系估计、描述子构造或匹配步骤，需要分阶段评估。
+
+教学区域的约定已经写明，不声称与OpenCV或Lowe实现逐位一致。合成增益测试成功，也不等于复现论文的图像匹配实验。
+
+<h2 id="exercises">练习与答案</h2>
+
+**1. 描述子为何是128维？**
+
+<strong>答案：</strong> 4×4个空间单元，每个八个方向箱，拼接得到128项；关键点位置、尺度和方向属于另外的元数据。
+
+**2. 最终向量能含大于0.2的分量吗？**
+
+<strong>答案：</strong> 能。从(1,0)出发，裁剪后约为(0.2,0)，再次归一化约为(1,0)。
+
+**3. 把旋转后的原始区域输入此函数，能证明旋转不变性吗？**
+
+<strong>答案：</strong> 不能。它假设规范坐标系已建立，没有估计方向或重采样旋转区域；测试有意展示变化。
+
+**4. 最近两个描述子的距离几乎相等，匹配器应作何判断？**
+
+<strong>答案：</strong> 局部证据有歧义。可拒绝或暂缓匹配，寻找几何或上下文证据；仅仅距离近不能确定正确点。
+
+<h2 id="research">来源与下一步</h2>
+
+这里的来源范围超出单独历史篇中的引言，核读了28页作者稿的流程概览及方向、描述子、归一化段。题头2004年1月5日是版本日期，不把它断言为期刊正式出版日。[Distinctive Image Features from Scale-Invariant Keypoints — author version](https://www.cs.ubc.ca/~lowe/papers/ijcv04.pdf) [Introduction to SIFT — OpenCV 4.10.0](https://docs.opencv.org/4.10.0/da/df5/tutorial_py_sift_intro.html)
+
+[边缘与角点](/zh/wiki/edges-corners/)解释构建描述子前的局部信息。对照[HOG](/zh/wiki/hog/)，可以看到相近的梯度直方图思想，如何在不同方向与归一化选择下描述固定检测窗口。

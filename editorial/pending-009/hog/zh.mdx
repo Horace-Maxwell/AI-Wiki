@@ -1,0 +1,126 @@
+---
+{"topic": "hog", "locale": "zh", "title": "HOG特征", "description": "构造重叠梯度直方图、推导3780维，并检验它忽略哪些对比度变化。", "kind": "concept", "level": "intermediate", "sources": ["dalal-triggs-2005-hog-method", "lowe-sift-2004-descriptor-method"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">先试一个问题</h2>
+
+深色外套站在亮墙前，与亮色外套站在暗墙前，可能产生方向相反的明暗对比。但其中部分形状信息没有变。HOG统计局部区域中各方向的梯度贡献，再对彼此重叠的区域组做归一化。
+
+方向梯度直方图是一种特征表示。得到HOG向量，不等于已经训练出行人检测器。Dalal与Triggs把这类特征与分类器及评测方案结合；这里先构造灰度描述子，检查维度，并测试对比度变化后的结果。
+
+<h2 id="theory">模型与推导</h2>
+
+论文默认的矩形HOG配置使用九个无向方向箱、8×8像素单元、2×2单元块和八像素块步幅。于是64×128像素检测窗口，横向包含七块、纵向包含十五块。每块贡献36项：
+
+$$B_x=\frac{W-16}{8}+1,\qquad B_y=\frac{H-16}{8}+1,\qquad D=36B_xB_y.$$
+
+W=64、H=128时，D=3780。一个单元可能在多个块中出现，接受不同上下文的归一化；这些出现会有意保留，不去重。这组维度只对应一种配置，不是所有HOG实现的定义。[Histograms of Oriented Gradients for Human Detection](https://www.cs.princeton.edu/courses/archive/fall13/cos429/papers/Dalal05.pdf)
+
+本例有限差分使用$[-1,0,1]$滤波器。令$m$为梯度幅值，无向角度把相反梯度视为同一方向：
+
+$$m=\sqrt{I_x^2+I_y^2},\qquad \theta=\operatorname{atan2}(I_y,I_x)\bmod\pi.$$
+
+九个箱覆盖半圈，相邻箱中心相差二十度。九十度梯度位于八十度与一百度箱的正中，贡献均分给两者。空间插值也会把采样分配到相邻单元中心，高斯窗口则给块中心更大权重。本实现逐个16×16块组合这些权重。
+
+把块直方图展成非负向量h，再用L2-Hys归一化：
+
+$$N_\varepsilon(h)=\frac{h}{\sqrt{\lVert h\rVert_2^2+\varepsilon^2}},\qquad b=N_\varepsilon\bigl(\min(N_\varepsilon(h),0.2)\bigr).$$
+
+这里epsilon为$10^{-12}$。裁剪后还要再归一化，所以最终分量不受0.2约束。Dalal与Triggs在介绍这一选择时联系了Lowe的裁剪归一化；代数步骤相近，不代表两种描述子相同。[Histograms of Oriented Gradients for Human Detection](https://www.cs.princeton.edu/courses/archive/fall13/cos429/papers/Dalal05.pdf) [Distinctive Image Features from Scale-Invariant Keypoints — author version](https://www.cs.ubc.ca/~lowe/papers/ijcv04.pdf)
+
+对单个对称块中的均匀水平斜坡，四个单元各自在零度箱得到相同质量。归一化后，这四项都约为0.5。竖直斜坡把质量分到每单元的两个方向箱，八个相等非零项约为$1/\sqrt8$。这些闭式图案提供了独立于循环实现的参照。
+
+<h2 id="implementation">运行小实验</h2>
+
+使用Python3.12与NumPy1.26.4运行完整程序。输入两个边长都必须是八的倍数且至少为十六。边界重复边缘值，块外空间投票丢弃，高斯sigma为八像素。程序不包含颜色通道选择、训练好的分类器或滑动窗口分数。
+
+```python
+import numpy as np
+
+def normalise(values):
+    scale=max(float(np.max(np.abs(values),initial=0)),1e-12)
+    scaled=values/scale
+    return scaled/np.sqrt(np.dot(scaled,scaled)+(1e-12/scale)**2)
+
+def l2_hys(values):
+    return normalise(np.minimum(normalise(values),.2))
+
+def hog(image):
+    a=np.asarray(image,dtype=float)
+    if a.ndim!=2 or min(a.shape,default=0)<16 or any(n%8 for n in a.shape) or not np.isfinite(a).all():
+        raise ValueError('finite grayscale dimensions must be multiples of 8 and at least 16')
+    p=np.pad(a,1,mode='edge')
+    gx=p[1:-1,2:]-p[1:-1,:-2];gy=p[2:,1:-1]-p[:-2,1:-1]
+    magnitude=np.hypot(gx,gy)
+    angle=np.mod(np.arctan2(gy,gx),np.pi)*9/np.pi
+    blocks=[]
+    for top in range(0,a.shape[0]-15,8):
+        for left in range(0,a.shape[1]-15,8):
+            hist=np.zeros((2,2,9))
+            for y in range(16):
+                for x in range(16):
+                    cy,cx=(y+.5)/8-.5,(x+.5)/8-.5
+                    by,bx=int(np.floor(cy)),int(np.floor(cx))
+                    o=angle[top+y,left+x];bo=int(np.floor(o));fo=o-bo
+                    fy,fx=cy-by,cx-bx
+                    weight=magnitude[top+y,left+x]*np.exp(-((x-7.5)**2+(y-7.5)**2)/(2*8**2))
+                    for iy,wy in ((by,1-fy),(by+1,fy)):
+                        for ix,wx in ((bx,1-fx),(bx+1,fx)):
+                            if 0<=iy<2 and 0<=ix<2:
+                                hist[iy,ix,bo%9] += weight*wy*wx*(1-fo)
+                                hist[iy,ix,(bo+1)%9] += weight*wy*wx*fo
+            blocks.append(l2_hys(hist.ravel()))
+    return np.concatenate(blocks)
+
+if __name__=='__main__':
+    ramp=np.tile(np.arange(16,dtype=float),(16,1))
+    print('one block dimensions:',hog(ramp).size)
+    print('64x128 window dimensions:',hog(np.zeros((128,64))).size)
+    print('contrast reversal:',np.allclose(hog(ramp),hog(20-ramp)))
+    print('constant window norm:',np.linalg.norm(hog(np.ones((16,16)))))
+```
+
+```text
+one block dimensions: 36
+64x128 window dimensions: 3780
+contrast reversal: True
+constant window norm: 0.0
+```
+
+反转对比度会改变每个梯度的符号，但模pi的方向把这两个方向合并，幅值仍相同。所以斜坡与其对比度反转版本的描述子在数值容差内一致。这不同于任意旋转：旋转场景会同时改变空间排列和无向方向箱。
+
+测试包括水平与竖直斜坡闭式参照、36/72/3780维案例、常量窗口、正增益、对比度反转、大有限增益与非法维度。缩放归一化避免不必要的平方范数溢出，但不会让之前的图像算术在任意极端值下都安全。
+
+固定块大小与步幅后，包括输出在内，时间和存储随O(HW)增长。直接Python循环会重复部分重叠计算，适用于小型教学图像。工程实现可共享计算或使用向量化内核，但耗时仍应实际测量，不能只从描述子长度推断。
+
+<h2 id="limitations">方法在哪里失效</h2>
+
+原论文默认检测器会跨颜色通道选择梯度，本例灰度版本明确与之不同。边界处理、插值支持范围、epsilon与预处理也会影响精确数值。没有对齐全部约定之前，不要把向量逐项拿去与其他库比较。
+
+完整检测器还需要正负样本、训练、分数阈值、尺度处理、重复检测抑制与评测。把同一个人的相邻视频帧分到训练和测试两侧，可能使结果显得比部署时更好。应报告数据划分与指标分母：每窗口假阳性和每图像假阳性是两种不同量。
+
+固定窗口HOG可能对姿态与对齐敏感。无向角度丢弃明暗极性，对部分任务有利，也会让另一些任务损失信息。它不会自动消除背景结构，更不会仅凭自己识别物体。这里的数值例子没有复现论文的行人检测结果。
+
+<h2 id="exercises">练习与答案</h2>
+
+**1. 本配置下32×32窗口有多少维特征？**
+
+<strong>答案：</strong> 3×3块，每块36维，共324项。
+
+**2. 九十度梯度为何分到两个箱？**
+
+<strong>答案：</strong> 箱中心每隔二十度排列，九十度正好在八十度与一百度之间，线性方向插值给两者相同权重。
+
+**3. 对比度反转不变，是否意味着旋转不变？**
+
+<strong>答案：</strong> 不是。反转只给方向加180度，不移动空间特征；实际旋转会改变位置，通常也改变无向角度。
+
+**4. 得到3780个数，能马上报告行人检测准确率吗？**
+
+<strong>答案：</strong> 不能。还需要训练后的判定规则及经过评测的数据与方案。描述子维度不是检测质量证据。
+
+<h2 id="research">来源与下一步</h2>
+
+阅读HOG论文默认配置与方法部分，尤其分清单元和归一化块。Lowe的描述子讨论帮助理解裁剪步骤，以及与此不同的有向角度选择。[Histograms of Oriented Gradients for Human Detection](https://www.cs.princeton.edu/courses/archive/fall13/cos429/papers/Dalal05.pdf) [Distinctive Image Features from Scale-Invariant Keypoints — author version](https://www.cs.ubc.ca/~lowe/papers/ijcv04.pdf)
+
+对照[SIFT](/zh/wiki/sift/)时，比较坐标系、空间支持与方向约定。把特征提取器当成端到端应用之前，先回看[模型评测](/zh/wiki/model-evaluation/)。

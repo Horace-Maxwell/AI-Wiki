@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "optical-flow": ["edges-corners", "eigenvalues"],
+  "hog": ["image-filtering"],
+  "sift": ["edges-corners", "image-filtering"],
+  "edges-corners": ["image-filtering", "eigenvalues"],
+  "image-filtering": ["convolution"],
+  "image-formation": ["matrix-multiplication"],
   "common-sense-reasoning": ["propositional-logic"],
   "inductive-logic-programming": ["first-order-logic", "forward-chaining"],
   "program-synthesis": ["state-spaces", "propositional-logic"],
@@ -438,6 +444,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["optical-flow", "image-filtering"],
+  ["optical-flow", "image-formation"],
+  ["hog", "model-evaluation"],
+  ["hog", "edges-corners"],
+  ["sift", "image-formation"],
+  ["sift", "hog"],
+  ["edges-corners", "optical-flow"],
+  ["edges-corners", "sift"],
+  ["image-filtering", "edges-corners"],
+  ["image-formation", "orthogonal-projection"],
+  ["image-formation", "image-filtering"],
   ["common-sense-reasoning", "ontologies"],
   ["common-sense-reasoning", "frame-problem-history"],
   ["common-sense-reasoning", "default-logic"],

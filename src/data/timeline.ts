@@ -12,6 +12,11 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "dalal-triggs-hog-paper-2005": ["vision"],
+  "zhang-planar-calibration-report-1998": ["vision"],
+  "harris-stephens-corner-response-1988": ["vision"],
+  "canny-edge-criteria-1986": ["vision"],
+  "local-global-optical-flow-1981": ["vision"],
   "lean4-system-description-2021": ["logic", "search"],
   "finite-sketch-synthesis-2006": ["logic", "search"],
   "pddl21-jair-publication-2003": ["search", "logic"],
@@ -218,6 +223,11 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2005, "dalal-triggs-hog-paper-2005", "Dalal与Triggs研究行人检测的梯度直方图", "Dalal and Triggs study gradient histograms for human detection", "2005年论文比较梯度、方向投票及局部块归一化，并把特征与分类器结合。3780维是所述64×128默认配置的结果，不等于所有HOG定义。", "The 2005 paper studies gradients, orientation voting and local block normalization together with a classifier. The 3780 dimensions follow from its stated 64-by-128 default configuration, not every HOG definition.", ["hog"], ["dalal-triggs-2005-hog-method"], "research"],
+  [1998, "zhang-planar-calibration-report-1998", "Zhang技术报告讨论平面图案相机标定", "Zhang’s technical report discusses planar-pattern camera calibration", "MSR-TR-98-71题头日期为1998年12月2日，并列出后续修正；此处记录报告版本，不把它当作2000年期刊排版或宣称本项目复现全部实验。", "MSR-TR-98-71 is dated December 2,1998 and lists later corrections. This event records the report version, not the 2000 journal layout or a reproduction of all its experiments.", ["image-formation"], ["zhang-calibration-tr98-71-model"], "research", "1998-12-02"],
+  [1988, "harris-stephens-corner-response-1988", "Harris与Stephens连接局部变化和角点响应", "Harris and Stephens connect local change to corner response", "1988年会议论文从局部窗口变化及特征值解释平坦、边缘和角点，提出行列式与迹构成的响应；响应图与完整角点选择过程分开。", "The 1988 conference paper uses local-window change and eigenvalues to distinguish flat, edge and corner regions, with a determinant/trace response. A response map is distinct from the complete point-selection process.", ["edges-corners"], ["harris-stephens-1988-method"], "research"],
+  [1986, "canny-edge-criteria-1986", "Canny用检测与定位准则研究边缘", "Canny studies edges through detection and localization criteria", "1986年论文讨论检测、定位和单一响应准则，并结合非极大值与滞后阈值；不把其模型下优化结论泛化为所有图像上的最优检测器。", "The 1986 paper discusses detection, localization and single-response criteria, with nonmaximum and hysteresis processing. Model-specific optimization does not establish the best detector for every image.", ["edges-corners"], ["canny-1986-edge-criteria"], "research"],
+  [1981, "local-global-optical-flow-1981", "局部配准与全局平滑提出不同运动约束", "Local registration and global smoothness propose different motion constraints", "Lucas与Kanade讨论局部线性化与迭代配准，Horn与Schunck讨论亮度约束及全局平滑；两篇1981年论文的方法假设不同，不能混成同一算法。", "Lucas and Kanade discuss local linearization and iterative registration; Horn and Schunck discuss brightness constraints and global smoothness. These 1981 papers use different assumptions and are not one algorithm.", ["optical-flow"], ["lucas-kanade-1981-registration-method", "horn-schunck-1981-brightness"], "research"],
   [2021, "lean4-system-description-2021", "Lean4系统说明介绍可扩展证明器", "The Lean4 system description presents an extensible prover", "2021年系统论文记录Lean4的可扩展语言和证明设施，并讨论较小可信内核；本文Python检查器不是Lean实现。", "The2021 system paper describes Lean4 extensibility and proof infrastructure, including a relatively small trusted kernel. The article’s Python checker is not Lean.", ["automated-theorem-proving"], ["lean4-system-description-2021"], "research"],
   [2006, "finite-sketch-synthesis-2006", "SKETCH论文连接合成与反例验证", "The SKETCH paper connects synthesis and counterexample verification", "ASPLOS2006论文对有限程序提出草图完成及合成—验证循环；输入与执行次数均有界，不推广为任意程序总可合成。", "The ASPLOS2006 paper presents sketch completion and a synthesize-verify loop for finite programs with bounded input and execution. It does not establish universal synthesis of arbitrary programs.", ["program-synthesis"], ["solar-lezama-sketch-2006"], "research"],
   [2003, "pddl21-jair-publication-2003", "PDDL2.1论文发表时间与资源语义", "The PDDL2.1 paper publishes temporal and resource semantics", "JAIR题头为2003年12月，论文说明时间/数值扩展、持续动作和并发计划验证；与2002竞赛和收稿记录分开。", "The JAIR header dates publication to December2003. The paper specifies temporal/numeric extensions, durative actions and concurrent-plan validation, distinct from2002 competition and submission.", ["temporal-planning", "pddl"], ["fox-long-pddl21-2003"], "research", "2003-12"],
