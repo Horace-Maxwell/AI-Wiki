@@ -1,0 +1,252 @@
+---
+{"topic": "text-normalization", "locale": "zh", "title": "文本规范化：决定一个键可以丢掉什么", "description": "用完整Python管线追踪Unicode形式、大小写折叠、字符串碰撞与标注偏移，并报告实际版本。", "kind": "engineering", "level": "intermediate", "sources": ["normalization-uax15-r57", "normalization-python3124", "normalization-casefold3124", "normalization-tests150"], "version": 1, "review": "checked", "reviewMethod": "Codex single-AI-author technical check: scoped Unicode forms, pinned Python interfaces and official15.0 conformance data; six paired equations, raw/key distinction, finite collision and label-preservation reasoning, case/space policy, offset and concatenation failures, four explained exercises and computed SVGs. Actual runtime Python3.12.4/UCD15.0.0; not a Unicode17 implementation, general aligner or human peer review. Production browser acceptance recorded separately.", "reviewedAt": "2026-09-08", "reviewRecord": "text-normalization"}
+---
+
+<h2 id="intuition">看起来相同的名字，为什么成了两个键？</h2>
+
+设想一个小型文档库里有两份 `Café`。一份以单个码点 U+00E9 结尾，另一份以 U+0065 加 U+0301 结尾。Python 把它们看成不同字符串；即使屏幕上的名字看起来一样，字典仍可能保留两个条目。第一个实验会让这两个字符串共享一个键。
+
+再把同样的问题放到 `①` 和 `1`、数学符号 `ℝ` 和字母 `R` 上。要不要合并，取决于文档库拿来做什么。宽松检索可能受益于某些写法的合并，数学文献转录却可能需要保留区别。<strong>文本规范化是一项明确的映射；它的代价是让某些不同输入无法再被区分。</strong>
+
+把三样东西分开保存：原文、某个任务使用的派生键、生成该键的政策。下面的程序保留三者，也记录中间字符串，因此能够找到是哪一步改变了长度、合并了两个值。
+
+这里讨论文本处理，不是机器学习中的特征缩放。本文止于[分词与词元化](/zh/catalogue/?q=tokenization)之前：得到规范化字符串后，仍需另外决定词或子词的边界。
+
+<figure data-nlp-figure="text-normalization">
+<picture><source media="(max-width: 600px)" srcSet="/examples/nlp/text-normalization/zh-mobile.svg" /><img src="/examples/nlp/text-normalization/zh.svg" alt="18个不同原串经政策变为17、13或11个键；大小写折叠移动码点跨度，NFC片段拼接还需检查。" /></picture>
+<figcaption>数值来自所列字符串及实际UCD15.0.0运行。高亮格标出折叠前[7,11)和折叠后[8,12)；圆点表示空格，不是额外输入字符。</figcaption>
+</figure>
+
+<h2 id="theory">先选等价关系，再选函数</h2>
+
+### 四种形式，两个独立选择
+
+Unicode 区分规范等价与范围更大的兼容等价。NFD 采用规范分解，NFC 在此后进行规范组合；NFKD 包含兼容分解，NFKC 在此后进行规范组合。组合标记的排序也属于规范化。这些形式都不等于“把一切转成 ASCII”。[UAX 15，§§1.1–1.3][uax]
+
+下面是可执行例子的实际区别。表中的 `\u0301` 表示组合尖音符，不是输入中的六个字面字符：
+
+| 输入 | NFC 输出 | NFD 输出 | NFKC 输出 | NFKD 输出 |
+|---|---|---|---|---|
+| `Café` | `Café` | `Cafe\u0301` | `Café` | `Cafe\u0301` |
+| `Cafe\u0301` | `Café` | `Cafe\u0301` | `Café` | `Cafe\u0301` |
+| `①` | `①` | `①` | `1` | `1` |
+| `ＡＩ` | `ＡＩ` | `ＡＩ` | `AI` | `AI` |
+| `ℝ` | `ℝ` | `ℝ` | `R` | `R` |
+
+令 N 表示固定 Unicode 版本下的一种规范化形式，输入是它接受的字符串。以下性质适合做检查，却不能让不同规范化政策变成可互换的操作：
+
+$$
+N(N(s))=N(s).
+$$
+
+这叫<strong>幂等性</strong>：对结果再做一次相同规范化，结果不变。它并不说明丢弃某项区别是否合理。把所有输入都映射为空串的常量函数也满足幂等性。
+
+对于任意确定的键函数 K，用键相等定义它诱导的等价关系：
+
+$$
+s\sim_K t\quad\Longleftrightarrow\quad K(s)=K(t).
+$$
+
+由于相等关系具有自反、对称、传递性，这个关系也有三项性质。每个等价类恰好列出后续查找无法再区分的输入。这个观察也适用于本文附加大小写和空白处理后的政策，只是所得类别未必相同。
+
+### 每加一步，就多作一次选择
+
+程序允许在规范化之后调用 Python 的 `casefold()`。例子中，`Straße` 变成 `strasse`，`lower()` 却保留其中的 ß。二者不是同一种操作。[CPython v3.12.4，`str.casefold`][fold]
+
+后一步还可能破坏前一步建立的条件。测试从 NFC 形式的 `ǰ`（U+01F0）开始；大小写折叠得到 `j` 加组合抑扬符，解释器报告它不再是 NFC。因此管线在折叠后再规范化一次。它还允许用 `' '.join(value.split())` 把空白段合并；这是应用政策，不是第五种 Unicode 规范化形式。
+
+启用两个可选步骤后，本程序的变换可写为：
+
+$$
+K(s)=N\bigl(W(N(F(N(s))))\bigr),
+$$
+
+F 表示 Python 大小写折叠，W 表示已声明的空白操作。关闭某一步时，也省略紧随其后的那次规范化。演示里的 `search_policy` 只是这个例子的名称，不是在建议用它覆盖所有待检索文档。程序也不声称实现另有规范定义的 NFKC_Casefold；例如测试中的 `a\u00adb` 会保留软连字符。
+
+### 先数碰撞，再判断碰撞能否接受
+
+对于有限集合，令 D 为不同原串的集合，K(D) 为派生键集合。程序报告：
+
+$$
+\rho=\frac{|D|-|K(D)|}{|D|}\quad (|D|>0).
+$$
+
+空输入按约定报告零。同一原串重复出现不会扩大 D，另设计数器记录重复行。`demo()` 的 18 个不同原串经 NFC 得到 17 个键，经 NFKC 得到 13 个，再加大小写折叠与空白合并得到 11 个。三个比例分别是 1/18、5/18、7/18。这是所列输入的结果，不是总体统计或错误率。
+
+假设有限任务中，每个输入都有确定目标标签 y(s)。只看到 K(s) 的分类器要想完整重现这些标签，同一个键类里就必须只有一种标签：
+
+$$
+K(s)=K(t)\ \Longrightarrow\ y(s)=y(t).
+$$
+
+必要性来自确定分类器对同一键只能给同一答案；充分性则来自给每个已观察键分配它共有的标签。因此，碰撞数量本身不能判断政策是否适合任务，还要知道标签需要保留什么区别。若相同原串已经有冲突标签，就不满足 y(s) 确定的前提。
+
+### 已规范化的片段，拼起来未必仍然规范
+
+在 NFC 反例中，`e` 已规范化，单独的组合尖音符也已规范化；二者拼起来却不是 NFC。对完整拼接串再运行一次，才得到 `é`。
+
+$$
+N(a)\Vert N(b)\ne N(a\Vert b)\quad\text{can occur},
+$$
+
+双竖线表示拼接。逐字符分别规范化也会因此出错。测试还包含 NFD/NFKD 的边界情况：两个片段拼接后，组合标记需要跨边界重新排序。所以本实现把完整字符串交给库；若要流式处理，需要另设边界策略。[UAX 15，§1.4][uax]
+
+<h2 id="implementation">一条能追查每步变化的标准库管线</h2>
+
+把下面的完整程序保存为 `text_normalization.py`，执行 `python3 text_normalization.py`。本版记录的运行环境是 Python 3.12.4，Unicode 数据库为 15.0.0。程序打印实际数据库版本，避免把另一台解释器悄悄描述成相同环境。`normalize`、`is_normalized` 与数据库版本都是标准库接口。[CPython v3.12.4，`unicodedata`][py]
+
+程序接受不含代理码点的 Unicode 字符串，拒绝未知形式及非布尔开关，也允许关闭所有变换。Unicode 规范化算法由 Python 提供；这里原创实现的是外围政策、步骤记录、碰撞审计和反例。
+
+```python
+"""Original auditable text-normalization pipeline built on Python unicodedata.
+
+Reports its actual Unicode database. Preserves raw text; does not implement the
+Unicode algorithm from scratch, align arbitrary spans or solve confusables.
+"""
+import json
+import unicodedata as ud
+
+FORMS=('NFC','NFD','NFKC','NFKD')
+
+
+def scalar_text(text):
+    if not isinstance(text,str):raise ValueError('A Unicode string is required')
+    if any(0xD800<=ord(c)<=0xDFFF for c in text):raise ValueError('Unpaired surrogate code points are not accepted')
+    return text
+
+
+def options(form,fold,collapse):
+    if form is not None and form not in FORMS:raise ValueError('Choose None, NFC, NFD, NFKC or NFKD')
+    if type(fold) is not bool or type(collapse) is not bool:raise ValueError('Policy switches must be booleans')
+
+
+def unicode_form(text,form='NFC'):
+    scalar_text(text)
+    if form not in FORMS:raise ValueError('Unknown Unicode normalization form')
+    return ud.normalize(form,text)
+
+
+def pipeline(text,form='NFC',fold=False,collapse=False):
+    scalar_text(text);options(form,fold,collapse);stages=[]
+    def record(name,value):
+        stages.append({'operation':name,'text':value,'code_points':len(value),'utf8_bytes':len(value.encode('utf-8'))})
+        return value
+    value=record('input',text)
+    if form is not None:value=record(form,unicode_form(value,form))
+    if fold:
+        value=record('casefold',value.casefold())
+        if form is not None:value=record(form+' after casefold',unicode_form(value,form))
+    if collapse:
+        value=record('collapse whitespace',' '.join(value.split()))
+        if form is not None:value=record(form+' after whitespace',unicode_form(value,form))
+    return {'raw':text,'normalized':value,'changed':text!=value,'stages':stages,
+            'policy':{'form':form,'casefold':fold,'collapse_whitespace':collapse},'unicode_database':ud.unidata_version}
+
+
+def key(text,form='NFC',fold=False,collapse=False):
+    return pipeline(text,form,fold,collapse)['normalized']
+
+
+def audit(texts,form='NFC',fold=False,collapse=False):
+    texts=list(texts);options(form,fold,collapse);groups={};repeated=0
+    for text in texts:
+        normalized=key(text,form,fold,collapse);originals=groups.setdefault(normalized,[])
+        if text in originals:repeated+=1
+        else:originals.append(text)
+    distinct_raw=sum(len(values) for values in groups.values());distinct_keys=len(groups)
+    return {'input_rows':len(texts),'distinct_raw':distinct_raw,'distinct_keys':distinct_keys,'duplicate_raw_rows':repeated,
+            'collapsed_distinct_fraction':(distinct_raw-distinct_keys)/distinct_raw if distinct_raw else 0.,
+            'collisions':[{'key':k,'originals':v} for k,v in groups.items() if len(v)>1],
+            'idempotent_on_these_inputs':all(key(k,form,fold,collapse)==k for k in groups),
+            'scope':'Collision groups identify lost string distinctions, not whether the task permits losing them.'}
+
+
+def character_report(text):
+    return [{'character':c,'code_point':f'U+{ord(c):04X}','name':ud.name(c,'<unnamed>'),'combining_class':ud.combining(c)} for c in scalar_text(text)]
+
+
+def offset_example():
+    raw='Straße Café';normalized=key(raw,'NFC',True);target='Café'
+    a=raw.index(target);b=a+len(target);c=normalized.index(target.casefold());d=c+len(target.casefold())
+    return {'raw':raw,'normalized':normalized,'raw_codepoint_span':[a,b],'normalized_codepoint_span':[c,d],
+            'wrong_slice_if_reused':normalized[a:b],'correct_slice':normalized[c:d],
+            'scope':'This known target is relocated explicitly. Not a general character-offset aligner.'}
+
+
+def demo():
+    samples=['Café','Cafe\u0301','①','1','ℝ','R','ＡＩ','AI','Straße','STRASSE','A\u00a0B','A B','  A\t B  ','汉','漢','a','а','👩\u200d💻']
+    policies={'canonical':('NFC',False,False),'compatibility':('NFKC',False,False),'search_policy':('NFKC',True,True)}
+    left='e';right='\u0301';joined=unicode_form(left)+unicode_form(right)
+    split=''.join(unicode_form(c) for c in left+right)
+    forms={form:{'canonical_pair_equal':unicode_form('Café',form)==unicode_form('Cafe\u0301',form),
+                 'circled_one':unicode_form('①',form),'compatibility_pair_equal':unicode_form('①',form)==unicode_form('1',form)} for form in FORMS}
+    fold_example='\u01f0';folded=unicode_form(fold_example).casefold()
+    return {'unicode_database':ud.unidata_version,'forms':forms,
+            'audits':{name:audit(samples,*config) for name,config in policies.items()},
+            'whole_string_counterexample':{'input':left+right,'characterwise':split,'whole':unicode_form(left+right),'equal':split==unicode_form(left+right)},
+            'concatenation':{'left_normalized':ud.is_normalized('NFC',left),'right_normalized':ud.is_normalized('NFC',right),'joined_normalized':ud.is_normalized('NFC',joined),'renormalized':unicode_form(joined)},
+            'casefold_requires_renormalization':{'before':fold_example,'folded':folded,'folded_is_nfc':ud.is_normalized('NFC',folded),'pipeline':key(fold_example,'NFC',True)},
+            'offset_example':offset_example(),'trace':pipeline('  Straße\tCafe\u0301  ','NFKC',True,True),
+            'unresolved_distinctions':{'latin_cyrillic_a_remain_different':key('a','NFKC')!=key('а','NFKC'),'simplified_traditional_remain_different':key('汉','NFKC')!=key('漢','NFKC')},
+            'characters':character_report('e\u0301👩\u200d💻'),
+            'scope':'Python standard-library implementation and original old-character examples. Not Unicode17 implementation conformance, locale-aware collation, tokenization, transliteration or automatic span repair.'}
+
+
+if __name__=='__main__':print(json.dumps(demo(),ensure_ascii=False,indent=2))
+```
+
+
+### 相信跨度之前，先看变换记录
+
+输入 `  Straße\tCafe\u0301  ` 在演示的宽松政策下变成 `strasse café`。每条步骤记录保留字符串、码点数及 UTF-8 字节数。后两者并不相同：例子中的 `👩\u200d💻` 有三个码点、十一个 UTF-8 字节。本程序不计算字素簇或终端显示列数。
+
+对于 `Straße Café`，子串 `Café` 占据码点位置 [7,11)。大小写折叠后，对应的 `café` 位于 [8,12)。复用旧位置会切出 `" caf"`，而不是想要的名字。例子显式重定位一个已知目标；子串查找不是通用对齐方法，文档重复出现同一子串时尤其如此。
+
+带跨度标注的语料应保留原文及其坐标系，再选择直接标注变换后的文本，或存储经过验证的版本间映射。变换账本有助于诊断，却不自动提供该映射。词元偏移、UTF-8 字节偏移与 Python 码点偏移不能互换。
+
+### 成本与检查
+
+令第 j 步的长度为 m_j，库操作成本为 T(m_j)。记录 k 个步骤时，总处理成本是各步成本之和，再加长度及编码记录的成本。账本保留 O(sum m_j) 个字符；本程序的开关使 k 有界。不能从一次小型计时推断底层库规范化的最坏复杂度。
+
+碰撞审计针对 18 个输入，采用便于查看的列表。在最坏情况下，每个碰撞组里的成员检查会令 R 行、每行最多 L 个字符产生 O(R²L) 的字符比较成本，另加规范化成本。处理大语料时，可以保留原串到键的证据，把成员结构替换为集合或外部分组任务。
+
+原程序有 15 项针对性测试，包括组合排除、韩文、非法输入、跨度展开、重复原串和片段边界。另一个离线检查器用官方 Unicode 15.0.0 测试文件检验 `unicode_form`：19,074 行，加上报告中声明的额外已分配标量检查，共得到 1,460,240 次相等比较。这验证记录环境下的封装，不覆盖附加大小写/空白政策，也不认证 Unicode 17 实现。[官方版本化测试数据][tests]
+
+<h2 id="limitations">这个键决定不了什么</h2>
+
+测试中，拉丁字母 `a` 与西里尔字母 `а` 仍不同，简体 `汉` 与繁体 `漢` 也仍不同。视觉相似和语言转换需要额外政策。程序既不转写文字系统，也不检测欺骗性标识符；接受某个字符串，不等于判定它适合安全地用作用户名。
+
+规范化同样不能恢复错误解码的字节。如果导入时用了错误编码，事后变换码点可能只是保留了损坏。先保留输入字节，按明确的格式约定解码，再运行这条管线。
+
+对于检索系统，可以比较不变换的字符串基线、规范等价键方案，以及一项明确更宽松的政策。测量查询成功情况，并用任务标签检查新合并的组。显示和取证仍使用保留的原文。若根据评测结果调整规范化选项，开发数据与最终测试应分开，参见[数据泄漏](/zh/catalogue/?q=data-leakage)。
+
+演示对组合政策观察到的幂等性只是一项有限检查，不是对所有可能 Unicode 字符串或未来数据库的证明。当派生键成为存储标识符，应固定解释器、政策选项和数据版本；迁移需要比较新旧键并处理碰撞。
+
+<h2 id="exercises">预测哪项区别会消失</h2>
+
+1. <strong>基本理解。</strong>NFC 必须合并 `①` 和 `1` 吗？演示中的哪种形式会合并它们？
+
+   <strong>答案：</strong>不必。例子中的 NFC 输出仍不同；NFKC 和 NFKD 都输出 `1`。要根据任务所需等价关系选择，不能把输出更短当成更干净。
+
+2. <strong>手算。</strong>输入 `['Café', 'Cafe\u0301', 'Café', '①', '1']` 有多少个不同原串、多少个 NFC 键？审计比例是多少？
+
+   <strong>答案：</strong>四个不同原串、三个键、一行重复原串。比例为 (4−3)/4=1/4，不是 2/5。重复行没有产生一项新的、被丢弃的区别。
+
+3. <strong>反例。</strong>为什么“每来一个字符就先规范化，再追加”可能出错，即使每个字符单独都是 NFC？幂等性为什么帮不上忙？
+
+   <strong>答案：</strong>`e` 后面追加 U+0301 得到未组合的两个码点，而规范化完整拼接串会得到 `é`。幂等性讨论对已经规范化的完整字符串再做一次处理，并没有说规范化对拼接满足分配关系。
+
+4. <strong>方法选择。</strong>数学语料的标签区分 `ℝ` 和 `R`，标注使用原文码点跨度。有人建议原地进行 NFKC、大小写折叠与空白合并，审查应该要求什么？
+
+   <strong>答案：</strong>不能未经检查就原地替换。例子会合并两个数学字符串，其他变换还可能移动跨度。保留原串和标签，审计碰撞组，选择针对任务的派生键，再验证坐标映射或重新标注该表示。键的数量减少，不代表标签更好。
+
+<h2 id="research">把标准版本与运行证据分开</h2>
+
+本文用 UAX 15 revision 57 说明定义与拼接边界，用 CPython v3.12.4 文档说明实际接口。标准版本是 Unicode 17.0.0，记录的运行时数据库和官方测试数据则是 15.0.0。二者分别声明，避免把读过新版规范误当成运行了新版实现。
+
+表格、碰撞、步骤账本和跨度失败来自对程序所列字符串的原创计算。配套检查运行完整程序并保留反例。进一步的切分问题见[分词与词元化](/zh/catalogue/?q=tokenization)，评测设计见[模型评测](/zh/wiki/model-evaluation/)。
+
+[uax]: https://www.unicode.org/reports/tr15/tr15-57.html
+[py]: https://github.com/python/cpython/blob/v3.12.4/Doc/library/unicodedata.rst
+[fold]: https://github.com/python/cpython/blob/v3.12.4/Doc/library/stdtypes.rst
+[tests]: https://www.unicode.org/Public/15.0.0/ucd/NormalizationTest.txt

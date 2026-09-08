@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "nlp-overview": ["supervised-learning", "model-evaluation"],
+  "linguistic-structure": ["nlp-overview"],
+  "text-normalization": ["python-ai"],
+
   "visual-data-augmentation": ["convolution", "backpropagation", "cross-entropy"],
   "vision-robustness": ["convolution", "cross-entropy", "visual-data-augmentation"],
 
@@ -485,6 +489,18 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["nlp-overview", "naive-bayes"],
+  ["nlp-overview", "linguistic-structure"],
+  ["nlp-overview", "text-normalization"],
+  ["nlp-overview", "train-test-splits"],
+  ["nlp-overview", "transformer"],
+  ["linguistic-structure", "text-normalization"],
+  ["linguistic-structure", "tokenization"],
+  ["linguistic-structure", "constraint-satisfaction"],
+  ["linguistic-structure", "first-order-logic"],
+  ["text-normalization", "tokenization"],
+  ["text-normalization", "data-leakage"],
+
   ["visual-data-augmentation", "vision-robustness"],
   ["vision-robustness", "domain-adaptation"],
   ["vision-robustness", "adversarial-examples"],

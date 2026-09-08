@@ -1,3 +1,15 @@
+# 010y：NLP基础三题已正式验收，待私有主提交新CI
+
+2026-09-08，基线137f017d6b17eb27e5300af1e471d96727218bd7。nlp-overview、linguistic-structure、text-normalization已登记并各六文件冻结，不要重跑scripts/publish-nlp-010y.py。正式486主题/972正文/1126来源/300事件/409Python，第10批36/50；实质论文导读仍0。新增11来源，ir-naive-bayes原对象复用。
+
+正式21+20+21=62项测试直接运行生产MDX；6项图绑定检查通过并由test_nlp_figure_bindings_ml_articles.py接入既有CI模式。64项出版前稿/图检查和18组隔离浏览器结果保持历史范围，不用written-only草稿检查器重跑冻结checked稿。旧初稿失败与两次图字体越界记录不覆盖。三题12张SVG、实际程序数据、19对应公式、四习题各题全部绑定。
+
+最终类型85零诊断、55Vitest、972篇索引构建、1042HTML/3276展示公式检查通过。完整双语E2E最终3项31.2秒：真实先修跳转、章节键盘、测验、复制桩、同锚点语言切换、NLP/dependency tree/NFC缩写及hotels/酒店、demonstrative/指示表达、surrogate/代理码点正文查询、三宽/四字体；无相关控制台错误。已查看三题中文桌面/英文手机正文和配图，对照design/article.png。详见docs/research/010-nlp-publication.md。
+
+上一主提交e7dc2c39058272ebf1d1f393fd217361ecccab9e的CI34216358878已terminal success，保存ci-010y-terminal-success.json；不要继续查它，也不能拿它替代本轮新提交CI。下一步提交推送本次出版到私有main与工作分支，记录新准确SHA/句柄；继续本批14题，先tokenization、stemming-lemmatization、ngram-models，按来源重叠组合研究并实际运行例子。完整目标仍缺514主题/1028正文、200导读和配套深化，保持进行中。
+
+---
+
 # 010y：三篇双语初稿已齐，准确主提交CI仍在E2E
 
 2026-09-08。搜索修正与首篇规范化初稿已提交并原子推送私有main/工作分支至e7dc2c39058272ebf1d1f393fd217361ecccab9e；PRIVATE与两远端SHA核实一致。新CI34216358878实际in_progress：prolog成功，check已进入完整E2E。具体观察ci-010y-dispatch.json。后续查询同一运行，不因观察到进行中而重启，也不推文档到main取消它。
