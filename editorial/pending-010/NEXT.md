@@ -1,3 +1,11 @@
+# 010z稿件与数值修正已私有备份，新CI在运行
+
+main与工作分支已核实到8105187318172d674d750c605069d2169dcb9ebe，PRIVATE确认。新CI34222907907实际in_progress，记录ci-010z-drafts-dispatch.json；下轮查询同一运行，勿用34221690757旧失败代替。此交接只推工作分支，避免取消main的完整检查。
+
+三题六份完整written稿、62项MDX检查、19公式、每题四解释答案、Porter42589支持输入核对，以及1956项正式经典/机器学习检查全部已保存。下一步继续三题计算图和最终双语/浏览器验收，再冻结、登记；正文尚未增加到正式486/972计数。全部原文件保全比对4393项，137恢复原件无丢失；仅两份明确纠错的正式测试和NEXT追加有变化。整版目标仍未完成。
+
+---
+
 # 010z：三题六份完整双语初稿已检查；旧视觉数值契约修正
 
 2026-09-08，基线475cc2751d4e64d36ffee3f086879d510fefb019。tokenization、stemming-lemmatization、ngram-models现在各有完整中英文written稿和metadata，共19个对应展示公式、每题四个解释答案及完整相同程序。直接MDX检查20+20+22=62项通过，六稿MDX/KaTeX编译通过；Porter参考数据再次执行MDX，42,589个支持输入无差异，14个域外不计通过。ngram的两个无效目录ID已改为markov-chains、entropy，前两次失败保留。详见docs/research/010-segmentation-first-drafts.md；草稿证据在draft-evidence-010z和各报告，工具scripts/check-segmentation-drafts.py要求新报告路径。
