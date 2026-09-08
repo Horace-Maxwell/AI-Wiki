@@ -12,6 +12,17 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "timesformer-first-preprint-2021": ["vision"],
+  "videomae-first-preprint-2022": ["vision"],
+  "longvideo-first-preprint-2024": ["vision"],
+  "video-mme-first-preprint-2024": ["vision"],
+  "video-mme-v2-first-preprint-2026": ["vision"],
+  "two-stream-first-preprint-2014": ["vision"],
+  "tsn-first-preprint-2016": ["vision"],
+  "i3d-first-preprint-2017": ["vision"],
+  "c3d-conference-2015": ["vision"],
+  "ava-conference-2018": ["vision"],
+  "slowfast-conference-2019": ["vision"],
   "video-google-iccv-2003": ["vision"],
   "vlad-cvpr-2010": ["vision"],
   "netvlad-first-preprint-2015": ["vision"],
@@ -280,6 +291,18 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2021, "timesformer-first-preprint-2021", "TimeSformer首个预印本", "First TimeSformer preprint", "2021年2月9日首版提交，研究视频的空间、时间与联合注意力。", "First submitted9February2021, studying spatial, temporal and joint attention for video.", ["video-understanding"], ["video-action-timesformer-history", "video-action-timesformer"], "research", "2021-02-09"],
+  [2022, "videomae-first-preprint-2022", "VideoMAE首个预印本", "First VideoMAE preprint", "2022年3月23日首版提交，以时间共享管状遮挡研究视频重建预训练。", "First submitted23March2022, studying video reconstruction pretraining with temporally shared tube masking.", ["video-understanding"], ["video-action-videomae-history", "video-action-videomae"], "research", "2022-03-23"],
+  [2024, "longvideo-first-preprint-2024", "LongVideoBench首版", "First LongVideoBench preprint", "2024年7月22日首版提交，围绕交错视频/字幕中的指代时刻提问。", "First submitted22July2024, asking about referred moments in interleaved video and subtitles.", ["video-understanding"], ["video-action-longvideo-history", "video-action-longvideo"], "research", "2024-07-22"],
+  [2024, "video-mme-first-preprint-2024", "Video-MME首版", "First Video-MME preprint", "2024年5月31日首版提交，评估多种时长及模态的视频问答；不当作CVPR2025出版日。", "First submitted31May2024, evaluating video questions across durations and modalities; not its CVPR2025 publication date.", ["video-understanding"], ["video-action-video-mme-history", "video-action-video-mme"], "research", "2024-05-31"],
+  [2026, "video-mme-v2-first-preprint-2026", "Video-MME-v2首个报告", "First Video-MME-v2 report", "2026年4月6日首版报告提交，提出层级任务和成组评测；此处不采用模型表现保证。", "First report submitted6April2026, proposing hierarchical tasks and grouped evaluation without adopting model-performance guarantees.", ["video-understanding"], ["video-action-video-mme-v2-history", "video-action-video-mme-v2"], "research", "2026-04-06"],
+  [2014, "two-stream-first-preprint-2014", "双流动作识别首版", "First two-stream action-recognition preprint", "RGB外观与堆叠光流结合，2014年6月9日首版提交。", "First submitted9June2014, combining RGB appearance with stacked optical flow.", ["action-recognition", "video-understanding"], ["video-action-two-stream-history", "video-action-two-stream"], "research", "2014-06-09"],
+  [2016, "tsn-first-preprint-2016", "TSN首个预印本", "First temporal segment network preprint", "2016年8月2日首版提交，以分段稀疏采样和视频级共识学习。", "First submitted2August2016, using sparse segment sampling and video-level consensus.", ["action-recognition"], ["video-action-tsn-history", "video-action-tsn"], "research", "2016-08-02"],
+  [2017, "i3d-first-preprint-2017", "I3D与Kinetics论文首版", "First I3D and Kinetics paper preprint", "2017年5月22日首版提交；2D架构与参数膨胀到时间，与CVPR会议版本分开。", "First submitted22May2017, inflating2D architectures and parameters into time; distinct from the CVPR version.", ["action-recognition", "video-understanding"], ["video-action-i3d-history", "video-action-i3d"], "research", "2017-05-22"],
+  [2015, "c3d-conference-2015", "C3D会议论文", "C3D conference paper", "ICCV2015论文研究3D时空卷积特征；搜索配置与最终C3D结构分别说明。", "The ICCV2015 paper studies3D spatiotemporal features, distinguishing architecture search from the final C3D.", ["action-recognition", "video-understanding"], ["video-action-c3d"], "research"],
+  [2018, "ava-conference-2018", "AVA原子动作标注", "AVA atomic-action annotations", "CVPR2018论文提供人物中心、多标签与时空定位的动作标注。", "The CVPR2018 paper provides person-centered multilabel and spatiotemporally localized action annotations.", ["action-recognition", "video-understanding"], ["video-action-ava"], "research"],
+  [2019, "slowfast-conference-2019", "SlowFast会议论文", "SlowFast conference paper", "ICCV2019论文用不同时间采样率及通道容量的两支路建模视频。", "The ICCV2019 paper uses two pathways with different temporal sampling rates and channel capacities.", ["action-recognition", "video-understanding"], ["video-action-slowfast"], "research"],
+
   [2003, "video-google-iccv-2003", "Video Google视觉词检索", "Video Google visual-word retrieval", "ICCV2003论文把局部区域视觉词与加权检索联系起来，查询可圈定物体。", "The ICCV2003 paper connects local visual words with weighted retrieval and user-outlined object queries.", ["image-retrieval"], ["image-retrieval-video"], "research"],
   [2010, "vlad-cvpr-2010", "VLAD残差聚合", "VLAD residual aggregation", "CVPR2010论文按最近视觉词累计描述子残差，形成紧凑全局表示。", "The CVPR2010 paper accumulates descriptor residuals around nearest visual words into a compact global representation.", ["image-retrieval"], ["image-retrieval-vlad"], "research"],
   [2015, "netvlad-first-preprint-2015", "NetVLAD首个预印本", "First NetVLAD preprint", "首版提交于2015年11月23日；可学习聚合层与CVPR2016会议年份分别记录。", "First submitted23November2015; the learnable aggregation method is distinguished from its CVPR2016 publication.", ["image-retrieval"], ["image-retrieval-netvlad-history", "image-retrieval-netvlad"], "research", "2015-11-23"],

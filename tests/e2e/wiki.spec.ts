@@ -5023,3 +5023,163 @@ test('batch-ten image retrieval preserves geometry candidates and AP conventions
   }
   expect(errors).toEqual([]);
 });
+
+test('batch-ten video-understanding preserves temporal evidence and evaluation', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (['error', 'warning'].includes(message.type())) errors.push(message.text()); });
+  for (const locale of ['zh', 'en'] as const) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    expect((await page.goto(`/${locale}/wiki/video-understanding/`))?.status()).toBe(200);
+    await expect(page).toHaveTitle(/Video understanding|视频理解/);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(8);
+    await expect(page.locator('.article-prose')).toContainText('2.163638');
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+    await expect(page.locator('.article-prose a[href*="/timesformer/models/vit.py"]')).not.toHaveCount(0);
+    const plain = await page.locator('.article-prose p').evaluateAll(nodes => nodes.map(node => {
+      const copy = node.cloneNode(true) as HTMLElement; copy.querySelectorAll('.katex, code').forEach(n => n.remove()); return copy.textContent;
+    }).join(' '));
+    expect(plain).not.toMatch(/\b(?:T_I|T_P|w_j|d_h)\b/);
+    expect(plain).not.toContain('[timesformer]');
+    await page.screenshot({ path: `/tmp/aiwiki-010q-video-understanding-${locale}-opening-desktop.png` });
+    await page.getByRole('radio', { name: locale === 'zh' ? '它不能唯一确定两次观察之间是否发生过该事件。' : 'It cannot uniquely establish whether that event occurred between the observations.', exact: true }).check();
+    await page.getByRole('button', { name: locale === 'zh' ? '检查答案' : 'Check answer', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText(locale === 'zh' ? '答对了' : 'Correct');
+    const pre = page.locator('.article-prose pre[data-language="python"]');
+    const code = await pre.locator('code').textContent();
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async (value: string) => { (window as Window & { __copiedCode?: string }).__copiedCode = value; }
+      }});
+    });
+    await pre.getByRole('button', { name: locale === 'zh' ? '复制' : 'Copy', exact: true }).click();
+    expect(await page.evaluate(() => (window as Window & { __copiedCode?: string }).__copiedCode)).toBe(code);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/${locale === 'zh' ? 'en' : 'zh'}/wiki/video-understanding/$`));
+    await page.goto(`/${locale}/wiki/video-understanding/`);
+    for (const width of [390, 768, 1536]) {
+      await page.setViewportSize({ width, height: 1024 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      if (width === 390) await page.screenshot({ path: `/tmp/aiwiki-010q-video-understanding-${locale}-opening-mobile.png` });
+      for (const equation of await page.locator('.article-prose .katex-display').all()) {
+        await equation.scrollIntoViewIfNeeded();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      }
+      for (const table of await page.locator('.article-prose table').all()) {
+        await table.scrollIntoViewIfNeeded();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      }
+      await pre.scrollIntoViewIfNeeded();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      const figure = page.locator('.article-prose figure img');
+      await figure.scrollIntoViewIfNeeded();
+      await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
+      if (width !== 768) {
+        const wholeFigure = page.locator('.article-prose figure');
+        if (width === 390) {
+          const height = await wholeFigure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
+          await page.setViewportSize({ width, height: height + 180 });
+          await wholeFigure.evaluate(node => window.scrollTo(0, node.getBoundingClientRect().top + window.scrollY - 90));
+        }
+        await wholeFigure.screenshot({ path: `/tmp/aiwiki-010q-video-understanding-${locale}-figure-${width}.png` });
+        await page.setViewportSize({ width, height: 1024 });
+      }
+      if (locale === 'zh' && width === 390) {
+        await page.locator('.article-prose .katex-display').nth(5).scrollIntoViewIfNeeded();
+        await page.screenshot({ path: '/tmp/aiwiki-010q-video-understanding-zh-loss-mobile.png' });
+      }
+    }
+    for (const [id, date, precision] of [["timesformer-first-preprint-2021", "2021-02-09", "day"], ["videomae-first-preprint-2022", "2022-03-23", "day"], ["longvideo-first-preprint-2024", "2024-07-22", "day"], ["video-mme-first-preprint-2024", "2024-05-31", "day"], ["video-mme-v2-first-preprint-2026", "2026-04-06", "day"]]) {
+      await page.goto(`/${locale}/history/#${id}`);
+      await expect(page.locator(`#${id} [data-date-precision="${precision}"]`)).toContainText(date);
+    }
+    await page.goto(`/${locale}/`);
+    await page.getByRole('button', { name: locale === 'zh' ? '搜索百科' : 'Search encyclopedia', exact: true }).click();
+    await page.getByRole('textbox', { name: locale === 'zh' ? '搜索词' : 'Search query', exact: true }).fill('TimeSformer');
+    await page.locator(`.search-results a[href="/${locale}/wiki/video-understanding/"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/${locale}/wiki/video-understanding/$`));
+  }
+  expect(errors).toEqual([]);
+});
+
+test('batch-ten action-recognition preserves temporal evidence and evaluation', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (['error', 'warning'].includes(message.type())) errors.push(message.text()); });
+  for (const locale of ['zh', 'en'] as const) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    expect((await page.goto(`/${locale}/wiki/action-recognition/`))?.status()).toBe(200);
+    await expect(page).toHaveTitle(/Action recognition|动作识别/);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(8);
+    await expect(page.locator('.article-prose')).toContainText('0.698840');
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+    await expect(page.locator('.article-prose a[href*="/mmaction/models/heads/tsn_head.py"]')).not.toHaveCount(0);
+    const plain = await page.locator('.article-prose p').evaluateAll(nodes => nodes.map(node => {
+      const copy = node.cloneNode(true) as HTMLElement; copy.querySelectorAll('.katex, code').forEach(n => n.remove()); return copy.textContent;
+    }).join(' '));
+    expect(plain).not.toMatch(/\b(?:T_I|T_P|w_j|d_h)\b/);
+    expect(plain).not.toContain('[timesformer]');
+    await page.screenshot({ path: `/tmp/aiwiki-010q-action-recognition-${locale}-opening-desktop.png` });
+    await page.getByRole('radio', { name: locale === 'zh' ? '它不能第二次认领同一个真值事件。' : 'It cannot claim the same ground-truth event a second time.', exact: true }).check();
+    await page.getByRole('button', { name: locale === 'zh' ? '检查答案' : 'Check answer', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText(locale === 'zh' ? '答对了' : 'Correct');
+    const pre = page.locator('.article-prose pre[data-language="python"]');
+    const code = await pre.locator('code').textContent();
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async (value: string) => { (window as Window & { __copiedCode?: string }).__copiedCode = value; }
+      }});
+    });
+    await pre.getByRole('button', { name: locale === 'zh' ? '复制' : 'Copy', exact: true }).click();
+    expect(await page.evaluate(() => (window as Window & { __copiedCode?: string }).__copiedCode)).toBe(code);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/${locale === 'zh' ? 'en' : 'zh'}/wiki/action-recognition/$`));
+    await page.goto(`/${locale}/wiki/action-recognition/`);
+    for (const width of [390, 768, 1536]) {
+      await page.setViewportSize({ width, height: 1024 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      if (width === 390) await page.screenshot({ path: `/tmp/aiwiki-010q-action-recognition-${locale}-opening-mobile.png` });
+      for (const equation of await page.locator('.article-prose .katex-display').all()) {
+        await equation.scrollIntoViewIfNeeded();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      }
+      for (const table of await page.locator('.article-prose table').all()) {
+        await table.scrollIntoViewIfNeeded();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      }
+      await pre.scrollIntoViewIfNeeded();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      const figure = page.locator('.article-prose figure img');
+      await figure.scrollIntoViewIfNeeded();
+      await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
+      if (width !== 768) {
+        const wholeFigure = page.locator('.article-prose figure');
+        if (width === 390) {
+          const height = await wholeFigure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
+          await page.setViewportSize({ width, height: height + 180 });
+          await wholeFigure.evaluate(node => window.scrollTo(0, node.getBoundingClientRect().top + window.scrollY - 90));
+        }
+        await wholeFigure.screenshot({ path: `/tmp/aiwiki-010q-action-recognition-${locale}-figure-${width}.png` });
+        await page.setViewportSize({ width, height: 1024 });
+      }
+      if (locale === 'zh' && width === 390) {
+        await page.locator('.article-prose .katex-display').nth(5).scrollIntoViewIfNeeded();
+        await page.screenshot({ path: '/tmp/aiwiki-010q-action-recognition-zh-loss-mobile.png' });
+      }
+    }
+    for (const [id, date, precision] of [["two-stream-first-preprint-2014", "2014-06-09", "day"], ["tsn-first-preprint-2016", "2016-08-02", "day"], ["i3d-first-preprint-2017", "2017-05-22", "day"], ["c3d-conference-2015", "2015", "year"], ["ava-conference-2018", "2018", "year"], ["slowfast-conference-2019", "2019", "year"]]) {
+      await page.goto(`/${locale}/history/#${id}`);
+      await expect(page.locator(`#${id} [data-date-precision="${precision}"]`)).toContainText(date);
+    }
+    await page.goto(`/${locale}/`);
+    await page.getByRole('button', { name: locale === 'zh' ? '搜索百科' : 'Search encyclopedia', exact: true }).click();
+    await page.getByRole('textbox', { name: locale === 'zh' ? '搜索词' : 'Search query', exact: true }).fill('SlowFast');
+    await page.locator(`.search-results a[href="/${locale}/wiki/action-recognition/"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/${locale}/wiki/action-recognition/$`));
+  }
+  expect(errors).toEqual([]);
+});

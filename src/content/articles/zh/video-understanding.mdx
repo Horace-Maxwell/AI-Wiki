@@ -1,0 +1,399 @@
+---
+{"topic":"video-understanding","locale":"zh","title":"视频理解：时间证据有没有被保留？","description":"用完整小时空注意力追踪时间戳、顺序与未来泄漏，区分重建捷径和有视频证据的长视频回答。","kind":"concept","level":"intermediate","sources":["video-action-ava","video-action-longvideo","video-action-sampling","video-action-two-stream","video-action-timesformer","video-action-timesformer-code","video-action-videomae","video-action-video-mme","video-action-video-mme-v2","video-action-timesformer-history","video-action-videomae-history","video-action-video-mme-history","video-action-longvideo-history","video-action-video-mme-v2-history"],"version":1,"review":"checked","reviewRecord":"video-understanding","reviewedAt":"2026-09-07","reviewMethod":"Codex single-AI-author technical check: scoped original video/action papers and fixed upstream implementations; joint36-test suite with full small-model gradients, timestamp/order/causal/masking and temporal-detection counterexamples; complete bilingual comparison and computed diagrams. Not human peer review or real-video benchmark reproduction."}
+---
+
+<h2 id="intuition">模型真的看到了那件事吗？</h2>
+
+杯子先在桌上，后来在地上。它是掉下去的、被人放下去的，还是已经切到了另一个镜头？两张截图可以证明状态发生变化，却未必能证明中间的动作或原因。再流畅的解释，也补不回从未观察到的画面。
+
+**视频理解**从随时间变化的视觉观察中提取信息，有时还结合声音、语音或字幕。输出可能是片段类别、物体轨迹、事件时间段、描述，或基于某些具体时刻的回答。这些任务需要的证据不同。例如AVA标注人物及其可能同时发生的动作；LongVideoBench则围绕长视频中的一个或多个时刻提问。它们都不等于给一张孤立图片贴标签。[人物动作][ava] [视频指代问题][longvideo]
+
+一条有用的处理流程应有清楚的边界：带时间戳解码、选择观察、提取表示、跨时间与模态整合证据，最后生成并评估任务所需的输出。保留到原始时刻的链接，否则一句貌似正确的话，可能掩盖了认错人物、漏掉事件、字幕错位或顺序颠倒。
+
+先试不需要学习的基线。基于图像差异的镜头切分可以定位突变，但闪光也会触发；帧差能发现变化，却分不清物体运动和相机运动。可搜索的文字转录或许不用视觉模型就能回答口述问题，但这不证明屏幕上出现过相应内容。这些基线帮助界定更昂贵系统究竟要增加什么能力。
+
+本篇的小程序直接检查信息经过的路径：稀疏采样漏掉短事件，完整计算72参数时空注意力小核及其梯度，对比有无位置时的正反序，并演示一个过于容易的掩码视频重建捷径。所有例子都没有使用预训练模型，也不宣称复现真实视频基准。
+
+<figure>
+<picture><source media="(max-width: 600px)" srcSet="/examples/vision/video-understanding/zh-mobile.svg" /><img src="/examples/vision/video-understanding/zh.svg" alt="根据下方完整程序生成的计算示例；数值对应合成输入，不代表基准表现。" loading="lazy" /></picture>
+<figcaption>根据下方完整程序生成的计算示例；数值对应合成输入，不代表基准表现。</figcaption>
+</figure>
+
+<h2 id="theory">序列有时间、顺序，也有缺失观察</h2>
+
+### 先看时间戳，再数帧
+
+除非有可靠的时间模型，否则帧号不等于秒数。固定帧率f下，以索引间隔s采样n帧，首末观察之间跨过(n−1)s/f秒；可变帧率、掉帧或剪辑则需要实际呈现时间戳。这里的采样器为每个请求时刻选择最近的可用帧，并列时取较早者，超出范围就报错：
+
+$$
+i_j=\arg\min_i|t_i-u_j|,\qquad
+\Delta t_{\mathrm{constant\ fps}}=\frac{(n-1)s}{f}.
+$$
+
+t_i是可用呈现时刻，u_j是请求时刻。两个请求可能选中同一个解码帧，这是重复证据，不是两次独立观察。时间戳有序时，Q次请求的二分查询成本是O(Q log N)，另有一次O(N)时间戳检查。
+
+固定MMAction2采样代码提供帧间隔、平均FPS换算，以及明确的loop/repeat_last策略。它们是可说明的有效策略，但不等于按真实呈现时间戳找最近帧。重复末帧可以填满张量，不能展示录像结束后发生的事。[采样实现][sampling]
+
+本例可用时刻为[0,.04,.08,.13,.20,.28,.40]，事件只出现在.08秒；请求[0,.20,.40]却选中索引[0,4,6]，每个采样帧都没有事件。即使后面接更大的语言模型，也无法区分这段视频与另一段“采样位置完全相同，但中间没有事件”的视频。
+
+### 运动是一种观察，不是原因解释
+
+光流在外观与规律性假设下估计图像平面的位移，不是简单地相减两张RGB图：帧差比较固定坐标的强度，光流寻找对应关系。相机运动和物体运动都会影响观察。双流研究将外观与运动分开，同时指出运动有这两种来源。[外观与运动][two-stream]
+
+在特意简化的一维平移模型里：
+
+$$
+x_{\mathrm{observed}}(t)=x_{\mathrm{object}}(t)-x_{\mathrm{camera}}(t).
+$$
+
+静止相机前向右移动的物体，与向左移动相机拍到的静止物体，可以给出同一条图像轨迹。真实透视、深度与遮挡会使关系更复杂，不会自动让它可识别。可能还需要上下文、相机标定、多视角或任务假设。程序只在代数上展示这个歧义，没有实现光流估计器。
+
+### 先沿时间注意，再沿空间注意
+
+令X的形状为T×P×D：T帧、P个图块位置、每块D维特征。一轮注意力形成查询、键和值，归一化匹配分数，再把投影后的结果加回输入。这里使用行向量约定：
+
+$$
+Q=XW_Q,\quad K=XW_K,\quad V=XW_V,\quad
+S=\frac{QK^\top}{\sqrt D},\quad A=\operatorname{softmax}_{\mathrm{row}}(S),\quad
+Y=X+AVW_O.
+$$
+
+时间注意力对每个位置p处理序列X[:,p,:]，随后空间注意力处理各个更新后帧中的全部图块。两阶段学习不同的投影矩阵。TimeSformer把这种分离方式与联合时空注意力等方案比较；完整模型还包含位置嵌入、类别token、归一化、多头和MLP。[分离注意力][timesformer]
+
+这里的小核有两个阶段，每阶段四个D×D矩阵，D=3，所以共有72个可学参数，省略了上述其他模块。固定作者Block还包含时间投影和特定类别token处理：时间支路不含类别token，空间支路将它复制到各帧，再平均更新。因此小核是明确定义的教学模型，不是逐行复现那个完整块。[固定完整模块][timesformer-code]
+
+推导反向时，令G为损失对Y的传入梯度，C=AV。先穿过输出投影与残差，再穿过值的加权和与softmax；每行softmax梯度需要减去该行由注意力加权的均值：
+
+$$
+\begin{aligned}C=AV,\quad G_C=GW_O^\top,\quad G_A=G_CV^\top,\quad G_V=A^\top G_C,\\
+(G_S)_{ij}=A_{ij}\left((G_A)_{ij}-\sum_l A_{il}(G_A)_{il}\right),\quad
+G_Q=G_SK/\sqrt D,\quad G_K=G_S^\top Q/\sqrt D,\\
+G_X=G+G_QW_Q^\top+G_KW_K^\top+G_VW_V^\top,\quad
+G_{W_O}=C^\top G.\end{aligned}
+$$
+
+最终输入梯度同时包含直接残差路径和查询、键、值路径。先对每条空间序列做反向，累加共享参数梯度，再对时间序列做同样处理。代码对独立夹具中的全部72参数与18输入作中心差分。一次更新后，合成目标拟合损失从2.1837587307降到2.1636389033；它验证的是计算，目标并不是视频理解标签。
+
+不考虑类别token并只数一个头，联合注意力为TP个token之间的每一对存分数；分离注意力则在各图块数时间对，在各帧数空间对：
+
+$$
+N_{\mathrm{joint}}=(TP)^2,\qquad
+N_{\mathrm{divided}}=PT^2+TP^2.
+$$
+
+T=8、P=196时，两者分别为2458624和319872。这里数的是分数元素，不是总FLOPs、运行时间或显存分配。投影工作仍为O(TPD²)，分离小核的注意力乘法成本是O((PT²+TP²)D)。T=P=1时，联合只需一个分数，分离却需两个，因此并非所有尺寸下都更省。分解交互也改变了模型，输出不必与联合注意力相等。
+
+### 看了多帧，不保证对顺序敏感
+
+没有位置或方向性遮罩时，这个非因果小核对整段帧的共同置换是等变的；再沿时间池化，置换就被消去了。因此，即使计算中有时间注意力，倒放也可能不改变池化后的表示：
+
+$$
+F(\Pi X)=\Pi F(X),\qquad
+\operatorname{mean}_t F(\Pi X)=\operatorname{mean}_t F(X).
+$$
+
+Π表示帧置换，F表示没有位置的小核。实际夹具在反转并平均后的差约4.16e−17，可视为浮点零。给相同帧槽位加入固定时间位置，再只反转内容，差就变为0.0008100412。位置使顺序信息可用，但这点差异不能证明一个训练后的系统已经学会了有用的时序概念。
+
+在线任务不能使用未来观察。时间因果遮罩阻止某个查询时刻读取更晚的键：
+
+$$
+M_{ij}=\begin{cases}0,&j\le i,\\-\infty,&j>i,\end{cases}\qquad
+A=\operatorname{softmax}_{\mathrm{row}}(S+M).
+$$
+
+每行仍包括自身位置，避免整行全被遮住。当前帧内部的空间注意力本身不会暴露后续帧。测试改变最后一帧时，因果小核的早期输出不变，离线小核则可能改变。这是计算上的因果性检查，不是对现实世界进行因果推断。完整流式系统还必须检查预处理、归一化、缓存和双向模块是否泄漏未来信息。
+
+### 重建成功也可能靠捷径
+
+掩码视频预训练让模型根据可见内容预测被隐藏部分。相邻帧可能几乎相同：若某位置在一帧被遮住、在另一帧仍可见，直接复制就可能优化损失，而不必学习预期的表示。VideoMAE用沿时间共享的管状遮罩来阻断这条特定捷径。[掩码视频设计][videomae]
+
+$$
+L=\frac{\sum_{t,p,d}m_{tp}(\hat X_{tpd}-X_{tpd})^2}{D\sum_{t,p}m_{tp}},\qquad
+\frac{\partial L}{\partial\hat X_{tpd}}=
+\frac{2m_{tp}(\hat X_{tpd}-X_{tpd})}{D\sum_{t,p}m_{tp}}.
+$$
+
+隐藏图块的m_tp为真，分母数的是这些块D维坐标中的全部隐藏标量；未遮挡坐标收到零梯度。本例固定被隐藏的空间位置数量，再把遮罩重复到各帧，不把它说成所有实现都在逐个独立采样Bernoulli变量。程序只实现遮罩与损失，没有完整编码器/解码器。
+
+对于静态序列，复制可见帧就能以零误差重建被完全遮挡的中间帧。管状遮罩会移除隐藏位置在其他时刻的可见副本；它关闭了一条简单复制路径，不是所有捷径，也不能认证语义理解。重建质量与下游任务质量需要分别评估。
+
+<h2 id="implementation">运行时间与顺序检查</h2>
+
+将程序保存为`video_time.py`，用Python3.12与NumPy1.26.4运行。特征和目标是合成的，时间戳直接给定而非从编解码器读取。注意力例子使用单头，没有LayerNorm、MLP、类别token或完整视频语言模型；这些取舍使完整反向计算能够直接展示。
+
+```python
+"""Original small video-time experiments. No pretrained network or decoder."""
+import json
+import numpy as np
+
+
+def sample_timestamps(presentation_times, requested_times):
+    pts, query = np.asarray(presentation_times, float), np.asarray(requested_times, float)
+    if pts.ndim != 1 or not len(pts) or query.ndim != 1 or not len(query):
+        raise ValueError('Nonempty timestamp vectors required')
+    if not np.isfinite(pts).all() or not np.isfinite(query).all() or (np.diff(pts) <= 0).any():
+        raise ValueError('Presentation timestamps must be finite and increasing')
+    if (query < pts[0]).any() or (query > pts[-1]).any():
+        raise ValueError('Requested times outside the available range')
+    right = np.searchsorted(pts, query).clip(0, len(pts)-1)
+    left = np.maximum(right-1, 0)
+    # Ties choose the earlier decoded frame; repeated indices are allowed.
+    return np.where(query-pts[left] <= pts[right]-query, left, right)
+
+
+def attention(x, weights, causal=False):
+    """One-head attention with an output projection and residual, no LN/MLP."""
+    x = np.asarray(x, float)
+    if x.ndim != 2 or not all(x.shape) or not np.isfinite(x).all():
+        raise ValueError('A nonempty finite sequence is required')
+    n,d = x.shape
+    if len(weights) != 4 or any(w.shape != (d,d) or not np.isfinite(w).all() for w in weights):
+        raise ValueError('Expected four finite D by D projection matrices')
+    wq,wk,wv,wo = weights
+    q,k,v = x@wq, x@wk, x@wv
+    logits = q@k.T / np.sqrt(d)
+    if causal:
+        logits = np.where(np.tri(n,dtype=bool),logits,-np.inf)
+    a = np.exp(logits-logits.max(axis=1,keepdims=True))
+    a /= a.sum(axis=1,keepdims=True)
+    context = a@v
+    return x+context@wo, (x,weights,q,k,v,a,context)
+
+
+def attention_backward(cache, gradient):
+    x,weights,q,k,v,a,context = cache
+    wq,wk,wv,wo = weights
+    dc = gradient@wo.T
+    da,dv = dc@v.T, a.T@dc
+    dl = a*(da-(da*a).sum(axis=1,keepdims=True)) / np.sqrt(x.shape[1])
+    dq,dk = dl@k,dl.T@q
+    dx = gradient+dq@wq.T+dk@wk.T+dv@wv.T
+    return dx, [x.T@dq,x.T@dk,x.T@dv,context.T@gradient]
+
+
+def divided_attention(x, temporal_weights, spatial_weights, causal=False):
+    x = np.asarray(x,float)
+    if x.ndim != 3 or not all(x.shape) or not np.isfinite(x).all():
+        raise ValueError('Expected nonempty T by P by D features')
+    temporal = np.empty_like(x);tc=[];sc=[];output=np.empty_like(x)
+    for p in range(x.shape[1]):
+        temporal[:,p],cache=attention(x[:,p],temporal_weights,causal);tc.append(cache)
+    for t in range(x.shape[0]):
+        output[t],cache=attention(temporal[t],spatial_weights);sc.append(cache)
+    return output,(tc,sc)
+
+
+def divided_backward(cache, gradient):
+    tc,sc=cache;dt=np.empty_like(gradient);dx=np.empty_like(gradient)
+    spatial=[np.zeros_like(w) for w in sc[0][1]]
+    temporal=[np.zeros_like(w) for w in tc[0][1]]
+    for t in range(len(sc)):
+        dt[t],dw=attention_backward(sc[t],gradient[t])
+        spatial=[a+b for a,b in zip(spatial,dw)]
+    for p in range(len(tc)):
+        dx[:,p],dw=attention_backward(tc[p],dt[:,p])
+        temporal=[a+b for a,b in zip(temporal,dw)]
+    return dx,temporal,spatial
+
+
+def attention_pair_counts(frames, patches):
+    if any(not isinstance(v,int) or isinstance(v,bool) or v < 1 for v in [frames,patches]):
+        raise ValueError('Positive integer dimensions required')
+    # One head, no class token: score entries, not total FLOPs or measured memory.
+    return {'joint':(frames*patches)**2,
+            'divided':patches*frames**2+frames*patches**2}
+
+
+def tube_mask(frames, patches, hidden_patches, seed=0):
+    if any(not isinstance(v,int) or isinstance(v,bool) for v in [frames,patches,hidden_patches]) or frames < 1 or not 0 < hidden_patches < patches:
+        raise ValueError('Require at least one visible and one hidden spatial patch')
+    selected=np.random.default_rng(seed).choice(patches,hidden_patches,replace=False)
+    mask=np.zeros((frames,patches),dtype=bool);mask[:,selected]=True
+    return mask
+
+
+def masked_mse(prediction, target, mask):
+    p,t=np.asarray(prediction,float),np.asarray(target,float);mask=np.asarray(mask)
+    if p.shape != t.shape or p.ndim != 3 or not all(p.shape) or mask.shape != p.shape[:2] or mask.dtype != bool or not mask.any():
+        raise ValueError('Matching T/P/D arrays and a nonempty boolean T/P mask required')
+    if not np.isfinite(p).all() or not np.isfinite(t).all():
+        raise ValueError('Nonfinite reconstruction')
+    residual=p-t;gradient=np.zeros_like(p)
+    gradient[mask]=2*residual[mask]/residual[mask].size
+    return float(np.mean(residual[mask]**2)),gradient
+
+
+def demo():
+    rng=np.random.default_rng(41)
+    x=rng.normal(size=(3,2,3))
+    wt=[rng.normal(0,.2,size=(3,3)) for _ in range(4)]
+    ws=[rng.normal(0,.2,size=(3,3)) for _ in range(4)]
+    y,cache=divided_attention(x,wt,ws)
+    reverse,_=divided_attention(x[::-1],wt,ws)
+    position=np.arange(3)[:,None,None]*np.array([.1,.3,-.2])[None,None,:]
+    ordered,_=divided_attention(x+position,wt,ws)
+    reversed_content,_=divided_attention(x[::-1]+position,wt,ws)
+    target=rng.normal(size=y.shape)
+    loss=float(np.mean((y-target)**2));g=2*(y-target)/y.size
+    dx,dt,ds=divided_backward(cache,g)
+    updated,_=divided_attention(x,[a-.1*b for a,b in zip(wt,dt)],[a-.1*b for a,b in zip(ws,ds)])
+    pts=np.array([0.,.04,.08,.13,.20,.28,.40])
+    requested=np.array([0.,.20,.40]);ids=sample_timestamps(pts,requested)
+    event=(pts >= .07)&(pts < .10)
+    tube=tube_mask(3,4,3,seed=2)
+    # Static content: a visible temporal copy can trivialize reconstruction.
+    static=np.broadcast_to(np.arange(4)[None,:,None],(3,4,1)).astype(float)
+    frame_mask=np.zeros((3,4),bool);frame_mask[1]=True
+    copied=np.broadcast_to(static[0:1],static.shape).copy()
+    copy_loss,_=masked_mse(copied,static,frame_mask)
+    world=np.arange(4,dtype=float);camera=np.zeros(4)
+    static_world=np.zeros(4);moving_camera=-np.arange(4,dtype=float)
+    return {'sampling':{'available_times':pts.tolist(),'requested_times':requested.tolist(),'selected_indices':ids.tolist(),'event_frames':np.flatnonzero(event).tolist(),'sampled_event':bool(event[ids].any())},
+            'without_position_reversal_mean_difference':float(np.max(np.abs(y.mean(axis=(0,1))-reverse.mean(axis=(0,1))))),
+            'with_position_reversal_mean_difference':float(np.max(np.abs(ordered.mean(axis=(0,1))-reversed_content.mean(axis=(0,1))))),
+            'training':{'parameters':sum(w.size for w in wt+ws),'loss_before':loss,'loss_after':float(np.mean((updated-target)**2)),'input_gradient_norm':float(np.linalg.norm(dx))},
+            'score_entries':attention_pair_counts(8,196),'tube_mask':tube.astype(int).tolist(),'static_frame_copy_mse':copy_loss,
+            'camera_ambiguity':{'moving_object':(world-camera).tolist(),'moving_camera':(static_world-moving_camera).tolist()}}
+
+
+if __name__ == '__main__':
+    print(json.dumps(demo(),indent=2))
+```
+
+实际输出：
+
+```text
+{
+  "sampling": {
+    "available_times": [
+      0.0,
+      0.04,
+      0.08,
+      0.13,
+      0.2,
+      0.28,
+      0.4
+    ],
+    "requested_times": [
+      0.0,
+      0.2,
+      0.4
+    ],
+    "selected_indices": [
+      0,
+      4,
+      6
+    ],
+    "event_frames": [
+      2
+    ],
+    "sampled_event": false
+  },
+  "without_position_reversal_mean_difference": 4.163336342344337e-17,
+  "with_position_reversal_mean_difference": 0.0008100412276559332,
+  "training": {
+    "parameters": 72,
+    "loss_before": 2.1837587307121424,
+    "loss_after": 2.163638903260742,
+    "input_gradient_norm": 0.7153904067188591
+  },
+  "score_entries": {
+    "joint": 2458624,
+    "divided": 319872
+  },
+  "tube_mask": [
+    [
+      1,
+      1,
+      0,
+      1
+    ],
+    [
+      1,
+      1,
+      0,
+      1
+    ],
+    [
+      1,
+      1,
+      0,
+      1
+    ]
+  ],
+  "static_frame_copy_mse": 0.0,
+  "camera_ambiguity": {
+    "moving_object": [
+      0.0,
+      1.0,
+      2.0,
+      3.0
+    ],
+    "moving_camera": [
+      0.0,
+      1.0,
+      2.0,
+      3.0
+    ]
+  }
+}
+```
+
+将一个请求时刻改成.08，可以看到此前漏掉的事件；只改最后一个特征帧，可以检查未来泄漏；保持时间位置不变而反转帧内容，可以检查顺序敏感性。这些修改回答的是不同问题，不能把一种改善报告成所有问题都已解决。
+
+<h2 id="limitations">上下文很长，不等于证据可靠</h2>
+
+长视频的视觉token可能远超模型处理能力。均匀降采样、分层摘要、候选时刻检索和压缩记忆有不同取舍；早期丢掉的时刻，后面可能找不回来。应评估证据是否保留下来，而不只检查模型能否接收宣传时长的输入。
+
+声音和字幕是有用的证据，也有各自的对齐与错误问题。字幕可能描述画面外事件，转录可能漏掉人名，声音可能配在另一个镜头上。保留模态身份与时间偏移；在宣称模型使用了视觉线索前，比较仅视频、仅字幕和组合设置。Video-MME原始设计包含多种模态与仅问题筛查，LongVideoBench则明确把所指时刻与画面、字幕结合。这些设计支持进行此类检查，但不保证每道题都没有捷径。[Video-MME设计][video-mme] [交错上下文][longvideo]
+
+2026年的Video-MME-v2报告提出从信息聚合、时间建模到多模态推理的层级，并对相关问题作成组评测。这是某个具体基准的提案，不是它已全面衡量理解能力的证明。本篇使用限定范围的设计描述，不采用其模型排名或未经核读的评分公式。[2026评测提案][video-mme-v2]
+
+顺畅叙事可能拿常识替代观察。回答若断言某件事发生，就保留支持它的时刻，并指出什么证据会推翻它；摘要要检查漏掉的事件和时长权重，检索要检查候选覆盖，在线预测要同时测延迟。这些不同输出不能共用一个万能成功数字。
+
+<h2 id="exercises">四种检查证据路径的方法</h2>
+
+### 1. 找出漏掉的事件
+
+请求时刻[0,.20,.40]中，哪个观察到了只存在于.08秒的事件？重复第一个已选帧有帮助吗？
+
+<strong>答案：</strong>都没有。重复第0帧不会增加对.08秒的观察；改采.08或其他真正包含事件的帧可能有用。保持采样输入不变，仅更换下游模型，不能唯一确定被遗漏的证据。
+
+### 2. 数注意力分数
+
+T=4帧、P=3个图块位置，不含类别token时，联合和分离注意力各有多少分数？这能证明分离方式以更快速度得到相同输出吗？
+
+<strong>答案：</strong>联合为(4×3)²=144，分离为3×4²+4×3²=84。计数未包括投影、内存调度与其他模块，而且两种交互结构通常计算不同输出，因此既不能证明数值等价，也不是速度实测。
+
+### 3. 分别测顺序与未来访问
+
+一个模型能区分正放和倒放，能据此认定它适合实时流吗？
+
+<strong>答案：</strong>不能。离线双向模型可能恰好依赖未来帧作出区别。应只扰动未来输入、检查早期输出，再审查全部预处理与模型阶段；顺序敏感和不依赖未来是两个独立性质。
+
+### 4. 质疑零重建误差
+
+静态视频的中间帧被遮住，复制第一帧便能完美重建。测试证明了什么，又该怎样增加难度？
+
+<strong>答案：</strong>它证明损失可以靠时序重复而减小，不证明表示理解事件。可沿时间遮住相同空间位置，并使用包含实质变化的片段；仍需评估下游任务并检查其他捷径，管状遮罩本身不是保证。
+
+<h2 id="research">从短片段到长视频问题</h2>
+
+早期外观/运动系统、循环模型与3D卷积提供了不同的时间利用方式，配套动作识别篇进一步展开它们的分类目标。TimeSformer首版提交于2021-02-09，ICML论文研究分离注意力；VideoMAE首版发表于2022-03-23，研究掩码视频预训练。它们处理表示学习，不是视频理解的全部形态。[TimeSformer历史][timesformer-history] [VideoMAE历史][videomae-history]
+
+Video-MME首稿于2024-05-31提交，LongVideoBench于2024-07-22提交；后续会议版本和更新的榜单不能覆盖首版记录。Video-MME-v2首个报告提交于2026-04-06，早于本百科2026-09-04的事实截点。链接资料支持这些日期与限定任务描述，不支持“某模型已经掌握视频”的结论。[Video-MME历史][video-mme-history] [LongVideoBench历史][longvideo-history] [Video-MME-v2历史][video-mme-v2-history]
+
+[ava]: https://openaccess.thecvf.com/content_cvpr_2018/papers/Gu_AVA_A_Video_CVPR_2018_paper.pdf
+[longvideo]: https://arxiv.org/pdf/2407.15754v1
+[sampling]: https://raw.githubusercontent.com/open-mmlab/mmaction2/a5a167dff2399e2d182a60332325f9c0d4663517/mmaction/datasets/transforms/loading.py
+[two-stream]: https://arxiv.org/pdf/1406.2199v1
+[timesformer]: https://proceedings.mlr.press/v139/bertasius21a/bertasius21a.pdf
+[timesformer-code]: https://raw.githubusercontent.com/facebookresearch/TimeSformer/a5ef29a7b7264baff199a30b3306ac27de901133/timesformer/models/vit.py
+[videomae]: https://arxiv.org/pdf/2203.12602v1
+[video-mme]: https://arxiv.org/pdf/2405.21075v1
+[video-mme-v2]: https://arxiv.org/pdf/2604.05015v1
+[timesformer-history]: https://arxiv.org/abs/2102.05095
+[videomae-history]: https://arxiv.org/abs/2203.12602
+[video-mme-history]: https://arxiv.org/abs/2405.21075
+[longvideo-history]: https://arxiv.org/abs/2407.15754
+[video-mme-v2-history]: https://arxiv.org/abs/2604.05015

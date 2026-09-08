@@ -1,0 +1,417 @@
+---
+{"topic":"action-recognition","locale":"en","title":"Action recognition: the label, the actor and the interval","description":"Train a complete tiny 3D classifier, test score consensus and inflation boundaries, and evaluate temporal detections without confusing AP with clip accuracy.","kind":"concept","level":"intermediate","sources":["video-action-ava","video-action-two-stream","video-action-tsn","video-action-c3d","video-action-i3d","video-action-slowfast","video-action-tsn-head","video-action-temporal-metrics","video-action-anet-detection","video-action-anet-utils","video-action-two-stream-history","video-action-tsn-history","video-action-i3d-history"],"version":1,"review":"checked","reviewRecord":"action-recognition","reviewedAt":"2026-09-07","reviewMethod":"Codex single-AI-author technical check: scoped original video/action papers and fixed upstream implementations; joint36-test suite with full small-model gradients, timestamp/order/causal/masking and temporal-detection counterexamples; complete bilingual comparison and computed diagrams. Not human peer review or real-video benchmark reproduction."}
+---
+
+<h2 id="intuition">What action, by whom, and when?</h2>
+
+One person stands while handing a cup to another. Should the system output “standing,” “holding,” “giving,” or a start and end time? The answer depends on the annotation contract. Treating these labels as mutually exclusive can be wrong before training begins.
+
+**Action recognition** connects video evidence with defined action categories. In a trimmed, single-label task, each clip has one target class. An untrimmed video can contain multiple events and background. Temporal detection must also return their time intervals. Person-centered spatiotemporal detection identifies an actor's box at the relevant time and may assign several simultaneous action labels. AVA was designed around that last distinction, rather than assuming one label describes everyone in a frame. [Atomic, person-centered actions][ava]
+
+The broader video-understanding problem includes tracking, descriptions and grounded questions. This article concentrates on action targets, learnable motion features and evaluation. It builds a complete tiny 3D classifier from pixels and separately evaluates temporal intervals; the classifier does not secretly predict those intervals.
+
+A static-frame baseline is informative. A pool, guitar or basketball court can predict a label without modeling the action. That can be useful, but it can also fail when the same object supports different actions. Compare a single frame, temporally averaged frames and an order-aware model on the same split. Our synthetic right-moving and left-moving dots have identical average frames, so their direction cannot be determined from that average alone.
+
+<figure>
+<picture><source media="(max-width: 600px)" srcSet="/examples/vision/action-recognition/en-mobile.svg" /><img src="/examples/vision/action-recognition/en.svg" alt="Computed teaching examples from the complete program below; values describe synthetic inputs, not benchmark performance." loading="lazy" /></picture>
+<figcaption>Computed teaching examples from the complete program below; values describe synthetic inputs, not benchmark performance.</figcaption>
+</figure>
+
+<h2 id="theory">Choose the target before choosing the architecture</h2>
+
+### From motion descriptors to learned spatiotemporal features
+
+Earlier systems described local appearance and motion with features such as HOG, HOF and motion-boundary histograms, often aggregated along trajectories. The two-stream paper reviews these predecessors and then combines an RGB appearance network with a network receiving stacked optical flow. A stack of L flow fields has 2L channels because each displacement has horizontal and vertical components. Flow is estimated correspondence; an RGB difference is a different input. [Two-stream method and related-work scope][two-stream]
+
+The 2014 two-stream design fuses class posteriors from separate streams. TSN later samples snippets from several segments across a video, sharing network parameters and learning from a video-level consensus. These strategies broaden the available evidence in different ways. An average over snippet scores is still invariant to reordering the snippets; coverage of a long video does not imply explicit modeling of their order. [Segment-level supervision][tsn]
+
+For a direct learned motion representation, a 3D convolution moves a kernel across time as well as space. With input X of shape T×H×W×C and a kernel of shape K_t×K_h×K_w×C×O, our valid, stride-one cross-correlation computes:
+
+$$
+Z_{t,h,w,o}=b_o+\sum_{a=0}^{K_t-1}\sum_{b=0}^{K_h-1}\sum_{c=0}^{K_w-1}\sum_{i=1}^{C}
+X_{t+a,h+b,w+c,i}K_{a,b,c,i,o}.
+$$
+
+Its output has shape (T−K_t+1)×(H−K_h+1)×(W−K_w+1)×O. Each output depends on multiple times when K_t exceeds 1. This is the cross-correlation convention generally used by neural convolution layers, without flipping the stored kernel. Stacking frames as channels in a 2D layer can encode temporal patterns too, but does not maintain an explicit sliding time axis in the same way.
+
+C3D studies temporal kernel depths and then uses a final network with eight convolution layers and 3×3×3 kernels. Its earlier architecture-search networks are different, with five convolution layers. The final model preserves time at its first pool and downsamples later. The paper's search-description sentence about stride 1 and an eightfold size reduction is internally inconsistent; the final-model specification gives stride 2, except for the first pool's temporal stride 1. Do not merge the two configurations or turn a result from a tested set into a claim that one kernel size is always best. [C3D configurations][c3d]
+
+### Inflate an image filter, with its boundary conditions
+
+I3D starts from successful 2D architectures and expands filters and pooling into time. Repeating a 2D filter K_t times and dividing each copy by K_t preserves its response on a repeated static image wherever the full temporal window contains that image:
+
+$$
+K^{(3D)}_{a,:,:}=\frac{K^{(2D)}}{K_t},\qquad
+\sum_{a=1}^{K_t}\frac{K^{(2D)}*I}{K_t}=K^{(2D)}*I.
+$$
+
+Linearity gives the equality: K_t identical contributions, each scaled by 1/K_t. Pointwise nonlinearities receive the same result there. Boundary handling matters. For a length-three temporal filter with zero padding, the first window may contain only two real copies, yielding 2/3 of the zero-bias interior response. Our code checks both cases instead of treating the static-video fixed point as independent of padding. The I3D paper also distinguishes its modified C3D baseline from the original C3D pooling schedule. [Inflation and model variants][i3d]
+
+SlowFast uses two RGB pathways with different temporal sampling rates and channel capacities. The paper's example has a slow 4-frame pathway and a fast 32-frame pathway from a 64-frame raw clip, with speed ratio 8 and channel ratio 1/8. Fast features are fused into the slow pathway through lateral connections, and the two final pooled representations are concatenated. These are particular architecture choices, not optical-flow versus RGB streams or a universal set of ratios. [SlowFast example][slowfast]
+
+The same paper reports inference with 10 temporal clips and 3 spatial crops per clip. A per-view computation figure must therefore be accompanied by the number of views; it cannot silently become the full per-video cost. The little network below implements neither C3D, I3D nor SlowFast in full. Their structures explain design options; its 24 parameters make an entire trainable computation inspectable.
+
+### Consensus and supervision are part of the model
+
+For K sampled snippets, let s_k be their class-score vectors. TSN's reported average-consensus form averages those scores before softmax:
+
+$$
+\bar s=\frac1K\sum_{k=1}^K s_k,\qquad
+p=\operatorname{softmax}(\bar s),\qquad
+\operatorname{softmax}\left(\frac1K\sum_k s_k\right)\ne
+\frac1K\sum_k\operatorname{softmax}(s_k)\quad\text{in general}.
+$$
+
+In general this is not equal to averaging per-snippet probabilities. For score vectors[10,0],[-4,0],[-4,0], averaging scores first chooses class 0 with probability about 0.6608. Averaging probabilities instead chooses class 1 with probability about 0.6547. Both computations are valid operations; they define different predictors. [TSN consensus][tsn]
+
+The fixed MMAction 2 TSN head averages snippet features, then applies its dropout and linear classifier. With dropout disabled and a shared affine classifier, averaging features commutes with that classifier. This does not make it equivalent to averaging softmax probabilities, or to independently applying stochastic dropout to each snippet during training. [Actual TSN head][tsn-head]
+
+For one target class y, cross-entropy has a simple gradient with respect to each logit s_c:
+
+$$
+p_c=\frac{e^{s_c}}{\sum_j e^{s_j}},\qquad
+L=-\log p_y,\qquad \frac{\partial L}{\partial s_c}=p_c-\mathbf1[c=y].
+$$
+
+The example applies a 2×2×2 kernel from one input channel to two output channels:16 weights plus 2 biases. After tanh and global averaging, a 2-to-2 affine head adds 4 weights and 2 biases. Total:24 learned parameters. Softmax and cross-entropy operate on the resulting two logits. Log-sum-exp is evaluated after subtracting the largest logit to avoid direct exponentiation of large scores.
+
+Let G be the gradient with respect to the tanh activation A. First multiply it by 1−A² to obtain the pre-activation gradient δ. Each convolutional weight then accumulates input times δ over every position where it was used. Input gradients accumulate contributions from all overlapping output windows:
+
+$$
+\begin{aligned}
+\delta_{t,h,w,o}&=G_{t,h,w,o}(1-A_{t,h,w,o}^2),\\
+\frac{\partial L}{\partial K_{a,b,c,i,o}}&=\sum_{t,h,w}X_{t+a,h+b,w+c,i}\delta_{t,h,w,o},\\
+\frac{\partial L}{\partial X_{t+a,h+b,w+c,i}}&\mathrel{+}=\sum_o K_{a,b,c,i,o}\delta_{t,h,w,o}.
+\end{aligned}
+$$
+
+Here Z is the pre-activation and A=tanh Z. The code implements these accumulations rather than only updating the final classifier. The independent test checks every one of the 24 parameters and all 60 input pixels in its gradient fixture, plus a scalar convolution reference and an adjoint identity. One update reduces mean loss from 0.7000520421 to 0.6988404730. Predictions remain[0,0] for true classes[1,0], so one example is still wrong.
+
+When actions can coexist, independent binary targets are a better match than forcing their probabilities to sum to one. A multi-label head commonly applies one sigmoid per action and binary cross-entropy:
+
+$$
+p_c=\sigma(s_c),\qquad
+L=-\frac1C\sum_c\left[y_c\log p_c+(1-y_c)\log(1-p_c)\right],\qquad
+\frac{\partial L}{\partial s_c}=\frac{p_c-y_c}{C}.
+$$
+
+This is a modeling choice tied to labels, not a guarantee that actions are statistically independent. The example computes the stable loss and gradient for a supplied multi-label vector; it does not train an AVA actor detector. Class weighting, annotation uncertainty and decision thresholds require separate validation.
+
+### A correct label can still have the wrong interval
+
+For two positive-duration intervals a and b, temporal intersection-over-union compares their overlapping duration with their union:
+
+$$
+\operatorname{tIoU}(a,b)=\frac{\max(0,\min(a_e,b_e)-\max(a_s,b_s))}
+{(a_e-a_s)+(b_e-b_s)-\max(0,\min(a_e,b_e)-\max(a_s,b_s))}.
+$$
+
+The implementation uses continuous-time lengths, so adjacent intervals that touch at an endpoint have zero overlap; it does not add one as if counting inclusive integer pixels. A prediction[0,10] overlapping a true action[2,4] has tIoU 0.2 despite containing the entire true event. A classifier could name the action correctly while a detector fails a 0.5 localization threshold. [Temporal IoU implementation][temporal-metrics]
+
+For one action class, sort all predictions across videos by confidence. Within the same video, match a prediction to the highest-IoU still-unmatched ground-truth interval meeting the threshold. A repeated prediction cannot claim an already matched event; if a second eligible event exists, it can match that one. Wrong-video and unmatched predictions are false positives. Repeat this evaluation separately at each required tIoU threshold and class. [Official matching function][anet-detection]
+
+Precision and recall from the ranked true/false positives are converted to an interpolated precision envelope before integrating AP:
+
+$$
+p_{\mathrm{interp}}(r)=\max_{\tilde r\ge r}p(\tilde r),\qquad
+\operatorname{AP}=\sum_j(r_j-r_{j-1})p_{\mathrm{interp}}(r_j),\qquad r_0=0.
+$$
+
+The envelope takes the best precision attainable at at least a given recall, rather than the Oxford trapezoids described in the image-retrieval article. With two true intervals and predictions correct/duplicate/correct, the TP sequence is[1,0,1], yielding AP 5/6. The first event contributes 1/2 at precision 1; the second contributes 1/2 at precision 2/3. The duplicate lowers the result, even though both events are eventually found. [Precision-envelope helper][anet-utils]
+
+Our small evaluator supports one class across arbitrary video IDs, stable score ties and no ignored regions. It returns 0 with ground truth but no predictions, and None when the class has no ground truth. Those explicit choices avoid division by zero; they are not a claim to reproduce every edge behavior of the older official script. Full multi-class mAP, ignored regions, challenge filtering and AVA person-box matching are outside this implementation.
+
+<h2 id="implementation">A complete small trainable classifier</h2>
+
+Save the code as `action_model.py` and run with Python 3.12 and NumPy 1.26.4. Its two clips are synthetic moving dots, not a training/test split or a human-action dataset. The temporal-detection fixture and multi-label loss are independent of the classifier; supplying ground-truth intervals to the evaluator does not mean the network learned to predict them.
+
+```python
+"""Original 24-parameter video classifier and one-class temporal evaluation."""
+import json
+import numpy as np
+
+
+def conv3d(x, kernel, bias):
+    x,k,b=np.asarray(x,float),np.asarray(kernel,float),np.asarray(bias,float)
+    if x.ndim != 4 or k.ndim != 5 or not all(x.shape+k.shape) or x.shape[-1] != k.shape[-2] or b.shape != (k.shape[-1],):
+        raise ValueError('Expected THWC input, kthkwCO kernel and O bias')
+    if not all(np.isfinite(v).all() for v in [x,k,b]):
+        raise ValueError('Nonfinite convolution input')
+    shape=tuple(a-c+1 for a,c in zip(x.shape[:3],k.shape[:3]))
+    if min(shape)<1:raise ValueError('Kernel exceeds input')
+    out=np.empty(shape+(k.shape[-1],))
+    kt,kh,kw=k.shape[:3]
+    for t,h,w in np.ndindex(shape):
+        patch=x[t:t+kt,h:h+kh,w:w+kw]
+        out[t,h,w]=np.tensordot(patch,k,axes=((0,1,2,3),(0,1,2,3)))+b
+    return out,(x,k)
+
+
+def conv3d_backward(cache, gradient):
+    x,k=cache;dx=np.zeros_like(x);dk=np.zeros_like(k);db=gradient.sum(axis=(0,1,2))
+    kt,kh,kw=k.shape[:3]
+    for t,h,w in np.ndindex(gradient.shape[:3]):
+        g=gradient[t,h,w];patch=x[t:t+kt,h:h+kh,w:w+kw]
+        dk+=patch[...,None]*g
+        dx[t:t+kt,h:h+kh,w:w+kw]+=np.tensordot(k,g,axes=(-1,0))
+    return dx,dk,db
+
+
+def softmax(logits):
+    z=np.asarray(logits,float)
+    if not z.size or not np.isfinite(z).all():raise ValueError('Finite logits required')
+    e=np.exp(z-z.max(axis=-1,keepdims=True));return e/e.sum(axis=-1,keepdims=True)
+
+
+def classifier(x, parameters):
+    k,b,w,c=parameters
+    z,cache=conv3d(x,k,b);a=np.tanh(z);pooled=a.mean(axis=(0,1,2))
+    if w.shape != (len(pooled),len(c)) or not np.isfinite(w).all() or not np.isfinite(c).all():
+        raise ValueError('Invalid classifier head')
+    logits=pooled@w+c
+    return logits,(cache,a,pooled,w)
+
+
+def loss_and_gradients(x, label, parameters):
+    logits,cache=classifier(x,parameters)
+    if not isinstance(label,(int,np.integer)) or isinstance(label,bool) or not 0 <= label < len(logits):
+        raise ValueError('Invalid class label')
+    probabilities=softmax(logits)
+    shifted=logits-logits.max()
+    loss=float(np.log(np.exp(shifted).sum())-shifted[label])
+    g=probabilities.copy();g[label]-=1
+    cc,a,pooled,w=cache
+    dw=np.outer(pooled,g);dc=g
+    da=np.broadcast_to((g@w.T)/np.prod(a.shape[:3]),a.shape)
+    dx,dk,db=conv3d_backward(cc,da*(1-a*a))
+    return loss,probabilities,dx,[dk,db,dw,dc]
+
+
+def multilabel_bce(logits, target):
+    z,y=np.asarray(logits,float),np.asarray(target,float)
+    if z.shape != y.shape or not z.size or not np.isfinite(z).all() or not np.isfinite(y).all() or ((y<0)|(y>1)).any():
+        raise ValueError('Matching finite logits and targets in [0,1] required')
+    probability=np.exp(-np.logaddexp(0,-z))
+    loss=np.maximum(z,0)-z*y+np.log1p(np.exp(-np.abs(z)))
+    return float(loss.mean()),(probability-y)/z.size
+
+
+def temporal_iou(a,b):
+    a,b=np.asarray(a,float),np.asarray(b,float)
+    if a.shape != (2,) or b.shape != (2,) or not np.isfinite(a).all() or not np.isfinite(b).all() or a[1]<=a[0] or b[1]<=b[0]:
+        raise ValueError('Positive-duration finite intervals required')
+    overlap=max(0.,min(a[1],b[1])-max(a[0],b[0]))
+    return float(overlap/((a[1]-a[0])+(b[1]-b[0])-overlap))
+
+
+def temporal_ap(ground_truth, predictions, threshold=.5):
+    """One class, arbitrary videos, stable score ties, continuous intervals.
+
+    Ground truth: (video_id, start, end); predictions add a final score.
+    No ignore regions, absent-class averaging or AVA person-box evaluation.
+    """
+    if not np.isfinite(threshold) or not 0 < threshold <= 1:
+        raise ValueError('IoU threshold must be in (0,1]')
+    for row in ground_truth:temporal_iou(row[1:3],row[1:3])
+    for row in predictions:
+        temporal_iou(row[1:3],row[1:3])
+        if not np.isfinite(row[3]):raise ValueError('Nonfinite prediction score')
+    order=sorted(range(len(predictions)),key=lambda i:-predictions[i][3])
+    matched=set();tp=[];matched_ids=[]
+    for i in order:
+        video,start,end,score=predictions[i]
+        candidates=[(temporal_iou((start,end),row[1:3]),j) for j,row in enumerate(ground_truth) if row[0]==video]
+        candidates.sort(key=lambda value:(-value[0],value[1]))
+        chosen=next((j for overlap,j in candidates if overlap>=threshold and j not in matched),None)
+        tp.append(int(chosen is not None));matched_ids.append(chosen)
+        if chosen is not None:matched.add(chosen)
+    positives=len(ground_truth)
+    if not positives:return {'ap':None,'tp':tp,'order':order,'matched':matched_ids}
+    if not tp:return {'ap':0.,'tp':[],'order':[],'matched':[]}
+    cumulative=np.cumsum(tp);recall=cumulative/positives;precision=cumulative/np.arange(1,len(tp)+1)
+    envelope=np.maximum.accumulate(precision[::-1])[::-1]
+    ap=float(np.sum(np.diff(np.r_[0.,recall])*envelope))
+    return {'ap':ap,'tp':tp,'order':order,'matched':matched_ids}
+
+
+def moving_dot():
+    video=np.zeros((4,3,5,1))
+    for t in range(4):video[t,1,t,0]=1
+    return video
+
+
+def initial_parameters(seed=37):
+    rng=np.random.default_rng(seed)
+    return [rng.normal(0,.5,(2,2,2,1,2)),np.zeros(2),rng.normal(0,.5,(2,2)),np.zeros(2)]
+
+
+def demo():
+    right=moving_dot();left=right[::-1].copy();params=initial_parameters()
+    first=[loss_and_gradients(x,y,params) for x,y in [(right,1),(left,0)]]
+    gradients=[sum(result[3][i] for result in first)/2 for i in range(4)]
+    updated=[p-.3*g for p,g in zip(params,gradients)]
+    second=[loss_and_gradients(x,y,updated) for x,y in [(right,1),(left,0)]]
+    # Inflation equality is an interior/valid-window statement here.
+    image=np.arange(12,dtype=float).reshape(3,4,1)
+    k2=np.arange(1,5,dtype=float).reshape(1,2,2,1,1)
+    k3=np.repeat(k2,3,axis=0)/3
+    static=np.repeat(image[None],3,axis=0)
+    response2=conv3d(image[None],k2,np.zeros(1))[0][0]
+    response3=conv3d(static,k3,np.zeros(1))[0][0]
+    edge=conv3d(np.pad(static,((1,1),(0,0),(0,0),(0,0))),k3,np.zeros(1))[0][0]
+    logits=np.array([[10.,0.],[-4.,0.],[-4.,0.]])
+    scores_first=softmax(logits.mean(axis=0));probabilities_first=softmax(logits).mean(axis=0)
+    gt=[('v',0.,2.),('v',4.,6.)]
+    pred=[('v',0.,2.,.9),('v',0.,2.,.8),('v',4.,6.,.7)]
+    return {'right_pixels':right[:,:,:,0].tolist(),'left_pixels':left[:,:,:,0].tolist(),
+            'mean_frame_difference':float(np.max(np.abs(right.mean(axis=0)-left.mean(axis=0)))),
+            'training':{'parameters':sum(p.size for p in params),'loss_before':float(np.mean([r[0] for r in first])),'loss_after':float(np.mean([r[0] for r in second])),
+                        'before_probabilities':[r[1].tolist() for r in first],'after_probabilities':[r[1].tolist() for r in second],
+                        'after_predicted_classes':[int(r[1].argmax()) for r in second],'true_classes':[1,0]},
+            'inflation':{'valid_max_difference':float(np.max(np.abs(response2-response3))),'zero_padded_first_ratio':float(edge[0,0,0]/response2[0,0,0])},
+            'consensus':{'mean_scores_then_softmax':scores_first.tolist(),'softmax_then_mean':probabilities_first.tolist()},
+            'duplicate_temporal_detection':temporal_ap(gt,pred),
+            'long_interval_tiou':temporal_iou((0.,10.),(2.,4.)),
+            'multilabel_zero_logits_loss':multilabel_bce([0.,0.,0.],[1.,1.,0.])[0]}
+
+
+if __name__ == '__main__':
+    print(json.dumps({k:v for k,v in demo().items() if not k.endswith('_pixels')},indent=2))
+```
+
+Actual output, with the returned pixel arrays omitted from the console summary:
+
+```text
+{
+  "mean_frame_difference": 0.0,
+  "training": {
+    "parameters": 24,
+    "loss_before": 0.7000520421191563,
+    "loss_after": 0.6988404730409526,
+    "before_probabilities": [
+      [
+        0.5284753664100504,
+        0.47152463358994945
+      ],
+      [
+        0.5229234717662296,
+        0.4770765282337704
+      ]
+    ],
+    "after_probabilities": [
+      [
+        0.5211160205587337,
+        0.47888397944126626
+      ],
+      [
+        0.5161364961485995,
+        0.4838635038514006
+      ]
+    ],
+    "after_predicted_classes": [
+      0,
+      0
+    ],
+    "true_classes": [
+      1,
+      0
+    ]
+  },
+  "inflation": {
+    "valid_max_difference": 0.0,
+    "zero_padded_first_ratio": 0.6666666666666666
+  },
+  "consensus": {
+    "mean_scores_then_softmax": [
+      0.6607563687658172,
+      0.33924363123418283
+    ],
+    "softmax_then_mean": [
+      0.34530900735182696,
+      0.6546909926481731
+    ]
+  },
+  "duplicate_temporal_detection": {
+    "ap": 0.8333333333333333,
+    "tp": [
+      1,
+      0,
+      1
+    ],
+    "order": [
+      0,
+      1,
+      2
+    ],
+    "matched": [
+      0,
+      null,
+      1
+    ]
+  },
+  "long_interval_tiou": 0.2,
+  "multilabel_zero_logits_loss": 0.6931471805599453
+}
+```
+
+The identical mean frames establish a limitation of that representation. The nonidentical network probabilities establish that this model can respond differently to the sequences. The remaining error establishes that representational capacity and a decreasing loss do not automatically yield a correct classifier. Changing the random seed or training longer is an experiment to report, not a reason to replace the recorded output with desired labels.
+
+<h2 id="limitations">What a benchmark number leaves unspecified</h2>
+
+Keep source videos and near duplicates together when constructing splits. Randomly scattering overlapping clips from the same recording across training and test can reward memorized people, rooms or scenes. AVA's original split is at video level. Its movie distribution also does not claim to be the true distribution of everyday human activity. [Annotation and splits][ava]
+
+An action label is a convention with granularity: “opening a door” contains motion phases, while “holding” may be simultaneous with standing. A trimmed clip can disclose where the action occurs through its boundaries; untrimmed detection cannot assume that information. Report whether supervision includes clip labels, temporal intervals, actor boxes, tracks or multiple simultaneous labels.
+
+Measure the task you trained. Top-1/top-k accuracy fits single-label classification; rare classes can require per-class analysis alongside the overall average. Multi-label prediction needs threshold or ranking metrics matched to incomplete labels. Temporal detection needs its IoU thresholds and AP convention, while actor detection also needs spatial matching. None is interchangeable with the number of clips a model processes per second.
+
+Frame rate, sampled duration, crop policy, number of test views, pretraining and optical-flow extraction cost all affect comparisons. Flipping or reversing a video may change a direction-specific label; an augmentation is not label-preserving just because it is common for images. If an application must alert during an event, test onset delay and future leakage instead of evaluating only after the entire clip is available.
+
+Static context can be a legitimate cue and still create a shortcut. Inspect matched scenes containing different actions, unusual actors and backgrounds, small motions, occlusions and camera movement. Use those failures to decide whether to improve sampling, representation, training labels or localization; adding parameters alone does not identify the source of error.
+
+<h2 id="exercises">Four checks for action claims</h2>
+
+### 1. Explain the direction ambiguity
+
+The right-moving and left-moving dots have the same mean frame. Can a classifier that receives only that mean distinguish them reliably?
+
+<strong>Answer:</strong> No. Its input is identical for opposite labels, so no deterministic function of that input can separate the two. A temporal representation can preserve distinguishing information, but the example's remaining error shows that this does not itself guarantee successful learning.
+
+### 2. Compare consensus operations
+
+Given logits[10,0],[-4,0],[-4,0], which class wins after averaging logits, and which wins after averaging softmax probabilities?
+
+<strong>Answer:</strong> Class 0 wins in the first case because its average logit is 2/3 versus 0. Class 1 wins in the second: two snippets strongly favor it, giving average probabilities about[0.3453,0.6547]. State which aggregation was used; “average the predictions” is ambiguous.
+
+### 3. Check the inflation boundary
+
+Repeat a 2D kernel three times and divide by 3. With a repeated static image, does temporal zero padding always preserve the 2D response at the first output position?
+
+<strong>Answer:</strong> No. If the first window includes one zero frame and two real copies, its zero-bias response is 2/3 of the interior result. The equality holds for fully populated static windows, or compatible boundary handling, not arbitrary padding.
+
+### 4. Penalize a duplicate detection
+
+There are two ground-truth events. Confidence order gives correct/duplicate-of-the-first/correct-second predictions, each genuine match passing tIoU 0.5. Compute interpolated AP and explain why it is not 1.
+
+<strong>Answer:</strong> The TP sequence is[1,0,1]. The precision envelope contributes(1/2)×1+(1/2)×(2/3)=5/6. The duplicate is a false positive and delays the second correct event. Finding every event eventually is full recall, not perfect precision or AP.
+
+<h2 id="research">Keep methods, versions and tasks distinct</h2>
+
+The two-stream first preprint was submitted on 2014-06-09. C3D's cited paper is the ICCV 2015 version; TSN's first preprint was submitted on 2016-08-02. I3D's first submission followed on 2017-05-22, before its CVPR paper. These records locate particular methods rather than declaring the birth of all motion recognition. [Two-stream history][two-stream-history] [C3D paper][c3d] [TSN history][tsn-history] [I3D history][i3d-history]
+
+AVA's CVPR 2018 paper changes the annotation target toward atomic, person-centered actions. SlowFast's ICCV 2019 paper explores different temporal rates and capacities. The video-understanding companion continues into space-time attention, masked pretraining and long-context questions. Progress in one task does not erase the others or make their benchmarks directly comparable. [AVA][ava] [SlowFast][slowfast]
+
+Use the fixed source implementations to inspect actual sampling, pooling and matching contracts. This article's 13 numerical checks verify its small model and evaluation examples; they are not a reproduction of those large systems or independent human peer review.
+
+[ava]: https://openaccess.thecvf.com/content_cvpr_2018/papers/Gu_AVA_A_Video_CVPR_2018_paper.pdf
+[two-stream]: https://arxiv.org/pdf/1406.2199v1
+[tsn]: https://arxiv.org/pdf/1608.00859v1
+[c3d]: https://openaccess.thecvf.com/content_iccv_2015/papers/Tran_Learning_Spatiotemporal_Features_ICCV_2015_paper.pdf
+[i3d]: https://openaccess.thecvf.com/content_cvpr_2017/papers/Carreira_Quo_Vadis_Action_CVPR_2017_paper.pdf
+[slowfast]: https://openaccess.thecvf.com/content_ICCV_2019/papers/Feichtenhofer_SlowFast_Networks_for_Video_Recognition_ICCV_2019_paper.pdf
+[tsn-head]: https://raw.githubusercontent.com/open-mmlab/mmaction2/a5a167dff2399e2d182a60332325f9c0d4663517/mmaction/models/heads/tsn_head.py
+[temporal-metrics]: https://raw.githubusercontent.com/open-mmlab/mmaction2/a5a167dff2399e2d182a60332325f9c0d4663517/mmaction/evaluation/functional/accuracy.py
+[anet-detection]: https://raw.githubusercontent.com/activitynet/ActivityNet/82304fa9f4a7219421df13dae6347a445c4cf5bc/Evaluation/eval_detection.py
+[anet-utils]: https://raw.githubusercontent.com/activitynet/ActivityNet/82304fa9f4a7219421df13dae6347a445c4cf5bc/Evaluation/utils.py
+[two-stream-history]: https://arxiv.org/abs/1406.2199
+[tsn-history]: https://arxiv.org/abs/1608.00859
+[i3d-history]: https://arxiv.org/abs/1705.07750
