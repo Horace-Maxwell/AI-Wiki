@@ -1,3 +1,15 @@
+# 010v：高斯完整小模型与两语初稿；NeRF CI 成功
+
+2026-09-08，基线 30a0dd7c860a0376e52878c782619fbd8e8f5e8e，分支 codex/radiance-fields。`gaussian-splatting/en.mdx`、`zh.mdx` 为 written 完整初稿，各14展示公式、200行相同完整程序、4解释答案、9限定来源。没有冻结、注册或增加正式计数；仍478/956、298事件、0实质论文导读。
+
+原型 `preflight-010v/gaussians.py` 训练3图元/69参数，位置/尺度/四元数/不透明度/一阶方向颜色都有完整梯度；包括投影形状随中心变化和方向颜色的中心路径。4个8×8合成训练视图，另2位姿留出；固定数量训练，克隆/分裂/剪枝单独演示，无CUDA/真实数据复现。18核心+4稿件检查通过，最终1.126秒；MDX/KaTeX两稿编译通过。引用扫描首次误认代码下标，改为代码块外扫描后通过，不是正文事实错误。
+
+来源范围和差异见 `docs/research/010-gaussian-splatting-preparation.md`、`source-evidence-010v.json`，原数据与指纹在preflight目录。完整许可证已读，无上游复制或执行；distCUDA2统计、原文归属指代及出版月份冲突仍未采用。下一步原创计算图及浏览器检查，然后最终双语审校、冻结、正式注册/测试和页面E2E。不要重跑临时 `/tmp/aiwiki-write-gaussian-drafts-010v.py` 覆盖稿件。
+
+NeRF主提交7252ef2170fedb52a7616f0ef8628d2c39cae5dd的CI34199736844已确认completed/success，check与prolog都成功；终态存 `ci-010u-terminal.json`。不再查询下方旧queued快照，也不拿NeRF CI代替未来高斯出版检查。
+
+---
+
 # 最新私有主分支与 CI 句柄
 
 NeRF 已推私有 main 与 codex/radiance-fields：7252ef2170fedb52a7616f0ef8628d2c39cae5dd。对应 CI 34199736844 实际观察为 queued，记录在 ci-010u-dispatch.json；继续查询同一运行，未到终态前不声称成功。当前工作分支 codex/radiance-fields，继续三维高斯表示；上方派发记录与下方本地验收是不同证据。
