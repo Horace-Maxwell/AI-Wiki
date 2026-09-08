@@ -1,5 +1,7 @@
 # SfM 与点云：010t 可复现准备材料
 
+**后续已正式出版**：使用 `tests/test_structure_from_motion_ml_articles.py` 与 `tests/test_point_clouds_ml_articles.py` 验证当前生产正文；两题共 64 项。以下 53/62 项与 written 稿件叙述是历史准备阶段，见 [出版记录](../../../docs/research/010-sfm-points-publication.md)。旧 validation.json 与 draft-figures-validation.json 的文件指纹不刷新，不能把它们当当前正文绑定。
+
 状态：两题完整双语初稿与计算图示，尚未正式出版。点云每语 14 公式/211 行程序，SfM 每语 15 公式/288 行程序；共八张原创 SVG 已完成局部图示检查，完整文章页面与最终审校待做。两题不增加正式计数。研究范围见 [研究记录](../../../docs/research/010-sfm-points-preparation.md) 与 [来源证据](../source-evidence-010t.json)。
 
 ## 运行

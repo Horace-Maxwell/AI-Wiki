@@ -1,3 +1,15 @@
+# 010t：SfM 与点云已完成本地出版验收，下一步推送核实 CI
+
+2026-09-08，基线424122bc3b719039f5fa5516723562b5e91333bf，分支codex/sfm-point-clouds。当前477主题/954正文/1081来源/297事件/400Python程序，第10批27/50；实质论文导读仍0。两题四正文checked，SfM每语15公式/288行程序，点云每语14公式/211行程序，均有四解释答案和四张原创图。15来源、三条首次提交UTC事件、目标/别名/关系/测验已注册。
+
+正式34+30=64项检查、类型75文件零诊断、文案/内容、954索引最终构建、1024HTML/3080公式链接通过。最终新旧四组E2E17.8秒；截图取景调整后新两组10.0秒通过，涵盖切换/复制/测验/双语缩写/日期、三尺寸、长公式真实滚动及四字体边界。普通figure默认边距挤窄手机图，唯一CSS规则恢复阅读栏宽度；原深度/立体回归通过。复用4323/PID12822，静态E2E独立4324，未增用户标签。实际截图与设计对照范围见publication-validation-010t.json及docs/research/010-sfm-points-publication.md。
+
+每题sha256.json固定六原件，共12文件；正式reviews绑定十图示依赖，渲染器单独在illustration-renderer-010t.json登记，未放宽依赖契约。原53/62项准备快照保留旧SHA；当前用tests/test_structure_from_motion_ml_articles.py和tests/test_point_clouds_ml_articles.py验证生产文章。3962旧文件与旧对象、旧E2E和137恢复原件保全，工具tools/verify-010t.py，报告preservation-010t-publication.json。
+
+下一步核对本次私有远端实际SHA与新CI；此前e9e8743/34191289951成功不能代替新CI。然后继续nerf、gaussian-splatting，剩523主题、3事件、200实质论文导读及配套深化/整版验收。不得重跑/tmp/aiwiki-register-written-010t.py、/tmp/aiwiki-freeze-review-010t.py或旧初稿写入器覆盖冻结。
+
+---
+
 # 010t：SfM/点云四稿与八图已齐，下一步正式接入及整页验收
 
 2026-09-08，分支 codex/sfm-point-clouds，基线 f62335bbde93b0a913028d5d59981b2f116c92b7。structure-from-motion 两语完整 written 稿已新增，每语 15 展示公式、288 行完整程序、四解释答案、四限定来源；point-clouds 两语稿补了计算图与坐标变化解释，每语仍 14 公式、211 行程序、11 来源。两题元数据均在对应 pending 目录，未冻结、未 checked、未正式注册；正式仍 475/950、294 事件和 0 实质论文导读。

@@ -1,0 +1,589 @@
+---
+{"topic":"structure-from-motion","locale":"zh","title":"运动恢复结构：重建出的世界有多大？","description":"恢复三个校准视图，推导位姿雅可比与 Schur 消元，并检查尺度、缺失观测和错误对应。","kind":"concept","level":"advanced","sources":["sfm-colmap","sfm-bundle","sfm-rigid","sfm-hartley"],"version":1,"review":"checked","reviewMethod":"Codex single-AI-author technical check: scoped primary papers and pinned code, 34 formal numerical/bilingual/figure/review checks, 15 matching display equations per language, complete NumPy implementation and actual output, four explained exercises. Four SVG variants checked with four font families. Not human peer review or a real-data benchmark; detailed source and validation limits are recorded.","reviewedAt":"2026-09-08","reviewRecord":"structure-from-motion"}
+---
+
+<h2 id="intuition">三张照片能恢复形状，却未必知道它有多大</h2>
+
+绕着一座建筑模型拍三张照片。再想象一座真实建筑、放大很多倍的相机移动路径，以及除此之外相同的视角。仅靠透视投影，两组图像测量可以完全相同。重建结果能把每扇窗的相对位置放对，却仍然回答不了“这座建筑宽多少米”。
+
+<strong>运动恢复结构</strong>，即 SfM，从具有重叠区域的多个视图中估计场景结构与相机运动。本文采用已校准情形：内参已知，未知量是三维点和相机位姿。未校准图像还会涉及内参或射影结构等额外未知量与歧义。因此，点云、相机轨迹和较小的重投影误差，都需要先说明坐标与尺度，才能作为测量结果使用。[束调整的规范自由度][bundle]
+
+SfM 与立体重建、SLAM 有联系，但问题设置不同。校准立体视觉可以用已知的物理基线确定尺度；SfM 通常从图像集合进行重建，相机运动也是未知量；SLAM 则把重建放进持续定位与建图任务，受到时间与运行约束。不同系统的边界会交叉，关键是明确哪些量已知、哪些量需要估计，以及最终评估什么。
+
+| 阶段 | 输入与输出 | 后续优化无法轻易弥补的失败 |
+|---|---|---|
+| 提取并匹配图像特征 | 像素位置与候选对应 | 重复窗户形成貌似合理的错误匹配 |
+| 几何验证 | 有足够支持的视图关系与内点集 | 纯旋转或主导平面使选定初始化失效 |
+| 初始化与三角化 | 初始相机对与稀疏点 | 极小基线提供的深度信息不足 |
+| 注册新图像 | 三维到二维对应与相机位姿 | 错误对应把相机放到错误位置 |
+| 束调整 | 联合细化相机和点 | 错误轨迹也可能被扭曲的结构解释 |
+| 检查并扩展 | 连通、经过验证的重建 | 小残差本身不能证明完整性与米制精度 |
+
+COLMAP 论文适合帮助读者理解整个流程：对应验证、种子选择、图像注册、三角化、局部与全局细化，都有各自的条件。本文程序从给定对应关系实现完整的小型几何后端，没有实现它的特征前端，也没有逐项复刻其求解器选择。[SfM Revisited][colmap]
+
+例子从 24 条给定轨迹出发，故意破坏其中四个对应，并删除第三视图中的三次观测。程序估计第一个相机对、三角化点、注册第三相机，再联合优化。相机真值只用于生成合成观测，不会交给估计器。把例子迁移到真实数据时，要保留这个区别。
+
+<figure>
+<picture><source media="(max-width: 600px)" srcSet="/examples/vision/structure-from-motion/zh-mobile.svg" /><img src="/examples/vision/structure-from-motion/zh.svg" alt="共同缩放保持投影；错误匹配筛选、重投影误差和接受的优化步骤均由正文程序计算。" loading="lazy" /></picture>
+<figcaption>共同缩放保持投影；错误匹配筛选、重投影误差和接受的优化步骤均由正文程序计算。</figcaption>
+</figure>
+
+<h2 id="theory">分清坐标、歧义与优化</h2>
+
+### 固定相机约定
+
+令 X 为世界点，q 为其在第 j 个相机中的坐标。本程序的旋转把世界坐标变到相机坐标，t 是平移向量，不是相机中心：
+
+$$
+q_{ij}=R_jX_i+t_j,\qquad C_j=-R_j^Tt_j,\qquad
+\widehat u_{ij}=\pi(Kq_{ij}),\qquad
+\pi([a,b,c]^T)=[a/c,b/c]^T.
+$$
+
+参与针孔投影的相机点必须具有正深度。K 包含焦距、主点和可选的内参倾斜项。程序接受正焦距、标准上三角形式的针孔内参，没有建模镜头畸变。使用有畸变的照片时，要先校正畸变，或者明确扩展投影模型。
+
+核读的 COLMAP `Rigid3d` 代码把变换定义为 R 乘点再加 t，并把 −t 乘逆旋转得到逆变换平移。2016 年论文中的相机矩阵表达使用另一套 R/t 解释。两种约定都可以正确，但不能把一种约定中的相机中心当成另一种约定中的平移。[固定变换约定][rigid]
+
+对于任何正尺度 s，把全部场景点和相机平移同时乘 s，图像投影不变：
+
+$$
+\pi\!\left(K(R_j(sX_i)+st_j)\right)
+=\pi\!\left(sK(R_jX_i+t_j)\right)
+=\pi\!\left(K(R_jX_i+t_j)\right).
+$$
+
+一般的校准重建还允许共同的世界旋转与平移；固定参考系前，共有七个相似变换自由度。我们把第一个相机设为 `[I|0]`，再把第二相机到它的距离选为一。这是在选择坐标规范，不是在测量一米的基线。即使做了这些选择，退化几何仍可能有额外歧义。[规范自由度][bundle]
+
+### 从图像对应估计相对位姿
+
+先用 K 的逆把像素变成归一化相机坐标，再附加一个齐次分量一。对于第一相机 `[I|0]` 与第二相机 `[R|t]`，极线关系为：
+
+$$
+\widetilde v_i^TE\widetilde u_i=0,\qquad E=[t]_\times R,\qquad [t]_\times z=t\times z.
+$$
+
+每个对应为 E 的九个元素提供一条线性方程。把两图归一化坐标记为 (x,y)、(u,v)，设计矩阵的一行为：
+
+$$
+[ux,uy,u,vx,vy,v,x,y,1]\,\operatorname{vec}_{\mathrm{row}}(E)=0.
+$$
+
+八点初始化还会分别把两张图的坐标中心化，并让点到原点的平均欧氏距离变为 √2。Hartley 针对基础矩阵估计描述了这种改善数值条件的步骤；本文采用坐标归一化，但在撤销变换后施加本质矩阵约束，并非完整照搬他的全部流程。[归一化，第 4.1—5.1 节][hartley] 程序用 SVD 解齐次系统，撤销坐标变换，再把估计投影到该约束上。如果无约束估计的奇异值为 σ₁、σ₂、σ₃，就使用：
+
+$$
+\widehat E=U\operatorname{diag}(\bar\sigma,\bar\sigma,0)V^T,\qquad
+\bar\sigma=(\sigma_1+\sigma_2)/2.
+$$
+
+最后用 Frobenius 范数归一化矩阵。得到的是满足约束的初始估计，不是最小重投影误差解。恰好八行时，完整 SVD 很重要：需要的零空间向量是第九个右奇异向量，八行的精简输出可能不包含它。程序检查设计矩阵秩，并单独测试恰好八点的情况。不能把这个教学求解器称作 COLMAP 的五点最小估计器。
+
+RANSAC 反复抽取八点子集拟合，再用归一化坐标中的 Sampson 误差评分：
+
+$$
+d_i^2=\frac{(\widetilde v_i^TE\widetilde u_i)^2}
+{(E\widetilde u_i)_1^2+(E\widetilde u_i)_2^2+
+(E^T\widetilde v_i)_1^2+(E^T\widetilde v_i)_2^2}.
+$$
+
+它是几何误差的一阶近似。对四个观测图像坐标线性化极线约束，满足线性化约束的最短修正沿着约束梯度，其长度平方等于约束残差平方除以梯度范数平方。分母中的两组极线坐标，恰好就是这四个导数。这既解释了公式，也说明它只是局部近似。分子和分母都随 E 的缩放按平方变化，因此缩放 E 不改变分数。分母为零或在数值上过小时按不支持处理，不继续相除。阈值采用归一化坐标单位；例子中两个焦距都是 700 像素，因此使用 2/700，但这并不精确等价于每个接受匹配的欧氏误差都小于两像素。
+
+程序使用固定种子和 300 次尝试，先选内点数最多的模型，再用内点误差中位数打破并列。只有重拟合后的分数改善或持平，才采用全部内点的重拟合结果。它没有承诺某个置信水平，没有比较单应模型，也不能保证对任意数据排除全部离群点。重复纹理、空间覆盖不足与主导平面，仍需在真实 SfM 系统中明确处理。[初始化与几何验证][colmap]
+
+### 选择位姿、三角化并注册另一相机
+
+将 E 的 SVD 因子调整为行列式为 +1 的旋转矩阵后，定义下面这个固定的四分之一转矩阵。两种旋转与两个平移符号组成四个候选，平移初始长度为一。
+
+$$
+W_0=\begin{bmatrix}0&-1&0\\1&0&0\\0&0&1\end{bmatrix},\qquad
+R\in\{UW_0V^T,UW_0^TV^T\},\qquad t\in\{U_{:,3},-U_{:,3}\}.
+$$
+
+分别三角化，再优先选择位于两个相机前方的点最多的候选。本程序还要求视差角中位数达到一个最小值；这是教学阈值，不是通用可靠性认证。
+
+对于投影矩阵 P 和图像位置 (x,y)，两条独立齐次方程是：
+
+$$
+(xP_3-P_1)\,\overline X=0,\qquad
+(yP_3-P_2)\,\overline X=0,\qquad
+\overline X=[X^T,1]^T.
+$$
+
+把两个视图的方程叠起来，用 SVD 求解。程序拒绝秩退化、无穷远点和负深度解。有噪声的两条射线不一定精确相交，因此线性三角化只是初值。两射线夹角很小时，很小的图像扰动就可能对应很大的深度变化。纯旋转不提供这项三角化所需的平移基线。
+
+第三相机使用已经重建的三维点及其二维观测进行注册。本文的非最小校准姿态 DLT 至少需要六个非退化对应，先求齐次相机矩阵，再把左侧矩阵块投影成行列式为 +1 的旋转矩阵。共面配置会被这个特定 DLT 的秩检查拒绝；这是所选初始化的限制，不是在声称无法从平面估计校准相机位姿。程序没有为这一步实现稳健 PnP/RANSAC。[图像注册与三角化][colmap]
+
+<strong>特征轨迹</strong>把被认为来自同一个场景点的观测关联起来。独立的 `feature_tracks` 例程贪心合并给定的 `(image_id, keypoint_id)` 对；如果合并会让同一条轨迹包含一张图像的两个观测，就拒绝。这能发现一种结构矛盾，不能证明语义对应正确，先前的贪心选择也会影响后续可能性。
+
+### 束调整只优化实际观察到的量
+
+令 Ω 只包含可见的点—相机对。束调整对未固定的相机位姿和场景点联合最小化投影残差。本程序对每次二维观测的残差范数使用 Huber 惩罚，并加入尺度规范残差：
+
+$$
+r_{ij}=\pi(K(R_jX_i+t_j))-u_{ij},\qquad
+L=\sum_{(i,j)\in\Omega}\rho_\delta(\|r_{ij}\|_2)
++\tfrac12\left[100(\|t_1\|_2-1)\right]^2.
+$$
+
+相机下标从零开始，所以 t₁ 是第二相机的平移，其范数等于它到已固定第一相机的基线长度。Huber 损失在零附近为二次形式，大残差范数下线性增长：
+
+$$
+\rho_\delta(s)=\begin{cases}\tfrac12s^2,&s\le\delta,\\
+\delta(s-\tfrac12\delta),&s>\delta,\end{cases}\qquad
+w(s)=\min(1,\delta/s).
+$$
+
+s=0 时权重取一。同一次观测的两个坐标收到相同权重；独立加权 x 和 y 会定义另一种损失。规范残差始终采用二次形式，并从像素误差指标中排除。稳健损失降低大残差的影响，但不能代替轨迹验证。本文的 Huber 选择也不同于 COLMAP 论文描述的 Cauchy 局部细化。[束调整结构][bundle] [COLMAP 细化][colmap]
+
+缺失观测用两个 NaN 表示，不生成残差行。只有一个坐标是 NaN、存在无穷值、某点只被一台相机看到，或者某相机观测点太少，都会被拒绝。相机可见性图必须连到固定参考系，否则不连通分量保留独立规范自由度。这些是必要筛查条件，不能证明所有连通图都可识别。
+
+### 推导位姿与点的雅可比
+
+令 q=(x,y,z)，焦距为 fₓ、fᵧ，内参倾斜项为 kₛ，投影导数为：
+
+$$
+J_\pi=\begin{bmatrix}
+f_x/z & k_s/z & -(f_x x+k_s y)/z^2\\
+0 & f_y/z & -f_y y/z^2
+\end{bmatrix}.
+$$
+
+主点偏移在导数中消失。代码直接从 K 计算等价的矩阵表达式，不假设倾斜项为零。
+
+采用左侧位姿回缩，以小旋转 ω 和平移增量 v 更新：
+
+$$
+R'=\exp([\omega]_\times)R,\qquad
+t'=\exp([\omega]_\times)t+v,\qquad
+\delta q\approx-[q]_\times\omega+v.
+$$
+
+因此：
+
+$$
+J_{\mathrm{pose}}=J_\pi[-[q]_\times\ I],\qquad
+J_{\mathrm{point}}=J_\pi R.
+$$
+
+旋转同时作用于 RX 和 t。用 −[RX]× 代替 −[q]× 会漏掉旋转后的平移。这个回缩符合所写的一阶导数，但没有声称它等于带平移雅可比的完整有限 SE(3) 旋量指数。测试检查了三相机、十点导数例子中的全部 42 个自由标量坐标，还单独检查缺失观测情况下的方向导数。
+
+### 先消去点，再求相机更新
+
+IRLS 用 Huber 权重的平方根缩放每次观测的残差与雅可比行。加阻尼后的正规方程，再按相机增量 c 和点增量 p 分块：
+
+$$
+\begin{bmatrix}U&W\\W^T&V\end{bmatrix}
+\begin{bmatrix}\Delta c\\\Delta p\end{bmatrix}
+=-\begin{bmatrix}g_c\\g_p\end{bmatrix}.
+$$
+
+这里已经包含对角阻尼。在本模型中，每个图像残差只依赖一个相机和一个点，因此 V 由独立的 3 乘 3 点块组成。从第二块行解出点增量，再代入第一行，得到 Schur 系统：
+
+$$
+(U-WV^{-1}W^T)\Delta c=-g_c+WV^{-1}g_p,\qquad
+\Delta p=-V^{-1}(g_p+W^T\Delta c).
+$$
+
+实现会求解各个小块，而不是显式形成逆矩阵；约化相机系统解出后，再回代点增量。跨点惩罚会改变这个结构，因此程序拒绝存在点间耦合的点块。[约化束调整系统，式 16—20][bundle]
+
+尝试更新相机与点后，程序把全部点和平移同时除以第二基线长度。这个共同缩放保持投影，并选回相同尺度规范。只有实际稳健目标下降才接受更新，否则增大阻尼。有限迭代预算不保证收敛到全局最小值。
+
+程序刻意使用密集 J 和 H。对于 M 台相机、N 个点，密集约化相机求解的成本随约 6(M−1) 的维度呈立方增长，点消元则利用了小块结构。但密集数组构建和相机耦合仍然有成本，不能仅因用了 Schur 补，就推断具有线性时间或大场景内存优势。生产系统会根据实际可见性图选择稀疏结构与求解器。
+
+<h2 id="implementation">从错误对应中恢复三个视图</h2>
+
+使用 Python 3.12 和 NumPy 1.26.4。把完整代码保存为 `sfm.py`，执行 `python sfm.py`。合成场景包含 24 个点、三台相机、700 像素焦距；每个图像坐标加入标准差为 0.2 像素的独立高斯噪声。种子 41 定义场景和噪声，RANSAC 使用种子 9。
+
+第一个相机对的四个对应被替换为其他点的观测，第三视图另有三次观测缺失。初始化与束调整使用同一份受污染的测量数组；决定保留哪些匹配后，程序不会把原始正确观测偷偷放回来。
+
+```python
+"""Original small calibrated SfM from supplied correspondences.
+
+Eight-point initialization, nonminimal pose DLT, Huber bundle adjustment and
+point-block Schur elimination. Not a COLMAP implementation or image frontend.
+"""
+import json
+import numpy as np
+
+
+def finite(x,shape=None):
+    a=np.asarray(x,dtype=float)
+    if not np.isfinite(a).all() or (shape is not None and a.shape!=shape):
+        raise ValueError('Finite values with the stated shape required')
+    return a
+
+
+def intrinsics(value):
+    k=finite(value,(3,3))
+    if k[0,0]<=0 or k[1,1]<=0 or not np.allclose(k[2],[0,0,1],atol=1e-12,rtol=0) or abs(k[1,0])>1e-12:
+        raise ValueError('Positive focal lengths and standard upper-triangular pinhole K required')
+    return k
+
+
+def skew(v):
+    x,y,z=finite(v,(3,))
+    return np.array([[0,-z,y],[z,0,-x],[-y,x,0.]])
+
+
+def rotation(w):
+    w=finite(w,(3,));angle=np.linalg.norm(w);a=skew(w)
+    if angle<1e-8:return np.eye(3)+a+.5*a@a
+    return np.eye(3)+np.sin(angle)/angle*a+(1-np.cos(angle))/angle**2*(a@a)
+
+
+def project(points,r,t,k):
+    x=finite(points);r=finite(r,(3,3));t=finite(t,(3,));k=intrinsics(k)
+    if x.ndim!=2 or x.shape[1]!=3:raise ValueError('N by 3 points required')
+    camera=x@r.T+t
+    if np.any(camera[:,2]<=1e-8):raise ValueError('Point behind or too close to camera')
+    q=camera@k.T
+    return q[:,:2]/q[:,2,None]
+
+
+def normalize_pixels(p,k):
+    p=finite(p);k=intrinsics(k)
+    if p.ndim!=2 or p.shape[1]!=2:raise ValueError('N by 2 pixels required')
+    q=np.linalg.solve(k,np.c_[p,np.ones(len(p))].T).T
+    return q[:,:2]/q[:,2,None]
+
+
+def center_scale(p):
+    center=p.mean(axis=0);distance=np.linalg.norm(p-center,axis=1).mean()
+    if distance<1e-12:raise ValueError('Coincident image points')
+    scale=np.sqrt(2)/distance
+    transform=np.array([[scale,0,-scale*center[0]],[0,scale,-scale*center[1]],[0,0,1]])
+    return (p-center)*scale,transform
+
+
+def essential(left,right):
+    """Normalized eight-point fit, then project to the essential-matrix manifold."""
+    a=finite(left);b=finite(right,a.shape)
+    if a.ndim!=2 or a.shape[1]!=2 or len(a)<8:raise ValueError('At least eight normalized correspondences required')
+    a,ta=center_scale(a);b,tb=center_scale(b);x,y=a.T;u,v=b.T
+    design=np.c_[u*x,u*y,u,v*x,v*y,v,x,y,np.ones(len(a))]
+    _,s,vh=np.linalg.svd(design)
+    if s[7]<1e-10*s[0]:raise ValueError('Degenerate eight-point configuration')
+    estimate=tb.T@vh[-1].reshape(3,3)@ta
+    u,s,vh=np.linalg.svd(estimate);scale=(s[0]+s[1])/2
+    result=u@np.diag([scale,scale,0])@vh
+    return result/np.linalg.norm(result)
+
+
+def sampson(left,right,e):
+    left=finite(left);right=finite(right,left.shape);e=finite(e,(3,3))
+    if left.ndim!=2 or left.shape[1]!=2:raise ValueError('Matching N by 2 coordinates required')
+    a=np.c_[left,np.ones(len(left))];b=np.c_[right,np.ones(len(right))]
+    ea=a@e.T;eb=b@e;residual=np.sum(b*ea,axis=1)
+    denom=np.sum(ea[:,:2]**2+eb[:,:2]**2,axis=1)
+    return np.divide(residual**2,denom,out=np.full(len(a),np.inf),where=denom>1e-20)
+
+
+def ransac_essential(left,right,threshold=.003,trials=300,seed=9):
+    """Fixed trial budget, normalized-coordinate Sampson distance; no confidence guarantee."""
+    a=finite(left);b=finite(right,a.shape)
+    if a.ndim!=2 or a.shape[1]!=2 or len(a)<8 or threshold<=0 or not np.isfinite(threshold) or type(trials) is not int or trials<1:
+        raise ValueError('Valid points, threshold and trial count required')
+    rng=np.random.default_rng(seed);best=None;best_score=(-1,-np.inf)
+    def score(e):
+        errors=sampson(a,b,e);mask=errors<threshold**2
+        return (int(mask.sum()),-float(np.median(errors[mask])) if mask.any() else -np.inf),mask
+    for _ in range(trials):
+        ids=rng.choice(len(a),8,replace=False)
+        try:e=essential(a[ids],b[ids])
+        except (ValueError,np.linalg.LinAlgError):continue
+        value,mask=score(e)
+        if value>best_score:best_score=value;best=(e,mask)
+    if best is None or best_score[0]<8:raise ValueError('No supported essential matrix')
+    e,mask=best
+    try:refined=essential(a[mask],b[mask])
+    except (ValueError,np.linalg.LinAlgError):return e,mask
+    value,new_mask=score(refined)
+    return (refined,new_mask) if value>=best_score else (e,mask)
+
+
+def triangulate(a,b,r,t):
+    pl=np.c_[np.eye(3),np.zeros(3)];pr=np.c_[r,t]
+    design=np.array([a[0]*pl[2]-pl[0],a[1]*pl[2]-pl[1],b[0]*pr[2]-pr[0],b[1]*pr[2]-pr[1]])
+    _,s,vh=np.linalg.svd(design)
+    if s[-2]<1e-12*max(s[0],1) or abs(vh[-1,3])<1e-12:raise ValueError('Degenerate triangulation')
+    x=vh[-1,:3]/vh[-1,3]
+    if x[2]<=0 or (r@x+t)[2]<=0:raise ValueError('Negative triangulated depth')
+    return x
+
+
+def recover_pose(left,right,e,min_angle=.2):
+    """Cheirality choice among four poses; min median parallax is in degrees."""
+    u,_,vh=np.linalg.svd(e)
+    if np.linalg.det(u)<0:u[:,-1]*=-1
+    if np.linalg.det(vh)<0:vh[-1]*=-1
+    w=np.array([[0,-1,0],[1,0,0],[0,0,1]])
+    best=None
+    for r in [u@w@vh,u@w.T@vh]:
+        for t in [u[:,2],-u[:,2]]:
+            points=[];ids=[];angles=[];center=-r.T@t
+            for i,(a,b) in enumerate(zip(left,right)):
+                try:x=triangulate(a,b,r,t)
+                except (ValueError,np.linalg.LinAlgError):continue
+                v=x-center;cosine=np.dot(x,v)/(np.linalg.norm(x)*np.linalg.norm(v))
+                angles.append(np.degrees(np.arccos(np.clip(cosine,-1,1))));points.append(x);ids.append(i)
+            if best is None or len(ids)>len(best[3]):best=(r,t,np.array(points),np.array(ids,dtype=int),angles)
+    r,t,points,ids,angles=best
+    if len(ids)<8 or np.median(angles)<min_angle:raise ValueError('Insufficient positive depth or parallax')
+    return r,t,points,ids
+
+
+def pose_dlt(points,pixels,k):
+    """Nonminimal calibrated pose DLT; requires at least six nondegenerate 3D points."""
+    x=finite(points);p=normalize_pixels(pixels,k)
+    if x.shape!=(len(p),3) or len(x)<6:raise ValueError('At least six 3D-2D correspondences required')
+    rows=[]
+    for point,(u,v) in zip(np.c_[x,np.ones(len(x))],p):
+        rows.extend([np.r_[point,np.zeros(4),-u*point],np.r_[np.zeros(4),point,-v*point]])
+    _,s,vh=np.linalg.svd(rows)
+    if s[10]<1e-10*s[0]:raise ValueError('Degenerate pose DLT configuration')
+    matrix=vh[-1].reshape(3,4)
+    if np.linalg.det(matrix[:,:3])<0:matrix=-matrix
+    u,s,vh=np.linalg.svd(matrix[:,:3]);r=u@np.diag([1,1,np.linalg.det(u@vh)])@vh;t=matrix[:,3]/s.mean()
+    if np.median((x@r.T+t)[:,2])<=0:raise ValueError('Pose faces away from points')
+    return r,t
+
+
+def residual_jacobian(rotations,translations,points,observations,k):
+    """Pixel residual/Jacobian for left pose retraction; first camera is fixed."""
+    r=finite(rotations);t=finite(translations);x=finite(points);o=np.asarray(observations,dtype=float);k=intrinsics(k)
+    if r.ndim!=3 or r.shape[1:]!=(3,3) or len(r)<2 or t.shape!=(len(r),3) or x.ndim!=2 or x.shape[1]!=3 or o.shape!=(len(r),len(x),2):
+        raise ValueError('Compatible cameras, observations and points required')
+    valid=np.isfinite(o).all(axis=2);missing=np.isnan(o).all(axis=2)
+    if not np.all(valid|missing) or np.any(valid.sum(axis=0)<2) or np.any(valid.sum(axis=1)<3):
+        raise ValueError('Missing observations use two NaNs; each point needs two views and each view three points')
+    adjacency=valid.astype(int)@valid.astype(int).T>0;reachable={0}
+    while True:
+        grown=reachable|{j for i in reachable for j in range(len(r)) if adjacency[i,j]}
+        if grown==reachable:break
+        reachable=grown
+    if len(reachable)!=len(r):raise ValueError('Disconnected view graph has independent gauges')
+    if not np.allclose(r[0],np.eye(3)) or not np.allclose(t[0],0):raise ValueError('Gauge requires first camera [I|0]')
+    if not np.allclose(r@r.transpose(0,2,1),np.eye(3)) or not np.allclose(np.linalg.det(r),1):raise ValueError('Proper rotations required')
+    nc=6*(len(r)-1);j=np.zeros((2*int(valid.sum())+1,nc+3*len(x)));residual=np.empty(len(j));row=0
+    for camera in range(len(r)):
+        for point in range(len(x)):
+            if not valid[camera,point]:continue
+            q=r[camera]@x[point]+t[camera]
+            if q[2]<=1e-8:raise ValueError('Bundle point behind camera')
+            h=k@q;uv=h[:2]/h[2];projector=(k[:2]*h[2]-h[:2,None]*k[2])/h[2]**2
+            residual[row:row+2]=uv-o[camera,point]
+            if camera:j[row:row+2,6*(camera-1):6*camera]=projector@np.c_[-skew(q),np.eye(3)]
+            j[row:row+2,nc+3*point:nc+3*point+3]=projector@r[camera]
+            row+=2
+    length=np.linalg.norm(t[1])
+    if length<1e-12:raise ValueError('Second camera cannot share first center')
+    residual[-1]=100*(length-1);j[-1,3:6]=100*t[1]/length
+    return residual,j
+
+
+def huber_system(residual,jacobian,delta=2.):
+    if not np.isfinite(delta) or delta<=0:raise ValueError('Positive Huber threshold required')
+    norms=np.linalg.norm(residual[:-1].reshape(-1,2),axis=1)
+    weights=np.minimum(1,delta/np.maximum(norms,1e-30));weights=np.r_[np.repeat(weights,2),1.]
+    loss=np.where(norms<=delta,.5*norms**2,delta*(norms-.5*delta)).sum()+.5*residual[-1]**2
+    root=np.sqrt(weights);return float(loss),root*residual,root[:,None]*jacobian
+
+
+def schur_step(h,g,n_camera):
+    """Eliminate independent 3x3 point blocks; compare against a dense solve in tests."""
+    n=len(g)-n_camera
+    if h.shape!=(len(g),len(g)) or n_camera<1 or n%3:raise ValueError('Camera and 3D point blocks required')
+    s=h[:n_camera,:n_camera].copy();rhs=-g[:n_camera].copy();blocks=[]
+    for start in range(n_camera,len(g),3):
+        sl=slice(start,start+3);v=h[sl,sl];w=h[:n_camera,sl]
+        cross=h[sl,n_camera:].copy();cross[:,start-n_camera:start-n_camera+3]=0
+        if not np.allclose(cross,0,atol=1e-12):raise ValueError('Point block must be independent')
+        inverse_cross=np.linalg.solve(v,w.T);inverse_gradient=np.linalg.solve(v,g[sl])
+        s-=w@inverse_cross;rhs+=w@inverse_gradient;blocks.append((sl,inverse_cross,inverse_gradient))
+    dc=np.linalg.solve(s,rhs);step=np.empty_like(g);step[:n_camera]=dc
+    for sl,cross,gradient in blocks:step[sl]=-gradient-cross@dc
+    return step
+
+
+def retract(rotations,translations,points,step,normalize=False):
+    r=rotations.copy();t=translations.copy();x=points.copy();nc=6*(len(r)-1)
+    for camera in range(1,len(r)):
+        d=step[6*(camera-1):6*camera];a=rotation(d[:3]);r[camera]=a@r[camera];t[camera]=a@t[camera]+d[3:]
+    x+=step[nc:].reshape(x.shape)
+    if normalize:
+        scale=np.linalg.norm(t[1])
+        if scale<1e-12:raise ValueError('Collapsed baseline')
+        x/=scale;t/=scale
+    return r,t,x
+
+
+def bundle_adjust(rotations,translations,points,observations,k,iterations=35,delta=2.):
+    """Huber IRLS/LM with [I|0] fixed and arbitrary second-baseline length one."""
+    if type(iterations) is not int or iterations<1:raise ValueError('Positive integer iteration budget required')
+    r=rotations.copy();t=translations.copy();x=points.copy();nc=6*(len(r)-1);damping=1e-3;history=[]
+    for _ in range(iterations):
+        residual,j=residual_jacobian(r,t,x,observations,k);loss,weighted,jw=huber_system(residual,j,delta)
+        h=jw.T@jw;g=jw.T@weighted;regularized=h+damping*np.diag(np.maximum(np.diag(h),1e-6))
+        step=schur_step(regularized,g,nc)
+        try:
+            candidate=retract(r,t,x,step,normalize=True);rr,jj=residual_jacobian(*candidate,observations,k);new=huber_system(rr,jj,delta)[0]
+        except (ValueError,np.linalg.LinAlgError):new=np.inf
+        if new<loss:
+            r,t,x=candidate;history.append(new);damping=max(damping/3,1e-9)
+            if np.linalg.norm(step)<1e-9:break
+        else:damping=min(damping*10,1e12)
+    return r,t,x,history
+
+
+def feature_tracks(matches):
+    """Greedy union of supplied observation IDs; reject a repeated image in a track."""
+    parent={};images={};rejected=[]
+    def find(a):
+        if parent[a]!=a:parent[a]=find(parent[a])
+        return parent[a]
+    for first,second in matches:
+        a,b=tuple(first),tuple(second)
+        for obs in [a,b]:
+            if len(obs)!=2 or any(type(v) is not int or v<0 for v in obs):raise ValueError('Nonnegative integer image/keypoint IDs required')
+            if obs not in parent:parent[obs]=obs;images[obs]={obs[0]}
+        ra,rb=find(a),find(b)
+        if ra==rb:continue
+        if images[ra]&images[rb]:rejected.append((a,b));continue
+        parent[rb]=ra;images[ra]|=images[rb]
+    groups={}
+    for obs in parent:groups.setdefault(find(obs),[]).append(obs)
+    return sorted([sorted(g) for g in groups.values()]),rejected
+
+
+def synthetic_scene(noise=.2,seed=41):
+    rng=np.random.default_rng(seed);points=rng.uniform([-1,-.7,4],[1,.7,7],size=(24,3))
+    rotations=np.array([np.eye(3),rotation([.015,.07,-.01]),rotation([-.025,-.06,.02])])
+    centers=np.array([[0.,0,0],[.8,.05,.02],[-.65,.12,.1]])
+    translations=-np.einsum('nij,nj->ni',rotations,centers);k=np.array([[700.,0,320],[0,700,240],[0,0,1.]])
+    clean=np.array([project(points,r,t,k) for r,t in zip(rotations,translations)])
+    observed=clean+rng.normal(0,noise,clean.shape)
+    return rotations,translations,points,observed,k
+
+
+def demo():
+    _,_,_,observed,k=synthetic_scene();corrupt=observed.copy();corrupt[1,:4]=corrupt[1,[7,11,15,19]];corrupt[2,4:7]=np.nan
+    left=normalize_pixels(corrupt[0],k);right=normalize_pixels(corrupt[1],k)
+    e,inlier=ransac_essential(left,right,threshold=2/700)
+    r1,t1,points,valid=recover_pose(left[inlier],right[inlier],e)
+    ids=np.flatnonzero(inlier)[valid];seen=np.isfinite(corrupt[2,ids]).all(axis=1);r2,t2=pose_dlt(points[seen],corrupt[2,ids][seen],k)
+    rotations=np.array([np.eye(3),r1,r2]);translations=np.array([np.zeros(3),t1,t2]);measurements=corrupt[:,ids]
+    before,j=residual_jacobian(rotations,translations,points,measurements,k)
+    _,weighted,jw=huber_system(before,j);h=jw.T@jw+.01*np.eye(j.shape[1]);g=jw.T@weighted
+    dense=-np.linalg.solve(h,g);reduced=schur_step(h,g,12)
+    refined_r,refined_t,refined_x,history=bundle_adjust(rotations,translations,points,measurements,k)
+    after,_=residual_jacobian(refined_r,refined_t,refined_x,measurements,k)
+    groups,rejected=feature_tracks([((0,0),(1,2)),((1,2),(2,4)),((0,1),(2,4))])
+    return {'input_tracks':24,'corrupted_first_pair':4,'essential_inliers':int(inlier.sum()),'wrong_matches_retained':int(inlier[:4].sum()),'triangulated_points':len(points),'bundle_observations':int(np.isfinite(measurements).all(axis=2).sum()),
+            'pixel_coordinate_rmse_before':float(np.sqrt(np.mean(before[:-1]**2))),'pixel_coordinate_rmse_after':float(np.sqrt(np.mean(after[:-1]**2))),
+            'accepted_bundle_steps':len(history),'final_second_baseline':float(np.linalg.norm(refined_t[1])),
+            'dense_schur_max_difference':float(np.max(np.abs(dense-reduced))),'bundle_robust_losses':history,
+            'feature_tracks':groups,'rejected_track_merges':len(rejected)}
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+实际运行得到：
+
+```json
+{
+  "input_tracks": 24,
+  "corrupted_first_pair": 4,
+  "essential_inliers": 20,
+  "wrong_matches_retained": 0,
+  "triangulated_points": 20,
+  "bundle_observations": 57,
+  "pixel_coordinate_rmse_before": 6.241101814975324,
+  "pixel_coordinate_rmse_after": 0.12029369231959552,
+  "accepted_bundle_steps": 16,
+  "final_second_baseline": 0.9999999999999999,
+  "dense_schur_max_difference": 3.578803919879192e-13,
+  "bundle_robust_losses": [
+    2.1872117557562136,
+    0.9590465376290587,
+    0.9259026571074429,
+    0.9107666619593445,
+    0.8904062487415821,
+    0.8814615535812941,
+    0.8482215281017165,
+    0.8392335950509643,
+    0.8362718784874253,
+    0.8267907093429279,
+    0.8248320258270487,
+    0.8248226279285892,
+    0.8248226274773125,
+    0.8248226274772575,
+    0.8248226274772569,
+    0.8248226274772464
+  ],
+  "feature_tracks": [
+    [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        2,
+        4
+      ]
+    ],
+    [
+      [
+        0,
+        1
+      ]
+    ]
+  ],
+  "rejected_track_merges": 1
+}
+```
+
+20 个三角化点如果被三台相机全部看到，就有 60 次点—相机观测；其中三次缺失，剩下 57 次。下面的指标是<strong>像素坐标 RMSE</strong>，对 114 个标量坐标残差计算，不包括规范残差。联合细化后，它从约 6.24 像素降至 0.12 像素。这不是 57 个二维欧氏距离的 RMS，也不是留出图像上的结果，更不能证明米制深度准确。
+
+本次运行排除了故意破坏的全部四个首对对应。这是给定输入和种子的可复现结果，不是对一般离群点的保证。尺度仍然任意：输出的第二基线长度 0.9999999999999999，是接近一的数值归一化结果，不是恢复出的米制距离。
+
+对于记录的加阻尼系统，密集解与 Schur 解的差约为 3.58×10⁻¹³。接受的稳健损失逐次下降，但列表只记录接受的步；被拒绝的尝试也计入 35 次优化预算。测试还覆盖恰好八点的零空间、纯旋转、共面姿态 DLT 失败、负深度或无穷远三角化、规范秩、缺失数据、非法输入和贪心轨迹冲突。
+
+<h2 id="limitations">小残差只是一个诊断，不是重建结果的全部含义</h2>
+
+例子假设场景点静止、内参正确、相机符合针孔模型，并且已经提供对应。它省略特征提取、镜头畸变、滚动快门、新相机稳健注册、全局相机平均与稠密表面重建。学习特征可能改善匹配，但不能消除尺度歧义，也不能让移动物体变静止。
+
+小残差可以与较弱的深度约束、错误轨迹或不完整覆盖同时存在。应检查视差角、可见性、残差分布、连通分量，以及扰动观测后的敏感程度。把重建与已知几何比较时，要说明是否对齐平移、旋转和尺度；利用真值确定尺度，不等于未经辅助恢复米制结构。
+
+测得的基线、已知物体长度、测量控制点布局，或者经过恰当建模的其他传感器，都可以约束尺度；其不确定性与校准同样进入问题。仅把重建坐标单位改名为“米”，不会提供任何这种证据。
+
+<h2 id="exercises">信任点云之前，先检查几何</h2>
+
+1. <strong>解释尺度。</strong> 一个重建的第二基线长度为一。保持旋转与 K 不变，把所有世界点和相机平移乘五，图像与基线会怎样变化？
+
+   <strong>答案：</strong>投影不变，因为齐次分子和分母都乘五；基线在新的坐标单位下变成五。如果没有外部物理约束，两个结果都不能确定米制距离。
+
+2. <strong>找出漏掉的导数项。</strong> 左侧位姿更新不只旋转 R，也旋转 t。为什么旋转导数是 −[q]×，而不是 −[RX]×？
+
+   <strong>答案：</strong>扰动后的相机点近似为 q+ω×q+v，其中 q=RX+t。用 RX 替换 q 就漏掉 ω×t。只有平移为零等特殊情况才会相同，因此仅用第一相机做测试可能掩盖错误。
+
+3. <strong>数清残差。</strong> 20 个点被三台相机看到，只有三次观测缺失。本程序构造多少个像素残差标量、多少行总残差？把缺失观测填成零像素，目标函数还相同吗？
+
+   <strong>答案：</strong>有 60−3=57 次可见点—相机观测，对应 114 个像素标量残差；加上一行尺度规范残差，共 115 行。填入 (0,0) 会虚构图像观测位置，加入从未测得的约束，因此改变目标函数。
+
+4. <strong>设计可靠性检查。</strong> 细化使坐标 RMSE 从 6.24 降到 0.12 像素。还需要什么证据，才能用重建测量建筑尺寸？
+
+   <strong>答案：</strong>提供带不确定性的物理尺度约束，核对校准与静态场景假设，并比较留出的距离或控制几何。检查视差角与覆盖，测试观测敏感性，并报告任何使用真值的对齐。训练视图上的残差下降，不能单独证明米制尺度或未观测尺寸准确。
+
+<h2 id="research">把系统流程与优化器分开读</h2>
+
+COLMAP 论文说明，一个成功的增量流程需要对应质量、模型选择、种子选择、图像注册、三角化与细化共同配合。它是系统参考，不是在宣称 2016 年的作者发明了 SfM 或束调整。束调整综述解释优化结构与坐标自由度；本文只使用研究记录中明确核读的章节。[COLMAP 流程][colmap] [束调整综述][bundle]
+
+下一项实验可以每次只改变一个假设：缩小基线、加入一条移动轨迹、删除连接两组视图的桥梁，或者扰动内参。先预测哪一步会失败，再查看实际诊断。扩展到照片时，保留简单几何基线，区分匹配错误与优化器错误。最终代价降低，不能告诉你究竟是哪项假设出了问题。
+
+[colmap]: https://openaccess.thecvf.com/content_cvpr_2016/papers/Schonberger_Structure-From-Motion_Revisited_CVPR_2016_paper.pdf
+[bundle]: https://lear.inrialpes.fr/people/triggs/pubs/Triggs-va99.pdf
+[rigid]: https://github.com/colmap/colmap/blob/dbb4168000fa56bb93bfd978deea4346c55e7a45/src/colmap/geometry/rigid3.h
+[hartley]: https://www.cse.unr.edu/~bebis/CS485/Handouts/hartley.pdf

@@ -5463,3 +5463,124 @@ for (const topic of depthStereoCases) {
     expect(errors).toEqual([]);
   });
 }
+
+for (const topic of [
+  {
+    slug: 'structure-from-motion', formulas: 15, query: 'SfM', number: '0.12029369231959552',
+    title: { zh: '运动恢复结构：重建出的世界有多大？', en: 'Structure from motion: a reconstruction needs a scale explanation' },
+    answer: { zh: '没有：单位基线只是选择规范，物理尺度需要外部证据。', en: 'No: the unit baseline selects a gauge; physical scale needs external evidence.' },
+    source: 'hartley.pdf', events: [] as { id: string; date: string }[],
+  },
+  {
+    slug: 'point-clouds', formulas: 14, query: 'DGCNN', number: '0.9140625',
+    title: { zh: '点云学习：点动了，哪些预测应该跟着变？', en: 'Point-cloud learning: what should change when the points move?' },
+    answer: { zh: '不能：复制原始点可能改变全部归一化坐标。', en: 'No: duplicating the raw point can change every normalized coordinate.' },
+    source: 'Qi_PointNet_Deep_Learning', events: [
+      { id: 'pointnet-first-submission', date: '2016-12-02' },
+      { id: 'pointnet2-first-submission', date: '2017-06-07' },
+      { id: 'dgcnn-first-submission', date: '2018-01-24' },
+    ],
+  },
+]) {
+  test(`SfM-point publication: ${topic.slug} preserves bilingual reading, computations and history`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    for (const locale of ['zh', 'en'] as const) {
+      await page.setViewportSize({ width: 1536, height: 1024 });
+      expect((await page.goto(`/${locale}/wiki/${topic.slug}/`))?.status()).toBe(200);
+      await expect(page.locator('h1')).toHaveText(topic.title[locale]);
+      await expect(page).toHaveTitle(new RegExp(topic.slug === 'point-clouds' ? '点云学习|Point-cloud learning' : '运动恢复结构|Structure from motion'));
+      await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+      await expect(page.locator('.article-prose .katex-display')).toHaveCount(topic.formulas);
+      await expect(page.locator('.article-prose')).toContainText(topic.number);
+      await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+      await expect(page.locator(`.article-prose a[href*="${topic.source}"]`)).not.toHaveCount(0);
+      const text = await page.locator('.article-prose p, .article-prose li').evaluateAll(nodes => nodes.map(node => {
+        const copy = node.cloneNode(true) as HTMLElement; copy.querySelectorAll('pre, code, .katex').forEach(child => child.remove()); return copy.textContent;
+      }).join(' '));
+      expect(text).not.toContain('**');
+      await page.screenshot({ path: `/tmp/aiwiki-010t-${topic.slug}-${locale}-article-desktop.png` });
+      await page.getByRole('radio', { name: topic.answer[locale], exact: true }).check();
+      await page.getByRole('button', { name: locale === 'zh' ? '检查答案' : 'Check answer', exact: true }).click();
+      await expect(page.getByRole('status')).toContainText(locale === 'zh' ? '答对了' : 'Correct');
+      const pre = page.locator('.article-prose pre[data-language="python"]');
+      const code = await pre.locator('code').textContent();
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+          writeText: async (value: string) => { (window as Window & { __copiedCode?: string }).__copiedCode = value; }
+        }});
+      });
+      await pre.getByRole('button', { name: locale === 'zh' ? '复制' : 'Copy', exact: true }).click();
+      expect(await page.evaluate(() => (window as Window & { __copiedCode?: string }).__copiedCode)).toBe(code);
+      await page.locator('[data-language-switch]').click();
+      await expect(page).toHaveURL(new RegExp(`/${locale === 'zh' ? 'en' : 'zh'}/wiki/${topic.slug}/$`));
+      await page.goto(`/${locale}/wiki/${topic.slug}/`);
+      for (const width of [390, 768, 1536]) {
+        await page.setViewportSize({ width, height: 1024 }); await page.evaluate(() => window.scrollTo(0, 0));
+        if (width === 390) await page.screenshot({ path: `/tmp/aiwiki-010t-${topic.slug}-${locale}-article-mobile.png` });
+        for (const element of await page.locator('.article-prose .katex-display, .article-prose table, .article-prose pre').all()) {
+          await element.scrollIntoViewIfNeeded();
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        }
+        const img = page.locator('.article-prose figure img'); await img.scrollIntoViewIfNeeded();
+        const figureWidth = await page.locator('.article-prose figure').evaluate(node => node.getBoundingClientRect().width);
+        const proseWidth = await page.locator('.article-prose').evaluate(node => node.getBoundingClientRect().width);
+        expect(figureWidth).toBeGreaterThanOrEqual(proseWidth - 1);
+        await expect.poll(() => img.evaluate((node: HTMLImageElement) => node.complete && node.naturalWidth > 0)).toBe(true);
+        await expect.poll(() => img.evaluate((node: HTMLImageElement) => new URL(node.currentSrc).pathname)).toBe(`/examples/vision/${topic.slug}/${locale}${width === 390 ? '-mobile' : ''}.svg`);
+        const clipped = await img.evaluate(async (node: HTMLImageElement) => {
+          const raw = await (await fetch(node.currentSrc)).text();
+          const parsed = new DOMParser().parseFromString(raw, 'image/svg+xml').documentElement;
+          const svg = document.importNode(parsed, true) as unknown as SVGSVGElement;
+          svg.style.position = 'absolute'; svg.style.left = '-10000px'; svg.style.visibility = 'hidden'; document.body.append(svg);
+          const result: string[] = [];
+          try {
+            const texts = [...svg.querySelectorAll('text')];
+            for (const font of ['Arial', 'sans-serif', 'serif', 'monospace']) {
+              texts.forEach(text => { text.style.fontFamily = font; }); await document.fonts.ready;
+              for (const text of texts) {
+                const box = text.getBBox(); const view = svg.viewBox.baseVal;
+                if (box.x < 0 || box.y < 0 || box.x + box.width > view.width || box.y + box.height > view.height) result.push(`${font}: ${text.textContent}`);
+              }
+            }
+          } finally { svg.remove(); }
+          return result;
+        });
+        expect(clipped).toEqual([]);
+        if (width !== 768) {
+          const figure = page.locator('.article-prose figure');
+          if (width === 390) {
+            const height = await figure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
+            await page.setViewportSize({ width, height: height + 180 });
+            await figure.evaluate(node => window.scrollTo(0, node.getBoundingClientRect().top + window.scrollY - 90));
+          }
+          await figure.screenshot({ path: `/tmp/aiwiki-010t-${topic.slug}-${locale}-article-figure-${width}.png` });
+          await page.setViewportSize({ width, height: 1024 });
+        }
+        if (width === 390) {
+          // Confirm actual horizontal scroll where a displayed formula needs it.
+          const scrolling = await page.locator('.article-prose .katex-display').evaluateAll(nodes => nodes.map(node => {
+            const element = node as HTMLElement; const overflow = element.scrollWidth > element.clientWidth + 1;
+            if (!overflow) return null;
+            element.scrollLeft = 30;
+            return { overflowX: getComputedStyle(element).overflowX, moved: element.scrollLeft > 0 };
+          }).filter(Boolean));
+          expect(scrolling.length).toBeGreaterThan(0);
+          for (const value of scrolling) { expect(value?.overflowX).toBe('auto'); expect(value?.moved).toBe(true); }
+        }
+      }
+      for (const event of topic.events) {
+        const record = timeline.find(row => row.id === event.id)!;
+        expect(record.date).toBe(event.date); expect(record.precision).toBe('day');
+        await page.goto(`/${locale}/history/#${event.id}`);
+        await expect(page.locator(`#${event.id} [data-date-precision="day"]`)).toContainText(event.date);
+      }
+      await page.goto(`/${locale}/`);
+      await page.getByRole('button', { name: locale === 'zh' ? '搜索百科' : 'Search encyclopedia', exact: true }).click();
+      await page.getByRole('textbox', { name: locale === 'zh' ? '搜索词' : 'Search query', exact: true }).fill(topic.query);
+      await page.locator(`.search-results a[href="/${locale}/wiki/${topic.slug}/"]`).click();
+      await expect(page).toHaveURL(new RegExp(`/${locale}/wiki/${topic.slug}/$`));
+    }
+    expect(errors).toEqual([]);
+  });
+}

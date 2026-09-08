@@ -12,6 +12,9 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "pointnet-first-submission": ["vision", "learning"],
+  "pointnet2-first-submission": ["vision", "learning"],
+  "dgcnn-first-submission": ["vision", "learning"],
   "depth-eigen-first-2014": ["vision", "learning"],
   "depth-mono-first-2018": ["vision", "learning"],
   "depth-midas-first-2019": ["vision", "learning"],
@@ -307,6 +310,9 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2016, "pointnet-first-submission", "PointNet 论文首次提交", "First PointNet preprint", "arXiv v1 首次提交日，按 UTC 记录；不是会议举行日。技术讨论与核读版本对应。", "First arXiv v1 submission in UTC, not a conference date. Method discussion follows the inspected version.", ["point-clouds"], ["points-pn-history"], "research", "2016-12-02"],
+  [2017, "pointnet2-first-submission", "PointNet++ 论文首次提交", "First PointNet++ preprint", "arXiv v1 首次提交日，按 UTC 记录；不是会议举行日。技术讨论与核读版本对应。", "First arXiv v1 submission in UTC, not a conference date. Method discussion follows the inspected version.", ["point-clouds"], ["points-pn2-history"], "research", "2017-06-07"],
+  [2018, "dgcnn-first-submission", "DGCNN 论文首次提交", "First DGCNN preprint", "arXiv v1 首次提交日，按 UTC 记录；不是会议举行日。技术讨论与核读版本对应。", "First arXiv v1 submission in UTC, not a conference date. Method discussion follows the inspected version.", ["point-clouds"], ["points-dg-history"], "research", "2018-01-24"],
   [2014, "depth-eigen-first-2014", "多尺度单图深度论文首次提交", "First Multi-scale single-image depth preprint", "arXiv首次提交记录，不是会议举行日；技术范围以实际核读版本为准。", "First arXiv submission, not a conference date; method scope follows the inspected version.", ["depth-estimation"], ["depth-eigen-history"], "research", "2014-06-09"],
   [2018, "depth-mono-first-2018", "Monodepth2论文首次提交", "First Monodepth2 preprint", "arXiv首次提交记录，不是会议举行日；技术范围以实际核读版本为准。", "First arXiv submission, not a conference date; method scope follows the inspected version.", ["depth-estimation"], ["depth-mono-history"], "research", "2018-06-04"],
   [2019, "depth-midas-first-2019", "MiDaS数据混合论文首次提交", "First MiDaS dataset mixing preprint", "arXiv首次提交记录，不是会议举行日；技术范围以实际核读版本为准。", "First arXiv submission, not a conference date; method scope follows the inspected version.", ["depth-estimation"], ["depth-midas-history"], "research", "2019-07-02"],

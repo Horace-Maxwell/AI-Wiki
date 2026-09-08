@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "structure-from-motion": ["stereo-vision", "svd", "jacobian"],
+  "point-clouds": ["backpropagation", "knn", "pca"],
   "depth-estimation": ["convolution", "matrix-multiplication", "chain-rule"],
   "stereo-vision": ["depth-estimation", "matrix-multiplication", "svd"],
   "object-tracking": ["object-detection", "matrix-multiplication", "covariance-correlation"],
@@ -475,6 +477,11 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["structure-from-motion", "point-clouds"],
+  ["structure-from-motion", "slam"],
+  ["structure-from-motion", "depth-estimation"],
+  ["point-clouds", "graph-neural-networks"],
+  ["point-clouds", "semantic-segmentation"],
   ["depth-estimation", "stereo-vision"],
   ["depth-estimation", "optical-flow"],
   ["depth-estimation", "semantic-segmentation"],
