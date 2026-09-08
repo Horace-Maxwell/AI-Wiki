@@ -238,7 +238,7 @@ class SfMDraftChecks(unittest.TestCase):
 
     def test_actual_output_and_missing_residual_example(self):
         actual=json.loads(json.dumps(m.demo()))
-        saved=json.loads((PREP/'sfm-output.json').read_text());self.assertEqual(actual,saved)
+        saved=json.loads((PREP/'sfm-output.json').read_text());equivalent(self,actual,saved)
         for s in self.body.values():self.assertEqual(json.loads(re.findall(r'```json\n(.*?)\n```',s,re.S)[0]),saved)
         self.assertEqual(saved['bundle_observations'],20*3-3)
         self.assertEqual(2*saved['bundle_observations']+1,115)

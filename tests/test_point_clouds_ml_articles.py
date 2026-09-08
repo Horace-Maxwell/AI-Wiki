@@ -232,7 +232,7 @@ class PointDraftChecks(unittest.TestCase):
 
     def test_bilingual_actual_output_and_denominators(self):
         saved=json.loads((PREP/'points-output.json').read_text());actual=m.demo()
-        self.assertEqual(saved,actual)
+        equivalent(self,saved,actual)
         summary={k:v for k,v in saved.items() if k!='training_losses'}
         for lang,s in self.body.items():
             self.assertEqual(json.loads(re.findall(r'```json\n(.*?)\n```',s,re.S)[0]),summary)

@@ -1,3 +1,11 @@
+# 010t CI 浮点比较已修，待新提交完整检查
+
+14c3fe73e66fa8013ae492e9555b7fe4b588f142的CI34195281809已确认completed/failure，不再运行。失败为两处字典浮点逐位相等；同输出既有1e−12容差核对已通过。现仅复用原equivalent助手改两处，新增2项错误拒绝回归；34+30+2通过，原经典/ML范围1738项6.737秒通过。更改与原件/失败日志/指纹见editorial/corrections/010t-output-tolerances。
+
+十二冻结文件、正文、程序、输出、SVG与原reviews保持不变；当前正式测试两文件与冻结测试副本的差异有上述纠错链，不要覆盖冻结副本或刷新旧publication-validation-010t.json。新完整CI必须按推送后的新SHA核实；随后继续NeRF/Gaussian splatting。当前477/954、297事件、400Python程序、0实质论文导读不变。
+
+---
+
 # 最新远端：SfM/点云已推 main，新完整 CI 正在运行
 
 主分支与私有远端已核实为14c3fe73e66fa8013ae492e9555b7fe4b588f142。CI34195281809实际观察为in_progress；最近check在validate:content、Prolog成功。继续查同一运行，不拿旧结果或本快照冒充终态。四新页实时预览4323均HTTP200，派发记录ci-010t-dispatch.json。
