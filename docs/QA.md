@@ -1329,3 +1329,8 @@ Browser plugin not available；最终Playwright两组各7.5秒、命令11.6秒�
 最终目标跟踪 E2E 8.7秒、命令9.3秒通过：中英文标题/正文/12公式、测验、复制、语言切换、HOTA搜索、七事件及390/768/1536布局、四字体边界均通过；页面无相关异常。实际查看修后英文手机整图与最终页面手机图、英文桌面首屏。Browser plugin not available，使用仓库 Playwright。预览4323/PID12822的目标跟踪页面HTTP200，没有新开用户标签或重启服务。远端完整CI要以修复提交SHA另查，旧失败记录仍保留。
 
 深度估计与立体视觉的[研究记录](research/010-depth-stereo-preparation.md)及[来源证据](../editorial/pending-010/source-evidence-010s.json)已落盘。九论文限定范围、七首次提交历史、一个固定GitHub代码版本和OpenCV文档核读，两个程序42项检查0.081秒通过。环境Python3.12.4/NumPy1.26.4。两处原文公式约定已实际看PDF并用独立计算核对；未把原文歧义当作未经验证的教学定理。这些是研究预检，正式仍473主题/946正文，未计入完成主题或论文导读。
+
+
+深度估计初稿后续核验：47项联合检查（原42+新增5）通过；两语言各12公式编译和逐字比对通过，200行完整程序/真实输出一致，14来源和五条拟增历史与原记录对应。3863个基线文件比对，只有研究记录与NEXT追加，其余字节不变，详见[初稿保全](../editorial/pending-010/depth-estimation/preservation.json)。初稿尚未完成图示或正式出版检查。另验证浏览器测试会拒绝非法端口以及另一项目已占用的4322，不会对该项目运行测试。
+
+远端修复CI34186601511现已按准确headSha `66b0fda9aa02104df2712bdcdb17787691bb2e45` 确认 completed/success；对应本次主分支修复，包含完整配置的浏览器检查。终态记录在[CI证据](../editorial/corrections/010r-tracking-fonts/ci-result.json)。后续深度稿只在工作分支，不能把此CI称为其正式出版验收。
