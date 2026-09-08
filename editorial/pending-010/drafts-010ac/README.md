@@ -1,3 +1,17 @@
+# 当前：五题十篇完整稿，114项MDX检查，20张独立计算图
+
+2026-09-08。contextual-embeddings 已写完整双语正文，新增10组显示公式、完整154参数演示/55参数差分说明、四解释习题与三项限定来源。该题25项直接MDX检查通过；共享检查器扩展后，其余四题重新检查24/26/21/18项，共114，无跳过。五题总计42组对应公式。
+
+当前报告：上下文题使用 validation.json、schema.json、syntax-editorial.json；其他四题的程序/结构报告改用 validation-all-five.json，其原schema与syntax-editorial绑定正文/配置未变，继续有效。旧validation、validation-current等报告保留历史检查器指纹，不当成当前报告。五题正文都还未插图、冻结或生产登记，状态written。
+
+20张图和五份不可静默覆盖的data.json在public/examples/nlp对应五题目录；图由真实MDX执行，9项数值/几何检查、三宽四字体30组Chrome检查通过。已目视五英文手机/五中文桌面图，并修正嵌套依存弧的假交叉；详见[图与实际证据](../figures-010ac/README.md)。保留原坏图、浮点求根误判和修复，不把原先文字边界检查通过当成图形语义正确。
+
+下一步把已验收图以figure/picture和双语说明插入草稿；更新受影响报告，再准备正式路径测试和真实元数据集成演练，通过后才冻结/登记。完整页面、最终构建搜索、学习控件和正式新提交CI尚未验证。正式495/990、第10批45/50不变。
+
+---
+
+以下为前次稿件状态。
+
 # 当前稿件：四题八篇完整双语稿，89 项正文检查
 
 2026-09-08。part-of-speech、named-entity-recognition、constituency-parsing、dependency-parsing 均有完整双语正文、程序、metadata、四解释习题；显示公式分别9、8、9、6组，共32组。状态均为 written，无图、冻结或生产登记。contextual-embeddings 仍只有原型和研究，下一步写完整双语稿。

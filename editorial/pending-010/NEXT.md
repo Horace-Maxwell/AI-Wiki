@@ -1,3 +1,15 @@
+# 010ac：五题十篇完整稿、114项检查与20张图，待插图和正式候选验收
+
+2026-09-08；本轮基线611e8c0b635f67bc11f7ef280389fcb11a0810cf。contextual-embeddings两语已写（10公式/完整程序/四解释习题/三来源），25项直接MDX及真实schema/MDX/别名/文案扫描通过。扩展共享检查器后其余四题重跑24/26/21/18，共114，无跳过；非上下文题当前报告validation-all-five.json，上下文validation.json，详细路径在drafts-010ac/README.md。五题共42组对应公式；还未插图、冻结或登记。
+
+public/examples/nlp五题目录新增20个SVG和5个data.json，由scripts/render-structured-nlp-examples.py执行真实MDX得到，数值JSON不可静默覆盖。tests/test_structured_nlp_figures.py九项通过；scripts/check-structured-nlp-figures.mjs以4323已核cwd服务+Chrome做390/768/1536三宽、四字体30组检查，通过。最终绑定证据figures-010ac/validation.json、browser-final.json和实际目视10张截图；前端图形容器不是完整文章页验收。
+
+视觉发现嵌套依存弧假交叉，已改为跨度成比例的弧高。原坏图/渲染器/首轮自动通过报告保留arc-correction；新增几何检查先证实故障，再修复浮点求根的相切端点误判，改有理系数/高精度根且未放宽阈值。最终几何检查仍拒绝原坏图，父数组与data.json未改。原NER45参数纠错继续保留，不重跑旧出版器。
+
+下一步：将图嵌入十篇双语稿（保持旧正文只有明确插入差异），核最终MDX/schema/alias/数值输入，再建立五题正式测试与候选metadata集成，在隔离目录演练通过后冻结、正式登记及全套验证。此组正文和来源已齐，不重做发现研究。正式仍495主题/990正文、1156来源、418Python、第10批45/50；全目标仍缺505题/1010篇、200实质导读和配套深化。预览4323继续使用，不新增用户标签；最终测试端口空闲时4324。0756352的CI34237840484已终态成功，勿再轮询，不代替未来出版CI。
+
+---
+
 # 010ac：四题八篇完整稿，89项当前MDX检查通过
 
 2026-09-08；本轮保全基线301a9b14db6347d6e11ab3a5da483b05c7fac8f5。新增named-entity-recognition、constituency-parsing、dependency-parsing完整双语稿（26/21/18检查），已有part-of-speech因共享检查器更新重跑24检查；合计89，无跳过。32组对应显示公式、每题四解释练习、代码逐字对应原型，六篇新稿真实schema/MDX/KaTeX/别名/文案扫描通过。有效报告见drafts-010ac/README.md，POS用validation-current.json，旧validation.json原样保留。没有图、冻结或生产登记。

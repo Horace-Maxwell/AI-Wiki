@@ -1,0 +1,359 @@
+---
+{"topic":"contextual-embeddings","locale":"zh","title":"上下文词表示：同一个拼写，不同的表示","description":"训练小型双向语言模型，防止目标泄漏，推导层混合，并区分随语境变化与经过验证的语义质量。","kind":"concept","level":"intermediate","sources":["contextual-elmo-2018-scoped","contextual-bert-2019-scoped","contextual-bilm-7cffee2-scoped"],"version":1,"review":"written","reviewMethod":"Original bilingual draft from scoped primary sources and a tested original biLM; final MDX and publication review pending."}
+---
+
+<h2 id="intuition">河岸与央行，英文都可以出现 bank</h2>
+
+看两个虚构短语：`river bank floods` 和 `central bank lends`。静态词表查询在两处都为 `bank` 返回同一行向量；上下文表示则根据周围输入，为这一次出现计算向量。问题从“这个拼写对应哪个向量”，变成了“这个词元在这段序列中对应哪个向量”。
+
+[Word2vec](/zh/wiki/word2vec/) 汇总不同上下文中的证据，学出有用的静态词表行，但基本查询仍是每种词型一行。上下文编码保留不同出现之间的差别，不要求同一行承担所有语境。ELMo 从双向语言模型的内部状态构建表示，再为下游任务组合多个层次。[ELMo §3.1—3.2][elmo]
+
+向量不同，不能证明模型理解了不同词义。即使没有训练，循环网络也会随输入变化而改变输出。真正有用的实验，要检验这些变化是否在明确评测协议下帮助词性标注、词义区分或检索等任务。小程序让上下文依赖可见，不把它冒称为语义能力验证。
+
+<h2 id="theory">先训练预测，再提取表示</h2>
+
+### 两个方向能看到的信息不同
+
+对词元序列 x_1,…,x_n，前向语言模型根据前缀预测每个词，后向模型则根据后缀预测：
+
+$$
+P_{\rightarrow}(x_{1:n})=\prod_{i=1}^{n}p_{\rightarrow}(x_i\mid x_{<i}),\qquad
+P_{\leftarrow}(x_{1:n})=\prod_{i=1}^{n}p_{\leftarrow}(x_i\mid x_{>i}).
+$$
+
+ELMo 同时训练两个方向的目标，在方向之间共享输入表示和输出参数，但保留各自的循环参数。两个方向共用输入表，不等于把输入表与输出表绑定成同一张表。本文的 E 和 O 形状相同但独立，每一张都由两个方向共同使用。[ELMo §3.1][elmo]
+
+教学模型在固定长度、固定映射词表上工作，词表包含 UNK，没有 EOS 预测或长度分布。每个方向的乘积，都在该固定长度的 V^n 个映射序列上归一化。不同未见拼写都映射到 UNK；模型不会把 UNK 概率分别分给无限多种原始拼写。
+
+整个语料有 T 个观测词元时，最小化 2T 个方向预测目标的平均损失：
+
+$$
+L=-\frac1{2T}\sum_{x\text{ in corpus}}\sum_{i=1}^{|x|}\left[\log p_{\rightarrow}(x_i\mid x_{<i})+\log p_{\leftarrow}(x_i\mid x_{>i})\right].
+$$
+
+长句贡献更多预测目标。如果把已经归一化的逐句损失不加长度权重直接平均，优化的就是另一个目标。空句不增加目标；完全没有词元的语料会被拒绝。
+
+### 两层 tanh 模型，不冒充缩小版 ELMo
+
+输入表 E 有 V 行，每行 D 维，e_i 为词元 x_i 的输入行。对前向网络，定义 h_i^(0)=e_i，两层循环状态都以零初始化。每层有输入矩阵 A、循环矩阵 R 和偏置 b：
+
+$$
+h_i^{(\ell)}=\tanh\left(A^{(\ell)}h_i^{(\ell-1)}+R^{(\ell)}h_{i-1}^{(\ell)}+b^{(\ell)}\right),\qquad \ell\in\{1,2\}.
+$$
+
+矩阵大小都是 D×D，偏置有 D 项。后向网络对逆序词元使用相同构造，但有独立的 A、R、b；得到的状态再反转回来，与原位置对齐。
+
+预测 x_i 时，要使用读入 x_i 之前的前向顶层状态。输出表 O 大小为 V×D，输出偏置为 c：
+
+$$
+z_i=O h_{i-1}^{(2)}+c,\qquad
+p_{\rightarrow}(x_i=v\mid x_{<i})=\frac{e^{z_{i,v}}}{\sum_{u=1}^{V}e^{z_{i,u}}}.
+$$
+
+后向预测同理，只能使用从 x_(i+1),…,x_n 构建的状态。如果状态已经包含当前目标，再交给预测器，就把答案泄漏进输入了。读入词元后提取的表示可以包含词元自身，但不能把它重新当成没有看过目标的预测状态，而不改变任务。
+
+ELMo 使用基于字符的输入和 LSTM 层，不是这里的查询表与 tanh 网络。简化网络让每个导数都小到能直接检查，不复现 ELMo 的门、投影、预训练规模或基准表现。[ELMo 模型说明][elmo]
+
+### 反向传播要同时沿时间与层次走
+
+对一个尚未做平均的 softmax 损失，令 δ_i=p_i−onehot(x_i)，输出侧贡献为：
+
+$$
+\frac{\partial\ell_i}{\partial O}=\delta_i\left(h_{i-1}^{(2)}\right)^\top,\qquad
+\frac{\partial\ell_i}{\partial c}=\delta_i,\qquad
+\frac{\partial\ell_i}{\partial h_{i-1}^{(2)}}=O^\top\delta_i.
+$$
+
+最后一项要与之后循环步骤传到同一状态的梯度相加。若某状态累积梯度为 g_i^(ℓ)，局部预激活梯度就是 d_i^(ℓ)=g_i^(ℓ) 与 1−(h_i^(ℓ))² 的逐元素乘积。它对参数和输入的贡献为：
+
+$$
+\nabla_{A^{(\ell)}}L\mathrel{+}=d_i^{(\ell)}\left(h_i^{(\ell-1)}\right)^\top,\quad
+\nabla_{R^{(\ell)}}L\mathrel{+}=d_i^{(\ell)}\left(h_{i-1}^{(\ell)}\right)^\top,\quad
+\nabla_{b^{(\ell)}}L\mathrel{+}=d_i^{(\ell)}.
+$$
+
+将 Aᵀd 传给同一时刻的下层，将 Rᵀd 传给同一层的前一时刻。按时间逆序遍历，每一步先处理顶层，再处理底层。同一个词索引反复出现时，累加到同一嵌入行。两个方向对共享参数的贡献相加后，再按目标数归一化；独立的循环矩阵保留各自梯度。这就是[时间反向传播](/zh/wiki/bptt/)，只是把两种依赖方向都明确展开了。
+
+代码在计算 logits 前去除公共输出分量，并从移位后的 logits 计算交叉熵。给全部类别分数加同一个常数，不会改变 softmax；但事后再拿两个很大的绝对对数值相减，可能丢掉定义损失的小差值。这个数值处理保留原目标，却无法恢复输入参数中已经因舍入而消失的信息。
+
+### 提取各层，再为任务混合
+
+读入一个词元后，拼接它的前后向状态，每个循环层得到 2D 维表示。为了得到相同宽度，本文把 D 维输入行复制两次：
+
+$$
+r_{i,0}=[e_i;e_i],\qquad
+r_{i,\ell}=[h_{i,\rightarrow}^{(\ell)};h_{i,\leftarrow}^{(\ell)}],\quad \ell=1,2.
+$$
+
+复制输入行是明确的教学维度约定，不是对 ELMo 字符编码器的描述。同一个已知拼写的静态行，在不同上下文中仍相同；两个循环层则可以随周围序列变化。
+
+设 a_0、a_1、a_2 是某个任务各位置共享的可学习标量 logits，γ 是单独的尺度参数。混合表示为：
+
+$$
+s_\ell=\frac{e^{a_\ell}}{\sum_{j=0}^{2}e^{a_j}},\qquad
+m_i=\sum_{\ell=0}^{2}s_\ell r_{i,\ell},\qquad
+v_i=\gamma m_i.
+$$
+
+s 非负且和为一；γ 是自由的有限尺度，不限定为正。这种全局层权重不同于词元之间的注意力。原始 ELMo 形式允许任务专属混合，以及可选的层归一化；固定版本 `bilm/elmo.py` 实现了这些选择，本文例子没有做层归一化。[ELMo 式 1][elmo] [固定层混合代码][bilm]
+
+给定下游梯度 g_i=∂J/∂v_i，对 softmax 混合求导：
+
+$$
+\frac{\partial J}{\partial a_\ell}=\gamma s_\ell\sum_i g_i^\top(r_{i,\ell}-m_i),\qquad
+\frac{\partial J}{\partial\gamma}=\sum_i g_i^\top m_i,\qquad
+\frac{\partial J}{\partial r_{i,\ell}}=\gamma s_\ell g_i.
+$$
+
+采用冻结编码器特征时，只更新需要的下游参数；层梯度表达式可用于检查链式法则，或用于另行明确的微调版本。程序返回这些导数，但没有训练下游任务。默认混合是等权、γ=1，因此演示没有使用从任务中学到的层权重。
+
+对一个词元，三层分别为 `[1,0]`、`[0,2]`、`[2,1]`，等权且 γ=2。均值是 `[1,1]`，输出为 `[2,2]`。若上游梯度为 `[1,−1]`，logit 梯度为 `[2/3,−4/3,2/3]`，γ 梯度为零。γ=0 也会让层 logits 与层值梯度为零，但 γ 自己的梯度未必为零。
+
+### 两个归一化方向，乘积未必归一化
+
+把两个方向的对数似然相加，等价于对其乘积取对数，但乘积通常不是归一化句子模型。三个词表类别、长度为二时，若两个方向都均匀，各自给每条序列分配 1/9。乘积给九条序列各分配 1/81，总和是 1/9，不是一。
+
+若要把乘积解释成给定长度的句子分布，需要另一个归一化项：
+
+$$
+\widetilde P(x\mid n)=\frac{P_{\rightarrow}(x)P_{\leftarrow}(x)}{\sum_{z\in\mathcal V^n}P_{\rightarrow}(z)P_{\leftarrow}(z)}.
+$$
+
+分母依赖模型参数，因此两个方向训练损失之和，并不是这个新归一化模型的负对数似然。程序在极小例子里枚举九条映射序列，让区别可以观察；它没有训练归一化乘积模型。
+
+### BERT 在哪里改变了设置？
+
+ELMo 的两个方向循环模型，在提取表示时组合。BERT 则用双向 Transformer 和掩码语言模型任务，使隐藏表示可以在层内结合可用的左右文。原始 BERT 方案选择 15% 的词元位置用于预测；在被选位置中，80% 换成 MASK，10% 换成随机词元，10% 保持原样。这是给定“已被选中”后的替换比例，不是各占整个序列的百分比。[BERT §3.1][bert]
+
+原论文还使用下一句预测，并讨论下游微调；这些配方不代表所有后续上下文编码器的定义。掩码词损失不会自动成为从左到右的生成似然，就像前面的两个方向损失相加，也不会自动成为归一化乘积模型。本文没有实现 BERT 编码器或掩码训练器。[BERT 方法][bert]
+
+<h2 id="implementation">训练后比较 bank 的两次出现</h2>
+
+把程序保存为 `contextual.py`，在 Python 3.12.4、NumPy 1.26.4 环境中运行 `python contextual.py`。虚构训练语料有六句、18 个词元、含 UNK 在内十个词表类别、36 个方向目标。编码器 D=3，种子为 31，15 个数组共含 154 个标量参数；单独的有限差分模型 D=2、三个类别，共 55 个参数。
+
+```python
+"""Original two-layer bidirectional tanh LM and frozen layer mixing.
+
+ELMo motivates the distinction between static and contextual representations.
+This toy uses lookup inputs, tanh cells and fixed sequence length, not ELMo's
+character CNN, projected LSTMs, large pretraining corpus or semantic benchmark.
+"""
+import itertools,json,math
+import numpy as np
+DIRECTIONS=('forward','backward')
+PARAMETERS=('embedding','output','output_bias')+tuple(f'{direction}_{part}{layer}' for direction in DIRECTIONS for layer in (0,1) for part in ('x','h','b'))
+UNK='<UNK>'
+
+
+def word(value):
+    if not isinstance(value,str) or not value or value==UNK or any(c.isspace() or 0xD800<=ord(c)<=0xDFFF for c in value):raise ValueError('Pretokenized nonempty words without reserved UNK required')
+    return value
+
+
+def initialize(sentences,dim=3,seed=31):
+    if type(dim) is not int or dim<1 or type(seed) is not int or seed<0:raise ValueError('Positive dimension and nonnegative seed required')
+    if not isinstance(sentences,(list,tuple)) or not sentences:raise ValueError('Training sentences required')
+    tokens=set()
+    for row in sentences:
+        if not isinstance(row,(list,tuple)):raise ValueError('Pretokenized sentences required')
+        tokens.update(word(w) for w in row)
+    if not tokens:raise ValueError('At least one training token required')
+    vocabulary=[UNK]+sorted(tokens);v=len(vocabulary);rng=np.random.default_rng(seed)
+    model={'vocabulary':vocabulary,'embedding':rng.normal(0,.15,(v,dim)),'output':rng.normal(0,.15,(v,dim)),'output_bias':np.zeros(v)}
+    for direction in DIRECTIONS:
+        for layer in (0,1):
+            for part in ('x','h'):model[f'{direction}_{part}{layer}']=rng.normal(0,.15,(dim,dim))
+            model[f'{direction}_b{layer}']=np.zeros(dim)
+    return model
+
+
+def checked(model,words):
+    if not isinstance(words,(list,tuple)):raise ValueError('Pretokenized sentence required')
+    words=[word(w) for w in words];vocab=model['vocabulary'];p={k:np.asarray(model[k],dtype=float) for k in PARAMETERS}
+    if not vocab or vocab[0]!=UNK or len(set(vocab))!=len(vocab) or p['embedding'].ndim!=2 or not all(p['embedding'].shape):raise ValueError('Vocabulary and embedding table required')
+    v,d=p['embedding'].shape
+    if len(vocab)!=v:raise ValueError('Vocabulary dimension mismatch')
+    for key,value in p.items():
+        expected=(v,d) if key in ('embedding','output') else (v,) if key=='output_bias' else (d,) if '_b' in key else (d,d)
+        if value.shape!=expected or not np.isfinite(value).all():raise ValueError('Finite matching parameter arrays required')
+    index={w:i for i,w in enumerate(vocab)};return p,[index.get(w,0) for w in words]
+
+
+def softmax(values):
+    a=np.asarray(values,dtype=float)
+    if a.ndim!=1 or not len(a) or not np.isfinite(a).all():raise ValueError('Finite score vector required')
+    shifted=a-a.max();weights=np.exp(shifted);return weights/weights.sum(),float(a.max()+math.log(float(weights.sum())))
+
+
+def states(p,ids,direction):
+    d=p['embedding'].shape[1];h=[np.zeros((len(ids)+1,d)),np.zeros((len(ids)+1,d))]
+    try:
+        with np.errstate(over='raise',invalid='raise'):
+            for t,index in enumerate(ids):
+                x=p['embedding'][index]
+                for layer in (0,1):
+                    h[layer][t+1]=np.tanh(p[f'{direction}_x{layer}']@x+p[f'{direction}_h{layer}']@h[layer][t]+p[f'{direction}_b{layer}']);x=h[layer][t+1]
+    except FloatingPointError as error:raise ValueError('Recurrent state arithmetic overflow') from error
+    return h
+
+
+def centered_output(p):
+    # A common output row and a common bias do not affect softmax probabilities.
+    try:
+        with np.errstate(over='raise',invalid='raise'):
+            return p['output']-p['output'][0],p['output_bias']-p['output_bias'].max()
+    except FloatingPointError as error:raise ValueError('Output contrast exceeds floating-point range') from error
+
+
+def direction_loss(p,ids,direction):
+    h=states(p,ids,direction);g={k:np.zeros_like(v) for k,v in p.items()};dh=[np.zeros_like(x) for x in h];total=0.;output,bias=centered_output(p)
+    for t,index in enumerate(ids):
+        logits=output@h[1][t]+bias;prob,_=softmax(logits)
+        shifted=logits-logits.max();total+=math.log(float(np.exp(shifted).sum()))-shifted[index]
+        delta=prob.copy();delta[index]-=1
+        g['output']+=np.outer(delta,h[1][t]);g['output_bias']+=delta;dh[1][t]+=output.T@delta
+    for t in range(len(ids)-1,-1,-1):
+        for layer in (1,0):
+            delta=dh[layer][t+1]*(1-h[layer][t+1]**2);x=p['embedding'][ids[t]] if layer==0 else h[0][t+1]
+            xkey=f'{direction}_x{layer}';hkey=f'{direction}_h{layer}';bkey=f'{direction}_b{layer}'
+            g[xkey]+=np.outer(delta,x);g[hkey]+=np.outer(delta,h[layer][t]);g[bkey]+=delta;dh[layer][t]+=p[hkey].T@delta
+            if layer:dh[0][t+1]+=p[xkey].T@delta
+            else:g['embedding'][ids[t]]+=p[xkey].T@delta
+    return float(total),g,h
+
+
+def loss_gradient(model,words):
+    p,ids=checked(model,words)
+    try:
+        with np.errstate(over='raise',invalid='raise'):
+            left,lg,_=direction_loss(p,ids,'forward');right,rg,_=direction_loss(p,ids[::-1],'backward')
+            denominator=max(1,2*len(ids));gradient={k:(lg[k]+rg[k])/denominator for k in p}
+    except FloatingPointError as error:raise ValueError('LM arithmetic exceeds the floating-point range') from error
+    return (left+right)/denominator,gradient,{'forward_log_probability':-left,'backward_log_probability':-right,'targets':2*len(ids)}
+
+
+def token_probabilities(model,words,direction='forward'):
+    if direction not in DIRECTIONS:raise ValueError('Forward or backward required')
+    p,ids=checked(model,words);ordered=ids if direction=='forward' else ids[::-1];h=states(p,ordered,direction);output,bias=centered_output(p)
+    probabilities=np.array([softmax(output@h[1][i]+bias)[0] for i in range(len(ids))]).reshape(len(ids),len(model['vocabulary']))
+    return probabilities if direction=='forward' else probabilities[::-1]
+
+
+def mix(layers,logits=(0.,0.,0.),gamma=1.):
+    layers=np.asarray(layers,dtype=float);scores=np.asarray(logits,dtype=float)
+    if layers.ndim!=3 or scores.ndim!=1 or layers.shape[0]!=len(scores) or not layers.shape[0] or not layers.shape[2] or not np.isfinite(layers).all():raise ValueError('Finite layer/token/feature tensor required')
+    if isinstance(gamma,bool) or not isinstance(gamma,(int,float)) or not math.isfinite(gamma):raise ValueError('Finite scalar scale required')
+    weights,_=softmax(scores)
+    try:
+        with np.errstate(over='raise',invalid='raise'):
+            average=np.tensordot(weights,layers,axes=(0,0));output=gamma*average
+    except FloatingPointError as error:raise ValueError('Mixture arithmetic overflow') from error
+    if not np.isfinite(output).all():raise ValueError('Nonfinite mixture')
+    return output,weights,average
+
+
+def mix_gradient(layers,upstream,logits=(0.,0.,0.),gamma=1.):
+    layers=np.asarray(layers,dtype=float);upstream=np.asarray(upstream,dtype=float);output,weights,average=mix(layers,logits,gamma)
+    if upstream.shape!=output.shape or not np.isfinite(upstream).all():raise ValueError('Finite matching output gradient required')
+    return {'logits':gamma*weights*np.sum((layers-average[None])*upstream[None],axis=(1,2)),
+            'gamma':float(np.sum(average*upstream)),'layers':gamma*weights[:,None,None]*upstream[None]}
+
+
+def represent(model,words,logits=(0.,0.,0.),gamma=1.):
+    p,ids=checked(model,words);left=states(p,ids,'forward');right=states(p,ids[::-1],'backward')
+    static=p['embedding'][ids];layers=np.stack([np.concatenate([static,static],axis=1)]+[np.concatenate([left[layer][1:],right[layer][1:][::-1]],axis=1) for layer in (0,1)])
+    vector,weights,_=mix(layers,logits,gamma)
+    return {'layers':layers,'vectors':vector,'weights':weights,'gamma':gamma}
+
+
+def train(initial,sentences,steps=80,rate=.8):
+    if not isinstance(sentences,(list,tuple)) or not sentences or not sum(len(row) for row in sentences):raise ValueError('Nonempty token corpus required')
+    if type(steps) is not int or steps<0 or isinstance(rate,bool) or not isinstance(rate,(int,float)) or not math.isfinite(rate) or rate<=0:raise ValueError('Nonnegative steps and positive finite rate required')
+    model={k:(np.array(v,dtype=float,copy=True) if k in PARAMETERS else list(v)) for k,v in initial.items()}
+    def batch(current):
+        total=0.;targets=0;g={k:np.zeros_like(current[k]) for k in PARAMETERS}
+        for words in sentences:
+            loss,part,info=loss_gradient(current,words);count=info['targets'];total+=count*loss;targets+=count
+            for k in g:g[k]+=count*part[k]
+        return total/targets,{k:v/targets for k,v in g.items()}
+    value,g=batch(model);trace=[value]
+    for _ in range(steps):
+        norm=sum(float(np.sum(v*v)) for v in g.values())
+        if norm<1e-24:break
+        step=rate
+        for _ in range(40):
+            candidate=dict(model)
+            for k in PARAMETERS:candidate[k]=model[k]-step*g[k]
+            try:new,ng=batch(candidate)
+            except (ValueError,FloatingPointError):new=math.inf
+            if new<=value-1e-4*step*norm:break
+            step*=.5
+        else:raise ValueError('No decreasing step found')
+        model,value,g=candidate,new,ng;trace.append(value)
+    return model,trace
+
+
+def demo():
+    corpus=[['river','bank','floods'],['river','bank','erodes'],['central','bank','lends'],['central','bank','closes'],['the','river','flows'],['the','bank','lends']]
+    initial=initialize(corpus);model,trace=train(initial,corpus);queries=[corpus[0],corpus[2]];representations=[]
+    for words in queries:
+        before=represent(initial,words);after=represent(model,words)
+        representations.append({'tokens':words,'before_bank_layers':before['layers'][:,1,:].tolist(),'after_bank_layers':after['layers'][:,1,:].tolist(),
+             'mixed_bank_vector':after['vectors'][1].tolist(),'weights':after['weights'].tolist()})
+    tiny=initialize([['a','b']],dim=2);mass={'forward':0.,'backward':0.,'product':0.}
+    canonical=['unseen','a','b']
+    for ids in itertools.product(range(3),repeat=2):
+        _,_,info=loss_gradient(tiny,[canonical[i] for i in ids]);f=math.exp(info['forward_log_probability']);b=math.exp(info['backward_log_probability']);mass['forward']+=f;mass['backward']+=b;mass['product']+=f*b
+    return {'training':corpus,'vocabulary':model['vocabulary'],'loss_trace':trace,'queries':representations,
+            'mapped_length_two_mass':mass,'target_tokens':2*sum(map(len,corpus)),
+            'scope':'Original two-layer tanh biLM with separate directional recurrence and shared input/output tables across directions. Fixed-length mapped-vocabulary likelihood, no EOS; token layer duplicated to match concatenated state dimensions. Frozen scalar layer mixing; no character CNN, LSTM, BERT implementation or semantic-quality claim.'}
+if __name__=='__main__':print(json.dumps(demo(),ensure_ascii=False,indent=2,allow_nan=False))
+```
+
+全批回溯最多运行 80 步，每次搜索初始学习率为 0.8。平均目标损失从约 2.302585 降到 1.377451。这是给定语料的训练目标结果，不是保留测试集上的语言模型或语义评测。
+
+两个选定语境之间，静态 `bank` 层的距离在训练前后都为零。第一上下文层的欧氏距离从约 0.017212 变成 0.014709，第二层从 0.003989 变成 0.005057。训练前就已有上下文差异，训练也没有把每层距离都拉大。距离更大不自动等于消歧更好，还要看坐标尺度、层次选择及下游表现。
+
+极小的长度二枚举中，各方向概率之和约为一，乘积之和约为 0.111111。结果针对三个映射词表类别，不是全部可能的原始词语。应查看打印出的张量和预测概率，而不是把一条下降曲线当作学会词义的证据。
+
+两层深度固定时，长度 n 的前后向计算需要 O(nD²+nVD) 次算术操作，分别来自循环与完整词表输出。保存隐藏状态需 O(nD)；训练中代码边计算边累加输出梯度，不保存 n×V 概率表。参数及其梯度需 O(VD+D²)。单独调用 `token_probabilities` 则确实会返回 n×V 概率。若朴素枚举归一化两个方向的乘积，就会涉及 V^n 条序列，因此这里只把它用于极小诊断。
+
+<h2 id="limitations">有用的表示需要坐标变化之外的检验</h2>
+
+tanh 网络没有 LSTM 门、字符编码器或 Transformer 注意力。所有未见拼写共享 UNK，所以在相同上下文中把一种未知拼写改成另一种，映射输入和输出向量都不变。子词或字符输入解决的限制，与上下文化本身不同，两种选择都要交代。
+
+上下文表示缓存必须包含编码器版本、分词以及相关语境/窗口，不能只用词字符串作键。句子变了，同一拼写的答案也可能变。截断、子词汇聚以及提取哪一层，也会改变下游拿到的表示。
+
+比较时保持训练、验证和测试边界，使用相同数据与监督预算，比较静态基线、冻结上下文特征和微调系统。说明如何汇聚词元或句向量、采用什么相似度指标，测量实际任务，并检查歧义、未登录词和领域变化。一张好看的二维投影或一对余弦值，不能建立普遍的语义质量结论。
+
+层混合接口支持一个变量清楚的实验：冻结同一编码器，只改变下游任务能使用哪些层。这里讨论的 ELMo 设置是在固定编码器后添加任务专属容量；这是一种迁移协议，不是“上下文编码器必须永远冻结”的规定。[ELMo 迁移设置][elmo]
+
+<h2 id="exercises">检查向量与损失各自表示什么</h2>
+
+1. **理解。** 前缀和参数不变，把 `[a,b,a]` 的最后一个词改成 c，前向网络对最后位置的预测分布应改变吗？
+
+<strong>答案：</strong>不应改变，它只能使用前缀 `[a,b]`。目标类别改变，损失可以变，但预测分布不能变。读完最后一个词后提取的表示可以改变，因为它承担另一种用途。
+
+2. **手算。** 等权混合 `[1,0]`、`[0,2]`、`[2,1]`，γ=2，上游为 `[1,−1]`，输出与层 logit 梯度是多少？
+
+<strong>答案：</strong>均值 `[1,1]`，输出 `[2,2]`。每层减去均值后，与上游点积得到 1、−2、1，再乘 2/3，得到 `[2/3,−4/3,2/3]`。它们之和为零，与给全部混合 logits 加常数不会改变结果一致。
+
+3. **反例。** 两个均匀方向模型各自在九条序列上归一化，相乘后还归一化吗？
+
+<strong>答案：</strong>每条乘积为 (1/9)²=1/81，总和为 9/81=1/9。需要单独的归一化项；它依赖参数，因此简单相加两个训练损失，不等于拟合这个归一化乘积。
+
+4. **方法选择。** 微调后，画出的两个 `bank` 向量距离更远。还需要什么证据，才能支持消歧改善？
+
+<strong>答案：</strong>使用保留测试集上清晰标注的词义或下游任务，配同条件基线，并记录窗口、分词、层、汇聚和指标。检查多个例子及相关领域/未知词情况。原始距离变大可能只是尺度变化；拟合后挑选例子也可能夸大效果。
+
+<h2 id="research">表示、目标与迁移协议分开核对</h2>
+
+Matthew E. Peters 等人的 2018 年 ELMo 论文提供方向语言模型与任务专属层混合思路。核读覆盖 §3.1—3.2 和迁移说明，相关 PDF 页此前已查看；不代表复现了论文的语料、训练配置或基准表。[ELMo][elmo]
+
+Jacob Devlin、Ming-Wei Chang、Kenton Lee、Kristina Toutanova 的 BERT 2019 年会议版本，支持双向掩码预训练和原始替换配方的比较。方法核读范围是 §3.1 与输入表示，没有把 BERT 成绩当作本项目实验。[BERT][bert]
+
+ELMo 混合源码固定在 `allenai/bilm-tf` 提交 `7cffee2b0986be51f5e2a747244836e1047657f4`，实读 `bilm/elmo.py` 1—115 行，包含自由 γ、softmax 权重与可选归一化。没有运行上游训练程序。本文原创例子通过全部参数有限差分、方向无泄漏、反转对称、精确小型归一化求和和混合导数检查。[固定代码][bilm]
+
+[elmo]: https://aclanthology.org/N18-1202.pdf
+[bert]: https://aclanthology.org/N19-1423.pdf
+[bilm]: https://github.com/allenai/bilm-tf/blob/7cffee2b0986be51f5e2a747244836e1047657f4/bilm/elmo.py
