@@ -1,3 +1,15 @@
+# 010w：四篇完整双语初稿与37项正文检查
+
+2026-09-08，基线7582935eef1ef861e5b94a698d8b165ba01273c0，分支codex/radiance-fields。super-resolution、image-restoration各en/zh.mdx和metadata.json已写完；全部written，尚未冻结/注册，不增加正式479/958、299事件、0导读计数。
+
+两程序160/189行、157/233参数保持原型字节。`scripts/check-restoration-drafts.py --report`直接执行MDX提取模块，通过37项（31数值+6正文检查）；四稿MDX/KaTeX编译通过。每篇四解释答案、六锚点、两语公式/代码一致。SR手写MSE链接已改为目录真实mean-squared-error。细节 `docs/research/010-restoration-drafts.md`、`draft-validation-010w.json`。
+
+补核FSRCNN物理页4–5和官方ESPCN/SRGAN/Real-ESRGAN摘要，限定方法方向、不采用成绩；原证据不覆盖，新记录source-evidence-010w-drafts.json。CVF403已如实记载。原型负面结果保留：三次略胜SR网络，复原二次基线变差，学习插件数据残差非单调，4×4雅可比只是局部诊断。
+
+下一步两主题真实数值图/数据和浏览器稿件检查，然后最终审校、六文件冻结、生产注册和正式测试/最终E2E。不要重跑/tmp写作脚本覆盖已编写稿件；新可复用检查已在scripts内。旧记录的tools/verify-010w.py当前不存在，本轮实际保全工具为scripts/verify-preservation.py，基线全部blob逐字节比较，NEXT只允许前置新内容。
+
+---
+
 # 010w：超分辨率/复原两个原型；高斯 CI 已成功
 
 2026-09-08，基线f0ae41ae7bca3dc1517524cdfc053bda9ee5fee4，分支codex/radiance-fields。正式仍479/958、299事件、0实质导读；本组无正文、配图、冻结或生产注册。
