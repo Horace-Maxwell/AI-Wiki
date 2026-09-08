@@ -1311,3 +1311,10 @@ Browser plugin not available；最终Playwright两组各7.5秒、命令11.6秒�
 最终Playwright组8.9秒、命令10.0秒通过；两语言的测验、复制、切换、HOTA搜索、七事件及390/768/1536布局，含新增SVG文字边界断言。实际查看中桌面/英手机首屏、双语手机图、中文手机Joseph公式和修后英文图页脚。英文页脚裁切已修正，原件与浮点末位差异处理见[纠错说明](../editorial/corrections/010r-tracking-figure/README.md)。复用4323/PID12822，中英新页HTTP200；Browser plugin not available，使用仓库Playwright，没有新开用户标签。
 
 3826旧文件、472旧审校/目标、449别名、1024来源、278事件及关系/测验/E2E保全；137恢复文件、六冻结文件、五图依赖和三纠错原件验证。完整范围见[出版记录](research/010-object-tracking-publication.md)。尚未通过整版验收，新提交CI另查准确SHA。
+
+
+## 2026-09-08：元指导文件远端核验
+
+21 份登记规范全部与已验证的私有远端 main 提交 a02807bfea45c187314096b45501b7c44c52ad71 一致；逐文件 SHA 见[核验清单](../editorial/checkpoints/2026-09-08-governance/verification.json)。本轮保留现有规范，不建立重复标准。`npm run validate:guidance` 检查 21 文件、101 本地链接、命令和目标通过；`npm run test:guidance` 四项回归通过。这是结构与版本核验，不是全体知识正确性或独立专家认证。
+
+另核实该提交的 CI 34184936259 已结束失败：110 项浏览器测试通过，目标跟踪一项失败。CI 字体下英文手机 SVG 的第 3、4 个标题超出 viewBox；此前本地通过不能替代此结果。应保留原图与审校后单独纠正文字布局，并在相同提交上验证；不能放宽边界断言。元指导检查通过与整站 CI 状态分别记录。

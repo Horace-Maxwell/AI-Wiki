@@ -1,3 +1,13 @@
+# 续做：元指导远端已核实，先修复跟踪图的 CI 字体溢出
+
+2026-09-08：21 份元指导已存在于 PRIVATE 远端 main a02807bfea45c187314096b45501b7c44c52ad71，结构检查与四项校验器回归通过，逐文件指纹见 editorial/checkpoints/2026-09-08-governance/verification.json。规范未变，旧记录继续保留。
+
+该提交 CI 34184936259 实际为 completed/failure：110 项 E2E 通过，目标跟踪失败。英文手机图标题“3. Keep the low-score third frame”“4. Direction of circular alignment”在 CI 字体下越界。先按纠错规程保留原 SVG、生成器和审校，缩短标题或调整换行，不修改边界断言。勿重跑旧生成器覆盖已经保全的 data.json 末位或历史纠错。
+
+当前分支 codex/depth-stereo，正式数量仍 473 主题/946 正文，论文导读 0。工作区 preflight-010s 已有 depth.py、stereo.py 和两组计算测试，属于尚未出版的准备材料；不要清理。论文/代码核读缓存位于 /private/tmp/aiwiki-depth-stereo-010s，研究范围、代码版本与源文潜在公式歧义仍需完整整理入库，不能仅凭缓存存在声称完成研究。原续做记录以下原样保留。
+
+---
+
 # 续做：目标跟踪正式检查通过，待继续深度与立体视觉
 
 本增量基线9f1be1defb8cc09d569e27ca0bffc639ca8bb78f，分支codex/object-tracking。当前473主题/946正文/1046来源/285事件/396Python程序，第10批23/50；论文导读仍0。新提交CI须按实际新SHA单独查；上一8dd2c477054e09835521ade1dae342ff7e4fe87e/CI34182734244已确认success。
