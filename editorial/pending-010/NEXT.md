@@ -1,3 +1,13 @@
+# 元指导已核验，010t CI 已成功
+
+2026-09-08：用户要求先确保全部元指导落仓。22 份规范逐字节匹配私有 main 558c0545b15c53ce94948840651a1a106d42ed6c；154 个本地链接及 4 项规范回归通过。证据见 `editorial/checkpoints/2026-09-08-guidance/`，入口与要求对照仍使用既有规范，不新增重复政策。
+
+010t 修正提交的 CI 34195865486 已实际核实 completed/success，check 与 prolog 均成功；终态保存于 `editorial/corrections/010t-output-tolerances/ci-terminal.json`。下方 in_progress 记录是历史快照，不再轮询该运行。
+
+当前分支 codex/radiance-fields；`preflight-010u/` 的 NeRF 程序与测试仍为未出版准备资料，本次规范核验未修改或纳入审校。后续先整理其实际来源读取范围与数值检查证据，再推进 NeRF/Gaussian splatting。本次不增加正式内容数量。
+
+---
+
 # 最新修正远端与运行句柄
 
 私有main与工作分支已推558c0545b15c53ce94948840651a1a106d42ed6c；新CI34195865486已实际观察为in_progress，见editorial/corrections/010t-output-tolerances/ci-dispatch.json。继续查这一运行，旧34195281809已失败并已归档。两处比较修正的1738项本地检查通过，内容/冻结/图示均未改；不要重建或反复重跑无变化的本地网站。
