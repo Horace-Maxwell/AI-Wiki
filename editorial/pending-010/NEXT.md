@@ -1,3 +1,15 @@
+# 010z：三原型及限定来源已保存；010y CI 总时限修正
+
+2026-09-08。基线17f7736aff056dedef113e3b4fffcfd5c772ddad。tokenization、stemming-lemmatization、ngram-models的三个完整标准库原型、47项测试、最终完整输出与哈希已落preflight-010z；Porter固定参考数据42,589个支持输入全部一致，14个不支持输入未计通过。保留seated阶段测试的最初失败，修正预期为1b的seate、最终seat，没有改算法迎合错误测试。
+
+新增source-evidence-010z.md记录固定版本与实际读取位置；三份下载元数据保留URL/字节/SHA，上游材料不分发。原始nlp-discovery-010z.json仍只证明当时入口定位，不覆盖。下一步写三题完整双语正文，补公式/解释答案、计算图、直接MDX检查后再冻结出版；当前三题只有原型。
+
+010y CI34219125706已经terminal cancelled，GitHub明确原因是check job超过15分钟总时限，非已证实的新断言失败。完整证据在../corrections/010y-ci-timeout。只将总限改为30分钟，保留全部检查和单项30秒超时。下一步提交推送到私有main与工作分支并记录新的准确CI句柄；不要再将34219125706当活跃运行。
+
+正式计数保持486主题/972正文、1126来源、409Python，第10批36/50；完整目标仍缺514题/1028正文、200实质导读与配套深化。元指导22份及manifest已逐字节核实与私有main一致，结构154链接和4项回归通过；此处不将规范存在当内容验收。
+
+---
+
 # 010y主提交已备份，010z开始资料定位
 
 私有main与工作分支已核实到7986b40db568d228963aebf2abe5110a310bc5f0，三题正式出版和全部证据已上传，PRIVATE已确认。新CI34219125706实际in_progress，准确快照ci-010y-publication-dispatch.json；下一轮查询这个运行。e7dc2c3的旧CI已成功终止，不再查询或替代新提交。
