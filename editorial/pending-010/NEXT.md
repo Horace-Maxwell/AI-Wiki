@@ -1,3 +1,15 @@
+# 续做：姿态估计双语初稿与计算检查完成，待正式出版
+
+工作分支 `codex/pose-keypoints`，基线 `7221b8f1ba5d6442f5689e40b34519f70c074be7`。该提交的SAM CI34175683954现已确认completed/success，check与prolog均成功。正式计数仍466主题/932正文/942来源/246事件/389Python程序，实质论文导读0。
+
+新增 `pose-estimation/{en,zh}.mdx` 完整初稿、metadata及 `preflight-010m` 原创完整127参数热图CNN、独立真值PAF关联和几何/指标算子。19数值检查加3双语/输出/元数据检查，共22项通过；已编译两份带完整代码的MDX。初稿状态written，尚未冻结或合入生产。不能将目标热图argmax当模型定位性能，不能把oracle方向场当训练结果。
+
+14份来源指纹与6项实际首版历史核读保存于source-evidence-010m.json；精确阅读范围/目标与解码差异见docs/research/010-pose-preparation.md。COCO演示PDF TLS失败，已核官方固定网站和评测器，不声称演示PDF已读。
+
+下一步：补计算图示、正式文章测试/审校/关联和适量时间线事件，核类型/内容/构建/页面与旧文件保全后正式出版。保留以下旧交接历史，不重跑已执行的一次性SAM发布器。
+
+---
+
 # 续做：Segment Anything双语本地完成，第10批16/50
 
 基线 `9622d66c1abdfe904ce571a99a0a541e64d7f031`，工作分支 `codex/sam-prompts`。正式466主题/932正文/942来源/246事件/389Python程序；新增1题、20项限定来源、5条精确日期事件，不把SAM各版本拆作凑数主题。实质论文导读仍0。
