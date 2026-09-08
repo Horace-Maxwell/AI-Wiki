@@ -1,3 +1,15 @@
+# 接续：NER、成分与依存三题六篇完整草稿
+
+2026-09-08。本轮写成 named-entity-recognition、constituency-parsing、dependency-parsing 三题完整双语正文，新增23组对应公式、各自完整原创程序、每题四组解释习题，以及7项限定来源。三题直接MDX检查26+21+18=65项；连同使用当前检查器重新检查的词性标注24项，共89项通过。六篇新稿真实schema、MDX/KaTeX、别名和限定文案扫描通过。
+
+[当前稿件与报告](../../editorial/pending-010/drafts-010ac/README.md)列出有效路径和旧报告范围；[新增核读](../../editorial/pending-010/source-evidence-010ac.md)说明Penn Treebank方法、Collins MLE和McDonald2005的具体读取位置。检查中纠正旧说明的NER参数数50→45，保留[原件、计算与diff](../../editorial/corrections/010ac-crf-parameter-count/README.md)，程序及旧测试不改。
+
+目前五题中四题已有完整双语稿，尚缺contextual-embeddings正文，全组无图、冻结或正式登记。正式仍495主题/990篇，完整目标仍缺505题/1010篇、200实质导读及配套深化。下一步完成上下文词表示，再集中做图和正式候选/渲染验收；本次未改生产内容，不重建网站。
+
+---
+
+以下为上一轮研究与原型记录。
+
 # 第 10 批最后五题：研究与可运行原型
 
 2026-09-08。对应 contextual-embeddings、part-of-speech、named-entity-recognition、dependency-parsing、constituency-parsing。

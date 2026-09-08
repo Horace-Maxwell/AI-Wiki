@@ -1,3 +1,15 @@
+# 010ac：四题八篇完整稿，89项当前MDX检查通过
+
+2026-09-08；本轮保全基线301a9b14db6347d6e11ab3a5da483b05c7fac8f5。新增named-entity-recognition、constituency-parsing、dependency-parsing完整双语稿（26/21/18检查），已有part-of-speech因共享检查器更新重跑24检查；合计89，无跳过。32组对应显示公式、每题四解释练习、代码逐字对应原型，六篇新稿真实schema/MDX/KaTeX/别名/文案扫描通过。有效报告见drafts-010ac/README.md，POS用validation-current.json，旧validation.json原样保留。没有图、冻结或生产登记。
+
+发现旧preflight README把NER差分模型写为50参数，实际UNK+x是10+25+5+5=45；已改说明并保留editorial/corrections/010ac-crf-parameter-count原件、数组计数与精确diff。原型代码、测试、86项报告未改。新正文明确45只指差分模型。其他登记初稿中的不存在ID已在检查前替换为真实目录项，没有进入冻结或生产。
+
+补读Penn Treebank引言/§4.1—4.2开头、Collins§3.3；新增McDonald2005原论文的弧分解/图/环收缩和投射比较，准确读取范围及截断补读记录在source-evidence-010ac.md，PDF SHA在source-downloads-010ac-dependency.json。未运行原作者代码、MST或真实树库基准。
+
+下一步完成最后一题contextual-embeddings双语全文，复用已有两层tanh biLM及19原型检查、ELMo/BERT/固定bilm-tf资料，重点防目标泄漏、区分双向目标乘积与归一化句子概率、说明层混合梯度及语义评测边界。然后为整组生成真实计算图，先验证实际metadata/schema/正式路径再冻结。旧出版器禁止重跑。正式仍495/990、1156来源、418Python、第10批45/50；完整目标尚缺505题/1010篇、200导读和配套深化。用户预览4323、测试4324，不新增标签。0756352的CI34237840484已终态成功，勿再轮询，也不代替未来出版CI。
+
+---
+
 # 010ac：五原型 86 检查 + 词性标注双语完整稿 24 检查
 
 2026-09-08；本轮保全基线 050abfb2ddfaa7cbda1b7ce511071e5b07c64078。preflight-010ac 五份原创 NumPy 程序、五组测试、最终 JSON 输出与 SHA 已保存，86 项通过（POS18、NER20、成分15、依存14、上下文19）。source-evidence-010ac.md 接续早期发现记录，限定方法/固定 GitHub 文件核读；原论文与上游代码未分发或运行。PDF 五张方法页的视觉核读与未读范围分别记录，BERT 只读相关方法，Penn Treebank 仍只有标题/作者线索。

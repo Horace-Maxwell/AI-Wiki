@@ -86,8 +86,8 @@ class DraftChecks(unittest.TestCase):
         expected = json.loads((PREFLIGHT / f'{name}.stdout.json').read_text())
         nested_equal(self, module.demo(), expected)
 
+class PosExplanations(unittest.TestCase):
     def test_pos_explained_path_fraction_and_boundary_scores(self):
-        if name != 'pos': self.skipTest('POS-specific explanation')
         from fractions import Fraction as Q
         masses = [Q(288, 100000), Q(2592, 100000), Q(288, 100000), Q(144, 100000)]
         self.assertEqual(sum(masses), Q(207, 6250))
@@ -96,7 +96,6 @@ class DraftChecks(unittest.TestCase):
         self.assertEqual(Q(15, 100) * Q(9, 10), Q(135, 1000))
 
     def test_pos_marginal_modes_can_form_an_impossible_path(self):
-        if name != 'pos': self.skipTest('POS-specific explanation')
         # Three supported two-token paths: AB=.4, BA=.35, CA=.25 after conditioning.
         # Their individual modes are AA, although A->A has zero probability.
         model = {'tags': ['A', 'B', 'C'], 'vocabulary': ['<UNK>', 'x', 'y'],
@@ -109,15 +108,57 @@ class DraftChecks(unittest.TestCase):
         self.assertEqual(module.log_joint(model, ['x', 'y'], ['A', 'A']), -math.inf)
 
 
+class NerExplanations(unittest.TestCase):
+    def test_printed_loss_parameter_scope_and_mention_example(self):
+        fixture=module.initialize([['x']])
+        self.assertEqual({k:fixture[k].size for k in ('emission','transition','start','end')},
+                         {'emission':10,'transition':25,'start':5,'end':5})
+        result=module.demo()
+        self.assertAlmostEqual(result['loss_trace'][0],4.039219,delta=5e-7)
+        self.assertAlmostEqual(result['loss_trace'][-1],.075138,delta=5e-7)
+        self.assertEqual(module.spans(result['gold'][0]),[(0,1,'PER'),(2,4,'ORG')])
+
+    def test_background_accuracy_claim_uses_unchanged_entity_errors(self):
+        from fractions import Fraction as Q
+        result=module.demo();a=result['span_boundary_error'];b=result['outside_inflation']
+        for r in [a,b]:self.assertEqual((r['tp'],r['fp'],r['fn']),(1,1,1))
+        self.assertEqual(Q(2*a['tp'],2*a['tp']+a['fp']+a['fn']),Q(1,2))
+        self.assertAlmostEqual(b['token_accuracy'],float(Q(23,24)))
+        self.assertGreater(b['token_accuracy'],a['token_accuracy'])
+
+
+class ConstituencyExplanations(unittest.TestCase):
+    def test_printed_rule_counts_attempts_and_posterior(self):
+        from fractions import Fraction as Q
+        result=module.demo();rules=result['rules']
+        self.assertEqual(len(rules),13)
+        self.assertEqual(sum(len(rhs)==2 for _,rhs,_ in rules),6)
+        self.assertEqual(result['result']['binary_rule_attempts'],6*math.comb(8,3))
+        masses=[Q(3,4000),Q(9,16000)];self.assertEqual(sum(masses),Q(21,16000))
+        self.assertEqual(max(masses)/sum(masses),Q(4,7))
+        self.assertAlmostEqual(math.exp(result['result']['best_log_probability']-result['result']['inside_log_probability']),4/7)
+
+    def test_displayed_partial_mass_from_catalan_closed_form(self):
+        from fractions import Fraction as Q
+        mass=sum((math.comb(2*n-2,n-1)//n)*Q(3,4)**(n-1)*Q(1,4)**n for n in range(1,11))
+        self.assertLess(mass,Q(1,3))
+        self.assertAlmostEqual(float(mass),.332654,delta=5e-7)
+        self.assertAlmostEqual(module.demo()['branching_counterexample']['partial_mass'],float(mass))
+
+
 suite = unittest.TestSuite()
 suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(importlib.import_module('test_' + name)))
 suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(DraftChecks))
+explanations={'pos':PosExplanations,'ner':NerExplanations,'constituency':ConstituencyExplanations}
+if name in explanations:suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(explanations[name]))
 
 start = time.perf_counter(); result = unittest.TextTestRunner(verbosity=2).run(suite)
 paths = [folder / f'{locale}.mdx' for locale in ['en', 'zh']] + [folder / 'metadata.json', Path(__file__),
-        PREFLIGHT / f'{name}.py', PREFLIGHT / f'test_{name}.py', PREFLIGHT / f'{name}.stdout.json']
+        PREFLIGHT / f'{name}.py', PREFLIGHT / f'test_{name}.py', PREFLIGHT / f'{name}.stdout.json',ROOT/'src/data/catalogue.txt']
 report = {'topic': args.topic, 'status': 'passed' if result.wasSuccessful() else 'failed',
-          'tests': result.testsRun, 'seconds': time.perf_counter()-start, 'python': sys.version.split()[0], 'numpy': np.__version__,
+          'tests': result.testsRun, 'skipped':len(result.skipped),
+          'passedTests':result.testsRun-len(result.skipped)-len(result.failures)-len(result.errors),
+          'seconds': time.perf_counter()-start, 'python': sys.version.split()[0], 'numpy': np.__version__,
           'executedProgram': str((folder / 'en.mdx').relative_to(ROOT)),
           'pairedEquations': len(re.findall(r'^\$\$\n(.*?)\n\$\$$', docs['en'][1], re.S | re.M)),
           'files': {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths},

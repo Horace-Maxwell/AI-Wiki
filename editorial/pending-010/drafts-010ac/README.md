@@ -1,3 +1,17 @@
+# 当前稿件：四题八篇完整双语稿，89 项正文检查
+
+2026-09-08。part-of-speech、named-entity-recognition、constituency-parsing、dependency-parsing 均有完整双语正文、程序、metadata、四解释习题；显示公式分别9、8、9、6组，共32组。状态均为 written，无图、冻结或生产登记。contextual-embeddings 仍只有原型和研究，下一步写完整双语稿。
+
+当前正文检查：POS24、NER26、成分21、依存18，全部通过，无跳过。POS 使用 `part-of-speech/validation-current.json` 接续原 validation.json；其源码/正文未变，因共享检查器拆出专属测试、增加三题数字核对及显式通过/跳过计数而重跑。原报告继续保留历史输入，不能当成绑定新检查器的报告。其他三题各自 `validation.json`、`schema.json`、`syntax-editorial.json` 对应当前内容；POS 原 schema 与 syntax-editorial 绑定文件未变，继续有效。
+
+本轮两语逐节 AI 作者核读，并用直接 MDX 程序检查数字、练习和模型边界：NER保留BIO2/IOB1/IOBES差异、45参数差分范围和精确跨度；成分保留CNF限制、最佳树/总质量/计数及不终止反例；依存明确包含自身的后代子树连续性、单根孩子、投射限制和独立提供的关系标签。不是独立人工同行审校。初稿登记使用不存在的动态规划/概率编程简称，在运行检查前改为真实目录ID；未冻结原稿没有被用于生产。
+
+[NER计数纠错](../../corrections/010ac-crf-parameter-count/README.md)保留旧说明、精确diff与实际数组计数。程序和原型测试均未改。下一步：上下文词表示全文、整组计算图、真实登记集成/正式路径演练、冻结、页面和搜索验收。旧出版脚本不能重跑。
+
+---
+
+以下为301a9b1时的历史稿件记录，当前状态以本页顶部为准。
+
 # 010ac 双语稿件
 
 当前仅 part-of-speech 两篇完整 MDX 已写，保持 `written`，未出版。其余 contextual-embeddings、named-entity-recognition、dependency-parsing、constituency-parsing 的程序和研究在相邻 preflight 目录，正文尚未开始。
