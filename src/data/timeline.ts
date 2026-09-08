@@ -12,6 +12,7 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "maskrcnn-first-preprint-2017": ["vision"],
   "unet-first-preprint-2015": ["vision"],
   "fcn-first-preprint-2014": ["vision"],
   "detr-first-preprint-2020": ["vision"],
@@ -253,6 +254,8 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2017, "maskrcnn-first-preprint-2017", "Mask R-CNN首个预印本", "First Mask R-CNN preprint", "2017年3月20日首版提交；以逐实例掩码分支和RoIAlign连接检测与像素定位。方法核读使用2018年1月24日v3，不混称首次日期。", "First submitted on 20 March 2017, connecting detection and pixel localization through an instance-mask branch and RoIAlign. The method reading uses v3 of 24 January 2018, not the first-submission date.", ["mask-rcnn", "instance-segmentation"], ["maskrcnn-submission-history", "maskrcnn-v3-mask-method"], "research", "2017-03-20"],
+
   [2015, "unet-first-preprint-2015", "U-Net首版预印本提交", "The first U-Net preprint is submitted", "arXiv记录Ronneberger、Fischer与Brox的首版U-Net预印本于2015年5月18日提交；作者页面另记录MICCAI2015出版。", "arXiv records the first U-Net submission by Ronneberger, Fischer and Brox on 18 May 2015. The author page separately identifies the MICCAI2015 publication.", ["unet"], ["unet-first-submission", "unet-author-release"], "research", "2015-05-18"],
 
   [2014, "fcn-first-preprint-2014", "FCN语义分割预印本首版提交", "The first FCN semantic-segmentation preprint is submitted", "arXiv记录首版于2014年11月14日提交，核读方法为2015年3月8日v2；不将此日期当作所有全卷积方法的起点。", "arXiv records the first submission on 14 November 2014; the chapter reads the 8 March 2015 v2 method. This is not the origin date of all fully convolutional computation.", ["semantic-segmentation"], ["fcn-submission-history"], "research", "2014-11-14"],

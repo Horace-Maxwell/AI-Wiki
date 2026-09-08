@@ -4539,3 +4539,76 @@ test('batch-ten vision transformers preserve checked programs, bilingual formula
   }
   expect(errors).toEqual([]);
 });
+
+for (const item of [
+  { topic: 'instance-segmentation', equations: 6, text: '0.8349835', alias: 'instance masks',
+    answer: { zh: '0.48：交集12，并集25。', en: '0.48: intersection 12, union 25.' } },
+  { topic: 'mask-rcnn', equations: 8, text: '0.693036111', alias: 'MaskRCNN',
+    answer: { zh: '只有类别1；其他通道从该掩码项得到零梯度。', en: 'Only class 1; other channels receive zero from this mask term.' } },
+]) {
+  test(`batch-ten instance pair ${item.topic} preserves bilingual computation and reading`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (['error', 'warning'].includes(message.type())) errors.push(message.text());
+    });
+    for (const locale of ['zh', 'en'] as const) {
+      await page.setViewportSize({ width: 1536, height: 1024 });
+      expect((await page.goto(`/${locale}/wiki/${item.topic}/`))?.status()).toBe(200);
+      await expect(page).toHaveTitle(item.topic === 'mask-rcnn' ? /Mask R-CNN/ : locale === 'zh' ? /实例分割/ : /Instance segmentation/);
+      await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+      await expect(page.locator('.article-prose .katex-display')).toHaveCount(item.equations);
+      await expect(page.locator('.article-prose')).toContainText(item.text);
+      await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+      await page.screenshot({ path: `/tmp/aiwiki-010k-${item.topic}-${locale}-opening-desktop.png` });
+      await page.getByRole('radio', { name: item.answer[locale], exact: true }).check();
+      await page.getByRole('button', { name: locale === 'zh' ? '检查答案' : 'Check answer', exact: true }).click();
+      await expect(page.getByRole('status')).toContainText(locale === 'zh' ? '答对了' : 'Correct');
+      const pre = page.locator('.article-prose pre[data-language="python"]');
+      const displayed = await pre.locator('code').textContent();
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+          writeText: async (value: string) => { (window as Window & { __copiedCode?: string }).__copiedCode = value; }
+        }});
+      });
+      await pre.getByRole('button', { name: locale === 'zh' ? '复制' : 'Copy', exact: true }).click();
+      expect(await page.evaluate(() => (window as Window & { __copiedCode?: string }).__copiedCode)).toBe(displayed);
+      await page.locator('[data-language-switch]').click();
+      await expect(page).toHaveURL(new RegExp(`/${locale === 'zh' ? 'en' : 'zh'}/wiki/${item.topic}/$`));
+      await page.goto(`/${locale}/wiki/${item.topic}/`);
+      for (const width of [390, 768, 1536]) {
+        await page.setViewportSize({ width, height: 1024 });
+        await page.evaluate(() => window.scrollTo(0, 0));
+        if (width === 390) await page.screenshot({ path: `/tmp/aiwiki-010k-${item.topic}-${locale}-opening-mobile.png` });
+        for (const equation of await page.locator('.article-prose .katex-display').all()) {
+          await equation.scrollIntoViewIfNeeded();
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        }
+        await pre.scrollIntoViewIfNeeded();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        if (item.topic === 'instance-segmentation') {
+          const figure = page.locator('.article-prose figure img');
+          await figure.scrollIntoViewIfNeeded();
+          await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+          await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
+          if (width !== 768) await page.locator('.article-prose figure').screenshot({ path: `/tmp/aiwiki-010k-${locale}-figure-${width}.png` });
+        } else {
+          await page.locator('.article-prose table').scrollIntoViewIfNeeded();
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+          if (width === 390) {
+            await page.locator('.article-prose .katex-display').nth(3).scrollIntoViewIfNeeded();
+            await page.screenshot({ path: `/tmp/aiwiki-010k-${locale}-mask-gradient-mobile.png` });
+          }
+        }
+      }
+      await page.goto(`/${locale}/history/#maskrcnn-first-preprint-2017`);
+      await expect(page.locator('#maskrcnn-first-preprint-2017 [data-date-precision="day"]')).toContainText('2017-03-20');
+      await page.goto(`/${locale}/`);
+      await page.getByRole('button', { name: locale === 'zh' ? '搜索百科' : 'Search encyclopedia', exact: true }).click();
+      await page.getByRole('textbox', { name: locale === 'zh' ? '搜索词' : 'Search query', exact: true }).fill(item.alias);
+      await page.locator(`.search-results a[href="/${locale}/wiki/${item.topic}/"]`).click();
+      await expect(page).toHaveURL(new RegExp(`/${locale}/wiki/${item.topic}/$`));
+    }
+    expect(errors).toEqual([]);
+  });
+}
