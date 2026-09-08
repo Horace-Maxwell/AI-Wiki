@@ -49,7 +49,7 @@ def render(locale,mobile):
         text(x2+bw+10,yy+22,f'{value:.4f}',13)
     text(x2,y2+222,pick('DetA = 1；AssA = 1/3','DetA = 1; AssA = 1/3'),14)
     x3,y3=(20,635) if mobile else (20,380)
-    heading(x3,y3,pick('3. 保留第三帧的低分框','3. Keep the low-score third frame'))
+    heading(x3,y3,pick('3. 保留第三帧的低分框','3. Keep the low-score box'))
     text(x3,y3+29,pick('分数：','Scores: ')+', '.join(str(v) for v in data['scores']),14)
     for row,key in enumerate(['recovered_ids','discarded_ids']):
         text(x3,y3+66+row*53,pick('保留','Keep') if row==0 else pick('丢弃','Drop'),14)
@@ -59,7 +59,7 @@ def render(locale,mobile):
             text(xx+14,yy+22,str(ids[0]) if ids else '—',16,BLUE if ids else ORANGE,700)
     text(x3,y3+169,pick('丢弃后漏一帧，没有切换身份','Dropping misses a frame; no ID switch'),13,ORANGE)
     x4,y4=(20,904) if mobile else (510,380)
-    heading(x4,y4,pick('4. 循环移位的方向','4. Direction of circular alignment'))
+    heading(x4,y4,pick('4. 循环移位的方向','4. Circular shift direction'))
     cell=25 if mobile else 38
     for row,key in enumerate(['cyclic_template','cyclic_search']):
         text(x4,y4+35+row*48,pick('模板','Template') if row==0 else pick('右移2','Shift +2'),13)

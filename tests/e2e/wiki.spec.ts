@@ -5243,11 +5243,22 @@ test('batch-ten object tracking preserves identity association and evaluation', 
         svg.style.position = 'absolute'; svg.style.left = '-10000px'; svg.style.visibility = 'hidden';
         document.body.append(svg);
         try {
-          await document.fonts.ready;
           const width = svg.viewBox.baseVal.width;
-          return [...svg.querySelectorAll('text')].filter(node => {
-            const box = node.getBBox(); return box.x < 0 || box.x + box.width > width;
-          }).map(node => node.textContent);
+          const text = [...svg.querySelectorAll('text')];
+          const clipped: string[] = [];
+          // System fonts vary across macOS and Linux CI. Keep the same bounds
+          // under common fallbacks; shorter headings must solve the overflow.
+          for (const font of ['', 'sans-serif', 'serif', 'monospace']) {
+            text.forEach(node => { node.style.fontFamily = font; });
+            await document.fonts.ready;
+            for (const node of text) {
+              const box = node.getBBox();
+              if (box.x < 0 || box.x + box.width > width) {
+                clipped.push(`${font || 'default'}: ${node.textContent}`);
+              }
+            }
+          }
+          return clipped;
         } finally { svg.remove(); }
       });
       expect(clippedText).toEqual([]);

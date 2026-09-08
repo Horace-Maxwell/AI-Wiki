@@ -1,3 +1,15 @@
+# 续做：字体溢出已修，深度与立体视觉研究/42项预检完成
+
+2026-09-08，分支 codex/depth-stereo，基线49e0166a306132ef396651c747a8b5ec70746952。正式仍473主题/946正文/1046来源/285事件/396Python程序，第10批23/50，实质论文导读0；预检程序不增加这些数量。
+
+目标跟踪英文两标题简化，四图×四字体全部无越界，原图/生成器/原测试/审校保存于 editorial/corrections/010r-tracking-fonts。28项正式测试、类型73文件零诊断、最终946索引构建、1016HTML/2974公式链接与双语E2E8.7秒（命令9.3秒）通过。没有重跑生成器或改data.json；原六冻结和旧纠错保全。首次类型错误由原测试归档后缀造成，改存.ts.txt保留字节；首次E2E误用另一项目Logic Wiki的4322服务而404，现禁止自动复用并支持AI_WIKI_E2E_PORT，使用4324通过，未停止用户其他进程。预览4323/PID12822正常。旧主分支CI34184936259失败记录真实保留；新提交完整CI须单独核实。
+
+深度/立体研究见 docs/research/010-depth-stereo-preparation.md；来源证据 source-evidence-010s.json；两个独立程序及输出/42项测试/检查指纹见 preflight-010s。九PDF只读列明范围，七arXiv首次提交日已核实，固定Monodepth2代码只读未运行。Eigen v1成对误差系数与DA3 v1射线/相机恢复约定的冲突已看原PDF并独立验证；不能照搬未协调的公式。深度29参数/36输入梯度，立体6参数/60输入梯度及八方向SGM穷举核验、遮挡误通过/双峰反例全部保留。
+
+下一步写 depth-estimation 与 stereo-vision 两篇完整双语稿、各四解释答案、元数据引用和原创计算图，再做MDX/数学/双语审校、冻结保全与正式出版。暂未创建正式正文，不能标checked。临时缓存 /private/tmp/aiwiki-depth-stereo-010s 可供继续核读；可复用元数据获取器已存 scripts/research-depth-stereo-metadata.py。完整目标仍缺527主题/15事件/200论文导读及配套深化和整版验收。
+
+---
+
 # 续做：元指导远端已核实，先修复跟踪图的 CI 字体溢出
 
 2026-09-08：21 份元指导已存在于 PRIVATE 远端 main a02807bfea45c187314096b45501b7c44c52ad71，结构检查与四项校验器回归通过，逐文件指纹见 editorial/checkpoints/2026-09-08-governance/verification.json。规范未变，旧记录继续保留。
