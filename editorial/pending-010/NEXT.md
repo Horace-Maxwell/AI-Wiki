@@ -1,3 +1,17 @@
+# 010t：点云双语完整初稿与 SfM 程序已保存，待图示及 SfM 正文
+
+2026-09-08，分支 codex/sfm-point-clouds，基线 e9e8743498270441e69264baad7c484bcf7bef5b。正式仍 475 主题/950 正文/294 事件/0 实质论文导读；本次准备不增加出版计数。point-clouds/en.mdx、zh.mdx 为 written 完整稿，每语 14 展示公式、211 行完整程序、实际输出、四解释答案、11 个限定来源。元数据未注册；尚未冻结或 checked。
+
+preflight-010t 包含 SfM 程序、点云模型及实际输出，53 项检查通过（26+23+4），最新合跑 0.509 秒；两语 MDX/KaTeX 与定向文案检查通过。指纹和范围见 preflight-010t/validation.json；资料见 docs/research/010-sfm-points-preparation.md、source-evidence-010t.json，原始下载日志另存 research-downloads-010t.json 和 research-code-downloads-010t.json。PDF 不在 repo，仅保留 URL/版本/指纹及真实核读范围；缓存 /private/tmp/aiwiki-sfm-points-010t。
+
+重要边界：点云玩具模型与方差基线在 16 个测试物体上均 100% 分类，逐点标注 351/384；不是榜单或优越性证据。DGCNN 首次提交已纠正为 2018-01-24 UTC。SfM 使用受污染的同一份观测、57 次可见观测、非最小 DLT 和密集 J/H；单位基线不代表米制尺度。不得将 42 变量导数检查说成所有场景完整验证。上游代码未执行。
+
+下一步：点云计算图与真实阅读页面、逐篇双语复核；继续 structure-from-motion 完整双语正文/元数据，再按规范完成冻结、注册、构建与保全。不要重跑临时 /tmp/aiwiki-assemble-point-draft-010t.py 覆盖新稿；复用仓库中的完整 MDX 与程序。此前下载但未核读的 SfM 文献不能当成已解决来源。完整目标仍缺 525 主题、6 历史事件、200 实质论文导读及配套深化/整版验收。
+
+上一元指导提交 e9e8743 的 CI 34191289951 已实际确认 completed/success，终态见 editorial/checkpoints/2026-09-08-governance-traceability/ci-terminal.json。该成功不代表本次准备材料的独立远端 CI。下文旧状态保留为历史。
+
+---
+
 # 元指导对照表已补齐；上一出版 CI 已确认成功
 
 2026-09-08：规范现为 22 份，新增 docs/governance/REQUIREMENTS.md，将原方案要求按 R01—R19 对应到执行规范与验收证据。规范检查 22 文件/154 本地链接及 4 项回归通过；指纹与实际检查范围见 editorial/checkpoints/2026-09-08-governance-traceability/verification.json。内容数量与生产文件不变。

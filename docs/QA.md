@@ -1351,3 +1351,9 @@ Browser plugin not available；最终Playwright两组各7.5秒、命令11.6秒�
 ## 2026-09-08：元指导要求对照表
 
 新增 R01—R19 原方案要求对照及指定配套范围，注册为第 22 份规范。AI 核读规则归属、原要求和证据边界；npm run validate:guidance 通过（22 文件、154 本地链接、命令与目标），npm run test:guidance 四项通过。逐文件 SHA 与范围见 editorial/checkpoints/2026-09-08-governance-traceability/verification.json。未改生产内容，不重建网站或重复全套算法测试；这不代表整版验收。私有可见性实际核实为 PRIVATE。上一出版提交 82cc4a1 的 CI 34189587883 确认成功，新规范提交的远端状态需另查。
+
+## 2026-09-08：SfM 与点云计算准备及点云双语初稿（010t）
+
+SfM 26 项、点云计算 23 项、稿件对照 4 项，共 53 项通过；最新合跑 0.509 秒。两语 MDX/KaTeX 编译与定向文案扫描通过；每语 14 展示公式、211 行完整程序、四解释答案，11 个限定来源。全参数导数、池化不变性/反例、图边求导、邻域退化与真实合成训练输出已检查。详细范围、来源限制、初稿日期纠错和 SHA 见 docs/research/010-sfm-points-preparation.md 与 editorial/pending-010/preflight-010t/validation.json。
+
+本次仅 written 稿件和程序准备，图示、实际页面、SfM 正文与正式审校未完成；未修改生产正文、计数或冻结稿，不触发整站重建。e9e8743 的上一轮完整 CI 34191289951 已核实成功并存终态；不得把它用于声称新准备稿远端检查通过。
