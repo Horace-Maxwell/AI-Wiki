@@ -1,3 +1,11 @@
+# 当前主提交CI与NLP下一组入口
+
+本轮私有main已到0b26d960e18a6916ee7e90daaf67e07467af7f77，工作分支同提交已备份。对应CI34212694812实际观测in_progress，prolog成功、check仍运行；原始快照ci-010x-dispatch.json。下轮查询同一运行，不用旧成功代替，也不为记录提交重新触发main流水线。
+
+下一组nlp-overview/linguistic-structure/text-normalization已有nlp-discovery-010y.json。仅入口和限定阅读：Stanford实时目录为2026-08-19版本，搜索旧缓存的2026-01-06不能作为当前版本；intro PDF只返回前四页摘录。Unicode17 UAX15 revision57只核元数据及等价关系，尚未核形式/算法/一致性测试。NLTK只核目录与入口许可标记，未固定Git提交或复制代码。具体任务边界和待核项在JSON；尚无本组正文/原型/注册。
+
+---
+
 # 010x：两题正式验收与搜索分页修复完成，待私有主提交CI
 
 2026-09-08，基线f251cf961f4777cabf190e9fbd2f09fb6ea7d9f2。正式483主题/966正文/1115来源/300事件/406Python示例，第10批33/50，视觉卷45/45。两题各六文件已冻结，正式正文与冻结稿一致。不要重跑scripts/publish-vision-010x.py覆盖登记；后续错误走纠错档案。
