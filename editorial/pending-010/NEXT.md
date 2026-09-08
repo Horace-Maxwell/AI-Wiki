@@ -1,3 +1,15 @@
+# 010aa：三题本地出版验收通过，492主题/984篇，待私有备份
+
+2026-09-08，保全基线4eaa069c900309460770c8fb5f6f8f4c10a2c6c4。本组三题为bag-of-words、tf-idf、smoothing-language-models，已生产登记；23对应公式、四解释习题每题、9项来源和12SVG。当前492/984、1143来源、415Python，第10批42/50。
+
+publication-validation-010aa.json及publication-evidence-010aa保存正式本地结果：83文章+7图检查，完整2120算法、55Vitest、91类型零诊断，984双语索引，1054HTML/3360公式，3项完整双语E2E28.5秒。图首轮等宽字体英文UNK标签越界，缩短后18组合/四字体通过，原失败留figures-010aa。实际查看三题zh桌面/en手机首屏和zh手机完整图，按design/article.png对照。用户预览4323，静态测试4324；Browser插件缺席，使用Chrome/Playwright。
+
+本次先在/private/tmp/aiwiki-010aa-publication-stage演练90项正式测试及六稿实际schema，再按候选SHA原样apply。每题在pending-010/{topic}冻结6payload，共18；written草稿在drafts-010aa只加图，原文本不动。publish-text-features-010aa.py已经执行，绝不能重跑修复；未出现上一组kind或模块遮蔽问题。新测试和图检查直接执行生产MDX。详见docs/research/010-text-features-publication.md。
+
+下一步核对私有远端并提交推送本次增量，记录准确新CI句柄；当前main51a30ce的旧CI34224693550已成功，不能代替新提交验收或继续轮询。随后研究word2vec、glove、fasttext的原论文与作者实现，尚未写这组稿；第10批另余contextual-embeddings、part-of-speech、named-entity-recognition、dependency-parsing、constituency-parsing。整版还缺508题/1016正文、200实质论文导读及配套深化。
+
+---
+
 # 010aa：三题六篇完整双语稿，77项MDX检查已通过
 
 2026-09-08，基线4132fa2f179e233775c5e81b37433384d5329b94。三题稿件在drafts-010aa/{bag-of-words,tf-idf,smoothing-language-models}/，各有en/zh.mdx、metadata与validation。共23组对应显示公式、四组解释习题每题、九项新增限定来源。77项检查直接执行正文代码，六稿真实schema和MDX/KaTeX编译通过；schema提取器另有3项回归。详见drafts-010aa/README.md及docs/research/010-text-features-drafts.md。

@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "bag-of-words": ["python-ai", "tokenization", "scalars-vectors"],
+  "tf-idf": ["bag-of-words", "norms"],
+  "smoothing-language-models": ["ngram-models", "conditional-probability", "entropy"],
+
   "tokenization": ["python-ai", "text-normalization"],
   "stemming-lemmatization": ["python-ai", "linguistic-structure"],
   "ngram-models": ["conditional-probability", "entropy", "python-ai"],
@@ -493,6 +497,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["bag-of-words", "nlp-overview"],
+  ["bag-of-words", "ngram-models"],
+  ["bag-of-words", "tf-idf"],
+  ["bag-of-words", "text-normalization"],
+  ["tf-idf", "tokenization"],
+  ["tf-idf", "ngram-models"],
+  ["tf-idf", "nlp-overview"],
+  ["smoothing-language-models", "tokenization"],
+  ["smoothing-language-models", "bag-of-words"],
+  ["smoothing-language-models", "tf-idf"],
+
   ["tokenization", "nlp-overview"],
   ["tokenization", "stemming-lemmatization"],
   ["tokenization", "ngram-models"],
