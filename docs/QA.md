@@ -1267,3 +1267,11 @@ DenseNet、MobileNet、EfficientNet三主题完成六篇正文；生成报告为
 - 保全3,442个旧跟踪文件，允许范围外无Git差异；457旧审校/目标、434旧别名、862旧来源、222旧事件及所有旧先修/关系保持不变，旧测验字节一致，137份桌面档案及6份新冻结文件SHA均通过。见preservation-010e.json。完整目标仍未完成，新提交CI将单独核对。
 
 后续确认：R-CNN正式提交3c62d59c60d8ee1a6f50638a0c826fbb878805f5的CI运行34163163544实际状态为completed/success。该结论来自准确headSha的查询，不来自前次NMS运行。
+
+## 2026-09-07：姿态估计双语出版
+
+新增467th主题/934正文；23项正式计算与双语/图示检查通过。完整127参数CNN全部参数及36输入中心差分、积分坐标/匹配/PAF/OKS/MPJPE/无效输入；两语言八组公式、四组解释答案和20项限定来源对应。类型73文件0错误警告提示，文案/内容/构建934搜索索引及1004HTML/2868展示公式链接检查通过。
+
+Browser plugin not available；仓库Playwright静态4322组`batch-ten pose preserves coordinates association and evaluation in both languages`7.6秒（命令8.8秒）通过。中英搜索MPJPE、测验、复制、语言切换、六日期和390/768/1536布局已测，页面/控制台无相关错误。实际查看双语手机计算图、中文桌面图/首屏、英文手机首屏与中文手机PAF公式。截图/tmp/aiwiki-010m-*，不提交图像。现有4323/PID12822工作目录正确，新页HTTP200。未启动新用户标签或重启现有预览。
+
+基线b366aa8860c6d52781fa82a2f8b2a5ec09952163：3662旧文件、466旧审校/导读、443旧别名、942来源、246事件、关系/测验和137恢复原件保全；6新冻结文件、5图示依赖SHA一致。三份未冻结pose初稿加入图/元数据，旧版本保留基线；已出版旧正文未改。详见[出版记录](research/010-pose-publication.md)和[保全报告](../editorial/pending-010/preservation-010m.json)。上一SAM准确提交CI34175683954已确认成功；本次提交的CI待独立核实。

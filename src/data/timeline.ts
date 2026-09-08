@@ -12,6 +12,12 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "pose-deeppose-first-preprint-2013": ["vision"],
+  "pose-hourglass-first-preprint-2016": ["vision"],
+  "pose-paf-first-preprint-2016": ["vision"],
+  "pose-integral-first-preprint-2017": ["vision"],
+  "pose-video-first-preprint-2018": ["vision"],
+  "pose-hrnet-first-preprint-2019": ["vision"],
   "sam-first-preprint-2023": ["vision"],
   "sam2-first-preprint-2024": ["vision"],
   "sam21-suite-2024": ["vision"],
@@ -259,6 +265,13 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2013, "pose-deeppose-first-preprint-2013", "DeepPose首个预印本", "First DeepPose preprint", "arXiv记录首版提交日期为2013-12-17；此条标注稿件时间，不与会议或软件发布日期混用。", "The arXiv record dates the first submission to 2013-12-17; this is a manuscript date, not a conference or software release date.", ["pose-estimation"], ["pose-deep-history"], "research", "2013-12-17"],
+  [2016, "pose-hourglass-first-preprint-2016", "Stacked Hourglass首个预印本", "First Stacked Hourglass preprint", "arXiv记录首版提交日期为2016-03-22；此条标注稿件时间，不与会议或软件发布日期混用。", "The arXiv record dates the first submission to 2016-03-22; this is a manuscript date, not a conference or software release date.", ["pose-estimation"], ["pose-hour-history"], "research", "2016-03-22"],
+  [2016, "pose-paf-first-preprint-2016", "PAF首个预印本", "First PAF preprint", "arXiv记录首版提交日期为2016-11-24；此条标注稿件时间，不与会议或软件发布日期混用。", "The arXiv record dates the first submission to 2016-11-24; this is a manuscript date, not a conference or software release date.", ["pose-estimation"], ["pose-paf-history"], "research", "2016-11-24"],
+  [2017, "pose-integral-first-preprint-2017", "Integral Regression首个预印本", "First Integral Regression preprint", "arXiv记录首版提交日期为2017-11-22；此条标注稿件时间，不与会议或软件发布日期混用。", "The arXiv record dates the first submission to 2017-11-22; this is a manuscript date, not a conference or software release date.", ["pose-estimation"], ["pose-integral-history"], "research", "2017-11-22"],
+  [2018, "pose-video-first-preprint-2018", "VideoPose3D首个预印本", "First VideoPose3D preprint", "arXiv记录首版提交日期为2018-11-28；此条标注稿件时间，不与会议或软件发布日期混用。", "The arXiv record dates the first submission to 2018-11-28; this is a manuscript date, not a conference or software release date.", ["pose-estimation"], ["pose-video-history"], "research", "2018-11-28"],
+  [2019, "pose-hrnet-first-preprint-2019", "HRNet首个预印本", "First HRNet preprint", "arXiv记录首版提交日期为2019-02-25；此条标注稿件时间，不与会议或软件发布日期混用。", "The arXiv record dates the first submission to 2019-02-25; this is a manuscript date, not a conference or software release date.", ["pose-estimation"], ["pose-hrnet-history"], "research", "2019-02-25"],
+
   [2023, "sam-first-preprint-2023", "Segment Anything首个预印本", "First Segment Anything preprint", "2023年4月5日提交，提出可提示图像分割模型与数据引擎；不把几何提示默认接口与另行训练的文本概念实验混称。", "Submitted5 April2023, introducing promptable image segmentation and its data engine; default geometric inference and the separately trained text experiment remain distinct.", ["segment-anything"], ["sam1-first-submission", "sam1-v1-promptable-method"], "research", "2023-04-05"],
   [2024, "sam2-first-preprint-2024", "SAM 2首个预印本", "First SAM 2 preprint", "2024年8月1日首版预印本，用流式记忆把可提示分割扩展到图像和视频；这不是将预印本日期等同产品公告。", "First preprint1 August2024 describes streaming-memory promptable image/video segmentation; preprint date is not treated as product announcement date.", ["segment-anything"], ["sam2-arxiv-history"], "research", "2024-08-01"],
   [2024, "sam21-suite-2024", "SAM 2.1开发者套件", "SAM 2.1 developer suite", "固定README记录2024年9月30日发布新权重、训练代码与web demo；与原SAM接口和SAM2论文修订分开。", "Fixed README records new checkpoints, training code and web demo on30 September2024; distinct from original SAM APIs and the SAM2 paper revision.", ["segment-anything"], ["sam2-fixed-suite-updates"], "systems", "2024-09-30"],
