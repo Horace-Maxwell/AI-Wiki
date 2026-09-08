@@ -1,3 +1,13 @@
+# 010aa：三题六篇完整双语稿，77项MDX检查已通过
+
+2026-09-08，基线4132fa2f179e233775c5e81b37433384d5329b94。三题稿件在drafts-010aa/{bag-of-words,tf-idf,smoothing-language-models}/，各有en/zh.mdx、metadata与validation。共23组对应显示公式、四组解释习题每题、九项新增限定来源。77项检查直接执行正文代码，六稿真实schema和MDX/KaTeX编译通过；schema提取器另有3项回归。详见drafts-010aa/README.md及docs/research/010-text-features-drafts.md。
+
+稿件仍written，尚未冻结、制作图或正式出版；生产489主题/978篇、1134来源、412Python、第10批39/50不变。代码与preflight-010aa完全一致。不要重跑临时写作脚本覆盖复杂度等编辑。可复用新检查器已在scripts：check-text-features-drafts.py、check-draft-schema.mjs；报告要求新路径。普通Node无法导入astro:content，最终schema检查用TS AST提取真实z.object并调用astro/zod，没有更改生产配置。
+
+下一步从三篇实际MDX生成计算图与数据，验证双语桌面/移动渲染；随后演练正式检查、冻结、生产登记与全套验收。保留原来源限定范围及1998TR版本，不能冒充modified KN/完整Katz、scikit-learn执行或真实检索质量。main51a30ce对应旧完整CI34224693550已成功，不必再轮询；新稿未触发生产CI。完整目标仍缺511题/1022正文、200实质论文导读及配套深化，继续推进。
+
+---
+
 # 010aa：三原型及56项检查已完成；010z完整CI成功
 
 2026-09-08，基线b04256c3404276dfc5c05d89fbd25f698e981d0e。上一main51a30cef0111c5b57fc0c5710a54c2b66b6f0470的CI34224693550已terminal success，保存ci-010z-publication-terminal-success.json；不要再轮询或拿它替代将来的提交。
