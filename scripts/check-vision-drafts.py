@@ -29,6 +29,17 @@ for topic,(module_name,_) in TOPICS.items():
     sys.modules[module_name]=module
 sys.path.insert(0,str(PREFLIGHT))
 
+def nested_equal(case,a,b):
+    if isinstance(a,dict):
+        case.assertEqual(set(a),set(b))
+        for key,value in a.items():nested_equal(case,value,b[key])
+    elif isinstance(a,list):
+        case.assertEqual(len(a),len(b))
+        for x,y in zip(a,b):nested_equal(case,x,y)
+    elif isinstance(a,float):case.assertTrue(math.isclose(a,b,rel_tol=1e-12,abs_tol=1e-12),(a,b))
+    else:case.assertEqual(a,b)
+
+
 class DraftChecks(unittest.TestCase):
     def test_programs_are_complete_identical_and_match_verified_preflight(self):
         for topic,(name,_) in TOPICS.items():
@@ -91,6 +102,50 @@ class DraftChecks(unittest.TestCase):
 
 
 
+    def test_augmentation_figure_uses_actual_images_and_half_open_annotations(self):
+        import numpy as np
+        from numpy.testing import assert_allclose,assert_array_equal
+        m=MODULES['visual-data-augmentation'];data=json.loads((ROOT/'public/examples/vision/visual-data-augmentation/data.json').read_text())
+        original,labels=m.dataset(40,11);x=original[0]
+        expected=[x,m.translate(original[:1],1,1)[0],np.rot90(x,axes=(0,1)),m.mixed_views(original[:1],np.random.default_rng(67))[0]]
+        for actual,wanted in zip(data['images'],expected):assert_allclose(actual,wanted[:,:,0],rtol=1e-12,atol=1e-12)
+        self.assertEqual(data['view_labels'],[0,0,1,0])
+        annotation=data['annotation'];mask=(x[:,:,0]>.5).astype(int);assert_array_equal(annotation['mask'],mask)
+        assert_array_equal(annotation['box'],[3,1,4,6]);assert_array_equal(annotation['flipped_box'],[4,1,5,6])
+        assert_array_equal(annotation['flipped_mask'],mask[:,::-1]);assert_allclose(annotation['flipped'],x[:,::-1,0],rtol=0,atol=0)
+        nested_equal(self,data['results'],m.demo()['results'])
+
+    def test_robustness_figure_uses_actual_attack_calibration_and_valid_sequence(self):
+        import numpy as np
+        from numpy.testing import assert_allclose
+        m=MODULES['vision-robustness'];data=json.loads((ROOT/'public/examples/vision/vision-robustness/data.json').read_text())
+        p,_=m.train(shift=True);x,y=m.dataset(80,29,spread=2);noise=m.corruption(x,'noise',3,np.random.default_rng(43));attack,result=m.attack_pool(x,y,p)
+        for actual,wanted in zip(data['images'],[x,noise,attack]):assert_allclose(actual,wanted[0,:,:,0],rtol=1e-12,atol=1e-12)
+        self.assertEqual(data['target'],int(y[0]));self.assertEqual(data['predictions'],[int(m.forward(v,p)[0][0].argmax()) for v in [x,noise,attack]])
+        assert_allclose(data['best_loss_trace'],result['best_loss_trace'],rtol=1e-12,atol=1e-12);self.assertEqual(data['candidate_count'],41)
+        source,_=m.dataset(80,47)
+        for actual,dx in zip(data['sequence_images'],[-2,-1,0,1,2]):assert_allclose(actual,m.translate(source,0,dx)[0,:,:,0],rtol=0,atol=0)
+        self.assertTrue(np.all((np.array(data['sequence_images'])>.5).sum(axis=(1,2))>=3))
+        bins=m.calibration(m.forward(noise,p)[0],y)['nonempty_bins'];nested_equal(self,data['calibration_bins'],bins);self.assertEqual(sum(row['count'] for row in bins),80)
+        nested_equal(self,data['results'],m.demo()['results'])
+
+    def test_responsive_figures_bind_code_and_accessible_labels(self):
+        import xml.etree.ElementTree as ET
+        for topic,docs in DOCS.items():
+            folder=ROOT/'public/examples/vision'/topic;data=json.loads((folder/'data.json').read_text())
+            self.assertEqual(data['programSHA256'],hashlib.sha256(docs['en'][2].encode()).hexdigest())
+            for locale,(_,text,_) in docs.items():
+                self.assertEqual(text.count('<figure>'),1)
+                self.assertIn(f'srcSet="/examples/vision/{topic}/{locale}-mobile.svg"',text)
+                self.assertIn(f'src="/examples/vision/{topic}/{locale}.svg"',text)
+                for suffix in ['', '-mobile']:
+                    svg=ET.parse(folder/f'{locale}{suffix}.svg').getroot();self.assertEqual(svg.attrib['role'],'img')
+                    self.assertEqual(svg.attrib['aria-labelledby'],'title desc')
+                    for tag in ['title','desc']:self.assertTrue(svg.find('{http://www.w3.org/2000/svg}'+tag).text)
+                    visible=' '.join(node.text or '' for node in svg.findall('{http://www.w3.org/2000/svg}text'))
+                    if topic=='vision-robustness':
+                        self.assertNotIn('MSE',visible);self.assertIn('逐图最高损失的均值' if locale=='zh' else 'Mean of per-image maxima',visible)
+
     def test_hand_calculated_exercise_answers(self):
         self.assertAlmostEqual(-math.log(.01),4.605170185988091)
         model=MODULES['vision-robustness']
@@ -107,7 +162,8 @@ if __name__=='__main__':
         paths=[Path(__file__),PREFLIGHT/'test_visual_augmentation.py',PREFLIGHT/'test_vision_robustness.py']
         for topic in TOPICS:
             paths.extend([PENDING/topic/'en.mdx',PENDING/topic/'zh.mdx',PENDING/topic/'metadata.json'])
-            pass # Figures are not yet part of this draft stage.
+            paths.extend(sorted((ROOT/'public/examples/vision'/topic).glob('*')))
+        paths.extend([ROOT/'scripts/render-vision-examples.py',ROOT/'scripts/check-vision-figures.mjs'])
         report={'status':'passed' if result.wasSuccessful() else 'failed','tests':result.testsRun,'failures':len(result.failures),'errors':len(result.errors),'seconds':time.perf_counter()-started,'execution':'MDX-extracted English modules; both locales byte-equal; existing 32 numerical tests bound to extracted modules','limits':'Draft checks only; no browser, publication, independent human review, or complete-paper review','files':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
         (PENDING/'draft-validation-010x.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n')
     sys.exit(0 if result.wasSuccessful() else 1)
