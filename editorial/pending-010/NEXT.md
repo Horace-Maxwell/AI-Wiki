@@ -1,3 +1,19 @@
+# 010x：两个完整视觉原型与32项检查；上次CI成功
+
+2026-09-08，基线cd8027075043ac60b78160aaa7f7b8d35eab4c0a，分支codex/radiance-fields。preflight-010x内visual_augmentation.py189行、vision_robustness.py216行，各完整330参数模型。32项检查（16+16）通过，最终0.726秒；没有双语正文、图、冻结或生产注册，正式仍481/962、300事件、0实质导读。
+
+五种增强模式保留真实对比：平移测试由0.5375到1；错误旋转标签在居中原图仍1，但正确标签的旋转图准确率0；受限混合增强位置测试0.475，没有强行调成获胜。论文方法与教学模型的区别明确：自定义池、JS系数2，无PIL量化/通道归一化，不是原AugMix或RandAugment复现。
+
+鲁棒性比较三自定义腐蚀×三强度，常类别0.5参考，不是ImageNet-C。平移模型干净1、FGSM0.4、含原图/FGSM/三次12步PGD候选池鲁棒准确率0；epsilon0.2、步长0.04。原平移序列可能丢失条纹，已改独立居中seed47，检查每帧至少三亮像素；原输出保留，其它模型/评测字段保持。新FP为0.25/0。
+
+来源范围见source-evidence-010x.json、docs/research/010-vision-augmentation-preparation.md。已核三论文指定HTML方法/指标和原作者固定代码；AugMix9b9824c7、robustness8190fe32。原代码有m互补权重、JSclamp/权重12；C/test.py输出19类未归一化误差，不能当15类mCE；P/test.py区别相邻与首帧。许可只读开头标识，无上游复制/执行。
+
+下一步补Goodfellow/Madry攻击方法和校准指标原始来源，写完整两题中英正文、公式/四题答案，再做真实数值图与正式验收。1807.01697与1903.12261关系未核，别写最早公开日期。Mixup/CutMix已独立出版，不重复计数。
+
+上次主提交fad58afb09ba8847588a919b6225f09f40b25bc9的CI34206835692已completed/success，check与prolog均成功；终态ci-010w-terminal.json。不要再查询下方旧in_progress快照或拿旧CI代替未来本组出版。
+
+---
+
 # 当前主提交与CI运行句柄
 
 私有main已推fad58afb09ba8847588a919b6225f09f40b25bc9，两题正式页面本地完整验收通过。对应CI34206835692实际观测in_progress，prolog成功、check仍运行；快照ci-010w-dispatch.json。继续查询同一运行，不能用旧高斯CI或当前工作分支的后续记录提交替代。
