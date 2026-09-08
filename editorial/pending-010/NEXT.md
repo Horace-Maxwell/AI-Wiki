@@ -1,3 +1,9 @@
+# 最新主分支与高斯 CI 句柄
+
+私有main与codex/radiance-fields已推30f406ec5996ab8bd01be761e17a3f008396beba；对应完整CI34201908520实际观察为in_progress，见ci-010v-dispatch.json。继续查同一运行，不拿NeRF的成功或本地检查代替。当前工作分支codex/radiance-fields，下一组super-resolution/image-restoration，已有线索和待核范围在下方。
+
+---
+
 # 010v：三维高斯本地出版验收完成，待私有提交 CI
 
 2026-09-08，基线37862020d5b7e64e99a4cb2f271196797f8a476a，分支codex/radiance-fields。正式479主题/958正文/1094来源/299事件/402Python程序，第10批29/50，实质导读仍0。高斯每语14公式/200行完整程序/四解释答案/九来源；27正式检查全通过，六文件冻结与五图示依赖已绑定。没有冻结后纠错，正式两语与冻结稿一致。
