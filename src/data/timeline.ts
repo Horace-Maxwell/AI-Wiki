@@ -12,6 +12,11 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "tesseract-open-source-2005": ["vision"],
+  "crnn-first-preprint-2015": ["vision"],
+  "dbnet-first-preprint-2019": ["vision"],
+  "paddleocr3-report-2025": ["vision"],
+  "ppocrv6-release-2026": ["vision"],
   "eigenfaces-recognition-1991": ["vision"],
   "deepface-cvpr-2014": ["vision"],
   "facenet-first-preprint-2015": ["vision"],
@@ -270,6 +275,12 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2005, "tesseract-open-source-2005", "Tesseract开源", "Tesseract becomes open source", "2007论文与固定官方README都记载HP在2005年将Tesseract开源；研发起点1984/1985的分歧另行保留。", "The2007paper and fixed official README agree that HP open-sourced Tesseract in2005; their1984/1985 development-start discrepancy remains explicit.", ["ocr"], ["ocr-tesseract-2007-pipeline", "ocr-tesseract-fixed-overview"], "systems"],
+  [2015, "crnn-first-preprint-2015", "CRNN首个预印本", "First CRNN preprint", "2015年7月21日首版提交，结合卷积特征、双向循环序列模型与CTC转录；不需要逐字符框。", "First submitted21July2015, combining convolutional features, bidirectional recurrence and CTC transcription without character-box labels.", ["ocr"], ["ocr-crnn-history", "ocr-crnn-v1-method"], "research", "2015-07-21"],
+  [2019, "dbnet-first-preprint-2019", "DBNet首个预印本", "First DBNet preprint", "2019年11月20日首版提交，以可微二值化参与文字检测训练；与AAAI2020会议年份分开。", "First submitted20November2019, using differentiable binarization during text-detector training; distinct from its AAAI2020venue.", ["ocr"], ["ocr-db-history", "ocr-dbnet-v1-method"], "research", "2019-11-20"],
+  [2025, "paddleocr3-report-2025", "PaddleOCR3.0技术报告", "PaddleOCR3.0 technical report", "2025年7月8日报告首版提交，区分文字识别、文档结构解析与关键信息提取三类方案；不当作软件首发日。", "First report submitted8July2025 separates recognition, document structure and key-information extraction; not treated as the software launch date.", ["ocr"], ["ocr-paddle-history", "ocr-paddle3-v1-scope"], "research", "2025-07-08"],
+  [2026, "ppocrv6-release-2026", "PP-OCRv6与PaddleOCR3.7.0", "PP-OCRv6 and PaddleOCR3.7.0", "固定README记录2026年6月11日发布；与PP-OCRv5论文及PaddleOCR-VL文档解析系列分开，不采用未复现的性能保证。", "Fixed README records release on11June2026; distinguished from the PP-OCRv5 paper and PaddleOCR-VL parsing family, without unverified performance guarantees.", ["ocr"], ["ocr-paddle-fixed-families"], "systems", "2026-06-11"],
+
   [1991, "eigenfaces-recognition-1991", "特征脸识别论文", "Eigenfaces for Recognition", "Turk与Pentland在Journal of Cognitive Neuroscience发表特征脸识别方法，原文承接更早的主成分人脸编码工作。", "Turk and Pentland publish eigenface recognition in the Journal of Cognitive Neuroscience, building on earlier principal-component face coding.", ["face-recognition"], ["face-eigenfaces-jcn1991"], "research"],
   [2014, "deepface-cvpr-2014", "DeepFace的对齐与深度表示", "DeepFace alignment and deep representation", "CVPR论文结合三维正面化、局部连接层和身份分类训练；不把当年验证结果当作所有场景的性能保证。", "The CVPR paper combines3D frontalization, locally connected layers and identity-classification training; historical verification results are not universal performance guarantees.", ["face-recognition"], ["face-deepface-cvpr2014"], "research"],
   [2015, "facenet-first-preprint-2015", "FaceNet首个预印本", "First FaceNet preprint", "2015年3月12日首版提交；使用单位嵌入与三元组目标，稿件日期与会议日期分别记录。", "First submitted12March2015, with unit embeddings and a triplet objective; submission and conference dates remain distinct.", ["face-recognition", "triplet-loss"], ["face-facenet-history"], "research", "2015-03-12"],

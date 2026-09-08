@@ -1283,3 +1283,8 @@ Browser plugin not available；仓库Playwright静态4322组`batch-ten pose pres
 类型73文件0错误警告提示、文案/内容、最终936搜索索引构建、1006HTML/2886展示公式及内部链接通过。Browser plugin not available；Playwright组`batch-ten face recognition preserves thresholds margins and unknown rejection`7.0秒（命令7.9秒）通过。测了中英ArcFace搜索、拒绝身份测验、复制、切换、五事件精度与390/768/1536布局，页面/控制台无相关错误。实际查看双语手机图、中文桌面图/首屏、英文手机首屏、中文手机角度公式。截图/tmp/aiwiki-010n-*；4323/PID12822复用，新页HTTP200，没有新增用户标签。
 
 基线fa8ca91deb470daa95ba007a0c8f262b8e43d955：3688旧文件、467旧审校/导读、444旧别名、962来源、252事件、关系/测验及137恢复原件保全；六新冻结文件、五图示依赖SHA一致。见[出版记录](research/010-face-publication.md)和[保全报告](../editorial/pending-010/preservation-010n.json)。上一姿态提交CI34176941436确认成功；本次远端CI需另查准确SHA。
+
+
+## 2026-09-07：OCR正式出版检查（010o）
+
+新增OCR双语及五事件，实际469主题/938正文/262事件；15来源，24项正式计算/双语/图示检查。类型73文件零诊断、文案/内容、938索引构建、1008HTML/2902公式链接通过；Playwright OCR组7.4秒、命令8.7秒通过。实际查看双语手机图、中文桌面图/首屏、英文手机首屏及中文手机公式。原图示生成冻结前发生IndexError，修正词条末项索引后恢复尾部，无旧冻结稿覆盖。3714旧文件、旧对象/关系/测验与137恢复文件保全，六新冻结及五图依赖校验。完整范围、来源、限制及重建命令见[出版记录](research/010-ocr-publication.md)，不等于整版完成。

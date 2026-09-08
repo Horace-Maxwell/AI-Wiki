@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ocr": ["convolution", "bidirectional-rnn", "recursion-dynamic-programming"],
   "face-recognition": ["convolution", "metric-learning", "softmax"],
   "pose-estimation": ["convolution", "backpropagation", "object-detection"],
   "segment-anything": ["vision-transformers", "mask-rcnn", "attention"],
@@ -468,6 +469,11 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ocr", "ctc"],
+  ["ocr", "lstm"],
+  ["ocr", "semantic-segmentation"],
+  ["ocr", "beam-search"],
+
   ["face-recognition", "triplet-loss"],
   ["face-recognition", "contrastive-learning"],
   ["face-recognition", "pose-estimation"],
