@@ -1,3 +1,15 @@
+# 010z：三题已通过正式本地验收，待私有出版备份
+
+2026-09-08，保全基线0a6fc033ca8c9de28edf41f7db98bbd34e2df436。tokenization、stemming-lemmatization、ngram-models正式489主题/978正文、1134来源、412Python，第10批39/50。三题19对应公式、四习题各题、8项新限定来源和12SVG；68项生产MDX检查、6项图检查，全套2030项经典检查，87类型零诊断、55Vitest、978索引构建、1048HTML/3314公式链接及3项完整双语E2E32.9秒通过。见docs/research/010-segmentation-publication.md和publication-validation-010z.json。
+
+保留18原冻结payload，不能重跑publish-segmentation-010z.py。初次登记kind算法值不属于schema，现生产仅algorithm→concept；正式测试迁移造成m局部遮蔽，改为fitted。原冻结文章和测试保持首次字节，生产测试以明确diff验证继承，不把失败藏掉；editorial/corrections/010z-registration有原日志、旧reviews和范围。旧written-only检查器不适用于这些checked冻结稿；新正式tests读取生产MDX。
+
+实际查看三题中文桌面/英文手机首屏及中文手机图，对照design/article.png；图的最初脚注越界已修并保留。原预览4323可读新n-gram页，没有新增标签，E2E独立4324。复制是clipboard桩，不声称系统权限验证。
+
+上一主提交8105187的CI34222907907最近仍in_progress且在E2E，后续只查同一句柄；等终态后再推本次main，工作分支可先备份。不能用旧提交结果替代本次出版CI。接下来完成本批余11题以及后续卷；整版仍缺511题/1022正文、200实质导读和配套深化。保持目标进行中。
+
+---
+
 # 010z稿件与数值修正已私有备份，新CI在运行
 
 main与工作分支已核实到8105187318172d674d750c605069d2169dcb9ebe，PRIVATE确认。新CI34222907907实际in_progress，记录ci-010z-drafts-dispatch.json；下轮查询同一运行，勿用34221690757旧失败代替。此交接只推工作分支，避免取消main的完整检查。
