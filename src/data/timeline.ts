@@ -12,6 +12,11 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "eigenfaces-recognition-1991": ["vision"],
+  "deepface-cvpr-2014": ["vision"],
+  "facenet-first-preprint-2015": ["vision"],
+  "arcface-first-preprint-2018": ["vision"],
+  "nist8280-demographic-effects-2019": ["vision"],
   "pose-deeppose-first-preprint-2013": ["vision"],
   "pose-hourglass-first-preprint-2016": ["vision"],
   "pose-paf-first-preprint-2016": ["vision"],
@@ -265,6 +270,12 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [1991, "eigenfaces-recognition-1991", "特征脸识别论文", "Eigenfaces for Recognition", "Turk与Pentland在Journal of Cognitive Neuroscience发表特征脸识别方法，原文承接更早的主成分人脸编码工作。", "Turk and Pentland publish eigenface recognition in the Journal of Cognitive Neuroscience, building on earlier principal-component face coding.", ["face-recognition"], ["face-eigenfaces-jcn1991"], "research"],
+  [2014, "deepface-cvpr-2014", "DeepFace的对齐与深度表示", "DeepFace alignment and deep representation", "CVPR论文结合三维正面化、局部连接层和身份分类训练；不把当年验证结果当作所有场景的性能保证。", "The CVPR paper combines3D frontalization, locally connected layers and identity-classification training; historical verification results are not universal performance guarantees.", ["face-recognition"], ["face-deepface-cvpr2014"], "research"],
+  [2015, "facenet-first-preprint-2015", "FaceNet首个预印本", "First FaceNet preprint", "2015年3月12日首版提交；使用单位嵌入与三元组目标，稿件日期与会议日期分别记录。", "First submitted12March2015, with unit embeddings and a triplet objective; submission and conference dates remain distinct.", ["face-recognition", "triplet-loss"], ["face-facenet-history"], "research", "2015-03-12"],
+  [2018, "arcface-first-preprint-2018", "ArcFace首个预印本", "First ArcFace preprint", "2018年1月23日首版提交，早于CVPR2019论文；后续期刊扩展不能混为首版内容。", "First submitted23January2018 before the CVPR2019 paper; later journal extensions are not silently attributed to the original version.", ["face-recognition"], ["face-arcface-history"], "research", "2018-01-23"],
+  [2019, "nist8280-demographic-effects-2019", "NIST人脸识别人群差异报告", "NIST demographic-effects recognition report", "2019年12月19日发布8280号报告，区分验证与识别的错误及人群差异；未建立差异成因。", "Published19December2019, report8280 distinguishes verification/identification errors and demographic differentials without establishing their causes.", ["face-recognition"], ["face-nist8280-publication", "face-nist8280-scope-metrics"], "research", "2019-12-19"],
+
   [2013, "pose-deeppose-first-preprint-2013", "DeepPose首个预印本", "First DeepPose preprint", "arXiv记录首版提交日期为2013-12-17；此条标注稿件时间，不与会议或软件发布日期混用。", "The arXiv record dates the first submission to 2013-12-17; this is a manuscript date, not a conference or software release date.", ["pose-estimation"], ["pose-deep-history"], "research", "2013-12-17"],
   [2016, "pose-hourglass-first-preprint-2016", "Stacked Hourglass首个预印本", "First Stacked Hourglass preprint", "arXiv记录首版提交日期为2016-03-22；此条标注稿件时间，不与会议或软件发布日期混用。", "The arXiv record dates the first submission to 2016-03-22; this is a manuscript date, not a conference or software release date.", ["pose-estimation"], ["pose-hour-history"], "research", "2016-03-22"],
   [2016, "pose-paf-first-preprint-2016", "PAF首个预印本", "First PAF preprint", "arXiv记录首版提交日期为2016-11-24；此条标注稿件时间，不与会议或软件发布日期混用。", "The arXiv record dates the first submission to 2016-11-24; this is a manuscript date, not a conference or software release date.", ["pose-estimation"], ["pose-paf-history"], "research", "2016-11-24"],

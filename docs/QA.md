@@ -1275,3 +1275,11 @@ DenseNet、MobileNet、EfficientNet三主题完成六篇正文；生成报告为
 Browser plugin not available；仓库Playwright静态4322组`batch-ten pose preserves coordinates association and evaluation in both languages`7.6秒（命令8.8秒）通过。中英搜索MPJPE、测验、复制、语言切换、六日期和390/768/1536布局已测，页面/控制台无相关错误。实际查看双语手机计算图、中文桌面图/首屏、英文手机首屏与中文手机PAF公式。截图/tmp/aiwiki-010m-*，不提交图像。现有4323/PID12822工作目录正确，新页HTTP200。未启动新用户标签或重启现有预览。
 
 基线b366aa8860c6d52781fa82a2f8b2a5ec09952163：3662旧文件、466旧审校/导读、443旧别名、942来源、246事件、关系/测验和137恢复原件保全；6新冻结文件、5图示依赖SHA一致。三份未冻结pose初稿加入图/元数据，旧版本保留基线；已出版旧正文未改。详见[出版记录](research/010-pose-publication.md)和[保全报告](../editorial/pending-010/preservation-010m.json)。上一SAM准确提交CI34175683954已确认成功；本次提交的CI待独立核实。
+
+## 2026-09-07：人脸识别双语出版
+
+累计468主题/936正文；新增23项正式数值/双语/图示检查通过。完整64参数CNN及48输入中心差分，归一化/角度/三元组、严格挖掘、阈值相等、验证测试分离、未知拒绝与误报分母均有检查；不把合成网络或手工评测分数当真实人脸性能。九公式、四解释答案、10限定来源完整对应。
+
+类型73文件0错误警告提示、文案/内容、最终936搜索索引构建、1006HTML/2886展示公式及内部链接通过。Browser plugin not available；Playwright组`batch-ten face recognition preserves thresholds margins and unknown rejection`7.0秒（命令7.9秒）通过。测了中英ArcFace搜索、拒绝身份测验、复制、切换、五事件精度与390/768/1536布局，页面/控制台无相关错误。实际查看双语手机图、中文桌面图/首屏、英文手机首屏、中文手机角度公式。截图/tmp/aiwiki-010n-*；4323/PID12822复用，新页HTTP200，没有新增用户标签。
+
+基线fa8ca91deb470daa95ba007a0c8f262b8e43d955：3688旧文件、467旧审校/导读、444旧别名、962来源、252事件、关系/测验及137恢复原件保全；六新冻结文件、五图示依赖SHA一致。见[出版记录](research/010-face-publication.md)和[保全报告](../editorial/pending-010/preservation-010n.json)。上一姿态提交CI34176941436确认成功；本次远端CI需另查准确SHA。
