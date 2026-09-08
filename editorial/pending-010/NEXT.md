@@ -1,3 +1,15 @@
+# 010ab：三原型及60项检查完成；010aa完整CI已成功
+
+2026-09-08，基线0b981f073acf0cde522128e2750c78a1bcf4d724。main的准确提交a8669c5c40b36c3370d38f623434672d28947a07对应CI34230174235已completed success（check/prolog均成功），完整证据ci-010aa-terminal-success.json已保存。不要再轮询这个终态运行。
+
+preflight-010ab现有word2vec.py、glove.py、fasttext.py三份完整原创NumPy程序、三组各20项检查、最终JSON输出及validation.json。60项通过，Python3.12.4/NumPy1.26.4；全部输出已在.venv逐字节重现。Word2vec全softmax/CBOW/固定SGNS，GloVe正计数半平方和及参数不唯一性，fastText字符子串/兼容哈希/重复桶/严格sum和mean梯度，均有手算和中心差分。还没有这组MDX、图、冻结或生产登记，正式492/984不变。
+
+source-evidence-010ab.md记录原论文方法与固定作者代码的实读范围，source-downloads三个010ab文件记录19项临时缓存URL/SHA。实际查看Word2vec扩展论文页3、GloVe页4（1535）、fastText子词页3（137）；另核同名fastText分类论文方法。未分发或执行上游材料。三个作者提交固定，根LICENSE身份为Apache-2.0/Apache-2.0/MIT；没有认证所有预训练权重许可。
+
+下一步写word2vec、glove、fasttext三篇完整双语MDX与四解释习题，再从MDX执行全部计算。重点保留0.75与0.5负采样、跳过与重抽、论文sum与库mean/梯度缩放、GloVe半系数/xmax教学值的区别；不把优化目标下降称作语义表现。fastText需说明监督分类另一用途，Huffman复杂度按正确平均/最坏口径展开。资料、独立原型和文案研究起点都已在仓库，不需重读全部上游。整版仍缺508题/1016正文、200实质论文导读及配套深化。
+
+---
+
 # 010aa已推私有main；新准确CI34230174235运行中，开始010ab发现
 
 a8669c5c40b36c3370d38f623434672d28947a07已核对同步至PRIVATE main与codex/radiance-fields。新CI34230174235实际in_progress，句柄和准确headSha见ci-010aa-dispatch.json。后续查询同一运行；不要轮询旧34224693550，不把本地验收或旧成功当作本提交完整CI成功。交接记录只推工作分支，避免取消正在进行的main CI。
