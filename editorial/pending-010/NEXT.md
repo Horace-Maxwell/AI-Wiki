@@ -1,3 +1,15 @@
+# 010aa：三原型及56项检查已完成；010z完整CI成功
+
+2026-09-08，基线b04256c3404276dfc5c05d89fbd25f698e981d0e。上一main51a30cef0111c5b57fc0c5710a54c2b66b6f0470的CI34224693550已terminal success，保存ci-010z-publication-terminal-success.json；不要再轮询或拿它替代将来的提交。
+
+smoothing-language-models、bag-of-words、tf-idf的三个完整标准库原型、最终完整JSON输出、56项检查与哈希在preflight-010aa。词袋18项，TF-IDF18项，平滑20项；保留fsum溢出异常与Fraction截断零导致float的初次失败，修复后不放宽测试。平滑用12句/36事件/12bigram类型/9词表，Stupid Backoff质量61/45而拒绝概率PP；KN四种折扣的边缘概率精确相符。词袋小CSR27项对稠密24单元，不作内存节省假主张。TF-IDF具名公式、零向量、参考集变化各自明确。
+
+source-evidence-010aa.md与source-downloads-010aa.json记录固定scikit-learn1.7.2文档/实现片段、IR向量公式和1998TR的限定阅读及PDF页13—17核图；上游文件不分发。研究总览docs/research/010-text-features-preflight.md。没有本组三题正文或冻结，正式仍489/978、1134来源、412Python，第10批39/50。
+
+下一步写三篇完整双语MDX与metadata、四解释习题各题，再直接执行MDX、图与审校。冻结前核真实kind schema和正式测试演练，避免重复010z准备错误。原型与资料先私有工作分支备份，main保留已成功的出版SHA；完整目标仍缺511题/1022正文、200实质导读和配套深化，继续推进。
+
+---
+
 # 010z已进入私有main，新准确CI34224693550在运行
 
 main与工作分支已核实51a30cef0111c5b57fc0c5710a54c2b66b6f0470，PRIVATE确认；出版、纠错及下一组发现记录均已备份。新CI34224693550实际in_progress，保存ci-010z-publication-dispatch.json；后续查同一运行，不再把旧34222907907当活跃。当前交接只推工作分支，避免取消完整CI。
