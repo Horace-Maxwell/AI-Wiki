@@ -1,3 +1,13 @@
+# 010z本地出版已备份；旧CI终态搜索断言已修正，准备推主分支
+
+bad3544fbd21a3c41b5f188a7a835cb1af1e04e8已推私有工作分支，三题489/978完整本地验收与全部保全证据在仓库。上一main8105187的CI34222907907已terminal failure：127项E2E通过，1项把未知查询链接数量固定40而实际0。不可继续等待为运行中。新修正只让原查询UI路径/顺序与同页真实Pagefind前40目标严格一致，保留引号空查询、键盘及存储失败检查，1项2.1秒本地通过、87类型零诊断，未改搜索组件或索引。详见../corrections/010z-search-result-contract，旧失败保留。
+
+下一步将本次修正与此前出版快进备份至private main/工作分支，记录新准确CI句柄，不能拿旧失败或单项本地通过当新提交CI成功。正式489主题/978正文、1134来源、412Python，第10批39/50；完整仍缺511题/1022正文、200实质导读与配套深化。
+
+下一组smoothing-language-models、bag-of-words、tf-idf已做限定来源读取，discovery-010aa.json保存范围与缺口。尤其MSR落地页标1996，但链接PDF实际TR-10-98封面August1998、内页July24,1998；ACL1996记录另存入口，不能混淆版本。SLP缓存§3.6.3—3.6.4已读插值与非规范化Stupid Backoff，IR书读词袋/df/TF-IDF；没有下一组程序或正文，不增加计数。
+
+---
+
 # 010z：三题已通过正式本地验收，待私有出版备份
 
 2026-09-08，保全基线0a6fc033ca8c9de28edf41f7db98bbd34e2df436。tokenization、stemming-lemmatization、ngram-models正式489主题/978正文、1134来源、412Python，第10批39/50。三题19对应公式、四习题各题、8项新限定来源和12SVG；68项生产MDX检查、6项图检查，全套2030项经典检查，87类型零诊断、55Vitest、978索引构建、1048HTML/3314公式链接及3项完整双语E2E32.9秒通过。见docs/research/010-segmentation-publication.md和publication-validation-010z.json。

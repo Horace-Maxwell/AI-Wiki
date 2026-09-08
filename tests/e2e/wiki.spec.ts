@@ -3003,21 +3003,32 @@ test('English full text, empty searches, keyboard close, and storage failure', a
   await page.getByRole('button', { name: 'Search encyclopedia' }).click();
   await page.getByRole('textbox', { name: 'Search query' }).fill('decrease-key');
   await expect(page.locator('.search-results')).toContainText('A* search');
-  await page.getByRole('textbox', { name: 'Search query' }).fill('no-such-topic-827442');
-  // Pagefind intentionally falls back to an indexed prefix for an unknown word.
-  // Keep that behavior covered, then test a truly absent phrase without changing its text.
-  await expect(page.locator('.search-results a')).toHaveCount(40);
+  const rawQuery = 'no-such-topic-827442';
+  await page.getByRole('textbox', { name: 'Search query' }).fill(rawQuery);
+  // The result set belongs to this built index, not a historical count of40.
+  // Query the real public engine and require the UI's first page to preserve
+  // those exact targets and their order, including a legitimately empty set.
+  const indexedTargets = await page.evaluate(async query => {
+    const url = '/pagefind/pagefind.js';
+    const engine = await import(/* @vite-ignore */ url);
+    const result = await engine.search(query);
+    const pages = await Promise.all(result.results.slice(0, 40).map((row: { data: () => Promise<{ url: string }> }) => row.data()));
+    return pages.map((row: { url: string }) => new URL(row.url, location.origin).pathname);
+  }, rawQuery);
+  await expect(page.getByRole('textbox', { name: 'Search query' })).toHaveValue(rawQuery);
   await expect(page.locator('.search-results')).toHaveAttribute('aria-busy', 'false');
+  await expect.poll(() => page.locator('.search-results a').evaluateAll(nodes => nodes.map(node => new URL((node as HTMLAnchorElement).href).pathname))).toEqual(indexedTargets);
+  await expect(page.locator('.search-dialog')).not.toContainText('Full-text search failed.');
   await page.getByRole('textbox', { name: 'Search query' }).fill('"no-such-topic-827442"');
   await expect(page.locator('.search-results')).toContainText('No matches');
   await expect(page.locator('.search-results')).toContainText('No matches. Try a synonym or acronym.');
   await expect(page.locator('.search-results a')).toHaveCount(0);
   await expect(page.locator('.search-results')).toHaveAttribute('aria-busy', 'false');
   await expect(page.locator('.search-dialog')).toContainText('Wrap the whole query in double quotes for a phrase match.');
-  await page.locator('.search-dialog').screenshot({ path: '/tmp/aiwiki-010y-search-empty-desktop.png' });
+  await page.locator('.search-dialog').screenshot({ path: '/tmp/aiwiki-010z-search-contract-desktop.png' });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.locator('.search-dialog').screenshot({ path: '/tmp/aiwiki-010y-search-empty-mobile.png' });
+  await page.locator('.search-dialog').screenshot({ path: '/tmp/aiwiki-010z-search-contract-mobile.png' });
   await page.setViewportSize({ width: 1536, height: 1024 });
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).not.toBeVisible();
