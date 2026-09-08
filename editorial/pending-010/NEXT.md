@@ -1,3 +1,17 @@
+# 续做：目标跟踪完整双语、四计算图与28项检查通过
+
+分支codex/object-tracking，基线ee358dce5b34f8ada674a6a6f2a1c98fdbf9348e。正式仍472主题/944正文/1024来源/278事件/395Python程序，第10批22/50。上一视频/动作8dd2c477054e09835521ade1dae342ff7e4fe87e的CI34182734244已实际确认completed/success。
+
+完整初稿位于object-tracking/en.mdx、zh.mdx，metadata.json与sources.json同目录。每语12展示公式、342行完整程序/真实输出、四解释答案、22限定来源，七拟增事件。新增MOTR/CoTracker方法范围及HOTA出版社日期单独保存在source-evidence-010r-supplement.json，不覆盖旧证据。两MDX带图编译、24KaTeX公式及新稿定向套话扫描通过。
+
+preflight-010r/test_tracking_drafts.py直接执行正文代码，包含22数值+6双语/输出/元数据/事件/范围/图示，共28项0.070秒通过。draft-validation.json绑定十一文件；初始validation、validation-v2及audit-core-v1不改。scripts/render-tracking-example.py生成双语桌面/手机四SVG与data.json，数值来自正文；已用实际Chrome同源img查看四图，PNG/OCR补核标签，不能把OCR误读的数字当成结果。现有4323预览复用，未开新用户标签。
+
+失败已在研究记录说明：检查器先漏remark-math；英文正文集合花括号又触发MDX，改为等义文字；JSON列表/元组直接比较导致图示测试失败，改为结构和容差比较；about:blank本地img解码失败，同源页面成功。不得重跑/private/tmp/aiwiki-write-tracking-draft.py覆盖修改后的稿件。
+
+下一步正式测试副本/六文件冻结/审校，按ID去重合入22来源与七事件、别名/导读/测验/关系，再跑类型、文案、内容、最终构建、静态链接、整篇双语浏览器与保全后出版。当前written，不是checked；正式源文件尚未创建，完整流程验收未做。仍缺528主题、22事件、200篇实质论文导读和配套深化/整版验收。下一题depth-estimation可与stereo-vision共用研究，尚未开始。
+
+---
+
 # 续做：目标跟踪研究与22项计算预检完成
 
 基线8dd2c477054e09835521ade1dae342ff7e4fe87e，分支codex/object-tracking。正式仍472主题/944正文/1024来源/278事件/395Python示例，第10批22/50；目标跟踪尚未写双语正文，不计入正式数量。上一视频/动作提交的CI34182734244已按准确headSha查询，最近状态in_progress，不能写成功。
