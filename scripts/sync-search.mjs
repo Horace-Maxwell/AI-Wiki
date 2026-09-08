@@ -3,3 +3,6 @@ import { cpSync, mkdirSync, rmSync } from 'node:fs';
 rmSync('public/pagefind', { recursive: true, force: true });
 mkdirSync('public/pagefind', { recursive: true });
 cpSync('dist/pagefind', 'public/pagefind', { recursive: true });
+
+rmSync('public/han-search', { recursive: true, force: true });
+cpSync('dist/han-search', 'public/han-search', { recursive: true });

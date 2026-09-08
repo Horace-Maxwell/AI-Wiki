@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "word2vec": ["bag-of-words", "softmax", "binary-cross-entropy", "gradient-checking"],
+  "glove": ["bag-of-words", "matrix-multiplication", "gradient-checking"],
+  "fasttext": ["word2vec", "tokenization", "gradient-checking"],
+
   "bag-of-words": ["python-ai", "tokenization", "scalars-vectors"],
   "tf-idf": ["bag-of-words", "norms"],
   "smoothing-language-models": ["ngram-models", "conditional-probability", "entropy"],
@@ -497,6 +501,18 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["word2vec", "glove"],
+  ["word2vec", "fasttext"],
+  ["word2vec", "contextual-embeddings"],
+  ["word2vec", "embedding-evaluation"],
+  ["glove", "tf-idf"],
+  ["glove", "embedding-evaluation"],
+  ["glove", "svd"],
+  ["fasttext", "bag-of-words"],
+  ["fasttext", "text-normalization"],
+  ["fasttext", "contextual-embeddings"],
+  ["fasttext", "embedding-evaluation"],
+
   ["bag-of-words", "nlp-overview"],
   ["bag-of-words", "ngram-models"],
   ["bag-of-words", "tf-idf"],

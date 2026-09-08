@@ -1,3 +1,15 @@
+# 010ab：495主题/990篇本地验收通过，待私有备份
+
+2026-09-08，保全基线1a5894aa8d6883670eddbdd6af1792236db25816。word2vec、glove、fasttext三题已正式登记，25组对应公式、四解释习题每题、13来源和12计算图。95项正式检查、2215项算法、60项Vitest、99文件类型、990索引页/1060HTML/3410公式及8项相关E2E36.7秒通过。当前1156来源、418Python，第10批45/50。
+
+publish-word-vectors-010ab.py已经apply，禁止重跑。18原冻结payload保留；fastText生产别名去掉大小写重复项，原metadata/冻结测试不改，现行正式测试用editorial/corrections/010ab-aliases精确diff绑定。以后冻结前运行scripts/check-draft-aliases.mjs；旧010ab metadata会如实报重复，不能用新检查器覆盖旧证据。publication-input/stage报告反映初次登记，当前报告和纠错范围另见publication-validation-010ab.json。
+
+全站搜索原“掩码”遗漏已修复：增加从最终HTML生成的分片汉字位置索引，只在纯汉字或相应引号短语查询时按需加载。保留Pagefind及原字段过滤，支持缓存/重试/旧请求隔离。详见docs/research/010-chinese-substring-search.md。共享搜索变动需要准确提交的完整远端CI，旧a8669c5的CI34230174235终态成功不能代替，勿再轮询旧运行。
+
+下一步核实并备份私有main和工作分支、保存准确新CI句柄；随后完成第10批余五题contextual-embeddings、part-of-speech、named-entity-recognition、dependency-parsing、constituency-parsing的原资料研究与实质双语正文。目前这五题未写。原目标仍缺505题/1010篇和200篇实质导读，以及配套深化；预览4323，测试4324。
+
+---
+
 # 010ab：六篇双语稿与当前证据已核对，下一步计算图
 
 2026-09-08；基线20804c2327d0d1bcc1074d664f4c7936a06e9d36。word2vec、glove、fasttext完整双语稿在drafts-010ab，共25组显示公式、四解释习题每题、13项来源。81项MDX程序/数学/结构检查及六稿真实schema、MDX/KaTeX通过；当前报告文件指纹已逐项比对。fastText与schema采用带current后缀的报告，旧报告保留；精确路径见drafts-010ab/README.md。

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createHanSearch, isHanQuery } from '../lib/han-search';
 import type { Locale } from '../lib/types';
 type Entry = {
   id: string;
@@ -45,7 +46,8 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
     engine = useRef<SearchEngine | undefined>(undefined),
     generation = useRef(0),
     previousSearch = useRef(''),
-    pageCache = useRef(new Map<string, Promise<SearchPage>>());
+    pageCache = useRef(new Map<string, Promise<SearchPage>>()),
+    hanSearch = useRef<ReturnType<typeof createHanSearch> | undefined>(undefined);
   useEffect(() => {
     let alive = true;
     async function open() {
@@ -121,11 +123,21 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
       setHasMore(direct.length > limit);
     }
     setFullTextFailed(false);
-    if (!q || !engine.current) { setSearching(false); return; }
+    const useHan = locale === 'zh' && isHanQuery(q);
+    if (!q || (!engine.current && !useHan)) { setSearching(false); return; }
     setSearching(true);
     const timer = setTimeout(async () => {
       try {
-        const results = await engine.current!.search(q);
+        hanSearch.current ??= createHanSearch();
+        const [indexed, han] = await Promise.allSettled([
+          engine.current ? engine.current.search(q) : Promise.resolve({ results: [] }),
+          useHan ? hanSearch.current(q) : Promise.resolve([]),
+        ]);
+        if (generation.current !== token) return;
+        const partialFailure = indexed.status === 'rejected' || han.status === 'rejected';
+        setFullTextFailed(partialFailure);
+        const results = indexed.status === 'fulfilled' ? indexed.value : { results: [] };
+        const hanIds = new Set(han.status === 'fulfilled' ? han.value : []);
         if (generation.current !== token) return;
         const pages = await Promise.all(results.results.slice(0, limit).map((r) => {
           const cached = pageCache.current.get(r.id);
@@ -143,9 +155,10 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
           const e = byHref.get(new URL(p.url, window.location.origin).pathname);
           return e && filter(e) ? [e] : [];
         });
-        const all = new Map([...direct, ...full].map((e) => [e.id, e]));
+        const exactHan = entries.filter(e => e.available && filter(e) && hanIds.has(e.id));
+        const all = new Map([...direct, ...full, ...exactHan].map((e) => [e.id, e]));
         setMatches([...all.values()].slice(0, limit));
-        setHasMore(results.results.length > limit || all.size > limit);
+        setHasMore(partialFailure || results.results.length > limit || all.size > limit);
       } catch {
         if (generation.current === token) { setFullTextFailed(true); setHasMore(true); }
       } finally {
