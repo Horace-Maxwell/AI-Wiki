@@ -1347,3 +1347,7 @@ Browser plugin not available；最终Playwright两组各7.5秒、命令11.6秒�
 首次来源检查拦截排版误改的FoundationStereo URL，恢复后通过。初次内容检查拒绝scripts路径的review依赖，按原契约保留五产物依赖，生成器指纹另存，不放宽校验器。初次链接检查发现中文18处裸粗体，准确改为strong并保留原稿；初次交互通过不能代替当时失败的静态检查。复读时补足立体极点退化条件和共面推导，以非校正相机直接计算Fp残差在1e−12以内。两项冻结后修正分别有原件、前后SHA和原审校，未刷新十二冻结文件。
 
 完整研究、来源和修正见[出版记录](research/010-depth-stereo-publication.md)。3871个旧文件、473旧审校/导读、450旧别名、1046来源、285事件、关系/测验/原E2E及137恢复原件保全；十二冻结、十图依赖、独立生成器绑定和纠错链逐项核对，见[保全报告](../editorial/pending-010/preservation-010s.json)。可重跑验证器在editorial/pending-010/tools/verify-010s.py。本次提交的远端CI须按实际新SHA另核，不能复用上一66b0fda的成功。
+
+## 2026-09-08：元指导要求对照表
+
+新增 R01—R19 原方案要求对照及指定配套范围，注册为第 22 份规范。AI 核读规则归属、原要求和证据边界；npm run validate:guidance 通过（22 文件、154 本地链接、命令与目标），npm run test:guidance 四项通过。逐文件 SHA 与范围见 editorial/checkpoints/2026-09-08-governance-traceability/verification.json。未改生产内容，不重建网站或重复全套算法测试；这不代表整版验收。私有可见性实际核实为 PRIVATE。上一出版提交 82cc4a1 的 CI 34189587883 确认成功，新规范提交的远端状态需另查。

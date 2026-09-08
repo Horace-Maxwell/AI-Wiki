@@ -1,3 +1,13 @@
+# 元指导对照表已补齐；上一出版 CI 已确认成功
+
+2026-09-08：规范现为 22 份，新增 docs/governance/REQUIREMENTS.md，将原方案要求按 R01—R19 对应到执行规范与验收证据。规范检查 22 文件/154 本地链接及 4 项回归通过；指纹与实际检查范围见 editorial/checkpoints/2026-09-08-governance-traceability/verification.json。内容数量与生产文件不变。
+
+上一出版提交 82cc4a1134422dae631cea5f14013973552cb8e3 的 CI 34189587883 本次已实际核实 completed/success，终态见 ci-010s-terminal.json；下文 in_progress 是旧观察，不能用于新提交的 CI 声明。
+
+当前分支 codex/sfm-point-clouds，preflight-010t 中已有未跟踪的 SfM 准备程序、测试和输出，本次只处理规范，保留这些文件，不宣称本轮重新运行或审校。后续继续前核读并保存其研究与验证范围；不能按下文旧“尚未开始”记录覆盖它们。规范提交只包含明确列出的规范和检查记录。
+
+---
+
 # 最新发布与CI定位
 
 主分支与私有远端已核实为82cc4a1134422dae631cea5f14013973552cb8e3。新CI34189587883已实际观察到in_progress；继续查询同一运行，不能拿旧成功或本快照代替实时终态。派发记录见ci-010s-dispatch.json。工作区出版内容与保全已检查，下一步SfM/点云研究尚未开始。
