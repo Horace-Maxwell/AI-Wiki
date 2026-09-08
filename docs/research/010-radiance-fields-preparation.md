@@ -1,5 +1,7 @@
 # NeRF 与三维高斯表示：第 10 批准备
 
+以下是初稿准备时的历史范围。NeRF 后续出版、第四项日期来源及中文标记修正见 [出版记录](010-nerf-publication.md)；本记录不追溯改写为当时已完成出版。
+
 2026-09-08，基线 `1cb95b369fbca23f905b30ed7bb6759dfa43dbef`，分支 `codex/radiance-fields`。NeRF 两语完整初稿位于 `editorial/pending-010/nerf/`，仍为 written，未冻结、未注册生产内容、未晋升 checked。本增量不增加正式文章或论文导读计数。三维高斯表示尚无本组教学程序或双语稿。
 
 ## 来源与教学分工

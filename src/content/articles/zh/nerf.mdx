@@ -1,0 +1,448 @@
+---
+{"topic":"nerf","locale":"zh","title":"神经辐射场：从带位姿的照片中学出新视角","description":"推导可见性、逆累计采样与完整梯度，训练两个小型辐射网络，并用未见相机位姿评估。","kind":"concept","level":"advanced","sources":["radiance-nerf-paper","radiance-nerf-helpers","radiance-nerf-renderer","radiance-nerf-history"],"version":1,"review":"checked","reviewedAt":"2026-09-08","reviewMethod":"Codex single-AI-author technical check: scoped original paper and pinned official code; complete NumPy coarse/fine training, 13 matching display equations, four explained bilingual exercises, actual outputs and held-out evaluation. Formal suite executes production MDX; final static-site checks recorded separately. Original figures checked in an isolated responsive harness with four fonts. Not human peer review or an original NeRF benchmark reproduction.","reviewRecord":"nerf"}
+---
+
+<h2 id="intuition">只有照片，怎样绕到物体旁边看？</h2>
+
+手里有同一件小物体的四张照片。把虚拟相机移到两张照片之间，近处应该挡住远处，反光的位置也可能改变。把两张图逐渐淡入淡出，通常得不到这样的几何关系。<strong>神经辐射场（NeRF）</strong>换了一种做法：拟合一个接受空间位置与观察方向的函数，再沿相机射线渲染这个函数。原方法针对每个场景，用带相机位姿的照片单独优化表示；它不是文生图模型，也不默认具备从一张照片推断新物体形状的能力。[论文第 3—5 节][paper]
+
+可以先想象射线上的几层半透明彩色薄片。前层贡献一部分颜色，让剩余部分穿过去；后层只有在前面没有完全遮住它时才可见。NeRF 在连续查询位置预测这些“薄片”需要的量，再把它们合成为一个像素。训练要求合成像素接近照片，模型没有直接拿到每个三维位置的正确密度。
+
+因此，训练之前先回答两个问题：<strong>相机在哪里？照片究竟约束了哪些东西？</strong>训练图看起来不错，不代表隐藏几何正确。如果所有照片都只拍到正面，许多不同的背面形状都可能解释这些观测。
+
+本例从四个已知相机位姿学习两个合成的彩色密度团，另留两个位姿做评估。两个小网络的密度分支与颜色分支都会训练，梯度全部用 NumPy 手写。无需下载数据集或使用 GPU，就能检查完整计算。实验只能说明这个教学流程在所述任务上有效，不是原论文架构、数据或分数的复现。
+
+<figure>
+<picture><source media="(max-width: 600px)" srcSet="/examples/vision/nerf/zh-mobile.svg" /><img src="/examples/vision/nerf/zh.svg" alt="实际合成目标与留出位姿预测；曲线显示随机训练损失。合成权重来自双层颜色计算。" loading="lazy" /></picture>
+<figcaption>实际合成目标与留出位姿预测；曲线显示随机训练损失。合成权重来自双层颜色计算。</figcaption>
+</figure>
+
+<h2 id="theory">一个像素，是沿射线按顺序积分的结果</h2>
+
+### 坐标、密度与方向相关的颜色
+
+相机射线及其单位观察方向写为：
+
+$$
+\mathbf r(t)=\mathbf o+t\mathbf d,\qquad
+\widehat{\mathbf d}=\mathbf d/\|\mathbf d\|,\quad \mathbf d\ne\mathbf0.
+$$
+
+起点、方向与场使用同一个世界坐标系；相机内参决定哪个像素对应哪条射线。程序直接构造朝向原点的相机射线，图像行号向下增长，没有导入 COLMAP 或 OpenGL 矩阵。接入外部位姿时，必须明确转换世界到相机、相机到世界以及坐标轴约定，否则优化器可能一直在拟合错误射线。位姿与尺度歧义见[运动恢复结构](/zh/wiki/structure-from-motion/)。
+
+场的密度只依赖位置，RGB 颜色还依赖方向：
+
+$$
+F_\theta(\mathbf x,\widehat{\mathbf d})=
+\bigl(\sigma_\theta(\mathbf x),\mathbf c_\theta(\mathbf x,\widehat{\mathbf d})\bigr),
+\qquad \sigma\ge0.
+$$
+
+在选定的坐标尺度下，密度的单位是长度的倒数；它不是一个上限为 1 的不透明概率。颜色随方向变化，可以表示观察角度改变时的外观变化。这种分工鼓励不同视角共享几何，但并没有强制实现完整的物理材质与光照模型。[论文第 3 节][paper]
+
+下面的积分先假定方向是单位向量，因此 t 表示距离。本例采用有限区间和显式背景色：
+
+$$
+T(t)=\exp\!\left[-\int_{t_n}^{t}\sigma(\mathbf r(s))\,ds\right],\qquad
+\mathbf C=\int_{t_n}^{t_f}T(t)\sigma(\mathbf r(t))\mathbf c(\mathbf r(t),\widehat{\mathbf d})\,dt
++T(t_f)\mathbf c_{\rm bg}.
+$$
+
+T 表示穿过前面所有密度后剩下的比例。背景项接住穿完整个有限区间的部分。论文展示的积分给出体积贡献；这里显式保留有限背景，是教学模型的约定。方向没有归一化时，计算衰减之前要把参数区间乘以方向长度。[论文第 4 节][paper] [固定版本渲染代码的距离转换][render]
+
+### 从密度算出像素
+
+把每个有序小区间内的场近似为常量，令 delta 表示物理宽度。对常量密度积分，得到：
+
+$$
+\tau_i=\sigma_i\delta_i,\qquad \alpha_i=1-e^{-\tau_i},\qquad
+T_i=e^{-\sum_{j<i}\tau_j},\qquad w_i=T_i\alpha_i.
+$$
+
+Alpha 是这一小区间的不透明度，sigma 是密度。密度不变而宽度加倍，不透明度也会增加。合成公式及其守恒关系是：
+
+$$
+\widehat{\mathbf C}=\sum_{i=1}^{N}w_i\mathbf c_i+T_{\rm end}\mathbf c_{\rm bg},
+\qquad T_{\rm end}=e^{-\sum_i\tau_i},\qquad
+\sum_i w_i+T_{\rm end}=1.
+$$
+
+守恒关系可以逐项相消：每个权重，恰好等于进入该区间之前的透射比例减去离开之后的透射比例。光学厚度非负时该关系成立，代码计算允许浮点误差。本实现用 `-expm1(-tau)` 避免相减丢失很小的不透明度，也不靠除以剩余透射比例来处理不透明前层。
+
+假设前层是红色、后层是蓝色，两层不透明度都是 1/2。对应权重为 1/2 和 1/4，白色背景占剩下的 1/4，合成 RGB 为 (0.75, 0.25, 0.50)。交换前后顺序，结果变成 (0.50, 0.25, 0.75)。颜色相加可以交换顺序，沿射线的可见性不能。[Alpha 求积见论文公式 3][paper]
+
+### 为什么先编码坐标？
+
+本网络接收原始坐标和正弦特征。对一个标量坐标，我们使用：
+
+$$
+\widetilde\gamma_L(p)=
+[p,\sin(\pi p),\cos(\pi p),\ldots,
+\sin(2^{L-1}\pi p),\cos(2^{L-1}\pi p)].
+$$
+
+三个坐标合起来的维度是 3+6L。正弦提供变化更快的输入特征，但不会创造新观测，也不能保证隐藏表面正确；它的意义还取决于坐标尺度。原论文公式的频率带有 pi，展示的编码不含原始坐标；固定版本代码则包含原始输入，频率使用不带 pi 的二次幂。上面是本例明确采用的约定，不是其中任一版本的逐值复现。[论文第 5.1 节][paper] [编码实现][helpers]
+
+本例的两个共享隐藏层宽度均为 12，使用 tanh，密度输出用 softplus，RGB 输出用 sigmoid。密度分支看不到方向编码；颜色分支把空间特征与方向编码拼起来。位置 L=2、方向 L=1 时，一个网络的可训练标量数为：
+
+$$
+(15\cdot12+12)+(12\cdot12+12)+(12+1)+((12+9)\cdot3+3)=427
+$$
+
+两个网络彼此独立，合计 854 个参数。原模型采用大得多的 ReLU 网络；固定代码的颜色分支含一个隐藏层。不能把这些大模型配置理解成本教学例子的实际配置。[论文第 3 节][paper] [网络构造][helpers]
+
+### 粗采样告诉细采样：哪里更值得算？
+
+训练时，把区间分成 N 个等宽桶，每桶随机取一个查询点；评估时取桶中点。为了覆盖有限积分区间，本例把排序后相邻查询点的中点作为内部边界，并用近远界封住两端：
+
+$$
+e_0=t_n,\quad e_N=t_f,\quad e_i=(t_i+t_{i+1})/2\ (1\le i<N),
+\qquad \delta_i=(e_i-e_{i-1})\|\mathbf d\|.
+$$
+
+这样能覆盖整个区间。固定版本原渲染器使用相邻采样距离，并在最后加上 1e10 的区间；两种规则的边界行为不同。特别是，极长末端区间会让很小的正末端密度也接近完全不透明。[固定渲染器][render]
+
+粗网络的可见性权重用来定义小区间上的提议分布。加入平滑量后，各桶的概率质量和累计质量为：
+
+$$
+p_i=\frac{w_i+\varepsilon}{\sum_j(w_j+\varepsilon)},\qquad
+q_i=\sum_{j\le i}p_j,\qquad \varepsilon=10^{-5},\quad q_0=0.
+$$
+
+这里 p 是每桶的概率质量，不是单位距离上的概率密度。选中桶之后，对线性累计分布求逆：
+
+$$
+t=e_{i-1}+\frac{u-q_{i-1}}{q_i-q_{i-1}}(e_i-e_{i-1}),
+\qquad q_{i-1}\le u<q_i.
+$$
+
+本例在确定性评估中采用中点分位数。权重全为零时，每桶得到相同的<strong>概率质量</strong>；桶宽不同时，并不等于沿物理距离均匀采样。原辅助函数在确定性模式下使用包含两端的分位数，调用处还排除了两端权重。本例使用完整小区间提议，是另一种明确的边界选择。[论文第 5.2 节][paper] [提议函数][helpers] [调用处][render]
+
+把 12 个粗查询点与 12 个新查询点合并排序，细网络在全部 24 点上求值。这是在非均匀网格上求积，不是把每个颜色都乘以 1/p 的独立重要性估计。粗细网络各自得到一个图像损失：
+
+$$
+\mathcal L=\frac{1}{3B}\sum_{r=1}^{B}
+\left(\|\widehat{\mathbf C}_c(r)-\mathbf C(r)\|_2^2+
+\|\widehat{\mathbf C}_f(r)-\mathbf C(r)\|_2^2\right).
+$$
+
+这里取均值，与论文求和形式相差常数。反向传播时固定提议位置，细网络损失不会穿过逆累计分布去更新粗网络；粗网络依靠自己的 RGB 损失学习。原调用处也停止了提议采样梯度。[论文第 5.2—5.3 节][paper] [调用处][render]
+
+### 穿过可见性计算的稳定梯度
+
+令某个区间后面的 S 表示：它后方全部内容连同背景的颜色，尚未乘以前面区间的衰减。可以从后往前计算：
+
+$$
+\mathbf S_{N+1}=\mathbf c_{\rm bg},\qquad
+\mathbf S_i=\alpha_i\mathbf c_i+(1-\alpha_i)\mathbf S_{i+1}.
+$$
+
+对于上游 RGB 梯度 g，改变一个区间的不透明度，相当于用该区间自身颜色替换一部分后方颜色，因此：
+
+$$
+\frac{\partial\mathcal L}{\partial\alpha_i}
+=T_i\,\mathbf g^T(\mathbf c_i-\mathbf S_{i+1}),\qquad
+\frac{\partial\mathcal L}{\partial\sigma_i}
+=\delta_i e^{-\tau_i}\frac{\partial\mathcal L}{\partial\alpha_i},\qquad
+\frac{\partial\mathcal L}{\partial\mathbf c_i}=w_i\mathbf g.
+$$
+
+这个导数解释了密度为什么不总是越大越好：只有替换后方颜色能改善像素时，增加不透明度才有帮助。它也避免在不透明采样处除以 1-alpha。随后用场的链式法则更新两个隐藏层和两个输出分支，原理见[反向传播](/zh/wiki/backpropagation/)。
+
+<h2 id="implementation">把整个小型场训练起来</h2>
+
+将下面的完整程序保存为 `nerf.py`，在 Python 3.12 与 NumPy 1.26.4 环境运行。程序用每条射线 256 点的积分生成解析双密度团的目标图像。训练只读取生成的 RGB 像素与相机射线，不读取查询点的解析密度或颜色标签。目标生成器与学习器共享经过测试的合成函数，所以这是受控的实现练习，不是与独立物理渲染器的比较。
+
+每张图为 6×6 像素。训练相机角度为 0、1.7、3.4、5.1 弧度，留出角度为 0.8、4.2；相机高度、半径、近远界和白色背景固定。共做 180 次 Adam 更新，每步抽取 48 条训练射线，学习率 0.01，beta 为 0.9 与 0.999，epsilon 为 1e-8。种子已固定在代码中，不优化相机，也不做场景归一化。
+
+令 H 为隐藏宽度，Dₓ 为位置编码维度，D_d 为方向编码维度。对于 B 条射线，这个双隐藏层网络每点计算成本为 O(H²+DₓH+(H+D_d)·3)。分层求值需要 B·N_c 次粗网络查询和 B·(N_c+N_f) 次细网络查询，另有 O(B(N_c+N_f) log(N_c+N_f)) 的排序。反向传播保存的激活量随查询数与隐藏宽度增长。即使场景表示很紧凑，渲染大图仍要查询许多点；分块能减少峰值内存，但不会减少总查询次数。
+
+```python
+"""Original tiny NeRF-style scene learner with complete NumPy gradients.
+
+Two small networks, unit-direction color conditioning, finite ray intervals,
+stratified coarse samples, inverse-CDF fine samples with stopped proposal
+feedback. Midpoint cell boundaries cover the full near/far interval; this differs
+from the original NeRF implementation's terminal 1e10 interval. Not a benchmark.
+"""
+import json
+import numpy as np
+
+
+def finite(value,shape=None):
+    a=np.asarray(value,dtype=float)
+    if not np.isfinite(a).all() or (shape is not None and a.shape!=shape):
+        raise ValueError('Finite values with matching shapes required')
+    return a
+
+
+def integer(n,minimum=1,maximum=10000):
+    if isinstance(n,(bool,np.bool_)) or not isinstance(n,(int,np.integer)) or not minimum<=n<=maximum:
+        raise ValueError('Integer count outside the supported range')
+    return int(n)
+
+
+def sigmoid(x):
+    z=np.exp(-np.abs(x));return np.where(x>=0,1/(1+z),z/(1+z))
+
+
+def unit_vectors(d):
+    d=finite(d)
+    if d.ndim!=2 or d.shape[1]!=3:raise ValueError('N by 3 directions required')
+    length=np.linalg.norm(d,axis=1,keepdims=True)
+    if not np.isfinite(length).all() or np.any(length<1e-12):raise ValueError('Finite nonzero direction lengths required')
+    return d/length,length
+
+
+def encode(x,levels):
+    x=finite(x);levels=integer(levels,0,12)
+    if x.ndim!=2 or x.shape[1]!=3:raise ValueError('N by 3 coordinates required')
+    frequencies=np.pi*2.**np.arange(levels)
+    output=[x]
+    for f in frequencies:output.extend([np.sin(f*x),np.cos(f*x)])
+    return np.concatenate(output,axis=1),(x,frequencies)
+
+
+def encode_vjp(upstream,cache):
+    x,frequencies=cache;upstream=finite(upstream,(len(x),3+6*len(frequencies)));dx=upstream[:,:3].copy()
+    for i,f in enumerate(frequencies):
+        start=3+6*i;dx+=f*(upstream[:,start:start+3]*np.cos(f*x)-upstream[:,start+3:start+6]*np.sin(f*x))
+    return dx
+
+
+def initialize(hidden=12,position_levels=2,direction_levels=1,seed=1):
+    h=integer(hidden,1,128);lx=integer(position_levels,0,12);ld=integer(direction_levels,0,12);rng=np.random.default_rng(seed)
+    return {'w1':rng.normal(0,.3,(3+6*lx,h)),'b1':np.zeros(h),'w2':rng.normal(0,.3,(h,h)),'b2':np.zeros(h),
+            'ws':rng.normal(0,.15,h),'bs':np.array(-.7),'wc':rng.normal(0,.2,(h+3+6*ld,3)),'bc':np.zeros(3)}
+
+
+def field(x,d,p):
+    x=finite(x);direction,norm=unit_vectors(d)
+    if x.shape!=direction.shape or not len(x):raise ValueError('Matching nonempty coordinates and directions required')
+    if set(p)!={'w1','b1','w2','b2','ws','bs','wc','bc'}:raise ValueError('All model arrays required')
+    if np.ndim(p['b1'])!=1 or not len(p['b1']) or np.ndim(p['w1'])!=2 or np.ndim(p['wc'])!=2:raise ValueError('Positive hidden dimension and matrix weights required')
+    h=len(p['b1']);lx=(np.shape(p['w1'])[0]-3)//6;ld=(np.shape(p['wc'])[0]-h-3)//6
+    shapes={'w1':(3+6*lx,h),'b1':(h,),'w2':(h,h),'b2':(h,),'ws':(h,),'bs':(),'wc':(h+3+6*ld,3),'bc':(3,)}
+    for key,shape in shapes.items():finite(p[key],shape)
+    ex,cx=encode(x,lx);ed,cd=encode(direction,ld)
+    a=np.tanh(ex@p['w1']+p['b1']);b=np.tanh(a@p['w2']+p['b2'])
+    raw=b@p['ws']+p['bs'];sigma=np.logaddexp(0,raw);features=np.c_[b,ed];rgb=sigmoid(features@p['wc']+p['bc'])
+    return sigma,rgb,(p,ex,cx,cd,direction,norm,a,b,raw,features,rgb)
+
+
+def field_vjp(ds,dc,cache):
+    p,ex,cx,cd,direction,norm,a,b,raw,features,rgb=cache
+    ds=finite(ds,(len(a),));dc=finite(dc,rgb.shape);dr=ds*sigmoid(raw);dz=dc*rgb*(1-rgb)
+    grad={'ws':b.T@dr,'bs':np.array(dr.sum()),'wc':features.T@dz,'bc':dz.sum(axis=0)}
+    df=dz@p['wc'].T;db=dr[:,None]*p['ws']+df[:,:b.shape[1]];db*=1-b*b
+    grad.update(w2=a.T@db,b2=db.sum(axis=0));da=(db@p['w2'].T)*(1-a*a)
+    grad.update(w1=ex.T@da,b1=da.sum(axis=0))
+    dx=encode_vjp(da@p['w1'].T,cx);dd=encode_vjp(df[:,b.shape[1]:],cd)
+    dd=(dd-direction*np.sum(dd*direction,axis=1,keepdims=True))/norm
+    return grad,dx,dd
+
+
+def composite(sigma,color,distance,background):
+    sigma=finite(sigma);color=finite(color);distance=finite(distance,sigma.shape);background=finite(background,(3,))
+    if sigma.ndim!=2 or not sigma.size or color.shape!=sigma.shape+(3,) or np.any(sigma<0) or np.any(distance<0):
+        raise ValueError('Nonempty ray samples, nonnegative density and distance required')
+    with np.errstate(over='ignore'):tau=sigma*distance
+    if not np.isfinite(tau).all():raise ValueError('Optical thickness overflow')
+    transmission=np.exp(-np.c_[np.zeros(len(tau)),np.cumsum(tau,axis=1)[:,:-1]])
+    remainder=np.exp(-tau.sum(axis=1));attenuation=np.exp(-tau);alpha=-np.expm1(-tau);weights=transmission*alpha
+    output=np.sum(weights[:,:,None]*color,axis=1)+remainder[:,None]*background
+    return output,weights,(sigma,color,distance,background,transmission,attenuation,alpha,remainder,weights)
+
+
+def composite_vjp(upstream,cache):
+    sigma,color,distance,background,transmission,attenuation,alpha,remainder,weights=cache
+    upstream=finite(upstream,(len(sigma),3));tail=np.broadcast_to(background,upstream.shape).copy();dtau=np.zeros_like(sigma)
+    for i in range(sigma.shape[1]-1,-1,-1):
+        da=transmission[:,i]*np.sum(upstream*(color[:,i]-tail),axis=1)
+        dtau[:,i]=da*attenuation[:,i]
+        tail=alpha[:,i,None]*color[:,i]+attenuation[:,i,None]*tail
+    return dtau*distance,weights[:,:,None]*upstream[:,None,:],dtau*sigma,np.sum(remainder[:,None]*upstream,axis=0)
+
+
+def cells(samples,near,far):
+    samples=finite(samples)
+    if samples.ndim!=2 or not samples.size or not np.isfinite([near,far]).all() or not near<far:
+        raise ValueError('Ordered finite ray interval required')
+    if np.any(np.diff(samples,axis=1)<0) or np.any(samples<near) or np.any(samples>far):raise ValueError('Samples must be ordered inside bounds')
+    # Voronoi-like cell boundaries, including both finite domain boundaries.
+    edges=np.c_[np.full(len(samples),near),.5*(samples[:,1:]+samples[:,:-1]),np.full(len(samples),far)]
+    return edges,np.diff(edges,axis=1)
+
+
+def stratified(rays,n,near,far,rng=None):
+    rays=integer(rays);n=integer(n)
+    if not np.isfinite([near,far]).all() or near>=far:raise ValueError('Valid near/far bounds required')
+    u=np.full((rays,n),.5) if rng is None else rng.random((rays,n))
+    return near+(np.arange(n)+u)*(far-near)/n
+
+
+def sample_pdf(edges,weights,n,rng=None):
+    weights=finite(weights);edges=finite(edges);n=integer(n)
+    if weights.ndim!=2 or not weights.size or edges.shape!=(len(weights),weights.shape[1]+1) or np.any(np.diff(edges,axis=1)<=0) or np.any(weights<0):
+        raise ValueError('Strict bin edges and nonnegative weights required')
+    mass=weights+1e-5;mass/=mass.max(axis=1,keepdims=True);mass/=mass.sum(axis=1,keepdims=True);cdf=np.c_[np.zeros(len(weights)),np.cumsum(mass,axis=1)];cdf[:,-1]=1
+    u=np.broadcast_to((np.arange(n)+.5)/n,(len(weights),n)) if rng is None else rng.random((len(weights),n))
+    result=np.empty_like(u)
+    for row in range(len(weights)):
+        index=np.minimum(np.searchsorted(cdf[row],u[row],side='right')-1,weights.shape[1]-1)
+        fraction=(u[row]-cdf[row,index])/(cdf[row,index+1]-cdf[row,index])
+        result[row]=edges[row,index]+fraction*(edges[row,index+1]-edges[row,index])
+    return result
+
+
+def render(origins,directions,samples,p,near,far,background):
+    origins=finite(origins);directions=finite(directions);direction,length=unit_vectors(directions);samples=finite(samples)
+    if origins.shape!=direction.shape or samples.ndim!=2 or samples.shape[0]!=len(origins):raise ValueError('Matching ray and sample batches required')
+    edges,width=cells(samples,near,far)
+    # t is a ray parameter; multiply intervals by |directions| to get lengths.
+    locations=origins[:,None]+directions[:,None]*samples[:,:,None]
+    dirs=np.broadcast_to(direction[:,None],locations.shape)
+    sigma,color,network=field(locations.reshape(-1,3),dirs.reshape(-1,3),p)
+    output,weights,volume=composite(sigma.reshape(samples.shape),color.reshape(samples.shape+(3,)),width*length,background)
+    return output,weights,edges,(network,volume)
+
+
+def ray_loss(target,cache,prediction):
+    target=finite(target,prediction.shape);error=prediction-target;loss=float(np.mean(error**2));network,volume=cache
+    ds,dc,_,_=composite_vjp(2*error/error.size,volume)
+    grad,_,_=field_vjp(ds.ravel(),dc.reshape(-1,3),network)
+    return loss,grad
+
+
+def camera_rays(angle,size=6):
+    size=integer(size,2,64);origin=np.array([2.2*np.cos(angle),.25,2.2*np.sin(angle)])
+    forward=-origin/np.linalg.norm(origin);right=np.cross(forward,[0.,1,0]);right/=np.linalg.norm(right);up=np.cross(right,forward)
+    yy,xx=np.mgrid[:size,:size];u=(xx-(size-1)/2)/(size*1.2);v=-(yy-(size-1)/2)/(size*1.2)
+    directions=forward+u[:,:,None]*right+v[:,:,None]*up
+    directions,_=unit_vectors(directions.reshape(-1,3))
+    return np.broadcast_to(origin,directions.shape).copy(),directions
+
+
+def truth_field(x,d):
+    a=3.0*np.exp(-np.sum(((x-[-.23,0,0])/[.28,.35,.3])**2,axis=1)/2)
+    b=2.5*np.exp(-np.sum(((x-[.28,.08,.03])/[.23,.25,.38])**2,axis=1)/2)
+    sigma=a+b;rgb=(a[:,None]*[.8,.18,.1]+b[:,None]*[.1,.3,.8])/(sigma[:,None]+1e-30)
+    rgb+=.06*(d[:,1,None]+1);return sigma,np.clip(rgb,0,1)
+
+
+def dataset(angles,near=.7,far=3.8):
+    origins=[];directions=[]
+    for angle in angles:
+        o,d=camera_rays(angle);origins.append(o);directions.append(d)
+    o=np.concatenate(origins);d=np.concatenate(directions);t=stratified(len(o),256,near,far);_,width=cells(t,near,far)
+    x=o[:,None]+d[:,None]*t[:,:,None];v=np.broadcast_to(d[:,None],x.shape)
+    sigma,c=truth_field(x.reshape(-1,3),v.reshape(-1,3))
+    target,_,_=composite(sigma.reshape(t.shape),c.reshape(t.shape+(3,)),width,np.ones(3))
+    return o,d,target
+
+
+def hierarchical(o,d,coarse,fine,near=.7,far=3.8,nc=12,nf=12,rng=None):
+    t=stratified(len(o),nc,near,far,rng);rgbc,w,edges,cc=render(o,d,t,coarse,near,far,np.ones(3))
+    proposal=sample_pdf(edges,w,nf,rng);merged=np.sort(np.c_[t,proposal],axis=1)
+    rgbf,_,_,cf=render(o,d,merged,fine,near,far,np.ones(3))
+    return rgbc,rgbf,cc,cf,merged
+
+
+def train(steps=180,rate=.01):
+    steps=integer(steps);rng=np.random.default_rng(13);data=dataset([0,1.7,3.4,5.1]);o,d,target=data
+    models=[initialize(seed=1),initialize(seed=2)];moments=[({k:np.zeros_like(v) for k,v in p.items()},{k:np.zeros_like(v) for k,v in p.items()}) for p in models];history=[]
+    if not np.isfinite(rate) or rate<=0:raise ValueError('Positive finite learning rate required')
+    initial=hierarchical(o,d,*models);initial_loss=float(np.mean((initial[1]-target)**2))
+    for step in range(1,steps+1):
+        ids=rng.choice(len(o),48,replace=False);a,b,ca,cb,_=hierarchical(o[ids],d[ids],*models,rng=rng)
+        lc,gc=ray_loss(target[ids],ca,a);lf,gf=ray_loss(target[ids],cb,b);history.append(lc+lf)
+        # Separate losses: no gradient through coarse proposal positions into fine loss.
+        for p,grad,(first,second) in zip(models,[gc,gf],moments):
+            for key in p:
+                first[key]=.9*first[key]+.1*grad[key];second[key]=.999*second[key]+.001*grad[key]**2
+                p[key]-=rate*(first[key]/(1-.9**step))/(np.sqrt(second[key]/(1-.999**step))+1e-8)
+    return models,data,initial_loss,history
+
+
+def demo():
+    models,data,initial,history=train();o,d,target=data;train_rgb=hierarchical(o,d,*models)[1]
+    ot,dt,test=dataset([.8,4.2]);pred=hierarchical(ot,dt,*models)[1];baseline=np.broadcast_to(target.mean(axis=0),test.shape)
+    mse=float(np.mean((pred-test)**2))
+    return {'train_views':4,'test_views':2,'pixels_per_view':36,'coarse_samples':12,'fine_total_samples':24,
+            'parameters_per_network':sum(v.size for v in models[0].values()),'initial_train_fine_mse':initial,
+            'final_train_fine_mse':float(np.mean((train_rgb-target)**2)),'heldout_fine_mse':mse,'heldout_psnr':float(-10*np.log10(mse)),
+            'training_mean_rgb_baseline_mse':float(np.mean((baseline-test)**2)),
+            'first_training_loss':history[0],'last_training_loss':history[-1]}
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+下面是实际运行输出。不同数值库可能造成末位差异，检查使用有依据的浮点容差，不要求浮点数字符串逐字相同。
+
+```json
+{
+  "train_views": 4,
+  "test_views": 2,
+  "pixels_per_view": 36,
+  "coarse_samples": 12,
+  "fine_total_samples": 24,
+  "parameters_per_network": 427,
+  "initial_train_fine_mse": 0.0657482222433728,
+  "final_train_fine_mse": 0.0004018653082918753,
+  "heldout_fine_mse": 0.0022016666011150194,
+  "heldout_psnr": 26.572484456996474,
+  "training_mean_rgb_baseline_mse": 0.03703027092339929,
+  "first_training_loss": 0.13174346638033724,
+  "last_training_loss": 0.0008293850993072794
+}
+```
+
+训练集细网络图像 MSE 从约 0.06575 降至 0.000402。留出位姿上的 MSE 约为 0.00220，只使用训练像素均值的恒定 RGB 基线为 0.03703。PSNR 以 1 为峰值，按 −10 log10(MSE) 计算，约为 26.57 dB。这些数字只适用于本合成场景及所述划分。基线刻意保持简单，并非与图像渲染方法或其他 NeRF 实现的比较。
+
+日志的首尾训练损失使用不同随机小批量和扰动采样，不等于用确定性采样得到的全训练集细网络 MSE。解释曲线之前，先确认测量对象相同。
+
+配套预检以中心差分检查缩小网络的全部 85 个参数，再在固定采样位置下通过图像损失重复检查这些参数；还检查输入与合成梯度、透明和不透明区间、零权重采样、射线重参数化以及留出评估。这些是教学程序的导数与行为检查，不能用来支持原论文的基准成绩。
+
+<h2 id="limitations">像素拟合得好，场景也可能是错的</h2>
+
+- <strong>观测不足。</strong>RGB 损失约束渲染射线，不保证唯一的三维解释。稀疏视角、遮挡和错误位姿可能留下有歧义的密度或方向相关颜色。需要增加覆盖并检查新视角，不能只看训练误差。
+- <strong>采样与尺度。</strong>粗查询可能漏掉薄结构，额外提议采样也不能保证找回每个遗漏细节。坐标缩放会改变编码的有效频率；射线长度改变而密度或区间不随之转换，会改变不透明度。
+- <strong>外观与运动。</strong>方向相关颜色不等于完整分离了光照、材质和形状。这个静态模型没有处理独立运动物体或变化曝光，需要在数据或其他模型中处理这些问题。
+- <strong>几何与速度。</strong>密度场不会自动变成干净网格或具有米制尺度的深度图。渲染成本取决于像素、采样、网络和硬件。本 CPU 练习不声称实时运行或真实场景质量。
+
+如果已有可靠表面，可以考虑带纹理网格。显式高斯表示采用另一套渲染与优化流程，另见三维高斯泼溅主题。应按可编辑性、几何要求、拍摄条件和渲染预算选择方法；“隐式”本身不是质量指标。
+
+<h2 id="exercises">相信重建结果之前，先过四关</h2>
+
+1. <strong>手算。</strong>一个常量密度区间的 sigma=log(2)，宽度为 2，颜色为红，背景为白。像素是多少？
+
+   <strong>答案：</strong>光学厚度为 2 log(2)，透射比例为 1/4，不透明度为 3/4。结果是 (1, 1/4, 1/4)。把 sigma 当作 alpha 会得到别的结果，而且忽略区间宽度。
+
+2. <strong>采样反例。</strong>提议权重全为零，桶边界为 0、1、3。本实现的四个确定性中点分位数落在哪里？
+
+   <strong>答案：</strong>平滑后两桶各占 1/2 的概率质量。分位数 1/8、3/8 落在 0.25、0.75；5/8、7/8 落在 1.5、2.5。按物理长度均匀采样则得到 0.375、1.125、1.875、2.625。桶宽不同时，等概率质量不等于等空间密度。
+
+3. <strong>重参数化。</strong>所有射线方向乘以 4，t 与近远界除以 4，场保持不变。像素应当改变吗？
+
+   <strong>答案：</strong>不应改变。查询位置 o+td 不变，单位观察方向不变；参数宽度变为四分之一，方向长度变为四倍，因此物理宽度和光学厚度不变。遗漏长度转换会破坏这个性质。这是射线参数改变，不是整个世界坐标的尺度改变。
+
+4. <strong>实验判断。</strong>反复用两个留出视角调参后，训练 MSE 改善。最后的留出成绩还能叫作从未使用过的测试结果吗？
+
+   <strong>答案：</strong>不能。通过模型选择，这些视角已经变成验证数据。应保留新的位姿作最终测试，说明选择过程，并与未使用这些视角训练的基线比较。如果想证明的是重建而非 RGB 插值，还应检查几何或更多视角。
+
+<h2 id="research">把方法论文与可执行约定一起读</h2>
+
+arXiv 首次提交时间为 2020 年 3 月 19 日 17:57:23 UTC；本文采用的 v2 修订于 8 月 3 日。提交、会议报告与正式发表是不同日期。[官方提交记录][history]
+
+Mildenhall 等人提出的 NeRF，是针对单个场景优化辐射场的方法。所引 v2 论文第 3—5 节讲解坐标网络、alpha 求积、编码、两阶段采样和图像损失。本题来源核读范围为 PDF 物理页 3—9，不代表完整补充材料、基准表或后续变体均已核验。[论文][paper]
+
+固定版本官方实现提供了比论文公式更具体的细节：原始输入、频率约定、末端区间、内部提议权重以及停止采样梯度。本题核读这些部分，没有执行它的 TensorFlow 训练流程。已阅读仓库 MIT 许可证；本文 NumPy 实现与教学计算原创。[辅助函数][helpers] [渲染器][render]
+
+继续阅读时，要把表示、采样、抗锯齿、加速和数据假设分开。改进其中一项，不会自动解决其余问题。本题建立原始机制与完整小型训练练习，不替代后续辐射场方法各自的专题讨论。
+
+[paper]: https://arxiv.org/pdf/2003.08934v2
+[helpers]: https://github.com/bmild/nerf/blob/14c55567a6d0fbd75d3fd12b0411f98160ba3237/run_nerf_helpers.py
+[render]: https://github.com/bmild/nerf/blob/14c55567a6d0fbd75d3fd12b0411f98160ba3237/run_nerf.py
+
+[history]: https://arxiv.org/abs/2003.08934v1
