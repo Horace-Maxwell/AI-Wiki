@@ -1,3 +1,17 @@
+# 续做：图像检索双语本地完成，第10批20/50
+
+基线ae07453388d5b0a34446cd8f1a963eff5c754f6f，分支codex/image-retrieval。当前470主题/940正文/999来源/267事件/393Python示例，实质论文导读0；新增12限定来源、5事件。上一OCR提交a9b9a814c97606e2874d92567a253265a0c6d83e/CI34179180587已确认completed/success，本次提交与准确CI待推送查询。
+
+完整中英文含八组公式、所有程序/实际输出、四组解释答案；22项正式检查直接执行正文代码。六原始文件冻结，四SVG+data.json绑定五依赖。21项初稿检查先通过，后加入图示；原18项preflight validation.json保持历史SHA不更新。不要重跑已执行/private/tmp/aiwiki-fill-010p.py、aiwiki-prepare-formal-010p.py或aiwiki-publish-010p.py。最终范围见docs/research/010-image-retrieval-publication.md。
+
+真实打乱图与平移图全局分数并列，平移共识1/6内点才改变排名；14参数聚合层合成目标训练不冒充CNN/检索训练。普通AP/Oxford梯形、固定k/作者P@K、GeM正域/clamp、Faiss教程注释/声明均有明确区别。冻结后补核NetVLAD物理页6 Evaluation metric段，证明Recall命名的查询成功率含义，不采用性能数字；补核记录在出版文档，原冻结来源范围保留。
+
+类型73文件零诊断、文案/内容、940索引构建、1010HTML/2918公式链接通过。双语浏览器组7.3秒/命令8.4秒通过：测验、复制、切换、NetVLAD搜索、五日期和390/768/1536布局。实际查看中英手机图、中文桌面图/首屏、英文手机首屏及中文手机损失公式。Browser plugin not available，复用仓库Playwright；现有4323/PID12822正确目录HTTP200。普通沙箱curl000是连接限制，重新核对原服务后成功，没有重启或新增标签。
+
+3736旧文件、469旧审校/目标、446别名、987来源、262事件、关系/测验、137恢复文件、六新冻结与五图依赖保全通过。下一组video-understanding/action-recognition尚未研究；可共同核读时序建模、片段/长视频任务与动作评测，但不能合并凑成重复主题。仍缺530主题、33事件、200篇实质论文导读及配套深化和全版验收。
+
+---
+
 # 续做：图像检索来源与18项计算检查完成，待双语正文
 
 当前工作分支codex/image-retrieval，出版基线a9b9a814c97606e2874d92567a253265a0c6d83e（OCR）。OCR已推送私有main与原工作分支；CI34179180587最近实际查询in_progress，尚不能写成功。正式469主题/938正文/987来源/262事件/392Python示例不变，第10批19/50，实质论文导读0。

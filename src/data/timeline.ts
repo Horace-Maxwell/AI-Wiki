@@ -12,6 +12,11 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "video-google-iccv-2003": ["vision"],
+  "vlad-cvpr-2010": ["vision"],
+  "netvlad-first-preprint-2015": ["vision"],
+  "gem-first-preprint-2017": ["vision"],
+  "revisitop-first-preprint-2018": ["vision"],
   "tesseract-open-source-2005": ["vision"],
   "crnn-first-preprint-2015": ["vision"],
   "dbnet-first-preprint-2019": ["vision"],
@@ -275,6 +280,12 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2003, "video-google-iccv-2003", "Video Google视觉词检索", "Video Google visual-word retrieval", "ICCV2003论文把局部区域视觉词与加权检索联系起来，查询可圈定物体。", "The ICCV2003 paper connects local visual words with weighted retrieval and user-outlined object queries.", ["image-retrieval"], ["image-retrieval-video"], "research"],
+  [2010, "vlad-cvpr-2010", "VLAD残差聚合", "VLAD residual aggregation", "CVPR2010论文按最近视觉词累计描述子残差，形成紧凑全局表示。", "The CVPR2010 paper accumulates descriptor residuals around nearest visual words into a compact global representation.", ["image-retrieval"], ["image-retrieval-vlad"], "research"],
+  [2015, "netvlad-first-preprint-2015", "NetVLAD首个预印本", "First NetVLAD preprint", "首版提交于2015年11月23日；可学习聚合层与CVPR2016会议年份分别记录。", "First submitted23November2015; the learnable aggregation method is distinguished from its CVPR2016 publication.", ["image-retrieval"], ["image-retrieval-netvlad-history", "image-retrieval-netvlad"], "research", "2015-11-23"],
+  [2017, "gem-first-preprint-2017", "GeM检索论文首版", "First GeM retrieval preprint", "首版于2017年11月3日提交，包含广义均值池化；与后续修订和期刊出版分开。", "First submitted3November2017 with generalized-mean pooling; later revisions and journal publication are separate records.", ["image-retrieval"], ["image-retrieval-gem-history", "image-retrieval-gem"], "research", "2017-11-03"],
+  [2018, "revisitop-first-preprint-2018", "Oxford与Paris检索基准重审", "Revisiting Oxford and Paris retrieval benchmarks", "首版2018年3月29日提交，重标数据并区分三种评测难度和忽略规则。", "First submitted29March2018, revisiting annotations and defining three difficulty settings and ignore rules.", ["image-retrieval"], ["image-retrieval-revisit-history", "image-retrieval-revisit"], "research", "2018-03-29"],
+
   [2005, "tesseract-open-source-2005", "Tesseract开源", "Tesseract becomes open source", "2007论文与固定官方README都记载HP在2005年将Tesseract开源；研发起点1984/1985的分歧另行保留。", "The2007paper and fixed official README agree that HP open-sourced Tesseract in2005; their1984/1985 development-start discrepancy remains explicit.", ["ocr"], ["ocr-tesseract-2007-pipeline", "ocr-tesseract-fixed-overview"], "systems"],
   [2015, "crnn-first-preprint-2015", "CRNN首个预印本", "First CRNN preprint", "2015年7月21日首版提交，结合卷积特征、双向循环序列模型与CTC转录；不需要逐字符框。", "First submitted21July2015, combining convolutional features, bidirectional recurrence and CTC transcription without character-box labels.", ["ocr"], ["ocr-crnn-history", "ocr-crnn-v1-method"], "research", "2015-07-21"],
   [2019, "dbnet-first-preprint-2019", "DBNet首个预印本", "First DBNet preprint", "2019年11月20日首版提交，以可微二值化参与文字检测训练；与AAAI2020会议年份分开。", "First submitted20November2019, using differentiable binarization during text-detector training; distinct from its AAAI2020venue.", ["ocr"], ["ocr-db-history", "ocr-dbnet-v1-method"], "research", "2019-11-20"],
