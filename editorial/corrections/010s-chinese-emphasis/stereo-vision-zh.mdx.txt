@@ -1,0 +1,530 @@
+---
+{"topic":"stereo-vision","locale":"zh","title":"立体视觉：在两张图里找到同一块表面","description":"推导标定后的深度，建立八方向SGM，训练小型特征代价，并检查遮挡和soft argmin歧义。","kind":"concept","level":"intermediate","sources":["depth-camera","stereo-taxonomy","stereo-sgm","stereo-gcnet","stereo-foundation","stereo-gcnet-history","stereo-foundation-history"],"version":1,"review":"checked","reviewMethod":"Codex single-AI-author technical check: scoped original papers, official camera documentation and applicable pinned code; 26 numerical, bilingual and figure checks; 12 equations per language, complete program and actual output, four explained exercises, original computed figures with four-font boundary checks. Not human peer review, a full foundation model or a real-data benchmark.","reviewRecord":"stereo-vision","reviewedAt":"2026-09-08"}
+---
+
+<h2 id="intuition">两只眼睛，得先看见同一个东西</h2>
+
+把手指举到眼前，轮流闭上一只眼睛，手指会相对背景移动。把它放远一些，这个移动就变小了。双目相机利用这种图像位置变化估计深度。难点不只是“这个像素移动了多远”，还包括“另一张图里，哪个像素看见的是同一块表面”。
+
+**立体视觉**利用不同相机视点恢复场景信息。本文集中讨论已标定的双视图几何与稠密对应。几何关系可以完全正确，重复窗格、没有纹理的墙或被挡住的表面仍然会让匹配出错。一个点若只被一台相机看见，在另一张图中就没有正确对应。
+
+一个有用的非学习基线是：沿校正后的图像行搜索，选择外观平方差最小的图像块。搜索范围、窗口大小、遮挡和歧义都可以直接检查。SGM再加入沿路径的平滑约束；学习方法则可以替换固定的外观比较，并引入上下文。Scharstein与Szeliski的分类把匹配代价、聚合、优化和细化分开，而不是把立体系统当成一个不可拆解的整体。[四阶段分类][taxonomy]
+
+下面实现一个完整小流程：投影、三角化、SSD代价体、八方向SGM和左右一致性检查。第二个例子学习小型特征代价的全部参数，并对soft argmin求导。所有图像和训练数据都为合成输入。有些一致性检查会放过错误表面，程序如实保留这些失败。
+
+<figure>
+<picture><source media="(max-width: 600px)" srcSet="/examples/vision/stereo-vision/zh-mobile.svg" /><img src="/examples/vision/stereo-vision/zh.svg" alt="视差到深度、一致性误通过、双峰soft argmin与一次特征代价更新的实际计算。合成例子，不是基准成绩。" loading="lazy" /></picture>
+<figcaption>视差到深度、一致性误通过、双峰soft argmin与一次特征代价更新的实际计算。合成例子，不是基准成绩。</figcaption>
+</figure>
+
+<h2 id="theory">几何缩小搜索范围，却不替匹配作保</h2>
+
+### 从两台相机到一条极线
+
+以左相机坐标系为参考。X是该坐标系中的三维点，R、t把它变换到右相机坐标系。使用齐次像素坐标时：
+
+$$
+p_L\sim K_LX,\qquad p_R\sim K_R(RX+t),\qquad
+P_L=K_L[I\mid0],\quad P_R=K_R[R\mid t].
+$$
+
+这里的相似号表示相差一个非零齐次尺度。内参把相机坐标映射到像素；R、t是**从左到右的坐标变换**，不能把相机中心向量不改符号就填进去。图像坐标还必须符合标定模型，包括畸变处理。[相机与三角化约定][camera]
+
+两条视线与基线给出极线约束。定义斜对称矩阵，使[t]_x v=t叉乘v：
+
+$$
+p_R^TFp_L=0,\qquad
+F=K_R^{-T}[t]_\times R K_L^{-1}.
+$$
+
+给定左图点，Fp_L给出右图中的一条线。在理想模型里，这把二维对应搜索缩减到一条线上，却没有确定线上的哪个点才正确。内参可逆、旋转合法且平移非零时，F的秩为2，并且只确定到一个尺度。函数用Frobenius范数将它归一化。[极线方程][camera]
+
+有了对应点，就能把线性三角化写成四个方程。用P_L^(j)表示左投影矩阵的第j行，右侧同理：
+
+$$
+A=\begin{bmatrix}
+u_LP_L^{(3)}-P_L^{(1)}\\
+v_LP_L^{(3)}-P_L^{(2)}\\
+u_RP_R^{(3)}-P_R^{(1)}\\
+v_RP_R^{(3)}-P_R^{(2)}
+\end{bmatrix},\qquad A\widetilde X\approx0.
+$$
+
+A的最后一个右奇异向量在单位范数约束下使代数残差最小。除以它的齐次坐标，就得到有限三维点。实现使用具有物理朝向的投影矩阵，拒绝退化方程组、无穷远点和位于任一相机后方的点。程序验证了非校正合成对应点的精确几何，但没有宣称这种代数解在有噪声时最小化像素重投影误差。[齐次三角化与输出坐标系][camera]
+
+### 校正、视差和主点偏移
+
+校正通过重新投影两张图，让对应极线对齐。水平双目经过校正后，对应点具有相同的竖直坐标。它是根据标定改变图像几何，不是简单平移一张图，直到几个特征看着对上。[校正输出][camera]
+
+设右相机中心在左相机右侧B个长度单位处，B为正。在校正后的坐标中，t=[−B,0,0]。若两侧的校正焦距相同：
+
+$$
+u_L=fX/Z+c_{xL},\qquad
+u_R=f(X-B)/Z+c_{xR},\qquad
+d=u_L-u_R=\frac{fB}{Z}+c_{xL}-c_{xR},\qquad
+Z=\frac{fB}{d-(c_{xL}-c_{xR})}.
+$$
+
+f使用像素单位，B和Z共用长度单位。常见的fB/d形式要求横向主点相同。OpenCV的校正标志可以让主点一致；否则，映射必须保留偏移项。缩放像素坐标时，焦距、视差和主点要一起作相容变换。[P1、P2和Q矩阵][camera]
+
+f=800、B=0.1且主点一致时，视差20和5分别给出深度4和16。若原始视差为40，主点偏移为20，则深度为4；忽略偏移会得到2。在一般公式里，原始视差为负也可能具有正的修正后视差。本文稠密匹配演示的范围更窄：主点一致，候选视差为非负整数。
+
+对一个较小的视差标准差，一阶传播给出：
+
+$$
+\frac{\partial Z}{\partial d}=-\frac{fB}{(d-\Delta c_x)^2},\qquad
+\sigma_Z\approx\frac{fB}{(d-\Delta c_x)^2}\sigma_d.
+$$
+
+视差标准差为一像素时，上述两例的深度标准差约为0.2和3.2。这是固定标定时的局部近似，不是精确的有限误差界。修正后视差接近零时，非线性映射尤其敏感。在深度和视差不确定性固定的条件下，较长基线可以改善这种几何敏感性，但也会改变视野重叠和对应难度。
+
+### 先建立代价体，再选择赢家
+
+对校正图像，在像素周围取窗口W，比较左图块与平移后的右图块：
+
+$$
+C(y,x,d)=\frac{1}{|W|c}\sum_{(i,j)\in W}\sum_{k=1}^{c}
+\left(I_L(y+i,x+j,k)-I_R(y+i,x+j-d,k)\right)^2.
+$$
+
+c为图像通道数。直接实现会为每个像素、每个整数视差保存代价，视差从0开始，**包括**指定的最大值。窗口不完整的候选记为正无穷，不能把它们补成便宜的零。默认窗口半径为0，因此每项只比较一个像素。加大窗口能增加支持，但也可能在深度边界把前景、背景混到一起。SSD还依赖两台相机之间的外观一致性。[代价与支持窗口][taxonomy]
+
+逐像素独立选最小代价，就是winner-takes-all基线。没有纹理时，各候选可能都很相似；重复纹理则可能产生多个同样好的匹配。平滑模型进一步对邻近像素的视差作出假设。
+
+### SGM：路径上精确，二维上近似
+
+一个示例网格目标把单点匹配代价与成对惩罚相加：
+
+$$
+E(D)=\sum_p C(p,D_p)+\sum_{\{p,q\}\in\mathcal E}\phi(D_p,D_q),\qquad
+\phi(a,b)=\begin{cases}0&a=b,\\P_1&|a-b|=1,\\P_2&|a-b|>1.\end{cases}
+$$
+
+这里明确约定每条无向边只计一次。视差改变1的代价是P1，更大改变的代价是P2；程序允许0≤P1≤P2。选择惩罚是在局部外观与分段平滑视差之间取舍，不能让所有真实表面都服从这个先验。
+
+SGM沿多个方向计算动态规划代价。对方向r，令m为前一位置的最小代价，归一化递推和最终决策为：
+
+$$
+\begin{aligned}
+m&=\min_k L_r(p-r,k),\\
+L_r(p,d)&=C(p,d)+\min\!\left\{
+\begin{array}{l}
+L_r(p-r,d),\\L_r(p-r,d-1)+P_1,\\L_r(p-r,d+1)+P_1,\\m+P_2
+\end{array}\right\}-m,\\
+S(p,d)&=\sum_rL_r(p,d),\qquad
+\widehat D_p=\arg\min_d S(p,d).
+\end{aligned}
+$$
+
+减去m是在去掉一个与当前标签无关的偏移，避免代价沿路径持续累积，同时不改变标签偏好。路径边界从单点代价开始。若前一像素没有任何有限状态，程序重新开始该路径，这是明确的无效状态策略。没有有限聚合候选的像素返回NaN；代价相等时选候选顺序中的第一项。[归一化递推与路径聚合][sgm]
+
+每条一维路径都有精确的动态规划解释，但把路径结果相加、再逐像素选最小值，**通常并不精确求解**上面的二维目标。测试使用一个2×2图像，代价向量依次为[0,5,1]、[2,7,0]、[4,2,3]、[7,1,6]，P1=2、P2=3。把八邻接的六条无向边各计一次时，穷举找到标签[2,2,2,2]的能量为10；八方向SGM得到的标签能量为14。这个边计数约定属于此处明确给出的反例，不能不加限定地套到所有论文记号上。
+
+Hirschmüller的2005年方法讨论互信息代价、自适应惩罚和后处理。本教学流程使用SSD、固定惩罚与八个方向，没有复现完整原系统或其报告的基准结果。[原始方法与范围][sgm]
+
+### 沿两个方向检查对应
+
+左右视差图都保存非负**幅值**。左图在x−d处取右图像素；右图在x+d处取左图像素。对有效整数坐标，一致性检查为：
+
+$$
+\left|d_L(y,x)-d_R\bigl(y,x-d_L(y,x)\bigr)\right|\leq\tau.
+$$
+
+坐标移动方向和视差数值的符号是两件事。这个整数检查器拒绝小数或负视差，检查边界和有限值，默认tau=0；它没有对反向视差图进行亚像素插值。[双向一致性][sgm]
+
+一致性可以拒绝错误匹配，但错误关联也可能在两个方向上互相吻合。容差非零时，它甚至未必保证一一对应：左图x=1、d=1和x=2、d=2都指向右图x=0；若右图视差为1，tau=1就会让两者都通过。测试保留了这个例子，而不是把检查称为普遍的唯一性保证。
+
+### 学习代价，弄清soft argmin返回什么
+
+离散argmin在大多数代价向量处没有有用的普通导数。一个可微替代是：把代价变成归一化权重，再取视差期望。
+
+$$
+p_d=\frac{\exp(-C_d/T)}{\sum_j\exp(-C_j/T)},\qquad
+\widehat d=\sum_{d=0}^{d_{\max}}d\,p_d,\qquad T>0.
+$$
+
+代价越小，权重越大。先减去最小代价再取指数，可以改善数值稳定性而不改变结果。这些归一化权重并不自动成为物理对应关系的校准概率。给所有代价加同一个数没有影响；把代价和温度同时乘同一个正常数，也会保留权重。[Soft argmin与代价尺度][gcnet]
+
+对代价C_j求导：
+
+$$
+\frac{\partial\widehat d}{\partial C_j}=-\frac{p_j}{T}(j-\widehat d).
+$$
+
+有限差分测试逐项核对这个导数。全部代价为无穷的候选行返回无效结果，权重和导数为零，不凭空生成一个视差。有限的软期望位于候选范围内，因此这个算子无法拟合范围之外的目标。
+
+考虑T=0.2、代价[0,10,0]。两端权重各约0.5，中间权重约9.64×10^-23，期望却是**1**：结果恰好落在一个几乎没有权重的候选上。降低温度不能解除两个分离且完全相等的峰。GC-Net明确讨论了这种多峰问题；可微本身并不保证对应合理。[多峰下的期望][gcnet]
+
+小型学习例子用共享3×2矩阵W，把每个RGB像素映射成两个特征，再构造特征平方差，最小化带掩码的视差MSE：
+
+$$
+f_L=I_LW,\quad f_R=I_RW,\quad
+C(y,x,d)=\|f_L(y,x)-f_R(y,x-d)\|_2^2,\qquad
+L=\frac{1}{|M|}\sum_{(y,x)\in M}(\widehat d(y,x)-d^*(y,x))^2.
+$$
+
+模型共有六个可学习权重。梯度从MSE传到视差，再经过soft argmin传到代价，最后由平方差传到两张特征图和共享权重。多个候选位移会把贡献累加到同一个右图像素。测试核对全部六个权重，以及两张图共60个输入标量的导数。
+
+这是完整的小型学习代价模型，不是完整GC-Net。原模型使用共享卷积特征、拼接代价体、三维上下文正则和L1训练损失。本例的矩阵特征、平方差与MSE让每个导数都能被检查，但省略了那套上下文网络。[架构与训练损失][gcnet]
+
+<h2 id="implementation">运行一个不隐藏错误的立体系统</h2>
+
+把代码保存为`stereo.py`。它需要Python和NumPy，实际检查环境为Python3.12.4、NumPy1.26.4。代码包含一般双相机几何、非学习匹配流程，以及独立的可微特征代价例子。不需要外部图像、训练权重或GPU。
+
+```python
+"""Original calibrated stereo, matching and small learned-cost computations."""
+import json
+import numpy as np
+
+
+def finite(value,shape=None):
+    a=np.asarray(value,dtype=float)
+    if not np.isfinite(a).all() or (shape is not None and a.shape!=shape):raise ValueError('Finite data with the stated shape required')
+    return a
+
+
+def fundamental(k_left,k_right,rotation,translation):
+    kl,kr=finite(k_left,(3,3)),finite(k_right,(3,3));r=finite(rotation,(3,3));t=finite(translation,(3,))
+    if np.linalg.norm(t)==0 or not np.allclose(r.T@r,np.eye(3)) or not np.isclose(np.linalg.det(r),1):raise ValueError('Nonzero baseline and proper rotation required')
+    x,y,z=t;skew=np.array([[0,-z,y],[z,0,-x],[-y,x,0]])
+    f=np.linalg.solve(kr.T,skew@r)@np.linalg.inv(kl)
+    return f/np.linalg.norm(f)
+
+
+def triangulate(left,right,p_left,p_right):
+    l,r=finite(left,(2,)),finite(right,(2,));pl,pr=finite(p_left,(3,4)),finite(p_right,(3,4))
+    a=np.array([l[0]*pl[2]-pl[0],l[1]*pl[2]-pl[1],r[0]*pr[2]-pr[0],r[1]*pr[2]-pr[1]])
+    _,s,v=np.linalg.svd(a)
+    if s[-2]<=1e-12*max(1.,s[0]) or abs(v[-1,3])<1e-12:raise ValueError('Degenerate or infinite triangulation')
+    point=v[-1]/v[-1,3]
+    if (pl@point)[2]<=0 or (pr@point)[2]<=0:raise ValueError('Triangulation behind a camera')
+    return point[:3]
+
+
+def disparity_depth(disparity,focal,baseline,principal_offset=0.,sigma_disparity=1.):
+    d=np.asarray(disparity,dtype=float)
+    if not np.isfinite([focal,baseline,principal_offset,sigma_disparity]).all() or focal<=0 or baseline<=0 or sigma_disparity<0:
+        raise ValueError('Positive calibration and nonnegative disparity uncertainty required')
+    corrected=d-principal_offset;valid=np.isfinite(corrected)&(corrected>0)
+    z=np.full(d.shape,np.nan);sigma=np.full(d.shape,np.nan)
+    z[valid]=focal*baseline/corrected[valid]
+    sigma[valid]=focal*baseline*sigma_disparity/(corrected[valid]**2)
+    return z,sigma,valid
+
+
+def cost_volume(base,other,max_disparity,radius=0,direction=-1):
+    """SSD patch mean. Other coordinate = base x + direction*d; d is nonnegative."""
+    a=finite(base);b=finite(other,a.shape)
+    if a.ndim not in [2,3] or not min(a.shape) or type(max_disparity) is not int or max_disparity<0 or type(radius) is not int or radius<0 or direction not in [-1,1]:
+        raise ValueError('Invalid stereo image or search parameters')
+    h,w=a.shape[:2];c=np.full((h,w,max_disparity+1),np.inf)
+    for y in range(radius,h-radius):
+        for x in range(radius,w-radius):
+            for d in range(max_disparity+1):
+                xr=x+direction*d
+                if radius<=xr<w-radius:
+                    left=a[y-radius:y+radius+1,x-radius:x+radius+1]
+                    right=b[y-radius:y+radius+1,xr-radius:xr+radius+1]
+                    c[y,x,d]=np.mean((left-right)**2)
+    return c
+
+
+DIRECTIONS=((0,1),(0,-1),(1,0),(-1,0),(1,1),(1,-1),(-1,1),(-1,-1))
+
+
+def path_costs(cost,direction,p1,p2):
+    """Normalized SGM recurrence along one direction, with explicit invalid states."""
+    c=np.asarray(cost,dtype=float)
+    if c.ndim!=3 or not min(c.shape) or np.isnan(c).any() or np.isneginf(c).any() or np.any(c<0):raise ValueError('Nonnegative HWD costs, optionally positive infinity, required')
+    if direction not in DIRECTIONS or not np.isfinite([p1,p2]).all() or not 0<=p1<=p2:raise ValueError('Invalid direction or penalties')
+    h,w,d=c.shape;dy,dx=direction;l=np.full_like(c,np.inf)
+    rows=range(h) if dy>=0 else range(h-1,-1,-1)
+    cols=range(w) if dx>=0 else range(w-1,-1,-1)
+    for y in rows:
+        for x in cols:
+            py,px=y-dy,x-dx
+            if not (0<=py<h and 0<=px<w) or not np.isfinite(l[py,px]).any():
+                l[y,x]=c[y,x];continue
+            previous=l[py,px];minimum=previous.min()
+            lower=np.r_[np.inf,previous[:-1]+p1];upper=np.r_[previous[1:]+p1,np.inf]
+            transition=np.minimum.reduce([previous,lower,upper,np.full(d,minimum+p2)])
+            l[y,x]=c[y,x]+transition-minimum
+    return l
+
+
+def sgm(cost,p1=.02,p2=.1,directions=DIRECTIONS):
+    if not directions or len(set(directions))!=len(directions):raise ValueError('Nonempty unique directions required')
+    total=np.zeros_like(np.asarray(cost,dtype=float))
+    for direction in directions:total+=path_costs(cost,direction,p1,p2)
+    valid=np.isfinite(total).any(axis=-1)
+    disparity=total.argmin(axis=-1).astype(float);disparity[~valid]=np.nan
+    return disparity,total
+
+
+def left_right_check(left,right,tolerance=0.):
+    """Integer disparity consistency; both maps store nonnegative magnitudes."""
+    l=np.asarray(left,dtype=float);r=np.asarray(right,dtype=float)
+    if l.ndim!=2 or l.shape!=r.shape or not min(l.shape) or not np.isfinite(tolerance) or tolerance<0:raise ValueError('Matching disparity maps required')
+    for v in [l,r]:
+        ok=np.isfinite(v)
+        if np.any(v[ok]<0) or np.any(v[ok]!=np.floor(v[ok])):raise ValueError('Integer nonnegative disparities required')
+    yy,xx=np.indices(l.shape);safe=np.where(np.isfinite(l),l,0)
+    xr=xx-safe;inside=(xr>=0)&(xr<l.shape[1])
+    ix=np.clip(xr,0,l.shape[1]-1).astype(int)
+    matched=r[yy,ix]
+    return np.isfinite(l)&inside&np.isfinite(matched)&(np.abs(l-matched)<=tolerance)
+
+
+def soft_argmin(cost,temperature=1.):
+    c=np.asarray(cost,dtype=float)
+    if c.ndim<1 or not c.shape[-1] or np.isnan(c).any() or np.isneginf(c).any() or not np.isfinite(temperature) or temperature<=0:raise ValueError('Valid costs and positive temperature required')
+    valid=np.isfinite(c).any(axis=-1)
+    minimum=np.min(c,axis=-1,keepdims=True);minimum=np.where(np.isfinite(minimum),minimum,0)
+    weight=np.exp(-(c-minimum)/temperature);total=weight.sum(axis=-1,keepdims=True)
+    prob=np.divide(weight,total,out=np.zeros_like(weight),where=total>0)
+    mean=np.sum(prob*np.arange(c.shape[-1]),axis=-1)
+    derivative=-prob*(np.arange(c.shape[-1])-mean[...,None])/temperature
+    mean=np.where(valid,mean,np.nan)
+    return mean,prob,derivative,valid
+
+
+def learned_cost_loss(left,right,weights,truth,mask,temperature=.5,max_disparity=2):
+    """Six-parameter shared RGB-to-two-feature model, with full pixel/weight gradients.
+
+    No 3D cost regularizer, CNN feature tower or full GC-Net is claimed.
+    """
+    a=finite(left);b=finite(right,a.shape);w=finite(weights,(3,2))
+    if a.ndim!=3 or a.shape[2]!=3 or type(max_disparity) is not int or max_disparity<0:raise ValueError('RGB pair and nonnegative integer disparity limit required')
+    y=finite(truth,a.shape[:2]);mask=np.asarray(mask,dtype=bool)
+    if mask.shape!=y.shape or not mask.any():raise ValueError('Nonempty training mask required')
+    fl,fr=a@w,b@w;h,width=y.shape;c=np.full((h,width,max_disparity+1),np.inf)
+    for d in range(min(max_disparity,width-1)+1):c[:,d:,d]=np.sum((fl[:,d:]-fr[:,:width-d])**2,axis=-1)
+    predicted,_,dc,_=soft_argmin(c,temperature)
+    error=predicted-y;dp=np.zeros_like(error);dp[mask]=2*error[mask]/mask.sum()
+    gc=dc*dp[:,:,None];gl=np.zeros_like(fl);gr=np.zeros_like(fr)
+    for d in range(min(max_disparity,width-1)+1):
+        delta=2*gc[:,d:,d,None]*(fl[:,d:]-fr[:,:width-d])
+        gl[:,d:]+=delta;gr[:,:width-d]-=delta
+    dw=np.einsum('hwi,hwj->ij',a,gl)+np.einsum('hwi,hwj->ij',b,gr)
+    return float(np.mean(error[mask]**2)),dw,gl@w.T,gr@w.T,predicted
+
+
+def render_scene(height=6,width=18):
+    """Integer forward projection with a disparity z-buffer, not a real dataset."""
+    rng=np.random.default_rng(21);left=rng.uniform(0,1,(height,width));right=rng.uniform(0,1,(height,width))
+    truth=np.full((height,width),2,dtype=int);truth[:,8:12]=4
+    owners=np.full((height,width),-1,dtype=int);closest=np.full((height,width),-1,dtype=int)
+    for y,x in np.ndindex(truth.shape):
+        xr=x-truth[y,x]
+        if 0<=xr<width and truth[y,x]>closest[y,xr]:
+            right[y,xr]=left[y,x];owners[y,xr]=x;closest[y,xr]=truth[y,x]
+    visible=np.zeros_like(truth,dtype=bool)
+    for y,xr in np.ndindex(owners.shape):
+        if owners[y,xr]>=0:visible[y,owners[y,xr]]=True
+    return left,right,truth,visible
+
+
+def demo():
+    focal,baseline=800.,.1;k=np.array([[focal,0,320],[0,focal,240],[0,0,1.]])
+    pl=k@np.c_[np.eye(3),np.zeros(3)];pr=k@np.c_[np.eye(3),[-baseline,0,0]]
+    point=np.array([.2,.1,4.,1.]);ql=pl@point;qr=pr@point;left_uv=ql[:2]/ql[2];right_uv=qr[:2]/qr[2]
+    f=fundamental(k,k,np.eye(3),[-baseline,0,0])
+    depth,sigma,_=disparity_depth([20,5],focal,baseline)
+    a,b,truth,visible=render_scene();dl,_=sgm(cost_volume(a,b,5));dr,_=sgm(cost_volume(b,a,5,direction=1));valid=left_right_check(dl,dr)
+    ambiguous=np.array([0.,10.,0.]);mean,prob,gradient,_=soft_argmin(ambiguous,.2)
+    rgb=np.random.default_rng(37).normal(size=(2,5,3));other=np.roll(rgb,-1,axis=1);other[:,-1]=0
+    weights=np.random.default_rng(12).normal(0,.3,(3,2));target=np.ones((2,5));mask=np.ones((2,5),dtype=bool);mask[:,0]=False
+    loss,dw,_,_,_=learned_cost_loss(rgb,other,weights,target,mask);after=learned_cost_loss(rgb,other,weights-.1*dw,target,mask)[0]
+    return {'projected_disparity':float(left_uv[0]-right_uv[0]),'triangulated_point':triangulate(left_uv,right_uv,pl,pr).tolist(),
+            'epipolar_residual':float(np.r_[right_uv,1]@f@np.r_[left_uv,1]),'depths_for_disparities_20_5':depth.tolist(),'sigma_depth_for_one_pixel':sigma.tolist(),
+            'principal_offset_example_depth':disparity_depth([40],focal,baseline,principal_offset=20)[0].tolist(),
+            'visible_pixels':int(visible.sum()),'sgm_visible_mae':float(np.mean(np.abs(dl[visible]-truth[visible]))),
+            'consistency_retained':int(valid.sum()),'consistent_visible_pixels':int((valid&visible).sum()),
+            'consistent_but_occluded':int((valid&~visible).sum()),
+            'soft_bimodal_mean':float(mean),'soft_bimodal_probabilities':prob.tolist(),'soft_bimodal_cost_derivative':gradient.tolist(),
+            'learned_feature_parameters':weights.size,'learned_loss_before':loss,'learned_loss_after':after,
+            'example_truth_row':truth[2].tolist(),'example_prediction_row':dl[2].tolist(),'example_visible_row':visible[2].tolist(),'example_consistency_row':valid[2].tolist()}
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+实际输出如下：
+
+```json
+{
+  "projected_disparity": 20.0,
+  "triangulated_point": [
+    0.20000000000000032,
+    0.09999999999999988,
+    4.000000000000009
+  ],
+  "epipolar_residual": 0.0,
+  "depths_for_disparities_20_5": [
+    4.0,
+    16.0
+  ],
+  "sigma_depth_for_one_pixel": [
+    0.2,
+    3.2
+  ],
+  "principal_offset_example_depth": [
+    4.0
+  ],
+  "visible_pixels": 84,
+  "sgm_visible_mae": 0.023809523809523808,
+  "consistency_retained": 83,
+  "consistent_visible_pixels": 81,
+  "consistent_but_occluded": 2,
+  "soft_bimodal_mean": 1.0,
+  "soft_bimodal_probabilities": [
+    0.5,
+    9.643749239819589e-23,
+    0.5
+  ],
+  "soft_bimodal_cost_derivative": [
+    2.5,
+    -0.0,
+    -2.5
+  ],
+  "learned_feature_parameters": 6,
+  "learned_loss_before": 0.010212785478271744,
+  "learned_loss_after": 0.009377630401554395,
+  "example_truth_row": [
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    4,
+    4,
+    4,
+    4,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2
+  ],
+  "example_prediction_row": [
+    0.0,
+    0.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    0.0,
+    3.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0
+  ],
+  "example_visible_row": [
+    false,
+    false,
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+  ],
+  "example_consistency_row": [
+    false,
+    false,
+    true,
+    true,
+    true,
+    true,
+    false,
+    true,
+    false,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+  ]
+}
+```
+
+6×18合成场景的背景视差为2，较近的前景条带视差为4。整数前向投影使用视差z-buffer：两个左图像素投到同一个右图像素时，较近者保留。超出视野或被挡住的左图像素不进入可见掩码；没有投影归属的右图像素保留独立生成的值。
+
+共有84个可见像素，SGM在这些像素上的视差MAE约为0.02381。左右一致性保留83个像素，其中81个可见，**2个被遮挡**；后两项是误通过。如果只对保留像素计算指标，还应报告覆盖率，并区分真实可见性与方法预测的有效性。
+
+学习例子在一次更新后，把MSE从约0.0102128降到0.00937763。这是合成输入上的导数检查，不是立体基准。几何例子在浮点精度内恢复[0.2,0.1,4]，构造点对的极线残差为0。
+
+对H×W图像、D个候选、c个通道和k×k窗口，直接SSD实现的计算量约为HWDk²c。SGM的R个方向各需约HWD计算，利用共用的前驱最小值，而不是枚举全部D²个转移。实现同时保存代价体、聚合体和一个路径体，主要内存约为HWD。左右一致性检查随HW线性增长；特征宽度固定时，soft argmin与学习候选代价随HWD线性增长。这是实现的操作数估计，不是设备延迟预测。
+
+测试在小网格上，逐像素把八个方向的路径结果与穷举路径标签比较；另外核对非校正几何、退化三角化、视差/偏移缩放、不确定性导数、标量块代价、无效状态、二维能量反例、反向图符号、soft argmin梯度、完整学习梯度及实际更新。
+
+<h2 id="limitations">分数需要附上几何条件和缺失像素</h2>
+
+- **遮挡后方不存在对应点。**平滑可以填出一个合理值，但那来自先验，不是直接测量。应明确返回或评估无效区域。
+- **重复纹理与弱纹理仍有歧义。**更大窗口或更强惩罚增加上下文，也可能混合不同深度、过度平滑。亚像素输出不自动等于亚像素精度。
+- **标定会影响结果。**焦距、基线单位、主点、镜头校正或双目校正出错，都可能破坏原本正确的匹配。简单不确定性公式不包括标定误差。
+- **外观和拍摄时序有假设。**曝光差异、反射、透明表面，以及两次拍摄之间的运动，都可能让图像块比较失效。学习特征也需要独立的稳健性检查。
+- **实现使用有限整数搜索范围。**它不是任意方向的稠密匹配器、完整SGM参考实现、亚像素反向图验证器或训练好的基础模型。
+
+评估应说明数据划分、图像分辨率、视差/深度单位、有效与遮挡掩码、搜索范围、误差阈值以及保留像素覆盖率。非学习基线也应使用相同条件。运行时间需要设备、图像尺寸、精度和完整处理流程，不能只从参数量推断。
+
+<h2 id="exercises">用四种方式质疑一个匹配</h2>
+
+1. **标定：**f=800像素，B=0.1米，原始视差为40像素，cxL−cxR=20像素。恢复深度是多少？忽略主点偏移会怎样？
+
+<strong>答案：</strong> 修正后的视差为20，深度为800×0.1/20=4米。忽略偏移会得到2米。如果全部像素坐标缩小一半，f、原始视差和主点偏移也必须一起减半，正确深度仍是4米。
+
+2. **歧义：**代价向量为[0,10,0]，为什么soft argmin返回1？任意小的正温度是否必然让它选择一个端点？
+
+<strong>答案：</strong> 两端代价相同，权重始终相等；由对称性，期望为1，尽管中间候选代价很高。降低温度会压低中间权重，却不会打破两端平局。应检查整个分布或返回歧义，不把均值说成有支持的峰。
+
+3. **一致性：**左图x=1、d=1和x=2、d=2都指向右图x=0，那里反向视差为1。容差为1时，哪些通过？能否证明唯一匹配？
+
+<strong>答案：</strong> 两个都通过，因为视差差值分别为0和1。它们仍然使用同一个右图像素，所以带容差的一致性不证明唯一性。此例容差为0时只有第一个通过，但重复纹理中，完全一致的双向匹配也可能在物理上错误。
+
+4. **实验：**SGM在可见掩码上的误差很低，一致性检查却保留两个被遮挡像素。该报告什么？二维能量反例排除了哪种主张？
+
+<strong>答案：</strong> 分别报告可见像素误差、真实可见性、预测有效覆盖率和误通过。这里有83个像素通过，其中81个可见、2个被遮挡。能量14对比穷举最优10，排除了“此SGM聚合对明确给出的二维网格目标普遍达到精确最优”的主张；它不表示SGM没有用，也不表示所有数据集都具有这组误差。
+
+<h2 id="research">从显式匹配代价，到学习上下文</h2>
+
+所核读的Scharstein–Szeliski报告日期为2001年11月，不是后来的期刊版本。它的系统拆分方式有助于区分一个立体方法到底改了哪一环。Hirschmüller的CVPR2005论文发展了SGM与互信息匹配。本文递推来自核读的方法，SSD与固定惩罚的简化另行说明。[2001技术报告][taxonomy] [2005论文][sgm]
+
+GC-Net首次提交arXiv的日期是2017-03-13。所核读的ICCV2017版本学习特征表示和三维上下文，并以soft argmin回归视差。它的变化不只是在手工像素差的位置换上一个学出来的数，代价体与上下文正则都是系统的一部分。[论文][gcnet] [首次提交记录][gcnet-history]
+
+FoundationStereo首次提交于2025-01-17。所核读的CVPR2025方法页中，冻结的Depth Anything V2主干通过侧支适配器提供特征，与立体特征路径结合。系统构造相关/拼接混合代价体，在循环细化之前进行过滤。这里使用单目**特征**提供上下文，不是直接把有歧义的单目深度当成已标定的立体真值。[所核读架构][foundation] [首次提交记录][foundation-history]
+
+“零样本”描述训练与评估之间的关系，并不保证任意场景都可靠。本文没有复现FoundationStereo完整网络、全部训练条件或论文报告的基准结果。后续项目可以固定标定与评估掩码，先比较SSD和SGM，再换成学习代价。观察误差转移到哪里：弱纹理、深度边界、遮挡，还是域外场景。这样每项改动的贡献才可以被检验。
+
+[camera]: https://docs.opencv.org/4.12.0/d9/d0c/group__calib3d.html
+[taxonomy]: https://vision.middlebury.edu/stereo/tr-2001-81.pdf
+[sgm]: https://www.robotic.dlr.de/fileadmin/robotic/hirschmu/cvpr05hh.pdf
+[gcnet]: https://openaccess.thecvf.com/content_ICCV_2017/papers/Kendall_End-To-End_Learning_of_ICCV_2017_paper.pdf
+[foundation]: https://openaccess.thecvf.com/content/CVPR2025/papers/Wen_FoundationStereo_Zero-Shot_Stereo_Matching_CVPR_2025_paper.pdf
+[gcnet-history]: https://arxiv.org/abs/1703.04309
+[foundation-history]: https://arxiv.org/abs/2501.09898

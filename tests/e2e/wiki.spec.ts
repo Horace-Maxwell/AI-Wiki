@@ -5289,3 +5289,177 @@ test('batch-ten object tracking preserves identity association and evaluation', 
   }
   expect(errors).toEqual([]);
 });
+
+const depthStereoCases = [
+  {
+    "slug": "depth-estimation",
+    "titlePattern": "Depth estimation|深度估计",
+    "answer": {
+      "en": "Relative structure is correct in this example; unaided metric scale is not.",
+      "zh": "本例相对结构正确，但没有独立恢复米制尺度。"
+    },
+    "search": "MiDaS",
+    "number": "0.3554711005377543",
+    "events": [
+      {
+        "id": "depth-eigen-first-2014",
+        "label": "2014-06-09",
+        "precision": "day"
+      },
+      {
+        "id": "depth-mono-first-2018",
+        "label": "2018-06-04",
+        "precision": "day"
+      },
+      {
+        "id": "depth-midas-first-2019",
+        "label": "2019-07-02",
+        "precision": "day"
+      },
+      {
+        "id": "depth-v2-first-2024",
+        "label": "2024-06-13",
+        "precision": "day"
+      },
+      {
+        "id": "depth-da3-first-2025",
+        "label": "2025-11-13",
+        "precision": "day"
+      }
+    ]
+  },
+  {
+    "slug": "stereo-vision",
+    "titlePattern": "Stereo vision|立体视觉",
+    "answer": {
+      "en": "It averages equal endpoint weights; the mean need not be a supported match.",
+      "zh": "它平均了两端相等的权重，均值未必是有支持的匹配。"
+    },
+    "search": "SGM",
+    "number": "0.009377630401554395",
+    "events": [
+      {
+        "id": "stereo-taxonomy-report-2001",
+        "label": "2001-11",
+        "precision": "month"
+      },
+      {
+        "id": "stereo-sgm-paper-2005",
+        "label": "2005",
+        "precision": "year"
+      },
+      {
+        "id": "stereo-gcnet-first-2017",
+        "label": "2017-03-13",
+        "precision": "day"
+      },
+      {
+        "id": "stereo-foundation-first-2025",
+        "label": "2025-01-17",
+        "precision": "day"
+      }
+    ]
+  }
+] as const;
+
+for (const topic of depthStereoCases) {
+  test(`batch-ten ${topic.slug} preserves geometry gradients and evaluation`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => { if (['error', 'warning'].includes(message.type())) errors.push(message.text()); });
+    for (const locale of ['zh', 'en'] as const) {
+      await page.setViewportSize({ width: 1536, height: 1024 });
+      expect((await page.goto(`/${locale}/wiki/${topic.slug}/`))?.status()).toBe(200);
+      await expect(page).toHaveTitle(new RegExp(topic.titlePattern));
+      await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+      await expect(page.locator('.article-prose .katex-display')).toHaveCount(12);
+      await expect(page.locator('.article-prose')).toContainText(topic.number);
+      await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+      await expect(page.locator('.article-prose a[href*="docs.opencv.org/4.12.0/"]')).not.toHaveCount(0);
+      const visibleProse = await page.locator('.article-prose p, .article-prose li').evaluateAll(nodes => nodes.map(node => {
+        const copy = node.cloneNode(true) as HTMLElement;
+        copy.querySelectorAll('pre, code, .katex').forEach(child => child.remove());
+        return copy.textContent;
+      }).join(' '));
+      expect(visibleProse).not.toContain('**');
+      await page.screenshot({ path: `/tmp/aiwiki-010s-${topic.slug}-${locale}-opening-desktop.png` });
+      await page.getByRole('radio', { name: topic.answer[locale], exact: true }).check();
+      await page.getByRole('button', { name: locale === 'zh' ? '检查答案' : 'Check answer', exact: true }).click();
+      await expect(page.getByRole('status')).toContainText(locale === 'zh' ? '答对了' : 'Correct');
+      const pre = page.locator('.article-prose pre[data-language="python"]');
+      const expectedCode = await pre.locator('code').textContent();
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+          writeText: async (value: string) => { (window as Window & { __copiedCode?: string }).__copiedCode = value; }
+        }});
+      });
+      await pre.getByRole('button', { name: locale === 'zh' ? '复制' : 'Copy', exact: true }).click();
+      expect(await page.evaluate(() => (window as Window & { __copiedCode?: string }).__copiedCode)).toBe(expectedCode);
+      await page.locator('[data-language-switch]').click();
+      await expect(page).toHaveURL(new RegExp(`/${locale === 'zh' ? 'en' : 'zh'}/wiki/${topic.slug}/$`));
+      await page.goto(`/${locale}/wiki/${topic.slug}/`);
+      for (const width of [390, 768, 1536]) {
+        await page.setViewportSize({ width, height: 1024 });
+        await page.evaluate(() => window.scrollTo(0, 0));
+        if (width === 390) await page.screenshot({ path: `/tmp/aiwiki-010s-${topic.slug}-${locale}-opening-mobile.png` });
+        for (const equation of await page.locator('.article-prose .katex-display').all()) {
+          await equation.scrollIntoViewIfNeeded();
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        }
+        for (const table of await page.locator('.article-prose table').all()) {
+          await table.scrollIntoViewIfNeeded();
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        }
+        await pre.scrollIntoViewIfNeeded();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        const picture = page.locator('.article-prose figure img');
+        await picture.scrollIntoViewIfNeeded();
+        await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+        await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
+        const clipped = await picture.evaluate(async (img: HTMLImageElement) => {
+          const source = await (await fetch(img.currentSrc)).text();
+          const parsed = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement;
+          const svg = document.importNode(parsed, true) as unknown as SVGSVGElement;
+          svg.style.position = 'absolute'; svg.style.left = '-10000px'; svg.style.visibility = 'hidden';
+          document.body.append(svg);
+          try {
+            const nodes = [...svg.querySelectorAll('text')]; const clipped: string[] = [];
+            for (const font of ['', 'sans-serif', 'serif', 'monospace']) {
+              nodes.forEach(node => { node.style.fontFamily = font; }); await document.fonts.ready;
+              for (const node of nodes) {
+                const b = node.getBBox(); const box = svg.viewBox.baseVal;
+                if (b.x < 0 || b.y < 0 || b.x + b.width > box.width || b.y + b.height > box.height) clipped.push(`${font || 'default'}: ${node.textContent}`);
+              }
+            }
+            return clipped;
+          } finally { svg.remove(); }
+        });
+        expect(clipped).toEqual([]);
+        if (width !== 768) {
+          const figure = page.locator('.article-prose figure');
+          if (width === 390) {
+            const height = await figure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
+            await page.setViewportSize({ width, height: height + 180 });
+            await figure.evaluate(node => window.scrollTo(0, node.getBoundingClientRect().top + window.scrollY - 90));
+          }
+          await figure.screenshot({ path: `/tmp/aiwiki-010s-${topic.slug}-${locale}-figure-${width}.png` });
+          await page.setViewportSize({ width, height: 1024 });
+        }
+        if (locale === 'zh' && width === 390) {
+          await page.locator('.article-prose .katex-display').nth(7).scrollIntoViewIfNeeded();
+          await page.screenshot({ path: `/tmp/aiwiki-010s-${topic.slug}-formula-mobile.png` });
+        }
+      }
+      for (const event of topic.events) {
+        await page.goto(`/${locale}/history/#${event.id}`);
+        await expect(page.locator(`#${event.id} [data-date-precision="${event.precision}"]`)).toContainText(event.label);
+      }
+      await page.goto(`/${locale}/`);
+      await page.getByRole('button', { name: locale === 'zh' ? '搜索百科' : 'Search encyclopedia', exact: true }).click();
+      await page.getByRole('textbox', { name: locale === 'zh' ? '搜索词' : 'Search query', exact: true }).fill(topic.search);
+      await page.locator(`.search-results a[href="/${locale}/wiki/${topic.slug}/"]`).click();
+      await expect(page).toHaveURL(new RegExp(`/${locale}/wiki/${topic.slug}/$`));
+    }
+    expect(errors).toEqual([]);
+  });
+}

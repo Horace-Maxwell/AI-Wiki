@@ -12,6 +12,15 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "depth-eigen-first-2014": ["vision", "learning"],
+  "depth-mono-first-2018": ["vision", "learning"],
+  "depth-midas-first-2019": ["vision", "learning"],
+  "depth-v2-first-2024": ["vision", "learning"],
+  "depth-da3-first-2025": ["vision", "learning"],
+  "stereo-taxonomy-report-2001": ["vision"],
+  "stereo-sgm-paper-2005": ["vision"],
+  "stereo-gcnet-first-2017": ["vision", "learning"],
+  "stereo-foundation-first-2025": ["vision", "learning"],
   "tracking-kcf-first-2014": ["vision"],
   "tracking-sort-first-2016": ["vision"],
   "tracking-siamfc-first-2016": ["vision"],
@@ -298,6 +307,15 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2014, "depth-eigen-first-2014", "多尺度单图深度论文首次提交", "First Multi-scale single-image depth preprint", "arXiv首次提交记录，不是会议举行日；技术范围以实际核读版本为准。", "First arXiv submission, not a conference date; method scope follows the inspected version.", ["depth-estimation"], ["depth-eigen-history"], "research", "2014-06-09"],
+  [2018, "depth-mono-first-2018", "Monodepth2论文首次提交", "First Monodepth2 preprint", "arXiv首次提交记录，不是会议举行日；技术范围以实际核读版本为准。", "First arXiv submission, not a conference date; method scope follows the inspected version.", ["depth-estimation"], ["depth-mono-history"], "research", "2018-06-04"],
+  [2019, "depth-midas-first-2019", "MiDaS数据混合论文首次提交", "First MiDaS dataset mixing preprint", "arXiv首次提交记录，不是会议举行日；技术范围以实际核读版本为准。", "First arXiv submission, not a conference date; method scope follows the inspected version.", ["depth-estimation"], ["depth-midas-history"], "research", "2019-07-02"],
+  [2024, "depth-v2-first-2024", "Depth Anything V2论文首次提交", "First Depth Anything V2 preprint", "arXiv首次提交记录，不是会议举行日；技术范围以实际核读版本为准。", "First arXiv submission, not a conference date; method scope follows the inspected version.", ["depth-estimation"], ["depth-v2-history"], "research", "2024-06-13"],
+  [2025, "depth-da3-first-2025", "Depth Anything 3论文首次提交", "First Depth Anything 3 preprint", "arXiv首次提交记录，不是会议举行日；技术范围以实际核读版本为准。", "First arXiv submission, not a conference date; method scope follows the inspected version.", ["depth-estimation"], ["depth-da3-history"], "research", "2025-11-13"],
+  [2001, "stereo-taxonomy-report-2001", "稠密双帧立体分类技术报告", "Dense two-frame stereo taxonomy report", "微软研究院技术报告，按匹配代价、聚合、优化和细化组织稠密立体算法；日期精度为月。", "A Microsoft Research technical report organized dense stereo by costs, aggregation, optimization and refinement; month precision.", ["stereo-vision"], ["stereo-taxonomy"], "research", "2001-11"],
+  [2005, "stereo-sgm-paper-2005", "SGM与互信息立体匹配论文", "SGM and mutual-information stereo paper", "所核读CVPR2005论文讨论半全局路径聚合与互信息代价；仅记录年份。", "The inspected CVPR 2005 paper discusses semi-global path aggregation and mutual-information cost; year precision only.", ["stereo-vision"], ["stereo-sgm"], "research", undefined],
+  [2017, "stereo-gcnet-first-2017", "GC-Net论文首次提交", "First GC-Net preprint", "arXiv首次提交记录，不是会议举行日期。", "First arXiv submission, not a conference event date.", ["stereo-vision"], ["stereo-gcnet-history"], "research", "2017-03-13"],
+  [2025, "stereo-foundation-first-2025", "FoundationStereo论文首次提交", "First FoundationStereo preprint", "arXiv首次提交记录，不是会议举行日期。", "First arXiv submission, not a conference event date.", ["stereo-vision"], ["stereo-foundation-history"], "research", "2025-01-17"],
   [2014, "tracking-kcf-first-2014", "KCF扩展稿首次提交", "First High-Speed KCF extension preprint", "循环样本与快速核回归的扩展稿，不代表相关滤波方法的最早起源。", "An extension on circular samples and fast kernel regression, not the origin of all correlation filtering.", ["object-tracking"], ["tracking-kcf-history", "tracking-kcf"], "research", "2014-04-30"],
   [2016, "tracking-sort-first-2016", "SORT首个预印本", "First SORT preprint", "紧凑的检测后跟踪流程，使用运动预测和检测关联。", "A compact tracking-by-detection pipeline combining motion prediction and detection association.", ["object-tracking"], ["tracking-sort-history", "tracking-sort"], "research", "2016-02-02"],
   [2016, "tracking-siamfc-first-2016", "SiamFC首个预印本", "First SiamFC preprint", "通过共享卷积特征和密集互相关进行目标匹配。", "Target matching through shared convolutional features and dense cross-correlation.", ["object-tracking"], ["tracking-siamfc-history", "tracking-siamfc"], "research", "2016-06-30"],

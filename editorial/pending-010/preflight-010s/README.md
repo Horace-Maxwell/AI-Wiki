@@ -1,3 +1,9 @@
+# 当前验证入口
+
+两题已进入正式审校，数值程序保持原样；下方是写作阶段记录。旧稿件用例中的written断言只适用于当时稿件，不要改状态来使它通过。当前请运行 `tests/test_depth_estimation_ml_articles.py` 和 `tests/test_stereo_vision_ml_articles.py` 两个正式模块（28+26项），冻结与纠错见各主题目录和出版记录。
+
+---
+
 # 深度估计与立体视觉计算预检
 
 两个独立主题的准备材料，不计入已出版正文。`depth.py` 和 `stereo.py` 可独立运行，只依赖 NumPy；两组测试验证 42 个案例。`depth-output.json`、`stereo-output.json` 是程序实际输出，`validation.json` 绑定本次检查的源文件和输出。

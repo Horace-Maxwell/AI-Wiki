@@ -1,3 +1,17 @@
+# 续做：深度估计与立体视觉正式出版，下一题SfM与点云
+
+基线ccb0aca71919b37d1458d826ce57992e3aaee015，分支codex/depth-stereo。当前475主题/950正文/1066来源/294事件/398Python程序，第10批25/50；实质论文导读仍0。两题四正文各语12公式、200/175行完整程序、真实输出、四解释答案、八张原创图与54项正式检查（28+26，其中数值42）通过。
+
+类型73文件零诊断，文案/内容、950索引最终构建、1020HTML/3022公式链接与最终两组E2E命令9.3秒通过。两语交互/搜索/九事件精度、390/768/1536及四字体边界均检查；手机长公式的实际局部滚动另核实。复用4323/PID12822，四页HTTP200，测试独立4324，未新开用户标签。
+
+十二冻结文件在depth-estimation和stereo-vision的sha256.json，原件不改。正式中文粗体修正在editorial/corrections/010s-chinese-emphasis；立体两语随后补足极点条件/共面推导，见010s-epipolar-explanation，中文修正链按原件SHA接续。生成器scripts路径不属原review依赖契约，初始记录保存在review-generator-binding-010s.json，另以illustration-renderer-010s.json绑定脚本；正式review每题五图示依赖。没有放宽校验器。
+
+3871旧文件与旧对象、原E2E和137恢复原件保全，报告preservation-010s.json，可复跑tools/verify-010s.py。原42/47/53项预检是阶段证据；部分稿件用例只断言written，出版后请用tests/test_depth_estimation_ml_articles.py、tests/test_stereo_vision_ml_articles.py，不能倒改文章状态。不得重跑/tmp/aiwiki-publish-depth-stereo-010s.py或临时初稿写入脚本覆盖冻结和纠错。
+
+下一步structure-from-motion与point-clouds，可联合研究几何重建和点集表示但保持独立主题；接着NeRF、Gaussian splatting。尚未开始这两题研究。剩525主题、6历史事件、200实质论文导读及配套深化和整版验收，完整目标不变。上一主分支66b0fda/CI34186601511已核实成功；本次新提交CI必须另查准确SHA。
+
+---
+
 # 最新核实：主分支字体修复 CI 成功，继续深度图示与立体视觉稿
 
 CI34186601511已按headSha66b0fda9aa02104df2712bdcdb17787691bb2e45确认completed/success，终态见editorial/corrections/010r-tracking-fonts/ci-result.json。下文“运行中”是之前观察，已被此终态更新；不要重启或沿用旧失败。当前工作分支已有947348916de23f39494131766fde3e9144692f60的完整深度双语初稿及47项检查，后续文档提交保存终态和保全证据。正式仍473主题/946正文。
