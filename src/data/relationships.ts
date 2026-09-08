@@ -2,6 +2,9 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "visual-data-augmentation": ["convolution", "backpropagation", "cross-entropy"],
+  "vision-robustness": ["convolution", "cross-entropy", "visual-data-augmentation"],
+
   "super-resolution": ["convolution", "mean-squared-error", "backpropagation"],
   "image-restoration": ["convolution", "batch-normalization", "fourier-transform"],
 
@@ -482,6 +485,11 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["visual-data-augmentation", "vision-robustness"],
+  ["vision-robustness", "domain-adaptation"],
+  ["vision-robustness", "adversarial-examples"],
+  ["vision-robustness", "uncertainty-calibration"],
+
   ["super-resolution", "image-restoration"],
   ["super-resolution", "image-formation"],
   ["super-resolution", "fourier-transform"],
