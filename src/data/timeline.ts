@@ -12,6 +12,11 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "sam-first-preprint-2023": ["vision"],
+  "sam2-first-preprint-2024": ["vision"],
+  "sam21-suite-2024": ["vision"],
+  "sam3-research-entry-2025": ["vision"],
+  "sam31-object-multiplex-2026": ["vision"],
   "maskrcnn-first-preprint-2017": ["vision"],
   "unet-first-preprint-2015": ["vision"],
   "fcn-first-preprint-2014": ["vision"],
@@ -254,6 +259,12 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2023, "sam-first-preprint-2023", "Segment Anything首个预印本", "First Segment Anything preprint", "2023年4月5日提交，提出可提示图像分割模型与数据引擎；不把几何提示默认接口与另行训练的文本概念实验混称。", "Submitted5 April2023, introducing promptable image segmentation and its data engine; default geometric inference and the separately trained text experiment remain distinct.", ["segment-anything"], ["sam1-first-submission", "sam1-v1-promptable-method"], "research", "2023-04-05"],
+  [2024, "sam2-first-preprint-2024", "SAM 2首个预印本", "First SAM 2 preprint", "2024年8月1日首版预印本，用流式记忆把可提示分割扩展到图像和视频；这不是将预印本日期等同产品公告。", "First preprint1 August2024 describes streaming-memory promptable image/video segmentation; preprint date is not treated as product announcement date.", ["segment-anything"], ["sam2-arxiv-history"], "research", "2024-08-01"],
+  [2024, "sam21-suite-2024", "SAM 2.1开发者套件", "SAM 2.1 developer suite", "固定README记录2024年9月30日发布新权重、训练代码与web demo；与原SAM接口和SAM2论文修订分开。", "Fixed README records new checkpoints, training code and web demo on30 September2024; distinct from original SAM APIs and the SAM2 paper revision.", ["segment-anything"], ["sam2-fixed-suite-updates"], "systems", "2024-09-30"],
+  [2025, "sam3-research-entry-2025", "SAM 3概念提示分割公告", "SAM 3 concept segmentation announcement", "Meta研究条目日期2025年11月19日，描述概念提示下的实例分割与跟踪；首个arXiv提交为次日。", "Meta research entry dated19 November2025 describes concept-prompt instance segmentation/tracking; first arXiv submission is the next day.", ["segment-anything"], ["sam3-official-research-entry", "sam3-arxiv-history"], "research", "2025-11-19"],
+  [2026, "sam31-object-multiplex-2026", "SAM 3.1的Object Multiplex", "SAM 3.1 Object Multiplex", "2026年3月27日发布说明以固定容量桶联合处理多对象；不把特定硬件加速数字泛化为所有任务保证。", "Release notes dated27 March2026 describe fixed-capacity buckets for joint object processing; hardware-specific gains are not universal guarantees.", ["segment-anything"], ["sam31-fixed-object-multiplex"], "systems", "2026-03-27"],
+
   [2017, "maskrcnn-first-preprint-2017", "Mask R-CNN首个预印本", "First Mask R-CNN preprint", "2017年3月20日首版提交；以逐实例掩码分支和RoIAlign连接检测与像素定位。方法核读使用2018年1月24日v3，不混称首次日期。", "First submitted on 20 March 2017, connecting detection and pixel localization through an instance-mask branch and RoIAlign. The method reading uses v3 of 24 January 2018, not the first-submission date.", ["mask-rcnn", "instance-segmentation"], ["maskrcnn-submission-history", "maskrcnn-v3-mask-method"], "research", "2017-03-20"],
 
   [2015, "unet-first-preprint-2015", "U-Net首版预印本提交", "The first U-Net preprint is submitted", "arXiv记录Ronneberger、Fischer与Brox的首版U-Net预印本于2015年5月18日提交；作者页面另记录MICCAI2015出版。", "arXiv records the first U-Net submission by Ronneberger, Fischer and Brox on 18 May 2015. The author page separately identifies the MICCAI2015 publication.", ["unet"], ["unet-first-submission", "unet-author-release"], "research", "2015-05-18"],

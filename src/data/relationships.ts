@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "segment-anything": ["vision-transformers", "mask-rcnn", "attention"],
   "mask-rcnn": ["rcnn", "instance-segmentation", "backpropagation"],
   "instance-segmentation": ["semantic-segmentation", "object-detection"],
   "unet": ["semantic-segmentation", "convolution", "backpropagation"],
@@ -465,6 +466,10 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["segment-anything", "masked-autoencoders"],
+  ["segment-anything", "instance-segmentation"],
+  ["segment-anything", "foundation-models-history"],
+
   ["mask-rcnn", "convolution"],
   ["mask-rcnn", "unet"],
   ["instance-segmentation", "detr"],
