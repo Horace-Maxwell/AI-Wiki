@@ -1,3 +1,9 @@
+# 最新修正远端与运行句柄
+
+私有main与工作分支已推558c0545b15c53ce94948840651a1a106d42ed6c；新CI34195865486已实际观察为in_progress，见editorial/corrections/010t-output-tolerances/ci-dispatch.json。继续查这一运行，旧34195281809已失败并已归档。两处比较修正的1738项本地检查通过，内容/冻结/图示均未改；不要重建或反复重跑无变化的本地网站。
+
+---
+
 # 010t CI 浮点比较已修，待新提交完整检查
 
 14c3fe73e66fa8013ae492e9555b7fe4b588f142的CI34195281809已确认completed/failure，不再运行。失败为两处字典浮点逐位相等；同输出既有1e−12容差核对已通过。现仅复用原equivalent助手改两处，新增2项错误拒绝回归；34+30+2通过，原经典/ML范围1738项6.737秒通过。更改与原件/失败日志/指纹见editorial/corrections/010t-output-tolerances。
