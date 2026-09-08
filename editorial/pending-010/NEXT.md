@@ -1,3 +1,11 @@
+# 当前主提交与CI运行句柄
+
+私有main已推fad58afb09ba8847588a919b6225f09f40b25bc9，两题正式页面本地完整验收通过。对应CI34206835692实际观测in_progress，prolog成功、check仍运行；快照ci-010w-dispatch.json。继续查询同一运行，不能用旧高斯CI或当前工作分支的后续记录提交替代。
+
+下一组visual-data-augmentation/vision-robustness已有原始检索线索augmentation-robustness-discovery-010w.json，尚未核读算法/指标或编写程序/正文。Mixup/CutMix为已有独立主题，避免重复；1903.12261与更早1807.01697的关系要核对，不能由新编号推最早公开日期。
+
+---
+
 # 010w：两题本地正式出版验收完成，待私有提交CI
 
 2026-09-08，基线8095946c6fe6fded23e7b19714437ad56dbaf8fe，分支codex/radiance-fields。正式481主题/962正文/1104来源/300事件/404Python示例，第10批31/50；实质导读仍0。super-resolution/image-restoration各双语完整正文与四原创SVG；两组六文件已冻结，无冻结后纠错。不得重跑/tmp/aiwiki-publish-restoration-010w.py覆盖冻结或重复注册。
