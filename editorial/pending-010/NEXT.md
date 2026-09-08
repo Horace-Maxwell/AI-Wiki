@@ -1,3 +1,17 @@
+# 010y：搜索空结果修正通过；NLP原型和首篇双语初稿
+
+2026-09-08，基线c5800b2e0c9ddf5eec4d918557dcf99426559dbf。先前CI34212694812已终止失败：124项E2E通过、1项空结果测试失败；终态ci-010x-terminal-failed.json。不要继续查询为运行中或重跑原SHA。
+
+Pagefind1.5.2的最长前缀回退令no-such-topic-827442真实返回472篇。修正保留该行为，添加整体引号短语提示；既有测试核对原词40条完成结果，再用同一文本加引号核对真正0条。未更换算法或拆分连字符。修正、旧源码、准确diff、原始失败与本地日志见../corrections/010x-search-empty-query。最终类型83零诊断、55个Vitest、966篇构建、1036HTML/3238公式检查通过；联合8项E2E20.4秒，补截图断言后原用例再1项2.3秒。已查看英文手机分页和桌面/手机空结果。完整新CI仍待新的主提交触发。
+
+NLP三原型及44项检查、完整实际输出、文件哈希已落preflight-010y。限定来源阅读补source-evidence-010y.md，下载摘要两个JSON；Unicode正式15.0.0测试文件保留在/private/tmp/aiwiki-nlp-010y，数据不分发，检查器已落scripts。原始nlp-discovery-010y.json保留其当时阅读范围，不覆盖。
+
+text-normalization已有两种语言完整written稿、metadata、六公式、四解释答案与同一完整程序。21项直接MDX计算/对应检查通过，官方Unicode1460240次比较也重新执行实际MDX。第一次发现data-leakage未出版链接，已改目录入口，失败报告保留。尚无计算图、最终审校、冻结、注册或浏览器文章验收。nlp-overview和linguistic-structure仍只有原型；结构篇形态/语义/语用来源还需补核。
+
+正式仍483主题/966正文/1115来源/300事件/406Python程序；第10批33/50，实质论文导读0。后续：备份此次代码和证据到私有main，保存新CI准确句柄；完成本组三篇稿/图及验收，再按17个NLP主题继续。保全旧正文/冻结/来源/review/alias/137恢复原件，目标仍未完成。
+
+---
+
 # 当前主提交CI与NLP下一组入口
 
 本轮私有main已到0b26d960e18a6916ee7e90daaf67e07467af7f77，工作分支同提交已备份。对应CI34212694812实际观测in_progress，prolog成功、check仍运行；原始快照ci-010x-dispatch.json。下轮查询同一运行，不用旧成功代替，也不为记录提交重新触发main流水线。

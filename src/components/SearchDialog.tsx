@@ -269,6 +269,7 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
         )}
         {!loading && !error && <div className="search-pagination" style={{ padding: '12px', borderTop: '1px solid var(--line)' }}>
           <p>{zh ? `已显示 ${matches.length} 条结果` : `${matches.length} results shown`}</p>
+          <p>{zh ? '将整个查询放入双引号，可按短语匹配。' : 'Wrap the whole query in double quotes for a phrase match.'}</p>
           {fullTextFailed && <p role="status">{zh ? '正文搜索暂时失败，已保留现有结果。' : 'Full-text search failed. Existing results are still available.'}</p>}
           {(hasMore || searching) && <button className="button small" disabled={searching}
             onClick={() => setLimit((value) => value + PAGE_SIZE)}>

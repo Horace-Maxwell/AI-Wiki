@@ -3004,7 +3004,21 @@ test('English full text, empty searches, keyboard close, and storage failure', a
   await page.getByRole('textbox', { name: 'Search query' }).fill('decrease-key');
   await expect(page.locator('.search-results')).toContainText('A* search');
   await page.getByRole('textbox', { name: 'Search query' }).fill('no-such-topic-827442');
+  // Pagefind intentionally falls back to an indexed prefix for an unknown word.
+  // Keep that behavior covered, then test a truly absent phrase without changing its text.
+  await expect(page.locator('.search-results a')).toHaveCount(40);
+  await expect(page.locator('.search-results')).toHaveAttribute('aria-busy', 'false');
+  await page.getByRole('textbox', { name: 'Search query' }).fill('"no-such-topic-827442"');
   await expect(page.locator('.search-results')).toContainText('No matches');
+  await expect(page.locator('.search-results')).toContainText('No matches. Try a synonym or acronym.');
+  await expect(page.locator('.search-results a')).toHaveCount(0);
+  await expect(page.locator('.search-results')).toHaveAttribute('aria-busy', 'false');
+  await expect(page.locator('.search-dialog')).toContainText('Wrap the whole query in double quotes for a phrase match.');
+  await page.locator('.search-dialog').screenshot({ path: '/tmp/aiwiki-010y-search-empty-desktop.png' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.search-dialog').screenshot({ path: '/tmp/aiwiki-010y-search-empty-mobile.png' });
+  await page.setViewportSize({ width: 1536, height: 1024 });
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await page.addInitScript(() => {
