@@ -1,3 +1,15 @@
+# 010y：三篇双语初稿已齐，准确主提交CI仍在E2E
+
+2026-09-08。搜索修正与首篇规范化初稿已提交并原子推送私有main/工作分支至e7dc2c39058272ebf1d1f393fd217361ecccab9e；PRIVATE与两远端SHA核实一致。新CI34216358878实际in_progress：prolog成功，check已进入完整E2E。具体观察ci-010y-dispatch.json。后续查询同一运行，不因观察到进行中而重启，也不推文档到main取消它。
+
+随后完成nlp-overview/linguistic-structure的中英written稿及metadata。当前三题六稿齐全、19个对应展示公式、每题4组解释答案，19+18+21=58项直接MDX检查通过，六稿MDX/KaTeX编译通过。新来源与阅读范围见source-evidence-010y-drafts.md和nltk-source-downloads-010y.json；研究总览docs/research/010-nlp-first-drafts.md。ir-naive-bayes生产来源对象原样复用。
+
+引用验证器首次把Python矩阵连续方括号误判为引用；只修正为排除代码围栏和行内代码，旧失败报告/日志保留，最终NLP19项、规范化21项另报告。scripts/check-nlp-drafts.py有两行新增处理。没有修改任何生产文章或冻结记录。
+
+下一步：给三题补真实计算图（任务三条件/表示上限，结构两棵树与Number约束，规范化碰撞/跨度/拼接），核最终双语与来源、补图和正文联合检查，再六文件冻结/登记与完整文章验收。尚未完成这三题出版，正式仍483/966，batch10仍33/50。其余517主题/1034正文、200实质导读及配套深化继续保留完整目标。
+
+---
+
 # 010y：搜索空结果修正通过；NLP原型和首篇双语初稿
 
 2026-09-08，基线c5800b2e0c9ddf5eec4d918557dcf99426559dbf。先前CI34212694812已终止失败：124项E2E通过、1项空结果测试失败；终态ci-010x-terminal-failed.json。不要继续查询为运行中或重跑原SHA。
