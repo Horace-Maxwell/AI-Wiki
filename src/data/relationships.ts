@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "unet": ["semantic-segmentation", "convolution", "backpropagation"],
   "semantic-segmentation": ["convolution", "softmax", "cross-entropy"],
   "detr": ["object-detection", "transformer", "softmax"],
   "ssd": ["object-detection", "convolution", "softmax"],
@@ -462,6 +463,11 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["unet", "skip-connections"],
+  ["unet", "encoder-decoder"],
+  ["unet", "instance-segmentation"],
+  ["unet", "diffusion-models"],
+
   ["semantic-segmentation", "object-detection"],
   ["semantic-segmentation", "instance-segmentation"],
   ["semantic-segmentation", "unet"],

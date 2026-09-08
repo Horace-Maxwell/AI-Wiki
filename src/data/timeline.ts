@@ -12,6 +12,7 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "unet-first-preprint-2015": ["vision"],
   "fcn-first-preprint-2014": ["vision"],
   "detr-first-preprint-2020": ["vision"],
   "ssd-first-preprint-2015": ["vision"],
@@ -252,6 +253,8 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2015, "unet-first-preprint-2015", "U-Net首版预印本提交", "The first U-Net preprint is submitted", "arXiv记录Ronneberger、Fischer与Brox的首版U-Net预印本于2015年5月18日提交；作者页面另记录MICCAI2015出版。", "arXiv records the first U-Net submission by Ronneberger, Fischer and Brox on 18 May 2015. The author page separately identifies the MICCAI2015 publication.", ["unet"], ["unet-first-submission", "unet-author-release"], "research", "2015-05-18"],
+
   [2014, "fcn-first-preprint-2014", "FCN语义分割预印本首版提交", "The first FCN semantic-segmentation preprint is submitted", "arXiv记录首版于2014年11月14日提交，核读方法为2015年3月8日v2；不将此日期当作所有全卷积方法的起点。", "arXiv records the first submission on 14 November 2014; the chapter reads the 8 March 2015 v2 method. This is not the origin date of all fully convolutional computation.", ["semantic-segmentation"], ["fcn-submission-history"], "research", "2014-11-14"],
 
   [2020, "detr-first-preprint-2020", "DETR首版预印本提交", "The first DETR preprint is submitted", "arXiv记录首版于2020年5月26日提交；本章核读5月28日v3方法，区分首次提交与后续修订。", "arXiv records the first submission on 26 May 2020. The chapter reads the 28 May v3 method and distinguishes the initial submission from revision.", ["detr"], ["detr-submission-history"], "research", "2020-05-26"],

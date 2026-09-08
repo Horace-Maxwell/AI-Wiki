@@ -1,0 +1,416 @@
+---
+{"topic":"unet","locale":"zh","title":"U-Net：保留上下文，也找回位置细节","description":"追踪有效卷积尺寸与裁剪连接，推导边界加权损失，并运行完整小U-Net的前向和反向传播。","kind":"concept","level":"intermediate","sources":["unet-v1-valid-method","pytorch-v22-transpose-definition","unet-first-submission","unet-author-release"],"version":1,"review":"written"}
+---
+
+<h2 id="intuition">两个细胞之间的缝隙，也是答案的一部分</h2>
+
+设想两个明亮细胞，中间隔着一道细暗缝。上下文太少的分类器，可能把较暗的细胞边缘误当背景；反复池化的网络虽然看得更广，却可能丢掉这道窄缝。只把最终输出放大，并不能恢复已经缺失的局部信息。
+
+U-Net 把收缩路径中的高分辨率特征，直接送到扩张路径的对应尺度。解码器将这些特征与上采样的上下文组合，再学习后续卷积。U 形描述的是空间尺度的流动，不是一种特殊损失函数，也不保证边界一定准确。[原始架构图1与第2节](https://arxiv.org/pdf/1505.04597v1)
+
+Olaf Ronneberger、Philipp Fischer 与 Thomas Brox 于<strong>2015年5月18日</strong>提交首版预印本。作者页面列出了 MICCAI 2015 论文和稍后打包的实现。本章先研究原始有效卷积架构，再实现一个明确说明差异的小版本。[提交历史](https://arxiv.org/abs/1505.04597v1)、[作者论文与发布页面](https://lmb.informatik.uni-freiburg.de/people/ronneber/u-net/)
+
+原论文还为分隔细胞的边界区域增加损失权重。这是两个不同的设计：跳接改善模型能用到的信息，空间权重改变哪些错误代价更大。两者都不会把前景／背景输出自动变成完整细胞身份集合。基本任务与评测可先读[语义分割](/zh/wiki/semantic-segmentation/)。
+
+<h2 id="theory">沿每个运算数清像素</h2>
+
+### 原始U-Net的输入与输出并不同尺寸
+
+<strong>有效卷积（valid convolution）</strong>不为输入补边。3×3核、步幅1时，每条空间边减少2个像素；连续两次减少4个。2×2、步幅2的最大池化再将偶数边长减半。本章选用的2×2、步幅2转置卷积则将边长加倍：
+
+$$n_{\text{two valid convs}}=n-4,\qquad n_{\text{pool}}=\frac n2\;(n\text{ even}),\qquad n_{\text{up}}=2n.$$
+
+论文示例从572×572开始，输出388×388。每个收缩阶段先做两次有效卷积与 ReLU，保存结果作为跳接，再池化。通道从64依次增至128、256、512，瓶颈为1024。扩张时通道逐级减少，并将保存特征与上采样特征拼接。最后1×1卷积把64维特征映射成类别 logit。若计入四个上卷积与最后类别投影，该架构共有23个卷积层。[论文第2节与图1](https://arxiv.org/pdf/1505.04597v1)
+
+| 阶段 | 两次有效卷积后 | 池化或上卷积后 |
+|---|---:|---:|
+| 收缩1 | 568 | 284 |
+| 收缩2 | 280 | 140 |
+| 收缩3 | 136 | 68 |
+| 收缩4 | 64 | 32 |
+| 瓶颈 | 28 | 上采样到56 |
+| 扩张4 | 52 | 上采样到104 |
+| 扩张3 | 100 | 上采样到200 |
+| 扩张2 | 196 | 上采样到392 |
+| 扩张1 | 388 | 类别头保持388 |
+
+这些数字表示一条空间边。第一个扩张阶段中，保存特征边长64，上采样特征边长56，因此先从跳接特征每侧裁掉4个像素，再拼接。后续各跳接的单边裁剪量为16、40、88，分别来自 (136−104)/2、(280−200)/2、(568−392)/2。拼接增加的是<strong>通道数</strong>，不是把两张特征图逐元素相加。
+
+最终标签图必须与输出对齐。原始目标图从572居中裁到388，每侧应去掉92个像素，不能与最后跳接特征的88混淆。一个作用于原始标注，另一个作用于已经经过有效卷积缩小的特征图。即使所有张量形状检查都过了，用错裁剪量仍会把监督位置移偏。
+
+### 转置卷积是转置，不是求逆
+
+对转置卷积，记步幅为 s、padding 为 p、膨胀率为 d、核大小为 k、输出尺寸补偿为 o。沿一个轴：
+
+$$n_{\text{out}}=(n_{\text{in}}-1)s-2p+d(k-1)+o+1.$$
+
+选择 s=2、k=2、p=0、d=1、o=0，输出恰好是输入的两倍。小模型的上卷积采用这个明确定义的算子。如果先做最近邻放大，再做不补边的2×2普通卷积，则会少一个像素，不能不说明对齐方式就互换。固定 PyTorch 2.2 文档解释了转置含义，并指出 output padding 用于消除输出尺寸歧义，不是把零实际追加到计算结果上。[ConvTranspose2d 定义](https://github.com/pytorch/pytorch/blob/v2.2.0/torch/nn/modules/conv.py)
+
+将普通线性卷积展平成矩阵 A，其输入梯度算子就是转置：
+
+$$y=Ax,\qquad \frac{\partial L}{\partial x}=A^\top\frac{\partial L}{\partial y},\qquad \langle A^\top u,v\rangle=\langle u,Av\rangle.$$
+
+一般没有 $A^\top A$ 必须等于单位矩阵的要求，池化也可能已经丢掉信息。测试显式构造对应步幅2卷积的矩阵，再将矩阵转置与上卷积实现比较；另用内积检查验证同一个关系。
+
+单通道输入 [5] 与2×2核 [[1,2],[3,4]]，会产生 [[5,10],[15,20]]。核全为1时，每个输入值复制成2×2块。权重任意学习后，四个空间相位可以不同。这种步幅／核大小组合的输出块之间没有重叠，但仍不能仅凭这一点保证预测没有伪影。
+
+### 裁剪连接怎样帮助学习？
+
+扩张块接收两种信息：上下文较广的上采样表示，以及较精细的收缩路径裁剪特征。两者沿通道拼接，再经过两次卷积。后续核来决定如何组合，不要求拼接两侧的对应通道具有相同含义。
+
+跳接也是一条梯度路径。令 E 为保存的编码器特征，C 为线性中心裁剪算子，J 为解码器的通道拼接。反传时，将 J 的梯度拆为跳接与上采样两组通道，把裁剪跳接梯度放回 E 的对应位置，去掉的边缘补零；然后加上通过池化返回的梯度：
+
+$$\frac{\partial L}{\partial E}=g_{\text{through pooling}}+C^\top g_{\text{cropped skip}}.$$
+
+这里必须相加，因为 E 被两条路径使用。用一份贡献覆盖另一份，就会丢掉正确导数的一部分。最大池化反传将每个输出梯度传给所选最大值；本例在并列时选第一个最大值。ReLU 在零点采用导数零。有限差分使用远离这些切换边界的光滑例子。
+
+### 让抹掉细缝的代价变大
+
+论文用类别平衡项 $w_c(x)$，以及到最近和第二近<strong>不同细胞</strong>边界的距离 $d_1(x)$、$d_2(x)$，构造空间权重图：
+
+$$w(x)=w_c(x)+w_0\exp\!\left(-\frac{(d_1(x)+d_2(x))^2}{2\sigma^2}\right).$$
+
+论文设置为 $w_0=10$、σ≈5像素。两个细胞边界靠近时，距离和较小，附加权重较大，因此该区域的错误更贵。这是空间权重图，不是一条“只有背景像素能获得额外权重”的规则。[论文第3节式2与图3](https://arxiv.org/pdf/1505.04597v1)
+
+两项距离不能变成同一个细胞上两个相邻点的距离。本章原创网格实现使用正整数实例 ID，识别每个细胞的内部四邻域边界像素，再计算到这些像素中心的欧氏距离。定义边界时，将图像外部视作不属于该细胞。这些离散化细节是明确的教学约定，论文简短的形态学描述并没有规定其中每一项。
+
+先为每个不同实例计算一张最近边界距离图，再在各像素保留最小的两张图的距离。小例子中，一个点分别距两个细胞边界2个网格单位；基础权重为1时，总权重为 1+10exp(−16/50)。在第一个细胞的边界上，最近距离为零，另一个细胞仍可能在4个单位之外。若把本细胞相邻点误当“第二近边界”，算出的权重就错了。
+
+实例不足两个时，本例第二距离保持无穷，附加项变为零，只留下基础权重。这是本地明确约定，不是未经查证的作者软件行为。实例 ID 用来<strong>构造监督</strong>，本章网络仍只预测背景与前景。
+
+### 明确目标函数的符号与归约方式
+
+设 $p_{\ell(x)}(x)$ 是输出像素 x 在真实语义类别上的概率。最小化的加权交叉熵为：
+
+$$L_{\text{sum}}=-\sum_{x\in\Omega}w(x)\log p_{\ell(x)}(x),\qquad L_{\text{mean}}=\frac{L_{\text{sum}}}{\sum_{x\in\Omega}w(x)}.$$
+
+原 PDF 的式1印为<strong>正的</strong>加权对数概率和，回看页面图像可确认不是 OCR 漏字。若做最小化，上面的负号很重要：log(0.2) 比 log(0.8) 小，最小化正对数概率会奖励正确类别概率下降。也可以改为最大化正的和。本章明确写出所最小化的目标，不从印刷符号猜测作者实际训练代码。[论文式1](https://arxiv.org/pdf/1505.04597v1)
+
+程序支持两种归约。默认求和对应印刷表达式的相反数；演示更新则使用权重和归一化的平均，便于控制步长。所有权重乘七，求和损失与梯度都乘七，而这个平均保持不变。固定权重时两者都重视同样的位置，但尺度约定不同。
+
+固定目标与权重后，类别 logit 的导数为：
+
+$$\frac{\partial L}{\partial z_k(x)}=\frac{w(x)}{D}\left[p_k(x)-\mathbf1\{k=\ell(x)\}\right],\qquad D=1\text{ for sum},\quad D=\sum_{x\in\Omega}w(x)\text{ for mean}.$$
+
+权重来自标注并保持固定，不是用当前预测重新计算。本例先在完整标注图上构造权重，再将它与语义目标一起裁到输出窗口。如果先裁实例图，可能丢掉某个细胞，或改变哪些像素属于它的边界，从而得到另一张监督权重图。
+
+<h2 id="implementation">运行完整的小U-Net训练步</h2>
+
+将独立程序保存为 `unet.py`，在 Python 3.12、NumPy 1.26.4 环境中运行 `python unet.py`。默认使用两个层级、2／4／8通道、13个卷积层，共<strong>1,886个参数</strong>。输入64×64图像，输出24×24、两个类别的 logit。目标裁剪使用原图行、列20到43，含两端；两个合成矩形在该窗口内共有252个前景像素。
+
+模型包含有效卷积、ReLU、最大池化、可学习2×2转置卷积、裁剪拼接跳接和1×1类别头。程序计算所有参数数组及输入的梯度，每个编码器特征的两条反传路线均保留，然后对全部参数数组做一步0.02更新。基础像素权重取1，因此本例不再额外做类别频率校正。
+
+这是缩减的训练演示，不是原始检查点或显微图像基准。它省略了论文的 dropout、数据增强、高动量优化器及重叠分块推理实现。空间卷积采用按输入连接数缩放的 Gaussian 初始化，上卷积采用另外明示的随机尺度，不执行作者打包的原始 Caffe 实现。
+
+<figure style={{margin:"24px 0"}}>
+<picture>
+<source media="(max-width: 600px)" srcSet="/examples/vision/unet/zh-mobile.svg" />
+<img src="/examples/vision/unet/zh.svg" alt="实际两层级模型的空间路径。虚线携带保存的编码器特征，拼接前分别每侧裁4与16个像素；原始目标图则每侧裁20个像素。" width="900" height="500" style={{maxWidth:"100%",height:"auto"}} loading="lazy" />
+</picture>
+<figcaption>实际两层级模型的空间路径。虚线携带保存的编码器特征，拼接前分别每侧裁4与16个像素；原始目标图则每侧裁20个像素。</figcaption>
+</figure>
+
+```python
+"""Original reduced valid-convolution U-Net, boundary weights and full backward pass."""
+import numpy as np
+
+
+def image_array(value):
+    x=np.asarray(value,float)
+    if x.ndim!=3 or min(x.shape)<1 or not np.isfinite(x).all():
+        raise ValueError('finite nonempty HWC array required')
+    return x
+
+
+def conv_valid(image,kernel,bias=None,stride=1):
+    x=image_array(image);k=np.asarray(kernel,float)
+    if k.ndim!=4 or min(k.shape)<1 or k.shape[2]!=x.shape[2] or not np.isfinite(k).all():
+        raise ValueError('finite kh,kw,input,output kernel required')
+    if type(stride) is not int or stride<1 or x.shape[0]<k.shape[0] or x.shape[1]<k.shape[1]:
+        raise ValueError('positive stride and sufficient input required')
+    b=np.zeros(k.shape[3]) if bias is None else np.asarray(bias,float)
+    if b.shape!=(k.shape[3],) or not np.isfinite(b).all():raise ValueError('output-channel bias required')
+    h=(x.shape[0]-k.shape[0])//stride+1;w=(x.shape[1]-k.shape[1])//stride+1
+    result=np.broadcast_to(b,(h,w,len(b))).copy()
+    for dy in range(k.shape[0]):
+        for dx in range(k.shape[1]):result+=x[dy:dy+h*stride:stride,dx:dx+w*stride:stride] @ k[dy,dx]
+    return result
+
+
+def pool2(image):
+    return pool_forward(image)[0]
+
+
+def pool_forward(image):
+    x=image_array(image);h,w,c=x.shape
+    if h%2 or w%2:raise ValueError('even spatial sizes required before pooling')
+    patches=x.reshape(h//2,2,w//2,2,c).transpose(0,2,4,1,3).reshape(h//2,w//2,c,4)
+    chosen=patches.argmax(axis=-1)
+    return np.take_along_axis(patches,chosen[...,None],axis=-1)[...,0],(x.shape,chosen)
+
+
+def pool_backward(gradient,cache):
+    shape,chosen=cache;g=image_array(gradient)
+    if g.shape!=chosen.shape:raise ValueError('pooled gradient shape mismatch')
+    result=np.zeros(shape)
+    for dy in range(2):
+        for dx in range(2):result[dy::2,dx::2]=g*(chosen==2*dy+dx)
+    return result
+
+
+def upconv2(image,kernel,bias=None):
+    """2x2 kernel, stride2, zero padding: scatter input channels to output channels."""
+    x=image_array(image);k=np.asarray(kernel,float)
+    if k.ndim!=4 or k.shape[:3]!=(2,2,x.shape[2]) or k.shape[3]<1 or not np.isfinite(k).all():
+        raise ValueError('finite2x2,input,output kernel required')
+    b=np.zeros(k.shape[3]) if bias is None else np.asarray(bias,float)
+    if b.shape!=(k.shape[3],) or not np.isfinite(b).all():raise ValueError('output-channel bias required')
+    out=np.broadcast_to(b,(2*x.shape[0],2*x.shape[1],len(b))).copy()
+    for dy in range(2):
+        for dx in range(2):out[dy::2,dx::2]+=x @ k[dy,dx]
+    return out
+
+
+def crop_to(image,shape):
+    x=image_array(image)
+    if len(shape)!=2 or any(type(n) is not int or n<1 for n in shape):raise ValueError('positive target height/width required')
+    difference=[x.shape[i]-shape[i] for i in range(2)]
+    if any(d<0 or d%2 for d in difference):raise ValueError('symmetric integer center crop required')
+    y,z=(d//2 for d in difference)
+    return x[y:y+shape[0],z:z+shape[1]]
+
+
+def conv_backward(image,kernel,gradient):
+    """Valid stride1 convolution gradients; the model uses this stride in its blocks."""
+    x=image_array(image);g=image_array(gradient);k=np.asarray(kernel,float)
+    if g.shape!=(x.shape[0]-k.shape[0]+1,x.shape[1]-k.shape[1]+1,k.shape[3]):
+        raise ValueError('valid convolution gradient shape mismatch')
+    h,w=g.shape[:2];dx=np.zeros_like(x);dk=np.zeros_like(k)
+    for iy in range(k.shape[0]):
+        for ix in range(k.shape[1]):
+            patch=x[iy:iy+h,ix:ix+w]
+            dk[iy,ix]=np.einsum('hwc,hwf->cf',patch,g)
+            dx[iy:iy+h,ix:ix+w]+=g @ k[iy,ix].T
+    return dx,(dk,g.sum(axis=(0,1)))
+
+
+def upconv_backward(image,kernel,gradient):
+    x=image_array(image);g=image_array(gradient);k=np.asarray(kernel,float)
+    if k.shape[:3]!=(2,2,x.shape[2]) or g.shape!=(2*x.shape[0],2*x.shape[1],k.shape[3]):
+        raise ValueError('up-convolution gradient shape mismatch')
+    dx=np.zeros_like(x);dk=np.zeros_like(k)
+    for iy in range(2):
+        for ix in range(2):
+            part=g[iy::2,ix::2]
+            dx+=part @ k[iy,ix].T
+            dk[iy,ix]=np.einsum('hwc,hwf->cf',x,part)
+    return dx,(dk,g.sum(axis=(0,1)))
+
+
+def pair_forward(value,layers):
+    cache=[]
+    for kernel,bias in layers:
+        activation=conv_valid(value,kernel,bias)
+        cache.append((value,activation));value=np.maximum(activation,0)
+    return value,cache
+
+
+def pair_backward(gradient,layers,cache):
+    grads=[None]*len(layers)
+    for i in reversed(range(len(layers))):
+        x,activation=cache[i]
+        gradient,grads[i]=conv_backward(x,layers[i][0],gradient*(activation>0))
+    return gradient,grads
+
+
+def make_parameters(channels=1,base=2,levels=2,classes=2,seed=7):
+    if any(type(n) is not int or n<1 for n in [channels,base,levels,classes]) or classes<2:
+        raise ValueError('positive widths/levels and at least two classes required')
+    rng=np.random.default_rng(seed)
+    def layer(a,b,size=3):return rng.normal(0,np.sqrt(2/(size*size*a)),(size,size,a,b)),np.zeros(b)
+    def pair(a,b):return [layer(a,b),layer(b,b)]
+    down=[];width=channels
+    for level in range(levels):
+        next_width=base*2**level;down.append(pair(width,next_width));width=next_width
+    bottleneck=pair(width,2*width);width*=2
+    up=[]
+    for level in reversed(range(levels)):
+        next_width=base*2**level
+        up.append({'up':(rng.normal(0,1/np.sqrt(width),(2,2,width,next_width)),np.zeros(next_width)),
+                   'pair':pair(2*next_width,next_width)})
+        width=next_width
+    return {'down':down,'bottleneck':bottleneck,'up':up,'head':layer(width,classes,1)}
+
+
+def forward(image,parameters):
+    x=image_array(image);skips=[];trace=[];cache={'down':[],'up':[]}
+    for layers in parameters['down']:
+        x,block_cache=pair_forward(x,layers);skips.append(x);trace.append(('skip',list(x.shape)))
+        x,pool_cache=pool_forward(x);cache['down'].append((block_cache,pool_cache))
+    x,cache['bottleneck']=pair_forward(x,parameters['bottleneck']);trace.append(('bottleneck',list(x.shape)))
+    if len(parameters['up'])!=len(skips):raise ValueError('one expansive stage per skip required')
+    for stage,skip in zip(parameters['up'],reversed(skips)):
+        up_input=x;x=upconv2(x,*stage['up']);cropped=crop_to(skip,list(x.shape[:2]))
+        trace.append(('upsampled',list(x.shape)));trace.append(('cropped',list(cropped.shape)))
+        x,block_cache=pair_forward(np.concatenate([cropped,x],axis=-1),stage['pair'])
+        cache['up'].append((up_input,skip.shape,cropped.shape,block_cache));trace.append(('decoded',list(x.shape)))
+    cache['head_input']=x
+    logits=conv_valid(x,*parameters['head']);trace.append(('logits',list(logits.shape)))
+    return logits,trace,cache
+
+
+def backward(parameters,cache,logit_gradient):
+    gradient,head=conv_backward(cache['head_input'],parameters['head'][0],logit_gradient)
+    stages=len(parameters['up']);up_grads=[None]*stages;skip_grads=[None]*stages
+    for i in reversed(range(stages)):
+        stage=parameters['up'][i];up_input,skip_shape,crop_shape,block_cache=cache['up'][i]
+        gradient,pair_grad=pair_backward(gradient,stage['pair'],block_cache)
+        cut=crop_shape[2];crop_gradient=gradient[...,:cut]
+        skip_gradient=np.zeros(skip_shape)
+        y=(skip_shape[0]-crop_shape[0])//2;x=(skip_shape[1]-crop_shape[1])//2
+        skip_gradient[y:y+crop_shape[0],x:x+crop_shape[1]]=crop_gradient
+        skip_grads[stages-1-i]=skip_gradient
+        gradient,up_grad=upconv_backward(up_input,stage['up'][0],gradient[...,cut:])
+        up_grads[i]={'up':up_grad,'pair':pair_grad}
+    gradient,bottleneck=pair_backward(gradient,parameters['bottleneck'],cache['bottleneck'])
+    down_grads=[None]*stages
+    for i in reversed(range(stages)):
+        block_cache,pool_cache=cache['down'][i]
+        gradient=pool_backward(gradient,pool_cache)+skip_grads[i]
+        gradient,down_grads[i]=pair_backward(gradient,parameters['down'][i],block_cache)
+    return {'down':down_grads,'bottleneck':bottleneck,'up':up_grads,'head':head},gradient
+
+
+def parameter_items(tree,prefix=''):
+    if isinstance(tree,np.ndarray):return {prefix:tree}
+    pairs=tree.items() if isinstance(tree,dict) else enumerate(tree)
+    result={}
+    for key,value in pairs:result.update(parameter_items(value,prefix+'/'+str(key)))
+    return result
+
+
+def boundary_weights(instances,base=None,w0=10.,sigma=5.):
+    """Distances to different instances' inner four-neighbor boundary pixel centers."""
+    ids=np.asarray(instances)
+    if ids.ndim!=2 or min(ids.shape)<1 or ids.dtype.kind not in 'iu' or (ids<0).any():
+        raise ValueError('nonempty HW nonnegative integer instance IDs required')
+    wc=np.ones(ids.shape) if base is None else np.asarray(base,float)
+    if wc.shape!=ids.shape or not np.isfinite(wc).all() or (wc<=0).any():
+        raise ValueError('positive finite HW base weights required')
+    if not np.isfinite(w0) or w0<0 or not np.isfinite(sigma) or sigma<=0:
+        raise ValueError('nonnegative w0 and positive sigma required')
+    yy,xx=np.indices(ids.shape);first=np.full(ids.shape,np.inf);second=first.copy()
+    for label in np.unique(ids[ids>0]):
+        mask=ids==label;padded=np.pad(mask,1,constant_values=False)
+        interior=mask&padded[:-2,1:-1]&padded[2:,1:-1]&padded[1:-1,:-2]&padded[1:-1,2:]
+        distance2=np.full(ids.shape,np.inf)
+        for y,x in np.argwhere(mask&~interior):distance2=np.minimum(distance2,(yy-y)**2+(xx-x)**2)
+        distance=np.sqrt(distance2)
+        second=np.where(distance<first,first,np.minimum(second,distance));first=np.minimum(first,distance)
+    # Fewer than two instances: second remains infinity, so the extra term is zero.
+    return wc+w0*np.exp(-.5*((first+second)/sigma)**2),first,second
+
+
+def weighted_ce(logits,labels,weights,reduction='sum'):
+    """Minimize negative weighted log likelihood; optional weight-sum mean is local."""
+    z=image_array(logits);y=np.asarray(labels);w=np.asarray(weights,float)
+    if z.shape[2]<2 or y.shape!=z.shape[:2] or y.dtype.kind not in 'iu' or (y<0).any() or (y>=z.shape[2]).any():
+        raise ValueError('valid HW integer class labels required')
+    if w.shape!=y.shape or not np.isfinite(w).all() or (w<=0).any():raise ValueError('positive finite pixel weights required')
+    if reduction not in ['sum','mean']:raise ValueError('choose sum or mean reduction')
+    shifted=z-z.max(axis=-1,keepdims=True);logp=shifted-np.log(np.exp(shifted).sum(axis=-1,keepdims=True))
+    probability=np.exp(logp);flat_y=y.ravel().astype(int)
+    loss=-np.sum(w.ravel()*logp.reshape(-1,z.shape[2])[np.arange(y.size),flat_y])
+    gradient=probability.copy().reshape(-1,z.shape[2]);gradient[np.arange(y.size),flat_y]-=1
+    gradient=gradient.reshape(z.shape)*w[...,None]
+    denominator=w.sum() if reduction=='mean' else 1.
+    return float(loss/denominator),gradient/denominator
+
+
+if __name__=='__main__':
+    instances=np.zeros((64,64),dtype=int);instances[24:38,21:30]=1;instances[24:38,32:41]=2
+    image=(.1+.8*(instances>0)+np.random.default_rng(3).normal(0,.05,instances.shape))[...,None]
+    parameters=make_parameters();logits,trace,cache=forward(image,parameters)
+    weights,_,_=boundary_weights(instances)
+    target=crop_to((instances>0)[...,None],list(logits.shape[:2]))[...,0].astype(int)
+    local_weights=crop_to(weights[...,None],list(logits.shape[:2]))[...,0]
+    summed,_=weighted_ce(logits,target,local_weights)
+    before,dz=weighted_ce(logits,target,local_weights,'mean')
+    gradients,_=backward(parameters,cache,dz);gradient_items=parameter_items(gradients)
+    for name,value in parameter_items(parameters).items():value-=.02*gradient_items[name]
+    after=weighted_ce(forward(image,parameters)[0],target,local_weights,'mean')[0]
+    for name,shape in trace:print(name,shape)
+    print('parameters:',sum(v.size for v in parameter_items(parameters).values()))
+    print('target crop:',target.shape,'foreground pixels:',int(target.sum()))
+    print('gap weight:',round(float(weights[30,30]),6))
+    print('weighted sum loss:',round(summed,6))
+    print('weighted mean step:',round(before,6),'->',round(after,6))
+```
+
+实际输出：
+
+```text
+skip [60, 60, 2]
+skip [26, 26, 4]
+bottleneck [9, 9, 8]
+upsampled [18, 18, 4]
+cropped [18, 18, 4]
+decoded [14, 14, 4]
+upsampled [28, 28, 2]
+cropped [28, 28, 2]
+decoded [24, 24, 2]
+logits [24, 24, 2]
+parameters: 1886
+target crop: (24, 24) foreground pixels: 252
+gap weight: 9.352702
+weighted sum loss: 1361.797915
+weighted mean step: 0.692955 -> 0.692813
+```
+
+完整标注图的 (30,30) 像素，距最近两个边界分别为1和2像素，所以缝隙权重为 1+10exp(−9/50)=9.352702。输出窗口与权重一起裁剪。加权求和损失为1361.797915；按权重和归一化的平均从0.692955降到完整参数更新后的0.692813。数量级不同来自归一化，不是预测不同。在一张合成图上小幅下降，并不能证明分割准确率。
+
+16项数值检查覆盖算子数值、显式转置矩阵、池化和裁剪、一层级网络的全部参数与全部输入坐标、两层级网络的联合方向导数、与独立边界点枚举比较的距离权重、两种损失归约及完整训练步。还实际运行缩减通道的四层级前向，核对原572→388空间拓扑；它验证空间设计，不分配原完整通道数，也不声称复现原学习权重。
+
+<h2 id="limitations">架构只是原始方法的一部分</h2>
+
+原训练方案偏好较大图块，批量大小取1，动量为0.99。它采用平移、旋转、灰度变化及弹性变形。所描述的弹性场来自粗3×3网格上的Gaussian位移，标准差10像素，再做双三次插值；收缩路径末尾的 dropout 提供进一步变化。这些是论文报告的训练设置，不保证适合每种图像领域，本例程序也不复现它们。[论文第3与3.1节](https://arxiv.org/pdf/1505.04597v1)
+
+有效卷积需要周围图像上下文。论文描述了重叠分块预测，并在图像边界镜像外推缺失上下文。这是一种内存策略，也是一项边界假设。不同补边、插值、池化对齐或预处理，可能改变图块边缘的值，因此实现应测试重叠区域的一致性，不应承诺任意分块都给出相同结果。[论文图2及周围说明](https://arxiv.org/pdf/1505.04597v1)
+
+跳接特征占用内存：必须保留到对应扩张块，训练还需保存求梯度的信息。一个卷积层的运算量正比于输出高×宽×核面积×输入通道×输出通道。因此，通道数和图像尺寸增加后，即使图示仍是简单的 U，成本也可能很高。本例暴力边界距离算法耗时 O(PB)，其中 P 为完整图像像素数，B 为所有实例的边界像素总数；距离工作空间为 O(P)。它是透明的小规模参照，不是高效的大图距离变换。
+
+U-Net 预测类别图，本身不为跨帧对象分配持续身份。作者下载包里还包含贪心跟踪算法，那是更大流程中的另一部分，不能把发布包的全部功能都归给神经网络架构。[作者发布内容](https://lmb.informatik.uni-freiburg.de/people/ronneber/u-net/)
+
+想先学习带明确基线与 IoU 的简单实现，可读[语义分割](/zh/wiki/semantic-segmentation/)；需要对象身份，可继续读[实例分割](/zh/catalogue/?q=instance-segmentation#instance-segmentation)。U 形模型可以用于原始应用之外，但改变维度、条件输入或输出目标后，就是需要单独解释和检查的新模型配置。
+
+<h2 id="exercises">追踪信息与监督</h2>
+
+### 1. 理解：相加还是拼接？
+
+解码器有18×18×4的上采样特征，以及26×26×4的编码器跳接。按本章裁剪连接，下一个卷积的输入是什么？
+
+<strong>答案：</strong>跳接每侧裁4个像素，成为18×18×4，再沿通道拼接成18×18×8。逐元素相加只会保留4个通道，是另一种操作。随后两次有效3×3卷积将边长减为14。
+
+### 2. 手算：两个不同的裁剪量
+
+原示例输入边长572、最终输出388，最后跳接边长568，对应上采样边长392。分别计算目标图与跳接特征的单边裁剪量。
+
+<strong>答案：</strong>原始目标图每侧去掉 (572−388)/2=92；跳接每侧去掉 (568−392)/2=88。两者指向不同坐标网格，用跳接裁剪量处理原标注，会让监督错位。
+
+### 3. 边界：第二近的究竟是什么？
+
+某点就在细胞A边界上，A的另一个边界像素距它1个单位，细胞B的最近边界距它4个单位。附加权重用哪两项距离？只有A时呢？
+
+<strong>答案：</strong>用0和4，因为距离对应不同细胞，不是A的两个点。基础权重1、w0=10、σ=5时，权重为 1+10exp(−16/50)。只有一个细胞时，本程序令第二距离为无穷，返回基础权重；这是明确的本地后备约定。
+
+### 4. 迁移：目标下降，符号却反了
+
+某程序最小化印刷式中的正加权对数概率和。正确类别概率从0.8变成0.2时，目标下降。这能证明训练成功吗？把全部像素权重乘七，会保持学习步不变吗？
+
+<strong>答案：</strong>不能：正确类别概率降低时，正对数概率本来就会变小。应最小化负对数概率，或最大化正的和。全部权重乘七，会将求和目标与梯度都乘七，因此固定学习率的一步更新也会改变；若采用本章按权重和归一化的平均，分子分母同倍缩放，梯度不变。解释学习曲线前，先检查目标和归约方式。
+
+<h2 id="research">检查过什么，什么仍是另一场实验？</h2>
+
+U-Net v1 核读范围为物理2–6页：架构图、有效卷积与重叠分块、加权损失、类别／边界权重、初始化和增强说明。第2、4、5页已目视核查；第6页实验开头用于了解设置，不采用其中基准成绩。固定 PyTorch 2.2 的 ConvTranspose2d 文档给出明确转置与尺寸契约，不表示2015年实验使用了这个框架。
+
+作者页面用于确认论文与打包发布，发布包本身未执行或审计。本章程序和数值例子均原创。独立有限差分与矩阵恒等式支持所述计算；原模型的应用结果仍是作者报告的证据，不是本百科复现的结果。

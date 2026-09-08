@@ -1,3 +1,15 @@
+# 续做：U-Net本地出版完成，第10批13/50
+
+当前分支 `codex/unet-architecture`，基线 `9225c47b84b8ab05d661899e1dc5db17069d69b8`。正式463主题/926正文/912来源/240事件/386Python程序。U-Net17项正式检查、完整小前后向、真实空间路径图、类型/文案/结构、最终构建/996HTML/2808公式、双语交互/页面与旧3557文件保全通过。尚需按新私有提交SHA核CI。上一语义分割09de8d20594099f5ba0660cf45dd59abf634db58/CI34170895200已确认completed/success。
+
+研究 `docs/research/010-unet-publication.md`，新增来源source-evidence-010j-unet.json。preflight-010j现有16项数值检查和完整1886参数网络反传/边界权重/损失；unet/六份初始稿及SHA冻结。四SVG/data.json由scripts/render-unet-example.py从正式程序生成并绑定5个SHA。原23层空间和缩减13层训练清楚区分，默认sum1361.797915、mean一步0.692955→0.692813，不声称原医学数据/增强/dropout/高动量复现。
+
+注意：010j出版器因main guard空格差异漏插结构测试，初次实际16；已补正式tests入口并跑17。原冻结16项审计副本不覆盖，独立纠错保留。语义分割两处U-Net链接更新为正式路由，同样独立纠错、15项原检查通过。010f/g/h/i/j出版脚本均已执行，不得重跑；所有旧冻结/纠错/137恢复载荷保持。
+
+下一组instance-segmentation与mask-rcnn，再到segment-anything。需要先核原始实例任务与mask评测定义、COCO工具的匹配/忽略/crowd约定，以及Mask R-CNN/RoIAlign原论文和固定官方实现；当前尚无这些题的程序或完整方法核读。不能把已有U-Net语义mask当实例身份，不能把RoIPool量化和RoIAlign混用。来源范围、有效小实现、双语和整版验收继续推进；仍缺537主题、60事件、200篇实质导读与配套深化。复用4323，不新增标签，默认单代理。
+
+## 上一增量记录（保留历史状态）
+
 # 续做：U-Net完整小前向已验证，损失与双语待补
 
 当前分支 `codex/unet-architecture`，来自正式main `09de8d20594099f5ba0660cf45dd59abf634db58`。已核私有远端main与该SHA一致；其CI34170895200最后实际状态in_progress，prolog成功、check运行中，不能写成完整成功。此前DETR的607682eea2241fed9a0d9d5a8adffb747df18657/CI34169695557已确认success。
