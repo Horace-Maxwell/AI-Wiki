@@ -1,3 +1,9 @@
+# 最新私有主分支与 CI 句柄
+
+NeRF 已推私有 main 与 codex/radiance-fields：7252ef2170fedb52a7616f0ef8628d2c39cae5dd。对应 CI 34199736844 实际观察为 queued，记录在 ci-010u-dispatch.json；继续查询同一运行，未到终态前不声称成功。当前工作分支 codex/radiance-fields，继续三维高斯表示；上方派发记录与下方本地验收是不同证据。
+
+---
+
 # 010u：NeRF 本地出版验收完成，待精确提交远端 CI
 
 2026-09-08，基线 661b65ec8721820c419586cb9f75abba28f8022f，分支 codex/radiance-fields。正式 478 主题/956 正文/1085 来源/298 事件/401 Python 程序，第10批28/50；实质论文导读仍0。NeRF 两语各13公式、218行完整训练程序、4解释答案及4限定来源；29项正式检查通过，六原件冻结且reviews绑定五项数据/图依赖。
