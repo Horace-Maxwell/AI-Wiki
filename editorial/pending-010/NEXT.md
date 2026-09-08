@@ -1,3 +1,13 @@
+# 010aa已推私有main；新准确CI34230174235运行中，开始010ab发现
+
+a8669c5c40b36c3370d38f623434672d28947a07已核对同步至PRIVATE main与codex/radiance-fields。新CI34230174235实际in_progress，句柄和准确headSha见ci-010aa-dispatch.json。后续查询同一运行；不要轮询旧34224693550，不把本地验收或旧成功当作本提交完整CI成功。交接记录只推工作分支，避免取消正在进行的main CI。
+
+正式492主题/984篇、1143来源、415Python，第10批42/50；完整本地出版证据见publication-validation-010aa.json。新18冻结payload、旧489审校/导读对象、466旧别名对象、4555其他基线blob和137恢复载荷均按范围保全。用户预览4323保持。
+
+下一组word2vec、glove、fasttext已定位四个原始论文入口，限定读取在discovery-010ab.json：Word2vec两文的arXiv作者/摘要/版本，GloVe的EMNLP2014元数据，fastText的TACL2017摘要与元数据；尚未读这些PDF方法正文、核作者代码或写新程序/稿件。下一步补原方法及固定版本作者项目，再做独立小规模梯度/目标检查。尤其不从摘要性能主张推导独立结论，也不把未查的fastText预印本年份混进期刊版。完整目标仍缺508题/1016篇、200实质导读和配套深化。
+
+---
+
 # 010aa：三题本地出版验收通过，492主题/984篇，待私有备份
 
 2026-09-08，保全基线4eaa069c900309460770c8fb5f6f8f4c10a2c6c4。本组三题为bag-of-words、tf-idf、smoothing-language-models，已生产登记；23对应公式、四解释习题每题、9项来源和12SVG。当前492/984、1143来源、415Python，第10批42/50。
