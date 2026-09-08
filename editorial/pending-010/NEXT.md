@@ -1,3 +1,17 @@
+# 续做：目标跟踪研究与22项计算预检完成
+
+基线8dd2c477054e09835521ade1dae342ff7e4fe87e，分支codex/object-tracking。正式仍472主题/944正文/1024来源/278事件/395Python示例，第10批22/50；目标跟踪尚未写双语正文，不计入正式数量。上一视频/动作提交的CI34182734244已按准确headSha查询，最近状态in_progress，不能写成功。
+
+当前入口docs/research/010-object-tracking-preparation.md和editorial/pending-010/preflight-010r/README.md。七篇原始论文限定核读、七项首版历史与三个截止日期前固定GitHub版本已记录；17个PDF/代码缓存文件中两份只下载未读，证据如实区分。随后补读KCF5—7页/SiamFC5—6页，HOTA8页和DeepSORT2页实际视觉核对。
+
+原创tracking.py包含矩形Hungarian、允许未匹配的门控分配、真实dt的中心Kalman/Joseph更新、两轮跟踪与寿命、原始模板相关、循环高斯核FFT、单类MOTA/全局IDF1/TrackEval约定HOTA。22项测试0.061秒通过，含分配穷举、信息形式后验、全部两ID时序排列账本和32组FFT/稠密核对照。当前三文件SHA在validation-v2.json；原20项validation.json对应三文件逐字保全于audit-core-v1，勿刷新历史SHA。
+
+关键区别：HOTA论文公式15与固定TrackEval实际匹配不同；CLEAR空帧偏好重置、ByteTrack严格阈值与本例包含等号的门限有明确范围。程序不复现检测器/Re-ID、完整KCF图像流程或基准预处理。两个对象框全对但后半交换ID时MOTA0.75、IDF1为0.5、HOTA约0.57735；低分例仅产生漏帧而无ID交换，别写成必然切换。
+
+下一步完整双语、metadata（先修候选object-detection/matrix-multiplication/covariance-correlation均已查目录）、引用/七事件去重、计算图、四解释答案、正式测试与浏览器/保全。仍缺528主题、22事件、200实质论文导读和配套深化/整版验收。已确认健康的4323预览继续复用，不开新用户标签。不要重跑010q一次性出版脚本。
+
+---
+
 # 续做：视频理解与动作识别已合入，正式检查通过
 
 本增量基线36eefed16957831846a37c1f64827d25c1e34f16，工作分支codex/video-action。本地正式472主题/944正文/1024来源/278事件/395Python示例，第10批22/50；论文导读仍0，完整百科未完成。本提交的远端CI须按实际新SHA另查；上一图像检索987d10d0ce5851363133355086376e63a5b05ac3的CI34180451101已确认completed/success。
