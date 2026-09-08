@@ -1,3 +1,17 @@
+# 续做：视频理解/动作识别共用研究与27项计算检查完成
+
+工作分支codex/video-action，出版基线987d10d0ce5851363133355086376e63a5b05ac3。该图像检索提交的CI34180451101已确认completed/success。正式470主题/940正文/999来源/267事件/393Python示例不变，第10批20/50，论文导读0。
+
+新增preflight-010q两个原创程序和27项测试：video_time.py为72参数分离时空单头注意力全前后向、PTS采样、可选因果遮罩、管状遮挡/掩码梯度与摄像机歧义；action_model.py为24参数3D像素分类器全前后向、BCE、时间IoU与单类跨视频包络AP。全部72参数/18输入及24参数/60输入中心差分，27项合并检查0.112秒通过。实际输出与SHA在video-output.json、action-output.json、validation.json。
+
+保留真实反例：稀疏采样漏掉.08秒短事件；无位置编码反转平均不变，加位置后差0.0008100412；注意力合成目标损失2.1837587307→2.1636389033。3D模型一步损失0.7000520421→0.6988404730，预测仍[0,0]而真值[1,0]，不能替换成全对。I3D静态有效窗口等价但零填充边界2/3；TSN平均logits/平均概率预测类别相反；重复时间检测TP[1,0,1]、包络AP5/6。完整范围见docs/research/010-video-action-preparation.md。
+
+source-evidence-010q.json含19文件指纹、8实际arXiv历史、3固定仓库。11论文从Two-Stream/C3D/TSN/I3D/SlowFast/TimeSformer/VideoMAE/AVA到LongVideoBench/Video-MME及2026-04-06首版Video-MME-v2，逐项限定页/段，不采用榜单或作者强保证。MMAction2/TimeSformer/ActivityNet只读；TimeSformer CC-BY-NC与MMAction Apache仅核读许可开头，不复制上游。TimeSformer页4、I3D页4、SlowFast页3已实际视觉核对。缓存/private/tmp/aiwiki-video-action-010q仅辅助，证据与程序已落repo。
+
+下一步四份双语正文和metadata、来源/事件查重、各自计算图、正式冻结/审校/页面/保全出版。video-understanding重时间采样、表示、因果、长视频与多模态；action-recognition重监督目标、架构脉络、训练/定位与评测，不能重复计题。共享Source/Timeline ID复用；新篇仍不存在于正式正文目录。无010q出版器执行，不重跑旧010p发布脚本。剩余530主题、33事件、200篇实质导读和配套深化/整版验收。
+
+---
+
 # 续做：图像检索双语本地完成，第10批20/50
 
 基线ae07453388d5b0a34446cd8f1a963eff5c754f6f，分支codex/image-retrieval。当前470主题/940正文/999来源/267事件/393Python示例，实质论文导读0；新增12限定来源、5事件。上一OCR提交a9b9a814c97606e2874d92567a253265a0c6d83e/CI34179180587已确认completed/success，本次提交与准确CI待推送查询。
