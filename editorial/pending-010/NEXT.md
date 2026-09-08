@@ -1,3 +1,13 @@
+# 010y主提交已备份，010z开始资料定位
+
+私有main与工作分支已核实到7986b40db568d228963aebf2abe5110a310bc5f0，三题正式出版和全部证据已上传，PRIVATE已确认。新CI34219125706实际in_progress，准确快照ci-010y-publication-dispatch.json；下一轮查询这个运行。e7dc2c3的旧CI已成功终止，不再查询或替代新提交。
+
+下一组tokenization、stemming-lemmatization、ngram-models的边界与入口记录于nlp-discovery-010z.json。仅资料定位：NLTK当前chapter3返回前186行，采用开头范围和tokenization定义；后文算法未读。Snowball Porter只返回标题/页面范围，算法未读；SLP3.pdf只是从已读路线定位的候选URL，未打开。不要把这些入口当作正文核验或完整方法读取。下一步固定版本、限定核读、原创程序及反例，然后双语正文。
+
+正式计数保持486/972、1126来源、300事件、409Python，第10批36/50；完整目标仍缺514题/1028正文、200实质导读和配套深化。当前只给工作分支保存交接，避免文档推送取消main正在运行的完整CI。
+
+---
+
 # 010y：NLP基础三题已正式验收，待私有主提交新CI
 
 2026-09-08，基线137f017d6b17eb27e5300af1e471d96727218bd7。nlp-overview、linguistic-structure、text-normalization已登记并各六文件冻结，不要重跑scripts/publish-nlp-010y.py。正式486主题/972正文/1126来源/300事件/409Python，第10批36/50；实质论文导读仍0。新增11来源，ir-naive-bayes原对象复用。
