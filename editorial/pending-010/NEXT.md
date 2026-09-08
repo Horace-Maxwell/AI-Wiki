@@ -1,3 +1,15 @@
+# 010x：四篇完整双语初稿与38项正文检查
+
+2026-09-08，基线1caf7d5cbbe21a8a611a48510ef31409d49fb853，分支codex/radiance-fields。visual-data-augmentation与vision-robustness各en/zh.mdx及metadata.json已写完；仍written，无冻结/注册，正式仍481/962、300事件、0导读。
+
+增强每语14展示公式、189行完整330参数程序；鲁棒性每语13公式、216行完整330参数程序，各四解释答案。程序与原型字节一致。scripts/check-vision-drafts.py执行MDX提取模块，32数值+6正文=38项通过（1.226秒），四稿MDX/KaTeX编译通过。规划对抗主题改为目录q入口，避免空壳链接。
+
+本轮补FGSM/Madry威胁集合/投影与Guo校准原始定义；ECE分箱端点与NLL聚合区别已写明，候选上界只对同一有限测试集。来源补充source-evidence-010x-drafts.json，原记录不覆盖。详见docs/research/010-vision-drafts.md、draft-review-scope-010x.json、draft-validation-010x.json。
+
+下一步原创真实数值图与浏览器阅读验证，再最终审校、六文件冻结、生产注册和完整页面E2E。不要重跑/tmp写稿脚本覆盖现有稿件。保持负面结果和标签/序列修正证据。旧主提交fad58af的CI已成功，不再查询或用它代替本组未来CI。
+
+---
+
 # 010x：两个完整视觉原型与32项检查；上次CI成功
 
 2026-09-08，基线cd8027075043ac60b78160aaa7f7b8d35eab4c0a，分支codex/radiance-fields。preflight-010x内visual_augmentation.py189行、vision_robustness.py216行，各完整330参数模型。32项检查（16+16）通过，最终0.726秒；没有双语正文、图、冻结或生产注册，正式仍481/962、300事件、0实质导读。

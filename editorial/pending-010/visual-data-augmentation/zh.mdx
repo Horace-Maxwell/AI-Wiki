@@ -1,0 +1,398 @@
+---
+{"topic": "visual-data-augmentation", "locale": "zh", "title": "视觉数据增强：图片变了，答案该不该变？", "description": "对齐图像、掩码与边界框，完整推导三视图目标，检验增强何时保持任务、何时破坏答案。", "kind": "concept", "level": "advanced", "sources": ["vision-aug-randaugment", "vision-aug-augmix", "vision-aug-mixing-code", "vision-aug-training-code"], "version": 1, "review": "written", "reviewMethod": "Original bilingual draft; numerical prototype checked separately. Final source/translation, figure and production review pending."}
+---
+
+<h2 id="intuition">图片变了，答案也该变吗？</h2>
+
+分类器要区分竖条纹和横条纹。把条纹稍微平移，类别不变；旋转90度，答案就要交换。若对这两种变换都沿用同一标签规则，训练任务就出了错，即使训练损失已经很小。
+
+<strong>视觉数据增强（visual data augmentation）</strong>通过变换图像，并在必要时变换目标，生成训练视图。真正值得问的不是一个库提供多少滤镜，而是任务应该容忍哪些变化、哪些变化应该改变预测，以及哪些变化会摧毁作答所需的证据。
+
+本文把这个约定连接到几何、随机目标和完整的330参数分类器，比较普通训练、平移、正确或错误旋转标签，以及受限混合视图一致性方法。[Mixup](/zh/wiki/mixup/)与[CutMix](/zh/wiki/cutmix/)已有独立文章；这里聚焦视觉流程及其目标。RandAugment用于说明小型策略搜索空间，AugMix用于说明视图混合与一致性约束。[RandAugment，§3][ra] [AugMix，§3][am]
+
+<h2 id="theory">变换的不只是像素，还有任务</h2>
+
+### 目标函数也包含标签变换
+
+设训练集有n个原始图像/目标对，从明确约定的分布q采样变换T，并以g_T变换目标。增强后的经验目标是：
+
+$$
+\widehat R_q(\theta)=\frac1n\sum_{i=1}^n\mathbb E_{T\sim q}\left[\ell\big(f_\theta(Tx_i),g_T(y_i)\big)\right].
+$$
+
+保持类别的分类变换，g_T取恒等映射；本例二分类条纹的四分之一圈旋转，则交换类别。检测目标可能需要更新框坐标，分割目标需要将空间标签与图像一起移动。如果裁剪移除了唯一对象，继续保留旧图像标签是一项新增假设，不是由这个等式自动推出的。
+
+需要区分两种期望行为：
+
+$$
+f(Tx)\approx f(x)\quad\text{(invariance)},\qquad
+f(Tx)\approx g_T(f(x))\quad\text{(equivariance)}.
+$$
+
+等变性意味着输出以对应方式变化。对象移动时，分割掩码也应移动；强迫它的像素不变，目标反而错了。如果变换改变类别，可以对类别概率的输出坐标作置换。并不是每种几何操作，对每个数据集都有合理的目标映射。
+
+### 坐标约定让一像素错误暴露出来
+
+用0到W−1表示整数像素中心索引，用0到W表示半开边界框的边缘。水平翻转对应：
+
+$$
+j'=W-1-j,\qquad
+[x_0,y_0,x_1,y_1]\mapsto[W-x_1,y_0,W-x_0,y_1].
+$$
+
+图像宽度为四时，覆盖第一列的框[0,0,1,3]变为[3,0,4,3]。若在框边缘公式中从W−1相减，就可能缩小或错放框。程序同时翻转图像、整数掩码与框，并验证翻转两次能精确回到全部原始输入。
+
+令Omega表示有效输入像素索引集合，采用零填充的整数平移为：
+
+$$
+(T_{d_y,d_x}x)_{ij}=\begin{cases}
+x_{i-d_y,j-d_x},&(i-d_y,j-d_x)\in\Omega,\\
+0,&(i-d_y,j-d_x)\notin\Omega.
+\end{cases}
+$$
+
+它不是循环移动。先右移再左移，无法恢复已经离开图像的像素。其转置是在相同边界约定下，把梯度向相反方向移动；这是伴随，不是无损逆运算。连续形变还应分别约定逆向采样坐标、插值与填充值。若把类别掩码当普通亮度做插值，可能产生不存在的类别ID；保持目标含义，比与图像采用同一种插值更重要。
+
+### 更多视图，不等于更多独立原图
+
+固定模型参数，考虑一个随机原始样本独立采样出的K种变换，以Z表示一个变换视图的损失。给定原样本后，各变换损失条件独立。由全方差公式：
+
+$$
+\operatorname{Var}\!\left(\frac1K\sum_{k=1}^K Z_k\right)
+=\operatorname{Var}\big(\mathbb E[Z\mid X,Y]\big)
++\frac1K\mathbb E\big[\operatorname{Var}(Z\mid X,Y)\big].
+$$
+
+增加视图能减小变换采样项，却不会消除原图之间的差异。因此应先划分来源，再增强：同一照片的不同版本分别进入训练和测试，不构成独立泛化检验。如果变换采样之间有关联，上面的条件方差项也会改变。
+
+### 策略空间再小，也要守住选择边界
+
+RandAugment的方法从K种操作中均匀、依次选择N种，并使用共同的幅度参数M。文中列出的池有14种操作。一个有序序列的概率因此为：
+
+$$
+\Pr(o_1,\ldots,o_N)=K^{-N}.
+$$
+
+可能的操作序列数为K的N次方，不代表有那么多不同输出图像：恒等、重复选择及等价复合，都可能产生相同结果。M索引各操作自己的强度，并不是所有操作共用的“角度”等物理单位。缩小策略空间不会取消验证，也不会让每种操作自动保持标签。[RandAugment，§3及伪代码][ra]
+
+用训练/验证数据选择策略，保持测试集未参与选择，并记录验证任务是否符合部署条件。本例提前固定设置和测试种子，不搜索完整RandAugment策略，也不会一直调整到每个有名字的方法都获胜。
+
+### 混合视图，再比较预测
+
+对一张图生成R−1个额外视图。一种AugMix式视图先以Dirichlet权重混合k条变换链，再与原图混合：
+
+$$
+w\sim\operatorname{Dirichlet}(\alpha\mathbf1_k),\quad m\sim\operatorname{Beta}(\alpha,\alpha),\qquad
+\widetilde x=mx+(1-m)\sum_{j=1}^k w_j T_jx.
+$$
+
+本例受限实现取k=3、alpha=1，链深度在1到3之间均匀采样。操作池只有水平/垂直整数平移与水平翻转，并非论文的操作池。凸组合会留在各组成图像的数值范围内，但这个范围性质不能证明混合对象仍有合理语义。[AugMix，§3][am]
+
+设第r个视图的类别概率向量为p_r，均值为p-bar。Jensen–Shannon分歧为：
+
+$$
+\overline p=\frac1R\sum_{r=1}^R p_r,\qquad
+\operatorname{JS}(p_1,\ldots,p_R)=\frac1R\sum_{r=1}^R\sum_c p_{rc}\log\frac{p_{rc}}{\overline p_c}.
+$$
+
+原图加上两个独立混合视图，得到R=3。交叉熵只作用于原图，再加批次平均的一致性项：
+
+$$
+L=\frac1B\sum_{i=1}^B[-\log p_{0i,y_i}]
++\frac\lambda B\sum_{i=1}^B\operatorname{JS}(p_{0i},p_{1i},p_{2i}).
+$$
+
+如果所有视图都得到相同而自信的错误预测，JS仍为零。一致性不能补上缺失的类别证据，因此监督项和变换语义都重要。已核读的上游训练函数也只在干净分支计算分类损失，但其JS权重为12，并对混合概率作截断。本例用权重2和稳定的log-sum-exp计算，不采用该概率截断。[固定训练函数，第205–245行][amtrain]
+
+### 对全部视图求导
+
+以z_ric表示logit，p_ric表示对应softmax概率，令a_ric=log(p_ric/p-bar_ic)。仅对批次平均JS项：
+
+$$
+\frac{\partial L_{\rm JS}}{\partial z_{ric}}
+=\frac{p_{ric}}{RB}\left(a_{ric}-\sum_j p_{rij}a_{rij}\right).
+$$
+
+推导时先对定义JS的熵差求导，经过均值分布的贡献会抵消常数项，留下对数比值；再乘softmax雅可比，减去其概率加权均值。这个结果的依据不是“把均值当作不求导的常数”。每个视图仍经由同一模型参数贡献梯度，参数梯度必须相加。
+
+均匀选一个视图索引，再按该视图分布抽取类别，JS就是类别揭示了多少视图索引信息。因此，C个类别、自然对数下：
+
+$$
+0\leq\operatorname{JS}\leq\min(\log R,\log C).
+$$
+
+条件熵非负，信息量又不能超过任一变量的熵，所以得到此界。三个视图、两个类别时，log 2比log 3更紧。相同视图分歧为零；数值检查也覆盖这个情况和幅值为1,000的logits。
+
+### 一个完整的小分类器
+
+输入为B×8×8×1。有效3×3卷积得到B×6×6×4激活，经ReLU、展平和二分类线性头：
+
+$$
+h=\operatorname{ReLU}(W*x+b),\qquad q=\operatorname{vec}(h),\qquad z=qV+c.
+$$
+
+存储参数数目为：
+
+$$
+3\cdot3\cdot1\cdot4+4+144\cdot2+2=330.
+$$
+
+单个视图的批次平均交叉熵，logit梯度为：
+
+$$
+G_{ic}=\frac1B\left(p_{ic}-\mathbf1[c=y_i]\right),\qquad
+\nabla_V L=Q^TG,\quad \nabla_c L=\sum_iG_i,\quad \nabla_Q L=GV^T.
+$$
+
+Q把展平特征叠成各行。将特征梯度重塑、乘ReLU掩码，再把卷积图像块梯度累加回输入。程序给出了全部权重、偏置与输入导数；更详细的链式法则见[反向传播](/zh/wiki/backpropagation/)。本实现约定ReLU恰好为零时取零导数。
+
+卷积计算量随批量、输出面积、核面积及通道数增长；线性头开销为B乘144乘2的量级。三视图一致性需要三条前向/反向路径和对应激活存储。教学代码显式展开图像块，并循环执行增强操作，目的是便于检查，不提供吞吐量承诺。训练增强并不必然带来测试集成；若另外选择测试时平均，仍要承担其推理成本。
+
+<h2 id="implementation">五种训练选择，其中两种令人失望</h2>
+
+将完整程序保存为 `visual_augmentation.py`，安装NumPy后运行 `python visual_augmentation.py`。记录环境为Python 3.12.4、NumPy 1.26.4。种子11生成40张合成条纹训练图，初始化种子7，训练变换种子17。每个模型执行120次Adam更新，学习率0.01，系数0.9/0.999，epsilon为1e−8。
+
+五种模式共享原始训练图和初始参数，但采样视图与目标函数不同。种子23产生80张居中测试图，种子29产生80张位置变化测试图。四分之一圈旋转评测使用居中测试图，并正确交换方向标签。这些是固定合成条件，不是ImageNet，也不意味着五种目标函数的损失数值可以直接比较。
+
+```python
+"""Original 330-parameter visual classifier with label-aware teaching augmentation.
+
+Synthetic bars, custom restricted operators and complete parameter/input gradients.
+AugMix-style mixing and full three-view JS loss; not the paper operation pool,
+RandAugment search implementation or ImageNet benchmark reproduction.
+"""
+import json
+import numpy as np
+
+def finite(x,shape=None):
+    x=np.asarray(x,dtype=float)
+    if not np.isfinite(x).all() or (shape is not None and x.shape!=shape):raise ValueError('Finite matching arrays required')
+    return x
+
+
+def count(n,minimum=1):
+    if isinstance(n,(bool,np.bool_)) or not isinstance(n,(int,np.integer)) or not minimum<=n<=4096:raise ValueError('Integer count out of range')
+    return int(n)
+
+
+def convolve(x,w,b):
+    x=finite(x);w=finite(w);b=finite(b)
+    if x.ndim!=4 or w.ndim!=4 or b.shape!=(w.shape[3],) or x.shape[-1]!=w.shape[2] or not x.size:raise ValueError('NHWC image and HWIO kernel required')
+    kh,kw,ci,co=w.shape;n,h,width,_=x.shape;oh=h-kh+1;ow=width-kw+1
+    if min(kh,kw,ci,co,oh,ow)<1:raise ValueError('Kernel does not fit input')
+    patches=np.stack([x[:,i:i+oh,j:j+ow,:] for i in range(kh) for j in range(kw)],axis=-2)
+    result=patches.reshape(-1,kh*kw*ci)@w.reshape(-1,co)+b
+    return result.reshape(n,oh,ow,co),(x,w,patches)
+
+
+def convolve_vjp(g,cache):
+    x,w,patches=cache;n,oh,ow=patches.shape[:3];kh,kw,ci,co=w.shape;g=finite(g,(n,oh,ow,co))
+    flat=g.reshape(-1,co);dw=(patches.reshape(-1,kh*kw*ci).T@flat).reshape(w.shape);db=flat.sum(axis=0)
+    dp=(flat@w.reshape(-1,co).T).reshape(n,oh,ow,kh*kw,ci);dx=np.zeros_like(x)
+    for i in range(kh):
+        for j in range(kw):dx[:,i:i+oh,j:j+ow,:]+=dp[:,:,:,i*kw+j,:]
+    return dx,dw,db
+
+
+def dataset(number,seed,spread=0):
+    n=count(number);s=count(spread,0)
+    if s>2:raise ValueError('This bar generator supports spread at most two')
+    rng=np.random.default_rng(seed);labels=np.arange(n)%2;images=np.full((n,8,8,1),.12)
+    for i,label in enumerate(labels):
+        row,col=np.array([3,3])+rng.integers(-s,s+1,size=2)
+        if label==0:images[i,max(0,row-2):min(8,row+3),col,0]=rng.uniform(.7,.95)
+        else:images[i,row,max(0,col-2):min(8,col+3),0]=rng.uniform(.7,.95)
+    return np.clip(images+rng.normal(0,.015,images.shape),0,1),labels
+
+
+def translate(x,dy,dx):
+    x=finite(x)
+    if x.ndim!=4 or not x.size:raise ValueError('Nonempty NHWC images required')
+    for value in [dy,dx]:
+        if isinstance(value,(bool,np.bool_)) or not isinstance(value,(int,np.integer)):raise ValueError('Integer shifts required')
+    h,w=x.shape[1:3];out=np.zeros_like(x)
+    if abs(dy)>=h or abs(dx)>=w:return out
+    sy=slice(max(0,-dy),min(h,h-dy));sx=slice(max(0,-dx),min(w,w-dx))
+    ty=slice(max(0,dy),min(h,h+dy));tx=slice(max(0,dx),min(w,w+dx))
+    out[:,ty,tx]=x[:,sy,sx];return out
+
+
+def flip_annotations(image,mask,boxes):
+    image=finite(image);mask=np.asarray(mask);boxes=finite(boxes)
+    if image.ndim!=3 or mask.shape!=image.shape[:2] or boxes.ndim!=2 or boxes.shape[1]!=4:raise ValueError('HWC image, HW mask and N x 4 boxes required')
+    if not np.issubdtype(mask.dtype,np.integer):raise ValueError('Categorical mask must use integer IDs')
+    width=image.shape[1];height=image.shape[0]
+    if np.any(boxes[:,2:]<boxes[:,:2]) or np.any(boxes<0) or np.any(boxes[:,[0,2]]>width) or np.any(boxes[:,[1,3]]>height):raise ValueError('Half-open boxes must lie inside the image')
+    flipped=boxes.copy();flipped[:,0]=width-boxes[:,2];flipped[:,2]=width-boxes[:,0]
+    return image[:,::-1].copy(),mask[:,::-1].copy(),flipped
+
+
+def augment(x,labels,rng,mode='shift',magnitude=2):
+    x=finite(x);labels=np.asarray(labels);m=count(magnitude,0)
+    if x.ndim!=4 or labels.shape!=(len(x),) or not np.isin(labels,[0,1]).all() or m>2:raise ValueError('Binary paired images and magnitude in 0..2 required')
+    if mode not in ['none','shift','wrong90','right90']:raise ValueError('Unknown augmentation mode')
+    out=x.copy();target=labels.copy()
+    for i in range(len(x)):
+        if mode=='shift':out[i]=translate(x[i:i+1],*rng.integers(-m,m+1,2))[0]
+        if mode in ['wrong90','right90'] and rng.random()<.5:
+            out[i]=np.rot90(x[i],axes=(0,1))
+            if mode=='right90':target[i]=1-target[i]
+    return out,target
+
+
+def mixed_views(x,rng,width=3,max_depth=3,magnitude=1):
+    x=finite(x);width=count(width);depth=count(max_depth);mag=count(magnitude,0)
+    if x.ndim!=4 or not x.size or width>8 or depth>3 or mag>2:raise ValueError('Small NHWC mixing configuration required')
+    output=np.zeros_like(x)
+    for i in range(len(x)):
+        weights=rng.dirichlet(np.ones(width));mix=rng.beta(1,1);combined=np.zeros_like(x[i])
+        for weight in weights:
+            chain=x[i:i+1].copy()
+            for _ in range(rng.integers(1,depth+1)):
+                op=rng.integers(3)
+                if op==0:chain=translate(chain,0,int(rng.integers(-mag,mag+1)))
+                elif op==1:chain=translate(chain,int(rng.integers(-mag,mag+1)),0)
+                else:chain=chain[:,:,::-1,:].copy()
+            combined+=weight*chain[0]
+        output[i]=mix*x[i]+(1-mix)*combined
+    return output
+
+
+def initialize(seed=7):
+    rng=np.random.default_rng(seed)
+    return {'conv':rng.normal(0,.15,(3,3,1,4)),'bias':np.full(4,.1),'head':rng.normal(0,.08,(144,2)),'output_bias':np.zeros(2)}
+
+
+def forward(x,p):
+    x=finite(x)
+    if x.ndim!=4 or x.shape[1:]!=(8,8,1) or not len(x):raise ValueError('N x 8 x 8 x 1 input required')
+    if set(p)!={'conv','bias','head','output_bias'}:raise ValueError('All classifier parameter arrays required')
+    head=finite(p['head'],(144,2));bias=finite(p['output_bias'],(2,))
+    activations,cache=convolve(x,finite(p['conv'],(3,3,1,4)),finite(p['bias'],(4,)))
+    features=np.maximum(activations,0).reshape(len(x),-1)
+    return features@head+bias,(activations,features,cache,head)
+
+
+def backward(g,cache):
+    a,features,conv,head=cache;g=finite(g,(len(features),2));dh=(g@head.T).reshape(a.shape)*(a>0)
+    dx,dw,db=convolve_vjp(dh,conv)
+    return {'conv':dw,'bias':db,'head':features.T@g,'output_bias':g.sum(axis=0)},dx
+
+
+def log_probabilities(logits):
+    logits=finite(logits)
+    if logits.ndim<2 or logits.shape[-1]<2 or not logits.size:raise ValueError('Nonempty logits with at least two classes required')
+    shifted=logits-logits.max(axis=-1,keepdims=True)
+    return shifted-np.log(np.exp(shifted).sum(axis=-1,keepdims=True))
+
+
+def cross_entropy(logits,labels):
+    logits=finite(logits);labels=np.asarray(labels)
+    if logits.ndim!=2 or labels.shape!=(len(logits),) or not np.issubdtype(labels.dtype,np.integer) or np.any(labels<0) or np.any(labels>=logits.shape[-1]):raise ValueError('Integer class labels required')
+    logp=log_probabilities(logits);gradient=np.exp(logp);gradient[np.arange(len(labels)),labels]-=1
+    return float(-logp[np.arange(len(labels)),labels].mean()),gradient/len(labels)
+
+
+def js_loss(logits):
+    logits=finite(logits)
+    if logits.ndim!=3 or not logits.size:raise ValueError('Views x batch x classes required')
+    logp=log_probabilities(logits);prob=np.exp(logp);shift=logp.max(axis=0,keepdims=True)
+    logmean=shift[0]+np.log(np.exp(logp-shift).mean(axis=0));ratio=logp-logmean
+    value=float(np.sum(prob*ratio)/np.prod(logits.shape[:2]))
+    u=ratio/np.prod(logits.shape[:2]);gradient=prob*(u-np.sum(prob*u,axis=-1,keepdims=True))
+    return value,gradient
+
+
+def loss(views,labels,p,consistency=0.):
+    if not len(views) or not np.isfinite(consistency) or consistency<0:raise ValueError('Views and nonnegative consistency weight required')
+    outputs=[forward(x,p) for x in views];stack=np.array([a for a,_ in outputs]);value,g=cross_entropy(stack[0],labels)
+    js,djs=js_loss(stack);allg=consistency*djs;allg[0]+=g;grads={k:np.zeros_like(v) for k,v in p.items()};inputs=[]
+    for derivative,(_,cache) in zip(allg,outputs):
+        local,dx=backward(derivative,cache);inputs.append(dx)
+        for key in p:grads[key]+=local[key]
+    return value+consistency*js,grads,inputs
+
+
+def evaluate(x,labels,p):
+    logits=forward(x,p)[0];value,_=cross_entropy(logits,labels)
+    return {'accuracy':float(np.mean(logits.argmax(axis=1)==labels)),'cross_entropy':value}
+
+
+def train(mode='none',steps=120,magnitude=2,consistency=2.):
+    steps=count(steps)
+    if mode not in ['none','shift','wrong90','right90','mixed']:raise ValueError('Unknown training mode')
+    x,y=dataset(40,11);p=initialize();rng=np.random.default_rng(17)
+    first={k:np.zeros_like(v) for k,v in p.items()};second={k:np.zeros_like(v) for k,v in p.items()};history=[]
+    for step in range(1,steps+1):
+        if mode=='mixed':views=[x,mixed_views(x,rng,magnitude=1),mixed_views(x,rng,magnitude=1)];labels=y;weight=consistency
+        else:
+            image,labels=augment(x,y,rng,mode,magnitude);views=[image];weight=0
+        value,grads,_=loss(views,labels,p,weight);history.append(value)
+        for key in p:
+            first[key]=.9*first[key]+.1*grads[key];second[key]=.999*second[key]+.001*grads[key]**2
+            p[key]-=.01*(first[key]/(1-.9**step))/(np.sqrt(second[key]/(1-.999**step))+1e-8)
+    return p,history
+
+
+def demo():
+    clean,labels=dataset(80,23);shifted,shift_labels=dataset(80,29,spread=2);results={}
+    for mode in ['none','shift','wrong90','right90','mixed']:
+        p,history=train(mode)
+        results[mode]={'clean':evaluate(clean,labels,p),'shifted':evaluate(shifted,shift_labels,p),'rotated_with_correct_labels':evaluate(np.rot90(clean,axes=(1,2)),1-labels,p),'first_last_training_objective':[history[0],history[-1]]}
+    return {'parameters':sum(v.size for v in initialize().values()),'train_images':40,'test_images_per_condition':80,'training_steps':120,'results':results,
+            'notes':'Same initial parameters and source training images; mode-specific training randomness/objectives. Test seeds fixed; no hyperparameter selection on these tests. Mixed uses restricted shifts/flips, not the AugMix paper operation pool. Wrong90 intentionally retains incorrect orientation labels.'}
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+准确率是对应80图测试集中的正确比例：
+
+| 训练模式 | 居中 | 位置变化 | 四分之一圈旋转，正确标签 |
+|---|---:|---:|---:|
+| 不增强 | 1.0000 | 0.5375 | 1.0000 |
+| 平移 | 1.0000 | 1.0000 | 1.0000 |
+| 旋转，错误标签 | 1.0000 | 0.4125 | 0.0000 |
+| 旋转，修正标签 | 1.0000 | 0.6000 | 1.0000 |
+| 受限混合视图 | 1.0000 | 0.4750 | 0.5000 |
+
+错误标签模型在居中原图上仍然全对，因此低训练损失不能验证增强约定；按正确标签评测旋转图，问题才暴露出来。受限混合视图也没有改善位置变化条件，应保留这个结果。它只对应本文的小模型、操作池和设置，不是在复现原AugMix基准。
+
+检查覆盖交叉熵和三视图目标的全部330参数导数、输入导数、JS logits、极端概率、框/掩码对齐、平移伴随、可复现变换及已报告的失败。本程序不执行原作者代码。
+
+<h2 id="limitations">流程可复现，也可能在回答错误的问题</h2>
+
+固定种子既能复现有用实验，也能复现错误。应记录原始来源划分、操作顺序、幅度解释、插值、填充和目标处理。检测要约定裁断或不可见对象如何处理，分割要约定忽略标签，色彩变换则要判断颜色是干扰因素还是类别定义的一部分。这些决定来自任务，不取决于某种操作有多流行。
+
+本例直接变换浮点灰度数组。已核读的AugMix辅助函数会把每次操作的输入转成uint8/PIL，并按CIFAR通道统计归一化。它用1−m作为原图权重，论文伪代码则用m。由于采样Beta分布对称，两种约定的边缘分布相同；但固定同一个数值m，通常得到不同图像。仿射归一化与权重和为一的混合可交换，裁值和量化未必可以。[固定混合函数][amcode]
+
+本例受限混合不是几何保证：反复平移可能丢像素，混合可能削弱信号。因此明确将教学池与原论文策略分开。增加视图不能代替收集缺失的来源条件，也不能代替在独立声明的测试分布上评估[视觉鲁棒性](/zh/wiki/vision-robustness/)。
+
+<h2 id="exercises">信任一种增强之前的四个检查</h2>
+
+1. <strong>基本理解。</strong>本任务中，横条纹旋转90度为什么要改标签，而水平翻转不用？
+
+   <strong>答案：</strong>标签表示方向。四分之一圈旋转交换横向与纵向，水平镜像则保留方向。这是条纹任务的性质，不是所有分类数据集的通用规则。
+
+2. <strong>手算。</strong>宽度为八的图像，半开边界框[1,2,4,6]水平翻转后是什么？
+
+   <strong>答案：</strong>水平边缘变为8−4与8−1，得到[4,2,7,6]。像素中心用的却是7−j。再翻一次应恢复原框，不能把中心公式直接套到边缘上。
+
+3. <strong>反例。</strong>三个视图都预测[0.99,0.01]，真实类别却是第二类。JS为零是否表示学习成功？
+
+   <strong>答案：</strong>不是。相同向量使JS为零，但干净图交叉熵为−log(0.01)，约4.6052。预测彼此一致，也一起错了。一致性不能代替监督或语义有效性。
+
+4. <strong>迁移。</strong>反复改变测试种子后，一种策略终于获胜，能否称其在未参与选择的测试集上最好？
+
+   <strong>答案：</strong>不能，反复测试反馈已经参与了选择。应在独立验证集上选设置，保持来源级划分，再报告未用于决策的最终测试。固定实验中的失败也应保留，不能静默删掉。
+
+<h2 id="research">方法名字后面，还要写清实际约定</h2>
+
+RandAugment v2用于核对操作池与小参数空间；AugMix v2用于核对变换链混合、三视图目标和训练/测试退化分离。上游AugMix固定提交为 `9b9824c7c19bf7e72df2d085d97b99b3bfb00ba4`，实际检查完整混合函数，以及CIFAR训练函数第205–245行。这是限定范围的方法核读，不是完整论文审阅或基准复现。
+
+辅助函数版权头和仓库许可证开头标明Apache 2.0，但没有审阅完整条款，也没有复制或执行上游代码。网络、标注例子与数值检查均为原创教学材料。采用其他实现时，应记录准确版本和预处理，不能认为方法名已经确定了所有操作。
+
+[ra]: https://arxiv.org/html/1909.13719v2
+[am]: https://arxiv.org/html/1912.02781v2
+[amcode]: https://github.com/google-research/augmix/blob/9b9824c7c19bf7e72df2d085d97b99b3bfb00ba4/augment_and_mix.py
+[amtrain]: https://github.com/google-research/augmix/blob/9b9824c7c19bf7e72df2d085d97b99b3bfb00ba4/cifar.py
