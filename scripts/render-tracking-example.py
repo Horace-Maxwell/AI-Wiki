@@ -69,7 +69,7 @@ def render(locale,mobile):
             text(xx+2,yy+17,f'{value:g}',11,'white' if value>.5 else INK)
     text(x4,y4+134,pick('长度8：对齐需再 roll ','Length 8: align with another roll ')+str(data['cyclic_alignment_roll']),14,BLUE)
     text(x4,y4+161,pick('核回归响应峰值：','Kernel response peak: ')+f"{data['cyclic_alignment_peak']:.4f}",13)
-    text(20,H-24,pick('合成输入的实际计算，不是基准成绩。','Computed synthetic examples, not benchmark scores.'),12)
+    text(20,H-24,pick('合成输入的实际计算，不是基准成绩。','Synthetic examples; not benchmark scores.'),12)
     parts.append('</svg>');return '\n'.join(parts)+'\n'
 
 for locale in ['en','zh']:

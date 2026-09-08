@@ -1302,3 +1302,12 @@ Browser plugin not available；仓库Playwright静态4322组`batch-ten pose pres
 Browser plugin not available；最终Playwright两组各7.5秒、命令11.6秒通过。两语言的HTTP、章节/公式/数值、测验/代码复制/同题切换、TimeSformer/SlowFast搜索与11事件，390/768/1536布局和控制台检查均通过。实际查看两篇中英手机图、中文桌面图、中文手机公式，另看视频中文桌面首屏和动作英文手机首屏。长公式局部滚动，未声称全部设备或无障碍验收。现有4323监听目录与两篇新页HTTP200已核实，没有重启或增加用户标签。
 
 3774旧跟踪文件、470旧审校/目标、447别名、999来源、267事件与旧关系/测验保全；137恢复原件、12新冻结文件、10图示依赖SHA一致。详见[出版记录](research/010-video-action-publication.md)与[保全报告](../editorial/pending-010/preservation-010q.json)。元指导复查21文件、101链接及4项回归通过，远端仓库确认为PRIVATE；规范已存在于主分支，无平行规范新增。新提交CI待按准确SHA核实。
+
+
+## 2026-09-07：目标跟踪正式出版（010r）
+
+28项正式计算/双语/图示检查通过，新程序以真实文件执行并与冻结输出一致。当前473主题/946正文/1046来源/285事件/396Python程序。类型初次检出七个新Source可选year的null序列化，修成undefined后73文件零诊断；文案/内容、946索引最终构建、1016HTML/2974展示公式和内部链接均通过。
+
+最终Playwright组8.9秒、命令10.0秒通过；两语言的测验、复制、切换、HOTA搜索、七事件及390/768/1536布局，含新增SVG文字边界断言。实际查看中桌面/英手机首屏、双语手机图、中文手机Joseph公式和修后英文图页脚。英文页脚裁切已修正，原件与浮点末位差异处理见[纠错说明](../editorial/corrections/010r-tracking-figure/README.md)。复用4323/PID12822，中英新页HTTP200；Browser plugin not available，使用仓库Playwright，没有新开用户标签。
+
+3826旧文件、472旧审校/目标、449别名、1024来源、278事件及关系/测验/E2E保全；137恢复文件、六冻结文件、五图依赖和三纠错原件验证。完整范围见[出版记录](research/010-object-tracking-publication.md)。尚未通过整版验收，新提交CI另查准确SHA。

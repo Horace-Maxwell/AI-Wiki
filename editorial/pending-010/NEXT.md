@@ -1,3 +1,17 @@
+# 续做：目标跟踪正式检查通过，待继续深度与立体视觉
+
+本增量基线9f1be1defb8cc09d569e27ca0bffc639ca8bb78f，分支codex/object-tracking。当前473主题/946正文/1046来源/285事件/396Python程序，第10批23/50；论文导读仍0。新提交CI须按实际新SHA单独查；上一8dd2c477054e09835521ade1dae342ff7e4fe87e/CI34182734244已确认success。
+
+object-tracking两语言正式checked，28项计算/双语/图示检查、每语12公式/四解释答案/342行程序通过，22来源与七事件按ID唯一合入。六文件冻结在object-tracking/sha256.json，sources.json原注册表另保留。正式测试tests/test_object_tracking_ml_articles.py自包含，不重复计算审计副本。
+
+类型73文件零诊断，文案/内容、946索引最终构建、1016HTML/2974公式链接通过。最终双语E2E8.9秒/命令10.0秒，HOTA搜索、测验、复制、切换、七日期、390/768/1536布局与SVG文字边界均通过。查看了中文桌面/英文手机首屏、双语手机图、中文手机Joseph公式和修后英文页脚；复用4323，未新开用户标签。
+
+冻结后英文图页脚裁切已修，三原件和原审校在editorial/corrections/010r-tracking-figure；重渲染循环核产生约1e−17末位差异，保护断言拦截，验证1e−14以内一致后保留原data.json，不能刷新历史SHA。初次Source年份null导致七处类型错误，已在新TS行改undefined。正文、数学和程序未改。出版/纠错/保全详见docs/research/010-object-tracking-publication.md与preservation-010r.json；3826旧文件及137恢复文件完整保全。
+
+不得重跑/private/tmp/aiwiki-formal-tracking-010r.py或旧初稿生成器。下一步depth-estimation与stereo-vision联合核读几何、标定、匹配与深度歧义，但两篇保持独立；目前尚未研究。仍缺527主题、15条事件、200实质论文导读和配套深化/整版验收，目标保持完整。
+
+---
+
 # 续做：目标跟踪完整双语、四计算图与28项检查通过
 
 分支codex/object-tracking，基线ee358dce5b34f8ada674a6a6f2a1c98fdbf9348e。正式仍472主题/944正文/1024来源/278事件/395Python程序，第10批22/50。上一视频/动作8dd2c477054e09835521ade1dae342ff7e4fe87e的CI34182734244已实际确认completed/success。

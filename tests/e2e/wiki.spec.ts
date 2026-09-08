@@ -5183,3 +5183,98 @@ test('batch-ten action-recognition preserves temporal evidence and evaluation', 
   }
   expect(errors).toEqual([]);
 });
+
+test('batch-ten object tracking preserves identity association and evaluation', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (['error', 'warning'].includes(message.type())) errors.push(message.text()); });
+  for (const locale of ['zh', 'en'] as const) {
+    await page.setViewportSize({ width: 1536, height: 1024 });
+    expect((await page.goto(`/${locale}/wiki/object-tracking/`))?.status()).toBe(200);
+    await expect(page).toHaveTitle(/Object tracking|目标跟踪/);
+    await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
+    await expect(page.locator('.article-prose .katex-display')).toHaveCount(12);
+    await expect(page.locator('.article-prose')).toContainText('0.902043');
+    await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
+    await expect(page.locator('.article-prose a[href*="/trackeval/metrics/hota.py"]')).not.toHaveCount(0);
+    const plain = await page.locator('.article-prose p').evaluateAll(nodes => nodes.map(node => {
+      const copy = node.cloneNode(true) as HTMLElement; copy.querySelectorAll('.katex, code').forEach(n => n.remove()); return copy.textContent;
+    }).join(' '));
+    expect(plain).not.toContain('[deep-sort]');
+    expect(plain).not.toContain('[hota]');
+    await page.screenshot({ path: `/tmp/aiwiki-010r-object-tracking-${locale}-opening-desktop.png` });
+    await page.getByRole('radio', { name: locale === 'zh' ? '检测可以完全正确，身份对应仍然错误。' : 'Detection can be perfect while identity correspondence is wrong.', exact: true }).check();
+    await page.getByRole('button', { name: locale === 'zh' ? '检查答案' : 'Check answer', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText(locale === 'zh' ? '答对了' : 'Correct');
+    const pre = page.locator('.article-prose pre[data-language="python"]');
+    const code = await pre.locator('code').textContent();
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async (value: string) => { (window as Window & { __copiedCode?: string }).__copiedCode = value; }
+      }});
+    });
+    await pre.getByRole('button', { name: locale === 'zh' ? '复制' : 'Copy', exact: true }).click();
+    expect(await page.evaluate(() => (window as Window & { __copiedCode?: string }).__copiedCode)).toBe(code);
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp(`/${locale === 'zh' ? 'en' : 'zh'}/wiki/object-tracking/$`));
+    await page.goto(`/${locale}/wiki/object-tracking/`);
+    for (const width of [390, 768, 1536]) {
+      await page.setViewportSize({ width, height: 1024 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      if (width === 390) await page.screenshot({ path: `/tmp/aiwiki-010r-object-tracking-${locale}-opening-mobile.png` });
+      for (const equation of await page.locator('.article-prose .katex-display').all()) {
+        await equation.scrollIntoViewIfNeeded();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      }
+      for (const table of await page.locator('.article-prose table').all()) {
+        await table.scrollIntoViewIfNeeded();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      }
+      await pre.scrollIntoViewIfNeeded();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      const figure = page.locator('.article-prose figure img');
+      await figure.scrollIntoViewIfNeeded();
+      await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
+      const clippedText = await figure.evaluate(async (img: HTMLImageElement) => {
+        const source = await (await fetch(img.currentSrc)).text();
+        const parsed = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement;
+        const svg = document.importNode(parsed, true) as unknown as SVGSVGElement;
+        svg.style.position = 'absolute'; svg.style.left = '-10000px'; svg.style.visibility = 'hidden';
+        document.body.append(svg);
+        try {
+          await document.fonts.ready;
+          const width = svg.viewBox.baseVal.width;
+          return [...svg.querySelectorAll('text')].filter(node => {
+            const box = node.getBBox(); return box.x < 0 || box.x + box.width > width;
+          }).map(node => node.textContent);
+        } finally { svg.remove(); }
+      });
+      expect(clippedText).toEqual([]);
+      if (width !== 768) {
+        const wholeFigure = page.locator('.article-prose figure');
+        if (width === 390) {
+          const height = await wholeFigure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
+          await page.setViewportSize({ width, height: height + 180 });
+          await wholeFigure.evaluate(node => window.scrollTo(0, node.getBoundingClientRect().top + window.scrollY - 90));
+        }
+        await wholeFigure.screenshot({ path: `/tmp/aiwiki-010r-object-tracking-${locale}-figure-${width}.png` });
+        await page.setViewportSize({ width, height: 1024 });
+      }
+      if (locale === 'zh' && width === 390) {
+        await page.locator('.article-prose .katex-display').nth(5).scrollIntoViewIfNeeded();
+        await page.screenshot({ path: '/tmp/aiwiki-010r-object-tracking-zh-loss-mobile.png' });
+      }
+    }
+    for (const [id, date, precision] of [["tracking-kcf-first-2014", "2014-04-30", "day"], ["tracking-sort-first-2016", "2016-02-02", "day"], ["tracking-siamfc-first-2016", "2016-06-30", "day"], ["tracking-identity-first-2016", "2016-09-06", "day"], ["tracking-deep-sort-first-2017", "2017-03-21", "day"], ["tracking-hota-first-2020", "2020-09-16", "day"], ["tracking-bytetrack-first-2021", "2021-10-13", "day"]]) {
+      await page.goto(`/${locale}/history/#${id}`);
+      await expect(page.locator(`#${id} [data-date-precision="${precision}"]`)).toContainText(date);
+    }
+    await page.goto(`/${locale}/`);
+    await page.getByRole('button', { name: locale === 'zh' ? '搜索百科' : 'Search encyclopedia', exact: true }).click();
+    await page.getByRole('textbox', { name: locale === 'zh' ? '搜索词' : 'Search query', exact: true }).fill('HOTA');
+    await page.locator(`.search-results a[href="/${locale}/wiki/object-tracking/"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/${locale}/wiki/object-tracking/$`));
+  }
+  expect(errors).toEqual([]);
+});

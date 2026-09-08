@@ -12,6 +12,13 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "tracking-kcf-first-2014": ["vision"],
+  "tracking-sort-first-2016": ["vision"],
+  "tracking-siamfc-first-2016": ["vision"],
+  "tracking-identity-first-2016": ["vision"],
+  "tracking-deep-sort-first-2017": ["vision"],
+  "tracking-hota-first-2020": ["vision"],
+  "tracking-bytetrack-first-2021": ["vision"],
   "timesformer-first-preprint-2021": ["vision"],
   "videomae-first-preprint-2022": ["vision"],
   "longvideo-first-preprint-2024": ["vision"],
@@ -291,6 +298,14 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2014, "tracking-kcf-first-2014", "KCF扩展稿首次提交", "First High-Speed KCF extension preprint", "循环样本与快速核回归的扩展稿，不代表相关滤波方法的最早起源。", "An extension on circular samples and fast kernel regression, not the origin of all correlation filtering.", ["object-tracking"], ["tracking-kcf-history", "tracking-kcf"], "research", "2014-04-30"],
+  [2016, "tracking-sort-first-2016", "SORT首个预印本", "First SORT preprint", "紧凑的检测后跟踪流程，使用运动预测和检测关联。", "A compact tracking-by-detection pipeline combining motion prediction and detection association.", ["object-tracking"], ["tracking-sort-history", "tracking-sort"], "research", "2016-02-02"],
+  [2016, "tracking-siamfc-first-2016", "SiamFC首个预印本", "First SiamFC preprint", "通过共享卷积特征和密集互相关进行目标匹配。", "Target matching through shared convolutional features and dense cross-correlation.", ["object-tracking"], ["tracking-siamfc-history", "tracking-siamfc"], "research", "2016-06-30"],
+  [2016, "tracking-identity-first-2016", "全局身份指标论文首版", "First global identity-metrics preprint", "以整段轨迹身份分配定义身份精度、召回与IDF1。", "Global trajectory identity assignment underlies identification precision, recall and IDF1.", ["object-tracking"], ["tracking-identity-history", "tracking-identity"], "research", "2016-09-06"],
+  [2017, "tracking-deep-sort-first-2017", "Deep SORT首个预印本", "First Deep SORT preprint", "结合外观图库、运动门控与按最近观察优先的匹配。", "Appearance galleries, motion gates and matching that prioritizes recently observed tracks.", ["object-tracking"], ["tracking-deep-sort-history", "tracking-deep-sort"], "research", "2017-03-21"],
+  [2020, "tracking-hota-first-2020", "HOTA首个预印本", "First HOTA preprint", "把检测、关联和定位纳入可分解的跟踪评测。", "Tracking evaluation that combines and decomposes detection, association and localization.", ["object-tracking"], ["tracking-hota-history", "tracking-hota"], "research", "2020-09-16"],
+  [2021, "tracking-bytetrack-first-2021", "ByteTrack首个预印本", "First ByteTrack preprint", "通过第二次关联利用低分检测来维持已有轨迹。", "A second association uses low-score detections to maintain existing tracks.", ["object-tracking"], ["tracking-byte-history", "tracking-bytetrack"], "research", "2021-10-13"],
+
   [2021, "timesformer-first-preprint-2021", "TimeSformer首个预印本", "First TimeSformer preprint", "2021年2月9日首版提交，研究视频的空间、时间与联合注意力。", "First submitted9February2021, studying spatial, temporal and joint attention for video.", ["video-understanding"], ["video-action-timesformer-history", "video-action-timesformer"], "research", "2021-02-09"],
   [2022, "videomae-first-preprint-2022", "VideoMAE首个预印本", "First VideoMAE preprint", "2022年3月23日首版提交，以时间共享管状遮挡研究视频重建预训练。", "First submitted23March2022, studying video reconstruction pretraining with temporally shared tube masking.", ["video-understanding"], ["video-action-videomae-history", "video-action-videomae"], "research", "2022-03-23"],
   [2024, "longvideo-first-preprint-2024", "LongVideoBench首版", "First LongVideoBench preprint", "2024年7月22日首版提交，围绕交错视频/字幕中的指代时刻提问。", "First submitted22July2024, asking about referred moments in interleaved video and subtitles.", ["video-understanding"], ["video-action-longvideo-history", "video-action-longvideo"], "research", "2024-07-22"],
