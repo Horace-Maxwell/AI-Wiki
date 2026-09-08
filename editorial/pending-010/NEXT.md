@@ -1,3 +1,15 @@
+# 010z：三题六份完整双语初稿已检查；旧视觉数值契约修正
+
+2026-09-08，基线475cc2751d4e64d36ffee3f086879d510fefb019。tokenization、stemming-lemmatization、ngram-models现在各有完整中英文written稿和metadata，共19个对应展示公式、每题四个解释答案及完整相同程序。直接MDX检查20+20+22=62项通过，六稿MDX/KaTeX编译通过；Porter参考数据再次执行MDX，42,589个支持输入无差异，14个域外不计通过。ngram的两个无效目录ID已改为markov-chains、entropy，前两次失败保留。详见docs/research/010-segmentation-first-drafts.md；草稿证据在draft-evidence-010z和各报告，工具scripts/check-segmentation-drafts.py要求新报告路径。
+
+下一步：补三题真实计算图、字体/手机边界检查与最终双语来源核验，再冻结六文件、生产登记、最终构建文章交互/搜索验收。尚未出版三题，正式仍486主题/972正文、1126来源、409Python，第10批36/50；不能把初稿或原型计为新增验收。
+
+475cc27的CI34221690757已terminal failure：1950项经典检查中SfM两处接受次数14/16、超分辨率一项PSNR末位差异。已保存完整失败并用本机三种BLAS线程实际复现SfM接受次数15/16而终值稳定。只修正两份正式测试的输出比较，原算法/正文/数据/图/冻结/review不动；SfM仍用1e-12比较有效下降与最终值，PSNR仅learned.mean_image_psnr使用1e-8dB绝对报告界。六项新回归与完整1956项本地检查通过，细节在../corrections/010z-vision-numerics。首次冻结测试相等断言失败也保留，现以明确继承diff校验，不覆盖冻结文件。
+
+下一步把本轮稿件、修正及证据推送私有main/工作分支，记录新的准确CI句柄。不要再等终态34221690757，也不能把本地通过写成远端通过。完整目标仍缺514题/1028正文、200实质导读和配套深化，持续推进。
+
+---
+
 # 010z：三原型及限定来源已保存；010y CI 总时限修正
 
 2026-09-08。基线17f7736aff056dedef113e3b4fffcfd5c772ddad。tokenization、stemming-lemmatization、ngram-models的三个完整标准库原型、47项测试、最终完整输出与哈希已落preflight-010z；Porter固定参考数据42,589个支持输入全部一致，14个不支持输入未计通过。保留seated阶段测试的最初失败，修正预期为1b的seate、最终seat，没有改算法迎合错误测试。
