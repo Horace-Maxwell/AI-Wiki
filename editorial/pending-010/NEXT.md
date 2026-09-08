@@ -1,3 +1,17 @@
+# 010w：超分辨率/复原两个原型；高斯 CI 已成功
+
+2026-09-08，基线f0ae41ae7bca3dc1517524cdfc053bda9ee5fee4，分支codex/radiance-fields。正式仍479/958、299事件、0实质导读；本组无正文、配图、冻结或生产注册。
+
+`preflight-010w/` 已有独立完整SR160行/157参数、复原189行/233参数程序和实际输出；31项检查通过，最终1.992秒。SR采用3-1-3有效卷积、半像素三次预放大和相同中央裁边，三次基线略胜模型；复原包含完整残差CNN/BN梯度、非对称循环模糊/伴随、FFT数据步与平方梯度先验，学习插件无一般收敛保证。不要隐藏这些结果。BN测试首轮期望形状不匹配，显式广播后通过；没有为通过测试改变算法。
+
+研究范围见 `docs/research/010-restoration-preparation.md`、`source-evidence-010w.json` 和原下载/代码记录。SRCNN v3只核PDF3—6，DnCNN v1只核3—4，去噪先验只核2—3；FSRCNN只下载，ESPCN只发现摘要。DnCNN原作者固定DagNN构图把分支与输入相加，训练标签未读，不能把它误称为论文正噪声残差；上游未复制/执行，许可未确认。
+
+下一步补必要方法来源及现代SR路线，写两题完整双语稿与数值图，再正式审校/注册/测试。SRCNN官方首次arXiv为2014-12-31，不能由1501编号猜年份。两个原型只是教学缩小版，数据/退化/优化/BN统计与论文不同。
+
+高斯主提交30f406ec5996ab8bd01be761e17a3f008396beba的CI34201908520已确认completed/success，check与prolog均成功；终态存 `ci-010v-terminal.json`。不再轮询下方旧in_progress快照，不拿旧CI替未来两题出版。
+
+---
+
 # 最新主分支与高斯 CI 句柄
 
 私有main与codex/radiance-fields已推30f406ec5996ab8bd01be761e17a3f008396beba；对应完整CI34201908520实际观察为in_progress，见ci-010v-dispatch.json。继续查同一运行，不拿NeRF的成功或本地检查代替。当前工作分支codex/radiance-fields，下一组super-resolution/image-restoration，已有线索和待核范围在下方。
