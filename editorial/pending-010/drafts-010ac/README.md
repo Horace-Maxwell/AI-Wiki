@@ -1,0 +1,15 @@
+# 010ac 双语稿件
+
+当前仅 part-of-speech 两篇完整 MDX 已写，保持 `written`，未出版。其余 contextual-embeddings、named-entity-recognition、dependency-parsing、constituency-parsing 的程序和研究在相邻 preflight 目录，正文尚未开始。
+
+词性标注以同一 `fish` 在不同句子中的语法作用开场，讲清标签规范、词频多数基线、带 EOS 的一阶 HMM、加性估计、Viterbi、前后向、UNK 词表与准确率。两语包含相同完整程序、9 组显示公式、手算表和四组解释练习；不把教学模型当成 TnT 复现，不把玩具查询成绩当真实测试准确率。
+
+当前有效报告：
+
+- `part-of-speech/validation.json`：24 项通过，直接执行英语 MDX 的程序，中文代码逐字对应；18 项原型检查加结构、输出和正文额外数学检查。新反例独立验证逐位置后验最优可能拼成零概率路径。
+- `part-of-speech/schema.json`：两稿符合真实生产 schema。
+- `part-of-speech/syntax-editorial.json`：两稿 MDX/KaTeX 编译、实际元数据别名检查和限定到本目录的现有文案扫描通过；记录真实命令/输出/输入 SHA。扫描不替代逐段编辑。
+
+本轮逐节 AI 作者核读两语定义、边界、推导、数字、代码范围、练习与来源映射。英文完整保留中文的论证与限制，没有缩写成摘要。核读发现 Source 类型没有独立 license 字段，在未冻结 metadata 中移除该额外字段；固定根许可证的证据仍在研究与下载清单中。schema 报告只针对文章 frontmatter，不能被说成已验证 Source 接口全部字段。
+
+仍需：余四题全文、逐题计算图、正式路径演练、元数据完整集成检查、最终渲染/浏览器核读、冻结、生产登记与准确提交 CI。`scripts/check-structured-nlp-drafts.py` 只对显式主题路径检查，缺失稿件会失败，不回退旧正文。后续改变该检查器后，应按实际依赖差异说明旧报告的历史范围，不能只刷新指纹。

@@ -1,3 +1,13 @@
+# 010ac：五原型 86 检查 + 词性标注双语完整稿 24 检查
+
+2026-09-08；本轮保全基线 050abfb2ddfaa7cbda1b7ce511071e5b07c64078。preflight-010ac 五份原创 NumPy 程序、五组测试、最终 JSON 输出与 SHA 已保存，86 项通过（POS18、NER20、成分15、依存14、上下文19）。source-evidence-010ac.md 接续早期发现记录，限定方法/固定 GitHub 文件核读；原论文与上游代码未分发或运行。PDF 五张方法页的视觉核读与未读范围分别记录，BERT 只读相关方法，Penn Treebank 仍只有标题/作者线索。
+
+part-of-speech 完整双语稿在 drafts-010ac/part-of-speech，9 组对应公式、完整 HMM 程序、四解释习题及两来源。24 项直接 MDX 检查、两稿真实 schema、MDX/KaTeX、实际 metadata 别名及限定文案扫描通过；当前报告见 drafts-010ac/README.md。没有本组计算图、冻结或正式登记，状态 written。其余 contextual-embeddings、named-entity-recognition、dependency-parsing、constituency-parsing 尚无正文，下一步写这些完整双语稿并补各题需要的来源主张，再做整组图与正式候选验证。不能重跑旧出版器。
+
+0756352cbebe7129ee8c50622172622ecae8e649 的 CI34237840484 已 completed success（check/prolog成功），ci-010ab-terminal-success.json 保留原始终态；不要再轮询。050abfb 元指导 D008 已备份 PRIVATE 工作分支，要求冻结前实际别名检查，后续照办。正式仍495主题/990正文/1156来源/418Python，第10批45/50；完整目标仍缺505题/1010篇、200实质导读和配套深化。用户预览4323、测试空闲时选4324，复用既有标签。此次草稿/原型变动没有改生产，不为此重建网站。
+
+---
+
 # 010ab已推私有main；新CI34237840484运行中，010ac原资料已定位
 
 0756352cbebe7129ee8c50622172622ecae8e649已核实同步PRIVATE main与codex/radiance-fields。ci-010ab-dispatch.json记录准确新CI34237840484，当次观察check运行中、prolog成功；不能以旧CI或本地检查替代。工作区已有本组完整本地证据，后续查询同一运行，终态后保存且不反复轮询。
