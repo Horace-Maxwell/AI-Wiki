@@ -1,3 +1,15 @@
+# 010w：八张计算图与40项正文/数值检查
+
+2026-09-08，起点e2e7fdaeac8536f76390c8a84ed9dc14cbef78af。两主题四篇written初稿已嵌入中英桌面/手机原创SVG；public/examples/vision/{super-resolution,image-restoration}/各有data.json及四图。正式计数不变479/958、299事件、0导读。
+
+scripts/render-restoration-examples.py从MDX真实计算数据，重跑保留已有JSON字节；未来生产可用--production。scripts/check-restoration-drafts.py通过40项，包含所有原梯度检查和新增图像/轨迹/雅可比/指纹/资产引用。旧37项快照保存在draft-validation-010w-before-figures.json。
+
+配图浏览器12组（两题×两语×三宽）及四字体边界通过；首次英文手机说明溢出已修，初次失败保留。已实际看每题中文桌面和英文手机，未新增用户标签。浏览器只是隔离picture测试，不是整篇文章验收。详情docs/research/010-restoration-figures.md、figure-validation-010w.json。
+
+下一步最终来源/双语审校，冻结六文件，生产注册和直接执行生产MDX的正式测试；随后串行类型/构建、静态链接与两题完整E2E。目前没有冻结、注册或新CI；不要把图示测试当作正文搜索/导航/测验通过。旧研究和原型仍保留，所有新增可复用检查在scripts。
+
+---
+
 # 010w：四篇完整双语初稿与37项正文检查
 
 2026-09-08，基线7582935eef1ef861e5b94a698d8b165ba01273c0，分支codex/radiance-fields。super-resolution、image-restoration各en/zh.mdx和metadata.json已写完；全部written，尚未冻结/注册，不增加正式479/958、299事件、0导读计数。
