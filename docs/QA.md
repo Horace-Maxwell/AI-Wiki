@@ -1357,3 +1357,11 @@ Browser plugin not available；最终Playwright两组各7.5秒、命令11.6秒�
 SfM 26 项、点云计算 23 项、稿件对照 4 项，共 53 项通过；最新合跑 0.509 秒。两语 MDX/KaTeX 编译与定向文案扫描通过；每语 14 展示公式、211 行完整程序、四解释答案，11 个限定来源。全参数导数、池化不变性/反例、图边求导、邻域退化与真实合成训练输出已检查。详细范围、来源限制、初稿日期纠错和 SHA 见 docs/research/010-sfm-points-preparation.md 与 editorial/pending-010/preflight-010t/validation.json。
 
 本次仅 written 稿件和程序准备，图示、实际页面、SfM 正文与正式审校未完成；未修改生产正文、计数或冻结稿，不触发整站重建。e9e8743 的上一轮完整 CI 34191289951 已核实成功并存终态；不得把它用于声称新准备稿远端检查通过。
+
+## 2026-09-08：SfM 双语稿与两题计算图示（010t 追加）
+
+新增 SfM 完整双语 written 稿，每语 15 公式、288 行原程序、真实输出、四解释答案、四限定来源。点云四 SVG 与 SfM 四 SVG 由原程序数据生成并嵌入各自两语稿。62 项检查通过（最新 1.058 秒），四稿 MDX/KaTeX 和定向文案扫描通过。原两个程序、实际输出及旧测试未改；旧 53 项快照保留，新增检查与最终指纹见 preflight-010t/draft-figures-validation.json。
+
+Browser plugin not available，使用仓库 Playwright/已安装 Chrome；复用核实 cwd 的 4323/PID12822，不新增用户标签。隔离 picture 容器访问真实图示，12 个双语/三尺寸案例、HTTP200、图片已加载、精确 currentSrc、全页无横向溢出及四字体 SVG 全边界通过；页面错误为空。实际查看两题中文手机与英文桌面截图，补充点云颜色图例。完整文章页身份、框架集成、搜索、测验、复制、存储未在本轮测试，不能把图示检查当整页验收。截图在 /tmp，原始结果和局限见 figure-browser-validation.json。
+
+记录的初次失败：渲染器比较 Python tuple 与 JSON list 时误拒绝，改为比较序列值且新增标量不匹配反例；引用扫描误认代码 [seen]，先剔除代码/公式；响应式等待仅匹配 .svg 导致读到旧 -mobile.svg，改为完整地址相等后重验。未改变算法输出或放松文字越界断言。Hartley 镜像证书失败不关闭验证，改用另一大学副本，字体损坏改为实际查看物理页 4—5；范围见 source-evidence-010t-sfm.json。

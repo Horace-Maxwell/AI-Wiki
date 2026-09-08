@@ -1,3 +1,15 @@
+# 010t：SfM/点云四稿与八图已齐，下一步正式接入及整页验收
+
+2026-09-08，分支 codex/sfm-point-clouds，基线 f62335bbde93b0a913028d5d59981b2f116c92b7。structure-from-motion 两语完整 written 稿已新增，每语 15 展示公式、288 行完整程序、四解释答案、四限定来源；point-clouds 两语稿补了计算图与坐标变化解释，每语仍 14 公式、211 行程序、11 来源。两题元数据均在对应 pending 目录，未冻结、未 checked、未正式注册；正式仍 475/950、294 事件和 0 实质论文导读。
+
+八张原创建模图和两个 data.json 在 public/examples/vision/{point-clouds,structure-from-motion}，生成器 scripts/render-sfm-points-examples.py 先运行原程序并与记录核对，保留已有 JSON 字节。62 项检查通过（26+23+4+5+4，1.058 秒）；四稿 MDX/KaTeX 和定向文案检查通过。图示脚本 scripts/check-sfm-point-figures.mjs 在健康本项目 4323/PID12822 上复用预览，检查隔离 picture 容器的 390/768/1536、四种字体和真实 currentSrc，12 案例通过；实际查看两题中文手机/英文桌面截图，未新开用户标签。它不证明完整文章页面验收。
+
+最新指纹与范围在 preflight-010t/draft-figures-validation.json、figure-browser-validation.json；旧 validation.json 是加入图示前的历史快照，不刷新其 SHA。原两个程序、输出和原 53 项测试均未改；只新增九项检查。Hartley 新来源在 source-evidence-010t-sfm.json：原镜像超时/证书失败，另一大学镜像成功，正文编码损坏，实际看物理页 4—5，不能声称全文核读。
+
+下一步：逐篇核对最终稿/来源/双语与图示，按既有流程冻结六文件、创建正式自包含测试和最终审校记录、注册来源/目标/别名/关系/测验；运行类型、内容、文案、构建/搜索、链接/公式与真实两语文章 E2E，检查全文阅读、复制、测验、切换、搜索和三尺寸。全部通过才计入出版，继续 NeRF/Gaussian splatting。不得重跑临时 SfM 或点云初稿写入器覆盖当前稿件。剩余完整目标不变，私有备份与旧内容保全继续执行。
+
+---
+
 # 010t：点云双语完整初稿与 SfM 程序已保存，待图示及 SfM 正文
 
 2026-09-08，分支 codex/sfm-point-clouds，基线 e9e8743498270441e69264baad7c484bcf7bef5b。正式仍 475 主题/950 正文/294 事件/0 实质论文导读；本次准备不增加出版计数。point-clouds/en.mdx、zh.mdx 为 written 完整稿，每语 14 展示公式、211 行完整程序、实际输出、四解释答案、11 个限定来源。元数据未注册；尚未冻结或 checked。

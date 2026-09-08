@@ -1,6 +1,6 @@
 # SfM 与点云：010t 可复现准备材料
 
-状态：准备与双语初稿，尚未正式出版。`point-clouds/en.mdx`、`zh.mdx` 已写成，图示与最终审校待做；SfM 已有完整教学程序，双语稿待写。两题不增加正式计数。研究范围见 [研究记录](../../../docs/research/010-sfm-points-preparation.md) 与 [来源证据](../source-evidence-010t.json)。
+状态：两题完整双语初稿与计算图示，尚未正式出版。点云每语 14 公式/211 行程序，SfM 每语 15 公式/288 行程序；共八张原创 SVG 已完成局部图示检查，完整文章页面与最终审校待做。两题不增加正式计数。研究范围见 [研究记录](../../../docs/research/010-sfm-points-preparation.md) 与 [来源证据](../source-evidence-010t.json)。
 
 ## 运行
 
@@ -17,7 +17,7 @@ node scripts/check-draft-mdx.mjs editorial/pending-010/point-clouds/en.mdx edito
 
 ## 已检查的内容
 
-2026-09-08：53 项检查通过（SfM 26、点云计算 23、点云稿件 4），本次合跑 0.520 秒。不同阶段的同一检查不能累计为更多独立测试。点云两语 MDX 与全部 KaTeX 公式编译通过。指纹、具体范围与后续重跑结果见 validation.json。
+2026-09-08：此前 53 项阶段检查保留于 validation.json；随后增加 SfM 稿件/独立公式 5 项和图示 4 项，共 62 项通过。不同阶段的同一检查不能累计为更多独立测试。四稿 MDX/KaTeX 编译通过。最新指纹与范围见 draft-figures-validation.json；旧 validation.json 只对应加入图示前的 f62335b 阶段，不应刷新其历史 SHA。
 
 SfM：已知内参下三视图、输入对应关系、四个错误匹配、三个第三视图缺失观测；八点初值、Sampson RANSAC、正深度位姿选择、DLT 三角化、非最小姿态 DLT、Huber IRLS/LM、点块 Schur 消元。不是图像特征提取/匹配前端，也不是完整 COLMAP。相机采用世界到相机的 R、t。
 
@@ -38,8 +38,16 @@ SfM：已知内参下三视图、输入对应关系、四个错误匹配、三�
 
 ## 仍未完成
 
-点云图示、桌面/移动端阅读、最终逐篇事实/双语审校、冻结与正式注册；SfM 双语正文及同样的出版流程。两题尚无新增正式历史事件或论文导读。没有运行上游项目、真实扫描基准、完整 PointNet++ 或 DGCNN。
+两题在完整文章页面中的桌面/移动端阅读、最终逐篇事实/双语审校、冻结与正式注册。图示已在隔离 picture 容器中通过 390/768/1536 宽度、四字体边界与资源切换检查；这不替代完整文章验收。两题尚无新增正式历史事件或论文导读。没有运行上游项目、真实扫描基准、完整 PointNet++ 或 DGCNN。
 
 初稿纠错：DGCNN 首次提交一度写成 2018-01-23；实际 arXiv UTC 为 2018-01-24 01:14:04，两语在出版前改正。SfM 早期测试把基线要求为浮点精确 1，改为 12 位小数比较，保留真实 0.9999999999999999 输出。预处理文字另明确：无标签的逐物体中心化可以用于推理，不能把它与使用测试标签调参混淆。
 
 所有代码和稿件还可以审查修改；尚无冻结 SHA 清单。不得重跑 `/tmp/aiwiki-assemble-point-draft-010t.py` 覆盖稿件；源 MDX、程序、元数据与本目录检查是续做依据，临时写稿器不是交付依赖。
+
+## 图示与新来源的续做入口
+
+`public/examples/vision/{point-clouds,structure-from-motion}` 的 data.json 和八 SVG 由 `scripts/render-sfm-points-examples.py` 生成。渲染器先实际运行程序并比较记录；已有 data.json 只比较，不静默重写数值。图中训练曲线显示 120 次更新之前的损失，最后一个绘图值与第 120 次更新后的最终损失不同。
+
+复用健康本地预览后运行 `node scripts/check-sfm-point-figures.mjs`，或设置 AI_WIKI_FIGURE_ORIGIN 指定已核实的本项目本地服务。它检查局部图示，截图及原始报告写 /tmp。Browser plugin not available，使用安装的 Chrome/Playwright；不新开用户标签。渲染器最初未接受原程序轨迹中的 tuple 与 JSON list 的序列对应，修正为递归比较值并新增反例；引用扫描误把 Python 数组索引 [seen] 当来源，现先排除代码/公式；图片切换就绪判断已改为完整 currentSrc 相等，解决测试竞态，没有改产品来掩盖失败。
+
+Hartley 原文在另一大学镜像获取成功，但正文文本编码损坏，实际查看物理页 4—5；范围及失败镜像记录见 ../source-evidence-010t-sfm.json。不得把十四页下载当成十四页核读。临时 SfM 写稿器不可重跑覆盖稿件；完整 MDX 与元数据均已落库。
