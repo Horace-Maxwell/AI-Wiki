@@ -2,6 +2,9 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "super-resolution": ["convolution", "mean-squared-error", "backpropagation"],
+  "image-restoration": ["convolution", "batch-normalization", "fourier-transform"],
+
   "gaussian-splatting": ["image-formation", "backpropagation", "positive-definite"],
   "nerf": ["image-formation", "backpropagation"],
   "structure-from-motion": ["stereo-vision", "svd", "jacobian"],
@@ -479,6 +482,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["super-resolution", "image-restoration"],
+  ["super-resolution", "image-formation"],
+  ["super-resolution", "fourier-transform"],
+  ["image-restoration", "backpropagation"],
+  ["image-restoration", "image-formation"],
+
   ["gaussian-splatting", "structure-from-motion"],
   ["gaussian-splatting", "point-clouds"],
   ["nerf", "structure-from-motion"],

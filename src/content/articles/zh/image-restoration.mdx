@@ -1,0 +1,409 @@
+---
+{"topic": "image-restoration", "locale": "zh", "title": "图像复原：分开测量约束与图像先验", "description": "完整训练残差去噪器，推导循环去模糊，检验学习插件迭代的效果与保证边界。", "kind": "concept", "level": "advanced", "sources": ["restoration-dncnn", "restoration-prior", "restoration-dncnn-history", "restoration-dncnn-init"], "version": 1, "review": "checked", "reviewMethod": "Codex single-AI-author technical check: scoped DnCNN and denoiser-prior methods plus pinned initialization; 12 paired equations, all 233 stored parameter derivatives, BN and identity-path gradients, circular normal equations, four explained bilingual exercises, negative results and actual figure data. Final production browser checks recorded separately. Not human peer review or a benchmark reproduction.", "reviewedAt": "2026-09-08", "reviewRecord": "image-restoration"}
+---
+
+<h2 id="intuition">怎样才算把图像修复了？</h2>
+
+设想相机拍到一块模糊的标牌，画面还混着亮暗斑点。去掉斑点、撤销模糊、生成一块看起来清晰的标牌，是三件不同的事。<strong>图像复原（image restoration）</strong>从退化观测估计潜在图像。方法需要描述退化过程，也需要在观测不足时，有依据地选择更合理的解。
+
+去噪的前向算子可以是恒等映射；去模糊涉及邻近像素的混合；缺失像素重建只观测一部分位置；[超分辨率](/zh/wiki/super-resolution/)则结合退化与更粗的采样网格。这些任务共享逆问题的语言，但数据步骤不同。去噪器先验方法明确分开测量约束和图像模型。[CNN denoiser prior，§2][prior]
+
+本文实现两类先验。一类是平方梯度惩罚：公式明确，可以检查其驻点。另一类是学习估计噪声的小型残差 CNN：可以求导、测量输出，但把它放入迭代，并不会自动得到相同的数学保证。完整练习训练 CNN 的全部 233 个存储参数，并特意使用非对称模糊，让错误的伴随算子无法借对称性蒙混过关。
+
+推导之前，先预测两件事。正则化后的图像是否一定比观测更接近干净目标？学习去噪器的每次迭代，是否一定降低数据残差？本例固定实验对两问都给出否定答案，原因却不同。
+
+<figure>
+<picture><source media="(max-width: 600px)" srcSet="/examples/vision/image-restoration/zh-mobile.svg" /><img src="/examples/vision/image-restoration/zh.svg" alt="实际去噪和去模糊结果，分别显示干净目标MSE及每次去噪后的测量残差。雅可比数值仅描述一个独立4×4探针。" loading="lazy" /></picture>
+<figcaption>实际去噪和去模糊结果，分别显示干净目标MSE及每次去噪后的测量残差。雅可比数值仅描述一个独立4×4探针。</figcaption>
+</figure>
+
+<h2 id="theory">测量、先验与完整的反向传播</h2>
+
+### 从测量模型开始
+
+写矩阵公式时，将图像展平为向量 x。以 y 表示观测，H 表示已知线性退化，n 表示加性噪声：
+
+$$
+y=Hx+n,\qquad
+\widehat x=\arg\min_x\left\{\frac12\|Hx-y\|_2^2+\lambda\Phi(x)\right\}.
+$$
+
+第一项衡量与观测数据的不一致，Phi 是先验惩罚。在独立、等方差高斯噪声与指定先验密度下，负对数后验可得到此类目标，其中噪声尺度吸收到 lambda 中。最大后验估计与条件均值估计是不同的决策，不能因写出了这个目标就将二者等同。所引论文的分裂形式从数据项与正则项出发。[CNN denoiser prior，§2，式1–2][prior]
+
+对任意线性 H，平方项求导得到：
+
+$$
+\nabla_x\frac12\|Hx-y\|_2^2=H^T(Hx-y),\qquad
+\langle Hx,v\rangle=\langle x,H^Tv\rangle.
+$$
+
+伴随将测量残差重新分配到图像坐标，一般不等于原来的正向模糊。非对称核很适合做检查：若将正向模糊直接当作自己的转置，检查就应失败。
+
+### 显式先验与闭式解
+
+非神经网络基线使用周期边界的前向差分 D_h、D_w：
+
+$$
+\Phi(x)=\frac12\big(\|D_hx\|_2^2+\|D_wx\|_2^2\big),\qquad
+(H^TH+\lambda D^TD)\widehat x=H^Ty,
+\quad D^TD=D_h^TD_h+D_w^TD_w.
+$$
+
+将导数置零，就得到正规方程。惩罚差分会压制快速亮度变化，其中既可能有噪声，也可能有真实边缘。这是二次平滑先验，不是全变差：对差分取平方，改变了大跳变受到的惩罚方式。
+
+如果 H 是循环卷积，离散傅里叶变换可以同时对角化 H 和周期差分。用 K 表示模糊传递函数，Y 表示 y 的变换。对 h×w 图像的频率索引 k,l：
+
+$$
+q_{kl}=4\sin^2(\pi k/h)+4\sin^2(\pi l/w),\qquad
+\widehat X_{kl}=\frac{\overline K_{kl}Y_{kl}}{|K_{kl}|^2+\lambda q_{kl}}.
+$$
+
+这是针对所述边界模型的本文推导。q 来自前向差分频域符号的模长平方；在零频处等于零，说明梯度惩罚无法确定未知常数。若模糊也抹除了这个频率，分母便为零，此先验没有让解变得可辨识。实现会拒绝这种情况。
+
+循环卷积把一侧边缘绕回另一侧。下方 CNN 则使用零填充。这是实验中明确不同的两个边界选择，不能当成同一前向模型的等价实现。真实照片通常需要更合适的边界处理。
+
+### 学习噪声残差
+
+对去噪取 H=I，让 R_theta 预测加入的噪声，再从输入减去这个残差：
+
+$$
+y=x+n,\qquad R_\theta(y)\approx n,\qquad
+D_\theta(y)=y-R_\theta(y),\qquad
+L(\theta)=\frac1P\|R_\theta(y)-n\|_2^2.
+$$
+
+去噪图的误差是 n−R_theta(y)，平方范数与残差误差相等；平方之前，符号不同。DnCNN 将这种噪声残差思路与卷积、批量归一化和 ReLU 结合。其固定噪声设置有 17 个卷积层，比本例三层网络大得多。[DnCNN，§III，物理页3–4][dncnn]
+
+本例第一层是 3×3 卷积加 ReLU；第二层是 3×3 卷积、批量归一化和 ReLU；最后用 3×3 卷积输出单通道噪声。隐藏宽度为四。包括全部偏置与 BN 仿射参数在内：
+
+$$
+(9\!\cdot1\cdot4+4)+(9\!\cdot4\cdot4+4)+(9\!\cdot4\cdot1+1)+4+4=233.
+$$
+
+BN 之前的偏置在训练阶段是冗余的：增加通道常数，会使批均值增加同一个常数，随后又被归一化减掉。除浮点舍入误差外，它的训练梯度为零。因此，存储参数数目不等于独立函数自由度数目。
+
+### 批量归一化有两种不同的导数
+
+对一个通道，M 表示批次和空间上的全部元素数。训练时计算总体矩，并以 epsilon=1e−5 归一化：
+
+$$
+m=\frac1M\sum_i a_i,\qquad
+v=\frac1M\sum_i(a_i-m)^2,\qquad
+\widehat a_i=\frac{a_i-m}{\sqrt{v+\epsilon}},\qquad
+b_i=\gamma\widehat a_i+\beta.
+$$
+
+若 g_i 是损失对 b_i 的导数，定义 t_i=gamma g_i，横线表示对这 M 个元素取平均。对均值和方差一起求导可得：
+
+$$
+\frac{\partial L}{\partial a_i}
+=\frac{t_i-\overline t-\widehat a_i\,\overline{t\widehat a}}{\sqrt{v+\epsilon}},\qquad
+\frac{\partial L}{\partial\gamma}=\sum_i g_i\widehat a_i,\qquad
+\frac{\partial L}{\partial\beta}=\sum_i g_i.
+$$
+
+两个减项传递了估计矩的依赖。推理时若固定统计量，它们就是常数，输入导数中便没有这两个减项。所以，训练批次中另一张图改变，可能改变当前图的输出；固定推理统计后，各张图独立处理。更一般的区别见[批量归一化](/zh/wiki/batch-normalization/)。
+
+本练习在参数训练完成后，用训练图和重新采样的训练噪声，一次性校准最终总体矩。既不对测试批次求统计，也不声称与某框架的运行均值约定一致。推理时局部卷积感受野为 7×7；训练 BN 还通过批次和空间统计产生额外耦合。
+
+完整反向传播经过三个卷积、两个 ReLU 掩码与 BN，并按[反向传播](/zh/wiki/backpropagation/)所述累加重叠贡献。对重建图求导，还要记得恒等路径：
+
+$$
+J_D(y)=I-J_R(y),\qquad
+\nabla_y L=g-J_R(y)^Tg.
+$$
+
+只取残差梯度的负值，会漏掉 y 的直接贡献。代码中的雅可比诊断用输出基向量逐行构建矩阵，采用了这个完整表达式。
+
+### 把数据步骤与去噪器分开
+
+引入第二个图像变量 z。半二次分裂用惩罚项约束 x 与 z 接近：
+
+$$
+E_\mu(x,z)=\frac12\|Hx-y\|^2+\lambda\Phi(z)+\frac\mu2\|x-z\|^2,\qquad \mu>0.
+$$
+
+固定 z 后，x 子问题是二次问题。求导、整理 x 项并求解：
+
+$$
+(H^TH+\mu I)x=H^Ty+\mu z,\qquad
+X_{kl}=\frac{\overline K_{kl}Y_{kl}+\mu Z_{kl}}{|K_{kl}|^2+\mu}.
+$$
+
+与平方梯度公式不同，此处分母包含严格为正的常数 mu。即使某个频率的 K 为零，该频率的更新仍有定义。这是所述循环模型的精确数据步骤，不是对子问题做了若干次近似迭代。[CNN denoiser prior，§2，数据子问题][prior]
+
+精确的先验步骤则应为：
+
+$$
+z=\arg\min_z\left\{\frac12\|z-x\|^2+\frac\lambda\mu\Phi(z)\right\},\qquad
+\sigma_{\rm equivalent}=\sqrt{\lambda/\mu}.
+$$
+
+写出高斯去噪似然加 Phi，再乘以 sigma 的平方，就能得到等效噪声尺度。论文在这种分离结构中使用去噪器。本例则把单一固定噪声 CNN 插入 12 次数据/去噪迭代，固定 mu=0.3；既没有实现原文去噪器组，也没有实现噪声尺度调度。[CNN denoiser prior，§2，去噪子问题][prior]
+
+不能由此推出任意 CNN 都最小化了上述先验子问题，或存在一个共同的 Phi，更不能直接宣布迭代收敛。精确求解数据步骤本身，并不证明这些结论。解析二次先验基线与学习插件迭代是两种不同方法。
+
+### 计算与存储
+
+对 P 个像素，循环数据步骤用 FFT 的计算量级为 P log P，每张图、每个通道需要量级为 P 的工作数组；固定传递函数可以缓存。卷积开销随批量、图像面积、核面积与输入输出通道增长。本实现展开图像块，比专门优化的计算核占用更多内存。
+
+构建稠密 P×P 去噪器雅可比需要 P 次反向传播，输出存储为平方量级。它适合小探针诊断，不适合直接用于整张高分辨率图。程序将探针明确限制在 64 个标量以内。
+
+<h2 id="implementation">训练、复原，并报告失败的基线</h2>
+
+将完整程序保存为 `image_restoration.py`，安装 NumPy 后运行 `python image_restoration.py`。记录环境为 Python 3.12.4、NumPy 1.26.4。种子 41 生成 24 张训练图；种子 42 在每一步采样标准差为 0.08 的新高斯噪声，共执行 160 次 Adam 更新。初始化种子为 4，学习率 0.008，系数 0.9/0.999，epsilon 为 1e−8。最终 BN 校准只使用训练图与噪声种子 43。
+
+八张测试图采用种子 61。种子为 62 的生成器先产生标准差 0.08 的去噪噪声，再产生标准差 0.02 的去模糊噪声。模糊核非对称，系数和为一。二次先验权重为 0.02。这些是固定教学设置，不是经过选择的基准最优值。合成时裁剪干净目标；观测与输出不裁值。
+
+```python
+"""Original tiny residual denoiser and circular inverse-problem solvers.
+
+All 233 CNN parameters differentiated; calibrated population BN inference.
+A quadratic-prior solution is explicit. Learned plug-in iterations are a separate
+experiment, not a claim that this CNN is a proximal map or converges in general.
+"""
+import json
+import numpy as np
+
+def finite(x,shape=None):
+    x=np.asarray(x,dtype=float)
+    if not np.isfinite(x).all() or (shape is not None and x.shape!=shape):raise ValueError('Finite matching arrays required')
+    return x
+
+def count(n,minimum=1):
+    if isinstance(n,(bool,np.bool_)) or not isinstance(n,(int,np.integer)) or not minimum<=n<=4096:raise ValueError('Integer count out of range')
+    return int(n)
+
+def convolve(x,w,b):
+    x=finite(x);w=finite(w);b=finite(b)
+    if x.ndim!=4 or w.ndim!=4 or b.shape!=(w.shape[3],) or x.shape[-1]!=w.shape[2] or not x.size:raise ValueError('NHWC image and HWIO kernel required')
+    kh,kw,ci,co=w.shape;n,h,width,_=x.shape;oh=h-kh+1;ow=width-kw+1
+    if min(kh,kw,ci,co,oh,ow)<1:raise ValueError('Kernel does not fit input')
+    patches=np.stack([x[:,i:i+oh,j:j+ow,:] for i in range(kh) for j in range(kw)],axis=-2)
+    result=patches.reshape(-1,kh*kw*ci)@w.reshape(-1,co)+b
+    return result.reshape(n,oh,ow,co),(x,w,patches)
+
+def convolve_vjp(g,cache):
+    x,w,patches=cache;n,oh,ow=patches.shape[:3];kh,kw,ci,co=w.shape;g=finite(g,(n,oh,ow,co))
+    flat=g.reshape(-1,co);dw=(patches.reshape(-1,kh*kw*ci).T@flat).reshape(w.shape);db=flat.sum(axis=0)
+    dp=(flat@w.reshape(-1,co).T).reshape(n,oh,ow,kh*kw,ci);dx=np.zeros_like(x)
+    for i in range(kh):
+        for j in range(kw):dx[:,i:i+oh,j:j+ow,:]+=dp[:,:,:,i*kw+j,:]
+    return dx,dw,db
+
+def dataset(number,seed,size=12):
+    n=count(number);size=count(size,6)
+    if size%2:raise ValueError('Even HR size required')
+    rng=np.random.default_rng(seed);yy,xx=np.mgrid[:size,:size]/size;images=[]
+    for _ in range(n):
+        image=np.full((size,size),.25)
+        for j in range(3):
+            cx,cy=rng.uniform(.1,.9,2);sx,sy=rng.uniform(.12,.3,2)
+            image+=rng.uniform(-.15,.35)*np.exp(-.5*((xx-cx)**2/sx**2+(yy-cy)**2/sy**2))
+        image+=rng.uniform(-.05,.05)*xx+rng.uniform(-.05,.05)*yy
+        images.append(np.clip(image,0,1))
+    return np.array(images)[:,:,:,None]
+
+def metrics(prediction,target):
+    prediction=finite(prediction);target=finite(target,prediction.shape)
+    if prediction.ndim!=4 or not prediction.size:raise ValueError('Nonempty NHWC paired images required')
+    mse=float(np.mean((prediction-target)**2));each=np.mean((prediction-target)**2,axis=(1,2,3))
+    with np.errstate(divide='ignore'):
+        return {'mse':mse,'psnr_from_global_mse':float(-10*np.log10(mse)),'mean_image_psnr':float(np.mean(-10*np.log10(each)))}
+
+def same_convolution(x,w,b):
+    if w.shape[:2]!=(3,3):raise ValueError('This denoiser uses 3x3 kernels')
+    return convolve(np.pad(x,((0,0),(1,1),(1,1),(0,0))),w,b)
+
+
+def same_vjp(g,cache):
+    dx,dw,db=convolve_vjp(g,cache);return dx[:,1:-1,1:-1],dw,db
+
+
+def batch_norm(x,gamma,beta,statistics=None):
+    x=finite(x)
+    if x.ndim!=4 or not x.size:raise ValueError('Nonempty NHWC activations required')
+    gamma=finite(gamma,(x.shape[-1],));beta=finite(beta,gamma.shape)
+    mean=x.mean(axis=(0,1,2)) if statistics is None else finite(statistics['mean'],gamma.shape)
+    variance=x.var(axis=(0,1,2)) if statistics is None else finite(statistics['variance'],gamma.shape)
+    if np.any(variance<0):raise ValueError('Nonnegative variance required')
+    inverse=1/np.sqrt(variance+1e-5);normalized=(x-mean)*inverse
+    return normalized*gamma+beta,(normalized,inverse,gamma,statistics is None),{'mean':mean,'variance':variance}
+
+
+def batch_norm_vjp(g,cache):
+    normalized,inverse,gamma,training=cache;g=finite(g,normalized.shape);dx=g*gamma;axes=(0,1,2)
+    if training:dx-=dx.mean(axis=axes)+normalized*np.mean(dx*normalized,axis=axes)
+    return dx*inverse,np.sum(g*normalized,axis=axes),np.sum(g,axis=axes)
+
+
+def initialize(seed=4):
+    rng=np.random.default_rng(seed);h=4
+    return {'w1':rng.normal(0,.15,(3,3,1,h)),'b1':np.full(h,.1),'w2':rng.normal(0,.15,(3,3,h,h)),
+            'b2':np.zeros(h),'gamma':np.ones(h),'beta':np.zeros(h),'w3':rng.normal(0,.015,(3,3,h,1)),'b3':np.zeros(1)}
+
+
+def forward(y,p,statistics=None):
+    if set(p)!={'w1','b1','w2','b2','gamma','beta','w3','b3'}:raise ValueError('All CNN parameter arrays required')
+    y=finite(y);a,c1=same_convolution(y,p['w1'],p['b1']);b,c2=same_convolution(np.maximum(a,0),p['w2'],p['b2'])
+    normalized,bnc,stats=batch_norm(b,p['gamma'],p['beta'],statistics);residual,c3=same_convolution(np.maximum(normalized,0),p['w3'],p['b3'])
+    return residual,(a,normalized,c1,c2,c3,bnc),stats
+
+
+def backward(g,cache):
+    a,normalized,c1,c2,c3,bnc=cache;dn,w3,b3=same_vjp(g,c3);db,gamma,beta=batch_norm_vjp(dn*(normalized>0),bnc)
+    da,w2,b2=same_vjp(db,c2);dy,w1,b1=same_vjp(da*(a>0),c1)
+    return {'w1':w1,'b1':b1,'w2':w2,'b2':b2,'gamma':gamma,'beta':beta,'w3':w3,'b3':b3},dy
+
+
+def denoise(y,p,statistics):
+    return y-forward(y,p,statistics)[0]
+
+
+def train(steps=160,sigma=.08):
+    steps=count(steps)
+    if not np.isfinite(sigma) or sigma<=0:raise ValueError('Positive finite noise standard deviation required')
+    clean=dataset(24,41);rng=np.random.default_rng(42);p=initialize();first={k:np.zeros_like(v) for k,v in p.items()};second={k:np.zeros_like(v) for k,v in p.items()};history=[]
+    for step in range(1,steps+1):
+        noise=rng.normal(0,sigma,clean.shape);noisy=clean+noise;prediction,cache,_=forward(noisy,p);error=prediction-noise
+        history.append(float(np.mean(error**2)));gradient,_=backward(2*error/error.size,cache)
+        for key in p:
+            first[key]=.9*first[key]+.1*gradient[key];second[key]=.999*second[key]+.001*gradient[key]**2
+            p[key]-=.008*(first[key]/(1-.9**step))/(np.sqrt(second[key]/(1-.999**step))+1e-8)
+    # Explicit post-training population calibration, using training images only.
+    calibration=clean+np.random.default_rng(43).normal(0,sigma,clean.shape);_,_,statistics=forward(calibration,p)
+    return p,statistics,clean,history
+
+
+def transfer(kernel,shape):
+    kernel=finite(kernel)
+    if kernel.ndim!=2 or min(kernel.shape)<1 or any(n%2==0 for n in kernel.shape):raise ValueError('Odd nonempty 2D kernel required')
+    if len(shape)!=2 or any(not isinstance(n,(int,np.integer)) or isinstance(n,(bool,np.bool_)) or n<1 for n in shape):raise ValueError('Two positive image dimensions required')
+    if any(k>n for k,n in zip(kernel.shape,shape)):raise ValueError('Kernel must fit image')
+    canvas=np.zeros(shape);canvas[:kernel.shape[0],:kernel.shape[1]]=kernel
+    canvas=np.roll(canvas,(-(kernel.shape[0]//2),-(kernel.shape[1]//2)),axis=(0,1))
+    return np.fft.fft2(canvas)
+
+
+def blur(x,kernel,adjoint=False):
+    x=finite(x)
+    if x.ndim!=4 or not x.size:raise ValueError('Nonempty NHWC image required')
+    h=transfer(kernel,x.shape[1:3]);h=h.conj() if adjoint else h
+    return np.fft.ifft2(np.fft.fft2(x,axes=(1,2))*h[None,:,:,None],axes=(1,2)).real
+
+
+def data_step(y,z,kernel,mu):
+    y=finite(y);z=finite(z,y.shape)
+    if y.ndim!=4 or not y.size or not np.isfinite(mu) or mu<=0:raise ValueError('Images and positive penalty required')
+    h=transfer(kernel,y.shape[1:3]);fy=np.fft.fft2(y,axes=(1,2));fz=np.fft.fft2(z,axes=(1,2))
+    solution=(h.conj()[None,:,:,None]*fy+mu*fz)/(np.abs(h)[None,:,:,None]**2+mu)
+    return np.fft.ifft2(solution,axes=(1,2)).real
+
+
+def laplacian_spectrum(shape):
+    h,w=shape
+    return 4*np.sin(np.pi*np.arange(h)/h)[:,None]**2+4*np.sin(np.pi*np.arange(w)/w)[None,:]**2
+
+
+def quadratic_restore(y,kernel,weight=.02):
+    y=finite(y)
+    if y.ndim!=4 or not y.size or not np.isfinite(weight) or weight<=0:raise ValueError('Image and positive prior weight required')
+    h=transfer(kernel,y.shape[1:3]);denom=np.abs(h)**2+weight*laplacian_spectrum(y.shape[1:3])
+    if denom.min()<1e-14:raise ValueError('Unidentifiable frequency under this prior')
+    solution=h.conj()[None,:,:,None]*np.fft.fft2(y,axes=(1,2))/denom[None,:,:,None]
+    return np.fft.ifft2(solution,axes=(1,2)).real
+
+
+def learned_restore(y,kernel,p,statistics,steps=12,mu=.3):
+    steps=count(steps);z=finite(y).copy();history=[]
+    for _ in range(steps):
+        x=data_step(y,z,kernel,mu);z=denoise(x,p,statistics)
+        history.append(float(np.mean((blur(z,kernel)-y)**2)))
+    return z,history
+
+
+
+def denoiser_jacobian(y,p,statistics):
+    y=finite(y)
+    if y.ndim!=4 or y.shape[0]!=1 or not y.size or y.size>64:raise ValueError('One small probe with at most 64 scalars required')
+    _,cache,_=forward(y,p,statistics);jacobian=np.empty((y.size,y.size))
+    for i in range(y.size):
+        basis=np.zeros_like(y);basis.ravel()[i]=1
+        _,dr=backward(basis,cache);jacobian[i]=basis.ravel()-dr.ravel()
+    return jacobian
+
+
+def demo():
+    p,statistics,clean,history=train();test=dataset(8,61);rng=np.random.default_rng(62);noisy=test+rng.normal(0,.08,test.shape)
+    prediction=denoise(noisy,p,statistics);kernel=np.array([[0.,.05,.05],[.1,.35,.1],[.05,.1,.2]])
+    degraded=blur(test,kernel)+rng.normal(0,.02,test.shape);ridge=quadratic_restore(degraded,kernel);restored,trace=learned_restore(degraded,kernel,p,statistics)
+    jacobian=denoiser_jacobian(noisy[:1,:4,:4],p,statistics)
+    return {'parameters':sum(v.size for v in p.values()),'train_images':24,'test_images':8,'pixels_per_image':144,
+            'training_noise_sigma':.08,'deblurring_noise_sigma':.02,'first_batch_residual_mse':history[0],'last_batch_residual_mse':history[-1],
+            'noisy':metrics(noisy,test),'denoised':metrics(prediction,test),'blurred_noisy':metrics(degraded,test),
+            'quadratic_prior':metrics(ridge,test),'learned_plugin':metrics(restored,test),'plugin_data_residual_first_last':[trace[0],trace[-1]],'probe_jacobian_asymmetry':float(np.max(np.abs(jacobian-jacobian.T))),'probe_jacobian_operator_norm':float(np.linalg.norm(jacobian,2))}
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+两个任务使用相同干净测试图，但观测不同，应在各自任务内比较：
+
+| 任务与方法 | 相对干净目标的全局 MSE | 由全局 MSE 计算的 PSNR |
+|---|---:|---:|
+| 去噪：含噪观测 | 0.0058918007 | 22.2975 dB |
+| 去噪：残差 CNN | 0.0011177105 | 29.5167 dB |
+| 去模糊：模糊含噪观测 | 0.0008818243 | 30.5462 dB |
+| 去模糊：二次先验 | 0.0009839717 | 30.0702 dB |
+| 去模糊：学习插件 | 0.0006148997 | 32.1120 dB |
+
+固定二次基线在这里反而增加了干净图像 MSE。它求解的是选定的目标，而不是预先知道干净答案的目标。学习插件改善了图像指标，但第一次与最后一次的数据残差 MSE 约为 0.0005699576、0.0005833646。图像误差与测量残差是不同的量；这段轨迹并未从头到尾单调下降。
+
+第一次与最后一次更新前的训练批损失约为 0.0085278371、0.0011676608。每步噪声都重新采样，所以它们不是在同一个固定含噪批次上的评测，不能画成固定数据下的确定性收敛证据。
+
+从第一张含噪测试图截取 4×4 探针，再把它当成独立零填充图像处理，得到的稠密去噪器雅可比，最大逐项不对称量约为 0.283120，谱范数约为 1.075548。范数描述导数存在时该探针处的局部敏感度，不是全局 Lipschitz 上界。这个矩阵也不是完整 12×12 图像的雅可比。这些观测不提供一般收敛保证。
+
+数值检查包括全部 233 个参数导数、完整重建输入梯度、训练/固定统计 BN、独立循环卷积求和、伴随恒等式、16×16 稠密正规方程对照与二次先验驻点条件，也检查仅训练数据校准及上述负面结果。实现为原创教学代码，不是原 DnCNN 训练系统或真实图像基准复现。
+
+<h2 id="limitations">好去噪器不能代替完整的逆问题定义</h2>
+
+本例噪声是加性、独立、高斯噪声，训练标准差只有一种。真实采集可能让噪声依赖信号强度、混合通道或关联邻近像素。按所述合成分布训练，不会自动解决这些变化。未知模糊还多了一个估计问题，本例已知核求解器没有处理它。
+
+CNN 使用零填充，去模糊算子使用循环边界。边缘伪影或核中心偏移，可能主导小图像上的误差。代码在 FFT 前对奇数尺寸核进行中心定位，并用复共轭实现伴随。一个看起来差不多、却偏移了一像素的核，定义的是另一个 H。
+
+批量归一化及其校准规则都是学习映射的一部分。用留出图像更新统计会改变评测流程，还可能使输出依赖测试批次的组成。DnCNN 的讨论给出了将 BN 与残差学习结合的动机，但作者提出的解释不是适用于所有架构的普遍因果规律。[DnCNN，§III][dncnn]
+
+面向部署比较时，保留未处理观测作为基线，按实际退化与边界模型评测，并在独立验证数据上选先验权重。如果任务需要解读复原后的文字或结构，应同时检查原观测与不确定性。图像更自然、测量更忠实，需要各自的证据。
+
+<h2 id="exercises">抓住四种看似合理的错误</h2>
+
+1. <strong>基本理解。</strong>模型预测正的加性噪声 R(y)，重建应该用 y+R(y) 还是 y−R(y)？
+
+   <strong>答案：</strong>应该相减。由 y=x+n、R(y)≈n 得到 y−R(y)。如果分支学习负噪声，带加法跳连的图也可以表示复原；给张量赋予含义之前，先核对训练目标与符号约定。
+
+2. <strong>手算。</strong>H=I、mu=3，标量观测 y=0.2，先验步骤值 z=0.6，精确数据步骤是多少？
+
+   <strong>答案：</strong>正规方程为 (1+3)x=0.2+3×0.6，因此 x=0.5。增大 mu 会把该子问题的解拉向 z。它是在当前 z 与观测之间折中，不是无条件用去噪器代替观测。
+
+3. <strong>边界与可辨识性。</strong>如果模糊抹掉零频，为什么平方梯度先验可能无法恢复平均亮度？
+
+   <strong>答案：</strong>常数图像的差分为零，因此零频处 q 为零。若 K 也为零，数据项与先验都不约束这个分量，傅里叶公式分母为零。应补充有依据的均值信息或采用不同模型。随意加 epsilon 只是在隐藏歧义，不是在识别真实均值。
+
+4. <strong>迁移。</strong>学习插件的干净目标 MSE 更好，最终数据残差却比第一次大。这是否推翻了精确 FFT 数据步骤的推导？
+
+   <strong>答案：</strong>没有。该推导只对当前 z 固定时的 x 子问题成立。后续学习去噪改变了图像，而我们并未为这一步建立共同目标或单调残差性质。应报告两种指标、检查轨迹，不把局部子问题的保证扩展为整个迭代的保证。
+
+<h2 id="research">分清论文、上游实现与教学实验</h2>
+
+DnCNN 首次 arXiv 提交日期为 2016-08-13。本次读取 v1 物理页3–4的提取文本，用于残差定义、架构与填充；没有完成全文或图像目视审阅。后来的期刊条目是另一条出版记录。[官方提交历史][history]
+
+CNN 去噪器先验论文的物理页2–3提取文本，支持分裂方程和等效去噪尺度。本练习的显式傅里叶平滑求解器与全部梯度，针对本文约定的算子推导；没有把任意去噪器的收敛定理归给这篇论文。
+
+还检查了原作者 DnCNN 仓库固定提交 `e93b27812d3ff523a3a79d19e5e50d233d7a8d0a` 中 DagNN 初始化文件的1–105行。其计算图将分支与输入相加。尚未检查训练标签构造，因此仅凭这点，不能把该分支认作论文中定义的正噪声残差。没有复制或执行上游代码，在已读范围内也未确认可复用许可。[固定初始化文件][code]
+
+后续可读[批量归一化](/zh/wiki/batch-normalization/)理解训练与推理，[傅里叶变换](/zh/wiki/fourier-transform/)理解对角化，再用[超分辨率](/zh/wiki/super-resolution/)检查采样歧义与指标聚合。
+
+[dncnn]: https://arxiv.org/pdf/1608.03981v1
+[prior]: https://arxiv.org/pdf/1704.03264v1
+[history]: https://arxiv.org/abs/1608.03981
+[code]: https://github.com/cszn/DnCNN/blob/e93b27812d3ff523a3a79d19e5e50d233d7a8d0a/TrainingCodes/DnCNN_TrainingCodes_DagNN_v1.1/DnCNN_Init.m

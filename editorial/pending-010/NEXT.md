@@ -1,3 +1,15 @@
+# 010w：两题本地正式出版验收完成，待私有提交CI
+
+2026-09-08，基线8095946c6fe6fded23e7b19714437ad56dbaf8fe，分支codex/radiance-fields。正式481主题/962正文/1104来源/300事件/404Python示例，第10批31/50；实质导读仍0。super-resolution/image-restoration各双语完整正文与四原创SVG；两组六文件已冻结，无冻结后纠错。不得重跑/tmp/aiwiki-publish-restoration-010w.py覆盖冻结或重复注册。
+
+正式两套22+22检查直接执行生产MDX；另40稿件/图数据检查通过，旧报告另存。类型80零诊断，文案/内容、962索引构建和1032HTML/3184公式片段通过。完整文章E2E两题15.7秒，键盘/同锚点语言切换/复制桩/测验/缩写和仅正文词搜索/事件日期/三宽度四字体均过；已看两题桌面手机与设计稿。用户4323保留，测试独立4324，无新标签。
+
+详细docs/research/010-restoration-publication.md、publication-validation-010w.json；4105旧blob、479旧reviews/guides、456alias对象、137恢复原件和12冻结文件保全。src/data四TS容器只插入。新增DnCNN 2016-08-13首次arXiv事件使数量达到300，但不等于全体史实验收完成。
+
+下一步推私有main并查本次准确SHA的完整CI，然后visual-data-augmentation与vision-robustness，接17个NLP主题。原型与图示老记录保留；scripts/check-restoration-drafts.py能识别冻结后的checked状态，正式套件是tests/test_{super_resolution,image_restoration}_ml_articles.py。全部目标仍缺519主题/1038正文、200导读和配套深化，不停在阶段计数。
+
+---
+
 # 010w：八张计算图与40项正文/数值检查
 
 2026-09-08，起点e2e7fdaeac8536f76390c8a84ed9dc14cbef78af。两主题四篇written初稿已嵌入中英桌面/手机原创SVG；public/examples/vision/{super-resolution,image-restoration}/各有data.json及四图。正式计数不变479/958、299事件、0导读。

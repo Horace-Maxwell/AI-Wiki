@@ -12,6 +12,8 @@ export const timelineDirections: Record<TimelineDirection, Bilingual> = {
   evaluation: { zh: '评测与实验', en: 'Evaluation & experiments' },
 };
 const eventDirections: Record<string, TimelineDirection[]> = {
+  "dncnn-first-submission": ["vision", "learning"],
+
   "gaussian-splatting-first-submission": ["vision", "learning"],
   "nerf-first-submission": ["vision", "learning"],
   "pointnet-first-submission": ["vision", "learning"],
@@ -312,6 +314,8 @@ type Row = [
   number?,
 ];
 const rows: Row[] = [
+  [2016, "dncnn-first-submission", "DnCNN论文首次提交", "First DnCNN preprint", "arXiv v1首次提交日，按UTC记录；区别于后来的期刊发表，不宣称最早公开展示。", "First arXiv v1 submission in UTC; distinct from later journal publication, not a claim about the earliest public demonstration.", ["image-restoration"], ["restoration-dncnn-history"], "research", "2016-08-13"],
+
   [2023, "gaussian-splatting-first-submission", "三维高斯泼溅论文首次提交", "First 3D Gaussian Splatting preprint", "arXiv v1 首次提交日，按 UTC 记录；不冒充最早公开展示或期刊出版日期。", "First arXiv v1 submission in UTC; not a claim about the earliest public presentation or journal publication.", ["gaussian-splatting"], ["gs-history"], "research", "2023-08-08"],
   [2020, "nerf-first-submission", "NeRF 论文首次提交", "First NeRF preprint", "arXiv v1 提交日，按 UTC 记录；v2 修订于 2020-08-03。方法讨论依据限定核读的 v2 与固定代码。", "First arXiv v1 submission in UTC; v2 followed on 2020-08-03. Method discussion uses the scoped v2 paper and pinned code.", ["nerf"], ["radiance-nerf-history"], "research", "2020-03-19"],
   [2016, "pointnet-first-submission", "PointNet 论文首次提交", "First PointNet preprint", "arXiv v1 首次提交日，按 UTC 记录；不是会议举行日。技术讨论与核读版本对应。", "First arXiv v1 submission in UTC, not a conference date. Method discussion follows the inspected version.", ["point-clouds"], ["points-pn-history"], "research", "2016-12-02"],

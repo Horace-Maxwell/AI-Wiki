@@ -55,7 +55,7 @@ class DraftChecks(unittest.TestCase):
             urls={s['url'] for s in meta['sources']}
             for locale,(front,text,_) in docs.items():
                 self.assertEqual(front['topic'],topic);self.assertEqual(front['locale'],locale)
-                self.assertEqual(front['review'],'written');self.assertEqual(front['sources'],source_ids)
+                self.assertEqual(front['review'],'checked' if (PENDING/topic/'sha256.json').exists() else 'written');self.assertEqual(front['sources'],source_ids)
                 body=re.sub(r'```.*?```','',text,flags=re.S)
                 definitions=dict(re.findall(r'^\[([^\]]+)\]: (\S+)$',body,re.M))
                 citations=set(re.findall(r'\[[^\]\n]+\]\[([^\]\n]+)\]',body))
