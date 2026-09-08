@@ -7,16 +7,23 @@ for (const topic of [{
   answer: { zh: '不是：每桶概率质量相等，宽度不同时概率密度不同。', en: 'No: equal probability mass per bin gives different densities for different widths.' },
   bodyQuery: { zh: '薄片', en: 'telescoping' },
   source: '2003.08934v2', events: [{ id: 'nerf-first-submission', date: '2020-03-19' }],
+}, {
+  slug: 'gaussian-splatting', formulas: 14, query: '3DGS', number: '0.00014935266827163348',
+  title: { zh: '三维高斯泼溅：把软印章的形状也学出来', en: '3D Gaussian splatting: learn the shape of a soft stamp' },
+  answer: { zh: '不是：投影雅可比会改变覆盖范围，方向相关颜色也可能依赖位置。', en: 'No: the projection Jacobian changes its footprint, and directional color can also depend on position.' },
+  bodyQuery: { zh: '重合副本', en: 'coincident' },
+  source: '2308.04079v1', events: [{ id: 'gaussian-splatting-first-submission', date: '2023-08-08' }],
 }]) {
   test(`Radiance publication: ${topic.slug} preserves bilingual reading, computations and history`, async ({ page }) => {
     const errors: string[] = [];
+    const artifact = topic.slug === 'nerf' ? '010u' : '010v';
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
     for (const locale of ['zh', 'en'] as const) {
       await page.setViewportSize({ width: 1536, height: 1024 });
       expect((await page.goto(`/${locale}/wiki/${topic.slug}/`))?.status()).toBe(200);
       await expect(page.locator('h1')).toHaveText(topic.title[locale]);
-      await expect(page).toHaveTitle(new RegExp(locale === 'zh' ? '神经辐射场' : 'Neural radiance fields'));
+      expect(await page.title()).toContain(topic.title[locale]);
       await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
       await expect(page.locator('.article-prose .katex-display')).toHaveCount(topic.formulas);
       await expect(page.locator('.article-prose')).toContainText(topic.number);
@@ -26,7 +33,7 @@ for (const topic of [{
         const copy = node.cloneNode(true) as HTMLElement; copy.querySelectorAll('pre, code, .katex').forEach(child => child.remove()); return copy.textContent;
       }).join(' '));
       expect(text).not.toContain('**');
-      await page.screenshot({ path: `/tmp/aiwiki-010u-${topic.slug}-${locale}-article-desktop.png` });
+      await page.screenshot({ path: `/tmp/aiwiki-${artifact}-${topic.slug}-${locale}-article-desktop.png` });
       await page.locator('.article-tabs a[href="#theory"]').focus();
       await page.keyboard.press('Enter');
       await expect(page).toHaveURL(new RegExp(`/${locale}/wiki/${topic.slug}/#theory$`));
@@ -47,7 +54,7 @@ for (const topic of [{
       await page.goto(`/${locale}/wiki/${topic.slug}/`);
       for (const width of [390, 768, 1536]) {
         await page.setViewportSize({ width, height: 1024 }); await page.evaluate(() => window.scrollTo(0, 0));
-        if (width === 390) await page.screenshot({ path: `/tmp/aiwiki-010u-${topic.slug}-${locale}-article-mobile.png` });
+        if (width === 390) await page.screenshot({ path: `/tmp/aiwiki-${artifact}-${topic.slug}-${locale}-article-mobile.png` });
         for (const element of await page.locator('.article-prose .katex-display, .article-prose table, .article-prose pre').all()) {
           await element.scrollIntoViewIfNeeded();
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -84,7 +91,7 @@ for (const topic of [{
             await page.setViewportSize({ width, height: height + 180 });
             await figure.evaluate(node => window.scrollTo(0, node.getBoundingClientRect().top + window.scrollY - 90));
           }
-          await figure.screenshot({ path: `/tmp/aiwiki-010u-${topic.slug}-${locale}-article-figure-${width}.png` });
+          await figure.screenshot({ path: `/tmp/aiwiki-${artifact}-${topic.slug}-${locale}-article-figure-${width}.png` });
           await page.setViewportSize({ width, height: 1024 });
         }
         if (width === 390) {

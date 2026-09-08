@@ -1,5 +1,7 @@
 # 三维高斯表示：原创完整小模型与双语初稿
 
+这是初稿准备时的历史记录。后续配图、冻结、正式接入与页面验收见 [出版记录](010-gaussian-splatting-publication.md)，下文的准备状态不追溯改写。
+
 2026-09-08，基线 `30a0dd7c860a0376e52878c782619fbd8e8f5e8e`，分支 `codex/radiance-fields`。本题中英文完整初稿位于 `editorial/pending-010/gaussian-splatting/`，均为 written；没有冻结、注册或增加出版数量。正式内容仍为 478 个主题 / 956 篇正文、298 条事件，实质论文导读为 0。
 
 ## 本题回答什么

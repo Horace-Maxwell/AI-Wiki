@@ -1,0 +1,443 @@
+---
+{"topic":"gaussian-splatting","locale":"zh","title":"三维高斯泼溅：把软印章的形状也学出来","description":"投影各向异性高斯，推导可见性梯度，训练小场景的全部 69 个参数，并检验密度控制反例。","kind":"concept","level":"advanced","sources":["gs-paper","gs-model","gs-rotation","gs-sh","gs-renderer","gs-forward","gs-backward","gs-history","gs-license"],"version":1,"review":"checked","reviewedAt":"2026-09-08","reviewMethod":"Codex single-AI-author technical check: scoped paper and pinned source, 14 matching display equations, complete original 200-line NumPy program with 69 trained parameters, actual synthetic held-out results, four explained bilingual exercises. Formal tests execute production MDX; final static/browser validation recorded separately. Not human peer review or a CUDA/real-data benchmark reproduction.","reviewRecord":"gaussian-splatting"}
+---
+
+<h2 id="intuition">用小椭球画出场景，再移动相机</h2>
+
+从几个已知位置拍摄一张书桌，稀疏重建能给出一些三维点。但换个角度渲染时，点之间的空隙仍需要解释。<strong>三维高斯泼溅（3D Gaussian splatting，3DGS）</strong>为每个点配上可调整的空间范围、不透明度与方向相关颜色，把这些图元投影到图像上，再按可见性顺序合成。训练调整参数，自适应密度控制则能增删图元。原方法把这种表示与专门的 GPU 光栅器结合起来。[论文第 3—6 节][paper]
+
+可以想象一个边缘柔和的印章。拉伸或旋转印章，会改变它覆盖的像素；把它移远，投影大小也会改变；在它后面放第二个印章，只有前面允许透过的部分才会影响图像。这些变化为位置、形状、不透明度和颜色提供图像梯度。
+
+图元的三维协方差描述一个椭球，不是“真实物体位置有多不确定”的估计。增加高斯数量是在改变表示容量，也不等于 [NeRF](/zh/wiki/nerf/) 中的消光密度。图像拟合得好，未见几何仍可能有歧义。
+
+本例用完整 NumPy 程序从四个合成视角训练三个高斯，共 69 个参数，并评估另两个视角。每类参数都有反向传播；克隆、分裂和剪枝另外提供可调用演示。训练本身固定图元数量，使用给定的粗略初始中心与已知相机。这样能检查完整优化，但不能把它说成原自适应 CUDA 流程或实时成绩的复现。
+
+<figure>
+<picture><source media="(max-width: 600px)" srcSet="/examples/vision/gaussian-splatting/zh-mobile.svg" /><img src="/examples/vision/gaussian-splatting/zh.svg" alt="实际留出目标与学习结果，叠加投影协方差椭圆。曲线为更新前全训练集 MSE；核积分比例不意味着图像保持不变。" loading="lazy" /></picture>
+<figcaption>实际留出目标与学习结果，叠加投影协方差椭圆。曲线为更新前全训练集 MSE；核积分比例不意味着图像保持不变。</figcaption>
+</figure>
+
+<h2 id="theory">形状、投影、遮挡与梯度</h2>
+
+### 高斯核不必积分为一
+
+对中心 mu 和正定协方差 Sigma，空间核写为：
+
+$$
+G(\mathbf x)=\exp\!\left[-\tfrac12(\mathbf x-\boldsymbol\mu)^T
+\Sigma^{-1}(\mathbf x-\boldsymbol\mu)\right].
+$$
+
+这里没有概率归一化因子。改变尺度，既改变覆盖范围，也改变核的积分。不透明度参数控制峰值合成系数；若把上式当成已归一化概率密度，就改变了模型。[论文第 4 节][paper]
+
+直接优化矩阵的九个自由元素，可能产生无效协方差。本例改为优化三个对数尺度与一个非零四元数：
+
+$$
+\Sigma=R\,\operatorname{diag}(e^{2\ell_1},e^{2\ell_2},e^{2\ell_3})R^T,
+\qquad \widehat{\mathbf q}=\mathbf q/\|\mathbf q\|.
+$$
+
+R 由归一化四元数构造，标量分量放在第一位。有限尺度在数学上给出正定协方差，但尺度相差过大会使浮点计算病态，检查可能因此拒绝输入。各向同性协方差不依赖旋转，因此旋转梯度应为零；四元数变号或乘以非零标量，经归一化后仍表示同一旋转。[论文公式 6][paper] [固定旋转辅助函数][rotation]
+
+### 把世界坐标里的形状投影到像素坐标
+
+令 W 为世界到相机的正交旋转，C 为相机中心，f 为以像素计的两个焦距，c 为主点。相机深度 Z 为正时：
+
+$$
+\mathbf q_c=W(\boldsymbol\mu-\mathbf C)=(X,Y,Z)^T,\qquad
+\mathbf u=\begin{bmatrix}f_xX/Z+c_x\\f_yY/Z+c_y\end{bmatrix}.
+$$
+
+相机中心不能直接用平移向量替代：若采用 q_c=W mu+t，中心应为 −Wᵀt。本例相机轴分别朝右、下、前，像素中心取整数坐标。相关背景见[图像形成](/zh/wiki/image-formation/)与[运动恢复结构](/zh/wiki/structure-from-motion/)。
+
+局部透视雅可比为：
+
+$$
+J=\begin{bmatrix}
+f_x/Z&0&-f_xX/Z^2\\
+0&f_y/Z&-f_yY/Z^2
+\end{bmatrix}.
+$$
+
+教学渲染器的屏幕协方差为：
+
+$$
+S=J\,W\Sigma W^T J^T+bI_2,\qquad b=0.3\text{ pixel}^2.
+$$
+
+这是对透视投影的局部仿射近似。一个很大的高斯经过精确透视投影，不一定仍是高斯。模糊项为投影很小的图元保留非零范围，并改善数值条件。固定 CUDA 代码还截断偏离光轴的坐标比值，并提供基于行列式的抗锯齿调整；本例没有这两项。本例也不实现原有视锥及瓦片剔除，而是直接拒绝中心位于近裁剪面或其后的输入。[论文公式 5][paper] [投影核][forward]
+
+### 方向相关颜色与逐像素不透明度
+
+本实现的单位方向从相机指向图元中心。一阶实球谐基采用：
+
+$$
+Y(\mathbf d)=\left[\frac1{\sqrt{4\pi}},
+-kd_y,kd_z,-kd_x\right],\qquad k=\sqrt{\frac3{4\pi}}.
+$$
+
+4×3 系数矩阵 H 产生 RGB 特征，再经 sigmoid 得到有界教学颜色：
+
+$$
+\mathbf c=\operatorname{sigmoid}(Y(\mathbf d)H),\qquad
+\mathbf d=\frac{\boldsymbol\mu-\mathbf C}{\|\boldsymbol\mu-\mathbf C\|}.
+$$
+
+基函数约定和方向与核读的辅助函数一致，输出映射则不同：固定 Python 渲染器对球谐输出加 0.5，再把下界截到零，没有使用本例的 sigmoid。球谐展开表示方向相关外观，本身并不恢复物理材质和光照。[球谐基][sh] [颜色准备][renderer]
+
+对像素 p，令 delta=p−u。图元的未归一化屏幕核、峰值不透明度与实际 alpha 为：
+
+$$
+g(\mathbf p)=e^{-\frac12\boldsymbol\delta^TS^{-1}\boldsymbol\delta},\qquad
+a=\operatorname{sigmoid}(o),\qquad
+\alpha(\mathbf p)=\min(0.99,a\,g(\mathbf p)).
+$$
+
+待优化的原始参数 o 可以是任意有限实数。即使两个图元峰值不透明度相同，协方差不同，逐像素 alpha 也不同。本程序在每个像素评估所有图元；原实现会按覆盖范围剔除、跳过很小的 alpha，并提前终止。[前向合成核][forward]
+
+### 先排序，再合成
+
+对一个像素，按图元中心深度从前到后排序，累积为：
+
+$$
+T_i=\prod_{j<i}(1-\alpha_j),\qquad
+\mathbf I=\sum_iT_i\alpha_i\mathbf c_i+T_{\rm end}\mathbf c_{\rm bg}.
+$$
+
+权重与剩余背景比例之和为一，但顺序会影响结果。对相互重叠的空间图元，中心深度顺序只是可见性近似，排序交换也是离散变化。本反向传播固定已选顺序。深度相同时，程序采用稳定的输入行顺序，因此交换并列行可能改变图像；不能把这个边界说成光滑可微。
+
+论文把屏幕划成 16×16 瓦片，为覆盖多个瓦片的图元生成副本，按瓦片和深度键排序。像素遍历所得列表，不再单独逐像素排序。本例的全局深度排序与稠密像素循环便于检查，并没有实现那套加速结构。[论文第 6 节][paper]
+
+### 反向传播还要穿过投影形状
+
+令某图元之后的 B 表示后方全部内容与背景的颜色，尚未受到前方衰减。从背景开始，按 alpha·颜色+(1−alpha)·B 反向更新。对于上游 RGB 梯度 h：
+
+$$
+\frac{\partial L}{\partial\alpha_i}=T_i\,\mathbf h^T(\mathbf c_i-\mathbf B_{i+1}),\qquad
+\frac{\partial L}{\partial\mathbf c_i}=T_i\alpha_i\mathbf h.
+$$
+
+改变不透明度，就是用自己的颜色替换一部分被遮住的颜色。本例缓存每个图元/像素的前向透射比例；固定 CUDA 反向核则用除以 1−alpha 的办法恢复此前透射率。应以这个实际运算为准，不能把论文对逆向不透明度的非正式描述转写成“除以 alpha”的公式。[反向核][backward]
+
+远离截断边界，令 h_r 为原始 alpha=a·g 的梯度，v=S⁻¹delta，并定义 eta=h_r·a·g。对像素求和得到：
+
+$$
+\frac{\partial L}{\partial\mathbf u}=\sum_{\mathbf p}\eta\mathbf v,\qquad
+\frac{\partial L}{\partial S}=\tfrac12\sum_{\mathbf p}\eta\mathbf v\mathbf v^T,
+\qquad \frac{\partial L}{\partial o}=a(1-a)\sum_{\mathbf p}h_r g.
+$$
+
+本例在截断饱和区把原始 alpha 梯度设为零。核读的 CUDA 反向实现传播不透明度公式时，没有采用这个精确的截断导数，因此两种反向约定在饱和处不必一致。有限差分测试验证的是本程序实际渲染的函数。
+
+还有一条容易漏掉的路径：移动中心会改变 J，因此即使三维协方差固定，投影协方差仍会变。令 M=W Sigma Wᵀ、A=∂L/∂S，则：
+
+$$
+\frac{\partial L}{\partial M}=J^TAJ,\qquad
+\frac{\partial L}{\partial J}=(A+A^T)JM.
+$$
+
+中心梯度既包含 Jᵀ∂L/∂u，也包含 J 对 X、Y、Z 的导数，代码计算两部分。漏掉后一部分仍可能让损失下降，因此仅观察训练不足以验证梯度。颜色还会通过归一化观察方向给中心增加一条梯度路径。
+
+最后，把协方差梯度传到对数尺度和归一化四元数。任意向量归一化对原输入的导数为：
+
+$$
+\frac{\partial\widehat{\mathbf q}}{\partial\mathbf q}
+=\frac{I-\widehat{\mathbf q}\widehat{\mathbf q}^T}{\|\mathbf q\|}.
+$$
+
+四元数采用这个雅可比，观察方向采用对应的三维形式。全部 69 个模型参数都经过中心差分检查，且另经多视图图像损失检查。换个目标重复核对，并不等于又有 69 个不同参数。
+
+### 增加图元，会改变表示本身
+
+论文在参数优化之间穿插自适应数量控制。较大的观察空间位置梯度提示细节不足，图元尺度帮助选择克隆或分裂；接近透明或过大的图元可以移除。原目标函数结合 L1 与 D-SSIM。[论文第 5 节][paper]
+
+两处实现细节需要分清。固定克隆函数立即复制选中的中心与属性，没有立即沿梯度移动；后续优化才可能把它们分开。分裂函数按父图元形状采样两个子中心，把各轴尺度除以 1.6，复制外观与不透明度，再移除父图元。[密度控制代码][model]
+
+两种操作都不是精确保图像变换。两个重合副本的逐像素 alpha 相同，有效不透明度变为 1−(1−alpha)²。对分裂操作，未归一化三维核积分之和的比例为：
+
+$$
+\frac{V_{\rm children}}{V_{\rm parent}}=\frac{2}{1.6^3}=0.48828125.
+$$
+
+这里计算的是与三轴尺度乘积成正比的积分，不是重叠椭球并集的几何体积，也不是物理质量测量。这个结果说明，不能把论文非正式的体积守恒说法当成本分裂操作的严格守恒定律。后续优化是方法的一部分，并不保证增删操作本身保持图像不变。
+
+<h2 id="implementation">把小场景的每类参数都优化起来</h2>
+
+把完整程序保存为 `gaussians.py`，使用 Python 3.12 与 NumPy 1.26.4 运行。每个高斯有 3 个中心坐标、3 个对数尺度、4 个四元数分量、1 个不透明度参数与 12 个球谐系数，共 23 个，三个合计 69 个。四元数归一化引入冗余，存储参数数目不等于独立几何自由度。
+
+目标场景明确为合成数据。四个已知相机角度 0、1.6、3.3、4.9 弧度提供 8×8 训练图，0.8 与 4.1 弧度留出评估。初始中心为给定粗略猜测，颜色从灰色开始，相机不参与优化。目标图像与学习器采用相同渲染器，这检验受控重建流程，不检验真实相机或独立渲染误差的鲁棒性。
+
+训练保持三个图元，全部参数数组进行 160 次 Adam 更新，学习率 0.03，beta 为 0.9/0.999，epsilon 为 1e-8。损失为所有训练视图上的 RGB 均方误差，与原 L1/D-SSIM 目标不同。克隆、分裂、剪枝函数是可调用演示，没有在 `train` 中暗含自适应调度。
+
+对于 N 个图元、P 个像素，本稠密渲染器每视图耗时 O(N log N+NP)，中间量存储为 O(NP)。这是所附程序的复杂度；原瓦片实现还取决于投影覆盖重叠、排序和提前终止，不能根据本例图元数量推断帧率。
+
+```python
+"""Original NumPy Gaussian-splatting teaching model; no upstream code copied.
+
+Full gradients for centers, anisotropic scales, normalized quaternions, opacity
+and degree-one directional colors. Fixed count during training; separate density
+control demonstrations. No CUDA tiling, frustum culling, SSIM or benchmark claim.
+"""
+import json
+import numpy as np
+
+
+def finite(value, shape=None):
+    a=np.asarray(value,dtype=float)
+    if not np.isfinite(a).all() or (shape is not None and a.shape!=shape):
+        raise ValueError('Finite values with matching shapes required')
+    return a
+
+
+def sigmoid(x):
+    x=np.asarray(x);z=np.exp(-np.abs(x));return np.where(x>=0,1/(1+z),z/(1+z))
+
+
+def cross_matrix(v):
+    x,y,z=v;return np.array([[0.,-z,y],[z,0.,-x],[-y,x,0.]])
+
+
+def rotation(raw):
+    raw=finite(raw,(4,));norm=np.linalg.norm(raw)
+    if not np.isfinite(norm) or norm<1e-12:raise ValueError('Nonzero finite quaternion required')
+    q=raw/norm;w=q[0];v=q[1:]
+    r=(w*w-v@v)*np.eye(3)+2*np.outer(v,v)+2*w*cross_matrix(v)
+    return r,(q,norm)
+
+
+def rotation_vjp(g,cache):
+    q,norm=cache;w=q[0];v=q[1:];eye=np.eye(3)
+    derivatives=[2*w*eye+2*cross_matrix(v)]
+    for j,e in enumerate(eye):
+        derivatives.append(-2*v[j]*eye+2*(np.outer(e,v)+np.outer(v,e))+2*w*cross_matrix(e))
+    dq=np.array([np.sum(g*d) for d in derivatives])
+    return (dq-q*(q@dq))/norm
+
+
+def covariance(log_scale,quaternion):
+    logs=finite(log_scale,(3,))
+    if np.any(np.abs(logs)>12):raise ValueError('Teaching scales outside stable range')
+    r,rc=rotation(quaternion);variance=np.exp(2*logs)
+    cov=(r*variance)@r.T
+    return cov,(r,variance,rc)
+
+
+def covariance_vjp(g,cache):
+    r,variance,rc=cache;dlogs=2*variance*np.diag(r.T@g@r)
+    dr=((g+g.T)@r)*variance
+    return dlogs,rotation_vjp(dr,rc)
+
+
+def camera(angle,size=8):
+    if isinstance(size,bool) or not isinstance(size,int) or not 2<=size<=64:raise ValueError('Image size must be an integer in [2,64]')
+    angle=float(finite(angle,()));center=np.array([2.5*np.cos(angle),.35,2.5*np.sin(angle)])
+    forward=-center/np.linalg.norm(center);right=np.cross(forward,[0.,1,0]);right/=np.linalg.norm(right);up=np.cross(right,forward)
+    return {'center':center,'rotation':np.stack([right,-up,forward]),'focal':np.array([size*1.2]*2),'principal':np.array([(size-1)/2]*2),'size':size}
+
+
+def project(mean,cov,cam,blur=.3):
+    mean=finite(mean,(3,));cov=finite(cov,(3,3));r=finite(cam['rotation'],(3,3));center=finite(cam['center'],(3,));f=finite(cam['focal'],(2,));principal=finite(cam['principal'],(2,))
+    if np.any(f<=0) or not np.isfinite(blur) or blur<=0:raise ValueError('Positive focal lengths and blur variance required')
+    if not np.allclose(r@r.T,np.eye(3),atol=1e-10) or np.linalg.det(r)<0:raise ValueError('Proper world-to-camera rotation required')
+    if not np.allclose(cov,cov.T,atol=1e-12) or np.linalg.eigvalsh(cov).min()<=0:raise ValueError('Positive definite covariance required')
+    q=r@(mean-center);x,y,z=q
+    if z<=.05:raise ValueError('This teaching renderer requires centers in front of the near plane')
+    uv=f*q[:2]/z+principal;j=np.array([[f[0]/z,0,-f[0]*x/z**2],[0,f[1]/z,-f[1]*y/z**2]])
+    mc=r@cov@r.T;screen=j@mc@j.T+blur*np.eye(2)
+    return uv,screen,z,(r,q,f,j,mc)
+
+
+def project_vjp(du,gs,cache):
+    r,q,f,j,mc=cache;x,y,z=q;dj=(gs+gs.T)@j@mc;dq=j.T@du
+    dq[0]+=-f[0]*dj[0,2]/z**2;dq[1]+=-f[1]*dj[1,2]/z**2
+    dq[2]+=-f[0]*dj[0,0]/z**2+2*f[0]*x*dj[0,2]/z**3-f[1]*dj[1,1]/z**2+2*f[1]*y*dj[1,2]/z**3
+    return r.T@dq,r.T@(j.T@gs@j)@r
+
+
+def color(mean,coefficients,center):
+    mean=finite(mean,(3,));coefficients=finite(coefficients,(4,3));center=finite(center,(3,))
+    d=mean-center;norm=np.linalg.norm(d)
+    if norm<1e-12 or not np.isfinite(norm):raise ValueError('Camera and Gaussian center must differ')
+    unit=d/norm;x,y,z=unit;k=np.sqrt(3/(4*np.pi));basis=np.array([1/np.sqrt(4*np.pi),-k*y,k*z,-k*x])
+    rgb=sigmoid(basis@coefficients)
+    return rgb,(basis,unit,norm,k,coefficients,rgb)
+
+
+def color_vjp(g,cache):
+    basis,unit,norm,k,coeff,rgb=cache;dz=g*rgb*(1-rgb);db=coeff@dz
+    du=k*np.array([-db[3],-db[1],db[2]])
+    return (du-unit*(unit@du))/norm,np.outer(basis,dz)
+
+
+def validate(p):
+    if set(p)!={'mean','log_scale','quaternion','opacity','sh'}:raise ValueError('All Gaussian parameter arrays required')
+    if not all(isinstance(v,np.ndarray) and np.issubdtype(v.dtype,np.floating) for v in p.values()):raise ValueError('Floating NumPy parameter arrays required')
+    mean=finite(p['mean'])
+    if mean.ndim!=2 or mean.shape[1]!=3:raise ValueError('N by 3 centers required')
+    n=len(mean)
+    for key,shape in [('log_scale',(n,3)),('quaternion',(n,4)),('opacity',(n,)),('sh',(n,4,3))]:finite(p[key],shape)
+    return n
+
+
+def render(p,cam,background=(1.,1.,1.),blur=.3):
+    n=validate(p);background=finite(background,(3,));size=cam['size']
+    if isinstance(size,bool) or not isinstance(size,int) or not 2<=size<=64:raise ValueError('Image size must be an integer in [2,64]')
+    yy,xx=np.mgrid[:size,:size];pixels=np.c_[xx.ravel(),yy.ravel()];count=len(pixels)
+    records=[]
+    for i in range(n):
+        cov,cc=covariance(p['log_scale'][i],p['quaternion'][i]);uv,screen,z,pc=project(p['mean'][i],cov,cam,blur)
+        rgb,cl=color(p['mean'][i],p['sh'][i],cam['center']);opacity=float(sigmoid(p['opacity'][i]))
+        delta=pixels-uv;v=np.linalg.solve(screen,delta.T).T;kernel=np.exp(-.5*np.sum(delta*v,axis=1));raw=opacity*kernel;alpha=np.minimum(raw,.99)
+        records.append((z,rgb,alpha,raw,kernel,v,opacity,cc,pc,cl))
+    order=np.argsort([r[0] for r in records],kind='stable');trans=np.ones(count);rgb_out=np.zeros((count,3));before=[]
+    for i in order:
+        _,rgb,alpha,*_=records[i];before.append(trans.copy());rgb_out+=trans[:,None]*alpha[:,None]*rgb;trans*=1-alpha
+    rgb_out+=trans[:,None]*background
+    return rgb_out,(p,records,order,before,trans,background)
+
+
+def render_vjp(upstream,cache):
+    p,records,order,before,trans,background=cache;upstream=finite(upstream,(len(trans),3));grad={k:np.zeros_like(v) for k,v in p.items()};tail=np.broadcast_to(background,upstream.shape).copy()
+    for position in range(len(order)-1,-1,-1):
+        i=order[position];z,rgb,alpha,raw,kernel,v,opacity,cc,pc,cl=records[i];t=before[position]
+        da=t*np.sum(upstream*(rgb-tail),axis=1);dc=np.sum((t*alpha)[:,None]*upstream,axis=0)
+        # Exact derivative of this cap away from the kink, unlike the pinned CUDA backward approximation.
+        draw=da*(raw<.99);dpower=draw*raw;du=np.sum(dpower[:,None]*v,axis=0);gs=.5*np.einsum('p,pi,pj->ij',dpower,v,v)
+        dm,gcov=project_vjp(du,gs,pc);dlogs,dq=covariance_vjp(gcov,cc);dm_color,dsh=color_vjp(dc,cl)
+        grad['mean'][i]=dm+dm_color;grad['log_scale'][i]=dlogs;grad['quaternion'][i]=dq;grad['sh'][i]=dsh
+        grad['opacity'][i]=np.sum(draw*kernel)*opacity*(1-opacity)
+        tail=alpha[:,None]*rgb+(1-alpha[:,None])*tail
+    return grad,np.sum(trans[:,None]*upstream,axis=0)
+
+
+def initialize(truth=False):
+    # Coarse initial centers are given, analogous to an imperfect sparse initialization.
+    means=np.array([[-.32,-.06,-.14],[.27,.09,.14],[.02,.31,-.03]]) if truth else np.array([[-.4,0,-.1],[.4,0,.2],[0,.4,0]])
+    scales=np.array([[.19,.3,.23],[.25,.17,.3],[.17,.19,.14]]) if truth else np.full((3,3),.25)
+    quat=np.array([[1.,.2,-.1,.3],[1.,-.1,.3,.1],[1.,.1,.2,-.2]]) if truth else np.tile([1.,.05,.03,-.02],(3,1))
+    sh=np.zeros((3,4,3));colors=np.array([[.8,.17,.12],[.13,.25,.8],[.22,.7,.25]]) if truth else np.full((3,3),.5)
+    sh[:,0]=np.log(colors/(1-colors))*np.sqrt(4*np.pi)
+    if truth:sh[:,1:]=np.random.default_rng(4).normal(0,.25,(3,3,3))
+    return {'mean':means,'log_scale':np.log(scales),'quaternion':quat,'opacity':np.full(3,1.2 if truth else .5),'sh':sh}
+
+
+def scene_loss(p,cameras,targets):
+    if not len(cameras) or len(cameras)!=len(targets):raise ValueError('Matching nonempty camera and target collections required')
+    grad={k:np.zeros_like(v) for k,v in p.items()};loss=0.
+    for cam,target in zip(cameras,targets):
+        prediction,cache=render(p,cam);target=finite(target,prediction.shape);error=prediction-target;loss+=float(np.mean(error**2))/len(cameras)
+        local,_=render_vjp(2*error/error.size/len(cameras),cache)
+        for key in grad:grad[key]+=local[key]
+    return loss,grad
+
+
+def train(steps=160,rate=.03):
+    if isinstance(steps,bool) or not isinstance(steps,int) or steps<1 or not np.isfinite(rate) or rate<=0:raise ValueError('Positive step count and rate required')
+    cameras=[camera(a) for a in [0.,1.6,3.3,4.9]];targets=[render(initialize(True),c)[0] for c in cameras]
+    p=initialize();first={k:np.zeros_like(v) for k,v in p.items()};second={k:np.zeros_like(v) for k,v in p.items()};history=[]
+    for step in range(1,steps+1):
+        loss,gradient=scene_loss(p,cameras,targets);history.append(loss)
+        for key in p:
+            first[key]=.9*first[key]+.1*gradient[key];second[key]=.999*second[key]+.001*gradient[key]**2
+            p[key]-=rate*(first[key]/(1-.9**step))/(np.sqrt(second[key]/(1-.999**step))+1e-8)
+    return p,cameras,targets,history
+
+
+def prune(p,keep):
+    n=validate(p);keep=np.asarray(keep)
+    if keep.dtype!=bool or keep.shape!=(n,):raise ValueError('One boolean per Gaussian required')
+    return {k:v[keep].copy() for k,v in p.items()}
+
+
+def clone(p,index):
+    n=validate(p)
+    if isinstance(index,bool) or not isinstance(index,int) or not 0<=index<n:raise ValueError('Valid Gaussian index required')
+    return {k:np.concatenate([v,v[index:index+1]],axis=0) for k,v in p.items()}
+
+
+def split(p,index,seed=7):
+    n=validate(p)
+    if isinstance(index,bool) or not isinstance(index,int) or not 0<=index<n:raise ValueError('Valid Gaussian index required')
+    children={k:np.repeat(v[index:index+1],2,axis=0) for k,v in p.items()};r,_=rotation(p['quaternion'][index])
+    children['mean']+= (np.random.default_rng(seed).normal(size=(2,3))*np.exp(p['log_scale'][index]))@r.T
+    children['log_scale']-=np.log(1.6)
+    return {k:np.concatenate([np.delete(v,index,axis=0),children[k]],axis=0) for k,v in p.items()}
+
+
+def demo():
+    p,cameras,targets,history=train();final,_=scene_loss(p,cameras,targets);tests=[camera(a) for a in [.8,4.1]]
+    expected=[render(initialize(True),c)[0] for c in tests];predictions=[render(p,c)[0] for c in tests];mean=np.concatenate(targets).mean(axis=0)
+    mse=float(np.mean((np.array(predictions)-expected)**2));baseline=float(np.mean((mean-np.array(expected))**2))
+    return {'gaussians':3,'parameters':sum(v.size for v in p.values()),'train_views':4,'test_views':2,'pixels_per_view':64,'initial_train_mse':history[0],'final_train_mse':final,'heldout_mse':mse,'training_mean_baseline_mse':baseline,'heldout_psnr':float(-10*np.log10(mse)),'two_child_volume_ratio':2/1.6**3}
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+程序实际输出如下：
+
+```json
+{
+  "gaussians": 3,
+  "parameters": 69,
+  "train_views": 4,
+  "test_views": 2,
+  "pixels_per_view": 64,
+  "initial_train_mse": 0.007551896383406252,
+  "final_train_mse": 9.028545218049577e-05,
+  "heldout_mse": 0.00014935266827163348,
+  "training_mean_baseline_mse": 0.028988484442987187,
+  "heldout_psnr": 38.25787014068925,
+  "two_child_volume_ratio": 0.4882812499999999
+}
+```
+
+训练 MSE 从约 0.00755 降至 0.0000903。留出 MSE 约 0.000149，只用训练像素计算的恒定 RGB 均值基线为 0.02899。RGB 峰值为 1 时，PSNR 约 38.26 dB。这些数值只属于所述合成设置，不能直接与 NeRF 章节比较，因为场景、分辨率和目标生成器不同。
+
+检查覆盖归一化旋转、七个协方差参数、全部中心及对称协方差投影导数、小点云投影对照、球谐系数与方向、全部 69 个图像参数导数、多视图损失、空场景、截断饱和、深度并列和密度控制反例。数值容差允许浮点差异；低损失只有连同产生它的计算路径一起检查，才构成实现证据。
+
+<h2 id="limitations">图像分数没有回答什么？</h2>
+
+- <strong>采集假设。</strong>本练习输入包含已知位姿、静态场景和足够一致的外观。即使已观测图像拟合良好，遮挡几何、运动和曝光变化仍可能存在歧义。
+- <strong>投影与排序。</strong>大图元或靠近相机的图元会挑战局部投影近似。深度并列和顺序变化不是光滑优化边界；加速渲染的剔除与阈值判断还带来其他离散决策。
+- <strong>几何与编辑。</strong>拟合出的重叠图元不会自动构成封闭网格、碰撞模型或物理材质分解。编辑一个区域，可能暴露后方约束不足的内容。
+- <strong>容量与成本。</strong>自适应数量可能增加内存和排序开销。剪枝可能丢掉有用细节，克隆和分裂也可能暂时恶化图像。本固定数量 CPU 训练没有评估这些生产取舍。
+
+NeRF、纹理网格与高斯表示分配计算和存储的方式不同。应根据拍摄覆盖、几何要求、可编辑性和部署约束选择，再在一致条件下评估。速度结论必须说明实际分辨率、图元数量、硬件、实现与质量目标。
+
+<h2 id="exercises">四种办法，抓出看起来合理的错误</h2>
+
+1. <strong>可见性。</strong>红色图元在蓝色前面，逐像素 alpha 都为 1/2，背景为白。交换深度顺序会怎样？
+
+   <strong>答案：</strong>前后权重为 1/2、1/4，背景占 1/4。红色在前得到 (0.75, 0.25, 0.50)，蓝色在前得到 (0.50, 0.25, 0.75)。所以即使各图元自身属性不变，排序也会改变图像。
+
+2. <strong>协方差。</strong>三个轴尺度都等于 s，改变四元数应当改变协方差吗？梯度应有什么性质？
+
+   <strong>答案：</strong>对正确旋转，R(s²I)Rᵀ=s²I。旋转不改变协方差，因此只依赖该协方差的损失，其四元数梯度应为零。若实现给出明显非零梯度，应检查归一化和链式法则。
+
+3. <strong>密度控制。</strong>父图元分成两个子图元，各轴除以 1.6。未归一化核积分之和守恒吗？若改为克隆呢？
+
+   <strong>答案：</strong>分裂后的比例为 2/1.6³≈0.4883，不是 1。重合克隆保留各自不透明度，有效 alpha 变成 1−(1−alpha)²；alpha=0.5 时为 0.75。两种操作通常都不保持图像。核积分与渲染不透明度也是不同量，不能把任何一个结果称作物理质量守恒。
+
+4. <strong>梯度诊断。</strong>渲染器更新位置时只考虑投影中心 u 的导数。为什么损失虽然下降，有限差分仍可能不通过？
+
+   <strong>答案：</strong>位置还会改变投影雅可比 J，进而改变屏幕协方差 S；方向相关颜色另有相机到中心单位向量的路径。缺项梯度仍可能提供下降方向，但并不完整。应选择偏离光轴、各向异性且颜色随方向变化的图元测试，并避开排序并列与截断边界，以便比较光滑导数。
+
+<h2 id="research">论文、实现版本与实验结果分别核对</h2>
+
+Kerbl、Kopanas、Leimkühler 与 Drettakis 将表示、自适应数量控制和快速光栅器一起提出。本题论文核读范围为 PDF 物理页 3—6，写作时复核了方法页 4—6，不代表完整附录、基准表或后续扩展的复现。[论文][paper]
+
+官方 arXiv 记录的首次提交为 2023 年 8 月 8 日 06:37:06 UTC，存档日期不一定是最早公开报告。其期刊引用字段写 2023 年 7 月，核读 PDF 页脚写 8 月；本题不虚构一个出版日来调和差异。[官方历史][history]
+
+核读代码固定在较晚的仓库快照，光栅器子模块也有准确提交记录，因此部分选项超出原论文。项目许可证包含研究/评估用途限制，不能随意称为 MIT 或 Apache。本文数学组织与 NumPy 教学代码原创，没有复制或执行上游代码；完整许可和来源读取范围保存在研究记录中。[许可证][license]
+
+[paper]: https://arxiv.org/pdf/2308.04079v1
+[model]: https://github.com/graphdeco-inria/gaussian-splatting/blob/54c035f7834b564019656c3e3fcc3646292f727d/scene/gaussian_model.py
+[rotation]: https://github.com/graphdeco-inria/gaussian-splatting/blob/54c035f7834b564019656c3e3fcc3646292f727d/utils/general_utils.py
+[sh]: https://github.com/graphdeco-inria/gaussian-splatting/blob/54c035f7834b564019656c3e3fcc3646292f727d/utils/sh_utils.py
+[renderer]: https://github.com/graphdeco-inria/gaussian-splatting/blob/54c035f7834b564019656c3e3fcc3646292f727d/gaussian_renderer/__init__.py
+[forward]: https://github.com/graphdeco-inria/diff-gaussian-rasterization/blob/9c5c2028f6fbee2be239bc4c9421ff894fe4fbe0/cuda_rasterizer/forward.cu
+[backward]: https://github.com/graphdeco-inria/diff-gaussian-rasterization/blob/9c5c2028f6fbee2be239bc4c9421ff894fe4fbe0/cuda_rasterizer/backward.cu
+[history]: https://arxiv.org/abs/2308.04079v1
+
+[license]: https://github.com/graphdeco-inria/gaussian-splatting/blob/54c035f7834b564019656c3e3fcc3646292f727d/LICENSE.md

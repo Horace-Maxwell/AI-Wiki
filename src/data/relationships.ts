@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "gaussian-splatting": ["image-formation", "backpropagation", "positive-definite"],
   "nerf": ["image-formation", "backpropagation"],
   "structure-from-motion": ["stereo-vision", "svd", "jacobian"],
   "point-clouds": ["backpropagation", "knn", "pca"],
@@ -478,6 +479,8 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["gaussian-splatting", "structure-from-motion"],
+  ["gaussian-splatting", "point-clouds"],
   ["nerf", "structure-from-motion"],
   ["nerf", "gaussian-splatting"],
   ["nerf", "positional-encoding"],
