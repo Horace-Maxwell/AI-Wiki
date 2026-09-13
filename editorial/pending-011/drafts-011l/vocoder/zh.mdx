@@ -1,0 +1,195 @@
+---
+{"topic": "vocoder", "locale": "zh", "title": "声码器：从声学描述恢复波形", "description": "构造源—滤波器信号，推导最小二乘逆STFT，并检验Griffin-Lim相位重建。", "kind": "concept", "level": "advanced", "sources": ["vocoder-coleman-source-filter", "vocoder-griffin-lim-1984-scoped", "vocoder-librosa-f808-griffinlim"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">频谱对了，声音就相同吗？</h2>
+
+把一段录音的每个采样点乘以−1。它的短时傅里叶变换整体变号，但每个系数的幅度都不变。只看幅度图，分不出这两个波形。这个简单反例解释了为什么生成声学特征与生成波形采样点是两回事。
+
+在TTS流程中，声码器（vocoder）根据声学描述合成波形。描述可以包含音高和滤波器参数，也可以是一幅预测频谱；但它本身未必指定了每个采样点。源—滤波器模型提供激励，再用共振塑造声音；相位重建方法寻找与目标幅度相容的相位；学习式波形模型则加入其他建模选择。它们解决的是不同的条件重建问题，因此“声码器”不是某一个算法的名字。
+
+[STFT篇](/zh/wiki/stft/)解释了波形怎样变成重叠频谱。本篇追问：什么信息足以反向恢复，丢掉相位后又留下了什么不确定性？Coleman的源—滤波器讲解和Griffin–Lim的重建论文提供了两个起点。[源与滤波器][source] [幅度重建][gl]
+
+<h2 id="theory">一个声源、一个共振器，以及缺失的相位</h2>
+
+在局部平稳区间内，把声源激励记作$e[n]$，声道响应记作$h[n]$。线性时不变近似给出时域卷积和频域相乘：
+
+$$
+x[n]=(e*h)[n],\qquad X(\omega)=E(\omega)H(\omega).
+$$
+
+周期激励贡献与基频F0有关的谐波间隔。声道共振塑造频谱包络，与共振峰相关。周期激励与噪声激励可以同时存在，并不是“每种声音要么完全周期、要么纯噪声”。模型是一种近似；发音动作改变和非线性相互作用都可能破坏固定滤波器假设。[源—滤波器说明][source]
+
+本例串联二阶共振器。对于中心频率$F$、带宽参数$\Delta f$和采样率$f_s$，选择极点$\rho e^{\pm\mathrm{i}\theta}$及递推：
+
+$$
+\rho=\exp(-\pi\Delta f/f_s),\quad\theta=2\pi F/f_s,\quad y_n=(1-\rho)u_n+2\rho\cos\theta\,y_{n-1}-\rho^2y_{n-2}.
+$$
+
+带宽为正使$0<\rho<1$，极点位于单位圆内。增益$1-\rho$是教学选择。在8kHz采样率下，F0为125或250Hz的谐波激励通过相同的700、1100、2500Hz共振器。改变F0会改变谐波间隔，却不改变这些极点。每级从零状态开始，因此开头含有瞬态；最终波形还做了峰值归一化，不能据此推断绝对响度或物理增益。
+
+再定义一个边界明确的重建问题。信号长度为$N$，偶数帧长为$L$，帧步长$h$整除两者。本例的帧绕回信号开头，不采用某个库的默认填充。全频正交FFT给出分析算子$A$：
+
+$$
+(Ax)_{m,k}=\frac1{\sqrt L}\sum_{\ell=0}^{L-1}x[(mh+\ell)\bmod N]w_\ell e^{-2\pi\mathrm{i}k\ell/L},\qquad w_\ell=\sin\!\frac{\pi(\ell+1/2)}L.
+$$
+
+实波形的复频谱具有共轭对称性。逆FFT恢复的是已经乘窗的帧；再乘合成窗，会得到平方窗因子，因此重叠相加后必须除以累积平方窗：
+
+$$
+\widehat x[n]=\frac{\sum_{m,\ell:\,(mh+\ell)\bmod N=n}w_\ell\operatorname{IFFT}_{\rm ortho}(Y_m)_\ell}{\sum_{m,\ell:\,(mh+\ell)\bmod N=n}w_\ell^2},\qquad B=(A^*A)^{-1}A^*.
+$$
+
+这里$B$表示最小二乘逆算子，$A^*$表示伴随。为什么是最小二乘？令各个输出乘窗帧与给定频谱逆变换所得帧之间的平方差之和最小。对某个采样点求导，分子累加带一个窗因子的帧值，分母累加两个窗因子的乘积。若改成除以窗之和，求解的就不是同一个问题。覆盖完整时，$BAx=x$，而$AB$把任意频谱投影到一致STFT子空间。Griffin与Lim推导了这种最小二乘逆；循环边界和正弦窗则是本例明确作出的实现选择。[式5—6][gl]
+
+如果只给幅度$M$，原始无动量迭代交替执行两件事：保留当前相位、替换频谱幅度，再重建出一个一致波形：
+
+$$
+Y_j=M\odot\operatorname{phase}(Ax_j),\quad x_{j+1}=BY_j,\quad\operatorname{phase}(0)=1,\quad\Phi(x)=\frac1K\big\||Ax|-M\big\|_F^2.
+$$
+
+其中$K$为频谱系数总数，零系数的相位约定为1。幅度替换选取了目标幅度集合中的一个最近点；$AB$则是正交投影。这两个最近点性质给出：
+
+$$
+\Phi(x_{j+1})\le\frac1K\|Ax_{j+1}-Y_j\|_F^2\le\frac1K\|Ax_j-Y_j\|_F^2=\Phi(x_j).
+$$
+
+因此，在精确逆变换下，除浮点舍入外，幅度目标非增。这不表示收敛到原相位，也不保证唯一的全局解。即使目标为零，变号反例仍然成立：
+
+$$
+|A(-x)|=|Ax|,\qquad \operatorname{MSE}(x,-x)=\frac4N\sum_n x[n]^2.
+$$
+
+固定版本的librosa实现默认使用.99动量，初始化和边界约定也不同。不能不作另行论证，就把上述普通交替投影保证移给加速循环。本程序不使用动量。[现代实现][code]
+
+<h2 id="implementation">生成信号，丢掉相位，再重建</h2>
+
+使用Python3.12和NumPy1.26.4运行。声源只有生成的谐波和可选的固定种子噪声，没有真人录音。实现检查实信号共轭对称、非负幅度和有限数组。信号长度16—2048，偶数窗长8—256且不超过信号，步长整除窗长和信号长度、并且最多为半窗；最大允许幅度32，最多迭代100次。
+
+独立检查用基脉冲构造整个实分析矩阵，再把逆变换与最小二乘解比较；还检查投影幂等、残差正交、重建损失非增、静音和无效边界。它们针对上面使用的数学性质，而不是只判断图形看起来是否合理。
+
+```python
+"""Original source-filter and no-momentum Griffin-Lim teaching computation.
+
+Circular boundaries and full orthonormal FFT are explicit teaching choices.
+This makes the least-squares projection exact; it is not librosa's defaults.
+Synthetic excitation only, no intelligible speech or quality benchmark.
+"""
+import json
+import numpy as np
+
+
+def real_array(value,ndim,bound=10000):
+    a=np.asarray(value)
+    if a.dtype.kind not in 'fiu' or a.ndim!=ndim or a.size==0 or a.size>262144 or not np.isfinite(a).all() or np.any((a < -bound)|(a > bound)):raise ValueError('Invalid bounded real array')
+    return a.astype(float)
+
+
+def geometry(n,length,hop):
+    if any(type(v) is not int for v in (n,length,hop)) or not 16<=n<=2048 or not 8<=length<=min(n,256) or length%2 or not 1<=hop<=length//2 or n%hop or length%hop:raise ValueError('Use bounded circular frames with a dividing hop')
+    indices=(np.arange(0,n,hop)[:,None]+np.arange(length))%n
+    window=np.sin(np.pi*(np.arange(length)+.5)/length)
+    return indices,window
+
+
+def stft(signal,length=32,hop=8):
+    x=real_array(signal,1);indices,w=geometry(len(x),length,hop)
+    return np.fft.fft(x[indices]*w,axis=1,norm='ortho')
+
+
+def istft(spectrum,n,hop=8):
+    s=np.asarray(spectrum)
+    if s.dtype.kind not in 'fciu' or s.ndim!=2 or not np.isfinite(s).all() or s.size>262144:raise ValueError('Invalid spectrum')
+    indices,w=geometry(n,s.shape[1],hop)
+    if s.shape!=indices.shape or np.any(abs(s)>10000):raise ValueError('Spectrum shape/range mismatch')
+    if not np.allclose(s,np.conj(s[:,(-np.arange(s.shape[1]))%s.shape[1]]),atol=1e-10,rtol=1e-12):raise ValueError('A real signal requires conjugate symmetry')
+    frames=np.fft.ifft(s,axis=1,norm='ortho').real
+    out=np.zeros(n);den=np.zeros(n)
+    np.add.at(out,indices.ravel(),(frames*w).ravel())
+    np.add.at(den,indices.ravel(),np.broadcast_to(w*w,indices.shape).ravel())
+    return out/den
+
+
+def reconstruct(magnitudes,n,hop=8,iterations=40,seed=3):
+    m=real_array(magnitudes,2,bound=32);indices,_=geometry(n,m.shape[1],hop)
+    if m.shape!=indices.shape or np.any(m<0) or not np.allclose(m,m[:,(-np.arange(m.shape[1]))%m.shape[1]],atol=1e-12,rtol=0):raise ValueError('Use nonnegative symmetric magnitudes')
+    if type(iterations) is not int or not 0<=iterations<=100 or type(seed) is not int or not 0<=seed<2**32:raise ValueError('Invalid iterations/seed')
+    x=np.random.default_rng(seed).normal(size=n);history=[]
+    for step in range(iterations+1):
+        s=stft(x,m.shape[1],hop);amplitude=abs(s)
+        history.append(float(np.mean((amplitude-m)**2)))
+        if step<iterations:
+            phase=np.divide(s,amplitude,out=np.ones_like(s),where=amplitude>0)
+            x=istft(m*phase,n,hop)
+    return dict(signal=x,history=history,spectrum=stft(x,m.shape[1],hop))
+
+
+def source_filter(f0=125,fs=8000,n=512,formants=(700,1100,2500),bandwidths=(100,120,180),noise=0.,seed=0):
+    if type(fs) is not int or not 4000<=fs<=48000 or type(n) is not int or not 16<=n<=2048 or type(f0) not in (int,float) or not 40<=f0<fs/4 or type(noise) not in (int,float) or not 0<=noise<=1 or type(seed) is not int or not 0<=seed<2**32:raise ValueError('Invalid excitation settings')
+    f=real_array(formants,1,24000);b=real_array(bandwidths,1,1000)
+    if not 1<=len(f)<=6 or b.shape!=f.shape or np.any(f<=0) or np.any(f>=fs/2) or np.any(b<10):raise ValueError('Invalid resonances')
+    t=np.arange(n)/fs;harmonics=int(np.floor((fs/2-1)/f0))
+    excitation=sum(np.cos(2*np.pi*k*f0*t)/k for k in range(1,harmonics+1))
+    excitation/=np.max(abs(excitation));excitation=(1-noise)*excitation+noise*np.random.default_rng(seed).normal(0,.3,n)
+    y=excitation.copy();poles=[]
+    for center,width in zip(f,b):
+        radius=np.exp(-np.pi*width/fs);a=2*radius*np.cos(2*np.pi*center/fs);out=np.zeros(n)
+        for i in range(n):out[i]=(1-radius)*y[i]+(a*out[i-1] if i else 0)-(radius**2*out[i-2] if i>1 else 0)
+        y=out;poles.append(float(radius))
+    peak=float(np.max(abs(y)));y=y/peak if peak else y
+    return dict(signal=y,excitation=excitation,pole_radii=poles,raw_peak=peak,formants=f,f0=f0)
+
+
+def demo():
+    low=source_filter();high=source_filter(f0=250);mixed=source_filter(noise=.5)
+    x=low['signal'];m=abs(stft(x));result=reconstruct(m,len(x));other=reconstruct(m,len(x),seed=8)
+    return dict(protocol=dict(n=512,fs=8000,length=32,hop=8,boundary='circular',iterations=40,momentum=0),
+        source_filter=dict(f0=[125,250],formants=low['formants'].tolist(),pole_radii=low['pole_radii'],peak_normalized=True,low=low['signal'].tolist(),high=high['signal'].tolist(),mixed=mixed['signal'].tolist()),
+        recovery=dict(history=result['history'],signal=result['signal'].tolist(),waveform_mse=float(np.mean((x-result['signal'])**2)),other_seed_mse=float(np.mean((x-other['signal'])**2)),sign_flipped_magnitude_error=float(np.max(abs(abs(stft(-x))-m)))),
+        roundtrip_error=float(np.max(abs(istft(stft(x),len(x))-x))))
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+512点信号、32点窗、8点步长下，40次迭代把幅度MSE从约.404261降到.00130450。但与原信号的波形MSE仍约为.157844；另一个种子约为.131293。这些量比较的对象和归一化不同，不能互换为质量分数。复STFT往返误差处于机器精度附近，所以剩余相位不确定性不是普通逆变换出错造成的。
+
+输出保存计算波形和误差。本例没有进行听音测试，也没有生成WAV配套文件。FFT结果可能在最后几位浮点数上变化，因此比较使用明确数值容差，不要求字节相同。
+
+一次重建迭代成本为$O((N/h)L\log L)$，频谱存储为$O((N/h)L)$；有$C$个共振器时，串联滤波成本为$O(NC)$。这些小型合成计算的成本，不能证明整套语音合成器的延迟或质量。
+
+<h2 id="limitations">一致性只是要求之一</h2>
+
+声学模型预测的幅度，不一定对应任何严格一致的STFT。此时，即使最好的重建也可能有非零残差。目标即使一致，相位也仍可能不唯一。重建目标更低，回答的是频谱拟合问题，不是听者能否理解原本想说的话。
+
+源—滤波器示例固定共振器，采用很短的循环重建区间，还归一化峰值。它省略了发音动作变化、清浊音过渡和真实响度控制。这里的共振峰设置是演示参数，不是经过验证的特定元音发音。
+
+实际比较时，应固定采样率、特征提取和归一化，检查声学模型与声码器对这些约定是否一致。既评价预测声学特征，也评价所得波形，然后用声明清楚的听音流程评价语音质量。用真实频谱代替预测频谱会改变任务，必须明确报告。
+
+<h2 id="exercises">找出丢失的信息</h2>
+
+1. <strong>音高与共振。</strong>三个共振器不变，把F0从125改为250Hz，模型的哪一部分变了？
+
+<strong>答案：</strong>激励的谐波间隔改变，滤波器极点及中心频率参数保持不变。输出频谱仍可能显著变化，因为另一组谐波在同一个包络上取样。
+
+2. <strong>重叠相加的分母。</strong>为什么逆变换除以平方窗之和，而非窗之和？
+
+<strong>答案：</strong>分析时给样点乘了一次窗，合成时给恢复的帧又乘一次窗。对帧最小二乘误差求导也得到同样的平方窗分母。改变分母，通常就会破坏这组分析/合成对的精确重建。
+
+3. <strong>幅度完美，采样点不对。</strong>若$\widehat x=-x$，幅度误差和波形MSE各是多少？
+
+<strong>答案：</strong>精确算术下幅度误差为零，因为线性变换整体变号，绝对值又消除了符号。波形MSE是$x$的均方值的四倍。除非$x$静音，否则幅度相同并不能确定原始采样点。
+
+4. <strong>看似更好的重建。</strong>开发者加入动量，发现某一步目标上升。这推翻了上面的证明吗？
+
+<strong>答案：</strong>没有。证明假设每轮做两个精确最近点操作，不含动量。带外推的更新是另一种迭代，应检查它自己的假设与实现，不能把所有Griffin-Lim变体视为相同，或悄悄套用普通循环的保证。
+
+<h2 id="research">把物理模型与优化方法分开读</h2>
+
+Coleman的教学页面支持激励与声道共振的区分。Griffin与Lim的1984年论文支持最小二乘STFT合成及原始幅度迭代方法。固定版本的librosa源码则说明后来的加速实现。本次核读覆盖这些机制，没有通读论文附录、每项实验或网页音频演示。
+
+下一步可在输入声学表示保持不变的条件下，把迭代相位估计换成条件学习式波形生成器。这样能区分“改变模型”与“改变提供给系统的信息”。
+
+[source]: https://www.phon.ox.ac.uk/jcoleman/source_filter.htm
+[gl]: https://dub.ucsd.edu/CATbox/Reader/GriffinLimMSTFT.pdf
+[code]: https://github.com/librosa/librosa/blob/f808bac0812469049fd8167c87f45813b7d57b32/librosa/core/spectrum.py

@@ -1,0 +1,102 @@
+<h2 id="intuition">Two frames at a time still need the right place in the sentence</h2>
+
+Imagine a decoder reading three text units and producing seven acoustic frames. The lengths do not match, and the decoder must decide which text unit matters at each output step. Predicting two frames together shortens the number of decoding steps, but does not tell it when to advance, repeat or stop.
+
+Original Tacotron learns a text-to-acoustic sequence mapping using an encoder, attention and an autoregressive decoder. A postprocessing network predicts a linear-frequency magnitude representation, followed by Griffin-Lim waveform reconstruction. The model therefore connects text with acoustic frames; it is not the same sample-level prediction task as a waveform autoregressor. The fixed2017 paper is the source for this original design. [Tacotron][paper]
+
+Read [attention](/en/wiki/attention/), [teacher forcing](/en/wiki/teacher-forcing/) and [mel spectrograms](/en/wiki/mel-spectrograms/) first. The worked program replaces the large encoder and recurrent modules with small inspectable components while preserving an explicit alignment, grouped feedback and two acoustic losses.
+
+<h2 id="theory">Follow the representation and the feedback separately</h2>
+
+The paper's CBHG encoder combines a convolution bank, stride-one max pooling, convolution projections, residual connections, highway layers and a bidirectional GRU. The bank offers different local receptive widths; the bidirectional recurrent part can use text on both sides. This is permitted because the input text is already supplied, and it should not be confused with access to future generated acoustic frames. [Section3.1][paper]
+
+The original decoder uses content-based attention and recurrent states to select encoder information. To expose the same attention principle in two dimensions, our example uses fixed memory vectors $m_i$, a query $q_s$ and a trainable vector $v$:
+
+@@E1@@
+
+The weights sum to one, so $c_s$ is a convex combination of memory vectors. Sharp weights do not guarantee monotonic movement through the text. Softmax normalizes scores; it does not enforce correct pronunciation, coverage or ordering.
+
+The reduction factor $r$ is the number of nonoverlapping acoustic frames predicted per decoder step. Original Tacotron feeds back the last frame of the preceding group; the first step receives an all-zero GO frame. With zero-based indexing, the rule is:
+
+@@E2@@
+
+During teacher forcing, that preceding frame comes from the reference. During inference it comes from the previous prediction. For $r=2$, the second decoder step sees the second reference frame, not the fourth. Feeding the last frame of the current target group would leak an answer the running synthesizer does not have. The paper also uses a prenet with dropout; our substitute omits it. [Section3.3][paper]
+
+We replace the recurrent query machinery with a fixed tanh recurrence and a trainable grouped output projection. Each memory, query, context and feedback vector has dimension2; $W$ has shape $5\times2r$:
+
+@@E3@@
+
+The initial query before the first step is zero. This recurrence is not a GRU and the fixed memory is not CBHG. The output represents two-dimensional synthetic acoustic features, not actual80-band mel frames.
+
+Original Tacotron postprocesses the decoded sequence using another CBHG and predicts linear-frequency magnitudes. That stage can use the whole decoded sequence. Our miniature substitute smooths adjacent frames using a fixed matrix, then applies a trainable projection to three synthetic features:
+
+@@E4@@
+
+The off-diagonal matrices contain ones immediately above or below the diagonal. Edge rows sum to.9 because a neighbor is absent; the program does not renormalize them. This operator illustrates future-frame access in postprocessing, not a learned CBHG.
+
+The original paper trains mel and linear outputs with equally weighted L1 losses and includes zero-padded frames. For our padded length $T$, the analogous objective uses elementwise absolute-value sums:
+
+@@E5@@
+
+Keeping the two mean losses equally weighted differs from pooling all five feature dimensions into a single mean. Our seven target frames are padded to eight at $r=2$; the padding contributes to the loss. It should not silently disappear from the denominator.
+
+For the linear projection and mel prediction, the chain rule gives:
+
+@@E6@@
+
+The L1 derivative at exact zero is undefined; the implementation chooses subgradient0. Reshape $G_Y$ to grouped rows when differentiating $W$. The context gradient then reaches attention through its softmax Jacobian:
+
+@@E7@@
+
+Here $g_a$ is the gradient with respect to the attention weights for one step. The shared-score subtraction couples all memory positions. Teacher feedback is fixed input in this training computation, so gradients do not flow into reference frames. The program differentiates every trainable attention, output and postprojection parameter; finite-difference cases avoid L1 corners, and zero residual has a separate test.
+
+<h2 id="implementation">Seven targets, eight padded frames, four decoder steps</h2>
+
+Run with Python3.12 and NumPy1.26.4. Three fixed memory vectors and seven two-feature target frames define a synthetic fit. Three-feature targets are derived from those same values by a declared matrix. The model trains for200 steps of size.03; no text corpus, encoder training, real spectrogram extraction or speech waveform is involved.
+
+`pack` determines group boundaries and teacher feedback. `objective` calculates both L1 terms and gradients. `generate` substitutes predicted feedback and uses an external fixed step limit. That limit is an honest runtime control, not a learned stopping decision.
+
+@@PROGRAM@@
+
+Loss decreases from about.753724 to.361774, and attention, output and postprojection parameters all change. A constant learning rate with L1 does not guarantee monotonic loss at every step. Teacher-forced and generated outputs agree for the first group because their initial inputs agree; later groups generally diverge as their feedback differs.
+
+Inspect the final padded frame and both feedback arrays. Training receives true frames2,4,6 after GO. Inference receives its own predicted frames2,4,6. These indices are one-based descriptions of the zero-based rule above. A plot of the training attention alone cannot establish that inference reads the sequence correctly.
+
+With $S$ decoder steps and $M$ memory vectors, the attention work is $O(SM)$ at this fixed feature dimension. The program explicitly stores a $T\times T$ smoothing matrix for clarity. A sparse three-diagonal application could use linear work and storage, but this implementation does not claim that optimization. Inputs are bounded to64 target frames and16 memory vectors; inference allows at most16 groups with reduction factor1–4.
+
+<h2 id="limitations">Original Tacotron is not a synonym for every later implementation</h2>
+
+The original setup includes24kHz audio,50ms windows,12.5ms hops,2048-point FFT and reduction factor2. Its postprocessing output is reconstructed with Griffin-Lim, using the paper's particular magnitude shaping and iteration choices. These are configuration details, not universal convergence guarantees. Griffin-Lim itself fits magnitudes; it does not verify text alignment or guarantee the original phase. [Original setup][paper] [Phase reconstruction][gl]
+
+The fixed NVIDIA Tacotron2 implementation uses location-sensitive attention and a gate threshold with a maximum-step guard. Its separate loss file uses two mel MSE terms plus gate binary cross-entropy. These differ from the original Tacotron content-attention/L1/zero-padding account. A code example labeled Tacotron2 cannot silently serve as evidence that Tacotron1 used the same stopping or loss design. [Tacotron2 attention and inference][model2] [Tacotron2 loss][loss2]
+
+Our example has no CBHG, GRU, prenet dropout, actual mel filterbank or waveform stage. Training loss cannot establish naturalness, intelligibility or monotonic alignment. For an expanded experiment, test output on held-out text lengths, inspect skipped/repeated content and report the stopping rule. Keep acoustic error and a declared listening evaluation separate. No MOS score or full model reproduction is claimed here.
+
+<h2 id="exercises">Trace the last frame of the preceding group</h2>
+
+1. **Choose the teacher input.** With $r=2$, which reference frame is fed to the third decoder step?
+
+**Answer:** The fourth reference frame, which ends the second group. The first step gets GO; subsequent steps receive the last frame of the preceding group. The sixth reference frame would end the current third group and would leak its answer.
+
+2. **Count padding.** Seven frames are grouped with $r=2$. How many groups and padded frames are there, and does the loss use the padding?
+
+**Answer:** There are four groups and eight total frames, including one appended zero frame. Both acoustic mean losses include that frame under the stated policy. Masking it out would change the training objective and normalization.
+
+3. **Future access in the right place.** The postprocessor uses frame3 to refine frame2. Is this necessarily a violation of decoder causality?
+
+**Answer:** No. The postprocessor can run after the acoustic sequence has been decoded. That differs from feeding the future target frame into the current autoregressive decoder step. State the processing schedule before diagnosing leakage or claiming streaming latency.
+
+4. **A repository comparison.** Someone says original Tacotron used a learned stop gate because the inspected Tacotron2 code does. What evidence is missing?
+
+**Answer:** Evidence about the original model's actual stopping design. The2017 paper's zero-padding training description and the later code's gate/max-step behavior belong to different implementations. Likewise, later MSE-plus-BCE losses cannot replace the original paired L1 objective in an account of Tacotron1.
+
+<h2 id="research">Compare a paper and a codebase without merging their versions</h2>
+
+The fixed Tacotron paper supports the encoder, grouped decoder, postprocessing and acoustic-loss account. Griffin and Lim explain the reconstruction stage. The two fixed Tacotron2 source files support a concrete later-version comparison. We read the relevant mechanisms, not the complete listening experiments or all implementation dependencies, and did not execute upstream models.
+
+When extending this example, replace one simplified component at a time and keep its input/output contract explicit. A better attention map, a lower acoustic loss and a more understandable utterance are three observations that need not improve together.
+
+[paper]: https://arxiv.org/pdf/1703.10135v2
+[gl]: https://dub.ucsd.edu/CATbox/Reader/GriffinLimMSTFT.pdf
+[model2]: https://github.com/NVIDIA/tacotron2/blob/185cd24e046cc1304b4f8e564734d2498c6e2e6f/model.py
+[loss2]: https://github.com/NVIDIA/tacotron2/blob/185cd24e046cc1304b4f8e564734d2498c6e2e6f/loss_function.py

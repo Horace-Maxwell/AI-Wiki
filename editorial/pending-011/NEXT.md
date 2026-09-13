@@ -1,3 +1,19 @@
+# 011l八篇双语正文与88项检查完成；下一步16计算图
+
+2026-09-13。text-to-speech、vocoder、wavenet、tacotron各两篇完整MDX及实际metadata：28公式对（6/7/8/7）、16解释习题对、4原样可运行程序和12去重来源。88实际MDX检查+真实schema/MDX/KaTeX/literal/文案/别名通过；checkpoint-011l-drafts.json绑定当前稿。正式仍540/1080、音频17/25、批次40/50，没有011l图、候选或冻结，不增加出版/论文导读数。
+
+先读source-evidence-011l-drafts.md。四题全部采用validation-reviewed.json/checks-reviewed.txt；统一schema/prose/mdx/literal均-reviewed，别名aliases-011l-final未变。初始validation及-final是历史，不作为最终SHA。已有88项中64原型直接在MDX提取程序上运行，没有导入原型绕过正文；额外24项核身份/代码/引用/公式/显示结果/习题。
+
+原稿保全draft-revisions-011l：english-spacing只改英文普通正文间距，公式/代码/URL/front/HTML受保护；wavenet-prerequisite将未出版autoregressive-models改成已出版conditional-probability；quantized-input把WaveNet初式z改为实际量化网格hat-z并加0.5*tanh(1/15)独立检查，明确扩张率倍增，同时补TTS公式1起点/程序0起点。两组程序与全部输出、来源未改。compose-tts-vocoders-drafts.py及edit-tts-vocoders-english-spacing.py已执行，禁止重跑覆盖修正版；.body是初始写作输入，不是最终稿。
+
+下一步从实际MDX计算四题16图：TTS词/音素/时长路径、150步loss、half-up/零计数、focus反序；vocoder共振器和变F0、平方窗覆盖/复STFT往返、40步GL误差、同幅度异波形；WaveNetµ网格、严格移位8位置支持、250步NLL及均匀基线、逐步采样；Tacotron7→8分组和真实2/4/6反馈、真实attention、200步双L1、教师/推理分歧和后处理邻域。图由真实程序数据生成，中文/英文各4图，统一明确轴/单位/简化，先独立图数值/响应式检查并实际查看，再插文、候选、冻结、最终构建与页面验收。
+
+复用研究缓存/private/tmp/aiwiki-tts-vocoders-011l和source-evidence-011l，不重抓已核5PDF/2页/6代码；三个README只缓存。WaveNet49参数全部实际梯度、Tacotron固定query不是GRU、GL无动量循环边界、TTS log1p不同FastSpeech原模型，不能把合成拟合写成自然语音复现。旧preflight DERIVATIONS中z歧义在新纠错记录说明，旧文件不覆盖。011k已出版插图器/publisher也禁止重跑。
+
+本轮保全基线bf2ca94dfd4cc1c463c3e53157d75f67b52ae077，原型checkpoint的51文件散列重新核对未变。继续private分支codex/radiance-fields备份；main892cf6c仍待原答复，不重试；远端精确SHA/CI状态随本轮实际提交核对。复用4323，不新开用户标签；纯稿件阶段不做整站重建。整体仍缺460主题/920篇正式正文、200实质论文导读及配套深化/整版验收，目标未完成。
+
+---
+
 # 011l四题研究和64原型检查完成；下一步八篇双语正文
 
 2026-09-13。text-to-speech、vocoder、wavenet、tacotron完成5PDF、2页面与3固定GitHub项目的限定核读，四个原创程序每题16项共64检查及4份输出复算通过；HTML缓存修正另5项。checkpoint-011l-prototypes.json绑定最终代码、测试、推导、研究和原始输出。正式仍540主题/1080正文、音频17/25、批次40/50；没有011l MDX、元数据、图或冻结。
