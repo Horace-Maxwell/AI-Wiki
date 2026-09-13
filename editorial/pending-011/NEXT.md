@@ -1,3 +1,21 @@
+# 011o生成基础研究与32原型检查通过；下一步四篇双语正文
+
+2026-09-13。generative-models、autoregressive-models完成4PDF/4实际查看页、作者教材/Stanford2023课程限定阅读和固定MADE源码核读；2个原创NumPy程序32项通过，checkpoint-011o-prototypes.json绑定实际来源记录、源码/推导/输出/检查，1e−11容差复算。正式仍548主题/1096篇、音频25/25、批次48/50，暂无011o正文、图、候选或冻结，论文导读0。
+
+先读source-evidence-011o.md与preflight-011o/DERIVATIONS.md；复用/private/tmp/aiwiki-generative-011o。PDF是NADE2011PMLR、MADE2015PMLR、Theis1511.01844v3(2016-04-24)、GAN1406.2661v1(2014-06-10)。NADE正式PDF32页Algorithm1实看确认初始概率0和Bernoulli加号均与定义冲突，原创按概率积初值1/乘法实现，均匀4bit对照0/81/1；不声称作者已发勘误。Theis只核样本/似然混合反例，未复现视觉实验。DLbook只读开头和§20.10导语/20.10.7；CS236课程只作覆盖目录，未读讲义/作业。
+
+MADE固定514849eb9451311c02049f9e2d9a17fac589996a（2020-07-20），README/掩码/损失/归一化和自身翻转测试限定核读；无根许可文件或源码复用授权，不复制/执行上游。统一<=结合输入order+1/输出order等价严格末层，不能误报源码错误。研究元数据/source SHA在research-inputs-011o和各下载报告；没有缓存就算读过的泛化。
+
+generative.py枚举3bit只000/111真分布：独立边缘正确但有效质量.25、NLLln8；两分量约束EM默认端点.42875、有效.8575、NLL.8468813；单端点记忆器有效1但漏支持导致无限NLL，JSONNone+support_failure，非0。128维alpha.01混合额外逐维NLL.0359779却约.01规则有效率，不是图像评测。初31/32因floor=.4初值.25/.75不可行失败，现同时clip初值，保留revisions/em-initial-feasibility；默认输出未变，最终32全过。
+
+autoregressive.py固定4bit/6tanh隐层/直接连接，74存储参数中40有效/34掩掉；全部74梯度含零项，不能说74全有效。目标Markov同邻概率.9，全部16状态按总体权重训练500步NLL2.7721573→1.6702761。24顺序归一化/所有输入因果翻转/序贯乘积/采样/边界通过；变顺序复用权重得到不同分布。自看输入的泄漏重建NLL低而伪概率和>14。密集掩码不省矩阵乘法，采样D次完整objective含无用梯度，不做速度基准。
+
+下一步写两题四篇，至少8有解释习题对、各至少2限定来源。总览围绕概率/采样/学习/评价，分类覆盖自回归、潜变量/VAE、flow、GAN、energy、score/diffusion，具体数学须另核或链接已读来源，不能只写混合模型冒充总览。自回归贯通chain rule归一化、掩码严格不等号、稳定NLL、完整梯度、祖先采样和顺序限制。实际程序入MDX，另8SVG、候选验证后冻结、整站验收。原型不是正文完成。
+
+基线6ed54e23eba75262facbe57aa1145fdaf55ae7d7已private同SHA、CI[]实核，旧出版/冻结/来源/纠错未变。private分支codex/radiance-fields继续备份，main892cf6c待原答复不重试；复用4323，无新标签/纯研究不重建。整体仍缺452主题/904正文、200实质论文导读及配套深化/整版验收，目标保持未完成。
+
+---
+
 # 011n音乐两题正式验收通过：548主题/1096篇；下一组生成基础
 
 2026-09-13。music-information-retrieval、music-generation新增4篇、18公式对、8习题对、12来源、8SVG；音频25/25、第11批48/50，1309来源、471Python+1Prolog。44草稿、11图数值、55插文、59真实正式候选通过后冻结12payload。最终3515算法（3478+37）、60Vitest、134文件类型、1096索引、1166HTML/4130公式与2完整双语E2E21.7秒通过。详见docs/research/011-music-publication.md，publication-validation-011n.json绑定最终输入/命令。
