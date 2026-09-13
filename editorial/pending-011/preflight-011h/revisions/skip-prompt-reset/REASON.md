@@ -1,0 +1,1 @@
+对照固定transcribe.py发现静音跳过分支先continue，不执行后面的prompt reset。原模拟器仅按温度/配置计算reset，没有加未跳过条件；正式测试前补上not skip，并保全旧程序和输出。当前demo数值未变，新边界测试覆盖skip且高温/关闭previous条件。不是修改结果来通过失败测试。

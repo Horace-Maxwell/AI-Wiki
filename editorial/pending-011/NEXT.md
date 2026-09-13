@@ -1,3 +1,21 @@
+# 011h五题研究与60项原型检查完成；下一步十篇双语稿
+
+2026-09-13。speech-recognition、hmm-speech、ctc、rnnt、whisper的五原型为preflight-011h/asr.py、speech_hmm.py、ctc.py、rnnt.py、whisper_contracts.py，各12项，共60通过，五份JSON复算一致；checkpoint-011h-prototypes.json绑定当前输入。尚无本组MDX、图、候选或冻结，正式仍528主题/1,056正文、第11批28/50。
+
+先读source-evidence-011h.md和preflight-011h/DERIVATIONS.md。五PDF（其中Rabiner首份无文本层，另一大学副本实际核读）、三HTML、三项目README/许可、七个固定源文件缓存/private/tmp/aiwiki-speech-recognition-011h。八张PDF关键页实际查看，源码仅记录真正读到的段落；Whisper decoding.py已缓存但未逐段核读，不能据此声称完整时间戳约束已查。不要重抓资料，缺口再定点补读。
+
+重要边界：SCTK手册对齐权重0/3/3/4不同于单位编辑距离，本例各自明确；空参考WER为None而插入保留。HMM含末退出、连续密度可>1、O(TS²)稠密循环，不是Kaldi全栈。CTC先合并重复再去blank，最短帧U+邻接重复数；本例beta排除当前发射，与论文beta约定不同。CTC的条件输出乘积不等于原始声学帧独立，正文需解释。RNN-T标签不推进时间且不合并重复，末blank不能漏；原论文用双向编码器及加性joiner，不能宣称天然流式或现代全实现。
+
+Whisper只实现给定Mel功率的后处理、多语符号前缀子集、20ms网格和合成诊断策略，未下载模型权重、未实现STFT/滤组/编码器/BPE或真实解码。论文log-magnitude/约−1至1与固定audio.py模平方/仿射的区别已记；静音−1.5。重试与skip阈值的等号不同，skip先continue不能执行prompt reset；初版漏该条件，保全revisions/skip-prompt-reset并在测试前纠正，现有demo输出不变。模型卡型号总数文字、语言/时数与论文有差异，按版本分别引用，不拼成精确统一数字。
+
+代表数值：ASR A/B micro1/11、2/11，而macro.5、.1反转；HMM10合法路径、总log似然−5.6090与最佳−6.3891，EM升至.332066（密度非概率）；CTC greedy空串.16，a聚合.4025；RNN-T T2/U2/V3均匀为3/81，T1可发aaa后blank；Whisper后处理[-.5,0,1,1.5]。原型极小loss下降不等于真实识别能力。
+
+下一步五题十篇完整原创中英正文+元数据：ASR明确任务、数据/非AI基线、前端/模型/解码、单位/评测/成本/错误分析，教学代码只是评分工具；另四题完整解释模型机制，再界定小实现范围。每题至少两项支持实际论点的来源、对应公式、四类解释练习。随后计算图、候选验证、冻结与正式验收，不提前计数。研究语音自监督wav2vec/HubERT留后续批。
+
+011g已私有备份287c875a1bcd24bc20c86a50b85ddaa8f1fb387a；当前011h研究随同分支备份。main仍待原明确答复，不能绕过。原4323预览复用，原型阶段不重建或开新用户标签。所有已应用出版/插图器不可重跑。整版仍缺472主题/944正文、200实质论文导读与配套深化及整版验收。
+
+---
+
 # 011g音频五题正式出版：528主题/1,056正文，音频卷5/25
 
 2026-09-13。audio-signals、sampling-aliasing、stft、mel-spectrograms、mfcc新增5题10篇，30组公式、20组解释练习、5程序、12项来源及20张计算SVG。第11批28/50。111项正式候选检查通过后冻结；2,981算法、60Vitest、120文件类型零错误/警告，1,056索引、1,126HTML/3,838公式及5完整双语E2E通过。见publication-validation-011g.json及docs/research/011-audio-foundations-publication.md。
