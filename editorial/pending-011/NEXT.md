@@ -1,3 +1,19 @@
+# 011o四篇正文与8SVG就绪；下一步正式候选及出版
+
+2026-09-13。generative-models、autoregressive-models四篇完整原创双语草稿、19公式对（9/10）、8解释习题对、10限定来源和8计算SVG。44实际MDX、真实schema/MDX/literal/文案/别名已通过；11图数值/几何、12屏宽/语言组合和四字体边界通过，实看每题zh390/en1536共4最终图。checkpoint-011o-figures.json绑定全部图证据，草稿checkpoint未变。正式仍548题/1096篇、批次48/50，没有插文、候选或冻结，论文导读0。
+
+先读source-evidence-011o-drafts.md及source-evidence-011o-figures.md。最终草稿已在248e654提交，后续插图剥离应等于HEAD。源程序直接从MDX运行；新图路径public/examples/generative/{topic}/，不是audio。render-generative-examples.py复用codec绘图组件但未改旧文件；data.json不覆盖。总览画四分布/有效率/有限NLL、记忆器正无穷单独说明、EM/高维界；自回归画三掩码/40有效34零/训练/16状态/泄漏总和/反序差。
+
+首11数值项通过后，12浏览器发现英文手机标题在monospace下越界，缩短后最终11+12通过；旧图/renderer/失败报告在figure-revisions-011o/mobile-title。实际看四图，无裁切重叠；另外四图只保存。Browser插件缺席，现有Chrome/Playwright，复用4323资源200，无新用户标签或预览重启。独立图不是完整文章验收。
+
+compose-generative-drafts.py、edit-generative-drafts.py已应用，不可重跑覆盖最终稿；.body为旧输入。四稿修正保留definitions-precision：Q_z与EM正分母/初值条件、sigmoid数学与浮点舍入区分；code/front/display公式/URL不变。check-generative-drafts.py44项包含实际极端有界数组prob=1而log_joint有限。原型32项及EM初值纠错保持。19公式双语、10来源与完整练习不缩成卡片。
+
+下一步新建011o插文/出版工具（旧011n不可重跑）。两套正式代码测试抽取GenerativeTests/AutoregressiveTests+ArticleExamples+PublicationChecks，实际MDX为唯一执行代码；两题24项各+11正式图检查，预计59，实际结果为准。图片路径/marker相应更改，共享renderer依赖需随stage复制；生产图测试production=True。先schema/aliases/正式候选全过再冻结，串行Astrocheck/build，最终索引/链接及2完整双语页面流程。两题正式后批次50/50，再进入012。
+
+目前旧出版/冻结/来源/纠错未动。private分支codex/radiance-fields继续备份；main892cf6c待原答复不重试，准确远端/CI随提交核对。整体仍缺452主题/904正式正文、200实质论文导读和配套/终验，目标未完成。
+
+---
+
 # 011o四篇生成基础双语正文通过；下一步8张计算SVG
 
 2026-09-13。generative-models、autoregressive-models完整原创中英稿共19公式对、8解释习题对、10限定来源；44实际MDX及生产schema/MDX/KaTeX/literal/文案/别名通过。checkpoint-011o-drafts.json绑定reviewed报告及研究补充，原型checkpoint输入未变。正式仍548题/1096篇、批次48/50，没有011o图、候选或冻结，论文导读0。
