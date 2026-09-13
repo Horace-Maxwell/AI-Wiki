@@ -1,3 +1,17 @@
+# 011d正式出版：516主题/1,032正文；下一组对话与语义解析
+
+2026-09-12。摘要、问答、阅读理解、自然语言推断四题八篇正式登记，24组公式、16解释练习、10项去重来源、16计算SVG；第11批16/50。82项正式候选通过后冻结，2,713算法、60Vitest、114文件类型、4完整双语E2E通过。最终索引1,032页，1,102HTML/3,694显示公式及链接验收通过。实际查看8正文截图与2嵌入图，publication-validation-011d.json绑定范围；单AI作者，不是独立人工审校。
+
+本轮从52bcd4e原稿继续，先图后正式候选，未重复抓取来源。四题数据分别是原创Jaccard摘要、unigram加限定问答语法、手工logits后的span/NULL层、明确有限逻辑式；不冒充上游完整复现。来源和教学检查见source-evidence-011d-drafts.md，图证据在figures-011d/REVIEW.md。两英文标题裁切与英语数字间距修订的旧版本均保留；原小于号失败/修复也保留。
+
+5,773旧文件/137恢复payload、512原指南/审校与489原别名对象保全。42正式文件匹配候选，24冻结payload对应；正文移除本轮figure块可恢复基线原稿。scripts/insert-nlp-task-figures.py和publish-nlp-tasks-011d.py均已应用，绝不能重跑。当前生产程序/图/审校指纹已绑定；旧checkpoint-011d-drafts是插图前历史，当前草稿为validation-integrated，正式以stage和publication报告为准。
+
+4323/PID77224现有预览目录核实，新阅读理解页面HTTP200；没有新增用户标签。完整E2E使用最终dist与独占4325，36.2秒通过；剪贴板使用回调替身，不能当操作系统剪贴板验证。私有工作分支继续备份；main仍待原明确答复，不绕过限制、不轮询旧失败CI。
+
+下一步dialogue-systems、semantic-parsing、multilingual-nlp、low-resource-languages，按任务/来源重叠推进。对话状态与策略、文本到逻辑式、跨语言迁移、数据稀缺评测分别定义独立问题；不能将同一个词典或分类器换名重复计数。本组尚未新研究、写原型或正文，不计完成。随后chinese-nlp、language-evaluation、computational-pragmatics，再进入音频。整版仍缺484主题/968正文、200实质论文导读、配套深化及全部最终验收。
+
+---
+
 # 011d四题八篇完整双语稿通过；下一步计算图和正式候选
 
 2026-09-12。text-summarization、question-answering、reading-comprehension、natural-language-inference完整稿在drafts-011d，共24组对应公式、16组解释练习、4个完整原创程序、10项去重限定来源。66项直接MDX计算/结构检查、实际schema、MDX/KaTeX、literal AST、别名和套话检查通过。尚无本组插图、候选、冻结或出版，正式仍512主题/1,024篇，第11批12/50。

@@ -2,6 +2,11 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "text-summarization": ["markov-chains", "tf-idf", "seq2seq"],
+  "question-answering": ["tf-idf"],
+  "reading-comprehension": ["softmax", "cross-entropy"],
+  "natural-language-inference": ["propositional-logic", "first-order-logic"],
+
   "machine-translation": ["conditional-probability", "expectation-maximization", "model-evaluation"],
   "seq2seq": ["encoder-decoder", "bptt", "teacher-forcing"],
   "teacher-forcing": ["rnn", "bptt", "cross-entropy"],
@@ -522,6 +527,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["text-summarization", "question-answering"],
+  ["text-summarization", "reading-comprehension"],
+  ["question-answering", "reading-comprehension"],
+  ["question-answering", "information-retrieval"],
+  ["reading-comprehension", "natural-language-inference"],
+  ["reading-comprehension", "maximum-likelihood"],
+  ["natural-language-inference", "semantic-role-labeling"],
+
   ["machine-translation", "seq2seq"],
   ["machine-translation", "language-evaluation"],
   ["machine-translation", "encoder-decoder"],

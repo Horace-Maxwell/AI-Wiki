@@ -1,0 +1,185 @@
+"""Self-contained formal checks execute production MDX; no preflight fallback."""
+from pathlib import Path
+import hashlib,json,math,re,types,unittest
+ROOT=Path(__file__).resolve().parents[1]
+TOPIC='text-summarization';FORMULAS=6;CODE_LINES=99;name='summarization';KIND='concept'
+FOLDER=ROOT/'editorial/pending-011'/TOPIC
+def read(locale):return (ROOT/f'src/content/articles/{locale}/{TOPIC}.mdx').read_text()
+def front(text):return json.loads(re.match(r'^---\n(.*?)\n---',text,re.S)[1])
+def program(text):return re.search(r'```python\n(.*?)\n```',text,re.S)[1]+'\n'
+m=types.ModuleType(TOPIC)
+exec(compile(program(read('en')),TOPIC+'-production-mdx','exec'),m.__dict__)
+def equivalent(case,a,b):
+    if isinstance(a,dict):
+        case.assertEqual(set(a),set(b))
+        for key in a:equivalent(case,a[key],b[key])
+    elif isinstance(a,(list,tuple)):
+        case.assertEqual(len(a),len(b))
+        for x,y in zip(a,b):equivalent(case,x,y)
+    elif isinstance(a,float):case.assertTrue(math.isclose(a,b,rel_tol=1e-12,abs_tol=1e-12),(a,b))
+    else:case.assertEqual(a,b)
+import unittest
+import numpy as np
+
+
+class SummaryTests(unittest.TestCase):
+    def test_jaccard_graph_hand_case(self):
+        np.testing.assert_allclose(m.similarity(['red red blue','red green','']),[[0,1/3,0],[1/3,0,0],[0,0,0]])
+
+    def test_star_stationary_distribution_by_hand(self):
+        r=m.rank([[0,1,1],[1,0,0],[1,0,0]])
+        np.testing.assert_allclose(r['scores'],[18/37,19/74,19/74],atol=1e-10)
+        self.assertTrue(r['converged'])
+
+    def test_stationary_linear_solve_and_residual_bound(self):
+        r=m.rank([[0,1,3],[2,0,1],[0,0,0]],tolerance=1e-11)
+        a=r['transition'].T-np.eye(3);a[-1]=1;b=np.array([0.,0.,1.]);exact=np.linalg.solve(a,b)
+        self.assertLessEqual(np.abs(exact-r['scores']).sum(),r['l1_error_bound']+1e-14)
+        np.testing.assert_allclose(r['transition'].sum(1),1)
+
+    def test_dangling_graph_zero_damping_and_one_vertex(self):
+        np.testing.assert_allclose(m.rank(np.zeros((4,4)))['scores'],np.full(4,.25))
+        np.testing.assert_array_equal(m.rank([[1]])['scores'],[1])
+        np.testing.assert_allclose(m.rank([[0,9],[1,0]],damping=0)['scores'],[.5,.5])
+
+    def test_nonconvergence_is_not_hidden(self):
+        r=m.rank([[0,1,1],[1,0,0],[1,0,0]],max_steps=1)
+        self.assertFalse(r['converged']);self.assertEqual(r['iterations'],1)
+
+    def test_row_scaling_avoids_overflow_and_preserves_transition(self):
+        a=m.rank([[1,1],[1,0]]);b=m.rank([[1e308,1e308],[1e308,0]])
+        np.testing.assert_array_equal(a['transition'],b['transition'])
+
+    def test_redundancy_changes_selection(self):
+        docs=['red','red','blue'];w=m.similarity(docs)
+        a=m.select(docs,[.4,.35,.25],w,budget=2,relevance_weight=.5)
+        b=m.select(docs,[.4,.35,.25],w,budget=2,relevance_weight=1)
+        self.assertEqual(a['source_order'],[0,2]);self.assertEqual(b['source_order'],[0,1])
+
+    def test_budget_empty_and_source_order(self):
+        a=m.select(['red','blue'],[.1,.9],np.zeros((2,2)),budget=2)
+        self.assertEqual(a['selection_order'],[1,0]);self.assertEqual(a['source_order'],[0,1]);self.assertEqual(a['text'],'red blue')
+        self.assertEqual(m.select([],[],np.zeros((0,0)),budget=0)['text'],'')
+        self.assertEqual(m.select(['too many words'],[1],[[0]],budget=2)['used_tokens'],0)
+
+    def test_rouge_counts_duplicates_and_empty_prediction(self):
+        r=m.rouge1('a a a b','a a c');self.assertEqual(r['overlap'],2);self.assertEqual(r['precision'],.5);self.assertAlmostEqual(r['recall'],2/3)
+        self.assertEqual(m.rouge1('','a')['f1'],0)
+        with self.assertRaises(ValueError):m.rouge1('a','')
+
+    def test_high_overlap_can_remove_negation(self):
+        r=m.demo();self.assertEqual(r['summary']['source_order'],[0,2]);self.assertEqual(r['summary']['used_tokens'],12)
+        self.assertAlmostEqual(r['negation_example']['rouge1']['f1'],12/13)
+
+    def test_invalid_graph_and_control_inputs(self):
+        for w in ([[0,-1],[1,0]],[[np.nan]],[],[[1,2]]):
+            with self.assertRaises(ValueError):m.rank(w)
+        for damping in (1,True,-.1,np.nan):
+            with self.assertRaises(ValueError):m.rank([[0]],damping=damping)
+        with self.assertRaises(ValueError):m.select(['x'],[1],[[0]],budget=True)
+
+
+
+
+class ArticleExamples(unittest.TestCase):
+ def test_displayed_computations(self):
+  r=m.demo()
+  if name=='summarization':
+   self.assertEqual(r['summary']['source_order'],[0,2]);self.assertEqual(r['summary']['used_tokens'],12)
+   self.assertAlmostEqual(r['rouge1']['f1'],7/12);self.assertAlmostEqual(r['negation_example']['rouge1']['f1'],12/13)
+   self.assertEqual([len(m.tokens(x)) for x in r['sentences']],[6,8,6,7,9])
+  elif name=='question_answering':
+   for depth,recall,accuracy,coverage in [('depth1',.5,2/3,1/3),('depth2',1.,1.,2/3)]:
+    out=r[depth];self.assertEqual(out['support_recall'],recall);self.assertEqual(out['accuracy'],accuracy);self.assertEqual(out['coverage'],coverage);self.assertEqual(out['accuracy_when_answered'],1)
+    for row in out['rows']:
+     for e in row['prediction']['evidence']:
+      text=next(d['text'] for d in r['documents'] if d['id']==e['document_id'])
+      self.assertTrue(0<=e['start']<e['end']<=len(text));self.assertEqual(text[e['start']:e['end']],e['quote']);self.assertEqual(e['end']-e['start'],len(e['quote']))
+  elif name=='reading_comprehension':
+   h=r['hand'];self.assertAlmostEqual(h['partition'],16);self.assertAlmostEqual(h['independent_illegal_mass'],11/18);self.assertAlmostEqual(h['gold_loss'],math.log(4))
+   self.assertEqual(r['answer']['character_span'],[23,28]);self.assertEqual(r['answer']['answer'],'Cedar');self.assertEqual(r['null_case']['status'],'abstained')
+   self.assertAlmostEqual(r['answer']['span_probability'],.842785,delta=5e-7);self.assertAlmostEqual(r['null_case']['null_probability'],.891835,delta=5e-7)
+  else:
+   expected={'rule_and_fact':(48,48,0),'converse':(96,48,48),'explicit_negation':(128,0,128),'role_reversal':(128,64,64),'no_existential_import':(144,80,64),'inconsistent_premise':(0,0,0)}
+   for key,counts in expected.items():self.assertEqual(tuple(r['cases'][key][k] for k in ['premise_worlds','supporting_worlds','refuting_worlds']),counts)
+ def test_exercise_arithmetic_and_edge_cases(self):
+  if name=='summarization':
+   w=np.array([[0,1,1],[1,0,0],[1,0,0]],float);r=m.rank(w)
+   np.testing.assert_allclose(r['scores'],[18/37,19/74,19/74],atol=1e-9,rtol=0)
+   self.assertAlmostEqual(18/37,.05+.85*(1-18/37));f=m.rouge1('Public visits would happen on Tuesday.','No public visits would happen on Tuesday.')
+   self.assertEqual(f['precision'],1);self.assertEqual(f['recall'],6/7);self.assertEqual(f['f1'],12/13)
+  elif name=='question_answering':
+   s=m.index([dict(id='a',text='River Hall is in Cedar.'),dict(id='b',text='River Hall is in Pine.')]);r=m.answer(s,'Where is River Hall?',2)
+   self.assertEqual(r['status'],'conflicting_evidence');self.assertIsNone(r['answer'])
+   ex=[dict(question='Where is River Hall?',answers=['Cedar'],support_ids=['a'])]+[dict(question='Where is Unknown?',answers=['Place'],support_ids=['missing']) for _ in range(9)]
+   r=m.evaluate(m.index([dict(id='a',text='River Hall is in Cedar.')]),ex,1);self.assertEqual(r['coverage'],.1);self.assertEqual(r['accuracy_when_answered'],1)
+  elif name=='reading_comprehension':
+   # Two tokens and L=2 provide exactly three legal zero-score spans.
+   d=m.distribution([0.,0.],[0.,0.],1.,max_length=2);self.assertEqual(len(d['spans']),4)
+   self.assertGreater(sum(d['probabilities'][1:]),d['probabilities'][0]);self.assertEqual(m.decode('Ada Bo',[0.,0.],[0.,0.],null_score=1,max_length=2)['status'],'abstained')
+   # Four one-token spans plus NULL give mass .2 each.
+   a=np.zeros(4);b=a.copy();loss=m.loss_grad(a,b,0.,[(0,0),(1,1)],max_length=1)
+   self.assertAlmostEqual(loss['loss'],-math.log(.4));self.assertLess(-math.log(.4),-math.log(.2))
+  else:
+   p=('atom','follows','Ada','Bo');h=('atom','follows','Bo','Ada');negative=('all','x',('not',('atom','follows','$x','Ada')))
+   r=m.infer([p,negative],h);self.assertEqual(r['label'],'contradiction');self.assertGreater(r['premise_worlds'],0)
+   self.assertEqual({'entailment':'entailment','neutral':'non-entailment','contradiction':'non-entailment'}['neutral'],'non-entailment')
+
+class PublicationChecks(unittest.TestCase):
+    def test_complete_program_and_bilingual_equations(self):
+        en,zh=read('en'),read('zh')
+        self.assertEqual(program(en),program(zh));self.assertEqual(program(en),(FOLDER/'example.py').read_text())
+        self.assertEqual(len(program(en).splitlines()),CODE_LINES)
+        equations=[re.findall(r'^\$\$\n(.*?)\n\$\$$',x,re.S|re.M) for x in (en,zh)]
+        self.assertEqual(*equations);self.assertEqual(len(equations[0]),FORMULAS)
+    def test_identity_anchors_answers_and_real_internal_links(self):
+        for locale in ('en','zh'):
+            text=read(locale);data=front(text)
+            self.assertEqual(data['review'],'checked');self.assertEqual(data['locale'],locale)
+            self.assertEqual(data['topic'],TOPIC);self.assertEqual(data['kind'],KIND)
+            self.assertEqual(re.findall(r'<h2 id="([^"]+)">',text),['intuition','theory','implementation','limitations','exercises','research'])
+            self.assertEqual(text.count('**Answer:**' if locale=='en' else '<strong>答案：</strong>'),4)
+            prose=re.sub(r'```.*?```','',text,flags=re.S)
+            for target in re.findall(r'\]\(/'+locale+r'/wiki/([^/]+)/\)',prose):
+                self.assertTrue((ROOT/f'src/content/articles/{locale}/{target}.mdx').exists(),target)
+    def test_metadata_guides_aliases_and_reference_targets(self):
+        meta=json.loads((FOLDER/'metadata.json').read_text())[TOPIC]
+        guide=json.loads((ROOT/'src/data/topic-guides.json').read_text())[TOPIC]
+        aliases=json.loads((ROOT/'src/data/aliases.json').read_text())[TOPIC]
+        self.assertEqual(aliases,meta['aliases']);self.assertEqual(guide['objectives'],meta['objectives'])
+        sources=[s['id'] for s in meta['sources']];self.assertEqual(guide['sources'],sources);self.assertEqual(guide['level'],front(read('en'))['level'])
+        for locale in ('en','zh'):
+            text=read(locale);self.assertEqual(front(text)['sources'],sources)
+            body=re.sub(r'```.*?```','',text,flags=re.S);body=re.sub(r'`[^`]*`','',body)
+            refs=dict(re.findall(r'^\[([^\]]+)\]: (https://\S+)',body,re.M))
+            used=set(re.findall(r'\[[^\]\n]+\]\[([^\]\n]+)\]',body))
+            self.assertEqual(set(refs),used);self.assertEqual(set(refs.values()),{s['url'] for s in meta['sources']})
+    def test_recorded_output_is_reproduced(self):
+        equivalent(self,m.demo(),json.loads((FOLDER/'example.stdout.txt').read_text()))
+    def test_frozen_files_and_final_review_bindings(self):
+        hashes=json.loads((FOLDER/'sha256.json').read_text());self.assertEqual(len(hashes),6)
+        for name,digest in hashes.items():self.assertEqual(hashlib.sha256((FOLDER/name).read_bytes()).hexdigest(),digest,name)
+        self.assertEqual((FOLDER/Path(__file__).name).read_bytes(),Path(__file__).read_bytes())
+        review=json.loads((ROOT/'src/data/reviews.json').read_text())[TOPIC]
+        self.assertEqual(review['kind'],'ai-technical-check')
+        self.assertEqual({s['source'] for s in review['sourceChecks']},set(front(read('en'))['sources']))
+        for locale in ('en','zh'):
+            self.assertEqual((FOLDER/f'{locale}.mdx').read_text(),read(locale))
+            self.assertEqual(review['files'][locale],hashlib.sha256(read(locale).encode()).hexdigest())
+        self.assertEqual(len(review['dependencies']),5)
+        for name,digest in review['dependencies'].items():self.assertEqual(hashlib.sha256((ROOT/name).read_bytes()).hexdigest(),digest,name)
+    def test_responsive_figures_use_the_actual_program(self):
+        import xml.etree.ElementTree as ET
+        folder=ROOT/'public/examples/nlp'/TOPIC;data=json.loads((folder/'data.json').read_text())
+        self.assertEqual(data['programSHA256'],hashlib.sha256(program(read('en')).encode()).hexdigest())
+        equivalent(self,data['result'],m.demo())
+        for locale in ('en','zh'):
+            text=read(locale);self.assertEqual(text.count('<figure data-nlp-task-figure='),1)
+            for suffix in ('','-mobile'):
+                name=f'/examples/nlp/{TOPIC}/{locale}{suffix}.svg';self.assertIn(name,text)
+                svg=ET.parse(ROOT/'public'/name.lstrip('/')).getroot();self.assertEqual(svg.attrib['role'],'img')
+                for tag in ('title','desc'):self.assertTrue(svg.find('{http://www.w3.org/2000/svg}'+tag).text)
+
+
+
+if __name__=='__main__':unittest.main()
