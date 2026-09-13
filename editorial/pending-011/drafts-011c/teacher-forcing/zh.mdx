@@ -1,0 +1,236 @@
+---
+{"topic":"teacher-forcing","locale":"zh","title":"教师强制：训练时该给模型哪一段答案","description":"正确移位目标、屏蔽补齐位置，并区分真实前缀与循环梯度截断。","kind":"concept","level":"intermediate","sources":["sequence-sutskever-2014-v3-scoped","sequence-bengio-2015-scheduled-scoped"],"version":1,"review":"written"}
+---
+
+<h2 id="intuition">上一题的答案可以输入，正在预测的答案不能提前给</h2>
+
+考虑一个虚构目标序列`0 1 0`。预测第二个符号时，训练样本可以提供第一个真实符号`0`，却不能把第二个符号`1`放进这次预测的输入。<strong>教师强制（teacher forcing）</strong>指训练时用已经观察到的较早目标词元作为解码前缀。生成时没有这些目标答案，解码器便要使用自己的输出。
+
+这个例子的输入是`BOS 0 1 0`，监督目标是`0 1 0 EOS`。BOS启动解码，EOS是模型用来结束序列的输出。因此有四项预测损失，而不是三项。只学会词、没学会何时停止，还没有学到完整的序列分布。这样的移位来自神经序列学习使用的条件概率分解。[条件生成，第2节][seq]
+
+实现里有三件独立的事：前缀词元从哪里来、哪些位置计入损失、梯度沿隐藏状态向前传多远。教师强制规定第一件事；它不意味着错误处理补齐位置、偷看未来答案，或每预测一个词就截断隐藏状态梯度。
+
+<h2 id="theory">计算完整观测序列的似然</h2>
+
+设目标含T个内容词元，令y0=BOS、y(T+1)=EOS，x表示可能存在的源输入。链式法则给出：
+
+$$
+P_\theta(y_1,\ldots,y_T,\mathrm{EOS}\mid x)=\prod_{t=1}^{T+1}P_\theta(y_t\mid y_{<t},x).
+$$
+
+计算这条训练序列的概率时，右侧条件就是它实际出现的前缀。若换成抽样得到的前缀，却仍保留原来的下一词标签，通常已经换了目标函数。Bengio等人明确讨论了训练与推断的区别，并提出scheduled sampling；这一改进提案与普通似然的定义应分开理解。[训练与前缀选择，第2.2—2.4节][scheduled]
+
+对于补齐后的批次，布尔掩码m在真实目标位置为1，包括EOS；在补齐位置为0。设有效位置总数为N，按词元平均的负对数似然为：
+
+$$
+N=\sum_{n,t}m_{nt},\qquad \mathcal L=-\frac1N\sum_{n,t}m_{nt}\log P_\theta(y_{nt}\mid y_{n,<t},x_n).
+$$
+
+补齐不能制造监督词元，也不能扩大分母N。内容为空的序列仍有一个有效目标EOS。先把每句损失除以各自长度、再平均，与上述按词元平均有不同的权重：
+
+$$
+\frac{\sum_n\ell_n}{\sum_n N_n}\ne\frac1B\sum_n\frac{\ell_n}{N_n}\quad\text{in general}.
+$$
+
+其中ell-n是该句累加负对数似然，N-n包含EOS，B为句数。两句若分别有3和1个有效词元，则它们各自的词元平均损失在总平均中占3/4和1/4。应有意识地选择归约方式，报告指标时保持口径一致。
+
+程序使用小型无条件tanh RNN。E是5×H输入嵌入矩阵，W为H×H，V为3×H，b和c是偏置。输入ID包括BOS与PAD，三个输出类别则是两个内容符号及EOS。隐藏状态从零开始：
+
+$$
+h_t=\tanh(E_{u_t}+Wh_{t-1}+b),\quad z_t=Vh_t+c,\quad p_t=\operatorname{softmax}(z_t),\quad u_t=y_{t-1}.
+$$
+
+有效词元处，softmax与交叉熵的梯度为dz=(p−onehot)/N。隐藏状态还会收到后续损失的导数贡献：
+
+$$
+dz_t=(p_t-e_{y_t})/N,\qquad da_t=(V^Tdz_t+W^Tda_{t+1})\odot(1-h_t^2).
+$$
+
+最后一步的后续梯度为零；更早位置的W转置项通常不为零，即使输入词元都是固定观测。去掉这一项会改变梯度。下面的`detach_history`选项故意删除该项作为对照；此时返回的是截断梯度，不是完整显示损失的导数。
+
+正确的似然训练与生成时可能出现的分布偏移并不矛盾。若Q是完整序列上的规范概率分布，则数据期望负对数似然满足：
+
+$$
+\mathbb E_{Y\sim P}[-\log Q(Y)]=H(P)+D_{\mathrm{KL}}(P\|Q).
+$$
+
+这个等式要求相应期望有定义；若Q把可能出现的数据序列赋予零概率，允许损失为无穷大。它不保证有限模型、数据集或优化器能恢复P，也不保证真实前缀上的低损失就能换来良好的自由生成。
+
+<h2 id="implementation">让移位和梯度都能检查</h2>
+
+下面是完整原创程序，环境为Python 3.12、NumPy 1.26.4。训练数据只有两条虚构序列`0 1 0`和`1 0 1`。隐藏维度H=3，种子7，学习率0.2，执行400次梯度更新。这是训练过程演示，不是语言基准，也没有复现论文中的LSTM。
+
+```python
+"""Original NumPy RNN: shifted teacher inputs, masked token NLL and full BPTT.
+
+Tokens 0/1 are invented symbols; EOS=2, BOS=3 and PAD=4. This is a
+small unconditional language model, not a reproduction of a translation model.
+"""
+import json
+import numpy as np
+
+EOS, BOS, PAD = 2, 3, 4
+
+
+def integer(value, low, high):
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)) or not low <= value <= high:
+        raise ValueError(f'Expected an integer in [{low}, {high}]')
+    return int(value)
+
+
+def initialize(hidden=3, seed=7):
+    hidden = integer(hidden, 1, 16)
+    rng = np.random.default_rng(integer(seed, 0, 2**32-1))
+    return dict(E=rng.normal(0, .25, (5, hidden)), W=rng.normal(0, .25, (hidden, hidden)),
+                V=rng.normal(0, .25, (3, hidden)), b=np.zeros(hidden), c=np.zeros(3))
+
+
+def parameters(p):
+    if set(p) != {'E', 'W', 'V', 'b', 'c'}:
+        raise ValueError('Expected E, W, V, b and c')
+    p = {k: np.asarray(v, dtype=float) for k, v in p.items()}
+    if p['b'].ndim != 1:
+        raise ValueError('b must be a vector')
+    h = integer(len(p['b']), 1, 16)
+    shapes = dict(E=(5,h), W=(h,h), V=(3,h), b=(h,), c=(3,))
+    if any(p[k].shape != shape or not np.isfinite(p[k]).all() or (abs(p[k]) > 100).any()
+           for k, shape in shapes.items()):
+        raise ValueError('Invalid shape, nonfinite parameter or magnitude above 100')
+    return p
+
+
+def pack(sequences, pad_to=None):
+    integer(len(sequences), 1, 32)
+    sequences = [list(s) for s in sequences]
+    for s in sequences:
+        integer(len(s), 0, 63)
+        for token in s:
+            integer(token, 0, 1)
+    width = max(len(s)+1 for s in sequences)
+    width = width if pad_to is None else integer(pad_to, width, 64)
+    x = np.full((len(sequences), width), PAD, dtype=int)
+    y = np.full_like(x, -1)
+    mask = np.zeros(x.shape, dtype=bool)
+    for row, s in enumerate(sequences):
+        n = len(s)+1
+        x[row,:n], y[row,:n], mask[row,:n] = [BOS]+s, s+[EOS], True
+    return x, y, mask
+
+
+def batch(x, y, mask):
+    x, y, mask = np.asarray(x), np.asarray(y), np.asarray(mask)
+    if x.ndim != 2 or x.shape != y.shape or x.shape != mask.shape:
+        raise ValueError('Batch arrays must have the same two-dimensional shape')
+    integer(x.shape[0], 1, 32); integer(x.shape[1], 1, 64)
+    if x.dtype.kind not in 'iu' or y.dtype.kind not in 'iu' or mask.dtype.kind != 'b':
+        raise ValueError('Integer tokens and a boolean mask are required')
+    for a, b, m in zip(x, y, mask):
+        n = int(m.sum())
+        if n < 1 or not m[:n].all() or m[n:].any():
+            raise ValueError('Only nonempty contiguous valid prefixes are supported')
+        if a[0] != BOS or b[n-1] != EOS or ((b[:n-1]<0)|(b[:n-1]>1)).any():
+            raise ValueError('Use BOS, content symbols and one final EOS')
+        if not np.array_equal(a[1:n], b[:n-1]) or (a[n:] != PAD).any() or (b[n:] != -1).any():
+            raise ValueError('Inputs must be shifted targets followed by padding')
+    return x, y, mask
+
+
+def logsoftmax(logits):
+    shifted = logits - np.max(logits)
+    return shifted - np.log(np.exp(shifted).sum())
+
+
+def loss_grad(p, x, y, mask, detach_history=False):
+    """Token-mean loss; detach_history is an intentionally truncated-gradient control."""
+    p = parameters(p); x, y, mask = batch(x, y, mask)
+    if not isinstance(detach_history, bool):
+        raise ValueError('detach_history must be boolean')
+    grad = {k: np.zeros_like(v) for k,v in p.items()}
+    probs = np.zeros((*x.shape, 3)); total = int(mask.sum()); loss = 0.
+    for row in range(len(x)):
+        states = [np.zeros(len(p['b']))]
+        n = int(mask[row].sum())
+        for t in range(n):
+            h = np.tanh(p['E'][x[row,t]] + p['W'] @ states[-1] + p['b'])
+            lp = logsoftmax(p['V'] @ h + p['c'])
+            probs[row,t] = np.exp(lp); loss -= lp[y[row,t]]
+            states.append(h)
+        carry = np.zeros(len(p['b']))
+        for t in range(n-1, -1, -1):
+            dz = probs[row,t].copy(); dz[y[row,t]] -= 1; dz /= total
+            grad['V'] += np.outer(dz, states[t+1]); grad['c'] += dz
+            dh = p['V'].T @ dz + carry
+            da = dh * (1-states[t+1]**2)
+            grad['E'][x[row,t]] += da; grad['W'] += np.outer(da, states[t]); grad['b'] += da
+            carry = np.zeros_like(carry) if detach_history else p['W'].T @ da
+    return float(loss/total), grad, probs
+
+
+def generate(p, max_steps=16):
+    """Greedy decoding; the cap returns a truncated prefix, never a fabricated EOS."""
+    p = parameters(p); max_steps = integer(max_steps, 1, 64)
+    h = np.zeros(len(p['b'])); token = BOS; output = []; logp = 0.
+    for _ in range(max_steps):
+        h = np.tanh(p['E'][token] + p['W'] @ h + p['b'])
+        lp = logsoftmax(p['V'] @ h + p['c']); token = int(np.argmax(lp))
+        output.append(token); logp += float(lp[token])
+        if token == EOS:
+            return dict(tokens=output, terminated=True, log_probability=logp)
+    return dict(tokens=output, terminated=False, log_probability=logp)
+
+
+def demo():
+    p = initialize(); x,y,m = pack([[0,1,0], [1,0,1]])
+    before, full, _ = loss_grad(p,x,y,m)
+    _, truncated, _ = loss_grad(p,x,y,m,detach_history=True)
+    difference = float(np.linalg.norm(full['E']-truncated['E']))
+    for _ in range(400):
+        _,g,_ = loss_grad(p,x,y,m)
+        p = {k:v-.2*g[k] for k,v in p.items()}
+    after,_,_ = loss_grad(p,x,y,m)
+    return dict(symbols={'EOS':EOS,'BOS':BOS,'PAD':PAD}, teacher_inputs=x.tolist(),
+                targets=y.tolist(), valid_tokens=int(m.sum()), initial_token_nll=before,
+                final_token_nll=after, full_vs_detached_embedding_gradient_l2=difference,
+                greedy=generate(p), steps=400, seed=7)
+
+
+if __name__ == '__main__':
+    print(json.dumps(demo(), indent=2, allow_nan=False))
+```
+
+初始词元NLL为1.090521，最终为0.205453。贪心解码输出`1 0 1 EOS`，完整序列对数概率为−0.820675。初始化时，完整与截断嵌入梯度的L2距离为0.018125，尽管两者前向概率及损失完全一样。
+
+配套检查对每个参数做数值微分，修改未来标签以核对较早预测不变，并增加补齐长度以核对损失和梯度不变。它们针对不同故障：目标泄漏、归一化错误和反向传播错误，不能只靠“训练损失下降”来判断。
+
+若批大小为B、补齐宽度T、隐藏维度H、输出词表V，循环计算量与有效词元数乘H²+VH成正比。实现存储B×T×V概率数组及单句隐藏状态，另有参数和梯度。教学上限为B≤32、含EOS的T≤64、H≤16；这些数值便于检查计算，不是生产规模建议。
+
+<h2 id="limitations">还要看模型离开答案前缀后怎么生成</h2>
+
+用正确移位的真实前缀测留出似然，再用实际解码策略单独测生成效果。除词元损失外，记录EOS失败、重复输出、任务正确性及长度上限。到达上限得到的是未完成前缀；事后添上EOS，会制造模型没有选择的事件。即使EOS抽样概率为正，也不能保证贪心解码会选到它。
+
+本程序只允许尾部连续补齐；打包或交错序列需要不同的状态和掩码约定。它使用普通梯度下降，没有批计算优化、梯度裁剪或注意力。这些工程选择不改变真实前缀与梯度传播的区别。循环导数可接着读[时间反向传播](/zh/wiki/bptt/)，有源条件的架构见[编码器—解码器](/zh/wiki/encoder-decoder/)。
+
+<h2 id="exercises">换优化器之前，先找出错误在哪</h2>
+
+1. 目标为`1 0`，写出有效输入与标签。损失有几项？
+
+<strong>答案：</strong>输入`BOS 1 0`，标签`1 0 EOS`，共三项。若第一步输入`1`，就提前给出了当前答案，而不是前一个符号。
+
+2. 两句分别有3和1个有效词元，各自平均损失为2和6。比较按词元平均与按句平均。
+
+<strong>答案：</strong>按词元平均为(3×2+1×6)/4=3；按句平均为(2+6)/2=4。区别来自权重，不是浮点误差。
+
+3. 教师强制是否要求每一步之后把循环梯度的传递项清零？
+
+<strong>答案：</strong>不要求。即使输入全部是观测词元，隐藏状态仍影响后续预测。清零会删除这些导数路径；程序的两种梯度模式给出了数值反例。
+
+4. 模型的验证NLL下降，但贪心输出到达上限仍不产生EOS。能否把截断字符串算作成功的完整生成？
+
+<strong>答案：</strong>不能。保留结束标记为false并报告失败。似然与自由解码回答不同问题，选择改进方法前应分别测量。
+
+<h2 id="research">把训练目标与采样规则分开读</h2>
+
+Sutskever、Vinyals与Le的序列学习论文提供条件生成背景。Bengio等人解释了前缀来源的改变及一种应对方法。本篇的具体损失、梯度和二元例子来自自己的小程序，没有复现论文的基准成绩或scheduled sampling改进幅度。
+
+[seq]: https://arxiv.org/abs/1409.3215v3
+[scheduled]: https://proceedings.neurips.cc/paper/2015/file/e995f98d56967d946471af29d7bf99f1-Paper.pdf

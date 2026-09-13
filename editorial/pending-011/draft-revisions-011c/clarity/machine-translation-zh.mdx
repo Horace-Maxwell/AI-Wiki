@@ -1,0 +1,210 @@
+---
+{"topic":"machine-translation","locale":"zh","title":"机器翻译：词能对上，只完成了一部分工作","description":"明确翻译需求，推导词汇对齐模型，并区分似然、解码与翻译质量。","kind":"engineering","level":"intermediate","sources":["translation-brown-1993-model1-scoped","translation-papineni-2002-bleu-scoped","sequence-sutskever-2014-v3-scoped"],"version":1,"review":"written"}
+---
+
+<h2 id="intuition">词典可以保住名词，却改掉整条指令</h2>
+
+设想一家商店要翻译一条虚构配送通知：“快递员不得把包裹放在门外。”系统即使保留了名词，只要漏掉“不得”，就改变了指令；换用另一种自然说法，却可能完整保留原意。任务是在特定风格和领域要求下，用目标语言传达源文含义，而不只是增加共有词汇。
+
+先设不需要学习的基线：完整通知精确匹配时复用已批准译文，用已批准术语表约束用词，未匹配内容交给合格译者。测量覆盖率和处理时间。学习系统应在新通知上改善这一流程，同时保住否定、数字、名称及规定术语。可接受错误率取决于用途；产品标签与辅助浏览文本需要不同的复核策略。
+
+把三个部分分开。翻译模型给候选输出评分，解码器在候选中搜索，评测流程判断输出是否满足任务。模型分数更高不自动等于翻译更好，近似解码器也可能找不到模型评分最高的候选。
+
+<h2 id="theory">词汇对齐模型知道什么，又看不到什么</h2>
+
+一种解码目标是给定源文x，寻找概率最高的完整输出：
+
+$$
+\hat y=\operatorname*{arg\,max}_{y}P_\theta(y\mid x).
+$$
+
+优化对象是序列，也包括其长度；这与在每个源词位置独立选最可能的译词不同。神经序列模型可以把条件概率分解到逐步生成的目标词元上，并学习EOS结束决定。[条件序列模型，第2节][seq]
+
+先检查一个更简单的组件：IBM Model 1。设源句长L，在第0位置插入NULL，目标长度M已给定。词汇表T为每个源词类型指定一个目标词分布。每个目标位置j独立、均匀地从L+1个源位置选择对齐位置a-j，再发出目标词：
+
+$$
+P(y,a\mid x,M)=(L+1)^{-M}\prod_{j=1}^{M}T_{x_{a_j},y_j}.
+$$
+
+因为不同目标位置的选择可以分解，对所有对齐求和仍可高效计算：
+
+$$
+P(y\mid x,M)=\prod_{j=1}^{M}\frac{\sum_{i=0}^{L}T_{x_i,y_j}}{L+1}.
+$$
+
+这是以长度为条件的Model 1词汇/对齐组件。Brown等人描述了均匀对齐、NULL词及高效边缘化；其推导曾暂用一个常数长度因子。本程序则明确条件化M，没有拟合输出长度上的规范分布。[Model 1，第4.1节，印刷270—272页][model1]
+
+拟合时，用贝叶斯规则计算源位置i对目标词元j的后验责任：
+
+$$
+q_{ji}=\frac{T_{x_i,y_j}}{\sum_{k=0}^{L}T_{x_k,y_j}}.
+$$
+
+把这些分数计数累加到平行训练对上。下文E表示含NULL的源词表大小，V表示目标词表大小；C为E×V矩阵，M步对每行归一化：
+
+$$
+C_{ef}=\sum_{(x,y)}\sum_{j=1}^{M}\sum_{i=0}^{L}\mathbf1[x_i=e,y_j=f]q_{ji},\qquad
+T'_{ef}=\frac{C_{ef}}{\sum_v C_{ev}}.
+$$
+
+重复的词对应重复的位置。源为`[1,1]`、目标为`[0,1]`，词汇行为`[[.5,.5],[.8,.2],[.1,.9]]`时，目标0的责任为[5/21,8/21,8/21]，源ID 1的两次出现都要贡献计数。目标1的责任为[5/9,2/9,2/9]。两个目标边缘概率分别为0.7、0.3，序列概率为0.21。一次M步后，NULL行变为[3/10,7/10]，源1行变为[12/19,7/19]。
+
+未出现的源词类型没有期望计数，程序保留它原来的行。若所有源位置对某个观测目标都给零概率，程序报错，而不是用epsilon掩盖问题。正值初始化可避免许多意外的零概率排除。EM的训练似然不应在舍入误差以外下降，但平坦的目标可能让多个参数设置无法区分。单调轨迹不证明词典唯一，也不证明对齐有意义。
+
+<h2 id="implementation">拟合这个组件，再暴露它缺失的词序</h2>
+
+下面的完整原创NumPy程序使用虚构平行符号对。源ID 1、2分别代表`apple`和`pear`，目标ID 0、1分别代表`苹果`和`梨`；NULL独占一行。实验拟合词汇概率，不是句子翻译器。运行环境为Python 3.12、NumPy 1.26.4。
+
+```python
+"""Original IBM Model 1 component, conditioned on the output length.
+
+No length distribution or language model is fitted. This lexical alignment
+component cannot distinguish output permutations and is not a full translator.
+Source ID 0 is NULL and is inserted once by this implementation.
+"""
+import itertools
+import json
+import math
+import numpy as np
+
+
+def integer(x, low, high):
+    if isinstance(x,(bool,np.bool_)) or not isinstance(x,(int,np.integer)) or not low<=x<=high:
+        raise ValueError(f'Expected integer in [{low},{high}]')
+    return int(x)
+
+
+def table(value):
+    t=np.asarray(value,dtype=float)
+    if t.ndim!=2 or not 1<=t.shape[0]<=64 or not 1<=t.shape[1]<=64:
+        raise ValueError('Use a 1..64 by 1..64 lexical table, including NULL')
+    if not np.isfinite(t).all() or (t<0).any() or not np.allclose(t.sum(1),1,rtol=0,atol=1e-12):
+        raise ValueError('Each lexical row must be a probability distribution')
+    return t
+
+
+def sentence(source,target,t):
+    source=list(source);target=list(target)
+    integer(len(source),0,32);integer(len(target),0,32)
+    for token in source:integer(token,1,len(t)-1)
+    for token in target:integer(token,0,t.shape[1]-1)
+    return [0]+source,target
+
+
+def posterior(source,target,t):
+    """Position responsibilities q[j,i] and log P(target | source, length)."""
+    t=table(t);source,target=sentence(source,target,t)
+    weights=t[np.asarray(source)][...,target].T
+    denom=weights.sum(1)
+    if (denom==0).any():
+        raise ValueError('An observed target has zero probability under every source position')
+    q=weights/denom[:,None]
+    return q,float(np.log(denom/len(source)).sum())
+
+
+def expectation(pairs,t):
+    t=table(t);pairs=list(pairs);integer(len(pairs),1,64)
+    counts=np.zeros_like(t);ll=0.
+    for source,target in pairs:
+        source,target=sentence(source,target,t)
+        q,value=posterior(source[1:],target,t);ll+=value
+        for j,word in enumerate(target):
+            # Repeated source IDs occupy different alignment positions.
+            np.add.at(counts[:,word],source,q[j])
+    return counts,ll
+
+
+def fit(pairs,initial,steps=40):
+    t=table(initial).copy();pairs=list(pairs);integer(steps,0,500)
+    _,ll=expectation(pairs,t);trace=[ll]
+    for _ in range(steps):
+        expected,_=expectation(pairs,t);denom=expected.sum(1,keepdims=True)
+        t=np.divide(expected,denom,out=t.copy(),where=denom>0)
+        _,value=expectation(pairs,t)
+        if value<trace[-1]-1e-10*(1+abs(trace[-1])):
+            raise ArithmeticError('EM likelihood decreased beyond rounding tolerance')
+        trace.append(value)
+    return t,np.asarray(trace)
+
+
+def enumerate_alignments(source,target,t):
+    """Independent exponential reference, limited to 4096 alignments."""
+    t=table(t);source,target=sentence(source,target,t)
+    if len(source)**len(target)>4096:
+        raise ValueError('Enumeration is limited to 4096 alignments')
+    total=0.;expected=np.zeros((len(target),len(source)))
+    for alignment in itertools.product(range(len(source)),repeat=len(target)):
+        mass=1.
+        for j,i in enumerate(alignment):mass*=t[source[i],target[j]]/len(source)
+        total+=mass
+        for j,i in enumerate(alignment):expected[j,i]+=mass
+    if total==0:
+        raise ValueError('No positive-probability alignment')
+    return total,expected/total
+
+
+def demo():
+    # Invented aligned training pairs: source IDs apple=1, pear=2;
+    # target IDs 苹果=0, 梨=1. No held-out translation-quality claim.
+    pairs=[([1],[0]),([1,1],[0,0]),([2],[1]),([2,2],[1,1]),([1,2],[0,1])]
+    initial=np.full((3,2),.5);learned,trace=fit(pairs,initial)
+    hand=np.array([[.5,.5],[.8,.2],[.1,.9]])
+    q,lp=posterior([1,1],[0,1],hand)
+    marginal,_=enumerate_alignments([1,1],[0,1],hand)
+    _,forward=posterior([1,2],[0,1],learned)
+    _,reverse=posterior([1,2],[1,0],learned)
+    return dict(lexical_table=learned.tolist(), log_likelihood=trace.tolist(),
+        hand_responsibilities=q.tolist(), hand_probability=math.exp(lp),
+        enumerated_probability=marginal,
+        output_order_log_probabilities=[forward,reverse], steps=40,
+        conditions='Output length is given; NULL included; invented training data only')
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+40轮EM之后，已观察的水果词行强烈偏向对应目标词，NULL保持[0.5,0.5]。但给定源`[1,2]`，目标顺序`[0,1]`与`[1,0]`的对数概率都为−1.386294。乘法满足交换律，因此换目标词顺序不能改变这个模型的分数。增加训练无法修复模型本身的不变性。
+
+检查独立穷举对齐，在固定长度下遍历所有短目标序列验证归一化，并核对重复位置计数与手算更新。正常E步每句时间为O(M(L+1))；每次M步还要归一化E×V计数。实现存储该表及单句责任。指数级穷举只是最多4,096个对齐的小参照，不是训练算法。词汇维度上限64、句长上限32、训练对上限64。
+
+真实系统还要说明外围流程：收集合适且可使用的平行文本，确认语言/领域和句子对齐，在拟合词表前按文档划分数据，用训练部分拟合，在验证部分选择解码与术语约束，再检查冻结测试集。记录源/目标分词、模型版本、长度限制、延迟、单位处理成本及需要复核的比例。基线必须在同一批测试材料上测量。
+
+<h2 id="limitations">给翻译打分之后，还要检查分数漏掉了什么</h2>
+
+BLEU在语料层面汇总候选n-gram与参考译文的截断匹配计数，再把修正精确率p-n与简短惩罚组合。设正权重之和为1，候选总长c>0，有效参考总长为r：
+
+$$
+\mathrm{BLEU}=\exp\!\left(\min(0,1-r/c)+\sum_{n=1}^{N}w_n\log p_n\right).
+$$
+
+原始基线取N=4、等权重；r累加每句最近的参考长度。不做平滑时，任一精确率为零则得分为零；空候选需明确约定。语料BLEU不是句子BLEU的算术平均，也不是译对句子的百分比。[指标定义，第2.1—2.3节][bleu]
+
+比较时记录精确测试集、参考译文、切分、大小写、平滑及分数尺度。另行检查影响含义的错误：大量短语重合，也可能掩盖一个有害的否定词遗漏。程序没有计算BLEU或宣称行业成绩，它输出的是词汇对齐组件实验。
+
+Model 1缺少目标词序，也不能用上下文区分词义。更丰富的序列模型使用另一种假设空间，但仍需罕见术语、领域变化及受约束内容的证据。相似源句和测试句可能通过重复文档造成泄漏。保留文档级划分，并按类别分析错误，而不只看总体平均。比较两套系统时，在同一批源文上做配对判断，有助于看出改善是否发生在流程真正关心的样本上。
+
+<h2 id="exercises">判断数字变好是否解决了任务</h2>
+
+1. 为什么Model 1组件可能给两种目标词序相同的分数？
+
+<strong>答案：</strong>其边缘似然是与位置无关的词项之积。交换这些项，乘积不变；模型没有可学习的目标词序机制。
+
+2. 手算例子中，源ID 1对目标0的总责任是多少？
+
+<strong>答案：</strong>8/21+8/21=16/21。两个源位置虽然有相同词ID，却都是可能的对齐位置；去重会改变模型。
+
+3. 一个源词在语料中没有任何期望计数，保留它的旧词汇行是否意味着找到了正确翻译？
+
+<strong>答案：</strong>不意味着。数据没有识别这一行。保留旧值是显式实现约定，不是学到的证据；应增加合适数据或报告不确定性。
+
+4. 两套系统的BLEU不同，但其中一套使用了不同参考译文与分词。能直接按较大分数决定上线哪套吗？
+
+<strong>答案：</strong>不能。先在相同、明确的协议下评测两者，再比较业务错误类别、复核负担与成本。不可比条件下的指标差异不能隔离模型质量。
+
+<h2 id="research">沿着一个组件看完整翻译流程</h2>
+
+Brown等人提供这里检查的词汇对齐模型；Sutskever等人提供带学习式生成与终止的条件序列学习表述；Papineni等人给出BLEU定义。这些是不同贡献，不能互相当作翻译能力指标。本篇没有复现其论文基准成绩；数值证据只涉及原创的小词汇实验。
+
+[model1]: https://aclanthology.org/J93-2003.pdf
+[bleu]: https://aclanthology.org/P02-1040.pdf
+[seq]: https://arxiv.org/abs/1409.3215v3

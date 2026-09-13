@@ -1,3 +1,17 @@
+# 011c四题八篇完整双语稿通过检查；下一步计算图和正式候选
+
+2026-09-12。machine-translation、seq2seq、teacher-forcing、exposure-bias完整稿在drafts-011c，包含四个原样完整程序、24组对应公式、16组解释练习及6项去重来源。直接执行MDX的69项检查、真实schema、MDX/KaTeX、literal-prose AST、别名及套话检查通过，精确输入/报告见checkpoint-011c-drafts.json。没有插图、正式候选或冻结，不能增加正式508主题/1,016正文；第11批仍8/50。
+
+先读source-evidence-011c-drafts.md。BLEU已补原论文第2.1—2.3节及物理第5页视觉核对，清单source-downloads-011c-bleu.json；旧“仅元数据”是历史状态。其余来源复用缓存，不再抓取。源对象共享一致，生产来源不改。
+
+当前证据：机器翻译和seq2seq用validation-clarified.json，其余两题validation.json；schema-final/prose-final/mdx-final/literal-final适用于当前八稿。解释BLEU截断和EOS终止概率时，已保留原四稿和原因于draft-revisions-011c/clarity；代码/公式/练习/元数据没改，受影响33项重跑。原型45项报告仍有效，但不能冒称正式页面验收。四题逐节双语/技术/可读性自查见source-evidence-011c-drafts.md；单AI作者，不是人工独立审校。
+
+下一步从真实MDX计算四题SVG：Model1责任/更新/顺序同分；seq2seq训练NLL、预测与停止；教师强制移位/mask/梯度差；暴露偏差恢复/周期/r改变目标。沿用已有Figure工具，绑定真实程序数据并检数字/几何/浏览器，再插图校验。随后隔离正式候选通过才冻结；不可重跑旧已应用出版器。15/15只是玩具训练拟合，长度4尚为练习，不得绘成已测泛化。
+
+私有工作分支codex/radiance-fields，原型备份基线be9c0711a9708fced431e6850b9659e7630c31c5。生产源码/数据/冻结/纠错未变，未重建或新开预览标签。main自动审批限制仍待用户明确答复，只备份工作分支，不绕过默认分支限制。
+
+---
+
 # 011c四个原型与限定研究完成；下一步四题双语正文
 
 2026-09-12。machine-translation、seq2seq、teacher-forcing、exposure-bias四个原创自包含NumPy程序在preflight-011c，45项独立检查与四份确定性JSON复算通过。证据checkpoint-011c-prototypes.json绑定程序/测试/输出/推导/研究SHA；新可复用脚本scripts/validate-sequence-prototypes.py要求新的报告路径，防止覆盖旧证据。当前还没有011c正文、插图、正式候选或冻结，不增加正式508主题/1,016正文；第11批仍8/50。
