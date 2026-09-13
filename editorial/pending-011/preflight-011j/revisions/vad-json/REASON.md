@@ -1,0 +1,1 @@
+The first VAD demo produced NumPy Boolean scalars in energy_mask, which JSON cannot serialize. Convert only the comparison result to built-in bool; no threshold, segmentation or numerical decision changed. Prior program and real failure retained. No tests had yet been run.

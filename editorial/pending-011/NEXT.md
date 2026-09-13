@@ -1,3 +1,21 @@
+# 011j三题研究及48项原型检查通过；下一步六篇双语正文
+
+2026-09-13。speaker-recognition、speaker-diarization、voice-activity-detection完成限定研究与三个原创程序：preflight-011j/speaker.py130行、diarization.py108行、vad.py117行。各16测试共48项，三份JSON复算一致；checkpoint-011j-prototypes.json绑定当前文件。没有011j MDX/元数据/图/候选/冻结，正式仍535主题/1070篇、音频12/25、第11批35/50。
+
+先读source-evidence-011j.md及preflight-011j/DERIVATIONS.md。缓存/private/tmp/aiwiki-speaker-vad-011j已取得五PDF、四公开仓库README/许可证和九源码文件；实际阅读范围与未读范围已分别记录，五张关键PDF页真实查看。speaker2017只摘要/定位，2018作者页准确链接已找到，别再拿Odyssey语言识别论文充当ICASSP说话人论文。NIST2004第一页面核cost/EER/DET，应用先验不等于测试目标比例。ECAPA逐通道attention和统计已核，第4节MFCC/logMel术语不擅自统一。
+
+固定仓库：pyannote/audio b749285c（2026-06-30）、metrics349f26f3（2026-07-29）、Silero867c2aa6（2026-08-24）、py-webrtcvad e283ca41（2021-02-15）。全部MIT许可已读，WebRTC子代码另为三条款BSD；Silero README badge替代文本CC BY-NC与实际MIT有差异。未复制或执行上游模型。pyannote2023论文是2.1流程，不等同当前仓库pipeline。
+
+数学边界：speaker有逐通道给定attention pooling/VJP（std加1e-8）、均值单位注册、开闭集、>=阈值、EER点或明确插值、minDCF及供给Gaussian B/W的同人/异人比分。例子EER.25，先验.01和成本10/1的minDCF.75选.9；不是真实认证精度。diarization先裁region/collar/重叠再全局最佳映射，K<=6穷举而非声称Hungarian；collar为全宽，DER分母speaker-time，0分母None不同于库0/1。例子DER1.4/6、带.4collar为.6/4.4、去重叠为.1，不能跨协议比。AHC用平均余弦，不冒充论文centroid。VAD为能量基线及供给概率状态机，连续低帧/最短>=、EOF尾保留与padding并集明确不同于Silero；输出[1,6)，读到8帧才确认，短[8,9)丢弃。
+
+错误保全：VAD首次输出NumPy bool_不能JSON化，revisions/vad-json原程序/失败保留，转换built-in bool，判定不变。首轮48项后另探测极小cost/prior归一化下溢及极小协方差二次型溢出，分别保全extreme-cost/extreme-covariance；给教学参数明确下界并增加回归，正常输出逐字不变。最终tests-final-bounded与tests-checkpoint都48项通过；旧日志不当最终SHA。
+
+下一步按完整方法/直觉/推导/局部实现/失效与4类解释习题写六篇原创中英稿和各题元数据，复用已核来源，不重抓整套。区别识别身份、何时谁说话和是否有语音；diarization是时间标注，不是音源分离。随后12计算SVG、真实生产候选验证、冻结和整组出版，不能把研究和原型增加主题或200论文导读计数。
+
+上一版e1660d72ce67d61b22aeb95869c62ad2a59b13fd私有远端已核，准确CI列表为空；main仍892cf6c且待原明确答复，不绕过。现有4323预览复用，纯研究/原型无需重建，不开标签。当前研究随本轮备份codex/radiance-fields；整版仍缺465主题/930正文、200实质论文导读及配套深化/最终验收，goal保持active。
+
+---
+
 # 011i两题出版验收通过：535主题/1070正文；下一组说话人与VAD
 
 2026-09-13。wav2vec（2.0）、hubert正式新增4篇，16公式对、8解释练习对、2完整程序、9来源和8SVG。音频12/25、第11批35/50。详见docs/research/011-speech-ssl-publication.md及publication-validation-011i.json。当前证据publication-evidence-011i、quality-review-011i与preservation-011i-publication。

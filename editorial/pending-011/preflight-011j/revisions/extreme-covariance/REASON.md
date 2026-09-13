@@ -1,0 +1,1 @@
+A further extreme-covariance probe overflowed the Gaussian quadratic and produced a non-JSON value. Retained program, tests, valid demo and preceding48-test log plus real failure. The bounded teaching helper now requires covariance eigenvalues>=1e-8; general Gaussian mathematics unchanged. Add invalid-input regression, keep normal demo byte-identical and recheck48 tests.
