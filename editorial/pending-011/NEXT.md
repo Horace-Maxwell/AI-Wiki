@@ -1,3 +1,17 @@
+# 011f三题六篇完整双语稿通过；下一步计算图与正式候选
+
+2026-09-13。chinese-nlp、language-evaluation、computational-pragmatics六篇完整稿在drafts-011f，18组对应显示公式、12组解释练习、3个完整程序、10项限定来源。54项直接MDX检查、真实schema、MDX/KaTeX、literal AST、别名与文案检查通过；checkpoint-011f-drafts.json绑定当前输入。尚无本组图、正式候选、冻结或出版，正式仍520主题/1,040篇，第11批20/50，NLP卷37/40。
+
+先读source-evidence-011f-drafts.md。language-evaluation当前用validation-clarified.json，其他两题validation.json；当前schema/prose/mdx/literal使用-final，别名aliases-011f.txt。复核补入分位数排序成本：缓存计数后O(N^(N+1)(K+log N))。两语言旧稿及原DERIVATIONS保留draft-revisions-011f/resampling-sort，旧原型checkpoint属于原推导状态；程序、18公式、练习和元数据未改，不刷新历史哈希。
+
+下一步用当前MDX程序计算三题12张SVG，参考render-dialogue-transfer-examples.py与已验证Figure辅助，另写011f渲染/检查脚本，不重跑已应用011e出版/插图脚本。中文图应区分词F1/边界F1和字符种子→词闭包的期望预算；评测图展示相反排名、配置差异、四次精确配对差值及否定反例；RSA展示字面/语用分布、备选与成本反转。各图必须绑定真实程序，检查数字/编码及三宽度浏览器，再插入文章并建立正式候选。
+
+正文完整解释字/词/词元、字形/拼音和标注，不把程序当ChineseBERT；生成评测保留任务判断、非AI基线与人工规则建议，没有真人实验；RSA成本为非负扣除、alpha0真支持极限，没有自动读心/自然语言解析。来源沿用七篇缓存论文和三个固定项目，实际核读范围/上游问题见source-evidence-011f.md，不重抓。六篇是完整对应译稿，不能提前计入出版。
+
+原4323预览可复用；本轮仅稿件/推导/检查，不改生产、不重建整站或开新标签。私有工作分支codex/radiance-fields继续备份；main仍待原明确答复，禁止绕过限制或轮询旧失败CI。所有旧生产/冻结/纠错保全。完成本组三题后NLP卷将40/40，再推进音频；整版仍需480主题/960正文、200实质论文导读、配套深化及整版验收。
+
+---
+
 # 011f三题研究与36项原型检查完成；下一步六篇双语正文
 
 2026-09-13。chinese-nlp、language-evaluation、computational-pragmatics在preflight-011f有三个原创程序（chinese/language_evaluation/pragmatics）与各12项测试，共36项通过；三份确定性JSON复算通过。checkpoint-011f-prototypes.json绑定当前代码、测试、推导与来源。尚无本组正文、图、候选或冻结，正式仍520主题/1,040篇，第11批20/50。
