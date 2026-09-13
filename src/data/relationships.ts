@@ -2,6 +2,11 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "pixelcnn": ["convolution", "autoregressive-models", "binary-cross-entropy"],
+  "variational-autoencoders": ["autoencoders", "gaussian", "maximum-likelihood", "gradient-checking"],
+  "elbo": ["conditional-probability", "kl-divergence", "gaussian"],
+  "reparameterization": ["gaussian", "chain-rule", "gradient-checking"],
+
   "generative-models": ["probability-axioms", "conditional-probability", "maximum-likelihood"],
   "autoregressive-models": ["conditional-probability", "binary-cross-entropy", "gradient-checking"],
 
@@ -572,6 +577,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["pixelcnn", "generative-models"],
+  ["pixelcnn", "variational-autoencoders"],
+  ["pixelcnn", "diffusion-models"],
+  ["variational-autoencoders", "elbo"],
+  ["variational-autoencoders", "reparameterization"],
+  ["variational-autoencoders", "generative-models"],
+  ["elbo", "variational-inference"],
+  ["elbo", "reparameterization"],
+  ["reparameterization", "variational-inference"],
+
   ["generative-models", "autoregressive-models"],
   ["generative-models", "expectation-maximization"],
   ["generative-models", "diffusion-models"],

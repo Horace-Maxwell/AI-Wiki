@@ -1,3 +1,19 @@
+# 当前续做：012a四题已出版，下一组VQ-VAE与GAN
+
+2026-09-13。当前554主题/1108篇、1325来源、477Python+1Prolog，批次012为4/50。pixelcnn、variational-autoencoders、elbo、reparameterization已正式出版；111候选通过后冻结24payload，42候选文件与合入由最终保全记录核对。103图文、3685算法、60Vitest，最终140文件类型/2版本回归、1108索引、1178HTML/4242公式、6E2E通过。以publication-validation-012a.json、preservation-012a-publication.json和docs/research/012-variational-publication.md为最终证据。
+
+本轮额外修复全站KaTeX CSS版本错配：rehype实际0.16.47、原根CSS0.18.5，.base缺少样式造成平方指数手机断行。根依赖/锁已对齐0.16.47；npm check增加tests/katex-version.node.mjs，tests/e2e/math-style.spec.ts覆盖指数和16个新旧双语页。原依赖/截图/预期失败在katex-style-correction保留。正文、公式、代码、冻结稿未改。初始type/build/E2E日志只作历史，最终使用带corrected后缀日志；111正式测试也在修正后再次通过。不要把旧阶段依赖哈希与修正后包混称同一状态。
+
+下一组按docs/batches/012.json推进vqvae、gans、gan-training、wgan；目前尚未建立本组新版来源清单、原型或正文。可复用011o对GAN论文v1的限定第2/3节阅读作为发现线索，不能称训练/收敛章节已核；VAE与重参数化先修已出版。先固定原论文与作者GitHub版本/许可，区分原GAN、训练稳定性、Wasserstein目标、权重裁切与梯度惩罚，再做独立算例和完整双语。其他46个批次主题不删减；200实质导读及配套深化仍待做。
+
+已应用禁止重跑覆盖：compose-variational-drafts.py、insert-variational-figures.py、prepare-variational-publication-tools.py、publish-variational-012a.py。render-variational-examples.py可用--production复算，变图先保留原件。源稿/图/程序失误及空白patch审计完整保留；新纠错不要刷新旧审校哈希。
+
+private分支codex/radiance-fields；main仍892cf6c，不重试。复用4323/PID77224及已有标签，E2E用空闲4325，单代理。之前自动编排在空白补丁审计失败后仍运行下一提交的问题已记录；今后依赖步骤必须检查exit_code后再继续。完整目标保持1000主题/2000正文，不能把本组验收当成整版完成。
+
+---
+
+以下为历史阶段记录。
+
 # 012a当前续做：图文103项通过，待正式候选与出版
 
 2026-09-13。当前生产550主题/1100篇，第12批0/50。四题八篇MDX已插入16张计算SVG；37公式对、16解释习题对、6去重来源。当前checkpoint-012a-integrated.json记录88正文+15插图=103项通过；8篇schema/MDX/文案通过，24独立图片浏览器组合通过，8张代表图实看。新每题报告是validation-integrated.json。旧drafts/figures检查点对应插图前文件，按历史看，不假装仍绑定当前MDX。

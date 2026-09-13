@@ -1,0 +1,1813 @@
+# Instructions
+
+- Following Playwright test failed.
+- Explain why, be concise, respect Playwright best practices.
+- Provide a snippet of code with the fix, if possible.
+
+# Test info
+
+- Name: math-style.spec.ts >> inline powers remain attached to their atomic mathematical base
+- Location: tests/e2e/math-style.spec.ts:3:1
+
+# Error details
+
+```
+Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: "inline-block"
+Received: "inline"
+```
+
+# Page snapshot
+
+```yaml
+- generic [active] [ref=e1]:
+  - link "跳至正文" [ref=e2] [cursor=pointer]:
+    - /url: "#main"
+  - banner [ref=e3]:
+    - button "打开目录" [ref=e4] [cursor=pointer]
+    - link "AI Wiki" [ref=e7] [cursor=pointer]:
+      - /url: /zh/
+    - button "搜索百科" [ref=e8] [cursor=pointer]
+    - link "中文 / EN" [ref=e12] [cursor=pointer]:
+      - /url: /en/wiki/reparameterization/
+      - generic [ref=e13]: 中文
+      - generic [ref=e14]: /
+      - generic [ref=e15]: EN
+  - main [ref=e16]:
+    - article [ref=e18]:
+      - generic [ref=e19]:
+        - link "百科" [ref=e20] [cursor=pointer]:
+          - /url: /zh/catalogue/
+        - generic [ref=e21]: /
+        - link "生成建模与多模态" [ref=e22] [cursor=pointer]:
+          - /url: /zh/catalogue/?volume=generative
+      - heading "重参数化：对采样过程求导" [level=1] [ref=e23]
+      - paragraph [ref=e24]: The reparameterization trick
+      - paragraph [ref=e25]: 比较梯度估计的精确矩，检查基线偏差，解释离散阈值为何使路径求导失效。
+      - generic [ref=e26]:
+        - generic [ref=e28]:
+          - button "▱ 先修知识" [ref=e29] [cursor=pointer]
+          - button "收藏" [ref=e30] [cursor=pointer]:
+            - generic [aria-hidden] [ref=e31]: ☆
+            - text: 收藏
+          - button "标记已读" [ref=e32] [cursor=pointer]:
+            - generic [aria-hidden] [ref=e33]: ☐
+            - text: 标记已读
+        - navigation "文章分层" [ref=e34]:
+          - link "直觉理解" [ref=e35] [cursor=pointer]:
+            - /url: "#intuition"
+          - link "数学与方法" [ref=e36] [cursor=pointer]:
+            - /url: "#theory"
+          - link "代码实现" [ref=e37] [cursor=pointer]:
+            - /url: "#implementation"
+          - link "实验与练习" [ref=e38] [cursor=pointer]:
+            - /url: "#exercises"
+          - link "研究脉络" [ref=e39] [cursor=pointer]:
+            - /url: "#research"
+        - group [ref=e40]:
+          - generic "本页目录" [ref=e41]
+      - generic [ref=e42]:
+        - heading "随机抽样之后，还能沿计算图求导吗" [level=2] [ref=e43]
+        - paragraph [ref=e44]:
+          - text: 一个教学程序先抽
+          - generic [ref=e45]:
+            - math [ref=e47]:
+              - generic [ref=e49]:
+                - generic [ref=e50]: z
+                - generic [ref=e51]: ∼
+                - generic [ref=e52]: "N"
+                - generic [ref=e53]: (
+                - generic [ref=e54]: μ
+                - generic [ref=e55]: ","
+                - generic [ref=e56]:
+                  - generic [ref=e57]: σ
+                  - generic [ref=e58]: "2"
+                - generic [ref=e59]: )
+            - generic [aria-hidden] [ref=e60]:
+              - generic [ref=e61]: z ∼
+              - generic [ref=e62]:
+                - text: N(μ,
+                - generic [ref=e63]:
+                  - text: σ
+                  - generic [ref=e64]: "2"
+                - text: )
+          - text: ，再计算损失
+          - generic [ref=e69]:
+            - math [ref=e71]:
+              - generic [ref=e73]:
+                - generic [ref=e74]: (
+                - generic [ref=e75]: z
+                - generic [ref=e76]: −
+                - generic [ref=e77]: a
+                - generic [ref=e78]:
+                  - generic [ref=e79]: )
+                  - generic [ref=e80]: "2"
+            - generic [aria-hidden] [ref=e81]:
+              - generic [ref=e82]: (z −
+              - generic [ref=e83]:
+                - text: a
+                - generic [ref=e84]:
+                  - text: )
+                  - generic [ref=e85]: "2"
+          - text: 。我们希望改变均值和尺度，让平均损失更小。若把抽出的
+          - generic [ref=e90]:
+            - math [ref=e92]:
+              - generic [ref=e93]: z
+            - generic [ref=e97]: z
+          - text: 视为与参数无关的固定数字，就会把“改变参数会改变样本分布”这条路径切断。
+        - paragraph [ref=e98]:
+          - text: 重参数化技巧（reparameterization trick）把随机部分移到一个分布固定的噪声上，再用可微函数把噪声变成样本。这样，同一个噪声值在参数变化时会产生不同样本，链式法则便有了可跟踪的计算路径。
+          - link "AEVB第2.3—2.4节" [ref=e99] [cursor=pointer]:
+            - /url: https://arxiv.org/pdf/1312.6114v11
+          - text: 给出这一构造；
+          - link "Rezende等人的v1第3节" [ref=e100] [cursor=pointer]:
+            - /url: https://arxiv.org/pdf/1401.4082v1
+          - text: 也用坐标变换推导随机反向传播。
+        - paragraph [ref=e101]:
+          - text: 本题需要
+          - link "高斯分布" [ref=e102] [cursor=pointer]:
+            - /url: /zh/wiki/gaussian/
+          - text: 、
+          - link "链式法则" [ref=e103] [cursor=pointer]:
+            - /url: /zh/wiki/chain-rule/
+          - text: 和
+          - link "梯度检查" [ref=e104] [cursor=pointer]:
+            - /url: /zh/wiki/gradient-checking/
+          - text: 。重点不是调用随机数接口，而是弄清楚估计量的期望、方差以及何时不成立。
+        - figure "实际计算的梯度方差与离散反例，区分路径导数、得分估计和有偏基线。" [ref=e105]:
+          - img "实际计算的梯度方差与离散反例，区分路径导数、得分估计和有偏基线。" [ref=e107]
+        - heading "固定噪声分布，让参数进入变换" [level=2] [ref=e109]
+        - paragraph [ref=e110]:
+          - text: 设
+          - generic [ref=e111]:
+            - math [ref=e113]:
+              - generic [ref=e116]:
+                - generic [ref=e117]: q
+                - generic [ref=e118]: ϕ
+            - generic [ref=e121]:
+              - text: q
+              - generic [ref=e122]: ϕ
+          - text: 是随参数
+          - generic [ref=e130]:
+            - math [ref=e132]:
+              - generic [ref=e133]: ϕ
+            - generic [ref=e137]: ϕ
+          - text: 变化的分布，能够通过参数无关的噪声分布
+          - generic [ref=e138]:
+            - math [ref=e140]:
+              - generic [ref=e142]:
+                - generic [ref=e143]: p
+                - generic [ref=e144]: (
+                - generic [ref=e145]: ϵ
+                - generic [ref=e146]: )
+            - generic [ref=e148]: p(ϵ)
+          - text: 生成。若变换足够可微、相关期望存在且允许交换积分与求导，那么：
+        - generic [ref=e150]:
+          - math [ref=e152]:
+            - generic [ref=e154]:
+              - generic [ref=e155]: z
+              - generic [ref=e156]: =
+              - generic [ref=e157]:
+                - generic [ref=e158]: g
+                - generic [ref=e159]: ϕ
+              - generic [ref=e160]: (
+              - generic [ref=e161]: ϵ
+              - generic [ref=e162]: )
+              - generic [ref=e163]: ","
+              - generic [ref=e164]: ϵ
+              - generic [ref=e165]: ∼
+              - generic [ref=e166]: p
+              - generic [ref=e167]: (
+              - generic [ref=e168]: ϵ
+              - generic [ref=e169]: )
+              - generic [ref=e170]: ","
+              - generic [ref=e171]:
+                - generic [ref=e172]: ∇
+                - generic [ref=e173]: ϕ
+              - generic [ref=e174]:
+                - generic [ref=e175]: E
+                - generic [ref=e176]:
+                  - generic [ref=e177]: q
+                  - generic [ref=e178]: ϕ
+              - generic [ref=e179]: f
+              - generic [ref=e180]: (
+              - generic [ref=e181]: z
+              - generic [ref=e182]: )
+              - generic [ref=e183]: =
+              - generic [ref=e184]:
+                - generic [ref=e185]: E
+                - generic [ref=e186]:
+                  - generic [ref=e187]: p
+                  - generic [ref=e188]: (
+                  - generic [ref=e189]: ϵ
+                  - generic [ref=e190]: )
+              - generic [ref=e191]: "["
+              - generic [ref=e192]:
+                - generic [ref=e193]: ∇
+                - generic [ref=e194]: ϕ
+              - generic [ref=e195]: f
+              - generic [ref=e196]: (
+              - generic [ref=e197]:
+                - generic [ref=e198]: g
+                - generic [ref=e199]: ϕ
+              - generic [ref=e200]: (
+              - generic [ref=e201]: ϵ
+              - generic [ref=e202]: )
+              - generic [ref=e203]: )
+              - generic [ref=e204]: "]"
+              - generic [ref=e205]: .
+          - generic [aria-hidden] [ref=e206]:
+            - generic [ref=e207]: z =
+            - generic [ref=e208]:
+              - generic [ref=e209]:
+                - text: g
+                - generic [ref=e210]: ϕ
+              - text: (ϵ), ϵ ∼
+            - generic [ref=e218]:
+              - text: p(ϵ),
+              - generic [ref=e219]:
+                - text: ∇
+                - generic [ref=e220]: ϕ
+              - generic [ref=e228]:
+                - text: E
+                - generic [ref=e235]:
+                  - text: q
+                  - generic [ref=e236]: ϕ
+              - text: f(z) =
+            - generic [ref=e247]:
+              - generic [ref=e248]:
+                - text: E
+                - generic [ref=e249]: p(ϵ)
+              - text: "["
+              - generic [ref=e258]:
+                - text: ∇
+                - generic [ref=e259]: ϕ
+              - text: f(
+              - generic [ref=e267]:
+                - text: g
+                - generic [ref=e268]: ϕ
+              - text: (ϵ))].
+        - paragraph [ref=e276]:
+          - text: 本式先假设
+          - generic [ref=e277]:
+            - math [ref=e279]:
+              - generic [ref=e280]: f
+            - generic [ref=e284]: f
+          - text: 没有额外的显式
+          - generic [ref=e285]:
+            - math [ref=e287]:
+              - generic [ref=e288]: ϕ
+            - generic [ref=e292]: ϕ
+          - text: 依赖；若有，右边还要包括那条直接求导路径。变换必须确实产生
+          - generic [ref=e293]:
+            - math [ref=e295]:
+              - generic [ref=e298]:
+                - generic [ref=e299]: q
+                - generic [ref=e300]: ϕ
+            - generic [ref=e303]:
+              - text: q
+              - generic [ref=e304]: ϕ
+          - text: 的分布，不能仅凭“有一个噪声加法”就宣称得到了正确估计量。
+          - link "AEVB的高斯位置尺度例子" [ref=e312] [cursor=pointer]:
+            - /url: https://arxiv.org/pdf/1312.6114v11
+          - text: 尤其直接：
+        - generic [ref=e314]:
+          - math [ref=e316]:
+            - generic [ref=e318]:
+              - generic [ref=e319]: z
+              - generic [ref=e320]: =
+              - generic [ref=e321]: μ
+              - generic [ref=e322]: +
+              - generic [ref=e323]: σ
+              - generic [ref=e324]: ϵ
+              - generic [ref=e325]: ","
+              - generic [ref=e326]: σ
+              - generic [ref=e327]: =
+              - generic [ref=e328]:
+                - generic [ref=e329]: e
+                - generic [ref=e330]: ρ
+              - generic [ref=e331]: ","
+              - generic [ref=e332]: ϵ
+              - generic [ref=e333]: ∼
+              - generic [ref=e334]: "N"
+              - generic [ref=e335]: (
+              - generic [ref=e336]: "0"
+              - generic [ref=e337]: ","
+              - generic [ref=e338]: "1"
+              - generic [ref=e339]: )
+              - generic [ref=e340]: ","
+              - generic [ref=e341]: δ
+              - generic [ref=e342]: =
+              - generic [ref=e343]: μ
+              - generic [ref=e344]: −
+              - generic [ref=e345]: a
+              - generic [ref=e346]: ","
+              - generic [ref=e347]: f
+              - generic [ref=e348]: (
+              - generic [ref=e349]: z
+              - generic [ref=e350]: )
+              - generic [ref=e351]: =
+              - generic [ref=e352]: (
+              - generic [ref=e353]: z
+              - generic [ref=e354]: −
+              - generic [ref=e355]: a
+              - generic [ref=e356]:
+                - generic [ref=e357]: )
+                - generic [ref=e358]: "2"
+              - generic [ref=e359]: .
+          - generic [aria-hidden] [ref=e360]:
+            - generic [ref=e361]: z =
+            - generic [ref=e362]: μ +
+            - generic [ref=e363]: σϵ, σ =
+            - generic [ref=e364]:
+              - generic [ref=e365]:
+                - text: e
+                - generic [ref=e366]: ρ
+              - text: ", ϵ ∼"
+            - generic [ref=e371]: N(0, 1), δ =
+            - generic [ref=e372]: μ −
+            - generic [ref=e373]: a, f(z) =
+            - generic [ref=e374]: (z −
+            - generic [ref=e375]:
+              - text: a
+              - generic [ref=e376]:
+                - text: )
+                - generic [ref=e377]: "2"
+              - text: .
+        - paragraph [ref=e382]:
+          - generic [ref=e383]:
+            - math [ref=e385]:
+              - generic [ref=e386]: ρ
+            - generic [ref=e390]: ρ
+          - text: 是对数标准差，区别于VAE实现常输出的对数方差。
+          - generic [ref=e391]:
+            - math [ref=e393]:
+              - generic [ref=e394]: ϵ
+            - generic [ref=e398]: ϵ
+          - text: 始终服从标准正态。定义偏差
+          - generic [ref=e399]:
+            - math [ref=e401]:
+              - generic [ref=e403]:
+                - generic [ref=e404]: δ
+                - generic [ref=e405]: =
+                - generic [ref=e406]: μ
+                - generic [ref=e407]: −
+                - generic [ref=e408]: a
+            - generic [aria-hidden] [ref=e409]:
+              - generic [ref=e410]: δ =
+              - generic [ref=e411]: μ −
+              - generic [ref=e412]: a
+          - text: ，展开二次函数，利用
+          - generic [ref=e413]:
+            - math [ref=e415]:
+              - generic [ref=e417]:
+                - generic [ref=e418]: E
+                - generic [ref=e419]: ϵ
+                - generic [ref=e420]: =
+                - generic [ref=e421]: "0"
+            - generic [aria-hidden] [ref=e422]:
+              - generic [ref=e423]: Eϵ =
+              - generic [ref=e424]: "0"
+          - text: 、
+          - generic [ref=e425]:
+            - math [ref=e427]:
+              - generic [ref=e429]:
+                - generic [ref=e430]: E
+                - generic [ref=e431]:
+                  - generic [ref=e432]: ϵ
+                  - generic [ref=e433]: "2"
+                - generic [ref=e434]: =
+                - generic [ref=e435]: "1"
+            - generic [aria-hidden] [ref=e436]:
+              - generic [ref=e437]:
+                - text: E
+                - generic [ref=e438]:
+                  - text: ϵ
+                  - generic [ref=e439]: "2"
+                - text: =
+              - generic [ref=e444]: "1"
+          - text: 得到：
+        - generic [ref=e446]:
+          - math [ref=e448]:
+            - generic [ref=e450]:
+              - generic [ref=e451]: E
+              - generic [ref=e452]: f
+              - generic [ref=e453]: =
+              - generic [ref=e454]:
+                - generic [ref=e455]: δ
+                - generic [ref=e456]: "2"
+              - generic [ref=e457]: +
+              - generic [ref=e458]:
+                - generic [ref=e459]: σ
+                - generic [ref=e460]: "2"
+              - generic [ref=e461]: ","
+              - generic [ref=e462]:
+                - generic [ref=e463]: ∇
+                - generic [ref=e464]:
+                  - generic [ref=e465]: (
+                  - generic [ref=e466]: μ
+                  - generic [ref=e467]: ","
+                  - generic [ref=e468]: ρ
+                  - generic [ref=e469]: )
+              - generic [ref=e470]: E
+              - generic [ref=e471]: f
+              - generic [ref=e472]: =
+              - generic [ref=e473]: (
+              - generic [ref=e474]: "2"
+              - generic [ref=e475]: δ
+              - generic [ref=e476]: ","
+              - generic [ref=e477]: "2"
+              - generic [ref=e478]:
+                - generic [ref=e479]: σ
+                - generic [ref=e480]: "2"
+              - generic [ref=e481]: )
+              - generic [ref=e482]: .
+          - generic [aria-hidden] [ref=e483]:
+            - generic [ref=e484]: Ef =
+            - generic [ref=e485]:
+              - generic [ref=e486]:
+                - text: δ
+                - generic [ref=e487]: "2"
+              - text: +
+            - generic [ref=e492]:
+              - generic [ref=e493]:
+                - text: σ
+                - generic [ref=e494]: "2"
+              - text: ","
+              - generic [ref=e499]:
+                - text: ∇
+                - generic [ref=e500]: (μ,ρ)
+              - text: Ef =
+            - generic [ref=e509]:
+              - text: (2δ, 2
+              - generic [ref=e510]:
+                - text: σ
+                - generic [ref=e511]: "2"
+              - text: ).
+        - paragraph [ref=e516]:
+          - text: 现在从一次样本直接求导。
+          - generic [ref=e517]:
+            - math [ref=e519]:
+              - generic [ref=e521]:
+                - generic [ref=e522]: ∂
+                - generic [ref=e523]: z
+                - generic [ref=e524]: /
+                - generic [ref=e525]: ∂
+                - generic [ref=e526]: μ
+                - generic [ref=e527]: =
+                - generic [ref=e528]: "1"
+            - generic [aria-hidden] [ref=e529]:
+              - generic [ref=e530]: ∂z/∂μ =
+              - generic [ref=e531]: "1"
+          - text: ，
+          - generic [ref=e532]:
+            - math [ref=e534]:
+              - generic [ref=e536]:
+                - generic [ref=e537]: ∂
+                - generic [ref=e538]: z
+                - generic [ref=e539]: /
+                - generic [ref=e540]: ∂
+                - generic [ref=e541]: ρ
+                - generic [ref=e542]: =
+                - generic [ref=e543]: σ
+                - generic [ref=e544]: ϵ
+            - generic [aria-hidden] [ref=e545]:
+              - generic [ref=e546]: ∂z/∂ρ =
+              - generic [ref=e547]: σϵ
+          - text: ，所以路径梯度为：
+        - generic [ref=e549]:
+          - math [ref=e551]:
+            - generic [ref=e553]:
+              - generic [ref=e554]:
+                - generic [ref=e555]: G
+                - generic [ref=e556]:
+                  - generic [ref=e557]: p
+                  - generic [ref=e558]: a
+                  - generic [ref=e559]: t
+                  - generic [ref=e560]: h
+              - generic [ref=e561]: =
+              - generic [ref=e562]:
+                - generic [ref=e563]: (
+                - generic [ref=e564]: "2"
+                - generic [ref=e565]: (
+                - generic [ref=e566]: z
+                - generic [ref=e567]: −
+                - generic [ref=e568]: a
+                - generic [ref=e569]: )
+                - generic [ref=e570]: ","
+                - generic [ref=e571]: "2"
+                - generic [ref=e572]: (
+                - generic [ref=e573]: z
+                - generic [ref=e574]: −
+                - generic [ref=e575]: a
+                - generic [ref=e576]: )
+                - generic [ref=e577]: σ
+                - generic [ref=e578]: ϵ
+                - generic [ref=e579]: )
+              - generic [ref=e580]: .
+          - generic [aria-hidden] [ref=e581]:
+            - generic [ref=e582]:
+              - generic [ref=e583]:
+                - text: G
+                - generic [ref=e584]: path
+              - text: =
+            - generic [ref=e594]:
+              - generic [ref=e595]: (2(z − a), 2(z − a)σϵ)
+              - text: .
+        - paragraph [ref=e596]: 两分量的期望恰好等于上一式的真梯度。一次样本无需等于期望；“无偏”约束反复抽样的平均，不表示每次方向或幅度都准确。
+        - heading "同一个目标，也可以用得分函数" [level=3] [ref=e597]
+        - paragraph [ref=e598]:
+          - text: 另一条路是对
+          - generic [ref=e599]:
+            - math [ref=e601]:
+              - generic [ref=e602]: q
+            - generic [ref=e606]: q
+          - text: 本身求导，使用
+          - generic [ref=e607]:
+            - math [ref=e609]:
+              - generic [ref=e611]:
+                - generic [ref=e612]: ∇
+                - generic [ref=e613]: q
+                - generic [ref=e614]: =
+                - generic [ref=e615]: q
+                - generic [ref=e616]: ∇
+                - generic [ref=e617]: log
+                - generic: ⁡
+                - generic [ref=e618]: q
+            - generic [aria-hidden] [ref=e619]:
+              - generic [ref=e620]: ∇q =
+              - generic [ref=e621]:
+                - text: q∇
+                - generic [ref=e622]: log
+                - text: q
+          - text: 。在适当正则条件、固定支持集且
+          - generic [ref=e623]:
+            - math [ref=e625]:
+              - generic [ref=e626]: f
+            - generic [ref=e630]: f
+          - text: 无显式参数依赖时：
+        - generic [ref=e632]:
+          - math [ref=e634]:
+            - generic [ref=e636]:
+              - generic [ref=e637]:
+                - generic [ref=e638]: ∇
+                - generic [ref=e639]: ϕ
+              - generic [ref=e640]:
+                - generic [ref=e641]: E
+                - generic [ref=e642]: q
+              - generic [ref=e643]: f
+              - generic [ref=e644]: =
+              - generic [ref=e645]:
+                - generic [ref=e646]: E
+                - generic [ref=e647]: q
+              - generic [ref=e648]: "["
+              - generic [ref=e649]: f
+              - generic [ref=e650]:
+                - generic [ref=e651]: ∇
+                - generic [ref=e652]: ϕ
+              - generic [ref=e653]: log
+              - generic: ⁡
+              - generic [ref=e654]: q
+              - generic [ref=e655]: "]"
+              - generic [ref=e656]: ","
+              - generic [ref=e657]:
+                - generic [ref=e658]: G
+                - generic [ref=e659]:
+                  - generic [ref=e660]: s
+                  - generic [ref=e661]: c
+                  - generic [ref=e662]: o
+                  - generic [ref=e663]: r
+                  - generic [ref=e664]: e
+              - generic [ref=e665]: =
+              - generic [ref=e666]:
+                - generic [ref=e667]: (
+                - generic [ref=e668]: f
+                - generic [ref=e669]:
+                  - generic [ref=e670]: ϵ
+                  - generic [ref=e671]: σ
+                - generic [ref=e672]: ","
+                - generic [ref=e673]: f
+                - generic [ref=e674]: (
+                - generic [ref=e675]:
+                  - generic [ref=e676]: ϵ
+                  - generic [ref=e677]: "2"
+                - generic [ref=e678]: −
+                - generic [ref=e679]: "1"
+                - generic [ref=e680]: )
+                - generic [ref=e681]: )
+              - generic [ref=e682]: .
+          - generic [aria-hidden] [ref=e683]:
+            - generic [ref=e684]:
+              - generic [ref=e685]:
+                - text: ∇
+                - generic [ref=e686]: ϕ
+              - generic [ref=e694]:
+                - text: E
+                - generic [ref=e695]: q
+              - text: f =
+            - generic [ref=e703]:
+              - generic [ref=e704]:
+                - text: E
+                - generic [ref=e705]: q
+              - text: "[f"
+              - generic [ref=e713]:
+                - text: ∇
+                - generic [ref=e714]: ϕ
+              - generic [ref=e722]: log
+              - text: q],
+              - generic [ref=e723]:
+                - text: G
+                - generic [ref=e724]: score
+              - text: =
+            - generic [ref=e734]:
+              - generic [ref=e735]:
+                - generic [ref=e736]: (
+                - text: f
+                - generic [ref=e741]:
+                  - generic [ref=e742]: σ
+                  - generic [ref=e744]: ϵ
+                - text: ", f("
+                - generic [ref=e748]:
+                  - text: ϵ
+                  - generic [ref=e749]: "2"
+                - text: − 1)
+                - generic [ref=e754]: )
+              - text: .
+        - paragraph [ref=e755]:
+          - text: 这里得分（score）指对分布参数的对数密度导数。求高斯密度关于
+          - generic [ref=e756]:
+            - math [ref=e758]:
+              - generic [ref=e760]:
+                - generic [ref=e761]: μ
+                - generic [ref=e762]: ","
+                - generic [ref=e763]: ρ
+            - generic [ref=e765]: μ, ρ
+          - text: 的导数时，观测到的
+          - generic [ref=e766]:
+            - math [ref=e768]:
+              - generic [ref=e769]: z
+            - generic [ref=e773]: z
+          - text: 保持固定，结果是
+          - generic [ref=e774]:
+            - math [ref=e776]:
+              - generic [ref=e778]:
+                - generic [ref=e779]: ϵ
+                - generic [ref=e780]: /
+                - generic [ref=e781]: σ
+            - generic [ref=e783]: ϵ/σ
+          - text: 与
+          - generic [ref=e784]:
+            - math [ref=e786]:
+              - generic [ref=e788]:
+                - generic [ref=e789]:
+                  - generic [ref=e790]: ϵ
+                  - generic [ref=e791]: "2"
+                - generic [ref=e792]: −
+                - generic [ref=e793]: "1"
+            - generic [aria-hidden] [ref=e794]:
+              - generic [ref=e795]:
+                - generic [ref=e796]:
+                  - text: ϵ
+                  - generic [ref=e797]: "2"
+                - text: −
+              - generic [ref=e802]: "1"
+          - text: ；不能再把
+          - generic [ref=e803]:
+            - math [ref=e805]:
+              - generic [ref=e807]:
+                - generic [ref=e808]: z
+                - generic [ref=e809]: =
+                - generic [ref=e810]: μ
+                - generic [ref=e811]: +
+                - generic [ref=e812]: σ
+                - generic [ref=e813]: ϵ
+            - generic [aria-hidden] [ref=e814]:
+              - generic [ref=e815]: z =
+              - generic [ref=e816]: μ +
+              - generic [ref=e817]: σϵ
+          - text: 对参数求导，否则就混合了两种估计量。
+          - link "AEVB第2.2节" [ref=e818] [cursor=pointer]:
+            - /url: https://arxiv.org/pdf/1312.6114v11
+          - text: 讨论这类估计；
+          - link "Rezende第3节" [ref=e819] [cursor=pointer]:
+            - /url: https://arxiv.org/pdf/1401.4082v1
+          - text: 比较高斯求导的不同构造。
+        - paragraph [ref=e820]:
+          - text: 路径法利用
+          - generic [ref=e821]:
+            - math [ref=e823]:
+              - generic [ref=e824]: f
+            - generic [ref=e828]: f
+          - text: 对样本的变化，得分法利用样本在分布中的权重变化。二者在本例都无偏，噪声程度却不同。
+        - heading "精确比较方差" [level=3] [ref=e829]
+        - paragraph [ref=e830]: 令标准正态的四、六、八阶矩分别为3、15、105。展开梯度平方，再减去均值平方，可得均值参数的方差：
+        - generic [ref=e832]:
+          - math [ref=e834]:
+            - generic [ref=e836]:
+              - generic [ref=e837]: Var
+              - generic: ⁡
+              - generic [ref=e838]: (
+              - generic [ref=e839]:
+                - generic [ref=e840]: G
+                - generic [ref=e841]:
+                  - generic [ref=e842]:
+                    - generic [ref=e843]: p
+                    - generic [ref=e844]: a
+                    - generic [ref=e845]: t
+                    - generic [ref=e846]: h
+                  - generic [ref=e847]: ","
+                  - generic [ref=e848]: μ
+              - generic [ref=e849]: )
+              - generic [ref=e850]: =
+              - generic [ref=e851]: "4"
+              - generic [ref=e852]:
+                - generic [ref=e853]: σ
+                - generic [ref=e854]: "2"
+              - generic [ref=e855]: ","
+              - generic [ref=e856]: Var
+              - generic: ⁡
+              - generic [ref=e857]: (
+              - generic [ref=e858]:
+                - generic [ref=e859]: G
+                - generic [ref=e860]:
+                  - generic [ref=e861]:
+                    - generic [ref=e862]: s
+                    - generic [ref=e863]: c
+                    - generic [ref=e864]: o
+                    - generic [ref=e865]: r
+                    - generic [ref=e866]: e
+                  - generic [ref=e867]: ","
+                  - generic [ref=e868]: μ
+              - generic [ref=e869]: )
+              - generic [ref=e870]: =
+              - generic [ref=e871]:
+                - generic [ref=e872]:
+                  - generic [ref=e873]: δ
+                  - generic [ref=e874]: "4"
+                - generic [ref=e875]:
+                  - generic [ref=e876]: σ
+                  - generic [ref=e877]: "2"
+              - generic [ref=e878]: +
+              - generic [ref=e879]: "14"
+              - generic [ref=e880]:
+                - generic [ref=e881]: δ
+                - generic [ref=e882]: "2"
+              - generic [ref=e883]: +
+              - generic [ref=e884]: "15"
+              - generic [ref=e885]:
+                - generic [ref=e886]: σ
+                - generic [ref=e887]: "2"
+              - generic [ref=e888]: .
+          - generic [aria-hidden] [ref=e889]:
+            - generic [ref=e890]:
+              - generic [ref=e891]: Var
+              - text: (
+              - generic [ref=e892]:
+                - text: G
+                - generic [ref=e898]:
+                  - generic [ref=e899]: path
+                  - text: ",μ"
+              - text: ) =
+            - generic [ref=e904]:
+              - text: "4"
+              - generic [ref=e905]:
+                - text: σ
+                - generic [ref=e906]: "2"
+              - text: ","
+              - generic [ref=e911]: Var
+              - text: (
+              - generic [ref=e912]:
+                - text: G
+                - generic [ref=e918]:
+                  - generic [ref=e919]: score
+                  - text: ",μ"
+              - text: ) =
+            - generic [ref=e924]:
+              - generic [ref=e929]:
+                - generic [ref=e931]:
+                  - text: σ
+                  - generic [ref=e932]: "2"
+                - generic [ref=e939]:
+                  - text: δ
+                  - generic [ref=e940]: "4"
+              - text: +
+            - generic [ref=e948]:
+              - text: "14"
+              - generic [ref=e949]:
+                - text: δ
+                - generic [ref=e950]: "2"
+              - text: +
+            - generic [ref=e955]:
+              - text: "15"
+              - generic [ref=e956]:
+                - text: σ
+                - generic [ref=e957]: "2"
+              - text: .
+        - paragraph [ref=e962]:
+          - text: 例如得分的均值分量展开为
+          - generic [ref=e963]:
+            - math [ref=e965]:
+              - generic [ref=e967]:
+                - generic [ref=e968]: (
+                - generic [ref=e969]:
+                  - generic [ref=e970]: δ
+                  - generic [ref=e971]: "2"
+                - generic [ref=e972]: /
+                - generic [ref=e973]: σ
+                - generic [ref=e974]: )
+                - generic [ref=e975]: ϵ
+                - generic [ref=e976]: +
+                - generic [ref=e977]: "2"
+                - generic [ref=e978]: δ
+                - generic [ref=e979]:
+                  - generic [ref=e980]: ϵ
+                  - generic [ref=e981]: "2"
+                - generic [ref=e982]: +
+                - generic [ref=e983]: σ
+                - generic [ref=e984]:
+                  - generic [ref=e985]: ϵ
+                  - generic [ref=e986]: "3"
+            - generic [aria-hidden] [ref=e987]:
+              - generic [ref=e988]:
+                - text: (
+                - generic [ref=e989]:
+                  - text: δ
+                  - generic [ref=e990]: "2"
+                - text: /σ)ϵ +
+              - generic [ref=e995]:
+                - text: 2δ
+                - generic [ref=e996]:
+                  - text: ϵ
+                  - generic [ref=e997]: "2"
+                - text: +
+              - generic [ref=e1002]:
+                - text: σ
+                - generic [ref=e1003]:
+                  - text: ϵ
+                  - generic [ref=e1004]: "3"
+          - text: 。它的二阶矩是
+          - generic [ref=e1009]:
+            - math [ref=e1011]:
+              - generic [ref=e1013]:
+                - generic [ref=e1014]:
+                  - generic [ref=e1015]: δ
+                  - generic [ref=e1016]: "4"
+                - generic [ref=e1017]: /
+                - generic [ref=e1018]:
+                  - generic [ref=e1019]: σ
+                  - generic [ref=e1020]: "2"
+                - generic [ref=e1021]: +
+                - generic [ref=e1022]: "18"
+                - generic [ref=e1023]:
+                  - generic [ref=e1024]: δ
+                  - generic [ref=e1025]: "2"
+                - generic [ref=e1026]: +
+                - generic [ref=e1027]: "15"
+                - generic [ref=e1028]:
+                  - generic [ref=e1029]: σ
+                  - generic [ref=e1030]: "2"
+            - generic [aria-hidden] [ref=e1031]:
+              - generic [ref=e1032]:
+                - generic [ref=e1033]:
+                  - text: δ
+                  - generic [ref=e1034]: "4"
+                - text: /
+                - generic [ref=e1039]:
+                  - text: σ
+                  - generic [ref=e1040]: "2"
+                - text: +
+              - generic [ref=e1045]:
+                - text: "18"
+                - generic [ref=e1046]:
+                  - text: δ
+                  - generic [ref=e1047]: "2"
+                - text: +
+              - generic [ref=e1052]:
+                - text: "15"
+                - generic [ref=e1053]:
+                  - text: σ
+                  - generic [ref=e1054]: "2"
+          - text: ，减去
+          - generic [ref=e1059]:
+            - math [ref=e1061]:
+              - generic [ref=e1063]:
+                - generic [ref=e1064]: (
+                - generic [ref=e1065]: "2"
+                - generic [ref=e1066]: δ
+                - generic [ref=e1067]:
+                  - generic [ref=e1068]: )
+                  - generic [ref=e1069]: "2"
+            - generic [ref=e1071]:
+              - text: (2δ
+              - generic [ref=e1072]:
+                - text: )
+                - generic [ref=e1073]: "2"
+          - text: 才得到上式。对数尺度分量同理：
+        - generic [ref=e1079]:
+          - math [ref=e1081]:
+            - generic [ref=e1083]:
+              - generic [ref=e1084]: Var
+              - generic: ⁡
+              - generic [ref=e1085]: (
+              - generic [ref=e1086]:
+                - generic [ref=e1087]: G
+                - generic [ref=e1088]:
+                  - generic [ref=e1089]:
+                    - generic [ref=e1090]: p
+                    - generic [ref=e1091]: a
+                    - generic [ref=e1092]: t
+                    - generic [ref=e1093]: h
+                  - generic [ref=e1094]: ","
+                  - generic [ref=e1095]: ρ
+              - generic [ref=e1096]: )
+              - generic [ref=e1097]: =
+              - generic [ref=e1098]: "4"
+              - generic [ref=e1099]:
+                - generic [ref=e1100]: δ
+                - generic [ref=e1101]: "2"
+              - generic [ref=e1102]:
+                - generic [ref=e1103]: σ
+                - generic [ref=e1104]: "2"
+              - generic [ref=e1105]: +
+              - generic [ref=e1106]: "8"
+              - generic [ref=e1107]:
+                - generic [ref=e1108]: σ
+                - generic [ref=e1109]: "4"
+              - generic [ref=e1110]: ","
+              - generic [ref=e1111]: Var
+              - generic: ⁡
+              - generic [ref=e1112]: (
+              - generic [ref=e1113]:
+                - generic [ref=e1114]: G
+                - generic [ref=e1115]:
+                  - generic [ref=e1116]:
+                    - generic [ref=e1117]: s
+                    - generic [ref=e1118]: c
+                    - generic [ref=e1119]: o
+                    - generic [ref=e1120]: r
+                    - generic [ref=e1121]: e
+                  - generic [ref=e1122]: ","
+                  - generic [ref=e1123]: ρ
+              - generic [ref=e1124]: )
+              - generic [ref=e1125]: =
+              - generic [ref=e1126]: "2"
+              - generic [ref=e1127]:
+                - generic [ref=e1128]: δ
+                - generic [ref=e1129]: "4"
+              - generic [ref=e1130]: +
+              - generic [ref=e1131]: "60"
+              - generic [ref=e1132]:
+                - generic [ref=e1133]: δ
+                - generic [ref=e1134]: "2"
+              - generic [ref=e1135]:
+                - generic [ref=e1136]: σ
+                - generic [ref=e1137]: "2"
+              - generic [ref=e1138]: +
+              - generic [ref=e1139]: "74"
+              - generic [ref=e1140]:
+                - generic [ref=e1141]: σ
+                - generic [ref=e1142]: "4"
+              - generic [ref=e1143]: .
+          - generic [aria-hidden] [ref=e1144]:
+            - generic [ref=e1145]:
+              - generic [ref=e1146]: Var
+              - text: (
+              - generic [ref=e1147]:
+                - text: G
+                - generic [ref=e1153]:
+                  - generic [ref=e1154]: path
+                  - text: ",ρ"
+              - text: ) =
+            - generic [ref=e1159]:
+              - text: "4"
+              - generic [ref=e1160]:
+                - text: δ
+                - generic [ref=e1161]: "2"
+              - generic [ref=e1166]:
+                - text: σ
+                - generic [ref=e1167]: "2"
+              - text: +
+            - generic [ref=e1172]:
+              - text: "8"
+              - generic [ref=e1173]:
+                - text: σ
+                - generic [ref=e1174]: "4"
+              - text: ","
+              - generic [ref=e1179]: Var
+              - text: (
+              - generic [ref=e1180]:
+                - text: G
+                - generic [ref=e1186]:
+                  - generic [ref=e1187]: score
+                  - text: ",ρ"
+              - text: ) =
+            - generic [ref=e1192]:
+              - text: "2"
+              - generic [ref=e1193]:
+                - text: δ
+                - generic [ref=e1194]: "4"
+              - text: +
+            - generic [ref=e1199]:
+              - text: "60"
+              - generic [ref=e1200]:
+                - text: δ
+                - generic [ref=e1201]: "2"
+              - generic [ref=e1206]:
+                - text: σ
+                - generic [ref=e1207]: "2"
+              - text: +
+            - generic [ref=e1212]:
+              - text: "74"
+              - generic [ref=e1213]:
+                - text: σ
+                - generic [ref=e1214]: "4"
+              - text: .
+        - paragraph [ref=e1219]:
+          - text: 在
+          - generic [ref=e1220]:
+            - math [ref=e1222]:
+              - generic [ref=e1224]:
+                - generic [ref=e1225]: μ
+                - generic [ref=e1226]: =
+                - generic [ref=e1227]: "0.7"
+                - generic [ref=e1228]: ","
+                - generic [ref=e1229]: ρ
+                - generic [ref=e1230]: =
+                - generic [ref=e1231]: −
+                - generic [ref=e1232]: "0.3"
+                - generic [ref=e1233]: ","
+                - generic [ref=e1234]: a
+                - generic [ref=e1235]: =
+                - generic [ref=e1236]: −
+                - generic [ref=e1237]: "0.2"
+            - generic [aria-hidden] [ref=e1238]:
+              - generic [ref=e1239]: μ =
+              - generic [ref=e1240]: 0.7, ρ =
+              - generic [ref=e1241]: −0.3, a =
+              - generic [ref=e1242]: −0.2
+          - text: 的教学设置中，真梯度约为
+          - generic [ref=e1243]:
+            - math [ref=e1245]:
+              - generic [ref=e1247]:
+                - generic [ref=e1248]: (
+                - generic [ref=e1249]: "1.8"
+                - generic [ref=e1250]: ","
+                - generic [ref=e1251]: "1.097623"
+                - generic [ref=e1252]: )
+            - generic [ref=e1254]: (1.8, 1.097623)
+          - text: 。路径法两分量方差约2.195247和4.187703，原始得分法约20.767667和50.272817。这是当前高斯二次函数的精确矩比较，不是“路径法对所有问题方差都更小”的定理。
+        - heading "基线可以降方差，也可能引入偏差" [level=3] [ref=e1255]
+        - paragraph [ref=e1256]:
+          - text: 因为正规化密度的得分期望为0，从
+          - generic [ref=e1257]:
+            - math [ref=e1259]:
+              - generic [ref=e1260]: f
+            - generic [ref=e1264]: f
+          - text: 中减去一个固定常数
+          - generic [ref=e1265]:
+            - math [ref=e1267]:
+              - generic [ref=e1268]: B
+            - generic [ref=e1272]: B
+          - text: 不会改变梯度期望。若改用同一批样本的平均损失
+          - generic [ref=e1273]:
+            - math [ref=e1275]:
+              - generic [ref=e1278]:
+                - generic [ref=e1279]: f
+                - generic [ref=e1280]: ˉ
+            - generic [ref=e1286]:
+              - generic [ref=e1287]: f
+              - generic [ref=e1288]: ˉ
+          - text: 作基线，则出现相关性。令
+          - generic [ref=e1292]:
+            - math [ref=e1294]:
+              - generic [ref=e1297]:
+                - generic [ref=e1298]: s
+                - generic [ref=e1299]: i
+            - generic [ref=e1302]:
+              - text: s
+              - generic [ref=e1303]: i
+          - text: 为第
+          - generic [ref=e1311]:
+            - math [ref=e1313]:
+              - generic [ref=e1314]: i
+            - generic [ref=e1318]: i
+          - text: 个样本的得分，独立同分布样本满足：
+        - generic [ref=e1320]:
+          - math [ref=e1322]:
+            - generic [ref=e1324]:
+              - generic [ref=e1325]: E
+              - generic [ref=e1326]: "["
+              - generic [ref=e1327]: (
+              - generic [ref=e1328]: f
+              - generic [ref=e1329]: −
+              - generic [ref=e1330]: B
+              - generic [ref=e1331]: )
+              - generic [ref=e1332]:
+                - generic [ref=e1333]: ∇
+                - generic [ref=e1334]: ϕ
+              - generic [ref=e1335]: log
+              - generic: ⁡
+              - generic [ref=e1336]: q
+              - generic [ref=e1337]: "]"
+              - generic [ref=e1338]: =
+              - generic [ref=e1339]:
+                - generic [ref=e1340]: ∇
+                - generic [ref=e1341]: ϕ
+              - generic [ref=e1342]: E
+              - generic [ref=e1343]: f
+              - generic [ref=e1344]: ","
+              - generic [ref=e1345]: E
+              - generic: ⁣
+              - generic [ref=e1346]:
+                - generic [ref=e1347]: "["
+                - generic [ref=e1348]:
+                  - generic [ref=e1349]: "1"
+                  - generic [ref=e1350]: "N"
+                - generic [ref=e1351]:
+                  - generic [ref=e1352]: ∑
+                  - generic [ref=e1353]: i
+                - generic [ref=e1354]: (
+                - generic [ref=e1355]:
+                  - generic [ref=e1356]: f
+                  - generic [ref=e1357]: i
+                - generic [ref=e1358]: −
+                - generic [ref=e1359]:
+                  - generic [ref=e1360]: f
+                  - generic [ref=e1361]: ˉ
+                - generic [ref=e1362]: )
+                - generic [ref=e1363]:
+                  - generic [ref=e1364]: s
+                  - generic [ref=e1365]: i
+                - generic [ref=e1366]: "]"
+              - generic [ref=e1367]: =
+              - generic [ref=e1368]:
+                - generic [ref=e1369]: (
+                - generic [ref=e1370]: "1"
+                - generic [ref=e1371]: −
+                - generic [ref=e1372]:
+                  - generic [ref=e1373]: "1"
+                  - generic [ref=e1374]: "N"
+                - generic [ref=e1375]: )
+              - generic [ref=e1376]: E
+              - generic [ref=e1377]: "["
+              - generic [ref=e1378]: f
+              - generic [ref=e1379]: s
+              - generic [ref=e1380]: "]"
+              - generic [ref=e1381]: .
+          - generic [aria-hidden] [ref=e1382]:
+            - generic [ref=e1383]: E[(f −
+            - generic [ref=e1384]:
+              - text: B)
+              - generic [ref=e1385]:
+                - text: ∇
+                - generic [ref=e1386]: ϕ
+              - generic [ref=e1394]: log
+              - text: q] =
+            - generic [ref=e1395]:
+              - generic [ref=e1396]:
+                - text: ∇
+                - generic [ref=e1397]: ϕ
+              - text: Ef, E
+              - generic [ref=e1405]:
+                - generic [ref=e1406]: "["
+                - generic [ref=e1411]:
+                  - generic [ref=e1412]: "N"
+                  - generic [ref=e1414]: "1"
+                - generic [ref=e1421]:
+                  - generic [ref=e1422]: i
+                  - generic [ref=e1423]: ∑
+                - text: (
+                - generic [ref=e1427]:
+                  - text: f
+                  - generic [ref=e1428]: i
+                - text: −
+                - generic [ref=e1439]:
+                  - generic [ref=e1440]: f
+                  - generic [ref=e1441]: ˉ
+                - text: )
+                - generic [ref=e1445]:
+                  - text: s
+                  - generic [ref=e1446]: i
+                - generic [ref=e1454]: "]"
+              - text: =
+            - generic [ref=e1455]:
+              - generic [ref=e1456]:
+                - generic [ref=e1457]: (
+                - text: 1 −
+                - generic [ref=e1462]:
+                  - generic [ref=e1463]: "N"
+                  - generic [ref=e1465]: "1"
+                - generic [ref=e1469]: )
+              - text: E[fs].
+        - paragraph [ref=e1470]:
+          - text: 第一式中的
+          - generic [ref=e1471]:
+            - math [ref=e1473]:
+              - generic [ref=e1474]: B
+            - generic [ref=e1478]: B
+          - text: 在梯度估计时作为常数；第二式的偏差来自
+          - generic [ref=e1479]:
+            - math [ref=e1481]:
+              - generic [ref=e1484]:
+                - generic [ref=e1485]: f
+                - generic [ref=e1486]: ˉ
+            - generic [ref=e1492]:
+              - generic [ref=e1493]: f
+              - generic [ref=e1494]: ˉ
+          - text: 包含了
+          - generic [ref=e1498]:
+            - math [ref=e1500]:
+              - generic [ref=e1503]:
+                - generic [ref=e1504]: f
+                - generic [ref=e1505]: i
+            - generic [ref=e1508]:
+              - text: f
+              - generic [ref=e1509]: i
+          - text: 自身。
+          - generic [ref=e1517]:
+            - math [ref=e1519]:
+              - generic [ref=e1521]:
+                - generic [ref=e1522]: "N"
+                - generic [ref=e1523]: =
+                - generic [ref=e1524]: "2"
+            - generic [aria-hidden] [ref=e1525]:
+              - generic [ref=e1526]: N =
+              - generic [ref=e1527]: "2"
+          - text: 时，真梯度被缩成一半。独立样本估计的基线、或不包含当前样本的基线可以避开这一个相关性问题，但仍需检查具体实现。
+        - paragraph [ref=e1528]:
+          - text: 取固定
+          - generic [ref=e1529]:
+            - math [ref=e1531]:
+              - generic [ref=e1533]:
+                - generic [ref=e1534]: B
+                - generic [ref=e1535]: =
+                - generic [ref=e1536]:
+                  - generic [ref=e1537]: δ
+                  - generic [ref=e1538]: "2"
+                - generic [ref=e1539]: +
+                - generic [ref=e1540]:
+                  - generic [ref=e1541]: σ
+                  - generic [ref=e1542]: "2"
+            - generic [aria-hidden] [ref=e1543]:
+              - generic [ref=e1544]: B =
+              - generic [ref=e1545]:
+                - generic [ref=e1546]:
+                  - text: δ
+                  - generic [ref=e1547]: "2"
+                - text: +
+              - generic [ref=e1553]:
+                - text: σ
+                - generic [ref=e1554]: "2"
+          - text: 时，本例得分方差变为
+          - generic [ref=e1559]:
+            - math [ref=e1561]:
+              - generic [ref=e1563]:
+                - generic [ref=e1564]: "8"
+                - generic [ref=e1565]:
+                  - generic [ref=e1566]: δ
+                  - generic [ref=e1567]: "2"
+                - generic [ref=e1568]: +
+                - generic [ref=e1569]: "10"
+                - generic [ref=e1570]:
+                  - generic [ref=e1571]: σ
+                  - generic [ref=e1572]: "2"
+            - generic [aria-hidden] [ref=e1573]:
+              - generic [ref=e1574]:
+                - text: "8"
+                - generic [ref=e1575]:
+                  - text: δ
+                  - generic [ref=e1576]: "2"
+                - text: +
+              - generic [ref=e1581]:
+                - text: "10"
+                - generic [ref=e1582]:
+                  - text: σ
+                  - generic [ref=e1583]: "2"
+          - text: 与
+          - generic [ref=e1588]:
+            - math [ref=e1590]:
+              - generic [ref=e1592]:
+                - generic [ref=e1593]: "40"
+                - generic [ref=e1594]:
+                  - generic [ref=e1595]: δ
+                  - generic [ref=e1596]: "2"
+                - generic [ref=e1597]:
+                  - generic [ref=e1598]: σ
+                  - generic [ref=e1599]: "2"
+                - generic [ref=e1600]: +
+                - generic [ref=e1601]: "56"
+                - generic [ref=e1602]:
+                  - generic [ref=e1603]: σ
+                  - generic [ref=e1604]: "4"
+            - generic [aria-hidden] [ref=e1605]:
+              - generic [ref=e1606]:
+                - text: "40"
+                - generic [ref=e1607]:
+                  - text: δ
+                  - generic [ref=e1608]: "2"
+                - generic [ref=e1613]:
+                  - text: σ
+                  - generic [ref=e1614]: "2"
+                - text: +
+              - generic [ref=e1619]:
+                - text: "56"
+                - generic [ref=e1620]:
+                  - text: σ
+                  - generic [ref=e1621]: "4"
+          - text: ，数值约11.968116、34.648373。平均损失基线并非所有梯度分量的方差最优基线；不要把一次改善当最优性证明。
+        - heading "离散阈值是一个反例" [level=3] [ref=e1626]
+        - paragraph [ref=e1627]: 若样本来自Bernoulli分布，可以把均匀噪声阈值化：
+        - generic [ref=e1629]:
+          - math [ref=e1631]:
+            - generic [ref=e1633]:
+              - generic [ref=e1634]: b
+              - generic [ref=e1635]: =
+              - generic [ref=e1636]: "1"
+              - generic [ref=e1637]: "["
+              - generic [ref=e1638]: u
+              - generic [ref=e1639]: <
+              - generic [ref=e1640]: p
+              - generic [ref=e1641]: "]"
+              - generic [ref=e1642]: ","
+              - generic [ref=e1643]: u
+              - generic [ref=e1644]: ∼
+              - generic [ref=e1645]: U
+              - generic [ref=e1646]: (
+              - generic [ref=e1647]: "0"
+              - generic [ref=e1648]: ","
+              - generic [ref=e1649]: "1"
+              - generic [ref=e1650]: )
+              - generic [ref=e1651]: ","
+              - generic [ref=e1652]:
+                - generic [ref=e1653]:
+                  - generic [ref=e1654]: d
+                  - generic [ref=e1655]: b
+                - generic [ref=e1656]:
+                  - generic [ref=e1657]: d
+                  - generic [ref=e1658]: p
+              - generic [ref=e1659]: =
+              - generic [ref=e1660]: "0"
+              - generic [ref=e1661]: a.e.
+              - generic [ref=e1662]: ","
+              - generic [ref=e1663]:
+                - generic [ref=e1664]:
+                  - generic [ref=e1665]: d
+                  - generic [ref=e1666]: E
+                  - generic [ref=e1667]: "["
+                  - generic [ref=e1668]: b
+                  - generic [ref=e1669]: "]"
+                - generic [ref=e1670]:
+                  - generic [ref=e1671]: d
+                  - generic [ref=e1672]: p
+              - generic [ref=e1673]: =
+              - generic [ref=e1674]: "1."
+          - generic [aria-hidden] [ref=e1675]:
+            - generic [ref=e1676]: b =
+            - generic [ref=e1677]: 1[u <
+            - generic [ref=e1678]: p], u ∼
+            - generic [ref=e1679]:
+              - text: U(0, 1),
+              - generic [ref=e1684]:
+                - generic [ref=e1685]: dp
+                - generic [ref=e1687]: db
+              - text: =
+            - generic [ref=e1691]:
+              - text: "0"
+              - generic [ref=e1692]: a.e.
+              - text: ","
+              - generic [ref=e1697]:
+                - generic [ref=e1698]: dp
+                - generic [ref=e1700]: dE[b]
+              - text: =
+            - generic [ref=e1704]: "1."
+        - paragraph [ref=e1705]:
+          - text: 对几乎每个固定
+          - generic [ref=e1706]:
+            - math [ref=e1708]:
+              - generic [ref=e1709]: u
+            - generic [ref=e1713]: u
+          - text: ，小幅改变
+          - generic [ref=e1714]:
+            - math [ref=e1716]:
+              - generic [ref=e1717]: p
+            - generic [ref=e1721]: p
+          - text: 都不改变
+          - generic [ref=e1722]:
+            - math [ref=e1724]:
+              - generic [ref=e1725]: b
+            - generic [ref=e1729]: b
+          - text: ，自动微分得到0；但平均值
+          - generic [ref=e1730]:
+            - math [ref=e1732]:
+              - generic [ref=e1734]:
+                - generic [ref=e1735]: E
+                - generic [ref=e1736]: b
+                - generic [ref=e1737]: =
+                - generic [ref=e1738]: p
+            - generic [aria-hidden] [ref=e1739]:
+              - generic [ref=e1740]: Eb =
+              - generic [ref=e1741]: p
+          - text: 的导数是1。移动阈值处的贡献没有被普通路径导数捕捉，交换导数与期望在这里失效。
+        - paragraph [ref=e1742]:
+          - text: 这里对
+          - generic [ref=e1743]:
+            - math [ref=e1745]:
+              - generic [ref=e1746]: p
+            - generic [ref=e1750]: p
+          - text: 求导，不是对logit求导；若参数是logit，真导数应为
+          - generic [ref=e1751]:
+            - math [ref=e1753]:
+              - generic [ref=e1755]:
+                - generic [ref=e1756]: p
+                - generic [ref=e1757]: (
+                - generic [ref=e1758]: "1"
+                - generic [ref=e1759]: −
+                - generic [ref=e1760]: p
+                - generic [ref=e1761]: )
+            - generic [aria-hidden] [ref=e1762]:
+              - generic [ref=e1763]: p(1 −
+              - generic [ref=e1764]: p)
+          - text: 。离散情况下可以使用有效的得分估计，也可研究连续松弛，但后者改变了计算对象，必须重新说明偏差和目标。
+        - heading "用精确矩检查估计器" [level=2] [ref=e1765]
+        - paragraph [ref=e1766]:
+          - text: 保存为
+          - code [ref=e1767]: reparameterization.py
+          - text: ，在Python 3.12与NumPy 1.26.4下运行。
+          - code [ref=e1768]: estimates
+          - text: 返回每个噪声样本的函数值及两类梯度；
+          - code [ref=e1769]: quadrature
+          - text: 用16点Gauss-Hermite积分。此处被积式都是有限阶多项式，这个积分在浮点容差内给出精确矩，不是随机试验。
+        - generic [ref=e1770]:
+          - code [ref=e1771]:
+            - generic [ref=e1772]: "\"\"\"Compare gradient estimators for a scalar Gaussian quadratic, plus a discrete failure.\"\"\""
+            - generic [ref=e1773]: import itertools
+            - generic [ref=e1774]: import json
+            - generic [ref=e1775]: import numpy as np
+            - generic [ref=e1776]: "def estimates(eps, mu=.7, rho=-.3, target=-.2, baseline=0.):"
+            - generic [ref=e1777]: eps = np.asarray(eps, float)
+            - generic [ref=e1778]: if (eps.ndim != 1 or not 1 <= eps.size <= 100000 or not np.isfinite(eps).all()
+            - generic [ref=e1779]: or np.max(np.abs(eps)) > 20 or not np.isfinite([mu, rho, target, baseline]).all()
+            - generic [ref=e1780]: "or max(abs(mu), abs(target), abs(baseline)) > 100 or abs(rho) > 5):"
+            - generic [ref=e1781]: raise ValueError('Expected bounded finite parameters and 1..100000 bounded noise values.')
+            - generic [ref=e1782]: sigma = np.exp(rho)
+            - generic [ref=e1783]: residual = mu + sigma * eps - target
+            - generic [ref=e1784]: f = residual**2
+            - generic [ref=e1785]: path = np.column_stack((2 * residual, 2 * residual * sigma * eps))
+            - generic [ref=e1786]: score = np.column_stack(((f - baseline) * eps / sigma, (f - baseline) * (eps**2 - 1)))
+            - generic [ref=e1787]: return f, path, score
+            - generic [ref=e1788]: "def exact(mu=.7, rho=-.3, target=-.2):"
+            - generic [ref=e1789]: "estimates([0], mu, rho, target) # same domain"
+            - generic [ref=e1790]: d, s = mu - target, np.exp(rho)
+            - generic [ref=e1791]: return dict(objective=float(d*d + s*s), gradient=[2*d, 2*s*s],
+            - generic [ref=e1792]: path_variance=[4*s*s, 4*d*d*s*s + 8*s**4],
+            - generic [ref=e1793]: score_variance=[d**4/s**2 + 14*d*d + 15*s*s,
+            - generic [ref=e1794]: 2*d**4 + 60*d*d*s*s + 74*s**4],
+            - generic [ref=e1795]: mean_baseline_score_variance=[8*d*d + 10*s*s, 40*d*d*s*s + 56*s**4])
+            - generic [ref=e1796]: "def quadrature(mu=.7, rho=-.3, target=-.2, baseline=0.):"
+            - generic [ref=e1797]: "\"\"\"16-point Gauss-Hermite: exact polynomial moments here, not random draws.\"\"\""
+            - generic [ref=e1798]: nodes, weights = np.polynomial.hermite.hermgauss(16)
+            - generic [ref=e1799]: weights = weights / np.sqrt(np.pi)
+            - generic [ref=e1800]: f, path, score = estimates(np.sqrt(2) * nodes, mu, rho, target, baseline)
+            - generic [ref=e1801]: result = dict(objective=float(weights @ f))
+            - generic [ref=e1802]: "for name, values in [('path', path), ('score', score)]:"
+            - generic [ref=e1803]: mean = weights @ values
+            - generic [ref=e1804]: result[name+'_mean'] = mean.tolist()
+            - generic [ref=e1805]: result[name+'_variance'] = (weights @ (values - mean)**2).tolist()
+            - generic [ref=e1806]: return result
+            - generic [ref=e1807]: "def bernoulli(p=.3):"
+            - generic [ref=e1808]: "\"\"\"Derivative is with respect to p, not the logit. f(b)=b.\"\"\""
+            - generic [ref=e1809]: "if not np.isfinite(p) or not 1e-6 <= p <= 1-1e-6:"
+            - generic [ref=e1810]: raise ValueError('p must be strictly interior, at least 1e-6 from either endpoint.')
+            - generic [ref=e1811]: b = np.array([0., 1.]); weights = np.array([1-p, p])
+            - generic [ref=e1812]: score = b/p - (1-b)/(1-p)
+            - generic [ref=e1813]: same_batch = 0.
+            - generic [ref=e1814]: "for pair in itertools.product([0, 1], repeat=2):"
+            - generic [ref=e1815]: v = b[list(pair)]
+            - generic [ref=e1816]: same_batch += float(np.prod(weights[list(pair)]) * np.mean((v - v.mean()) * score[list(pair)]))
+            - generic [ref=e1817]: return dict(true_derivative_p=1., naive_path_derivative_almost_everywhere=0.,
+            - generic [ref=e1818]: score_expectation=float(weights @ (b*score)),
+            - generic [ref=e1819]: fixed_baseline_expectation=float(weights @ ((b-p)*score)),
+            - generic [ref=e1820]: same_batch_mean_baseline_expectation=same_batch)
+            - generic [ref=e1821]: "def demo():"
+            - generic [ref=e1822]: truth = exact()
+            - generic [ref=e1823]: return dict(exact=truth, quadrature=quadrature(),
+            - generic [ref=e1824]: fixed_mean_baseline=quadrature(baseline=truth['objective']), discrete=bernoulli())
+            - generic [ref=e1825]: "if __name__ == '__main__':"
+            - generic [ref=e1826]: print(json.dumps(demo(), indent=2, allow_nan=False))
+          - button "复制" [ref=e1827] [cursor=pointer]
+        - paragraph [ref=e1828]:
+          - code [ref=e1829]: bernoulli
+          - text: 穷举两个独立Bernoulli样本的四种组合，算出普通得分、固定基线得分的期望1，以及同批均值基线的期望0.5。连续例子的检查还将手推方差与积分结果对照，覆盖参数网格。
+        - paragraph [ref=e1830]:
+          - text: 若做有限差分，正负参数扰动必须复用同一组
+          - generic [ref=e1831]:
+            - math [ref=e1833]:
+              - generic [ref=e1834]: ϵ
+            - generic [ref=e1838]: ϵ
+          - text: 。否则损失差里混入两次抽样的随机差异，再除以很小的步长，容易误判梯度。共同噪声检查的是当前采样目标的导数，不证明采样平均已精确等于总体期望。
+        - paragraph [ref=e1839]:
+          - generic [ref=e1840]:
+            - math [ref=e1842]:
+              - generic [ref=e1843]: S
+            - generic [ref=e1847]: S
+          - text: 个一维样本的估计需要
+          - generic [ref=e1848]:
+            - math [ref=e1850]:
+              - generic [ref=e1852]:
+                - generic [ref=e1853]: O
+                - generic [ref=e1854]: (
+                - generic [ref=e1855]: S
+                - generic [ref=e1856]: )
+            - generic [ref=e1858]: O(S)
+          - text: 时间；这里保留逐样本数组，所以空间也是
+          - generic [ref=e1859]:
+            - math [ref=e1861]:
+              - generic [ref=e1863]:
+                - generic [ref=e1864]: O
+                - generic [ref=e1865]: (
+                - generic [ref=e1866]: S
+                - generic [ref=e1867]: )
+            - generic [ref=e1869]: O(S)
+          - text: ，只累计均值时可流式计算。一般神经模型还须乘上每次前向/反向传播成本。程序限制参数范围、噪声绝对值与样本数，避免把教学演示变成不受控计算。
+        - heading "变换存在，不等于梯度交换合法" [level=2] [ref=e1870]
+        - paragraph [ref=e1871]: 高斯例子光滑且矩有限，条件容易核对。重尾分布、随参数移动的支持边界、不可微损失或离散操作需要另外分析；只把采样写成某个函数，并不能自动证明无偏。
+        - paragraph [ref=e1872]: 多维高斯可以用矩阵分解变换噪声，但协方差必须合法，矩阵导数约定也要一致。这里保持一维，避免把实现细节藏在库的自动求导里。实际VAE常用解析先验KL，只对重建期望采样；不必把每个可解析项也改成有噪声的估计。
+        - heading "先预测，再检查" [level=2] [ref=e1873]
+        - list [ref=e1874]:
+          - listitem [ref=e1875]:
+            - text: 若编码器给的是对数方差
+            - generic [ref=e1876]:
+              - math [ref=e1878]:
+                - generic [ref=e1879]: ℓ
+              - generic [ref=e1883]: ℓ
+            - text: ，该用
+            - generic [ref=e1884]:
+              - math [ref=e1886]:
+                - generic [ref=e1889]:
+                  - generic [ref=e1890]: e
+                  - generic [ref=e1891]: ℓ
+              - generic [ref=e1894]:
+                - text: e
+                - generic [ref=e1895]: ℓ
+            - text: 还是
+            - generic [ref=e1900]:
+              - math [ref=e1902]:
+                - generic [ref=e1905]:
+                  - generic [ref=e1906]: e
+                  - generic [ref=e1907]:
+                    - generic [ref=e1908]: ℓ
+                    - generic [ref=e1909]: /
+                    - generic [ref=e1910]: "2"
+              - generic [ref=e1913]:
+                - text: e
+                - generic [ref=e1914]: ℓ/2
+            - text: 乘标准正态噪声？
+        - paragraph [ref=e1920]:
+          - strong [ref=e1921]: 答案：
+          - text: 用
+          - generic [ref=e1922]:
+            - math [ref=e1924]:
+              - generic [ref=e1927]:
+                - generic [ref=e1928]: e
+                - generic [ref=e1929]:
+                  - generic [ref=e1930]: ℓ
+                  - generic [ref=e1931]: /
+                  - generic [ref=e1932]: "2"
+            - generic [ref=e1935]:
+              - text: e
+              - generic [ref=e1936]: ℓ/2
+          - text: 。乘法系数是标准差，平方后才得到方差
+          - generic [ref=e1942]:
+            - math [ref=e1944]:
+              - generic [ref=e1947]:
+                - generic [ref=e1948]: e
+                - generic [ref=e1949]: ℓ
+            - generic [ref=e1952]:
+              - text: e
+              - generic [ref=e1953]: ℓ
+          - text: 。本文
+          - generic [ref=e1958]:
+            - math [ref=e1960]:
+              - generic [ref=e1961]: ρ
+            - generic [ref=e1965]: ρ
+          - text: 是对数标准差，因此
+          - generic [ref=e1966]:
+            - math [ref=e1968]:
+              - generic [ref=e1970]:
+                - generic [ref=e1971]: ρ
+                - generic [ref=e1972]: =
+                - generic [ref=e1973]: ℓ
+                - generic [ref=e1974]: /
+                - generic [ref=e1975]: "2"
+            - generic [aria-hidden] [ref=e1976]:
+              - generic [ref=e1977]: ρ =
+              - generic [ref=e1978]: ℓ/2
+          - text: 。
+        - list [ref=e1979]:
+          - listitem [ref=e1980]:
+            - text: 当
+            - generic [ref=e1981]:
+              - math [ref=e1983]:
+                - generic [ref=e1985]:
+                  - generic [ref=e1986]: μ
+                  - generic [ref=e1987]: =
+                  - generic [ref=e1988]: a
+                  - generic [ref=e1989]: =
+                  - generic [ref=e1990]: "0"
+                  - generic [ref=e1991]: ","
+                  - generic [ref=e1992]: σ
+                  - generic [ref=e1993]: =
+                  - generic [ref=e1994]: "1"
+              - generic [aria-hidden] [ref=e1995]:
+                - generic [ref=e1996]: μ =
+                - generic [ref=e1997]: a =
+                - generic [ref=e1998]: 0, σ =
+                - generic [ref=e1999]: "1"
+            - text: 时，两类估计器的真梯度和方差分别是多少？
+        - paragraph [ref=e2000]:
+          - strong [ref=e2001]: 答案：
+          - text: 真梯度为
+          - generic [ref=e2002]:
+            - math [ref=e2004]:
+              - generic [ref=e2006]:
+                - generic [ref=e2007]: (
+                - generic [ref=e2008]: "0"
+                - generic [ref=e2009]: ","
+                - generic [ref=e2010]: "2"
+                - generic [ref=e2011]: )
+            - generic [ref=e2013]: (0, 2)
+          - text: 。路径法方差为
+          - generic [ref=e2014]:
+            - math [ref=e2016]:
+              - generic [ref=e2018]:
+                - generic [ref=e2019]: (
+                - generic [ref=e2020]: "4"
+                - generic [ref=e2021]: ","
+                - generic [ref=e2022]: "8"
+                - generic [ref=e2023]: )
+            - generic [ref=e2025]: (4, 8)
+          - text: ，原始得分法为
+          - generic [ref=e2026]:
+            - math [ref=e2028]:
+              - generic [ref=e2030]:
+                - generic [ref=e2031]: (
+                - generic [ref=e2032]: "15"
+                - generic [ref=e2033]: ","
+                - generic [ref=e2034]: "74"
+                - generic [ref=e2035]: )
+            - generic [ref=e2037]: (15, 74)
+          - text: 。均值参数的真梯度为0，并不表示单次估计没有噪声。
+        - list [ref=e2038]:
+          - listitem [ref=e2039]:
+            - generic [ref=e2040]:
+              - math [ref=e2042]:
+                - generic [ref=e2044]:
+                  - generic [ref=e2045]: p
+                  - generic [ref=e2046]: =
+                  - generic [ref=e2047]: "0.3"
+              - generic [aria-hidden] [ref=e2048]:
+                - generic [ref=e2049]: p =
+                - generic [ref=e2050]: "0.3"
+            - text: 的Bernoulli例子，对
+            - generic [ref=e2051]:
+              - math [ref=e2053]:
+                - generic [ref=e2054]: p
+              - generic [ref=e2058]: p
+            - text: 和logit的真导数分别是多少？为什么阈值路径求导给0仍然不正确？
+        - paragraph [ref=e2059]:
+          - strong [ref=e2060]: 答案：
+          - text: 分别为1和
+          - generic [ref=e2061]:
+            - math [ref=e2063]:
+              - generic [ref=e2065]:
+                - generic [ref=e2066]: "0.3"
+                - generic [ref=e2067]: ×
+                - generic [ref=e2068]: "0.7"
+                - generic [ref=e2069]: =
+                - generic [ref=e2070]: "0.21"
+            - generic [aria-hidden] [ref=e2071]:
+              - generic [ref=e2072]: 0.3 ×
+              - generic [ref=e2073]: 0.7 =
+              - generic [ref=e2074]: "0.21"
+          - text: 。阈值的几乎处处零导数漏掉了随参数移动的跳变贡献，不能与期望求导交换；两种参数化都不能靠这个零值获得真梯度。
+        - list [ref=e2075]:
+          - listitem [ref=e2076]: 用两次样本的平均损失作每次得分估计的基线，会保持无偏吗？怎样修改？
+        - paragraph [ref=e2077]:
+          - strong [ref=e2078]: 答案：
+          - text: 不会；在本文独立同分布设置中期望是原真梯度的一半。可改用事先固定或与当前样本独立的基线；两个样本时也可让每个样本仅用另一个样本的损失作基线。需要把基线在该得分计算中当作常数，并再次检查期望。
+        - heading "两条同期研究线索" [level=2] [ref=e2079]
+        - paragraph [ref=e2080]:
+          - link "Kingma与Welling的AEVB" [ref=e2081] [cursor=pointer]:
+            - /url: https://arxiv.org/pdf/1312.6114v11
+          - text: 首投2013-12-20，所读v11为2022-12-10；本题使用第2.2—2.4节的估计和位置尺度构造。
+          - link "Rezende、Mohamed与Wierstra的早期稿" [ref=e2082] [cursor=pointer]:
+            - /url: https://arxiv.org/pdf/1401.4082v1
+          - text: 提交于2014-01-16，第3节推导高斯随机反向传播。这里引用的是题名包含“Deep Latent Gaussian Models”的v1，不把它当作最终会议版全文。
+        - paragraph [ref=e2083]: 限定方法核读与本题原创精确矩计算可以支持上述教学比较；它们不支持未复现的图像指标、通用方差优越性或对所有离散变量适用的结论。
+      - region "知识检查" [ref=e2086]:
+        - heading "先判断，再看解释" [level=2] [ref=e2087]
+        - paragraph [ref=e2088]: 有限差分检查时为什么固定噪声？
+        - group "选择一个答案" [ref=e2089]:
+          - generic [ref=e2091]:
+            - radio "让两次扰动计算同一个采样目标。" [ref=e2092]
+            - text: 让两次扰动计算同一个采样目标。
+          - generic [ref=e2093]:
+            - radio "让所有估计都等于精确期望。" [ref=e2094]
+            - text: 让所有估计都等于精确期望。
+          - generic [ref=e2095]:
+            - radio "让离散阈值变得可微。" [ref=e2096]
+            - text: 让离散阈值变得可微。
+        - button "检查答案" [disabled] [ref=e2097]
+      - generic [ref=e2098]:
+        - heading "学习目标" [level=2] [ref=e2099]
+        - list [ref=e2100]:
+          - listitem [ref=e2101]: 用固定分布噪声表达参数化样本。
+          - listitem [ref=e2102]: 推导并比较路径与得分梯度。
+          - listitem [ref=e2103]: 使用共同随机数核对梯度。
+          - listitem [ref=e2104]: 辨别有偏基线和离散情形失效。
+        - heading "先修与延伸" [level=2] [ref=e2105]
+        - list [ref=e2106]:
+          - listitem [ref=e2107]:
+            - link "高斯分布" [ref=e2108] [cursor=pointer]:
+              - /url: /zh/wiki/gaussian/
+          - listitem [ref=e2109]:
+            - link "链式法则" [ref=e2110] [cursor=pointer]:
+              - /url: /zh/wiki/chain-rule/
+          - listitem [ref=e2111]:
+            - link "梯度检查" [ref=e2112] [cursor=pointer]:
+              - /url: /zh/wiki/gradient-checking/
+        - link "查看知识关联图 →" [ref=e2113] [cursor=pointer]:
+          - /url: /zh/graph/?topic=reparameterization
+      - generic [ref=e2114]:
+        - heading "参考文献" [level=2] [ref=e2115]
+        - list [ref=e2116]:
+          - listitem [ref=e2117]:
+            - 'link "Auto-Encoding Variational Bayes (v11): bound and reparameterization" [ref=e2118] [cursor=pointer]':
+              - /url: https://arxiv.org/pdf/1312.6114v11
+            - text: Diederik P. Kingma; Max Welling · 2022
+          - listitem [ref=e2119]:
+            - link "Stochastic Back-propagation and Variational Inference in Deep Latent Gaussian Models (v1)" [ref=e2120] [cursor=pointer]:
+              - /url: https://arxiv.org/pdf/1401.4082v1
+            - text: Danilo Jimenez Rezende; Shakir Mohamed; Daan Wierstra · 2014
+        - paragraph [ref=e2121]: "版本1 · 编写状态: 已完成记录中的技术复核"
+        - group [ref=e2122]:
+          - generic "查看技术检查记录（AI）" [ref=e2123]
+      - generic [ref=e2124]:
+        - paragraph [ref=e2125]: 相关主题
+        - navigation "相关主题" [ref=e2126]:
+          - link "变分自编码器 →" [ref=e2127] [cursor=pointer]:
+            - /url: /zh/wiki/variational-autoencoders/
+          - link "证据下界 →" [ref=e2128] [cursor=pointer]:
+            - /url: /zh/wiki/elbo/
+    - generic [ref=e2129]:
+      - generic [ref=e2130]: 持续编写中 · 554 篇可读正文 · 事实截点 2026-09-04
+      - link "查看完整覆盖与审校状态 →" [ref=e2131] [cursor=pointer]:
+        - /url: /zh/edition/
+```
+
+# Test source
+
+```ts
+  1  | import {test,expect} from '@playwright/test';
+  2  | 
+  3  | test('inline powers remain attached to their atomic mathematical base',async({page})=>{
+  4  |   for(const width of [390,768,1536]){
+  5  |     await page.setViewportSize({width,height:1024});
+  6  |     expect((await page.goto('/zh/wiki/reparameterization/'))?.status()).toBe(200);
+  7  |     await page.evaluate(()=>document.fonts.ready);
+  8  |     const paragraph=page.locator('.article-prose p').first();
+  9  |     const geometry=await paragraph.evaluate(node=>{
+  10 |       const math=[...node.querySelectorAll('.katex')].find(k=>k.querySelector('annotation')?.textContent==='(z-a)^2');
+  11 |       if(!math)throw Error('Regression formula absent');
+  12 |       return [...math.querySelectorAll('.base, .katex-base')].map(base=>{
+  13 |         const b=base.getBoundingClientRect();
+  14 |         return {display:getComputedStyle(base).display,whiteSpace:getComputedStyle(base).whiteSpace,
+  15 |           contained:[...base.querySelectorAll('.msupsub')].every(s=>{const r=s.getBoundingClientRect();return r.left>=b.left-.5&&r.right<=b.right+.5&&r.top>=b.top-.5&&r.bottom<=b.bottom+.5;})};
+  16 |       });
+  17 |     });
+  18 |     expect(geometry.length).toBeGreaterThan(0);
+> 19 |     for(const row of geometry){expect(row.display).toBe('inline-block');expect(row.whiteSpace).toBe('nowrap');expect(row.contained).toBe(true);}
+     |                                                    ^ Error: expect(received).toBe(expected) // Object.is equality
+  20 |     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  21 |     if(width!==768)await paragraph.screenshot({path:`/tmp/aiwiki-012a-inline-formula-corrected-${width}.png`});
+  22 |   }
+  23 | });
+  24 | 
+  25 | test('old and new bilingual mathematics load matching layout rules',async({page})=>{
+  26 |   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  27 |   for(const topic of ['gaussian','bayes-theorem','matrix-multiplication','backpropagation','transformer','elbo','variational-autoencoders','reparameterization']){
+  28 |     for(const locale of ['zh','en']){
+  29 |       await page.setViewportSize({width:390,height:1024});
+  30 |       expect((await page.goto(`/${locale}/wiki/${topic}/`))?.status()).toBe(200);
+  31 |       const bases=page.locator('.article-prose .katex-html .base, .article-prose .katex-html .katex-base');
+  32 |       expect(await bases.count()).toBeGreaterThan(0);
+  33 |       expect(await bases.evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).display==='inline-block'&&getComputedStyle(n).whiteSpace==='nowrap'))).toBe(true);
+  34 |       await expect(page.locator('astro-error-overlay,.katex-error')).toHaveCount(0);
+  35 |       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  36 |     }
+  37 |   }
+  38 |   expect(errors).toEqual([]);
+  39 | });
+  40 | 
+```
