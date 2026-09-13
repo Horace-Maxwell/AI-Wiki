@@ -1,3 +1,19 @@
+# 011g音频五题研究与60项原型检查完成；下一步十篇双语稿
+
+2026-09-13。audio-signals、sampling-aliasing、stft、mel-spectrograms、mfcc的五个原创原型在preflight-011g，模块audio/sampling/stft/mel/mfcc，各12项测试，共60项通过；5份JSON复算一致，checkpoint-011g-prototypes.json绑定当前输入。尚无本组MDX、图、候选或冻结，正式仍523主题/1,046篇，第11批23/50。
+
+先读source-evidence-011g.md与preflight-011g/DERIVATIONS.md。三PDF、十HTML缓存/private/tmp/aiwiki-audio-foundations-011g，清单source-downloads/page-downloads及implementation补充，已读范围明确，不重抓。实际查看DSP Guide第2章物理4/印刷14页、第3章物理6/印刷40页、Slaney1998第29页。SciPy1.15.3及librosa0.11.0固定文档/关键实现已读，官方release日期见version-evidence-011g.json，均在事实截点前。两个截止GitHub README/许可只作来源，不能当这两个release的实现SHA；未安装或运行上游库。
+
+重要约定：RMS能量使用N分母总体方差，不能套N−1样本标准差等式；dBFS按幅度参考1，非声压。采样Nyquist相位边界和已经发生的混叠不能混同数字降采样前滤波。STFT按实际OLA平方窗分母/覆盖检查NOLA，补零只细化频点。Mel明确HTK/库称Slaney的分段约定、峰值/面积与单边能量倍数。MFCC明确自然log、floor、正交DCT-II、保留c0和lifter零权重；不是1998固定40滤组/幅度/log10流程逐项复制。
+
+原型数据：音频0.5正弦RMS=.5/√2，64帧双通道PCM16实际编码300字节；反相混音全零。降采样原3k混入1k幅度.6，滤波后约.000399992而500Hz约.9998770395。STFT填充复原误差≈2.22e−16，未填充首点缺覆盖。Mel两个非负谱差.25而特征相同，改用固定三频点二阶差分，旧任意SVD核基/输出保留revisions/nullspace-reproducibility。MFCC截断误差与丢弃系数能量同为约3.9343592168；正交不保证任意数据协方差对角。
+
+下一步写五题十篇完整原创中英稿及元数据，按信号单位→采样→STFT→Mel→MFCC先修链；现有fourier-transform已在目录/生产，可链接。每题解释独立问题与真实条件，至少四类解释练习、对应公式和原样完整程序。随后从程序计算图与必要音频教学附件（尚未生成），先候选验证再冻结出版。不要把NumPy示例当真实ASR、librosa/SciPy完整复现或人类听觉实验。
+
+011f已私有备份codex/radiance-fields至427be4160bd7e62555556799aaafced09bd51216；原4323可复用，原型阶段不重建/新增用户标签。main仍待原明确答复，不绕过或轮询旧失败CI。所有已应用011f及更早出版/插图器禁止重跑。整版仍缺477主题/954正文、200实质论文导读、配套深化及最终验收。
+
+---
+
 # 011f三题正式出版：523主题/1,046正文，NLP卷40/40
 
 2026-09-13。chinese-nlp、language-evaluation、computational-pragmatics正式新增3题6篇，18组公式、12组解释练习、3个程序、10项来源和12张计算SVG。第11批23/50，NLP卷40/40。68项候选通关后冻结；2,870算法、60Vitest、118文件类型零错误/警告；1,046索引、1,116HTML/3,778公式及3完整双语E2E（39.3秒）通过。见publication-validation-011f.json和docs/research/011-language-finale-publication.md。
