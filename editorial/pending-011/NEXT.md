@@ -1,3 +1,15 @@
+# 011b已正式出版：508主题/1,016正文；继续翻译与序列学习
+
+2026-09-12。topic-models、latent-dirichlet-allocation两题四篇已正式登记，15组对应公式、8解释练习、4去重来源、8计算SVG。第11批8/50。57项正式候选、2,546算法、60Vitest、110文件类型和两题完整双语E2E通过；1,016页索引、1,086HTML/3,598公式链接检查通过，实际查看六张最终页面/嵌入图截图。证据publication-validation-011b.json、quality-review-011b.json、preservation-011b-publication.json及docs/research/011-topic-model-publication.md；单AI作者检查，不是独立人工审校。
+
+旧5,435文件/137恢复payload及506原指南/审校、483原别名对象保全；原始插图稿、12冻结payload与24候选文件对应。出版器publish-topic-models-011b.py已应用，绝不能重跑；011a集合纠错也未改变。初次包装器误预期59项，实际57项全过后仍触发数量断言；已保留原失败、按实际测试集合改为57并重跑，没有删测试。
+
+预览4323原PID77224新topic-models页面已200，无需重启或加标签。静态E2E用4325。只备份现有private工作分支；main授权仍无用户答复，不能绕过自动审批拦截，不声称远端CI成功。旧CI34727351687终态失败不再轮询。整版仍缺492主题/984正文、200实质论文导读及配套深化，不缩减目标。
+
+下一步machine-translation、seq2seq、teacher-forcing、exposure-bias。先读已有encoder-decoder基础文章，避免把条件分解和架构介绍重复计数：新稿应分别覆盖翻译建模/评测、可变长序列的实际训练解码、训练前缀与梯度、分布偏移的可检验边界。现有sources.ts已有Sutskever2014源对象，先核范围再复用；未做本组新研究或原型。不要再抓已缓存011b论文。
+
+---
+
 # 011b插图稿及图检查完成；下一步两题正式候选
 
 2026-09-12。两题四份完整稿已插入8张原创计算SVG，原正文按插入补丁保全。45项插图稿MDX测试、8项图检查、12组独立两语言/三宽度/四字体检查通过；实际查看4张图截图，证据figures-011b/validation.json和checkpoint-011b-figures.json。原先schema/MDX/literal/别名/文案报告的*-integrated版本适用于当前稿。正文不重写，研究缓存不重抓。

@@ -2,6 +2,9 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "topic-models": ["bag-of-words", "unsupervised-learning", "expectation-maximization", "nmf"],
+  "latent-dirichlet-allocation": ["beta-dirichlet", "mcmc", "bag-of-words", "conditional-probability"],
+
   "semantic-role-labeling": ["constituency-parsing", "softmax", "recursion-dynamic-programming", "gradient-checking"],
   "coreference": ["named-entity-recognition", "contextual-embeddings", "softmax", "gradient-checking"],
   "information-extraction": ["text-normalization", "named-entity-recognition", "model-evaluation"],
@@ -514,6 +517,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["topic-models", "latent-dirichlet-allocation"],
+  ["topic-models", "text-classification"],
+  ["topic-models", "cluster-evaluation"],
+  ["topic-models", "tf-idf"],
+  ["latent-dirichlet-allocation", "expectation-maximization"],
+  ["latent-dirichlet-allocation", "nmf"],
+  ["latent-dirichlet-allocation", "text-classification"],
+
   ["semantic-role-labeling", "named-entity-recognition"],
   ["semantic-role-labeling", "coreference"],
   ["semantic-role-labeling", "information-extraction"],
