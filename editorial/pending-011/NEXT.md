@@ -1,3 +1,15 @@
+# 011c四个原型与限定研究完成；下一步四题双语正文
+
+2026-09-12。machine-translation、seq2seq、teacher-forcing、exposure-bias四个原创自包含NumPy程序在preflight-011c，45项独立检查与四份确定性JSON复算通过。证据checkpoint-011c-prototypes.json绑定程序/测试/输出/推导/研究SHA；新可复用脚本scripts/validate-sequence-prototypes.py要求新的报告路径，防止覆盖旧证据。当前还没有011c正文、插图、正式候选或冻结，不增加正式508主题/1,016正文；第11批仍8/50。
+
+先读source-evidence-011c.md和preflight-011c/DERIVATIONS.md：五篇缓存论文复用，无需重抓；Brown物理8/10页、Huszár第4页已实际视觉核对。BLEU仅核元数据，下一步补评测正文来源。He2021v10只限定部分方法/摘要，不报未核实验细数。保持采样与argmax、真实前缀与梯度截断、当前偏离与整个历史前缀出错、原tanh例子与原论文多层LSTM的区别。
+
+四原型：Model 1对齐穷举和长度条件化（11检查）；完整编码器/解码器梯度、有限束搜索及15条训练反转串（10）；真实移位/掩码/完整与截断梯度对照（12）；偏离恢复/周期边界/有限scheduled-sampling反例（12）。seq2seq训练15/15只描述这15条合成训练数据；没有测试集。具体数值保存stdout.json，后续MDX直接使用最终程序并单独验证，不能拿原型报告冒充页面验收。
+
+出版基线7d387c1f50eead9e84aae23726db56fc49fb096a，private工作分支codex/radiance-fields；011b备份回执delivery-011b.json。main自动审批限制仍待用户明确答复，只备份工作分支。没有改动生产正文/程序/数据或构建产物，不重跑完整构建、不开新预览标签。旧011a集合纠错、所有旧冻结/来源/审校保全；不得重跑已应用出版器。
+
+---
+
 # 011b已正式出版：508主题/1,016正文；继续翻译与序列学习
 
 2026-09-12。topic-models、latent-dirichlet-allocation两题四篇已正式登记，15组对应公式、8解释练习、4去重来源、8计算SVG。第11批8/50。57项正式候选、2,546算法、60Vitest、110文件类型和两题完整双语E2E通过；1,016页索引、1,086HTML/3,598公式链接检查通过，实际查看六张最终页面/嵌入图截图。证据publication-validation-011b.json、quality-review-011b.json、preservation-011b-publication.json及docs/research/011-topic-model-publication.md；单AI作者检查，不是独立人工审校。
