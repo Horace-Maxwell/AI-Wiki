@@ -1,3 +1,15 @@
+# 011a：六题十二稿/37组公式/118检查；下一步计算图和正式候选
+
+2026-09-12；保全基线81187e1（精确SHA见本批checkpoint-six-drafts.json）。六题完整双语稿、24解释练习、13去重来源在drafts-011a；当前数值/结构报告all-six-validation.json，情感稿单独corrected报告修复尚未出版precision-recall的wiki链接，代码公式未变。12稿真实schema/MDX/别名/套话扫描通过；六个原型82独立测试通过，数值摘要见stdout文件。不重写已完成全文或重新抓已读来源。
+
+下一步从真实MDX生成六题计算图（srl约束/后验、coref森林与分组、IE限定语及完整记录、relation方向与OTHER、sentiment冲突/讽刺、text_classification拒答分母），先做数字/几何与独立浏览器验收，再插图更新输入证据，正式候选阶段必须校验来源去重、双语元数据和全部路径后冻结。Pang2002共享同一Source对象，出版器要复用而非重复插入。还没有本组图、冻结或生产登记，正式500/1,000不变，千篇目标尚未完成。
+
+私有源码工作分支备份已至81187e1；main892cf6c的CI34727351687终态failure，仅最后Actions产物配额失败，全部测试/构建步骤成功。禁止继续轮询此终态运行。已另行完成私有草稿发布附件：release387748752、tag preview-500-topics-2026-09-12、target0fc7681c7a4b2b95dd79d54ecf04b097848af013；未公开。2,711文件/38,688,731字节静态包和校验和均与GitHub SHA匹配，凭据见editorial/corrections/010ac-search-output/private-draft-delivery.json。不是远端CI整体成功。不要删除旧产物来修配额。
+
+预览4323、现PID72316；测试4325；复用已有标签与已核目录。源码保全、本地旧索引积累修复、旧归档和AppleDouble初次打包失败均已保存；不重跑旧010ac出版器或覆盖当前冻结件。
+
+---
+
 # 构建修正：旧本地搜索碎片已清理，正文与当前搜索fragment保全
 
 在保存892cf6c原静态包后发现本地旧Pagefind输出积累，修正package构建管线并新增prepare-pagefind.mjs及3项Node测试/CI步骤。输出9,046文件246,917,236字节降为1,193文件13,151,301字节；1,518非搜索文件、1,000当前文章fragment逐字节不变。元数据散列相等额外断言未通过，原因未冒称确认；改以实际fragment保全及页面搜索验证判断，原失败/诊断保留。最终证据见editorial/corrections/010ac-search-output/validation.json及docs/research/010-search-artifact-cleanup.md。CI配额问题独立存在，没有删产物/测试或把旧CI改为成功。

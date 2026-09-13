@@ -10,7 +10,7 @@ import argparse, hashlib, importlib, itertools, json, math, re, sys, time, types
 ROOT = Path(__file__).resolve().parents[1]
 PENDING = ROOT / 'editorial/pending-011'
 PREFLIGHT = PENDING / 'preflight-011a'
-MODULES = {'semantic-role-labeling':'srl','coreference':'coref'}
+MODULES = {'semantic-role-labeling':'srl','coreference':'coref','information-extraction':'information_extraction','relation-extraction':'relation','sentiment-analysis':'sentiment','text-classification':'text_classification'}
 import numpy as np
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('topic', choices=MODULES)
@@ -89,16 +89,45 @@ class DraftChecks(unittest.TestCase):
 class ArticleExamples(unittest.TestCase):
     def test_declared_numeric_examples(self):
         r=module.demo()
-        expected=(.823570,.007673) if name=='srl' else (3.178054,.051008)
+        if name=='information_extraction':
+            self.assertEqual(len(r['extraction']['claims']),5);self.assertEqual(len(r['extraction']['rejected']),2)
+            self.assertEqual((r['qualified_score']['tp'],r['qualified_score']['fp'],r['qualified_score']['fn']),(5,0,1))
+            self.assertEqual((r['context_stripped_score']['tp'],r['context_stripped_score']['fp'],r['context_stripped_score']['fn']),(2,3,4));return
+        if name=='sentiment':
+            self.assertEqual(len(r['cases']),6);self.assertAlmostEqual(r['with_negation']['accuracy'],4/6)
+            self.assertEqual(r['with_negation']['macro_f1'],.75);self.assertAlmostEqual(r['without_negation']['macro_f1'],2/3);return
+        if name=='text_classification':
+            self.assertEqual(r['alpha'],.25);self.assertEqual([x['macro_f1'] for x in r['validation_trials']],[1,1,1])
+            self.assertAlmostEqual(r['automatic_metrics']['accuracy_all'],2/3)
+            self.assertEqual(r['selective_metrics']['coverage'],.5);self.assertEqual(r['selective_metrics']['accuracy_accepted'],1)
+            self.assertAlmostEqual(r['majority_metrics']['macro_f1'],1/6);return
+        expected={'srl':(.823570,.007673),'coref':(3.178054,.051008),'relation':(1.609438,.016209)}[name]
         self.assertAlmostEqual(r['loss_trace'][0],expected[0],delta=5e-7)
         self.assertAlmostEqual(r['loss_trace'][-1],expected[1],delta=5e-7)
-        self.assertEqual(len(r['loss_trace']),51)
+        self.assertEqual(len(r['loss_trace']),81 if name=='relation' else 51)
     def test_exercise_arithmetic(self):
         if name=='srl':
             e=module.demo()['example'];scores=np.asarray(e['features'])[:,0].copy()
             scores[5]=6.5001;self.assertEqual(module.infer(7,1,e['spans'],scores)['selected'],[0,5,6])
             scores[5]=6.4999;self.assertEqual(module.infer(7,1,e['spans'],scores)['selected'],[0,2,3,6])
             self.assertEqual(2*3/(2*3+1+1),.75)
+        elif name=='information_extraction':
+            r=module.demo();self.assertAlmostEqual(r['qualified_score']['f1'],10/11)
+            self.assertAlmostEqual(r['context_stripped_score']['f1'],4/11);self.assertAlmostEqual(.9**3,.729)
+        elif name=='relation':
+            r=module.demo();self.assertEqual(r['direction_error']['macro_f1'],.25)
+            self.assertEqual(r['other_inflation']['accuracy'],21/24)
+            gold=[0,1,2,4];pred=[1,1,4,2]
+            directional=sum(2*sum(a==b==c for a,b in zip(gold,pred))/(gold.count(c)+pred.count(c)) if gold.count(c)+pred.count(c) else 0 for c in range(4))/4
+            self.assertAlmostEqual(directional,1/6);self.assertNotEqual(directional,r['direction_error']['macro_f1'])
+        elif name=='sentiment':
+            r=module.demo();self.assertEqual(r['intensifier']['evidence'][0]['value'],-3)
+            self.assertEqual(r['cases'][4]['prediction'],'negative');self.assertEqual(r['cases'][4]['gold_intent'],'positive')
+            self.assertEqual(r['mixed_aspects']['aspects']['food']['label'],'positive');self.assertEqual(r['mixed_aspects']['aspects']['service']['label'],'negative')
+        elif name=='text_classification':
+            model=module.fit([module.row('a','x x y','a'),module.row('b','y','b')])
+            r=module.predict(model,[module.row('q','x x','a')])[0];self.assertAlmostEqual(r['probabilities'][0],81/106)
+            r=module.demo()['selective_metrics'];self.assertEqual((r['coverage'],r['accuracy_all'],r['accuracy_accepted']),(.5,.5,1))
         else:
             r=module.measures([['a','b','c']],[['a','b'],['c']])
             self.assertAlmostEqual(r['b3']['f1'],5/7)

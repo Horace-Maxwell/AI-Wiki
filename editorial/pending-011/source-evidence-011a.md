@@ -30,3 +30,12 @@ M95-1005、P09-1113、P15-1034、S10-1006与Pang2002 PDF已缓存，尚未读其
 - Manning、Raghavan、Schütze，[IR教材第13章入口](https://nlp.stanford.edu/IR-book/html/htmledition/text-classification-and-naive-bayes-1.html)，页面版权2008、生成日期2009-04-07，访问2026-09-12。网页L3–28：分类/过滤、人工规则和监督标签；还未进入NB估计或评测子节。这是AAAI事件模型论文页面403后的另一份原作者教材来源；没有声称取得被拒页面的正文。
 - Bird、Klein、Loper，[NLTK第7章](https://www.nltk.org/book/ch07.html)，访问2026-09-12。网页L0–55：限定关系到结构化记录，以及句子分割、词元化、POS、实体、关系的简单流水线。未读全章算法/数据/代码许可，不运行书中代码；保留为教学组织参考。
 - [SemEval2014方面情感任务S14-2004](https://aclanthology.org/S14-2004/)仅落地页元数据：Pontiki、Galanis、Pavlopoulos、Papageorgiou、Androutsopoulos、Manandhar，2014年8月27–35页。PDF方法尚未读，不能据此宣称完成方面级任务研究。
+
+## 方面情感与分类估计/评测补读
+
+- Pontiki等六位作者，2014，[S14-2004原PDF](https://aclanthology.org/S14-2004.pdf)，新增缓存SHA在source-downloads-011a-absa.json。读文本68–120：SB1方面词抽取、SB2给定方面词的四极性（positive/negative/conflict/neutral）、SB3类别检测和SB4给定类别的极性；conflict对应同一方面同时出现正负意见，不是净分为0就当neutral。检索片段291–294核SB2/SB4用accuracy；未完整读数据集构造、全指标或排行榜。原型采用自定义局部规则，不是论文参赛系统或VADER。
+- IR教材[朴素贝叶斯分类](https://nlp.stanford.edu/IR-book/html/htmledition/naive-bayes-text-classification-1.html)，网页L4–40：词表内词元、位置共享条件概率、重复词计数、对数计算、训练文档类先验和加一平滑。L40核B=词表大小及词分布先验/类先验区别；未读该页后的全部算例或完整理论推导。
+- IR教材[文本分类评测](https://nlp.stanford.edu/IR-book/html/htmledition/evaluation-of-text-classification-1.html)，网页L3–22：单/多标签区别、不均衡类别、accuracy不足及macro/micro口径。L23–49仅显示历史表格，不用于本项目性能比较；不声称复现Reuters数据。两页都访问于2026-09-12，基于2008教材在线版。
+- relation.py是自定义两关系族/五有向类别的监督词汇袋分类器，提供实体ID与区间，跨句特征求和；不实现Mintz的知识库对齐或官方SemEval九关系评分器。方向错误同时产生FP/FN，OTHER不参加族宏平均但其错分仍计数；新增20个正确OTHER只抬accuracy、不抬macro的反例已经计算。
+- sentiment.py为给定单词方面表的局部词典/窗口基线，未实现完整目标抽取或学习分类器。词义组合和讽刺失败保留；加入否定规则在六例上accuracy不变但错误身份改变，不能声称单一规则必然提升系统。
+- text_classification.py是自定义单标签合成工单流水线，训练集拟合词表/先验/词概率，验证集选择平滑参数，测试不参与选择；忽略OOV并报告已知词比例，可按说明阈值拒答。阈值0.7是教学设定而非经校准保证；模糊工单charge error的预期标签明确是此虚构例的意图，不是唯一语言解释。

@@ -1,0 +1,200 @@
+---
+{"topic": "information-extraction", "locale": "zh", "title": "信息抽取：把含义一起写进记录", "description": "定义schema，保留限定语和来源，运行可追溯基线，并评测完整记录。", "kind": "engineering", "level": "intermediate", "sources": ["ie-nltk-book-architecture-scoped", "ie-angeli-2015-context-scoped"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">一条有用的记录，得记住原句究竟说了什么</h2>
+
+假设一个系统从文档收集收购陈述。`Aster Labs acquired Beacon Works`与`Aster Labs did not acquire Beacon Works`包含相同公司和关系动词；表格若只保留这三项，就把不相容的陈述变成同一行。
+
+信息抽取（information extraction，IE）把文本中选定的信息变成结构化记录。选择哪种schema很重要：名字列表、关系表和事件记录回答不同问题。NLTK教材从限定的实体关系介绍信息抽取，并把系统分解为文档处理、实体检测和关系检测等步骤。[范围与架构，§§1—1.1][nltk]
+
+本文任务有意限定为：抽取涉及给定组织列表的、带日期的收购陈述，保留来源文档、原文精确区间、主体、客体、日期、肯否定、模态和引述来源。这些是文档中的陈述，不是经过独立核实的交易。下面的虚构例子不需要私人数据或外部服务。
+
+<h2 id="theory">先约定记录，再选择模型</h2>
+
+### 一条记录及其边界
+
+记录的`predicate`统一为`acquire`；`polarity`取positive或negative，`modality`取asserted或possible。`attribution`保留`According to …`前缀中的具名来源。主体、客体、日期的原文形式和左闭右开字符区间也随记录保存。文档ID与句子区间标识一次出现，不是实体标识符。
+
+两个日期可能对应不同事件，两个来源也可能对同一事件作相反陈述。按主体、关系、客体、日期归并时，应汇集证据，而不是覆盖先前记录。本文标出相反的asserted极性，并始终令`verified_real_world_fact`为false。
+
+名字规范化仅折叠大小写、Unicode兼容形式和空白，并不能证明`Aster`与`Aster Labs`是同一家公司。[实体链接](/zh/catalogue/?q=entity-linking)需要额外证据。给定实体表限定了本基线可识别的名称；未知实体进入待检查列表，不靠猜测补齐。
+
+### 基线会暴露任务里藏着的假设
+
+先人工整理一小批样本，再建立规则基线。本文每行只允许一条支持的陈述：组织名字采用有界ASCII模式，日期必须是有效ISO日历日期，动词形式限于`acquired`、`did not acquire`和`may acquire`。其他语法明确拒绝。
+
+这种限定适合建立对照：引入更大模型之前，就能看见覆盖缺口和限定语错误。但它不表示真实文档都服从这套语法。后续学习模型可以提出更丰富的候选，仍应按同一记录schema和原文检查来评测。
+
+流水线质量会逐级累积。令E、R、Q分别表示实体、关系及限定语正确；由概率链式法则，完整正确率为：
+
+$$
+P(E\cap R\cap Q)=P(E)P(R\mid E)P(Q\mid E\cap R).
+$$
+
+三个这样的条件正确率都为0.9，才得到0.729；把三个互不对应的宣传准确率相乘，不能证明这个结果。只在金标实体上评测最终关系分类器，会隐藏上游错误。
+
+### 保留会改变含义的上下文
+
+否定、可能性和引述来源会改变记录表达的内容。缩短原文也可能删掉必要语义：Angeli等人讨论子句缩减的约束，例如`fake gun`中的`fake`不能随意消失。他们先分割子句，再基于自然逻辑缩减并形成三元组；本文程序采用小型显式语法，不是该算法。[引言与子句内部处理][angeli]
+
+结构校验回答记录是否具备要求的形状；原文区间校验回答文本字段是否出现在声明位置。二者都不能独立证明原作者说得正确。
+
+<h2 id="implementation">运行完整、可追溯的规则基线</h2>
+
+代码只用Python3.12标准库，整段存成文件即可运行。七个虚构文档包含肯定、否定、可能及引述陈述、一个无效日期，以及一个语法范围外的有效被动句。实体表明确给定，不下载语言模型、实体检测器或数据库。
+
+```python
+"""Original, deliberately narrow acquisition-record extraction baseline."""
+import datetime,hashlib,json,re,unicodedata
+
+NAME=r'[A-Z][A-Za-z0-9&-]*(?: [A-Z][A-Za-z0-9&-]*){0,3}'
+PATTERN=re.compile(rf'(?:(?:According to) (?P<source>{NAME}), )?(?P<subject>{NAME}) (?P<verb>acquired|did not acquire|may acquire) (?P<object>{NAME}) on (?P<date>\d{{4}}-\d{{2}}-\d{{2}})\.')
+
+
+def normalized(name):
+    return ' '.join(unicodedata.normalize('NFKC',name).split()).casefold()
+
+
+def extract(documents, entities):
+    if not isinstance(entities,(list,tuple,set)) or not entities or any(not isinstance(e,str) or not e.strip() for e in entities):
+        raise ValueError('explicit nonempty entity registry required')
+    registry={normalized(e) for e in entities}
+    if len(registry)!=len(entities):raise ValueError('ambiguous duplicate registry names')
+    claims=[];rejected=[];seen=set()
+    for doc in documents:
+        if not isinstance(doc,dict) or not isinstance(doc.get('id'),str) or not doc['id'] or not isinstance(doc.get('text'),str):
+            raise ValueError('each document needs nonempty id and string text')
+        if doc['id'] in seen or len(doc['text'])>50000:raise ValueError('duplicate document id or document too long')
+        seen.add(doc['id']);offset=0
+        for raw in doc['text'].splitlines(keepends=True):
+            line=raw.strip();start=offset+len(raw)-len(raw.lstrip());end=start+len(line);offset+=len(raw)
+            if not line:continue
+            match=PATTERN.fullmatch(line) if len(line)<=1000 else None
+            reason='unsupported grammar' if match is None else None
+            if match:
+                try:datetime.date.fromisoformat(match['date'])
+                except ValueError:reason='invalid date'
+            if match and not reason and any(normalized(match[k]) not in registry for k in ['subject','object']):
+                reason='unknown entity'
+            if reason:
+                rejected.append({'document':doc['id'],'span':[start,end],'text':line,'reason':reason});continue
+            fields={}
+            for name in ['subject','object','date']:
+                a,b=match.span(name);fields[name]={'surface':match[name],'span':[start+a,start+b]}
+                assert doc['text'][start+a:start+b]==match[name]
+            key=f'{doc["id"]}\0{start}\0{end}'
+            claims.append({'id':hashlib.sha256(key.encode()).hexdigest(),'document':doc['id'],'span':[start,end],
+                'text':line,'predicate':'acquire','subject':normalized(match['subject']),'object':normalized(match['object']),
+                'date':match['date'],'polarity':'negative' if match['verb']=='did not acquire' else 'positive',
+                'modality':'possible' if match['verb']=='may acquire' else 'asserted',
+                'attribution':match['source'],'fields':fields,'rule':'acquisition-v1'})
+    return {'claims':claims,'rejected':rejected}
+
+
+def assertion_key(record):
+    return (record['document'],tuple(record['span']),record['subject'],record['predicate'],record['object'],
+            record['date'],record['polarity'],record['modality'],record['attribution'])
+
+
+def evaluate(predicted,gold):
+    p,g=set(map(assertion_key,predicted)),set(map(assertion_key,gold));tp=len(p&g);fp=len(p-g);fn=len(g-p)
+    return {'tp':tp,'fp':fp,'fn':fn,'precision':tp/len(p) if p else 0.,'recall':tp/len(g) if g else 0.,
+            'f1':2*tp/(2*tp+fp+fn) if p or g else 0.,'unit':'complete assertion with document/sentence span; duplicate keys count once'}
+
+
+def aggregate(claims):
+    groups={}
+    for c in claims:
+        key=tuple(c[k] for k in ['subject','predicate','object','date']);groups.setdefault(key,[]).append(c)
+    result=[]
+    for key,evidence in sorted(groups.items()):
+        polarities={c['polarity'] for c in evidence if c['modality']=='asserted'}
+        result.append({'tuple':list(key),'evidence':[{'id':c['id'],'document':c['document'],'span':c['span'],
+            'polarity':c['polarity'],'modality':c['modality'],'attribution':c['attribution']} for c in evidence],
+            'opposing_assertions':polarities=={'positive','negative'},'verified_real_world_fact':False})
+    return result
+
+
+def demo():
+    texts=['Aster Labs acquired Beacon Works on 2024-03-04.',
+           'Aster Labs did not acquire Beacon Works on 2024-03-04.',
+           'Harbor Group may acquire Delta Labs on 2025-01-02.',
+           'According to Cedar News, Elm Corp acquired Fern Labs on 2023-11-20.',
+           'Grove Corp acquired Hill Labs on 2025-02-30.',
+           'Pine acquired Oak on 2024-05-06.',
+           'Ivy Corp was acquired by Juniper Labs on 2024-06-07.']
+    docs=[{'id':f'd{i}','text':text} for i,text in enumerate(texts)]
+    entities=['Aster Labs','Beacon Works','Harbor Group','Delta Labs','Elm Corp','Fern Labs','Grove Corp','Hill Labs','Pine','Oak','Ivy Corp','Juniper Labs']
+    parsed=extract(docs,entities)
+    # Manual schema labels; the final passive sentence is deliberately unsupported.
+    rows=[('aster labs','beacon works','2024-03-04','positive','asserted',None,0),
+          ('aster labs','beacon works','2024-03-04','negative','asserted',None,1),
+          ('harbor group','delta labs','2025-01-02','positive','possible',None,2),
+          ('elm corp','fern labs','2023-11-20','positive','asserted','Cedar News',3),
+          ('pine','oak','2024-05-06','positive','asserted',None,5),
+          ('juniper labs','ivy corp','2024-06-07','positive','asserted',None,6)]
+    gold=[{'document':f'd{i}','span':[0,len(texts[i])],'subject':s,'predicate':'acquire','object':o,'date':date,
+           'polarity':polarity,'modality':modality,'attribution':source} for s,o,date,polarity,modality,source,i in rows]
+    stripped=[dict(c,polarity='positive',modality='asserted',attribution=None) for c in parsed['claims']]
+    return {'documents':docs,'entities':entities,'extraction':parsed,'gold':gold,'qualified_score':evaluate(parsed['claims'],gold),
+            'context_stripped_score':evaluate(stripped,gold),'groups':aggregate(parsed['claims']),
+            'scope':'Original case-sensitive ASCII-name line grammar with supplied entity registry; no automatic language model, entity linking or verification of real-world truth.'}
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,ensure_ascii=False))
+```
+
+程序抽出五条记录，拒绝不存在的日期，并在拒绝列表中保留不支持的被动句。每条已接收句子及主体、客体、日期字段都指向输入中的精确子串；检查覆盖缩进、空行与CRLF换行。
+
+开发时发现过一个实际错误：没有实体表时，初版大写名字正则把`If A acquired B on 2024-01-01.`里的`If A`当成公司。要求已知实体后，在这个受控任务内阻止了该错误，也让未知名字显式进入待检查列表。这不等于理解了一般条件句。仓库的原型证据保留了最初失败的版本。
+
+金标直接列出，包含未支持的被动句，并正确交换主体与客体。评测单位是完整的出现记录，包括限定语及来源区间。保留限定语的基线TP=5、FP=0、FN=1；故意破坏的对照从相同候选中抹掉肯否定、模态和引述来源，得到TP=2、FP=3、FN=4。
+
+$$
+P=\frac{TP}{TP+FP},\qquad R=\frac{TP}{TP+FN},\qquad F_1=\frac{2TP}{2TP+FP+FN}.
+$$
+
+两个F1分别为10/11和4/11。这是小算例的精确结果，不是部署表现估计。重复的出现键只计一次，全零分母记0。按完整记录计分，才能避免看起来正确的名字掩盖限定语错误。
+
+<h2 id="limitations">为拒绝、分歧和成本留位置</h2>
+
+程序限制单文档50,000字符、单候选行1,000字符。有界语法与字典查询让扫描保持小规模；归并G种不同元组时，还需O(G log G)次排序比较。名字和文本长度也贡献处理成本。这不是无限制学习系统的成本模型。
+
+实体表阻止自由编造名称，也限制覆盖率。规则会遗漏许多有效被动句、缩写、嵌套从句、多语言名称及跨句关系。严格基线应让这些缺口可测量；扩充规则却不补充对抗样本，可能提高表面召回率，同时悄悄改变含义。
+
+较大系统可以比较纯规则、监督的区间/关系模型，以及先由模型提出、再按原文核查的记录。统一使用留出的文档评测；若近重复文档可能跨集合泄漏，就按来源或时间划分。给文档版本及实体映射保存版本记录。合法JSON只是起点。
+
+人工检查阈值应取决于错误记录与遗漏记录的后果。一个简单成本模型是：
+
+$$
+C=c_{FP}FP+c_{FN}FN+c_{review}N_{review}.
+$$
+
+系数表示应用政策下每种情况的单位成本，不是通用常数。应记录拒绝率、人工检查时间和实际修复的错误类型；保留相反证据以供处理。多个互相转载的来源投多数票，也不等于独立核实。
+
+<h2 id="exercises">让含义跟着字段一起保存</h2>
+
+1. 公司名字和日期都对，能否把可能的收购记录成已经完成的交易？
+
+<strong>答案：</strong>不能。事件模态属于这个schema；实体与日期正确，不能补偿把可能性改写成完成断言的错误。记录必须保留possible和原文依据。
+
+2. 按算例计数求两个F1。移除限定语改变了什么？
+
+<strong>答案：</strong>合格基线为10/(10+0+1)=10/11；破坏对照为4/(4+3+4)=4/11。它改变了三条仍可认出主体关系的记录含义，没有提高覆盖率。
+
+3. 两篇文档包含相同陈述，第三篇否认同一主体/关系/客体/日期元组。归并应保留什么？
+
+<strong>答案：</strong>保留每次出现的文档与原文区间，收集三条证据，并标出相反的asserted极性。元组去重不能抹掉来源或分歧；重复文本也未必是独立证据。
+
+4. 新模式能处理那个被动句了，算例召回率提高，是否足以批准改动？
+
+<strong>答案：</strong>不够。补充主体/客体方向、否定、可能性、引述来源和精确偏移的检查，再在未见例子上核完整记录精确率与拒绝行为。一旦这个算例指导了规则修改，它就是开发检查，不能继续冒充封存测试集。
+
+<h2 id="research">抽取范围决定怎样才算做对</h2>
+
+NLTK架构提供了实体与关系处理的清晰分工。Angeli等人2015年的OpenIE工作体现另一种选择：不先固定封闭的关系标签集，而是抽取关系短语，同时在缩减子句时保留语义约束。实际产品schema可以随后把开放短语映射到固定字段。本文未复现他们的训练或完整模式集合。[流水线组织][nltk] [OpenIE方法][angeli]
+
+[命名实体识别](/zh/wiki/named-entity-recognition/)研究带类型的提及边界；[关系抽取](/zh/catalogue/?q=relation-extraction)处理指定论元之间的关系；[共指消解](/zh/catalogue/?q=coreference)把不同出现中的同一身份归组。[工程评测](/zh/wiki/model-evaluation/)讨论如何选择划分、基线与验收指标。组合这些组件时，应保留各自错误来源的可见性。
+
+[nltk]: https://www.nltk.org/book/ch07.html
+[angeli]: https://aclanthology.org/P15-1034.pdf

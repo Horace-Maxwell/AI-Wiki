@@ -1,3 +1,9 @@
+# 六程序当前证据
+
+2026-09-12：srl14、coref15、information_extraction14、relation13、sentiment13、text_classification13，合计82项独立检查。当前报告validation-six-programs.json，完整日志tests-six-programs.txt；后四题文件及输出同目录。旧29项报告仅描述当时两个程序。IE的If A首轮失败与实体表修正单独保全。六题双语稿现有118项直接MDX检查，图和正式候选尚未完成。
+
+---
+
 # 011a：语义角色与共指的原创算例
 
 Python3.12.4、NumPy1.26.4。两个程序29项独立检查通过，输出与实际输入SHA见validation.json；这是原型证据，尚无正文或正式出版。
