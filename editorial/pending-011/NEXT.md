@@ -1,3 +1,23 @@
+# 011l四题研究和64原型检查完成；下一步八篇双语正文
+
+2026-09-13。text-to-speech、vocoder、wavenet、tacotron完成5PDF、2页面与3固定GitHub项目的限定核读，四个原创程序每题16项共64检查及4份输出复算通过；HTML缓存修正另5项。checkpoint-011l-prototypes.json绑定最终代码、测试、推导、研究和原始输出。正式仍540主题/1080正文、音频17/25、批次40/50；没有011l MDX、元数据、图或冻结。
+
+先读source-evidence-011l.md和preflight-011l/DERIVATIONS.md。缓存/private/tmp/aiwiki-tts-vocoders-011l已有原文、layout、8张已实际查看的关键页、固定源码。三个README只缓存未读；Flite COPYING只核主要1–43行，不能声称全仓统一许可。研究下载清单和SHA已落仓库，不重抓已核范围。
+
+区别：WaveNet公告2016-09-08与arXiv首投09-12；Tacotron1的Griffin-Lim/L1/零填充不可混成Tacotron2神经声码器/MSE/gate。FastSpeech log目标与Conv1D预测器不同于本例log1p线性回归；focus=1的反向注意力仍错误。librosa现代默认momentum=.99，本GL无动量且循环边界。原程序不冒充完整模型/真实语音成绩。
+
+tts.py九音素时长实际150步，loss1.80098→.02339，25帧加速后12帧，零时长允许删音素。vocoder.py真实稳定共振器+全频正交循环STFT/平方窗逆/40次GL；独立分析矩阵lstsq和投影核验通过，幅度误差.40426→.0013045但波形MSE.15784。wavenet.py49参数的标量门控扩张模型全部手工梯度，严格shift，250步NLL2.76394→1.09550，输入50只影响输出51..58；前缀重算采样无缓存优化。tacotron.py固定memory/query代替CBHG/GRU，训练内容注意力/分组输出/线性后处理双L1，7帧补8，每组末帧反馈；200步.75372→.36177，仅外部固定步停止。
+
+保全：preflight-011l/revisions/input-bounds、codec-roundoff、fft-roundoff、unused-residual保存旧代码/输出/失败。tests-initial及tests-final记录旧失败，不是最终SHA证据；tests-final-numeric是移除闲置残差前64通过，最终使用tests-checkpoint。跨进程浮点atol=rtol=1e-11，结构/整数严格；不保证FFT逐位相同。移除第三个不接输出的残差增益后训练/采样原样保全。
+
+缓存工具scripts/cache-research-pages.py修复meta编码与裸alt，原工具和5测试在editorial/tool-corrections/011l-html-cache；首次page-downloads失败保留，采用-corrected结果。只是工具修复，没有规范降标。后续出版保全以包含此修复的研究提交为新基线，避免误判为正文发布越界；不要用旧539b81a基线强行豁免未知变化。
+
+下一步按完整三类模板写八篇原创中英稿、至少16解释习题对和元数据；共享原始来源去重。TTS讲任务链/规范化/时长，vocoder讲波形/相位，WaveNet讲样本级严格因果，Tacotron讲文本到声学帧与对齐。之后从真实MDX生成16计算图，再正式候选/冻结/完整页面验收。四个原型都不直接合成可理解语言，不把它们叫自然语音复现。已有011k已出版插图器与publisher禁止重跑。
+
+继续备份private工作分支codex/radiance-fields。main892cf6c仍待原答复，不重试；准确远端SHA/CI需随提交实核，空列表不是成功。复用4323预览，不开新用户标签；纯研究/原型无需全站重建。整体仍缺460主题/920正文、200实质论文导读及配套深化/最终验收。
+
+---
+
 # 011k两题出版验收通过：540主题/1080正文；下一组语音合成四题
 
 2026-09-13。speech-enhancement、source-separation新增四篇、17公式对、8解释习题对、8来源和8SVG；音频17/25、批次40/50。57实际候选通过后冻结12payload；最终3288算法（3251+37）、60Vitest、128文件类型零错误/警告、1080索引、1150HTML/4008公式及2双语E2E19.0秒通过。四代表首屏及两中文手机嵌入图实际查看，另四独立图；详情docs/research/011-enhancement-separation-publication.md及publication-validation-011k.json。
