@@ -1,3 +1,19 @@
+# 011i两题出版验收通过：535主题/1070正文；下一组说话人与VAD
+
+2026-09-13。wav2vec（2.0）、hubert正式新增4篇，16公式对、8解释练习对、2完整程序、9来源和8SVG。音频12/25、第11批35/50。详见docs/research/011-speech-ssl-publication.md及publication-validation-011i.json。当前证据publication-evidence-011i、quality-review-011i与preservation-011i-publication。
+
+57正式候选先通过（实际生产路径、schema/MDX/KaTeX/literal/别名/全内容），再冻结每题6payload，共12；24候选和最终字节完全相等。最终3149算法：3112个test_*_ml_articles.py加四组既有经典37项，全部实际运行且未重复；60Vitest、123文件类型零错误/警告、1070索引、1140HTML/3930显示公式、2双语E2E18.1秒通过。实际查看8正文首屏和2嵌入图；独立8SVG、9数值与12响应式/四字体记录另存。复制是回调替身。
+
+基线5915481eca9a66dab33bbb73690b2fcbe485b7b9已核私有远端，准确head CI为空，main仍892cf6c175b8dc96c25b84ae6d4d31860a2c4193。本次7080旧文件/137恢复payload、533旧指南/审校、510别名保持，包含011h英文引用纠错。当前出版随本轮新提交备份，最终SHA以Git为准。insert-speech-ssl-figures.py与publish-speech-ssl-011i.py已应用，不能重跑；原冻结不得覆盖。
+
+本组原文与固定fairseq/PyTorch范围见source-evidence-011i，具体推导preflight-011i/DERIVATIONS。正文单组梯度/复杂度措辞修正保全draft-revisions-011i/notation；checkpoint路径错误保全checkpoint-paths；图标题在monospace越界仅缩短标题，原资产/报告/截图保全figure-revisions-011i/mobile-title。生产正文无事后纠错。drafts的.body是旧写作输入，不可还原覆盖当前MDX；旧draft/standalone checkpoint仅证明当时状态，不当最终文章SHA。
+
+下一组011j：speaker-recognition、speaker-diarization、voice-activity-detection。discovery-011j.md仅搜索定位2017Snyder、ECAPA、pyannote、Silero、WebRTC，还没读原文/锁定提交/许可/写原型。注意搜索命中的Snyder2018 Odyssey是language recognition，不能误当ICASSP2018 speaker recognition。按注册与验证、谁何时说话、是否有语音三种问题分别研究；指标、重叠/映射、状态机与实现边界核实后再写，禁止API壳或混成一篇重复计数。
+
+4323/PID77224目录与监听已核，新wav2vec HTTP200，无新用户标签；最终静态E2E独占4325。Browser plugin不可用，使用现有Chrome/Playwright。未改main，仍待原明确答复，不绕过旧自动审查拒绝或重复询问。当前465主题/930正文、200实质论文导读、配套深化及整版验收未完，goal保持active。
+
+---
+
 # 011i四篇双语稿与8张计算图通过；下一步插文和正式候选
 
 2026-09-13。wav2vec（2.0）与hubert在drafts-011i各有完整中英文MDX及元数据，16组显示公式、8组解释练习、9项来源、2个原样程序。44项直接MDX检查与实际schema/MDX/KaTeX/literal/文案/别名通过。public/examples/audio两题各4SVG和data.json，9项数值/几何与12项独立响应式检查通过，实际查看最终8张中英390/1536截图。正式仍533主题/1066篇、音频10/25、第11批33/50；没有候选/冻结/出版本组。

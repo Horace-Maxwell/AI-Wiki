@@ -2,6 +2,9 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "wav2vec": ["speech-recognition", "contrastive-learning", "softmax", "backpropagation"],
+  "hubert": ["kmeans", "mfcc", "softmax", "backpropagation"],
+
   "speech-recognition": ["audio-signals", "mfcc"],
   "hmm-speech": ["mfcc", "markov-chains"],
   "ctc": ["speech-recognition", "softmax", "recursion-dynamic-programming"],
@@ -548,6 +551,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["wav2vec", "hubert"],
+  ["wav2vec", "ctc"],
+  ["wav2vec", "mfcc"],
+  ["hubert", "ctc"],
+  ["hubert", "bert"],
+
   ["speech-recognition", "hmm-speech"],
   ["speech-recognition", "ctc"],
   ["speech-recognition", "rnnt"],
