@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "part-of-speech": ["tokenization", "conditional-probability", "markov-chains", "smoothing-language-models"],
+  "named-entity-recognition": ["tokenization", "conditional-probability", "softmax", "gradient-checking"],
+  "constituency-parsing": ["linguistic-structure", "conditional-probability", "recursion-dynamic-programming"],
+  "dependency-parsing": ["linguistic-structure", "recursion-dynamic-programming"],
+  "contextual-embeddings": ["word2vec", "softmax", "bptt", "gradient-checking"],
+
   "word2vec": ["bag-of-words", "softmax", "binary-cross-entropy", "gradient-checking"],
   "glove": ["bag-of-words", "matrix-multiplication", "gradient-checking"],
   "fasttext": ["word2vec", "tokenization", "gradient-checking"],
@@ -501,6 +507,24 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["part-of-speech", "linguistic-structure"],
+  ["part-of-speech", "contextual-embeddings"],
+  ["part-of-speech", "named-entity-recognition"],
+  ["part-of-speech", "dependency-parsing"],
+  ["named-entity-recognition", "contextual-embeddings"],
+  ["named-entity-recognition", "constituency-parsing"],
+  ["named-entity-recognition", "coreference"],
+  ["constituency-parsing", "part-of-speech"],
+  ["constituency-parsing", "dependency-parsing"],
+  ["constituency-parsing", "contextual-embeddings"],
+  ["constituency-parsing", "semantic-role-labeling"],
+  ["dependency-parsing", "semantic-role-labeling"],
+  ["dependency-parsing", "contextual-embeddings"],
+  ["contextual-embeddings", "lstm"],
+  ["contextual-embeddings", "bidirectional-rnn"],
+  ["contextual-embeddings", "transformer"],
+  ["contextual-embeddings", "embedding-evaluation"],
+
   ["word2vec", "glove"],
   ["word2vec", "fasttext"],
   ["word2vec", "contextual-embeddings"],

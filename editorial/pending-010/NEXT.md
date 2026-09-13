@@ -1,3 +1,13 @@
+# 010ac：五题正式登记至500主题/1,000正文，本地验收收尾
+
+2026-09-12；基线da4d9fc。词性、NER、成分/依存句法、上下文表示五题已完成先演练后冻结和正式登记：十正文、42对应公式、20解释练习、五完整程序、12来源、20计算图。114草稿+9图、133正式候选及完整内容/schema/MDX/别名检查通过；30冻结payload与候选SHA绑定。publish-structured-nlp-010ac.py已apply，不可重跑。旧代码、图数据和正文保全，草稿只明确插入figure。
+
+当前500/1,000、1,168来源、423Python、第10批50/50；2,348算法、60Vitest、101文件类型零诊断、1,000页索引/1,070HTML/3,494公式通过。初次schema缺报告参数、E2E拼装方括号错误均已纠正且保留失败；桌面长图截图固定导航遮挡只改取景，最终完整浏览器与私有提交CI状态见publication-validation-010ac.json及本批后续CI记录，不借用旧CI。
+
+下一步完成本批私有备份并核对准确新提交CI，继续第11批六题semantic-role-labeling/coreference/information-extraction/relation-extraction/sentiment-analysis/text-classification。011/discovery-011a.json仅来源线索，未读方法或写稿；不能算出版。完整目标仍缺500题/1,000正文、200导读和配套深化。预览4323已原位重启、新文章HTTP200；测试4325，4324有其他服务，勿停止。旧CI34237840484终态成功，不再轮询。
+
+---
+
 # 010ac：五题十篇完整稿、114项检查与20张图，待插图和正式候选验收
 
 2026-09-08；本轮基线611e8c0b635f67bc11f7ef280389fcb11a0810cf。contextual-embeddings两语已写（10公式/完整程序/四解释习题/三来源），25项直接MDX及真实schema/MDX/别名/文案扫描通过。扩展共享检查器后其余四题重跑24/26/21/18，共114，无跳过；非上下文题当前报告validation-all-five.json，上下文validation.json，详细路径在drafts-010ac/README.md。五题共42组对应公式；还未插图、冻结或登记。
