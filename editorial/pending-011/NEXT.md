@@ -1,3 +1,13 @@
+# 011b插图稿及图检查完成；下一步两题正式候选
+
+2026-09-12。两题四份完整稿已插入8张原创计算SVG，原正文按插入补丁保全。45项插图稿MDX测试、8项图检查、12组独立两语言/三宽度/四字体检查通过；实际查看4张图截图，证据figures-011b/validation.json和checkpoint-011b-figures.json。原先schema/MDX/literal/别名/文案报告的*-integrated版本适用于当前稿。正文不重写，研究缓存不重抓。
+
+下一步按既有流程生成自包含正式测试与隔离候选：原型17+16、ArticleExamples各2、PublicationChecks各7，预计51项正文/登记检查加8项正式图检查共59（以实际收集为准）。两题共享同一Blei2003来源，去重后预计新增4来源。类型、真实schema、别名、literal-prose AST、候选全部正式测试通过后再冻结；没有本组冻结或生产页面，不能直接标checked。可参考011a出版器结构，但该旧脚本已应用，绝不能重跑覆盖集合纠错。图渲染器还依赖render-language-task-examples.py与render-structured-nlp-examples.py，隔离目录必须带齐。
+
+当前正式506题/1,012篇；本组完成正式验收后才可更新508/1,016。main授权仍等待用户明确回答，不能重试默认分支；现有工作分支私有备份继续。预览4323沿用，静态E2E使用确认空闲的4325，无需增加用户标签。
+
+---
+
 # 011b两题四稿完成；45项正文检查通过，下一步计算图
 
 2026-09-12。topic-models与latent-dirichlet-allocation四篇完整双语稿在drafts-011b：15组公式、8解释练习、2完整原创程序、4去重Source（Blei2003共享）。原型33项、MDX直接执行45项及schema/KaTeX/literal-prose AST/别名/套话扫描通过；报告与精确输入SHA见checkpoint-011b-drafts.json。topic-models的初次相关ID失败和原元数据保留，当前报告validation-corrected.json；LDA用validation.json。没有本组图、冻结、生产登记，正式仍506题/1,012篇。

@@ -1,3 +1,5 @@
+当前进展：四篇已插图；45项正文检查和8项图检查通过，独立浏览器12组及实际4张图已看。当前正文报告为各题validation-integrated.json；下面保留插图前记录，不能用旧SHA证明新文件。下一步正式候选、冻结和完整页面验收，仍未计入出版。
+
 # 011b：两题四篇完整双语草稿
 
 - `topic-models`：七组公式、四解释练习、完整普通pLSA EM程序。23项当前正文检查见`validation-corrected.json`；原`validation.json`保留无效相关ID的失败，元数据已改为真实`cluster-evaluation`。
