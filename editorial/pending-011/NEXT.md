@@ -1,3 +1,15 @@
+# 011k两题出版验收通过：540主题/1080正文；下一组语音合成四题
+
+2026-09-13。speech-enhancement、source-separation新增四篇、17公式对、8解释习题对、8来源和8SVG；音频17/25、批次40/50。57实际候选通过后冻结12payload；最终3288算法（3251+37）、60Vitest、128文件类型零错误/警告、1080索引、1150HTML/4008公式及2双语E2E19.0秒通过。四代表首屏及两中文手机嵌入图实际查看，另四独立图；详情docs/research/011-enhancement-separation-publication.md及publication-validation-011k.json。
+
+保全基线2fc7eb31866ef21e1b2647875a0a276852d97278，24候选与最终逐字相等；原已出版/冻结/纠错不变，四稿只新增图块。insert-enhancement-separation-figures.py及publish-enhancement-separation-011k.py已经应用，禁止重跑。负PSM的pi翻转措辞修正旧稿保留draft-revisions-011k/negative-mask；图首轮9数值/12浏览器均通过，无图修正。.body和compose是初始写作，不可覆盖最终MDX。
+
+下一组011l：text-to-speech、vocoder、wavenet、tacotron。discovery-011l.md仅定位WaveNet/Tacotron/Griffin-Lim原文；没有读取全文/锁版本/写程序。注意WaveNet博客9月8日与arXiv9月12日是不同事件；Tacotron1不混Tacotron2，Griffin-Lim原算法不混后来的动量变体。先共享研究前端/声学表示/波形重建、因果扩张卷积、自回归梯度及对齐，再按四个独立任务写完整内容。已有STFT/teacher-forcing等基础复用，不重抓011k原文。
+
+当前预览4323/PID77224、cwd本仓库已核，新speech-enhancement HTTP200；最终静态E2E独占4325，Browser plugin不可用而用现有Chrome/Playwright，无新用户标签。仅现有private工作分支继续备份；main仍892cf6c且原授权问题未答，不重试。准确远端SHA与CI状态随交付再核，不把空列表称成功。整体仍缺460主题/920正文、200实质论文导读及配套深化/最终验收，goal保持active。
+
+---
+
 # 011k四篇双语稿和44正文检查完成；下一步计算图与正式候选
 
 2026-09-13。speech-enhancement、source-separation各两篇完整MDX与元数据，17公式对、8解释练习对、2原样完整程序、8去重限定来源（SI-SDR共享）。44直接MDX及真实schema/MDX/KaTeX/literal/别名/文案检查通过；checkpoint-011k-drafts.json绑定输入。正式仍538/1076、音频15/25、批次38/50，没有011k图/冻结/生产登记。
