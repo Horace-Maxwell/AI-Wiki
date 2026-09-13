@@ -1,0 +1,176 @@
+---
+{"topic": "rnnt", "locale": "zh", "title": "RNN-T：让时间轴与输出轴分别前进", "description": "在有限例子上计算转导网格、末空白、对齐后验及joiner梯度。", "kind": "concept", "level": "advanced", "sources": ["asr-graves-rnnt-2012-v1-scoped", "asr-torchaudio-rnnt-26-scoped"], "version": 1, "review": "checked", "reviewedAt": "2026-09-13", "reviewMethod": "Single AI author checked the original2012 additive joiner and bidirectional acoustic encoder, separate time/output axes, final blank, stars-and-bars alignment count, log-space lattice, edge posteriors and occupancy-weighted gradients against the v1 paper and torchaudio2.6 interface. Six paired equations and four explained exercises. Supplied vectors only, not a trained recurrent predictor or streaming guarantee; DP complexity includes empty targets.", "reviewRecord": "rnnt"}
+---
+
+<h2 id="intuition">一个声学时刻能发出两个标签吗？</h2>
+
+CTC每帧选择一个符号，再合并重复与空白。RNN Transducer（RNN-T）使用另一种时间规则：发出文字标签时停在当前声学位置，发出blank才前进。因此，同一声学位置可以产生多个标签，两个相同标签也不会自动合并。[二维转导模型][paper]
+
+这多出了一条输出轴。模型不仅看声音走到了哪里，还看已经输出了什么。训练仍需对多个隐藏对齐求和，而不是假定训练文本已经逐帧标好。本篇先把声学编码器和标签预测器的输出作为给定向量，实现完整的小网格损失、后验与梯度，再明确哪些网络和解码部分没有实现。
+
+<figure data-speech-recognition-figure="rnnt">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/audio/rnnt/zh-mobile.svg" />
+    <img src="/examples/audio/rnnt/zh.svg" alt="标签与blank沿不同轴前进；目标条件下的边后验累计访问量，所有接受对齐都保留末空白。" width="640" height="1516.0" loading="lazy" />
+  </picture>
+  <figcaption>标签与blank沿不同轴前进；目标条件下的边后验累计访问量，所有接受对齐都保留末空白。</figcaption>
+</figure>
+
+<h2 id="theory">时间轴与输出轴各自前进</h2>
+
+设声学表示有$T$个位置，目标有$U$个非blank标签，词表含blank共$V$类。状态$(t,u)$表示已消耗$t$个声学位置、已发出$u$个目标标签。对于$t<T$，joiner给出下一符号分布$q_{t,u}(k)$。原2012论文用声学向量$f_t$与前缀预测向量$g_u$相加后归一化：
+
+$$
+q_{t,u}(k)=\frac{\exp(f_t(k)+g_u(k))}{\sum_{v=0}^{V-1}\exp(f_t(v)+g_u(v))}.
+$$
+
+$g_u$应由已经给出的标签前缀产生，而不包含尚未发出的目标。原论文的声学网络是双向RNN，当前一些系统可改用其他编码器或非线性joiner；这些差别不能被“RNN-T”这个名字抹去。[预测器、编码器与输出分布][paper]
+
+blank使$(t,u)$变成$(t+1,u)$；发出目标下一标签使它变成$(t,u+1)$。达到$t=T$后不能再发标签，接受终点是$(T,U)$，所以最后一步必须是blank。每条接受路径恰有$T$次blank和$U$次标签转移：
+
+$$
+P(y\mid X)=\sum_{a:\mathcal B(a)=y}\prod_{(t,u,k)\in a}q_{t,u}(k),\qquad |a|=T+U,\qquad \mathcal L=-\ln P(y\mid X).
+$$
+
+这里$\mathcal B$只删blank，不合并重复。均匀两类、一个声学位置、目标aaa时，路径aaa blank合法，概率1/16；CTC在一个帧上不能表示这个目标。输出更长的可能性并不保证任何真实编码器都能提供足够信息。
+
+令$A(t,u)$累计到达格点的质量，$A(0,0)=1$，其余由合法前驱相加：
+
+$$
+A(t,u)=\mathbf1[t>0]A(t-1,u)q_{t-1,u}(0)+\mathbf1[u>0\land t<T]A(t,u-1)q_{t,u-1}(y_{u-1}),\qquad Z=A(T,U).
+$$
+
+空白编号为0，越界项不计算。式子应用于起点以外的格点。第二项在$t=T$处关闭，正是末blank约束；如果忘记它，会把已经用完声音后继续发标签的路径算进去。原论文从时间1编号，把最后blank单独乘在终点前向值上，与本篇零起点约定等价。[终止式17][paper]
+
+反向量$B(t,u)$表示从当前格点完成剩余目标的概率。$B(T,U)=1$，其他$t=T$格点为0；在$t<T$时：
+
+$$
+B(t,u)=q_{t,u}(0)B(t+1,u)+\mathbf1[u<U]q_{t,u}(y_u)B(t,u+1).
+$$
+
+于是$B(0,0)=Z$。两种方向给出相同总质量，是检查索引与终止条件的好办法。再结合前向与反向，可计算目标条件下两种出边的后验：
+
+$$
+\eta^0_{t,u}=\frac{A(t,u)q_{t,u}(0)B(t+1,u)}Z,\qquad \eta^y_{t,u}=\frac{A(t,u)q_{t,u}(y_u)B(t,u+1)}Z\ (u<U),\qquad \nu_{t,u}=\eta^0_{t,u}+\eta^y_{t,u}.
+$$
+
+$u=U$时标签边后验为0。$\nu$是格点访问概率；它在整张网格上的和为$T+U$，不是1。blank边后验总和为$T$，标签边为$U$，因为每条完整路径都恰好经过这些数量的边。
+
+对任意独立joiner logit$z_{t,u,k}$，梯度为访问量加权的softmax概率减去相应边后验：
+
+$$
+\frac{\partial\mathcal L}{\partial z_{t,u,k}}=\nu_{t,u}q_{t,u}(k)-\mathbf1[k=0]\eta^0_{t,u}-\mathbf1[u<U\land k=y_u]\eta^y_{t,u}.
+$$
+
+不匹配目标的标签没有正向边贡献，却仍通过softmax分母影响损失。加性joiner下，对$f_t$的梯度沿$u$求和，对$g_u$的梯度沿$t$求和；真正训练网络还需要继续反传到编码器和预测器。[网格梯度][paper]
+
+<h2 id="implementation">枚举标签在各帧的分配</h2>
+
+完整程序使用Python/NumPy，接受形状$T\times(U+1)\times V$的有限logits，blank为0；教学范围$1\le T\le6$、$U\le5$、$2\le V\le4$。torchaudio2.6接口还包含batch维、默认blank为−1并可融合log-softmax；本例单序列、自行做稳定log-softmax，配置不相同。[RNN-T损失接口][audio]
+
+```python
+"""Finite RNN-T lattice loss and gradients with the terminal blank explicit.
+
+Supplied joiner logits, zero-based time, blank0. Labels advance the output axis;
+blank advances time. Repeated labels are not merged. No trained speech encoder.
+"""
+import itertools,json,math
+import numpy as np
+
+
+def inputs(logits,target):
+    x=np.asarray(logits)
+    if np.iscomplexobj(x):raise ValueError('Real logits required')
+    x=np.asarray(x,float)
+    if not isinstance(target,(list,tuple)) or len(target)>5:raise ValueError('Bounded target required')
+    if x.ndim!=3 or not 1<=x.shape[0]<=6 or x.shape[1]!=len(target)+1 or not 2<=x.shape[2]<=4 or not np.isfinite(x).all() or (abs(x)>50).any():raise ValueError('Use T by U+1 by V logits, T1–6, V2–4, within±50')
+    if any(type(t) is not int or not 1<=t<x.shape[2] for t in target):raise ValueError('Targets must be nonblank integer labels')
+    z=x-x.max(axis=2,keepdims=True);lp=z-np.log(np.exp(z).sum(axis=2,keepdims=True));return lp,list(target)
+
+
+def infer(logits,target):
+    lp,target=inputs(logits,target);T,cols,V=lp.shape;U=len(target);a=np.full((T+1,U+1),-np.inf);a[0,0]=0
+    for t in range(T):
+        for u in range(U+1):
+            a[t+1,u]=np.logaddexp(a[t+1,u],a[t,u]+lp[t,u,0])
+            if u<U:a[t,u+1]=np.logaddexp(a[t,u+1],a[t,u]+lp[t,u,target[u]])
+    z=a[T,U];b=np.full_like(a,-np.inf);b[T,U]=0
+    for t in range(T-1,-1,-1):
+        for u in range(U,-1,-1):
+            b[t,u]=lp[t,u,0]+b[t+1,u]
+            if u<U:b[t,u]=np.logaddexp(b[t,u],lp[t,u,target[u]]+b[t,u+1])
+    blank=np.exp(a[:T]+lp[:,:,0]+b[1:]-z);label=np.zeros((T,U+1))
+    for u in range(U):label[:,u]=np.exp(a[:T,u]+lp[:,u,target[u]]+b[:T,u+1]-z)
+    visits=blank+label;grad=visits[:,:,None]*np.exp(lp);grad[:,:,0]-=blank
+    for u in range(U):grad[:,u,target[u]]-=label[:,u]
+    return dict(log_probability=float(z),loss=float(-z),probability=float(np.exp(z)),gradient=grad.tolist(),blank_posterior=blank.tolist(),label_posterior=label.tolist(),state_visits=visits.tolist(),backward_start=float(b[0,0]))
+
+
+def enumerate_alignments(logits,target):
+    lp,target=inputs(logits,target);T,_,_=lp.shape;U=len(target);rows=[]
+    # Allocate U ordered labels to T frames; every frame ends with blank.
+    for separators in itertools.combinations(range(U+T-1),T-1):
+        counts=np.diff([-1,*separators,U+T-1])-1;u=0;weight=0.;path=[]
+        for t,count in enumerate(counts):
+            for _ in range(count):
+                token=target[u];weight+=lp[t,u,token];path.append([t,u,token]);u+=1
+            weight+=lp[t,u,0];path.append([t,u,0])
+        rows.append(dict(steps=path,log_probability=float(weight),probability=float(np.exp(weight))))
+    logs=np.array([r['log_probability'] for r in rows]);v=logs.max()+np.log(np.exp(logs-logs.max()).sum())
+    return dict(alignments=rows,count=len(rows),log_probability=float(v),probability=float(np.exp(v)))
+
+
+def additive_joiner(acoustic,prediction):
+    if np.iscomplexobj(acoustic) or np.iscomplexobj(prediction):raise ValueError('Real encoder and predictor vectors required')
+    a=np.asarray(acoustic,float);g=np.asarray(prediction,float)
+    if a.ndim!=2 or g.ndim!=2 or a.shape[1]!=g.shape[1] or not 1<=len(a)<=6 or not 1<=len(g)<=6 or not 2<=a.shape[1]<=4 or not np.isfinite(a).all() or not np.isfinite(g).all() or (abs(a)>25).any() or (abs(g)>25).any():raise ValueError('Bounded compatible T by V and U+1 by V arrays required')
+    return a[:,None,:]+g[None,:,:]
+
+
+def demo():
+    acoustic=np.array([[.3,.1,-.2],[-.1,.2,.4]]);prediction=np.array([[.1,.2,0],[.2,-.1,.3],[.4,.1,-.2]]);target=[1,1];x=additive_joiner(acoustic,prediction);r=infer(x,target);training=[r['loss']]
+    for _ in range(5):
+        gradient=np.array(infer(additive_joiner(acoustic,prediction),target)['gradient']);acoustic-=.15*gradient.sum(axis=1);prediction-=.15*gradient.sum(axis=0);training.append(infer(additive_joiner(acoustic,prediction),target)['loss'])
+    uniform=np.zeros((2,3,3));one=np.zeros((1,4,2));empty=np.zeros((2,1,2))
+    return dict(logits=x.tolist(),target=target,inference=r,enumeration=enumerate_alignments(x,target),uniform=dict(inference=infer(uniform,target),enumeration=enumerate_alignments(uniform,target)),longer_than_input=dict(inference=infer(one,[1,1,1]),enumeration=enumerate_alignments(one,[1,1,1])),empty=infer(empty,[]),training_losses=training)
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+对齐枚举把$U$个有序标签分给$T$个声学位置，每个位置最后发一个blank，共有$\binom{T+U-1}{U}$种弱组合。均匀三类、$T=2,U=2$、目标aa有3条路径，每条长4，所以概率为3/81，即1/27。若误用$\binom{T+U}{U}$，就纳入了末尾不是blank的非法路径。
+
+非均匀示例的目标aa总概率约0.0457723522，三条路径枚举与前向、反向一致。解析logit梯度和加性joiner梯度都通过中心有限差分核对。直接优化供给的$f,g$向量五次，把loss从约3.084075降到1.499087；它不是训练一个真实循环预测网络，更不是语音识别成绩。
+
+网格DP本身为$O(T(U+1))$，完整softmax与梯度张量为$O(T(U+1)V)$时间和存储；枚举的时间/存储还要乘路径数与每条路径的$T+U$长度。有限logits下目标的数学概率为正，但普通浮点probability可能下溢成0，因此极小质量应比较log_probability或loss。
+
+<h2 id="limitations">可转导不等于可实时识别</h2>
+
+流式延迟取决于声学编码器是否使用未来上下文、帧下采样、解码策略和输出稳定规则。原论文采用双向声学网络，就足以说明RNN-T这个损失本身不是低延迟保证。预测器与joiner也可能采用不同实现，不能把原论文的加法公式当作所有现代系统的唯一结构。
+
+训练时知道目标，所以可以在固定$T\times(U+1)$网格上求和；测试时目标未知，还要搜索不同前缀，控制连续标签发射、维护预测状态和处理终止。这里没有实现未知目标的beam解码、词典、外部语言模型或模型权重。供给的前缀向量只是明确的计算输入，不是从真实文本训练出的统计规律。
+
+<h2 id="exercises">先看哪条轴发生变化</h2>
+
+1. **基本理解。** 发出标签与blank分别推进什么？a a会被合成a吗？
+
+   <strong>答案：</strong>标签推进输出轴，blank推进时间轴；两个a仍然是aa。RNN-T只删blank，不执行CTC式重复合并。
+
+2. **手算。** 两个声学位置、两个目标标签、三类均匀分布，为什么概率为1/27？
+
+   <strong>答案：</strong>有3种标签分配：两标签都在第一处、各一标签、都在第二处。每条都含2标签和2blank，概率$(1/3)^4$，三条相加为3/81。
+
+3. **边界。** 单个声学位置可以输出aaa吗？为什么末blank不能省略？
+
+   <strong>答案：</strong>可以，依次发aaa后再发blank消耗这一位置；两类均匀时质量1/16。省略blank还没到接受终点，会改变路径长度和概率。
+
+4. **迁移。** 把CTC损失换成RNN-T，就能在不改双向编码器的情况下宣称实时流式吗？
+
+   <strong>答案：</strong>不能。编码器仍可能依赖未来声音，实际延迟还受缓存、搜索与输出策略影响。必须定义并测量完整系统的时间条件。
+
+<h2 id="research">原始结构与当前接口分开说明</h2>
+
+Graves2012的arXiv v1提供双向编码器、预测器、加性joiner、二维格与末blank/梯度公式；本篇采用从0计数的等价边界。torchaudio2.6文档用于核对张量形状、blank和log-softmax接口，没有执行该库。程序只验证合成网格、对齐和供给向量梯度，未复现原论文TIMIT实验或现代转导器。
+
+[paper]: https://arxiv.org/pdf/1211.3711v1
+[audio]: https://docs.pytorch.org/audio/2.6.0/generated/torchaudio.functional.rnnt_loss.html

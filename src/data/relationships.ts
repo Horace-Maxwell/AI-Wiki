@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "speech-recognition": ["audio-signals", "mfcc"],
+  "hmm-speech": ["mfcc", "markov-chains"],
+  "ctc": ["speech-recognition", "softmax", "recursion-dynamic-programming"],
+  "rnnt": ["ctc", "encoder-decoder"],
+  "whisper": ["speech-recognition", "mel-spectrograms", "encoder-decoder"],
+
   "audio-signals": ["expectation-variance"],
   "sampling-aliasing": ["audio-signals", "fourier-transform"],
   "stft": ["sampling-aliasing", "fourier-transform"],
@@ -542,6 +548,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["speech-recognition", "hmm-speech"],
+  ["speech-recognition", "ctc"],
+  ["speech-recognition", "rnnt"],
+  ["speech-recognition", "whisper"],
+  ["hmm-speech", "ctc"],
+  ["hmm-speech", "rnnt"],
+  ["ctc", "rnnt"],
+  ["ctc", "whisper"],
+  ["rnnt", "whisper"],
+  ["whisper", "speech-metrics"],
+
   ["audio-signals", "sampling-aliasing"],
   ["audio-signals", "stft"],
   ["sampling-aliasing", "stft"],

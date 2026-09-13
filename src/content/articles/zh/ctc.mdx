@@ -1,0 +1,184 @@
+---
+{"topic": "ctc", "locale": "zh", "title": "CTC：没有逐帧标签，也能对齐求和", "description": "推导空白/重复合并、前向—反向损失与梯度，用精确路径核对和greedy反例检验。", "kind": "concept", "level": "advanced", "sources": ["asr-graves-ctc-2006-scoped", "asr-torch-ctcloss-26-scoped"], "version": 1, "review": "checked", "reviewedAt": "2026-09-13", "reviewMethod": "Single AI author checked repetition-before-blank collapse, minimum frames for repeated labels, log-space forward/backward, a backward convention excluding current emission, target-conditioned posterior and finite-difference logit gradients against scoped CTC2006 equations and PyTorch2.6 interface notes. Six paired equations and four explained exercises. Exact short-path enumeration, greedy counterexample and free-logit optimization; no acoustic encoder, library reduction or TIMIT replication.", "reviewRecord": "ctc"}
+---
+
+<h2 id="intuition">知道说了什么，却不知道每个字落在哪一帧</h2>
+
+一段声音有许多帧，参考文本却只有几个字。训练时如果不知道字与帧的边界，不能直接给每一帧套上一个已知文字标签。连接时序分类（CTC）把边界当作隐藏对齐：只规定最终标签串，把所有能得到它的帧级路径加起来。[从路径到标签串][paper]
+
+CTC增加一个空白符blank，表示这一帧不产生新的输出标签。它不是空格、静音的真实标注，也不是文本的结束符。重复同一标签可以让一个字占多帧；两个相邻相同的字则要用blank隔开。本文用a和b作合成标签，先手算几条路径，再用动态规划及梯度训练验证。
+
+<figure data-speech-recognition-figure="ctc">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/audio/ctc/zh-mobile.svg" />
+    <img src="/examples/audio/ctc/zh.svg" alt="多条帧路径对同一输出贡献质量；汇总标签概率可超过greedy路径，重复标签则需要空白分隔。" width="640" height="1253.0" loading="lazy" />
+  </picture>
+  <figcaption>多条帧路径对同一输出贡献质量；汇总标签概率可超过greedy路径，重复标签则需要空白分隔。</figcaption>
+</figure>
+
+<h2 id="theory">先合并重复，再删除空白</h2>
+
+设输入有$T$帧，每帧给出包含blank的$V$类概率$p_t(k)$。在给定整个输入$X$后，CTC把路径$\pi=(\pi_0,\ldots,\pi_{T-1})$的概率分解为逐帧乘积；标签串$y$的概率对所有对应路径求和：
+
+$$
+P(\pi\mid X)=\prod_{t=0}^{T-1}p_t(\pi_t),\qquad P(y\mid X)=\sum_{\pi:\mathcal B(\pi)=y}P(\pi\mid X),\qquad \mathcal L=-\ln P(y\mid X).
+$$
+
+这里$\mathcal B$先合并相邻重复符号，再删除blank：aa变成a，a blank a变成aa。如果先去blank，后一个例子就会错误变成a。这个条件分解也不意味着原始声音帧独立；产生$p_t$的网络可以利用整段输入，包括未来帧。[输出分布与路径映射][paper]
+
+目标长度$U$只是可行性的第一部分。若目标中相邻重复标签有$R$对，每对至少需要一个额外blank帧：
+
+$$
+T_{\min}=U+R,\qquad R=\sum_{u=1}^{U-1}\mathbf1[y_u=y_{u-1}].
+$$
+
+aa至少需要3帧；在两类均匀概率、3帧情况下，唯一对应路径为a blank a，概率1/8。不能把“目标长度不超过输入长度”误当充分条件。PyTorch的CTCLoss文档说明输入太短会产生无限损失，并提供可选的zero_infinity处理；本例明确返回不可行标记，而不把它记成训练成功的零损失。[输入长度与不可行损失][torch]
+
+将目标扩成$z=(\mathrm{blank},y_0,\mathrm{blank},\ldots,y_{U-1},\mathrm{blank})$，长度$S=2U+1$。状态可停留、向前一步；只有当前标签非blank且不同于前两位时，才允许向前跨两步：
+
+$$
+A_t(s)=p_t(z_s)\left[A_{t-1}(s)+A_{t-1}(s-1)+\mathbf1[z_s\ne0\land z_s\ne z_{s-2}]A_{t-1}(s-2)\right].
+$$
+
+越界项为零，第三项仅在$s\ge2$考虑，blank编号为0。初始化只有首blank及首标签能获得第一帧概率；非空目标的终止质量来自最后标签和最后blank：
+
+$$
+A_0(0)=p_0(0),\quad A_0(1)=p_0(y_0),\quad A_0(s)=0\ (s>1),\qquad Z=A_{T-1}(S-1)+A_{T-1}(S-2).
+$$
+
+空目标只有一个blank状态，不能再加不存在的倒数第二项。零帧空目标的质量为1，零帧非空目标不可行。这些边界是递推的一部分，不是最后补一个很小常数就能替代的条件。
+
+本程序的反向量$B_t(s)$只累计当前帧之后的概率。末行可接受状态的反向值为1，其余为0；非空目标有两个终止状态，空目标只有一个。若$\mathrm{Next}(s)$是合法后继集合，则：
+
+$$
+B_t(s)=\sum_{j\in\mathrm{Next}(s)}p_{t+1}(z_j)B_{t+1}(j),\qquad \gamma_t(k)=\sum_{s:z_s=k}\frac{A_t(s)B_t(s)}Z.
+$$
+
+$\gamma_t(k)$是已知最终目标后，这一帧发出符号$k$的后验。原论文的反向量包含当前发射，因此它的后验表达式还要除一次当前概率；两个定义都可以使用，但不能混接公式。[前向—反向的约定][paper]
+
+令$q_t(k)$为softmax之前的logit，损失对它的导数是：
+
+$$
+\frac{\partial\mathcal L}{\partial q_t(k)}=p_t(k)-\gamma_t(k).
+$$
+
+可以把它理解成“网络目前分配的质量”减去“在目标条件下应分配的质量”。每帧两者都和为1，因此梯度沿类别求和为0。训练声学网络时还要把此梯度继续反传到产生logits的网络；本例只直接优化这组自由logits。
+
+<h2 id="implementation">枚举用来核对，动态规划用来算损失</h2>
+
+完整Python/NumPy程序限制为0—8帧、2—4类、至多6个非blank目标标签，有限logits在±50内。内部使用稳定log-softmax和对数域递推。这里没有batch、长度补齐或损失reduction；PyTorch默认mean还涉及按目标长度归一化，不能直接把它和本例单序列负log概率对比。[接口形状与reduction][torch]
+
+```python
+"""Log-space CTC over supplied finite logits, with exact small-path enumeration.
+
+Blank index zero; collapse adjacent repetitions before removing blank. This is a
+loss/gradient demonstration, not a trained acoustic encoder or beam recognizer.
+"""
+import itertools,json
+import numpy as np
+
+
+def logsum(values):
+    a=np.asarray(values,float);maximum=float(np.max(a))
+    return maximum+float(np.log(np.exp(a-maximum).sum())) if np.isfinite(maximum) else -np.inf
+
+
+def inputs(logits,target):
+    x=np.asarray(logits)
+    if np.iscomplexobj(x):raise ValueError('Real logits required')
+    x=np.asarray(x,float)
+    if x.ndim!=2 or not 0<=x.shape[0]<=8 or not 2<=x.shape[1]<=4 or not np.isfinite(x).all() or (abs(x)>50).any():raise ValueError('Use 0–8 frames, 2–4 classes and logits within ±50')
+    if not isinstance(target,(list,tuple)) or len(target)>6 or any(type(t) is not int or not 1<=t<x.shape[1] for t in target):raise ValueError('Targets are nonblank integer labels, length at most six')
+    z=x-x.max(axis=1,keepdims=True);lp=z-np.log(np.exp(z).sum(axis=1,keepdims=True))
+    return lp,list(target)
+
+
+def collapse(path):
+    result=[];previous=None
+    for token in path:
+        if token!=previous and token!=0:result.append(token)
+        previous=token
+    return tuple(result)
+
+
+def infer(logits,target):
+    lp,target=inputs(logits,target);T,V=lp.shape;labels=[0]
+    for token in target:labels.extend([token,0])
+    S=len(labels);a=np.full((T,S),-np.inf);b=a.copy();minimum=len(target)+sum(x==y for x,y in zip(target,target[1:]))
+    if not T:return dict(possible=not target,minimum_frames=minimum,log_probability=0. if not target else None,loss=0. if not target else None,gradient=np.zeros_like(lp).tolist() if not target else None,posterior=np.zeros_like(lp).tolist() if not target else None,states=labels)
+    a[0,0]=lp[0,0]
+    if S>1:a[0,1]=lp[0,labels[1]]
+    def predecessors(s):return [s]+([s-1] if s else [])+([s-2] if s>1 and labels[s]!=0 and labels[s]!=labels[s-2] else [])
+    for t in range(1,T):
+        for s in range(S):a[t,s]=lp[t,labels[s]]+logsum([a[t-1,k] for k in predecessors(s)])
+    ends=[S-1]+([S-2] if S>1 else []);z=logsum(a[-1,ends])
+    if not np.isfinite(z):return dict(possible=False,minimum_frames=minimum,log_probability=None,loss=None,gradient=None,posterior=None,states=labels)
+    b[-1,ends]=0
+    for t in range(T-2,-1,-1):
+        for s in range(S):
+            next_states=[k for k in range(s,min(S,s+3)) if s in predecessors(k)]
+            b[t,s]=logsum([lp[t+1,labels[k]]+b[t+1,k] for k in next_states])
+    occupancy=np.exp(a+b-z);posterior=np.zeros((T,V))
+    for s,label in enumerate(labels):posterior[:,label]+=occupancy[:,s]
+    gradient=np.exp(lp)-posterior
+    return dict(possible=True,minimum_frames=minimum,log_probability=float(z),loss=float(-z),gradient=gradient.tolist(),posterior=posterior.tolist(),states=labels,state_posterior=occupancy.tolist())
+
+
+def enumerate_outputs(logits):
+    lp,_=inputs(logits,[]);T,V=lp.shape;mass={};best=None
+    for path in itertools.product(range(V),repeat=T):
+        value=float(np.exp(sum(lp[t,k] for t,k in enumerate(path))));key=collapse(path);mass[key]=mass.get(key,0.)+value
+        if best is None or value>best[0]:best=(value,path)
+    rows=[dict(labels=list(k),probability=v) for k,v in sorted(mass.items(),key=lambda p:(-p[1],p[0]))]
+    return dict(distribution=rows,total=sum(mass.values()),best_path=list(best[1]),best_path_probability=best[0],best_path_labels=list(collapse(best[1])),mode=rows[0])
+
+
+def demo():
+    logits=np.log([[.4,.35,.25],[.4,.35,.25]]);result=infer(logits,[1]);training=[];x=logits.copy()
+    for _ in range(6):
+        r=infer(x,[1]);training.append(r['loss']);x-=.3*np.array(r['gradient'])
+    training.append(infer(x,[1])['loss'])
+    return dict(probabilities=np.exp(logits).tolist(),target=[1],inference=result,enumeration=enumerate_outputs(logits),
+                repeated=dict(without_blank=list(collapse([1,1])),with_blank=list(collapse([1,0,1])),too_short=infer(np.zeros((2,2)),[1,1]),minimal=infer(np.zeros((3,2)),[1,1])),
+                empty=infer(np.zeros((2,2)),[]),zero_frames=infer(np.zeros((0,2)),[]),training_losses=training)
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+两帧都取概率[blank:0.4,a:0.35,b:0.25]。逐帧最大路径是blank blank，概率0.16，输出为空；但a对应aa、a blank、blank a，合计0.4025，比空输出更可能。原论文指出最佳路径解码不保证找到最可能标签串，这里可逐条复算其原因。[greedy路径的限制][paper]
+
+以步长0.3直接更新logits六次，目标a的loss从约0.910060降到0.511869。有限差分逐项核对解析梯度，枚举核对所有短输出的概率和。极端有界logits的测试让目标loss超过745，仍能在log域保留有限结果；普通概率连乘可能已经下溢。
+
+递推、后验与softmax的时间和存储为$O(T(U+V))$。枚举$V^T$条路径需要$O(TV^T)$时间，保留$K$个不同输出需$O(KT)$空间；排序另有$O(KT\log K)$保守上界。枚举不是生产解码方案，教学范围之外应使用适当的前缀搜索、剪枝和模型约束。
+
+<h2 id="limitations">损失函数没有替你决定编码器和解码器</h2>
+
+CTC要求单调对齐，输出长度受帧数限制。时间下采样太激进会让重复标签目标不可行；增加blank不是给任何顺序重排任务提供免费对齐。它也不会自动学出发音词典或显式语言模型。
+
+给定输入后的帧级输出分解限制了标签依赖的表达方式，语言模型融合或其他结构可以改变解码表现，但会引入新配置。采用双向编码器的CTC不因此成为流式系统。本文没有训练声学网络、实现完整前缀搜索或复现论文的语音数据集成绩；loss下降只证明这个小计算按预期工作。
+
+<h2 id="exercises">重复标签是最好的边界测试</h2>
+
+1. **基本理解。** a a和a blank a分别输出什么，为什么不能先删blank？
+
+   <strong>答案：</strong>前者输出a，后者输出aa。先删blank会把后者错误合成a，破坏两个重复标签的区分。
+
+2. **手算。** 两帧各有blank0.4、a0.6，最终输出a的概率是多少？
+
+   <strong>答案：</strong>aa、a blank、blank a的概率分别0.36、0.24、0.24，合计0.84；只取最大路径会漏掉其他对齐的质量。
+
+3. **边界。** 目标aa只给两帧，应报告零损失吗？给三帧、两类均匀时质量是多少？
+
+   <strong>答案：</strong>两帧不可行，真实负log概率为无穷；本程序用None和possible=False表达，不伪装零损失。三帧唯一有效路径a blank a，质量1/8。
+
+4. **迁移。** 逐帧最大路径输出空串，就能断言空串最可能吗？
+
+   <strong>答案：</strong>不能。示例最大路径质量0.16，而a的多条路径合计0.4025。选标签串需要比较汇总概率，greedy只给单条路径的近似。
+
+<h2 id="research">论文公式与库默认值分别核对</h2>
+
+原始CTC论文第3—4节支持路径映射、损失、前向—反向与greedy限制；已读公式的beta约定在正文单独说明。PyTorch2.6文档支持接口、目标长度与reduction说明，代码没有调用PyTorch或CuDNN。所有概率、梯度和训练轨迹来自合成logits，未复现原论文的TIMIT结果。
+
+[paper]: https://www.cs.toronto.edu/~graves/icml_2006.pdf
+[torch]: https://pytorch.org/docs/2.6/generated/torch.nn.CTCLoss.html

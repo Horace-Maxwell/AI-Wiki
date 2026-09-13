@@ -1,3 +1,19 @@
+# 011h五题完成本地出版验收：533主题/1066正文
+
+2026-09-13。speech-recognition、hmm-speech、ctc、rnnt、whisper新增10篇，30组公式/20组解释练习/20SVG/12来源；音频10/25，第11批33/50。111候选通过后冻结，最终3092算法、60Vitest、122文件类型、1066索引、1136HTML/3898公式及5完整双语E2E通过。具体范围见docs/research/011-speech-recognition-publication.md与publication-validation-011h.json。
+
+当前证据publication-evidence-011h-final、quality-review-011h-final.json、preservation-011h-final.json。第一轮5页面通过后仍发现英文引用紧贴句末，故专门保全并在第二隔离stage通过111项后，仅补五篇英文引用空格。详见editorial/corrections/011h-citation-spacing；原冻结30payload与SHA保留，原测试/审校对象/首轮截图与日志可恢复。当前生产英文等于冻结稿的严格限定空白转换，中文完全相等；测试明确验证差异。不能把原冻结稿或原draft/第一轮报告当最终英文SHA。
+
+首轮完整类型122文件/60Vitest复用于未改类型、组件和实验的空格修正，候选真实schema/MDX/KaTeX另过关；当前完整内容/文案、算法、构建、链接与E2E重跑通过。最终E2E53.1秒，复制用回调替身。实际查看最终10正文首屏+2嵌入图；旧独立图观察另记。保全6768旧文件/137恢复payload及528旧指南/审校、505别名；51候选按已记录纠错对应。
+
+publish-speech-recognition-011h.py、insert-speech-recognition-figures.py、correct-speech-citation-spacing-011h.py已应用，不可重跑修补。需要修正时先保全并限定影响，不能覆盖冻结或只刷SHA。原4323/PID77224目录/监听、新ASR页HTTP200已核，未开用户新标签。独立最终E2E使用4325。
+
+下一组011i：wav2vec（目录明确2.0）与hubert；发现线索discovery-011i.md只有搜索片段/链接，未核读全文、锁定官方fairseq版本或运行。先共享遮盖/量化对比目标与离线聚类预测研究，建立有区别的原创小模型，明确不是完整声学预训练。之后推进speaker-recognition、speaker-diarization、voice-activity-detection等其余音频。
+
+私有codex/radiance-fields继续备份，main仍892cf6c且待原明确答复，不绕过或重复轮询旧CI。图基线0c7ce1f，当前出版随本轮新提交备份。整版仍缺467主题/934正文、200实质论文导读、配套深化及最终验收，保持active。
+
+---
+
 # 011h独立计算图通过；下一步插文与正式候选
 
 2026-09-13。5题10篇稿另配20SVG/5数值JSON，位于public/examples/audio/{speech-recognition,hmm-speech,ctc,rnnt,whisper}。11项几何/数值检查与30项独立图harness通过，实际查看最终10张（每题中文390、英文1536）。尚未插文/候选/冻结/出版，正式仍528主题/1056正文、第11批28/50。
