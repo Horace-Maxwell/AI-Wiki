@@ -1,0 +1,154 @@
+---
+{"topic": "sampling-aliasing", "locale": "zh", "title": "采样与混叠：在丢弃样本之前滤波", "description": "推导频率折叠与相位边界，再实测降两倍前的有限低通滤波效果。", "kind": "concept", "level": "intermediate", "sources": ["audio-dspguide-sampling-scoped", "audio-scipy-resample-poly-1153-scoped"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">6,500Hz怎么会变成1,500Hz？</h2>
+
+用8,000Hz采样率生成两个零相位余弦，一个频率6,500Hz，另一个1,500Hz。对齐样本后，两列数在浮点误差内相同。只拿到这些数字的程序，无法判断输入原本是哪一个。这种不同连续信号产生相同样本的现象叫混叠（aliasing）。[采样中的不可区分性][guide]
+
+这与“音质不够好”相比，是更具体的问题：信息在测量时已经不可区分。增加模型参数或把采样率标签改大，都不能让同一组数字唯一指向原来的高频。避免混叠，需要在丢弃时间信息之前限制频带。
+
+本篇先从样本相等推导频率折叠，再做数字降采样。两个场景要分开：模拟声音进入ADC（模数转换器）前需要模拟抗混叠处理；已经正确采样的数字音频降低采样率前，需要数字低通滤波。后者的程序不能回溯修复前者已经发生的混叠。
+
+<h2 id="theory">等间隔采样隐藏了哪些差别？</h2>
+
+设$f_s$为采样率，$f$为连续频率，$n$为整数样本索引。相差整数倍采样率的复指数，在每个采样时刻完全相等：
+
+$$
+e^{i2\pi(f+kf_s)n/f_s}=e^{i2\pi fn/f_s},\qquad k,n\in\mathbb Z.
+$$
+
+实余弦还无法区分正负频率的零相位情况。因此，折回区间$[0,f_s/2]$的频率可以写成：
+
+$$
+f_a=\left|\left((f+f_s/2)\bmod f_s\right)-f_s/2\right|.
+$$
+
+这里余数取$[0,f_s)$。8kHz采样下，6.5kHz先等价于−1.5kHz，再因余弦的对称性对应1.5kHz。不过，相位不能丢：若6.5kHz的初相位为$\phi$，1.5kHz那一支应使用$-\phi$，并非原封不动保留相位。
+
+$$
+\cos(2\pi\,6500n/8000+\phi)=\cos(2\pi\,1500n/8000-\phi).
+$$
+
+理想采样定理需要假设，例如连续信号严格带限于$|f|<f_s/2$、理想等间隔采样以及足够完整的样本信息。它不是说任意有限点列用直线连接就能还原原信号。DSP Guide解释了半采样率附近的折叠；本例额外用相位检查等号边界。[采样定理的条件][guide]
+
+$$
+\sin(\pi n)=0,\qquad \cos(\pi n)=(-1)^n,\qquad n\in\mathbb Z.
+$$
+
+恰在$f_s/2$的正弦分量可以完全消失，余弦分量却仍存在。若要恢复任意相位，就不能把边界等号当作无条件保证。真实滤波器也需要过渡带，不能从“目标最高频率”直接跳到没有余量的理想采样率。
+
+降采样两倍相当于保留偶数点，新采样率为$f_s/2$。原8kHz记录中的3kHz成分于是落到新Nyquist频率2kHz之外，折成1kHz。在取偶点前低通，才能抑制将要折进来的分量。SciPy的`resample_poly`文档采用先变采样率、低通再抽取的流程；这里仅实现整数降两倍的小例子。[重采样的滤波顺序][resample]
+
+设奇数抽头数为$K$，中心$d=(K-1)/2$，截止频率为$f_c$。把理想低通的sinc响应乘Hamming窗，再归一化直流增益，得到有限冲激响应（FIR）滤波器：
+
+$$
+\tilde h[j]=\frac{2f_c}{f_s}\operatorname{sinc}\!\left(\frac{2f_c(j-d)}{f_s}\right)\left[0.54-0.46\cos\!\left(\frac{2\pi j}{K-1}\right)\right],\quad h[j]=\frac{\tilde h[j]}{\sum_{r=0}^{K-1}\tilde h[r]}.
+$$
+
+这里$\operatorname{sinc}(u)=\sin(\pi u)/(\pi u)$，零点处取连续极限1。有限截断使响应不再是理想矩形。对周期信号使用居中卷积时，可直接以频率响应预测每个正弦的幅度变化：
+
+$$
+H(f)=\sum_{j=0}^{K-1}h[j]e^{-i2\pi f(j-d)/f_s},\qquad A_{\mathrm{out}}(f)=A_{\mathrm{in}}(f)|H(f)|.
+$$
+
+这也给出一种独立检查方法：不靠输出波形“看起来平滑”，而比较滤波器响应与信号投影的结果。
+
+<h2 id="implementation">让折叠前后的频率可以手算</h2>
+
+完整程序使用Python3.12与NumPy1.26.4。合成信号有256点，采样率8kHz，含幅度1的500Hz余弦与幅度0.6的3kHz余弦。两者在记录中都是整数周期，使投影不会混入频率未对齐造成的泄漏。
+
+```python
+"""Sampling identities and a finite low-pass filter before decimation by two.
+
+The FIR demonstration uses periodic convolution and bin-aligned synthetic tones.
+It is not an analog anti-alias filter or a general-purpose resampler.
+"""
+import json
+import numpy as np
+
+
+def tone(frequency,rate=8000,count=256,phase=0.):
+    if type(rate) is not int or not 1<=rate<=48000 or type(count) is not int or not 2<=count<=4096:raise ValueError('Invalid bounded sample grid')
+    if not np.isfinite([frequency,phase]).all() or abs(frequency)>8*rate or abs(phase)>100:raise ValueError('Invalid frequency or phase')
+    return np.cos(2*np.pi*frequency*np.arange(count)/rate+phase)
+
+
+def folded_frequency(frequency,rate):
+    if not np.isfinite([frequency,rate]).all() or rate<=0 or abs(frequency)>8*rate:raise ValueError('Invalid alias frequency')
+    return float(abs((frequency+rate/2)%rate-rate/2))
+
+
+def lowpass(cutoff,rate=8000,taps=63):
+    if type(taps) is not int or not 3<=taps<=255 or taps%2!=1 or not np.isfinite([cutoff,rate]).all() or not 0<cutoff<rate/2:raise ValueError('Use an odd filter and cutoff below Nyquist')
+    n=np.arange(taps)-(taps-1)/2;h=(2*cutoff/rate)*np.sinc(2*cutoff*n/rate)*np.hamming(taps)
+    return h/h.sum()
+
+
+def periodic_filter(x,h):
+    if np.iscomplexobj(x) or np.iscomplexobj(h):raise ValueError('Real data and kernel required')
+    x=np.asarray(x,dtype=float);h=np.asarray(h,dtype=float)
+    if x.ndim!=1 or h.ndim!=1 or not 2<=len(x)<=4096 or not 1<=len(h)<=255 or len(h)%2!=1 or not np.isfinite(x).all() or not np.isfinite(h).all() or np.max(abs(x))>8 or np.max(abs(h))>2:raise ValueError('Use finite one-dimensional data and an odd kernel')
+    center=len(h)//2
+    return sum(weight*np.roll(x,i-center) for i,weight in enumerate(h))
+
+
+def amplitude(x,frequency,rate):
+    if np.iscomplexobj(x):raise ValueError('Real samples required')
+    x=np.asarray(x,dtype=float)
+    if x.ndim!=1 or not 2<=len(x)<=4096 or not np.isfinite(x).all() or np.max(abs(x))>8 or not 0<frequency<rate/2:raise ValueError('Use a finite signal and interior frequency')
+    cycles=frequency*len(x)/rate
+    if not np.isclose(cycles,round(cycles),rtol=0,atol=1e-10):raise ValueError('Projection requires a bin-aligned tone')
+    return float(2*abs(np.dot(x,np.exp(-2j*np.pi*frequency*np.arange(len(x))/rate)))/len(x))
+
+
+def demo():
+    rate=8000;count=256;low=tone(500,rate,count);high=.6*tone(3000,rate,count);x=low+high;h=lowpass(1500,rate)
+    raw=x[::2];filtered=periodic_filter(x,h)[::2]
+    return dict(rate=rate,decimated_rate=4000,original=x.tolist(),raw=raw.tolist(),filtered=filtered.tolist(),filter=h.tolist(),
+                alias=dict(high=6500,low=1500,max_sample_difference=float(np.max(abs(tone(6500)-tone(1500))))),
+                nyquist=dict(cosine=tone(4000,count=8).tolist(),sine=tone(4000,count=8,phase=-np.pi/2).tolist()),
+                amplitudes={label:{str(f):amplitude(y,f,4000) for f in [500,1000]} for label,y in [('raw',raw),('filtered',filtered)]},
+                filter_dc_gain=float(h.sum()),filter_delay_samples=31,
+                scope='Centered periodic convolution removes the displayed delay; a causal implementation has group delay 31 input samples.')
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+直接取偶点得到4kHz、128点信号。500Hz的投影幅度约1，1kHz约0.6。先用63抽头、1.5kHz截止的滤波器处理再抽取，500Hz约0.9998770395，1kHz残留约0.000399992。它明显抑制折叠污染，但既没有完全保留通带，也没有让阻带严格为零。
+
+`periodic_filter`把记录首尾相接，并将滤波器居中。真实因果实现的同一个对称FIR有31个输入样本，即3.875ms的群延迟；这里居中计算去掉了显示延迟，不能拿它声称实时系统无延迟。SciPy文档也单独讨论边界填充和对称奇数滤波器，本程序的周期边界不等于它默认的零填充。[边界及相位约定][resample]
+
+`amplitude`只接受内部频率且与记录中的整数周期对齐。DC和Nyquist频点不能机械套同一个双倍幅度系数。输入最多4,096点、滤波器最多255抽头；直接卷积时间为$O(NK)$，滚动数组的临时空间为$O(N)$，单频投影为$O(N)$。这不是通用的有理数重采样器或多相实现。
+
+<h2 id="limitations">滤波器只能在信息丢失前帮忙</h2>
+
+如果ADC已经把6.5kHz折进1.5kHz，再数字低通到2kHz会同时保留它和真正的1.5kHz内容；两者的数字表示相同。数字降采样前的低通有用，是因为旧采样率仍保存了它们的差别。
+
+选滤波器时需要给出通带、过渡带、阻带衰减、延迟与边界策略。增加抽头通常提供更多塑造响应的余地，也增加直接计算与延迟成本；某个固定截止值和抽头数不是所有录音的最佳设置。示例仅有对齐的周期余弦，没有检查非周期边界、时钟抖动或真实硬件噪声。频谱与投影的基础见[傅里叶变换](/zh/wiki/fourier-transform/)。
+
+<h2 id="exercises">先预测折叠，再运行程序</h2>
+
+1. **基本理解。** 8kHz采样时，6.5kHz和1.5kHz的零相位余弦能靠样本区分吗？
+
+   <strong>答案：</strong>不能。前者等价于−1.5kHz，而零相位实余弦对频率符号对称。改变相位时，折回的低频相位要取反。
+
+2. **手算。** 原8kHz信号含3kHz、幅度0.6的余弦。直接降两倍后出现在哪个频率，幅度是多少？
+
+   <strong>答案：</strong>新采样率4kHz，3kHz折为1kHz，幅度仍0.6；抽取不是先把它衰减再折叠。过滤后残留才由$0.6|H(3000)|$决定。
+
+3. **反例。** 为什么“采样率至少是最高频率两倍”不能在等号处保证任意正弦相位可恢复？
+
+   <strong>答案：</strong>Nyquist正弦$\sin(\pi n)$在所有样本处为0，不能和没有该分量区分；余弦$\cos(\pi n)$则交替±1。保证一般恢复需明确严格带限等条件。
+
+4. **迁移。** 给流式系统换上63抽头对称因果FIR，能否沿用本例的“居中无显示延迟”？
+
+   <strong>答案：</strong>不能。因果滤波器有31个输入样本的群延迟，8kHz时为3.875ms；还需管理历史状态与边界。居中周期例子提前使用了周围样本，其时间处理条件不同。
+
+<h2 id="research">定理、库流程与原创例子的分工</h2>
+
+DSP Guide第3章提供量化、采样及频率折叠的讨论。Nyquist相位边界和本例频率响应通过独立代数检查补足。SciPy1.15.3文档用于核对低通、抽取、边界和相位的处理顺序；没有运行该库，也没有宣称完全复现其polyphase路径。所有数值来自有限合成信号。
+
+[guide]: https://www.dspguide.com/CH3.PDF
+[resample]: https://docs.scipy.org/doc/scipy-1.15.3/reference/generated/scipy.signal.resample_poly.html

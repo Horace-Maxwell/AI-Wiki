@@ -1,3 +1,17 @@
+# 011g五题十篇完整双语稿通过；下一步20张计算SVG与正式候选
+
+2026-09-13。audio-signals、sampling-aliasing、stft、mel-spectrograms、mfcc十篇完整稿和五元数据在drafts-011g，30组显示公式、20组解释练习、5个原样完整程序、12项共享来源。直接MDX90项检查及真实Article schema、MDX/KaTeX、literal AST、别名和文案通过；checkpoint-011g-drafts.json绑定当前文件。尚无本组插图/正式候选/冻结/出版，正式仍523主题/1,046正文，第11批23/50。
+
+先读source-evidence-011g-drafts.md，来源范围及三PDF/十HTML沿用source-evidence-011g.md缓存，不重抓。当前逐题validation-final.json/checks-final.txt及schema/mdx/literal/prose-011g-final适用；初次validation.json及不带final的语法报告属于旧英文稿。五份旧英文保全draft-revisions-011g/english-spacing，记录间距/行内符号修正及编辑步骤中断；所有程序和30组显示公式未变，原型checkpoint仍适用其原输入。
+
+下一步依据五程序输出各生成中英桌面/手机SVG，共20张。先独立数值/几何检查并实际查看，再嵌入正文、正式候选演练、冻结及出版。可复用render-language-finale-examples.py及结构化NLP的Canvas，但写新的音频渲染器；负波形/有符号DCT不能塞入只支持正数的柱图，频率与时间坐标必须真实。图内容：RMS/直流/相消/PCM端点；混叠与滤波残留/延迟；STFT频率切换/覆盖分母/补零；两Mel定义/滤组/有损碰撞；MFCC基/投影误差/增益与floor。音频附件若制作要实际编码检查，不能只放图标冒充可听内容。
+
+写作已明确N分母方差、参考1的RMS dBFS、真实WAV不恒44字节头；Nyquist相位边界；OLA需实际非零平方窗分母与覆盖；Mel面积不是离散权重和；MFCC仅逆到floored log-Mel且复杂度O(M²T)。两语言含相同条件和完整练习，不是上游库兼容、真实ASR/MIR或人类听觉实验。固定版本来源年份可证，DSP/SASP具体修订年份未核而省略；不声称MFCC首次发明归属。
+
+当前原型备份e2676f1在private codex/radiance-fields；本组草稿随本轮同分支备份。main仍待原明确答复，不绕过。复用4323健康预览，不开新用户标签；本轮只有草稿，不重建整站。所有旧出版/插图器不得重跑。整版仍缺477主题/954正文、200实质论文导读、配套深化及最终验收。
+
+---
+
 # 011g音频五题研究与60项原型检查完成；下一步十篇双语稿
 
 2026-09-13。audio-signals、sampling-aliasing、stft、mel-spectrograms、mfcc的五个原创原型在preflight-011g，模块audio/sampling/stft/mel/mfcc，各12项测试，共60项通过；5份JSON复算一致，checkpoint-011g-prototypes.json绑定当前输入。尚无本组MDX、图、候选或冻结，正式仍523主题/1,046篇，第11批23/50。
