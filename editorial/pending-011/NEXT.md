@@ -1,3 +1,15 @@
+# 011j六篇稿与12张计算图通过；下一步插文和正式候选
+
+2026-09-13。三题六篇双语MDX、22公式对、12解释习题对、11项限定来源及3个原样程序完成；66项直接MDX检查和schema/MDX/KaTeX/文案/别名通过。12计算SVG另通过10数值/几何、18响应式与四字体检查；实际查看每题中文390及英文1536共6张最终图。见source-evidence-011j-drafts.md、source-evidence-011j-figures.md和两个checkpoint。正式仍535/1070、音频12/25、批次35/50。
+
+正文前修链接错误在draft-revisions-011j/prerequisite-links保全，当前三题均用validation-final/checks-final，统一语法等报告-final。初图能量轴科学计数法越界，figure-revisions-011j/energy-tick保全全部失败与资产；只改刻度为-120，数值JSON未变。.body为早期写作输入，禁止回写覆盖MDX。已读来源和48原型检查不重做。
+
+下一步一次插图并保全可逆patch，再验证76项插图稿/图检查；新正式测试应覆盖原型16、文章示例2、出版结构6共24/题，加10图绑定，共82项候选检查。实际schema/全部数据检查通过才冻结和出版；不要重跑旧011i出版器。完整构建与页面验收随后进行，不能把独立图检查冒充文章页面。
+
+仅备份既有private工作分支codex/radiance-fields，main仍待原授权答复，不重试。预览复用4323，不开用户新标签；静态E2E独占4325。目标保持active，仍缺465主题/930正文、200实质论文导读及配套/整版验收。
+
+---
+
 # 011j三题研究及48项原型检查通过；下一步六篇双语正文
 
 2026-09-13。speaker-recognition、speaker-diarization、voice-activity-detection完成限定研究与三个原创程序：preflight-011j/speaker.py130行、diarization.py108行、vad.py117行。各16测试共48项，三份JSON复算一致；checkpoint-011j-prototypes.json绑定当前文件。没有011j MDX/元数据/图/候选/冻结，正式仍535主题/1070篇、音频12/25、第11批35/50。

@@ -1,0 +1,131 @@
+<h2 id="intuition">A loud sound is not necessarily speech</h2>
+
+Suppose a recorder should keep spoken instructions and skip the gaps between them. An energy threshold seems like a reasonable first attempt: keep loud frames, discard quiet ones. It immediately faces two counterexamples—a quiet instruction and a loud machine. Voice activity detection (VAD) asks whether speech is present, not merely whether a signal has energy.
+
+VAD also differs from recognizing words, identifying a speaker and detecting vocal-fold periodicity. Unvoiced speech sounds still belong to speech. Some software uses “voiced/unvoiced” loosely for the VAD output; read it as the interface's speech/non-speech decision rather than a complete phonetic classification. The WebRTC wrapper exposes a Boolean decision for an audio frame. [Frame interface][webrtc]
+
+The output may be a frame decision, a speech score or a list of speech intervals. Those representations need different timing rules. If a detector waits for several quiet frames before closing an interval, its reported end can precede the instant at which the decision becomes available. We will calculate that delay explicitly and keep the acoustic detector separate from its interval post-processing.
+
+<h2 id="theory">Features, decisions and intervals are separate layers</h2>
+
+### An energy baseline you can inspect
+
+For sample rate $f_s$ and frame duration $d$ milliseconds, use $L=f_sd/1000$ samples when that length is an integer. Our frames do not overlap. A final short frame uses its actual length $L_t$ rather than silently adding zeros. With normalized samples $x_{t,i}$, define mean-square energy and a sign-change rate:
+
+$$
+E_t=\frac1{L_t}\sum_{i=0}^{L_t-1}x_{t,i}^2,\qquad Z_t=\frac1{L_t-1}\sum_{i=1}^{L_t-1}\mathbf1[(x_{t,i}\ge0)\ne(x_{t,i-1}\ge0)]\quad(L_t>1).
+$$
+
+The program defines $Z_t=0$ for a one-sample frame. Zero crossing measures sign changes, not the presence of words. Constant and rapidly alternating signals can have identical energy while different sign-change rates; neither feature alone proves that a person spoke. The tutorial uses normalized floating-point samples, whereas the cited WebRTC wrapper's interface expects 16-bit mono PCM. [Input contract][webrtc]
+
+Convert energy to a decibel scale with an explicit floor. If neither signal is on that floor, multiplying amplitude by $g$ changes energy level by $20\log_{10}|g|$:
+
+$$
+D_t=10\log_{10}\max(E_t,10^{-12}),\qquad E'_t=g^2E_t\ \Longrightarrow\ D'_t-D_t=20\log_{10}|g|.
+$$
+
+Our baseline accepts $D_t$ at or above a threshold. Its zero-energy value is −120 dB because of the floor. Changing gain changes the decision unless the threshold or normalization also changes. This is an inspectable baseline, not a model of all speech and background sounds.
+
+### Statistical and neural detectors add acoustic evidence
+
+The inspected WebRTC core models frequency-band features under noise and speech hypotheses with Gaussian mixtures. It combines approximate likelihood-ratio evidence and local band tests, updates internal models, and applies a hangover state. This is substantially more than the single energy threshold in our program. The following is a generic real-valued mixture score explaining the idea, not its fixed-point implementation:
+
+$$
+p(x_b\mid H_k)=\sum_j\alpha_{kbj}\,\mathcal N(x_b;\mu_{kbj},\sigma_{kbj}^2),\qquad \Lambda(x)=\sum_b\omega_b\log\frac{p(x_b\mid H_1)}{p(x_b\mid H_0)}.
+$$
+
+Here $b$ indexes feature bands, $j$ mixture components, and $H_0,H_1$ mean noise and speech. Mixture weights are nonnegative and sum to one within each hypothesis/band; variances are positive. A likelihood ratio compares explanations of a feature, rather than interpreting its raw magnitude as speech. One inspected source comment mistakenly prints $H_1/H_1$, but the subsequent derivation and code use the difference between speech and noise log evidence. [WebRTC core and comment discrepancy][core]
+
+A neural detector instead learns acoustic features and a decision function from training data. Silero's inspected utility obtains a speech score from each model window, then separately converts scores into intervals. Its wrapper resets model state for an offline call and uses 512 samples at 16 kHz or 256 at 8 kHz—32 ms in either case. These are that utility's model windows, not the WebRTC frame contract of 10, 20 or 30 ms. Our code below supplies probabilities directly and runs no acoustic model. [Model windows and post-processing][silero] [WebRTC frame lengths][webrtc]
+
+A score called a probability should not automatically be treated as calibrated for a new recording domain. Tune the downstream decision using held-out conditions representative of the task. A detector and a post-processor answer different questions: acoustic scoring estimates speech evidence; post-processing defines when to open, hold and close an interval.
+
+### Hysteresis stops a threshold from flickering
+
+Use an onset threshold $\theta_{\mathrm{on}}$ higher than an offset threshold $\theta_{\mathrm{off}}$. Basic hysteresis retains its previous active state in the middle band. Before adding duration constraints, its one-step rule can be written:
+
+$$
+s_t=\begin{cases}1&p_t\ge\theta_{\mathrm{on}},\\0&p_t<\theta_{\mathrm{off}},\\s_{t-1}&\theta_{\mathrm{off}}\le p_t<\theta_{\mathrm{on}}.\end{cases}
+$$
+
+Our state machine extends this rule by requiring several consecutive low frames before closing. Inactive state opens only at or above the onset threshold. During activity, a frame below the offset threshold starts or extends a low run; any frame at or above the offset threshold clears that run. Thus an intermediate score keeps activity alive and interrupts the pending end. A confirmed interval is retained only when its length reaches the minimum speech duration.
+
+Let $a$ be its start frame, $k$ the first frame in a confirmed low run and $q$ the required number of consecutive low frames. With fixed frame hop $h$ seconds, the interval ends at $kh$, but that decision becomes available after reading through the low run:
+
+$$
+t_{\mathrm{end}}=kh,\qquad t_{\mathrm{decision}}=(k+q)h,\qquad t_{\mathrm{decision}}-t_{\mathrm{end}}=qh.
+$$
+
+This is the post-processor's waiting delay. Model lookahead, audio buffering and computation add other delays. At end of file, our implementation retains a short, unconfirmed low tail inside the active segment. A different end-of-stream policy can produce different boundaries and should be tested explicitly.
+
+The fixed Silero routine is not identical to this teaching state machine. It clears a tentative end when a score returns to the higher threshold, uses a strict greater-than check for minimum speech length, and has additional maximum-duration branches. Its default low threshold is clipped at 0.01. Our code uses consecutive-low resetting, inclusive minimum length and no maximum-duration splitting; these choices are stated rather than disguised as library compatibility. [Thresholds and interval rules][silero]
+
+### Padding and evaluation need their own definitions
+
+To avoid cutting tight to a detected boundary, our optional padding expands each interval by $p$ frames, clips to a recording of $F$ frames, then takes the union. Touching or overlapping expansions merge:
+
+$$
+[a_i,b_i)\longmapsto[\max(0,a_i-p),\min(F,b_i+p)),\qquad \mathcal I_{\mathrm{out}}=\bigcup_i[\max(0,a_i-p),\min(F,b_i+p)).
+$$
+
+Padding changes the returned intervals; it does not create new acoustic evidence. The inspected Silero routine apportions short gaps between neighbors rather than using this union rule, another deliberate difference. Evaluate the final interval output as well as the raw threshold decisions when padding matters to the application. [Boundary padding][silero]
+
+For reference speech indicator $r_t$, predicted speech indicator $\widehat r_t$ and actual frame duration $\Delta_t$, count missed and falsely accepted time. Use separate denominators for reference speech and reference non-speech:
+
+$$
+T_{\mathrm{miss}}=\sum_t\Delta_t r_t(1-\widehat r_t),\qquad T_{\mathrm{fa}}=\sum_t\Delta_t(1-r_t)\widehat r_t,\qquad P_{\mathrm{miss}}=\frac{T_{\mathrm{miss}}}{\sum_t\Delta_t r_t},\qquad P_{\mathrm{fa}}=\frac{T_{\mathrm{fa}}}{\sum_t\Delta_t(1-r_t)}.
+$$
+
+The final short frame matters: treating it as a full frame changes time weighting. An absent reference class makes its rate undefined, not automatically zero. Precision and recall answer different questions from the two class-conditional error rates. With $T_{\mathrm{TP}}$ denoting correctly detected speech time:
+
+$$
+\mathrm{precision}=\frac{T_{\mathrm{TP}}}{T_{\mathrm{TP}}+T_{\mathrm{fa}}},\qquad \mathrm{recall}=\frac{T_{\mathrm{TP}}}{T_{\mathrm{TP}}+T_{\mathrm{miss}}}.
+$$
+
+The program returns `None` for any zero denominator. State whether an evaluation is weighted by frames, duration or segments; these can reward different behavior. A detector that discards the beginning of every command may have a modest total missed duration while still damaging downstream recognition.
+
+<h2 id="implementation">Run the baseline and stream the probabilities</h2>
+
+Save the program as `vad.py` and run `python vad.py` using Python 3.12 and NumPy 1.26.4. It generates short synthetic signals and also accepts a separate supplied probability sequence. It contains no downloaded model, learned acoustic classifier or actual human-speech benchmark.
+
+@@CODE@@
+
+The signal example has silence, a quiet sinusoid, a louder sinusoid, a square-like signal and a short final silence. Its assigned speech/non-speech labels deliberately make quiet energy a miss and loud non-speech energy a false alarm. Under the chosen threshold, duration-weighted miss rate is 0.5 and false-alarm rate is 0.4. Those numbers describe this constructed counterexample only.
+
+The probability example uses `[.1,.7,.55,.2,.5,.7,.2,.1,.65,.2,.1,.2]`, onset 0.6, offset 0.4, and minimum speech/silence lengths of two frames. The short low dip at index 3 is cancelled by the intermediate score at index 4. The two low frames starting at index 6 confirm interval `[1,6)` after frame 7 has been read, so `detected_at` is 8. A later `[8,9)` interval is discarded as too short. Padding by one frame gives `[0,7)`.
+
+Feed the same probabilities in pieces. Every split point must produce the same final intervals and events as a single call, provided the state is retained. `finish` is idempotent, and a new stream requires `reset`. The implementation validates an entire incoming probability batch before advancing, so an invalid later value does not partly consume the batch.
+
+Feature extraction takes $O(L)$ time for $L$ samples and stores $O(F)$ frame summaries. Post-processing takes $O(F)$ time with constant core state, plus $O(F)$ possible saved events. Padding $M$ sorted disjoint intervals takes $O(M)$ time. Frame-level scoring takes $O(F)$ time. These costs exclude any acoustic model, and the interval state machine is bounded to 1,024 input frames for this exercise.
+
+<h2 id="limitations">Measure what the downstream task needs</h2>
+
+Energy can help distinguish activity from silence under controlled conditions, but it cannot establish that activity is speech. Additional band structure, temporal context or learned features can provide more evidence; they also introduce parameters, data requirements and state that need their own validation. The WebRTC statistical core and Silero post-processing are useful references precisely because they expose mechanisms absent from the elementary baseline. [Statistical detector][core] [Neural-output processing][silero]
+
+Choose frame-level metrics and boundary metrics that reflect the use case. An archival segmenter may tolerate delay but need complete utterances. An interactive system may need a quick endpoint and a way to recover when speech resumes. These are different objective choices; one aggregate score cannot determine the right minimum silence, padding and onset threshold.
+
+Check short speech, long gaps, equality at thresholds, changing sample rates, final partial frames and end-of-stream behavior. Keep calibration/development recordings separate from final evaluation. The toy code's clean chunking result proves its own state logic, not that restarting a real neural model at arbitrary chunks is safe. The inspected offline Silero helper explicitly resets its model, so invoking that helper separately on every chunk changes the computation. [Offline reset and inference loop][silero]
+
+To connect sample count to time and amplitude units, see [audio signal fundamentals](/en/wiki/audio-signals/). VAD can help prepare audio for later recognition or diarization, but it supplies neither words nor speaker identity by itself.
+
+<h2 id="exercises">Test the edges of the state machine</h2>
+
+1. Two frames have identical mean-square energy. One is labeled speech in a teaching dataset, the other non-speech. Can an energy-only threshold classify both correctly?
+
+   **Answer:** No. Their identical feature gives the same threshold decision. More elaborate timing cannot recover an acoustic distinction that is absent from the supplied feature without other information. This is why the synthetic example includes a loud non-speech counterexample.
+
+2. Inactive state receives 0.6 with onset threshold 0.6. Later, active state receives 0.4 with offset threshold 0.4. Does the first open speech, and does the second start a low run?
+
+   **Answer:** The first opens speech because onset uses `>=`. The second does not start a low run because offset uses strict `<`; it clears any pending consecutive-low run in this implementation. Equality rules are part of the algorithm.
+
+3. The first confirmed low frame has index 6, two low frames are required, and the hop is 20 ms. What end time is reported, and when is the decision available?
+
+   **Answer:** Reported end is $6\times20=120$ ms. After reading frames 6 and 7, the decision is available at $8\times20=160$ ms, a 40 ms wait. Add any acoustic-model and device delay separately; the frame hop alone is not total latency.
+
+4. A recording ends after one low frame, fewer than the two needed to close activity. What does our `finish` do, and would resetting at every chunk preserve the result?
+
+   **Answer:** It keeps the unconfirmed low tail inside the active interval, then applies the minimum speech-length rule. Resetting each chunk would lose pending activity and can change boundaries. Preserve state across chunks, flush only at the real end, and reset for a new stream.
+
+<h2 id="research">Compare contracts before comparing detector names</h2>
+
+The WebRTC wrapper specifies input formats and supported frame lengths; its core implements bandwise statistical decisions and state. Silero's utility shows how model windows and scores become intervals. Read those contracts before assuming that two functions called VAD use identical timing or thresholds. Our original baseline and state machine are independently checked components with explicit differences, not rebranded versions of either detector. [WebRTC interface][webrtc] [WebRTC core][core] [Silero utility][silero]
