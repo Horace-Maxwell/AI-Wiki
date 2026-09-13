@@ -1,3 +1,17 @@
+# 011m两题研究与32原型检查完成；下一步四篇双语正文
+
+2026-09-13。neural-audio-codecs、speech-metrics完成4PDF/5实际查看页及2固定GitHub项目的限定核读，两个原创程序32项通过，输出按1e-11容差复算一致。checkpoint-011m-prototypes.json绑定源码、测试、推导、来源和原始JSON。正式仍544主题/1088正文、音频21/25、批次44/50；没有011m MDX、图、候选或冻结，论文导读仍0。
+
+先读source-evidence-011m.md和preflight-011m/DERIVATIONS.md。缓存/private/tmp/aiwiki-codecs-metrics-011m复用，ITU P.835正文未取得，不声称已读规范；DNSMOS原论文只用于作者三维评分/预测器描述。EnCodec原文4倍数与1.5kbps算术冲突、固定源码训练梯度警告、论文commitment求和与wrapper均值、binary注释/struct顺序差异均明确记录。没有运行上游、模型或听测。
+
+codec为线性4→2→4、两层4项RVQ、总量化一次STE、约束Lloyd；原始无约束中心保留revisions/bounded-centroids，clip保证±8，默认输出不变。250步重建.1663683→.0465890但非单调；全部8个E替代梯度/8个D真实梯度检查，加真实离散梯度0的反例。128点AWC1包1/2层为20/28字节，含头率10/14kbps，名义4/8kbps，共享模型192字节另计；不能叫完整EnCodec或流式性能基准。
+
+metrics精确token/unitcostDP，225对独立递归距离，空参考WER=None（不同jiwer4）；pooled A.1/B.3而macro A.5/B1/6；两speaker配对bootstrap四复本95%[-.3233333,.91]，不保证覆盖率。给定包络相关组件不是完整STOI；虚构三维评分不是真人MOS/DNSMOS。先写两题四篇、至少8解释习题对与来源，再从实际MDX生成计算图和候选验收。完成后音频尚余music-information-retrieval、music-generation。
+
+本阶段基线1a98f7afcb4606aa8fe1a7be811fec34af42f509，既有出版/冻结/纠错不变；011l插图器/publisher已经应用，不可重跑。private分支codex/radiance-fields继续备份，main892cf6c仍待原答复不重试，准确远端SHA/CI随提交实核。复用4323，无新用户标签，本阶段不重建网站。整体仍缺456主题/912正文、200实质论文导读及配套深化/整版验收。
+
+---
+
 # 011l四题出版验收通过：544主题/1088正文；下一组编解码与语音评测
 
 2026-09-13。text-to-speech、vocoder、wavenet、tacotron正式新增8篇、28公式对、16解释习题对、12来源和16计算SVG；音频21/25、第11批44/50。88实际MDX、14图数值/24浏览器、102整合和110候选全部通过，候选验证后冻结24payload。最终3398算法（3361+37）、60Vitest、130文件类型零错误/警告、1088索引、1158HTML/4064公式，以及4完整双语E2E37.1秒通过。实看八代表首屏和四中文手机嵌入图，另八独立图已看。
