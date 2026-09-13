@@ -1,3 +1,17 @@
+# 011h独立计算图通过；下一步插文与正式候选
+
+2026-09-13。5题10篇稿另配20SVG/5数值JSON，位于public/examples/audio/{speech-recognition,hmm-speech,ctc,rnnt,whisper}。11项几何/数值检查与30项独立图harness通过，实际查看最终10张（每题中文390、英文1536）。尚未插文/候选/冻结/出版，正式仍528主题/1056正文、第11批28/50。
+
+见source-evidence-011h-figures.md及checkpoint-011h-figures.json；figure-evidence-011h有最终报告、20截图及计算日志。本文代码、数学、稿件与checkpoint-011h-drafts-complete均未变，草稿90项仍适用。图浮点断言修正、Whisper条件reset图注和截图字节比较失败后的实际重看记录均保留figure-revisions-011h。最终10张真实查看，不宣称截图字节相等。
+
+新脚本render-speech-recognition-examples.py、check-speech-recognition-figures.mjs及test_speech_recognition_figures.py可复用；数值JSON禁止无记录覆盖。图只用供给转写/合成状态/logits/诊断，不是真实识别。Whisper图reset列仅在该尝试最终被选中且片段保留时适用。
+
+下一步改写011g插图器为011h专用，保留本次5ca3d97a1a068b4acc6735818cb7271e22fa574f基线正文的可逆patch和SHA，再加入picture/图注；重查整合稿并演练正式生产schema/tests，过关后冻结、登记、完整构建与文章流程。不要重跑已应用011g或更早插图/出版器。原4323/PID77224监听/cwd确认，图资源HTTP200，无新增用户标签。Browser plugin不可用，使用现有Chrome/Playwright；本轮独立图检查不代替文章或最终build。
+
+私有codex/radiance-fields草稿备份5ca3d97已核实，准确head CI列表为空，main仍892cf6c且待原明确答复。图及证据随本轮继续备份。整版仍缺472主题/944正文、200实质论文导读、配套深化与最终验收。
+
+---
+
 # 011h五题十篇完整双语稿通过；下一步20张计算SVG
 
 2026-09-13。speech-recognition、hmm-speech、ctc、rnnt、whisper的10篇完整稿与5份元数据已在drafts-011h；30组显示公式、20组解释练习、5个原样程序、12项共享来源。当前90项直接MDX检查和真实schema/MDX/KaTeX/literal/别名/文案通过。仅草稿，正式仍528主题/1056篇、第11批28/50、音频卷5/25；未制图/候选/冻结/出版。
