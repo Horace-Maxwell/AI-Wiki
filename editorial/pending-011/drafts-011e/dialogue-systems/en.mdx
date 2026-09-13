@@ -1,0 +1,194 @@
+---
+{"topic":"dialogue-systems","locale":"en","title":"Dialogue systems: deciding when another question is worth asking","description":"Connect dialogue state, uncertainty, clarification and task evaluation with a small executable decision model.","kind":"engineering","level":"intermediate","sources":["dialogue-young-2013-scoped","dialogue-wu-2019-trade-scoped","dialogue-trade-project-2020-scoped"],"version":1,"review":"written"}
+---
+
+<h2 id="intuition">A fluent reply can still be the wrong next action</h2>
+
+An invented information desk helps visitors choose a north or south entrance. It hears a noisy answer suggesting north. Should it give directions immediately, ask for confirmation, or hand the conversation to a person? The decision depends on uncertainty, the cost of a mistake and the burden of another question. Producing a grammatical sentence does not settle it.
+
+A dialogue system responds over several turns, using earlier exchanges to interpret and choose later actions. A task-oriented system has a defined outcome, such as finding a suitable option or completing a request. Open-ended conversation has a less sharply specified goal, so useful evaluation must state what successful interaction means. This article concentrates on the task-oriented case, where state and consequences can be inspected.
+
+For a small, fixed service, a form or menu is a useful non-learning baseline. It can require an explicit entrance choice before showing directions. A conversational interface needs a reason to improve on that workflow: users may revise constraints, provide several details at once or ask clarification questions themselves. The extra flexibility also creates more ways to misunderstand them.
+
+Separate input interpretation, state tracking, action selection and response realization. A language model can participate in several stages, but their responsibilities still differ. Young and colleagues describe belief tracking and reward-based policy selection as central components of statistical dialogue under uncertainty. TRADE instead focuses on estimating task state from dialogue history. Neither a good state score nor a fluent response alone proves task success. [Beliefs and policies, §II][pomdp] [Dialogue state tracking][trade]
+
+<h2 id="theory">Keep what was observed separate from what is believed</h2>
+
+Let h-t contain the observations and system actions so far, and let s-t be the hidden state relevant to the task. A belief state represents uncertainty about that state:
+
+$$
+b_t(s)=P(s_t=s\mid h_t),\qquad \sum_s b_t(s)=1.
+$$
+
+This is different from a single best slot-value record. A practical state can include user constraints, requested information and interaction status. TRADE predicts domain–slot–value information and distinguishes a slot that was not mentioned from one for which the user does not care. Treating both as a missing string would lose meaning. [Slot gate, §2][trade]
+
+For a small partially observed model, let T-a(s,s-prime) describe state transitions after action a, and O-a(s-prime,o) describe the new observation. Predict the state, multiply by observation likelihood, then divide by total evidence:
+
+$$
+\bar b(s')=\sum_s b_t(s)T_a(s,s'),\qquad
+Z_o=\sum_{s'}O_a(s',o)\bar b(s'),\qquad
+b_{t+1}(s')=\frac{O_a(s',o)\bar b(s')}{Z_o}.
+$$
+
+The assumptions specify which parts of history the current state summarizes and how observations depend on it. If Z-o is zero, the observation is impossible under this model; do not invent a posterior by dividing by zero. The program returns an explicit status. The equation uses the evidence denominator directly so its normalization can be checked. [Belief update, equation 1][pomdp]
+
+In our two-goal example, the goal is static and a supplied semantic observation identifies it correctly with probability 0.9. Starting from [0.5,0.5], a north observation produces [0.9,0.1] with evidence 0.5. An opposite observation then returns the belief to [0.5,0.5]. This calculation assumes conditionally independent observations given the goal. Repeating the same uncertain speech result would not automatically supply independent evidence.
+
+To decide whether to ask again, first define the utility of stopping. Offering option i yields utility U(s,i) if the true goal is s, and handing off yields u-H:
+
+$$
+S(b)=\max\left\{u_H,\ \max_i\sum_s b(s)U(s,i)\right\}.
+$$
+
+Here a correct offer earns +1, a wrong offer −3 and handoff −0.2, all in illustrative utility units. Asking costs c=0.1. These values encode a design choice about mistakes, effort and fallback; they are not money or measured user preferences. With at most h further questions and discount gamma, the finite decision problem is:
+
+$$
+V_0(b)=S(b),\qquad
+V_h(b)=\max\left\{S(b),\ -c+\gamma\sum_o Z_oV_{h-1}(b_o)\right\}.
+$$
+
+After each hypothetical observation, the future decision may differ. That flexibility is the value of clarification. This bounded recurrence follows the belief-state decision idea, while the program uses a tiny enumerated observation tree rather than a scalable dialogue-policy learner. [Value and optimality equations 2–5][pomdp]
+
+At belief [0.5,0.5], an immediate offer has expected utility −1, so handoff at −0.2 is better. One question produces a 0.9 belief in whichever answer is observed; offering that option then has utility 0.6. Asking is therefore worth −0.1+0.6=0.5.
+
+Even at belief [0.9,0.1], another question can pay. With probability 0.82, confirming evidence produces posterior 81/82 and offer utility 39/41. With probability 0.18, conflicting evidence produces belief 0.5 and allows handoff. Thus:
+
+$$
+Q_{\mathrm{ask}}=-0.1+0.82\frac{39}{41}+0.18(-0.2)=0.644
+\quad>\quad Q_{\mathrm{offer}}=0.6.
+$$
+
+Ignoring the option to hand off after conflicting evidence would give the wrong comparison. At belief [0.99,0.01], the program instead prefers an immediate offer. A confidence threshold detached from costs and fallback options cannot express all these decisions.
+
+<h2 id="implementation">Run a manager that can explain its next action</h2>
+
+The complete original program uses Python 3.12 and NumPy 1.26.4. It consumes supplied observation symbols; it does not recognize speech or learn to interpret language. An offer is a returned action name, not a real booking or external service call. The displayed trace follows a supplied observation sequence to inspect belief updates, rather than claiming to execute the planner's complete conversation policy.
+
+```python
+"""Original finite dialogue manager with supplied semantic observations.
+
+Belief tracking and bounded clarification planning only: no ASR, learned NLU,
+natural-language generator, external booking action or real-user performance.
+"""
+import json
+import numpy as np
+
+
+def probabilities(values,shape=None):
+    x=np.asarray(values,dtype=float)
+    if shape is not None and x.shape!=shape:raise ValueError('Probability shape mismatch')
+    if not np.isfinite(x).all() or (x<0).any() or not np.allclose(x.sum(axis=-1),1,rtol=0,atol=1e-12):
+        raise ValueError('Probabilities must be finite, nonnegative and sum to one')
+    return x.copy()
+
+
+def model(transition=None,observation=None,utility=None,ask_cost=.1,handoff=-.2,discount=1.):
+    t=probabilities(np.eye(2) if transition is None else transition)
+    if t.ndim!=2 or t.shape[0]!=t.shape[1] or not 1<=len(t)<=4:raise ValueError('Use 1..4 hidden goals')
+    n=len(t);o=probabilities([[.9,.1],[.1,.9]] if observation is None else observation)
+    if o.ndim!=2 or o.shape[0]!=n or not 1<=o.shape[1]<=4:raise ValueError('Use 1..4 observation symbols per goal')
+    u=np.full((n,n),-3.) if utility is None else np.asarray(utility,float)
+    if utility is None:np.fill_diagonal(u,1.)
+    if u.shape!=(n,n) or not np.isfinite(u).all() or (np.abs(u)>100).any():raise ValueError('Bounded goal-by-offer utilities required')
+    if not np.isfinite([ask_cost,handoff,discount]).all() or not 0<=ask_cost<=100 or abs(handoff)>100 or not 0<=discount<=1:raise ValueError('Invalid cost, fallback utility or discount')
+    return dict(transition=t,observation=o,utility=u.copy(),ask_cost=float(ask_cost),handoff=float(handoff),discount=float(discount))
+
+
+def update(m,belief,signal):
+    b=probabilities(belief,(len(m['transition']),))
+    if isinstance(signal,bool) or not isinstance(signal,int) or not 0<=signal<m['observation'].shape[1]:raise ValueError('Unknown supplied observation symbol')
+    predicted=b@m['transition'];mass=predicted*m['observation'][:,signal];evidence=float(mass.sum())
+    if evidence==0:return dict(status='impossible_observation',posterior=None,evidence=0.)
+    return dict(status='updated',posterior=(mass/evidence).tolist(),evidence=evidence)
+
+
+def plan(m,belief,queries_left=1):
+    b=probabilities(belief,(len(m['transition']),))
+    if isinstance(queries_left,bool) or not isinstance(queries_left,int) or not 0<=queries_left<=5:raise ValueError('Use a clarification budget of 0..5')
+    def solve(b,h):
+        # Ties favor handoff, then the lowest offer index, then clarification.
+        values={'handoff':m['handoff']}
+        values.update({f'offer:{i}':float(v) for i,v in enumerate(b@m['utility'])})
+        if h:
+            future=0.
+            for o in range(m['observation'].shape[1]):
+                r=update(m,b,o)
+                if r['evidence']>0:future+=r['evidence']*solve(np.array(r['posterior']),h-1)['value']
+            values['ask']=-m['ask_cost']+m['discount']*future
+        best=max(values,key=values.get)
+        return dict(action=best,value=values[best],action_values=values)
+    return solve(b,queries_left)
+
+
+def state_metrics(predicted,gold):
+    predicted=list(predicted);gold=list(gold)
+    if not gold or len(predicted)!=len(gold):raise ValueError('Equal nonempty turn lists required')
+    slots=tuple(gold[0])
+    if not slots or any(set(x)!=set(slots) for x in predicted+gold):raise ValueError('Declare the same slots on every turn')
+    correct=[sum(p[k]==g[k] for k in slots) for p,g in zip(predicted,gold)]
+    return dict(joint_goal_accuracy=sum(c==len(slots) for c in correct)/len(gold),
+                slot_accuracy=sum(correct)/(len(gold)*len(slots)),turns=len(gold),slots=len(slots))
+
+
+def demo():
+    m=model();initial=[.5,.5];trace=[];b=initial
+    for symbol in [0,1,0]:
+        r=update(m,b,symbol);b=r['posterior'];trace.append(dict(signal=symbol,posterior=b,evidence=r['evidence'],next_action=plan(m,b,1)['action']))
+    gold=[dict(area='north',price='low'),dict(area='south',price='low'),dict(area='north',price='high')]
+    prediction=[dict(area='north',price='high'),dict(area='south',price='high'),dict(area='south',price='high')]
+    return dict(goals=['north','south'],initial=initial,no_query=plan(m,initial,0),one_query=plan(m,initial,1),
+                after_north=plan(m,[.9,.1],1),trace=trace,metrics=state_metrics(prediction,gold),
+                conditions='Two invented static goals; observations conditionally independent given goal; utility units are illustrative; supplied signals are not speech understanding')
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+The output includes every candidate action's expected utility, the selected action, observation evidence and updated beliefs. Ties favor handoff, then the lowest offer index, then asking. A zero query budget removes asking; it does not remove the ability to finish or hand off. More optional questions cannot reduce the optimum because existing stopping actions remain available.
+
+Checks verify Bayes updates by hand, explicitly sum state transitions before an observation, and compare one-question planning with enumeration of every response policy. They also cover impossible observations, uninformative questions, high question costs and zero discount. With gamma zero, future outcomes are ignored, so an immediate asking cost of −0.1 can beat handoff at −0.2. That is a consequence of the objective, not evidence of good task completion.
+
+For N states, M observations and h permitted questions, the naive tree takes O(M^h N²) time when M is at least two, with fixed-size action utilities and O(hN) working stack space apart from the model. A single-observation chain takes O(hN²). Caps are four states, four observation symbols and five questions. These bounds make exact teaching calculations practical; real dialogue states require different representations or approximations.
+
+<h2 id="limitations">Measure the task and the state separately</h2>
+
+For T evaluated turns and K declared slots, define joint state accuracy and average slot accuracy on a fixed schema:
+
+$$
+\operatorname{JointAcc}=\frac1T\sum_t\mathbf1[\hat B_t=B_t],\qquad
+\operatorname{SlotAcc}=\frac1{TK}\sum_{t,k}\mathbf1[\hat B_{tk}=B_{tk}].
+$$
+
+TRADE's joint goal measure requires all predicted values to match at a turn; per-slot comparisons answer a different question. Our invented three-turn, two-slot example gets one slot right per turn: slot accuracy is 0.5 but joint accuracy is zero. State accuracy still does not tell us whether a user received useful directions, abandoned the conversation or was unnecessarily asked to repeat information. [Evaluation definitions][trade]
+
+Split dialogue data by complete conversations, and examine repeated users or templates when those would create leakage. Report goal completion, wrong actions, handoff and abandonment alongside state errors, turns, latency and any service costs. Specify which outcomes come from real users, scripted examples or a simulator. Optimizing a simulator's reward does not validate the simulator's account of user behavior.
+
+A real system must handle changed goals, references to earlier options, unsupported requests and failed service calls. Our transition model permits declared goal changes, but it does not infer that model from users. A response generator must preserve the selected action and its evidence; conversational fluency should not silently invent a successful transaction.
+
+<h2 id="exercises">Choose an action, then check its assumptions</h2>
+
+1. Does a single best slot record carry the same information as a belief distribution?
+
+   **Answer:** No. The same best value can accompany very different uncertainty. A slot that is unmentioned also differs from an explicit “no preference.” Preserve the distinctions needed by the downstream decision.
+
+2. Starting from belief [1,0], a transition predicts [0.8,0.2]. The north observation likelihoods are [0.9,0.1]. Compute the evidence and posterior.
+
+   **Answer:** Unnormalized masses are [0.72,0.02], evidence is 0.74 and the posterior is [36/37,1/37]. Updating the original belief directly would miss the possible state change.
+
+3. Why does asking beat immediately offering north at belief [0.9,0.1] in this example?
+
+   **Answer:** Asking allows different later actions: offer after confirmation and hand off after conflict. Its value is 0.644 rather than the immediate offer's 0.6. Omitting the fallback option gives an incomplete decision tree.
+
+4. A tracker achieves 0.5 slot accuracy across three two-slot turns. Can joint accuracy still be zero, and would either score establish task success?
+
+   **Answer:** Yes, if each turn has exactly one wrong slot. Neither metric measures the complete interaction outcome. Add a task-specific outcome measure and report the extra turns, failures and handoffs needed to achieve it.
+
+<h2 id="research">Connect state estimation with decisions and their consequences</h2>
+
+Young and colleagues organize statistical dialogue around uncertainty and policy optimization. TRADE studies how to derive domain–slot–value state from dialogue history, including values outside a fixed list. Their questions are complementary: what state is plausible, and what should the system do next? The official TRADE repository is a historical implementation reference; the small belief manager here is a separate original program. [POMDP dialogue review][pomdp] [TRADE paper][trade] [Pinned official implementation][project]
+
+When extending the example, change one contract at a time: add a learned input interpreter, a better transition model or a new task action, then test the errors that addition can introduce. Keep the action and outcome measurable even when the surrounding dialogue becomes more natural.
+
+[pomdp]: https://mi.eng.cam.ac.uk/~sjy/papers/ygtw13.pdf
+[trade]: https://aclanthology.org/P19-1078.pdf
+[project]: https://github.com/jasonwu0731/trade-dst/tree/b77fcf110af4fb286965966ce39e0d4f20d1d3b9

@@ -1,0 +1,211 @@
+---
+{"topic":"low-resource-languages","locale":"en","title":"Low-resource languages: fewer labels are only part of the problem","description":"Distinguish language resources from speaker counts, measure annotation-budget uncertainty, and test when a transfer prior helps one group while hurting another.","kind":"concept","level":"intermediate","sources":["lowresource-joshi-2020-diversity-scoped","lowresource-nekoto-2020-participatory-scoped","lowresource-masakhane-project-2022-scoped"],"version":1,"review":"written"}
+---
+
+<h2 id="intuition">A model can improve overall while becoming less useful to a smaller group</h2>
+
+Imagine an invented labeling task with two language varieties. In the more common variety, the cue bright usually indicates class 1; in the rarer variety, the same cue indicates class 0. A transferred model that assumes the common interpretation can look strong on the combined test set and fail every example from the smaller group. A single average would conceal the reason the adaptation was needed.
+
+“Low-resource” describes a shortage relative to a language, task, domain and intended use. It is not a judgment about a language's expressive capacity, and speaker count does not by itself tell us what usable training data, annotations, tools or evaluation expertise are available. Labeled examples, unlabeled text and parallel data meet different needs. Joshi and colleagues explicitly distinguish resource types and explain why raw data-point counts across tasks are not directly comparable. [Resource taxonomy and units][diversity]
+
+Resources also include suitable computing infrastructure, time, connections and the knowledge required to interpret results. Nekoto and colleagues discuss these constraints and describe participatory research in which people contribute to problem definition, analysis and interpretation, rather than only supplying data. A larger scraped corpus does not automatically solve those problems. [Constraints and participation, §§3.1–3.2][participatory]
+
+The program below isolates one narrow question: with a fixed small annotation budget, how does a supplied transfer prior affect two groups? Its groups, cues and labels are invented. It does not represent any real language or replace community-led task design. That boundary lets us calculate every outcome of a small experiment without turning synthetic accuracy into a claim about language support.
+
+<h2 id="theory">Make the transferred assumption visible</h2>
+
+Suppose a group–cue cell has an unknown probability p of label 1. Use a Beta prior, with mean mu and positive strength tau:
+
+$$
+p\sim\operatorname{Beta}(\alpha_0,\beta_0),\qquad
+\alpha_0=\tau\mu,\quad\beta_0=\tau(1-\mu),\qquad
+f(p)\propto p^{\alpha_0-1}(1-p)^{\beta_0-1}.
+$$
+
+This is a modeling assumption about label probability inside a declared cell. It is not a pretrained language model. A transferred prior supplies mu from another source; our experiment gives that value explicitly instead of pretending to estimate it from a real source corpus. The scratch baseline uses mu=0.5.
+
+Assume n target labels in the cell are conditionally independent Bernoulli observations with s positives. Multiplying their likelihood by the prior adds exponents:
+
+$$
+P(D\mid p)\propto p^s(1-p)^{n-s},\qquad
+p\mid D\sim\operatorname{Beta}(\alpha_0+s,\beta_0+n-s).
+$$
+
+Write the posterior parameters as alpha and beta. Its mean supplies the next-label predictive probability, and its variance describes uncertainty about the cell probability p:
+
+$$
+\mathbb E[p\mid D]=\frac{\alpha}{\alpha+\beta},\qquad
+\operatorname{Var}(p\mid D)=\frac{\alpha\beta}{(\alpha+\beta)^2(\alpha+\beta+1)}.
+$$
+
+The variance is not the variance of a single binary prediction, nor a guarantee of empirical calibration. If the prior is inappropriate or the cell hides incompatible usages, the model's uncertainty description can be misleading. A group with no target labels receives the declared prior; the code does not invent observations for it.
+
+For the rare group's bright cue, use the wrong transferred mean 0.9 with strength 2, then observe two negative labels. Let D-k contain the first k negative labels, with D-0 empty. The posterior sequence is:
+
+$$
+(\mathbb E[p\mid D_k])_{k=0}^2=(0.9,0.6,0.45),\qquad
+(\operatorname{Var}(p\mid D_k))_{k=0}^2=(0.03,0.06,0.0495).
+$$
+
+The first contrary label increases variance: uncertainty moves away from the prior's strong preference before additional data concentrates the estimate. More observations do not make posterior variance decrease on every realized sequence. With a decision rule that predicts 1 only above 0.5, the first negative example is insufficient to overturn the transferred classification; the second is enough.
+
+This calculation explains why prior strength matters as well as prior mean. A strong wrong prior can resist the entire available target sample. More data or a weaker prior may help in this model, but practical adaptation also depends on whether the input representation can express the target distinctions.
+
+<h2 id="implementation">Enumerate the annotation choices instead of showing one lucky split</h2>
+
+The complete original program runs with Python 3.12 and NumPy 1.26.4. The annotation pool has 12 items: eight from the common group and four from the rare group. A separate fixed test set has ten items, eight common and two rare, with different IDs. Group and cue features are supplied; no language identification or text representation is learned.
+
+```python
+"""Original finite annotation-budget experiment, not a language benchmark.
+
+Two invented varieties reverse a cue's label. A supplied transfer prior may
+help the larger group while hurting the smaller group. Enumerate all subsets.
+"""
+import itertools
+import json
+import math
+import numpy as np
+
+CUES=('bright','dim')
+
+
+def records(values,allow_empty=False):
+    rows=[dict(r) for r in values]
+    if not (0 if allow_empty else 1)<=len(rows)<=128:raise ValueError('Use a bounded sample list')
+    for r in rows:
+        if set(r)!={'id','group','cue','label'} or any(not isinstance(r[k],str) or not r[k] or len(r[k])>40 for k in ['id','group']) or r['cue'] not in CUES or type(r['label']) is not int or r['label'] not in (0,1):raise ValueError('Invalid invented annotation record')
+    if len({r['id'] for r in rows})!=len(rows):raise ValueError('Annotation IDs must be unique')
+    return rows
+
+
+def fit(training,source_mean=None,strength=2.):
+    rows=records(training,True);means=dict(zip(CUES,[.5,.5])) if source_mean is None else dict(source_mean)
+    if set(means)!=set(CUES) or not all(np.isfinite(x) and 0<x<1 for x in means.values()):raise ValueError('One strict interior prior mean per cue required')
+    if isinstance(strength,bool) or not np.isscalar(strength) or not np.isfinite(strength) or not 0<strength<=100:raise ValueError('Positive bounded prior strength required')
+    counts={}
+    for r in rows:
+        key=(r['group'],r['cue']);success,total=counts.get(key,(0,0));counts[key]=(success+r['label'],total+1)
+    return dict(counts=counts,prior=means,strength=float(strength),training_ids={r['id'] for r in rows})
+
+
+def posterior(model,group,cue):
+    if cue not in CUES or not isinstance(group,str) or not group:raise ValueError('Known cue and group name required')
+    success,total=model['counts'].get((group,cue),(0,0));strength=model['strength'];mu=model['prior'][cue]
+    alpha=strength*mu+success;beta=strength*(1-mu)+total-success;s=alpha+beta
+    return dict(alpha=alpha,beta=beta,mean=alpha/s,variance=alpha*beta/(s*s*(s+1)),target_labels=total)
+
+
+def evaluate(model,test):
+    rows=records(test)
+    if any(r['id'] in model['training_ids'] for r in rows):raise ValueError('Evaluation IDs overlap labeled training examples')
+    groups={};correct=0
+    for r in rows:
+        # An exact .5 posterior is assigned class0, consistently in both methods.
+        label=int(posterior(model,r['group'],r['cue'])['mean']>.5);ok=int(label==r['label'])
+        previous,total=groups.get(r['group'],(0,0));groups[r['group']]=(previous+ok,total+1);correct+=ok
+    per={g:dict(correct=c,total=n,accuracy=c/n) for g,(c,n) in sorted(groups.items())}
+    return dict(micro=correct/len(rows),macro=sum(x['accuracy'] for x in per.values())/len(per),
+                worst_group=min(x['accuracy'] for x in per.values()),per_group=per)
+
+
+def learning_curve(pool,test,budgets,source_mean=None,strength=2.):
+    pool=records(pool,True);test=records(test);budgets=list(budgets)
+    if len(pool)>12 or not budgets or len(set(budgets))!=len(budgets) or any(type(k) is not int or not 0<=k<=len(pool) for k in budgets):raise ValueError('Enumerate unique budgets within a pool of at most12')
+    if {r['id'] for r in pool}&{r['id'] for r in test}:raise ValueError('Hold evaluation IDs out of the annotation pool')
+    out=[]
+    for k in budgets:
+        metrics=[]
+        for selected in itertools.combinations(range(len(pool)),k):
+            score=evaluate(fit([pool[i] for i in selected],source_mean,strength),test)
+            metrics.append([score[key] for key in ('micro','macro','worst_group')])
+        a=np.array(metrics)
+        out.append(dict(budget=k,subsets=len(metrics),mean=dict(zip(('micro','macro','worst_group'),a.mean(axis=0).tolist())),
+                        subset_std=dict(zip(('micro','macro','worst_group'),a.std(axis=0).tolist())),
+                        minimum_macro=float(a[:,1].min()),maximum_macro=float(a[:,1].max())))
+    return out
+
+
+def invented_data():
+    pool=[];test=[]
+    for group,repeats in [('common',4),('rare',2)]:
+        for cue in CUES:
+            label=int(cue=='bright') if group=='common' else int(cue=='dim')
+            for i in range(repeats):pool.append(dict(id=f'train-{group}-{cue}-{i}',group=group,cue=cue,label=label))
+            for i in range(4 if group=='common' else 1):test.append(dict(id=f'test-{group}-{cue}-{i}',group=group,cue=cue,label=label))
+    return pool,test
+
+
+def demo():
+    pool,test=invented_data();prior={'bright':.9,'dim':.1};budgets=[0,1,2,4,8,12]
+    rare=[r for r in pool if r['group']=='rare' and r['cue']=='bright']
+    updates=[posterior(fit(rare[:k],prior),'rare','bright') for k in range(3)]
+    return dict(pool=pool,test=test,prior=prior,prior_strength=2.,
+                scratch=learning_curve(pool,test,budgets),transfer=learning_curve(pool,test,budgets,prior),
+                rare_bright_posteriors=updates,zero_label_transfer=evaluate(fit([],prior),test),
+                conditions='All annotation subsets of a12-item invented pool; fixed disjoint10-item test set. Subset standard deviations are not confidence intervals for real languages. Group/cue features and source priors are supplied.')
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+For each group, the two cues have opposite labels; the rare group reverses the common group's convention. The scratch prior has mean 0.5 for each cue. The transfer prior has bright mean 0.9 and dim mean 0.1 for both groups, with strength 2. Each group–cue cell then updates using only its own target annotations. Posterior means above 0.5 predict class 1; an exact tie predicts class 0 for both methods.
+
+For budget k, every subset S of the fixed pool P with k annotations is fitted and evaluated on the same untouched test set. The mean and subset standard deviation of a chosen score M are:
+
+$$
+\bar M_k=\frac1{\binom{|P|}{k}}\sum_{S\subseteq P,\,|S|=k}M(S),\qquad
+\sigma_k=\sqrt{\frac1{\binom{|P|}{k}}\sum_{S\subseteq P,\,|S|=k}(M(S)-\bar M_k)^2}.
+$$
+
+Budgets [0,1,2,4,8,12] give 1,070 fits per method. These statistics exactly describe the specified finite annotation experiment. They are not confidence intervals for real languages, new corpora or future users. The output also preserves the minimum and maximum macro score, so an average does not hide sensitivity to which examples received labels.
+
+At budget one, scratch has expected micro accuracy 0.65 and macro accuracy 0.625. Transfer has micro 0.8 but macro 0.5. The transferred assumption helps the larger group immediately while one contrary rare-group label cannot yet overcome it. At budget two, drawing both rare bright or both rare dim examples can correct that cell; the exact expected transfer scores become 0.8+0.2/66 and 0.5+0.5/66.
+
+With strength 2 and all 12 annotations, both methods reach accuracy 1 on this constructed test. If transfer strength rises to 4, the available labels no longer overturn either wrong rare-group prior: common accuracy stays 1 and rare accuracy is zero. This is a counterexample to guaranteed transfer benefit, not evidence that transfer is generally harmful.
+
+Checks verify posterior parameters and variance, exact one- and two-label expectations, subset counts, order invariance and train/test ID separation. Enumerating budgets costs approximately the sum of binomial subset counts times fitting and test work; it is exponential in pool size. The pool cap is 12, so this is a teaching enumerator rather than a large-corpus sampling method.
+
+<h2 id="limitations">Choose data and evaluation with the people the task is for</h2>
+
+For groups g with c-g correct predictions and m-g nonzero test counts, micro and group-macro accuracy answer different questions:
+
+$$
+\operatorname{MicroAcc}=\frac{\sum_gc_g}{\sum_gm_g},\qquad
+\operatorname{GroupMacroAcc}=\frac1G\sum_g\frac{c_g}{m_g}.
+$$
+
+Micro weights test examples equally; macro weights the declared groups equally. Neither automatically chooses the right deployment objective. State the groups, sampling process and consequences of errors, then retain per-group results. A missing or tiny evaluation set is an evidence gap, not a score of zero or proof of success.
+
+Real low-resource work starts before model fitting: define a useful task, identify who can judge it, inspect data provenance and permitted uses, and agree on evaluation language and criteria. The participatory approach described by Nekoto and colleagues includes defining the research process together, rather than treating speakers only as annotation suppliers. The Masakhane repository is a concrete reference for organizing community research, data, code and reported outcomes. [Participation in research design][participatory] [Pinned project reference][project]
+
+Possible technical approaches include supervised baselines, pretrained representations, cross-language transfer, multilingual training, careful augmentation or targeted annotation. Their usefulness depends on the available resources and the errors being addressed. A simple baseline with a clear failure mode is valuable when a more elaborate system's apparent gain comes from leakage, a mismatched test distribution or an unfair comparison of labeling budgets.
+
+In real corpora, distinct IDs alone do not prevent leakage. Check duplicate texts, translations, speakers, authors, time periods and templates as relevant to the task. Keep validation and test labels outside training and selection. Report the variation across sampling choices or runs, and distinguish annotation disagreement from model error. Our deterministic cues and known group identities remove many of those difficulties, which is why the experiment cannot stand in for real-language validation.
+
+<h2 id="exercises">Find what the small average leaves out</h2>
+
+1. Can speaker count alone determine whether a language is well resourced for a particular NLP task?
+
+   **Answer:** No. Usable annotations, parallel or monolingual data, tools, infrastructure and evaluation knowledge can differ by task and domain. Resource type and suitability matter, not only a population or a raw total.
+
+2. A prior has mean 0.9 and strength 2. After one and two negative labels, what are its posterior means and predicted classes?
+
+   **Answer:** The prior parameters are 1.8 and 0.2. One negative gives mean 1.8/3=0.6, still class 1; two give 1.8/4=0.45, now class 0. The wrong prior initially resists the target evidence.
+
+3. At budget one, transfer scores micro 0.8 and macro 0.5, while scratch scores 0.65 and 0.625. Which method is better?
+
+   **Answer:** The metrics disagree because they weight the groups differently. Transfer is better on pooled examples and worse on the equal-group average. Inspect the rare-group failures and choose an objective appropriate to the task rather than declaring an unqualified winner.
+
+4. Does enumerating all annotation subsets give a confidence interval for performance on a real language?
+
+   **Answer:** No. It fully describes variation under this fixed synthetic pool and test design. Real-language claims need suitable data, a defensible sampling and evaluation protocol, and people who can interpret the outputs.
+
+<h2 id="research">Treat resource measurement as part of the research question</h2>
+
+Joshi and colleagues analyze linguistic inclusion through resource availability and explain the assumptions behind resource categories. Nekoto and colleagues examine the people and conditions needed for low-resourced translation research. These perspectives complement the numerical experiment: limited labels are measurable, but they are only one part of the problem. [Resource diversity][diversity] [Participatory research][participatory]
+
+The Beta model, invented varieties and exhaustive budget study are original teaching choices. They show how an assumption can help a pooled score while delaying adaptation for a smaller group. Use the mechanism to design a more informative experiment, then obtain language-specific evidence before claiming that a system serves that language well.
+
+[diversity]: https://aclanthology.org/2020.acl-main.560.pdf
+[participatory]: https://aclanthology.org/2020.findings-emnlp.195.pdf
+[project]: https://github.com/masakhane-io/masakhane-mt/tree/47dc46922d6c3fb0aea70342b22a78cc1f0126e0

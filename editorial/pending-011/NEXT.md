@@ -1,3 +1,17 @@
+# 011e四题八篇完整双语稿通过；下一步计算图与正式候选
+
+2026-09-12。dialogue-systems、semantic-parsing、multilingual-nlp、low-resource-languages稿件在drafts-011e，含24组对应公式、16组解释练习、4个相同完整程序、12项限定来源。72项直接MDX检查、实际schema、MDX/KaTeX、literal AST、别名和文案检查通过。没有本组图、正式候选或冻结；生产仍516主题/1,032篇，第11批16/50。
+
+先读source-evidence-011e-drafts.md和checkpoint-011e-drafts.json。多语言使用validation-clarified.json，其余三题validation.json；schema/prose/mdx/literal采用-final报告。初轮复核后补全多语言迹上界达到SVD最优解的推导，旧中英完整稿保存在draft-revisions-011e/orthogonal-trace-step，代码/显示公式/练习/来源未改；旧validation与初始语法报告只对应旧SHA。
+
+本轮不重抓8篇原论文或4官方GitHub固定提交，完整读取范围沿用source-evidence-011e.md。对话观察符号已给定；语义解析为受控语法且World B加入后不是留出；多语言是构造空间并显式给种子词对；低资源保留社区/资源多维性，实验只隔离先验与标注预算。单AI作者检查，不冒充独立人工审校。
+
+下一步由当前四题MDX实际输出生成16张双语计算SVG，随后数字/响应布局/实际截图检查，再准备正式候选。可参考011d组件与工具，但insert-nlp-task-figures.py、publish-nlp-tasks-011d.py均已应用不得重跑。涉及有符号效用的图不要将负值塞进正值条形标尺；可用明确数字/决策表展示，保留量纲与条件。
+
+既有正文、冻结、来源对象、图和审校未变；本轮不重建站点、不新开标签，继续复用4323。私有工作分支继续备份，main仍待原明确答复，不绕过限制、不轮询旧CI。整版仍缺484主题/968篇、200实质论文导读、配套深化与最终验收。
+
+---
+
 # 011e限定研究与四原型完成；下一步完整双语正文
 
 2026-09-12。dialogue-systems、semantic-parsing、multilingual-nlp、low-resource-languages已完成8篇原论文限定核读、4个论文所链接GitHub项目的固定版本核读，以及4个原创程序/48项检查。源文件在preflight-011e，checkpoint-011e-prototypes.json绑定最终程序、测试、固定JSON和研究资料；尚无本组正文、图、冻结或登记。正式仍516主题/1,032篇，第11批16/50。
