@@ -1,0 +1,1 @@
+The all-correct denotation loss is mathematically zero but the floating computation yields 1.6653345369377348e-16. Replaced exact equality with absolute tolerance 1e-14; program/data/rendering unchanged. Nonzero-loss examples retain their numeric checks.

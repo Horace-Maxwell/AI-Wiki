@@ -1,3 +1,15 @@
+# 011e四题正式出版：520主题/1,040正文；下一组中文、生成评测与语用
+
+2026-09-13。dialogue-systems、semantic-parsing、multilingual-nlp、low-resource-languages正式新增4题8篇，24组公式、16组解释练习、4个程序、12项来源与16张计算SVG。第11批20/50。89项候选通关后冻结；2,802算法、60Vitest、116文件类型、最终构建/链接和4完整双语E2E通过。1,040索引、1,110HTML/3,742公式；详细证据publication-validation-011e.json与docs/research/011-dialogue-transfer-publication.md。
+
+原6,038文件/137恢复payload、516指南/审校与493别名保全；42候选/24冻结对应。当前生产正文等于已检插图稿；所有更早纠错不变。publish-dialogue-transfer-011e.py及insert-dialogue-transfer-figures.py已应用，不可重跑。旧written检查仅属插图前历史；当前稿检查用-integrated，正式验收用publication-evidence-011e。
+
+单AI作者，实际查看八张独立图、八张最终正文及两张嵌入图；没有称人工审校或真实语料复现。保留英文相反标签说明与浮点零断言修正。原4323预览目录核对，新多语言页面200；测试4325不占用户标签。只备份private codex/radiance-fields，main仍待原明确答复，不绕过限制或轮询旧失败CI。
+
+下一步chinese-nlp、language-evaluation、computational-pragmatics，然后进入音频。已做网页线索检索：SIGHAN2005、Post2018 BLEU配置、Popović2015 chrF、Frank/Goodman2012与ProbLang课程；只是来源发现，尚未核读方法、缓存、写原型或文章，不计完成。中文重点标注约定/字符词边界/书写变体及评测；生成评测重点度量与人类判断、报告配置；语用重点语境/说者选择与听者推断，避免重复已有分词或语义解析。整版还缺480主题/960正文、200实质论文导读及配套深化和验收。
+
+---
+
 # 011e四题八篇完整双语稿通过；下一步计算图与正式候选
 
 2026-09-12。dialogue-systems、semantic-parsing、multilingual-nlp、low-resource-languages稿件在drafts-011e，含24组对应公式、16组解释练习、4个相同完整程序、12项限定来源。72项直接MDX检查、实际schema、MDX/KaTeX、literal AST、别名和文案检查通过。没有本组图、正式候选或冻结；生产仍516主题/1,032篇，第11批16/50。

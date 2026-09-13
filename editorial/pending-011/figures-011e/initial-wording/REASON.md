@@ -1,0 +1,1 @@
+Before any figure validation, corrected English “negative labels per rare cue” to “contrary labels”: rare bright labels are negative, rare dim labels are positive. Chinese already says contrary labels. No numeric data or program changed.

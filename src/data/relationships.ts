@@ -2,6 +2,11 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "dialogue-systems": ["markov-decision-processes", "bayes-theorem"],
+  "semantic-parsing": ["first-order-logic", "softmax", "cross-entropy"],
+  "multilingual-nlp": ["svd", "orthogonal-matrices", "word2vec"],
+  "low-resource-languages": ["beta-dirichlet", "bayes-theorem", "train-test-splits"],
+
   "text-summarization": ["markov-chains", "tf-idf", "seq2seq"],
   "question-answering": ["tf-idf"],
   "reading-comprehension": ["softmax", "cross-entropy"],
@@ -527,6 +532,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["dialogue-systems", "semantic-parsing"],
+  ["dialogue-systems", "question-answering"],
+  ["semantic-parsing", "natural-language-inference"],
+  ["semantic-parsing", "seq2seq"],
+  ["multilingual-nlp", "low-resource-languages"],
+  ["multilingual-nlp", "machine-translation"],
+  ["multilingual-nlp", "transfer-learning"],
+  ["low-resource-languages", "domain-adaptation"],
+  ["low-resource-languages", "text-classification"],
+
   ["text-summarization", "question-answering"],
   ["text-summarization", "reading-comprehension"],
   ["question-answering", "reading-comprehension"],
