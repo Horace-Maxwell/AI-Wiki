@@ -2,6 +2,11 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "vqvae": ["variational-autoencoders", "kmeans", "gradient-checking"],
+  "gans": ["generative-models", "binary-cross-entropy", "gradient-descent"],
+  "gan-training": ["gans", "gradient-descent", "eigenvalues"],
+  "wgan": ["gans", "expectation-variance", "gradient-descent"],
+
   "pixelcnn": ["convolution", "autoregressive-models", "binary-cross-entropy"],
   "variational-autoencoders": ["autoencoders", "gaussian", "maximum-likelihood", "gradient-checking"],
   "elbo": ["conditional-probability", "kl-divergence", "gaussian"],
@@ -577,6 +582,18 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["vqvae", "pixelcnn"],
+  ["vqvae", "reparameterization"],
+  ["vqvae", "gans"],
+  ["gans", "gan-training"],
+  ["gans", "wgan"],
+  ["gans", "variational-autoencoders"],
+  ["gan-training", "wgan"],
+  ["gan-training", "generative-models"],
+  ["gan-training", "model-evaluation"],
+  ["wgan", "kl-divergence"],
+  ["wgan", "generative-models"],
+
   ["pixelcnn", "generative-models"],
   ["pixelcnn", "variational-autoencoders"],
   ["pixelcnn", "diffusion-models"],

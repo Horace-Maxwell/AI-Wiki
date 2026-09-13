@@ -1,0 +1,204 @@
+---
+{"topic": "vqvae", "locale": "zh", "title": "VQ-VAE：学习一套潜变量词表", "description": "量化编码器，追踪三条梯度路径，区分码本使用率与生成分布。", "kind": "concept", "level": "advanced", "sources": ["vqgan-vqvae-v2-method", "vqgan-sonnet-4a3bae-quantizer"], "version": 1, "review": "checked", "reviewedAt": "2026-09-13", "reviewMethod": "Single AI author checked VQ-VAE v2 selected method sections and fixed Sonnet quantizer/example loss. Seven paired equations, four explained exercises and a seven-parameter original scalar model. All surrogate gradients checked, with a separate true-hard-derivative counterexample; no image benchmark or EMA reproduction.", "reviewRecord": "vqvae"}
+---
+
+<h2 id="intuition">潜变量如果只能从词表里选呢？</h2>
+
+设想一个教学压缩器，只允许传输−1、0、1三个标量码。编码器提出0.82，解码器收到的是最近的允许值1，而非0.82。这个小改动建立了离散接口，也带来训练问题：把0.82稍微改一点，传出的码依然不变，编码器该怎样改进？
+
+向量量化变分自编码器（vector-quantized variational autoencoder，VQ-VAE）共同学习编码器、码本和解码器。[原论文][vq]用离散码索引表示输入，固定版本的[Sonnet实现][sonnet]则清楚展示了梯度流向。这里的“词表”比喻一组学出来的向量，不表示每个码必须是一个单词。建议先读[VAE](/zh/wiki/variational-autoencoders/)与[梯度检查](/zh/wiki/gradient-checking/)。
+
+<figure data-generative-figure="vqvae">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/vqvae/zh-mobile.svg" />
+    <img src="/examples/generative/vqvae/zh.svg" alt="七参数VQ模型的实际码分配、硬梯度与替代梯度、重建误差及码先验。" width="640" height="1561.0" loading="lazy" />
+  </picture>
+  <figcaption>七参数VQ模型的实际码分配、硬梯度与替代梯度、重建误差及码先验。</figcaption>
+</figure>
+
+<h2 id="theory">三个对象，两个阶段</h2>
+
+编码器输出D维向量，码本含K个同维向量。在一个潜变量位置，用平方欧氏距离寻找最近码。距离相等时必须约定如何选；本程序取第一个索引。
+
+$$
+z_e(x)\in\mathbb R^D,\quad E=\{e_1,\ldots,e_K\},\quad k(x)=\arg\min_j\|z_e(x)-e_j\|_2^2,\quad z_q(x)=e_{k(x)}.
+$$
+
+解码器根据该向量建立观测模型。编码器的分类分布把全部概率放在选中的索引上。这个位置若使用均匀先验，KL项为常数，因此在本阶段不提供编码器梯度。
+
+$$
+q(k\mid x)=\mathbf1[k=k(x)],\qquad p(k)=1/K,\qquad D_{\rm KL}(q\Vert p)=\log K.
+$$
+
+[VQ-VAE第3.3节][vq]在训练自编码器之后，另行学习码的先验；结构化码使用自回归模型。生成时从学得的先验抽取索引，再解码其嵌入。重建时则根据一个已经观察到的输入选码。两者是不同过程：重建好，不代表随意抽取码本条目就能生成正确的数据分布。
+
+<h3 id="derivation">沿着梯度箭头走一遍</h3>
+
+把目标统一写成需要最小化的量。重建项是负对数似然，或明确指定的正重建误差。原论文式3把正对数似然与正惩罚并列；这里采用一致的最小化约定，并用Sonnet中“正重建误差加量化损失”的实现交叉核对。停止梯度算子sg保持前向数值不变，但其导数为零。
+
+$$
+J=J_{\rm rec}(x,z_q)+\|\operatorname{sg}[z_e]-e_k\|_2^2+\beta\|z_e-\operatorname{sg}[e_k]\|_2^2.
+$$
+
+码本项把被选中的嵌入拉向编码器输出；commitment项约束编码器不要偏离所选嵌入。解码器得到重建梯度。编码器的重建路径采用直通估计（straight-through estimation），用恒等梯度路线替代硬分配的求导：
+
+$$
+z_{\rm st}=z_e+\operatorname{sg}[z_q-z_e],\qquad z_{\rm st}=z_q\text{ in the forward pass},\quad \frac{\partial z_{\rm st}}{\partial z_e}=I\text{ by the backward rule}.
+$$
+
+前向仍传zq，反向按指定规则向ze传递梯度。这是替代梯度。远离码分区边界时，真实硬分配局部不变，对编码器输出的导数为零；边界处还可能不连续。直通梯度既不是这个真实导数，也不是把离散采样变成普通可微函数的重参数化。
+
+标量程序只有七个参数。对N个观测，残差记作r，重建损失为均方误差的一半：
+
+$$
+z_e=ax+b,\quad \hat x=c e_k+d,\quad r=\hat x-x,\quad J_{\rm rec}=\frac1{2N}\sum_n r_n^2.
+$$
+
+按上述流向，编码器收到重建与commitment两部分。码本更新只使用码本项；多个输入选中同一码时必须累加，不能相互覆盖。
+
+$$
+u_n=c r_n+2\beta(z_{e,n}-e_{k_n}),\quad \partial_a J=\frac1N\sum_n u_nx_n,\quad \partial_bJ=\frac1N\sum_nu_n,\quad \partial_{e_j}J=\frac2N\sum_{n:k_n=j}(e_j-z_{e,n}).
+$$
+
+余下c、d的梯度分别为mean(r zq)、mean(r)。用有限差分检查时，先在锚点参数处冻结索引和所有停止梯度的操作数，再对扰动后的可微操作数重新计算。所得局部替代函数在锚点的值相同，其七个导数符合指定规则。测试也对真实硬重建求差分，确认编码器导数为零且与直通结果不同。说清楚究竟对哪个函数求导，才能避免一句“梯度检查通过”造成误解。
+
+<h2 id="implementation">完整的标量模型</h2>
+
+保存为`vqvae.py`，使用Python 3.12与NumPy 1.26.4运行。六个观测是合成教学数据；初值、400次全批量更新和0.02步长固定，训练中没有随机步骤。码本采用梯度更新，不使用EMA。N个D维向量与K个码直接比较，分配计算为O(NKD)；本实现的向量化距离矩阵占O(NK)空间。大型网络还要加上编码器、解码器本身的成本。
+
+```python
+"""Original scalar VQ-VAE: explicit straight-through surrogate, not a hard derivative."""
+import json
+import numpy as np
+
+DATA = np.array([-1.3, -1.1, -.9, .7, .9, 1.1])
+INITIAL = np.array([.8, .1, 1., 0., -1., 0., 1.])  # a,b,c,d,e0,e1,e2
+
+
+def inputs(params, x, beta):
+    p, x = np.asarray(params, float), np.asarray(x, float)
+    if (p.shape != (7,) or x.ndim != 1 or not 1 <= x.size <= 128
+            or not np.isfinite(p).all() or not np.isfinite(x).all()
+            or np.max(abs(p)) > 10 or np.max(abs(x)) > 4
+            or not np.isscalar(beta) or not np.isfinite(beta) or not 0 <= beta <= 10):
+        raise ValueError('Seven bounded parameters, 1..128 inputs in [-4,4], beta in [0,10].')
+    return p, x
+
+
+def forward(params, x=DATA, beta=.25):
+    p, x = inputs(params, x, beta)
+    a, b, c, d = p[:4]
+    ze = a*x+b
+    k = np.argmin((ze[:, None]-p[4:])**2, axis=1)  # first index wins ties
+    zq = p[4:][k]
+    error = c*zq+d-x
+    reconstruction = float(.5*np.mean(error**2))
+    codebook = float(np.mean((ze-zq)**2))
+    commitment = beta*codebook
+    return dict(ze=ze, codes=k, quantized=zq, reconstruction=reconstruction,
+                codebook=codebook, commitment=commitment,
+                loss=float(reconstruction+codebook+commitment))
+
+
+def objective(params, x=DATA, beta=.25):
+    p, x = inputs(params, x, beta)
+    out = forward(p, x, beta)
+    ze, zq, k = out['ze'], out['quantized'], out['codes']
+    error = p[2]*zq+p[3]-x
+    dze = p[2]*error+2*beta*(ze-zq)
+    gradient = np.zeros(7)
+    gradient[:4] = [np.mean(dze*x), np.mean(dze), np.mean(error*zq), np.mean(error)]
+    np.add.at(gradient[4:], k, 2*(zq-ze)/x.size)
+    return out['loss'], gradient
+
+
+def surrogate(params, anchor, x=DATA, beta=.25):
+    """Freeze stop-gradient operands AND assignments at anchor for finite differences."""
+    p, x = inputs(params, x, beta)
+    fixed = forward(anchor, x, beta)
+    ze = p[0]*x+p[1]
+    z_st = ze+fixed['quantized']-fixed['ze']
+    reconstruction = .5*np.mean((p[2]*z_st+p[3]-x)**2)
+    codebook = np.mean((fixed['ze']-p[4:][fixed['codes']])**2)
+    commitment = beta*np.mean((ze-fixed['quantized'])**2)
+    return float(reconstruction+codebook+commitment)
+
+
+def code_prior(codes):
+    k = np.asarray(codes)
+    if (k.ndim != 1 or not 1 <= k.size <= 128 or k.dtype.kind not in 'iu'
+            or np.any(k < 0) or np.any(k > 2)):
+        raise ValueError('1..128 integer code indices in [0,2] required.')
+    p = np.bincount(k, minlength=3)/k.size
+    positive = p[p > 0]
+    return p, float(np.exp(-np.sum(positive*np.log(positive))))
+
+
+def train(steps=400, rate=.02):
+    if (isinstance(steps, bool) or not isinstance(steps, int) or not 0 <= steps <= 2000
+            or not np.isfinite(rate) or not 0 < rate <= .1):
+        raise ValueError('Integer steps in [0,2000] and rate in (0,.1] required.')
+    p = INITIAL.copy()
+    history = []
+    for step in range(steps+1):
+        loss, gradient = objective(p)
+        history.append([step, loss, forward(p)['reconstruction']])
+        if step < steps:
+            p -= rate*gradient
+    return p, history
+
+
+def demo():
+    p, history = train()
+    out = forward(p)
+    prior, perplexity = code_prior(out['codes'])
+    return dict(initial_loss=history[0][1], final_loss=history[-1][1],
+                initial_reconstruction=history[0][2], final_reconstruction=history[-1][2],
+                parameters=p.tolist(), codes=out['codes'].tolist(), prior=prior.tolist(),
+                perplexity=perplexity, uniform_prior_kl=float(np.log(3)),
+                decoded_codebook=(p[2]*p[4:]+p[3]).tolist(),
+                checkpoints=history[::100])
+
+
+if __name__ == '__main__':
+    print(json.dumps(demo(), indent=2, allow_nan=False))
+```
+
+<h2 id="limitations">码本里有这个码，不代表它有用</h2>
+
+重建损失约从0.018333降到0.013352。分配结果为[0,0,0,2,2,2]，中间码没有得到更新。三个码解码后约为−1.106195、−0.060017、0.906013。均匀先验会把三分之一概率放在未使用的中间码上，而拟合出的分类先验给它零概率。
+
+码的使用情况可以用经验分配熵的指数概括：
+
+$$
+\hat p_j=\frac{\#\{n:k_n=j\}}N,\qquad \operatorname{perplexity}=\exp\!\left(-\sum_{j:\hat p_j>0}\hat p_j\log\hat p_j\right).
+$$
+
+此处先验为[0.5,0,0.5]，困惑度为2，虽然K=3。这个统计量衡量所测样本中的分配多样性；它不是似然分数、重建保证，也不能证明每个码都有有用的含义。码未被使用，与解码器忽略潜变量，是不同的失效机制。[原论文][vq]以缓解后验坍塌为动机，但不能把设计改写成避免一切表示失效的普遍保证。
+
+标量分类先验没有空间依赖。图像模型需要多个潜变量位置、有表达能力的网络和恰当的学习先验。[Sonnet源码][sonnet]也提供另一种EMA量化器；论文明确指出EMA未用于文中报告的实验。后来的实现默认值不能证明早期实验用了什么。
+
+<h2 id="exercises">先预测，再运行</h2>
+
+1. 码本为−1、0、1，编码器输出0.82时传出哪个码？变成0.83后呢？
+
+<strong>答案：</strong>两次都选1。硬前向映射局部不变，因此非零直通梯度遵循的是替代规则。
+
+2. 一半输入选码0，另一半选码2。求困惑度，以及单个位置的确定性编码器相对三项均匀先验的KL。
+
+<strong>答案：</strong>分配熵为log2，困惑度为2。每个确定性编码器输出的KL为log3≈1.098612。跨输入的经验分布，与给定一个输入后的条件分布，是不同对象。
+
+3. 把β设为零，编码器会停止学习吗？重建梯度会进入码本吗？
+
+<strong>答案：</strong>只是去掉commitment梯度。编码器仍收到直通的重建信号；嵌入仍收到独立的码本梯度，按本实现的流向不会收到重建梯度。
+
+4. 图像模型重建很好，可以据此采用均匀随机码网格来生成吗？
+
+<strong>答案：</strong>仅凭重建不能推出。应测量码的使用率和依赖，拟合、评估先验，再从先验采样。独立均匀码可能把各自存在的条目拼成数据中没有学到的组合。
+
+<h2 id="research">沿着不同问题读论文</h2>
+
+阅读VQ-VAE论文时，按3.1节最近码表示、3.2节梯度流向、3.3节学习先验的顺序。论文首投于2017年，所读v2为2018-05-30。将三种损失职责与固定Sonnet量化器对照，再查看同仓库示例notebook中的正重建误差。代码说明一种实现选择，论文说明模型及原实验范围；二者都不能把本篇七参数例子变成图像模型复现。
+
+[vq]: https://arxiv.org/pdf/1711.00937v2
+[sonnet]: https://github.com/google-deepmind/sonnet/blob/4a3bae0fe2837f68ef74025952ded3074e20592a/sonnet/src/nets/vqvae.py

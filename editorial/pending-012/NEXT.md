@@ -1,3 +1,19 @@
+# 当前续做：012b四题已出版，继续生成模型
+
+2026-09-13。当前558主题/1116篇、1333来源、481Python+1Prolog，第12批8/50。vqvae/gans/gan-training/wgan正式新增四题八篇、28公式对/16习题对/8来源/16SVG。116正式候选通过后冻结24payload；最终3801算法、60Vitest、142文件类型/2KaTeX守卫、1116索引、1186HTML/4298公式通过。6E2E初次通过，WGAN措辞修正后完整双语流程另1次通过。最终证据publication-validation-012b.json、preservation-012b-corrected.json、docs/research/012-vqgan-publication.md。
+
+WGAN冻结后纠错必须保留：负斜率-1.1对应的是绝对值超过1，两个生产句子及SVG标题已明确；冻稿/原测试/原sha未改。editorial/corrections/012b-wgan-slope-magnitude有原件、精确替换manifest与validation.json。当前test_wgan_ml_articles.py验证冻稿加该唯一替换；不能重跑旧准备器/发布器覆盖。质量记录与review指向当前文件，原review已存档。早期图/候选/检查点哈希只能按历史理解，最终corrected日志对应当前内容。
+
+下一组按docs/batches/012.json继续stylegan、normalizing-flows、realnvp；随后再进入DDPM/DDIM与score方法。先做独立问题边界和源论文/作者GitHub固定版本核读，再原创可算模型、完整双语、计算图和正式候选。当前尚未开始012c的实际论文阅读，不把熟悉的模型名称当已核验。重复使用现有GAN/可逆变换先修，确认稳定ID与出版情况。剩余42个本批主题、200实质论文导读及配套深化不删减。
+
+已应用禁止重跑：compose-vqgan-drafts.py、edit-vqgan-draft-anchors.py、insert-vqgan-figures.py、prepare-vqgan-publication-tools.py、publish-vqgan-012b.py、correct-wgan-slope-magnitude.py。render-vqgan-examples.py --production可复算当前结果，不同输出先保全。旧隔离候选/private/tmp/aiwiki-012b-formal-candidate及-reviewed保留，后者是冻结前版本，不等同纠错后生产全文。
+
+继续private分支codex/radiance-fields，main892cf6c不重试。现复用4323/PID21614及已有标签（旧77224已确认新路由404后同端口重启；Astro启动器21611退出，实际监听21614已核实），4325独立静态验收已结束。单代理，完整目标保持1000题/2000篇；仍缺442题/884篇及200实质导读等，不能把当前增量当整版完成。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012b八篇草稿已检，待计算图
 
 2026-09-13。生产554主题/1108篇、1325来源、477Python+1Prolog保持不变，第12批4/50。新组vqvae、gans、gan-training、wgan已有8篇完整双语草稿，28公式对、16解释习题对、8去重来源；实际MDX检查22+22+26+22=92通过，八篇schema/MDX/KaTeX/文案及四份别名通过。总检查点checkpoint-012b-drafts.json绑定最终文件；未冻结、未登记、未计入出版。
