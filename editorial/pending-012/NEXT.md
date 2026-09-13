@@ -1,3 +1,17 @@
+# 012a当前续做：八篇正文已检，待计算图和正式候选
+
+2026-09-13；当前生产550主题/1100篇，第12批0/50。四题pixelcnn、variational-autoencoders、elbo、reparameterization完整zh/en稿位于drafts-012a/；37公式对、16解释习题对、6限定来源，88项真实MDX代码/数学/结构检查及8篇生产schema/编译/文案通过。当前证据见checkpoint-012a-drafts.json与source-evidence-012a-drafts.md，原型及来源仍按前一检查点保全。
+
+下一步直接制作四题计算SVG：依赖/盲区与训练、VAE后验/损失、ELBO界与差距、梯度方差与离散反例。复用已检程序输出；验证数值/几何并实际看响应式图后插文，再正式路径候选、冻结/登记、全站与双语页面验收。不要重跑compose-variational-drafts.py覆盖稿件。不要把阶段检查当正式验收或新增出版数。
+
+初始检查器把NumPy内存对象直接比对JSON导致两项失败，现改为执行实际MDX并比较stdout JSON；未改数值/容差，原脚本和初始报告保留。所有正文/schema输入哈希仍匹配initial格式报告，四题测试新报告为validation-reviewed.json。正常复用这些证据，无输入变更不重跑全站。
+
+继续private工作分支codex/radiance-fields，main保持892cf6c且不重试；复用4323与已有用户标签，默认单代理。完整目标继续，不将八篇草稿或后续首组出版当成整版完成。
+
+---
+
+以下保留上一阶段记录，按时间理解。
+
 # 012a当前续做：四题研究与计算已完成，待正文
 
 2026-09-13。当前生产550主题/1100篇，第12批仍0/50；新增的四个原型不计作正文。已读4份明确版本论文的方法段、2个固定GitHub实现片段，实际查看5页PDF；四原创程序64项检查通过。范围/许可/版本见source-evidence-012a.md，独立推导在preflight-012a/derivations.md，当前结果见prototype-validation-012a.json。

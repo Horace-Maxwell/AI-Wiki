@@ -1,0 +1,113 @@
+<h2 id="intuition">Can the network still copy a hidden target?</h2>
+
+Take a 2×3 binary teaching image and generate it left to right, top to bottom. When predicting the middle pixel of the second row, the whole first row and the second row's left pixel already exist. The current and right pixels do not. An ordinary convolution reads nearby positions and can easily feed the target or a future answer into its predictor.
+
+PixelCNN masks convolution weights to restrict each output to earlier pixels in the chosen order. Training can provide the whole image at once because the network blocks forbidden connections internally. Generation must feed sampled pixels back into later predictions. [Sections 3.4–3.5 of Pixel Recurrent Neural Networks][pixel] describe both masking and the PixelCNN architecture; the paper's title does not mean it contains only recurrent networks.
+
+The prerequisites are [convolution](/en/wiki/convolution/), [autoregressive models](/en/wiki/autoregressive-models/) and [binary cross-entropy](/en/wiki/binary-cross-entropy/). We start with a complete binary-image probability model, then distinguish RGB channels, gated dual stacks and PixelCNN++.
+
+<h2 id="theory">The order defines the condition; the mask enforces it</h2>
+
+Flatten the image into $D$ variables. A binary model emits a logit $l_i$ for each pixel, with sigmoid giving its conditional probability of one:
+
+@@E1@@
+
+If every $l_i$ depends only on $x_{<i}$, the joint normalizes. Sum over the final pixel's two values; its conditional sums to one. Repeat for the preceding pixel until all factors disappear. If a predictor sees its own target, multiplying sigmoid-derived scores need not yield a valid joint distribution.
+
+Color images also require an ordering within each spatial location. The [original RGB masks][pixel] condition channels in R, G, B order:
+
+@@E2@@
+
+Predicting G can therefore use the current R, and predicting B can use R and G. The binary rule that the first-layer center is zero cannot be extended indiscriminately to every RGB channel connection; restrictions depend on input and output channel groups. The original architecture uses a 256-class softmax per color, while the binary version uses sigmoid.
+
+### A removes the target; B reuses valid features
+
+These 3×3 masks apply to a single binary channel, with their center aligned to the target. A one permits a connection:
+
+@@E3@@
+
+Use A in the first layer to exclude the current input. Subsequent hidden layers may use B, reading a same-position hidden feature that the first layer has already kept free of the current and future targets. A two-layer example is:
+
+@@E4@@
+
+Here $*$ denotes the convolution-style cross-correlation implemented below; $\odot$ broadcasts spatial masks over channel weights. Binary inputs become −1 and +1, while padding is zero, distinct from either valid pixel value. The code has two hidden channels and a pointwise output head. The original paper instead uses a 7×7 first layer, more 3×3 layers and other architectural choices; see [Table 1][pixel].
+
+### The loss and gradients must respect the mask
+
+Let nonnegative image weights $w_n$ sum to one; an ordinary dataset mean uses $1/N$. Negative log likelihood and its logit derivative are:
+
+@@E5@@
+
+Softplus is $\log(1+e^l)$; `logaddexp` avoids directly overflowing the exponential. For layer-output derivative $\Delta$ and input features $X$, each convolution-weight gradient sums products of inputs and output derivatives, then applies the mask:
+
+@@E6@@
+
+Here $u,v$ are relative spatial offsets and $c,o$ input/output channels; out-of-bounds inputs use padding. A masked weight has no effect on output and must have zero gradient. Drawing a visual mask while still using the unmasked weights in computation does not prevent leakage.
+
+Our binary image contains $D=6$ scalars. Convert nats per image to bits per pixel using:
+
+@@E7@@
+
+For RGB evaluations, also specify whether the denominator counts pixels or scalar channels. Metrics labeled in bits can still use incompatible normalizations.
+
+### Why depth alone leaves a blind spot
+
+On a 5×5 image, consider location $(4,1)$ with zero-based coordinates. Its past includes $(3,4)$, but a stack of 3×3 A/B masks cannot transmit that location's input. Tracing a path backward, moving up one row allows at most one column to the right; within a row, the path can only move left or stay. Reaching $(3,4)$ requires moving up one row but right three columns. Additional depth expands other regions without filling this blind spot.
+
+[Conditional PixelCNN Sections 2.1–2.2][gated] use gated activations and vertical/horizontal stacks to address these limitations. The gated unit is:
+
+@@E8@@
+
+The vertical stack reads rows above. The horizontal stack reads the current row's earlier positions and receives vertical-stack information. Reversing this direction can let future information return through the vertical stack. Receptive extent still depends on depth and filter size; removing this geometric blind spot does not make a finite network cover an arbitrarily large image. The code below implements basic A/B masks only; describing gates or dual stacks is not implementing them.
+
+<h2 id="implementation">Enumerate every image and test probability and leakage</h2>
+
+Six binary pixels give 64 images, small enough to enumerate completely. Define an original synthetic target whose current logit is a weighted sum of centered left and upper neighbors; a missing neighbor contributes zero:
+
+@@E9@@
+
+This determines exact probabilities for all 64 images, which become training weights rather than a sampled dataset. Save the following as `pixelcnn.py` and run it with Python 3.12 and NumPy 1.26.4. No data or model download is needed.
+
+@@PROGRAM@@
+
+The network stores 61 scalars: 18 first-layer weights and two biases, 36 second-layer weights and two biases, and two output weights plus one bias. Masks disable 26 weight slots, leaving 35 effective scalars. After 400 steps at learning rate 0.1, exact target cross-entropy falls from 4.185528 to 2.718718 nats/image, or about 0.653713 bits/pixel. Target entropy is 2.710494, still below model cross-entropy; the remaining gap is not described as perfect fitting.
+
+The final probabilities sum to one within floating-point precision. Checks go beyond that total: flip every input bit across all images and verify that current and earlier outputs stay unchanged; take finite differences of all 61 parameters; compare vectorized convolution against an independent scalar loop; and demonstrate leakage when the first mask is deliberately changed to B. Seed-12 sampling computes probabilities and draws pixels sequentially at the six positions.
+
+For a layer with $C_{\rm in},C_{\rm out}$ channels, kernel width $k$, $D$ pixels and batch size $N$, naive convolution costs $O(NDk^2C_{\rm in}C_{\rm out})$. Explicitly stored patches here use $O(NDk^2C_{\rm in})$ space. Accumulate costs across $L$ layers. The simple ancestral sampler reruns the network at each pixel, requiring $D$ forward passes, whereas one training forward pass evaluates all positions. Caching can reduce repeated work without removing sequential dependence.
+
+<h2 id="limitations">Exact probability does not settle speed or sample quality</h2>
+
+PixelCNN evaluates a supplied image's discrete probability exactly through conditionals, but sampling has a sequential cost and local structure limits dependencies. Lower NLL measures the specified discrete image distribution; human visual preference need not improve in step. These binary teaching images lack natural-image texture, and 0.653713 cannot be compared directly with color-image paper metrics.
+
+The pinned [OpenAI PixelCNN++ code][plus] shows shifted convolutions and a two-stream structure. It is a later variant rather than the same implementation as basic 2016 PixelCNN. Reading `model.py` lines 1–63, related shift functions in `nn.py` and the README opening supports that architectural comparison; this article does not reproduce its full density output, training or performance. Architecture choice depends on the observation model, dependency range and sampling budget, not merely the repository name.
+
+<h2 id="exercises">Test your masks with counterexamples</h2>
+
+1. Why is B unsafe for the current binary input in layer one, but safe for the same-position hidden feature in layer two?
+
+**Answer:** The first layer's current input is the answer, and B's center connection reads it. The second layer's same-position feature has already passed through A, excluding current and future inputs and summarizing earlier information only. Verify that premise along the whole network's information paths.
+
+2. If every parameter is zero, what are each 2×3 image's probability, NLL and bits/pixel?
+
+**Answer:** Every conditional is one half, so the joint is $1/64$, NLL is $6\log2\approx4.158883$, and bits/pixel is one. The 64 equal probabilities sum to one, checking both normalization and units.
+
+3. When predicting $(4,1)$, is $(3,4)$ already available in generation order? Why can even 20 layers of 3×3 A/B masks miss it?
+
+**Answer:** The preceding row has been generated, so the point is in the past. A backward path moving up one row can move right at most one column, not three. Additional up/left-only layers cannot move upward and then return downward, so the point remains unreachable.
+
+4. Should predicting the current G channel exclude the current R value? What happens if the binary mask is copied indiscriminately across channels?
+
+**Answer:** In R→G→B order, R already exists and may condition G. Copying the binary center prohibition to every channel over-restricts valid dependencies. Conversely, opening all current-channel connections can expose the G or B target. Restrictions must follow channel order.
+
+<h2 id="research">From basic masks to gates and later implementations</h2>
+
+The [2016 paper by van den Oord, Kalchbrenner and Kavukcuoglu][pixel] includes PixelRNN and PixelCNN; Sections 3.4–3.5 and Table 1 supply the basic-mask reference. [Conditional Image Generation with PixelCNN Decoders][gated] was first submitted on 2016-06-16; the read v2 is dated 2016-06-18, with reading focused on gates and blind spots.
+
+The [PixelCNN++ repository][plus] is pinned to commit bbc1568 dated 2020-01-28. Its license opening declares MIT and Apache 2.0; only the first 27 lines were reviewed here. Architectural material is linked for comparison, without copied source or upstream training execution. Neither paper benchmarks nor README performance claims are presented as this project's replication.
+
+Continue with [generative models](/en/wiki/generative-models/) to compare likelihood and sampling tasks, or find VAE in the catalogue to examine how latent variables change the computation.
+
+[pixel]: https://proceedings.mlr.press/v48/oord16.pdf
+[gated]: https://arxiv.org/pdf/1606.05328v2
+[plus]: https://github.com/openai/pixel-cnn/blob/bbc15688dd37934a12c2759cf2b34975e15901d9/pixel_cnn_pp/model.py
