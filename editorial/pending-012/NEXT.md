@@ -1,3 +1,19 @@
+# 012a当前续做：图文103项通过，待正式候选与出版
+
+2026-09-13。当前生产550主题/1100篇，第12批0/50。四题八篇MDX已插入16张计算SVG；37公式对、16解释习题对、6去重来源。当前checkpoint-012a-integrated.json记录88正文+15插图=103项通过；8篇schema/MDX/文案通过，24独立图片浏览器组合通过，8张代表图实看。新每题报告是validation-integrated.json。旧drafts/figures检查点对应插图前文件，按历史看，不假装仍绑定当前MDX。
+
+下一步直接准备正式测试和隔离候选，再实际通过后冻结/出版。可以参考prepare-generative-publication-tools.py、publish-generative-011o.py、validate-generative-stage.py，但本组是4题不是2题，37公式、6去重来源，测试类为PixelCNN/VAE/ELBO/Reparameterization，测试工具别名p/v/e/r需要指向实际生产MDX模块；保留共同finite-difference helper。不得盲目沿用011o数量或再执行已应用的旧发布器。
+
+候选验证必须实际生产schema和正式导入路径，不可回退原型。生成正式测试后才能按真实结果确定候选总数，不能先填预计数量。冻结前无需刷新审校hash；出版后再完成check→build→静态链接/搜索→4题双语文章/流程浏览器检查，保全旧550题与所有Source/review。
+
+已应用不要重跑覆盖：compose-variational-drafts.py、insert-variational-figures.py；后者有8个准确插入块的可逆patch。render-variational-examples.py拒绝静默覆盖不同SVG或数值快照；改图先保留旧版。VAE英文draw改estimate的小节标题及旧图/初始检查保存在figure-revisions-012a/estimate-label，数值未变。正文数据与标题标记都按source-evidence-012a-integrated.md记录。
+
+正常复用4323/PID77224，cwd和HTTP200已核；Browser plugin不可用，现有Chrome/Playwright独立无头窗口做图检查，未修改用户标签。private分支codex/radiance-fields；main保持892cf6c且不重试，单代理。整版目标继续保持1000题/2000篇及200实质导读等，不以当前小组代替完整目标。
+
+---
+
+下面保留前一阶段历史。
+
 # 012a当前续做：八篇正文已检，待计算图和正式候选
 
 2026-09-13；当前生产550主题/1100篇，第12批0/50。四题pixelcnn、variational-autoencoders、elbo、reparameterization完整zh/en稿位于drafts-012a/；37公式对、16解释习题对、6限定来源，88项真实MDX代码/数学/结构检查及8篇生产schema/编译/文案通过。当前证据见checkpoint-012a-drafts.json与source-evidence-012a-drafts.md，原型及来源仍按前一检查点保全。
