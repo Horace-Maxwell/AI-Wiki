@@ -1,3 +1,19 @@
+# 011n音乐两题正式验收通过：548主题/1096篇；下一组生成基础
+
+2026-09-13。music-information-retrieval、music-generation新增4篇、18公式对、8习题对、12来源、8SVG；音频25/25、第11批48/50，1309来源、471Python+1Prolog。44草稿、11图数值、55插文、59真实正式候选通过后冻结12payload。最终3515算法（3478+37）、60Vitest、134文件类型、1096索引、1166HTML/4130公式与2完整双语E2E21.7秒通过。详见docs/research/011-music-publication.md，publication-validation-011n.json绑定最终输入/命令。
+
+实际查看两题zh390/en1536共4首屏及2张中文手机嵌图，独立图另4已看；其他生成截图不冒称看过。复制回调替身不是系统剪贴板。Browser插件缺席，Chrome/Playwright；E2E4325已终结，实时4323/PID77224/cwd及新MIR页200已核，无新用户标签。正文/页面未发现需出版后纠错。
+
+保全基线6c5631c084f01b7038f25076170f38d324161042：8146旧文件、137恢复payload及既有对象不变，24候选文件与合入相等。正文剥离图块后等于已提交稿。prepare-music-publication-tools.py、insert-music-figures.py及publish-music-011n.py已经应用，不可重跑覆盖；compose/edit及.body是旧输入。stage-validation为59项准确候选，历史draft/figurecheckpoint保持各阶段SHA，不刷新成最终证据。
+
+研究/修正详见source-evidence-011n及drafts/figures记录。MIR真实shift10/3..8，近零成本非边界保证；16Hz脉冲不混4Hz音频帧。143参数全部梯度、300步NLL是同模式训练，不是完整MusicGen或音频听感。延迟4帧3码本6步无BOS。原型uint/intmin纠错、先修inner-products/AP的M和图条件前缀[0]均保留历史。正式MIRtest16已指向冻结example.stdout.txt，production图测试不回退草稿。
+
+下一组011o为docs/batches/011.json最后两项generative-models、autoregressive-models。discovery-011o.md只保存DeepLearning、MADE/NADE及作者GitHub发现入口，尚未全文核读、锁版本/许可、编程或写正文。先核分布/采样/密度/潜变量分类与chain rule/掩码不等号，再做可枚举小分布、全联合归一化、因果泄漏反例及真实梯度。区分MADE与视觉MAE、2011NADE与2016扩展；两题出版后才是批次50/50。
+
+private工作分支codex/radiance-fields继续备份，准确HEAD/远端/CI随提交实核；main892cf6c仍待原答复不重试。整体仍缺452主题/904正文、200实质论文导读及配套深化/整版验收，目标未完成，继续推进。
+
+---
+
 # 011n音乐8张计算SVG通过；下一步插文及正式候选
 
 2026-09-13。music-information-retrieval、music-generation各zh/en桌面/手机4图，共8SVG；11数值/几何、12浏览器组合及四替代字体边界通过。实际查看每题zh390/en1536共4张截图，另4张只保留。checkpoint-011n-figures.json绑定快照、renderer、测试和截图，草稿44项checkpoint全部未变。正式仍546主题/1092篇、音频23/25、批次46/50，无011n插文、候选或冻结。
