@@ -1,3 +1,17 @@
+# 011g音频五题正式出版：528主题/1,056正文，音频卷5/25
+
+2026-09-13。audio-signals、sampling-aliasing、stft、mel-spectrograms、mfcc新增5题10篇，30组公式、20组解释练习、5程序、12项来源及20张计算SVG。第11批28/50。111项正式候选检查通过后冻结；2,981算法、60Vitest、120文件类型零错误/警告，1,056索引、1,126HTML/3,838公式及5完整双语E2E通过。见publication-validation-011g.json及docs/research/011-audio-foundations-publication.md。
+
+本组源正文等于已检插图稿，51候选文件和30冻结payload对应；旧源码/图/来源/审校/纠错通过保全检查，详见preservation-011g-publication.json。publish-audio-foundations-011g.py与insert-audio-foundations-figures.py已经应用，不可重跑。当前插图稿报告为validation-integrated.json及对应-integrated语法/文案，旧-final属于插图前；原文可由保全patch恢复。初次数值图测试唯一失败是0.7+0.1精确比较，保留旧断言并改14位小数比较，不修改数据和图。
+
+实际查看十张独立图、十张最终正文及两张嵌入图；30组图示harness与5条完整双语流程分开记录，复制回调使用替身。图中物理时间/频率、正负值、色阶和缩放都有数据绑定。单AI作者、限定资料阅读与合成计算，不冒充人工同行评审、库兼容或真实ASR/听觉实验。原4323/PID77224目录已核实，新音频页正常；无新用户标签。E2E仅独占4325检查最终构建。
+
+下一步按音频链进入speech-recognition、hmm-speech、ctc、rnnt、whisper，随后wav2vec、hubert。先共享研究ASR问题/数据/评分、HMM声学时间对齐、CTC空白与路径合并、RNN-T二维格和Whisper训练/解码边界；不可把现有文本HMM例子换名充数。当前尚无011h研究、原型或正文，不计数。优先原始论文与固定官方实现/评测文档；素材仅作为参考，记录实际核读范围与许可，不执行陌生上游代码。
+
+private codex/radiance-fields继续备份；main仍待原明确答复，不绕过、不复轮询旧终态CI。此前草稿59c9c09，当前出版随本轮新提交备份。整版仍缺472主题/944正文、200实质论文导读、配套深化与最终验收；没有将本组完成称为完整版。
+
+---
+
 # 011g五题十篇完整双语稿通过；下一步20张计算SVG与正式候选
 
 2026-09-13。audio-signals、sampling-aliasing、stft、mel-spectrograms、mfcc十篇完整稿和五元数据在drafts-011g，30组显示公式、20组解释练习、5个原样完整程序、12项共享来源。直接MDX90项检查及真实Article schema、MDX/KaTeX、literal AST、别名和文案通过；checkpoint-011g-drafts.json绑定当前文件。尚无本组插图/正式候选/冻结/出版，正式仍523主题/1,046正文，第11批23/50。

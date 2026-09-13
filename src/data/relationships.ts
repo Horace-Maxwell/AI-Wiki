@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "audio-signals": ["expectation-variance"],
+  "sampling-aliasing": ["audio-signals", "fourier-transform"],
+  "stft": ["sampling-aliasing", "fourier-transform"],
+  "mel-spectrograms": ["stft"],
+  "mfcc": ["mel-spectrograms", "inner-products"],
+
   "chinese-nlp": ["tokenization", "text-normalization", "bernoulli-binomial"],
   "language-evaluation": ["precision-recall", "bootstrap", "expectation-variance"],
   "computational-pragmatics": ["bayes-theorem", "softmax", "semantic-parsing"],
@@ -536,6 +542,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["audio-signals", "sampling-aliasing"],
+  ["audio-signals", "stft"],
+  ["sampling-aliasing", "stft"],
+  ["sampling-aliasing", "mel-spectrograms"],
+  ["stft", "mel-spectrograms"],
+  ["mel-spectrograms", "mfcc"],
+  ["mel-spectrograms", "audio-signals"],
+  ["mfcc", "stft"],
+  ["mfcc", "audio-signals"],
+
   ["chinese-nlp", "language-evaluation"],
   ["chinese-nlp", "multilingual-nlp"],
   ["chinese-nlp", "named-entity-recognition"],
