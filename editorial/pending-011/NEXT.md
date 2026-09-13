@@ -1,3 +1,17 @@
+# 011o四篇生成基础双语正文通过；下一步8张计算SVG
+
+2026-09-13。generative-models、autoregressive-models完整原创中英稿共19公式对、8解释习题对、10限定来源；44实际MDX及生产schema/MDX/KaTeX/literal/文案/别名通过。checkpoint-011o-drafts.json绑定reviewed报告及研究补充，原型checkpoint输入未变。正式仍548题/1096篇、批次48/50，没有011o图、候选或冻结，论文导读0。
+
+先读source-evidence-011o-drafts.md与实际MDX。总览含6路线的计算取舍、概率/密度/条件、CE/KL、约束EM和有效性/高维反例；自回归含归一化证明、order与degree、严格掩码、稳定NLL及完整梯度、采样复杂度和NADE伪代码核对。新VAE/flow/Song score作者页面限定读取与缓存报告page-downloads-011o-taxonomy.json；课程目录不是数学依据。对新页不声称全文/历史快照，未读PPTX/作业或复用素材。
+
+初44项通过后，四篇同步补Q_z定义与c_z>0/正初始化条件，修正有界参数仍可能让sigmoid浮点舍入为1的原说法，补极端有界数组下prob=1且log_joint有限实际检查；最终44通过。原四稿和checker在draft-revisions-011o/definitions-precision；公式/程序/front/URL原字节不变。compose-generative-drafts.py、edit-generative-drafts.py已执行，不可重跑；.body为初稿非最终。19显示式中总览9、自回归10。正式检查未来直接提取MDX，不回退原型。
+
+下一步8SVG：总览真实8状态联合/4模型有效率，有限NLL与记忆器无限值明确分开，EM轨迹/高维界；自回归掩码/有效40与被掩34、NLL/16状态概率与采样、泄漏和不同顺序分布。都从最终MDX计算，验证数值/坐标/响应式并实看截图，之后插文并核剥离与HEAD草稿相等；正式候选先通过再冻结，串行check/build及页面验收。复用4323，不开新用户标签。
+
+基线d62de3be41bd345dfb76df41d2c5a1e020cc22e2，旧出版/来源/冻结/纠错无改动。private工作分支codex/radiance-fields继续备份，main892cf6c待原答复不重试；空CI不称成功。两题出版后批次50/50；整版还缺452题/904正式正文、200实质论文导读和配套/终验，目标未完成。
+
+---
+
 # 011o生成基础研究与32原型检查通过；下一步四篇双语正文
 
 2026-09-13。generative-models、autoregressive-models完成4PDF/4实际查看页、作者教材/Stanford2023课程限定阅读和固定MADE源码核读；2个原创NumPy程序32项通过，checkpoint-011o-prototypes.json绑定实际来源记录、源码/推导/输出/检查，1e−11容差复算。正式仍548主题/1096篇、音频25/25、批次48/50，暂无011o正文、图、候选或冻结，论文导读0。
