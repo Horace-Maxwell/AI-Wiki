@@ -1,3 +1,17 @@
+# 011m两题四篇双语正文检查通过；下一步8张计算SVG
+
+2026-09-13。neural-audio-codecs、speech-metrics完成四篇完整原创双语稿、15公式对、8解释习题对、10限定来源；44项实际MDX检查和生产schema/语法/文案/别名检查通过。checkpoint-011m-drafts.json绑定最终validation-reviewed及文件，原型checkpoint全部输入未变。正式仍544主题/1088正文、音频21/25、批次44/50，没有011m图、正式候选或冻结，论文导读0。
+
+先读source-evidence-011m-drafts.md与两题实际MDX，来源继续复用source-evidence-011m和缓存。初始43/44发现中文AWC1含零宽字符；同步补评分公式L/M定义，旧稿在draft-revisions-011m/prose-definitions。修后44/44，schema/prose/mdx/literal/aliases均-reviewed。compose-codecs-metrics-drafts.py与edit-codecs-metrics-drafts.py已执行，禁止重跑；.body为旧输入，不可覆盖最终MDX。check-codecs-metrics-drafts.py将原型测试引用换成实际MDX提取程序，未绕过正文。
+
+下一步两题各4张zh/en桌面/手机SVG，共8：codec输入/重建和两层编号、250步MSE、负载/包头/共享模型、潜残差与解码误差反例；metrics pooled/macro排名反转、两speaker四复本、包络gain/反序/退化、虚构SIG/BAK/OVRL差。由实际MDX输出生成并验证，独立图响应式与实际查看后才插文；先提交插图前最终稿使块保全可对HEAD验证，再候选/schema/测试、冻结、整站及真实页面验收。
+
+严格保留简化：codec总量化一次STE、约束Lloyd、双层训练/单层可解码，192B模型包外；metrics空参考None不同jiwer4，包络组件非完整STOI、虚构评分非真人MOS/DNSMOS。ITU规范未取得，不能升格核读范围。后续audio余music-information-retrieval、music-generation，两题完成仍不足整版。
+
+本阶段基线0ae1ef299e13a2e71685ea4d88d1f4de1f318a7a（已验证private/远端同SHA、CI空列表非成功）；既有出版/冻结/纠错无改动。private工作分支codex/radiance-fields继续备份，main892cf6c仍待原答复不重试。复用4323，不新开用户标签，本阶段未重建站点。整体仍缺456主题/912正式正文、200论文导读及配套深化/整版验收。
+
+---
+
 # 011m两题研究与32原型检查完成；下一步四篇双语正文
 
 2026-09-13。neural-audio-codecs、speech-metrics完成4PDF/5实际查看页及2固定GitHub项目的限定核读，两个原创程序32项通过，输出按1e-11容差复算一致。checkpoint-011m-prototypes.json绑定源码、测试、推导、来源和原始JSON。正式仍544主题/1088正文、音频21/25、批次44/50；没有011m MDX、图、候选或冻结，论文导读仍0。

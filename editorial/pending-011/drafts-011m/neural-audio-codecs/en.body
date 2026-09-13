@@ -1,0 +1,125 @@
+<h2 id="intuition">Why does a 4 kbps codec send 10 kbps?</h2>
+
+Compress a synthetic sound lasting just 16 milliseconds. The encoder produces 2,000 vectors per second and sends a two-bit identifier for each: 4 kbps. Yet the resulting packet contains 20 bytes. Divide its bits by the sound's duration and the rate is 10 kbps. The difference comes from the header. This tiny example exposes the denominator and overhead often hidden inside the word “bitrate.”
+
+A neural audio codec learns a representation that can be quantized, then reconstructs a waveform from finite identifiers. The receiver does not somehow obtain the encoder's floating-point latent vectors. The transmitted message contains codeword indices and information needed to interpret them. Both sides must also have compatible codebooks and a decoder. A floating-point autoencoder without discrete messages and a transmission convention has not finished this job.
+
+SoundStream and EnCodec combine learned encoders, residual vector quantization and waveform decoders. Their networks, objectives and datasets are much richer than this article's program. We extract a path that can be calculated by hand, trained and actually packed into bytes, following the connection from losses to codewords to files. [SoundStream][soundstream] [EnCodec][encodec]
+
+The [vocoder article](/en/wiki/vocoder/) asks how an acoustic description becomes a waveform. Here the description must fit into a limited number of bits. Review [sampling rates](/en/wiki/sampling-aliasing/) and [gradient checking](/en/wiki/gradient-checking/) before working through rate, distortion and surrogate gradients.
+
+<h2 id="theory">Compress into vectors, then turn vectors into identifiers</h2>
+
+Group a normalized waveform of length $N$ into four-sample blocks, padding the last block with zeros. Then $T=\lceil N/4\rceil$, and $X$ has $T$ rows and four columns. The teaching encoder $E$ maps each row to two dimensions. Decoder $D$ maps its quantized representation back to four samples. Both are linear matrices:
+
+@@E1@@
+
+Larger models learn context across blocks. This example has no convolution, recurrent state or nonlinear decoder, so its behavior is evidence about this small problem, not natural-speech compression quality. SoundStream Figure 3 and EnCodec section 3 describe larger networks. For example, a total downsampling stride of 320 converts a 24 kHz waveform into 75 latent vectors per second. [Architecture and downsampling][soundstream] [EnCodec architecture][encodec]
+
+### Residual vector quantization: refine what the preceding layer missed
+
+Each codebook contains $K$ vectors of dimension $d$. For a latent vector $z$, choose the closest first-layer codeword, then quantize the remaining residual. Let $L$ be the number of active layers; ties select the lowest index:
+
+@@E2@@
+
+The identifiers $c_1,\ldots,c_L$ form the discrete message. The receiver looks up the same codebooks and adds the codewords to obtain $\widehat z$. Our example has two layers with four two-dimensional codewords each, and fixes entry zero in each layer to the zero vector. Because zero is always an available candidate, the minimum residual energy cannot increase when another layer is added:
+
+@@E3@@
+
+This guarantee depends on our fixed zero entry; it is not an automatic property of every residual quantizer. It also applies only in latent space. Take $z=[1,0.1]$. The first layer selects $[0,0.1]$ and the second adds $[0.8,0.5]$. Residual MSE falls from 0.5 to 0.145. But if a decoder amplifies the second dimension tenfold, decoded MSE relative to $zD$ rises from 0.5 to 12.52. The latent vector becomes closer while its decoded representation becomes farther away.
+
+### A bitrate must say what it counts
+
+With $f_z$ latent vectors per second and $K$ entries per codebook, a fixed-length index needs at least $\lceil\log_2 K\rceil$ bits. Both our codebooks and the 1,024-entry example have power-of-two sizes, so the expression simplifies to:
+
+@@E4@@
+
+SoundStream explains 6 kbps using 75 frames per second, eight layers and 1,024 entries per layer: 80 bits per frame. A single giant codebook with the same fixed index width would require $2^{80}$ entries, whereas eight layers store eight groups of 1,024. Residual decomposition reduces codebook storage, but greedy layer-by-layer selection need not find the best combination globally. [Rate example and Algorithm 1][soundstream]
+
+EnCodec v1 says that the active codebook count is a multiple of four while also listing a 1.5 kbps configuration. At 75 frames per second and ten bits per layer, 1.5 kbps actually requires two layers. The pinned wrapper also divides target bandwidth by per-layer bandwidth and rounds down. We retain this textual discrepancy and explain the configuration using its arithmetic. [Paper section 3.2][encodec] [Pinned bandwidth calculation][bandwidth]
+
+This remains an index payload rate. It excludes headers, padding, model distribution and network overhead. Entropy coding can exploit the distribution of identifiers, but requires a probability model, bitstream rules and their costs. EnCodec discusses that direction; our example uses fixed two-bit indices and does not claim unimplemented entropy-coding savings. [Compression write path][packing]
+
+### How can training pass through a discrete identifier?
+
+A nearest-neighbor index usually stays unchanged under a small parameter perturbation and is discontinuous at a switching boundary. Our forward pass performs actual quantization. The backward pass adopts a straight-through estimator, or STE, once at the total quantized vector. The symbol $\operatorname{sg}$ stops gradients:
+
+@@E5@@
+
+The forward value is still $\widehat Z$, but its derivative with respect to $Z$ is deliberately replaced by the identity. Reconstruction uses all $4T$ padded samples. A commitment term pulls the encoder toward the current quantized vector:
+
+@@E6@@
+
+Here $\beta=0.25$. Using one commitment term against the total quantized vector is our choice. The EnCodec paper sums terms across layers, while the pinned wrapper averages their penalties. These differently scaled objectives should not be described as identical implementations. [Quantization and training][encodec] [Pinned wrapper][bandwidth]
+
+Let $G$ be the reconstruction loss gradient with respect to the output. Matrix chain rules give:
+
+@@E7@@
+
+The decoder gradient is a genuine derivative with the selected codewords fixed. The reconstruction part of the encoder expression is an STE surrogate, not the true derivative of the discrete objective. The program checks it by finite differences on an anchored surrogate function, then checks a separate counterexample: inside one constant-code region, the true reconstruction derivative is zero while the STE returns −0.02. [Gradient checking](/en/wiki/gradient-checking/)
+
+The pinned EnCodec quantizer contains a training-gradient warning. If a layer's STE output is differentiated again through the residual update, identity derivatives can subtract to zero. Our example places one STE at the total quantized vector. Understanding an inference path does not establish that its training path has been validated. [Pinned quantization code][vq]
+
+Codebooks use a separate Lloyd update. With current nearest-neighbor assignments fixed, each nonzero codeword becomes the mean of its assigned residuals, clipped to the declared $[-8,8]$ bounds. Unused entries retain their values; entry zero stays fixed. A clipped mean minimizes squared error within this box for the fixed assignment. Reassign after updating, then process the next layer. This differs from the papers' EMA update. Our training always uses two layers and does not implement SoundStream's random codebook-prefix dropout. [Original training strategy][soundstream]
+
+<h2 id="implementation">A small file that can actually be encoded and decoded</h2>
+
+The complete Python program below uses Python 3.12 and NumPy 1.26.4. Its synthetic data contains 128 samples from two sinusoids. Initialization uses seed 7; training runs for 250 steps at learning rate 0.05. There is no natural speech, pretrained model or test split. The `encode` function returns bytes; `decode` reads their indices and reconstructs the waveform, cropping padding to the original length.
+
+Our AWC1 format has a 12-byte header: four magic bytes, a two-byte original length, a one-byte active-layer count, a one-byte index width and a four-byte model tag. Header integers use network byte order. Payload indices are ordered by time and then layer, written most-significant bits first at two bits each, and padded with zeros to a final byte. This is not EnCodec's ECDC format. The decoder rejects extra bytes, nonzero padding and mismatched model tags. [Compare a real pinned format][binary]
+
+Both sides already agree on 8 kHz, block length four, latent width two and four-entry codebooks. The model tag is the first four SHA-256 bytes of the decoder and codebooks. It helps detect mismatches but can collide and provides no authentication. Eight decoder parameters plus sixteen codebook parameters occupy 192 bytes as float64 values, obtained outside the packet. That model-distribution cost amortizes differently over one short sound and a long stream of packets.
+
+@@E8@@
+
+@@PROGRAM@@
+
+Default reconstruction MSE falls from about 0.166368 to 0.046589, but initially rises to about 0.174610 at step ten. An alternating update should not be plotted as necessarily improving at every step. The training reconstruction term includes padded samples; reported waveform error crops them. The default length 128 is divisible by four, so those lengths agree. For odd lengths, distinguish the denominators.
+
+| Active layers | Nominal index rate | Actual packet size | Packet rate including header |
+|---|---:|---:|---:|
+| 1 | 4 kbps | 20 bytes | 10 kbps |
+| 2 | 8 kbps | 28 bytes | 14 kbps |
+
+The table still excludes the shared 192-byte model and network transport headers. A single-layer prefix can be decoded, but only the two-layer path was trained. Supporting two prefix lengths does not establish that both rates were trained adequately.
+
+For $T$ vectors of dimension $d$, $L$ layers and $K$ codewords per layer, naive nearest-neighbor search costs $O(TLKd)$. Our linear encoder and decoder cost $O(T\cdot4\cdot2)$. Multiply by the iteration count for training. The packer accumulates the entire payload in a Python big integer; repeated shifts can have quadratic bit-operation cost as its size grows. Inputs are capped at 1,024 samples, and this is not a high-performance streaming implementation.
+
+<h2 id="limitations">Small files, low error and good sound answer different questions</h2>
+
+A non-AI baseline could use fixed-quantization PCM. At sixteen bits per sample, 8 kHz mono has a raw payload rate of 128 kbps. This gives compression ratios a clear reference, but a fair quality comparison also needs matched inputs, loudness and evaluation protocols. We did not run listening comparisons against this baseline or traditional codecs.
+
+Learned models are limited by training data and distribution. A linear model fitted to two sinusoids has not demonstrated competence on consonants, musical transients or noise. Latent squared error, waveform MSE and human perception cannot substitute for one another. The amplifying-decoder counterexample already disproves a guarantee that more layers improve every form of distortion.
+
+A working system must also choose buffering, future context, packet-loss recovery and model-version negotiation. Our example specifies block length but measures no end-to-end latency. The duration of four samples is not automatically system latency. EnCodec distinguishes streaming and non-streaming paths; its latency or quality claims must be read with the relevant architecture and test conditions. [Architecture conditions][encodec]
+
+<h2 id="exercises">Count the payload, then count the header</h2>
+
+1. **Calculate a rate.** A 24 kHz input uses total stride 320, eight codebook layers and 1,024 entries per layer. What is the index rate? How many entries would one codebook with the same index width require?
+
+**Answer:** The latent rate is 24,000/320 = 75 frames per second. Each frame needs 8 × 10 = 80 bits, giving 6,000 bit/s. An 80-bit index identifies $2^{80}$ entries. Residual layers avoid storing that huge codebook, but their greedy selection is not a global combination search.
+
+2. **Check file overhead.** AWC1 sends 128 waveform samples at 8 kHz using one layer, two bits per index, four samples per block and a 12-byte header. Calculate payload bytes, packet bytes and packet rate.
+
+**Answer:** Thirty-two indices occupy 64 bits, or eight payload bytes. The packet has twenty bytes and represents 0.016 seconds, so its rate is 20 × 8 / 0.016 = 10,000 bit/s. The nominal 4 kbps counts indices only, excluding the header and out-of-band model.
+
+3. **Reject a false guarantee.** If a fixed zero code ensures nonincreasing latent residual error, must decoded MSE also be nonincreasing? Use the article's counterexample.
+
+**Answer:** No. The residual changes from $[1,0]$ to $[0.2,-0.5]$, reducing latent MSE from 0.5 to 0.145. Multiplication by diag(1,10) makes the second component −5, so decoded MSE becomes $(0.2^2+5^2)/2=12.52$, exceeding the previous 0.5.
+
+4. **Choose the gradient-check target.** Within a neighborhood where codewords stay unchanged, finite differences of discrete reconstruction loss with respect to the encoder give zero, while the STE is nonzero. Does this necessarily indicate a bug?
+
+**Answer:** No. An STE specifies a surrogate derivative. Fix an anchor $Z_0,\widehat Z_0$ and finite-difference the surrogate built with $Z+\operatorname{sg}(\widehat Z_0-Z_0)$. Retain the check that the genuine derivative is zero to establish that the two were deliberately distinguished. Correct surrogate gradients do not make discrete optimization exactly differentiable.
+
+<h2 id="research">Read from architecture down to transmitted bytes</h2>
+
+The 2021 SoundStream preprint provides residual quantization, rate arithmetic and training-time codebook-prefix dropout. EnCodec's 2022 v1 adds details about networks, loss balancing and compression paths. This article uses the scoped sections actually read; authors' quality and speed results are not presented as our reproductions. [SoundStream][soundstream] [EnCodec][encodec]
+
+The pinned code commit is `0e2d0aed29362c8e8f52494baf3e6f99056b214f`. Its quantizer grounds the STE and training-warning discussion; the wrapper grounds layer counts and loss scaling; compression and binary files distinguish indices from containers. The code's MIT license was read, but weight licensing was not separately verified. The teaching program is original; no upstream model was copied or executed. [Quantizer][vq] [Bandwidth][bandwidth] [Packing entry point][packing] [Binary format][binary]
+
+[soundstream]: https://arxiv.org/pdf/2107.03312v1
+[encodec]: https://arxiv.org/pdf/2210.13438v1
+[vq]: https://github.com/facebookresearch/encodec/blob/0e2d0aed29362c8e8f52494baf3e6f99056b214f/encodec/quantization/core_vq.py
+[bandwidth]: https://github.com/facebookresearch/encodec/blob/0e2d0aed29362c8e8f52494baf3e6f99056b214f/encodec/quantization/vq.py
+[packing]: https://github.com/facebookresearch/encodec/blob/0e2d0aed29362c8e8f52494baf3e6f99056b214f/encodec/compress.py
+[binary]: https://github.com/facebookresearch/encodec/blob/0e2d0aed29362c8e8f52494baf3e6f99056b214f/encodec/binary.py
