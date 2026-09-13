@@ -1,3 +1,19 @@
+# 011m八张计算SVG已核验；下一步插文和正式候选
+
+2026-09-13。两题neural-audio-codecs/speech-metrics各zh/en桌面/手机SVG，共8张；10数值/坐标项、12浏览器组合（2题×2语×390/768/1536宽）、4替代字体边界通过。实际查看每题zh390与en1536共四张最终截图，其他四张只保留。checkpoint-011m-figures.json绑定最终图/快照/renderer/测试/截图；草稿44项checkpoint仍完整未变。正式仍544主题/1088篇、音频21/25、批次44/50；本阶段没有插文、正式候选、冻结或文章页面验收。
+
+先读source-evidence-011m-figures.md。真实MDX→render-codecs-metrics-examples.py→public/examples/audio/{topic}/data.json与8SVG。图含AWC1真实包/码本/非单调训练、失真反例、WER权重反转、配对四复本、包络和虚构人评分。固定快照重算容差相等后渲染；不要覆盖数据。test_codecs_metrics_figures.py有10项，未来正式figure_bindings子类须production=True，不可回退草稿。
+
+初次沙箱Chrome启动SIGABRT，正常本机执行获准；首次12组合发现三英文手机标题在monospace下越界，缩短标题。随后边界通过但实际截图见条形标签过密，行进位27→42。两轮旧renderer/8SVG/报告保留figure-revisions-011m，最终仅采用figure-evidence-011m/report.json及numerical-checks.txt。Browser插件未提供，使用已有Chrome/Playwright，不开用户标签；4323 PID77224/cwd已核。
+
+下一步先核准确Git基线，从已提交最终稿插picture块；strip块后应与HEAD相等。现有011l insert/publisher禁止重跑，需新建011m脚本。两题formal代码测试须实际MDX，已有test_prototypes.py为合并模块，选CodecTests/MetricsTests并替换module引用；不得直接import原型绕过正式正文。先真实schema/aliases/候选测试，后冻结，再串行Astrocheck/build与最终索引/静态链接/2完整中英阅读E2E。
+
+四篇草稿与15公式对/8解释习题对/10限定来源已在f1c0338642d05ba95cd8ed25d051ddf80c1a752a备份并验证private远端相同，CI[]非成功。compose/edit草稿脚本已经执行，.body为旧输入不可重跑覆盖。ITU P.835未取得，codec不是完整EnCodec，包络不是完整STOI，虚构评分非人评；发布审校保留这些范围。
+
+继续private工作分支codex/radiance-fields；main892cf6c仍待原答复，不重试。整体仍缺456主题/912正式正文、200论文导读及配套深化/整版验收，不能标记完成。音频后续music-information-retrieval、music-generation可复用来源重叠继续。
+
+---
+
 # 011m两题四篇双语正文检查通过；下一步8张计算SVG
 
 2026-09-13。neural-audio-codecs、speech-metrics完成四篇完整原创双语稿、15公式对、8解释习题对、10限定来源；44项实际MDX检查和生产schema/语法/文案/别名检查通过。checkpoint-011m-drafts.json绑定最终validation-reviewed及文件，原型checkpoint全部输入未变。正式仍544主题/1088正文、音频21/25、批次44/50，没有011m图、正式候选或冻结，论文导读0。
