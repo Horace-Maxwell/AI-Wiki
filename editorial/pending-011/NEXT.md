@@ -1,3 +1,17 @@
+# 011c四题插图稿通过检查；下一步正式候选
+
+2026-09-12。四题八稿已加入16张原创计算SVG，位于public/examples/nlp/{machine-translation,seq2seq,teacher-forcing,exposure-bias}/。69项直接MDX检查、8项图数字/编码检查、24组双语/三宽度/四字体浏览器检查通过。实际查看四张最终英文手机图和四张中文桌面图；英文调整后中文PNG逐字节相同。证据checkpoint-011c-figures.json及figures-011c/validation.json。没有正式候选、冻结或生产正文登记，仍508主题/1,016正文，第11批8/50。
+
+渲染器scripts/render-sequence-examples.py只执行当前两语言相同代码，--production不回退；依赖render-language-task-examples.py和render-structured-nlp-examples.py，隔离候选须带齐。数据JSON保持原值，IEEE负零只作精确零的显示规范化；旧SVG/渲染器保留initial-signed-zero。英文数字间距调整前版本和首轮通过的浏览器报告保留before-english-spacing；当前用browser-final.json、tests-integrated.txt。不重抓论文、不重写已验证正文。
+
+八个figure块由scripts/insert-sequence-figures.py一次性加入，该脚本已应用，不能重跑。figure-insertion-011c.json及patch证明移除对应块可完整恢复原稿。正文当前各题用validation-integrated.json；schema/prose/mdx/literal的-integrated结果适用于当前稿。24组公式和16组练习未改。旧checkpoint-011c-drafts属于插图前状态，保留历史范围，不刷新哈希。
+
+下一步按真实生产路径建立四题正式测试、登记元数据和候选；预期45原型+8文章计算+24出版检查+8图绑定=85项，以实际收集为准。可参考011b脚本结构，但旧出版器已应用不得调用。先检元数据/来源6项去重、先修图和完整候选，通关后才冻结。随后正式check/build串行，最终构建后再验四题搜索/切换/移动正文。所有已出版/冻结/纠错保全。
+
+原预览4323 PID77224/cwd已确认，新SVG HTTP200；测试只开隔离无头Chrome，不增加用户标签。24组流程是图形harness→改变宽度→核对picture图片、边界与错误，不是完整文章页面验收。Browser插件未提供，按前端测试规范沿用Playwright及已安装Chrome。工作分支codex/radiance-fields私有备份继续；main限制仍待明确答复，不更新默认分支。
+
+---
+
 # 011c四题八篇完整双语稿通过检查；下一步计算图和正式候选
 
 2026-09-12。machine-translation、seq2seq、teacher-forcing、exposure-bias完整稿在drafts-011c，包含四个原样完整程序、24组对应公式、16组解释练习及6项去重来源。直接执行MDX的69项检查、真实schema、MDX/KaTeX、literal-prose AST、别名及套话检查通过，精确输入/报告见checkpoint-011c-drafts.json。没有插图、正式候选或冻结，不能增加正式508主题/1,016正文；第11批仍8/50。
