@@ -1,3 +1,17 @@
+# 011m两题出版验收通过：546主题/1092正文；下一组音乐两题
+
+2026-09-13。neural-audio-codecs、speech-metrics新增4篇、15公式对、8解释习题对、10来源与8SVG，音频23/25、批次46/50；1297来源、469Python及1Prolog。44稿件、10图数值、12独立浏览器、54插文整合及58真实正式候选均通过后冻结12payload。最终3456算法（3419+37）、60Vitest、132文件类型、1092索引、1162HTML/4094公式和2完整双语E2E21.1秒通过。详见docs/research/011-codecs-metrics-publication.md。
+
+实际查看4首屏（两题zh390/en1536）与2中文手机嵌入图，独立图另4已看；其余截图只保留。复制回调替身不是真实系统剪贴板。Browser插件缺席，Chrome/Playwright；E2E独占4325现已终结，4323/PID77224新增codec頁HTTP200，未新开用户标签。两题页面无新增错误或修正；冻结前零宽字/L-M定义及手机标题/条形间距均保留旧稿/图。
+
+insert-codecs-metrics-figures.py、publish-codecs-metrics-011m.py已经应用，禁止重跑；prepare-codecs-metrics-publication-tools.py一次性生成器也不可重跑覆盖正式测试。原型/正文/图旧checkpoint为各阶段原SHA；最终publication-validation-011m.json与preservation-011m-publication.json对应正式版。stage-validation-011m.json为58项成功正式路径候选，24候选文件相等。不要仅刷新旧散列。
+
+保全基线6d4e6f7f6f7c8d0c2a7584f9176a1547e09a57fb，旧出版/来源/冻结/纠错均不变。private分支codex/radiance-fields继续备份，准确HEAD/远端CI随提交核对；main892cf6c仍待原答复不重试。全版仍缺454题/908正文、200实质论文导读以及配套深化/整版验收，目标未完成。
+
+下一组music-information-retrieval、music-generation，完成后audio25/25、批次48/50，再选另2题补批次。discovery-011n.md仅保存FMP/AudioLabs、MusicGen/AudioCraft发现入口和下一步，不是读过正文或许可。先选原论文/固定源码版本，研究音高类/八度、onset/tempo倍频/DTW检索与符号音乐/音频token生成；避免与STFT/MFCC或新codec重复。真实计算与边界、完整双语、至少8解释习题对；不能随机合成几个正弦即声称完整音乐生成。
+
+---
+
 # 011m八张计算SVG已核验；下一步插文和正式候选
 
 2026-09-13。两题neural-audio-codecs/speech-metrics各zh/en桌面/手机SVG，共8张；10数值/坐标项、12浏览器组合（2题×2语×390/768/1536宽）、4替代字体边界通过。实际查看每题zh390与en1536共四张最终截图，其他四张只保留。checkpoint-011m-figures.json绑定最终图/快照/renderer/测试/截图；草稿44项checkpoint仍完整未变。正式仍544主题/1088篇、音频21/25、批次44/50；本阶段没有插文、正式候选、冻结或文章页面验收。

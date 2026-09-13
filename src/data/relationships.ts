@@ -2,6 +2,9 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "neural-audio-codecs": ["sampling-aliasing", "gradient-checking", "kmeans"],
+  "speech-metrics": ["speech-recognition", "bootstrap", "model-evaluation"],
+
   "text-to-speech": ["mel-spectrograms", "gradient-descent", "attention"],
   "vocoder": ["stft", "sampling-aliasing", "orthogonal-projection"],
   "wavenet": ["convolution", "conditional-probability", "gradient-checking"],
@@ -563,6 +566,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["neural-audio-codecs", "vocoder"],
+  ["neural-audio-codecs", "speech-metrics"],
+  ["neural-audio-codecs", "autoencoders"],
+  ["speech-metrics", "speech-enhancement"],
+  ["speech-metrics", "text-to-speech"],
+
   ["text-to-speech", "speech-recognition"],
   ["text-to-speech", "vocoder"],
   ["text-to-speech", "tacotron"],
