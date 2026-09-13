@@ -1,0 +1,207 @@
+---
+{"topic":"text-summarization","locale":"zh","title":"文本摘要：字数有限，哪些信息必须留下","description":"比较抽取与生成，计算句子关系图，并检验词重合分数为何不能证明摘要忠实。","kind":"concept","level":"intermediate","sources":["summary-mihalcea-tarau-2004-scoped","summary-lin-2004-rouge-scoped","summary-maynez-2020-faithfulness-scoped"],"version":1,"review":"written"}
+---
+
+<h2 id="intuition">文字变短以后，还要保住真正需要的信息</h2>
+
+一份虚构天文台通知说，天文台周一开放、望远镜周二修好了，但周二不接待公众参观。两句摘要可以保留两条完全准确的原句，却遗漏访客最需要的参观限制。因此，摘要首先要判断什么重要，而不只是删掉一些字。
+
+先明确读者、目的与长度预算。通用摘要提取文档要点，面向查询的摘要选择与某个问题相关的信息。多文档摘要还要处理重复说法、相互冲突的叙述和来源归属。一个合理基线是依次保留开头的完整句子，直到用完预算；效果取决于源文如何安排信息。
+
+<strong>抽取式摘要</strong>选择已有单位，通常是句子；<strong>生成式摘要</strong>产生新措辞，也可能整合多个单位的信息。抽取便于追溯原文，但删去上下文仍可能误导。生成便于压缩与改写，却可能写出流畅而无源文支持的内容。Maynez等人区分了源文支持与源外事实正确性：添加的信息可能在世界中为真，却不在这份文档里。[定义，第2.1—2.2节][faithfulness]
+
+<h2 id="theory">给句子排名，只是选择摘要的一个环节</h2>
+
+设候选句编号为i，词元成本为c-i，总预算为B。抽取式建模可选择子集A，最大化明确定义的效用：
+
+$$
+\max_A U(A)\quad\text{subject to}\quad\sum_{i\in A}c_i\le B.
+$$
+
+效用可以考虑信息覆盖、相关性和冗余，但长度约束不会自动给出效用定义。奖励重复词汇的分数可能偏爱套话；逐句选高分，也可能把有限空间浪费在重复信息上。
+
+TextRank把句子表示为图节点，以内容重合建立连接。本篇原创教学变体采用不同词元集合S-i之间的Jaccard相似度，不复现原论文的重合/对数长度权重：
+
+$$
+W_{ij}=\frac{|S_i\cap S_j|}{|S_i\cup S_j|}\quad(i\ne j),\qquad W_{ii}=0.
+$$
+
+并集为空时权重为0。重复词不会多次增加集合相似度，但仍计入句子词元成本。原论文支持句图与递归排序思路，这里的具体边权则是自己的建模选择。[加权图与句子抽取，第2.2、4.1节][textrank]
+
+对W的非零行归一化得到转移矩阵T；零行换成均匀分布，避免孤立句子流失概率质量。设句数N、阻尼0≤d&lt;1（程序将d上限设为0.99），加均匀重启后迭代行分布r：
+
+$$
+P=dT+(1-d)\frac{\mathbf1\mathbf1^T}{N},\qquad r^{(k+1)}=r^{(k)}P.
+$$
+
+实现使用归一化概率分数，原论文的得分更新采用另一种尺度。无论哪种约定，都不会把句子中心性变成“对这位读者很重要”的概率。为避免很大但有限的边权在行求和时溢出，代码先除以该行最大权重，再归一化；这不改变行内相对权重。
+
+均匀重启使等质量分布间的L1差异最多按d收缩。若pi是不动分布，三角不等式给出可检查的误差界：
+
+$$
+\|r-\pi\|_1\le\frac{\|rP-r\|_1}{1-d}.
+$$
+
+分子是当前向量的残差。把它记为epsilon，三角不等式与收缩性给出“误差≤epsilon+d×误差”，移项便得到这个界。程序报告这个界和是否达到容差，不把迭代次数耗尽标成收敛。三节点星图在d=0.85时的不动分布为[18/37,19/74,19/74]，也能独立解线性方程得到。
+
+再把中心性除以最大值得到相关分数R-i。程序每轮从仍放得下的句子中，选最高正分项：
+
+$$
+G(i\mid A)=\alpha R_i-(1-\alpha)\max_{j\in A}W_{ij},\qquad R_i=r_i/\max_jr_j.
+$$
+
+尚未选择任何句子时，冗余项为0。没有句子能放下，或没有正分项时停止；最终按源文顺序展示。这是明确的贪心启发式，没有证明找到预算约束下的最优效用。相关性的尺度很重要：归一化让两项都处于0到1，便于比较。
+
+<h2 id="implementation">看看字数预算留下了什么，又漏掉了什么</h2>
+
+完整原创程序使用Python 3.12与NumPy 1.26.4。输入是已经分好的英文句子，以小写字母数字正则取词元，最多64句。它没有实现多语言分词或生成式语言模型。
+
+```python
+"""Original extractive teaching baseline: sentence graph and redundancy penalty.
+
+Jaccard edges deliberately differ from the original TextRank overlap/log-length
+weights. No abstractive generator, semantic truth checker or corpus benchmark.
+"""
+from collections import Counter
+import json
+import re
+import numpy as np
+
+
+def tokens(text):
+    if not isinstance(text,str) or len(text)>10000:raise ValueError('Use a short English teaching string')
+    return re.findall(r'[a-z0-9]+',text.lower())
+
+
+def sentences(values):
+    if isinstance(values,str):raise ValueError('Supply a list of already split sentences')
+    values=list(values)
+    if len(values)>64:raise ValueError('At most64 sentences')
+    for value in values:tokens(value)
+    return values
+
+
+def similarity(values):
+    values=sentences(values);sets=[set(tokens(x)) for x in values];w=np.zeros((len(values),len(values)))
+    for i in range(len(values)):
+        for j in range(i):
+            union=sets[i]|sets[j]
+            w[i,j]=w[j,i]=len(sets[i]&sets[j])/len(union) if union else 0.
+    return w
+
+
+def rank(w,damping=.85,tolerance=1e-10,max_steps=5000):
+    w=np.asarray(w,dtype=float)
+    if w.ndim!=2 or w.shape[0]!=w.shape[1] or not 1<=len(w)<=64 or not np.isfinite(w).all() or (w<0).any():
+        raise ValueError('Use a finite nonnegative square graph with1..64 vertices')
+    if isinstance(damping,bool) or not np.isfinite(damping) or not 0<=damping<=.99:raise ValueError('Damping must be in[0,.99]')
+    if not np.isfinite(tolerance) or not 1e-14<=tolerance<=1e-3:raise ValueError('Tolerance must be in[1e-14,1e-3]')
+    if isinstance(max_steps,bool) or not isinstance(max_steps,int) or not 1<=max_steps<=10000:raise ValueError('Use1..10000 iterations')
+    n=len(w);scale=w.max(1,keepdims=True)
+    scaled=np.divide(w,scale,out=np.zeros_like(w),where=scale>0);mass=scaled.sum(1,keepdims=True)
+    transition=np.divide(scaled,mass,out=np.full_like(w,1/n),where=mass>0)
+    transition=damping*transition+(1-damping)/n;score=np.full(n,1/n)
+    for step in range(1,max_steps+1):
+        score=score@transition
+        residual=float(np.abs(score@transition-score).sum());bound=residual/(1-damping)
+        if bound<=tolerance:break
+    return dict(scores=score,transition=transition,iterations=step,residual=residual,l1_error_bound=bound,converged=bound<=tolerance)
+
+
+def select(values,scores,w,budget=20,relevance_weight=.7):
+    values=sentences(values);scores=np.asarray(scores,dtype=float);w=np.asarray(w,dtype=float);n=len(values)
+    if scores.shape!=(n,) or w.shape!=(n,n) or not np.isfinite(scores).all() or (scores<0).any() or not np.isfinite(w).all() or ((w<0)|(w>1)).any():raise ValueError('Invalid sentence scores/similarities')
+    if isinstance(budget,bool) or not isinstance(budget,int) or not 0<=budget<=4096:raise ValueError('Use a token budget in0..4096')
+    if isinstance(relevance_weight,bool) or not np.isfinite(relevance_weight) or not 0<=relevance_weight<=1:raise ValueError('Weight must be in[0,1]')
+    relevance=scores/scores.max() if n and scores.max()>0 else np.zeros(n)
+    costs=[len(tokens(x)) for x in values];selected=[];steps=[];remaining=budget
+    while True:
+        choices=[]
+        for i in range(n):
+            if i in selected or costs[i]==0 or costs[i]>remaining:continue
+            redundancy=max((w[i,j] for j in selected),default=0.)
+            gain=float(relevance_weight*relevance[i]-(1-relevance_weight)*redundancy)
+            choices.append((-gain,i,redundancy))
+        if not choices:break
+        negative,i,redundancy=min(choices)
+        if -negative<=0:break
+        selected.append(i);remaining-=costs[i];steps.append(dict(sentence=i,gain=-negative,redundancy=float(redundancy),cost=costs[i]))
+    order=sorted(selected)
+    return dict(selection_order=selected,source_order=order,text=' '.join(values[i] for i in order),used_tokens=budget-remaining,steps=steps)
+
+
+def rouge1(prediction,reference):
+    """Single-reference unigram overlap only; not the complete ROUGE package."""
+    p=Counter(tokens(prediction));r=Counter(tokens(reference));npred=sum(p.values());nref=sum(r.values())
+    if not nref:raise ValueError('The reference must contain tokens')
+    overlap=sum((p&r).values());precision=overlap/npred if npred else 0.;recall=overlap/nref
+    return dict(overlap=overlap,predicted_tokens=npred,reference_tokens=nref,precision=precision,recall=recall,f1=2*overlap/(npred+nref))
+
+
+def demo():
+    docs=['Ada opened the observatory on Monday.',
+          'The observatory opened on Monday for school visitors.',
+          'Bo repaired the telescope on Tuesday.',
+          'The telescope repair was delayed by rain.',
+          'Ada said no public visits would happen on Tuesday.']
+    w=similarity(docs);r=rank(w);chosen=select(docs,r['scores'],w,budget=18)
+    reference='The observatory opened on Monday. No public visits would happen on Tuesday.'
+    # A deliberately bad negation deletion can retain substantial unigram overlap.
+    faithful='No public visits would happen on Tuesday.';negation_deleted='Public visits would happen on Tuesday.'
+    return dict(sentences=docs,weights=w.tolist(),scores=r['scores'].tolist(),iterations=r['iterations'],
+        residual=r['residual'],l1_error_bound=r['l1_error_bound'],converged=r['converged'],
+        summary=chosen,rouge1=rouge1(chosen['text'],reference),
+        negation_example=dict(reference=faithful,candidate=negation_deleted,rouge1=rouge1(negation_deleted,faithful)),
+        conditions='Five invented sentences; Jaccard graph; English regex tokens;18-token budget; no semantic correctness score')
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+对这五条虚构句子，18词元预算选中源句0和2，共12词元：保留开放和维修，却遗漏参观限制。结果演示中心性选择规则，不能证明满足了读者优先需求。剩余预算也不足以装入另外任何一个完整句子。
+
+检查把图计算与独立不动分布线性解比较，核对误差界与零出度行，并检验冗余、确定性同分规则和源顺序恢复。只迭代一步的运行可以明确报告未收敛；很大的有限边权也不会使行求和溢出。
+
+若句数为N，每次集合比较最多需要L级词元工作，稠密构图为O(N²L)，K轮排序为O(KN²)，图存储为O(N²)。这个简单选择器每轮重新与全部已选句比较，最坏选择工作为O(N³)；增量维护可以更快，但本例没有实现。其他上限为4,096词元预算、每句10,000字符。
+
+<h2 id="limitations">测量覆盖，不要把覆盖当成真实</h2>
+
+ROUGE-N比较摘要与参考摘要的n-gram重合。程序只实现单参考unigram变体，重合数C对每个词分别取预测/参考词频的较小值，再求和，报告精确率、召回率与F1：
+
+$$
+P_1=C/L_{\mathrm{pred}},\qquad R_1=C/L_{\mathrm{ref}},\qquad F_1=\frac{2C}{L_{\mathrm{pred}}+L_{\mathrm{ref}}}.
+$$
+
+空预测得0，空参考在这里报错。这不是完整ROUGE包，也没有声称实现其多参考或序列变体。[ROUGE-N定义，第2节][rouge]
+
+从虚构参考“No public visits would happen on Tuesday”中删掉“No”，还保留了七个参考词中的六个。Unigram精确率变成1、召回率6/7、F1为12/13，却反转了参观限制。前面选出的两句摘要相对给定参考的unigram F1为7/12；两个分数都不是语义真值判断。
+
+对于生成摘要，[序列到序列学习](/zh/wiki/seq2seq/)提供可执行的条件似然训练例子。这样的目标没有直接施加Maynez等人定义的源文支持标准，因此需要把支持情况与训练损失分开检查。[源文支持定义，第2.1—2.2节][faithfulness]
+
+除自动重合指标外，还要检查重要主张、遗漏、归属、否定以及实体/数字变化。比较方法时固定文档划分、参考摘要、分词与长度预算。源文之间若有冲突，摘要可能需要标明各自说法，而不是一味压缩、悄悄挑一个结论。人工评估也应明确任务标准与一致性流程，单个高分无法替代这些判断。
+
+<h2 id="exercises">先预测会错在哪里，再看分数</h2>
+
+1. 复制两条原句，能否保证抽取摘要有用且在上下文中忠实？
+
+<strong>答案：</strong>不能。措辞虽然保留了，却可能遗漏理解所需的限制、先行词或归属。天文台例子中，被选句子确实出现在源文，却漏掉了访客关心的参观限制。
+
+2. 三节点星图的阻尼为0.85，中心节点的不动质量是多少？
+
+<strong>答案：</strong>设为x。均匀重启贡献0.05，两片叶子将合计1−x的质量传给中心，所以x=0.05+0.85(1−x)，解得x=18/37；对称叶子各为19/74。
+
+3. 六词预测在删掉唯一否定词后，匹配七词参考中的六词。计算unigram F1并解释。
+
+<strong>答案：</strong>F1=2×6/(6+7)=12/13。它测量词重合，没有识别含义变化，不能证明摘要忠实。
+
+4. 生成摘要加入了源文没有提及、但确实正确的背景事实，应如何讨论质量？
+
+<strong>答案：</strong>把世界事实正确性与源支持分开。这项事实可能为真，却没有由该文档提供依据。是否允许添加取决于摘要任务；应标明或另给来源，而不悄悄当作抽取证据。
+
+<h2 id="research">把选择、生成和评测接起来看</h2>
+
+TextRank提供基于图排序的抽取方法，Lin的ROUGE论文提供词面重合评测家族，Maynez等人澄清生成摘要偏离源文的不同方式。本篇的图权重、冗余规则、语料及反例均为原创教学选择，没有复现论文基准或人工评测百分比。
+
+[textrank]: https://aclanthology.org/W04-3252.pdf
+[rouge]: https://aclanthology.org/W04-1013.pdf
+[faithfulness]: https://aclanthology.org/2020.acl-main.173.pdf

@@ -1,3 +1,17 @@
+# 011d四题八篇完整双语稿通过；下一步计算图和正式候选
+
+2026-09-12。text-summarization、question-answering、reading-comprehension、natural-language-inference完整稿在drafts-011d，共24组对应公式、16组解释练习、4个完整原创程序、10项去重限定来源。66项直接MDX计算/结构检查、实际schema、MDX/KaTeX、literal AST、别名和套话检查通过。尚无本组插图、候选、冻结或出版，正式仍512主题/1,024篇，第11批12/50。
+
+先读source-evidence-011d-drafts.md及checkpoint-011d-drafts.json。摘要采用validation-literal.json，问答validation-clarified.json，阅读理解和NLI采用validation.json；语法/文案/schema采用final2。最初clarity修订补数学/来源/成本说明；字面小于号曾导致MDX失败，已转义，失败输入与报告保留。旧final报告有失败的部分输出，不能当成功。代码/显示公式/练习/元数据没有随修辞修改。
+
+复用8篇原论文和DrQA/HANS固定README的已读范围，不重抓。阅读程序只有给定logits后的合法span/NULL层，无训练编码器；NLI逻辑式由作者提供，只有固定有限域枚举；摘要Jaccard及冗余为自定变体；问答只是unigram加限定语法。单AI作者检查，不能写成人工独立审校。四题教学边界、反例、推导和双语检查逐项见研究记录。
+
+下一步从四题实际MDX计算数据画16张双语SVG，使用render-language-task-examples.py/structured-NLP的已验证排版辅助；按图的实际内容核数字、移动/桌面布局，再做正式候选。可参考011c脚本结构，但scripts/publish-sequence-learning-011c.py与insert-sequence-figures.py均已应用，不得调用。新稿未冻结，不要直接登记凑数。
+
+原4323预览可复用，不新增用户标签；草稿阶段未改运行产物，不重复整站构建。私有工作分支codex/radiance-fields继续备份；main原限制仍待答复，旧失败CI不轮询。后续还有488主题/976篇和200实质论文导读、配套深化及整版验收，不缩减目标。
+
+---
+
 # 011d四个原创原型与限定研究完成；下一步四题双语稿
 
 2026-09-12。text-summarization、question-answering、reading-comprehension、natural-language-inference的原型在preflight-011d（模块名summarization/question_answering/reading_comprehension/nli），42项检查和四份固定JSON复算通过，checkpoint-011d-prototypes.json绑定当前输入。尚无本组正文/图/冻结/正式登记；正式仍512题/1,024篇，第11批12/50。

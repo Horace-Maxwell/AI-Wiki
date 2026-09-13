@@ -1,0 +1,191 @@
+---
+{"topic":"reading-comprehension","locale":"zh","title":"阅读理解：选出的答案必须得到篇章支持","description":"推导合法答案区间的分布、替代标注的损失与梯度，区分最佳区间选择和经过校准的可回答性判断。","kind":"concept","level":"intermediate","sources":["reading-rajpurkar-2016-squad-scoped","reading-rajpurkar-2018-unanswerable-scoped"],"version":1,"review":"written"}
+---
+
+<h2 id="intuition">答案在文章里，但哪一次提及回答了问题？</h2>
+
+看这句虚构材料：“Ada moved from Pine to Cedar.” 问“Ada搬到了哪里”，Pine和Cedar都像地名，但随便选一个地名并不够：读者必须分清出发地和目的地。如果问“Ada什么时候搬家”，材料又没有提供日期。编出一个合理日期，仍然没有篇章依据。
+
+机器阅读理解考查系统在给定上下文的条件下回答问题。任务可以要求抽取区间、选择选项或生成答案。本篇研究其中的抽取式阅读：返回篇章中一段连续文本，或者明确拒答。这个具体的输出约定便于检查答案边界和学习信号，并不覆盖所有理解任务。
+
+初版SQuAD给出篇章及其问题，把答案标为篇章中的区间。因此，“先找出相关文档”不属于该任务的输入约定。后来的无答案扩展加入看起来有合理候选、实际却没有受支持答案的问题，检验总要抽出一段文字的读者会怎样失败。[初版任务][squad] [无答案问题的构造][unanswerable]
+
+一个可用的基线是按问题要求的类型，返回匹配的命名实体。多个实体承担不同角色时，这个方法会出错；找不到受支持实体时，还需要拒答策略。可以先用“从哪里来”和“到哪里去”这样的成对问题测试，避免总体分数掩盖角色区分能力的缺口。
+
+<h2 id="theory">只对真正允许返回的答案做归一化</h2>
+
+设篇章有N个词元。以问题为条件的编码器可以产生起点分数a、终点分数b和无答案分数c。本篇程序从已经给定的分数开始，只实现输出层、损失和解码器，没有实现理解问题的编码器。限制答案最长为L个词元，候选集合为：
+
+$$
+\mathcal C=\{\mathrm{NULL}\}\cup\{(i,j):0\le i\le j<N,\ j-i+1\le L\}.
+$$
+
+词元区间包括两个端点。NULL表示拒答，不是文本里的一个词元。区间分数取两个端点分数之和，然后对所有合法候选归一化：
+
+$$
+s_{ij}=a_i+b_j,\quad s_{\mathrm{NULL}}=c,\qquad
+Z=\sum_{u\in\mathcal C}e^{s_u},\quad p_u=e^{s_u}/Z.
+$$
+
+计算log Z时先减去最大分数，可以避免不必要的指数溢出。这是限制在合法区间上的联合分布。分别归一化起点和终点会得到另一种分布：它可以给“终点在起点之前”或过长区间分配概率。单独取两个最大值，甚至可能返回非法区间。
+
+手算取a=log[1,4,1]、b=log[4,1,1]、c=log 2、L=2。按NULL、(0,0)、(0,1)、(1,1)、(1,2)、(2,2)的顺序，未归一化质量为[2,4,1,4,4,1]，因此Z=16。分别取最大值却得到起点1、终点0，是非法答案。独立端点分布有11/18的质量落在本例合法区间集合之外。在受限分布中，正确答案(1,1)的概率是4/16，损失为log 4。
+
+有时多个标注区间都可接受，例如同一个有依据的人名在篇章中出现了两次。设G为可接受候选集合，本例采用的目标为：
+
+$$
+\ell=-\log\sum_{g\in G}p_g
+=\log\sum_{u\in\mathcal C}e^{s_u}-\log\sum_{g\in G}e^{s_g}.
+$$
+
+这个目标奖励分配给任一可接受候选的总概率。把各标注的负对数概率分别计算后取平均，则会要求每个标注都获得概率。两种写法对应不同监督假设。G需要去重，不能让重复标注把同一个候选的质量乘大。本实现允许NULL单独作为无答案标签，拒绝把NULL与答案区间混在一起；存在歧义的标注需要另订明确约定。
+
+对两个log-sum-exp项求导，可以得到直接的梯度。定义q为只在可接受候选内重新归一化的分布：
+
+$$
+q_u=\frac{\mathbf1[u\in G]e^{s_u}}{\sum_{g\in G}e^{s_g}},\qquad
+\frac{\partial\ell}{\partial s_u}=p_u-q_u.
+$$
+
+多个候选区间共享起点或终点分数，因此端点梯度要累加所有相关区间的贡献：
+
+$$
+\frac{\partial\ell}{\partial a_i}=\sum_{j:(i,j)\in\mathcal C}(p_{ij}-q_{ij}),\quad
+\frac{\partial\ell}{\partial b_j}=\sum_{i:(i,j)\in\mathcal C}(p_{ij}-q_{ij}),\quad
+\frac{\partial\ell}{\partial c}=p_{\mathrm{NULL}}-q_{\mathrm{NULL}}.
+$$
+
+这些公式定义本篇的教学输出层，不冒充SQuAD原始基线训练目标的复现。可学习编码器能够经由分数计算接收这些梯度，但本例没有提供那部分模型和训练数据。
+
+预测时，解码器把最佳单个区间与NULL比较，使用选定的分差阈值t：
+
+$$
+\hat u=\arg\max_{u\in\mathcal C\setminus\{\mathrm{NULL}\}}s_u,\qquad
+\operatorname{return}(\hat u)\ \text{iff}\ s_{\hat u}>c+t.
+$$
+
+同分时拒答。这里比较的是一个区间和NULL。把全部区间概率相加后再与NULL比较，回答的是另一个决策问题。弱候选很多时，总概率可以很大，即使没有任何单一区间胜过NULL。分数经过softmax，并不意味着其中任何一种决策已经得到校准。
+
+<h2 id="implementation">运行输出层，检查它究竟返回了哪些字符</h2>
+
+下面是完整原创程序，使用Python 3.12和NumPy 1.26.4。分词遵循声明的Unicode正则表达式。字符证据采用Python字符串位置的半开区间，词元答案采用包含两个端点的区间；这些位置不是UTF-8字节偏移，也不是JavaScript的UTF-16码元偏移。
+
+```python
+"""Original joint span/NULL decoder and marginal-label loss with exact gradients.
+
+Endpoint logits are supplied teaching values, not predictions of a trained
+language encoder. Offsets count Python Unicode characters, not UTF-8 bytes.
+"""
+import json
+import math
+import re
+import numpy as np
+
+
+def tokenize(passage):
+    if not isinstance(passage,str) or len(passage)>10000:raise ValueError('Use a short passage')
+    return [dict(token=m.group(),start=m.start(),end=m.end()) for m in re.finditer(r'\w+|[^\w\s]',passage)]
+
+
+def distribution(start,end,null_score=0.,max_length=8):
+    a=np.asarray(start,dtype=float);b=np.asarray(end,dtype=float)
+    if a.ndim!=1 or b.shape!=a.shape or len(a)>64 or not np.isfinite(a).all() or not np.isfinite(b).all() or (abs(a)>100).any() or (abs(b)>100).any():raise ValueError('Use matching endpoint vectors, length0..64, finite logits within100')
+    if isinstance(null_score,bool) or not np.isscalar(null_score) or not np.isfinite(null_score) or abs(null_score)>100:raise ValueError('NULL score must be finite and within100')
+    if isinstance(max_length,bool) or not isinstance(max_length,int) or not 1<=max_length<=16:raise ValueError('Maximum span length must be1..16')
+    spans=[None]+[(i,j) for i in range(len(a)) for j in range(i,min(len(a),i+max_length))]
+    scores=np.array([float(null_score)]+[a[i]+b[j] for i,j in spans[1:]])
+    shifted=scores-scores.max();log_z=float(scores.max()+np.log(np.exp(shifted).sum()));log_p=scores-log_z
+    return dict(spans=spans,scores=scores,probabilities=np.exp(log_p),log_probabilities=log_p,log_partition=log_z)
+
+
+def loss_grad(start,end,null_score,gold,max_length=8):
+    d=distribution(start,end,null_score,max_length);accepted=[]
+    for item in gold:
+        if item is not None:
+            if not isinstance(item,(tuple,list)) or len(item)!=2 or any(isinstance(v,bool) or not isinstance(v,(int,np.integer)) for v in item):raise ValueError('Gold spans must be integer pairs or NULL')
+            item=tuple(item)
+        if item not in d['spans']:raise ValueError('Gold span violates order, passage or length constraint')
+        if item not in accepted:accepted.append(item)
+    if not accepted or (None in accepted and len(accepted)>1):raise ValueError('Supply at least one alternative span, or NULL alone')
+    ids=[d['spans'].index(item) for item in accepted];lp=d['log_probabilities'][ids]
+    log_gold=float(lp.max()+np.log(np.exp(lp-lp.max()).sum()))
+    ds=d['probabilities'].copy();ds[ids]-=np.exp(lp-log_gold)
+    ga=np.zeros(len(start));gb=np.zeros(len(end))
+    for value,span in zip(ds[1:],d['spans'][1:]):ga[span[0]]+=value;gb[span[1]]+=value
+    return dict(loss=-log_gold,start_gradient=ga,end_gradient=gb,null_gradient=float(ds[0]))
+
+
+def decode(passage,start,end,null_score=0.,max_length=8,threshold=0.):
+    tok=tokenize(passage)
+    if len(tok)!=len(start):raise ValueError('One endpoint logit per token is required')
+    if isinstance(threshold,bool) or not np.isscalar(threshold) or not np.isfinite(threshold) or abs(threshold)>100:raise ValueError('Use a finite threshold within100')
+    d=distribution(start,end,null_score,max_length)
+    if len(d['spans'])==1:return dict(answer=None,token_span=None,character_span=None,status='empty_passage',null_probability=1.)
+    best=1+int(np.argmax(d['scores'][1:]));span=d['spans'][best]
+    # Equal scores abstain. The margin is a policy setting, not calibration.
+    if d['scores'][best]<=null_score+threshold:
+        return dict(answer=None,token_span=None,character_span=None,status='abstained',null_probability=float(d['probabilities'][0]))
+    left=tok[span[0]]['start'];right=tok[span[1]]['end']
+    return dict(answer=passage[left:right],token_span=list(span),character_span=[left,right],status='answered',null_probability=float(d['probabilities'][0]),span_probability=float(d['probabilities'][best]))
+
+
+def demo():
+    a=np.log([1.,4.,1.]);b=np.log([4.,1.,1.]);d=distribution(a,b,math.log(2),max_length=2)
+    independent=np.outer(np.exp(a)/np.exp(a).sum(),np.exp(b)/np.exp(b).sum())
+    legal=sum(independent[i,j] for i,j in d['spans'][1:])
+    loss=loss_grad(a,b,math.log(2),[(1,1)],max_length=2)
+    passage='Ada moved from Pine to Cedar.';tok=tokenize(passage)
+    sa=np.zeros(len(tok));sb=sa.copy();sa[5]=sb[5]=3.
+    answer=decode(passage,sa,sb,max_length=3)
+    null=decode(passage,np.zeros(len(tok)),np.zeros(len(tok)),null_score=5.,max_length=3)
+    return dict(hand=dict(start=a.tolist(),end=b.tolist(),spans=d['spans'],probabilities=d['probabilities'].tolist(),
+        partition=math.exp(d['log_partition']),independent_argmax=[int(np.argmax(a)),int(np.argmax(b))],
+        independent_illegal_mass=float(1-legal),gold_loss=loss['loss'],
+        start_gradient=loss['start_gradient'].tolist(),end_gradient=loss['end_gradient'].tolist(),null_gradient=loss['null_gradient']),
+        passage=passage,tokens=tok,answer=answer,null_case=null,
+        conditions='Manually supplied endpoint scores; exact legal-span/NULL normalization and character evidence; no learned language-comprehension accuracy')
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+在虚构篇章中，手动把索引5（从0开始）的词元起点和终点分数都设为3，使Cedar占优。解码器返回词元区间[5,5]、字符区间[23,28]，区间概率约0.842785，NULL概率约0.002089。把所有端点分数设为0、NULL分数设为5，则会拒答；NULL概率约0.891835。这些结果说明解码器怎样处理给定分数，不代表程序会从问题中推断分数。
+
+独立检查枚举手算例子，在单一区间、替代区间和NULL三种监督下，对每个起点、终点及NULL参数做数值微分，并检查重复标签处理。还检查非ASCII篇章、精确字符位置、同分、空篇章、长度限制、分数边界，以及所有候选分数增加同一常量时的结果不变性。空篇章返回明确的空篇章状态。
+
+合法区间数量为O(NL)，构建和保存输出分布需要O(NL)。当前实现查找可接受候选时扫描候选列表，多标签另增加O(|G|NL)工作。程序限制N不超过64、L不超过16、分数绝对值不超过100。这些是教学边界，不是生产阅读器的上下文长度声明。改变最大长度，会改变归一化的候选集合，也可能把正确答案排除在外。
+
+<h2 id="limitations">区间得分只能检验理解能力的一部分</h2>
+
+抽取式输出不能直接表达篇章里没有写出的答案、需要计算的结果，或几段不连续信息的综合。那些任务需要另一种输出约定和评测。即使逐字抽取，也可能选错时间、人物或事件。返回字符位置便于检查这类错误，却不能自动阻止错误。
+
+初版SQuAD评测使用精确匹配和词元重合F1；对每道题，先在已有参考答案中取最佳匹配，再对问题取平均。实现这些指标时，要说明归一化规则：分词、标点和冠词处理都会影响结果。本程序没有实现完整官方评测器。[评测，第6.1节][squad]
+
+评测拒答时，把有答案和无答案样例分开。任何分差阈值都应在留出数据上调节，再报告回答覆盖与错误的取舍，不能重新用测试集调参。手工分数产生的softmax概率没有得到经验频率意义上的验证。重复答案字符串也需注意：字符串匹配可能接受了正确文字，但文字来自不支持该答案的那一次提及。
+
+<h2 id="exercises">检查答案约定</h2>
+
+1. 三词元手算例子中，两个独立softmax分布相乘，为什么不同于本篇区间分布？
+
+   <strong>答案：</strong>独立乘积分配质量给全部九个端点组合，包括终点在起点之前和过长的组合；非法质量共11/18。本篇分布排除那些组合，并加入NULL再归一化，总质量为16，(1,1)的概率为1/4。
+
+2. 两个可接受区间的概率各为0.2。替代标签损失是多少？分别计算损失再平均又是多少？
+
+   <strong>答案：</strong>边缘损失为−log 0.4，分别平均为−log 0.2。前者接受任一区间，后者分别推动两个区间的概率。重复记录一个标注，不能把它的概率0.2变成0.4。
+
+3. NULL分数为1，三个合法区间分数都为0。阈值为0时，本解码器回答吗？区间总质量超过NULL质量吗？
+
+   <strong>答案：</strong>拒答，因为最佳区间分数0没有超过1。但区间总质量为3，大于exp(1)，所以汇总可回答性规则会回答。两个规则处理不同的决策。
+
+4. 对“Ada搬到了哪里”，解码器返回子串Pine。字符偏移完全正确，能说明答案正确吗？
+
+   <strong>答案：</strong>不能。偏移只证明返回的是哪段文字。Pine是出发地，问题要求的是目的地Cedar。除了抽取区间完整性，还要检查问题与篇章的关系。
+
+<h2 id="research">从给定篇章到明确的无答案决策</h2>
+
+SQuAD给出了具体的篇章—区间任务和评测约定；其无答案扩展检验读者能否拒绝诱人但没有依据的候选。比较模型分数前，先读任务定义：加入无答案样例，改变了系统必须作出的决定。[SQuAD任务与评测][squad] [合理但没有依据的候选][unanswerable]
+
+本篇的合法区间分布、替代标签损失和小型解码器是原创教学设计，用来分开检查约束、梯度传播与拒答，无须下载语言模型。下一项实验可以加入可学习的、以问题为条件的分数，同时保留证据和评测约定。
+
+[squad]: https://aclanthology.org/D16-1264.pdf
+[unanswerable]: https://aclanthology.org/P18-2124.pdf

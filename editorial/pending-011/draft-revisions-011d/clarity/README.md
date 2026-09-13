@@ -1,0 +1,3 @@
+# 011d clarity revision after initial draft checks
+
+Single AI author review,2026-09-12. Preserve the four initial drafts here; original validation.json and schema/prose/mdx/literal reports bind those earlier versions. Clarify d<1 and the residual-bound step, per-word clipped ROUGE sum, scope the Maynez citation to its actually read source-support definitions, and state that this dense retriever scores/sorts all documents regardless of k. Programs, displayed equations, exercises and metadata are unchanged. New affected-topic validation-clarified and final syntax reports are required; no production content changed.

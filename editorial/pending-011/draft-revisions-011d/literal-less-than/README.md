@@ -1,0 +1,3 @@
+# Literal less-than syntax repair
+
+The clarification added literal 0≤d<1 to both summary drafts. MDX and literal AST checks rejected the less-than sign as a JSX opening (Unexpected character `1` before name, line28,column198 in the English body). Escape it as &lt; in prose; visible mathematics is unchanged. The two failing input drafts are preserved here. Programs, display equations, exercises, metadata and other six drafts unchanged. mdx-011d-final.txt/literal-011d-final.txt are incomplete failed-run output, not passes; syntax-011d-errors.json records the error. Require final2 syntax reports and summary validation-literal.json.
