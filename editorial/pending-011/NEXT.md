@@ -1,3 +1,19 @@
+# 011i两题研究与32项原型检查通过；下一步四篇双语正文
+
+2026-09-13。wav2vec（目录明确2.0）、hubert已有三PDF/一个官方模块页、固定fairseq提交七文件的限定核读，以及两个原创原型。preflight-011i内wav2vec2.py164行、hubert.py144行，各16项测试，共32项通过，两个JSON重新计算一致；checkpoint-011i-prototypes.json绑定当前代码、推导和来源。尚无本组MDX、图、候选/冻结，正式仍533主题/1066篇、音频10/25、第11批33/50。
+
+先读source-evidence-011i.md与preflight-011i/DERIVATIONS.md，缓存/private/tmp/aiwiki-speech-ssl-011i可复用。核心论文第3/4页及HuBERT第2/3页实际视觉核对；Robust论文只读摘要/引言开头与结论，不采用具体成绩，侧栏April2与内部October12日期冲突保留。fairseq固定3d262bb25690e4eb2e7d3c1309b1e9c406ca4b99（2025-09-30）与完整MIT已核；未执行上游代码/模型。PyTorch2.6 gumbel函数源码核对温度与直通定义。
+
+关键区别：wav2vec2 PDF式1温度排版按字面会抵消，应采用源码softmax((logits+Gumbel)/tau)；论文负熵和实现perplexity目标不逐点等价。无噪声code_perplexity不是带噪训练码字占用；hard直通不等于硬前向导数。HuBERT早期PDF式1/2缺负号，代码用最小化CE；类别嵌入并非教师聚类中心。dense CE与fixed NCE只在类别嵌入互异条件下对应；明确分区均值、label-rate比和空分区。
+
+原型只教有限数学：wav2vec2供给context/target，loss2.0768746823→.4643558174，不是遮盖编码器输出/联合训练；HuBERT用可见邻域均值和二维投影，loss1.9356025277→.7516308898，离线重聚类标签不变。中心差分、软/直通区分、标签置换、隐藏输入保护、空簇/空分区和重复负例等实际检查。首轮唯一字符串温度TypeError已按契约改ValueError，旧代码/输出保全revisions/temperature-type；不修改测试预期或数字。
+
+下一步写四篇完整原创中英正文/元数据，覆盖全方法并明确toy组件边界、假设与四类解释习题；写作时直接给英文引用前留空格。两题共享源码/基础，但要保持学习量化的对比任务与固定离线伪标签预测的独立区别。随后计算图、正式候选与完整出版；没有将研究或参考卡计入正文/200论文导读。
+
+上一组出版bab64222be49d65646f563fcfdd2dce6afab88f0已核实私有备份，准确SHA的CI列表为空；main仍892cf6c且待原明确答复，不绕过。复用4323预览，本轮纯研究/原型不重建、不新增用户标签。当前研究随本轮继续备份codex/radiance-fields。整版仍缺467主题/934正文、200实质论文导读、配套深化及最终验收，目标保持active。
+
+---
+
 # 011h五题完成本地出版验收：533主题/1066正文
 
 2026-09-13。speech-recognition、hmm-speech、ctc、rnnt、whisper新增10篇，30组公式/20组解释练习/20SVG/12来源；音频10/25，第11批33/50。111候选通过后冻结，最终3092算法、60Vitest、122文件类型、1066索引、1136HTML/3898公式及5完整双语E2E通过。具体范围见docs/research/011-speech-recognition-publication.md与publication-validation-011h.json。
