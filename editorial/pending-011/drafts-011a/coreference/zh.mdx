@@ -1,0 +1,262 @@
+---
+{"topic": "coreference", "locale": "zh", "title": "共指消解：哪些提及指向同一个实体？", "description": "推导先行词概率与边缘训练，检查分组反例，并比较三种评测指标。", "kind": "concept", "level": "intermediate", "sources": ["coref-lee-2017-scoped", "coref-pradhan-2014-scoring-scoped", "coref-author-3dd0a37"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">不同短语，可以指向同一个人</h2>
+
+在虚构片段 `Mina called Jo. The caller waited` 中，`Mina`和`the caller`指同一个人。这是两个“提及”（mention），即指向实体的文本区间。共指消解把指向同一实体的提及归到一组。识别人名是另一项任务；拼写相同也不足以证明共指，两个人完全可能同名。
+
+提及可以是代词、人名或较长的名词短语。实体相同与事物相关也有区别：`a car`和`its wheels`有关联，却不是同一个对象。代词的解释可能依赖说话者；`Every researcher checked her notes`中的约束代词，也不是简单地为某个固定的人命名。本文讨论文档内的实体同一性；更广义的照应和事件共指需要各自的标注约定。
+
+先行词模型让每个提及选择一个更早的提及，或选择虚拟项dummy；把选中的连接连起来，就得到实体分组。Lee等人的端到端模型把文本区间当候选，不另外提供一份已知提及列表。本文给定提及列表，以便看清推断、训练与评测。[任务与模型，§§3—4][lee]
+
+<h2 id="theory">先归一化连接，再看清它们构成的分组</h2>
+
+### 加入虚拟选项的分数
+
+按文本位置排列n个候选提及。对提及i，允许的先行词是更早的下标和虚拟项epsilon。虚拟项可能表示新实体，也可能表示该区间根本不是实体提及；单靠这条连接无法区分。本文程序保留全部给定提及，包括单例分组，不实现提及检测。
+
+Lee等人把当前提及分数、先行提及分数和配对分数相加；虚拟项固定得0分。最高真实连接得分大于0时胜过虚拟项；本文把虚拟项放在第一位，因此并列时选虚拟项。[打分架构][lee] [固定作者实现][code]
+
+$$
+s(i,j)=\begin{cases}0,&j=\epsilon,\\s_m(i)+s_m(j)+s_a(i,j),&j<i.\end{cases}
+$$
+
+对允许集合A_i，逐提及做softmax。固定由文档得到的分数后，这些分布在先行词配置上定义了归一化的联合分布：
+
+$$
+P(y_i=j\mid D)=\frac{e^{s(i,j)}}{\sum_{k\in A_i}e^{s(i,k)}},
+\qquad P(\mathbf y\mid D)=\prod_{i=0}^{n-1}P(y_i\mid D).
+$$
+
+这种分解是建模假设，不表示语言决策在现实中互不相关。只向更早提及连边可以防止环；连通分量恢复实体分组。逐行选择最高概率先行词，得到这个模型下最可能的连接森林。
+
+### 金标分组允许不止一个正确连接
+
+训练数据通常提供分组，而不是强制每个提及使用唯一先行词。令G_i为可用的、属于i金标组的更早提及；如果没有剩余正确先行词，或i不属于金标提及，就只允许虚拟项。损失累加正确集合概率的负对数：
+
+$$
+\mathcal L=-\sum_i\log\sum_{j\in G_i}P(y_i=j\mid D).
+$$
+
+计算时用两个log-sum-exp之差，避免先把极小概率相加后得到log0。固定作者代码实现了这个差，并对提及损失求和；剪枝和金标标签调用自定义算子，本文核读了调用位置，没有核读那些算子内部。[训练，§6][lee] [损失实现][code]
+
+对真实或虚拟选项的logit，导数减去一个只在正确选项上归一化的分布。自由提及分数要累加所有涉及该提及的真实连接梯度；虚拟项分数保持固定。
+
+$$
+\frac{\partial\mathcal L}{\partial s(i,j)}=p_{ij}-\mathbf1[j\in G_i]\frac{p_{ij}}{\sum_{k\in G_i}p_{ik}}.
+$$
+
+同一实体有三个提及，全部分数为0时，第二个提及给正确先行词的概率为1/2；第三个提及给两个正确先行词的总概率为2/3。总损失是log3。若强行只指定第三个提及的一个正确先行词，损失会变成log6，训练目标也随之改变。
+
+### 最佳森林未必对应最可能的分组
+
+设提及1选择虚拟项的概率为0.45，选择提及0的概率为0.55；提及2选择虚拟项/提及0/提及1的概率为0.4/0.3/0.3。提及0只有虚拟项。
+
+最高概率森林让1连接0，2单独成组，概率为0.55×0.4=0.22。但三个提及全归一组，可以由两种森林实现，总概率为0.55×(0.3+0.3)=0.33。把等价森林的概率相加后，优化对象发生了变化：
+
+$$
+P(C\mid D)=\sum_{\mathbf y:\,\operatorname{clusters}(\mathbf y)=C}P(\mathbf y\mid D),
+\qquad \operatorname{clusters}(\arg\max_{\mathbf y}P(\mathbf y))\ne\arg\max_C P(C)\ \text{in general}.
+$$
+
+这是本文原创的小反例，不是在指认原论文出错。程序返回最佳森林的分组，并没有优化一个分组的边缘概率。
+
+<h2 id="implementation">拟合分数，检查每次选择</h2>
+
+使用Python3.12与NumPy1.26运行完整代码。四个给定提及的虚构金标组号为[0,1,0,1]。程序直接优化提及与配对的标量分数，没有通过API隐藏文本编码器、提及检测器或预训练模型。50步线搜索把这个固定例子的总损失从3.178054降到0.051008，并得到[0,2]和[1,3]两组。这是分数拟合，不是语言泛化能力的证据。
+
+```python
+"""Original antecedent-score teaching model and explicitly scoped partition metrics."""
+import json,math
+import numpy as np
+
+
+def validate(mentions,pairs):
+    m=np.asarray(mentions,dtype=float);p=np.asarray(pairs,dtype=float)
+    if m.ndim!=1 or len(m)>80 or p.shape!=(len(m),len(m)):
+        raise ValueError('at most80 mentions and a square pair matrix required')
+    if not np.isfinite(m).all() or not np.isfinite(p).all() or np.any(np.abs(m)>1e100) or np.any(np.abs(p)>1e100):
+        raise ValueError('finite bounded scores required')
+    return m,p
+
+
+def distribution(mentions,pairs,allowed=None):
+    m,p=validate(mentions,pairs);n=len(m)
+    if allowed is None: allowed=np.tril(np.ones((n,n),dtype=bool),-1)
+    allowed=np.asarray(allowed)
+    if allowed.shape!=(n,n) or allowed.dtype!=bool or np.any(np.triu(allowed)):
+        raise ValueError('boolean mask may allow earlier mentions only')
+    rows=[]
+    for i in range(n):
+        js=[-1]+[j for j in range(i) if allowed[i,j]]
+        scores=np.array([0.]+[m[i]+m[j]+p[i,j] for j in js[1:]])
+        shifted=scores-np.max(scores);log_norm=math.log(float(np.exp(shifted).sum()))
+        log_probs=shifted-log_norm
+        rows.append({'antecedents':js,'scores':scores.tolist(),'log_probabilities':log_probs.tolist(),
+                     'probabilities':np.exp(log_probs).tolist()})
+    return rows
+
+
+def clusters(antecedents):
+    roots=[];groups={}
+    for i,j in enumerate(antecedents):
+        if type(j) is not int or not -1<=j<i:raise ValueError('antecedents must precede mentions')
+        root=i if j==-1 else roots[j];roots.append(root);groups.setdefault(root,[]).append(i)
+    return list(groups.values())
+
+
+def decode(mentions,pairs,allowed=None):
+    rows=distribution(mentions,pairs,allowed)
+    links=[r['antecedents'][int(np.argmax(r['probabilities']))] for r in rows]
+    log_probability=sum(r['log_probabilities'][r['antecedents'].index(j)] for r,j in zip(rows,links))
+    return {'antecedents':links,'clusters':clusters(links),'log_probability':log_probability,'rows':rows}
+
+
+def loss_gradient(mentions,pairs,gold,allowed=None):
+    m,p=validate(mentions,pairs);rows=distribution(m,p,allowed)
+    if len(gold)!=len(m) or any(x is not None and (type(x) is not int or x<0) for x in gold):
+        raise ValueError('gold labels must be nonnegative integers or None')
+    gm=np.zeros_like(m);gp=np.zeros_like(p);loss=0.
+    for i,row in enumerate(rows):
+        ids=row['antecedents'];correct=[k for k,j in enumerate(ids) if j>=0 and gold[i] is not None and gold[j]==gold[i]]
+        if not correct:correct=[0]
+        logs=np.asarray(row['log_probabilities']);gold_logs=logs[correct]
+        center=float(np.max(gold_logs));log_mass=center+math.log(float(np.exp(gold_logs-center).sum()));loss-=log_mass
+        residual=np.asarray(row['probabilities']);residual[correct]-=np.exp(gold_logs-log_mass)
+        for k,j in enumerate(ids):
+            if j>=0:gm[i]+=residual[k];gm[j]+=residual[k];gp[i,j]+=residual[k]
+    return loss,gm,gp
+
+
+def partition(values):
+    result=[];seen=set()
+    for group in values:
+        if not group or any(not isinstance(x,str) or not x for x in group):raise ValueError('nonempty string mentions required')
+        current=set(group)
+        if len(current)!=len(group) or seen&current:raise ValueError('mentions must occur exactly once per partition')
+        result.append(current);seen|=current
+    return result
+
+
+def measures(key,response):
+    k,r=partition(key),partition(response)
+    # Exact maximum-weight bipartite matching by bitmask DP, for small examples.
+    if min(len(k),len(r))>10 or max(len(k),len(r))>100:raise ValueError('teaching alignment limit')
+    def ratio(a,b):return a/b if b else 0.
+    def prf(precision,recall):return {'precision':precision,'recall':recall,'f1':ratio(2*precision*recall,precision+recall)}
+    def muc(left,right):
+        num=den=0;covered=set().union(*right) if right else set()
+        for group in left:
+            parts=sum(bool(group&other) for other in right)+len(group-covered)
+            num+=len(group)-parts;den+=len(group)-1
+        return ratio(num,den)
+    def b3(left,right):
+        return ratio(sum(len(a&b)**2/len(a) for a in left for b in right),sum(map(len,left)))
+    small,large=(k,r) if len(k)<=len(r) else (r,k);dp={0:0.}
+    for a in large:
+        nxt=dict(dp)
+        for mask,value in dp.items():
+            for j,b in enumerate(small):
+                if not mask&(1<<j):
+                    target=mask|(1<<j);score=value+2*len(a&b)/(len(a)+len(b));nxt[target]=max(nxt.get(target,0.),score)
+        dp=nxt
+    alignment=max(dp.values());muc_result=prf(muc(r,k),muc(k,r));b3_result=prf(b3(r,k),b3(k,r));ceaf=prf(ratio(alignment,len(r)),ratio(alignment,len(k)))
+    return {'muc':muc_result,'b3':b3_result,'ceaf_e':ceaf,'mean_f1':sum(x['f1'] for x in [muc_result,b3_result,ceaf])/3,
+            'policy':'Score supplied partitions including singletons; missing/spurious mentions retained; zero denominators map to0. Not an official CoNLL file scorer.'}
+
+
+def fit(mentions,pairs,gold,steps=50):
+    m,p=validate(mentions,pairs);m=m.copy();p=p.copy();trace=[]
+    if type(steps) is not int or not 0<=steps<=1000:raise ValueError('steps must be0..1000')
+    for step in range(steps+1):
+        loss,gm,gp=loss_gradient(m,p,gold);trace.append(loss)
+        if step==steps:break
+        rate=1.
+        for _ in range(40):
+            new_m=m-rate*gm;new_p=p-rate*gp;new,_,_=loss_gradient(new_m,new_p,gold)
+            if new<=loss-1e-4*rate*float(gm@gm+np.sum(gp*gp)):m,p=new_m,new_p;break
+            rate*=.5
+        else:raise ArithmeticError('line search did not accept a step')
+    return m,p,trace
+
+
+def demo():
+    m=np.zeros(4);p=np.zeros((4,4));gold=[0,1,0,1]
+    trained_m,trained_p,trace=fit(m,p,gold)
+    counter=np.zeros((3,3));counter[1,0]=math.log(11/9);counter[2,:2]=math.log(3/4)
+    return {'initial':decode(m,p),'trained':decode(trained_m,trained_p),'gold':gold,'loss_trace':trace,
+            'mention_scores':trained_m.tolist(),'pair_scores':trained_p.tolist(),'map_forest_counterexample':decode(np.zeros(3),counter),
+            'split_example':measures([['a','b','c']],[['a','b'],['c']]),
+            'missing_spurious_example':measures([['a','b','c'],['d','e','f','g']],[['a','b'],['c','d'],['f','g','h','i']]),
+            'scope':'Fixed ordered mentions; optimize scalar mention/pair scores, not a trained text encoder, mention detector, or corpus benchmark.'}
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+程序输出全部先行词概率、连接、分组、损失与三种评测指标。除原创训练例以外，它还复核Pradhan等人包含漏检/多检提及的小型评分例。[评测算例，§4][scoring]
+
+给定n个提及，构造全部配对分布需要O(n²)时间，分数与概率占O(n²)空间；梯度访问每条允许连接。根据更早的根恢复分组，在字典操作的平均成本下需要O(n)时间。这些口径不含文本编码器：原始全区间模型对T个词元可能有O(T²)个区间和O(T⁴)个配对，因此需要限制区间宽度、剪枝提及并限制先行词数量。[推断，§5][lee]
+
+本文CEAF匹配器对小算例求精确解。若两边分别有a、b个实体，记k=min(a,b)、l=max(a,b)，位掩码匹配需要O(lk2^k)时间和O(2^k)状态空间；集合求交另有依赖提及数量的成本。代码限制k不超过10、l不超过100。较大评测应换用可扩展的指派算法。
+
+<h2 id="limitations">先决定评测器允许忘掉什么</h2>
+
+在给定金标提及上分组良好，可能掩盖糟糕的提及检测。应该保留漏检与多检，而不是悄悄向另一边补入匹配提及。Pradhan等人解释了不同提及处理为何改变已报告分数。本文直接评测传入的分组，保留单例，零分母记0；它不是官方CoNLL文件评分器。[评测约定与算例][scoring]
+
+令K为金标实体集合，R为预测实体集合。对金标实体K_i，p(K_i)计数它与各预测实体的非空交集，并把每个漏检提及另算一份。MUC召回率衡量需要保留的连接有多少仍然连通；精确率交换金标和预测：
+
+$$
+R_{\rm MUC}=\frac{\sum_i(|K_i|-|p(K_i)|)}{\sum_i(|K_i|-1)}.
+$$
+
+B³在提及层面计分。保持漏检提及确实缺失时，召回率为：
+
+$$
+R_{B^3}=\frac{\sum_i\sum_j |K_i\cap R_j|^2/|K_i|}{\sum_i|K_i|}.
+$$
+
+精确率交换K与R。实体版CEAF要求每个实体至多与另一侧一个实体对齐。定义相似度phi，在一对一的部分对齐pi中寻找最大总分：
+
+$$
+\phi(K_i,R_j)=\frac{2|K_i\cap R_j|}{|K_i|+|R_j|},\qquad
+A=\max_{\pi}\sum_{(i,j)\in\pi}\phi(K_i,R_j),\qquad R_{\rm CEAF_e}=\frac A{|K|},\quad P_{\rm CEAF_e}=\frac A{|R|}.
+$$
+
+每种指标都按2PR/(P+R)计算F1，并遵守声明的零值政策。CoNLL式算术平均组合的是三个F1，不是先平均精确率和召回率再算F1。仅仅公式相同，还不能保证基准结果可比。[指标定义][scoring] [原论文表1说明][lee]
+
+$$
+F_{\rm mean}=\frac{F_{\rm MUC}+F_{B^3}+F_{\rm CEAF_e}}3.
+$$
+
+歧义名字、领域与语言变化、被剪掉的远距离先行词、引述和说话者切换，以及不一致的实体定义，仍然可能导致错误。一套标注政策下的高分，不能解决所有解释问题。
+
+<h2 id="exercises">沿着连接推演，再质疑分数</h2>
+
+1. `a car`和`its wheels`应该属于同一个实体组吗？选择虚拟项能证明一个区间不是提及吗？
+
+<strong>答案：</strong>两者都不能。车轮与汽车相关，但不是同一个对象；虚拟项也可以开始一个新实体，区分错误提及还需要额外政策。
+
+2. 三个提及属于同一实体，全部logit为0。边缘损失为何是log3而非log6？第三行真实logit的导数是多少？
+
+<strong>答案：</strong>正确集合的概率依次为1、1/2、2/3，乘积是1/3。若强制最后一项只选一个先行词，才会变成1/6。两个真实导数各为1/3−1/2=−1/6；任一正确连接都允许。
+
+3. 使用0.45/0.55与0.4/0.3/0.3的例子。逐行argmax能恢复概率最高的实体分组吗？
+
+<strong>答案：</strong>它返回{0,1},{2}，最佳森林概率为0.22；单组{0,1,2}累加两种森林后有0.33。枚举全部六种配置，可以同时核对归一化和这个次序反转。
+
+4. 金标为{a,b,c}，预测为{a,b},{c}。按本文政策，三个F1各是多少？
+
+<strong>答案：</strong>MUC的精确率为1、召回率为1/2，F1=2/3。B³的精确率为1、召回率为5/9，F1=5/7。CEAF_e把金标实体对齐到{a,b}，相似度为4/5，精确率为2/5、召回率为4/5，F1=8/15。三者对拆分的惩罚不同，不能互相通用替代。
+
+<h2 id="research">架构与评测政策，要分别看清</h2>
+
+Lee等人的2017年系统结合上下文边界和注意力区间中心词来学习区间表示，再剪枝并给先行词打分；固定作者代码把这些因素接到边缘化损失上。本文程序只抽出这层决策，不复现字符CNN、双向LSTM、区间选择或论文训练实验。[模型与训练][lee] [固定实现][code]
+
+Pradhan等人的2014年评测论文说明了另一个问题：指标名称相同，不保证提及处理相同。应保留带版本的评分规则，并说明提及是否由系统预测。[评测参考][scoring]
+
+[命名实体识别](/zh/wiki/named-entity-recognition/)讨论带类型区间的检测，[上下文表示](/zh/wiki/contextual-embeddings/)讨论表示方法。[实体链接](/zh/catalogue/?q=entity-linking)把提及映射到知识库身份；文档内共指即使没有这种标识符，也可以把提及归组。[语义角色主题](/zh/catalogue/?q=semantic-role-labeling)分配的是相对于谓词的角色，与实体同一性是不同关系。
+
+[lee]: https://aclanthology.org/D17-1018.pdf
+[scoring]: https://aclanthology.org/P14-2006.pdf
+[code]: https://github.com/kentonl/e2e-coref/blob/3dd0a370e47b629c2cb6a6cfdfe722bfac985ce6/coref_model.py
