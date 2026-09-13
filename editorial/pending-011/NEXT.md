@@ -1,3 +1,21 @@
+# 011k两题研究和32原型检查完成；下一步四篇双语正文
+
+2026-09-13。speech-enhancement与source-separation完成五原PDF及RNNoise/Asteroid固定版本的限定核读，两个原创程序和32检查、两个输出复算通过；checkpoint-011k-prototypes.json绑定精确输入。正式仍538主题/1076正文、音频15/25、第11批38/50。没有011k MDX、图、候选或冻结，不计出版/论文导读。
+
+先读source-evidence-011k.md与preflight-011k/DERIVATIONS.md。缓存/private/tmp/aiwiki-enhancement-separation-011k有五PDF/layout、README/许可、四源码；已实际看Boll p2、RNNoise p2、SI-SDR p2、ConvTasNet p2、uPIT p3。不要重抓。RNNoise70f1d256（2025-02-22，三条款BSD），Asteroid fce87469（2026-05-13，MIT）；实际读取范围记录明确，未执行上游。
+
+重点差异：Boll幅度相减不等于功率相减；带比sqrt(Es/Ey)在相干消干涉下可>1，程序显式原比/裁剪；ConvTasNet v3 xU式与N×L维度不符，正文行向量用xU转置；去均值去DC而非创造尺度不变；uPIT v1实际PDF题名与最新页面不同，分母Y_s按定义改用混合Y；Asteroid PIT注释<3与代码<=3不一致，以实际分支为准。不要把教学代码称为RNNoise或Conv-TasNet复现。
+
+enhancement.py以离线sine窗STFT+平方窗归一化恢复波形，单独噪声校准只含完整帧，三种增益/谱底/保持规则；幅度3/噪声2给1/3、sqrt5/3、5/9。512点合成不同频率双音从MSE.08降到各<.001，但错误噪声校准仍.079975792；Wiener最优证明限定不相关零均值线性类。整数增益输入在测试前加float转换防溢出，现有输出复算相同。
+
+separation.py是真正训练K×4权重的整段Fourier/softmax掩码小模型，对同一个128点双纯音拟合200步，波形MSE.065→.001419614735，不代表新音频泛化。Parseval奇偶端点权、稳定全局PIT排列下梯度、尺度/静音/正交SI-SDR和无声定义已独立检查。相干源[1,-1.5]的PSM[-2,3]；中途换轨整段PIT1而独立分段0，说明评价约束。默认去均值、极小值和退化None政策明确不同于Asteroid加EPS。
+
+下一步四篇完整原创中英稿、每题至少4解释练习及元数据；来源建议Boll/RNNoise/共享SI-SDR/固定RNNoise和uPIT/ConvTasNet/共享SI-SDR/固定Asteroid，同一论文去重且note如实合并已读范围。保留既有STFT先修链接，增强/分离各自独立任务与失效边界，不重复分离标注。之后8计算SVG、候选和正式出版；不要重跑011j已应用插图器/出版器。
+
+上组已私有备份d51795134fe977e9f74070d629e5e55234110043，远端PRIVATE/exact head已核、准确CI为空；main892cf6c仍待原明确答复，不重试。4323/PID77224复用，无新标签；纯研究/原型无需重建整站。当前仍缺462主题/924正文、200实质论文导读及配套深化和整版验收，goal保持active。
+
+---
+
 # 011j三题出版验收通过：538主题/1076正文；下一组增强与分离
 
 2026-09-13。speaker-recognition、speaker-diarization、voice-activity-detection新增六篇、22公式对、12解释习题对、11来源、12SVG和3原创程序；音频15/25、批次38/50。82项真实候选通过后冻结18payload，最终3231算法（3194+37）、60Vitest、126文件类型零错误/警告、1076索引、1146HTML/3974公式及3双语E2E31.7秒通过。六代表首屏和三嵌入图实际查看；详情docs/research/011-speaker-vad-publication.md、publication-validation-011j.json及其证据目录。
