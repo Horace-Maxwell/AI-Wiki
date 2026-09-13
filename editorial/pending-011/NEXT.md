@@ -1,3 +1,15 @@
+# 011b研究已起步；011a私有备份完成
+
+下一步读source-evidence-011b.md及两份下载清单，复用缓存/private/tmp/aiwiki-topic-models-011b。已限定核读LDA生成过程、Griffiths积分Gibbs与标签交换、pLSA标准EM、具名Chang2009词/主题干扰任务。首次Chang链接是匿名初稿，另取2009a具名版；不要混作正式来源。Blei2012仅下载定位，Hofmann公式仍需原PDF视觉核对及fold-in补读。下一步写topic-models与latent-dirichlet-allocation两独立原型并穷举检查，尚未有本组代码/正文/图，不增加数量。不要再次抓取已缓存论文。
+
+---
+
+# 011a私有备份回执：7b3161c；下一组主题模型/LDA
+
+六题正式源码和本地验收已推送现有private分支codex/radiance-fields：7b3161c209403db922eb7196b22d9be960d94733。main仍892cf6c；自动审批拒绝直接更新默认分支（认为超出现有明确私有备份授权），已异步向用户询问main授权，不能绕过或把未回复当批准。工作分支和内容建设不受影响。详情delivery-011a.json。原预览4323已确认新页面200，PID77224；没有新建标签。旧CI失败终态不再查。下一组从topic-models/latent-dirichlet-allocation共同研究开始。
+
+---
+
 # 011a：六题正式出版，506主题/1,012正文；转义纠错已保全
 
 2026-09-12。新增semantic-role-labeling/coreference/information-extraction/relation-extraction/sentiment-analysis/text-classification，12篇、37组公式、24解释练习、13去重来源、24张计算图。第11批6/50。原型82、插图稿118、正式候选141、全算法2489、Vitest60、最终108文件类型与6完整双语E2E通过；1,012页索引、1,082HTML/3,568公式链接检查通过。详情见docs/research/011-language-tasks-publication.md和本批publication-validation-011a.json。单AI作者技术检查，不是独立人工评审。
