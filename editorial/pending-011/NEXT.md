@@ -1,3 +1,11 @@
+# 011b两题四稿完成；45项正文检查通过，下一步计算图
+
+2026-09-12。topic-models与latent-dirichlet-allocation四篇完整双语稿在drafts-011b：15组公式、8解释练习、2完整原创程序、4去重Source（Blei2003共享）。原型33项、MDX直接执行45项及schema/KaTeX/literal-prose AST/别名/套话扫描通过；报告与精确输入SHA见checkpoint-011b-drafts.json。topic-models的初次相关ID失败和原元数据保留，当前报告validation-corrected.json；LDA用validation.json。没有本组图、冻结、生产登记，正式仍506题/1,012篇。
+
+下一步从真实MDX生成两题计算图：pLSA手算责任/更新、混合词分布/目标困惑度；LDA移除计数9/11对错误25/28、精确/采样预测、标签交换.82对.5及非单调联合轨迹。之后数字/几何与独立浏览器检查，插图稿更新检查，隔离正式候选通过才冻结。不要重新写全文、再抓已缓存来源或重跑已出版011a生成器。预览沿用4323；main授权仍待用户回答，禁止绕过默认分支自动审批拦截，仅工作分支私有备份。
+
+---
+
 # 011b研究已起步；011a私有备份完成
 
 下一步读source-evidence-011b.md及两份下载清单，复用缓存/private/tmp/aiwiki-topic-models-011b。已限定核读LDA生成过程、Griffiths积分Gibbs与标签交换、pLSA标准EM、具名Chang2009词/主题干扰任务。首次Chang链接是匿名初稿，另取2009a具名版；不要混作正式来源。Blei2012仅下载定位，Hofmann公式仍需原PDF视觉核对及fold-in补读。下一步写topic-models与latent-dirichlet-allocation两独立原型并穷举检查，尚未有本组代码/正文/图，不增加数量。不要再次抓取已缓存论文。
