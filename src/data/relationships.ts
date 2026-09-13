@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "chinese-nlp": ["tokenization", "text-normalization", "bernoulli-binomial"],
+  "language-evaluation": ["precision-recall", "bootstrap", "expectation-variance"],
+  "computational-pragmatics": ["bayes-theorem", "softmax", "semantic-parsing"],
+
   "dialogue-systems": ["markov-decision-processes", "bayes-theorem"],
   "semantic-parsing": ["first-order-logic", "softmax", "cross-entropy"],
   "multilingual-nlp": ["svd", "orthogonal-matrices", "word2vec"],
@@ -532,6 +536,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["chinese-nlp", "language-evaluation"],
+  ["chinese-nlp", "multilingual-nlp"],
+  ["chinese-nlp", "named-entity-recognition"],
+  ["language-evaluation", "text-summarization"],
+  ["computational-pragmatics", "dialogue-systems"],
+  ["computational-pragmatics", "natural-language-inference"],
+  ["computational-pragmatics", "language-evaluation"],
+
   ["dialogue-systems", "semantic-parsing"],
   ["dialogue-systems", "question-answering"],
   ["semantic-parsing", "natural-language-inference"],

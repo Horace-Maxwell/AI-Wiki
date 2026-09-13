@@ -1,3 +1,17 @@
+# 011f三题正式出版：523主题/1,046正文，NLP卷40/40
+
+2026-09-13。chinese-nlp、language-evaluation、computational-pragmatics正式新增3题6篇，18组公式、12组解释练习、3个程序、10项来源和12张计算SVG。第11批23/50，NLP卷40/40。68项候选通关后冻结；2,870算法、60Vitest、118文件类型零错误/警告；1,046索引、1,116HTML/3,778公式及3完整双语E2E（39.3秒）通过。见publication-validation-011f.json和docs/research/011-language-finale-publication.md。
+
+6,242旧文件/137恢复payload、520指南/审校和497别名对象保全，33候选/18冻结对应。所有原草稿/推导排序成本纠正保留；当前生产正文等于已检插图稿。publish-language-finale-011f.py和insert-language-finale-figures.py已应用，不可重跑。当前稿检查-integrated，正式验收publication-evidence-011f；旧written报告仅代表对应旧SHA。
+
+实际查看6张独立图、6张最终正文和2张嵌入图；18独立图harness与3完整页面流程范围分开，复制回调用替身。单AI作者，不是人工独立审校，也没有真实语言/真人实验复现。原4323/PID77224工作目录核实，新中文页面200，无新增用户标签；最终E2E使用独占4325。
+
+下一步进入音频：audio-signals、sampling-aliasing、stft、mel-spectrograms、mfcc。少量网页发现线索在discovery-011g.md，SciPy固定版本只读参数片段，其余待核读；尚无新音频缓存、原型、稿件或图，不计进度。按信号单位/采样/时间频率/听觉滤组/倒谱各自问题研究，共享来源与原始数值基线，避免重复实现换名。完成这些之后接ASR、HMM、CTC等。
+
+仅备份private codex/radiance-fields，main仍待原明确答复，不能绕过限制或轮询旧失败CI。整版仍缺477主题/954正文、200实质论文导读、配套深化和全部整版验收。
+
+---
+
 # 011f三题六篇完整双语稿通过；下一步计算图与正式候选
 
 2026-09-13。chinese-nlp、language-evaluation、computational-pragmatics六篇完整稿在drafts-011f，18组对应显示公式、12组解释练习、3个完整程序、10项限定来源。54项直接MDX检查、真实schema、MDX/KaTeX、literal AST、别名与文案检查通过；checkpoint-011f-drafts.json绑定当前输入。尚无本组图、正式候选、冻结或出版，正式仍520主题/1,040篇，第11批20/50，NLP卷37/40。
