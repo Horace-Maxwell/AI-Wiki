@@ -1,3 +1,19 @@
+# 011d四个原创原型与限定研究完成；下一步四题双语稿
+
+2026-09-12。text-summarization、question-answering、reading-comprehension、natural-language-inference的原型在preflight-011d（模块名summarization/question_answering/reading_comprehension/nli），42项检查和四份固定JSON复算通过，checkpoint-011d-prototypes.json绑定当前输入。尚无本组正文/图/冻结/正式登记；正式仍512题/1,024篇，第11批12/50。
+
+先读source-evidence-011d.md和preflight-011d/DERIVATIONS.md。8篇原论文缓存/private/tmp/aiwiki-nlp-tasks-011d，source-downloads-011d.json含指纹；实际视觉核读TextRank第2页、Maynez第3页、HANS第2页。其余只使用记录的限定文本范围，不把全文下载当全文核读。TextRank渲染Type3字形警告但公式可读。Maynez正确正式URL为2020.acl-main.173；最初旧式P20-1083网页内部错误未采用。无需重抓。
+
+官方DrQA/HANS的固定提交README/许可也已读，github-sources-011d.json留证据：DrQA软件BSD、当前archived，不能据此推断数据/权重许可；HANS MIT且评测合并neutral/contradiction为non-entailment。只参考结构和诊断组织，没有复制执行上游代码或下载其数据/模型。scripts/cache-research-pdfs.py为显式清单缓存工具，成功提取后才落文本，失败不留下可复用的半截提取；下载状态不代表事实核验。
+
+四原型分别是：Jaccard句图/规范随机游走/贪心冗余/单参考ROUGE-1（11检查）；TF-IDF+严格位置事实语法/来源字符证据与冲突拒答（11）；给定logits的合法span+NULL/替代标注边缘损失和全参数梯度（10）；固定有限域逻辑式枚举与词重合捷径反例（10）。摘要否定删除F1=12/13；问答k1支持召回.5、k2为1；阅读手算Z=16、独立端点非法质量11/18；推断默认256世界。这些都不是语言语料性能。
+
+正文必须解释教学组件与完整任务的边界：阅读分数手工给定，不能冒称训练语言编码器；NLI输入逻辑式手工提供，不是自动NL解析或无限域证明；摘要Jaccard/冗余选择是自定变体，不是原TextRank权重复现；问答读者仅限定语法，不冒充DrQA。之后再做双语元数据、MDX/代码/公式检查、计算图和正式候选。
+
+前次四题出版已备份private工作分支codex/radiance-fields至6cddc6f975b14ce35d2b43181f770fa6499557cf，回执delivery-011c.json。main限制仍待明确答复；继续工作分支备份，不绕过或轮询旧失败CI。生产正文、旧冻结/图/纠错未改变；本轮无需重建或新增预览标签。所有已应用出版器禁止重跑。
+
+---
+
 # 011c四题正式出版：512主题/1,024正文；下一组摘要与问答
 
 2026-09-12。machine-translation、seq2seq、teacher-forcing、exposure-bias四题八篇正式登记，24组公式、16解释练习、6去重来源、16计算SVG，第11批12/50。85项正式候选、2,631算法、60Vitest、112文件类型和4完整双语E2E通过；1,024页索引、1,094HTML/3,646公式链接检查通过。实际查看八张最终正文截图与两张嵌入图。publication-validation-011c.json、quality-review-011c.json、preservation-011c-publication.json及docs/research/011-sequence-publication.md记录范围；单AI作者，不是独立人工审校。
