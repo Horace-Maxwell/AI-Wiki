@@ -1,0 +1,244 @@
+---
+{"topic": "speaker-diarization", "locale": "zh", "title": "说话人分离标注：谁在何时说话，错误怎样计数", "description": "从局部嵌入连接全局标签，在明确重叠与边界缓冲约定下积分漏检、误报和混淆。", "kind": "concept", "level": "intermediate", "sources": ["diarization-pyannote21-2023-scoped", "diarization-metrics-349f26-scoped", "diarization-identification-349f26-scoped", "diarization-mapping-349f26-scoped", "diarization-uem-349f26-scoped"], "version": 1, "review": "checked", "reviewedAt": "2026-09-13", "reviewMethod": "Single AI author checked the scoped pyannote2.1 pipeline and fixed metrics code: crop/collar/overlap policies precede one global mapping, speaker-time denominator, missed/false/confused durations and explicit zero-reference policy. Six paired equations and four explained exercises. Tiny exact permutation mapping and average-cosine clustering differ from Hungarian optimization and paper centroid linkage; no source separation or real speaker identity claims.", "reviewRecord": "speaker-diarization"}
+---
+
+<h2 id="intuition">谁在何时说话，包括互相打断的时候？</h2>
+
+设想一段两人会议录音：前一个人还没说完，另一个人已经开口。转写可能恢复了词句，却不会自动告诉你每段时间属于谁。说话人分离标注（speaker diarization）给出的就是这种时间标注：A在这里说话，B在那里说话，有时两人同时说话。
+
+标签可以是匿名的。“说话人0”不必对应某个已知人物，也不必等于另一段录音中的“说话人0”。这种标注还不会把混合录音拆成干净音轨，那属于音源分离。本篇讨论的是如何在时间上分配一致的说话人标签，以及怎样评价分配结果。
+
+难点不只是检测变化。相距很远的两次发言可能来自同一个人，两个人可能重叠说话，总人数也可能未知。下面先说明局部声音证据怎样变成全局标签，再对一个虚构的六秒例子计分，看评价协议为什么会改变报告的错误率。
+
+<figure data-speaker-vad-figure="speaker-diarization">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/audio/speaker-diarization/zh-mobile.svg" />
+    <img src="/examples/audio/speaker-diarization/zh.svg" alt="时间区间决定交叠矩阵与全局说话人映射。边界容忍及重叠策略会改变评分分母；图中比较的是协议，不是模型。" width="640" height="1123.0" loading="lazy" />
+  </picture>
+  <figcaption>时间区间决定交叠矩阵与全局说话人映射。边界容忍及重叠策略会改变评分分母；图中比较的是协议，不是模型。</figcaption>
+</figure>
+
+<h2 id="theory">局部证据需要全局归属</h2>
+
+### 流程中有几种不同的判断
+
+模块化系统估计语音活动或局部说话人活动，提取说话人表示，把相容表示聚为一组，再重建时间线。每一步都可能出错：漏掉语音、嵌入混进两个人的声音、错误合并或边界错误。pyannote.audio 2.1论文结合局部神经分段、局部说话人嵌入、全局凝聚聚类和最终聚合；不同窗口中的局部说话人编号不保证一致。[流程原理][pipeline]
+
+该论文的重叠窗口用于估计局部活动。提取某个说话人嵌入时，选择他活跃、其他局部说话人不活跃的区域，减少重叠声音的污染；这仍依赖局部分段正确。最终聚合结合已聚类的局部活动与人数估计，形成时间线。这些是2023年论文流程的特征，后续库版本及本小实现需要另行区分。[局部嵌入与聚合][pipeline]
+
+下面的实现从供给的片段嵌入开始，先单位化，再使用两簇之间的平均成对余弦距离。对簇$A,B$，距离为：
+
+$$
+d(A,B)=\frac{1}{|A||B|}\sum_{i\in A}\sum_{j\in B}\left(1-\widehat e_i^\top\widehat e_j\right),\qquad \widehat e_i=\frac{e_i}{\|e_i\|}.
+$$
+
+开始时每个嵌入独占一簇，只要最小簇间距离不大于阈值，就合并那一对。停止规则决定剩余簇数，不能证明现场究竟有多少人。平均联结考虑全部跨簇样本对；单联结则可能因某一对接近而连接两组。所引流程使用的是质心联结，因此不能把本平均联结例子叫作其复现。[聚类选择][pipeline]
+
+### 计分前先匹配匿名标签
+
+参考把两个人叫A、B，预测却叫x、y，不能仅因为名字不同就把正确时间段算错。应在评价区域内寻找一份全局、一对一的预测到参考标签映射。
+
+令$R(t),H(t)$分别为时刻$t$活跃的参考与预测说话人集合，$U$是排除不计分部分后的评价区域，共同活动矩阵为：
+
+$$
+W_{hr}=\int_U\mathbf1[h\in H(t)]\mathbf1[r\in R(t)]\,dt,\qquad \pi^*=\arg\max_{\pi\text{ one-to-one}}\sum_h W_{h,\pi(h)}.
+$$
+
+人数不等时添加未匹配的虚拟标签。固定pyannote实现对该矩阵用Hungarian算法求解，并保留共同活动时长为正的匹配。本程序每份标注最多六个标签，直接枚举分配，便于独立核查最优值；它不是高效Hungarian实现。映射必须在整段录音中固定，若允许每个时刻重新映射，就会掩盖真实的说话人混淆。[全局映射][mapping] [计分顺序][der]
+
+### 按说话人时间累计错误
+
+在所有参考与预测边界处切开时间线，使每个区间内部的活动集合保持不变。映射后令$n_r=|R(t)|$、$n_h=|H(t)|$，$c$为正确匹配的活跃说话人数，瞬时错误数为：
+
+$$
+m(t)=\max(n_r-n_h,0),\qquad f(t)=\max(n_h-n_r,0),\qquad q(t)=\min(n_r,n_h)-c(t).
+$$
+
+$m$是漏掉的人数，$f$是预测多出的人数，$q$是余下配对中的混淆数。例如参考同时有两个人，预测只正确给出其中一个，则贡献一个正确、一个漏检。若参考只有一个人，预测输出了映射后的另一个人，则记一次混淆，不同时记漏检和误报。[错误分解][identification] [区间内匹配][mapping]
+
+用时长加权这些计数。分离标注错误率（DER）用总错误时间除以参考说话人时间：
+
+$$
+T_R=\int_U n_r(t)\,dt,\qquad E_m=\int_U m(t)\,dt,\quad E_f=\int_U f(t)\,dt,\quad E_q=\int_U q(t)\,dt,\qquad \mathrm{DER}=\frac{E_m+E_f+E_q}{T_R}.
+$$
+
+存在重叠时，$T_R$不等于录音时长：两个人同时说一秒，贡献两个人秒。误报说话人时间还可能使DER超过1。本程序在$T_R=0$时返回未定义率`None`，保留错误计数；所查pyannote identification的零分母分支则按分子是否为零返回0或1。这个差异是明确选择并记录的。[时长积分与空分母][identification]
+
+### 先决定哪些时间计分，再匹配标签
+
+评价时间图指定哪些区域计分。一些协议还去掉参考边界周围的缓冲区（collar），避免惩罚小幅边界差异；另一些协议排除参考重叠区域。设参考边界为$b$，collar完整宽度为$\gamma$，所查pyannote工具删除：
+
+$$
+C_b=\left[b-\frac\gamma2,b+\frac\gamma2\right],\quad O=\begin{cases}\{t:|R(t)|>1\}&\text{exclude overlap},\\\varnothing&\text{keep overlap},\end{cases}\quad U'=U\setminus\left(\bigcup_b C_b\cup O\right).
+$$
+
+重叠排除是可选项，和collar是两个独立设置。其他工具可能把单侧半径叫作collar，因此只给数值还不完整。本参数明确表示全宽。要先裁剪、排除，再在剩余区域求全局映射，否则标签可能依靠根本不计分的语音匹配。[Collar实现][uem] [先裁剪后映射][der]
+
+为了避免采样近似，程序收集所有相关端点，在浮点精度内准确积分每个常量区间。若第$j$个区间时长为$\Delta_j$，计数为$a_j$，积分就是有限和：
+
+$$
+\int_{U'}a(t)\,dt=\sum_{j\,\mathrm{retained}}\Delta_j a_j,\qquad \Delta_j=t_{j+1}-t_j.
+$$
+
+输入用半开区间，端点至多归给后面的段，首尾相接的发言不会产生正时长重叠。本实现拒绝同一标签的重复重叠轨道，要求预先合并；这不同于某些工具保留多条轨道、即使标签相同的语义。
+
+<h2 id="implementation">给一段能手工数错的对话计分</h2>
+
+将完整程序保存为`diarization.py`，使用Python 3.12和NumPy 1.26.4运行`python diarization.py`。每份标注最多32段、六个说话人标签，时间为0至100秒，必须显式给定非空评价区间。程序没有语音检测器或嵌入网络。
+
+```python
+"""Original small clustering and overlap-aware time scoring; no audio inference."""
+import itertools
+import json
+import numpy as np
+
+
+def finite(value):
+    return type(value) in (int,float) and np.isfinite(value)
+
+
+def segments(rows):
+    if not isinstance(rows,(list,tuple)) or len(rows)>32:raise ValueError('At most32 explicit segments')
+    out=[]
+    for row in rows:
+        if not isinstance(row,(list,tuple)) or len(row)!=3:raise ValueError('Use start,end,label triples')
+        start,end,label=row
+        if not finite(start) or not finite(end) or not 0<=start<end<=100:
+            raise ValueError('Finite half-open intervals in [0,100] seconds')
+        if not isinstance(label,str) or not 1<=len(label)<=24:raise ValueError('Short speaker labels required')
+        out.append((float(start),float(end),label))
+    if len({x[2] for x in out})>6:raise ValueError('At most6 speakers per annotation')
+    out.sort()
+    for label in {x[2] for x in out}:
+        chosen=sorted((a,b) for a,b,c in out if c==label)
+        if any(b>c for (a,b),(c,d) in zip(chosen,chosen[1:])):
+            raise ValueError('Overlapping tracks with the same label must first be merged')
+    return out
+
+
+def score(reference,hypothesis,region=(0.,10.),collar=0.,skip_overlap=False):
+    ref,hyp=segments(reference),segments(hypothesis)
+    if not isinstance(region,(list,tuple)) or len(region)!=2 or not all(finite(x) for x in region) or not 0<=region[0]<region[1]<=100:
+        raise ValueError('Explicit nonempty evaluation region in [0,100]')
+    if not finite(collar) or not 0<=collar<=2 or type(skip_overlap) is not bool:
+        raise ValueError('Collar full width0..2 and Boolean overlap policy')
+    lo,hi=region;boundaries=[t for a,b,_ in ref for t in (a,b)]
+    edges={float(lo),float(hi)}
+    for a,b,_ in ref+hyp:edges.update([max(lo,min(hi,a)),max(lo,min(hi,b))])
+    for t in boundaries:edges.update([max(lo,min(hi,t-collar/2)),max(lo,min(hi,t+collar/2))])
+    edges=sorted(edges);atoms=[]
+    for a,b in zip(edges,edges[1:]):
+        mid=(a+b)/2;r={c for x,y,c in ref if x<=mid<y};h={c for x,y,c in hyp if x<=mid<y}
+        if collar and any(abs(mid-t)<collar/2 for t in boundaries):continue
+        if skip_overlap and len(r)>1:continue
+        atoms.append(dict(start=a,end=b,reference=sorted(r),hypothesis=sorted(h)))
+    rl=sorted({x for atom in atoms for x in atom['reference']});hl=sorted({x for atom in atoms for x in atom['hypothesis']})
+    n=max(len(rl),len(hl));overlap=np.zeros((n,n))
+    for atom in atoms:
+        dt=atom['end']-atom['start']
+        for h in atom['hypothesis']:
+            for r in atom['reference']:overlap[hl.index(h),rl.index(r)]+=dt
+    # Exhaustive bounded assignment, not a claimed cubic Hungarian implementation.
+    best=();mass=-1.
+    for assignment in itertools.permutations(range(n)):
+        value=sum(overlap[i,j] for i,j in enumerate(assignment))
+        if value>mass:mass=value;best=assignment
+    mapping={h:(rl[best[i]] if best[i]<len(rl) and overlap[i,best[i]]>0 else None) for i,h in enumerate(hl)}
+    total=dict(reference=0.,correct=0.,miss=0.,false_alarm=0.,confusion=0.,evaluated_time=0.)
+    for atom in atoms:
+        r,h=atom['reference'],atom['hypothesis'];dt=atom['end']-atom['start']
+        correct=sum(mapping[label] in r for label in h)
+        counts=dict(reference=len(r),correct=correct,miss=max(0,len(r)-len(h)),
+                    false_alarm=max(0,len(h)-len(r)),confusion=min(len(r),len(h))-correct)
+        atom['counts']=counts;total['evaluated_time']+=dt
+        for key,value in counts.items():total[key]+=dt*value
+    errors=total['miss']+total['false_alarm']+total['confusion']
+    return dict(**total,error_time=errors,der=errors/total['reference'] if total['reference'] else None,
+                mapping=mapping,cooccurrence=overlap.tolist(),atoms=atoms,
+                collar_full_width=collar,skip_overlap=skip_overlap)
+
+
+def agglomerate(embeddings,threshold=.3):
+    raw=np.asarray(embeddings)
+    if raw.ndim!=2 or raw.dtype.kind not in 'fiu' or not 1<=len(raw)<=12 or not 1<=raw.shape[1]<=8:
+        raise ValueError('Use1..12 small real embeddings')
+    x=raw.astype(float)
+    if not np.isfinite(x).all() or np.max(abs(x))>20 or not finite(threshold) or not 0<=threshold<=2:
+        raise ValueError('Finite vectors and cosine-distance threshold0..2')
+    norm=np.linalg.norm(x,axis=1)
+    if (norm<1e-10).any():raise ValueError('Nonzero embeddings required')
+    x=x/norm[:,None];distance=np.clip(1-x@x.T,0,2)
+    groups=[(i,) for i in range(len(x))];trace=[]
+    while len(groups)>1:
+        candidates=[(float(distance[np.ix_(a,b)].mean()),i,j) for i,a in enumerate(groups) for j,b in enumerate(groups) if i<j]
+        value,i,j=min(candidates)
+        if value>threshold:break
+        trace.append(dict(left=list(groups[i]),right=list(groups[j]),distance=value))
+        merged=tuple(sorted(groups[i]+groups[j]));groups=[g for k,g in enumerate(groups) if k not in (i,j)]+[merged];groups.sort()
+    labels=np.zeros(len(x),int)
+    for k,g in enumerate(groups):labels[list(g)]=k
+    return dict(labels=labels.tolist(),merges=trace,distance=distance.tolist(),linkage='average pairwise cosine distance')
+
+
+def demo():
+    reference=[(0,3,'A'),(2,5,'B')]
+    hypothesis=[(.2,3,'x'),(3,5.2,'y')]
+    vectors=[[1,.1],[1,-.1],[.1,1],[-.1,1],[-1,0]]
+    renamed=[(a,b,{'x':'q','y':'p'}[c]) for a,b,c in hypothesis]
+    return dict(reference=reference,hypothesis=hypothesis,
+                strict=score(reference,hypothesis,(0,6)),renamed=score(reference,renamed,(0,6)),
+                collar=score(reference,hypothesis,(0,6),collar=.4),
+                without_overlap=score(reference,hypothesis,(0,6),skip_overlap=True),
+                empty=score([],[(1,2,'x')],(0,3)),
+                clustering=agglomerate(vectors),embeddings=vectors,
+                scope='Supplied segments and embeddings; no segmentation network, speaker identity or source separation.')
+
+
+if __name__=='__main__':print(json.dumps(demo(),ensure_ascii=False,indent=2,allow_nan=False))
+```
+
+虚构参考是A在`[0,3)`、B在`[2,5)`；预测是x在`[0.2,3)`、y在`[3,5.2)`，评价区域为`[0,6)`。全局映射得到x→A、y→B。参考说话人时间为六秒；预测漏掉A开头0.2秒及重叠期间B的一秒，又把B错误延长0.2秒。因此漏检1.2秒、误报0.2秒、混淆零，DER为$1.4/6\approx0.233333$。
+
+若collar全宽为0.4，则删除每个参考边界附近的时间，包括对话内部B的起点与A的终点。剩余参考时间4.4个人秒，漏检0.6个人秒，得到$0.6/4.4\approx0.136364$。若改为只排除重叠，参考为4个人秒、错误0.4秒，DER为0.1。这是同一个预测在不同条件下的计分，不是三个准确率不同的系统。
+
+聚类例子使用五个供给方向，返回`[0,0,1,1,2]`。增大合并阈值试试：簇数减少是规则造成的，不说明现场少了一个人。再一致地重命名全部预测标签，DER应保持不变。最后先限制评价区域再匹配，观察最佳标签映射可能怎样变化。
+
+对$N$个$D$维嵌入，例子建立成对距离耗时$O(N^2D)$，反复计算平均联结候选最坏耗时$O(N^3)$，空间为$O(N^2+ND)$。计分时令$E$为原子时间区间数，$S$为输入总段数，$K\le6$为补齐后的标签数。端点排序为$O(E\log E)$，扫描段为$O(ES)$；本共同活动循环使用列表索引查找，最坏为$O(EK^3)$，枚举分配为$O(K!K)$。保存区间与矩阵占$O(EK+K^2)$。这些是刻意采用的小数据范围，不宣称能扩展到生产规模。
+
+<h2 id="limitations">一个DER数值还留下许多问题</h2>
+
+语音检测出错，可能在聚类前就产生漏检；短片段或重叠片段可能给出不可靠嵌入；聚类阈值可能把两个人并成一人，也可能把一人拆成多个标签。因此需要分别诊断局部分段与全局身份一致性，改进一处不保证整个流程自动变好。[流程依赖][pipeline]
+
+DER低也不表示每句短发言都归属准确，因为时长加权会让长段占主导。应分别报告漏检、误报、混淆，以及评价区域、重叠策略和collar定义。若基准给定真实语音活动区间或说话人数，也应说明，这和全自动流程回答的问题不同。2023年pyannote论文专门讨论不相容的评价协议，并明确采用无collar、计入重叠的设置。[基准协议][pipeline]
+
+匿名分离标注不识别标签背后的具体人物。关联已知身份，需要单独评价的注册和识别；恢复独立波形，需要音源分离。本时间评分器不提供这两种能力，也不包含真实录音、说话人模型或基准复现。
+
+关于合并规则，可阅读[层次聚类](/zh/wiki/hierarchical-clustering/)。不同联结解释了不同的聚类形状，但分离标注仍需规定如何把簇变回时间区间。
+
+<h2 id="exercises">计数、改名，再换协议</h2>
+
+1. 参考叫A、B，一个除此之外完全正确的预测却叫y、x。只改名字就应增加DER吗？
+
+   <strong>答案：</strong>不应。一致的全局一对一映射可以恢复y→A、x→B，名字本身是任意的。但映射必须全局固定；逐时刻重命名会掩盖真正的说话人交换。
+
+2. 两个参考说话人同时说了两秒，预测一直只正确输出其中一人。参考说话人时间、漏检时间与DER各是多少？
+
+   <strong>答案：</strong>参考为$2\times2=4$秒，漏检2秒，DER为0.5。若除以两秒录音长度，就用错了计入重叠时的分母。
+
+3. 工具在每个参考边界使用全宽0.2的collar。参考A为`[1,2)`，预测x为`[1.1,2)`，还剩什么计分？
+
+   <strong>答案：</strong>起点删除`[0.9,1.1]`，终点删除`[1.9,2.1]`，剩余参考时长0.8，全部由x正确匹配，所以该协议下DER为零。原来0.1秒的起点偏差仍然存在，只是协议有意不计。
+
+4. 六秒录音中参考没有语音，系统却输出了一秒语音，本报告应包含什么？
+
+   <strong>答案：</strong>一秒误报说话人时间，以及因参考说话人时间为零而未定义的DER，不能默认为完美。与其他库比较时应查空参考约定；上文固定pyannote分支会在分子非零时返回1。
+
+<h2 id="research">分开核查流程与评分器</h2>
+
+用流程论文理解局部活动、嵌入、聚类与聚合，用固定指标实现理解标签匹配、时长积分和评价排除。我们的计算给出独立小例子，并明确差异：平均联结、枚举分配、唯一活动标签集合，以及空参考率未定义。[流程][pipeline] [DER][der] [时长计数][identification] [映射][mapping] [评价区域][uem]
+
+[pipeline]: https://www.isca-archive.org/interspeech_2023/bredin23_interspeech.pdf
+[der]: https://github.com/pyannote/pyannote-metrics/blob/349f26f3b0690513727fd626152110b3f97769f0/src/pyannote/metrics/diarization.py
+[identification]: https://github.com/pyannote/pyannote-metrics/blob/349f26f3b0690513727fd626152110b3f97769f0/src/pyannote/metrics/identification.py
+[mapping]: https://github.com/pyannote/pyannote-metrics/blob/349f26f3b0690513727fd626152110b3f97769f0/src/pyannote/metrics/matcher.py
+[uem]: https://github.com/pyannote/pyannote-metrics/blob/349f26f3b0690513727fd626152110b3f97769f0/src/pyannote/metrics/utils.py

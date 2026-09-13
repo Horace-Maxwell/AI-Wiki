@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "speaker-recognition": ["expectation-variance", "softmax", "gaussian", "model-evaluation"],
+  "speaker-diarization": ["hierarchical-clustering", "model-evaluation", "speaker-recognition"],
+  "voice-activity-detection": ["audio-signals", "sampling-aliasing", "model-evaluation"],
+
   "wav2vec": ["speech-recognition", "contrastive-learning", "softmax", "backpropagation"],
   "hubert": ["kmeans", "mfcc", "softmax", "backpropagation"],
 
@@ -551,6 +555,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["speaker-recognition", "speaker-diarization"],
+  ["speaker-recognition", "voice-activity-detection"],
+  ["speaker-recognition", "mfcc"],
+  ["speaker-diarization", "voice-activity-detection"],
+  ["speaker-diarization", "speech-recognition"],
+  ["voice-activity-detection", "stft"],
+
   ["wav2vec", "hubert"],
   ["wav2vec", "ctc"],
   ["wav2vec", "mfcc"],

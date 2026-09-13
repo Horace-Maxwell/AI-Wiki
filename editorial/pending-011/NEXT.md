@@ -1,3 +1,15 @@
+# 011j三题出版验收通过：538主题/1076正文；下一组增强与分离
+
+2026-09-13。speaker-recognition、speaker-diarization、voice-activity-detection新增六篇、22公式对、12解释习题对、11来源、12SVG和3原创程序；音频15/25、批次38/50。82项真实候选通过后冻结18payload，最终3231算法（3194+37）、60Vitest、126文件类型零错误/警告、1076索引、1146HTML/3974公式及3双语E2E31.7秒通过。六代表首屏和三嵌入图实际查看；详情docs/research/011-speaker-vad-publication.md、publication-validation-011j.json及其证据目录。
+
+保全基线1edf485877e8a87ad7b58cf48e7fefe327d37fff；原已出版/冻结/纠错不变，六稿只插图块，候选33文件与最终逐字匹配。insert-speaker-vad-figures.py及publish-speaker-vad-011j.py已经应用，不可重跑。源范围source-evidence-011j，48原型复用；前修链接及能量刻度格式修正前原件完整保全，data.json未变，.body不是最终稿。早期checkpoint只证明当时输入，不当最终文件哈希。
+
+下一组011k为speech-enhancement、source-separation；discovery-011k.md仅定位Boll1979、Conv-TasNet、SI-SDR原论文，尚未读全文/锁定实现/写程序。复用已有STFT基础，区分抑噪与恢复多声源；不要重复speaker-diarization或把搜索摘要算事实核验。先完成噪声估计/相位/重建、掩码/置换及投影指标的原文核验和小波形原型，再写双语正文。
+
+预览4323/PID77224、cwd本仓库已核，新增页200；复用标签。最终E2E独占4325，Browser plugin不可用，现有Chrome/Playwright备用流程已用。私有备份继续工作分支codex/radiance-fields；main仍待原授权答复，禁止绕过；准确提交CI另核，无运行不算成功。整体仍缺462主题/924正文、200实质论文导读及配套深化/最终验收，goal保持active。
+
+---
+
 # 011j六篇稿与12张计算图通过；下一步插文和正式候选
 
 2026-09-13。三题六篇双语MDX、22公式对、12解释习题对、11项限定来源及3个原样程序完成；66项直接MDX检查和schema/MDX/KaTeX/文案/别名通过。12计算SVG另通过10数值/几何、18响应式与四字体检查；实际查看每题中文390及英文1536共6张最终图。见source-evidence-011j-drafts.md、source-evidence-011j-figures.md和两个checkpoint。正式仍535/1070、音频12/25、批次35/50。
