@@ -1,3 +1,17 @@
+# 011a：六题正式出版，506主题/1,012正文；转义纠错已保全
+
+2026-09-12。新增semantic-role-labeling/coreference/information-extraction/relation-extraction/sentiment-analysis/text-classification，12篇、37组公式、24解释练习、13去重来源、24张计算图。第11批6/50。原型82、插图稿118、正式候选141、全算法2489、Vitest60、最终108文件类型与6完整双语E2E通过；1,012页索引、1,082HTML/3,568公式链接检查通过。详情见docs/research/011-language-tasks-publication.md和本批publication-validation-011a.json。单AI作者技术检查，不是独立人工评审。
+
+冻结后发现两题22处集合文字被MDX解释为JS；4份正式稿已转义，原冻结/草稿、失败和补丁完整保留于editorial/corrections/011a-literal-sets。两题及图56项受影响检查、4项新Node回归、最终构建/页面已重新通过。新普通正文在冻结前使用scripts/check-literal-mdx.mjs；不要重跑已应用publish-language-tasks-011a.py或旧010ac出版器，避免覆盖纠错。原stage-validation是纠错前的真实候选记录，最终范围看本次publication-validation与correction.json；禁止只刷新旧哈希。
+
+旧5,163文件与137恢复payload保全；原500指南/审校、477别名未变。保全基线ade5475158c09808a9ad564b9e234e05c5ef21aa。当前源码提交/远端状态接续另记，仍private。旧main892cf6c的CI34727351687已终态产物配额失败，不再轮询或盲目重跑；500题旧私有draft release仍保留，不能当506题新产物。
+
+预览沿用4323，原进程新路由404后只重启本仓库进程；当前PID77224，新路由HTTP200已确认。静态E2E用4325，4324其他服务不动，不新增用户标签。
+
+下一步主题模型/topic-models、LDA/latent-dirichlet-allocation先共享研究；再按先修推进machine-translation、seq2seq、teacher-forcing、exposure-bias。当前尚缺494主题/988正文、200实质论文导读与配套深化/整版验收，不把旧正文或资料卡重复计数。已写011a稿和已读来源不重做。
+
+---
+
 # 011a：六题十二稿/37组公式/118检查；下一步计算图和正式候选
 
 2026-09-12；保全基线81187e1（精确SHA见本批checkpoint-six-drafts.json）。六题完整双语稿、24解释练习、13去重来源在drafts-011a；当前数值/结构报告all-six-validation.json，情感稿单独corrected报告修复尚未出版precision-recall的wiki链接，代码公式未变。12稿真实schema/MDX/别名/套话扫描通过；六个原型82独立测试通过，数值摘要见stdout文件。不重写已完成全文或重新抓已读来源。

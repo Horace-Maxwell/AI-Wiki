@@ -2,6 +2,13 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "semantic-role-labeling": ["constituency-parsing", "softmax", "recursion-dynamic-programming", "gradient-checking"],
+  "coreference": ["named-entity-recognition", "contextual-embeddings", "softmax", "gradient-checking"],
+  "information-extraction": ["text-normalization", "named-entity-recognition", "model-evaluation"],
+  "relation-extraction": ["named-entity-recognition", "softmax", "gradient-checking", "bag-of-words"],
+  "sentiment-analysis": ["tokenization", "text-classification", "precision-recall"],
+  "text-classification": ["supervised-learning", "bag-of-words", "naive-bayes", "model-evaluation"],
+
   "part-of-speech": ["tokenization", "conditional-probability", "markov-chains", "smoothing-language-models"],
   "named-entity-recognition": ["tokenization", "conditional-probability", "softmax", "gradient-checking"],
   "constituency-parsing": ["linguistic-structure", "conditional-probability", "recursion-dynamic-programming"],
@@ -507,6 +514,27 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["semantic-role-labeling", "named-entity-recognition"],
+  ["semantic-role-labeling", "coreference"],
+  ["semantic-role-labeling", "information-extraction"],
+  ["coreference", "information-extraction"],
+  ["coreference", "entity-linking"],
+  ["coreference", "natural-language-inference"],
+  ["information-extraction", "relation-extraction"],
+  ["information-extraction", "entity-linking"],
+  ["information-extraction", "precision-recall"],
+  ["relation-extraction", "knowledge-graphs"],
+  ["relation-extraction", "entity-linking"],
+  ["relation-extraction", "semantic-role-labeling"],
+  ["sentiment-analysis", "information-extraction"],
+  ["sentiment-analysis", "computational-pragmatics"],
+  ["sentiment-analysis", "language-evaluation"],
+  ["sentiment-analysis", "bag-of-words"],
+  ["text-classification", "sentiment-analysis"],
+  ["text-classification", "tf-idf"],
+  ["text-classification", "precision-recall"],
+  ["text-classification", "language-evaluation"],
+
   ["part-of-speech", "linguistic-structure"],
   ["part-of-speech", "contextual-embeddings"],
   ["part-of-speech", "named-entity-recognition"],

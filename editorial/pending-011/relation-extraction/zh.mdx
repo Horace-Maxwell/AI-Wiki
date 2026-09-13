@@ -1,0 +1,240 @@
+---
+{"topic": "relation-extraction", "locale": "zh", "title": "关系抽取：方向也是答案的一部分", "description": "实现有向词汇分类器，区分远程监督与句子证据，并按关系族评测。", "kind": "concept", "level": "intermediate", "sources": ["relation-mintz-2009-scoped", "relation-semeval-2010-scoped"], "version": 1, "review": "checked", "reviewedAt": "2026-09-12", "reviewMethod": "Single AI author checked six paired equations and four explained exercises against scoped Mintz2009 and SemEval2010. Supplied directed entity pairs, order-sensitive lexical count bags, train-only vocabulary and full softmax gradients checked by25-parameter differences. Two-family direction-aware macro F1 excludes OTHER from the mean while preserving errors: twenty correct OTHER change accuracy1/4 to21/24 but macro stays1/4. Entity-pair split leakage checked. New-name tests reuse templates; no knowledge-base alignment, official nine-relation scorer or semantic generalization claim.", "reviewRecord": "relation-extraction"}
+---
+
+<h2 id="intuition">找对两个实体，仍然可能答反</h2>
+
+在虚构句子`Ava works for Birch`中，假设Ava是人、Birch是雇主。给定e1=Ava、e2=Birch，关系方向从e1指向e2；把两个给定论元交换，即使句子完全不变，方向也变了。找到两个名字并不等于完成任务。
+
+关系抽取根据文本和声明的schema，给选定论元分配关系。论元不一定是命名实体：SemEval-2010 Task8给定两个标注名词项，要求预测关系及方向；它的标注政策也排除规定范围内的假设与否定情况。另一种任务则可能保留这些情况，并附上限定语。[任务与标注范围][semeval]
+
+本文虚构schema包含雇佣和位置两个关系族，各有两个方向，再加other，共五个标签；它们不是该基准的九种关系族。实体ID与区间明确给定，程序学习小型词汇分类器，不是完整实体检测器或知识库填充系统。
+
+<figure data-language-task-figure="relation-extraction">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/nlp/relation-extraction/zh-mobile.svg" />
+    <img src="/examples/nlp/relation-extraction/zh.svg" alt="关系方向属于标签的一部分。增加20个正确OTHER后，准确率从1/4升至21/24，两关系族的宏F1仍为1/4。" width="640" height="1111" loading="lazy" />
+  </picture>
+  <figcaption>关系方向属于标签的一部分。增加20个正确OTHER后，准确率从1/4升至21/24，两关系族的宏F1仍为1/4。</figcaption>
+</figure>
+
+<h2 id="theory">在表示中保留论元顺序</h2>
+
+### 汇集证据前，先定义预测单位
+
+对每句话，记录e1先出现还是后出现、两个区间之间的词元，以及这些词元与论元顺序的合取特征。排除实体表面词，避免背名字；再把同一个有序实体对的给定句子特征相加：
+
+$$
+x_{pair}=\sum_{s\in bag(e_1,e_2)}\phi(s,e_1,e_2).
+$$
+
+这是明确的计数池化选择。重复一句话会让它贡献的特征翻倍，却不构成独立佐证。实体ID用于分组，不进入特征；无序实体对键只用于防止同一对实体，包括交换顺序后的形式，跨训练/测试集合泄漏。
+
+Mintz等人2009年的系统汇集提及同一实体对的句子特征，借助远程监督训练多类逻辑回归。它说明了为什么值得研究汇集证据，但本文给定特征与标签是另一套教学设定。[架构与词汇特征，§§4—5.1][mintz]
+
+### 线性logit与归一化目标
+
+D维特征、K=5个类别时，令W形状为D×K，b包含K个偏置；列向量w_k为类别k打分，softmax在声明的标签上归一化：
+
+$$
+z_k=x^\top w_k+b_k,\qquad p_k=\frac{e^{z_k}}{\sum_{j=1}^K e^{z_j}}.
+$$
+
+每个句袋有一个给定金标y_i，对N个训练句袋取平均交叉熵。指数运算前减去每行最大logit，并从平移后的logit算损失，避免对已经下溢的概率取对数。
+
+$$
+\mathcal L=-\frac1N\sum_{i=1}^N\log p_{i,y_i}.
+$$
+
+若Y是金标独热矩阵，完整梯度为：
+
+$$
+\nabla_W\mathcal L=\frac1N X^\top(P-Y),\qquad
+\nabla_b\mathcal L=\frac1N\sum_i(P_i-Y_i).
+$$
+
+权重和偏置全为0时，五类概率均为1/5，每个句袋损失为log5。单个句袋特征为[1,2]、金标为类别0时，偏置梯度是[-4/5,1/5,1/5,1/5,1/5]，权重梯度再分别乘每个特征值。检查覆盖这项手算及另一个25参数模型的全部参数。
+
+### 弱标签是另一种证据
+
+知识库可能记载某人受雇于一家公司，而包含两者的某句话只说他们见了面。Mintz等人说明了远程监督的噪声假设，并把多次出现的特征合并；数据库关系不会让每次共现都变成句子层面的关系断言。[远程监督，§4][mintz]
+
+同样，不完整知识库里没有一条关系，也不证明它属于other。训练前应区分：未知、明确标注的负例，还是采用了封闭世界假设。下方程序接收明确的合成标签，不会把缺失数据库条目悄悄制造成负例。
+
+<h2 id="implementation">拟合完整的有向分类器</h2>
+
+使用Python3.12和NumPy1.26。六个虚构训练实体对提供works for、is in和met模板；三个测试实体对换了ID，但复用了模板。这里全对，只检查实现机制，不证明对未见语言的语义泛化。
+
+```python
+"""Original directed relation classifier with entity-pair bags and family metrics."""
+from collections import Counter
+import json,math
+import numpy as np
+LABELS=('employment:e1-e2','employment:e2-e1','location:e1-e2','location:e2-e1','other')
+
+
+def group_key(record):
+    ids=[record.get(k) for k in ('e1','e2')]
+    if any(not isinstance(x,str) or not x for x in ids) or ids[0]==ids[1]:raise ValueError('distinct stable entity IDs required')
+    return tuple(sorted(ids))
+
+
+def features(record):
+    group_key(record);rows=record.get('sentences')
+    if not isinstance(rows,list) or not 1<=len(rows)<=50:raise ValueError('one to50 sentences required')
+    counts=Counter()
+    for row in rows:
+        tokens=row['tokens'];spans=[row['span1'],row['span2']]
+        if not isinstance(tokens,list) or not 1<=len(tokens)<=100 or any(not isinstance(w,str) or not w for w in tokens):
+            raise ValueError('one to100 nonempty tokens required')
+        for span in spans:
+            if len(span)!=2 or any(type(x) is not int for x in span) or not 0<=span[0]<span[1]<=len(tokens):raise ValueError('invalid entity span')
+        a,b=sorted(spans)
+        if a[1]>b[0]:raise ValueError('entity spans must not overlap')
+        order='first' if spans[0]==a else 'second';counts['order:'+order]+=1
+        # Entity surface tokens are intentionally excluded, avoiding name memorization.
+        for word in tokens[a[1]:b[0]]:
+            counts['between:'+word.casefold()]+=1;counts['directed:'+order+':'+word.casefold()]+=1
+    return counts
+
+
+def vocabulary(records):
+    return ['<UNK>']+sorted(set().union(*(features(r).keys() for r in records)))
+
+
+def transform(records,vocab):
+    if not vocab or vocab[0]!='<UNK>' or len(set(vocab))!=len(vocab):raise ValueError('unique training vocabulary with UNK required')
+    index={w:i for i,w in enumerate(vocab)};x=np.zeros((len(records),len(vocab)))
+    for row,record in enumerate(records):
+        for term,count in features(record).items():x[row,index.get(term,0)]+=count
+    return x
+
+
+def objective(x,y,w,b):
+    x,y,w,b=np.asarray(x,dtype=float),np.asarray(y),np.asarray(w,dtype=float),np.asarray(b,dtype=float)
+    if x.ndim!=2 or not len(x) or w.shape!=(x.shape[1],len(LABELS)) or b.shape!=(len(LABELS),):raise ValueError('feature/model shapes')
+    if y.shape!=(len(x),) or y.dtype.kind not in 'iu' or np.any(y<0) or np.any(y>=len(LABELS)):raise ValueError('class indices')
+    if any(not np.isfinite(a).all() or np.any(np.abs(a)>1e100) for a in (x,w,b)):raise ValueError('finite bounded arrays required')
+    scores=x@w+b;shifted=scores-scores.max(axis=1,keepdims=True);z=np.exp(shifted).sum(axis=1,keepdims=True)
+    probabilities=np.exp(shifted)/z;loss=float(np.mean(np.log(z[:,0])-shifted[np.arange(len(x)),y]))
+    residual=probabilities.copy();residual[np.arange(len(x)),y]-=1;residual/=len(x)
+    return loss,x.T@residual,residual.sum(axis=0),probabilities
+
+
+def fit(records,labels,steps=80):
+    if len(labels)!=len(records) or any(y not in LABELS for y in labels):raise ValueError('one supported label per bag required')
+    if type(steps) is not int or not 0<=steps<=1000:raise ValueError('steps must be0..1000')
+    vocab=vocabulary(records);x=transform(records,vocab);y=np.array([LABELS.index(c) for c in labels],dtype=int)
+    w=np.zeros((len(vocab),len(LABELS)));b=np.zeros(len(LABELS));trace=[]
+    for step in range(steps+1):
+        loss,gw,gb,_=objective(x,y,w,b);trace.append(loss)
+        if step==steps:break
+        rate=1.
+        for _ in range(40):
+            nw,nb=w-rate*gw,b-rate*gb;nl,_,_,_=objective(x,y,nw,nb)
+            if nl<=loss-1e-4*rate*float(np.sum(gw*gw)+gb@gb):w,b=nw,nb;break
+            rate*=.5
+        else:raise ArithmeticError('line search failed')
+    return {'vocabulary':vocab,'weights':w,'bias':b,'loss_trace':trace}
+
+
+def predict(model,records):
+    x=transform(records,model['vocabulary'])
+    if not len(x):return [],[]
+    _,_,_,p=objective(x,np.zeros(len(x),dtype=int),model['weights'],model['bias'])
+    return [LABELS[i] for i in np.argmax(p,axis=1)],p.tolist()
+
+
+def metrics(gold,predicted):
+    if len(gold)!=len(predicted) or any(x not in LABELS for x in list(gold)+list(predicted)):raise ValueError('aligned supported labels required')
+    scores={}
+    for family in ('employment','location'):
+        g=sum(x.startswith(family+':') for x in gold);p=sum(x.startswith(family+':') for x in predicted)
+        tp=sum(a==b and a.startswith(family+':') for a,b in zip(gold,predicted))
+        scores[family]={'tp':tp,'fp':p-tp,'fn':g-tp,'f1':2*tp/(g+p) if g+p else 0.}
+    return {'families':scores,'macro_f1':sum(s['f1'] for s in scores.values())/len(scores),
+            'accuracy':sum(a==b for a,b in zip(gold,predicted))/len(gold) if gold else 0.,
+            'policy':'Two declared families, exact direction required, other excluded from the mean but its mistakes count; not the official SemEval scorer.'}
+
+
+def assert_disjoint_groups(train,test):
+    overlap={group_key(r) for r in train}&{group_key(r) for r in test}
+    if overlap:raise ValueError('entity-pair leakage across split')
+
+
+def example(a,b,words,reverse=False):
+    row={'tokens':[a,*words,b],'span1':[0,1],'span2':[len(words)+1,len(words)+2]}
+    if reverse:row['span1'],row['span2']=row['span2'],row['span1']
+    return {'e1':b if reverse else a,'e2':a if reverse else b,'sentences':[row]}
+
+
+def demo():
+    train=[example('Ava','Birch',['works','for']),example('Cora','Delta',['works','for'],True),
+           example('Elm','Fjord',['is','in']),example('Grove','Harbor',['is','in'],True),
+           example('Ivy','Juniper',['met']),example('Kite','Larch',['met'])]
+    labels=list(LABELS[:4])+['other','other'];model=fit(train,labels)
+    test=[example('Mora','Nova',['works','for']),example('Opal','Pine',['is','in'],True),example('Quartz','Reed',['met'])]
+    assert_disjoint_groups(train,test);pred,prob=predict(model,test)
+    gold=['employment:e1-e2','location:e2-e1','other']
+    hand_gold=['employment:e1-e2','employment:e2-e1','location:e1-e2','other']
+    hand_pred=['employment:e2-e1','employment:e2-e1','other','location:e1-e2']
+    return {'training':train,'labels':labels,'test':test,'gold':gold,'predictions':pred,'probabilities':prob,
+            'vocabulary':model['vocabulary'],'loss_trace':model['loss_trace'],'test_metrics':metrics(gold,pred),
+            'direction_error':metrics(hand_gold,hand_pred),'other_inflation':metrics(hand_gold+['other']*20,hand_pred+['other']*20),
+            'scope':'Original lexical bag classifier with supplied entity IDs/spans and labels; synthetic test changes names, not templates. No knowledge-base alignment or semantic generalization claim.'}
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+训练词表只拟合一次，未见测试特征累加到声明的UNK坐标，不加入词表。80步确定性线搜索把平均训练损失从1.609438降到0.016209。程序没有加入惩罚项，也不宣称已经收敛、在可分数据上找到了有限的最大似然最优解，或得到校准置信度。
+
+特征抽取拒绝重叠或非法实体区间；每个句袋至多50句，每句至多100个给定词元。特意构造的反向实体对跨集合划分会被拒绝。程序输出全部概率、损失、词表与指标计数，不需要预训练编码器就能检查行为。
+
+采用稠密N×D特征矩阵时，一次线性打分与梯度计算需要O(NDK)时间，另计特征抽取；特征、参数和概率占O(ND+DK+NK)空间。每次接受的训练更新可能要多算几次目标，线搜索限制为最多40次尝试。这个固定五类例子没有层次化输出捷径。
+
+<h2 id="limitations">方向和标签比例会改变评测</h2>
+
+对关系族f，只有类别与方向同时正确才算真阳性。令G_f、P_f分别为金标与预测落入该关系族的数量。方向颠倒即使类别没变，也同时产生FP与FN：
+
+$$
+FP_f=P_f-TP_f,\qquad FN_f=G_f-TP_f,\qquad F_{1,f}=\frac{2TP_f}{G_f+P_f}.
+$$
+
+对本文声明的两个关系族平均F1。other在平均式中没有单独一项，但把正关系预测成other会产生假阴性，把金标other预测成某关系会产生假阳性。
+
+$$
+F_{macro}=\frac1{|\mathcal F|}\sum_{f\in\mathcal F}F_{1,f}.
+$$
+
+SemEval-2010 Task8在九种关系上使用考虑方向的宏平均，排除OTHER自身的平均项。本文两关系族函数演示这种区别，不是官方评分器；把十九个有向标签当成独立类别平均F1，是另一种计分约定。[计分说明，§3][semeval]
+
+输出的错误算例中，雇佣关系TP=1、FP=1、FN=1，所以F1=1/2；位置关系没有正确预测，F1=0，关系族宏平均为1/4。增加二十个正确的other样本，准确率从1/4升到21/24，宏平均却不变。
+
+这个schema对每个实体对句袋只允许一个标签。多种真实关系、时间变化和相反句子需要更丰富的标签或不同聚合模型；给定实体区间还会隐藏检测错误。作端到端能力声明之前，应使用不同文档、不同实体组及清楚的标注范围评测。
+
+<h2 id="exercises">交换、池化、计算与核查</h2>
+
+1. 保持Ava works for Birch不变，只交换e1和e2。特征和标签应改变什么？
+
+<strong>答案：</strong>论元顺序特征与雇佣方向都要反转；实体表面词仍然不进入特征。丢掉这种顺序的表示，无法可靠表达所需区别。
+
+2. 一个句袋包含两句相同的话。特征向量如何变化，为何不等于得到两份独立证据？
+
+<strong>答案：</strong>程序累加出现次数，所以所有对应特征计数翻倍。但复制句子可能仍是同一次底层观察，聚合不证明独立性或真实性；采用不同去重政策时，应明确说明并评测。
+
+3. 雇佣关系TP1/FP1/FN1，位置关系TP0/FP1/FN1。宏平均F1是多少？增加二十条正确other会改善它吗？
+
+<strong>答案：</strong>两族得分为1/2与0，所以macroF1=1/4。额外正确other不改变这些计数；但在四行原算例中，准确率会从1/4升到21/24。
+
+4. 知识库有雇佣关系，观察到的句子却只说两者见了面。可以把这句话当成已经证实的雇佣断言吗？
+
+<strong>答案：</strong>不能。在明确选择的训练假设下，它可以提供有噪声的远程标签，但句子本身没有表达该关系。应区分句子证据、知识库断言和模型预测；数据库缺项也需要明确的负例政策。
+
+<h2 id="research">关系标签的含义取决于任务定义</h2>
+
+Mintz等人展示了已有关系数据库如何减少一部分直接标注，同时引入监督噪声；SemEval任务则固定标注论元、关系集合与评测协议。两者的训练和预测单位不同，不能拿一种成绩替代另一种。[远程监督架构][mintz] [基准任务][semeval]
+
+扩展给定的词汇特征时，可以使用[上下文表示](/zh/wiki/contextual-embeddings/)或[依存句法](/zh/wiki/dependency-parsing/)中的路径，同时保留相同划分与评分约定。实体/关系联合抽取还必须测量实体边界和类型；[信息抽取](/zh/catalogue/?q=information-extraction)进一步讨论怎样保留限定语与来源，把预测写成记录。
+
+[mintz]: https://aclanthology.org/P09-1113.pdf
+[semeval]: https://aclanthology.org/S10-1006.pdf
