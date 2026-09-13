@@ -1,3 +1,15 @@
+# 011c四题正式出版：512主题/1,024正文；下一组摘要与问答
+
+2026-09-12。machine-translation、seq2seq、teacher-forcing、exposure-bias四题八篇正式登记，24组公式、16解释练习、6去重来源、16计算SVG，第11批12/50。85项正式候选、2,631算法、60Vitest、112文件类型和4完整双语E2E通过；1,024页索引、1,094HTML/3,646公式链接检查通过。实际查看八张最终正文截图与两张嵌入图。publication-validation-011c.json、quality-review-011c.json、preservation-011c-publication.json及docs/research/011-sequence-publication.md记录范围；单AI作者，不是独立人工审校。
+
+旧5,627文件/137恢复payload、508原指南/审校及485原别名对象保全；42候选文件和24冻结payload对应；生产正文与原插图稿正文完全一致。scripts/publish-sequence-learning-011c.py已应用，绝不能重跑。所有原型/完整草稿/插图稿、说明补充和图注微调前版本均保留；011a集合纠错不变。
+
+新seq2seq在原4323 PID77224预览已200，cwd核实，无需重启或新增用户标签。完整静态E2E使用最终dist及4325独立服务；原24组图harness不冒充正文验收。只备份private工作分支codex/radiance-fields，main仍待明确答复，禁止绕过自动审批限制；旧CI34727351687终态失败不轮询。整版仍缺488主题/976正文、200实质论文导读与配套深化，不缩减目标。
+
+下一步text-summarization、question-answering、reading-comprehension、natural-language-inference。先定义任务分工并共享原始研究：摘要压缩与忠实性；问答的检索/证据和回答类型；给定篇章的阅读理解；句对蕴含/矛盾/中立。避免把一个抽取程序或词重合分数换名重复计题。还没有这组的新来源核读、程序或稿件，不计进度。不要重抓已缓存011c来源。
+
+---
+
 # 011c四题插图稿通过检查；下一步正式候选
 
 2026-09-12。四题八稿已加入16张原创计算SVG，位于public/examples/nlp/{machine-translation,seq2seq,teacher-forcing,exposure-bias}/。69项直接MDX检查、8项图数字/编码检查、24组双语/三宽度/四字体浏览器检查通过。实际查看四张最终英文手机图和四张中文桌面图；英文调整后中文PNG逐字节相同。证据checkpoint-011c-figures.json及figures-011c/validation.json。没有正式候选、冻结或生产正文登记，仍508主题/1,016正文，第11批8/50。

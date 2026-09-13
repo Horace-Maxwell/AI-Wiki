@@ -2,6 +2,11 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "machine-translation": ["conditional-probability", "expectation-maximization", "model-evaluation"],
+  "seq2seq": ["encoder-decoder", "bptt", "teacher-forcing"],
+  "teacher-forcing": ["rnn", "bptt", "cross-entropy"],
+  "exposure-bias": ["teacher-forcing", "markov-chains", "kl-divergence"],
+
   "topic-models": ["bag-of-words", "unsupervised-learning", "expectation-maximization", "nmf"],
   "latent-dirichlet-allocation": ["beta-dirichlet", "mcmc", "bag-of-words", "conditional-probability"],
 
@@ -517,6 +522,18 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["machine-translation", "seq2seq"],
+  ["machine-translation", "language-evaluation"],
+  ["machine-translation", "encoder-decoder"],
+  ["seq2seq", "beam-search"],
+  ["seq2seq", "attention"],
+  ["seq2seq", "exposure-bias"],
+  ["teacher-forcing", "seq2seq"],
+  ["teacher-forcing", "exposure-bias"],
+  ["teacher-forcing", "encoder-decoder"],
+  ["exposure-bias", "language-evaluation"],
+  ["exposure-bias", "machine-translation"],
+
   ["topic-models", "latent-dirichlet-allocation"],
   ["topic-models", "text-classification"],
   ["topic-models", "cluster-evaluation"],
