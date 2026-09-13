@@ -1,0 +1,3 @@
+# Failed hand expectation corrected
+
+The initial test assumed that belief[.9,.1] should immediately offer goal0 for utility.6. The independent planner instead asks, correctly: another observation produces probability.82 for posterior81/82 (offer utility39/41) and probability.18 for posterior.5 (handoff utility−.2), so query value=−.1+.82×(39/41)+.18×(−.2)=.644. The original hand expectation forgot the option to hand off after conflicting evidence. Preserve source/test/failure here; implementation unchanged. Test now checks both .644 clarification and .6 immediate offer, plus immediate offering at belief.99.
