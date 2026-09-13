@@ -1,3 +1,17 @@
+# 011n音乐8张计算SVG通过；下一步插文及正式候选
+
+2026-09-13。music-information-retrieval、music-generation各zh/en桌面/手机4图，共8SVG；11数值/几何、12浏览器组合及四替代字体边界通过。实际查看每题zh390/en1536共4张截图，另4张只保留。checkpoint-011n-figures.json绑定快照、renderer、测试和截图，草稿44项checkpoint全部未变。正式仍546主题/1092篇、音频23/25、批次46/50，无011n插文、候选或冻结。
+
+先读source-evidence-011n-figures.md。新render-music-examples.py从实际MDX计算，复用codecs-metrics的绘图组件但不改旧文件；public/examples/audio两题data.json不可覆写。MIR真实路径/色度/成本/脉冲/AP，生成因果图/NLL/条件分布/延迟尾/独立反例。初10数值通过后发现条件概率前缀文字误写，改为实际[0]，保留figure-revisions-011n/condition-prefix，补实际程序绑定第11项；数值与正文未变。最终figure-evidence-011n/report.json及numerical-checks.txt，11项通过。
+
+Browser插件缺席，现有Chrome/Playwright；三屏宽390/768/1536动态检查currentSrc。4323/PID77224/cwd和HTTP200已核，无新用户标签或预览重启。独立图不是完整文章验收。四篇18公式对/8习题对/12来源已在7cad6b3b7d749ae3a239c96339d48a16c09e296b私有备份，远端同SHA/CI[]不是成功。
+
+下一步新建011n插图/出版工具，既有011m不可重跑。先剥图验证原稿等于已提交HEAD，正式测试直接执行MDX。MIR原型test16的ROOT/mir.stdout.json必须换为正式冻结example.stdout.txt，不能回退原型；figure_bindings子类production=True。候选真实schema/aliases/全测试先通过再冻结，最后串行Astrocheck/build、全站链接、2完整双语页面流程。两个主题完成则audio25/25、批次48/50，尚需另2题补批。
+
+旧来源、出版、冻结和纠错保全；private工作分支继续备份，main892cf6c待原答复不重试。研究范围见source-evidence-011n，合成程序非自然音乐/听测/上游复现。完整目标仍未完成。
+
+---
+
 # 011n音乐两题四篇正文通过44项检查；下一步8张计算SVG
 
 2026-09-13。music-information-retrieval与music-generation完成原创双语正文、18公式对、8解释习题对和12限定来源；44项实际MDX、生产schema/MDX/KaTeX/literal/文案/别名全部通过。checkpoint-011n-drafts.json绑定最终reviewed报告和原型checkpoint；正式仍546主题/1092篇，音频23/25、批次46/50，没有011n图、候选或冻结，论文导读0。
