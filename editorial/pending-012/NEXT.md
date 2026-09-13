@@ -1,3 +1,19 @@
+# 当前续做：012b八篇草稿已检，待计算图
+
+2026-09-13。生产554主题/1108篇、1325来源、477Python+1Prolog保持不变，第12批4/50。新组vqvae、gans、gan-training、wgan已有8篇完整双语草稿，28公式对、16解释习题对、8去重来源；实际MDX检查22+22+26+22=92通过，八篇schema/MDX/KaTeX/文案及四份别名通过。总检查点checkpoint-012b-drafts.json绑定最终文件；未冻结、未登记、未计入出版。
+
+下一步直接做4题计算SVG及响应式版本：VQ码本/三路梯度与先验使用、最优D/JS与五参数GAN训练、二维轨迹/饱和/模式覆盖、一维运输/对偶/软罚/滞后gap。复用preflight-012b当前程序与stdout；先数值/几何、实际看图，再插八篇重检。之后正式生产路径候选通过才冻结、出版、完整构建与浏览器验收。不要只刷新哈希，更不能把92草稿检查当正式验收。
+
+研究缓存/private/tmp/aiwiki-vqgan-012b；原GAN复用011o同SHA。source-evidence-012b.md记录限定方法段/五页实看/三个固定GitHub版本和许可，source-evidence-012b-drafts.md记录逐节双语对照。68原型检查包含7参数ST surrogate差分、5参数连续GAN、模式覆盖与有限抽样、独立运输/对偶。保留sigmoid补概率原始失败与修正、加模式诊断前版本、锚点原稿、检查点工具旧主题列表失败。源论文缓存不放入产品。
+
+已应用禁止重跑：compose-vqgan-drafts.py、edit-vqgan-draft-anchors.py。当前所有新程序来自真正MDX代码，无原型fallback。组内文章链接在草稿集合解析；4题需共同进正式候选。正文四题不是已有主题复制；GAN训练覆盖模式坍塌而不仅是旋转。
+
+private工作分支codex/radiance-fields；main保持892cf6c，不重试。复用现有4323及用户标签，不需因草稿启动新预览。全站KaTeX保持根与renderer同为0.16.47，旧回归仍有效。单代理，继续完成446主题/892篇、200实质论文导读及配套深化，不把当前草稿阶段当整版完成。
+
+---
+
+以下保留既有历史记录。
+
 # 当前续做：012a四题已出版，下一组VQ-VAE与GAN
 
 2026-09-13。当前554主题/1108篇、1325来源、477Python+1Prolog，批次012为4/50。pixelcnn、variational-autoencoders、elbo、reparameterization已正式出版；111候选通过后冻结24payload，42候选文件与合入由最终保全记录核对。103图文、3685算法、60Vitest，最终140文件类型/2版本回归、1108索引、1178HTML/4242公式、6E2E通过。以publication-validation-012a.json、preservation-012a-publication.json和docs/research/012-variational-publication.md为最终证据。
