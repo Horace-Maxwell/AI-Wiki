@@ -1,3 +1,17 @@
+# 011l四题出版验收通过：544主题/1088正文；下一组编解码与语音评测
+
+2026-09-13。text-to-speech、vocoder、wavenet、tacotron正式新增8篇、28公式对、16解释习题对、12来源和16计算SVG；音频21/25、第11批44/50。88实际MDX、14图数值/24浏览器、102整合和110候选全部通过，候选验证后冻结24payload。最终3398算法（3361+37）、60Vitest、130文件类型零错误/警告、1088索引、1158HTML/4064公式，以及4完整双语E2E37.1秒通过。实看八代表首屏和四中文手机嵌入图，另八独立图已看。
+
+先读docs/research/011-tts-vocoders-publication.md；完整命令/文件SHA在publication-validation-011l.json。保全基线c1d99c95c2ea1943b4a15027405d4e64513196e8，图块之外正文原样保留；旧出版、冻结、Source对象和恢复纠错不变。insert-tts-vocoders-figures.py及publish-tts-vocoders-011l.py已经应用，禁止重跑；compose及spacing旧生成器也不可覆盖最终正文。.body是原始写作输入。冻结stdout取数值复核通过的figure data快照，避免FFT末位差异改变候选字节；不冒称跨进程逐位一致。
+
+研究边界见source-evidence-011l.md：固定五PDF/两网页/六源码，八论文页实看；三个README仅缓存。正文审读与修正在source-evidence-011l-drafts和draft-revisions-011l；量化输入hat-z、1/0起点、未出版先修改conditional-probability、英文间距均保留原稿。图首轮14数值/24浏览器通过，未改数值快照；图数值和代码不伪称自然语音性能。没有出版后正文纠错。
+
+下一组011m：neural-audio-codecs与speech-metrics。discovery-011m.md只有官方原文/项目入口和研究问题，尚未锁版本、读全文或编程。先核SoundStream/EnCodec的RVQ、码率/封装与训练目标；语音评测复用既有ASR/SI-SDR范围，另核ITU听音协议，区分转写/波形/资源/听感。之后补音乐检索与音乐生成，音频仍剩这四题；第11批随后还需两题才能50/50。不要把搜索摘要算事实核验。
+
+预览4323/PID77224的cwd已核，新TTS页200；复用原标签，不另开用户页。完整静态验收独占4325，Browser plugin缺席而用已安装Chrome/Playwright。继续private工作分支codex/radiance-fields备份；main892cf6c仍待原答复，不重试，空CI列表不是成功。整版还缺456主题/912正文、200实质论文导读及配套深化/最终验收，目标仍未完成。
+
+---
+
 # 011l八篇双语正文与88项检查完成；下一步16计算图
 
 2026-09-13。text-to-speech、vocoder、wavenet、tacotron各两篇完整MDX及实际metadata：28公式对（6/7/8/7）、16解释习题对、4原样可运行程序和12去重来源。88实际MDX检查+真实schema/MDX/KaTeX/literal/文案/别名通过；checkpoint-011l-drafts.json绑定当前稿。正式仍540/1080、音频17/25、批次40/50，没有011l图、候选或冻结，不增加出版/论文导读数。

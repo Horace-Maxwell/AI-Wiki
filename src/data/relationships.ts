@@ -2,6 +2,11 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "text-to-speech": ["mel-spectrograms", "gradient-descent", "attention"],
+  "vocoder": ["stft", "sampling-aliasing", "orthogonal-projection"],
+  "wavenet": ["convolution", "conditional-probability", "gradient-checking"],
+  "tacotron": ["attention", "teacher-forcing", "mel-spectrograms"],
+
   "speech-enhancement": ["stft", "expectation-variance", "voice-activity-detection"],
   "source-separation": ["stft", "softmax", "orthogonal-projection"],
 
@@ -558,6 +563,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["text-to-speech", "speech-recognition"],
+  ["text-to-speech", "vocoder"],
+  ["text-to-speech", "tacotron"],
+  ["vocoder", "wavenet"],
+  ["vocoder", "speech-enhancement"],
+  ["wavenet", "text-to-speech"],
+  ["wavenet", "sampling-temperature"],
+  ["tacotron", "vocoder"],
+  ["tacotron", "wavenet"],
+
   ["speech-enhancement", "source-separation"],
   ["speech-enhancement", "speech-recognition"],
   ["speech-enhancement", "mfcc"],

@@ -1,0 +1,242 @@
+---
+{"topic": "wavenet", "locale": "zh", "title": "WaveNet：预测一个采样点，不能偷看它自己", "description": "推导压扩、门控扩张卷积与分类梯度，训练并采样严格因果的小模型。", "kind": "concept", "level": "advanced", "sources": ["wavenet-2016-v2-scoped", "wavenet-announcement-2016-scoped", "wavenet-librosa-f808-mulaw"], "version": 1, "review": "checked", "reviewedAt": "2026-09-13", "reviewMethod": "Single AI author checked the fixed 2016 architecture, companding versus explicit 16-grid encoding, actual quantized hidden input, strict shift, dilations, gates/residual/skip gradients and serial sampling cost. Eight paired equations, four explained exercises, all49 scalar gradients and actual synthetic training; not full conditioned WaveNet.", "reviewRecord": "wavenet"}
+---
+
+<h2 id="intuition">预测器不能接收自己要猜的那个采样点</h2>
+
+假设训练模型预测下一个音频采样点，却不小心把答案本身留在输入窗口里。损失可能非常好看，但生成时这个答案还不存在。模型学会的任务，根本不是合成器届时能执行的任务。
+
+WaveNet通过对单个采样点作条件预测来建模波形。扩张因果卷积让它取得较长历史，同时不使用未来波形采样点。2016年的架构把门控变换、残差路径和skip连接与采样值输出分布结合起来。原始公告日期为2016年9月8日，本篇核读的固定论文版本日期为9月19日；它们分别标记公告与一个稿件版本，不是本项目独立复现的性能结果。[公告][announcement] [模型说明][paper]
+
+可先读[卷积](/zh/wiki/convolution/)和[条件概率](/zh/wiki/conditional-probability/)。下面的原创单通道小模型在短合成信号上实际训练，让我们检查每个参数，并通过扰动输入，确定究竟哪些预测依赖它。
+
+<figure data-tts-vocoders-figure="wavenet">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/audio/wavenet/zh-mobile.svg" />
+    <img src="/examples/audio/wavenet/zh.svg" alt="量化、实际输入扰动矩阵、训练似然与逐点采样，展示严格基于过去的模型及其教学边界。" width="640" height="1712.0" loading="lazy" />
+  </picture>
+  <figcaption>量化、实际输入扰动矩阵、训练似然与逐点采样，展示严格基于过去的模型及其教学边界。</figcaption>
+</figure>
+
+<h2 id="theory">从波形概率到因果计算</h2>
+
+概率链式法则把联合分布写成一系列条件概率的乘积。第一个采样点之前，历史为空。把采样值量化成类别代码$c_t$后，可以使用平均负对数似然目标：
+
+$$
+p(x_{0:T-1})=\prod_{t=0}^{T-1}p(x_t\mid x_{0:t-1}),\qquad\mathcal L=-\frac1T\sum_{t=0}^{T-1}\log p(c_t\mid c_{0:t-1}).
+$$
+
+这个分解本身不是神经网络架构，模型仍须规定每个条件分布怎样计算。训练时完整参考序列已经存在，因此因果卷积能同时计算许多位置的预测；生成时，新样本则依赖已经生成的样本。即使训练高度并行，这种生成依赖仍然存在。[WaveNet §2][paper]
+
+原始模型在µ-law压扩后使用256类输出。压扩先改变量化前的分辨率：在压缩坐标中拉开小幅度、压缩大幅度。对归一化采样点$x\in[-1,1]$：
+
+$$
+z=\operatorname{sgn}(x)\frac{\log(1+\mu|x|)}{\log(1+\mu)},\qquad x=\frac{\operatorname{sgn}(z)}\mu\left((1+\mu)^{|z|}-1\right).
+$$
+
+原始选择为$\mu=255$。这里保留这个压扩参数，把教学类别数缩为$Q=16$，并明确采用最近网格量化：
+
+$$
+c=\left\lfloor\frac{(z+1)(Q-1)}2+\frac12\right\rfloor,\quad \widehat z=\frac{2c}{Q-1}-1,\quad |z-\widehat z|\le\frac1{Q-1}.
+$$
+
+误差界成立于压缩坐标中，不是波形幅度上的统一误差界。$Q$为偶数时，没有重建网格点恰好为零：代码8对应一个小正值。固定版本的librosa采用`digitize`和有符号索引，其量化边界与这里声明的网格不同。共用µ-law公式，并不能证明两种整数编码可以互换。[原始压扩][paper] [库的约定][codec]
+
+对于一个标量通道层，扩张率$d$表示使用当前隐状态和$d$个位置之前的隐状态。tanh分支提供带符号的变换，sigmoid分支控制通过量：
+
+$$
+u_t=\tanh(f_0h_t+f_1h_{t-d})\,\sigma(g_0h_t+g_1h_{t-d}),\qquad h_t^+=h_t+r u_t.
+$$
+
+其中$f_0,f_1,g_0,g_1$为滤波系数，$r$为残差增益，缺失的左侧上下文填零。$h^+$中的恒等项提供另一条梯度路径。除此之外，每层还向供输出使用的skip总和作贡献。如果最后一层的残差输出不再被后续层使用，它就只需要skip贡献，不需要一个闲置残差增益。因此，本例三层只有两个残差增益。
+
+对于宽度为$k$的顺序卷积层，每增加一层，感受野长度增加$(k-1)d$。本例的扩张率为1、2、4。关键在于：隐层因果卷积仍然可以看当前隐层输入，因此必须先把原始采样序列移位：
+
+$$
+R=1+(k-1)\sum_\ell d_\ell=1+1+2+4=8,\qquad h_t^{(0)}=\widehat z_{t-1},\quad \widehat z_{-1}=0.
+$$
+
+输入使用量化网格重建值$\widehat z$，而非未舍入的压缩值$z$。这样，时刻$t$的预测才能依赖原始样本$t-8$到$t-1$，而不含$x_t$。论文示例中的宽2扩张周期1、2、4、…、512，用同样的计算得到1024个隐输入位置；再堆叠周期会继续扩大范围。感受野不是简单等于最大扩张率。[扩张卷积][paper]
+
+令每层的标量skip增益为$s_\ell$。输出包含$Q$个权重$o_q$和偏置$b_q$：
+
+$$
+s_t=\sum_\ell s_\ell u_t^{(\ell)},\quad \ell_{t,q}=s_t o_q+b_q,\quad p_{t,q}=\frac{e^{\ell_{t,q}-m_t}}{\sum_j e^{\ell_{t,j}-m_t}},\quad m_t=\max_j\ell_{t,j}.
+$$
+
+减去最大logit能避免溢出，并不改变概率。使用自然对数时，训练损失的单位是每采样点nats。对log-softmax求导得到：
+
+$$
+\frac{\partial\mathcal L}{\partial\ell_{t,q}}=\frac{p_{t,q}-\mathbf1[q=c_t]}T,\quad \frac{\partial\mathcal L}{\partial o_q}=\sum_t s_t\frac{\partial\mathcal L}{\partial\ell_{t,q}},\quad\frac{\partial\mathcal L}{\partial b_q}=\sum_t\frac{\partial\mathcal L}{\partial\ell_{t,q}}.
+$$
+
+skip梯度接着流向各个门控。若$a,b$是两支的预激活值，它们的局部导数为：
+
+$$
+\frac{\partial u}{\partial a}=\sigma(b)(1-\tanh^2a),\qquad\frac{\partial u}{\partial b}=\tanh(a)\sigma(b)(1-\sigma(b)),\quad u=\tanh(a)\sigma(b).
+$$
+
+延迟项的输入梯度应送回更早的位置，不能送回当前位置。使用局部导数前，残差贡献与skip贡献也必须相加。程序明确执行这些运算，并用中央有限差分核对全部49个标量参数的导数。
+
+<h2 id="implementation">训练、采样，再扰动历史</h2>
+
+使用Python3.12和NumPy1.26.4。`objective`执行完整前向与反向传播；`fit`在96点、周期8、峰值幅度.7的合成正弦上更新参数，步长.08，共250次。这里没有音频文件、文本条件或上游实现。
+
+`sample`每次在末尾追加一个目标占位，计算最后位置的logit分布，再抽取代码。因为输入已移位，占位值不能泄漏到自身预测中。温度缩放logit，改变的是采样分布，而不是重新训练模型。
+
+```python
+"""Original scalar-channel gated causal model, trained on synthetic samples.
+
+Manual gradients cover all parameters. Left-shifted inputs enforce strict past.
+Three width-two dilations, residual/skip paths, categorical loss and sampling;
+no conditioning stacks, real speech or replication of the full WaveNet model.
+"""
+import json
+import numpy as np
+
+
+def mu_transform(values,mu=255,inverse=False):
+    x=np.asarray(values)
+    if x.dtype.kind not in 'fiu' or not 1<=x.size<=2048 or not np.isfinite(x).all() or np.any((x < -1)|(x > 1)) or type(mu) not in (int,float) or not 1<=mu<=255 or type(inverse) is not bool:raise ValueError('Invalid companding values')
+    x=x.astype(float)
+    return np.sign(x)*(np.expm1(abs(x)*np.log1p(mu))/mu if inverse else np.log1p(mu*abs(x))/np.log1p(mu))
+
+
+def quantize(values,q=16,mu=255):
+    if type(q) is not int or not 2<=q<=256:raise ValueError('Invalid alphabet size')
+    z=mu_transform(values,mu)
+    return np.floor((z+1)*(q-1)/2+.5).astype(int)
+
+
+def decode(codes,q=16,mu=255):
+    a=np.asarray(codes)
+    if type(q) is not int or not 2<=q<=256 or a.dtype.kind not in 'iu' or not 1<=a.size<=2048 or np.any((a<0)|(a>=q)):raise ValueError('Invalid sample codes')
+    return mu_transform(2*a.astype(float)/(q-1)-1,mu,inverse=True)
+
+
+def initialize(q=16,seed=4):
+    if type(q) is not int or not 2<=q<=256 or type(seed) is not int or not 0<=seed<2**32:raise ValueError('Invalid model settings')
+    rng=np.random.default_rng(seed)
+    return dict(f=rng.normal(0,.4,(3,2)),g=rng.normal(0,.2,(3,2)),r=np.full(2,.3),s=np.ones(3),o=rng.normal(0,.2,q),b=np.zeros(q))
+
+
+def validate(codes,parameters):
+    if not isinstance(parameters,dict) or set(parameters)!={'f','g','r','s','o','b'}:raise ValueError('Invalid parameter names')
+    p={k:np.asarray(v) for k,v in parameters.items()};q=p['o'].size
+    shapes=dict(f=(3,2),g=(3,2),r=(2,),s=(3,),o=(q,),b=(q,))
+    if not 2<=q<=256 or any(v.shape!=shapes[k] or v.dtype.kind not in 'fiu' or not np.isfinite(v).all() or np.any((v < -16)|(v > 16)) for k,v in p.items()):raise ValueError('Invalid parameter arrays')
+    c=np.asarray(codes)
+    if c.dtype.kind not in 'iu' or c.ndim!=1 or not 1<=len(c)<=512 or np.any((c<0)|(c>=q)):raise ValueError('Invalid code sequence')
+    return c,{k:v.astype(float) for k,v in p.items()}
+
+
+def delayed(x,d):
+    out=np.zeros_like(x)
+    if d<len(x):out[d:]=x[:-d]
+    return out
+
+
+def objective(codes,parameters):
+    c,p=validate(codes,parameters);n=len(c);q=len(p['o'])
+    # Zero at the beginning is a start value in companded space, not code zero.
+    h=np.r_[0.,2*c[:-1].astype(float)/(q-1)-1];skip=np.zeros(n);cache=[]
+    for layer,d in enumerate((1,2,4)):
+        old=h;past=delayed(old,d);f=np.tanh(p['f'][layer,0]*old+p['f'][layer,1]*past)
+        logit=p['g'][layer,0]*old+p['g'][layer,1]*past
+        gate=np.exp(-np.logaddexp(0,-logit));z=f*gate
+        if layer<2:h=old+p['r'][layer]*z
+        skip+=p['s'][layer]*z
+        cache.append((old,past,f,gate,z))
+    logits=skip[:,None]*p['o']+p['b'];shift=logits-logits.max(axis=1,keepdims=True)
+    logp=shift-np.log(np.exp(shift).sum(axis=1,keepdims=True));prob=np.exp(logp)
+    loss=-float(logp[np.arange(n),c].mean());dl=prob.copy();dl[np.arange(n),c]-=1;dl/=n
+    gradient={k:np.zeros_like(v) for k,v in p.items()};gradient['o']=skip@dl;gradient['b']=dl.sum(axis=0)
+    ds=dl@p['o'];dh=np.zeros(n)
+    for layer in range(2,-1,-1):
+        old,past,f,gate,z=cache[layer];d=(1,2,4)[layer]
+        if layer<2:gradient['r'][layer]=dh@z
+        gradient['s'][layer]=ds@z
+        dz=(dh*p['r'][layer] if layer<2 else 0)+ds*p['s'][layer];df=dz*gate*(1-f*f);dg=dz*f*gate*(1-gate)
+        gradient['f'][layer]=[df@old,df@past];gradient['g'][layer]=[dg@old,dg@past]
+        direct=dh+df*p['f'][layer,0]+dg*p['g'][layer,0]
+        lag=df*p['f'][layer,1]+dg*p['g'][layer,1]
+        if d<n:direct[:-d]+=lag[d:]
+        dh=direct
+    return dict(loss=loss,gradient=gradient,probabilities=prob,logits=logits,skip=skip,receptive_field=8)
+
+
+def fit(codes,steps=250,rate=.08):
+    if type(steps) is not int or not 0<=steps<=500 or type(rate) not in (int,float) or not 0<rate<=.1:raise ValueError('Invalid training settings')
+    p=initialize();history=[]
+    for _ in range(steps):
+        result=objective(codes,p);history.append(result['loss'])
+        p={k:v-rate*result['gradient'][k] for k,v in p.items()}
+    history.append(objective(codes,p)['loss'])
+    return dict(parameters=p,history=history)
+
+
+def sample(parameters,count=48,seed=9,temperature=1.):
+    if type(count) is not int or not 1<=count<=128 or type(seed) is not int or not 0<=seed<2**32 or type(temperature) not in (int,float) or not .1<=temperature<=4:raise ValueError('Invalid sampling settings')
+    rng=np.random.default_rng(seed);codes=[]
+    for _ in range(count):
+        # The last placeholder is the target; strict shifting prevents leakage.
+        logits=objective(codes+[0],parameters)['logits'][-1]/temperature
+        weights=np.exp(logits-logits.max());weights/=weights.sum()
+        codes.append(int(rng.choice(len(weights),p=weights)))
+    return np.array(codes)
+
+
+def demo():
+    x=.7*np.sin(2*np.pi*np.arange(96)/8);codes=quantize(x);learned=fit(codes)
+    generated=sample(learned['parameters']);probe=objective(codes,learned['parameters'])
+    altered=codes.copy();altered[50]=(altered[50]+3)%16;other=objective(altered,learned['parameters'])
+    return dict(q=16,mu=255,steps=250,receptive_field=8,training_history=learned['history'][::10],training_first=learned['history'][0],training_last=learned['history'][-1],
+        original=x.tolist(),codes=codes.tolist(),decoded=decode(codes).tolist(),sampled_codes=generated.tolist(),sampled_wave=decode(generated).tolist(),
+        causal=dict(changed_input=50,maximum_change_at_or_before=float(np.max(abs(probe['logits'][:51]-other['logits'][:51]))),changed_output_positions=np.flatnonzero(np.max(abs(probe['logits']-other['logits']),axis=1)>1e-12).tolist()),
+        parameters={k:v.tolist() for k,v in learned['parameters'].items()})
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+平均训练NLL从约2.763944降到1.095498。均匀16类分布的NLL为$\log16\approx2.772589$，可作为易解释的基线。这些是同一短重复模式上的训练值，不是留出语音基准，更不是听感质量分数。
+
+因果探针改动输入代码50。50及更早位置的预测保持完全一致，51—58位置改变。这同时检查了左移和完整八位置感受野；只看张量形状或损失下降，发现不了目标泄漏。
+
+这个标量模型的一次前向/反向成本为$O(T(3+Q))$。简单采样器每一步重算整个前缀，总成本为$O(T^2(3+Q))$，没有缓存卷积状态。训练序列最多512个代码，采样最多128个输出，参数限制为±16以内的有限值。这些是教学边界，不是WaveNet的设计限制。
+
+<h2 id="limitations">预测采样点，并不是整个语音任务</h2>
+
+这个小模型没有文本、说话人或声学特征条件，因此其输出采样流并不是在朗读一句话。原论文描述了全局条件向量和上采样的局部条件特征。这些是提供给生成器的信息；波形因果性应与“整句话的条件描述是否已经知道”分开判断。[条件建模 §2.5][paper]
+
+标量通道、三层结构和线性分类头简化了发表网络。它们保留门控、残差/skip路径和严格基于过去的预测任务，却没有复现完整架构或报告的音质。粗量化会增加失真，较低的单步训练损失也不自动保证长生成序列稳定。
+
+扩展实验时，先留出不同合成模式，报告其似然，再在明确采样点数和硬件条件下测量生成成本。如果引入条件语音数据，还应分别检查发音、条件对齐和听感质量。这些结果都不能从49参数拟合中直接推出。
+
+<h2 id="exercises">试着抓住偷看答案的模型</h2>
+
+1. <strong>移位后的感受野。</strong>宽2扩张率为1、2、4，输入先移一格，哪些原始采样点能影响时刻20的预测？
+
+<strong>答案：</strong>12到19号采样点。隐状态感受野长度为8，移位使最晚允许的原始样本成为19；如果包含20，就泄漏了目标。
+
+2. <strong>量化静音。</strong>$Q=16$、压缩坐标精确为0时，声明的规则返回哪个代码？解码后是否精确为零？
+
+<strong>答案：</strong>返回8，因为未舍入坐标为7.5，半数向上取整。其重建压缩值为1/15，扩展后的波形值为正而非精确零。这是偶数大小端点网格的结果。
+
+3. <strong>不够有力的因果测试。</strong>开发者改变代码50，只检查预测40。为什么不足以说明模型正确？
+
+<strong>答案：</strong>一个错误地看到当前目标的网络，也可能不改变预测40。应检查预测50本身及所有更早位置，再确认预期的后续51—58邻域能响应。测试必须把正确依赖与看似合理但错误的依赖区分开。
+
+4. <strong>训练快，生成慢。</strong>训练时能一起处理所有参考样本，为什么采样时不能照样同时生成所有新样本？
+
+<strong>答案：</strong>训练时参考历史已经存在；生成时必须先创造历史，选中的样本会改变后续条件输入。并行评价已知目标，不会消除祖先采样的串行依赖。状态缓存能减少重复计算，却不消除这种依赖。
+
+<h2 id="research">把架构主张与基准成绩分开</h2>
+
+固定2016年论文支持概率分解、扩张、压扩、门控和条件建模的说明；公告提供带日期的公开介绍；固定librosa源码展示了为什么必须检查具体整数编码约定。本项目没有复现论文听音研究，也没有把公告中的性能差距主张当成独立证据。
+
+下一个有用比较是预测声学帧而非波形采样点的模型。比较生成速度前，应先检查其序列长度、对齐机制和反馈单元；单凭“自回归”这个名称，还不能确定这些成本。
+
+[paper]: https://arxiv.org/pdf/1609.03499v2
+[announcement]: https://deepmind.google/blog/wavenet-a-generative-model-for-raw-audio/
+[codec]: https://github.com/librosa/librosa/blob/f808bac0812469049fd8167c87f45813b7d57b32/librosa/core/audio.py
