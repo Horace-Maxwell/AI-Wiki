@@ -1,3 +1,19 @@
+# 第11批50/50验收通过：550主题/1100篇；继续第12批
+
+2026-09-13。generative-models与autoregressive-models正式新增4篇、19公式对、8解释习题对、10来源和8SVG；全站550主题/1100正文、1319来源、473Python+1Prolog。第11批正式清单50/50无缺失，音频25/25。44稿件、11图数值、55整合和59真实隔离候选全过后冻结12payload。最终3574算法（3537+37）、60Vitest、136文件类型、1100索引、1170HTML/4168公式及2完整双语E2E23.7秒通过。
+
+先读docs/research/011-generative-publication.md；publication-validation-011o.json绑定最终命令/输入/6实际看过截图。实看两题zh手机/en桌面4首屏和2中文手机嵌图，独立图另4已看；其余只保存。Browser插件缺席，现有Chrome/Playwright，复制回调替身非系统剪贴板。静态4325已终结，实时4323/PID77224/cwd及新页200已核，无新标签/预览重启。
+
+保全基线96c4c841338b38e45658ed7ac359fef0647d5804：8338旧文件、137恢复payload和既有对象不变，24候选文件与合入相等；剥离图块正文还原已提交稿。prepare-generative-publication-tools.py、insert-generative-figures.py、publish-generative-011o.py已应用，不可重跑覆盖；.body与compose/edit为历史输入。正式图测试production=True、路径public/examples/generative，绝不回退草稿。
+
+研究范围、EM初值/稿件条件/图标题纠错见source-evidence-011o及-drafts/-figures。NADE局部印刷0/加号已实际看PDF，依概率定义写原创程序；没有作者勘误/自然数据/人工专家审校声明。74存储参数40有效/34零导数，浮点sigmoid可为1但logit损失稳定；记忆器无限NLL不当0绘图。所有旧checkpoint留历史，最终报告不靠刷新散列。
+
+接下来读editorial/pending-012/NEXT.md和discovery-012a.md，按docs/batches/012.json推进pixelcnn、variational-autoencoders、elbo、reparameterization首组。这里只发现PixelRNN2016/条件PixelCNN/AEVB原始入口及现有CS236讲义，尚未锁版本/完整方法核读或编程写稿；不要把发现算研究完成。先检查掩码A/B/RGB/盲区，以及ELBO方向/支持、KL、再参数化梯度和离散边界，再原创可复现程序、完整双语和候选。
+
+private工作分支codex/radiance-fields继续备份，准确HEAD/远端CI随提交核对；main892cf6c待原答复不重试。整版仍缺450主题/900正文、200实质论文导读及配套深化/最终验收。目标未完成，不在批次收尾停止。
+
+---
+
 # 011o四篇正文与8SVG就绪；下一步正式候选及出版
 
 2026-09-13。generative-models、autoregressive-models四篇完整原创双语草稿、19公式对（9/10）、8解释习题对、10限定来源和8计算SVG。44实际MDX、真实schema/MDX/literal/文案/别名已通过；11图数值/几何、12屏宽/语言组合和四字体边界通过，实看每题zh390/en1536共4最终图。checkpoint-011o-figures.json绑定全部图证据，草稿checkpoint未变。正式仍548题/1096篇、批次48/50，没有插文、候选或冻结，论文导读0。

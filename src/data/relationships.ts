@@ -2,6 +2,9 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "generative-models": ["probability-axioms", "conditional-probability", "maximum-likelihood"],
+  "autoregressive-models": ["conditional-probability", "binary-cross-entropy", "gradient-checking"],
+
   "music-information-retrieval": ["stft", "inner-products", "norms"],
   "music-generation": ["attention", "conditional-probability", "gradient-checking"],
 
@@ -569,6 +572,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["generative-models", "autoregressive-models"],
+  ["generative-models", "expectation-maximization"],
+  ["generative-models", "diffusion-models"],
+  ["generative-models", "energy-based-networks"],
+  ["autoregressive-models", "teacher-forcing"],
+  ["autoregressive-models", "music-generation"],
+  ["autoregressive-models", "attention"],
+
   ["music-information-retrieval", "music-generation"],
   ["music-information-retrieval", "neural-audio-codecs"],
   ["music-information-retrieval", "mel-spectrograms"],
