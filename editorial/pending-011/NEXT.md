@@ -1,3 +1,17 @@
+# 011k四篇双语稿和44正文检查完成；下一步计算图与正式候选
+
+2026-09-13。speech-enhancement、source-separation各两篇完整MDX与元数据，17公式对、8解释练习对、2原样完整程序、8去重限定来源（SI-SDR共享）。44直接MDX及真实schema/MDX/KaTeX/literal/别名/文案检查通过；checkpoint-011k-drafts.json绑定输入。正式仍538/1076、音频15/25、批次38/50，没有011k图/冻结/生产登记。
+
+先读source-evidence-011k-drafts.md。增强用validation/checks，分离用validation-final/checks-final；schema/prose/mdx/literal统一-final，aliases-011k未变。负PSM会翻转pi而非始终保相位，初轮后修正两稿一句解释和练习问题，原稿/检查保留draft-revisions-011k/negative-mask。公式、程序、来源和数值未变。初始.body含组装标记，compose-enhancement-separation-drafts.py已执行，不能重跑覆盖最终MDX。
+
+下一步从真实MDX生成两题8SVG：增强展示3种增益1/3、sqrt5/3、5/9，固定范围风险曲线、合成波形前后、正确/旧校准MSE及相干比值2裁到1仍错；分离展示200步实际loss、两频点mask、轨道中途交换整段MSE1/分段0，幅度/功率/PSM三掩码与相消边界。所有图轴、符号、单位及评分协议明确；不要把同一混合物拟合当泛化或语音准确率。
+
+可复用render-audio-foundations-examples.py绘图基础和现有精确绑定/几何/独立浏览器检查器，但新topic分支须实际计算。独立图通过后一次插入四图块并保全，再候选验证实际生产schema/程序/链接后冻结。未经页面验收不计正文出版。已出版011j插图器与publisher禁止重跑，旧纠错须保全。
+
+研究及32原型复用source-evidence-011k与preflight-011k/DERIVATIONS，不重抓五PDF/四源码。上轮47ba2076fbdbfee9597a1192ba106557b307c091已核PRIVATE远端准确提交、CI列表为空。本轮稿件随工作分支备份，main仍892cf6c且待原答复，不重试。预览4323/PID77224保持，不新增用户标签；纯稿件无需全站重建。目标仍缺462主题/924正文、200实质论文导读及配套深化/最终验收，goal保持active。
+
+---
+
 # 011k两题研究和32原型检查完成；下一步四篇双语正文
 
 2026-09-13。speech-enhancement与source-separation完成五原PDF及RNNoise/Asteroid固定版本的限定核读，两个原创程序和32检查、两个输出复算通过；checkpoint-011k-prototypes.json绑定精确输入。正式仍538主题/1076正文、音频15/25、第11批38/50。没有011k MDX、图、候选或冻结，不计出版/论文导读。
