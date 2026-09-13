@@ -30,6 +30,8 @@
 
 目录中分卷推荐来源属于发现线索，不代表已完成每个主题的研究。知识图只显示已整理的关系，空白关系不表示没有先修知识。小型合成数据上的项目运行成功不代表达到行业性能。
 
+第11批wav2vec 2.0与HuBERT已完成4篇双语稿、16组显示公式、8组解释练习及9项限定来源，44项直接MDX检查通过；另完成8张计算SVG、9项数值/几何与12项响应式检查，最终8张中英桌面/手机截图实际查看。尚待插文、候选及出版，正式533/1066不变，见[正文检查](../editorial/pending-011/source-evidence-011i-drafts.md)与[图示检查](../editorial/pending-011/source-evidence-011i-figures.md)。
+
 第11批后续wav2vec 2.0与HuBERT完成限定研究和两个原创数学原型，32项梯度/手算/边界检查及两份输出复算通过。尚无本组正文，不计入出版，见[研究与实现边界](../editorial/pending-011/source-evidence-011i.md)。
 
 第11批新增ASR、语音HMM、CTC、RNN-T、Whisper五题十篇，音频卷10/25、批次33/50。最终3092算法、1066索引、1136HTML/3898公式及5完整双语页面检查通过；英文引用间距修正保留冻结与首轮证据。见[出版记录](research/011-speech-recognition-publication.md)。

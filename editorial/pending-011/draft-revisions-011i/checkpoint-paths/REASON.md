@@ -1,0 +1,1 @@
+The first checkpoint used nonexistent subdirectory names from handoff shorthand. Corrected to actual repository research manifest paths; no source, article, program or test changed. Failure log and original recorder retained.

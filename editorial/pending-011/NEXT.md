@@ -1,3 +1,17 @@
+# 011i四篇双语稿与8张计算图通过；下一步插文和正式候选
+
+2026-09-13。wav2vec（2.0）与hubert在drafts-011i各有完整中英文MDX及元数据，16组显示公式、8组解释练习、9项来源、2个原样程序。44项直接MDX检查与实际schema/MDX/KaTeX/literal/文案/别名通过。public/examples/audio两题各4SVG和data.json，9项数值/几何与12项独立响应式检查通过，实际查看最终8张中英390/1536截图。正式仍533主题/1066篇、音频10/25、第11批33/50；没有候选/冻结/出版本组。
+
+先读source-evidence-011i-drafts.md与source-evidence-011i-figures.md，checkpoint-011i-drafts.json和checkpoint-011i-figures.json绑定当前文件。wav2vec最终validation-final/checks-final，hubert validation/checks；语法/文案日志-final，aliases-011i未变。原始.body只是写作输入，不能回写覆盖当前MDX。首次22项后补清中文单组梯度向量与双语输入/复杂度，旧稿在draft-revisions-011i/notation；checkpoint首次路径错误及原脚本保留checkpoint-paths，无内容变化。源码/原文限定研究和32项原型沿用source-evidence-011i与preflight-011i/DERIVATIONS，缓存/private/tmp/aiwiki-speech-ssl-011i。
+
+wav2vec图展示soft/code perplexity、供给context下降、负例全过滤零损失、mask并集和320/400/49几何；HuBERT图是one-hot簇分配、遮盖、仅投影更新、重聚类标签不变和0/0/log2条件熵。初次英文手机标题在monospace越界，完整旧资产/渲染器/报告和截图保全figure-revisions-011i/mobile-title；缩短标题后检查通过，数值JSON未变。最终证据figure-evidence-011i，未把独立图验收冒充文章页面。
+
+下一步改写011h插图器为专用011i，两题分别插入picture/解释图注并保留可逆patch和前稿；不要执行任何旧已应用插图或publisher。随后改写候选/正式测试、stage验证实际schema和程序、冻结并登记，最后完整构建、链接及文章双语流程。生产算法仍3092项，待出版后变动。必须保全011h英文引用间距纠错，不能重跑旧生成器还原。
+
+现有4323/PID77224 cwd已核，Chrome授权访问图HTTP200；Browser plugin不可用，未新开用户标签。仅稿件/图无需全站重建。私有工作分支codex/radiance-fields继续备份，main仍892cf6c且待原明确答复，不绕过；准确提交CI列表为空不等于CI通过。整版仍缺467主题/934正文、200实质论文导读及配套深化/最终验收，goal保持active。
+
+---
+
 # 011i两题研究与32项原型检查通过；下一步四篇双语正文
 
 2026-09-13。wav2vec（目录明确2.0）、hubert已有三PDF/一个官方模块页、固定fairseq提交七文件的限定核读，以及两个原创原型。preflight-011i内wav2vec2.py164行、hubert.py144行，各16项测试，共32项通过，两个JSON重新计算一致；checkpoint-011i-prototypes.json绑定当前代码、推导和来源。尚无本组MDX、图、候选/冻结，正式仍533主题/1066篇、音频10/25、第11批33/50。

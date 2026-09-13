@@ -1,0 +1,1 @@
+Initial 9 numerical checks passed, but the English wav2vec mobile title exceeded the SVG width under monospace. Shortened only that title. Preserved renderer, both complete asset sets, initial numerical log and all browser evidence. Numerical JSON must remain unchanged; repeat figure checks and inspect actual final screenshots.
