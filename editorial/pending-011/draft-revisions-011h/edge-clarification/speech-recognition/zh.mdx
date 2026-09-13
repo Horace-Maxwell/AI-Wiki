@@ -1,0 +1,159 @@
+---
+{"topic": "speech-recognition", "locale": "zh", "title": "自动语音识别：从声音到可核查的转写", "description": "梳理ASR流程，计算明确的词/字符错误、空参考情况与汇总排名反转。", "kind": "concept", "level": "beginner", "sources": ["asr-sctk-sclite-scoped", "asr-whisper-icml2023-scoped", "asr-whisper-card-86098128-scoped"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">少错几个词，就更适合使用吗？</h2>
+
+参考转写是“do not enter”，系统输出“do enter”。按词计，它只删了三个词中的一个，含义却从禁止进入变成允许进入。自动语音识别（ASR）将声音转成文字；衡量它既需要可复算的错误指标，也需要知道哪些错误会改变使用结果。
+
+想象一个尚未部署的会议转写项目。输入是带时间、通道和说话场景的音频，输出是所说内容的文本；标点恢复、说话人分离标注、翻译及摘要是不同任务，不能看到一段流畅文字就默认这些任务都正确。Whisper把多种任务写成解码前缀，但转写和翻译仍有不同的目标。[多任务转写格式][whisper]
+
+本篇先拆开系统流程，再实现一个可检查的评分器。代码输入已经存在的参考与假设转写，不会听音频，也不是语音模型。它能揭示看榜单时常被省略的条件：按词还是按字、怎样规范化、怎样对齐、句子如何加权，以及空参考怎么办。
+
+<h2 id="theory">从声音到文字，哪些判断由哪一层负责？</h2>
+
+令$X=(x_1,\ldots,x_T)$为声学特征序列，$Y$为候选文字或词元序列。识别器的目标通常写成条件概率最大的输出：
+
+$$
+\hat Y=\arg\max_Y P(Y\mid X).
+$$
+
+这不等于逐帧选最大类别。相同文字可以对应许多时间对齐；解码器还要比较不同长度和不同前缀。传统系统可结合声学模型、发音词典和语言模型，用Bayes分解理解各部分：
+
+$$
+\hat Y=\arg\max_Y P(X\mid Y)P(Y).
+$$
+
+这里对固定$X$去掉了共同分母$P(X)$；若$X$连续，$P(X\mid Y)$应理解为密度。实际系统可能对声学项、语言项或长度加权，那已是额外的评分选择，不能再把任意加权分数叫严格后验概率。端到端CTC、RNN-T和编码器—解码器也有各自的条件独立假设与搜索过程，不是把某一层删掉就自动提高正确率。
+
+工程流程从音频契约开始：采样率、通道、时长和编码是否正确，是否存在静音或削波？随后可使用[MFCC](/zh/wiki/mfcc/)、log-Mel等特征，或从波形学习表征；模型给出分布，解码得到文字，再按明确规则处理大小写、数字和标点。训练、验证、测试最好按说话人、录音会话或采集来源隔离，避免把同一录音切成不同片段后泄漏进两侧。真实项目还需记录噪声、口音、设备和长短音频的覆盖。
+
+评价前必须有可信参考。参考也可能漏词、听不清或采用不同书写约定。NIST的sclite文档支持替代参考和可选NULL词，正是为了处理一些转写歧义；本篇小评分器只接受单一确定参考，不覆盖这些扩展。[参考与对齐规则][sctk]
+
+设参考有$N$个单位，假设有$M$个单位。动态规划表$D(i,j)$表示两段前缀的最小编辑代价，$c_S,c_D,c_I$分别是替换、删除、插入成本：
+
+$$
+D(i,j)=\min\begin{cases}D(i-1,j-1)+c_S\mathbf1[r_i\ne h_j],\\D(i-1,j)+c_D,\\D(i,j-1)+c_I,\end{cases}\quad D(i,0)=ic_D,\quad D(0,j)=jc_I.
+$$
+
+回溯后数正确$C$、替换$S$、删除$D$、插入$I$；这里计数$D$与表$D(i,j)$由参数区分。默认每种错误代价为1。所查sclite手册则把正确、插入、删除、替换设为0、3、3、4；加权最优对齐不一定给出相同错误分解。因此本程序同时报告配置、优化代价和无权错误数量，不把两者混为一谈。[sclite的权重][sctk]
+
+$$
+\mathrm{WER}=\frac{S+D+I}{N},\qquad N>0.
+$$
+
+单位是字符时，同样形式称字符错误率CER，但必须说明字符的含义。我们的word按空白切分，character按NFC规范化后的非空白Unicode代码点，不是字素簇，也不是自动中文分词。对参考“中文”、假设“中 文”，前一种约定得到2次编辑、分母1，后一种得到0；不同评分单位不能直接比较。
+
+WER不保证小于等于1：参考“go”，输出“go now please”，2次插入给出WER=2。空参考时分母为0，逐句WER未定义；仍应报告误插入的词，而不是把该句当作完美识别。语料聚合与逐句平均也不同：
+
+$$
+\mathrm{WER}_{\mathrm{micro}}=\frac{\sum_i E_i}{\sum_iN_i},\qquad \mathrm{WER}_{\mathrm{macro}}=\frac1{|J|}\sum_{i\in J}\frac{E_i}{N_i},\quad E_i=S_i+D_i+I_i,\quad J=\{i:N_i>0\}.
+$$
+
+两个虚构样本长度为10和1。系统A仅短句错1词，micro为1/11、macro为0.5；B长句错2词、短句全对，micro为2/11、macro为0.1。两个合法汇总给出相反排名，在所有参考非空时，前者按参考单位数加权逐句错误率，后者给各句相同权重。空参考的插入仍进入聚合分子，因此将micro解释为逐句加权平均需要这个条件。必须同时报告宏平均实际包含的句数。
+
+$$
+\mathrm{SER}=\frac{\#\{i:E_i>0\}}{K},\qquad \mathrm{RTF}=\frac{\text{processing seconds}}{\text{audio seconds}}.
+$$
+
+SER是$K$句中有任意编辑错误的比例。RTF衡量处理速度；低于1表示该测量下处理时长小于音频时长，但不能单独保证低首次输出延迟或流式性能。应注明硬件、精度、batch、是否计入加载和网络时间。本例只计算文本指标，没有测量RTF。
+
+<h2 id="implementation">保留错误路径，不只返回一个分数</h2>
+
+下面是完整Python标准库评分器。每次最多16句、每句128单位，单词最长100字符。`normalize=True`只在NFC后做casefold并删去代码明确列出的中英文句读符号，保留撇号；它不是Whisper完整的多语文本规范化器。Whisper论文说明规范化会影响WER，也提醒不要把针对评价集合调整的规范化当成无条件公平规则。[WER与规范化][whisper]
+
+```python
+"""Finite ASR transcript scoring with explicit tokenization and alignment costs.
+
+Synthetic outputs only: this evaluator neither hears audio nor identifies words.
+"""
+import json
+import unicodedata
+
+
+def tokens(text,unit='word',normalize=False):
+    if not isinstance(text,str) or len(text)>2000 or unit not in ('word','character') or type(normalize) is not bool:raise ValueError('Use bounded text, a named unit and a boolean normalization flag')
+    s=unicodedata.normalize('NFC',text)
+    if normalize:s=''.join(c for c in s.casefold() if c not in '.,!?，。！？')
+    result=s.split() if unit=='word' else [c for c in s if not c.isspace()]
+    if len(result)>128:raise ValueError('At most 128 scoring units')
+    return result
+
+
+def align(reference,hypothesis,costs=(1,1,1)):
+    if not isinstance(reference,(list,tuple)) or not isinstance(hypothesis,(list,tuple)) or max(len(reference),len(hypothesis))>128 or any(not isinstance(x,str) or not x or len(x)>100 for x in list(reference)+list(hypothesis)):raise ValueError('Use bounded nonempty string tokens')
+    if len(costs)!=3 or any(type(x) is not int or not 1<=x<=10 for x in costs):raise ValueError('Positive integer substitution/deletion/insertion costs required')
+    sub,delete,insert=costs;n=len(reference);m=len(hypothesis);d=[[0]*(m+1) for _ in range(n+1)];back={}
+    for i in range(1,n+1):d[i][0]=i*delete;back[i,0]='D'
+    for j in range(1,m+1):d[0][j]=j*insert;back[0,j]='I'
+    for i in range(1,n+1):
+        for j in range(1,m+1):
+            same=reference[i-1]==hypothesis[j-1]
+            candidates=[(d[i-1][j-1]+(0 if same else sub),0,'C' if same else 'S'),(d[i-1][j]+delete,1,'D'),(d[i][j-1]+insert,2,'I')]
+            value,_,op=min(candidates);d[i][j]=value;back[i,j]=op
+    i,j=n,m;path=[];counts={k:0 for k in 'CSDI'}
+    while i or j:
+        op=back[i,j];counts[op]+=1;path.append(dict(operation=op,reference=reference[i-1] if op!='I' else None,hypothesis=hypothesis[j-1] if op!='D' else None))
+        i-=op!='I';j-=op!='D'
+    errors=counts['S']+counts['D']+counts['I']
+    return dict(reference_length=n,hypothesis_length=m,cost=d[n][m],costs=list(costs),counts=counts,errors=errors,error_rate=errors/n if n else None,path=path[::-1],tie_policy='diagonal, deletion, insertion')
+
+
+def evaluate(references,hypotheses,unit='word',normalize=False,costs=(1,1,1)):
+    if not isinstance(references,(list,tuple)) or not isinstance(hypotheses,(list,tuple)) or not 1<=len(references)<=16 or len(references)!=len(hypotheses):raise ValueError('Use 1–16 paired utterances')
+    rows=[align(tokens(r,unit,normalize),tokens(h,unit,normalize),costs) for r,h in zip(references,hypotheses)]
+    n=sum(r['reference_length'] for r in rows);errors=sum(r['errors'] for r in rows);defined=[r['error_rate'] for r in rows if r['error_rate'] is not None]
+    return dict(unit=unit,normalize=normalize,utterances=rows,errors=errors,reference_units=n,micro_error_rate=errors/n if n else None,macro_error_rate=sum(defined)/len(defined) if defined else None,macro_defined=len(defined),sentence_error_rate=sum(r['errors']>0 for r in rows)/len(rows),empty_reference_insertions=sum(r['errors'] for r in rows if r['reference_length']==0))
+
+
+def demo():
+    refs=['one two three four five six seven eight nine ten','yes'];a=[refs[0],'no'];b=['one two three four five six seven eight X Y','yes']
+    return dict(references=refs,A=evaluate(refs,a),B=evaluate(refs,b),above_one=evaluate(['go'],['go now please']),
+                empty=evaluate(['','yes'],['invented words','yes']),all_empty=evaluate([''],['invented']),
+                normalization=dict(raw=evaluate(['HELLO, world!'],['hello world']),normalized=evaluate(['HELLO, world!'],['hello world'],normalize=True)),
+                units=dict(word=evaluate(['中文'],['中 文']),character=evaluate(['中文'],['中 文'],unit='character')),
+                cost_policy=dict(unit=align(['a','b'],['b','a']),sclite_weights=align(['a','b'],['b','a'],(4,3,3))),
+                semantic_counterexample=evaluate(['do not enter'],['do enter']))
+
+
+if __name__=='__main__':print(json.dumps(demo(),ensure_ascii=False,indent=2,allow_nan=False))
+```
+
+每句表与回溯需要$O(NM)$时间和存储；若把字符串比较成本也计算在内，时间上界还乘最大词长，分词另按字符线性处理。遇到对齐平分时，程序固定优先对角、删除、插入，因此复算的错误路径一致。它没有时间戳对齐、替代参考或最短内存优化。
+
+`demo`保存排名反转、WER超过1、空参考、词/字符差异和否定词丢失。空参考误插2词再加一句正确的“yes”，语料micro为2，而仅非空句的macro为0，清楚显示忽略空参考会隐藏什么。两种成本对“a b”与“b a”的对齐也不同：单位成本偏向2次替换，sclite权重配置选1删1插。
+
+对于前面的会议项目，先比较人工转写在时间与成本上的基线；如果只需数十个固定指令，可先检验人工选项或有限命令输入是否足够。确有开放词汇转写需求，再用固定模型、固定解码配置建立可复算基线，按说话人和条件切片检查错误。评分器不能替代这一步真实音频实验。
+
+<h2 id="limitations">把可比较的条件写进结果</h2>
+
+同样的WER可以来自漏掉否定词、拼错人名或多加虚词，后果不同。应检查原始错误路径和关键实体、否定、数字等任务相关切片；这些附加指标也需预先定义，不能看到结果后只挑有利的部分。人工校对参考与检查声音质量仍然必要。
+
+更强语言先验可能让文字更流畅，却也可能在不清楚的声音上猜出合理内容。长音频的分块边界、前文条件和重复输出也是单个短句分数难以呈现的失败模式。Whisper原文用多种启发式缓解长音频问题，模型卡也承认仍可能生成未说出的文字；本篇没有用文本评分证明某个系统已解决这些问题。[系统与评价边界][whisper] [模型卡][card]
+
+<h2 id="exercises">先写条件，再判断分数</h2>
+
+1. **基本理解。** 字幕、说话人分离标注、翻译和摘要是否都等于ASR？
+
+   <strong>答案：</strong>不是。ASR核心是所说内容的转写；其他任务有额外目标与错误类型，需要单独界定和评价，不能只检查转写WER。
+
+2. **手算。** 长度10和1的两句，A错误数[0,1]，B错误数[2,0]，谁更好？
+
+   <strong>答案：</strong>micro下A的1/11低于B的2/11；macro下A的0.5高于B的0.1。“更好”必须附汇总和业务权重，不能只报胜者。
+
+3. **边界。** 空参考却输出两个词，应记录WER=0吗？参考为“go”却多出两个词，WER是多少？
+
+   <strong>答案：</strong>空参考逐句WER未定义，应单列2次插入；非空“go”的WER为2，说明这个比率没有1的上界。
+
+4. **迁移。** 两个系统在不同大小写、标点、切词和硬件设置下分别报WER与RTF，能直接排名吗？
+
+   <strong>答案：</strong>不能。先统一数据、评分单位/规范化与解码协议，再说明硬件、batch和计时范围；同时检查关键语义错误，不能让一个平均数替代整个部署判断。
+
+<h2 id="research">工具手册和模型论文各回答一部分问题</h2>
+
+NIST SCTK固定提交的sclite手册用于核对权重与参考扩展；本程序只实现明确的小子集。Whisper ICML2023论文的任务格式、评价与长音频段落用于解释系统条件，不将作者的基准结果冒充本例复现。原型输入都是合成文字，没有音频识别准确率、真实人工转写成本或硬件速度测量。
+
+[sctk]: https://github.com/usnistgov/SCTK/blob/9688a26882a688132a5e414cadcb4c19b6fffaba/doc/sclite.1
+[whisper]: https://proceedings.mlr.press/v202/radford23a/radford23a.pdf
+
+[card]: https://github.com/openai/whisper/blob/86098128c0b4f24f0e2aa2994de830614b474227/model-card.md

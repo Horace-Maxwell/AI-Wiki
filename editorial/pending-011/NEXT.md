@@ -1,3 +1,17 @@
+# 011h五题十篇完整双语稿通过；下一步20张计算SVG
+
+2026-09-13。speech-recognition、hmm-speech、ctc、rnnt、whisper的10篇完整稿与5份元数据已在drafts-011h；30组显示公式、20组解释练习、5个原样程序、12项共享来源。当前90项直接MDX检查和真实schema/MDX/KaTeX/literal/别名/文案通过。仅草稿，正式仍528主题/1056篇、第11批28/50、音频卷5/25；未制图/候选/冻结/出版。
+
+先读source-evidence-011h-drafts.md及source-evidence-011h.md，复用现有缓存/private/tmp/aiwiki-speech-recognition-011h。当前报告：CTC/HMM为validation-final，ASR为validation-clarified，RNN-T/Whisper为validation-complete；整体语法/文案为-011h-complete，aliases-011h未变，最终checkpoint-011h-drafts-complete.json。最初两项失败来自检查器误用tuple/list和符号包装，旧检查器保留。两轮措辞/边界补充旧稿及旧检查证据也保留，禁止更新旧SHA冒充通过。
+
+ASR按完整系统/评价问题组织，程序只处理现成转写；复杂度含空串(N+1)(M+1)，micro加权解释限定非空参考。HMM有末退出、连续密度、几何时长与有界EM。CTC明确先合并后删blank、最低帧数和beta定义。RNN-T末blank、双轴及空目标复杂度T(U+1)；原始双向网络不保证流式。Whisper覆盖家族/模型/任务，局部实现仅Mel后处理/符号/诊断，不冒充识别模型；等号、skip先continue及数据卡冲突均保留。
+
+下一步制作各题中英桌面/手机共20SVG，数据从当前双语MDX程序计算：ASR排序/空参考/语义反例；HMM后验/时长/log似然；CTC折叠/路径质量/梯度；RNN-T网格/末blank/边后验；Whisper地板/网格/解码分支。复用AudioFigure物理轴/有符号grid及既有独立harness，另写011h脚本与测试；必须实际查看后才插文。随后真实生产路径候选验证、冻结、登记、最终构建与页面验收。旧已应用出版/插图器不可重跑。
+
+私有工作分支codex/radiance-fields继续备份；main仍待原明确答复，不绕过。复用健康4323，不开新用户标签。仅稿件不重建整站。整版仍缺472主题/944正文、200实质论文导读、配套深化与最终验收；不得把本组稿件计成出版。
+
+---
+
 # 011h五题研究与60项原型检查完成；下一步十篇双语稿
 
 2026-09-13。speech-recognition、hmm-speech、ctc、rnnt、whisper的五原型为preflight-011h/asr.py、speech_hmm.py、ctc.py、rnnt.py、whisper_contracts.py，各12项，共60通过，五份JSON复算一致；checkpoint-011h-prototypes.json绑定当前输入。尚无本组MDX、图、候选或冻结，正式仍528主题/1,056正文、第11批28/50。
