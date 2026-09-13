@@ -1,3 +1,15 @@
+# 012a当前续做：四题研究与计算已完成，待正文
+
+2026-09-13。当前生产550主题/1100篇，第12批仍0/50；新增的四个原型不计作正文。已读4份明确版本论文的方法段、2个固定GitHub实现片段，实际查看5页PDF；四原创程序64项检查通过。范围/许可/版本见source-evidence-012a.md，独立推导在preflight-012a/derivations.md，当前结果见prototype-validation-012a.json。
+
+下一步直接写pixelcnn、variational-autoencoders、elbo、reparameterization八篇完整双语草稿，每题独立目标、至少两项实际支持论点的来源、解释习题与真实代码。复用preflight-012a当前程序及输出，核对生产先修ID；再做图、生产schema/MDX/文案和正式路径候选检查。未通过不得冻结或登记出版。不要把PixelCNN++当2016原始模型，也不要把VAE默认二节点精确积分写成随机SGVB，单次MC值不是逐次严格界。
+
+保留initial-failure里的PixelCNN序列化原程序/堆栈、files-initial.json及manifest-correction.md；修正只涉及输出int类型/下载本地ID。下载资料仍在/private/tmp/aiwiki-variational-012a，仓库保存固定URL、SHA、方法定位和原创推导。原型检查不需要重建网站。继续private工作分支codex/radiance-fields，main保持892cf6c且不重试；复用4323及已有标签。单代理、批量研究，完成后继续200实质论文导读和全目标，不将当前里程碑视为整版完成。
+
+---
+
+以下保留启动时的历史状态，不表示当前仍未研究。
+
 # 第12批：从生成基础进入图像与潜变量
 
 2026-09-13。上一批011已完成50/50，generative-models/autoregressive-models正式验收通过；当前550主题/1100篇，准确数量见docs/coverage.json及pending-011/NEXT。这里仍只有发现线索，无012正文、原型或审校。
