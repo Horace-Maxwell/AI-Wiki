@@ -1,3 +1,17 @@
+# 011n音乐两题四篇正文通过44项检查；下一步8张计算SVG
+
+2026-09-13。music-information-retrieval与music-generation完成原创双语正文、18公式对、8解释习题对和12限定来源；44项实际MDX、生产schema/MDX/KaTeX/literal/文案/别名全部通过。checkpoint-011n-drafts.json绑定最终reviewed报告和原型checkpoint；正式仍546主题/1092篇，音频23/25、批次46/50，没有011n图、候选或冻结，论文导读0。
+
+先读source-evidence-011n-drafts.md及两篇实际MDX。初始43/44因MIR先修inner-product不存在，修为inner-products；同时补AP的M定义，两语同步。原稿保留draft-revisions-011n/prerequisites-definitions，公式/程序/front/URL未变。compose-music-drafts.py和edit-music-drafts.py已应用，禁止重跑；.body是旧输入，不可覆盖最终MDX。check-music-drafts.py实际替换测试的模块引用，未用原型绕过正文。
+
+下一步从实际MDX计算8SVG：MIR色度/路径、移调与时长坍缩、八度/有限窗、独立脉冲节拍与AP；生成因果注意力、训练NLL、条件事件与概率、延迟表/独立假设反例。已有render-codecs-metrics-examples.py的AudioFigure/bar可复用，但需独立新renderer和检验。图数值/响应式及实际截图检查后插文；插文剥离应与提交的最终稿相等，再正式候选验证后冻结，最后整站/文章流程验收。MIR原型test16读ROOT/mir.stdout.json，正式测试需绑定冻结example.stdout.txt，不能回退prototype。
+
+来源缓存/private/tmp/aiwiki-music-011n和详细核读source-evidence-011n.md复用。143参数生成器全部梯度已核；单音符号事件非真实听测或MusicGen复现，DTW真实3..8端点不能改成理想2..9，AP1只针对三个合成文档。延迟表没有BOS，有限T+K−1收尾与稳态不同。原型整数边界纠错checkpoint-reviewed保留。
+
+基线db5fa323714c33792df62aecba4c031d58e58587，旧出版/冻结/来源/纠错无改动。private工作分支codex/radiance-fields继续备份；main892cf6c待原答复不重试。复用4323/PID77224，不新开用户标签，纯草稿不重建。两题出版后audio25/25、批次48/50；整体仍未完成。
+
+---
+
 # 011n音乐两题研究与32原型检查通过；下一步四篇双语正文
 
 2026-09-13。music-information-retrieval、music-generation完成两原论文/四实际看过PDF页、8成功FMP教学页及三固定GitHub身份（真正代码核读为libfmp/AudioCraft，Magenta只读归档开头）。两个原创原型32项通过，checkpoint-011n-prototypes-reviewed.json绑定最终程序、输出、研究和推导并按1e-11容差复算。正式仍546主题/1092篇，音频23/25、批次46/50；没有011n正文、图、候选或冻结。
