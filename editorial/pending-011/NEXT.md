@@ -1,3 +1,19 @@
+# 011f三题研究与36项原型检查完成；下一步六篇双语正文
+
+2026-09-13。chinese-nlp、language-evaluation、computational-pragmatics在preflight-011f有三个原创程序（chinese/language_evaluation/pragmatics）与各12项测试，共36项通过；三份确定性JSON复算通过。checkpoint-011f-prototypes.json绑定当前代码、测试、推导与来源。尚无本组正文、图、候选或冻结，正式仍520主题/1,040篇，第11批20/50。
+
+先读source-evidence-011f.md和preflight-011f/DERIVATIONS.md。七篇原论文缓存/private/tmp/aiwiki-chinese-evaluation-pragmatics-011f，已有6篇基础清单和Koehn补充清单；限定核读不再抓取。实际查看chrF第1页、Frank2012作者稿第3页、Goodman2016第3页及ChineseBERT第4页。后者24×24×3与2352维冲突，不采用具体尺寸；Post PDF页脚DOI与Anthology网页不同，采用实际URL，不抄可疑DOI。
+
+三个GitHub官方固定提交的README/许可范围见github-sources-011f.json和研究记录。SacreBLEU README第446行Type-I解释错误，不照抄；正差比例不是p值。ProbLang固定旧仓库2017 README仅两作者，不代表当前三作者课程全文。软件材料只参考，不复制运行，无模型或数据下载。
+
+中文原型是给定两种虚构词跨度、比较词/边界F1、独立字符抽样后做词闭包；不是分词器、拼音模型或ChineseBERT采样复现。粗分闭包3.0696字、细分2.267625，原期望1.05。评测原型明确单参考、自定有效阶/空值、casefold及0—1标尺；句平均排名与汇总排名相反，同索引枚举N^N重采样，正差比例/分位数仅有限经验分布。RSA原型显式二值语义和严格正先验，代价非负从效用扣除；默认红圆后验.6，代价2时约.388505。不是自然语言解析或人的实验复现。
+
+下一步写六篇原创中英全文及元数据，每题按实际问题补定义、假设、推导、程序、边界、四类解释练习与限定引用。中文需讲字/词/拼音/字形/标注约定而非重复BPE；生成评测保留人类判断和任务条件，不只给重合算分；语用涵盖语境、备选、共同知识和失败条件，不拿RSA代替全领域。正文与代码确认后再作计算图、正式候选。
+
+011e出版已备份private codex/radiance-fields至85bd52ceefdd905aff423b342bdb121ed4c0906f，回执delivery-011e.json；main仍892cf6c175b8dc96c25b84ae6d4d31860a2c4193，未解除旧限制，不绕过或轮询旧CI。现有4323预览可复用，原型阶段不重建或开用户新标签。已应用011e插图/出版器禁止重跑。仍缺480主题/960正文、200实质论文导读、配套深化与最终验收。
+
+---
+
 # 011e四题正式出版：520主题/1,040正文；下一组中文、生成评测与语用
 
 2026-09-13。dialogue-systems、semantic-parsing、multilingual-nlp、low-resource-languages正式新增4题8篇，24组公式、16组解释练习、4个程序、12项来源与16张计算SVG。第11批20/50。89项候选通关后冻结；2,802算法、60Vitest、116文件类型、最终构建/链接和4完整双语E2E通过。1,040索引、1,110HTML/3,742公式；详细证据publication-validation-011e.json与docs/research/011-dialogue-transfer-publication.md。
