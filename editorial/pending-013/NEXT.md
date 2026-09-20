@@ -1,3 +1,13 @@
+# 013b图文稿已检查，下一步正式出版
+
+六题context-windows、long-context、kv-cache、multiquery-attention、grouped-query-attention、flash-attention已完成12完整双语稿、37公式对、24解释习题、24计算SVG。72联合检查、36图浏览器组合通过，12张最终选定图全部直接查看。见[source-evidence-013b-integrated.md](source-evidence-013b-integrated.md)及checkpoint-013b-integrated.json。
+
+下一步准备正式候选/隔离校验/冻结/生产写入，再单次整站构建与6双语页面验收。不要重跑configure、assemble或integrate；它们已执行，原失败与修订全保留。程序统一为main()打印JSON，旧出版脚本使用demo()时需明确适配，不能覆盖已审正文。kv-cache是engineering类型。渲染依赖链与源码阅读范围见联合记录。所有来源对象已在settings-013b中，6新+1精确复用。
+
+生产仍603主题/1206正文，013a已推送e4cf2768fae59b30904e6e4b7f358a1076f136fc，远端PRIVATE且精确SHA一致，CI查询为空而非成功。013b尚未出版，不能提前加数。预览4323/PID21614复用；最终静态E2E独占4325。
+
+---
+
 # 013a已出版；续写013b六题
 
 累计603主题/1206正文，第13批3/50；以coverage与[验收](../../docs/research/013-training-data-publication.md)为准。013a47候选、最终4545算法及3双语E2E通过，旧文件和18冻结payload保全；禁止重跑其publication/assemble/integrate。

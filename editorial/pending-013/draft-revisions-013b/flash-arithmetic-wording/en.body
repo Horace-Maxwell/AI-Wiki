@@ -1,0 +1,93 @@
+<h2 id="intuition">You can finish a weighted average without keeping every weight</h2>
+
+Suppose three attention scores are zero, the natural logarithm of two, and the natural logarithm of four. Their unnormalized weights are 1, 2 and 4. With values 1, 3 and 8, the final weighted average is 39/7. You can calculate it by keeping all three weights, or by combining small blocks while carefully rescaling the running totals.
+
+[FlashAttention][flash] uses this kind of exact online normalization within a hardware-aware tiled attention algorithm. It reduces transfers between large, slower GPU memory and smaller, faster on-chip memory, rather than replacing softmax with a different function or dropping arbitrary keys. The dense attention operation is the one described in [Attention Is All You Need][attention].
+
+Our program checks the forward numerical identity in NumPy. It is not a fused GPU kernel and does not measure the paper's speedups. Keeping that distinction clear is essential: a correct blocked Python loop may be slower than a dense matrix operation while still teaching the mathematical idea accurately.
+
+<h2 id="theory">Rescale old totals whenever the maximum changes</h2>
+
+For queries and keys of width $d$, the scaled attention result with mask $M$ is:
+
+$$
+O=\operatorname{softmax}\left(QK^\top/\sqrt d+M\right)V.
+$$
+
+Here masks permit or exclude entries, and softmax acts on each row. Focus on one query. Over the permitted scores $s_j$ already processed, store a maximum $m$, a scalar normalizer $\ell$ and a vector numerator $u$:
+
+$$
+m=\max_j s_j,\qquad \ell=\sum_j e^{s_j-m},\qquad u=\sum_j e^{s_j-m}v_j.
+$$
+
+Subtracting the maximum protects the exponential from overflow. A new block may contain a larger score. Simply adding weights normalized by the new block's own maximum would put old and new values on different scales. First choose a common maximum:
+
+$$
+m'=\max\left(m,\max_{j\in B}s_j\right).
+$$
+
+Then convert the old denominator to the new exponential scale and add the new block:
+
+$$
+\ell'=e^{m-m'}\ell+\sum_{j\in B}e^{s_j-m'}.
+$$
+
+The vector numerator needs the same rescaling:
+
+$$
+u'=e^{m-m'}u+\sum_{j\in B}e^{s_j-m'}v_j.
+$$
+
+Why is this exact in real arithmetic? Multiplying an old term $e^{s_j-m}$ by $e^{m-m'}$ gives $e^{s_j-m'}$. Every old and new term is now represented relative to the same maximum. Induction over blocks preserves the definitions of $\ell$ and $u$. At the end:
+
+$$
+o=u/\ell\quad\text{when }\ell>0.
+$$
+
+Initialize $m$ to negative infinity and $\ell,u$ to zero. Skip a block with no permitted entries, so its nonexistent maximum is never subtracted from another negative infinity. If an entire row is masked, normalized attention has no distribution. Our teaching API explicitly returns a zero vector for that row; that is a convention, not a derivation of a valid softmax probability vector.
+
+FlashAttention's original analysis considers sequence length $N$, head dimension $d$ and SRAM capacity $M_{\mathrm{SRAM}}$, measured in scalar storage units. Under its stated range, the HBM access bounds are:
+
+$$
+\mathrm{IO}_{\mathrm{standard}}=\Theta(Nd+N^2),\qquad \mathrm{IO}_{\mathrm{flash}}=\Theta(N^2d^2/M_{\mathrm{SRAM}}),\qquad d\le M_{\mathrm{SRAM}}\le Nd.
+$$
+
+This is a memory-access analysis under a specified memory hierarchy. If $d$ and SRAM capacity remain fixed while $N$ grows, the displayed FlashAttention expression is still quadratic in $N$. Do not turn an IO improvement into a blanket claim of linear-time attention. Exact dense forward arithmetic remains on the order of $N^2d$. The original algorithm also uses recomputation in backward to avoid storing the full score/probability matrices; our program implements no backward pass.
+
+<h2 id="implementation">Check exact output with several block sizes</h2>
+
+The complete NumPy example processes one query at a time and streams key/value blocks. It compares blocks of width 1, 2, 3 and 7 against dense attention for seven queries, seven keys and a causal mask. Different query and key counts are also covered by independent tests using explicit masks.
+
+@@PROGRAM@@
+
+All four block widths agree with the dense reference within ordinary float64 rounding; the largest reported differences are at the scale of $10^{-16}$. A width of two leaves a final partial key block when there are seven keys. That boundary is exercised rather than assuming the sequence divides evenly.
+
+For the hand example from the opening, after the first two scores the normalized result is 7/3. After the third, the maximum is the logarithm of four, the normalizer is 7/4 and the result is 39/7. Another test uses scores 1000, 999 and −1000 with values 3, 7 and 9; subtraction of the running maximum yields a finite result instead of overflowing the exponential.
+
+`peak_score_elements` counts the width of the current score block only. It is not measured process memory. For teaching inspection, this implementation accepts a complete boolean mask and retains per-row intermediate traces; those can use quadratic space. The dense reference also allocates a full score matrix. Therefore the whole demonstration program is not a linear-memory implementation or a reproduction of GPU allocation behavior.
+
+The arithmetic is still proportional to the number of permitted pair computations, with dense-sized block products before masking in this implementation. A fused kernel must additionally arrange tiles, reuse SRAM data and schedule operations efficiently. Python timing here would answer a different question from the paper's hardware experiments.
+
+<h2 id="limitations">Exact does not mean identical floating-point bits</h2>
+
+Different block orders change the order of addition and the points at which rescaling occurs. In finite precision, results can differ slightly even when both compute the same real-valued function. Test with justified numeric tolerances, multiple masks and extreme but finite scores; do not silently accept a large mismatch as “rounding.” Extremely large inputs can still overflow the dot product before softmax stabilization.
+
+Dropout, backward gradients, mixed precision and special masking layouts require additional implementation work. Fully masked rows need an explicit policy consistent with the surrounding model. The zero-output convention in this example must not be confused with a probability distribution summing to one.
+
+The author's repository contains later FlashAttention versions and hardware-specific implementations. This article explains the original 2022 online-normalization and IO argument. It makes no claim that a particular current GPU, package version or workload will achieve a fixed multiplier. MQA/GQA can reduce KV heads while FlashAttention changes execution; neither mechanism substitutes for evaluating model quality.
+
+<h2 id="exercises">Combine the blocks correctly</h2>
+
+1. Why is averaging independently normalized block outputs generally wrong? <strong>Answer:</strong> Blocks can have different total unnormalized probability mass. Their outputs must be weighted using normalizers on a common exponential scale; equal averaging discards that information.
+2. With scores $0,\log 2,\log 4$ and values $1,3,8$, compute the final result. <strong>Answer:</strong> The weight sum is 7 and weighted value sum is 39, giving 39/7. Relative to maximum $\log4$, the normalizer is 7/4 and the numerator is 39/4, with the same ratio.
+3. What should happen when one tile has no permitted keys? <strong>Answer:</strong> Skip it, leaving the running state unchanged. If all tiles are empty, no normalized distribution exists; this API explicitly returns zero rather than dividing by zero.
+4. If block width is two, may `peak_score_elements=2` be reported as the program's peak memory? <strong>Answer:</strong> No. It counts only current score entries. Inputs, output, masks, stored diagnostic traces, temporaries and the dense reference consume additional memory; GPU allocation requires separate measurement.
+
+<h2 id="research">A mathematical identity becomes a systems algorithm</h2>
+
+The original attention paper defines the scaled dot-product operation. Dao and colleagues retain exact attention while organizing its computation around the memory hierarchy: tiled forward calculation, online normalization and selective recomputation for backward. The IO theorem and implementation together explain why counting FLOPs alone can miss an important bottleneck.
+
+Our independently tested forward recurrence covers the identity and its boundary conventions. It does not establish the original kernel's performance or gradients. To extend the exercise, first add an independently checked backward implementation, then benchmark a specified kernel, hardware, dtype, batch and sequence regime. Keep correctness, peak allocation and throughput as separate measurements.
+
+[flash]: https://arxiv.org/pdf/2205.14135v1
+[attention]: https://arxiv.org/abs/1706.03762v5

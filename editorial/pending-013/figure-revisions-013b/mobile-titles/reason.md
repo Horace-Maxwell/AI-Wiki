@@ -1,0 +1,1 @@
+Isolated browser check found four English labels clipping in monospace at 390px across long-context, kv-cache and MQA. Original renderer, all assets for those three topics and full failing browser report/screenshots retained. Shortened only those labels; numeric values, geometry, program hashes and article bodies unchanged. Regenerate and rerun numeric plus responsive checks.

@@ -1,0 +1,89 @@
+<h2 id="intuition">Two shared groups instead of four private sets</h2>
+
+Suppose four query heads originally have four different key–value sets. Sharing everything saves the most KV storage, but it also ties together projections that could represent different features. Grouped-query attention offers an intermediate choice: heads zero and one can share one set, while heads two and three share another.
+
+[GQA][gqa] generalizes [MQA][mqa] by assigning each group of query heads a shared key head and value head. It also describes how to convert existing multi-head checkpoints and continue pretraining. Choosing the tensor structure and adapting a trained model to it are separate steps.
+
+The example starts with four random KV projection pairs. Mean-pooling to two groups halves logical KV contents from 80 to 40 scalars, but changes the attention output. Pooling to one group reduces contents to 20 and changes it again. The program measures those changes before any uptraining, so it cannot claim that task quality has been recovered.
+
+<h2 id="theory">Define the grouping before doing the matrix products</h2>
+
+Let $H$ be the query-head count and $G$ the KV-group count. This implementation uses equal contiguous groups, so $G$ must be a positive divisor of $H$. The group of zero-based head $h$ is:
+
+$$
+g(h)=\left\lfloor\frac{h}{H/G}\right\rfloor,\qquad h\in\{0,\ldots,H-1\}.
+$$
+
+For $H=4,G=2$, the mapping is 0, 0, 1, 1. Other valid assignments are possible, but switching the assignment without also moving the corresponding weights changes the model. A group index is a semantic connection, not merely a convenient reshape.
+
+Each query head uses its own query projection and its assigned group's key/value projections:
+
+$$
+Q_h=XW_{Q,h},\qquad K_g=XW_{K,g},\qquad V_g=XW_{V,g}.
+$$
+
+Its attention output, with causal mask $M$, is:
+
+$$
+O_h=\operatorname{softmax}\left(\frac{Q_hK_{g(h)}^\top}{\sqrt d}+M\right)V_{g(h)}.
+$$
+
+Here the mask is zero on the current and earlier positions and negative infinity on future positions. It is applied before row softmax. The output retains $H$ heads; grouping reduces KV heads, not query heads. As in the MQA chapter, the minimal code stops before concatenation and the output projection.
+
+Ainslie and colleagues initialize grouped KV projections by averaging old heads within each group. For a group $S_g$ of size $H/G$:
+
+$$
+\overline W_{K,g}=\frac{1}{|S_g|}\sum_{h\in S_g}W_{K,h},\qquad \overline W_{V,g}=\frac{1}{|S_g|}\sum_{h\in S_g}W_{V,h}.
+$$
+
+There is a useful mathematical interpretation of the mean, but it must not be overstated. In projection-parameter space, it minimizes squared distances:
+
+$$
+\overline W_g=\underset{W}{\arg\min}\sum_{h\in S_g}\|W_h-W\|_F^2.
+$$
+
+To derive this, differentiate every scalar entry of the objective: its derivative is twice the group size times that entry of $W$, minus twice the sum of the old entries. Setting it to zero gives the mean; the positive quadratic coefficient establishes the minimum. This is an unweighted parameter-space objective. It is not language-model loss, nor does it minimize downstream attention-output error in general. The nonlinear softmax and each head's distinct queries prevent that inference.
+
+Logical KV size for one layer and one sequence is:
+
+$$
+E_G=2GTd,\qquad \frac{E_G}{E_H}=\frac GH.
+$$
+
+$G=H$ keeps independent KV for each query head and recovers MHA. $G=1$ shares one KV pair and recovers MQA. Intermediate values trade sharing against representational freedom. The formula does not guarantee monotonic task quality or a proportional speedup.
+
+<h2 id="implementation">Measure conversion before claiming adaptation</h2>
+
+The complete NumPy program creates four query heads, five positions and width-two keys and values. `pool` averages projection matrices, not already normalized attention weights. `converted` then recomputes the actual attention output with the new projections.
+
+@@PROGRAM@@
+
+With seed 31, root mean squared error across all per-head output coordinates is about 0.505631 for one group, 0.400148 for two and zero for four, measured against the original four-head computation. The corresponding KV contents are 20, 40 and 80 scalars. These are conversion errors on random fixed inputs, not perplexities, accuracies or a general ordering of the methods.
+
+The independent checks verify both endpoints, the 0–0–1–1 mapping and the projection-space mean's stationary condition. They also construct an exact special case: when old KV projections are already identical within each intended group, pooling leaves the attention output unchanged. An arbitrary set of old heads does not have that property.
+
+Mean pooling takes work proportional to the original KV projection parameters. The attention operation still computes a score row for each query head; dense arithmetic remains on the order of $HT^2d$, apart from projections. This small implementation materializes scores and weights and uses a Python loop over heads. It demonstrates grouping, not the performance of a fused grouped-attention kernel.
+
+<h2 id="limitations">A conversion recipe includes the training that follows</h2>
+
+The GQA paper's method first converts KV projections, then continues pretraining using the original recipe. Its experiments use T5.1.1-based models; the authors describe a setting using an additional 5% of original pretraining steps. That is a reported experimental configuration, not a guarantee that any checkpoint adapts with the same budget. Our `uptraining_steps` is explicitly zero.
+
+Parameter averaging can put a model in an unfamiliar state. Query heads were trained with their old keys and values, and later layers were trained with their old outputs. Even though the mean is a least-squares solution in parameter space, useful functions need not be preserved. Evaluate both task quality and serving behavior after adaptation.
+
+Tensor-parallel replication, KV layout, dtype and sequence length can affect realized memory traffic. A single KV group may be replicated across partitions, so the logical $G/H$ ratio need not equal the device-memory ratio. Grouping also does not itself increase the allowed context length or solve position-dependent retrieval failures.
+
+<h2 id="exercises">A good mean can still change the answer</h2>
+
+1. For eight query heads and two equal contiguous groups, which heads use group zero? <strong>Answer:</strong> Heads 0, 1, 2 and 3. Each group contains four heads; heads 4–7 use group one.
+2. What is the squared-distance-optimal shared scalar for old values 1 and 5? <strong>Answer:</strong> Three. The derivative of $(1-w)^2+(5-w)^2$ is $4w-12$, so the unique minimum is at three. This says nothing by itself about an attention output.
+3. When does the two-group conversion preserve the four-head example exactly? <strong>Answer:</strong> A sufficient condition is that the old key projections and old value projections are each identical within their assigned groups. Queries and masks stay unchanged, so every head sees the same keys and values as before.
+4. Does lower random-input RMSE establish higher language-model quality? <strong>Answer:</strong> No. RMSE measures this local numeric change. Compare trained models on relevant held-out tasks under matched evaluation conditions, and report the adaptation cost.
+
+<h2 id="research">Keep the architecture, conversion and benchmark separate</h2>
+
+MQA supplies the single-KV endpoint and the decoding-bandwidth motivation. GQA adds intermediate KV groups and a checkpoint conversion with subsequent training. Its favorable measured trade-offs belong to the paper's training and evaluation conditions, not to mean pooling alone.
+
+The code makes this separation visible: a group count controls shapes, the mean changes parameters, and output error reports a consequence. There is no hidden training stage. Use [KV-cache accounting](/en/wiki/kv-cache/) for full logical storage and [FlashAttention](/en/wiki/flash-attention/) for a complementary change to how exact attention is executed.
+
+[gqa]: https://aclanthology.org/2023.emnlp-main.298.pdf
+[mqa]: https://arxiv.org/pdf/1911.02150v1

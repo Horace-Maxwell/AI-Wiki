@@ -1,0 +1,1 @@
+Initial contract guard rejected causal-mask before any settings/manuscript writes. Catalogue inspection also found multi-head-attention and retrieval-augmented-generation mismatches. Replaced with actual causal-masking, multihead-attention and rag IDs; original configurator retained. No published data changed.

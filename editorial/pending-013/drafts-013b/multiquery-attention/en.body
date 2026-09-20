@@ -1,0 +1,87 @@
+<h2 id="intuition">Sharing the reference material does not merge the questions</h2>
+
+Four query heads can ask different questions of the same keys and values. One may concentrate on an early position, another on the most recent one. Sharing keys does not force their dot products to be equal, because the queries remain different.
+
+That is the change introduced by [multi-query attention, or MQA][mqa]. Conventional multi-head attention gives every head its own query, key and value projections. MQA keeps the multiple query heads but uses one shared key projection and one shared value projection. It reduces the KV state that must be stored and read during decoding.
+
+Our five-position example has four query heads and width two. Shared keys and values contain 20 scalars together; physically repeating them for four heads would contain 80. The attention still produces four head outputs. The example verifies equivalence to that repeated representation, not equivalence to an arbitrary independently parameterized multi-head model.
+
+<h2 id="theory">Remove the KV head axis, keep the query head axis</h2>
+
+For one sequence $X$ of shape $T\times D$, $H$ query heads and key/value width $d$, MQA projections are:
+
+$$
+Q_h=XW_{Q,h},\qquad K=XW_K,\qquad V=XW_V.
+$$
+
+Each query head has a $D\times d$ projection. The key and value projections have that shape too, but each is shared across all heads. With causal masking, head $h$ at position $t$ computes:
+
+$$
+a_{h,t,j}=\frac{\exp(q_{h,t}^{\top}k_j/\sqrt d)}{\sum_{u=0}^{t}\exp(q_{h,t}^{\top}k_u/\sqrt d)}\quad(0\le j\le t).
+$$
+
+Future positions receive zero weight. The weighted output is:
+
+$$
+o_{h,t}=\sum_{j=0}^{t}a_{h,t,j}v_j.
+$$
+
+The output still has a head dimension. A full layer concatenates those head outputs and projects them back to model width:
+
+$$
+y_t=\operatorname{Concat}(o_{0,t},\ldots,o_{H-1,t})W_O.
+$$
+
+The runnable example stops at the per-head outputs so sharing is easy to inspect; it does not include $W_O$, residuals or a language-model head. That boundary is explicit rather than hiding omitted operations inside a function named “Transformer.”
+
+Compare logical KV contents for a sequence of length $T$, assuming equal key and value width:
+
+$$
+E_{\mathrm{MHA}}=2HTd,\qquad E_{\mathrm{MQA}}=2Td,\qquad \frac{E_{\mathrm{MQA}}}{E_{\mathrm{MHA}}}=\frac1H.
+$$
+
+For $H=4,T=5,d=2$, these are 80 and 20 scalars. Multiply by layers, batch size and scalar bytes for a full logical cache. Actual allocations can include replication, padding and buffers. In particular, physically expanding shared KV into a separate array for every query head defeats the intended storage reduction.
+
+A dense attention implementation still forms one score per query-head/query/key combination:
+
+$$
+S_{\mathrm{dense}}=HT^2.
+$$
+
+Here it is 100 allocated score entries, although the causal mask permits only 60. MQA does not remove the query-head factor from query–key arithmetic. Its principal decoding benefit concerns KV memory traffic; a fourfold logical cache reduction is not automatically a fourfold end-to-end speedup. Shazeer's analysis states simplifying assumptions, and hardware, batching and kernel implementation affect the outcome.
+
+<h2 id="implementation">Prove sharing without duplicating the stored state</h2>
+
+The NumPy implementation uses query shape `H,T,d`, key shape `T,d` and value shape `T,d`. Its contractions read the same keys and values for every head. It uses stable row softmax and a causal mask; no external model or dataset is downloaded.
+
+@@PROGRAM@@
+
+For seed 23, the last-position weight vectors differ across heads. Across all positions, the maximum difference between heads zero and one is about 0.419813. Their stored KV arrays are nevertheless identical because there is only one copy. At the first position, every head has just one permitted key, so all weights equal one and all outputs equal the first value vector.
+
+The independent tests compute the result again with scalar loops over head, position, key and coordinate. They also compare against a reference with shared KV explicitly repeated into four identical heads. Those checks establish the tensor-axis interpretation. They do not show that replacing a trained model's independent KV projections preserves its outputs.
+
+Attention arithmetic costs on the order of $HT^2d$ in this dense teaching implementation, excluding projections. It stores quadratic scores and weights plus linear shared KV. A memory-efficient attention kernel can address the quadratic intermediate separately; that is the subject of [FlashAttention](/en/wiki/flash-attention/).
+
+<h2 id="limitations">Less cache is a constraint on the model, too</h2>
+
+Independent heads can learn different key and value subspaces. MQA ties those subspaces together. Different queries still permit different attention distributions, but they do not restore arbitrary independent KV projections. The sharing pattern changes the parameterization and can change task quality.
+
+[The GQA paper][gqa] discusses converting multi-head checkpoints and then continuing pretraining to adapt them. It explicitly treats conversion and subsequent training as separate steps. Taking a mean of old KV projections is not an identity transformation, and successful conversion cannot be inferred from tensor shapes alone.
+
+The example is a forward computation with randomly sampled fixed projections. It has no training, decoder throughput measurement or language benchmark. It does not test cross-attention, unequal query/key lengths, tensor-parallel replication or attention dropout. The supplied function deliberately rejects unequal causal lengths to keep its mask convention unambiguous.
+
+<h2 id="exercises">Follow the axes</h2>
+
+1. With eight query heads, 100 positions and width 16, how many shared KV scalars are stored per layer and sequence? <strong>Answer:</strong> 3,200. Independently stored MHA keys and values would contain 25,600 at those dimensions. Queries and output projections are not included in either count.
+2. Why can two heads sharing $K,V$ assign different weights? <strong>Answer:</strong> Their query vectors can differ, giving different dot products against each shared key. The softmax then normalizes different score rows.
+3. If all query heads are identical as well, what happens? <strong>Answer:</strong> With identical masks and the same shared KV, their scores, weights and per-head outputs match. A later output projection can mix these copies, but the attention heads themselves add no distinct information.
+4. Does the expanded-reference equality justify swapping any MHA checkpoint to MQA without training? <strong>Answer:</strong> No. The reference repeats one KV set; a general checkpoint has different sets. Equality under tied parameters is not equality after changing untied parameters.
+
+<h2 id="research">MQA is one endpoint of a sharing choice</h2>
+
+Shazeer's 2019 paper proposes keeping query heads while sharing KV, motivated by incremental decoding's memory bandwidth. Its first-version pseudocode is not used as executable code here; the example is an original implementation of the stated computation. The later GQA paper supplies an intermediate sharing pattern and a conversion-plus-uptraining recipe under its own experimental conditions.
+
+Continue with [GQA](/en/wiki/grouped-query-attention/) to choose several KV groups rather than one. Keep three comparisons separate: mathematical output under fixed parameters, language-model quality after training, and serving speed under a specified workload.
+
+[mqa]: https://arxiv.org/pdf/1911.02150v1
+[gqa]: https://aclanthology.org/2023.emnlp-main.298.pdf

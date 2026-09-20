@@ -1,0 +1,1 @@
+Visual review localized the Chinese edge-reader row label and fixed singular English KV group. Original renderer/assets and reviewed browser captures preserved. Numeric values and article bodies unchanged. Final browser outputs for four unaffected topics must match previously viewed captures byte-for-byte; changed topics reviewed again.

@@ -1,0 +1,172 @@
+---
+{"topic": "kv-cache", "locale": "zh", "title": "KV缓存：留下旧键值，只计算新一步", "description": "比较增量注意力与完整前缀，计算缓存容量并观察淘汰误差。", "kind": "engineering", "level": "advanced", "sources": ["context-mqa-shazeer-v1", "context-pagedattention-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">没有改变的前缀，不必重算</h2>
+
+解码器已经处理五个词元，现在收到第六个。简单基线会重新运行整个六词元前缀；缓存解码器则在每层只计算新词元的查询、键和值，让新查询与保存的旧键值结合。它避免重建未变的前缀状态，但仍会关注这些状态。
+
+[Shazeer][mqa]介绍了增量自注意力，以及反复加载键值的成本。[PagedAttention论文][paged]第2.1至3.1节区分提示处理和自回归生成，解释动态增长的缓存为什么带来内存管理问题。两种成本相互关联：省掉算术，并不会让存储和内存搬运消失。
+
+本篇两层、六位置案例中，每次重算前缀要处理42个“位置—层”组合，缓存只需12个；输出向量在浮点精度内一致。如果每层只留下最新三条缓存，最后输出就会改变。“缓存”和“无损截断缓存”是不同主张。
+
+<figure data-generative-figure="kv-cache">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/kv-cache/zh-mobile.svg" />
+    <img src="/examples/generative/kv-cache/zh.svg" alt="完整缓存保持计算，淘汰与后缀重算却可能产生不同状态。" width="640" height="998" loading="lazy" />
+  </picture>
+  <figcaption>完整缓存保持计算，淘汰与后缀重算却可能产生不同状态。</figcaption>
+</figure>
+
+<h2 id="theory">什么能复用，条件是什么？</h2>
+
+在第$\ell$层，位置$t$的输入状态为$h_t^{\ell-1}$。按行向量约定，三种投影为：
+
+$$
+q_t^\ell=h_t^{\ell-1}W_Q^\ell,\qquad k_t^\ell=h_t^{\ell-1}W_K^\ell,\qquad v_t^\ell=h_t^{\ell-1}W_V^\ell.
+$$
+
+不淘汰的缓存追加新投影向量：
+
+$$
+K_{1:t}^\ell=[K_{1:t-1}^\ell;k_t^\ell],\qquad V_{1:t}^\ell=[V_{1:t-1}^\ell;v_t^\ell].
+$$
+
+新注意力结果使用包括当前位置在内的全部已存键值：
+
+$$
+o_t^\ell=\operatorname{softmax}\left(\frac{q_t^\ell(K_{1:t}^\ell)^\top}{\sqrt{d_k}}\right)V_{1:t}^\ell.
+$$
+
+旧条目为何不必改变？因果注意力中，追加未来词元不会改变更早状态。逐层应用这个事实就得到归纳：下层前缀状态不变，其投影和上层因果输出也不变。条件是权重固定、词元与位置输入相同、掩码相同，并采用确定性的推理行为。训练时的dropout、改变位置约定、修改前缀或更换适配器，都可能使复用失效。双向编码器状态一般会随新增上下文改变。
+
+设批量为$B$、层数$L$、保存位置数$T$、键值头数$H_{KV}$，键和值的宽度都为$d$，每标量占$b$字节，逻辑存储为：
+
+$$
+M_{KV}=2BLTH_{KV}db.
+$$
+
+系数二来自键和值。假设$B=1,L=32,T=4096,H_{KV}=32,d=128,b=2$，需要2,147,483,648字节，恰好2 GiB。不含模型权重、激活、分配器开销、对齐、分片复制和其他服务缓冲区，也不是在报告某个具体模型的设备实测占用。
+
+对长度$T$的序列，逐次重算完整前缀与缓存所处理的“位置—层”投影组合分别为：
+
+$$
+P_{\mathrm{recompute}}=L\frac{T(T+1)}2,\qquad P_{\mathrm{cache}}=LT.
+$$
+
+$L=2,T=6$时得到42和12。每个组合产生全部三种投影；这是次数，不是实测FLOPs或耗时加速比。缓存稠密解码仍让每个新查询与整个前缀比较，把这些比较累加起来，总注意力计算仍是序列长度的二次量级。
+
+示例层使用简单的残差非线性：
+
+$$
+h_t^\ell=\tanh\left(h_t^{\ell-1}+o_t^\ell\right).
+$$
+
+没有训练得到的嵌入、层归一化、前馈块或语言模型输出头，输入行是固定数值状态。目的是经过两层上下文化计算验证复用，而非实现完整Transformer。
+
+<h2 id="implementation">与完整前缀基线对照</h2>
+
+NumPy程序分别运行稠密因果注意力、增量注意力和只保留三条的淘汰策略。每层有独立缓存。配套独立检查逐前缀比较结果，还改变未来输入，确认此前输出不变。
+
+```python
+"""Two-layer deterministic causal attention; fixed inputs, no training or GPU timing."""
+import json
+import numpy as np
+
+
+def softmax(x):
+    z = np.exp(x-np.max(x, axis=-1, keepdims=True))
+    return z/z.sum(axis=-1, keepdims=True)
+
+
+def setup(seed=17, length=6, width=4):
+    rng = np.random.default_rng(seed)
+    x = rng.normal(size=(length, width))
+    weights = rng.normal(scale=.3, size=(2, 3, width, width))
+    return x, weights
+
+
+def full(x, weights):
+    h = np.asarray(x, dtype=float)
+    for wq, wk, wv in weights:
+        q, k, v = h@wq, h@wk, h@wv
+        scores = q@k.T/np.sqrt(k.shape[-1])
+        scores[np.triu_indices(len(h), 1)] = -np.inf
+        h = np.tanh(h+softmax(scores)@v)
+    return h
+
+
+def incremental(x, weights, window=None):
+    if window is not None and (type(window) is not int or window < 1):
+        raise ValueError('Positive integer cache window required')
+    caches = [(np.zeros((0, x.shape[1])), np.zeros((0, x.shape[1]))) for _ in weights]
+    outputs = []
+    for row in x:
+        h = row.copy()
+        for layer, (wq, wk, wv) in enumerate(weights):
+            q, k, v = h@wq, h@wk, h@wv
+            oldk, oldv = caches[layer]
+            keys, values = np.vstack([oldk, k]), np.vstack([oldv, v])
+            if window is not None:
+                keys, values = keys[-window:], values[-window:]
+            caches[layer] = keys, values
+            h = np.tanh(h+softmax(q@keys.T/np.sqrt(len(k)))@values)
+        outputs.append(h)
+    return np.array(outputs), caches
+
+
+def cache_bytes(batch, layers, tokens, kv_heads, head_dim, bytes_per_value):
+    args = [batch, layers, tokens, kv_heads, head_dim, bytes_per_value]
+    if any(type(x) is not int or x < 1 for x in args):
+        raise ValueError('Positive integer dimensions required')
+    return int(2*np.prod(args, dtype=object))
+
+
+def main():
+    x, w = setup()
+    dense = full(x, w)
+    cached, stores = incremental(x, w)
+    evicted, _ = incremental(x, w, 3)
+    print(json.dumps(dict(max_error=float(np.max(abs(dense-cached))),
+                         evicted_last_error=float(np.max(abs(dense[-1]-evicted[-1]))),
+                         eviction_vs_recomputed_suffix=float(np.max(abs(evicted[-1]-full(x[-3:], w)[-1]))),
+                         cache_shapes=[list(k.shape) for k,v in stores],
+                         logical_bytes=cache_bytes(1,32,4096,32,128,2),
+                         projected_positions=dict(recompute=sum(range(1,len(x)+1))*len(w),
+                                                  cached=len(x)*len(w)),
+                         outputs=cached.tolist())))
+
+
+if __name__ == '__main__':
+    main()
+```
+
+固定种子下，稠密与缓存的最大差约为$1.39\times10^{-16}$。每层最终键形状为6乘4，值形状相同。这是通常意义的浮点一致，不保证不同内核或精度下逐比特相同。
+
+淘汰使最终向量的最大坐标绝对误差约为0.161876。更细的一点是，它与仅重新计算最后三行输入的结果也相差约0.148783：保留的高层缓存条目最初计算时见过更早上下文，留下这些已经上下文化的条目，不等于从头计算后缀。
+
+代码为清晰使用`vstack`，每次追加都会复制数组。真实高性能缓存通常需要预分配或块分配器，避免这类开销。字节计算器描述逻辑张量内容，不包含Python临时分配；本篇没有GPU计时。
+
+<h2 id="limitations">缓存身份，不能只看词元字符串</h2>
+
+把同一个词在另一句话中的缓存拿来复用，一般无效。它的高层状态依赖此前词元、位置、模型配置和注意力策略。共享前缀要求在同样计算下有匹配的前缀，不是只匹配最后一个词元。PagedAttention背景部分明确指出了这种上下文依赖。
+
+缓存量化、卸载、滑动窗口、分组头和分页解决不同约束。量化可能改变数值，淘汰改变可用信息，分页改变存储组织。评价服务优化时，应说明改变了哪种操作，不要一概归因于“用了KV缓存”。
+
+当前程序未实现分页分配器、并发请求、束搜索、旋转位置更新或缓存版本检查。固定状态和权重用于隔离增量注意力正确性。真实服务还需要测试请求隔离、位置偏移、掩码，以及模型更新后的前缀复用。
+
+<h2 id="exercises">既算容量，也查语义</h2>
+
+1. 在假设的2 GiB配置里，把KV头由32减到8，逻辑存储是多少？<strong>答案：</strong>536,870,912字节，即512 MiB。其他量不变，缓存除以四；整个服务显存未必也除以四。
+2. 为什么缓存没有消除全部二次注意力计算？<strong>答案：</strong>第$t$个查询仍需读取最多$t$个键。把这些比较累加，得到三角形的二次数量，即使每个键投影只计算一次。
+3. 为什么淘汰缓存也可能不同于重新计算后缀？<strong>答案：</strong>保留的上层状态可能已经编码被丢弃的历史。重算后缀时，构造状态不再包含这段历史，内部输入已经不同。
+4. 两个请求以同一词元结尾，就能共享缓存吗？<strong>答案：</strong>一般不能。还要检查此前前缀、位置、权重和计算设置。最后一个词元相同，不代表上下文化后的键值相同。
+
+<h2 id="research">复用之后，存储也成了问题</h2>
+
+Shazeer的增量注意力分析解释了减少每次解码所读KV数据的动机。PagedAttention背景说明请求增长、未知输出长度和分配浪费，为什么让这些状态的管理成为独立系统问题。本篇先验证数学上的复用基线，再引入更复杂的存储方案。
+
+接着看[MQA](/zh/wiki/multiquery-attention/)和[GQA](/zh/wiki/grouped-query-attention/)，改变存储的KV头数。缓存节省可以从张量维度推出；速度与任务质量仍要在目标硬件和工作负载下测量。
+
+[mqa]: https://arxiv.org/pdf/1911.02150v1
+[paged]: https://arxiv.org/pdf/2309.06180v1

@@ -1,0 +1,1 @@
+Initial borrowed positive-only matrix assertion rejected zero cells rendered as opaque white. All current matrices are nonnegative with scale one. Added exact expected white/opacity-one branch for zero; nonzero opacity and all coordinates remain unchanged. Original test and failure log preserved; no renderer, data, source or manuscript changed.
