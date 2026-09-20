@@ -1,3 +1,23 @@
+# 当前续做：012g六题十二篇已写完，继续计算图与出版
+
+2026-09-20，单代理。生产保持577主题/1154正文、1384来源、500Python+1Prolog，第12批27/50。下一组video-generation、multimodal-alignment、generative-evaluation、synthetic-data-generation、generative-memorization、multihead-attention已有十二篇完整written稿，37公式对、24解释习题对、17去重来源（16新对象+复用原CLIP论文对象）。55独立算法、79真实MDX、十二篇schema/MDX/KaTeX/文案/literal和六份别名通过。checkpoint-012g-drafts.json绑定当前稿；无图/正式候选/冻结/生产登记，计数不变。
+
+下一步一次完成24计算SVG：视频真实环上轨迹与连贯质量；对齐的共同锚点/未见方向；PRD曲线及矩碰撞；合成先验/下游用途差异；canary排名/概率分离；多头读取/训练/均值基线。复用computed_figure_checks.py与check-figure-group.mjs，程序只执行实际MDX。随后插图、正式候选验证、通过后冻结出版，再集中构建与六题双语E2E；不要每题复制检查框架。
+
+配置settings-012g.json；程序preflight-012g；正文drafts-012g。研究source-evidence-012g.md，逐篇核读source-evidence-012g-drafts.md。原始材料在/private/tmp/aiwiki-generation-evaluation-012g，12PDF（含两早稿）、六固定GitHub仓库、八源码、12实际看过的PDF页；原材料不入Git、不执行上游。CTGAN v1称TGAN，最终引用v2；Attention v5含W^O，与v1公式不同；TTUR v1作者六位包含Klambauer，正文旧标题无Local，不倒填新元数据。ImageBind固定LICENSE为CC-BY-NC-SA，CTGAN为BSL1.1，均只读限定头部、不复用代码。
+
+数字与范围不能美化：视频三模型单帧完全相同而连贯质量.016/.25/1，平衡方向倒放仍同分布；正交对齐不是ImageBind神经训练；Gaussian矩距离0却TV1；独立合成样本本次实际学到.74（总体独立平局基线.5），需解释多数子群偶合；全部行匹配不证明记忆；人工canary最大exposure6bits但单次概率65/2144；MHA64参数全差分、教师拟合/受限均值基线不能夸成所有单头必劣。
+
+全部正文和算法初次通过。之后只改六题测验干扰项为具体技术误解，并分散正确位置，79真实MDX/元数据和别名重新通过；未改正文的schema/prose/mdx/literal明确同字节复用初次成功证据，reviewed-evidence-reuse-012g.json区分实际复用与新执行。原设置/旧检查点在draft-revisions-012g/quiz-distractors。两个先修slug及“real holdouts”标题在组装前修正；初版六程序和死分支清理保全。
+
+恢复工具修正：record-draft-group-checkpoint.py过去会把被Git忽略的__pycache__/.pyc当作必需证据。现在只排除可再生成字节码，仍绑定源码/结果/原件；原工具、旧检查点、早期试验保存在draft-revisions-012g/cache-independent-checkpoint。新增通用临时目录恢复回归tests/test_draft_checkpoint_sources.py，不依赖012g是否已出版，纳入CI。没有降低事实/双语/数学标准。
+
+已应用禁止覆盖重跑：configure-generation-evaluation-drafts.py、assemble-article-drafts.py对012g现存稿；后续按最终settings/metadata使用，配置生成器仍是一次性初稿历史，不拿它覆盖测验修订。当前基线acb2575933a39f3ab41db40375dc7e121bfb2d83，private分支codex/radiance-fields；main上轮实核892cf6c175b8dc96c25b84ae6d4d31860a2c4193，不操作。本轮生产未变，未重复全站构建或开新标签，继续复用4323。仍缺423已出版主题/846篇、200实质导读与配套深化/整版验收，整体目标active。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012f六题已出版，连续写下一组六题
 
 2026-09-20，单代理。当前577主题/1154正文、1384来源、500Python+1Prolog，第12批27/50。CLIP、多模态融合、视觉语言模型、文生图、图像编辑和ControlNet正式新增六题十二篇、39公式对/24解释习题对/17新来源+1复用/24SVG。104正式候选通过后冻结36payload；最终4133ML、60Vitest、151类型文件/2KaTeX守卫、1154索引、1224HTML/4582公式与6完整双语E2E通过。实看18张最终文章图及12张最终独立图。

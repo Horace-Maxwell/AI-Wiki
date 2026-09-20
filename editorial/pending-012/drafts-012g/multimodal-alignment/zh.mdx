@@ -1,0 +1,154 @@
+---
+{"topic": "multimodal-alignment", "locale": "zh", "title": "多模态对齐：共同锚点与未见方向", "description": "求解正交对齐，观察不完整锚点留下的歧义。", "kind": "concept", "level": "advanced", "sources": ["alignment-imagebind-cvpr2023", "multimodal-clip-icml2021", "methods-imagebind-model-53680b0"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">两张地图可以描绘同一地点，却采用不同坐标</h2>
+
+图像和声音可以指向同一只正在叫的狗，但原始坐标无法直接比较。对齐试图让这种关系可用：配对观测应在共同表示中对应，或能够恢复彼此关系。融合则是另一个问题：怎样把可用输入结合起来完成任务。
+
+[CLIP][clip]以对比目标对齐配对图文。[ImageBind][bind]使用与图像配对的模态训练，并报告某些未直接配对训练的模态之间也出现了对齐。这是经验结果，不证明共享一个锚点模态就总能确定全部相关关系。建议先读[CLIP](/zh/wiki/clip/)与[SVD](/zh/wiki/svd/)。
+
+<h2 id="theory">一个可以精确求解的对齐问题</h2>
+
+A的n行是锚点向量，X的各行是在另一个d维坐标系中的配对观测。将映射限制为正交矩阵W，它保留长度和角度、允许反射，并假定无需平移或缩放：
+
+$$
+\min_{W^\top W=I}\|XW-A\|_F^2.
+$$
+
+这个原创教学问题是正交Procrustes，不是ImageBind的神经目标。展开Frobenius范数平方：
+
+$$
+\|XW-A\|_F^2=\|X\|_F^2+\|A\|_F^2-2\operatorname{tr}(W^\top X^\top A).
+$$
+
+前两项不变。若交叉乘积的奇异值分解为XᵀA=UΣVᵀ，迹的上界是奇异值之和，下面的映射达到该上界：
+
+$$
+W_*=UV^\top,\qquad \min\|XW-A\|_F^2=\|X\|_F^2+\|A\|_F^2-2\sum_i\sigma_i.
+$$
+
+例如，将八个单位圆锚点旋转后观测，精确解就是逆旋转。分别把音频侧和文字侧坐标拟合到锚点，再比较归一化后的映射向量：
+
+$$
+S_{ij}=\frac{(x_iW_x)(y_jW_y)^\top}{\|x_iW_x\|_2\|y_jW_y\|_2}.
+$$
+
+对两种表示共同施加正交坐标变换R，比较结果不变：
+
+$$
+W_x'=W_xR,\quad W_y'=W_yR,\quad RR^\top=I\quad\Longrightarrow\quad S'=S.
+$$
+
+共同几何没有唯一有意义的绝对朝向。更关键的是，不完整锚点可能连相对朝向也无法确定。若锚点只在水平轴上，恒等I和垂直反射F都能完美拟合：
+
+$$
+A=\begin{bmatrix}-1&0\\1&0\end{bmatrix},\qquad F=\begin{bmatrix}1&0\\0&-1\end{bmatrix},\qquad AI=AF=A.
+$$
+
+对未见过的垂直向量，I保留目标身份，F却把它们交换。训练对齐误差为零，没有在两者之间作出选择。满秩能够排除这个特定的零空间歧义，却不保证线性模型适用于新总体。
+
+<h2 id="implementation">拟合、旋转，再删去一个锚点方向</h2>
+
+保存为`multimodal_alignment.py`，使用Python3.12与NumPy1.26.4。合成音频侧坐标旋转.8弧度，文字侧旋转−.5弧度；它们是数值观测，不是真实录音或文字。两个映射都由SVD求解，无梯度下降。计算交叉乘积需要O(nd²)，稠密SVD需要O(d³)，完整n×n检索比较需要O(n²d)时间和O(n²)分数存储。
+
+```python
+"""Original orthogonal alignment and an unobserved-direction counterexample."""
+import json
+import numpy as np
+
+
+def matrix(x):
+    x = np.asarray(x, dtype=float)
+    if x.ndim != 2 or not 1 <= min(x.shape) or max(x.shape) > 256 or not np.isfinite(x).all():
+        raise ValueError('Expected bounded finite matrix')
+    return x
+
+
+def align(x, anchor):
+    x, anchor = matrix(x), matrix(anchor)
+    if x.shape != anchor.shape: raise ValueError('Paired shapes must match')
+    u, s, vt = np.linalg.svd(x.T @ anchor)
+    return u @ vt, s
+
+
+def retrieval(x, y):
+    x, y = matrix(x), matrix(y)
+    if x.shape != y.shape: raise ValueError('One corresponding target per query')
+    nx, ny = np.linalg.norm(x, axis=1), np.linalg.norm(y, axis=1)
+    if np.any(nx == 0) or np.any(ny == 0): raise ValueError('Zero embedding')
+    scores = (x/nx[:, None]) @ (y/ny[:, None]).T
+    return float(np.mean(scores.argmax(axis=1) == np.arange(len(x)))), scores
+
+
+def paired_loss(x, anchor, w):
+    x, anchor, w = matrix(x), matrix(anchor), matrix(w)
+    if x.shape != anchor.shape or w.shape != (x.shape[1], x.shape[1]): raise ValueError('Invalid shapes')
+    return float(np.mean((x @ w-anchor)**2))
+
+
+def rotation(angle):
+    c, s = np.cos(angle), np.sin(angle)
+    return np.array([[c, -s], [s, c]])
+
+
+def geometry(offset=0):
+    a = (np.arange(8)+offset)*np.pi/4
+    return np.stack([np.cos(a), np.sin(a)], axis=1)
+
+
+def demo():
+    anchor = geometry(); audio = anchor @ rotation(.8); text = anchor @ rotation(-.5)
+    wa, _ = align(audio, anchor); wt, _ = align(text, anchor)
+    held = geometry(.5)
+    bad, _ = align(audio, np.roll(anchor, 2, axis=0))
+    # Anchors on the horizontal axis cannot distinguish a vertical reflection.
+    observed = np.array([[-1., 0], [1., 0]])
+    identity, flip = np.eye(2), np.diag([1., -1.])
+    unseen = np.array([[0., 1], [0., -1]])
+    losses = [paired_loss(observed, observed, w) for w in [identity, flip]]
+    scores = [retrieval(unseen @ w, unseen)[0] for w in [identity, flip]]
+    common = rotation(.37)
+    before = retrieval(audio @ wa, text @ wt)[1]
+    after = retrieval(audio @ wa @ common, text @ wt @ common)[1]
+    return dict(before_accuracy=retrieval(audio, text)[0], aligned_accuracy=retrieval(audio @ wa, text @ wt)[0],
+                heldout_accuracy=retrieval(held @ rotation(.8) @ wa, held @ rotation(-.5) @ wt)[0],
+                mispaired_accuracy=retrieval(audio @ bad, text @ wt)[0],
+                paired_mse=paired_loss(audio, anchor, wa), singular_values=align(audio, anchor)[1].tolist(),
+                rank_deficient_losses=losses, rank_deficient_unseen_accuracy=scores,
+                common_rotation_error=float(abs(before-after).max()),
+                anchor=anchor.tolist(), audio=audio.tolist(), aligned=(audio @ wa).tolist(),
+                scope='Closed-form paired orthogonal fits, not ImageBind training or a universal transfer theorem.')
+
+
+if __name__ == '__main__': print(json.dumps(demo(), indent=2))
+```
+
+对齐前配对检索准确率为零；对齐后，八个锚点与八个交错角度留出点都为一。交叉乘积奇异值是[4,4]。这验证了设定的旋转关系，不是零样本识别。故意把锚点配对循环移动两位，会拟合错误对应，检索准确率重新变成零。秩不足例子的两个解训练损失都为零，未见点检索准确率却分别为一和零。
+
+<h2 id="limitations">锚点只能帮助保留它携带的区别</h2>
+
+[所选ImageBind方法][bind]对与图像配对的观测做对称对比学习，在所述设置中冻结图像/文字编码器。其结果依赖数据、表示和优化。若锚点模态遗漏某个重要区别，匹配锚点不会自动把该区别从其他模态找回来。本例没有证明普遍的涌现对齐。
+
+[固定发布模型][code]先对模态特征归一化，再对多个输出使用不同logit尺度。因此，“共同空间”不表示每个返回向量都是单位范数，也不表示任意模态对分数都有相同校准。本例明确归一化后计算余弦检索，只评估配对排名。
+
+时间同步、重复正例、错误配对、总体差异和多对一关系，都需要单独检查。正交拟合不能修复非线性畸变或凭空补足信息。较低配对损失与有用的跨模态任务成绩是相关证据，不能彼此替代。
+
+<h2 id="exercises">找出无法确定的部分</h2>
+
+1. **推导。** 若X=AR，R正交且锚点满秩，哪个映射能得到零误差？
+   <strong>答案：</strong>W=Rᵀ，使XW=ARRᵀ=A。前提是纯正交畸变，且各行配对正确。
+2. **诊断。** 水平锚点损失为零，垂直检索为什么仍会失败？
+   <strong>答案：</strong>水平锚点无法区分I与反射F，两种映射在未见垂直点上不一致。
+3. **实现。** 给两种已对齐模态共同旋转，余弦检索会改变吗？
+   <strong>答案：</strong>不会。正交变换保留内积和范数；但只旋转一种模态，通常会改变分数。
+4. **迁移。** 错配锚点上的零损失能证明语义对齐吗？
+   <strong>答案：</strong>不能。目标服从给定对应关系；移位配对实验拟合出一致但错误的映射，检索到错误目标。
+
+<h2 id="research">把配对、对齐和融合分开讨论</h2>
+
+[CLIP][clip]给出配对对比模型，[ImageBind][bind]研究以图像为中心连接多种模态。这里的SVD推导是关于可辨识性的精确反例，不是替代两者的架构。继续读[多模态融合](/zh/wiki/multimodal-fusion/)，研究怎样组合已经对应的信息。
+
+[clip]: https://proceedings.mlr.press/v139/radford21a/radford21a.pdf
+[bind]: https://openaccess.thecvf.com/content/CVPR2023/papers/Girdhar_ImageBind_One_Embedding_Space_To_Bind_Them_All_CVPR_2023_paper.pdf
+[code]: https://github.com/facebookresearch/ImageBind/blob/53680b02d7e37b19b124fa37bae4b6c98c38f5be/imagebind/models/imagebind_model.py

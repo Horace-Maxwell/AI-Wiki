@@ -3,6 +3,10 @@ from pathlib import Path
 import argparse,hashlib,json
 R=Path(__file__).resolve().parents[1]
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+def durable(path):
+ return path.is_file() and '__pycache__' not in path.parts and path.suffix not in {'.pyc','.pyo'}
+def durable_tree(path):
+ return (f for f in path.rglob('*') if durable(f))
 def main():
  p=argparse.ArgumentParser(description=__doc__)
  for key in ['group','output']:p.add_argument('--'+key,required=True)
@@ -17,9 +21,9 @@ def main():
  for name,marker,count in [(f'mdx-{g}-reviewed.txt','MDX and KaTeX compiled:',articles),(f'literal-{g}-reviewed.txt',f'Literal-prose MDX: {articles} files; no implicit executable expressions.',1),(f'aliases-{g}-initial.txt',f'Alias metadata: {topics} files passed.',1)]:
   path=P/name;assert path.read_text().count(marker)==count;files.add(path)
  for prefix in ['drafts-','preflight-','preflight-revisions-','draft-revisions-','research-inputs-']:
-  files.update(f for f in (P/(prefix+g)).rglob('*') if f.is_file())
+  files.update(durable_tree(P/(prefix+g)))
  for path in P.glob('*'+g+'*'):
-  if path.is_file() and path!=out:files.add(path)
+  if durable(path) and path!=out:files.add(path)
  for name in ['assemble-article-drafts.py','check-draft-group.py','extract-research-math.py','cache-research-pdfs.py','cache-research-pages.py','cache-github-reading.py','cache-github-files.py','check-draft-schema.mjs','check-draft-mdx.mjs','check-literal-mdx.mjs','check-draft-prose.mjs','check-draft-aliases.mjs','lint-prose.mjs']:files.add(R/'scripts'/name)
  files.update([R/'src/content.config.ts',R/'docs/coverage.json'])
  for topic in data['topics']:

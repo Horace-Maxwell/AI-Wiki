@@ -1,0 +1,173 @@
+---
+{"topic": "synthetic-data-generation", "locale": "zh", "title": "合成数据：保留关系，用目标留出集检验", "description": "区分分布匹配、条件采样与下游用途。", "kind": "concept", "level": "advanced", "sources": ["synthetic-ctgan-v2", "synthetic-self-instruct-acl2023", "methods-ctgan-sampler-21175b9", "methods-self-instruct-bootstrap-0b26cca"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">行数更多，需要的关系却可能更少</h2>
+
+一张表的标签可能依赖两个二元输入之间的关系。生成器即使复现了每列的直方图，也可能破坏这种关系。再增加几千行，只会把错误训练分布表示得更精确。
+
+合成数据生成是为某个目的构造例子，例如训练、测试、模拟或受控分析。[CTGAN][ctgan]处理混合类型表格和类别失衡；[Self-Instruct][self]利用语言模型、人工种子任务和筛选构造指令数据。它们展示不同工作流程，都不保证所有生成记录正确或保护隐私。建议先读[数据划分](/zh/wiki/train-test-splits/)与[生成模型](/zh/wiki/generative-models/)。
+
+<h2 id="theory">保留联合分布，也保留条件先验</h2>
+
+有限表格状态z=(a,b,y)的无平滑计数估计为：
+
+$$
+\widehat p(z)=\frac{n_z}{N},\qquad N=\sum_z n_z.
+$$
+
+这个最大似然估计通过整行建模依赖，无法给未见行分配正概率。若独立估计每列，则得到：
+
+$$
+q_{\mathrm{ind}}(a,b,y)=\widehat p(a)\widehat p(b)\widehat p(y).
+$$
+
+列边缘完全匹配，条件标签信息却可能消失。条件生成器还涉及另一个区别：训练时使用的条件分布，不一定是生成时需要的分布。若选定目标先验π：
+
+$$
+q_\pi(a,b,y)=\pi(a)\widehat p(b,y\mid a).
+$$
+
+[所选CTGAN方法][ctgan]在改变离散条件采样方式的同时训练条件模型，期望的目标混合使用目标类别频率。[固定采样器][sampler]从log(count+1)计算训练条件分布；对于一个二元条件：
+
+$$
+\pi_{\log}(a)=\frac{\log(n_a+1)}{\sum_{a'}\log(n_{a'}+1)}.
+$$
+
+相对原始频率，它增加少数类出现机会，但通常不会使类别均匀。本程序把这个先验与原始先验分开保存。已检查的`sample_original_condvec`辅助函数复用一个已存概率表，仅凭函数名字不能证明整个库恢复了原始频率；本次没有审查完整调用路径。
+
+下游用途应在未参与训练的目标数据上评估。对固定分类器h，目标准确率为：
+
+$$
+A_P(h)=\sum_{a,b,y}P(a,b,y)\mathbf1[h(a,b)=y].
+$$
+
+对某个h有用，不意味着生成器匹配完整分布。对于这个准确率之类固定的有界指示函数，总变差给出：
+
+$$
+|A_P(h)-A_Q(h)|\leq\operatorname{TV}(P,Q)=\tfrac12\sum_z|P(z)-Q(z)|.
+$$
+
+把h分类正确的状态收成一个事件，任意事件的概率差都不超过TV，就能得到该界。它约束固定分类器，不保证在Q上训练能找到目标分布的最佳分类器。
+
+<h2 id="implementation">用生成行训练，在另一批数据上测试</h2>
+
+保存为`synthetic_data_generation.py`，使用Python3.12与NumPy1.26.4。所有数据都是人工构造。100行训练表按(a,b,y)字典序的计数为[36,4,4,36,1,9,9,1]。归一化计数也定义了设定总体：a=0概率.8，b平衡，y为a异或b，再以.1概率独立翻转标签。
+
+程序拟合四种生成器：联合计数、独立列、平衡条件、对数频率条件。每种生成器抽4,096行，训练一个四单元多数分类器。另用独立种子从目标分布抽10,000行作为未触碰测试集；不拿测试标签选择生成器或分类器。因为人工总体已知，还能计算精确总体准确率。
+
+```python
+"""Original synthetic table: dependencies, sampling priors and held-out utility."""
+import itertools
+import json
+import numpy as np
+
+STATES = np.array(list(itertools.product([0, 1], repeat=3)))
+
+
+def table(x):
+    x = np.asarray(x)
+    if x.ndim != 2 or x.shape[1] != 3 or not 1 <= len(x) <= 100000 or x.dtype.kind not in 'iu' or not np.isin(x, [0, 1]).all():
+        raise ValueError('Expected nonempty binary integer rows (a,b,y)')
+    return x
+
+
+def prob(p):
+    p = np.asarray(p, dtype=float)
+    if p.shape != (8,) or not np.isfinite(p).all() or np.any(p < 0) or not np.isclose(p.sum(), 1, atol=1e-12, rtol=0):
+        raise ValueError('Expected normalized eight-state distribution')
+    return p
+
+
+def fit(x):
+    x = table(x); return np.bincount(x @ [4, 2, 1], minlength=8)/len(x)
+
+
+def independent(p):
+    p = prob(p); marginal = p @ STATES
+    return np.prod(np.where(STATES, marginal, 1-marginal), axis=1)
+
+
+def change_prior(p, prior):
+    p = prob(p).reshape(2, 4); prior = np.asarray(prior, dtype=float)
+    if prior.shape != (2,) or not np.isfinite(prior).all() or np.any(prior < 0) or not np.isclose(prior.sum(), 1) or np.any(p.sum(axis=1) == 0):
+        raise ValueError('Both conditions must be represented; specify a valid prior')
+    return (p/p.sum(axis=1, keepdims=True)*prior[:, None]).ravel()
+
+
+def sample(p, count, seed):
+    p = prob(p)
+    if type(count) is not int or not 1 <= count <= 100000: raise ValueError('Invalid count')
+    return STATES[np.random.default_rng(seed).choice(8, size=count, p=p)].copy()
+
+
+def classifier(p):
+    return prob(p).reshape(4, 2).argmax(axis=1)
+
+
+def accuracy(pred, test):
+    pred = np.asarray(pred); test = table(test)
+    if pred.shape != (4,) or not np.isin(pred, [0, 1]).all(): raise ValueError('Invalid classifier')
+    return float(np.mean(pred[test[:, :2] @ [2, 1]] == test[:, 2]))
+
+
+def expected_accuracy(pred, truth):
+    pred = np.asarray(pred); truth = prob(truth)
+    if pred.shape != (4,) or not np.isin(pred, [0, 1]).all(): raise ValueError('Invalid classifier')
+    return float(truth[pred[STATES[:, :2] @ [2, 1]] == STATES[:, 2]].sum())
+
+
+def demo():
+    counts = np.array([36, 4, 4, 36, 1, 9, 9, 1]); training = np.repeat(STATES, counts, axis=0)
+    truth = counts/counts.sum(); learned = fit(training); test = sample(truth, 10000, 29)
+    log_prior = np.log1p([80, 20]); log_prior /= log_prior.sum()
+    models = dict(joint=learned, independent=independent(learned),
+                  balanced=change_prior(learned, [.5, .5]), log_prior=change_prior(learned, log_prior))
+    results = {}
+    for i, (name, p) in enumerate(models.items()):
+        synthetic = sample(p, 4096, 40+i); pred = classifier(fit(synthetic))
+        results[name] = dict(distribution=p.tolist(), marginal=(p @ STATES).tolist(),
+                             total_variation=float(abs(p-truth).sum()/2), classifier=pred.tolist(),
+                             population_accuracy=expected_accuracy(pred, truth), heldout_accuracy=accuracy(pred, test),
+                             exact_training_row_fraction=float(np.mean([np.any(np.all(training == row, axis=1)) for row in synthetic])))
+    return dict(training_counts=counts.tolist(), training_rows=len(training), synthetic_rows=4096, test_rows=len(test),
+                models=results, independent_population_classifier=classifier(models['independent']).tolist(),
+                independent_population_accuracy=expected_accuracy(classifier(models['independent']), truth),
+                majority_accuracy=accuracy(np.zeros(4, dtype=int), test), log_condition_prior=log_prior.tolist(),
+                scope='Count-fitted artificial binary table; no CTGAN or language-model training, real-person data or privacy guarantee.')
+
+
+if __name__ == '__main__': print(json.dumps(demo(), indent=2))
+```
+
+联合、平衡和对数先验样本都恢复异或分类器，总体准确率.9，留出准确率.8993。独立总体没有标签信号，平局选零的分类器准确率为.5。但这次有限独立样本产生`[0,1,0,1]`，目标总体准确率.74，留出准确率.7422。应保留这个结果：采样噪声恰巧对齐了占多数的a=0子群，并没有恢复丢失的异或关系。重复种子能够揭示这种不稳定性。
+
+平衡条件使TV改变.3，拟合分类器却仍有用。每条生成行还都能匹配训练表中的某行，包括正确的联合采样器，因为训练表包含全部八种可能状态。因此，在这个有限支持上，仅看精确匹配率无法诊断记忆。
+
+对固定三列，计数需要O(N)，存储八个概率；若有k个二元列，完整表增长为2^k。采样使用有限分类表，在M行生成数据上拟合下游分类器需要O(M)。这不是可扩展的混合类型CTGAN实现。
+
+<h2 id="limitations">筛选不会凭空提供真值</h2>
+
+[Self-Instruct][self]生成指令与实例、筛掉无效或过于相似的输出，再进行微调。人工种子仍是流程的一部分，论文的质量抽检也仍发现错误。[固定筛选代码][filter]使用ROUGE-L相似度；词面重叠阈值不能证明答案为真。
+
+实际应用应从非生成基线开始，保留真实目标群组或后续时间段，检查子群错误，并在固定预算下比较仅真实数据与加入合成数据的训练。保留来源，避免评测例子进入生成提示或模型选择。隐私需要独立威胁模型与评估；记录由模型生成，不代表它已经匿名化。
+
+<h2 id="exercises">审计新增的行保留了什么</h2>
+
+1. **计算。** 本例独立列生成得到什么分布？
+   <strong>答案：</strong>[.2,.2,.2,.2,.05,.05,.05,.05]。它匹配a的.8/.2先验和b/y的平衡边缘，却删除异或关系。
+2. **诊断。** 平衡条件采样为什么改变联合分布？
+   <strong>答案：</strong>即使各条件分布精确，它也把.8/.2混合权重换成.5/.5。恢复.8/.2即可恢复原混合。
+3. **解释。** 独立样本的.74总体准确率为什么不能证明生成器忠实？
+   <strong>答案：</strong>有限样本的多数决策恰好拟合常见子群。精确独立总体的标签并不包含特征信息，少数子群的关系仍然错误。
+4. **迁移。** 100%训练行匹配率足以证明记忆吗？
+   <strong>答案：</strong>不足。这里所有八种可能行都在训练中，正确总体采样也必然匹配；新颖性和隐私需要适合任务的审计。
+
+<h2 id="research">先说明用途，再选生成器</h2>
+
+[CTGAN][ctgan]关注表格表示与条件训练，[Self-Instruct][self]关注指令自举。有限表格让混合与用途问题可以独立核对，不复现这两类模型。继续读[生成模型记忆](/zh/wiki/generative-memorization/)，查看人工候选上的明确审计。
+
+[ctgan]: https://arxiv.org/abs/1907.00503v2
+[self]: https://aclanthology.org/2023.acl-long.754.pdf
+[sampler]: https://github.com/sdv-dev/CTGAN/blob/21175b9f68bf781f29bf6716cd9ea18e681ee4a1/ctgan/data_sampler.py
+[filter]: https://github.com/yizhongw/self-instruct/blob/0b26ccaa415992100fa32df62d41b994cf928e23/self_instruct/bootstrap_instructions.py

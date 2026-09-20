@@ -1,0 +1,91 @@
+<h2 id="intuition">Read two places before mixing what you found</h2>
+
+Suppose a query needs one attribute from the first object and another from the second. A single average can blur the distinction. Multi-head attention gives several learned projections their own attention distributions, keeps their outputs separate through concatenation, and then mixes them with an output projection.
+
+This is the mechanism described in the selected [Transformer paper][paper] and illustrated by [The Annotated Transformer][code]. A head is not automatically a linguistic role or a human-readable rule. Start with [self-attention](/en/wiki/self-attention/), [matrix multiplication](/en/wiki/matrix-multiplication/) and [backpropagation](/en/wiki/backpropagation/).
+
+<h2 id="theory">Each head has its own projection and denominator</h2>
+
+For one input sequence X with n rows and model width d, head h projects queries, keys and values. A row-wise Softmax produces its attention matrix:
+
+$$
+Q_h=XW_h^Q,\quad K_h=XW_h^K,\quad V_h=XW_h^V,\quad P_h=\operatorname{softmax}\!\left(\frac{Q_hK_h^\top}{\sqrt{d_k}}+M\right).
+$$
+
+M is zero on allowed connections and negative infinity on blocked ones. Every query must have at least one allowed key. The denominator is separate for each head and query. The output is:
+
+$$
+Z_h=P_hV_h,\qquad C=\operatorname{Concat}(Z_1,\ldots,Z_H),\qquad Y=CW^O.
+$$
+
+With H heads and dₖ=dᵥ=d/H, concatenation has width d. The original v5 description explicitly includes Wᴼ; the earlier v1 displayed formula inspected for this article omitted that factor. We use v5 and the selected implementation, not a mixture of version-specific formulas.
+
+Let G be the derivative of a scalar loss with respect to Y. The output-projection derivative and the derivative returned to the concatenated heads are:
+
+$$
+\nabla_{W^O}L=C^\top G,\qquad G_C=G(W^O)^\top.
+$$
+
+Split GC into head blocks Gh. Backpropagate through each weighted sum:
+
+$$
+G_{P_h}=G_hV_h^\top,\qquad G_{V_h}=P_h^\top G_h.
+$$
+
+For each row, the Softmax Jacobian gives the score derivative without forming a full Jacobian matrix:
+
+$$
+G_{S_h}=P_h\odot\left(G_{P_h}-\operatorname{rowsum}(P_h\odot G_{P_h})\right).
+$$
+
+The row sum is broadcast across columns. Blocked probabilities and their score derivatives are zero. The dot-product step and input projections then give:
+
+$$
+G_{Q_h}=\frac{G_{S_h}K_h}{\sqrt{d_k}},\quad G_{K_h}=\frac{G_{S_h}^\top Q_h}{\sqrt{d_k}},\quad \nabla_{W_h^R}L=X^\top G_{R_h}\quad(R\in\{Q,K,V\}).
+$$
+
+The implementation sums these products over the batch. Its loss is half the mean squared output error over all batch, token and channel entries, so G is the error divided by that entry count. It omits biases and dropout explicitly.
+
+For batch size B at fixed total width d, dense projection work and attention work have different scaling:
+
+$$
+\text{projection work}=O(Bnd^2),\quad\text{attention work}=O(Bn^2d),\quad\text{stored attention weights}=O(BHn^2).
+$$
+
+The leading attention arithmetic need not multiply by H when head width shrinks accordingly. Materializing every attention matrix still costs memory proportional to H. Implementations that avoid materializing it need a separate memory analysis.
+
+<h2 id="implementation">Train all four projections on an explicit teacher</h2>
+
+Save as `multihead_attention.py`; use Python 3.12 and NumPy 1.26.4. Two tokens each carry two position-indicator channels and two numeric attributes. All sixteen combinations of four ±1 attributes form the training set. A fixed two-head teacher attends mainly to opposite tokens. The student trains all 64 entries of WQ, WK, WV and Wᴼ using explicit gradients, 1,600 updates and step size .5.
+
+@@PROGRAM@@
+
+The teacher's preferred-token weight is about .996519 in each head. Student half-MSE falls from .433894 to about .000010169; a separate seed with continuous attributes in [−1,1] gives MSE about .000006479. These are synthetic teacher-reproduction results, not language understanding or recovery of unique internal weights.
+
+A restricted baseline averages the two attribute vectors and fits the best linear readout to the teacher's first-token output. Its MSE is about .493062. Averaging has discarded a difference that the two teacher heads preserve. This particular baseline does not prove that every conceivable single-head architecture fails.
+
+Swapping the two heads, including query/key/value column blocks and the corresponding Wᴼ row blocks, preserves output to floating-point error. The function does not assign permanent meanings to “head one” and “head two.” The independent tests also check all 64 parameter derivatives, causal isolation and token-permutation equivariance when no separate positional operation is added.
+
+<h2 id="limitations">Do not confuse a mask with an explanation</h2>
+
+The [annotated implementation][code] shows the reshape/transpose/concatenate sequence and a finite negative mask constant. Our version uses negative infinity and rejects an all-masked query row instead of returning a meaningless distribution. The Boolean convention is explicit: true means allowed. A loss mask and an attention mask have different purposes.
+
+Large attention weight does not by itself quantify causal importance: value projections and Wᴼ also affect the output. Heads may be redundant, and optimization does not require interpretable specialization. Real Transformer layers add residual paths, normalization and feed-forward blocks; the small program implements only the attention sublayer.
+
+<h2 id="exercises">Follow a head all the way to the output</h2>
+
+1. **Dimensions.** At d=512 and H=8 with equal head widths, what are dₖ, dᵥ and Wᴼ's shape?
+   <strong>Answer:</strong> Both head widths are 64. Concatenation has width 512 and Wᴼ has shape 512×512.
+2. **Differentiate.** Why must the score gradient subtract a probability-weighted row sum?
+   <strong>Answer:</strong> Softmax probabilities share a denominator. Increasing one score changes all probabilities in that row; the subtraction accounts for this coupling.
+3. **Implement.** What must change when heads are permuted?
+   <strong>Answer:</strong> Permute each query/key/value projection's head column blocks and the matching output-projection row blocks. Changing only the concatenation order generally changes Y.
+4. **Audit.** Does the average-readout baseline establish universal superiority over one head?
+   <strong>Answer:</strong> No. It isolates information lost by a fixed averaging bottleneck on this teacher task. It is not a theorem about all one-head networks, training procedures or tasks.
+
+<h2 id="research">Compare the mathematical operation and the implementation</h2>
+
+The [v5 paper][paper] defines projected parallel attention and the output map. [The Annotated Transformer][code] makes the tensor layout inspectable. Our original NumPy implementation adds independent gradient and symmetry checks; it does not reproduce translation training. The separate causal-masking topic will examine information flow rather than head multiplicity.
+
+[paper]: https://arxiv.org/abs/1706.03762v5
+[code]: https://github.com/harvardnlp/annotated-transformer/blob/debc9fd747bb2123160a98046ad1c2d4da44a567/the_annotated_transformer.py
