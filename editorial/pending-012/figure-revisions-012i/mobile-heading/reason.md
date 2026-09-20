@@ -1,0 +1,1 @@
+The first isolated browser check found two English mobile headings clipped with a monospace fallback font. Shortened the two headings without changing any plotted data, programs or article text. Original renderer/assets and browser report retained; rerun geometry and all browser cases.

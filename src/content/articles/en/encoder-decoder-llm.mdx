@@ -1,0 +1,187 @@
+---
+{"topic": "encoder-decoder-llm", "locale": "en", "title": "Encoder–decoder models: read the source, then write the target", "description": "Train a three-parameter cross-attention readout and trace the separate source and target information paths.", "kind": "concept", "level": "advanced", "sources": ["positions-t5-jmlr2020", "pretraining-bart-acl2020"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author checked BART2.1 and T5 architecture comparison3.2.1, including source/target visibility. Six paired equations and four explained exercises; three-parameter cross-attention readout, all gradient finite differences, conditional normalization and source swaps. Identity encoder and fixed positional retrieval template; direct lookup already solves the task, not a full Transformer.", "reviewRecord": "encoder-decoder-llm"}
+---
+
+<h2 id="intuition">Read the whole request before answering</h2>
+
+A translation model may read an entire source sentence before producing its first target word. That does not violate causality: the source is already available. What it must not read during prediction is the unseen continuation of the target. An encoder–decoder language model keeps these two information paths separate.
+
+The encoder builds representations of the source. The decoder uses its earlier target tokens and those source representations to predict the next target. Their lengths need not match. A short source can produce a long answer, and a long document can produce a short summary. BART uses this arrangement to reconstruct an original document from a corrupted one; T5’s span-corruption task instead predicts the removed spans with sentinel markers. Both are conditional generation tasks, but their target construction differs. [BART][bart] [T5][t5]
+
+This chapter adds the source-to-target connection to the separately explained [encoder](/en/wiki/encoder-only-models/) and [decoder](/en/wiki/decoder-only-models/). Its program trains three scalars in a tiny cross-attention readout. A direct lookup already solves the artificial task, giving us a known target against which to inspect the learned computation.
+
+<figure data-generative-figure="encoder-decoder-llm">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/encoder-decoder-llm/en-mobile.svg" />
+    <img src="/examples/generative/encoder-decoder-llm/en.svg" alt="A three-parameter source reader learns the requested positions while retaining a measurable loss gap." width="640" height="880.0" loading="lazy" />
+  </picture>
+  <figcaption>A three-parameter source reader learns the requested positions while retaining a measurable loss gap.</figcaption>
+</figure>
+
+<h2 id="theory">Three attention paths, two clocks</h2>
+
+Let $x$ be the available source of length $S$ and $y$ the target of length $T$. A conditional autoregressive model factors the target probability as:
+
+$$
+ p_\theta(y\mid x)=\prod_{t=1}^{T}p_\theta(y_t\mid y_{<t},x).
+$$
+
+This is a distribution over targets for a given source, not a model of the source probability. The target may include an explicit EOS token. Teacher forcing supplies the correct earlier target tokens during training; the decoder input must be shifted so the current label does not appear as its own input.
+
+Cross-attention takes queries from decoder states and keys and values from encoder states. For query/key width $d_k$:
+
+$$
+ Q=H_{\mathrm{dec}}W_Q,\quad K=H_{\mathrm{enc}}W_K,\quad V=H_{\mathrm{enc}}W_V,
+ \qquad Z=\operatorname{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}+M_{\mathrm{cross}}\right)V.
+$$
+
+The attention matrix is $T\times S$. It does not require one target position to align with the same source position. Each target query may read every valid source state. Padding is a separate restriction: a padded source key should receive no attention mass. [BART, section 2.1][bart]
+
+For fully available source text, the three visibility rules are:
+
+$$
+ M_{\mathrm{enc}}(i,j)=0,\qquad
+ M_{\mathrm{dec}}(t,u)=\begin{cases}0,&u\le t,\\-\infty,&u>t,\end{cases}
+ \qquad M_{\mathrm{cross}}(t,j)=0
+$$
+
+on valid positions, with padding additionally blocked. Decoder index $t$ refers to its shifted input position. A source position with a larger index than $t$ is not a future target. Applying a lower-triangular mask to the cross-attention matrix just because the decoder is causal would wrongly hide available source evidence. Streaming input needs its own availability rule; the formula here assumes the source has arrived in full. [T5, section 3.2.1][t5]
+
+Our toy source has two values $x_0,x_1\in\{-1,1\}$. The target probabilities correspond to the reversed source: a value plus one asks for probability 0.9, minus one for 0.1. Use a fixed positional template and three trainable scalars, $\alpha,w,b$:
+
+$$
+ J=\begin{pmatrix}0&1\\1&0\end{pmatrix},\quad
+ A=\operatorname{softmax}_{\mathrm{row}}(\alpha J),\quad
+ h_t=\sum_j A_{tj}x_j,\quad z_t=wh_t+b,\quad p_t=\sigma(z_t).
+$$
+
+Here $\alpha J$ directly parameterizes scaled scores; it is not a learned query/key projection. The encoder is the identity, the two queries are positional, and there is no target self-attention. This is a restricted conditional generator with independent output factors. Those simplifications let us isolate how cross-attention retrieves a requested source position without pretending to train a complete Transformer.
+
+Enumerate all four source pairs. For soft target $r_{it}=0.5+0.4x_{i,1-t}$, the binary cross-entropy over eight predictions is:
+
+$$
+ \mathcal L=\frac18\sum_{i=1}^{4}\sum_{t=0}^{1}
+ \left[\log(1+e^{z_{it}})-r_{it}z_{it}\right].
+$$
+
+The implementation evaluates the softplus stably with `logaddexp`. Differentiating row-wise softmax gives the score-scale gradient:
+
+$$
+ \frac{\partial\mathcal L}{\partial\alpha}
+ =\sum_{i,t}\frac{p_{it}-r_{it}}8\,w\sum_j x_{ij}A_{tj}
+ \left(J_{tj}-\sum_k A_{tk}J_{tk}\right).
+$$
+
+The other gradients are the sums of $(p-r)h/8$ and $(p-r)/8$ for $w$ and $b$. A constant prediction 0.5 has loss $\log2$. If attention selects the reversed position exactly, $w=\log9,b=0$ achieves the known entropy floor $-0.9\log0.9-0.1\log0.1$. Finite scores leave some mixing, so finite training need not attain that floor exactly.
+
+<h2 id="implementation">Train the reader and inspect what it reads</h2>
+
+The original NumPy program optimizes the three parameters for 1,200 gradient steps. It reports the attention matrix, probabilities and loss history. It also swaps source positions after training to test that the output actually depends on the source arrangement.
+
+```python
+"""Original cross-attention readout, not a complete Transformer or T5."""
+import itertools
+import json
+import numpy as np
+
+
+def dataset():
+    source = 2 * np.array(list(itertools.product([0., 1.], repeat=2))) - 1
+    target = .5 + .4 * source[:, ::-1]
+    return source, target
+
+
+def forward(theta, source):
+    theta, source = np.asarray(theta, float), np.asarray(source, float)
+    if theta.shape != (3,) or source.ndim != 2 or source.shape[1] != 2:
+        raise ValueError('Three parameters and two source positions required')
+    if not np.isfinite(theta).all() or not np.isfinite(source).all():
+        raise ValueError('Finite inputs required')
+    alpha, weight, bias = theta
+    template = np.array([[0., 1.], [1., 0.]])
+    scores = alpha * template
+    a = np.exp(scores - scores.max(axis=1, keepdims=True))
+    a /= a.sum(axis=1, keepdims=True)
+    h = source @ a.T
+    z = weight * h + bias
+    p = np.exp(-np.logaddexp(0, -z))
+    return p, z, h, a
+
+
+def objective(theta, source, target):
+    target = np.asarray(target, float)
+    p, z, h, a = forward(theta, source)
+    if target.shape != p.shape or not np.isfinite(target).all() or ((target < 0) | (target > 1)).any():
+        raise ValueError('Targets must be probabilities matching the outputs')
+    loss = np.mean(np.logaddexp(0, z) - target*z)
+    dz = (p-target)/p.size
+    template = np.array([[0., 1.], [1., 0.]])
+    da = a * (template - (a*template).sum(axis=1, keepdims=True))
+    grad = np.array([np.sum(dz*theta[1]*(source@da.T)), np.sum(dz*h), np.sum(dz)])
+    return float(loss), grad
+
+
+def demo():
+    x, y = dataset()
+    theta = np.array([.5, .5, 0.])
+    trace = []
+    for step in range(1201):
+        loss, grad = objective(theta, x, y)
+        if step % 200 == 0:
+            trace.append([step, loss])
+        if step < 1200:
+            theta -= .5*grad
+    p, _, _, a = forward(theta, x)
+    # Source permutation changes the requested positional task.
+    swapped = forward(theta, x[:, ::-1])[0]
+    return dict(parameters=theta.tolist(), attention=a.tolist(), probabilities=p.tolist(),
+                trace=trace, constant_baseline=float(np.log(2)),
+                entropy_floor=float(-.9*np.log(.9)-.1*np.log(.1)),
+                source_change=float(np.max(abs(p-swapped))),
+                target_permutation=[1, 0], scope='Identity encoder; position-only queries; three trained scalars; independent output factors')
+
+
+if __name__ == '__main__':
+    print(json.dumps(demo(), indent=2))
+```
+
+The final attention gives about 0.958157 probability to the requested opposite position and 0.041843 to the other. Final loss is about 0.325497, above the entropy floor 0.325083 and below the constant baseline 0.693147. The difference from the floor is retained rather than rounded away. Swapping source positions changes an output probability by about 0.782132.
+
+The accompanying tests compare all three analytic gradients with centered finite differences. They check uniform attention at zero score scale, the hard-selection limit, normalization over all four binary output strings, source dependence and invalid input rejection. These checks establish the toy’s computation. They do not measure translation, summarization or language understanding.
+
+For full dense attention, the score/value work per layer scales approximately with $(S^2+T^2+ST)d$, plus projection and feed-forward costs involving $d^2$. This expression distinguishes the encoder, decoder and cross-attention terms; it is not a wall-clock estimate. During autoregressive decoding, a fixed source allows encoder states and projected source keys/values to be reused. That optimization is separate from the decoder’s growing target KV cache.
+
+<h2 id="limitations">Source access does not guarantee source faithfulness</h2>
+
+The availability of source states says what the model can read, not what it must use. A trained decoder can rely too heavily on target-side regularities, or it can attend to a source without faithfully reproducing its content. Our source-swap test catches complete source independence in this toy; it cannot establish factual grounding in an open-ended model.
+
+The example also knows which source position each query should seek through the fixed template $J$. A realistic model must learn representations and useful retrieval patterns. Here a two-entry lookup is an exact, cheaper baseline. The point of training is to inspect a soft retrieval mechanism and its gradients, not to claim attention is necessary for reversal.
+
+A single-stack prefix language model can also let an input prefix use bidirectional attention while keeping target prediction causal. T5’s architectural comparison distinguishes that arrangement from separate encoder and decoder stacks. Counting stacks, parameter sharing and attention visibility matters more than calling every conditional model “seq2seq.” [T5, section 3.2.1][t5]
+
+<h2 id="exercises">Follow the information</h2>
+
+1. The source has ten tokens and the target is at its first prediction. May cross-attention read the tenth source token?
+
+<strong>Answer:</strong> Yes, if the entire source is available and that token is valid. Target causality blocks future target information, not already available source positions. A streaming-source task would need a different availability mask.
+
+2. Set $\alpha=0$ and use source values $(-1,1)$. Can this toy distinguish the two requested positions?
+
+<strong>Answer:</strong> No. Both attention rows become `(0.5,0.5)`, giving both hidden values zero. A shared scalar readout then returns the same probability at both positions, even though the desired targets differ.
+
+3. Why is the correct target loss above zero even with perfect retrieval?
+
+<strong>Answer:</strong> The targets are probabilities 0.1 and 0.9, not deterministic labels. Their conditional entropy is about 0.325083 nats. Perfectly matching those probabilities reaches the entropy floor; it does not eliminate the uncertainty built into the task.
+
+4. If only the source changes during generation, can old cross-attention keys and values always be reused?
+
+<strong>Answer:</strong> No. They were computed from the previous source and become stale. Reuse requires the same source, encoder computation, projection parameters and positional conventions; target-side cache validity is an additional issue.
+
+<h2 id="research">Compare the input and the reconstruction target</h2>
+
+BART’s denoising setup is useful for seeing why corrupted source length need not equal target length. T5’s comparison is useful for distinguishing encoder–decoder, ordinary language-model and prefix language-model visibility. The two papers also show why “denoising” alone does not specify which target sequence is predicted. [BART][bart] [T5][t5]
+
+A follow-up experiment can remove the positional template and train query/key projections on a held-out set of source combinations. Compare with the direct lookup, report the source-swap effect and the excess loss above the known conditional entropy, and inspect whether results survive longer sources. Such extensions test the limits of the teaching example instead of turning its four input pairs into a language benchmark.
+
+[t5]: https://www.jmlr.org/papers/volume21/20-074/20-074.pdf
+[bart]: https://aclanthology.org/2020.acl-main.703.pdf

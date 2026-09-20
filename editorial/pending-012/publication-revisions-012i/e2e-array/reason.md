@@ -1,0 +1,1 @@
+The first generated E2E file selected the first ]) { substring, which belonged to the nested viewport loop instead of the outer const topic array. This omitted the beginning of the flow and caused the type check to fail before build. Preserved the original; rebuilt using the exact outer ] as const) { boundary. No article or production data changed.

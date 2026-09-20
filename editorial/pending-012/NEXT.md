@@ -1,3 +1,23 @@
+# 当前续做：012i七题已出版，继续本批末四题
+
+2026-09-20，单代理。当前596主题/1192正文、1412来源、519Python+1Prolog，第12批46/50。七题14篇42公式对、28习题、28SVG已出版；70实际MDX→15图→85联合→99正式候选。最终4437算法、155类型文件/2KaTeX守卫、1192索引、1262HTML/4814公式及7双语E2E（1.3分钟）通过。60Vitest本轮已执行，标题纠错未改运行时代码/其测试，明确复用；21张最终文章图与14张最终独立图实看。
+
+下一组四题tokenizer-bpe、sentencepiece、tokenizer-unigram、scaling-laws，入口intake-012j.md。五PDF和两固定GitHub README/LICENSE缓存/private/tmp/aiwiki-tokenization-scaling-012j，清单research-inputs-012j、pdf-downloads-012j.json、github-sources-012j.json。只有入口/摘要发现与下载，还未核读PDF方法或写稿；不要当已研究完成。google/sentencepiece@ffb8e6591873cfeb21e04b4f8dcfcc7a5c19c161，rsennrich/subword-nmt@92d6139d07d30e12735a0af9e7f7f925ebe62c54。BPE/Unigram/工具层独立讲，scaling-laws不重复下一批compute-optimal-training。
+
+当前有效publication-validation-012i.json、preservation-012i-publication.json、quality-review-012i.json和docs/research/012-pretraining-publication.md。基线edd41e8a7feb16c0902b6a763d8444895220e0f8；11079旧文件保全，8目标metadata只追加objectives；42冻结payload保持。69候选文件除明确BERT英文heading及review精确差异外一致。验证器verify-pretraining-publication.py严格检查例外，不能套用无例外通用验证器后随意放行。
+
+特别保全：1）两个英文手机图标题越界，figure-revisions-012i/mobile-heading及browser-initial；2）初候选因每题只有1个学习目标拒绝，现各3项，draft-revisions-012i/learning-objectives保留旧元数据/七步日志；旧settings引起图checkpoint拒绝后，验证只有目标追加且资产/renderer/测试/截图及有序topic keys相同，15图测试重跑、42浏览器+14实看明确复用；3）E2E脚本外层数组截取错误，publication-revisions-012i/e2e-array及types.txt；4）最终实看BERT英文h2误称词元可见但标签隐藏，已改A prediction target need not be masked，中文及双语解释原正确不改。editorial/corrections/012i-bert-selection-heading保留manifest/原件/原截图/最终验证；冻结原文不能改。正式BERT测试证明原件+精确替换，E2E断言新双语h2。
+
+最终日志publication-evidence-012i/*-final.txt；types-reviewed.txt/最初build与e2e属于标题纠错前，不能拿来证明最后版本。所有数据/程序/图在标题纠错中不变。Source4新4精确复用，T5/BERT追加读取范围在逐题review locator，旧Source不改。单AI自查，不是语言基准复现或独立人工专家。
+
+已执行禁止重跑覆盖：configure/complete/prepare/integrate/publish-pretraining脚本、revalidate-pretraining-metadata.py、correct-bert-selection-heading.py。尤其旧draft/frozen仍保留错误旧英文h2，不得用它们覆盖正式纠错。render-pretraining --production能复算相同图，输出不同须先保全。
+
+private codex/radiance-fields，main不操作；预览4323/PID21614原cwd及九路由HTTP200已核，无新增用户标签。静态4325测试结束。私有备份推送后核准确SHA及CI，不把[]说成功。整体还缺404题/808篇、200实质导读和配套深化/整版验收，goal active。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012i七题十四稿已检，继续计算图与正式出版
 
 2026-09-20，单代理。生产保持589主题/1178正文、1408来源、512Python+1Prolog，第12批39/50。下一组encoder-decoder-llm、bert、gpt、t5、pretraining-objectives、next-token-prediction、masked-language-modeling已有十四篇完整written稿，42公式对、28解释习题、8去重引用（4新增+4精确复用）。42原创原型检查在70真实MDX检查中重新执行；十四稿schema/MDX/KaTeX/literal/文案与七别名通过。当前checkpoint-012i-drafts.json绑定最终全组，first-three/written-four是保留的阶段记录。没有图、正式候选、冻结或登记，不增加出版数。

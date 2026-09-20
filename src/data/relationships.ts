@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "encoder-decoder-llm": ["encoder-only-models", "decoder-only-models", "attention"],
+  "bert": ["encoder-only-models", "cross-entropy"],
+  "gpt": ["decoder-only-models", "cross-entropy"],
+  "t5": ["encoder-decoder-llm"],
+  "pretraining-objectives": ["conditional-probability", "entropy", "encoder-decoder-llm"],
+  "next-token-prediction": ["causal-masking", "cross-entropy"],
+  "masked-language-modeling": ["encoder-only-models", "conditional-probability"],
+
   "causal-masking": ["multihead-attention", "softmax", "autoregressive-models"],
   "positional-encoding": ["self-attention", "inner-products"],
   "rotary-embeddings": ["positional-encoding", "orthogonal-matrices"],
@@ -618,6 +626,18 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["encoder-decoder-llm", "t5"],
+  ["encoder-decoder-llm", "pretraining-objectives"],
+  ["bert", "masked-language-modeling"],
+  ["bert", "t5"],
+  ["gpt", "next-token-prediction"],
+  ["gpt", "pretraining-objectives"],
+  ["t5", "pretraining-objectives"],
+  ["t5", "masked-language-modeling"],
+  ["pretraining-objectives", "bert"],
+  ["next-token-prediction", "pretraining-objectives"],
+  ["masked-language-modeling", "pretraining-objectives"],
+
   ["causal-masking", "decoder-only-models"],
   ["causal-masking", "masked-language-modeling"],
   ["positional-encoding", "rotary-embeddings"],
