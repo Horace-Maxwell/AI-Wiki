@@ -1,0 +1,188 @@
+---
+{"topic": "tree-of-thoughts", "locale": "zh", "title": "思维树：做决定前，先保留几条路", "description": "运行有理数算术搜索，量出窄启发式束怎样丢掉关键分支。", "kind": "concept", "level": "advanced", "sources": ["reasoning-tot-v1", "reasoning-test-time-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">看着最有希望的分支，也可能走不通</h2>
+
+把1、3、4、6各用一次，通过算术运算得到24。先算6乘4很诱人，因为已经到24了，但另外两张牌还必须用上。真正有用的一条路线，却先得到不起眼的$3/4$，最后用6除以$1-3/4$。
+
+思维树（ToT）把语言模型解题组织为部分解上的搜索。[Yao等人][tot]第3节分开四个选择：思考单元的粒度、候选生成、部分状态评估、搜索算法。这里“思考”命名的是选定的文本单元，不表示系统具有人类心理状态。
+
+完整实验使用有理数算术、规则生成器和故意较弱的启发式，展示搜索与剪枝，没有暗中调用语言模型替代规则。[Snell等人][compute]第5.2节给出相关场景：搜索由学习得到的过程分数引导，同时也需要计算成本。
+
+<figure data-generative-figure="tree-of-thoughts">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/tree-of-thoughts/zh-mobile.svg" />
+    <img src="/examples/generative/tree-of-thoughts/zh.svg" alt="精确算术搜索也会因束过窄而丢失有效解。" width="640" height="690" loading="lazy" />
+  </picture>
+  <figcaption>精确算术搜索也会因束过窄而丢失有效解。</figcaption>
+</figure>
+
+<h2 id="theory">生成、评估和保留，是不同操作</h2>
+
+对问题$x$及一串思考单元，搜索状态可表示为：
+
+$$
+s_t=(x,z_1,\ldots,z_t).
+$$
+
+单元可以是一个算术操作、一个填字词条或一段计划。Yao的方法按任务选择粒度：整个解答可能太大，不便局部探索；单个词元又可能缺乏足够上下文，难以有效评估。
+
+给定前沿$S_t$，生成器$G(s)$提出扩展：
+
+$$
+C_{t+1}=\bigcup_{s\in S_t}\{\operatorname{extend}(s,z):z\in G(s)\}.
+$$
+
+原工作分别考虑独立采样候选和一次共同提议多个选项。即使搜索控制器完美，生成器仍可能漏掉必要动作；重复提议也会消耗计算，却不增加覆盖。
+
+限宽的广度优先变体用$V$评分，最多保留$b$个候选：
+
+$$
+S_{t+1}=\operatorname{Top}_b\{s: s\in C_{t+1}\}\quad\text{ranked by }V(s).
+$$
+
+这种截断让它类似束搜索，不能继承不限制宽度的有限广度优先搜索的完备性。Yao还描述了按分数阈值剪枝、带回溯的深度优先搜索。回溯可以返回父节点，但不会自动修复所有错误剪枝。
+
+本算术状态保存剩余数值与表达式。合并两个值时，用一个运算结果替换它们。分数精确计算，等价的剩余数值多重集合会去重。启发式为：
+
+$$
+V(s)=-\min_{v\in s}|v-24|.
+$$
+
+它偏爱某个当前值接近24，却忽略剩余牌能否合法组合完成任务，因此既不是可达性证明，也不是可采纳的剩余代价估计。本题有用的计算为：
+
+$$
+\frac{6}{1-3/4}=\frac{6}{1/4}=24.
+$$
+
+中间值$3/4$远离24，却能促成解答。按当前数值接近程度排序，可能在分支价值显现前就把它丢掉。
+
+剩$m$个数时，生成器枚举无序数对，再尝试加法、乘法，以及两个方向的减法和除法：
+
+$$
+K_m\le 6\binom m2.
+$$
+
+零分母和重复数值状态会降低这个上界。在受限任务中，不同表达式历史只要剩余值相同，未来数值可能性就相同；自然语言状态未必如此，来源与先前约束也可能重要。
+
+深度为$T$、最多保留$b$状态、每状态至多$K$候选时，简单上界为：
+
+$$
+\text{candidate generations}=O(TbK),\qquad \text{frontier storage}=O(bK).
+$$
+
+每层对至多$bK$个候选排序，还需$O(bK\log(bK))$次比较；精确有理数运算也有非恒定的位运算成本。语言模型的生成和评估调用可能远贵于这些管理操作。搜索宽度本身不是端到端计算预算。
+
+<h2 id="implementation">看搜索束怎样丢掉解</h2>
+
+以下完整Python程序只用标准库。每个状态保留表达式，找到解后可以检查，不会执行生成的Python代码。另一个穷举深度优先遍历，为这个小题提供可达性检查。
+
+```python
+"""Original rational-arithmetic search analogue; generator and heuristic are rules, not LMs."""
+from fractions import Fraction
+from itertools import combinations
+import json
+
+
+def key(state):return tuple(sorted(x[0] for x in state))
+
+
+def successors(state):
+    results={}
+    for i,j in combinations(range(len(state)),2):
+        a,ea=state[i];b,eb=state[j]
+        rest=[x for k,x in enumerate(state) if k not in (i,j)]
+        options=[(a+b,f'({ea}+{eb})'),(a*b,f'({ea}*{eb})'),
+                 (a-b,f'({ea}-{eb})'),(b-a,f'({eb}-{ea})')]
+        if b:options.append((a/b,f'({ea}/{eb})'))
+        if a:options.append((b/a,f'({eb}/{ea})'))
+        for item in options:
+            out=tuple(sorted(rest+[item],key=lambda x:(x[0],x[1])))
+            results.setdefault(key(out),out)
+    return list(results.values())
+
+
+def heuristic(state,target):return -min(abs(x[0]-target) for x in state)
+
+
+def beam(numbers,width,target=24):
+    if (len(numbers)<2 or len(numbers)>5 or any(type(x) is not int for x in numbers)
+        or type(width) is not int or width<1):raise ValueError("Two to five integer cards and positive width required")
+    frontier=[tuple((Fraction(n),str(n)) for n in numbers)];trace=[];generated=0
+    for depth in range(1,len(numbers)):
+        candidates={}
+        for state in frontier:
+            children=successors(state);generated+=len(children)
+            for child in children:candidates.setdefault(key(child),child)
+        ordered=sorted(candidates.values(),key=lambda s:(-heuristic(s,target),key(s)))
+        frontier=ordered[:width]
+        trace.append(dict(depth=depth,candidates=len(candidates),retained=len(frontier),generated=generated))
+        if not frontier:break
+    solution=next((s[0][1] for s in frontier if len(s)==1 and s[0][0]==target),None)
+    return dict(width=width,solution=solution,success=solution is not None,generated=generated,trace=trace)
+
+
+def reachable(numbers,target=24):
+    memo=set()
+    def dfs(state):
+        k=key(state)
+        if k in memo:return None
+        memo.add(k)
+        if len(state)==1:return state[0][1] if state[0][0]==target else None
+        for child in successors(state):
+            answer=dfs(child)
+            if answer is not None:return answer
+        return None
+    solution=dfs(tuple((Fraction(n),str(n)) for n in numbers))
+    return dict(solution=solution,visited=len(memo))
+
+
+def demo():
+    cards=[1,3,4,6]
+    return dict(cards=cards,target=24,runs=[beam(cards,w) for w in [1,5,20,100,1000]],
+        exhaustive=reachable(cards),known_solution=str(Fraction(6)/(1-Fraction(3,4))),
+        needed_intermediate=str(Fraction(3,4)))
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+在指定启发式与平票排序下，宽度1、5、20全部失败；宽度100找到`(6/(1-(3/4)))`，累计按父节点生成1,078个后继状态，宽度1只生成52个。宽度1,000同样成功，生成1,806个。这些是程序实际输出，不是语言模型词元成本。
+
+穷举遍历访问517个不同数值状态后找到同一表达式。它的计数定义与搜索束的后继生成数不同，因此不能拿两个数字直接证明速度优劣。答案本身可以独立检查精确分数和用牌情况。
+
+输入限制为二至五张整数牌，以及正整数宽度。每次操作使剩余值数减少一，所以四张牌需要三个转移。终止来自这个有限上界，不是学到的停止判断。
+
+<h2 id="limitations">搜索控制器不能让弱评估器永不出错</h2>
+
+ToT的模块划分有助于定位失败：步骤划分可能藏住有用动作，生成器可能从未提议它，评估器可能给低分，控制器也可能为了预算而丢弃它。只记录最终答案，会失去这些信息。
+
+扩大搜索可以暴露更多候选，也会增加计算，并给不完善评分更多被利用的机会。Snell第5.1—5.2节区分过程评分器预测什么，以及如何用于搜索。训练成未来回报估计的分数，不会自动认证当前书面步骤逻辑有效。
+
+有理数题有精确规范和小状态空间。创意写作与开放推理的目标不同、评估不确定、分支可能无界，数值去重与固定深度技巧不能自动迁移。这是搜索类比，没有复现原论文的GPT-4结果。
+
+<h2 id="exercises">预测剪枝会删掉什么</h2>
+
+1. 四张牌题目中，为什么中途算到24仍不够？
+
+<strong>答案：</strong>必须在一个表达式中把四张牌恰好各用一次。中间结果`6*4`还没用1和3；提前到达目标数值，不等于满足完整规范。
+
+2. 剩四个数时，操作数上界是多少？
+
+<strong>答案：</strong>$6\binom42=36$个提议结果，之后还要排除零除和重复状态。加法、乘法各一个方向，减法、除法各两个方向。
+
+3. 宽度20失败，能证明题目无解吗？
+
+<strong>答案：</strong>不能。它只说明这次受限运行在特定生成器、启发式和平票排序下没有保留解。宽度100和独立穷举遍历都找到了解。
+
+4. 算术程序为什么能合并相同数值多重集合，而文本系统可能要保留不同历史？
+
+<strong>答案：</strong>未来允许的算术操作只依赖剩余值，保留的表达式也保存用牌情况。文本中，表面相似的状态可能有不同前提、来源或待履行约束，合并可能丢掉重要信息。
+
+<h2 id="research">先读四个接口，再使用方法名称</h2>
+
+Yao第3节及算法1—2规定生成、评估与控制。Snell第5.1—5.2节连接学习分数、汇总与搜索成本。应按这些组件和预算比较系统，而不是把每种带分支的提示都当成同一算法。
+
+[tot]: https://arxiv.org/pdf/2305.10601v1
+[compute]: https://arxiv.org/pdf/2408.03314v1

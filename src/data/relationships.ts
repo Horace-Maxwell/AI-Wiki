@@ -2,6 +2,13 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "chain-of-thought": ["next-token-prediction", "conditional-probability"],
+  "self-consistency": ["chain-of-thought", "conditional-probability"],
+  "tree-of-thoughts": ["beam-search", "chain-of-thought"],
+  "test-time-compute": ["conditional-probability", "beam-search"],
+  "process-supervision": ["reward-modeling", "logistic-regression"],
+  "verifiable-rewards": ["rlhf", "cross-entropy"],
+
   "rlhf": ["policy-gradients", "kl-divergence"],
   "reward-modeling": ["cross-entropy", "logistic-regression"],
   "dpo": ["rlhf", "cross-entropy"],
@@ -660,6 +667,15 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["chain-of-thought", "self-consistency"],
+  ["chain-of-thought", "process-supervision"],
+  ["self-consistency", "test-time-compute"],
+  ["self-consistency", "tree-of-thoughts"],
+  ["tree-of-thoughts", "test-time-compute"],
+  ["test-time-compute", "process-supervision"],
+  ["process-supervision", "verifiable-rewards"],
+  ["verifiable-rewards", "reward-hacking"],
+
   ["rlhf", "reward-modeling"],
   ["rlhf", "dpo"],
   ["reward-modeling", "reward-hacking"],

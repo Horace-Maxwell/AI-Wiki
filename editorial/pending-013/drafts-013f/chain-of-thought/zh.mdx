@@ -1,0 +1,161 @@
+---
+{"topic": "chain-of-thought", "locale": "zh", "title": "思维链：写出来的步骤，也是生成的序列", "description": "分解小型路径分布，区分最终答案正确与中间步骤有效。", "kind": "concept", "level": "advanced", "sources": ["reasoning-cot-v1", "reasoning-tot-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">答案正确和路线正确，是两个观察</h2>
+
+一个原创算术题从12件物品开始，移走3件，把剩余每件卖2个单位，预期答案是18。生成的解法却可能先说剩8件，最后仍写18。只查最终数字会接受它，检查两个陈述的转移则不会。
+
+思维链提示要求语言模型在答案前生成中间步骤，常用做法是提供这种格式的示范。[Wei等人][cot]第2节研究了这类示范，也明确指出：生成文字能多完整地刻画模型内部计算，仍是开放问题。可读解释证明模型写了什么，并不等于记录了导致答案的全部计算。
+
+原论文第3.1节对比问题—答案示例和另外包含中间解释的示例。首版使用八个人工编写的算术示例，并改变其排列顺序。这是一个具体提示实验，不是“让任何模型思考一下就一定更好”的保证。这里的有限程序展示概率与检查方式，没有运行语言模型。
+
+<figure data-generative-figure="chain-of-thought">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/chain-of-thought/zh-mobile.svg" />
+    <img src="/examples/generative/chain-of-thought/zh.svg" alt="原创概率表把答案正确与中间步骤有效分开。" width="640" height="844" loading="lazy" />
+  </picture>
+  <figcaption>原创概率表把答案正确与中间步骤有效分开。</figcaption>
+</figure>
+
+<h2 id="theory">生成步骤，改变了需要建模的序列</h2>
+
+令$x$为问题，$z$为生成的中间文字，$y$为最终答案。联合条件分布可分解为：
+
+$$
+p_\theta(z,y\mid x)=p_\theta(z\mid x)p_\theta(y\mid x,z).
+$$
+
+这是概率链式法则，并未断言中间文字逻辑正确，或忠实反映内部表征的因果作用。后续词元会以此前生成的词元为条件，也包括前面的错误。
+
+如果把中间文字划为$T$步，生成过程可以写为：
+
+$$
+p_\theta(z_{1:T},y\mid x)=\left[\prod_{t=1}^T p_\theta(z_t\mid x,z_{<t})\right]p_\theta(y\mid x,z_{1:T}).
+$$
+
+一步可以是词元、句子或方程。改变单元，会改变分支与检查接口，不会改变概率链式法则。[Yao等人][tot]第2—3节把单链扩展为搜索树时，就明确规定了这种步骤划分。
+
+答案分布会对以同一答案结束的路径求和：
+
+$$
+p_\theta(y\mid x)=\sum_z p_\theta(z,y\mid x).
+$$
+
+这是当前联合模型的答案边缘分布，不必等于换一个“立即回答”的提示后的输出分布。改提示，就改变了条件分布。真实模型中的路径通常多到无法穷举求和。
+
+贪心生成每次选择局部最可能的下一步，再选择局部最可能的答案：
+
+$$
+z_t^{\mathrm{greedy}}=\arg\max_{z_t}p_\theta(z_t\mid x,z_{<t}^{\mathrm{greedy}}),\qquad y^{\mathrm{greedy}}=\arg\max_y p_\theta(y\mid x,z^{\mathrm{greedy}}).
+$$
+
+这未必最大化完整路径概率。最可能的完整路径，也未必以汇总所有路径后最可能的答案结束：
+
+$$
+(z^{\mathrm{MAP}},y^{\mathrm{MAP}})=\arg\max_{z,y}p_\theta(z,y\mid x),\qquad y^{\mathrm{marginal}}=\arg\max_y\sum_zp_\theta(z,y\mid x).
+$$
+
+它们是不同决策规则。自一致性用样本近似答案汇总，树搜索显式探索替代路径，但两者都不会把似然变成有效性的证明。
+
+如果任务有可执行规范，可以定义局部检查$g_t$和最终答案检查$h$。严格路径验证器可以要求：
+
+$$
+V(z,y;x)=h(y;x)\prod_{t=1}^T g_t(x,z_{\le t},y),\qquad g_t,h\in\{0,1\}.
+$$
+
+每项检查都要说明查什么。本两步算术例分别检查减法和乘法。第二个运算局部有效，也可能建立在错误中间值上；一般自然语言推理通常没有如此完整、便宜的检查器。
+
+若生成$N$条路径，平均中间文字和答案长度为$L_z,L_y$，简单的输出词元预算为：
+
+$$
+B_{\mathrm{output}}\approx N(L_z+L_y).
+$$
+
+这只是词元计数，不是浮点计算量或延迟公式。提示长度、缓存、批处理、架构与验证调用同样影响成本。写更多步骤会花计算，但不能证明这些计算有用。
+
+<h2 id="implementation">把四条可能路径都列出来</h2>
+
+程序只有两个中间值9和8，概率为0.55和0.45。给定9，最终写18和16的概率为0.6、0.4；给定8，这两个概率为0.1、0.9。数字全部人为构造，不是从模型估计的。
+
+```python
+"""Original finite chain model, not a prompted language model."""
+import json
+import numpy as np
+
+
+def joint(first, conditional):
+    first=np.asarray(first,dtype=float);conditional=np.asarray(conditional,dtype=float)
+    if (first.ndim!=1 or conditional.ndim!=2 or conditional.shape[0]!=len(first)
+        or not len(first) or not np.isfinite(first).all() or not np.isfinite(conditional).all()
+        or np.any(first<0) or np.any(conditional<0) or not np.isclose(first.sum(),1)
+        or not np.allclose(conditional.sum(axis=1),1)):
+        raise ValueError("Normalized first-step and conditional distributions required")
+    return first[:,None]*conditional
+
+
+def check_trace(intermediate, answer, start=12, removed=3, price=2):
+    return [intermediate==start-removed,answer==intermediate*price]
+
+
+def demo():
+    states=[9,8];answers=[18,16]
+    first=np.array([.55,.45]);conditional=np.array([[.6,.4],[.1,.9]])
+    table=joint(first,conditional)
+    i=int(np.argmax(first));j=int(np.argmax(conditional[i]))
+    mi,mj=np.unravel_index(np.argmax(table),table.shape)
+    rows=[]
+    for a,s in enumerate(states):
+        for b,y in enumerate(answers):
+            flags=check_trace(s,y)
+            rows.append(dict(intermediate=s,answer=y,probability=float(table[a,b]),
+                local_checks=flags,all_steps_correct=all(flags),final_correct=y==18))
+    return dict(joint=table.tolist(),answer_marginal=table.sum(axis=0).tolist(),
+        greedy_trace=[states[i],answers[j]],maximum_joint_trace=[states[mi],answers[mj]],
+        modal_answer=answers[int(np.argmax(table.sum(axis=0)))],traces=rows,
+        correct_answer_mass=sum(r['probability'] for r in rows if r['final_correct']),
+        valid_trace_mass=sum(r['probability'] for r in rows if r['all_steps_correct']),
+        invalid_but_correct_mass=sum(r['probability'] for r in rows if r['final_correct'] and not r['all_steps_correct']))
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+四个联合概率为`0.33,0.22,0.045,0.405`。贪心生成选择`9 → 18`，最大联合概率路径却是`8 → 16`。按最终答案求和，18的概率为0.375，16为0.625。众数答案错误，是因为合成生成器更偏向它。
+
+只有`9 → 18`的两个转移都有效，概率质量为0.33。最终答案正确的质量是0.375，其中0.045落在通过无效陈述得到正确数字的路径上。与此同时，`8 → 16`的乘法局部正确，减法却错误。输出直接检查了这些区别。
+
+若有$S$个中间状态、$A$个答案类别，存储并计算表格需要$O(SA)$时间和内存。程序检查分布有限、非负、归一化。它是有限概率模型与算术检查器，不是Transformer实现、自然语言解析器或提示推理性能测试。
+
+<h2 id="limitations">解释有用，不等于它是完整因果记录</h2>
+
+中间文字可以暴露算错或遗漏的前提，便于调试；也可能包含貌似合理的错误、省略关键假设，或碰巧得到正确答案。应分别评估答案正确性、陈述步骤有效性，以及忠实性的主张。
+
+提示格式、示范、采样设置和停止规则都是方法的一部分。某个模型规模与基准上的结果，不能定义通用“推理门槛”。更长路径也可能增加出错机会。比较不同方案，应明确输出与验证预算。
+
+本例的精确算术检查格外强。在开放任务中，检查器本身可能是会出错的模型或人。检查器赞同一段解释，是另一项观察，不能自动证明隐藏计算遵循了该解释。
+
+<h2 id="exercises">目的地与路线一起查</h2>
+
+1. 路径`8 → 18`的联合概率是多少？
+
+<strong>答案：</strong>$0.45\times0.1=0.045$。它的最终答案正确，但两个陈述的算术检查都失败。
+
+2. 本例贪心生成为何没选中联合概率最大的路径？
+
+<strong>答案：</strong>它先选择更可能的中间值9，此后的最佳续写联合质量为0.33；起初较不可能的8，却有质量0.405的续写。局部最大化没有比较完整乘积。
+
+3. `8 → 16`完全无效，还是包含一个有效局部运算？
+
+<strong>答案：</strong>减法错误，但把所声称的8乘2得到16，局部有效。与错误前提局部一致，不会让整个解答正确。
+
+4. 最终答对率提高，是否足以证明生成步骤忠实揭示模型内部计算？
+
+<strong>答案：</strong>不够。它衡量输出层面的结果。要建立内部计算的因果解释，需要最终答案或貌似合理解释之外的证据。
+
+<h2 id="research">从一条生成链，到受控探索</h2>
+
+Wei第2—3.1节定义提示对照及实验设置。Yao第2—3节区分生成、步骤粒度和搜索控制。接着可以读自一致性的采样答案汇总、过程监督的步骤标签，以及思维树如何保留替代的部分解。
+
+[cot]: https://arxiv.org/pdf/2201.11903v1
+[tot]: https://arxiv.org/pdf/2305.10601v1
