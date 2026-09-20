@@ -1,3 +1,23 @@
+# 当前续做：012e六题十二篇草稿已检，继续计算图与出版
+
+2026-09-20，单代理。生产保持565主题/1130篇、1352来源、488Python+1Prolog，第12批15/50。下一组classifier-free-guidance、latent-diffusion、diffusion-transformers、flow-matching、rectified-flow、consistency-models已有十二篇完整中英文written稿、41公式对、24解释习题对、15去重来源。52原型与76实际MDX检查通过，含全部66训练参数差分；12篇真实schema/MDX/KaTeX/文案及6份别名通过。当前checkpoint-012e-drafts.json、draft-validation-012e-reviewed.json绑定最终文件；未冻结/注册，不增加出版数。
+
+下一步按六题共同完成24计算SVG：CFG固定时间分布倾斜；LDM丢失方差/缩放/注意力；DiT token成本/门控/真实读出训练；FM的CFM常数与插值误差；RF耦合成本/一步塌缩和reflow；CM边界/停止目标/Euler教师偏差。再一并做生产路径候选、重复TypeScript键检查、通过后冻结/出版/最终页面搜索验证。使用现有SVG和浏览器工具参数化复用，避免每题/小组复制同构检查器。用户强调更快连续写作及节省token，减少中间汇报和重复全站检查，保留必要事实/双语/计算验收。
+
+通用新工具：assemble-article-drafts.py、check-draft-group.py、record-draft-group-checkpoint.py；本组配置唯一来源settings-012e.json，程序preflight-012e，正文drafts-012e。组装已执行，禁止覆盖修订稿。check-draft-group.py先加载全部真实MDX模块再导入独立测试，不退回原型；复用时传settings/drafts/programs/tests/report。新增extract-research-math.py只提取缓存HTML math alttext去重复，是阅读工具而非事实检查。
+
+研究范围source-evidence-012e.md；缓存/private/tmp/aiwiki-generation-012e。CFG/Rectified PDF实看5/13页，其余四题读官方HTML方法。三个大PDF有界下载失败、Rectified仓库最初拼错404均保留；最终官方仓库gnobitab/RectifiedFlow根许可未确认。DiT/Flow Matching库CC BY-NC只读标题/开头，不复制执行；LDM/Consistency MIT全文读。Flow Matching库提交2026-01-05，不冒称2022原始实现。
+
+数值与声明边界：CFG是固定时间精确密度，不保证整条引导采样边缘；LDM是总体PCA+精确高斯潜链，不是感知AE；DiT单头固定块仅训练16读出权重，第二通道零对照不是方差预测；FM34参数达最优后仍有约.00246时间插值误差；RF解析/加权LS不冒称神经训练，一步reflow精确只对本高斯构造；CM16参数的Euler教师也能近零损失却方差.2898，正epsilon目标为.37而非.36。全部保留真实局限。
+
+原始失败：preflight-revisions-012e/initial-checks保存DiT通道排列修订与PCA浮点容差；draft-revisions-012e/consistency-inline-inequality保存MDX把tn<tn+1误识别为JSX的原稿。最终用reviewed报告，初始记录只作历史。前轮012d两个登记/排版纠错、012c及WGAN冻结记录不得覆盖。
+
+本增量基线efce6121113366bc28d74916053d95caa7478ca4，private分支codex/radiance-fields；main892cf6c不动。生产未改，因此未重复全站构建或浏览器检查；复用4323及用户现有目录标签，不新增标签。全目标仍缺435已出版主题/870篇、200实质导读及配套深化/整版验收，保持active。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012d四题已出版，下一组六题连续写作
 
 2026-09-20。DDPM、DDIM、分数匹配和分数SDE新增四题八篇，生产565主题/1130篇、1352来源、488Python+1Prolog，第12批15/50。39公式对、16解释习题对、10来源、16SVG；68正文+15图=83联合检查、91正式候选通过后冻结24payload。最终3930算法+37经典补充、60Vitest、146文件类型及2KaTeX守卫通过；最终1130索引、1200HTML/4422公式及4双语流程+2公式回归全部通过。最终publication-validation-012d.json与docs/research/012-diffusion-publication.md为入口，12张最终页面图已实看。

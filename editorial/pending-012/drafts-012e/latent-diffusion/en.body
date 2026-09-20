@@ -1,0 +1,94 @@
+<h2 id="intuition">Generate in a smaller space—but account for what was removed</h2>
+
+A 256×256 RGB image contains 196,608 scalar values. A 32×32 representation with four channels contains 4,096: 48 times fewer scalars. That arithmetic is attractive, but a smaller representation is useful only if its decoder can recover the information the task needs.
+
+[Rombach and colleagues' latent diffusion work][paper], first posted in December 2021 and published at CVPR 2022, separates perceptual compression from generative modelling. An autoencoder first learns an image representation; a diffusion model then learns its distribution. This is a family of methods, not a synonym for every later Stable Diffusion release. Read [autoencoders](/en/wiki/autoencoders/), [DDPM](/en/wiki/ddpm/) and [attention](/en/wiki/attention/) first.
+
+<h2 id="theory">Two stages, two different errors</h2>
+
+Let the encoder E map an image to a spatial latent z, and let D reconstruct an image from that latent. A downsampling factor f reduces each spatial axis:
+
+$$
+z=E(x)\in\mathbb R^{(H/f)\times(W/f)\times c},\qquad \widehat x=D(z),\qquad \frac{\text{image scalars}}{\text{latent scalars}}=\frac{3f^2}{c}.
+$$
+
+The factor f² counts spatial positions, not total scalar values. For f=8 and c=4 these ratios are 64 and 48 respectively. Neither is a measured end-to-end speedup: encoder, decoder, denoiser width, attention, hardware and number of sampling steps also matter.
+
+[Section 3.1][paper] uses a perceptual reconstruction loss and a patch adversarial objective, with either mild KL regularization or a vector-quantization variant. Pure pixel MSE encourages a different notion of similarity. The paper's two-dimensional latent is not automatically a flattened sequence of discrete tokens; in its VQ variant quantization is absorbed into the decoder.
+
+Once the codec is trained, the diffusion stage corrupts encoded examples and predicts their noise:
+
+$$
+z_t=\sqrt{A_t}z_0+\sqrt{1-A_t}\epsilon,\qquad L_{\rm latent}=\mathbb E_{x,t,\epsilon}\|\epsilon-\epsilon_\theta(z_t,t)\|^2,\qquad z_0=E(x).
+$$
+
+The [fixed author implementation][stages] freezes the first-stage model during this stage. A decoder that discarded a feature cannot be assumed to restore the particular feature that was present in the input. A learned decoder may produce plausible detail, but plausibility is different from recovering lost information.
+
+Compression error can be measured by D(E(x)) on held-out images. Generative error concerns the distribution of sampled latents and decoded samples. Compare both: a perfect latent sampler can still inherit an inadequate codec, while excellent reconstructions do not establish that the latent generator covers the data distribution.
+
+<h3 id="scaling">Latent scale changes the meaning of a noise schedule</h3>
+
+Some implementations rescale encoded latents by a scalar k and undo that rescaling before decoding. For a centred latent coordinate with variance vz:
+
+$$
+\widetilde z_0=kE(x),\qquad \widetilde z_t=\sqrt{A_t}\widetilde z_0+\sqrt{1-A_t}\epsilon,\qquad \operatorname{SNR}_t=\frac{A_tk^2v_z}{1-A_t},\qquad \widehat x=D(\widetilde z_0/k).
+$$
+
+A scale constant belongs to a particular codec and training setup; it is not a universal definition of latent diffusion. The [source][stages] supports a supplied factor or initial standard-deviation rescaling. One global variance normalization is also not whitening: different coordinates may retain different variances and correlations.
+
+<h3 id="conditioning">Queries come from the image features</h3>
+
+A conditioning encoder produces M context tokens, while a denoiser layer has N spatial tokens. Using row-vector conventions, let H be N×dh and C be M×dc. A cross-attention layer uses:
+
+$$
+Q=HW_Q,quad K=CW_K,quad V=CW_V,qquad W_Q\in\mathbb R^{d_h\times d_k},\ W_K\in\mathbb R^{d_c\times d_k},\ W_V\in\mathbb R^{d_c\times d_v}.
+$$
+
+$$
+\operatorname{CrossAttention}(H,C)=\operatorname{softmax}_{\rm rows}\left(\frac{QK^\top}{\sqrt{d_k}}\right)V\in\mathbb R^{N\times d_v}.
+$$
+
+Each spatial query chooses a weighted combination of context values. The rows sum to one; the number of output tokens stays N. These dimensions are derived for the stated row convention and cross-checked against the [author attention implementation][attention], rather than copied mechanically from a differently arranged formula. The [paper's conditional objective][paper] trains the denoiser together with an appropriate conditioning encoder; particular products can freeze or replace that encoder.
+
+<h2 id="implementation">A linear codec exposes an irrecoverable error</h2>
+
+Save as `latent_diffusion.py` with Python 3.12 and NumPy 1.26.4. This original four-dimensional Gaussian example fits the optimal population PCA subspace from a known covariance. It is an analytical linear compression baseline, not the paper's perceptual autoencoder. The eigenvalues are 4, 1, .09 and .01; retaining the first two gives a directly checkable reconstruction error:
+
+$$
+\mathbb E\|x-D(E(x))\|^2=\sum_{j>r}\lambda_j,\qquad r=2\ \Longrightarrow\ 0.09+0.01=0.1.
+$$
+
+The code scales the retained coordinates, executes an exact Gaussian reverse chain in that latent space, decodes samples, and runs a small cross-attention calculation. Its denoiser is supplied analytically; no U-Net, perceptual loss, discriminator or image training is hidden behind an interface. Starting from the true terminal Gaussian deliberately isolates codec and scaling effects from terminal-prior mismatch.
+
+For D-dimensional dense covariance, the population eigendecomposition costs O(D³); projecting N points to r dimensions costs O(NDr). The vectorized teaching chain takes O(TNr) time and O(Nr+Tr) storage. Cross-attention's score and value products cost O(NMdk+NMdv), excluding projections, and a conventional materialized score matrix uses O(NM) storage per head. These are mechanism-specific costs, not a hardware benchmark.
+
+@@PROGRAM@@
+
+Ranks 1, 2, 3 and 4 give total squared reconstruction errors 1.1, .1, .01 and zero. At rank 2 the scalar normalization is .6324555320; the latent variances become 1.6 and .4, whose average is one. They have not both become one.
+
+Even with the exact latent sampler, decoded covariance has only two nonzero eigenvalues, 4 and 1. The discarded .09 and .01 directions do not reappear. With 16,384 samples and seed 61, the maximum covariance-entry sampling error is about .03113. Forgetting to undo the scale multiplies centred decoded covariance by .4. The cross-attention example maps four image-feature tokens and three context tokens to four two-dimensional outputs, with normalized attention rows.
+
+<h2 id="limitations">Compression is a task choice</h2>
+
+Pixel errors, perceptual similarity and semantic usefulness need not agree. Text, small structures or other task-critical details can be damaged by a codec that works well on a different objective. Our PCA ordering makes lost variance explicit; it does not claim that low variance always means low perceptual importance.
+
+Latent MSE is not generally pixel MSE, and a noninvertible codec does not provide an ordinary change-of-variables image likelihood. A diffusion model fitted to encoded training examples can also fail on unusual prompts or latent regions. Codec quality, conditioning, guidance, sampling and evaluation must be assessed together. The article covers the original method's selected architecture, not the training data or capabilities of later named products.
+
+<h2 id="exercises">Separate compression, scaling and generation</h2>
+
+1. **Size.** Why is the scalar reduction 48 rather than 64 in the opening example?
+   <strong>Answer:</strong> Spatial area falls by 64, but channels rise from 3 to 4. The scalar ratio is 64·3/4=48; neither number alone is a runtime speedup.
+2. **Hand calculation.** What error remains with a perfect rank-two codec for eigenvalues 4, 1, .09 and .01?
+   <strong>Answer:</strong> Total expected squared error .1, or .025 per original coordinate. It remains even if latent generation is exact.
+3. **Boundary.** Does a single scale giving average latent variance one whiten the latent?
+   <strong>Answer:</strong> No. The example retains variances 1.6 and .4; whitening would normalize directions separately and address covariance.
+4. **Method choice.** Reconstructions are good but generated samples lack a class. Which stage should be investigated first?
+   <strong>Answer:</strong> The latent distribution model, conditioning and sampling coverage, while checking codec performance on that class. Good average reconstructions alone cannot establish generative coverage.
+
+<h2 id="research">Inspect the boundary between the two stages</h2>
+
+Read [Sections 3.1–3.3][paper], then follow [first-stage freezing, scaling and decoding][stages] and the [cross-attention projections][attention]. The paper was read through its official v2 HTML; no claim is made of inspecting its full PDF, supplementary objective or image benchmarks. The original NumPy example is a transparent baseline for information loss, not a recreation of the authors' image system.
+
+[paper]: https://arxiv.org/html/2112.10752v2
+[stages]: https://github.com/CompVis/latent-diffusion/blob/a506df5756472e2ebaf9078affdde2c4f1502cd4/ldm/models/diffusion/ddpm.py
+[attention]: https://github.com/CompVis/latent-diffusion/blob/a506df5756472e2ebaf9078affdde2c4f1502cd4/ldm/modules/attention.py

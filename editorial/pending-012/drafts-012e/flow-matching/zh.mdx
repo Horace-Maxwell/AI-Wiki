@@ -1,0 +1,172 @@
+---
+{"topic": "flow-matching", "locale": "zh", "title": "流匹配：条件目标与边缘运动", "description": "拟合仿射速度场，区分回归、时间插值与求解误差。", "kind": "concept", "level": "advanced", "sources": ["generation-flow-matching-v2", "generation-fm-affine-11568d3", "generation-fm-scheduler-11568d3"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">学习运动，训练时不必模拟整段旅程</h2>
+
+假设可以抽取噪声和真实数据，却不能计算数据密度。用一条位置、速度均可计算的路径连接噪声点与数据点，模型就能学习随机时刻的速度。生成时，再让ODE求解器从新噪声出发，沿学到的场前进。
+
+微妙之处在于，多条训练路径可能经过相同位置。模型只看到当前位置和时间，不知道产生该样本对的具体终点；最优预测会平均可能的速度。Lipman等人于2022年10月提出的[流匹配][paper]，说明这种条件回归怎样学习边缘概率流。本篇使用2023年2月修订稿，建议先读[归一化流](/zh/wiki/normalizing-flows/)与[分数SDE](/zh/wiki/score-sde/)。
+
+<h2 id="theory">密度路径需要兼容的速度场</h2>
+
+噪声密度为p0，目标数据分布为q。连续归一化流沿时间相关向量场vθ运动：
+
+$$
+\frac{dx_t}{dt}=v_\theta(x_t,t),\qquad \partial_t p_t+\nabla\cdot(p_tu_t)=0.
+$$
+
+第二个方程说明目标场ut输运目标密度路径pt。如果已经知道这个场，可以直接回归：
+
+$$
+L_{\rm FM}=\mathbb E_{t,x\sim p_t}\|v_\theta(x,t)-u_t(x)\|^2.
+$$
+
+但通常不知道。[论文][paper]转而构造按数据样本x1索引、容易计算的条件路径pt(x|x1)，其混合为边缘路径。正确边缘速度是后验加权平均，不是对所有终点向量作无条件平均：
+
+$$
+p_t(x)=\int p_t(x\mid x_1)q(x_1)\,dx_1,\qquad u_t(x)=\mathbb E[u_t(x\mid X_1)\mid X_t=x].
+$$
+
+在声明的正则性和正密度条件下，这个场生成混合路径。条件流匹配（CFM）用可取得的条件速度训练：
+
+$$
+L_{\rm CFM}=\mathbb E_{t,x_1,x\mid x_1}\|v_\theta(x,t)-u_t(x\mid x_1)\|^2=L_{\rm FM}+C,\qquad \nabla_\theta L_{\rm CFM}=\nabla_\theta L_{\rm FM}.
+$$
+
+常数C与θ无关，对应条件目标无法消去的方差。期望梯度相同，不等于标量损失相同，也不等于有限小批梯度逐次相同。定理2说明了这个区别，下面另作独立核对。
+
+<h3 id="path">选择训练目标可直接计算的路径</h3>
+
+高斯条件路径采用均值μt和正标准差σt，其仿射采样映射与速度为：
+
+$$
+x_t=\sigma_t x_0+\mu_t(x_1),\qquad u_t(x\mid x_1)=\frac{\dot\sigma_t}{\sigma_t}(x-\mu_t(x_1))+\dot\mu_t(x_1).
+$$
+
+一个常用选择是μt=tx1、σt=1−(1−σmin)t，产生直的条件路径：
+
+$$
+x_t=[1-(1-\sigma_{\min})t]x_0+tx_1,\qquad \dot x_t=x_1-(1-\sigma_{\min})x_0.
+$$
+
+训练时抽取t、x0、x1，构造xt，再比较vθ(xt,t)与右侧速度；得到目标无需运行ODE。采样仍需要ODE求解器，除非另有支持一步生成的构造。
+
+σmin为正时，终端分布是数据与小高斯的卷积，并不恰好等于q。论文把这些条件高斯路径称为最优输运路径，但这不证明任意噪声与数据分布之间的边缘耦合就是全局最优输运映射。条件路径直，也不强迫学到的边缘轨迹直。
+
+后来维护的[仿射路径库][path]显式计算一般路径导数；其[CondOT日程][schedule]采用αt=t、σt=1−t，是零噪声底限版本。这个后来的实现可作对照，不是2022年的原始代码版本；本例使用正底限，遵循论文的非退化构造。
+
+<h3 id="gaussian">具有独立答案的边缘速度</h3>
+
+令X0∼N(0,1)、X1∼N(μ,v1)相互独立，记a(t)=1−(1−σmin)t。高斯条件公式给出：
+
+$$
+m_t=t\mu,\quad v_t=a(t)^2+t^2v_1,\qquad u_t(x)=\mu+\frac{tv_1-(1-\sigma_{\min})a(t)}{v_t}(x-m_t).
+$$
+
+从初始噪声z出发，精确边缘流为：
+
+$$
+x_t=m_t+\sqrt{v_t}\,z.
+$$
+
+对它求时间导数可以恢复ut，由此得到独立于训练回归和数值求解器的参考。
+
+<h2 id="implementation">区分回归、插值和积分误差</h2>
+
+保存为`flow_matching.py`，使用Python3.12与NumPy1.26.4。本例采用μ=1.4、v1=.49、σmin=.1和17个等距时刻，每个时刻两个仿射系数，共34个训练参数。5×5乘积高斯求积计算总体二次目标，没有使用有限经验图像数据集。
+
+模型以显式梯度下降学习全部系数；17个时刻之间对系数作线性插值，这又引入一层近似。RK4随后积分插值场，另一条计算单独积分解析场。这样，提高求解精度就不能掩盖场表示本身的误差。
+
+J个时刻、每个高斯Q个求积点，一次梯度更新需要O(JQ²)时间，训练数组占O(JQ²)。S步RK4积分N个标量点为O(SN)，每步求值四次，工作内存O(N+J)。这些是仿射例子的成本，不是神经图像模型的成本。
+
+```python
+"""Original conditional-flow regression with a nonzero terminal noise floor."""
+import json
+import numpy as np
+
+MU,VAR,SIGMA_MIN=1.4,.49,.1
+TIMES=np.linspace(0,1,17)
+
+def path(time):
+    t=np.asarray(time,float)
+    if not np.all(np.isfinite(t)) or np.any((t<0)|(t>1)):raise ValueError('Time in[0,1] required.')
+    a=1-(1-SIGMA_MIN)*t;return MU*t,a*a+VAR*t*t
+
+def oracle(time):
+    mean,var=path(time);a=1-(1-SIGMA_MIN)*np.asarray(time)
+    slope=(VAR*np.asarray(time)-(1-SIGMA_MIN)*a)/var
+    return np.stack([slope,MU-slope*mean],axis=-1)
+
+def training_data():
+    z,w=np.polynomial.hermite.hermgauss(5);z=np.sqrt(2)*z;w=w/np.sqrt(np.pi)
+    x0=np.broadcast_to(z[:,None],(5,5)).ravel();x1=np.broadcast_to(MU+np.sqrt(VAR)*z[None,:],(5,5)).ravel()
+    weights=(w[:,None]*w[None,:]).ravel();t=TIMES[:,None];a=1-(1-SIGMA_MIN)*t
+    return a*x0+t*x1,x1-(1-SIGMA_MIN)*x0,weights
+
+def objective(theta,data,target=None):
+    theta=np.asarray(theta,float);x,u,w=data
+    if theta.shape!=(17,2) or not np.all(np.isfinite(theta)):raise ValueError('Finite17 by2 coefficients required.')
+    y=u if target is None else target;error=theta[:,0,None]*x+theta[:,1,None]-y
+    loss=np.mean((error*error)@w)
+    gradient=2/17*np.column_stack([(error*x)@w,error@w])
+    return float(loss),gradient
+
+def train():
+    data=training_data();theta=np.zeros((17,2));history=[objective(theta,data)[0]]
+    for step in range(4000):
+        theta-=objective(theta,data)[1]
+        if (step+1)%800==0:history.append(objective(theta,data)[0])
+    return theta,history
+
+def velocity(x,time,theta=None):
+    if theta is None:c=oracle(time)
+    else:c=np.array([np.interp(time,TIMES,theta[:,j]) for j in range(2)])
+    return c[0]*x+c[1]
+
+def solve(x,steps,theta=None):
+    if type(steps) is not int or not 1<=steps<=2048:raise ValueError('Steps1..2048 required.')
+    x=np.asarray(x,float).copy();h=1/steps
+    for i in range(steps):
+        t=i*h;k1=velocity(x,t,theta);k2=velocity(x+h*k1/2,t+h/2,theta);k3=velocity(x+h*k2/2,t+h/2,theta);k4=velocity(x+h*k3,t+h,theta)
+        x+=h*(k1+2*k2+2*k3+k4)/6
+    return x
+
+def demo():
+    theta,history=train();x,u,w=training_data();c=oracle(TIMES);target=c[:,0,None]*x+c[:,1,None]
+    offsets=[]
+    for p in [np.zeros_like(theta),theta]:offsets.append(objective(p,(x,u,w))[0]-objective(p,(x,u,w),target)[0])
+    probes=np.array([-2.,0.,2.]);exact=MU+np.sqrt(VAR+SIGMA_MIN**2)*probes
+    return dict(training_mse=history,coefficient_error=float(np.max(abs(theta-oracle(TIMES)))),cfm_minus_fm=offsets,terminal_variance=VAR+SIGMA_MIN**2,data_variance=VAR,oracle_errors={str(n):float(np.max(abs(solve(probes,n)-exact))) for n in [4,16,64]},fitted_errors={str(n):float(np.max(abs(solve(probes,n,theta)-exact))) for n in [16,64,256]})
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+以步长1更新4000次，CFM的MSE从3.26降到.9838767154，与解析最优系数的最大差约3.55×10⁻¹⁵。剩余正损失来自条件回归方差。对两组不同参数，CFM减边缘FM损失均为.9838767154，梯度也一致。
+
+真实终端方差为.5，不是干净数据方差.49；多出的.01正是σmin²。初始探针为−2、0、2时，解析场RK4最大终端误差从4步的3.34×10⁻⁵降到64步的4.09×10⁻¹⁰。拟合后插值场即使用256步，误差仍约.00246145。本实验的限制来自时间插值，不是优化尚未完成。
+
+<h2 id="limitations">免模拟训练，不等于无误差生成</h2>
+
+回归目标好，不会自动证明ODE解、终端分布或密度估计准确。有限模型容量、时间权重、端点噪声、插值、离散化和终端采样各有独立影响。计算似然时，连续流实现还要跟踪散度及数值积分误差。
+
+一般情况下边缘速度场不唯一，保持密度的旋转分量也能改变轨迹。所以即使端点相同，条件路径与耦合选择仍会改变学习问题。相关方法[整流流](/zh/wiki/rectified-flow/)更强调重新耦合与反复拉直；两题共享回归构造，但回答不同的问题。
+
+<h2 id="exercises">增加求解步数后，哪种误差还在？</h2>
+
+1. **目标。** σmin=.1、x0=.3、x1=−.8，条件速度是多少？
+   <strong>答案：</strong>−.8−.9×.3=−1.07，沿这条条件直线路径保持不变。
+2. **手算。** 干净方差.49，σmin=.1时终端方差是多少？
+   <strong>答案：</strong>.49+.1²=.5。称它精确等于干净数据分布，会漏掉端点平滑。
+3. **损失。** 学到的边缘速度精确，最优CFM损失为什么仍可能为正？
+   <strong>答案：</strong>同一状态和时间可能对应多个条件速度。可以学习其条件均值，剩余方差贡献与θ无关的常数。
+4. **诊断。** 细化RK4后，.00246左右的误差几乎不变，下一步应查哪里？
+   <strong>答案：</strong>检查场表示，本例是训练时刻之间的插值，并与独立解析场比较；不要无限增加求解步数。
+
+<h2 id="research">核对从条件到边缘的关键一步</h2>
+
+阅读[第3—4节、定理1—3及式20—23][paper]，再对照后来的[仿射路径][path]与[日程][schedule]实现，保留它们零底限约定的区别。本次在官方v2 HTML读取选定定理陈述和构造，没有完整复核附录证明、神经训练或图像基准。非商业参考库代码没有复制或执行。
+
+[paper]: https://arxiv.org/html/2210.02747v2
+[path]: https://github.com/facebookresearch/flow_matching/blob/11568d37f8d5a080e12aa7b5305d9c35ae07d136/flow_matching/path/affine.py
+[schedule]: https://github.com/facebookresearch/flow_matching/blob/11568d37f8d5a080e12aa7b5305d9c35ae07d136/flow_matching/path/scheduler/scheduler.py

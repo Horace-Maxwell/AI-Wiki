@@ -1,0 +1,97 @@
+<h2 id="intuition">Replace the denoiser, not the diffusion process</h2>
+
+A diffusion model needs a function that predicts something useful about a noisy state. That function need not be a U-Net. A transformer can read patches of the noisy latent, use the noise level and class as conditions, and return a spatial prediction.
+
+Peebles and Xie's [DiT paper][paper], first posted in December 2022, explores this architecture systematically; we read its March 2023 revision. DiT changes the denoising backbone. It does not make diffusion autoregressive or replace the diffusion objective with next-token prediction. Read [latent diffusion](/en/wiki/latent-diffusion/), [vision transformers](/en/wiki/vision-transformers/) and [self-attention](/en/wiki/self-attention/) first.
+
+<h2 id="theory">A patch size is also a compute decision</h2>
+
+For a noisy I×I latent with C channels, split the grid into nonoverlapping p×p patches and project each flattened patch to width d. Add position embeddings so that spatial arrangement remains available:
+
+$$
+N=(I/p)^2,\qquad H_0=\operatorname{Patchify}(z_t)W_E+P,\qquad W_E\in\mathbb R^{p^2C\times d}.
+$$
+
+For I=32, p=8 gives 16 tokens, p=4 gives 64, and p=2 gives 256. Halving p quadruples N and multiplies the number of pairwise attention scores by sixteen. It does not necessarily multiply total model FLOPs by sixteen, because projections and feed-forward layers scale differently:
+
+$$
+\text{dense attention block cost}=O(Nd^2+N^2d),\qquad \text{explicit attention storage}=O(hN^2),
+$$
+
+where h is the number of heads. Memory-efficient attention can avoid materializing the full score matrix, but the expression identifies the pairwise interaction count. The [paper][paper] compares patch size together with depth and width; these are distinct scaling choices.
+
+<h3 id="condition">Give the same time and class information to every patch</h3>
+
+The original design compares in-context conditioning, cross-attention, adaptive layer normalization and adaLN-Zero. In the last design, an embedding of time and class produces shift, scale and gate vectors. For one residual attention branch:
+
+$$
+\operatorname{adaLN}(H,c)=\operatorname{LN}(H)\odot(1+\gamma(c))+\beta(c),\qquad H'=H+\alpha(c)\odot\operatorname{Attention}(\operatorname{adaLN}(H,c)).
+$$
+
+The vectors broadcast across tokens. A separate shift, scale and gate controls the feed-forward residual branch. The [official implementation][code] predicts six d-dimensional vectors in each block and uses ordinary per-token layer normalization without learned affine parameters inside that normalization.
+
+For a single attention head:
+
+$$
+Q=HW_Q,\quad K=HW_K,\quad V=HW_V,\qquad \operatorname{Attention}(H)=\operatorname{softmax}_{\rm rows}(QK^\top/\sqrt{d_k})VW_O.
+$$
+
+Setting the residual gates to zero initializes a block as the identity. It does not mean that a complete model outputs its input: the final prediction head is a separate operation. The official model also initializes its final linear head to zero. A zero residual gate blocks the first backward signal to that branch's internal weights, while the gate itself can receive a gradient; after it changes, the branch can start learning. Zero initialization therefore has a specific location and purpose, rather than meaning “set every transformer weight to zero.”
+
+<h3 id="output">Put each predicted patch back in its spatial position</h3>
+
+The paper's decoder produces both noise and diagonal-covariance parameters, so each token emits p²·2C numbers before unpatchifying:
+
+$$
+Y=\operatorname{LN}_{c}(H_L)W_{m out}+b,\qquad Y\in\mathbb R^{N\times(p^2\,2C)},\qquad \operatorname{Unpatchify}(Y)\in\mathbb R^{I\times I\times2C}.
+$$
+
+These are model outputs that must be interpreted by the chosen diffusion loss and sampler. A raw covariance parameter is not automatically a positive variance without that parameterization. In particular, the teaching program's zero second channel is an untrained control channel, not a claim that the generative conditional variance should be zero.
+
+DiT retains the noise-regression objective and, in the paper's configuration, a learned-covariance variational term. For a noise-only readout experiment we can isolate:
+
+$$
+L(W)=\frac1{2M}\|HW-Y_{\epsilon}\|_F^2,\qquad \nabla_WL=\frac1M H^\top(HW-Y_{\epsilon}),
+$$
+
+where M counts all scalar target entries. This last equation describes the small frozen-feature experiment below, not the full DiT training objective.
+
+<h2 id="implementation">Trace every tensor through a tiny block</h2>
+
+Save as `diffusion_transformers.py` with Python 3.12 and NumPy 1.26.4. The program uses 4×4 one-channel synthetic latents, 2×2 patches, four tokens of width four, one attention head, a gated feed-forward branch and sinusoidal spatial positions. It implements the forward operations directly. The block weights stay fixed; only sixteen noise-readout weights are fitted. This makes the measured training result easy to check against an independent least-squares solution.
+
+Thirty-two synthetic clean/noise pairs use seed 17 and retained signal power .4. The conditions distinguish two labels, but the synthetic clean distribution itself is the same for both labels; this is a conditioning-path test, not evidence of learned class semantics. The second output channel is held at zero to check pixel/channel packing. No learned covariance, image decoder, full sampling trajectory or image benchmark is implemented.
+
+Patch packing matters: each pixel's channels must be adjacent before the token is rearranged spatially. Concatenating an entire noise patch with an entire second-channel patch and then assuming interleaved channel order would silently scramble the output. The program's decoder and tests explicitly verify both channels.
+
+@@PROGRAM@@
+
+Six hundred readout updates at rate .3 reduce half-MSE from .4924145863 to .3175367178. The predictions match independent least squares, yet residual error remains because the fixed features cannot represent every target. All sixteen readout gradients are checked by finite differences.
+
+Zero gates give exact block identity. With the fixed nonzero gates, changing the class coordinate changes the example output by a maximum .0272828292; this checks that a path exists, not that it represents a meaningful class. Attention rows sum to one. The two-channel output shape is 32×4×4×2. At latent side 32, patch sizes 8, 4 and 2 give 256, 4,096 and 65,536 pairwise scores per head respectively.
+
+<h2 id="limitations">Architecture, initialization and training are separate claims</h2>
+
+A patch transformer is not automatically a well-trained generator. Positional encoding, conditioning, optimization, data, objective and sampler still matter. The original DiT design space does not establish that all later diffusion transformers use its class conditioning, covariance head or normalization.
+
+The [fixed author code][code] also contains an implementation-specific CFG convention: for reproducibility it guides only three output channels by default, with an alternative for all input channels commented nearby. That is a detail of that implementation, not the mathematical definition of CFG or a universal DiT requirement. We reference the noncommercial upstream code without copying or executing it.
+
+Our single-head, frozen-feature regression cannot substantiate the paper's scaling results, FID scores or image-generation capability. The paper's patch-size/FLOP comparisons require its stated model sizes, datasets and evaluation conditions; a larger token count alone is not a guarantee of quality.
+
+<h2 id="exercises">Follow the dimensions and the gradients</h2>
+
+1. **Size.** A 32×32 latent uses p=4. How many tokens are there, and what changes at p=2?
+   <strong>Answer:</strong> 64 becomes 256. Pairwise scores per head rise from 4,096 to 65,536; total FLOPs also include terms linear in token count.
+2. **Initialization.** Do zero residual gates make the complete denoiser an identity map?
+   <strong>Answer:</strong> They make those blocks identities. Patch projection, positions and the final prediction head still remain; a separately zeroed output head initially predicts zero.
+3. **Hand calculation.** For p=2 and C=4, how many values must each token emit for a two-head spatial output?
+   <strong>Answer:</strong> p²·2C=4·8=32. Preserve the declared per-pixel channel order when unpatchifying.
+4. **Evidence.** The frozen-feature readout reaches its least-squares optimum. Does that prove a DiT image model was trained?
+   <strong>Answer:</strong> No. Only sixteen output weights were fitted on synthetic data. The transformer, covariance prediction and image generation were not trained or evaluated.
+
+<h2 id="research">Compare the design space with the exact code version</h2>
+
+Read [Section 3.2][paper] for patchification, conditioning variants and the output head, then compare the [block, initialization and CFG implementation][code]. We used the official v2 HTML after bounded PDF retrieval failed. Selected architecture and code sections were inspected; the full experimental programme and third-party attention dependency were not audited or reproduced.
+
+[paper]: https://arxiv.org/html/2212.09748v2
+[code]: https://github.com/facebookresearch/DiT/blob/ed81ce2229091fd4ecc9a223645f95cf379d582b/models.py
