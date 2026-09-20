@@ -1,0 +1,153 @@
+---
+{"topic": "prompt-tuning", "locale": "zh", "title": "软提示调优：权重冻结，梯度仍要流动", "description": "通过冻结注意力训练前置向量，区分输入软提示与各层前缀。", "kind": "concept", "level": "advanced", "sources": ["finetuning-lester-emnlp2021", "finetuning-prefix-acl2021"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author viewed Lester EMNLP2021 PDF2/3 sections2/2.1 and Li/Liang ACL2021 PDF4/5 sections3.3/4.1–4.3. Seven paired equations and four explained exercises. Actual prompt training through fixed attention, all six finite-difference gradients, key/value paths, frozen33 weights, positions and zero-prompt checks. Teacher soft labels on random3D model, no T5 or language-transfer claim.", "reviewRecord": "prompt-tuning"}
+---
+
+<h2 id="intuition">固定工具，调整输入</h2>
+
+神经网络即使固定，输入改变时也能给出不同结果。软提示调优（soft prompt tuning）学习放在普通输入之前的一小组向量，同时保持模型权重不变。这些向量不必对应真实词表中的词。
+
+因此，“冻结”不能理解成“关闭所有导数”。要改进提示，损失必须经过固定模型，把梯度传回提示向量；切断这条路径，可训练提示就学不动。
+
+[Lester、Al-Rfou与Constant][prompt]研究输入嵌入级提示，[Li与Liang][prefix]研究可直接参数化各层激活的前缀。二者都固定基座，但开放的可训练变量不同。本实验让输入向量经过一层冻结注意力来学习。
+
+<figure data-generative-figure="prompt-tuning">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/prompt-tuning/zh-mobile.svg" />
+    <img src="/examples/generative/prompt-tuning/zh.svg" alt="六个输入值经过33个固定权重学习，梯度路径保持完整。" width="640" height="820.0" loading="lazy" />
+  </picture>
+  <figcaption>六个输入值经过33个固定权重学习，梯度路径保持完整。</figcaption>
+</figure>
+
+<h2 id="theory">可训练值很少，反向路径仍可能很深</h2>
+
+普通词元嵌入$X\in\mathbb R^{n\times d}$，软提示$P\in\mathbb R^{m\times d}$，前置拼接后：
+
+$$
+Z=[P;X]\in\mathbb R^{(m+n)\times d}.
+$$
+
+位置约定与注意力掩码必须一致，同一向量放前面或后面一般不等价；提示还会占用序列位置或其他明确管理的输入预算。
+
+冻结模型参数为$\theta_0$，提示训练可以最小化：
+
+$$
+\mathcal L(P)=-\frac1N\sum_{j=1}^{N}\log p_{\theta_0}(y_j\mid[P;X_j]).
+$$
+
+只更新$P$，但模型仍是$P$的可微函数，所以仍需要链式法则：
+
+$$
+\nabla_P\mathcal L=\left(\frac{\partial f_{\theta_0}([P;X])}{\partial P}\right)^\top\nabla_f\mathcal L.
+$$
+
+把冻结模型的输出与输入求导关系断开，会破坏这个导数。冻结参数更新，与禁用整个计算图，不是一回事。
+
+小模型在提示之后只有一个输入向量，并读取最后位置。对一条样本，令$q$为最后位置投影出的query，$k_j,v_j$为全部位置的key、value，且$d=3$。注意力为：
+
+$$
+a_j=\frac{e^{q^\top k_j/\sqrt d}}{\sum_l e^{q^\top k_l/\sqrt d}},\qquad o=\sum_j a_jv_j.
+$$
+
+固定矩阵$W_Q,W_K,W_V$投影嵌入，固定分类器读取最后输入的残差加$o$。由于只有一层，最后输入嵌入相对提示固定，它的query没有提示导数；深层模型一般不满足这个简化。
+
+令$g$为损失对$o$的导数，对softmax注意力求导得：
+
+$$
+\frac{\partial\mathcal L}{\partial v_j}=a_jg,\qquad \frac{\partial\mathcal L}{\partial k_j}=\frac{a_j\,g^\top(v_j-o)}{\sqrt d}\,q.
+$$
+
+一个提示向量同时影响自己的键和值，采用列向量投影约定时，梯度为：
+
+$$
+\nabla_{P_j}\mathcal L=W_K^\top\frac{\partial\mathcal L}{\partial k_j}+W_V^\top\frac{\partial\mathcal L}{\partial v_j}.
+$$
+
+程序按行存向量，使用相应转置运算。损失按批平均后，再把同一提示位置的梯度跨样本相加。固定位置向量不增加可训练参数，却改变注意力计算。
+
+输入提示参数数就是：
+
+$$
+P_{\mathrm{trainable}}=md.
+$$
+
+$m=2,d=3$时为六。每层直接加键值前缀，使用另一种表示和计数，不能自动套此式。Lester论文讨论初始化及模型规模的重要性，不保证任意六维提示都能解决新任务。
+
+<h2 id="implementation">看提示经过固定投影学习</h2>
+
+完整NumPy程序固定33个注意力和分类器权重。明确给出的教师提示，在12个固定种子输入向量上生成二分类软目标；训练只调整另一个二乘三学生提示。这是合成分布匹配，不是文本生成或预训练语义迁移。
+
+```python
+"""Backpropagate into prepended soft embeddings through frozen one-layer attention."""
+import json
+import numpy as np
+
+def frozen():
+    r=np.random.default_rng(23)
+    return dict(q=r.normal(0,.6,(3,3)),k=r.normal(0,.6,(3,3)),v=r.normal(0,.6,(3,3)),c=r.normal(0,.8,(3,2)))
+def positions(length):return .1*np.sin(np.arange(length)[:,None]+np.arange(3)[None,:])
+def forward(prompt,x,w):
+    p=np.asarray(prompt,float);x=np.asarray(x,float)
+    if p.ndim!=2 or p.shape[1]!=3 or len(p)>4 or x.ndim!=2 or x.shape[1]!=3 or not len(x) or not np.isfinite(p).all() or not np.isfinite(x).all():raise ValueError('Finite embeddings, up to4 prompt vectors, nonempty inputs required')
+    h=np.concatenate([np.broadcast_to(p,(len(x),*p.shape)),x[:,None,:]],axis=1)+positions(len(p)+1)
+    q=h[:,-1]@w['q'];k=h@w['k'];v=h@w['v'];scores=np.einsum('nd,nld->nl',q,k)/np.sqrt(3)
+    scores-=scores.max(axis=1,keepdims=True);a=np.exp(scores);a/=a.sum(axis=1,keepdims=True)
+    state=h[:,-1]+np.einsum('nl,nld->nd',a,v);logits=state@w['c'];logits-=logits.max(axis=1,keepdims=True)
+    logp=logits-np.log(np.exp(logits).sum(axis=1,keepdims=True))
+    return np.exp(logp),dict(logp=logp,q=q,v=v,a=a)
+def objective(prompt,x,target,w):
+    p,c=forward(prompt,x,w);target=np.asarray(target,float)
+    if target.shape!=p.shape or not np.isfinite(target).all() or (target<0).any() or not np.allclose(target.sum(axis=1),1,rtol=0,atol=1e-12):raise ValueError('Normalized target rows required')
+    loss=-float(np.sum(target*c['logp'])/len(x));g=(p-target)@w['c'].T/len(x)
+    dv=c['a'][:,:,None]*g[:,None,:];da=np.einsum('nd,nld->nl',g,c['v']);ds=c['a']*(da-np.sum(c['a']*da,axis=1,keepdims=True))
+    dk=ds[:,:,None]*c['q'][:,None,:]/np.sqrt(3)
+    grad=(dk[:,:len(prompt)]@w['k'].T+dv[:,:len(prompt)]@w['v'].T).sum(axis=0)
+    return loss,grad
+
+def train(steps=1800):
+    if type(steps) is not int or not 0<=steps<=10000:raise ValueError('Bounded integer steps required')
+    w=frozen();x=np.random.default_rng(9).normal(size=(12,3));teacher=np.array([[1.,-.5,.7],[-.7,.6,1.2]])
+    target,_=forward(teacher,x,w);prompt=np.random.default_rng(17).normal(0,.05,(2,3));initial=prompt.copy();history=[]
+    entropy=-float(np.sum(target*np.log(target))/len(x))
+    for i in range(steps+1):
+        loss,g=objective(prompt,x,target,w)
+        if i%300==0 or i==steps:history.append(dict(step=i,loss=loss,kl=loss-entropy))
+        if i<steps:prompt-=.8*g
+    return prompt,initial,w,x,target,history
+
+def demo():
+    p,initial,w,x,target,history=train();pred,_=forward(p,x,w);base,_=forward(np.empty((0,3)),x,w)
+    return dict(trace=history,prompt=p.tolist(),initial_prompt=initial.tolist(),trainable=p.size,frozen_parameters=sum(a.size for a in w.values()),weights_unchanged=all(np.array_equal(a,frozen()[k]) for k,a in w.items()),first_target=target[0].tolist(),first_prediction=pred[0].tolist(),no_prompt_first=base[0].tolist(),gradient_norm=float(np.linalg.norm(objective(initial,x,target,w)[1])),scope='Teacher-generated soft labels, frozen random3D attention, positional vectors; train prompt only; not T5 or natural-language generation')
+if __name__=='__main__':print(json.dumps(demo(),allow_nan=False))
+```
+
+初始梯度范数约0.00417587。1,800次更新后，相对教师目标的平均KL散度由约0.00246440降至0.0000358258。第一条目标分布约$(0.903854,0.096146)$，训练后预测约$(0.906016,0.093984)$。
+
+代码以交叉熵减去固定目标熵得到KL。教师标签是软分布，因此损失本身不必趋零。程序还列出无提示时第一条预测，但单个案例不能给整批表现排名；在含位置的模型中，删提示既改变可用键值，也改变最后输入的位置。
+
+测试对六个提示参数用中央有限差分核验梯度，检查全部冻结权重逐位不变，并确认损失下降；还检查零提示、概率归一化、位置敏感性，以及零次更新时提示不变。没有使用上游框架或模型检查点。
+
+位置数$L=m+1$、嵌入维度$d$时，这个专门只读最后query的前向投影和注意力耗时$O(Ld^2+Ld)$，未展开独立输出类别维度；每样本存$O(Ld)$中间向量。完整Transformer还计算其他位置、层和激活梯度，不能根据六个可训练标量推断训练成本。
+
+<h2 id="limitations">连续向量，不是一句等着翻译的暗语</h2>
+
+学到的提示不必靠近任一词表嵌入。逐向量替换成最近词元，一般会改变函数，可能抹掉学到的行为。提示依赖基座检查点、分词器或嵌入约定、位置及精度，不会自动迁移到另一个模型。
+
+教师有意采用相同冻结架构与提示形状，使目标原则上可达，但优化器和任意真实任务都没有自动成功的保证。最终小而正的KL是真实数值结果，不是全局收敛证明。
+
+软提示保留基座权重，却仍增加位置和计算。各层前缀可更直接控制隐藏状态，往往配合另一种参数化；离散提示工程则修改普通词元，而非优化自由嵌入。比较时应明确输入预算及训练证据。
+
+<h2 id="exercises">保住梯度路径</h2>
+
+1. 模型权重不动，提示为什么还能学习？<strong>答案：</strong>模型输出仍是提示的可微函数，反传可计算输入导数，同时不更新固定投影或分类器权重。
+2. 两个三维提示向量有多少可训练值？<strong>答案：</strong>六个；实验还另有33个固定权重，中间激活也占存储。
+3. 提示梯度为什么同时含键和值两项？<strong>答案：</strong>移动提示向量既改变它获得多少注意力，也改变它提供什么值；通常漏掉任一路径都会算错导数。
+4. 把学到的向量换成最近词表词元，能精确保留模型吗？<strong>答案：</strong>不能，除非原本就等于那些嵌入，否则连续输入发生变化；不存在一般的保意义或保输出转换保证。
+
+<h2 id="research">选择可训练控制从哪里进入</h2>
+
+Lester等人前置可训练输入嵌入，并研究初始化与规模；Li与Liang允许前缀控制各层激活，讨论了重参数化。原实验针对特定预训练模型与任务，本随机冻结注意力层没有复现任一基准。
+
+例子单独展示一项关键实现要求：冻结网络仍能向可训练输入传递有用梯度。真实软提示实验还必须证明留出任务质量、格式稳健性及实际训练和推理成本。
+
+[prompt]: https://aclanthology.org/2021.emnlp-main.243.pdf
+[prefix]: https://aclanthology.org/2021.acl-long.353.pdf

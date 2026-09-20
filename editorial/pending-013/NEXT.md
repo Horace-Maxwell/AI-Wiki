@@ -1,3 +1,15 @@
+# 013d六题已出版；续写013e对齐五题
+
+累计619主题/1238正文、542Python+1Prolog、1442Sources，第13批19/50。见[出版验收](../../docs/research/013-finetuning-publication.md)。最终4780算法、161类型文件、6双语E2E通过，18最终页面图已直接查看；36冻结payload保全。禁止重跑013d configure/assemble/record/integrate/prepare/publish/label-refinement/correction覆盖现有证据。
+
+适配器49点网格含全部9训练点；生产正文已按[精确纠错](../corrections/013d-adapter-grid-scope/manifest.json)改为插值网格，并新增集合交集和渲染措辞检查。冻结稿保留修前版本，manifest的applied-validation-pending是历史状态，最终publication-validation-013d.json记录重新验收。不要用冻结稿覆盖生产纠错。
+
+下一组rlhf、reward-modeling、dpo、constitutional-ai、rlai-feedback，见[intake-013e.md](intake-013e.md)。6篇论文、3个固定GitHub README/许可已缓存，仅发现/下载，尚未方法核读；已有InstructGPT Source精确保留并补记录实际locator。共享来源、原创小模型、双语正文集中检查后再出版。预览4323/PID21614复用；静态E2E独占4325。
+
+本轮基线81406cc598d850fa0e23d4ca39abac569725ddfb。私有备份准确SHA在提交后核对，CI空列表不得称成功。仍缺381主题/762正文、200实质导读及配套深化与整版验收。
+
+---
+
 # 013c四题已出版；续写013d微调六题
 
 累计613主题/1226正文、536Python+1Prolog、1435Sources，第13批13/50。见[出版验收](../../docs/research/013-decoding-publication.md)。61正式候选、4690算法、159类型文件、4完整双语E2E通过；实看12最终页面图和8独立图，24冻结payload与旧内容保全。禁止重跑013c的configure/assemble/record/integrate/prepare/publish覆盖当前证据。

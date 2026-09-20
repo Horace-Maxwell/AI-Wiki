@@ -1,0 +1,146 @@
+---
+{"topic": "adapters", "locale": "zh", "title": "适配器：让隐藏状态经过一条窄的残差支路", "description": "训练非线性瓶颈、推导雅可比，检验它为何通常不能合并成单一仿射层。", "kind": "concept", "level": "advanced", "sources": ["finetuning-houlsby-icml2019", "finetuning-lora-v2"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">一条窄支路，也能改变宽表示</h2>
+
+隐藏向量不必经过整个重新训练的网络才会改变行为。适配器可以让它先通过窄投影、非线性、回投影，再把结果加回原向量。初始化时支路几乎不贡献改动，训练后却能作出依赖输入的修正。
+
+非线性并非无关紧要。本二维实验用七参数适配器几乎精确拟合弯曲目标，而最佳仿射映射仍有可测误差；一个固定权重矩阵无法表示所有这样的非线性修正。
+
+[Houlsby等人][houlsby]提出用于语言模型迁移的瓶颈适配器，其Transformer配置还训练任务专属LayerNorm参数及分类器。只说“仅适配器学习”会漏掉训练配方。[LoRA][lora]提供了有用对照：在合适推理条件下，它的可加线性增量可以合并到权重矩阵。
+
+<figure data-generative-figure="adapters">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/adapters/zh-mobile.svg" />
+    <img src="/examples/generative/adapters/zh.svg" alt="非线性残差适配器拟合了最佳仿射映射不能精确表示的弯曲目标。" width="640" height="862.0" loading="lazy" />
+  </picture>
+  <figcaption>非线性残差适配器拟合了最佳仿射映射不能精确表示的弯曲目标。</figcaption>
+</figure>
+
+<h2 id="theory">保留恒等路径，学习修正</h2>
+
+输入列向量$h\in\mathbb R^d$，瓶颈宽度$m$，下投影$D\in\mathbb R^{m\times d}$、上投影$U\in\mathbb R^{d\times m}$，一种残差适配器为：
+
+$$
+f(h)=h+U\phi(Dh+b_d)+b_u.
+$$
+
+两个偏置维度分别为$m$、$d$，本篇使用$\phi=\tanh$。这只描述一个适配器模块，不包含周围Transformer的注意力、前馈块、外层残差与层归一化。
+
+包括两个偏置，模块参数数为：
+
+$$
+P_{\mathrm{module}}=2dm+m+d.
+$$
+
+$d=768,m=64$时，一个模块有99,136个参数。如果每个Transformer块插两个模块，这部分加倍，还要另加归一化和任务头。本$d=2,m=1$小例有七个参数，比二乘二矩阵的四项还多，演示的是机制，不是有利压缩比。
+
+tanh模块的输入雅可比为：
+
+$$
+J_f(h)=I_d+U\operatorname{diag}\!\left(1-\tanh^2(Dh+b_d)\right)D.
+$$
+
+恒等路径仍在，但新增导数随输入变化。残差连接不会让整体函数变成线性。局部雅可比修正的秩不超过$m$，这个局部性质也不意味着全局非线性函数等于一个低秩矩阵。
+
+按行存样本$H$与目标$Y$，本回归目标为：
+
+$$
+\mathcal L=\frac1{2N}\sum_{n=1}^{N}\|f(h_n)-y_n\|_2^2.
+$$
+
+令$Z=HD^\top+\mathbf1 b_d^\top$、$V=\tanh Z$，$E$为输出误差矩阵除以$N$，则：
+
+$$
+\frac{\partial\mathcal L}{\partial U}=E^\top V,\qquad \frac{\partial\mathcal L}{\partial b_u}=\sum_n E_n.
+$$
+
+用$R=(EU)\odot(1-V^2)$穿过瓶颈反传，$\odot$表示逐元素乘法：
+
+$$
+\frac{\partial\mathcal L}{\partial D}=R^\top H,\qquad \frac{\partial\mathcal L}{\partial b_d}=\sum_n R_n.
+$$
+
+本程序把$D$随机初始化为小值，令$U,b_d,b_u$为零，初始映射精确等于恒等。首次$D$梯度为零，但$U$可经非零瓶颈特征得到梯度，$b_u$也能改变。这是明确的教学初始化；Houlsby论文描述近零投影及近似恒等模块，并不要求采用本例完全相同的选择。
+
+任意仿射函数$g$都满足：
+
+$$
+g(a+b)-g(a)-g(b)+g(0)=0.
+$$
+
+若适配器在某组输入上得到非零值，就能否定它在所有输入上等于单一仿射映射。若激活改为恒等，投影与偏置反而可以代数合并；让一般情形不同的，正是非线性。
+
+<h2 id="implementation">对照最佳仿射基线</h2>
+
+完整NumPy例子冻结恒等基座，在九个网格点上训练一个tanh适配器。目标来自明确给出的教师适配器，仿射最小二乘提供更简单的基线；另一个49点网格检查训练点之外的插值。
+
+```python
+"""Train one residual tanh bottleneck; frozen identity backbone, synthetic target."""
+import json
+import numpy as np
+
+def initialize(seed=31,zero_up=True):
+    rng=np.random.default_rng(seed)
+    return dict(d=rng.normal(0,.1,(1,2)),u=np.zeros((2,1)) if zero_up else rng.normal(0,.1,(2,1)),bd=np.zeros(1),bu=np.zeros(2))
+def forward(p,x):
+    z=x@p['d'].T+p['bd'];h=np.tanh(z)
+    return x+h@p['u'].T+p['bu'],h
+
+def objective(p,x,y):
+    pred,h=forward(p,x);err=pred-y;g=err/len(x);hidden=(g@p['u'])*(1-h*h)
+    return float(np.sum(err**2)/(2*len(x))),dict(d=hidden.T@x,u=g.T@h,bd=hidden.sum(axis=0),bu=g.sum(axis=0))
+def teacher():return dict(d=np.array([[1.,-.5]]),u=np.array([[.8],[-.6]]),bd=np.array([.2]),bu=np.array([.1,-.2]))
+def jacobian(p,x):
+    h=np.tanh(p['d']@x+p['bd']);return np.eye(len(x))+p['u']@np.diag(1-h*h)@p['d']
+def train(steps=2500):
+    if type(steps) is not int or not 0<=steps<=10000:raise ValueError('Bounded integer steps required')
+    x=np.array([(a,b) for a in [-1.,0.,1.] for b in [-1.,0.,1.]])
+    y,_=forward(teacher(),x);p=initialize();history=[]
+    for i in range(steps+1):
+        loss,g=objective(p,x,y)
+        if i%250==0 or i==steps:history.append(dict(step=i,loss=loss))
+        if i<steps:
+            for k in p:p[k]-=.15*g[k]
+    return p,x,y,history
+
+def demo():
+    p,x,y,history=train();grid=np.array([(a,b) for a in np.linspace(-1,1,7) for b in np.linspace(-1,1,7)]);truth,_=forward(teacher(),grid);prediction,_=forward(p,grid)
+    design=np.c_[x,np.ones(len(x))];affine=np.linalg.lstsq(design,y,rcond=None)[0]
+    points=np.array([[0.,0.],[.8,.1],[-.2,.7],[.6,.8]]);v,_=forward(p,points)
+    return dict(parameters={k:a.tolist() for k,a in p.items()},trace=history,trainable=sum(v.size for v in p.values()),large_module_parameters=2*768*64+768+64,grid_loss=float(np.sum((prediction-truth)**2)/(2*len(grid))),affine_training_loss=float(np.sum((design@affine-y)**2)/(2*len(x))),nonaffinity=float(np.linalg.norm(v[3]-v[1]-v[2]+v[0])),scope='One tanh residual module; no layer norm or task head; seven parameters on2D toy do not imply savings versus four backbone entries')
+if __name__=='__main__':print(json.dumps(demo(),allow_nan=False))
+```
+
+教师下投影为$(1,-0.5)$，上投影为$(0.8,-0.6)^\top$，下偏置0.2、输出偏置$(0.1,-0.2)$。2,500次梯度更新后，训练损失约$6.86\times10^{-8}$，49点网格损失约$4.88\times10^{-8}$；最佳仿射训练损失约0.00562419。这些是按所示归一化计算的平方损失，不是分类准确率。
+
+取$a=(0.8,0.1)$、$b=(-0.2,0.7)$，训练后适配器的仿射恒等式残差范数约0.173170，直接排除这个函数存在全局等价仿射合并。它并不声称每个可能的适配器都非线性，零参数等退化情形可以产生仿射映射。
+
+测试用中央有限差分核验全部参数梯度及完整输入雅可比，检查初始恒等、首次梯度不对称、参数数、确定性初始化与留出网格结果。底层辅助函数假设有限且形状兼容的矩阵，不是通用模型服务校验器。
+
+每模块每词元增加$O(dm)$算术和$O(dm+d+m)$参数存储，训练还要保存激活并经过冻结基座反传。深层模型中的插入位置和模块数量影响学习及推理成本，参数数不能单独衡量延迟。
+
+<h2 id="limitations">说清冻结哪些部分、插在哪里</h2>
+
+Houlsby配置在注意力输出投影与前馈投影之后、对应外层残差相加和后续归一化之前插适配器。每个适配器还带自己的内部跳连，混淆这两条残差路径会改变架构。
+
+该配置同时训练任务专属归一化和最终分类器。其他变体可能改变位置、采用并联支路或共享参数；“adapter”有时也泛指参数高效方法，本篇具体讨论瓶颈残差模块。
+
+冻结共享基座可以防止它的权重随任务漂移，却不会自动解决路由、标签约定、分布变化或共享可训练组件的冲突。换错任务模块仍会得到错误的适配函数。本合成教师恰好位于模型类内，因此小误差不能证明普遍适配能力。
+
+<h2 id="exercises">检查路径，而不只数参数</h2>
+
+1. $U=0$且$b_u=0$时会怎样？<strong>答案：</strong>不论瓶颈值是什么，输出都等于输入，形成恒等初始化；但不意味着全部参数梯度都消失。
+2. $d=768,m=64$的一个模块，含偏置有多少参数？<strong>答案：</strong>$2(768)(64)+768+64=99,136$，其他模块、归一化参数和任务头另算。
+3. 仿射恒等式残差非零，为何排除固定仿射合并？<strong>答案：</strong>每个仿射映射对所有输入对都满足该式，一个反例就足以说明训练函数不是全局仿射。
+4. 冻结基座是否免去经过它求导的需求？<strong>答案：</strong>不是，更早的适配器可能需要通过后续冻结运算传回梯度。更新参数与对中间状态求导是不同需求。
+
+<h2 id="research">插入位置与参数化回答不同问题</h2>
+
+Houlsby研究向已有架构插入小瓶颈；Hu等人研究给已有权重加低秩增量。二者都可能降低大模型的任务专属存储，但函数类与推理路径不同。
+
+应先对齐基座、数据与评测，再把优势归因于某种机制。本篇仿射基线和雅可比检查单独展示瓶颈的非线性效果，没有复现BERT迁移成绩或设备耗时。
+
+[houlsby]: https://proceedings.mlr.press/v97/houlsby19a/houlsby19a.pdf
+[lora]: https://arxiv.org/pdf/2106.09685v2

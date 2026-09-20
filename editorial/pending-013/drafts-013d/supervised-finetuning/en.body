@@ -1,0 +1,99 @@
+<h2 id="intuition">Two trainers can use the same answers and learn different probabilities</h2>
+
+Consider two authored conversations. After an assistant marker, the first response is `Y EOS`; the second is `Y Y Y EOS`. If every response token has equal weight, the four transitions following `Y` split equally between another `Y` and `EOS`. If each conversation instead receives equal total weight, the shorter answer has more influence per token. The best next-token probability for `EOS` after `Y` becomes 0.6 rather than 0.5.
+
+Both procedures are supervised fine-tuning, or SFT. They differ in the objective actually optimized. A dataset and a label such as “cross-entropy” do not fully specify the training recipe.
+
+[InstructGPT][instruct], section 3.1, separates learning from demonstrations, fitting a reward model to comparisons, and optimizing a policy with PPO. This chapter concerns the demonstration step. [Li and Liang][prefix], section 3.3, give the conditional sequence-likelihood objective also used when adapting a language model for a downstream generation task.
+
+<h2 id="theory">Shift the targets before applying their mask</h2>
+
+For a causal sequence $s_0,\ldots,s_{L-1}$, position $t-1$ predicts the next token $s_t$. If the response begins at sequence index $b$, the aligned supervised targets are:
+
+$$
+x_t=s_{t-1},\qquad y_t=s_t,\qquad m_t=\mathbf1\{t\ge b\},\qquad t=1,\ldots,L-1.
+$$
+
+Here $x_t$ names the immediate context token in our bigram example. A Transformer uses the whole allowed prefix instead. The mask belongs to the predicted target, not simply the unshifted input position. Include the end-of-sequence target if learning to stop is part of the intended behavior.
+
+With prompt $q$ and response $r$, conditional generation factorizes as:
+
+$$
+p_\theta(r\mid q)=\prod_{j=1}^{|r|}p_\theta(r_j\mid q,r_{<j}).
+$$
+
+Teacher forcing supplies the reference response prefix during training. The prompt remains available as context even if its own token predictions do not contribute direct loss. Loss masking is different from deleting input tokens or masking attention.
+
+For record $n$, define its summed supervised loss and number of supervised targets:
+
+$$
+\ell_n=-\sum_t m_{nt}\log p_\theta(s_{nt}\mid s_{n,<t}),\qquad M_n=\sum_t m_{nt}>0.
+$$
+
+A token-average objective is:
+
+$$
+\mathcal L_{\mathrm{token}}=\frac{\sum_n\ell_n}{\sum_n M_n}.
+$$
+
+An equal-example objective that first averages within each response is:
+
+$$
+\mathcal L_{\mathrm{example}}=\frac1N\sum_n\frac{\ell_n}{M_n}.
+$$
+
+The first gives more total weight to long responses. The second gives each example the same total weight. Neither is universally correct; choose according to the target behavior and document the reduction. Averaging separately across unequal microbatches and then averaging those means can silently produce another weighting unless denominators are accounted for.
+
+For a supervised position with normalized weight $w$, logits $z$, softmax probabilities $p$ and target class $y$, the derivative is:
+
+$$
+\frac{\partial\mathcal L}{\partial z_k}=w\bigl(p_k-\mathbf1\{k=y\}\bigr).
+$$
+
+Zero weight removes that position's direct loss gradient. It does not imply that a prompt embedding receives no gradient through later response predictions. In our independent bigram table some rows remain unchanged; shared neural parameters do not have the same row separation.
+
+For a freely fitted categorical distribution after context $c$, the weighted maximum-likelihood limit is:
+
+$$
+p^*(a\mid c)=\frac{\sum_{n,t}w_{nt}\mathbf1\{s_{n,t-1}=c,\ s_{nt}=a\}}{\sum_{n,t}w_{nt}\mathbf1\{s_{n,t-1}=c\}}.
+$$
+
+Apply this only to a context with positive total weight. For the two example responses, token weighting gives two `Y` and two `EOS` targets after `Y`. Equal-example weighting gives total weights 0.25 and 0.375 respectively, hence $0.375/0.625=0.6$ for `EOS`. Unobserved classes have zero probability in the ideal limit, which finite softmax logits only approach.
+
+<h2 id="implementation">Train the objective you meant to specify</h2>
+
+The complete NumPy program uses five token IDs and a trainable five-by-five bigram logit table. It shifts each transcript independently, supervises response tokens including EOS, and runs both reductions. It does not pack conversations together or implement padding.
+
+@@PROGRAM@@
+
+There are six supervised response targets. Token averaging assigns each weight $1/6$. Equal-example averaging assigns the short answer's two targets weight $1/4$ each and the long answer's four targets weight $1/8$ each.
+
+Starting from uniform logits, both losses equal $\log 5$. After 1,200 updates, `EOS` after `Y` has probability approximately 0.499246 under token averaging and 0.599196 under example averaging. Final losses are approximately 0.463778 and 0.422312, but they use different objectives and should not be compared as if they were one quality metric.
+
+The tests check every shifted target and mask position, both EOS targets, the hand-derived frequency limits, and all 25 logit derivatives against finite differences. The BOS and USER rows have zero direct loss gradient here and remain unchanged. The response still depends on the assistant context token, demonstrating why a loss mask is not context deletion.
+
+For vocabulary size $V$ and $M$ prediction positions, the table uses $O(V^2)$ parameter storage and a dense evaluation uses $O(MV+V^2)$ work including gradient allocation. These costs describe this small bigram model, not Transformer fine-tuning.
+
+<h2 id="limitations">A clean loss mask does not make demonstrations trustworthy</h2>
+
+The model learns to imitate the provided answers, including mistakes and unwanted style. Minimized training loss does not establish truthfulness, robustness or preference alignment. Our bigram model cannot distinguish long-range conversation context, even with perfectly aligned targets.
+
+Real chat data requires a fixed tokenizer and chat template, correct turn boundaries, and an explicit choice of which assistant turns to supervise. Padding targets must be excluded. When packing independent records, use the intended attention boundaries as well as loss boundaries; simply concatenating text can leak one example into another. These mechanisms are absent from this program and need their own checks in a training system.
+
+Keep validation examples separate by the relevant unit, such as user, document or task family. InstructGPT section 3.2 describes user-based splits and prompt deduplication in its own data pipeline. That is evidence for that experiment, not a universal guarantee that every SFT dataset is leakage-free.
+
+<h2 id="exercises">Check what each example contributes</h2>
+
+1. Does response-only loss require deleting prompt tokens? <strong>Answer:</strong> No. The prompt remains conditioning context. The loss mask only determines which predicted targets are directly supervised.
+2. What are the six positive weights under the two reductions? <strong>Answer:</strong> Token averaging gives six copies of $1/6$. Equal-example averaging gives $1/4,1/4$ for the short response and four copies of $1/8$ for the long one.
+3. Why is the ideal `EOS` probability after `Y` equal to 0.6 under example averaging? <strong>Answer:</strong> EOS receives weight $1/4+1/8=3/8$; another Y receives $2/8=1/4$. Normalize: $(3/8)/(5/8)=3/5$.
+4. One microbatch has two supervised tokens and another has six. Is the mean of their mean losses the global token average? <strong>Answer:</strong> Generally not. It weights the microbatches equally. Weight their loss sums by the total eight supervised tokens, or equivalently weight their means by $2/8$ and $6/8$.
+
+<h2 id="research">SFT is a specified learning stage, not a complete alignment recipe</h2>
+
+InstructGPT makes the demonstration, comparison and policy-optimization stages distinct. Li and Liang show how the same generation likelihood can underlie different choices of trainable parameters. Changing from full fine-tuning to a small adaptation module need not change which targets the objective supervises.
+
+A reproducible SFT report records the demonstration source, split unit, chat template, masks, reductions, stopping rule and evaluation tasks. Continue with [LoRA](/en/wiki/lora/) to change parameterization while keeping the training objective explicit.
+
+[instruct]: https://arxiv.org/pdf/2203.02155v1
+[prefix]: https://aclanthology.org/2021.acl-long.353.pdf

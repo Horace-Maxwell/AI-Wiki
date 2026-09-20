@@ -1,0 +1,99 @@
+<h2 id="intuition">A narrow detour can change a wide representation</h2>
+
+A hidden vector need not pass through a completely retrained network to change its behavior. An adapter can send that vector through a narrow projection, apply a nonlinearity, project back and add the result to the original vector. At initialization the detour can contribute almost nothing; after training it can make an input-dependent correction.
+
+That nonlinearity is consequential. In our two-dimensional experiment, a seven-parameter adapter fits a curved target almost exactly, while the best affine map retains a measurable error. There is no single fixed weight matrix that reproduces every such nonlinear correction.
+
+[Houlsby and colleagues][houlsby] propose bottleneck adapters for language-model transfer. Their Transformer configuration also trains task-specific layer-normalization parameters and a classifier; “only the adapter learns” would omit part of that recipe. [LoRA][lora] provides a useful comparison because its additive linear update can instead be merged into a weight matrix under suitable inference conditions.
+
+<h2 id="theory">Keep the identity path and learn the correction</h2>
+
+For column vector $h\in\mathbb R^d$, bottleneck width $m$, down-projection $D\in\mathbb R^{m\times d}$ and up-projection $U\in\mathbb R^{d\times m}$, one residual adapter is:
+
+$$
+f(h)=h+U\phi(Dh+b_d)+b_u.
+$$
+
+The biases have dimensions $m$ and $d$. This article uses $\phi=\tanh$. The formula describes one adapter module, not the surrounding Transformer's attention, feed-forward block, outer residual and layer normalization.
+
+Including these two biases, its parameter count is:
+
+$$
+P_{\mathrm{module}}=2dm+m+d.
+$$
+
+At $d=768,m=64$, one module has 99,136 parameters. Two modules per Transformer block double that contribution; normalization and task heads must be added separately. In our $d=2,m=1$ toy the count is seven, more than the four entries of a two-by-two matrix. The toy demonstrates mechanism, not a favorable compression ratio.
+
+The module's input Jacobian for tanh is:
+
+$$
+J_f(h)=I_d+U\operatorname{diag}\!\left(1-\tanh^2(Dh+b_d)\right)D.
+$$
+
+The identity path remains, but the added derivative changes with the input. A residual connection does not make the whole function linear. Each local Jacobian correction has rank at most $m$; that local statement does not turn the global nonlinear function into one low-rank matrix.
+
+For row-oriented examples $H$ and targets $Y$, our regression objective is:
+
+$$
+\mathcal L=\frac1{2N}\sum_{n=1}^{N}\|f(h_n)-y_n\|_2^2.
+$$
+
+Let $Z=HD^\top+\mathbf1 b_d^\top$, $V=\tanh Z$, and let $E$ be the matrix of output errors divided by $N$. Then:
+
+$$
+\frac{\partial\mathcal L}{\partial U}=E^\top V,\qquad \frac{\partial\mathcal L}{\partial b_u}=\sum_n E_n.
+$$
+
+Backpropagate through the bottleneck with $R=(EU)\odot(1-V^2)$, where $\odot$ is elementwise multiplication:
+
+$$
+\frac{\partial\mathcal L}{\partial D}=R^\top H,\qquad \frac{\partial\mathcal L}{\partial b_d}=\sum_n R_n.
+$$
+
+Our program initializes $D$ randomly at small scale and sets $U,b_d,b_u$ to zero. The initial map is exactly the identity. The first $D$ gradient is zero, but $U$ can receive a gradient through the nonzero bottleneck features; $b_u$ can also move. This is an explicit teaching initialization. Houlsby's paper describes near-zero projections and an approximately identity module, which is not the same as requiring our exact choice.
+
+Any affine function $g$ satisfies:
+
+$$
+g(a+b)-g(a)-g(b)+g(0)=0.
+$$
+
+Finding a nonzero result for an adapter disproves that it equals any single affine map on all inputs. If the activation were identity instead, the projections and biases could be combined algebraically; the nonlinearity is what makes the general case different.
+
+<h2 id="implementation">Compare with the best affine baseline</h2>
+
+The complete NumPy example keeps an identity backbone fixed and trains one tanh adapter on nine grid points. A declared teacher adapter generates the targets. An affine least-squares fit supplies a meaningful simpler baseline; a separate 49-point grid tests interpolation beyond the training points.
+
+@@PROGRAM@@
+
+The teacher uses down-projection $(1,-0.5)$, up-projection $(0.8,-0.6)^\top$, down bias 0.2 and output bias $(0.1,-0.2)$. After 2,500 gradient steps, training loss is approximately $6.86\times10^{-8}$ and 49-point grid loss approximately $4.88\times10^{-8}$. The best affine training loss is about 0.00562419. These are squared losses under the displayed normalization, not classification accuracies.
+
+For $a=(0.8,0.1)$ and $b=(-0.2,0.7)$, the norm of the learned adapter's affine-identity residual is approximately 0.173170. This directly rules out a globally equivalent affine merge for this trained function. It does not claim that every possible adapter is nonlinear: zero or otherwise degenerate parameters can produce affine maps.
+
+Tests compare every parameter gradient and the full input Jacobian with central finite differences. They check the initial identity, first-step gradient asymmetry, module counts, deterministic initialization and the held-out grid result. The lower-level helpers assume compatible finite matrix shapes; the example is not a general model-serving validator.
+
+One module adds $O(dm)$ arithmetic per token and $O(dm+d+m)$ parameter storage. Training also needs activations and propagation through the fixed backbone. In a deep model, insertion location and number of modules affect both learning and inference cost; parameter count alone does not measure latency.
+
+<h2 id="limitations">State exactly what is frozen and what is inserted</h2>
+
+Houlsby's configuration places adapters after the attention output projection and feed-forward projection, before the corresponding outer residual addition and subsequent normalization. Each adapter also has its own internal skip connection. Mixing these two residual paths changes the architecture.
+
+Task-specific normalization and the final classifier are trained in that configuration. Other adapter variants use different placements, parallel paths or parameter-sharing rules. The word “adapter” can also be used broadly for parameter-efficient methods; this chapter specifically concerns bottleneck residual modules.
+
+Freezing a shared backbone prevents its weights from drifting across tasks, but does not automatically solve routing, label conventions, distribution shift or conflicts in shared trainable components. Swapping the wrong task module still gives the wrong adapted function. Our synthetic teacher is exactly within the model class, so the small error is not evidence of universal adaptation capacity.
+
+<h2 id="exercises">Inspect the path, not just the parameter count</h2>
+
+1. What happens if $U=0$ and $b_u=0$? <strong>Answer:</strong> The adapter output equals its input regardless of the bottleneck values. This creates an identity initialization; it does not mean all parameter gradients vanish.
+2. How many parameters does one module with $d=768,m=64$ contain, including biases? <strong>Answer:</strong> $2(768)(64)+768+64=99,136$. Add any other modules, normalization parameters and task head separately.
+3. Why does a nonzero value of the affine-identity residual disprove a fixed affine merge? <strong>Answer:</strong> Every affine map satisfies the identity for every pair of inputs. One counterexample is enough to show the trained function is not globally affine.
+4. Does freezing the backbone remove the need to differentiate through it? <strong>Answer:</strong> No. Earlier adapters can require gradients transmitted through later frozen operations. Parameter updates and derivatives with respect to intermediate states are different requirements.
+
+<h2 id="research">Insertion and parameterization answer different questions</h2>
+
+Houlsby's work studies a small bottleneck inserted into an existing architecture. Hu and colleagues study a low-rank increment to an existing weight. Both can reduce task-specific storage in large models, but their function classes and inference paths differ.
+
+Compare them with the same base, data and evaluation before attributing an advantage to one mechanism. Our affine baseline and Jacobian check isolate the bottleneck's nonlinear effect; they do not reproduce BERT transfer results or device timing.
+
+[houlsby]: https://proceedings.mlr.press/v97/houlsby19a/houlsby19a.pdf
+[lora]: https://arxiv.org/pdf/2106.09685v2

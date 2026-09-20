@@ -2,6 +2,13 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "instruction-tuning": ["next-token-prediction", "cross-entropy"],
+  "supervised-finetuning": ["cross-entropy", "next-token-prediction"],
+  "lora": ["svd", "backpropagation"],
+  "qlora": ["lora", "quantization"],
+  "adapters": ["backpropagation", "residual-connections"],
+  "prompt-tuning": ["attention", "backpropagation"],
+
   "speculative-decoding": ["categorical-multinomial", "markov-chains", "kv-cache"],
   "sampling-temperature": ["softmax", "entropy"],
   "top-k-top-p": ["sampling-temperature", "categorical-multinomial"],
@@ -647,6 +654,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["instruction-tuning", "supervised-finetuning"],
+  ["instruction-tuning", "prompt-engineering"],
+  ["supervised-finetuning", "lora"],
+  ["lora", "qlora"],
+  ["lora", "adapters"],
+  ["qlora", "adapters"],
+  ["qlora", "supervised-finetuning"],
+  ["adapters", "prompt-tuning"],
+  ["prompt-tuning", "instruction-tuning"],
+
   ["speculative-decoding", "sampling-temperature"],
   ["speculative-decoding", "top-k-top-p"],
   ["sampling-temperature", "top-k-top-p"],

@@ -1,0 +1,157 @@
+---
+{"topic": "qlora", "locale": "zh", "title": "QLoRA：少存几位，训练的却是新增因子", "description": "打包NF4下标、重建冻结基座，区分尺度元数据、训练精度与分页。", "kind": "concept", "level": "advanced", "sources": ["finetuning-qlora-v1", "finetuning-lora-v2"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author read QLoRA v1 PDF4/5 section3 and AppendixE16 numerical code values; LoRA v2 PDF4/5. Seven paired equations and four explained exercises. Original NF4 nibble packing, nearest-code oracle, zero/odd blocks, frozen-code factor training, SVD bound and all factor gradients. Uniform integer scale proxy explicitly not FP8; float64 teaching, no BF16/paging/GPU benchmark.", "reviewRecord": "qlora"}
+---
+
+<h2 id="intuition">文件里存四位，不等于乘法也算四位</h2>
+
+基座模型可以把每个权重存成一个小编码，矩阵计算时再重建为较高精度值。适配期间，基座编码保持不动，另加的低秩因子学习。存储、计算和更新哪些参数，是三个不同选择。
+
+[QLoRA][qlora]把冻结量化基座与可训练的[LoRA][lora]因子结合，还包括NormalFloat4、尺度常数的双重量化和分页优化器。把任意小整数化都叫QLoRA，会跳过这些区别。
+
+本例将36个权重编码真正打包成18字节，然后实际训练秩二增量；它同时存储尺度，并使用NumPy float64计算。因此18字节只表示编码载荷，不是程序内存或完整模型大小。
+
+<figure data-generative-figure="qlora">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/qlora/zh-mobile.svg" />
+    <img src="/examples/generative/qlora/zh.svg" alt="打包编码、尺度开销与可训练因子对应不同成本和误差。" width="640" height="1072.0" loading="lazy" />
+  </picture>
+  <figcaption>打包编码、尺度开销与可训练因子对应不同成本和误差。</figcaption>
+</figure>
+
+<h2 id="theory">重建也属于前向过程</h2>
+
+对权重块$w$，令$a=\max_j|w_j|$，NF4码本值为$c_0,\ldots,c_{15}$。最近编码重建为：
+
+$$
+k_j=\operatorname*{arg\,min}_{k\in\{0,\ldots,15\}}|w_j/a-c_k|,\qquad \widehat w_j=a c_{k_j}\quad(a>0).
+$$
+
+全零块使用精确零编码，不除以零，直接重建为零。本实现在最近编码平局时取第一个码本下标。NF4的非均匀值包含零，动机来自正态分布分位数构造。论文的最优性表述针对这种建模选择，不应推广成对所有权重分布、块尺度或任务都误差最小。
+
+下方16个完整数值来自QLoRA v1附录E，是格式的数值事实，不是复制实现代码。获得下标后，将两个打包到一个字节：
+
+$$
+u_j=k_{2j}+16k_{2j+1},\qquad k_{2j}=u_j\bmod16,\qquad k_{2j+1}=\lfloor u_j/16\rfloor.
+$$
+
+元素数为奇数时，没用的高半字节属于填充，重建由原元素数控制。形状、块大小和尺度都是另外的元数据。
+
+把重建的冻结矩阵记为$\widehat W_0$，本例将尺度吸收到因子中，适配层为：
+
+$$
+h=\widehat W_0x+BAx.
+$$
+
+论文通常将基座存为NF4，反量化后用BF16计算。因子可训练，离散基座编码不接受普通权重梯度更新。但冻结权重不阻止输入梯度经过该层。对损失梯度$g=\partial\mathcal L/\partial h$：
+
+$$
+\frac{\partial\mathcal L}{\partial x}=(\widehat W_0+BA)^\top g.
+$$
+
+即使基座权重冻结，训练网络更前面的适配器或其他变量仍可能需要这个导数。
+
+尺度本身可能占据明显存储。四位编码，每$b$个权重配一个32位尺度，理想每权重位数为：
+
+$$
+B_{\mathrm{single}}=4+\frac{32}{b}.
+$$
+
+$b=64$时为4.5位。若尺度再量化为八位，每$g$个一级尺度配一个32位二级尺度，则论文的摊销计算为：
+
+$$
+B_{\mathrm{double}}=4+\frac8b+\frac{32}{bg}.
+$$
+
+$b=64,g=256$时得到4.126953125位，比4.5节省0.373046875位。公式未计有限块填充、偏移与格式元数据、优化器状态和激活，不是GPU分配量实测。
+
+为检查尺度误差而不实现FP8，程序采用明确不同的教学代理：一个有限尺度组先减均值$\mu$，令$r$为最大中心化绝对值，再用有符号整数：
+
+$$
+z_j=\operatorname{round}\!\left(127\frac{a_j-\mu}{r}\right),\qquad \widehat a_j=\mu+\frac r{127}z_j\quad(r>0).
+$$
+
+$r=0$的常数尺度直接重建。这种均匀整数代理不是论文的八位浮点尺度量化；半径、均值和实际float64数组也另占存储。
+
+<h2 id="implementation">编码不变，因子仍能改进</h2>
+
+完整NumPy程序使用NF4数值、真实半字节打包和八权重绝对最大值分块。它冻结重建的六乘六基座，针对指定合成目标训练秩二因子，计算使用float64而非BF16，也没有分页优化器。
+
+```python
+"""NF4 codebook, real nibble packing, frozen quantized base and trained factors.
+
+Codebook numbers: Dettmers et al. QLoRA v1 Appendix E. Float64 arithmetic;
+scale double quantization below is a uniform integer teaching proxy, not FP8.
+"""
+import json
+import numpy as np
+
+NF4=np.array([-1.,-.6961928009986877,-.5250730514526367,-.39491748809814453,-.28444138169288635,-.18477343022823334,-.09105003625154495,0.,.07958029955625534,.16093020141124725,.24611230194568634,.33791524171829224,.44070982933044434,.5626170039176941,.7229568362236023,1.])
+def encode(weights,block=8):
+    w=np.asarray(weights,float)
+    if not w.size or not np.isfinite(w).all() or type(block) is not int or block<1:raise ValueError('Finite nonempty weights and positive block required')
+    flat=w.ravel();codes=np.empty(flat.size,np.uint8);scales=[]
+    for start in range(0,len(flat),block):
+        v=flat[start:start+block];s=float(np.max(abs(v)));scales.append(s)
+        norm=v/s if s else np.zeros_like(v);codes[start:start+len(v)]=np.argmin(abs(norm[:,None]-NF4),axis=1)
+    padded=np.pad(codes,(0,len(codes)%2));packed=padded[::2]|(padded[1::2]<<4)
+    return dict(packed=packed,scales=np.array(scales),shape=w.shape,block=block,count=len(flat))
+def decode(state,scales=None):
+    packed=state['packed'];codes=np.empty(2*len(packed),np.uint8);codes[::2]=packed&15;codes[1::2]=packed>>4;codes=codes[:state['count']]
+    s=state['scales'] if scales is None else np.asarray(scales,float)
+    if s.shape!=state['scales'].shape or not np.isfinite(s).all() or (s<0).any():raise ValueError('Matching finite nonnegative scales required')
+    values=NF4[codes]*s[np.arange(len(codes))//state['block']]
+    return values.reshape(state['shape'])
+def quantize_scales(scales):
+    x=np.asarray(scales,float)
+    if x.ndim!=1 or not x.size or not np.isfinite(x).all() or (x<0).any():raise ValueError('Positive scale vector required')
+    mean=float(x.mean());center=x-mean;radius=float(np.max(abs(center)))
+    codes=np.zeros(len(x),np.int8) if radius==0 else np.rint(127*center/radius).astype(np.int8)
+    return codes,mean,radius,np.maximum(0,mean+codes.astype(float)*radius/127)
+def objective(a,b,base,x,y):
+    err=x@(base+b@a).T-y;g=err.T@x/len(x)
+    return float(np.sum(err**2)/(2*len(x))),b.T@g,g@a.T
+
+def demo():
+    rng=np.random.default_rng(19);w=rng.normal(size=(6,6));state=encode(w);base=decode(state);before=state['packed'].copy();scales=state['scales'].copy()
+    x=np.eye(6);desired=w+np.outer(np.linspace(-.5,.5,6),np.array([.3,-.4,.1,.7,-.2,.5]));y=x@desired.T
+    a=rng.normal(0,.1,(2,6));b=np.zeros((6,2));history=[]
+    for i in range(2001):
+        loss,ga,gb=objective(a,b,base,x,y)
+        if i%250==0:history.append(dict(step=i,loss=loss))
+        if i<2000:a-=.3*ga;b-=.3*gb
+    delta=desired-base;sv=np.linalg.svd(delta,compute_uv=False);dq=quantize_scales(scales)
+    return dict(quantization_rmse=float(np.sqrt(np.mean((w-base)**2))),packed_bytes=int(state['packed'].nbytes),weight_count=w.size,scale_count=len(scales),scale_proxy_max_error=float(np.max(abs(dq[3]-scales))),proxy_weight_rmse=float(np.sqrt(np.mean((w-decode(state,dq[3]))**2))),initial_loss=history[0]['loss'],final_loss=history[-1]['loss'],rank2_oracle_loss=float(np.sum(sv[2:]**2)/12),frozen=bool(np.array_equal(before,state['packed']) and np.array_equal(scales,state['scales'])),trace=history,theoretical_bits=dict(single=4+32/64,double=4+8/64+32/(64*256)),scope='36 weights packed to18 bytes plus float64 scales; scale proxy is not paper FP8; cost formula ignores metadata and is not process memory; no paged optimizer or GPU kernel')
+if __name__=='__main__':print(json.dumps(demo(),allow_nan=False))
+```
+
+基座量化RMSE约0.0651617，36个编码占18字节，还需要五个块尺度；尺度代理的最大绝对误差约0.00172632，应用后权重RMSE约0.0652064。本例略有变差，说明第二层压缩不是数值上免费的。
+
+2,000次更新让适配损失从约0.0729648降至0.00331415，本单位设计回归的秩二SVD参照同样约0.00331415。所需增量同时承担任务适配和量化误差补偿，不证明任意低秩适配器都能消除全部量化误差。
+
+测试恢复全部码本值、核对精确打包字节序列、处理奇数与全零块，并把每个重建值与独立最近编码参照比较；还用有限差分检查因子梯度、常数尺度边界与代理误差界。整个因子训练中，原打包字节与尺度保持不变。
+
+对$P$个权重扫描固定16项码本，成本为$O(P)$，常数包含码本搜索。本示例把整个矩阵重建为float64并保留；融合设备内核可以采用另一种内存策略，本程序分配量不能证明其峰值内存或吞吐。
+
+<h2 id="limitations">三种节省机制解决不同问题</h2>
+
+NF4减少基座权重存储，双重量化减少尺度开销，分页优化器用内存管理机制处理优化器状态压力。后者不会让每个张量都变成四位，也不会消除全部激活成本；小CPU程序没有测量这些收益。
+
+离群值与分布变化可能让某种码本或块大小不适用。权重RMSE不能单独决定任务质量；把因子合并进反量化基座再重新量化，通常又会改变函数，应在实际部署格式下比较输出。
+
+基座模型、适配权重与实现代码可能采用不同许可。已缓存的作者仓库说明实现依赖与模型条件，代码许可证不自动授予所有发布模型的任意使用权。这里没有运行或复制上游训练脚本。
+
+<h2 id="exercises">补上没算进去的字节</h2>
+
+1. 为什么18个打包字节不足以描述本例完整36权重对象？<strong>答案：</strong>编码之外还需要五个尺度、形状、块大小与原元素数。NumPy程序另创建重建数组和训练状态。
+2. 块大小64、二级组大小256时，双重量化前后的理想位数是多少？<strong>答案：</strong>$4+32/64=4.5$与$4+8/64+32/(64\cdot256)=4.126953125$，差0.373046875，未计已列出的额外开销。
+3. 全零权重块应怎样编码？<strong>答案：</strong>使用精确零编码与零尺度，避免除以零，重建仍精确为零。
+4. 冻结量化基座为什么还参与反向传播？<strong>答案：</strong>它的线性映射影响输入及更早可训练变量的梯度。冻结权重更新，不等于删掉这个雅可比。
+
+<h2 id="research">核对完整精度与适配配置</h2>
+
+Dettmers等人区分存储类型、计算类型和可训练因子，再评测组合系统；Hu等人提供低秩更新机制。复现需要对应的模型、量化、优化器、数据和评测条件，只对上缩写还不够。
+
+先用小型精确检查建立下标、重建与梯度逻辑，再测目标实现的留出表现和实际设备峰值内存。本代码提供前一类检查及透明回归，不提供后一类部署证据。
+
+[qlora]: https://arxiv.org/pdf/2305.14314v1
+[lora]: https://arxiv.org/pdf/2106.09685v2
