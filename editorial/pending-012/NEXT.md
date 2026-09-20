@@ -1,3 +1,19 @@
+# 当前续做：012c三题已出版，进入扩散与score方法
+
+2026-09-20。当前561主题/1122篇、1342来源、484Python+1Prolog，第12批11/50。stylegan、normalizing-flows、realnvp正式新增三题六篇、23公式对、12习题对、9来源、12SVG。75正式候选通过才冻结18payload；最终3839算法+37经典补充=3876、60Vitest、144文件类型/2KaTeX守卫、1122索引、1192HTML/4344公式与3完整双语E2E34.9秒通过。最终证据publication-validation-012c.json、preservation-012c-publication.json、docs/research/012-style-flow-publication.md。
+
+本组没有冻结后修改；保留图轴范围、手机标题和风格差值展示的前件与实际失败/通过报告。当前插图后稿与正式文章正文一致，checked元数据来自真实候选；旧drafts/figures检查点对应插图前哈希，不能当当前全文验收。stage-validation-012c.json对应/private/tmp/aiwiki-012c-formal-candidate。旧WGAN负斜率绝对值纠错保持原状，不能重跑旧生成器覆盖。
+
+下一组按docs/batches/012.json推进ddpm、ddim、score-matching、score-sde，再classifier-free-guidance、latent-diffusion等。当前尚无012d研究/原型/正文，不把已有通用diffusion样章当作已核读这些具体原论文。先分别明确离散正向/反向链、非马尔可夫采样路径、score估计目标和连续SDE边界；锁定原论文版本与作者代码，做可独立求解的教学模型。实质200论文导读、配套深化和整版验收仍在目标内，不得删减。
+
+已应用禁止重跑：compose-style-flow-drafts.py、insert-style-flow-figures.py、prepare-style-flow-publication-tools.py、publish-style-flow-012c.py。render-style-flow-examples.py可--production复算，同数据同图才复用，不同输出先保全。当前计算图全部来自实际MDX，无原型fallback；Real NVP泛化反例、StyleGAN监督拟合和StyleGAN3摘要范围必须保留。
+
+private分支codex/radiance-fields；本次出版基线48ea7804e38a9a9de61ca1ecf055bbad057dc010，main892cf6c不改。复用4323/PID21614，目录与三题/旧LeCun HTTP200已核，无重启或用户新标签；4325静态验收结束。默认单代理，剩余439主题/878篇和200实质导读等；整版未完成。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012c六篇草稿已检，待计算图
 
 2026-09-20。生产仍558主题/1116篇、1333来源，第12批8/50。stylegan、normalizing-flows、realnvp已完成六篇完整双语草稿、23公式对、12解释习题对、9去重限定来源；37原型与55实际MDX检查通过，六篇生产schema/MDX/KaTeX/文案和三份别名通过。当前checkpoint-012c-drafts.json绑定最终稿；未注册、冻结或出版。来源source-evidence-012c.md，逐节双语/质量记录source-evidence-012c-drafts.md，研究缓存/private/tmp/aiwiki-style-flow-012c。

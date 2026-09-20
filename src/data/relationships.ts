@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "normalizing-flows": ["random-variables", "determinants", "jacobian"],
+  "realnvp": ["normalizing-flows", "gradient-checking"],
+  "stylegan": ["gans", "convolution", "backpropagation"],
+
   "vqvae": ["variational-autoencoders", "kmeans", "gradient-checking"],
   "gans": ["generative-models", "binary-cross-entropy", "gradient-descent"],
   "gan-training": ["gans", "gradient-descent", "eigenvalues"],
@@ -582,6 +586,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["normalizing-flows", "realnvp"],
+  ["normalizing-flows", "variational-autoencoders"],
+  ["normalizing-flows", "maximum-likelihood"],
+  ["realnvp", "generative-models"],
+  ["realnvp", "maximum-likelihood"],
+  ["realnvp", "overfitting"],
+  ["stylegan", "gan-training"],
+  ["stylegan", "generative-models"],
+  ["stylegan", "layer-normalization"],
+
   ["vqvae", "pixelcnn"],
   ["vqvae", "reparameterization"],
   ["vqvae", "gans"],
