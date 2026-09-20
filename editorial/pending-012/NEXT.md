@@ -1,3 +1,21 @@
+# 当前续做：012h六题研究和48项原型检查完成，直接连续写正文
+
+2026-09-20，单代理。生产保持583主题/1166篇、1400来源、506Python+1Prolog，第12批33/50。012g已提交并推送6cc14743f96cb715948aedbf41b64d953a3c54c5，private远端准确分支SHA已核；该提交CI列表为空，不宣称CI成功。既有最终检查/18张页面视觉验收见publication-validation-012g.json。
+
+下一步直接按settings-012h.json写六题十二篇完整body，再用assemble-article-drafts.py组装新drafts-012h。六题causal-masking、positional-encoding、rotary-embeddings、relative-position、encoder-only-models、decoder-only-models；六个原创程序与stdout在preflight-012h。48项独立代数/枚举/梯度/边界检查通过，19个decoder参数和2个encoder读出参数全差分；prototype-validation-012h.json绑定实际源码和结果。尚无本组正文、计算图、冻结或生产登记，不增加完成数量。
+
+来源已限定核读：六新PDF、沿用Attention v5补读3.1/3.5、三个固定官方项目及明确文件，实看十页PDF。source-evidence-012h.md记录定位、许可和范围，source-visual-reading-012h.json绑定实际看过页；缓存/private/tmp/aiwiki-position-models-012h。10去重Source准备项中8新增、Attention/BERT原对象精确复用；新读取范围放逐篇review locator，不能覆盖旧Source备注/访问日期或把旧记录冒充新审校。RoFormer v5为2023-11-08且六作者，旧README2022五作者不是该版本元数据。GPT2许可标题Modified MIT；另两库Apache2仅查开头，不执行或复制。
+
+实验要点：因果隔离与目标移位分开，正确矩形mask按绝对位置；四位置正弦读出训练近零但后续MSE .516251；RoPE范数/相对恒等成立却存在余弦振荡，缓存重置query位置错误；Shaw相对value可改输出而不改权重；encoder固定注意力+两参数读出双向交叉熵 .325083、左侧 .693147，条件乘积质量1.64不归一；decoder19参数条件熵 .54859256高于下界 .54858861，联合和1、缓存差0。此toy马尔可夫任务查表就能解决，不能说attention必要；无完整BERT/GPT训练或自然语言评测。详见preflight-012h/derivations.md。
+
+唯一初始程序失败为rotary返回字典多一个括号导致IndentationError，原件/error保存在preflight-revisions-012h/initial-syntax，删除一个字符后48检查通过。原型尚未写入MDX，下一阶段须实际执行正文代码，不能拿原型成功代替。
+
+configure-position-models-drafts.py已执行，拒绝覆盖settings；按当前配置续写。历史012g所有冻结、可逆图文和纠错保全。默认六题成组写完再集中核对，不每题复制检查工具或重建站点。原4323/PID21614已核健康、用户目录标签不新增；未改生产所以本阶段不重复全站构建。完整目标仍缺417主题/834篇、200实质论文导读及配套深化/整版验收，保持active。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012g六题已出版，继续掩码、位置与模型架构
 
 2026-09-20，单代理。当前583主题/1166正文、1400来源、506Python+1Prolog，第12批33/50。video-generation、multimodal-alignment、generative-evaluation、synthetic-data-generation、generative-memorization、multihead-attention新增十二篇、37公式对、24解释习题及24SVG。55原型→79实际MDX→15图→94联合→106正式候选，七项候选命令通过后冻结36payload。最终4239ML、60Vitest、152类型文件/2KaTeX守卫、1166搜索索引、1236HTML/4656公式、6双语E2E（1.1分钟）通过。18张最终文章图与12张独立计算图实际查看。
