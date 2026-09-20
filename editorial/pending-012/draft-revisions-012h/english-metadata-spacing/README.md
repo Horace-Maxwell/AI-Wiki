@@ -1,0 +1,1 @@
+Two English metadata spacing fixes: Train19→Train 19; to1.64→to 1.64. No article body, program, equation, answer meaning or source changed. Original settings/frontmatter/metadata preserved. Prior prototype-validation binds these original settings, not the adjusted file; all its program/stdout/test inputs remain unchanged. Current actual-MDX and schema checks rerun separately.

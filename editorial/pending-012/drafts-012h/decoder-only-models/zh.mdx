@@ -1,0 +1,196 @@
+---
+{"topic": "decoder-only-models", "locale": "zh", "title": "解码器型模型：一次给出一个条件概率", "description": "训练19个因果注意力参数，枚举归一化联合分布并验证分块KV缓存。", "kind": "concept", "level": "advanced", "sources": ["architectures-gpt2-report2019", "methods-gpt2-model-9b63575"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">一次续写，定义一步分布</h2>
+
+读到“列车将于……到达”后，模型可以给不同的下一个token分配概率。选出一个token后，它又成为下一次预测的上下文。解码器型模型用一套因果堆栈反复做条件预测，不另设编码器堆栈来提供交叉注意力状态。
+
+[GPT-2报告][source1]把语言建模表述为序列分布估计，并讨论如何把任务写进同一文本序列。[公开实现][source2]呈现了因果注意力、残差块和缓存约定。本篇解释这种架构，并检验一个原创小模型，没有复现GPT-2预训练。建议先读[因果掩码](/zh/catalogue/?q=causal-masking)、[位置编码](/zh/catalogue/?q=positional-encoding)与[反向传播](/zh/wiki/backpropagation/)。
+
+<h2 id="theory">链式分解提供归一化联合分布</h2>
+
+对于有限词表上的固定长度序列，在每一步定义一个归一化条件分布：
+
+$$
+p_\theta(x_{1:T})=\prod_{t=1}^{T}p_\theta(x_t\mid x_{1:t-1}),\qquad \sum_{x_t}p_\theta(x_t\mid x_{1:t-1})=1.
+$$
+
+先对最后一个token求和，最后一项条件分布之和为一，因此被消去；反复向前求和，最后总质量为一。这个性质不依赖训练得好不好。拟合很差的自回归模型，仍然可以定义完全归一化的分布。变长生成还需要序列结束约定；有限字符串上的总概率是否归一，也取决于终止行为。
+
+每个预测位置的输入只能包含已知上下文。教师强制训练时，输入相对目标移位：
+
+$$
+u_1=\mathrm{BOS},\qquad u_t=x_{t-1}\ (t>1),\qquad h_t=F_\theta(u_{1:t},\mathrm{positions}_{1:t}).
+$$
+
+因果掩码允许每个位置读取自己的已移位输入，以及更早输入。训练时目标序列已知，可以同时计算各位置；采样不能预先取得未知续文，必须把生成的token送回后续位置。提示文本就是初始上下文，不过具体系统还可能采用其他训练目标或可见性模式。
+
+为让计算可以逐项检查，程序采用宽度二、单个因果注意力头。第一输入坐标是移位后的bit，表示为负一或正一，BOS表示为零；第二坐标是绝对位置除以四。训练四个二乘二矩阵和一个二元输出头：
+
+$$
+Q=XW_Q,\quad K=XW_K,\quad V=XW_V,\quad A=\operatorname{softmax}_{\mathrm{row}}(QK^\top/\sqrt2+M),\quad Z=AV,\quad H=X+ZW_O,\quad z=Hw+b.
+$$
+
+投影参数十六个，读出权重两个，偏置一个，共十九个。模型有残差路径，没有前馈子层、归一化、学习token嵌入或完整词表softmax。这些取舍定义的是小型注意力解码器，不是完整Transformer。作为对照，[GPT-2源码][source2]包含pre-norm残差注意力与MLP块、学习token/位置嵌入，以及共享嵌入权重的输出映射。
+
+对软二元目标y，采用数值稳定的逻辑交叉熵。对B个序列、N个位置取平均，logit导数记为D：
+
+$$
+\mathcal L=\frac1{BN}\sum_{b,t}\big[\log(1+e^{z_{bt}})-y_{bt}z_{bt}\big],\qquad D=\frac{\sigma(z)-Y}{BN}.
+$$
+
+本实验的残差输入固定。输出头与输出投影的导数为：
+
+$$
+D_H=Dw^\top,\quad \nabla_w\mathcal L=\sum_{b,t}h_{bt}D_{bt},\quad \nabla_b\mathcal L=\sum_{b,t}D_{bt},\quad \nabla_{W_O}\mathcal L=Z^\top D_H,\quad D_Z=D_HW_O^\top.
+$$
+
+累积参数梯度的矩阵乘法，对批次与序列行一起求和。注意力梯度继续沿逐行softmax的Jacobian传播：
+
+$$
+D_A=D_ZV^\top,\quad D_V=A^\top D_Z,\quad D_S=A\odot\big(D_A-\operatorname{rowsum}(A\odot D_A)\big),\quad D_Q=D_SK/\sqrt2,\quad D_K=D_S^\top Q/\sqrt2,\quad \nabla_{W_Q}\mathcal L=X^\top D_Q,\quad \nabla_{W_K}\mathcal L=X^\top D_K,\quad \nabla_{W_V}\mathcal L=X^\top D_V.
+$$
+
+被屏蔽的权重为零，对应分数导数也为零。实现另外在非零测试点，用中心有限差分检查了全部十九个参数导数。公式用来解释这些计算，不能代替数值检查。
+
+人工目标分布先生成公平bit，后续以0.8概率重复前一个bit。训练枚举全部十六个长度四二元串，给每个序列—位置对相同权重，并用真实条件概率作为软目标。最小条件损失为：
+
+$$
+\mathcal L^*=\tfrac14\log2+\tfrac34H(0.8),\qquad H(0.8)=-0.8\log0.8-0.2\log0.2,\qquad \mathcal L^*\approx0.54858861.
+$$
+
+一个两状态马尔可夫查表已经能精确表示这项任务。这里使用注意力，是为了检查因果架构及梯度，不是因为它最简单或最快。对枚举上下文等权，属于明确规定的训练目标，不是采样得到的自然语言语料。
+
+<h2 id="implementation">训练、枚举，再核对缓存</h2>
+
+保存为`decoder_only_models.py`，使用Python 3与NumPy运行。程序训练全部十九个参数，再实际执行完整前向与缓存前向。
+
+```python
+"""Original 19-parameter causal attention decoder; no MLP, norm or language data."""
+import itertools
+import json
+import numpy as np
+
+
+def unpack(theta):
+    t=np.asarray(theta,dtype=float)
+    if t.shape!=(19,) or not np.isfinite(t).all():raise ValueError('19 finite parameters required')
+    return [t[i:i+4].reshape(2,2) for i in range(0,16,4)]+[t[16:18],t[18]]
+
+
+def inputs(x):
+    a=np.asarray(x,dtype=float)
+    if a.ndim!=3 or a.shape[2]!=2 or not 1<=a.shape[0]<=128 or not 1<=a.shape[1]<=16 or not np.isfinite(a).all():
+        raise ValueError('finite batch1..128, length1..16, width2 required')
+    return a
+
+
+def probabilities(z):return np.exp(-np.logaddexp(0.,-z))
+
+
+def forward(theta,x):
+    x=inputs(x);wq,wk,wv,wo,w,b=unpack(theta);q=x@wq;k=x@wk;v=x@wv
+    n=x.shape[1];scores=q@k.transpose(0,2,1)/np.sqrt(2);mask=np.arange(n)[None,:]<=np.arange(n)[:,None]
+    scores=np.where(mask,scores,-np.inf);a=np.exp(scores-scores.max(axis=-1,keepdims=True));a/=a.sum(axis=-1,keepdims=True)
+    z=a@v;h=x+z@wo;logits=h@w+b
+    return logits,(x,q,k,v,a,z,h)
+
+
+def objective(theta,x,target):
+    logits,cache=forward(theta,x);y=np.asarray(target,dtype=float)
+    if y.shape!=logits.shape or not np.isfinite(y).all() or np.any((y<0)|(y>1)):raise ValueError('matching soft targets in [0,1] required')
+    x,q,k,v,a,z,h=cache;wq,wk,wv,wo,w,b=unpack(theta);d=(probabilities(logits)-y)/y.size
+    dh=d[...,None]*w;gw=np.einsum('bnd,bn->d',h,d);gb=d.sum();gwo=np.einsum('bni,bnj->ij',z,dh)
+    dz=dh@wo.T;da=dz@v.transpose(0,2,1);dv=a.transpose(0,2,1)@dz
+    ds=a*(da-(da*a).sum(axis=-1,keepdims=True));dq=ds@k/np.sqrt(2);dk=ds.transpose(0,2,1)@q/np.sqrt(2)
+    gradients=[np.einsum('bni,bnj->ij',x,g).ravel() for g in (dq,dk,dv)]+[gwo.ravel(),gw,np.array([gb])]
+    loss=float(np.mean(np.logaddexp(0.,logits)-y*logits))
+    return loss,np.concatenate(gradients)
+
+
+def cached(theta,x,past=None):
+    x=inputs(x);wq,wk,wv,wo,w,b=unpack(theta);q=x@wq;k=x@wk;v=x@wv;offset=0
+    if past is not None:
+        pk,pv=[np.asarray(a,dtype=float) for a in past]
+        if pk.ndim!=3 or pk.shape!=pv.shape or pk.shape[0]!=len(x) or pk.shape[2]!=2 or not 1<=pk.shape[1] or pk.shape[1]+x.shape[1]>16 or not np.isfinite(pk).all() or not np.isfinite(pv).all():
+            raise ValueError('matching finite cache, combined length<=16 required')
+        offset=pk.shape[1];k=np.concatenate([pk,k],axis=1);v=np.concatenate([pv,v],axis=1)
+    mask=np.arange(k.shape[1])[None,:]<=offset+np.arange(x.shape[1])[:,None]
+    scores=np.where(mask,q@k.transpose(0,2,1)/np.sqrt(2),-np.inf);a=np.exp(scores-scores.max(axis=-1,keepdims=True));a/=a.sum(axis=-1,keepdims=True)
+    return (x+(a@v)@wo)@w+b,(k,v)
+
+
+def dataset():
+    bits=np.array(list(itertools.product([0,1],repeat=4)));x=np.zeros((16,4,2));x[:,1:,0]=2*bits[:,:-1]-1;x[:,:,1]=np.arange(4)/4
+    y=np.full((16,4),.5);y[:,1:]=.5+.3*x[:,1:,0]
+    return x,y,bits
+
+
+def train(steps=600):
+    if not isinstance(steps,int) or not 1<=steps<=2000:raise ValueError('bounded positive steps required')
+    x,y,_=dataset();theta=np.random.default_rng(19).normal(0,.1,19);curve=[]
+    for i in range(steps+1):
+        loss,g=objective(theta,x,y)
+        if i%100==0 or i==steps:curve.append([i,loss])
+        if i<steps:theta-=.5*g
+    return theta,curve
+
+
+def demo():
+    x,y,bits=dataset();theta,curve=train();z,_=forward(theta,x);p=probabilities(z);mass=np.prod(np.where(bits==1,p,1-p),axis=1)
+    parts=[];past=None
+    for start,end in [(0,1),(1,3),(3,4)]:
+        zi,past=cached(theta,x[:,start:end],past);parts.append(zi)
+    changed=x.copy();changed[:,2:,0]*=-1;zc,_=forward(theta,changed)
+    floor=.25*np.log(2)+.75*(-.8*np.log(.8)-.2*np.log(.2))
+    return dict(curve=curve,parameters=19,conditional_loss=objective(theta,x,y)[0],optimal_conditional_loss=float(floor),
+                joint_mass=float(mass.sum()),joint_probabilities=mass.tolist(),cached_error=float(np.max(np.abs(np.concatenate(parts,axis=1)-z))),
+                prefix_change=float(np.max(np.abs(z[:,:2]-zc[:,:2]))),
+                maximum_conditional_probability_error=float(np.max(np.abs(p-y))),cache_scalars=int(sum(a.size for a in past)),
+                scope='All16 binary length-four sequences; conditional targets .5 then .8 repeat probability. All19 attention/readout weights trained. No full Transformer or language benchmark.')
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+全批次更新600次后，条件损失约0.54859256，略高于最优值0.54858861。最大条件概率误差约0.002749。应保留这个非零拟合误差：联合分布归一化，不意味着它就是目标联合分布。
+
+把训练后各条件概率相乘，再枚举十六个字符串，总质量为一。程序还把输入分成长一、二、一的三个块，拼接缓存输出，与完整logit在本次运行中完全相同。改动输入行二和三，前面位置的logit不变。
+
+因果层的旧状态不会获得新增的未来信息，因此可以复用已经计算的key与value。新query仍要读取全部允许的历史key。单层中，B个序列、缓存长度P、key/value宽度d，需要存2BPd个数。本例B=16、P=4、d=2，共256个数；多层模型分别维护各层缓存。
+
+新token的投影成本为d²量级，对P个历史位置的注意力成本为Pd量级，另计前馈层或词表输出头。缓存避免重新投影和处理整个前缀，却不会让增长中的历史读取免费。稠密预填充仍涉及平方大小的注意力矩阵。
+
+<h2 id="limitations">解码器定义概率，不保证答案正确</h2>
+
+下一个token似然奖励预测训练分布，本身不保证事实正确、置信度校准、有用的指令遵循或可靠推理。这些行为需要各自的数据、目标与评测。
+
+缓存等价要求参数固定、位置约定匹配。在这些条件下，追加token不改变早期因果状态；修改过去token、重置位置或混合不兼容缓存，就没有这样的保证。本例不含dropout；涉及训练期随机操作的比较，需要明确控制随机性的方式。
+
+玩具任务只有四个位置、两个符号。模型可以通过残差读取最后一个已知bit，因此实验没有证明注意力机制是必需的。不能从这十六种情况推断生成质量或长上下文能力。
+
+<h2 id="exercises">分别检查归一化与条件信息</h2>
+
+1. 目标为`[0,1,1,0]`时，本实验第一坐标的输入与软目标概率各是什么？
+
+<strong>答案：</strong>输入是`[0,-1,1,1]`：先是表示为零的BOS，再是映射到负一或正一的前三个bit。目标取一的概率为`[0.5,0.2,0.8,0.8]`。最后一个实际标签是零，即使其取一概率为0.8；概率不是确定性规则。
+
+2. 数出训练参数，并计算最优平均损失。
+
+<strong>答案：</strong>四个二乘二投影贡献十六个参数，读出向量两个，偏置一个，共十九个。损失下界是四分之一的log二，加四分之三的0.8处二元熵，约0.54858861；实际训练损失仍略大。
+
+3. 只有模型学会目标分布后，条件概率乘积的总和才为一吗？
+
+<strong>答案：</strong>不是。固定长度下，嵌套求和按逆序消去每个归一化条件项，与参数质量无关。代码中的质量求和检查与条件误差检查，回答的是不同问题。
+
+4. 改动过去某个token，却不更新它存下的key与value，还能沿用同一缓存吗？
+
+<strong>答案：</strong>一般不能。这些key与value来自不同前缀；在更深层中，之后的缓存状态也可能依赖被改动的token，应重新计算受影响状态。成功的分块比较，要求输入、权重和绝对位置坐标完全一致。
+
+<h2 id="research">准确使用架构名称</h2>
+
+[GPT-2报告][source1]把共享序列模型与多种文本任务联系起来。[固定实现][source2]呈现pre-norm、缓存偏移与输出嵌入共享等选择；仅凭“decoder-only”这个名称，不能推断出这些细节。本篇单独检验因果概率构造与小型可微实现。后续[GPT专章](/zh/catalogue/?q=gpt)讨论具体预训练脉络，[编码解码语言模型](/zh/catalogue/?q=encoder-decoder-llm)则引入独立源表示和交叉注意力。
+
+[source1]: https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf
+[source2]: https://github.com/openai/gpt-2/blob/9b63575ef42771a015060c964af2c3da4cf7c8ab/src/model.py

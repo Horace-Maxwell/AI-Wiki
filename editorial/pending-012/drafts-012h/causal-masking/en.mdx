@@ -1,0 +1,173 @@
+---
+{"topic": "causal-masking", "locale": "en", "title": "Causal masking: who can see which answer?", "description": "Check information flow, target shifting, padding and rectangular cache masks.", "kind": "concept", "level": "advanced", "sources": ["attention-original-v5", "methods-gpt2-model-9b63575"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">A covered answer can still arrive through another door</h2>
+
+Give a model the sequence “red, blue, red” and ask it to predict those same tokens at the same positions. Hiding future attention links does not make this a fair next-token task: the current input already contains the answer. A residual connection can carry it straight to the prediction head.
+
+Causal masking restricts which earlier representations a query may read. Target shifting determines which token the query is supposed to predict. The [original Transformer][source1] uses both: its decoder attends through the current input position, while the target sequence is shifted relative to the inputs. Start with [multi-head attention](/en/wiki/multihead-attention/) and [autoregressive models](/en/wiki/autoregressive-models/).
+
+Think of the attention matrix as a reading permission table. Rows are readers, or queries; columns are available records, or keys. A triangular picture is convenient when both axes begin at the same position. During cached generation they often do not. The [GPT-2 implementation][source2] accounts for that offset when constructing a rectangular mask.
+
+<h2 id="theory">Visibility, indexing and a proof of isolation</h2>
+
+Let query and key positions be integers, with later positions representing later input tokens. A permitted key must be no later than its query and must not be padding. Use zero for an allowed additive mask entry and negative infinity otherwise:
+
+$$
+M_{ij}=\begin{cases}0,&k_j\le q_i\text{ and key }j\text{ is valid},\\-\infty,&\text{otherwise}.\end{cases}
+$$
+
+With finite query, key and value vectors, masked attention is:
+
+$$
+A=\operatorname{softmax}_{\mathrm{row}}\left(\frac{QK^\top}{\sqrt{d_k}}+M\right),\qquad O=AV.
+$$
+
+Here each row of the softmax sums to one over its allowed keys. At least one key must be allowed for every query that is actually evaluated. An entirely blocked row is not a meaningful probability distribution; the program raises an error. Library conventions differ: a boolean `True` may mean “allow” in one interface and “block” in another. This implementation explicitly means “allow.”
+
+For a sequence of targets indexed from one, teacher forcing supplies the known previous target as the next input. If the loss includes only active target positions, its normalization counts those positions:
+
+$$
+u_t=\begin{cases}\mathrm{BOS},&t=1,\\x_{t-1},&t>1,\end{cases}\quad p_t=\operatorname{softmax}(Wh_t+b),\quad \mathcal L=-\frac{\sum_t m_t\log p_t(x_t)}{\sum_t m_t},\quad \sum_t m_t>0.
+$$
+
+The symbol BOS denotes a beginning-of-sequence token. Position one can attend to its own BOS representation without seeing the first target. During training all inputs are available in memory, so the matrix operation can run in parallel; the mask enforces the dependence structure. Generation still has to obtain each new token before using it as the next input.
+
+Why does the restriction survive multiple layers? Suppose the input representation at position i uses only that input token and its fixed position. At each layer, attention at i reads representations at j no greater than i. By induction those representations depend only on inputs through i. Residual additions, per-token feed-forward networks and normalization across that token’s feature dimensions preserve this property:
+
+$$
+h_i^{(\ell)}=F_\ell(u_1,\ldots,u_i),\qquad \frac{\partial h_i^{(\ell)}}{\partial u_j}=0\quad(j>i).
+$$
+
+The derivative statement treats input embeddings as continuous variables. It assumes there is no extra sequence-wide pooling, normalization or other operation carrying future information into the prefix. It is a statement about model computation, not a claim about causal relationships in the world. It also does not repair an unshifted target sitting in the current residual stream.
+
+For a cache containing P past positions, a new chunk’s row r has absolute position P+r. Key column c is allowed through that position:
+
+$$
+M^{\mathrm{chunk}}_{rc}=\begin{cases}0,&c\le P+r,\\-\infty,&c>P+r,\end{cases}\qquad 0\le r<m,\quad 0\le c<P+m.
+$$
+
+With P=3 and two new queries, the rows allow columns 0–3 and 0–4, respectively. A naive two-by-five lower triangle would allow only column 0 in the first row and columns 0–1 in the second. It blocks valid history rather than implementing the intended decoder.
+
+Applying a mask after the softmax introduces a separate trap. Multiplying probabilities by zeros removes mass. Renormalizing the remaining weights is mathematically equivalent to masking finite logits first, provided some allowed probability remains; merely multiplying is not:
+
+$$
+\widetilde A_{ij}=A_{ij}\mathbf1[j\in\mathcal A_i],\qquad \sum_j\widetilde A_{ij}\le1,\qquad A'_{ij}=\frac{\widetilde A_{ij}}{\sum_k\widetilde A_{ik}}.
+$$
+
+In floating-point code, pre-softmax masking also avoids relying on tiny surviving probabilities after a badly scaled full softmax. A finite negative sentinel is an approximation whose behavior depends on numerical scale. This example uses negative infinity and explicitly rejects empty rows.
+
+<h2 id="implementation">Change the future and inspect the prefix</h2>
+
+Save the following program as `causal_masking.py` and run it with Python 3 and NumPy. It performs real attention calculations and a two-layer residual experiment; it does not train a language model.
+
+```python
+"""Original finite attention/visibility experiment; NumPy only, no LM training."""
+import json
+import numpy as np
+
+
+def positions(value, name):
+    a = np.asarray(value)
+    if a.ndim != 1 or not a.size or a.size > 128 or a.dtype.kind not in 'iu':
+        raise ValueError(name + ' must be a nonempty bounded integer vector')
+    return a
+
+
+def causal_mask(query_positions, key_positions, key_valid=None):
+    q, k = positions(query_positions, 'queries'), positions(key_positions, 'keys')
+    allowed = k[None, :] <= q[:, None]
+    if key_valid is not None:
+        valid = np.asarray(key_valid)
+        if valid.dtype != bool or valid.shape != k.shape:
+            raise ValueError('key_valid must be a matching boolean vector')
+        allowed &= valid[None, :]
+    return allowed
+
+
+def attention(q, k, v, allowed):
+    q, k, v = [np.asarray(x, dtype=float) for x in (q, k, v)]
+    mask = np.asarray(allowed)
+    if any(x.ndim != 2 or not x.size or max(x.shape) > 128 or not np.isfinite(x).all() for x in (q, k, v)):
+        raise ValueError('finite bounded matrices required')
+    if q.shape[1] != k.shape[1] or k.shape[0] != v.shape[0] or mask.dtype != bool or mask.shape != (len(q), len(k)):
+        raise ValueError('incompatible attention shapes or mask')
+    if not mask.any(axis=1).all():
+        raise ValueError('every active query needs an allowed key')
+    scores = np.where(mask, q @ k.T / np.sqrt(q.shape[1]), -np.inf)
+    weights = np.exp(scores - scores.max(axis=1, keepdims=True))
+    weights /= weights.sum(axis=1, keepdims=True)
+    return weights @ v, weights
+
+
+def stack(x, allowed, layers=2):
+    if not isinstance(layers, int) or not 1 <= layers <= 8:
+        raise ValueError('layers must be 1..8')
+    h = np.asarray(x, dtype=float)
+    for _ in range(layers):
+        h = np.tanh(h + attention(h, h, h, allowed)[0])
+    return h
+
+
+def demo():
+    rng = np.random.default_rng(17)
+    x = rng.normal(size=(5, 3)); changed = x.copy(); changed[3:] += 4
+    mask = causal_mask(np.arange(5), np.arange(5))
+    prefix_delta = float(np.max(np.abs(stack(x, mask)[:3] - stack(changed, mask)[:3])))
+    full_delta = float(np.max(np.abs(stack(x, np.ones((5, 5), bool))[:3] - stack(changed, np.ones((5, 5), bool))[:3])))
+    correct = causal_mask([3, 4], np.arange(5))
+    wrong = np.tril(np.ones((2, 5), dtype=bool))
+    rectangular = attention(x[3:], x, x, correct)[0]
+    full = attention(x, x, x, mask)[0]
+    # A residual can copy an unshifted label even when attention is strictly causal.
+    seq = np.array([0, 1, 0, 1]); copied = seq.copy()
+    shifted = np.r_[2, seq[:-1]]  # BOS=2 is distinct from both labels.
+    return dict(causal_prefix_change=prefix_delta, unmasked_prefix_change=full_delta,
+                allowed_rectangular=correct.astype(int).tolist(), wrong_local_triangle=wrong.astype(int).tolist(),
+                cached_chunk_error=float(np.max(np.abs(rectangular - full[3:]))),
+                unshifted_copy_accuracy=float(np.mean(copied == seq)),
+                shifted_copy_accuracy=float(np.mean(shifted == seq)),
+                row_sums=attention(x, x, x, mask)[1].sum(axis=1).tolist())
+
+
+if __name__ == '__main__':
+    print(json.dumps(demo(), indent=2))
+```
+
+The fixed seed generates five three-dimensional inputs. Changing the final two inputs leaves the first three outputs exactly unchanged under the causal mask. With unrestricted attention, their maximum change is about 1.56109. The correctly offset two-query chunk matches the corresponding full attention outputs exactly.
+
+The copied-target experiment is deliberately separate. Copying the unshifted alternating labels gets accuracy one without learning sequence structure. After inserting BOS and shifting, the same copying rule gets zero on this particular alternating example. Zero is not the performance of a trained causal model; it exposes what the trivial shortcut was using.
+
+Dense attention with n queries, n keys and width d costs order n²d after projection and stores n² weights. A cached chunk with m queries and P+m keys uses an m-by-(P+m) attention matrix. A dense mask containing many blocked entries does not itself make dense multiplication cheaper. Sparse or fused implementations need separate engineering.
+
+<h2 id="limitations">Check the other routes into the answer</h2>
+
+A padding-key mask prevents reading padded values, but does not force padded query outputs to zero. Exclude those positions from the loss and handle queries with no valid history explicitly. Packing multiple documents into one row may also require a document-identity condition so one document cannot read another unless that behavior is intended.
+
+The isolated stack here uses only attention, residual addition and pointwise tanh. A full decoder adds learned projections, normalization, feed-forward layers and an output distribution. Future-isolation tests must cover those actual paths too. Caching assumes unchanged parameters, position conventions and past computation; training-time stochastic changes can invalidate a comparison.
+
+<h2 id="exercises">Find the shortcut before measuring accuracy</h2>
+
+1. A cache has three tokens and a new chunk has two. Write its boolean attention mask.
+
+<strong>Answer:</strong> The rows are `[1,1,1,1,0]` and `[1,1,1,1,1]`. Rows represent absolute positions three and four, not zero and one. Check the query/key axis convention before drawing a triangle.
+
+2. Four logits are equal. You keep three keys by multiplying the softmax weights by a mask. What is the remaining row sum, and how do you repair it?
+
+<strong>Answer:</strong> Each weight was one quarter, so the sum becomes three quarters. Divide the allowed weights by three quarters to obtain one third each, or mask the forbidden logit before the softmax. Reject the case with no allowed key.
+
+3. Does removing the attention diagonal prevent a model from copying an unshifted target through a residual connection?
+
+<strong>Answer:</strong> No. The residual bypasses attention and still contains the current input token. Shift the inputs relative to targets or use an appropriate corruption objective; a stricter attention triangle cannot remove a separate information path.
+
+4. Extend the program with a mean over all sequence positions before each layer. Will changing future inputs still leave the prefix unchanged?
+
+<strong>Answer:</strong> In general it will not. The sequence-wide mean carries changed future values into earlier positions. The induction relied on the other operations being per-token. Test both the perturbation result and the location of that new dependence rather than trusting the visible attention mask.
+
+<h2 id="research">Read the mask together with the input convention</h2>
+
+The [Transformer decoder description][source1] explicitly combines masking with an offset between inputs and outputs. The [fixed GPT-2 source][source2] supplies a useful engineering cross-check: its mask aligns from the lower right of the query-key rectangle, and its position indices include the past length. The code is read as a source, not imported or executed here. Next, examine [positional encoding](/en/catalogue/?q=positional-encoding) and [decoder-only models](/en/catalogue/?q=decoder-only-models), where a correct mask becomes part of a complete conditional distribution.
+
+[source1]: https://arxiv.org/abs/1706.03762v5
+[source2]: https://github.com/openai/gpt-2/blob/9b63575ef42771a015060c964af2c3da4cf7c8ab/src/model.py

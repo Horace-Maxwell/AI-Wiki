@@ -1,0 +1,173 @@
+---
+{"topic": "causal-masking", "locale": "zh", "title": "因果掩码：谁能看见哪一个答案？", "description": "检验信息流、目标移位、padding与缓存矩形掩码。", "kind": "concept", "level": "advanced", "sources": ["attention-original-v5", "methods-gpt2-model-9b63575"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">遮住答案，还要检查另一扇门</h2>
+
+把“红、蓝、红”交给模型，再让它在相同位置预测这三个词。即使遮住未来的注意力连接，这也不是公平的下一个词预测任务：当前输入已经包含答案。残差连接可以把答案直接送到预测头。
+
+因果掩码规定一个query能读取哪些位置的表示；目标移位规定这个query究竟要预测哪个token。[原始Transformer][source1]同时采用两者：解码器可以读取当前输入位置，但目标序列相对输入移位。建议先读[多头注意力](/zh/wiki/multihead-attention/)与[自回归模型](/zh/wiki/autoregressive-models/)。
+
+把注意力矩阵看成一张读取权限表：行是读者，即query；列是可查阅的记录，即key。两根坐标轴从同一位置开始时，三角形很方便。使用缓存生成时，两轴常常起点不同。[GPT-2的实现][source2]构造矩形掩码时就考虑了这个偏移。
+
+<h2 id="theory">可见性、索引与隔离证明</h2>
+
+用整数表示query和key的位置，数值越大，输入token越靠后。允许读取的key既不能晚于query，也不能是padding。加性掩码在允许处取零，在其余位置取负无穷：
+
+$$
+M_{ij}=\begin{cases}0,&k_j\le q_i\text{ and key }j\text{ is valid},\\-\infty,&\text{otherwise}.\end{cases}
+$$
+
+query、key和value向量有限时，带掩码的注意力为：
+
+$$
+A=\operatorname{softmax}_{\mathrm{row}}\left(\frac{QK^\top}{\sqrt{d_k}}+M\right),\qquad O=AV.
+$$
+
+softmax的每一行在允许读取的key上归一化。每个实际参与计算的query至少需要一个可读key。整行被遮住时，不存在有意义的概率分布；本程序明确报错。不同接口的布尔约定可能相反：有的把`True`解释为允许，有的解释为屏蔽。本实现明确采用“允许”。
+
+目标从一开始编号。教师强制训练把已知的前一个目标作为下一位置的输入。如果只在有效目标位置计算损失，归一化分母也只统计这些位置：
+
+$$
+u_t=\begin{cases}\mathrm{BOS},&t=1,\\x_{t-1},&t>1,\end{cases}\quad p_t=\operatorname{softmax}(Wh_t+b),\quad \mathcal L=-\frac{\sum_t m_t\log p_t(x_t)}{\sum_t m_t},\quad \sum_t m_t>0.
+$$
+
+BOS是序列开始标记。第一位置读取自己的BOS表示，并没有看见第一个目标。训练时，所有输入已经位于内存中，矩阵运算可以并行；掩码负责限制依赖关系。生成时则仍须先得到新token，才能把它作为下一步输入。
+
+限制为什么能跨多层保持？假定位置i的初始表示只使用该输入token及其固定位置。每一层中，i的注意力只读取不晚于i的表示。归纳可知，这些表示也只依赖截至i的输入。残差相加、逐token前馈网络，以及沿该token特征维归一化，都保留这个性质：
+
+$$
+h_i^{(\ell)}=F_\ell(u_1,\ldots,u_i),\qquad \frac{\partial h_i^{(\ell)}}{\partial u_j}=0\quad(j>i).
+$$
+
+偏导表达把输入嵌入视为连续变量。它要求没有额外的全序列池化、归一化或其他路径，把未来信息送回前缀。这是模型计算的依赖性质，不是现实世界因果关系的结论；它也不能修复当前残差中已经存在的未移位目标。
+
+若缓存中有P个过去位置，新块第r行的绝对位置是P+r。key列c可以读取到这个位置为止：
+
+$$
+M^{\mathrm{chunk}}_{rc}=\begin{cases}0,&c\le P+r,\\-\infty,&c>P+r,\end{cases}\qquad 0\le r<m,\quad 0\le c<P+m.
+$$
+
+P=3、新增两个query时，两行分别允许列0—3和0—4。直接对一个二乘五矩阵取普通下三角，第一行只允许列0，第二行只允许列0—1。这样会错误屏蔽有效历史，而不是实现所需的解码器。
+
+softmax之后再加掩码，还有一个独立陷阱：把部分概率乘零，会丢掉总质量。在至少保留一个非零概率的条件下，重新归一化与先屏蔽有限logit数学等价；只乘零则不等价：
+
+$$
+\widetilde A_{ij}=A_{ij}\mathbf1[j\in\mathcal A_i],\qquad \sum_j\widetilde A_{ij}\le1,\qquad A'_{ij}=\frac{\widetilde A_{ij}}{\sum_k\widetilde A_{ik}}.
+$$
+
+在浮点计算中，先屏蔽logit还避免依赖一次尺度失衡的完整softmax之后残留的极小概率。有限负常数只是近似，实际效果取决于数值尺度。本例使用负无穷，并显式拒绝空行。
+
+<h2 id="implementation">改动未来，检查前缀</h2>
+
+把下列完整程序保存为`causal_masking.py`，使用Python 3与NumPy运行。它实际计算注意力和两层残差实验，不训练语言模型。
+
+```python
+"""Original finite attention/visibility experiment; NumPy only, no LM training."""
+import json
+import numpy as np
+
+
+def positions(value, name):
+    a = np.asarray(value)
+    if a.ndim != 1 or not a.size or a.size > 128 or a.dtype.kind not in 'iu':
+        raise ValueError(name + ' must be a nonempty bounded integer vector')
+    return a
+
+
+def causal_mask(query_positions, key_positions, key_valid=None):
+    q, k = positions(query_positions, 'queries'), positions(key_positions, 'keys')
+    allowed = k[None, :] <= q[:, None]
+    if key_valid is not None:
+        valid = np.asarray(key_valid)
+        if valid.dtype != bool or valid.shape != k.shape:
+            raise ValueError('key_valid must be a matching boolean vector')
+        allowed &= valid[None, :]
+    return allowed
+
+
+def attention(q, k, v, allowed):
+    q, k, v = [np.asarray(x, dtype=float) for x in (q, k, v)]
+    mask = np.asarray(allowed)
+    if any(x.ndim != 2 or not x.size or max(x.shape) > 128 or not np.isfinite(x).all() for x in (q, k, v)):
+        raise ValueError('finite bounded matrices required')
+    if q.shape[1] != k.shape[1] or k.shape[0] != v.shape[0] or mask.dtype != bool or mask.shape != (len(q), len(k)):
+        raise ValueError('incompatible attention shapes or mask')
+    if not mask.any(axis=1).all():
+        raise ValueError('every active query needs an allowed key')
+    scores = np.where(mask, q @ k.T / np.sqrt(q.shape[1]), -np.inf)
+    weights = np.exp(scores - scores.max(axis=1, keepdims=True))
+    weights /= weights.sum(axis=1, keepdims=True)
+    return weights @ v, weights
+
+
+def stack(x, allowed, layers=2):
+    if not isinstance(layers, int) or not 1 <= layers <= 8:
+        raise ValueError('layers must be 1..8')
+    h = np.asarray(x, dtype=float)
+    for _ in range(layers):
+        h = np.tanh(h + attention(h, h, h, allowed)[0])
+    return h
+
+
+def demo():
+    rng = np.random.default_rng(17)
+    x = rng.normal(size=(5, 3)); changed = x.copy(); changed[3:] += 4
+    mask = causal_mask(np.arange(5), np.arange(5))
+    prefix_delta = float(np.max(np.abs(stack(x, mask)[:3] - stack(changed, mask)[:3])))
+    full_delta = float(np.max(np.abs(stack(x, np.ones((5, 5), bool))[:3] - stack(changed, np.ones((5, 5), bool))[:3])))
+    correct = causal_mask([3, 4], np.arange(5))
+    wrong = np.tril(np.ones((2, 5), dtype=bool))
+    rectangular = attention(x[3:], x, x, correct)[0]
+    full = attention(x, x, x, mask)[0]
+    # A residual can copy an unshifted label even when attention is strictly causal.
+    seq = np.array([0, 1, 0, 1]); copied = seq.copy()
+    shifted = np.r_[2, seq[:-1]]  # BOS=2 is distinct from both labels.
+    return dict(causal_prefix_change=prefix_delta, unmasked_prefix_change=full_delta,
+                allowed_rectangular=correct.astype(int).tolist(), wrong_local_triangle=wrong.astype(int).tolist(),
+                cached_chunk_error=float(np.max(np.abs(rectangular - full[3:]))),
+                unshifted_copy_accuracy=float(np.mean(copied == seq)),
+                shifted_copy_accuracy=float(np.mean(shifted == seq)),
+                row_sums=attention(x, x, x, mask)[1].sum(axis=1).tolist())
+
+
+if __name__ == '__main__':
+    print(json.dumps(demo(), indent=2))
+```
+
+固定种子生成五个三维输入。改动最后两个输入后，因果掩码下前三个输出完全不变；使用不受限的注意力时，最大变化约为1.56109。正确处理位置偏移的双query块，与完整注意力计算的对应输出完全一致。
+
+复制目标的实验刻意单独设置。直接复制未移位的交替标签，不必学习序列结构就能得到准确率一。插入BOS并移位后，同一条复制规则在这个具体交替例子上得到零。零不是训练后因果模型的性能，而是用来揭示原先的捷径读到了什么。
+
+投影完成后，n个query、n个key和宽度d的稠密注意力需要约n²d量级计算，存储n²个权重。若缓存有P个位置，新块有m个query，注意力矩阵大小为m乘(P+m)。稠密掩码中有很多屏蔽项，并不会自动降低稠密乘法成本；稀疏或融合实现需要另外设计。
+
+<h2 id="limitations">检查答案进入模型的其他路径</h2>
+
+padding-key掩码阻止读取填充值，但不会自动让padding-query的输出变成零。应把这些位置排除在损失之外，并明确处理没有有效历史的query。把多个文档打包到同一行时，还可能需要文档身份条件；除非任务本来就允许，否则一个文档不应读取另一个文档。
+
+本例的隔离实验只包含注意力、残差相加与逐元素tanh。完整解码器还包括学习投影、归一化、前馈层和输出分布。未来隔离测试必须覆盖实际存在的这些路径。缓存比较要求参数、位置约定与过去计算不变；训练中的随机变化可能破坏等价比较。
+
+<h2 id="exercises">先找捷径，再看准确率</h2>
+
+1. 缓存中有三个token，新块有两个。写出它的布尔注意力掩码。
+
+<strong>答案：</strong>两行为`[1,1,1,1,0]`与`[1,1,1,1,1]`。它们对应绝对位置三和四，不是零和一。画三角形之前，先核对query/key两轴的约定。
+
+2. 四个logit相等。把softmax权重与掩码相乘，只留下三个key。行和是多少，怎样修复？
+
+<strong>答案：</strong>原来每个权重是四分之一，剩余行和为四分之三。把保留权重除以四分之三，就得到各三分之一；也可以在softmax之前屏蔽禁止读取的logit。若没有可读key，应拒绝这次计算。
+
+3. 去掉注意力对角线，能阻止模型通过残差复制未移位目标吗？
+
+<strong>答案：</strong>不能。残差绕过注意力，仍然包含当前输入token。应把输入相对目标移位，或采用适当的输入破坏目标；更严格的注意力三角形不能消除另一条信息路径。
+
+4. 在每层之前加入一次全序列均值。改动未来输入后，前缀还一定不变吗？
+
+<strong>答案：</strong>一般不再保证。全序列均值会把变化的未来值带到早期位置。归纳证明依赖其他操作逐token进行。既要检查扰动结果，也要定位新依赖从哪里进入，不能只信任画出来的注意力掩码。
+
+<h2 id="research">把掩码和输入约定一起读</h2>
+
+[Transformer解码器说明][source1]明确把掩码与输入输出之间的移位结合。[固定版本GPT-2源码][source2]提供了工程核对：矩形掩码从右下对齐，位置索引包含过去长度。本地只把源码作为阅读资料，没有导入或执行。接着可以看[位置编码](/zh/catalogue/?q=positional-encoding)和[解码器型模型](/zh/catalogue/?q=decoder-only-models)，观察正确掩码怎样成为完整条件分布的一部分。
+
+[source1]: https://arxiv.org/abs/1706.03762v5
+[source2]: https://github.com/openai/gpt-2/blob/9b63575ef42771a015060c964af2c3da4cf7c8ab/src/model.py

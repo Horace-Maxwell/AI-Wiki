@@ -1,3 +1,9 @@
+# 2026-09-20：012h十二篇完整双语稿
+
+六题十二篇written稿、37公式对、24解释习题对、10去重引用（8新对象+2原对象复用）。72真实MDX检查及十二篇schema/MDX/KaTeX/字面AST/文案、六份别名通过；单AI逐节审读与独立习题算术另存。两处英文元数据空格修正保留旧件，再实际重跑当前检查；没有重写原型报告或刷新旧审校SHA。当前[检查点](../editorial/pending-012/checkpoint-012h-drafts.json)绑定108可恢复输入，[正文审读](../editorial/pending-012/source-evidence-012h-drafts.md)写明模型边界。无图、正式候选、冻结或生产变更，仍583主题/1166正文，不重复全站构建。
+
+---
+
 # 2026-09-20：012h六题原型与研究准备
 
 生产未变。六原创NumPy原型、48独立代数/枚举/梯度/边界检查通过；decoder19及encoder读出2参数全差分。六新PDF和三固定官方仓库限定核读，实看十页PDF；10去重Source准备项中8新2复用。未写MDX、未出图或登记，不能计成新正文；不重复全站构建。初次rotary语法括号失败原件保留。见[证据](../editorial/pending-012/prototype-validation-012h.json)、[来源及范围](../editorial/pending-012/source-evidence-012h.md)。

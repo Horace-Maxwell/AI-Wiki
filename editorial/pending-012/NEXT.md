@@ -1,3 +1,23 @@
+# 当前续做：012h六题十二篇已写完，继续计算图与正式出版
+
+2026-09-20，单代理。生产保持583主题/1166正文、1400来源、506Python+1Prolog，第12批33/50。causal-masking、positional-encoding、rotary-embeddings、relative-position、encoder-only-models、decoder-only-models已有十二篇完整written稿、37公式对、24组解释习题、六个完整原创NumPy程序、10去重引用（8新对象+2精确复用）。72真实MDX检查、十二篇schema/MDX/KaTeX/literal/文案和六份别名通过，均有reviewed当前报告。checkpoint-012h-drafts.json绑定108个可恢复输入；没有图、正式候选、冻结或生产登记，不增加出版数量。
+
+下一步直接生成24张计算SVG并完成候选/出版：mask画允许矩阵、未来隔离与缓存；正弦画移位/内容交叉项与真实外推误差；RoPE画旋转和完整振荡曲线，明确曲线是未缩放内积；Shaw画截断索引网格、value改动与query依赖；encoder画双向/左侧权重及实际交叉熵、1.64伪似然质量；decoder画学习曲线/理论下界、16序列概率和缓存一致性。复用computed_figure_checks.py、check-figure-group.mjs及图文检查点；正式测试执行实际MDX。不要每题复制同构框架。
+
+settings-012h.json、drafts-012h、preflight-012h为当前输入。48独立算法+24正文结构/数学/代码/元数据=72；decoder19与encoder头2参数全差分。源码/研究source-evidence-012h.md，逐节语义双语与八维质量检查source-evidence-012h-drafts.md，习题独立算术exercise-numeric-audit-012h.json。原始研究缓存/private/tmp/aiwiki-position-models-012h，十页PDF实际查看。来源对象Attention/BERT保持原字节/访问日期，本轮补读位置必须在新逐篇review locator注明，不能只复制旧source note作为新增范围。
+
+初次全部正文检查通过；随后只修正英文元数据Train19→Train 19、to1.64→to 1.64。旧settings、两题metadata/MDX保存在draft-revisions-012h/english-metadata-spacing；其余正文/公式/代码不变。72实际MDX与schema/prose/mdx/literal/aliases都真实重跑，使用reviewed报告。prototype-evidence-reuse-012h.json证明所有原型输入原字节仍在，仅新settings空格不同；没有改历史报告使哈希变绿。
+
+内容边界不能美化：掩码不阻断未移位残差；固定因果mask已打破完全置换对称；正弦拟合训练近零但新位置MSE .516251；RoPE单对维度分数可上升且坐标布局需一致；Shaw的value只保证当前层权重不变，下一层可变；encoder固定attention只训二参数，条件乘积归一后也不能恢复原条件；decoder19参数任务用马尔可夫表已能解决，非完整Transformer/语言训练，损失 .54859256仍高于 .54858861。正文均有具体解释和反例。
+
+已执行不能覆盖：configure-position-models-drafts.py、compose-position-models-drafts.py、assemble-article-drafts.py对本组。配置脚本保留初始英文缺空格，不能反写当前settings；composer只负责新body且拒绝覆盖。旧012g所有冻结/图文/纠错保全。基线a44647c304935ec2f5d5f60f7165e8371d811ba8已在private远端实核，准确提交CI=[]，不宣称远端成功。工作分支codex/radiance-fields；main不操作。
+
+生产未变，因此本轮不重跑全站构建或浏览器；继续使用此前核实的4323/PID21614与用户已有目录标签，实际操作前再检查健康。全目标还缺417已出版主题/834正文、200实质论文导读和配套深化/整版验收，保持active。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012h六题研究和48项原型检查完成，直接连续写正文
 
 2026-09-20，单代理。生产保持583主题/1166篇、1400来源、506Python+1Prolog，第12批33/50。012g已提交并推送6cc14743f96cb715948aedbf41b64d953a3c54c5，private远端准确分支SHA已核；该提交CI列表为空，不宣称CI成功。既有最终检查/18张页面视觉验收见publication-validation-012g.json。
