@@ -2,6 +2,13 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "context-windows": ["tokenizer-bpe", "causal-masking"],
+  "long-context": ["context-windows", "model-evaluation"],
+  "kv-cache": ["causal-masking", "multihead-attention"],
+  "multiquery-attention": ["multihead-attention", "kv-cache"],
+  "grouped-query-attention": ["multiquery-attention"],
+  "flash-attention": ["self-attention", "softmax"],
+
   "compute-optimal-training": ["scaling-laws", "derivatives"],
   "data-mixtures": ["cross-entropy", "gradient-descent"],
   "data-deduplication": ["train-test-splits", "data-leakage"],
@@ -635,6 +642,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["context-windows", "long-context"],
+  ["context-windows", "kv-cache"],
+  ["long-context", "relative-position"],
+  ["long-context", "rag"],
+  ["kv-cache", "multiquery-attention"],
+  ["kv-cache", "grouped-query-attention"],
+  ["multiquery-attention", "grouped-query-attention"],
+  ["multiquery-attention", "flash-attention"],
+  ["grouped-query-attention", "flash-attention"],
+  ["flash-attention", "kv-cache"],
+
   ["compute-optimal-training", "data-mixtures"],
   ["compute-optimal-training", "model-evaluation"],
   ["data-mixtures", "data-deduplication"],

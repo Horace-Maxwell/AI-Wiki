@@ -1,0 +1,137 @@
+---
+{"topic": "multiquery-attention", "locale": "zh", "title": "多查询注意力：四个问题，一套键值", "description": "实现共享KV注意力，检验不同查询头为何仍产生不同权重。", "kind": "concept", "level": "advanced", "sources": ["context-mqa-shazeer-v1", "context-gqa-emnlp2023"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author read Shazeer v1 sections2.4/3–3.1/PDF4–6 and GQA PDF1–2. Six paired equations and four explained exercises. Original shared-KV computation verified by scalar loops and expanded tied-parameter reference, distinct query weights, first-token equality and cache dimensions. Not arbitrary MHA checkpoint equivalence or trained-model benchmark.", "reviewRecord": "multiquery-attention"}
+---
+
+<h2 id="intuition">共用参考材料，不等于把问题合并</h2>
+
+四个查询头可以对同一套键和值问不同问题：一个关注早期位置，另一个关注最新位置。共享键不会让点积必须相等，因为查询仍然不同。
+
+这正是[多查询注意力MQA][mqa]的改动。普通多头注意力让每个头有各自的查询、键和值投影；MQA保留多个查询头，只共享一套键投影和一套值投影，从而减少解码时要保存和读取的KV状态。
+
+本篇五位置案例有四个查询头，宽度二。共享键和值合计20个标量，若为四个头物理重复存储，就有80个。注意力仍产生四个头输出。示例验证的是与重复表示的等价性，不是与任意独立参数的多头模型等价。
+
+<figure data-generative-figure="multiquery-attention">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/multiquery-attention/zh-mobile.svg" />
+    <img src="/examples/generative/multiquery-attention/zh.svg" alt="共享键值节省逻辑存储，不同查询头仍产生不同权重。" width="640" height="860.0" loading="lazy" />
+  </picture>
+  <figcaption>共享键值节省逻辑存储，不同查询头仍产生不同权重。</figcaption>
+</figure>
+
+<h2 id="theory">去掉KV头轴，保留查询头轴</h2>
+
+单序列$X$形状为$T\times D$，查询头数为$H$，键值宽度为$d$，MQA投影为：
+
+$$
+Q_h=XW_{Q,h},\qquad K=XW_K,\qquad V=XW_V.
+$$
+
+每个查询头有一个$D\times d$投影。键和值投影也是这个形状，但分别由所有头共享。加入因果掩码，头$h$在位置$t$计算：
+
+$$
+a_{h,t,j}=\frac{\exp(q_{h,t}^{\top}k_j/\sqrt d)}{\sum_{u=0}^{t}\exp(q_{h,t}^{\top}k_u/\sqrt d)}\quad(0\le j\le t).
+$$
+
+未来位置权重为零。加权输出为：
+
+$$
+o_{h,t}=\sum_{j=0}^{t}a_{h,t,j}v_j.
+$$
+
+输出仍有头维度。完整层会拼接各头输出，再投影回模型宽度：
+
+$$
+y_t=\operatorname{Concat}(o_{0,t},\ldots,o_{H-1,t})W_O.
+$$
+
+本篇程序止于各头输出，便于检查共享机制，没有包含$W_O$、残差或语言模型头。我们明确这个边界，不把省略的操作藏进一个叫“Transformer”的函数名称里。
+
+若键和值宽度相等，长度$T$的序列逻辑KV内容分别为：
+
+$$
+E_{\mathrm{MHA}}=2HTd,\qquad E_{\mathrm{MQA}}=2Td,\qquad \frac{E_{\mathrm{MQA}}}{E_{\mathrm{MHA}}}=\frac1H.
+$$
+
+$H=4,T=5,d=2$时，分别为80与20个标量。再乘层数、批量和每标量字节数，得到完整逻辑缓存。实际分配可能有复制、填充和缓冲区；若把共享KV真的展开成每个查询头各自的数组，就会失去预期存储节省。
+
+稠密实现仍要为每个“查询头—查询—键”组合形成分数：
+
+$$
+S_{\mathrm{dense}}=HT^2.
+$$
+
+本例分配100个分数条目，尽管因果掩码只允许60个。MQA没有从查询与键的计算中消除查询头因子。解码的主要收益涉及KV内存搬运，逻辑缓存缩小四倍，不等于端到端必然快四倍。Shazeer的分析有明确简化假设，硬件、批量和内核实现都会影响结果。
+
+<h2 id="implementation">验证共享，不复制存储状态</h2>
+
+NumPy实现的查询形状为`H,T,d`，键为`T,d`，值为`T,d`；张量收缩让每个头读取相同键值。它使用稳定行softmax与因果掩码，不下载外部模型或数据。
+
+```python
+"""Original shared-KV attention; broadcasting is mathematical, not physical cache duplication."""
+import json
+import numpy as np
+
+
+def attention(q, k, v):
+    if q.ndim != 3 or k.ndim != 2 or v.ndim != 2 or q.shape[-1] != k.shape[-1] or len(k) != len(v):
+        raise ValueError('Expected Q[H,T,d], K[S,d], V[S,v]')
+    if q.shape[1] != len(k) or len(k) == 0:
+        raise ValueError('This example uses equal nonempty causal lengths')
+    scores = np.einsum('htd,sd->hts', q, k)/np.sqrt(k.shape[-1])
+    scores = np.where(np.tril(np.ones((len(k),len(k)),dtype=bool)), scores, -np.inf)
+    p = np.exp(scores-scores.max(axis=-1,keepdims=True))
+    p /= p.sum(axis=-1,keepdims=True)
+    return np.einsum('hts,sv->htv',p,v), p
+
+
+def example():
+    rng = np.random.default_rng(23)
+    x = rng.normal(size=(5,4))
+    wq = rng.normal(scale=.5,size=(4,4,2))
+    wk, wv = rng.normal(scale=.5,size=(2,4,2))
+    return np.einsum('td,hdk->htk',x,wq), x@wk, x@wv
+
+
+def main():
+    q,k,v=example();out,p=attention(q,k,v)
+    print(json.dumps(dict(heads=4,kv_heads=1,weights_last=p[:,-1].tolist(),
+                         outputs_last=out[:,-1].tolist(),
+                         cache_elements_shared=k.size+v.size,
+                         cache_elements_expanded=4*(k.size+v.size),
+                         head_weight_difference=float(np.max(abs(p[0]-p[1]))),
+                         pair_scores=q.shape[0]*len(k)*len(k))))
+
+
+if __name__ == '__main__':
+    main()
+```
+
+种子23下，各头最后一个位置的权重向量不同；跨全部位置，头零和头一的最大权重差约0.419813。存储的KV仍完全相同，因为本来就只有一份。在第一个位置，每个头都只允许看一个键，因此权重都是一，输出都等于第一个值向量。
+
+独立测试用遍历头、位置、键和坐标的标量循环重算结果；还把共享KV显式重复为四个相同头，作为另一个参照。这些检查验证了张量轴的解释，不能证明把已训练模型的独立KV投影换掉后，输出仍会保持。
+
+这个稠密教学实现的注意力算术约为$HT^2d$，未计投影；存储二次规模的分数和权重，以及线性的共享KV。内存高效注意力内核可单独处理二次中间量问题，见[FlashAttention](/zh/wiki/flash-attention/)。
+
+<h2 id="limitations">少存缓存，也约束了模型</h2>
+
+独立头能学习不同的键和值子空间，MQA把这些子空间绑定。不同查询仍可产生不同分布，却不能恢复任意独立KV投影。共享方式改变参数化，也可能改变任务质量。
+
+[GQA论文][gqa]讨论把多头检查点转换后，继续预训练使模型适应，并明确把转换与后续训练分成两步。取旧KV投影的均值不是恒等变换，仅凭形状正确不能证明转换成功。
+
+示例仅计算随机固定投影的前向结果，没有训练、解码吞吐测试或语言基准；也未测试交叉注意力、不等长查询与键、张量并行复制或注意力dropout。函数有意拒绝不等长因果输入，避免掩码约定不清。
+
+<h2 id="exercises">跟着维度走</h2>
+
+1. 八个查询头、100位置、宽度16时，每层每序列共享KV有多少标量？<strong>答案：</strong>3,200个。同样维度下独立存储的MHA键值有25,600个。两种计数都不含查询和输出投影。
+2. 共享$K,V$的两个头为何能分配不同权重？<strong>答案：</strong>查询向量可不同，与各共享键的点积随之不同，softmax归一化的是不同分数行。
+3. 如果所有查询头也完全相同呢？<strong>答案：</strong>同掩码、同共享KV下，分数、权重和各头输出相同。后续输出投影可以混合这些副本，但注意力头本身没有增加不同信息。
+4. 与展开参照相等，能证明任意MHA检查点无须训练就能换成MQA吗？<strong>答案：</strong>不能。参照重复的是同一套KV，一般检查点却有多套不同KV。绑定参数时相等，不等于改变未绑定参数后仍相等。
+
+<h2 id="research">MQA是共享选择的一个端点</h2>
+
+Shazeer在2019年提出保留查询头、共享KV，动机是增量解码的内存带宽。本篇没有把其初版伪代码当作可执行代码，而是按计算定义原创实现。后来的GQA论文提供中间共享方式，以及在具体实验条件下的转换加继续预训练流程。
+
+接着看[GQA](/zh/wiki/grouped-query-attention/)，把一组KV改为多组。始终分清三种比较：固定参数下的数学输出，训练后的语言模型质量，以及指定工作负载下的服务速度。
+
+[mqa]: https://arxiv.org/pdf/1911.02150v1
+[gqa]: https://aclanthology.org/2023.emnlp-main.298.pdf

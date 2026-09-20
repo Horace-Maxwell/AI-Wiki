@@ -1,3 +1,11 @@
+# 013b六题已出版；续写013c解码四题
+
+累计609主题/1218正文、532Python+1Prolog、1429Sources，第13批9/50。见[出版验收](../../docs/research/013-context-attention-publication.md)。84正式候选、最终4629算法、158类型文件、6完整双语E2E通过；实看18最终页面图，36冻结payload与旧内容保全。禁止重跑013b的configure/assemble/integrate/prepare/publish覆盖现有证据。
+
+下一组speculative-decoding、sampling-temperature、top-k-top-p、decoding-constraints见[intake-013c.md](intake-013c.md)。六原论文、三个截点前固定GitHub README/许可已缓存；仍只是发现/下载与方法位置检索，尚待限定核读、原创程序和双语写作。私有备份准确SHA在提交后核对，CI空列表不得称成功。预览4323/PID21614复用，最终静态E2E独占4325。仍缺391主题、200实质导读及配套深化与整版验收。
+
+---
+
 # 013b图文稿已检查，下一步正式出版
 
 六题context-windows、long-context、kv-cache、multiquery-attention、grouped-query-attention、flash-attention已完成12完整双语稿、37公式对、24解释习题、24计算SVG。72联合检查、36图浏览器组合通过，12张最终选定图全部直接查看。见[source-evidence-013b-integrated.md](source-evidence-013b-integrated.md)及checkpoint-013b-integrated.json。
