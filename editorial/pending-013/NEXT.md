@@ -1,3 +1,11 @@
+# 013a已出版；续写013b六题
+
+累计603主题/1206正文，第13批3/50；以coverage与[验收](../../docs/research/013-training-data-publication.md)为准。013a47候选、最终4545算法及3双语E2E通过，旧文件和18冻结payload保全；禁止重跑其publication/assemble/integrate。
+
+下一组见[intake-013b.md](intake-013b.md)：context-windows、long-context、kv-cache、multiquery-attention、grouped-query-attention、flash-attention。六论文/三个作者仓库固定版本已缓存；方法阅读与程序、正文需分别留证。仍缺397主题、200实质导读及配套深化。预览4323复用，静态验收4325。
+
+---
+
 # 第十三批续做入口：训练预算与数据三题
 
 当前应以`docs/coverage.json`、`docs/PROGRESS.md`和第十二批最终验收为准。首组三题compute-optimal-training、data-mixtures、data-deduplication，见[intake-013a.md](intake-013a.md)。随后按`docs/batches/013.json`推进其余47题。

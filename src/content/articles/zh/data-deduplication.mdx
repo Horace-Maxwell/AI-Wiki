@@ -1,0 +1,235 @@
+---
+{"topic": "data-deduplication", "locale": "zh", "title": "训练数据去重：匹配之后，还要决定删什么", "description": "实现可审计的小型去重流程，检查哈希碰撞、候选召回、图中链条与数据划分优先级。", "kind": "engineering", "level": "intermediate", "sources": ["training-dedup-acl2022", "training-dedup-privacy-icml2022"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author read Lee ACL2022 sections4–5/PDF3–5 and Kandpal ICML2022 PDF3/6 plus selected section6 text. Seven paired equations and four explained exercises. Original seven-record pipeline, forced hash collision, all-permutation MinHash identity, candidate verification/all-pairs audit, nontransitive chain and validation-first representative. Engineering article; no corpus-scale replication or formal privacy guarantee.", "reviewRecord": "data-deduplication"}
+---
+
+<h2 id="intuition">A像B，B像C，就必须删除C吗？</h2>
+
+设三篇教学文档的词集合分别是`a b c`、`a b c d`、`b c d`。第一、第二篇共享四种词中的三种，第二、第三篇也是如此；第一、第三篇却只共享四种词中的两种。相似阈值0.75时，前两对匹配，两个端点不匹配。
+
+连通分量策略仍会把三篇放入一组。每组只保留一份时，可能删除与幸存代表不直接匹配的文档。这是分组策略的结果，不是相似度算错。
+
+训练数据去重需要这些决定：什么算重复、以什么为单位、保留哪一份？重复文档可能让某些内容获得过高权重，不同文档内部仍可能共享长段落，训练与测试重叠还会误导评估。[Lee等人][lee]区分精确重复子串与近重复文档，并为它们设计不同方法。“给文件做哈希，只留一份”是有用的非AI基线，但只解决其中一种问题。
+
+<figure data-generative-figure="data-deduplication">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/data-deduplication/zh-mobile.svg" />
+    <img src="/examples/generative/data-deduplication/zh.svg" alt="候选概率、直接相似度与连通分量删除，是三种不同的判断。" width="640" height="1202.0" loading="lazy" />
+  </picture>
+  <figcaption>候选概率、直接相似度与连通分量删除，是三种不同的判断。</figcaption>
+</figure>
+
+<h2 id="theory">候选生成与删除决定分开做</h2>
+
+先声明表示$C(x)$。恒等表示保留原文，另一种策略可能折叠大小写和多余空白。该表示下的精确相等为
+
+$$
+x\equiv_C y\quad\Longleftrightarrow\quad C(x)=C(y).
+$$
+
+哈希可以把可能相等的表示放到同一桶；若要求碰撞不能合并不同记录，就仍须核对相等。实现会在桶内检查文本。可选正规化采用Python大小写折叠与空白拆分再拼接，不是Unicode NFKC，也不是语义等价判断。它可能把`US`与`us`合并，因此需要解释为什么选这种规则。
+
+近重复候选可先把文档切成词$t_1,\ldots,t_m$，再构造连续$n$元组集合，也称shingle集合：
+
+$$
+S_n(x)=\{(t_i,\ldots,t_{i+n-1}):1\le i\le m-n+1\}.
+$$
+
+集合忽略重复次数；$n=1$时，还完全忽略词序。Jaccard相似度用交集大小除以并集大小：
+
+$$
+J(A,B)=\frac{|A\cap B|}{|A\cup B|}.
+$$
+
+代码明确约定两个空集合相似度为1，但在MinHash阶段拒绝空集合。文档比所选片段宽度还短时，需要额外策略；悄悄把它们都当成可互换文本，会丢掉信息。
+
+对shingle全集施加均匀随机排列$\pi$，集合内排名最小的元素定义MinHash值。非空集合满足
+
+$$
+h_\pi(A)=\min_{a\in A}\pi(a),\qquad
+\Pr[h_\pi(A)=h_\pi(B)]=J(A,B).
+$$
+
+原因是，在均匀排列下，$A\cup B$中最先出现的元素等可能地来自任一并集元素。两边最小值相同，当且仅当这个元素在交集中。用$K$个独立排列重复，可得估计
+
+$$
+\widehat J(A,B)=\frac1K\sum_{j=1}^{K}\mathbf1\{h_{\pi_j}(A)=h_{\pi_j}(B)\}.
+$$
+
+它存在抽样误差。教学代码确实打乱有限全集，便于检查假设，却不适合巨大语料。生产哈希族近似这种排列行为，还需要自己的碰撞与实现分析。
+
+局部敏感哈希可以把签名分成$b$段，每段$r$行，只要一整段相等就提出候选。在独立排列模型下，相似度为$s$的文档对成为候选的概率为
+
+$$
+P_{\mathrm{candidate}}(s)=1-(1-s^r)^b.
+$$
+
+20段、每段6行时，$s=0.75$对应概率约0.980154，$s=0.5$则约0.270187。候选生成不是硬阈值，也不保证召回。流程必须用实际相似规则验证候选，仍可能漏掉从未被提出的高于阈值文档对。
+
+教学流程用精确Jaccard、阈值0.75作验证。[Lee等人][lee]的生产设计不同：MinHash提出候选后，用编辑相似度过滤，另设后缀数组的子串去重。不能把论文的具体配置与本篇故意缩小的单词元例子混用。
+
+最后，把已验证文档对连成图。开头反例满足
+
+$$
+J(A,B)=0.75,\qquad J(B,C)=0.75,\qquad J(A,C)=0.5.
+$$
+
+连通分量对两两关系取传递闭包。如果改为让新文档只与已保留代表比较，则采用不同取舍，而且可能依赖处理顺序。两种策略都不能未经检查就等同于“每份被删文档都直接匹配幸存者”。
+
+<h2 id="implementation">七篇文档，一条审计链</h2>
+
+完整程序只用Python3.12标准库，包含七条原创记录：三条形成相似链，一条精确复制，一条只改变空格，一条是验证副本，另一条是无关教学文本。没有真实个人数据或互联网语料。输出包含精确分组、正规化分组、MinHash候选、验证结果、连通分量和最终保留映射。
+
+```python
+"""Original tiny deduplication pipeline with inspectable candidate/decision stages."""
+from collections import defaultdict
+import hashlib
+import itertools
+import json
+import random
+
+
+def canonical(text):
+    return ' '.join(text.casefold().split())
+
+
+def exact_groups(documents, normalize=False, digest=None):
+    digest=digest or (lambda text:hashlib.sha256(text.encode('utf-8')).digest())
+    buckets=defaultdict(list)
+    for ident,text in sorted(documents.items()):
+        value=canonical(text) if normalize else text
+        # A hash match only chooses a bucket; equality is checked independently.
+        groups=buckets[digest(value)]
+        match=next((g for g in groups if g['text']==value),None)
+        if match is None:
+            match=dict(text=value,ids=[]);groups.append(match)
+        match['ids'].append(ident)
+    return sorted([g['ids'] for groups in buckets.values() for g in groups])
+
+
+def shingles(text,n=1):
+    if not isinstance(n,int) or n<1:
+        raise ValueError("Positive shingle width required")
+    tokens=canonical(text).split()
+    return {tuple(tokens[i:i+n]) for i in range(len(tokens)-n+1)}
+
+
+def jaccard(a,b):
+    union=a|b
+    return len(a&b)/len(union) if union else 1.
+
+
+def signatures(sets,count=120,seed=13):
+    if not sets or any(not s for s in sets.values()) or not isinstance(count,int) or count<1:
+        raise ValueError("Nonempty shingle sets and positive signature length required")
+    universe=sorted(set().union(*sets.values()));rng=random.Random(seed)
+    signatures={key:[] for key in sets}
+    for _ in range(count):
+        order=universe.copy();rng.shuffle(order);rank={x:i for i,x in enumerate(order)}
+        for key,values in sets.items():signatures[key].append(min(rank[x] for x in values))
+    return signatures
+
+
+def candidates(sig,bands=20):
+    lengths={len(x) for x in sig.values()}
+    if len(lengths)!=1 or not isinstance(bands,int) or bands<1:
+        raise ValueError("Equal-length signatures and positive bands required")
+    size=next(iter(lengths))
+    if size==0 or size%bands:
+        raise ValueError("Signature length must divide into equal bands")
+    rows=size//bands;out=set()
+    for band in range(bands):
+        buckets=defaultdict(list)
+        for key,values in sorted(sig.items()):buckets[tuple(values[band*rows:(band+1)*rows])].append(key)
+        for keys in buckets.values():out.update(itertools.combinations(keys,2))
+    return out
+
+
+def components(ids,edges):
+    neighbors={x:set() for x in ids}
+    for a,b in edges:
+        if a not in neighbors or b not in neighbors:raise ValueError("Unknown document ID")
+        neighbors[a].add(b);neighbors[b].add(a)
+    unseen=set(ids);out=[]
+    while unseen:
+        root=min(unseen);unseen.remove(root);todo=[root];group=[]
+        while todo:
+            current=todo.pop();group.append(current)
+            for other in sorted(neighbors[current]&unseen):unseen.remove(other);todo.append(other)
+        out.append(sorted(group))
+    return sorted(out)
+
+
+def choose_representatives(groups,splits):
+    # A declared policy: protect a validation representative, otherwise lowest ID.
+    if set(splits.values())-{'train','valid'}:raise ValueError("Unknown split")
+    kept=[];removed={}
+    for group in groups:
+        winner=min(group,key=lambda x:(splits[x]!='valid',x));kept.append(winner)
+        removed.update({x:winner for x in group if x!=winner})
+    return sorted(kept),removed
+
+
+def demo():
+    docs={'a':'alpha beta gamma','b':'alpha beta gamma delta','c':'beta gamma delta',
+          'copy':'alpha beta gamma','spaces':'alpha  beta gamma',
+          'valid':'alpha beta gamma','unique':'an unrelated teaching note'}
+    splits={x:('valid' if x=='valid' else 'train') for x in docs}
+    sets={key:shingles(text) for key,text in docs.items()}
+    sig=signatures(sets);proposed=candidates(sig)
+    scores={f'{a}|{b}':jaccard(sets[a],sets[b]) for a,b in itertools.combinations(sorted(docs),2)}
+    truth={(a,b) for a,b in itertools.combinations(sorted(docs),2) if jaccard(sets[a],sets[b])>=.75}
+    verified={(a,b) for a,b in proposed if jaccard(sets[a],sets[b])>=.75}
+    clusters=components(docs,verified);kept,removed=choose_representatives(clusters,splits)
+    return dict(documents=docs,splits=splits,exact=exact_groups(docs),normalized_exact=exact_groups(docs,True),
+                similarities=scores,candidates=[list(x) for x in sorted(proposed)],
+                verified=[list(x) for x in sorted(verified)],missed=[list(x) for x in sorted(truth-verified)],
+                clusters=clusters,kept=kept,removed=removed,
+                chain=[scores['a|b'],scores['b|c'],scores['a|c']],
+                candidate_probabilities={str(s):1-(1-s**6)**20 for s in [.5,.75,1.]},
+                minhash_ab=sum(x==y for x,y in zip(sig['a'],sig['b']))/len(sig['a']))
+
+
+if __name__=='__main__':
+    print(json.dumps(demo(),indent=2))
+```
+
+原文相等得到五组；折叠大小写并正规化空白后得到四组，因为额外空格记录并入精确副本。近重复阶段用120个排列、种子13。本次小样本提出十一对候选，十一对都通过验证，未漏掉独立全对比较中超过阈值的任何一对。这只是一次很小语料的实际结果，不保证MinHash拥有完美召回。
+
+最终策略保留`valid`和`unique`。它把`c`删除并指向代表`valid`，尽管二者直接相似度只有0.5。审计映射记录代表，图中的边则说明理由是经由其他文档连接。这正是前述激进的链条效果。
+
+验证集优先是一项明确选择，借鉴了[Lee等人][lee]所述划分优先级，不是所有数据集通用规则。如果必须保留可信评估集，就删除训练侧重叠材料；若自己构造新划分，可以先对关联记录分组，再按组划分以减少泄漏。不要悄悄改动基准测试集，也不要用测试答案调相似阈值。
+
+设文档数为$M$、文本总长$L$、所存集合的shingle总数为$H$、全集大小$U$、排列数$K$。普通哈希在碰撞核验前，预期工作约为$O(L)$；显式排列实现需要$O(K(U+H))$工作，存储$O(KM+U+H)$数据。候选桶最坏仍可能产生$O(M^2)$对；验证成本取决于实际集合比较，连通分量成本为$O(M+|E|)$。透明实现是小数据基线，不替代外存或分布式语料工具。
+
+<h2 id="limitations">去重，不是清洁或隐私证明</h2>
+
+整篇相等会漏掉不同文档中的共享段落。Shingle集合可能把模板重叠误当成意义相同，大小写折叠也会抹掉有用区别。重复引用可能合理；只有一份的敏感记录也可能有害。记录为什么删除，并抽查被删与被保留记录中的代表样本。
+
+[Kandpal等人][privacy]在所研究的语言模型中报告了去重后记忆文本生成减少。评估针对特定重复定义、模型和攻击指标。删除重复数据不提供形式化隐私保证，也不证明任何训练记录都无法恢复。作者还区分精确恢复与更广的近似、语义重复。
+
+扩展到大语料前，应版本化正规化、片段宽度、签名构造、分段设置、相似阈值、代表选择和划分规则。保留稳定ID与删除理由。在可管理的审计子集上，用精确比较测候选召回；除了删除文档数，还统计删除词元量，并检查小语种或小域是否被不成比例地删除。这些问题都不同于“脚本是否跑完”。
+
+<h2 id="exercises">接受删除之前，先核理由</h2>
+
+1. 两篇文档哈希相同，删除一份就一定安全吗？
+
+<strong>答案：</strong>不一定。哈希匹配只是选桶，碰撞可能把不同值放到一起。删除前应比较已声明的正规化表示。检查故意让所有文档进入同一个哈希桶，仍然将不同文本分开。
+
+2. 对集合`abc`、`abcd`、`bcd`计算三对Jaccard。0.75阈值的连通分量策略会怎样分组？
+
+<strong>答案：</strong>分别为0.75、0.75、0.5，两条接受的边连通三个顶点。每个分量只留一份，可能删除与代表直接比较时达不到阈值的端点。
+
+3. MinHash候选有一段完全匹配，能否跳过精确验证？
+
+<strong>答案：</strong>不能。即使相似度仅0.5，在本例分段概率模型下成为候选的概率仍约0.270187。候选生成在召回与成本之间取舍，最终相似判定另做；验证也无法恢复此前漏掉的高于阈值文档对。
+
+4. 七篇删掉五篇，剩余语料没有检测到近重复，是否证明隐私安全或模型质量改善？
+
+<strong>答案：</strong>都没有。它只确定特定检测器和保留策略在七条合成记录上的结果。隐私需要自己的威胁模型与证据，模型质量需要训练评估；链条删除还说明为什么必须审计被删内容。
+
+<h2 id="research">重复的定义应与结果放在一起</h2>
+
+[Lee等人][lee]第4—5节支持子串与文档去重的区别、候选和过滤分工、图分组及划分优先级。[Kandpal等人][privacy]的重复定义讨论与第5节，将指定去重流程和实测记忆风险联系起来。本篇检查原创小流程并用全对比较审计，不复现大语料实验。回到[数据混合](/zh/wiki/data-mixtures/)，可以继续计算删除操作怎样改变有效训练比例。
+
+[lee]: https://aclanthology.org/2022.acl-long.577.pdf
+[privacy]: https://proceedings.mlr.press/v162/kandpal22a/kandpal22a.pdf

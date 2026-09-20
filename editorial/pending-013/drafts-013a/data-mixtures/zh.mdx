@@ -1,0 +1,212 @@
+---
+{"topic": "data-mixtures", "locale": "zh", "title": "数据混合：下一次更新该看哪些例子？", "description": "区分文档与词元份额，训练双域模型，对比按原始损失与参考差值重加权。", "kind": "concept", "level": "advanced", "sources": ["training-doremi-neurips2023", "pretraining-gpt3-neurips2020"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">一半文档，不等于一半词元</h2>
+
+假设从两个域各抽一半文档，第一个域的文档平均一个词元，第二个域平均八个。抽取足够多次后，第二个域会贡献约八分之九的词元，尽管两边文档数各占一半。“50—50混合”没有说清数的是什么，就还不是完整定义。
+
+预训练数据会混合长度、重复率、词汇和难度不同的来源。[GPT-3论文][gpt3]的2.2节描述了向过滤后的网页语料加入参考语料，并在数据集内部及跨数据集去重。这是人为构造训练混合的具体例子，不证明某一组比例适合所有模型。
+
+接下来才是哪些域值得多训练。高损失可能意味着仍有可学的内容，也可能意味着本来就难以预测。[DoReMi][doremi]用参考模型提供比较基准，关注代理模型相对参考的损失，而非简单把更多权重给原始损失最大的域。
+
+<figure data-generative-figure="data-mixtures">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/data-mixtures/zh-mobile.svg" />
+    <img src="/examples/generative/data-mixtures/zh.svg" alt="先逐词元截断再汇总会反转本例域排序；学到的混合仍保留可测的取舍。" width="640" height="1168.0" loading="lazy" />
+  </picture>
+  <figcaption>先逐词元截断再汇总会反转本例域排序；学到的混合仍保留可测的取舍。</figcaption>
+</figure>
+
+<h2 id="theory">抽样、优化与评估可以采用不同权重</h2>
+
+设$P_i$为一个域的分布，非负权重$w_i$总和为1。混合先选择域，再从该域抽一个例子：
+
+$$
+P_w(x)=\sum_{i=1}^{k}w_iP_i(x),\qquad w_i\ge0,\quad\sum_iw_i=1.
+$$
+
+若抽样单位是文档，平均词元长度为$\mu_i$，独立重复抽取时的长期词元份额为
+
+$$
+\tau_i=\frac{w_i\mu_i}{\sum_j w_j\mu_j}.
+$$
+
+换算假设平均长度有限且为正，并且抽中的文档会完整处理。定长分块、打包、截断、丢弃不完整批次，都可能改变关系。直接按词元块定义的混合，需要另行计数。
+
+若每个域的平均逐词元损失为$\ell_i(\theta)$，加权目标可写成
+
+$$
+L_w(\theta)=\sum_i w_i\ell_i(\theta).
+$$
+
+这里权重作用于已经按词元归一化的域损失，并不自动等于前一式中的文档抽样概率。下方训练程序采用两个单词元域的精确总体损失，因此没有这个歧义。
+
+两个域生成二元标签的概率分别为$p_1=0.9$、$p_2=0.5$。一个共享标量logit $z$对两域都预测$q=\operatorname{sigmoid}(z)$，无法同时表示两个目标概率。对加权伯努利交叉熵求导，得到
+
+$$
+\frac{\partial L_w}{\partial z}=q-\sum_iw_ip_i,\qquad q^*=\sum_iw_ip_i.
+$$
+
+这个闭式解是实际梯度更新的解析基线。均匀权重对应$q^*=0.7$。改变混合会改变最佳共享预测，不会凭空给单参数模型增加第二个参数。
+
+参考调整还要仔细区分。设域$i$有$T_i$个词元，$\ell_{\theta,t}$和$\ell_{\mathrm{ref},t}$分别为词元$t$的代理、参考损失。平均超额损失与逐词元截断后的平均为
+
+$$
+e_i=\frac1{T_i}\sum_{t\in i}(\ell_{\theta,t}-\ell_{\mathrm{ref},t}),\qquad
+\widetilde e_i=\frac1{T_i}\sum_{t\in i}\max(\ell_{\theta,t}-\ell_{\mathrm{ref},t},0).
+$$
+
+二者未必给域排出相同顺序。DoReMi式1定义平均超额损失的极小极大目标，算法1则在更新域权重的分数中，先逐词元截断，再汇总。先求平均后截断会改变算法。[论文][doremi]明确解释了这个实现细节。
+
+指数梯度上升提高高分域的权重，再混入少量均匀分布，避免覆盖消失：
+
+$$
+w_i^{(t)}=(1-c)\frac{w_i^{(t-1)}\exp(\eta\widetilde e_i^{(t)})}{\sum_jw_j^{(t-1)}\exp(\eta\widetilde e_j^{(t)})}+\frac{c}{k}.
+$$
+
+$\eta\ge0$是权重步长，$c\in[0,1]$是平滑权重。随后用当前域权重更新代理模型。在教学例子中，模型梯度仍是前述加权交叉熵梯度，因为固定参考损失的导数为零；没有把截断分数当作代理的替代损失再求导。
+
+DoReMi为之后的主模型训练返回时间平均域权重：
+
+$$
+\overline w=\frac1T\sum_{t=1}^{T}w^{(t)}.
+$$
+
+它不一定等于最后一步的权重。原方法先训练小参考模型，再用小代理调权，最后按所得混合训练更大的主模型。教学实验用已知合成域概率替代参考模型，并重新训练相同的小模型容量，因此不能证明向更大模型迁移有效。
+
+<h2 id="implementation">看取舍怎样在两个域之间移动</h2>
+
+使用Python3.12与NumPy1.26.4运行。程序对两个伯努利标签求精确期望，不随机抽取文本。比较固定均匀混合，以及按原始损失或逐词元截断参考超额损失做1,000次重加权。权重步长0.4、平滑0.01、模型步长0.15都是教学选择，不是论文超参数。
+
+```python
+"""Exact two-domain Bernoulli teaching problem; not a DoReMi replication."""
+import json
+import math
+import numpy as np
+
+TARGETS=np.array([.9,.5])
+
+
+def normalized(weights):
+    w=np.asarray(weights,float)
+    if w.shape!=(2,) or not np.all(np.isfinite(w)) or np.any(w<0) or w.sum()<=0:
+        raise ValueError("Need two finite nonnegative weights with positive sum")
+    return w/w.sum()
+
+
+def sigmoid(w):
+    return float(np.exp(-np.logaddexp(0.,-w)))
+
+
+def domain_losses(w):
+    return np.logaddexp(0.,w)-TARGETS*w
+
+
+def clipped_excess(w):
+    # Known synthetic domain oracles replace the paper's trained reference model.
+    one=np.logaddexp(0.,-w)+np.log(TARGETS)
+    zero=np.logaddexp(0.,w)+np.log1p(-TARGETS)
+    return TARGETS*np.maximum(one,0)+(1-TARGETS)*np.maximum(zero,0)
+
+
+def update_weights(weights, scores, eta=.4, smoothing=.01):
+    weights=normalized(weights);scores=np.asarray(scores,float)
+    if scores.shape!=(2,) or not np.all(np.isfinite(scores)) or np.any(scores<0):
+        raise ValueError("Need two nonnegative finite scores")
+    if not math.isfinite(eta) or eta<0 or not 0<=smoothing<=1:
+        raise ValueError("Invalid step or smoothing")
+    active=weights>0
+    logits=np.full(2,-np.inf)
+    logits[active]=np.log(weights[active])+eta*(scores[active]-scores[active].max())
+    new=np.exp(logits-logits.max());new/=new.sum()
+    return (1-smoothing)*new+smoothing/2
+
+
+def fit_fixed(weights,steps=1000):
+    weights=normalized(weights);w=0.
+    for _ in range(steps):
+        w-=.15*float(weights@(sigmoid(w)-TARGETS))
+    return dict(q=sigmoid(w),losses=domain_losses(w).tolist(),
+                known_optimum=float(weights@TARGETS))
+
+
+def tune(mode='excess',steps=1000):
+    if mode not in {'raw','excess'} or not isinstance(steps,int) or steps<=0:
+        raise ValueError("Choose raw/excess and a positive step count")
+    weights=np.array([.5,.5]);total=np.zeros(2);w=0.;trace=[]
+    for t in range(steps):
+        scores=clipped_excess(w) if mode=='excess' else domain_losses(w)
+        weights=update_weights(weights,scores)
+        total+=weights
+        w-=.15*float(weights@(sigmoid(w)-TARGETS))
+        if t%100==0 or t==steps-1:
+            trace.append(dict(step=t+1,q=sigmoid(w),weight=weights.tolist(),scores=scores.tolist()))
+    average=total/steps
+    return dict(average=average.tolist(),last=weights.tolist(),trace=trace,
+                fresh_model=fit_fixed(average))
+
+
+def token_shares(domain_weights,mean_lengths):
+    weights=normalized(domain_weights);lengths=np.asarray(mean_lengths,float)
+    if lengths.shape!=(2,) or not np.all(np.isfinite(lengths)) or np.any(lengths<=0):
+        raise ValueError("Positive finite mean document lengths required")
+    weighted=weights*lengths
+    return (weighted/weighted.sum()).tolist()
+
+
+def demo():
+    w=math.log(.7/.3)
+    entropy=-(TARGETS*np.log(TARGETS)+(1-TARGETS)*np.log1p(-TARGETS))
+    return dict(targets=TARGETS.tolist(),entropy=entropy.tolist(),
+                uniform=fit_fixed([.5,.5]),raw=tune('raw'),excess=tune('excess'),
+                token_shares=token_shares([.5,.5],[1.,8.]),
+                at_q_point7=dict(raw=domain_losses(w).tolist(),
+                                mean_excess=(domain_losses(w)-entropy).tolist(),
+                                clipped_token_excess=clipped_excess(w).tolist()))
+
+
+if __name__=='__main__':
+    print(json.dumps(demo(),indent=2))
+```
+
+预测$q=0.7$时，两个域的原始损失约0.441405、0.780324，第二个较大。减去各域的真实熵后，平均超额约0.116322、0.087177，变成第一个较大。逐词元截断后再求平均，则约0.226183、0.255413，顺序再次反转。一个`max`放在哪里，会改变权重更新信号。
+
+原始损失过程给第一个域约0.137943的平均权重，按此混合重训的模型预测约0.555177。参考调整过程给第一个域约0.488451的平均权重，预测约0.695381。后者两域损失约0.445836、0.775994；原始损失权重下则为0.610629、0.699274。第一个域改善，第二个域变差。均匀解析基线仍有竞争力，在等权平均上还略优于参考调整结果。本实验没有给自适应方法颁发普遍胜利。
+
+代码在当前正权重支持集上做对数域更新。边界检查用权重`[1,0]`、分数`[0,10000]`，保证平滑恢复正覆盖之前，数值下溢不会破坏更新。独立有限差分验证模型梯度，手算检查指数权重比，固定混合训练则与闭式最优解对照。
+
+在这个小模型里，$k$个域、$T$次总体更新需要$O(Tk)$级标量域运算。保留轨迹的空间随快照数增加；不保存轨迹时，更新工作内存为$O(k)$。真实语言模型的前后向、参考分数计算、数据加载及参考/代理训练，才是相应系统中的主要成本。
+
+<h2 id="limitations">权重是一项策略，不是质量标签</h2>
+
+某个域权重较低，可能因为代理已经学得不错、因为它固有不确定性高，也可能因为参考模型很差，几种解释不能混用。参考模型失配会扭曲表观学习空间；域平均值也可能掩盖受损子群体。
+
+比较训练混合时，保持评估混合固定，除总体结果外还报告各域结果。否则，只改测试权重，就能在预测完全不变时制造成绩提升。过采样小域会增加重复暴露，不会创造独立新数据。审计有效暴露前应去重；除非明确作为开发集使用，不应把留出评估文本用于调混合。
+
+教学模型故意只用一个共享logit限制容量。若模型可按域使用不同参数，就能分别表示两个概率，取舍也会改变。DoReMi向更大模型迁移是原论文中的经验问题，不是这个标量计算证明的结论。加入自适应调权前，应先比较基于明确需求的固定混合及其留出集参数扫描。
+
+<h2 id="exercises">先说分母，再选权重</h2>
+
+1. 两域按文档各抽一半，平均长度为1和8，预期词元份额是多少？
+
+<strong>答案：</strong>预期词元量为0.5与4，总计4.5，因此份额为$1/9$和$8/9$。在这种抽样策略下，相等文档概率不等于相等词元暴露。
+
+2. 标签概率0.9和0.5、混合权重0.8和0.2时，最佳共享预测是多少？
+
+<strong>答案：</strong>$q^*=0.8\times0.9+0.2\times0.5=0.82$，加权梯度在这里为零。它不是任一域的真实概率，因为共享参数需要折中。
+
+3. 为什么逐词元截断后求平均，会不同于先求平均超额再截断？
+
+<strong>答案：</strong>平均中正负词元差值会抵消；逐词元截断先去掉了负项。本例$q=0.7$时，两种计算甚至反转域排序，不能不改程序含义就互相替代。
+
+4. 自适应混合改善一个域、损害另一个域，报告应该展示什么？
+
+<strong>答案：</strong>展示两域结果、固定评估权重、均匀或需求驱动的基线，以及学习权重的成本。单个平均值可能隐藏取舍；标量代理不能证明更大主模型会受益。
+
+<h2 id="research">把混合配方当成实验选择</h2>
+
+[DoReMi][doremi]第2节和算法1支持参考/代理/主模型流程、截断细节、平滑指数更新与平均权重。[GPT-3][gpt3]第2.2节给出多来源混合与去重的实例，不用于证明本篇合成比例合理。这里没有复现论文基准。继续读[训练数据去重](/zh/wiki/data-deduplication/)，检查表面上的数据暴露是否只是重复内容。
+
+[doremi]: https://proceedings.neurips.cc/paper_files/paper/2023/file/dcba6be91359358c2355cd920da3fcbd-Paper-Conference.pdf
+[gpt3]: https://proceedings.neurips.cc/paper/2020/file/1457c0d6bfcb4967418bfb8ac142f64a-Paper.pdf

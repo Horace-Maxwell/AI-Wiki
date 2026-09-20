@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "compute-optimal-training": ["scaling-laws", "derivatives"],
+  "data-mixtures": ["cross-entropy", "gradient-descent"],
+  "data-deduplication": ["train-test-splits", "data-leakage"],
+
   "tokenizer-bpe": ["tokenization"],
   "sentencepiece": ["tokenization", "tokenizer-bpe"],
   "tokenizer-unigram": ["tokenization", "expectation-maximization"],
@@ -631,6 +635,11 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["compute-optimal-training", "data-mixtures"],
+  ["compute-optimal-training", "model-evaluation"],
+  ["data-mixtures", "data-deduplication"],
+  ["data-deduplication", "privacy-engineering"],
+
   ["tokenizer-bpe", "sentencepiece"],
   ["tokenizer-bpe", "tokenizer-unigram"],
   ["sentencepiece", "tokenizer-unigram"],
