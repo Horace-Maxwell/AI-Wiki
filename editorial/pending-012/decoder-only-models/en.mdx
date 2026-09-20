@@ -1,0 +1,204 @@
+---
+{"topic": "decoder-only-models", "locale": "en", "title": "Decoder-only models: one probability at a time", "description": "Train 19 causal-attention weights, enumerate a normalized joint and verify chunked key/value caching.", "kind": "concept", "level": "advanced", "sources": ["architectures-gpt2-report2019", "methods-gpt2-model-9b63575"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author read GPT-2 report section2/2.3 and fixed model/cache source. Seven paired equations and four explained exercises; original19-parameter causal attention decoder, all parameter finite differences, shifted soft targets, entropy floor,16-sequence probability enumeration and chunked caches. No MLP/norm or natural-language training; a Markov table already solves the synthetic task.", "reviewRecord": "decoder-only-models"}
+---
+
+<h2 id="intuition">Write a distribution one continuation at a time</h2>
+
+After reading “The train will arrive at,” a model can assign probabilities to possible next tokens. Once one token is selected, it becomes part of the context for the following prediction. A decoder-only model repeats this conditional prediction with one causal stack, without a separate encoder stack providing cross-attention states.
+
+The [GPT-2 report][source1] frames language modeling as sequence distribution estimation and discusses tasks expressed through a shared text sequence. Its [released implementation][source2] shows the causal attention, residual blocks and cache conventions. This chapter explains that architecture and tests a small original model. It does not reproduce GPT-2 pretraining. Read [causal masking](/en/catalogue/?q=causal-masking), [positional encoding](/en/catalogue/?q=positional-encoding) and [backpropagation](/en/wiki/backpropagation/) first.
+
+<figure data-generative-figure="decoder-only-models">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/decoder-only-models/en-mobile.svg" />
+    <img src="/examples/generative/decoder-only-models/en.svg" alt="All sixteen probabilities normalize while the trained decoder retains a small fitting error; cached and full computation agree." width="640" height="1044.0" loading="lazy" />
+  </picture>
+  <figcaption>All sixteen probabilities normalize while the trained decoder retains a small fitting error; cached and full computation agree.</figcaption>
+</figure>
+
+<h2 id="theory">The chain rule supplies a normalized joint</h2>
+
+For a fixed-length sequence over a finite vocabulary, define one normalized conditional distribution at each step:
+
+$$
+p_\theta(x_{1:T})=\prod_{t=1}^{T}p_\theta(x_t\mid x_{1:t-1}),\qquad \sum_{x_t}p_\theta(x_t\mid x_{1:t-1})=1.
+$$
+
+Summing over the last token removes the final factor because that conditional sums to one. Repeating this argument removes every factor, leaving total mass one. This property does not depend on good training. A poorly fitted autoregressive model can still define a perfectly normalized distribution. Variable-length generation also needs an end-of-sequence convention; normalization over finite strings additionally depends on termination behavior.
+
+The input at each prediction position must contain only known context. Under teacher forcing, the training inputs are shifted relative to the targets:
+
+$$
+u_1=\mathrm{BOS},\qquad u_t=x_{t-1}\ (t>1),\qquad h_t=F_\theta(u_{1:t},\mathrm{positions}_{1:t}).
+$$
+
+A causal mask permits each position to read its own shifted input and earlier inputs. Training can evaluate all positions together because the target sequence is already known. Sampling cannot obtain an unknown continuation in advance; it feeds generated tokens back into later positions. A prompt is simply an initial context, although particular systems may use additional training objectives or visibility patterns.
+
+To make the calculation inspectable, the program uses width two and one causal attention head. The first input coordinate is a shifted bit represented by minus one or one, with zero for BOS; the second is the absolute position divided by four. Four two-by-two matrices and a binary output head are trained:
+
+$$
+Q=XW_Q,\quad K=XW_K,\quad V=XW_V,\quad A=\operatorname{softmax}_{\mathrm{row}}(QK^\top/\sqrt2+M),\quad Z=AV,\quad H=X+ZW_O,\quad z=Hw+b.
+$$
+
+There are sixteen projection parameters, two readout weights and one bias: nineteen in total. The model has a residual path but no feed-forward sublayer, normalization, learned token embeddings or full vocabulary softmax. Those omissions define a small attention decoder, not a complete Transformer. The [GPT-2 source][source2], for comparison, has pre-normalized residual attention and MLP blocks, learned token/position embeddings and a tied output embedding map.
+
+For a soft binary target y, use a numerically stable logistic cross-entropy. Averaging over B sequences and N positions gives the logit derivative D:
+
+$$
+\mathcal L=\frac1{BN}\sum_{b,t}\big[\log(1+e^{z_{bt}})-y_{bt}z_{bt}\big],\qquad D=\frac{\sigma(z)-Y}{BN}.
+$$
+
+The residual input is fixed in this experiment. The output-head and output-projection derivatives are:
+
+$$
+D_H=Dw^\top,\quad \nabla_w\mathcal L=\sum_{b,t}h_{bt}D_{bt},\quad \nabla_b\mathcal L=\sum_{b,t}D_{bt},\quad \nabla_{W_O}\mathcal L=Z^\top D_H,\quad D_Z=D_HW_O^\top.
+$$
+
+Matrix products that accumulate parameter gradients sum over batch and sequence rows. The attention derivative then follows the row-wise softmax Jacobian:
+
+$$
+D_A=D_ZV^\top,\quad D_V=A^\top D_Z,\quad D_S=A\odot\big(D_A-\operatorname{rowsum}(A\odot D_A)\big),\quad D_Q=D_SK/\sqrt2,\quad D_K=D_S^\top Q/\sqrt2,\quad \nabla_{W_Q}\mathcal L=X^\top D_Q,\quad \nabla_{W_K}\mathcal L=X^\top D_K,\quad \nabla_{W_V}\mathcal L=X^\top D_V.
+$$
+
+Blocked weights are zero, so blocked score derivatives are zero. The implementation checks every one of the nineteen parameter derivatives by centered finite differences at a separate nonzero test point. The equations are an explanation of those calculations, not a substitute for the numerical check.
+
+The artificial target distribution starts with a fair bit, then repeats the preceding bit with probability 0.8. Training enumerates all sixteen length-four binary strings and gives each sequence-position pair equal weight, with the true conditional probability as its soft target. Its minimum conditional loss is:
+
+$$
+\mathcal L^*=\tfrac14\log2+\tfrac34H(0.8),\qquad H(0.8)=-0.8\log0.8-0.2\log0.2,\qquad \mathcal L^*\approx0.54858861.
+$$
+
+A two-state Markov lookup already represents this task exactly. We use attention to inspect a causal architecture and its gradients, not because it is the simplest or fastest solver. Equal weighting of the enumerated contexts is part of the declared training objective; it is not a sampled natural-language corpus.
+
+<h2 id="implementation">Train, enumerate and compare the cache</h2>
+
+Save as `decoder_only_models.py` and run with Python 3 and NumPy. The program trains all nineteen parameters and then performs actual full and cached forward passes.
+
+```python
+"""Original 19-parameter causal attention decoder; no MLP, norm or language data."""
+import itertools
+import json
+import numpy as np
+
+
+def unpack(theta):
+    t=np.asarray(theta,dtype=float)
+    if t.shape!=(19,) or not np.isfinite(t).all():raise ValueError('19 finite parameters required')
+    return [t[i:i+4].reshape(2,2) for i in range(0,16,4)]+[t[16:18],t[18]]
+
+
+def inputs(x):
+    a=np.asarray(x,dtype=float)
+    if a.ndim!=3 or a.shape[2]!=2 or not 1<=a.shape[0]<=128 or not 1<=a.shape[1]<=16 or not np.isfinite(a).all():
+        raise ValueError('finite batch1..128, length1..16, width2 required')
+    return a
+
+
+def probabilities(z):return np.exp(-np.logaddexp(0.,-z))
+
+
+def forward(theta,x):
+    x=inputs(x);wq,wk,wv,wo,w,b=unpack(theta);q=x@wq;k=x@wk;v=x@wv
+    n=x.shape[1];scores=q@k.transpose(0,2,1)/np.sqrt(2);mask=np.arange(n)[None,:]<=np.arange(n)[:,None]
+    scores=np.where(mask,scores,-np.inf);a=np.exp(scores-scores.max(axis=-1,keepdims=True));a/=a.sum(axis=-1,keepdims=True)
+    z=a@v;h=x+z@wo;logits=h@w+b
+    return logits,(x,q,k,v,a,z,h)
+
+
+def objective(theta,x,target):
+    logits,cache=forward(theta,x);y=np.asarray(target,dtype=float)
+    if y.shape!=logits.shape or not np.isfinite(y).all() or np.any((y<0)|(y>1)):raise ValueError('matching soft targets in [0,1] required')
+    x,q,k,v,a,z,h=cache;wq,wk,wv,wo,w,b=unpack(theta);d=(probabilities(logits)-y)/y.size
+    dh=d[...,None]*w;gw=np.einsum('bnd,bn->d',h,d);gb=d.sum();gwo=np.einsum('bni,bnj->ij',z,dh)
+    dz=dh@wo.T;da=dz@v.transpose(0,2,1);dv=a.transpose(0,2,1)@dz
+    ds=a*(da-(da*a).sum(axis=-1,keepdims=True));dq=ds@k/np.sqrt(2);dk=ds.transpose(0,2,1)@q/np.sqrt(2)
+    gradients=[np.einsum('bni,bnj->ij',x,g).ravel() for g in (dq,dk,dv)]+[gwo.ravel(),gw,np.array([gb])]
+    loss=float(np.mean(np.logaddexp(0.,logits)-y*logits))
+    return loss,np.concatenate(gradients)
+
+
+def cached(theta,x,past=None):
+    x=inputs(x);wq,wk,wv,wo,w,b=unpack(theta);q=x@wq;k=x@wk;v=x@wv;offset=0
+    if past is not None:
+        pk,pv=[np.asarray(a,dtype=float) for a in past]
+        if pk.ndim!=3 or pk.shape!=pv.shape or pk.shape[0]!=len(x) or pk.shape[2]!=2 or not 1<=pk.shape[1] or pk.shape[1]+x.shape[1]>16 or not np.isfinite(pk).all() or not np.isfinite(pv).all():
+            raise ValueError('matching finite cache, combined length<=16 required')
+        offset=pk.shape[1];k=np.concatenate([pk,k],axis=1);v=np.concatenate([pv,v],axis=1)
+    mask=np.arange(k.shape[1])[None,:]<=offset+np.arange(x.shape[1])[:,None]
+    scores=np.where(mask,q@k.transpose(0,2,1)/np.sqrt(2),-np.inf);a=np.exp(scores-scores.max(axis=-1,keepdims=True));a/=a.sum(axis=-1,keepdims=True)
+    return (x+(a@v)@wo)@w+b,(k,v)
+
+
+def dataset():
+    bits=np.array(list(itertools.product([0,1],repeat=4)));x=np.zeros((16,4,2));x[:,1:,0]=2*bits[:,:-1]-1;x[:,:,1]=np.arange(4)/4
+    y=np.full((16,4),.5);y[:,1:]=.5+.3*x[:,1:,0]
+    return x,y,bits
+
+
+def train(steps=600):
+    if not isinstance(steps,int) or not 1<=steps<=2000:raise ValueError('bounded positive steps required')
+    x,y,_=dataset();theta=np.random.default_rng(19).normal(0,.1,19);curve=[]
+    for i in range(steps+1):
+        loss,g=objective(theta,x,y)
+        if i%100==0 or i==steps:curve.append([i,loss])
+        if i<steps:theta-=.5*g
+    return theta,curve
+
+
+def demo():
+    x,y,bits=dataset();theta,curve=train();z,_=forward(theta,x);p=probabilities(z);mass=np.prod(np.where(bits==1,p,1-p),axis=1)
+    parts=[];past=None
+    for start,end in [(0,1),(1,3),(3,4)]:
+        zi,past=cached(theta,x[:,start:end],past);parts.append(zi)
+    changed=x.copy();changed[:,2:,0]*=-1;zc,_=forward(theta,changed)
+    floor=.25*np.log(2)+.75*(-.8*np.log(.8)-.2*np.log(.2))
+    return dict(curve=curve,parameters=19,conditional_loss=objective(theta,x,y)[0],optimal_conditional_loss=float(floor),
+                joint_mass=float(mass.sum()),joint_probabilities=mass.tolist(),cached_error=float(np.max(np.abs(np.concatenate(parts,axis=1)-z))),
+                prefix_change=float(np.max(np.abs(z[:,:2]-zc[:,:2]))),
+                maximum_conditional_probability_error=float(np.max(np.abs(p-y))),cache_scalars=int(sum(a.size for a in past)),
+                scope='All16 binary length-four sequences; conditional targets .5 then .8 repeat probability. All19 attention/readout weights trained. No full Transformer or language benchmark.')
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+After 600 full-batch updates, conditional loss is about 0.54859256, slightly above the 0.54858861 optimum. The largest conditional-probability error is about 0.002749. Preserve that nonzero fitting error: a normalized joint is not necessarily the target joint.
+
+Multiplying the trained conditionals for all sixteen strings gives total mass one. The program also processes each input in chunks of lengths one, two and one. Concatenating those cached outputs matches the full logits exactly in this run. Changing input rows two and three leaves earlier logits unchanged.
+
+Caching reuses previously computed keys and values because a causal layer’s old states do not acquire new future information. A new query still attends over all allowed past keys. For one layer, B sequences of cached length P and key/value width d need 2BPd stored numbers. The demonstration stores 256 numbers for B=16, P=4 and d=2. A multilayer model has separate layer caches.
+
+A new token costs order d² for projections plus Pd for attention against a P-token cache, before any additional feed-forward or vocabulary-head costs. Caching avoids projecting and processing the entire prefix again; it does not make access to a growing history free. Dense prefill still involves a quadratic attention matrix.
+
+<h2 id="limitations">A decoder defines probabilities, not correctness</h2>
+
+Next-token likelihood rewards predicting the training distribution. It does not by itself guarantee factual answers, calibrated confidence, useful instruction following or reliable reasoning. Those are separate behaviors with separate data, objectives and evaluations.
+
+Cache equivalence assumes fixed parameters and matching positional conventions. Appending tokens preserves earlier causal states under those conditions; changing earlier tokens, resetting positions or mixing incompatible caches does not. The example contains no dropout. A comparison involving stochastic training-time operations needs an explicitly controlled randomness policy.
+
+The toy task contains only four positions and two symbols. The model can use its residual access to the last observed bit, so the experiment does not prove that its attention mechanism is necessary. Generation quality or long-context behavior cannot be inferred from these sixteen cases.
+
+<h2 id="exercises">Check normalization and conditioning separately</h2>
+
+1. For targets `[0,1,1,0]`, what are the first-coordinate inputs and soft target probabilities in this experiment?
+
+<strong>Answer:</strong> Inputs are `[0,-1,1,1]`: BOS zero, followed by the previous three bits mapped to minus or plus one. The target probabilities of bit one are `[0.5,0.2,0.8,0.8]`. The last actual label is zero even though its target probability of one is 0.8; a probability is not a deterministic rule.
+
+2. Count the trained parameters and compute the optimal average loss.
+
+<strong>Answer:</strong> Four two-by-two projections contribute sixteen, the readout vector contributes two and the bias one, totaling nineteen. The loss floor is one quarter of log two plus three quarters of the binary entropy at 0.8, about 0.54858861. The reported trained loss remains slightly larger.
+
+3. Must the product of conditionals sum to one only after the model has learned the target distribution?
+
+<strong>Answer:</strong> No. For fixed length, nested summation removes each normalized conditional in reverse order regardless of parameter quality. The code’s mass check and its conditional-error check answer different questions.
+
+4. Could you use the same cache after modifying an earlier token while leaving its stored keys and values untouched?
+
+<strong>Answer:</strong> In general no. Those keys and values were computed from a different prefix; in deeper layers later cached states may depend on the changed token too. Recompute the affected states. The successful chunk comparison assumes identical inputs, weights and absolute position coordinates.
+
+<h2 id="research">Use the architecture name precisely</h2>
+
+The [GPT-2 report][source1] connects a shared sequence model with multiple text tasks. The [fixed implementation][source2] exposes architectural choices such as pre-norm, cache offsets and tied output embeddings; none is established merely by the phrase “decoder-only.” This chapter isolates causal probability construction and a small differentiable implementation. The later [GPT chapter](/en/catalogue/?q=gpt) covers its specific pretraining lineage, while [encoder–decoder language models](/en/catalogue/?q=encoder-decoder-llm) introduce a separate source representation and cross-attention.
+
+[source1]: https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf
+[source2]: https://github.com/openai/gpt-2/blob/9b63575ef42771a015060c964af2c3da4cf7c8ab/src/model.py

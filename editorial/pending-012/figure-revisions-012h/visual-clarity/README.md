@@ -1,0 +1,1 @@
+Actual screenshot review found the p=6 rotation label too close to the x-axis tick1; move its baseline below the point. Clarify the first permutation bar as Without positions and add a space in batch 16. No mathematical result or program changed. All initial figures and source remain preserved; current plots rechecked after regeneration.

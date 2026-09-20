@@ -1,3 +1,17 @@
+# 当前续做：012h六题已验收，下一组共享预训练七题
+
+2026-09-20，单代理。当前589主题/1178正文、1408来源、512Python+1Prolog，第12批39/50。六题37公式对、24解释习题、24SVG；48原型→72实际MDX→15图→87联合→99正式候选。最终4338算法、60Vitest、153类型文件/2KaTeX守卫、1178索引、1248HTML/4730公式与6双语E2E（1分钟）通过。实际查看18张最终文章图；独立图8新看、4与此前已看截图精确同字节复用，36浏览器组合通过。
+
+当前证据publication-validation-012h.json、preservation-012h-publication.json、quality-review-012h.json与docs/research/012-position-models-publication.md。基线f53b6c06cb7324147b2a48d3fe4df2c28732aec0。60候选文件一致，十二图块可逆，冻结正文未改。初始文本坐标精度失败及三项图标签改进保存在figure-revisions-012h，最终15图检查通过。不重复运行compose/prepare/integrate/publish-position-models脚本覆盖现稿。
+
+下一组七题：encoder-decoder-llm、bert、gpt、t5、pretraining-objectives、next-token-prediction、masked-language-modeling。intake-012i.md给出独立范围；research-inputs-012i、pdf-downloads-012i.json、github-sources-012i.json记录四PDF与三个固定版本仓库缓存/private/tmp/aiwiki-pretraining-012i。尚未读新范围，只下载不计研究完成。复用012h BERT/T5/GPT2/Attention缓存时另记新读取范围，不覆盖旧Source。集中研究与连续写稿，复用通用检查工具。之后本批剩四题分词和缩放。
+
+例子边界：RoPE分数可振荡；编码器条件乘积质量1.64；十九参数解码器条件损失.548592563仍高于.548588613下界，简单Markov查表已能解决。不是语言基准复现。预览4323/PID21614保持，cwd与八路由HTTP200已核，不新开标签。private分支codex/radiance-fields，main不操作；准确推送SHA/CI另核。整体剩411题/822篇、200实质导读及配套深化，目标active。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012h六题十二篇已写完，继续计算图与正式出版
 
 2026-09-20，单代理。生产保持583主题/1166正文、1400来源、506Python+1Prolog，第12批33/50。causal-masking、positional-encoding、rotary-embeddings、relative-position、encoder-only-models、decoder-only-models已有十二篇完整written稿、37公式对、24组解释习题、六个完整原创NumPy程序、10去重引用（8新对象+2精确复用）。72真实MDX检查、十二篇schema/MDX/KaTeX/literal/文案和六份别名通过，均有reviewed当前报告。checkpoint-012h-drafts.json绑定108个可恢复输入；没有图、正式候选、冻结或生产登记，不增加出版数量。

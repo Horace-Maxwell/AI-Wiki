@@ -2,6 +2,13 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "causal-masking": ["multihead-attention", "softmax", "autoregressive-models"],
+  "positional-encoding": ["self-attention", "inner-products"],
+  "rotary-embeddings": ["positional-encoding", "orthogonal-matrices"],
+  "relative-position": ["self-attention", "positional-encoding"],
+  "encoder-only-models": ["multihead-attention", "causal-masking", "cross-entropy"],
+  "decoder-only-models": ["causal-masking", "positional-encoding", "backpropagation"],
+
   "video-generation": ["autoregressive-models", "video-understanding", "diffusion-models"],
   "multimodal-alignment": ["clip", "svd"],
   "generative-evaluation": ["generative-models", "covariance-correlation"],
@@ -611,6 +618,20 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["causal-masking", "decoder-only-models"],
+  ["causal-masking", "masked-language-modeling"],
+  ["positional-encoding", "rotary-embeddings"],
+  ["positional-encoding", "relative-position"],
+  ["rotary-embeddings", "relative-position"],
+  ["rotary-embeddings", "decoder-only-models"],
+  ["relative-position", "t5"],
+  ["encoder-only-models", "bert"],
+  ["encoder-only-models", "masked-language-modeling"],
+  ["encoder-only-models", "decoder-only-models"],
+  ["decoder-only-models", "gpt"],
+  ["decoder-only-models", "next-token-prediction"],
+  ["decoder-only-models", "encoder-decoder-llm"],
+
   ["video-generation", "text-to-image"],
   ["video-generation", "generative-evaluation"],
   ["multimodal-alignment", "multimodal-fusion"],

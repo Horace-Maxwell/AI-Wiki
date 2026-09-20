@@ -1,0 +1,167 @@
+---
+{"topic": "encoder-only-models", "locale": "en", "title": "Encoder-only models: read both sides, then choose a task", "description": "Train a small masked-token readout and distinguish bidirectional representations from a normalized joint model.", "kind": "concept", "level": "advanced", "sources": ["contextual-bert-2019-scoped", "architectures-roberta-v1", "methods-bert-model-eedf571"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author read BERT architecture/input/MLM sections, RoBERTa selected objective/input-format comparisons and fixed BERT key-padding implementation. Six paired equations and four explained exercises; two readout parameters gradient-checked, fixed-attention visibility experiment, conditional-entropy limits and incompatible use of a conditional product as a normalized joint. No full BERT training or held-out language result.", "reviewRecord": "encoder-only-models"}
+---
+
+<h2 id="intuition">The missing word may need the words that follow it</h2>
+
+Compare “She sat by the [MASK] of the river” with “She deposited money at the [MASK].” A useful representation of the missing position should be able to read both sides of the gap. That is a natural role for a bidirectional encoder: it builds contextual representations of an input that is already available.
+
+An encoder-only language model is a stack used without a separate autoregressive decoder. The name describes an architecture, not one mandatory training objective. [BERT][source1] combines a bidirectional Transformer encoder with selected-token prediction and a sentence-pair objective. [RoBERTa][source2] studies changes to that training recipe while holding the architecture fixed in its ablations. Read [multi-head attention](/en/wiki/multihead-attention/) and [cross-entropy](/en/wiki/cross-entropy/) first.
+
+<figure data-generative-figure="encoder-only-models">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/encoder-only-models/en-mobile.svg" />
+    <img src="/examples/generative/encoder-only-models/en.svg" alt="Fixed attention changes the information available to a two-parameter readout; multiplying conditionals is a separate normalization question." width="640" height="1152.0" loading="lazy" />
+  </picture>
+  <figcaption>Fixed attention changes the information available to a two-parameter readout; multiplying conditionals is a separate normalization question.</figcaption>
+</figure>
+
+<h2 id="theory">Separate the representation from the learning task</h2>
+
+At a high level, an encoder maps token, position and possibly segment embeddings into one contextual vector per position. A task head then reads the appropriate vectors:
+
+$$
+H=\operatorname{Encoder}(E+P+T;\,M_{\mathrm{valid}}),\qquad \widehat y_i=g_\phi(h_i),\qquad \widehat y_{\mathrm{sequence}}=g_\psi(h_{\mathrm{aggregate}}).
+$$
+
+A token-labeling task can use h_i, a span task can score boundary positions, and a sequence classifier can use a designated aggregate representation. Those heads and their training matter. A vector attached to a special token is not automatically a high-quality similarity embedding for arbitrary retrieval tasks.
+
+With unrestricted valid-token self-attention, the representation of position i can depend on both earlier and later input tokens. That is legitimate when the whole input is available, as in reading a completed document. For forecasting an unavailable future, the data and computation need different constraints; “bidirectional” is not a universal advantage.
+
+Masked language modeling, or MLM, corrupts selected input positions and trains predictions of their original tokens:
+
+$$
+\mathcal L_{\mathrm{MLM}}=\mathbb E_{x,S,C_S}\left[-\frac1{|S|}\sum_{i\in S}\log p_\theta(x_i\mid C_S(x))\right],\qquad |S|>0.
+$$
+
+Here S is the set of selected targets and C_S is the corruption process. [BERT][source1] selects 15% of token positions; among selected positions it uses `[MASK]` 80% of the time, a random token 10% and the original token 10%. Selection for loss and replacement by a mask token are therefore different events. The attention mask is another object: it determines visibility, rather than replacing a token’s identity.
+
+The [BERT key-padding implementation][source3] also illustrates that blocking padded keys does not force padded query outputs to zero. Task losses should count the intended valid targets. Our small experiment has no padding and leaves the middle `[MASK]` position visible to attention.
+
+Consider three positions: a left bit, a masked middle token and a right bit. The bits are independent and balanced. The target at the middle has probability 0.9 of being one when the right bit is one, and 0.1 otherwise. To isolate the information supplied by visibility, keep attention scores fixed:
+
+$$
+a=\operatorname{softmax}([-4,0,4]),\qquad h=\sum_{j=0}^{2}a_jv_j,\qquad v_1=0.
+$$
+
+Bit zero has value minus one, bit one has value one, and the mask token has value zero. The encoder representation h is passed to a logistic head with only two learned parameters, slope w and intercept b. For a soft target y, its loss and derivatives are:
+
+$$
+z=wh+b,\quad p=\sigma(z),\quad \ell=\log(1+e^z)-yz,\quad \frac{\partial\ell}{\partial w}=(p-y)h,\quad \frac{\partial\ell}{\partial b}=p-y.
+$$
+
+The soft targets are specified population probabilities, not observed labels from a real dataset. In the left-only variant the right key is blocked; the left bit gives no information about the target. In the bidirectional variant, the representation is dominated by the right bit, allowing the head to approach the corresponding conditional entropy:
+
+$$
+H(0.9)=-0.9\log0.9-0.1\log0.1\approx0.325083,\qquad H(0.5)=\log2\approx0.693147.
+$$
+
+This comparison isolates a particular information constraint on a particular task. It is not a benchmark showing that encoder-only models are always better than causal models, nor a full BERT implementation.
+
+MLM predictions also need not supply a normalized joint sequence distribution by multiplying all token conditionals together. Even conditionals derived from a genuine joint can fail that test. Take a two-bit joint with diagonal probabilities 0.45 and off-diagonal probabilities 0.05:
+
+$$
+P=\begin{bmatrix}0.45&0.05\\0.05&0.45\end{bmatrix},\quad Q(x,y)=P(x\mid y)P(y\mid x),\quad \sum_{x,y}Q(x,y)=2(0.9^2+0.1^2)=1.64.
+$$
+
+Both conditionals prefer agreement with probability 0.9, yet their product sums to 1.64. This product is a pseudo-likelihood expression, not the ordered chain-rule factorization used by an autoregressive model. An MLM can support scoring or generation procedures, but their definitions and guarantees require separate work.
+
+<h2 id="implementation">Train the head and keep the visibility comparison fair</h2>
+
+Save as `encoder_only_models.py`; run with Python 3 and NumPy. The attention scores are fixed and only two readout parameters are trained.
+
+```python
+"""Fixed positional attention plus a trained two-parameter MLM readout, not BERT."""
+import itertools
+import json
+import numpy as np
+
+
+def context(tokens, bidirectional=True):
+    t=np.asarray(tokens)
+    if t.ndim!=2 or t.shape[1]!=3 or not 1<=len(t)<=128 or t.dtype.kind not in 'iu' or not np.isin(t,[0,1,2]).all():
+        raise ValueError('1..128 three-token rows; token2 is MASK')
+    scores=np.array([-4.,0.,4.])
+    if not bidirectional:scores[2]=-np.inf
+    a=np.exp(scores-np.max(scores));a/=a.sum()
+    values=np.array([-1.,1.,0.])[t]
+    return values @ a,a
+
+
+def loss_gradient(theta,h,target):
+    theta=np.asarray(theta,dtype=float);h=np.asarray(h,dtype=float);y=np.asarray(target,dtype=float)
+    if theta.shape!=(2,) or h.ndim!=1 or not h.size or y.shape!=h.shape or not all(np.isfinite(a).all() for a in (theta,h,y)) or np.any((y<0)|(y>1)):
+        raise ValueError('finite two-parameter head and matching bounded targets required')
+    z=theta[0]*h+theta[1];p=np.exp(-np.logaddexp(0.,-z));d=(p-y)/len(y)
+    return float(np.mean(np.logaddexp(0.,z)-y*z)),np.array([d @ h,d.sum()]),p
+
+
+def train(h,y,steps=400):
+    if not isinstance(steps,int) or not 1<=steps<=2000:raise ValueError('bounded positive integer steps required')
+    theta=np.zeros(2);curve=[]
+    for step in range(steps+1):
+        loss,grad,p=loss_gradient(theta,h,y)
+        if step%50==0 or step==steps:curve.append([step,loss])
+        if step<steps:theta-=.5*grad
+    return theta,curve
+
+
+def demo():
+    bits=np.array(list(itertools.product([0,1],repeat=2)));tokens=np.column_stack([bits[:,0],np.full(4,2),bits[:,1]])
+    target=.1+.8*bits[:,1];records={}
+    for name,bidir in [('bidirectional',True),('left_only',False)]:
+        h,a=context(tokens,bidir);w,curve=train(h,target);loss,_,p=loss_gradient(w,h,target)
+        records[name]=dict(weights=a.tolist(),readout=w.tolist(),loss=loss,probabilities=p.tolist(),curve=curve)
+    # Compatible binary conditionals do not become a normalized joint by multiplication.
+    joint=np.array([[.45,.05],[.05,.45]])
+    cond_x_given_y=joint/joint.sum(axis=0,keepdims=True)
+    cond_y_given_x=joint/joint.sum(axis=1,keepdims=True)
+    pseudo=cond_x_given_y*cond_y_given_x
+    original=context(tokens)[0];changed=tokens.copy();changed[:,2]=1-changed[:,2]
+    return dict(models=records,masked_inputs=tokens.tolist(),soft_targets=target.tolist(),
+                conditional_entropy=float(-.9*np.log(.9)-.1*np.log(.1)),
+                right_context_change=float(np.max(np.abs(original-context(changed)[0]))),
+                joint_mass=float(joint.sum()),product_of_conditionals_mass=float(pseudo.sum()),
+                scope='Four artificial contexts; target probabilities specified, no held-out language data. Only readout slope and intercept are trained.')
+
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+The four contexts enumerate both left and right bits. After 400 updates, the bidirectional loss is about 0.325082998, close to the 0.325082973 conditional-entropy target. The left-only head remains at log two, about 0.693147. These are exact expectations over the four artificial contexts and their soft targets, not held-out language performance.
+
+Changing the right token changes the bidirectional representation by about 1.96338. The mask token still receives a positive attention weight, although its value is zero. That makes the distinction between token corruption and attention visibility concrete.
+
+A dense n-token encoder layer with model width d and feed-forward width proportional to d typically costs order n²d plus nd², excluding task-specific output heads. Attention weights require quadratic storage when explicitly materialized. All input positions can be processed in parallel, but adding a new suffix may change earlier contextual representations. Ordinary causal-model key/value reuse cannot simply be copied across all encoder layers.
+
+<h2 id="limitations">A training objective is not the architecture’s definition</h2>
+
+The toy reader omits learned attention projections, multiple layers, normalization and a full vocabulary. The attention calculation is real, but its fixed preference for the right position is part of the declared construction. The learned head tests whether the available signal supports the target; it does not discover a language representation from text.
+
+BERT’s MLM and sentence-pair objective are historical design choices. [RoBERTa’s input-format and NSP experiments][source2] should be read together: changing the loss alongside the way examples are constructed does not isolate a universal effect of that loss. Downstream fine-tuning, pooling and evaluation still determine whether the resulting representation suits a task.
+
+<h2 id="exercises">What exactly has been hidden?</h2>
+
+1. Does replacing a token by `[MASK]` imply that other tokens cannot attend to its position?
+
+<strong>Answer:</strong> No. A mask token is an input symbol with a representation. An attention mask separately controls visible pairs. In the program, the middle token has value zero and a positive attention weight.
+
+2. Why is the best left-only probability one half in the artificial task, even though a bidirectional reader can approach 0.9 or 0.1?
+
+<strong>Answer:</strong> The independent right bit is equally likely to be zero or one for either left context. Averaging its two target probabilities gives one half. Log loss is minimized by that conditional probability, giving log two; reading the right bit changes the available conditioning information.
+
+3. At w=b=0, h=1 and y=0.9, what are the two loss derivatives?
+
+<strong>Answer:</strong> The predicted probability is one half. Both derivatives are minus 0.4: the slope derivative multiplies the residual by h, and the intercept derivative is the residual. A gradient step increases the predicted probability for this example.
+
+4. Could you normalize the pseudo-likelihood product in the two-bit example and thereby recover the original conditionals?
+
+<strong>Answer:</strong> Normalizing gives some valid joint, but not the original one. Its agreement conditional becomes 0.81 divided by 0.82, about 0.987805, rather than 0.9. Multiplying overlapping conditionals counts information differently; division by a single global constant does not undo that change.
+
+<h2 id="research">Read three contracts separately</h2>
+
+[BERT][source1] specifies representations and pretraining objectives; [RoBERTa][source2] probes parts of the training recipe; the [fixed BERT source][source3] exposes the concrete key-padding convention. Keep those contracts separate from the downstream task head. Continue with [decoder-only models](/en/catalogue/?q=decoder-only-models) to compare ordered conditional probabilities, or the later [BERT chapter](/en/catalogue/?q=bert) for the model’s specific history and experiments.
+
+[source1]: https://aclanthology.org/N19-1423.pdf
+[source2]: https://arxiv.org/abs/1907.11692v1
+[source3]: https://github.com/google-research/bert/blob/eedf5716ce1268e56f0a50264a88cafad334ac61/modeling.py
