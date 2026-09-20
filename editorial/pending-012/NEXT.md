@@ -1,3 +1,19 @@
+# 当前续做：012d四题研究与原型已检，待完整双语正文
+
+2026-09-20。生产仍561主题/1122篇、1342来源、484Python+1Prolog，第12批11/50。ddpm、ddim、score-matching、score-sde完成限定原论文/固定作者源码核读与四个原创原型；44项检查通过，含51个训练参数差分、独立概率/矩/似然/边界检查。未写012d正文、图或注册，不增加出版数。当前证据prototype-validation-012d.json、source-evidence-012d.md及preflight-012d/derivations.md，程序/stdout和真实检查日志均在repo。
+
+下一步直接写四题八篇完整双语正文，每题至少两项已核读有效来源、四组解释习题；按生产六主锚点组织。实际MDX代码检查后再计算图、正式候选、通过后冻结与出版。区分DDPM条件均值/方差/ELBO权重，DDIM的η/累计alpha/有限步与条件噪声，score matching的空间梯度/配分函数/边界和DSM平滑目标，SDE负dt与正反向时钟及ODE的1/2系数。不要改标题复用通用diffusion样章。
+
+代码细节：ddpm24步/48线性参数以Gaussian quadrature拟合人口MSE，非图像网络或随机数据集；DDIM另用exp(-5t)连续日程与解析去噪器，没有声称复用前文不同日程的参数。score_matching三参数quartic模型和双高斯合成分布，经典隐式目标可为负，DSM差值3.125与参数无关；uniform边界反例保留。score_sde使用精确Gaussian score隔离数值误差，RK4概率流/EM反向SDE与解析矩核对；不能冒充已经训练神经score或证明任意离散步长完全同分布。
+
+来源缓存/private/tmp/aiwiki-diffusion-012d：DDPM v2(2020-12-16)、DDIM v4(2022-10-05，原首投2020)、Hyvarinen2005、Vincent2011期刊版。Score SDE v2 PDF未通过有界校验、OpenReview出现验证页，原失败记录保留；已改读同版本官方HTML方法与TeX公式，不声称看过其PDF。五页PDF实际查看；源码DDPM根许可未确认、DDIM MIT全文、SDE Apache头部范围如实记录，无上游执行/复制。正文应保留最优去噪器仍有有限步/方差误差等真实反例。
+
+本阶段没有重建站点或新增用户标签。现有4323/PID21614状态在012c出版时已核，使用前再确认；private分支codex/radiance-fields，本阶段基线334cdd414bd804972c27f692576d3ecb491e288c，main892cf6c不改。旧012c/012b冻结与纠错继续保全，禁止重跑已应用的发布器。单代理，剩余439题/878篇和200实质导读、配套深化及整版验收，整体目标保持不变。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012c三题已出版，进入扩散与score方法
 
 2026-09-20。当前561主题/1122篇、1342来源、484Python+1Prolog，第12批11/50。stylegan、normalizing-flows、realnvp正式新增三题六篇、23公式对、12习题对、9来源、12SVG。75正式候选通过才冻结18payload；最终3839算法+37经典补充=3876、60Vitest、144文件类型/2KaTeX守卫、1122索引、1192HTML/4344公式与3完整双语E2E34.9秒通过。最终证据publication-validation-012c.json、preservation-012c-publication.json、docs/research/012-style-flow-publication.md。
