@@ -1,0 +1,217 @@
+---
+{"topic": "dpo", "locale": "zh", "title": "DPO：把偏好赔率改写成策略损失", "description": "推导参考概率比目标，检验比较数据未覆盖的回答会发生什么。", "kind": "concept", "level": "advanced", "sources": ["alignment-dpo-v2", "alignment-christiano-v1"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author. Sections3/4, PDF3/4 viewed; gradient and procedure text read. BT, KL objective, partition cancellation and DPO; v2 dated2023-12-13. Section2.2 through2.2.4 opening; PDF5 viewed: trajectory comparisons, soft labels, negative cross-entropy and actual recipe modifications. Seven paired equations and four explained exercises. Reference-ratio derivation, normalizer cancellation, all-logit finite differences, exact policy and unobserved logit/probability distinction; finite-data assumptions explicit.", "reviewRecord": "dpo"}
+---
+
+<h2 id="intuition">一次比较，也能直接训练策略</h2>
+
+假设A优于B。只拿A做监督微调，会提高它的似然，却丢掉了与B比较的信息。奖励模型流程先学分数差，再让策略优化这些分数。直接偏好优化（DPO）则用策略的概率比来参数化这个分数差。
+
+参考策略很关键。提高一个原本常见回答的概率，与提高一个原本罕见回答的概率，相对于参考模型是不同的改动。DPO比较优选与落选回答的这两种相对变化，并不等于简单地“最大化胜者概率”。
+
+[Rafailov等人][dpo]第3—4节从KL正则奖励目标与偏好模型推导DPO。后者属于比较学习这一类思路，[Christiano等人][preferences]第2.2.3节也展示了这种建模。推导成立或训练损失很低，都不能证明模型已经捕捉了所有人类偏好。
+
+<figure data-generative-figure="dpo">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/dpo/zh-mobile.svg" />
+    <img src="/examples/generative/dpo/zh.svg" alt="成对训练让未见原始logit不动，归一化概率却仍改变。" width="640" height="764.0" loading="lazy" />
+  </picture>
+  <figcaption>成对训练让未见原始logit不动，归一化概率却仍改变。</figcaption>
+</figure>
+
+<h2 id="theory">配分函数在一次比较中消失</h2>
+
+固定一个提示及有限候选回答集。令$q_i>0$为参考概率，$p_i$为策略，$r_i$为奖励，$\beta>0$。从以下目标开始：
+
+$$
+J(p)=\sum_i p_i r_i-\beta\sum_i p_i\log\frac{p_i}{q_i}.
+$$
+
+约束是$\sum_i p_i=1$。按RLHF一篇的推导，最优分布为：
+
+$$
+p_i^*=\frac{q_i e^{r_i/\beta}}{Z},\qquad Z=\sum_jq_j e^{r_j/\beta}.
+$$
+
+取对数并移项，可以通过最优策略表示奖励：
+
+$$
+r_i=\beta\log\frac{p_i^*}{q_i}+\beta\log Z.
+$$
+
+最后一项对同一提示下的回答相同。在Bradley–Terry比较模型中，它会从奖励差里抵消：
+
+$$
+P(i\succ j)=\sigma(r_i-r_j)=\sigma\!\left(\beta\left[\log\frac{p_i^*}{q_i}-\log\frac{p_j^*}{q_j}\right]\right).
+$$
+
+现在用可训练策略$p_\theta$替代$p^*$。对第$n$个比较$(i_n,j_n)$，定义$\Delta_n=\log(p_{\theta,i_n}/q_{i_n})-\log(p_{\theta,j_n}/q_{j_n})$及$s_n=\sigma(\beta\Delta_n)$。给定软目标$t_n$，损失为：
+
+$$
+\mathcal L_{\mathrm{DPO}}=-\frac1N\sum_n[t_n\log s_n+(1-t_n)\log(1-s_n)].
+$$
+
+若数据总把胜者放在前面，令$t_n=1$，就得到DPO论文公式7的原始负log-sigmoid损失。本例的小数目标明确表示合成偏好频率，不是一条新的标签平滑建议。
+
+表格策略中$p=\operatorname{softmax}(z)$，对数归一化常数会在两个回答之间抵消，梯度因此格外简单：
+
+$$
+\nabla_z\mathcal L_{\mathrm{DPO}}=\frac\beta N\sum_n(s_n-t_n)(e_{i_n}-e_{j_n}).
+$$
+
+$e_i$是坐标基向量。语言模型中，应将基向量之差替换为两个序列对数概率的梯度之差；共享参数还会影响许多其他回答。序列对数概率，是在提示上下文条件下对回答词元的对数概率求和。必须说明提示损失掩码、EOS，以及求和还是按长度归一化；悄悄改动这些选择，就改变了目标。
+
+与学到的策略对应的隐式奖励为：
+
+$$
+\widehat r_i=\beta\log\frac{p_{\theta,i}}{q_i}.
+$$
+
+它没有单独的奖励网络参数，但偏好与奖励假设并未消失。理想最优策略和偏好模型之间的等式，不能保证有限、含噪或不连通的比较数据、表达能力不足的模型，以及尚未完成的优化，也能恢复那个理想解。
+
+<h2 id="implementation">先恢复精确策略，再故意漏掉一个回答</h2>
+
+以下完整Python/NumPy程序有三个回答，参考策略为`(0.5,0.3,0.2)`，$\beta=0.7$，合成奖励为$(\log4,0,-\log4)$。按照`(A,B),(B,C),(A,C)`的顺序，目标为`0.8,0.8,16/17`。奖励只用于产生标签和独立参照解；训练循环只接收参考分布、比较对和目标。
+
+```python
+"""Original tabular DPO with synthetic fractional labels and an exact oracle."""
+import json
+import numpy as np
+
+
+def sigmoid(x):
+    x = np.asarray(x, dtype=float)
+    return np.exp(-np.logaddexp(0, -x))
+
+
+def softmax(x):
+    x = np.asarray(x, dtype=float)
+    if x.ndim != 1 or not len(x) or not np.isfinite(x).all():
+        raise ValueError("Expected a nonempty finite vector")
+    e = np.exp(x - x.max())
+    return e / e.sum()
+
+
+def preferences(scores, pairs):
+    return sigmoid(scores[pairs[:, 0]] - scores[pairs[:, 1]])
+
+
+def pair_loss_grad(scores, pairs, targets):
+    scores = np.asarray(scores, dtype=float)
+    pairs = np.asarray(pairs, dtype=int)
+    targets = np.asarray(targets, dtype=float)
+    if (scores.ndim != 1 or pairs.ndim != 2 or pairs.shape[1] != 2
+        or len(pairs) == 0 or targets.shape != (len(pairs),)
+        or not np.isfinite(scores).all() or not np.isfinite(targets).all()
+        or np.any((targets < 0) | (targets > 1))
+        or pairs.min() < 0 or pairs.max() >= len(scores)):
+        raise ValueError("Invalid scores, pairs or soft labels")
+    delta = scores[pairs[:, 0]] - scores[pairs[:, 1]]
+    loss = np.mean(np.logaddexp(0, delta) - targets * delta)
+    residual = (sigmoid(delta) - targets) / len(pairs)
+    gradient = np.zeros_like(scores)
+    np.add.at(gradient, pairs[:, 0], residual)
+    np.add.at(gradient, pairs[:, 1], -residual)
+    return float(loss), gradient
+
+
+def fit_scores(pairs, targets, size=3, steps=2000):
+    scores = np.zeros(size)
+    for _ in range(steps):
+        _, gradient = pair_loss_grad(scores, pairs, targets)
+        scores -= 0.5 * gradient
+    return scores
+
+
+def policy_for_reward(reference, reward, beta):
+    reference = np.asarray(reference, dtype=float)
+    reward = np.asarray(reward, dtype=float)
+    if (reference.ndim != 1 or reference.shape != reward.shape
+        or not np.isfinite(reference).all() or not np.isfinite(reward).all()
+        or np.any(reference <= 0) or not np.isclose(reference.sum(), 1)
+        or not np.isfinite(beta) or beta <= 0):
+        raise ValueError("Positive normalized reference and beta are required")
+    return softmax(np.log(reference) + reward / beta)
+
+
+PAIRS = np.array([[0, 1], [1, 2], [0, 2]])
+
+
+def dpo_loss_grad(logits, reference, beta, pairs, targets):
+    policy_for_reward(reference, np.zeros_like(reference), beta)
+    # log-softmax normalization cancels from each pairwise log ratio.
+    implicit = beta * (np.asarray(logits) - np.log(reference))
+    loss, grad = pair_loss_grad(implicit, pairs, targets)
+    return loss, beta * grad
+
+
+def train(reference, beta, pairs, targets, steps=3000):
+    logits = np.log(reference)
+    trace = []
+    for step in range(steps+1):
+        loss, gradient = dpo_loss_grad(logits, reference, beta, pairs, targets)
+        if step % 300 == 0: trace.append([step,loss])
+        if step < steps: logits -= .5 * gradient
+    return softmax(logits), logits, trace
+
+
+def demo():
+    reference = np.array([.5,.3,.2]); beta = .7
+    truth = np.array([np.log(4),0.,-np.log(4)])
+    target = preferences(truth, PAIRS)
+    policy, logits, trace = train(reference,beta,PAIRS,target)
+    oracle = policy_for_reward(reference,truth,beta)
+    implicit = beta*np.log(policy/reference)
+    # Unobserved response: its raw logit gets no update, its probability can move.
+    ref4 = np.array([.4,.25,.15,.2])
+    p4, l4, _ = train(ref4,beta,PAIRS,target)
+    return dict(reference=reference.tolist(), beta=beta, targets=target.tolist(),
+        policy=policy.tolist(), oracle=oracle.tolist(),
+        max_error=float(np.max(abs(policy-oracle))),
+        implicit_reward=implicit.tolist(),
+        recovered_preferences=preferences(implicit,PAIRS).tolist(),trace=trace,
+        unseen_raw_logit_change=float(l4[3]-np.log(ref4[3])),
+        unseen_probability_before=float(ref4[3]),unseen_probability_after=float(p4[3]))
+
+
+if __name__ == "__main__":
+    print(json.dumps(demo(), indent=2))
+```
+
+3,000次更新后，概率约为`(0.9170731565,0.0759398142,0.0069870294)`，本次运行与精确参照的误差小于$3.06\times10^{-16}$。隐式奖励恢复了三个比较概率。它与原奖励相差一个共同常数，而比较本来就无法识别这个常数。
+
+第二个实验增加了初始概率0.2的第四个回答，却从未拿它做比较。它的原始logit完全没变；其他logit移动后，它的归一化概率仍降到约0.05936449。“这个回答没有标签”，不等于“这个回答的输出概率受到保护”。
+
+对于$N$个比较和$K$个表格logit，一次更新需要$O(N+K)$时间；包含数据集的存储为$O(N+K)$。程序只用给定比较，不枚举额外组合。语言模型DPO的主要成本则来自优选/落选序列概率、反向传播激活以及参考概率。固定数据集的冻结参考模型可以按明确配方实时计算或预计算，本例不评测这项取舍。
+
+<h2 id="limitations">简洁推导也有成立条件</h2>
+
+参考分布必须在被比较的回答上有正支持。比较图不连通时，所有相对分数都无法被确定：每个不连通分量可以独立平移，而不改变其内部比较。未见第四个回答就是最简单的例子。一般语言模型增加了参数共享，却没有消除数据覆盖问题。
+
+循环偏好或标注者分歧，可能无法由单一标量效用表示。更大的$\beta$不是保证有限数据训练后某个实测KL值的万能旋钮。共享网络中，成对损失下降也不保证胜者的绝对概率每一步都增加。损失控制的是相对对数概率比。
+
+原始DPO训练阶段使用离线偏好对，避免了PPO式当前策略采样循环和显式奖励拟合；数据收集、监督准备、验证与正常推理仍需要工作。这个有限实验只能验证自身算术，不能证明DPO在真实任务中优于RLHF。
+
+<h2 id="exercises">检查概率比到底控制什么</h2>
+
+1. 策略最初等于参考模型，其隐式比较模型给任一回答多大的胜出概率？
+
+<strong>答案：</strong>两个对数比都为零，所以比较概率为$\sigma(0)=0.5$，即使参考模型给两个回答的概率很不相同。
+
+2. 为什么表格比较差可以直接用原始logit计算？
+
+<strong>答案：</strong>每个对数概率都等于对应logit减去同一个对数归一化常数。两个对数概率相减时，该常数抵消；参考对数概率仍需保留。
+
+3. 未见回答的原始logit不变，概率是否一定不变？
+
+<strong>答案：</strong>不一定。Softmax要除以所有logit指数的总和。四回答实验中，未见logit不动，概率仍从0.2变到约0.05936449。
+
+4. A胜B、B胜C、C胜A的概率都为0.8，单一标量奖励能否在Bradley–Terry模型下精确表示？
+
+<strong>答案：</strong>不能。要求的三个差都为$\log4$，但沿循环的分数差之和必须为零，模型只能折中。DPO的隐式奖励也无法逃避这一矛盾。
+
+<h2 id="research">把假设与简化一起读</h2>
+
+DPO公式3—7连接正则最优解与比较损失，第4节还解释更新权重及数据集与参考模型的关系。Christiano第2.2.3节有助于区分基础比较假设和实际奖励学习配方。比较真实实验时，应先对齐目标、参考策略、标签覆盖与评测条件，再判断差异是否来自优化算法。
+
+[dpo]: https://arxiv.org/pdf/2305.18290v2
+[preferences]: https://arxiv.org/pdf/1706.03741v1

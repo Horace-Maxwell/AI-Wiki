@@ -1,3 +1,15 @@
+# 013e五题已出版；续写013f推理六题
+
+累计624主题/1248正文、547Python+1Prolog、1448Sources，第13批24/50。见[出版验收](../../docs/research/013-alignment-publication.md)。75正式候选后冻结30payload；最终4855算法、162类型文件、5完整双语E2E通过，15最终页面图实看，旧数据和纠错保全。禁止重跑013e configure/assemble/record/integrate/prepare/publish/refine覆盖当前证据。
+
+下一组chain-of-thought、self-consistency、tree-of-thoughts、test-time-compute、process-supervision、verifiable-rewards见[intake-013f.md](intake-013f.md)。6原论文与3作者仓库README/许可按清单缓存；下载状态见报告，尚未方法核读。检索摘要仅作发现，固定首版与最新摘要不得混用。优先共享来源和原创有限任务，一次写完双语、统一验证。
+
+013e数值程序都demo()返回JSON。35公式对、20解释习题、6新Source与20SVG；绘图复用alignment→finetuning→training-data→pretraining→position-models→codecs-metrics→audio-foundations→language-task→structured-nlp链。三手机英文标题裁切及中文首句错误在冻结前已保留修正，数字不变。
+
+本轮基线fe641815f4b636b631daaeb337c8f6564fb91a0a。预览4323复用（目录与11路由200已核），静态E2E独占4325。私有备份准确SHA在提交后核对，CI空列表不等于成功。仍缺376主题/752正文、200实质导读及配套深化和整版验收。
+
+---
+
 # 013d六题已出版；续写013e对齐五题
 
 累计619主题/1238正文、542Python+1Prolog、1442Sources，第13批19/50。见[出版验收](../../docs/research/013-finetuning-publication.md)。最终4780算法、161类型文件、6双语E2E通过，18最终页面图已直接查看；36冻结payload保全。禁止重跑013d configure/assemble/record/integrate/prepare/publish/label-refinement/correction覆盖现有证据。

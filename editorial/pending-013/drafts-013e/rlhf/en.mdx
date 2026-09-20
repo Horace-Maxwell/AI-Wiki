@@ -1,0 +1,222 @@
+---
+{"topic": "rlhf", "locale": "en", "title": "RLHF: preferences teach a reward, then a policy", "description": "Follow a three-response training loop and compare finite-step policy gradients with an exact KL-regularized optimum.", "kind": "concept", "level": "advanced", "sources": ["alignment-christiano-v1", "alignment-stiennon-v1", "alignment-dpo-v2"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">A person chooses an answer; the policy still needs a learning signal</h2>
+
+Suppose a system can give three answers, A, B and C. A reviewer can choose between two answers without supplying a numeric score for each. A reward model turns those comparisons into scores; a policy then changes how often it produces each answer. These are different learning problems. The policy can become very good at maximizing the score even when the score misses what the reviewer wanted.
+
+Reinforcement learning from human feedback, or RLHF, uses human feedback to guide reinforcement learning. Pairwise preference learning is a common form, not its only possible definition. [Christiano and colleagues][preferences], section 2.2, alternate trajectory generation, human comparisons and reward fitting in simulated control and Atari. Their policy algorithms include TRPO and A2C. [Stiennon and colleagues][summaries], section 3, adapt a comparison–reward–policy pipeline to summarization, starting from a supervised language model and using PPO. RLHF does not always mean PPO, and it did not begin as a synonym for chatbot training.
+
+Our experiment has three possible responses and invented preference frequencies. It actually fits a reward and trains a policy, while remaining small enough to calculate the optimum. It uses no human study, pretrained language model or PPO implementation.
+
+<figure data-generative-figure="rlhf">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/rlhf/en-mobile.svg" />
+    <img src="/examples/generative/rlhf/en.svg" alt="Exact policy gradients approach a known optimum, with the finite-step residual kept visible." width="640" height="902.0" loading="lazy" />
+  </picture>
+  <figcaption>Exact policy gradients approach a known optimum, with the finite-step residual kept visible.</figcaption>
+</figure>
+
+<h2 id="theory">Separate the label, the reward and the policy</h2>
+
+In a sequential environment, a comparison can concern an entire trajectory segment. With observations $o_t$ and actions $a_t$, a simple predicted segment score is:
+
+$$
+R_\phi(\tau)=\sum_{t\in\tau}r_\phi(o_t,a_t).
+$$
+
+This undiscounted sum follows the basic comparison model in Christiano, section 2.2.3. Changing segment length, discounting or reward normalization changes its meaning. For language generation, a scalar model can instead score a complete response $y$ conditioned on its prompt $x$.
+
+A common comparison assumption is Bradley–Terry: the probability that answer A is preferred to B depends on their score difference, not their absolute scores. Write $\sigma(z)=1/(1+e^{-z})$:
+
+$$
+P_\phi(A\succ B\mid x)=\sigma(r_\phi(x,A)-r_\phi(x,B)).
+$$
+
+For comparison $n$, let $t_n\in[0,1]$ be the target probability assigned to its first candidate. A binary label is a special case; a tie or aggregated comparison frequency can be soft. The mean negative log-likelihood is:
+
+$$
+\mathcal L_R=-\frac1N\sum_{n=1}^N[t_n\log p_n+(1-t_n)\log(1-p_n)].
+$$
+
+The sign matters: minimizing this loss rewards accurate predictions. The program evaluates it with `logaddexp` to avoid overflow. It uses the basic logistic model, not Christiano's full ensemble, query-selection and random-response mixture recipe. It also omits incomparability: an unanswerable comparison should not automatically become a tie.
+
+Now freeze the fitted reward. For a fixed prompt, let $q_i>0$ be a reference policy over $K$ answers, and $p_i$ the policy to learn. With $\beta>0$, a widely used regularized objective is:
+
+$$
+J(p)=\sum_{i=1}^Kp_i r_i-\beta\sum_{i=1}^Kp_i\log\frac{p_i}{q_i},\qquad \sum_i p_i=1.
+$$
+
+The second term penalizes $D_{\mathrm{KL}}(p\Vert q)$. [Stiennon][summaries], section 3.4, implements a reference-probability penalty at the sequence level; [Rafailov and colleagues][dpo], sections 3–4, give this objective and its closed-form optimum. KL discourages unrestricted movement but does not guarantee accurate or acceptable behavior. Reward scaling also changes the effective strength of a fixed $\beta$.
+
+Using a Lagrange multiplier for normalization, the derivative with respect to $p_i$ yields $\log(p_i/q_i)=r_i/\beta$ plus a constant. Normalizing gives:
+
+$$
+p_i^*=\frac{q_i e^{r_i/\beta}}{\sum_j q_j e^{r_j/\beta}}.
+$$
+
+The program evaluates this as a softmax of $\log q+r/\beta$. The reference must cover all considered answers. A zero reference probability is excluded here; finite KL cannot assign positive probability outside its support.
+
+Rather than replacing training with this oracle, we optimize logits $z$, with $p=\operatorname{softmax}(z)$. Define $a_i=r_i-\beta\log(p_i/q_i)$. Differentiating the full finite expectation gives:
+
+$$
+\frac{\partial J}{\partial z_i}=p_i\left(a_i-\sum_jp_j a_j\right).
+$$
+
+The extra constant from differentiating the entropy cancels because the softmax Jacobian sums to zero. This is an exact, enumerated policy gradient. A language model cannot normally enumerate every possible response; sampled policy-gradient methods address a different computational regime.
+
+There is also an exact check on any candidate distribution:
+
+$$
+J(p^*)-J(p)=\beta D_{\mathrm{KL}}(p\Vert p^*).
+$$
+
+Substitute the expression for $\log p^*$ to verify the identity. It tests the objective and the optimum together, and quantifies a finite-step optimization gap without pretending training has converged.
+
+<h2 id="implementation">Train the reward, then compare a policy with the oracle</h2>
+
+Run the complete program with Python and NumPy. Pair order is `(A,B)`, `(B,C)`, `(A,C)`; authored targets are `0.8, 0.8, 16/17`. They correspond to reward differences $\log4$, $\log4$ and $\log16$. The learned centered reward is approximately $(\log4,0,-\log4)$.
+
+```python
+"""Original three-response preference-to-policy loop; exact expectations, not PPO."""
+import json
+import numpy as np
+
+
+def sigmoid(x):
+    x = np.asarray(x, dtype=float)
+    return np.exp(-np.logaddexp(0, -x))
+
+
+def softmax(x):
+    x = np.asarray(x, dtype=float)
+    if x.ndim != 1 or not len(x) or not np.isfinite(x).all():
+        raise ValueError("Expected a nonempty finite vector")
+    e = np.exp(x - x.max())
+    return e / e.sum()
+
+
+def preferences(scores, pairs):
+    return sigmoid(scores[pairs[:, 0]] - scores[pairs[:, 1]])
+
+
+def pair_loss_grad(scores, pairs, targets):
+    scores = np.asarray(scores, dtype=float)
+    pairs = np.asarray(pairs, dtype=int)
+    targets = np.asarray(targets, dtype=float)
+    if (scores.ndim != 1 or pairs.ndim != 2 or pairs.shape[1] != 2
+        or len(pairs) == 0 or targets.shape != (len(pairs),)
+        or not np.isfinite(scores).all() or not np.isfinite(targets).all()
+        or np.any((targets < 0) | (targets > 1))
+        or pairs.min() < 0 or pairs.max() >= len(scores)):
+        raise ValueError("Invalid scores, pairs or soft labels")
+    delta = scores[pairs[:, 0]] - scores[pairs[:, 1]]
+    loss = np.mean(np.logaddexp(0, delta) - targets * delta)
+    residual = (sigmoid(delta) - targets) / len(pairs)
+    gradient = np.zeros_like(scores)
+    np.add.at(gradient, pairs[:, 0], residual)
+    np.add.at(gradient, pairs[:, 1], -residual)
+    return float(loss), gradient
+
+
+def fit_scores(pairs, targets, size=3, steps=2000):
+    scores = np.zeros(size)
+    for _ in range(steps):
+        _, gradient = pair_loss_grad(scores, pairs, targets)
+        scores -= 0.5 * gradient
+    return scores
+
+
+def policy_for_reward(reference, reward, beta):
+    reference = np.asarray(reference, dtype=float)
+    reward = np.asarray(reward, dtype=float)
+    if (reference.ndim != 1 or reference.shape != reward.shape
+        or not np.isfinite(reference).all() or not np.isfinite(reward).all()
+        or np.any(reference <= 0) or not np.isclose(reference.sum(), 1)
+        or not np.isfinite(beta) or beta <= 0):
+        raise ValueError("Positive normalized reference and beta are required")
+    return softmax(np.log(reference) + reward / beta)
+
+
+PAIRS = np.array([[0, 1], [1, 2], [0, 2]])
+
+
+def objective_grad(logits, reference, reward, beta):
+    # Validation and oracle share the same domain, not the optimizer.
+    policy_for_reward(reference, reward, beta)
+    p = softmax(logits)
+    logp = logits - np.logaddexp.reduce(logits)
+    advantage = reward - beta * (logp - np.log(reference))
+    value = p @ advantage
+    return float(value), p * (advantage - value)
+
+
+def train_policy(reference, reward, beta, steps=3000):
+    logits = np.log(reference)
+    trace = []
+    for step in range(steps+1):
+        value, gradient = objective_grad(logits, reference, reward, beta)
+        if step % 300 == 0: trace.append([step, value])
+        if step < steps: logits += .3 * gradient
+    return softmax(logits), trace
+
+
+def demo():
+    reference = np.array([.6, .3, .1])
+    # Authored fractional preference frequencies, not collected human labels.
+    targets = np.array([.8, .8, 16/17])
+    reward = fit_scores(PAIRS, targets)
+    results = []
+    for beta in [2., 1., .5]:
+        policy, trace = train_policy(reference, reward, beta)
+        oracle = policy_for_reward(reference, reward, beta)
+        results.append(dict(beta=beta, policy=policy.tolist(), oracle=oracle.tolist(),
+            max_error=float(np.max(abs(policy-oracle))),
+            expected_reward=float(policy@reward),
+            kl=float(policy@np.log(policy/reference)), trace=trace))
+    return dict(reference=reference.tolist(), targets=targets.tolist(),
+        learned_reward=reward.tolist(), results=results)
+
+
+if __name__ == "__main__":
+    print(json.dumps(demo(), indent=2))
+```
+
+The reference is `(0.6, 0.3, 0.1)`. Each policy receives 3,000 updates. At $\beta=1$, the exact answer is `(96,12,1)/109`; the trained policy's maximum probability error is about $2.70\times10^{-8}$. At $\beta=2$, the error is about $2.15\times10^{-16}$. At $\beta=0.5$, it remains about $5.586\times10^{-4}$: the tiny third-action probability converges slowly under these logits and step size. The report keeps this residual visible.
+
+Reward fitting takes $O(N+K)$ work per full update for $N$ pairs and $K$ tabular scores; a policy update takes $O(K)$ work and memory. The traces retain only every 300th step. These costs describe the finite teaching model, not transformer training or human annotation.
+
+<h2 id="limitations">A correct optimizer can faithfully optimize the wrong score</h2>
+
+This experiment separates two errors: learning an imperfect reward and failing to optimize that reward. Its synthetic probabilities were deliberately generated by the assumed logistic model, so the first problem is unusually easy. Real reviewers can disagree, preferences can depend on context, and new policy outputs can leave the comparison data's coverage.
+
+The reward model, policy and reference have distinct roles even when initialized from the same language model. Supervised fine-tuning supplies demonstrations; it does not by itself fit comparison preferences. PPO, when used, is an optimization algorithm rather than a definition of human values. A held-out comparison score and an independent evaluation of generated responses answer different questions.
+
+No production result follows from the three-answer calculation. To evaluate a real pipeline, specify annotator instructions, data splits, reward calibration, policy sampling, reference and KL convention, and a fresh evaluation protocol. A small KL or decreasing reward loss alone is insufficient.
+
+<h2 id="exercises">Check the three stages separately</h2>
+
+1. A beats B with probability 0.8. What reward difference does the basic model imply?
+
+<strong>Answer:</strong> The odds are $0.8/0.2=4$, so $r_A-r_B=\log4$. This is a model-based scale, not a unit of human happiness.
+
+2. Add 20 to every reward. Does the optimal policy change?
+
+<strong>Answer:</strong> No. The common factor $e^{20/\beta}$ cancels from normalization. The objective value increases by 20, but comparisons and the optimizer are unchanged.
+
+3. For $q=(0.6,0.3,0.1)$ and reward $(\log4,0,-\log4)$, derive the optimum at $\beta=1$.
+
+<strong>Answer:</strong> Unnormalized weights are $(2.4,0.3,0.025)$. Their sum is 2.725, giving $(96,12,1)/109$. This provides an independent check on gradient ascent.
+
+4. The fitted reward increases while fresh human evaluation worsens. Does a correct gradient rule out this outcome?
+
+<strong>Answer:</strong> No. The gradient optimizes the fitted score and KL penalty. Reward misspecification or distribution shift can make that improvement diverge from human preferences; the optimizer's correctness is not the reward model's validity.
+
+<h2 id="research">From trajectory feedback to language preferences</h2>
+
+Christiano's section 2.2 makes the feedback loop explicit; Stiennon's section 3 shows a language-generation setting; Rafailov's sections 3–4 expose the regularized mathematical objective and motivate an alternative parameterization. Read the companion reward-modeling article for identifiability and proxy failure, then DPO for direct preference optimization. Neither alternative removes the need to inspect whose judgments the labels represent.
+
+[preferences]: https://arxiv.org/pdf/1706.03741v1
+[summaries]: https://arxiv.org/pdf/2009.01325v1
+[dpo]: https://arxiv.org/pdf/2305.18290v2

@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "rlhf": ["policy-gradients", "kl-divergence"],
+  "reward-modeling": ["cross-entropy", "logistic-regression"],
+  "dpo": ["rlhf", "cross-entropy"],
+  "constitutional-ai": ["supervised-finetuning", "reward-modeling"],
+  "rlai-feedback": ["reward-modeling", "rlhf"],
+
   "instruction-tuning": ["next-token-prediction", "cross-entropy"],
   "supervised-finetuning": ["cross-entropy", "next-token-prediction"],
   "lora": ["svd", "backpropagation"],
@@ -654,6 +660,15 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["rlhf", "reward-modeling"],
+  ["rlhf", "dpo"],
+  ["reward-modeling", "reward-hacking"],
+  ["dpo", "reward-modeling"],
+  ["dpo", "supervised-finetuning"],
+  ["constitutional-ai", "rlai-feedback"],
+  ["constitutional-ai", "rlhf"],
+  ["rlai-feedback", "dpo"],
+
   ["instruction-tuning", "supervised-finetuning"],
   ["instruction-tuning", "prompt-engineering"],
   ["supervised-finetuning", "lora"],
