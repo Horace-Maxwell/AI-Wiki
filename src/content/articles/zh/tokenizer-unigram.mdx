@@ -1,0 +1,238 @@
+---
+{"topic": "tokenizer-unigram", "locale": "zh", "title": "Unigram分词：先把路径加起来，再选一条", "description": "计算分段边缘量、Viterbi路径、期望计数和小词表EM更新。", "kind": "concept", "level": "advanced", "sources": ["tokens-unigram-acl2018", "tokens-sentencepiece-emnlp2018"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author checked Kudo sections 3.1–3.4/equations 6–7 and the SentencePiece pipeline. Seven paired equations and four explained exercises; independent exhaustive paths check marginal, Viterbi and expected counts; fixed-vocabulary EM hand update and monotonicity; tempered sampling. No EOS/length model, full vocabulary pruning or NMT reproduction.", "reviewRecord": "tokenizer-unigram"}
+---
+
+<h2 id="intuition">同一个字符串，两种解释</h2>
+
+设教学词表包含`a`、`b`、`ab`，词片概率分别为0.4、0.3、0.3。字符串`ab`有两种分段：一个词片`ab`，或两个词片`a | b`。前者得分0.3，后者得分$0.4\times0.3=0.12$。描述观察到的字符串时，应该用0.3还是0.42？
+
+如果做最大路径解码，选择前一条路径。如果训练边缘目标，就把两条路径相加，得到0.42。如果为这个特定字符串抽样分段，就归一化路径分数：单词片路径的概率是$0.3/0.42=5/7$。这是对同一个候选集合做的三种不同运算。
+
+[Kudo的2018年论文][unigram]学习Unigram子词模型，并把竞争分段用于子词正则化。Unigram指路径上的词片分数按独立乘积拆开，不是指每次只选一个字符，也不表示在要求词片拼成指定字符串之后，它们仍然条件独立。所有竞争路径都必须拼出这个字符串。
+
+<figure data-generative-figure="tokenizer-unigram">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/tokenizer-unigram/zh-mobile.svg" />
+    <img src="/examples/generative/tokenizer-unigram/zh.svg" alt="两条有效路径共同贡献边缘量；分别计算词片期望次数与固定词表EM过程。" width="640" height="1114.0" loading="lazy" />
+  </picture>
+  <figcaption>两条有效路径共同贡献边缘量；分别计算词片期望次数与固定词表EM过程。</figcaption>
+</figure>
+
+<h2 id="theory">用格共享工作，避免枚举所有分段</h2>
+
+设有限词表$V$由非空词片组成，概率$p(v)>0$且总和为1。分段$s=(s_1,\ldots,s_m)$的乘积分数为
+
+$$
+q(s)=\prod_{j=1}^{m}p(s_j),\qquad \sum_{v\in V}p(v)=1.
+$$
+
+对观察字符串$x$，用$\mathcal S(x)$表示所有能拼成$x$的分段，定义其边缘权重与分段后验：
+
+$$
+Z(x)=\sum_{s\in\mathcal S(x)}q(s),\qquad P(s\mid x)=\frac{q(s)}{Z(x)}.
+$$
+
+论文将字符串边缘量写为$P(x)$。本篇用$Z$强调具体进行了哪种归一化：小模型没有加入序列终止或长度分布，不能直接当作对所有有限字符串生成的完整概率模型。不过，对这个字符串的有限分段集合，后验确实归一化。下面训练优化指定的对数边缘权重之和，不冒充完整的自然语言概率模型。
+
+最大路径解码对对数概率求和再取最大，通常称为Viterbi解码：
+
+$$
+s^*=\operatorname*{arg\,max}_{s\in\mathcal S(x)}\sum_j\log p(s_j).
+$$
+
+沿着含$n$个字符的字符串画出位置$0,\ldots,n$。若子串$x_{i:j}$在词表中，就从$i$到$j$连一条边。每条完整路径都拼出该字符串。前向量$F(j)$汇总到达$j$的路径权重，后向量$B(i)$汇总从$i$出发的路径权重：
+
+$$
+F(0)=1,\quad F(j)=\sum_{i\to j}F(i)p(x_{i:j}),\qquad
+B(n)=1,\quad B(i)=\sum_{i\to j}p(x_{i:j})B(j).
+$$
+
+$F(n)$与$B(0)$都等于$Z(x)$。许多路径共享的前缀只计算一次。格已经构造好时，若有$E$条边，求和需要$O(E+n)$时间和空间；逐条枚举完整路径则可能指数增长。
+
+一条边的后验质量等于前缀质量、词片概率、后缀质量三者之积，再除以总量。把一个词片在不同位置的后验质量相加，得到期望次数：
+
+$$
+\mathbb E[c_v\mid x]=\sum_{i\to j:\,x_{i:j}=v}\frac{F(i)p(v)B(j)}{Z(x)}.
+$$
+
+对`ab`，`a`和`b`各有$2/7$次期望出现，`ab`有$5/7$次，总和是$9/7$，即期望词片数，不是1。若按词片长度加权求和，则得到2，对应固定的字符串字符数。
+
+给定语料频次$f_x$，EM首先用旧参数计算这些期望。接着在概率总和为1的约束下最大化完整路径对数分数的期望，得到归一化期望计数更新：
+
+$$
+p_{\mathrm{new}}(v)=\frac{\sum_x f_x\mathbb E[c_v\mid x]}{\sum_{u\in V}\sum_x f_x\mathbb E[c_u\mid x]}.
+$$
+
+推导方法是对$\sum_v C_v\log p(v)$求导，并为$\sum_v p(v)=1$添加拉格朗日乘子，驻点概率与$C_v$成比例。目标为$\sum_x f_x\log Z(x)$；在精确算术下，对固定完整词表做一步EM不应让目标下降。词表剪枝是另一种操作：论文从较大候选词表出发，估计删除词片造成的损失，并保留单字符以免丢失覆盖。本实现固定词表，不声称复现完整训练器。[原方法][unigram]分别描述了这些步骤。
+
+子词正则化用正指数$\alpha$改变抽样后验：
+
+$$
+P_\alpha(s\mid x)=\frac{q(s)^\alpha}{\sum_{t\in\mathcal S(x)}q(t)^\alpha},\qquad \alpha>0.
+$$
+
+$\alpha$越小，有效路径之间越接近均匀；越大，越偏向最高分路径。计算这个式子前，不要先把各个$p(v)^\alpha$重新归一化：路径长度不同，这会额外引入长度相关因子。程序先算后向权重，再从前向后抽样；它与论文先前向滤波、再后向抽样的解释采用相反的遍历方向。
+
+<h2 id="implementation">学习三个概率，把每条路径算清楚</h2>
+
+以下Python3.12标准库程序显式构造格，同时计算求和与最大分数，做二十次固定词表EM更新，再用种子7抽取2,000次分段。四项频次合计代表九条教学训练记录，不是翻译语料。
+
+```python
+"""Exact small-lattice unigram segmentation and fixed-vocabulary EM."""
+import json
+import math
+import random
+
+
+def validate(prob):
+    if not prob or any(not x or not math.isfinite(p) or p <= 0 for x, p in prob.items()):
+        raise ValueError("Nonempty pieces need finite positive probabilities")
+    if not math.isclose(sum(prob.values()), 1.0, abs_tol=1e-12):
+        raise ValueError("Piece probabilities must sum to one")
+
+
+def lattice(text, prob, alpha=1.0):
+    validate(prob)
+    if not math.isfinite(alpha) or alpha <= 0:
+        raise ValueError("Need a finite positive sampling exponent")
+    edges = [[] for _ in range(len(text) + 1)]
+    for i in range(len(text)):
+        for piece, p in prob.items():
+            if text.startswith(piece, i):
+                edges[i].append((i + len(piece), piece, p ** alpha))
+    return edges
+
+
+def forward_backward(text, prob, alpha=1.0):
+    edges = lattice(text, prob, alpha)
+    n = len(text)
+    f, b = [0.0] * (n + 1), [0.0] * (n + 1)
+    f[0], b[n] = 1.0, 1.0
+    for i in range(n):
+        for j, _, weight in edges[i]:
+            f[j] += f[i] * weight
+    for i in range(n - 1, -1, -1):
+        b[i] = sum(weight * b[j] for j, _, weight in edges[i])
+    if f[n] <= 0:
+        raise ValueError("No path, or probability underflow: use log space for long text")
+    return edges, f, b
+
+
+def viterbi(text, prob):
+    edges = lattice(text, prob)
+    best = [(-math.inf, ()) for _ in range(len(text) + 1)]
+    best[0] = (0.0, ())
+    for i, row in enumerate(edges):
+        for j, piece, p in row:
+            score = best[i][0] + math.log(p)
+            if score > best[j][0]:
+                best[j] = (score, best[i][1] + (piece,))
+    if not math.isfinite(best[-1][0]):
+        raise ValueError("No complete segmentation")
+    return best[-1]
+
+
+def expected_counts(text, prob):
+    edges, f, b = forward_backward(text, prob)
+    counts = dict.fromkeys(prob, 0.0)
+    for i, row in enumerate(edges):
+        for j, piece, weight in row:
+            counts[piece] += f[i] * weight * b[j] / f[-1]
+    return counts, math.log(f[-1])
+
+
+def em_step(corpus, prob):
+    if not corpus or any(not x or not isinstance(w, int) or w <= 0 for x, w in corpus.items()):
+        raise ValueError("Need nonempty strings and positive integer counts")
+    total = dict.fromkeys(prob, 0.0)
+    for text, freq in corpus.items():
+        counts, _ = expected_counts(text, prob)
+        for piece in prob:
+            total[piece] += freq * counts[piece]
+    # This teaching EM keeps all pieces active; unused candidates must be removed explicitly.
+    if min(total.values()) <= 0:
+        raise ValueError("A vocabulary piece never occurs in this corpus")
+    mass = sum(total.values())
+    return {piece: count / mass for piece, count in total.items()}
+
+
+def sample(text, prob, rng, alpha=1.0):
+    edges, _, b = forward_backward(text, prob, alpha)
+    i, pieces = 0, []
+    while i < len(text):
+        options = [(j, piece, weight * b[j]) for j, piece, weight in edges[i] if b[j] > 0]
+        threshold = rng.random() * sum(w for _, _, w in options)
+        selected = options[-1]
+        for choice in options:
+            threshold -= choice[2]
+            if threshold < 0:
+                selected = choice
+                break
+        i, piece, _ = selected
+        pieces.append(piece)
+    return tuple(pieces)
+
+
+def demo():
+    p = {"a": .4, "b": .3, "ab": .3}
+    counts, log_z = expected_counts("ab", p)
+    trained = p.copy()
+    corpus = {"ab": 4, "a": 2, "b": 1, "aba": 2}
+    losses = []
+    for step in range(21):
+        losses.append(-sum(f * expected_counts(x, trained)[1] for x, f in corpus.items()))
+        if step < 20:
+            trained = em_step(corpus, trained)
+    rng = random.Random(7)
+    draws = [sample("ab", p, rng) for _ in range(2000)]
+    return dict(probabilities=p, marginal=math.exp(log_z),
+                best=list(viterbi("ab", p)[1]), expected=counts,
+                posterior_ab=.3 / math.exp(log_z),
+                sample_ab_fraction=draws.count(("ab",)) / len(draws),
+                temperature_posteriors={str(a): .3 ** a / (.3 ** a + .12 ** a)
+                                        for a in [.5, 1., 2.]},
+                corpus=corpus, training_nll=losses, trained=trained)
+
+
+if __name__ == "__main__":
+    print(json.dumps(demo(), ensure_ascii=False, indent=2))
+```
+
+初始`ab`的边缘量为0.42，Viterbi分段为`['ab']`。抽样中该路径占比0.6965，接近但不精确等于理论值$5/7$。指数为0.5、1、2时，精确后验分别约为0.612574、0.714286、0.862069。不能把抽样波动误认为定义改变。
+
+二十次EM后，`a`、`b`、`ab`的概率约为0.400001、0.142858、0.457141，语料负对数边缘量降至约9.600931。它是按频次加权的总和，不是逐字符或逐词元平均。检查独立枚举短二元字符串的全部分段，同时对照边缘量和最大路径；另一项检查直接从枚举结果验证期望计数。
+
+简单格构造器会在每个字符位置尝试全部词片。若最大词片长度为$m$，最多需要$O(n|V|m)$次字符比较；前缀树可以共享前缀匹配。求和、计数部分使用$O(E+n)$存储。为了便于阅读，本例Viterbi复制路径元组，不用回溯指针，最坏额外带来$O(En)$工作和$O(n^2)$个已存路径元素；回溯指针实现可省掉这些成本。长字符串的直接概率乘积可能下溢，生产实现需要稳定的对数域求和或缩放。
+
+<h2 id="limitations">最长词片未必胜出</h2>
+
+把词片概率改成`a:0.45`、`b:0.45`、`ab:0.10`。此时`a | b`得分0.2025，超过长词片的0.10。Unigram解码遵守学习到的分数，不是最长匹配规则。同样，保留全部训练单字符，也不会自动覆盖训练时没见过的字符。
+
+分段带概率，不意味着模型已经理解语法。路径分数的独立假设忽略了相邻词片的偏好；下游语言模型处理的是另一个预测问题。训练语言模型时抽样分段，改变了模型接触的表示，但本身不能证明某个语言或任务的质量有所改善。
+
+教学EM对期望出现为零的词片直接报错，没有悄悄保留或删除。真实词表构造、剪枝、字符回退和正规化需要额外策略。[SentencePiece系统论文][sentencepiece]把这些选择放到分词工具流程中；[SentencePiece篇](/zh/wiki/sentencepiece/)实际训练封装模型。本例单独拿出概率机制，目的是让每条路径都可以核算。
+
+<h2 id="exercises">求和与取最大，回答不同的问题</h2>
+
+1. 为什么初始`ab`例子的Viterbi分数是0.30，边缘权重却是0.42？
+
+<strong>答案：</strong>Viterbi在0.30和0.12中选较大值；边缘量把两者相加，因为两种隐藏分段都能解释观察字符串。最佳路径分数没有包含其他路径。
+
+2. 若整个语料只有一次`ab`，从初始概率出发，一步EM得到什么？
+
+<strong>答案：</strong>期望计数为$2/7,2/7,5/7$，总和$9/7$。归一化后得到$p(a)=2/9$、$p(b)=2/9$、$p(ab)=5/9$。若除以一条字符串而非期望词片数，概率就不能归一化。
+
+3. 增大采样指数，能强迫最长词片胜出吗？
+
+<strong>答案：</strong>不能。指数偏向更高路径分数。概率为0.45、0.45、0.10时，两个词片的路径已经更高，因此增大指数更偏向它。最高分并列时，极限质量也未必集中在唯一一条路径。
+
+4. 开发者在EM中用Viterbi最大值替代路径之和，这是否只是更快地计算同一个边缘目标？
+
+<strong>答案：</strong>不是。这样丢掉了其他后验质量，把训练改成硬路径近似。前向后向通过共享计算工作保留全部路径；在数值精度允许下，它求的是有限格的精确和。
+
+<h2 id="research">分词模型与翻译实验分开核对</h2>
+
+[Kudo][unigram]的3.1—3.4节支持Unigram分解、Viterbi目标、词表学习步骤和温度化采样。[SentencePiece论文][sentencepiece]解释如何把这类模型与正规化、ID管理一起训练和使用。本篇计算验证固定三词片模型及很小的EM目标，没有复现大语料词表剪枝或论文的机器翻译比较。对照[BPE](/zh/wiki/tokenizer-bpe/)，可以看到保存的合并顺序如何替代概率格。
+
+[unigram]: https://aclanthology.org/P18-1007.pdf
+[sentencepiece]: https://aclanthology.org/D18-2012.pdf

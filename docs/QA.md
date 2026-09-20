@@ -1,3 +1,11 @@
+# 2026-09-20：012j四题与第12批50/50
+
+新增BPE、SentencePiece、Unigram、scaling-laws四题八篇。61候选与最终4498算法、60Vitest、156类型文件/2KaTeX守卫、1200Pagefind索引、1270HTML/4866公式、4完整双语E2E通过；实看12最终页面截图及8独立图，24图浏览器组合通过。来源读11选定PDF页，8新Source；SentencePiece真实0.2.1库训练，其他原创小计算。
+
+[最终验收](research/012-tokenization-scaling-publication.md)及publication-evidence-012j/*-final.txt对应一行CSS空白纠错之后；初次build/e2e/links保留历史。正文/程序未改，算法/内容/文案/Vitest明确复用本轮实际检查。原CSS/E2E/截图保存在editorial/corrections/012j-inline-code-whitespace；只新增break-spaces，真实两个空格宽度断言通过。没有冻结后改稿或基准复现，整体600/1000主题，导读0/200，不能宣称完整版。
+
+---
+
 # 012i 七题最终出版与BERT标题纠错（2026-09-20）
 
 第12批编码解码语言模型、BERT、GPT、T5、预训练目标、下一词元预测及掩码语言建模正式新增七题十四篇、42公式对、28组习题、4新来源（另复用4项）和28SVG。99候选后冻结；最终4437算法、155类型文件、1192索引、1262HTML/4814公式及7双语E2E通过，实看21张最终文章图。BERT英文小标题纠错保留原候选，重新验收后出版。见[验收](research/012-pretraining-publication.md)。仍缺404主题/808正文、200实质论文导读及配套深化；接着写分词与缩放四题。

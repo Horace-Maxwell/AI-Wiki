@@ -1,0 +1,196 @@
+---
+{"topic": "tokenizer-bpe", "locale": "en", "title": "BPE: learn merges, then obey their order", "description": "Train character BPE, count overlapping pairs, and encode unseen words without relearning the rules.", "kind": "concept", "level": "intermediate", "sources": ["tokens-bpe-acl2016", "tokens-subword-nmt-fixed2024", "tokens-unigram-acl2018"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author checked Sennrich section 3.2/Algorithm 1, Kudo section 3.1 and fixed subword-nmt encode lines 276–338. Six paired equations and four explained exercises; weighted counts, overlap counterexample, ranked application, exhaustive covered-alphabet roundtrips and character versus byte coverage. Original code uses the paper four-word fixture; no translation replication.", "reviewRecord": "tokenizer-bpe"}
+---
+
+<h2 id="intuition">Why can a tokenizer read a word it never learned?</h2>
+
+Suppose a vocabulary contains `low` and `lower`, but a reader types `lowest`. A whole-word dictionary needs an unknown-word rule. A character dictionary can spell the new word, but produces longer sequences. Byte-pair encoding, or BPE, learns a middle ground: keep characters available and combine frequently adjacent symbols into reusable pieces.
+
+The name needs a qualification. Sennrich, Haddow and Birch adapted a compression method to word segmentation in their 2016 paper. Their starting units were characters, not necessarily the 256 possible byte values. The name BPE alone therefore does not establish byte-level coverage. This chapter implements the paper's character-based idea; it does not reproduce a production LLM tokenizer. [The original adaptation][bpe] states the distinction in section 3.2.
+
+Our small corpus uses the paper's four-word example: `low` occurs 5 times, `lower` 2, `newest` 6 and `widest` 3. Initially `e s` appears in the last two words, so its weighted count is 9. Replacing that pair creates `es`. The next round counts pairs again, now over the changed sequences. It does not keep using the old character counts.
+
+The useful surprise comes with `aaa`: the pair `aa` occurs at two adjacent positions, but the positions overlap. A left-to-right replacement can consume only one of them. Pair frequency and the number of actual replacements are different quantities.
+
+<figure data-generative-figure="tokenizer-bpe">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/tokenizer-bpe/en-mobile.svg" />
+    <img src="/examples/generative/tokenizer-bpe/en.svg" alt="Weighted symbol counts fall as learned merges are applied; overlapping matches cannot both consume the same character." width="640" height="914.0" loading="lazy" />
+  </picture>
+  <figcaption>Weighted symbol counts fall as learned merges are applied; overlapping matches cannot both consume the same character.</figcaption>
+</figure>
+
+<h2 id="theory">Learn frequencies; apply ranks</h2>
+
+Let a training dictionary contain words $w$ with positive integer frequencies $f_w$. Attach a reserved end-of-word marker so the last piece retains boundary information. Our teaching representation uses a separate marker initially:
+
+$$
+s(w)=(c_1,c_2,\ldots,c_{|w|},\mathtt{</w>}).
+$$
+
+The marker is not text supplied by the user. It may later merge into a piece such as `est</w>`. For the current symbol sequences, count each adjacent occurrence, including overlapping occurrences:
+
+$$
+C(a,b)=\sum_w f_w\sum_{i=1}^{|s(w)|-1}\mathbf{1}\{s_i(w)=a,\ s_{i+1}(w)=b\}.
+$$
+
+Choose a pair with maximum count. Our code breaks ties by lexicographic order of the pair; this makes the demonstration reproducible but is not a universal BPE convention.
+
+$$
+(a^*,b^*)\in\operatorname*{arg\,max}_{a,b}C(a,b).
+$$
+
+Replace non-overlapping occurrences of that pair by its concatenation, then recount. Each actual replacement removes one symbol. If $T$ is the frequency-weighted symbol count and $m_w$ is the number of non-overlapping replacements in word $w$, then
+
+$$
+T_{\mathrm{before}}-T_{\mathrm{after}}=\sum_w f_w m_w\le C(a^*,b^*).
+$$
+
+For `aaa`, with the separate boundary marker, the first merge changes 4 symbols to 3 although the winning pair count is 2. This greedy procedure favors frequent pairs; it does not solve a global search over every possible vocabulary. [Kudo's comparison][unigram] contrasts it with a probabilistic segmentation model.
+
+Save the ordered merge list. At inference, do not estimate a new tokenizer from the input. Among currently adjacent pairs with saved rules, select the earliest learned rule:
+
+$$
+(a,b)_{\mathrm{next}}=\operatorname*{arg\,min}_{(a,b)\in\mathcal A(s)\cap\mathcal R}\operatorname{rank}(a,b).
+$$
+
+Here $\mathcal A(s)$ contains adjacent pairs and $\mathcal R$ contains learned rules. Stop when their intersection is empty. For rules `a+b` before `b+c`, `abc` becomes `ab | c`; reversing the rules yields `a | bc`. Longest-piece lookup is a different procedure. The fixed [subword-nmt implementation][implementation] explicitly selects the minimum rank and skips overlapping matches. Its version 0.2 attaches the word marker to the final character initially; our example uses the separate-marker convention, so their exact token lists need not match.
+
+For $K$ training merges and initial total length $T_0$ over distinct dictionary words, recounting costs $O(KT_0)$ symbol visits. Frequencies are weights, so we need not duplicate every occurrence. For an input of $n$ initial symbols, repeatedly scanning for the next merge takes
+
+$$
+\text{training visits}=O(KT_0),\qquad \text{encoding visits}=O(n^2).
+$$
+
+These are symbol-operation bounds. Python string concatenation and tuple comparison add character-dependent costs. The training dictionary and pair table require $O(T_0)$ symbol slots, plus the saved rules; this simple code is not the efficient incremental data structure used by large tokenizer trainers.
+
+<h2 id="implementation">Eight merges, then three new words</h2>
+
+Run this complete program with Python 3.12; it needs only the standard library. It trains eight merges, records the frequency and actual length reduction at each step, and encodes three held-out words. No language model is trained. The four-word training fixture comes from Algorithm 1 in [the BPE paper][bpe]; the implementation and held-out checks are written for this encyclopedia.
+
+```python
+"""Original character-BPE teaching model; no byte tokenizer or upstream code."""
+from collections import Counter
+import json
+
+END = "</w>"
+
+
+def symbols(word):
+    if not word or any(c.isspace() for c in word) or END in word:
+        raise ValueError("Supply one nonempty word without the reserved marker")
+    return tuple(word) + (END,)
+
+
+def merge(seq, pair):
+    out, i = [], 0
+    while i < len(seq):
+        if tuple(seq[i:i + 2]) == pair:
+            out.append("".join(pair))
+            i += 2
+        else:
+            out.append(seq[i])
+            i += 1
+    return tuple(out)
+
+
+def train(counts, steps):
+    if not counts or not isinstance(steps, int) or steps < 0:
+        raise ValueError("Need a corpus and a nonnegative merge budget")
+    if any(not isinstance(v, int) or v <= 0 for v in counts.values()):
+        raise ValueError("Word counts must be positive integers")
+    corpus = {symbols(w): f for w, f in counts.items()}
+    alphabet = set("".join(counts))
+    rules, trace = [], []
+    for _ in range(steps):
+        pairs = Counter()
+        before = sum(len(s) * f for s, f in corpus.items())
+        for seq, freq in corpus.items():
+            for pair in zip(seq, seq[1:]):
+                pairs[pair] += freq
+        if not pairs:
+            break
+        # Lexicographic tie-breaking is our explicit teaching convention.
+        pair = min(pairs, key=lambda p: (-pairs[p], p))
+        changed = Counter()
+        for seq, freq in corpus.items():
+            changed[merge(seq, pair)] += freq
+        corpus = dict(changed)
+        after = sum(len(s) * f for s, f in corpus.items())
+        rules.append(pair)
+        trace.append(dict(pair=list(pair), frequency=pairs[pair], before=before,
+                          after=after, reduction=before - after))
+    return rules, alphabet, trace
+
+
+def encode(word, rules, alphabet):
+    seq = symbols(word)
+    if set(word) - alphabet:
+        raise ValueError("Unseen character: this model has no byte fallback")
+    ranks = {p: i for i, p in reversed(list(enumerate(rules)))}
+    while True:
+        candidates = [p for p in zip(seq, seq[1:]) if p in ranks]
+        if not candidates:
+            return seq
+        seq = merge(seq, min(candidates, key=ranks.get))
+
+
+def decode(pieces):
+    joined = "".join(pieces)
+    if not joined.endswith(END) or joined.count(END) != 1:
+        raise ValueError("Need exactly one final word marker")
+    return joined[:-len(END)]
+
+
+def demo():
+    counts = {"low": 5, "lower": 2, "newest": 6, "widest": 3}
+    rules, alphabet, trace = train(counts, 8)
+    _, _, overlap = train({"aaa": 1}, 1)
+    return dict(corpus=counts, trace=trace,
+                heldout={w: list(encode(w, rules, alphabet))
+                         for w in ["lowest", "newer", "wider"]},
+                overlap=overlap[0], initial_symbols=trace[0]["before"],
+                final_symbols=trace[-1]["after"])
+
+
+if __name__ == "__main__":
+    print(json.dumps(demo(), ensure_ascii=False, indent=2))
+```
+
+The weighted corpus starts with 95 symbols, including boundaries, and ends with 36 after eight merges. The first three winning pairs have frequency 9; the first pair is `e+s` under our tie rule. The output exposes every intermediate count, so you can check the reduction without treating the final compression ratio as a language benchmark.
+
+Change the frequency of `lower` to 20 and train again. The learned order can change. Then hold the rules fixed and repeat `lowest` in an input list: repetition must not change that word's encoding. These are different experiments—changing training statistics and changing inference input frequency.
+
+<h2 id="limitations">A boundary marker does not supply missing characters</h2>
+
+An unseen word composed of known characters can still be segmented, even if none of its longer pieces were learned. An unseen character is a separate problem: this example raises an error. A byte-based tokenizer can start from all byte values, but its byte-to-text mapping, preprocessing and special-token rules must also be specified. Do not infer them from the abbreviation BPE.
+
+Word boundaries are another modeling choice. This program processes one word at a time and rejects whitespace. It cannot learn pieces across words or reconstruct the spacing of a whole document. [SentencePiece](/en/wiki/sentencepiece/) covers a pipeline that learns directly from raw sentences and handles whitespace explicitly.
+
+More merges can shorten sequences while enlarging the vocabulary and its embedding/output tables. Shorter sequences alone do not establish better prediction, fairer language coverage or lower end-to-end cost. Measure downstream loss and task behavior under matched data and compute conditions. Also fit the tokenizer on the training split: learning its vocabulary from held-out text changes what the evaluation is measuring.
+
+<h2 id="exercises">Predict the next replacement</h2>
+
+1. A dictionary has `ab:7` and `ac:1`. What is the first merge under this chapter's tie rule?
+
+<strong>Answer:</strong> `a+b`. Both `a+b` and `b+</w>` have count 7; lexicographic tie-breaking puts `a+b` first. Ignoring word frequencies would lose the 7-to-1 weighting.
+
+2. In `aaa`, why is the pair count 2 but the reduction only 1?
+
+<strong>Answer:</strong> The matches occupy positions 1–2 and 2–3. Consuming the first leaves the third `a` unpaired; the middle character cannot be consumed twice. The boundary-inclusive length falls from 4 to 3.
+
+3. With rules `a+b` before `b+c`, could a longest-vocabulary-entry rule always replace the saved merge order?
+
+<strong>Answer:</strong> No. On `abc`, the saved order chooses `ab | c`. The vocabulary also contains `bc`, and a different tie or lookup direction could choose `a | bc`. Vocabulary membership alone does not encode merge priority.
+
+4. The model can encode `lowest` but rejects `雪`. Does that contradict open-vocabulary word segmentation?
+
+<strong>Answer:</strong> No. Novel combinations of covered characters and novel characters are different cases. Expand the character coverage or use a specified byte/unknown fallback, then test the full round trip; adding a word-boundary marker does not solve the missing-character case.
+
+<h2 id="research">Where the method ends and the pipeline begins</h2>
+
+[Sennrich and colleagues][bpe] provide the character adaptation, weighted dictionary training and word-boundary setup. The fixed [subword-nmt source][implementation] makes rank selection and boundary-version differences inspectable. [Kudo][unigram] supplies the comparison with probabilistic subword modeling. Our small checks verify counts, overlap handling and reversible encoding over the covered alphabet; they do not reproduce the papers' translation results. Continue with [Unigram tokenization](/en/wiki/tokenizer-unigram/) to replace a deterministic merge history with probabilities over competing segmentations.
+
+[bpe]: https://aclanthology.org/P16-1162.pdf
+[implementation]: https://github.com/rsennrich/subword-nmt/blob/92d6139d07d30e12735a0af9e7f7f925ebe62c54/subword_nmt/apply_bpe.py
+[unigram]: https://aclanthology.org/P18-1007.pdf

@@ -1,3 +1,23 @@
+# 当前续做：第12批50/50，进入第13批训练预算与数据
+
+2026-09-20，单代理。当前600主题/1200正文、1420来源、523Python+1Prolog，第12批50/50。012j新增tokenizer-bpe、sentencepiece、tokenizer-unigram、scaling-laws四题八篇、26公式对、16习题、16SVG。27原型→43实际MDX→10图→53联合→61正式候选。最终4498算法、60Vitest、156类型文件/2KaTeX守卫、1200索引、1270HTML/4866公式和4双语E2E（40.3秒）通过；实看12最终文章图和8独立图，24图浏览器组合。
+
+下一步转到[第13批NEXT](../pending-013/NEXT.md)，首组三题compute-optimal-training、data-mixtures、data-deduplication。三PDF及两个作者仓库固定README/LICENSE缓存/private/tmp/aiwiki-training-data-013a；仅入口/摘要发现和下载，未核读方法、写程序或正文。复用012j Kaplan/Hoffmann v1时追加读取约束优化相关页，不能静默改旧Source。后续context-windows/long-context/kv-cache按独立目标分组，避免重复。
+
+本批有效publication-validation-012j.json、preservation-012j-publication.json、quality-review-012j.json与docs/research/012-tokenization-scaling-publication.md。基线e44540df635c43128784200bf3f5aba5a8844c95；新稿插图可逆回43检查时的原稿，24冻结payload与正式候选不变。没有本文/数学/代码纠错；只纠正行内代码连续空格的显示。
+
+注意：editorial/corrections/012j-inline-code-whitespace保留原CSS、旧E2E（.ts.txt）和原截图。全局article inline code只加white-space:break-spaces，最终E2E真实量两个空格宽度。最终types/build/links/e2e使用publication-evidence-012j/*-final.txt。4498算法/60Vitest/content/prose在本轮执行、代码和相关输入未变，明确复用，不声称重跑。原始报告保全。初稿reviewed报告也是确认所有输入原字节后的初始成功报告精确副本，见draft-evidence-reuse-012j.json。
+
+SentencePiece依赖已实际安装并锁定0.2.1，PyPI2025-08-12发布；官方macOS ARM64 wheel，无源码构建，不执行缓存上游。真实训练12句×4记录，默认Unigram词表28、identity29、BPE48；未知雪仍变成UNK。仅本机环境实测，SWIG退出DeprecationWarning保留。其他例子BPE aaa计数2/替换1，Unigram Z=.42与后验5/7、固定词表EM；缩放合成拟合alpha=.502，原留出RMSE .003559与改条件 .298723，删点范围不是置信区间。
+
+禁止重跑configure/prepare/integrate/publish-tokenization-scaling或assemble覆盖本组。prepare-tokenization-scaling-e2e.py保存初稿生成逻辑，正式测试另有已保全的空白回归，不能用生成器覆盖。新正式测试从实际MDX运行且校验冻结文件；renderer从实际双语程序取值。保全器verify-tokenization-scaling-publication.py只允许这次精确requirements追加和CSS一行，其余旧跟踪文件/对象必须保留。
+
+预览4323/PID21614的cwd与九路由HTTP200已核，无新增标签；4325静态测试已退出。private codex/radiance-fields，main不操作，准确推送SHA/CI另核，不能把[]说成功。全目标仍缺400主题/800正文、200实质论文导读与配套深化/整版验收，goal active。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012i七题已出版，继续本批末四题
 
 2026-09-20，单代理。当前596主题/1192正文、1412来源、519Python+1Prolog，第12批46/50。七题14篇42公式对、28习题、28SVG已出版；70实际MDX→15图→85联合→99正式候选。最终4437算法、155类型文件/2KaTeX守卫、1192索引、1262HTML/4814公式及7双语E2E（1.3分钟）通过。60Vitest本轮已执行，标题纠错未改运行时代码/其测试，明确复用；21张最终文章图与14张最终独立图实看。

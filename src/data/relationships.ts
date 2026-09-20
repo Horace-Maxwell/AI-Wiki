@@ -2,6 +2,11 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "tokenizer-bpe": ["tokenization"],
+  "sentencepiece": ["tokenization", "tokenizer-bpe"],
+  "tokenizer-unigram": ["tokenization", "expectation-maximization"],
+  "scaling-laws": ["linear-regression", "model-evaluation", "next-token-prediction"],
+
   "encoder-decoder-llm": ["encoder-only-models", "decoder-only-models", "attention"],
   "bert": ["encoder-only-models", "cross-entropy"],
   "gpt": ["decoder-only-models", "cross-entropy"],
@@ -626,6 +631,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["tokenizer-bpe", "sentencepiece"],
+  ["tokenizer-bpe", "tokenizer-unigram"],
+  ["sentencepiece", "tokenizer-unigram"],
+  ["sentencepiece", "t5"],
+  ["scaling-laws", "compute-optimal-training"],
+  ["scaling-laws", "pretraining-objectives"],
+
   ["encoder-decoder-llm", "t5"],
   ["encoder-decoder-llm", "pretraining-objectives"],
   ["bert", "masked-language-modeling"],

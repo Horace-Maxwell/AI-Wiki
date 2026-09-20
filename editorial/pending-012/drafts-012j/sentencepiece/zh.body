@@ -1,0 +1,104 @@
+<h2 id="intuition">文字回来了，空格呢？</h2>
+
+输入`ＡI  lab`：第一个字母是全角`Ａ`，`lab`前有两个空格。把它编码为整数ID，再解码，本例默认SentencePiece模型返回`AI lab`：`A`变成半角，空格剩一个。这不是分词器随机破坏了消息，而是配置的正规化步骤有意把这些输入视为相同。
+
+理解SentencePiece，首先要分清这个边界。它是一套处理正规化、词表学习、分段、ID转换与解码的工具，可以采用BPE或Unigram模型。因此，“SentencePiece与BPE谁更好”并不是在同一层面比较两个算法。[2018年系统论文][paper]区分了Normalizer、Trainer、Encoder和Decoder，并把无损性质定义在正规化后的文本上。
+
+直接保存字符列表的基线，不需要学习，也能保留这个七字符输入。那为什么还要分词器？可复用的子词有机会缩短序列，固定词表则为嵌入表提供整数ID。工程上要决定的是：允许正规化抹掉哪些信息，以及训练和服务是否确实使用同一个模型。
+
+<h2 id="theory">正规化、词片、ID是三层约定</h2>
+
+用$N$表示文本正规化，$S_M$表示模型$M$的分段，$I_M$表示该模型的词片到ID映射。概念上可写成
+
+$$
+x\xrightarrow{N}\widetilde x\xrightarrow{S_M}(s_1,\ldots,s_k)\xrightarrow{I_M}(i_1,\ldots,i_k).
+$$
+
+这里$\widetilde x$指正规化后的表面文本。实现内部还会把空格转成`▁`（U+2581），并可能补一个虚拟的开头空格。Python的`processor.normalize()`显示的是这种带标记的内部表示，不是解码后供人阅读的文本。对字符已覆盖、标记处理相容的输入，预期往返关系是
+
+$$
+\operatorname{Decode}_M(\operatorname{Encode}_M(x))=N(x).
+$$
+
+这不保证任意未见字符或保留标记字符串都能往返，也不意味着恢复原始$x$。若正规化把两个输入映为同一结果，只拿到结果的解码器无法判断原先输入了哪个：
+
+$$
+x_1\ne x_2,\quad N(x_1)=N(x_2)\quad\Longrightarrow\quad N\text{ is not injective}.
+$$
+
+固定版本的[正规化文档][normalization]说明了`nmt_nfkc`、额外空白移除和虚拟前缀。论文脚注3还指出其正规化不完整实现Unicode NFKC的重排序。不能随意换成某个Unicode库函数，就认定它与保存的SentencePiece模型相同。
+
+空格标记让分段结果保留边界，不是具有独立语义的词首标签。虚拟前缀使句首词更像空格之后的同一个词，官方解码器会处理这个约定。简单拼接再替换标记，可能留下多余的首空格，也未实现全部特殊词元行为。
+
+整数ID属于特定模型。对于词表中普通的已知词片$s$，模型提供互逆映射：
+
+$$
+I_M^{-1}(I_M(s))=s.
+$$
+
+这不意味着不同训练模型的相同ID表示相同词片。未知、序列开始、序列结束等特殊符号另有用途。程序保留它们的默认预留位置，但没有自动给编码样本添加BOS/EOS。
+
+一个简单指标是字符数与模型词元数之比：
+
+$$
+R(x)=\frac{|x|_{\mathrm{characters}}}{|\operatorname{Encode}_M(x)|_{\mathrm{tokens}}},\qquad |\operatorname{Encode}_M(x)|>0.
+$$
+
+原始例子有七个字符，默认Unigram输出两个词元，因此$R=3.5$；正规化后只剩六个字符，对应$6/2=3$。必须说明分子数的是哪种文本。这是长度比，不是翻译成绩，也不是直接的延迟测量。
+
+最后，字符覆盖率针对训练字符。即便保留所有观察到的字符，也只建立
+
+$$
+\mathcal C_{\mathrm{train}}\subseteq\mathcal C_{\mathrm{covered}},\qquad
+\mathcal C_{\mathrm{Unicode}}\nsubseteq\mathcal C_{\mathrm{train}}\ \text{in general}.
+$$
+
+未开启字节回退时，新字符仍可能变成未知ID。Python返回的字符串词片有时还能显示它的表面拼写，但这不表示整数ID序列保存了该拼写。
+
+<h2 id="implementation">训练、序列化、重载，再比较</h2>
+
+用`python -m pip install sentencepiece==0.2.1`安装固定版本。[官方Python包文档][python]说明了从句子迭代器训练到内存模型、再由序列化字节载入的接口。程序使用真实库，不是模仿库输出而编写的替代分词器。
+
+语料包含十二句为教学编写的文本，各重复四次，共48条训练记录，不是48个独立例子。分别训练默认Unigram、使用identity字符正规化并保留额外空格的Unigram，以及BPE。关闭训练句子的抽样，只用一个线程。各模型申请至多48个词表项，因为设置了`hard_vocab_limit=False`。以下结果在Python3.12与SentencePiece0.2.1上实际检查。
+
+@@PROGRAM@@
+
+默认Unigram返回`['▁AI', '▁lab']`、ID`[4, 3]`及文本`AI lab`，学到28个词表项。identity配置恢复原始`ＡI  lab`，使用五个词片，词表有29项。BPE也把正规化文本编码为两个词片，但ID是`[7, 5]`，词表有48项。这些ID描述本次运行，不是`AI`或`lab`永久固定的编号。
+
+重载各序列化模型后，测试字符串的ID保持相同。模型带有处理器需要的词表和正规化设置；仅交付一个文本词表，会遗漏流程的其他部分。对于`AI 雪`，默认模型遇到一个未知ID，解码这些ID不能恢复`雪`，尽管字符串词片列表显示了这个字。
+
+identity配置同时修改了`normalization_rule_name`与`remove_extra_whitespaces`。只改前者，不会关闭空白移除。检查还覆盖identity配置下的普通首尾空格、空输入及重载模型，没有声称所有Unicode或特殊符号输入都可逆。
+
+<h2 id="limitations">可以部署的分词器不止一个词表文件</h2>
+
+把模型产物、库版本、正规化参数、特殊词元策略和一组往返样例一起保存。模型ID与语言模型嵌入表的行对应：重新训练分词器却继续使用旧嵌入表，会悄悄改变含义。服务前先检查产物身份，再测试空格、非ASCII文本和未知字符。
+
+非AI基线仍然有价值。当保留原始文本比缩短序列更重要时，字符或字节表示可能已经够用。如果匹配流程需要正规化，但应用又必须复现原文，就应单独保留原始输入。预处理抹去的区别，分词器和解码器都无法猜回来。
+
+成本取决于所选算法。系统论文介绍用堆完成BPE分段的$O(n\log n)$方法，不同于反复全扫描。若Unigram格中有$E$条候选边，动态规划可在$O(E)$时间内计算路径分数，但构造格及词表大小也会影响成本。小例子测的是行为，不是吞吐量，不能用来证明README的性能主张。实际工作负载和批量大小要另行测量。
+
+<h2 id="exercises">检查文本与ID之间的边界</h2>
+
+1. SentencePiece是Unigram分词的另一个名字吗？
+
+<strong>答案：</strong>不是。它是可以训练、应用不同模型类型的工具。无论分段采用Unigram还是BPE，正规化、空白处理和ID管理仍然属于整条流程的设计。
+
+2. 为什么默认例子的原始字符/词元比是3.5，正规化字符/词元比却是3？
+
+<strong>答案：</strong>原文有七个字符，两个空格合成一个后剩六个字符。本次两者对应两个输出词元，分子不同，分别是$7/2$与$6/2$。
+
+3. 为什么单独设置`identity`不保证普通空格原样保留？
+
+<strong>答案：</strong>字符正规化和额外空白移除是独立参数。还要关闭后者，再测试目标输入类别。未知ID与特殊标记仍可能阻止对任意原文作往返保证。
+
+4. 模型的字符串词片显示`雪`，却输出未知整数ID。只保存ID的服务器能恢复这个字吗？
+
+<strong>答案：</strong>不能。多个未知表面字符串可能共用同一个ID。需要另存原始表面文本，或采用合适的覆盖、回退方案；字符串词片看得见这个字，不会让ID表示自动无损。
+
+<h2 id="research">用论文给快速上手示例补全条件</h2>
+
+[系统论文][paper]支持正规化文本的往返约定、组件分工、空白表示及正规化限制。固定版本的[正规化文档][normalization]解释本例测试的设置，指定版本的[Python包页面][python]提供实际调用的接口。README关于恢复“原始字符串”的宽泛表述，必须连同这些条件理解。本篇实验验证一个很小的配置流程，不是多语言质量基准。继续读[BPE](/zh/wiki/tokenizer-bpe/)了解合并顺序，读[Unigram分词](/zh/wiki/tokenizer-unigram/)了解另一种分段器的概率模型。
+
+[paper]: https://aclanthology.org/D18-2012.pdf
+[normalization]: https://github.com/google/sentencepiece/blob/ffb8e6591873cfeb21e04b4f8dcfcc7a5c19c161/doc/normalization.md
+[python]: https://pypi.org/project/sentencepiece/0.2.1/
