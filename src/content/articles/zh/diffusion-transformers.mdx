@@ -1,0 +1,188 @@
+---
+{"topic": "diffusion-transformers", "locale": "zh", "title": "扩散Transformer：块、条件与残差门控", "description": "追踪小型块Transformer，区分冻结特征回归与完整DiT训练。", "kind": "concept", "level": "advanced", "sources": ["generation-dit-v2", "generation-dit-models-ed81ce2"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author checked DiT v2 selected preliminaries/section3.2 and fixed author models.py. Six paired equations and four explained exercises; original frozen single-head block and16 trained readout weights, all gradients, independent least-squares prediction, zero gates, patch/token complexity and interleaved channels. The second output channel is a zero control, not a learned variance.", "reviewRecord": "diffusion-transformers"}
+---
+
+<h2 id="intuition">替换去噪器，不是替换扩散过程</h2>
+
+扩散模型需要一个函数，预测带噪状态中的有用信息。这个函数不一定是U-Net。Transformer可以读取带噪潜变量的小块，以噪声级和类别为条件，再返回空间预测。
+
+Peebles与Xie的[DiT论文][paper]于2022年12月首发，系统探索了这种架构；本篇读取2023年3月修订稿。DiT改变去噪骨干，不会因此让扩散变成自回归，也不把扩散目标换成下一个token预测。建议先读[潜空间扩散](/zh/wiki/latent-diffusion/)、[视觉Transformer](/zh/wiki/vision-transformers/)和[自注意力](/zh/wiki/self-attention/)。
+
+<figure data-generative-figure="diffusion-transformers">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/diffusion-transformers/zh-mobile.svg" />
+    <img src="/examples/generative/diffusion-transformers/zh.svg" alt="读出学习和token配对数量，区分这个小训练实验与完整DiT训练。" width="640" height="844.0" loading="lazy" />
+  </picture>
+  <figcaption>读出学习和token配对数量，区分这个小训练实验与完整DiT训练。</figcaption>
+</figure>
+
+<h2 id="theory">块大小也是计算成本的选择</h2>
+
+对于I×I、C通道的带噪潜变量，将网格分成不重叠的p×p块，各块展平后投影到宽度d，再加位置编码以保留空间排列：
+
+$$
+N=(I/p)^2,\qquad H_0=\operatorname{Patchify}(z_t)W_E+P,\qquad W_E\in\mathbb R^{p^2C\times d}.
+$$
+
+I=32时，p=8产生16个token，p=4产生64个，p=2产生256个。p减半，N变成四倍，两两注意力分数数量变成十六倍。但总FLOPs不一定变成十六倍，因为投影和前馈层有不同的增长方式：
+
+$$
+\text{dense attention block cost}=O(Nd^2+N^2d),\qquad \text{explicit attention storage}=O(hN^2),
+$$
+
+h为头数。节省显存的注意力实现可以不显式保存完整分数矩阵，但这个表达式仍说明两两交互数量。[论文][paper]同时比较块大小、深度和宽度，它们是不同的扩展选择。
+
+<h3 id="condition">把时间和类别信息交给每个块</h3>
+
+原始设计比较了上下文token、交叉注意力、自适应层归一化与adaLN-Zero。最后一种由时间和类别嵌入产生偏移、缩放和门控向量。单个残差注意力分支可写为：
+
+$$
+\operatorname{adaLN}(H,c)=\operatorname{LN}(H)\odot(1+\gamma(c))+\beta(c),\qquad H'=H+\alpha(c)\odot\operatorname{Attention}(\operatorname{adaLN}(H,c)).
+$$
+
+这些向量沿token轴广播。前馈残差分支另有一套偏移、缩放和门控。[官方实现][code]在每个块中预测六个d维向量，内部逐token层归一化本身不带可学习仿射参数。
+
+单头注意力为：
+
+$$
+Q=HW_Q,\quad K=HW_K,\quad V=HW_V,\qquad \operatorname{Attention}(H)=\operatorname{softmax}_{\rm rows}(QK^\top/\sqrt{d_k})VW_O.
+$$
+
+把残差门控置零，会让块初始化为恒等映射，但不意味着完整模型输出输入：最终预测头是另一项操作。官方模型还将最终线性头初始化为零。零门控会阻断首次反向传播到分支内部权重的信号，但门控本身可以收到梯度；门控改变后，分支就能开始学习。因此，零初始化有明确位置和作用，不等于“把Transformer的全部权重置零”。
+
+<h3 id="output">把每个预测块放回原来的空间位置</h3>
+
+论文解码头同时预测噪声和对角协方差参数，所以每个token在恢复空间布局前输出p²·2C个数：
+
+$$
+Y=\operatorname{LN}_{c}(H_L)W_{
+m out}+b,\qquad Y\in\mathbb R^{N\times(p^2\,2C)},\qquad \operatorname{Unpatchify}(Y)\in\mathbb R^{I\times I\times2C}.
+$$
+
+这些输出必须按选定扩散损失与采样器解释。未经参数化处理的原始协方差参数，不自动是正方差。尤其是教学程序中固定为零的第二通道，只是未训练的对照通道，不表示生成条件方差应该为零。
+
+DiT保留噪声回归目标，论文配置还使用学习协方差的变分项。仅训练噪声读出层时，可以单独研究：
+
+$$
+L(W)=\frac1{2M}\|HW-Y_{\epsilon}\|_F^2,\qquad \nabla_WL=\frac1M H^\top(HW-Y_{\epsilon}),
+$$
+
+M计算所有标量目标项。最后这条公式描述下面的冻结特征小实验，不是完整DiT训练目标。
+
+<h2 id="implementation">逐个追踪小块里的张量</h2>
+
+保存为`diffusion_transformers.py`，使用Python3.12与NumPy1.26.4。程序采用4×4单通道合成潜变量、2×2块、四个宽度为四的token、一个注意力头、门控前馈分支及正弦空间位置。前向操作直接实现，块内权重保持固定，只拟合十六个噪声读出权重，因此可以用独立最小二乘解核对训练结果。
+
+32组合成干净样本与噪声采用seed17，信号保留功率.4。条件区分两个标签，但两类的合成干净分布相同；这检验条件路径，不证明学到了类别语义。第二输出通道保持为零，用于核对像素/通道排列。程序没有学习协方差、图像解码器、完整采样轨迹或图像基准。
+
+块排列很重要：恢复空间布局前，每个像素的通道必须相邻。如果先拼整个噪声块和整个第二通道块，再假定通道交错排列，就会悄悄打乱输出。程序解码器与测试明确核对两个通道。
+
+```python
+"""Original tiny patch transformer; frozen features and trained noise readout only."""
+import json
+import numpy as np
+
+D=4
+
+def patchify(images,size=2):
+    x=np.asarray(images,float)
+    if x.ndim!=4 or x.shape[1]!=x.shape[2] or type(size) is not int or size<1 or x.shape[1]%size or not np.all(np.isfinite(x)):raise ValueError('Finite B,H,H,C images and dividing patch size required.')
+    b,h,_,c=x.shape;n=h//size
+    return x.reshape(b,n,size,n,size,c).transpose(0,1,3,2,4,5).reshape(b,n*n,size*size*c)
+
+def unpatchify(tokens,size=2,channels=1):
+    x=np.asarray(tokens,float)
+    if x.ndim!=3:raise ValueError('B,N,features required.')
+    b,n,f=x.shape;side=int(np.sqrt(n))
+    if side*side!=n or f!=size*size*channels:raise ValueError('Square token grid with matching features required.')
+    return x.reshape(b,side,side,size,size,channels).transpose(0,1,3,2,4,5).reshape(b,side*size,side*size,channels)
+
+def norm(x):
+    centered=x-x.mean(axis=-1,keepdims=True)
+    return centered/np.sqrt(np.mean(centered**2,axis=-1,keepdims=True)+1e-6)
+
+def softmax(x):
+    p=np.exp(x-x.max(axis=-1,keepdims=True));return p/p.sum(axis=-1,keepdims=True)
+
+def weights(seed=9):
+    rng=np.random.default_rng(seed)
+    return dict(q=rng.normal(0,.3,(4,4)),k=rng.normal(0,.3,(4,4)),v=rng.normal(0,.3,(4,4)),out=rng.normal(0,.3,(4,4)),ff1=rng.normal(0,.3,(4,8)),ff2=rng.normal(0,.3,(8,4)),mod=rng.normal(0,.15,(4,24)))
+
+def block(tokens,condition,p,zero_gates=False):
+    if tokens.shape[-1]!=4 or condition.shape!=(tokens.shape[0],4):raise ValueError('Four-dimensional matching conditions required.')
+    mod=(condition/(1+np.exp(-condition)))@p['mod'];shift,scale,gate,shift2,scale2,gate2=np.split(mod,6,axis=-1)
+    if zero_gates:gate=np.zeros_like(gate);gate2=np.zeros_like(gate2)
+    h=norm(tokens)*(1+scale[:,None,:])+shift[:,None,:]
+    q,k,v=h@p['q'],h@p['k'],h@p['v'];attention=softmax(q@k.transpose(0,2,1)/np.sqrt(D))
+    y=tokens+gate[:,None,:]*((attention@v)@p['out'])
+    h=norm(y)*(1+scale2[:,None,:])+shift2[:,None,:]
+    z=h@p['ff1'];gelu=.5*z*(1+np.tanh(np.sqrt(2/np.pi)*(z+.044715*z**3)))
+    return y+gate2[:,None,:]*(gelu@p['ff2']),attention
+
+def features(images,time,labels,p):
+    tokens=patchify(images);b,n,_=tokens.shape
+    if n!=4:raise ValueError('Teaching model expects a4 by4 latent grid.')
+    positions=np.array([[0,0],[0,1],[1,0],[1,1]])
+    pos=np.column_stack([np.sin(positions[:,0]),np.cos(positions[:,0]),np.sin(positions[:,1]),np.cos(positions[:,1])])
+    c=np.column_stack([np.full(b,np.sin(time)),np.full(b,np.cos(time)),labels,np.ones(b)])
+    return norm(block(tokens+pos,c,p)[0])
+
+def readout_objective(theta,h,target):
+    theta=np.asarray(theta,float)
+    if theta.shape!=(4,4) or not np.all(np.isfinite(theta)):raise ValueError('Finite4 by4 readout required.')
+    x=h.reshape(-1,4);y=target.reshape(-1,4);error=x@theta-y
+    return float(.5*np.mean(error**2)),x.T@error/error.size
+
+def experiment():
+    rng=np.random.default_rng(17);clean=rng.normal(size=(32,4,4,1));noise=rng.normal(size=clean.shape);noisy=np.sqrt(.4)*clean+np.sqrt(.6)*noise
+    h=features(noisy,.7,np.arange(32)%2,weights());target=patchify(noise);theta=np.zeros((4,4));losses=[readout_objective(theta,h,target)[0]]
+    for i in range(600):
+        theta-=.3*readout_objective(theta,h,target)[1]
+        if (i+1)%100==0:losses.append(readout_objective(theta,h,target)[0])
+    return theta,h,target,losses
+
+def decode_heads(h,theta):
+    noise=h@theta
+    # Pack each pixel with its two channels before restoring the spatial grid.
+    packed=np.stack([noise,np.zeros_like(noise)],axis=-1).reshape(*noise.shape[:2],8)
+    return unpatchify(packed,channels=2)
+
+
+def demo():
+    theta,h,target,losses=experiment();tokens=patchify(np.arange(16.).reshape(1,4,4,1));c=np.array([[.2,.5,1,1]])
+    zero,_=block(tokens,c,weights(),True);one,a=block(tokens,c,weights());two,_=block(tokens,c+np.array([[0,0,1,0]]),weights())
+    configs={str(p):dict(tokens=(32//p)**2,attention_pairs=(32//p)**4) for p in [8,4,2]}
+    return dict(readout_half_mse=losses,identity_gate_error=float(np.max(abs(zero-tokens))),conditioning_effect=float(np.max(abs(one-two))),attention_rows=a.sum(axis=-1).tolist(),output_shape=list(decode_heads(h,theta).shape),patch_cost=configs,scope='Single-head frozen synthetic block; only16 noise-readout weights trained. Variance-head outputs zero placeholders, not learned variances or an image-generation claim.')
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+读出层以步长.3更新600次，半MSE从.4924145863降至.3175367178，预测与独立最小二乘解一致。残差仍在，因为固定特征不能表达全部目标；十六个读出梯度均与有限差分核对。
+
+零门控产生精确恒等块；固定非零门控时，改变类别坐标让示例输出的最大差为.0272828292。这证明路径存在，不证明它代表有意义的类别。注意力行和为一，双通道输出形状为32×4×4×2。潜变量边长32、块大小8、4、2时，每头两两分数数量分别为256、4096、65536。
+
+<h2 id="limitations">架构、初始化和训练是不同的结论</h2>
+
+块Transformer不会自动成为训练良好的生成器，位置编码、条件、优化、数据、目标与采样器仍然重要。原始DiT设计空间不能证明后来的所有扩散Transformer都采用相同类别条件、协方差头或归一化。
+
+固定[作者代码][code]还有一个特殊CFG约定：为复现结果，默认只引导三个输出通道，旁边注释提供引导所有输入通道的替代写法。这属于那个实现，不是CFG的数学定义，也不是DiT的通用要求。上游代码为非商业许可参考，本项目没有复制或执行它。
+
+单头、冻结特征回归不能证明论文的扩展效果、FID或图像生成能力。块大小与FLOPs的实验比较需要原模型尺寸、数据和评测条件；token更多，不是质量更高的保证。
+
+<h2 id="exercises">追踪维度和梯度</h2>
+
+1. **尺寸。** 32×32潜变量采用p=4，有多少token？改成p=2会怎样？
+   <strong>答案：</strong>从64个变成256个，每头两两分数从4096增至65536。总FLOPs还包含随token数线性增长的项。
+2. **初始化。** 零残差门控会让完整去噪器成为恒等映射吗？
+   <strong>答案：</strong>它只让对应块成为恒等映射，块投影、位置和最终预测头仍在；另行置零的输出头最初预测零。
+3. **手算。** p=2、C=4，双头空间输出要求每个token给出多少值？
+   <strong>答案：</strong>p²·2C=4×8=32。恢复空间排列时，要保留声明的逐像素通道顺序。
+4. **证据。** 冻结特征读出达到最小二乘最优，证明训练了DiT图像模型吗？
+   <strong>答案：</strong>没有。只在合成数据上拟合十六个输出权重，Transformer、协方差预测和图像生成都没有训练或评测。
+
+<h2 id="research">对照设计空间与具体代码版本</h2>
+
+阅读[第3.2节][paper]的块划分、条件变体与输出头，再比较[块、初始化及CFG实现][code]。有界PDF下载失败后，本次使用官方v2 HTML，检查了选定架构与代码段，没有审计或复现全部实验及第三方注意力依赖。
+
+[paper]: https://arxiv.org/html/2212.09748v2
+[code]: https://github.com/facebookresearch/DiT/blob/ed81ce2229091fd4ecc9a223645f95cf379d582b/models.py

@@ -1,3 +1,19 @@
+# 当前续做：012e六题已出版，继续多模态与可控生成
+
+2026-09-20，单代理。生产571主题/1142篇、1367来源、494Python+1Prolog，第12批21/50。CFG、潜空间扩散、DiT、流匹配、整流流与一致性模型新增六题十二篇、41公式对、24解释习题对、15限定来源与24SVG。99正式候选通过后冻结36payload；最终4029算法、60Vitest、150文件类型/2KaTeX守卫、1142索引、1212HTML/4504公式、6完整双语E2E（1.0分钟）通过。实际查看18张最终页面图及12张独立计算图。
+
+当前有效证据publication-validation-012e.json、preservation-012e-publication.json、quality-review-012e.json、docs/research/012-generation-paths-publication.md。60候选文件逐字匹配生产，没有冻结后内容改动。旧drafts检查点对应插图前；移除figure块精确还原。来源scope仍以source-evidence-012e.md为准，不冒称本轮重新完整核读论文。初次图标题/DiT横轴与工具TOPICS/E2E括号失败均保留；types-final.txt是失败记录，types-reviewed.txt是最终成功。
+
+下一组六题按docs/batches/012.json连续推进clip、multimodal-fusion、vision-language-models、text-to-image、image-editing-models、controlnet，形成对比学习→融合/接口→条件生成/编辑/空间控制的独立问题。当前尚无012f研究/程序/正文；先锁原论文与作者代码，区分综述范围和选定最小实现，不重复已有CLIP相关提及或LDM文章计数。之后再video-generation、multimodal-alignment、generative-evaluation等。总目标仍缺429主题/858正文、200实质论文导读及配套深化/整版验收，不暂停、不缩减。
+
+通用工具：check-draft-group.py、check-figure-group.mjs SETTINGS.json、record-integrated-group-checkpoint.py、check-static-object-keys.mjs、verify-publication-group.py。后续复用配置/共享来源，减少逐篇脚手架与全站重复检查。新对象键检查有3项回归，不覆盖动态计算键/spread；最终类型检查仍必需。render-generation-paths-examples.py --production可复算，输出不同需先保全。
+
+已应用禁止重跑：assemble-article-drafts.py对本组现存稿、integrate-generation-path-figures.py、prepare-generation-path-publication.py、publish-generation-paths-012e.py。旧012d登记/手机段落、012bWGAN和KaTeX纠错保持原状。私有分支codex/radiance-fields，基线5fbf81b53d170254f4d11356df9323355c7e4a39，本轮核验main为fad58afb09ba8847588a919b6225f09f40b25bc9（旧交接892cf6c已过时），本轮未操作main。4323/PID21614目录和八条新旧路由200已核，不新增用户标签；4325独立验收结束。远端精确提交与CI另行核实，不将无触发运行说成成功。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012e六题十二篇草稿已检，继续计算图与出版
 
 2026-09-20，单代理。生产保持565主题/1130篇、1352来源、488Python+1Prolog，第12批15/50。下一组classifier-free-guidance、latent-diffusion、diffusion-transformers、flow-matching、rectified-flow、consistency-models已有十二篇完整中英文written稿、41公式对、24解释习题对、15去重来源。52原型与76实际MDX检查通过，含全部66训练参数差分；12篇真实schema/MDX/KaTeX/文案及6份别名通过。当前checkpoint-012e-drafts.json、draft-validation-012e-reviewed.json绑定最终文件；未冻结/注册，不增加出版数。

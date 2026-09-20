@@ -1,0 +1,148 @@
+---
+{"topic": "classifier-free-guidance", "locale": "zh", "title": "无分类器引导：更强的条件怎样改变分布", "description": "比较强度约定、空条件训练与固定时刻引导的分布变化。", "kind": "concept", "level": "advanced", "sources": ["generation-cfg-v1", "generation-ldm-cfg-a506df5"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author checked CFG selected section3 and algorithms1/2, plus fixed CompVis DDIM guidance code. Six paired equations and four explained exercises; original exact two-Gaussian fixed-time density tilt, Bayes score identity, normalized moments, quadrature and scale convention. Not a learned null-condition network or proof of complete guided sampler marginals.", "reviewRecord": "classifier-free-guidance"}
+---
+
+<h2 id="intuition">更强的指令，也会移动分布</h2>
+
+设想两团相互重叠的测量值，分别标为正类与负类。条件生成器应该复现正类那团数据，包括重叠区域附近的点。如果改成奖励“特别容易认成正类”的点，概率就会远离重叠区域。结果可能更有辨识度，却更不像原来的条件分布。
+
+无分类器引导（classifier-free guidance，CFG）用生成模型的有条件与无条件预测实现这种权衡。Ho和Salimans先在NeurIPS2021工作坊发表短版；本篇读取的[论文][paper]是2022年7月发布的预印本。“无分类器”是指采样不需要另外训练的分类器，不是训练无需条件信息。建议先读[DDPM](/zh/wiki/ddpm/)和[分数匹配](/zh/wiki/score-matching/)。
+
+<figure data-generative-figure="classifier-free-guidance">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/classifier-free-guidance/zh-mobile.svg" />
+    <img src="/examples/generative/classifier-free-guidance/zh.svg" alt="固定时间的密度计算展示引导如何移动概率质量并收窄分布。" width="640" height="956.0" loading="lazy" />
+  </picture>
+  <figcaption>固定时间的密度计算展示引导如何移动概率质量并收窄分布。</figcaption>
+</figure>
+
+<h2 id="theory">训练两条分支，再组合预测</h2>
+
+噪声级满足xt=αt x0+σt ε时，平方误差噪声预测器估计条件期望，对应理想score是空间导数：
+
+$$
+x_t=\alpha_t x_0+\sigma_t\epsilon,\qquad \epsilon\sim\mathcal N(0,I),\qquad s^*(x_t,t,c)=-\frac{\mathbb E[\epsilon\mid x_t,t,c]}{\sigma_t}.
+$$
+
+用特殊空条件∅训练无条件分支。以pdrop概率把条件换成∅，保留原始干净样本和噪声目标：
+
+$$
+L=\mathbb E_{x_0,c,t,\epsilon,\widetilde c}\|\epsilon_\theta(\alpha_t x_0+\sigma_t\epsilon,t,\widetilde c)-\epsilon\|^2,\qquad \widetilde c=\begin{cases}\varnothing&\text{with probability }p_{\rm drop},\\c&\text{otherwise.}\end{cases}
+$$
+
+空条件是一种训练过的表示，不是让带噪输入变成零。[论文算法1][paper]让两条分支共享网络参数。推理时，在相同状态和时间上取得两种预测：
+
+$$
+\widehat\epsilon=\epsilon_u+s(\epsilon_c-\epsilon_u).
+$$
+
+这里s=0得到无条件分支，s=1得到普通有条件分支，s>1则向外推。论文采用另一参数w：
+
+$$
+\widehat\epsilon=(1+w)\epsilon_c-w\epsilon_u,\qquad s=1+w.
+$$
+
+因此，不说明约定，“零引导”容易产生歧义。固定[LDM采样器][code]采用s：等于1时跳过无条件求值；其他情况下沿批维度拼接两种条件，再拆分预测。合批能减少开销，但不会把两条分支的运算量变成一条。
+
+<h3 id="density">理想密度解释能说明什么</h3>
+
+在固定时刻、score精确时，同样的线性组合是一个倾斜对数密度的梯度。贝叶斯公式给出两种等价表达，省略归一化常数：
+
+$$
+q_s(x\mid c)\propto p(x\mid c)^s p(x)^{1-s}\propto p(x)p(c\mid x)^s,\qquad \nabla_x\log q_s=s\nabla_x\log p(x\mid c)+(1-s)\nabla_x\log p(x).
+$$
+
+这解释了它为什么偏好容易分类的点，但只是精确、兼容密度下的固定时刻恒等式。近似神经向量场不一定是某个标量密度的梯度，[第3.2节][paper]明确讨论了这一限制。在每个时刻分别定义归一化倾斜密度，也不能证明它们构成某个反向引导采样器的边缘路径。不能把局部解释升级成最终样本分布的精确保证。
+
+原创例子中，干净正负类等概率，分别服从均值±1、方差.25的高斯。信号保留功率A=.5时，带噪分量均值为±m、方差为v：
+
+$$
+m=\sqrt A,\qquad v=A(0.25)+1-A,\qquad s_c(x)=-\frac{x-m}{v},\qquad s_u(x)=-\frac{x-m\tanh(mx/v)}{v}.
+$$
+
+混合score来自按后验责任度平均两个分量的score。x=0时责任度相同，所以无条件score为零，正类score为m/v。二者之差也是隐式分类器对数概率的梯度。
+
+<h2 id="implementation">量出固定时刻的引导权衡</h2>
+
+保存为`classifier_free_guidance.py`，使用Python3.12与NumPy1.26.4。程序实现稳定的混合对数密度、精确score、预测组合和倾斜密度的数值归一化，不训练网络，也不模拟完整图像采样器。求积区间为[−10,10]；同时提高阶数、扩大区间，独立检查平滑矩的稳定性。负半轴质量包含不连续指示函数，只报告近似值。
+
+Q个求积点、K个引导强度的计算为O(KQ)，不含节点构造，工作数组为O(Q)。神经采样器的主要成本是每个引导步骤的两条去噪分支，再加求解器与合批开销；标量运算次数不能预测图像延迟。
+
+```python
+"""Original fixed-noise-level CFG geometry; analytic scores, no image network."""
+import json
+import numpy as np
+
+A,DATA_VAR=.5,.25
+
+def parameters(scale):
+    if not np.isfinite(scale) or not 0<=scale<=12:raise ValueError('Guidance scale in[0,12] required.')
+    return np.sqrt(A),A*DATA_VAR+1-A
+
+def log_densities(x):
+    x=np.asarray(x,float)
+    if not np.all(np.isfinite(x)) or np.max(abs(x))>100:raise ValueError('Finite coordinates of magnitude<=100 required.')
+    mean,var=parameters(1)
+    positive=-.5*(x-mean)**2/var-.5*np.log(2*np.pi*var)
+    negative=-.5*(x+mean)**2/var-.5*np.log(2*np.pi*var)
+    return positive,np.logaddexp(positive,negative)-np.log(2)
+
+def scores(x,scale=1.):
+    mean,var=parameters(scale);x=np.asarray(x,float);log_densities(x)
+    conditional=-(x-mean)/var
+    unconditional=-(x-mean*np.tanh(mean*x/var))/var
+    return unconditional+scale*(conditional-unconditional)
+
+def potential(x,scale):
+    parameters(scale);conditional,unconditional=log_densities(x)
+    return scale*conditional+(1-scale)*unconditional
+
+def moments(scale,order=256,limit=10.):
+    parameters(scale)
+    if type(order) is not int or not 32<=order<=1024 or not 6<=limit<=20:raise ValueError('Bounded quadrature required.')
+    z,w=np.polynomial.legendre.leggauss(order);x=limit*z;w=limit*w
+    lp=potential(x,scale);peak=lp.max();mass=w*np.exp(lp-peak);total=mass.sum();prob=mass/total
+    mean=float(prob@x);var=float(prob@((x-mean)**2))
+    return dict(mean=mean,variance=var,log_normalizer=float(np.log(total)+peak),mass_negative=float(prob[x<0].sum()))
+
+def blend_noise(unconditional,conditional,scale):
+    parameters(scale);u=np.asarray(unconditional,float);c=np.asarray(conditional,float)
+    if u.shape!=c.shape or not np.all(np.isfinite(u)) or not np.all(np.isfinite(c)):raise ValueError('Matching finite predictions required.')
+    return u+scale*(c-u)
+
+def demo():
+    result={str(s):moments(s) for s in [0,1,3,7]}
+    x=np.array([-1.,0.,1.]);result['scores_at_minus1_0_1']={str(s):scores(x,s).tolist() for s in [0,1,3]}
+    result['scope']='Normalized fixed-time density tilt, not a proof of a full guided sampler marginal or an image-quality benchmark.'
+    return result
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+s=0时，带噪混合均值为零、方差1.125；s=1时，正类条件均值.70710678、方差.625。s=3时，归一化倾斜分布均值1.08905646、方差.40241271；s=7时分别为1.35095320、.30995297。小于零的比例从s=1时约.1853降到s=7时约.00147。
+
+这不是更准确地采到了原来那团条件数据，而是改变了它。检查独立微分对数势、验证贝叶斯score恒等式、恢复两个已知高斯/混合矩，并对照求积精度与尾部。数字证明的是这个合成、固定时刻的效果，不代表人类偏好、文本对齐或图像多样性改善。
+
+<h2 id="limitations">引导也会放大模型差异中的误差</h2>
+
+较大的s会放大“有条件减无条件”预测里的误差，改变覆盖、移动均值，并可能在图像模型中产生不理想的伪影。具体阈值取决于模型、条件、日程和参数化，本篇不推荐通用强度。若模型预测速度或干净数据，而不是噪声，公式必须作一致转换。
+
+空条件要与训练匹配。负面提示词提供另一种条件，通常不等于无条件分布；从未训练空条件的条件模型，也不会自动提供可靠的无条件预测。原始双分支方法、固定时刻理想解释与后来的实现变体需要分清。
+
+<h2 id="exercises">你想要哪个分布？</h2>
+
+1. **约定。** 论文设w=2，这里的实现应设多大s？
+   <strong>答案：</strong>s=3。两者都得到3εc−2εu，混淆约定会改变采样规则。
+2. **手算。** εu=.2、εc=.8，s=3时预测是多少？
+   <strong>答案：</strong>.2+3(.8−.2)=2。它超出两个预测值，因为这里是外推，不是凸平均。
+3. **反例。** 增大s必定更好地恢复真实正类分布吗？
+   <strong>答案：</strong>不是。s=1时均值.7071，s=7时倾斜均值已变成1.351。更强的分类偏好改变了目标本身。
+4. **实现。** 丢弃条件，等于丢掉训练样本或把xt置零吗？
+   <strong>答案：</strong>都不等于。保留同一个带噪输入和噪声目标，只把条件表示替换为训练过的空条件。
+
+<h2 id="research">比较结果之前，先读强度约定</h2>
+
+先读[算法1—2与第3.2节][paper]，再对照固定[LDM预测组合][code]。前者给出方法及近似score的限制，后者具体展示s与w的约定。本次读取选定方法段，没有完整复现实验。LDM源码是后来的实现参考，不是它提出CFG的证据。
+
+[paper]: https://arxiv.org/abs/2207.12598v1
+[code]: https://github.com/CompVis/latent-diffusion/blob/a506df5756472e2ebaf9078affdde2c4f1502cd4/ldm/models/diffusion/ddim.py

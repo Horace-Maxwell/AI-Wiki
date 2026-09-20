@@ -2,6 +2,13 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "classifier-free-guidance": ["ddpm", "score-matching"],
+  "latent-diffusion": ["autoencoders", "ddpm", "attention"],
+  "diffusion-transformers": ["latent-diffusion", "vision-transformers", "self-attention"],
+  "flow-matching": ["normalizing-flows", "score-sde"],
+  "rectified-flow": ["flow-matching", "gaussian"],
+  "consistency-models": ["score-sde", "ddim"],
+
   "ddpm": ["diffusion-models", "gaussian", "elbo"],
   "ddim": ["ddpm", "gaussian"],
   "score-matching": ["partial-derivatives", "expectation-variance", "gaussian-mixtures"],
@@ -590,6 +597,15 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["classifier-free-guidance", "latent-diffusion"],
+  ["classifier-free-guidance", "diffusion-transformers"],
+  ["latent-diffusion", "diffusion-transformers"],
+  ["diffusion-transformers", "consistency-models"],
+  ["flow-matching", "rectified-flow"],
+  ["flow-matching", "consistency-models"],
+  ["rectified-flow", "consistency-models"],
+  ["rectified-flow", "diffusion-transformers"],
+
   ["ddpm", "ddim"],
   ["ddpm", "score-matching"],
   ["ddpm", "score-sde"],
