@@ -1,3 +1,19 @@
+# 当前续做：012d四题已出版，下一组六题连续写作
+
+2026-09-20。DDPM、DDIM、分数匹配和分数SDE新增四题八篇，生产565主题/1130篇、1352来源、488Python+1Prolog，第12批15/50。39公式对、16解释习题对、10来源、16SVG；68正文+15图=83联合检查、91正式候选通过后冻结24payload。最终3930算法+37经典补充、60Vitest、146文件类型及2KaTeX守卫通过；最终1130索引、1200HTML/4422公式及4双语流程+2公式回归全部通过。最终publication-validation-012d.json与docs/research/012-diffusion-publication.md为入口，12张最终页面图已实看。
+
+候选登记遗漏已有DDPM先修键，最终TypeScript发现重复；删除旧重复键，旧diffusion-models边仍在新超集，增加gaussian/elbo。声明纠错editorial/corrections/012d-ddpm-prerequisite-registration保留原TS为.ts.txt及两次类型失败；正文/冻结payload未改。候选原关系文件与最终只差该精确移除。另修正DDIM中文连续小数撑宽手机页面：仅正文段落CSS加overflow-wrap:anywhere，保留旧样式/失败图，最终重新构建/检查通过；见012d-numeric-prose-wrap。截图字节复用假设失败也已如实修订，最终8张代表图全部实看，采用checkpoint-012d-figures-reviewed而非旧观察。
+
+下一批扩大为六题：classifier-free-guidance、latent-diffusion、diffusion-transformers、flow-matching、rectified-flow、consistency-models；按共享来源和先修成组核读/建模/连续写作，减少中间检查点和汇报，集中必要核验；复用参数化检查工具，避免每个小组重复生成同构工具。后续候选在冻结前检查TypeScript重复对象键，不能只依赖运行时对象值校验。用户新要求是加快正文写作并节省token，不降低事实/双语/实现标准。不要为了省token以资料卡或重复短文凑数。
+
+已应用禁止重跑：compose-diffusion-drafts.py、clarify-ddim-zero-variance.py、insert-diffusion-figures.py、prepare-diffusion-publication-tools.py、publish-diffusion-012d.py、correct-diffusion-prerequisite-registration.py。render-diffusion-examples.py --production只能在同字节情况下复算。前轮StyleGAN/WGAN冻结与纠错不变。正式候选/private/tmp/aiwiki-012d-formal-candidate保留。
+
+private分支codex/radiance-fields，本增量基线e24fe808193acaf74939e3e46ed3ace78725f05b；main892cf6c不改。单代理、正常复用4323/PID21614；用户只保留一个目录标签，不新增标签。全目标仍缺435题/870正文、200实质导读及配套深化/整版验收，保持active。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012d四题研究与原型已检，待完整双语正文
 
 2026-09-20。生产仍561主题/1122篇、1342来源、484Python+1Prolog，第12批11/50。ddpm、ddim、score-matching、score-sde完成限定原论文/固定作者源码核读与四个原创原型；44项检查通过，含51个训练参数差分、独立概率/矩/似然/边界检查。未写012d正文、图或注册，不增加出版数。当前证据prototype-validation-012d.json、source-evidence-012d.md及preflight-012d/derivations.md，程序/stdout和真实检查日志均在repo。

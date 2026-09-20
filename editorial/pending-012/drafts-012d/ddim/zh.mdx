@@ -1,0 +1,200 @@
+---
+{"topic": "ddim", "locale": "zh", "title": "DDIM：更短的路径、确定性映射与有限步误差", "description": "用精确去噪器改变采样网格与η，观察一次跳跃为何丢失方差。", "kind": "concept", "level": "advanced", "sources": ["diffusion-ddim-v4-sampling", "diffusion-ddim-e8df66-generalized", "diffusion-ddpm-v2-method"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">去噪器能不能走一条更短的路？</h2>
+
+训练好的去噪器可能认识许多噪声级，但采样器不一定要按照原始前向链的顺序逐级访问。真正需要弄清的是：改变路线时，哪些量必须保持兼容？
+
+Jiaming Song、Chenlin Meng和Stefano Ermon的[去噪扩散隐式模型][paper]构造了一族与DDPM式去噪目标兼容的采样过程。工作于2020年10月首投，发表于ICLR2021；本篇读取2022年10月修订稿，重点解释更新式、随机性和跳步后果。建议先读[DDPM](/zh/wiki/ddpm/)。
+
+下面的例子会出现一个值得追究的结果：即使条件去噪器精确，一次大步跳跃也会丢失几乎全部输出方差。计算确定、去噪准确，都不能自动消除离散化误差。
+
+<figure data-generative-figure="ddim">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/ddim/zh-mobile.svg" />
+    <img src="/examples/generative/ddim/zh.svg" alt="步数、条件不确定性与固定种子采样，解释确定性为什么不等于精确。" width="640" height="1065.0" loading="lazy" />
+  </picture>
+  <figcaption>步数、条件不确定性与固定种子采样，解释确定性为什么不等于精确。</figcaption>
+</figure>
+
+<h2 id="theory">明确保留边缘噪声级</h2>
+
+令At为时刻t累计保留的信号功率，A0=1，At随时间递减。DDIM论文将这个量写作αt；它对应累计乘积，不是DDPM篇的单步α。
+
+$$
+q(x_t\mid x_0)=\mathcal N(\sqrt{A_t}x_0,(1-A_t)I),\qquad 0<A_t<A_s\le1\quad\text{for }0\le s<t.
+$$
+
+不同的带噪状态联合分布，可以共享这些给定x0的边缘分布。[第3节][paper]构造非马尔可夫前向过程，并把它们的变分目标与带权去噪损失联系起来。因此，同一个逐噪声级预测器可以用于不止一种反向更新构造。
+
+$$
+L_{\rm simple}=\mathbb E_{t,x_0,\epsilon}\|\epsilon-\epsilon_\theta(\sqrt{A_t}x_0+\sqrt{1-A_t}\epsilon,t)\|^2.
+$$
+
+“同样的训练目标”有一项限定：论文说明权重不改变逐时刻最优解时，明确考虑了不同t不共享参数的情况。对于不受函数族限制的条件均值，正权重也不改变其最优值。但有限共享网络训练有限时间，可能对权重作出不同响应；这不是拟合参数必定相同的普遍保证。
+
+<h3 id="derivation">一次跳步里的三项</h3>
+
+给定xt和预测噪声，先估计干净观测：
+
+$$
+\widehat x_0=\frac{x_t-\sqrt{1-A_t}\,\epsilon_\theta(x_t,t)}{\sqrt{A_t}}.
+$$
+
+跳到较早的s时，选零到一之间的η，把新增噪声方差设为：
+
+$$
+\sigma_{t\to s}^{2}=\eta^2\frac{1-A_s}{1-A_t}\left(1-\frac{A_t}{A_s}\right).
+$$
+
+更新由三部分组成：预测的干净分量、基于预测噪声的方向，以及新抽取的独立高斯噪声z。
+
+$$
+x_s=\sqrt{A_s}\widehat x_0+\sqrt{1-A_s-\sigma_{t\to s}^{2}}\,\epsilon_\theta(x_t,t)+\sigma_{t\to s}z,\qquad z\sim\mathcal N(0,I).
+$$
+
+定理1要求过渡方差严格为正。论文将零方差情形作为极限构造，定理本身不直接覆盖η=0；[定理1与第4.1节脚注][paper]明确区分了这两点。
+
+η=0时新增噪声消失。在给定初始潜变量和其他模型输入的条件下，结果是确定的；初始潜变量仍可随机，所以更换潜变量继续产生一个分布。s=0时As=1，两项残余噪声系数都为零，更新直接返回干净估计。
+
+η=1时，方差等于这次跳步对应的给定x0后验方差，其中使用跳步的有效β。相邻步骤退化为熟悉的DDPM构造：
+
+$$
+\beta_{t\to s}=1-\frac{A_t}{A_s},\qquad \sigma_{t\to s}^2=\beta_{t\to s}\frac{1-A_s}{1-A_t}\quad(\eta=1).
+$$
+
+这个结论针对指定方差策略，不意味着它和所有名叫DDPM的实现完全相同。[作者采样文件][code]另有`ddpm_steps`，会裁切干净预测、采用基于β的方差；广义采样函数才使用η规则。本例实现不裁切的广义公式。
+
+<h3 id="one-step">最优预测为什么仍会压缩方差</h3>
+
+平方误差训练下，εθ估计E[ε|xt,t]，不是每个例子背后藏着的那次噪声。把条件期望代入干净估计，就得到E[x0|xt]。对于x0∼N(m0,v0)，令vt=At v0+1−At，则：
+
+$$
+\epsilon^*(x,t)=\frac{\sqrt{1-A_t}}{v_t}(x-\sqrt{A_t}m_0),\qquad \widehat x_0=m_0+\frac{\sqrt{A_t}v_0}{v_t}(x_t-\sqrt{A_t}m_0).
+$$
+
+这个条件均值在不同带噪输入之间的方差，小于x0本身的方差。从真实终端分布一次跳到零时刻，得到：
+
+$$
+\operatorname{Var}(\widehat x_0)=\frac{A_Tv_0^2}{A_Tv_0+1-A_T}.
+$$
+
+缺少的是Var(x0|xT)这一条件不确定性，全方差公式把两部分分开。AT很小时，终端状态几乎透露不了x0的信息，条件均值随输入的变化也很小。把去噪器称作最优，不会让均值自动变成完整条件分布的样本。
+
+<h2 id="implementation">分别改变η和时间网格</h2>
+
+保存为`ddim.py`，使用Python3.12与NumPy1.26.4。合成数据均值.7、方差.36，采用At=exp(−5t)、归一化时间t∈[0,1]，在任意请求时刻提供解析高斯去噪器。程序不进行训练；尤其没有复用DDPM例子中采用另一种24步线性β日程的系数。
+
+`step`实现一次跳步，`sample`固定初始数组，沿递减网格采样，另用独立种子控制过渡噪声。`moments`精确递推这个仿射离散采样器的均值和方差，为蒙特卡洛检查提供独立答案。`true`从真实带噪数据边缘分布出发，`standard`则故意用N(0,1)替代。
+
+S次更新、N个标量样本需要O(SN)时间与O(N+S)工作存储；解析矩实验需要O(S)时间。神经去噪器需要S次实际模型计算，仅减少调用次数，不能独自决定图像质量或端到端延迟。[原始更新式与子序列构造][paper]支持方法，而本例数字只描述这个合成模型。
+
+```python
+"""Original DDIM skip/eta experiment using an analytic Gaussian denoiser, no training."""
+import json
+import numpy as np
+
+MU, VAR = .7, .36
+
+
+def alpha(time):
+    t = np.asarray(time, float)
+    if not np.all(np.isfinite(t)) or np.any((t < 0) | (t > 1)):
+        raise ValueError('Normalized times must be finite in [0,1].')
+    return np.exp(-5*t)
+
+
+def epsilon(x, time):
+    a = alpha(time); x = np.asarray(x, float)
+    return np.sqrt(1-a)*(x-np.sqrt(a)*MU)/(a*VAR+1-a)
+
+
+def step(x, time, earlier, eta=0., noise=0.):
+    if not np.isfinite(eta) or not 0 <= eta <= 1 or not 0 <= earlier < time <= 1:
+        raise ValueError('Require0<=earlier<time<=1 and0<=eta<=1.')
+    x, noise = np.asarray(x, float), np.asarray(noise, float)
+    if x.ndim > 1 or x.size == 0 or x.size > 65536 or not np.all(np.isfinite(x)) or np.max(abs(x)) > 1e4:
+        raise ValueError('Finite scalar or bounded nonempty vector required.')
+    if noise.shape not in [(),x.shape] or not np.all(np.isfinite(noise)) or np.max(abs(noise)) > 1e4:
+        raise ValueError('Noise must be a finite scalar or match x.')
+    a, previous = alpha(time), alpha(earlier)
+    predicted_noise = epsilon(x, time)
+    clean = (x-np.sqrt(1-a)*predicted_noise)/np.sqrt(a)
+    sigma2 = eta**2*(1-previous)/(1-a)*(1-a/previous)
+    direction2 = 1-previous-sigma2
+    if direction2 < -1e-12: raise ValueError('Invalid DDIM direction variance.')
+    return np.sqrt(previous)*clean+np.sqrt(max(0.,direction2))*predicted_noise+np.sqrt(sigma2)*noise
+
+
+def grid(steps):
+    if type(steps) is not int or not 1 <= steps <= 1024: raise ValueError('steps must be in [1,1024].')
+    return np.linspace(1.,0.,steps+1)
+
+
+def moments(steps, eta=0., terminal='true'):
+    times = grid(steps); a = alpha(1.)
+    if terminal == 'true': mean,var = np.sqrt(a)*MU,a*VAR+1-a
+    elif terminal == 'standard': mean,var = 0.,1.
+    else: raise ValueError('Unknown terminal distribution.')
+    for t,s in zip(times[:-1],times[1:]):
+        intercept = float(step(0.,t,s,eta)); slope = float(step(1.,t,s,eta))-intercept
+        noise_scale = float(step(0.,t,s,eta,1.))-intercept
+        mean,var = slope*mean+intercept,slope*slope*var+noise_scale*noise_scale
+    return np.array([mean,var])
+
+
+def sample(initial, steps, eta=0., seed=1):
+    x = np.asarray(initial,float).copy(); rng = np.random.default_rng(seed); times = grid(steps)
+    for t,s in zip(times[:-1],times[1:]):
+        x = step(x,t,s,eta,rng.normal(size=x.shape))
+    return x
+
+
+def demo():
+    a=alpha(1.);z=np.random.default_rng(21).normal(size=8192)
+    terminal=np.sqrt(a)*MU+np.sqrt(a*VAR+1-a)*z
+    result={str(n):{'eta0':moments(n,0).tolist(),'eta1':moments(n,1).tolist()} for n in [1,4,16,64,256]}
+    one=sample(terminal,16,0,1);two=sample(terminal,16,0,2)
+    random=sample(terminal,16,1,1)
+    return dict(target=[MU,VAR],steps=result,deterministic_seed_error=float(np.max(abs(one-two))),
+                deterministic_output_variance=float(one.var()),stochastic_output_variance=float(random.var()),
+                standard_prior_16=moments(16,0,'standard').tolist(),
+                one_jump_variance=float(a*VAR*VAR/(a*VAR+1-a)))
+
+
+if __name__ == '__main__':print(json.dumps(demo(),indent=2))
+```
+
+<h3 id="experiment">可预测的随机性，可见的步长误差</h3>
+
+从真实终端分布开始，一次跳跃得到的方差为.000877019891752，而非.36，恰与条件均值计算一致。η=0和η=1在这个最终跳跃上结果相同，因为端点方差为零。
+
+η=0时，4、16、64、256步分别得到方差.0435200968、.1649397438、.2757880477、.3306348002，均值在数值精度内保持.7。较小步骤在本例中改善了方差，但256步仍不精确。这是特定日程与去噪器的证据，不是样本质量普遍单调改善的定理。
+
+固定seed21抽取的8192个初始点。η=0时改变过渡噪声种子，输出逐位相同，但16步输出方差仍为正，约.16269436。η=1时，16步样本方差约.14938447，对应的解析离散方差为.14993142。另一个变化是把真实终端边缘分布换成标准高斯，此时确定性16步的均值变为.67661362。步长误差、蒙特卡洛误差和终端先验不匹配，是三个不同效果。
+
+<h2 id="limitations">减少计算次数，也在改变近似</h2>
+
+反向更新把去噪估计用于新的过渡规则。大步可能丢失条件不确定性，预测误差也可能沿轨迹累积。η=0或η=1都不保证保真度普遍更好；合适的网格与随机程度取决于模型和评测目标。
+
+程序没有检验图像细节、语义插值、引导、学习出的去噪网络或自适应ODE求解器。DDIM论文的速度与图像质量结论需要原实验条件，不能拿这些标量结果替代。连续时间关系见[score SDE](/zh/wiki/score-sde/)，在那里也必须区分微分方程与数值求解器。
+
+<h2 id="exercises">你去掉了哪一部分随机性？</h2>
+
+1. **记号。** 本篇At等于一减当前βt吗？
+   <strong>答案：</strong>不等于。At是累计信号保留量，在离散DDPM日程里等于各步1−β的乘积。混用这两套约定，会改错更新式里的平方根。
+2. **随机性。** η=0时，初始潜变量不同的两次运行一定相同吗？
+   <strong>答案：</strong>不一定。映射是在给定初始潜变量后确定，改变输入通常改变输出；消失的是沿途新加入的噪声。
+3. **手算。** m0=.7、v0=.36、AT=exp(−5)，最优预测器一次跳跃产生多大方差？
+   <strong>答案：</strong>AT·.36²/(AT·.36+1−AT)≈.00087702。它是条件均值的方差，不是目标方差.36。
+4. **方法选择。** η=1足以复现还会裁切x̂0、采用β方差的实现吗？
+   <strong>答案：</strong>不够。需分别核对时间网格、累计噪声约定、均值参数化、方差与裁切。广义公式中的η=1指定的是那次跳步的后验方差版本。
+
+<h2 id="research">把论文中的模型族对到实现</h2>
+
+先读[第3节条件与第4节更新/子序列讨论][paper]，再比较固定[作者代码][code]的`generalized_steps`和`ddpm_steps`。[DDPM][ddpm]给出去噪预测的原始构造。本次核读不声称完整验证了DDIM附录或后续ODE证明，程序也没有复现图像实验。
+
+[paper]: https://arxiv.org/abs/2010.02502v4
+[code]: https://github.com/ermongroup/ddim/blob/e8df66cf02e457719930748b5c26e37e3126dfdd/functions/denoising.py
+[ddpm]: https://arxiv.org/abs/2006.11239v2

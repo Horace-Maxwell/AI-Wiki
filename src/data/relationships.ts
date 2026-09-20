@@ -2,6 +2,11 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ddpm": ["diffusion-models", "gaussian", "elbo"],
+  "ddim": ["ddpm", "gaussian"],
+  "score-matching": ["partial-derivatives", "expectation-variance", "gaussian-mixtures"],
+  "score-sde": ["score-matching", "ddpm", "normalizing-flows"],
+
   "normalizing-flows": ["random-variables", "determinants", "jacobian"],
   "realnvp": ["normalizing-flows", "gradient-checking"],
   "stylegan": ["gans", "convolution", "backpropagation"],
@@ -577,7 +582,6 @@ export const prerequisites: Record<string, string[]> = {
   attention: ['matrix-multiplication', 'softmax'],
   'self-attention': ['attention'],
   'diffusion-models': ['gaussian', 'backpropagation'],
-  ddpm: ['diffusion-models'],
   'markov-decision-processes': ['conditional-probability', 'expectation-variance'],
   'bellman-equations': ['markov-decision-processes'],
   'q-learning': ['markov-decision-processes', 'bellman-equations'],
@@ -586,6 +590,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ddpm", "ddim"],
+  ["ddpm", "score-matching"],
+  ["ddpm", "score-sde"],
+  ["ddim", "score-sde"],
+  ["ddim", "diffusion-models"],
+  ["score-matching", "score-sde"],
+  ["score-sde", "diffusion-models"],
+
   ["normalizing-flows", "realnvp"],
   ["normalizing-flows", "variational-autoencoders"],
   ["normalizing-flows", "maximum-likelihood"],
