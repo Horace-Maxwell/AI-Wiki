@@ -1,3 +1,23 @@
+# 当前续做：012f六题十二篇完整草稿已检，继续计算图与出版
+
+2026-09-20，单代理。生产仍571主题/1142篇、1367来源、494Python+1Prolog，第12批21/50。本轮连续完成clip、multimodal-fusion、vision-language-models、text-to-image、image-editing-models、controlnet六题十二篇完整written稿，39公式对、24组解释习题、18去重引用来源（17新对象+复用已出版generation-ldm-v2）。55原型/全部29学习参数差分、79实际MDX、十二篇schema/MDX/KaTeX/文案/字面AST及六份别名通过。当前checkpoint-012f-drafts.json绑定最终稿，没有冻结或登记，不增加出版数。
+
+下一步一次完成24计算SVG：CLIP损失/重复配对与温度概率，融合交互/相关方差，VLM查询选择/丢失绑定，文生图八张真实像素格/依赖与候选预算，编辑噪声强度/有限步方差，ControlNet梯度开启/批次抵消。用实际MDX执行，复用check-figure-group.mjs、record-integrated-group-checkpoint.py及numeric geometry工具；再完整候选通过后冻结、出版、静态构建与六题双语E2E。不要重跑旧出版器覆盖历史内容。
+
+配置settings-012f.json，正文drafts-012f，独立程序/55测试preflight-012f。通用assemble-article-drafts.py已组装十二篇，禁止覆盖；check-draft-group.py已79通过。正式来源登记必须允许相同ID且相同对象的既有来源复用，拒绝不同内容；本组LDM源沿用012e原对象，不是第18项新来源。其他本组来源实际参考17个新对象，不把下载数量当参考数量。
+
+研究source-evidence-012f.md；逐篇双语/专业/易懂/反例检查source-evidence-012f-drafts.md。缓存/private/tmp/aiwiki-multimodal-012f取得10份PDF（SDEdit两版）、八元数据页、六官方仓库固定提交、九源码文件；实看12个限定PDF页，记录source-visual-reading-012f.json。原材料不入仓库、不执行上游代码。LDM只沿用012e已读段落，非本轮重新全读。ControlNet首版两位作者，最新arXiv总页三位不可倒填旧版。
+
+关键限定：CLIP合成线性双塔9参数；融合OLS/相关传感器；VLM四参数桥接+冻结二元token头、不是LLM；文生图八图精确分布/三标签查表、不是自然语言模型；编辑解析一维高斯，无神经训练；ControlNet双通道16参数块，无U-Net。SDEdit v2印刷式4方差顺序与算法1不一致，采用正Delta并独立核Gaussian矩。ControlNet平衡纯条件目标可整批梯度抵消，不照抄必然首步非零断言。
+
+修订保全：preflight-revisions-012f/initial-program-review保存初程序/stdout，现实际枚举VLM均值池化上界与标记无限KL；draft-revisions-012f/clip-vector-notation保存CLIP行/列向量措辞修正前四稿。最终采用reviewed报告；initial报告仅对应初稿。正文变更仅两处中英措辞，六组当前程序一致、数字/39公式对应。没有新生产内容，因此没有无谓重建网站或开启用户标签。
+
+基线0c7dd5d059107a3dfe8b22d2a6b8bd8db9c52434，private分支codex/radiance-fields；上轮main实核fad58afb09ba8847588a919b6225f09f40b25bc9，本轮不操作main。4323预览沿用，使用前确认健康；全目标仍缺429已出版主题/858篇、200实质导读及配套深化/整版验收。用户要求连续批量编写、减少token，默认单代理，不反复复印工具或报告巨型日志。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012e六题已出版，继续多模态与可控生成
 
 2026-09-20，单代理。生产571主题/1142篇、1367来源、494Python+1Prolog，第12批21/50。CFG、潜空间扩散、DiT、流匹配、整流流与一致性模型新增六题十二篇、41公式对、24解释习题对、15限定来源与24SVG。99正式候选通过后冻结36payload；最终4029算法、60Vitest、150文件类型/2KaTeX守卫、1142索引、1212HTML/4504公式、6完整双语E2E（1.0分钟）通过。实际查看18张最终页面图及12张独立计算图。

@@ -1,0 +1,153 @@
+---
+{"topic": "text-to-image", "locale": "zh", "title": "文生图：条件结构与采样预算", "description": "生成连贯的有限图片，区分条件依赖与多候选择优。", "kind": "concept", "level": "advanced", "sources": ["multimodal-dalle-icml2021", "generation-ldm-v2"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">一段描述选中的是一个分布</h2>
+
+“画一条水平线”没有指定高度。生成器应该能画出不同高度的合法线条，同时遵守方向。把所有合法图片取平均，可能抹掉线条；逐像素独立抽样，则可能把墨点散开。两种失败都混淆了连贯图片的分布与独立局部平均。
+
+文生图以语言为条件，建模视觉输出。初代[DALL-E论文][dalle]先学习视觉码本，再自回归建模文字和离散图像token；[潜空间扩散][ldm]则在条件下对压缩表示去噪。它们是两条不同路线，不是所有模型共用的方案，也不是每个命名产品的完整历史。建议先读[PixelCNN](/zh/wiki/pixelcnn/)、[潜空间扩散](/zh/wiki/latent-diffusion/)和[CLIP](/zh/wiki/clip/)。
+
+<h2 id="theory">条件不能抹掉像素之间的依赖</h2>
+
+令c为编码后的描述，x为图片。条件生成器的目标是p(x|c)。若编码器把图像转成离散token z，解码器再转回图片，模型的条件分布可写成：
+
+$$
+p(x\mid c)=\sum_z p_\theta(x\mid z,c)p_\psi(z\mid c).
+$$
+
+有些解码器接收c，有些不接收。有损编解码器限制了可恢复信息，即使token先验拟合得再准确也一样。这是模型定义，不表示近似学习的编解码器能精确重现真实图片分布。
+
+自回归先验按声明的顺序分解token联合分布：
+
+$$
+p_\psi(z\mid c)=\prod_{i=1}^{L}p_\psi(z_i\mid z_{<i},c),\qquad L_{\mathrm{cond}}=-\sum_{i=1}^{L}\log p_\psi(z_i\mid z_{<i},c).
+$$
+
+教师强制训练提供此前目标token，生成时则抽样此前token；因果mask必须阻止访问未来目标。DALL-E的[第2.1—2.2节][dalle]采用基于Gumbel松弛的dVAE，随后固定编解码器，联合建模文字和图像token。它的文字/图像加权训练目标比上式条件负对数似然更具体；不能因为都产生离散码，就把其dVAE与VQ-VAE混为一谈。
+
+扩散路线构造带噪潜变量、学习条件去噪器，再运行反向采样：
+
+$$
+z_t=\sqrt{\bar\alpha_t}z_0+\sqrt{1-\bar\alpha_t}\epsilon,\qquad L_{\epsilon}=\mathbb E\left[\|\epsilon-\epsilon_\theta(z_t,t,c)\|_2^2\right].
+$$
+
+一种常见条件操作让视觉状态提供查询、文字状态提供键和值：
+
+$$
+\operatorname{CrossAttn}(H,C)=\operatorname{softmax}\left(\frac{(HW_Q)(CW_K)^\top}{\sqrt{d_k}}\right)CW_V.
+$$
+
+噪声日程、预测参数化、条件接口和数值采样器是分开的选择。[LDM方法][ldm]给出一个具体压缩空间设计。增强[无分类器引导](/zh/wiki/classifier-free-guidance/)会改变有效生成规则，不只是降低同一个条件分布的采样成本。
+
+有限例子可以精确展示依赖问题。共有八张4×4二值图片：四条横行和四条纵列。给定“水平”，真实分布在四条横行上均匀。对于像素前缀h，下一个像素的概率由兼容前缀的完整图片概率求和得到：
+
+$$
+p(x_i=1\mid x_{<i}=h,c)=\frac{\sum_{x:\,x_{<i}=h,\,x_i=1}p(x\mid c)}{\sum_{x:\,x_{<i}=h}p(x\mid c)}.
+$$
+
+分母必须为正。零质量前缀位于声明的支持集之外，悄悄给个备用概率会改变模型。计算使用模型的可能图片，不是偷看某张目标图片的未来像素。
+
+水平条件下，每个像素点亮的边缘概率都是1/4，但将这些边缘独立处理，几乎画不出合法横行：
+
+$$
+p_{\mathrm{independent}}(\text{valid horizontal image})=4\left(\frac14\right)^4\left(\frac34\right)^{12}\approx0.000494943.
+$$
+
+匹配各像素频率不等于匹配图片结构。精确条件祖先采样能恢复四个连贯模式，固定平均图或独立像素抽样则不能。
+
+<h2 id="implementation">从有限条件规律逐像素生成</h2>
+
+保存为`text_to_image.py`，使用Python3.12与NumPy1.26.4。程序声明八图分布，每抽一个像素便更新兼容概率质量，检查链式分解并测量独立像素基线。提示只有三个标签：horizontal、vertical、unspecified。这是精确有限生成器，不是自然语言解析、学得的图像合成或预训练模型调用。
+
+B张样本、L个像素、S张支持图片的向量化采样，需要O(BLS)计算和O(BS+BL)工作存储，本例L=16、S=8。自然图片无法枚举全部支持，学习到的自回归网络或去噪器替代了这张显式表。神经训练、注意力缓存和编解码成本不属于本有限例子。
+
+```python
+"""Original exact conditional autoregression over eight synthetic 4x4 bar images."""
+import json
+import numpy as np
+
+def images():
+    rows=np.repeat(np.eye(4),4,axis=1).reshape(4,4,4)
+    return np.r_[rows,rows.transpose(0,2,1)].reshape(8,16).astype(int)
+
+def probabilities(prompt):
+    if prompt not in ['horizontal','vertical','unspecified']:raise ValueError('Use the declared three-label vocabulary')
+    p=np.ones(8)/8
+    if prompt=='horizontal':p=np.r_[np.ones(4)/4,np.zeros(4)]
+    elif prompt=='vertical':p=np.r_[np.zeros(4),np.ones(4)/4]
+    return p
+
+def next_probability(prefix,prompt):
+    prefix=np.asarray(prefix)
+    if prefix.ndim!=1 or len(prefix)>15 or not np.isin(prefix,[0,1]).all():raise ValueError('Binary prefix of at most15 pixels required')
+    x=images();p=probabilities(prompt);keep=np.all(x[:,:len(prefix)]==prefix,axis=1);weight=p*keep
+    if weight.sum()==0:raise ValueError('Prefix outside conditional support')
+    return float(weight@x[:,len(prefix)]/weight.sum())
+
+def sequence_probability(bits,prompt):
+    bits=np.asarray(bits)
+    if bits.shape!=(16,) or not np.isin(bits,[0,1]).all():raise ValueError('A binary 4x4 image is required')
+    product=1.
+    for i,bit in enumerate(bits):
+        if product==0:return 0.
+        p=next_probability(bits[:i],prompt);product*=p if bit else 1-p
+    return float(product)
+
+def sample(prompt,count=4096,seed=31):
+    probabilities(prompt)
+    if not isinstance(count,int) or isinstance(count,bool) or not 1<=count<=20000:raise ValueError('Invalid sample count')
+    rng=np.random.default_rng(seed);x=images();mass=np.broadcast_to(probabilities(prompt),(count,8)).copy();result=np.zeros((count,16),int)
+    for i in range(16):
+        p=(mass@x[:,i])/mass.sum(axis=1);bit=rng.random(count)<p;result[:,i]=bit;mass*=x[None,:,i]==bit[:,None]
+    return result
+
+def independent_valid_mass(prompt):
+    p=probabilities(prompt);x=images();pixel=p@x;joint=np.prod(np.where(x==1,pixel,1-pixel),axis=1)
+    return float(joint[p>0].sum())
+
+def reranked_orientation_probability(budget):
+    if not isinstance(budget,int) or isinstance(budget,bool) or not 1<=budget<=30:raise ValueError('Invalid candidate budget')
+    return 1-2.**(-budget)
+
+def demo():
+    x=images();draws=sample('horizontal');counts=[int(np.all(draws==row,axis=1).sum()) for row in x]
+    return dict(images=x.reshape(8,4,4).tolist(),horizontal_sequence_probabilities=[sequence_probability(row,'horizontal') for row in x],sample_counts=counts,conditional_nll=float(np.log(4)),unconditional_nll=float(np.log(8)),independent_valid_mass=independent_valid_mass('horizontal'),perfect_orientation_reranker={str(k):reranked_orientation_probability(k) for k in [1,2,4,8]},scope='Exact finite conditional law and ancestral pixel sampler; prompt is a label lookup, not a natural-language encoder, learned transformer or diffusion model.')
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+seed31抽样4096张水平图片，四行计数为[1017,1035,1015,1029]，没有纵列图片。每张合法横图概率.25，条件负对数似然log(4)=1.386294，无条件负对数似然log(8)=2.079442。差值log(2)是提示提供的方向信息，不是在自然语言描述上测得的收益。
+
+候选选择还引入一个预算。如果无条件采样器产生所需方向的概率为.5，完美方向检查器在K次独立抽样中只要发现一个匹配就选它：
+
+$$
+p(\text{at least one match})=1-2^{-K}.
+$$
+
+预算1、2、4、8对应概率.5、.75、.9375、.99609375。这个检查器只在构造中完美。DALL-E的[图3说明][dalle]明确表示，展示结果经过对比模型从512个候选中择优，不能当成单样本预算。本公式解释一般选择效应，没有复现该实验。
+
+<h2 id="limitations">图片连贯，仍可能没有遵守要求</h2>
+
+真实描述会把颜色绑定到物体，规定数量和关系，也留下许多自由细节。模型能画出合理物体，却弄错哪个是红色、谁在谁左边。真实感、文字一致性、多样性和少见约束的保留需要分别评测；学习到的相似度只是代理，不是穷尽语义要求的规范。
+
+应说明采样步数、引导尺度、种子策略、分辨率、候选数和排序方法。同预算比较基线，或明确报告预算差异；测试评测例子中未出现的组合，不要从分别识别物体推断组合能力。近重复图片泄漏也会把新颖性估计弄错。
+
+八图表无法生成未见过的新形状。精确支持与完美方向检查器让算术清楚，却排除了困难的学习问题。修改现有图片见[生成式图像编辑](/zh/wiki/image-editing-models/)，加入额外空间条件见[ControlNet](/zh/wiki/controlnet/)。
+
+<h2 id="exercises">区分边缘像素、模式与候选预算</h2>
+
+1. **计算。** 给定“水平”，首像素点亮概率是多少？观察首像素点亮后，第二个像素点亮概率是多少？
+   <strong>答案：</strong>起初为.25。首像素点亮确定了顶行，因此下个像素以概率一点亮；若给定“垂直”，同一前缀确定最左列，下个像素应熄灭。
+2. **预测。** 独立像素基线在每个位置有正确亮度频率，为什么几乎没有合法图片？
+   <strong>答案：</strong>它保留单像素边缘，丢掉把四个亮点连成整行的依赖，合法质量只有约.000495。
+3. **边界。** 条件表给全亮图零质量，其序列概率应是多少？
+   <strong>答案：</strong>零。一旦不兼容的下一位概率为零，整条乘积就是零；不能为不可能前缀凭空补概率。
+4. **迁移。** 重排系统方向成功率.9375，能据此声称底层生成器比.5基线更好吗？
+   <strong>答案：</strong>仅凭这项数字不能。基线独立抽四次，加完美检查器就有1−(.5)⁴=.9375，需要区分模型改变与候选预算、选择方式改变。
+
+<h2 id="research">分别读编解码、条件模型和择优规则</h2>
+
+[DALL-E论文第2.1—2.2节与图3][dalle]支持离散token路线及声明的选择预算，本次实看PDF第3页；[LDM v2方法章节][ldm]支持压缩扩散路线，沿用上一组已经记录的准确版本与限定核读范围。像素生成器、计算和习题均为原创，没有复现两篇论文的图像基准。
+
+[dalle]: https://proceedings.mlr.press/v139/ramesh21a/ramesh21a.pdf
+[ldm]: https://arxiv.org/html/2112.10752v2
