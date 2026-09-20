@@ -1,0 +1,164 @@
+---
+{"topic": "sampling-temperature", "locale": "en", "title": "Temperature: sharper probabilities can make a wrong answer more likely", "description": "Derive temperature probabilities and entropy, handle ties at zero and test a wrong-highest-logit example.", "kind": "concept", "level": "intermediate", "sources": ["decoding-holtzman-v2", "decoding-fan-acl2018"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author read Holtzman v2 PDF4–6 sections3.1–3.3 and Fan PDF5/6 section5.4. Seven paired equations and four explained exercises. Original finite logits, analytic derivatives versus central differences, shift/rank checks, zero-temperature ties, high-temperature limit and extreme subtraction-overflow correction. Fixed support assumptions and confidence-versus-correctness counterexample. No quality benchmark or learned calibration.", "reviewRecord": "sampling-temperature"}
+---
+
+<h2 id="intuition">Making a model more certain does not make it right</h2>
+
+Imagine a three-answer task. The model assigns probabilities 0.6, 0.3 and 0.1, but the authored reference answer is the second option. Lowering temperature to one half changes the probabilities to approximately 0.782609, 0.195652 and 0.021739. The distribution is sharper; the chance of sampling the correct answer has fallen.
+
+Temperature controls the shape of a model distribution. It does not check facts, repair a misleading prompt or identify the reference answer. This deliberately wrong-top-token example separates two things that often get merged: confidence and task correctness.
+
+[Holtzman and colleagues][holtzman], section 3.3, describe temperature sampling in text generation. [Fan, Lewis and Dauphin][fan], section 5.4, tune temperature for their story-generation models alongside top-k sampling. These are uses under particular experimental conditions, not evidence of a universally best temperature.
+
+<figure data-generative-figure="sampling-temperature">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/sampling-temperature/en-mobile.svg" />
+    <img src="/examples/generative/sampling-temperature/en.svg" alt="A lower temperature can reduce the probability of a known correct answer; entropy is not accuracy." width="640" height="1254.0" loading="lazy" />
+  </picture>
+  <figcaption>A lower temperature can reduce the probability of a known correct answer; entropy is not accuracy.</figcaption>
+</figure>
+
+<h2 id="theory">Scale log-odds, not knowledge</h2>
+
+Let $z_i$ be a fixed finite logit for token $i$ and let temperature $T$ be strictly positive. Temperature sampling uses:
+
+$$
+p_T(i)=\frac{e^{z_i/T}}{\sum_j e^{z_j/T}},\qquad T>0.
+$$
+
+At $T=1$ this is the original softmax. Lower positive temperatures enlarge logit differences; higher ones reduce them. The model parameters and the ranking of finite logits stay unchanged. Temperature affects which outcomes are sampled, not which finite-logit token has the largest probability.
+
+If $p_1$ is the original distribution, the same transformation can be written:
+
+$$
+p_T(i)=\frac{p_1(i)^{1/T}}{\sum_j p_1(j)^{1/T}}.
+$$
+
+For weights 6, 3 and 1, $T=1/2$ squares them to 36, 9 and 1 and normalizes by 46. This is not multiplying each probability by a common constant: a common multiplication would cancel during normalization and change nothing.
+
+The odds relationship makes the effect precise:
+
+$$
+\log\frac{p_T(i)}{p_T(j)}=\frac{z_i-z_j}{T}.
+$$
+
+Changing $T$ therefore scales every log-odds difference by the same positive factor. Adding one constant to all logits leaves the distribution unchanged. In implementation, subtracting the largest logit normally uses that invariance to avoid exponential overflow.
+
+Zero is not a valid divisor in the softmax formula. With a fixed finite vocabulary, the positive-temperature limit is uniform over the set $A$ of maximizing logits:
+
+$$
+\lim_{T\to0^+}p_T(i)=\frac{\mathbf1\{i\in A\}}{|A|},\qquad A=\operatorname*{arg\,max}_j z_j.
+$$
+
+For logits 2, 2 and 0, the limit is $(1/2,1/2,0)$. A deterministic `argmax` returning the first maximum adds a separate tie rule. A library option called “temperature zero” may switch to greedy decoding rather than evaluate this formula. As $T$ tends to infinity, fixed finite logits approach a uniform distribution over the whole vocabulary; permanently masked tokens require a separate support convention.
+
+Entropy, measured here in nats, describes spread:
+
+$$
+H(T)=-\sum_i p_T(i)\log p_T(i).
+$$
+
+Write $\mu=\sum_i p_T(i)z_i$. Differentiating softmax with respect to temperature gives:
+
+$$
+\frac{dp_T(i)}{dT}=\frac{p_T(i)(\mu-z_i)}{T^2}.
+$$
+
+A logit above the current mean loses probability as temperature rises; one below it gains probability. A middle token can change direction because the mean changes too. Do not assume that every nonmaximum token rises monotonically for all temperatures.
+
+Using $H=\log Z-\mu/T$ with $Z=\sum_i e^{z_i/T}$ and $d\mu/dT=-\operatorname{Var}_{p_T}(z)/T^2$, the entropy derivative is:
+
+$$
+\frac{dH}{dT}=\frac{\operatorname{Var}_{p_T}(z)}{T^3}\ge0.
+$$
+
+The result assumes fixed finite logits and fixed support, with no intervening top-p or other changing truncation. It is a statement about distribution entropy, not a guarantee that generated sentences become more useful or more factually correct.
+
+<h2 id="implementation">Measure spread and correctness separately</h2>
+
+The complete NumPy example evaluates logits equal to the natural logarithms of 6, 3 and 1. It prints distributions, entropy, the probability of the declared correct second token and analytic derivatives at five temperatures. There is no trained model or text-generation benchmark in this calculation.
+
+```python
+"""Finite-logit temperature distributions, entropy and a declared wrong-top-token example."""
+import json
+import numpy as np
+
+
+def probabilities(logits,temperature):
+    z=np.asarray(logits,dtype=float)
+    if z.ndim!=1 or not len(z) or not np.isfinite(z).all():raise ValueError('Finite nonempty logits required')
+    if not np.isfinite(temperature) or temperature<=0:raise ValueError('Temperature must be finite and positive')
+    # Normally shift first. If opposite extreme signs overflow subtraction,
+    # divide those entries first; their scaled difference cannot be inf-inf.
+    with np.errstate(over='ignore',under='ignore'):
+        delta=z-z.max();scaled=delta/temperature
+        overflow=~np.isfinite(delta)
+        scaled[overflow]=z[overflow]/temperature-z.max()/temperature
+        e=np.exp(scaled)
+    return e/e.sum()
+
+
+def zero_limit(logits):
+    z=np.asarray(logits,dtype=float)
+    if z.ndim!=1 or not len(z) or not np.isfinite(z).all():raise ValueError('Finite nonempty logits required')
+    keep=(z==z.max()).astype(float)
+    return keep/keep.sum()
+
+
+def entropy(p):
+    a=np.asarray(p,dtype=float);a=a[a>0]
+    return float(-np.sum(a*np.log(a)))
+
+
+def derivatives(logits,t):
+    z=np.asarray(logits,dtype=float);p=probabilities(z,t);mean=float(p@z)
+    variance=float(p@((z-mean)**2))
+    return dict(dp=(p*(mean-z)/t**2).tolist(),dH=variance/t**3)
+
+
+def demo():
+    z=np.log([6.,3.,1.]);rows=[]
+    for t in [.25,.5,1.,2.,4.]:
+        p=probabilities(z,t)
+        rows.append(dict(temperature=t,probabilities=p.tolist(),entropy=entropy(p),
+                         correct_token_probability=float(p[1]),derivatives=derivatives(z,t)))
+    return dict(logits=z.tolist(),results=rows,declared_correct_token=1,
+                tied_zero_limit=zero_limit([2,2,0]).tolist(),
+                deterministic_argmax=int(np.argmax([2,2,0])),
+                scope='Correct token is assigned by the authored task, not inferred from model confidence')
+
+
+if __name__=='__main__':print(json.dumps(demo()))
+```
+
+At temperatures 0.5, 1 and 2, entropy is approximately 0.594257, 0.897946 and 1.037971 nats. The correct-token probabilities are approximately 0.195652, 0.300000 and 0.334273. At temperature 0.25, that probability is only 0.058781. These numbers verify the counterexample without assuming a relationship between model confidence and ground truth.
+
+The tests compare analytic probability and entropy derivatives with central finite differences. They check shift invariance, ranking, tied zero limits and the high-temperature uniform limit. Finite differences are numerical checks of this derivation, not a substitute for stating its assumptions.
+
+Subtracting extreme logits can itself overflow before exponentiation. For logits −$10^{308}$ and $10^{308}$ at temperature $10^{308}$, the intended scaled difference is −2, not negative infinity. The program detects overflow in that subtraction and divides those opposite-sign entries before subtracting. It returns approximately 0.119203 and 0.880797. Underflow of extremely small nonmaximum probabilities is allowed. The derivative demonstrations use moderate logits; arbitrary extremes can still exceed representable precision in variance calculations.
+
+Each distribution and entropy evaluation takes linear work and storage in vocabulary size. Sorting is unnecessary. The `entropy` helper expects an already valid normalized distribution, as supplied by `probabilities`; it is not a general validator for arbitrary inputs.
+
+<h2 id="limitations">The same knob serves different goals</h2>
+
+Sampling temperature is chosen to shape generation. Calibration temperature is fitted using held-out labels to improve the relationship between predicted probabilities and empirical correctness. They share a mathematical scaling operation but have different objectives and evidence requirements. Manually selecting a lower generation temperature does not establish calibration.
+
+Low temperature can make an incorrect high-logit answer more frequent. High temperature can increase variety while admitting unsuitable tokens. The useful range depends on the task, model, prompt and other decoding filters. The story-generation and text-degeneration papers supply examples of evaluation, not a universal setting for factual question answering or code.
+
+Changing temperature before nucleus truncation can change which tokens are retained. Applying it after truncation cannot restore discarded support. See [top-k/top-p](/en/wiki/top-k-top-p/) for an explicit order counterexample. Evaluate the whole sampling policy, including tie rules and stopping conditions, rather than treating temperature as an isolated quality score.
+
+<h2 id="exercises">Check the limit and the objective</h2>
+
+1. Starting from probabilities 0.6, 0.3 and 0.1, calculate the distribution at temperature one half. <strong>Answer:</strong> Square and normalize: $(0.36,0.09,0.01)/0.46$, or $(36,9,1)/46$. The second token falls from 0.3 to approximately 0.195652.
+2. Why does adding 100 to every logit leave the result unchanged? <strong>Answer:</strong> Every numerator and the denominator acquire the common factor $e^{100/T}$, which cancels. The implementation uses this invariance in a numerically safer form.
+3. What is the zero-temperature limit for logits 2, 2 and 0, and how does first-index `argmax` differ? <strong>Answer:</strong> The softmax limit splits mass equally between the first two tokens. First-index `argmax` returns only index zero because it imposes an additional deterministic tie convention.
+4. Does increasing entropy prove better factual accuracy? <strong>Answer:</strong> No. Entropy measures spread, not agreement with reference facts. Conversely, the example shows that decreasing entropy can reduce the probability of a known correct answer when the top logit is wrong.
+
+<h2 id="research">Report the distribution and the task result</h2>
+
+Holtzman and colleagues formalize temperature alongside nucleus and top-k sampling, then evaluate generated text under specified model conditions. Fan and colleagues tune generation temperature in their story system. A useful experiment likewise records the entire decoding setup and distinguishes diversity, repetition, task success and probability calibration.
+
+For a new model, begin with fixed inputs and reproducible sampling settings. Inspect how support, entropy and task outcomes change together. The derivation explains what the knob does to probabilities; the evaluation must determine whether that change helps the intended task.
+
+[holtzman]: https://arxiv.org/pdf/1904.09751v2
+[fan]: https://aclanthology.org/P18-1082.pdf

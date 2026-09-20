@@ -2,6 +2,11 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "speculative-decoding": ["categorical-multinomial", "markov-chains", "kv-cache"],
+  "sampling-temperature": ["softmax", "entropy"],
+  "top-k-top-p": ["sampling-temperature", "categorical-multinomial"],
+  "decoding-constraints": ["beam-search", "markov-chains"],
+
   "context-windows": ["tokenizer-bpe", "causal-masking"],
   "long-context": ["context-windows", "model-evaluation"],
   "kv-cache": ["causal-masking", "multihead-attention"],
@@ -642,6 +647,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["speculative-decoding", "sampling-temperature"],
+  ["speculative-decoding", "top-k-top-p"],
+  ["sampling-temperature", "top-k-top-p"],
+  ["top-k-top-p", "decoding-constraints"],
+  ["decoding-constraints", "structured-output"],
+
   ["context-windows", "long-context"],
   ["context-windows", "kv-cache"],
   ["long-context", "relative-position"],

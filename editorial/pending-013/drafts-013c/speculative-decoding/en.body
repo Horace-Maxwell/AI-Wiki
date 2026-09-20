@@ -1,0 +1,101 @@
+<h2 id="intuition">A wrong guess can still save a correct computation</h2>
+
+A small draft model predicts a few tokens cheaply. A larger target model checks those known tokens together. Some guesses are accepted; at the first rejection, the rest of that draft is discarded. The useful trick is the replacement distribution: choosing it correctly preserves the target's sampling distribution, even when the draft is poor.
+
+Take three tokens with target probabilities 0.5, 0.3 and 0.2, and draft probabilities 0.2, 0.5 and 0.3. The draft proposes the first token too rarely and the other two too often. Accepting every guess would reproduce the wrong distribution. The correction below accepts probability mass 0.2, 0.3 and 0.2, then supplies the missing 0.3 entirely to the first token.
+
+[Leviathan, Kalman and Matias][leviathan] call the target distribution $p$ and draft $q$. [Chen and colleagues][chen] describe a closely related speculative sampling procedure but use the opposite symbols. This article consistently uses $p$ for the target. Confusing the two conventions reverses the crucial rejection correction.
+
+<h2 id="theory">Preserve probability mass at each prefix</h2>
+
+An autoregressive target defines a sequence distribution through its prefix-conditioned probabilities:
+
+$$
+P(x_{1:T})=\prod_{t=1}^{T}p(x_t\mid x_{<t}).
+$$
+
+At a fixed prefix, draw a proposal $x$ from $q$. Accept it with probability:
+
+$$
+a(x)=\min\left(1,\frac{p(x)}{q(x)}\right)\quad\text{for }q(x)>0.
+$$
+
+A token with zero draft probability cannot be proposed, so the sampler never needs to divide by that zero. Such a token can still appear through the correction. The total acceptance probability is:
+
+$$
+\beta=\sum_x q(x)a(x)=\sum_x\min(p(x),q(x))=1-\frac12\sum_x|p(x)-q(x)|.
+$$
+
+Thus acceptance depends on overlap of the distributions, not merely whether their most likely tokens match. After a rejection, sample from:
+
+$$
+r(x)=\frac{\max(p(x)-q(x),0)}{\sum_y\max(p(y)-q(y),0)}=\frac{\max(p(x)-q(x),0)}{1-\beta}.
+$$
+
+This formula is used only when rejection has positive probability. If $p=q$, acceptance is certain and the residual is unnecessary. If the supports are disjoint, every guess is rejected and the residual equals the target.
+
+The preservation proof is a probability-mass accounting identity. A token can arrive through acceptance or through rejection followed by correction:
+
+$$
+\Pr(Y=x)=\min(p(x),q(x))+(1-\beta)r(x)=p(x).
+$$
+
+For the opening vectors, $\beta=0.7$ and $r=(1,0,0)$. Resampling directly from $p$ after rejection would be wrong: the accepted mass plus $0.3p$ would be $(0.35,0.39,0.26)$, not the target. The residual corrects exactly the part that acceptance has not already supplied.
+
+For a draft of length $\gamma$, generate proposals autoregressively and keep the draft distributions used for each one. The target scores all draft-conditioned prefixes, plus the position after the complete draft:
+
+$$
+p_i(x)=p(x\mid h,x_1,\ldots,x_{i-1}),\qquad i=1,\ldots,\gamma+1.
+$$
+
+Verify in order. At the first rejection, emit a corrected token and discard later proposals and their target scores because they were conditioned on the rejected history. If all proposals pass, emit one extra token from $p_{\gamma+1}$. A Transformer can score this known continuation in a causal forward pass; the small Python model below performs those calculations serially.
+
+Under an explicit simplifying assumption of independent, identically distributed acceptance events with probability $\alpha$, the expected emitted block length is:
+
+$$
+\mathbb E[L]=\sum_{j=0}^{\gamma}\alpha^j=\frac{1-\alpha^{\gamma+1}}{1-\alpha}\quad(\alpha\ne1).
+$$
+
+For $\alpha=1$, use $\gamma+1$. Suppose one draft step costs a fraction $c$ of one target step, and scoring the whole known draft has the latency of one target step. The idealized long-run speed ratio is:
+
+$$
+S=\frac{\mathbb E[L]}{1+\gamma c}.
+$$
+
+These are assumptions, not timing measurements. Real acceptance depends on prefixes; target latency can grow with draft length; memory, batching and draft cost matter. At $\alpha=0.7,c=0.1$, the modeled ratio peaks near 1.980786 at $\gamma=4$ among the tested integers 1–8, then falls. Longer speculation is not automatically better.
+
+<h2 id="implementation">An actual block sampler with an exact small oracle</h2>
+
+The complete NumPy program uses two three-token Markov models. It drafts a block, calculates the corresponding target distributions, verifies sequentially and uses the corrected residual on rejection. Output length is fixed; there is no end-of-sequence token in this example.
+
+@@PROGRAM@@
+
+The opening correction reconstructs exactly 0.5, 0.3 and 0.2 within float arithmetic. For 4,000 sampled length-four sequences with seed 43, the last-token frequencies are 0.36075, 0.37000 and 0.26925. The target's exact last-position marginal is approximately 0.355288, 0.361313 and 0.283400. Sampling noise explains the difference; the empirical check alone is not a proof.
+
+The independent test additionally enumerates every draft and acceptance/rejection branch for length-three output. It drives the actual `step` function with prescribed random choices, multiplies each branch probability and compares all 27 output-sequence probabilities with the target. It also checks all pairs of three-token distributions whose probabilities are multiples of one quarter, including zeros.
+
+The observed mean is 2.112 speculative iterations per four-token sample. This is a count of iterations, not GPU latency. The separate cost curve uses constant acceptance 0.7; our Markov model's acceptance changes with its prefix, so that curve is not fitted to these samples. A final emitted block may exceed the requested length and is truncated; unused generated tokens still consumed computation.
+
+<h2 id="limitations">Distribution equality has conditions</h2>
+
+The draft and target must refer to the same token space for this algorithm. If temperature, top-k, top-p or constraints alter either sampling distribution, verify using those actual adjusted distributions. Correcting raw model probabilities while sampling from a truncated proposal generally invalidates the proof.
+
+Equality in distribution does not imply identical text under the same pseudorandom seed. The two samplers consume random numbers differently. Numerical discrepancies between sequential and batched target scoring can also affect exact agreement; test the intended precision and kernels. The papers discuss hardware and scoring conditions rather than promising a universal speed multiplier.
+
+This example omits KV-cache rollback, tokenizer reconciliation, concurrent requests and EOS handling. Those are required engineering decisions for a real service. When a proposal is rejected, the associated cache must follow the accepted prefix, not retain states from the abandoned branch. The finite Markov oracle verifies probability logic without claiming to implement that serving machinery.
+
+<h2 id="exercises">Follow the mass after a rejection</h2>
+
+1. For the opening target and draft, what is the probability of rejecting a proposed second token? <strong>Answer:</strong> Its acceptance probability is $0.3/0.5=0.6$, so conditional rejection is 0.4. Multiplying by its proposal probability gives rejected mass 0.2 from that token.
+2. Why is drawing directly from the target after rejection incorrect? <strong>Answer:</strong> Some target mass was already delivered by acceptance. Direct resampling adds it again in the wrong proportions; the opening example becomes $(0.35,0.39,0.26)$. Use the normalized positive difference instead.
+3. With $\alpha=0.7$, $\gamma=2$ and $c=0.1$, calculate the ideal ratio. <strong>Answer:</strong> Expected block length is $1+0.7+0.49=2.19$ and modeled cost is 1.2 target-step units, giving 1.825. This depends on the stated latency and acceptance assumptions.
+4. All two draft tokens pass. Why generate one more target token? <strong>Answer:</strong> Scoring the entire known draft already provides the next-position target distribution. Sampling it yields a third correct token and accounts for the extra one in the block-length formula.
+
+<h2 id="research">Speculation trades extra work for fewer serial waits</h2>
+
+Leviathan and colleagues separate probability preservation, acceptance and wall-time analysis. Chen and colleagues emphasize conditional scoring and modified rejection sampling, including numerical and hardware qualifications. Both motivate doing extra predictable work when it can reduce sequential latency; neither makes this Python implementation a speed benchmark.
+
+Continue with [temperature](/en/wiki/sampling-temperature/) and [top-k/top-p](/en/wiki/top-k-top-p/) to see how the distributions being preserved are constructed. The correct target is the requested sampling policy's distribution, not automatically the unmodified softmax.
+
+[leviathan]: https://proceedings.mlr.press/v202/leviathan23a/leviathan23a.pdf
+[chen]: https://arxiv.org/pdf/2302.01318v1

@@ -1,3 +1,13 @@
+# 013c四题已出版；续写013d微调六题
+
+累计613主题/1226正文、536Python+1Prolog、1435Sources，第13批13/50。见[出版验收](../../docs/research/013-decoding-publication.md)。61正式候选、4690算法、159类型文件、4完整双语E2E通过；实看12最终页面图和8独立图，24冻结payload与旧内容保全。禁止重跑013c的configure/assemble/record/integrate/prepare/publish覆盖当前证据。
+
+下一组instruction-tuning、supervised-finetuning、lora、qlora、adapters、prompt-tuning见[intake-013d.md](intake-013d.md)。八篇原论文与四个作者仓库固定README/许可已缓存，仅发现/下载及方法位置检索，尚待限定核读、原创程序与双语写作。InstructGPT v1已有Source须精确保留原对象并另记新locator。预览4323/PID21614复用；最终静态验收独占4325。
+
+013c程序统一demo()返回JSON；53图文/61正式候选。原型三项初始失败及修复保全；所有正文/图和最终检查通过后才计数。013b基线1593c1429ec48ecca4798ef3861fb2bfb7d4f16b未改旧正文和工具依赖。私有备份准确SHA在提交后核对，CI空列表不得称成功。仍缺387主题、200实质导读及配套深化与整版验收。
+
+---
+
 # 013b六题已出版；续写013c解码四题
 
 累计609主题/1218正文、532Python+1Prolog、1429Sources，第13批9/50。见[出版验收](../../docs/research/013-context-attention-publication.md)。84正式候选、最终4629算法、158类型文件、6完整双语E2E通过；实看18最终页面图，36冻结payload与旧内容保全。禁止重跑013b的configure/assemble/integrate/prepare/publish覆盖现有证据。

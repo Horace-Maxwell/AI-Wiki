@@ -1,0 +1,164 @@
+---
+{"topic": "top-k-top-p", "locale": "en", "title": "Top-k and top-p: which tokens survive the cut?", "description": "Compare fixed-count and probability-mass cutoffs, crossing tokens, ties and temperature order.", "kind": "concept", "level": "intermediate", "sources": ["decoding-fan-acl2018", "decoding-holtzman-v2"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Keep two candidates, or keep enough probability?</h2>
+
+Consider two four-token distributions. One is flat: every token has probability 0.25. The other is peaked: 0.85, 0.05, 0.05 and 0.05. Top-k with $k=2$ keeps two candidate indices in both cases. Nucleus sampling with threshold 0.8 keeps all four in the flat case but only the first in the peaked case.
+
+The distinction is what the cutoff controls. Top-k specifies a candidate count. Top-p, also called nucleus sampling, specifies a minimum amount of original probability mass and lets the count change with context. Neither threshold says that a retained token is true, grammatical or useful.
+
+[Fan, Lewis and Dauphin][fan] use top-10 random sampling in their story-generation experiments. [Holtzman and colleagues][holtzman] contrast fixed-k truncation with a dynamic nucleus, motivated by distributions that can be flat in one context and sharply concentrated in another. Their generation-quality findings belong to those experiments, not to every task or model.
+
+<figure data-generative-figure="top-k-top-p">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/top-k-top-p/en-mobile.svg" />
+    <img src="/examples/generative/top-k-top-p/en.svg" alt="Flat and peaked contexts retain different nucleus sizes; temperature and nucleus order can change support." width="640" height="1304" loading="lazy" />
+  </picture>
+  <figcaption>Flat and peaked contexts retain different nucleus sizes; temperature and nucleus order can change support.</figcaption>
+</figure>
+
+<h2 id="theory">Retain the token that reaches the threshold</h2>
+
+Let $p$ be a normalized distribution over a finite vocabulary. Sort indices as $\pi_1,\ldots,\pi_V$ from highest to lowest probability. Our implementation breaks equal-probability ties by original token index. For integer $k$ between one and vocabulary size:
+
+$$
+S_k=\{\pi_1,\ldots,\pi_k\}.
+$$
+
+This is an exact-size candidate set. Some implementations instead retain every logit at least as large as the kth largest logit, potentially keeping more than $k$ tied candidates. State which policy is used. A retained zero-probability index is never sampled, so candidate-set size and positive-probability support size can also differ.
+
+For either truncation method, let $S$ be the selected set and $Z_S$ its original mass. Sampling uses the renormalized distribution:
+
+$$
+q_S(i)=\frac{p(i)\mathbf1\{i\in S\}}{Z_S},\qquad Z_S=\sum_{j\in S}p(j)>0.
+$$
+
+This is not uniform sampling from the retained indices unless their probabilities were equal. In the peaked opening example, top-2 becomes approximately $(0.944444,0.055556,0,0)$, not $(1/2,1/2,0,0)$.
+
+For a nucleus threshold $\tau$ in $(0,1]$, retain the shortest sorted prefix whose cumulative mass reaches or exceeds it:
+
+$$
+m_\tau=\min\left\{m:\sum_{j=1}^{m}p(\pi_j)\ge\tau\right\},\qquad S_\tau=\{\pi_1,\ldots,\pi_{m_\tau}\}.
+$$
+
+With probabilities 0.6, 0.25 and 0.15 and threshold 0.7, the first entry is insufficient. Keep the second entry that crosses the threshold, giving retained mass 0.85 and probabilities $(12/17,5/17,0)$. Keeping only entries whose cumulative sum remains below the threshold is the wrong boundary rule.
+
+Truncation has a measurable effect even before generating any text. The total variation distance between the original and restricted distributions is:
+
+$$
+\operatorname{TV}(p,q_S)=\frac12\sum_i|p(i)-q_S(i)|=1-Z_S.
+$$
+
+The discarded region contributes mass $1-Z_S$. Inside the retained region, renormalization adds that same total mass, so the absolute differences sum to twice the discarded mass. Top-p therefore limits this one-step distribution change by $1-\tau$, whereas top-k does not impose a fixed retained-mass guarantee. This bound concerns one conditional distribution, not a sequence-level quality metric.
+
+Within retained positive-probability entries, relative odds are unchanged:
+
+$$
+\frac{q_S(i)}{q_S(j)}=\frac{p(i)}{p(j)}\qquad(i,j\in S,\ p(j)>0).
+$$
+
+Temperature is different: it changes relative odds. The order can matter for nucleus sampling. Let $\mathcal T_{1/2}$ square and renormalize probabilities, and let $\mathcal N_{0.6}$ apply top-p at threshold 0.6. For $p=(0.5,0.3,0.2)$:
+
+$$
+\mathcal N_{0.6}(\mathcal T_{1/2}(p))=(1,0,0)\ne\mathcal T_{1/2}(\mathcal N_{0.6}(p))=(25/34,9/34,0).
+$$
+
+Temperature first gives first-token probability $25/38$, already above 0.6, so the nucleus contains one token. Nucleus first sees only 0.5 on that token, must retain the second as well, and later temperature cannot delete it mathematically. This is an actual counterexample, not a claim that the operations differ for every input.
+
+<h2 id="implementation">Make tie and endpoint rules explicit</h2>
+
+The complete NumPy program compares flat and peaked contexts, checks the crossing-token example and computes both operation orders. It does not draw a random sentence: the transformed distributions are the quantities under examination, so they can be verified exactly.
+
+```python
+"""Exact-size top-k and minimal-prefix nucleus sampling, stable index tie policy."""
+import json
+import numpy as np
+
+
+def distribution(p):
+    a=np.asarray(p,dtype=float)
+    if a.ndim!=1 or not len(a) or not np.isfinite(a).all() or (a<0).any() or not np.isclose(a.sum(),1,rtol=0,atol=1e-12):
+        raise ValueError('Normalized finite probabilities required')
+    return a/a.sum()
+
+
+def order(p):return np.argsort(-p,kind='stable')
+
+
+def restricted(p,ids):
+    out=np.zeros_like(p);out[ids]=p[ids]
+    if out.sum()<=0:raise ValueError('Selected set has no probability mass')
+    return out/out.sum()
+
+
+def top_k(p,k):
+    p=distribution(p)
+    if type(k) is not int or not 1<=k<=len(p):raise ValueError('k must be an integer within the vocabulary')
+    ids=order(p)[:k]
+    return restricted(p,ids),ids.tolist()
+
+
+def top_p(p,threshold):
+    p=distribution(p)
+    if not np.isfinite(threshold) or not 0<threshold<=1:raise ValueError('Threshold must lie in (0,1]')
+    ids=order(p);mass=np.cumsum(p[ids])
+    n=min(len(p),int(np.searchsorted(mass,threshold,side='left'))+1)
+    # At threshold one preserve every positive-probability token despite sum rounding.
+    if threshold==1:n=int(np.count_nonzero(p))
+    kept=ids[:n]
+    return restricted(p,kept),kept.tolist()
+
+
+def temper(p,t):
+    p=distribution(p)
+    if not np.isfinite(t) or t<=0:raise ValueError('Positive finite temperature required')
+    out=np.zeros_like(p);keep=p>0;z=np.log(p[keep]);e=np.exp((z-z.max())/t);out[keep]=e/e.sum()
+    return out
+
+
+def demo():
+    rows=[]
+    for name,p in [('flat',[.25]*4),('peaked',[.85,.05,.05,.05])]:
+        k,ki=top_k(p,2);n,ni=top_p(p,.8)
+        rows.append(dict(name=name,base=p,top_k=k.tolist(),top_k_ids=ki,top_p=n.tolist(),top_p_ids=ni))
+    p=np.array([.5,.3,.2]);a,ai=top_p(temper(p,.5),.6);truncated,ids=top_p(p,.6);b=temper(truncated,.5)
+    return dict(contexts=rows,crossing_example=top_p([.6,.25,.15],.7)[0].tolist(),
+                temperature_then_nucleus=dict(probabilities=a.tolist(),ids=ai),
+                nucleus_then_temperature=dict(probabilities=b.tolist(),ids=ids),
+                tied_k_ids=top_k([.4,.3,.3],2)[1],
+                scope='Token index breaks ties; exact-size k differs from inclusive logit-threshold implementations')
+
+
+if __name__=='__main__':print(json.dumps(demo()))
+```
+
+The flat example's top-2 keeps indices 0 and 1 and renormalizes to 0.5 each; its 0.8 nucleus retains all four. The peaked example's top-2 retains original mass 0.9, while its nucleus retains mass 0.85 on just index zero and renormalizes that token to one.
+
+At threshold one, every positive-probability token is preserved explicitly, avoiding accidental loss of a tiny positive tail from cumulative-sum rounding. For probabilities $(0.5,0.25,0.25)$ and threshold 0.5, the first token alone qualifies: the definition uses greater-than-or-equal, not strictly greater. With $(0.4,0.3,0.3)$ and $k=2$, the stable tie rule selects indices zero and one.
+
+The implementation sorts the whole vocabulary, requiring $O(V\log V)$ time and linear storage per step. More specialized selection procedures can avoid a full sort for top-k. These costs exclude the model forward pass and any device-transfer overhead. A mathematical distribution transformation is not by itself a high-performance generation implementation.
+
+<h2 id="limitations">A probability cutoff is not a correctness filter</h2>
+
+The model can assign a wrong answer high probability and a required technical term low probability. Truncation may then retain the error and remove the needed token. If the task requires a specific phrase or structured format, use and evaluate explicit constraints rather than assuming a nucleus threshold enforces them.
+
+Parameter names alone are insufficient for reproduction. Record whether temperature runs before truncation, how ties are handled, whether top-k and top-p are combined, and what happens at endpoints. A policy that takes a nucleus after top-k renormalization uses different mass from a nucleus taken directly from the original distribution.
+
+The one-step total variation identity does not mean a long generated sequence stays within the same distance. Different sampled prefixes produce different future distributions. Nor does a smaller distance establish better text. The cited papers evaluate generated outputs; this chapter isolates the sampler's probability bookkeeping.
+
+<h2 id="exercises">Reconstruct the retained distribution</h2>
+
+1. For $(0.6,0.25,0.15)$ with threshold 0.7, what are the nucleus and normalized probabilities? <strong>Answer:</strong> Keep the first two indices, with original mass 0.85. Their probabilities become $0.6/0.85=12/17$ and $0.25/0.85=5/17$; the third is zero.
+2. What is total variation distance in that example? <strong>Answer:</strong> 0.15, the discarded original mass. Renormalization increases retained mass by another 0.15 in the absolute-difference sum, whose half is 0.15.
+3. Must top-2 on probabilities 0.4, 0.3 and 0.3 include both tied 0.3 entries? <strong>Answer:</strong> Not under our exact-size rule: indices zero and one are kept. An inclusive kth-logit threshold would retain all three. Both conventions must be documented rather than silently interchanged.
+4. Why do the two operation orders differ in the displayed example? <strong>Answer:</strong> Squaring first moves the largest probability above the 0.6 cutoff, leaving one token. Truncating first retains two, and subsequent positive-temperature scaling keeps both positive.
+
+<h2 id="research">Compare policies on matched contexts</h2>
+
+Fan and colleagues give a concrete top-k generation setup; Holtzman and colleagues explain why a fixed count behaves differently on flat and peaked distributions and define nucleus truncation. Their original tasks motivate measuring both distribution shape and generated-text outcomes.
+
+For a new system, retain the complete ordering of sampling operations in the experiment record. If a [speculative decoder](/en/wiki/speculative-decoding/) accelerates the policy, its acceptance correction must preserve these adjusted probabilities. For hard output requirements, continue to [constrained decoding](/en/wiki/decoding-constraints/).
+
+[fan]: https://aclanthology.org/P18-1082.pdf
+[holtzman]: https://arxiv.org/pdf/1904.09751v2

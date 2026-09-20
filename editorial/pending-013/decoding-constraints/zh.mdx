@@ -1,0 +1,193 @@
+---
+{"topic": "decoding-constraints", "locale": "zh", "title": "约束解码：满足条件，还不一定是最优序列", "description": "用自动机跟踪必含短语，以穷举对照束搜索，区分局部掩码与全序列条件化。", "kind": "concept", "level": "advanced", "sources": ["decoding-hokamp-acl2017", "decoding-post-naacl2018"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author read Hokamp ACL2017 PDF3/4 Algorithm1/Figure3 plus selected3.1/3.2 text, and Post NAACL2018 PDF3/4 sections3–3.3/Figure2. Seven paired equations and four explained exercises. Original AB automaton, all short sequences, six valid length-three probabilities, exact future mass, conditioning products and beam counterexample. Per-state beam uses more slots and is not full GBS/DBA; no universal optimality or performance claim.", "reviewRecord": "decoding-constraints"}
+---
+
+<h2 id="intuition">要求“出现AB”，会改变整个搜索</h2>
+
+模型从`A`、`B`、`X`中生成三个词元，要求输出某处含连续短语`AB`。无约束贪心生成`XXX`，不合法；宽度一、排除无法合法完成前缀的搜索得到`XAB`，原模型概率0.072。穷举却找到更好的合法序列`ABX`，概率0.224。
+
+这里已经有三件不同的事：是否满足要求，是否找到得分最高的合法序列，以及是否按原模型在合法条件下的分布抽样。解码器可能做好其中一件，却没做好另一件。
+
+[网格束搜索][gbs]按时间与约束覆盖组织候选，让正在完成必需词语或短语的路径，不必只在一个未分组的束中竞争。[动态束分配][dba]则把固定总束宽分配给覆盖组。下面用小模型说明按状态分配的思想，没有实现论文的完整翻译系统。
+
+<figure data-generative-figure="decoding-constraints">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/decoding-constraints/zh-mobile.svg" />
+    <img src="/examples/generative/decoding-constraints/zh.svg" alt="穷举合法概率揭示搜索失误，并区分可行性掩码与条件化。" width="640" height="1404" loading="lazy" />
+  </picture>
+  <figcaption>穷举合法概率揭示搜索失误，并区分可行性掩码与条件化。</figcaption>
+</figure>
+
+<h2 id="theory">既定义合法输出，也定义优化目标</h2>
+
+令$C(y)$表示完整序列$y$满足要求。约束最大概率解码寻找：
+
+$$
+y^*=\operatorname*{arg\,max}_{y:C(y)}P(y).
+$$
+
+原自回归概率为：
+
+$$
+P(y_{1:T})=\prod_{t=1}^{T}p(y_t\mid y_{<t}).
+$$
+
+实际搜索通常累加对数概率，避免连续乘很小的数：
+
+$$
+\log P(y_{1:T})=\sum_{t=1}^{T}\log p(y_t\mid y_{<t}).
+$$
+
+长度三的教学例子直接相乘，便于核算。它固定长度且没有EOS，因此没有暗含长度惩罚。加入EOS、长度归一化或软约束罚项，都会改变问题，应明确说明。
+
+对短语`AB`，使用三个自动机状态：零表示尚未匹配且最后词元不是`A`；一表示最新词元是`A`但尚未出现`AB`；二表示短语已出现。更新规则为：
+
+$$
+\delta(s,a)=\begin{cases}2,&s=2\text{ or }(s=1\text{ and }a=B),\\1,&s\ne2\text{ and }a=A,\\0,&\text{otherwise}.\end{cases}
+$$
+
+状态二吸收后续任何词元。两个词元顺序错了不算，`BXA`不合法；不连续的`AXB`也不满足连续短语。`AAB`则满足，因为第二个`A`开始了匹配。测试将自动机与普通子串判断对照，穷举长度五以内全部序列。
+
+可行性只问是否还存在合法完成方式。精确条件采样需要更多信息。定义$F(h)$为目标模型把前缀$h$补成合法长度$T$序列的概率；到达末端时，合法完整序列取一，否则为零。末端之前：
+
+$$
+F(h)=\sum_a p(a\mid h)F(ha).
+$$
+
+在本有限马尔可夫模型中，记忆化状态可压缩为自动机状态、最后词元与剩余长度。一般神经语言模型通常不能这样压缩，精确未来概率质量计算可能需要指数搜索。
+
+$F(h)>0$时，原模型在最终合法条件下的下一词元分布为：
+
+$$
+p(a\mid h,C)=\frac{p(a\mid h)F(ha)}{F(h)}.
+$$
+
+把“下一词元是$a$且最终合法”这一联合事件分解即可得到它。每个可行下一词元，还要按它通向多少成功的未来概率质量加权。局部可行性掩码则使用：
+
+$$
+q_{\mathrm{local}}(a\mid h)=\frac{p(a\mid h)\mathbf1\{F(ha)>0\}}{\sum_b p(b\mid h)\mathbf1\{F(hb)>0\}}.
+$$
+
+掩码区分可能与不可能，却忽略正未来质量之间的大小差异，所以两种分布一般不同。本例三个首词元都可行，局部分布仍为$(0.35,0.05,0.60)$；精确条件分布却约为$(0.794595,0.010811,0.194595)$。
+
+<h2 id="implementation">用穷举建立基线</h2>
+
+完整NumPy程序明确给出初始分布和三乘三转移矩阵，枚举合法输出、计算未来质量，比较一个全局束与按自动机状态分别分配的束，同时输出局部掩码和全局条件化的下一词元概率。
+
+```python
+"""Finite phrase-constrained decoding: enumeration, state-banked beam and conditional sampling."""
+import itertools,json
+from functools import lru_cache
+import numpy as np
+TOKENS=('A','B','X')
+START=np.array([.35,.05,.60])
+TRANSITION=np.array([[.05,.80,.15],[.10,.10,.80],[.15,.05,.80]])
+
+
+def advance(state,token):
+    if state==2 or (state==1 and token==1):return 2
+    return 1 if token==0 else 0
+
+
+def probs(prefix):return START if not prefix else TRANSITION[prefix[-1]]
+
+
+def state_of(prefix):
+    state=0
+    for token in prefix:state=advance(state,token)
+    return state
+
+
+def probability(prefix):
+    score=1.;previous=[]
+    for token in prefix:score*=probs(previous)[token];previous.append(token)
+    return float(score)
+
+
+def enumerate_valid(length):
+    if type(length) is not int or not 0<=length<=8:raise ValueError('Enumeration length must be in 0..8')
+    rows=[(p,probability(p)) for p in itertools.product(range(3),repeat=length) if state_of(p)==2]
+    return sorted(rows,key=lambda row:(-row[1],row[0]))
+
+
+@lru_cache(None)
+def future_mass(state,last,remaining):
+    if remaining==0:return float(state==2)
+    p=START if last==-1 else TRANSITION[last]
+    return float(sum(p[t]*future_mass(advance(state,t),t,remaining-1) for t in range(3)))
+
+
+def next_distribution(prefix,total_length,conditional):
+    remaining=total_length-len(prefix)
+    if remaining<=0:raise ValueError('No positions remain')
+    state=state_of(prefix);p=probs(prefix)
+    future=np.array([future_mass(advance(state,t),t,remaining-1) for t in range(3)])
+    weights=p*(future if conditional else (future>0))
+    if weights.sum()==0:raise ValueError('Constraint has no feasible completion')
+    return weights/weights.sum()
+
+
+def beam(length,width=1,banked=False):
+    if type(length) is not int or not 1<=length<=8 or type(width) is not int or width<1:
+        raise ValueError('Length 1..8 and positive beam width required')
+    current=[((),1.)];trace=[]
+    for t in range(length):
+        candidates=[]
+        for prefix,score in current:
+            for token,p in enumerate(probs(prefix)):
+                nxt=prefix+(token,);s=state_of(nxt)
+                if p>0 and future_mass(s,token,length-len(nxt))>0:candidates.append((nxt,score*float(p)))
+        candidates.sort(key=lambda row:(-row[1],row[0]));counts={};current=[]
+        for row in candidates:
+            key=state_of(row[0]) if banked else 0
+            if counts.get(key,0)<width:current.append(row);counts[key]=counts.get(key,0)+1
+        trace.append(dict(step=t+1,kept=len(current),states=[state_of(p) for p,s in current]))
+    return (sorted(current,key=lambda row:(-row[1],row[0]))[0] if current else None),trace
+
+
+def demo():
+    rows=enumerate_valid(3);mass=sum(s for p,s in rows);global_result,gt=beam(3);bank_result,bt=beam(3,banked=True)
+    greedy=[]
+    for _ in range(3):greedy.append(int(np.argmax(probs(greedy))))
+    def named(row):return None if row is None else dict(tokens=[TOKENS[t] for t in row[0]],probability=row[1])
+    return dict(valid_sequences=[named(r) for r in rows],valid_mass=mass,unconstrained_greedy=[TOKENS[t] for t in greedy],
+                global_beam=named(global_result),banked_beam=named(bank_result),global_trace=gt,banked_trace=bt,
+                local_feasible_first=next_distribution([],3,False).tolist(),
+                global_conditional_first=next_distribution([],3,True).tolist(),
+                scope='One phrase AB, fixed length3, no EOS; state banking is not the full GBS/DBA implementation')
+
+
+if __name__=='__main__':print(json.dumps(demo()))
+```
+
+合法长度三序列共六条，概率和为0.37。以`A`、`B`、`X`开始的合法序列原始质量分别为0.294、0.004、0.072，除以0.37就得到精确条件首词元分布。测试沿每条合法序列相乘条件转移，检查结果是否等于原概率除以0.37。
+
+只有一个全局槽位时，首步留下概率0.6的`X`，因为它还可以合法完成；剩余位置只能生成`A`和`B`，最终概率0.072。每个自动机状态各有一个槽位时，首步同时留下状态零的`X`与状态一的`A`，保住了最终成为`ABX`的路径，在本例恢复穷举最优值0.224。
+
+按状态分配不是一般最优性证明。多个历史可以有相同自动机状态，却有不同模型状态和未来得分，剪到一个槽位仍可能丢失更好的完成方式。每状态一槽也比全局一槽使用更多总槽位，本实验没有假装二者计算预算相同。
+
+穷举检查$3^T$条序列，因此有意限制长度不超过八。未来质量动态规划最多有与$T|S|V$成正比的状态，每个考虑$V$个后继，所以在此马尔可夫设置下工作量为$O(T|S|V^2)$。为清晰而写的束程序反复构造元组、排序候选并重算短语状态，不是优化过的解码器，也不是GBS与DBA性能对比。
+
+<h2 id="limitations">硬规则要说清单位与停止方式</h2>
+
+子词分词下，词级要求与词元级短语要求可能不同，大小写、空格和标点都可能重要。一般短语集合还要处理多个约束的覆盖及前缀重叠；这里的三状态机只涵盖一个精确两词元短语。
+
+GBS跟踪约束词元进度，区分可以自由生成和正在延续短语的候选。DBA保持固定总束宽，在覆盖组间重新分配槽位，其候选处理还涉及被中断的短语前缀。本篇分区搜索是有限状态教学变体，不是DBA，不能继承论文的运行时间主张。
+
+若长度限制内不存在正概率合法完成方式，应报告不可行，不返回格式错误答案或除以零。EOS必须按预定完成规则放行。即使语法或短语覆盖完全合法，也不能证明事实准确、翻译忠实或真正满足用户语义要求。
+
+<h2 id="exercises">把合法、最优与分布分开</h2>
+
+1. `AXB`、`BXA`、`AAB`中，哪个含必需连续短语？<strong>答案：</strong>只有`AAB`，最后两个词元正是`AB`。只包含两种词元，或中间有间隔但顺序正确，都不够。
+2. 全局宽度一的可行搜索为何错过`ABX`？<strong>答案：</strong>首步保留概率更高的`X`，剪掉`A`。可行性只证明`X`能完成，不证明它的最佳完成优于`A`的所有完成。
+3. 条件化后，首词元为`X`的概率是多少？<strong>答案：</strong>$0.072/0.37$，约0.194595。局部可行性掩码却保留原首步概率0.6，因为每种首词元都有至少一条合法完成方式。
+4. 此处与穷举最优相同，能证明每自动机状态一个槽永远足够吗？<strong>答案：</strong>不能，相同短语状态的历史可以有不同模型状态和未来机会。精确匹配只是本例结果；一般最优性需要有依据的状态表示和搜索算法。
+
+<h2 id="research">约束改变搜索组织，不只是改logit</h2>
+
+Hokamp和Liu把约束进度变成显式搜索维度；Post和Vilar研究如何在固定总束宽下维持进度。两者都要在生成要求的词汇材料时，避免只凭当前语言模型得分高就把所有路径混同。
+
+本例又增加一项比较：寻找最佳合法输出，不同于从合法输出条件分布采样。局部重新归一化可能落实可行性，却改变后者的分布。实现应在报告成功之前说明目标，再在能获得精确答案的小案例中用参照检查它。
+
+[gbs]: https://aclanthology.org/P17-1141.pdf
+[dba]: https://aclanthology.org/N18-1119.pdf

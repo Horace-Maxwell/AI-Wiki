@@ -1,0 +1,164 @@
+---
+{"topic": "sampling-temperature", "locale": "zh", "title": "温度：概率更尖，也可能更容易答错", "description": "推导温度概率和熵，处理零温极限的并列最大，检验最高分却答错的例子。", "kind": "concept", "level": "intermediate", "sources": ["decoding-holtzman-v2", "decoding-fan-acl2018"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">更确定，不等于更正确</h2>
+
+设一个三选一任务，模型给出0.6、0.3、0.1的概率，但教学任务的参考答案是第二项。把温度降到二分之一，概率变为约0.782609、0.195652、0.021739。分布更尖，抽到正确答案的机会反而下降。
+
+温度控制模型分布的形状，不会核查事实、修复误导提示或识别参考答案。这个有意让最高分出错的例子，把常被混为一谈的置信度与任务正确性分开。
+
+[Holtzman等人][holtzman]在第3.3节描述文本生成中的温度采样；[Fan、Lewis和Dauphin][fan]在第5.4节为故事模型调节温度，并配合top-k使用。这些是特定实验条件下的做法，不证明存在通用最优温度。
+
+<figure data-generative-figure="sampling-temperature">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/sampling-temperature/zh-mobile.svg" />
+    <img src="/examples/generative/sampling-temperature/zh.svg" alt="降温可能减少已知正确答案的概率；熵不是准确率。" width="640" height="1214.0" loading="lazy" />
+  </picture>
+  <figcaption>降温可能减少已知正确答案的概率；熵不是准确率。</figcaption>
+</figure>
+
+<h2 id="theory">缩放对数几率，不是增加知识</h2>
+
+设词元$i$的固定有限logit为$z_i$，温度$T$严格大于零，采样概率为：
+
+$$
+p_T(i)=\frac{e^{z_i/T}}{\sum_j e^{z_j/T}},\qquad T>0.
+$$
+
+$T=1$时就是原softmax。降低正温度会放大logit差，提高温度则缩小差异；模型参数和有限logit的排序都没变。温度改变哪些结果被抽到，不改变哪个有限logit词元概率最大。
+
+若$p_1$是原分布，同一变换可写为：
+
+$$
+p_T(i)=\frac{p_1(i)^{1/T}}{\sum_j p_1(j)^{1/T}}.
+$$
+
+权重为6、3、1时，$T=1/2$把它们平方为36、9、1，再除以46。这不是把每个概率乘同一常数；相同倍数会在归一化时抵消，什么也没改变。
+
+几率关系更直接地说明效果：
+
+$$
+\log\frac{p_T(i)}{p_T(j)}=\frac{z_i-z_j}{T}.
+$$
+
+改变$T$，会以同一个正因子缩放所有对数几率差；给全部logit加同一常数，分布不变。实现中通常利用这个不变性，先减去最大logit，避免指数溢出。
+
+零不能直接当作softmax公式的除数。固定有限词表下，正温度趋零的极限在最大logit集合$A$上均匀分布：
+
+$$
+\lim_{T\to0^+}p_T(i)=\frac{\mathbf1\{i\in A\}}{|A|},\qquad A=\operatorname*{arg\,max}_j z_j.
+$$
+
+logit为2、2、0时，极限为$(1/2,1/2,0)$。确定性`argmax`若返回第一个最大项，那是另加的平局规则。库里名为“零温度”的选项可能切换到贪心解码，而非计算此式。$T$趋无穷时，固定有限logit趋向全词表均匀分布；永久被掩码的词元需要另定支持集约定。
+
+熵描述分布的分散程度，本篇以nat为单位：
+
+$$
+H(T)=-\sum_i p_T(i)\log p_T(i).
+$$
+
+记$\mu=\sum_i p_T(i)z_i$，对温度求导可得：
+
+$$
+\frac{dp_T(i)}{dT}=\frac{p_T(i)(\mu-z_i)}{T^2}.
+$$
+
+高于当前均值的logit，其概率随温度升高而下降；低于均值的上升。中间词元可能改变方向，因为均值也在变。不能认为每个非最大项的概率都在所有温度下单调上升。
+
+利用$H=\log Z-\mu/T$、$Z=\sum_i e^{z_i/T}$及$d\mu/dT=-\operatorname{Var}_{p_T}(z)/T^2$，熵的导数为：
+
+$$
+\frac{dH}{dT}=\frac{\operatorname{Var}_{p_T}(z)}{T^3}\ge0.
+$$
+
+这个结论要求logit有限且固定、支持集固定，中间没有top-p等随温度改变的截断。它讨论分布熵，不保证生成句子更有用或事实更准确。
+
+<h2 id="implementation">分散程度与答对概率分别测</h2>
+
+完整NumPy例子使用6、3、1的自然对数作为logit，在五个温度下输出分布、熵、指定正确的第二项概率以及解析导数，没有训练模型，也没有文本生成基准。
+
+```python
+"""Finite-logit temperature distributions, entropy and a declared wrong-top-token example."""
+import json
+import numpy as np
+
+
+def probabilities(logits,temperature):
+    z=np.asarray(logits,dtype=float)
+    if z.ndim!=1 or not len(z) or not np.isfinite(z).all():raise ValueError('Finite nonempty logits required')
+    if not np.isfinite(temperature) or temperature<=0:raise ValueError('Temperature must be finite and positive')
+    # Normally shift first. If opposite extreme signs overflow subtraction,
+    # divide those entries first; their scaled difference cannot be inf-inf.
+    with np.errstate(over='ignore',under='ignore'):
+        delta=z-z.max();scaled=delta/temperature
+        overflow=~np.isfinite(delta)
+        scaled[overflow]=z[overflow]/temperature-z.max()/temperature
+        e=np.exp(scaled)
+    return e/e.sum()
+
+
+def zero_limit(logits):
+    z=np.asarray(logits,dtype=float)
+    if z.ndim!=1 or not len(z) or not np.isfinite(z).all():raise ValueError('Finite nonempty logits required')
+    keep=(z==z.max()).astype(float)
+    return keep/keep.sum()
+
+
+def entropy(p):
+    a=np.asarray(p,dtype=float);a=a[a>0]
+    return float(-np.sum(a*np.log(a)))
+
+
+def derivatives(logits,t):
+    z=np.asarray(logits,dtype=float);p=probabilities(z,t);mean=float(p@z)
+    variance=float(p@((z-mean)**2))
+    return dict(dp=(p*(mean-z)/t**2).tolist(),dH=variance/t**3)
+
+
+def demo():
+    z=np.log([6.,3.,1.]);rows=[]
+    for t in [.25,.5,1.,2.,4.]:
+        p=probabilities(z,t)
+        rows.append(dict(temperature=t,probabilities=p.tolist(),entropy=entropy(p),
+                         correct_token_probability=float(p[1]),derivatives=derivatives(z,t)))
+    return dict(logits=z.tolist(),results=rows,declared_correct_token=1,
+                tied_zero_limit=zero_limit([2,2,0]).tolist(),
+                deterministic_argmax=int(np.argmax([2,2,0])),
+                scope='Correct token is assigned by the authored task, not inferred from model confidence')
+
+
+if __name__=='__main__':print(json.dumps(demo()))
+```
+
+温度0.5、1、2时，熵约为0.594257、0.897946、1.037971 nat；正确词元概率约为0.195652、0.300000、0.334273。温度0.25时，该概率仅0.058781。这些数字直接验证反例，无须假定模型置信度等于真实正确性。
+
+测试用中央有限差分检查概率和熵的解析导数，还检查平移不变性、排序、并列零温极限以及高温均匀极限。有限差分是对推导的数值核验，不能代替说明假设。
+
+极端logit相减本身就可能在指数运算前溢出。logit为−$10^{308}$和$10^{308}$、温度$10^{308}$时，预期缩放差为−2，不是负无穷。程序检测相减溢出，对这些异号条目改为先除温度再相减，得到约0.119203、0.880797。极小的非最大概率允许下溢；导数演示使用适中logit，任意极端值的方差计算仍可能超出表示精度。
+
+每次分布与熵计算的时间、存储都与词表大小成正比，不需要排序。`entropy`辅助函数要求输入已经是有效归一化分布，本例由`probabilities`提供；它不是任意输入的通用验证器。
+
+<h2 id="limitations">同一旋钮，可能服务不同目标</h2>
+
+采样温度用于调整生成分布；校准温度则依据留出标签拟合，改善预测概率与经验正确率的对应。二者共享数学缩放操作，却有不同目标和证据要求。手动降低生成温度，不能证明完成了校准。
+
+低温可能让错误的高logit答案更常出现；高温可以增加变化，也可能引入不合适词元。有用范围取决于任务、模型、提示和其他解码过滤器。故事生成与文本退化论文给出了评测案例，没有为事实问答或代码提供通用设置。
+
+在核截断之前调温，可能改变保留的词元；截断之后调温则不能恢复已删除的支持集。[Top-k/top-p](/zh/wiki/top-k-top-p/)给出明确的顺序反例。应该评价包括平局和停止条件的整套采样策略，不把温度当成独立质量分数。
+
+<h2 id="exercises">核对极限，也核对目标</h2>
+
+1. 从概率0.6、0.3、0.1出发，温度二分之一时的分布是多少？<strong>答案：</strong>平方再归一化：$(0.36,0.09,0.01)/0.46$，即$(36,9,1)/46$。第二项由0.3降到约0.195652。
+2. 给每个logit加100，为何不改变结果？<strong>答案：</strong>每个分子与分母都乘同一个$e^{100/T}$，抵消后不变。程序用数值更安全的形式利用这种不变性。
+3. logit为2、2、0时，零温极限是什么，与第一个下标优先的`argmax`有何不同？<strong>答案：</strong>softmax极限在前两项均分概率；第一个下标优先的`argmax`只返回零下标，因为它额外规定了确定性平局处理。
+4. 熵增大能证明事实准确率更好吗？<strong>答案：</strong>不能，熵衡量分散程度，不衡量是否符合参考事实。反过来，本例也说明：最高分错误时，降低熵可能降低已知正确答案的概率。
+
+<h2 id="research">一起报告分布与任务结果</h2>
+
+Holtzman等人把温度与核采样、top-k一起形式化，再在指定模型条件下评估生成文本；Fan等人为故事系统调整生成温度。有用的实验同样应记录完整解码设置，区分多样性、重复、任务成功与概率校准。
+
+测试新模型时，从固定输入与可复现采样设置开始，观察支持集、熵和任务结果如何一起变化。推导解释旋钮怎样改变概率；改变是否帮助目标任务，必须由评测回答。
+
+[holtzman]: https://arxiv.org/pdf/1904.09751v2
+[fan]: https://aclanthology.org/P18-1082.pdf
