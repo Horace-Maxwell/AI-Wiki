@@ -1,3 +1,19 @@
+# 当前续做：012c六篇草稿已检，待计算图
+
+2026-09-20。生产仍558主题/1116篇、1333来源，第12批8/50。stylegan、normalizing-flows、realnvp已完成六篇完整双语草稿、23公式对、12解释习题对、9去重限定来源；37原型与55实际MDX检查通过，六篇生产schema/MDX/KaTeX/文案和三份别名通过。当前checkpoint-012c-drafts.json绑定最终稿；未注册、冻结或出版。来源source-evidence-012c.md，逐节双语/质量记录source-evidence-012c-drafts.md，研究缓存/private/tmp/aiwiki-style-flow-012c。
+
+下一步制作三题12张计算SVG（中英×桌面/手机）：流的伸缩/密度/双原像、Real NVP耦合/逆/训练与留出反例、StyleGAN的路由/截断与噪声/解调假设。用当前程序stdout，不能美化掉Real NVP留出NLL变差。先验证数值/几何、实际看响应式图，再插文重检、正式生产路径候选、通过后冻结和出版。现有55草稿检查不是正式验收。
+
+程序独立原创：sinh二维参数解析MLE；四层20参数耦合手写反传；两层61参数一维风格生成器。83个参数差分通过。StyleGAN示例是监督合成信号拟合，无判别器，不是图像GAN复现；StyleGAN2只做独立解调算例，StyleGAN3仅读摘要。NVIDIA非商业许可仅按真实读取范围说明，无复制/执行上游代码。旧发现仓库404保留，nflows为后续维护者库，不能冒充原作者实现。
+
+已应用禁止重跑：compose-style-flow-drafts.py。组装前SHA笔误/相关ID和后续六锚点对齐的前件保存在draft-revisions-012c；当前所有检查均指向修正后稿。before-anchor-alignment只改标题层级并增来源范围，没有改数学/代码。prototype-validation-012c.json仍匹配原型输入。源论文只缓存，不进入产品。
+
+private分支codex/radiance-fields；本增量起点cd5a79e4556092b23a40f76020e5beb7a3740c85，main892cf6c不重试。正常复用4323和已有标签，本阶段未新开页面或重启服务；上次PID21614状态需要使用前再核。完整目标仍缺442题/884篇、200实质导读及配套深化，继续单代理，不把草稿增量计为整版完成。前轮WGAN纠错与KaTeX约束继续有效，见下方历史。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012b四题已出版，继续生成模型
 
 2026-09-13。当前558主题/1116篇、1333来源、481Python+1Prolog，第12批8/50。vqvae/gans/gan-training/wgan正式新增四题八篇、28公式对/16习题对/8来源/16SVG。116正式候选通过后冻结24payload；最终3801算法、60Vitest、142文件类型/2KaTeX守卫、1116索引、1186HTML/4298公式通过。6E2E初次通过，WGAN措辞修正后完整双语流程另1次通过。最终证据publication-validation-012b.json、preservation-012b-corrected.json、docs/research/012-vqgan-publication.md。

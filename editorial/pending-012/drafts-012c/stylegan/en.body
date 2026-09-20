@@ -1,0 +1,122 @@
+<h2 id="intuition">Which input should change a face, and which should change a strand of hair?</h2>
+
+A generator can receive one random vector and eventually output an image, but that description hides where different variations enter. In a teaching experiment, we would like to change a later-stage input while preserving an earlier feature map, or change a spatial noise map while holding the style inputs fixed. Those are testable interventions, even before a model learns recognizable objects.
+
+[StyleGAN][one] separates a latent mapping network, layer-specific style controls and spatial noise inputs. Karras, Laine and Aila first submitted the work in December2018; the version read here is the March2019 revision for CVPR2019. “Style” names an internal control mechanism, not a promise that every coordinate means an independently editable human attribute. Read [GANs](/en/wiki/gans/), [convolution](/en/wiki/convolution/) and [backpropagation](/en/wiki/backpropagation/) first.
+
+<h2 id="theory">A mapped vector, a learned constant and separate noise</h2>
+
+In the original architecture, a normalized latent vector z is mapped to an intermediate vector w by an eight-layer MLP; the paper uses 512 dimensions for both spaces. Learned affine maps convert w to the styles required at individual synthesis layers. Synthesis starts from a learned 4×4×512 constant rather than directly reshaping z into the first feature map. The constant is shared across generated samples but updated during training.
+
+$$
+w=M(z),\qquad (\gamma_\ell,\beta_\ell)=A_\ell w+b_\ell,\qquad h_0=C.
+$$
+
+For each sample and feature channel, adaptive instance normalization, or AdaIN, subtracts the spatial mean, divides by spatial standard deviation and applies a style-dependent scale and bias. In the numerically stabilized version used by our example:
+
+$$
+u_{ncj}=\frac{h_{ncj}-\overline h_{nc}}{\sqrt{v_{nc}+\varepsilon}},\qquad y_{ncj}=\gamma_{nc}u_{ncj}+\beta_{nc},\quad v_{nc}=\frac1L\sum_j(h_{ncj}-\overline h_{nc})^2.
+$$
+
+n indexes samples, c channels and j spatial positions; L is the number of positions. These are per-sample, per-channel statistics, not batch statistics. The same style scale applies across the positions of a channel, whereas noise varies by position.
+
+The original generator supplies a single-channel noise image at each layer, broadcast across feature channels with learned per-channel strengths. Holding w fixed does not hold those noise samples fixed:
+
+$$
+\widetilde h_{ncj}=h_{ncj}+\alpha_c\eta_{nj}+b_c.
+$$
+
+The [paper's architecture and noise description][one] and the pinned [author implementation][codeone] agree on this distinction. In the default original epilogue, noise and bias precede the activation; instance normalization and style modulation follow it. Our small implementation follows that order, with the simplifications specified below.
+
+<h3 id="derivation">Mixing styles and shrinking them answer different questions</h3>
+
+Style mixing uses one mapped vector for earlier layers and another after a crossover. In the paper this is also a training regularizer: it discourages a layer from relying on the same style code being used everywhere. The rule describes a routing intervention; whether it corresponds to pose, hair or texture depends on what a trained model has learned.
+
+$$
+w_\ell=\begin{cases}M(z_A)&\ell<k,\\M(z_B)&\ell\ge k.\end{cases}
+$$
+
+Truncation instead shrinks mapped vectors toward their mean under the latent sampling distribution. The original paper discusses a quality–variation tradeoff in AppendixB. In practice that mean can be estimated from mapped reference samples:
+
+$$
+\overline w=\mathbb E_z[M(z)],\qquad w'=\overline w+\psi(w-\overline w),\quad 0\le\psi\le1.
+$$
+
+At ψ=1 nothing changes. At ψ=0 all styles collapse to the chosen center, but independent spatial noise can still change the output. Our program takes an explicit fixed anchor to isolate this calculation; it does not claim that the arbitrary demonstration anchor estimates a trained model's population mean.
+
+AdaIN itself has a detail worth checking. With positive ε, the output variance is slightly below the square of its style scale whenever the input variance is positive:
+
+$$
+\operatorname{Var}_j(y)=\gamma^2\frac{v}{v+\varepsilon}.
+$$
+
+For a constant channel v=0, the normalized feature is zero and the output is β. To backpropagate, write r=dy·γ and σ=√(v+ε). Centering and variance normalization both contribute:
+
+$$
+\frac{\partial L}{\partial h}=\frac{r-\overline r-u\,\overline{ru}}{\sigma},\qquad \frac{\partial L}{\partial\gamma}=\sum_j\frac{\partial L}{\partial y_j}u_j,\qquad \frac{\partial L}{\partial\beta}=\sum_j\frac{\partial L}{\partial y_j}.
+$$
+
+These are the derivatives used in the complete toy generator, including gradients of its learned constant, mapping, convolution and both style routes.
+
+<h3 id="versions">What changed in the next versions?</h3>
+
+| Version | Mechanism covered here | Evidence boundary |
+|---|---|---|
+| StyleGAN, 2018 preprint / CVPR2019 | Mapped styles, AdaIN, learned constant, noise and mixing | Original architecture and selected method sections; no image benchmark reproduction |
+| StyleGAN2, 2019 preprint / 2020 revision | Replace activation-based normalization with a redesigned block using weight demodulation | Figure2 and Equations1–3 plus fixed author code; not the entire training recipe |
+| StyleGAN3, 2021 | Address aliasing and the attachment of detail to image coordinates through a continuous-signal/equivariance view | Author abstract only; no full architecture or implementation claim |
+
+[StyleGAN2][two] first modulates convolution weights by the style for each input channel, then normalizes each output channel's weight vector. With i an input channel, o an output channel and k a kernel position:
+
+$$
+W'_{oik}=s_iW_{oik},\qquad W''_{oik}=\frac{W'_{oik}}{\sqrt{\sum_{i,k}(W'_{oik})^2+\varepsilon}}.
+$$
+
+The variance calculation assumes independent unit-variance input activations. It uses weight statistics, not the measured variance of the current activation map; correlated inputs need not give unit output variance. The [fixed implementation][codetwo] makes the input/output channel roles explicit. [StyleGAN3's abstract][three] identifies a different problem, aliasing; merely changing AdaIN to weight demodulation does not implement StyleGAN3.
+
+<h2 id="implementation">A generator small enough to differentiate every parameter</h2>
+
+Save as `stylegan.py`, using Python3.12 and NumPy1.26.4. This is an original one-dimensional signal generator with two channels and lengths four and eight. It has one two-dimensional mapping layer, two style affine maps, a learned constant, nearest-neighbor upsampling, a circular three-tap convolution, noise strengths and a linear readout: 61 trainable parameters in total.
+
+It is deliberately smaller than the paper: one mapping layer instead of eight, signals instead of images, circular boundaries and ε=10⁻⁵. Its affine style scales use biases initialized near one; there is no extra fixed addition of one on every forward pass. Two latent arrays make the early/late routing visible. The separate `demodulated_weights` helper illustrates a StyleGAN2 calculation but is not used to silently turn this StyleGAN1-style generator into StyleGAN2.
+
+For N samples, C channels, L positions and kernel width K, a dense same-width convolution costs O(NLC²K); feature storage is O(NLC), plus the parameters and cached layers. This program fixes C=2 and K=3, so its time and activation memory scale linearly with N. Actual image networks need many more layers, channels, pixels, training data and a discriminator.
+
+@@PROGRAM@@
+
+<h3 id="experiment">Three interventions and one explicitly supervised fit</h3>
+
+First, use zA at both stages, then replace only the second-stage vector with zB. With identical noise, the first feature map is exactly unchanged while the final signal changes. Second, set ψ=0: changing latent arrays no longer matters with fixed noise. Third, resample noise: the output can change even at ψ=0. Setting all noise gains to zero removes that dependence instead.
+
+For a learning demonstration, eight fixed pairs of latent vectors and fixed noise maps are fed through a known teacher generator. A second generator fits those target signals for 120 gradient steps with learning rate .04. Half mean-squared error decreases from .155377924918 to .009645992213. This is supervised synthetic regression, with no discriminator and no adversarial objective. It demonstrates trainable paths, not GAN image generation.
+
+All 61 parameter gradients are checked by centered finite differences away from activation kinks. Separate checks verify AdaIN's ε-dependent variance and style-routing invariants. For the demodulation helper, six perfectly correlated unit-variance inputs and all-one weights produce variance approximately six, not one. Under independent unit-variance inputs the same normalized weight vector gives variance close to one. The counterexample tests the assumption behind the formula.
+
+<h2 id="limitations">A control route does not guarantee a semantic control</h2>
+
+The architecture offers places to inject variation; the dataset, losses and optimization determine what they learn. A direction that appears to change one facial attribute may also change others. Noise and styles have different computational routes, but their learned effects are not guaranteed to be statistically independent or cleanly separated at every scale.
+
+Truncation changes the sampling distribution and can reduce variation. A more typical-looking output does not by itself establish greater coverage or fairness. This program uses no face images, pretrained weights or human-attribute labels, and cannot measure such properties.
+
+The NVIDIA repositories are public reference implementations with noncommercial license restrictions at the cited commits; public availability is not unrestricted permission to reuse their code or assets. Our formulas, NumPy example and synthetic experiments are independently organized. Full image training, perceptual evaluation, inversion of real photographs and editing reliability require separate implementations and evidence.
+
+<h2 id="exercises">Separate route, statistic and learned meaning</h2>
+
+1. **Routing.** Only the second-stage style changes while noise stays fixed. Must the first feature map change?
+   <strong>Answer:</strong> No. The second-stage style has no path backward into the first stage during the forward calculation. Later outputs can change; gradients during training are a different question.
+2. **Hand calculation.** An input channel has variance three, style scale two and ε=one. What is its output variance? What if the channel is constant?
+   <strong>Answer:</strong> Four times 3/(3+1)=3. For a constant channel it is zero and every output position equals β. The commonly stated value γ² is exact only when the stabilizer is absent and normalization is defined.
+3. **Counterexample.** Does ψ=0 guarantee the same output on every call?
+   <strong>Answer:</strong> Only if the other stochastic inputs are fixed too. It fixes the styles at the anchor but does not fix newly sampled noise. Zero noise gains would make that noise irrelevant.
+4. **Method choice.** Can the supplied fit establish StyleGAN2 image quality or prove that styles correspond to independent attributes?
+   <strong>Answer:</strong> Neither. It fits short teacher signals with supervised MSE and mainly uses a StyleGAN1-style block. Weight demodulation is a separate small calculation; image quality and semantic independence need their own data, models and evaluations.
+
+<h2 id="research">Reading the sources</h2>
+
+Read the original architecture and truncation sections before comparing StyleGAN2 Figure2 and its weight equations. The StyleGAN3 account here is limited to its abstract. The version table records different reading depths rather than implying a full review of every generation.
+
+[one]: https://arxiv.org/abs/1812.04948v3
+[two]: https://arxiv.org/abs/1912.04958v2
+[three]: https://arxiv.org/abs/2106.12423v4
+[codeone]: https://github.com/NVlabs/stylegan/blob/1e0d5c781384ef12b50ef20a62fee5d78b38e88f/training/networks_stylegan.py
+[codetwo]: https://github.com/NVlabs/stylegan2/blob/bf0fe0baba9fc7039eae0cac575c1778be1ce3e3/training/networks_stylegan2.py

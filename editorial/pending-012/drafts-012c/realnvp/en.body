@@ -1,0 +1,109 @@
+<h2 id="intuition">Leave half unchanged so the other half can be recovered</h2>
+
+Suppose a two-number measurement (u,v) is encoded as (u,2v+u²). Recovery is easy: copy u, subtract u² from the second number and divide by two. The nonlinear u² operation does not need an inverse because u is still available. This is the useful asymmetry of a coupling layer.
+
+[Real NVP][paper], introduced by Dinh, Sohl-Dickstein and Bengio in a 2016 preprint and published at ICLR2017, stacks such transformations to model densities. NVP stands for non-volume preserving: scaling may change local volume, but the change is tractable. Read [normalizing flows](/en/wiki/normalizing-flows/) for the general density rule and [gradient checking](/en/wiki/gradient-checking/) before inspecting the training code.
+
+<h2 id="theory">A complex conditioner inside a simple inverse</h2>
+
+We follow the paper's encoding direction: f maps observed x to latent z, which has a standard-normal base density. Split an input into copied coordinates xa and transformed coordinates xb. The conditioner produces scale logits s and shifts t from xa alone:
+
+$$
+y_a=x_a,\qquad y_b=x_b\odot\exp(s(x_a))+t(x_a).
+$$
+
+Here the exponential and multiplication act elementwise. The partition sizes need not be equal. Since ya supplies the same conditioner input, inversion requires no solution of a nonlinear equation:
+
+$$
+x_a=y_a,\qquad x_b=(y_b-t(y_a))\odot\exp(-s(y_a)).
+$$
+
+Neither s nor t must be invertible. A neural network with dimensionality changes or noninvertible activations can be a conditioner while the whole coupling transformation remains invertible. The finite scale outputs must give nonzero finite scales in the numerical implementation.
+
+The copied block has identity derivative and no dependence on xb. Thus the Jacobian is block triangular:
+
+$$
+Df=\begin{pmatrix}I&0\\ *&\operatorname{diag}(e^{s(x_a)})\end{pmatrix},\qquad \log|\det Df|=\sum_j s_j(x_a).
+$$
+
+The asterisk can be expensive or complicated, but it does not enter the determinant. This is the construction in [Sections 3.2–3.3][paper], not an approximation that discards important determinant terms.
+
+<h3 id="derivation">Why the masks must change</h3>
+
+One layer never changes its copied coordinates. Repeating the same partition would keep those coordinates unchanged throughout. Alternate the partition so a later layer can change what an earlier layer copied. The paper describes checkerboard and channel-wise partitions for images; our example alternates two scalar coordinates. It omits the paper's multiscale image architecture.
+
+For L encoding layers, each evaluated at its own input, the total log-determinant is a sum. With a D-dimensional standard Gaussian base, one observation contributes:
+
+$$
+\ell(x)=\tfrac12\|f(x)\|^2+\tfrac D2\log(2\pi)-\sum_{k=1}^{L}\log|\det Df_k|.
+$$
+
+The last sign is negative because this is negative log density in the encoding direction. Inversion reverses the layer order and negates each layer's log-determinant. A permutation, if inserted, has absolute determinant one even when its determinant is negative.
+
+Our original model has four layers and five parameters per layer. For copied coordinate u, let:
+
+$$
+q=\tanh(au+b),\qquad s=.8q,\qquad t=du^2+eu+f,\qquad v'=ve^s+t.
+$$
+
+The letter f in this last polynomial is a scalar parameter, distinct from the complete encoding map f(x). The tanh bound keeps each scale between exp(−.8) and exp(.8); the shift can still produce large intermediate values. It does not bound the full Jacobian's condition number.
+
+To derive the training gradient, let gv′ be the derivative arriving from subsequent layers or the base density. For a batch mean over N observations, the direct negative-logdet contribution must also be included:
+
+$$
+g_t=g_{v'},\qquad g_s=g_{v'}ve^s-\frac1N,\qquad g_{\rm pre}=.8(1-q^2)g_s.
+$$
+
+The five parameter derivatives follow by summing over observations. The copied coordinate also receives indirect derivatives through both conditioners:
+
+$$
+\nabla_{(a,b,d,e,f)}L=\left(\sum g_{\rm pre}u,\sum g_{\rm pre},\sum g_tu^2,\sum g_tu,\sum g_t\right),\quad g_u^{\rm in}=g_u^{\rm out}+a g_{\rm pre}+(2du+e)g_t,\quad g_v=g_{v'}e^s.
+$$
+
+Omitting −1/N trains toward a small encoded norm without the compensating volume term. The result is no longer the intended maximum-likelihood objective.
+
+<h2 id="implementation">Twenty parameters, a density and a training loop</h2>
+
+Save as `realnvp.py`; use Python3.12 and NumPy1.26.4. A fixed teacher flow transforms Gaussian noise backward to create synthetic observations. The fitted model starts as the identity and uses explicit backpropagation and Adam, without a neural-library autograd engine.
+
+For these fixed two-dimensional conditioners, N observations and L layers cost O(NL) time; storing the reverse-mode cache costs O(NL) space. Sampling uses the same number of conditioner evaluations in reverse order. For a larger network, include its actual evaluation and activation-storage cost; “easy determinant” does not mean the whole operation is free.
+
+The maintained [nflows implementation][library] is a useful comparison, not the original author implementation. Its SimpleRealNVP uses alternating feature masks and omits multiscale processing. At the pinned commit, its default affine [scale activation][coupling] is sigmoid(raw+2)+.001. Our exp(.8tanh(...)) scale is an explicitly different teaching choice. No upstream source code is copied or executed.
+
+@@PROGRAM@@
+
+<h3 id="experiment">The inverse works even when generalization gets worse</h3>
+
+With seed1204, the teacher produces 128 training points followed by 512 independent held-out points. Adam uses learning rate .015 for 600 updates. Training average NLL decreases from 3.20210885926 to 2.81218893715. Held-out average NLL increases from 3.04091174072 to 3.11503133382: the fitted model is worse than the initial Gaussian baseline on this particular held-out sample.
+
+This outcome is retained rather than removed by changing the seed. The held-out data does not choose parameters, step counts or hyperparameters here. It exposes the difference between fitting observations and learning a useful distribution. If it were used to choose an early-stopping point, it would become validation data; a separate final test would then be needed for an untouched evaluation.
+
+Forward–inverse error is about 1.78×10⁻¹⁵ and forward/inverse logdet cancellation error about 5.55×10⁻¹⁶ on the training inputs. All twenty gradients match centered finite differences at a nonzero parameter vector. Another check builds the full two-by-two Jacobian numerically and compares its determinant with the accumulated logdet. These establish the small computation's consistency, not good held-out likelihood.
+
+<h2 id="limitations">Invertibility is not a quality certificate</h2>
+
+Only one partition is transformed per layer; information must travel through alternating layers. Expressiveness depends on the conditioners, partition schedule and depth. Large shifts, extreme scales or long compositions can make inversion numerically inaccurate despite mathematical invertibility. This program rejects excessive intermediate magnitudes rather than silently clipping them and breaking the declared inverse.
+
+The original image model includes additional structure absent here. These two-coordinate polynomials do not constitute a reproduction of its convolutional multiscale network, image preprocessing or benchmarks. They also do not justify comparing a continuous density score with a discrete image probability without the missing conversion.
+
+Real NVP makes a useful tradeoff: a restrictive layer form provides a simple inverse and determinant, while composition supplies flexibility. [The finite-flow framework][flows] explains the shared probability accounting; changing the conditioner or scale parameterization changes the model family and numerical behavior, not that accounting rule.
+
+<h2 id="exercises">Predict the calculation before running it</h2>
+
+1. **Hand inverse.** For (u,v)→(u,2v+u²), encode (2,3), recover it, and find the determinant.
+   <strong>Answer:</strong> The output is (2,10). Recovery gives (10−4)/2=3. The Jacobian is triangular with diagonal (1,2), so the determinant is two; the derivative of u² belongs to the off-diagonal entry.
+2. **Missing term.** What is lost if the gradient gs omits −1/N?
+   <strong>Answer:</strong> The derivative of the negative log-determinant. Optimizing only the encoded Gaussian energy can favor compression without paying for its volume change, so it is not the stated likelihood objective.
+3. **Boundary case.** If all s values are zero, is the model necessarily the identity?
+   <strong>Answer:</strong> No. Nonzero shifts still change observations. Each additive layer has determinant one, and so does their composition, but volume preservation does not imply pointwise identity.
+4. **Evaluation.** Which is proved by a round trip below 10⁻¹²: a correct inverse, a correct density, or good generalization?
+   <strong>Answer:</strong> It supplies numerical evidence about the tested inverse. Density additionally needs a correct Jacobian and base distribution. Generalization needs held-out evaluation; this example passes inverse checks while its held-out NLL gets worse.
+
+<h2 id="research">Reading the sources</h2>
+
+The paper supplies the encoding convention and coupling construction; the fixed nflows files show a later library variant. Their scale parameterizations differ. The original NumPy model here is separately specified and does not reproduce image benchmarks.
+
+[paper]: https://arxiv.org/abs/1605.08803v3
+[flows]: https://proceedings.mlr.press/v37/rezende15.html
+[library]: https://github.com/bayesiains/nflows/blob/5d22344436a4a5f4c3b93a3b99322a6bfe374c08/nflows/flows/realnvp.py
+[coupling]: https://github.com/bayesiains/nflows/blob/5d22344436a4a5f4c3b93a3b99322a6bfe374c08/nflows/transforms/coupling.py
