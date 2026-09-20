@@ -1,0 +1,107 @@
+<h2 id="intuition">The label can stay hidden even when the token stays visible</h2>
+
+In a BERT training example, a position can be selected for prediction without being replaced by `[MASK]`. That sounds contradictory until selection and corruption are separated. Selection determines which positions contribute a prediction loss. Corruption determines what the encoder sees at those positions. The original recipe sometimes leaves a selected token unchanged, but still asks the model to predict it.
+
+BERT stands for Bidirectional Encoder Representations from Transformers. Its original pretraining combines masked language modeling with next-sentence prediction, then adapts the resulting representations to downstream tasks. The [encoder architecture](/en/wiki/encoder-only-models/) explains bidirectional computation. Here we examine the actual input and target construction, because an incorrect data generator can silently change the method while leaving the network architecture intact. [BERT][bert]
+
+RoBERTa subsequently investigates changes to the training recipe, including masking and the next-sentence objective. Reading those comparisons requires looking at input construction as well as which loss was removed. Architecture names alone do not identify a controlled experiment. [RoBERTa][roberta]
+
+<h2 id="theory">Three embedding components and two training tasks</h2>
+
+The original input can contain a pair of text spans separated by `[SEP]`, with `[CLS]` at the beginning. A “sentence” in this construction need not be one grammatical sentence. Token, segment and position embeddings are added:
+
+$$
+ h_i^{(0)}=e_{\mathrm{token}}(x_i)+e_{\mathrm{segment}}(s_i)+e_{\mathrm{position}}(i).
+$$
+
+Segment IDs indicate membership in the first or second span. They are not an attention mask: tokens in the two spans can exchange information through the bidirectional encoder. Padding positions need separate handling. The final `[CLS]` representation supplies the original next-sentence prediction head, and task-specific heads can use the resulting token or sequence representations during adaptation. [BERT, section 3][bert]
+
+Let $M$ be the selected target positions, $x$ the original tokens and $\widetilde x$ the corrupted input. The original recipe selects 15% of positions, then applies three alternatives to a selected position:
+
+$$
+ \Pr(\widetilde x_i=[MASK]\mid i\in M)=0.8,\quad
+ \Pr(\text{random replacement}\mid i\in M)=0.1,\quad
+ \Pr(\text{keep branch}\mid i\in M)=0.1.
+$$
+
+These are probabilities of corruption branches, not necessarily disjoint observable outcomes. A random replacement can equal the original token. In a simplified vocabulary of $V$ ordinary tokens sampled uniformly, the probability that a selected token ends up unchanged is:
+
+$$
+ \Pr(\widetilde x_i=x_i\mid i\in M)=0.1+\frac{0.1}{V}.
+$$
+
+For $V=10$, that value is 0.11. The explicit-mask probability among all eligible positions is $0.15\times0.8=0.12$. The first calculation depends on the toy replacement vocabulary; do not carry its numeric value over to BERT’s actual tokenizer or special-token conventions. The 80/10/10 branch rule, by contrast, is stated in the paper. [BERT, section 3.1][bert]
+
+The selected-token objective compares predictions with the original tokens, including at positions that remained unchanged:
+
+$$
+ \mathcal L_{\mathrm{MLM}}=-\frac1{|M|}\sum_{i\in M}\log p_\theta(x_i\mid\widetilde x).
+$$
+
+Unselected positions do not contribute directly to this sum, though their representations can affect selected predictions. Replacing the denominator with the full sequence length changes the scale. A sample with no selected positions requires an explicit policy; our helper rejects its loss instead of silently dividing by zero.
+
+The second task classifies whether the second span was taken from the actual continuation or sampled randomly. The original construction uses these two branches equally. Let $z=1$ denote the actual-next branch and $q_\theta(A,B)$ its predicted probability:
+
+$$
+ \mathcal L_{\mathrm{NSP}}=-z\log q_\theta(A,B)-(1-z)\log\left(1-q_\theta(A,B)\right).
+$$
+
+The label describes a sampling procedure, not a complete semantic judgment. A randomly drawn span can share the topic or even resemble a plausible continuation. Conversely, successive spans can change topic. The paper’s reported benefit from NSP in its own ablation does not prove that every useful encoder requires this exact objective. [BERT, section 5.1][bert] [RoBERTa, section 4.2][roberta]
+
+An exact artificial example makes the ambiguity visible. Give each span one of two equally likely topics. Positive pairs always share a topic; random negatives choose the second topic independently. Under equal class priors:
+
+$$
+ \Pr(z=1\mid A=B)=\frac{1/2}{1/2+(1/2)(1/2)}=\frac23,
+ \qquad \Pr(z=1\mid A\ne B)=0.
+$$
+
+Predicting “next” for a matching topic and “random” otherwise achieves Bayes accuracy 0.75. The irreducible ambiguity is deliberate: one-quarter of all pairs are random negatives with matching topics. This is not BERT’s NSP accuracy, nor a model of real discourse.
+
+<h2 id="implementation">Keep original labels beside corrupted inputs</h2>
+
+The original NumPy program returns three separate objects: corrupted tokens, original-token labels and a Boolean selection mask. Unselected labels use the local sentinel −1. The loss helper recognizes that sentinel explicitly; it is not assumed to be the default ignore value of any external library.
+
+@@PROGRAM@@
+
+The teaching generator uses independent Bernoulli selection among eligible positions. It therefore need not select exactly 15% in a short example. The original BERT generator’s rounding and sampling details are not reproduced here. The example marks the first and last positions ineligible to illustrate protecting special positions, while treating their numeric contents as ordinary toy IDs.
+
+`selected_loss` uses a stable shifted log-sum-exp and averages only selected labels. Changing an unselected row of logits should not change its value. In an actual network, changing an input token can still affect other positions through attention; the test isolates the final loss aggregation, not the full network’s response.
+
+The NSP helper enumerates every topic-pair and label combination rather than sampling. Its total probability is one, matching pairs have posterior two-thirds, Bayes accuracy is 0.75 and minimum expected binary cross-entropy is about 0.477386 nats. A constant equal-prior classifier would have accuracy 0.5 and loss $\log2$.
+
+Corruption costs $O(n)$ time and memory for $n$ tokens. The shown loss helper receives all $nV$ logits, so its input already costs $O(nV)$ space; computation after selection depends on the selected rows and vocabulary size. These data operations do not include the encoder’s attention or projection cost. No pretrained checkpoint is loaded.
+
+<h2 id="limitations">A sampling label is not a semantic truth</h2>
+
+The toy’s topic feature is perfectly observed and its data distribution is fully specified. Real next-sentence prediction can exploit surface clues, document differences or formatting artifacts. A high score on the sampling task does not by itself establish discourse understanding. The Bayes calculation explains one possible ambiguity, not the actual source of BERT’s errors.
+
+Likewise, selected-token accuracy can be inflated by unchanged positions or predictable subword fragments. That does not make the original objective meaningless; it means that a diagnostic should report which positions and corruption branches it evaluates. A separate downstream evaluation asks a different question from reconstructing training-time targets.
+
+BERT’s original pretraining-task ablation and RoBERTa’s later input-format comparisons have different experimental setups. RoBERTa considers both the loss and how sequences are assembled. “Removing NSP helps” cannot be universalized without those conditions, just as the earlier paper’s result cannot establish universal necessity. This chapter reproduces neither paper’s benchmark values. [BERT][bert] [RoBERTa][roberta]
+
+<h2 id="exercises">Audit the labels</h2>
+
+1. Among eligible positions, what fraction is expected to become an explicit mask under the 15% and 80% probabilities?
+
+<strong>Answer:</strong> $0.15\times0.8=0.12$, or 12%. Fifteen percent describes selection, not the final frequency of `[MASK]`. A short random example can differ from this expectation.
+
+2. With ten equally sampled ordinary replacement tokens, what fraction of selected positions ends up unchanged?
+
+<strong>Answer:</strong> $0.1+0.1/10=0.11$. The keep branch contributes 0.1 and a coincidental match in the random branch contributes 0.01. For all eligible positions under independent 15% selection, the expectation is $0.15\times0.11=0.0165$.
+
+3. Two logits rows have labels `[-1, 1]`, and the second row assigns probability 0.8 to class one. What loss does the helper return?
+
+<strong>Answer:</strong> $-\log0.8$, approximately 0.223144. The first row is ignored and the denominator is one selected position. Averaging across two rows would incorrectly halve this helper’s intended loss.
+
+4. Why can the two-topic NSP oracle not exceed 75% accuracy?
+
+<strong>Answer:</strong> Matching-topic pairs include all positive examples, with total mass 0.5, and random negatives with mass 0.25. Those negative examples are indistinguishable using topics alone. Predicting positive on every match and negative on every mismatch correctly classifies mass $0.5+0.25=0.75$.
+
+<h2 id="research">Separate architecture, data and objective changes</h2>
+
+The BERT paper documents the original two-task recipe and its task adaptation. RoBERTa is useful for seeing how training duration, masking and sequence construction complicate attribution to one objective. To investigate a claim, keep the tokenizer, data access, optimizer budget and evaluation fixed as far as the experiment permits, and state the remaining differences. [BERT][bert] [RoBERTa][roberta]
+
+A small extension can add a spurious document marker to the synthetic NSP task. Fit a classifier with and without that marker, then change its correlation on a held-out set. The resulting failure would concern the artificial distribution you created; it should not be reported as evidence that a particular released BERT model uses the same shortcut.
+
+[bert]: https://aclanthology.org/N19-1423.pdf
+[roberta]: https://arxiv.org/abs/1907.11692v1

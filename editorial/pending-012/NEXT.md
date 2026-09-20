@@ -1,3 +1,21 @@
+# 当前续做：012i七题十四稿已检，继续计算图与正式出版
+
+2026-09-20，单代理。生产保持589主题/1178正文、1408来源、512Python+1Prolog，第12批39/50。下一组encoder-decoder-llm、bert、gpt、t5、pretraining-objectives、next-token-prediction、masked-language-modeling已有十四篇完整written稿，42公式对、28解释习题、8去重引用（4新增+4精确复用）。42原创原型检查在70真实MDX检查中重新执行；十四稿schema/MDX/KaTeX/literal/文案与七别名通过。当前checkpoint-012i-drafts.json绑定最终全组，first-three/written-four是保留的阶段记录。没有图、正式候选、冻结或登记，不增加出版数。
+
+下一步七题统一28计算SVG与数值/几何/独立浏览器检查：编码解码attention及真实loss差；BERT selection/corruption和NSP后验；GPT实际参数更新曲线及不同Bayes条件化；T5实际source/target串与长度；目标比较精确条件熵/互信息；NTP block mask/平均口径/有限串质量；MLM条件与joint/归一化/重排序。绘图只执行真实MDX，不退回prototype。复用通用图/草稿/候选检查，不每题重做工具。插图后图文联合及正式候选通过才冻结，然后最终构建和七题双语E2E。
+
+settings-012i.json、preflight-012i、drafts-012i。逐篇审读source-evidence-012i-drafts.md，来源scope source-evidence-012i.md。T5旧Source只记位置偏置，新范围2.4、3.1.2/3.1.4、3.2.1、3.3.4、3.7开头放review locator；BERT3.1/5.1/Table5也是新范围。不得改旧Source备注/访问日期。GPT3会议版不同于旧arXivv4，单独新对象。总八源中四新增、BERT/T5/GPT2/RoBERTa四精确复用。十个实际看过PDF页有hash；三GitHub只读README及许可开头，不执行上游。
+
+关键范围：3参数cross readout不是完整Transformer、直接lookup可解；BERT Bernoulli不是原generator舍入，NSP .75只是两主题toy；GPT梯度微调与Bayes例子是两个独立机制，不能作效果对比或断言GPT内部算法；T5指定span和逆变换不是原随机sampler，长度不含EOS，基线iid与最终15%/均长3分开；noisy parity损失不同是证据不同，不排名预训练目标；NTP EOS必须终止才有有限串joint，打包mask8边不是8错误，token/doc平均分别1.457308/1.422863；MLM expPLL质量1.494949不归一，归一也不恢复joint，wholemask独立与spanjoint不同。
+
+已执行禁止覆盖：configure-pretraining-drafts.py和assemble-article-drafts.py对全部现存012i。仅配置目录ID最初被拒（cross-attention→attention，information-entropy→entropy），原件保留；七程序/十四正文检查无失败。临时schema --help失败不涉及文件变更。早期四题备份6bbf17a2748d5128b4240695e4fce4b1b6a4c314准确远端相同，CI[]，本次全七题推送后另核。
+
+源缓存/private/tmp/aiwiki-pretraining-012i，BERT/T5/GPT2旧cache/private/tmp/aiwiki-position-models-012h。生产没有修改，当前阶段未重复全站构建，预览4323沿用，无新标签。private codex/radiance-fields；main不操作。出版后应为596主题/1192正文（目前绝不能先填），第12批46/50，接着剩四题分词与缩放；整体411未出版主题/822篇、200实质导读及配套深化仍待完成，goal active。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012i四题八稿已检，直接写剩余三题
 
 2026-09-20，单代理。生产589主题/1178正文、1408来源、512Python+1Prolog，第12批39/50。012h正式出版已备份私有分支，准确提交909d54db8d3a27d48e143514e4d8bcf4a43b1d9b与远端一致，精确SHA的gh run list为[]，不是CI成功。预览沿用4323，不新开标签。

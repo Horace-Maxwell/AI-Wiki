@@ -1,0 +1,181 @@
+---
+{"topic": "bert", "locale": "zh", "title": "BERT：预训练样本里究竟放了什么", "description": "构造预测位置标签，分清选择与破坏，并检查人工下一句预测任务。", "kind": "concept", "level": "advanced", "sources": ["contextual-bert-2019-scoped", "architectures-roberta-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">标签参与预测，不代表输入一定被遮住</h2>
+
+在BERT训练样本里，一个位置可以被选来预测，却没有替换成`[MASK]`。把“选择”和“破坏”分开，这件事就不矛盾了：选择决定哪些位置贡献预测损失，破坏决定编码器在这些位置看到什么。原方案有时保持选中词元不变，但仍要求模型预测它。
+
+BERT全称Bidirectional Encoder Representations from Transformers。原预训练结合掩码语言建模与下一句预测，再把得到的表示适配到下游任务。[编码器架构](/zh/wiki/encoder-only-models/)解释双向计算；本章检查具体输入及目标如何构造，因为数据生成器一旦有错，即使网络架构保持原样，实际方法也可能已经变了。[BERT][bert]
+
+后续RoBERTa研究训练配方的变化，包括掩码及下一句目标。读这些比较时，除了移除了哪项损失，也要看输入怎样构造。仅凭架构名称，无法判断实验是否受控。[RoBERTa][roberta]
+
+<h2 id="theory">三种嵌入，两项训练任务</h2>
+
+原始输入可以包含两个文本片段，中间用`[SEP]`分隔，开头放`[CLS]`。这里的“句子”不必是一个语法句。词元、片段和位置嵌入相加：
+
+$$
+ h_i^{(0)}=e_{\mathrm{token}}(x_i)+e_{\mathrm{segment}}(s_i)+e_{\mathrm{position}}(i).
+$$
+
+片段ID标明词元属于第一段还是第二段，不是注意力掩码。两个片段中的词元可以通过双向编码器交流，填充位置另作处理。最后的`[CLS]`表示用于原下一句预测头；适配时，具体任务预测头也可以读取词元或序列表示。[BERT第3节][bert]
+
+设$M$为选中的目标位置，$x$为原词元，$\widetilde x$为破坏后的输入。原方案选择15%位置，再对选中位置采用三种分支：
+
+$$
+ \Pr(\widetilde x_i=[MASK]\mid i\in M)=0.8,\quad
+ \Pr(\text{random replacement}\mid i\in M)=0.1,\quad
+ \Pr(\text{keep branch}\mid i\in M)=0.1.
+$$
+
+这些是破坏分支的概率，不一定对应互斥的可观察结果。随机替换可能恰好等于原词元。在均匀采样$V$个普通词元的简化词表中，选中词元最终不变的概率为：
+
+$$
+ \Pr(\widetilde x_i=x_i\mid i\in M)=0.1+\frac{0.1}{V}.
+$$
+
+$V=10$时，该值为0.11。所有可选位置中显式mask的期望比例为$0.15\times0.8=0.12$。第一个计算依赖人工替换词表，不能把数值直接套到BERT实际分词器或特殊词元约定；80/10/10分支规则则明确来自论文。[BERT第3.1节][bert]
+
+选中词元目标把预测与原词元比较，也包括输入保持不变的位置：
+
+$$
+ \mathcal L_{\mathrm{MLM}}=-\frac1{|M|}\sum_{i\in M}\log p_\theta(x_i\mid\widetilde x).
+$$
+
+未选位置不直接进入求和，但它们的表示可以影响选中位置的预测。若分母改为全序列长度，损失尺度会改变。一个位置都未选中的样本，需要明确处理；下面的函数拒绝计算其损失，不会默默除以零。
+
+第二项任务判断第二段来自真实后续，还是随机抽取。原构造让两个分支各占一半。设$z=1$表示真实下一段分支，$q_\theta(A,B)$为模型赋给它的概率：
+
+$$
+ \mathcal L_{\mathrm{NSP}}=-z\log q_\theta(A,B)-(1-z)\log\left(1-q_\theta(A,B)\right).
+$$
+
+标签描述的是采样过程，不是完整的语义判断。随机抽到的片段可能同主题，甚至像合理后续；连续片段也可能转换话题。原论文在自身消融中报告NSP有帮助，不证明所有有效编码器都需要这项确切目标。[BERT第5.1节][bert] [RoBERTa第4.2节][roberta]
+
+一个可精确计算的人工例子能显示这种歧义：每段属于两个等概率主题之一，正例总同主题，随机负例独立选择第二个主题。两个类别先验相同时：
+
+$$
+ \Pr(z=1\mid A=B)=\frac{1/2}{1/2+(1/2)(1/2)}=\frac23,
+ \qquad \Pr(z=1\mid A\ne B)=0.
+$$
+
+同主题预测“下一段”、不同主题预测“随机”，贝叶斯准确率为0.75。歧义来自人工设定：全部样本的四分之一是同主题随机负例。这不是BERT的NSP准确率，也不是真实语篇模型。
+
+<h2 id="implementation">把原标签留在破坏后的输入旁边</h2>
+
+原创NumPy程序分别返回破坏后词元、原词元标签和布尔选择掩码。未选标签用本地哨兵值−1。损失函数显式识别它，不假设任何外部库默认用这个忽略值。
+
+```python
+"""Original corruption and NSP arithmetic; no pretrained BERT execution."""
+import json
+import math
+import numpy as np
+
+
+def corrupt(tokens, eligible, rng, rate=.15, vocabulary=10):
+    tokens = np.asarray(tokens)
+    eligible = np.asarray(eligible)
+    if tokens.ndim != 1 or tokens.dtype.kind not in 'iu' or eligible.dtype != bool or eligible.shape != tokens.shape:
+        raise ValueError('Integer token vector and matching boolean eligibility required')
+    if vocabulary < 2 or not 0 <= rate <= 1 or ((tokens < 0) | (tokens >= vocabulary)).any():
+        raise ValueError('Invalid vocabulary, rate or token')
+    # Bernoulli selection is an explicit toy convention, not BERT generator rounding.
+    selected = eligible & (rng.random(len(tokens)) < rate)
+    draw = rng.random(len(tokens))
+    masked = selected & (draw < .8)
+    random = selected & (draw >= .8) & (draw < .9)
+    result = tokens.copy()
+    result[masked] = vocabulary  # separate MASK ID, never an ordinary replacement
+    result[random] = rng.integers(vocabulary, size=int(random.sum()))
+    labels = np.where(selected, tokens, -1)
+    return result, labels, selected
+
+
+def selected_loss(logits, labels):
+    z, y = np.asarray(logits, float), np.asarray(labels)
+    if z.ndim != 2 or y.shape != (len(z),) or y.dtype.kind not in 'iu' or not np.isfinite(z).all():
+        raise ValueError('Finite logits and integer labels required')
+    keep = y != -1
+    if not keep.any() or (y[keep] < 0).any() or (y[keep] >= z.shape[1]).any():
+        raise ValueError('At least one valid selected target required')
+    v = z[keep];v = v-v.max(axis=1, keepdims=True)
+    return float(np.mean(np.log(np.exp(v).sum(axis=1))-v[np.arange(len(v)), y[keep]]))
+
+
+def nsp_distribution():
+    # Uniform binary topics. Positive pairs match; random negatives can match too.
+    joint = np.zeros((2, 2, 2))  # A, B, IsNext
+    for a in range(2):
+        joint[a, a, 1] += .25
+        for b in range(2):
+            joint[a, b, 0] += .125
+    observed = joint.sum(axis=2)
+    posterior = joint[:, :, 1]/observed
+    accuracy = joint.max(axis=2).sum()
+    loss = 0.
+    for a, b, label in np.ndindex(joint.shape):
+        if joint[a,b,label]:
+            p = posterior[a,b] if label else 1-posterior[a,b]
+            loss -= joint[a,b,label]*math.log(p)
+    return joint, posterior, float(accuracy), loss
+
+
+def demo():
+    original=np.arange(20)%10
+    eligible=np.ones(20,dtype=bool);eligible[[0,19]]=False
+    values, labels, selected=corrupt(original,eligible,np.random.default_rng(23))
+    _, posterior, accuracy, loss=nsp_distribution()
+    return dict(original=original.tolist(), corrupted=values.tolist(), labels=labels.tolist(),
+                selected=int(selected.sum()), selected_unchanged_probability=.1+.1/10,
+                population_selected_rate=.15, population_mask_rate=.15*.8,
+                nsp_posterior=posterior.tolist(), nsp_bayes_accuracy=accuracy,
+                nsp_minimum_loss=loss, nsp_random_negative_same_topic=.5,
+                scope='Bernoulli toy corruption; two-topic Bayes calculation, no natural-language inference')
+
+
+if __name__=='__main__':
+    print(json.dumps(demo(),indent=2))
+```
+
+教学生成器在可选位置上独立做伯努利选择，因此短例子不必恰好选中15%。这里没有复现原BERT生成器的舍入和抽样细节。示例把首尾位置设为不可选，用来说明如何保护特殊位置；这些位置存放的数字本身仍是普通人工ID。
+
+`selected_loss`使用移位后稳定的log-sum-exp，仅对选中标签取平均。修改未选行的logit不应改变其结果。但在实际网络中，修改输入词元仍可能经注意力影响其他位置；测试只隔离最终损失汇总，不是在断言完整网络的响应不变。
+
+NSP函数枚举全部主题对与标签组合，没有抽样。总概率为一，同主题后验为三分之二，贝叶斯准确率0.75，最小期望二元交叉熵约0.477386 nat。只输出相等先验的常数分类器，准确率为0.5，损失$\log2$。
+
+$n$个词元的破坏过程需要$O(n)$时间和内存。损失函数接收全部$nV$个logit，故输入已经占$O(nV)$空间；选择后的计算取决于选中行数和词表大小。这些数据操作不包含编码器注意力或投影成本，也没有加载预训练检查点。
+
+<h2 id="limitations">采样标签不是语义真相</h2>
+
+人工例子的主题特征可以精确观察，数据分布也完全已知。真实下一句预测可能利用表面线索、文档差异或格式特征。采样任务高分，本身不证明理解了语篇。贝叶斯计算解释一种可能的歧义，不是在解释BERT实际错误的来源。
+
+同样，选中词元准确率可能受到保持不变位置或可预测词片的抬高。这不等于原目标无意义，而是要求诊断时报告评测了哪些位置和破坏分支。单独的下游评测，回答的又是不同于重建训练目标的问题。
+
+原BERT的预训练任务消融，与后续RoBERTa的输入格式比较，实验设置不同。RoBERTa同时考虑损失及序列组装；脱离这些条件，不能把“去掉NSP有帮助”普遍化，也不能用早期结果证明其普遍必要。本章没有复现两篇论文的基准数字。[BERT][bert] [RoBERTa][roberta]
+
+<h2 id="exercises">检查标签</h2>
+
+1. 在15%和80%的概率下，可选位置中有多少比例预计会变成显式mask？
+
+<strong>答案：</strong>$0.15\times0.8=0.12$，即12%。15%描述选择，不是最后`[MASK]`的频率。短随机样本可以偏离期望。
+
+2. 替换从十个普通词元中等概率抽取时，选中位置最终不变的比例是多少？
+
+<strong>答案：</strong>$0.1+0.1/10=0.11$。保持分支贡献0.1，随机分支偶然匹配贡献0.01。若在所有可选位置独立按15%选择，期望比例为$0.15\times0.11=0.0165$。
+
+3. 两行logit的标签为`[-1, 1]`，第二行给类别一的概率为0.8，损失函数返回多少？
+
+<strong>答案：</strong>$-\log0.8$，约0.223144。第一行忽略，分母为一个选中位置。若对两行取平均，就错误地把本函数预期损失减半。
+
+4. 为什么双主题NSP理想预测器不能超过75%准确率？
+
+<strong>答案：</strong>同主题样本包括总质量0.5的全部正例，以及质量0.25的随机负例；仅靠主题无法区分这些负例。同主题一律预测正例、不同主题一律预测负例，正确分类质量为$0.5+0.25=0.75$。
+
+<h2 id="research">分开追踪架构、数据与目标</h2>
+
+BERT论文记录原始双任务配方及任务适配；RoBERTa帮助理解训练时长、掩码及序列构造如何干扰对单项目标的归因。检验一个主张，应尽量固定分词器、数据获取、优化预算和评测，并说明仍未固定的差异。[BERT][bert] [RoBERTa][roberta]
+
+小型扩展可以向人工NSP任务加入伪相关文档标记，分别训练使用和不使用该标记的分类器，再在独立测试集改变其相关性。出现的失败属于你构造的人工分布，不能报告成某个已发布BERT模型采用同样捷径的证据。
+
+[bert]: https://aclanthology.org/N19-1423.pdf
+[roberta]: https://arxiv.org/abs/1907.11692v1
