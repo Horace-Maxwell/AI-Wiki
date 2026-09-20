@@ -2,6 +2,13 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "clip": ["contrastive-learning", "softmax"],
+  "multimodal-fusion": ["linear-regression", "covariance-correlation"],
+  "vision-language-models": ["clip", "attention", "transformer"],
+  "text-to-image": ["pixelcnn", "latent-diffusion", "clip"],
+  "image-editing-models": ["text-to-image", "score-sde", "classifier-free-guidance"],
+  "controlnet": ["convolution", "backpropagation", "text-to-image"],
+
   "classifier-free-guidance": ["ddpm", "score-matching"],
   "latent-diffusion": ["autoencoders", "ddpm", "attention"],
   "diffusion-transformers": ["latent-diffusion", "vision-transformers", "self-attention"],
@@ -597,6 +604,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["clip", "multimodal-fusion"],
+  ["clip", "vision-language-models"],
+  ["clip", "text-to-image"],
+  ["multimodal-fusion", "vision-language-models"],
+  ["vision-language-models", "text-to-image"],
+  ["text-to-image", "image-editing-models"],
+  ["text-to-image", "controlnet"],
+  ["image-editing-models", "controlnet"],
+  ["image-editing-models", "latent-diffusion"],
+  ["controlnet", "diffusion-transformers"],
+
   ["classifier-free-guidance", "latent-diffusion"],
   ["classifier-free-guidance", "diffusion-transformers"],
   ["latent-diffusion", "diffusion-transformers"],

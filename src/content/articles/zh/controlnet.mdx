@@ -1,0 +1,150 @@
+---
+{"topic": "controlnet", "locale": "zh", "title": "ControlNet：零连接、梯度门与空间条件", "description": "训练小型残差分支，检验零初始化何时开启或阻断学习。", "kind": "concept", "level": "advanced", "sources": ["multimodal-controlnet-v1", "multimodal-controlnet-model-ed85cd1"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author checked ControlNet v1 selected section3.1-3.2/equations1-8 and fixed cldm.py freeze/residual code. Seven paired equations and four explained exercises; original sixteen-parameter two-channel block, all gradients, identity initialization, gate sequence, frozen base, balanced-batch cancellation and zero-hint versus disabled branch. No U-Net reproduction or universal nonzero-first-gradient claim.", "reviewRecord": "controlnet"}
+---
+
+<h2 id="intuition">给生成器增加空间要求</h2>
+
+文字可以描述一个人抬起手臂，但没有规定每个关节坐标。姿态图、边缘图或深度图提供另一类条件：生成器应遵循空间安排，同时选择其余视觉细节。
+
+[ControlNet的2023年方案][paper]为预训练扩散网络增加可训练条件分支。零初始化的输出连接，使增广块起初重现底座输出。这个起点等式有用，却不保证训练后始终保留原输出，或精确服从每个控制。建议先读[卷积](/zh/wiki/convolution/)、[反向传播](/zh/wiki/backpropagation/)与[文生图](/zh/wiki/text-to-image/)。
+
+<figure data-generative-figure="controlnet">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/controlnet/zh-mobile.svg" />
+    <img src="/examples/generative/controlnet/zh.svg" alt="零投影控制梯度开启，而平衡批次可能抵消初始学习信号。" width="640" height="910.0" loading="lazy" />
+  </picture>
+  <figcaption>零投影控制梯度开启，而平衡批次可能抵消初始学习信号。</figcaption>
+</figure>
+
+<h2 id="theory">输出为零，不表示处处没有学习</h2>
+
+设F(x;θ)是预训练块，保持θ固定，建立可训练副本θc，再加入两个仿射零投影Z₁、Z₂。抽象增广块为：
+
+$$
+y_c=F(x;\theta)+Z_2\left(F(x+Z_1(c);\theta_c)\right).
+$$
+
+这是[第3.1节][paper]的结构。1×1卷积在每个空间位置用共享权重混合通道；“零卷积”表示权重和偏置从零开始，不表示它们一直为零，也不表示副本中全部权重都为零。
+
+本例用双通道行向量明确写出可训练分支：
+
+$$
+v=x+cA+b_1,\qquad h=\tanh(vW_c),\qquad \hat y=\tanh(xW_0)+hB+b_2.
+$$
+
+A、Wc、B都是2×2矩阵，b₁、b₂各两维，共16个训练参数。A、b₁、B、b₂初始化为零，Wc复制W₀，于是：
+
+$$
+\hat y\big|_{B=0,b_2=0}=\tanh(xW_0).
+$$
+
+外层零投影已经足以保证这个等式。复制预训练权重，是为了投影改变后让分支拥有可用的初始表示，不只是为了把其当前输出乘零。
+
+对N行数据，以两个通道全部误差平方平均的一半为损失。令G为关于预测的导数，则G=(ŷ−y)/(2N)。最后一次投影的梯度为：
+
+$$
+\nabla_B L=h^\top G,\qquad \nabla_{b_2}L=\sum_i G_i,\qquad \nabla_h L=GB^\top.
+$$
+
+B=0时，传入h的梯度为零，但B自身梯度可能非零。B移动之后，梯度才可能到达副本和条件投影。记U=(GBᵀ)⊙(1−h²)：
+
+$$
+\nabla_{W_c}L=v^\top U,\qquad \nabla_A L=c^\top UW_c^\top,\qquad \nabla_{b_1}L=\sum_i(UW_c^\top)_i.
+$$
+
+运算顺序解释了初始梯度门，却不保证整批外层梯度非零。即使单个样本特征和误差非零，各项仍可能抵消。
+
+例如，x和c为独立平衡的二维符号向量，目标为底座预测加.6c。初始残差是−.6c，h只依赖x，因此：
+
+$$
+\mathbb E[h^\top c]=\mathbb E[h]^\top\mathbb E[c]=0,\qquad \mathbb E[c]=0.
+$$
+
+在精确完整平衡分布上，外层权重和偏置梯度都消失，其余梯度被B=0阻断，但半MSE仍为.18。这个反例否定“输入非零就保证更新”的普遍说法，不是否定实际训练中零连接的用途。小批量或不同目标可以打破抵消。
+
+<h2 id="implementation">观察梯度怎样进入分支</h2>
+
+保存为`controlnet.py`，使用Python3.12与NumPy1.26.4。程序枚举两个输入符号和两个条件符号的全部16种组合，主要目标在冻结底座上增加.3x+.6c。依赖x的残差使首步外层梯度非零。每个参数导数显式写出，并在初始化与离开零点后用独立有限差分检查。
+
+N行、通道宽d时，密集逐点块计算为O(Nd²)，激活存储为O(Nd)，本例d=2。图像ControlNet还运行条件编码器和多尺度扩散副本；这个小计算量不是完整U-Net的显存或延迟估计。
+
+```python
+"""Original two-channel residual control block with two zero projections."""
+import itertools,json
+import numpy as np
+BASE=np.array([[.7,.2],[-.1,.9]])
+
+def dataset():
+    values=np.array(list(itertools.product([-1.,1.],repeat=4)))
+    return values[:,:2],values[:,2:]
+
+def initial():return np.r_[np.zeros(6),BASE.ravel(),np.zeros(6)]
+
+def objective(theta,x,c,target):
+    theta=np.asarray(theta,float);x=np.asarray(x,float);c=np.asarray(c,float);target=np.asarray(target,float)
+    if theta.shape!=(16,) or x.ndim!=2 or x.shape[1]!=2 or c.shape!=x.shape or target.shape!=x.shape or not len(x) or not all(np.isfinite(a).all() for a in [theta,x,c,target]):raise ValueError('Invalid parameters or matched two-channel arrays')
+    a=theta[:4].reshape(2,2);b1=theta[4:6];w=theta[6:10].reshape(2,2);b=theta[10:14].reshape(2,2);b2=theta[14:]
+    v=x+c@a+b1;h=np.tanh(v@w);prediction=np.tanh(x@BASE)+h@b+b2;error=prediction-target;g=error/error.size
+    gb=h.T@g;gb2=g.sum(axis=0);gz=(g@b.T)*(1-h*h);gw=v.T@gz;gv=gz@w.T;ga=c.T@gv;gb1=gv.sum(axis=0)
+    return float(np.mean(error**2)/2),np.r_[ga.ravel(),gb1,gw.ravel(),gb.ravel(),gb2],prediction
+
+def train(updates=3000):
+    if not isinstance(updates,int) or isinstance(updates,bool) or not 0<=updates<=6000:raise ValueError('Invalid updates')
+    x,c=dataset();target=np.tanh(x@BASE)+.3*x+.6*c;theta=initial();history=[];gradients=[]
+    for step in range(updates+1):
+        loss,g,_=objective(theta,x,c,target)
+        if step%500==0 or step==updates:history.append(loss)
+        if step<3:gradients.append(dict(condition=float(np.linalg.norm(g[:6])),copy=float(np.linalg.norm(g[6:10])),output=float(np.linalg.norm(g[10:]))))
+        if step<updates:theta-=.1*g
+    return theta,history,gradients
+
+def output(theta,x,c,strength=1.):
+    if not np.isfinite(strength) or not 0<=strength<=2:raise ValueError('Strength must be in[0,2]')
+    prediction=objective(theta,x,c,np.zeros_like(x))[2];base=np.tanh(np.asarray(x)@BASE)
+    return base+strength*(prediction-base)
+
+def demo():
+    x,c=dataset();theta,history,gradients=train();base=np.tanh(x@BASE);zero=initial();dead_target=base+.6*c;dead_loss,dead_grad,_=objective(zero,x,c,dead_target)
+    return dict(training_half_mse=history,first_gradients=gradients,initial_base_error=float(np.max(abs(output(zero,x,c)-base))),disabled_branch_error=float(np.max(abs(output(theta,x,c,0)-base))),zero_condition_branch_change=float(np.max(abs(output(theta,x,np.zeros_like(c))-base))),balanced_control_only_loss=dead_loss,balanced_control_only_gradient=float(np.linalg.norm(dead_grad)),parameters=theta.tolist(),scope='Two-channel tanh block with16 trained parameters on a balanced synthetic grid; no U-Net, diffusion training or spatial-image benchmark.')
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+初始输出与底座精确一致。第一次更新中，条件和副本梯度范数为零，输出投影梯度范数约.139727；下一次求值时，三者约为.001907、.001116、.136616。步长.1训练3000步，在这个完整枚举任务上把半MSE从.225降到约4.38×10⁻¹³。
+
+单独的纯条件目标仍有损失.18，初始梯度范数约1.76×10⁻¹⁷，是精确抵消附近的浮点残差。只取单个样本，外层梯度非零。不能为了让每种训练设置都看起来成功，就删掉反例或更换种子。
+
+冻结底座矩阵逐字节未变，但训练后把条件输入设为零，输出相对底座的最大变化仍约.67766，因为分支也处理x，并可带偏置。要明确禁用残差分支，可使用强度a：
+
+$$
+y(a)=y_{\mathrm{base}}+a\left(y_{\mathrm{controlled}}-y_{\mathrm{base}}\right).
+$$
+
+a=0时恢复底座，这不同于提供全零提示。插值或放大残差，不一定产生校准的语义控制。
+
+<h2 id="limitations">冻结权重，仍要传递导数</h2>
+
+论文的[Stable Diffusion集成][paper]复制编码器和中间块，编码空间提示，再将控制输出加入相应解码连接。[固定实现][code]产生多个残差输出，缩放后注入。本双通道块只捕捉零连接机制，不是完整空间网络或其训练目标。
+
+冻结参数不等于停止全部激活梯度。若希望控制分支学习，下游冻结解码器仍须把导数传回注入的控制特征。核读实现对原编码器/中间路径使用`no_grad`，随后在输出路径处理控制后的特征；优化器还有`sd_locked`选项，可纳入解码器参数。因此，应先说明配置，再声称整个骨干冻结。
+
+不准确的姿态、边缘或深度条件会带来不准确的约束。文字与空间条件冲突时需要明确测试；边缘吻合不证明物体身份或物理几何正确。初始精确等式、冻结参数值不变、最终样本质量和控制遵从，是四种不同声明；合成训练损失只证明这个块的拟合。
+
+若目标是保留特定像素或遵循编辑指令，而非外部空间图，可对照[生成式图像编辑](/zh/wiki/image-editing-models/)。真实流程应在固定采样预算和预处理下，同时评测请求的控制和意外变化。
+
+<h2 id="exercises">沿链式法则追踪一个零</h2>
+
+1. **计算。** B=0时，副本能收到首步梯度吗？B自己能收到吗？
+   <strong>答案：</strong>副本收到GBᵀ=0；B收到hᵀG，可能非零。“可能”很重要，因为整批可以抵消。
+2. **预测。** 把训练后的条件c设为零，输出必然等于底座吗？
+   <strong>答案：</strong>不必，分支仍接收x和学习后的偏置。在本构造中，应将最终残差强度设为零，而不是仅把提示清零，才能恢复底座。
+3. **边界。** 为什么独立平衡目标base+.6c有正损失，却没有完整批次初始梯度？
+   <strong>答案：</strong>h只依赖x，条件c均值为零且与x独立，所以交叉矩hᵀc和平均残差消失；分支上游梯度又被外层零权重阻断。
+4. **迁移。** 训练控制分支时，能把冻结的下游解码器整个包进`no_grad`吗？
+   <strong>答案：</strong>若这样删除了损失到控制特征的导数，就不能。权重可以固定，但激活雅可比仍须留在计算图中。
+
+<h2 id="research">同时检查抽象块与实际接入位置</h2>
+
+读[ControlNet首版第3.1—3.2节、图2与零连接公式][paper]，再读[固定实现的forward、注入与优化器方法][code]。本次实看PDF第2、4、5页。这里用明确的行矩阵推导和全参数梯度检查替代早期论文的通道索引写法，不沿用普遍非零梯度断言。记录了代码版本、读取范围与Apache许可标题，没有复用上游代码、权重或图像基准。
+
+[paper]: https://arxiv.org/abs/2302.05543v1
+[code]: https://github.com/lllyasviel/ControlNet/blob/ed85cd1e25a5ed592f7d8178495b4483de0331bf/cldm/cldm.py

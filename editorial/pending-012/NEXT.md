@@ -1,3 +1,23 @@
+# 当前续做：012f六题已出版，连续写下一组六题
+
+2026-09-20，单代理。当前577主题/1154正文、1384来源、500Python+1Prolog，第12批27/50。CLIP、多模态融合、视觉语言模型、文生图、图像编辑和ControlNet正式新增六题十二篇、39公式对/24解释习题对/17新来源+1复用/24SVG。104正式候选通过后冻结36payload；最终4133ML、60Vitest、151类型文件/2KaTeX守卫、1154索引、1224HTML/4582公式与6完整双语E2E通过。实看18张最终文章图及12张最终独立图。
+
+当前有效证据publication-validation-012f.json、quality-review-012f.json、preservation-012f-publication.json与docs/research/012-multimodal-publication.md。60候选文件精确等于生产，插图块移除后精确恢复原核读稿；原draft检查点适用于插图前。复用已核读Source generation-ldm-v2，原对象精确一致，没有新增第18项或覆盖旧源。
+
+下一组video-generation、multimodal-alignment、generative-evaluation、synthetic-data-generation、generative-memorization、multihead-attention，范围/原始入口已在intake-012g.md。只有搜索定位，尚无012g全文核读、程序或正文。按共享来源批量研究，再六题连续写完整中英；沿用通用草稿/图检查，别每题重做脚手架。全部目标仍缺423题/846篇、200实质导读与配套深化/整版验收，保持active。
+
+本组13图检查将五项同构检查抽成tests/computed_figure_checks.py，具体类继承mixin+unittest；正式候选必须复制并绑定此依赖。新publisher在已有来源ID时比对完整对象，完全相同才复用，差异则失败。stage seven checks含静态重复键、真实MDX程序、schema/编译/literal/别名/全站内容。
+
+失败保全：figure-revisions-012f保存最初测试mixin发现错误与英文图空格修正前件；初次中文截图与新截图字节不同，不假定可复用，十二张最终图已重看。publication-revisions-012f/e2e-array保存一处多余括号修订，types.txt失败、types-reviewed.txt最终通过。生产/冻结正文未改。sources/papers/cache读取限制沿用source-evidence-012f.md，不冒充论文全读或基准复现。
+
+已应用禁止重跑：assemble-article-drafts.py对现存012f稿、polish-multimodal-figure-labels.py、integrate-multimodal-figures.py、prepare-multimodal-publication.py、publish-multimodal-012f.py。render-multimodal-examples.py --production可以复算但输出不同须先保全。前轮DDPM登记、手机数字换行、KaTeX和WGAN纠错保持。
+
+本增量基线38ab1ce42802fc974b797ccc7f761b8b3f50352a，private分支codex/radiance-fields。本轮git ls-remote实际返回main为892cf6c175b8dc96c25b84ae6d4d31860a2c4193，与旧交接fad58af不同；按当前远端记录，本轮未对main操作。现有4323/PID21614目录与八条HTTP200路由已核；不新增用户标签。静态4325验收结束。远端精确提交与CI另外核验，不把无触发运行说成成功。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012f六题十二篇完整草稿已检，继续计算图与出版
 
 2026-09-20，单代理。生产仍571主题/1142篇、1367来源、494Python+1Prolog，第12批21/50。本轮连续完成clip、multimodal-fusion、vision-language-models、text-to-image、image-editing-models、controlnet六题十二篇完整written稿，39公式对、24组解释习题、18去重引用来源（17新对象+复用已出版generation-ldm-v2）。55原型/全部29学习参数差分、79实际MDX、十二篇schema/MDX/KaTeX/文案/字面AST及六份别名通过。当前checkpoint-012f-drafts.json绑定最终稿，没有冻结或登记，不增加出版数。

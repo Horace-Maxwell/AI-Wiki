@@ -1,0 +1,170 @@
+---
+{"topic": "image-editing-models", "locale": "zh", "title": "生成式图像编辑：保留、噪声与指令强度", "description": "计算精确编辑核、有限步误差、可编辑mask与双条件引导。", "kind": "concept", "level": "advanced", "sources": ["multimodal-sdedit-v2", "multimodal-ip2p-v1", "multimodal-sdedit-runner-66a5e44", "multimodal-ip2p-guidance-0dffd1e", "multimodal-ip2p-loss-0dffd1e"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author checked SDEdit v1/v2 selected method and v2 Algorithm1, IP2P v1 section3 and fixed author guidance/mask code. Seven paired equations and four explained exercises; original Gaussian posterior moments, positive variance steps, Euler variance convergence, zero-noise infinite KL, post-compositing mask and two-scale guidance. Printed SDEdit variance-order inconsistency explicitly distinguished from the algorithm; no perceptual realism benchmark.", "reviewRecord": "image-editing-models"}
+---
+
+<h2 id="intuition">改一些东西，保留另一些东西</h2>
+
+画一辆新的红汽车，与把某辆特定蓝汽车改成红色不同。后一项任务可能要保留视角、车轮、背景和身份。“改得更多”与“编辑得更好”不是同一个目标。
+
+[SDEdit][sdedit]给输入引导图加噪，再用学习到的图像先验去噪；[InstructPix2Pix][ip2p]利用生成训练对，训练同时以原图和编辑指令为条件的编辑器。前者改变生成过程的起点，后者学习明确的指令条件映射；两种描述都不意味着预期编辑之外的区域一定精确保留。建议先读[文生图](/zh/wiki/text-to-image/)、[分数SDE](/zh/wiki/score-sde/)与[无分类器引导](/zh/wiki/classifier-free-guidance/)。
+
+<figure data-generative-figure="image-editing-models">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/image-editing-models/zh-mobile.svg" />
+    <img src="/examples/generative/image-editing-models/zh.svg" alt="精确高斯矩区分引导保留、接近先验与有限步方差误差。" width="640" height="904.0" loading="lazy" />
+  </picture>
+  <figcaption>精确高斯矩区分引导保留、接近先验与有限步方差误差。</figcaption>
+</figure>
+
+<h2 id="theory">噪声强度决定原图能保留多少</h2>
+
+对于方差爆炸构造，可把带噪引导写成：
+
+$$
+y=g+\sqrt{s}\epsilon,\qquad \epsilon\sim\mathcal N(0,I),\qquad s\geq0.
+$$
+
+s是噪声方差，不是所有软件统一定义的滑块。要把时间或“强度”设置换成s，需要知道实际日程。s=0没有扰动，s大则遮蔽更多引导信息。
+
+SDEdit的[算法][sdedit]从中间噪声级开始去噪，并不要求引导图本来就是图像先验的样本。为了精确观察机制，把图像先验换成一维高斯X∼N(μ,v)。带噪观测的贝叶斯后验为：
+
+$$
+X\mid Y=y\sim\mathcal N\left(\lambda y+(1-\lambda)\mu,\frac{vs}{v+s}\right),\qquad \lambda=\frac{v}{v+s}.
+$$
+
+将精度1/v与1/s相加并完成平方，即可得到后验。s=0取连续极限，输出等于观测。本例g固定，因此扰动后Y的方差为s，不是v+s。对这个带噪引导平均后验核，得到：
+
+$$
+\mathbb E[X_{\mathrm{edit}}]=\lambda g+(1-\lambda)\mu,\qquad V_{\mathrm{edit}}=\lambda^2s+\frac{vs}{v+s}=v(1-\lambda^2).
+$$
+
+第一项方差来自随机扰动引导，第二项来自后验抽样；只输出后验均值会丢掉第二项，得到另一个分布。有限s下，编辑后分布不必等于先验；s无限增大时，均值趋近μ、方差趋近v，对g的依赖则消失。
+
+本例有一个精确保留代价：
+
+$$
+\mathbb E[(X_{\mathrm{edit}}-g)^2]=(\mathbb E[X_{\mathrm{edit}}]-g)^2+V_{\mathrm{edit}}.
+$$
+
+还可用KL(N(mean,V)||N(μ,v))测量另一个分布差异。这个KL和平方变化都不是人类图像质量指标。零噪声输出是点质量，其到连续高斯的KL无限，不是零；程序以`null`加显式无限标记序列化。
+
+数值反向VE步骤中，u为当前噪声方差，Δ>0为到下一时刻的方差下降量。高斯score为−(x−μ)/(v+u)，于是：
+
+$$
+x_{\mathrm{next}}=x-\frac{\Delta(x-\mu)}{v+u}+\sqrt{\Delta}\,\xi,\qquad \xi\sim\mathcal N(0,1).
+$$
+
+漂移朝先验均值移动，随机增量按方差下降量的平方根缩放。即使用精确score，有限步仍引入误差；明确递减时间约定，才能避免负噪声方差或反向漂移。
+
+<h2 id="implementation">把精确编辑核与有限步求解器对照</h2>
+
+保存为`image_editing_models.py`，使用Python3.12与NumPy1.26.4。先验μ=.5、v=.25，固定引导1.5。程序计算精确后验和输出矩，抽样两种噪声，递推Euler矩，并演示mask和双条件引导；没有训练神经去噪器或自然图片编辑器。
+
+B个样本的精确标量核为O(B)；若实际抽样S步Euler路径，需要O(BS)，只递推标量均值和方差则为O(S)。图像模型每次去噪求值另有很大的网络成本。最后的mask操作对P个条目为O(P)，只是显式拼接，不是完整SDEdit带mask轨迹算法。
+
+```python
+"""Original exact Gaussian editing kernel and finite-step VE comparison."""
+import json
+import numpy as np
+MU=.5
+VAR=.25
+GUIDE=1.5
+
+def noise_value(s):
+    if isinstance(s,bool) or not np.isscalar(s) or not np.isfinite(s) or not 0<=s<=100:raise ValueError('Noise variance must be in[0,100]')
+    return float(s)
+
+def exact_moments(s,guide=GUIDE):
+    s=noise_value(s)
+    if not np.isfinite(guide):raise ValueError('Finite guide required')
+    keep=VAR/(VAR+s);mean=keep*guide+(1-keep)*MU;variance=keep**2*s+VAR*s/(VAR+s)
+    return float(mean),float(variance)
+
+def posterior(y,s):
+    s=noise_value(s);y=np.asarray(y,float)
+    if not np.isfinite(y).all():raise ValueError('Finite observations required')
+    keep=VAR/(VAR+s)
+    return keep*y+(1-keep)*MU,VAR*s/(VAR+s)
+
+def exact_sample(s,count=32768,seed=22):
+    s=noise_value(s)
+    if not isinstance(count,int) or isinstance(count,bool) or not 1<=count<=100000:raise ValueError('Invalid sample count')
+    rng=np.random.default_rng(seed);noisy=GUIDE+np.sqrt(s)*rng.normal(size=count);mean,var=posterior(noisy,s)
+    return mean+np.sqrt(var)*rng.normal(size=count)
+
+def em_moments(s,steps):
+    s=noise_value(s)
+    if not isinstance(steps,int) or isinstance(steps,bool) or not 1<=steps<=8192:raise ValueError('Positive step count required')
+    mean,var=GUIDE,s;delta=s/steps
+    for i in range(steps,0,-1):
+        current=i*delta;shrink=1-delta/(VAR+current);mean=MU+shrink*(mean-MU);var=shrink**2*var+delta
+    return float(mean),float(var)
+
+def preserve_unedited(generated,guide,editable):
+    generated=np.asarray(generated,float);guide=np.asarray(guide,float);mask=np.asarray(editable)
+    if generated.shape!=guide.shape or mask.shape!=guide.shape or mask.dtype!=bool or not np.isfinite(generated).all() or not np.isfinite(guide).all():raise ValueError('Matched arrays and boolean editable mask required')
+    return np.where(mask,generated,guide)
+
+def dual_guidance(unconditional,image_only,both,image_scale,text_scale):
+    u,i,b=[np.asarray(x,float) for x in [unconditional,image_only,both]]
+    if u.shape!=i.shape or i.shape!=b.shape or not all(np.isfinite(x).all() for x in [u,i,b]) or not all(np.isfinite(x) and 0<=x<=20 for x in [image_scale,text_scale]):raise ValueError('Invalid guidance inputs')
+    return u+image_scale*(i-u)+text_scale*(b-i)
+
+def demo():
+    rows={}
+    for s in [0,.01,.1,1,10]:
+        mean,var=exact_moments(s);kl=None if var==0 else .5*(var/VAR+(mean-MU)**2/VAR-1+np.log(VAR/var))
+        rows[str(s)]=dict(mean=mean,variance=var,expected_squared_change=(mean-GUIDE)**2+var,kl_to_prior=kl,kl_infinite=var==0)
+    draw=exact_sample(1);truth=exact_moments(1)
+    return dict(noise_variances=rows,em_errors={str(n):abs(em_moments(1,n)[1]-truth[1]) for n in [1,8,64,512]},sample_mean=float(draw.mean()),sample_variance=float(draw.var()),guided_prediction=dual_guidance([.1,.2],[.3,.1],[.5,-.4],1.2,2.).tolist(),mask_example=preserve_unedited([9.,8.,7.],[1.,2.,3.],[False,True,False]).tolist(),scope='One-dimensional Gaussian prior; KL is an analytic distribution discrepancy, not human image realism. No neural score or instruction editor training.')
+if __name__=='__main__':print(json.dumps(demo(),indent=2))
+```
+
+噪声方差0、.1、1、10时，输出均值约1.5、1.214286、.7、.524390，方差为0、.122449、.24、.249851。增加噪声使合成分布更接近先验，同时增加相对引导的期望平方变化。s=1时，精确变化代价为.88，KL为.080411。
+
+s=1时，1、8、64、512步Euler方差误差为.8、.069884、.007661、.000940。均匀步长下，线性收缩因子连乘会消去中间项，所以均值恰好精确，但方差不精确。固定种子精确抽样32768次，均值约.704498、方差.243041，按抽样容差与解析矩核对。
+
+若要显式保留未编辑区域，定义可编辑mask M：
+
+$$
+x_{\mathrm{out}}=M\odot x_{\mathrm{generated}}+(1-M)\odot g.
+$$
+
+M=0的位置会逐项精确保留，但不保证边缘自然、光照一致或语义正确。论文与[固定SDEdit runner][runner]的mask约定不同；本函数直接命名其含义，避免照搬一个不明含义的二值mask。
+
+<h2 id="limitations">遵循指令又多了一个条件</h2>
+
+InstructPix2Pix的[方法][ip2p]用语言模型提出指令和修改后描述，再用图像生成器、对应关系处理及筛选流程产生训练对。编辑器通过额外通道接收原图，通过文字条件接收指令。合成配对的质量是学习问题的一部分，不是生成器保证的真实标签。
+
+模型支持无条件、仅图像条件和图文联合条件预测。分别记为εu、εI和εIT，[双尺度引导规则][guidance]为：
+
+$$
+\tilde\epsilon=\epsilon_u+s_I(\epsilon_I-\epsilon_u)+s_T(\epsilon_{IT}-\epsilon_I).
+$$
+
+第二个差值在图像条件分支基础上增加文字。把sI设为零，不会让联合分支变成纯文本模型；两个尺度都为一时，结果等于εIT。[训练实现][loss]在三个各5%的独立区间分别丢弃仅文字、仅图片或两者，其余85%保留双条件。
+
+真实编辑评测应分别检查请求的改变、意外改变、身份/布局保留和多样的合法结果。反演方法、mask、学习的指令编辑器与空间控制，约束有关联但不相同；没有固定引导值能同时优化所有目标。额外学习空间条件分支见[ControlNet](/zh/wiki/controlnet/)。
+
+<h2 id="exercises">区分保留、随机性和求解误差</h2>
+
+1. **计算。** μ=.5、v=.25、g=1.5、s=1时，精确输出均值和方差是多少？
+   <strong>答案：</strong>λ=.2，所以均值=.2×1.5+.8×.5=.7；方差=.2²×1+.25/1.25=.24，其中.04和.20来自不同噪声源。
+2. **预测。** 在本高斯例子中，不扰动固定引导就去噪，必然得到一个新先验样本吗？
+   <strong>答案：</strong>不会。s=0时精确核为恒等映射，在g处形成点质量；噪声强度改变可能编辑结果的分布。
+3. **边界。** 为什么最终显式mask能精确保留背景条目，却不保证无缝边界？
+   <strong>答案：</strong>M=0处按定义返回原条目，但公式没有约束旁边的生成条目必须具有兼容纹理或光照。
+4. **迁移。** 双条件引导里设sI=0、sT=1，结果是纯文本预测吗？
+   <strong>答案：</strong>结果为εu+εIT−εI。联合预测仍使用原图，通常不等于单独训练的纯文本分支。
+
+<h2 id="research">检查时间约定，不照抄印刷符号</h2>
+
+对照首版后，本次核读[SDEdit v2方法选段、算法1和附录C.2][sdedit]。v2印刷式4的方差差值方向与递增噪声日程相反，算法1使用的却是正的当前减下一时刻差值。本例采用正差，并独立恢复高斯矩；实看PDF第3、6页，没有声称作者的[VP runner][runner]执行了印刷式中的负方差。
+
+指令编辑部分核读[InstructPix2Pix首版第3.1—3.2节][ip2p]、[三分支推理规则][guidance]与[条件丢弃代码][loss]，实看PDF第5页。这是限定来源检查，不是图像或人类偏好结果复现。
+
+[sdedit]: https://arxiv.org/abs/2108.01073v2
+[ip2p]: https://arxiv.org/abs/2211.09800v1
+[runner]: https://github.com/ermongroup/SDEdit/blob/66a5e44db6c36d5979c323781675d67117c0fb04/runners/image_editing.py
+[guidance]: https://github.com/timothybrooks/instruct-pix2pix/blob/0dffd1eeb02611c35088462d1df88714ce2b52f4/edit_cli.py
+[loss]: https://github.com/timothybrooks/instruct-pix2pix/blob/0dffd1eeb02611c35088462d1df88714ce2b52f4/stable_diffusion/ldm/models/diffusion/ddpm_edit.py
