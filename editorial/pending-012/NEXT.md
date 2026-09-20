@@ -1,3 +1,21 @@
+# 当前续做：012g六题已出版，继续掩码、位置与模型架构
+
+2026-09-20，单代理。当前583主题/1166正文、1400来源、506Python+1Prolog，第12批33/50。video-generation、multimodal-alignment、generative-evaluation、synthetic-data-generation、generative-memorization、multihead-attention新增十二篇、37公式对、24解释习题及24SVG。55原型→79实际MDX→15图→94联合→106正式候选，七项候选命令通过后冻结36payload。最终4239ML、60Vitest、152类型文件/2KaTeX守卫、1166搜索索引、1236HTML/4656公式、6双语E2E（1.1分钟）通过。18张最终文章图与12张独立计算图实际查看。
+
+下一组六题：causal-masking、positional-encoding、rotary-embeddings、relative-position、encoder-only-models、decoder-only-models。入口intake-012h.md；六份原论文已缓存/private/tmp/aiwiki-position-models-012h，pdf-downloads-012h.json只证明下载，尚未核读或写本组正文。复用Attention v5已读范围；重点区分目标移位、缓存矩形mask、位置平移/外推、旋转内积、相对key/value与架构/目标。后续BERT/GPT专章不重复泛化架构正文。继续集中研究、连续编写和统一检查，不每题重建工具。
+
+当前有效证据publication-validation-012g.json、preservation-012g-publication.json、quality-review-012g.json及docs/research/012-generation-evaluation-publication.md。60候选文件精确匹配生产；插图块可逆回此前已审稿，无冻结后正文修改。CLIP来源复用完全相同对象，其余16Source新增；原文版本/作者/许可范围继续见source-evidence-012g.md。
+
+数字不美化：相同单帧下匀向质量.016/.25/1；正交对齐不是ImageBind训练；矩距离0而TV1；独立合成实际得到.74，对应独立总体平局规则.5；人工canary最大6bits不代表概率一；64参数MHA全部差分，对照仅受限均值池化。图初稿英文标题越界及真实配对显示修正保留在figure-revisions-012g，最终浏览器36组合通过。
+
+已执行不可覆盖重跑：integrate-generation-evaluation-figures.py、prepare-generation-evaluation-publication.py、publish-generation-evaluation-012g.py，以及原草稿配置/组装。renderer --production只允许相同计算字节。Portable checkpoint修正已在基线e5a808d93d1e036b8a261b5f91e6f390fc486986，旧缓存绑定证据仍保留。
+
+private分支codex/radiance-fields；main上轮实核892cf6c175b8dc96c25b84ae6d4d31860a2c4193，不操作。复用4323/PID21614，cwd及目录/旧LeCun/六新题HTTP200实核；初次沙箱localhost请求被禁止，获授权网络访问后成功。用户现有目录标签不另开。整体仍缺417题/834篇、200实质论文导读和配套深化/整版验收，目标保持active。准确远端提交与CI在推送后另核，不预称成功。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012g六题十二篇已写完，继续计算图与出版
 
 2026-09-20，单代理。生产保持577主题/1154正文、1384来源、500Python+1Prolog，第12批27/50。下一组video-generation、multimodal-alignment、generative-evaluation、synthetic-data-generation、generative-memorization、multihead-attention已有十二篇完整written稿，37公式对、24解释习题对、17去重来源（16新对象+复用原CLIP论文对象）。55独立算法、79真实MDX、十二篇schema/MDX/KaTeX/文案/literal和六份别名通过。checkpoint-012g-drafts.json绑定当前稿；无图/正式候选/冻结/生产登记，计数不变。

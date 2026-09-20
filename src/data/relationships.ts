@@ -2,6 +2,13 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "video-generation": ["autoregressive-models", "video-understanding", "diffusion-models"],
+  "multimodal-alignment": ["clip", "svd"],
+  "generative-evaluation": ["generative-models", "covariance-correlation"],
+  "synthetic-data-generation": ["generative-models", "train-test-splits"],
+  "generative-memorization": ["generative-models", "entropy"],
+  "multihead-attention": ["self-attention", "matrix-multiplication", "backpropagation"],
+
   "clip": ["contrastive-learning", "softmax"],
   "multimodal-fusion": ["linear-regression", "covariance-correlation"],
   "vision-language-models": ["clip", "attention", "transformer"],
@@ -604,6 +611,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["video-generation", "text-to-image"],
+  ["video-generation", "generative-evaluation"],
+  ["multimodal-alignment", "multimodal-fusion"],
+  ["multimodal-alignment", "vision-language-models"],
+  ["generative-evaluation", "synthetic-data-generation"],
+  ["synthetic-data-generation", "generative-memorization"],
+  ["generative-memorization", "generative-evaluation"],
+  ["multihead-attention", "transformer"],
+  ["multihead-attention", "causal-masking"],
+
   ["clip", "multimodal-fusion"],
   ["clip", "vision-language-models"],
   ["clip", "text-to-image"],

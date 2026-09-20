@@ -1,0 +1,176 @@
+---
+{"topic": "video-generation", "locale": "en", "title": "Video generation: motion lives between frames", "description": "Fit finite moving-pixel sequences and test what correct frame marginals miss.", "kind": "concept", "level": "advanced", "sources": ["generation-video-v1", "evaluation-fvd-v1", "methods-fvd-code-932d468"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author checked Video Diffusion v1 section3/opening3.1, FVD v1 section2/I3D discussion and fixed FVD preprocessing code. Six paired equations and four explained exercises; original five-cell four-frame count fits, exhaustive625 sequences, coherence masses, clip NLL and reversal scope. No video diffusion training or FVD network execution.", "reviewRecord": "video-generation"}
+---
+
+<h2 id="intuition">A good frame does not tell you where the dot goes next</h2>
+
+Imagine four frames containing one bright dot. Each frame looks equally plausible, but the dot may move steadily, reverse direction or jump around. An image model can get every frame's distribution right while missing the relationship that makes the sequence a video.
+
+Video generation models a distribution over sequences, possibly conditioned on text, initial frames or other signals. [Ho and colleagues][video] extend image diffusion with spatial and temporal processing. Their selected architecture uses spatial convolutions and separate spatial and temporal attention; it is one approach, not the definition of video generation. Read [autoregressive models](/en/wiki/autoregressive-models/) and [video understanding](/en/wiki/video-understanding/) first.
+
+<figure data-generative-figure="video-generation">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/video-generation/en-mobile.svg" />
+    <img src="/examples/generative/video-generation/en.svg" alt="Identical frame marginals hide different motion; a second-order count model recovers these ring trajectories." width="640" height="1147" loading="lazy" />
+  </picture>
+  <figcaption>Identical frame marginals hide different motion; a second-order count model recovers these ring trajectories.</figcaption>
+</figure>
+
+<h2 id="theory">Factor the sequence, then ask what memory loses</h2>
+
+Let X₁,…,XT be frames and c a supplied condition. The probability chain rule is exact:
+
+$$
+p(x_{1:T}\mid c)=p(x_1\mid c)\prod_{t=2}^{T}p(x_t\mid x_{1:t-1},c).
+$$
+
+It does not require a model to sample frames autoregressively. A diffusion model may denoise a whole block jointly. Our small example instead uses explicit finite probabilities to isolate temporal dependence.
+
+A dot lives on a five-cell ring. A clip has four positions. Choose a start uniformly and a direction, clockwise or counterclockwise, with equal probability; keep that direction for the entire clip. There are ten valid clips among 5⁴ possible position sequences. Each frame is uniform over the five cells. The independent approximation is therefore:
+
+$$
+q_0(x_{1:4})=\prod_{t=1}^{4}p(x_t)=5^{-4}.
+$$
+
+A count-fitted first-order chain learns that either adjacent cell is equally likely. It forgets which direction was chosen earlier:
+
+$$
+q_1(x_{1:4})=p(x_1)\prod_{t=2}^{4}p(x_t\mid x_{t-1}),\qquad p(j\mid i)=\tfrac12\mathbf1[j-i\equiv\pm1\pmod5].
+$$
+
+This model produces valid individual steps but can reverse direction between them. Two consecutive positions identify direction on this ring. A second-order chain can retain it:
+
+$$
+q_2(x_{1:4})=p(x_1,x_2)\prod_{t=3}^{4}p(x_t\mid x_{t-2},x_{t-1}).
+$$
+
+The fitted next position is then deterministic on observed pairs. Unobserved contexts receive a declared uniform fallback; they are unreachable under the fitted initial-pair distribution. If V is the ten-clip valid set, counting gives:
+
+$$
+q_0(V)=\frac{10}{625}=0.016,\qquad q_1(V)=\frac{10}{5\cdot2^3}=0.25,\qquad q_2(V)=1.
+$$
+
+All three models still have identical frame marginals. Their expected negative log-likelihood on the true ten-clip distribution differs:
+
+$$
+\mathbb E_p[-\log q_0]=4\log5,\qquad \mathbb E_p[-\log q_1]=\log40,\qquad \mathbb E_p[-\log q_2]=\log10.
+$$
+
+These are natural-log values per four-frame clip, not per pixel or per second. The second-order result follows from this deliberately small constant-direction process; it does not prove that two frames determine real motion.
+
+<h2 id="implementation">Fit counts and enumerate every possible clip</h2>
+
+Save as `video_generation.py`; use Python 3.12 and NumPy 1.26.4. The ten constructed clips are the training set. The program fits marginal, one-step and two-step conditional tables, evaluates all 625 sequences, and samples with a fixed seed. It learns counts rather than neural weights and does not train a diffusion model.
+
+For S positions, T frames and M training clips, table fitting costs O(MT); first- and second-order storage costs O(S²) and O(S³). The exact enumeration here costs O(S^T T), so it is a verification device for tiny state spaces, not a scalable video sampler. The categorical sampler uses that enumerated distribution explicitly.
+
+```python
+"""Original finite video model: one moving pixel on a five-cell ring."""
+import itertools
+import json
+import numpy as np
+
+
+def clips(direction=None):
+    if direction is not None and (type(direction) is not int or direction not in (-1, 1)):
+        raise ValueError('Direction must be None, -1 or 1')
+    return np.array([[(s + d*t) % 5 for t in range(4)]
+                     for s in range(5) for d in ((-1, 1) if direction is None else (direction,))])
+
+
+def sequences():
+    return np.array(list(itertools.product(range(5), repeat=4)))
+
+
+def validate(x):
+    x = np.asarray(x)
+    if x.ndim != 2 or x.shape[1] != 4 or not 1 <= len(x) <= 10000:
+        raise ValueError('Expected 1..10000 clips with four positions')
+    if x.dtype.kind not in 'iu' or np.any((x < 0) | (x >= 5)):
+        raise ValueError('Positions must be integers 0..4')
+    return x
+
+
+def normalize_rows(a):
+    totals = a.sum(axis=-1, keepdims=True)
+    return np.divide(a, totals, out=np.full_like(a, 1/a.shape[-1]), where=totals > 0)
+
+
+def fit(x):
+    x = validate(x)
+    marginal = np.stack([np.bincount(x[:, t], minlength=5)/len(x) for t in range(4)])
+    one = np.zeros((5, 5)); two = np.zeros((5, 5, 5)); initial = np.zeros((5, 5))
+    np.add.at(initial, (x[:, 0], x[:, 1]), 1)
+    for t in range(1, 4): np.add.at(one, (x[:, t-1], x[:, t]), 1)
+    for t in range(2, 4): np.add.at(two, (x[:, t-2], x[:, t-1], x[:, t]), 1)
+    return marginal, normalize_rows(one), normalize_rows(two), initial/len(x)
+
+
+def distribution(x, model, learned):
+    x = validate(x); marginal, one, two, initial = learned
+    if model == 'independent': return np.prod(marginal[np.arange(4), x], axis=1)
+    if model == 'first':
+        return marginal[0, x[:, 0]] * np.prod(one[x[:, :-1], x[:, 1:]], axis=1)
+    if model == 'second':
+        return initial[x[:, 0], x[:, 1]] * np.prod(two[x[:, :-2], x[:, 1:-1], x[:, 2:]], axis=1)
+    raise ValueError('Unknown model')
+
+
+def coherent(x):
+    delta = np.diff(validate(x), axis=1) % 5
+    return np.all(delta == 1, axis=1) | np.all(delta == 4, axis=1)
+
+
+def sample(model='second', count=1000, seed=23):
+    if type(count) is not int or not 1 <= count <= 10000: raise ValueError('Invalid count')
+    x = sequences(); p = distribution(x, model, fit(clips()))
+    return x[np.random.default_rng(seed).choice(len(x), size=count, p=p)]
+
+
+def demo():
+    x = sequences(); learned = fit(clips()); valid = coherent(x); models = {}
+    for name in ['independent', 'first', 'second']:
+        q = distribution(x, name, learned)
+        marginals = [[float(q[x[:, t] == j].sum()) for j in range(5)] for t in range(4)]
+        models[name] = dict(total=float(q.sum()), coherent_mass=float(q[valid].sum()),
+                            nll=float(-np.log(distribution(clips(), name, learned)).mean()),
+                            marginals=marginals, sample_coherence=float(coherent(sample(name)).mean()))
+    model = distribution(x, 'second', learned)
+    reversed_q = distribution(x[:, ::-1], 'second', learned)
+    return dict(clips=clips().tolist(), models=models,
+                reverse_tv=float(abs(model-reversed_q).sum()/2),
+                given_start_mean=np.eye(5)[clips()[0:2]].mean(axis=0).tolist(),
+                scope='Finite count-fitted position chains; no video diffusion network or FVD computation.')
+
+
+if __name__ == '__main__': print(json.dumps(demo(), indent=2))
+```
+
+The three coherent masses are .016, .25 and 1; their NLLs are approximately 6.43775, 3.68888 and 2.30259. The 1,000 seeded samples give coherent fractions .017, .258 and 1. Sampling error is separate from the exact enumeration. Averaging the two possible continuations of a given start creates two half-bright dots in later frames, not one sampled future.
+
+<h2 id="limitations">Measure a sequence with a sequence-aware protocol</h2>
+
+[Fréchet Video Distance][fvd] compares moments in a learned video feature space; its paper studies I3D representations. The [fixed reference implementation][code] scales frames, extracts I3D activations and calls a distribution-distance routine. None of those networks runs in our example. Coherent-path mass is a metric defined for this artificial task, not FVD.
+
+Specify resolution, frame rate, duration, conditioning, sample count and the feature extractor before comparing systems. A plausible short clip does not establish long-term consistency. In the selected [video-diffusion method][video], extending or interpolating clips is a conditional-generation problem; the architecture alone does not guarantee correct extension.
+
+Our balanced clockwise/counterclockwise distribution is unchanged by reversing every clip. Even a perfect distribution comparison should report equality there. If only clockwise clips are allowed, reversal instead yields disjoint support. Whether a temporal change counts as an error depends on the task distribution, not merely on its name.
+
+<h2 id="exercises">Predict the sequence before running it</h2>
+
+1. **Calculate.** Why is independent coherent mass 10/625?
+   <strong>Answer:</strong> Five starting cells and two fixed directions give ten clips; all 625 sequences receive probability 1/625.
+2. **Diagnose.** Why can `[0,1,0,1]` occur under the first-order model?
+   <strong>Answer:</strong> Each step moves to a neighbor, which is all that model checks. It has forgotten the initial direction; the second-order model assigns this clip zero probability.
+3. **Interpret.** Does identical frame quality imply identical video likelihood?
+   <strong>Answer:</strong> No. Every model has uniform frame marginals, while their clip NLLs differ because they allocate different joint probability to motion.
+4. **Transfer.** Is reversing a clip always a detectable distribution error?
+   <strong>Answer:</strong> No. Reversal preserves the balanced direction distribution here. Under a clockwise-only target it changes the distribution completely.
+
+<h2 id="research">Separate architecture, sampling and evaluation</h2>
+
+The selected papers address different problems: [video diffusion][video] supplies an architecture and conditional sampling setting, while [FVD][fvd] proposes a sequence-feature evaluation. The small count model is an original explanation of dependence, not their reproduction. Continue with [generative evaluation](/en/wiki/generative-evaluation/) for the limitations of moment-based comparison.
+
+[video]: https://arxiv.org/abs/2204.03458v1
+[fvd]: https://arxiv.org/abs/1812.01717v1
+[code]: https://github.com/google-research/google-research/blob/932d4685e23f671b9e8c2abc72dd228ba5ff9252/frechet_video_distance/frechet_video_distance.py
