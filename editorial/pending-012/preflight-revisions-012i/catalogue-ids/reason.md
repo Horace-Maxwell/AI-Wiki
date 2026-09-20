@@ -1,0 +1,1 @@
+Manifest preparation rejected nonexistent cross-attention prerequisite before any settings file was written. Catalogue inspection also found information-entropy should be entropy. Use existing attention and entropy IDs; no article or published relationship was changed.

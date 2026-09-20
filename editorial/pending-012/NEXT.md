@@ -1,3 +1,23 @@
+# 当前续做：012i四题八稿已检，直接写剩余三题
+
+2026-09-20，单代理。生产589主题/1178正文、1408来源、512Python+1Prolog，第12批39/50。012h正式出版已备份私有分支，准确提交909d54db8d3a27d48e143514e4d8bcf4a43b1d9b与远端一致，精确SHA的gh run list为[]，不是CI成功。预览沿用4323，不新开标签。
+
+012i共享七题已核读来源并写七个原创原型，42独立检查通过。encoder-decoder-llm、gpt、t5、pretraining-objectives完成八篇written稿，24公式对、16解释习题、6去重引用，40真实MDX检查及八篇schema/公式编译/literal/文案、四别名通过。尚无图、正式候选、冻结或出版，不增加计数。
+
+下一步直接续写bert、next-token-prediction、masked-language-modeling三题双语正文。settings-012i.json是七题总配置；formulas每题6、四习题、六固定锚点，程序在preflight-012i，数据stdout.json。已写四题不要重跑assemble覆盖。可为剩余三题取独立配置子集组装，然后用七题总配置统一check-draft-group，再按已有流程做28计算SVG/候选/出版。原型不是全部正文代码成功；当前实际MDX仅四题40项。
+
+研究source-evidence-012i.md，十张实际核看PDF页绑定source-visual-reading-012i.json。四新Source：原GPT2018、GPT3会议版2020、BART ACL2020、MLM评分ACL2020；原BERT/T5/GPT2/RoBERTa四对象精确复用。T5旧Source只记位置偏置，本轮新读2.4、3.1.2、3.1.4、3.2.1、3.3.4及3.7开头，追加范围放逐篇review locator，不能改旧对象。GPT3会议版不同于旧arXivv4。三GitHub只读README及许可开头，不执行上游。
+
+原型要点：编码解码3参数恒等encoder位置query，loss .325497459高于floor .325082973，模板预先提供请求位置，直接lookup更便宜；BERT Bernoulli教学选择不是原generator舍入，选中后80/10/10且random能等于原token，V10不变概率.11，NSP随机负例可能同主题、toy最佳accuracy.75；GPT梯度w±log9与固定两规则Bayes相互独立，不作性能对比；T5指定span可逆、计数不含EOS，500/75/25→450/101，原baseline iid与最终15%/均长3分开；目标比较noisy parity AR均.570459 vs单mask.325083，条件信息不同不能排名；NTP bigram+EOS、文档block mask、token均1.457308 vsdoc均1.422863、PPL4.294385；MLM双词片条件oracle/整词遮蔽/PLL不是joint，归一化也不恢复原条件，重排不能生出候选之外答案。
+
+当前checkpoint-012i-written-four.json与source-evidence-012i-written-four.md绑定四题；first-three记录为先前三题阶段仍保留。config最初cross-attention和information-entropy不存在，原件在preflight-revisions-012i/catalogue-ids，已改attention/entropy且未触及生产。不要重跑configure或现存draft组装。原型/正文程序目前无失败；schema的--help调用因真实接口不支持而拒绝，无文件改变，正式八稿检查通过。
+
+源缓存/private/tmp/aiwiki-pretraining-012i及复用/private/tmp/aiwiki-position-models-012h；缓存非唯一证据，读取范围/哈希/实现已落仓库。无生产变化故不重复全站构建。整体还缺411题/822篇、200实质论文导读和配套深化，目标active；private codex/radiance-fields，main不操作。
+
+---
+
+以下保留历史阶段记录。
+
 # 当前续做：012h六题已验收，下一组共享预训练七题
 
 2026-09-20，单代理。当前589主题/1178正文、1408来源、512Python+1Prolog，第12批39/50。六题37公式对、24解释习题、24SVG；48原型→72实际MDX→15图→87联合→99正式候选。最终4338算法、60Vitest、153类型文件/2KaTeX守卫、1178索引、1248HTML/4730公式与6双语E2E（1分钟）通过。实际查看18张最终文章图；独立图8新看、4与此前已看截图精确同字节复用，36浏览器组合通过。
