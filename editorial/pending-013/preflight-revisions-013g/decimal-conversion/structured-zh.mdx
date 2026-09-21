@@ -1,0 +1,182 @@
+---
+{"topic": "structured-output", "locale": "zh", "title": "结构化输出：JSON合法，答案仍可能不对", "description": "让发票依次经过解析、字段、精确算术和来源证据检查。", "kind": "engineering", "level": "intermediate", "sources": ["prompting-structured-v1", "rfc8259-json", "json-schema-validation-2020-12", "json-schema-core-2020-12"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">账算得平，单价却是编的</h2>
+
+来源目录写明一本笔记本售价3.50USD。提取记录却写数量2、单价4.00、总价8.00。它能解析为JSON，字段类型和范围可以符合schema，算术也完全正确，但仍与来源不符。
+
+结构化输出是遵守明确合同的机器可读响应，合同可以使用JSON Schema、文法或固定记录类型，目的是让下游解释可预测。它本身不证明数据真实。[JSONSchemaBench][geng]第5节区分框架接受某schema、观测运行产生符合输出，以及真正实现全部schema语义；即使暂不考虑事实准确性，这也是不同主张。
+
+本文应用是一条小型发票提取流程。非AI基线直接读取已有结构化记录；来源若是自由文本，模型可以提出候选，但调用方仍须决定是否接受。本地示例验证原创候选字符串，没有调用或模拟提取模型。
+
+<h2 id="theory">让不同检查各司其职</h2>
+
+令P表示接入解析器接受的集合，S表示符合schema的记录，R表示跨字段算术成立的记录，E表示获得来源目录支持的记录。接受集合为它们的交集：
+
+$$
+\mathcal A=\mathcal P\cap\mathcal S\cap\mathcal R\cap\mathcal E.
+$$
+
+流程遇到第一层失败就停止。这里P包含明确的资源和互操作策略，不只是JSON文法。[RFC8259第4节][rfc]建议对象成员名唯一，并说明不同实现怎样处理重复成员。本应用拒绝重复名，而不默默保留最后一个值；这是更严格的接入选择，不是声称JSON文法一概禁止它。
+
+Schema要求商品、数量、单价、总价和币种。数量是1到10的整数，单价和总价有有限非负边界，币种来自两个允许字符串。必需字段均须存在，额外字段禁止。[JSON Schema Validation第6.1.1—6.1.2与6.5.3节][validation]定义类型、枚举和必需属性；[Core第10.3.2.3节][core]解释`additionalProperties`与同一schema对象内属性规则的关系。
+
+不要混淆JSON的数值整数语义与某门语言的类型继承。Schema的integer接受小数部分为零的数，包括`3.0`；JSON布尔值不是数字，不能因为Python的`True`是`int`子类，就接受它作为数量。
+
+接着检查算术合同：
+
+$$
+t=q\,u,\qquad q\in\{1,\ldots,10\},\quad 0\le u\le10^4,\quad 0\le t\le10^5.
+$$
+
+其中q是数量，u是单价，t是总价。字段边界本身不强制这个等式，程序用精确有理数运算单独检查。然后查商品是否存在、价格是否等于来源、币种是否是来源中的USD。Schema允许EUR，是为了说明通用记录格式可能比当前来源支持的范围更宽。
+
+Schema关键字还需要对应的验证器行为。[Validation第7.2.1—7.2.2节][validation]区分format注解与format断言。出现一个`format`标签，不意味着所有工具都做了完整验证；即使邮箱语法有效，也不能证明收件人存在。本文发票例子没有使用format，也不声称实现通用schema引擎。
+
+通过率要写明分母。下面用概率链式法则表示最终接受率，不假设各层独立：
+
+$$
+P(A)=P(P)P(S\mid P)P(R\mid P,S)P(E\mid P,S,R).
+$$
+
+14条原创字符串中，11条通过接入解析、6条通过schema、5条通过算术、2条通过来源证据。因此逐层比例是11/14、6/11、5/6、2/5，相乘得2/14。这只是测试样例计数，不是生产故障率估计。只说“接受的JSON都有效”，会掩盖拒绝率及其他验证层。
+
+<h2 id="implementation">把候选验证完，再交给下游</h2>
+
+完整程序使用Python3.12标准库。`SCHEMA`说明单一发票合同，`schema_valid`只手写实现这份合同，不支持任意JSON Schema。本地来源目录同样是原创。
+
+接入配置限制UTF-8输入最多4,096字节、容器深度16、小数有效数字256位、小数指数绝对值256。这些应用边界比JSON语法窄。解析器拒绝NaN等非JSON常量与重复键，先解析字节数受限的字符串，再迭代检查深度。
+
+```python
+"""Bounded JSON ingestion and a single authored invoice contract; not a general schema engine."""
+from decimal import Decimal
+from fractions import Fraction
+import json
+
+CATALOG={'notebook':Decimal('3.50'),'clip':Decimal('0.10')}
+KEYS={'item','quantity','unit_price','total','currency'}
+SCHEMA={'$schema':'https://json-schema.org/draft/2020-12/schema','type':'object','required':sorted(KEYS),'additionalProperties':False,'properties':{
+ 'item':{'type':'string','minLength':1},'quantity':{'type':'integer','minimum':1,'maximum':10},
+ 'unit_price':{'type':'number','minimum':0,'maximum':10000},'total':{'type':'number','minimum':0,'maximum':100000},'currency':{'enum':['USD','EUR']}}}
+
+
+def parse(text):
+    if not isinstance(text,str) or len(text.encode('utf-8'))>4096:raise ValueError('JSON text limited to4096 UTF-8 bytes')
+    def pairs(items):
+        result={}
+        for key,value in items:
+            if key in result:raise ValueError('duplicate object name')
+            result[key]=value
+        return result
+    def decimal_value(value):
+        result=Decimal(value)
+        if len(result.as_tuple().digits)>256 or abs(result.as_tuple().exponent)>256:
+            raise ValueError('decimal precision or exponent outside ingestion profile')
+        return result
+    def forbidden(value):raise ValueError('non-JSON numeric constant')
+    try:result=json.loads(text,parse_float=decimal_value,parse_constant=forbidden,object_pairs_hook=pairs)
+    except (json.JSONDecodeError,RecursionError) as exc:raise ValueError('invalid or over-nested JSON') from exc
+    stack=[(result,1)]
+    while stack:
+        value,depth=stack.pop()
+        if isinstance(value,(dict,list)):
+            if depth>16:raise ValueError('container depth limited to16')
+            children=value.values() if isinstance(value,dict) else value
+            stack.extend((child,depth+1) for child in children)
+    return result
+
+
+def number(value):
+    return type(value) is int or isinstance(value,Decimal) and value.is_finite()
+
+
+def schema_valid(obj):
+    if not isinstance(obj,dict) or set(obj)!=KEYS:return False
+    if not isinstance(obj['item'],str) or not obj['item'] or obj['currency'] not in ['USD','EUR']:return False
+    q=obj['quantity']
+    if not number(q) or not 1<=q<=10 or q!=int(q):return False
+    return all(number(obj[k]) and 0<=obj[k]<=limit for k,limit in [('unit_price',10000),('total',100000)])
+
+
+def inspect(text):
+    try:obj=parse(text)
+    except ValueError:return dict(parse=False,schema=False,arithmetic=False,evidence=False)
+    schema=schema_valid(obj)
+    arithmetic=schema and Fraction(obj['quantity'])*Fraction(obj['unit_price'])==Fraction(obj['total'])
+    evidence=arithmetic and obj['item'] in CATALOG and Decimal(obj['unit_price'])==CATALOG[obj['item']] and obj['currency']=='USD'
+    return dict(parse=True,schema=bool(schema),arithmetic=bool(arithmetic),evidence=bool(evidence))
+
+
+def bounded_retry(candidates,limit=2):
+    if type(limit) is not int or not 1<=limit<=5:raise ValueError('retry budget1..5 required')
+    if not isinstance(candidates,(list,tuple)):raise ValueError('finite candidate list required')
+    attempts=[]
+    for candidate in candidates[:limit]:
+        result=inspect(candidate);attempts.append(result)
+        if result['evidence']:return dict(accepted=True,attempts=len(attempts),checks=attempts)
+    return dict(accepted=False,attempts=len(attempts),checks=attempts)
+
+
+def demo():
+    good='{"item":"notebook","quantity":2,"unit_price":3.50,"total":7.00,"currency":"USD"}'
+    cases={'valid':good,'syntax':good[:-1]+',}','duplicate':good[:-1]+',"quantity":1}',
+      'nan':good.replace('3.50','NaN'),'missing':good.replace(',"currency":"USD"',''),
+      'extra':good[:-1]+',"approved":true}','boolean':good.replace('"quantity":2','"quantity":true'),
+      'fraction':good.replace('"quantity":2','"quantity":2.5'),'wrong_total':good.replace('7.00','7.01'),
+      'wrong_currency':good.replace('USD','GBP'),'unknown_item':good.replace('notebook','pencil'),
+      'wrong_price':good.replace('3.50','4.00').replace('7.00','8.00'),
+      'exact_decimal':'{"item":"clip","quantity":3.0,"unit_price":0.10,"total":0.30,"currency":"USD"}',
+      'unsupported_evidence_currency':good.replace('USD','EUR')}
+    results={k:inspect(v) for k,v in cases.items()};counts={k:sum(v[k] for v in results.values()) for k in ['parse','schema','arithmetic','evidence']}
+    return dict(cases=cases,results=results,counts=counts,total_cases=len(cases),retry_success=bounded_retry([cases['syntax'],good]),retry_exhausted=bounded_retry([cases['syntax'],cases['wrong_total'],good]),schema=SCHEMA)
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+小数按原始拼写解析，然后转成`Fraction`做乘法，避开二进制浮点误差，也避开Decimal默认28位算术精度的舍入。例如3乘0.10恰好等于0.30。数量写作3.0可接受，写作`true`或2.5会被拒绝。
+
+样例分开语法错误、重复键、缺字段、多字段、类型错、算术错和无依据的事实。`wrong_price`算术自洽，却不符合来源；`unknown_item`因目录里没有商品而失败。记录失败时不执行下游动作。
+
+对长度L的有界输入，解析和遍历需要O(L)结构性工作，至多存储O(L)内容。精确数字运算还取决于操作数位数；本例通过有效数字及指数边界限制成本。含引用或复杂组合的通用schema，需要自己的资源分析和验证器测试。
+
+<h2 id="limitations">重试次数也是接口的一部分</h2>
+
+验证失败时返回明确失败状态。调用方可以请求修正候选、回退到确定性解析器，或转交复核。程序仅消费预先给出的候选字符串列表，默认预算两次；前两次失败后，即使第三条有效，也故意不再查看。
+
+若另作一个说明模型，假设每次尝试独立且成功率同为p，则预算B下的成功率和期望尝试次数为：
+
+$$
+P(\text{success by }B)=1-(1-p)^B,\qquad \mathbb E[N_B]=\sum_{j=0}^{B-1}(1-p)^j\quad\text{under independent identical attempts}.
+$$
+
+第二式通过累计“能走到第几次尝试”的概率得到。真实重试可能重复同一错误，修正提示也会改变分布，不能把此式当相关模型输出的保证。应同时记录成功和尝试次数，最终格式通过也不等于重试没有延迟和费用。
+
+[Geng等人][geng]在各引擎共同覆盖的schema实例上比较效率，避免简单子集获得不公平速度优势。经验覆盖来自有限运行，真实覆盖则要求约束与schema语义精确一致；二者都不能把事实错误的发票变成正确记录。[约束解码](/zh/wiki/decoding-constraints/)限制生成路径，生成后验证仍有独立职责。
+
+<h2 id="exercises">找出应该拒绝它的那一层</h2>
+
+1. 一个数量写作3.0，另一个写作`true`，这份schema应如何处理？
+
+<strong>答案：</strong>3.0是整数值数字，可在其他检查满足时通过；`true`应拒绝。JSON布尔与数字不同，不受Python继承规则改变。
+
+2. 笔记本数量2、单价4、总价8的记录为什么失败？
+
+<strong>答案：</strong>它满足字段规则与算术，但来源单价是3.50USD。内部一致不能证明来源支持。
+
+3. 14条候选逐层剩下11、6、5、2条，最终接受率是多少？
+
+<strong>答案：</strong>11/14乘6/11乘5/6乘2/5，得到2/14，即1/7。每个条件分母都是进入该层的候选，不需要假设各层独立。
+
+4. 第三条候选正确，但前两条失败且重试上限为2，本次调用应返回成功吗？
+
+<strong>答案：</strong>不应。它尝试两次后返回有界失败。调用方可以显式启动新流程，但悄悄多花一次会违反已声明预算。
+
+<h2 id="research">格式保证有自己的范围</h2>
+
+JSON语法与互操作看[RFC8259][rfc]，字段和format规则看[JSON Schema Validation][validation]，应用器行为看[Core][core]。选用的2020-12规格文字发表于2022年6月，方言名不是发布日期。[JSONSchemaBench第4—5节][geng]区分效率、观测覆盖与完整语义覆盖。本程序的样例和手写验证器没有复现其中任何引擎或性能主张。
+
+[geng]: https://arxiv.org/pdf/2501.10868v1
+[rfc]: https://www.rfc-editor.org/rfc/rfc8259
+[validation]: https://json-schema.org/draft/2020-12/json-schema-validation
+[core]: https://json-schema.org/draft/2020-12/json-schema-core

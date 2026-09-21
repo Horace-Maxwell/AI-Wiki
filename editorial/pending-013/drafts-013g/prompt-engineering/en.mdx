@@ -1,0 +1,164 @@
+---
+{"topic": "prompt-engineering", "locale": "en", "title": "Prompt engineering: write a contract, then test it honestly", "description": "Build an input contract and measure how repeated prompt selection overfits a small validation set.", "kind": "engineering", "level": "intermediate", "sources": ["prompting-reynolds-v1", "prompting-zhao-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">The best-looking prompt may have won by chance</h2>
+
+You try64 prompt variants on the same eight questions. One scores about89%, while the average variant scores50%. That can look like a discovery. In the authored experiment below, every variant has exactly the same true success probability,50%. Searching more variants makes the best validation score rise; untouched test performance stays near50%.
+
+Prompt engineering means designing and evaluating the instructions, examples, input arrangement and output contract supplied to a model. It is not a list of magic phrases. [Reynolds and McDonell][reynolds], sections3.1–3.2, show how formatting changes affected a limited French-to-English translation experiment. Their Table1 also warns that API conditions and inferred model sizes complicate comparisons. The result motivates testing a prompt; it does not establish a universal winning format.
+
+[Zhao and colleagues][zhao], section5, show another reason to measure: the prompt can shift preferences among answer labels. Their contextual calibration uses content-free inputs and changes decision scores. A prompt that sounds clear to its author still needs an evaluation matched to its task.
+
+<figure data-generative-figure="prompt-engineering">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/prompt-engineering/en-mobile.svg" />
+    <img src="/examples/generative/prompt-engineering/en.svg" alt="Searching equally good candidates raises the selected validation score without raising true accuracy." width="640" height="914.0" loading="lazy" />
+  </picture>
+  <figcaption>Searching equally good candidates raises the selected validation score without raising true accuracy.</figcaption>
+</figure>
+
+<h2 id="theory">Turn a request into a measurable contract</h2>
+
+Start with the business decision. For sentiment routing, specify what text to classify, which labels are allowed, whether abstention is allowed, and what the caller does with an invalid answer. A non-AI baseline might be a keyword rule or manual routing. Keep it in the comparison: if the task is already a fixed field extraction, ordinary parsing may be enough.
+
+Separate the instruction from the input data in a consistent template. State any examples and the expected response format. A JSON-serialized input field preserves quotes and line breaks as data in the template; it is not a guarantee that a language model will ignore instructions embedded in that field. Authentication and permission decisions belong outside the prompt.
+
+Let s denote one complete prompt specification and c its measured cost in a declared unit, such as seconds or currency. A useful objective can combine end-to-end success and cost:
+
+$$
+J(s)=\mathbb E_{(x,y)\sim\mathcal D}\!\left[\mathbf1\{\operatorname{parse}(M_\theta(s,x))=y\}-\lambda c(s,x)\right].
+$$
+
+Theta identifies the fixed model and inference configuration; record the version, sampling settings, parser and timeout policy as well as the prompt text. Lambda converts the chosen cost unit into the score's units. The experiment below measures accuracy only; it does not fabricate latency or API prices.
+
+Use a development set to inspect failures and propose variants. Use a selection set to compare the resulting candidates. On n labeled selection cases, define:
+
+$$
+\widehat A_j=\frac1n\sum_{i=1}^{n}\mathbf1\{\operatorname{parse}(M_\theta(s_j,x_i))=y_i\}.
+$$
+
+A parse failure counts as a failed end-to-end prediction. If abstention has a different business value, define that value before comparing candidates. Do not quietly drop inconvenient outputs from the denominator.
+
+Choose a candidate using selection scores, freeze it, then evaluate it on a separate test set:
+
+$$
+j^*=\operatorname*{arg\,max}_{1\le j\le m}\widehat A_j,\qquad \widehat A_{\mathrm{test}}=\frac1r\sum_{i=1}^{r}\mathbf1\{\operatorname{parse}(M_\theta(s_{j^*},x_i^{\mathrm{test}}))=y_i^{\mathrm{test}}\}.
+$$
+
+The test examples and answers must not influence candidate selection. The program rejects overlapping or duplicate case IDs; this catches one simple leakage route, not semantic duplicates, contaminated pretraining or a human repeatedly consulting test results. If you use a test failure to redesign a prompt, it has become development information. Obtain fresh evaluation evidence for the revised choice.
+
+To isolate selection bias, suppose each of m candidates independently gets each of n cases right with the same probability p. Each candidate's correct count has a binomial distribution:
+
+$$
+X_j\sim\operatorname{Binomial}(n,p),\qquad F(k)=P(X_j\le k)=\sum_{i=0}^{k}\binom ni p^i(1-p)^{n-i}.
+$$
+
+The probability that every candidate scores at most k is F(k) raised to m. For a nonnegative integer-valued maximum, sum its tail probabilities to obtain:
+
+$$
+\mathbb E\!\left[\frac{\max_jX_j}{n}\right]=\frac1n\sum_{k=0}^{n-1}\left(1-F(k)^m\right).
+$$
+
+At p=0.5 and n=8, the expected selected validation accuracy is0.5 for one candidate, about0.67889 for four,0.80171 for16 and0.89004 for64. An independent test set still has expected accuracy0.5 for the chosen candidate. Real prompts share errors, so these exact numbers do not describe arbitrary prompt searches. The model demonstrates how selecting on noise can create an apparent improvement without any weight updates.
+
+Report output coverage as well as accuracy. When correct outputs are a subset of valid outputs:
+
+$$
+A_{\mathrm{end}}=\frac{N_{\mathrm{correct}}}{N}=\frac{N_{\mathrm{valid}}}{N}\frac{N_{\mathrm{correct}}}{N_{\mathrm{valid}}}=C\,A_{\mathrm{valid}}\quad(N_{\mathrm{valid}}>0).
+$$
+
+The example has three valid outputs out of four and two correct outputs. Coverage is3/4, accuracy among valid outputs is2/3, and end-to-end accuracy is1/2. If no output is valid, conditional accuracy is undefined; the program returns `None`, not a misleading zero or perfect score.
+
+<h2 id="implementation">A local evaluation harness</h2>
+
+This complete Python3.12/NumPy1.26.4 program serializes a concrete sentiment instruction, calculates coverage, performs split-aware selection and compares simulated selection bias with the exact binomial calculation. It makes no model or network calls. The binary correctness matrices and their probabilities are authored fixtures, not measurements of the displayed prompt.
+
+```python
+"""Original prompt-evaluation harness and selection-bias experiment; no LM calls."""
+import json,math
+import numpy as np
+
+
+def positive_int(n,maximum):
+    if isinstance(n,bool) or not isinstance(n,int) or not 1<=n<=maximum:raise ValueError('integer outside declared bounds')
+
+
+def build_prompt(text):
+    if not isinstance(text,str) or len(text)>2000:raise ValueError('bounded text required')
+    data=json.dumps({'text':text},ensure_ascii=False)
+    return 'Classify the sentiment of the text field. Return only positive, negative, or abstain.\nInput JSON:\n'+data
+
+
+def metrics(outputs,labels):
+    if not outputs or len(outputs)!=len(labels):raise ValueError('nonempty aligned records required')
+    if any(type(y) is not int or y not in [0,1] for y in labels):raise ValueError('labels must be0 or1')
+    if any(x is not None and (type(x) is not int or x not in [0,1]) for x in outputs):raise ValueError('outputs must be0,1 orNone')
+    valid=sum(x is not None for x in outputs);correct=sum(x is not None and x==y for x,y in zip(outputs,labels))
+    return dict(coverage=valid/len(labels),accuracy_on_valid=correct/valid if valid else None,end_to_end_accuracy=correct/len(labels))
+
+
+def expected_selected_accuracy(candidates,trials,p=.5):
+    positive_int(candidates,1000);positive_int(trials,100)
+    if isinstance(p,bool) or not math.isfinite(p) or not 0<=p<=1:raise ValueError('probability required')
+    probabilities=[math.comb(trials,k)*p**k*(1-p)**(trials-k) for k in range(trials+1)]
+    cdf=np.cumsum(probabilities)
+    return float(sum(1-min(1,float(x))**candidates for x in cdf[:-1])/trials)
+
+
+def select(validation,test,validation_ids,test_ids):
+    v=np.asarray(validation);t=np.asarray(test)
+    if v.ndim!=2 or t.ndim!=2 or not v.size or not t.size or v.shape[0]!=t.shape[0]:raise ValueError('nonempty candidate-by-case matrices required')
+    if v.shape[1]!=len(validation_ids) or t.shape[1]!=len(test_ids):raise ValueError('IDs must match cases')
+    if len(set(validation_ids))!=len(validation_ids) or len(set(test_ids))!=len(test_ids) or set(validation_ids)&set(test_ids):raise ValueError('separate unique split IDs required')
+    if not np.isin(v,[0,1]).all() or not np.isin(t,[0,1]).all():raise ValueError('binary correctness required')
+    chosen=int(np.argmax(v.mean(axis=1)))
+    return dict(chosen=chosen,validation=float(v[chosen].mean()),test=float(t[chosen].mean()))
+
+
+def demo():
+    rng=np.random.default_rng(71);counts=[1,4,16,64];curves=[]
+    for m in counts:
+        validation=rng.binomial(8,.5,size=(4000,m));winner=validation.argmax(axis=1)
+        independent_test=rng.binomial(64,.5,size=(4000,m))
+        curves.append(dict(candidates=m,exact_validation=expected_selected_accuracy(m,8),simulated_validation=float(np.mean(validation[np.arange(4000),winner])/8),simulated_test=float(np.mean(independent_test[np.arange(4000),winner])/64)))
+    chosen=select([[1,1,1,1],[1,1,0,1]],[[0,0,1,0],[1,1,1,0]],['v1','v2','v3','v4'],['t1','t2','t3','t4'])
+    return dict(prompt=build_prompt('Good display.\nThe battery failed.'),metrics=metrics([0,1,None,0],[0,1,1,1]),curves=curves,chosen_fixture=chosen,all_candidates_true_accuracy=.5,simulation_repeats=4000)
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+With seed71, each curve uses4,000 synthetic searches. Validation has eight cases and the independent test has64. The simulation approaches the exact selection curve while the test stays near0.5. In `chosen_fixture`, candidate0 wins the selection set with1.0 but scores0.25 on test. Candidate1 would score0.75 on that test; the selection procedure does not peek at that result to change its choice.
+
+The exact expectation uses O(n) binomial terms for one candidate count. The simulation stores O(Bm) correct-count arrays for B repetitions and m candidates; it does not allocate every individual Bernoulli trial. An actual model comparison should also log input/output token counts, retries, invalid outputs, latency and error categories, using the same cases and evaluation rules for every variant.
+
+<h2 id="limitations">Prompt changes are experiments</h2>
+
+The finite experiment assumes independent candidates and cases with equal true quality. Real outputs can be correlated, stochastic and uneven across subgroups. A good average may hide systematic failures on negation, mixed sentiment or a changed input format. Record such slices rather than claiming universal reliability from an aggregate.
+
+Change one meaningful part of the contract at a time when diagnosing a failure. Compare the old prompt, the revised prompt and the non-AI baseline on held-out cases. An elaborate persona or a longer instruction is not evidence of improvement. For stable machine-readable responses, add [structured output validation](/en/wiki/structured-output/); a textual request alone is not a parser or a factual check.
+
+<h2 id="exercises">Check the experiment you are running</h2>
+
+1. Why can64 equally good candidates produce a higher winning validation score than one candidate?
+
+<strong>Answer:</strong> Taking a maximum selects favorable random errors. Under the stated independence model, its expectation is about0.89004 on eight cases even though every candidate has true accuracy0.5.
+
+2. Four responses contain two correct outputs, one wrong valid output and one invalid output. Report all three metrics.
+
+<strong>Answer:</strong> Coverage is3/4, valid-output accuracy is2/3, and end-to-end accuracy is2/4. Reporting only2/3 hides the invalid response.
+
+3. A test case has a new ID but is a paraphrase of a development case. Does the ID check establish independence?
+
+<strong>Answer:</strong> No. The check detects exact ID overlap only. Split by the relevant underlying entity or task and inspect semantic duplication where it affects the claim.
+
+4. Does JSON-serializing the input prevent prompt injection?
+
+<strong>Answer:</strong> No. It makes the input boundary explicit in the string and preserves the data. A language model may still follow embedded instructions; permissions and downstream validation require their own controls.
+
+<h2 id="research">Compare methods under stated conditions</h2>
+
+Read [Reynolds and McDonell's translation setup and Table1 caveats][reynolds] before reusing their prompt conclusions. Read [Zhao's section5 and footnote4][zhao] to distinguish label-bias correction from statistical confidence calibration. The selection-bias computation here is an original finite experiment, not a reported result from either paper. Continue to [few-shot prompting](/en/wiki/few-shot-prompting/) to study demonstration choice.
+
+[reynolds]: https://arxiv.org/pdf/2102.07350v1
+[zhao]: https://arxiv.org/pdf/2102.09690v1

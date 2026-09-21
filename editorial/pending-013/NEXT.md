@@ -1,3 +1,17 @@
+# 013g四题已出版；续写可靠性、迁移与推理评测六题
+
+累计634主题/1268正文、557Python+1Prolog、1461Sources，第13批34/50。见[出版验收](../../docs/research/013-prompting-publication.md)。四题八篇、24公式对、16答案对，7新来源另2精确复用；53图文联合/61最终正式候选，冻结24payload，42候选保留原件；出版英文随后按精确插空格清单修订。最终5005算法、60Vitest、165类型文件、4双语E2E通过，12最终页面图实看。
+
+禁止重跑013g configure/write/assemble/refine/prepare/integrate/publish覆盖证据。两篇engineering、两篇concept，公式7/6/7/4，程序均demo()返回JSON。结构化例子有显式4096字节/深度16/小数位数与指数256边界；原Decimal精度、深度、巨指数修订全保留，正常stdout不变。图测试浮点等号修复和正式候选模块别名冲突全保留，未变正文/图；误提前启动的回归在publication-revisions-013g/premature-regression，不属于最终验收证据。
+
+下一组按docs/batches/013.json：llm-hallucinations、llm-calibration、llm-distillation、model-merging、reasoning-evaluation、llm-limitations。尚未核读或写稿；先批量定位原论文与已有Source再写，避免与已出版的一般校准/蒸馏/评测重复。随后是本批检索十题。仍缺366主题/732正文、200实质论文导读和配套深化及整版验收。
+
+英文排版纠错见editorial/corrections/013g-english-spacing。保护公式/程序/链接/科学计数法，167处仅插空格；冻结稿不变，最终检查重跑。
+
+基线377b1866599dc71f0df890d1438c1e92fa8db4c4。预览4323/PID21614复用，首页及八篇共9路由200；静态Chrome验收独占4325，未新开标签。私有备份及CI须核准确SHA，空CI不等于成功。
+
+---
+
 # 013f六题已出版；续写013g上下文与提示四题
 
 累计630主题/1260正文、553Python+1Prolog、1454Sources，第13批30/50。见[出版验收](../../docs/research/013-reasoning-publication.md)。89正式候选后冻结36payload；最终4944算法、163类型文件、6完整双语E2E通过，18最终页面图实看。初始NaN边界失败和英文图标签间距改动完整保留；无冻结后改稿。禁止重跑013f configure/assemble/record/integrate/prepare/publish/refine覆盖证据。

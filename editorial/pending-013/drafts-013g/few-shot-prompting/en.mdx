@@ -1,0 +1,168 @@
+---
+{"topic": "few-shot-prompting", "locale": "en", "title": "Few-shot prompting: which examples, in which order?", "description": "Enumerate demonstration orders and separate task evidence, recency effects and label bias.", "kind": "concept", "level": "intermediate", "sources": ["brown-gpt3-2020-v4", "prompting-min-v1", "prompting-zhao-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">The examples stayed the same; the answer changed</h2>
+
+Take two negative and two positive examples. Put the positive examples last, then reverse the order. A method that gives recent examples more influence can change its prediction even though the four input-output pairs are identical. “We used four examples” does not fully specify that experiment.
+
+Few-shot prompting supplies a small set of demonstrations inside the input. In [Brown and colleagues' definition][brown], section2, these demonstrations do not trigger model-weight updates. The context may still consume substantial computation. Few-shot prompting is one way to set up [in-context learning](/en/wiki/in-context-learning/); the broader question of how a model adapts from context is separate from the practical choice of demonstrations.
+
+The example here is a fixed two-class kernel classifier with an explicitly programmed recency effect. It lets us enumerate all24 orders of four demonstrations. No language model generates the probabilities, and the recency parameter is not fitted to a paper's measurements.
+
+<figure data-generative-figure="few-shot-prompting">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/few-shot-prompting/en-mobile.svg" />
+    <img src="/examples/generative/few-shot-prompting/en.svg" alt="An authored recency effect makes demonstration order matter; bias correction has limits." width="640" height="914.0" loading="lazy" />
+  </picture>
+  <figcaption>An authored recency effect makes demonstration order matter; bias correction has limits.</figcaption>
+</figure>
+
+<h2 id="theory">Specify pairs, order and answer vocabulary</h2>
+
+Let the candidate answer vocabulary be a finite set. A direct classification setup selects the most likely answer conditioned on the ordered demonstrations:
+
+$$
+\hat y=\operatorname*{arg\,max}_{y\in\mathcal C}P_\theta(y\mid (x_1,y_1),\ldots,(x_k,y_k),x_*).
+$$
+
+A label can contain multiple tokens. Its sequence probability is a product, or equivalently a sum in log space:
+
+$$
+\log P_\theta(y\mid D,x_*)=\sum_{t=1}^{|y|}\log P_\theta(y_t\mid D,x_*,y_{<t}).
+$$
+
+Tokenization, label spelling, end-of-answer handling and any length normalization therefore belong in the evaluation specification. Comparing only the first token is not generally equivalent to comparing complete labels. Our program uses integer class IDs and bypasses tokenization; it demonstrates other effects without claiming to model this one.
+
+Choose demonstrations that are relevant, correctly paired, available at prediction time and separate from the final evaluation set. Check whether they cover the required classes and failure cases. Four nearly identical positive examples do not provide the same information as a balanced set. Increasing the count can help, consume context or amplify a misleading pattern; count alone does not establish quality.
+
+For the authored classifier, each scalar example gets a Gaussian similarity weight multiplied by a recency factor. Index i runs from1 to k:
+
+$$
+w_i(x_*)=\gamma^{k-i}\exp\!\left(-\frac{(x_*-x_i)^2}{2\tau^2}\right),\qquad 0<\gamma\le1,\quad \tau>0.
+$$
+
+Tau controls similarity width in the input's units. Gamma=1 removes recency weighting. Smaller gamma reduces the influence of earlier examples. This is an explicit modeling choice, not a statement that Transformer attention follows this formula.
+
+Add a positive pseudo-count alpha times a fixed class prior pi, then normalize:
+
+$$
+s_c(x_*)=\alpha\pi_c+\sum_{i=1}^{k}w_i(x_*)\mathbf1[y_i=c],\qquad p_c=\frac{s_c}{\sum_j s_j},\quad\alpha>0.
+$$
+
+The positive prior prevents zero scores, including when no demonstrations are supplied or similarity underflows. With no examples, the output is exactly pi. With gamma=1, permuting examples leaves the mathematical sum unchanged. With gamma below1, different classes can receive different total recency weights.
+
+[Zhao and colleagues][zhao], section5, estimate prompt-induced label preference from content-free inputs. To illustrate the decision correction, our `query=None` sets every similarity to1 while keeping recency, labels and prior. Divide query probabilities by this baseline and normalize the ratios:
+
+$$
+b_c=p_c(x_{\mathrm{empty}}),\qquad r_c=\frac{p_c}{b_c},\qquad q_c=\frac{r_c}{\sum_jr_j}.
+$$
+
+All baseline components must be positive. A rare baseline label gets boosted; a bad baseline can boost the wrong answer. This operation does not prove confidence calibration. It is also important to distinguish our displayed probabilities from the paper's formula. Zhao's equation1 applies softmax to scaled probabilities, while prediction takes their argmax. With zero bias and inverse-baseline diagonal scaling:
+
+$$
+q_c^{\mathrm{paper}}=\frac{\exp(r_c)}{\sum_j\exp(r_j)},\qquad \operatorname*{arg\,max}_c q_c^{\mathrm{paper}}=\operatorname*{arg\,max}_c q_c.
+$$
+
+The two distributions have the same maximizing class because both transformations are monotone in r, but their numerical probabilities differ. For p=(0.6,0.4) and b=(0.8,0.2), our ratio-normalized result is(3/11,8/11). Do not present those values as the paper's softmax probabilities.
+
+For a fixed query set, calculate accuracy for every permutation and report its range as well as its average:
+
+$$
+A_\pi=\frac1Q\sum_{j=1}^{Q}\mathbf1[\hat y_{\pi,j}=y_j],\qquad \bar A=\frac1{k!}\sum_{\pi\in\operatorname{Perm}(k)}A_\pi.
+$$
+
+For four distinct example records, there are24 permutations. The program resolves a class-score tie in favor of class0 through `argmax`; that convention matters for a content-free or fully tied case.
+
+<h2 id="implementation">Enumerate every order</h2>
+
+The complete Python3.12/NumPy1.26.4 program uses negative examples at−1 and−0.7, positive examples at0.7 and1, and queries−1,−0.5,0.5,1. The class prior is(0.2,0.8), bandwidth0.8 and prior pseudo-count0.5. These constants are authored to expose the effects.
+
+```python
+"""A fixed kernel classifier with authored recency and label priors, not an LM."""
+import itertools,json,math
+import numpy as np
+
+
+def distribution(examples,query,gamma=1.0,bandwidth=.8,alpha=.5,prior=(.2,.8)):
+    for value in [gamma,bandwidth,alpha]:
+        if isinstance(value,bool) or not math.isfinite(value):raise ValueError('finite parameters required')
+    if not 0<gamma<=1 or bandwidth<=0 or alpha<=0:raise ValueError('positive scale and gamma in(0,1] required')
+    prior=np.asarray(prior,dtype=float)
+    if prior.shape!=(2,) or not np.isfinite(prior).all() or np.any(prior<=0) or not np.isclose(prior.sum(),1):raise ValueError('positive normalized binary prior required')
+    if query is not None and (isinstance(query,bool) or not math.isfinite(query) or abs(query)>100):raise ValueError('bounded query required')
+    if len(examples)>100:raise ValueError('at most100 examples')
+    scores=alpha*prior.copy()
+    for i,(x,y) in enumerate(examples):
+        if isinstance(x,bool) or not math.isfinite(x) or abs(x)>100 or type(y) is not int or y not in [0,1]:raise ValueError('finite scalar and binary label required')
+        similarity=1.0 if query is None else math.exp(-.5*((query-x)/bandwidth)**2)
+        scores[y]+=gamma**(len(examples)-1-i)*similarity
+    return scores/scores.sum()
+
+
+def normalized_ratio(probability,baseline):
+    p=np.asarray(probability,dtype=float);b=np.asarray(baseline,dtype=float)
+    if p.shape!=(2,) or b.shape!=(2,) or not np.isfinite(p).all() or not np.isfinite(b).all() or np.any(p<0) or np.any(b<=0) or not np.isclose(p.sum(),1) or not np.isclose(b.sum(),1):raise ValueError('normalized binary distributions; positive baseline required')
+    ratio=p/b
+    return ratio/ratio.sum()
+
+
+def accuracy(examples,queries,truth,gamma):
+    raw=[];corrected=[];baseline=distribution(examples,None,gamma)
+    for q in queries:
+        p=distribution(examples,q,gamma);raw.append(int(p.argmax()));corrected.append(int(normalized_ratio(p,baseline).argmax()))
+    return dict(raw=float(np.mean(np.array(raw)==truth)),ratio=float(np.mean(np.array(corrected)==truth)),baseline=baseline.tolist())
+
+
+def demo():
+    examples=[(-1,0),(-.7,0),(.7,1),(1,1)];queries=np.array([-1,-.5,.5,1]);truth=(queries>0).astype(int)
+    permutations=list(itertools.permutations(examples));rows=[]
+    for g in [1.0,.5,.2]:
+        values=[accuracy(e,queries,truth,g) for e in permutations]
+        rows.append(dict(gamma=g,raw_min=min(v['raw'] for v in values),raw_max=max(v['raw'] for v in values),raw_mean=float(np.mean([v['raw'] for v in values])),ratio_min=min(v['ratio'] for v in values),ratio_max=max(v['ratio'] for v in values),ratio_mean=float(np.mean([v['ratio'] for v in values]))))
+    positive_only=[(.7,1),(1,1),(.8,1),(.9,1)]
+    comparison={name:accuracy(e,queries,truth,.5) for name,e in [('balanced',examples),('positive_only',positive_only),('flipped',[(x,1-y) for x,y in examples])]}
+    return dict(examples=[list(x) for x in examples],queries=queries.tolist(),truth=truth.tolist(),order_results=rows,comparison=comparison,order_count=len(permutations),zero_shot=accuracy([],queries,truth,1.0))
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+With gamma=1, every order scores1.0 on these four queries. At gamma=0.5, raw accuracy ranges from0.5 to1.0, with mean about0.88542. Ratio correction gives1.0 for every order in that case. At gamma=0.2, corrected accuracy still ranges from0.75 to1.0: correction is not a guarantee.
+
+`comparison` holds gamma at0.5 and changes the demonstrations. The chosen balanced order has raw accuracy0.5 and corrected accuracy1.0. Four positive-only demonstrations yield0.5 after correction. Flipping all labels gives0.0 after correction. The model still depends on the input-label mapping; a bias correction cannot invent missing class evidence or repair every wrong label.
+
+One prediction costs O(k) for scalar inputs and uses two class accumulators. Exhaustive order evaluation over Q queries costs O(k! Qk); it is feasible here because k=4. For larger prompts, predeclare a sampled set of orders or a controlled ordering strategy. Charge their evaluation cost rather than reporting the best order for free.
+
+<h2 id="limitations">Interpret randomized-label results narrowly</h2>
+
+[Min and colleagues][min], sections3–4, compare gold and randomized labels across classification and multiple-choice tasks. Their default uses16 demonstrations; the largest models are evaluated on a smaller six-dataset subset. Randomizing labels often has a smaller effect than might be expected in those conditions. Their ablations also show variation across models and tasks.
+
+That evidence does not establish that correct labels never matter, that a newly invented label mapping can always be recovered, or that demonstrations are interchangeable. Our counterexample makes the issue concrete: flipped labels destroy this classifier's performance. The counterexample does not refute Min's measurements; it shows why their empirical scope must be preserved.
+
+The kernel model is permutation-invariant when gamma=1 and has only two numeric labels. A language model can respond to format, wording, semantic relationships, token frequencies and position in more complicated ways. Test new inputs, class balance, contradictory examples and domain shifts. Avoid presenting a favorable order as a universal prompt recipe.
+
+<h2 id="exercises">Change one part of the demonstration</h2>
+
+1. Why does gamma=1 remove order effects in this program?
+
+<strong>Answer:</strong> Every recency factor becomes1, so each class score is an ordinary sum over the same examples. Reordering does not change that sum, apart from floating-point roundoff.
+
+2. Compute ratio correction for p=(0.6,0.4), b=(0.8,0.2). Is it the paper's softmax distribution?
+
+<strong>Answer:</strong> Ratios are0.75 and2, so normalization gives3/11 and8/11. The maximizing class matches softmax of those ratios, but the probability values differ.
+
+3. Why does checking the best of24 orders on the final test set give a biased comparison?
+
+<strong>Answer:</strong> The test has become a selection set. Pick the ordering rule on separate development data, freeze it, and evaluate once on untouched cases. Report the cost of evaluating candidate orders.
+
+4. Do the gold/random-label results justify deliberately corrupting all labels in an unfamiliar task?
+
+<strong>Answer:</strong> No. They are results for specified models and task collections. Our flipped-label example scores0.0, demonstrating that label dependence is possible. Preserve correct examples and test the actual task.
+
+<h2 id="research">Three questions, three source locations</h2>
+
+[Brown, section2][brown], defines the evaluation settings. [Min, sections3–4][min], tests which information in demonstrations matters under stated conditions. [Zhao, section5][zhao], changes label decision scores using a content-free baseline and explicitly distinguishes that procedure from confidence calibration. Prompt-selection methodology is covered in [prompt engineering](/en/wiki/prompt-engineering/); answer voting after generation is covered in [self-consistency](/en/wiki/self-consistency/).
+
+[brown]: https://arxiv.org/pdf/2005.14165v4
+[min]: https://arxiv.org/pdf/2202.12837v1
+[zhao]: https://arxiv.org/pdf/2102.09690v1

@@ -2,6 +2,11 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "in-context-learning": ["conditional-probability", "gpt"],
+  "prompt-engineering": ["model-evaluation", "train-test-splits"],
+  "few-shot-prompting": ["in-context-learning", "conditional-probability"],
+  "structured-output": ["data-formats", "model-evaluation"],
+
   "chain-of-thought": ["next-token-prediction", "conditional-probability"],
   "self-consistency": ["chain-of-thought", "conditional-probability"],
   "tree-of-thoughts": ["beam-search", "chain-of-thought"],
@@ -667,6 +672,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["in-context-learning", "few-shot-prompting"],
+  ["in-context-learning", "instruction-tuning"],
+  ["prompt-engineering", "few-shot-prompting"],
+  ["prompt-engineering", "structured-output"],
+  ["few-shot-prompting", "self-consistency"],
+  ["structured-output", "verifiable-rewards"],
+
   ["chain-of-thought", "self-consistency"],
   ["chain-of-thought", "process-supervision"],
   ["self-consistency", "test-time-compute"],
