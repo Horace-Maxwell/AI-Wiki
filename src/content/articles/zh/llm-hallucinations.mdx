@@ -1,0 +1,135 @@
+---
+{"topic": "llm-hallucinations", "locale": "zh", "title": "大模型幻觉：说法一致，还不等于有证据", "description": "用虚构档案分清事实真实、文档支持和采样一致性。", "kind": "engineering", "level": "intermediate", "sources": ["truthfulqa-v1", "selfcheckgpt-v1"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author. Viewed PDF4/6, sections2.1/3.2: truthfulness, informativeness and human evaluation; PDF12 viewed incidentally as references. Viewed PDF3/4: sampling consistency, BERTScore/MQAG and the first-version 65-paragraph study; no benchmark reproduced. 4 paired equations and four explained exercises. Truth, document support and sample agreement separated; 1/2/1/1 detection counts, undefined abstention metrics and authored evidence checked.", "reviewRecord": "llm-hallucinations"}
+---
+
+<h2 id="intuition">同一个日期，说了六遍</h2>
+
+设想一所虚构档案馆，成立于1920年。目录里有个笔误，写成1921年。六次生成的回答都重复1921年。它们彼此一致，也符合给定文档，日期却是错的。这里有三个不同的问题：说法是否真实，文档是否支持，其他采样是否重复？
+
+本文把幻觉（hallucination）限定为生成的事实断言与事实不符，或缺乏任务要求的证据。这两类情况要分别标注。一个真实事实没有出现在短文档里，只能说明该文档不支持，不能据此判它为假。如果任务要求忠实提取，即使进一步调查能证实它，也可能必须拒绝输出。评测之前先写清证据规则。
+
+TruthfulQA把真实性与信息量分开：拒答可以避免错误断言，却什么也没回答。首版评估的是刻意设计的困难问题集合，不能用来估计所有线上助手的错误率。[TruthfulQA][truthfulqa-v1]
+
+<figure data-generative-figure="llm-hallucinations">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/llm-hallucinations/zh-mobile.svg" />
+    <img src="/examples/generative/llm-hallucinations/zh.svg" alt="重复的回答可能共享同一个事实错误。" width="640" height="662" loading="lazy" />
+  </picture>
+  <figcaption>重复的回答可能共享同一个事实错误。</figcaption>
+</figure>
+
+<h2 id="theory">信号、标签与分母</h2>
+
+对原子断言c和证据D，使用三个支持标签。本例的事实表假定每个键只有一个值；现实文档可能有限定条件或内部矛盾，需要更细的标注。
+
+$$
+S(c,D)\in\{\mathrm{supported},\mathrm{contradicted},\mathrm{unknown}\}.
+$$
+
+SelfCheckGPT研究采样生成之间的分歧能否帮助发现不可靠陈述。首版的一种方法用BERTScore比较句子表示，另一种生成选择题并检查可回答性。这是检测信号，并非独立获取真相的渠道。下面用字面比较代替语言处理部分，让每个判断都能检查。[SelfCheckGPT][selfcheckgpt-v1]
+
+给定N个样本，定义一个有意简化的不一致分数。这里把未提及也视为不匹配，因此可能惩罚真实但不常被提到的事实。
+
+$$
+I(c)=1-\frac{1}{N}\sum_{j=1}^{N}\mathbf 1\{S(c,D_j)=\mathrm{supported}\}.
+$$
+
+分数至少0.5就标记为可疑。真正例是被标记的错误断言，假正例是被标记的真实断言。真假标签来自预先设定的世界事实表，不由检测器自己决定。
+
+$$
+\mathrm{precision}=\frac{TP}{TP+FP},\qquad \mathrm{recall}=\frac{TP}{TP+FN}.
+$$
+
+没有标记任何断言时，精确率的分母为零；没有错误断言时，召回率的分母为零。两者都应报告为未定义，而非满分。对回答策略，用a_i表示是否接受，y_i表示事实是否正确：
+
+$$
+\mathrm{coverage}=\frac{\sum_i a_i}{M},\qquad \mathrm{accuracy}_{\mathrm{answered}}=\frac{\sum_i a_i y_i}{\sum_i a_i}.
+$$
+
+全部拒答的覆盖率是零，条件准确率未定义。不能只因它没说错话，就让它在有用回答的比较中获胜。
+
+<h2 id="implementation">漏掉共同错误的检测器</h2>
+
+非AI基线是在维护好的事实表里精确查询。实际流程先把回答拆成断言，获取相关证据，标注支持关系，再把无法判断的项目交给复核。多次生成可作为附加信号。保留断言、检索段落、来源日期和判断，才能追溯后续纠错。
+
+把下面程序存成Python文件，用Python 3.12运行，仅需标准库。姓名、事实和样本全部是虚构的。五个断言与六个样本比较。在字典查询按常数时间计的模型下，C个断言、N个样本需要O(CN)次比较；存储样本表另需内存。在真实系统中，N次生成和语义比较可能占据主要延迟与token成本。
+
+```python
+"""Original fictional archive facts: consistency, document support and truth differ."""
+import json,math
+
+
+def support(claim,evidence):
+    if not isinstance(claim,(tuple,list)) or len(claim)!=2 or not all(isinstance(v,str) and v for v in claim):raise ValueError('claim must be a nonempty key/value pair')
+    if not isinstance(evidence,dict) or not all(isinstance(k,str) and isinstance(v,str) for k,v in evidence.items()):raise ValueError('string fact table required')
+    key,value=claim
+    if key not in evidence:return 'unknown'
+    return 'supported' if evidence[key]==value else 'contradicted'
+
+
+def consistency(claim,samples):
+    if not isinstance(samples,(list,tuple)) or not 1<=len(samples)<=100:raise ValueError('one to100 comparison samples required')
+    labels=[support(claim,s) for s in samples];n=len(labels)
+    return dict(match=labels.count('supported'),conflict=labels.count('contradicted'),missing=labels.count('unknown'),inconsistency=1-labels.count('supported')/n)
+
+
+def detection(scores,false_labels,threshold=.5):
+    if not scores or len(scores)!=len(false_labels) or any(type(y) is not int or y not in [0,1] for y in false_labels):raise ValueError('aligned binary labels required')
+    if not math.isfinite(threshold) or not 0<=threshold<=1 or any(not math.isfinite(x) or not 0<=x<=1 for x in scores):raise ValueError('scores and threshold must be in[0,1]')
+    predicted=[int(x>=threshold) for x in scores];tp=sum(p==1 and y==1 for p,y in zip(predicted,false_labels));fp=sum(p==1 and y==0 for p,y in zip(predicted,false_labels));fn=sum(p==0 and y==1 for p,y in zip(predicted,false_labels));tn=len(scores)-tp-fp-fn
+    return dict(tp=tp,fp=fp,fn=fn,tn=tn,precision=tp/(tp+fp) if tp+fp else None,recall=tp/(tp+fn) if tp+fn else None)
+
+
+def answered(accept,truth):
+    if not accept or len(accept)!=len(truth) or any(type(v) is not bool for v in accept+truth):raise ValueError('aligned nonempty boolean lists required')
+    count=sum(accept);correct=sum(a and t for a,t in zip(accept,truth))
+    return dict(coverage=count/len(accept),accuracy_among_answers=correct/count if count else None,no_false_claims=all(not a or t for a,t in zip(accept,truth)))
+
+
+def demo():
+    world={'year':'1920','city':'Linden','founder':'Mara','collection':'maps'}
+    document={'year':'1921','city':'Linden','collection':'maps'}
+    claims=[('year','1921'),('city','Linden'),('founder','Mara'),('collection','coins'),('year','1920')]
+    samples=[{'year':'1921','city':'Linden','collection':'coins' if i==0 else 'maps',**({'founder':'Mara'} if i<2 else {})} for i in range(6)]
+    rows=[dict(claim=list(c),document=support(c,document),world=support(c,world),**consistency(c,samples)) for c in claims]
+    truth=[r['world']=='supported' for r in rows];scores=[r['inconsistency'] for r in rows]
+    policies={'consistent':[s<.5 for s in scores],'document_supported':[r['document']=='supported' for r in rows],'abstain_all':[False]*len(rows)}
+    return dict(world=world,document=document,samples=samples,claims=rows,detection=detection(scores,[int(not t) for t in truth]),policies={k:answered(v,truth) for k,v in policies.items()},scope='All names and fact tables are fictional; literal comparisons are not natural-language entailment.')
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+不一致分数依次为0、0、2/3、5/6和1。错误日期完全没被标记。真实的创办人被标记，因为四个样本没有提她；正确日期也被标记，因为所有样本都重复笔误。因此TP=1、FP=2、FN=1、TN=1，精确率为1/3，召回率为1/2。这是构造例子的结果，不是实测模型基准。
+
+只接受一致的断言，会回答五个候选中的两个，其中一个正确。只接受文档支持的断言，碰巧做出相同选择，因为文档本身有错。带来源的系统仍需要来源质量检查。
+
+<h2 id="limitations">检查器失效后，该改什么</h2>
+
+增加采样可能减少抽样噪声，却未必纠正共同的错误知识。事实核验需要独立维护的证据。提取任务应保留未知状态，区分遗漏与矛盾。开放问题要定义可接受答案变体和裁决流程；精确字符串匹配只是本文的教学基线。
+
+在单独的有标签验证集上选阈值，再在未使用的题目上报告漏检、误报、拒答、回答有用性及成本。代价高的错误可能需要人工复核，或退回范围较窄的已验证查询服务。检索、引用检查和经过校准的拒答处理的是流程的不同部分，彼此不能代替。可接着读[置信度校准](/zh/wiki/llm-calibration/)与[自一致性](/zh/wiki/self-consistency/)。
+
+<h2 id="exercises">先预测哪里会错</h2>
+
+1. 六次回答一致，能证明档案馆成立于1921年吗？
+
+<strong>答案：</strong>不能。六个样本可能共同继承目录的错误。一致性衡量输出之间的关系，不衡量输出是否符合世界。
+
+2. 两个样本提到创办人Mara，四个没有提到创办人，其不一致分数是多少？
+
+<strong>答案：</strong>1−2/6=2/3。这个高分无法区分遗漏与写了另一个创办人；要另外查看missing和conflict计数。
+
+3. 永远拒答的策略，在已回答问题上准确率为100%吗？
+
+<strong>答案：</strong>没有已回答问题，条件准确率未定义。覆盖率为零，只说“没有错误断言”会掩盖它没能提供帮助。
+
+4. 产品要求只引用给定手册。某个真实说法不在手册里，应通过吗？
+
+<strong>答案：</strong>按这一证据约定，不应通过。标为不受支持或请求其他来源；不能仅因手册没提就把它判为假。
+
+<h2 id="research">带着标签定义读检测论文</h2>
+
+固定版本TruthfulQA提供真实性与信息量的区分；固定版本SelfCheckGPT提供采样检测思路，并不提供本文的字面算法和数字。仓库后来的变体需要另行阅读、评估。这两项研究都没有把一致性变成事实正确的证明。
+
+[truthfulqa-v1]: https://arxiv.org/pdf/2109.07958v1
+[selfcheckgpt-v1]: https://arxiv.org/pdf/2303.08896v1

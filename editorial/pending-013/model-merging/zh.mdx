@@ -1,0 +1,144 @@
+---
+{"topic": "model-merging", "locale": "zh", "title": "模型合并：平均权重之前，先对齐坐标", "description": "用平均破坏两个等价网络，再检查任务向量和TIES。", "kind": "concept", "level": "advanced", "sources": ["model-soups-v1", "task-arithmetic-v1", "ties-merging-v1"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author. Viewed PDF3: shared pretrained initialization, uniform/greedy/learned soups and validation-based selection. Viewed PDF2: task vectors relative to a common initialization; validation scale and empirical scope. Viewed PDF5: trim, sign of summed updates and disjoint mean; preserve original v1 title. 5 paired equations and four explained exercises. Permutation collapse, independent quadratic identity, TIES magnitude sign election, nonzero denominator, ties and zero-sum convention checked.", "reviewRecord": "model-merging"}
+---
+
+<h2 id="intuition">两个正确网络，平均后变成零</h2>
+
+一个双单元网络计算ReLU(x)+ReLU(−x)，结果是|x|。另一个把隐藏单元交换位置，计算的函数完全相同。现在逐坐标平均隐藏权重，两个权重都会变成零。合并网络对任何输入都输出零。如果平均的是预测输出，原来的|x|却会保留。
+
+这个原创反例说明，模型合并需要相容的参数坐标。架构相同、行为相同还不够。共用初始化有助于保留对应关系，但不能保证所有微调方向都能无损组合。Model soups研究从同一个预训练模型微调后进行权重平均，也包括根据验证集选模型。其推理成本主张针对合并后的单模型，不包括生成所有候选的成本。[Model soups][model-soups-v1]
+
+<figure data-generative-figure="model-merging">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/model-merging/zh-mobile.svg" />
+    <img src="/examples/generative/model-merging/zh.svg" alt="隐藏单元置换就可能破坏直接参数平均。" width="640" height="756.0" loading="lazy" />
+  </picture>
+  <figcaption>隐藏单元置换就可能破坏直接参数平均。</figcaption>
+</figure>
+
+<h2 id="theory">从权重到任务差分</h2>
+
+当混合权重非负且和为一时，参数平均与输出集成仍是两种操作。非线性模型通常不能与平均运算交换：
+
+$$
+f_{\sum_i\alpha_i\theta_i}(x)\ne\sum_i\alpha_i f_{\theta_i}(x),\qquad \alpha_i\geq0,\quad\sum_i\alpha_i=1.
+$$
+
+如果模型共用基座参数theta_0，可以把任务向量定义为微调参数与基座的差。任务算术用选定比例组合这些差分；是否产生有用行为要靠评估，不能从“算术”这个名字推出来。[任务算术][task-arithmetic-v1]
+
+$$
+\tau_i=\theta_i-\theta_0,\qquad \theta_{\mathrm{new}}=\theta_0+\lambda\sum_i w_i\tau_i.
+$$
+
+不同任务可能把同一坐标往相反方向推。TIES先裁掉小更新，根据保留更新的和选择符号，再只平均与该符号一致的非零更新。本文实现对每个任务保留绝对值最大的ceil(rD)个坐标，r是保留比例，D是维数；绝对值相同时按坐标顺序选择，使有限例子确定可复现。[TIES v1][ties-merging-v1]
+
+$$
+\widehat\tau_i=\operatorname{Trim}_r(\tau_i),\qquad \gamma_j=\operatorname{sign}\!\left(\sum_i\widehat\tau_{ij}\right).
+$$
+
+A_j为该坐标上保留值非零、且符号与选定符号一致的任务索引。平均这些值，集合为空时取零。本文约定总和为零时选零符号，不接受任何非零更新。
+
+$$
+A_j=\{i:\widehat\tau_{ij}\ne0,\ \operatorname{sign}(\widehat\tau_{ij})=\gamma_j\},\qquad
+\delta_j=\begin{cases}|A_j|^{-1}\sum_{i\in A_j}\widehat\tau_{ij},&|A_j|>0,\\0,&|A_j|=0.\end{cases}
+$$
+
+最终更新为lambda乘delta。符号选择受幅度影响：3、−1、−1选正号，尽管三个符号中有两个为负。如果把裁掉的零也算进均值分母，就实现了另一种算法。
+
+这一流程不保证最小化所有下游损失。设原创目标向量为t_i，对任务和坐标平均平方距离，其均值记为bar t。展开平方后，中心化交叉项相消：
+
+$$
+\frac1K\sum_i\|w-t_i\|^2=\frac1K\sum_i\|\overline t-t_i\|^2+\|w-\overline t\|^2.
+$$
+
+所以在这个特定二次目标下，均匀平均已经最优。TIES可能对别的目标有用，却不能据此改善这个目标。合并规则与评测目标是两个选择。
+
+<h2 id="implementation">先检查对齐，再检查目标</h2>
+
+使用Python 3.12和NumPy 1.26.4运行。第一个实验检查−2到2之间九个标量输入；第二个使用明确列出的三个六维任务向量，保留比例50%，缩放为一。向量是自行构造的，不是下载的模型checkpoint。
+
+```python
+"""Parameter alignment and signed task-vector merging in original finite models."""
+import json,math
+import numpy as np
+
+
+def relu_model(x,hidden,output):
+    x=np.asarray(x,dtype=float);hidden=np.asarray(hidden,dtype=float);output=np.asarray(output,dtype=float)
+    if x.ndim!=1 or hidden.shape!=(2,) or output.shape!=(2,) or not all(np.isfinite(v).all() for v in [x,hidden,output]):raise ValueError('finite scalar inputs and two hidden units required')
+    return np.maximum(x[:,None]*hidden[None,:],0)@output
+
+
+def trim(vectors,keep):
+    d=np.asarray(vectors,dtype=float)
+    if d.ndim!=2 or not d.size or d.shape[0]>20 or d.shape[1]>100 or not np.isfinite(d).all():raise ValueError('bounded nonempty task-vector matrix required')
+    if isinstance(keep,bool) or not math.isfinite(keep) or not 0<=keep<=1:raise ValueError('keep fraction in[0,1] required')
+    out=np.zeros_like(d);count=math.ceil(keep*d.shape[1])
+    if count:
+        for i,row in enumerate(d):
+            chosen=np.argsort(-np.abs(row),kind='stable')[:count];out[i,chosen]=row[chosen]
+    return out
+
+
+def ties(vectors,keep=.5,scale=1.0):
+    if isinstance(scale,bool) or not math.isfinite(scale) or not 0<=scale<=2:raise ValueError('scale in[0,2] required')
+    d=trim(vectors,keep);sign=np.sign(d.sum(axis=0));aligned=(np.sign(d)==sign[None,:])&(d!=0)
+    counts=aligned.sum(axis=0);summed=np.where(aligned,d,0).sum(axis=0)
+    mean=np.divide(summed,counts,out=np.zeros_like(summed),where=counts>0)
+    return dict(trimmed=d.tolist(),elected_sign=sign.tolist(),matching_counts=counts.tolist(),delta=(scale*mean).tolist())
+
+
+def average_task_loss(weight,targets):
+    w=np.asarray(weight,dtype=float);t=np.asarray(targets,dtype=float)
+    if t.ndim!=2 or not t.size or w.shape!=(t.shape[1],) or not np.isfinite(w).all() or not np.isfinite(t).all():raise ValueError('finite vector and aligned target matrix required')
+    return float(np.mean((t-w)**2))
+
+
+def demo():
+    x=np.linspace(-2,2,9);ha=np.array([1.,-1.]);hb=ha[::-1];out=np.ones(2)
+    ya=relu_model(x,ha,out);yb=relu_model(x,hb,out)
+    naive=relu_model(x,(ha+hb)/2,out);aligned=relu_model(x,(ha+hb[::-1])/2,out)
+    vectors=np.array([[.8,.1,-.5,0,.7,-.2],[.7,-.6,-.4,.2,-.6,.1],[-.1,-.5,-.2,.1,.5,-.9]])
+    mean=vectors.mean(axis=0);merged=ties(vectors);delta=np.array(merged['delta'])
+    return dict(x=x.tolist(),model_a=ya.tolist(),model_b=yb.tolist(),output_ensemble=((ya+yb)/2).tolist(),naive_parameter_mean=naive.tolist(),aligned_parameter_mean=aligned.tolist(),naive_mse=float(np.mean((naive-ya)**2)),aligned_mse=float(np.mean((aligned-ya)**2)),task_vectors=vectors.tolist(),uniform_delta=mean.tolist(),ties=merged,quadratic_losses=dict(uniform=average_task_loss(mean,vectors),ties=average_task_loss(delta,vectors)),scale_curve=[dict(scale=float(s),loss=average_task_loss(ties(vectors,scale=s)['delta'],vectors)) for s in np.linspace(0,2,9)],scope='Two-unit ReLU identity and three authored vector targets; not pretrained LLM checkpoints or benchmark results.')
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+两个原网络及其输出集成都等于|x|。直接平均参数，在九个输入上的均方误差为5/3；先恢复已知置换再平均，误差为零。置换由我们提供，程序并没有解决一般神经元对齐问题。
+
+TIES得到更新[0.75,−0.55,−0.5,0,0.6,−0.9]。相对三个目标的平均坐标平方损失约为0.236389，均匀平均则为0.130370。缩放曲线保留同样的更新、改变lambda；它是对原创目标的诊断，不是留出验证集表现。
+
+K个D维任务向量按幅度排序需O(KD log D)，选符号与平均需O(KD)。实现存储O(KD)个值。合并后推理只用一个参数数组；输出集成通常要运行多个模型，但合并也仍需获取、加载和检查来源权重。
+
+<h2 id="limitations">有用的合并需要验证方案</h2>
+
+实际基线可设为：在事先声明的任务混合上表现最好的单模型。将其与均匀平均、候选筛选方法及拟议合并比较。Model soups的贪心过程按验证表现排序，加入候选后验证分提高才接受；最终评估仍需未使用的数据。反复挑选保留比例、缩放和任务权重也在消耗验证信息。[筛选流程][model-soups-v1]
+
+合并语言模型前，应核对基座checkpoint身份、参数名称、架构、tokenizer行为，以及适配器到权重的转换。张量形状相同不足以证明相容。报告每项任务的退步、基座能力保留、内存和延迟；总体均值可能藏起丢失的任务。如果合并失败，可以保留独立模型并路由，或在成本允许时集成输出。蒸馏是另一条路线，但需要训练和自己的目标。参见[大模型蒸馏](/zh/wiki/llm-distillation/)。
+
+<h2 id="exercises">预测合并后的行为</h2>
+
+1. 为什么交换隐藏单元不改变网络，却会破坏直接平均？
+
+<strong>答案：</strong>两个ReLU贡献之和不受置换影响；逐坐标平均却把相反权重配在一起，得到两个零单元。
+
+2. 保留更新为3、−1、−1时，哪个符号获胜，同向均值是多少？
+
+<strong>答案：</strong>总和为1，正号获胜。只有3同向，所以均值为3；这不是多数票。
+
+3. 某坐标保留更新为2和−2时会怎样？
+
+<strong>答案：</strong>总和与选定符号都是零。按本文约定，没有非零更新符合，合并坐标为零，不对空计数做除法。
+
+4. 合并提高加权平均分，却损害一项关键任务，总分足够支持上线吗？
+
+<strong>答案：</strong>不够。应应用该任务的最低验收约束，检查具体案例。修改筛选或保留独立模型，不能看过结果后换报告混合比例来掩盖退步。
+
+<h2 id="research">三类不同的合并问题</h2>
+
+Model soups研究相关微调模型何时能做权重平均；任务算术使用相对共同基座的差分；TIES处理这些更新之间的干扰。有限ReLU反例和二次损失比较都是原创教学实验，既没有复现，也没有推翻论文报告的基准结果。
+
+[model-soups-v1]: https://arxiv.org/pdf/2203.05482v1
+[task-arithmetic-v1]: https://arxiv.org/pdf/2212.04089v1
+[ties-merging-v1]: https://arxiv.org/pdf/2306.01708v1

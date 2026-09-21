@@ -2,6 +2,13 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "llm-hallucinations": ["gpt", "model-evaluation"],
+  "llm-calibration": ["conditional-probability", "model-evaluation"],
+  "llm-distillation": ["kl-divergence", "gradient-descent"],
+  "model-merging": ["forward-pass", "gradient-descent"],
+  "reasoning-evaluation": ["model-evaluation", "chain-of-thought"],
+  "llm-limitations": ["conditional-probability", "entropy"],
+
   "in-context-learning": ["conditional-probability", "gpt"],
   "prompt-engineering": ["model-evaluation", "train-test-splits"],
   "few-shot-prompting": ["in-context-learning", "conditional-probability"],
@@ -672,6 +679,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["llm-hallucinations", "llm-calibration"],
+  ["llm-hallucinations", "self-consistency"],
+  ["llm-calibration", "sampling-temperature"],
+  ["llm-distillation", "self-distillation"],
+  ["llm-distillation", "llm-calibration"],
+  ["model-merging", "lora"],
+  ["model-merging", "llm-distillation"],
+  ["reasoning-evaluation", "verifiable-rewards"],
+  ["reasoning-evaluation", "llm-limitations"],
+  ["llm-limitations", "context-windows"],
+
   ["in-context-learning", "few-shot-prompting"],
   ["in-context-learning", "instruction-tuning"],
   ["prompt-engineering", "few-shot-prompting"],

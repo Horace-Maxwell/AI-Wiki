@@ -1,0 +1,170 @@
+---
+{"topic": "llm-calibration", "locale": "zh", "title": "大模型校准：80%的把握，到底指什么？", "description": "在校准集拟合答案置信度温度，检查排序、分箱与分布变化。", "kind": "engineering", "level": "intermediate", "sources": ["know-what-know-v1", "verbal-calibration-v1"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author. Viewed PDF10/11/13/14: P(True), P(IK), temperature and task/format dependence. Viewed PDF2/3: verbal confidence, label probes and inverse temperature; v1 ECE uses squared bin error, unlike our explicitly named L1 ECE. 6 paired equations and four explained exercises. Binary answer event, convex inverse-temperature fitting, endpoints, stable ranking, bin cancellation and distribution shift checked; explicit L1 ECE differs from cited squared convention.", "reviewRecord": "llm-calibration"}
+---
+
+<h2 id="intuition">“八成把握”指什么？</h2>
+
+助手给出一百个答案，每次都说“80%置信度”，结果只有五十个正确。那么在这一组上，它的置信度校准得不好。但这还不能说明回答是否有用、模型能否把容易错的答案排在后面，或换个任务后差距是否相同。校准问的是：针对明确的事件，报告概率是否符合观测频率？
+
+先定义事件：某个候选答案按固定评分规则是否正确。一个token的概率是特定下一token出现的概率，并不自动等于整个答案事实正确的概率。同义表达、答案长度和评分规则都会影响判断。非AI起点可以是报告相近留出题目的实测正确频率及样本数，而不是给每个答案凭空附一个置信度。
+
+Kadavath等人区分了评价具体候选答案的P(True)，以及估计模型能否回答问题的P(IK)。结果依赖任务、格式和训练条件。这些是操作性测量，不能用来证明模型具有有意识的自我认识。[研究][know-what-know-v1]
+
+<figure data-generative-figure="llm-calibration">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/llm-calibration/zh-mobile.svg" />
+    <img src="/examples/generative/llm-calibration/zh.svg" alt="温度改变置信度刻度，保留精确排序。" width="640" height="522" loading="lazy" />
+  </picture>
+  <figcaption>温度改变置信度刻度，保留精确排序。</figcaption>
+</figure>
+
+<h2 id="theory">改变概率刻度，不改变次序</h2>
+
+令Y为答案正确与否的二元标签，P为报告概率。在评估分布上，理想校准满足：
+
+$$
+\Pr(Y=1\mid P=p)=p.
+$$
+
+有限样本不能在每个实数概率处证明这个等式。可以分组统计，或拟合受约束的校准模型。对严格介于零与一之间的概率，先转为对数几率：
+
+$$
+z_i=\log\frac{p_i}{1-p_i}.
+$$
+
+温度缩放用正的逆温度beta乘以这些固定对数几率。程序只在校准集上拟合beta，限定在[0.05,10]内。这是针对二元答案正确事件的模型，并非改变生成器的token采样温度。
+
+$$
+q_i=\sigma(\beta z_i),\qquad \sigma(u)=\frac{1}{1+e^{-u}},\qquad T=1/\beta.
+$$
+
+拟合时最小化平均负对数似然。使用自然对数，因此单位为每个答案的nat：
+
+$$
+L(\beta)=-\frac{1}{n}\sum_i\left[y_i\log q_i+(1-y_i)\log(1-q_i)\right].
+$$
+
+利用sigmoid的导数求导。二阶导数非负，说明这是一个一维凸问题。二分法寻找一阶导数的零点；若无约束最优点在限定区间外，就选边界。
+
+$$
+L'(\beta)=\frac1n\sum_i(q_i-y_i)z_i,\qquad L''(\beta)=\frac1n\sum_i q_i(1-q_i)z_i^2\geq0.
+$$
+
+另外报告Brier分数和分箱绝对校准误差。B表示非空的等宽概率箱，其中置信度与准确率都取样本均值。
+
+$$
+\mathrm{Brier}=\frac1n\sum_i(q_i-y_i)^2,\qquad \mathrm{ECE}_{L1}=\sum_B\frac{|B|}{n}\left|\overline q_B-\overline y_B\right|.
+$$
+
+这里明确命名的L1 ECE，与Tian等人论文首版印出的分箱平方误差约定不同。那项工作在特定模型和问答集合上研究语言表达的置信度、标签探测与温度缩放。模型说“80%”，只是一个待评估的输入，并非校准保证。[研究][verbal-calibration-v1]
+
+<h2 id="implementation">拟合一次，再检查另外两个人群</h2>
+
+使用Python 3.12和NumPy 1.26.4运行程序。它构造四个置信度组，每组一百个答案。校准组正确数为54、61、71、86；未用于拟合的测试组为52、63、70、84；分布变化后的组为30、40、50、60。这些标签是人为设计的测试数据，并非随机抽样或语言模型实测，不需要随机种子。
+
+```python
+"""Answer-correctness calibration on authored confidence groups; no model inference."""
+import json,math
+import numpy as np
+
+
+def checked(scores,labels,strict=True):
+    p=np.asarray(scores,dtype=float);y=np.asarray(labels,dtype=float)
+    if p.ndim!=1 or not len(p) or p.shape!=y.shape or not np.isfinite(p).all() or (np.any((p<=0)|(p>=1)) if strict else np.any((p<0)|(p>1))) or not np.isin(y,[0,1]).all():raise ValueError('aligned probabilities, binary labels, and the declared endpoint domain required')
+    return p,y
+
+
+def scale(scores,beta):
+    p,_=checked(scores,np.zeros(len(scores)))
+    if isinstance(beta,bool) or not math.isfinite(beta) or not .05<=beta<=10:raise ValueError('inverse temperature in[.05,10] required')
+    z=beta*(np.log(p)-np.log1p(-p))
+    # Clip only the exponent argument; all declared confidence profiles are far from this bound.
+    return 1/(1+np.exp(-np.clip(z,-700,700)))
+
+
+def fit(scores,labels):
+    p,y=checked(scores,labels);z=np.log(p)-np.log1p(-p);lo,hi=.05,10.
+    def grad(beta):return float(np.mean((scale(p,beta)-y)*z))
+    if grad(lo)>=0:return lo
+    if grad(hi)<=0:return hi
+    for _ in range(80):
+        mid=(lo+hi)/2
+        if grad(mid)>0:hi=mid
+        else:lo=mid
+    return (lo+hi)/2
+
+
+def metrics(scores,labels,bins=5):
+    p,y=checked(scores,labels,strict=False)
+    if type(bins) is not int or not 1<=bins<=100:raise ValueError('bin count1..100 required')
+    indices=np.minimum((p*bins).astype(int),bins-1);rows=[];ece=0.
+    for i in range(bins):
+        keep=indices==i;n=int(keep.sum())
+        if n:
+            conf=float(p[keep].mean());acc=float(y[keep].mean());ece+=n/len(p)*abs(conf-acc);rows.append(dict(bin=i,count=n,confidence=conf,accuracy=acc))
+    with np.errstate(divide='ignore'):
+        losses=np.where(y==1,-np.log(p),-np.log1p(-p))
+    return dict(nll=float(np.mean(losses)),brier=float(np.mean((p-y)**2)),ece_l1=float(ece),bins=rows)
+
+
+def selective(scores,labels,fraction):
+    p,y=checked(scores,labels,strict=False)
+    if not math.isfinite(fraction) or not 0<fraction<=1:raise ValueError('coverage fraction in(0,1] required')
+    n=max(1,math.ceil(len(p)*fraction));idx=np.argsort(-p,kind='stable')[:n]
+    return dict(coverage=n/len(p),accuracy=float(y[idx].mean()),indices=idx.tolist())
+
+
+def profile(correct_counts):
+    if len(correct_counts)!=4 or any(type(n) is not int or not 0<=n<=100 for n in correct_counts):raise ValueError('four counts0..100 required')
+    p=np.repeat([.6,.75,.9,.99],100);y=np.concatenate([np.r_[np.ones(n),np.zeros(100-n)] for n in correct_counts])
+    return p,y
+
+
+def demo():
+    p,train=profile([54,61,71,86]);_,test=profile([52,63,70,84]);_,shift=profile([30,40,50,60]);beta=fit(p,train);q=scale(p,beta)
+    rows={}
+    for name,y in [('calibration',train),('test',test),('shift',shift)]:rows[name]=dict(raw=metrics(p,y),scaled=metrics(q,y))
+    fractions=[.25,.5,.75,1.0];curves=[]
+    for f in fractions:
+        a=selective(p,test,f);b=selective(q,test,f);assert a['indices']==b['indices'];curves.append(dict(coverage=a['coverage'],raw_accuracy=a['accuracy'],scaled_accuracy=b['accuracy']))
+    return dict(beta=beta,temperature=1/beta,raw_confidences=[.6,.75,.9,.99],scaled_confidences=scale([.6,.75,.9,.99],beta).tolist(),metrics=rows,risk_coverage=curves,bin_sensitivity={str(n):metrics(q,test,n)['ece_l1'] for n in [1,5,10,20]},cases_per_split=400)
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+拟合beta约为0.399184，对应T=2.505109。它把0.6、0.75、0.9、0.99映射到约0.5404、0.6079、0.7062、0.8623。测试NLL从0.727354降到0.601449；五箱L1 ECE从0.1375降到0.014629。同一组校准后的分数，在变化后的人群上ECE约为0.229196。一个人群上学到的校准关系，换到另一个人群可能不合适。
+
+正温度缩放在精确算术下严格递增。因此，选置信度最高的四分之一，仍然选中相同样本，选择性准确率不变。概率数值变好，未必代表错误排序变好。有限精度饱和可能制造平局；程序使用稳定排序，演示数值远离饱和区域。
+
+n个样本、J次二分迭代的拟合成本为O(Jn)算术操作、O(n)工作内存；这里J=80。选择性准确率曲线中的排序需要O(n log n)。指标允许概率为零或一：确定且正确的预测NLL为零，确定且错误的预测NLL为无穷。拟合仍要求概率在开区间内，以便定义对数几率。
+
+<h2 id="limitations">一个好均值可以藏起两个坏分组</h2>
+
+ECE受分箱和样本量影响。概率0.2、0.8配标签1、0时，一个箱的ECE是零，因为两个均值都是0.5；分成两个箱，ECE却为0.8。应同时报告箱定义、样本数、可靠性图，以及NLL或Brier这样的适当评分规则。某些子群和错误代价可能比总体数字更关键。
+
+部署研究应固定生成与评分流程，分开校准集和最终评估集，不使用测试标签拟合，再检查同分布及变化后的任务。答案提取或评分失败要单独记录。拒答阈值应考虑答错和拒答的代价，不能只追求最小ECE。温度不能修好错误答案，也不能补入缺失知识。参见[幻觉检测](/zh/wiki/llm-hallucinations/)。
+
+<h2 id="exercises">概率、排序和范围</h2>
+
+1. 第一个答案token的概率，就是整个答案真实的已校准概率吗？
+
+<strong>答案：</strong>按定义不是。两者事件不同；整个答案的正确性需要明确评分规则，并通过实证评估。
+
+2. 概率0.2、0.8，标签0、1，Brier分数和NLL各是多少？
+
+<strong>答案：</strong>每项平方误差为0.04，因此Brier为0.04。每项正确标签概率都是0.8，所以平均NLL为−log(0.8)，约0.223144 nat。
+
+3. 为什么温度能改善NLL，却不改变25%覆盖率下的准确率？
+
+<strong>答案：</strong>它改变概率数值，但在正温度与精确算术下保留排序。最高四分之一还是同样的答案，其正确标签并没有改变。
+
+4. 某校准器适用于简短事实题，可以不检查就把拒答阈值用于长技术证明吗？
+
+<strong>答案：</strong>不可以。正确事件、分数分布和错误代价可能不同。应获取有标签的目标题并评估迁移；必要时在单独的目标校准集上重新拟合。
+
+<h2 id="research">置信度研究到底说明什么</h2>
+
+所引研究促使我们明确：置信度如何取得，又预测哪个事件。本文有限实验独立实现了二元温度拟合，没有复现两篇论文的模型运行。评估时，应把概率变换、置信度提问方式和正确性判定器作为三个不同环节。
+
+[know-what-know-v1]: https://arxiv.org/pdf/2207.05221v1
+[verbal-calibration-v1]: https://arxiv.org/pdf/2305.14975v1

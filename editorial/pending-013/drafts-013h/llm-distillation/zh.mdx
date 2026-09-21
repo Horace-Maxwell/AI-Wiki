@@ -1,0 +1,149 @@
+---
+{"topic": "llm-distillation", "locale": "zh", "title": "大模型蒸馏：小学生能保留哪些行为？", "description": "在明确的学生容量约束下，对比精确的序列正向与反向KL。", "kind": "concept", "level": "advanced", "sources": ["distilling-knowledge-2015-v1", "minillm-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">记不住第一个token的学生</h2>
+
+设想一种只有两个token长的虚构语言，序列为00、01、10、11。教师给它们的概率依次是0.49、0.01、0.01、0.49，明显偏好两个位置相同。现在限制学生：两个位置独立，都以同一个概率p生成1。不论p取什么值，都表达不了“先任选一个token，再复制它”。比较训练损失前，先看见这个缺失的依赖关系。
+
+知识蒸馏（knowledge distillation）利用教师提供的信息训练学生。对于语言模型，信息可以是生成答案，也可以是下一token的概率分布。生成答案训练不一定需要教师logits，却会丢掉没采样到的备选结果。分布匹配能提供更丰富的目标，但需要访问概率，通常还要求token事件相容。两种做法都不会把教师错误变成事实。
+
+Hinton等人讨论了温度软化目标及硬、软目标混合损失。改变温度时，软目标梯度项乘以T²，补偿其在大温度下的缩放。这提供了一个训练技巧，并没有证明每个小模型都能完整保留教师。[蒸馏论文][distilling-knowledge-2015-v1]
+
+<figure data-generative-figure="llm-distillation">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/llm-distillation/zh-mobile.svg" />
+    <img src="/examples/generative/llm-distillation/zh.svg" alt="KL方向改变受限学生选择的近似。" width="640" height="532.0" loading="lazy" />
+  </picture>
+  <figcaption>KL方向改变受限学生选择的近似。</figcaption>
+</figure>
+
+<h2 id="theory">从哪个方向逼近，会改变结果</h2>
+
+对含两个比特、其中有k个1的序列s，受限学生的分布是：
+
+$$
+p=\sigma(\theta),\qquad q_\theta(s)=p^k(1-p)^{2-k},\qquad k=s_1+s_2.
+$$
+
+把教师分布记为P。正向KL在教师分布下取期望，反向KL在学生分布下取期望。本实验四种序列概率都为正，两者均有限。
+
+$$
+D_{\mathrm{F}}=\sum_s P(s)\log\frac{P(s)}{q_\theta(s)},\qquad D_{\mathrm{R}}=\sum_s q_\theta(s)\log\frac{q_\theta(s)}{P(s)}.
+$$
+
+序列的score在这里指对数概率的导数。对两个伯努利因子求导，得到：
+
+$$
+\frac{\partial\log q_\theta(s)}{\partial\theta}=k-2p.
+$$
+
+教师每个序列中1的期望数量为一。因此正向KL的梯度是2p−1，在p=0.5时最小。对反向KL，要同时对权重与对数项求导；额外常数项因总概率的导数为零而消失：
+
+$$
+\frac{\partial D_{\mathrm{F}}}{\partial\theta}=2p-1,\qquad \frac{\partial D_{\mathrm{R}}}{\partial\theta}=\sum_s q_\theta(s)\log\frac{q_\theta(s)}{P(s)}(k-2p).
+$$
+
+由此能看出取舍。正向KL要覆盖教师的两种常见序列，但独立学生因此把一半概率放到不匹配的序列上。反向KL会惩罚学生在教师低概率位置分配的质量，可能偏向其中一个匹配模式，却忽略另一个。“寻找模式”描述的是这个例子的几何性质，不代表答案质量普遍提高。
+
+真实自回归学生的序列概率按前缀分解：
+
+$$
+q_\theta(s\mid x)=\prod_{t=1}^{L}q_\theta(s_t\mid x,s_{<t}).
+$$
+
+词表大小V、固定长度L时，共有V^L种序列，通常无法完整枚举；如何采样前缀、如何估计梯度，也成为方法的一部分。Gu等人的MiniLLM首版使用反向KL以及相应采样和优化机制。本文四状态计算只隔离KL方向，并未实现那套大模型训练流程。[MiniLLM v1][minillm-v1]
+
+教师的依赖关系可以从条件概率直接看出来：
+
+$$
+P(s_1=1)=0.5,\qquad P(s_2=1\mid s_1=0)=0.02,\qquad P(s_2=1\mid s_1=1)=0.98.
+$$
+
+有足够条件参数的自回归学生可以精确表示这个教师。困难来自我们限定的共享独立伯努利模型族，不是因为序列字母表很小。
+
+<h2 id="implementation">四个状态，两种损失，三类结果</h2>
+
+使用Python 3.12和NumPy 1.26.4。程序计算精确求和，以0.2学习率执行2,000步投影梯度更新。正向KL从theta=2开始；反向KL分别从−2、2、0开始。投影到[−12,12]使数值搜索有界。不使用采样数据，也没有随机初始化。
+
+```python
+"""Exact sequence KL for an under-capacity two-token student; not MiniLLM training."""
+import itertools,json,math
+import numpy as np
+
+STATES=np.array(list(itertools.product([0,1],repeat=2)))
+TEACHER=np.array([.49,.01,.01,.49])
+
+
+def distribution(theta):
+    if isinstance(theta,bool) or not np.isscalar(theta) or not math.isfinite(theta) or abs(theta)>20:raise ValueError('finite scalar logit in[-20,20] required')
+    p=1/(1+math.exp(-theta));ones=STATES.sum(axis=1);q=p**ones*(1-p)**(2-ones)
+    return p,q
+
+
+def objective(theta,direction,teacher=TEACHER):
+    teacher=np.asarray(teacher,dtype=float)
+    if teacher.shape!=(4,) or not np.isfinite(teacher).all() or np.any(teacher<=0) or not np.isclose(teacher.sum(),1):raise ValueError('positive normalized four-sequence teacher required')
+    p,q=distribution(theta);score=STATES.sum(axis=1)-2*p
+    if direction=='forward':return float(teacher@np.log(teacher/q)),float(-teacher@score)
+    if direction=='reverse':
+        ratio=np.log(q/teacher);return float(q@ratio),float((q*ratio)@score)
+    raise ValueError('direction must be forward or reverse')
+
+
+def train(direction,start,steps=2000,rate=.2):
+    distribution(start)
+    if type(steps) is not int or not 1<=steps<=10000 or not math.isfinite(rate) or not 0<rate<=1:raise ValueError('bounded steps and learning rate required')
+    theta=float(start);history=[]
+    for i in range(steps):
+        loss,grad=objective(theta,direction)
+        if i%100==0:history.append(dict(step=i,loss=loss))
+        theta=float(np.clip(theta-rate*grad,-12,12))
+    p,q=distribution(theta);loss,grad=objective(theta,direction);history.append(dict(step=steps,loss=loss))
+    return dict(theta=theta,token_one=p,sequences=q.tolist(),forward_kl=objective(theta,'forward')[0],reverse_kl=objective(theta,'reverse')[0],off_mode_mass=float(q[1]+q[2]),gradient=grad,history=history)
+
+
+def demo():
+    runs={'forward':train('forward',2),'reverse_left':train('reverse',-2),'reverse_right':train('reverse',2),'reverse_symmetric':train('reverse',0)}
+    grid=np.linspace(-5,5,101);curve=[dict(theta=float(t),forward=objective(t,'forward')[0],reverse=objective(t,'reverse')[0]) for t in grid]
+    return dict(states=STATES.tolist(),teacher=TEACHER.tolist(),teacher_first_one=.5,teacher_next_one_given_zero=.02,teacher_next_one_given_one=.98,runs=runs,objective_curve=curve)
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+正向KL到达p=0.5，给每种序列0.25概率。反向KL的两个非对称起点分别到达约p=0.024011和p=0.975989；不匹配序列的总概率由0.5降到约0.046870。此时反向KL约为0.669229，但正向KL从约0.595108升到2.962347。一个目标上的改善，未必是另一个目标上的改善。
+
+若反向KL恰好从零开始，梯度保持为零，学生停在p=0.5。附近非零参数反而能降低反向目标。驻点不自动等于极小点。独立测试用有限差分检查了解析梯度，因此停住的运行是有意展示对称性，不是未经检查的优化器结果。
+
+每步访问四个状态，J步需要O(4J)工作，另需存储历史。一般枚举需O(JV^L)次状态评估，每次还涉及序列长度相关计算。小程序不需要GPU；完整语言模型蒸馏则需要教师、学生计算，训练数据、优化器内存及本例之外的评估。
+
+<h2 id="limitations">先决定学生必须保留什么</h2>
+
+工程比较可以从只使用现有真实标签训练的学生开始，再在相同架构和数据预算下比较教师生成目标。分开训练、筛选和最终评估。检查准确率、稀有输出覆盖、教师错误的有害传播、推理成本，以及学生是否完成目标任务。教师分布目标本身不衡量真实性。
+
+分布中有零时，正反KL都需谨慎：相应方向可能为无穷。代码拒绝教师零概率，把演示限制在声明的定义域内。tokenizer不同，需要明确映射或序列级接口；数组尺寸相同不意味着事件相同。采样、温度、学生容量和损失方向是不同的设计选择。另一类师生关系可见[自蒸馏](/zh/wiki/self-distillation/)。
+
+<h2 id="exercises">学生能表示什么？</h2>
+
+1. 为什么这个学生不能精确匹配教师？
+
+<strong>答案：</strong>它的第二token概率总为p，与第一token无关；教师却要求0.02和0.98两种不同条件概率。
+
+2. p=0.5时，01和10合计多少概率？
+
+<strong>答案：</strong>各为0.25，合计0.5；教师分给两者的总概率只有0.02。
+
+3. 反向KL在theta=0处梯度为零，能证明学生最优吗？
+
+<strong>答案：</strong>不能。附近非零theta会降低目标，非对称起点也找到更低值。一阶导数为零不足以判定驻点类型。
+
+4. 学生必须覆盖教师两个同样重要的模式，能只按最低反向KL筛选吗？
+
+<strong>答案：</strong>不能。要测量模式覆盖和实际任务目标。更有表达力的条件学生可能保留两者；选损失不能消除表示能力限制。
+
+<h2 id="research">软目标与序列级目标</h2>
+
+可对照阅读Hinton的目标温度构造与Gu的序列分布目标，两者处理训练问题的不同部分。这里的MiniLLM来源是题为“Knowledge Distillation of Large Language Models”的原始版本；程序是独立的精确KL实验，不是其策略梯度实现或模型成绩复现。
+
+[distilling-knowledge-2015-v1]: https://arxiv.org/pdf/1503.02531v1
+[minillm-v1]: https://arxiv.org/pdf/2306.08543v1
