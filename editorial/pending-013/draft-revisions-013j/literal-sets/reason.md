@@ -1,0 +1,1 @@
+Literal MDX check caught unescaped set braces as executable comma expressions. Wrapped only prose sets in code spans in both languages; formulas/programs unchanged. Preserved twelve original body/MDX files and initial review reports. No figure/frozen/published content yet.

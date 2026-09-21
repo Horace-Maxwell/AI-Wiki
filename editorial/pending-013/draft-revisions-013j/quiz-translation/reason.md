@@ -1,0 +1,1 @@
+Initial English distractor did not match its Chinese false claim. Both now assert (incorrectly) that relevance improves for every document. Correct answer remains option0. No article bodies or programs changed.

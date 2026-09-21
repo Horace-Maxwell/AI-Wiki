@@ -1,3 +1,17 @@
+# 第13批50题已出版；转入第14批
+
+013j新增五题十篇、27公式对、20答案对、六新来源、五原创程序与20SVG。累计650主题/1300正文、1485Sources、573Python+1Prolog。35原型/55实际MDX/10图/65联合/75正式候选通过；冻结30payload，51候选等于正式文件。最终5244算法、60Vitest、168类型文件、五双语E2E通过，15最终页面图及10独立图实看，30响应式组合通过。见[验收](../../docs/research/013-neural-retrieval-publication.md)。
+
+禁止重跑013j configure/assemble/integrate/prepare/publish覆盖冻结和证据。冻结前保留修正先修loss-functions、测验一项英文干扰项及正文集合字面量（原花括号会被MDX执行）。35原型首次通过，无程序错误掩盖、无冻结后改稿。六原论文12方法页实看；DPR首稿七作者，SPLADE v2含Carlos Lassance。三项目README30/许可10仅限定阅读。
+
+程序demo返回JSON；dense/hybrid为设定算子实验，bi/sparse/cross为真实小训练集回代，不称公共基准复现。kind按settings（两engineering、三concept），公式5/6/6/5/5。正式测试绑定article_module；图复用neural-retrieval→finetuning等既有链。最终输出JSON规范化，所有旧正文与纠错相对f292df12ef6125172b528f8f16526bb356741226保全。
+
+下一步转[第14批NEXT](../pending-014/NEXT.md)与[014a四题](../pending-014/intake-014a.md)。五PDF和三固定作者仓库已缓存，尚未方法核读；PQ旧站404已保存，HAL存档成功但首页版本待核。继续late-interaction、ann-search、hnsw、product-quantization，随后向量数据库/RAG。还缺350主题、200实质导读、配套深化和整版验收。
+
+4323健康预览复用，静态E2E独占4325，不新开标签。私有备份与CI需提交后核准确SHA，空CI不是成功。
+
+---
+
 # 013i经典检索五题已出版；接续本批最后五题
 
 累计645主题/1290正文、568Python+1Prolog、1479Sources，第13批45/50。见[验收](../../docs/research/013-classic-retrieval-publication.md)。五题十篇、23公式对、20答案对、七新来源与20SVG；35原型/55实际MDX/10图/65联合/75正式候选通过，冻结30payload，51候选与生产完全一致。最终5169算法、60Vitest、167类型文件、五双语E2E通过，15最终页面图与10独立图实看。

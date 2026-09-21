@@ -1,0 +1,97 @@
+<h2 id="intuition">A word can receive weight without appearing</h2>
+
+The query says “bicycle”; a repair note says “cycle.” A strict word match sees different coordinates. A neural sparse retriever can learn to activate useful vocabulary coordinates that were absent from the input. It can then score with an inverted index, much like a lexical system, while the weights and expansions come from a learned model.
+
+Sparse does not mean unlearned, and dense does not mean semantic by definition. Here “sparse” means that many coordinates are exactly zero; each output coordinate corresponds to a vocabulary token. A nonzero coordinate can be inspected, but seeing a token label does not prove the expansion is correct or explain every hidden computation. SPLADE uses a pretrained masked-language-model head to produce vocabulary logits, followed by nonnegative activation, aggregation and regularization. [SPLADE, section 3.2][splade-first-2021]
+
+<h2 id="theory">Keep the pooling version explicit</h2>
+
+Let z_ij be the logit for output vocabulary coordinate j at input position i. The original SPLADE paper applies a rectifier followed by log saturation, then sums positions:
+
+$$
+a_{ij}=\log(1+\max(0,z_{ij})),\qquad w_j^{\mathrm{sum}}=\sum_i a_{ij}.
+$$
+
+A negative logit contributes zero. A positive logit has a diminishing derivative, so increasing it does not increase weight linearly. SPLADE v2 proposes replacing the sum with a maximum; the earlier sum equation in its background section is not the proposed change. [SPLADE v2, section 3.2][splade-v2-first-2021]
+
+$$
+w_j^{\mathrm{max}}=\max_i a_{ij},\qquad s(q,d)=\sum_j w_j(q)w_j(d).
+$$
+
+The vocabulary-space dot product permits an inverted index over nonzero document coordinates. A query visits lists for its active coordinates and accumulates weighted matches. Learned expansion can improve vocabulary overlap, but too many active coordinates make more postings eligible.
+
+For nonempty positive set P_i, our toy training uses the probability of retrieving any known positive. This is a declared multi-positive extension, not a verbatim reproduction of the papers' training recipe:
+
+$$
+L_{\mathrm{rank}}=\frac1B\sum_i\left[\log\sum_j e^{s(q_i,d_j)}-\log\sum_{j\in P_i}e^{s(q_i,d_j)}\right].
+$$
+
+SPLADE discusses a FLOPS regularizer, a smooth cost-related surrogate built from squared mean coordinate weights. With N representations in a batch, write:
+
+$$
+R(W)=\sum_{j=1}^{V}\left(\frac1N\sum_{i=1}^{N}W_{ij}\right)^2,\qquad
+L=L_{\mathrm{rank}}+\lambda_qR(Q)+\lambda_dR(D).
+$$
+
+The papers allow separate query and document regularization strengths; our program sets both to the same λ to keep the comparison small. The penalty discourages coordinates with high average weight. It is not a direct measurement of hardware floating-point operations or every document's nonzero count. [SPLADE, section 3.2][splade-first-2021] [SPLADE v2, section 3.1][splade-v2-first-2021]
+
+Our separate work counter counts active query–document coordinate products across all fixture pairs:
+
+$$
+C=\sum_{i=1}^{B}\sum_{m=1}^{M}\sum_{j=1}^{V}
+\mathbf1[Q_{ij}>0]\mathbf1[D_{mj}>0].
+$$
+
+The distinction is visible without training. Repeating row [2,0] gives surrogate 4 and one active coordinate per row. Repeating [1,1] gives surrogate 2 but two active coordinates. Both have row L1 norm 2. Smaller surrogate does not imply fewer active coordinates in every example.
+
+For backpropagation, the positive branch of the activation has derivative 1/(1+z). The regularizer contributes the mean weight scaled by batch size:
+
+$$
+\frac{\partial a}{\partial z}=\begin{cases}(1+z)^{-1},&z>0,\\0,&z\leq0,\end{cases}
+\qquad\frac{\partial R}{\partial W_{ij}}=\frac{2\bar W_j}{N}.
+$$
+
+At the rectifier kink we choose zero. Max pooling routes each coordinate's gradient to the first maximizing input position, a declared subgradient rule. Repeated token IDs must accumulate their gradients rather than overwrite them.
+
+<h2 id="implementation">Train a ten-coordinate dictionary</h2>
+
+Use Python 3.12 and NumPy 1.26. Ten authored token IDs cover repair, bicycle, brake, cable, cycle, stopping, wire, car, cell and research. The three queries and nine simplified document fragments have positive sets `{0,4,5,7}`, `{3}` and `{8}`. Document 6 is empty. These fragments deliberately simplify the fuller corpus used by the neighboring retrieval examples; they are not a benchmark dataset.
+
+A trainable 10×10 lookup table maps each input token to vocabulary logits. It starts from the identity plus seed-13 Gaussian noise. Max pooling follows log1p-ReLU. We run 400 full-batch gradient steps at learning rate 0.15, independently for λ=0,0.03,0.3. This is a context-free learned token map, with no Transformer, masked-language pretraining, mined hard negatives or distillation.
+
+@@PROGRAM@@
+
+The three runs return training top documents [0,3,8]. Ranking loss rises from about 0.072373 without regularization to 0.350943 at λ=0.3, while the measured active products fall from 60 to 30; the middle run has 52. The regularized objective and the ranking loss are different quantities, so do not compare objectives with different λ as if they measured the same target. All observations are on the training fixture.
+
+The `encode` function also supports sum pooling. Duplicating an identical input logit row doubles its sum contribution but leaves its max unchanged. In a real contextual encoder, repeating a token can change other logits, so this operator property does not prove full-model invariance to repeated text. Independent tests check both pooling gradients, the ranking-plus-regularizer gradient and the cost counterexample.
+
+<h2 id="limitations">Sparse output does not make encoding free</h2>
+
+This lookup implementation gathers O(TV) logits for T tokens and V vocabulary coordinates, with dense table storage O(V²). These are costs of the toy map. A contextual masked-language model has additional encoder and vocabulary-projection costs. Sparse retrieval reduces downstream scoring work only to the extent that representations and index execution exploit sparsity; our NumPy program still uses dense matrix multiplication.
+
+Expansion may activate the wrong sense of a word, and strong regularization can suppress useful rare coordinates. Max pooling changes how repeated evidence is combined, not whether the evidence is true. Real evaluation needs held-out queries, index size, posting distributions, latency and relevance measures at a fixed cutoff. SPLADE v2 also investigates document-only encoding and distillation with hard negatives; those are distinct changes beyond replacing sum with max. [SPLADE v2, sections 3.3–3.4][splade-v2-first-2021]
+
+<h2 id="exercises">Inspect the coordinate, then the cost</h2>
+
+1. Can the output weight for “bicycle” be positive when the input contains only “cycle”?
+
+<strong>Answer:</strong> Yes. The learned output coordinates need not be restricted to input tokens. That is expansion; whether this particular expansion is useful depends on context and the retrieval need.
+
+2. Duplicate a row with activated weights [0.4,0.2]. What changes under sum and max pooling?
+
+<strong>Answer:</strong> Sum becomes [0.8,0.4], while max remains [0.4,0.2]. This holds for identical fixed activation rows, not necessarily for a contextual encoder after the input text changes.
+
+3. Compare repeated [2,0] rows with repeated [1,1] rows under the regularizer.
+
+<strong>Answer:</strong> The proxies are 2²=4 and 1²+1²=2, while active coordinates per row are one and two. The lower proxy has more active coordinates here, so it is a surrogate rather than an exact count.
+
+4. Is choosing λ=0.3 justified just because it halves active products in the fixture?
+
+<strong>Answer:</strong> No. Ranking loss also rises, and the fixture is training data. Select the tradeoff on development queries using relevance, index size and measured latency, then report performance once on a held-out set.
+
+<h2 id="research">Two papers, several changes</h2>
+
+Read the original paper's section 3.2 for sum pooling and sparsity, then the v2 paper's separate subsections for max pooling, document-only scoring and improved training. The first paper also explains SparTerm before presenting SPLADE; do not attribute the predecessor's gating rule to SPLADE. Continue to [inverted indexes](/en/wiki/inverted-index/) for postings and [hybrid search](/en/wiki/hybrid-search/) for combining independently scored candidates.
+
+[splade-first-2021]: https://arxiv.org/pdf/2107.05720v1
+[splade-v2-first-2021]: https://arxiv.org/pdf/2109.10086v1

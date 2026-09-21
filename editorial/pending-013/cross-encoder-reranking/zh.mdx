@@ -1,0 +1,162 @@
+---
+{"topic": "cross-encoder-reranking", "locale": "zh", "title": "交叉编码重排：合读一对文本，认清候选上限", "description": "在有序三元句上训练联合分类器，改变初筛深度。", "kind": "concept", "level": "advanced", "sources": ["monobert-first-2019", "sbert-first-2019"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author. Viewed physical PDF1–2: cascade, joint query/passage input, truncation, CLS classifier and binary loss. Historical experiment conditions, not current rankings. Viewed physical PDF2–3: joint BERT comparison, tied encoders, pooling and three objectives; did not reproduce benchmarks. 5 paired equations and four explained exercises. Finite differences verify both MLP layers and biases; checked order collision, weighted loss stability, candidate ceiling and pair costs. Resubstitution only, not BERT.", "reviewRecord": "cross-encoder-reranking"}
+---
+
+<h2 id="intuition">同样的词，可以讲相反的关系</h2>
+
+“Rin helps Sol”与“Sol helps Rin”包含相同的词。词袋候选生成器无法区分关系方向。重排器可以把查询与候选合起来读，判断谁扮演哪个角色，再调整次序——前提是两个候选都到了它面前。
+
+交叉编码器根据查询—文档的联合输入计算评分。所引 BERT 重排器把查询作为句子 A、段落作为句子 B，由分类器读取最终 CLS 表示。评分产生之前，查询和段落已能在网络内部交互。首版描述查询最多64个词元、合并序列最多512个词元；这是该实验的条件，不是所有交叉编码器的定义。[BERT 重排器第2节][monobert-first-2019]
+
+[双编码器](/zh/wiki/bi-encoders/)则生成适合文档缓存的独立表示。SBERT 解释反复做联合 BERT 比较为何昂贵，并由此引出可复用的句嵌入。联合交互提供了一种架构机会，并不自动保证更高准确率。[SBERT 第2—3节][sbert-first-2019]
+
+<figure data-generative-figure="cross-encoder-reranking">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/cross-encoder-reranking/zh-mobile.svg" />
+    <img src="/examples/generative/cross-encoder-reranking/zh.svg" alt="联合评分找不回候选池之外的文档。" width="640" height="816" loading="lazy" />
+  </picture>
+  <figcaption>联合评分找不回候选池之外的文档。</figcaption>
+</figure>
+
+<h2 id="theory">给文本对评分，也给候选池划上限</h2>
+
+记联合表示为 H(q,d)，标量 logit 为 z，sigmoid 输出为 p：
+
+$$
+z(q,d)=w^\top H(q,d)+b,\qquad p(q,d)=\frac{1}{1+e^{-z(q,d)}}.
+$$
+
+sigmoid 单调递增，因此除数值同分外，按 p 或 z 排序相同。sigmoid 输出不一定是经过校准的相关概率。二元标签 y 下，二元交叉熵的稳定 logit 形式为：
+
+$$
+\ell(z,y)=\log(1+e^z)-yz,\qquad \frac{\partial\ell}{\partial z}=\sigma(z)-y.
+$$
+
+程序用 `logaddexp` 计算第一项，不直接对很大的 z 取指数。原 BERT 重排器在检索池中的正负段落上训练二元相关性分类器；这个设置支持采用该损失，但不是本例合成标签或 MLP 的来源。[BERT 重排器第2节][monobert-first-2019]
+
+本例有六个正例文本对、三十个负例文本对，因此提高正例权重。ω_n 为非负样本权重时：
+
+$$
+L=\frac{\sum_n\omega_n\ell(z_n,y_n)}{\sum_n\omega_n}.
+$$
+
+程序把正例权重设为5、负例为1，使两类总权重相同。这会改变训练目标，不能据此声称观测类别比例或预测概率已被校准。
+
+设 C(q) 是初筛候选池，R(q) 是非空相关集合。只对池内重排序的模型，不能超过候选相关覆盖率：
+
+$$
+\mathrm{Recall}_{\mathrm{reranked}}(q)\leq\frac{|C(q)\cap R(q)|}{|R(q)|}.
+$$
+
+只显示较短前缀时，还可能低于该上限。扩大候选池可能提高覆盖率，也会增加逐对计算。保留 K 个候选，就要对查询做 K 次联合评分，即使这些评分被合成一个批次。
+
+原创教学模型把查询、文档各位置的词元指示向量拼接，经过一个隐藏 ReLU 层和标量输出头：
+
+$$
+x=[x_q;x_d],\qquad h=\max(0,xW_1+b_1),\qquad z=h^\top w_2+b_2.
+$$
+
+两篇文本都影响隐藏激活，因此最终表示依赖这个文本对。这是小型联合分类器，不是 Transformer 或 BERT 复现。梯度经过活跃隐藏单元，ReLU 折点导数约定为零。
+
+<h2 id="implementation">六句话，三十六个文本对</h2>
+
+使用 Python 3.12 和 NumPy 1.26。原创语料包含六个有序三元句，其中两对关系互换：Rin/Sol 互助，Ada/Bo 跟随。每个三元句也作为查询，完全相同的文档才是唯一正例。这种精确同一性标签刻意简化相关性，以便观察候选上限。
+
+词表六个词元，分别为四个人物和两个动词。三个位置各占一个六维指示向量，所以每篇文本18维、每对36维。MLP 隐藏层32维，固定种子19、学习率0.3，做600次全批次更新。全部36对都参与训练和检查；因此准确率属于训练数据回代，不是留出语言理解测试。
+
+```python
+"""Original jointly encoded pair MLP on six ordered triples; not BERT."""
+import json
+import numpy as np
+TRIPLES=[('Rin','helps','Sol'),('Sol','helps','Rin'),('Ada','follows','Bo'),
+         ('Bo','follows','Ada'),('Rin','follows','Ada'),('Ada','helps','Rin')]
+
+def fixture():
+    vocabulary={t:i for i,t in enumerate(sorted({t for row in TRIPLES for t in row}))}
+    features=np.zeros((6,3*len(vocabulary)))
+    for i,row in enumerate(TRIPLES):
+        for position,t in enumerate(row):features[i,position*len(vocabulary)+vocabulary[t]]=1
+    pairs=np.array([np.concatenate([q,d]) for q in features for d in features])
+    return pairs,np.eye(6).ravel(),features
+
+def objective(parameters,x,y):
+    w1,b1,w2,b2=parameters;z=x@w1+b1;h=np.maximum(z,0);logits=h@w2+b2
+    if not np.isfinite(logits).all() or np.shape(y)!=np.shape(logits):raise ValueError('finite matched labels and logits required')
+    weights=np.where(y==1,5.,1.);den=weights.sum()
+    loss=float(np.sum(weights*(np.logaddexp(0,logits)-y*logits))/den)
+    prob=np.exp(-np.logaddexp(0,-logits));g=weights*(prob-y)/den
+    gh=g[:,None]*w2[None,:]*(z>0)
+    gradients=(x.T@gh,gh.sum(axis=0),h.T@g,np.array(g.sum()))
+    return loss,gradients,logits
+
+def initial():
+    x,_,_=fixture();rng=np.random.default_rng(19)
+    return (rng.normal(0,.25,(x.shape[1],32)),np.full(32,.03),rng.normal(0,.25,32),np.array(0.))
+
+def candidates(query_id,depth):
+    if type(query_id) is not int or not 0<=query_id<6 or type(depth) is not int or not 1<=depth<=6:
+        raise ValueError('query ID 0..5 and depth 1..6 required')
+    q=set(TRIPLES[query_id])
+    return sorted(range(6),key=lambda i:(-len(q&set(TRIPLES[i])),i))[:depth]
+
+def train(steps=600):
+    if type(steps) is not int or not 0<=steps<=2000:raise ValueError('steps in 0..2000 required')
+    x,y,_=fixture();parameters=initial();first=objective(parameters,x,y)[0]
+    for _ in range(steps):
+        _,grad,_=objective(parameters,x,y)
+        parameters=tuple(p-.3*g for p,g in zip(parameters,grad))
+    loss,_,logits=objective(parameters,x,y)
+    return first,loss,logits.reshape(6,6)
+
+def demo():
+    first,last,scores=train();rows=[]
+    for depth in [1,2,6]:
+        pools=[candidates(i,depth) for i in range(6)]
+        chosen=[max(pool,key=lambda j:(float(scores[i,j]),-j)) for i,pool in enumerate(pools)]
+        rows.append(dict(depth=depth,pair_evaluations=6*depth,
+                         candidate_coverage=sum(i in p for i,p in enumerate(pools))/6,
+                         top1_accuracy=sum(i==j for i,j in enumerate(chosen))/6,ids=chosen))
+    return dict(initial_loss=first,final_loss=last,first_stage_ids=[candidates(i,1)[0] for i in range(6)],
+                depths=rows,scope='Resubstitution on 36 training pairs of six ordered triples; no natural-language generalization measured.')
+
+if __name__=='__main__':print(json.dumps(demo(),sort_keys=True,allow_nan=False))
+```
+
+非 AI 初筛按不同词元的重叠数排序，同分按文档编号。第一名为[0,0,2,2,4,5]，六条中四条正确。深度一时，重排器只收到相同的单元素集合，无法改善。深度二时，每篇正确文档都入池，训练模型返回[0,1,2,3,4,5]。加权损失从约0.726830降到0.009008。
+
+六条查询在深度1、2、6下分别需要6、12、36次联合文本对评分。深度二和深度六的训练第一名准确率都为1。这说明深度二足够应付本例，不是推荐生产截断值。独立检查对两层与偏置做有限差分，检查关系倒置特征，并确认候选覆盖上限。
+
+输入宽 F、隐藏宽 H 时，这个 MLP 每对计算成本 O(FH)，参数存储 O(FH)，批次激活另计。联合 Transformer 的成本不同：普通自注意力包含关于合并序列长度的平方项，另有投影和前馈层。把 K 对做成批次可改善吞吐，却不会把它们变成一次不依赖查询的文档编码。
+
+<h2 id="limitations">更好的判断者，也得拿到正确材料</h2>
+
+词袋碰撞不能证明双编码器无法表示词序。能够感知顺序的独立编码器也可能区分这些三元句。演示只证明这个初筛表示丢失了方向，而联合分类器能拟合所标注的文本对。
+
+应用中应标注查询相关性，加入来自实际初筛分布的困难负例，并分开训练、开发和最终评测查询。测候选召回、显示截断处的 MRR 或 nDCG、延迟分布及截断失败。长段落可能在模型看到之前就丢掉含答案的部分。再强的评分器也不能仅靠排序修复缺失、被过滤或截掉的证据。把重排结果与相同候选的原始顺序对照，才能隔离它的贡献。
+
+文档分词可以缓存，但标准交叉编码器的最终联合表示不能原样复用于任意查询。其成本常适合放在词项、稠密或混合检索之后作为第二阶段。候选池为空或评分器超时，应采用明确回退方式，不能不作标记地混用分数约定。
+
+<h2 id="exercises">缺失候选测试</h2>
+
+1. 联合评分一定要求分数是经过校准的概率吗？
+
+<strong>答案：</strong>不要求。sigmoid 保序，排名可直接使用 logits。校准需要单独证据，还可能受训练权重和候选分布影响。
+
+2. 查询1为“Sol helps Rin”，为什么深度一的系统在训练后仍失败？
+
+<strong>答案：</strong>词袋同分按编号选了文档0“Rin helps Sol”。文档1没有进入单元素候选池，无论训练损失多低，重排器只能返回文档0。
+
+3. 为什么本例正例权重用5？两类总权重各是多少？
+
+<strong>答案：</strong>六个正例总权重6×5=30，三十个负例总权重30×1=30。这平衡了它们对目标的总贡献，不改变实际样本数，也不证明概率校准。
+
+4. 深度二的训练结果完美。设计一个仍可能暴露模型弱点的测试。
+
+<strong>答案：</strong>训练前留出新人物组合、动词和改写，标注这些查询的候选池，再改变截断与初筛深度。同时测候选覆盖和给定候选池内的排名。拟合精确同一性三元句，不能保证这些新案例的表现。
+
+<h2 id="research">两阶段放在一起读</h2>
+
+BERT 重排器论文把候选检索、联合评分和答案生成分为不同阶段。SBERT 从逐对 BERT 比较成本出发，说明可复用嵌入的动机。两者对照解释了实践中为什么常先广泛检索，再对较少文本对投入更多计算，但不意味着其中一种架构在质量或总成本上永远占优。
+
+[monobert-first-2019]: https://arxiv.org/pdf/1901.04085v1
+[sbert-first-2019]: https://arxiv.org/pdf/1908.10084v1

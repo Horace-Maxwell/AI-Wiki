@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "dense-retrieval": ["vector-space-retrieval", "inner-products"],
+  "bi-encoders": ["contrastive-learning", "loss-functions"],
+  "sparse-neural-retrieval": ["inverted-index", "contrastive-learning"],
+  "hybrid-search": ["bm25", "information-retrieval"],
+  "cross-encoder-reranking": ["loss-functions", "information-retrieval"],
+
   "information-retrieval": ["tokenization", "model-evaluation"],
   "inverted-index": ["data-structures", "tokenization"],
   "boolean-retrieval": ["propositional-logic", "inverted-index"],
@@ -685,6 +691,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["dense-retrieval", "bi-encoders"],
+  ["dense-retrieval", "hybrid-search"],
+  ["bi-encoders", "cross-encoder-reranking"],
+  ["sparse-neural-retrieval", "dense-retrieval"],
+  ["sparse-neural-retrieval", "hybrid-search"],
+  ["hybrid-search", "cross-encoder-reranking"],
+
   ["information-retrieval", "inverted-index"],
   ["information-retrieval", "bm25"],
   ["inverted-index", "boolean-retrieval"],

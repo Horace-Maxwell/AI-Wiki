@@ -1,0 +1,154 @@
+---
+{"topic": "hybrid-search", "locale": "zh", "title": "混合检索：融合证据，先看清分数尺度", "description": "在互补列表上比较原始分数、归一化与倒数排名。", "kind": "engineering", "level": "advanced", "sources": ["rrf-cormack-2009", "dpr-first-2020"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">两张列表，找到了不同的维修资料</h2>
+
+词项搜索找到精确产品词，学习式检索器找到有用的改写。合并候选可能更全面地覆盖需求，但直接合并分数不一定有意义：一个排名器的12分与另一个的0.95分，并不处在共同量尺上。
+
+混合检索组合不同检索信号或候选来源。常见应用混合词项与学习式检索，但组合不同字段、索引或多个学习式检索器也有同样的问题。先保留非 AI 的词项基线，定义查询需求与相关性标签，再按延迟预算决定候选规模。融合方法应在开发查询与独立最终测试集上证明自己的价值。
+
+DPR 首版给出一种具体的历史方案：取 BM25 前2,000段，按 BM25 分数加1.1倍 DPR 相似度重排，系数根据开发集检索准确率选择。该实验并不是两份独立截断列表的并集。下方原创实验采用并集，并另外声明缺失评分规则。[DPR 物理PDF第5页][dpr-first-2020]
+
+<figure data-generative-figure="hybrid-search">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/hybrid-search/zh-mobile.svg" />
+    <img src="/examples/generative/hybrid-search/zh.svg" alt="候选并集能覆盖全部相关文档，融合却仍可能排错。" width="640" height="746" loading="lazy" />
+  </picture>
+  <figcaption>候选并集能覆盖全部相关文档，融合却仍可能排错。</figcaption>
+</figure>
+
+<h2 id="theory">分数、归一分数与排名</h2>
+
+设 a 为词项分数、b 为学习式分数，加权融合为：
+
+$$
+s_\alpha(d)=\alpha a(d)+(1-\alpha)b(d),\qquad 0\leq\alpha\leq1.
+$$
+
+把 b 乘100，即使其内部次序不变，融合结果也可能大变。权重必须结合分数约定才有意义。给完整融合分数乘同一个正数不会改变次序；只缩放一个输入通常会。
+
+本例的可选归一化先在候选并集上把缺失评分填零，再对每张输入表独立做最小—最大缩放：
+
+$$
+\tilde s(d)=\begin{cases}\dfrac{s(d)-s_{\min}}{s_{\max}-s_{\min}},&s_{\max}>s_{\min},\\0,&s_{\max}=s_{\min}.\end{cases}
+$$
+
+这是明确的工程约定。缺失不等于观察到不相关，零在其他系统中也不一定是自然的中性分数。常数列表归零，避免除零。最小—最大归一化可能对离群值敏感，也不会把分数校准成概率。
+
+倒数排名融合 RRF 舍弃分数幅度。每张列表第一名的排名为1。给定非负常数 c 与保留列表集合 L，本例对截断列表的扩展为：
+
+$$
+\mathrm{RRF}(d)=\sum_{\ell\in L:\,d\in\ell}\frac{1}{c+r_\ell(d)}.
+$$
+
+缺失文档贡献零。原论文把排名定义为共同文档集合上的排列，其公式对这些排名求和。论文在预试中选取常数60，随后验证保持不变；这既不是普遍最优值，也不是返回文档数。[RRF 第1节][rrf-cormack-2009]
+
+严格递增的分数变换保留每张列表的次序，因此只要保留文档和同分规则也不变，RRF 就不变。但 RRF 仍受截断深度、列表数量及相关错误影响。同一列表加两遍，等于增加它的票重；单张列表中的意外重复文档编号不应被重复计票。
+
+候选并集 C、非空相关集合 R 下，显示截断之前的最大召回为：
+
+$$
+\mathrm{CandidateRecall}=\frac{|C\cap R|}{|R|},\qquad C=\bigcup_\ell\operatorname{prefix}_K(\ell).
+$$
+
+排序可能浪费其中一部分潜力。显示前 k 项时，本例定义：
+
+$$
+P@k=\frac{|L_k\cap R|}{k},\qquad\mathrm{Recall}@k=\frac{|L_k\cap R|}{|R|}.
+$$
+
+精确率的这个约定把未填满的位置算作未命中。实验恰有四篇相关文档，所以前四的精确率与召回率数值相同；一般并非如此。
+
+<h2 id="implementation">共同的错误，得到了两票</h2>
+
+使用 Python 3.12 运行标准库程序。分数来自虚构自行车维修文档的人工设定，相关集合为`{0,4,5,7}`。A 返回[0,5,3,1,7]，B 返回[4,7,3,2,0]。文档3涉及汽车维修，不符合此需求。这些表用于隔离融合行为，不是实测 BM25 或神经模型输出。
+
+```python
+"""Original score-fusion fixture; these scores are authored, not model outputs."""
+import json
+import math
+A={0:12.,5:11.,3:10.,1:2.,7:1.}
+B={4:.95,7:.9,3:.89,2:.2,0:.1}
+RELEVANT={0,4,5,7}
+
+def order(scores):
+    if any(type(i) is not int or not math.isfinite(s) for i,s in scores.items()):
+        raise ValueError('integer IDs and finite scores required')
+    return sorted(scores,key=lambda i:(-scores[i],i))
+
+def rrf(rankings,constant=60.):
+    if not math.isfinite(constant) or constant<0:raise ValueError('nonnegative constant required')
+    scores={}
+    for ranking in rankings:
+        if any(type(i) is not int for i in ranking) or len(ranking)!=len(set(ranking)):
+            raise ValueError('each list must contain unique integer IDs')
+        for rank,i in enumerate(ranking,1):scores[i]=scores.get(i,0.)+1/(constant+rank)
+    return scores
+
+def blend(a,b,weight=.5,normalize=False):
+    order(a);order(b)
+    if not math.isfinite(weight) or not 0<=weight<=1:raise ValueError('weight in [0,1] required')
+    ids=set(a)|set(b);rows=[]
+    for source in [a,b]:
+        values={i:source.get(i,0.) for i in ids}
+        if normalize and values:
+            lo=min(values.values());span=max(values.values())-lo
+            values={i:(v-lo)/span if span else 0. for i,v in values.items()}
+        rows.append(values)
+    return {i:weight*rows[0][i]+(1-weight)*rows[1][i] for i in ids}
+
+def demo():
+    a=order(A);b=order(B);fused=order(rrf([a,b]));scaled={i:100*s for i,s in B.items()}
+    rows=[]
+    for depth in [1,3,5]:
+        pool=set(a[:depth])|set(b[:depth]);rank=order(rrf([a[:depth],b[:depth]]))[:4]
+        rows.append(dict(depth=depth,pool_size=len(pool),candidate_recall=len(pool&RELEVANT)/4,
+                         ids=rank,relevance_recall=len(set(rank)&RELEVANT)/4))
+    return dict(a=a,b=b,rrf=fused,rrf_scaled=order(rrf([a,order(scaled)])),
+        raw=order(blend(A,B)),raw_scaled=order(blend(A,scaled)),
+        normalized=order(blend(A,B,normalize=True)),normalized_scaled=order(blend(A,scaled,normalize=True)),
+        precision_at4=[len(set(r[:4])&RELEVANT)/4 for r in [a,b,fused]],depths=rows,
+        scope='Authored two-ranker score tables; missing scores filled with zero before optional min-max normalization.')
+
+if __name__=='__main__':print(json.dumps(demo(),sort_keys=True,allow_nan=False))
+```
+
+c=60时，完整保留列表融合为[0,3,7,4,5,1,2]。两张原始列表的前四精确率均为0.5，融合后提高至0.75。但共同的无关文档3排在文档4之前，尽管 B 把4排第一。排名器之间的一致，只说明它们的行为，不证明相关性。
+
+每个输入只保留前三项时，并集有五篇文档，包含全部相关文档，候选召回为1。但 RRF 把文档3放第一，前四为[3,0,4,5]，相关性召回仍是0.75。若每个输入只保留一项，任何评分方法开始之前，候选召回就被限制为0.5。
+
+B 的分数乘100，RRF 不变，原始加权融合次序却改变。在本例特定的填零及最小—最大约定下，归一融合也不受这次正缩放影响，但它的第一项仍是无关文档3。变换不变性和归一化都不是质量保证。
+
+<h2 id="limitations">为候选付费，评估整个级联</h2>
+
+列表总长度为 T 时，用哈希表累加 RRF 耗时 O(T)，U 个不同文档编号需要 O(U) 评分存储；并集排序耗时 O(U log U)。取得列表、传输候选和后续重排还要另计成本。并行检索能缩短部分等待，却同时占用两个系统的资源，尾延迟和局部失败仍然存在。
+
+在开发数据上调整截断、权重及常数。在匹配的预算下，报告词项基线、每个单独检索器、候选并集召回、融合排名质量以及最终重排。覆盖精确标识符与语义改写，并查看两个系统犯同一种错误的案例。来源缺失或超时，需要明确回退规则；不能悄悄把单来源与双来源运行当成相同配置比较。
+
+RRF 论文报告了历史 TREC 和 LETOR 实验，也包含其他方法得分更高的条件。这些结果支持研究该方法，不构成“它会改善所有排名”的定理。本例的合成收益也只是一个构造案例。[RRF 表2—3][rrf-cormack-2009]
+
+<h2 id="exercises">预测融合结果</h2>
+
+1. c=60时，一篇文档在某表排第一，贡献多少？缺失贡献多少？
+
+<strong>答案：</strong>第一名贡献1/61。本文截断列表扩展下，缺失贡献零；原论文的完整排列定义不需要这个缺失规则。
+
+2. 为什么文档3能排在 B 的首选前面？
+
+<strong>答案：</strong>文档3在两张表都第三，贡献为2/63；文档4只出现在 B 第一，贡献1/61。2/63更大，所以共同错误赢得这次比较。
+
+3. B 分数乘100，原始加权融合必然不变吗？
+
+<strong>答案：</strong>不会。固定 α 时，B 的相对幅度改变了。保留次序不变时，RRF 不变，因为它使用排名，不使用这些幅度。
+
+4. 深度三的并集覆盖全部相关文档，前四召回却只有0.75。应该改什么、测什么？
+
+<strong>答案：</strong>剩下的问题是池内排序，不是候选缺失。可在开发查询上试调融合或增加重排，检查共同的汽车维修错误，再按相同候选与延迟预算评测留出集。增加候选本身未必修好排序。
+
+<h2 id="research">融合规则也是模型的一部分</h2>
+
+把 RRF 的排名起点、预试常数和实验例外，与 DPR 的具体分数融合设置对照阅读。两者组合信号的方式不同，候选池及尺度假设也不同。后续[交叉编码重排](/zh/wiki/cross-encoder-reranking/)介绍融合之后联合阅读每个查询—候选对的模型。
+
+[rrf-cormack-2009]: https://cormack.uwaterloo.ca/cormacksigir09-rrf.pdf
+[dpr-first-2020]: https://arxiv.org/pdf/2004.04906v1

@@ -1,0 +1,170 @@
+---
+{"topic": "bi-encoders", "locale": "zh", "title": "双编码器：分别计算，学习哪些内容应靠近", "description": "训练两个小编码器，从梯度观察假负例。", "kind": "concept", "level": "advanced", "sources": ["dpr-first-2020", "sbert-first-2019"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author. Viewed physical PDF3–4: independent encoders, dot product, loss and negatives. Read PDF5 hybrid-score paragraph; v1 author list differs from final proceedings. Viewed physical PDF2–3: joint BERT comparison, tied encoders, pooling and three objectives; did not reproduce benchmarks. 6 paired equations and four explained exercises. Finite differences verify both encoder gradients; checked multi-positive set probability, false negatives, score shifts, empty/OOV and document caching. Training fixture only.", "reviewRecord": "bi-encoders"}
+---
+
+<h2 id="intuition">问题到来之前，先读完资料库</h2>
+
+搜索服务不能每收到一个问题，就把百万篇长文档重新合读一遍。双编码器在不知道当前查询时先计算文档表示并保存，之后再与单独计算的查询表示比较。昂贵的文档编码得以复用，代价是最终评分只能利用表示中保留下来的信息。
+
+“双”描述两条编码路径，不一定是两套参数。DPR 使用相互独立的问题与段落 BERT 编码器，SBERT 的孪生结构则共享两个句子编码器的权重。池化和训练目标也不同：DPR 使用检索对比损失，SBERT 讨论分类、回归与三元组目标。不能把整个架构家族等同于某一个损失。[DPR 第3节][dpr-first-2020] [SBERT 图1—2及第3节][sbert-first-2019]
+
+本篇关注学习怎样拉近有用的文本对，以及标签把有用段落当成负例时会发生什么。后续索引搜索见[稠密检索](/zh/wiki/dense-retrieval/)。
+
+<figure data-generative-figure="bi-encoders">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/bi-encoders/zh-mobile.svg" />
+    <img src="/examples/generative/bi-encoders/zh.svg" alt="假负例标签能翻转相关段落的评分梯度。" width="640" height="676" loading="lazy" />
+  </picture>
+  <figcaption>假负例标签能翻转相关段落的评分梯度。</figcaption>
+</figure>
+
+<h2 id="theory">正例可以是一组，不只是对角线</h2>
+
+B 条查询与 M 篇文档分别产生行向量矩阵 Q、D，每行 h 维。正温度 τ 改变评分矩阵的尺度：
+
+$$
+Q_i=f_\theta(q_i),\qquad D_j=g_\phi(d_j),\qquad S=QD^\top/\tau.
+$$
+
+只有一个标记正例 p_i 时，softmax 对比学习最小化负对数概率。指数运算前减去最大评分，概率不变，又能避免溢出：
+
+$$
+\ell_i=-S_{i,p_i}+\log\sum_{j=1}^{M}e^{S_{ij}}.
+$$
+
+DPR 的批内方案把其他问题的正例段落复用为当前问题的负例。这样节省计算，但两个查询共享相关段落时，负例标签需要谨慎处理。论文描述了训练方案；下面的假负例梯度则直接由损失推导。[DPR 第3.2节][dpr-first-2020]
+
+原创任务把所有已知相关文档标进非空集合 P_i，采用正例集合概率目标：
+
+$$
+L=\frac1B\sum_{i=1}^{B}\left[\log\sum_{j=1}^{M}e^{S_{ij}}-\log\sum_{j\in P_i}e^{S_{ij}}\right].
+$$
+
+它奖励落在正例集合上的总概率，不要求每个正例概率相等，可能集中照顾一个容易的正例。逐个正例的对数概率再取平均，是另一种目标。P_i 只有一篇文档时，本式退化为单正例损失。
+
+设 p 是全部文档上的 softmax，p⁺ 是仅在正例上计算的 softmax，其余位置补零。对两个 log-sum-exp 项求导：
+
+$$
+\frac{\partial L}{\partial S_{ij}}=\frac{p_{ij}-p^+_{ij}}{B}.
+$$
+
+三个评分相等、位置0为唯一正例时，评分梯度是[−2/3,1/3,1/3]。梯度下降减去梯度，所以位置1会被压低，即使人会判断它相关。把0和1都标为正例，梯度变成[−1/6,−1/6,1/3]。损失遵循标签，不会自动理解没有写进标签的含义。
+
+微型编码器使用平均词元指示向量 X、独立矩阵 W 和 tanh 激活。从内积反向传播得到：
+
+$$
+Q=\tanh(X_qW_q),\quad D=\tanh(X_dW_d),\quad G_Q=G_SD/\tau,\quad G_D=G_S^\top Q/\tau.
+$$
+
+再乘 tanh 导数，并应用线性层求导规则：
+
+$$
+\nabla_{W_q}L=X_q^\top\left[G_Q\odot(1-Q^2)\right],\qquad
+\nabla_{W_d}L=X_d^\top\left[G_D\odot(1-D^2)\right].
+$$
+
+⊙ 表示逐元素乘法。这些是本例模型的导数，不能代替论文中 BERT 网络的反向传播。
+
+<h2 id="implementation">看一个标签怎样翻转梯度</h2>
+
+用 Python 3.12 和 NumPy 1.26 运行。九段虚构记录包括自行车维修、汽车维修、细胞周期和一篇空文档；三条查询对应这些需求。正例文档集合分别为`{0,4,5,7}`、`{3}`和`{8}`。词表来自这份小数据，先匹配小写 ASCII 词元，再对已知词元计数取平均。未知词被忽略，没有已知词的文本变为零向量。
+
+两套独立编码器输出四维向量，固定种子11、温度0.5、学习率0.6，做400次全批次更新。这里没有预训练模型或留出划分，也不声称能理解未见语言。
+
+```python
+"""Original NumPy dual encoder; fitting the training fixture is not generalization."""
+import json
+import re
+import numpy as np
+DOCS=['repair bicycle brake cable','bicycle brake adjustment guide','bicycle paint blue frame',
+      'car brake cable repair','cycle stopping wire replacement','repair bicycle brake cable cable cable',
+      '', 'brake cable bicycle repair','cell cycle stopping research']
+QUERIES=['repair bicycle brake cable','car brake repair','cell cycle research']
+POSITIVES=({0,4,5,7},{3},{8})
+
+def features(texts, vocabulary):
+    out=np.zeros((len(texts),len(vocabulary)))
+    for i,text in enumerate(texts):
+        tokens=re.findall('[a-z]+',text.lower())
+        known=[vocabulary[t] for t in tokens if t in vocabulary]
+        for j in known: out[i,j]+=1/len(known)
+    return out
+
+def fixture():
+    vocab={t:i for i,t in enumerate(sorted(set(re.findall('[a-z]+',' '.join(DOCS+QUERIES)))))}
+    labels=np.zeros((3,9),dtype=bool)
+    for i,ids in enumerate(POSITIVES):labels[i,list(ids)]=True
+    return features(QUERIES,vocab),features(DOCS,vocab),labels
+
+def contrastive(scores,positive):
+    scores=np.asarray(scores,dtype=float); positive=np.asarray(positive,dtype=bool)
+    if scores.ndim!=2 or not scores.size or scores.shape!=positive.shape or not np.isfinite(scores).all() or not positive.any(axis=1).all():
+        raise ValueError('finite scores and at least one positive per row required')
+    z=scores-scores.max(axis=1,keepdims=True); e=np.exp(z); total=e.sum(axis=1,keepdims=True)
+    zp=np.where(positive,scores,-np.inf); shift=zp.max(axis=1,keepdims=True)
+    ep=np.where(positive,np.exp(zp-shift),0.); mass=ep.sum(axis=1,keepdims=True)
+    loss=np.mean(scores.max(axis=1,keepdims=True)+np.log(total)-shift-np.log(mass))
+    return float(loss),(e/total-ep/mass)/len(scores)
+
+def objective(wq,wd,xq,xd,positive,temperature=.5):
+    if not np.isfinite(temperature) or temperature<=0:raise ValueError('positive temperature required')
+    q=np.tanh(xq@wq);d=np.tanh(xd@wd)
+    loss,g=contrastive(q@d.T/temperature,positive)
+    return loss,(xq.T@((g@d/temperature)*(1-q*q)),xd.T@((g.T@q/temperature)*(1-d*d)))
+
+def train(steps=400):
+    if type(steps) is not int or not 0<=steps<=2000:raise ValueError('steps in 0..2000 required')
+    xq,xd,y=fixture();rng=np.random.default_rng(11)
+    wq=rng.normal(0,.3,(xq.shape[1],4));wd=rng.normal(0,.3,wq.shape)
+    initial=objective(wq,wd,xq,xd,y)[0]
+    for _ in range(steps):
+        _,(gq,gd)=objective(wq,wd,xq,xd,y);wq-=.6*gq;wd-=.6*gd
+    q=np.tanh(xq@wq);d=np.tanh(xd@wd);s=q@d.T/.5
+    return dict(initial_loss=initial,final_loss=objective(wq,wd,xq,xd,y)[0],
+                top1=np.argmax(s,axis=1).tolist(),scores=s.tolist(),
+                cached_max_error=float(np.max(np.abs(s-np.array([[a@b/.5 for b in d] for a in q])))))
+
+def demo():
+    result=train();scores=np.zeros((1,3));one=np.array([[True,False,False]]);multi=np.array([[True,True,False]])
+    result.update(false_negative_gradient=contrastive(scores,one)[1][0].tolist(),
+                  multi_positive_gradient=contrastive(scores,multi)[1][0].tolist(),
+                  scope='Three training queries, nine authored fragments; untied tanh encoders, not DPR or SBERT.')
+    return result
+
+if __name__=='__main__':print(json.dumps(demo(),sort_keys=True,allow_nan=False))
+```
+
+损失从约1.695449降至0.030167，第一名为[5,3,8]，都是对应训练查询的有效正例。缓存文档嵌入的矩阵计算与逐对内积在浮点容差内一致，最大误差小于10⁻¹²。假负例演示使用均匀评分，分数可手算核对；独立有限差分另行检查两套编码器的梯度。
+
+文档编码器和预处理不变时，M 篇文档的编码成本可由多次查询分摊。一次训练构造 B×M 评分，乘法成本为 O(BMh)，还要另计编码与激活存储。批内负例减少单独编码的工作，不会让评分矩阵免费。更新文档编码器会使其缓存嵌入失效。
+
+<h2 id="limitations">便宜的比较，可能掩盖信息丢失</h2>
+
+本例平均词元输入丢弃词序，因此无法区分“Rin helps Sol”和“Sol helps Rin”。这是本例输入表示的性质，不是所有双编码器必然丢词序的定理。Transformer 编码器能保留单篇文本内部的顺序；[交叉编码器](/zh/wiki/cross-encoder-reranking/)还允许查询与候选在最终评分前相互交互。
+
+负例可能太容易，也可能确实无关但难区分，还可能相关却被误标。应在训练数据上挖掘困难候选、检查标签，并分开开发与测试数据。重复文档和相似查询可能污染批内负例。多正例目标只能处理已知正例，尚未识别的相关段落仍可能成为假负例。由于目标奖励集合总概率，还应检查逐正例召回，不能假定每个正例都学得一样好。
+
+<h2 id="exercises">模型从标签中学到了什么</h2>
+
+1. 双编码器必须有两套不同参数吗？
+
+<strong>答案：</strong>不必。两路可以像所引 SBERT 那样共享权重，也可以像 DPR 和本例一样参数独立。能独立编码才是缓存所需的条件。
+
+2. 均匀评分下，第二篇相关文档被错标负例，其梯度是多少？
+
+<strong>答案：</strong>三个候选只有一个正例时，该文档的 softmax 概率为1/3，正例概率为0。B=1时评分梯度为+1/3，梯度下降会压低评分。标出两个正例后，变为1/3−1/2=−1/6。
+
+3. 一个正例已获得几乎全部正例集合概率，损失还必须同等提高另一个正例吗？
+
+<strong>答案：</strong>不必。分子是正例指数之和，增加容易正例的概率质量就可能满足目标。要同等照顾正例，需另选目标或增加检查。
+
+4. 设计一个超出三条训练查询的有效评测。
+
+<strong>答案：</strong>调参前留出需求与改写表达，标注多个相关段落，在相同快照和截断位置下比较词项与稠密检索。报告候选召回，以及罕见词、词序敏感查询上的错误。训练损失本身不能证明泛化。
+
+<h2 id="research">架构与目标要分开读</h2>
+
+DPR 提供检索负例采样和内积的具体例子，SBERT 明确展示共享权重池化与几种目标。微型 tanh 模型隔离了梯度方向和缓存原理，没有复现两篇论文的预训练编码器、数据集或成绩。
+
+[dpr-first-2020]: https://arxiv.org/pdf/2004.04906v1
+[sbert-first-2019]: https://arxiv.org/pdf/1908.10084v1
