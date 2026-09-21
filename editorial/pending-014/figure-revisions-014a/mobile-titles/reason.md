@@ -1,0 +1,1 @@
+Responsive harness found two English mobile title overflows only under monospace fallback. Shortened both titles, paired Chinese wording, preserved full initial captures/report and original assets/renderer. Numeric data unchanged.

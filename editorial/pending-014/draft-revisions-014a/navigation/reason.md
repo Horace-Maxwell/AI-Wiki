@@ -1,0 +1,1 @@
+Setup rejected priority-queues and then vector-norms before creating settings or drafts. Replaced with existing data-structures and norms IDs. HNSW aliases deduplicated before first metadata creation; related navigation stays within written/current-group topics. Original configurations retained.

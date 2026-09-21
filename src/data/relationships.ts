@@ -2,6 +2,11 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "late-interaction": ["bi-encoders", "inner-products"],
+  "ann-search": ["knn", "kmeans"],
+  "hnsw": ["ann-search", "data-structures"],
+  "product-quantization": ["kmeans", "norms"],
+
   "dense-retrieval": ["vector-space-retrieval", "inner-products"],
   "bi-encoders": ["contrastive-learning", "loss-functions"],
   "sparse-neural-retrieval": ["inverted-index", "contrastive-learning"],
@@ -691,6 +696,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["late-interaction", "dense-retrieval"],
+  ["late-interaction", "cross-encoder-reranking"],
+  ["ann-search", "dense-retrieval"],
+  ["ann-search", "hnsw"],
+  ["ann-search", "product-quantization"],
+  ["hnsw", "product-quantization"],
+
   ["dense-retrieval", "bi-encoders"],
   ["dense-retrieval", "hybrid-search"],
   ["bi-encoders", "cross-encoder-reranking"],

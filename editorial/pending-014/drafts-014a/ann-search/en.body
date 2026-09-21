@@ -1,0 +1,95 @@
+<h2 id="intuition">Search fewer vectors, but know which answers were skipped</h2>
+
+A database holds vectors representing documents, images or other objects. For each query, an exact scan can compare every eligible vector. That is a useful non-AI baseline: no learned routing and no index approximation. If the collection or request rate makes the scan too costly, approximate nearest-neighbor search (ANN) trades some accuracy for less work, less storage, or both.
+
+Approximation can enter at different points. A coarse index skips regions; a graph skips paths; a quantizer changes the vectors used for scoring. These choices can be combined. The Faiss GPU paper distinguishes exact distance computation, exhaustive search over compressed representations, and IVFADC, which additionally restricts candidate lists. [Faiss, section 2][faiss-gpu-first-2017]
+
+The engineering problem is not “find the fastest index” in isolation. It is to meet a declared recall, latency, memory, update and filtering budget for a particular workload. This article builds a coarse index while preserving exact distances inside visited lists, so its misses come from candidate selection rather than compression.
+
+<h2 id="theory">Fix the reference before measuring approximation</h2>
+
+For query q and stored vector x, squared Euclidean distance is:
+
+$$
+d_2^2(q,x)=\sum_{j=1}^{D}(q_j-x_j)^2.
+$$
+
+Smaller is better. Squaring does not change Euclidean nearest-neighbor order, but squared distance itself does not satisfy the ordinary triangle inequality. Dot-product search instead chooses larger scores. Cosine removes length; for nonzero unit-normalized vectors its relationship to squared Euclidean distance is:
+
+$$
+\|\hat q-\hat x\|_2^2=2-2\hat q^\top\hat x.
+$$
+
+Thus normalized inner product and normalized Euclidean distance agree in order. Raw inner product and raw Euclidean distance need not. Faiss explicitly treats the comparison rule as part of the search problem. [Faiss, section 2][faiss-gpu-first-2017]
+
+Our coarse index learns L centroids by k-means and assigns each database vector to one nearest centroid. For a query, visit the p closest centroids and collect their lists. Let a(x) be a vector's assigned cell and P_p(q) the selected cells:
+
+$$
+C_p(q)=\{x:a(x)\in P_p(q)\},\qquad
+A_k(q)=\operatorname{TopK}_{x\in C_p(q)}[-d_2^2(q,x)].
+$$
+
+A vector near a cell boundary can be close to the query while assigned to an unvisited cell. The product-quantization paper's inverted-file search addresses this by visiting multiple coarse cells. Our version uses that coarse-selection idea without residual quantization or compressed scores. [PQ, section IV.C][pq-jegou-hal-v2]
+
+Let E_k be exact top k among the same eligible vectors, using the same metric and deterministic tie rule. Provided at least k eligible vectors exist, average recall over Q queries is:
+
+$$
+\mathrm{Recall}@k=\frac1Q\sum_{i=1}^{Q}\frac{|A_k(q_i)\cap E_k(q_i)|}{k}.
+$$
+
+This measures recovery of exact neighbors, not whether those neighbors satisfy a human information need. A theoretical approximate-neighbor guarantee may instead bound the returned distance by a factor such as 1+ε, with a stated probability. That is a different contract from empirical recall; our index provides no such worst-case approximation guarantee.
+
+With exact list scoring, query work is roughly:
+
+$$
+T(q)=O(LD)+O(|C_p(q)|D)+O(|C_p(q)|\log|C_p(q)|).
+$$
+
+The three terms are centroid scoring, candidate scoring and this implementation's full candidate sort. They exclude construction and filtering overhead. Balanced lists suggest about Np/L candidates, but actual list sizes can be uneven; count them rather than assuming balance.
+
+<h2 id="implementation">An index learned from 160 vectors</h2>
+
+Use Python 3.12 and NumPy 1.26. Seed 23 generates 160 four-dimensional database vectors and 24 separate query vectors. Eight centroids are trained on the database by at most 30 Lloyd updates. Initialization repeatedly chooses the point farthest from its nearest current centroid; empty clusters keep their old center. This is deterministic farthest-point initialization, not k-means++ sampling.
+
+Every database vector is assigned once. We search with 1,2,4,8 probes and compare top five with a full scan. Distances tie by ascending vector ID. The demonstration accepts bounded finite coordinates and explicitly handles an empty allowed set.
+
+@@PROGRAM@@
+
+Average recall at five is 0.825,0.95,1,1. The corresponding mean numbers of scored database vectors are about 22.08,44.92,87.21,160; each query also compares eight centroids. Four probes happen to recover all exact neighbors in this fixture. That is an observed result on these queries, not a guarantee for future queries. Eight probes visit every list and must match the exact reference under the same metric and tie rule.
+
+The metric counterexample uses query [1,1] and vectors [100,0], [1,1]. Raw dot product chooses the first; cosine and Euclidean distance choose the second. Comparing an inner-product index with an unnormalized Euclidean reference would blame the index for a mismatched task.
+
+The filtering example deliberately excludes the unfiltered top five. Filtering that already-truncated list returns nothing, although five eligible neighbors can be found by searching the eligible population. This experiment uses all cells to isolate the filtering issue from ANN misses. It is a constructed eligibility rule, not a model of a real access-control system.
+
+<h2 id="limitations">A benchmark needs the whole workload</h2>
+
+Measure build time, query latency distributions, peak memory, retained index size and update behavior. This program counts actual candidate and centroid distance evaluations, but does not benchmark wall-clock speed against a production engine. Python containers, sorting, allocation and matrix operations affect latency. The coarse index still stores the original vectors; it has not earned the storage reduction of [product quantization](/en/wiki/product-quantization/).
+
+Choose index settings on development queries and evaluate once on a held-out query set. Include queries near partition boundaries, clustered data, duplicates and changes in vector distribution. Rebuilding on the database vectors is unsupervised index construction, but tuning probes on final evaluation queries would still leak evaluation information. Record the exact snapshot, metric, encoder version and allowed population.
+
+Post-filtering a short unfiltered list can starve results. Pre-filtering, filtered traversal, oversampling and exact fallback are different designs with different costs. An exact fallback must enforce the same eligibility rule. When comparing graph search, inspect [HNSW](/en/wiki/hnsw/)'s construction quality and search budget separately; a query parameter cannot be assumed to repair every poorly built index.
+
+<h2 id="exercises">Check the target and the budget</h2>
+
+1. Why does probing every coarse cell recover exact neighbors in this implementation?
+
+<strong>Answer:</strong> Every database vector belongs to one of those cells, candidate scores use the original vectors, and the metric and tie rule match the reference. This conclusion would not follow automatically if candidate scores were compressed approximations.
+
+2. For query [1,1], compute the two raw dot products in the metric example.
+
+<strong>Answer:</strong> They are 100 and 2. The large vector wins inner product despite pointing away from the query direction. Its squared Euclidean distance is 99²+1=9802; the second vector has distance zero.
+
+3. Does an empty result after filtering the unfiltered top five prove that no eligible neighbor exists?
+
+<strong>Answer:</strong> No. Eligible vectors may be ranked outside that prefix. Search the eligible population, enlarge the candidate budget or use an explicit fallback, and evaluate against an eligible exact reference.
+
+4. Design a fair comparison of one and four probes.
+
+<strong>Answer:</strong> Freeze the same index, vector snapshot, metric, eligible set and query set. Report recall against exact top five, candidate and centroid distance counts, and measured latency distributions. Include build and storage costs separately, and avoid choosing the setting on the final test queries.
+
+<h2 id="research">Separate candidate approximation from score approximation</h2>
+
+Read the Faiss paper's exact, ADC and IVFADC definitions together. The PQ paper then explains why visiting multiple inverted lists can repair boundary misses while leaving quantization error as a separate issue. The program here isolates the first mechanism; it reproduces neither the GPU kernels nor the papers' billion-scale experiments.
+
+[faiss-gpu-first-2017]: https://arxiv.org/pdf/1702.08734v1
+[pq-jegou-hal-v2]: https://inria.hal.science/inria-00514462v2/document

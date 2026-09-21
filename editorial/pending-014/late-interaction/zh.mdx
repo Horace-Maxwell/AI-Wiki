@@ -1,0 +1,157 @@
+---
+{"topic": "late-interaction", "locale": "zh", "title": "延迟交互：把词元向量保留到匹配时", "description": "计算MaxSim，观察池化碰撞，正确屏蔽补齐位置。", "kind": "concept", "level": "advanced", "sources": ["colbert-first-2020", "sbert-first-2019"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author. Viewed physical PDF4–5, sections3.1–3.5 and opening3.6: token encoders, query augmentation, normalization, MaxSim and offline storage. No model or benchmark reproduction. Viewed physical PDF2–3: joint BERT comparison, tied encoders, pooling and three objectives; did not reproduce benchmarks. 6 paired equations and four explained exercises. Checked MaxSim against explicit nested sums, pooling collision, query/document duplication, asymmetry, real masks and extreme normalization; authored vectors only.", "reviewRecord": "late-interaction"}
+---
+
+<h2 id="intuition">别把查询需要的两件事平均掉</h2>
+
+查询同时需要自行车与刹车的信息。假设两种需求由单位向量[1,0]和[0,1]表示。一篇文档各有一个词元精确匹配它们，另一篇只有一个位于两者中间方向的词元。两篇文档的平均向量方向相同，池化余弦无法区分；保留单独向量，就能采用另一种比较。
+
+延迟交互分别编码查询与文档，把部分匹配工作留到两者的词元表示相遇时。ColBERT 使用上下文词元嵌入，并把最大相似度求和，称为 MaxSim。“延迟”指两篇文本之间的交互，不是单篇文本内部没有上下文。匹配之前，BERT 编码器已经可以使用邻近词元。[ColBERT 第3.1—3.3节][colbert-first-2020]
+
+它处于单向量[双编码器](/zh/wiki/bi-encoders/)与联合处理文本对的[交叉编码器](/zh/wiki/cross-encoder-reranking/)之间。SBERT 展示可复用句嵌入与池化；ColBERT 则为每篇文档保留多个向量，不把全部证据压成一个向量，代价是更多存储与匹配工作。[SBERT 第3节][sbert-first-2019]
+
+<figure data-generative-figure="late-interaction">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/late-interaction/zh-mobile.svg" />
+    <img src="/examples/generative/late-interaction/zh.svg" alt="词元最大匹配保留了平均方向可能丢失的区别。" width="640" height="844" loading="lazy" />
+  </picture>
+  <figcaption>词元最大匹配保留了平均方向可能丢失的区别。</figcaption>
+</figure>
+
+<h2 id="theory">每个查询词元取最大值，再求和</h2>
+
+设 f_i(q)、g_j(d) 为非零的投影词元向量，各自归一为单位长度，内积就等于余弦：
+
+$$
+Q_i=\frac{f_i(q)}{\|f_i(q)\|_2},\qquad D_j=\frac{g_j(d)}{\|g_j(d)\|_2}.
+$$
+
+对每个查询位置 i，寻找最匹配的文档词元，再把各查询位置的最佳相似度相加：
+
+$$
+S(q,d)=\sum_{i=1}^{n_q}\max_{1\leq j\leq n_d}Q_i^\top D_j.
+$$
+
+最大值沿文档位置取，求和沿查询位置做。一个文档词元可以同时成为多个查询词元的最佳匹配，没有一对一约束；最终算子内部也没有可训练参数。生成输入的编码器仍要学习，原 ColBERT 用成对排名损失训练它们。[ColBERT 第3.3节][colbert-first-2020]
+
+作为比较，池化基线先对每篇文本的单位词元向量取平均，再在两个均值都非零时算余弦：
+
+$$
+\bar Q=\frac1{n_q}\sum_iQ_i,\quad\bar D=\frac1{n_d}\sum_jD_j,\quad
+S_{\mathrm{pool}}=\frac{\bar Q^\top\bar D}{\|\bar Q\|_2\|\bar D\|_2}.
+$$
+
+开头的两篇文档均值都沿[1,1]方向，因此池化余弦都约为1。MaxSim 则给两个精确匹配2分，给单个对角词元√2分。这个构造区别不证明 MaxSim 总能作出更好的语义判断。
+
+固定向量时，复制文档向量不增加新的最大值；复制查询向量则增加一个求和项：
+
+$$
+S(Q,D\mathbin{\|}D_j)=S(Q,D),\qquad
+S(Q\mathbin{\|}Q_i,D)=S(Q,D)+\max_jQ_i^\top D_j.
+$$
+
+此处 ∥ 表示追加一行，新加的项可能为负。重复真实文本可能改变上下文嵌入，因此这是算子性质，不是完整文本编码器的不变性。该算子一般也不对称：两个正交查询向量对一个对角文档向量，评分为√2；交换角色后为1/√2。
+
+单位向量相似度介于−1与1之间。原向量固定时，增加一个文档向量不能降低最大值：
+
+$$
+-n_q\leq S(Q,D)\leq n_q,\qquad S(Q,D\cup\{v\})\geq S(Q,D).
+$$
+
+即使追加文本没有帮助，这种单调性也可能奖励更多匹配机会。模型和评测必须判断这些机会是否改善了相关性。
+
+<h2 id="implementation">补齐陷阱，会在负分时暴露</h2>
+
+使用 Python 3.12 / NumPy 1.26 运行完整程序。向量全部为人为设定，没有训练或加载 ColBERT。三篇文档分别包含两个精确匹配、一个对角向量，以及仅第一个精确匹配。真实词元向量必须非零，文档掩码在取最大值前排除无效位置；全部位置被屏蔽的文档会被拒绝。
+
+```python
+"""Original late-interaction operator with authored token vectors; no ColBERT training."""
+import json
+import numpy as np
+
+def normalize(rows):
+    x=np.asarray(rows,dtype=float)
+    if x.ndim!=2 or not 1<=x.shape[1]<=64 or len(x)>128 or not np.isfinite(x).all():
+        raise ValueError('finite token matrix: at most128 rows, dimension1..64')
+    scale=np.max(np.abs(x),axis=1,keepdims=True)
+    y=np.divide(x,scale,out=np.zeros_like(x),where=scale>0)
+    norm=np.sqrt((y*y).sum(axis=1,keepdims=True))
+    if np.any(norm==0):raise ValueError('real token vectors must be nonzero')
+    return y/norm
+
+def maxsim(query,document,mask=None):
+    q=normalize(query);d=normalize(document)
+    if not len(q) or not len(d) or q.shape[1]!=d.shape[1]:raise ValueError('nonempty matching token matrices required')
+    keep=np.ones(len(d),dtype=bool) if mask is None else np.asarray(mask,dtype=bool)
+    if keep.shape!=(len(d),) or not keep.any():raise ValueError('at least one unmasked document token required')
+    similarity=q@d.T
+    similarity[:,~keep]=-np.inf
+    winners=np.argmax(similarity,axis=1)
+    values=similarity[np.arange(len(q)),winners]
+    return dict(score=float(values.sum()),per_token=values.tolist(),winners=winners.tolist())
+
+def pooled(query,document):
+    q=normalize(query).mean(axis=0);d=normalize(document).mean(axis=0)
+    # A mean can cancel to zero even when all token vectors are nonzero.
+    if np.linalg.norm(q)==0 or np.linalg.norm(d)==0:return 0.
+    return float((q/np.linalg.norm(q))@(d/np.linalg.norm(d)))
+
+def demo():
+    q=np.eye(2);docs=[np.eye(2),np.array([[1.,1.]]),np.array([[1.,0.]])]
+    scores=[maxsim(q,d)['score'] for d in docs]
+    mask_case=maxsim([[1.,0.]],[[-1.,0.],[1.,0.]],[True,False])
+    return dict(maxsim=scores,pooled_cosine=[pooled(q,d) for d in docs],
+        query_duplicate=maxsim([[1,0],[0,1],[1,0]],docs[0])['score'],
+        document_duplicate=maxsim(q,[[1,0],[0,1],[1,0]])['score'],
+        negative_masked=mask_case['score'],unsafe_zero_padding=max(-1.,0.),
+        forward=maxsim(q,docs[1])['score'],reverse=maxsim(docs[1],q)['score'],
+        negative_extension_before=maxsim([[1,0]],[[-1,0]])['score'],
+        negative_extension_after=maxsim([[1,0]],[[-1,0],[0,1]])['score'],
+        scope='Authored normalized token vectors; real padding masked out before max, no contextual encoder trained.')
+
+if __name__=='__main__':print(json.dumps(demo(),sort_keys=True,allow_nan=False))
+```
+
+MaxSim 评分为[2,√2,1]。复制第一个查询词元，首篇文档评分从2升至3；复制文档词元则保持2。另一个例子只有一个合法相似度−1，无效补齐位置的零分却可能错误地把最大值提高到0。正确掩码把该位置排除，而不是当作中性参赛者，从而保留−1。
+
+ColBERT 查询增广使用特殊 MASK 位置上的学习表示，那是有意加入的查询特征，不是普通无效批次补齐。不能因为本例屏蔽无效文档位置，就顺手删掉这些特征。原论文还按预先定义的列表过滤文档标点；本例没有实现它的分词器、标点规则或查询增广。[ColBERT 第3.2节][colbert-first-2020]
+
+h 维嵌入的直接成对匹配工作量与原始文档向量存储为：
+
+$$
+T_{\mathrm{pair}}=O(n_qn_dh),\qquad
+M_{\mathrm{vectors}}=b h\sum_{d\in\mathcal D}n_d\ \text{bytes}.
+$$
+
+存储式假设每个标量 b 字节，不含编号、偏移和索引开销。本例构造完整相似度矩阵，分块可以减少临时存储；工作量表达式不含文本编码器。
+
+<h2 id="limitations">能缓存，不等于已经压得很小</h2>
+
+文档编码器不依赖当前查询，因此词元向量能离线准备。但保留位置多，就要存更多向量。向量在 CPU 与 GPU 内存间搬移的成本，也可能与算术同样重要。ColBERT 分别讨论离线存储、重排候选池与端到端检索；一段穷举 MaxSim 程序不是完整检索系统。[ColBERT 第3.4—3.6节][colbert-first-2020]
+
+研究重排时，在相同候选池上对照词项与单向量基线。研究完整检索时，还要测候选召回、索引大小、传输成本及延迟。词元截断、掩码、重复证据和无关长文档，都适合做失败测试。更换编码器或投影时，需要兼容的文档嵌入与更新后的索引。
+
+<h2 id="exercises">到底在哪一侧做归约</h2>
+
+1. 为什么前两篇文档的池化余弦并列，MaxSim 却不同？
+
+<strong>答案：</strong>两者均值都指向对角线，丢掉了两种查询方向是否分别得到匹配的信息。MaxSim 保留每个查询词元的最佳匹配：1+1=2，而另一篇为1/√2+1/√2=√2。
+
+2. 某查询词元对文档的相似度为[−0.8,−0.3]，无效补齐位置为0。最大值应是多少？
+
+<strong>答案：</strong>−0.3。归约前必须排除补齐；让零分继续参赛会错误返回0，制造真实词元未提供的证据。
+
+3. 追加重复查询行，总会提高评分吗？
+
+<strong>答案：</strong>不会。它增加该行最佳相似度，可能为负、零或正。追加重复文档行则不改变固定向量上的最大值。
+
+4. 怎样判断额外文档词元带来的是语义帮助，还是仅仅更多匹配机会？
+
+<strong>答案：</strong>给已判断文档增加受控的无关文本，固定查询与相关性标签，对照修改前后的评分和排名。把截断、上下文编码器变化与固定向量算子效应分别记录。用留出的真实需求评测，不能只看这几个构造向量。
+
+<h2 id="research">独立编码，更丰富地匹配</h2>
+
+把 ColBERT 的归一化、MaxSim 与离线存储放在一起读；对照 SBERT 池化，辨认缓存哪种表示、查询到来后还要做哪些匹配。固定版本仓库 README 现已介绍 ColBERT v2，本篇方法论点使用所引2020年首版论文，不混入后续实现。
+
+[colbert-first-2020]: https://arxiv.org/pdf/2004.12832v1
+[sbert-first-2019]: https://arxiv.org/pdf/1908.10084v1

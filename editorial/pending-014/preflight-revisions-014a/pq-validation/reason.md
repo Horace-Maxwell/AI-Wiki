@@ -1,0 +1,1 @@
+Initial28 tests passed, but code inspection found ADC validating code IDs by decoding every database vector. Replaced that validation with shape/range checks so ADC performs table lookup without full database reconstruction. Old prototype/stdout retained; resulting stdout unchanged, verified after rerun.
