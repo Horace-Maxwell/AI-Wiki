@@ -1,0 +1,147 @@
+---
+{"topic": "vector-space-retrieval", "locale": "zh", "title": "向量空间检索：比较方向，不只比较数量", "description": "用余弦排序词项向量，揭示零向量、词序丢失和权重选择。", "kind": "concept", "level": "intermediate", "sources": ["iir-online-april-2009", "lucene-classic-9-12-3"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">长度不同，方向相同</h2>
+
+用查询向量(1,0)比较(1,1)和(4,4)，原始内积分别为1和4，但两者方向相同，余弦都约为0.707107。这可以避免较大向量幅度主导比较，却不会让表示自动理解文字。
+
+向量空间检索（vector-space retrieval）把查询和文档放在同一坐标系里，按相似度排序。这里每个坐标是索引词，不是学到的语义特征。“repair bicycle brake cable”与“brake cable bicycle repair”词频相同，因此向量相同，但只有前者包含短语“bicycle brake”。IIR教材把词项向量、长度归一与这种词序丢失联系起来。[IIR第6.3节][iir-online-april-2009]
+
+<h2 id="theory">明确坐标和权重</h2>
+
+先在文档集合上建立词表。N包括全部九条记录，也包括空记录；df_t统计包含词项t的记录数。这与BM25例子所选的非空字段统计不同。本文使用自然对数、平滑IDF与对数词频：
+
+$$
+\operatorname{idf}_t=1+\log\frac{N+1}{df_t+1},\qquad
+w_{t,d}=\begin{cases}(1+\log f_{t,d})\operatorname{idf}_t,&f_{t,d}>0,\\0,&f_{t,d}=0.\end{cases}
+$$
+
+文档向量v_d按固定词表顺序存这些权重。查询使用相同词表和IDF；词表外查询词不贡献坐标。非零向量除以欧氏范数，空输入或全部未知输入则选零向量回退：
+
+$$
+u(v)=\begin{cases}v/\|v\|_2,&\|v\|_2>0,\\0,&v=0.\end{cases}
+$$
+
+查询与文档向量非零时，分数为余弦。零向量回退得到零分是本文策略；数学上零向量的余弦未定义。
+
+$$
+s(q,d)=u(v_q)^\top u(v_d)=\frac{v_q^\top v_d}{\|v_q\|_2\|v_d\|_2}.
+$$
+
+给已经形成的向量乘正的常数，不改变方向和余弦：
+
+$$
+u(cv)=u(v),\qquad s(u(q),u(cv))=s(u(q),u(v)),\qquad c>0.
+$$
+
+这句话针对加权向量。若先重复原始文本，再应用对数TF，各坐标未必乘上同一个常数。不能把余弦的尺度不变性扩大成“重复文档永远不影响检索分数”。
+
+对两个非零归一向量，展开平方欧氏距离，可从另一个角度看到相同排序：
+
+$$
+\|u(v_q)-u(v_d)\|_2^2=2-2u(v_q)^\top u(v_d).
+$$
+
+所以在单位球面上，最小化该距离等价于最大化余弦。零向量回退的范数平方为零，而非一，不能直接套用这个恒等式。
+
+<h2 id="implementation">给十六个词项坐标排序</h2>
+
+使用Python 3.12和NumPy 1.26.4。程序从九条原创碎片建立十六维词表，计算文档与查询权重，归一化后对全部文档评分。只返回正分数，同分按编号升序。它还计算关闭文档IDF、保留查询IDF的变体，用来明确查询与文档权重可以不对称。
+
+```python
+import json,math,re
+from collections import Counter,defaultdict
+
+DOCUMENTS=(
+ 'repair bicycle brake cable',
+ 'bicycle brake adjustment guide',
+ 'bicycle paint blue frame',
+ 'car brake cable repair',
+ 'cycle stopping wire replacement',
+ 'repair bicycle brake cable cable cable',
+ '',
+ 'brake cable bicycle repair',
+ 'cell cycle stopping research',
+)
+
+def tokens(text):
+    if not isinstance(text,str) or len(text)>2000:raise ValueError('text of at most2000 characters required')
+    return re.findall(r'[a-z]+',text.lower())
+
+def corpus(documents):
+    if not isinstance(documents,(list,tuple)) or not 1<=len(documents)<=100:raise ValueError('one to100 documents required')
+    return [tokens(d) for d in documents]
+
+
+import numpy as np
+
+def fit(documents=DOCUMENTS):
+    rows=corpus(documents);vocab=sorted(set(t for ts in rows for t in ts));counts=[Counter(ts) for ts in rows];df=np.array([sum(t in c for c in counts) for t in vocab]);idf=np.log((1+len(rows))/(1+df))+1
+    return dict(vocab=vocab,idf=idf,counts=counts)
+
+def weights(counts,vocab,idf,use_idf=True):
+    v=np.array([1+math.log(counts[t]) if counts[t]>0 else 0. for t in vocab]);return v*idf if use_idf else v
+
+def unit(v):
+    v=np.asarray(v,dtype=float)
+    if v.ndim!=1 or not np.isfinite(v).all():raise ValueError('finite vector required')
+    # Rescale before squaring so finite extreme inputs retain their direction.
+    scale=float(np.max(np.abs(v))) if v.size else 0.
+    if scale==0:return np.zeros_like(v)
+    w=v/scale;return w/np.linalg.norm(w)
+
+def rank(query,documents=DOCUMENTS,document_idf=True):
+    model=fit(documents);vocab=model['vocab'];idf=model['idf'];q=unit(weights(Counter(tokens(query)),vocab,idf));matrix=np.array([unit(weights(c,vocab,idf,document_idf)) for c in model['counts']]);scores=matrix@q
+    return [dict(doc=i,score=float(scores[i])) for i in sorted(range(len(scores)),key=lambda i:(-scores[i],i)) if scores[i]>0]
+
+def demo():
+    model=fit();vocab=model['vocab'];idf=model['idf'];q=weights(Counter(tokens('bicycle brake cable')),vocab,idf);matrix=np.array([weights(c,vocab,idf) for c in model['counts']]);normed=np.array([unit(v) for v in matrix]);scores=normed@unit(q)
+    geometry=[]
+    for scale in [.5,1,2,4]:
+        v=np.array([1.,1.])*scale;query=np.array([1.,0.]);geometry.append(dict(scale=scale,dot=float(v@query),cosine=float(unit(v)@unit(query)),squared_distance=float(np.sum((unit(v)-unit(query))**2))))
+    return dict(documents=list(DOCUMENTS),vocabulary=vocab,idf=idf.tolist(),vectors=matrix.tolist(),normalized_vectors=normed.tolist(),query_vector=q.tolist(),scores=scores.tolist(),ranking=rank('bicycle brake cable'),document_without_idf=rank('bicycle brake cable',document_idf=False),order_collision=bool(np.array_equal(matrix[0],matrix[7])),geometry=geometry,unknown_query=rank('quasar'),empty_query=rank(''),scope='Sparse lexical coordinates stored densely for nine authored documents; no learned embeddings. Smoothed IDF, log TF and cosine are explicit conventions.')
+
+if __name__=='__main__':print(json.dumps(demo(),indent=2,allow_nan=False))
+```
+
+查询“bicycle brake cable”时，最高分是5号的约0.866666，随后是0号与7号的约0.849494。5号重复cable改变了方向，并非单纯把整个向量乘一个常数。0号与7号词频相同，仍然并列。4号使用替代词汇，与查询没有词项交集，尽管检索入门任务已规定它相关。
+
+关闭文档IDF后，前三分数变为约0.886341、0.864733、0.864733。本语料的顺序碰巧没变，这是计算结果，不是关于所有集合的定理。可复现记录应包含权重配置、词表和语料快照。
+
+几何实验给(1,1)分别乘0.5、1、2、4。与(1,0)的原始内积从0.5变到4，余弦保持约0.707107，归一平方距离保持约0.585786。求范数前先除以最大绝对分量，可避免(1e308,1e308)和(1e-308,1e-308)这类有限向量的溢出与下溢。最初直接求范数的实现就在这项边界测试上失败了。
+
+T个词元、N篇文档、V个词表项，这个稠密教学实现准备需O(T+NV)，向量存储需O(NV)；评分需O(NV)，另加O(N log N)排序。稀疏向量与倒排表可省掉许多零坐标操作，这里用稠密存储方便逐坐标检查。
+
+<h2 id="limitations">“TF-IDF”没有唯一确定一个评分器</h2>
+
+固定版本Lucene的ClassicSimilarity文档使用sqrt(TF)、平滑IDF及字段长度norm。本文log-TF余弦是不同组合，虽然同属广义词项加权方法。名字熟悉，不足以证明实现相同。[ClassicSimilarity][lucene-classic-9-12-3]
+
+可在固定开发查询与测试查询上，与原始词项交集和明确约定的BM25基线比较。语料或词表改变后重新拟合文档表示，查询使用相同分析器；不能偷偷把查询本身加入数据来修改已拟合IDF。未知词需要明确策略：忽略、词项扩展或其他检索通道，本文演示返回空列表。
+
+余弦不能恢复词序、消除多义性，也不能连接没有共享词的同义表达。向量相同，只说明在这种表示下发生碰撞，不证明两段话的断言相同。位置匹配与学习表示处理的是不同信息缺口。已有[TF-IDF文章](/zh/wiki/tf-idf/)解释特征权重，本题重点是如何把向量变成排名检索系统。
+
+<h2 id="exercises">究竟保证哪一种不变性？</h2>
+
+1. 计算(1,1)与(1,0)的余弦。
+
+<strong>答案：</strong>内积为一，范数为sqrt(2)和一，所以余弦为1/sqrt(2)，约0.707107。
+
+2. 0号与7号词序不同，为什么仍并列？
+
+<strong>答案：</strong>表示在固定坐标里记录词频。两者词频、权重及归一向量都相同，因此任何查询给它们的余弦分数都相同。
+
+3. 给形成后的向量乘四，与先把原文重复四次再做log-TF，具有相同不变性保证吗？
+
+<strong>答案：</strong>没有。前者是统一向量缩放；后者满足1+log(4f)=1+log(f)+log(4)，原频率不同的坐标未必具有共同乘法变化。
+
+4. 查询的全部词都在拟合词表之外，应怎样处理？
+
+<strong>答案：</strong>查询向量为零。本文实现不做零除法，也不返回任何正分文档。应用可以选其他回退，但必须明确规定并评估。
+
+<h2 id="research">几何不会替你选择词表</h2>
+
+教材讨论余弦评分与归一词项向量，Lucene API展示另一种历史权重选择。数值语料与稳定归一测试均为原创，验证的是所选表示及其边界，没有声称学到了嵌入模型或取得基准优势。
+
+[iir-online-april-2009]: https://nlp.stanford.edu/IR-book/pdf/irbookonlinereading.pdf
+[lucene-classic-9-12-3]: https://lucene.apache.org/core/9_12_3/core/org/apache/lucene/search/similarities/ClassicSimilarity.html

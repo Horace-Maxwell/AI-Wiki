@@ -1,3 +1,17 @@
+# 013i经典检索五题已出版；接续本批最后五题
+
+累计645主题/1290正文、568Python+1Prolog、1479Sources，第13批45/50。见[验收](../../docs/research/013-classic-retrieval-publication.md)。五题十篇、23公式对、20答案对、七新来源与20SVG；35原型/55实际MDX/10图/65联合/75正式候选通过，冻结30payload，51候选与生产完全一致。最终5169算法、60Vitest、167类型文件、五双语E2E通过，15最终页面图与10独立图实看。
+
+禁止重跑013i write/configure/refine/assemble/integrate/prepare/publish覆盖冻结与证据。初始极大/极小向量范数失败已稳定缩放修复；原件、stdout和失败日志保留。先修inner-product错误在写settings前被拒绝，改为inner-products。向量缩放等式记号在冻结前澄清；无冻结后改稿。位置查询原生整数键与JSON字符串键通过显式序列化语义对齐，未修改API或跳过原生测试。
+
+程序均demo()返回可JSON序列化对象；信息检索engineering，其余concept，公式4/4/4/6/5按settings。图绘制链classic-retrieval→finetuning→training-data→pretraining→position-models→codecs-metrics→audio-foundations→language-task→structured-nlp。正式算法绑定article_module，避免与局部m冲突；含整数键的demo在输出/资产测试先做JSON往返。
+
+下一组见[intake-013j.md](intake-013j.md)：dense-retrieval、sparse-neural-retrieval、hybrid-search、cross-encoder-reranking、bi-encoders。PDF及固定作者仓库缓存沿用013i，后五题尚未方法核读或写稿；六PDF1各前七非空行仅做身份定位，见research-inputs-013j/discovery.json。DPR首稿作者不要照抄后版；SPLADE首篇/v2需分别核pooling和正则。优先真实微型计算和共享语料比较，不把设定分数冒充神经训练。
+
+本轮基线606fb5a98203da32a7cbc299933c2713d067665c。预览4323复用11路径200，静态Chrome4325，无新增用户标签。私有备份及CI必须提交后核准确SHA，空列表不是成功。仍缺355主题/710正文、200实质导读、配套深化和整版验收。
+
+---
+
 # 013h六题已出版；续写检索十题
 
 累计640主题/1280正文、563Python+1Prolog、1472Sources，第13批40/50。见[验收](../../docs/research/013-reliability-publication.md)。本组六题十二篇、29公式对、24解释答案，11新来源另2精确复用；42原型/66实际MDX/11图/77联合/89正式候选通过，冻结36payload，60候选与生产完全一致。最终5094算法、60Vitest、166类型文件、6双语E2E通过，18最终页面图实看，无冻结后正文变动。

@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "information-retrieval": ["tokenization", "model-evaluation"],
+  "inverted-index": ["data-structures", "tokenization"],
+  "boolean-retrieval": ["propositional-logic", "inverted-index"],
+  "bm25": ["tf-idf", "inverted-index"],
+  "vector-space-retrieval": ["tf-idf", "inner-products"],
+
   "llm-hallucinations": ["gpt", "model-evaluation"],
   "llm-calibration": ["conditional-probability", "model-evaluation"],
   "llm-distillation": ["kl-divergence", "gradient-descent"],
@@ -679,6 +685,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["information-retrieval", "inverted-index"],
+  ["information-retrieval", "bm25"],
+  ["inverted-index", "boolean-retrieval"],
+  ["boolean-retrieval", "information-retrieval"],
+  ["boolean-retrieval", "bm25"],
+  ["bm25", "vector-space-retrieval"],
+  ["vector-space-retrieval", "bag-of-words"],
+
   ["llm-hallucinations", "llm-calibration"],
   ["llm-hallucinations", "self-consistency"],
   ["llm-calibration", "sampling-temperature"],
