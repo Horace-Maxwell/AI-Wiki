@@ -1,3 +1,19 @@
+# 014e六题研究与程序预检完成；接续12篇双语正文
+
+2026-09-23，基线`12e8c10a8753936b8ac561022a4f42c190fe11be`。本轮新增出版数为0，仍672题/1344正文、1512Sources、595Python+1Prolog，第14批22/50。上轮014d已推送该私有远端准确SHA，CI查询为空，不代表CI通过。完整目标仍缺328题/656正文、200实质论文导读、配套深化与整版验收。
+
+014e六题：knowledge-graphs、rdf-sparql、entity-linking、knowledge-graph-completion、transe、knowledge-graph-embeddings。已有[候选契约](settings-014e.json)、[研究记录](source-evidence-014e.md)、[预检证据](checkpoint-014e-preflight.json)；8项实际范围明确的新Source候选、6原创程序、41原型测试通过。原始stdout在`preflight-014e/`。候选来源未登记生产，无正文/图/冻结/出版。三页论文公式实看，六论文/三W3C页缓存，Semantics仅缓存未核正文；四GitHub固定截点README/许可开头只读，ComplEx上游有非商业限制，不复制代码。
+
+程序：graph保留事实/来源断言和两跳证据；rdf为显式项/BGP连接及投影核心，无文本解析/FILTER/OPTIONAL；linking为别名+TF-IDF，给定提及、英文分词、拒绝不是NIL证明；completion两跳+尾频次手工基线，用训练图评分、已知正例仅过滤评估；transe真实L2范数间隔训练，30全损坏配对、单位实体，训练loss0.597861→0；embeddings训练DistMult与ComplEx，前者对称方向反例loss≥ln2，后者合成训练数据loss0.008617，实参数8/16。41测试有独立笛卡尔连接、手算、三模型全梯度有限差分、自环、原生复数对照、边界与极端输入。
+
+下一步直接在`drafts-014e/<topic>/`写完整`en.body`及`zh.body.template`；`@@PROGRAM@@`供通用assemble注入。候选公式数量为5/6/6/6/7/7，尚未写作，若实质论证需要调整可在未冻结阶段记录修改。先完成论点、原理/推导、复杂度、例子、运行说明、局限、四类问答和逐段引用，两语完整对应；再用`materialize-paired-equations.py`与`assemble-article-drafts.py`的参数接口，先读脚本，禁止覆盖。正式质量流程仍需实际MDX执行/结构/文案/渲染、原创图、候选隔离演练、保全与全站验收，不能把41原型检查冒称正文已通过。
+
+`configure-knowledge-graph-drafts.py`及`record-knowledge-graph-preflight.py`已运行，拒绝重复输出；现有程序/契约如需修正，保留当前证据并写新检查记录，勿静默刷新旧SHA。旧014d及此前冻结禁止生成器覆盖。仅当前研究/程序增量，无共享UI或构建输入改动，因此未重跑全站构建/浏览器。预览继续沿用4323，不新增标签。
+
+用户停止线仍有效：任一已知Codex账户窗口剩余≤20%时，保存续做并暂停goal。最近查询周余88%，五小时未返回；默认单代理。下一批次与原始目标不缩减。
+
+---
+
 # 014d五题验收完成；接续知识图谱六题
 
 累计672主题/1344正文、1512Sources、595Python+1Prolog，第14批22/50。五题十篇、31公式对、20答案对、7新来源另3精确复用、20SVG。41原型/61实际MDX/10图/71联合/81正式候选通过，30冻结payload、51候选与生产一致；5584算法、60Vitest、172类型文件、五双语E2E通过。15最终页面图和10独立图实际查看，30响应式组合通过。见[验收](../../docs/research/014-recommendation-advanced-publication.md)。
