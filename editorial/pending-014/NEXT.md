@@ -1,3 +1,15 @@
+# 014c六题验收完成；接续推荐架构与评估五题
+
+累计667主题/1334正文、1505Sources、590Python+1Prolog，第14批17/50。六题十二篇、32公式对、24答案对、7新来源、24SVG。47原型/71实际MDX/11图/82联合/94正式候选通过，36冻结payload、60候选与生产一致；5503算法、60Vitest、171类型文件与六双语E2E通过。18最终文章截图实看，独立图36组合通过；12选定图实看后复看修订的矩阵分解图，其余11张与当前字节相同。见[验收](../../docs/research/014-recommendation-publication.md)。
+
+禁止重跑014c configure/assemble/integrate/prepare/publish覆盖冻结。列表输入兼容性、MDX集合表达式及一次错误替换的SyntaxError原件已保全；“二维潜因子”与“二阶FM”修订也保留。无冻结后正文变更。来源仅记录实际物理页/README段落/许可开头，不冒称全文、上游执行、原论文基准或独立人工审校。
+
+基线c9c3605c72f88017f76f326dadcc448d49d90ec9，旧内容/来源/恢复payload均保全。复用4323，静态E2E4325；私有远端和CI另核准确SHA。下一组[intake-014d.md](intake-014d.md)含two-tower-models、sequential-recommendation、ranking-objectives、cold-start、recommendation-diversity，只有问题规划，未方法核读。仍缺333题/666正文、200实质导读与配套深化。
+
+额度停止线：任一已知Codex账户窗口剩余≤20%时，保存续做并将goal标paused；当前2026-09-23周余95%，五小时未返回。默认单代理，按来源重叠分组，高效写作但不省略必要核验。
+
+---
+
 # 014b七题验收完成；接续推荐系统六题
 
 累计661主题/1322正文、1498Sources、584Python+1Prolog，第14批11/50。七题十四篇、37公式对、28答案对、8新来源另3精确复用、28SVG。50原型/78实际MDX/12图/90联合/104正式候选通过，42冻结payload、69候选与生产一致；5409算法、60Vitest、170类型文件、7双语E2E通过。21最终页面图和14独立图实际查看，42响应式组合通过。见[验收](../../docs/research/014-rag-systems-publication.md)。

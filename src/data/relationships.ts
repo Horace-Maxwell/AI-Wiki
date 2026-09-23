@@ -2,6 +2,13 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "recommendation-systems": ["model-evaluation"],
+  "collaborative-filtering": ["recommendation-systems"],
+  "matrix-factorization-recsys": ["ridge-regression", "matrix-multiplication"],
+  "implicit-feedback": ["matrix-factorization-recsys"],
+  "content-based-recommendation": ["ridge-regression", "recommendation-systems"],
+  "factorization-machines": ["matrix-factorization-recsys", "gradient-descent"],
+
   "vector-databases": ["ann-search", "data-structures"],
   "chunking": ["information-retrieval", "tokenization"],
   "query-expansion": ["vector-space-retrieval"],
@@ -704,6 +711,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["recommendation-systems", "collaborative-filtering"],
+  ["recommendation-systems", "content-based-recommendation"],
+  ["collaborative-filtering", "matrix-factorization-recsys"],
+  ["collaborative-filtering", "implicit-feedback"],
+  ["matrix-factorization-recsys", "implicit-feedback"],
+  ["matrix-factorization-recsys", "factorization-machines"],
+  ["implicit-feedback", "recommendation-systems"],
+  ["content-based-recommendation", "collaborative-filtering"],
+  ["content-based-recommendation", "factorization-machines"],
+  ["factorization-machines", "implicit-feedback"],
+
   ["vector-databases", "chunking"],
   ["vector-databases", "rag"],
   ["chunking", "rag"],

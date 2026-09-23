@@ -1,0 +1,143 @@
+---
+{"topic": "collaborative-filtering", "locale": "zh", "title": "协同过滤：谁的评分让两个物品相似？", "description": "计算共同评分上的调整余弦，收缩弱证据，按明确的物品邻域预测。", "kind": "concept", "level": "intermediate", "sources": ["sarwar-item-cf-2001", "koren-mf-2009"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">空白格不是一条差评</h2>
+
+假设两位读者都喜欢电影A和B。第三位读者评过B，却没看过A。他缺失的A评分，不能直接说明A与B是否吸引相似的人。把空白填成零，就把未知改成了一条意见。
+
+协同过滤利用不同用户与物品的交互模式。用户邻域问“哪些用户行为相似”，物品邻域问“哪些物品得到相似回应”。潜因子方法也属于协同过滤，却不一定显式找邻居。本文实现物品邻域，潜因子留给[推荐矩阵分解](/zh/wiki/matrix-factorization-recsys/)。[Koren等人，PDF第2—3页][koren-mf-2009]
+
+Sarwar等人描述了依据共同评分用户计算物品相似度的方法，其中调整余弦会减去各用户的平均评分。有人几乎总打高分，有人习惯使用量表低端，这时调整就有意义。[物品协同过滤，PDF第4页第3.1节][sarwar-item-cf-2001]
+
+<figure data-generative-figure="collaborative-filtering">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/collaborative-filtering/zh-mobile.svg" />
+    <img src="/examples/generative/collaborative-filtering/zh.svg" alt="同样四位共同评分者产生原始相似度与按支持数收缩的正权重。" width="640" height="704" loading="lazy" />
+  </picture>
+  <figcaption>同样四位共同评分者产生原始相似度与按支持数收缩的正权重。</figcaption>
+</figure>
+
+<h2 id="theory">在共同证据上比较意见</h2>
+
+设r为U个用户、I个物品的评分矩阵，缺失与数值评分分开表示。O_u是用户u评过的物品集合。用户均值只使用观察到的训练评分：
+
+$$
+\bar r_u=\frac{1}{|O_u|}\sum_{j\in O_u}r_{uj}.
+$$
+
+若整行没有评分，程序回退到全局观察评分的均值；整个矩阵至少需要一条观察。真实零分仍是一条评分，`NaN`才表示缺失。
+
+对物品i与j，令U_ij为同时评过二者的用户。调整余弦比较他们减去个人均值后的评分，分子和两个分母都限制在同一重叠集合：
+
+$$
+s_{ij}=\frac{\sum_{u\in U_{ij}}(r_{ui}-\bar r_u)(r_{uj}-\bar r_u)}{\sqrt{\sum_{u\in U_{ij}}(r_{ui}-\bar r_u)^2}\sqrt{\sum_{u\in U_{ij}}(r_{uj}-\bar r_u)^2}}.
+$$
+
+这是论文中的调整余弦，不是将所有缺失填零后求余弦。个人均值使用该用户全部已观察训练评分，成对乘积则只使用共同评分者。[PDF第4页，调整余弦][sarwar-item-cf-2001]
+
+只有两个人给出的相似度1，并不等于证据充足。本文教学变体要求至少两位共同评分者，并用支持数n和非负参数beta收缩相似度：
+
+$$
+\widetilde s_{ij}=\frac{n_{ij}}{n_{ij}+\beta}s_{ij},\qquad n_{ij}=|U_{ij}|.
+$$
+
+这条收缩规则是本例明确采用的设计，不归为Sarwar论文的公式。这里beta=2。支持数不足或分母为零时，相似度设为零；对角线也设为零，因为物品不作为自己的推荐邻居。
+
+对目标用户，从其评过的物品中选至多k个正相似邻居，记为N。用归一化加权和预测原始评分：
+
+$$
+\widehat r_{ui}=\frac{\sum_{j\in N}\widetilde s_{ij}r_{uj}}{\sum_{j\in N}\widetilde s_{ij}},\qquad \widetilde s_{ij}>0.
+$$
+
+论文的加权预测分母是相似度绝对值之和。我们只保留正邻居，分母就等于上式。其他实现可以保留负邻居，或预测中心化残差；这些是不同选择，需要各自检查。[PDF第5页第3.2.1节][sarwar-item-cf-2001]
+
+非空正邻域中的归一化权重非负、和为一，因此：
+
+$$
+\min_{j\in N}r_{uj}\le\widehat r_{ui}\le\max_{j\in N}r_{uj}.
+$$
+
+这个界限来自凸组合，不是所有协同过滤方法都具有的性质。没有邻居留下时，程序返回用户均值。
+
+<h2 id="implementation">把预测追溯到两条评分</h2>
+
+以下完整原创程序使用Python 3.12与NumPy 1.26.4，数据是公开列出的合成5×5评分矩阵。用户0已有5、4、1三条评分，物品2未观察。不会偷偷把留出评分放回相似度计算。
+
+```python
+"""Original positive-neighbor item CF using co-rated adjusted cosine."""
+import json
+import numpy as np
+
+
+def validate(ratings):
+    r=np.asarray(ratings,float)
+    if r.ndim!=2 or min(r.shape)==0 or np.isinf(r).any() or not np.isfinite(r).any():raise ValueError('finite observations or NaN required')
+    return r
+
+
+def means(ratings):
+    r=validate(ratings);observed=np.isfinite(r);count=observed.sum(axis=1)
+    return np.divide(np.nansum(r,axis=1),count,out=np.full(len(r),np.nanmean(r)),where=count>0)
+
+
+def similarity(ratings, min_common=2, shrinkage=2.):
+    r=validate(ratings)
+    if not isinstance(min_common,int) or min_common<1 or not np.isfinite(shrinkage) or shrinkage<0:raise ValueError('invalid support controls')
+    avg=means(r);n=r.shape[1];s=np.zeros((n,n));support=np.zeros((n,n),int)
+    for i in range(n):
+        for j in range(i):
+            common=np.isfinite(r[:,i]) & np.isfinite(r[:,j]);count=int(common.sum());support[i,j]=support[j,i]=count
+            if count<min_common:continue
+            a=r[common,i]-avg[common];b=r[common,j]-avg[common]
+            denom=np.linalg.norm(a)*np.linalg.norm(b)
+            if denom:s[i,j]=s[j,i]=float(a@b/denom)*count/(count+shrinkage)
+    return s,support
+
+
+def predict(ratings,user,item,k=2,shrinkage=2.):
+    r=validate(ratings)
+    if not isinstance(k,int) or k<0 or not 0<=user<len(r) or not 0<=item<r.shape[1]:raise ValueError('invalid indices or k')
+    s,support=similarity(r,shrinkage=shrinkage)
+    candidates=[j for j in range(r.shape[1]) if j!=item and np.isfinite(r[user,j]) and s[item,j]>0]
+    chosen=sorted(candidates,key=lambda j:(-s[item,j],j))[:k]
+    value=float(sum(s[item,j]*r[user,j] for j in chosen)/sum(s[item,j] for j in chosen)) if chosen else float(means(r)[user])
+    return dict(value=value,neighbors=chosen,weights=[float(s[item,j]) for j in chosen],support=[int(support[item,j]) for j in chosen])
+
+
+def demo():
+    r=np.array([[5,4,np.nan,1,np.nan],[4,5,4,1,2],[1,2,1,5,4],[2,1,2,4,5],[5,4,5,np.nan,1]],float)
+    raw,count=similarity(r,shrinkage=0);shrunk,_=similarity(r,shrinkage=2)
+    return dict(prediction=predict(r,0,2),user_mean=float(means(r)[0]),
+                raw_similarities=raw[2].tolist(),shrunk_similarities=shrunk[2].tolist(),support=count[2].tolist(),
+                no_neighbors=predict(r,0,2,k=0),ratings=[[None if np.isnan(v) else float(v) for v in row] for row in r])
+
+
+if __name__=='__main__':print(json.dumps(demo(),allow_nan=False))
+```
+
+选中的邻居是物品0与1，它们与物品2各有四位共同评分者。收缩后的权重约为0.666667和0.453333，加权预测为4.595238，位于参与加权的4与5之间。把k设成0，回退结果是用户均值10/3。例子解释了预测的形成；没有给出目标标签，便不把它说成精度评估。
+
+独立测试用标量循环重新计算共同评分点积。其他测试区分缺失与零分，检查对称性、恒定评分造成的零分母，并核对凸组合界限。一个手算例子中，两位共同评分者的中心化意见完全相同，原始相似度为1；支持数2、beta为2，权重收缩成0.5。
+
+U个用户、I个物品时，此稠密实现构造全部物品相似度需要O(U I²)时间，存储O(U I + I²)，且每次预测都会重算。缓存相似度后，以完整排序选择用户的前k个邻居至多需要O(I log I)，再花O(k)求和。Sarwar论文也讨论预先计算物品邻域；生产实现应避免每个请求都重算全表。[PDF第5页第3.3节][sarwar-item-cf-2001]
+
+<h2 id="limitations">很高的相似度，也可能只来自很窄的人群</h2>
+
+共同评分带有选择性：两件物品的重叠用户可能都是小众爱好者。收缩会降低小样本的权重，却不能消除选择偏差。热门物品可能拥有更多可用邻居；完全没有评分的新物品则无法形成协同邻域。元数据可以通过[内容推荐](/zh/wiki/content-based-recommendation/)提供另一条路径。
+
+相似度做了均值调整，不代表预测器已经纠正所有用户评分习惯差异：最后加权的仍是目标用户的原始评分。预测评分也不能自动证明top-k排序质量。评估评分或未来选择时，先留出目标，再计算均值和相似度；矩阵必须由训练观察重建，否则目标本身可能影响邻居。这些限制划清了示例与完整推荐服务的区别。
+
+<h2 id="exercises">先查重叠，再看分数</h2>
+
+1. 本实现把真实零分当成缺失吗？<strong>答案：</strong>不。有限数值零会参与均值和成对统计，只有`NaN`表示缺失。
+2. 原始相似度1、共同评分者2人、beta=2，剩下多少权重？<strong>答案：</strong>0.5，支持数乘子为2/(2+2)。它是选定的收缩程度，不是概率。
+3. 正邻居评分只有4和5，能预测出6吗？<strong>答案：</strong>不能。正权重归一化后构成凸组合，结果在4与5之间。允许负邻居的变体不能直接沿用这个论证。
+4. 新物品有详细描述，但没人评过分，还能走哪条路？<strong>答案：</strong>内容模型可利用属性为已有用户画像评分。仅靠物品邻域，还没有共同评分者可用来估计相似度。
+
+<h2 id="research">分清原论文方法与本例选择</h2>
+
+论文核读范围是物理PDF第1、4、5页的身份、物品相似度、预测与邻域预计算；因文本提取乱码，实际查看了这些页面图像。Koren综述用于定位邻域与潜因子方法的关系。最少支持数、支持数收缩、只用正邻居和确定性并列规则，均是本原创实现公开说明的选择。这里没有复现论文基准成绩。
+
+[sarwar-item-cf-2001]: https://files.grouplens.org/papers/www10_sarwar.pdf
+[koren-mf-2009]: https://www.stat.osu.edu/~dmsl/Koren_2009.pdf
