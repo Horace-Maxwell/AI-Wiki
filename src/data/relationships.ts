@@ -2,6 +2,9 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "retrieval-metrics": ["information-retrieval", "model-evaluation"],
+  "search-relevance-judgments": ["information-retrieval", "retrieval-metrics"],
+
   "knowledge-graphs": ["ontologies"],
   "rdf-sparql": ["knowledge-graphs"],
   "entity-linking": ["information-extraction", "tf-idf"],
@@ -724,6 +727,11 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["retrieval-metrics", "search-relevance-judgments"],
+  ["retrieval-metrics", "ranking-objectives"],
+  ["search-relevance-judgments", "human-evaluation"],
+  ["search-relevance-judgments", "data-labeling"],
+
   ["knowledge-graphs", "rdf-sparql"],
   ["knowledge-graphs", "entity-linking"],
   ["knowledge-graphs", "knowledge-graph-completion"],

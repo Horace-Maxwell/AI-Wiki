@@ -1,3 +1,15 @@
+# 014f两题验收完成；接续强化学习基础六题
+
+累计680题/1360正文、1525Sources、603Python+1Prolog，第14批30/50。两题四篇、11公式对、8问答对、5新来源、8SVG。40正式候选通过后冻结12payload，24候选文件等于生产；5715算法、60Vitest、174类型文件、两双语E2E通过，六张最终页面图实看。见[出版验收](../../docs/research/014-retrieval-evaluation-publication.md)。
+
+禁止重跑014f configure/materialize/assemble/integrate/prepare/publish覆盖冻结稿。目录ID与未出版链接、图标题回退溢出/中文句号孤行的修订均保留；当前图为accepted，前面initial/reviewed/final是历史输入。当前候选证据checkpoint-014f-integrated.json和stage-validation-014f.json；冻结后正文未改。RN是研究简报，TREC2024题名年不当出版年；GitHub许可差异只读，无复制/执行。所有检查为单AI自查，非独立人工。
+
+基线a1bc2abf95aeee229d699ca408064ccfe0ddb41b，所有旧生产/来源/冻结/恢复payload保全；这组草稿为本轮新建，不与旧baseline稿比。复用4323、静态4325。私有远端/准确SHA CI另查。下一组[intake-014g.md](intake-014g.md)：reinforcement-learning、rewards-returns、policies-values、policy-evaluation、policy-iteration、value-iteration，只规划，未新核资料/写作。完整目标仍缺320题/640正文、200实质导读和配套深化/整版验收。
+
+用户停止线持续有效：任一已知账户窗口余量≤20%保存并暂停goal；最近周余81%，五小时未返回。默认单代理；保持原目标，不在小里程碑标记完成。
+
+---
+
 # 014e六题验收完成；接续检索指标与标注
 
 累计678题/1356正文、1520Sources、601Python+1Prolog，第14批28/50。本组六题十二篇、37公式对、24问答对、8新来源、24SVG。91正式候选后冻结36payload，60候选文件等于生产；5675算法、60Vitest、173类型文件、六双语E2E通过，18最终页面截图实看。旧正文/来源/冻结和恢复payload保全，12已有草稿只可逆插图，契约/元数据只追加具体目标。见[出版验收](../../docs/research/014-knowledge-graphs-publication.md)。
