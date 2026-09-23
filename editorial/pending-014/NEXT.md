@@ -1,3 +1,17 @@
+# 014i十篇双语正文完成；接续20个计算SVG与出版
+
+生产仍692题/1384正文，第14批42/50。探索与利用、多臂老虎机、UCB、汤普森采样、上下文老虎机五题十篇完整候选已写，32公式对、20解释问答对、五独立程序。70实际MDX检查、生产schema、文案、MDX/KaTeX、literal AST、别名及额外精确算术通过。见[source-evidence-014i-drafts.md](source-evidence-014i-drafts.md)、[checkpoint-014i-drafts.json](checkpoint-014i-drafts.json)。单AI作者自查，仍written，未图/冻结/正式候选/出版。
+
+下一步每题四张中英桌面/手机SVG，按正文自查末节设计：探索概率/四速度均值与SE；反馈与1.15−0.95=0.20；UCB均值+半径/时钟/理论界；TS参数分布与2/3概率；context表/0.60基线/均匀与非均匀replay。图须从实际MDX取数、正确绑定浏览器输入SHA、逐张实看，再可逆插图、集成复核、隔离正式候选、冻结出版和最终页面验收。不要继承014g初版缓存误归档脚本。
+
+drafts-014i各题已有en.body、zh.body.template、zh.body、en/zh.mdx、metadata.json；materialize/assemble已执行，不可重跑覆盖。初次自动检查全部通过，实质复核后把UCB臂内i.i.d./跨臂独立写清，原五文件在draft-revisions-014i/iid-assumption。当前报告为reviewed，initial只证明历史输入。五程序、50原测试、settings与研究来源均同基线；额外数学脚本用Fraction、多项式积分/伴随矩阵核新手算，不计入70，也不冒充定理证明。
+
+正式测试按settings提取五类各10项，需math/random/statistics/Fraction/NumPy；模块替换仅AST Name。当前check-draft-group已用实际MDX绑定ordinary imports。每题四PublicationChecks是草稿层，正式类的六项另算；以实际生成数为准。旧书Source对象原样复用，新sourceLocators仍需进入出版review。Source只有实际范围，未复现原论文基准或读完整教材。
+
+本轮基线6421486a5793fc20b54a12a547b4365002a52676已核私有远端准确SHA、CI为空；本轮保全所有旧生产/来源/冻结/恢复payload，NEXT仅前置，新备份另核。没有生产/UI变化，未重复全站构建/浏览器，复用4323。总目标仍缺308题/616正文、200实质导读及配套深化/整版验收。默认单代理；任一已知额度窗口剩余≤20%保存并暂停，最近周余68%，五小时未返回，完整目标继续。
+
+---
+
 # 014i探索与老虎机五题研究/程序已核；接续十篇正文
 
 生产仍692题/1384正文、1532Sources、615Python+1Prolog，第14批42/50。本轮新增出版0；完成exploration-exploitation、multi-armed-bandits、ucb、thompson-sampling、contextual-bandits五题研究、契约及五个原创程序。50项独立算术/反馈/边界检查通过；32公式对为写作计划，未写正文。见[source-evidence-014i.md](source-evidence-014i.md)、[settings-014i.json](settings-014i.json)、[checkpoint-014i-preflight.json](checkpoint-014i-preflight.json)。
