@@ -1,3 +1,19 @@
+# 014g十二篇双语正文完成；接续计算图与出版
+
+生产仍680题/1360正文、1525Sources，第14批30/50。六题完整中英文候选正文已写，38公式对、24解释问答对、六原程序、三新Source候选和一精确复用Source。72实际MDX检查、真实schema、文案规则、MDX/KaTeX、literal与别名全部通过。见[正文核查](source-evidence-014g-drafts.md)、[当前文件证据](checkpoint-014g-drafts.json)。单AI自查，review仍written，未图/冻结/正式候选/出版。
+
+下一步制作24个中英桌面/手机计算SVG，从实际MDX程序取数：交互训练均值与独立评估/模型参照；回报平移反转与势边界；v/q与含终止的占据、两种混合；固定策略两更新顺序的残差/实际误差；PI三策略链及同分容差；VI早期同策略但值未收敛与折扣对照。具体设计与限制见正文核查末节。完成数值/几何及实际浏览器检查后可逆插图，再重核图文、隔离候选、冻结/出版、全站和最终页面。
+
+稿件在drafts-014g/<topic>，均已有en.body、zh.body.template、zh.body、en/zh.mdx和metadata.json。materialize/assemble已经执行，不得重跑覆盖。48原算法检查普通导入已经正确绑定实际MDX，不需复制测试；正式测试提取仍须带rational_value、check_model_validation及itertools/random/Fraction/NumPy依赖。settings.sourceLocators必须进入正式review，保留旧书新阅读位置。
+
+两语修订了interaction复杂度：训练当前轨迹与demo全测试轨迹的O(N_test H)分开。RL locator补充已读PDF84；原设置、配置脚本和两语初稿保存在draft-revisions-014g/scope-and-memory。记录器曾误认schema的path字段为file，在任何checkpoint写入前报错，原脚本/错误另保全。当前证据为reviewed和checkpoint-014g-drafts，初始/preflight只证明各自历史输入，不能刷新旧SHA。程序/原stdout/48测试及全部旧生产/冻结数据未改。
+
+本阶段基线a1d6d6ec098511d06cb84fdcb29d8f5b37f5b588；仅两个旧契约文件有明确locator补丁，其他旧文件保全，NEXT仅前置。已有4323预览未改、不增标签；这阶段无生产/UI变更，未重复全站构建/浏览器。私有新提交和准确SHA CI另核。完整目标仍缺320题/640正文、200实质导读与配套深化/整版验收。
+
+默认单代理；任一已知账户窗口余量≤20%保存并暂停goal，最近周余77%，五小时未返回。继续完整目标，不以本阶段自查当作整版完成。
+
+---
+
 # 014g六题研究与程序预检完成；接续12篇双语正文
 
 生产仍680题/1360正文、1525Sources、603Python+1Prolog，第14批30/50。本轮出版新增0；完成reinforcement-learning、rewards-returns、policies-values、policy-evaluation、policy-iteration、value-iteration六题研究、契约与六个原创程序，48项原型测试通过。见[研究](source-evidence-014g.md)、[契约](settings-014g.json)、[预检](checkpoint-014g-preflight.json)。
