@@ -1,3 +1,19 @@
+# 014g六题研究与程序预检完成；接续12篇双语正文
+
+生产仍680题/1360正文、1525Sources、603Python+1Prolog，第14批30/50。本轮出版新增0；完成reinforcement-learning、rewards-returns、policies-values、policy-evaluation、policy-iteration、value-iteration六题研究、契约与六个原创程序，48项原型测试通过。见[研究](source-evidence-014g.md)、[契约](settings-014g.json)、[预检](checkpoint-014g-preflight.json)。
+
+主来源为已有rl-draft-2015的2014—2015工作稿，3新Source候选为1996综述、MIT2015折扣DP、Ng1999势函数塑形；1旧Source对象精确复用。作者2018站证书失败与TAMU404保留，不称为读过2018完成版。每题settings.sourceLocators记录旧书此次实际页范围，正式出版须写入新review，不能只复用旧通用note。Ng提取乱码，实际看1/3/4页；书111与MIT175公式/算法页实看。三GitHub仅已记录README/许可范围，未复制/执行上游。
+
+六程序在preflight-014g，四DP文件由program-templates-014g原创片段展开，但均可独立运行。共享3状态2动作环境；交互候选搜索不是完整Q-learning；变长回合常数平移能改偏好；占据分布含终止后零奖励吸收续接；固定策略评估同步92/原地63扫描；PI需两次改进，近同分容差只给残差界；VI88扫描，第2/3次动作已同但值未收敛。分数消元、独立分布累计、逐扫描证书和预算失败均测试。全部stdout已经保存，不要覆盖预检输入/哈希。
+
+下一步按settings顺序在drafts-014g/<topic>写en.body、zh.body.template，六章节锚点、@@PROGRAM@@、各四解释答案，计划38数学块：5/7/7/6/6/7。正文未写，目录/契约不计正文。用通用materialize-paired-equations.py、assemble-article-drafts.py、check-draft-group.py参数接口，先看用法再执行。普通imports将绑定预加载的实际MDX模块；正式测试生成必须另带rational_value、check_model_validation辅助函数及itertools/random/Fraction/NumPy导入。改契约/程序需保全旧版本并按改变重检。
+
+尚需12正文、双语论证/答案、真实MDX检查、24计算SVG及实际浏览器核对、候选隔离/冻结/出版、全站与页面验证。当前没有生产/UI改动，未重跑构建或浏览器；沿用4323。完整目标仍缺320题/640正文、200实质导读及配套深化/整版验收。
+
+基线9d8697ceeac44efc2910d9e14261b80a31348eb7已是私有远端准确SHA，CI为空非通过。当前增量备份及新SHA另核。任一已知账户窗口剩余≤20%保存并暂停；最近周余79%，五小时未返回。默认单代理，目标继续有效。
+
+---
+
 # 014f两题验收完成；接续强化学习基础六题
 
 累计680题/1360正文、1525Sources、603Python+1Prolog，第14批30/50。两题四篇、11公式对、8问答对、5新来源、8SVG。40正式候选通过后冻结12payload，24候选文件等于生产；5715算法、60Vitest、174类型文件、两双语E2E通过，六张最终页面图实看。见[出版验收](../../docs/research/014-retrieval-evaluation-publication.md)。
