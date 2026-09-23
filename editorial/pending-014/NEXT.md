@@ -1,3 +1,17 @@
+# 014h六题研究与程序预检完成；接续12篇双语正文
+
+生产仍686题/1372正文、1528Sources、609Python+1Prolog，第14批36/50。本轮出版新增0；MC、TD(0)、SARSA、n步回报、资格迹、TD(lambda)六题已完成研究与契约，六个独立标准库程序、48原型测试通过。见[研究](source-evidence-014h.md)、[设置](settings-014h.json)、[当前输入证据](checkpoint-014h-preflight.json)。四新Source候选、一精确复用，尚未登记生产。
+
+核读旧书的新页范围、Silver2015两讲、Sutton1988前两页、true-online2014前三页；四张源页实看。书PDF183式7.1有真实漏项，不传播排版错；Silver偏差/方差概括不当无条件定理。普通在线与冻结价值离线等价有反例，未实现或审计true-online后文算法/证明。GitHub仅复用截点前固定README并扩读相关目录，未执行/复制上游。
+
+preflight-014h下六程序及stdout完整，program-templates-014h保存原创片段。n_step初版重复验证全轨迹，修为入口一次验证，原件在prototype-revisions-014h/n-step-validation，输出字节相同。当前48测试有分数枚举、访问顺序、行为动作沿用、更新可用时刻、重复访问迹与30随机轨迹离线等价。first/every示例回合与固定训练策略数据分开讲；demo保存轨迹/逐步表的空间须计入正文。所有程序普通imports可供通用actualMDX检查绑定；正式提取须保留close、invalid_sequences、weighted_returns、math/random/Fraction，按AST Name替换模块别误改字典键。
+
+下一步按settings顺序写en.body、zh.body.template：monte-carlo-rl、temporal-difference、sarsa、n-step-returns、eligibility-traces、td-lambda。六章节、@@PROGRAM@@、每题四解释答案；计划公式6/6/6/6/6/7共37对。尚无正文，目录/契约不计成稿。不要重跑build或旧014g生成器覆盖修订。稿件完成后实际MDX/schema/文案/MDX/KaTeX/literal/别名，再做24图、视觉、正式候选、冻结及全站验收。旧书sourceLocators应进入新review。
+
+本轮基线c2ef1ac9b2e8544ba837d535f4fd512125a77305，已核为私有远端准确SHA，CI为空。所有旧文件/冻结/来源/恢复payload保全，NEXT仅前置；当前增量备份SHA另核。无生产/UI变更，未重复构建或浏览器，继续复用4323。完整目标仍缺314题/628正文、200实质导读与配套深化/整版验收。默认单代理，目标保持active；任一已知账户窗口余量≤20%保存并暂停，最近周余74%，五小时未返回。
+
+---
+
 # 014g六题出版验收完成；接续MC/TD六题
 
 累计686题/1372正文、1528Sources、609Python+1Prolog，第14批36/50。新增十二篇、38公式对、24问答对、三新Source、一精确复用、24SVG；96正式候选后冻结36payload，60候选文件等于生产。5811算法、60Vitest、175类型文件、六双语E2E及18最终截图实看通过。见[验收](../../docs/research/014-rl-foundations-publication.md)。
