@@ -1,3 +1,15 @@
+# 014d五题验收完成；接续知识图谱六题
+
+累计672主题/1344正文、1512Sources、595Python+1Prolog，第14批22/50。五题十篇、31公式对、20答案对、7新来源另3精确复用、20SVG。41原型/61实际MDX/10图/71联合/81正式候选通过，30冻结payload、51候选与生产一致；5584算法、60Vitest、172类型文件、五双语E2E通过。15最终页面图和10独立图实际查看，30响应式组合通过。见[验收](../../docs/research/014-recommendation-advanced-publication.md)。
+
+禁止重跑014d configure/materialize/assemble/integrate/prepare/publish覆盖冻结。cold输出np.int64失败及修复、合图证据文件名错误/空checkpoint/过早报告均保全；后者停止于任何MDX修改前，修正后重做，不能把旧报告冒充最终图文通过。无冻结后正文改动。来源仅实际页/段，MMR采用TIPSTER清晰权重，ILS平均是明示变体；RankNet旧Source精确复用并另记新增核读，不冒称全文/上游执行/论文基准。
+
+基线0a7e9f902d0fda71aa6332aa6a54714f56e38522，旧内容/来源/恢复payload保全。复用4323，最终静态4325；私有远端与CI另核准确提交。下一组[intake-014e.md](intake-014e.md)：knowledge-graphs、rdf-sparql、entity-linking、knowledge-graph-completion、transe、knowledge-graph-embeddings，目前只有问题规划。仍缺328题/656正文、200实质导读与配套深化。
+
+额度停止线：任一已知Codex账户窗口余量≤20%保存并暂停goal。2026-09-23最近已知周余89%，五小时未返回。默认单代理，批量研究写作与集中检查；节省token不省掉核验。
+
+---
+
 # 014c六题验收完成；接续推荐架构与评估五题
 
 累计667主题/1334正文、1505Sources、590Python+1Prolog，第14批17/50。六题十二篇、32公式对、24答案对、7新来源、24SVG。47原型/71实际MDX/11图/82联合/94正式候选通过，36冻结payload、60候选与生产一致；5503算法、60Vitest、171类型文件与六双语E2E通过。18最终文章截图实看，独立图36组合通过；12选定图实看后复看修订的矩阵分解图，其余11张与当前字节相同。见[验收](../../docs/research/014-recommendation-publication.md)。

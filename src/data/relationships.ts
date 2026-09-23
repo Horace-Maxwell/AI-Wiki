@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "two-tower-models": ["recommendation-systems", "softmax"],
+  "sequential-recommendation": ["recommendation-systems", "markov-chains"],
+  "ranking-objectives": ["logistic-regression", "learning-to-rank"],
+  "cold-start": ["content-based-recommendation", "model-evaluation"],
+  "recommendation-diversity": ["recommendation-systems"],
+
   "recommendation-systems": ["model-evaluation"],
   "collaborative-filtering": ["recommendation-systems"],
   "matrix-factorization-recsys": ["ridge-regression", "matrix-multiplication"],
@@ -711,6 +717,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["two-tower-models", "sequential-recommendation"],
+  ["two-tower-models", "ranking-objectives"],
+  ["two-tower-models", "cold-start"],
+  ["sequential-recommendation", "ranking-objectives"],
+  ["ranking-objectives", "recommendation-diversity"],
+  ["cold-start", "recommendation-diversity"],
+
   ["recommendation-systems", "collaborative-filtering"],
   ["recommendation-systems", "content-based-recommendation"],
   ["collaborative-filtering", "matrix-factorization-recsys"],
