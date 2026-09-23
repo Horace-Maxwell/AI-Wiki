@@ -1,0 +1,121 @@
+<h2 id="intuition">How long should a prediction wait?</h2>
+
+A one-step learner sees the next reward, then fills the remaining future with a value estimate. A Monte Carlo learner waits for the whole episode. An n-step target waits for up to `n` rewards before using an estimate for whatever remains. The choice changes which information enters the target and when an update becomes possible.
+
+Take an authored trajectory `0 → 1 → 0 → terminal`, rewards `0, 1.6, 2`, discount 0.9, and a fixed value table `[1,2,0]`. For the first visit, one-step, two-step and complete-return targets are 1.8, 2.25 and 3.06. None is computed by simply multiplying the one-step target by `n`.
+
+[Sutton and Barto, Section 7.1][rl-draft-2015] presents the span from one-step to complete-return backups; [Silver's lecture][silver-prediction-2015-scoped] writes the corresponding discounted sums. We will also track a detail that a target formula alone can hide: the table can change while an update waits.
+
+<h2 id="theory">Count observed rewards, then locate the bootstrap</h2>
+
+Let an observed sequence end at state index `H`. It contains states `S_0` through `S_H` and rewards `R_1` through `R_H`. Its end may be true termination or a collection cutoff. For a positive integer `n` and start `t`, set `h=min(t+n,H)`. Let `z_h` equal 1 only when `h=H` and that endpoint is truly terminal; otherwise it is zero. A fixed table `W` gives
+
+$$
+G_t^{(n)}[W]=\sum_{k=0}^{h-t-1}\gamma^kR_{t+k+1}
++\gamma^{h-t}(1-z_h)W(S_h),\qquad h=\min(t+n,H).
+$$
+
+The first reward has exponent zero. The bootstrap has exponent equal to the number of observed transitions in this target. When `h` lies before the observed boundary, bootstrap from that intermediate state. When the sequence ends only because collection stopped, retain the boundary continuation estimate even if fewer than `n` rewards were collected.
+
+For a complete episode with true terminal time `T`, the special case is
+
+$$
+n\geq T-t\quad\Longrightarrow\quad
+G_t^{(n)}[W]=\sum_{k=0}^{T-t-1}\gamma^kR_{t+k+1}=G_t.
+$$
+
+All sufficiently long targets become the same complete return; they do not borrow rewards from the next episode. The [working draft][rl-draft-2015] explains this endpoint rule. Its displayed Equation 7.1 has a missing reward factor after the gamma-squared term in the inspected draft page; the indexed sum above avoids that typographical error and agrees with [Silver's n-step formula][silver-prediction-2015-scoped].
+
+### A target and an update are different objects
+
+The rewards needed for the target become available at state time `u=min(t+n,H)`. Updating from the table current at that update time gives
+
+$$
+u=\min(t+n,H),\qquad
+V(S_t)\leftarrow V(S_t)+\alpha\left(G_t^{(n)}[V]-V(S_t)\right).
+$$
+
+Specify which table supplies both terms. Here they use the same pre-update table at the actual update time. An offline calculation that holds one table fixed for the whole episode is another convention. A stored-trajectory replay must still avoid using rewards later than its declared availability time.
+
+At termination, several pending starts can become ready together. Flush them in chronological order and update each start once. That order can matter when a state appears repeatedly. A circular buffer can implement the streaming version, but the teaching code below keeps the complete input trajectory so the schedule is easy to inspect.
+
+### More rewards reduce one source of approximation, under stated conditions
+
+For a fixed policy, a table `W` fixed before sampling, true terminal handling and discount below 1, subtract the corresponding n-step identity for the true value. Only the bootstrap error remains:
+
+$$
+\begin{aligned}
+\mathbb E[G_t^{(n)}[W]\mid S_t=s]-v_\pi(s)
+&=\gamma^n\mathbb E[\mathbf1[t+n<T](W-v_\pi)(S_{t+n})\mid S_t=s],\\
+\left|\mathbb E[G_t^{(n)}[W]\mid S_t=s]-v_\pi(s)\right|
+&\leq\gamma^n\lVert W-v_\pi\rVert_\infty.
+\end{aligned}
+$$
+
+Here an absorbing terminal extension has zero value. The bound concerns expected targets and a fixed table, not every noisy sample. It does not directly prove a bound for a table adapted using the same future observations. A longer horizon may add sampling variance and delay learning; it need not improve finite-run accuracy. At gamma 1 the displayed factor no longer attenuates the bootstrap error.
+
+### Follow the numbers through a repeated state
+
+With the opening trajectory and the table held fixed at `[1,2,0]`, target vectors in visit order are
+
+$$
+\begin{aligned}
+n=1 &: [1.8,\ 2.5,\ 2],\\
+n=2 &: [2.25,\ 3.4,\ 2],\\
+n\geq3 &: [3.06,\ 3.4,\ 2].
+\end{aligned}
+$$
+
+For instance the two-step first target is `0 + 0.9×1.6 + 0.9²×1 = 2.25`. The bootstrap uses state 0 because the trajectory returns there after two transitions.
+
+Now allow one-step updates with alpha 0.5. The first update changes state 0 from 1 to 1.4. The next target uses that new table:
+
+$$
+G_1^{(1)}[V_{\mathrm{current}}]=1.6+0.9\times1.4=2.86,
+\qquad G_1^{(1)}[W]=1.6+0.9\times1=2.5.
+$$
+
+This difference is not a discounting error. It is the consequence of choosing an online value-update convention rather than a frozen table.
+
+<h2 id="implementation">Expose availability time and flush order</h2>
+
+Save `n_step.py` and run it with Python 3.12 and the standard library. `target` evaluates one target on an explicitly supplied table. `learn_episode` replays a stored trajectory with delayed updates and records when each target became available. It simulates the timing; it is not a live environment or a ring-buffer implementation.
+
+@@PROGRAM@@
+
+For `n=2`, starts 0, 1 and 2 update at availability times 2, 3 and 3. Their final values are `[1.8125,2.7,0]`. For `n=1`, sequential updates give `[1.7,2.43,0]`; for `n=3`, chronological flushing gives `[2.015,2.7,0]`. The latter uses complete returns but still changes the table between repeated-state updates. It is not the frozen-table sum of all corrections.
+
+The two boundary tests use one observed reward 0. A cutoff at a nonterminal state with value 4 produces 3.6, even with `n=5`; true termination produces 0. The code refuses a flag inconsistent with its reserved final state ID.
+
+The public target function validates a length-`T` sequence and an `S`-entry table, then directly sums at most `n` rewards: `O(T+S+min(n,T))` time. The episode learner validates once, uses its internal sum function thereafter, and spends `O(T min(n,T) + TS)` time including copied table snapshots. The trace itself costs `O(TS)` space, in addition to input storage. An optimized streaming implementation can avoid those full snapshots and use a bounded buffer; that is not what this readable replay claims to do.
+
+<h2 id="limitations">Horizon is not the only choice</h2>
+
+You must also specify discount, terminal handling, bootstrap table timing, step size and behavior policy. Increasing `n` changes the amount of sampled reward and the update delay. A small model error bound on a frozen target does not settle the variance of its sampled version.
+
+For off-policy data, a longer sequence may contain more actions from the wrong behavior distribution; uncorrected targets need not evaluate the desired policy. [TD(lambda)](/en/wiki/td-lambda/) mixes several horizons, while [SARSA](/en/wiki/sarsa/) makes the next action explicit. Neither extension removes the need to define boundaries and update timing.
+
+<h2 id="exercises">Mark when each reward becomes available</h2>
+
+1. At the first visit of the opening trajectory, why does the two-step target bootstrap from state 0 rather than state 1?
+
+   <strong>Answer:</strong> Two transitions are `0→1` and `1→0`. The target includes rewards 0 and 1.6, then uses `gamma² × W(0)`. State 1 is only the one-step successor.
+
+2. Calculate the two-step target and its first update from `W(0)=1`, with alpha 0.5.
+
+   <strong>Answer:</strong> The target is `0+0.9×1.6+0.81×1=2.25`. The updated state-0 value is `1+0.5×(2.25−1)=1.625`.
+
+3. With three transitions and `n=2`, how many starts update at termination? Are any updated twice?
+
+   <strong>Answer:</strong> Start 1 becomes ready at time 3, and start 2 is flushed at time 3; start 0 was updated at time 2. Each of the three starts is updated once. Flushing from start 1 again would duplicate an update.
+
+4. Would increasing `n` necessarily improve a noisy task's learning curve?
+
+   <strong>Answer:</strong> No. The frozen-table bias bound shrinks with gamma to the power n, but longer targets can be noisier and arrive later. Compare complete learning protocols, including boundary rules, step sizes and evaluation policies, rather than just that bound.
+
+<h2 id="research">The endpoint and the table version belong in the specification</h2>
+
+[The working draft][rl-draft-2015] discusses n-step backups and online versus offline updates; [Silver's prediction lecture][silver-prediction-2015-scoped] places them between TD and Monte Carlo. The expectation bound above is derived for the explicitly fixed-table setting. The repeated-state replay and cutoff tests are original calculations, not a reproduction of a random-walk benchmark.
+
+[rl-draft-2015]: https://web.stanford.edu/class/psych209/Readings/SuttonBartoIPRLBook2ndEd.pdf
+[silver-prediction-2015-scoped]: https://davidstarsilver.wordpress.com/wp-content/uploads/2025/04/lecture-4-model-free-prediction-.pdf

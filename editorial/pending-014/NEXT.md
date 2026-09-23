@@ -1,3 +1,17 @@
+# 014h十二篇双语正文已写；接续计算图与出版
+
+生产仍686题/1372正文、1528Sources，第14批36/50。六题十二篇完整候选已写，37公式对、24解释问答对、六独立标准库程序。72实际MDX检查加3项新增数学主张检查、真实schema、文案、MDX/KaTeX、literal及别名全部通过。见[逐题自查](source-evidence-014h-drafts.md)、[当前文件证据](checkpoint-014h-drafts.json)。单AI作者自查，review仍written，未图/冻结/正式候选/出版。
+
+下一步做24个中英桌面/手机计算SVG，从实际MDX取数：MC首次/每次的访问与均值；TD两回合传播及截断；SARSA采样动作目标与行为价值；n步固定目标/可用时刻；两种迹的重复访问差异；lambda权重及离线/在线对照。具体范围见自查末节。图数值/几何和真实浏览器检查后可逆插入，再实际MDX重核、隔离候选、冻结、全站与最终页面验收。
+
+drafts-014h/<topic>已有en.body、zh.body.template、zh.body、en/zh.mdx、metadata.json，materialize/assemble均已执行，不得重跑覆盖。首轮通过后明确SARSA折扣/epsilon范围、n为正整数，并改善中文措辞；两题各五原稿在draft-revisions-014h，当前报告均为reviewed。settings、六程序、stdout及原48测试与基线逐字节一致。新增test_math_claims.py以Fraction独立核目标方差、偏差恒等式及24种n步路径枚举条件，不是新增程序复现或收敛证明。
+
+正式测试仍需close、invalid_sequences、weighted_returns辅助函数及math/random/Fraction；模块替换按AST Name。另将test_math_claims.py的3项检查纳入正式候选并绑定依赖，别漏掉它们。普通imports已经正确绑定实际MDX。旧书Source对象精确复用，新sourceLocators必须进入新review。来源阅读未因自推数学而扩大；未实现true-online算法，未复制教材例子或上游代码。
+
+基线5ad647b38da84f41446cbc459ff8819ec9c29e9c，已核私有远端准确SHA、CI为空；当前增量备份另核。所有旧文件/冻结/来源/恢复payload保全，NEXT仅前置。只有候选正文及研究，不改生产/UI，未重复全站构建或浏览器，继续复用4323。完整目标仍缺314题/628正文、200实质导读与配套深化/整版验收。默认单代理，保持active；任一已知账户窗口余量≤20%保存并暂停，五小时仍未知，最新周余以工具为准。
+
+---
+
 # 014h六题研究与程序预检完成；接续12篇双语正文
 
 生产仍686题/1372正文、1528Sources、609Python+1Prolog，第14批36/50。本轮出版新增0；MC、TD(0)、SARSA、n步回报、资格迹、TD(lambda)六题已完成研究与契约，六个独立标准库程序、48原型测试通过。见[研究](source-evidence-014h.md)、[设置](settings-014h.json)、[当前输入证据](checkpoint-014h-preflight.json)。四新Source候选、一精确复用，尚未登记生产。
