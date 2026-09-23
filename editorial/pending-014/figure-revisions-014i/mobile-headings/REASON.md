@@ -1,0 +1,1 @@
+真实浏览器30组合检查发现两处英文手机标题在monospace回退字体越界：UCB小节Three quantities with different roles与context总标题。改为Three different quantities和Choose with context，中文、数据和其他正文未改。旧renderer、两题资产及全部initial浏览器证据保留，重新检查采用layout-reviewed。

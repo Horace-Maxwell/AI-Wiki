@@ -2,6 +2,12 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "exploration-exploitation": ["reinforcement-learning", "random-variables"],
+  "multi-armed-bandits": ["random-variables", "exploration-exploitation"],
+  "ucb": ["multi-armed-bandits", "concentration-inequalities"],
+  "thompson-sampling": ["multi-armed-bandits", "bayes-theorem"],
+  "contextual-bandits": ["multi-armed-bandits", "ridge-regression"],
+
   "monte-carlo-rl": ["rewards-returns", "policies-values"],
   "temporal-difference": ["policies-values", "rewards-returns"],
   "sarsa": ["temporal-difference", "policies-values"],
@@ -741,6 +747,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["exploration-exploitation", "multi-armed-bandits"],
+  ["exploration-exploitation", "ucb"],
+  ["exploration-exploitation", "thompson-sampling"],
+  ["multi-armed-bandits", "ucb"],
+  ["multi-armed-bandits", "thompson-sampling"],
+  ["multi-armed-bandits", "contextual-bandits"],
+  ["ucb", "thompson-sampling"],
+  ["ucb", "contextual-bandits"],
+  ["thompson-sampling", "contextual-bandits"],
+  ["contextual-bandits", "off-policy-evaluation"],
+
   ["monte-carlo-rl", "temporal-difference"],
   ["monte-carlo-rl", "sarsa"],
   ["temporal-difference", "n-step-returns"],

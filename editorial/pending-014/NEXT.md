@@ -1,3 +1,17 @@
+# 014i五题出版验收完成；接续014j最后三题
+
+累计697题/1394正文、1536Sources、620Python+1Prolog，第14批47/50。新增十篇、32公式对、20问答对、四新Source、一精确复用、20SVG。92正式候选后冻结30payload，51候选文件等于生产。6002算法、60Vitest、177类型文件、五双语E2E和15最终文章截图实看通过。见[验收](../../docs/research/014-bandit-publication.md)。
+
+禁止重跑014i configure/build/materialize/assemble/integrate/prepare/publish覆盖冻结稿。当前候选checkpoint-014i-integrated.json与stage-validation-014i.json，最终publication-validation-014i.json。旧书Source对象保持原样，新review带sourceLocators新范围；2020v3不能当2018版本字节，Silver错式以Auer原文为准。单AI自查，没有上游代码或原基准复现，冻结后正文未修改。
+
+图当前输入figure-inputs-014i-final.json、数值figure-tests-014i-final.txt、浏览器figure-evidence-014i（来自final缓存）。initial/reviewed记录保留历史失败/旧版本；七张最终选定图直接重看，三张中文图实际字节相同于已看reviewed图。不要按SVG没变就猜PNG相同。箭头删除、AST读取模型、浮点断言、手机标题、实验说明与中文卡片的修订均在figure-revisions-014i。旧原型contextual.stdout.txt仍是0.55旧初版，当前stdout.json及冻结输出已为0.60。
+
+基线69b367396a85691b36517dd19e44adb9c23f9456；旧生产/来源/冻结/恢复payload保全，十个既有MDX草稿只可逆插图。复用4323，最终静态4325；私有远端准确SHA与CI另核，空CI不是通过。
+
+下一组[intake-014j.md](intake-014j.md)：dqn、experience-replay、target-networks，仅规划，未新研究/程序/正文。总目标尚缺303题/606正文、200实质导读和配套深化/整版验收。默认单代理，完整目标继续。任一已知额度窗口剩余≤20%时保存并暂停，最近周余66%，五小时未返回。
+
+---
+
 # 014i十篇双语正文完成；接续20个计算SVG与出版
 
 生产仍692题/1384正文，第14批42/50。探索与利用、多臂老虎机、UCB、汤普森采样、上下文老虎机五题十篇完整候选已写，32公式对、20解释问答对、五独立程序。70实际MDX检查、生产schema、文案、MDX/KaTeX、literal AST、别名及额外精确算术通过。见[source-evidence-014i-drafts.md](source-evidence-014i-drafts.md)、[checkpoint-014i-drafts.json](checkpoint-014i-drafts.json)。单AI作者自查，仍written，未图/冻结/正式候选/出版。
