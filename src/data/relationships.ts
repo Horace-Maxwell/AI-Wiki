@@ -2,6 +2,13 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "monte-carlo-rl": ["rewards-returns", "policies-values"],
+  "temporal-difference": ["policies-values", "rewards-returns"],
+  "sarsa": ["temporal-difference", "policies-values"],
+  "n-step-returns": ["temporal-difference", "rewards-returns"],
+  "eligibility-traces": ["temporal-difference"],
+  "td-lambda": ["n-step-returns", "eligibility-traces"],
+
   "reinforcement-learning": ["markov-decision-processes"],
   "rewards-returns": ["reinforcement-learning", "expectation-variance"],
   "policies-values": ["rewards-returns", "linear-systems"],
@@ -734,6 +741,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["monte-carlo-rl", "temporal-difference"],
+  ["monte-carlo-rl", "sarsa"],
+  ["temporal-difference", "n-step-returns"],
+  ["sarsa", "q-learning"],
+  ["sarsa", "eligibility-traces"],
+  ["n-step-returns", "td-lambda"],
+  ["n-step-returns", "sarsa"],
+  ["eligibility-traces", "td-lambda"],
+  ["td-lambda", "temporal-difference"],
+  ["td-lambda", "monte-carlo-rl"],
+
   ["reinforcement-learning", "rewards-returns"],
   ["reinforcement-learning", "policies-values"],
   ["reinforcement-learning", "q-learning"],
