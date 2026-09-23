@@ -2,6 +2,14 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "vector-databases": ["ann-search", "data-structures"],
+  "chunking": ["information-retrieval", "tokenization"],
+  "query-expansion": ["vector-space-retrieval"],
+  "rag": ["dense-retrieval", "next-token-prediction"],
+  "rag-evaluation": ["rag", "model-evaluation"],
+  "graph-rag": ["rag", "data-structures"],
+  "retrieval-feedback": ["vector-space-retrieval", "expectation-maximization"],
+
   "late-interaction": ["bi-encoders", "inner-products"],
   "ann-search": ["knn", "kmeans"],
   "hnsw": ["ann-search", "data-structures"],
@@ -696,6 +704,18 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["vector-databases", "chunking"],
+  ["vector-databases", "rag"],
+  ["chunking", "rag"],
+  ["query-expansion", "retrieval-feedback"],
+  ["query-expansion", "rag"],
+  ["rag", "rag-evaluation"],
+  ["rag", "graph-rag"],
+  ["rag-evaluation", "retrieval-feedback"],
+  ["rag-evaluation", "confidence-intervals"],
+  ["graph-rag", "retrieval-feedback"],
+  ["graph-rag", "rag-evaluation"],
+
   ["late-interaction", "dense-retrieval"],
   ["late-interaction", "cross-encoder-reranking"],
   ["ann-search", "dense-retrieval"],

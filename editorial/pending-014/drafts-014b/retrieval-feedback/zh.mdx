@@ -1,0 +1,160 @@
+---
+{"topic": "retrieval-feedback", "locale": "zh", "title": "检索反馈：从判断学习，而非相信排名", "description": "运行Rocchio与混合EM，区分明确标注与伪反馈，在未见文档上评估。", "kind": "concept", "level": "advanced", "sources": ["iir-online-april-2009", "feedback-zhai-lafferty-2001"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">点击，不等于“它回答了我的问题”</h2>
+
+第一条结果是发动机手册。读者打开后发现“jaguar”的词义不对，立刻返回。若把这次点击当成正向相关判断，下一次搜索恰好会朝错误方向走。
+
+**相关反馈**利用检索文档的信息更新查询。显式反馈直接询问判断；伪反馈假定靠前结果相关；隐式反馈使用行为，而行为可能反映曝光、好奇心或界面位置，并非只有相关性。IIR区分这些机制，不能给它们的信号统一贴上不加说明的“正样本”标签。[IIR第9.1.6—9.1.7节][iir-online-april-2009]
+
+本题重点是更新规则与评估。[查询扩展](/zh/wiki/query-expansion/)重点是补充词汇或表示。反馈可以扩展查询，也可以只重加权已有词，或减去误导方向。
+
+<figure data-generative-figure="retrieval-feedback">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/retrieval-feedback/zh-mobile.svg" />
+    <img src="/examples/generative/retrieval-feedback/zh.svg" alt="明确判断与错误伪正例把查询推向不同方向。" width="640" height="844" loading="lazy" />
+  </picture>
+  <figcaption>明确判断与错误伪正例把查询推向不同方向。</figcaption>
+</figure>
+
+<h2 id="theory">向已判断的例子移动，再看究竟移动了什么</h2>
+
+Rocchio把原始查询与相关、不相关文档向量的中心结合：
+
+$$
+q'=\max\left(0,\alpha q+\frac{\beta}{|D_+|}\sum_{d\in D_+}d-\frac{\gamma}{|D_-|}\sum_{d\in D_-}d\right).
+$$
+
+这里最大值逐坐标计算，对应IIR所述的非负词法版本。判断集合为空时，本实现把该项记为零。三个非负权重分别控制保留、增加和减去的程度。稠密嵌入中的负坐标可能有意义，因此不能把截零规则照搬到所有嵌入系统。[IIR式9.3][iir-online-april-2009]
+
+假设三个坐标表示歧义名称、动物栖息地与发动机。查询为(1,0,0)，一个正例为(1,1,0)，一个负例为(1,0,1)，权重分别1、0.75、0.25。截断前第三坐标为负，截断后得到(1.5,0.75,0)。若把发动机向量错误地作为权重2的伪正例，则得到(3,0,2)。
+
+语言模型方法估计词上的反馈分布。Zhai与Lafferty把反馈计数建模成主题分布theta与固定集合背景b的混合。对计数c，其对数似然为：
+
+$$
+\ell(\theta)=\sum_w c_w\log[(1-\lambda)\theta_w+\lambda b_w],\qquad 0\le\lambda<1.
+$$
+
+背景混合权重固定；若不加约束地把所有量一起学习，可能偏向论文讨论的无背景退化解。E步计算每次词出现来自主题成分的概率：
+
+$$
+r_w=\frac{(1-\lambda)\theta_w}{(1-\lambda)\theta_w+\lambda b_w}.
+$$
+
+M步把期望主题计数归一化：
+
+$$
+\theta_w^{\mathrm{new}}=\frac{c_wr_w}{\sum_u c_ur_u}.
+$$
+
+因此高频背景词未必主导估计出的主题。然后可以把查询分布与反馈分布插值：
+
+$$
+p'_Q(w)=(1-\rho)p_Q(w)+\rho\theta_w,\qquad 0\le\rho\le1.
+$$
+
+插值权重rho与背景权重lambda用途不同。以负KL散度给平滑后的文档分布排序，去掉只依赖查询的常数后，等价于查询加权的对数概率：
+
+$$
+s(Q',D)=\sum_w p'_Q(w)\log p_D(w).
+$$
+
+文档平滑必须避免正查询权重的词对应零概率。下方程序实现Rocchio与反馈EM估计器；最后的语言模型检索阶段在此解释，没有在程序中实现。[Zhai与Lafferty物理PDF2—3][feedback-zhai-lafferty-2001]
+
+<h2 id="implementation">留出排序与去背景后的词分布</h2>
+
+独立程序使用Python3.12与NumPy1.26.4。所有向量和计数均为原创教学数据。用于判断的文档，与观察更新后排序的三份文档不同，避免仅因返回了刚刚提供的文档就奖励更新。
+
+```python
+"""Rocchio and a fixed-background mixture EM; original finite fixtures."""
+import json
+import numpy as np
+
+
+def rocchio(query, relevant, irrelevant, alpha=1., beta=.75, gamma=.25):
+    q = np.asarray(query, float)
+    if q.ndim != 1 or not np.isfinite(q).all() or not all(np.isfinite(x) and x >= 0 for x in (alpha,beta,gamma)):
+        raise ValueError('invalid query or weights')
+    out = alpha*q
+    for group, weight in [(relevant, beta), (irrelevant, -gamma)]:
+        if len(group):
+            x = np.asarray(group, float)
+            if x.ndim != 2 or x.shape[1] != q.size or not np.isfinite(x).all():
+                raise ValueError('invalid feedback vectors')
+            out = out+weight*x.mean(axis=0)
+    return np.maximum(out, 0.)
+
+
+def mixture(counts, background, noise=.5, steps=100):
+    c = np.asarray(counts, float); b = np.asarray(background, float)
+    if c.ndim != 1 or c.shape != b.shape or not np.isfinite(c).all() or not np.isfinite(b).all() or (c < 0).any() or c.sum() <= 0 or (b <= 0).any() or not np.isclose(b.sum(), 1):
+        raise ValueError('counts and positive normalized background required')
+    if not np.isfinite(noise) or not 0 <= noise < 1 or not isinstance(steps, int) or steps < 0:
+        raise ValueError('invalid EM controls')
+    theta = np.ones(c.size)/c.size
+    positive = c > 0
+    def likelihood(t):
+        # Zero-count terms contribute zero, including the limit 0 * log(0).
+        return float(c[positive]@np.log(((1-noise)*t+noise*b)[positive]))
+    history = [likelihood(theta)]
+    for _ in range(steps):
+        numerator = (1-noise)*theta
+        denominator = numerator+noise*b
+        responsibility = np.divide(numerator, denominator, out=np.zeros_like(theta), where=denominator>0)
+        expected = c*responsibility
+        theta = expected/expected.sum()
+        history.append(likelihood(theta))
+    return theta, history
+
+
+def ranking(q, docs):
+    q = np.asarray(q, float); docs = np.asarray(docs, float)
+    denom = np.linalg.norm(q)*np.linalg.norm(docs, axis=1)
+    scores = np.divide(docs@q, denom, out=np.zeros(len(docs)), where=denom>0)
+    return sorted(range(len(docs)), key=lambda i: (-scores[i], i))
+
+
+def demo():
+    # Coordinates: ambiguous name, animal habitat, engine. Feedback and test docs differ.
+    q = np.array([1.,0.,0.]); positive = [[1,1,0]]; negative = [[1,0,1]]
+    explicit = rocchio(q, positive, negative)
+    wrong = rocchio(q, negative, [], beta=2)
+    heldout = [[0,1,0], [0,0,1], [.2,1,0]]
+    theta, history = mixture([8,6,6], [.8,.1,.1])
+    return dict(original=q.tolist(), explicit=explicit.tolist(), pseudo_wrong=wrong.tolist(),
+                heldout_orders=[ranking(x,heldout) for x in [q,explicit,wrong]],
+                topic=theta.tolist(), empirical=[.4,.3,.3], likelihood=[history[0],history[-1]])
+
+
+if __name__ == '__main__':
+    print(json.dumps(demo(), allow_nan=False))
+```
+
+在留出向量上，原查询与显式反馈都把文档2排在第一。正确反馈并非在每份资料集上都提高每个指标。错误伪反馈则把发动机文档1移到第一；其方向明显含发动机成分，而显式更新把该成分截成零。
+
+词计数(8,6,6)、背景(0.8,0.1,0.1)、噪声权重0.5，运行100步EM后，主题约为(0.00475,0.49762,0.49762)，经验频率则为(0.4,0.3,0.3)。对数似然从约−22.8966升至−21.7782。这是有限迭代结果，不是说第一坐标的极限恰好等于0.00475。独立检查核对了似然单调、归一化和零噪声时的经验解，包括词表中计数为零的项。
+
+词表大小V、迭代K步，EM时间O(KV)、工作空间O(V)，另用O(K)保存返回的似然历史。本实现对J个已判断稠密向量做Rocchio，成本O(JV)。稀疏词法向量可以按非零项另行核算。
+
+<h2 id="limitations">别拿提示本身给模型打分</h2>
+
+在同一组已判断文档上评估，可能只因查询靠近已知正例，就报告惊人的增益。IIR说明，把原查询与更新查询放到同一份独立集合上比较，更容易解释。[IIR第9.1.5节][iir-online-april-2009] 固定判断预算、候选池与信息需求，并说明是否排除了已判断条目。
+
+Rocchio把正向证据压成一个中心，不相连的多个相关子话题可能很难由一个中心代表。伪反馈会放大错误主题。背景混合可以抑制常见词，却不能证明输入反馈确实相关。行为反馈还需交代用户看到了什么；未点击且未展示的条目，不是负向判断。
+
+保留原查询作为回退，并记录词项为何改变。如果用户无法理解新结果，平均分看似更高，也可能对应更差的搜索体验。
+
+<h2 id="exercises">审查更新</h2>
+
+1. **解释。** 为什么不能把全部未点击文档标为不相关？<strong>答案：</strong>有些从未展示或被注意到，点击也可能源于好奇而非相关。这个观察过程不同于明确的内容判断。
+2. **计算。** Rocchio例子的第三坐标，截断前后各是多少？<strong>答案：</strong>截断前为0+0−0.25=−0.25，截断后为0；另外两坐标是1.5和0.75。
+3. **修改。** 把EM噪声权重设为零，一步后得到什么分布？<strong>答案：</strong>每个责任概率均为1，于是返回归一化计数(0.4,0.3,0.3)，之后更新不改变经验解。
+4. **研究。** 怎样比较两种反馈规则？<strong>答案：</strong>给它们相同原查询与判断，再用相同留出集合和相关标签比较。同时测量用户投入及少量判断下的不稳定性，不把记住的正例算成新发现。
+
+<h2 id="research">两种表示，共同追问证据从哪里来</h2>
+
+IIR讲解几何反馈及评估陷阱；Zhai与Lafferty把查询本身作为概率模型，通过估计推导反馈。这里复现的是小规模更新计算，没有复现检索基准。继续读[RAG评估](/zh/wiki/rag-evaluation/)，可进一步分开证据选择与答案质量。
+
+[iir-online-april-2009]: https://nlp.stanford.edu/IR-book/pdf/irbookonlinereading.pdf
+[feedback-zhai-lafferty-2001]: https://www.cs.cmu.edu/~czhai/paper/cikm2001-fb.pdf

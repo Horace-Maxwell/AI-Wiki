@@ -1,0 +1,149 @@
+---
+{"topic": "rag-evaluation", "locale": "zh", "title": "RAG评估：忠于材料的答案也可能是错的", "description": "用明确的有限标注分开检索、事实、依据、引用和拒答。", "kind": "engineering", "level": "advanced", "sources": ["ragas-first-2023", "ares-first-2023"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">引用完全正确，引用的却是去年的通知</h2>
+
+虚构博物馆的现行通知说Orion周二开放，旧通知说周一。系统检到旧通知，准确复述周一并正确引用。它忠于上下文，却不符合当前事实参照。另一个系统只检到Lyra通知，却猜中周二：答案正确，证据不支持。
+
+**RAG评估**必须区分成功或失败发生在哪一环。检索相关性、证据充分性、答案正确性、忠实性、引用支持与恰当拒答，问的是不同问题。RAGAS v1把答案拆成断言，交给LLM核对上下文支持。ARES分别训练上下文相关性、答案忠实性与答案相关性裁判，再结合标注数据和预测驱动推断估计系统质量。两者都没有把模型判断变成事实本身。[RAGAS物理PDF3][ragas-first-2023] [ARES物理PDF3—4][ares-first-2023]
+
+选择自动裁判之前，先写一组来源和预期结果都独立确定的小例子。人工核对答案与证据是有用基线。一个汇总分数可能掩盖下次发布退步的原因。
+
+<figure data-generative-figure="rag-evaluation">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/rag-evaluation/zh-mobile.svg" />
+    <img src="/examples/generative/rag-evaluation/zh.svg" alt="忠实性参照上下文；正确性参照独立指定的事实。" width="640" height="984" loading="lazy" />
+  </picture>
+  <figcaption>忠实性参照上下文；正确性参照独立指定的事实。</figcaption>
+</figure>
+
+<h2 id="theory">把分母摆在明处</h2>
+
+某查询有非空相关文档集合R时，检索召回为：
+
+$$
+\operatorname{Recall}=\frac{|D_{\mathrm{retrieved}}\cap R|}{|R|}.
+$$
+
+它需要相关标签，未判断文档不一定不相关。相关也弱于充分：一份文档可以切题，却漏掉必要条件。
+
+设A包含互不重复的原子答案断言，忠实性检查哪些能由提供的上下文C推出：
+
+$$
+F=\frac{1}{|A|}\sum_{a\in A}\mathbf1[C\models a].
+$$
+
+蕴含符号表示“支持这条断言”，不是“含有相同子串”。否定、日期和条件都会改变结论。RAGAS通过生成断言与LLM验证近似这一判断，因此答案拆分与支持判断两步都可能出错。[RAGAS][ragas-first-2023]
+
+事实正确性使用独立建立的参照T：
+
+$$
+G=\frac{1}{|A|}\sum_{a\in A}\mathbf1[T\models a].
+$$
+
+有限示例把T实现为作者指定的真实命题ID集合。它测已经说出的断言是否正确，不测答案完整性。系统只说一句安全但无用的事实，也可能得高分却没有答题，因此还要分别跟踪答案相关性和完整性。
+
+设L为“断言—引用”配对，Lplus为受支持配对。引用精确率与覆盖率的分母不同：
+
+$$
+P_{\mathrm{cite}}=\frac{|L_+|}{|L|},\qquad
+C_{\mathrm{cite}}=\frac{|\{a:\exists d,(a,d)\in L_+\}|}{|A|}.
+$$
+
+上下文某处可能支持答案，引用却指向错误段落；反过来，所有已给引用都正确，也可能有许多断言未附引用。本例分母为空时返回`None`，不给空答案自动发满分。是否应该拒答，另作决策评价。
+
+对一个示意性的独立伯努利样本，n次判断、成功比例phat、正态临界值z，Wilson区间为：
+
+$$
+\frac{\widehat p+z^2/(2n)\ \pm\ z\sqrt{\widehat p(1-\widehat p)/n+z^2/(4n^2)}}{1+z^2/n}.
+$$
+
+对未知概率求解正态得分检验不等式，可得到该式。近似区间不能保证适用于相关查询、流量分布变化或有偏裁判。这里五个特意设计的反例不是随机样本，不为它们计算这种区间。另给出的10次成功8次，仅用于演示公式。
+
+<h2 id="implementation">五种容易被总分混淆的情况</h2>
+
+独立程序使用Python3.12标准库。证据集合、事实标签与答案断言，由作者在虚构世界里明确指定。集合成员检查只在这份有限例子中构成完整判据。这里没有自然语言解析器、模型裁判、RAGAS API调用或ARES训练。
+
+```python
+"""Explicit finite proposition annotations; no automatic natural-language judge."""
+import json
+import math
+
+# Evidence and truth are deliberately independent annotations in an invented world.
+EVIDENCE = {'new': {'orion_tuesday', 'orion_noon'}, 'old': {'orion_monday'}, 'lyra': {'lyra_friday'}}
+TRUTH = {'orion_tuesday', 'orion_noon', 'lyra_friday'}
+
+
+def score(retrieved, claims, citations, relevant, should_answer=True):
+    if len(set(retrieved)) != len(retrieved) or len(set(claims)) != len(claims):
+        raise ValueError('unique evidence and atomic claims required')
+    if set(retrieved)-EVIDENCE.keys() or set(relevant)-EVIDENCE.keys():
+        raise ValueError('unknown source')
+    if set(citations)-set(claims):
+        raise ValueError('citation assigned to absent claim')
+    if any(set(ids)-set(retrieved) for ids in citations.values()):
+        raise ValueError('citation must refer to retrieved evidence')
+    supported = set().union(*(EVIDENCE[d] for d in retrieved))
+    total = len(claims)
+    cited = [(c,d) for c in claims for d in citations.get(c,[])]
+    valid = [(c,d) for c,d in cited if c in EVIDENCE[d]]
+    return dict(recall=len(set(retrieved)&set(relevant))/len(relevant) if relevant else None,
+                faithfulness=sum(c in supported for c in claims)/total if total else None,
+                correctness=sum(c in TRUTH for c in claims)/total if total else None,
+                citation_precision=len(valid)/len(cited) if cited else None,
+                citation_coverage=len(set(c for c,d in valid))/total if total else None,
+                answered=bool(claims), appropriate_decision=(bool(claims)==should_answer))
+
+
+def wilson(successes, n, z=1.96):
+    if not isinstance(n,int) or not isinstance(successes,int) or not 0 <= successes <= n or n == 0 or not math.isfinite(z) or z <= 0:
+        raise ValueError('positive n and valid count required')
+    p = successes/n; den = 1+z*z/n
+    center = (p+z*z/(2*n))/den
+    radius = z*math.sqrt(p*(1-p)/n+z*z/(4*n*n))/den
+    return [center-radius,center+radius]
+
+
+def demo():
+    cases = [
+        ('grounded',['new'],['orion_tuesday'],{'orion_tuesday':['new']},['new'],True),
+        ('stale',['old'],['orion_monday'],{'orion_monday':['old']},['new'],True),
+        ('unsupported',['lyra'],['orion_tuesday'],{'orion_tuesday':['lyra']},['new'],True),
+        ('mixed',['new'],['orion_tuesday','orion_monday'],{'orion_tuesday':['new'],'orion_monday':['new']},['new'],True),
+        ('abstain',[],[],{},[],False)]
+    return dict(cases=[dict(name=name,**score(*args)) for name,*args in cases],
+                illustrative_wilson=wilson(8,10), interval_scope='hypothetical iid Bernoulli sample; not the five designed cases')
+
+
+if __name__ == '__main__':
+    print(json.dumps(demo(), allow_nan=False))
+```
+
+有据回答的忠实性与正确性均为1；过期回答的忠实性1、正确性0；无据猜中的回答则相反；混合答案两项都是0.5。恰当拒答没有断言，断言级比例未定义，拒答决策则被标为恰当。另一个测试同时检到两份通知却附错引用，说明上下文支持与引用支持为何要分别检查。
+
+假设的10次成功8次，在z=1.96时得到Wilson区间约[0.4902,0.9433]。只报“80%”会掩盖小样本能支持的结论有多有限。把该区间套到五个设计案例，或未核查的模型标签上，再称为总体保证，都是错误的。
+
+在有限集合表示下，评分工作量与检查的证据命题、断言和引用配对数成比例。通用自然语言评估还需断言抽取与推断成本，本程序没有估计。保留逐查询输出，才能把失败追溯到检索来源和准确断言。
+
+<h2 id="limitations">先校准裁判，再信任排名</h2>
+
+ARES用合成数据准备裁判，并在评估流程中使用人工标注验证集。其预测驱动推断利用标注证据校正汇总估计，不等于直接给原始模型分数套一个置信区间。本例既未实现ARES分类器，也未实现PPI。[ARES][ares-first-2023]
+
+评估查询应与提示调优、检索器训练和合成样例选择隔离。在相同查询上比较系统，查看成对变化；两个边际区间是否重叠，不能单独回答成对改善是否可靠。围绕同一来源的重复问题可能相关，采样和不确定性计算都要反映这种结构。
+
+测试过期材料、矛盾、证据缺失、可答与不可答问题，以及指错范围的引用。在答案分数之外，报告覆盖、拒答错误、延迟和成本。验收阈值取决于应用的错误代价，博物馆例子不能给另一个领域确定阈值。
+
+<h2 id="exercises">先说清失败，再选指标</h2>
+
+1. **解释。** 为什么忠实性可以是1，正确性却是0？<strong>答案：</strong>答案可能准确复述过期或错误来源。忠实性参照给定上下文，正确性参照适合问题时间与范围的独立事实标准。
+2. **计算。** 两条断言，一条受支持且真实，一条无支持且错误。都引用同一来源，该来源只支持第一条。分数是多少？<strong>答案：</strong>在所述有限设置中，忠实性、正确性、引用精确率与覆盖率都是0.5。数值碰巧相同，不代表指标等价。
+3. **修改。** 证据缺失时不返回断言，忠实性应变1吗？<strong>答案：</strong>不应。分母零，本例保持未定义；用独立可回答性标签评价拒答是否恰当。
+4. **研究。** 如何验证新的模型裁判？<strong>答案：</strong>在目标查询与失败类型上，对比独立审查的标签，测系统性分歧，并把校准数据与最终比较隔离。报告采样假设及裁判版本。
+
+<h2 id="research">自动评估仍需要证据链</h2>
+
+RAGAS v1通过提示把断言级忠实性变成可执行流程；ARES加入训练裁判及带标签的统计校正。这里讨论特定版本和流程，不宣称所有后续软件包API都如此。流水线可读[RAG](/zh/wiki/rag/)，不确定性可读[置信区间](/zh/wiki/confidence-intervals/)。五种情况是原创诊断测试，不是两套框架的基准成绩。
+
+[ragas-first-2023]: https://arxiv.org/pdf/2309.15217v1
+[ares-first-2023]: https://arxiv.org/pdf/2311.09476v1

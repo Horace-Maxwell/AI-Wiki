@@ -1,0 +1,164 @@
+---
+{"topic": "chunking", "locale": "zh", "title": "文本分块：证据的另一半去哪了？", "description": "追踪原文范围，对比重叠与句界，测量预算内的证据覆盖。", "kind": "engineering", "level": "advanced", "sources": ["dense-x-first-2023", "dpr-first-2020"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">答案在库里，却没有一条结果装得下它</h2>
+
+“Orion展览在周二中午开放。”如果把句子切在展览名与开放时间之间，两块就都不再同时包含展览名称和开放日期。搜索系统可以收录每个字，却仍找不到一块可用的完整证据。
+
+**文本分块**选择进入索引或交给模型的上下文单元。这两种单元不必相同：可以检索一句话，再提供它所在的段落，前提是较大上下文仍能对应正确来源，且不超预算。DPR的检索语料使用固定段落；Dense X Retrieval研究段落、句子和自足命题这三种检索单元。这些工作都不能证明存在通用最优块长。[DPR][dpr-first-2020] [Dense X物理PDF3][dense-x-first-2023]
+
+文档已有有用结构时，可以先试标题、段落或句界。学习式语义分块会增加模型与新的失败方式，应先与低成本基线比较。单独一句话仍可能含有“它”、被省略的表头，或上一段才交代的条件。
+
+<figure data-generative-figure="chunking">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/chunking/zh-mobile.svg" />
+    <img src="/examples/generative/chunking/zh.svg" alt="重叠块占用上下文预算后，全索引的证据覆盖可能下降。" width="640" height="844" loading="lazy" />
+  </picture>
+  <figcaption>重叠块占用上下文预算后，全索引的证据覆盖可能下降。</figcaption>
+</figure>
+
+<h2 id="theory">划一道边界，也是在判断上下文</h2>
+
+用原始文档中的左闭右开字符区间表示抽取式文本块：
+
+$$
+c_j=(\mathrm{docID},a_j,b_j),\qquad \operatorname{text}(c_j)=D[a_j:b_j].
+$$
+
+还要保留来源版本：文档修改后，同一偏移可能指向别的文字。字符位置不是字节位置，两者也都不能衡量语言模型消耗的词元。
+
+设序列长N，窗口长L，重叠O，每次前进的步长为：
+
+$$
+s=L-O,\qquad 0\le O<L.
+$$
+
+最后一块到达末尾即停止时，窗口数为：
+
+$$
+M=\begin{cases}0&N=0,\\1+\left\lceil\dfrac{\max(0,N-L)}{L-O}\right\rceil&N>0.\end{cases}
+$$
+
+重叠可以减少部分边界失败，却要重复存储文本，也可能让检索返回好几条几乎相同的结果。设标注证据区间构成有限集合A，下面这个刻意严格的诊断量，只在某一个检索块完整包含证据区间时才计为覆盖：
+
+$$
+\operatorname{Coverage}(C,A)=\frac{1}{|A|}\sum_{(u,v)\in A}\mathbf1[\exists c\in C:a_c\le u\land b_c\ge v].
+$$
+
+它测的是这些标注区间的包含关系，不是语义上的可回答性。能组合相邻片段的阅读器，可能恢复被它记为缺失的证据；反过来，包含一个答案片段，也可能漏掉理解该片段所需的条件。
+
+生成器只能看到上下文预算B内选出的子集S：
+
+$$
+\sum_{c\in S}\operatorname{tokens}(c)\le B.
+$$
+
+实际预算还要算指令、问题、分隔符和预留输出。本程序只计算来源块，并按空白分隔单元计数；它明确不是BPE词元计数器。
+
+<h2 id="implementation">装进上下文前后，都数一遍证据</h2>
+
+以下Python3.12标准库程序使用两句虚构博物馆说明，共16个空白分隔单元。比较不重叠的长度5窗口、重叠4的长度5窗口，以及按标点分出的句子。原始偏移让每段展示文本都可以回到来源核对。分句规则有意保持简单，缩写与复杂标点需要更完善的解析器。
+
+```python
+"""Original character-preserving chunks; whitespace tokens, not model tokens."""
+import json
+import re
+
+TEXT = 'The Orion exhibit opens on Tuesday at noon. The Lyra exhibit opens on Friday at dusk.'
+
+
+def spans(text):
+    return [(m.start(), m.end()) for m in re.finditer(r'\S+', text)]
+
+
+def fixed(text, size, overlap=0):
+    if not isinstance(size, int) or not isinstance(overlap, int) or not 0 <= overlap < size:
+        raise ValueError('require 0 <= overlap < positive integer size')
+    tokens = spans(text); result = []
+    for start in range(0, len(tokens), size-overlap):
+        end = min(start+size, len(tokens))
+        a, b = tokens[start][0], tokens[end-1][1]
+        result.append(dict(start=a, end=b, text=text[a:b], tokens=end-start))
+        if end == len(tokens):
+            break
+    return result
+
+
+def sentences(text):
+    result = []
+    for match in re.finditer(r'[^.!?]+[.!?]?', text):
+        raw = match.group(); a = match.start()+len(raw)-len(raw.lstrip()); b = match.end()
+        if a < b:
+            result.append(dict(start=a, end=b, text=text[a:b], tokens=len(spans(text[a:b]))))
+    return result
+
+
+def evidence_coverage(chunks, intervals):
+    return sum(any(c['start'] <= a and c['end'] >= b for c in chunks) for a, b in intervals)/len(intervals) if intervals else None
+
+
+def packed(chunks, budget):
+    if not isinstance(budget, int) or budget < 0:
+        raise ValueError('nonnegative integer budget')
+    result = []; cost = 0; seen = set()
+    for c in chunks:
+        key = (c['start'], c['end'])
+        if key in seen:
+            continue
+        seen.add(key)
+        if cost+c['tokens'] <= budget:
+            result.append(c); cost += c['tokens']
+    return result, cost
+
+
+def parents(children, original):
+    # Return whole sentences intersecting a hit, preserving exact source offsets.
+    return [p for p in sentences(original) if any(c['start'] < p['end'] and p['start'] < c['end'] for c in children)]
+
+
+def demo():
+    labels = ['Orion exhibit opens on Tuesday', 'Lyra exhibit opens on Friday']
+    evidence = [(TEXT.index(s), TEXT.index(s)+len(s)) for s in labels]
+    methods = [fixed(TEXT, 5), fixed(TEXT, 5, 4), sentences(TEXT)]
+    names = ['fixed', 'overlap', 'sentences']
+    rows = []
+    for name, cs in zip(names, methods):
+        chosen, cost = packed(cs, 16)
+        rows.append(dict(name=name, chunks=len(cs), stored_tokens=sum(c['tokens'] for c in cs),
+                         coverage=evidence_coverage(cs, evidence), budget_coverage=evidence_coverage(chosen, evidence), used_tokens=cost))
+    hit = fixed(TEXT, 5)[1]
+    return dict(text=TEXT, evidence=evidence, methods=rows, parent_spans=parents([hit], TEXT), original_tokens=len(spans(TEXT)))
+
+
+if __name__ == '__main__':
+    print(json.dumps(demo(), allow_nan=False))
+```
+
+三种方案分别产生4、12、2块，存储16、60、16个单元。对两段“名称到日期”的标注证据，全索引覆盖率分别为0、1、1。预算16时，贪心装入后的覆盖率变成0、0.5、1：前面重复的窗口挤掉了第二个展览。本例按原文顺序装入，因此它是上下文装配反例，不是训练过的检索器性能比较。
+
+跨越句界的命中块，会恢复出两句父级文本。父级恢复能够补回上下文，但也增加成本。`packed`去除偏移完全相同的重复块，不合并部分重叠区间。改变策略后，应重算分数，不能沿用这里的数字。
+
+构造词元范围按扫描字符数计需要O(N)工作。真正复制块文本还要付出全部复制文本长度的成本，大重叠会把它放大。简单覆盖检查器逐个比较每段标注与每个块。这些小程序优先保证可追踪性，而非索引吞吐量。
+
+<h2 id="limitations">更小，不一定更准确</h2>
+
+Dense X把命题定义为最小、独立且具有足够已消解上下文的意义单元，并用蒸馏后的生成器构造命题。这超出了分句。把“它”改写成实体名可能帮助检索，但生成文本必须明确指回原始证据。[Dense X][dense-x-first-2023]
+
+用开发问题调整分块，另留评估问题。检查表格、列表、代码、多语言文本、长句和重复页眉。在相同上下文预算下，同时测检索质量与最终答案。如果比较时一种方法能够多提供很多文字，就同时改变了两个变量。
+
+准确文档ID请求可以绕过分块检索。证据缺失或矛盾时，应保留不确定性，不能让更大的窗口制造答案。分块控制信息是否可用，不控制来源本身是否正确。
+
+<h2 id="exercises">移动边界</h2>
+
+1. **解释。** 索引包含每个词，为何仍会不满足严格证据覆盖？<strong>答案：</strong>标注区间可能跨越边界，导致没有单个检索块包含所需关系。词出现与连续证据完整包含是不同条件。
+2. **计算。** N=16、L=5、O=4时，本例有多少块、存储多少单元？<strong>答案：</strong>步长1，公式给出12个窗口；每个均长5，共存储60个单元，原文却只有16个。
+3. **修改。** 句子块的预算改成7会怎样？<strong>答案：</strong>每句有8个单元，当前整块装入器一块也放不下。截断块属于另一个算法，也可能再次切开证据。
+4. **研究。** 如何比较句子检索与命题检索？<strong>答案：</strong>保留来源映射，使用相同检索模型和留出问题，控制最终模型词元预算。审查改写命题是否丢失条件或编造上下文，单独报告抽取成本。
+
+<h2 id="research">检索粒度需要用实验选择</h2>
+
+DPR介绍段落检索，Dense X直接比较检索单元选择。两句文本的示例没有复现它们的训练模型与语料。持久化和版本管理可读[向量数据库](/zh/wiki/vector-databases/)；找到上下文与答对问题的区别可读[RAG评估](/zh/wiki/rag-evaluation/)。
+
+[dense-x-first-2023]: https://arxiv.org/pdf/2312.06648v1
+[dpr-first-2020]: https://arxiv.org/pdf/2004.04906v1

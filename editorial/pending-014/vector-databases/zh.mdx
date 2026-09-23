@@ -1,0 +1,171 @@
+---
+{"topic": "vector-databases", "locale": "zh", "title": "向量数据库：找到近邻只是工作的一部分", "description": "持久化向量，约束嵌入空间，检验过滤、更新和快照。", "kind": "engineering", "level": "advanced", "sources": ["milvus-sigmod-2021", "faiss-gpu-first-2017"], "version": 1, "review": "checked", "reviewedAt": "2026-09-20", "reviewMethod": "Single AI author. Recorded source scopes (some exact source objects reused from earlier checks): Physical PDF 1 identity and 3–4 system design: entities, filtering, mutable segments, storage and snapshot statement. Text read; benchmarks not reproduced. Viewed physical PDF2/6: exact squared-L2, IVFADC coarse/fine quantizers, candidate lists and PQ lookup tables; no GPU kernels or speed claims reproduced. 5 paired equations and four explained exercises. Executed persistence, snapshot, upsert/delete, eligibility, SQL parameter data and incompatible-space rejection. Tenant filter is not authentication; no ANN or distributed claim.", "reviewRecord": "vector-databases"}
+---
+
+<h2 id="intuition">最近的记录，昨天已经删除了</h2>
+
+博物馆搜索服务找到了最相似的展览介绍。可惜，这条记录昨天已经撤回；另一条属于工作人员库存；第三条用旧模型编码，坐标的含义已经不同。把最近邻搜索再加速，也解决不了这些问题。
+
+**向量索引**负责组织向量，方便按相似度搜索。**向量数据库**还要管理向量周围的记录：稳定标识、属性、持久化、更新、删除与可见性。2021年Milvus论文在索引选择之外，介绍了实体、属性过滤、可变存储段和一致读取。这是该论文所述系统的性质，不能推成所有向量数据库都采用相同语义。[Milvus第2.1—2.4节][milvus-sigmod-2021]
+
+访客给出准确展览ID时，先用普通键值查找。库存编号和罕见专名，先试词法检索。任务确实需要跨措辞匹配含义时，再加入向量检索，并与前述基线比较。买到向量数据库，不等于嵌入模型已经理解馆藏。
+
+<figure data-generative-figure="vector-databases">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/vector-databases/zh-mobile.svg" />
+    <img src="/examples/generative/vector-databases/zh.svg" alt="更新、删除与保留备份改变可见记录。" width="640" height="816" loading="lazy" />
+  </picture>
+  <figcaption>更新、删除与保留备份改变可见记录。</figcaption>
+</figure>
+
+<h2 id="theory">先定义哪些记录合格，再找最近的</h2>
+
+设每条记录包含标识、向量、元数据和来源文本：
+
+$$
+r_i=(\mathrm{id}_i,v_i,m_i,t_i),\qquad v_i\in\mathbb R^d.
+$$
+
+嵌入契约包括编码器版本、预处理、维度、归一化和距离规则。两个等长向量也可能属于不兼容的学习空间。因此模型迁移需要重新编码，或使用独立版本的集合；只给旧向量换标签不够。
+
+在指定读取版本上，用合格条件表达必要属性与可见性。搜索目标是：
+
+$$
+E(q)=\{i:\operatorname{eligible}(m_i,q)=1\},\qquad
+R_k(q)=\operatorname{arg\,topk}_{i\in E(q)}[-\delta(q,v_i)].
+$$
+
+本例采用平方欧氏距离，越小越好：
+
+$$
+\delta(q,v_i)=\sum_{j=1}^{d}(q_j-v_{ij})^2.
+$$
+
+先取未过滤的前k项、再删掉不合格项，解决的是另一个问题。查询向量为零时，位于零点的员工向量胜过距离为1和4的公开向量。若只取未过滤第一名再去掉员工记录，结果为空，尽管公开结果存在。近似索引还会引入候选选择问题；Faiss的IVFADC说明把粗候选列表与距离计算分开。[Faiss物理PDF2和6][faiss-gpu-first-2017]
+
+对N条合格记录，下方这个刻意保持简单的实现扫描全部向量，并完整排序：
+
+$$
+T(N,d)=O(Nd+N\log N),\qquad S(N,d)=O(Nd).
+$$
+
+空间界包含已经读入的向量。有界堆可以降低排序项；ANN索引改变搜索工作量，也可能牺牲召回。两者都不会自动定义更新何时可见，或故障后如何恢复。
+
+实际工作负载应在注明的查询分布上比较p50/p95延迟、合格集合内召回、内存和更新滞后。先明确测的滞后是什么：
+
+$$
+L_{\mathrm{visible}}=t_{\mathrm{first\ searchable}}-t_{\mathrm{acknowledged\ write}}.
+$$
+
+这是测量定义，不承诺所有系统都有正的滞后，也不代表它们的写入确认契约相同。
+
+<h2 id="implementation">关掉再打开，记录还在</h2>
+
+用Python3.12运行以下独立程序，只需要标准库。SQLite把原创二维向量保存成JSON。主键让upsert替换一条记录。参数化SQL先按租户过滤，再计算距离。打开集合时，编码器名称和维度构成明确的检查条件。这里仍需要调用方遵守契约：数据库不能从数字中识别它实际上出自哪个模型。
+
+```python
+"""Original exact-search SQLite teaching store; no ANN or distributed guarantees."""
+import json
+import math
+import sqlite3
+import tempfile
+from pathlib import Path
+
+
+class Store:
+    def __init__(self, path, dimension=2, encoder='museum-v1'):
+        if not isinstance(dimension, int) or dimension < 1 or not encoder:
+            raise ValueError('positive dimension and named encoder required')
+        self.db = sqlite3.connect(path)
+        self.dimension, self.encoder = dimension, encoder
+        self.db.execute('CREATE TABLE IF NOT EXISTS config (id INTEGER PRIMARY KEY, dimension INTEGER, encoder TEXT)')
+        self.db.execute('CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, tenant TEXT, vector TEXT, text TEXT)')
+        old = self.db.execute('SELECT dimension, encoder FROM config WHERE id=1').fetchone()
+        if old and old != (dimension, encoder):
+            self.db.close()
+            raise ValueError('incompatible embedding space')
+        self.db.execute('INSERT OR IGNORE INTO config VALUES (1, ?, ?)', (dimension, encoder))
+        self.db.commit()
+
+    def vector(self, vector):
+        v = list(map(float, vector))
+        if len(v) != self.dimension or not all(math.isfinite(x) for x in v):
+            raise ValueError('invalid vector')
+        return v
+
+    def put(self, identity, tenant, vector, text):
+        v = self.vector(vector)
+        if not identity or not tenant:
+            raise ValueError('identity and tenant required')
+        with self.db:
+            self.db.execute('INSERT INTO items VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET tenant=excluded.tenant, vector=excluded.vector, text=excluded.text', (identity, tenant, json.dumps(v), text))
+
+    def delete(self, identity):
+        with self.db:
+            self.db.execute('DELETE FROM items WHERE id=?', (identity,))
+
+    def search(self, query, tenant, k=2):
+        q = self.vector(query)
+        if not isinstance(k, int) or k < 0 or not tenant:
+            raise ValueError('nonnegative k and tenant required')
+        # One SELECT materializes one read result before distance calculation.
+        rows = self.db.execute('SELECT id, vector FROM items WHERE tenant=?', (tenant,)).fetchall()
+        scores = [(sum((a-b)**2 for a, b in zip(q, json.loads(v))), identity) for identity, v in rows]
+        return sorted(scores)[:k]
+
+    def snapshot(self, target):
+        # SQLite backup, not an emulation of a distributed snapshot protocol.
+        with sqlite3.connect(target) as other:
+            self.db.backup(other)
+
+    def close(self):
+        self.db.close()
+
+
+def demo():
+    with tempfile.TemporaryDirectory() as folder:
+        path = str(Path(folder)/'live.db'); snap = str(Path(folder)/'snapshot.db')
+        s = Store(path)
+        s.put('private', 'staff', [0, 0], 'Staff inventory')
+        s.put('orion', 'public', [1, 0], 'Orion exhibit')
+        s.put('lyra', 'public', [2, 0], 'Lyra exhibit')
+        before = s.search([0, 0], 'public')
+        s.snapshot(snap)
+        s.put('lyra', 'public', [.5, 0], 'Revised Lyra exhibit')
+        updated = s.search([0, 0], 'public')
+        s.delete('orion'); s.close()
+        s = Store(path); after = s.search([0, 0], 'public'); s.close()
+        s = Store(snap); frozen = s.search([0, 0], 'public'); s.close()
+        return dict(before=before, updated=updated, restarted=after, snapshot=frozen,
+                    public_counts=[len(before), len(updated), len(after), len(frozen)])
+
+
+if __name__ == '__main__':
+    print(json.dumps(demo(), allow_nan=False))
+```
+
+公开结果的初始平方距离为1和4。更新Lyra后，它的距离变成0.25。删除Orion，关闭文件再打开，只剩Lyra；备份仍保留较早的两条记录。距离相同时按ID排序，便于比较重复运行。
+
+每次修改通过事务提交。搜索在评分前读出一次SELECT的完整结果；`snapshot`使用SQLite备份操作。这些检查说明本地实现的行为，没有复现Milvus的段布局、分布式快照或并发负载性能。Milvus论文将动态存储与索引作为分工协作的问题处理。[Milvus][milvus-sigmod-2021]
+
+<h2 id="limitations">数据库不能替你制定政策</h2>
+
+`tenant`参数是显式过滤条件，不是身份认证。真实服务必须从可信请求上下文确定允许访问的租户，并把相同政策用于向量、来源文本、缓存和引用。让客户端自己填租户值，不构成访问控制系统。
+
+本程序没有ANN索引、复制、故障注入测试、历史版本保留或嵌入流水线。这里稳定ID在租户之间也不能重复。删除会移除当前行，但独立备份有意保留旧副本，因此数据保留政策也必须覆盖备份。删除之前开始的读取，在约定的快照政策下可能合理地看到旧状态；“已删除”需要明确的可见性边界。
+
+小规模合格集合可以用精确扫描作参照。如果延迟要求迫使你加入ANN索引，就在过滤条件下测召回，并把写入加入工作负载。索引选择只是数据生命周期中的一个决定。
+
+<h2 id="exercises">检验契约</h2>
+
+1. **解释。** 维度相同为何不能证明编码器兼容？<strong>答案：</strong>维度只说明有多少个坐标，不说明坐标含义。新编码器可能旋转或以其他方式改变表示；新查询向量与旧文档向量的相似度解释尚未成立。
+2. **计算。** 查询为零，员工记录距离0，两条公开记录距离1和4。公开top-1是什么？<strong>答案：</strong>距离1的记录。未过滤top-1再过滤会得到空集，未完成目标。
+3. **修改。** 做备份后删除Orion，再打开两份文件，应该看到什么差异？<strong>答案：</strong>当前文件只含Lyra，独立备份仍有原来的两条公开记录。检查标识与分数，不只检查返回行数。
+4. **研究。** 如何评估换成ANN索引的实现？<strong>答案：</strong>固定编码器、距离、合格集合与查询集合，对照精确结果，再测更新负载下的延迟、内存和写入确认后的可见性。只读速度测试回答不了更新问题。
+
+<h2 id="research">把存储和搜索放在一起读</h2>
+
+Milvus解释向量服务为何需要查询处理、索引和存储管理。Faiss解释数值搜索机制，但不是数据库生命周期语义的完整说明。近似问题可继续读[ANN搜索](/zh/wiki/ann-search/)，进入数据库的记录如何构造可读[文本分块](/zh/wiki/chunking/)。这里示例均为原创合成数据与本地程序，没有复现任何论文吞吐量结论。
+
+[milvus-sigmod-2021]: https://www.cs.purdue.edu/homes/csjgwang/pubs/SIGMOD21_Milvus.pdf
+[faiss-gpu-first-2017]: https://arxiv.org/pdf/1702.08734v1

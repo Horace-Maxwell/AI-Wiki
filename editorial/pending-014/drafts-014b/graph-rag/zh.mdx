@@ -1,0 +1,157 @@
+---
+{"topic": "graph-rag", "locale": "zh", "title": "GraphRAG：向整份资料集提问", "description": "对原创图分组，保留跨组证据，比较局部检索与全局覆盖。", "kind": "concept", "level": "advanced", "sources": ["graphrag-first-2024", "rag-first-2020"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">“整份资料集究竟在讨论什么？”</h2>
+
+找Orion开放时间，只需一小段证据。问整份资料有哪些彼此关联的主题，则不同：最近的几段文字可能全在讨论一个热门展览，漏掉其余内容。系统需要超出局部邻域，组织和结合证据。
+
+广义的**GraphRAG**可以指使用图的检索增强系统。本题聚焦2024年Local to Global论文的具体方法：抽取实体和关系，汇总图元素，检测分层社区，准备社区报告，再结合各报告产生针对查询的回答。它不只是“在语言模型旁边放一张知识图”。[GraphRAG第2.1—2.6节][graphrag-first-2024]
+
+早期RAG模型把检索段落作为生成器的潜在证据。基于社区的全局摘要改变证据组织与收集方式，不必实现原始RAG-Sequence目标。[RAG第2.1节][rag-first-2020] 建图之前，对局部问题比较关键词或段落检索，对全局问题比较直接从来源文本生成摘要的基线。
+
+<figure data-generative-figure="graph-rag">
+  <picture>
+    <source media="(max-width: 600px)" srcSet="/examples/generative/graph-rag/zh-mobile.svg" />
+    <img src="/examples/generative/graph-rag/zh.svg" alt="节点分区完整，聚合仍可能丢失跨组证据。" width="640" height="774" loading="lazy" />
+  </picture>
+  <figcaption>节点分区完整，聚合仍可能丢失跨组证据。</figcaption>
+</figure>
+
+<h2 id="theory">图已经是一次压缩解释</h2>
+
+抽取把文本变成实体与关系实例；名称消解合并指代；摘要压缩描述。每一步都可能漏掉限定，或把无关实体合并。论文采用无向加权图，用Leiden社区检测取得层级分区。其带有丰富描述的元素摘要，不同于严格规范化、只保存三元组的知识图。[GraphRAG第2.2—2.4节][graphrag-first-2024]
+
+为了不调用LLM也能研究分组，本页原创六节点示例指定无自环的对称加权邻接矩阵A。加权度与总边权定义为：
+
+$$
+k_i=\sum_j A_{ij},\qquad m=\frac12\sum_i k_i.
+$$
+
+这里选择模块度作为明确的分组目标。对组标签c，它比较组内边权与基于度的空模型预期：
+
+$$
+Q(c)=\sum_g\left[\frac{L_g}{m}-\left(\frac{K_g}{2m}\right)^2\right].
+$$
+
+Lg是组内无向边权，每条只计一次；Kg是该组节点的加权度之和。本代码规定无边图Q=0。这是这里选用的教学目标，不是声称穷举求解器实现了论文的Leiden流水线。
+
+六个节点可以枚举全部不同集合分区，再挑最优者：
+
+$$
+c^*=\operatorname*{arg\,max}_{c\in\Pi_6}Q(c),\qquad |\Pi_6|=203.
+$$
+
+两个三角形内部边权均为3，它们之间只有一条权重1的桥。总边权19，每个三角形内部边权9、度数和19。分成两个三角形得到模块度17/38，全部放在一个组里则为零。
+
+论文中，社区摘要成为针对查询的中间答案输入；再给中间答案排序，在上下文预算内组合。可概括为：
+
+$$
+u_g=\operatorname{Answer}(q,\operatorname{Report}(g)),\qquad
+y=\operatorname{Reduce}(q,\{u_g\}_{g\in S}).
+$$
+
+论文把报告打乱并分块，生成中间答案及有用性分数，过滤零分答案，然后装配最终上下文。本程序止于结构化社区证据，没有自然语言报告生成或答案综合。[GraphRAG第2.5—2.6节][graphrag-first-2024]
+
+对原创图，我们至少能量化聚合是否保留来源标识：
+
+$$
+\operatorname{SourceCoverage}=\frac{|S_{\mathrm{retained}}\cap S_{\mathrm{graph}}|}{|S_{\mathrm{graph}}|}.
+$$
+
+它测已有图中的来源ID覆盖，不能证明覆盖原始文档、抽取正确，或生成答案忠实。
+
+<h2 id="implementation">六个节点、两个组，一条容易丢失的桥</h2>
+
+运行Python3.12标准库程序。节点A—F、来源ID s1—s7均为原创数据，权重为练习指定，不是从文档推断。求解器以规范组标签枚举分区，避免仅换标签造成重复。超过八个节点就拒绝，因为完整分区搜索增长很快。
+
+```python
+"""Original exhaustive modularity grouping for six authored nodes; no Leiden/LLM."""
+import json
+
+NODES = ['A','B','C','D','E','F']
+EDGES = [('A','B',3,'s1'),('A','C',3,'s2'),('B','C',3,'s3'),('D','E',3,'s4'),('D','F',3,'s5'),('E','F',3,'s6'),('C','D',1,'s7')]
+
+
+def partitions(n):
+    if not isinstance(n,int) or n < 1 or n > 8:
+        raise ValueError('enumeration restricted to 1..8 nodes')
+    def grow(labels):
+        if len(labels)==n:
+            yield tuple(labels); return
+        for label in range(max(labels)+2):
+            yield from grow(labels+[label])
+    yield from grow([0])
+
+
+def modularity(nodes, edges, labels):
+    if len(set(nodes)) != len(nodes) or len(labels) != len(nodes):
+        raise ValueError('distinct nodes and one label per node required')
+    degree = dict.fromkeys(nodes,0.); m = 0.; internal = {}
+    group = dict(zip(nodes,labels))
+    for a,b,w,source in edges:
+        if a not in group or b not in group or a==b or not isinstance(w,(int,float)) or not 0 < w < float('inf'):
+            raise ValueError('positive finite non-loop edges required')
+        degree[a] += w; degree[b] += w; m += w
+        if group[a]==group[b]:internal[group[a]]=internal.get(group[a],0)+w
+    if m == 0:return 0.
+    return sum(internal.get(c,0)/m-(sum(degree[n] for n in nodes if group[n]==c)/(2*m))**2 for c in set(labels))
+
+
+def communities(nodes=NODES, edges=EDGES):
+    candidates = list(partitions(len(nodes)))
+    best = max(candidates,key=lambda p:modularity(nodes,edges,p))
+    return best, modularity(nodes,edges,best), len(candidates)
+
+
+def aggregate(labels, nodes=NODES, edges=EDGES):
+    group = dict(zip(nodes,labels)); result = []
+    for label in sorted(set(labels)):
+        members = [n for n in nodes if group[n]==label]
+        # Keep bridge sources too; community summaries alone may hide them.
+        internal = [s for a,b,w,s in edges if a in members and b in members]
+        bridges = [s for a,b,w,s in edges if (a in members)!=(b in members)]
+        result.append(dict(members=members,internal_sources=internal,bridge_sources=bridges))
+    return result
+
+
+def demo():
+    labels,q,count = communities()
+    groups = aggregate(labels)
+    local_sources = [s for a,b,w,s in EDGES if a=='A' or b=='A']
+    global_sources = sorted(set(s for g in groups for key in ['internal_sources','bridge_sources'] for s in g[key]))
+    return dict(nodes=NODES,edges=EDGES,labels=labels,modularity=q,partitions=count,communities=groups,
+                local_sources=local_sources,global_sources=global_sources,source_coverage=[len(local_sources)/len(EDGES),len(global_sources)/len(EDGES)])
+
+
+if __name__ == '__main__':
+    print(json.dumps(demo(), allow_nan=False))
+```
+
+最优分区为ABC与DEF，Q约0.447368。围绕A的局部查找返回s1、s2，只覆盖图来源的2/7；聚合两个组的内部来源和桥来源，可以保留全部七项。只保留组内边会丢掉s7，即使每个节点仍归属于某个组。本例因此区分完整节点分配与完整关系证据。
+
+`aggregate`返回结构化成员及来源列表。它们是未来报告生成器可审查的输入，不是自动抽取实体或流畅摘要。生产实现需要保留每条图事实对应的来源版本和文本范围，再对照这些范围核查生成报告。
+
+分区数量为贝尔数，增长速度使语料规模的穷举不可行。本模块度程序计算度数和时还会扫描各组成员。它为了得到极小且可精确检查的最优解，不是Leiden的可扩展替代。原方法的模型调用、抽取成本和报告词元预算，都未计入本程序运行时间。
+
+<h2 id="limitations">分区很好看，图也可能不完整</h2>
+
+完整分区覆盖的是已经抽出的节点，其中也可能有重复或错误节点；从未抽出的关系，不会被分区补回。社区报告可能丢掉少数主题、不确定性或跨组桥，综合答案又可能沿用这些遗漏。模块度高说明图在一个目标下组织得较好，不说明答案真实或切题。
+
+评估时分开局部事实查找与全局综合。审查抽取和实体合并；在相同上下文预算下比较答案；检查有来源支持的断言及遗漏主题。查询全部社区报告可能提高覆盖，也可能比局部查找更贵。索引更新会让实体摘要、社区归属和上层报告失效，应追踪依赖，不能只刷新改过的向量。
+
+关系与整体组织重要时，图结构可能有用；准确ID查找已经能回答时，它增加的价值有限。抽取或摘要不可靠时，应保留不确定性和直接来源链接。
+
+<h2 id="exercises">寻找落在组与组之间的东西</h2>
+
+1. **解释。** “每个节点都有社区”为何不保证完整？<strong>答案：</strong>分区前的抽取可能漏事实，分区后的摘要也可能漏边或条件。节点覆盖只是中间性质之一。
+2. **计算。** 推导两个三角形分区的模块度。<strong>答案：</strong>每组贡献9/19−(19/38)的平方，两组相加为18/19−1/2=17/38。桥虽不是内部边，仍影响度数与总边权。
+3. **修改。** 全局聚合去掉`bridge_sources`，会丢什么？<strong>答案：</strong>s7消失，来源覆盖从7/7降到6/7，六个节点仍全部出现。若问题关心跨组关系，这就是证据丢失错误。
+4. **研究。** 怎样比较GraphRAG与段落检索？<strong>答案：</strong>分别准备局部和全局问题集，使用相同来源版本与答案预算，再检查受支持断言、覆盖、抽取错误及总索引/查询成本。不能只从模块度推断答案质量。
+
+<h2 id="research">从潜在段落到整份资料的社区报告</h2>
+
+原始RAG论文解释以段落为条件的概率生成，Local to Global论文解释社区报告流水线。本页图分组和来源聚合既未复现训练抽取器，也未复现论文基准结果。下一步可读[RAG评估](/zh/wiki/rag-evaluation/)，把答案质量与中间图结构分开评价。
+
+[graphrag-first-2024]: https://arxiv.org/pdf/2404.16130v1
+[rag-first-2020]: https://arxiv.org/pdf/2005.11401v1
