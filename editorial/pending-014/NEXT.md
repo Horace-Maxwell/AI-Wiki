@@ -1,3 +1,17 @@
+# 014h六题出版验收完成；接续014i剩余八题
+
+累计692题/1384正文、1532Sources、615Python+1Prolog，第14批42/50。新增十二篇、37公式对、24问答对、四新Source、一精确复用、24SVG；99正式候选后冻结36payload，60候选文件等于生产。5910算法、60Vitest、176类型文件、六双语E2E及18最终截图实看通过。见[验收](../../docs/research/014-mc-td-publication.md)。
+
+禁止重跑014h configure/materialize/assemble/integrate/prepare/publish覆盖冻结稿。当前候选checkpoint-014h-integrated.json与stage-validation-014h.json；最终publication-validation-014h.json。旧rl-draft-2015对象保持原样，新review含本次页范围。三项math_claims已独立纳入正式99；六实际MDX程序、图12与数学3有重叠计数，不当独立研究结论。单AI自查，上游未复制/执行，冻结后正文未修改。
+
+本轮纠正014g独立图证据误归档：旧脚本错误指向initial且自比。正确包figure-evidence-014g-corrected、figure-evidence-correction-014g.json及研究纠错文档保留12张重看证据。旧正文/SVG及最终文章验收均未改变，旧错误记录保全。初次纠错器误判9张相同，未写结果即断言拒绝；原件/原因保留，后来全部12张实看，实际仅2张PNG相同。
+
+基线e42501562ad4daa5e60f8ab17da461b892a42bc3；旧生产、来源、冻结、恢复payload保全，十二旧草稿只可逆插图。复用4323，最终静态4325。私有远端与准确SHA CI另核，空CI不是成功。
+
+下一组[intake-014i.md](intake-014i.md)：exploration-exploitation、multi-armed-bandits、ucb、thompson-sampling、contextual-bandits、dqn、experience-replay、target-networks。当前仅规划，未新研究/程序/正文。还缺308题/616正文、200实质导读与配套深化/整版验收。默认单代理，完整目标继续；任一已知账户窗口余量≤20%保存并暂停，最近周余71%，五小时未知。
+
+---
+
 # 014h十二篇双语正文已写；接续计算图与出版
 
 生产仍686题/1372正文、1528Sources，第14批36/50。六题十二篇完整候选已写，37公式对、24解释问答对、六独立标准库程序。72实际MDX检查加3项新增数学主张检查、真实schema、文案、MDX/KaTeX、literal及别名全部通过。见[逐题自查](source-evidence-014h-drafts.md)、[当前文件证据](checkpoint-014h-drafts.json)。单AI作者自查，review仍written，未图/冻结/正式候选/出版。
