@@ -1,3 +1,17 @@
+# 014j三题研究与程序预检完成；接续六篇双语正文
+
+生产仍697题/1394正文、第14批47/50。本轮新增出版0；dqn、experience-replay、target-networks三题研究、契约及原创程序完成，30项数值/边界检查通过。见[source-evidence-014j.md](source-evidence-014j.md)、[prototype-review-014j.md](prototype-review-014j.md)、[checkpoint-014j-preflight.json](checkpoint-014j-preflight.json)。五个新Source候选：2013v1、2015方法、Farama2023、固定Spinning Up源码、仅Lin1992摘要；不能把后者称全文。单AI作者自查，无上游代码复用/执行、无Atari复现。
+
+下一步按settings-014j写dqn、experience-replay、target-networks的en.body/zh.body.template，计划7/5/6共18公式对、每题四解释答案，六章节和@@PROGRAM@@。尚无正文，不计完整稿。network.py公共片段展开到dqn.py/target.py，replay.py为独立标准库；三程序和stdout已跑且绑定SHA，build/configure/record不得重跑覆盖。正式实际MDX测试需要保留辅助row函数、Fraction/itertools/FrozenInstanceError和模块绑定。
+
+DQN是真实1-8-8-2非线性tanh网络，106参数全有限差分；3000步八种子只有0/5/6/7学到最优全右策略，另四个全退出，均值回报0.4645。保留失败，不改成全种子成功；探索不足的解释与普遍可靠性分开。环形缓存有/无放回、27批枚举、复制时钟、Polyak约定和终止NaN屏蔽均已测。程序细节/复杂度见原型核查。
+
+原论文2013PDF3/5、2015PDF7源页实看；原文梯度符号/方差恒等式不照抄，按独立推导。2015目标每C更新与环境frame不同。Lin两个旧站404、出版方非PDF、作者存档TLS、AAAI403记录保留；只有出版方摘要可支持历史脉络。缓存/SHA在research-inputs-014j，不上传原论文图文。
+
+本轮基线a36a97305bcce99f7b2d190e59ad0b05fc4df41d已核私有远端准确SHA、CI为空非成功；旧生产/来源/冻结/恢复payload保全，NEXT仅前置。新增增量备份和远端准确SHA另核。本阶段无生产/UI修改，不重复构建或浏览器；继续复用4323，已核HTTP200、监听PID21614。全目标仍缺303题/606正文、200实质导读及配套深化/整版验收。默认单代理；任一已知额度窗口剩余≤20%保存并暂停，最近周余62%，另一窗口未返回。
+
+---
+
 # 014i五题出版验收完成；接续014j最后三题
 
 累计697题/1394正文、1536Sources、620Python+1Prolog，第14批47/50。新增十篇、32公式对、20问答对、四新Source、一精确复用、20SVG。92正式候选后冻结30payload，51候选文件等于生产。6002算法、60Vitest、177类型文件、五双语E2E和15最终文章截图实看通过。见[验收](../../docs/research/014-bandit-publication.md)。
