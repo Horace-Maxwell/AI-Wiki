@@ -1,3 +1,15 @@
+# 014g六题出版验收完成；接续MC/TD六题
+
+累计686题/1372正文、1528Sources、609Python+1Prolog，第14批36/50。新增十二篇、38公式对、24问答对、三新Source、一精确复用、24SVG；96正式候选后冻结36payload，60候选文件等于生产。5811算法、60Vitest、175类型文件、六双语E2E及18最终截图实看通过。见[验收](../../docs/research/014-rl-foundations-publication.md)。
+
+禁止重跑014g configure/materialize/assemble/integrate/prepare/publish覆盖冻结稿。当前候选为checkpoint-014g-integrated.json和stage-validation-014g.json；最终证据publication-validation-014g.json。图初版已保留，当前为reviewed。旧书Source对象原样复用，新增review必须保留2026-09-23新页范围；不是2018终稿全书审查。上游代码未复制/执行，单AI自查。冻结后无正文修改。
+
+基线20c363f237dd711e2afe6a60dc61680beb228cd7；旧生产、来源、冻结与恢复payload保全，十二旧草稿仅可逆插图。4323原预览复用，最终静态4325。私有远端与准确SHA的CI另核，不把空CI视为成功。
+
+下一组[intake-014h.md](intake-014h.md)：monte-carlo-rl、temporal-difference、sarsa、n-step-returns、eligibility-traces、td-lambda；只有问题规划，未新研究/程序/正文。仍缺314题/628正文、200实质导读及配套深化/整版验收。目标继续，默认单代理；任一已知账户窗口余量≤20%保存并暂停，最近周余75%，五小时未知。
+
+---
+
 # 014g十二篇双语正文完成；接续计算图与出版
 
 生产仍680题/1360正文、1525Sources，第14批30/50。六题完整中英文候选正文已写，38公式对、24解释问答对、六原程序、三新Source候选和一精确复用Source。72实际MDX检查、真实schema、文案规则、MDX/KaTeX、literal与别名全部通过。见[正文核查](source-evidence-014g-drafts.md)、[当前文件证据](checkpoint-014g-drafts.json)。单AI自查，review仍written，未图/冻结/正式候选/出版。

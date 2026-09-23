@@ -2,6 +2,13 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "reinforcement-learning": ["markov-decision-processes"],
+  "rewards-returns": ["reinforcement-learning", "expectation-variance"],
+  "policies-values": ["rewards-returns", "linear-systems"],
+  "policy-evaluation": ["policies-values", "bellman-equations"],
+  "policy-iteration": ["policy-evaluation"],
+  "value-iteration": ["policies-values", "bellman-equations"],
+
   "retrieval-metrics": ["information-retrieval", "model-evaluation"],
   "search-relevance-judgments": ["information-retrieval", "retrieval-metrics"],
 
@@ -727,6 +734,18 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["reinforcement-learning", "rewards-returns"],
+  ["reinforcement-learning", "policies-values"],
+  ["reinforcement-learning", "q-learning"],
+  ["rewards-returns", "policies-values"],
+  ["rewards-returns", "bellman-equations"],
+  ["policies-values", "policy-evaluation"],
+  ["policies-values", "bellman-equations"],
+  ["policy-evaluation", "policy-iteration"],
+  ["policy-evaluation", "value-iteration"],
+  ["policy-iteration", "value-iteration"],
+  ["policy-iteration", "q-learning"],
+
   ["retrieval-metrics", "search-relevance-judgments"],
   ["retrieval-metrics", "ranking-objectives"],
   ["search-relevance-judgments", "human-evaluation"],
