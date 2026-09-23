@@ -1,3 +1,17 @@
+# 014j六篇双语正文完成；接续12个计算SVG与出版
+
+生产仍697题/1394正文，第14批47/50。dqn、experience-replay、target-networks六篇完整候选正文已写，18公式对、12解释问答对、三原程序、五个有范围的新Source候选。42实际MDX检查、真实schema、文案、MDX/KaTeX、literal AST、别名及额外精确算术通过。见[source-evidence-014j-drafts.md](source-evidence-014j-drafts.md)、[checkpoint-014j-drafts.json](checkpoint-014j-drafts.json)。单AI作者自查，仍written，未图/冻结/正式候选/出版。
+
+下一步按正文核查末节制作12计算SVG，每题中英桌面/手机各一：DQN四状态价值与八种子四成四败；回放五次写入/物理与时间顺序/27批次重复；目标六步hard-used与hard-next时机/soft平均/实际网络目标变化。必须从实际MDX程序取数，标清教学规模，避免把规定的标量轨迹当学习曲线。完成数值/几何和实际浏览器检查后插图、重核集成稿、隔离候选、冻结出版与最终全站验收。
+
+当前证据manuscripts-014j-reviewed.json、manuscript-checks-014j-reviewed/report.json、manuscript-math-014j-reviewed.json。initial42程序/结构通过，但literal未通过：裸集合花括号被识别为JS表达式；原九文件和补丁保存在draft-revisions-014j/literal-and-spacing，已改枚举文字并只整理英文词/数字间距。代码/公式/来源/metadata/数值与答案未改，原型checkpoint仍准确。不要重跑configure/build/materialize/assemble/revise/record覆盖现有稿件。通用check-manuscript-contracts.py可复用匹配SHA的算法报告，所有输出目录必须新建。
+
+正文每题约四十余自然块，两语论证/例子/12答案逐节对照。保留DQN四失败种子，1/4096只用于固定全退出偏好的路径概率，不冒充精确失败解释。Lin1992仅摘要，不称全文；原论文梯度与方差印刷问题按独立推导处理。正式测试提取需保留row、Fraction、itertools、FrozenInstanceError及NumPy，普通模块导入须绑定真实MDX。
+
+本轮基线fbf16a90ededd3e7ec1bab18d979151b43dec988，已核私有远端准确SHA、CI为空。旧生产/来源/冻结/恢复payload保全，NEXT仅前置，新备份SHA另核。无生产/UI变化，未重复全站构建/浏览器，复用4323。完整目标仍缺303题/606正文、200实质导读和配套深化/整版验收；默认单代理，任一已知额度窗口余量≤20%保存并暂停，最近周余61%，另一窗口未返回。
+
+---
+
 # 014j三题研究与程序预检完成；接续六篇双语正文
 
 生产仍697题/1394正文、第14批47/50。本轮新增出版0；dqn、experience-replay、target-networks三题研究、契约及原创程序完成，30项数值/边界检查通过。见[source-evidence-014j.md](source-evidence-014j.md)、[prototype-review-014j.md](prototype-review-014j.md)、[checkpoint-014j-preflight.json](checkpoint-014j-preflight.json)。五个新Source候选：2013v1、2015方法、Farama2023、固定Spinning Up源码、仅Lin1992摘要；不能把后者称全文。单AI作者自查，无上游代码复用/执行、无Atari复现。
