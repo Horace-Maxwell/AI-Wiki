@@ -2,6 +2,13 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "knowledge-graphs": ["ontologies"],
+  "rdf-sparql": ["knowledge-graphs"],
+  "entity-linking": ["information-extraction", "tf-idf"],
+  "knowledge-graph-completion": ["knowledge-graphs"],
+  "transe": ["knowledge-graph-completion", "gradient-descent"],
+  "knowledge-graph-embeddings": ["vector-spaces", "gradient-descent", "knowledge-graphs"],
+
   "two-tower-models": ["recommendation-systems", "softmax"],
   "sequential-recommendation": ["recommendation-systems", "markov-chains"],
   "ranking-objectives": ["logistic-regression", "learning-to-rank"],
@@ -717,6 +724,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["knowledge-graphs", "rdf-sparql"],
+  ["knowledge-graphs", "entity-linking"],
+  ["knowledge-graphs", "knowledge-graph-completion"],
+  ["rdf-sparql", "ontologies"],
+  ["rdf-sparql", "knowledge-graph-completion"],
+  ["entity-linking", "two-tower-models"],
+  ["knowledge-graph-completion", "transe"],
+  ["knowledge-graph-completion", "knowledge-graph-embeddings"],
+  ["transe", "knowledge-graph-embeddings"],
+
   ["two-tower-models", "sequential-recommendation"],
   ["two-tower-models", "ranking-objectives"],
   ["two-tower-models", "cold-start"],

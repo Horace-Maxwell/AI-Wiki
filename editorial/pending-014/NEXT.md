@@ -1,3 +1,15 @@
+# 014e六题验收完成；接续检索指标与标注
+
+累计678题/1356正文、1520Sources、601Python+1Prolog，第14批28/50。本组六题十二篇、37公式对、24问答对、8新来源、24SVG。91正式候选后冻结36payload，60候选文件等于生产；5675算法、60Vitest、173类型文件、六双语E2E通过，18最终页面截图实看。旧正文/来源/冻结和恢复payload保全，12已有草稿只可逆插图，契约/元数据只追加具体目标。见[出版验收](../../docs/research/014-knowledge-graphs-publication.md)。
+
+禁止重跑014e configure/materialize/assemble/prepare/integrate/publish覆盖已冻结版本。别名重复、数字空格、TransE箭头方向，以及初次stage缺学习目标的原件与失败日志均保全。当前候选证据是checkpoint-014e-integrated-objectives.json和stage-validation-014e.json；早期preflight/drafts/figures/integrated的设置/元数据哈希只证明历史输入。最终六目标均有两条可检验能力。没有冻结后正文修改；所有研究仅实际页/节，Semantics只缓存、上游代码未执行/复制。
+
+基线8ddc43efe25a31a31bc8a8284061de8c204ff6fb。已用原4323预览核13条路由，最终静态4325；私有远端与准确提交CI另查。下一组[intake-014f.md](intake-014f.md)：retrieval-metrics、search-relevance-judgments，只做问题规划，未核新资料或写作。仍缺322题/644正文、200实质导读及配套深化/整版验收。
+
+用户额度停止线有效：任一已知账户窗口余量≤20%保存并暂停goal。最近周余85%，五小时未返回。默认单代理，继续完整目标，不把阶段验收当成整版完成。
+
+---
+
 # 014e十二篇双语正文已核查；接续计算图与出版
 
 2026-09-23，当前工作起点`0be2440a270294a58de9f0ff1b7a49c6e6664a55`。六题十二篇完整候选正文已写，37公式对、24解释问答对、六原创程序、八项新Source候选。实际MDX65项、生产schema、文案规则、严格MDX/KaTeX、literal表达式及六份别名检查通过。见[正文核查](source-evidence-014e-drafts.md)、[当前检查输入](checkpoint-014e-drafts.json)。单AI作者自查，非独立人工审校；review仍written，未冻结/出版，生产仍672题/1344正文、1512Sources，第14批22/50。
