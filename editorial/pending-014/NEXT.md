@@ -1,3 +1,21 @@
+# 014i探索与老虎机五题研究/程序已核；接续十篇正文
+
+生产仍692题/1384正文、1532Sources、615Python+1Prolog，第14批42/50。本轮新增出版0；完成exploration-exploitation、multi-armed-bandits、ucb、thompson-sampling、contextual-bandits五题研究、契约及五个原创程序。50项独立算术/反馈/边界检查通过；32公式对为写作计划，未写正文。见[source-evidence-014i.md](source-evidence-014i.md)、[settings-014i.json](settings-014i.json)、[checkpoint-014i-preflight.json](checkpoint-014i-preflight.json)。
+
+下一步按settings顺序在drafts-014i/<topic>写en.body和zh.body.template；六章节锚点、@@PROGRAM@@、每题四解释答案，公式计划6/6/7/6/7。五程序和当前stdout.json在preflight-014i，普通imports可由check-draft-group预载实际MDX；正式提取类需math/random/statistics/Fraction/NumPy依赖。程序绑定module名仅替换AST Name，不能改字符串。contextual依赖NumPy；其余四程序标准库。已有素材仅研究/程序，不建立空壳页面。
+
+实际核读四新Source：Auer2002 PDF1—3/8—9核心证明，Russo明确2020v3 PDF1/13—16（2017初稿/2018期刊另记），Silver2015讲义限定页码，Li2010§2.1/3.1/4。旧rl-draft-2015对象精确复用，新页码写入settings.sourceLocators，出版review也须保留。三张源页实看：Auer3、Li4、Silver20；Silver20遗憾公式错误用gap而非倒数，以Auer定理1为准。旧书历史“不存在实用UCB”不能当当前结论；TS先验不保证普遍最优；不把调参alpha写成任意自适应过程的置信保证。GitHub仅作者项目固定f28d3bbe的README/许可证，未读/执行/复制源码。
+
+初检50项失败一项：replay误收float动作0.0，现显式整数校验。手算同时发现情境实验固定动作基线应0.60而非0.55，两个情境oracle0.85。补了测试与demo字段绑定；原模板/程序/测试/stdout在prototype-revisions-014i，tests-initial保留，当前tests-reviewed与stdout.json有效。contextual.stdout.txt是旧初版，contextual.reviewed.stdout.txt和contextual.stdout.json是修订后；不能盲取初版。旧/新其余结果完全相同。build/configure/record均已执行，禁止重跑覆盖。
+
+实验约定：三个普通臂均值0.25/0.45/0.70，动作与逐臂奖励随机流分开。epsilon/UCB/TS的800步、30种子仅教学比较，不形成算法排名定理。UCB使用已完成总拉取数，先每臂一次；界有逆gap，不是路径证书。TS Beta(2,1)胜Uniform的概率2/3，与20000参数抽样比较。LinUCB二维one-hot情境，12×2000训练；冻结策略另用新均匀日志30种子、每次固定接受400条，有限流不足直接报错。非均匀匹配反例0.81≠0.85。未实现hybrid、IPS或Yahoo基准，不拿摘要12.5%当复现。
+
+本轮基线fe1161fca578789957e3cf34e801832cb34e4bef，上一轮已核私有远端准确SHA、CI为空。本轮所有旧生产/冻结/来源/恢复文件保全，NEXT仅前置。无生产/UI修改，未重复全站构建或浏览器，继续复用4323。新备份SHA另核。剩余三题DQN/经验回放/目标网络接014j（原014i八题规划保留）；总目标仍缺308题/616正文、200实质导读和配套深化/整版验收。
+
+默认单代理，完整目标继续。任一已知账户窗口剩余≤20%保存并暂停；最近周余69%，五小时未返回。不要在本阶段标记整版或主题已完成。
+
+---
+
 # 014h六题出版验收完成；接续014i剩余八题
 
 累计692题/1384正文、1532Sources、615Python+1Prolog，第14批42/50。新增十二篇、37公式对、24问答对、四新Source、一精确复用、24SVG；99正式候选后冻结36payload，60候选文件等于生产。5910算法、60Vitest、176类型文件、六双语E2E及18最终截图实看通过。见[验收](../../docs/research/014-mc-td-publication.md)。
