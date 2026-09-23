@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "dqn": ["q-learning", "backpropagation"],
+  "experience-replay": ["q-learning", "independence"],
+  "target-networks": ["q-learning", "backpropagation"],
+
   "exploration-exploitation": ["reinforcement-learning", "random-variables"],
   "multi-armed-bandits": ["random-variables", "exploration-exploitation"],
   "ucb": ["multi-armed-bandits", "concentration-inequalities"],
@@ -747,6 +751,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["dqn", "experience-replay"],
+  ["dqn", "target-networks"],
+  ["dqn", "double-dqn"],
+  ["experience-replay", "target-networks"],
+  ["experience-replay", "prioritized-replay"],
+  ["target-networks", "ddpg"],
+
   ["exploration-exploitation", "multi-armed-bandits"],
   ["exploration-exploitation", "ucb"],
   ["exploration-exploitation", "thompson-sampling"],

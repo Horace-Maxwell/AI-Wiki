@@ -1,3 +1,15 @@
+# 014j三题出版验收完成；第14批50/50
+
+累计700题/1400正文、1541Sources、623Python+1Prolog。新增六篇、18公式对、12问答对、五新Source、12SVG；59正式候选后冻结18payload，33候选文件等于生产。6061算法、60Vitest、178类型文件、三双语E2E及9最终截图实看通过。见[验收](../../docs/research/014-dqn-publication.md)。
+
+禁止重跑014j build/configure/materialize/assemble/revise/integrate/prepare/publish覆盖冻结稿。当前候选checkpoint-014j-integrated.json与stage-validation-014j.json，最终publication-validation-014j.json。初版literal失败的九文件/补丁保留，reviewed和integrated报告分别对应各自输入。图figure-inputs-014j-initial.json的MDX哈希为插图前，其余图/数据不变，当前正文由figure-insertion记录可逆插图。18图浏览器组合通过、六选定图直接查看；最终文章九截图另行实看。DQN八种子四失败保留，Lin仅摘要，全部为单AI自查。
+
+基线7137aabfb402921e9b1d95a9f0efa108ee996b7d；旧生产/来源/冻结/恢复payload保全，六旧稿只有可逆插图。复用4323、最终静态4325；私有准确SHA与CI另核，空CI不是成功。
+
+下一阶段见[第15批入口](../pending-015/NEXT.md)及[intake-015a](../pending-015/intake-015a.md)。尚缺300题/600正文、200实质导读及配套深化/整版验收，完整目标继续。默认单代理，任一已知额度窗口剩余≤20%保存并暂停，当前周余60%，另一窗口未返回。
+
+---
+
 # 014j六篇双语正文完成；接续12个计算SVG与出版
 
 生产仍697题/1394正文，第14批47/50。dqn、experience-replay、target-networks六篇完整候选正文已写，18公式对、12解释问答对、三原程序、五个有范围的新Source候选。42实际MDX检查、真实schema、文案、MDX/KaTeX、literal AST、别名及额外精确算术通过。见[source-evidence-014j-drafts.md](source-evidence-014j-drafts.md)、[checkpoint-014j-drafts.json](checkpoint-014j-drafts.json)。单AI作者自查，仍written，未图/冻结/正式候选/出版。
