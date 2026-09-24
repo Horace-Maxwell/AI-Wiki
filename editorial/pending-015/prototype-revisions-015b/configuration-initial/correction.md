@@ -1,0 +1,1 @@
+初次配置检查失败：actor-critic先修td-learning不是目录ID。复查发现TRPO先修conjugate-gradient也不存在；分别改为已有temporal-difference、positive-definite。保存原配置；不改目录或生产正文。

@@ -1,3 +1,15 @@
+# 015b六题十二篇双语草稿完成，下一步做计算图和正式候选
+
+2026-09-23；策略梯度、REINFORCE、Actor–Critic、优势估计、TRPO、PPO的完整双语written稿位于drafts-015b。当前生产仍704题/1408篇，第15批4/50，本次新增出版0。35公式对、24解释习题对、9限范围来源候选；从实际MDX提取程序后59项测试通过，12篇程序各自执行，schema/套话/MDX/KaTeX/裸表达式/别名五检查通过。见[实质自查](manuscript-review-015b.md)、[当前程序证据](manuscripts-015b-reviewed/report.json)、[当前契约证据](contracts-015b-reviewed/report.json)。
+
+- 研究读六篇原论文指定页和Spinning Up固定提交038665d指定范围，九页源图实际看过。PDF/原码只缓存，不在仓库分发；永久版本和SHA见research-inputs-015b、versions-015b.json及source-evidence-015b.md。GAE v6为2018文件、会议2016；PPO v2有限轨迹式末项指数笔误经原页和独立展开核实。
+- 六原创标准库程序和全部种子结果在program-templates-015b/preflight-015b。REINFORCE、Actor–Critic及PPO各自小任务全部种子达到其记录检查线；不是基准结论或算法优越性证明。TRPO仅精确上下文bandit，PPO仅单步采样bandit，GAE为片段计算。保持稿内范围说明。
+- 初始配置无效先修ID、metadata外壳错误及英文排版修订都有前版和失败记录；不要重跑configure/assemble/refine覆盖当前稿。manuscripts/contracts的initial是历史，reviewed对应当前文件。59测试包含后补的真实全步拒绝/半步接受及单次失败恢复；7研究探针与其重叠，不累加计数。
+- 下一步给六题各做原创计算图（可复用render-dqn-extension-examples.py的绘图底座，但不能重跑旧脚本覆盖已出版图）；使用实际MDX程序和数值。完成数值/几何检查、响应式捕获与实际查看后，可逆插入图文，再走正式候选/冻结/注册/整站验收。当前没有本组图片或页面验收，不把程序检查替代它们。
+- 仍缺296题/592正文、200实质论文导读及配套深化和整版验收。全目标保持active，默认单代理。用户要求任一已知额度窗口剩余≤20%保存并暂停；最新周额度51%，另一窗口未知。复用4323预览，不新增用户标签。此次旧文件保全基线86862108777274d096566b09b786b4026cb88f51，私有备份准确SHA另核。
+
+---
+
 # 015a四题出版验收完成；第15批4/50
 
 累计704题/1408正文、1547Sources、627Python+1Prolog。新增八篇、25公式对、16问答对、六Source、16SVG；80正式候选通过后冻结24payload、42候选文件与生产一致。6141算法、60Vitest、179类型文件、四双语E2E和12最终截图实看通过。见[验收](../../docs/research/015-dqn-extension-publication.md)。
