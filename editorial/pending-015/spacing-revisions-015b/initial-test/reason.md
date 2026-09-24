@@ -1,0 +1,2 @@
+首次测试7/8通过；URL不变测试误把Markdown渲染器的正常方括号百分号编码当失败。修正HTML期望为%5B和%5D；插件代码未改，显示标签及URL内容保护要求未降低。
+Astro扫描所有TS文件，归档副本的相对import不可用。保留原始字节并改存english-spacing.test.ts.txt，避免把历史证据当活跃测试；未扩展tsconfig排除范围。首次类型失败日志原样保留。
