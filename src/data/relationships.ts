@@ -2,6 +2,13 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "policy-gradients": ["markov-decision-processes", "expectation-variance", "chain-rule"],
+  "reinforce": ["policy-gradients", "monte-carlo-rl"],
+  "actor-critic": ["policy-gradients", "temporal-difference"],
+  "advantage-estimation": ["actor-critic", "eligibility-traces"],
+  "trpo": ["policy-gradients", "kl-divergence", "positive-definite"],
+  "ppo": ["policy-gradients", "advantage-estimation"],
+
   "double-dqn": ["dqn", "target-networks", "expectation-variance"],
   "dueling-dqn": ["dqn", "backpropagation"],
   "prioritized-replay": ["experience-replay", "importance-sampling"],
@@ -756,6 +763,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["policy-gradients", "reinforce"],
+  ["policy-gradients", "actor-critic"],
+  ["reinforce", "actor-critic"],
+  ["reinforce", "advantage-estimation"],
+  ["actor-critic", "advantage-estimation"],
+  ["advantage-estimation", "ppo"],
+  ["advantage-estimation", "trpo"],
+  ["trpo", "ppo"],
+  ["ppo", "actor-critic"],
+
   ["double-dqn", "dueling-dqn"],
   ["double-dqn", "prioritized-replay"],
   ["dueling-dqn", "distributional-rl"],

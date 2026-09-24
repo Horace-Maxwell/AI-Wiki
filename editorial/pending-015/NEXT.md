@@ -1,3 +1,17 @@
+# 015b六题出版验收完成；第15批10/50
+
+累计710题/1420正文、1556Sources、633Python+1Prolog。新增十二篇、35公式对、24问答对、九Source、24SVG。111正式候选后冻结36payload，60候选文件与生产一致；6252算法、60Vitest、180类型文件、六双语E2E及18最终页面截图实看通过。见[验收](../../docs/research/015-policy-optimization-publication.md)。
+
+禁止重跑015b configure/assemble/refine/integrate/prepare/publish覆盖已冻结稿。publication-validation-015b.json对应本次最终验收；旧initial/reviewed/drafts/integrated/stage分别保留其当时输入，不能拿历史报告冒充当前SHA。所有失败、原稿与图形修订/旧截图保留，十二处插图可逆。所有检查为单AI自查，未冒称人工或独立评审。
+
+REINFORCE与Actor–Critic是两步游戏，GAE是有限片段计算，TRPO是精确上下文bandit，PPO为真实采样单步bandit；全部种子与残差保留，不冒充控制基准或一般优越性证明。KL方向、目标折扣和基线/自举条件不得在后续摘要中省略。
+
+已记录排版余项：六篇英文部分引用标签紧贴前句句号，少量数组前间距偏紧。下一轮先检查能否在MDX渲染阶段改善英文引用间距并验证，不盲改冻结正文；若改正文须走保全纠错流程。
+
+下一组[intake-015c.md](intake-015c.md)：ddpg、td3、maximum-entropy-rl、sac，仅完成规划，尚未新研究或写稿。仍缺290题/580正文、200实质论文导读及配套深化/整版验收。全目标active，默认单代理。任一已知额度窗口剩余≤20%保存并暂停，最近周余49%，另一窗口未知。复用4323预览，最终静态4325。保全基线bad8cb27a1dfa34ee9d5e6d1b915e11ce9e29766，私有准确SHA与CI另核，空CI不是成功。
+
+---
+
 # 015b六题十二篇双语草稿完成，下一步做计算图和正式候选
 
 2026-09-23；策略梯度、REINFORCE、Actor–Critic、优势估计、TRPO、PPO的完整双语written稿位于drafts-015b。当前生产仍704题/1408篇，第15批4/50，本次新增出版0。35公式对、24解释习题对、9限范围来源候选；从实际MDX提取程序后59项测试通过，12篇程序各自执行，schema/套话/MDX/KaTeX/裸表达式/别名五检查通过。见[实质自查](manuscript-review-015b.md)、[当前程序证据](manuscripts-015b-reviewed/report.json)、[当前契约证据](contracts-015b-reviewed/report.json)。
