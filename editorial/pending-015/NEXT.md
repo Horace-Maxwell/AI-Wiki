@@ -1,3 +1,15 @@
+# 015a八篇双语正文完成初稿与检查，接着做计算图和正式候选
+
+2026-09-23；四题八篇完整草稿位于drafts-015a，生产仍700题/1400正文，本次新增出版0。最终草稿58项检查通过（42算法/边界，16正文程序/元数据/公式引用/实际stdout），25公式对、16解释习题对、六来源。生产schema、套话扫描、MDX/KaTeX、裸表达式和别名五项均通过。逐题六节语义、条件、数字、来源与双语自查见[manuscript-review-015a.md](manuscript-review-015a.md)，SHA绑定见[checkpoint-015a-drafts.json](checkpoint-015a-drafts.json)。
+
+- 正文完整但未出版：未做计算图、正式隔离候选、冻结、生产注册、最终构建/搜索及页面验收；保持written，不增加覆盖数量。
+- Double Q2010随机选表措辞已纠正，dueling激活空间、分类投影空间和支持选择习题补充；每次修改保全在draft-revisions-015a。使用final检查报告，initial/reviewed是保留的历史，不再匹配所有当前字节。
+- 下一步给四题各做能从真实程序输出验证的计算SVG，再完成双语图文、正式候选和冻结/出版流程。Double的估计偏差与实际控制结果不可混说，Dueling为监督拟合，PER为缓存算术，C51为五原子投影/logit拟合。完整文章已有这些限制，不得在制图中删掉。
+- 可复用新增scripts/bind-manuscript-checkpoint.py，只绑定当前程序/契约报告和AI实质自查；不是生产晋级器。旧脚本均一次性，不重跑覆盖正文或纠错。
+- 本段保全基线41fdbdc31cc024f896ec83c6e621465c403a72f8。周额度最近57%，另一窗口未知；任一已知窗口剩余≤20%保存并暂停；全部建设目标仍active。
+
+---
+
 # 015a研究与原型已核验，接着写八篇双语正文
 
 2026-09-23；生产仍为700题/1400正文，本次新增出版0。四题double-dqn、dueling-dqn、prioritized-replay、distributional-rl已有六项原论文限范围核读、Dopamine固定提交参考、四个原创可执行程序、42项通过测试及双语主题契约。证据见[source-evidence-015a.md](source-evidence-015a.md)、[prototype-review-015a.md](prototype-review-015a.md)及[checkpoint-015a-preflight.json](checkpoint-015a-preflight.json)。不把准备工作计为新文章。
