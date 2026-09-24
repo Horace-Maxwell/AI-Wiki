@@ -1,3 +1,17 @@
+# 015e已完成首轮原文核读与六个算术探针，继续完整程序
+
+2026-09-23；生产仍716题/1432正文，第15批16/50。上一组出版及补充审计已推送，准确私有SHA6c414524f48350f7e30ff01a18ecfc4c008debf8，远端匹配、PRIVATE核实、CI为空列表。此次mcts、alphazero、muzero尚无正文，不增加计数。
+
+[首轮研究](source-evidence-015e-partial.md)已核UCT PDF2—7，AlphaZero接受稿2/3/16—19，MuZero v2的2—4/12—13；三张源页图实看。固定OpenSpiel4840189的MCTS与AlphaZero循环指定段、evaluator完整80行、子目录README91行核读；其他缓存范围如实区分。MuZero随文伪代码只核指定段，不执行/复制；Nature授权跳转失败，不冒称最终排版版。原文件在/private/tmp/aiwiki-tree-planning-015e，永久版本/SHA/read-scope在research-inputs-015e。
+
+六原创探针实际验证未访问UCT/PUCT差异、对手视角、count温度和CE梯度、奖励回传、归一化位置差异、错误潜状态合并。不是完整训练。重要约定：UCT原文根按平均值，常见实现按访问数；OpenSpiel文档TF1说明已旧于该提交的JAX/Flax代码；第一玩家值与当前玩家值不可混用；MuZero根合法接口与内部潜动力学分开，伪代码含占位，不是可运行库。
+
+下一步建立原创完整有限游戏MCTS、自博弈策略/价值训练和潜状态模型循环，梯度/预算/终止/全种子实测，再写六篇完整双语稿、图形和正式出版。world-models随后深入。已冻结015d不重跑生成器；旧PDF/截图/失败/审校不覆盖。
+
+仍缺284题/568正文、200实质导读及配套深化/整版验收，全目标active，默认单代理。复用4323，不加用户标签。最近周余39%，另一窗口未知，任一已知窗口≤20%保存暂停。本研究基线6c414524，只有NEXT前置和新研究文件，正文/程序/冻结payload不变。
+
+---
+
 # 015d两题出版验收完成；接着研究MCTS、AlphaZero、MuZero
 
 累计716题/1432正文、1568Sources、639Python+1Prolog，第15批16/50。新增四篇、13公式对、8问答对、三Source与8SVG；42正式候选通过，冻结12payload，24候选文件与生产完全一致。6354算法、68Vitest、188类型文件、两双语E2E通过，六张最终页面截图已实看。见[验收](../../docs/research/015-model-planning-publication.md)。
