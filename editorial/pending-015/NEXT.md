@@ -1,3 +1,17 @@
+# 015g离线学习与评价出版验收完成；继续模仿学习与逆强化学习
+
+累计722题/1444正文、1581Sources、645Python+1Prolog，第15批22/50。新增四篇、14公式对、8解释问答、四限范围来源和8SVG；42正式候选，冻结12payload，24候选文件准确合入。6479算法、68Vitest、194类型文件、两双语E2E及六张最终页面PNG实看通过。见[验收](../../docs/research/015-offline-evaluation-publication.md)。
+
+当前publication-validation-015g.json；旧draft/integrated/stage仅对应各自输入，禁止刷新哈希或重跑生成/插图/出版一轮脚本覆盖冻结稿。原型两阶段拓扑验证及OPE非零继续成本修订前版本/输出、全部种子、可逆插图保留。没有本组图形失败，不移植其他组失败记录。
+
+CQL有限表格程序不是无条件保守保证；24设置保留零覆盖失败与过强惩罚机会成本。OPE五路径精确期望、独立Q拟合与评价、全部八种子保留；高ESS不证覆盖，DR不消除奖励噪声，归一化/截断带偏。四来源仅核source-evidence所列范围，不冒称完整论文复现。
+
+下一组imitation-learning/inverse-rl，按docs/batches/015.json推进，再hierarchical-rl/safe-rl/rl-evaluation等。仍缺278题/556正文、200实质导读与配套深化/整版验收。全目标active，默认单代理，复用4323不增标签。任一已知额度≤20%保存暂停；另一窗口未知不当零，余额另核。
+
+保全基线6c4238d1a34444439667a57ca0e713fa57e958af已核私有远端匹配/PRIVATE、CI为空；本出版准确SHA与CI另核，空CI不等于成功。
+
+---
+
 # 015g四篇双语稿和完整计算已完成，接着做图与正式出版
 
 2026-09-23；offline-rl/off-policy-evaluation四篇written，14公式对、8解释问答、四限范围Source。实际MDX提取代码21检查、四次CLI、五契约与双语数字表核对通过，结果与原型完整运行一致。见manuscript-review-015g、checkpoint-015g-drafts。生产仍720题/1440正文，第15批20/50，新增出版0。
