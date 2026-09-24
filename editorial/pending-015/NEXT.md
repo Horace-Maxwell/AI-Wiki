@@ -1,3 +1,16 @@
+# 015a图文已集成，接着做正式隔离候选与出版
+
+2026-09-23；四题八篇正文已插入四组原创计算图（16个双语响应式SVG）。72项检查通过：58实际MDX/算法及14图形数值/几何；另有独立精确分数手算、schema/套话/MDX/KaTeX/裸表达式/别名检查。24个当前响应式场景通过，八张当前选定中文手机/英文桌面截图均实际查看。证据见[checkpoint-015a-integrated.json](checkpoint-015a-integrated.json)、[figure-evidence-015a/report.json](figure-evidence-015a/report.json)与[观察记录](figure-evidence-015a/observations.json)。生产仍700题/1400正文，新增出版0。
+
+- 已修正Dueling“拟合Q”标签与颜色上界（实际最大略大于4，现范围±5），PER更新矩阵明确为概率。前版图、renderer、tests及全部初始截图保留。未变Double/Categorical复用实际看过的原捕获，改过的两组用新捕获；不根据SVG相同推断PNG相同。
+- 八次图文插入可逆，before-figures保留原稿，figure-insertion-015a.json记录逐文件前后SHA与完整块。原正文、公式、程序、元数据和来源均未改动；当前图文用manuscripts-015a-integrated及contracts-015a-integrated检查。
+- 下一步新增正式生产绑定测试与受保护publisher/隔离stage，预计从已核验42算法加出版契约和14图形检查组织（按实际数计，勿硬套前批59）。固定六新来源，四题稳定ID，先通过候选再冻结/登记。
+- 可参考scripts/prepare-dqn-publication.py、validate-dqn-stage.py、publish-dqn-014j.py，但旧脚本不可执行覆盖。当前独立手算脚本check-dqn-extension-manuscript-math.py支持--production，正式stage要明确使用该模式。
+- 未做正式候选、冻结、生产注册、整站build/search/links/E2E/实际文章截图；图的隔离容器不是文章页面验收。Browser plugin not available，沿用现有4323预览和安装Chrome的Playwright，无新增用户标签。
+- 本段基线b36f7757f70b53b0b37a09d5a87637c8b880578b。周额度最近56%，另一窗口未知；任一已知窗口剩余≤20%保存并暂停。全目标保持active。
+
+---
+
 # 015a八篇双语正文完成初稿与检查，接着做计算图和正式候选
 
 2026-09-23；四题八篇完整草稿位于drafts-015a，生产仍700题/1400正文，本次新增出版0。最终草稿58项检查通过（42算法/边界，16正文程序/元数据/公式引用/实际stdout），25公式对、16解释习题对、六来源。生产schema、套话扫描、MDX/KaTeX、裸表达式和别名五项均通过。逐题六节语义、条件、数字、来源与双语自查见[manuscript-review-015a.md](manuscript-review-015a.md)，SHA绑定见[checkpoint-015a-drafts.json](checkpoint-015a-drafts.json)。
