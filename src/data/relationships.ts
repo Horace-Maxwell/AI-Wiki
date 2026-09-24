@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "world-models": ["model-based-rl", "pca", "variational-autoencoders", "rnn"],
+
   "mcts": ["minimax", "ucb"],
   "alphazero": ["mcts", "cross-entropy", "backpropagation"],
   "muzero": ["alphazero", "model-based-rl", "bptt"],
@@ -775,6 +777,9 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["world-models", "state-space-models"],
+  ["world-models", "evolution-strategies"],
+
   ["mcts", "alphazero"],
   ["mcts", "model-based-rl"],
   ["mcts", "self-play"],

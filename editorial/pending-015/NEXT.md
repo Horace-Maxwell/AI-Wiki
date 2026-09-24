@@ -1,3 +1,15 @@
+# 015f世界模型出版验收完成，继续离线强化学习
+
+累计720题/1440正文、1577Sources、643Python+1Prolog，第15批20/50。两篇8公式对/4解释习题对/三Source/4SVG；30正式候选、15文件精确合入，冻结6payload。6437算法、68Vitest、192类型文件、一次双语E2E及三张最终PNG实看通过。见[验收](../../docs/research/015-world-models-publication.md)。
+
+当前publication-validation-015f，旧draft/integrated/stage各自输入不冒充新版本。PCA线性模型+CEM控制器并非VAE/RSSM/Dreamer复现；8种子全保留，一维误差可乐观/悲观，二维精确由任务可表达性决定。观察历史、KL/ELBO、有限lambda边界及真实/模型预算完整。原CLI/间距修订与旧记录保留，禁止重跑一轮脚本覆盖冻结稿。
+
+下一组优先offline-rl与off-policy-evaluation，再imitation-learning/inverse-rl等；按docs/batches/015.json。仍缺280题/560正文、200实质导读及配套深化/整版验收。全目标active，默认单代理；复用4323，不加用户标签。任一已知额度剩≤20%保存暂停，另一窗口未知不能当零，当前余额另核。
+
+保全基线5b3f3b01825e52426b8bc610ff93581bfeed879f已核私有远端匹配/PRIVATE，CI为空列表；本出版准确私有SHA与CI另核，空CI不是成功。
+
+---
+
 # 015f世界模型双语稿与计算图已就绪，接着集成和出版
 
 2026-09-23；world-models两篇完整written稿、8公式对、4解释习题对、3限范围Source，生产仍719题/1438正文，第15批19/50。实际MDX程序13检查、两次CLI执行、五契约通过；另3独立KL/ELBO/lambda探针和双语8行实验表检查通过，见manuscript-review-015f、checkpoint-015f-drafts。
