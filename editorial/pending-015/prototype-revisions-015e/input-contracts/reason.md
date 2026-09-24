@@ -1,0 +1,1 @@
+Add explicit public input validation for training/search budgets, states, actions, unroll shapes and finite targets. Preserve both previous programs. Valid default numerical operations are unchanged; rerun derivative and all-seed checks on these actual current files. No manuscript/publication exists yet.

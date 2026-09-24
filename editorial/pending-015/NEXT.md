@@ -1,3 +1,15 @@
+# 015e三个原创完整原型通过26检查；接着写六篇双语稿
+
+2026-09-23；mcts、alphazero、muzero三程序位于program-templates-015e。26项原型检查通过；MCTS288搜索场景、AlphaZero/MuZero各8训练种子全部保留，三main实际运行且输出与记录吻合；AlphaZero259参数/MuZero220参数全差分。当前绑定[prototype-validation](preflight-015e/prototype-validation.json)，范围见[原型自查](prototype-review-015e.md)。生产仍716题/1432正文、第15批16/50，本组未写六篇完整稿，新增出版0。
+
+- MCTS是1/2取石子游戏，最优穷举只评价不用作搜索；128模拟仍保留seed0/11石子错选。AlphaZero同任务，已知规则PUCT+selfplay+policy/value联合训练，8种子最终所测12状态全部选对；非棋类残差网络复现。
+- MuZero另用两步4观察任务，h/g/f端到端训练，搜索不调用真实environment。原共享动力学156参数版本梯度通过但学习不足，长预算失败完整保留；改动作条件矩阵到220参数，仍8种子有1个选次优.82（最优.9）。检查真实覆盖、模型错误排序和有限搜索，不删错误种子。原始程序/结果/修订在prototype-revisions-015e和preflight-015e。
+- 当前MuZero以完整真实小回合MC值、搜索policy和reward监督，unroll3、吸收padding、完整边回报归一、固定PUCT与depth3，均属明确教学简化；不能声称逐字实现v2伪代码或真实Atari。AlphaZero无平局小任务也不能冒称程序已覆盖平局；正文应讲明一般零和/平局约定。
+- 下一步编三题契约和六篇完整正文，逐题四解释练习、双语推导/源证据，再从实际稿程序计算图、隔离候选/冻结及全站验收。研究继续沿source-evidence-015e-partial；OpenSpiel固定版本部分旧TF1文档与JAX实现不同，价值视角/PUCT实现以实际已读段为准。未读文件不计审校。
+- 基线8804d5e865f96f906b970521e9e2853d5a2c51b1（研究备份准确私有SHA，CI为空）；本原型增量SHA另核。旧正文/冻结/来源/研究不变，NEXT仅前置。仍缺284题/568正文、200实质导读与配套深化/整版验收，全目标active，默认单代理。已知周余37%，另一窗口未知；任一已知窗口≤20%保存暂停。复用4323，不加用户标签。
+
+---
+
 # 015e已完成首轮原文核读与六个算术探针，继续完整程序
 
 2026-09-23；生产仍716题/1432正文，第15批16/50。上一组出版及补充审计已推送，准确私有SHA6c414524f48350f7e30ff01a18ecfc4c008debf8，远端匹配、PRIVATE核实、CI为空列表。此次mcts、alphazero、muzero尚无正文，不增加计数。
