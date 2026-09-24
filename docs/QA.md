@@ -1,3 +1,7 @@
+## 2026-09-23：015c八篇图文稿集成
+
+四组计算图、16个SVG可逆插入八篇正文；原稿、数据与插入记录保留。26项实际MDX检查及10项图形数值/几何检查通过，五项内容契约通过。复用4323，24双语响应式场景通过，八张选定当前手机/桌面截图实际查看；无相关控制台错误/截断。隔离图容器不代替整页验收。[图文记录](../editorial/pending-015/figure-review-015c.md)、[当前SHA](../editorial/pending-015/checkpoint-015c-integrated.json)。单AI自查；新组仍written，生产710题/1420篇，正式候选/冻结/登记/整站构建及完整页面验收未做。
+
 ## 2026-09-23：015c连续控制四题八篇双语草稿
 
 DDPG、TD3、最大熵强化学习、SAC完成八篇written稿；25公式对、16解释习题对、九来源候选。26项数学/边界/全种子训练测试通过，实际从MDX提取执行；八篇程序逐篇对照stdout，schema/文案/MDX与KaTeX/裸表达式/别名通过。[实质自查](../editorial/pending-015/manuscript-review-015c.md)、[SHA绑定](../editorial/pending-015/checkpoint-015c-drafts.json)。单AI作者检查，未冒称人工或独立评审。

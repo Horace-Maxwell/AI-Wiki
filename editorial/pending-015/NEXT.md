@@ -1,3 +1,15 @@
+# 015c八篇图文稿已集成，下一步正式候选与出版
+
+2026-09-23；DDPG、TD3、最大熵强化学习、SAC八篇完整双语稿已插入四组原创计算图（16SVG）。36项检查通过：26实际MDX数学/边界/全种子训练，10图形数值/几何；schema/文案/MDX与KaTeX/裸表达式/别名通过。24响应式场景通过，八张当前选定中文手机/英文桌面截图确实查看。见[当前绑定](checkpoint-015c-integrated.json)、[图文自查](figure-review-015c.md)与[实际截图记录](figure-evidence-015c/observations.json)。生产仍710题/1420篇，新增出版0。
+
+- 当前算法/契约报告为manuscripts-015c-integrated与contracts-015c-integrated；checkpoint-015c-drafts和initial报告对应插图前历史，不能冒充当前SHA。八次插入可逆，before-figures原稿、插入块和patch完整保留。图的原始数据来自实际MDX函数及SHA绑定的已执行训练结果；未重复声称绘图重训。
+- 图形解释了DDPG值/导数差别、TD3两次裁剪与更新时钟、软价值里的熵、SAC密度/温度/三评价量。SAC表格显示3位有效数字，图注已说明。保持“DDPG与TD3回报几乎相同”“SAC固定温度、评价方案不同”“有限表格/低维模型非深度基准”的范围。
+- 下一步新增正式生产绑定的算法/图形测试与受保护publisher/隔离stage，按真实候选运行后冻结与登记九新来源、四题目标/别名/测验/关系。可读015b prepare/validate/publish的组织方式，但禁止执行旧一轮脚本覆盖冻结稿。四题共25公式对/16解释习题；不能沿用015b的59或111测试数。
+- 实际图容器检查不等于完整文章页面验收。正式候选、冻结、生产注册、最终全站build/search/links/E2E和页面截图均未做。Browser plugin not available，复用现有4323和已安装Chrome；不增加用户标签。
+- 本图文增量基线879dff8a135ca74ed5727865f47dd90903e498d7（八篇文字稿已推送的准确私有SHA，CI当时为空列表）。保全允许八篇稿的明确插图片段及QA/NEXT前置说明；私有当前准确SHA另核，空CI不是成功。完整目标仍active，仍缺290题/580正文、200实质论文导读及配套深化/整版验收。默认单代理；最新周余45%，另一窗口未知；任一已知窗口≤20%保存并暂停。
+
+---
+
 # 015c四题八篇完整双语稿通过检查；接着制图与出版
 
 2026-09-23；ddpg、td3、maximum-entropy-rl、sac的八篇完整written稿位于drafts-015c。生产仍710题/1420篇，本轮新增出版0。25公式对、16解释习题对、九限范围来源候选；26项独立数学/边界/实际训练检查导入正文提取程序，八篇程序逐篇执行，生产schema/套话/MDX与KaTeX/裸表达式/别名五项通过。见[实质自查](manuscript-review-015c.md)和[当前绑定](checkpoint-015c-drafts.json)。
