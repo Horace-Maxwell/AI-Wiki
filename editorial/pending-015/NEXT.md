@@ -1,3 +1,19 @@
+# 015g四篇双语稿和完整计算已完成，接着做图与正式出版
+
+2026-09-23；offline-rl/off-policy-evaluation四篇written，14公式对、8解释问答、四限范围Source。实际MDX提取代码21检查、四次CLI、五契约与双语数字表核对通过，结果与原型完整运行一致。见manuscript-review-015g、checkpoint-015g-drafts。生产仍720题/1440正文，第15批20/50，新增出版0。
+
+离线例：64完整回合，rare0/.05/.5各八种子；每alpha24轮×80全批梯度，另有24N目标计算、支持集FQI与克隆。零覆盖普通FQI全失败，.05的seed4/6失败；alpha.1和supported都.9，alpha1/BC都.4。未知奖励−2/+2两世界同日志，最优.9/1.8。默认alpha1预测.61343而greedy真实.4，不把有限max-backup/CQL(H)当固定policy下界证书。
+
+OPE例与离线例有意不同：继续成本−.05，末步奖励均值1/−2再加±1噪声，目标真值−.752、行为.4945。256独立拟合/64评价轨迹，全部8种子。五路径枚举核IS/PDIS/DR期望、正确Q配错误propensity、皆错偏差、WIS/clip偏差；真实Q单轨迹DR方差17.0981/PDIS84.6596。默认ESS2.78205/maxweight37.3333；seed2/4/6缺罕见坏动作却ESS约48。逐轨迹输出完整，CLI只省展示，不声称小样本或高ESS保证准确。
+
+源读取限source-evidence-015g-partial：教程7/9/10/18/19，CQL3—4，DR2016的2—4，固定CQL代码指定段，原文两张p4实看。Dudik2011只定位缓存，不计已读正式来源。初版OPE无继续成本导致IS=PDIS、两程序后继契约修订完整保留；current才是当前CLI，旧initial保存历史。所有审校单AI，不是独立专家。
+
+下一步从实际MDX与绑定的all-seeds绘图，保留全种子及覆盖失败/惩罚折衷/ESS反例，再可逆插入、隔离正式候选、冻结登记与全站/页面验收。目前没有015g图或正式候选。OPE正式stdout必须匹配CLI摘要（estimates去rows），图/全种子保留完整；offline-rl默认选seed0且rare=.05（不是all-seeds首行rare0）。禁止重跑旧生成器覆盖此前冻结稿。
+
+上一出版准确私有SHA a69866a703b794f66929a82f73d2ce1ebcce6940已核远端匹配/PRIVATE，CI为空列表；本草稿备份另核。仍缺280题/560篇、200实质导读与配套深化/整版验收，目标active，默认单代理。最近周剩30%，另一窗口未知；任一已知窗口≤20%保存暂停。复用4323，不加用户标签。
+
+---
+
 # 015f世界模型出版验收完成，继续离线强化学习
 
 累计720题/1440正文、1577Sources、643Python+1Prolog，第15批20/50。两篇8公式对/4解释习题对/三Source/4SVG；30正式候选、15文件精确合入，冻结6payload。6437算法、68Vitest、192类型文件、一次双语E2E及三张最终PNG实看通过。见[验收](../../docs/research/015-world-models-publication.md)。
