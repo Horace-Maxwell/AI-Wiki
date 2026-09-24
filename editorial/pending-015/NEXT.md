@@ -1,3 +1,15 @@
+# 015i强化学习最后三题出版验收完成，接着智能体
+
+累计727题/1454正文、1591Sources、650Python+1Prolog，第15批27/50。六篇21公式对、12解释问答、六限范围来源、12SVG，58正式候选、18冻结payload、33候选文件精确合入。6580算法、68Vitest、198类型文件、三双语E2E和九张最终PNG实看通过。见[验收](../../docs/research/015-rl-scope-publication.md)。
+
+当前publication-validation-015i对应最终出版。原型、稿件review/integrated、契约、checkpoint和stage只对应各自输入；24+8+8设置及草稿修订前原件全部保留，禁止重跑配置/拼稿/插图/出版一轮脚本或只刷新哈希。早期validator锚点替换错误、HTML间距、公式格式、中文比较符MDX失败及quiz间距修复均保留；无本组图形失败。
+
+Options随机时长折扣不同于平均时长折扣；技能决策与真实环境步/建模成本分开。CMDP期望预算不保证逐轨迹安全，五次经验成本通过但真实超支保留。评测为合成数据，四独立训练单位与十评价回合分开，全部八区间保留；有限样本名义覆盖非保证。来源只核指定范围，单AI自查不是独立专家或全论文复现。
+
+下一组agent-architectures/react-agents/tool-use/function-calling，按docs/batches/015.json；仍缺273题/546正文、200实质导读及配套深化/整版验收。单代理，复用4323，不增加用户标签；任一已知额度≤20%保存暂停，未知窗口不当零。保全基线a50df308076445243f4932e0c4df3001c8d6ad9b已核私有远端，CI为空。本出版准确SHA/CI另核；空CI不等于成功。
+
+---
+
 # 015i三题六篇双语稿已通过检查，下一步绘图及正式出版
 
 2026-09-24，hierarchical-rl/safe-rl/rl-evaluation六份written稿、21公式对、12解释习题、六来源。30实际MDX数学/控制/统计检查、六CLI、五生产契约、48双语种子行/144数字通过。当前manuscripts-015i-review、contracts-015i-review与checkpoint-015i-drafts对应最新输入；旧尝试保留原范围。见[实质自查](manuscript-review-015i.md)。生产仍724题/1448正文、第15批24/50，本组三题未出版。
