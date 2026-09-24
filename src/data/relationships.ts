@@ -2,6 +2,11 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ddpg": ["policy-gradients", "chain-rule", "experience-replay"],
+  "td3": ["ddpg", "double-dqn", "target-networks"],
+  "maximum-entropy-rl": ["entropy", "bellman-equations", "maximum-entropy"],
+  "sac": ["maximum-entropy-rl", "reparameterization", "ddpg"],
+
   "policy-gradients": ["markov-decision-processes", "expectation-variance", "chain-rule"],
   "reinforce": ["policy-gradients", "monte-carlo-rl"],
   "actor-critic": ["policy-gradients", "temporal-difference"],
@@ -763,6 +768,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ddpg", "td3"],
+  ["ddpg", "sac"],
+  ["td3", "sac"],
+  ["td3", "experience-replay"],
+  ["maximum-entropy-rl", "sac"],
+  ["maximum-entropy-rl", "policy-gradients"],
+  ["sac", "actor-critic"],
+
   ["policy-gradients", "reinforce"],
   ["policy-gradients", "actor-critic"],
   ["reinforce", "actor-critic"],

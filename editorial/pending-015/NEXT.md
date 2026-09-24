@@ -1,3 +1,15 @@
+# 015c四题出版验收完成；第15批14/50
+
+累计714题/1428正文、1565Sources、637Python+1Prolog。新增八篇、25公式对、16问答对、九Source、16SVG；60正式候选后冻结24payload，42候选文件与生产一致。6312算法、68Vitest、186类型文件、四双语E2E和12张最终截图实际查看通过。见[验收](../../docs/research/015-continuous-control-publication.md)。
+
+禁止重跑015c configure/assemble/refine/integrate/prepare/publish/finalize覆盖冻结稿。当前最终publication-validation-015c.json；旧draft/initial/integrated/stage保留各自输入，不能用于给变化后的文件刷新哈希。原稿、英语间距修改、测试修订、插入块与截图均保留。检查为单AI作者自查，非人工专家或独立评审。
+
+DDPG/TD3在本低维两步任务中回报几乎相同；SAC固定温度、随机奖励/软回报/确定性评价不同，不能拿不同目标分数排名。最大熵程序是已知有限表格精确迭代。原论文读取范围、版本/记号问题与固定Spinning Up源码分别记录；未执行或复制上游，不冒充完整深度基准复现。
+
+下一组[intake-015d.md](intake-015d.md)：model-based-rl、dyna。只完成问题规划，尚未新核读或写稿；其后继续mcts、alphazero、muzero、world-models。仍缺286题/572正文、200实质论文导读及配套深化/整版验收，全目标active。默认单代理；任一已知额度窗口剩余≤20%保存并暂停，最近周余43%，另一窗口未知。复用4323，正式静态4325。保全基线879dff8a135ca74ed5727865f47dd90903e498d7；私有准确SHA与CI另核，空列表不是成功。
+
+---
+
 # 015c八篇图文稿已集成，下一步正式候选与出版
 
 2026-09-23；DDPG、TD3、最大熵强化学习、SAC八篇完整双语稿已插入四组原创计算图（16SVG）。36项检查通过：26实际MDX数学/边界/全种子训练，10图形数值/几何；schema/文案/MDX与KaTeX/裸表达式/别名通过。24响应式场景通过，八张当前选定中文手机/英文桌面截图确实查看。见[当前绑定](checkpoint-015c-integrated.json)、[图文自查](figure-review-015c.md)与[实际截图记录](figure-evidence-015c/observations.json)。生产仍710题/1420篇，新增出版0。
