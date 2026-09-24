@@ -1,0 +1,772 @@
+---
+{"topic": "alphazero", "locale": "zh", "title": "AlphaZero：让搜索教会策略与价值", "description": "从一个小型自博弈循环理解策略先验、价值视角、搜索目标与神经网络更新。", "kind": "concept", "level": "advanced", "sources": ["silver-alphazero-accepted-2018-scoped-015e", "openspiel-alphazero-4840189-scoped-015e"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">搜索结束后，把它学到的东西留下来</h2>
+
+继续玩每次取一颗或两颗、最后取者赢的游戏。普通 MCTS 可以在当前局面花很多模拟挑动作，但重新开一棵树时，这些计算未必会变成可复用的判断。AlphaZero 增加一条学习回路：网络先给搜索建议，搜索花预算检查和修正建议，再把得到的动作分布与最终胜负交给网络训练。[网络与搜索的循环][paper]
+
+这样，下一次到类似局面时，可以用较好的先验分配模拟，用较好的价值估计评估叶子。这里的“较好”是训练希望实现的结果，不是每次搜索都严格改进策略的定理。有限搜索、网络误差和自博弈分布变化都可能让学习停滞或退步。
+
+本篇实现一个可完整运行的小循环：已知取石子规则、神经策略与价值头、PUCT 搜索、根噪声、自博弈、回放和梯度更新。它用 NumPy 和 259 个参数，不是原论文的棋盘残差网络或比赛系统。算法原理与原论文规模要分开。
+
+<h2 id="theory">规则负责展开，网络负责预测</h2>
+
+AlphaZero 获得游戏规则，包括合法动作、状态转移、终止与评分，也有输入和动作编码。它没有靠“不知道棋子怎么走”来学习下棋。规则让搜索能准确展开候选分支；网络输入局面 $s$，输出动作先验 $p$ 和价值 $v$：
+
+$$
+(p,v)=f_\theta(s),\qquad v\approx\mathbb E[z\mid s],\qquad z\in\{-1,0,1\}.
+$$
+
+这里把 $z$ 定义为当前行动玩家的终局结果。$v$ 是期望结果，不是一般意义的获胜概率：可能平局时，$v=P(\mathrm{win})-P(\mathrm{loss})$。AlphaZero 论文以此区别于只处理二元胜负的描述，并明确讨论了所提供的规则知识。[结果目标与规则知识][paper]
+
+策略头先输出 logits $u_a$，再对合法动作集合 $\mathcal A(s)$ 做归一化：
+
+$$
+p(a\mid s)=\begin{cases}
+\dfrac{e^{u_a}}{\sum_{b\in\mathcal A(s)}e^{u_b}},&a\in\mathcal A(s),\\
+0,&a\notin\mathcal A(s).
+\end{cases}
+$$
+
+非法动作被遮掉之后，还要重新归一。取石子只剩一颗时，拿两颗的概率必须为零。数值计算先减合法 logits 的最大值，避免直接对很大的数取指数；程序还给极小的指数留出数值下限。梯度检查覆盖本例实际使用的普通有限参数范围，不据此声称所有饱和裁剪边界都可微。
+
+搜索沿用 MCTS 的访问数与均值，但用策略先验改变探索分配。本文教学程序的分数为：
+
+$$
+a_{\mathrm{sim}}\in\operatorname*{arg\,max}_a
+\left[Q(s,a)+c\,p(a\mid s)\frac{\sqrt{N(s)+1}}{1+N(s,a)}\right].
+$$
+
+这属于 PUCT 形式，不是 UCT 的 $\sqrt{\log N/n}$。先验大的动作得到更多早期机会；先验不是已经观察到的回报。程序固定 $c=1.5$，用 $N+1$ 处理根的起步计数。原论文使用随搜索时间缓慢变化的系数与其自身计数约定；这些常数不能互换后仍宣称逐字复现。[原论文的 PUCT][paper] [实现选择][code]
+
+到达未展开叶子时，网络提供价值与下一步先验，不再像普通随机 rollout 那样必须走到终局。真正终止时用规则给出的结果。在双人零和存储约定下，回传仍须换到每条边决策玩家的视角；价值越接近 +1，表示对那位玩家越好。
+
+训练中还要让自博弈尝试其他走法。程序仅在根混合一次 Dirichlet 噪声，$\eta$ 是合法动作上的随机概率向量：
+
+$$
+p_{\mathrm{root}}'=(1-\varepsilon)p_{\mathrm{root}}+\varepsilon\eta,
+\qquad \eta\sim\operatorname{Dirichlet}(\alpha\mathbf1).
+$$
+
+本例 $\varepsilon=0.25$、$\alpha=0.3$。它改变搜索先验，既不是给网络权重加噪声，也不是直接修改环境奖励。评价时去掉根噪声；同分的搜索选择仍可由固定随机种子处理。原论文按游戏典型合法动作数调噪声参数，不能把某个棋类的参数当作所有任务的通用最优值。[训练与评价配置][paper]
+
+搜索访问次数可以变成另一个分布：
+
+$$
+\pi_\tau(a\mid s)=\frac{N(s,a)^{1/\tau}}{\sum_bN(s,b)^{1/\tau}},\qquad\tau>0.
+$$
+
+温度 $\tau$ 控制从访问数采动作时有多集中。它不同于根噪声和 PUCT 系数。计数 30、10 在温度 1 时给出 0.75、0.25，在温度 0.5 时为 0.9、0.1。趋近零时集中到最多访问动作，代码可以用明确的贪心规则处理极限，不能直接除以零。本程序训练全程用温度 1，评价按最多访问选择。
+
+一局结束后，状态 $s_t$ 的标签必须属于它的当前玩家。令 $R_i$ 为终局给予玩家 $i$ 的收益；在每步换人的双人零和条件下：
+
+$$
+z_t=R_{\operatorname{player}(s_t)},\qquad z_{t+1}=-z_t
+.
+$$
+
+在本取石子游戏中最后落子的状态标签为 +1，往前交替正负。不能把同一个最终赢家的 +1 贴给双方所有状态。另一种合法实现是网络始终预测第一玩家的结果，再转换成各玩家收益向量；固定 OpenSpiel 代码采用这种方向。本篇选择当前玩家约定，不能只复制其中一半转换。[固定版本的目标与 evaluator][code]
+
+训练样本保存状态、搜索分布和终局标签，网络最小化：
+
+$$
+\ell(\theta)=(v_\theta(s)-z)^2
+ -\sum_a\pi(a\mid s)\log p_\theta(a\mid s)
+ +\lambda\|\theta\|_2^2.
+$$
+
+搜索分布在这次更新中当作固定目标，不穿过整棵搜索树对访问次数求导。回放里的目标通常来自较早的网络；重新训练会改变下一批搜索，因此目标与数据分布都在变化。近似的这种循环不等于有限 MDP 中精确策略迭代的单调改进保证。
+
+对数据损失，合法动作 logits 的交叉熵导数与价值导数分别为：
+
+$$
+\frac{\partial\ell_{\mathrm{policy}}}{\partial u_a}=p_a-\pi_a,
+\qquad \frac{\partial\ell_{\mathrm{value}}}{\partial v}=2(v-z),
+\qquad \frac{\partial\ell_{\mathrm{value}}}{\partial \xi_v}=2(v-z)(1-v^2).
+$$
+
+最后一个式子把 $v=\tanh(\xi_v)$ 的链式导数补上；$\xi_v$ 是价值头的预激活标量。若预测动作概率为 0.5、目标为 0.75，第一动作 logit 的导数为 −0.25，梯度下降会提高它。共享隐藏层同时收到策略与价值两条梯度；参数的 L2 导数另外加 $2\lambda\theta$。
+
+<h2 id="implementation">一局棋怎样变成一批训练样本</h2>
+
+程序需要 Python 3.12 以上和 NumPy；本项目实际运行环境为 Python 3.12.4、NumPy 1.26.4。状态是剩余石子数，网络查一个 16 维可学习嵌入，经 tanh 后送到策略头与价值头。包括零石子占位嵌入在内共 259 参数；终止局面由规则处理，不让网络猜胜负。
+
+每个种子训练 60 轮，每轮从随机的 1—12 颗起点玩 4 局。每步搜索 24 次，访问分布既用于采动作，也成为策略目标。整局结束后反向填写当前玩家结果，加入最多 2,048 状态的回放。每轮执行 8 次大小 32 的抽样更新，学习率 0.08，L2 系数 $10^{-4}$。数据、搜索和批次抽样使用不同随机流；评价不会改权重或消耗训练随机流。
+
+```python
+"""Original small self-play learner; NumPy, not a chess AlphaZero reproduction."""
+import json
+import math
+import numpy as np
+
+MAX_STONES, HIDDEN = 12, 16
+
+
+def legal_mask(stones):
+    return np.array([stones >= 1, stones >= 2])
+
+
+def init(seed):
+    rng = np.random.default_rng(seed)
+    return dict(E=rng.normal(0, .2, (MAX_STONES+1, HIDDEN)),
+                Wp=rng.normal(0, .2, (HIDDEN, 2)), bp=np.zeros(2),
+                Wv=rng.normal(0, .2, HIDDEN), bv=np.zeros(1))
+
+
+def predict(weights, stones):
+    if not isinstance(stones,(int,np.integer)) or not 1 <= stones <= MAX_STONES:
+        raise ValueError('Network inference requires a nonterminal supported state.')
+    hidden = np.tanh(weights['E'][stones])
+    logits = hidden @ weights['Wp'] + weights['bp']
+    mask = legal_mask(stones)
+    shifted = logits - max(logits[mask])
+    probs = np.where(mask, np.exp(np.clip(shifted, -700, 0)), 0)
+    probs /= probs.sum()
+    value = np.tanh(hidden @ weights['Wv'] + weights['bv'][0])
+    return probs, float(value), hidden
+
+
+def loss_grad(weights, batch, decay=1e-4):
+    """Mean value-MSE plus policy cross entropy and explicit L2 penalty."""
+    if not batch or decay < 0 or not math.isfinite(decay):
+        raise ValueError('Nonempty training batch required.')
+    gradients = {k: np.zeros_like(v) for k,v in weights.items()}
+    loss = 0.
+    for stones, target_policy, target_value in batch:
+        probs, value, hidden = predict(weights, stones)
+        target_policy = np.asarray(target_policy, dtype=float)
+        mask = legal_mask(stones)
+        if (target_policy.shape != (2,) or np.any(target_policy < 0)
+                or not np.isclose(target_policy.sum(), 1)
+                or np.any(target_policy[~mask] != 0) or not -1 <= target_value <= 1):
+            raise ValueError('Invalid policy/value target.')
+        loss += (value-target_value)**2 - np.sum(target_policy[mask]*np.log(probs[mask]))
+        dlogits = probs-target_policy
+        dv = 2*(value-target_value)*(1-value*value)
+        gradients['Wp'] += np.outer(hidden, dlogits)
+        gradients['bp'] += dlogits
+        gradients['Wv'] += hidden*dv
+        gradients['bv'][0] += dv
+        dh = weights['Wp'] @ dlogits + weights['Wv']*dv
+        gradients['E'][stones] += dh*(1-hidden*hidden)
+    loss /= len(batch)
+    for key in weights:
+        loss += decay*np.sum(weights[key]**2)
+        gradients[key] = gradients[key]/len(batch) + 2*decay*weights[key]
+    return float(loss), gradients
+
+
+class Node:
+    def __init__(self, stones, prior=None):
+        self.stones = stones
+        self.prior = prior
+        self.visits = 0
+        self.edges = {}  # action index -> [child, edge count, current-player sum]
+
+
+def expand(weights, stones):
+    if stones == 0:
+        return Node(0), -1.
+    prior, value, _ = predict(weights, stones)
+    return Node(stones, prior), value
+
+
+def search(weights, stones, budget, rng, noise=False, c=1.5):
+    if (not isinstance(stones,(int,np.integer)) or not 1 <= stones <= MAX_STONES or budget < 1
+            or not isinstance(budget, int) or c < 0 or not math.isfinite(c)):
+        raise ValueError('Valid nonterminal state, integer budget and finite c required.')
+    root, _ = expand(weights, stones)
+    if noise:
+        legal = np.flatnonzero(legal_mask(stones))
+        root.prior[legal] = .75*root.prior[legal] + .25*rng.dirichlet(np.full(len(legal), .3))
+    for _ in range(budget):
+        node, path = root, []
+        while node.stones:
+            legal = np.flatnonzero(legal_mask(node.stones))
+            scores = []
+            for a in legal:
+                edge = node.edges.get(int(a))
+                count, mean = (edge[1], edge[2]/edge[1]) if edge else (0, 0.)
+                scores.append(mean+c*node.prior[a]*math.sqrt(node.visits+1)/(1+count))
+            best = max(scores)
+            a = int(rng.choice([a for a,s in zip(legal,scores) if s == best]))
+            path.append((node, a))
+            if a not in node.edges:
+                child, value = expand(weights, node.stones-a-1)
+                node.edges[a] = [child, 0, 0.]
+                break
+            node = node.edges[a][0]
+        else:
+            value = -1.  # terminal player-to-move lost
+        for parent, a in reversed(path):
+            value = -value
+            edge = parent.edges[a]
+            edge[1] += 1
+            edge[2] += value
+            parent.visits += 1
+    counts = np.array([root.edges[a][1] if a in root.edges else 0 for a in range(2)])
+    return counts/counts.sum(), dict(counts=counts.tolist(), simulations=budget,
+                                    root_visits=root.visits, root_prior=root.prior.tolist())
+
+
+def evaluate(weights, seed=9000, budget=24):
+    rng = np.random.default_rng(seed)
+    raw_wrong, search_wrong, values = [], [], []
+    for stones in range(1, MAX_STONES+1):
+        probs, value, _ = predict(weights, stones)
+        improved, _ = search(weights, stones, budget, rng)
+        # Independent subtraction-game invariant is used only for evaluation.
+        optimal = -1 if stones % 3 == 0 else 1
+        for distribution, failures in ((probs,raw_wrong),(improved,search_wrong)):
+            action = int(np.argmax(distribution))+1
+            successor = stones-action
+            actual = 1 if successor % 3 == 0 else -1
+            if actual < optimal:
+                failures.append(stones)
+        values.append(value)
+    return dict(raw_wrong=raw_wrong, search_wrong=search_wrong, values=values)
+
+
+def train(seed, iterations=60, games_per_iteration=4, updates=8, budget=24):
+    if any(not isinstance(x,int) or x < 1 for x in (iterations,games_per_iteration,updates,budget)):
+        raise ValueError('Positive integer training and search budgets required.')
+    weights = init(seed)
+    data_rng = np.random.default_rng(seed+1000)
+    search_rng = np.random.default_rng(seed+2000)
+    batch_rng = np.random.default_rng(seed+3000)
+    before = evaluate(weights)
+    replay, checkpoints = [], []
+    real_moves = searches = 0
+    for iteration in range(iterations):
+        for _ in range(games_per_iteration):
+            stones = int(data_rng.integers(1, MAX_STONES+1))
+            trajectory = []
+            while stones:
+                target, _ = search(weights, stones, budget, search_rng, noise=True)
+                searches += 1
+                action = int(data_rng.choice(2, p=target))+1
+                trajectory.append((stones, target.copy()))
+                stones -= action
+                real_moves += 1
+            # Last mover won; alternate the target for earlier player-to-move states.
+            value = 1.
+            for state, target in reversed(trajectory):
+                replay.append((state, target, value))
+                value = -value
+        replay = replay[-2048:]
+        for _ in range(updates):
+            indices = batch_rng.integers(len(replay), size=32)
+            loss, gradients = loss_grad(weights, [replay[i] for i in indices])
+            for k in weights:
+                weights[k] -= .08*gradients[k]
+        if (iteration+1) % 20 == 0:
+            checkpoints.append(dict(iteration=iteration+1, last_minibatch_loss=loss,
+                                    **evaluate(weights)))
+    return dict(seed=seed, games=iterations*games_per_iteration, real_moves=real_moves,
+                training_searches=searches, training_simulations=searches*budget,
+                gradient_steps=iterations*updates, replay_size=len(replay),
+                before=before, after=evaluate(weights), checkpoints=checkpoints,
+                weights={k:v.tolist() for k,v in weights.items()})
+
+
+if __name__ == '__main__':
+    print(json.dumps(train(0), indent=2))
+```
+
+<details>
+<summary>查看完整运行结果</summary>
+
+```json
+{
+  "seed": 0,
+  "games": 240,
+  "real_moves": 1070,
+  "training_searches": 1070,
+  "training_simulations": 25680,
+  "gradient_steps": 480,
+  "replay_size": 1070,
+  "before": {
+    "raw_wrong": [
+      4,
+      5,
+      7,
+      11
+    ],
+    "search_wrong": [
+      8,
+      11
+    ],
+    "values": [
+      -0.0697067033441806,
+      0.15848701456425143,
+      0.1826018413479544,
+      0.1798203564580568,
+      0.040721663608551076,
+      -0.1389931391995167,
+      0.17539028465395318,
+      0.01608490068191491,
+      -0.13124281815235053,
+      -0.026517077610660897,
+      -0.28714590840679266,
+      0.027680767158235982
+    ]
+  },
+  "after": {
+    "raw_wrong": [],
+    "search_wrong": [],
+    "values": [
+      0.9532724300114478,
+      0.9296030698281584,
+      -0.9494792562571434,
+      0.8816008767988958,
+      0.9073356335840035,
+      -0.8926188198971143,
+      0.8236973592542862,
+      0.9136279020402025,
+      -0.8769006066424958,
+      0.7632379627374287,
+      0.6977908065042859,
+      -0.5561350158507968
+    ]
+  },
+  "checkpoints": [
+    {
+      "iteration": 20,
+      "last_minibatch_loss": 0.8907976289765376,
+      "raw_wrong": [],
+      "search_wrong": [],
+      "values": [
+        0.9041582530601894,
+        0.8716744038928674,
+        -0.8512486606417655,
+        0.8611424518687054,
+        0.8093916319579164,
+        -0.7880454386681233,
+        0.7619345205274567,
+        0.8440439996922581,
+        -0.7482428101596817,
+        0.6750465820280714,
+        0.5707833027297082,
+        0.163919896488458
+      ]
+    },
+    {
+      "iteration": 40,
+      "last_minibatch_loss": 0.5821538049188749,
+      "raw_wrong": [],
+      "search_wrong": [],
+      "values": [
+        0.9335918992930794,
+        0.906892457631564,
+        -0.9331692944381802,
+        0.8447358605113867,
+        0.8669025296273674,
+        -0.8624882332840667,
+        0.717741574550973,
+        0.8845785978181765,
+        -0.8513752397415376,
+        0.7480998555942503,
+        0.6779434080294158,
+        -0.36914808322628345
+      ]
+    },
+    {
+      "iteration": 60,
+      "last_minibatch_loss": 0.7765900573605946,
+      "raw_wrong": [],
+      "search_wrong": [],
+      "values": [
+        0.9532724300114478,
+        0.9296030698281584,
+        -0.9494792562571434,
+        0.8816008767988958,
+        0.9073356335840035,
+        -0.8926188198971143,
+        0.8236973592542862,
+        0.9136279020402025,
+        -0.8769006066424958,
+        0.7632379627374287,
+        0.6977908065042859,
+        -0.5561350158507968
+      ]
+    }
+  ],
+  "weights": {
+    "E": [
+      [
+        0.024953660758105855,
+        -0.02621883517263863,
+        0.12710460080315852,
+        0.020819512716661135,
+        -0.10631423137672305,
+        0.07176572389320375,
+        0.25880472070880706,
+        0.18796703655545474,
+        -0.1396702414514091,
+        -0.2511480360879257,
+        -0.12370120216200824,
+        0.008201961788976695,
+        -0.461448557856248,
+        -0.04342355331117078,
+        -0.24727578494807054,
+        -0.14533300740744237
+      ],
+      [
+        -0.05169976058542905,
+        -0.1968928970726323,
+        0.27845436389477446,
+        0.27925336328663264,
+        0.2542142130747649,
+        0.2847409999800569,
+        -0.08975214561815359,
+        0.5232030251191034,
+        0.14159327980728625,
+        -0.09471792691538676,
+        -0.025710272245525658,
+        -0.17541160487178817,
+        0.1432728095403907,
+        -0.044962044542462984,
+        -0.19605789325361145,
+        0.21601364121243588
+      ],
+      [
+        0.13847740641247977,
+        0.30012148619795925,
+        0.1389314118752076,
+        0.1350889761974881,
+        -0.25620714927615196,
+        0.4703864157174916,
+        8.026870732070351e-05,
+        0.6049139012906448,
+        -0.2134881672531249,
+        0.2668398697775691,
+        0.18728073535433226,
+        0.2862300917718923,
+        0.19302258203789685,
+        -0.1303707261969579,
+        0.43458752775021015,
+        0.6461942149961275
+      ],
+      [
+        0.23441335760477558,
+        0.3535939613723984,
+        -0.19850849822661124,
+        -0.32522182495527147,
+        -0.31317694735553997,
+        -0.025003024537744487,
+        -0.2532138349564801,
+        -0.5587188359962308,
+        0.11356013598194223,
+        0.29108728068183876,
+        -0.3469438622077557,
+        -0.16739638970143372,
+        -0.3839223922602914,
+        -0.1048536641510794,
+        0.2881529893663977,
+        -0.45951716637117473
+      ],
+      [
+        -0.06473874449938148,
+        -0.32073309707618186,
+        0.3418374615348733,
+        0.23314077906683958,
+        0.4262569010091317,
+        -0.8148516143799134,
+        0.18593943972380603,
+        0.014158738965573663,
+        0.1658324951985621,
+        -0.16177333147254014,
+        0.49842875838089123,
+        -0.4101648492430243,
+        -0.15062452538261367,
+        0.20809314419985256,
+        -0.15757786211864208,
+        0.2129101554127071
+      ],
+      [
+        0.16990011324303603,
+        -0.030674414747776386,
+        0.07705626450017385,
+        -0.1282841315361929,
+        -0.2498056422759748,
+        0.4892487064480128,
+        0.021019337760240498,
+        0.6403074223785177,
+        -0.1308982041579789,
+        0.28238572307621135,
+        -0.07232422060746711,
+        0.40885092388679206,
+        0.11124500237490614,
+        -0.22124402046216046,
+        0.1647225338942809,
+        0.515373457362272
+      ],
+      [
+        0.0010938218403108231,
+        0.018862872928534946,
+        -0.4251355668941471,
+        -0.34298854008816704,
+        -0.16192211114572844,
+        0.22351830128644493,
+        -0.08265943931241482,
+        -0.5631452604709067,
+        0.1966284099061004,
+        -0.1655355664002302,
+        -0.2522418445707861,
+        0.13301277826306288,
+        -0.5963222715948734,
+        0.14274625343521033,
+        -0.09959459196230823,
+        -0.1843369016173763
+      ],
+      [
+        -0.11125388568616443,
+        -0.2186631150075775,
+        0.19775843000242427,
+        -0.17573696767745872,
+        0.569924670998618,
+        -0.3576949893864332,
+        0.31408326046254254,
+        0.14319730866797975,
+        0.1471703060304145,
+        0.1012782945921741,
+        0.18535863960074453,
+        -0.4495394361553707,
+        -0.03642557186210214,
+        -0.13298326094420793,
+        -0.42144329517770884,
+        -0.12047570891002768
+      ],
+      [
+        -0.03520383707268398,
+        -0.15770511684253607,
+        -0.09174178207842627,
+        0.13918573941651732,
+        0.07736099309349853,
+        0.5256677079606458,
+        -0.05386591365214801,
+        0.5633578791646268,
+        0.2678909628934219,
+        0.20264572375739598,
+        -0.4762916587422158,
+        0.3537944015522467,
+        0.24324315990448475,
+        0.01683036788243891,
+        0.15529917597378023,
+        0.3596469059348037
+      ],
+      [
+        0.0699387666911937,
+        0.06938641702720422,
+        -0.5144765994613565,
+        -0.10500684811459922,
+        -0.3865305465887182,
+        0.2765352059750092,
+        -0.12310480617842567,
+        -0.31426385172761273,
+        -0.16096114247313797,
+        -0.041523182073523755,
+        -0.1160075467423956,
+        -0.2781683343498991,
+        -0.11097117481314205,
+        0.022877442769610703,
+        -0.1955981435085848,
+        -0.6100369149570393
+      ],
+      [
+        0.027337928998690985,
+        -0.2655079507551158,
+        0.01268077695623044,
+        -0.004890046964386783,
+        0.6026472176803573,
+        -0.314417037399575,
+        0.14235748961564312,
+        -0.18358813455177522,
+        0.3269089982680679,
+        0.138343553866978,
+        0.34918262948802786,
+        -0.08885317525914431,
+        0.26303699724040447,
+        0.06885789219412736,
+        0.008831982997175762,
+        -0.023815445617883454
+      ],
+      [
+        -0.23697743091713405,
+        0.24160349197489883,
+        -0.28753963476497085,
+        0.03976801079140167,
+        -0.03721562868686691,
+        0.07889268871375354,
+        0.08246056929783262,
+        0.3533988560970871,
+        -0.10313670769352272,
+        0.09442882358091817,
+        -0.10734237790299056,
+        0.3971464407714076,
+        0.24523648066256176,
+        -0.1587499296491752,
+        -0.3167258574877809,
+        0.026786219982369654
+      ],
+      [
+        0.22211428473476164,
+        0.046516986774286305,
+        -0.15516554654976783,
+        0.2659085827094364,
+        -0.36315587058635035,
+        -0.15484831358812395,
+        -0.12354990230847188,
+        -0.13972437209902977,
+        -0.1332807877337162,
+        -0.11325239918910233,
+        -0.3644093240100865,
+        0.09919862886828627,
+        0.028915101549798507,
+        -0.06251626671570502,
+        0.03481219180058497,
+        -0.4073888451739285
+      ]
+    ],
+    "Wp": [
+      [
+        -0.06318739964585304,
+        0.24302845149713753
+      ],
+      [
+        -0.1450622723241587,
+        0.6305382767323502
+      ],
+      [
+        0.09537335982497785,
+        -0.13643842847735752
+      ],
+      [
+        -0.02016108110416795,
+        0.09365685973471888
+      ],
+      [
+        0.4910908862697083,
+        -0.6039030404552447
+      ],
+      [
+        -0.7462528123645183,
+        1.1825729410982198
+      ],
+      [
+        0.035773535166043424,
+        -0.4513705861817053
+      ],
+      [
+        -0.4968676184801339,
+        0.5027103966734857
+      ],
+      [
+        0.2084786526089004,
+        -0.03770767955352524
+      ],
+      [
+        -0.018272968253217493,
+        0.1869841947338602
+      ],
+      [
+        0.1752677860783627,
+        -0.4684111495342905
+      ],
+      [
+        -0.7279894366072744,
+        0.29669265131020667
+      ],
+      [
+        0.09844114982795371,
+        0.4563014067370567
+      ],
+      [
+        -0.12044700717205023,
+        -0.36338702117225624
+      ],
+      [
+        -0.5826328044975285,
+        0.04034045959069854
+      ],
+      [
+        -0.8522413674674791,
+        0.009019146170280665
+      ]
+    ],
+    "bp": [
+      -0.06613283285175399,
+      0.06613283285175399
+    ],
+    "Wv": [
+      -0.09959805459366877,
+      -0.4071486105736086,
+      0.6031852761576603,
+      0.3318918021801824,
+      0.8269519813731916,
+      0.032876475446523355,
+      0.2494077201010218,
+      1.3628112644804942,
+      0.054320949071008075,
+      -0.03980885123834307,
+      0.4066765909924753,
+      0.14812771795386667,
+      0.7089824235993732,
+      -0.15202755650869626,
+      -0.091970231889798,
+      0.9088091688543142
+    ],
+    "bv": [
+      0.3870338048515593
+    ]
+  }
+}
+```
+
+</details>
+
+完整验证保存种子 0—7；正文程序默认输出种子 0。训练前，直接策略在 12 个待测状态上的错选数为 4、4、5、5、4、4、4、4；加 24 次搜索后为 2、2、2、0、2、2、2、1。训练后，八个种子的直接策略和搜索策略都没有错选。对于必败的 3 的倍数状态，无法获胜不算错选，因为所有动作具有同样的最优结果。
+
+每种子都是 240 局，但真实动作数不同：1,070、1,041、1,003、1,050、1,038、1,014、1,016、1,085。训练模拟数是相应动作数乘 24，梯度更新都是 480 次。这个结果来自很小的已知规则任务、覆盖这些石子数的训练和独立模 3 最优性检查；不说明网络学会了任意规模的取石子，更不说明复现了论文棋力。
+
+259 个参数的解析梯度逐项做过有限差分检查。合法动作遮罩、终止符号、访问预算、根噪声不改模型权重、评价不改训练状态、完整八种子也有实际检查。程序没有并行自博弈、卷积残差块、批量叶推理、换位表或棋类规则系统。不能拿它与原论文的硬件和比赛分数直接比较。
+
+若每局有 $T$ 个真实动作、每次搜索 $B$ 次、每次最多展开一片叶子，网络评估约随 $TB$ 增长；还要付出树内选择成本。学习成本则取决于梯度步数、批量大小与模型参数。回放把搜索成本转化为可反复训练的目标，但不使生成这些目标免费。
+
+<h2 id="limitations">自我对弈也可能共同学错</h2>
+
+两边都由当前系统产生，不代表它们一定发现了所有漏洞。策略先验可能让某些动作很少被检查，叶价值误差可能被搜索重复使用，旧回放还可能与新策略的局面分布不同。搜索返回的分布是一次有限计算的产物，不是自动正确的教师标签。
+
+原论文讨论 MCTS 平均估值可能抵消某些网络误差时，使用的是推测性的解释，不能写成平均一定比 Minimax 安全的定理。恰好同方向的错误可以一起留下来。[方法讨论的限定][paper]
+
+评价需固定规则、起始局面、对手版本、思考预算和随机性。训练时有根噪声、自博弈采样；评价时去掉噪声并选择最多访问动作，结果不能混在一条未经说明的胜率里。固定 OpenSpiel 还明确说明它是教学重实现，并非用于原 AlphaZero 论文比赛的源码；成熟开源项目也有文档版本与当前实现不一致的地方。[项目范围][code]
+
+<h2 id="exercises">不要把三个“概率”混成一个</h2>
+
+1. **理解：** 网络先验是 0.5、0.5，搜索访问数为 30、10。温度 1 时，策略头的训练目标是什么？它是否等于先验？
+
+   <strong>答案：</strong> 目标为 0.75、0.25；搜索投入后的访问分布不同于输入先验。该目标在本次梯度更新中固定，不对搜索次数求导。
+
+2. **手算：** 模型认为赢、平、负概率为 0.4、0.4、0.2。价值目标的期望是多少？能否把它转换成 0.6 的获胜概率？
+
+   <strong>答案：</strong> 期望结果为 $0.4-0.2=0.2$，获胜概率仍是 0.4。$(v+1)/2$ 只有在没有平局的二元胜负约定下才等于获胜概率。
+
+3. **边界：** 只剩一颗时网络两个 logits 都为零。对全部两个动作先得到 0.5、0.5，删掉非法动作后不再归一，会留下什么问题？
+
+   <strong>答案：</strong> 剩余概率总和只有 0.5，已经不是动作分布。需要让唯一合法动作概率为 1，并确保非法动作没有策略目标或采样机会。
+
+4. **迁移：** 你训练的网络预测“第一玩家最终结果”，搜索却把每层网络值当作“当前玩家结果”再取负号。应该怎样修正？
+
+   <strong>答案：</strong> 选定一种一致约定：始终保留第一玩家视角并在选择/回传时取正确玩家收益，或者把目标与网络输出统一转换到当前玩家视角。不能对同一个值重复换符号或完全漏换。
+
+<h2 id="research">AlphaZero 与 AlphaGo Zero 不只差一个名字</h2>
+
+这里采用 UCL 保存的 2018 年 AlphaZero 接受稿，实际核读 PDF 第 2、3、16—19 页及第一页身份/摘要，实看第 17 页。论文讨论了平局的期望结果、不再使用 Go 的旋转反射增强和搜索转换、持续更新单网络等相对 AlphaGo Zero 的变化。它仍获得规则、合法动作与表示结构；“从自博弈学习”不表示没有任务接口或设计选择。未复现论文比赛或完整实验表。[接受稿][paper]
+
+实现对照是 OpenSpiel 固定提交 `48401890ee9857e611678302371378175a8e4c6b`。核读自博弈循环指定段、完整 80 行 evaluator、完整 91 行子目录 README，以及旧说明的前 87 行；旧 TF1 文档与当前 JAX/Flax 实现分开，不把其中安装描述当作本代码环境。本项目程序原创，没有执行或复制上游。[固定实现][code]
+
+读 [MCTS](/zh/wiki/mcts/) 可复查模拟分配与玩家视角；读 [MuZero](/zh/wiki/muzero/) 可继续追问：如果搜索时不能调用准确的真实转移规则，该学习什么样的模型？
+
+[code]: https://github.com/google-deepmind/open_spiel/blob/48401890ee9857e611678302371378175a8e4c6b/open_spiel/python/algorithms/alpha_zero/alpha_zero.py
+[paper]: https://discovery.ucl.ac.uk/id/eprint/10069050/1/alphazero_preprint.pdf

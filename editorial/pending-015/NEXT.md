@@ -1,3 +1,17 @@
+# 015e三题完成出版验收，接续世界模型
+
+累计719题/1438正文、1574Sources、642Python+1Prolog，第15批19/50。新增MCTS、AlphaZero、MuZero六篇、22公式对、12问答对、六限范围Source与12SVG。53正式候选、33文件准确合入，冻结18payload；6407算法、68Vitest、190类型文件与三双语E2E通过，九张最终页面PNG实际查看。见[验收](../../docs/research/015-tree-planning-publication.md)。
+
+当前权威publication-validation-015e；initial/drafts/integrated/stage记录各自输入，不可刷新SHA冒充重验。禁止重跑configure/assemble/refine/integrate/prepare/publish/finalize覆盖冻结稿。保留原型共享G失败、全部种子、负均值色标失败/修订和出版器漏传seed失败/修订；没有放宽容差或抹去次优结果。
+
+MCTS保留128模拟错过必胜动作与非单调种子；AlphaZero259参数小型已知规则游戏不代表棋力；MuZero220参数八种子一个次优，真实环境不进搜索，MC目标/完整边归一/普通BPTT差异明确。原文与固定代码只核source-evidence-015e-partial记录范围，未声称Nature最终排版/上游执行/独立专家审校。
+
+下一步world-models，再按第15批清单推进。仍缺281题/562正文、200实质导读与配套深化/整版验收；全目标active，默认单代理。复用4323，不加用户标签。任一已知额度窗口≤20%保存并暂停，另一窗口未知时不当作零。最近额度另核。
+
+保全基线183543cf8ca398fb581c241fbee4cc9dc03a1d4c，准确私有远端已匹配、CI为空列表；本出版增量私有SHA与CI另核，空列表不是成功。
+
+---
+
 # 015e六篇完整双语稿通过检查；接着制作三组计算图
 
 2026-09-23；MCTS、AlphaZero、MuZero三题六篇written稿在drafts-015e；22公式对、12解释习题对、六唯一限范围Source。26项实际MDX提取程序测试、六篇main逐篇执行、生产schema/套话/MDX与KaTeX/裸表达式/别名通过。见[实质自查](manuscript-review-015e.md)、[当前绑定](checkpoint-015e-drafts.json)。生产仍716题/1432篇、第15批16/50，新增出版0。

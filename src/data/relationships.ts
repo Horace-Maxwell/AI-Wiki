@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "mcts": ["minimax", "ucb"],
+  "alphazero": ["mcts", "cross-entropy", "backpropagation"],
+  "muzero": ["alphazero", "model-based-rl", "bptt"],
+
   "model-based-rl": ["markov-decision-processes", "bellman-equations", "value-iteration"],
   "dyna": ["model-based-rl", "q-learning"],
 
@@ -771,6 +775,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["mcts", "alphazero"],
+  ["mcts", "model-based-rl"],
+  ["mcts", "self-play"],
+  ["alphazero", "self-play"],
+  ["alphazero", "policy-iteration"],
+  ["alphazero", "muzero"],
+  ["muzero", "world-models"],
+  ["muzero", "representation-learning"],
+  ["muzero", "dyna"],
+
   ["model-based-rl", "dyna"],
   ["model-based-rl", "world-models"],
   ["model-based-rl", "muzero"],
