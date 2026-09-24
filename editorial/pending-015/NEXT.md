@@ -1,3 +1,16 @@
+# 015c四题八篇完整双语稿通过检查；接着制图与出版
+
+2026-09-23；ddpg、td3、maximum-entropy-rl、sac的八篇完整written稿位于drafts-015c。生产仍710题/1420篇，本轮新增出版0。25公式对、16解释习题对、九限范围来源候选；26项独立数学/边界/实际训练检查导入正文提取程序，八篇程序逐篇执行，生产schema/套话/MDX与KaTeX/裸表达式/别名五项通过。见[实质自查](manuscript-review-015c.md)和[当前绑定](checkpoint-015c-drafts.json)。
+
+- 研究接续source-evidence-015c-partial.md，新增方法范围在[source-evidence-015c-methods.md](source-evidence-015c-methods.md)。读TD3 PDF2—6、soft Q2—4、SAC2018 3—5、SACv2 4—8及16；实际看TD3第6页和SACv2第6页。九份固定Spinning Up缓存按记录范围核读，未执行/复制上游，也未复现论文基准。原PDF/源图只缓存，不提交。
+- 四原创标准库程序、全部种子/早期结果保留于program-templates-015c/preflight-015c。DDPG与TD3平均回报均约1.899931，未显示有意义优势；SAC固定温度0.1，三种评价明确分开。最大熵是已知有限表格精确计算；低维控制器不叫深神经基准。
+- 当前26测试脚本为test-continuous-control-015c.py，复验须以AIWIKI_015C_SEED_REPORT指定全新报告文件。初始26测试已通过；仅移除无效候选赋值并增加报告路径参数，原版和原因在prototype-revisions-015c。英文原稿/明确间距修订保存在draft-revisions-015c。
+- manuscripts-015c-initial及contracts-015c-initial均对应当前实际草稿；checkpoint绑定最终SHA。不要重跑configure/assemble/refine脚本覆盖当前稿。先制作四组基于实际程序的原创计算图，核数值、几何与响应式，实际查看PNG后可逆插入，再做正式生产路径隔离候选、冻结/注册及整站验收。
+- 新组尚未制图、页面查看或构建，不把上一组英文间距修复的页面证据移用。生产配置/正文保持不变，本轮无需重跑整站算法/build；复用4323预览，不新增用户标签。
+- 基线4309eae03951aad832abeddbc6d8501c3a914faf。保全只允许QA/NEXT前置记录；私有准确SHA与CI另核，空CI不算成功。仍缺290题/580正文、200实质论文导读与配套深化/整版验收，全目标active。默认单代理。最新周额度剩余45%，另一窗口未知；任一已知窗口剩余≤20%保存并暂停。
+
+---
+
 # 英文间距已修复；015c已开始限范围研究
 
 2026-09-23；生产仍710题/1420篇，第15批10/50。英文引用标签和限定数字列表在remark渲染层补间距，冻结原稿无变化。1420篇AST审计仅9篇英文/40节点变化；68Vitest、184类型文件、1420索引、1490HTML/6194公式、九条页面流程通过，四张最终截图实际查看。见[修复范围](../../docs/research/015-english-spacing.md)。初始失败均保留；旧/新HTML比较未完成，不冒称执行。旧6252算法结果基于源文件/依赖未改而复用，不重跑凑数。
