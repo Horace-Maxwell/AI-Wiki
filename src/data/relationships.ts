@@ -2,6 +2,9 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "model-based-rl": ["markov-decision-processes", "bellman-equations", "value-iteration"],
+  "dyna": ["model-based-rl", "q-learning"],
+
   "ddpg": ["policy-gradients", "chain-rule", "experience-replay"],
   "td3": ["ddpg", "double-dqn", "target-networks"],
   "maximum-entropy-rl": ["entropy", "bellman-equations", "maximum-entropy"],
@@ -768,6 +771,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["model-based-rl", "dyna"],
+  ["model-based-rl", "world-models"],
+  ["model-based-rl", "muzero"],
+  ["dyna", "experience-replay"],
+  ["dyna", "mcts"],
+  ["dyna", "value-iteration"],
+
   ["ddpg", "td3"],
   ["ddpg", "sac"],
   ["td3", "sac"],

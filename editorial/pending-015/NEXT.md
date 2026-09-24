@@ -1,3 +1,17 @@
+# 015d两题出版验收完成；接着研究MCTS、AlphaZero、MuZero
+
+累计716题/1432正文、1568Sources、639Python+1Prolog，第15批16/50。新增四篇、13公式对、8问答对、三Source与8SVG；42正式候选通过，冻结12payload，24候选文件与生产完全一致。6354算法、68Vitest、188类型文件、两双语E2E通过，六张最终页面截图已实看。见[验收](../../docs/research/015-model-planning-publication.md)。
+
+当前权威记录publication-validation-015d.json；旧initial/drafts/integrated/stage各自保存历史范围，不能冒充变化后文件验证。禁止重跑configure/assemble/refine/integrate/prepare/publish/finalize覆盖015d冻结稿。英文标题裁切、tuple/list比较失败及修复、正文英语间距、四处可逆插图、全种子均保留。审查均为单AI作者，不是独立专家。
+
+模型篇区分生成式查询与在线轨迹、求解/模型/策略误差；Dyna保留同真实预算不同模拟成本、首次发现奖励相同与非逐种子单调结果。工作稿©2014/2015非2018版，1990原文未取得，MBPO与固定源码只核记录范围，无论文基准复现。
+
+下一组[intake-015e.md](intake-015e.md)为mcts、alphazero、muzero，仅问题规划，尚无本组三题新核读或正文；world-models随后。仍缺284题/568正文、200实质导读和配套深化/整版验收，全目标active，默认单代理。最新已知周余39%，另一窗口未知；任一已知窗口≤20%保存暂停。复用4323，最终静态4325，不加用户标签。
+
+保全基线14fb6eb52d971631f0acb0f9f3864e3854ef6c5d（正文备份准确私有SHA，CI为空列表）；本出版增量远端/PRIVATE/准确SHA CI另核，空列表不是成功。
+
+---
+
 # 015d 两题四篇完整双语稿通过检查，接着做计算图与出版
 
 2026-09-23；model-based-rl、dyna 的四篇 written 稿位于 drafts-015d。新增13公式对、8解释习题对、三限范围来源；21项实际MDX提取程序测试和四篇逐次执行、生产schema/套话/MDX与KaTeX/裸表达式/别名通过。见[实质自查](manuscript-review-015d.md)、[当前绑定](checkpoint-015d-drafts.json)。生产仍714题/1428篇，第15批14/50，不增加出版计数。
