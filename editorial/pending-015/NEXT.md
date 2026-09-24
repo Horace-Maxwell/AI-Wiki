@@ -1,3 +1,15 @@
+# 015a四题出版验收完成；第15批4/50
+
+累计704题/1408正文、1547Sources、627Python+1Prolog。新增八篇、25公式对、16问答对、六Source、16SVG；80正式候选通过后冻结24payload、42候选文件与生产一致。6141算法、60Vitest、179类型文件、四双语E2E和12最终截图实看通过。见[验收](../../docs/research/015-dqn-extension-publication.md)。
+
+禁止重跑015a配置、拼稿、修稿、插图、prepare或publish覆盖冻结稿。当前最终publication-validation-015a.json；旧draft/preflight/integrated/stage各自对应当时输入。所有失败、正文修订、图修订、原稿与旧截图保留。Double控制实验未见平均提升；Dueling监督拟合、PER缓存算术、五原子投影不冒充完整基准。所有检查是单AI自查。
+
+保全基线b36f7757f70b53b0b37a09d5a87637c8b880578b为插图前版本；生产应用前HEAD为6135ee08b7320bdd1dc92035909318b26e4d963b。旧JSON对象保留，TS只增加条目，八篇草稿仅可逆插图；24冻结payload不可覆盖。私有准确SHA与CI另核，空CI不是成功。复用4323，最终静态4325。
+
+下一组六题见[intake-015b.md](intake-015b.md)：policy-gradients、reinforce、actor-critic、advantage-estimation、trpo、ppo。仍缺296题/592正文、200实质导读及配套深化和整版验收，完整目标继续。默认单代理；任一已知额度窗口剩余≤20%保存并暂停，最近周余55%，另一窗口未知。
+
+---
+
 # 015a图文已集成，接着做正式隔离候选与出版
 
 2026-09-23；四题八篇正文已插入四组原创计算图（16个双语响应式SVG）。72项检查通过：58实际MDX/算法及14图形数值/几何；另有独立精确分数手算、schema/套话/MDX/KaTeX/裸表达式/别名检查。24个当前响应式场景通过，八张当前选定中文手机/英文桌面截图均实际查看。证据见[checkpoint-015a-integrated.json](checkpoint-015a-integrated.json)、[figure-evidence-015a/report.json](figure-evidence-015a/report.json)与[观察记录](figure-evidence-015a/observations.json)。生产仍700题/1400正文，新增出版0。
