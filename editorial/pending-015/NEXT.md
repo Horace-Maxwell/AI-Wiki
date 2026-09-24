@@ -1,3 +1,19 @@
+# 015f世界模型双语稿与计算图已就绪，接着集成和出版
+
+2026-09-23；world-models两篇完整written稿、8公式对、4解释习题对、3限范围Source，生产仍719题/1438正文，第15批19/50。实际MDX程序13检查、两次CLI执行、五契约通过；另3独立KL/ELBO/lambda探针和双语8行实验表检查通过，见manuscript-review-015f、checkpoint-015f-drafts。
+
+原创模型用PCA压缩两帧观察，拟合仿射动力学与二次奖励，在模型内用CEM训练控制器，真实环境不进入想象。256训练查询/128留出查询；每维184640训练模型步，32独立评价回合。全部8种子保留：1D迁移误差有高估/低估，2D误差低于1e-9因为任务可精确表达，非深度基准。CLI改摘要只省逐回合展示，原程序/输出保留，experiment和全部种子仍完整。
+
+四张SVG与数据已生成，8数值/几何检查和6响应式场景通过；实际查看world-models-zh-390、en-390、en-1536三PNG。当前缓存实际路径/private/tmp/aiwiki-015f-figure-review（工具读取环境变量，位置参数未改变默认目录），日志/private/tmp/aiwiki-015f-figures-reviewed.log；不能误用不存在的figures-reviewed目录。初次两处英文间距和原资产保留在figure-revisions-015f/english-spacing。尚未插入文章或建立figure-evidence永久观察记录。
+
+下一步可逆插图、重验稿件/契约/8图检查，绑定13正文+3推导+8图的24集成检查；正式候选应16数学+6出版+8图=30项。publisher/stdout需用程序的CLI摘要（去掉real_returns/dream_returns），图形完整结果在data.result.runs[0]；all-seeds始终完整保留。禁止草稿缺失时fallback。候选、冻结、登记与最终全站/页面验收尚未做。
+
+来源仅核2018会议PDF2—6、Dreamer预印本v3的2—6与固定作者TF2指定段；v3不是DreamerV3算法。源PDF两页实看，全部页段和限制见source-evidence-015f-partial，原文件只/tmp缓存。后续off-line RL等按第15批清单继续；仍缺281题/562正文、200实质导读和配套深化/整版验收。
+
+上一出版准确私有SHA d2e94c79a9451fd9346f74dd26c75ca0e94f809a已核远端匹配/PRIVATE，CI为空列表，不是成功。本草稿备份另核。已知周剩33%，另一窗口未知；任何已知窗口≤20%保存并暂停，全目标active。默认单代理，复用4323，不加用户标签。
+
+---
+
 # 015e三题完成出版验收，接续世界模型
 
 累计719题/1438正文、1574Sources、642Python+1Prolog，第15批19/50。新增MCTS、AlphaZero、MuZero六篇、22公式对、12问答对、六限范围Source与12SVG。53正式候选、33文件准确合入，冻结18payload；6407算法、68Vitest、190类型文件与三双语E2E通过，九张最终页面PNG实际查看。见[验收](../../docs/research/015-tree-planning-publication.md)。
