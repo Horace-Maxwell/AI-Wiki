@@ -2,6 +2,9 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "imitation-learning": ["supervised-learning", "markov-decision-processes", "generalization"],
+  "inverse-rl": ["markov-decision-processes", "maximum-entropy-rl", "gradient-descent"],
+
   "offline-rl": ["q-learning", "experience-replay", "value-iteration"],
   "off-policy-evaluation": ["importance-sampling", "policy-evaluation", "confidence-intervals"],
 
@@ -780,6 +783,11 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["imitation-learning", "inverse-rl"],
+  ["imitation-learning", "policy-gradients"],
+  ["inverse-rl", "reward-modeling"],
+  ["inverse-rl", "causal-inference"],
+
   ["offline-rl", "off-policy-evaluation"],
   ["offline-rl", "imitation-learning"],
   ["offline-rl", "world-models"],

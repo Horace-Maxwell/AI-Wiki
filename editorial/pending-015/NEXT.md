@@ -1,3 +1,17 @@
+# 015h模仿与逆奖励两题出版验收完成，接着强化学习最后三题
+
+累计724题/1448正文、1585Sources、647Python+1Prolog，第15批24/50。新增四篇、14公式对、8解释问答、四来源和8SVG，43正式候选，冻结12payload、24候选文件准确合入。6522算法、68Vitest、196类型文件、两双语E2E及六张最终PNG实际查看通过。见[验收](../../docs/research/015-imitation-publication.md)。
+
+当前publication-validation-015h.json；drafts/complete/integrated/stage只对应各自输入。旧checkpoints、KeyError前renderer、seed6色标越界资产/失败日志、可逆插图与全部种子保留。禁止重跑一轮配置/拼稿/插图/出版脚本覆盖冻结稿。
+
+DAgger保留末轮两次次优与同预算专家基线；每臂416/共享32/实际800查询。IRL保留常数/尺度/势歧义，有限NLL凸性、确定路径与随机因果控制分开；换地图三次失败，未泄漏真实奖励。来源仅所列页段，单AI自查，非完整论文或独立专家复现。
+
+下一组hierarchical-rl/safe-rl/rl-evaluation，再开始agent-architectures等，见docs/batches/015.json。仍缺276题/552正文、200实质论文导读与配套深化/整版验收。全目标active，单代理；复用4323不增标签。已知额度≤20%保存暂停，未知窗口不当零，余额另核。
+
+保全基线9b23aec51e330edfa61fac40a3a95bb89fde24f6已核准确私有远端/PRIVATE，CI为空。本出版准确SHA与CI另核；空CI不是成功。
+
+---
+
 # 015h四篇双语稿通过实际程序与契约检查，接着做图和出版
 
 2026-09-24；imitation-learning/inverse-rl四篇written稿，14公式对、8解释问答、四唯一限范围Source。两个原创程序全部16种子保留；22实际MDX检查、四CLI、五生产契约和32表格行核数通过。见[自查](manuscript-review-015h.md)、[绑定](checkpoint-015h-drafts.json)。生产仍722题/1444正文，第15批22/50，本组新增出版0。
