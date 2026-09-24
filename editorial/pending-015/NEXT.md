@@ -1,3 +1,17 @@
+# 015e六篇完整双语稿通过检查；接着制作三组计算图
+
+2026-09-23；MCTS、AlphaZero、MuZero三题六篇written稿在drafts-015e；22公式对、12解释习题对、六唯一限范围Source。26项实际MDX提取程序测试、六篇main逐篇执行、生产schema/套话/MDX与KaTeX/裸表达式/别名通过。见[实质自查](manuscript-review-015e.md)、[当前绑定](checkpoint-015e-drafts.json)。生产仍716题/1432篇、第15批16/50，新增出版0。
+
+当前程序/契约报告为manuscripts-015e-initial与contracts-015e-initial；全种子与原型已比对，未沿用原型记录冒充正文执行。MCTS288搜索案例保留128预算错选；AlphaZero8种子在所测小状态集最终全对；MuZero8种子有1个次优，模型对两好路线排反。各教学简化、价值视角、奖励下标和成本单位均写明，非原论文棋力/Atari复现。
+
+原始六稿、AlphaZero中英条件/预激活符号修订保留；禁止重跑configure/assemble/refine覆盖已有稿。初版MuZero失败及长预算、动作条件架构变更、梯度与边界证据完整保留。研究来源沿source-evidence-015e-partial，下载不冒充全文核读。
+
+下一步从实际MDX与SHA绑定的全种子画三组原创图：UCT探索/最终推荐与误选数、AlphaZero访问目标/训练前后、MuZero模型反序/实际预算。核数值几何、响应式并实际查看，再可逆插图、隔离正式候选、冻结登记与最终全站/页面验收。现在没有本组图或页面验收。复用4323，不增用户标签。
+
+当前正文增量基线5c34f26f35db1ab0bf88561ac5072399cd41fbd9（原型备份准确远端匹配、PRIVATE、CI为空）；本增量SHA另核。仍缺284题/568正文、200实质导读及配套深化/整版验收，全目标active，默认单代理。最近周余37%，另一窗口未知；任一已知窗口≤20%保存暂停。
+
+---
+
 # 015e三个原创完整原型通过26检查；接着写六篇双语稿
 
 2026-09-23；mcts、alphazero、muzero三程序位于program-templates-015e。26项原型检查通过；MCTS288搜索场景、AlphaZero/MuZero各8训练种子全部保留，三main实际运行且输出与记录吻合；AlphaZero259参数/MuZero220参数全差分。当前绑定[prototype-validation](preflight-015e/prototype-validation.json)，范围见[原型自查](prototype-review-015e.md)。生产仍716题/1432正文、第15批16/50，本组未写六篇完整稿，新增出版0。

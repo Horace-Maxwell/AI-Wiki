@@ -1,0 +1,1 @@
+Move the zero-sum/alternating condition out of the shared equation into fully localized adjacent prose. Rename value preactivation from b_v to xi_v to avoid confusion with the code bias name; derivative unchanged. Both initial inputs preserved. No assembled manuscript existed.
