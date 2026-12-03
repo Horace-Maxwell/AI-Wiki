@@ -1,0 +1,247 @@
+---
+{"topic": "vision-language-action", "locale": "zh", "title": "视觉语言动作模型：让视觉语言模型直接驱动机器人", "description": "什么是视觉语言动作模型（VLA）；RT-2、RT-X 和 OpenVLA 如何把机器人动作变成词元，π0 又如何用流匹配生成动作块；一个合成的分词研究在分箱和解码成本上说明了什么；以及已发表的证据能支持什么、不能支持什么。", "kind": "concept", "level": "advanced", "sources": ["brohan-rt2-v1-scoped-016", "kim-openvla-v3-scoped-016", "black-pi0-v4-scoped-016", "oxe-rtx-v9-scoped-016"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini-app style edits were logged for this topic in gemini-edits-016a.json, so the checker did the D012 readability pass on the opening itself before the factual check; research was done by a separate research subagent (facts.md) and the prose by a writer subagent. I ran example.py with the pinned interpreter (numpy 1.26.4) and diffed it against example.stdout.txt (identical), confirmed the python block in en.mdx and zh.mdx is byte-identical to example.py, and matched every quoted number (bin widths, RMSEs, 7.4x, 1.77% clipped, the bin sweep against width/sqrt(12), the token string and the 249 hand check, 24/40/400 tokens per second, 350 vs 10 passes). I re-derived the exercise answers (0.000391 m, 0.195 mm, 0.000113 m, 40 and 350 tokens/s, 55B/35M = 1,571). I read the arXiv HTML pages myself (the PDFs are over the fetch limit): RT-2 v1 sections 1, 3.1-3.3, 4, 5, Appendix B and Appendix H.1 Table 6; OpenVLA v3 abstract, 3, 3.2, 3.4, 3.5, 5.1-5.3, Table 1 caption and 6; Open X-Embodiment v9 III-A, IV-A to IV-C, V-A to V-C and VI; pi0 v4 II, IV, V-A, VI-A and VII. I did not read the RT-1 paper (the article labels RT-1 facts as coming from the RT-X summary), OpenVLA's appendices (so the aggregation behind 20.4% was not seen), or figures as images; I did not run the site validator or build.", "reviewRecord": "vision-language-action"}
+---
+<h2 id="intuition">一个模型，从像素和文字直达动作</h2>
+
+视觉语言动作模型（VLA）是控制机器人的单个神经网络。它看相机图像，读一条指令，例如“拿起苹果”，然后输出下一个电机指令。人们希望它从网络上学到的关于物体和词语的知识能迁移到机器人上。[RT-2][rt2]
+
+VLA 由视觉语言模型改造而来。视觉语言模型已经在网络图文数据上训练过，这里再教它同时输出动作。[第1节][rt2]
+
+最简单的版本是这样的。语言模型一次写一个词元，词元是词片段之类的小单位。假设把每个机器人动作写成一小串整数，每个动作维度一个。那么“预测下一个动作”就变成“写出接下来几个词元”，模型原有的训练方法可以原样使用。RT-2 做的正是这件事。[第3.2节][rt2]
+
+先说明几个术语。视觉语言模型（VLM）以图像和文本为输入，输出文本，见[视觉语言模型](/zh/wiki/vision-language-models/)。末端执行器是机械臂末端的工具，例如夹爪。自由度（DoF）是它能独立运动的方式数。具身形态指某一种具体的机器人身体，有自己的手臂、相机和控制方式。
+
+这个名称来自 2023 年的 RT-2 论文，它把这类模型称为视觉语言动作模型。后来的模型沿用了名称，但换了部件。OpenVLA 是一个开放的 70 亿参数 VLA，在一个大型共享机器人数据集上训练。π0 保留了 VLM，但加了一个单独的“动作专家”，一次输出 50 个连续动作组成的动作块。[RT-2，第1节][rt2] [OpenVLA，摘要][openvla] [π0，第IV节][pi0]
+
+所以 VLA 输出动作主要有两种方式。一种是把每个动作维度变成词元，像文本一样逐个解码。另一种是接一个连续生成器，一次输出许多动作。本文接下来解释这两种方式，运行一个关于动作词元的小型合成研究，并说明已发表的结果能说明什么。
+
+<h2 id="theory">动作如何成为模型的输出</h2>
+
+本节解释动作词元，RT-2、RT-X 和 OpenVLA 的训练数据与做法，跨机器人训练，以及 π0 的连续动作头。
+
+### 把动作当作词元
+
+RT-2 的动作有三部分。第一部分是末端执行器位置和旋转的 6 自由度变化。第二部分是夹爪张开的程度。第三部分是一个结束本回合的离散指令。[第3.2节][rt2] 每个连续维度被均匀切成 256 个分箱，所以一个动作变成 8 个整数。字符串以终止词元开头，后面是六个位移量和夹爪值。[第3.2节][rt2] 分箱就是把取值范围等分后的一段。
+
+$$b(a)=\min\Big(N-1,\ \Big\lfloor N\,\frac{\operatorname{clip}(a,l,h)-l}{h-l}\Big\rfloor\Big),\qquad \hat a=l+\big(b+\tfrac12\big)\frac{h-l}{N}$$
+
+用文字说：编码一个值 $a$ 时，先把它截断到 $l$ 到 $h$ 的范围内。再看它落在 $N$ 个等分段中的哪一段，把段号 $b$ 作为词元。解码时返回该段的中点 $\hat a$。RT-2 根据数据确定范围。OpenVLA 把 $l$ 和 $h$ 设为第 1 和第 99 百分位数，范围外的值被截断。
+
+取分箱中点会损失一点精度。对范围内的值，这个损失有上界，其典型大小遵循一个标准结论。
+
+$$|a-\hat a|\le\frac{h-l}{2N},\qquad \mathrm{RMSE}\approx\frac{h-l}{N\sqrt{12}}$$
+
+用文字说：误差最多为半个分箱；如果值在分箱内均匀分布，均方根误差（RMSE）就是分箱宽度除以 $\sqrt{12}$。这是均匀舍入的教科书结论，不是 VLA 论文中的结果。$N$ 加倍，误差减半。在边缘被截断的值，误差可能大得多。
+
+词元还必须放进语言模型的词表，也就是它固定的词元列表。对 PaLI-X 模型，1000 以内的整数本来就各有词元，所以分箱直接复用它们。对 PaLM-E，RT-2 把 256 个最少使用的词元改写为动作词元。要求模型输出动作时，解码只允许生成合法的动作词元。[第3.2节][rt2] 词表如何构建见[分词](/zh/wiki/tokenization/)。
+
+### 用下一词元预测来训练
+
+动作变成词元后，训练就是熟悉的语言模型目标：用[交叉熵](/zh/wiki/cross-entropy/)做[下一词元预测](/zh/wiki/next-token-prediction/)。对一个时间步的 $D$ 个动作词元，损失如下。
+
+$$\mathcal L(\theta)=-\sum_{d=1}^{D}\log p_\theta\big(b_d\mid \text{image},\ \text{instruction},\ b_{<d}\big)$$
+
+用文字说：对每个动作词元 $b_d$，取模型赋给正确分箱的概率。这个概率以图像、指令和同一动作中前面的词元为条件。把全部 $D$ 个词元的负对数加起来。越低越好。RT-2 指出，这样在机器人示范上训练就是行为克隆，即通过模仿示范来学习（`behavior-cloning`）。[第3.2节][rt2] OpenVLA 只在动作词元上计算损失。[第3.2节][openvla]
+
+### RT-2：混合网络数据和机器人数据
+
+RT-2 有三种规模：RT-2-PaLI-X 有 50 亿（5B）和 550 亿（55B）参数两种，RT-2-PaLM-E 有 120 亿（12B）参数。[第3.1节和第4节][rt2] 机器人数据是 RT-1 的示范，由 13 台机器人在一个办公室厨房里用 17 个月采集。[第4节][rt2]
+
+RT-2 并不只用机器人数据训练。它做协同微调：每个批次都把机器人数据和原有的网络视觉语言数据混在一起。机器人数据在 RT-2-PaLI-X 的混合中约占 50%，在 RT-2-PaLM-E 中约占 66%。[第3.2节，附录B][rt2] 一般思想见[数据混合](/zh/wiki/data-mixtures/)和[迁移学习](/zh/wiki/transfer-learning/)。
+
+### 较小的前身 RT-1
+
+我们没有读 RT-1 论文本身。这里的事实来自 Open X-Embodiment（RT-X）论文中的概述。按照该概述，RT-1 是一个 3500 万参数的 Transformer。它以 15 帧图像的历史和指令为输入，使用 ImageNet 预训练的 EfficientNet、句子嵌入（USE）和 FiLM 条件化。它产生 81 个视觉语言词元，送入一个仅解码器的 Transformer。[第IV-B节][oxe] 在 RT-X 研究中，RT-1 和 RT-2 都输出 8 个动作维度，一个用于终止，七个用于末端执行器，每个维度 256 个均匀分箱，用交叉熵训练。[第IV-B节和第IV-C节][oxe]
+
+### 多种机器人，一个粗略的动作空间
+
+RT-X 研究汇集了许多机器人的数据。为此它采用了粗略对齐的格式。每个样本保留一个标准相机视角，缩放到统一分辨率。每个动作变成一个 7 维末端执行器指令（x、y、z、横滚、俯仰、偏航、夹爪），在分箱前按数据集分别归一化。[第IV-A节][oxe]
+
+“粗略”是字面意思。坐标系没有对齐。数值可能是绝对位置、相对位置，也可能是速度。所以同一个动作向量在不同机器人上可能代表不同的运动。[第IV-A节][oxe]
+
+即便如此，迁移还是出现了。在汇集数据上训练的 RT-2-X，在 Google 机器人的涌现技能任务上比 RT-2 好约 3 倍。这些任务用到的物体或技能只出现在另一种机器人的数据中（Bridge 数据集里的 WidowX 机器人）。去掉 Bridge 数据后，这个增益减小。[第V-B节][oxe] 容量也很重要。RT-1-X 在大数据集上欠拟合，而 55B 的 RT-2-X 胜过原有方法和 RT-1。55B 模型迁移的涌现技能也比 5B 模型多。短的图像历史明显改善了泛化，网络预训练对大模型很关键。[第V-A节和第V-C节][oxe]
+
+### OpenVLA：开放的 7B 模型
+
+OpenVLA 有 70 亿参数。它把两个视觉编码器 DINOv2 和 SigLIP 的图像特征拼接起来，投影到 Llama 2 7B 语言模型中。[第3.1节][openvla] 每个动作维度有 256 个分箱，覆盖训练动作的第 1 到第 99 百分位数。作者用百分位数而不用最小值和最大值，是为了减小离群值的影响。他们改写了 Llama 分词器中 256 个最少使用的词元。[第3.2节][openvla]
+
+它用 Open X-Embodiment 中 97 万条真实机器人示范训练，RT-2-X 用的是 35 万条。训练用了 64 张 A100 GPU、14 天、27 个轮次，即把数据过了 27 遍。[第3.3—3.5节，第5.1节][openvla] 微调时，低秩适配（[LoRA](/zh/wiki/lora/)）只训练 1.4% 的参数，就达到了全参数微调的效果。[第5.3节，表1][openvla] 检查点、微调笔记本和 PyTorch 代码都已发布。[摘要，第1节][openvla]
+
+### π0：连续的动作头
+
+π0 从 30 亿参数的 PaliGemma VLM 出发，加了一个 3 亿参数的“动作专家”，总计 33 亿参数。动作专家是一组专门处理机器人状态和动作词元的独立权重。作者说这个设计沿用了 Transfusion，并把它比作两个专家的[混合专家模型](/zh/wiki/mixture-of-experts/)。[第IV节][pi0]
+
+模型根据观测 $o_t$ 预测一个由 $H=50$ 个未来动作组成的动作块 $A_t$。观测包括 2 到 3 张图像、一条语言指令和机器人的关节角。动作块用[流匹配](/zh/wiki/flow-matching/)生成。[第IV节][pi0]
+
+$$\mathcal L^\tau(\theta)=\mathbb E\,\big\|v_\theta(A_t^\tau,o_t)-(A_t-\epsilon)\big\|^2,\quad A_t^\tau=\tau A_t+(1-\tau)\epsilon;\qquad A_t^{\tau+\delta}=A_t^\tau+\delta\,v_\theta(A_t^\tau,o_t)$$
+
+用文字说：训练时，把真实动作块 $A_t$ 与高斯噪声 $\epsilon$ 按比例 $\tau$ 混合。再教网络 $v_\theta$ 输出从噪声指向数据的方向 $A_t-\epsilon$。运行时，从 $\tau=0$ 的噪声出发，沿这个方向每次走一小步 $\delta$，直到 $\tau=1$。π0 训练时从偏向高噪声等级的 beta 分布中抽取 $\tau$。它用 10 步前向欧拉法（$\delta=0.1$），并在各步之间缓存图文前缀的注意力键和值。[第IV节][pi0]
+
+注意时间的方向。在 π0 中，$\tau=0$ 是噪声，$\tau=1$ 是数据。去噪扩散模型（DDPM）的计数方向相反，从最高步的噪声倒数到第 0 步的数据，见 `diffusion-policy`。
+
+π0 的作者指出，此前的 VLA 用自回归离散化输出动作，也就是上面的词元方法。[第II节][pi0] 在他们的比较中，他们把 OpenVLA 表现不佳归因于缺少动作块和高频控制。[第VI-A节][pi0] π0 在作者所说的超过 10,000 小时机器人数据上预训练。然后在较小的任务专用数据上做后训练，从约 5 小时到 100 多小时不等，与语言模型的预训练和后训练相对应。[第I节和第V-A节][pi0]
+
+<h2 id="implementation">合成的分词研究</h2>
+
+本节测量把动作变成词元的代价。程序是原创的合成研究，只用 numpy，随机种子固定。它生成 20,000 个合成的 7 维动作：六个末端执行器变化量，带重尾，好比偶尔出现的大幅修正；以及一个接近 0 或 1 的夹爪值。分箱在 15,000 个动作上拟合，在另外 5,000 个上测试。它只测量舍入误差，不说明任何模型的任务成功率。
+
+```python
+import numpy as np
+
+# Synthetic toy: turning continuous robot actions into discrete tokens, as
+# token-based VLAs do, and measuring what the round trip costs.
+# Each action: 6 end-effector deltas (heavy-tailed) + 1 gripper value in [0, 1].
+rng = np.random.default_rng(0)
+n = 20000
+deltas = 0.01 * rng.standard_t(df=3, size=(n, 6))
+gripper = (rng.random((n, 1)) < 0.5).astype(float)
+gripper = np.clip(gripper + 0.02 * rng.standard_normal((n, 1)), 0.0, 1.0)
+actions = np.hstack([deltas, gripper])
+train, test = actions[:15000], actions[15000:]
+
+
+def make_bins(x, lo_q, hi_q):
+    return np.quantile(x, lo_q, axis=0), np.quantile(x, hi_q, axis=0)
+
+
+def encode(a, lo, hi, nb):
+    u = (np.clip(a, lo, hi) - lo) / (hi - lo)
+    return np.minimum((u * nb).astype(int), nb - 1)
+
+
+def decode(tok, lo, hi, nb):
+    return lo + (tok + 0.5) / nb * (hi - lo)
+
+
+def evaluate(lo, hi, nb):
+    tok = encode(test, lo, hi, nb)
+    err = decode(tok, lo, hi, nb) - test
+    e = np.abs(err[:, :6])
+    inside = (test[:, :6] >= lo[:6]) & (test[:, :6] <= hi[:6])
+    return {
+        "rmse": float(np.sqrt(np.mean(err[:, :6] ** 2))),
+        "rmse_inside": float(np.sqrt(np.mean(e[inside] ** 2))),
+        "max_err": float(e.max()),
+        "clipped": float(np.mean(~inside)),
+        "bin_width": float(np.mean((hi - lo)[:6] / nb)),
+    }
+
+
+print("test actions:", len(test), "| dims: 6 deltas + 1 gripper")
+lo_mm, hi_mm = make_bins(train, 0.0, 1.0)
+lo_q, hi_q = make_bins(train, 0.01, 0.99)
+for name, lo, hi in [("min-max range", lo_mm, hi_mm), ("1st-99th quantile", lo_q, hi_q)]:
+    r = evaluate(lo, hi, 256)
+    print("256 bins, %-18s width %.6f | RMSE %.6f | RMSE (in range) %.6f | max err %.4f | clipped %.4f"
+          % (name, r["bin_width"], r["rmse"], r["rmse_inside"], r["max_err"], r["clipped"]))
+
+print("bin count sweep (quantile range): bins -> RMSE (in range)")
+for nb in [16, 64, 256, 1024]:
+    r = evaluate(lo_q, hi_q, nb)
+    print("  %4d -> %.6f   (uniform-error theory width/sqrt(12) = %.6f)"
+          % (nb, r["rmse_inside"], r["bin_width"] / np.sqrt(12)))
+
+# One action as a token string (8 integers: 7 action dims + 1 terminate flag).
+a0 = test[0]
+tok0 = encode(a0[None, :], lo_q, hi_q, 256)[0]
+print("action:", np.round(a0, 4).tolist())
+print("tokens:", " ".join(str(t) for t in tok0.tolist() + [0]))
+
+# Sequence-length arithmetic for autoregressive decoding.
+tokens_per_step = 8
+for hz in [3, 5, 50]:
+    print("control at %2d Hz with one token per dimension: %4d action tokens per second"
+          % (hz, tokens_per_step * hz))
+chunk = 50
+print("a 50-step chunk of 7-D actions: %d sequential token-decoding passes, versus %d passes"
+      " of a continuous head integrated with 10 Euler steps" % (chunk * 7, 10))
+```
+
+程序输出：
+
+```text
+test actions: 5000 | dims: 6 deltas + 1 gripper
+256 bins, min-max range      width 0.002652 | RMSE 0.003657 | RMSE (in range) 0.000778 | max err 0.5735 | clipped 0.0001
+256 bins, 1st-99th quantile  width 0.000359 | RMSE 0.007308 | RMSE (in range) 0.000103 | max err 0.7075 | clipped 0.0177
+bin count sweep (quantile range): bins -> RMSE (in range)
+    16 -> 0.001671   (uniform-error theory width/sqrt(12) = 0.001659)
+    64 -> 0.000416   (uniform-error theory width/sqrt(12) = 0.000415)
+   256 -> 0.000103   (uniform-error theory width/sqrt(12) = 0.000104)
+  1024 -> 0.000026   (uniform-error theory width/sqrt(12) = 0.000026)
+action: [0.022, -0.016, -0.0053, -0.0104, 0.0265, -0.0278, 0.9737]
+tokens: 192 86 114 102 197 51 249 0
+control at  3 Hz with one token per dimension:   24 action tokens per second
+control at  5 Hz with one token per dimension:   40 action tokens per second
+control at 50 Hz with one token per dimension:  400 action tokens per second
+a 50-step chunk of 7-D actions: 350 sequential token-decoding passes, versus 10 passes of a continuous head integrated with 10 Euler steps
+```
+
+<strong>范围设在哪里。</strong>前两行结果比较两种做法：256 个分箱覆盖完整的最小值到最大值范围，或覆盖第 1 到第 99 百分位数范围。
+
+| 范围 | 分箱宽度 | RMSE（全部） | RMSE（范围内） | 最大误差 | 被截断比例 |
+|---|---|---|---|---|---|
+| 最小–最大 | 0.002652 | 0.003657 | 0.000778 | 0.5735 | 0.0001 |
+| 第 1–99 百分位数 | 0.000359 | 0.007308 | 0.000103 | 0.7075 | 0.0177 |
+
+百分位数范围让分箱细了 0.002652 / 0.000359 ≈ 7.4 倍。对范围内的值，误差从 0.000778 降到 0.000103。但现在有 1.77% 的测试值落在范围外被截断，它们的误差很大。所以总体 RMSE 大约翻倍，从 0.003657 升到 0.007308。哪种选择更好，取决于罕见的大动作是否重要。OpenVLA 选择百分位数，是为了减小离群值的影响。[第3.2节][openvla] 这个排序来自我们带重尾的合成数据。如果数据是轻尾的，总体 RMSE 的排序可能反过来。
+
+<strong>分箱越多，误差越小。</strong>扫描检验了均匀舍入公式。分箱数为 16、64、256 和 1,024 时，范围内 RMSE 分别为 0.001671、0.000416、0.000103 和 0.000026。公式 width/√12 的预测为 0.001659、0.000415、0.000104 和 0.000026。分箱数每增加到 4 倍，误差缩小到 1/4。
+
+<strong>把一个动作写成文本。</strong>测试动作 [0.022, −0.016, −0.0053, −0.0104, 0.0265, −0.0278, 0.9737] 变成字符串 "192 86 114 102 197 51 249 0"。最后一个词元是设为 0 的终止标志，粗略模仿 RT-2 的 8 个整数格式。RT-2 本身把终止词元放在最前面，而不是最后。对夹爪做手算检验：它的百分位数范围是 0 到 1，所以 0.9737 × 256 ≈ 249.3，向下取整得到分箱 249。
+
+<strong>解码负担。</strong>每个维度一个词元、每步 8 个词元时，机器人在 3 Hz 下每秒需要 24 个动作词元，5 Hz 下 40 个，50 Hz 下 400 个。一个 50 步、每步 7 维的动作块需要依次做 350 次词元解码。用 10 步欧拉积分的连续动作头只需 10 次。这只是简单计数，没有考虑缓存，也没有考虑每次前向的成本不同。
+
+<h2 id="limitations">证据支持什么，不支持什么</h2>
+
+本节把每个标题数字和它的比较对象放在一起，并列出作者自己说明的局限。
+
+<strong>RT-2 的增益在未见任务上。</strong>RT-2 报告了约 6,000 次评测试验。[摘要，第4节][rt2] 在有未见物体、背景和环境的评测上，RT-2-PaLI-X-55B 和 RT-2-PaLM-E-12B 平均都是 62。RT-1 平均 32，另一个基线 MOO 为 35，所以相对 RT-1 的增益大约是 2 倍。在已见任务上，RT-1 得 92，与 RT-2 的 91 和 93 持平。[第4.1节，表6][rt2] “大约好一倍”只在未见评测集上成立。
+
+<strong>技能限于机器人数据。</strong>RT-2 的作者说，物理技能仍局限于机器人数据中见过的分布，模型不会从网络上学到新动作。他们还列出了实时控制的高计算成本，以及合适的 VLM 很少。[第5节][rt2] 这里的每个来源都在机器人示范上训练，所以 VLA 并没有免去对机器人数据的需要。
+
+<strong>速度取决于配置。</strong>RT-2-PaLI-X-55B 运行在 1—3 Hz，5B 模型约 5 Hz，由多 TPU 云服务提供。[第3.3节][rt2] RT-X 的推理运行在 3—10 Hz，RT-2 托管在云端。[第IV-C节][oxe] OpenVLA 在一张 RTX 4090 GPU 上约 6 Hz。[第3.5节][openvla] 这些数字取决于硬件，彼此不可比较。
+
+<strong>OpenVLA 的比较有固定的范围。</strong>OpenVLA 报告，它的绝对任务成功率比 55B 的 RT-2-X 高 16.5%，参数却少 7 倍。比较覆盖两种机器人（WidowX 和 Google 机器人）上的 29 个任务。[摘要，第5.1节][openvla] 在适配新机器人设置的微调实验中，它比从头训练的扩散策略高 20.4%。[摘要；比较见第5.2节][openvla] 每个数字都属于各自的任务集。它们都不是当前的排行榜。
+
+<strong>作者说明的局限。</strong>OpenVLA 的作者列出：只用单张图像观测；吞吐量太低，无法用于 ALOHA 那样 50 Hz 的高频控制；在测试任务上的可靠性通常低于 90%。[第6节][openvla] π0 的作者说仍有开放问题，包括预训练数据如何组成和加权、接近完美的表现需要多少数据、正迁移在差别很大的机器人之间能延伸多远。[第VII节][pi0] RT-X 的作者指出，他们的实验没有覆盖感知或驱动方式差别很大的机器人，也没有测试对新机器人的泛化，并且没有给出正迁移何时发生的判据。[第VI节][oxe]
+
+<strong>注意来源的版本。</strong>RT-2（v1）和 OpenVLA（v3）是通过 arXiv 的 HTML 页面读的，因为它们的 PDF 超出了我们抓取工具的大小上限。RT-1 只通过 RT-X 的概述了解。模型规模、数据规模和成功率在不同论文和版本之间各不相同。机器人策略应如何评测，见 `embodied-evaluation`；安全问题属于 `robot-safety`。
+
+<strong>例子是合成的。</strong>它测量的是编造数据上的离散化误差，而不是控制质量。
+
+<h2 id="exercises">习题</h2>
+
+这些习题检验定义、关于分箱和词元速率的手算、一种常见的夸大说法，以及方法选择。
+
+1. 是什么让一个模型成为 VLA，而不是“VLM 加一个单独的控制器”？
+
+   <strong>答案：</strong>在 VLA 中，读取图像和语言的同一个网络被端到端地训练，直接输出底层动作。输出可以是词元，也可以通过动作头（RT-2，第1节和第3.2节）。在“VLM 加控制器”的流水线中，VLM 输出一个计划或技能名称，再由另外训练的策略产生运动。
+
+2. 某个动作维度的范围是 [−0.05, 0.05] 米。(a) 用 256 个分箱时，分箱宽度和最坏情况下的舍入误差是多少？(b) 近似的 RMSE 是多少？(c) 每步 8 个词元、5 Hz 时，模型每秒产生多少动作词元？7 维动作、50 Hz 时又是多少？
+
+   <strong>答案：</strong>(a) 宽度为 0.1 / 256 ≈ 0.000391 米，约 0.39 毫米。最坏情况是半个分箱，约 0.195 毫米。(b) 0.000391 / √12 ≈ 0.000113 米，约 0.11 毫米。(c) 8 × 5 = 每秒 40 个词元；7 × 50 = 每秒 350 个词元。这就是 OpenVLA 把吞吐量列为 50 Hz 控制的局限的原因（第6节）。
+
+3. “RT-2 在所有方面都比 RT-1 好，因为它大了 1,500 倍。”请纠正这句话。
+
+   <strong>答案：</strong>在已见任务上，RT-1 得 92，RT-2 得 91（PaLI-X-55B）和 93（PaLM-E-12B），基本相同（RT-2，表6）。增益在未见物体、背景和环境上：62 对 32。RT-2 也无法从网络上学到新的物理动作，因为它的技能局限于机器人数据（第5节）。最大的模型从云端运行也只有 1—3 Hz（第3.3节）。关于规模比：用 RT-X 论文给 RT-1 的 3500 万参数计算，55B / 35M ≈ 1,571。
+
+4. 在基于词元的 VLA（RT-2 或 OpenVLA 风格）、带动作块的流匹配 VLA（π0 风格）和小型任务专用策略中选择，并说明理由。(a) 5 Hz 的桌面抓放，指令里提到机器人没见过的物体。(b) 50 Hz 的双臂叠衣服。(c) 嵌入式计算机上的单个固定任务，有 100 条示范。(d) 一个必须审查并修改每个权重的实验室。
+
+   <strong>答案：</strong>(a) 基于词元的 VLA。低频率可以接受，网络知识有助于处理未见物体（RT-2，第4.1节）。(b) 带动作块的流匹配 VLA。π0 用 10 步积分输出 50 步动作块，而逐词元解码每秒需要 350 个以上词元（见例子）。(c) 小型任务专用策略，例如扩散策略（`diffusion-policy`）或 ACT。3B 到 55B 的模型在这里没有必要，而且太慢。(d) OpenVLA 这样的开放权重模型，它的检查点和代码已发布（摘要和第1节），而不是 RT-2 这样的封闭模型。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节按时间列出主要模型，并建议延伸阅读。
+
+按 RT-X 论文的概述，RT-1 是一个 3500 万参数的机器人 Transformer，以 256 个分箱的词元输出动作。[第IV-B节和第IV-C节][oxe] RT-2 于 2023 年 7 月发布（arXiv v1，7 月 28 日）。它在 RT-1 的机器人数据上训练大得多的 VLM，并为视觉语言动作模型这一类别命名。[RT-2][rt2]
+
+随后 Open X-Embodiment 合作项目汇集了来自 34 个实验室的 60 个数据集，涵盖 22 种具身形态、超过 100 万条轨迹。[第III-A节][oxe] RT-1-X 和 RT-2-X 用的是当时已有的部分，即 9 种机械臂的数据。[第IV-C节][oxe] 本文读的是 2025 年 5 月的 v9。这类数据集及其采集方式属于 `robot-datasets` 和 `teleoperation`。
+
+OpenVLA（读的是 2024 年 9 月的 v3）表明，开放的 7B 模型可以在这些数据上训练，并能低成本微调。[OpenVLA][openvla] π0（读的是 2026 年 1 月的 v4；arXiv 注释说它发表于 RSS 2025）用流匹配动作专家和 50 步动作块取代了词元解码。[π0][pi0]
+
+构建模块见[视觉语言模型](/zh/wiki/vision-language-models/)、[CLIP](/zh/wiki/clip/)、[视觉 Transformer](/zh/wiki/vision-transformers/)、[分词](/zh/wiki/tokenization/)、[流匹配](/zh/wiki/flow-matching/)、[监督微调](/zh/wiki/supervised-finetuning/)和[模仿学习](/zh/wiki/imitation-learning/)。更大的领域概览见[机器人学概览](/zh/wiki/robotics-overview/)。
+
+[rt2]: https://arxiv.org/html/2307.15818v1
+[openvla]: https://arxiv.org/html/2406.09246v3
+[pi0]: https://arxiv.org/pdf/2410.24164v4
+[oxe]: https://arxiv.org/pdf/2310.08864v9

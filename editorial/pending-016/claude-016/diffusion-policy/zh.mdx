@@ -1,0 +1,323 @@
+---
+{"topic": "diffusion-policy", "locale": "zh", "title": "扩散策略：用去噪生成机器人动作", "description": "扩散策略如何在相机观测的引导下，把随机噪声逐步去噪成一段机器人动作；为什么这样能把几种示范策略分开，而不是把它们平均掉；以及一个合成的绕障例子在采样器、步数和动作块上说明了什么。", "kind": "concept", "level": "advanced", "sources": ["chi-diffusion-policy-v5-scoped-016", "diffusion-ddpm-v2-method", "zhao-act-aloha-v1-scoped-016", "black-pi0-v4-scoped-016", "khazatsky-droid-v2-scoped-016"], "version": 1, "review": "written"}
+---
+<h2 id="intuition">从噪声里取出动作</h2>
+
+扩散策略是一种机器人控制器。它生成下一段动作的方式，和图像扩散模型生成图片的方式相同：从一组随机数出发，在相机画面的引导下一步步把噪声去掉。当示范里有几种都可行的做法时，人们会用它，因为它能把这几种做法分开，而不是取平均。[扩散策略][chi]
+
+举个小例子。机器人正前方有一个障碍物，必须绕过去。人类示范里大约一半从左边绕，一半从右边绕。用平方误差训练的策略会学到两者的平均值，而这个平均值正对着障碍物。扩散策略学到的则是示范动作的整个分布。每次运行时，它选定一边，然后坚持走下去。
+
+先说明几个术语。策略是把机器人观测到的东西变成动作的规则。视觉运动策略以相机图像为输入，输出电机指令。通过模仿示范来学策略，叫行为克隆（`behavior-cloning`），它是[模仿学习](/zh/wiki/imitation-learning/)的一种。有几个分开的峰的分布叫多峰分布，每个峰叫一个模式。
+
+Chi 等人在 2023 年提出了扩散策略（Diffusion Policy）。他们认为，预测机器人动作比普通回归更难，原因有三。示范常常是多峰的。相邻的动作彼此紧密相关。很多任务还要求动作精确。[第1节][chi]
+
+这个方法借用了[扩散模型](/zh/wiki/diffusion-models/)的机制，尤其是去噪扩散概率模型（[DDPM](/zh/wiki/ddpm/)）。变化在于生成的对象：不是一张图片，而是未来一小段机器人动作。相机图像本身不被生成，只用来引导去噪。[第2.3节][chi]
+
+有两个做法让它能在真实机器人上用。第一，它一次预测未来若干步的动作块，只执行前几步，然后重新规划。第二，运行时换用更快的采样器，用 10 步去噪代替 100 步。[第2.3节和第3.4节][chi]
+
+本文接下来给出公式，运行一个合成的绕障例子，并列出这个方法解决不了的问题。
+
+<h2 id="theory">从给图像去噪到给动作去噪</h2>
+
+本节说明扩散策略如何训练、如何采样，再解释让它能用在机器人上的几项设计。
+
+### 给动作加噪声
+
+扩散模型的学习方式，是观察干净数据如何一步步变得更嘈杂。Ho 等人定义了一串噪声等级 $k=1,\dots,K$。干净样本 $x_0$ 可以一步直接加噪到任意等级 $k$。[式4][ho]
+
+$$q(x_k\mid x_0)=\mathcal N\!\big(\sqrt{\bar\alpha_k}\,x_0,\;(1-\bar\alpha_k)I\big),\qquad \alpha_k=1-\beta_k,\quad \bar\alpha_k=\prod_{s=1}^{k}\alpha_s$$
+
+用文字说：等级 $k$ 上的加噪版本，等于把干净样本缩小为 $\sqrt{\bar\alpha_k}$ 倍。再加上方差为 $1-\bar\alpha_k$ 的高斯噪声。其中 $\beta_k$ 是第 $k$ 步加入的少量噪声，$\bar\alpha_k$ 是到 $k$ 为止所有 $\alpha$ 的乘积。$k$ 越大，$\bar\alpha_k$ 越接近 0，样本几乎变成纯噪声。
+
+$\beta_k$ 的取值序列叫噪声调度。Chi 等人把它比作学习率调度。在他们的控制任务上，改进版 DDPM 的平方余弦调度效果最好。[第2.1节和第3.3节][chi]
+
+### 训练：猜出噪声
+
+在扩散策略里，干净样本是一段动作序列 $A_t^0$，取自示范中的时刻 $t$。条件是观测历史 $O_t$，即最近几帧相机图像和机器人状态。训练最小化下面的损失。它是 Chi 等人的式5，用 Ho 等人的系数写出。[式3和式5][chi] [算法1][ho]
+
+$$\mathcal L(\theta)=\mathbb E_{k,\,\varepsilon,\,(O_t,A_t^0)}\Big\|\varepsilon-\varepsilon_\theta\big(O_t,\;\sqrt{\bar\alpha_k}\,A_t^0+\sqrt{1-\bar\alpha_k}\,\varepsilon,\;k\big)\Big\|^2$$
+
+用文字说：取一段示范动作序列，随机选一个噪声等级 $k$，混入标准高斯噪声 $\varepsilon$。然后训练网络 $\varepsilon_\theta$，让它根据加噪的动作、观测和 $k$ 猜出这份噪声。损失就是猜测的平方误差。Ho 等人证明，这个简单的损失对应于优化数据似然的一个变分界。[第3.2节][ho]
+
+注意平方误差用在哪里：用在噪声的猜测上，而不是动作上。正是这一点让模型能保留几个模式，下面的例子会说明。
+
+### 采样：一点点去掉噪声
+
+要行动时，策略先从标准高斯分布中抽一段随机动作序列 $A_t^K$，再做 $K$ 步去噪，从 $k=K$ 一直到 $k=1$。[式4][chi]
+
+$$A_t^{k-1}=\alpha\big(A_t^{k}-\gamma\,\varepsilon_\theta(O_t,A_t^{k},k)\big)+\mathcal N(0,\sigma^2 I),\qquad \alpha=\tfrac{1}{\sqrt{\alpha_k}},\ \ \gamma=\tfrac{\beta_k}{\sqrt{1-\bar\alpha_k}}$$
+
+用文字说：每一步从当前动作中减去按比例缩放的噪声猜测，再整体缩放，最后加上一点方差为 $\sigma^2$ 的新噪声。式中 $\alpha$ 和 $\gamma$ 的取值是 Ho 等人选定的系数。[算法2][ho] Chi 等人把新噪声写在括号里面；把 $\sigma$ 重新缩放后，两种写法相同。Ho 等人报告，$\sigma^2$ 取 $\beta_k$ 或略小的 $\tilde\beta_k$，结果相近。[第3.2节][ho]
+
+Chi 等人把每一步看作一次带噪声的梯度下降。[式2][chi] 噪声猜测指向动作变得更可能的方向。用[分数匹配](/zh/wiki/score-matching/)的说法，它估计的是分数，即对数概率的梯度。[式8][chi]
+
+$$\varepsilon_\theta(a,o)\approx-\nabla_a\log p(a\mid o)\quad(\text{up to a scale }\sqrt{1-\bar\alpha_k}\text{ at level }k)$$
+
+用文字说：除了符号和比例，噪声猜测就是在给定观测 $o$ 时，动作 $a$ 的对数概率的斜率。式中括号注明：在等级 $k$ 上相差一个比例因子 $\sqrt{1-\bar\alpha_k}$。Chi 等人的式8省略了这个比例；它是等级 $k$ 上的标准关系，示例代码也用了它。减去噪声猜测，就让样本往概率更高的方向走，靠近一个可能的动作。
+
+### 为什么几个模式都能保留
+
+两种随机性让模式彼此分开。随机的起始样本决定样本落进哪个盆地，也就是哪个模式。每一步加入的新噪声在途中保留一些多样性。[第4.1节][chi]
+
+Chi 等人在 Push-T 上展示了这一点。Push-T 是一个仿真任务：用圆形末端执行器把一个 T 形块推到固定的目标位置。示范者可以从左边或右边绕过这个块。扩散策略两种都学会了，并且每次执行只走其中一边。高斯混合策略（LSTM-GMM）和隐式策略（IBC）偏向某一个模式。一个 Transformer 基线（BET）则无法定下来。[图3][chi] 对多峰输出，经典的替代方案是高斯混合，见[高斯混合模型](/zh/wiki/gaussian-mixtures/)。
+
+### 为什么训练稳定
+
+隐式策略也叫基于能量的策略。它给每个动作一个能量 $E(o,a)$，并令 $p(a\mid o)=e^{-E(o,a)}/Z(o,\theta)$。归一化常数 $Z$ 要对所有可能的动作求和，所以无法精确计算。IBC 用负样本来估计它，Chi 等人认为这导致训练不稳定。[第4.4节][chi]
+
+分数不依赖 $Z$，因为 $Z$ 不随 $a$ 变化。所以扩散策略在训练和运行时都不需要 $Z$。[式6—8][chi] 一般思想见[基于能量的网络](/zh/wiki/energy-based-networks/)。Chi 等人的说法是训练比 IBC 更稳定。这是一个比较，不是普遍保证。
+
+### 观测负责引导，动作才被生成
+
+更早的 Diffuser（Janner 等人，2022）是用于规划的扩散模型，它对动作和观测做联合建模。扩散策略只建模 $p(A_t\mid O_t)$，即给定观测时的动作。[第2.3节][chi] 因此每次决策只需编码一次图像，后面无论有多少步去噪都一样。这节省时间，也让端到端训练视觉编码器变得可行。[第1节和第2.3节][chi]
+
+编码器是从头训练的 ResNet-18。它用空间 softmax 池化代替全局平均池化，用 GroupNorm 代替 BatchNorm。[第3.2节][chi]
+
+### 预测一段，执行一部分
+
+在时刻 $t$，策略读取最近 $T_o$ 个观测，$T_o$ 叫观测时域。它预测接下来的 $T_p$ 个动作，这叫预测时域。它执行其中前 $T_a$ 个，这叫执行时域，然后重新规划。[第2.3节，图2][chi] 这种模式叫滚动时域控制，与[模型预测控制](/zh/wiki/model-predictive-control/)是同一个思路。
+
+一次预测整段序列，能让相邻动作保持一致。如果每一步都单独从多峰分布中采样，第3步可能往左，第4步却往右。机器人就会在两条可行路线之间来回抖动。[第4.3节][chi] 序列预测还有助于处理停顿动作。停顿动作是人类示范中的暂停，单步策略往往会模仿它，然后卡住不动。[第4.3节][chi]
+
+在 Chi 等人的消融实验中，执行时域取 8 步对大多数任务最好。时域更长时，机器人反应变慢。[第5.3节，图5][chi]
+
+### 近亲：ACT 的动作分块
+
+Zhao 等人提出的策略 ACT 用了同样的思路，称为动作分块。ACT 不是扩散模型，而是按条件变分自编码器（CVAE）训练的 Transformer。它每隔 $k$ 步输出接下来 $k$ 个动作，使决策次数减少为原来的 $1/k$。为避免块与块交界处的突变，它也可以每一步都查询，并对所有针对当前时刻的预测取平均。[第IV-A节][act]
+
+$$a_t=\frac{\sum_i w_i\,A_t[i]}{\sum_i w_i},\qquad w_i=e^{-m\,i}$$
+
+用文字说：时刻 $t$ 执行的动作，是所有针对时刻 $t$ 的已存预测的加权平均。$A_t[i]$ 是其中第 $i$ 个预测，$i=0$ 为最早的一个；$m$ 决定权重衰减的快慢。这叫时间集成。
+
+关闭时间集成时，ACT 在四个仿真设置上的平均成功率从 $k=1$ 时的 1% 升到 $k=100$ 时的 44%。在 $k=200$ 和 $k=400$ 时略有下降，这已经接近开环执行。[第VI-A节，图7a][act]
+
+### 两种噪声猜测网络
+
+Chi 等人为 $\varepsilon_\theta$ 试了两种网络。第一种是沿时间方向的一维卷积网络（CNN）。它通过 FiLM 条件化接收观测和 $k$，FiLM 是对特征做一次学到的缩放和平移。它开箱即用效果就不错，但在动作变化很快时表现差，例如速度指令。[第3.1节][chi]
+
+第二种是时间序列扩散 [Transformer](/zh/wiki/transformer/)。其中加噪的动作词元只关注更早的词元，并对观测特征做交叉注意力。它在许多基于状态的任务上最好，但对超参数更敏感。作者建议先从 CNN 开始。[第3.1节][chi]
+
+### 用 DDIM 加快采样
+
+每次决策跑一百步去噪，对机器人来说太慢。Chi 等人用 [DDIM](/zh/wiki/ddim/) 把训练时的步数和运行时的步数分开。训练 100 步、推理 10 步时，在他们的真实机器人实验中，一次推理在 Nvidia 3080 GPU 上耗时 0.1 秒。[第3.4节][chi] 我们没有读 DDIM 论文本身。示例代码中的更新采用 DDIM 条目里介绍的标准确定性形式。
+
+### 线性系统上的合理性检验
+
+Chi 等人还对线性系统 $s_{t+1}=As_t+Ba_t+w_t$ 给出一个论证，其中示范者总是采用 $a=-Ks$。这时最佳噪声猜测为 $\varepsilon_\theta(s,a,k)=(a+Ks)/\sigma_k$，DDIM 采样会精确落在 $a=-Ks$ 上。[第4.5节][chi] 所以对单模式的专家，扩散策略退化为普通回归。
+
+同一个论证还可以往前看。要预测 $t'$ 步之后的动作，策略必须输出 $-K(A-BK)^{t'}s_t$。所以克隆一段序列，暗中要求学到任务相关的动力学模型。[第4.5节][chi] 这是一个论证，不是实验。
+
+### 位置动作还是速度动作
+
+Chi 等人发现，对扩散策略而言，位置控制动作一贯优于速度控制动作。两个基线 BC-RNN 和 BET 改用位置控制后反而变差。作者推测，位置控制的多峰性更强，正好适合扩散；累积误差也更小。[第4.2节，图4][chi]
+
+他们还模拟了延迟。延迟不超过 4 步时，性能保持在峰值。速度控制比位置控制更受延迟影响。[第5.3节][chi]
+
+### 同类生成器：流匹配
+
+[流匹配](/zh/wiki/flow-matching/)是把噪声变成数据的另一种相关方法。机器人模型 π0 用它生成 $H=50$ 个动作的动作块。它在混合 $A^\tau=\tau A+(1-\tau)\varepsilon$ 上训练速度场 $v_\theta$，目标为 $A-\varepsilon$。采样时用 10 步前向欧拉法。[第IV节][pi0]
+
+注意时间的方向。在 π0 中，$\tau=0$ 是纯噪声，$\tau=1$ 是数据。DDPM 正好相反：$k=K$ 是噪声，$k=0$ 是数据。π0 的内容见 `vision-language-action`。
+
+<h2 id="implementation">合成的障碍物：取平均还是采样</h2>
+
+本节运行开头的绕障例子，测量每种策略的行为。程序是原创的合成玩具例子，只用 numpy，随机种子固定。只有一个固定观测，所以策略只需建模这个观测下的动作分布。200 条示范从左边（$+1$）或右边（$-1$）绕过，再加上标准差 0.1 的高斯噪声。动作满足 $|a|\le 0.5$ 时算撞上障碍物。
+
+有一处简化很重要。去噪器不是训练出来的神经网络，而是对拟合示范的二分量高斯混合给出的精确最佳噪声猜测。它代替训练好的网络，所以这个例子检验的是采样器和动作表示，而不是网络学得好不好。噪声调度为平方余弦，$K=100$。DDPM 采样器用 $\sigma_k^2=\tilde\beta_k$，DDIM 采样器是确定性的。
+
+```python
+import numpy as np
+
+# Synthetic toy: an obstacle sits straight ahead; demonstrators pass it on the
+# left (+1) or the right (-1) with equal frequency. One fixed observation, so
+# the policy only has to model p(action | this observation).
+rng = np.random.default_rng(0)
+N = 200
+side = rng.choice([-1.0, 1.0], size=N)
+demos = side + 0.1 * rng.standard_normal(N)
+print("demonstrations:", N, "| share passing left (+):", round(float(np.mean(demos > 0)), 3))
+
+# 1) Mean-regression policy: the squared-loss optimum for a constant predictor
+#    is the sample mean, which drives straight at the obstacle.
+mse_action = float(np.mean(demos))
+print("mean-regression action: %.3f  (|a| < 0.5 means hitting the obstacle)" % mse_action)
+
+# 2) A two-component Gaussian model of the demos, estimated by splitting on sign.
+#    The denoiser below is the EXACT noise predictor for this model; it stands
+#    in for a trained network, so no learning error is involved.
+mus = np.array([demos[demos > 0].mean(), demos[demos < 0].mean()])
+pis = np.array([np.mean(demos > 0), np.mean(demos < 0)])
+s2 = float(np.mean(np.concatenate([demos[demos > 0] - mus[0], demos[demos < 0] - mus[1]]) ** 2))
+print("fitted modes: %.3f / %.3f, mode std %.3f" % (mus[0], mus[1], np.sqrt(s2)))
+
+K = 100
+steps = np.arange(K + 1)
+f = np.cos(((steps / K) + 0.008) / 1.008 * np.pi / 2) ** 2   # squared-cosine schedule
+abar = f / f[0]
+alphas = np.ones(K + 1)
+alphas[1:] = np.clip(abar[1:] / abar[:-1], 1e-4, 1.0)
+betas = 1.0 - alphas
+
+
+def eps_hat(x, k, mu_vec):
+    # x: (n, d). mu_vec: (2, d). Optimal epsilon-prediction for the mixture.
+    a = abar[k]
+    v = a * s2 + (1.0 - a)
+    d2 = ((x[:, None, :] - np.sqrt(a) * mu_vec[None, :, :]) ** 2).sum(-1)
+    logw = np.log(pis)[None, :] - 0.5 * d2 / v
+    logw -= logw.max(1, keepdims=True)
+    r = np.exp(logw)
+    r /= r.sum(1, keepdims=True)
+    score = -(x[:, None, :] - np.sqrt(a) * mu_vec[None, :, :]) / v
+    score = (r[:, :, None] * score).sum(1)
+    return -np.sqrt(1.0 - a) * score
+
+
+def ddpm_sample(n, mu_vec, gen):
+    d = mu_vec.shape[1]
+    x = gen.standard_normal((n, d))
+    for k in range(K, 0, -1):
+        e = eps_hat(x, k, mu_vec)
+        x = (x - betas[k] / np.sqrt(1.0 - abar[k]) * e) / np.sqrt(alphas[k])
+        if k > 1:
+            var = betas[k] * (1.0 - abar[k - 1]) / (1.0 - abar[k])
+            x = x + np.sqrt(var) * gen.standard_normal((n, d))
+    return x
+
+
+def ddim_sample(n, mu_vec, gen, n_steps):
+    d = mu_vec.shape[1]
+    ks = np.linspace(K, 0, n_steps + 1).round().astype(int)
+    x = gen.standard_normal((n, d))
+    for k, kp in zip(ks[:-1], ks[1:]):
+        e = eps_hat(x, k, mu_vec)
+        x0 = (x - np.sqrt(1.0 - abar[k]) * e) / np.sqrt(abar[k])
+        x = np.sqrt(abar[kp]) * x0 + np.sqrt(1.0 - abar[kp]) * e
+    return x
+
+
+def report(name, a):
+    a = a.ravel()
+    print("%-22s left %.3f | right %.3f | hit obstacle %.3f | mean %.3f"
+          % (name, np.mean(a > 0.5), np.mean(a < -0.5), np.mean(np.abs(a) <= 0.5), a.mean()))
+
+
+gen = np.random.default_rng(1)
+report("DDPM, K=100 steps:", ddpm_sample(4000, mus[:, None], gen))
+report("DDIM, 10 steps:", ddim_sample(4000, mus[:, None], gen, 10))
+report("DDIM, 2 steps:", ddim_sample(4000, mus[:, None], gen, 2))
+mix = np.where(gen.random(4000) < pis[0], mus[0], mus[1]) + np.sqrt(s2) * gen.standard_normal(4000)
+report("direct mixture draw:", mix)
+
+# 3) Action chunks. Over an 8-step chunk each demo keeps one side for the whole
+#    chunk. Sampling each step independently from the per-step mixture switches
+#    sides; denoising the whole 8-D chunk jointly commits to one side.
+Tp = 8
+mu_chunk = np.stack([np.full(Tp, mus[0]), np.full(Tp, mus[1])])
+chunks = ddpm_sample(2000, mu_chunk, gen)
+indep = np.where(gen.random((2000, Tp)) < pis[0], mus[0], mus[1]) + np.sqrt(s2) * gen.standard_normal((2000, Tp))
+
+
+def switches(c):
+    s = np.sign(c)
+    return float(np.mean(np.sum(s[:, 1:] != s[:, :-1], axis=1)))
+
+
+def jitter(c):
+    return float(np.mean(np.abs(np.diff(c, axis=1))))
+
+
+print("chunk length Tp = %d (7 consecutive pairs)" % Tp)
+print("independent per-step sampling: side switches per chunk %.3f, mean |a_t - a_t-1| %.3f"
+      % (switches(indep), jitter(indep)))
+print("joint chunk denoising (DDPM):  side switches per chunk %.3f, mean |a_t - a_t-1| %.3f"
+      % (switches(chunks), jitter(chunks)))
+```
+
+程序输出：
+
+```text
+demonstrations: 200 | share passing left (+): 0.555
+mean-regression action: 0.099  (|a| < 0.5 means hitting the obstacle)
+fitted modes: 0.990 / -1.011, mode std 0.104
+DDPM, K=100 steps:     left 0.545 | right 0.455 | hit obstacle 0.000 | mean 0.079
+DDIM, 10 steps:        left 0.559 | right 0.439 | hit obstacle 0.003 | mean 0.107
+DDIM, 2 steps:         left 0.351 | right 0.264 | hit obstacle 0.385 | mean 0.090
+direct mixture draw:   left 0.544 | right 0.456 | hit obstacle 0.000 | mean 0.077
+chunk length Tp = 8 (7 consecutive pairs)
+independent per-step sampling: side switches per chunk 3.477, mean |a_t - a_t-1| 1.054
+joint chunk denoising (DDPM):  side switches per chunk 0.000, mean |a_t - a_t-1| 0.104
+```
+
+<strong>平均值会撞车。</strong>55.5% 的示范从左边绕过。拟合出的两个模式在 0.990 和 −1.011，各自的标准差为 0.104。常数预测在平方损失下的最优值是样本均值 0.099。用四舍五入后的数值手算检验：0.555 × 0.990 − 0.445 × 1.011 ≈ 0.100。这个动作落在障碍区内，没有任何示范者选过类似的动作。
+
+<strong>采样保留了两边。</strong>每个采样器各抽 4,000 个动作。
+
+| 采样器 | 左 | 右 | 撞障 | 均值 |
+|---|---|---|---|---|
+| DDPM，100 步 | 0.545 | 0.455 | 0.000 | 0.079 |
+| DDIM，10 步 | 0.559 | 0.439 | 0.003 | 0.107 |
+| DDIM，2 步 | 0.351 | 0.264 | 0.385 | 0.090 |
+| 直接从混合分布抽样 | 0.544 | 0.456 | 0.000 | 0.077 |
+
+用 100 步 DDPM 时，样本 0.545 往左、0.455 往右，接近示范中的 0.555。没有一个样本撞上障碍物。样本的平均值 0.079 靠近撞车点，但没有任何单个样本在那里。这就是核心：扩散策略匹配的是分布，而不是分布的均值。直接从混合分布抽样是参考答案，DDPM 与它非常接近。
+
+<strong>步数太少会损失质量。</strong>10 步 DDIM 几乎一样好：只有 0.003 的样本撞障。2 步则不行：0.385 撞障，因为样本在选定一边之前就被拉向中间。这正是 Chi 等人选择 10 步推理背后的取舍，也是他们把延迟成本列为局限的原因。
+
+<strong>动作块消除抖动。</strong>最后一部分对 8 步动作块建模。示范中每个块都保持在同一边。从逐步的混合分布中逐步独立采样，平均每块换边 3.477 次，相邻两步的平均变化为 1.054。手算检验：有 7 对相邻步，两边的概率为 0.555 和 0.445，期望换边次数为 7 × 2 × 0.555 × 0.445 ≈ 3.46。对整个 8 维动作块联合去噪，换边 0.000 次，平均变化 0.104。这就是 Chi 等人所说的时间一致性。[第4.3节][chi]
+
+这个玩具例子不能说明网络从图像中学分数能学得多好，也不能说明闭环行为或真实机器人上的任何情况。
+
+<h2 id="limitations">扩散策略解决不了什么</h2>
+
+本节列出作者自己说明的局限、引用其数字时需要注意的地方，以及例子的局限。
+
+<strong>它仍然是行为克隆。</strong>作者的局限一节写明，扩散策略继承了行为克隆的局限：示范不充分时，表现会不理想。[局限一节][chi] 它没有消除累积误差，即小错误把机器人带进示范从未覆盖的状态。这个问题在[模仿学习](/zh/wiki/imitation-learning/)中讨论。分块减少了决策次数，比如 ACT 减少到 $1/k$，但并没有消除这种偏移。[第IV-A节][act]
+
+<strong>它比一次前向的策略慢。</strong>同一节还列出，它的计算成本和推理延迟都高于 LSTM-GMM 等更简单的方法。对高频控制，动作序列只能部分掩盖这一点。[局限一节][chi] 玩具例子展示了取舍的另一面：只用 2 步 DDIM 时，38.5% 的样本落进障碍区。
+
+<strong>标题数字属于它的基准。</strong>期刊版（arXiv v5）在 4 个基准的 15 个任务上评测，报告比此前最优方法的成功率平均提升 46.9%。[摘要，第5.3节][chi] 附录B.2说明了算法：对每个仿真基准任务（不计多人示范变体），取最佳扩散策略变体相对最佳基线的相对增益，再求平均。[附录B.2][chi] 所以 46.9% 是作者仿真任务集上的平均相对提升，不是 46.9 个百分点，也不是对每个任务的结论。arXiv 列表页上的摘要写的是 12 个任务，v1 的摘要写的是 11 个；本文的数字只取自 v5 的 PDF。
+
+<strong>读表要小心。</strong>每个基准条目有两个数：先是最佳检查点，再是最后 10 个检查点的平均。每个数都是 3 个训练种子和 50 个初始条件的平均。[表1][chi] 两个数可能相差很大。在基于状态的 Transport-mh 上，LSTM-GMM 为 0.62/0.20，CNN 版扩散策略为 0.68/0.46。在 ToolHang-ph 上，LSTM-GMM 为 0.67/0.31，Transformer 版为 1.00/0.87。[表1][chi] 如何公平地评测机器人策略，见 `embodied-evaluation`。
+
+<strong>放在语境中的一个真实结果。</strong>在真实 UR5 机械臂上做 Push-T，扩散策略的成功率为 95%。指令以 10 Hz 发出，插值到 125 Hz。[附录C.1][chi] 它的平均 IoU（最终位姿与目标位姿的重叠度）为 0.80，人类为 0.84。IBC 和 LSTM-GMM 的最佳变体成功率分别为 0% 和 20%。在这个任务上，端到端的视觉训练胜过预训练的 ImageNet 和 R3M 编码器。[第6.1节][chi] 这只是一个机器人上的一个任务。
+
+<strong>例子只是玩具。</strong>它的去噪器对拟合的混合分布是精确的，不是学出来的。它只有一个观测、一个动作维度，也没有动力学。
+
+<h2 id="exercises">习题</h2>
+
+这些习题检验取平均的论证、几个手算、两种常见的夸大说法，以及方法选择。
+
+1. 在绕障例子中，为什么平方损失策略会失败，而扩散策略不会？
+
+   <strong>答案：</strong>平方损失的最小值是条件均值。示范集中在 +0.99 和 −1.01 附近，比例为 0.555 和 0.445，均值约为 0.099。没有人示范过这个动作，而且它会撞上障碍物。扩散策略也用平方误差，但用在噪声猜测上。它通过 $\varepsilon_\theta$ 学到整个动作分布的分数，并从中采样。每个样本从随机噪声出发，被推进两个盆地之一。所以样本要么往左，要么往右，$K=100$ 时撞障率为 0.000，而不是落在两者的平均处（Chi 等人，第4.1节）。
+
+2. (a) 示范以概率 0.6 取 +1，以概率 0.4 取 −1。均值回归策略输出什么？(b) 设 $\bar\alpha_k=0.36$，干净动作 $a_0=1$，噪声 $\varepsilon=-0.5$，求加噪动作 $a_k$ 和训练目标。(c) 策略预测 $T_p=16$ 个动作，执行 $T_a=8$ 个，每次推理耗时 0.1 秒。在 10 Hz 的指令频率下，每秒需要推理几次？推理占用多少比例的时间？
+
+   <strong>答案：</strong>(a) 0.6 − 0.4 = 0.2。(b) $a_k=\sqrt{0.36}\cdot1+\sqrt{0.64}\cdot(-0.5)=0.6-0.4=0.2$。给定 $O_t$、加噪动作 0.2 和 $k$，网络的训练目标是输出 $\varepsilon=-0.5$。(c) 10 Hz 下 8 个动作持续 0.8 秒，所以每秒推理 1/0.8 = 1.25 次。每秒耗时 1.25 × 0.1 秒 = 0.125 秒，即 12.5% 的时间。若 $T_a=1$，每秒要推理 10 次，占用 100% 的时间。正是执行动作序列，才让 0.1 秒的采样器可用。
+
+3. 一位同事说：“去噪步数越多总是越好，动作时域越长也总是越好。”分别用文献或例子各举一个反例。
+
+   <strong>答案：</strong>步数：在玩具例子中，10 步 DDIM 给出的分布与 100 步 DDPM 几乎相同（撞障率 0.003 对 0.000）。超过某个点后，多出的步数只增加延迟，Chi 等人推理时就用 10 步（第3.4节）。步数太少确实会失败：2 步时撞障率为 0.385。时域：Chi 等人的消融发现执行时域 8 最好，更长反而更差，因为机器人反应变慢（第5.3节）。ACT 在 $k=200$ 和 $k=400$ 时成功率也略有下降，接近开环（第VI-A节）。
+
+4. 在确定性的平方误差策略、高斯混合策略、隐式（基于能量的）策略和扩散策略中选择，并说明理由。(a) 车道保持控制器，专家是单一的线性反馈律。(b) 推物任务，示范者从物体两侧绕行。(c) 小型机载计算机上的 50 Hz 双臂任务。(d) 只有几百条示范，也没有时间挑选检查点的任务。
+
+   <strong>答案：</strong>(a) 平方误差回归。专家只有一个模式（$a=-Ks$），Chi 等人的线性论证（第4.5节）表明扩散会得到同样的答案，所以多花的成本换不来任何东西。(b) 扩散策略或混合模型。数据是多峰的；Chi 等人展示了 LSTM-GMM 偏向一个模式、BET 来回抖动（图3）。(c) 用很少 DDIM 步数和长动作块的扩散策略，或 ACT 这类一次前向的分块策略。先测延迟，因为作者把成本列为局限。(d) 选扩散策略而不是 IBC。Chi 等人报告，IBC 的评测成功率在训练中振荡，检查点很难挑（第4.4节）。他们还报告，扩散策略的超参数在各任务间大多保持一致（第5.3节）。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节把扩散策略放到相关工作中，并指出可读的文献。
+
+Chi、Xu、Feng、Cousineau、Du、Burchfiel、Tedrake 和 Song 在 RSS 2023 上发表了扩散策略。之后他们把它扩展成本文所读的期刊版，即 2024 年 3 月 14 日的 arXiv v5。[arXiv v5][chi] 去噪机制来自 Ho、Jain 和 Abbeel 的 DDPM 论文，本文读的是 2020 年 12 月的 arXiv v2。[DDPM][ho]
+
+动作分块也独立出现在 ACT 中。ACT 于 2023 年 4 月发布在 arXiv 上，同时发布的还有低成本双臂操作硬件 ALOHA。[ACT][act] 这类示范如何采集，见 `teleoperation`。
+
+此后，扩散策略在后来的工作中成了常用骨干。DROID 数据集论文用 Robomimic 的扩散策略测试协同训练。它生成 16 步动作序列，开环执行其中 8 步后再重新规划。[第V-A节][droid] 这类数据集见 `robot-datasets`。π0 等大型视觉语言动作模型把扩散头换成了在 50 步动作块上的流匹配。[第IV节][pi0]
+
+延伸阅读可以先读 Chi 等人的第2—4节，上面的方法和论证都在其中。Ho 等人的第2—3节给出 DDPM 的推导。本站中，生成模型一侧见[扩散模型](/zh/wiki/diffusion-models/)、[DDPM](/zh/wiki/ddpm/)、[DDIM](/zh/wiki/ddim/)、[分数匹配](/zh/wiki/score-matching/)和[流匹配](/zh/wiki/flow-matching/)，学习设置见[模仿学习](/zh/wiki/imitation-learning/)。
+
+[chi]: https://arxiv.org/pdf/2303.04137v5
+[ho]: https://arxiv.org/abs/2006.11239v2
+[act]: https://arxiv.org/pdf/2304.13705v1
+[pi0]: https://arxiv.org/pdf/2410.24164v4
+[droid]: https://arxiv.org/pdf/2403.12945v2

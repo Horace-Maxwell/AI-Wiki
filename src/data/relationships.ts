@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "teleoperation": ["robotics-overview", "pid-control", "imitation-learning"],
+  "robot-datasets": ["imitation-learning", "data-mixtures", "robotics-overview"],
+  "vision-language-action": ["vision-language-models", "tokenization", "imitation-learning"],
+  "diffusion-policy": ["diffusion-models", "ddpm", "imitation-learning"],
   "dagger": ["behavior-cloning", "imitation-learning", "online-learning"],
   "behavior-cloning": ["imitation-learning", "supervised-learning", "markov-decision-processes"],
   "domain-randomization": ["sim-to-real", "reinforcement-learning", "domain-adaptation"],
@@ -845,6 +849,29 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["teleoperation", "robot-kinematics"],
+  ["teleoperation", "behavior-cloning"],
+  ["teleoperation", "dagger"],
+  ["teleoperation", "human-robot-interaction"],
+  ["teleoperation", "diffusion-policy"],
+  ["robot-datasets", "data-formats"],
+  ["robot-datasets", "transfer-learning"],
+  ["robot-datasets", "sampling-bias"],
+  ["robot-datasets", "scaling-laws"],
+  ["robot-datasets", "teleoperation"],
+  ["robot-datasets", "vision-language-action"],
+  ["vision-language-action", "next-token-prediction"],
+  ["vision-language-action", "flow-matching"],
+  ["vision-language-action", "transfer-learning"],
+  ["vision-language-action", "lora"],
+  ["vision-language-action", "mixture-of-experts"],
+  ["vision-language-action", "diffusion-policy"],
+  ["diffusion-policy", "ddim"],
+  ["diffusion-policy", "flow-matching"],
+  ["diffusion-policy", "score-matching"],
+  ["diffusion-policy", "gaussian-mixtures"],
+  ["diffusion-policy", "model-predictive-control"],
+  ["diffusion-policy", "behavior-cloning"],
   ["dagger", "inverse-rl"],
   ["dagger", "offline-rl"],
   ["dagger", "reinforcement-learning"],
