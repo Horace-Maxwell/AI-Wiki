@@ -26,10 +26,13 @@ git clone https://github.com/Horace-Maxwell/AI-Wiki && cd AI-Wiki && npm ci && n
 
 <p align="center"><img alt="AI Wiki home page" src="docs/assets/home-en.png" width="100%"></p>
 
-> [!NOTE]
-> **Public preview.** 750 of the planned 1,000 topics are written, and the 200 paper guides have not started.
-> Every article was researched and written by AI models and checked by a second AI pass, not by human experts.
-> Treat it as a study aid, and follow the citations for anything that matters.
+> **Verification status (public preview, 2 December 2026).** No human has reviewed these articles. All 1,500
+> articles (750 topics) were researched and written by AI: topics 1–727 by OpenAI Codex in September 2026, and the
+> last 23 topics of batch 15 by Claude subagents in December 2026. Codex checked its own 727 topics; each of
+> the last 23 was checked by a separate Claude subagent that did not write it. The checks ran the programs,
+> re-derived the math, re-read the cited source pages and compared the two languages; what each check covered is
+> recorded per article in `src/data/reviews.json`. 250 planned topics and the 200 paper guides are not written yet. Treat the
+> site as a study aid and check the cited sources for anything that matters.
 
 ## What you get
 
