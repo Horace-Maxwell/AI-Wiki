@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "dagger": ["behavior-cloning", "imitation-learning", "online-learning"],
+  "behavior-cloning": ["imitation-learning", "supervised-learning", "markov-decision-processes"],
+  "domain-randomization": ["sim-to-real", "reinforcement-learning", "domain-adaptation"],
+  "sim-to-real": ["robotics-overview", "reinforcement-learning", "transfer-learning"],
   "locomotion": ["robot-dynamics", "differential-equations"],
   "manipulation": ["rigid-transformations", "robot-kinematics"],
   "grasping": ["rigid-transformations", "convexity"],
@@ -841,6 +845,28 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["dagger", "inverse-rl"],
+  ["dagger", "offline-rl"],
+  ["dagger", "reinforcement-learning"],
+  ["dagger", "sim-to-real"],
+  ["behavior-cloning", "inverse-rl"],
+  ["behavior-cloning", "offline-rl"],
+  ["behavior-cloning", "gaussian-mixtures"],
+  ["behavior-cloning", "generalization"],
+  ["behavior-cloning", "linear-regression"],
+  ["behavior-cloning", "domain-adaptation"],
+  ["domain-randomization", "visual-data-augmentation"],
+  ["domain-randomization", "curriculum-learning"],
+  ["domain-randomization", "lstm"],
+  ["domain-randomization", "vision-robustness"],
+  ["domain-randomization", "generalization"],
+  ["domain-randomization", "robotics-overview"],
+  ["sim-to-real", "domain-adaptation"],
+  ["sim-to-real", "model-based-rl"],
+  ["sim-to-real", "curriculum-learning"],
+  ["sim-to-real", "lstm"],
+  ["sim-to-real", "pid-control"],
+  ["sim-to-real", "imitation-learning"],
   ["locomotion", "lqr"],
   ["locomotion", "model-predictive-control"],
   ["locomotion", "optimal-control"],

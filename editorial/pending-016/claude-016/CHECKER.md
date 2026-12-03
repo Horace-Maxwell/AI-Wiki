@@ -42,3 +42,7 @@ Before writing review.json, make the intuition section and the first paragraph o
 ## Chinese bold labels (render rule, added during group D)
 
 In zh.mdx, a bold label that ends in Chinese punctuation and is followed directly by text (for example `**要点。**后文`) does not render: the asterisks show up literally. Write such labels as `<strong>要点。</strong>后文`. Plain `**术语**` surrounded by spaces or ordinary text is fine.
+
+## Aliases and stock phrases (added during group F)
+
+Before passing a topic, check that `data.json` aliases are unique ignoring case (the site validator rejects "DAgger" next to "DAGGER"), and that the Chinese text avoids the lint list's stock phrases such as "至关重要". Fix these in the topic folder.
