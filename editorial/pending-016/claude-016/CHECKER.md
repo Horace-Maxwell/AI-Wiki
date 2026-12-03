@@ -32,3 +32,6 @@ factual or computational error you could not fix. Reply briefly: verdict per top
 
 ## Batch 016 addition
 Before your check, the main session applied style-only edits suggested by the Gemini app to the opening (intuition) sections; each one is logged with old and new text in `gemini-edits-016a.json`. Confirm none of them changed a fact, hedge or attribution (revert any that did and list it in `fixes`), confirm the zh/en pair still says the same thing, and mention in `reviewMethod` that Gemini style edits were applied before the check. Research was done by a separate research subagent (`facts.md`) and the prose by a writer subagent.
+
+## Python environment (batch 016)
+Run every example with the pinned interpreter `/private/tmp/claude-501/-Users-horacedong-Desktop-Github/7f85e552-8489-4a34-a544-f902fa3031c1/scratchpad/np126/bin/python` (numpy 1.26.4, as CI pins in requirements-examples.txt). The system python has numpy 2.x, which can print different digits.

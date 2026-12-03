@@ -33,3 +33,6 @@ Do not touch `src/`, `docs/`, `scripts/`, `tests/` or other topics' folders.
 3. `data.json`: exactly the schema in `BRIEF.md` (sources rows with `-scoped-016` IDs unless reusing an existing ID you actually read; guide; check quiz; aliases; prerequisites and related that exist in `src/data/catalogue.txt`, mostly already-written topics, no cycles; sourceChecks with exact locators and what was NOT read; authorNotes).
 
 Do not write `en.mdx` or `zh.mdx`. Reply briefly: topics done, sources (id + what was read), anything weak or unverified.
+
+## Python environment (batch 016)
+Run every example with the pinned interpreter `/private/tmp/claude-501/-Users-horacedong-Desktop-Github/7f85e552-8489-4a34-a544-f902fa3031c1/scratchpad/np126/bin/python` (numpy 1.26.4, as CI pins in requirements-examples.txt). The system python has numpy 2.x, which can print different digits.

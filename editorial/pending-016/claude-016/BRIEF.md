@@ -63,3 +63,6 @@ Do not edit anything under `src/`, `docs/`, `scripts/`, `tests/` or other topics
 - `example.py` = exact copy of the python block, and `example.stdout.txt` = its actual output.
 
 When done, reply with: topics finished, sources used (id + what was read), anything unverified or weak. Keep the reply short.
+
+## Python environment (batch 016)
+Run every example with the pinned interpreter `/private/tmp/claude-501/-Users-horacedong-Desktop-Github/7f85e552-8489-4a34-a544-f902fa3031c1/scratchpad/np126/bin/python` (numpy 1.26.4, as CI pins in requirements-examples.txt). The system python has numpy 2.x, which can print different digits.
