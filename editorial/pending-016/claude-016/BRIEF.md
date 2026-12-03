@@ -69,3 +69,7 @@ Run every example with the pinned interpreter `/private/tmp/claude-501/-Users-ho
 
 ## Readability first (user's direction, 2026-12-03; D012)
 The wiki's purpose is that anyone can get into AI as fast as possible, so it must be as easy to read as possible. Follow the "Readability first" rules at the end of `docs/STYLE.md`: a two-or-three-sentence plain summary at the very start of the intuition section; short sentences (English average under 20 words, nothing over 30; Chinese under about 50 characters); one new idea per paragraph; every term defined in plain words on first use; example before abstraction and a plain one-sentence reading after every display equation; citations at paragraph ends in the opening, with detailed attributions moved to theory/limitations (caveats that qualify a claim stay next to it). Facts, sources, hedges that matter and bilingual parity are unchanged.
+
+## Chinese bold labels (render rule, added during group D)
+
+In zh.mdx, a bold label that ends in Chinese punctuation and is followed directly by text (for example `**要点。**后文`) does not render: the asterisks show up literally. Write such labels as `<strong>要点。</strong>后文`. Plain `**术语**` surrounded by spaces or ordinary text is fine.

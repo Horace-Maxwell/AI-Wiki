@@ -1,0 +1,323 @@
+---
+{"topic": "extended-kalman-filter", "locale": "zh", "title": "扩展卡尔曼滤波：在弯曲的世界里用卡尔曼滤波", "description": "通过在当前估计处线性化，把卡尔曼滤波推广到非线性模型；看清这种近似丢掉了什么，把一次校正与真实后验和迭代EKF比较，并在合成的双信标跟踪问题上观察滤波器如何恢复、又如何失败。", "kind": "concept", "level": "advanced", "sources": ["sarkka-bayesian-filtering-smoothing-2013-scoped-016", "barfoot-state-estimation-robotics-scoped-016", "welch-bishop-kalman-intro-scoped-016", "labbe-kbfp-scoped-016"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">在弯曲的世界里画直线</h2>
+
+扩展卡尔曼滤波（EKF）是把卡尔曼滤波改造后，用于运动或传感器是非线性的系统，即输出不只是“矩阵乘状态”。每一步，它都把每个弯曲的函数换成它在当前估计处的切线，然后运行普通的卡尔曼滤波方程。例如，测量到信标距离的传感器，其读数对位置是非线性的。EKF 的处理办法是：在这一步里假装距离随位置线性变化。[在估计处线性化][welch]
+
+线性的 `kalman-filter`（卡尔曼滤波）只在所有模型都线性、所有噪声都高斯时才精确。现实中的机器人几乎马上就不满足这些前提。距离通过平方根依赖于位置。方位角则要通过反正切函数算出。转弯的车辆沿圆弧运动。对这样的模型，精确的信念不再是高斯（钟形）分布，一般也没法用有限几个参数来描述。[卡尔曼滤波为何不够][sarkka]
+
+EKF 仍然保留卡尔曼滤波的形式。它依旧只保存一个均值（最佳猜测）和一个协方差（猜测有多不确定）。为了把它们推过弯曲的函数，它使用一阶泰勒展开，即微积分里的切线近似，见[泰勒展开](/zh/wiki/taylor-expansion/)。切线的斜率汇集成雅可比矩阵，见[雅可比矩阵](/zh/wiki/jacobian/)。[泰勒线性化][sarkka]
+
+这样做代价低，而且往往效果不错。Barfoot 说 EKF 在许多领域仍是估计与数据融合的主力，Labbe 说它是最常用的非线性技术。但它没有任何保证。因为切线取在估计处而不是真值处，估计不好，切线就不好，滤波器可能变得过度自信，或者逐渐偏离。[主力][barfoot] [最常用的技术][labbe] [没有保证][barfoot]
+
+本文说明这种近似丢掉了什么、迭代 EKF 如何改进校正步，以及哪些失败无论怎样线性化都无法修复。阅读前应先了解线性的 `kalman-filter` 和 `state-estimation`（状态估计）中的贝叶斯滤波器。
+
+<h2 id="theory">先线性化，再运行卡尔曼滤波</h2>
+
+本节写出非线性模型，说明高斯分布经过曲线后会怎样，给出 EKF 方程，然后介绍迭代版和二阶版。
+
+### 非线性模型
+
+Särkkä 把加性噪声模型写成如下形式。[模型，式(5.24)][sarkka]
+
+$$x_k=f(x_{k-1})+q_{k-1},\quad q_{k-1}\sim\mathcal N(0,Q),\qquad y_k=h(x_k)+r_k,\quad r_k\sim\mathcal N(0,R)$$
+
+用文字说：新状态是旧状态的函数 $f$ 加上高斯过程噪声 $q$。测量是状态的函数 $h$ 加上高斯测量噪声 $r$。与线性模型相比，矩阵 $A$ 和 $H$ 变成了任意函数 $f$ 和 $h$。在更一般的形式中，噪声位于函数内部：$x_k=f(x_{k-1},q_{k-1})$，$y_k=h(x_k,r_k)$。[非加性模型，式(5.37)][sarkka] [噪声在非线性函数内部][barfoot] 本文采用加性形式。一般形式只是在协方差那两行中多出两个噪声雅可比矩阵。[噪声雅可比矩阵W和V][welch]
+
+### 高斯分布经过一条曲线
+
+先看一步：$x$ 服从均值为 $m$、协方差为 $P$ 的高斯分布，且 $y=g(x)$。只要 $g$ 是非线性的，$y$ 的精确分布就不是高斯的。[输出非高斯][sarkka] 一阶近似把 $g$ 换成它在 $m$ 处的切线。[一阶近似，式(5.3)–(5.10)][sarkka]
+
+$$x\sim\mathcal N(m,P),\quad y=g(x)\ \Rightarrow\ \mathbb E[y]\approx g(m),\quad \operatorname{Cov}[y]\approx G\,P\,G^\top,\quad G=\left.\frac{\partial g}{\partial x}\right|_{x=m}$$
+
+用文字说：输出的均值近似为函数在输入均值处的值。输出的协方差是输入协方差被斜率矩阵 $G$ 拉伸后的结果，$G$ 是 $g$ 在 $m$ 处的雅可比矩阵。对直线这是精确的，对任何弯曲的函数都是近似。Welch 和 Bishop 称之为 EKF 的根本缺陷：经过非线性变换后，变量不再服从正态分布，EKF 只是近似了贝叶斯公式的最优性。[根本缺陷][welch]
+
+### EKF 方程
+
+先给出两个雅可比矩阵，各自取在最新的估计处。[算法5.4][sarkka]
+
+$$F_k=\left.\frac{\partial f}{\partial x}\right|_{x=m_{k-1}},\qquad H_k=\left.\frac{\partial h}{\partial x}\right|_{x=m_k^-}$$
+
+用文字说：$F_k$ 是运动模型在上一个滤波均值处的斜率，$H_k$ 是测量模型在新的预测均值处的斜率。
+
+$$m_k^-=f(m_{k-1}),\qquad P_k^-=F_k\,P_{k-1}F_k^\top+Q$$
+
+用文字说：预测均值来自真正的非线性运动模型，而预测协方差使用它的斜率。
+
+$$v_k=y_k-h(m_k^-),\qquad S_k=H_k\,P_k^-H_k^\top+R,\qquad K_k=P_k^-H_k^\top S_k^{-1}$$
+
+$$m_k=m_k^-+K_k\,v_k,\qquad P_k=P_k^--K_k\,S_k\,K_k^\top$$
+
+用文字说：新息 $v_k$（测量减去期望的测量）使用真正的测量函数，而新息协方差 $S_k$ 和增益 $K_k$ 使用它的斜率。最后一行与卡尔曼滤波的更新完全相同。[算法5.4，式(5.26)–(5.27)][sarkka]
+
+Barfoot 指出了与线性滤波器的两点不同。均值由非线性模型本身推进，而雅可比矩阵出现在等效噪声协方差里。[两点不同][barfoot] Labbe 给出用 $f$ 和 $h$ 计算均值的实际理由：用切线推进均值只会白白增加线性化误差。[用f和h计算均值][labbe] Särkkä 的推导就是重复卡尔曼滤波的推导，只是把精确的联合高斯分布换成基于泰勒展开的高斯近似。[推导，式(5.28)–(5.36)][sarkka]
+
+### 贯穿全文的例子：距离测量
+
+下面的例子测量到已知信标的距离。对位于 $b$ 的信标和二维位置 $p$：
+
+$$h(p)=\lVert p-b\rVert,\qquad \frac{\partial h}{\partial p}=\frac{(p-b)^\top}{\lVert p-b\rVert}$$
+
+用文字说：测量是直线距离。它的雅可比矩阵是从信标指向估计的单位向量。所以距离读数只沿视线方向校正估计，侧向的误差它看不见。Welch 和 Bishop 在一般情形下说了同样的意思：雅可比矩阵只传递新息中真正影响测量的那一部分。[只传递相关分量][welch]
+
+### 迭代 EKF
+
+EKF 在预测均值处取 $h$ 的斜率。更新之后有了更好的估计，为什么不在那里重新取斜率、再更新一次？这就是迭代 EKF（IEKF）。Barfoot 在一个工作点 $x_{\mathrm{op}}$ 处线性化 $h$。取 $x_{\mathrm{op}}=m_k^-$ 就是普通 EKF。把 $x_{\mathrm{op}}$ 反复更新为最新的后验均值，直到不再变化，最后只算一次协方差，就得到 IEKF。[IEKF，式(4.40)–(4.46)][barfoot] 用本文的记号写出：
+
+$$H_k=\left.\frac{\partial h}{\partial x}\right|_{x_{\mathrm{op}}},\quad K_k=P_k^-H_k^\top\left(H_kP_k^-H_k^\top+R\right)^{-1},\quad x_{\mathrm{op}}\leftarrow m_k^-+K_k\left(y_k-h(x_{\mathrm{op}})-H_k\,(m_k^--x_{\mathrm{op}})\right)$$
+
+用文字说：在当前工作点取斜率，算出增益，再从预测出发更新。最后那个括号对新息做修正，因为切线是在别处取的。第一次迭代时 $x_{\mathrm{op}}=m_k^-$，括号的最后一项为零，这就是 EKF。
+
+Barfoot 证明，IEKF 的均值对应后验的一个局部极大值，即最大后验（MAP）估计，见[最大后验估计](/zh/wiki/map-estimation/)。这只对单个时刻的校正步成立，而且只是局部极大值。普通 EKF 可能离任何局部极大值都很远，它与完整后验的关系也说不出什么。[IEKF即MAP，脚注6][barfoot] 一般来说，两者都不是后验均值。在 Barfoot 的立体相机示意例子中，IEKF 与 MAP 点重合而 EKF 不重合，两者都不等于均值。[图4.7][barfoot]
+
+### 二阶及其他变体
+
+二阶 EKF 保留泰勒展开的下一项，它由 Hessian 矩阵（二阶导数矩阵）构成。这会给预测均值加上一个曲率修正，并给协方差加上对应的一项。[算法5.3与5.6][sarkka] 把分布推过曲线的其他方法，包括蛮力蒙特卡洛采样和 sigma 点（无迹）变换。[三种方法][barfoot] Särkkä 把高斯滤波器分为泰勒级数 EKF、统计线性化滤波器和无迹卡尔曼滤波（UKF），并指出 UKF 在适当的参数极限下收敛到 EKF。[高斯滤波器家族][sarkka] Welch 和 Bishop 提到 Julier 等人的无迹方法，作为对 EKF 缺陷的回应。[Julier等人][welch] 本文不讲 UKF。
+
+<h2 id="implementation">用距离传感器做的三个合成实验</h2>
+
+本节直接测量线性化误差，把一次 EKF 校正与精确后验比较，并运行一个跟踪问题：EKF 先是恢复，后又失败。程序是原创的合成仿真，只用 numpy，随机种子固定。所有测量都是距离，即到已知信标的距离加噪声，所有位置都用任意单位。
+
+```python
+import numpy as np
+
+# Synthetic range measurements: r = |p - b| + noise, with b a known beacon position.
+
+
+def ranges(p, beacons):
+    d = p[..., None, :2] - beacons
+    return np.hypot(d[..., 0], d[..., 1])
+
+
+def range_jacobian(p, beacons, n):
+    d = p[..., None, :2] - beacons
+    r = np.hypot(d[..., 0], d[..., 1])
+    H = np.zeros(p.shape[:-1] + (len(beacons), n))
+    H[..., :, :2] = d / r[..., None]
+    return H
+
+
+print("1) passing a Gaussian through r = |p| (sensor at origin, prior mean (3, 4), covariance s^2 I)")
+rng = np.random.default_rng(5)
+origin = np.zeros((1, 2))
+for s in (0.1, 1.0, 3.0):
+    samples = np.array([3.0, 4.0]) + s * rng.standard_normal((400000, 2))
+    r = ranges(samples, origin)[:, 0]
+    print("   s = %.1f: linearised mean 5.0000 std %.4f | Monte Carlo mean %.4f std %.4f" % (s, s, r.mean(), r.std()))
+
+print("2) one EKF update vs the exact posterior (prior N((3,4), diag(4,1)), one range y = 7, R = 0.01)")
+m = np.array([3.0, 4.0])
+P = np.diag([4.0, 1.0])
+Rr = 0.01
+y = 7.0
+
+
+def update(xop):
+    H = range_jacobian(xop, origin, 2)
+    S = H @ P @ H.T + Rr
+    Kg = P @ H.T / S[0, 0]
+    v = y - ranges(xop, origin)[0] - H @ (m - xop)
+    return m + Kg @ v, P - Kg @ S @ Kg.T, H, S[0, 0], Kg[:, 0]
+
+
+m_ekf, P_ekf, H, S, Kg = update(m)
+print("   H = %s, S = %.4f, K = %s" % (np.round(H[0], 4).tolist(), S, np.round(Kg, 4).tolist()))
+print("   EKF mean %s (range %.4f), covariance %s" % (np.round(m_ekf, 4).tolist(), np.hypot(*m_ekf), np.round(P_ekf, 4).tolist()))
+xop = m.copy()
+for it in range(50):
+    new = update(xop)[0]
+    if np.abs(new - xop).max() < 1e-12:
+        break
+    xop = new
+m_iekf = update(xop)[0]
+print("   IEKF mean %s (range %.4f) after %d relinearisations" % (np.round(m_iekf, 4).tolist(), np.hypot(*m_iekf), it))
+g = np.linspace(-2.0, 9.0, 1101)
+GX, GY = np.meshgrid(g, g, indexing="ij")
+Pi = np.linalg.inv(P)
+ex, ey = GX - m[0], GY - m[1]
+logp = -0.5 * (Pi[0, 0] * ex * ex + 2 * Pi[0, 1] * ex * ey + Pi[1, 1] * ey * ey) - 0.5 * (y - np.hypot(GX, GY)) ** 2 / Rr
+w = np.exp(logp - logp.max())
+w /= w.sum()
+mean = np.array([(w * GX).sum(), (w * GY).sum()])
+dx, dy = GX - mean[0], GY - mean[1]
+cov = np.array([[(w * dx * dx).sum(), (w * dx * dy).sum()], [(w * dx * dy).sum(), (w * dy * dy).sum()]])
+i, j = np.unravel_index(np.argmax(logp), logp.shape)
+print("   grid posterior: MAP (%.2f, %.2f), mean %s, covariance %s" % (g[i], g[j], np.round(mean, 4).tolist(), np.round(cov, 4).tolist()))
+
+print("3) tracking with two range beacons at (-10, 0) and (10, 0): 500 Monte Carlo runs x 40 steps")
+A = np.eye(4)
+A[0, 2] = A[1, 3] = 1.0
+q = 1e-5
+Q1 = q * np.array([[1 / 3, 1 / 2], [1 / 2, 1.0]])
+Q = np.zeros((4, 4))
+Q[np.ix_([0, 2], [0, 2])] = Q1
+Q[np.ix_([1, 3], [1, 3])] = Q1
+B = np.array([[-10.0, 0.0], [10.0, 0.0]])
+sr = 0.1
+R = sr ** 2 * np.eye(2)
+m0 = np.array([-8.0, 6.0, 0.4, 0.0])
+P0 = np.diag([1.0, 1.0, 1e-4, 1e-4])
+
+rng = np.random.default_rng(16)
+x = rng.multivariate_normal(m0, P0, 500)
+L = np.linalg.cholesky(Q)
+X, Y = [], []
+for k in range(40):
+    x = x @ A.T + rng.standard_normal((500, 4)) @ L.T
+    X.append(x)
+    Y.append(ranges(x, B) + sr * rng.standard_normal((500, 2)))
+X, Y = np.stack(X, 1), np.stack(Y, 1)
+
+
+def ekf(mstart, Pstart, iters):
+    mm = np.broadcast_to(mstart, (500, 4)).copy()
+    PP = np.broadcast_to(Pstart, (500, 4, 4)).copy()
+    ms, Ps = [], []
+    for k in range(40):
+        mm = mm @ A.T
+        PP = A @ PP @ A.T + Q
+        xo = mm.copy()
+        for _ in range(iters):
+            H = range_jacobian(xo, B, 4)
+            Ht = np.swapaxes(H, -1, -2)
+            S = H @ PP @ Ht + R
+            Kg = PP @ Ht @ np.linalg.inv(S)
+            v = Y[:, k] - ranges(xo, B) - np.einsum("mij,mj->mi", H, mm - xo)
+            xo = mm + np.einsum("mij,mj->mi", Kg, v)
+        mm = xo
+        PP = PP - Kg @ S @ np.swapaxes(Kg, -1, -2)
+        ms.append(mm)
+        Ps.append(PP)
+    return np.stack(ms, 1), np.stack(Ps, 1)
+
+
+print("   (state dimension 4: a consistent filter has mean NEES 4; P(NEES > 9.488) = 5%)")
+runs = [("good start: true prior", m0, P0, 1),
+        ("start y = 1, P0 y-var 16, EKF", np.array([-8.0, 1.0, 0.4, 0.0]), np.diag([1.0, 16.0, 1e-4, 1e-4]), 1),
+        ("start y = 1, P0 y-var 16, IEKF", np.array([-8.0, 1.0, 0.4, 0.0]), np.diag([1.0, 16.0, 1e-4, 1e-4]), 10),
+        ("mirror start y = -6, EKF", np.array([-8.0, -6.0, 0.4, 0.0]), P0, 1),
+        ("mirror start y = -6, IEKF", np.array([-8.0, -6.0, 0.4, 0.0]), P0, 10)]
+for name, ms0, Ps0, iters in runs:
+    ms, Ps = ekf(ms0, Ps0, iters)
+    e = X - ms
+    nees = np.einsum("rki,rkij,rkj->rk", e, np.linalg.inv(Ps), e)
+    final = np.hypot(e[:, -1, 0], e[:, -1, 1])
+    claimed = np.sqrt(Ps[:, -1, 0, 0] + Ps[:, -1, 1, 1])
+    print("   %s" % name)
+    print("      mean NEES %.2f (k = 1: %.2f, k = 40: %.2f), share > 9.488 %.1f%%, final error median %.3f, claimed std %.3f" % (nees.mean(), nees[:, 0].mean(), nees[:, -1].mean(), 100 * np.mean(nees > 9.488), np.median(final), np.median(claimed)))
+```
+
+程序输出：
+
+```text
+1) passing a Gaussian through r = |p| (sensor at origin, prior mean (3, 4), covariance s^2 I)
+   s = 0.1: linearised mean 5.0000 std 0.1000 | Monte Carlo mean 5.0011 std 0.1000
+   s = 1.0: linearised mean 5.0000 std 1.0000 | Monte Carlo mean 5.1020 std 0.9894
+   s = 3.0: linearised mean 5.0000 std 3.0000 | Monte Carlo mean 5.9964 std 2.6395
+2) one EKF update vs the exact posterior (prior N((3,4), diag(4,1)), one range y = 7, R = 0.01)
+   H = [0.6, 0.8], S = 2.0900, K = [1.1483, 0.3828]
+   EKF mean [5.2967, 4.7656] (range 7.1250), covariance [[1.244, -0.9187], [-0.9187, 0.6938]]
+   IEKF mean [5.3566, 4.4943] (range 6.9923) after 16 relinearisations
+   grid posterior: MAP (5.36, 4.49), mean [5.0397, 4.6168], covariance [[1.1463, -1.013], [-1.013, 1.0354]]
+3) tracking with two range beacons at (-10, 0) and (10, 0): 500 Monte Carlo runs x 40 steps
+   (state dimension 4: a consistent filter has mean NEES 4; P(NEES > 9.488) = 5%)
+   good start: true prior
+      mean NEES 4.16 (k = 1: 5.84, k = 40: 3.99), share > 9.488 6.0%, final error median 0.054, claimed std 0.067
+   start y = 1, P0 y-var 16, EKF
+      mean NEES 34.59 (k = 1: 490.24, k = 40: 4.04), share > 9.488 42.6%, final error median 0.054, claimed std 0.067
+   start y = 1, P0 y-var 16, IEKF
+      mean NEES 3.96 (k = 1: 3.96, k = 40: 3.99), share > 9.488 4.9%, final error median 0.054, claimed std 0.067
+   mirror start y = -6, EKF
+      mean NEES 82490.76 (k = 1: 14209.39, k = 40: 111129.89), share > 9.488 100.0%, final error median 11.800, claimed std 0.067
+   mirror start y = -6, IEKF
+      mean NEES 82428.81 (k = 1: 14048.76, k = 40: 111140.76), share > 9.488 100.0%, final error median 11.799, claimed std 0.067
+```
+
+### 第1部分：切线丢掉了什么
+
+位于原点的传感器测量一个点的距离 $\lVert p\rVert$。这个点的位置服从均值为 $(3,4)$、协方差为 $s^2I$ 的高斯分布。均值处的距离恰好是 5。对任何 $s$，线性化给出的都是均值 5.0000、标准差 $s$。用 400,000 个蒙特卡洛样本：
+
+| s | 线性化均值 / 标准差 | 蒙特卡洛均值 / 标准差 |
+|---|---|---|
+| 0.1 | 5.0000 / 0.1000 | 5.0011 / 0.1000 |
+| 1.0 | 5.0000 / 1.0000 | 5.1020 / 0.9894 |
+| 3.0 | 5.0000 / 3.0000 | 5.9964 / 2.6395 |
+
+散布相对距离很小时（s = 0.1），切线近似非常好。散布变大后，真实的平均距离升到 5 以上，而线性化给出的散布偏大（s = 3 时为 3.0000，真实值 2.6395）。原因是曲率：均值侧面的点比切线预测的更远。我们自己的二阶计算使用 Särkkä 的二次近似和距离函数的 Hessian 矩阵。它预测偏移约为 $s^2/10$，即 s = 1 时为 5.1，s = 3 时为 5.9（见练习2）。EKF 忽略了这个偏移。
+
+### 第2部分：一次校正与真值对比
+
+现在取先验均值 $(3,4)$、协方差 $\mathrm{diag}(4,1)$，一个距离测量 $y=7$，测量方差 $R=0.01$。测量表明这个点位于半径为 7 的细圆环上。EKF 在 $(3,4)$ 处线性化：$H=[0.6, 0.8]$，$S=2.0900$，$K=[1.1483, 0.3828]$。更新后的均值为 $[5.2967, 4.7656]$。但这个点的距离是 7.1250，落在圆环外，与读数 7 相差 1.25 个测量标准差。直线式的更新冲过了曲线。
+
+IEKF 重新线性化 16 次，到达 $[5.3566, 4.4943]$，距离为 6.9923。为了核对，程序在间距 0.01 的 1101 × 1101 网格上计算精确后验。网格上的 MAP 点是 $(5.36, 4.49)$，在网格分辨率内与 IEKF 一致，正如 Barfoot 的结论所预言。精确的后验均值是 $[5.0397, 4.6168]$，与两者都不同。真实后验是沿圆环弯曲的“香蕉”形。它的协方差 $[[1.1463, -1.013], [-1.013, 1.0354]]$ 与 EKF 的 $[[1.244, -0.9187], [-0.9187, 0.6938]]$ 不同，最明显的是第二个方差更大。
+
+### 第3部分：两个信标，三种起点
+
+一个目标在二维平面上近似匀速运动，状态为（x，y，x 方向速度，y 方向速度）。位于 $(-10,0)$ 和 $(10,0)$ 的两个信标测量它的距离，噪声标准差为 0.1。过程噪声极小（$q=10^{-5}$）。真值从 $(-8,6)$ 附近出发，速度为 $(0.4,0)$，所以目标在高度约 6 处从信标上方经过。我们做 500 次蒙特卡洛运行，每次 40 步。状态维数为 4，所以一致的滤波器平均 NEES（归一化估计误差平方，定义见 `kalman-filter`）接近 4，约 5% 的值超过 9.488。这个门限是我们自己算的：自由度为 4 时，超过 $c$ 的概率是 $e^{-c/2}(1+c/2)$，在 $c=9.488$ 时等于 0.05。
+
+| 滤波器起点 | 平均 NEES | k = 1 时 NEES | k = 40 时 NEES | 超过 9.488 的比例 | 最终误差（中位数） | 自报标准差（中位数） |
+|---|---|---|---|---|---|---|
+| 真实先验，EKF | 4.16 | 5.84 | 3.99 | 6.0% | 0.054 | 0.067 |
+| y = 1，y 方差 16，EKF | 34.59 | 490.24 | 4.04 | 42.6% | 0.054 | 0.067 |
+| 同一起点，IEKF（10 次迭代） | 3.96 | 3.96 | 3.99 | 4.9% | 0.054 | 0.067 |
+| 镜像起点 y = −6，EKF | 82490.76 | 14209.39 | 111129.89 | 100.0% | 11.800 | 0.067 |
+| 镜像起点 y = −6，IEKF | 82428.81 | 14048.76 | 111140.76 | 100.0% | 11.799 | 0.067 |
+
+**好的起点。** 从真实先验出发，EKF 接近一致：平均 NEES 4.16，第一步略微过度自信（5.84，目标为 4）。
+
+**错误但诚实的起点。** 滤波器起点低了 5 个单位（y = 1），但它诚实地给出了 16 的 y 方差。最初几次校正在不好的点上线性化，滤波器变得严重过度自信：$k=1$ 时平均 NEES 为 490.24。到 $k=40$ 它恢复了（4.04），最终误差与好的起点相同。IEKF 在不断改进的估计处重新线性化，从第一步起就消除了这个问题（3.96）。
+
+**镜像起点。** 两个距离无法区分一个点和它关于两信标连线的镜像：两者给出相同的距离。从真值的镜像 $y=-6$ 出发，EKF 和 IEKF 都锁定在镜像轨迹上。它们的最终误差约为 11.8，自报的标准差却只有 0.067。这不是线性化的失败，迭代也无济于事。真实后验有两个峰，而一个高斯分布只能容纳一个。这属于测量映射不是一一对应的情形。Welch 和 Bishop 警告，此时滤波器会很快发散，并称这种情况下过程是不可观测的。[非一一对应][welch]
+
+<h2 id="limitations">切线何时误导人</h2>
+
+本节汇总 EKF 已知的弱点以及应对办法。
+
+**没有保证。** Barfoot 明确指出，不能保证 EKF 在一般非线性系统上表现合格。主要问题是它在估计处线性化，而不是在真实状态处。它可能剧烈发散，或者更常见的是有偏、不一致，或两者兼有。[没有保证][barfoot] 第3部分的第二行展示了不一致的情形。Särkkä 的单摆例子中，EKF 的角度 RMSE 为 0.12，而测量噪声标准差为 0.32，说明它也能表现很好；两者都只是单个例子。[单摆例子][sarkka]
+
+**强非线性与非高斯噪声。** Särkkä 列出了缺点。非线性很强时 EKF 会失败。它只允许高斯噪声，所以无法处理离散取值的变量或强非高斯模型。它要求模型可微。它的雅可比矩阵可能无法计算，或者编程和调试时容易出错。[优点与缺点][sarkka] 雅可比矩阵写错不会报错，只会让滤波器变差。我们自己的建议（并非出自这些来源）是用[有限差分](/zh/wiki/finite-differences/)核对它。
+
+**一个高斯，一个假设。** 高斯分布只有一个峰。对称的布局（如第3部分的镜像起点）或有歧义的路标，会产生多峰的后验。这时 EKF、IEKF 或任何其他单高斯滤波器都不够。需要能打破平局的信息，例如更好的先验或另一个传感器，或者能表示多个峰的方法，例如 `particle-filter`（粒子滤波）。Labbe 的路标演示显示了一个相关现象：只有两个路标时，经过它们之后估计会发散；只有一个时结果非常差。[路标更少][labbe]
+
+**角度会回绕。** 方位角测得 1°、预测为 359° 时，直接相减得到的新息是 −358°，而真实差值是 2°。Labbe 强调，方位角残差需要专门写代码来正确计算差值。[角度回绕][labbe] 常见的做法是把新息回绕到一整圈之内，例如 −180° 到 180° 的区间；这个区间是我们举的例子，不是 Labbe 给的。 忘了这一点，更新会在毫无警告的情况下被破坏。
+
+**不一致是高斯滤波器的通病。** Särkkä 提醒，EKF 和 sigma 点滤波器都可能报告与真实误差不符的误差估计。他还说更复杂的滤波器并不保证更好。[实用建议][sarkka] Labbe 在一个三次函数的例子中展示了 EKF 变换后的均值明显不准，而 UKF 的没有这个问题。[UKF对比][labbe] 那只是一个例子，不是排名。
+
+**例子只是玩具。** 信标、噪声水平和起点都是为了让每种效应清晰可见而选的。例如 NEES 490.24 只属于这个设置，不能推广。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及近似了什么、两道手算题、一个关于迭代的反例，以及方法选择。
+
+1. EKF 用 $f(m)$ 推进均值，用 $h(m_k^-)$ 计算新息，却用雅可比矩阵推进协方差。为什么不对均值也用 $F_km$ 和 $H_km_k^-$？还有什么仍是近似的？
+
+   <strong>答案：</strong>$f(m)$ 和 $h(m_k^-)$ 是在估计处对模型的精确求值。$F_km$ 和 $H_km_k^-$ 会给均值增加线性化误差（Labbe；Barfoot 把这列为与线性滤波器的不同之处）。非线性映射下的协方差没有精确的闭式解，所以用雅可比矩阵近似。仍是近似的有：(i) $f(m)$ 一般不等于 $f(x)$ 的均值；在第1部分 s = 1 时，真实平均距离是 5.1020，而不是 5.0000。(ii) 高斯形状本身，即 Welch 和 Bishop 说的“根本缺陷”。(iii) 斜率取在估计处，而不是真值处（Barfoot）。
+
+2. (a) 手算验证第2部分的校正：先验 $\mathcal N((3,4),\mathrm{diag}(4,1))$，$y=7$，$R=0.01$，传感器在原点。(b) 对 $x\sim\mathcal N((3,4),s^2I)$ 用二阶近似估计平均距离，并与蒙特卡洛值 5.1020（s = 1）和 5.9964（s = 3）比较。
+
+   <strong>答案：</strong>(a) $\lVert m\rVert=5$，所以 $H=m^\top/\lVert m\rVert=[0.6,0.8]$。$S=0.36\times4+0.64\times1+0.01=2.09$。$PH^\top=[2.4,0.8]$，所以 $K=[2.4,0.8]/2.09=[1.1483,0.3828]$。新息为 $7-5=2$，所以 $m=(3+2.2967,\,4+0.7656)=(5.2967,4.7656)$。对 $P=P^--KSK^\top$：$P_{11}=4-5.76/2.09=1.2440$，$P_{12}=-1.92/2.09=-0.9187$，$P_{22}=1-0.64/2.09=0.6938$。检验：新均值的距离是 7.1250 而不是 7；直线式更新冲出了圆环。(b) 这是我们自己的计算。$\lVert x\rVert$ 在 $m$ 处的 Hessian 矩阵是 $(I-uu^\top)/\lVert m\rVert$，其中 $u=m/\lVert m\rVert$。它的迹乘以 $s^2$ 再除以 2，得到 $s^2(2-1)/(2\times5)=s^2/10$。所以二阶均值约为 $5+s^2/10$：s = 1 时为 5.1（蒙特卡洛 5.1020），s = 3 时为 5.9（蒙特卡洛 5.9964）。二阶项抓住了大部分偏移；一阶的 EKF 在两种情形下都给出 5。
+
+3. “EKF 出问题时，迭代更新就能修好。”从第3部分各举一个迭代能修好和不能修好的例子，并解释两者的区别。
+
+   <strong>答案：</strong>能修好：从 y = 1 出发、先验宽而诚实的情形。EKF 的平均 NEES 为 34.59（$k=1$ 时 490.24，42.6% 超过 9.488）；IEKF 为 3.96，超限 4.9%。问题出在线性化点不好，在不断改进的估计处重新线性化就消除了它。修不好：镜像起点。两个距离信标对一个点和它的镜像给出相同的距离，所以后验有两个峰。IEKF 只能找到局部 MAP 点（Barfoot），这里是错误的那个峰：最终误差 11.799，而自报标准差只有 0.067。任何单高斯滤波器在这里都会失败。它需要能排除镜像的先验、打破对称的传感器，或者粒子滤波这样能表示多峰的表示方式。
+
+4. 为下列每种情形选择方法并说明理由。(a) 轻度非线性的车辆模型，噪声高斯，有解析雅可比矩阵。(b) 雅可比矩阵无法得到或推导起来极易出错的模型。(c) 必须同时保留几个不同位置假设的机器人，例如在对称的建筑里。(d) 方位角会穿过 ±180° 的距离–方位传感器。
+
+   <strong>答案：</strong>(a) 按 Särkkä 的建议先用 EKF，并在仿真中用 NEES 检查一致性；如果测量的非线性很强，再试 IEKF。(b) sigma 点（无迹）滤波器，它只需要 $f$ 和 $h$（Labbe；Barfoot），或者（我们自己的建议）用数值方法核对过的雅可比矩阵。(c) 高斯滤波器无法容纳多个峰（第3部分）；按 Särkkä 在高斯近似失效时的建议，使用 `particle-filter` 或其他多峰方法。(d) EKF 可以用，但方位角新息必须回绕到一整圈之内（Labbe 的 1° 对 359° 例子）。否则一个很小的真实新息会显示为接近 ±360°，破坏更新。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节按 Barfoot 的叙述介绍 EKF 的起源，并推荐延伸阅读。
+
+据 Barfoot 叙述，卡尔曼 1960 年的论文发表后不久，NASA 艾姆斯研究中心的 Stanley F. Schmidt 及其团队把这个滤波器改造用于航天器导航。他们把它推广到非线性的运动和观测模型，在当前最佳估计处线性化，并把它改写成分开的预测步和校正步。Barfoot 说，EKF 成为阿波罗计划中估计航天器轨道的关键工具。[历史][barfoot] 他引用 McGee 和 Schmidt（1985）作为这段历史的出处；我们没有读那篇论文，所以这些说法都是他的。
+
+Barfoot 还说，EKF 有时被称为 Schmidt–Kalman 滤波器。这个名字后来不再使用，因为它与 Schmidt 后来针对不可观测偏差提出的方法相混淆。他还提到 Schmidt 在平方根形式上的工作，并说 Schmidt 的推广启发了 Charlotte Striebel 走向 Rauch–Tung–Striebel 平滑器的工作。[Schmidt–Kalman名称][barfoot] “扩展”一词就是指把卡尔曼滤波推广到非线性系统。[脚注5][barfoot]
+
+关于如何选择，Särkkä 的总结很清楚。在高斯近似中，先用 EKF 及其平滑器，它们已经使用了半个多世纪。EKF 不行时，改用 sigma 点方法。如果要求理论上的精确性，或者高斯近似失效，就用粒子方法。[选择滤波器][sarkka] 他的第5章推导了 EKF 及其变体。Barfoot 的 4.2 节从机器人学角度讲 EKF、IEKF 和 sigma 点方法。[第5章][sarkka] [4.2节][barfoot] Welch 和 Bishop 给出了一个简短而完整的推导。[第2节][welch] Labbe 的开放书籍有一章动手实践，包括雷达例子和用路标做的机器人定位。[第11章][labbe] EKF 广泛用于 `localization`（机器人定位）、`slam`（同时定位与地图构建）和 `sensor-fusion`（传感器融合），它们是单独的主题。
+
+[sarkka]: https://users.aalto.fi/~ssarkka/pub/cup_book_online_20131111.pdf
+[barfoot]: http://asrl.utias.utoronto.ca/~tdb/bib/barfoot_ser17.pdf
+[welch]: https://www.cs.unc.edu/techreports/95-041.pdf
+[labbe]: https://github.com/rlabbe/Kalman-and-Bayesian-Filters-in-Python/tree/04b2bea8

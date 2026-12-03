@@ -1,0 +1,351 @@
+---
+{"topic": "slam", "locale": "zh", "title": "SLAM：一边建图，一边在图上找到自己", "description": "理解未知环境中的机器人为何必须同时估计自己的轨迹和地图，写出联合后验及其滤波解法，把SLAM改写为位姿图上的稀疏最小二乘，并在合成地图上观察一次正确回环与一次错误回环的影响。", "kind": "concept", "level": "advanced", "sources": ["durrant-whyte-bailey-slam-part1-2006-scoped-016", "cadena-past-present-future-slam-2016-scoped-016", "grisetti-graph-slam-tutorial-2010-scoped-016"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Gemini-app style edits logged in gemini-edits-016a.json were applied to the opening sections before this check; research was done by a separate research subagent (facts.md) and the prose by a writer subagent. I ran example.py with the pinned interpreter (numpy 1.26.4) and diffed it against example.stdout.txt (identical), confirmed the python block in en.mdx and zh.mdx is byte-identical to example.py and the printed-output block matches the stdout, and matched every quoted number (end pose, 0.3676/0.2529/0.4042 m, rank 60 of 63, cost sequence 58.534/1.408/1.250, 0.1088/0.2064/0.3537 m, 44285.8/95824.5/6850.8, 3.7813 m, edge (10, 0) = 817.8). I re-derived the 1-D pose-graph exercise (x1 = 0.9333, x2 = 1.8667, residuals ±0.0667), the rank-60 gauge argument and the equation readings. I downloaded and re-read with pdftotext the Durrant-Whyte and Bailey preprint (abstract, §I 'solved at a theoretical and conceptual level', §II history incl. 1986 conference, Smith-Self-Cheeseman, 1995 ISRR survey, footnote 1 CML, footnote 2 linear-Gaussian, the four EKF-SLAM issues, FastSLAM), Cadena et al. arXiv v4 (§I: reset, infinite corridor, VIN as reduced SLAM, '< 10cm' largely solved, highly dynamic environments listed among settings where current algorithms fail; §II eqs. 2-4 incl. the k = 0 prior term, Kalman vs MAP, Laplace/Huber/Tukey, 'more accurate and efficient' with the MSCKF caveat, Lu and Milios 'seminal'; §III wrong loop closures and residual-based back-ends; §VII local minima and strong duality) and the Grisetti et al. preprint (Lu and Milios 1997, most likely topology, occupancy-grid figure caption). I did not re-read Grisetti's Gauss-Newton derivation line by line beyond facts.md, nor any original paper the sources cite (Smith-Self-Cheeseman, Lu-Milios, SLAM libraries). I compared zh and en section by section and checked data.json IDs against src/data/catalogue.txt and the quiz answer. The Gemini edits changed wording only; none changed a fact, hedge or attribution, and none needed reverting. The cost rise after the first Gauss-Newton step on the false loop closure is labelled as our own observation.", "reviewRecord": "slam"}
+---
+<h2 id="intuition">两个必须一起求解的未知量</h2>
+
+同时定位与地图构建（SLAM）是指机器人在未知环境中一边构建地图，一边推算自己在这张地图上的位置。一开始地图和机器人的轨迹都不知道，所以两者要一起估计。典型例子是机器人在楼里绕一圈：当它再次认出出发点时，就能纠正一路积累的位置偏差（漂移）。
+
+Durrant-Whyte 和 Bailey 把问题说得很直白。机器人从未知环境中的未知位置出发。它能否一步步建立一张一致的地图，同时确定自己在图中的位置？[SLAM 问题][dwb]
+
+Cadena 等人给出类似的定义。SLAM 估计一台自带传感器的机器人的状态，同时构建环境的模型，也就是地图。状态通常就是位姿，即位置和朝向。它也可以包括速度、传感器偏差和标定参数。[定义][cadena]
+
+为什么要建地图？Cadena 等人给出两个理由。第一，其他任务需要它，例如路径规划或可视化。第二，地图能约束机器人自身的误差。航位推算是把测得的运动一步步累加起来，它的误差会不断增长。当机器人回到已经建过图的地方时，就能把误差“重置”。认出自己回到了旧地，叫作回环（回环闭合）。[为什么需要地图][cadena]
+
+没有回环，SLAM 就退化为里程计：只用机器人自身的传感器（如轮式编码器或相机）估计运动，不记得去过哪里。Cadena 等人指出，里程计眼中的世界是一条永不回头的“无限长走廊”。回环揭示出这条走廊其实是一个环。按他们的说法，视觉惯性导航（用相机和运动传感器跟踪运动）是关闭了地点识别的简化 SLAM 系统。[里程计与回环][cadena]
+
+为什么不能先建图再定位，或者反过来？每个路标都是相对于机器人看到它时“自以为”的位置标在地图上的。于是同一处位置和朝向误差会带入每个路标的估计，路标误差彼此相关：它们往往一起出错。即使路标的绝对位置不确定，它们之间的相对位置也可以知道得很准。把位姿和地图当成两个独立问题，就丢掉了这些相关性，得到不一致、过度自信的结果。[路标误差相关][dwb]
+
+本文先建立概率问题，概述两种经典滤波解法，再解释现代 SLAM 如何写成图上的大规模最小二乘问题。然后运行一个小型位姿图（由测得的运动连接起来的一串机器人位姿），加入一次正确回环和一次错误回环。本文建立在 `state-estimation`（贝叶斯滤波器）之上，滤波器的细节留给 `extended-kalman-filter` 和 `particle-filter`。`localization` 假设地图已知，`occupancy-maps` 假设位姿已知；SLAM 两个假设都不要。有用的背景知识：[因子图](/zh/wiki/factor-graphs/)、[最大后验估计](/zh/wiki/map-estimation/)和[刚体变换](/zh/wiki/rigid-transformations/)。
+
+<h2 id="theory">从联合后验到稀疏最小二乘</h2>
+
+本节把 SLAM 写成概率问题，解释相关性为何有用，概述两种滤波解法，再推导大多数现代系统使用的基于图的形式。
+
+### 联合后验
+
+Durrant-Whyte 和 Bailey 使用下列符号。$x_k$ 是机器人在时刻 $k$ 的位姿。$u_k$ 是把它带到那里的控制或里程计输入。$m$ 是地图，即一组路标位置 $m_i$。$z_k$ 是时刻 $k$ 的观测。带范围的大写字母，如 $Z_{0:k}$ 和 $U_{0:k}$，表示完整历史。目标是联合后验：[问题表述][dwb]
+
+$$P(x_k, m \mid Z_{0:k}, U_{0:k}, x_0)$$
+
+换句话说：已知到目前为止的所有观测、所有控制和起始位姿，当前位姿与地图的每种组合各有多大概率？
+
+它由两个模型提供输入。观测模型 $P(z_k\mid x_k,m)$ 描述机器人在地图 $m$ 中、位于位姿 $x_k$ 时应当看到什么。假设在位姿和地图已知时，各次观测相互独立。运动模型 $P(x_k\mid x_{k-1},u_k)$ 是马尔可夫的：新位姿只取决于上一个位姿和控制。有了这两个模型，后验分两步更新，即时间更新和测量更新。[式 1–5][dwb]
+
+$$P(x_k, m \mid Z_{0:k-1}, U_{0:k}, x_0)=\int P(x_k\mid x_{k-1},u_k)\,P(x_{k-1}, m \mid Z_{0:k-1}, U_{0:k-1}, x_0)\,dx_{k-1}$$
+
+$$P(x_k, m \mid Z_{0:k}, U_{0:k}, x_0)=\frac{P(z_k\mid x_k,m)\,P(x_k, m \mid Z_{0:k-1}, U_{0:k}, x_0)}{P(z_k\mid Z_{0:k-1},U_{0:k})}$$
+
+换句话说：第一行用运动模型把信念向前推，对旧位姿取平均；第二行按每对“位姿—地图”解释新观测的程度重新加权，分母让总和为一。这就是 `state-estimation` 中的贝叶斯滤波器，只是状态里加上了地图。地图不会动，所以时间更新时原样带过去。
+
+两个较容易的问题是它的特例。单纯建图求 $P(m\mid X_{0:k},Z_{0:k},U_{0:k})$，整条轨迹已知。单纯定位求 $P(x_k\mid Z_{0:k},U_{0:k},m)$，路标已知。[建图与定位][dwb]
+
+### 相关性为什么有帮助
+
+Durrant-Whyte 和 Bailey 强调，联合后验不能拆成“位姿部分”乘以“地图部分”。这样拆会得到不一致的估计。[不可分解][dwb] 他们的关键洞见更进一步。随着观测积累，路标之间的相关性单调增强。所以，即使机器人的绝对位置不确定，它对*相对*地图的认识也永远不会变差。他们把路标想象成由弹簧连接，每次观测都让弹簧变硬。一个路标被再次观测时，弹簧会把它的邻居一起拉动。一条脚注补充说，这一结果只在线性高斯情形下得到了证明。[弹簧网络与脚注 2][dwb]
+
+### 两种滤波解法概述
+
+EKF-SLAM（扩展卡尔曼滤波 SLAM）把运动写成 $x_k=f(x_{k-1},u_k)+w_k$，把观测写成 $z_k=h(x_k,m)+v_k$，噪声为零均值高斯。然后在一个包含位姿和所有路标的大状态向量上运行扩展卡尔曼滤波。[EKF-SLAM][dwb] Durrant-Whyte 和 Bailey 列出四个问题。地图的整体不确定性稳步缩小，但每个路标的方差停在一个下限，这个下限由机器人的初始不确定性决定。若直接实现，计算量随路标数量的平方增长。观测一旦匹配到错误的路标，滤波器就很脆弱，在回环时尤其如此。线性化还会让它变得不一致，有时相当严重。收敛性和一致性只在线性情形下有保证。[四个问题][dwb] 滤波器本身属于 `extended-kalman-filter`。
+
+FastSLAM 由 Montemerlo 等人提出（据 Durrant-Whyte 和 Bailey 的介绍），走的是另一条路。它估计整条轨迹 $X_{0:k}$ 而不只是当前位姿，并把后验拆开：[拉奥–布莱克韦尔化分解，式 12][dwb]
+
+$$P(X_{0:k}, m \mid Z_{0:k}, U_{0:k}, x_0)=P(m\mid X_{0:k}, Z_{0:k})\,P(X_{0:k}\mid Z_{0:k}, U_{0:k}, x_0)$$
+
+换句话说：一条路径和一张地图的概率，等于*给定*路径时地图的概率，乘以路径本身的概率。路径一旦固定，路标就不再共享位姿误差，于是彼此独立。粒子滤波对路径采样；每个粒子为每个路标保存一个小高斯分布，而不是一个巨大的联合协方差。这把平方代价变成了线性代价。FastSLAM 1.0 从运动模型中提议新位姿。FastSLAM 2.0 还利用当前观测，这在局部意义上是最优的。两者最终都会退化，因为重采样会抹掉地图所依赖的过去位姿的多样性。[FastSLAM 1.0 与 2.0][dwb] 粒子滤波本身属于 `particle-filter`。
+
+### 作为最大后验估计的 SLAM
+
+Cadena 等人称最大后验（MAP）估计为 SLAM 事实上的标准表述。MAP 指选出概率最大的那一组变量值。他们把它追溯到 Lu 和 Milios，随后是 Gutmann 和 Konolige，并指出它常用因子图来表达。[MAP 表述][cadena] 把所有未知量放进 $\mathcal{X}$：位姿、路标，可能还有标定参数。每个测量 $z_k$ 建模为 $h_k(\mathcal{X}_k)+\epsilon_k$。这里 $h_k$ 是变量中一个小子集 $\mathcal{X}_k$ 的已知函数，$\epsilon_k$ 是高斯噪声，信息矩阵为 $\Omega_k$，即其协方差的逆。于是 MAP 变成非线性最小二乘：[式 1–4][cadena]
+
+$$\mathcal{X}^\star=\arg\min_{\mathcal{X}}\sum_{k=0}^{m}\lVert h_k(\mathcal{X}_k)-z_k\rVert^2_{\Omega_k},\qquad \lVert e\rVert^2_{\Omega}=e^\top\Omega e$$
+
+换句话说：选出一组变量，让每个预测测量尽量接近真实测量，每个平方偏差按我们对该测量的信任程度加权。在这个求和里，$m$ 只是测量的个数，不是地图。$k=0$ 这一项对应先验。没有先验项时，问题退化为最大似然。
+
+Cadena 等人还有几点说明。卡尔曼滤波与 MAP 在线性高斯情形下给出相同的估计，一般情况下则不同。MAP 无需区别对待运动和观测，两者都只是因子。其他噪声模型会改变代价：拉普拉斯噪声给出绝对值（$\ell_1$）代价，Huber、Tukey 等鲁棒损失用来抵抗离群值。[卡尔曼与 MAP；鲁棒代价][cadena] 同一表述有很多名字：因子图优化、图 SLAM、完整平滑，或平滑与建图（SAM）。当变量只有位姿、每个因子连接两个位姿时，就叫位姿图优化。[名称][cadena]
+
+Cadena 等人说，已有研究表明 MAP 估计比最初的非线性滤波方法更准确、更高效。他们也加了限定：基于 EKF 的系统（如 MSCKF）同样能达到最先进水平，尤其当线性化点准确时。[MAP 与滤波][cadena]
+
+### 位姿图与高斯–牛顿法
+
+Grisetti 等人具体描述了基于图的 SLAM。每个节点是一个机器人位姿。每条边是两个位姿之间的空间约束。它要么来自相邻位姿之间的里程计，要么来自对同一区域两次观测的对齐。边 $\langle i,j\rangle$ 带有测得的相对位姿 $z_{ij}$ 及其信息矩阵 $\Omega_{ij}$。它的误差 $e_{ij}=z_{ij}-\hat z_{ij}(x_i,x_j)$ 比较测量值与当前猜测所隐含的相对位姿。[基于图的 SLAM，式 2–5][grisetti] 高斯–牛顿法反复在当前猜测处把每个 $e_{ij}$ 线性化，再解一个线性方程组，从而最小化总误差：[高斯–牛顿法，式 6–16][grisetti]
+
+$$F(x)=\sum_{\langle i,j\rangle\in\mathcal{C}} e_{ij}^\top\Omega_{ij}e_{ij},\qquad H\,\Delta x^\star=-b,\quad H=\sum J_{ij}^\top\Omega_{ij}J_{ij},\quad b=\sum J_{ij}^\top\Omega_{ij}e_{ij}$$
+
+换句话说：$F$ 把约束对集合 $\mathcal{C}$ 上的加权平方误差加起来；每一步用各边的雅可比矩阵 $J_{ij}$（位姿移动时误差如何变化）构造矩阵 $H$ 和向量 $b$，解出修正量 $\Delta x^\star$，再加到位姿上。
+
+三个事实让这一方法切实可行。第一，$H$ 是稀疏的。一条边只填充它所连接的两个位姿对应的块，所以非零块的数目是约束数的两倍加上节点数。于是可以用稀疏乔列斯基分解快速求解。[稀疏性][grisetti] Cadena 等人称，这种由图的拓扑决定的稀疏性，是现代快速、增量求解器背后的关键洞见。[稀疏求解器][cadena]
+
+第二，每条边的误差只取决于*相对*位姿。把整张图整体平移或旋转，不会改变任何误差，所以方程组是欠定的。这叫规范自由度。通常的做法是固定一个节点，例如在 $H$ 中它对应的块上加单位矩阵。[规范自由度，算法 1][grisetti]
+
+第三，角度会绕回，所以位姿并不处在普通的欧氏空间里。Grisetti 等人在局部欧氏参数化中计算每次增量，再用一种特殊的“box-plus”算子施加到位姿上。在二维中，每次更新后把角度归一化就够了。[流形，式 20–27][grisetti]
+
+Grisetti 等人还区分两类 SLAM。滤波，即在线 SLAM，只估计当前位姿和地图。平滑，即完整 SLAM，用全部测量估计整条轨迹，通常通过最小二乘。[在线与完整 SLAM][grisetti]
+
+### 前端与后端
+
+SLAM 系统分为两半。前端把原始传感器数据变成约束。它提取特征，判断哪个测量属于哪个路标或地点（数据关联），检测回环，并提供初始猜测。后端在这些约束上运行上面的优化，还可以把结果反馈给回环检测。[前端与后端][cadena] Grisetti 等人把数据关联限定在图最可能的结构上，交给前端处理，并假设它已给定且正确。[数据关联][grisetti]
+
+<h2 id="implementation">一个方形回路：一次正确回环，一次错误回环</h2>
+
+本节运行一个很小的位姿图 SLAM，展示漂移、回环的作用、规范自由度，以及错误回环的后果。程序是原创的合成示例，只用 numpy，随机种子为 `default_rng(16)`。机器人沿 5 m × 5 m 的正方形逆时针行驶，每步 1 m，在每个角转 90°。共 20 步、21 个位姿，第 20 个位姿回到第 0 个位姿。里程计等于真实运动加高斯噪声：每轴 0.05 m，航向 0.02 rad。每条边使用相应的信息矩阵。高斯–牛顿法使用解析雅可比矩阵，并与有限差分核对过。第一个位姿通过在其块上加单位矩阵来锚定，线性方程组用一段手写的乔列斯基求解程序求解。所有数值都是玩具参数。
+
+```python
+import numpy as np
+
+# Synthetic 2-D pose-graph SLAM solved by Gauss-Newton (original toy, not real data).
+# Pose = (x, y, theta). Edge (i, j, z_ij) says: pose j seen from pose i is z_ij.
+
+
+def wrap(a):
+    return (a + np.pi) % (2.0 * np.pi) - np.pi
+
+
+def rot(t):
+    c, s = np.cos(t), np.sin(t)
+    return np.array([[c, -s], [s, c]])
+
+
+def compose(a, b):
+    p = a[:2] + rot(a[2]) @ b[:2]
+    return np.array([p[0], p[1], wrap(a[2] + b[2])])
+
+
+def relative(a, b):
+    p = rot(a[2]).T @ (b[:2] - a[:2])
+    return np.array([p[0], p[1], wrap(b[2] - a[2])])
+
+
+def edge_error(xi, xj, z):
+    return relative(z, relative(xi, xj))
+
+
+def edge_jacobians(xi, xj, z):
+    ri, rz = rot(xi[2]), rot(z[2])
+    dri = np.array([[-np.sin(xi[2]), np.cos(xi[2])], [-np.cos(xi[2]), -np.sin(xi[2])]])
+    dt = xj[:2] - xi[:2]
+    A = np.zeros((3, 3))
+    B = np.zeros((3, 3))
+    A[:2, :2] = -rz.T @ ri.T
+    A[:2, 2] = rz.T @ dri @ dt
+    A[2, 2] = -1.0
+    B[:2, :2] = rz.T @ ri.T
+    B[2, 2] = 1.0
+    return A, B
+
+
+def chol_solve(H, rhs):
+    L = np.linalg.cholesky(H)
+    m = len(rhs)
+    y = np.zeros(m)
+    for k in range(m):
+        y[k] = (rhs[k] - L[k, :k] @ y[:k]) / L[k, k]
+    sol = np.zeros(m)
+    for k in range(m - 1, -1, -1):
+        sol[k] = (y[k] - L[k + 1:, k] @ sol[k + 1:]) / L[k, k]
+    return sol
+
+
+def cost(x, edges, omega):
+    return sum(float(e @ omega @ e) for e in (edge_error(x[i], x[j], z) for i, j, z in edges))
+
+
+def gauss_newton(x0, edges, omega, iters=10, anchor=True):
+    x = x0.copy()
+    n = len(x)
+    history = [cost(x, edges, omega)]
+    for _ in range(iters):
+        H = np.zeros((3 * n, 3 * n))
+        b = np.zeros(3 * n)
+        for i, j, z in edges:
+            e = edge_error(x[i], x[j], z)
+            A, B = edge_jacobians(x[i], x[j], z)
+            si, sj = slice(3 * i, 3 * i + 3), slice(3 * j, 3 * j + 3)
+            H[si, si] += A.T @ omega @ A
+            H[si, sj] += A.T @ omega @ B
+            H[sj, si] += B.T @ omega @ A
+            H[sj, sj] += B.T @ omega @ B
+            b[si] += A.T @ omega @ e
+            b[sj] += B.T @ omega @ e
+        rank_free = np.linalg.matrix_rank(H)
+        if anchor:
+            H[:3, :3] += np.eye(3)
+        dx = chol_solve(H, -b)
+        x = x + dx.reshape(n, 3)
+        x[:, 2] = wrap(x[:, 2])
+        history.append(cost(x, edges, omega))
+        if np.max(np.abs(dx)) < 1e-10:
+            break
+    return x, history, rank_free
+
+
+def pos_rmse(x, truth):
+    return float(np.sqrt(np.mean(np.sum((x[:, :2] - truth[:, :2]) ** 2, axis=1))))
+
+
+# ground truth: a 5 m x 5 m square driven counter-clockwise, 1 m per step, 20 steps
+moves = []
+for side in range(4):
+    for step in range(5):
+        turn = np.pi / 2 if step == 4 else 0.0
+        moves.append(np.array([1.0, 0.0, turn]))
+truth = [np.zeros(3)]
+for m in moves:
+    truth.append(compose(truth[-1], m))
+truth = np.array(truth)
+n = len(truth)
+
+rng = np.random.default_rng(16)
+sig_t, sig_r = 0.05, 0.02
+odom = [m + rng.normal(0.0, [sig_t, sig_t, sig_r]) for m in moves]
+omega = np.diag([1 / sig_t**2, 1 / sig_t**2, 1 / sig_r**2])
+
+dead = [truth[0].copy()]
+for z in odom:
+    dead.append(compose(dead[-1], z))
+dead = np.array(dead)
+
+print("== 1. dead reckoning (odometry only) ==")
+print(f"poses: {n}, odometry noise sigma: {sig_t} m, {sig_r} rad")
+print(f"true end pose: {np.round(truth[-1], 4) + 0.0}  (back at the start)")
+print(f"dead-reckoned end pose: {np.round(dead[-1], 4)}")
+print(f"end position error: {np.linalg.norm(dead[-1, :2] - truth[-1, :2]):.4f} m")
+print(f"position RMSE over all poses: {pos_rmse(dead, truth):.4f} m")
+err_dead = np.linalg.norm(dead[:, :2] - truth[:, :2], axis=1)
+print(f"largest error: pose {int(np.argmax(err_dead))}, {err_dead.max():.4f} m")
+
+# check analytic Jacobians against central differences
+i, j, z = 3, 4, odom[3]
+A, B = edge_jacobians(dead[i], dead[j], z)
+num = np.zeros((3, 6))
+h = 1e-6
+for k in range(6):
+    d = np.zeros(6)
+    d[k] = h
+    ep = edge_error(dead[i] + d[:3], dead[j] + d[3:], z)
+    em = edge_error(dead[i] - d[:3], dead[j] - d[3:], z)
+    num[:, k] = (ep - em) / (2 * h)
+print(f"Jacobian check, max |analytic - numeric| < 1e-6: {np.max(np.abs(np.hstack([A, B]) - num)) < 1e-6}")
+
+odom_edges = [(k, k + 1, odom[k]) for k in range(n - 1)]
+x_o, hist_o, rank_o = gauss_newton(dead, odom_edges, omega)
+print("\n== 2. optimise the odometry-only graph (a chain, no loop) ==")
+print(f"initial and final cost below 1e-12: {hist_o[0] < 1e-12 and hist_o[-1] < 1e-12}")
+print(f"max change from dead reckoning below 1e-9: {np.max(np.abs(x_o - dead)) < 1e-9}")
+print(f"rank of H without anchor: {rank_o} of {3 * n} (3 gauge directions)")
+
+z_loop = rng.normal(0.0, [sig_t, sig_t, sig_r])
+loop_edges = odom_edges + [(n - 1, 0, z_loop)]
+x_l, hist_l, rank_l = gauss_newton(dead, loop_edges, omega)
+print("\n== 3. add one loop closure: pose 20 re-observes pose 0 ==")
+print("Gauss-Newton cost per iteration: " + ", ".join(f"{c:.3f}" for c in hist_l))
+print(f"rank of H without anchor: {rank_l} of {3 * n}")
+print(f"end position error: {np.linalg.norm(x_l[-1, :2] - truth[-1, :2]):.4f} m")
+print(f"position RMSE over all poses: {pos_rmse(x_l, truth):.4f} m")
+k_worst = int(np.argmax(np.linalg.norm(x_l[:, :2] - truth[:, :2], axis=1)))
+print(f"largest remaining error at pose {k_worst}: "
+      f"{np.linalg.norm(x_l[k_worst, :2] - truth[k_worst, :2]):.4f} m")
+
+z_false = np.zeros(3)
+false_edges = loop_edges + [(10, 0, z_false)]
+x_f, hist_f, _ = gauss_newton(dead, false_edges, omega, iters=30)
+print("\n== 4. a false loop closure (perceptual aliasing): pose 10 claimed to equal pose 0 ==")
+print(f"true distance pose 10 to pose 0: {np.linalg.norm(truth[10, :2] - truth[0, :2]):.4f} m")
+print(f"cost: start {hist_f[0]:.1f}, after first step {hist_f[1]:.1f}, final {hist_f[-1]:.1f} "
+      f"(vs {hist_l[-1]:.3f} with the correct graph)")
+print(f"position RMSE over all poses: {pos_rmse(x_f, truth):.4f} m")
+res = [float(edge_error(x_f[a], x_f[b], zz) @ omega @ edge_error(x_f[a], x_f[b], zz)) for a, b, zz in false_edges]
+print(f"largest single-edge cost: edge {false_edges[int(np.argmax(res))][:2]} = {max(res):.1f}")
+```
+
+程序输出：
+
+```text
+== 1. dead reckoning (odometry only) ==
+poses: 21, odometry noise sigma: 0.05 m, 0.02 rad
+true end pose: [0. 0. 0.]  (back at the start)
+dead-reckoned end pose: [-0.082   0.3584 -0.0503]
+end position error: 0.3676 m
+position RMSE over all poses: 0.2529 m
+largest error: pose 15, 0.4042 m
+Jacobian check, max |analytic - numeric| < 1e-6: True
+
+== 2. optimise the odometry-only graph (a chain, no loop) ==
+initial and final cost below 1e-12: True
+max change from dead reckoning below 1e-9: True
+rank of H without anchor: 60 of 63 (3 gauge directions)
+
+== 3. add one loop closure: pose 20 re-observes pose 0 ==
+Gauss-Newton cost per iteration: 58.534, 1.408, 1.250, 1.250, 1.250, 1.250, 1.250
+rank of H without anchor: 60 of 63
+end position error: 0.1088 m
+position RMSE over all poses: 0.2064 m
+largest remaining error at pose 15: 0.3537 m
+
+== 4. a false loop closure (perceptual aliasing): pose 10 claimed to equal pose 0 ==
+true distance pose 10 to pose 0: 7.0711 m
+cost: start 44285.8, after first step 95824.5, final 6850.8 (vs 1.250 with the correct graph)
+position RMSE over all poses: 3.7813 m
+largest single-edge cost: edge (10, 0) = 817.8
+```
+
+**第 1 部分**展示漂移。对带噪声的里程计积分，终点落在 $(-0.082, 0.3584, -0.0503)$，而不是 $(0,0,0)$。终点位置偏差 0.3676 m，所有位姿的位置均方根误差（RMSE）为 0.2529 m，最差的是第 15 个位姿，偏差 0.4042 m。解析雅可比矩阵与中心差分一致。
+
+**第 2 部分**优化只有里程计的图，它是一条没有回路的链。结果什么都没变：代价本来就几乎为零，没有位姿移动超过 $10^{-9}$。一条相对约束构成的链总能被精确满足，所以没有回路就没有东西可纠正。不加锚定时，$H$ 的秩是 63 中的 60。缺的三个方向就是规范自由度：整张图沿 $x$ 或 $y$ 平移，或整体旋转。
+
+**第 3 部分**加入一次回环：第 20 个位姿再次观测到第 0 个位姿，噪声水平与里程计相同。代价从 58.534 在一步后降到 1.408，两步后降到 1.250，之后保持不变。不加锚定时秩仍是 63 中的 60：回环是相对约束，无法固定全局坐标系。终点位置误差从 0.3676 m 降到 0.1088 m，RMSE 从 0.2529 m 降到 0.2064 m。剩下的最大误差 0.3537 m 仍在第 15 个位姿，离回环很远。一次回环消除了回环附近的大部分误差，并把修正沿回路分摊开。但给定数据下的最优解仍然不是真值。
+
+**第 4 部分**在正确的图上再加一条错误回环。这模拟感知混叠，即两个不同的地方在传感器看来一模一样。图被告知：第 10 个位姿（远处的角，实际相距 7.0711 m）与第 0 个位姿重合，置信度与其他边一样高。代价从 44285.8 开始，第一步高斯–牛顿后反而*升到* 95824.5，最后稳定在 6850.8，而正确的图只有 1.250。这次上升是我们自己的观察：第一个线性化点非常差，不加阻尼的步长冲过了头。这是使用列文伯格–马夸尔特法（Levenberg–Marquardt）等阻尼求解器的动机之一；文献提到了这类方法，但我们没有测试。最终地图的位置 RMSE 为 3.7813 m。单条边代价最大的是错误边 (10, 0)，为 817.8。这种残差正是鲁棒后端用来怀疑某条约束的线索。
+
+<h2 id="limitations">SLAM 会在哪里出错</h2>
+
+本节列出 SLAM 失败的主要方式，以及示例能说明和不能说明的东西。
+
+**错误回环。** 感知混叠会产生错误的数据关联。Cadena 等人警告，错误回环会严重破坏 MAP 估计，这促使人们设计能根据残差判断每条约束是否有效的后端。[感知混叠][cadena] 第 4 部分在玩具规模上展示了这一效应：一条错误边把 0.2064 m 的 RMSE 变成 3.7813 m，而优化器照样收敛。优化器收敛只说明约束被尽可能地满足了，不说明约束是真的。
+
+**局部极小。** SLAM 是非凸的。高斯–牛顿法这类迭代求解器只保证局部收敛，Cadena 等人指出，局部极小通常给出完全错误的估计。缺乏可观测性，即某些量无法从数据中确定，会表现为线性方程组秩亏。他们还报告，当强对偶成立时，位姿图优化可以通过半定规划（SDP）全局求解，候选解也可以被验证。[理论、局部极小、SDP][cadena] 我们没有阅读或测试这些方法。
+
+**线性化与不一致。** EKF-SLAM 需要线性化，Durrant-Whyte 和 Bailey 称由此产生的不一致不可避免，有时还很严重。它的收敛性和一致性只在线性情形下有保证，“相对地图永不发散”的结果同样只对线性高斯系统得到证明。[EKF-SLAM 的问题；脚注 2][dwb] FastSLAM 避开了联合协方差，却会因重采样而退化。[退化][dwb]
+
+**变化的世界。** 上面的表述把地图当作静态的。Cadena 等人指出，在高度动态的环境中，现有 SLAM 算法很容易失败，他们把这类场景列为开放问题之一。[静态世界假设][cadena]
+
+**“SLAM 解决了吗？”** 答案取决于问谁、何时问。2006 年，Durrant-Whyte 和 Bailey 称 SLAM 在理论和概念层面已经解决，但仍有大量实际问题。[理论上已解决][dwb] 2016 年，Cadena 等人说答案取决于机器人、环境和性能要求。他们认为用轮式编码器和激光扫描仪、精度优于 10 cm 的二维室内建图已基本解决。快速运动、高度动态的环境和严格的性能要求仍是开放问题。[SLAM 解决了吗][cadena]
+
+**这个示例是玩具。** 它只有一个随机种子、一个方形回路，正确边的数据关联是完美的，也没有真实传感器。一次回环带来的改善不应被当作真实系统的典型数字。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖相关性论证、手算位姿图、低代价与正确地图之间的差距、方法选择和规范自由度。
+
+1. 当地图和位姿都未知时，为什么机器人不能先定位再建图，或先建图再定位？请用相关性论证。
+
+   <strong>答案：</strong>每个路标估计都继承了观测时刻机器人位姿的误差。因此，从不确定位姿看到的所有路标共享误差成分，彼此相关。把问题拆成位姿部分和地图部分会丢掉这些相关性，按 Durrant-Whyte 和 Bailey 的说法，会得到不一致的估计。保留联合后验，就能让一个被再次观测的路标纠正位姿，并通过相关性纠正当前看不到的路标。单纯建图假设轨迹已知，单纯定位假设地图已知；这里两个假设都不成立。
+
+2. 一条直线上有三个位姿，$x_0$ 固定为 0。里程计给出 $x_1-x_0=1.0$ 和 $x_2-x_1=1.0$，方差各为 0.01（信息量 100）。一个类似回环的测量给出 $x_2-x_0=1.8$，方差也是 0.01。求最小二乘的 $x_1$、$x_2$ 以及最终残差。
+
+   <strong>答案：</strong>最小化 $100[(x_1-1)^2+(x_2-x_1-1)^2+(x_2-1.8)^2]$。令对 $x_1$ 的导数为零，得 $2x_1-x_2=0$。令对 $x_2$ 的导数为零，得 $-x_1+2x_2=2.8$。于是 $x_2=2x_1$，再得 $3x_1=2.8$，所以 $x_1=0.9333$，$x_2=1.8667$。残差为 $-0.0667$、$-0.0667$ 和 $+0.0667$。0.2 的矛盾由三条等权约束平均分担。问题是线性的，所以一步高斯–牛顿就得到精确解。如果 $x_0$ 不固定，给三个位姿加上同一个常数不会改变代价：这就是一维中的规范自由度。
+
+3. 一位队友说：“优化器达到了很低的代价，所以地图是对的。”请用本文中的例子反驳。
+
+   <strong>答案：</strong>(i) 在第 4 部分中，高斯–牛顿法在存在错误回环时照样收敛。对那组约束而言代价已最小（6850.8），但地图的 RMSE 错了 3.7813 m。代价远高于正确图的 1.250，且由一条边主导（错误边上为 817.8），这些才是警示信号。(ii) SLAM 是非凸的；迭代求解器只保证局部收敛，Cadena 等人指出局部极小通常给出完全错误的估计。(iii) 即使数据正确，第 3 部分在第 15 个位姿仍有 0.3537 m 的误差：给定数据下最优，不等于真实。
+
+4. 选择方法并说明理由：(a) 一台装有激光的室内机器人，在遥控行驶一圈后，需要离线构建办公楼层的二维地图；(b) 一台机器人需要跟踪数千个点路标，而运行初期它的位姿不确定性强烈非高斯；(c) 一架无人机只需要短时运动估计用于控制，从不回到去过的地方。
+
+   <strong>答案：</strong>(a) 基于图的 SLAM 与位姿图优化：用稀疏最小二乘对整条轨迹做完整平滑，如 Grisetti 等人所述。Cadena 等人报告 MAP 比滤波更准确、更高效，并认为二维室内激光建图已基本解决。(b) 拉奥–布莱克韦尔化粒子滤波，如 FastSLAM。粒子可以表示非高斯的位姿假设，每个粒子携带独立的路标高斯分布，避免了 EKF-SLAM 的平方级联合协方差。需要注意粒子退化。(c) 不带回环的里程计，例如视觉惯性里程计。Cadena 等人指出，没有回环时 SLAM 退化为里程计；如果从不重访地点、也不需要全局地图，完整 SLAM 只增加代价而没有收益。细节属于 `particle-filter` 和 `sensor-fusion`。
+
+5. 在示例中，21 个位姿、不加锚定时 $H$ 的秩为 60。解释这个数字，以及为什么加入回环不会改变它。
+
+   <strong>答案：</strong>21 个位姿，每个 3 个分量，共 63 个变量。每条边的误差只取决于相对位姿，所以把整张图沿 $x$、$y$ 或 $\theta$ 整体移动，所有误差都不变。这使 $H$ 有一个三维零空间，因此秩为 $63-3=60$。回环也是相对约束，同样无法固定全局坐标系。只有绝对测量（例如一次 GPS 定位或某个位姿上的先验）或显式锚定，才能消除规范自由度。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节按文献的叙述回顾历史，并指向相关主题。据 Durrant-Whyte 和 Bailey 的说法，概率 SLAM 问题诞生于 1986 年在旧金山举行的 IEEE 机器人与自动化会议。随后 Smith、Self 和 Cheeseman 的工作表明，路标估计必然通过车辆位置的共同误差而相关，因此一致的解需要一个包含车辆和所有路标的联合状态。[历史][dwb]
+
+起初，研究者以为地图误差不会收敛，所以把各个路标的滤波器分开。Durrant-Whyte 和 Bailey 认为概念上的突破在于认识到：联合问题是收敛的，而路标之间的相关性是关键且有益的部分。问题的结构、收敛结果和“SLAM”这一缩写，首次出现在 1995 年国际机器人研究研讨会（ISRR）上的一篇综述中。一条脚注提到了更早的名称 CML，即并发建图与定位。[历史，脚注 1][dwb]
+
+优化的视角同时在发展。Grisetti 等人把 Lu 和 Milios（1997）视为基于图的 SLAM 的起点，Cadena 等人称这项工作对 MAP 表述具有开创意义。[Lu 与 Milios][grisetti] Cadena 等人把这一领域的历史分为经典时代（1986–2004）、算法分析时代（2004–2015），以及他们提出的鲁棒感知时代。他们列出了 GTSAM、g2o、Ceres、iSAM 和 SLAM++ 等稀疏优化软件。[时代与求解器][cadena] 我们没有阅读 Smith、Self 和 Cheeseman 或 Lu 和 Milios 的原文，也没有阅读这些软件库的文档；以上说法均按文献转述。
+
+相关内容方面，[运动恢复结构](/zh/wiki/structure-from-motion/)求解一个密切相关的最小二乘问题，叫束调整；[牛顿法](/zh/wiki/newton-method/)是高斯–牛顿法的源头。在本卷中，`occupancy-maps` 介绍稠密栅格地图，这类地图通常用激光等测距传感器构建，`localization` 讲地图建好之后机器人怎么做。[机器人学习问题](/zh/wiki/robotics-overview/)一文概览了 SLAM 所属的更大的机器人学主题群。
+
+[dwb]: https://people.eecs.berkeley.edu/~pabbeel/cs287-fa09/readings/Durrant-Whyte_Bailey_SLAM-tutorial-I.pdf
+[cadena]: https://arxiv.org/abs/1606.05830
+[grisetti]: https://www.ipb.uni-bonn.de/wp-content/papercite-data/pdf/grisetti10titsmag.pdf

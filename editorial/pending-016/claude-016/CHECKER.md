@@ -38,3 +38,7 @@ Run every example with the pinned interpreter `/private/tmp/claude-501/-Users-ho
 
 ## Readability (D012, from group C on)
 Before writing review.json, make the intuition section and the first paragraph of each other section meet the "Readability first" rules in `docs/STYLE.md` (plain 2–3 sentence summary at the start, short sentences, terms defined on first use, citations at paragraph ends in the opening, a plain reading after each display equation). Edit both languages in parallel, change no fact, number, formula, code or claim-qualifying hedge, and list "readability edits (D012)" in `fixes`. Then do the factual check on the edited text.
+
+## Chinese bold labels (render rule, added during group D)
+
+In zh.mdx, a bold label that ends in Chinese punctuation and is followed directly by text (for example `**要点。**后文`) does not render: the asterisks show up literally. Write such labels as `<strong>要点。</strong>后文`. Plain `**术语**` surrounded by spaces or ordinary text is fine.
