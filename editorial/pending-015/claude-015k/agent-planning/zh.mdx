@@ -1,0 +1,360 @@
+---
+{"topic": "agent-planning", "locale": "zh", "title": "语言模型智能体规划：谁来保证计划成立？", "description": "区分计划提议、模型翻译与计划验证；运行脚本化 Blocksworld 提议器、验证—修复循环和可靠搜索规划器，看清每一部分各自提供什么保证。", "kind": "concept", "level": "advanced", "sources": ["liu-llmp-v3-scoped-015k", "valmeekam-planning-neurips2023-scoped-015k"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">看起来合理的计划，还不是可执行的计划</h2>
+
+请助手重新摆放四个叠起来的箱子，它通常会自信地列出步骤：拿起 A，把 A 放到 B 上，拿起 B，把 B 放到 C 上。这串步骤读起来很通顺，能否执行却是另一回事。如果 C 压在 A 上，第一步根本做不到；如果拿 B 的时候 A 已经放在 B 上，第三步也做不到。规划（planning）要解决的问题是：给出一个从实际初始状态出发可以逐步执行、并且最终到达目标状态的动作序列。语言通顺并不能证明这两点中的任何一点。
+
+因此，一个“会规划”的语言模型智能体可能扮演几种不同角色。它可以直接写出计划；可以把自然语言请求翻译成形式模型，再交给经典规划器求解；也可以先起草，由外部验证器检查后附上错误信息退回。这些角色带来的保证差别很大。面对任何智能体规划系统，最有用的问题是：哪一个组件负责计划正确，而“正确”又是相对于哪一个世界模型而言的？
+
+本文以 2023 年的两项研究为框架。LLM+P 只让 GPT-4 用 PDDL（规划领域定义语言，Planning Domain Definition Language）写问题文件，再交给现成的经典规划器求解；领域文件由人类专家提供。[LLM+P 方法][llmp] Valmeekam 等人生成了数百个规划实例，机械地检查每一个由模型写出的计划，还测试了“LLM-Modulo”模式，即让可靠规划器或计划验证器留在循环中。[自主模式与 LLM-Modulo 模式][valmeekam] 思维链和思维树提示各有专门条目，这里不重复；本文关注提议者、模型与检查者之间的约定。
+
+<h2 id="theory">规划问题、有效性，以及保证落在哪里</h2>
+
+LLM+P 采用经典定义：规划问题是一个元组，包含有限的因子化状态集合、初始状态、目标状态集合、符号动作集合与转移函数。[背景一节][llmp]
+
+$$
+P=\langle S,\ s_{\text{init}},\ S_G,\ A,\ f\rangle,\qquad f:S\times A\to S .
+$$
+
+在 PDDL 采用的 STRIPS 式编码里，状态是一组为真的事实；每个动作有前提集合、添加表和删除表。前提成立时，下一状态删去删除表中的事实，再加入添加表中的事实：
+
+$$
+f(s,a)=\bigl(s\setminus \operatorname{del}(a)\bigr)\cup \operatorname{add}(a)\quad\text{if } \operatorname{pre}(a)\subseteq s .
+$$
+
+计划 $\pi=\langle a_1,\ldots,a_N\rangle$ 有效，当且仅当每个动作施加时其前提都成立，并且最终状态满足目标。令 $s_0=s_{\text{init}}$：
+
+$$
+\operatorname{valid}(\pi)\iff \forall i\le N:\ \operatorname{pre}(a_i)\subseteq s_{i-1},\ \ s_i=f(s_{i-1},a_i),\ \text{and}\ s_N\in S_G .
+$$
+
+这个定义是机械的，这正是关键。验证器不需要理解请求，只要在模型中重放动作，报告第一个被违反的前提或未满足的目标。Valmeekam 等人正是这样使用规划工具 VAL；他们还在忽略删除表或忽略前提的松弛模型下给计划打分。即便在两种松弛同时使用、最宽松的评估下，图中仍约有 39% 的 GPT-4 Blocksworld 计划到达不了目标。[松弛评估，第 8 页][valmeekam]
+
+三种架构的区别在于把哪一个函数交给语言模型：
+
+1. <strong>模型当规划器。</strong>模型直接把文本映射为 $\pi$，循环中没有任何东西检查有效性。在 Valmeekam 等人的自主模式中，最好的模型（GPT-4）在各领域平均只为约 12% 的实例给出可执行且到达目标的计划；在 600 个三到五块的 Blocksworld 实例上，自然语言提示分别得到 206 个（单例）和 210 个（零例）正确计划。[表 1–2 讨论，第 6 页][valmeekam]
+2. <strong>模型当翻译器。</strong>模型把文本映射为问题文件 $\hat P$，可靠规划器为 $\hat P$ 返回 $\pi^*$。LLM+P 运行 Fast Downward 的最优配置，以及不保证最优的 LAMA 作为后备，每次限时 200 秒，测试七个规划竞赛领域、每个领域 20 个生成任务。[实验设置，第 5 页][llmp]
+3. <strong>模型在检查循环里当提议者。</strong>模型起草 $\pi_0$，验证器返回诊断 $V(\pi_r)$，模型据此修改：
+
+$$
+\pi_{r+1}=\operatorname{Repair}\bigl(\pi_r,\ V(\pi_r)\bigr),\qquad \text{stop when } V(\pi_r)=\text{pass}\ \text{or}\ r=R .
+$$
+
+架构 2 把正确性保证转移给规划器，但只相对于 $\hat P$ 成立。翻译若漏掉一个事实，规划器可能为错误的世界返回一个最优计划。论文展示了一个不带示例时 GPT-4 写出的问题文件：PDDL 语法正确，却编造了一个谓词，并漏掉了某块积木放在桌上这一事实；加上一个上下文示例后，生成的文件就能被规划器直接求解。[第 III-A 节示例][llmp] 该方法还假设人类专家为每个领域写好一次领域文件；作者把“识别一个请求是否适合这条流水线”列为未解决的问题。[局限段落与第 III-C 节][llmp]
+
+架构 3 把保证留在验证器：只要返回，就一定通过了检查。它不保证在预算内终止，也不保证最优。Valmeekam 等人在每个领域选 50 个先前失败的实例，用 VAL 的错误报告对 GPT-4 回提示，最多 15 轮。Blocksworld 达到 41/50 正确，成功实例平均用 3.68 轮；Logistics 为 35/50，平均 3.31 轮；改名混淆后的 Mystery Blocksworld 只有 5/50，平均 7.0 轮。[表 4，第 9 页][valmeekam]
+
+混淆实验对解读很重要。把动作和谓词改名（例如“pickup”改成“attack”），对经典规划器来说问题完全相同；但在他们的 Mystery Blocksworld 中，GPT-4 零例自然语言提示的成功数降到 600 个中的 1 个。[混淆段落，第 7 页][valmeekam] 表现依赖熟悉的名称，说明这是对常识词汇的模式匹配，而不是在给定模型上搜索。
+
+当模型只负责翻译时，LLM+P 报告了相反的图景。在 Blocksworld 中，带上下文示例、由模型直接规划的方式得到 15% 最优计划（含次优计划共 30% 正确）；思维树的广度优先变体为 0% 最优（5% 正确）；LLM+P 为 90%。这条流水线并非处处都强：Floortile 上所有方法都是 0%，Termes 上 LLM+P 为 20%。[表 I，第 5 页][llmp] 这些是 2023 年 GPT-4 在特定生成任务上的结果，不是对当今系统的排名。
+
+<h2 id="implementation">脚本化提议器、验证器与搜索规划器</h2>
+
+下面的程序在四块积木的 Blocksworld 上重现三种架构的结构，全程不调用语言模型。它包含：
+
+- 一个针对四个标准算子（pickup、putdown、stack、unstack）的精确 STRIPS 式模拟器，以及报告首个失败的验证器；
+- 广度优先搜索：它可靠、完备，并在这个单位代价领域返回最短计划；
+- 一个<strong>脚本化提议器</strong>，代替会写出看似合理计划的模型。对于每个目标事实“x 在 y 上”，它写下“拿起 x，把 x 叠到 y 上”，只按初始状态读取支撑关系，忽略压在上面的积木和目标之间的相互影响。它是刻意简单的原创启发式，不是对任何具体模型的模拟；
+- 一条<strong>修复规则</strong>，它只看到验证器报告的首个错误：移走压在上面的积木，替换用错支撑的拿起动作，放下手里的积木，或者为未满足的目标事实追加步骤；
+- 一个<strong>错误翻译</strong>实验：规划器拿到的初始状态副本中，某个“x 在 y 上”的事实被替换成“x 在桌上”，然后在真实状态中执行它给出的计划。
+
+用种子 0 抽取 200 个实例。目标是随机的一组“on”事实，且不被初始状态全部满足。
+
+```python
+"""Original synthetic Blocksworld study. No language model or network is called.
+
+A scripted proposer stands in for an LLM that writes plausible plans; an exact
+validator plays the role of a plan checker; breadth-first search is the sound planner.
+"""
+import random
+from collections import deque
+
+BLOCKS = 'ABCD'
+
+
+def random_state(rng):
+    order = list(BLOCKS)
+    rng.shuffle(order)
+    towers, i = [], 0
+    while i < len(order):
+        size = rng.randint(1, len(order) - i)
+        towers.append(order[i:i + size])
+        i += size
+    facts = {('armempty',)}
+    for tower in towers:
+        facts.add(('ontable', tower[0]))
+        for low, high in zip(tower, tower[1:]):
+            facts.add(('on', high, low))
+        facts.add(('clear', tower[-1]))
+    return frozenset(facts)
+
+
+def support(state, x):
+    for f in state:
+        if f[0] == 'on' and f[1] == x:
+            return f[2]
+    return 'table' if ('ontable', x) in state else None
+
+
+def apply(state, action):
+    """Return (next_state, None) or (None, reason) using STRIPS-style rules."""
+    name, x, y = action[0], action[1], (action[2] if len(action) > 2 else None)
+    s = set(state)
+    if name in ('pickup', 'unstack'):
+        if ('armempty',) not in s:
+            return None, ('arm-busy', x)
+        if ('clear', x) not in s:
+            top = next(f[1] for f in s if f[0] == 'on' and f[2] == x)
+            return None, ('not-clear', x, top)
+        place = ('ontable', x) if name == 'pickup' else ('on', x, y)
+        if place not in s:
+            return None, ('wrong-support', x, support(state, x))
+        s -= {place, ('clear', x), ('armempty',)}
+        s.add(('holding', x))
+        if name == 'unstack':
+            s.add(('clear', y))
+    else:
+        if ('holding', x) not in s:
+            return None, ('not-holding', x)
+        if name == 'stack' and ('clear', y) not in s:
+            top = next(f[1] for f in s if f[0] == 'on' and f[2] == y)
+            return None, ('not-clear', y, top)
+        s -= {('holding', x)}
+        s |= {('clear', x), ('armempty',)}
+        if name == 'stack':
+            s.discard(('clear', y))
+            s.add(('on', x, y))
+        else:
+            s.add(('ontable', x))
+    return frozenset(s), None
+
+
+def validate(state, plan, goal):
+    for i, action in enumerate(plan):
+        nxt, reason = apply(state, action)
+        if reason:
+            return False, i, reason, state
+        state = nxt
+    return goal <= state, len(plan), None if goal <= state else ('goal-unmet',), state
+
+
+def successors(state):
+    held = [f[1] for f in state if f[0] == 'holding']
+    if held:
+        x = held[0]
+        acts = [('putdown', x)] + [('stack', x, y) for y in BLOCKS if y != x]
+    else:
+        acts = [('pickup', x) for x in BLOCKS] + [('unstack', x, y) for x in BLOCKS for y in BLOCKS if x != y]
+    for a in acts:
+        nxt, reason = apply(state, a)
+        if not reason:
+            yield a, nxt
+
+
+def bfs(init, goal):
+    frontier, parent = deque([init]), {init: None}
+    expanded = 0
+    while frontier:
+        s = frontier.popleft()
+        expanded += 1
+        if goal <= s:
+            plan = []
+            while parent[s]:
+                s, a = parent[s]
+                plan.append(a)
+            return plan[::-1], expanded
+        for a, nxt in successors(s):
+            if nxt not in parent:
+                parent[nxt] = (s, a)
+                frontier.append(nxt)
+    return None, expanded
+
+
+def grab(state, x):
+    below = support(state, x)
+    return ('pickup', x) if below == 'table' else ('unstack', x, below)
+
+
+def bottom_up(goal_atoms):
+    pending, ordered = list(goal_atoms), []
+    while pending:
+        for atom in pending:
+            if not any(other[1] == atom[2] for other in pending):
+                ordered.append(atom)
+                pending.remove(atom)
+                break
+    return ordered
+
+
+def propose(init, goal_atoms):
+    """Scripted 'plausible' plan: one grab+stack per goal atom, written from the initial state only."""
+    plan = []
+    for _, x, y in goal_atoms:
+        plan += [grab(init, x), ('stack', x, y)]
+    return plan
+
+
+def repair(plan, index, reason, state, goal_atoms):
+    """Local edit driven only by the validator's first error message."""
+    prefix, rest = plan[:index], plan[index:]
+    kind = reason[0]
+    if kind == 'not-clear':
+        blocker, under = reason[2], reason[1]
+        return prefix + [('unstack', blocker, under), ('putdown', blocker)] + rest
+    if kind == 'wrong-support':
+        return prefix + [grab(state, reason[1])] + rest[1:]
+    if kind == 'arm-busy':
+        held = next(f[1] for f in state if f[0] == 'holding')
+        return prefix + [('putdown', held)] + rest
+    if kind == 'not-holding':
+        return prefix + [grab(state, reason[1])] + rest
+    unmet = [a for a in goal_atoms if a not in state]
+    extra = []
+    for _, x, y in bottom_up(unmet):
+        extra += [('grab-later', x), ('stack', x, y)]
+    return prefix + extra
+
+
+def materialize(plan, state):
+    out = []
+    for a in plan:
+        if a[0] == 'grab-later':
+            a = grab(state, a[1])
+        out.append(a)
+        nxt, reason = apply(state, a)
+        if reason:
+            out.extend(plan[len(out):])
+            return out
+        state = nxt
+    return out
+
+
+def backprompt(init, goal, goal_atoms, rounds):
+    plan = propose(init, goal_atoms)
+    for r in range(rounds + 1):
+        plan = materialize(plan, init)
+        ok, index, reason, state = validate(init, plan, goal)
+        if ok:
+            return plan, r
+        if r == rounds:
+            return None, r
+        plan = repair(plan, index, reason, state, goal_atoms)
+
+
+def mistranslate(init, rng):
+    stacked = sorted(f for f in init if f[0] == 'on')
+    if not stacked:
+        return init, False
+    _, x, y = rng.choice(stacked)
+    wrong = set(init) - {('on', x, y)}
+    wrong |= {('ontable', x), ('clear', y)}
+    return frozenset(wrong), True
+
+
+def main(seed=0, n=200, rounds=15):
+    rng = random.Random(seed)
+    stats = dict(proposer_valid=0, repaired_valid=0, repair_rounds=[], excess=[], optimal=[],
+                 expanded=[], translated=0, translated_fail=0)
+    for _ in range(n):
+        init = random_state(rng)
+        goal_atoms = []
+        while not goal_atoms or set(goal_atoms) <= init:
+            goal_atoms = sorted(f for f in random_state(rng) if f[0] == 'on')
+        rng.shuffle(goal_atoms)
+        goal = frozenset(goal_atoms)
+        best, expanded = bfs(init, goal)
+        stats['optimal'].append(len(best))
+        stats['expanded'].append(expanded)
+        if validate(init, propose(init, goal_atoms), goal)[0]:
+            stats['proposer_valid'] += 1
+        plan, used = backprompt(init, goal, goal_atoms, rounds)
+        if plan is not None:
+            stats['repaired_valid'] += 1
+            stats['repair_rounds'].append(used)
+            stats['excess'].append(len(plan) - len(best))
+        wrong, changed = mistranslate(init, rng)
+        if changed:
+            stats['translated'] += 1
+            wrong_plan, _ = bfs(wrong, goal)
+            if not validate(init, wrong_plan, goal)[0]:
+                stats['translated_fail'] += 1
+    mean = lambda xs: round(sum(xs) / len(xs), 3)
+    print('instances', n, 'blocks', len(BLOCKS), 'seed', seed)
+    print('bfs_valid', n, 'mean_optimal_length', mean(stats['optimal']), 'mean_expanded', mean(stats['expanded']))
+    print('proposer_valid', stats['proposer_valid'])
+    print('backprompt_valid', stats['repaired_valid'], 'round_budget', rounds)
+    print('mean_rounds_when_valid', mean(stats['repair_rounds']), 'max_rounds', max(stats['repair_rounds']))
+    print('valid_within_budget', {b: sum(r <= b for r in stats['repair_rounds']) for b in (0, 1, 2, 4, 8)})
+    print('mean_excess_steps', mean(stats['excess']), 'max_excess_steps', max(stats['excess']))
+    print('optimal_after_repair', sum(e == 0 for e in stats['excess']))
+    print('mistranslated', stats['translated'], 'plan_fails_in_true_world', stats['translated_fail'])
+
+
+if __name__ == '__main__':
+    main()
+```
+
+记录的输出如下：
+
+```text
+instances 200 blocks 4 seed 0
+bfs_valid 200 mean_optimal_length 6.38 mean_expanded 56.44
+proposer_valid 25
+backprompt_valid 200 round_budget 15
+mean_rounds_when_valid 3.47 max_rounds 10
+valid_within_budget {0: 25, 1: 50, 2: 80, 4: 133, 8: 197}
+mean_excess_steps 3.51 max_excess_steps 14
+optimal_after_repair 75
+mistranslated 190 plan_fails_in_true_world 169
+```
+
+逐行解读：
+
+- 广度优先搜索解出全部 200 个实例。最优计划平均 6.38 个动作，平均扩展 56.44 个状态；四块积木的可达状态空间很小。
+- 脚本化提议器的初稿只在 200 个实例中的 25 个上有效。它的失败正是实际中常见的那类：拿起上面压着东西的积木，或者依赖一个已被先前步骤改变的支撑关系。
+- 验证器进入循环后，所有实例都在 15 轮预算内变为有效。但预算确实重要：一轮修复后只有 50 个有效，两轮后 80 个，四轮后 133 个，八轮后 197 个；最慢的需要十轮。
+- 有效不等于最优。修复后的计划平均比最短计划长 3.51 个动作，最多长 14 个，200 个中只有 75 个最优。
+- 有 190 个实例存在可删除的叠放事实。规划器的计划对错误模型是最优的，但在真实世界里有 169 个失败；其余 21 个成功只是因为被漏掉的事实恰好与所选动作无关。
+
+一个可以手算核对的例子是加了一块积木的 Sussman 异常：C 在 A 上，A、B、D 在桌上，目标是“A 在 B 上且 B 在 C 上”。提议器写出：拿起 A，把 A 叠到 B，拿起 B，把 B 叠到 C。验证器在第 1 步停下，因为 C 压在 A 上。修复插入“从 A 上取下 C、放下 C”；下一次重放时，拿起 B 失败，因为 A 现在在 B 上；再修复后计划可以执行，但“A 在 B 上”已不成立，规则于是再追加一次拿起与叠放。三轮修复得到一个有效的 10 步计划，而广度优先搜索找到 6 步计划：先移开 C，把 B 放到 C 上，再把 A 放到 B 上。
+
+搜索代价以扩展一个状态为一个单位。在分支因子为 b、解深度为 d 的领域中，广度优先搜索最坏情况下的时间和内存都是 b 的 d 次方量级。这就是实用规划器使用启发式、LLM+P 使用 Fast Downward 而非盲目搜索的原因。
+
+<h2 id="limitations">这个玩具不能说明什么</h2>
+
+提议器是固定规则，不是语言模型。它 12.5% 的初稿有效率（200 中 25）恰好接近 Valmeekam 等人约 12% 的数字，但这只是规则写法造成的巧合，不是对任何模型的测量。真实模型的错误取决于名称、提示与示例，混淆实验已经说明了这一点。
+
+修复规则在这里的全部 200 个实例上都得到了有效计划，但这是该规则在这些实例上的观察结果，不是已证明的性质；它得益于能完整读取验证器在失败点的状态，以及该领域的动作都可逆。阅读自然语言错误信息的模型可能读错、重复同一错误或来回振荡；Valmeekam 研究中的 15 轮上限和 Mystery 领域的 5/50 说明了为什么需要预算和后备方案。
+
+验证器之所以精确，只是因为世界模型完整且正确。真实任务很少附带完整的动作模型：效果可能随机，动作可能有持续时间，状态可能部分可观测，约束可能是软约束（偏好、成本、期限）。建立在不完整模型上的验证器只能相对于该模型认证计划，这与错误翻译实验是同一个陷阱，只是上移了一层。
+
+最后，四块积木让搜索变得轻而易举。LLM+P 自己的结果显示，可靠规划器在更难的领域会超时，所以论文在括号中报告了不保证最优的 LAMA 后备结果。[实验设置，第 5 页][llmp] 本文当作黑箱的经典规划、PDDL 和启发式搜索各有专门条目。
+
+<h2 id="exercises">练习</h2>
+
+1. LLM+P 从 Fast Downward 得到最优计划。为什么执行这个计划的机器人仍可能达不到用户的目标？
+
+   <strong>答案：</strong>最优性和有效性都是相对于模型所写的问题文件而言的。翻译若漏掉或编造事实、写错目标，或者手写的领域文件本身有误，规划器解的就是另一个问题。程序中的错误翻译实验正因如此在 190 个实例中失败了 169 个。检查翻译，例如用传感器核对生成的初始状态、请用户确认目标，是另一项独立的要求。
+
+2. 初始状态：C 在 A 上；A、B、D 在桌上。目标：A 在 B 上且 B 在 C 上。写出脚本化提议器的初稿，指出验证器报告的第一个错误，并给出最短有效计划的长度。
+
+   <strong>答案：</strong>初稿：pickup A，stack A B，pickup B，stack B C。第一个错误在第 1 步：A 上面压着 C，不是 clear。最短计划有 6 个动作：unstack C A，putdown C，pickup B，stack B C，pickup A，stack A B。程序中的验证—修复循环需要 3 轮，返回一个有效但有 10 个动作的计划。
+
+3. Valmeekam 等人把 Blocksworld 的动作与谓词改名而不改变结构，GPT-4 零例自然语言提示的成功数从 600 中 210 降到 600 中 1；经典规划器的成功率不变。这分别说明了各组件的什么？又不能说明什么？
+
+   <strong>答案：</strong>规划器在形式结构上工作，改名对它毫无影响。语言模型的骤降说明它的成功很大一部分来自熟悉的词汇，而非对给定前提和效果的推理。这并不说明模型在循环中毫无用处：同一研究中，借助验证器回提示仍解出了 50 个失败 Mystery 实例中的 5 个；在普通 Blocksworld 中，模型草稿还为局部搜索规划器减少了搜索步数。
+
+4. 你要为两个任务选择架构：(a) 仓库机器人，其动作和前提已由工程师用 PDDL 写好；(b) 起草周末行程，大部分约束是自由文本中的软偏好。各自适合哪种设计，为什么？
+
+   <strong>答案：</strong>(a) 让模型当翻译器（LLM+P 式），或只负责填写目标的接口，配合可靠规划器和针对工程模型的验证器；既然有保证可用，就应使用，并另加翻译检查。(b) 没有完整的形式模型可供验证，更现实的做法是由模型起草，对少数硬约束（营业时间、路程时间）做明确检查，再由人确认。把 (b) 的结果称作“已验证”，会夸大任何验证器所能知道的东西。
+
+<h2 id="research">开放问题与结果解读</h2>
+
+两份来源指向同一种分工：语言模型擅长把文本变成候选结构，可靠工具擅长保证这些结构的性质。LLM+P 假设领域模型已给定，把自动编写领域文件、判断何时调用流水线留作开放问题。[方法假设][llmp] Valmeekam 等人发现，模型计划可以作为局部搜索规划器 LPG 的种子，在普通 Blocksworld 与 Logistics 上减少搜索步数，在混淆领域则不然。[第 5.1 节][valmeekam]
+
+读到“某智能体会规划”的说法时，请核对四件事：谁验证计划、依据哪个模型；领域名称是否熟悉到足以进行模式匹配；成功统计的是可执行计划、到达目标的计划还是最优计划；轮数或时间预算是多少。相关条目讨论围绕这些组件的智能体循环（ReAct 智能体、反思与工作流），以及它们借用的搜索思想（思维树、启发式搜索、分层任务网络）。
+
+[llmp]: https://arxiv.org/pdf/2304.11477v3
+[valmeekam]: https://arxiv.org/pdf/2305.15771v2

@@ -1,0 +1,251 @@
+---
+{"topic": "agent-memory", "locale": "en", "title": "Agent memory: what gets written, what gets found, and what goes stale", "description": "Score a memory stream by recency, importance and relevance, then compare a bounded message queue, recall search and an editable working context on synthetic conversations with updated facts.", "kind": "concept", "level": "advanced", "sources": ["park-generative-agents-v2-scoped-015k", "packer-memgpt-v2-scoped-015k"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">The model forgets at the edge of its context window</h2>
+
+A language model conditions only on the tokens in its current context. An agent that runs for days, or holds a conversation across many sessions, accumulates far more history than fits. Something outside the model has to decide what to store, what to bring back for the current step, and what to overwrite when a fact changes. That "something" is the agent's memory system, and its decisions are visible in behavior: an assistant that keeps sending you to last month's meeting room has a memory problem, not a reasoning problem.
+
+Two 2023 systems make the design choices concrete. Generative Agents keeps a complete, append-only log of an agent's experiences in natural language, called the memory stream, and retrieves a small subset for each decision by combining recency, importance and relevance. [Memory and retrieval, Section 4.1][genagents] MemGPT borrows from operating systems: the prompt is treated like main memory, external databases like disk, and the model itself issues function calls to move information between them, warned by the system when the context is filling up. [Sections 2.1–2.3][memgpt]
+
+The two designs answer different questions. Generative Agents asks: given a large store, which items should the model see now? MemGPT asks: given a fixed window, who moves what in and out, and when? Both leave a third question partly open: when two stored items disagree, which one is current? This article works through all three with a deterministic program. It does not cover retrieval-augmented generation over document collections or vector index structures, which have their own entries; the focus is memory of the agent's own experience.
+
+<h2 id="theory">Retrieval scores, normalization and memory tiers</h2>
+
+In Generative Agents, each memory object stores a natural-language description, a creation timestamp and a most-recent-access timestamp. Three scores are computed for a query $q$ at time $t$. Recency is an exponential decay over game hours since the memory was last retrieved, with decay factor 0.995. Importance is an integer from 1 to 10 assigned by the language model when the memory is created. Relevance is the cosine similarity between embedding vectors of the memory and the query. [Section 4.1, page 9][genagents] Each score is min-max scaled to the range from 0 to 1 over the candidate memories,
+
+$$
+\operatorname{norm}(x_j)=\frac{x_j-\min_k x_k}{\max_k x_k-\min_k x_k},
+$$
+
+and the final score is a weighted sum; the paper sets all three weights to 1 and puts the top-ranked memories that fit into the context window into the prompt: [Section 4.1, page 9][genagents]
+
+$$
+\operatorname{score}(m\mid q,t)=\alpha_{\text{rec}}\operatorname{norm}\bigl(\gamma^{\,t-\tau_m}\bigr)+\alpha_{\text{imp}}\operatorname{norm}(i_m)+\alpha_{\text{rel}}\operatorname{norm}\bigl(\cos(e_q,e_m)\bigr),\qquad \gamma=0.995 .
+$$
+
+Here $\tau_m$ is the memory's last-access time, $i_m$ its importance and $e$ an embedding. Min-max scaling has a consequence that is easy to miss. Because $\gamma^{t-\tau_m}=\gamma^{t}\cdot\gamma^{-\tau_m}$, moving $t$ forward multiplies every raw recency by the same positive constant, and the constant cancels in the normalization:
+
+$$
+\operatorname{norm}\bigl(\gamma^{\,t-\tau_j}\bigr)=\frac{\gamma^{-\tau_j}-\min_k\gamma^{-\tau_k}}{\max_k\gamma^{-\tau_k}-\min_k\gamma^{-\tau_k}}\quad\text{does not depend on } t .
+$$
+
+So, as long as access times do not change between queries, normalized recency encodes only the order and spacing of past accesses, not how long ago "now" is. An agent that was idle for a long time ranks its memories exactly as before. This is a property of the formula as written, derived here; it is not a claim the paper makes. In the paper, retrieval also refreshes access times, so frequently retrieved memories stay recent, which creates a feedback loop.
+
+Generative Agents adds a second kind of memory object, the reflection. When the summed importance of recent events exceeds a threshold (150 in their implementation), the model is asked for salient high-level questions about the 100 most recent records, retrieves evidence for each, and writes insights that cite the records they rest on. Reflections enter the same stream and can be retrieved and reflected on again, forming trees. [Section 4.2, pages 9–10][genagents] Reflection as an agent-level error-correction loop is a separate topic (agent reflection); here it is a memory-compression mechanism.
+
+MemGPT divides the prompt into three contiguous parts: read-only system instructions, a fixed-size read/write working context that can be changed only through function calls, and a first-in, first-out (FIFO) message queue whose first entry holds a recursive summary of evicted messages. Outside the prompt are recall storage, which keeps every message, and archival storage, a read/write database for arbitrary text. [Sections 2.1–2.2, pages 2–3][memgpt] With context capacity $C$ tokens, the constraint and the two thresholds from the paper's description are:
+
+$$
+|\text{system}|+|\text{working}|+|\text{queue}|\le C,\qquad \text{warn at }0.7\,C,\qquad \text{flush evicts }0.5\,C .
+$$
+
+At the warning threshold the queue manager inserts a memory-pressure message so the model can save important items to working context or archival storage; at the flush threshold it evicts messages, updates the recursive summary, and leaves the evicted messages searchable in recall storage. The 70% and 50% figures are the paper's examples, not fixed constants. [Section 2.2, page 3][memgpt] The model edits and searches memory itself through function calls; outputs are parsed and validated, errors are fed back, retrieval results are paginated, and a flag lets the model chain several calls before yielding control. [Sections 2.3–2.4, pages 3–4][memgpt] The paper's conversation example replaces the working-context entry "Boyfriend named James" with "Ex-boyfriend named James" after the user reports a breakup. [Figure 4, page 4][memgpt] That replace operation is the mechanism for the third question above.
+
+<h2 id="implementation">Retrieval weights and three memory policies on synthetic data</h2>
+
+The program has two parts and uses no language model, no embedding model and no network.
+
+**Part A** scores a hand-written stream of eleven synthetic office memories with the Generative Agents formula. Relevance is cosine similarity between bag-of-words count vectors after removing a short stop-word list, which stands in for embeddings. Importance values are fixed by hand. Recency uses creation time only; access-time refresh is omitted. The query, asked at hour 100, is "where is the team meeting this week". The stream contains an old fact (hour 2: the meeting is in Room Birch) and an update (hour 58: the meeting moved to Room Cedar).
+
+**Part B** generates 200 synthetic conversations of 48 messages. Sixteen messages per conversation are facts "key = value" over eight keys, so each key is stated and later updated once; the rest are chat. A quarter of fact messages are marked as paraphrased: the agent understands them while they are in context, but an exact-key search over recall storage cannot find them. The context holds 12 messages; the system warns at 70% (9 messages) and flushes half when full. Policies:
+
+- `fifo`: answer only from messages still in the queue;
+- `recall-first-hit`: if not in the queue, search recall storage and return the first (oldest) match;
+- `recall-latest`: as above but return the newest match;
+- `working`: at each warning, a scripted writer copies every not-yet-written fact in the queue into a key-value working context, replacing older values; answers come from the queue, then working context, then recall;
+- `working-missed`: the same writer skips every fourth write, standing in for a model that fails to save something.
+
+```python
+"""Original synthetic memory study. No language model, embedding model or network is used.
+
+Part A scores a memory stream with recency, importance and relevance.
+Part B compares a bounded message queue with recall search and an editable working context.
+A paraphrased fact is understood while it is in context but is invisible to exact-key recall search.
+"""
+import math
+import random
+import re
+from collections import Counter
+
+STOP = {'the', 'a', 'is', 'at', 'in', 'to', 'of', 'on', 'for', 'and', 'this', 'with', 'now', 'will', 'be'}
+
+
+def words(text):
+    return Counter(w for w in re.findall(r'[a-z]+', text.lower()) if w not in STOP)
+
+
+def cosine(a, b):
+    dot = sum(a[k] * b[k] for k in a)
+    na, nb = math.sqrt(sum(v * v for v in a.values())), math.sqrt(sum(v * v for v in b.values()))
+    return dot / (na * nb) if na and nb else 0.0
+
+
+def minmax(xs):
+    lo, hi = min(xs), max(xs)
+    return [0.0 if hi == lo else (x - lo) / (hi - lo) for x in xs]
+
+
+STREAM = [
+    (2, 3, 'Weekly team meeting is in Room Birch on Thursday'),
+    (5, 2, 'Bought coffee beans for the office kitchen'),
+    (9, 6, 'Dana prefers short written summaries before meetings'),
+    (20, 2, 'Watered the plants near the window'),
+    (31, 8, 'Release deadline for the billing service is Friday'),
+    (44, 2, 'Printer on floor two is out of toner'),
+    (58, 7, 'Team meeting moved from Room Birch to Room Cedar starting this week'),
+    (63, 2, 'Lunch order arrived late'),
+    (77, 3, 'Read an article about meeting room booking software'),
+    (90, 2, 'Cleaned the whiteboard in Room Birch'),
+    (96, 4, 'Dana asked for the billing release checklist'),
+]
+
+
+def retrieve(query, now, weights, k=3, decay=0.995):
+    q = words(query)
+    rec = minmax([decay ** (now - t) for t, _, _ in STREAM])
+    imp = minmax([i for _, i, _ in STREAM])
+    rel = minmax([cosine(q, words(text)) for _, _, text in STREAM])
+    a, b, c = weights
+    scores = [a * r + b * m + c * v for r, m, v in zip(rec, imp, rel)]
+    order = sorted(range(len(STREAM)), key=lambda j: (-scores[j], j))[:k]
+    return [(STREAM[j][0], round(scores[j], 3)) for j in order]
+
+
+def conversation(rng, n=48, keys=8):
+    msgs, truth = [], {}
+    fact_slots = sorted(rng.sample(range(n), 16))
+    for t in range(n):
+        if t in fact_slots:
+            key = 'k%d' % (fact_slots.index(t) % keys)
+            value = 'v%d' % rng.randrange(100)
+            truth[key] = value
+            paraphrased = rng.random() < 0.25
+            msgs.append((t, 'fact', key, value, paraphrased))
+        else:
+            msgs.append((t, 'chat', None, None, False))
+    return msgs, truth
+
+
+def run(msgs, policy, capacity=12, warn=0.7, flush=0.5, miss_every=0):
+    queue, recall, working, writes, seen = [], [], {}, 0, set()
+    for m in msgs:
+        queue.append(m)
+        recall.append(m)
+        if policy == 'working' and len(queue) >= math.ceil(warn * capacity):
+            for item in queue:
+                if item[1] == 'fact' and item[0] not in seen:
+                    seen.add(item[0])
+                    writes += 1
+                    if miss_every and writes % miss_every == 0:
+                        continue
+                    working[item[2]] = item[3]
+        if len(queue) >= capacity:
+            queue = queue[int(flush * capacity):]
+    return queue, recall, working
+
+
+def answer(key, queue, recall, working, policy):
+    in_queue = [m for m in queue if m[2] == key]
+    if in_queue:
+        return in_queue[-1][3]
+    if policy == 'fifo':
+        return None
+    if policy == 'working' and key in working:
+        return working[key]
+    hits = [m for m in recall if m[2] == key and not m[4]]
+    if not hits:
+        return None
+    return hits[0][3] if policy == 'recall-first-hit' else hits[-1][3]
+
+
+def main(seed=0, trials=200):
+    query = 'where is the team meeting this week'
+    print('A: query at hour 100 =', repr(query))
+    for name, w in [('equal', (1, 1, 1)), ('relevance_only', (0, 0, 1)), ('recency_only', (1, 0, 0)),
+                    ('importance_only', (0, 1, 0))]:
+        print(' ', name, retrieve(query, 100, w))
+    print('  equal_weights_top1_if_now_is_hour_1000', retrieve(query, 1000, (1, 1, 1), k=1))
+    rng = random.Random(seed)
+    policies = ['fifo', 'recall-first-hit', 'recall-latest', 'working', 'working-missed']
+    correct = {p: 0 for p in policies}
+    missing = {p: 0 for p in policies}
+    total = 0
+    for _ in range(trials):
+        msgs, truth = conversation(rng)
+        for p in policies:
+            base = 'working' if p.startswith('working') else p
+            queue, recall, working = run(msgs, base, miss_every=4 if p == 'working-missed' else 0)
+            replies = {k: answer(k, queue, recall, working, base) for k in truth}
+            correct[p] += sum(replies[k] == v for k, v in truth.items())
+            missing[p] += sum(r is None for r in replies.values())
+        total += len(truth)
+    print('B: conversations', trials, 'questions', total, 'capacity 12, warn at 70%, flush 50%')
+    for p in policies:
+        wrong = total - correct[p]
+        print('  %-17s accuracy %.3f  no_answer %4d  stale_answer %4d' % (p, correct[p] / total, missing[p], wrong - missing[p]))
+
+
+if __name__ == '__main__':
+    main()
+```
+
+The recorded output is:
+
+```text
+A: query at hour 100 = 'where is the team meeting this week'
+  equal [(58, 2.372), (96, 1.333), (77, 1.333)]
+  relevance_only [(58, 1.0), (2, 0.943), (77, 0.408)]
+  recency_only [(96, 1.0), (90, 0.921), (77, 0.758)]
+  importance_only [(31, 1.0), (58, 0.833), (9, 0.667)]
+  equal_weights_top1_if_now_is_hour_1000 [(58, 2.372)]
+B: conversations 200 questions 1600 capacity 12, warn at 70%, flush 50%
+  fifo              accuracy 0.249  no_answer 1201  stale_answer    0
+  recall-first-hit  accuracy 0.386  no_answer   81  stale_answer  901
+  recall-latest     accuracy 0.816  no_answer   81  stale_answer  214
+  working           accuracy 1.000  no_answer    0  stale_answer    0
+  working-missed    accuracy 0.971  no_answer   14  stale_answer   32
+```
+
+**Part A.** With equal weights, the hour-58 update ranks first with score 2.372 (relevance 1, importance 0.833 and recency about 0.539 after scaling). Relevance alone also ranks it first, but the stale hour-2 fact is a close second at 0.943: both mention the team meeting, and nothing in cosine similarity marks one as superseded. Recency alone returns three recent but useless memories, including "Cleaned the whiteboard in Room Birch", which would mislead an agent that reads it as evidence. Importance alone puts the billing deadline first. Moving "now" to hour 1000 leaves the top result and its score unchanged at 2.372, which is the normalization identity derived above.
+
+**Part B.** A bounded queue alone answers 24.9% of the 1,600 questions; the other 1,201 facts have been evicted. Searching recall storage recovers most of them, but returning the oldest match gives a stale value 901 times: retrieval found the right key and the wrong version. Returning the newest match raises accuracy to 81.6%, with 214 stale answers caused by paraphrased updates that search cannot see (the newest visible match is then the old value) and 81 questions where no visible mention exists at all. Writing facts into an editable working context while they are still in context reaches 100% in this toy, because the scripted writer never misreads a fact. When every fourth write is skipped, accuracy drops to 97.1%. Because the sixteen facts cycle through the eight keys in order, the skipped writes (the 4th, 8th, 12th and 16th) land on the same two keys both times, so those keys never enter working context at all. Their questions fall back to recall search: 32 of the 46 errors are stale answers from a paraphrased update that search cannot see, and 14 are questions with no visible mention. None of the errors is a stale value in working context, so this row is a structured artifact of the skip pattern, not a model of random write failures.
+
+The cost per query is linear in the number of stored memories for Part A, since every memory is scored; real systems use approximate nearest-neighbor indexes to avoid that. Part B's policies cost one queue scan and at most one recall scan per question.
+
+<h2 id="limitations">What the synthetic results do and do not support</h2>
+
+Part B's 100% for working context is a property of the scripted writer, which reads perfectly structured "key = value" messages. A language model deciding what to save, under a memory-pressure warning, can miss facts, save the wrong span or overwrite a correct value; the `working-missed` row is only one crude version of that. No number here estimates how often a real model does any of these things.
+
+Bag-of-words cosine is not an embedding. It cannot match paraphrases, which is why the program models paraphrase as invisibility to search. Dense embeddings match paraphrases better but introduce their own errors, such as ranking a topically similar but outdated fact highly, which is exactly what happened to the hour-2 memory under relevance-only scoring.
+
+Both papers evaluate believability, consistency or task accuracy in their own settings: Generative Agents with 25 agents in a sandbox town and an ablation of observation, planning and reflection; MemGPT on multi-session chat and document question answering. This article read only the architecture sections listed in its source notes and does not report or reproduce their evaluation numbers.
+
+Long-term memory also raises issues no ranking formula addresses: what a user has consented to have stored, how to delete it, and how to prevent instructions hidden in stored text from being treated as commands when retrieved later. A memory that persists across sessions persists its errors and its injected content too.
+
+<h2 id="exercises">Exercises</h2>
+
+1. Why does Generative Agents retrieve a subset of the memory stream instead of summarizing or including all of it?
+
+   <strong>Answer:</strong> The paper gives two reasons: the full stream does not fit in the context window, and including too much distracts the model. It also reports that summarizing everything produced an uninformative answer in its example, whereas retrieval surfaced specific relevant memories. Retrieval is a choice about what the model sees, made outside the model.
+
+2. Using the program's tokenization, the query keeps the words where, team, meeting, week. Memory 2 keeps weekly, team, meeting, room, birch, thursday. Memory 58 keeps team, meeting, moved, from, room (twice), birch, cedar, starting, week. Compute both cosine similarities and the normalized relevance of memory 2, given that 58 has the maximum and some memory has 0.
+
+   <strong>Answer:</strong> Memory 2 shares team and meeting: cosine = 2 / (2 × √6) ≈ 0.408. Memory 58 shares team, meeting and week; its squared norm is 8 × 1 + 2² = 12: cosine = 3 / (2 × √12) ≈ 0.433. Normalized relevance of memory 2 is 0.408 / 0.433 ≈ 0.943, matching the output. The stale fact is nearly as relevant as the update.
+
+3. An agent is idle for 900 hours and then answers the same query. Under the program's scoring, does the long gap push old memories further down? What would you change if you wanted absolute age to matter?
+
+   <strong>Answer:</strong> No. With fixed timestamps, every raw recency is multiplied by the same factor γ to the power 900, and min-max scaling removes that factor, so ranks and scores are unchanged (2.372 at hour 1000). To make absolute age matter, use the unnormalized decay, a fixed reference scale, or an explicit expiry or validity interval for facts that can go out of date.
+
+4. A support assistant must always use a customer's current shipping address, which customers update occasionally and sometimes describe in different words. Which memory design would you choose, and what would you test?
+
+   <strong>Answer:</strong> Keep the address as a single editable slot (a working-context or database field with replace semantics and a timestamp) rather than relying on similarity search over the message history, because search returns old and new statements alike and may miss paraphrased updates; in the toy, newest-match search still gave 214 stale answers. Test the write step directly: whether updates expressed in varied wording are captured, what happens when a write is missed, and whether stale slots are detected, for example by confirming the address with the user before shipping.
+
+<h2 id="research">Open questions</h2>
+
+Generative Agents shows that a retrieval score combining recency, importance and relevance, plus periodic reflection, supports believable long-running behavior in a sandbox; its weights are all set to 1 and its importance scores come from the model itself. [Section 4.1][genagents] MemGPT shows a way to give a fixed-window model access to unbounded history by letting it manage memory tiers with function calls and system warnings. [Section 2][memgpt] Neither design settles how to resolve conflicting memories in general, how to evaluate the write policy separately from the read policy, or how to bound the influence of an incorrect memory once it has been stored and reflected on.
+
+When comparing memory systems, report the write rule, the read rule and the conflict rule separately, and test with facts that change over time and are restated in different words. Accuracy on facts that never change measures storage, not memory management. Related entries cover context windows and long-context models, retrieval-augmented generation, vector databases and agent reflection.
+
+[genagents]: https://arxiv.org/pdf/2304.03442v2
+[memgpt]: https://arxiv.org/pdf/2310.08560v2

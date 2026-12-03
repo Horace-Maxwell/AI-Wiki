@@ -1,0 +1,188 @@
+---
+{"topic": "agent-orchestration", "locale": "zh", "title": "智能体编排：谁决定下一步运行什么，何时停止", "description": "把编排看作对任务图的控制：计算关键路径，推导检查与重试能换来什么，并在脚本化模拟中暴露相关失败与失控对话。", "kind": "engineering", "level": "intermediate", "sources": ["wu-autogen-v2-scoped-015k", "anthropic-building-effective-agents-scoped-015k", "li-camel-v2-scoped-015k"], "version": 1, "review": "checked", "reviewedAt": "2026-12-02", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Ran example.py with python3 (0.3 s) and diffed it against example.stdout.txt (identical); confirmed the python block in en.mdx and zh.mdx is byte-identical to example.py and that the display equations match across languages. Re-derived by hand 0.8^6=0.2621, 1-0.2^3=0.992 and 0.992^6=0.9529, 0.8×1.2124=0.96992 and its sixth power 0.8326, the retry limit p/(1-(1-p)δ)=0.8/0.82=0.97561, 2E[A]=2.48 calls per step and 14.88 per job, the fallback value 0.7×0.992^5=0.6724, the critical path 1+4+2+1=8, the Monte Carlo standard error (0.26 pp) and all four exercise answers. Re-read the sources myself: the Anthropic page by downloading its HTML with curl and reading the full stripped text (noting the live copy contains post-publication edits), and the AutoGen v2 PDF (pp. 1, 3–5, 9–10) and CAMEL v2 PDF (pp. 1–2, 7–9) via pdftotext. Compared zh and en section by section and checked data.json IDs against src/data/catalogue.txt. Did not read AutoGen's results sections or appendices, did not verify the December 2024 original wording of the Anthropic page, and did not render the MDX.", "reviewRecord": "agent-orchestration"}
+---
+<h2 id="intuition">六个步骤、三类执行者的一份报告</h2>
+
+设想一个团队想让自动化系统写一份简短的市场报告：先有人拟提纲，三项检索可以彼此独立地进行，合并步骤把结果拼起来，最后一步检查有没有缺乏依据的说法。每一步既可以由语言模型调用完成，也可以由普通程序或人完成。<strong>智能体编排</strong>（agent orchestration）就是决定下一步运行哪一项、交给谁、给它什么输入、是否接受它的输出、整个任务何时停止的那一层。
+
+第一个基线根本不是智能体。按预定顺序调用六个函数的固定脚本容易测试、便宜且可预测。Anthropic的工程指南这样划界：在<em>工作流</em>中，模型和工具通过预先写好的代码路径协调；在<em>智能体</em>中，由模型自己决定流程和工具使用。它所说的“编排者—执行者”（orchestrator–workers）模式介于两者之间：一个中心模型拆解输入，把事先没有固定的子任务分派出去。该指南建议先用能解决问题的最简单方案，只有当增加的复杂度能明确改善结果时才增加。[工作流与智能体][effective]
+
+本文要回答的工程问题比“哪个框架最好”更窄：给定任务图、不可靠的步骤、一个检查器和一份预算，编排者到底能换来什么，又有什么是它修不好的？消息格式属于智能体通信，链式、路由等固定模式属于智能体工作流；这里讨论的是控制决策本身。下面所有数字都来自一个<strong>原创的脚本化模拟</strong>：不调用任何模型、工具或网络，成功概率是人为设定的参数。
+
+<h2 id="theory">对任务图的控制</h2>
+
+把任务写成有向无环图G=(V,E)。每个节点v是一个子任务，耗时d_v；边u→v表示v需要u的输出。一个亲自完成每一步的单智能体所需时间是各步耗时之和；能并发分派独立节点的编排者则受最长依赖路径限制：
+
+$$
+T_{\mathrm{seq}}=\sum_{v\in V} d_v,\qquad T_{\mathrm{par}}=\max_{\pi\in\mathcal P}\sum_{v\in\pi} d_v
+$$
+
+这里𝒫是从源点到汇点的全部路径。在报告图中，拟提纲耗时1，三项检索分别为3、2、4，合并2，检查1。顺序执行共13个时间单位；关键路径“提纲→search_c→合并→检查”为1+4+2+1=8。无论有多少执行者，并行分派都不可能快于8，这和普通并行调度中的界一致。这个界还没有算编排者做决策的时间；当编排者本身就是一次模型调用时，这部分时间并不为零。
+
+速度往往不是主要问题。假设每个子任务以概率p_v独立成功，且没有任何检查，那么只有当所有步骤都正确时任务才正确：
+
+$$
+P_{\mathrm{chain}}=\prod_{v\in V} p_v
+$$
+
+六个步骤、每步p=0.8时，乘积为0.8⁶≈0.2621。由一个个“还不错”的步骤串成的长流水线很脆弱。指南提醒自主智能体可能累积错误，背后正是这个机制。[成本与错误累积][effective]
+
+编排者可以加一个检查器和重试预算。设检查器以概率δ标记出错误结果、从不拒绝正确结果，并允许r次重试。只有当前j次尝试全错<em>且</em>都被抓到时，才会发生第j+1次尝试，其概率为((1−p)δ)ʲ。把“这次尝试正确”的概率与“这次尝试发生”的概率分别求和，得到
+
+$$
+s_v=p_v\sum_{j=0}^{r}\big((1-p_v)\,\delta\big)^j,\qquad \mathbb E[A_v]=\sum_{j=0}^{r}\big((1-p_v)\,\delta\big)^j
+$$
+
+其中s_v是最终被接受的输出为正确的概率，A_v是执行者尝试次数。δ=1时第一式化为1−(1−p)^(r+1)：p=0.8、r=2时每步为0.992，整个任务为0.992⁶≈0.9529。δ=0.9时每步为0.8×(1+0.18+0.0324)=0.96992，整个任务约为0.8326。令r无限增大，极限为p/(1−(1−p)δ)，δ=0.9时每步为0.9756。重试不能把可靠性推过检查器设下的上限：漏检的错误在第一次就被接受，根本不会进入重试。
+
+同一推导也给出了代价。如果每次尝试后检查器是一次单独调用，那么一步要用2𝔼[A_v]次调用。δ=1时为2×1.24=2.48次每步，整个任务为14.88次而不是6次。编排者把可靠性问题变成了预算问题，所以比较结果之前必须先说明预算。
+
+这个公式还藏着一个关键假设：各次尝试独立失败。如果某个执行者在某类输入上<em>每次</em>都失败——缺少工具、误读格式或总走同一条错路——那么让同一执行者重试时每次p=0，任何r下s_v都为0。因此有用的重试策略必须改变点什么：换执行者、换提示、换工具、重新切分输入，或加入人工检查点。
+
+这些决策由谁来做？AutoGen论文描述了两种风格。第一种中，每个“可对话智能体”都有发送、接收和生成回复的接口，收到消息后除非满足终止条件，否则会自动回复；作者把这种自动回复机制称为去中心化的，没有单独的控制平面。第二种中，GroupChatManager反复执行三步：选出发言者、收集其回复、向全组广播；论文在12个人工编写的任务上做的试点研究中，用角色扮演式提示来选择发言者。控制既可以用自然语言表达，例如系统消息要求助手在完成时回复一个终止词；也可以用代码表达，例如自动回复的最大次数或人工输入模式。[对话编程与群聊管理者][autogen]
+
+两种风格都需要明确的停止规则。CAMEL的角色扮演框架让一个AI用户发指令、一个AI助手作答；它引入了任务结束标记，因为没有这个标记时两个智能体可能陷入互相道谢的循环。其附录还列出了角色互换、助手重复指令，以及只承诺行动却不行动的“敷衍回复”（flake replies）。[终止标记与失败示例][camel] 轮数上限是最后一道防线，但触发上限应记录为失败信号，而不是成功完成。
+
+<h2 id="implementation">带检查器、重试和上限的脚本化编排者</h2>
+
+下面的程序编码了六节点任务图，把每次尝试模拟为带种子的伯努利抽样，并让检查器以概率δ抓到错误结果。尝试耗时计入节点，因此重试会拉长完工时间。“困难”设定让某项检索对其主执行者每次都失败，并可在最后一次重试时换用备用执行者。最后一个函数运行两个脚本化聊天智能体，比较是否遵守停止标记。只用Python标准库，运行远少于一秒。
+
+```python
+"""Original orchestration simulator with scripted workers; no LLM, tool or network is called.
+Success probabilities are invented parameters, not measurements of any model."""
+import random
+import statistics
+
+DURATION = {'plan': 1, 'search_a': 3, 'search_b': 2, 'search_c': 4, 'merge': 2, 'check': 1}
+DEPENDS = {'plan': [], 'search_a': ['plan'], 'search_b': ['plan'], 'search_c': ['plan'],
+           'merge': ['search_a', 'search_b', 'search_c'], 'check': ['merge']}
+ORDER = ['plan', 'search_a', 'search_b', 'search_c', 'merge', 'check']
+
+
+def makespan(time_of):
+    finish = {}
+    for task in ORDER:  # ORDER is a topological order of the DAG
+        finish[task] = max((finish[d] for d in DEPENDS[task]), default=0) + time_of[task]
+    return finish['check']
+
+
+def run_step(rng, p, retries, detect, fallback_p=None):
+    """Attempt one subtask; a checker catches a wrong result with probability detect.
+    Returns (correct, worker attempts, checker calls)."""
+    attempts = checks = 0
+    for k in range(retries + 1):
+        prob = fallback_p if (fallback_p is not None and k == retries) else p
+        attempts += 1
+        ok = rng.random() < prob
+        if detect is None:
+            return ok, attempts, checks
+        checks += 1
+        if ok or rng.random() >= detect:
+            return ok, attempts, checks
+    return False, attempts, checks
+
+
+def simulate(trials, seed, p, retries, detect, hard=None, fallback_p=None):
+    rng = random.Random(seed)
+    wins, calls, spans = 0, [], []
+    for _ in range(trials):
+        good, used, time_of = True, 0, {}
+        for task in ORDER:
+            prob = 0.0 if task == hard else p
+            ok, attempts, checks = run_step(rng, prob, retries, detect, fallback_p if task == hard else None)
+            good &= ok
+            used += attempts + checks
+            time_of[task] = DURATION[task] * attempts
+        wins += good
+        calls.append(used)
+        spans.append(makespan(time_of))
+    return wins / trials, statistics.mean(calls), statistics.mean(spans)
+
+
+def formula(p, retries, detect):
+    if detect is None:
+        return p ** len(ORDER)
+    step = p * sum(((1 - p) * detect) ** j for j in range(retries + 1))
+    return step ** len(ORDER)
+
+
+def chat(max_turns, honour_stop_token):
+    """Two scripted agents that keep thanking each other unless a stop token is honoured."""
+    script = ['answer', 'TERMINATE', 'thanks', 'you are welcome']
+    for turn in range(max_turns):
+        message = script[min(turn, 1)] if honour_stop_token else script[2 + turn % 2]
+        if honour_stop_token and message == 'TERMINATE':
+            return turn + 1, 'stop_token'
+    return max_turns, 'turn_cap'
+
+
+if __name__ == '__main__':
+    print('sequential time', sum(DURATION.values()), 'critical path', makespan(DURATION))
+    settings = [('no check', 0.8, 0, None), ('perfect check, 2 retries', 0.8, 2, 1.0),
+                ('90% check, 2 retries', 0.8, 2, 0.9)]
+    for name, p, r, d in settings:
+        rate, calls, span = simulate(20000, 11, p, r, d)
+        print(f'{name}: formula {formula(p, r, d):.4f}, simulated {rate:.4f}, mean calls {calls:.3f}, '
+              f'mean makespan {span:.3f}')
+    for name, fb in (('same worker retries', None), ('fallback worker on last retry', 0.7)):
+        rate, calls, span = simulate(20000, 12, 0.8, 2, 1.0, hard='search_c', fallback_p=fb)
+        print(f'hard search_c, {name}: simulated {rate:.4f}, mean calls {calls:.3f}, mean makespan {span:.3f}')
+    print('chat without stop token', chat(12, False), 'with stop token', chat(12, True))
+```
+
+<details>
+<summary>记录的输出</summary>
+
+```text
+sequential time 13 critical path 8
+no check: formula 0.2621, simulated 0.2661, mean calls 6.000, mean makespan 8.000
+perfect check, 2 retries: formula 0.9529, simulated 0.9529, mean calls 14.862, mean makespan 10.387
+90% check, 2 retries: formula 0.8326, simulated 0.8294, mean calls 14.523, mean makespan 10.118
+hard search_c, same worker retries: simulated 0.0000, mean calls 18.421, mean makespan 16.980
+hard search_c, fallback worker on last retry: simulated 0.6715, mean calls 18.422, mean makespan 16.976
+chat without stop token (12, 'turn_cap') with stop token (2, 'stop_token')
+```
+
+</details>
+
+每一行使用20,000个合成任务。没有检查器时，26.61%的任务完全正确，公式值为26.21%；恰好使用6次调用，完工时间等于关键路径8。完美检查器加两次重试把比例提到95.29%，与公式一致，但平均调用次数升到14.862（公式14.88），平均完工时间升到10.387，因为关键路径上的重试会推迟其后所有步骤。检查器检出率为90%时，模拟值为82.94%，公式值为83.26%；差距约为蒙特卡洛噪声（一个标准误约±0.26个百分点），不是模型差异。
+
+相关失败这两行才是实验的重点。当search_c对其执行者总是失败时，完美检查器加三次尝试得到0个成功任务，同时每个任务花掉18.42次调用：检查器正确地拒绝了每次尝试，编排者也正确地放弃了，但两次尝试之间什么都没变。在最后一次尝试换用成功率0.7的备用执行者后，结果为0.6715，接近手算值0.7×0.992⁵≈0.6724。两个脚本化聊天者自己永远不会停：没有停止标记时撞上12轮上限，有标记时2轮后停止。
+
+复杂度不高：每个模拟任务访问|V|个节点，每个节点至多r+1次尝试，所以N次试验的模拟代价为O(N|V|(r+1))；完工时间只需按拓扑序扫一遍，为O(|V|+|E|)。
+
+<h2 id="limitations">模型省略了什么</h2>
+
+真实的尝试不是彼此独立的抛硬币。同一提示和上下文下，语言模型的错误在重试之间相关，所以除非尝试之间有所改变，公式中的s_v是偏乐观的上界。真实检查器还会误拒正确结果（误报），本模型把它设为零；加入误报会增加调用，并可能在重试预算耗在正确输出上时降低成功率。
+
+模拟器不给编排决策和检查计时，并把每次调用视为等价成本。实际中，规划者或群聊发言者选择器本身就是一次模型调用，有延迟、令牌成本和自己的失败方式，比如选错发言者或拆错任务。AutoGen自己的讨论部分把智能体拓扑、自动化与人工控制的平衡列为开放问题，并指出增加智能体数量和其他自由度可能带来新的安全挑战；其伦理声明也指出让智能体执行代码或安装软件包有风险。[讨论与伦理声明][autogen]
+
+编排还会转移问责。多个智能体共享一份对话记录时，审查者必须能还原谁产生了哪条论断、检查了什么、为何停止。若唯一的证据只是最终答案和一个轮数，系统就很难审计。这里的数字描述的是带人为参数的玩具，不代表任何模型的真实成功率。
+
+<h2 id="exercises">练习</h2>
+
+1. 在报告图中，为什么再加第四个并行检索执行者不能缩短8个单位的完工时间？
+
+   <strong>答案：</strong>完工时间由最长依赖路径“提纲→search_c→合并→检查”决定，即1+4+2+1=8。额外执行者只能帮助那些在等待空闲执行者的节点，而这里没有这样的节点。缩短search_c或把它拆成独立的几部分才会改变关键路径。
+
+2. 某一步成功率p=0.6，使用完美检查器并允许r=1次重试。求这一步的成功概率和期望执行者尝试次数。
+
+   <strong>答案：</strong>δ=1时s=0.6×(1+0.4)=0.84，等价于1−0.4²=0.84。𝔼[A]=1+0.4=1.4次。如果检查器是单独调用，这一步平均用2.8次调用。
+
+3. 一位同事说：“只要重试次数足够多，90%的检查器就能给出近乎完美的可靠性。”对p=0.8给出极限并解释反例。
+
+   <strong>答案：</strong>r→∞时s→p/(1−(1−p)δ)=0.8/(1−0.18)≈0.9756。每个漏过检查器的错误输出都会被立即接受，所以无论r多大，都有2.4%的步骤以错误结束。提高δ或加入另一类验证才能移动上限，单靠重试不行。
+
+4. 一个客服团队有一套用了一年的固定分诊流程，有人提议用四个智能体的动态群聊替换它。应由什么证据决定是否替换？
+
+   <strong>答案：</strong>在同一批留出的工单上比较两者，事先定义成功标准，测量正确率、调用或令牌数、延迟、触发上限的频率，以及失败能否追溯。固定工作流就是基线。只有当动态发言者选择在固定路径处理不好的案例上改善了结果时，它的成本才值得；部署前还必须规定停止条件、预算和人工检查点。
+
+<h2 id="research">阅读来源</h2>
+
+AutoGen论文（arXiv v2，2023年10月）最值得读的是两个抽象——可对话智能体与对话编程——以及它如何把计算与控制流分开。其应用结果来自作者自己的实验，群聊结果是12个任务上的试点，并非独立基准。[AutoGen][autogen] Anthropic 2024年12月的指南是实践者的分类而不是实验；它适合用来给各种选项命名，并提醒人们优先选择简单、透明的安排。[构建有效的智能体][effective] CAMEL记录了具体的对话失败，以及双智能体角色扮演的终止约定。[CAMEL][camel]
+
+仍有开放问题：如何选择拆解粒度，如何让重试真正改变点什么，如何为编排者自身的调用做预算，以及如何把编排与底层执行者的质量分开评估。一份认真的报告应写明任务图、检查器实测的漏检率和误报率、重试与轮数上限，以及成本的完整分布。
+
+[autogen]: https://arxiv.org/pdf/2308.08155v2
+[effective]: https://www.anthropic.com/engineering/building-effective-agents
+[camel]: https://arxiv.org/pdf/2303.17760v2

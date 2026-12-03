@@ -1,0 +1,262 @@
+---
+{"topic": "agent-architectures", "locale": "zh", "title": "智能体架构：从观察到行动之间，谁掌握控制权？", "description": "在同一张网格上比较一次规划、每步重规划、分层反应和带监控的重规划，把每种失败追溯到具体的架构选择。", "kind": "concept", "level": "intermediate", "sources": ["brooks-aim864-1985-scoped-015k", "mrkl-karpas-v1-2022-scoped-015k", "react-yao-v3-2023-scoped-015k"], "version": 1, "review": "checked", "reviewedAt": "2026-12-02", "reviewMethod": "Independent AI check (Claude subagent, not the author); this is not a human or expert review. Ran example.py with CPython 3.12.4 and compared it byte for byte with example.stdout.txt; confirmed the python block in en.mdx and zh.mdx is byte-identical to example.py and that every number in the table and prose matches the output. In a scratch copy reproduced the reactive open-map timeout breakdown, found the article's ordering wrong (actual counts at rows 2, 3, 4 are 9, 11, 11), and changed the program to print the breakdown. Hand-checked 5/19 ≈ 0.263 (19 eligible cells, 5 on the BFS path S×4 E×6, confirmed by running bfs), 52.6 expected collisions, binomial sd ≈ 6.2, 59/200 = 0.295, the 1 + 59/200 and 1 + 62/200 identities, and the 5.87x and 8.12x compute ratios. Re-rendered Brooks AI Memo 864 physical pages 1–9 at 110 dpi and read Figures 1–3 and Sections 1.1, 2.1–2.3; read MRKL v1 pages 1–5 and ReAct v3 page 3 (Section 2) by text extraction. Compared zh and en section by section (paragraph counts, numbers, equations, exercises). Did not read Brooks pages 10–26, MRKL beyond Section 3.1, or the 1986 journal version.", "reviewRecord": "agent-architectures"}
+---
+<h2 id="intuition">同一台机器人，四种接线方式</h2>
+
+一台送货机器人有地图、规划器、距离传感器和轮子。走到半路，有人把一辆推车留在了走廊里。机器人是停下、撞上去、原地打转，还是默默算出一条绕行路线，往往不取决于某一个部件，而取决于部件之间怎样连接：哪个部分读取哪条观察，计划什么时候重新计算，两个部分意见不一致时哪个输出能送到轮子上。
+
+这种连接方式就是<strong>智能体架构</strong>（agent architecture）。前面关于智能体的文章把智能体定义为从感知历史到行动的映射；本文接着问下一个问题：部件给定以后，控制权应当怎样在它们之间流动？这个问题对语言模型智能体同样重要。一个会调用搜索引擎、计算器和大模型的系统，仍然要决定下一步由哪个部分发言，以及哪个结果有权改变外部世界。
+
+我们在一个原创网格仿真上比较四个控制器：只规划一次然后盲目执行的规划器；每走一步都重新规划的规划器；没有地图、只有两种行为的反应式控制器；以及持续运行一个廉价安全检查、只在检查触发时才重新规划的规划器。这里没有真实机器人，也没有学习得到的模型。目的是看清那些只凭接线图就能预测的失败。
+
+<h2 id="theory">按功能分解，还是按行为分解</h2>
+
+这些控制器都能写成同一个外部形式。在时刻 t，智能体已经看到若干观察、做过若干行动，并根据这段上下文选择下一个行动：
+
+$$
+a_t=\pi(c_t),\qquad c_t=(o_1,a_1,\ldots,o_{t-1},a_{t-1},o_t).
+$$
+
+这个记号沿用 ReAct 论文方法部分开头给出的一般设定；论文把策略写成分布 π(a_t | c_t)，而我们的控制器是确定性的，所以写成函数。[智能体上下文][react] 它几乎把所有有意思的东西都藏了起来。所谓架构，就是规定 π 怎样构造：保留 c_t 的什么摘要，哪个模块计算什么，以及每个模块多久运行一次。
+
+<strong>功能分解。</strong> Brooks 1985 年的 MIT 备忘录把传统设计画成一组纵向切片，信息依次穿过它们：感知、建模、规划、任务执行和电机控制。机器人要动起来，每个切片都必须先存在；改进其中一片，往往会迫使相邻切片的接口跟着改。[图1与第2.1节][brooks]
+
+<strong>行为分解。</strong> 备忘录提出的替代方案按期望的外部行为来切分问题。能力等级从避免碰到物体（第0级）开始，经过漫游（第1级）、探索（第2级），到建图和规划路线（第3级）及更高等级。每一级都作为一个控制层，叠加在已经能工作的低层系统之上。高层可以读取低层的数据，并向低层内部连接注入替代数据，从而抑制正常的数据流；低层则继续运行，并不知道上面还有一层。备忘录把这种设计称为包容架构（subsumption architecture）。[第2.2节与图3][brooks]
+
+备忘录用四项需求说明这种设计的动机：多个有时相互冲突的目标；多个含噪声的传感器；部件失效时的稳健性；以及能力增长时的可叠加性。它还把模块描述为小型异步有限状态机，通过“导线”交换消息，没有握手、没有共享的全局内存，并指出消息可能丢失。[第1.1与2.3节][brooks] 这些是 1985 年的设计主张和工程描述，不是经过测量的保证；我们用它们来给权衡命名。
+
+分层控制可以抽象成一条仲裁规则。设第 k 层在每一时刻要么提出一个行动，要么保持沉默，由提出行动的最高层胜出：
+
+$$
+a_t=a_t^{(k^\ast)},\qquad k^\ast=\max\{k:\ \text{layer }k\text{ proposes an action at }t\}.
+$$
+
+这条规则是本文自己的简化，不是备忘录中的公式：Brooks 的抑制作用在内部连线上，而不是一次最终投票。但它保留了一个有用的性质：只要最低层总会提出某个行动，即使上面各层都沉默或损坏，智能体也不会无行动可选。
+
+<strong>模块之间的路由。</strong> 语言模型系统用不同的部件重新提出了同一个问题。AI21 Labs 的 MRKL 方案描述了一组可扩展的模块，称为“专家”，它们可以是神经网络（通用大语言模型、更小的专门模型），也可以是符号系统（计算器、汇率换算器、数据库 API）。路由器把每个输入送到最适合回答的模块；该模块的输出可以直接作为最终答案，也可以再路由给另一个模块。[第1节][mrkl] 论文列出的好处包括：没有专家匹配时退回通用模型；新增专家时不必重新训练已有专家。论文把这些写成设计本身的性质，并没有证明路由器总能选对；它还指出，为符号模块抽取参数才是代价较高的部分。[第1与3节][mrkl]
+
+<strong>计划存在哪里。</strong> 审慎式（deliberative）控制器保存一个根据世界模型算出的计划。计划只和模型一样新。如果规划之后世界发生变化，开环执行旧计划就等于押注没有相关的东西移动过。常见的补救有两种：每一步都重新计算计划；或者继续执行旧计划，同时用一个廉价的监控器检查下一步。记 E 为规划器扩展的节点数，长度为 T 步的一次任务中，规划工作量为
+
+$$
+W_{\text{every}}=\sum_{t=0}^{T-1}E_t,\qquad W_{\text{monitor}}=\sum_{j=0}^{R}E_{t_j},
+$$
+
+其中带监控的控制器在开始时规划一次，之后在 R 个触发时刻再规划。如果触发很少，第二个求和的项数就少得多。代价是监控器必须检测出所有会使计划失效的情况。只看前方一格的监控器，无法发现远处的门已经关上。
+
+<h2 id="implementation">一张网格，四个控制器</h2>
+
+仿真使用两张手绘地图。开阔地图是一个五行七列的房间，起点在一角，目标在对角。口袋地图有一面 U 形墙，开口朝向起点，目标在墙后。每一回合会在一个随机空格、在第1到第4步之间的随机时刻出现一个障碍。障碍格与起点的曼哈顿距离大于四，因此它不可能出现在机器人所在的位置上。动作是北、南、东、西；进入墙或障碍算碰撞并结束回合；走满四十步仍未到达目标算超时。
+
+四个控制器是：
+
+- <strong>plan-once</strong>（一次规划）：在初始地图上做广度优先搜索，然后不再感知，直接执行动作序列。这就是只运行一次的纯功能流水线。
+- <strong>replan-every-step</strong>（每步重规划）：感知四个相邻格，把被堵住的格加入信念地图，运行广度优先搜索，执行第一步，然后重复。
+- <strong>reactive</strong>（反应式）：没有地图，也不搜索。趋向目标的行为先提出缩小列差的动作，再提出缩小行差的动作。如果那一格被堵住，避障行为就按北、南、东、西的顺序改用第一个空闲方向。
+- <strong>monitor-replan</strong>（监控后重规划）：保存一个计划；每步感知相邻格；只有当计划的下一格已知被堵时才重新规划。
+
+反应式控制器是一个两行为优先级方案，借鉴了行为分解的思路；它不是 Brooks 分层系统的重新实现，后者有多得多的模块和异步消息。每个控制器在每张地图上运行同样的 200 个种子；代码只用 Python 标准库，运行时间远低于一秒。
+
+```python
+"""Original grid simulation of four control architectures; no model, robot or network."""
+import json
+import random
+from collections import deque
+
+MAPS = {
+    'open': ['#########',
+             '#S......#',
+             '#.......#',
+             '#.......#',
+             '#.......#',
+             '#......G#',
+             '#########'],
+    'pocket': ['###########',
+               '#.........#',
+               '#..#####..#',
+               '#......#..#',
+               '#S.....#.G#',
+               '#......#..#',
+               '#..#####..#',
+               '#.........#',
+               '###########'],
+}
+MOVES = {'N': (-1, 0), 'S': (1, 0), 'E': (0, 1), 'W': (0, -1)}
+ORDER = 'NSEW'
+LIMIT = 40
+
+
+def parse(rows):
+    walls, start, goal = set(), None, None
+    for r, row in enumerate(rows):
+        for c, ch in enumerate(row):
+            if ch == '#':
+                walls.add((r, c))
+            elif ch == 'S':
+                start = (r, c)
+            elif ch == 'G':
+                goal = (r, c)
+    return walls, start, goal
+
+
+def step(cell, move):
+    dr, dc = MOVES[move]
+    return (cell[0] + dr, cell[1] + dc)
+
+
+def bfs(walls, start, goal):
+    """Shortest move list on the believed map and the number of expanded cells."""
+    parent, queue, expanded = {start: None}, deque([start]), 0
+    while queue:
+        cell = queue.popleft()
+        expanded += 1
+        if cell == goal:
+            path = []
+            while parent[cell] is not None:
+                cell, move = parent[cell]
+                path.append(move)
+            return path[::-1], expanded
+        for move in ORDER:
+            nxt = step(cell, move)
+            if nxt not in walls and nxt not in parent:
+                parent[nxt] = (cell, move)
+                queue.append(nxt)
+    return None, expanded
+
+
+def greedy_move(cell, goal):
+    dr, dc = goal[0] - cell[0], goal[1] - cell[1]
+    if dc:
+        return 'E' if dc > 0 else 'W'
+    return 'S' if dr > 0 else 'N'
+
+
+def obstacle(name, seed):
+    walls, start, goal = parse(MAPS[name])
+    rng = random.Random(seed)
+    free = sorted({(r, c) for r in range(len(MAPS[name])) for c in range(len(MAPS[name][0]))}
+                  - walls - {start, goal})
+    appear = rng.randint(1, 4)
+    # Farther than any cell reachable before the obstacle appears.
+    block = rng.choice([cell for cell in free if abs(cell[0] - start[0]) + abs(cell[1] - start[1]) > 4])
+    return appear, block
+
+
+def run(arch, name, seed):
+    walls, start, goal = parse(MAPS[name])
+    appear, block = obstacle(name, seed)
+    belief, cell, plan, expansions, plans = set(walls), start, None, 0, 0
+    for t in range(LIMIT):
+        actual = walls | ({block} if t >= appear else set())
+        if cell == goal:
+            return dict(outcome='success', steps=t, expansions=expansions, plans=plans)
+        if arch == 'reactive':
+            move = greedy_move(cell, goal)
+            if step(cell, move) in actual:
+                move = next((m for m in ORDER if step(cell, m) not in actual), None)
+        else:
+            if arch != 'plan-once':
+                belief |= {step(cell, m) for m in ORDER if step(cell, m) in actual}
+            stale = plan is None or (arch == 'monitor-replan' and step(cell, plan[0]) in belief)
+            if arch == 'replan-every-step' or stale:
+                plan, cost = bfs(belief, cell, goal)
+                expansions += cost
+                plans += 1
+                if plan is None:
+                    return dict(outcome='no-path', steps=t, expansions=expansions, plans=plans)
+            move = plan.pop(0)
+        if move is None:
+            return dict(outcome='stuck', steps=t, expansions=expansions, plans=plans)
+        nxt = step(cell, move)
+        if nxt in actual:
+            return dict(outcome='collision', steps=t, expansions=expansions, plans=plans)
+        cell = nxt
+    return dict(outcome='success' if cell == goal else 'timeout', steps=LIMIT,
+                expansions=expansions, plans=plans)
+
+
+def summary(arch, name, seeds):
+    runs = [run(arch, name, seed) for seed in seeds]
+    counts = {}
+    for item in runs:
+        counts[item['outcome']] = counts.get(item['outcome'], 0) + 1
+    wins = [item for item in runs if item['outcome'] == 'success']
+    return dict(outcomes=dict(sorted(counts.items())),
+                mean_success_steps=round(sum(i['steps'] for i in wins) / len(wins), 3) if wins else None,
+                mean_expansions=round(sum(i['expansions'] for i in runs) / len(runs), 3),
+                mean_plans=round(sum(i['plans'] for i in runs) / len(runs), 3))
+
+
+if __name__ == '__main__':
+    seeds = range(200)
+    archs = ['plan-once', 'replan-every-step', 'reactive', 'monitor-replan']
+    stuck_at = {}
+    for seed in seeds:
+        if run('reactive', 'open', seed)['outcome'] == 'timeout':
+            key = str(obstacle('open', seed)[1])
+            stuck_at[key] = stuck_at.get(key, 0) + 1
+    print(json.dumps({'synthetic': True, 'episodes_per_cell': len(seeds), 'step_limit': LIMIT,
+                      'results': {name: {arch: summary(arch, name, seeds) for arch in archs}
+                                  for name in MAPS},
+                      'open_reactive_timeout_obstacles': dict(sorted(stuck_at.items()))}, indent=1))
+```
+
+程序输出各结果的次数、成功回合的平均步数、规划器平均扩展节点数和平均规划次数，并列出开阔地图上反应式控制器每个超时回合的障碍格：
+
+| 地图 | 控制器 | 成功 | 碰撞 | 超时 | 成功时步数 | 扩展节点 | 规划次数 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| open | plan-once | 141 | 59 | 0 | 10.0 | 35.0 | 1.0 |
+| open | replan-every-step | 200 | 0 | 0 | 10.59 | 250.985 | 10.59 |
+| open | reactive | 169 | 0 | 31 | 10.0 | 0 | 0 |
+| open | monitor-replan | 200 | 0 | 0 | 10.59 | 42.78 | 1.295 |
+| pocket | plan-once | 138 | 62 | 0 | 14.0 | 50.0 | 1.0 |
+| pocket | replan-every-step | 200 | 0 | 0 | 16.37 | 485.885 | 16.37 |
+| pocket | reactive | 0 | 0 | 200 | — | 0 | 0 |
+| pocket | monitor-replan | 200 | 0 | 0 | 16.37 | 59.83 | 1.31 |
+
+每一种失败都有结构上的原因：
+
+<strong>一次规划会碰撞</strong>，只要障碍落在它保存的路径上。在开阔地图上，按北、南、东、西顺序扩展的广度优先搜索返回“向南四步、再向东六步”。路径上距起点五到九步的格子都可能出现障碍，而机器人到达第 k 格要在第 k 步，晚于所有可能的出现时刻。因此碰撞概率就是这一段在合格格子中所占的比例：5/19 ≈ 0.263。实际运行观察到 59/200 = 0.295，差异来自 200 个种子的抽样波动。
+
+<strong>反应式会超时</strong>，而且有两种不同的方式。在开阔地图上，31 次超时的障碍全部位于目标所在列、目标正上方的第2、3、4行（分别为 9、11、11 回合；程序在 open_reactive_timeout_obstacles 下打印这些计数，格子写作（行, 列））。机器人沿顶行向东，然后向南转，或者想向南转，而障碍挡住了这一步。避障规则选择第一个空闲方向，视位置为北或西；下一步，趋向目标的行为又把它反转回来。机器人在两格之间来回摆动，直到步数上限。在口袋地图上，无论障碍在哪里，每一回合都超时：趋向目标的行为把机器人一路向东推进口袋，在封闭端附近两条规则再次互相抵消。没有记忆，控制器无法知道自己来过这里。
+
+<strong>每步重规划</strong>在这里从不失败，但在开阔地图上的规划工作量约为监控控制器的六倍（250.985 对 42.78 个扩展节点），在口袋地图上约为八倍（485.885 对 59.83）。由于两者在同一信念上使用同一个确定性搜索，它们走的路线完全相同，差别只在计算量。
+
+<strong>监控后重规划</strong>在开阔地图上平均规划 1.295 次，恰好等于 1 + 59/200：它正是在一次规划发生碰撞的那些回合里多规划一次，因为那些回合的障碍恰好位于保存的路径上。口袋地图上同样成立：1 + 62/200 = 1.31。
+
+<h2 id="limitations">玩具例子隐藏了什么</h2>
+
+这里的感知是完美而局部的；真实的测距传感器有噪声，Brooks 的备忘录也强调读数可能互相矛盾，有时还超出传感器的适用范围。[第1.1节][brooks] 相信了虚假“被堵”读数的监控器会做不必要的重规划；漏掉真实障碍的监控器会撞上去。我们的监控器之所以安全，只是因为玩具环境保证它能看到所有相邻障碍。
+
+规划代价以扩展节点数衡量，而不是墙钟时间，规划器也是瞬间完成的。如果规划需要占用几步的真实时间，每步重规划也意味着依据过时的计划行动，快速的反应层就更重要。本仿真没有模拟这种延迟。
+
+每回合只有一个障碍，只出现一次，地图很小。移动障碍、多个障碍、不完整地图以及无法到达的目标（代码会报告 no-path，但这里从未发生）都会改变这些数字。上表只描述这个仿真在这 200 个种子上的结果，不能当作任何真实机器人或软件智能体的比率。
+
+对语言模型的类比也要同样谨慎。把问题送给计算器的路由器，在架构上类似于选择子程序的规划器；但 MRKL 论文主张的好处在本仿真中并没有被测量，这里也没有检验学习得到的路由器是否会选对模块。[第1节][mrkl]
+
+<h2 id="exercises">先预测失败，再运行代码</h2>
+
+1. 反应式控制器的规则没有变，为什么在大多数开阔地图回合中成功，却在每一个口袋地图回合中失败？
+
+   <strong>答案：</strong>它唯一的状态是当前所在格。在开阔地图上，单个障碍通常会留下贪心方向或某个替代方向，机器人能继续前进。在口袋里，贪心方向通向死胡同；到了封闭端，避障规则选出的动作会被趋向目标的规则立即撤销。没有已访问格子的记忆，也没有地图，就没有任何东西能打破这个循环。这种失败是架构性质（无记忆的局部规则）遇上凹形障碍的结果，而不是某个特定种子造成的。
+
+2. 在开阔地图上，一次规划保存的路径是向南四步再向东六步。障碍从距起点曼哈顿距离大于四的 19 个空格（不含目标）中均匀抽取。你预测的碰撞概率是多少？200 回合中 59 次碰撞与它相符吗？
+
+   <strong>答案：</strong>距离为 5、6、7、8、9 的路径格都合格，占 19 格中的 5 格。每个出现时刻（1 到 4）都早于机器人到达其中任何一格，所以概率为 5/19 ≈ 0.263，即 200 回合中期望约 52.6 次碰撞。二项分布标准差约为 sqrt(200 × 0.263 × 0.737) ≈ 6.2，59 大约比期望高一个标准差，可以认为相符。
+
+3. 有人建议为节省计算，让监控控制器只看即将进入的那一格，而不是四个相邻格。在本例中它还能避免碰撞吗？请举出一般情况下单格监控不够的情形。
+
+   <strong>答案：</strong>在本仿真中可以：障碍只有占据下一个计划格时才会导致碰撞，而控制器在移动前会检查这一格。一般情况下这不够，因为计划可能在很远的前方失效，例如更远处的走廊被封闭。机器人会走进死胡同再折返，浪费的步数比提前重规划更多。监控器必须检查计划所依赖的条件，而这些条件不一定在相邻位置。
+
+4. 你在设计一个带计算器、文档搜索工具和通用模型的语言模型助手。下面三种设计分别类似本文四个控制器中的哪一个：(a) 根据问题一次生成完整的工具调用列表，然后全部执行；(b) 每拿到一个工具结果都调用模型决定下一步；(c) 执行保存的计划，只在工具返回错误或空结果时才重新询问模型？
+
+   <strong>答案：</strong>(a) 类似一次规划：便宜，但失败或出乎意料的工具结果无法改变后面的调用。(b) 类似每步重规划：适应性强，但每次观察后都要付出一次模型调用。(c) 类似监控后重规划：只有监控触发时才调整，所以质量取决于“错误或空结果”能否捕捉计划出错的所有方式；一个返回看似合理但错误答案的工具不会触发它。
+
+<h2 id="research">把来源当作设计论证来读</h2>
+
+Brooks 的备忘录从移动机器人的需求出发论证行为分解：传感器会失效，能力会不断增加，系统仍要继续工作。[第1–2节][brooks] 我们读了扫描版备忘录的前九个物理页，直到层结构的描述为止；后面的模块规格和仿真结果没有核对，1986 年的期刊版本是另一份出版物，这里没有查阅。
+
+MRKL 论文把大语言模型看作路由器背后众多神经与符号专家中的一个模块，并坦率指出，把离散参数从文本传给符号模块需要训练代价。[第1与3节][mrkl] ReAct 论文（另有专文讨论）保留单个模型作为控制器，但让它在推理文本和环境动作之间交替。[第2节][react] 把它们放在一起读，会得到对本文开头问题的不同回答：由哪个部分决定下一步发生什么，它做决定时又掌握哪些信息？
+
+[brooks]: https://people.csail.mit.edu/brooks/papers/AIM-864.pdf
+[mrkl]: https://arxiv.org/pdf/2205.00445v1
+[react]: https://arxiv.org/pdf/2210.03629v3

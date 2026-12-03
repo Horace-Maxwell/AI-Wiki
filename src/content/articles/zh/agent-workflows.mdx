@@ -1,0 +1,249 @@
+---
+{"topic": "agent-workflows", "locale": "zh", "title": "智能体工作流：围绕模型调用的固定代码路径", "description": "把提示链、路由、并行投票、编排者—工作者和评估者—优化者循环当作可靠性算术；用设定了种子的步骤成功率逐一模拟，并与开放式智能体循环比较。", "kind": "engineering", "level": "intermediate", "sources": ["anthropic-effective-agents-2024-archive-scoped-015k", "anthropic-cookbook-cbcc709-workflows-scoped-015k"], "version": 1, "review": "checked", "reviewedAt": "2026-12-02", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Ran example.py with python3 3.12 and diffed it against example.stdout.txt (identical); confirmed the python block is byte-identical in en.mdx and zh.mdx and the five display equations match. Re-derived 0.95^4 = 0.8145, the stop-gate silent rate 0.96^4 - 0.95^4 = 0.0348, the retry rate 0.988^4 = 0.9529 and an analytic retry silent rate of about 0.041 (consistent with the simulated rise to 0.042), routing break-even (0.80-0.50)/(0.95-0.50) = 2/3, majority-of-5 0.8369 and its 0.8 x 0.8369 = 0.670 shared-hard value, the decomposition rates (fixed 0.452, orchestrator 0.755, agent loop 0.746 analytically), the evaluator one-round 0.552 and ceiling 0.3 + 0.7 x 0.36/0.46 = 0.848, and 0.97^6 = 0.833. Downloaded the Internet Archive capture 20250115210347 of the Anthropic post with curl and read its full stripped text, including the acknowledgements line 'Written by Erik Schluntz and Barry Zhang'; also fetched the live page, which now shows 'Erik S.', a tooling-changed note and Claude Agent SDK/Strands in the framework list. Fetched util.py, basic_workflows.ipynb, evaluator_optimizer.ipynb and LICENSE at commit cbcc709 (committed 2025-11-28) and confirmed the not-production-code note, route() indexing routes[route_key] with no fallback, extract_xml returning an empty string, and loop() as while True until PASS. Compared zh and en section by section and checked data.json IDs. Did not read orchestrator_workers.ipynb and did not render the MDX.", "reviewRecord": "agent-workflows"}
+---
+<h2 id="intuition">下一步由谁决定：你的代码，还是模型？</h2>
+
+一个客服团队想用语言模型回复工单。第一种设计是单个提示：“读工单并回复”。第二种先给工单分类，把账单问题、技术问题和账户问题送到不同的提示。第三种让模型一步步自己决定调用哪些工具、何时结束。日常说法里这三种都叫“智能体”，但它们出错时的表现不同，成本不同，需要的测试也不同。
+
+Anthropic 2024 年 12 月发表的文章《Building effective agents》划了一条本文通篇使用的界线。<strong>工作流</strong>（workflow）是语言模型和工具通过预先定义的代码路径编排起来的系统；<strong>智能体</strong>（agent）是由模型动态主导自身流程和工具使用的系统。[定义][bea] 文章建议先找最简单的方案，指出智能体系统往往以延迟和成本换取任务表现；对许多应用来说，一次经过优化、配有检索和示例的调用就已足够。[何时使用智能体][bea]
+
+文章随后列出五种工作流模式：提示链（prompt chaining）、路由（routing）、并行化（分段与投票）、编排者—工作者（orchestrator-workers）和评估者—优化者（evaluator-optimizer）。[工作流模式][bea] 本文把每一种都看作一小段可靠性算术：已知每次模型调用成功的概率，结构如何改变端到端成功率、未被发现的错误率以及调用次数？比较的基线是文章本身建议先尝试的非智能体方案：一个精心构造的提示。
+
+<h2 id="theory">把五种模式写成可靠性公式</h2>
+
+全文中，“调用”指一次模型调用，$p$ 是一次调用为其步骤给出正确输出的概率；除非另作说明，假定各次错误相互独立。这个假设是下面每个公式中最薄弱的部分，程序会检验它失效的一种方式。
+
+<strong>提示链</strong>把任务拆成固定的顺序步骤，每步处理上一步的输出；文章建议在步骤之间加入程序化检查，称为闸门（gate），并把这种模式描述为让每次调用更容易，从而以延迟换取准确率。[提示链][bea] 没有闸门时，$n$ 步的链只有在每一步都成功时才成功。设闸门发现错误输出的概率为 $r$（其召回率），并且工作流在发现错误后重试该步一次，则：
+
+$$
+P_{\text{chain}}=\prod_{i=1}^{n}p_i,\qquad p_i'=p_i+(1-p_i)\,r\,p_i\quad\text{(one retry after a caught error)}.
+$$
+
+闸门还改变了失败的样子。如果工作流在第一次发现错误时就停止而不重试，那么最终带着未被发现的错误完成的条目比例，等于“从未被发现”的概率减去“完全正确”的概率：
+
+$$
+P_{\text{silent}}=\bigl(p+(1-p)(1-r)\bigr)^{n}-p^{n}.
+$$
+
+<strong>路由</strong>先给输入分类，再送到专门的后续处理；文章说，当类别彼此分明、分类准确时它才好用。[路由][bea] 设分类器准确率为 $a$，专门处理器对本类别的成功率为 $s$、对被错分来的输入为 $m$，单个通用提示的成功率为 $g$。路由有帮助的条件是：
+
+$$
+a\,s+(1-a)\,m>g\quad\Longleftrightarrow\quad a>\frac{g-m}{s-m}.
+$$
+
+<strong>并行化</strong>同时运行多次调用，再用代码汇总结果。分段（sectioning）把相互独立的子任务交给不同调用；投票（voting）把同一任务运行多次。[并行化][bea] 对于二元判断，若有 $n$ 个相互独立的投票者，每个正确的概率为 $p$，多数投票正确的概率为：
+
+$$
+P_{\text{maj}}=\sum_{k>n/2}\binom{n}{k}p^{k}(1-p)^{n-k}.
+$$
+
+独立性是这个公式的关键前提。如果有比例为 $h$ 的条目对所有投票者同时都“难”，那么无论多少投票者，在整个集合上都不可能超过 $1-h$。
+
+<strong>编排者—工作者</strong>由一个中心模型在运行时拆分任务、把各部分委派给工作者调用并综合结果。文章用灵活性把它与分段区分开：子任务不是预先定义的，而是根据输入决定的，例如需要修改的文件数量取决于具体任务的代码修改。[编排者—工作者][bea]
+
+<strong>评估者—优化者</strong>让一次生成调用与一次给出反馈的评估调用交替进行，形成循环；文章列出两个适用信号：由人明确给出反馈后回答能有可证实的改进，并且模型能够提供这类反馈。[评估者—优化者][bea] 如果评估者以概率 $f$ 错误地放过一个坏回答，那么无论循环多少轮，质量都有一个低于 1 的上限。从坏回答出发，每一轮要么错误地停止（概率 $f$），要么产生一次成功修复（概率 $(1-f)\,p_{\text{fix}}$），随后评估者接受它；对几何级数求和，得到最终被修好的概率：
+
+$$
+P(\text{eventually fixed}\mid\text{bad start})=\frac{(1-f)\,p_{\text{fix}}}{1-(1-f)(1-p_{\text{fix}})}.
+$$
+
+最后，文章意义上的<strong>智能体</strong>，是一个依据环境反馈循环使用工具的模型，理想情况下每一步都从工具结果中获得“真实情况”（ground truth），并设有停止条件，例如最大迭代次数。文章提醒，自主性带来更高的成本和不断累积的错误，建议在沙盒中充分测试并设置防护措施。[智能体][bea]
+
+配合文章的 cookbook 笔记本各用寥寥几行实现了提示链、并行化和路由，并注明这些是示例实现，不是生产代码。[笔记本开头][cookbook] 示例中的两处细节显示了工作流工程的精力该花在哪里。路由器从 XML 标签中读出模型选择的标签，再用它去索引一个字典；标签不在字典里，或者标签缺失（提取辅助函数此时返回空字符串），都没有后备路径。[路由函数][cookbook] 评估者—优化者循环一直重复，直到评估者恰好输出“PASS”，没有迭代上限。[循环函数][cookbook] 对教学笔记本来说这都不算缺陷；它们恰恰是生产工作流必须补上的代码。
+
+<h2 id="implementation">用设定种子的步骤结果模拟各模式</h2>
+
+程序把每次模型调用替换为一个设定了种子、按假定概率成功的随机事件。它不调用任何模型或网络，只衡量结构如何组合各步可靠性，以及每种结构花多少次调用。所有概率都是任意选定的示意性设定，不是对任何模型的测量，也都不取自两份来源（文章本身没有报告这类比率）：
+
+- 提示链：四步，$p=0.95$；闸门召回率 $r=0.8$，发现错误后要么停止，要么重试一次；
+- 路由：三个类别，专门处理器 $s=0.95$，错分 $m=0.5$，通用提示 $g=0.80$；分类器准确率取 0.6、0.7 和 0.9；另有一个变体：2% 的分类输出是路由表之外的标签，且没有后备路径；
+- 投票：五个投票者，$p=0.7$，相互独立，或者有 20% 的条目对所有投票者都难；
+- 任务分解：任务均匀地需要 1 到 6 个子任务；<strong>固定</strong>工作流总是运行三个工作者加一次综合调用；<strong>编排者</strong>先花一次规划调用，以 0.1 的概率把子任务数少估一个，然后每个计划中的子任务运行一个工作者，再加一次综合；<strong>智能体循环</strong>每次调用完成一个子任务，并在每次之后判断是否完成，每次调用有 0.05 的概率过早停止，上限 8 次；每次子任务调用的成功率为 0.95；
+- 评估者—优化者：初稿为好的概率 0.3，每次修复成功概率 0.4，评估者假通过率 $f=0.1$，轮数上限取 0、1、3 和 10。
+
+```python
+"""Original synthetic workflow study. No language model or network is called.
+
+Every 'model call' is a seeded random event with an assumed success rate, so the
+program measures how workflow structure combines step reliabilities and call counts.
+"""
+import math
+import random
+
+
+def chain(rng, steps=4, p=0.95, gate_recall=0.0, retries=0):
+    calls, ok = 0, True
+    for _ in range(steps):
+        for attempt in range(retries + 1):
+            calls += 1
+            good = rng.random() < p
+            caught = (not good) and rng.random() < gate_recall
+            if good or not caught or attempt == retries:
+                break
+        if not good:
+            ok = False
+            if caught:
+                return False, calls, True
+    return ok, calls, False
+
+
+def route(rng, accuracy, routes=3, special=0.95, mismatch=0.5, unknown_rate=0.0, fallback=True):
+    true = rng.randrange(routes)
+    if rng.random() < unknown_rate:
+        if not fallback:
+            return None, 1
+        return rng.random() < 0.80, 2
+    label = true if rng.random() < accuracy else (true + rng.randrange(1, routes)) % routes
+    return rng.random() < (special if label == true else mismatch), 2
+
+
+def vote(rng, voters=5, p=0.7, shared=0.0):
+    hard = rng.random() < shared
+    yes = sum((rng.random() < p) and not hard for _ in range(voters))
+    return yes > voters // 2
+
+
+def evaluator_loop(rng, max_rounds, p_fix=0.4, false_pass=0.1, p0=0.3):
+    good, calls = rng.random() < p0, 1
+    for _ in range(max_rounds):
+        calls += 1
+        verdict = good or rng.random() < false_pass
+        if verdict:
+            return good, calls
+        calls += 1
+        good = rng.random() < p_fix
+    return good, calls
+
+
+def decompose(rng, mode, p=0.95, fixed=3, under=0.1, early_stop=0.05, max_iter=8):
+    need = rng.randint(1, 6)
+    if mode == 'fixed':
+        planned, calls = fixed, fixed + 1
+    elif mode == 'orchestrator':
+        planned = need - 1 if rng.random() < under else need
+        calls = planned + 2
+    else:
+        planned, calls = 0, 0
+        while planned < max_iter:
+            calls += 1
+            planned += 1
+            if planned >= need or rng.random() < early_stop:
+                break
+    done = min(planned, need) == need
+    return done and all(rng.random() < p for _ in range(min(planned, need))), calls
+
+
+def rate(results):
+    return sum(results) / len(results)
+
+
+def main(seed=0, n=20000):
+    rng = random.Random(seed)
+    print('items per experiment', n, 'seed', seed)
+    for label, recall, retries in [('no gate', 0.0, 0), ('gate stops', 0.8, 0), ('gate + 1 retry', 0.8, 1)]:
+        runs = [chain(rng, gate_recall=recall, retries=retries) for _ in range(n)]
+        ok, flagged = rate([r[0] for r in runs]), rate([r[2] for r in runs])
+        print('chain %-15s success %.4f  flagged %.4f  silent %.4f  calls/item %.3f' % (
+            label, ok, flagged, 1 - ok - flagged, sum(r[1] for r in runs) / n))
+    print('chain analytic: 0.95^4 = %.4f, silent with stop-gate 0.96^4-0.95^4 = %.4f, retry (0.95+0.05*0.8*0.95)^4 = %.4f'
+          % (0.95 ** 4, 0.96 ** 4 - 0.95 ** 4, (0.95 + 0.05 * 0.8 * 0.95) ** 4))
+    general = rate([rng.random() < 0.80 for _ in range(n)])
+    print('single general prompt success %.4f' % general)
+    for acc in (0.6, 0.7, 0.9):
+        print('route accuracy %.1f success %.4f analytic %.4f' % (
+            acc, rate([route(rng, acc)[0] for _ in range(n)]), acc * 0.95 + (1 - acc) * 0.5))
+    print('route break-even accuracy (0.80-0.50)/(0.95-0.50) = %.4f' % ((0.80 - 0.50) / (0.95 - 0.50)))
+    crashes = sum(route(rng, 0.9, unknown_rate=0.02, fallback=False)[0] is None for _ in range(n))
+    print('route with 2%% unknown labels and no fallback: unhandled %d of %d' % (crashes, n))
+    for shared in (0.0, 0.2):
+        print('vote shared_hard=%.1f single %.4f majority-of-5 %.4f' % (
+            shared, rate([vote(rng, voters=1, shared=shared) for _ in range(n)]),
+            rate([vote(rng, shared=shared) for _ in range(n)])))
+    print('vote analytic majority-of-5 at p=0.7: %.4f' % sum(
+        math.comb(5, k) * 0.7 ** k * 0.3 ** (5 - k) for k in range(3, 6)))
+    for mode in ('fixed', 'orchestrator', 'agent-loop'):
+        runs = [decompose(rng, mode) for _ in range(n)]
+        print('decompose %-12s success %.4f calls/item %.3f' % (
+            mode, rate([r[0] for r in runs]), sum(r[1] for r in runs) / n))
+    for rounds in (0, 1, 3, 10):
+        runs = [evaluator_loop(rng, rounds) for _ in range(n)]
+        print('evaluator-optimizer max_rounds=%2d quality %.4f calls/item %.3f' % (
+            rounds, rate([r[0] for r in runs]), sum(r[1] for r in runs) / n))
+
+
+if __name__ == '__main__':
+    main()
+```
+
+记录的输出如下：
+
+```text
+items per experiment 20000 seed 0
+chain no gate         success 0.8157  flagged 0.0000  silent 0.1843  calls/item 4.000
+chain gate stops      success 0.8110  flagged 0.1523  silent 0.0367  calls/item 3.759
+chain gate + 1 retry  success 0.9515  flagged 0.0063  silent 0.0422  calls/item 4.147
+chain analytic: 0.95^4 = 0.8145, silent with stop-gate 0.96^4-0.95^4 = 0.0348, retry (0.95+0.05*0.8*0.95)^4 = 0.9529
+single general prompt success 0.7992
+route accuracy 0.6 success 0.7718 analytic 0.7700
+route accuracy 0.7 success 0.8162 analytic 0.8150
+route accuracy 0.9 success 0.9067 analytic 0.9050
+route break-even accuracy (0.80-0.50)/(0.95-0.50) = 0.6667
+route with 2% unknown labels and no fallback: unhandled 421 of 20000
+vote shared_hard=0.0 single 0.7067 majority-of-5 0.8328
+vote shared_hard=0.2 single 0.5588 majority-of-5 0.6670
+vote analytic majority-of-5 at p=0.7: 0.8369
+decompose fixed        success 0.4503 calls/item 4.000
+decompose orchestrator success 0.7548 calls/item 5.392
+decompose agent-loop   success 0.7487 calls/item 3.224
+evaluator-optimizer max_rounds= 0 quality 0.3006 calls/item 1.000
+evaluator-optimizer max_rounds= 1 quality 0.5530 calls/item 2.628
+evaluator-optimizer max_rounds= 3 quality 0.7652 calls/item 4.091
+evaluator-optimizer max_rounds=10 quality 0.8431 calls/item 4.756
+```
+
+<strong>提示链。</strong>四步各 0.95，全部成功只有 81.6%；没有闸门时，18.4% 的失败全都看起来一切正常。发现错误就停止的闸门并不提高成功率（81.1%），却把大部分失败变成了被标记的失败：只剩 3.7% 是静默的，接近公式给出的 3.5%。再加一次重试，成功率升到 95.2%，与公式的 95.3% 一致，每个条目花 4.15 次调用而不是 4 次。静默错误略升到 4.2%，因为以前在被标记处停止的条目现在会继续往下走，可能在后面出现未被发现的错误。闸门首先是检测装置，只有配上重试或后备路径，才成为提高准确率的装置。
+
+<strong>路由。</strong>按这些设定，只有分类器准确率高于 66.7% 时，路由才胜过通用提示（79.9%）：0.6 时它输了（77.2%），0.7 时勉强胜出（81.6%），0.9 时明显胜出（90.7%）。另外，当 2% 的标签不在路由表中且没有后备路径时，20,000 张工单里有 421 张根本没有处理器。在 cookbook 式的路由器中，这会表现为查表错误；在生产中则需要一条默认路由。
+
+<strong>投票。</strong>五个各为 0.7 的独立投票者，多数投票达到 83.3%，接近公式的 83.7%。当 20% 的条目对每个投票者都难时，单个投票者降到 55.9%，五个投票者也只有 66.7%，而上限是 80%。投票换来的是对独立噪声的稳健性，而不是对提示、模型或数据中共同盲点的稳健性。
+
+<strong>任务分解。</strong>固定三工作者的工作流只完成了 45.0% 的任务，因为需要四个及以上子任务的任务无法由事先定好的路径完成。编排者达到 75.5%，每个任务 5.39 次调用；智能体循环达到 74.9%，3.22 次调用。在这个玩具中，智能体循环更便宜，是因为它没有单独的规划和综合调用；若过早停止的概率更高，或每步携带的上下文更昂贵，排名就会改变。稳健的是结构性结论：当步骤数无法预测时，固定路径的失败比例取决于预测出错的频率。
+
+<strong>评估者—优化者。</strong>质量从不评估时的 30.1%，升到一轮时的 55.3%（公式为 0.3 + 0.7 × 0.9 × 0.4 = 0.552）、三轮时的 76.5% 和十轮时的 84.3%，每个条目 4.76 次调用。10% 假通过率决定的上限是 0.3 + 0.7 × 0.36/0.46 ≈ 0.848，所以十轮已经接近上限。无上限的循环也不可能超过这个上限，只会在永远通不过的条目上花更多调用。
+
+<h2 id="limitations">真实工作流会打破的假设</h2>
+
+程序中的每个成功概率都是为说明而选的常数。真实的步骤可靠性随输入变化，跨步骤相关（一张令人困惑的工单会让每一步都困惑），并会随提示或模型版本的变化而变化。这些公式适合用来推理结构、检查实测端到端数字是否合理，而不适合用来预测它们。
+
+闸门和评估者被建模为具有固定召回率和假通过率，且与错误类型无关。实践中，闸门漏掉的错误并不是随机的：模式检查能抓住格式错误的 JSON，却会放过格式正确但值错误的输出。在信任静默错误的算术之前，先在真实的失败样本上测量闸门召回率。
+
+程序没有模拟延迟。分段和投票是并行运行的，墙钟时间大致等于一次调用加汇总；链和循环则每一步都增加延迟。成本取决于每次调用的词元数，而不只是调用次数；编排者和智能体往往携带不断增长的上下文，程序忽略了这一点。
+
+两份来源是一篇实践指南和一组示例代码，不是对照研究。文章报告的是与客户合作及自行构建智能体的经验，没有给出各模式收益的测量。[引言][bea] 2026-12-02 访问的在线页面带有后来的修改，包括一条说明其工具环境已发生变化的注记，以及更新过的框架和模型名称；本文的定义和模式依据的是 2025 年 1 月的存档副本，没有使用后来添加的任何内容。
+
+<h2 id="exercises">练习</h2>
+
+1. 按文章的定义，把下面每个系统归为工作流或智能体，并说明理由：(a) 代码先调用模型抽取字段，再调用一次翻译，最后按模式校验结果；(b) 模型拿到一份缺陷报告和一组文件与测试工具，自行决定打开哪些文件、改什么、何时停止。
+
+   <strong>答案：</strong>(a) 是工作流，具体是带闸门的提示链：代码路径事先固定。(b) 是智能体：模型主导自身流程和工具使用，步骤数取决于它发现了什么。区别在于谁控制路径，而不在于模型调用的次数。
+
+2. 一条链有六步，每步正确概率 0.97，没有闸门。端到端成功率是多少？再按程序中评估者—优化者的设定（初稿为好 0.3，修复 0.4，假通过 0.1），任意多轮能达到的最高质量是多少？
+
+   <strong>答案：</strong>0.97 的六次方 ≈ 0.833，尽管每一步看起来都很可靠，仍有约六分之一的条目失败。对于循环，从坏的起点最终被修好的概率为 0.9 × 0.4 / (1 − 0.9 × 0.6) = 0.36/0.46 ≈ 0.783，所以上限为 0.3 + 0.7 × 0.783 ≈ 0.848。程序中十轮达到 0.843。
+
+3. 一位同事引用二项公式，提议把投票者从五个增加到十五个，以拦截更多不安全的输出。在什么条件下这几乎没用？你会如何检查？
+
+   <strong>答案：</strong>如果错误相关，增加投票者帮助很小：程序中当 20% 的条目对每个投票者都难时，五个投票者只有 66.7%，上限为 80%，再多投票者也无法越过这个上限。检查方法是在已标注的失败样本上测量投票者之间的一致程度；如果它们倾向于在同一批条目上失败，就应让各投票者使用不同的提示、模型或证据，而不是增加副本。
+
+4. 为下面每个任务选择模式，并说明你会在它周围构建什么：(a) 按已知模式从发票中抽取十个字段；(b) 在一个代码仓库中应用一次库升级，事先不知道哪些文件需要修改。
+
+   <strong>答案：</strong>(a) 用提示链，或单次调用加模式闸门和一次重试，被标记的条目转人工复核；步骤是已知的，固定路径更容易测试，闸门能把静默错误变成被标记的错误。(b) 用编排者—工作者或带工具的智能体循环，因为子任务的数量和性质取决于仓库；要加上迭代上限、以测试作为真实反馈、沙盒，以及在计划或路由无法识别时的默认路径。
+
+<h2 id="research">选择与评估工作流</h2>
+
+文章的建议可以读作一种工程上的先后顺序：从单次调用开始；只有当某个工作流模式能带来可证实的改进时才加入；当路径无法事先固定时再转向智能体。文章最后给出构建智能体的三条原则：保持简单，让规划步骤透明，以及通过工具文档和测试精心设计智能体—计算机接口。[总结][bea] cookbook 显示，这些模式本身只需要很少的代码，工作量因此转移到它们周围：后备路径、迭代上限、校验和日志。[笔记本][cookbook]
+
+评估工作流时，要报告端到端成功率、静默失败与被标记失败的比例、每个条目的调用次数和词元数，以及墙钟延迟，并且每一项都与单提示基线比较。在依赖任何概率乘积之前，先在真实输入上测量各步可靠性和闸门召回率，并检查错误是否相关。相关条目包括智能体内部的循环（ReAct 智能体与工具使用）、规划与反思组件、跨多个智能体的智能体编排，以及智能体评测。
+
+[bea]: https://web.archive.org/web/20250115210347/https://www.anthropic.com/research/building-effective-agents
+[cookbook]: https://github.com/anthropics/claude-cookbooks/tree/cbcc709f1db0cdfdda1435bf9c0b4d2d1c86ee56/patterns/agents

@@ -15,4 +15,4 @@ JavaScript dependencies are locked in `package-lock.json`; their licenses remain
 
 Python packages used by the authored NumPy and pandas examples are pinned, including runtime dependencies, in `requirements-examples.txt`. Their licenses remain with the installed distributions. These examples call the public APIs; they do not copy the libraries' source implementations. The packages are installed for checks and reader exercises, and are not bundled into the static website or the 12 standard-library project archives.
 
-The private repository does not currently grant a general open-source or content-reuse license for the original project material. A publication license can be selected as part of a later release task; third-party license obligations remain applicable.
+Original project material is licensed as follows: code under the MIT License ([LICENSE](LICENSE)); encyclopedia content under CC BY-SA 4.0 ([LICENSE-CONTENT.md](LICENSE-CONTENT.md)). These licenses cover only the project's own material; third-party license obligations above remain applicable.

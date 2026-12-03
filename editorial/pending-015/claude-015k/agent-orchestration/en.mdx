@@ -1,0 +1,189 @@
+---
+{"topic": "agent-orchestration", "locale": "en", "title": "Agent orchestration: who decides what runs next, and when to stop", "description": "Treat orchestration as control over a task graph: compute critical paths, derive what checking and retrying buy, and expose correlated failures and runaway conversations in a scripted simulator.", "kind": "engineering", "level": "intermediate", "sources": ["wu-autogen-v2-scoped-015k", "anthropic-building-effective-agents-scoped-015k", "li-camel-v2-scoped-015k"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">A report with six steps and three possible owners</h2>
+
+Suppose a team wants an automated system to write a short market report. Someone must plan the outline, three searches can run independently, a merge step combines them, and a final check looks for unsupported claims. The individual steps could be done by language-model calls, ordinary programs, or people. <strong>Agent orchestration</strong> is the layer that decides which step runs next, who runs it, what it receives, whether its output is accepted, and when the whole job stops.
+
+The first baseline is not an agent at all. A fixed script that calls six functions in a predetermined order is easy to test, cheap and predictable. Anthropic's engineering guide draws the line this way: in a <em>workflow</em>, models and tools are coordinated through predefined code paths; in an <em>agent</em>, the model itself directs its process and tool use. Its orchestrator–workers pattern sits in between: a central model decomposes the input and delegates subtasks that were not fixed in advance. The guide recommends starting with the simplest arrangement that works and adding complexity only when it demonstrably improves outcomes. [Workflows versus agents][effective]
+
+This article asks a narrower engineering question than "which framework is best": given a task graph, unreliable steps, a checker and a budget, what does an orchestrator actually buy, and what can it not fix? Message formats belong to agent communication; fixed patterns such as chaining or routing belong to agent workflows. Here the subject is the control decisions themselves. All numbers below come from an <strong>original scripted simulation</strong>; no model, tool or network is called, and the success probabilities are invented parameters.
+
+<h2 id="theory">Control over a task graph</h2>
+
+Write the job as a directed acyclic graph G=(V,E). Each node v is a subtask with duration d_v, and an edge u→v means v needs u's output. A single agent that performs every step itself takes the sum of durations. An orchestrator that can dispatch independent nodes concurrently is limited by the longest dependency path:
+
+$$
+T_{\mathrm{seq}}=\sum_{v\in V} d_v,\qquad T_{\mathrm{par}}=\max_{\pi\in\mathcal P}\sum_{v\in\pi} d_v
+$$
+
+Here 𝒫 is the set of source-to-sink paths. In our report graph the durations are plan 1, three searches 3, 2 and 4, merge 2 and check 1. The sequential time is 13 units; the critical path plan→search_c→merge→check takes 1+4+2+1=8. Parallel dispatch cannot beat 8 no matter how many workers exist, which is the same bound as in ordinary parallel scheduling. It also ignores the time an orchestrator spends deciding, which is not free when the orchestrator is itself a model call.
+
+Speed is rarely the main problem. Suppose every subtask succeeds independently with probability p_v and nothing checks the results. The job is correct only if all steps are:
+
+$$
+P_{\mathrm{chain}}=\prod_{v\in V} p_v
+$$
+
+With six steps at p=0.8, the product is 0.8⁶≈0.2621. Long pipelines of individually decent steps are fragile. This is the mechanism behind the guide's warning that autonomous agents can compound errors. [Cost and compounding errors][effective]
+
+An orchestrator can add a checker and a retry budget. Let a checker flag a wrong result with probability δ, never reject a correct one, and allow r retries. Attempt j+1 happens only if the previous j attempts were all wrong <em>and</em> all caught, which has probability ((1−p)δ)ʲ. Summing the chance that such an attempt is correct, and the chance that it happens at all, gives
+
+$$
+s_v=p_v\sum_{j=0}^{r}\big((1-p_v)\,\delta\big)^j,\qquad \mathbb E[A_v]=\sum_{j=0}^{r}\big((1-p_v)\,\delta\big)^j
+$$
+
+where s_v is the probability that the accepted output is correct and A_v counts worker attempts. With δ=1 the first expression reduces to 1−(1−p)^(r+1): p=0.8 and r=2 give 0.992 per step and 0.992⁶≈0.9529 for the job. With δ=0.9 the step value is 0.8×(1+0.18+0.0324)=0.96992 and the job value is about 0.8326. Letting r grow without bound gives p/(1−(1−p)δ), which is 0.9756 per step for δ=0.9. Retries cannot push reliability above the ceiling set by the checker: an undetected error is accepted on the first try and never retried.
+
+The same derivation shows the cost. If the checker is a separate call after each attempt, a step uses 2𝔼[A_v] calls. For δ=1 that is 2×1.24=2.48 calls per step, or 14.88 for the job instead of 6. The orchestrator turns a reliability problem into a budget problem, so the budget must be stated before results are compared.
+
+The formula also hides its key assumption: attempts fail independently. If one worker fails <em>every</em> time on a particular kind of input—because it lacks a tool, misreads a format or always takes the same wrong path—then retrying the same worker gives p=0 on every attempt and s_v=0 for any r. Useful retry policies therefore change something: the worker, the prompt, the tool, the input split, or a human checkpoint.
+
+Who makes these decisions? AutoGen's paper describes two styles. In the first, every conversable agent has send, receive and generate-reply interfaces, and once an agent receives a message it automatically replies unless a termination condition is met; the authors describe this auto-reply mechanism as decentralized, with no separate control plane. In the second, a GroupChatManager repeatedly selects a speaker, collects that speaker's response and broadcasts it to the group; the paper's pilot study on 12 hand-written tasks used a role-play prompt for speaker selection. Control can be expressed in natural language, such as a system message telling an assistant to reply with a termination word, or in code, such as a maximum number of automatic replies or a human-input mode. [Conversation programming and the group-chat manager][autogen]
+
+Both styles need explicit stopping rules. CAMEL's role-playing framework, in which an AI user gives instructions and an AI assistant answers, introduced an end-of-task token because without it the two agents could fall into a loop of thanking each other; its appendix also lists role flipping, an assistant repeating instructions and "flake" replies that promise action without doing it. [Termination token and failure examples][camel] A turn cap is the last line of defence, but a cap reached is a failure signal to record, not a successful completion.
+
+<h2 id="implementation">A scripted orchestrator with checkers, retries and caps</h2>
+
+The program below encodes the six-node graph, simulates each attempt as a seeded Bernoulli draw and lets a checker catch a wrong result with probability δ. Attempt time is charged to the node, so retries lengthen the makespan. A "hard" setting makes one search fail every time for its primary worker, with an optional fallback worker on the final retry. A final function runs two scripted chat agents with and without honouring a stop token. Python's standard library only; it finishes in well under a second.
+
+```python
+"""Original orchestration simulator with scripted workers; no LLM, tool or network is called.
+Success probabilities are invented parameters, not measurements of any model."""
+import random
+import statistics
+
+DURATION = {'plan': 1, 'search_a': 3, 'search_b': 2, 'search_c': 4, 'merge': 2, 'check': 1}
+DEPENDS = {'plan': [], 'search_a': ['plan'], 'search_b': ['plan'], 'search_c': ['plan'],
+           'merge': ['search_a', 'search_b', 'search_c'], 'check': ['merge']}
+ORDER = ['plan', 'search_a', 'search_b', 'search_c', 'merge', 'check']
+
+
+def makespan(time_of):
+    finish = {}
+    for task in ORDER:  # ORDER is a topological order of the DAG
+        finish[task] = max((finish[d] for d in DEPENDS[task]), default=0) + time_of[task]
+    return finish['check']
+
+
+def run_step(rng, p, retries, detect, fallback_p=None):
+    """Attempt one subtask; a checker catches a wrong result with probability detect.
+    Returns (correct, worker attempts, checker calls)."""
+    attempts = checks = 0
+    for k in range(retries + 1):
+        prob = fallback_p if (fallback_p is not None and k == retries) else p
+        attempts += 1
+        ok = rng.random() < prob
+        if detect is None:
+            return ok, attempts, checks
+        checks += 1
+        if ok or rng.random() >= detect:
+            return ok, attempts, checks
+    return False, attempts, checks
+
+
+def simulate(trials, seed, p, retries, detect, hard=None, fallback_p=None):
+    rng = random.Random(seed)
+    wins, calls, spans = 0, [], []
+    for _ in range(trials):
+        good, used, time_of = True, 0, {}
+        for task in ORDER:
+            prob = 0.0 if task == hard else p
+            ok, attempts, checks = run_step(rng, prob, retries, detect, fallback_p if task == hard else None)
+            good &= ok
+            used += attempts + checks
+            time_of[task] = DURATION[task] * attempts
+        wins += good
+        calls.append(used)
+        spans.append(makespan(time_of))
+    return wins / trials, statistics.mean(calls), statistics.mean(spans)
+
+
+def formula(p, retries, detect):
+    if detect is None:
+        return p ** len(ORDER)
+    step = p * sum(((1 - p) * detect) ** j for j in range(retries + 1))
+    return step ** len(ORDER)
+
+
+def chat(max_turns, honour_stop_token):
+    """Two scripted agents that keep thanking each other unless a stop token is honoured."""
+    script = ['answer', 'TERMINATE', 'thanks', 'you are welcome']
+    for turn in range(max_turns):
+        message = script[min(turn, 1)] if honour_stop_token else script[2 + turn % 2]
+        if honour_stop_token and message == 'TERMINATE':
+            return turn + 1, 'stop_token'
+    return max_turns, 'turn_cap'
+
+
+if __name__ == '__main__':
+    print('sequential time', sum(DURATION.values()), 'critical path', makespan(DURATION))
+    settings = [('no check', 0.8, 0, None), ('perfect check, 2 retries', 0.8, 2, 1.0),
+                ('90% check, 2 retries', 0.8, 2, 0.9)]
+    for name, p, r, d in settings:
+        rate, calls, span = simulate(20000, 11, p, r, d)
+        print(f'{name}: formula {formula(p, r, d):.4f}, simulated {rate:.4f}, mean calls {calls:.3f}, '
+              f'mean makespan {span:.3f}')
+    for name, fb in (('same worker retries', None), ('fallback worker on last retry', 0.7)):
+        rate, calls, span = simulate(20000, 12, 0.8, 2, 1.0, hard='search_c', fallback_p=fb)
+        print(f'hard search_c, {name}: simulated {rate:.4f}, mean calls {calls:.3f}, mean makespan {span:.3f}')
+    print('chat without stop token', chat(12, False), 'with stop token', chat(12, True))
+```
+
+<details>
+<summary>Recorded output</summary>
+
+```text
+sequential time 13 critical path 8
+no check: formula 0.2621, simulated 0.2661, mean calls 6.000, mean makespan 8.000
+perfect check, 2 retries: formula 0.9529, simulated 0.9529, mean calls 14.862, mean makespan 10.387
+90% check, 2 retries: formula 0.8326, simulated 0.8294, mean calls 14.523, mean makespan 10.118
+hard search_c, same worker retries: simulated 0.0000, mean calls 18.421, mean makespan 16.980
+hard search_c, fallback worker on last retry: simulated 0.6715, mean calls 18.422, mean makespan 16.976
+chat without stop token (12, 'turn_cap') with stop token (2, 'stop_token')
+```
+
+</details>
+
+Each row uses 20,000 synthetic jobs. Without a checker, 26.61% of jobs are fully correct against a formula value of 26.21%, using exactly six calls and the critical-path makespan of 8. A perfect checker with two retries raises the rate to 95.29%, matching the formula, but the mean number of calls rises to 14.862 (formula 14.88) and the mean makespan to 10.387 because retries on the critical path delay everything behind them. With a 90% checker the simulated rate is 82.94% against 83.26% from the formula; the remaining gap is Monte Carlo noise of roughly ±0.26 percentage points (one standard error), not a modelling difference.
+
+The correlated-failure rows are the point of the experiment. When search_c always fails for its worker, two retries (three attempts) with a perfect checker give 0 successful jobs while spending 18.42 calls per job: the checker correctly rejects every attempt, and the orchestrator correctly gives up, but nothing changed between attempts. Switching to a fallback worker with success probability 0.7 on the final attempt gives 0.6715, close to the hand value 0.7×0.992⁵≈0.6724. The two scripted chatters never stop on their own; with no stop token they hit the 12-turn cap, and with one they stop after 2 turns.
+
+Complexity is modest: each simulated job visits |V| nodes with at most r+1 attempts, so the simulation costs O(N|V|(r+1)) for N trials, and the makespan computation is a single pass over a topological order, O(|V|+|E|).
+
+<h2 id="limitations">What the model leaves out</h2>
+
+Real attempts are not independent coin flips. Language-model errors correlate across retries with the same prompt and context, so the formula's s_v is an optimistic upper bound unless something changes between attempts. Real checkers also reject correct work (false alarms), which this model sets to zero; adding them would increase calls and could lower success when the retry budget runs out on good outputs.
+
+The simulator charges zero time for orchestration decisions and checking, and treats every call as equal cost. In practice the planner or group-chat speaker selector is itself a model call with latency, token cost and its own failure modes, such as picking the wrong speaker or decomposing the task badly. AutoGen's own discussion lists agent topology and the balance between automation and human control among open questions, notes that adding agents and other degrees of freedom may bring new safety challenges, and its ethics statement flags letting agents execute code or install packages as risky. [Discussion and ethics statement][autogen]
+
+Orchestration also moves accountability. When several agents share a transcript, a reviewer must be able to reconstruct who produced which claim, what was checked and why the run stopped. A system whose only evidence is a final answer and a turn count is hard to audit. The numbers here describe a toy with invented parameters; they say nothing about any model's real success rate.
+
+<h2 id="exercises">Exercises</h2>
+
+1. In the report graph, why does adding a fourth parallel search worker not reduce the 8-unit makespan?
+
+   <strong>Answer:</strong> The makespan is set by the longest dependency path plan→search_c→merge→check, which is 1+4+2+1=8. Extra workers only help nodes that are waiting for a free worker; none are. Shortening search_c or splitting it into independent parts would change the critical path.
+
+2. A step succeeds with p=0.6. A perfect checker is used with r=1 retry. Compute the step's success probability and its expected number of worker attempts.
+
+   <strong>Answer:</strong> With δ=1, s=0.6×(1+0.4)=0.84, equivalently 1−0.4²=0.84. 𝔼[A]=1+0.4=1.4 attempts. If the checker is a separate call, the step uses 2.8 calls on average.
+
+3. A colleague says: "With enough retries, a 90% checker gives near-perfect reliability." Give the limit for p=0.8 and explain the counterexample.
+
+   <strong>Answer:</strong> As r→∞, s→p/(1−(1−p)δ)=0.8/(1−0.18)≈0.9756. Every wrong output that slips past the checker is accepted at once, so 2.4% of steps end wrong however large r is. Raising δ, or adding a different kind of verification, moves the ceiling; retries alone do not.
+
+4. A support team has a fixed triage sequence that has worked for a year, and someone proposes replacing it with a dynamic group chat of four agents. What evidence should decide the change?
+
+   <strong>Answer:</strong> Compare both on the same held-out tickets with success defined in advance, measuring correctness, calls or tokens, latency, how often runs hit caps, and how failures can be traced. The fixed workflow is the baseline. Dynamic speaker selection is worth its cost only if it improves outcomes on cases the fixed path handles badly, and its stop conditions, budgets and human checkpoints must be specified before deployment.
+
+<h2 id="research">Reading the sources</h2>
+
+The AutoGen paper (arXiv v2, October 2023) is best read for its two abstractions—conversable agents and conversation programming—and for how it separates computation from control flow. Its application results come from the authors' own experiments, and the group-chat result is a pilot on 12 tasks; they are not independent benchmarks. [AutoGen][autogen] Anthropic's December 2024 guide is a practitioner taxonomy rather than an experiment; it is useful for naming the options and for its advice to prefer simple, transparent arrangements. [Building effective agents][effective] CAMEL documents concrete conversation failures and a termination convention for two-agent role-play. [CAMEL][camel]
+
+Open questions remain: how to choose decomposition granularity, how to make retries change something meaningful, how to budget orchestrator calls, and how to evaluate orchestration separately from the quality of the underlying workers. A careful report states the task graph, the checker's measured miss and false-alarm rates, the retry and turn limits, and the full distribution of costs.
+
+[autogen]: https://arxiv.org/pdf/2308.08155v2
+[effective]: https://www.anthropic.com/engineering/building-effective-agents
+[camel]: https://arxiv.org/pdf/2303.17760v2

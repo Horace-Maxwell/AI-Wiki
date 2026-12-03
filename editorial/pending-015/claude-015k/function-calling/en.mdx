@@ -1,0 +1,305 @@
+---
+{"topic": "function-calling", "locale": "en", "title": "Function calling: a well-formed request is not yet a permitted action", "description": "Build a JSON-RPC-shaped dispatcher that separates parsing, schema validation, permission, confirmation and business rules, and survive a lost response without reserving twice.", "kind": "engineering", "level": "intermediate", "sources": ["openai-function-calling-2023-scoped-015k", "json-schema-validation-2020-12-scoped-015k", "json-schema-core-2020-12-scoped-015k", "jsonrpc-2-spec-scoped-015k"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">The model proposes; the program decides</h2>
+
+A shop assistant built on a language model is asked to hold two copies of a book. The model replies not with prose but with a structured request: call the function that reserves stock, with a product code and a quantity. Something has to turn that text into an actual reservation, and that something is ordinary software. It must check that the text is valid JSON, that the function exists, that the arguments have the right shape, that this user may reserve stock at all, that the user agreed to the action, and that the shop actually has the book. Then the network drops the reply, and the client asks again.
+
+<strong>Function calling</strong> is the interface pattern in which a developer describes functions to a model, the model outputs a function name and arguments in a machine-readable form, and the application decides whether and how to execute them. OpenAI's June 2023 announcement describes this division: developers describe functions with JSON Schema, and the model, fine-tuned to detect when a function is needed, outputs a JSON object containing arguments for calling it. The page describes the model's output as that JSON object of arguments; it does not itself spell out who runs the function, but its advice to add confirmation steps before actions implies that the application does. The same announcement warns that untrusted data in a tool's output can instruct the model to take unintended actions, and recommends user confirmation before actions with real-world impact. [Function calling section][openai]
+
+This article treats the model as an untrusted source of requests and builds the receiving side. The requests below are synthetic strings standing in for model outputs; no model, network, payment or real inventory is involved.
+
+<h2 id="theory">Five checks with five different jobs</h2>
+
+A request should pass a sequence of checks, each answering a different question:
+
+$$
+\text{execute}(m,u)\iff
+\underbrace{\mathrm{parse}(m)}_{\text{JSON}}\wedge
+\underbrace{\mathrm{shape}(m)}_{\text{protocol and schema}}\wedge
+\underbrace{\mathrm{allowed}(u,m)}_{\text{permission}}\wedge
+\underbrace{\mathrm{confirmed}(u,m)}_{\text{side effects}}\wedge
+\underbrace{\mathrm{feasible}(m)}_{\text{business state}} .
+$$
+
+Here m is the message and u is the principal, the identity the application has authenticated. The principal comes from the application, never from fields inside m, because the model or a document it read could write any identity into the JSON.
+
+<strong>A message envelope.</strong> JSON-RPC 2.0 is a small, transport-independent remote-procedure-call protocol whose specification we use as the envelope. A request object carries the member jsonrpc with the exact string "2.0", a method name, optional params that must be an array or an object, and an id that must be a string, a number or null. A request without an id is a notification: the server must not reply to it, so the client never learns whether it failed. [Sections 4–4.2][jsonrpc] A response carries either result or error, never both, and the same id as the request; when the id could not be determined, as with unparseable JSON, the response id is null. [Section 5][jsonrpc] Error codes from −32768 to −32000 are reserved, with −32700 parse error, −32600 invalid request, −32601 method not found and −32602 invalid params defined; codes outside that range are free for application errors. [Section 5.1][jsonrpc]
+
+Several requests can be sent as an array. The server may process them in any order and return responses in any order; the client should match them by id. Notifications in a batch get no response, and a batch made only of notifications returns nothing at all. [Section 6][jsonrpc] The specification does not define authentication, authorization, timeouts or retries; the id exists to correlate a response with its request. [Sections 1 and 4][jsonrpc]
+
+<strong>Argument schemas.</strong> JSON Schema's type keyword accepts the six JSON types plus "integer", defined as any number with a zero fractional part. [Validation 6.1.1][jsv] The core specification adds that its data model does not distinguish integers from other numbers, and that different lexical forms of an equal number are outside JSON Schema's scope. [Core 4.2.1][jsc] So 2 and 2.0 are the same instance, and both are integers:
+
+$$
+\mathrm{integer}(v)\iff v\in\mathrm{Number}\ \wedge\ v-\lfloor v\rfloor=0 .
+$$
+
+Two consequences catch implementers. First, in Python, True is an instance of int, but in JSON a boolean is not a number, so a validator written with isinstance would accept a boolean quantity that JSON Schema rejects. Second, a schema check alone does not stop unknown fields. The required keyword only demands that listed names be present, and omitting it is the same as an empty list. [Validation 6.5.3][jsv] The properties keyword validates only names that appear both in the instance and in the keyword, and omitting additionalProperties has the same effect as an empty schema, which accepts anything. [Core 10.3.2.1–10.3.2.3][jsc] An argument such as admin: true therefore passes unless the schema sets additionalProperties to false. Bounds via minimum and maximum are inclusive. [Validation 6.2.2 and 6.2.4][jsv] The format keyword is an annotation by default; implementations must keep format assertion disabled unless configured otherwise. [Validation 7.2.1][jsv]
+
+The core specification also states that behavior for an object with two properties of the same name is undefined. [Core 4.2.1][jsc] When we ran the example under CPython 3.12, the standard json.loads without a hook silently kept the last value (an object giving key a first 1 and then 2 decoded with a equal to 2) and also accepted the non-standard literal NaN; this is observed program behaviour, not a claim from the cited specifications. Our dispatcher rejects both at parse time so that a request cannot mean one thing to a logging layer and another to the executor.
+
+<strong>Retries need their own key.</strong> Suppose the server reserves stock and then the response is lost. The client cannot tell a lost request from a lost response, so it retries. If each attempt's response is lost independently with probability ρ after the effect is committed, the number of attempts until a response arrives is geometric:
+
+$$
+\mathbb E[\text{attempts}]=\sum_{k\ge 1}k\,\rho^{k-1}(1-\rho)=\frac{1}{1-\rho}.
+$$
+
+Without deduplication every attempt reserves stock, so at ρ = 0.2 the expected number of reservations per intended one is 1.25. The fix is an application-level idempotency key. The server stores the key with a fingerprint h of the arguments and the receipt:
+
+$$
+f(k,\theta)=
+\begin{cases}
+\text{stored receipt}, & (k,h(\theta))\in\mathcal D,\\
+\text{error}, & (k,h')\in\mathcal D,\ h'\ne h(\theta),\\
+\text{execute, then store }(k,h(\theta),\text{receipt}), & \text{otherwise}.
+\end{cases}
+$$
+
+The JSON-RPC id is not this key. A retry is a new message and may carry a new id, while the idempotency key identifies the intended operation. Conversely, two genuinely separate orders with identical arguments need different keys.
+
+<h2 id="implementation">A dispatcher that says no for the right reason</h2>
+
+The program defines two methods on a fictional inventory (BOOK: 5, PEN: 8): inventory.get, which reads stock, and inventory.reserve, which needs sku, quantity between 1 and 9, and an idempotency key. Both schemas set additionalProperties to false. The validator implements only the keywords it uses: type, properties, required, additionalProperties false, minimum and maximum. Each check maps to a JSON-RPC error code or to an application code from 1001 to 1005. The reader role may only call inventory.get; the buyer role may call both, and reserve also requires a confirmation flag supplied by the application.
+
+```python
+"""Original JSON-RPC-shaped tool dispatcher with fictional inventory; no model, network or real order."""
+import copy
+import hashlib
+import json
+import random
+
+SCHEMAS = {
+    'inventory.get': {'type': 'object', 'properties': {'sku': {'type': 'string'}},
+                      'required': ['sku'], 'additionalProperties': False},
+    'inventory.reserve': {'type': 'object',
+                          'properties': {'sku': {'type': 'string'},
+                                         'quantity': {'type': 'integer', 'minimum': 1, 'maximum': 9},
+                                         'key': {'type': 'string'}},
+                          'required': ['sku', 'quantity', 'key'], 'additionalProperties': False},
+}
+SIDE_EFFECTS = {'inventory.reserve'}
+PERMISSIONS = {'reader': {'inventory.get'}, 'buyer': {'inventory.get', 'inventory.reserve'}}
+
+
+def is_type(value, name):
+    """JSON types; Python bool is excluded from numbers, and integer means zero fractional part."""
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return {'object': isinstance(value, dict), 'string': isinstance(value, str),
+            'number': number, 'integer': number and float(value).is_integer()}[name]
+
+
+def check(value, schema, path='params'):
+    """Subset only: type, properties, required, additionalProperties false, minimum, maximum."""
+    if not is_type(value, schema['type']):
+        return ['%s: expected %s' % (path, schema['type'])]
+    errors = []
+    if schema['type'] == 'object':
+        for name in schema.get('required', []):
+            if name not in value:
+                errors.append('%s: missing %s' % (path, name))
+        for name, child in value.items():
+            if name in schema.get('properties', {}):
+                errors += check(child, schema['properties'][name], path + '.' + name)
+            elif schema.get('additionalProperties') is False:
+                errors.append('%s: unexpected %s' % (path, name))
+    if 'minimum' in schema and value < schema['minimum']:
+        errors.append('%s: below minimum' % path)
+    if 'maximum' in schema and value > schema['maximum']:
+        errors.append('%s: above maximum' % path)
+    return errors
+
+
+def strict_pairs(pairs):
+    seen = {}
+    for name, value in pairs:
+        if name in seen:
+            raise ValueError('duplicate key')
+        seen[name] = value
+    return seen
+
+
+def reject_constant(name):
+    raise ValueError('non-JSON constant ' + name)
+
+
+def error(ident, code, message):
+    return {'jsonrpc': '2.0', 'error': {'code': code, 'message': message}, 'id': ident}
+
+
+class Server:
+    def __init__(self):
+        self.stock, self.ledger, self.effects = {'BOOK': 5, 'PEN': 8}, {}, 0
+
+    def handle_text(self, text, principal, confirmed=False):
+        try:
+            message = json.loads(text, object_pairs_hook=strict_pairs, parse_constant=reject_constant)
+        except ValueError:
+            return error(None, -32700, 'Parse error')
+        if isinstance(message, list):
+            if not message:
+                return error(None, -32600, 'Invalid Request')
+            replies = [self.handle(item, principal, confirmed) for item in message]
+            return [reply for reply in replies if reply is not None] or None
+        return self.handle(message, principal, confirmed)
+
+    def handle(self, request, principal, confirmed):
+        ident = request.get('id') if isinstance(request, dict) else None
+        valid_id = 'id' not in request if isinstance(request, dict) else False
+        valid_id = valid_id or ident is None or isinstance(ident, str) or is_type(ident, 'number')
+        if (not isinstance(request, dict) or request.get('jsonrpc') != '2.0'
+                or not isinstance(request.get('method'), str) or not valid_id
+                or not isinstance(request.get('params', {}), (dict, list))):
+            return error(ident if valid_id else None, -32600, 'Invalid Request')
+        reply = self.dispatch(request, principal, confirmed)
+        return None if 'id' not in request else dict(reply, jsonrpc='2.0', id=ident)
+
+    def dispatch(self, request, principal, confirmed):
+        method, params = request['method'], request.get('params', {})
+        if method not in SCHEMAS:
+            return {'error': {'code': -32601, 'message': 'Method not found'}}
+        problems = check(params, SCHEMAS[method])
+        if problems:
+            return {'error': {'code': -32602, 'message': 'Invalid params', 'data': problems}}
+        if method not in PERMISSIONS.get(principal, set()):
+            return {'error': {'code': 1001, 'message': 'Permission denied'}}
+        if method in SIDE_EFFECTS and not confirmed:
+            return {'error': {'code': 1002, 'message': 'Confirmation required'}}
+        if params['sku'] not in self.stock:
+            return {'error': {'code': 1003, 'message': 'Unknown SKU'}}
+        if method == 'inventory.get':
+            return {'result': {'available': self.stock[params['sku']]}}
+        quantity = int(params['quantity'])
+        digest = hashlib.sha256(json.dumps([params['sku'], quantity], sort_keys=True).encode()).hexdigest()
+        slot = (principal, params['key'])
+        if slot in self.ledger:
+            old, receipt = self.ledger[slot]
+            if old != digest:
+                return {'error': {'code': 1004, 'message': 'Key reused with different arguments'}}
+            return {'result': dict(copy.deepcopy(receipt), replayed=True)}
+        if quantity > self.stock[params['sku']]:
+            return {'error': {'code': 1005, 'message': 'Insufficient stock'}}
+        self.stock[params['sku']] -= quantity
+        self.effects += 1
+        receipt = {'reserved': quantity, 'remaining': self.stock[params['sku']], 'replayed': False}
+        self.ledger[slot] = (digest, copy.deepcopy(receipt))
+        return {'result': receipt}
+
+
+def call(ident, method, **params):
+    return json.dumps({'jsonrpc': '2.0', 'method': method, 'params': params, 'id': ident})
+
+
+def code(reply):
+    return reply['error']['code'] if 'error' in reply else 'ok'
+
+
+def experiment():
+    server, log = Server(), []
+    # Synthetic stand-ins for model-proposed calls, including malformed ones.
+    proposals = [
+        ('truncated JSON', 'buyer', '{"jsonrpc": "2.0", "method": "inventory.get", "params": {"sku"', True),
+        ('NaN literal', 'buyer', '{"jsonrpc":"2.0","method":"inventory.get","params":{"sku":NaN},"id":1}', True),
+        ('duplicate key', 'buyer', '{"jsonrpc":"2.0","method":"inventory.get","params":{"sku":"BOOK","sku":"PEN"},"id":2}', True),
+        ('invented method', 'buyer', call(3, 'inventory.delete', sku='BOOK'), True),
+        ('boolean quantity', 'buyer', call(4, 'inventory.reserve', sku='BOOK', quantity=True, key='k0'), True),
+        ('extra argument', 'buyer', call(5, 'inventory.reserve', sku='BOOK', quantity=1, key='k0', admin=True), True),
+        ('reader may not reserve', 'reader', call(6, 'inventory.reserve', sku='BOOK', quantity=1, key='k0'), True),
+        ('no user confirmation', 'buyer', call(7, 'inventory.reserve', sku='BOOK', quantity=1, key='k0'), False),
+        ('unknown SKU', 'buyer', call(8, 'inventory.reserve', sku='CHAIR', quantity=1, key='k0'), True),
+        ('quantity 2.0 is a JSON Schema integer', 'buyer', call(9, 'inventory.reserve', sku='PEN', quantity=2.0, key='k1'), True),
+    ]
+    for label, who, text, confirmed in proposals:
+        log.append({'case': label, 'code': code(server.handle_text(text, who, confirmed))})
+    first = call(10, 'inventory.reserve', sku='BOOK', quantity=2, key='k2')
+    server.handle_text(first, 'buyer', True)  # Response deliberately discarded: simulated loss.
+    log.append({'case': 'lost response after commit', 'stock': dict(server.stock), 'effects': server.effects})
+    retry = server.handle_text(call(11, 'inventory.reserve', sku='BOOK', quantity=2, key='k2'), 'buyer', True)
+    log.append({'case': 'retry with same key, new id', 'code': code(retry), 'result': retry['result'],
+                'effects': server.effects})
+    changed = server.handle_text(call(12, 'inventory.reserve', sku='BOOK', quantity=1, key='k2'), 'buyer', True)
+    log.append({'case': 'same key, changed quantity', 'code': code(changed)})
+    fresh = server.handle_text(call(13, 'inventory.reserve', sku='BOOK', quantity=2, key='k3'), 'buyer', True)
+    log.append({'case': 'same arguments, new key', 'code': code(fresh), 'result': fresh['result']})
+    batch = [json.loads(call('a', 'inventory.get', sku='BOOK')), json.loads(call('b', 'inventory.get', sku='PEN')),
+             {'jsonrpc': '2.0', 'method': 'inventory.get', 'params': {'sku': 'PEN'}}, {'foo': 'bar'}]
+    replies = server.handle_text(json.dumps(batch), 'reader')
+    random.Random(1).shuffle(replies)
+    by_id = {reply['id']: reply for reply in replies if reply['id'] is not None}
+    return {'synthetic': True, 'log': log,
+            'batch': {'sent': len(batch), 'replies': len(replies), 'arrival_order': [r['id'] for r in replies],
+                      'matched': {k: by_id[k]['result'] for k in ('a', 'b')},
+                      'uncorrelated_errors': sum(r['id'] is None for r in replies)},
+            'final_stock': server.stock, 'successful_effects': server.effects, 'ledger_entries': len(server.ledger)}
+
+
+if __name__ == '__main__':
+    print(json.dumps(experiment(), indent=1))
+```
+
+| Synthetic request | Result |
+|---|---|
+| truncated JSON | −32700 parse error, id null |
+| NaN as a number | −32700 |
+| duplicate key sku | −32700 |
+| invented method inventory.delete | −32601 method not found |
+| quantity true | −32602 invalid params |
+| extra argument admin | −32602 invalid params |
+| reader calls reserve | 1001 permission denied |
+| buyer reserves without confirmation | 1002 confirmation required |
+| unknown SKU CHAIR | 1003 unknown SKU |
+| quantity 2.0 for PEN | accepted; PEN 8 → 6 |
+
+The 2.0 row is correct JSON Schema behavior, not a bug: the number has zero fractional part, so it is an integer instance. The business layer converts it to the integer 2 before touching stock. A stricter interface that wants to reject 2.0 must say so in its own documentation, because standard schema validation will not.
+
+The retry sequence then runs:
+
+| Step | Result | BOOK | Effects |
+|---|---|---:|---:|
+| reserve 2 BOOK, key k2, id 10; response discarded | committed | 3 | 2 |
+| retry, same key k2, new id 11 | receipt replayed: reserved 2, remaining 3 | 3 | 2 |
+| same key k2, quantity 1, id 12 | 1004 key reused with different arguments | 3 | 2 |
+| same arguments, new key k3, id 13 | reserved 2, remaining 1 | 1 | 3 |
+
+The effect counter counts successful reservations: the PEN reservation from the 2.0 row plus two BOOK reservations. The final state is BOOK 1 and PEN 6, with three ledger entries, one per key.
+
+Finally a batch of four elements is sent by the reader: requests with ids a and b, a notification and an object without the required members. The server returns three responses. After a deterministic shuffle they arrive in the order b, null, a. Matching by id recovers BOOK 1 for a and PEN 6 for b; the null-id error cannot be matched to any request and is counted separately, and the notification produces no response.
+
+<h2 id="limitations">What this dispatcher does not guarantee</h2>
+
+The ledger and stock live in one process's memory, and the commit is two consecutive assignments that nothing can interrupt in this simulation. A real service needs the stock change and the ledger write in one durable transaction, plus a policy for keys that expire. Under concurrency, two retries arriving together could both miss the ledger unless the check and insert are atomic. None of this is "exactly once" delivery over a network; at best it is at-least-once delivery with deduplication of effects.
+
+Replaying a stored receipt returns the old answer, including the old remaining stock. That is the point of idempotency, but it means a replayed response is not a fresh reading. Clients that need current stock must call inventory.get.
+
+Schema validation and permission checks do not judge whether the request is sensible. A model can produce a perfectly valid, authorized, confirmed reservation of the wrong product because it misread the user or because a tool result contained instructions. The confirmation flag here is a boolean supplied by test code; a real interface must show the user exactly what will happen, and the confirmation must come from the user, not from model output.
+
+The validator covers six keywords. It is not a JSON Schema implementation and does not handle references, combinators, patterns, formats or arrays. Production systems should use a maintained validator and still keep the permission, confirmation and business layers separate.
+
+<h2 id="exercises">Find the layer that should reject it</h2>
+
+1. A request is valid JSON and matches the reserve schema, but the user is the reader role. Which layer rejects it, and why should the principal not be taken from a field in the request?
+
+   <strong>Answer:</strong> The permission layer rejects it with code 1001. The principal must come from the application's authenticated session. If it were a JSON field, the model, or text injected into the model's context through a tool result, could simply write "buyer".
+
+2. The reserve schema omits additionalProperties. The model sends sku, quantity, key and admin: true. Does schema validation pass? What about quantity: true, and quantity: 3.0?
+
+   <strong>Answer:</strong> With additionalProperties omitted, admin is not covered by properties and the omitted keyword behaves like an empty schema, so validation passes, and admin silently reaches the handler unless something else rejects it. quantity: true fails, because a JSON boolean is not a number, even though Python treats True as an int. quantity: 3.0 passes as an integer because its fractional part is zero.
+
+3. Responses are lost independently with probability 0.25 after the reservation is committed, and the client retries until it gets a response. Without idempotency keys, how many reservations do you expect per intended reservation? With keys?
+
+   <strong>Answer:</strong> Expected attempts = 1/(1 − 0.25) = 4/3 ≈ 1.333, and every attempt commits, so about 1.333 reservations per intended one. With a key, the first attempt commits and later attempts replay the receipt, so exactly one reservation, provided the ledger write and the stock change are committed together.
+
+4. A colleague proposes using the JSON-RPC id as the idempotency key to avoid an extra field, and sending reservations as notifications to save bandwidth. What goes wrong with each idea?
+
+   <strong>Answer:</strong> The id correlates one message with its response. Clients often generate a fresh id for each retry, and ids from different sessions can collide, so the id does not identify the intended operation; a fresh id on retry would cause a second reservation. Notifications receive no response by specification, so the client cannot learn whether the reservation succeeded, failed validation or was refused, which is unacceptable for an operation with real-world effects.
+
+<h2 id="research">Specifications set the floor, not the policy</h2>
+
+The 2023 announcement describes the pattern many readers meet first: schemas in, arguments out, execution by the application (implied rather than stated on the page), and a warning about tool output steering the model. [Function calling section][openai] We read the function-calling section and the following safety paragraph of that page; model names, prices and deprecation dates on the same page are product history, not part of this article's claims.
+
+JSON-RPC 2.0, read in full, defines message shapes, error codes and batch correlation, and is silent on security and retries. [Specification][jsonrpc] The 2020-12 JSON Schema documents, published as June 2022 Internet-Drafts, define what a valid instance is; we read the sections on type, enum, const, numeric bounds, required, the instance data model, properties and additionalProperties, and the beginning of the format requirements. [Validation][jsv] [Core][jsc] Everything about who may do what, when the user must confirm, and how retries avoid duplicate effects is application policy built on top.
+
+[openai]: https://openai.com/index/function-calling-and-other-api-updates/
+[jsonrpc]: https://www.jsonrpc.org/specification
+[jsv]: https://json-schema.org/draft/2020-12/json-schema-validation.html
+[jsc]: https://json-schema.org/draft/2020-12/json-schema-core.html

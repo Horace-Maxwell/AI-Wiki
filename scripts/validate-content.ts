@@ -326,9 +326,51 @@ const complete =
   labs.length === edition.labs &&
   report.actual.projectDownloads === edition.projects;
 report.complete = complete;
+// Public preview gate (D010). It never relaxes the full-edition gate above:
+// every written topic must be checked, writing batches must be complete in order
+// (no partially written batch), and timeline, labs and project targets must be met.
+// Paper guides and the remaining batches are reported as outstanding.
+const batchStatus = [...batches]
+  .sort((a, b) => a.id.localeCompare(b.id))
+  .map((b) => b.topics.filter((id) => bilingual.includes(id)).length);
+const completeBatches = batchStatus.findIndex((n) => n !== 50);
+const preview = {
+  completeBatches: completeBatches === -1 ? batchStatus.length : completeBatches,
+  // Written batches form a whole prefix: 50,50,...,50,0,...,0.
+  orderedBatches: batchStatus.every(
+    (n, i) => (n === 50 && batchStatus.slice(0, i).every((m) => m === 50)) || n === 0,
+  ),
+  allWrittenChecked: checked.length === bilingual.length,
+  outstanding: {
+    topics: edition.topics - bilingual.length,
+    paperGuides: edition.papers - report.actual.paperGuides,
+  },
+};
+const previewReady =
+  errors.length === 0 &&
+  preview.completeBatches >= 1 &&
+  preview.orderedBatches &&
+  preview.allWrittenChecked &&
+  timeline.length >= edition.timeline &&
+  labs.length === edition.labs &&
+  report.actual.projectDownloads === edition.projects;
 if (process.argv.includes('--report'))
   writeFileSync('docs/coverage.json', JSON.stringify(report, null, 2) + '\n');
-console.log(JSON.stringify({ structuralErrors: errors, actual: report.actual, complete }, null, 2));
+console.log(
+  JSON.stringify(
+    process.argv.includes('--preview')
+      ? { structuralErrors: errors, actual: report.actual, complete, preview, previewReady }
+      : { structuralErrors: errors, actual: report.actual, complete },
+    null,
+    2,
+  ),
+);
+if (process.argv.includes('--preview') && !previewReady) {
+  console.error(
+    'Public preview blocked: needs whole writing batches, every written topic checked, and timeline/lab/project targets.',
+  );
+  process.exitCode = 1;
+}
 if (process.argv.includes('--release') && !complete) {
   console.error(
     'Full-edition release blocked: editorial and coverage targets are not yet complete.',
