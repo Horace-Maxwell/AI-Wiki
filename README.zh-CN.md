@@ -14,7 +14,7 @@
 [![Check](https://img.shields.io/github/actions/workflow/status/Horace-Maxwell/AI-Wiki/check.yml?branch=main&style=for-the-badge&label=check)](https://github.com/Horace-Maxwell/AI-Wiki/actions/workflows/check.yml)
 [![License](https://img.shields.io/badge/license-MIT%20%2B%20CC%20BY--SA%204.0-blue?style=for-the-badge)](#许可)
 [![Languages](https://img.shields.io/badge/languages-中文%20%7C%20English-1d5cff?style=for-the-badge)](#能得到什么)
-[![Topics](https://img.shields.io/badge/topics-750%20%2F%201000-0f172a?style=for-the-badge)](docs/coverage.json)
+[![Topics](https://img.shields.io/badge/topics-800%20%2F%201000-0f172a?style=for-the-badge)](docs/coverage.json)
 
 [在线阅读](https://ai-wiki.horace-maxwell-dong.workers.dev) · [能得到什么](#能得到什么) · [快速开始](#快速开始) · [怎么检查](#每篇文章怎么检查) · [路线图](#路线图) · [常见问题](#常见问题)
 
@@ -26,11 +26,11 @@ git clone https://github.com/Horace-Maxwell/AI-Wiki && cd AI-Wiki && npm ci && n
 
 <p align="center"><img alt="AI Wiki 首页" src="docs/assets/home-zh.png" width="100%"></p>
 
-> **核查状态（公开预览版，2026 年 12 月 2 日）。** 这些文章还没有经过人工审核。全部 1,500 篇（750 个主题）都由 AI
-> 查资料并撰写：第 1—727 个主题由 OpenAI Codex 于 2026 年 9 月完成，第 15 批最后 23 个主题由 Claude 子代理于 2026 年
-> 12 月完成。前 727 个由 Codex 自己核查；最后 23 个各由一个没有参与撰写的 Claude 子代理核查。
+> **核查状态（公开预览版，2026 年 12 月 3 日）。** 这些文章还没有经过人工审核。全部 1,600 篇（800 个主题）都由 AI
+> 查资料并撰写：第 1—727 个主题由 OpenAI Codex 于 2026 年 9 月完成，第 15 批最后 23 个主题和第 16 批全部 50 个主题由
+> Claude 子代理于 2026 年 12 月完成。前 727 个由 Codex 自己核查；Claude 写的 73 个各由一个没有参与撰写的 Claude 子代理核查。
 > 核查运行了程序、重推了公式、回读了引用资料的对应页码，并逐节对照两种语言；每篇核查覆盖了什么记在
-> `src/data/reviews.json`。计划中的另外 250 个主题和 200 篇论文导读还没有写。请把本站当作学习辅助，重要结论请回到引用资料核对。
+> `src/data/reviews.json`。计划中的另外 200 个主题和 200 篇论文导读还没有写。请把本站当作学习辅助，重要结论请回到引用资料核对。
 
 ## 能得到什么
 
@@ -40,7 +40,7 @@ AI Wiki 是一部静态的人工智能双语百科，从达特茅斯会议提案
 
 | | |
 |---|---|
-| **750 个主题，1,500 篇文章** | 24 卷中已完成 16 卷；每篇至少引用两项真正读过的资料。 |
+| **800 个主题，1,600 篇文章** | 24 卷中已完成 18 卷；每篇至少引用两项真正读过的资料。 |
 | **673 个可运行示例** | 文章里的每段 Python 都在 CI 中实际运行，正文中的数字来自运行输出。 |
 | **24 个浏览器实验** | 改一个参数，先预测结果，再看真实的计算过程。 |
 | **12 个可下载项目** | 只用 Python 标准库的小数据基线，附自评表。 |
@@ -95,7 +95,7 @@ flowchart LR
 <details>
 <summary><b>谁写的？</b></summary>
 
-第 1—727 个主题由 OpenAI Codex 在 2026 年 9 月 5 日至 24 日撰写并检查。第 15 批最后 23 个主题由 Claude 子代理在 2026 年 12 月撰写，并由另外的 Claude 子代理检查。项目所有者确定范围、规则和审校流程。每篇的检查者都记录在案。
+第 1—727 个主题由 OpenAI Codex 在 2026 年 9 月 5 日至 24 日撰写并检查。第 15 批最后 23 个主题和第 16 批全部主题由 Claude 子代理在 2026 年 12 月撰写，并由另外的 Claude 子代理检查。项目所有者确定范围、规则和审校流程。每篇的检查者都记录在案。
 </details>
 
 <details>
@@ -126,7 +126,8 @@ flowchart LR
 
 - [x] 第 1—16 卷：历史、数学、概率、计算、符号主义、机器学习、神经网络、训练、表示学习、视觉、自然语言处理、音频、生成模型、大语言模型、检索、强化学习
 - [x] 公开预览门槛（`npm run validate:preview`）
-- [ ] 第 16—20 批：剩余的智能体工程主题，然后是机器人、因果、系统、应用、评测、安全和前沿（共 250 个主题）
+- [x] 第 16 批：剩余的智能体工程主题、机器人，以及第一组因果主题
+- [ ] 第 17—20 批：因果、可解释性、不确定性、系统、应用、评测、安全和前沿（共 200 个主题）
 - [ ] 200 篇论文导读
 - [ ] 人类领域专家审校
 

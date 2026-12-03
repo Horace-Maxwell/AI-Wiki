@@ -14,7 +14,7 @@
 [![Check](https://img.shields.io/github/actions/workflow/status/Horace-Maxwell/AI-Wiki/check.yml?branch=main&style=for-the-badge&label=check)](https://github.com/Horace-Maxwell/AI-Wiki/actions/workflows/check.yml)
 [![License](https://img.shields.io/badge/license-MIT%20%2B%20CC%20BY--SA%204.0-blue?style=for-the-badge)](#license)
 [![Languages](https://img.shields.io/badge/languages-中文%20%7C%20English-1d5cff?style=for-the-badge)](#what-you-get)
-[![Topics](https://img.shields.io/badge/topics-750%20%2F%201000-0f172a?style=for-the-badge)](docs/coverage.json)
+[![Topics](https://img.shields.io/badge/topics-800%20%2F%201000-0f172a?style=for-the-badge)](docs/coverage.json)
 
 [Read online](https://ai-wiki.horace-maxwell-dong.workers.dev) · [What you get](#what-you-get) · [Quick start](#quick-start) · [How it is checked](#how-every-article-is-checked) · [Roadmap](#roadmap) · [FAQ](#faq)
 
@@ -26,12 +26,12 @@ git clone https://github.com/Horace-Maxwell/AI-Wiki && cd AI-Wiki && npm ci && n
 
 <p align="center"><img alt="AI Wiki home page" src="docs/assets/home-en.png" width="100%"></p>
 
-> **Verification status (public preview, 2 December 2026).** No human has reviewed these articles. All 1,500
-> articles (750 topics) were researched and written by AI: topics 1–727 by OpenAI Codex in September 2026, and the
-> last 23 topics of batch 15 by Claude subagents in December 2026. Codex checked its own 727 topics; each of
-> the last 23 was checked by a separate Claude subagent that did not write it. The checks ran the programs,
+> **Verification status (public preview, 3 December 2026).** No human has reviewed these articles. All 1,600
+> articles (800 topics) were researched and written by AI: topics 1–727 by OpenAI Codex in September 2026, and the
+> last 23 topics of batch 15 plus all 50 of batch 16 by Claude subagents in December 2026. Codex checked its own 727
+> topics; each of the 73 Claude topics was checked by a separate Claude subagent that did not write it. The checks ran the programs,
 > re-derived the math, re-read the cited source pages and compared the two languages; what each check covered is
-> recorded per article in `src/data/reviews.json`. 250 planned topics and the 200 paper guides are not written yet. Treat the
+> recorded per article in `src/data/reviews.json`. 200 planned topics and the 200 paper guides are not written yet. Treat the
 > site as a study aid and check the cited sources for anything that matters.
 
 ## What you get
@@ -45,7 +45,7 @@ shown, a small program you can run, its limits, four exercises with worked answe
 
 | | |
 |---|---|
-| **750 topics, 1,500 articles** | 16 of 24 volumes complete; each article cites at least two sources it actually read. |
+| **800 topics, 1,600 articles** | 18 of 24 volumes complete; each article cites at least two sources it actually read. |
 | **673 runnable examples** | Every Python block in an article is executed in CI, and the numbers in the text come from its output. |
 | **24 browser labs** | Change a parameter, predict the result, then inspect the real computation. |
 | **12 downloadable projects** | Standard-library Python baselines with small datasets and self-assessment. |
@@ -108,7 +108,7 @@ flowchart LR
 <summary><b>Who wrote this?</b></summary>
 
 Articles 1–727 were written and checked by OpenAI Codex between September 5 and 24, 2026. The last 23 topics of
-batch 15 were written by Claude subagents in December 2026 and checked by separate Claude subagents. The project
+batch 15 and all of batch 16 were written by Claude subagents in December 2026 and checked by separate Claude subagents. The project
 owner set the scope, the rules and the review process. The authorship of each check is recorded per article.
 </details>
 
@@ -145,8 +145,9 @@ Yes. `npm run build` produces plain static files in `dist/`; serve them from the
 - [x] Volumes 1–16: history, math, probability, computing, symbolic AI, machine learning, neural networks,
       training, representations, vision, NLP, audio, generative models, LLMs, retrieval, reinforcement learning
 - [x] Public-preview gate (`npm run validate:preview`)
-- [ ] Batches 16–20: the remaining agent-engineering topics, then robotics, causality, systems, applications,
-      evaluation, safety and frontiers (250 topics)
+- [x] Batch 16: the remaining agent-engineering topics, robotics, and the first causality topics
+- [ ] Batches 17–20: causality, interpretability, uncertainty, systems, applications, evaluation, safety and
+      frontiers (200 topics)
 - [ ] 200 paper guides
 - [ ] Review by human domain experts
 
