@@ -1,0 +1,291 @@
+---
+{"topic": "embodied-evaluation", "locale": "zh", "title": "具身系统评测：衡量在世界中行动的机器人", "description": "为什么对机器人和具身智能体来说，一个成功率不够用：带明确停止动作的成功判定、SPL、区分两个策略需要多少次试验、贝叶斯 A/B 检验、仿真能否像真实测试那样给策略排序（皮尔逊相关与 MMRV），以及严谨的实机试验流程，并附一个合成的算例。", "kind": "engineering", "level": "intermediate", "sources": ["anderson-nav-eval-2018-scoped-016", "savva-habitat-2019-scoped-016", "li-simpler-2024-scoped-016", "kress-gazit-eval-practices-2024-scoped-016"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Research was done by a separate research subagent (facts.md) and the prose by a writer subagent; Gemini app style edits to the opening section (logged in gemini-edits-016a.json) were applied before this check, and I compared each against its old text in both languages. I ran example.py with the pinned interpreter (numpy 1.26.4); its output is byte-identical to example.stdout.txt, and the python and text blocks in en.mdx and zh.mdx are byte-identical to example.py and example.stdout.txt. I checked every number in the prose and exercises against the output, recomputed the SPL/success ratios from unrounded values (0.5529 and 0.9158, so 0.553 and 0.916 are right), the Wilson interval for 3/4 ([0.3006, 0.9544]) and both MMRV hand calculations. I downloaded and text-extracted the sources myself: Anderson et al. arXiv v1 (title page with the alphabetical-order note and 11 authors, abstract, §4 threshold 2× body width, 'rather stringent', the 'doomed to succeed' quote, §6 body width 0.2 m and τ = 0.4 m); Habitat arXiv v2 (p. 6 1–30 m and 37% to 10%, p. 7 10M/30M frames, 5M frames, SLAM 0.59/0.42, no claim of intrinsic superiority; the seed spread is called 'standard deviation' in the text and 'standard error' in the Fig. 3 caption, which the article does not quote); SIMPLER arXiv v1 (Fig. 1 ~1500 episodes, Fig. 3 caption, §III-B Pearson and Spearman drawbacks, Fig. 6, Fig. 7 and Table I values); and the full HTML text of Kress-Gazit et al. v1 extracted directly (§2.3, §4.2 Example 6 with uniform prior and '.11', the Fig. 7 caption, the 'strongly advocate' sentence). I did not read Habitat Table 2 cell by cell, SIMPLER's appendices, or Kress-Gazit's PDF, Table 1 or cited calculator. I compared zh and en section by section, checked that robot-safety and human-robot-interaction stay inline code (not published), that all other wiki links point to published articles, that display equations and source IDs match across languages, that prerequisites and related IDs exist in src/data/catalogue.txt, that aliases are unique ignoring case and do not clash with src/data/aliases.json, that no lint-listed stock phrase appears, and that the quiz answer is correct.", "reviewRecord": "embodied-evaluation"}
+---
+<h2 id="intuition">测试机器人，就得让它真的去做</h2>
+
+具身系统评测，是衡量一个在真实或虚拟环境中行动的机器人或智能体的方法。每次测试都是一次完整的运行：智能体观察、移动，并改变它接下来看到的东西。例如，让家用机器人“去厨房”，它可能直接走到，可能绕一大圈才到，也可能停在走廊里。一个“成功率”数字会把这些差别大多藏起来。
+
+这样的一次运行叫作一个回合（也叫一次试验）。根据看到的情况决定怎么动的规则，叫作它的策略。这种设定是闭环的：每个动作都会改变下一次观察，小错误可能越积越多。所以在固定数据集上测出的分数可能误导人。有一项研究发现，用“预测录制动作的误差”给六个保存下来的真实机器人模型（检查点）排序，排得很差。[代理指标结果][simpler]
+
+真实世界的测试还很昂贵。它慢，不能并行，可能有危险，换一个实验室也很难复现。边角情形（导致失败的罕见情况）也很难专门布置出来。开发仿真器的研究者正是用这些理由来说明为什么要在虚拟环境里测试。[动机][habitat] [评测负担][simpler]
+
+本文回答四个实际问题。什么算成功？要多少次试验才能区分两个策略？什么时候便宜的测试（例如仿真器）可以代替真实测试？严谨的实机测试是什么样子？例子来自最早统一了评测指标的机器人导航，以及机器人操作（移动和摆弄物体）。[导航报告][anderson] [最佳实践][kg]
+
+有两篇相邻的文章覆盖了相关内容。[强化学习评测](/zh/wiki/rl-evaluation/)讲强化学习基准中的随机种子、学习曲线和汇总分数。[智能体评测](/zh/wiki/agent-evaluation/)讲语言模型助手之类的软件智能体。本文关注有身体的智能体，它们的测试要花真实的物理时间，或者需要物理仿真器。
+
+<h2 id="theory">成功、路径质量、样本量与代理测试</h2>
+
+本节仔细定义成功，介绍 SPL，说明如何判断少量试验的结果，并解释如何检验一个更便宜的测试能否正确地给策略排序。
+
+### 先就任务达成一致，再打分
+
+2018 年，一个导航研究者工作组写了一份关于评测的联合报告。作者按字母顺序排列，所以通常引作 Anderson 等人。他们看到各篇论文使用的任务定义和评测流程“有时互不兼容”，希望统一的定义能像帮助计算机视觉那样帮助导航研究。[摘要与第1节][anderson]
+
+报告列出三种目标类型。点目标（PointGoal）要求智能体到达一个坐标。物体目标（ObjectGoal）要求到达某一类物体，例如冰箱。区域目标（AreaGoal）要求到达一个区域，例如厨房。目标也可以用图像或语言给出。[第2节][anderson]
+
+论文还应说明智能体能感知什么，例如是否假定有完美的里程计或 GPS。论文应报告智能体事先接触过测试环境多少。报告列出三种设定：没有事先探索、使用预先录制的探索、由智能体自己做限时探索。[第2—3节][anderson]
+
+### 成功需要停止动作和合适的距离
+
+报告对成功提出两条建议。第一，智能体必须有一个专门的停止动作，叫作 DONE，并在发出它的那一刻接受判定。没有这条规则，一个只是碰巧路过目标的智能体也可能被算作成功。第二，“接近”应当用测地距离来衡量，也就是最短可行走路径的长度，而不是直线距离。一堵墙后面的目标并不算“近”。[建议1—2，第4节][anderson]
+
+默认阈值是智能体机体宽度的两倍。在报告的标准场景中，机体宽 0.2 米，所以阈值是 0.4 米。[第4节、第6节][anderson] 其他基准的选择不同。Habitat 的点目标基准只有在智能体停在距目标 0.2 米以内时才算成功。[第4节][habitat] 所以一个基准上的成功率或 SPL，不能直接和另一个基准上的数字比较。
+
+### SPL：按路径长度加权的成功率
+
+只看成功，就忽略了智能体是怎么到达的。因此 Anderson 等人提出了 SPL，即按（归一化的逆）路径长度加权的成功率。[式(1)][anderson]
+
+$$\mathrm{SPL}=\frac{1}{N}\sum_{i=1}^{N} S_i\,\frac{\ell_i}{\max(p_i,\ell_i)}$$
+
+用文字说：对 $N$ 个测试回合中的每一个，成功时 $S_i$ 为 1，失败时为 0。$\ell_i$ 是从起点到目标的最短路径距离，$p_i$ 是智能体实际走过的路径长度。沿最短路径成功得 1 分，沿两倍长的路径成功得 0.5 分，任何失败都得 0 分；SPL 是这些分数的平均。
+
+报告给出三种情形。一半回合沿最优路径成功：SPL 为 0.5。全部成功但路径长一倍：也是 0.5。一半成功且路径长一倍：0.25。[第4节][anderson] 作者称 SPL “相当严格”，并认为在陌生的复杂环境中达到 0.5 就算表现良好。他们建议用人类被试来校准这个指标。[第4节][anderson]
+
+SPL 不是单纯的效率分数。失败回合不管路径多短都得 0 分，分母里的 max 又把每个回合的得分限制在 1 以内。报告建议把 SPL 作为主要指标。它同时要求报告辅助指标：到目标的最终距离、在不同阈值下扫描得到的 SPL、各回合路径比值的分布、碰撞等违规，以及所用时间或能量。[建议3，第4节][anderson]
+
+### 大规模仿真可能改变结论
+
+Habitat 是 2019 年推出的仿真平台，它让超大规模评测变得便宜。它的渲染器在单线程下能以每秒数千帧渲染室内扫描场景，在一块 GPU 上多进程运行时超过每秒 10,000 帧。作者估计更早的仿真器只有每秒几十到几百帧。[摘要，第4页][habitat]
+
+它的点目标基准把智能体建模为宽 0.2 米、高 1.5 米的圆柱体。每个回合最多 500 个动作，成功指在距目标 0.2 米（测地距离）以内停下。回合设计很重要。作者把起点到目标的距离限制在 1 到 30 米之间，并剔除了大部分最短路径几乎是直线的回合。在一个数据集上，这让此类回合从 37% 降到 10%。作者写道，不做这种筛选，所有指标都会显得虚高。[第4节][habitat]
+
+规模还改变了一个结论。一个使用深度图像的学习型智能体，最终追平了基于 SLAM（同时定位与建图）的经典基线。它在一个数据集上用了约 1000 万帧，在另一个上用了约 3000 万帧，并且还在继续提升。如果像早先的工作那样在 500 万帧时停止，就会得出经典方法更好的结论。[第5节，图3][habitat] 作者强调，他们比较的是具体实现，并不声称哪种方法天生更优。[第5节][habitat]
+
+### 需要多少次试验？成功率的区间
+
+由 $n$ 次试验得到的成功率只是一个估计，带有不确定性。表示这种不确定性的一个标准方法是 Wilson 区间，推导见[置信区间](/zh/wiki/confidence-intervals/)。设 $n$ 次试验中有 $k$ 次成功，$\hat p=k/n$，95% 水平取 $z=1.96$，则：
+
+$$\frac{\hat p+\frac{z^2}{2n}}{1+\frac{z^2}{n}}\pm\frac{z}{1+\frac{z^2}{n}}\sqrt{\frac{\hat p(1-\hat p)}{n}+\frac{z^2}{4n^2}}$$
+
+用文字说：区间中心是观测到的成功率稍微往二分之一拉一点，宽度大致随试验次数的平方根成反比缩小。4 次试验中成功 3 次时，95% 区间大约从 0.30 到 0.95，所以 4 次试验几乎说明不了什么。
+
+Kress-Gazit 及其同事在 2024 年讨论机器人学习的评测实践时提醒：只报告点估计可能误导人。他们建议使用区间、界或贝叶斯分析。[第4.2节][kg] 他们没有点名 Wilson 区间；这里使用它是我们的选择。
+
+### 贝叶斯 A/B 检验
+
+贝叶斯 A/B 分析直接回答：根据这些试验，策略 B 真的比策略 A 好的可能性有多大？采用均匀先验（测试前认为每个成功概率都同样合理），$s$ 次成功和 $f$ 次失败会给每个策略一个 Beta 分布：
+
+$$p_A\sim\mathrm{Beta}(1+s_A,1+f_A),\quad p_B\sim\mathrm{Beta}(1+s_B,1+f_B),\qquad \Pr(p_B>p_A)$$
+
+用文字说：每个策略未知的成功概率都得到一条曲线，峰值正好在观测成功率处，试验越多曲线越窄。我们关心的是 B 的值超过 A 的值的概率。
+
+Kress-Gazit 等人举了一个例子：策略 A 在 18 次试验中成功 15 次（83.3%），策略 B 在 17 次中成功 11 次（64.7%）。用均匀先验做贝叶斯分析，B 才是更好策略的概率仍约为 0.11。[第4.2节，例6][kg] 附录中的一幅图把这和成功率相近但次数大得多的情形对比：150 次成功、30 次失败对 110 次成功、60 次失败，图注明确写的是成功/失败次数。那时“A 更好”的结论就很明确了。[附录，图7][kg]
+
+### 便宜的代理测试可信吗？
+
+代理测试是用来代替真实测试的更便宜的测试，例如仿真器或验证集损失。SIMPLER 项目（2024）研究了如何检验仿真器给真实机器人策略的排序是否与真实试验一致。[第III节][simpler]
+
+最直接的工具是仿真成功率与真实成功率之间的皮尔逊相关系数 $r$。SIMPLER 的作者指出了它的两个缺点。它只衡量线性一致程度，而且不考虑数值的分散程度，所以可能因为真实成功率之间落在噪声范围内的小差异而大幅波动。秩相关（斯皮尔曼相关）的问题正好相反：它不管两个被排错的策略实际相差多远。[第III-B节][simpler] 因此他们提出了平均最大排序违背（MMRV）。[式(1)—(2)][simpler]
+
+$$\mathrm{RV}(i,j)=|R_i-R_j|\cdot\mathbb 1\big[(R_{S,i}<R_{S,j})\neq(R_i<R_j)\big],\qquad \mathrm{MMRV}=\frac1N\sum_{i=1}^N\max_{j}\mathrm{RV}(i,j)$$
+
+用文字说：$R_i$ 是策略 $i$ 的真实成功率，$R_{S,i}$ 是它在代理测试中的成功率。当代理测试对策略 $i$ 和 $j$ 的排序与真实测试相反时，指示函数 $\mathbb 1[\cdot]$ 取 1。一次排反的代价是两者的真实差距。每个策略只计它最严重的一次排反，MMRV 是这些值在 $N$ 个策略上的平均。它的取值在 0 到 1 之间，越低越好。
+
+在约 1500 个成对的评测回合中，SIMPLER 的“视觉匹配”设置与真实结果吻合得很好。对一个抓取易拉罐的任务，它报告 MMRV 为 0.031，$r$ 为 0.976。对一个“移到附近”任务，两者分别为 0.111 和 0.855；对第二种机器人（BridgeData V2）上的任务，平均为 0.014 和 0.890。[图1、图6、图7][simpler] 用录制动作上的离线验证误差给六个检查点排序，平均 MMRV 为 0.375，$r$ 为 0.308；SIMPLER 的视觉匹配设置则是 0.056 和 0.924。作者的结论是：在模仿学习中，验证误差不是真实表现的好代理。[表I，第V-B节][simpler] 离线误差为何不同于闭环误差，见[行为克隆](/zh/wiki/behavior-cloning/)。
+
+### 实机试验的流程
+
+Kress-Gazit 等人汇总了实机评测的做法。成功需要一个事先确定、清楚而详细的定义。设计这个行为的人应当撰写判定标准，但不应担任评判者。[第2.1节、第2.3节][kg] 初始条件，例如物体摆放、光照和相机位姿，应当受控、有记录，并在被比较的策略之间保持一致。[第2.2节][kg]
+
+比较策略应采用 A/B 测试：在同一次会话中交错执行各策略的运行，评判者不知道正在运行的是哪个策略，并且自始至终由同一批评判者判定。[第2.3节][kg] 报告应给出成功标准、时间安排、初始条件和每种条件下的试验次数，而不只是百分比。[第4.1节][kg] 作者还建议使用二元成功之外的度量，例如评分细则、形式化的任务规约和运动平滑度。他们要求列出失败模式及其出现频率，并“强烈主张”公开录制的运行数据。[第3节、第4.3节、第5节][kg]
+
+<h2 id="implementation">一个合成算例</h2>
+
+本节运行一个小的 numpy 程序，并逐一讲解它的五个部分。一切都是合成的：回合是固定随机种子下的随机抽样，不涉及任何仿真器或机器人。这些数字用来说明方法，不是关于任何真实机器人或基准的结果。
+
+```python
+# Synthetic evaluation of toy embodied agents (no simulator, no real robot).
+import math
+import numpy as np
+
+
+def wilson(k, n, z=1.959964):
+    p = k / n
+    den = 1 + z * z / n
+    mid = (p + z * z / (2 * n)) / den
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
+    return mid - half, mid + half
+
+
+def spl(success, shortest, taken):
+    return float(np.mean(success * shortest / np.maximum(taken, shortest)))
+
+
+def binom_pmf(n, p):
+    k = np.arange(n + 1)
+    logc = np.array([math.lgamma(n + 1) - math.lgamma(i + 1) - math.lgamma(n - i + 1) for i in k])
+    return np.exp(logc + k * math.log(p) + (n - k) * math.log(1 - p))
+
+
+print("1) SPL by hand (Anderson et al. examples)")
+ell = np.array([4.0, 6.0, 5.0, 10.0])
+print("  half succeed, optimal paths:", spl(np.array([1, 1, 0, 0]), ell, ell))
+print("  all succeed, paths twice as long:", spl(np.ones(4), ell, 2 * ell))
+print("  half succeed, paths twice as long:", spl(np.array([1, 1, 0, 0]), ell, 2 * ell))
+print("  episode: shortest 8 m, walked 10 m, success ->", 8 / max(10, 8))
+
+print("\n2) Two synthetic agents, 200 episodes each")
+rng = np.random.default_rng(16)
+n = 200
+shortest = rng.uniform(1.0, 30.0, n)
+agents = {
+    "A (careful, wanders)": (0.80, 1.0, 1.0),
+    "B (direct, gives up)": (0.70, 0.05, 0.1),
+}
+for name, (p_succ, detour_mean, detour_sd) in agents.items():
+    s = (rng.random(n) < p_succ).astype(float)
+    ratio = 1.0 + np.abs(rng.normal(detour_mean, detour_sd, n))
+    taken = shortest * ratio
+    k = int(s.sum())
+    lo, hi = wilson(k, n)
+    est = spl(s, shortest, taken)
+    boot = []
+    for _ in range(2000):
+        idx = rng.integers(0, n, n)
+        boot.append(spl(s[idx], shortest[idx], taken[idx]))
+    blo, bhi = np.percentile(boot, [2.5, 97.5])
+    print(f"  {name}: success {k}/{n} = {k/n:.3f} (Wilson 95% [{lo:.3f}, {hi:.3f}]), "
+          f"SPL {est:.3f} (bootstrap 95% [{blo:.3f}, {bhi:.3f}])")
+
+print("\n3) How often does a small evaluation rank two policies wrongly?")
+print("  true success: policy X 0.70, policy Y 0.60 (X is better)")
+for trials in [10, 20, 50, 100, 200, 400]:
+    px = binom_pmf(trials, 0.70)
+    py = binom_pmf(trials, 0.60)
+    cdf_y = np.cumsum(py)
+    p_wrong = float(np.sum(px[:-1] * (1 - cdf_y[:-1]))) if trials > 0 else 0.0
+    p_tie = float(np.sum(px * py))
+    print(f"  n = {trials:3d} trials each: P(Y observed better) = {p_wrong:.4f}, P(tie) = {p_tie:.4f}")
+
+print("\n4) Bayesian A/B check with uniform priors (Kress-Gazit et al. example counts)")
+grid = np.linspace(0.0, 1.0, 20001)
+def prob_b_better(sa, fa, sb, fb):
+    da = grid ** sa * (1 - grid) ** fa
+    db = grid ** sb * (1 - grid) ** fb
+    da /= da.sum()
+    db /= db.sum()
+    cdf_a = np.cumsum(da) - da
+    return float(np.sum(db * cdf_a))
+print(f"  A 15/18, B 11/17: P(B better than A) = {prob_b_better(15, 3, 11, 6):.3f}")
+print(f"  A 150 succ/30 fail, B 110 succ/60 fail: P(B better than A) = {prob_b_better(150, 30, 110, 60):.2e}")
+
+print("\n5) Does a cheap proxy rank policies like the real test? (toy numbers)")
+real = np.array([0.20, 0.45, 0.50, 0.80])
+proxies = {
+    "proxy 1 (one swap of close policies)": np.array([0.10, 0.40, 0.35, 0.70]),
+    "proxy 2 (one swap of distant policies)": np.array([0.40, 0.30, 0.35, 0.75]),
+}
+for name, sim in proxies.items():
+    m = len(real)
+    worst = []
+    for i in range(m):
+        rv = [abs(real[i] - real[j]) * float((sim[i] < sim[j]) != (real[i] < real[j])) for j in range(m)]
+        worst.append(max(rv))
+    mmrv = float(np.mean(worst))
+    r = float(np.corrcoef(real, sim)[0, 1])
+    print(f"  {name}: MMRV = {mmrv:.4f}, Pearson r = {r:.3f}")
+```
+
+程序输出：
+
+```text
+1) SPL by hand (Anderson et al. examples)
+  half succeed, optimal paths: 0.5
+  all succeed, paths twice as long: 0.5
+  half succeed, paths twice as long: 0.25
+  episode: shortest 8 m, walked 10 m, success -> 0.8
+
+2) Two synthetic agents, 200 episodes each
+  A (careful, wanders): success 148/200 = 0.740 (Wilson 95% [0.675, 0.796]), SPL 0.409 (bootstrap 95% [0.368, 0.445])
+  B (direct, gives up): success 136/200 = 0.680 (Wilson 95% [0.612, 0.741]), SPL 0.623 (bootstrap 95% [0.560, 0.682])
+
+3) How often does a small evaluation rank two policies wrongly?
+  true success: policy X 0.70, policy Y 0.60 (X is better)
+  n =  10 trials each: P(Y observed better) = 0.2386, P(tie) = 0.1660
+  n =  20 trials each: P(Y observed better) = 0.2018, P(tie) = 0.1056
+  n =  50 trials each: P(Y observed better) = 0.1231, P(tie) = 0.0481
+  n = 100 trials each: P(Y observed better) = 0.0590, P(tie) = 0.0196
+  n = 200 trials each: P(Y observed better) = 0.0155, P(tie) = 0.0046
+  n = 400 trials each: P(Y observed better) = 0.0013, P(tie) = 0.0004
+
+4) Bayesian A/B check with uniform priors (Kress-Gazit et al. example counts)
+  A 15/18, B 11/17: P(B better than A) = 0.113
+  A 150 succ/30 fail, B 110 succ/60 fail: P(B better than A) = 3.27e-05
+
+5) Does a cheap proxy rank policies like the real test? (toy numbers)
+  proxy 1 (one swap of close policies): MMRV = 0.0250, Pearson r = 0.986
+  proxy 2 (one swap of distant policies): MMRV = 0.2125, Pearson r = 0.746
+```
+
+<strong>第1部分</strong>复现了 Anderson 等人的三种 SPL 情形：0.5、0.5 和 0.25。一个成功回合的最短路径为 8 米、实际走了 10 米，得分为 $8/10=0.8$。
+
+<strong>第2部分</strong>构造两个合成智能体，各有 200 个回合。最短路径在 1 到 30 米之间均匀抽取。智能体 A 成功得更多，但会绕路：它的路径长度比值为 $1+|\mathcal N(1,1)|$。智能体 B 几乎走直线，比值为 $1+|\mathcal N(0.05,0.1)|$，但更常放弃。
+
+A 在成功率上胜出，B 在 SPL 上胜出。因为 $S_i$ 只取 0 或 1，SPL 等于成功率乘以成功回合上 $\ell/p$ 的平均值。这个平均值对 A 约为 $0.409/0.740\approx0.553$，对 B 约为 $0.623/0.680\approx0.916$。两个成功率区间相互重叠，两个 SPL 区间却不重叠。哪个智能体“更好”，取决于事先约定的是哪个指标。SPL 区间来自 [Bootstrap](/zh/wiki/bootstrap/)：对 200 个回合重抽样 2000 次，取 SPL 值中间的 95%。
+
+<strong>第3部分</strong>问：小规模测试多常把两个策略排反？策略 X 的真实成功率是 70%，策略 Y 是 60%。程序计算的是精确的二项概率，所以没有模拟噪声。
+
+每个策略各做 10 次试验时，较差的策略差不多每四次就有一次看起来更好，约每六次有一次打平。较好的策略严格领先的概率只有 $1-0.2386-0.1660=0.5954$。即使各做 100 次，排序反转的概率仍有 0.0590。[统计功效](/zh/wiki/statistical-power/)一文讨论了这个问题的一般形式。
+
+<strong>第4部分</strong>在网格上做数值积分，完成贝叶斯 A/B 检验。对 Kress-Gazit 等人的计数 15/18 对 11/17，结果是 $\Pr(p_B>p_A)=0.113$。这与他们报告的约 0.11 一致。对 150 次成功、30 次失败对 110 次成功、60 次失败，这个概率为 3.27e-05。
+
+<strong>第5部分</strong>用四个真实成功率 0.20、0.45、0.50 和 0.80 检验两个玩具代理测试。代理 1 把两个接近的策略（0.45 和 0.50）排反：MMRV 为 0.0250，皮尔逊 $r$ 为 0.986。代理 2 把相距较远的策略排反：MMRV 为 0.2125，$r$ 为 0.746。两个代理都犯了排序错误。MMRV 用真实成功率说明每个错误代价多大，而单看一个高的 $r$ 得不到这个信息。
+
+<h2 id="limitations">这些工具说明不了什么</h2>
+
+本节列出具身评测出错的主要方式，包括信息来源和算例本身的局限。
+
+<strong>指标不能跨基准搬用。</strong>阈值、回合筛选和目标类型都会改变数字。Anderson 等人的默认阈值在其场景中是 0.4 米，Habitat 用的是 0.2 米。Habitat 的作者发现，保留近乎直线的回合会让所有指标虚高。[第4节][anderson] [第4节][habitat] 只在同一个基准、同一套流程内比较数字。
+
+<strong>一个数字会藏起失败。</strong>成功率忽略路径质量，SPL 又忽略碰撞、时间以及智能体失败的方式。导航报告和机器人学习指南都要求补充度量并描述失败。[第4节][anderson] [第4.3节][kg]
+
+<strong>小样本排序不可靠。</strong>第3部分表明，各做 10 次试验时，10 个百分点的差距约有四分之一的概率被排反。同时比较许多策略或任务还会增加误报，见[多重检验](/zh/wiki/multiple-testing/)。
+
+<strong>代理测试只在检验过的地方可信。</strong>SIMPLER 的相关性是按任务给出的，取决于评测变体和所测的策略。一个能给今天的策略正确排序的仿真器，未必能给一类新策略正确排序。作为参照的“真实”成功率本身也是由有限试验得到的、带噪声的估计。[图6，表I][simpler] Anderson 等人引用了一句机器人学界的说法：“仿真注定会成功”（Simulations are doomed to succeed），并把它归于一篇我们没有读过的早期文献。他们接受这种怀疑，但仍看重仿真在可复现、全领域共享实验上的价值。[第5节][anderson]
+
+<strong>结果针对的是具体实现，而不是方法本身。</strong>Habitat 关于学习与 SLAM 的结果，只涉及点目标任务上、有 GPS 和指南针时的一种学习设置和一个 SLAM 系统。作者本人也否认这说明哪种方法普遍更优。[第5节][habitat]
+
+<strong>我们读了什么。</strong>Kress-Gazit 等人的论文通过 arXiv HTML 页面读取，没有读 PDF；他们使用的贝叶斯计算器和结果表没有核对。Habitat 的主结果表没有逐格读取，所以只引用正文中写明的数字。SIMPLER 附录中各任务的试验次数没有读。
+
+<strong>算例只是玩具。</strong>智能体、回合和代理测试都是虚构的。第3部分是针对一对假想策略的精确算术。这里没有任何内容衡量真实机器人。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖成功规则的含义、一道手算题、一个关于相关系数的反例、评测设计，以及另一道手算题。
+
+1. 为什么 Anderson 等人的流程要求明确的停止动作和测地距离？各举一例，说明缺少它时分数会怎样虚高。
+
+   <strong>答案：</strong>没有停止动作，智能体一经过目标附近，这个回合就可能被算作成功。一个碰巧穿过目标区域的智能体，会像知道自己已经到达那样得分（建议1）。用直线距离时，智能体可能离墙另一侧的目标“不到 0.4 米”，却根本到不了那里（建议2）。两种疏漏都在奖励任务没有要求的行为。
+
+2. 四个回合的（最短路径，实际路径，是否成功）分别为 (5, 5, 1)、(10, 20, 1)、(8, 6, 0) 和 (4, 4, 1)，单位为米。计算成功率和 SPL，再计算 4 次中成功 3 次的 Wilson 95% 区间。
+
+   <strong>答案：</strong>成功率 $3/4=0.75$。SPL 各项：$1\cdot5/5=1$；$1\cdot10/20=0.5$；失败回合不论路径如何都是 0；$1\cdot4/4=1$。SPL $=(1+0.5+0+1)/4=0.625$。Wilson：$z^2/n=3.8416/4=0.9604$，所以分母为 1.9604。中心：$(0.75+0.4802)/1.9604=0.6275$。半宽：$1.96\sqrt{0.1875/4+3.8416/64}/1.9604=1.96\times0.32696/1.9604=0.3269$。区间约为 [0.30, 0.95]。4 个回合几乎说明不了真实成功概率是多少。
+
+3. 一个团队报告：“我们的仿真器与真实成功率的皮尔逊 $r=0.98$，所以它能正确排序策略。”用算例说明为什么这个推论不成立，并说明还应报告什么。
+
+   <strong>答案：</strong>皮尔逊 $r$ 衡量的是线性拟合，不是排序。第5部分中，代理 1 的 $r=0.986$，却仍把两个策略排反了。这次排反代价很小，因为它们的真实成功率只差 0.05（MMRV 0.0250）。代理 2 的 $r=0.746$，排反的代价却很大（MMRV 0.2125）。因此 SIMPLER 同时报告 $r$ 和 MMRV。此外，真实试验少时，参照的成功率本身就有噪声（第3部分），所以一次小的排序违背可能来自参照的噪声，而不是代理测试。
+
+4. 你要判断一个新的操作策略在真实机械臂上是否胜过现有策略，预算约为 40 次真实试验。请设计这次评测。
+
+   <strong>答案：</strong>测试前写好成功标准，由设计者撰写、由别人评判（Kress-Gazit 等人第2.1节、第2.3节）。确定并记录一组初始条件，两个策略使用同样的条件（第2.2节）。每个策略做 20 次，在同一次会话中交错执行，并对评判者设盲（第2.3节）。报告计数、区间，以及新策略更好的贝叶斯概率。要预料到 40 次试验后仍会留有真正的疑问。在 15/18 对 11/17 时，看起来较弱的策略实际更好的概率仍约为 0.11（第4部分）。第3部分表明，对 10 个百分点的差距，10 到 20 次试验时有 20%—24% 的反转风险。报告失败模式及其频率。如果有便宜的仿真器，先用它筛选大量候选。在信任它的排序之前，先用已知真实结果的策略，以 MMRV 和 $r$ 检验它的可信度。
+
+5. 手算验证第5部分中代理 2 的 MMRV 为 0.2125。真实成功率为 0.20、0.45、0.50、0.80，代理成功率为 0.40、0.30、0.35、0.75。
+
+   <strong>答案：</strong>逐对检查是否排反。策略 1 和 2：代理中 0.40 高于 0.30，但真实中 0.20 低于 0.45，所以 RV $=0.25$。策略 1 和 3：0.40 高于 0.35，但 0.20 低于 0.50，所以 RV $=0.30$。策略 2 和 3：0.30 低于 0.35，0.45 也低于 0.50，没有排反。策略 4 在两边都排第一。各策略最严重的违背：策略 1 为 0.30，策略 2 为 0.25，策略 3 为 0.30，策略 4 为 0。MMRV $=(0.30+0.25+0.30+0)/4=0.2125$。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节按时间梳理四个来源，并指向相关文章。
+
+共享任务加固定测试流程的思路，是从计算机视觉传到导航领域的，统一的基准曾帮助过计算机视觉；见 [AI 基准的历史](/zh/wiki/ai-benchmarks-history/)。Anderson 等人的报告于 2018 年 7 月发布在 arXiv 上，是一份工作组共识，作者按字母顺序排列。它一共提出六条建议，从停止动作和 SPL，到连续状态空间、国际单位制和开源软件。[第4—5节][anderson]
+
+Habitat 于 2019 年推出（arXiv 第 2 版日期为 2019 年 11 月）。它把快速仿真器、采用 SPL 的点目标基准和若干基线组合在一起。它的要点是：大规模评测可能推翻小实验得出的结论。它还发现，只有使用深度输入的智能体能在它的两个扫描数据集之间泛化。[摘要、第5节、图5][habitat]
+
+随着在大规模真实数据上训练的机器人策略出现，方向反了过来。通常的路线是在仿真中训练、到机器人上测试，见[仿真到现实](/zh/wiki/sim-to-real/)和[域随机化](/zh/wiki/domain-randomization/)。SIMPLER（2024 年 5 月）则反过来，在仿真中测试用真实数据训练的策略。它追求的是一个“刚好足够逼真”、能让排序一致的仿真器，而不是完整的数字孪生。[第I节，图2][simpler] 它所评测的策略见[视觉-语言-动作模型](/zh/wiki/vision-language-action/)，它们的训练数据见[机器人数据集](/zh/wiki/robot-datasets/)。Kress-Gazit 等人（2024 年 9 月）写下了实机试验的做法，并呼吁公开运行数据。[第5节][kg]
+
+统计方面，可读[置信区间](/zh/wiki/confidence-intervals/)、[假设检验](/zh/wiki/hypothesis-testing/)、[统计功效](/zh/wiki/statistical-power/)和 [Bootstrap](/zh/wiki/bootstrap/)。离线动作误差为何会误导人，见[行为克隆](/zh/wiki/behavior-cloning/)和 [DAgger](/zh/wiki/dagger/)。安全测试和有人类参与者的研究，分别在 `robot-safety`（机器人安全边界）和 `human-robot-interaction`（人机交互与协作）中讨论。
+
+[anderson]: https://arxiv.org/pdf/1807.06757v1
+[habitat]: https://arxiv.org/pdf/1904.01201v2
+[simpler]: https://arxiv.org/pdf/2405.05941v1
+[kg]: https://arxiv.org/html/2409.09491v1

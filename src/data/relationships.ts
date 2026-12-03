@@ -2,6 +2,9 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "robot-safety": ["safe-rl", "optimal-control", "constrained-optimization", "robotics-overview"],
+  "human-robot-interaction": ["robotics-overview", "bayes-theorem", "trajectory-optimization"],
+  "embodied-evaluation": ["rl-evaluation", "confidence-intervals", "sim-to-real", "robotics-overview"],
   "teleoperation": ["robotics-overview", "pid-control", "imitation-learning"],
   "robot-datasets": ["imitation-learning", "data-mixtures", "robotics-overview"],
   "vision-language-action": ["vision-language-models", "tokenization", "imitation-learning"],
@@ -849,6 +852,25 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["robot-safety", "model-predictive-control"],
+  ["robot-safety", "kkt"],
+  ["robot-safety", "sim-to-real"],
+  ["robot-safety", "robot-dynamics"],
+  ["robot-safety", "domain-randomization"],
+  ["robot-safety", "reward-hacking"],
+  ["human-robot-interaction", "inverse-rl"],
+  ["human-robot-interaction", "maximum-entropy"],
+  ["human-robot-interaction", "dialogue-systems"],
+  ["human-robot-interaction", "imitation-learning"],
+  ["human-robot-interaction", "hypothesis-testing"],
+  ["human-robot-interaction", "robot-safety"],
+  ["embodied-evaluation", "agent-evaluation"],
+  ["embodied-evaluation", "statistical-power"],
+  ["embodied-evaluation", "bootstrap"],
+  ["embodied-evaluation", "behavior-cloning"],
+  ["embodied-evaluation", "ai-benchmarks-history"],
+  ["embodied-evaluation", "domain-randomization"],
+  ["embodied-evaluation", "vision-language-action"],
   ["teleoperation", "robot-kinematics"],
   ["teleoperation", "behavior-cloning"],
   ["teleoperation", "dagger"],
