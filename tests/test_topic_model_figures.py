@@ -12,7 +12,7 @@ class TopicModelFigureChecks(unittest.TestCase):
   for t,d in self.data.items():self.assertTrue(f.drawing.drawing.equivalent(d,json.loads((ROOT/f'public/examples/nlp/{t}/data.json').read_text())))
  def test_renderer_and_accessible_dimensions(self):
   for (t,l,m),svg in self.trees.items():
-   path=ROOT/f'public/examples/nlp/{t}/{l}{"-mobile" if m else ""}.svg';self.assertEqual(path.read_text(),f.render(t,self.data[t],l=='zh',m));self.assertEqual(svg.attrib['role'],'img');self.assertEqual(svg.attrib['aria-labelledby'],'title desc');self.assertEqual(float(svg.attrib['viewBox'].split()[2]),360 if m else 640)
+   path=ROOT/f'public/examples/nlp/{t}/{l}{"-mobile" if m else ""}.svg';self.assertEqual(path.read_text(),f.render(t,json.loads((ROOT/f'public/examples/nlp/{t}/data.json').read_text()),l=='zh',m));self.assertEqual(svg.attrib['role'],'img');self.assertEqual(svg.attrib['aria-labelledby'],'title desc');self.assertEqual(float(svg.attrib['viewBox'].split()[2]),360 if m else 640)
    for tag in ['title','desc']:self.assertTrue(svg.find('s:'+tag,NS).text)
  def test_all_numeric_bars_have_correct_length_and_label(self):
   for (t,l,m),svg in self.trees.items():
