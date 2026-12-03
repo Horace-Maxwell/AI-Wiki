@@ -1,83 +1,184 @@
-# AI Wiki
+<a id="readme-top"></a>
 
-人工智能双语百科。用原理、历史证据、可运行的小实验和练习，把一个概念讲清楚，再连接到下一步。
+<div align="center">
 
-**当前是建设中的预览版，尚未完成千篇百科。** 目录包含 24 卷、1,000 个独立主题；当前有 727 个主题的 1,454 篇中英文正文，均附检查范围明确的 AI 技术记录。目录条目不计作已完成文章，自动检查通过也不等于专家审校完成。实际数量见 [覆盖报告](docs/coverage.json)，后续任务见 [建设记录](docs/PROGRESS.md)。
+**English** · [简体中文](README.zh-CN.md)
 
-## 本地运行
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
+  <img alt="AI Wiki — a bilingual AI encyclopedia" src="docs/assets/banner-light.png" width="100%">
+</picture>
 
-网站使用 Node.js 26.7.0（当前验证环境）与 npm。完整正文的 Python 检查使用 Python 3.12 及锁定的数值库；12 个项目练习仍只依赖 Python 标准库。构建和阅读静态网站不需要安装这些 Python 第三方包。
+### Learn AI from the idea to code you can run, in Chinese and English
+
+[![Check](https://img.shields.io/github/actions/workflow/status/Horace-Maxwell/AI-Wiki/check.yml?branch=main&style=for-the-badge&label=check)](https://github.com/Horace-Maxwell/AI-Wiki/actions/workflows/check.yml)
+[![License](https://img.shields.io/badge/license-MIT%20%2B%20CC%20BY--SA%204.0-blue?style=for-the-badge)](#license)
+[![Languages](https://img.shields.io/badge/languages-中文%20%7C%20English-1d5cff?style=for-the-badge)](#what-you-get)
+[![Topics](https://img.shields.io/badge/topics-750%20%2F%201000-0f172a?style=for-the-badge)](docs/coverage.json)
+
+[Read online](https://ai-wiki.pages.dev) · [What you get](#what-you-get) · [Quick start](#quick-start) · [How it is checked](#how-every-article-is-checked) · [Roadmap](#roadmap) · [FAQ](#faq)
+
+</div>
+
+```sh
+git clone https://github.com/Horace-Maxwell/AI-Wiki && cd AI-Wiki && npm ci && npm run build && npm run preview
+```
+
+<p align="center"><img alt="AI Wiki home page" src="docs/assets/home-en.png" width="100%"></p>
+
+> [!NOTE]
+> **Public preview.** 750 of the planned 1,000 topics are written, and the 200 paper guides have not started.
+> Every article was researched and written by AI models and checked by a second AI pass, not by human experts.
+> Treat it as a study aid, and follow the citations for anything that matters.
+
+## What you get
+
+AI Wiki is a static, bilingual encyclopedia of artificial intelligence, from the Dartmouth proposal and Bayes' rule
+to transformers, diffusion, reinforcement learning and multi-agent systems. Each topic is one Chinese article and
+one English article that match section by section, so you can read in either language and switch mid-page.
+
+Most articles follow the same path: a concrete problem, the definitions and assumptions, the math with the key steps
+shown, a small program you can run, its limits, four exercises with worked answers, and links to the research.
+
+| | |
+|---|---|
+| **750 topics, 1,500 articles** | 16 of 24 volumes complete; each article cites at least two sources it actually read. |
+| **673 runnable examples** | Every Python block in an article is executed in CI, and the numbers in the text come from its output. |
+| **24 browser labs** | Change a parameter, predict the result, then inspect the real computation. |
+| **12 downloadable projects** | Standard-library Python baselines with small datasets and self-assessment. |
+| **300 timeline records** | Dated, sourced events, filterable by era and research direction. |
+| **4 learning paths** | Ordered routes through prerequisites, from the basics to current methods. |
+| **Search in both languages** | Titles, body text, bilingual terms, aliases and abbreviations, all offline. |
+| **Your progress stays local** | Bookmarks, read marks and quiz results live in your browser; export and import JSON. |
+| **No account, no tracking** | A static site with no login, no analytics and no external requests from the layout. |
+
+<p align="center"><img alt="An article: Nash equilibrium" src="docs/assets/article-en.png" width="100%"></p>
+
+<div align="right"><a href="#readme-top">⬆ back to top</a></div>
+
+## Why this exists
+
+Intuition-only explainers and original papers sit far apart. This project tries to connect them for one concept
+at a time: what problem the idea solves, what it assumes, how to compute it by hand on a small
+case, what the code prints, and where it breaks. It is bilingual because a lot of good teaching material exists
+in only one of the two languages.
+
+It is also an experiment in how far AI-written reference material can go when every claim must be traceable. The
+rules the authors work under are in [`AGENTS.md`](AGENTS.md) and [`docs/governance/`](docs/governance/README.md).
+
+## Quick start
+
+Requires Node.js 26.7.0 (see `.node-version`) and npm. Building and reading the site needs no Python.
 
 ```sh
 npm ci
-npm run build
-npm run dev
+npm run build      # validate content, build the site and both search indexes
+npm run preview    # serve dist/ at http://127.0.0.1:4321/en/
 ```
 
-打开 <http://127.0.0.1:4321/zh/> 或 <http://127.0.0.1:4321/en/>。开发预览随源码更新。首次构建会生成并复制 Pagefind 索引；新增或修改正文后，重新运行 `npm run build` 更新全文搜索。没有索引时，目录标题和缩写搜索仍可用。
+`npm run dev` serves a live preview while you edit. The full set of checks, including running every article's
+Python example, is in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
-```sh
-npm run preview
+## How every article is checked
+
+```mermaid
+flowchart LR
+  A[Read sources<br/>record pages read] --> B[Write zh + en<br/>same sections, math, code]
+  B --> C[Run the example<br/>numbers come from output]
+  C --> D[Second AI check<br/>rerun, re-derive, re-read sources]
+  D --> E[Review record<br/>binds file SHA-256]
+  E --> F[CI: structure, code,<br/>math tests, links, e2e]
 ```
 
-静态产物在 `dist/`。可直接部署到支持目录索引的静态主机；无需账号、数据库或模型 API。此仓库没有配置公开部署。
+- **Sources:** each article lists the exact pages, sections or lines its author read; claims beyond that are removed.
+- **Bilingual parity:** the validator requires identical section anchors, code blocks, display equations and
+  citations in both languages.
+- **Review records:** the check is recorded in [`src/data/reviews.json`](src/data/reviews.json) with the SHA-256 of
+  each final file. Editing an article without a new check fails CI.
+- **What this is not:** these are AI checks. No human domain expert has reviewed the articles yet.
 
-## 检查
+<div align="right"><a href="#readme-top">⬆ back to top</a></div>
 
-先为正文中的真实 NumPy / pandas 示例准备隔离环境：
+## FAQ
 
-```sh
-python3 -m venv .venv         # 使用 Python 3.12
-source .venv/bin/activate
-python -m pip install -r requirements-examples.txt
-```
+<details>
+<summary><b>Who wrote this?</b></summary>
 
-NumPy 1.26.4、pandas 2.2.3 和传递依赖均固定版本，GitHub Actions 使用同一清单。这是示例的复现环境，不是关于最新库版本的声明。
+Articles 1–727 were written and checked by OpenAI Codex between September 5 and 24, 2026. The last 23 topics of
+batch 15 were written by Claude subagents in December 2026 and checked by separate Claude subagents. The project
+owner set the scope, the rules and the review process. The authorship of each check is recorded per article.
+</details>
 
-```sh
-npm run check                  # Astro / TypeScript
-npm run validate:content       # 结构、双语对应、引用 ID、先修图
-npm test                      # 24 个实验与学习记录逻辑
-npm run test:projects          # 12 个项目的小数据基线
-npm run test:article-code      # 执行正文中的 Python 例子
-npm run test:sample-math       # 样章的独立数学检查
-npm run test:matrix-math       # 矩阵分解与几何检查
-npm run test:calculus-math     # 微积分与数值误差检查
-npm run test:probability-math  # 概率分布、极限定理与统计推断检查
-npm run test:classical-math    # 回归、分类、聚类与 PCA 的独立数学检查
-npm run test:learning-math     # 偏差方差、正则化与神经基础检查
-npm run test:search-math       # 搜索算法与穷举图距离检查
-npm run lint:prose             # 提醒常见套话，不能替代编辑判断
-npm run build
-python3 scripts/check-links.py
-npm run test:e2e               # 本机使用已安装的 Chrome
-```
+<details>
+<summary><b>How current is it?</b></summary>
 
-Prolog 章另附真实 SWI-Prolog 运行包；在根目录运行 `npm run setup:prolog` 安装固定依赖，然后执行 `npm run demo:prolog` 和 `npm run test:prolog`。这套运行包不影响静态网站构建；环境、范围与许可见[配套说明](src/examples/prolog/README.md)。
+The fact cutoff for this edition is **September 4, 2026**. Later events, models and versions are deliberately left out.
+</details>
 
-CI 使用 Playwright Chromium。首次在 CI 环境安装浏览器时运行 `npx playwright install --with-deps chromium`。端到端测试使用独立的 4322 端口，不占用实时预览。
+<details>
+<summary><b>Can I trust the numbers?</b></summary>
 
-`npm run validate:release` 是完整版门禁：当前**应当失败**，因为全文、审校、时间线和论文导读尚未达到目标。不要删除门禁或降低数量来发布“完整版”。
+The numbers in each article come from its own program, which CI runs on every change. Results on small synthetic
+data are labelled as such and say nothing about industrial performance. Claims about papers are limited to the pages
+the author read, which are listed in the source notes.
+</details>
 
-## 项目规范与续做
+<details>
+<summary><b>I found a mistake. What do I do?</b></summary>
 
-从 [AGENTS.md](AGENTS.md) 与 [元指导文件索引](docs/governance/README.md) 开始。仓库已保存项目章程、研究/双语/架构/出版/验证流程、既有编辑与设计规范，以及研究、交接、纠错和配套内容模板。运行 `npm run validate:guidance` 检查规范文件、相对文件链接、命令和目标一致性。
+Open an issue with the article URL and what is wrong, ideally with a source. Corrections are recorded rather than
+silently overwritten; see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+</details>
 
-接手工作见 [CONTRIBUTING.md](CONTRIBUTING.md)；逐篇判断专业性、可理解性与教学效果用 [内容质量表](docs/governance/CONTENT-QUALITY.md)。私有备份与故障恢复见 [运行规程](docs/governance/OPERATIONS.md)，规范变化与迁移见 [决策记录](docs/governance/DECISIONS.md)。
+<details>
+<summary><b>Can I host my own copy?</b></summary>
 
-## 内容与写作
+Yes. `npm run build` produces plain static files in `dist/`; serve them from the root of any domain. See
+[`docs/DEPLOY.md`](docs/DEPLOY.md).
+</details>
 
-- [编辑规范](docs/EDITORIAL.md)：三种文章模板、引用、翻译与完成标准。
-- [文案规范](docs/STYLE.md)：参考 [blader/humanizer](https://github.com/blader/humanizer) 与 [op7418/Humanizer-zh](https://github.com/op7418/Humanizer-zh)，删除套话与宣传腔，保护术语、公式、代码和证据。固定提交与 MIT 许可证保存在 `vendor/editorial/`。
-- [视觉规范](docs/DESIGN.md)：浅色科技工具风；设计稿在 `design/`。
-- [已知限制与验证记录](docs/QA.md)：说明实际做了哪些检查，以及尚未确认的事项。
+## Roadmap
 
-正文在 `src/content/articles/{zh,en}/`。每个主题使用同一个 slug，并保存两份完整正文；前置信息采用 JSON 对象形式的合法 YAML，便于严格校验。来源、时间线、实验和学习路线在 `src/data/`。构建期间不抓取外部内容。
+- [x] Volumes 1–16: history, math, probability, computing, symbolic AI, machine learning, neural networks,
+      training, representations, vision, NLP, audio, generative models, LLMs, retrieval, reinforcement learning
+- [x] Public-preview gate (`npm run validate:preview`)
+- [ ] Batches 16–20: the remaining agent-engineering topics, then robotics, causality, systems, applications,
+      evaluation, safety and frontiers (250 topics)
+- [ ] 200 paper guides
+- [ ] Review by human domain experts
 
-学习记录只保存在浏览器本地。收藏、已读、知识检查和项目自评分开记录，支持版本 1 JSON 导入导出；导入会替换当前记录。完成阅读不自动授予“精通”标记。
+Current numbers always come from [`docs/coverage.json`](docs/coverage.json). The full-edition gate,
+`npm run validate:release`, stays closed until every target is met.
 
-## English
+## Contributing
 
-AI Wiki is a work-in-progress, bilingual reference built with Astro, MDX, React islands, KaTeX, and Pagefind. It currently contains a 1,000-topic directory, 727 bilingual topics (1,454 locale articles), 24 computed teaching labs, and 12 downloadable Python baselines. These counts must not be described as a finished 1,000-article encyclopedia. The full-edition release gate intentionally remains closed.
+Corrections, source checks and expert reviews are the most useful contributions. Start with
+[`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md).
 
-Run `npm ci`, `npm run build`, and `npm run dev`, then open `/en/`. No login or paid API is required. All third-party editorial reference files retain their original licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
+<a href="https://github.com/Horace-Maxwell/AI-Wiki/graphs/contributors"><img alt="Contributors" src="https://contrib.rocks/image?repo=Horace-Maxwell/AI-Wiki"></a>
+
+## Star history
+
+<a href="https://star-history.com/#Horace-Maxwell/AI-Wiki&Date"><img alt="Star history chart" src="https://api.star-history.com/svg?repos=Horace-Maxwell/AI-Wiki&type=Date" width="600"></a>
+
+## Acknowledgements
+
+Built with [Astro](https://astro.build), [MDX](https://mdxjs.com), [React](https://react.dev),
+[KaTeX](https://katex.org) and [Pagefind](https://pagefind.app). Editorial style follows
+[blader/humanizer](https://github.com/blader/humanizer) and [op7418/Humanizer-zh](https://github.com/op7418/Humanizer-zh)
+(MIT, pinned in `vendor/editorial/`). Thanks to every author whose papers, books and open course notes are cited.
+
+## License
+
+- **Code** (site, scripts, tests, projects and the example programs): [MIT](LICENSE).
+- **Content** (articles, figures, timeline and other editorial data): [CC BY-SA 4.0](LICENSE-CONTENT.md).
+- Third-party material keeps its own license: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## More from the author
+
+- **[FactPack](https://github.com/Horace-Maxwell/factpack)**: a personal daily news briefing agent
+- **[Horosa Skill](https://github.com/Horace-Maxwell/horosa-skill)**: the Horosa (星阙) divination and astrology skill for AI agents
+- **Horosa 星阙 desktop workstation**: [Windows](https://github.com/Horace-Maxwell/Horosa-Web-App-comprehensively-improved-Windows) · [Mac](https://github.com/Horace-Maxwell/Horosa-Web-App-comprehensively-improved-MacOS)
+- **[UI-Studio](https://github.com/Horace-Maxwell/UI-Studio)**: the whole UI and UX process for coding agents, with checks you can verify
+
+<div align="right"><a href="#readme-top">⬆ back to top</a></div>
