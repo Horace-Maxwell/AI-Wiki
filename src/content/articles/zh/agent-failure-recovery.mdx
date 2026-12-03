@@ -1,0 +1,334 @@
+---
+{"topic": "agent-failure-recovery", "locale": "zh", "title": "智能体失败恢复：重试而不重复执行，续跑而不从头再来", "description": "当多步智能体任务中的某一步失败、超时或进程崩溃时：给失败分类，用封顶退避与抖动限制重试，让副作用幂等，从检查点续跑，并补偿无法完成的部分；在一个合成的五步预订任务上检验。", "kind": "engineering", "level": "intermediate", "sources": ["aws-builders-timeouts-retries-scoped-016", "aws-backoff-jitter-2015-scoped-016", "idempotency-key-draft-07-scoped-016", "garcia-molina-salem-sagas-1987-scoped-016", "mcp-tasks-2025-11-25-scoped-016", "cemri-mast-v3-scoped-016"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Gemini-app style edits logged in gemini-edits-016a.json were applied to the opening sections before this check; research was done by a separate research subagent (facts.md) and the prose by a writer subagent. I ran example.py with python3 and diffed it against example.stdout.txt (identical), confirmed the python block in en.mdx and zh.mdx is byte-identical to example.py, and matched every quoted number (schedule 5.1/2.55/3.825, single draws 1.97/0.932, 3..243 amplification, the contention table, the four-policy table, 0.058 = 290/5000, q_plain 0.0016, q_key 0.000675, predictions 0.9424/0.9468, SE 0.0032 and the 0.75 and 1.19 standard-error gaps). I re-derived the backoff formulas, the expected sums W/2 and 3W/4, r^L, the keyed exhaustion probability and the exercise answers (16.2, 8.1, 12.15, five waits, 81, the seat interleaving). I re-fetched the 2015 AWS Architecture blog post (dated 2015-03-04; text only, formula images matched against the standard definitions), the Builders' Library article (published Dec 5, 2019; checked three tools, partial/transient, 0.1%/p99.9 and padding, selfish retries, capped backoff, 243x, single retry point, circuit breakers, 2016 token bucket, 4xx guidance, consistent per-host jitter, retry only when healthy), the Idempotency-Key Internet-Draft -07 (15 October 2025, an Internet-Draft, not an RFC; abstract, section 1, 2.2-2.7 and 5; I confirmed -08 expires 25 April 2027, so it falls after the 2026-09-04 cutoff and is correctly not used), the sagas PDF (pdftotext of the scan; p. 250 definition, semantic compensation, airline example and no-notification guarantee, and save-point recovery text), the MCP tasks page at commit 1b40699 (experimental status, receiver-generated ids, status rules, createdAt/lastUpdatedAt/ttl/pollInterval, cancellation retention) and the MAST arXiv v3 PDF (26 Oct 2025; abstract, Figure 1, pp. 7-8, Figure 4 caption, Appendix A conversation reset, the MCP/A2A paragraph). The article correctly states that its own contention toy agrees with the 2015 post on direction but not on the Full-versus-Equal call count, and frames MAST percentages as failure-mode frequencies in annotated traces, not fix effects. I did not read the AWS simulator code, the MAST methods or intervention appendices, or sagas pages other than 250 and 252-254. I compared zh and en section by section and checked data.json IDs against src/data/catalogue.txt and the quiz answer. The Gemini edits changed wording only; no fact, hedge or attribution changed.", "reviewRecord": "agent-failure-recovery"}
+---
+<h2 id="intuition">第四步超时了，接下来怎么办？</h2>
+
+一个智能体分五步预订一次旅行：搜索、保留座位、保留酒店房间、扣款、确认。扣款调用超时了。智能体不知道卡是否已被扣款。如果它直接再调用一次，顾客可能付两次钱。如果它放弃，座位和房间就白白被占着。如果智能体自己的进程片刻之后崩溃并被重启，它可能从头再跑一遍搜索和两次保留。而如果酒店干脆已经订满，无论重试多少次都无济于事。
+
+<strong>智能体失败恢复</strong>是让这样的任务回到正确状态的工程：能完成就完成，否则不留下任何半途而废的东西，同时既不把副作用执行两次，也不压垮本就吃力的服务。这些对智能体来说都不新鲜。所用手段在分布式系统里已沿用几十年：超时、带退避与抖动的重试、幂等键、检查点，以及补偿动作。智能体带来的新东西是一个规划者，它自己就可能重复步骤、过早停止或跳过验证，这些问题单靠基础设施解决不了。
+
+本文建立在两篇相邻条目之上，不重复它们的内容：函数调用一文推导了基本的幂等键，以及回复丢失时重复副作用的期望次数；智能体编排一文推导了各次尝试相互独立时检查器加重试的作用，以及相关失败如何打破这一点。本文的主题是围绕整个多步任务的恢复机制。下面代码给出的每个数字都来自一个<strong>原创的合成模拟</strong>；不涉及任何模型、网络、支付或预订系统，故障概率都是虚构的参数。
+
+<h2 id="theory">检测、重试、去重、续跑、撤销</h2>
+
+<strong>失败的种类。</strong>Marc Brooker 在 Amazon Builders' Library 的文章中把超时、重试和退避称为 Amazon 用来防止一小部分失败演变成全面故障的三种基本工具。[Failures happen][aws] 文章区分<strong>部分故障</strong>（一定比例的请求成功）与<strong>瞬时故障</strong>（请求在短时间内失败）；重试对两者都有帮助。[Failures happen][aws] 为了恢复，再补充两类会更有用。<strong>永久性错误</strong>无法靠重复同一请求来解决：AWS 的建议是，客户端错误（HTTP 4xx）一般不应原样重试，服务器错误则可能稍后成功，不过最终一致性会模糊这条界线。[Retries and backoff][aws] 而<strong>结果不明</strong>的情形，例如超时或回复丢失，意味着副作用可能发生了，也可能没有：文章指出，超时或失败并不意味着副作用没有发生，重复执行不可接受的操作应当做成幂等的，才能安全重试。[Failures happen][aws] 最后，智能体进程本身也可能在步骤之间崩溃。
+
+<strong>超时用来发现慢性失败。</strong>AWS 报告的做法是：先选一个可接受的误超时率，例如 0.1%，再用依赖服务对应的延迟分位数作为超时，这里即 p99.9；当 p99.9 与 p50 很接近时需要留出余量，对互联网规模的网络延迟还要额外放宽。超时设得太低，会把一点点延迟上升变成全面故障，因为此时每个请求都会重试。[Timeouts][aws]
+
+<strong>重试是自私的。</strong>文章称重试是“自私的”：客户端花费服务器更多的时间，来提高自己成功的机会。在过载时，重试会让情况更糟，并可能推迟恢复。[Retries and backoff][aws] 退避把重试拉开间隔，但封顶指数退避仍会让客户端以封顶后的速率无休止地重试，因此 Amazon 的通常做法是限制重试次数，并更早地处理失败。[Retries and backoff][aws] Brooker 2015 年的博文精确定义了这些时间表。[Exponential backoff and jitter][jitter] 记 b 为基础延迟，c 为上限，k = 0, 1, 2, … 为重试序号，U(a, z) 为均匀抽样，s_k 为第 k + 1 次重试前的休眠时间（去相关规则中取 s₋₁ = b）：
+
+$$
+c_k=\min\!\left(c,\;b\,2^{k}\right),\qquad
+s_k^{\text{full}}\sim U(0,c_k),\qquad
+s_k^{\text{equal}}=\tfrac{c_k}{2}+U\!\left(0,\tfrac{c_k}{2}\right),\qquad
+s_k^{\text{decor}}=\min\!\left(c,\;U(b,\,3s_{k-1})\right).
+$$
+
+它们依次是封顶指数退避、“完全抖动”（Full Jitter）、“等量抖动”（Equal Jitter）和“去相关抖动”（Decorrelated Jitter）。这里的抖动指在退避时间中加入的随机量。对 m 次等待求和，得到等待预算；对普通退避它是确定的，对两种在 c_k 范围内抽样的抖动规则则是期望值：
+
+$$
+W_m=\sum_{k=0}^{m-1}c_k,\qquad \mathbb E\!\left[\sum s_k^{\text{full}}\right]=\tfrac12 W_m,\qquad \mathbb E\!\left[\sum s_k^{\text{equal}}\right]=\tfrac34 W_m .
+$$
+
+实际含义是：当任务有截止时间时，重试次数应由 W_m 和截止时间推出，而不是另行随意选定。
+
+<strong>为什么要抖动。</strong>抖动加入随机性，让一起失败的客户端不会在同一时刻一起重试。[Jitter][aws] 2015 年的博文模拟了在同一数据库行上使用乐观并发控制的客户端：有 N 个争用者时，总工作量按 N² 增长，单靠封顶指数退避仍会产生成簇的调用。[Introducing OCC; Adding backoff][jitter] 在该模拟中，100 个客户端争用时，与不加抖动的退避相比，抖动使调用次数减少一半以上；完全抖动与等量抖动的调用次数大致相同，去相关抖动更多；两者之中，等量抖动的工作量略多于完全抖动，耗时也长得多；而它们都不改变工作量随 N² 增长这一性质。[Adding jitter][jitter] 这些是 AWS 报告的模拟结果；我们没有把图表数字化，也不引用其中的调用次数。对定时任务，Builders' Library 一文更倾向于每台主机使用一致的抖动，使问题以可辨认的模式重现；AWS 也只在观察到依赖服务健康时才重试。[Jitter; Conclusion][aws]
+
+<strong>重试会在层间相乘。</strong>如果调用栈中 L 层每层最多尝试 r 次，顶层一个失败的请求最多可在底层产生
+
+$$
+\text{calls at the bottom}\le r^{L}.
+$$
+
+次调用（左边即到达底层的调用数）。AWS 报告，五层深、每层三次尝试的调用栈可以把数据库负载放大 243 倍，并建议对低成本操作只在栈中的一个位置重试。[Retries and backoff][aws] AWS 还报告，熔断器会引入难以测试的模态行为，并可能延长恢复时间；它改用令牌桶在本地限制重试（有令牌时自由重试，之后按固定速率重试），并称这一机制于 2016 年加入 AWS SDK。[Retries and backoff][aws] 这些是一家机构的运维报告，不是普遍规律。
+
+<strong>作为契约的幂等键。</strong>基本机制（把键与结果一起存下，重试时重放结果）见函数调用一文。多步智能体还需要的是围绕它的契约。IETF 关于 Idempotency-Key HTTP 头字段的互联网草案（第 07 版，2025 年 10 月，属进行中的工作而非 RFC）旨在让 POST、PATCH 这类非幂等方法具备容错能力；它重申，按 RFC 9110，OPTIONS、HEAD、GET、PUT 和 DELETE 是幂等的，POST 和 PATCH 不是。[摘要、第 1 节][idem] 键必须唯一，不得在请求载荷不同时重复使用；推荐使用 UUID 或类似的随机标识符；资源可以让键过期，并应公布其过期策略。[第 2.2—2.3 节][idem] 资源可以把键与载荷的<strong>指纹</strong>结合起来：对全部或选定字段的校验和、字段匹配，或摘要与签名。[第 2.4 节][idem] 执行规则有五种情形：首次出现的键正常处理；原请求完成后的重试应得到存下的结果，无论成功还是错误；原请求仍在处理时的重试应得到 409 冲突（Conflict）；缺少必需的键得到 400；同一个键配不同载荷得到 422（无法处理的内容）。[第 2.6—2.7 节][idem] 安全方面，低熵的键会让攻击者猜中其他客户端的键并读到其缓存的响应，因此草案建议公布键的格式、进行校验，并使用一个把客户端的键与资源已知的客户端特有属性组合起来的查找键。[第 5 节][idem] 即便做到这一切，键也只在一个资源上、在键被保存期间去重。过期、载荷改变或换了资源都会使它失效；它一般并不意味着恰好一次执行。
+
+<strong>检查点与持久句柄。</strong>崩溃不应迫使任务重做已完成的步骤。保存下一个要执行步骤的序号（检查点），重启后的进程就能续跑。在工具一侧，MCP 2025-11-25 加入了实验性的<strong>任务</strong>：包裹一个请求的持久状态机，带有由接收方生成的任务 id，客户端可以用 tasks/get 轮询，用 tasks/result 获取延后的结果。终止状态（completed、failed、cancelled）不再改变。接收方必须报告 createdAt、lastUpdatedAt 和实际的 ttl，可以在 ttl 之后删除任务，并可以建议一个 pollInterval。[任务][mcptasks] 已取消的任务即使底层工作随后完成或失败，也必须保持 cancelled；请求方不应指望已取消的任务会被保留，而应先取回所需的内容。[任务][mcptasks] 所以持久句柄能熬过一次断线，但不是无限期的。
+
+<strong>补偿：Saga。</strong>Garcia-Molina 和 Salem（SIGMOD 1987）把 <strong>Saga</strong>（长事务补偿模式）定义为一个长事务，写成可与其他事务交错执行的事务序列 T₁ … Tₙ。每个 Tᵢ 配有一个补偿事务 Cᵢ，它在<em>语义上</em>撤销 Tᵢ，而不是恢复旧状态。系统保证执行以下两种序列之一：
+
+$$
+T_1T_2\cdots T_n\quad\text{or}\quad T_1\cdots T_j\,C_j\cdots C_1\quad(0\le j<n).
+$$
+
+其他事务可能看到部分结果，补偿执行时它们也不会得到通知。[第 250 页][sagas] 论文中的航空例子说明了补偿为什么必须是语义上的：如果 Tᵢ 预订一个座位，Cᵢ 通过把预订计数减一来取消它，而不是写回旧的计数，因为其他事务可能在此期间改变了它。[第 250 页][sagas] 执行补偿事务是<strong>后向恢复</strong>。<strong>前向恢复</strong>则从一个<strong>保存点</strong>出发补完缺失的事务，这需要剩余步骤的代码可靠；有了保存点，合法的执行还包括部分补偿后再重新执行，例如 T₁ T₂ C₂ T₂ T₃ …。崩溃之后，没有结束记录的 Saga 要么被补偿，要么从最后一个保存点重启。[第 252—254 页][sagas] 补偿不是回滚：中间状态已经可见，而有些效果，例如已发送的邮件或已泄露的信息，根本没有逆操作。
+
+<strong>基础设施之上的失败。</strong>Cemri 等人（arXiv v3，2025 年 10 月；NeurIPS 2025 数据集与基准赛道）标注了来自 7 个多智能体框架的 1642 条执行轨迹，并提出 MAST：一个包含 3 大类（系统设计、智能体间错位、任务验证）共 14 种失败模式的分类法，标注者间一致性 κ = 0.88。[摘要；图 1][mast] 在这些轨迹上，报告的部分模式流行率为：步骤重复 15.7%，推理与行动不一致 13.2%，未意识到终止条件 12.4%，验证错误 9.1%，没有或不完整的验证 8.2%，过早终止 6.2%。[图 1；第 7—8 页][mast] 按大类，图 1 给出系统设计 44.2%、智能体间错位 32.3%、任务验证 23.5%；另一幅基于 210 条轨迹子集的图给出 41.8%、36.9% 和 21.3%，两者不应混用。[图 1；图 4][mast] 这些是特定框架和模型的标注轨迹中各失败模式出现的频率。它们不是生产环境中的失败率，也不是任何修复措施的效果。作者还指出，MCP 和 A2A 这类标准化消息格式并不能消除错位类失败，即使同一框架内的智能体用自然语言交谈，这类失败也会发生。[第 8 页][mast] 其中一种模式“对话重置”被定义为无正当理由地重启对话，可能丢失上下文和进度：在这种情形下，“靠重启来恢复”本身就是失败。[附录 A][mast]
+
+<strong>用于核对模拟的玩具模型。</strong>对下面的预订任务，设某一步的每次尝试以概率 p_t 在任何副作用之前瞬时失败，以概率 p_ℓ 提交了副作用但丢失了回复，每步最多尝试 m 次；一个 n 步的任务还以概率 p_s 永久失败。一步用尽所有尝试的概率为
+
+$$
+q_{\text{plain}}=(p_t+p_\ell)^m,\qquad q_{\text{key}}=p_t^{\,m}+p_t^{\,m-1}p_\ell,
+$$
+
+因为有幂等键时，回复丢失之后的下一次尝试会重放存下的结果，所以只有最后一次尝试丢失回复时这一步才仍然失败。忽略崩溃，
+
+$$
+P(\text{job succeeds})\approx(1-p_s)\,(1-q)^{n}.
+$$
+
+左边即任务成功的概率。这个模型是我们自己的，只用来核对模拟中的成功率。
+
+<h2 id="implementation">同一组故障下的四种恢复策略</h2>
+
+程序分四部分。第 1 部分用 b = 0.1 s、c = 2.0 s 计算退避时间表。第 2 部分打印重试放大。第 3 部分是我们自己的争用玩具模型：50 个客户端共享一个按时隙使用的资源，只有当某个时隙恰好只有一个客户端尝试时才成功；失败后客户端按其策略等待（基础 1 个时隙，上限 64 个时隙），再加上在 0 到 3 个时隙之间均匀抽取的网络噪声，尝试 15 次后放弃；结果是 20 个种子的平均值。它不是 AWS 的模拟器。第 4 部分在四种逐级叠加的策略下运行 5000 个合成的五步预订任务（search、hold_seat、hold_room、charge、confirm），使用共同随机数：同一个（任务、步骤、调用序号）在每种策略下得到同一个随机抽样，所以差异来自策略而不是运气。故障设定为 p_t = 0.15、p_ℓ = 0.05，每步之后以 0.05 的概率崩溃，以 0.05 的概率房间已订满，后者是永久性的；每步最多尝试 4 次。键由（任务、步骤）导出，因此能熬过重启。
+
+```python
+"""Synthetic failure-recovery simulations: backoff schedules, retry amplification,
+contention with and without jitter, and a five-step booking job under four recovery
+policies. Original toy code: no model, no network, no real payment or booking."""
+import heapq
+import math
+import random
+
+# ---------------------------------------------------------------- 1. schedules
+BASE, CAP, TRIES = 0.1, 2.0, 6
+caps = [min(CAP, BASE * 2 ** k) for k in range(TRIES)]
+print('== 1. Backoff schedule, base 0.1 s, cap 2.0 s, 6 waits ==')
+print('capped exponential waits:', [round(c, 2) for c in caps], 'sum', round(sum(caps), 2))
+print('expected sum, full jitter  U(0, c_k):      ', round(sum(c / 2 for c in caps), 3))
+print('expected sum, equal jitter c_k/2+U(0,c_k/2):', round(sum(0.75 * c for c in caps), 3))
+rng = random.Random(7)
+full = [rng.uniform(0, c) for c in caps]
+prev, deco = BASE, []
+for _ in range(TRIES):
+    prev = min(CAP, rng.uniform(BASE, prev * 3))
+    deco.append(prev)
+print('one full-jitter draw (seed 7):', [round(x, 3) for x in full], 'sum', round(sum(full), 3))
+print('one decorrelated draw:        ', [round(x, 3) for x in deco], 'sum', round(sum(deco), 3))
+
+# ---------------------------------------------------------------- 2. amplification
+print('\n== 2. Retry amplification: 3 attempts at every layer ==')
+for layers in range(1, 6):
+    print(f'{layers} layer(s): up to {3 ** layers} calls reach the bottom service')
+
+# ---------------------------------------------------------------- 3. contention
+def contention(strategy, n=50, max_tries=15, seed=0):
+    """Slotted shared resource: a slot succeeds only if exactly one client tries in it.
+    After a failure a client waits per strategy, plus U(0,3) slots of network noise."""
+    r = random.Random(seed)
+    heap = [(0, c) for c in range(n)]
+    tries = [0] * n
+    last_sleep = [1.0] * n
+    calls = done = gave_up = 0
+    finish = 0
+    while heap:
+        slot = heap[0][0]
+        group = []
+        while heap and heap[0][0] == slot:
+            group.append(heapq.heappop(heap)[1])
+        calls += len(group)
+        if len(group) == 1:
+            done += 1
+            finish = slot
+            continue
+        for c in group:
+            tries[c] += 1
+            if tries[c] >= max_tries:
+                gave_up += 1
+                finish = slot
+                continue
+            k = tries[c] - 1
+            ceiling = min(64.0, 1.0 * 2 ** k)
+            if strategy == 'immediate':
+                wait = 0.0
+            elif strategy == 'exponential':
+                wait = ceiling
+            elif strategy == 'full jitter':
+                wait = r.uniform(0, ceiling)
+            elif strategy == 'equal jitter':
+                wait = ceiling / 2 + r.uniform(0, ceiling / 2)
+            else:
+                wait = min(64.0, r.uniform(1.0, last_sleep[c] * 3))
+                last_sleep[c] = wait
+            heapq.heappush(heap, (slot + 1 + int(wait + 3 * r.random()), c))
+    return calls, done, gave_up, finish
+
+
+print('\n== 3. 50 clients contend for one slot-shared resource (mean of 20 seeds) ==')
+print(f'{"strategy":<14}{"calls":>8}{"succeeded":>11}{"gave up":>9}{"slots until all settled":>25}')
+for s in ['immediate', 'exponential', 'full jitter', 'equal jitter', 'decorrelated']:
+    runs = [contention(s, seed=i) for i in range(20)]
+    m = [sum(x[j] for x in runs) / 20 for j in range(4)]
+    print(f'{s:<14}{m[0]:>8.1f}{m[1]:>11.1f}{m[2]:>9.1f}{m[3]:>25.1f}')
+
+# ---------------------------------------------------------------- 4. booking job
+STEPS = ['search', 'hold_seat', 'hold_room', 'charge', 'confirm']
+EFFECT = {'hold_seat', 'hold_room', 'charge', 'confirm'}
+UNDO = {'hold_seat': 'release_seat', 'hold_room': 'release_room', 'charge': 'refund'}
+P_TRANSIENT, P_LOST_REPLY, P_CRASH, P_SOLD_OUT, MAX_TRIES = 0.15, 0.05, 0.05, 0.05, 4
+
+
+def draw(*key):
+    """Common random numbers: the same (job, step, call index) gives the same draw in every policy."""
+    return random.Random(repr(key)).random()
+
+
+def run_job(job, keys, checkpoint, compensate):
+    effects = {}                 # step -> number of real side effects applied
+    store = {}                   # idempotency key -> stored result
+    calls = {s: 0 for s in STEPS}
+    reached = {s: 0 for s in STEPS}
+    sold_out = draw(job, 'sold') < P_SOLD_OUT
+    saved = 0                    # checkpoint: index of the next step to run
+    restarts = 0
+    total_calls = 0
+    while True:
+        start = saved if checkpoint else 0
+        crashed = failed = False
+        for i in range(start, len(STEPS)):
+            step = STEPS[i]
+            ok = False
+            for _ in range(MAX_TRIES):
+                calls[step] += 1
+                total_calls += 1
+                key = (job, step)
+                if keys and key in store:
+                    ok = True                     # replay stored result, no new effect
+                    break
+                if step == 'hold_room' and sold_out:
+                    failed = True                 # permanent: do not retry
+                    break
+                u = draw(job, step, calls[step])
+                if u < P_TRANSIENT:
+                    continue                      # failed before any effect
+                if step in EFFECT:
+                    effects[step] = effects.get(step, 0) + 1
+                if keys:
+                    store[key] = 'done'
+                if u < P_TRANSIENT + P_LOST_REPLY:
+                    continue                      # effect happened, reply lost
+                ok = True
+                break
+            if failed or not ok:
+                failed = True
+                break
+            saved = i + 1
+            reached[step] += 1
+            if i < len(STEPS) - 1 and draw(job, 'crash', step, reached[step]) < P_CRASH:
+                crashed = True
+                break
+        if crashed:
+            restarts += 1
+            continue
+        break
+    undone = 0
+    if failed and compensate:
+        for step in reversed(STEPS):
+            if step in UNDO and effects.get(step, 0) > 0:
+                total_calls += 1
+                undone += effects[step]
+                effects[step] = 0
+    success = not failed
+    duplicates = sum(max(0, n - 1) for n in effects.values())
+    leaked = 0 if success else sum(effects.get(s, 0) for s in UNDO)
+    return success, duplicates, leaked, total_calls, restarts, undone
+
+
+POLICIES = [('A retry, restart from step 1', False, False, False),
+            ('B + idempotency keys', True, False, False),
+            ('C + checkpoint resume', True, True, False),
+            ('D + saga compensation', True, True, True)]
+JOBS = 5000
+print(f'\n== 4. Five-step booking job, {JOBS} synthetic jobs, same fault draws for every policy ==')
+print(f'faults: transient {P_TRANSIENT}, reply lost after effect {P_LOST_REPLY}, crash after a step '
+      f'{P_CRASH}, room sold out {P_SOLD_OUT}; at most {MAX_TRIES} tries per step')
+print(f'{"policy":<31}{"success":>8}{"dup effects":>12}{"leaked":>8}{"calls/job":>10}{"restarts":>9}{"undone":>8}')
+for name, keys, ckpt, comp in POLICIES:
+    res = [run_job(j, keys, ckpt, comp) for j in range(JOBS)]
+    succ = sum(r[0] for r in res) / JOBS
+    dup = sum(r[1] for r in res)
+    leak = sum(r[2] for r in res)
+    calls = sum(r[3] for r in res) / JOBS
+    rest = sum(r[4] for r in res)
+    undone = sum(r[5] for r in res)
+    print(f'{name:<31}{succ:>8.3f}{dup:>12d}{leak:>8d}{calls:>10.3f}{rest:>9d}{undone:>8d}')
+
+q_plain = (P_TRANSIENT + P_LOST_REPLY) ** MAX_TRIES
+q_keyed = P_TRANSIENT ** MAX_TRIES + P_TRANSIENT ** (MAX_TRIES - 1) * P_LOST_REPLY
+print('\nstep fails all tries, no keys  (0.20^4):            ', round(q_plain, 6))
+print('step fails all tries, with keys (0.15^4+0.15^3*0.05):', round(q_keyed, 6))
+print('predicted job success, no keys  0.95*(1-q)^5:', round((1 - P_SOLD_OUT) * (1 - q_plain) ** 5, 4))
+print('predicted job success, with keys 0.95*(1-q)^5:', round((1 - P_SOLD_OUT) * (1 - q_keyed) ** 5, 4))
+print(f'binomial standard error at p=0.946, n={JOBS}:', round(math.sqrt(0.946 * 0.054 / JOBS), 4))
+```
+
+<strong>第 1 部分：时间表。</strong>封顶后的等待时间为 0.1、0.2、0.4、0.8、1.6 和 2.0 s，所以 W₆ = 5.1 s。完全抖动下期望总休眠时间为 2.55 s，等量抖动下为 3.825 s。一次带种子的完全抖动抽样总和为 1.97 s，一次去相关抽样总和为 0.932 s；这些单次抽样只用来说明波动范围。
+
+<strong>第 2 部分：放大。</strong>每层尝试三次时，一到五层分别最多有 3、9、27、81 和 243 次调用到达底层服务，243 与 AWS 的五层例子一致。
+
+<strong>第 3 部分：争用。</strong>
+
+| 策略 | 调用次数 | 成功 | 放弃 | 全部结束所需时隙 |
+|---|---:|---:|---:|---:|
+| 立即重试 | 749.9 | 1.1 | 49.0 | 34.4 |
+| 指数退避，无抖动 | 680.9 | 14.0 | 36.0 | 606.9 |
+| 完全抖动 | 441.0 | 50.0 | 0.0 | 200.3 |
+| 等量抖动 | 420.1 | 50.0 | 0.0 | 257.4 |
+| 去相关抖动 | 509.4 | 46.6 | 3.4 | 249.1 |
+
+立即重试接近 750 次调用的上限（50 个客户端 × 15 次尝试）：几乎每个人每次都发生碰撞，很快就放弃了。不加抖动的指数退避让客户端保持同步，因为一起碰撞的客户端等待相同的时间、再次一起碰撞，所以大多数仍然用尽了尝试次数，只是更晚。完全抖动和等量抖动都让全部 50 个客户端成功，调用次数也少得多。在这个玩具模型里，等量抖动的调用次数略少于完全抖动，但结束得更晚；去相关抖动平均有 3.4 个客户端放弃。主要结论的方向，即打散碰撞靠的是抖动而不是单靠退避，与 2015 年的博文一致。细节并不完全一致：博文报告完全抖动与等量抖动的调用次数大致相同，且等量抖动的工作量略多，而这里等量抖动的调用次数少于完全抖动。我们的模型不同，也粗糙得多（离散时隙、只有独自尝试者才成功、硬性上限 15 次），所以这张表既没有复现、也没有检验 AWS 的数字。
+
+<strong>第 4 部分：预订任务。</strong>
+
+| 策略 | 成功率 | 重复副作用 | 遗留副作用 | 每任务调用 | 重启 | 已撤销 |
+|---|---:|---:|---:|---:|---:|---:|
+| A 重试，从第 1 步重启 | 0.940 | 2697 | 362 | 6.660 | 1040 | 0 |
+| B + 幂等键 | 0.943 | 0 | 290 | 6.491 | 1042 | 0 |
+| C + 检查点续跑 | 0.943 | 0 | 290 | 5.989 | 928 | 0 |
+| D + Saga 补偿 | 0.943 | 0 | 0 | 6.047 | 928 | 290 |
+
+“重复副作用”指一个任务中某次保留、扣款或确认被执行了不止一次；“遗留副作用”指在失败的任务中仍然留着的保留或扣款。
+
+- <strong>幂等键</strong>消除了所有重复副作用，2697 → 0。在策略 A 下，重复既来自回复丢失（副作用已提交，重试再提交一次），也来自崩溃重启后重新执行已完成的步骤。
+- <strong>检查点</strong>把每任务调用次数从 6.491 降到 5.989，因为崩溃后不再重跑已完成的步骤。它不改变成功率。重启次数也从 1042 降到 928，因为从第 1 步重启会经过更多步骤边界，而每个边界都有自己的崩溃抽样。
+- <strong>补偿</strong>同样不改变成功率。它把失败任务中遗留的 290 个保留和扣款变成 290 个已撤销的副作用，代价是每任务多 0.058 次调用（290/5000）。
+- <strong>成功率</strong>的上限由 5% 房间已订满的任务决定，这是任何重试都修不好的。
+
+玩具模型可以核对成功率一列。无幂等键时 q_plain = 0.2⁴ = 0.0016；有幂等键时 q_key = 0.15⁴ + 0.15³ × 0.05 = 0.000675。预测的任务成功率 0.95 × (1 − q)⁵ 无键时为 0.9424，有键时为 0.9468，模拟值分别为 0.940 和 0.943。n = 5000 时二项分布标准误约为 0.0032，所以两者都在约 1.2 个标准误之内。对策略 A，预测只是近似的，因为崩溃重启会重跑步骤，给它们额外的失败机会。
+
+<h2 id="limitations">恢复机制做不到什么</h2>
+
+这个模拟对恢复相当宽厚。补偿总能成功；崩溃只发生在步骤之间，从不发生在步骤中间；确认步骤没有补偿，这之所以无害，只是因为它是最后一步；第 4 部分没有时钟，所以截止时间和退避等待在那里都不起作用；存下结果的表永不过期。现实中的补偿会失败，需要自己的重试；如果在提交副作用与把它记入键存储之间崩溃，重复问题就会重新出现，除非两者一起写入；过期的键会让迟到的重试重新变成新请求。
+
+更根本的是，这四种策略只处理基础设施看得见的失败。一个因为丢失了进度而重复已完成步骤、在任务完成前停下、或不加检查就接受错误答案的智能体，在表中每一种策略下都会照样这么做。MAST 的频率说明这类模式在它标注的轨迹中很常见，但它们不是干预效果：其中没有任何内容表明加上检查点或幂等键就能消除某个百分比的失败。无法撤销的步骤，例如发送消息或公开信息，需要完全不同的处理：放到最后，放在明确确认之后，并且最多发送一次。
+
+<h2 id="exercises">为失败选择恢复方式</h2>
+
+1. 一个智能体调用 charge_card 并得到超时。列出服务器状态的三种可能，并说明普通重试在每种情况下会做什么。
+
+   <strong>答案：</strong>(a) 请求根本没有到达，或在产生任何副作用前就失败了：重试正是你想要的。(b) 扣款已经提交，只是回复丢失：普通重试会扣两次款。(c) 扣款仍在进行中：普通重试可能并发执行，同样造成重复扣款。有幂等键时，情形 (b) 返回存下的结果；情形 (c) 按草案应得到 409 冲突，告诉客户端等待，而不是发送别的请求。
+
+2. 基础 0.2 s，上限 5 s，最多 7 次等待。(a) 列出封顶后的等待时间及其总和。(b) 完全抖动和等量抖动下期望总休眠时间各是多少？(c) 若面向用户的截止时间为 10 s，忽略调用本身的时间，在每次等待都取满封顶值的最坏情况下，能容纳几次等待？
+
+   <strong>答案：</strong>(a) 0.2、0.4、0.8、1.6、3.2、5、5，总和 16.2 s。(b) 完全抖动 8.1 s；等量抖动 12.15 s。(c) 最坏情况下的累计时间为 0.2、0.6、1.4、3.0、6.2 和 11.2 s，所以只能容纳 5 次等待（6.2 ≤ 10 &lt; 11.2）。重试次数应由截止时间推出，而不是另行选定。
+
+3. 一次工具调用依次经过智能体运行时 → MCP 客户端 → MCP 服务器 → HTTP API → 数据库，前四层每层最多尝试 3 次。数据库最坏情况下收到多少次调用？如果只有智能体运行时重试（3 次）、其他层只尝试一次呢？
+
+   <strong>答案：</strong>3⁴ = 81 次；只有一层重试时最多 3 次。这就是只在栈中一个位置重试的理由。
+
+4. (a) 一个客户端把幂等键 K 重复用于第二次、不同的预订。按草案服务器应如何回答？为什么悄悄重放第一次的收据是危险的？(b) hold_seat 的补偿被写成“把 seats_available 设回保留之前读到的值”。构造一种交错执行，使它破坏数据。
+
+   <strong>答案：</strong>(a) 422 无法处理的内容：指纹不同，所以这不是重试。重放会告诉用户第二次预订成功了，而它根本没有执行。(b) 座位 = 10。Saga A 保留一个（10 → 9），并记住 10。Saga B 保留一个（9 → 8）。A 失败并通过写入 10 来“补偿”：B 的保留消失了，计数也错了，本应是 9。补偿必须是语义上的逆操作，即释放一个座位（8 → 9），正如 Saga 论文中的航空例子。
+
+5. 对下面每一步，在带键重试、检查点续跑、补偿和行动前询问人类之间作出选择：(a) 在沙箱中重跑一套确定性的测试；(b) 创建一台按小时计费的云虚拟机；(c) 给客户发送一封邮件；(d) 通过支持 MCP 任务的工具服务器进行一次 40 分钟的数据导出。
+
+   <strong>答案：</strong>(a) 普通重试是安全的，因为没有外部副作用；为已完成的测试分片做检查点可以节省时间。(b) 只在带幂等键或客户端令牌时重试，并为这一步配一个补偿（删除虚拟机）用于后向恢复。(c) 它无法补偿，因为道歉是一条新消息，不是撤销：放到最后，放在确认之后，并带键最多发送一次。(d) 使用带任务的请求并用任务 id 轮询，这样断线不会丢失工作；记住任务在 2025-11-25 中是实验性的，并可能在 ttl 之后被删除。
+
+6. 一篇博文说：“MAST 表明 15.7% 的多智能体失败是步骤重复，所以加上检查点就能消除 15.7% 的失败。”这个说法有依据吗？
+
+   <strong>答案：</strong>没有。15.7% 是某种失败模式在 MAST 的 1642 条标注轨迹中的流行率，不是任何干预的效应量。MAST 中的步骤重复是一种智能体行为，即无必要地重做已完成的步骤，而不是崩溃恢复问题；检查点在进程重启时有用，可能与智能体为何重复自己毫无关系。任何关于修复效果的说法都需要自己的实验。
+
+<h2 id="research">来源与开放问题</h2>
+
+我们读了 Builders' Library 关于超时、重试与退避的全文（2019 年 12 月发布），但没有读它链接的 SDK 页面。[Builders' Library][aws] 我们读了 2015 年博文的正文和四张公式图；其图表没有数字化，模拟器代码也没有读。[AWS blog][jitter] Idempotency-Key 草案我们读了摘要、第 1 节、第 2.1—2.7 节和第 5 节；它是进行中工作的第 07 版，没有使用更晚的修订版。[Internet-Draft -07][idem] Saga 论文读的是 OCR 质量很差的扫描本，只读了第 250 页和第 252—254 页，没有从中引用任何原文。[Sagas][sagas] MCP 任务页面我们读了引言、生命周期、ttl、结果与取消规则以及字段定义，没有读消息流示例和错误各节。[MCP tasks][mcptasks] MAST 论文我们读了摘要、图 1 说明、第 7—8 页的结果和附录 A 的定义，没有读方法、其自动评审的验证和干预实验。[MAST][mast]
+
+开放问题主要在基础设施与智能体的边界上。当工具只返回文本时，智能体运行时应如何判断一个失败是永久的而不是瞬时的？在智能体运行时、协议客户端、工具服务器和 API 组成的栈中，唯一的重试层应放在哪里？对第三方拥有的工具，补偿应如何编写和测试？怎样才能从轨迹中检测出步骤重复或过早终止这类失败，使恢复不只对崩溃作出反应？一份有用的恢复设计报告应写明它处理哪些失败类别、超时与重试预算、键的作用范围与过期时间、哪些步骤有补偿，以及哪些步骤根本无法撤销。
+
+[aws]: https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter
+[jitter]: https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/
+[idem]: https://www.ietf.org/archive/id/draft-ietf-httpapi-idempotency-key-header-07.txt
+[sagas]: https://www.cs.cornell.edu/andru/cs711/2002fa/reading/sagas.pdf
+[mcptasks]: https://github.com/modelcontextprotocol/modelcontextprotocol/blob/1b406997d2bf55a6801bbbaf601a24763a6f5569/docs/specification/2025-11-25/basic/utilities/tasks.mdx
+[mast]: https://arxiv.org/pdf/2503.13657v3

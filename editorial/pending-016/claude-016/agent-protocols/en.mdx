@@ -1,0 +1,356 @@
+---
+{"topic": "agent-protocols", "locale": "en", "title": "Agent and tool protocols: agree on a session before calling anything", "description": "What a protocol between an AI application and its tools, or between two agents, must fix so that independent programs interoperate: lifecycle, one-round version negotiation, capabilities, discovery, two error channels, timeouts and cancellation, with MCP 2025-11-25 and A2A v1.0.1 as worked cases.", "kind": "engineering", "level": "intermediate", "sources": ["mcp-spec-2025-11-25-scoped-016", "mcp-changelog-2025-06-18-scoped-016", "a2a-spec-v1-0-1-scoped-016", "jsonrpc-2-spec-scoped-015k"], "version": 1, "review": "written"}
+---
+<h2 id="intuition">Two programs that have never met</h2>
+
+A coding assistant wants to use a tool server that someone else wrote: a small program that can search a repository, read files and run tests. The two programs were built by different people, at different times, against different versions of the same published rules. Before calling a tool, the assistant must settle questions that have nothing to do with the tool itself. Which version of the rules are we both speaking? Does this server offer tools at all, or only data? How do I learn the tool names if there are hundreds of them? What happens if the list changes while we talk? How do I tell "the tool ran and reported a problem" from "you sent me nonsense"? If a call takes too long, how do I stop it, and what if the stop arrives after the work is done?
+
+The article on function calling builds the receiving side of one call: a JSON-RPC envelope, schema checks, permission and confirmation layers, idempotency keys. This article is about the layer above that: the <strong>session protocol</strong> that two independently written programs follow so that calls can happen at all. It asks what such a protocol must fix and what it deliberately leaves to the application.
+
+The main worked case is the <strong>Model Context Protocol</strong> (MCP), pinned to specification version 2025-11-25. MCP describes itself as an open protocol for connecting applications built on large language models to external data sources and tools; its authoritative requirements are based on a TypeScript schema, and it uses JSON-RPC 2.0 messages. [Specification overview][mcp] It says it takes inspiration from the Language Server Protocol, which standardized how editors gain support for programming languages. MCP aims to standardize how AI applications integrate context and tools. [Specification overview][mcp] By contrast, the <strong>Agent2Agent protocol</strong> (A2A), specification v1.0.1, addresses communication between agents rather than between an application and its tools. [A2A §1][a2a] Both are published specifications maintained by their projects; this article makes no claim about their adoption. Everything in the code below is an original in-process simulation: it uses no model, network or real MCP software development kit.
+
+<h2 id="theory">What a session protocol adds to an envelope</h2>
+
+<strong>Recall the envelope, then the contrast.</strong> JSON-RPC 2.0 calls itself a stateless, light-weight, transport-agnostic remote-procedure-call protocol that defines only data structures and processing rules. [JSON-RPC §1][jsonrpc] A request id may be a string, a number or null (null is discouraged), and a request without an id is a notification that must not be answered. [JSON-RPC §4, §4.1][jsonrpc] The function-calling article covers the rest of the envelope. MCP keeps the envelope but narrows it: request ids must be a string or an integer, must not be null, and must not have been used before by the same requestor in the same session; notifications must carry no id and must not be answered. [Base protocol][mcp] Version 2025-06-18 removed support for JSON-RPC batching. [2025-06-18 changes][mcp0618] So MCP turns a stateless envelope into a stateful conversation, forbids the null id that JSON-RPC merely discourages, and drops batches that JSON-RPC allows.
+
+<strong>Roles.</strong> MCP names three parties. The <strong>host</strong> is the AI application: it creates clients, enforces security policy and user consent, and aggregates context. Each <strong>client</strong> is a connector inside the host that holds one stateful session with exactly one <strong>server</strong>, a one-to-one relation. Servers are local processes or remote services that expose context and capabilities. [Architecture][mcp] A stated design principle is that a server should not be able to read the whole conversation or see into other servers; the full history stays with the host, which controls any interaction across servers. [Architecture][mcp] Note that the language model is not a party to the protocol at all. The model proposes tool calls through the host; the protocol runs between client and server.
+
+Servers may offer three kinds of feature: <strong>resources</strong> (context and data), <strong>prompts</strong> (templated messages for users) and <strong>tools</strong> (functions for the model to execute). Clients may offer <strong>sampling</strong> (the server asks the host to run a model call), <strong>roots</strong> (filesystem or URI boundaries) and <strong>elicitation</strong> (the server asks for more information from the user). [Specification overview][mcp]
+
+<strong>Lifecycle.</strong> A session has three phases: initialization, operation and shutdown. Initialization must be the first interaction. The client sends an initialize request with its protocol version, its capabilities and information about its implementation; the server answers with its own; the client then sends the notification notifications/initialized. [Lifecycle][mcp] Until the server has answered initialize, the client should send nothing but pings; until the server has received initialized, it should send nothing but pings and logging. [Lifecycle][mcp] There is no shutdown message. Shutdown uses the transport: for a subprocess, close its standard input, then send SIGTERM, then SIGKILL if needed; over HTTP, close the connection. [Lifecycle][mcp]
+
+<strong>Version negotiation is one round.</strong> The client must send a version it supports, and should send its latest. If the server supports that version it must answer with the same one; otherwise it must answer with another version it supports, and should choose its latest. If the client does not support the answer, it should disconnect. [Lifecycle][mcp] Write c for the requested version, C for the set the client supports, S for the set the server supports and latest(S) for the newest element of S:
+
+$$
+v^{*}=\begin{cases}c, & c\in S,\\ \operatorname{latest}(S), & c\notin S,\end{cases}\qquad \text{session continues}\iff v^{*}\in C .
+$$
+
+There is no intersection step. Two programs can share an older version and still fail to connect, because the server proposes its own latest and the rules contain no counter-offer. Over HTTP, the client must then send the negotiated version in an MCP-Protocol-Version header on every later request; a server that receives an invalid or unsupported value must answer with HTTP 400, and a server that receives no header and has no other way to tell should assume 2025-03-26. [Lifecycle; Transports][mcp]
+
+<strong>Capability negotiation</strong> decides which optional features exist in the session. Examples on the server side are tools, resources, prompts, logging, completions and tasks; on the client side roots, sampling, elicitation and tasks. Sub-capabilities include listChanged and subscribe. During operation both parties must use only negotiated capabilities and respect the negotiated version. [Lifecycle; Architecture][mcp] A method for an undeclared feature is therefore not a tool error; it is outside the session's agreed vocabulary.
+
+<strong>Discovery and change.</strong> A server that supports tools must declare the tools capability. Clients discover tools with tools/list, which supports pagination through a cursor parameter, and invoke them with tools/call; a server that declared listChanged should send notifications/tools/list_changed when its tool list changes. [Tools][mcp] For task listing the specification says cursors are opaque tokens; we did not read the separate pagination page and do not generalize further. With N tools and a page size s chosen by the server, a fresh client needs
+
+$$
+\text{pages}=\left\lceil \frac{N}{s}\right\rceil .
+$$
+
+round trips. A tool definition has a name, an optional title, a description, an inputSchema that is a JSON Schema object (default dialect 2020-12, never null), and optionally an outputSchema and annotations. For a tool without parameters the specification recommends an object schema that sets additionalProperties to false. [Tools; Base protocol][mcp] Annotations, such as a hint that a tool only reads, must be treated as untrusted unless they come from a trusted server, and the specification says there should always be a human in the loop who can deny a tool invocation. [Tools; Specification overview][mcp]
+
+<strong>Two error channels.</strong> MCP separates <strong>protocol errors</strong>, which are JSON-RPC errors for unknown tools, malformed requests or server failures (its example uses −32602), from <strong>tool execution errors</strong>, which come back inside a normal result with isError set to true: an upstream API failed, the input failed validation, a business rule refused. Clients should pass tool execution errors to the model so it can correct itself. [Tools][mcp] Version 2025-11-25 clarified that input validation errors belong in the second channel. [Changelog][mcp] The split matters because the model never sees the protocol layer directly: a result with isError is information the model can act on ("amount must be positive"), while a protocol error says the conversation itself went wrong.
+
+<strong>Transports.</strong> MCP defines two standard transports. With <strong>stdio</strong>, the server is a subprocess; messages are newline-delimited and must not contain embedded newlines; standard output carries only MCP messages, and standard error may carry logs. With <strong>Streamable HTTP</strong>, one endpoint accepts POST and GET, responses may use Server-Sent Events streams, a server may assign an MCP-Session-Id, and a client can resume a stream with Last-Event-ID. Clients should support stdio whenever possible, and a custom transport must preserve the message format and lifecycle. [Transports][mcp] Streamable HTTP replaced the HTTP-with-SSE transport of version 2024-11-05. [Transports][mcp] On Streamable HTTP a dropped connection should not be read as cancellation; to cancel, the client sends an explicit cancellation notification. Servers must validate the Origin header, answering 403 if it is invalid, to prevent DNS rebinding attacks, and should bind to localhost when running locally. [Transports][mcp]
+
+<strong>Timeouts and cancellation.</strong> Implementations should set timeouts on all requests they send. On timeout, the sender should issue a cancellation notification and stop waiting; progress notifications may reset the clock, but a maximum timeout should always be enforced. [Lifecycle][mcp] Cancellation is the notification notifications/cancelled with the request id and an optional reason. It may arrive after processing finished, or after the response was sent; the receiver may then ignore it, and the sender should ignore any response that arrives afterwards. Clients must not cancel initialize. [Cancellation][mcp] The specification only says this race exists. To see its shape, take our own synthetic model, not part of the specification: one-way latency ℓ, client timeout T measured from sending, server processing time d. The response arrives at d + 2ℓ; the cancellation, sent at T, reaches the server at T + ℓ, while the work ends at ℓ + d. Then
+
+$$
+\text{outcome}(d)=\begin{cases}
+\text{answered in time}, & d\le T-2\ell,\\
+\text{finished, but client already gave up}, & T-2\ell< d\le T,\\
+\text{cancelled while running}, & d>T.
+\end{cases}
+$$
+
+The middle zone is the uncomfortable one: the server did the work and any side effect happened, but the client has stopped listening. Retrying safely after that is the subject of agent failure recovery.
+
+<strong>Durable tasks (experimental).</strong> Version 2025-11-25 added experimental <strong>tasks</strong>: durable state machines that wrap a request, with a task id generated by the receiver, polling through tasks/get and deferred results through tasks/result. Statuses are working, input_required, completed, failed and cancelled. A task must start in working, may move between working and input_required, and the terminal states completed, failed and cancelled must not change further. [Tasks; Changelog][mcp]
+
+<strong>The agent-to-agent contrast.</strong> A2A describes itself as an open standard for communication between independent, possibly opaque agent systems that collaborate without access to each other's internal state, memory or tools; it reuses HTTP, JSON-RPC 2.0 and Server-Sent Events. [A2A §1, §1.2][a2a] Its unit of work is a <strong>Task</strong> generated by the server; clients cannot create a task id. In the specification's prose, messages sent to a task in a terminal state (completed, failed, canceled, rejected) are rejected, while input-required and auth-required are interrupted, non-terminal states. [A2A §3.1.1, §3.2.2, §3.4.2][a2a] An A2A server must make an <strong>Agent Card</strong> available, describing its identity, capabilities, skills, endpoint and authentication requirements; one discovery mechanism is a well-known URI under /.well-known/agent-card.json on the server's domain. [A2A §2.2, §8.1–8.2][a2a] Versions are Major.Minor; clients must send an A2A-Version header (an empty value is read as 0.3), and a server that does not support the requested version must return VersionNotSupportedError, JSON-RPC code −32009. The same operations are mapped to JSON-RPC, gRPC and HTTP+JSON bindings. [A2A §3.6, §5.3–5.4][a2a] Its appendix positions MCP as agent-to-tool or agent-to-resource and A2A as agent-to-agent: complementary, since an A2A server agent may itself use MCP to reach its tools. [A2A Appendix B][a2a] Where MCP negotiates a version in one round inside the session, A2A carries the requested version on every request and fails it with a typed error.
+
+<strong>What no protocol here guarantees.</strong> MCP's security section lists user consent, data privacy, tool safety and controls on sampling as principles, and states that the protocol itself cannot enforce them; implementors should build consent and authorization flows. [Specification overview][mcp] Isolation between servers is likewise a design principle that the host must implement, not a property the wire format provides.
+
+<h2 id="implementation">A scripted session in one process</h2>
+
+The program below frames messages as newline-delimited JSON strings, the way stdio does, and passes them between a scripted client and a scripted server in the same process. It checks a subset of MCP 2025-11-25 rules: the narrowed request id, no batches, one-of result or error, stdio framing, the initialize/initialized handshake, one-round version negotiation, paginated tools/list, the two error channels and the experimental task statuses. It also classifies the timeout race with the three-zone model above. Two error codes are our own choices, not the specification's: the specification says a client should not send a request before initialize and that ids must not be reused, but it does not prescribe the reply, so the toy answers both with −32600 and its own wording. The server supports versions 2025-11-25, 2025-06-18 and 2025-03-26, exposes five tools named tool_0 to tool_4, pages them two at a time, and tool_3 squares a non-negative integer n.
+
+```python
+"""Synthetic, in-process MCP-style session (spec version 2025-11-25 rules, simplified).
+
+No model, no network, no real MCP SDK: a scripted client talks to a scripted
+server through a list of newline-delimited JSON strings, the way the stdio
+transport frames messages. The code checks a subset of the published rules.
+"""
+import json
+import math
+
+SERVER_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26']   # newest first
+TOOLS = [{'name': f'tool_{i}', 'inputSchema': {'type': 'object'}} for i in range(5)]
+PAGE = 2
+
+
+def negotiate(requested, server_versions):
+    """Echo the requested version if supported, otherwise offer the newest supported one."""
+    return requested if requested in server_versions else server_versions[0]
+
+
+def classify(text):
+    """Return (kind, message, problem) for one stdio line."""
+    if '\n' in text:
+        return 'reject', None, 'embedded newline breaks stdio framing'
+    try:
+        msg = json.loads(text)
+    except json.JSONDecodeError:
+        return 'reject', None, 'parse error (-32700)'
+    if isinstance(msg, list):
+        return 'reject', None, 'batch array (removed from MCP in 2025-06-18)'
+    if not isinstance(msg, dict) or msg.get('jsonrpc') != '2.0':
+        return 'reject', None, 'not a JSON-RPC 2.0 object (-32600)'
+    has_id = 'id' in msg
+    if 'method' in msg:
+        if not has_id:
+            return 'notification', msg, None
+        if msg['id'] is None or isinstance(msg['id'], bool) or not isinstance(msg['id'], (str, int)):
+            return 'reject', None, 'request id must be string or integer, never null (-32600)'
+        return 'request', msg, None
+    if has_id and (('result' in msg) != ('error' in msg)):
+        return 'response', msg, None
+    return 'reject', None, 'response needs exactly one of result/error (-32600)'
+
+
+class Server:
+    def __init__(self):
+        self.state = 'new'
+        self.seen_ids = set()
+        self.version = None
+        self.log = []
+
+    def error(self, mid, code, text):
+        return {'jsonrpc': '2.0', 'id': mid, 'error': {'code': code, 'message': text}}
+
+    def ok(self, mid, result):
+        return {'jsonrpc': '2.0', 'id': mid, 'result': result}
+
+    def handle(self, line):
+        kind, msg, problem = classify(line)
+        if kind == 'reject':
+            self.log.append(('rejected', problem))
+            return None
+        if kind == 'notification':
+            if msg['method'] == 'notifications/initialized' and self.state == 'initializing':
+                self.state = 'operating'
+            self.log.append(('notification', msg['method']))
+            return None
+        if kind == 'response':
+            return None
+        mid, method = msg['id'], msg['method']
+        if mid in self.seen_ids:
+            self.log.append(('rejected', f'id {mid!r} reused in this session'))
+            return self.error(mid, -32600, 'duplicate request id')
+        self.seen_ids.add(mid)
+        if method == 'ping':
+            return self.ok(mid, {})
+        if method == 'initialize':
+            if self.state != 'new':
+                return self.error(mid, -32600, 'already initialized')
+            self.version = negotiate(msg['params']['protocolVersion'], SERVER_VERSIONS)
+            self.state = 'initializing'
+            return self.ok(mid, {'protocolVersion': self.version,
+                                 'capabilities': {'tools': {'listChanged': True}},
+                                 'serverInfo': {'name': 'toy-server', 'version': '0.1'}})
+        if self.state == 'new':
+            return self.error(mid, -32600, 'initialize first')
+        if method == 'tools/list':
+            start = int(msg.get('params', {}).get('cursor', '0'))
+            page = TOOLS[start:start + PAGE]
+            result = {'tools': [t['name'] for t in page]}
+            if start + PAGE < len(TOOLS):
+                result['nextCursor'] = str(start + PAGE)
+            return self.ok(mid, result)
+        if method == 'tools/call':
+            name = msg['params'].get('name')
+            args = msg['params'].get('arguments', {})
+            if name not in {t['name'] for t in TOOLS}:
+                return self.error(mid, -32602, f'Unknown tool: {name}')
+            if not isinstance(args.get('n'), int) or isinstance(args.get('n'), bool) or args['n'] < 0:
+                return self.ok(mid, {'content': [{'type': 'text', 'text': 'n must be a non-negative integer'}],
+                                     'isError': True})
+            return self.ok(mid, {'content': [{'type': 'text', 'text': str(args['n'] ** 2)}],
+                                 'structuredContent': {'square': args['n'] ** 2}, 'isError': False})
+        return self.error(mid, -32601, f'Method not found: {method}')
+
+
+def send(server, msg, trace):
+    line = json.dumps(msg) if not isinstance(msg, str) else msg
+    trace.append(('C->S', line))
+    reply = server.handle(line)
+    if reply is not None:
+        trace.append(('S->C', json.dumps(reply)))
+    return reply
+
+
+def session(client_version, client_supported):
+    server, trace = Server(), []
+    early = send(server, {'jsonrpc': '2.0', 'id': 0, 'method': 'tools/list'}, trace)
+    init = send(server, {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
+                         'params': {'protocolVersion': client_version, 'capabilities': {},
+                                    'clientInfo': {'name': 'toy-client', 'version': '0.1'}}}, trace)
+    agreed = init['result']['protocolVersion']
+    if agreed not in client_supported:
+        return server, trace, early, agreed, 'client disconnects'
+    send(server, {'jsonrpc': '2.0', 'method': 'notifications/initialized'}, trace)
+    return server, trace, early, agreed, 'operating'
+
+
+print('== 1. Version negotiation ==')
+cases = [('2025-11-25', ['2025-11-25']),
+         ('2026-01-01', ['2026-01-01', '2025-11-25']),
+         ('2026-01-01', ['2026-01-01', '2025-06-18']),
+         ('2025-03-26', ['2025-03-26'])]
+for requested, supported in cases:
+    srv, tr, early, agreed, outcome = session(requested, supported)
+    print(f'client asks {requested}, supports {supported} -> server answers {agreed}: {outcome}')
+print('request sent before initialize ->', early['error'])
+
+print('\n== 2. A full toy session ==')
+srv, trace, _, _, _ = session('2025-11-25', ['2025-11-25'])
+next_id, cursor, names, pages = 2, None, [], 0
+while True:
+    params = {} if cursor is None else {'cursor': cursor}
+    r = send(srv, {'jsonrpc': '2.0', 'id': next_id, 'method': 'tools/list', 'params': params}, trace)
+    next_id += 1
+    pages += 1
+    names += r['result']['tools']
+    cursor = r['result'].get('nextCursor')
+    if cursor is None:
+        break
+print(f'tools/list pages: {pages} (ceil({len(TOOLS)}/{PAGE}) = {math.ceil(len(TOOLS) / PAGE)}), tools: {names}')
+calls = [('tool_3', {'n': 7}), ('tool_3', {'n': -1}), ('tool_9', {'n': 2})]
+for name, args in calls:
+    r = send(srv, {'jsonrpc': '2.0', 'id': next_id, 'method': 'tools/call',
+                   'params': {'name': name, 'arguments': args}}, trace)
+    next_id += 1
+    if 'error' in r:
+        print(f'tools/call {name} {args}: protocol error {r["error"]["code"]} {r["error"]["message"]}')
+    else:
+        print(f'tools/call {name} {args}: isError={r["result"]["isError"]} '
+              f'text={r["result"]["content"][0]["text"]!r}')
+r = send(srv, {'jsonrpc': '2.0', 'id': next_id, 'method': 'resources/list'}, trace)
+print('resources/list (capability not declared) ->', r['error']['code'], r['error']['message'])
+kinds = {}
+for direction, line in trace:
+    k = classify(line)[0]
+    kinds[(direction, k)] = kinds.get((direction, k), 0) + 1
+print('message counts:', {f'{d} {k}': n for (d, k), n in sorted(kinds.items())}, 'total', len(trace))
+
+print('\n== 3. Malformed inputs caught by the classifier ==')
+bad = [
+    '{"jsonrpc": "2.0", "id": null, "method": "ping"}',
+    '[{"jsonrpc": "2.0", "id": 20, "method": "ping"}]',
+    '{"jsonrpc": "2.0", "id": 21, "result": {}, "error": {"code": 1, "message": "x"}}',
+    '{"jsonrpc": "2.0", "id": 22,\n "method": "ping"}',
+    '{"jsonrpc": "1.0", "id": 23, "method": "ping"}',
+    '{"jsonrpc": "2.0", "id": 2, "method": "ping"}',
+]
+for line in bad:
+    before = len(srv.log)
+    reply = srv.handle(line)
+    problem = srv.log[-1][1] if len(srv.log) > before else 'accepted'
+    shown = line.replace('\n', '\\n')
+    print(f'{shown:<84} -> {problem}' + (f' [reply code {reply["error"]["code"]}]' if reply else ''))
+
+print('\n== 4. Timeout and cancellation race (one-way latency l, timeout T) ==')
+l, T = 0.2, 3.0
+durations = [0.5, 1.0, 2.0, 2.5, 2.7, 2.9, 3.2, 4.0, 6.0, 9.0]
+zones = {'answered in time': 0, 'finished but client gave up': 0, 'cancelled while running': 0}
+for d in durations:
+    if d + 2 * l <= T:
+        zones['answered in time'] += 1
+    elif d <= T:
+        zones['finished but client gave up'] += 1
+    else:
+        zones['cancelled while running'] += 1
+print(f'boundaries: d <= T-2l = {T - 2 * l:.1f} answered; {T - 2 * l:.1f} < d <= T = {T:.1f} wasted; d > {T:.1f} cancelled')
+print('durations', durations, '->', zones)
+
+print('\n== 5. MCP task status transitions (2025-11-25, experimental) ==')
+ALLOWED = {'working': {'input_required', 'completed', 'failed', 'cancelled'},
+           'input_required': {'working', 'completed', 'failed', 'cancelled'}}
+
+
+def valid_path(path):
+    if path[0] != 'working':
+        return False, 'must start in working'
+    for a, b in zip(path, path[1:]):
+        if b not in ALLOWED.get(a, set()):
+            return False, f'{a} -> {b} not allowed'
+    return True, 'ok'
+
+
+for p in [['working', 'input_required', 'working', 'completed'],
+          ['working', 'cancelled'],
+          ['working', 'completed', 'working'],
+          ['input_required', 'completed'],
+          ['working', 'failed', 'cancelled']]:
+    print(' -> '.join(p), ':', valid_path(p))
+```
+
+The first block runs four handshakes. Every session also sends one tools/list before initialize, which the toy rejects with −32600 "initialize first".
+
+| Client requests | Client supports | Server answers | Outcome |
+|---|---|---|---|
+| 2025-11-25 | 2025-11-25 | 2025-11-25 | operating |
+| 2026-01-01 (fictitious) | 2026-01-01, 2025-11-25 | 2025-11-25 | operating |
+| 2026-01-01 (fictitious) | 2026-01-01, 2025-06-18 | 2025-11-25 | client disconnects |
+| 2025-03-26 | 2025-03-26 | 2025-03-26 | operating |
+
+The third row is the boundary case of the negotiation rule: both sides support 2025-06-18, yet the session does not start, because the server proposes its own latest version and there is no second round.
+
+The second block runs a complete session at 2025-11-25. Listing five tools at two per page takes 3 tools/list requests, matching ⌈5/2⌉ = 3. Then:
+
+| Request | Channel | Result |
+|---|---|---|
+| tools/call tool_3, n = 7 | normal result | isError false, text 49 |
+| tools/call tool_3, n = −1 | tool execution error | isError true, "n must be a non-negative integer" |
+| tools/call tool_9 | protocol error | −32602, Unknown tool: tool_9 |
+| resources/list | protocol error | −32601, method not found (resources capability not declared) |
+
+The trace holds 9 client requests (the early tools/list, initialize, three list pages, three calls and resources/list), 9 server responses and 1 client notification, 19 messages in total. A negative n is an input the model can fix, so it travels as data; an unknown tool name is a broken request, so it travels as a JSON-RPC error.
+
+The third block feeds six malformed lines to the same server, and each is caught: a null id (allowed but discouraged in JSON-RPC, forbidden in MCP); a batch array (removed in 2025-06-18); a response carrying both result and error; a message with an embedded newline, which would split into two broken lines on stdio; a message declaring jsonrpc 1.0; and a reuse of request id 2 within the session, which the toy answers with −32600.
+
+The fourth block takes ℓ = 0.2 and T = 3.0, so the zone boundaries are T − 2ℓ = 2.6 and T = 3.0. Of the ten processing times 0.5, 1.0, 2.0, 2.5, 2.7, 2.9, 3.2, 4.0, 6.0 and 9.0, four are answered in time, two (2.7 and 2.9) finish after the client gave up, and four are cancelled while running.
+
+The fifth block checks task paths against the experimental 2025-11-25 rules. working → input_required → working → completed and working → cancelled are valid. completed → working is invalid because completed is terminal; a path starting in input_required is invalid because tasks must start in working; failed → cancelled is invalid because failed is terminal.
+
+<h2 id="limitations">What the toy, and the protocols, leave out</h2>
+
+The simulation has no real transport, no concurrency, no HTTP headers, no session ids and no authorization. It validates only the n argument rather than a full JSON Schema, implements neither resources nor prompts, and its server never sends requests to the client, so sampling, roots and elicitation are not exercised. Its timeout model assumes fixed, symmetric latency and a server that honours cancellation immediately; the specification allows a receiver to ignore a cancellation for a request that cannot be cancelled. Only the 2025-11-25 rules are modelled; the specification repository also holds earlier dated versions and a draft, which are not described here.
+
+The larger limits belong to the protocols themselves. A well-formed session says nothing about whether a tool description is truthful, whether the annotations are honest, or whether the user agreed to a call; MCP states that it cannot enforce consent, privacy or tool safety, and leaves them to the host. [Specification overview][mcp] Server isolation holds only if the host keeps it: a host that pastes one server's output into a request to another has leaked it, whatever the wire format says. A2A's mention that messages may be made idempotent through a message id is a permission, not a de-duplication guarantee. [A2A §3.3.1][a2a] And a shared wire format does not make agents cooperate correctly: misunderstanding, premature termination and missing verification happen above the protocol, which is why permissions, sandboxing and failure recovery are separate subjects.
+
+<h2 id="exercises">Negotiate, page, route the error</h2>
+
+1. A host runs three MCP servers: files, a database and web search. How many MCP clients does it hold, and why can the web-search server not read the database server's results directly?
+
+   <strong>Answer:</strong> Three clients, one per server, because each client holds one session with exactly one server. The full conversation and any routing between servers stay in the host, so the search server sees only what the host chooses to send it. This is a stated design principle, not something the protocol enforces: a host that copies database output into a search query has leaked it, so isolation is the host's job.
+
+2. A server exposes 23 tools and pages them 10 at a time. (a) How many tools/list round trips does a fresh client need? (b) Counting the initialize request and response and the initialized notification, how many messages are exchanged before the first tools/call? (c) The server then sends notifications/tools/list_changed and the list grows to 31 tools. How many more messages does a full re-listing take?
+
+   <strong>Answer:</strong> (a) ⌈23/10⌉ = 3 pages. (b) 2 for initialize and its response, plus 1 initialized notification, plus 3 × 2 for the list requests and responses: 9 messages. (c) 1 notification plus ⌈31/10⌉ = 4 pages × 2 = 8 messages, so 9 more.
+
+3. A client requests 2026-01-01 and supports 2026-01-01 and 2025-06-18. The server supports 2025-11-25 and 2025-06-18. Does the session start, and what would fix it within the rules?
+
+   <strong>Answer:</strong> No. The server does not support 2026-01-01, so it answers with its latest, 2025-11-25; the client does not support that and should disconnect, which is the third case in the example. The rules contain no counter-offer. Fixes: the client opens a new session whose initialize asks for 2025-06-18; the server implements 2026-01-01; or the server answers 2025-06-18, which is allowed, because choosing the latest is a SHOULD and any supported version satisfies the MUST.
+
+4. A tool create_invoice receives an amount of −5. Should the server return a JSON-RPC error or a result with isError true? And what if the client calls create_invoce, misspelled?
+
+   <strong>Answer:</strong> A negative amount is an input validation or business problem, so the server returns a normal result with isError true and an explanation; version 2025-11-25 says input validation errors are tool execution errors, which reach the model and let it correct the call. The misspelled name is an unknown tool, a protocol error such as −32602. The asymmetry is deliberate: the model can act on "amount must be positive", while a protocol error says the request itself was broken.
+
+5. You must connect (a) a coding assistant to a local git repository and (b) a travel-booking agent run by another company that needs hours and may ask the user to log in. Which protocol and features fit each?
+
+   <strong>Answer:</strong> (a) MCP over stdio: a local server subprocess exposing tools and resources, with credentials taken from the environment rather than the HTTP authorization framework. (b) A2A: the remote agent is opaque, its work is a long-running task owned by the server, it can pause in input-required or auth-required, and the client finds it through its Agent Card. MCP's experimental tasks also allow polling for long tool calls, but MCP is designed for a host to use a server's capabilities, not for delegating to a peer agent.
+
+6. With ℓ = 0.1 s and T = 2.0 s in the toy timing model, classify processing times of 1.7, 1.85 and 2.5 s.
+
+   <strong>Answer:</strong> T − 2ℓ = 1.8. 1.7 ≤ 1.8, so it is answered in time. 1.8 &lt; 1.85 ≤ 2.0, so it finishes but the client has already given up; the work, and any side effect, happened. 2.5 > 2.0, so it is cancelled while running, provided the server honours the cancellation; the specification lets a receiver ignore it if the request cannot be cancelled.
+
+<h2 id="research">Reading the specifications</h2>
+
+We read the MCP 2025-11-25 specification as raw source files at a pinned repository commit dated before the fact cutoff: the overview, architecture, base protocol, lifecycle, transports, tools, cancellation, ping and tasks pages and the changelog. The authorization, resources, prompts, sampling, roots, elicitation, pagination, progress and logging pages and the TypeScript schema were not read, so nothing here describes them beyond the one-line definitions in the overview. [MCP 2025-11-25][mcp] From the 2025-06-18 changelog we used the removal of batching and the version header. [2025-06-18 changes][mcp0618] For A2A we read the v1.0.1 specification's introduction, core concepts, error entries, task cancellation, blocking behaviour, idempotency, task and versioning sections, binding mappings, Agent Card discovery and its appendix on MCP; the generated data tables were not read, and A2A state names here come only from the prose. Older A2A versions differ in names and should not be mixed with v1.0.1. [A2A v1.0.1][a2a] JSON-RPC 2.0 is used only for contrast. [JSON-RPC 2.0][jsonrpc]
+
+Open questions are practical. How should a host present annotations and tool descriptions it cannot trust? How should version negotiation evolve when one round leaves compatible programs unable to talk? How do experimental durable tasks interact with timeouts, cancellation and retries? And how should anyone test that two implementations agree beyond the happy path? A useful report on an integration states the negotiated version and capabilities, which error channel each failure used, the timeout and maximum timeout, and what the host does to obtain consent.
+
+[mcp]: https://github.com/modelcontextprotocol/modelcontextprotocol/tree/1b406997d2bf55a6801bbbaf601a24763a6f5569/docs/specification/2025-11-25
+[mcp0618]: https://github.com/modelcontextprotocol/modelcontextprotocol/blob/1b406997d2bf55a6801bbbaf601a24763a6f5569/docs/specification/2025-06-18/changelog.mdx
+[a2a]: https://github.com/a2aproject/A2A/blob/3303592588e388e62e0f69f701af531d2f4e3991/docs/specification.md
+[jsonrpc]: https://www.jsonrpc.org/specification
