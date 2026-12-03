@@ -1,0 +1,307 @@
+---
+{"topic": "model-predictive-control", "locale": "zh", "title": "模型预测控制：每一步重新规划，只执行第一步", "description": "MPC如何把有限时域带约束的最优控制问题变成反馈：滚动时域控制律、线性MPC即二次规划、有限时域为何可能失稳、终端代价与终端集如何恢复递归可行性与李雅普诺夫下降，并用合成双积分器演示截断LQR看不到的速度约束。", "kind": "engineering", "level": "advanced", "sources": ["rawlings-mayne-diehl-mpc-2e-scoped-016", "tedrake-underactuated-trajopt-2024-scoped-016"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Gemini-app style edits logged in gemini-edits-016a.json were applied to the opening sections before this check; research was done by a separate research subagent (facts.md) and the prose by a writer subagent. I first made readability (D012) edits to the intuition section and section openings in both languages, then checked the edited text. I ran example.py with the pinned interpreter (numpy 1.26.4) with and without OPENBLAS_NUM_THREADS set and diffed against example.stdout.txt (identical), confirmed the python block in en.mdx and zh.mdx is byte-identical to example.py, and matched every quoted number. I reran Part 3 with 3000 ADMM iterations per step: all printed numbers were unchanged except the MPC violation (5.3e-09 to 2.0e-15), so the article's claim of identical printout was corrected. I re-derived Example 2.5 by hand (condensed cost, H, unconstrained minimiser, face solution and multiplier at x = 2.25, V(10) = 123.5) and the exercise answers. I downloaded the Rawlings–Mayne–Diehl fifth-printing PDF myself and read, with printed page = PDF page − 50, pp. 1, 11–12, 21–22 (eigenvalues 1.307/0.989/0.664 for N = 5/7/∞), 89–91, 94, 99–107 (Example 2.5 prints V = 124; κ_N = −sat(3x/5); Theorem 2.7, Example 2.8), 112–122 (recursive feasibility, Assumption 2.14, Theorems 2.19 and 2.21), 131–137, 144–145, 166–169 (history notes), 485–492 and 567–570. I fetched Tedrake's book/trajopt.html at commit 1e1402f and read the 'Direct Shooting', 'Model-Predictive Control', 'Receding-horizon MPC', 'Recursive feasibility' and 'MPC and Lyapunov functions' text. I compared zh and en section by section and checked data.json IDs against src/data/catalogue.txt. Not checked: book pages outside those listed (for example §8.9.1 warm-start details were only skimmed), the cited original papers, and any robust or stochastic MPC material.", "reviewRecord": "model-predictive-control"}
+---
+<h2 id="intuition">往前规划，只走一步，再看一次</h2>
+
+模型预测控制的做法是：反复地只往前规划一小段，以此操纵系统。每一步它都预测接下来几步的效果，选出遵守全部限制的最佳计划，只执行第一步，然后重新规划。典型的用途是让小车到达目标，同时不突破电机上限和限速。
+
+一辆小车要前进四米后停下。电机推力有上限，出于安全，速度也不能超过每秒一米。为这个任务调好的线性反馈律，起步时会直接要求达到可用推力十一倍的力。把指令截断到电机上限，推力约束是满足了，但控制器仍然不知道还有速度限制：小车加速越过限速，并冲过目标。
+
+<strong>模型预测控制</strong>（MPC），又称滚动时域控制，用规划来解决这个问题。每个采样时刻，它先测出当前状态。它用模型预测接下来N步。然后求解一个优化问题，在满足全部约束的前提下选出这N步的整段输入序列。它只执行第一个输入。到下一时刻，测出新状态，再解一次。核心思想是：用动态模型预报系统行为，并优化这一预报来选择当前动作。由于这一动作取决于初始状态，MPC还需要知道状态，通常要从过去的测量中估计。时域之所以“滚动”，是因为它不断向前滑动。[基本概念][rmd] [滚动时域MPC][ted]
+
+MPC区别于标准线性二次控制的地方在于约束，例如执行器出力顶到上限（饱和，即电机或阀门卡在最大输出）。线性二次调节器（LQR）是线性模型加二次代价时的经典最优反馈。没有约束且终端代价（对预测末端状态的惩罚）选得合适时，线性MPC恰好复现LQR增益。有了约束，它给出一个写不出固定公式（闭式解）的非线性反馈律，因为它只在当前遇到的状态上现算结果。[约束是区别所在][rmd]
+
+本文写出有限时域问题，说明线性MPC如何变成二次规划（代价为二次、约束为线性的优化问题）。接着解释有限时域为什么会让回路失稳、哪些终端条件可以防止。最后用三个原创合成数值例子检验这些说法。黎卡提递推与无限时域调节器见`lqr`，一般理论见`optimal-control`，求解内层问题所用的转录方法见`trajectory-optimization`。
+
+<h2 id="theory">有限时域问题及其滚动时域控制律</h2>
+
+本节写出MPC问题，说明它的解中哪一部分真正被执行，并手算一个小例子。对离散时间模型x⁺ = f(x, u)，MPC在当前状态x处求解
+
+$$
+\mathbb{P}_N(x):\quad V_N^0(x)=\min_{\mathbf u}\ \sum_{k=0}^{N-1}\ell\bigl(x(k),u(k)\bigr)+V_f\bigl(x(N)\bigr)\quad\text{s.t.}\ x(0)=x,\ x(k+1)=f\bigl(x(k),u(k)\bigr),\ \bigl(x(k),u(k)\bigr)\in\mathbb Z,\ x(N)\in\mathbb X_f
+$$
+
+用一句话说：选出接下来N步的输入，使总代价尽量小，同时预测轨迹服从模型并遵守全部限制。其中N是时域长度，ℓ是阶段代价，V_f是终端代价，Z是容许的状态—输入对集合，X_f是终端集。这是一个以x为参数的优化问题；存在可行输入序列的状态集合X_N是它的定义域，即可行集。[问题(2.1)—(2.8)][rmd] 变化率约束|u(k) − u(k−1)| ≤ c也能套进同一模板：增加一个状态z，令z⁺ = u。[变化率约束][rmd]
+
+设u⁰(x) = (u⁰(0; x), …, u⁰(N−1; x))为最优序列，MPC只执行它的第一个元素：
+
+$$
+\kappa_N(x)=u^0(0;x),\qquad x^+=f\bigl(x,\kappa_N(x)\bigr)
+$$
+
+用一句话说：控制器在状态x处的输出，就是从x出发的最佳计划的第一步，随后系统进入下一状态x⁺。κ_N是真正的状态反馈律，但它是隐式的：MPC只在实际经过的状态上求值。一旦有约束或非线性、状态维数又不止几维，为每个状态算出κ_N通常不可行，所以Rawlings、Mayne和Diehl把MPC看作一次一个状态地实现动态规划解的实用办法。[隐式控制律与动态规划][rmd] Tedrake也指出，MPC策略没有闭式，只通过优化来表示；显式MPC就是试图把它列成表的研究方向。[隐式策略][ted] 动态规划背景见[递归与动态规划](/zh/wiki/recursion-dynamic-programming/)和[贝尔曼方程](/zh/wiki/bellman-equations/)。
+
+线性情形通常选二次的阶段代价与终端代价：
+
+$$
+\ell(x,u)=\tfrac12\left(x^\top Qx+u^\top Ru\right),\qquad V_f(x)=\tfrac12 x^\top Px
+$$
+
+其中Q给状态误差加权，R给输入大小加权，P给预测末端状态加权。Q相对R越大，状态越快被推到原点，输入也越大；R越大，响应越慢越柔和。Q和R怎么选并不显然，MPC从LQ控制继承了这个整定难题。[Q与R][rmd]
+
+<strong>线性MPC是二次规划。</strong>动力学线性、代价二次、约束为多面体时，P_N(x)是一个二次规划（QP）。[QP结构][rmd] 写法有两种。一种把状态保留为决策变量，把动力学作为等式约束；另一种通过前向仿真消去状态，
+
+$$
+x[n]=A^n x[0]+\sum_{k=0}^{n-1}A^{\,n-1-k}Bu[k]
+$$
+
+只剩下输入。用一句话说：每个未来状态等于初始状态向前推进n步，再加上此前每个输入的影响。[直接打靶][ted] 消元后的压缩问题变量更少，但矩阵稠密；完整问题更大，但稀疏且呈带状。Rawlings、Mayne和Diehl的经验法则是：时域短时通常宜压缩，时域长时宜对完整问题用稀疏求解器。[压缩][rmd] 两种写法得到的都是凸问题，其最优性条件就是[约束优化](/zh/wiki/constrained-optimization/)中的[KKT条件](/zh/wiki/kkt/)；正是[凸性](/zh/wiki/convexity/)保证了全局最优可以求到。椭球形终端集仍保持凸性，但问题不再是QP。[椭球终端集][rmd]
+
+<strong>一个手算的一维例子。</strong>Rawlings、Mayne和Diehl的例2.5取x⁺ = x + u，ℓ = (x² + u²)/2，V_f = x²/2，|u| ≤ 1，N = 2。代入动力学后，代价变为(3/2)x² + x(2u₀ + u₁) + ½uᵀHu，其中H = [[3, 1], [1, 2]]。无约束极小点是−H⁻¹[2, 1]ᵀx = −(1/5)[3, 1]ᵀx，因此只要输入约束不起作用，第一步就是−3x/5。逐一处理约束起作用的情形，书中得到κ_N(x) = −sat(3x/5)：一个分段仿射控制律，价值函数分段二次。[例2.5—2.6][rmd] 约束把线性控制器变成了饱和控制器，而且是通过优化得到的，不是事后截断。
+
+<h2 id="stability">N步内最优不等于稳定</h2>
+
+本节说明：在N步内最优地规划，本身并不能让回路稳定；以及哪些额外条件可以补上。有限时域优化器只往前看N步。时域之外状态去哪里，它并不在乎，反复执行它的第一步可能得到发散的回路。Rawlings、Mayne和Diehl用一个二维线性系统说明这一点：A = [[4/3, −2/3], [1, 0]]，B = [1, 0]ᵀ，Q = CᵀC + 0.001I，R = 0.001。他们把N = 5有限时域LQ问题的第一个增益当作固定反馈。此时闭环特征值的模为1.307；模大于1意味着状态最终会无界增长，所以回路不稳定。N = 7时为0.989，无限时域增益给出0.664。[有限时域失稳][rmd] 下文程序的第1部分复现了这些数字。
+
+标准的稳定性证明把最优价值V_N⁰当作李雅普诺夫函数。它需要沿闭环的下降性质，
+
+$$
+V_N^0\bigl(f(x,\kappa_N(x))\bigr)\le V_N^0(x)-\ell\bigl(x,\kappa_N(x)\bigr)
+$$
+
+用一句话说：闭环走一步之后，最优代价至少要下降刚刚付出的阶段代价。对有限时域而言，除非终端代价、终端集与阶段代价配套选择，这一性质通常不成立。[下降性(2.17)][rmd] 书中的基本假设（假设2.14）要求：在终端集内，存在某个容许输入使状态留在集合中，同时终端代价的下降至少与付出的阶段代价一样快：
+
+$$
+\forall x\in\mathbb X_f\ \exists u:\ (x,u)\in\mathbb Z,\quad f(x,u)\in\mathbb X_f,\quad V_f\bigl(f(x,u)\bigr)-V_f(x)\le-\ell(x,u)
+$$
+
+换句话说，X_f是控制不变集（总有某个容许输入能让状态留在其中），V_f是其上的局部控制李雅普诺夫函数（这样的输入总能让它下降的代价），另外还要求ℓ和V_f有上下界。[假设2.14][rmd] 下降性的证明是构造性的：取上一步的最优序列，去掉第一个输入，其余前移一位，末尾补上假设在X_f内保证存在的那个输入。这条平移序列对本步问题可行，代价至多为V_N⁰(x) − ℓ(x, κ_N(x))，所以最优解的代价不会更高。[平移候选解][rmd] 在这些假设加上一个弱可控性条件下，闭环原点渐近稳定，吸引域为X_N（定理2.19）；若各界为二次型，则为指数稳定（定理2.21）。[定理2.19与2.21][rmd]
+
+同一构造给出<strong>递归可行性</strong>：若X_f是控制不变集，X_N在MPC控制律下是正不变集，因此初始状态处问题可解，此后就一直可解。[递归可行性][rmd] Tedrake描述了最简单的实例：在不动点处施加终值约束x[N] = x*。上一步的解平移后补上平衡输入就是可行的；若平衡点代价为零，最优代价不增，可作为李雅普诺夫函数。[递归可行性与李雅普诺夫][ted]
+
+<strong>线性约束系统的标准配方。</strong>对有输入与状态约束的线性系统，一个标准选择是V_f(x) = ½xᵀPx，其中P来自离散代数黎卡提方程，
+
+$$
+P=Q+A^\top PA-A^\top PB\,(B^\top PB+R)^{-1}B^\top PA,\qquad K=-(B^\top PB+R)^{-1}B^\top PA
+$$
+
+X_f取LQR闭环x⁺ = (A + BK)x的最大不变约束容许集。其中P是无约束无限时域问题的代价矩阵（剩余代价），K是对应的LQR增益。这样原点在X_N内指数稳定，并且当状态与输入约束为多面体时问题是QP。[线性约束情形][rmd] 若没有约束，用这一终端代价时，任何时域长度下MPC控制律都等于LQR增益。[无约束LQ][rmd] 若A稳定且只有输入约束，用零输入代价（AᵀPA + Q = P）作终端代价，完全不需要终端约束，就得到全局指数稳定。[A稳定][rmd] 更一般地，只要初始状态位于合适的子集内，把终端代价放大为βV_f（β足够大）即可去掉终端约束；这很有吸引力，因为只有输入约束的问题更好解。[省去终端约束][rmd]
+
+这些保证都是<strong>标称</strong>的。它们假设模型精确、下一状态恰如预测、并求得全局最优。[标称设定][rmd] 扰动、模型误差和状态估计误差可能把状态推出可行集，此时优化问题无解，控制器失效。书中建议在设计目标允许时采用软状态约束，或者暂时切换到软约束，直到硬约束重新可满足；鲁棒MPC更系统地处理不确定性。[软约束][rmd]
+
+<h2 id="computation">实时求解</h2>
+
+本节讨论问题必须快速求解、且模型可能是非线性时会有什么变化。实践中，MPC问题凸与非凸的分界线通常就是线性与非线性模型的分界线。非线性MPC几乎总是非凸的，可能有多个局部极小；书中例8.1用f(x, u) = x + u − 2u²、N = 1说明了这一点。[凸与非凸][rmd] 连续性也可能失去：线性动力学加多面体约束时价值函数连续，但书中给出一个带终端等式约束的非线性系统，其MPC控制律与价值函数都会跳变。[连续性][rmd]
+
+Rawlings、Mayne和Diehl认为坚持精确求解并不明智。计算会延迟反馈，而小于建模误差的优化误差几乎不改变闭环表现，所以算法选择是精度与时间之间的权衡。[非精确求解][rmd] 在线算法利用相邻问题几乎相同这一点：用上一步的解热启动，把它平移一步，把工作拆成测量到来前的准备阶段和到来后的短反馈阶段，极限情况下在问题本身不断变化时每个采样周期只迭代一次（实时迭代）。[在线算法][rmd] Tedrake称线性MPC已被研究得非常透彻，被视为带线性约束的线性系统上LQR事实上的推广。[线性MPC][ted]
+
+关于终端等式约束有两点提醒。若x_N = 0、状态维数n大、输入维数m小且Nm &lt; n，等式约束多于变量，线性无关约束规范（LICQ）不可能成立。[LICQ][rmd] 另外，可行集X_N是很多这类控制器的吸引域，但通常只有小规模线性多面体问题才能算出来；实践中靠仿真估计。[可行集][rmd]
+
+<h2 id="implementation">三个合成实验</h2>
+
+本节用三个小实验检验上文的说法。下面的程序是原创、合成、确定性的，只用numpy，运行远不到一秒。第1部分复现有限时域失稳例子：从终端权重P = Q出发迭代黎卡提递推N − 1次，取第一个增益K(0)，打印A + BK(0)特征值的模。第2部分把例2.5当作盒约束QP。它用投影梯度循环求解（先走一步梯度，再截断回盒内；步长1/λ_max，2000次迭代），并把第一个输入与−sat(3x/5)比较。第3部分用双积分器，即输入为加速度的小车（dt = 0.1 s，A = [[1, 0.1], [0, 1]]，B = [0.005, 0.1]ᵀ）。小车从静止的位置4出发，在80步（8 s）内回到原点。权重为Q = diag(1, 0.1)、R = 0.1，限制为|u| ≤ 1且|速度| ≤ 1。比较对象是无约束LQR、截断到|u| ≤ 1的LQR，以及时域N = 30（3 s）、终端代价取DARE解½xᵀPx的MPC。MPC问题是有30个输入、60行不等式（30个输入界和30个预测速度界）的压缩QP。它用手写的ADMM（交替方向乘子法）循环求解：每步300次迭代，固定ρ = 1，用平移上一步的解热启动。投影梯度和ADMM都是我们自己的实现选择，两份来源都没有规定。
+
+```python
+import numpy as np
+
+# Synthetic, deterministic illustration of model predictive control (MPC).
+# Part 1: a finite-horizon LQ gain used as a fixed feedback can destabilise.
+# Part 2: one-dimensional MPC law with an input bound equals -sat(3x/5).
+# Part 3: receding-horizon MPC of a constrained double integrator vs LQR.
+
+
+def riccati_gain(A, B, Q, R, P, steps):
+    for _ in range(steps):
+        S = B.T @ P @ B + R
+        P = Q + A.T @ P @ A - A.T @ P @ B @ np.linalg.solve(S, B.T @ P @ A)
+    K = -np.linalg.solve(B.T @ P @ B + R, B.T @ P @ A)
+    return K, P
+
+
+print("Part 1: first gain of an N-step LQ problem used forever")
+A1 = np.array([[4 / 3, -2 / 3], [1.0, 0.0]])
+B1 = np.array([[1.0], [0.0]])
+C1 = np.array([[-2 / 3, 1.0]])
+Q1 = C1.T @ C1 + 0.001 * np.eye(2)
+R1 = np.array([[0.001]])
+for N in (5, 7, 200):
+    K, _ = riccati_gain(A1, B1, Q1, R1, Q1.copy(), N - 1)
+    eig = np.sort(np.abs(np.linalg.eigvals(A1 + B1 @ K)))[::-1]
+    print(f"  N={N:3d}  |eig(A+BK(0))| = {eig[0]:.3f}, {eig[1]:.3f}")
+
+print()
+print("Part 2: x+ = x + u, |u| <= 1, N = 2, stage (x^2+u^2)/2, Vf = x^2/2")
+H2 = np.array([[3.0, 1.0], [1.0, 2.0]])
+
+
+def solve_box_qp(H, q, lo, hi, iters=2000):
+    # Projected gradient with step 1/L on a box-constrained QP.
+    L = np.linalg.eigvalsh(H).max()
+    u = np.zeros(len(q))
+    for _ in range(iters):
+        u = np.clip(u - (H @ u + q) / L, lo, hi)
+    return u
+
+
+for x in (0.5, 1.0, 5 / 3, 2.25, 3.0, 10.0):
+    q = np.array([2.0, 1.0]) * x
+    u = solve_box_qp(H2, q, -1.0, 1.0)
+    V = 1.5 * x * x + q @ u + 0.5 * u @ H2 @ u
+    print(f"  x={x:6.3f}  u0={u[0]:+.4f}  -sat(3x/5)={-np.clip(0.6 * x, -1, 1):+.4f}"
+          f"  u1={u[1]:+.4f}  V={V:.4f}")
+
+print()
+print("Part 3: double integrator, dt = 0.1, |u| <= 1, |velocity| <= 1")
+dt = 0.1
+A = np.array([[1.0, dt], [0.0, 1.0]])
+B = np.array([[0.5 * dt * dt], [dt]])
+Q = np.diag([1.0, 0.1])
+R = np.array([[0.1]])
+K, P = riccati_gain(A, B, Q, R, Q.copy(), 2000)
+print(f"  LQR gain K = [{K[0, 0]:.4f}, {K[0, 1]:.4f}]")
+
+N = 30
+n, m = 2, 1
+Phi = np.zeros((n * N, n))
+Gam = np.zeros((n * N, m * N))
+Ak = np.eye(n)
+for i in range(N):
+    Ak = A @ Ak
+    Phi[n * i:n * i + n] = Ak
+    for j in range(i + 1):
+        Gam[n * i:n * i + n, j] = (np.linalg.matrix_power(A, i - j) @ B)[:, 0]
+Qbar = np.kron(np.eye(N), Q)
+Qbar[-n:, -n:] = P
+Rbar = np.kron(np.eye(N), R)
+H = Gam.T @ Qbar @ Gam + Rbar
+F = Gam.T @ Qbar @ Phi
+Vrow = Gam[1::2]
+Cmat = np.vstack([np.eye(N), Vrow])
+rho, sigma = 1.0, 1e-6
+Minv = np.linalg.inv(H + sigma * np.eye(N) + rho * Cmat.T @ Cmat)
+
+
+def mpc_input(x, warm):
+    # ADMM for min 0.5 u'Hu + q'u  s.t.  -1 <= u <= 1,  -1 <= v(k) <= 1.
+    q = F @ x
+    offset = Vrow.shape[0]
+    lo = np.concatenate([-np.ones(N), -np.ones(offset) - Phi[1::2] @ x])
+    hi = np.concatenate([np.ones(N), np.ones(offset) - Phi[1::2] @ x])
+    u, z, y = warm
+    for _ in range(300):
+        u = Minv @ (sigma * u - q + Cmat.T @ (rho * z - y))
+        Cu = Cmat @ u
+        z = np.clip(Cu + y / rho, lo, hi)
+        y = y + rho * (Cu - z)
+    shift = (np.append(u[1:], u[-1]), z, y)
+    return u[0], shift
+
+
+def simulate(policy, steps=80):
+    x = np.array([4.0, 0.0])
+    xs, us, cost = [x.copy()], [], 0.0
+    warm = (np.zeros(N), np.zeros(2 * N), np.zeros(2 * N))
+    for _ in range(steps):
+        if policy == "mpc":
+            u, warm = mpc_input(x, warm)
+        else:
+            u = (K @ x)[0]
+            if policy == "clipped":
+                u = float(np.clip(u, -1.0, 1.0))
+        cost += x @ Q @ x + R[0, 0] * u * u
+        x = A @ x + B[:, 0] * u
+        xs.append(x.copy())
+        us.append(u)
+    xs = np.array(xs)
+    us = np.array(us)
+    settle = next(k for k in range(len(xs))
+                  if np.all(np.abs(xs[k:, 0]) < 0.05)) * dt
+    viol = max(np.abs(us).max() - 1.0, np.abs(xs[:, 1]).max() - 1.0, 0.0)
+    return dict(umax=np.abs(us).max(), vmax=np.abs(xs[:, 1]).max(), viol=viol,
+                xmin=xs[:, 0].min(), cost=cost, settle=settle,
+                final=np.abs(xs[-1]).max())
+
+
+for name in ("lqr", "clipped", "mpc"):
+    r = simulate(name)
+    print(f"  {name:8s} max|u|={r['umax']:.3f}  max|v|={r['vmax']:.3f}"
+          f"  min x={r['xmin']:+.3f}  cost={r['cost']:.2f}"
+          f"  settle={r['settle']:.1f}s  violation={r['viol']:.1e}")
+```
+
+<details>
+<summary>记录的输出</summary>
+
+```text
+Part 1: first gain of an N-step LQ problem used forever
+  N=  5  |eig(A+BK(0))| = 1.307, 0.001
+  N=  7  |eig(A+BK(0))| = 0.989, 0.001
+  N=200  |eig(A+BK(0))| = 0.664, 0.001
+
+Part 2: x+ = x + u, |u| <= 1, N = 2, stage (x^2+u^2)/2, Vf = x^2/2
+  x= 0.500  u0=-0.3000  -sat(3x/5)=-0.3000  u1=-0.1000  V=0.2000
+  x= 1.000  u0=-0.6000  -sat(3x/5)=-0.6000  u1=-0.2000  V=0.8000
+  x= 1.667  u0=-1.0000  -sat(3x/5)=-1.0000  u1=-0.3333  V=2.2222
+  x= 2.250  u0=-1.0000  -sat(3x/5)=-1.0000  u1=-0.6250  V=4.2031
+  x= 3.000  u0=-1.0000  -sat(3x/5)=-1.0000  u1=-1.0000  V=8.0000
+  x=10.000  u0=-1.0000  -sat(3x/5)=-1.0000  u1=-1.0000  V=123.5000
+
+Part 3: double integrator, dt = 0.1, |u| <= 1, |velocity| <= 1
+  LQR gain K = [-2.7623, -2.5075]
+  lqr      max|u|=11.049  max|v|=3.116  min x=-0.101  cost=145.24  settle=3.6s  violation=1.0e+01
+  clipped  max|u|=1.000  max|v|=2.051  min x=-0.534  cost=265.72  settle=6.0s  violation=1.1e+00
+  mpc      max|u|=1.000  max|v|=1.000  min x=-0.032  cost=303.54  settle=4.9s  violation=5.3e-09
+```
+
+</details>
+
+<strong>第1部分。</strong>N = 5时特征值的模为1.307和0.001，N = 7时为0.989和0.001，N = 200（代替无限时域）时为0.664和0.001，与书中的三组数一致。时域只多两步，不稳定的回路就变成稳定的；五步内的最优什么也没保证。
+
+<strong>第2部分。</strong>在每个测试状态上，第一个输入都等于−sat(3x/5)。x = 1时约束不起作用：u = (−0.6000, −0.2000)，V = 0.8000。x = 5/3时第一个输入恰好到达界（−1.0000），V = 2.2222。x = 2.25时第一个输入饱和，第二个为−0.6250，V = 4.2031。x = 3和x = 10时两个输入都在−1，x = 3处V = 8.0000。x = 10时程序打印V = 123.5000。书中印的是V_N⁰(10) = 124，但用书中自己的代价在u = (−1, −1)处计算得½(100 + 81 + 64 + 1 + 1) = 123.5，所以印出的数是四舍五入或笔误。
+
+<strong>第3部分。</strong>DARE给出LQR增益K = [−2.7623, −2.5075]。
+
+| 控制器 | 最大abs u | 最大abs速度 | 最低位置 | 代价 | 稳定时间 | 违反量 |
+|---|---:|---:|---:|---:|---:|---:|
+| 无约束LQR | 11.049 | 3.116 | −0.101 | 145.24 | 3.6 s | 1.0e+01 |
+| 截断到abs(u) ≤ 1的LQR | 1.000 | 2.051 | −0.534 | 265.72 | 6.0 s | 1.1e+00 |
+| MPC，N = 30 | 1.000 | 1.000 | −0.032 | 303.54 | 4.9 s | 5.3e-09 |
+
+代价是80步上的Σ(xᵀQx + Ru²)；“稳定时间”是此后|位置|始终小于0.05的最早时刻；“违反量”是超出任一界的最大值。无约束LQR要求的输入是上限的十一倍。截断满足|u| ≤ 1，却看不到速度约束：小车速度达到2.051，并冲过头到−0.534。MPC守住了两个约束（5.3e-09的超出量是求解容差），只冲到−0.032，并在4.9 s而不是6.0 s稳定下来。
+
+MPC的累计代价303.54<strong>高于</strong>截断LQR的265.72。这是遵守速度约束的代价，并不说明MPC是更差的控制器：截断LQR的低代价是靠超速换来的。满足不同约束集的控制器，其代价不能相互排序。作为对求解器的检查，我们把每步ADMM迭代从300次增加到3000次重新运行。除MPC的违反量从5.3e-09降到2.0e-15外，打印的数字都不变；这支持把5.3e-09解读为求解容差。
+
+关于第3部分演示了什么，有一点要说明：这个MPC用了DARE终端代价，但<strong>没有终端约束集</strong>，因此不在定理2.19原样表述的覆盖范围内。它从这一个初始状态出发表现良好；这是演示，不是经过证明的设计。模型也是精确的，状态被完美测量，所以这里没有检验鲁棒性或状态估计。
+
+<h2 id="limitations">保证止步之处</h2>
+
+本节列出上述结论在哪些情况下不再适用。上述稳定性与递归可行性结论都是标称的，即只对理想化模型成立。它们假设模型精确、没有扰动、状态完全已知、解是全局最优。使用真实传感器时状态需要估计（`state-estimation`、`kalman-filter`）。估计误差使问题带有不确定性，确定性结论便不能直接套用。为此有鲁棒MPC和随机MPC，本文所读章节没有涵盖。
+
+硬状态约束在意外扰动后可能让问题不可行，朴素实现此时没有可用的输入。常见办法是带惩罚的软约束，代价是允许暂时违反。
+
+对非线性模型，问题是非凸的。求解器可能返回局部极小，控制律可能不连续，每步计算量也更大。能证明稳定的终端集可能很难算；像第3部分那样省去终端集的设计，依靠的是时域长度和仿真，而不是证明。
+
+这些例子都是合成玩具：一个标量系统、一个教科书中的二维系统、一个只从单一初始状态出发的双积分器。它们不衡量任何工业控制器的性能。下面的历史是二手的：由Rawlings、Mayne和Diehl在章末注释中概述，本文没有读过任何原始论文。
+
+<h2 id="exercises">习题</h2>
+
+这些习题分别考查理解、手算、反例和设计选择。
+
+1. 既然MPC算出了未来N步的最优输入序列，为什么只执行第一个输入、然后重新求解？
+
+   <strong>答案：</strong>从新测得的状态重新求解，才是闭环的来源。在确定性、模型精确的情形下，状态严格按预测演化，原则上不需要反馈。有扰动、模型误差或估计误差时，真实状态偏离预测，从实际状态重新优化就提供了反馈。时域也在滚动，每一步都能看到更远处的约束。
+
+2. 对x⁺ = x + u，N = 2，ℓ = (x² + u²)/2，V_f = x²/2，|u| ≤ 1，压缩后的代价为(3/2)x² + x(2u₀ + u₁) + ½uᵀHu，H = [[3, 1], [1, 2]]。求(a) x = 1和(b) x = 2.25时的最优输入与代价。
+
+   <strong>答案：</strong>(a) 无约束极小点−(1/5)[3, 1]ᵀx = (−0.6, −0.2)在盒内，因此就是最优解。V = 1.5 + (−1.2 − 0.2) + ½(3·0.36 + 2·0.12 + 2·0.04) = 1.5 − 1.4 + 0.7 = 0.8。(b) 无约束极小点(−1.35, −0.45)出了盒。在面u₀ = −1上，对u₁的驻点条件为−1 + 2u₁ + x = 0，所以u₁ = 0.5 − 0.5x = −0.625；起作用约束的乘子为−2.5 + 1.5x = 0.875 > 0，确认最优。V = 4.2031，第一个输入−1等于−sat(3·2.25/5)。两者都与第2部分一致。
+
+3. “有限时域最优控制器只要时域够长，就能镇定对象。”这句话对吗？
+
+   <strong>答案：</strong>不对。第1部分中N = 5时回路不稳定（特征值的模1.307），N = 7时稳定（0.989）。稳定性取决于时域长度和终端条件，而不是最优性；保证来自满足假设2.14的终端代价与终端集，或来自关于足够长时域的结果。终端等式约束也不是免费的修补：x(N) = 0且Nm &lt; n时LICQ不成立，而双积分器（n = 2，m = 1）一般无法在一步内被推到原点。
+
+4. 一份报告写道：“MPC比饱和LQR差：代价303.54对265.72。”应如何评判？
+
+   <strong>答案：</strong>两个控制器满足的约束不同。截断LQR速度达到2.051，违反了MPC所遵守的速度上限1（MPC最大为1.000）。公平的比较应在满足全部约束的控制器之间进行，并同时报告超调（−0.534对−0.032）和稳定时间（6.0 s对4.9 s）。一个合成对象、一个初始状态不足以支持任何一般排序。
+
+5. 一个机器人关节有力矩与速度限制，在工作点附近有良好的线性模型。（假设性地）设每毫秒能解一个小QP。在截断LQR、线性MPC和非线性MPC之间如何选择？
+
+   <strong>答案：</strong>截断LQR只处理输入约束而忽略状态约束，第3部分已经说明。线性MPC把两类约束都写进QP，若问题规模小、热启动并允许非精确求解，可以放进紧张的计算预算。用软状态约束避免不可行，并用终端代价加终端集或足够长的时域来保证稳定。只有当线性模型在工作范围内很差时，才值得承担非线性MPC的非凸性与额外计算。两份来源都没有给出机器人上的计时数据；1 ms预算只是本题的假设。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节给出一段简短的二手历史，并指出延伸阅读。据Rawlings、Mayne和Diehl章末注释的概述，Propoi（1963）提出了一种基于线性规划的MPC形式。Lee和Markus（1967）描述了从测得状态重新求解开环问题的做法。Richalet等人（1978）在过程控制领域引发了一波关注，随后有Cutler和Ramaker（1980）等论文。此后MPC在有硬约束的过程工业问题中得到广泛应用。早期文献没有解决稳定性问题。Keerthi和Gilbert（1988）证明终端等式约束能镇定带约束的非线性离散时间系统；Chen和Allgöwer（1998）对非线性连续时间系统使用了终端代价与终端集；Mayne等人（2000）把这些条件提炼为所谓的稳定性公理。[章末注释][rmd] 本文没有读过这些原始文献。
+
+理论方面，Rawlings、Mayne和Diehl的第1、2、8章涵盖了本文用到的调节器、稳定性与数值方法；后续章节讨论鲁棒、随机、分布式与显式MPC。[MPC专著][rmd] Tedrake的轨迹优化一章把MPC表述为在循环中反复求解的轨迹优化，并把它与时变LQR联系起来。[欠驱动机器人学][ted] 相关主题：`lqr`讲黎卡提终端代价，`optimal-control`讲一般理论，`trajectory-optimization`讲转录方法，[牛顿法](/zh/wiki/newton-method/)是QP与NLP求解器的内核，[PID控制](/zh/wiki/pid-control/)是无模型的对照，[机器人动力学](/zh/wiki/robot-dynamics/)提供机器人模型，[基于模型的强化学习](/zh/wiki/model-based-rl/)和[安全强化学习](/zh/wiki/safe-rl/)涉及学习模型的规划与强化学习中的约束处理。
+
+[rmd]: https://sites.engineering.ucsb.edu/~jbraw/mpc/MPC-book-2nd-edition-5th-printing.pdf
+[ted]: https://github.com/RussTedrake/underactuated/blob/1e1402ff50ca9de7bebaf6849a59114085393d2b/book/trajopt.html

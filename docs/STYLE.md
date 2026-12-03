@@ -30,3 +30,15 @@ Read the article; identify stock wording and weak explanations; rewrite the rele
 中文习题答案请使用 `<strong>答案：</strong>`。紧贴中文的 `**答案：**` 在当前 MDX 管线中可能保留为字面符号；静态渲染检查会拒绝这种输出。答案内容、公式和数字不得因格式修正而改写。
 
 同样检查以括号或句号结尾、紧接中文正文的强调，例如“智能体（agent）”。必要时使用显式`<strong>`标签。`check-links.py`会检查实际HTML中的残留双星号，跳过代码块和行内代码；单篇MDX语法编译成功仍需检查最终可见文字。
+
+## Readability first (D012, 2026-12-03)
+
+The wiki exists so that anyone can get into AI as fast as possible. Write for a motivated newcomer with high-school mathematics. These rules sit on top of the ones above; they never lower the factual, citation or checking requirements.
+
+1. Open each article with two or three plain sentences: what the idea is, why someone would use it, and one concrete example. A reader who stops there should still have learned something true.
+2. Keep sentences short. In English aim for an average under 20 words and break anything over 30; in Chinese break sentences that run past about 50 characters.
+3. One new idea per paragraph. Define every technical term in plain words the first time it appears; spell out acronyms once.
+4. Example before abstraction, intuition before equations. After every display equation, say in one sentence what it means and what each symbol stands for.
+5. In the opening section, put citations at the end of a paragraph instead of in the middle of a sentence, and avoid stacking author names. Detailed attributions and caveats that do not change the main claim belong in the theory and limitations sections; caveats that qualify a claim stay next to it (rule 6 above).
+6. Prefer everyday words to jargon when both are accurate. Use a technical term only when the reader will need it later.
+7. Start each section with one sentence that tells the reader what they will get from it.

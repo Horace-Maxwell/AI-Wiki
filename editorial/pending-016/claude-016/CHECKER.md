@@ -35,3 +35,6 @@ Before your check, the main session applied style-only edits suggested by the Ge
 
 ## Python environment (batch 016)
 Run every example with the pinned interpreter `/private/tmp/claude-501/-Users-horacedong-Desktop-Github/7f85e552-8489-4a34-a544-f902fa3031c1/scratchpad/np126/bin/python` (numpy 1.26.4, as CI pins in requirements-examples.txt). The system python has numpy 2.x, which can print different digits.
+
+## Readability (D012, from group C on)
+Before writing review.json, make the intuition section and the first paragraph of each other section meet the "Readability first" rules in `docs/STYLE.md` (plain 2–3 sentence summary at the start, short sentences, terms defined on first use, citations at paragraph ends in the opening, a plain reading after each display equation). Edit both languages in parallel, change no fact, number, formula, code or claim-qualifying hedge, and list "readability edits (D012)" in `fixes`. Then do the factual check on the edited text.

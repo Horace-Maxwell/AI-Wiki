@@ -66,3 +66,6 @@ When done, reply with: topics finished, sources used (id + what was read), anyth
 
 ## Python environment (batch 016)
 Run every example with the pinned interpreter `/private/tmp/claude-501/-Users-horacedong-Desktop-Github/7f85e552-8489-4a34-a544-f902fa3031c1/scratchpad/np126/bin/python` (numpy 1.26.4, as CI pins in requirements-examples.txt). The system python has numpy 2.x, which can print different digits.
+
+## Readability first (user's direction, 2026-12-03; D012)
+The wiki's purpose is that anyone can get into AI as fast as possible, so it must be as easy to read as possible. Follow the "Readability first" rules at the end of `docs/STYLE.md`: a two-or-three-sentence plain summary at the very start of the intuition section; short sentences (English average under 20 words, nothing over 30; Chinese under about 50 characters); one new idea per paragraph; every term defined in plain words on first use; example before abstraction and a plain one-sentence reading after every display equation; citations at paragraph ends in the opening, with detailed attributions moved to theory/limitations (caveats that qualify a claim stay next to it). Facts, sources, hedges that matter and bilingual parity are unchanged.

@@ -1,0 +1,326 @@
+---
+{"topic": "trajectory-optimization", "locale": "zh", "title": "轨迹优化：把运动规划变成非线性规划", "description": "直接法如何把最优控制问题转录成有限维优化：单重与多重打靶、直接转录法、梯形与埃尔米特—辛普森配点、稀疏性与条件数、伴随梯度、iLQR、初始猜测与误差检查，以及结果为何需要反馈；用Kelly的块移动问题和一个不稳定玩具对象检验。", "kind": "engineering", "level": "advanced", "sources": ["kelly-trajectory-optimization-2017-scoped-016", "tedrake-underactuated-trajopt-2024-scoped-016", "rawlings-mayne-diehl-mpc-2e-scoped-016"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">从单个起点出发的一条好轨迹</h2>
+
+轨迹优化为机器人或载具，从一个已知起点出发找出最佳运动。它把运动写成随时间变化的一串数字，让优化器不断调整，直到代价最低，同时服从物理规律和全部限制。一个经典的教科书例子是：用最小的力气，在一秒内把一个物块移动一个单位距离。
+
+机械臂要在一秒内把负载从一个位置的静止状态摆到另一个位置的静止状态，并尽量省力。这里不需要一个从任何状态出发都能工作的控制器；从这个起点出发的一条好运动就够了。<strong>轨迹优化</strong>算的正是这个。它给出一条状态轨迹（随时间变化的位置和速度）和一条控制轨迹（随时间变化的力或力矩）。这两条轨迹在服从动力学与全部约束的前提下使代价最小。Kelly把它定义为寻找最佳轨迹，常见做法是把控制量写成时间的函数。[定义][kel]
+
+拿反馈设计作对照：它要在整个状态空间上求控制器。在网格上这样做，例如用动态规划（从后往前求出每个状态上的最佳动作），状态超过大约四五维就难以扩展。单条轨迹只需按时间参数化，未知量随状态维数线性增长而不是指数增长。代价是答案只对一个初始条件有效。[章节引言][ted]
+
+从另一面看也是同样的权衡。动态规划给出每个状态上的策略，基本形式下还能得到全局最优，但随维数指数增长。轨迹优化返回开环解，即一份按时间排好、不随系统实际位置调整的固定计划。它必须配合镇定控制器使用，而且可能不收敛或只找到局部最优。[开环与闭环][kel]
+
+本文写出问题，说明直接法如何把它变成有限维非线性规划（未知量有限、方程非线性的优化问题）。接着比较主要的转录方式，即完成这一转化的不同做法。然后列出决定求解器成败的实际问题。随后用一个合成程序，在Kelly的块移动问题和一个不稳定玩具对象上检验这些说法。连续时间最优性条件见`optimal-control`，镇定反馈见`lqr`和`model-predictive-control`。
+
+<h2 id="theory">问题与两类方法</h2>
+
+本节写出问题，并把求解方法分成几类。一般的单阶段问题由边界项和积分项组成，即博尔扎型：
+
+$$
+\min_{t_0,t_F,x(\cdot),u(\cdot)}\ J\bigl(t_0,t_F,x(t_0),x(t_F)\bigr)+\int_{t_0}^{t_F}w\bigl(\tau,x(\tau),u(\tau)\bigr)\,d\tau\quad\text{s.t.}\ \dot x=f(t,x,u),\ h(t,x,u)\le 0
+$$
+
+用一句话说：选择起止时刻、状态轨迹和控制轨迹，使末端代价加上累积的运行代价尽量小，同时服从动力学和路径限制。J是边界项（迈耶项），w是被积函数（拉格朗日项），f是动力学，h是路径约束。Kelly的完整表述还包括边界约束、状态与控制的上下界，以及初末时刻和初末状态的界。[问题(1.1)—(1.9)][kel]
+
+Rawlings、Mayne和Diehl把连续时间最优控制的数值方法分为三类。基于哈密顿—雅可比—贝尔曼方程的方法只在状态维数很小（比如少于五维）或无约束线性二次问题上实用。<strong>间接法</strong>“先优化、后离散”：推导最优性条件，再求解得到的两点边值问题。<strong>直接法</strong>“先离散、后优化”，是MPC中用得最广的一类。[三类方法][rmd] Kelly补充说，间接法往往更精确、误差估计更可靠，但收敛域更小，需要猜测伴随变量，并且要解析推导最优性条件；常见策略是先用直接法求解，再用结果初始化间接法。[直接法与间接法][kel]
+
+直接法把问题转化为有限维非线性规划（NLP），这一转化称为转录。若所有约束都是线性的、目标是线性或二次的，结果就是LP或QP，求解容易得多。[转录][kel] 该规划的KKT条件就是[约束优化](/zh/wiki/constrained-optimization/)与[KKT条件](/zh/wiki/kkt/)中的那些；NLP求解器使用SQP或内点迭代等牛顿型步骤，其基础是[牛顿法](/zh/wiki/newton-method/)。
+
+<strong>线性系统。</strong>对x[n+1] = Ax[n] + Bu[n]，<strong>直接转录法</strong>把x[·]和u[·]都作为决策变量，把动力学作为线性等式约束。若不等式约束线性、目标线性或二次，问题就是凸的LP或QP，可以在大规模上求到全局最优；Tedrake指出，这类问题如今常在高频反馈中在线求解。[直接转录][ted] <strong>直接打靶法</strong>通过前向仿真消去状态，
+
+$$
+x[n]=A^n x[0]+\sum_{k=0}^{n-1}A^{\,n-1-k}Bu[k]
+$$
+
+问题仍是凸的，决策变量和约束更少。用一句话说：每个状态都由初始状态和它之前的输入决定。[直接打靶][ted] Tedrake给出仍偏向转录的三个理由。打靶涉及大n的Aⁿ，他把这比作“尾巴摇狗”，并说这反映的是问题本身的性质，不只是写法的问题。状态是变量时，状态约束更容易写。约束求值可以并行。转录还得到带状稀疏结构，正是黎卡提递推所利用的结构。[计算上的考虑][ted]
+
+<h2 id="methods">打靶、多重打靶与配点</h2>
+
+本节比较把问题变成有限维优化的几种主要做法。<strong>直接单重打靶法</strong>把控制参数化（常取N个区间上的分段常数）。它通过数值仿真得到状态，只对控制参数（可能再加初始状态）做优化。它是完全序贯的方法，其NLP通常是稠密的。[单重打靶][rmd] Kelly指出，打靶得到小而稠密的NLP，难以处理路径约束（因为中间状态不是变量），变量与约束之间的关系高度非线性。[打靶][kel]
+
+<strong>直接多重打靶法</strong>还把各区间端点的状态s_i作为变量，用连续性约束把区间连起来，
+
+$$
+s_{i+1}=\tilde x_i\bigl(t_{i+1};s_i,q_i\bigr),\qquad i=0,\dots,N-1
+$$
+
+用一句话说：每个区间仿真的终点必须与下一个区间的起点一致。其中x̃_i是第i个区间上从状态s_i出发、控制参数为q_i的仿真轨迹。它有(N + 1)n + Nm个变量而不是n + Nm个，但两个问题等价。各段积分互相解耦，可以并行；状态猜测可以用来初始化求解器；对非线性和不稳定系统，牛顿型迭代往往收敛更快。[多重打靶][rmd] Kelly说多重打靶往往比单重打靶稳健得多。[多重打靶][kel] Rawlings、Mayne和Diehl的经验法则是：求解器无法利用稀疏性且系统稳定时，序贯法更合适；对不稳定非线性系统、有状态约束的问题以及需要隐式仿真的系统，联立法更合适。[经验法则][rmd]
+
+<strong>直接配点法</strong>用配点（节点）上的值表示状态和控制，并通过相邻节点之间的求积公式施加动力学。<strong>梯形配点法</strong>使用
+
+$$
+x_{k+1}-x_k=\tfrac12 h_k\,(f_k+f_{k+1}),\qquad \int_{t_0}^{t_F}w\,d\tau\approx\sum_{k=0}^{N-1}\tfrac12 h_k\,(w_k+w_{k+1})
+$$
+
+用一句话说：一段上的状态变化等于段长乘以两端斜率的平均值，代价积分也用同样方式近似。其中h_k是段长，f_k是节点k处的动力学。约束施加在节点上；求解后，控制按线性样条插值，状态按二次样条插值。[梯形配点][kel] <strong>埃尔米特—辛普森配点法</strong>使用辛普森公式和中点状态：
+
+$$
+x_{k+1}-x_k=\tfrac16 h_k\,(f_k+4f_{k+\frac12}+f_{k+1}),\qquad x_{k+\frac12}=\tfrac12(x_k+x_{k+1})+\tfrac{h_k}{8}(f_k-f_{k+1})
+$$
+
+用一句话说：状态变化用段首、段中、段尾斜率的加权平均计算，段中算四次，中点状态来自三次曲线拟合。埃尔米特—辛普森比梯形配点精度更高，状态是一阶导数连续的三次埃尔米特样条，可以写成“压缩形式”（如上消去中点状态）或“分离形式”（中点作为变量）。[埃尔米特—辛普森][kel] Tedrake描述的直接配点法（引用Hargraves与Paris 1987）采用线性控制和三次状态样条，决策变量只有节点值，动力学施加在各段中点；这给出三阶精度的积分，每段实际上只需两次动力学求值。[直接配点][ted] 这一描述与Kelly命名下的埃尔米特—辛普森格式相符；这个对应是我们自己的判断，1987年的论文没有读过。
+
+Rawlings、Mayne和Diehl把直接配点看作以等式约束形式施加的隐式龙格—库塔方法，通常阶数较低（二或三级），N较大（例如100或1000），得到规模大但稀疏的NLP，利用稀疏性时非常高效。伪谱法则在单一区间上用高阶多项式，对光滑轨迹精度更高，但失去稀疏性。[配点与伪谱][rmd] 正交配点把配点放在正交多项式（切比雪夫或勒让德）的根上，对足够光滑的函数，可以随多项式阶数指数收敛。[正交配点][kel]
+
+<strong>梯度与iLQR。</strong>对没有状态约束的直接打靶，代价对全部输入的梯度只需一次前向仿真和一次反向伴随递推：
+
+$$
+\lambda[n-1]=\frac{\partial \ell}{\partial x[n]}^{\!\top}+\frac{\partial f}{\partial x[n]}^{\!\top}\lambda[n],\qquad \frac{\partial J}{\partial u[n]}=\frac{\partial \ell}{\partial u[n]}+\lambda[n]^\top\frac{\partial f}{\partial u[n]}
+$$
+
+用一句话说：λ把代价的敏感度一步一步往回传，每个输入的梯度由它的直接代价和这一敏感度合成。Tedrake指出，这正是[反向传播](/zh/wiki/backpropagation/)，即反向模式[自动微分](/zh/wiki/automatic-differentiation/)。[伴随梯度][ted] 迭代LQR在当前轨迹附近线性化动力学、二次化代价，反向求解时变LQR问题，再正向仿真，如此反复。它借助黎卡提解只能处理无约束问题，因此约束通常以惩罚项或增广拉格朗日的形式加入。微分动态规划（DDP）的不同在于使用动力学的二阶模型。[iLQR与DDP][ted] Kelly认为DDP与直接打靶相似，因为它同样先正向仿真系统再做优化。[DDP][kel] Tedrake还指出，交叉熵方法和模型预测路径积分控制等无梯度方法在基于模型的强化学习中很流行，主要因为它们在GPU上可以轻易并行，并对局部极小有一定稳健性。[零阶优化][ted]
+
+<h2 id="practice">决定求解器成败的因素</h2>
+
+本节列出最常决定求解器能否给出可用答案的实际问题。<strong>初始猜测与局部极小。</strong>NLP求解器需要初始猜测，并且只返回局部最优解。简单的猜测，例如状态空间中从起点到终点的直线，常常就能奏效；更难的问题可以通过一串简化问题来求解，每个问题为下一个提供热启动。[初始化][kel] Tedrake补充了三点。求解器报告“不可行”与陷入局部极小无法区分。打靶只接受u(·)的猜测，而转录和配点还接受x(·)的猜测。对Acrobot和车摆的起摆问题，状态的直线猜测就够了，而且是必需的。[实践中求得好解][ted] 有些约束本质上是非凸的，例如决定从障碍物左边还是右边绕过。[非凸约束][ted]
+
+<strong>一致的函数。</strong>SNOPT、IPOPT和FMINCON等求解器要求函数光滑、确定、无分支。abs、min、max、变步长积分器、迭代次数可变的迭代求根以及线性查表都会破坏这一点；办法是引入松弛变量、做平滑、用定步长积分器和固定迭代次数。[一致函数][kel]
+
+<strong>非唯一与不光滑的最优解。</strong>最优解不唯一（常伴有奇异弧）会妨碍收敛；加一个小的正则项，例如控制平方的积分，可使解唯一。不连续的最优控制（如砰砰控制）难以用多项式样条表示；办法是网格细化、平滑或多阶段表述。[奇异弧与砰砰控制][kel] 步行机器人等混杂系统使用多阶段或穿越接触（through-contact）表述。[多阶段][kel]
+
+<strong>检查答案。</strong>配点约束相当于隐式龙格—库塔积分，所以解的精度取决于网格。Kelly的误差检查沿插值后的解计算动力学残差ε(t) = ẋ(t) − f(t, x(t), u(t))：它在配点处为零，在配点之间不为零，每段上的积分用来指导网格细化（hp自适应网格在误差大的地方用更细的段或更高的阶重新求解）。[网格细化与误差][kel]
+
+<strong>选哪种方法。</strong>Kelly的指引是：打靶适合动力学要求精确、控制简单的问题，例如偶尔点火的航天器；多重打靶一般优于单重打靶；配点适合动力学与控制需要相近精度、控制结构未知的问题，例如机器人关节力矩。没有唯一最好的方法。[哪种方法最好][kel]
+
+<h2 id="implementation">块移动与不稳定对象</h2>
+
+本节在两个小问题上检验上文的说法。下面的程序是原创、合成、确定性的。第1部分求解Kelly的块移动问题：单位质量，ẍ = u，从x = 0处静止出发，一秒后在x = 1处静止，使u²的积分最小。它的解析解为
+
+$$
+\min\int_0^1u^2\,dt\ \ \text{s.t.}\ \dot x=\nu,\ \dot\nu=u,\ x(0)=\nu(0)=\nu(1)=0,\ x(1)=1;\qquad x^*(t)=3t^2-2t^3,\ u^*(t)=6-12t,\ J^*=12
+$$
+
+用一句话说：用最小的力平方，在一秒内把物块从0处静止移到1处静止；最优力从6线性降到−6。[块移动(2.1)—(2.4)][kel] 代价J* = ∫(6 − 12t)² dt = 36 − 72 + 48 = 12是我们自己的计算。由于约束线性、目标二次，每种转录都是等式约束QP，通过其KKT线性方程组精确求解。程序比较单重打靶（分段常数u，精确积分）、梯形配点，以及带独立中点控制的压缩形式埃尔米特—辛普森配点。然后把每个梯形配点控制做线性插值，用步长与节点对齐的RK4积分器在精确动力学上回放；对分段线性控制，这样的积分是精确的。
+
+第2部分取不稳定对象ẍ = 25x + u（开环特征值±5），在时域T上用零阶保持精确离散为N = 50个区间，对终端状态约束的最小能量问题构造两次KKT矩阵：一次用打靶（只有输入），一次用直接转录法（状态和输入）。程序打印打靶映射的最大元素以及两个条件数。
+
+程序开头在导入numpy之前设置`OPENBLAS_NUM_THREADS=1`（若尚未设置）；这只限制BLAS线程数，让这些小规模求解更快，不改变方法，也不改变打印结果。
+
+```python
+import os
+
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # small matrices: avoid thread overhead
+import numpy as np
+
+# Synthetic, deterministic illustration of direct trajectory optimization.
+# Block move: x'' = u, x(0)=0, v(0)=0, x(1)=1, v(1)=0, minimise integral u^2.
+# Known optimum: x*(t) = 3t^2 - 2t^3, u*(t) = 6 - 12t, cost 12.
+
+
+def kkt(Hq, Aeq):
+    p = Aeq.shape[0]
+    return np.block([[Hq, Aeq.T], [Aeq, np.zeros((p, p))]])
+
+
+def eq_qp(Hq, Aeq, beq):
+    # Solve min 0.5 z'Hz s.t. Aeq z = beq through its KKT system.
+    n = Hq.shape[0]
+    sol = np.linalg.solve(kkt(Hq, Aeq), np.concatenate([np.zeros(n), beq]))
+    return sol[:n]
+
+
+def single_shooting(N):
+    # Piecewise-constant u, exact integration; states are not variables.
+    h = 1.0 / N
+    G = np.zeros((2, N))
+    for k in range(N):
+        rest = 1.0 - (k + 1) * h
+        G[0, k] = h * h / 2 + h * rest
+        G[1, k] = h
+    u = eq_qp(2 * h * np.eye(N), G, np.array([1.0, 0.0]))
+    return u, h * np.sum(u * u)
+
+
+def trapezoid(N):
+    # Variables per knot k: x_k, v_k, u_k (index 3k, 3k+1, 3k+2).
+    h = 1.0 / N
+    nz = 3 * (N + 1)
+    Hq = np.zeros((nz, nz))
+    rows, rhs = [], []
+    for k in range(N):
+        i, j = 3 * k, 3 * (k + 1)
+        Hq[i + 2, i + 2] += h
+        Hq[j + 2, j + 2] += h
+        r = np.zeros(nz); r[j] = 1; r[i] = -1; r[i + 1] = -h / 2; r[j + 1] = -h / 2
+        rows.append(r); rhs.append(0.0)
+        r = np.zeros(nz); r[j + 1] = 1; r[i + 1] = -1; r[i + 2] = -h / 2; r[j + 2] = -h / 2
+        rows.append(r); rhs.append(0.0)
+    for idx, val in ((0, 0.0), (1, 0.0), (3 * N, 1.0), (3 * N + 1, 0.0)):
+        r = np.zeros(nz); r[idx] = 1; rows.append(r); rhs.append(val)
+    z = eq_qp(Hq, np.array(rows), np.array(rhs))
+    u = z[2::3]
+    cost = sum(h / 2 * (u[k] ** 2 + u[k + 1] ** 2) for k in range(N))
+    return u, cost
+
+
+def hermite_simpson(N):
+    # Knot variables x_k, v_k, u_k plus a midpoint control m_k per segment.
+    h = 1.0 / N
+    nk = 3 * (N + 1)
+    nz = nk + N
+    Hq = np.zeros((nz, nz))
+    rows, rhs = [], []
+    for k in range(N):
+        i, j, c = 3 * k, 3 * (k + 1), nk + k
+        Hq[i + 2, i + 2] += h / 3
+        Hq[j + 2, j + 2] += h / 3
+        Hq[c, c] += 4 * h / 3
+        # v_mid = (v_k + v_k1)/2 + h/8 (u_k - u_k1)
+        vm = np.zeros(nz)
+        vm[i + 1] = 0.5; vm[j + 1] = 0.5; vm[i + 2] = h / 8; vm[j + 2] = -h / 8
+        r = -h / 6 * (4 * vm)
+        r[j] += 1; r[i] -= 1; r[i + 1] -= h / 6; r[j + 1] -= h / 6
+        rows.append(r); rhs.append(0.0)
+        r = np.zeros(nz)
+        r[j + 1] = 1; r[i + 1] = -1; r[i + 2] = -h / 6; r[c] = -4 * h / 6; r[j + 2] = -h / 6
+        rows.append(r); rhs.append(0.0)
+    for idx, val in ((0, 0.0), (1, 0.0), (3 * N, 1.0), (3 * N + 1, 0.0)):
+        r = np.zeros(nz); r[idx] = 1; rows.append(r); rhs.append(val)
+    z = eq_qp(Hq, np.array(rows), np.array(rhs))
+    u, m = z[2:nk:3], z[nk:]
+    cost = sum(h / 6 * (u[k] ** 2 + 4 * m[k] ** 2 + u[k + 1] ** 2) for k in range(N))
+    return u, m, cost
+
+
+def replay(control, steps=320):
+    # RK4 on the true dynamics; steps align with every knot grid used here,
+    # so a piecewise-linear control is integrated exactly.
+    dt = 1.0 / steps
+    s = np.array([0.0, 0.0])
+    f = lambda t, s: np.array([s[1], control(t)])
+    for n in range(steps):
+        t = n * dt
+        k1 = f(t, s)
+        k2 = f(t + dt / 2, s + dt / 2 * k1)
+        k3 = f(t + dt / 2, s + dt / 2 * k2)
+        k4 = f(t + dt, s + dt * k3)
+        s = s + dt / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+    return s
+
+
+print("Part 1: block move, optimal cost 12")
+for N in (4, 8, 16, 32):
+    t = np.linspace(0, 1, N + 1)
+    us, Js = single_shooting(N)
+    ut, Jt = trapezoid(N)
+    uh, mh, Jh = hermite_simpson(N)
+    err_t = np.abs(ut - (6 - 12 * t)).max()
+    err_h = np.abs(uh - (6 - 12 * t)).max()
+    end_t = replay(lambda s: np.interp(s, t, ut))
+    print(f"  N={N:2d}  shooting J={Js:.4f}  trapezoid J={Jt:.4f} (max|u-u*|={err_t:.1e},"
+          f" replay x(1)={end_t[0]:.5f})  Hermite-Simpson J={Jh:.6f} (max|u-u*|<1e-12: {err_h < 1e-12})")
+
+print()
+print("Part 2: unstable plant x'' = 25 x + u, N = 50 intervals, KKT conditioning")
+a = 5.0
+for T in (1.0, 2.0, 3.0, 4.0):
+    N = 50
+    h = T / N
+    Ac = np.array([[0.0, 1.0], [a * a, 0.0]])
+    w, V = np.linalg.eig(Ac)
+    Ad = (V @ np.diag(np.exp(w * h)) @ np.linalg.inv(V)).real
+    Bd = np.linalg.solve(Ac, (Ad - np.eye(2)) @ np.array([0.0, 1.0]))
+    # Shooting: terminal state = Ad^N x0 + sum Ad^(N-1-k) Bd u_k.
+    G = np.zeros((2, N))
+    P = np.eye(2)
+    for k in range(N - 1, -1, -1):
+        G[:, k] = P @ Bd
+        P = Ad @ P
+    c_shoot = np.linalg.cond(kkt(2 * h * np.eye(N), G))
+    # Transcription: states and inputs are variables, dynamics are constraints.
+    nz = 2 * (N + 1) + N
+    Hq = np.zeros((nz, nz))
+    Hq[2 * (N + 1):, 2 * (N + 1):] = 2 * h * np.eye(N)
+    rows = []
+    for k in range(N):
+        r = np.zeros((2, nz))
+        r[:, 2 * (k + 1):2 * (k + 2)] = np.eye(2)
+        r[:, 2 * k:2 * k + 2] = -Ad
+        r[:, 2 * (N + 1) + k] = -Bd
+        rows.append(r)
+    E = np.zeros((4, nz)); E[0, 0] = 1; E[1, 1] = 1; E[2, 2 * N] = 1; E[3, 2 * N + 1] = 1
+    Aeq = np.vstack(rows + [E])
+    c_tran = np.linalg.cond(kkt(Hq, Aeq))
+    print(f"  T={T:.0f}s  max|entry of shooting map|={np.abs(G).max():.2e}"
+          f"  cond(KKT) shooting={c_shoot:.2e}  transcription={c_tran:.2e}")
+```
+
+<details>
+<summary>记录的输出</summary>
+
+```text
+Part 1: block move, optimal cost 12
+  N= 4  shooting J=12.8000  trapezoid J=15.0588 (max|u-u*|=7.6e-01, replay x(1)=1.05882)  Hermite-Simpson J=12.000000 (max|u-u*|<1e-12: True)
+  N= 8  shooting J=12.1905  trapezoid J=12.7205 (max|u-u*|=4.3e-01, replay x(1)=1.01449)  Hermite-Simpson J=12.000000 (max|u-u*|<1e-12: True)
+  N=16  shooting J=12.0471  trapezoid J=12.1814 (max|u-u*|=2.9e-01, replay x(1)=1.00372)  Hermite-Simpson J=12.000000 (max|u-u*|<1e-12: True)
+  N=32  shooting J=12.0117  trapezoid J=12.0460 (max|u-u*|=1.7e-01, replay x(1)=1.00095)  Hermite-Simpson J=12.000000 (max|u-u*|<1e-12: True)
+
+Part 2: unstable plant x'' = 25 x + u, N = 50 intervals, KKT conditioning
+  T=1s  max|entry of shooting map|=1.41e+00  cond(KKT) shooting=1.86e+03  transcription=8.31e+03
+  T=2s  max|entry of shooting map|=3.99e+02  cond(KKT) shooting=3.79e+05  transcription=5.50e+03
+  T=3s  max|entry of shooting map|=8.47e+04  cond(KKT) shooting=6.84e+07  transcription=5.02e+03
+  T=4s  max|entry of shooting map|=1.60e+07  cond(KKT) shooting=1.17e+10  transcription=5.02e+03
+```
+
+</details>
+
+<strong>收敛。</strong>三种转录都趋近最优值12。单重打靶在N = 4、8、16、32时给出12.8000、12.1905、12.0471和12.0117；这些值等于12N²/(N² − 1)，这是从打印数字中看出的规律，不是来源中的说法。梯形配点给出15.0588、12.7205、12.1814和12.0460。两者的误差在步长每减半时大约缩小为四分之一。梯形配点控制在节点上的最大误差7.6e-01、4.3e-01、2.9e-01和1.7e-01下降得更慢，因为最大误差出现在两端节点或其相邻节点上，而两端落后于内部。
+
+<strong>动力学只在节点上成立。</strong>把梯形配点控制在精确动力学上回放，N = 4时落在x(1) = 1.05882，随后依次为1.01449、1.00372和1.00095，而不是1。配点轨迹在配点处满足动力学，配点之间则不满足；这正是Kelly的残差检查所度量的，也是优化出的轨迹开环回放会漂移的原因。
+
+<strong>埃尔米特—辛普森在这里精确，原因很特殊。</strong>埃尔米特—辛普森在每个N下都打印J = 12.000000，节点控制与u*之差小于10⁻¹²。这不能证明埃尔米特—辛普森没有离散误差。真实最优解的控制是线性的、状态是三次的，而埃尔米特—辛普森的二次控制、三次状态样条和辛普森公式恰好能精确表示它们。对一般非线性动力学，该方法有离散误差，残差检查和网格细化仍然必要。
+
+<strong>条件数。</strong>
+
+| T | 打靶映射最大元素 | cond(KKT)，打靶 | cond(KKT)，转录 |
+|---|---:|---:|---:|
+| 1 s | 1.41e+00 | 1.86e+03 | 8.31e+03 |
+| 2 s | 3.99e+02 | 3.79e+05 | 5.50e+03 |
+| 3 s | 8.47e+04 | 6.84e+07 | 5.02e+03 |
+| 4 s | 1.60e+07 | 1.17e+10 | 5.02e+03 |
+
+末状态对早期输入的敏感度按e^(5T)增长，打靶KKT矩阵的条件数随之从1.86e+03升到1.17e+10。转录则保持在5.02e+03到8.31e+03之间，因为每个约束只连接相邻时间步。不过在T = 1 s时，打靶反而是条件更好的写法，所以这一优势并不普遍；它在不稳定对象的时域变长时才显现，与上面的经验法则一致。这些是玩具问题的未缩放KKT矩阵；实际求解器会缩放变量并利用结构，因此表格显示的是敏感度趋势，不是求解器基准。
+
+<h2 id="limitations">只回答一个问题的开环答案</h2>
+
+本节说明为什么优化出的轨迹还不是控制器，以及这些例子没有展示什么。轨迹优化器回答的是一个问题：在一个模型下、从一个初始状态出发的最佳运动。开环回放时，轨迹可能偏离计划。优化用的积分比仿真器或真实系统粗，求解器通常也只把动力学约束满足到某个容差（例如10⁻⁶）。Tedrake建议设计一个把系统拉回轨迹的反馈控制器，例如沿轨迹线性化后的时变LQR，或MPC。[轨迹反馈][ted] 第1部分的回放在完全没有模型误差的情况下就显示了同样的效应。
+
+对非线性动力学，NLP是非凸的。求解器可能返回局部极小，可能在解存在时报告不可行，也可能因缺少好的初始猜测而失败；没有全局最优性的证书。带路径约束的问题比不带的难得多。[路径约束][kel]
+
+两个例子都是线性的，所以它们的转录都是一次线性求解就能精确解出的QP；它们展示的是离散误差和条件数，而不是NLP求解器在非线性机器人上的表现。埃尔米特—辛普森的结果只对多项式最优解成立，条件数只是未缩放的趋势。Kelly的教程读的是作者2017年的PDF；没有查阅排版后的SIAM Review版本，因此这里不给出卷号和页码。
+
+<h2 id="exercises">习题</h2>
+
+这些习题分别考查理解、手算、反例、证据评判和设计选择。
+
+1. 为什么轨迹优化的结果称为开环的？在机器人上运行之前必须加上什么？
+
+   <strong>答案：</strong>它是从一个初始状态算出的单一时间索引的u(t)及其x(t)。模型误差、扰动、粗糙的积分和求解器容差都会让真实状态漂移；即使没有模型误差，第1部分中N = 4的梯形配点回放也停在x(1) = 1.05882。需要反馈：围绕轨迹的时变LQR，或在MPC循环中重新求解（`lqr`、`model-predictive-control`）。
+
+2. 块移动问题取N = 2（h = 0.5）。(a) 用梯形配点求x₁、ν₁、各控制值与离散代价。(b) 用分段常数u的单重打靶求控制值与代价。
+
+   <strong>答案：</strong>(a) 位置约束：x₁ − 0 = 0.25(0 + ν₁)，1 − x₁ = 0.25(ν₁ + 0)，所以x₁ = 0.5，ν₁ = 2。速度约束：2 = 0.25(u₀ + u₁)，−2 = 0.25(u₁ + u₂)，所以u₀ = 8 − u₁，u₂ = −8 − u₁。代价0.25(u₀² + u₁²) + 0.25(u₁² + u₂²) = 0.25(128 + 4u₁²)在u₁ = 0时最小：u = (8, 0, −8)，J = 32，对照解析值12和u* = (6, 0, −6)。(b) 末速度0.5(u₀ + u₁) = 0给出u₁ = −u₀；末位置0.375u₀ + 0.125u₁ = 0.25u₀ = 1给出u₀ = 4，J = 0.5(16 + 16) = 16。如第1部分所示，两者都随N增大趋于12。
+
+3. (a) 证明块移动问题的梯形配点在N = 1时不可行。(b) “埃尔米特—辛普森在N = 4时恰好得到J = 12，所以它没有离散误差。”错在哪里？
+
+   <strong>答案：</strong>(a) 只有一段时，x₁ − x₀ = ½·1·(ν₀ + ν₁) = 0，因为两端速度都固定为零，而边界条件要求x₁ − x₀ = 1；约束互相矛盾，KKT矩阵奇异。(b) 精确性来自最优解是三次状态加线性控制，埃尔米特—辛普森恰好能精确表示。对一般非线性动力学它有离散误差，必须检查动力学残差ε(t)并细化网格。
+
+4. 有人只在T = 1 s比较各写法的条件数，得出“打靶比转录条件更好”的结论。评判这一证据。
+
+   <strong>答案：</strong>T = 1 s时数字确实偏向打靶（1.86e+03对8.31e+03）。但对这个不稳定对象，打靶的条件数在T = 4 s时升到1.17e+10，而转录保持在5.02e+03。结论取决于时域和稳定性。一个玩具对象和未缩放的KKT矩阵，作为求解器一般行为的证据很弱。
+
+5. 为一个不稳定的欠驱动机器人规划起摆运动，有关节限位和一个障碍物，模型尚可。你会选哪种转录，还要做什么？
+
+   <strong>答案：</strong>优先选联立法，即直接配点或多重打靶，因为系统不稳定且有状态约束。提供状态的直线猜测，把所有模型函数做平滑，并预期会有局部极小和非凸的障碍约束，所以多试几种初始化。求解后检查动力学残差并细化网格，再用时变LQR或MPC镇定轨迹。单重打靶适合光滑、稳定、控制简单的系统。
+
+<h2 id="research">延伸阅读</h2>
+
+本节指出三份可供深入阅读的来源。Kelly的教程是梯形与埃尔米特—辛普森配点的实用、自成一体的入门，包含初始化、网格细化、调试和方法选择等章节。[Kelly教程][kel] Tedrake的章节涵盖线性系统的凸表述、非凸直接法、梯度、iLQR，以及执行轨迹所需的反馈。[欠驱动机器人学][ted] Rawlings、Mayne和Diehl的第8章从MPC的角度讨论数值最优控制：单重与多重打靶、配点、压缩和在线算法。[数值最优控制][rmd]
+
+相关主题：`optimal-control`讲庞特里亚金原理及间接法背后的连续时间条件，`lqr`讲轨迹镇定和iLQR的内层步骤，`model-predictive-control`讲在循环中重新求解，[微分方程](/zh/wiki/differential-equations/)讲数值积分，[递归与动态规划](/zh/wiki/recursion-dynamic-programming/)和[价值迭代](/zh/wiki/value-iteration/)是基于策略的替代方案，[机器人动力学](/zh/wiki/robot-dynamics/)提供机器人的动力学f(x, u)，`rrt`等基于采样的规划器是几何的、全局的另一条路，`locomotion`涉及多阶段和接触丰富的问题，[基于模型的强化学习](/zh/wiki/model-based-rl/)涉及用学习到的模型做规划。
+
+[kel]: https://www.matthewpeterkelly.com/research/MatthewKelly_IntroTrajectoryOptimization_SIAM_Review_2017.pdf
+[ted]: https://github.com/RussTedrake/underactuated/blob/1e1402ff50ca9de7bebaf6849a59114085393d2b/book/trajopt.html
+[rmd]: https://sites.engineering.ucsb.edu/~jbraw/mpc/MPC-book-2nd-edition-5th-printing.pdf

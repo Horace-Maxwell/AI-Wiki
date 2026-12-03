@@ -36,3 +36,10 @@ Do not write `en.mdx` or `zh.mdx`. Reply briefly: topics done, sources (id + wha
 
 ## Python environment (batch 016)
 Run every example with the pinned interpreter `/private/tmp/claude-501/-Users-horacedong-Desktop-Github/7f85e552-8489-4a34-a544-f902fa3031c1/scratchpad/np126/bin/python` (numpy 1.26.4, as CI pins in requirements-examples.txt). The system python has numpy 2.x, which can print different digits.
+
+## The user's own notes (permission given 2026-12-03)
+The user allowed using their Obsidian notes after desensitizing. Relevant sets for this batch:
+- `~/Documents/Obsidian Vault ABCDE/Computer Science/06 Graphics, Robotics and Interaction/Robotics Complete Notes/` (42 notes: estimation, filters, localization, SLAM, planning, grasping, locomotion, robot learning)
+- `~/Documents/Obsidian Vault ABCDE/Computer Science/04 Machine Learning and AI/Causal Inference Complete Notes/`
+- build kits with source lists: `~/Documents/Obsidian Vault ABCDE/.claude/robotics-notes-kit/README.md`, `.claude/causal-notes-kit/`
+Use them only for orientation: structure, which sources exist, example ideas, pitfalls. They are NOT citable sources and not evidence: every factual claim in facts.md still needs a published source you fetched and read yourself, with locators. Do not copy note text; write original material. Never carry personal content (names of people, courses, private details, file paths) into the repo. Record in data.json authorNotes which vault notes you consulted, by title only.
