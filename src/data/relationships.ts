@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "collider-bias": ["causal-graphs", "confounding", "independence"],
+  "confounding": ["correlation-causation", "causal-graphs", "conditional-probability"],
+  "correlation-causation": ["covariance-correlation", "conditional-probability", "causal-inference"],
+  "causal-inference": ["conditional-probability", "independence"],
   "robot-safety": ["safe-rl", "optimal-control", "constrained-optimization", "robotics-overview"],
   "human-robot-interaction": ["robotics-overview", "bayes-theorem", "trajectory-optimization"],
   "embodied-evaluation": ["rl-evaluation", "confidence-intervals", "sim-to-real", "robotics-overview"],
@@ -852,6 +856,25 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["collider-bias", "sampling-bias"],
+  ["collider-bias", "bayesian-networks"],
+  ["collider-bias", "correlation-causation"],
+  ["collider-bias", "inverse-probability-weighting"],
+  ["collider-bias", "randomized-experiments"],
+  ["confounding", "randomized-experiments"],
+  ["confounding", "propensity-scores"],
+  ["confounding", "instrumental-variables"],
+  ["confounding", "difference-in-differences"],
+  ["confounding", "linear-regression"],
+  ["confounding", "causal-inference"],
+  ["correlation-causation", "covariance-correlation"],
+  ["correlation-causation", "sampling-bias"],
+  ["correlation-causation", "hypothesis-testing"],
+  ["correlation-causation", "randomized-experiments"],
+  ["causal-inference", "randomized-experiments"],
+  ["causal-inference", "potential-outcomes"],
+  ["causal-inference", "sampling-bias"],
+  ["causal-inference", "bayes-theorem"],
   ["robot-safety", "model-predictive-control"],
   ["robot-safety", "kkt"],
   ["robot-safety", "sim-to-real"],
