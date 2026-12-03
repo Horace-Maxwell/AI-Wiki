@@ -16,7 +16,7 @@
 [![Languages](https://img.shields.io/badge/languages-中文%20%7C%20English-1d5cff?style=for-the-badge)](#能得到什么)
 [![Topics](https://img.shields.io/badge/topics-750%20%2F%201000-0f172a?style=for-the-badge)](docs/coverage.json)
 
-[在线阅读](https://ai-wiki.pages.dev) · [能得到什么](#能得到什么) · [快速开始](#快速开始) · [怎么检查](#每篇文章怎么检查) · [路线图](#路线图) · [常见问题](#常见问题)
+[在线阅读](https://ai-wiki.horace-maxwell-dong.workers.dev) · [能得到什么](#能得到什么) · [快速开始](#快速开始) · [怎么检查](#每篇文章怎么检查) · [路线图](#路线图) · [常见问题](#常见问题)
 
 </div>
 

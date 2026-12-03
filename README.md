@@ -16,7 +16,7 @@
 [![Languages](https://img.shields.io/badge/languages-中文%20%7C%20English-1d5cff?style=for-the-badge)](#what-you-get)
 [![Topics](https://img.shields.io/badge/topics-750%20%2F%201000-0f172a?style=for-the-badge)](docs/coverage.json)
 
-[Read online](https://ai-wiki.pages.dev) · [What you get](#what-you-get) · [Quick start](#quick-start) · [How it is checked](#how-every-article-is-checked) · [Roadmap](#roadmap) · [FAQ](#faq)
+[Read online](https://ai-wiki.horace-maxwell-dong.workers.dev) · [What you get](#what-you-get) · [Quick start](#quick-start) · [How it is checked](#how-every-article-is-checked) · [Roadmap](#roadmap) · [FAQ](#faq)
 
 </div>
 
