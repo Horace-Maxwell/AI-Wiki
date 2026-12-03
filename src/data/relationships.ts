@@ -2,6 +2,10 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "causal-graphs": ["bayesian-networks", "independence", "causal-inference"],
+  "structural-causal-models": ["causal-inference", "conditional-probability", "linear-regression"],
+  "frontdoor-adjustment": ["backdoor-adjustment", "structural-causal-models"],
+  "backdoor-adjustment": ["confounding", "collider-bias", "causal-graphs", "structural-causal-models"],
   "collider-bias": ["causal-graphs", "confounding", "independence"],
   "confounding": ["correlation-causation", "causal-graphs", "conditional-probability"],
   "correlation-causation": ["covariance-correlation", "conditional-probability", "causal-inference"],
@@ -856,6 +860,28 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["causal-graphs", "bayesian-networks"],
+  ["causal-graphs", "structural-causal-models"],
+  ["causal-graphs", "markov-random-fields"],
+  ["causal-graphs", "causal-discovery"],
+  ["causal-graphs", "correlation-causation"],
+  ["structural-causal-models", "causal-inference"],
+  ["structural-causal-models", "counterfactuals"],
+  ["structural-causal-models", "do-calculus"],
+  ["structural-causal-models", "bayesian-networks"],
+  ["structural-causal-models", "pearl"],
+  ["structural-causal-models", "disentanglement"],
+  ["frontdoor-adjustment", "do-calculus"],
+  ["frontdoor-adjustment", "instrumental-variables"],
+  ["frontdoor-adjustment", "pearl"],
+  ["frontdoor-adjustment", "confounding"],
+  ["frontdoor-adjustment", "counterfactuals"],
+  ["backdoor-adjustment", "propensity-scores"],
+  ["backdoor-adjustment", "inverse-probability-weighting"],
+  ["backdoor-adjustment", "do-calculus"],
+  ["backdoor-adjustment", "potential-outcomes"],
+  ["backdoor-adjustment", "pearl"],
+  ["backdoor-adjustment", "linear-regression"],
   ["collider-bias", "sampling-bias"],
   ["collider-bias", "bayesian-networks"],
   ["collider-bias", "correlation-causation"],
