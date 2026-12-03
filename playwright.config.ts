@@ -8,7 +8,8 @@ export default defineConfig({
   testDir: './tests/e2e',
   fullyParallel: true,
   workers: 2,
-  timeout: 30000,
+  // Article tests take 20–26 s on GitHub's Linux runners, close to 30 s; allow more time there only.
+  timeout: process.env.CI ? 90000 : 30000,
   outputDir: '/tmp/ai-wiki-playwright-results',
   reporter: 'list',
   use: {
