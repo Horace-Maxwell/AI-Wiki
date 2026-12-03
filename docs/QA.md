@@ -1935,3 +1935,7 @@ Browser plugin not available，使用仓库 Playwright/已安装 Chrome；复用
 ## 2026-09-08：010t 远端浮点比较失败与修正
 
 14c3fe7/CI34195281809实际completed/failure：1736项经典/ML检查中两处新输出字典逐位比较失败，其他同输出的1e−12容差图示检查通过；Prolog成功。仅改两处调用，复用既有rel_tol=abs_tol=1e−12比较；键/长度/整数仍严格，正文显示输出与历史记录仍精确对应。原测试与失败日志存editorial/corrections/010t-output-tolerances，十二冻结、模型、正文、输出、图片与审校不变。新增2项容差边界回归；34+30+2局部通过，原失败范围1738项本地6.737秒通过。原出版验证快照不刷新，新CI待精确提交核实。
+
+## 数值输出的平台差异（2026-12-02）
+
+文章中的程序输出和计算插图是在 macOS arm64、Python 3.12、NumPy 1.26.4（Apple Accelerate）上记录的。在 Linux/OpenBLAS 上运行，多数结果只在最后一两位不同；少数迭代示例在第 4—8 位有效数字不同；`hierarchical-rl` 的一个近似平局会取另一分支。CI 的 `numeric` 作业因此在 macOS 上运行这些检查，见 [D011](governance/DECISIONS.md)。
