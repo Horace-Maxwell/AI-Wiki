@@ -83,8 +83,8 @@ export default function LearningDashboard({
       </div>
       <p className="notice">
         {zh
-          ? '记录保存在当前浏览器。已读、测验与项目分别记录；阅读进度不代表专业资格。导入会替换当前记录，可先导出备份。'
-          : 'Progress is stored in this browser. Reading, checks, and projects are tracked separately; reading progress is not a professional credential. Import replaces current progress, so export a backup first.'}
+          ? '记录只保存在当前浏览器里，不会上传到任何服务器，别人看不到。换设备、换浏览器或清除浏览器数据后记录会消失，可以先导出备份，再在新设备上导入。已读、测验与项目分别记录；阅读进度不代表专业资格。导入会替换当前记录。'
+          : 'Progress is saved only in this browser. Nothing is uploaded to any server and no one else can see it. It does not follow you to another device or browser, and clearing browser data removes it, so export a backup and import it where you need it. Reading, checks, and projects are tracked separately; reading progress is not a professional credential. Import replaces current progress.'}
       </p>
       <div className="toolbar">
         <button className="button" onClick={download}>

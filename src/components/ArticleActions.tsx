@@ -26,13 +26,20 @@ export default function ArticleActions({ id, locale }: { id: string; locale: Loc
           : 'Browser storage is unavailable. This change only lasts on this page.',
     );
   }
+  const localOnly = zh
+    ? '只保存在这个浏览器里，不会上传，别人看不到'
+    : 'Saved only in this browser. Nothing is uploaded and no one else can see it.';
   return (
     <>
       <div className="article-actions">
         <button onClick={() => document.getElementById('prerequisites')?.scrollIntoView()}>
           ▱ {zh ? '先修知识' : 'Prerequisites'}
         </button>
-        <button aria-pressed={p.bookmarks.includes(id)} onClick={() => toggle('bookmarks')}>
+        <button
+          aria-pressed={p.bookmarks.includes(id)}
+          title={localOnly}
+          onClick={() => toggle('bookmarks')}
+        >
           <span aria-hidden="true">{p.bookmarks.includes(id) ? '★' : '☆'}</span>{' '}
           {zh
             ? p.bookmarks.includes(id)
@@ -42,7 +49,7 @@ export default function ArticleActions({ id, locale }: { id: string; locale: Loc
               ? 'Bookmarked'
               : 'Bookmark'}
         </button>
-        <button aria-pressed={p.read.includes(id)} onClick={() => toggle('read')}>
+        <button aria-pressed={p.read.includes(id)} title={localOnly} onClick={() => toggle('read')}>
           <span aria-hidden="true">{p.read.includes(id) ? '☑' : '☐'}</span>{' '}
           {zh
             ? p.read.includes(id)
