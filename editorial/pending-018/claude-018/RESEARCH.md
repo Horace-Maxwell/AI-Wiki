@@ -46,3 +46,7 @@ Use them only for orientation: structure, which sources exist, example ideas, pi
 
 ## Thread settings (added during batch 018)
 Do not set `OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS` or similar inside `example.py`. CI and the integration script pin BLAS threads to 1. If an example is slow on your machine, run it as `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 <pinned python> example.py`; the printed output must not depend on the thread count.
+
+## Fetching sources
+
+Fetch sources only by ordinary means. Never spoof a browser user-agent, rotate headers, or otherwise work around a bot check, paywall or refusal. If a site refuses, look for another legitimate copy (author page, arXiv, institutional repository, PMC); if none exists, leave the source unread and make the article claim only what was read.
