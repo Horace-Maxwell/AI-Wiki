@@ -1,0 +1,265 @@
+---
+{"topic": "knowledge-distillation", "locale": "zh", "title": "知识蒸馏：用大模型教小模型", "description": "知识蒸馏训练一个小的学生模型去模仿大的教师模型。本文说明教师的完整概率分布为什么比硬标签教得更多、温度怎样把分布变软、软目标梯度为什么要乘以 T 的平方，以及这一思路怎样推广到隐藏层（FitNets）、整条输出序列（序列级蒸馏）和预训练语言模型（DistilBERT）。", "kind": "concept", "level": "intermediate", "sources": ["distilling-knowledge-2015-v1", "romero-fitnets-2014-scoped-018", "kim-rush-seqkd-2016-scoped-018", "sanh-distilbert-2019-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). The research and the writing were done by one subagent, so facts.md claims were checked against the sources themselves. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1); output matched example.stdout.txt byte for byte, and the python block in both languages is byte-identical to example.py. Re-derived the five display equations, Hinton's high-temperature approximation (Eq. 2 to 4, zero-mean logits) and the hand calculations in exercises 2 and 3. Downloaded the four arXiv PDFs and re-read them as extracted text: Hinton, Vinyals and Dean v1 (abstract, sections 1, 2, 2.1, 3, 4.1 with Table 1, 6 with Table 5, reference 1); FitNets v4 (ICLR 2015 header, 2.2, 2.3 Algorithm 1, 3.1 Table 1, 3.3 Table 4, 4.1); Kim and Rush v4 (2.2 footnote 4, 3.1 to 3.3, Table 1, 5.1 Table 2, 5.2 Table 3); DistilBERT v4 (abstract, 2, 3, Tables 1 to 4, the SQuAD two-step paragraph). Compared zh and en section by section; checked data.json IDs against the catalogue, the reused Hinton row against src/data/sources.ts, aliases against src/data/aliases.json, internal links against published articles, and ran the draft prose lint and MDX compile check. The Gemini edit log for batch 018 has no entries, so no Gemini style edits were applied before the check; the D012 readability pass on the opening sections was done here. Not checked: Bucilua et al. 2006 itself, the FitNets supplementary material, figure values beyond captions and text.", "reviewRecord": "knowledge-distillation"}
+---
+<h2 id="intuition">从教师的犹豫中学习</h2>
+
+知识蒸馏（knowledge distillation）训练一个小模型（学生）去模仿一个大模型（教师）。学生不只学正确标签，还学教师预测出的概率。这些概率带有额外信息，所以这样训练出的小学生，往往比只用标签训练的同一个学生好得多。[§1][hinton]
+
+用一个画面说明这个想法。给分类器看一张轿车照片。标签只说“轿车”。好的教师会说：“很可能是轿车，有一点像卡车，几乎不可能是胡萝卜。”教师的犹豫告诉学生，哪些类别彼此相像。[§1][hinton]
+
+为什么要训练小模型？训练可以很慢，也可以用掉海量计算。可是把模型提供给大量用户时，必须又快又省。所以可以先训练一个笨重的大模型，或者几个模型组成的集成（ensemble），再把它学到的东西蒸馏进一个便于部署的小模型。[§1][hinton]
+
+教师给出的概率叫软目标（soft targets）。独热标签是硬目标：正确类别为1，其他全为0。软目标分布较分散（熵较高）时，在每个样本上提供更多信息，梯度的噪声也更小。这时学生往往能从少得多的数据中学习。[§1][hinton]
+
+本文的程序在合成数据上展示了这种效果。一个只有69个参数的学生，只见过100个带标签的样本。只用标签训练时，测试准确率是54.6%。同时学习教师的软目标后，达到71.8%，几乎追平教师的71.9%。
+
+本文讲带温度的原始方法、T² 因子、从隐藏层蒸馏、整条输出序列的蒸馏，以及 DistilBERT 语言模型。语言模型学生应该用哪个方向的 KL 散度，是[大模型蒸馏](/zh/wiki/llm-distillation/)一文的主题。
+
+<h2 id="theory">温度、软目标与 T² 因子</h2>
+
+本节先定义带温度的 softmax，再搭出蒸馏损失，解释 T² 因子及其高温极限，最后介绍三种推广：提示、序列级蒸馏和 DistilBERT。
+
+### 把教师变软
+
+分类器用 softmax 把原始得分（称为 logits）变成概率。Hinton、Vinyals 和 Dean 给这个 softmax 加了一个温度 $T$。[§2][hinton]
+
+$$q_i=\frac{\exp(z_i/T)}{\sum_j \exp(z_j/T)}$$
+
+用文字说：先把每个 logit $z_i$ 除以 $T$，再做普通的 softmax。$T=1$ 时就是普通 softmax。$T$ 越大，分布越平：小概率变大，大概率变小。（参见 [Softmax](/zh/wiki/softmax/) 和[温度与采样](/zh/wiki/sampling-temperature/)。）
+
+为什么要变软？一个很自信的教师会把几乎全部概率放在一个类别上。其余的可能是：某个错误类别 $10^{-6}$，另一个 $10^{-9}$。这些比值说明了输入像哪些类别。可是这么接近0的数，几乎不影响交叉熵损失。升高温度，就能让它们大到足以起作用。[§1][hinton]
+
+在下面的程序中，教师在 $T=1$ 时的软目标平均把0.733的概率放在最高的类别上，熵为0.716奈特。到 $T=4$ 时，最高类别只有0.375，熵升到1.472奈特。
+
+### 蒸馏损失
+
+最简单的形式是：学生在同样的高温下训练，去匹配教师的软目标。训练结束后，学生在 $T=1$ 下运行。[§2][hinton]
+
+如果有真实标签，Hinton 等人发现，再加一项针对标签的损失效果更好。最终损失是两项的加权平均。硬标签项在 $T=1$ 下计算，而且权重明显较低时效果最好。[§2][hinton] 用我们的记号，以 $\alpha$ 表示软目标项的权重，写成：
+
+$$\mathcal{L}=(1-\alpha)\,\mathrm{CE}\!\left(y,\ \mathrm{softmax}(z)\right)+\alpha\,T^{2}\,\mathrm{CE}\!\left(p^{(T)},\ \mathrm{softmax}(z/T)\right)$$
+
+用文字说：$y$ 是硬标签，$p^{(T)}$ 是教师在温度 $T$ 下的概率，CE 是[交叉熵](/zh/wiki/cross-entropy/)。第一项把学生拉向正确答案，第二项把学生拉向教师的整个分布。
+
+为什么有 $T^2$？温度升高时，软目标项产生的梯度按 $1/T^2$ 缩小。乘上 $T^2$，换一个温度试验时，硬目标和软目标两项的相对分量就大致不变。[§2][hinton]
+
+用于这种训练的输入集合叫迁移集（transfer set）。它可以是原来的训练集，也可以是另外的数据，甚至是没有标签的数据。[§1][hinton]
+
+### 高温下，蒸馏就是匹配 logits
+
+看一个样本。设学生的 logits 为 $z_i$，教师的为 $v_i$，对应的软概率为 $q_i$ 和 $p_i$。软交叉熵对学生某个 logit 的梯度是：[§2.1][hinton]
+
+$$\frac{\partial C}{\partial z_i}=\frac{1}{T}\left(q_i-p_i\right)\approx\frac{1}{N T^{2}}\left(z_i-v_i\right)$$
+
+用文字说：精确的梯度是两个软分布之差再除以 $T$。当 $T$ 比 logits 大得多、而且每个样本的 logits 均值为0时，它约等于两组 logits 之差除以 $NT^2$。这里 $N$ 是类别数。
+
+所以在高温下，蒸馏等同于最小化 $\tfrac12(z_i-v_i)^2$，也就是直接匹配教师的 logits。Hinton 等人指出，Caruana 及其合作者用的正是这种 logit 匹配。[§1, §2.1][hinton]
+
+温度较低时，蒸馏不太在意那些很负的 logits。它们可能很嘈杂，因为教师自己训练时几乎没有约束它们。当学生小到远远装不下全部知识时，中等温度效果最好。[§2.1][hinton]
+
+### 原论文的发现
+
+在 MNIST 上，一个经过强正则化的大网络有67个测试错误。一个正常训练的小网络有146个。同一个小网络再加上学习大网络在 $T=20$ 下的软目标，错误降到74个。[§3][hinton]
+
+温度对很小的学生影响最大。每个隐藏层有300个或更多单元时，8以上的温度结果都差不多。每层只有30个单元时，2.5到4的温度明显更好。[§3][hinton]
+
+在一个约8500万参数的语音识别模型上，10个模型的集成把帧准确率从58.9%提高到61.1%。从这个集成蒸馏出的单个模型达到60.8%。集成带来的提升，有80%以上保留在了一个原尺寸的模型里。[§4.1][hinton]
+
+软目标还起到正则化作用。只用3%的语音数据训练时，用硬标签的模型测试帧准确率为44.5%。改用在全部数据上训练的模型给出的软目标，达到57.0%。[§6][hinton]
+
+### 来自隐藏层的提示：FitNets
+
+输出蒸馏只用教师的最后一层。Romero 等人还用了中间层。他们把教师某个隐藏层的输出叫作提示（hint），并训练学生的一个指定层（被引导层）去预测它。[§2.2][fitnets]
+
+学生通常比教师窄，所以这一层的输出更少。一个小的回归器 $r$ 把学生这一层映射到教师那一层的大小。提示损失是平方误差：[§2.2][fitnets]
+
+$$\mathcal{L}_{\text{hint}}=\tfrac12\left\lVert u_h(x)-r\!\left(v_g(x)\right)\right\rVert^{2}$$
+
+用文字说：$u_h(x)$ 是教师在提示层的输出，$v_g(x)$ 是学生在被引导层的输出。训练学生到这一层为止的部分和回归器，让两者一致。
+
+训练分两个阶段。第一阶段只用提示损失训练学生到被引导层为止的部分。第二阶段用普通的蒸馏损失训练整个学生。[§2.3][fitnets] 提示本身起正则化作用，所以选的层太深会把学生约束过头；作者选的是中间层。[§2.2][fitnets]
+
+这样做的目的，是训练比教师更窄、更深的学生。在固定3000万次乘法的预算下，普通训练超过5层就失败，蒸馏超过7层失败，提示训练能训到13层。[§4.1][fitnets]
+
+### 蒸馏整条序列
+
+翻译等序列任务是一个词接一个词地预测。Kim 和 Rush 先在每个位置做普通蒸馏，匹配教师对下一个词的分布，称为词级蒸馏。[§3.1][seqkd]
+
+接着，他们让学生模仿教师的整条输出序列。所有序列上的完整分布大到无法求和。于是他们用其中最可能的那条序列来代替它，这条序列用[束搜索](/zh/wiki/beam-search/)近似找到。[§3.2][seqkd]
+
+$$\mathcal{L}_{\text{seq-KD}}\approx-\log p\!\left(\hat{y}\mid s\right)$$
+
+用文字说：$\hat{y}$ 是教师对源句 $s$ 做束搜索得到的输出。学生用普通交叉熵在这些教师译文上训练，就像它们是参考译文一样。
+
+这种方法很容易实施：训练教师，用它翻译整个训练集，再用结果训练学生。[§3.2][seqkd] 另一个变体叫序列级插值：在教师的束搜索候选中，挑与真实译文最接近的那一条。[§3.3][seqkd]
+
+### 蒸馏预训练语言模型：DistilBERT
+
+Sanh 等人在预训练阶段蒸馏 [BERT](/zh/wiki/bert/)，而不是只针对某一个任务。学生的层数是 BERT 的一半，初始化时从教师每两层中取一层。[§3][distilbert]
+
+训练损失有三部分：带温度的软目标交叉熵，常规的掩码语言建模损失，以及一个让学生和教师隐藏状态方向对齐的余弦损失。[§2][distilbert]
+
+<h2 id="implementation">蒸馏一个小网络</h2>
+
+下面的程序只用 numpy 和合成数据。五个类别是10维空间中的高斯点云。有128个隐藏单元的教师在4000个样本上训练。只有4个隐藏单元的学生只能看到其中前100个。学生先只用硬标签训练，再分别在 $T=1,2,4,8$ 下做蒸馏，每种设置用不同随机种子各训练十次。最后一部分检查梯度的 $T^2$ 缩放。
+
+```python
+import numpy as np
+
+K, D = 5, 10
+
+
+def softmax(z, T=1.0):
+    z = z / T
+    z = z - z.max(axis=1, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(axis=1, keepdims=True)
+
+
+def make_data(n, rng, centers):
+    y = rng.integers(0, K, size=n)
+    x = centers[y] + rng.normal(0, 1.6, size=(n, D))
+    return x, y
+
+
+def init(hidden, rng):
+    return [rng.normal(0, 1 / np.sqrt(D), (D, hidden)), np.zeros(hidden),
+            rng.normal(0, 1 / np.sqrt(hidden), (hidden, K)), np.zeros(K)]
+
+
+def logits(p, x):
+    h = np.maximum(x @ p[0] + p[1], 0)
+    return h @ p[2] + p[3], h
+
+
+def train(p, x, y, steps, lr, soft=None, T=1.0, alpha=0.0, wd=0.0):
+    """Full-batch Adam on (1 - alpha) * CE(hard labels) + alpha * T^2 * CE(soft targets at T)."""
+    n = len(x)
+    onehot = np.eye(K)[y]
+    m = [np.zeros_like(w) for w in p]
+    v = [np.zeros_like(w) for w in p]
+    for t in range(1, steps + 1):
+        z, h = logits(p, x)
+        g = (1 - alpha) * (softmax(z) - onehot)
+        if soft is not None:
+            g = g + alpha * T * T * (softmax(z, T) - soft) / T
+        g /= n
+        gh = (g @ p[2].T) * (h > 0)
+        grads = [x.T @ gh + wd * p[0], gh.sum(0), h.T @ g + wd * p[2], g.sum(0)]
+        for i, gr in enumerate(grads):
+            m[i] = 0.9 * m[i] + 0.1 * gr
+            v[i] = 0.999 * v[i] + 0.001 * gr * gr
+            p[i] -= lr * (m[i] / (1 - 0.9 ** t)) / (np.sqrt(v[i] / (1 - 0.999 ** t)) + 1e-8)
+    return p
+
+
+def accuracy(p, x, y):
+    return float(np.mean(np.argmax(logits(p, x)[0], axis=1) == y))
+
+
+rng = np.random.default_rng(0)
+centers = rng.normal(0, 1, size=(K, D))
+x_big, y_big = make_data(4000, rng, centers)
+x_test, y_test = make_data(20000, rng, centers)
+
+teacher = train(init(128, rng), x_big, y_big, steps=300, lr=0.01, wd=1e-2)
+print(f"teacher: 128 hidden units, {sum(w.size for w in teacher)} parameters, "
+      f"trained on 4000 examples, test accuracy {accuracy(teacher, x_test, y_test):.3f}")
+
+# The student sees only 100 labelled examples (the transfer set) and has 4 hidden units.
+x_small, y_small = x_big[:100], y_big[:100]
+z_teacher = logits(teacher, x_small)[0]
+for T in (1, 4):
+    q = softmax(z_teacher, T)
+    print(f"teacher soft targets at T={T}: mean max-probability {q.max(1).mean():.3f}, "
+          f"mean entropy {-(q * np.log(q)).sum(1).mean():.3f} nats")
+
+seeds = range(10)
+results = {}
+for name, T, alpha in (("hard labels only", 1, 0.0), ("distill T=1", 1, 0.9), ("distill T=2", 2, 0.9),
+                       ("distill T=4", 4, 0.9), ("distill T=8", 8, 0.9)):
+    accs = []
+    for s in seeds:
+        r = np.random.default_rng(100 + s)
+        soft = softmax(z_teacher, T) if alpha > 0 else None
+        student = train(init(4, r), x_small, y_small, steps=400, lr=0.02, soft=soft, T=T, alpha=alpha)
+        accs.append(accuracy(student, x_test, y_test))
+    results[name] = accs
+    print(f"student ({sum(w.size for w in student)} parameters), {name:<16}: "
+          f"mean test accuracy {np.mean(accs):.3f} (min {min(accs):.3f}, max {max(accs):.3f}) over {len(accs)} seeds")
+
+# T^2 scaling: the soft-target gradient on the student logits shrinks like 1/T^2.
+r = np.random.default_rng(7)
+z_s = r.normal(0, 1, size=(1, K))
+z_t = r.normal(0, 1, size=(1, K))
+z_s -= z_s.mean()
+z_t -= z_t.mean()
+print("T      |grad|        T^2*|grad|    (z_s - z_t)/(K*T^2) max abs diff")
+for T in (1, 2, 4, 8, 16):
+    grad = (softmax(z_s, T) - softmax(z_t, T)) / T
+    approx = (z_s - z_t) / (K * T * T)
+    print(f"{T:<6} {np.linalg.norm(grad):.6f}      {T * T * np.linalg.norm(grad):.6f}      "
+          f"{np.abs(grad - approx).max():.2e}")
+```
+
+输出给出以下数字。
+
+<strong>教师。</strong>教师有2053个参数，在20000个新样本上的测试准确率为0.719。
+
+<strong>只用硬标签。</strong>这个69个参数的学生用100个标签训练，十个种子的平均准确率为0.546，范围从0.512到0.579。样本这么少，它会过拟合，不同种子之间差别也很大。
+
+<strong>加上蒸馏。</strong>在同样100个输入上加入教师的软目标后，平均值在 $T=1$ 时升到0.714，在 $T=2$、4、8 时为0.718。不同种子之间的差别也缩小到不足百分之一。学生补上了与教师差距的约99%，即 (0.718 − 0.546) / (0.719 − 0.546)。
+
+<strong>温度。</strong>这里温度几乎不起作用，$T=1$ 只是略差一点。这个玩具例子没有复现 Hinton 等人“很小的学生偏好中等温度”的发现，也不构成对任何 $T$ 值的推荐。
+
+<strong>T² 检验。</strong>对一对固定的、五个类别上均值为0的 logit 向量，$T$ 每翻一倍，软损失梯度大约缩小到四分之一；而 $T^2$ 乘以梯度只从0.484缓慢降到0.396。它与高温公式 $(z_s-z_t)/(KT^2)$ 的差距稳步缩小，所以 $T$ 越大，Hinton 的近似越准确。
+
+这些都只是玩具：高斯数据、很小的网络、十个种子。它展示的是机制，不是蒸馏在真实任务上能带来多少提升。
+
+<h2 id="limitations">蒸馏做不到什么</h2>
+
+本节列出主要局限：学生的容量、复制下来的错误、教师的成本、温度这个调节旋钮，以及已报告数字的适用范围。
+
+<strong>容量仍然限制学生。</strong>蒸馏改变的是训练目标，而不是学生能表示什么。一个表达不了教师函数的学生，换什么损失都追不上。Hinton 等人发现很小的学生偏好中等温度，这暗示它们必须选择忽略哪些东西。[§2.1, §3][hinton] [大模型蒸馏](/zh/wiki/llm-distillation/)一文给出了一个受限学生的例子，其中损失的选择决定了教师的哪一部分能保留下来。
+
+<strong>学生会复制教师的错误。</strong>软目标描述的是教师怎样泛化，不论对错。所以 Hinton 等人保留了一项权重较小的硬标签损失：往正确答案那边偏一点是有益的。[§1][hinton]
+
+<strong>教师必须存在并且要运行。</strong>蒸馏需要一个训练好的教师；用软目标时，还需要教师在每个迁移样本上的输出。隐藏层提示需要访问教师的内部。序列级蒸馏只需要输出文本，所以在只能拿到生成结果时也能用。[§3.2][seqkd]
+
+<strong>温度和权重靠试验确定。</strong>$T^2$ 因子让温度变化时的平衡保持稳定，但它不告诉你哪个 $T$ 最好。Hinton 等人试了几个值；Kim 和 Rush 在词级蒸馏中测试了 $\tau$ = 1、1.5 和 2，发现1最好。[§4.1][hinton] [§2.2 脚注4][seqkd]
+
+<strong>分数更好不等于行为更好。</strong>Kim 和 Rush 用序列级蒸馏得到的学生会把概率集中起来：贪心解码输出占了16.9%的概率质量，而正常训练的学生只有0.9%。它们的困惑度从8.2升到22.7，翻译分数却提高了。[§5][seqkd] 哪个指标重要，取决于用途。
+
+<strong>报告的提升只属于各自的设置。</strong>FitNets 的学生在 CIFAR-10 上超过了教师，例如用约250万参数对900万参数，准确率91.61%对90.18%。[§3.1][fitnets] Kim 和 Rush 的学生快了10倍，但比较的是贪心解码的学生和束搜索的教师。[§5.1][seqkd] DistilBERT 的“保留 BERT 97%的性能”，指的是 GLUE 开发集宏平均分77.0对79.5，参数量6600万对1.1亿。它的“快60%”指在 CPU 上以批大小1完整跑一遍 STS-B 开发集：410秒，而 BERT 要668秒。[§4][distilbert] 这些都不是普遍规律。
+
+<strong>它能与其他压缩方法叠加。</strong>蒸馏得到的是一个更小的结构；量化和剪枝则压缩一个给定的结构。Kim 和 Rush 把一个蒸馏学生80%的权重剪掉，参数比教师少13倍，代价是0.4 BLEU。[§5.2][seqkd] 参见[量化](/zh/wiki/quantization/)、[训练后量化](/zh/wiki/post-training-quantization/)，以及后续的 `pruning`。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及软目标为什么有用、一次温度计算、T² 因子、一个容量反例和一次方法选择。
+
+1. 为什么软目标能比硬标签教给学生更多东西？
+   <strong>答案：</strong>硬标签只说哪个类别是对的。软目标还给出各个错误类别的相对概率，显示教师认为哪些类别相似。分布较分散（熵较高）时，它们产生的梯度在样本之间的方差也更小，所以学生能从更少的样本中学习（Hinton 等人 §1）。
+2. 教师对三个类别的 logits 是 $(2, 0, -2)$。计算它在 $T=1$ 和 $T=2$ 下的软目标。
+   <strong>答案：</strong>$T=1$ 时：$e^2=7.389$，$e^0=1$，$e^{-2}=0.135$；总和8.524，所以概率是0.867、0.117和0.016。$T=2$ 时 logits 变成 $(1,0,-1)$：2.718、1和0.368，总和4.086，所以是0.665、0.245和0.090。最小的概率增大了五倍多。
+3. 程序中，软损失梯度在 $T=1$ 时是0.484306，在 $T=2$ 时是0.112654。如果从 $T=1$ 换到 $T=2$ 而不乘 $T^2$，会发生什么？这个因子起什么作用？
+   <strong>答案：</strong>不乘的话，软目标项的梯度会弱约4.3倍（0.484306 / 0.112654），硬标签项突然占了主导。乘上 $T^2=4$ 得到0.450617，接近原来的0.484306，两项的平衡大致保持不变。
+4. 一个只有2个隐藏单元的学生从一个很好的教师那里蒸馏。只要温度合适，它能达到教师的准确率吗？
+   <strong>答案：</strong>不一定。蒸馏改变的是目标，不是学生的容量。如果学生表示不了教师的决策边界，什么损失都不能让它追上。温度只改变学生最努力去复制哪些细节。
+5. 你只能通过一个接口调用翻译教师，接口返回束搜索译文，不返回概率或隐藏状态。你能用哪种蒸馏？
+   <strong>答案：</strong>序列级蒸馏：用教师翻译训练集的源句，再用普通交叉熵在这些输出上训练学生。词级蒸馏需要教师在每个位置的概率，FitNets 提示需要教师的隐藏层（Kim 和 Rush §3；Romero 等人 §2.2）。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节按时间排列主要论文，并指向相关条目。
+
+Hinton 等人把功劳归于 Caruana 及其合作者：他们在2006年表明，集成的知识可以压缩进一个小模型。Hinton 等人自己的论文于2015年3月发布，引入了温度和“蒸馏”这个名字。[摘要, §1][hinton]
+
+发表于 ICLR 2015 的 FitNets 把蒸馏从输出推广到隐藏层。[摘要][fitnets] 2016年，Kim 和 Rush 用词级和序列级两种形式把蒸馏带到序列模型上。[§3][seqkd] 2019年，DistilBERT 在一个通用语言模型的预训练中使用了蒸馏。[摘要][distilbert]
+
+下一步：[大模型蒸馏](/zh/wiki/llm-distillation/)讨论序列学生的正向与反向 KL，[自蒸馏](/zh/wiki/self-distillation/)讨论同样大小的教师和学生。[标签平滑](/zh/wiki/label-smoothing/)是另一种软化硬目标的办法，[KL 散度](/zh/wiki/kl-divergence/)是这些损失的基础。部署方面，参见[量化](/zh/wiki/quantization/)和[模型服务](/zh/wiki/model-serving/)；后续条目会介绍 `pruning`、`quantization-aware-training` 和 `edge-ai`。
+
+[hinton]: https://arxiv.org/pdf/1503.02531v1
+[fitnets]: https://arxiv.org/pdf/1412.6550v4
+[seqkd]: https://arxiv.org/pdf/1606.07947v4
+[distilbert]: https://arxiv.org/pdf/1910.01108v4

@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "onnx": ["computational-graphs", "tensors"],
+  "knowledge-distillation": ["softmax", "cross-entropy"],
   "pruning": ["multilayer-perceptron", "backpropagation", "matrix-multiplication"],
   "quantization-aware-training": ["quantization", "backpropagation", "batch-normalization"],
   "inference-latency": ["model-serving", "memory-bandwidth"],
@@ -916,6 +918,20 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["onnx", "computational-graphs"],
+  ["onnx", "operator-fusion"],
+  ["onnx", "model-serving"],
+  ["onnx", "quantization"],
+  ["onnx", "edge-ai"],
+  ["onnx", "mobile-inference"],
+  ["onnx", "browser-inference"],
+  ["onnx", "ml-containers"],
+  ["knowledge-distillation", "llm-distillation"],
+  ["knowledge-distillation", "sampling-temperature"],
+  ["knowledge-distillation", "post-training-quantization"],
+  ["knowledge-distillation", "bert"],
+  ["knowledge-distillation", "beam-search"],
+  ["knowledge-distillation", "kl-divergence"],
   ["pruning", "mobilenet"],
   ["pruning", "dropout"],
   ["pruning", "regularization"],

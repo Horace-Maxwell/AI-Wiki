@@ -1,0 +1,366 @@
+---
+{"topic": "onnx", "locale": "en", "title": "ONNX: a common file format for neural network graphs", "description": "ONNX (Open Neural Network Exchange) stores a trained model as a portable computation graph of typed operator nodes, so one framework can export it and many runtimes can run it. Learn the model, graph and node structure, inputs versus attributes, dimension variables for dynamic shapes, the three version numbers and operator sets, how PyTorch exports, how ONNX Runtime optimizes and dispatches graphs, and where conversion breaks.", "kind": "engineering", "level": "intermediate", "sources": ["onnx-ir-spec-v1190-scoped-018", "onnx-versioning-v1190-scoped-018", "onnx-operators-v1190-scoped-018", "pytorch-onnx-export-docs-28-scoped-018", "onnxruntime-graph-opt-docs-2026-scoped-018"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">One file, many runtimes</h2>
+
+ONNX, the Open Neural Network Exchange, is a file format for trained models. It writes a model down as a computation graph: a list of operations, such as matrix multiply or ReLU, connected by named tensors, plus the trained weights. One tool can export that file and a different tool can run it. [Overview][overview]
+
+Why is that useful? Every training framework keeps its own internal graph format, so moving a model between tools means converting it. A common format lets developers pick the framework that suits each stage, and lets hardware vendors optimize for one representation. [Overview][overview]
+
+Think of it like sheet music. A composer may write on any piano, but the score uses a standard notation. Any orchestra that reads the notation can play the piece. ONNX is the notation; frameworks are composers; runtimes are orchestras.
+
+The notation has a vocabulary: a fixed list of operators with precise meanings. That vocabulary changes over time, so every ONNX file says which version of it, called the operator set or opset, it was written with. [§Operator Sets][ir]
+
+ONNX does not say how a model must be run. A runtime may interpret the graph, compile it to code, or implement it in hardware. [§Runtime Agnostic][ir] ONNX Runtime is one such runtime and serves as the example here.
+
+This article explains what is inside an ONNX file, how versions work, how models get exported and optimized, and where the process breaks. How compilers turn a graph into fast kernels is covered in [model compilation](/en/wiki/model-compilation/).
+
+<h2 id="theory">Models, graphs, nodes and versions</h2>
+
+This section walks through the structure of an ONNX model from the outside in, then explains versioning, export and runtimes.
+
+### What the specification contains
+
+The ONNX specification has three parts: an extensible computation-graph model, a set of standard data types, and a set of built-in operators. The first two together are called the intermediate representation, or IR. [§Components][ir]
+
+The format is portable and serialized. It does not have to be the form a framework uses in memory. [§Extensible computation graph model][ir] The real files use Protocol Buffers; the toy in this article uses JSON instead.
+
+ONNX began as an inference format. Up to IR version 6 it covered only inference; from IR version 7 it can also describe training. [§Components][ir]
+
+### The model
+
+The top-level object is the model. It carries metadata and one main graph. The key fields are the IR version, the list of imported operator sets, the producer's name and version, a model version, and the graph. [§Models][ir]
+
+The operator-set list is a contract. A runtime must support every operator in the imported sets, or reject the model. [§Models][ir]
+
+An inference model behaves as a stateless function. Given the same input, it must give the same output, except for operators that draw random numbers. [§Model Semantics][ir]
+
+### The graph
+
+A graph has typed inputs and outputs, a list of initializers and a list of nodes. Initializers are named constant tensors, usually the trained weights. [§Graphs][ir]
+
+The nodes form a directed acyclic graph and must be stored in topological order: no node may read a value that a later node produces. Every node output must have a unique name; this is single static assignment. Edges are not stored separately. A node is connected to another simply by using its output's name as an input. [§Graphs, §Nodes][ir] (See [computational graphs](/en/wiki/computational-graphs/).)
+
+### Nodes, inputs and attributes
+
+A node names an operator, its domain, its input and output values, and its attributes. [§Nodes][ir] There are two ways to give an operator information.
+
+Inputs are values known at run time: graph inputs, initializers or other nodes' outputs. Attributes are constants fixed when the graph is built, such as a transpose flag or a convolution's stride. [§Operators, §Attributes][ir]
+
+For example, the general matrix multiply operator Gemm takes inputs A, B and an optional C, plus attributes for scaling and transposing. [Gemm][ops]
+
+$$Y=\alpha\,A'B'+\beta\,C$$
+
+In words: $A'$ and $B'$ are $A$ and $B$, transposed if the attributes transA or transB say so. $\alpha$ and $\beta$ are attribute scalars, 1 by default. If $C$ is absent it counts as zero. [Gemm][ops] A fully connected layer, $xW^{\top}+b$, can therefore be written as one Gemm node.
+
+Some operators are defined as functions: their meaning is given by a small subgraph of simpler operators. A runtime without a dedicated kernel can expand that body instead. [§Components, §Functions][ir]
+
+### Shapes and dimension variables
+
+Every input and output of the main graph must declare a shape with a known rank. Each dimension can be a fixed number, a named dimension variable such as "N", or unknown. [§Graphs, §Static tensor shapes][ir]
+
+Dimension variables are how ONNX expresses dynamic shapes. A batch dimension declared as "N" lets one file accept any batch size. One variable stands for the same value everywhere in the graph, so two inputs both declared ["N"] must have equal length. [§Static tensor shapes][ir]
+
+Tensors can hold many element types. Floats come in 16, 32 and 64 bits, bfloat16, several 8-bit formats and one 4-bit format. Integers come signed and unsigned, from 4 to 64 bits. Complex numbers, strings and booleans are also allowed. [§Tensor Element Types][ir] Large weights can be stored in a separate file next to the model. [§External Tensor Data][ir]
+
+### Three version numbers
+
+ONNX versions three things separately. The IR version covers the file structure. The operator-set version covers the operators. The model version is the author's own version of the trained model. Only the first two follow mandatory rules. [Versioning principles][versioning]
+
+An operator set is identified by a domain and a version number. The empty domain means the standard ONNX operators; other domains are extensions by vendors or tools. [§Operator sets][versioning] [§Operator Set Identifiers][ir]
+
+Each operator records the opset version in which its current definition first appeared, called its since-version. A model that imports opset $v$ uses, for each operator, the newest definition whose since-version is not above $v$:
+
+$$\text{since}(op,\,v)=\max\left\{\,s\in S_{op} : s\le v\,\right\}$$
+
+In words: $S_{op}$ is the list of since-versions for one operator. Pick the largest one that does not exceed the imported opset. If the list has no such entry, the operator does not exist at that opset. This is our compact notation for the rule shown in the versioning document's example table; that table also shows an operator being removed in a later opset, a case the formula does not cover. [§Example][versioning]
+
+Once an operator is published as stable, its meaning never changes. Any change in meaning needs a new operator version in a new opset. [§Operators][ir] [§Operator versioning][versioning] Even adding an optional attribute with a harmless default counts as a breaking change. [§Operator versioning][versioning]
+
+Softmax shows why this matters. In opset 11, Softmax flattens the input into a matrix at the chosen axis, default 1, and normalizes each row over everything after that axis. [Changelog, Softmax-11][ops] From opset 13, it normalizes along one axis only, by default the last. [Softmax][ops]
+
+$$\operatorname{Softmax}_{13}(x)_i=\frac{\exp(x_i)}{\sum_{j\in\text{axis}}\exp(x_j)}$$
+
+In words: in opset 13 the sum runs only over the entries along the chosen axis. For a matrix, with their default axes, the two versions agree; for a three-dimensional tensor they give different results. The same node name means different arithmetic depending on the imported opset.
+
+The releases move both numbers forward. ONNX 1.0 used IR version 3 and opset 1. ONNX 1.19.0 uses IR version 12 and opset 24. [Released Versions][versioning] Gelu, for instance, exists only from opset 20. [Gelu][ops]
+
+### Exporting from a framework
+
+PyTorch's torch.onnx module converts a model's computation graph into an ONNX graph. In version 2.8 it offers two exporters. [Overview][pytorch]
+
+The older exporter traces the model: it runs it once on example inputs and records the operations that happen. Loops and if-statements are unrolled into the path taken during that one run. Inputs keep the example's shapes unless the caller marks axes as dynamic. [Overview, Tracing vs Scripting][pytorch]
+
+The newer exporter captures the graph with TorchDynamo, which analyses Python bytecode and keeps more of the model's dynamic behaviour. The 2.8 documentation calls it the recommended way to export. [TorchDynamo-based exporter][pytorch] Either way, the caller picks the target opset and declares dynamic axes. [torch.onnx.export][pytorch]
+
+### Running and optimizing: ONNX Runtime
+
+This subsection follows ONNX Runtime's documentation as archived in July 2026; the site is not versioned, so these are dated snapshots, not a release. ONNX Runtime splits a graph among execution providers, each a back end for some hardware, such as CPU, CUDA, TensorRT, OpenVINO, DirectML or CoreML. Each provider reports which nodes it can run. The caller lists providers in priority order, with the CPU provider as a fallback. [Execution Providers, snapshot of 12 July 2026][ortep]
+
+Before running, ONNX Runtime rewrites the graph. Basic optimizations preserve meaning exactly. Constant folding precomputes parts that depend only on constants. Redundant nodes such as Identity or Dropout are removed. Simple fusions fold, for example, a following Add into a convolution's bias. They run before the graph is split, so every provider benefits. [Graph optimizations][ort] (See [operator fusion](/en/wiki/operator-fusion/).)
+
+Extended optimizations fuse larger patterns, such as GELU, layer normalization or attention. They apply only to nodes assigned to the CPU, CUDA or ROCm providers. Layout optimizations change the memory layout on CPU. All levels are enabled by default. [Graph optimizations, snapshot of 27 July 2026][ort]
+
+The optimizations can run when a session starts, or once offline with the optimized model saved to disk. An offline-optimized model must then be run with the same options and compatible hardware. [Graph optimizations][ort]
+
+<h2 id="implementation">A toy exchange format</h2>
+
+The program below builds a miniature exchange format in the spirit of ONNX, using only numpy and the json module. It is not real ONNX. A two-layer network is exported as JSON with an opset import, a typed input with the dimension variable "N", named initializers and four nodes. A small loader checks the operator versions, the topological order and single assignment, then runs the graph. The rest of the program tests shapes, opset checks, the Softmax change, a fusion pass and float32 arithmetic.
+
+```python
+import json
+
+import numpy as np
+
+# A toy exchange format in the spirit of ONNX: a JSON model with an opset
+# import, typed graph inputs/outputs, named initializers and a topologically
+# sorted list of operator nodes. This is not the real ONNX protobuf format.
+
+
+def softmax_v1(x, axis=1):
+    # Old semantics: flatten to 2-D at `axis`, normalize each row, reshape back.
+    shape = x.shape
+    x2 = x.reshape(int(np.prod(shape[:axis])), -1)
+    e = np.exp(x2 - x2.max(axis=1, keepdims=True))
+    return (e / e.sum(axis=1, keepdims=True)).reshape(shape)
+
+
+def softmax_v13(x, axis=-1):
+    # New semantics: normalize along one axis only.
+    e = np.exp(x - x.max(axis=axis, keepdims=True))
+    return e / e.sum(axis=axis, keepdims=True)
+
+
+def gemm(a, b, c=None, alpha=1.0, beta=1.0, transA=0, transB=0):
+    a = a.T if transA else a
+    b = b.T if transB else b
+    y = alpha * (a @ b)
+    return y if c is None else y + beta * c
+
+
+def gelu(x):
+    from math import erf
+    return 0.5 * x * (1 + np.vectorize(erf)(x / np.sqrt(2)))
+
+
+# (domain, op_type) -> list of (since_version, implementation)
+REGISTRY = {
+    ("", "Gemm"): [(1, gemm)],
+    ("", "Relu"): [(1, lambda x: np.maximum(x, 0))],
+    ("", "Softmax"): [(1, softmax_v1), (13, softmax_v13)],
+    ("", "Gelu"): [(20, gelu)],
+    ("toy.fused", "GemmRelu"): [(1, lambda *a, **k: np.maximum(gemm(*a, **k), 0))],
+}
+
+
+def resolve(domain, op_type, opset):
+    versions = REGISTRY.get((domain, op_type))
+    if versions is None:
+        raise ValueError(f"unknown operator {domain or 'ai.onnx'}.{op_type}")
+    usable = [(v, f) for v, f in versions if v <= opset]
+    if not usable:
+        raise ValueError(f"{op_type} needs opset >= {versions[0][0]}, model imports opset {opset}")
+    return max(usable, key=lambda vf: vf[0])
+
+
+def export(params, opset=13, act="Relu", batch="N"):
+    w1, b1, w2, b2 = params
+    model = {
+        "ir_version": 1,
+        "opset_import": [{"domain": "", "version": opset}],
+        "graph": {
+            "inputs": [{"name": "x", "elem_type": "double", "shape": [batch, w1.shape[0]]}],
+            "outputs": [{"name": "probs", "elem_type": "double", "shape": [batch, w2.shape[1]]}],
+            "initializers": {n: {"dims": list(t.shape), "data": t.ravel().tolist()}
+                             for n, t in (("W1", w1), ("b1", b1), ("W2", w2), ("b2", b2))},
+            "nodes": [
+                {"op_type": "Gemm", "domain": "", "inputs": ["x", "W1", "b1"], "outputs": ["h"], "attrs": {}},
+                {"op_type": act, "domain": "", "inputs": ["h"], "outputs": ["a"], "attrs": {}},
+                {"op_type": "Gemm", "domain": "", "inputs": ["a", "W2", "b2"], "outputs": ["z"], "attrs": {}},
+                {"op_type": "Softmax", "domain": "", "inputs": ["z"], "outputs": ["probs"], "attrs": {}},
+            ],
+        },
+    }
+    return json.dumps(model)
+
+
+def load(text):
+    model = json.loads(text)
+    opsets = {o["domain"]: o["version"] for o in model["opset_import"]}
+    g = model["graph"]
+    defined = {i["name"] for i in g["inputs"]} | set(g["initializers"])
+    plan = []
+    for node in g["nodes"]:
+        if node["domain"] not in opsets:
+            raise ValueError(f"domain '{node['domain']}' not imported")
+        _, fn = resolve(node["domain"], node["op_type"], opsets[node["domain"]])
+        for name in node["inputs"]:
+            if name not in defined:
+                raise ValueError(f"input {name} used before it is defined (not topological)")
+        for name in node["outputs"]:
+            if name in defined:
+                raise ValueError(f"{name} assigned twice (violates single assignment)")
+            defined.add(name)
+        plan.append((fn, node))
+    consts = {n: np.array(t["data"], dtype=np.float64).reshape(t["dims"])
+              for n, t in g["initializers"].items()}
+    return model, plan, consts
+
+
+def run(loaded, x, dtype=np.float64):
+    model, plan, consts = loaded
+    spec = model["graph"]["inputs"][0]
+    if x.ndim != len(spec["shape"]):
+        raise ValueError("rank mismatch")
+    for want, got in zip(spec["shape"], x.shape):
+        if isinstance(want, int) and want != got:
+            raise ValueError(f"shape mismatch: declared {spec['shape']}, got {list(x.shape)}")
+    env = {k: v.astype(dtype) for k, v in consts.items()}
+    env["x"] = x.astype(dtype)
+    for fn, node in plan:
+        env[node["outputs"][0]] = fn(*[env[n] for n in node["inputs"]], **node["attrs"])
+    return env[model["graph"]["outputs"][0]["name"]]
+
+
+def fuse_gemm_relu(text):
+    """Graph optimization: replace Gemm followed by Relu with one fused node."""
+    model = json.loads(text)
+    nodes = model["graph"]["nodes"]
+    out, i = [], 0
+    while i < len(nodes):
+        n = nodes[i]
+        if (i + 1 < len(nodes) and n["op_type"] == "Gemm" and nodes[i + 1]["op_type"] == "Relu"
+                and nodes[i + 1]["inputs"] == n["outputs"]):
+            out.append({"op_type": "GemmRelu", "domain": "toy.fused", "inputs": n["inputs"],
+                        "outputs": nodes[i + 1]["outputs"], "attrs": n["attrs"]})
+            i += 2
+        else:
+            out.append(n)
+            i += 1
+    model["graph"]["nodes"] = out
+    model["opset_import"].append({"domain": "toy.fused", "version": 1})
+    return json.dumps(model)
+
+
+def framework_forward(params, x):
+    w1, b1, w2, b2 = params
+    return softmax_v13(np.maximum(x @ w1 + b1, 0) @ w2 + b2)
+
+
+rng = np.random.default_rng(0)
+params = [rng.normal(0, 0.5, (4, 16)), rng.normal(0, 0.1, 16), rng.normal(0, 0.5, (16, 3)), rng.normal(0, 0.1, 3)]
+x = rng.normal(0, 1, (5, 4))
+
+# 1. Export, reload, run: identical results.
+text = export(params)
+loaded = load(text)
+ref = framework_forward(params, x)
+out = run(loaded, x)
+print(f"exported model: {len(text)} bytes of JSON, {len(loaded[1])} nodes, "
+      f"{sum(c.size for c in loaded[2].values())} weights, opset {loaded[0]['opset_import'][0]['version']}")
+print(f"framework vs interpreter (float64): bitwise equal {np.array_equal(ref, out)}, max diff {np.abs(ref - out).max():.1e}")
+
+# 2. A dimension variable "N" lets one file serve any batch size; a fixed dimension does not.
+print("batch 1 and 7 outputs:", run(loaded, x[:1]).shape, run(loaded, rng.normal(0, 1, (7, 4))).shape)
+try:
+    run(load(export(params, batch=5)), x[:3])
+except ValueError as e:
+    print("static batch 5, input of 3 rows -> rejected:", e)
+
+# 3. Opset checks: an operator newer than the imported opset, and an unknown operator.
+for act, opset in (("Gelu", 17), ("Gelu", 20), ("FancyAct", 20)):
+    try:
+        load(export(params, opset=opset, act=act))
+        print(f"{act} with opset {opset}: accepted")
+    except ValueError as e:
+        print(f"{act} with opset {opset}: rejected ({e})")
+
+# 4. Same operator name, different semantics across opsets (Softmax-1/11 vs Softmax-13).
+t = rng.normal(0, 1, (2, 3, 4))
+old = resolve("", "Softmax", 11)[1](t)
+new = resolve("", "Softmax", 13)[1](t)
+print(f"Softmax on a 2x3x4 tensor: opset 11 row sums over last axis {old.sum(-1)[0].round(3).tolist()}, "
+      f"opset 13 {new.sum(-1)[0].round(3).tolist()}, max diff {np.abs(old - new).max():.3f}")
+
+# 5. Graph optimization: fusion keeps the result and removes nodes.
+fused = load(fuse_gemm_relu(text))
+out_f = run(fused, x)
+print(f"after Gemm+Relu fusion: {len(fused[1])} nodes (was {len(loaded[1])}), bitwise equal {np.array_equal(out, out_f)}")
+
+# 6. Numerical differences: a runtime that computes in float32.
+out32 = run(loaded, x, dtype=np.float32)
+print(f"float32 runtime vs float64: max diff {np.abs(out32 - out).max():.1e}, "
+      f"same argmax {np.array_equal(out32.argmax(1), out.argmax(1))}")
+v = rng.normal(0, 1, 100000).astype(np.float32)
+seq = np.float32(0)
+for a in v:
+    seq = np.float32(seq + a)
+print(f"float32 sum of 100000 numbers: sequential {float(seq):.6f}, pairwise (numpy) {float(v.sum()):.6f}, "
+      f"float64 {float(v.astype(np.float64).sum()):.6f}")
+```
+
+What the output shows:
+
+<strong>Round trip.</strong> The interpreter's float64 output is bitwise equal to the original function's. That holds only because both sides do the same float64 operations and JSON stores each weight's exact decimal form; real runtimes need not agree bit for bit.
+
+<strong>Shapes and versions.</strong> The dimension variable "N" lets batches of 1 and 7 run, while a file exported with a fixed batch of 5 rejects 3 rows. The loader refuses Gelu at opset 17, accepts it at opset 20 (Gelu's real since-version) and refuses an operator it does not know.
+
+<strong>Same name, different meaning.</strong> Opset-11 Softmax normalizes all 12 entries of each item together, so its last-axis sums are not 1; opset-13 sums are 1. The outputs differ by up to 0.465.
+
+<strong>Fusion.</strong> One fused node replaces Gemm followed by Relu without changing the output. It lives in a private domain, toy.fused, which the model must import, just as ONNX extensions use their own domains.
+
+<strong>Numerical differences.</strong> Running in float32 moves the probabilities by about $10^{-7}$ without changing a prediction. Even the order of addition matters: the three float32 and float64 sums of the same 100000 numbers agree only to five significant digits.
+
+<h2 id="limitations">Where conversion breaks</h2>
+
+This section lists the common failure points: unsupported operators, traced control flow, dynamic shapes, version mismatches, numerical differences and runtime-specific optimizations.
+
+<strong>Unsupported operators.</strong> If a framework operation has no ONNX translation, export fails with an error naming the operator. The PyTorch documentation lists three ways out: avoid the operation, register a custom translation, or contribute one. [Adding support for operators][pytorch] Some indexing patterns cannot be exported either. [Unsupported Tensor Indexing Patterns][pytorch]
+
+<strong>Tracing records one path.</strong> A traced export contains only the branch taken during the example run. A model that branches on data then silently computes the wrong branch for other inputs. Python and NumPy values used during tracing become constants, dictionary outputs are flattened and string outputs are dropped. [Tracing vs Scripting, Avoiding Pitfalls, Limitations][pytorch]
+
+<strong>Shapes are fixed unless declared dynamic.</strong> By default, an exported model's input and output shapes match the example inputs exactly. Axes that should vary, such as batch size or sequence length, must be marked dynamic. [torch.onnx.export][pytorch]
+
+<strong>Versions must match the runtime.</strong> A model that imports a newer opset than a runtime supports must be rejected. [§Models][ir] Exporting for an older runtime means targeting an older opset, where a newer operator like Gelu is not available. Operators.md lists Gelu as a function, and its formula, $0.5\,x\,(1+\operatorname{erf}(x/\sqrt2))$, uses only operations that older opsets already have (Erf exists since opset 9). [Gelu][ops] [§Functions][ir] That Gelu can therefore be written with older operators is our inference from this definition; the documents read do not say how a given exporter handles it.
+
+<strong>Numbers can differ between runtimes.</strong> Different implementations of the same operator can give slightly different results, from each other and from the framework. The PyTorch documentation says these differences are normally small. [Differences in Operator Implementations][pytorch] ONNX Runtime's GELU approximation and attention fusion use approximations on CUDA and ROCm; the GELU approximation is off by default. Its own evaluation, on the archived page, reports a BERT model's SQuAD v1.1 F1 of 87.05 against 87.03, one model on one task. [Graph optimizations, snapshot of 27 July 2026][ort] Test the exported model against the original on real inputs.
+
+<strong>Optimized files are not portable.</strong> A model optimized offline for one execution provider or CPU feature set, such as AVX2, may not run elsewhere. Keep the unoptimized ONNX file as the portable artifact. [Graph optimizations][ort]
+
+<strong>The format describes, it does not guarantee speed.</strong> ONNX fixes what a graph computes, not how fast. Performance comes from the runtime, its providers and its rewrites. [§Runtime Agnostic][ir]
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover inputs versus attributes, version resolution, the Softmax change, a tracing counterexample and an opset decision.
+
+1. What is the difference between a node's inputs and its attributes?
+   <strong>Answer:</strong> Inputs are values supplied at run time: graph inputs, initializers or other nodes' outputs. Attributes are constants fixed when the graph is built, such as Gemm's transB flag (IR spec, Operators and Attributes).
+2. An operator has since-versions 1, 6 and 13. Which definition applies when a model imports opset 5, opset 11 and opset 13?
+   <strong>Answer:</strong> Opset 5: version 1, because 6 is too new. Opset 11: version 6, the largest not above 11. Opset 13: version 13.
+3. A tensor has shape (2, 3, 4). How many groups does Softmax normalize, and how many numbers are in each group, under opset 11 with the default axis and under opset 13 with the default axis?
+   <strong>Answer:</strong> Opset 11, axis 1: the tensor is flattened to (2, 12), so 2 groups of 12. Opset 13, axis −1: 2 × 3 = 6 groups of 4. That is why the example printed last-axis sums of 0.276, 0.274 and 0.45 for opset 11. Each group of 4 is only part of a normalized group of 12.
+4. A model contains `if x.sum() > 0` with two different branches. You export it by tracing with an input whose sum is positive, then run it on an input whose sum is negative. What happens?
+   <strong>Answer:</strong> The exported graph contains only the positive branch, so it silently computes that branch for every input. Fixes are scripting, which preserves control flow, or rewriting the branch with tensor operations such as a select (PyTorch documentation, Tracing vs Scripting). The TorchDynamo-based exporter is described as keeping more of the model's dynamic behaviour, but check that the exported graph really contains both branches.
+5. Your target runtime supports opsets up to 17, and your model uses Gelu. What are your options?
+   <strong>Answer:</strong> Gelu exists only from opset 20, so a file that imports opset 20 will be rejected. You can re-export targeting opset 17 with Gelu written using older operators such as Erf, Mul and Add; that this is possible is our inference from Gelu's function definition, so check what your exporter produces. You can also change the activation, or move to a runtime that supports opset 20. Afterwards, compare outputs with the original model.
+
+<h2 id="research">Specification and further reading</h2>
+
+This section points to the primary documents and to related articles.
+
+The normative documents are in the onnx/onnx repository. IR.md defines the semantics, Versioning.md the version rules, and Operators.md, generated from the operator definitions, the operators. This article read them at tag v1.19.0, from August 2025. [IR spec][ir] [Versioning][versioning] [Operators][ops]
+
+The release table in Versioning.md doubles as a short history. It runs from ONNX 1.0 with IR version 3 and opset 1, through IR version 7 with training support, to ONNX 1.19.0 with IR version 12 and opset 24. [Released Versions][versioning]
+
+Export documentation lives with each framework; this article used PyTorch 2.8. [Overview][pytorch] Runtime behaviour is documented by each runtime; this article used ONNX Runtime's documentation as archived by the Wayback Machine on 12 and 27 July 2026, dated snapshots rather than a tagged release. [Graph optimizations][ort] [Execution Providers][ortep]
+
+Next steps: [computational graphs](/en/wiki/computational-graphs/) for the underlying idea, [model compilation](/en/wiki/model-compilation/) for how graphs become kernels, [operator fusion](/en/wiki/operator-fusion/) for the main rewrite, [tensors](/en/wiki/tensors/) for shapes, and [model serving](/en/wiki/model-serving/) for deployment. [Quantization](/en/wiki/quantization/) explains the integer formats many deployed ONNX models use. Later articles will cover `edge-ai`, `mobile-inference`, `browser-inference` and `ml-containers`.
+
+[overview]: https://github.com/onnx/onnx/blob/v1.19.0/docs/Overview.md
+[ir]: https://github.com/onnx/onnx/blob/v1.19.0/docs/IR.md
+[versioning]: https://github.com/onnx/onnx/blob/v1.19.0/docs/Versioning.md
+[ops]: https://github.com/onnx/onnx/blob/v1.19.0/docs/Operators.md
+[pytorch]: https://docs.pytorch.org/docs/2.8/onnx.html
+[ort]: https://web.archive.org/web/20260727064231/https://onnxruntime.ai/docs/performance/model-optimizations/graph-optimizations.html
+[ortep]: https://web.archive.org/web/20260712155740/https://onnxruntime.ai/docs/execution-providers/

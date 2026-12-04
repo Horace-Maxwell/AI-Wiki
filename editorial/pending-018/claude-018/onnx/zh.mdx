@@ -1,0 +1,366 @@
+---
+{"topic": "onnx", "locale": "zh", "title": "ONNX：神经网络计算图的通用文件格式", "description": "ONNX（开放神经网络交换）把训练好的模型存成一张可移植的计算图，图由带类型的算子节点组成，于是一个框架导出，多个运行时都能运行。本文介绍模型、图和节点的结构，输入与属性的区别，表达动态形状的维度变量，三种版本号与算子集，PyTorch 怎样导出，ONNX Runtime 怎样优化和分派计算图，以及转换在哪里会出问题。", "kind": "engineering", "level": "intermediate", "sources": ["onnx-ir-spec-v1190-scoped-018", "onnx-versioning-v1190-scoped-018", "onnx-operators-v1190-scoped-018", "pytorch-onnx-export-docs-28-scoped-018", "onnxruntime-graph-opt-docs-2026-scoped-018"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">一个文件，多个运行时</h2>
+
+ONNX（Open Neural Network Exchange，开放神经网络交换）是一种存放训练好的模型的文件格式。它把模型写成一张计算图：一串运算（比如矩阵乘法或 ReLU），由带名字的张量连接起来，再加上训练好的权重。一个工具可以导出这个文件，另一个工具可以运行它。[Overview][overview]
+
+这有什么用？每个训练框架都有自己的内部计算图格式，所以在工具之间搬运模型就得转换。共同格式让开发者在每个阶段挑最合适的框架，也让硬件厂商只需针对一种表示做优化。[Overview][overview]
+
+可以把它想成乐谱。作曲家用什么钢琴写都行，但乐谱用的是标准记谱法。任何读得懂记谱法的乐团都能演奏。ONNX 就是记谱法，框架是作曲家，运行时是乐团。
+
+记谱法有一套词汇：一份含义精确的固定算子清单。这套词汇会随时间变化，所以每个 ONNX 文件都要写明它用的是哪个版本的词汇，这个版本叫算子集（operator set，简称 opset）。[§Operator Sets][ir]
+
+ONNX 不规定模型必须怎样运行。运行时可以解释执行这张图，可以把它编译成代码，也可以用硬件实现。[§Runtime Agnostic][ir] ONNX Runtime 是其中一个运行时，本文以它为例。
+
+本文讲 ONNX 文件里有什么、版本怎样管理、模型怎样导出和优化，以及这个过程在哪里会出问题。编译器怎样把计算图变成快速的内核，见[模型编译](/zh/wiki/model-compilation/)。
+
+<h2 id="theory">模型、图、节点与版本</h2>
+
+本节由外向内介绍 ONNX 模型的结构，然后讲版本、导出和运行时。
+
+### 规范包含什么
+
+ONNX 规范有三部分：一个可扩展的计算图模型、一组标准数据类型，以及一组内置算子。前两部分合称中间表示（intermediate representation，IR）。[§Components][ir]
+
+这种格式是可移植的序列化格式，不必是框架在内存中使用的形式。[§Extensible computation graph model][ir] 真正的文件用 Protocol Buffers 存储；本文的玩具例子改用 JSON。
+
+ONNX 起初是推理格式。IR 第6版及以前只覆盖推理；从 IR 第7版开始也能描述训练。[§Components][ir]
+
+### 模型
+
+最外层的对象是模型。它带有元数据和一张主图。关键字段包括 IR 版本、导入的算子集列表、生成工具的名称和版本、模型版本，以及图本身。[§Models][ir]
+
+算子集列表是一份契约。运行时必须支持所导入算子集中的每一个算子，否则就要拒绝这个模型。[§Models][ir]
+
+推理模型的行为是一个无状态函数。同样的输入必须给出同样的输出，生成随机数的算子除外。[§Model Semantics][ir]
+
+### 图
+
+一张图有带类型的输入和输出、一组初始化器和一组节点。初始化器是有名字的常量张量，通常就是训练好的权重。[§Graphs][ir]
+
+节点构成一张有向无环图，并且必须按拓扑顺序存放：任何节点都不能读取排在它后面的节点产生的值。每个节点输出的名字都必须唯一，这叫静态单赋值。边并不单独存储。一个节点只要把另一个节点输出的名字当作输入，两者就连上了。[§Graphs, §Nodes][ir]（参见[计算图](/zh/wiki/computational-graphs/)。）
+
+### 节点、输入与属性
+
+一个节点写明要调用的算子、它所在的域、输入值和输出值，以及属性。[§Nodes][ir] 给算子传递信息有两种方式。
+
+输入是运行时才知道的值：图的输入、初始化器，或其他节点的输出。属性是构建图时就固定的常量，比如转置标志或卷积的步长。[§Operators, §Attributes][ir]
+
+例如，通用矩阵乘法算子 Gemm 接收输入 A、B 和可选的 C，另有用于缩放和转置的属性。[Gemm][ops]
+
+$$Y=\alpha\,A'B'+\beta\,C$$
+
+用文字说：$A'$ 和 $B'$ 就是 $A$ 和 $B$，如果属性 transA 或 transB 要求，就先转置。$\alpha$ 和 $\beta$ 是属性中的标量，默认为1。如果没有 $C$，就当作0。[Gemm][ops] 所以一个全连接层 $xW^{\top}+b$ 可以写成一个 Gemm 节点。
+
+有些算子被定义为函数：它们的含义由一小张由更简单算子组成的子图给出。没有专门内核的运行时可以把这个函数体展开来执行。[§Components, §Functions][ir]
+
+### 形状与维度变量
+
+主图的每个输入和输出都必须声明形状，并且秩是已知的。每个维度可以是固定的数、一个有名字的维度变量（比如“N”），也可以未知。[§Graphs, §Static tensor shapes][ir]
+
+ONNX 用维度变量表达动态形状。把批量维度声明为“N”，同一个文件就能接受任意批量大小。同一个变量在整张图里代表同一个值，所以两个都声明为 ["N"] 的输入必须等长。[§Static tensor shapes][ir]
+
+张量可以有多种元素类型。浮点数有16、32、64位，bfloat16，几种8位格式和一种4位格式。整数有有符号和无符号两类，从4位到64位。复数、字符串和布尔值也可以。[§Tensor Element Types][ir] 很大的权重可以存在模型旁边的另一个文件里。[§External Tensor Data][ir]
+
+### 三种版本号
+
+ONNX 分别给三样东西定版本。IR 版本管文件结构，算子集版本管算子，模型版本是作者给自己训练出的模型定的版本。只有前两种遵循强制规则。[Versioning principles][versioning]
+
+一个算子集由域和版本号确定。空字符串域表示标准 ONNX 算子；其他域是厂商或工具的扩展。[§Operator sets][versioning] [§Operator Set Identifiers][ir]
+
+每个算子都记录它当前定义首次出现时的算子集版本，叫作起始版本（since-version）。导入算子集 $v$ 的模型，对每个算子使用起始版本不超过 $v$ 的最新定义：
+
+$$\text{since}(op,\,v)=\max\left\{\,s\in S_{op} : s\le v\,\right\}$$
+
+用文字说：$S_{op}$ 是某个算子的起始版本列表。从中挑出不超过导入算子集版本的最大值。如果一个都没有，这个算子在该算子集下就不存在。这是我们对版本文档示例表所示规则的简写；那张表还展示了算子在后来的算子集中被删除的情况，这个公式不涵盖这种情况。[§Example][versioning]
+
+一个算子一旦以稳定状态发布，含义就永远不变。任何含义上的改动，都要在新的算子集里发布新的算子版本。[§Operators][ir] [§Operator versioning][versioning] 即使只是加一个默认值无害的可选属性，也算破坏性变更。[§Operator versioning][versioning]
+
+Softmax 说明了这为什么重要。在算子集11中，Softmax 在指定的轴（默认为1）把输入压平成矩阵，再对该轴之后的所有元素逐行归一化。[Changelog, Softmax-11][ops] 从算子集13起，它只沿一个轴归一化，默认是最后一个轴。[Softmax][ops]
+
+$$\operatorname{Softmax}_{13}(x)_i=\frac{\exp(x_i)}{\sum_{j\in\text{axis}}\exp(x_j)}$$
+
+用文字说：在算子集13中，求和只遍历指定轴上的元素。对矩阵来说，在各自的默认轴下两个版本结果相同；对三维张量，结果就不同了。同一个节点名，按导入的算子集不同，代表不同的算术。
+
+各个发行版把两个版本号一起往前推。ONNX 1.0 用 IR 第3版和算子集1。ONNX 1.19.0 用 IR 第12版和算子集24。[Released Versions][versioning] 比如 Gelu，从算子集20才有。[Gelu][ops]
+
+### 从框架导出
+
+PyTorch 的 torch.onnx 模块把模型的计算图转换成 ONNX 图。2.8版提供两种导出器。[Overview][pytorch]
+
+较老的导出器靠追踪：用示例输入把模型运行一次，记录下发生的运算。循环和 if 语句会被展开成这一次运行走过的路径。除非调用者把某些轴标为动态，输入的形状就固定为示例的形状。[Overview, Tracing vs Scripting][pytorch]
+
+较新的导出器用 TorchDynamo 捕获计算图，它分析 Python 字节码，能保留更多动态行为。2.8版文档称它为推荐的导出方式。[TorchDynamo-based exporter][pytorch] 不论哪种，都由调用者选择目标算子集并声明动态轴。[torch.onnx.export][pytorch]
+
+### 运行与优化：ONNX Runtime
+
+本小节依据2026年7月存档的 ONNX Runtime 文档；该网站不按版本存档，所以这些是带日期的快照，不是某个发行版。ONNX Runtime 把一张图分给若干执行提供者（execution provider）。每个提供者是面向某种硬件的后端，比如 CPU、CUDA、TensorRT、OpenVINO、DirectML 或 CoreML。每个提供者报告自己能运行哪些节点。调用者按优先级列出提供者，CPU 提供者作为兜底。[Execution Providers，2026年7月12日快照][ortep]
+
+运行之前，ONNX Runtime 会改写计算图。基本优化严格保持含义。常量折叠预先算出只依赖常量的部分。Identity、Dropout 之类的冗余节点会被删除。简单融合则把例如紧跟在卷积后面的 Add 并进卷积的偏置。这些优化在图被切分之前进行，所以每个提供者都能受益。[Graph optimizations][ort]（参见[算子融合](/zh/wiki/operator-fusion/)。）
+
+扩展优化融合更大的模式，比如 GELU、层归一化或注意力。它们只作用于分给 CPU、CUDA 或 ROCm 提供者的节点。布局优化在 CPU 上改变内存布局。所有级别默认都开启。[Graph optimizations，2026年7月27日快照][ort]
+
+这些优化可以在会话启动时进行，也可以离线做一次，把优化后的模型存到磁盘。离线优化的模型之后必须用相同的选项和兼容的硬件运行。[Graph optimizations][ort]
+
+<h2 id="implementation">一个玩具交换格式</h2>
+
+下面的程序只用 numpy 和 json 模块，搭出一个仿照 ONNX 思路的微型交换格式。它不是真正的 ONNX。一个两层网络被导出为 JSON：带算子集导入、一个含维度变量“N”的带类型输入、有名字的初始化器和四个节点。一个小加载器检查算子版本、拓扑顺序和单赋值，然后运行这张图。程序其余部分测试形状、算子集检查、Softmax 的变化、一次融合，以及 float32 运算。
+
+```python
+import json
+
+import numpy as np
+
+# A toy exchange format in the spirit of ONNX: a JSON model with an opset
+# import, typed graph inputs/outputs, named initializers and a topologically
+# sorted list of operator nodes. This is not the real ONNX protobuf format.
+
+
+def softmax_v1(x, axis=1):
+    # Old semantics: flatten to 2-D at `axis`, normalize each row, reshape back.
+    shape = x.shape
+    x2 = x.reshape(int(np.prod(shape[:axis])), -1)
+    e = np.exp(x2 - x2.max(axis=1, keepdims=True))
+    return (e / e.sum(axis=1, keepdims=True)).reshape(shape)
+
+
+def softmax_v13(x, axis=-1):
+    # New semantics: normalize along one axis only.
+    e = np.exp(x - x.max(axis=axis, keepdims=True))
+    return e / e.sum(axis=axis, keepdims=True)
+
+
+def gemm(a, b, c=None, alpha=1.0, beta=1.0, transA=0, transB=0):
+    a = a.T if transA else a
+    b = b.T if transB else b
+    y = alpha * (a @ b)
+    return y if c is None else y + beta * c
+
+
+def gelu(x):
+    from math import erf
+    return 0.5 * x * (1 + np.vectorize(erf)(x / np.sqrt(2)))
+
+
+# (domain, op_type) -> list of (since_version, implementation)
+REGISTRY = {
+    ("", "Gemm"): [(1, gemm)],
+    ("", "Relu"): [(1, lambda x: np.maximum(x, 0))],
+    ("", "Softmax"): [(1, softmax_v1), (13, softmax_v13)],
+    ("", "Gelu"): [(20, gelu)],
+    ("toy.fused", "GemmRelu"): [(1, lambda *a, **k: np.maximum(gemm(*a, **k), 0))],
+}
+
+
+def resolve(domain, op_type, opset):
+    versions = REGISTRY.get((domain, op_type))
+    if versions is None:
+        raise ValueError(f"unknown operator {domain or 'ai.onnx'}.{op_type}")
+    usable = [(v, f) for v, f in versions if v <= opset]
+    if not usable:
+        raise ValueError(f"{op_type} needs opset >= {versions[0][0]}, model imports opset {opset}")
+    return max(usable, key=lambda vf: vf[0])
+
+
+def export(params, opset=13, act="Relu", batch="N"):
+    w1, b1, w2, b2 = params
+    model = {
+        "ir_version": 1,
+        "opset_import": [{"domain": "", "version": opset}],
+        "graph": {
+            "inputs": [{"name": "x", "elem_type": "double", "shape": [batch, w1.shape[0]]}],
+            "outputs": [{"name": "probs", "elem_type": "double", "shape": [batch, w2.shape[1]]}],
+            "initializers": {n: {"dims": list(t.shape), "data": t.ravel().tolist()}
+                             for n, t in (("W1", w1), ("b1", b1), ("W2", w2), ("b2", b2))},
+            "nodes": [
+                {"op_type": "Gemm", "domain": "", "inputs": ["x", "W1", "b1"], "outputs": ["h"], "attrs": {}},
+                {"op_type": act, "domain": "", "inputs": ["h"], "outputs": ["a"], "attrs": {}},
+                {"op_type": "Gemm", "domain": "", "inputs": ["a", "W2", "b2"], "outputs": ["z"], "attrs": {}},
+                {"op_type": "Softmax", "domain": "", "inputs": ["z"], "outputs": ["probs"], "attrs": {}},
+            ],
+        },
+    }
+    return json.dumps(model)
+
+
+def load(text):
+    model = json.loads(text)
+    opsets = {o["domain"]: o["version"] for o in model["opset_import"]}
+    g = model["graph"]
+    defined = {i["name"] for i in g["inputs"]} | set(g["initializers"])
+    plan = []
+    for node in g["nodes"]:
+        if node["domain"] not in opsets:
+            raise ValueError(f"domain '{node['domain']}' not imported")
+        _, fn = resolve(node["domain"], node["op_type"], opsets[node["domain"]])
+        for name in node["inputs"]:
+            if name not in defined:
+                raise ValueError(f"input {name} used before it is defined (not topological)")
+        for name in node["outputs"]:
+            if name in defined:
+                raise ValueError(f"{name} assigned twice (violates single assignment)")
+            defined.add(name)
+        plan.append((fn, node))
+    consts = {n: np.array(t["data"], dtype=np.float64).reshape(t["dims"])
+              for n, t in g["initializers"].items()}
+    return model, plan, consts
+
+
+def run(loaded, x, dtype=np.float64):
+    model, plan, consts = loaded
+    spec = model["graph"]["inputs"][0]
+    if x.ndim != len(spec["shape"]):
+        raise ValueError("rank mismatch")
+    for want, got in zip(spec["shape"], x.shape):
+        if isinstance(want, int) and want != got:
+            raise ValueError(f"shape mismatch: declared {spec['shape']}, got {list(x.shape)}")
+    env = {k: v.astype(dtype) for k, v in consts.items()}
+    env["x"] = x.astype(dtype)
+    for fn, node in plan:
+        env[node["outputs"][0]] = fn(*[env[n] for n in node["inputs"]], **node["attrs"])
+    return env[model["graph"]["outputs"][0]["name"]]
+
+
+def fuse_gemm_relu(text):
+    """Graph optimization: replace Gemm followed by Relu with one fused node."""
+    model = json.loads(text)
+    nodes = model["graph"]["nodes"]
+    out, i = [], 0
+    while i < len(nodes):
+        n = nodes[i]
+        if (i + 1 < len(nodes) and n["op_type"] == "Gemm" and nodes[i + 1]["op_type"] == "Relu"
+                and nodes[i + 1]["inputs"] == n["outputs"]):
+            out.append({"op_type": "GemmRelu", "domain": "toy.fused", "inputs": n["inputs"],
+                        "outputs": nodes[i + 1]["outputs"], "attrs": n["attrs"]})
+            i += 2
+        else:
+            out.append(n)
+            i += 1
+    model["graph"]["nodes"] = out
+    model["opset_import"].append({"domain": "toy.fused", "version": 1})
+    return json.dumps(model)
+
+
+def framework_forward(params, x):
+    w1, b1, w2, b2 = params
+    return softmax_v13(np.maximum(x @ w1 + b1, 0) @ w2 + b2)
+
+
+rng = np.random.default_rng(0)
+params = [rng.normal(0, 0.5, (4, 16)), rng.normal(0, 0.1, 16), rng.normal(0, 0.5, (16, 3)), rng.normal(0, 0.1, 3)]
+x = rng.normal(0, 1, (5, 4))
+
+# 1. Export, reload, run: identical results.
+text = export(params)
+loaded = load(text)
+ref = framework_forward(params, x)
+out = run(loaded, x)
+print(f"exported model: {len(text)} bytes of JSON, {len(loaded[1])} nodes, "
+      f"{sum(c.size for c in loaded[2].values())} weights, opset {loaded[0]['opset_import'][0]['version']}")
+print(f"framework vs interpreter (float64): bitwise equal {np.array_equal(ref, out)}, max diff {np.abs(ref - out).max():.1e}")
+
+# 2. A dimension variable "N" lets one file serve any batch size; a fixed dimension does not.
+print("batch 1 and 7 outputs:", run(loaded, x[:1]).shape, run(loaded, rng.normal(0, 1, (7, 4))).shape)
+try:
+    run(load(export(params, batch=5)), x[:3])
+except ValueError as e:
+    print("static batch 5, input of 3 rows -> rejected:", e)
+
+# 3. Opset checks: an operator newer than the imported opset, and an unknown operator.
+for act, opset in (("Gelu", 17), ("Gelu", 20), ("FancyAct", 20)):
+    try:
+        load(export(params, opset=opset, act=act))
+        print(f"{act} with opset {opset}: accepted")
+    except ValueError as e:
+        print(f"{act} with opset {opset}: rejected ({e})")
+
+# 4. Same operator name, different semantics across opsets (Softmax-1/11 vs Softmax-13).
+t = rng.normal(0, 1, (2, 3, 4))
+old = resolve("", "Softmax", 11)[1](t)
+new = resolve("", "Softmax", 13)[1](t)
+print(f"Softmax on a 2x3x4 tensor: opset 11 row sums over last axis {old.sum(-1)[0].round(3).tolist()}, "
+      f"opset 13 {new.sum(-1)[0].round(3).tolist()}, max diff {np.abs(old - new).max():.3f}")
+
+# 5. Graph optimization: fusion keeps the result and removes nodes.
+fused = load(fuse_gemm_relu(text))
+out_f = run(fused, x)
+print(f"after Gemm+Relu fusion: {len(fused[1])} nodes (was {len(loaded[1])}), bitwise equal {np.array_equal(out, out_f)}")
+
+# 6. Numerical differences: a runtime that computes in float32.
+out32 = run(loaded, x, dtype=np.float32)
+print(f"float32 runtime vs float64: max diff {np.abs(out32 - out).max():.1e}, "
+      f"same argmax {np.array_equal(out32.argmax(1), out.argmax(1))}")
+v = rng.normal(0, 1, 100000).astype(np.float32)
+seq = np.float32(0)
+for a in v:
+    seq = np.float32(seq + a)
+print(f"float32 sum of 100000 numbers: sequential {float(seq):.6f}, pairwise (numpy) {float(v.sum()):.6f}, "
+      f"float64 {float(v.astype(np.float64).sum()):.6f}")
+```
+
+输出说明了这些事：
+
+<strong>往返。</strong>解释器的 float64 输出与原函数逐位相同。这只是因为两边执行同样的 float64 运算，而 JSON 存下了每个权重精确的十进制形式；真实的运行时之间不一定逐位一致。
+
+<strong>形状与版本。</strong>维度变量“N”让批量1和批量7都能运行，而按固定批量5导出的文件会拒绝3行的输入。加载器在算子集17下拒绝 Gelu，在算子集20（Gelu 真实的起始版本）下接受它，并拒绝一个它不认识的算子。
+
+<strong>同名不同义。</strong>算子集11的 Softmax 把每个样本的全部12个元素一起归一化，所以最后一轴之和不是1；算子集13的和是1。两者输出最多相差0.465。
+
+<strong>融合。</strong>一个融合节点替换了 Gemm 加 Relu，输出不变。它放在私有域 toy.fused 里，模型必须导入这个域，正如 ONNX 的扩展使用各自的域。
+
+<strong>数值差异。</strong>用 float32 运行，概率大约改变 $10^{-7}$，预测都不变。连加法的顺序都有影响：同样100000个数的三种 float32 与 float64 求和，只有前五位有效数字一致。
+
+<h2 id="limitations">转换在哪里出问题</h2>
+
+本节列出常见的出错点：不支持的算子、被追踪的控制流、动态形状、版本不匹配、数值差异，以及只适用于特定运行时的优化。
+
+<strong>不支持的算子。</strong>如果某个框架运算没有对应的 ONNX 翻译，导出会失败，并报出这个算子的名字。PyTorch 文档给出三条出路：避开这个运算、注册自定义翻译，或者贡献一个翻译。[Adding support for operators][pytorch] 有些索引写法也无法导出。[Unsupported Tensor Indexing Patterns][pytorch]
+
+<strong>追踪只记录一条路径。</strong>追踪导出的模型只包含示例运行时走过的分支。一个按数据分支的模型，遇到别的输入就会悄悄算错分支。追踪时用到的 Python 和 NumPy 值会变成常量，字典输出会被压平，字符串输出会被丢弃。[Tracing vs Scripting, Avoiding Pitfalls, Limitations][pytorch]
+
+<strong>除非声明为动态，形状是固定的。</strong>默认情况下，导出模型的输入输出形状与示例输入完全一致。需要变化的轴，比如批量大小或序列长度，必须标为动态。[torch.onnx.export][pytorch]
+
+<strong>版本必须与运行时匹配。</strong>导入的算子集比运行时支持的更新，模型就必须被拒绝。[§Models][ir] 为较老的运行时导出，就要以较老的算子集为目标，而像 Gelu 这样的新算子在那里不可用。Operators.md 把 Gelu 列为函数，它的公式 $0.5\,x\,(1+\operatorname{erf}(x/\sqrt2))$ 只用到较老算子集已有的运算（Erf 从算子集9起就有）。[Gelu][ops] [§Functions][ir] 由此认为 Gelu 能用老算子写出，是我们根据这个定义做的推断；所读文档没有说明某个导出器具体怎样处理。
+
+<strong>不同运行时的数字可能不同。</strong>同一个算子的不同实现，结果可能彼此略有差别，也可能与框架略有差别。PyTorch 文档说这些差别通常很小。[Differences in Operator Implementations][pytorch] ONNX Runtime 的 GELU 近似和注意力融合在 CUDA 和 ROCm 上用了近似，其中 GELU 近似默认关闭。存档页面上它自己的评估报告，一个 BERT 模型在 SQuAD v1.1 上的 F1 为87.05对87.03，只是一个模型、一个任务。[Graph optimizations，2026年7月27日快照][ort] 应当用真实输入把导出模型与原模型对比测试。
+
+<strong>优化后的文件不可移植。</strong>为某个执行提供者或某种 CPU 特性（比如 AVX2）离线优化的模型，换个地方可能就跑不了。应当把未优化的 ONNX 文件作为可移植的成品保存。[Graph optimizations][ort]
+
+<strong>格式只做描述，不保证速度。</strong>ONNX 规定一张图算什么，不规定算多快。性能来自运行时、它的提供者和它的改写。[§Runtime Agnostic][ir]
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及输入与属性、版本解析、Softmax 的变化、一个追踪反例和一次算子集决策。
+
+1. 节点的输入和属性有什么区别？
+   <strong>答案：</strong>输入是运行时提供的值：图的输入、初始化器或其他节点的输出。属性是构建图时就固定的常量，比如 Gemm 的 transB 标志（IR 规范，Operators 与 Attributes 两节）。
+2. 某个算子的起始版本是1、6和13。模型导入算子集5、算子集11和算子集13时，分别用哪个定义？
+   <strong>答案：</strong>算子集5：第1版，因为6太新。算子集11：第6版，即不超过11的最大值。算子集13：第13版。
+3. 一个张量的形状是 (2, 3, 4)。在算子集11默认轴和算子集13默认轴下，Softmax 各归一化多少组、每组多少个数？
+   <strong>答案：</strong>算子集11、轴1：张量被压平成 (2, 12)，所以是2组，每组12个。算子集13、轴 −1：2 × 3 = 6组，每组4个。所以例子中算子集11沿最后一轴的和是0.276、0.274和0.45。每4个数只是一个12元归一化组的一部分。
+4. 一个模型含有 `if x.sum() > 0`，两个分支不同。你用一个和为正的输入追踪导出，再用一个和为负的输入运行。会发生什么？
+   <strong>答案：</strong>导出的图只包含正分支，所以对每个输入都悄悄执行这个分支。解决办法是脚本化（它保留控制流），或者用张量运算（比如选择）改写这个分支（PyTorch 文档，Tracing vs Scripting）。文档说基于 TorchDynamo 的导出器能保留更多动态行为，但仍要检查导出的图是否真的包含两个分支。
+5. 目标运行时最多支持算子集17，而你的模型用了 Gelu。有哪些选择？
+   <strong>答案：</strong>Gelu 从算子集20才有，所以导入算子集20的文件会被拒绝。可以以算子集17为目标重新导出，让 Gelu 用 Erf、Mul、Add 等较老的算子写出来；这种做法可行，是我们根据 Gelu 的函数定义做的推断，所以要检查导出器实际产出了什么。也可以换一个激活函数，或者换一个支持算子集20的运行时。之后要把输出与原模型比对。
+
+<h2 id="research">规范与延伸阅读</h2>
+
+本节指向一手文档和相关条目。
+
+规范文档在 onnx/onnx 仓库里。IR.md 定义语义，Versioning.md 定义版本规则，Operators.md（由算子定义自动生成）定义各个算子。本文读的是2025年8月的 v1.19.0 标签下的版本。[IR spec][ir] [Versioning][versioning] [Operators][ops]
+
+Versioning.md 中的发行版表格也是一份简短的历史：从 ONNX 1.0 的 IR 第3版和算子集1，经过支持训练的 IR 第7版，到 ONNX 1.19.0 的 IR 第12版和算子集24。[Released Versions][versioning]
+
+导出文档由各个框架维护，本文用的是 PyTorch 2.8。[Overview][pytorch] 运行时行为由各个运行时说明，本文用的是 Wayback Machine 于2026年7月12日和27日存档的 ONNX Runtime 文档，它们是带日期的快照，不是带标签的发行版。[Graph optimizations][ort] [Execution Providers][ortep]
+
+下一步：[计算图](/zh/wiki/computational-graphs/)讲基本思想，[模型编译](/zh/wiki/model-compilation/)讲计算图怎样变成内核，[算子融合](/zh/wiki/operator-fusion/)讲最主要的改写，[张量与形状](/zh/wiki/tensors/)讲形状，[模型服务](/zh/wiki/model-serving/)讲部署。[量化](/zh/wiki/quantization/)解释了许多部署中的 ONNX 模型所用的整数格式。后续条目会介绍 `edge-ai`、`mobile-inference`、`browser-inference` 和 `ml-containers`。
+
+[overview]: https://github.com/onnx/onnx/blob/v1.19.0/docs/Overview.md
+[ir]: https://github.com/onnx/onnx/blob/v1.19.0/docs/IR.md
+[versioning]: https://github.com/onnx/onnx/blob/v1.19.0/docs/Versioning.md
+[ops]: https://github.com/onnx/onnx/blob/v1.19.0/docs/Operators.md
+[pytorch]: https://docs.pytorch.org/docs/2.8/onnx.html
+[ort]: https://web.archive.org/web/20260727064231/https://onnxruntime.ai/docs/performance/model-optimizations/graph-optimizations.html
+[ortep]: https://web.archive.org/web/20260712155740/https://onnxruntime.ai/docs/execution-providers/
