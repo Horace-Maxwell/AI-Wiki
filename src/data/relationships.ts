@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "privacy-engineering": ["data-pipelines", "generative-memorization", "ml-lifecycle"],
+  "energy-efficiency": ["gpu-computing", "distributed-training", "batch-inference"],
   "secure-aggregation": ["federated-learning"],
   "federated-learning": ["sgd", "data-parallelism", "logistic-regression"],
   "ai-cost-models": ["scaling-laws", "model-serving", "gpu-memory"],
@@ -934,6 +936,19 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["privacy-engineering", "synthetic-data-generation"],
+  ["privacy-engineering", "data-versioning"],
+  ["privacy-engineering", "feature-stores"],
+  ["privacy-engineering", "collaborative-filtering"],
+  ["privacy-engineering", "agent-permissions"],
+  ["privacy-engineering", "ml-observability"],
+  ["energy-efficiency", "ai-cost-models"],
+  ["energy-efficiency", "quantization"],
+  ["energy-efficiency", "mixture-of-experts"],
+  ["energy-efficiency", "mobile-inference"],
+  ["energy-efficiency", "dynamic-batching"],
+  ["energy-efficiency", "neural-architecture-search"],
+  ["energy-efficiency", "compute-optimal-training"],
   ["secure-aggregation", "all-reduce"],
   ["secure-aggregation", "quantization"],
   ["secure-aggregation", "distributed-training"],

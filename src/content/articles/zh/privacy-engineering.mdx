@@ -1,0 +1,249 @@
+---
+{"topic": "privacy-engineering", "locale": "zh", "title": "机器学习的隐私工程：在设计中保护个人数据", "description": "机器学习系统会收集、存储、训练和服务个人数据。本文介绍保护这些数据的工程做法：目的限制与数据最小化，为什么删掉姓名并不能让数据集匿名，k-匿名能换来什么、要付出什么，访问控制与保留期限，用 LINDDUN 做隐私威胁建模，以及训练好的模型如何泄露训练数据。", "kind": "engineering", "level": "intermediate", "sources": ["gdpr-2016-679-scoped-018", "sweeney-k-anonymity-2002-scoped-018", "narayanan-netflix-deanonymization-2007-scoped-018", "carlini-extracting-training-data-2021-scoped-018", "linddun-threat-modeling-scoped-018", "wuyts-linddun-thesis-2015-scoped-018", "memorization-secret-sharer-usenix2019"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Research was done by a separate research subagent (facts.md) and the prose by a writer subagent; the Gemini style-edit log for batch 018 is empty, so no Gemini edits touched this article before the check. I ran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads pinned to 1 in the environment), confirmed byte-identical stdout and code blocks, reviewed the code (mixed-radix class keys, per-class distinct-diagnosis count, tie-inclusive canary rank matching Secret Sharer Definition 2) and found no bugs; I re-derived the exercise answers. I read as extracted full text the English Official Journal L 119 PDF of Regulation (EU) 2016/679 from the EU Publications Office cellar (Recital 26, Article 4 points 1, 2, 5 and 7, Article 5, Article 25) and checked the quoted definitions word for word; Sweeney 2002 (author-hosted copy, pages 1 to 13); Narayanan and Shmatikov arXiv cs/0610105v2 (abstract, sections 1 to 3 and 5 to 6); Carlini et al. arXiv 2012.07805v2 (abstract, sections 1 to 2.1, 6.1 to 6.5, 7, 8, 9, 10, with section numbers confirmed on the two-column layout); Secret Sharer section 4.2 definitions; the LINDDUN home page snapshot of 2026-08-10; and Chapter 3 of the Wuyts 2015 KU Leuven dissertation. No pre-cutoff archive of the LINDDUN threat-types page exists and the 2011 journal paper had no open copy I could find, so the glosses were re-sourced to the dissertation. I compared zh and en section by section and ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases. Not checked: GDPR articles and recitals beyond those listed, paper appendices, and the 2011 LINDDUN paper itself.", "reviewRecord": "privacy-engineering"}
+---
+<h2 id="intuition">能认出一个人的，不只是名字</h2>
+
+隐私工程，是指把数据和机器学习系统设计成能保护个人数据。数据只用于说明过的目的，只保存必要的时间，并且很难追溯到它所描述的人。它之所以重要，是因为最直观的办法，也就是删掉姓名，常常不管用。一个经典案例里，一份删去姓名的健康数据，仅凭邮编、出生日期和性别就和公开的选民名单对上了。一位州长的病历因此被找了出来。[第1节][sweeney]
+
+数据更丰富时，同样的事也会发生。Netflix 发布电影评分数据时删去了客户信息。研究者证明，在大多数情况下，只要知道一个人的少量评分和大致日期，就能找到这个人的完整记录。[第5节][narayanan]
+
+模型又多出一条泄露途径。用网络文本训练的语言模型，可能逐字复述训练数据中的片段，包括姓名、电话号码和电子邮箱。[摘要][carlini]
+
+本文先介绍哪些原则会变成工程要求，再解释为什么去标识化会失败，以及 k-匿名能做什么、不能做什么。讲完访问控制与保留期限后，再介绍一种发现隐私威胁的方法，以及模型记住个人数据的风险。一段小程序在虚构数据上演示每一种效应。本文内容不构成法律意见。
+
+<h2 id="theory">从原则到控制措施</h2>
+
+本节从定义出发，依次讲去标识化、威胁建模和模型泄露。
+
+### 什么算个人数据
+
+各国法律不同，所以这里只借用一份知名文本里的定义：欧盟《通用数据保护条例》（GDPR）。它把<strong>个人数据</strong>定义为与已识别或可识别的自然人（即具体的个人，而非机构）有关的任何信息。所谓可识别，是指能被直接或间接识别出来，例如借助姓名、身份证号、位置数据或网络标识符。[第4条第1点][gdpr]
+
+<strong>假名化</strong>是指对数据进行处理，使其不借助额外信息就无法对应到具体的人，而这些额外信息要单独保存并加以保护。假名化后的数据如果借助额外信息能对应回具体的人，仍然算作可识别者的信息。一个人是否可识别，要考虑所有合理可能使用的手段，例如把某人单独挑出来，同时考虑成本、时间和技术条件。真正匿名的信息不在该条例的适用范围内。[第4条第5点；序言第26条][gdpr]
+
+### 变成工程要求的原则
+
+GDPR 第5条列出了处理个人数据的原则。其中几条可以直接转化为工程工作。[第5条][gdpr]
+
+- <strong>目的限制</strong>：为明确、具体的目的收集数据，不以不相容的方式再利用。落到实践上，就是记录每个数据集为什么存在，新用途要对照检查。
+- <strong>数据最小化</strong>：数据要充分、相关，并限于目的所需。落到实践上，就是删掉模型用不到的列，并把用得到的列变粗。
+- <strong>存储限制</strong>：以可识别形式保存数据的时间不超过必要的期限。落到实践上，就是设定保留期限，按时删除或去标识化。
+- <strong>完整性与保密性</strong>：保护数据不被未经授权访问、不丢失。落到实践上，就是访问控制、加密和日志。
+- <strong>问责</strong>：负责的机构必须能证明自己合规。落到实践上，就是有人能核查的文档。
+
+第25条又加了<strong>设计即保护与默认即保护</strong>。系统设计时就应内置假名化等保障措施，运行时也要保持。默认情况下，只处理每个目的所需的数据，这涵盖收集多少、处理到什么程度、保存多久以及谁能接触到。[第25条][gdpr]
+
+### 为什么删掉姓名不够
+
+<strong>准标识符</strong>是一组属性，组合起来就能通过与外部数据链接把人单独挑出来。Sweeney 这样定义它，并给出了标准例子：邮编、出生日期和性别。[定义2；例2][sweeney] 在她早先的人口普查研究中，约87%的美国人（2.48亿中的2.16亿）在五位邮编、性别和出生日期上很可能是唯一的。[第1节][sweeney]
+
+她的链接例子展示了这种攻击。一个州政府机构发布了约13.5万名雇员及其家属的健康数据，以为它是匿名的。Sweeney 花20美元买下了该市的选民名单。选民名单里有姓名、邮编、出生日期和性别，于是按这几列把两张表连起来，就把姓名和诊断对上了。[第1节][sweeney]
+
+高维数据让情况更糟。Narayanan 和 Shmatikov 研究了 Netflix 大奖赛数据。这份数据含480,189位订户的约1亿条评分，身份信息已删除。这类数据是<strong>稀疏</strong>的：每个人只给一小撮各有特色的电影打分，所以大多数记录都没有相近的邻居。[第1节；第3节][narayanan]
+
+结果取决于攻击者知道什么。知道8条评分（其中2条可能有误），日期误差在14天内，99%的记录是唯一的。知道2条评分、日期误差在3天内，就足以识别68%。[第5节][narayanan] 他们用几十位 IMDb 用户公开的电影评分做匹配，高置信度地找到了两条 Netflix 记录。由此还能推断出明显的政治倾向等敏感偏好。他们只把这部分当作概念验证。[第5节][narayanan]
+
+### k-匿名：模糊到人能混进人群
+
+Sweeney 的回答是<strong>k-匿名</strong>：发布的数据中，每一种准标识符取值组合都至少出现在 $k$ 行里。[定义3][sweeney]
+
+$$\min_{q}\;\bigl|\{\,i:\mathrm{QI}(x_i)=q\,\}\bigr|\;\ge\;k$$
+
+意思是：对发布数据中的每一种准标识符取值组合 $q$，数一数取值 $\mathrm{QI}(x_i)$ 等于它的行 $i$ 有多少。即使最小的计数也不能低于 $k$。
+
+手段有两种：<strong>泛化</strong>，例如把出生日期换成年份，把邮编02138换成0213*；<strong>抑制</strong>，即删除取值或整行。[第3节][sweeney] 每走一步都会丢掉分析人员可能需要的细节，下面的例子会度量这一点。
+
+k-匿名有已知的局限。它假设数据持有者知道外人能用哪些属性做链接。[第3节][sweeney] 对同一份数据发布两个不同的 k-匿名版本，或随时间发布新版本，攻击者可能把它们合起来，抵消保护。[第4.2–4.3节][sweeney] 如果一组里的人敏感值全都相同，身在这一组就暴露了它。对评分这类高维数据，Narayanan 和 Shmatikov 认为 k-匿名完全失效。[第2节][narayanan] 他们把信息划分为“个人”和“非个人”称为一种虚假的二分法。[第5节][narayanan]
+
+### 访问控制与保留期限
+
+访问控制决定谁能读数据。Sweeney 指出了它的局限：它能阻止直接泄露，却挡不住从合法发布的数据中推断出来的东西。[第2.3节][sweeney] 所以它是去标识化的补充，而不是替代。
+
+保留期限是另一半。存储限制和默认即保护指向同一个习惯：可识别数据只保存到目的所需的时间，并让尽可能少的人能接触到。[第5条；第25条][gdpr] 在机器学习里，这包括原始训练数据、特征表、模型输入输出的日志以及备份。副本容易堆积在哪里，可参见[数据版本管理](/zh/wiki/data-versioning/)、[特征存储](/zh/wiki/feature-stores/)和[机器学习可观测性](/zh/wiki/ml-observability/)。
+
+### 用 LINDDUN 做威胁建模
+
+<strong>威胁建模</strong>是指画出系统草图，系统地追问哪里可能出问题。LINDDUN 是 KU Leuven 提出的隐私威胁建模框架，2010年首次发表。[主页][linddun] 它的名字列出了七类威胁：
+
+- <strong>链接</strong>：能分辨两个数据项（例如两次请求）是否属于同一个人。
+- <strong>识别</strong>：能确定某人是谁。
+- <strong>不可否认</strong>：存在证据，使某人无法否认做过某事。
+- <strong>察觉</strong>：能分辨某个数据项（例如关于某人的一条记录）是否存在。
+- <strong>数据泄露</strong>：个人数据落到了不该拿到它的人手里。
+- <strong>不知情</strong>：人们不知道自己交出了哪些数据，也不知道后果。
+- <strong>不合规</strong>：系统不符合数据保护法律、自己公布的政策或人们给出的同意。
+
+这些名称沿用该项目网站的写法。[主页][linddun] 简短说明转述自原始框架，依据的是一篇2015年的博士论文，该论文以2011年的期刊论文为基础。那一版的名称是 Linkability、Identifiability、Non-repudiation、Detectability、Disclosure of information、Unawareness 和 Non-compliance。此后框架经过修订，如今的定义可能更宽。[第3.3节][wuyts] LINDDUN 有精简的卡片式版本（GO），也有系统化版本（PRO），后者从系统的数据流图出发。它遵循与安全威胁建模方法 STRIDE 相同的原则，并把威胁对应到缓解策略。[主页][linddun]
+
+### 模型会泄露训练数据
+
+训练好的模型本身就是数据的一种压缩副本。Carlini 等人证明，攻击者只要能向 GPT-2 提问，就能抽取出数百段逐字的训练序列。其中有姓名、电话号码、电子邮箱、聊天记录、代码和随机标识符，有些只出现在一份训练文档里。[摘要；第6.3节][carlini]
+
+他们的方法是先生成几十万个样本。再看 GPT-2 认为每个样本比参照物可能多少，据此排序；参照物可以是一个更小的模型或一个压缩器。在检查的1,800个候选中，604个是被记住的训练文本。[第5–6节][carlini] 对工程师来说有三条教训。[第2.1节；第7节；第9节][carlini]
+
+- <strong>记忆不需要过拟合。</strong>GPT-2 的训练损失只比测试损失低约10%。
+- <strong>模型越大，记得越多。</strong>在一项测试中，15亿参数的模型记住的内容是1.24亿参数模型的18倍以上。
+- <strong>重复会促进记忆。</strong>在单份文档里重复33次及以上的测试网址，最大的模型全部能生成出来；最小的模型一个也生成不出。
+
+为了在发布前测试模型，更早的一篇论文在训练数据里植入随机的 canary，也就是假的秘密。[第3–4节][secret] 然后把植入的 canary 与同一格式的所有可能秘密放在一起，按模型认为每个有多可能来排名。[第4.2节][secret]
+
+$$\mathrm{exposure}(s)=\log_2\lvert R\rvert-\log_2\mathrm{rank}(s)$$
+
+意思是：$R$ 是所有可能秘密的集合，$\mathrm{rank}(s)$ 是候选按可能性从高到低排序时 canary 所在的位置。暴露度衡量模型帮攻击者省下了多少比特的猜测。它的取值在0到 $\log_2\lvert R\rvert$ 之间。我们的[生成模型中的记忆与复现](/zh/wiki/generative-memorization/)一文详细讲解了这个度量。
+
+### 更强的保证与其他设计
+
+Carlini 等人列出了几种缓解措施，每一种都不完整。过滤个人信息、对训练数据去重是第一道防线，而不是保证，因为总有一些私密数据会漏过去。用差分隐私训练能给出形式化保证，但通常会损失准确率，而且对网络文本来说，什么才是合适的隐私单位并不清楚。他们建议即便如此也要审计模型的记忆情况。[第8节][carlini]
+
+差分隐私本身见 `differential-privacy`。检验某条记录是否在训练集中，见 `membership-inference`。把数据留在用户设备上、只发送模型更新，见 `federated-learning`。`secure-aggregation` 则用来隐藏单个更新。另见[数据去重](/zh/wiki/data-deduplication/)和[合成数据生成](/zh/wiki/synthetic-data-generation/)。
+
+<h2 id="implementation">再识别、泛化与植入的秘密</h2>
+
+这段程序全程使用虚构数据。第1部分构造一张删去姓名的两万人健康表，并把它与一份公开名单链接。第2部分对准标识符做泛化，度量 k 值和信息损失。第3部分在随机的五位数代码上训练一个很小的计数模型（根据前两位数字预测下一位），植入一个 canary，并测量它的暴露度。
+
+```python
+# Privacy engineering on synthetic data: why removing names fails, what k-anonymity
+# costs, and how a toy model memorizes a planted secret. Everything here is invented.
+import numpy as np
+
+rng = np.random.default_rng(2024)
+N = 20000
+zip_code = rng.integers(0, 40, N)                 # 40 neighbouring ZIP codes
+birth_year = rng.integers(1940, 2005, N)          # 65 birth years
+birth_day = rng.integers(0, 365, N)               # day of the year
+sex = rng.integers(0, 2, N)
+diagnosis = rng.choice(5, N, p=[0.6, 0.2, 0.1, 0.06, 0.04])  # the sensitive column
+
+
+def class_sizes(*cols):
+    keys = np.zeros(N, dtype=np.int64)
+    for c in cols:
+        keys = keys * (int(c.max()) + 1) + c
+    _, inverse, counts = np.unique(keys, return_inverse=True, return_counts=True)
+    return counts[inverse], inverse
+
+
+print("1. A health table with names removed (%d rows)" % N)
+for label, cols in [("ZIP + birth date + sex", (zip_code, birth_year, birth_day, sex)),
+                    ("ZIP + birth year + sex", (zip_code, birth_year, sex)),
+                    ("birth date alone", (birth_year, birth_day))]:
+    size, _ = class_sizes(*cols)
+    print("  unique on %-24s %5.1f%% of rows" % (label + ":", 100 * np.mean(size == 1)))
+
+voters = rng.random(N) < 0.6                      # a public list with names covers 60% of people
+size, _ = class_sizes(zip_code, birth_year, birth_day, sex)
+linked = voters & (size == 1)
+print("  linking a public list (60%% of people) on ZIP, birth date, sex: %d of %d listed people"
+      " re-identified (%.1f%%), each with a diagnosis" % (linked.sum(), voters.sum(), 100 * linked.mean() / voters.mean()))
+
+print()
+print("2. Generalizing the quasi-identifiers to reach k-anonymity")
+print("  %-30s %5s %16s %18s %14s" % ("release", "k", "rows in class<5", "birth error (yrs)", "same-diagnosis"))
+year = birth_year + birth_day / 365
+levels = [("ZIP5, full birth date", zip_code, year, 1 / 365),
+          ("ZIP5, birth month", zip_code, birth_year + (birth_day // 31) * 31 / 365, 31 / 365),
+          ("ZIP5, birth year", zip_code, birth_year, 1),
+          ("ZIP5, 5-year band", zip_code, 1940 + (birth_year - 1940) // 5 * 5, 5),
+          ("ZIP4 area, birth year", zip_code // 10, birth_year, 1),
+          ("ZIP4 area, 5-year band", zip_code // 10, 1940 + (birth_year - 1940) // 5 * 5, 5),
+          ("ZIP4 area, 10-year band", zip_code // 10, 1940 + (birth_year - 1940) // 10 * 10, 10)]
+for label, z, lo, width in levels:
+    size, inverse = class_sizes(z, np.round(lo * 365).astype(np.int64), sex)
+    err = np.mean(np.abs(year - (lo + width / 2)))  # birth time guessed as the middle of the released range
+    kinds = np.bincount(np.unique(inverse * 5 + diagnosis) // 5)  # distinct diagnoses per class
+    print("  %-30s %5d %15.1f%% %18.2f %13.1f%%"
+          % (label, size.min(), 100 * np.mean(size < 5), err, 100 * np.mean(kinds[inverse] == 1)))
+
+print()
+print("3. A toy model memorizing a planted secret (5-digit code, 100000 possibilities)")
+corpus = rng.integers(0, 10, (3000, 5))           # ordinary training lines: random codes
+cands = np.array(np.meshgrid(*[np.arange(10)] * 5, indexing="ij")).reshape(5, -1).T
+
+
+def contexts(seqs):
+    start = np.full((len(seqs), 2), 10)
+    padded = np.hstack([start, seqs])
+    return [(padded[:, i], padded[:, i + 1], seqs[:, i]) for i in range(5)]
+
+
+def exposure(canary, copies):
+    data = np.vstack([corpus] + [canary[None, :]] * copies)
+    counts = np.ones((11, 11, 10))                # add-one smoothing
+    for a, b, d in contexts(data):
+        np.add.at(counts, (a, b, d), 1)
+    logp = np.log2(counts / counts.sum(axis=2, keepdims=True))
+    score = sum(logp[a, b, d] for a, b, d in contexts(cands))
+    mine = sum(logp[a, b, d] for a, b, d in contexts(canary[None, :]))[0]
+    rank = np.sum(score >= mine)                  # ties count against the canary
+    return np.log2(len(cands)) - np.log2(rank)
+
+
+canaries = rng.integers(0, 10, (10, 5))
+print("  copies of the canary in training -> median exposure over 10 canaries (max %.1f bits)" % np.log2(1e5))
+for copies in [0, 1, 2, 4, 8, 16]:
+    ex = [exposure(c, copies) for c in canaries]
+    print("  %2d copies -> %5.1f bits" % (copies, np.median(ex)))
+```
+
+<strong>三个普通的列几乎能认出每个人。</strong>在虚构的表里，99.0%的行在邮编、出生日期和性别上是唯一的。一份带姓名的公开名单覆盖60%的人，即12,090人。按这三列连接，能重新识别出其中11,964人，即99.0%，每人都带着一条诊断。这里的匹配按构造是精确的；真实数据有错字和缺失值，但要说明的是问题的规模。
+
+<strong>单靠最小化就能做很多。</strong>只保留出生年份而不是完整日期，邮编、年份和性别上的唯一比例就降到2.1%。即使只看出生日期本身，也有42.9%的行是唯一的。
+
+<strong>达到 k 要付出细节，选哪一列也很重要。</strong>用邮编和出生年份时，k 为1，45.8%的行落在小于5的组里。有两条路能让 k 至少为5。把出生年份变粗成5年一段，k = 6；如果分析人员用区间中点估计出生时间，平均误差1.24年。改为把邮编变粗成四位数的区域，k = 24，误差只有0.25年。用10年一段时，k = 171，误差2.49年。
+
+<strong>小组会泄露敏感列。</strong>组很小时，组里的人常常诊断相同：在邮编加出生年份的情况下，这样的行占14.4%。这里几个 k-匿名的版本中没有哪组如此一致，但如果敏感值更罕见或分布更偏，就可能出现。
+
+<strong>重复推动记忆。</strong>植入的五位数代码有100,000种可能，所以暴露度最大为16.6比特。训练数据中没有副本时，10个 canary 的暴露度中位数是0.3比特。一个副本是0.7，四个是4.0，八个是11.8，十六个是16.6：这个秘密成了模型在十万个候选里的首选。在这个玩具里，去重到只剩一个副本，就能把它拉回一个副本的水平。这个模型是数字计数的玩具，不是神经网络。
+
+<h2 id="limitations">这些工具保证不了什么</h2>
+
+本节列出每种控制措施以及玩具例子的局限。
+
+<strong>去标识化是对攻击者的一种判断。</strong>k-匿名防的是用数据持有者声明过的属性做链接。知道其他信息的攻击者，或拿到第二份发布数据的攻击者，仍然可能得手。[第3节；第4节][sweeney] 评分、位置、购买记录这类丰富的行为数据是最难的情况。[第2节][narayanan]
+
+<strong>每种控制都要付出效用。</strong>泛化模糊掉的，恰恰是某些分析需要的细节。按 Carlini 等人的说法，差分隐私通常会损害准确率，罕见情形尤其如此。[第8节][carlini]
+
+<strong>模型审计只能给出下限。</strong>Carlini 等人强调，他们从约60万个样本里找到的604个被记住的例子只是一个很松的下限。模型会吐出什么，也高度依赖提示。[第6.5节；第9节][carlini] 审计没发现问题，不能证明模型里没有个人数据。
+
+<strong>文献有局限，也有年代。</strong>Sweeney 的论文发表于2002年，Narayanan 和 Shmatikov 的预印本是2007年的。他们描述的攻击仍能说明问题，但工具已经进步。GDPR 只被引用来提供定义；其他法律对这些术语的定义不同。LINDDUN 的说明依据的是2015年对原始框架的描述；当前版本对各类威胁的定义可能不同。
+
+<strong>法律合规是另一回事。</strong>工程控制有助于合规，但不能替代合规判断。某个目的是否合法、数据在某部法律下是否算匿名，是需要专业意见的法律问题。
+
+<strong>玩具终究是玩具。</strong>人口、邮编和诊断都是虚构的，而且分布均匀。真实人口会聚集，可能让某些人更容易被单独挑出来。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖一个定义、一道手算、一个反例、一项设计任务和一次证据判断。
+
+1. 一个团队把每位客户的姓名换成随机编号，并把对照表放在另一台服务器上。这个数据集是匿名的吗？
+   <strong>答案：</strong>不是。这是假名化。借助对照表，数据可以对应回具体的人，而 GDPR 把假名化数据视为可识别者的信息。其他列也可能不借助对照表就认出人来。
+2. 一份发布数据的准标识符分组大小为3、7、12、25和3。k 是多少？不再泛化的话，要达到 k = 5 需要抑制多少比例的行？
+   <strong>答案：</strong>$k = 3$，即最小的组。两个大小为3的组共有50行中的6行，所以要抑制12%。
+3. 一张表在邮编区域、年龄段和性别上是10-匿名的。举出两种它仍会泄露信息的方式。
+   <strong>答案：</strong>如果某组10个人的诊断全都相同，身在这一组就暴露了诊断。另一份泛化方式不同的发布数据，或之后的更新，可以和这一份合起来缩小分组。攻击者也可能知道声明的准标识符之外的属性。
+4. 一家公司想用过去的客服工单微调一个客服聊天机器人。按顺序列出你会采取的控制措施。
+   <strong>答案：</strong>写下目的，检查这次使用是否符合。只保留需要的字段，遮盖姓名、邮箱和账号。为原始工单设定保留期限。限制并记录对训练集的访问。对重复字符串去重。按 LINDDUN 的思路检查链接、识别和数据泄露。训练后，植入 canary 并在发布前测试能否抽取。如果需要强保证，考虑 `differential-privacy`，并就目的另行征求法律意见。
+5. 一家供应商说，它的数据集是匿名的，因为删掉了姓名和邮箱。你会要求它提供什么证据？
+   <strong>答案：</strong>要问还剩哪些准标识符，有多少行在它们上面是唯一的。要问是否包含历史记录、评分或位置这类丰富字段，有哪些外部数据可以链接。还要问是否采用了 k-匿名这类形式化保证、针对哪些属性，以及谁能接触原始对照关系。只删除直接标识符是不够的。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节梳理人们对这个问题的认识过程，以及接下来读什么。
+
+Sweeney 在1990年代末到2002年的工作表明，人口统计属性能重新识别出个人。她提出的 k-匿名此后多年影响着数据发布的做法。[第1节；第3节][sweeney]
+
+Narayanan 和 Shmatikov 的 Netflix 研究于2006年首次发布，2007年修订。它表明稀疏的行为数据能抵抗那种做法。攻击者不需要一组固定的准标识符；他们碰巧知道的任何信息都能变成准标识符。[第1节；第3节][narayanan]
+
+之后，注意力转向模型。Carlini 等人在2019年用植入的 canary 度量了记忆。2020–2021年，他们又证明大型语言模型会向黑盒查询泄露真实的训练文本。[第4节][secret] [第1节][carlini]
+
+与此同时，隐私工作被提前到设计阶段。2016年通过的 GDPR 要求设计即保护和默认即保护。[第25条][gdpr] LINDDUN 这样的方法为团队提供了在设计阶段发现隐私威胁的结构化途径。[主页][linddun]
+
+接下来可以读：形式化保证见 `differential-privacy`。检验模型泄露了什么，见 `membership-inference`。把数据留在设备上，见 `federated-learning` 与 `secure-aggregation`。[生成模型中的记忆与复现](/zh/wiki/generative-memorization/)深入讲解 canary 暴露度。[数据流水线](/zh/wiki/data-pipelines/)和[模型注册表](/zh/wiki/model-registry/)说明数据和模型在哪里存储、如何版本化。[智能体权限](/zh/wiki/agent-permissions/)把最小权限原则用在 AI 智能体上。
+
+[gdpr]: https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32016R0679
+[sweeney]: https://dataprivacylab.org/dataprivacy/projects/kanonymity/kanonymity.pdf
+[narayanan]: https://arxiv.org/abs/cs/0610105
+[carlini]: https://arxiv.org/abs/2012.07805
+[linddun]: https://linddun.org/
+[secret]: https://www.usenix.org/system/files/sec19-carlini.pdf
+[wuyts]: https://lirias.kuleuven.be/retrieve/295669
