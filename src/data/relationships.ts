@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "build-buy-decisions": ["ai-cost-models", "model-evaluation", "out-of-distribution"],
+  "application-failure-analysis": ["application-selection", "ml-monitoring", "data-drift"],
   "roi-measurement": ["randomized-experiments", "causal-inference", "ai-cost-models"],
   "product-experimentation": ["randomized-experiments", "hypothesis-testing", "statistical-power"],
   "human-ai-teaming": ["uncertainty-calibration", "calibration-metrics", "bayesian-decision-theory"],
@@ -998,6 +1000,22 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["build-buy-decisions", "model-serving"],
+  ["build-buy-decisions", "ml-monitoring"],
+  ["build-buy-decisions", "supervised-finetuning"],
+  ["build-buy-decisions", "lora"],
+  ["build-buy-decisions", "foundation-models-history"],
+  ["build-buy-decisions", "open-models-history"],
+  ["build-buy-decisions", "benchmark-contamination"],
+  ["build-buy-decisions", "application-selection"],
+  ["application-failure-analysis", "ml-incident-response"],
+  ["application-failure-analysis", "concept-drift"],
+  ["application-failure-analysis", "data-leakage"],
+  ["application-failure-analysis", "slice-evaluation"],
+  ["application-failure-analysis", "implicit-feedback"],
+  ["application-failure-analysis", "contextual-bandits"],
+  ["application-failure-analysis", "model-rollback"],
+  ["application-failure-analysis", "clinical-prediction"],
   ["roi-measurement", "difference-in-differences"],
   ["roi-measurement", "confounding"],
   ["roi-measurement", "heterogeneous-treatment-effects"],

@@ -1,0 +1,299 @@
+---
+{"topic": "application-failure-analysis", "locale": "en", "title": "Analysing AI application failures: why deployed systems break", "description": "How and why deployed AI applications fail, and how to analyse a failure: taxonomies of ML-specific failure (technical debt, the hard–soft–drift spectrum of data errors, incident databases), recurring causes such as wrong labels, distribution shift, feedback loops, integration bugs, interface problems and organisational gaps, and structured methods such as failure modes and effects analysis and internal audits. A synthetic recommender shows a feedback loop degrading a model over retraining rounds, and a fault-attribution exercise shows why one symptom rarely identifies a cause.", "kind": "engineering", "level": "intermediate", "sources": ["sculley-hidden-debt-2015-scoped-017", "shankar-operationalizing-ml-2022-scoped-018", "mcgregor-aiid-2021-scoped-018", "ensign-runaway-feedback-2018-scoped-019", "raji-internal-audit-2020-scoped-019"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author); this is not a human or expert review. One writer subagent did the research (facts.md) and the prose; there is no Gemini pass in batch 019. Ran example.py with the pinned CPython plus numpy 1.26.4 interpreter (OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1 set in the environment) and compared stdout byte for byte with example.stdout.txt; confirmed the python block in en.mdx and zh.mdx is byte-identical to example.py and that every toy number in the prose, exercises and quiz appears in the output. Reviewed the code: the naive label (clicks over all sessions, so unshown items get zero and the top 8 is locked), the views-based rules with smoothing weight 50 (applied to both the corrected and the explore rule), the exploration share and the achievable-click metric counting exploration traffic, the naive Bayes attribution and confusion count, and the FMEA-style likelihood times mean severity ranking; no bugs found, one undisclosed detail (smoothing in the corrected rule) now stated. Re-derived the naive-label equation, the naive Bayes formula, R = L x S and exercise 2. Downloaded with curl and read in full text: Ensign et al. arXiv 1706.09847v3 (whole body, Figs. 1 and 2 captions, section 6), Raji et al. arXiv 2001.00973v1 (whole body sections 1 to 6), Sculley et al. NeurIPS 2015 PDF (whole body), McGregor arXiv 2011.08512v1 (whole paper) and Shankar et al. arXiv 2209.09125v1 (abstract, section 1 opening and section 5.1). Compared the case summaries with the published clinical-prediction, customer-support-ai and application-selection articles and checked overlap with ml-incident-response. Compared zh and en section by section, did the D012 readability pass, confirmed the three reused source rows are identical to src/data/sources.ts, checked links, catalogue IDs and alias uniqueness against src/data/aliases.json and all pending-019 folders, and ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases. Not checked: Shankar sections 5.2 onward, the Raji supplementary worked example and templates, the Ensign code repository, the live AI Incident Database, and reference lists.", "reviewRecord": "application-failure-analysis"}
+---
+<h2 id="intuition">Why a working model stops working</h2>
+
+Failure analysis asks why a deployed AI application stopped doing its job, so that the same failure does not happen again. It looks past the model's code to its data, labels, users and the organisation around it. A recommender that keeps showing the same few items, because it only learns from what it already showed, is a typical case.
+
+AI failures are often quiet. Nothing crashes. The model keeps answering, and its answers slowly get worse or start harming someone. Engineers at Google warned that hidden technical debt in such systems is dangerous because it "compounds silently". [§1][sculley]
+
+Many failures repeat across companies. Aviation learned to collect its accidents and near misses in shared databases, and its safety improved. The AI Incident Database, described in a 2020 paper, aims to do the same for AI. Its premise is that without a shared memory, teams keep making the same mistakes. [Abstract][aiid]
+
+This article covers three things. First, the recurring causes of failure, with short cases. Second, structured ways to analyse a failure, from symptom tables to failure modes and effects analysis. Third, a simulation of a feedback loop and of attributing failures to causes. What to do during an incident, such as who leads and how to roll back, is the subject of [ML incident response](/en/wiki/ml-incident-response/). Here the question is why the failure happened.
+
+<h2 id="theory">Recurring causes and how to analyse them</h2>
+
+This section first sorts causes into families, then describes analysis methods.
+
+### Why ML systems fail differently
+
+Ordinary software fails when code is wrong. An ML system can fail with correct code, because its behaviour comes from data. Sculley and colleagues list risk factors specific to ML: boundary erosion, entanglement, hidden feedback loops, undeclared consumers, data dependencies, configuration issues, changes in the external world and system-level anti-patterns. [Abstract][sculley]
+
+Entanglement is the hardest to see. They sum it up as CACE: Changing Anything Changes Everything. Changing one input's distribution, adding a feature or changing a hyper-parameter can change how the model uses every other input. [§2][sculley] So a failure often has no single line of code to blame.
+
+Engineers in the field describe the same picture. Shankar and colleagues interviewed 18 ML engineers working on chatbots, autonomous vehicles, finance and other applications. [Abstract][shankar] Most bugs they heard about were one-off and specific to a team. Yet the symptoms repeated. A common one was a large gap between offline accuracy and production accuracy right after launch. [§5.1.3][shankar]
+
+### Six families of causes
+
+The families below are a working grouping for this article, not a standard. Real failures often mix several.
+
+**1. The wrong target or wrong labels.** The model learns what its labels say, not what the team meant. If the label is a proxy, a stand-in that is easier to measure, the model can score well and still miss the goal. The [application selection](/en/wiki/application-selection/) article reports a company where better model performance did not always bring more business value, partly because clicks did not turn into conversions. Label definitions matter too. The [clinical prediction](/en/wiki/clinical-prediction/) article describes an independent study of a sepsis alert. It found a much lower AUC than the vendor's figure. The authors linked much of the gap to how the start of sepsis was timed.
+
+**2. Distribution shift.** The data the model meets in use differ from the data it was built on. The same clinical article reports that a hospital switched off its sepsis alert in April 2020, after spurious alerts linked to changing patient demographics during the COVID-19 pandemic. See [data drift](/en/wiki/data-drift/), [concept drift](/en/wiki/concept-drift/) and [out-of-distribution evaluation](/en/wiki/out-of-distribution/).
+
+**3. Feedback loops.** A deployed model changes the data it later learns from. Sculley and colleagues call it a direct loop when a model influences the selection of its own future training data. They call it hidden when two systems influence each other through the world. Loops that act slowly are especially hard to detect. [§4][sculley] The example below simulates one.
+
+**4. Integration and pipeline bugs.** Data reach the model through pipelines owned by other people. An input signal owned by another team can change at any time. Even an "improvement", such as fixing a miscalibrated signal the model had learned to rely on, can hurt. [§3][sculley] Engineers described a spectrum: hard errors such as swapped columns or a negative age, soft errors such as a few missing values, and slow drift. Each needs a different response. [§5.1.2][shankar] Data leakage, using information at training time that will not exist when serving, also shows up only after launch. [§5.1.1][shankar] See [data leakage](/en/wiki/data-leakage/).
+
+**5. The interface and how people use it.** A correct output can still mislead. In the [customer support](/en/wiki/customer-support-ai/) article, a tribunal held an airline responsible after its website chatbot described a refund rule that its own policy page contradicted. Raji and colleagues warn that designers' mental model of a system can differ greatly from how it is actually used, including foreseeable misuse. [§4.6.1][raji] See also [human–AI decision-making](/en/wiki/human-ai-teaming/).
+
+**6. Organisational gaps.** No one owns the model, monitoring is missing, or alerts are ignored. False alarms were the pain point engineers discussed most. Floods of them led teams to silence alerts and miss real drops. [§5.1.2][shankar] Labels that arrive weeks late hide problems for just as long. [§5.1.2][shankar] Sculley and colleagues add cultural debt: teams reward accuracy gains but not deleting features, reducing complexity or improving monitoring. [§8][sculley]
+
+### Feedback loops up close
+
+Feedback loops deserve a closer look, because retraining makes them worse rather than better. Ensign and colleagues studied predictive policing. Police are sent where the model predicts crime, and the crimes they discover there become new training data. [§1][ensign]
+
+They modelled this with an urn of coloured balls and proved a striking result. Suppose two regions have crime rates of 10% and 11%. If only discovered incidents are recorded, the system ends up sending police to the 11% region with probability 1. [§3.3][ensign] A one-point difference in rate becomes a total difference in attention.
+
+The same thing happens elsewhere. Ensign and colleagues note that hiring models only learn how hired people performed. [§1][ensign] A recommender that only sees clicks on items it showed is in the same position. In our notation, the problem is this:
+
+$$\mathbb E\big[\hat p_i^{\text{naive}}\big]=\frac{m_i}{n}\,p_i,\qquad \mathbb E\big[\hat p_i^{\text{exp}}\big]=p_i$$
+
+Here $p_i$ is the true rate at which item $i$ is clicked. Of $n$ sessions, $m_i$ showed it, and $c_i$ is its click count. The naive label $\hat p_i^{\text{naive}}=c_i/n$ divides clicks by all sessions. The exposure-corrected label $\hat p_i^{\text{exp}}=c_i/m_i$ divides by the sessions that actually showed the item. In words: the naive label multiplies quality by how often the system chose to look.
+
+Ensign and colleagues put it bluntly for policing: such a model predicts where incidents will be reported or discovered, not where crime happens. [§2.1][ensign] Reports that do not depend on where police go soften the loop but do not remove it. [§3.4][ensign] Their fix filters the inputs. A discovered incident is kept with a probability that falls the more likely police were to be sent there, a rejection-sampling form of the Horvitz–Thompson weighting used in surveys. In their simulations, the corrected system appears to converge to the true rates. [§3.5, §4.3, §5.2][ensign] Sculley and colleagues suggest a related remedy: some randomisation, or keeping part of the data out of the model's influence. [§4][sculley]
+
+### Analysing a failure: symptoms and candidate causes
+
+Failure analysis usually starts from a symptom, such as "accuracy dropped". A cause is the mechanism that produced it. The trouble is that one symptom fits many causes. Shankar and colleagues report that several engineers debugged without a systematic framework. To isolate a bug, they almost always sliced the data into groups until a pattern appeared. [§5.1.3][shankar] [Slice evaluation](/en/wiki/slice-evaluation/) describes that tool.
+
+A more systematic habit is to write down, for each candidate cause, which symptoms it tends to produce. Then compare a failure's recorded symptoms with each row. This is our construction, a simple naive Bayes model:
+
+$$P(c\mid s)\;\propto\;P(c)\prod_{j}P(s_j\mid c)$$
+
+In words: cause $c$ becomes a more likely explanation the more common it is, $P(c)$. It also gains from each recorded symptom $s_j$ that fits it well, $P(s_j\mid c)$. It assumes symptoms are independent once the cause is known, which is rarely exactly true. Its value is to make an analyst's assumptions explicit and testable.
+
+### Failure modes and effects analysis
+
+Failure Modes and Effects Analysis (FMEA) works forwards instead: before launch, it lists ways a design could fail and what each failure would do. Raji and colleagues describe it as a standard safety-engineering tool used in aerospace, chemical engineering and medical devices. It starts by mapping known issues through literature reviews and interviews with designers, engineers and managers. [§3.1.3][raji] The incident database is one place to look for such known issues. A search there for "translate" returned 40 reports, including a mistranslated post that led to an arrest. [§3][aiid]
+
+Raji and colleagues then rank risks with an ethical risk analysis chart. It combines how likely a failure is, estimated from failures seen during adversarial testing, with how severe it would be, judged from a social impact assessment and interviews. Each risk is labelled high, mid or low. [§4.5.2][raji] Our example uses a numeric version:
+
+$$R_c=L_c\times S_c$$
+
+In words: the priority $R_c$ of cause $c$ is the share of failures it explains, $L_c$, times their average severity on a 1–3 scale, $S_c$. The product is our simplification of their three-level chart.
+
+### Internal audits
+
+Raji and colleagues place FMEA inside a five-stage internal audit called SMACTR: Scoping, Mapping, Artifact Collection, Testing and Reflection. Each stage produces documents. FMEA begins at mapping, and testing is prioritised by it. [§4][raji] Their reason for auditing inside the company is access. External auditors usually see only outputs, for example through an API, and audit after the system has already affected users. [§1, §2.4][raji]
+
+They also separate two goals. A system can pass engineering quality checks and still fail the organisation's declared ethical expectations, as a power plant can run reliably while polluting. [§2][raji] So an analysis that asks only "did accuracy hold?" can miss the failure that matters.
+
+<h2 id="implementation">A feedback loop and a failure log, simulated</h2>
+
+This section runs two small simulations. All data, rates and probabilities are invented.
+
+**A recommender that grades its own homework.** A site has 40 items and shows 8 of them in each of 5000 sessions per round. Each item has a true click rate that drifts a little every round. A fair pilot, 200 views per item, sets the first estimates. After each round the model is retrained by one of three rules. The naive rule divides clicks by all sessions, so unshown items get a label of zero. The corrected rule divides clicks by views, but unshown items keep stale estimates. The explore rule shows 10% of sessions a random set of 8 items and divides by views. Both views-based rules also pull each new estimate slightly toward the old one, as if the old estimate were worth 50 extra views. We report expected clicks as a share of what the best 8 items would earn, averaged over 20 runs, with the exploration traffic counted.
+
+**A log of failures.** We invent 400 failures, each with a true cause from the six families above and a severity from 1 to 3. Each failure records eight yes-or-no symptoms, drawn from a symptom table the analyst wrote down. The analyst then attributes each failure using one, three or all eight symptoms. Finally an FMEA-style table ranks the causes.
+
+```python
+# Why deployed AI applications fail: a feedback loop and a fault-attribution
+# exercise. Everything here is synthetic and invented for illustration.
+import numpy as np
+
+# ---------- Part 1: a recommender whose decisions shape its own labels ----------
+N_ITEMS, K_SHOWN, SESSIONS, ROUNDS, RUNS = 40, 8, 5000, 20, 20
+EPSILON = 0.10   # share of sessions that see a random set (exploration)
+DRIFT = 0.15     # per-round random walk of true click rates (logit scale)
+
+
+def sigmoid(z):
+    return 1.0 / (1.0 + np.exp(-z))
+
+
+def top_k(scores):
+    return np.argsort(-scores, kind="stable")[:K_SHOWN]
+
+
+def simulate(policy, rng):
+    logit = rng.normal(-2.5, 0.6, N_ITEMS)
+    p = sigmoid(logit)
+    pilot = rng.binomial(200, p) / 200.0          # fair pilot: 200 views per item
+    est = pilot.copy()
+    share, ever_shown = [], set()
+    for _ in range(ROUNDS + 1):
+        shown = top_k(est)
+        ever_shown.update(shown.tolist())
+        best = np.sort(p)[-K_SHOWN:].sum()
+        main = p[shown].sum() / best
+        rand = p.mean() * K_SHOWN / best
+        eps = EPSILON if policy == "explore" else 0.0
+        share.append((1 - eps) * main + eps * rand)
+        n_main = int(SESSIONS * (1 - eps))
+        views = np.zeros(N_ITEMS)
+        views[shown] += n_main
+        n_rand = SESSIONS - n_main
+        if n_rand:
+            views += rng.binomial(n_rand, K_SHOWN / N_ITEMS, N_ITEMS)
+        clicks = rng.binomial(views.astype(int), p)
+        if policy == "naive":
+            est = clicks / SESSIONS                   # unshown items get label 0
+        else:
+            seen = views > 0
+            est = np.where(seen, (clicks + 50 * est) / (views + 50), est)
+        logit = logit + rng.normal(0, DRIFT, N_ITEMS)  # the world keeps moving
+        p = sigmoid(logit)
+    return np.array(share), len(ever_shown)
+
+
+rng = np.random.default_rng(2019)
+print("Part 1: share of achievable clicks (mean of %d runs)" % RUNS)
+results = {}
+for policy in ["naive", "corrected", "explore"]:
+    runs = [simulate(policy, rng) for _ in range(RUNS)]
+    results[policy] = (np.mean([r[0] for r in runs], axis=0),
+                       np.mean([r[1] for r in runs]))
+print("round      " + "".join("%8d" % r for r in [0, 1, 2, 5, 10, 20]))
+for policy, (share, n_seen) in results.items():
+    cells = "".join("%8.3f" % share[r] for r in [0, 1, 2, 5, 10, 20])
+    print("%-10s %s   items ever in top %d: %4.1f of %d" % (policy, cells, K_SHOWN, n_seen, N_ITEMS))
+
+# expected value of the naive label: exposure times true quality
+p_i, m_i = 0.10, 1000
+print("naive label for an item with p=%.2f shown in %d of %d sessions: %.3f"
+      % (p_i, m_i, SESSIONS, m_i / SESSIONS * p_i))
+print("same item never shown: %.3f" % 0.0)
+
+# ---------- Part 2: attributing logged failures to candidate causes ----------
+causes = ["label/spec", "shift", "feedback", "integration", "interface", "organisation"]
+symptoms = ["metric dropped", "sudden drop", "upstream change", "good metric, bad outcome",
+            "one slice", "own outputs in training", "users override", "found late"]
+# P(symptom present | cause), written down by the analyst (invented numbers)
+P = np.array([
+    [0.6, 0.1, 0.1, 0.8, 0.5, 0.1, 0.2, 0.5],   # label/spec
+    [0.9, 0.2, 0.3, 0.2, 0.7, 0.1, 0.1, 0.4],   # shift
+    [0.6, 0.1, 0.1, 0.5, 0.4, 0.9, 0.1, 0.6],   # feedback
+    [0.9, 0.9, 0.8, 0.1, 0.3, 0.1, 0.1, 0.3],   # integration
+    [0.3, 0.2, 0.1, 0.6, 0.3, 0.1, 0.8, 0.5],   # interface
+    [0.5, 0.2, 0.2, 0.3, 0.2, 0.2, 0.2, 0.9],   # organisation
+])
+prior = np.array([0.20, 0.25, 0.10, 0.20, 0.10, 0.15])
+severity_mean = np.array([2.2, 1.8, 2.4, 1.6, 2.0, 2.0])   # on a 1-3 scale
+
+n_inc = 400
+true_c = rng.choice(len(causes), size=n_inc, p=prior)
+S = rng.random((n_inc, len(symptoms))) < P[true_c]
+sev = np.clip(np.rint(rng.normal(severity_mean[true_c], 0.6)), 1, 3)
+
+
+def attribute(S, cols):
+    logpost = np.log(prior) + (S[:, cols, None] * np.log(P.T[cols]) +
+                               (~S[:, cols, None]) * np.log(1 - P.T[cols])).sum(axis=1)
+    return np.argmax(logpost, axis=1)
+
+
+print("\nPart 2: %d logged failures, attribution accuracy by symptoms recorded" % n_inc)
+for label, cols in [("1 symptom (metric dropped)", [0]),
+                    ("3 symptoms (+sudden, +upstream)", [0, 1, 2]),
+                    ("all 8 symptoms", list(range(8)))]:
+    guess = attribute(S, cols)
+    print("  %-34s %.3f" % (label, np.mean(guess == true_c)))
+
+guess = attribute(S, list(range(8)))
+conf = np.zeros((6, 6), int)
+for t, g in zip(true_c, guess):
+    conf[t, g] += 1
+off = conf - np.diag(np.diag(conf))
+t, g = np.unravel_index(np.argmax(off), off.shape)
+print("  most common confusion: %s logged as %s (%d cases)" % (causes[t], causes[g], off[t, g]))
+
+print("\nFMEA-style priority from attributed causes (likelihood x mean severity)")
+print("  %-13s %6s %6s %9s %9s" % ("cause", "true", "found", "severity", "priority"))
+rows = []
+for c in range(6):
+    mask = guess == c
+    lik = mask.mean()
+    s = sev[mask].mean() if mask.any() else 0.0
+    rows.append((lik * s, c, (true_c == c).sum(), mask.sum(), s))
+for pr, c, nt, nf, s in sorted(rows, reverse=True):
+    print("  %-13s %6d %6d %9.2f %9.3f" % (causes[c], nt, nf, s, pr))
+```
+
+The program prints:
+
+```text
+Part 1: share of achievable clicks (mean of 20 runs)
+round             0       1       2       5      10      20
+naive         0.967   0.948   0.930   0.883   0.824   0.728   items ever in top 8:  8.0 of 40
+corrected     0.966   0.951   0.955   0.937   0.913   0.870   items ever in top 8: 15.2 of 40
+explore       0.924   0.917   0.916   0.925   0.922   0.924   items ever in top 8: 19.6 of 40
+naive label for an item with p=0.10 shown in 1000 of 5000 sessions: 0.020
+same item never shown: 0.000
+
+Part 2: 400 logged failures, attribution accuracy by symptoms recorded
+  1 symptom (metric dropped)         0.302
+  3 symptoms (+sudden, +upstream)    0.460
+  all 8 symptoms                     0.635
+  most common confusion: integration logged as shift (13 cases)
+
+FMEA-style priority from attributed causes (likelihood x mean severity)
+  cause           true  found  severity  priority
+  shift             97    109      1.73     0.473
+  label/spec        80     77      2.16     0.415
+  integration       94     89      1.66     0.370
+  feedback          33     45      2.20     0.248
+  organisation      58     39      2.15     0.210
+  interface         38     41      1.90     0.195
+```
+
+**The naive loop locks in and decays.** The naive rule's top 8 never changes after round 0: it only ever shows 8.0 of the 40 items. Its share of achievable clicks falls from 0.967 to 0.728 by round 20, as the world drifts away from its frozen choice. Each retraining fits its data well. The data are the problem.
+
+**Correcting for exposure helps, but is not enough.** Dividing by views keeps the shown items' estimates honest, so the set changes a little (15.2 items ever shown). But items it stopped showing keep their old estimates forever. It still decays, to 0.870 by round 20.
+
+**Exploration costs at first and pays later.** Showing random items to 10% of sessions costs clicks: the explore rule starts at 0.924 against 0.967. But it stays near 0.92 throughout. It overtakes the naive rule between rounds 2 and 5, and the corrected rule between rounds 5 and 10. Whether that trade is worth it depends on how fast the world changes; in a world that never changed, the random sessions would only cost clicks.
+
+**The naive label mixes quality and exposure.** An item with a true click rate of 0.10, shown in 1000 of 5000 sessions, gets a naive label of 0.020. The same item never shown gets 0.000, whatever its quality. That is the equation above in numbers.
+
+**One symptom rarely names the cause.** Knowing only that a metric dropped, the analyst finds the true cause for 30.2% of failures. That is little better than always guessing the commonest cause, distribution shift, which makes up 25% of failures by design (97 of the 400 here). Adding whether the drop was sudden and whether it followed an upstream change lifts this to 46.0%. All eight symptoms give 63.5%. The commonest mistake was logging an integration bug as distribution shift (13 cases). Both produce a falling metric, and a slow upstream change looks like drift.
+
+**Misattribution reorders priorities.** The analyst attributes 45 failures to feedback loops when only 33 were, and 39 to organisational gaps when 58 were. Organisational failures are the most under-counted, because their main symptom, being found late, is shared by many causes. The priority ranking puts shift first (0.473), then label and specification problems (0.415), then integration (0.370). And this analyst used the true symptom table, which a real team would only have as a guess.
+
+<h2 id="limitations">What failure analysis cannot settle</h2>
+
+This section lists the limits of the sources, the methods and the toy.
+
+**Most evidence is experience, not measurement.** Sculley and colleagues' paper distils Google's experience; it does not measure how often each kind of debt occurs. [§1][sculley] Shankar and colleagues interviewed 18 engineers, so their findings are qualitative and say nothing about frequencies. [Abstract][shankar]
+
+**Incident collections are biased samples.** The AI Incident Database was built from public reports in the popular, trade and academic press. More-reported incidents tend to be more damaging, more sensational, or both. [§3][aiid] Counts there show what was reported, not what happened. Its founders also chose not to impose one shared taxonomy; partners add their own. [§3][aiid] Our six families are one possible grouping.
+
+**The feedback-loop theory assumes a lot.** Ensign and colleagues assume that every observed incident reflects the true crime rate. They call this generous, and note that real reporting is noisy and skewed by area and crime type. If that assumption is dropped, they say, their fix might not continue to work. [§3.1, §6][ensign] Their correction is shown inside their model and simulations, not on real deployments.
+
+**Causes interact.** CACE means a feedback loop can look like drift, and a pipeline bug can create a label problem. [§2][sculley] The naive Bayes table in our example assumes symptoms are independent given one cause. Real failures often have several causes at once.
+
+**Audits have their own limits.** Internal auditors share their employer's interests. Raji and colleagues say audits must not become reputation management, and that internal audits are only one part of a wider system of checks. [§5][raji]
+
+**We did not read sources on every method.** Fault trees and the "five whys" are common engineering methods. No source on them was read for this article, so they are not described here.
+
+**The simulations are toys.** The click rates, drift, symptom table, priors and severities are invented. Averaging over 20 runs avoids a lucky seed, but the numbers only show the shape of the problems. One printed label was renamed after the first run ("items ever shown" became "items ever in top 8") because exploration traffic shows every item; no numbers changed.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the main idea, a hand calculation, a boundary case, an evidence judgment and a method choice.
+
+1. Why can a model that is retrained every week on its own logged outcomes get worse, even if each retraining fits its data well?
+   <strong>Answer:</strong> The logs only contain outcomes for what the model chose. Unshown items or unvisited regions get no positive labels, so the training data mix quality with exposure. Each retraining confirms earlier choices (Sculley et al. §4; Ensign et al. §1). In the toy, the naive rule never changes its top 8 and falls from 0.967 to 0.728 of achievable clicks as the world drifts.
+2. An item with a true click rate of 0.12 is shown in 1500 of 6000 sessions. What are its naive label and its exposure-corrected label, in expectation? A second item with rate 0.05 is shown in all 6000 sessions. Which looks better to the naive rule?
+   <strong>Answer:</strong> Naive: $1500/6000\times0.12=0.030$. Corrected: 0.12. The second item's naive label equals its corrected one, 0.05. The naive rule ranks the worse item first, because 0.05 is larger than 0.030.
+3. In the toy, does exploration always win?
+   <strong>Answer:</strong> No. At round 0 it earns 0.924 against 0.967 for the naive rule, because 10% of sessions see random items. It pays off only when the world changes or first estimates are poor. Here it overtakes the naive rule between rounds 2 and 5, and the corrected rule between rounds 5 and 10.
+4. A team's only record of a failure is "accuracy dropped". Can they say which cause it was?
+   <strong>Answer:</strong> Rarely. In the toy, one symptom identifies the true cause in 30.2% of failures, little better than always guessing the commonest cause (25% by design). Recording whether the drop was sudden and followed an upstream change raises this to 46.0%; all eight symptoms give 63.5%. This fits Shankar et al.'s report that bugs are one-off but symptoms recur.
+5. A city plans to send inspectors where past violations were found. Using this article's sources, what should an analysis check before launch?
+   <strong>Answer:</strong> Whether violations are only recorded where inspectors go, the discovered-versus-reported distinction (Ensign et al. §3). A plan for a randomised or reweighted share of inspections (Sculley et al. §4; Ensign et al. §3.5). An FMEA of foreseeable failures, ranked by likelihood and severity (Raji et al. §3.1.3, §4.5.2). And who is harmed by false positives and false negatives (Raji et al. §4.3).
+
+<h2 id="research">History and further reading</h2>
+
+This section traces where these ideas come from and what to read next.
+
+Safety-critical industries analysed failures long before ML. Raji and colleagues draw on aerospace checklists, traceability and FMEA, medical-device design controls and design history files, and financial auditing. [§3][raji] Aviation's shared incident databases inspired the AI Incident Database, which McGregor introduced in a 2020 preprint with more than 1,000 reports. [§2, §3][aiid]
+
+ML-specific analysis began with practitioners. Sculley and colleagues' 2015 paper named the technical debt peculiar to ML systems. [Abstract][sculley] Ensign and colleagues gave a formal account of runaway feedback in 2018. [Abstract][ensign] Raji and colleagues proposed the SMACTR internal audit in 2020. [§4][raji] Shankar and colleagues' 2022 interview study described how failures look from inside ML teams. [§5.1][shankar]
+
+Next steps: [ML incident response](/en/wiki/ml-incident-response/) covers what to do while a failure is happening and how to write a postmortem. [Model monitoring](/en/wiki/ml-monitoring/) covers the signals that detect failures, and [model rollback](/en/wiki/model-rollback/) the most common mitigation. [Implicit feedback](/en/wiki/implicit-feedback/), [contextual bandits](/en/wiki/contextual-bandits/) and [off-policy evaluation](/en/wiki/off-policy-evaluation/) treat learning from data that a system's own choices shaped. See also `product-experimentation`, `roi-measurement` and `build-buy-decisions`.
+
+[sculley]: https://papers.nips.cc/paper_files/paper/2015/file/86df7dcfd896fcaf2674f757a2463eba-Paper.pdf
+[shankar]: https://arxiv.org/abs/2209.09125
+[aiid]: https://arxiv.org/abs/2011.08512
+[ensign]: https://arxiv.org/abs/1706.09847
+[raji]: https://arxiv.org/abs/2001.00973
