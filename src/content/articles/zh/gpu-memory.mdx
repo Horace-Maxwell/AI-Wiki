@@ -1,0 +1,253 @@
+---
+{"topic": "gpu-memory", "locale": "zh", "title": "GPU 显存：小而快的层次结构，以及是什么把它占满", "description": "GPU 的存储从每个线程几千字节的寄存器，一直到几十 GB 的 HBM 显存。本文用 A100 的数字介绍存储层次的各级，说明训练显存花在哪里（权重、梯度、优化器状态、激活值、缓冲区、碎片），推理时 KV 缓存要占多少，混合精度和激活检查点实际省下什么，以及显存不足错误为什么会发生。", "kind": "engineering", "level": "intermediate", "sources": ["nvidia-cuda-programming-guide-12-4-scoped-017", "nvidia-a100-whitepaper-2020-scoped-017", "rajbhandari-zero-2020-scoped-017", "training-sublinear-memory-2016-v1", "mixed-precision-training-2018-v3", "context-pagedattention-v1"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening section and the first paragraphs of the other sections myself in both languages, then checked the edited text. Research and prose were done by the same writer subagent, so I checked facts.md claims against the sources directly. I reran example.py with the pinned interpreter (numpy 1.26.4) and diffed it against example.stdout.txt (identical); both python blocks are byte-identical to example.py, the five display equations are identical across languages, and every quoted number matches the output. By hand I re-derived 16Ψ for mixed-precision Adam (2+2+12) and for pure fp32 Adam (4+4+8), which is our arithmetic on ZeRO's accounting and consistent with Micikevicius et al. §3.1 (FP32 master copy adds 50% to weight memory; overall memory roughly halves because activations dominate and are FP16); 12hbsL = 30.2e9 values, 60.4 GB at 2 bytes; our layer-checkpointing model (L+12)hbs = 6.29 GB, labelled as ours and kept apart from ZeRO's 'about 8 GB'; KV bytes 2*40*5120*2 = 819,200 = 800 KiB, 1.68 GB per 2048 tokens (paper rounds to 1.6 GB), 8 full requests in 14 GB; the synthetic slot ratios 1727/16384 = 10.5% and 1727/1776 = 97.2% (lengths labelled invented); A100 totals 256*108 = 27,648 KB and 192*108 = 20,736 KB; exercises 2-4 (112 GB / 14 GB; 524,288 B per token, 17.18 GB = 16 GiB; 16 vs 16 bytes). I downloaded and read the cited parts: the CUDA C++ Programming Guide 12.4.0 archive (last updated 7 Mar 2024, before the cutoff) §1.2, §2.3, §3.2.4, §5.2.3, §5.3, §5.3.2, §16.7-16.8 and Table 21; the A100 whitepaper V1.0 pp. 15-16, 33-37 including Table 4 (40 GB SXM4, five stacks, 1215 MHz DDR, 5120-bit, 1555 GB/s, 40 MB L2 = 6.7x V100, 192 KB/SM, 27,648 KB registers); ZeRO arXiv v3 §3.1-3.2 and footnote 3; Chen et al. v1 abstract and §4.3; Micikevicius et al. v3 abstract, §1 and §3.1; PagedAttention v1 Fig. 1 labels, §1, §2.1, §3 (800 KB, 1.6 GB, A100 to H100 note). Reused source rows are identical to src/data/sources.ts; aliases are unique and unowned; links point only to published articles. Not checked: figures in the CUDA guide, the rest of each paper, and any real GPU measurement (nothing runs on a GPU).", "reviewRecord": "gpu-memory"}
+---
+<h2 id="intuition">一张小而快的书桌，一个大而慢的书架</h2>
+
+GPU 上有好几种存储。快的那几种很小，紧挨着运算单元。大的那种叫设备内存，也就是 HBM（高带宽内存）显存，能装几十 GB，但访问起来慢得多。训练和部署模型，很大程度上是在争夺这块大存储，因为模型需要的一切都得同时放进去。
+
+可以想象一张书桌和一个书架。你只能处理书桌上的东西，而书桌很小。从书架上取书要花时间。会干活的人会安排好哪些书放在桌上。GPU 程序对各级存储做的也是同一件事。
+
+故事的另一半是：书架被什么占满。训练时，是权重、权重的梯度、优化器额外保存的数，以及为反向传播保存的激活值。推理时，是权重加上 KV 缓存，即每个请求为已看过的词元保存的键和值。
+
+看一下问题的规模。一个15亿参数的模型，16位权重只有3 GB，但用 Adam 训练它，在算上激活值之前就至少要24 GB。[§3.1][zero]
+
+本文介绍存储层次的各级，训练和推理时显存的去向，[混合精度](/zh/wiki/mixed-precision/)和[激活检查点](/zh/wiki/activation-checkpointing/)实际省下什么，以及显存不足错误为什么会发生。速度那一面，即带宽和屋顶线模型，留给姊妹篇 `memory-bandwidth`。
+
+<h2 id="theory">先看层次，再算账</h2>
+
+本节先沿着存储层次往下走，以 NVIDIA 的 CUDA 编程指南和 A100 为例。然后逐项列出训练显存、两种主要的节省办法，以及推理显存。
+
+### GPU 存储的各级
+
+CUDA 是 NVIDIA 的编程模型，它规定了几种存储空间。每个线程有私有的寄存器和局部内存。每个线程块是在一个流式多处理器（SM）上运行的一组线程，块内线程共享一块共享内存。所有线程都能读写全局内存；全局内存位于设备内存中，在多次核函数启动之间保持不变。[§2.3][cudapg] CPU 有自己独立的内存，所以数据要先拷到设备上，核函数才能使用。[§2.4][cudapg]
+
+<strong>寄存器。</strong>寄存器是最快的存储。一个 SM 有64K个32位寄存器，一个线程最多用255个。[表21][cudapg] 它们是共享的预算。在指南针对计算能力6.x 的例子里，每个线程用64个寄存器的核函数，一个 SM 上能放两个512线程的块；用到65个时就只能放一个。[§5.2.3][cudapg]
+
+<strong>共享内存与 L1。</strong>共享内存在芯片上，带宽比设备内存高得多，延迟低得多。程序把它当作手动管理的缓存：载入一块数据，同步，计算，写回。[§5.3, §5.3.2][cudapg] 在较新的 GPU 上，L1 缓存和共享内存是同一块片上存储，按核函数划分。计算能力8.0（A100 这一代）时，这块存储每个 SM 有192 KB，其中最多164 KB 可用作共享内存。计算能力9.0（H100）时是256 KB，共享内存最多228 KB。[§16.7, §16.8][cudapg]
+
+<strong>L2 缓存。</strong>L2 缓存位于所有 SM 和设备内存之间，缓存对设备内存的读和写。A100 有40 MB 的 L2，是 V100 的6.7倍。[第34–35页][a100]
+
+<strong>设备内存（HBM）。</strong>HBM 即高带宽内存，是与 GPU 封装在一起的堆叠 DRAM。A100 上全局内存和局部内存都在 HBM 里：40 GB，分五个堆栈，带宽1555 GB/s。[第34–35页][a100] 它容量大，但访问慢。操作数在片外存储时，延迟通常是数百个时钟周期；而在计算能力7.x 上，一条算术指令大约4个周期。[§5.2.3][cudapg]
+
+A100 有108个 SM，所以整个寄存器文件是27,648 KB，L1/共享内存合计约20 MB（192 KB 乘以108）。[第33页, 表4][a100] HBM 大约是全部片上 L1/共享内存总和的两千倍。
+
+有两个细节能解释很多慢的核函数。如果核函数需要的寄存器比分到的多，编译器就会把值溢出到局部内存。局部内存位于设备内存中，所以溢出和全局访问一样慢。[§5.3.2][cudapg] 另外，设备内存按32、64或128字节对齐的块读取。如果每个线程读4字节却各自带来一整块32字节，吞吐量就降为八分之一。[§5.3.2][cudapg]
+
+指南里的分块矩阵乘法说明了层次为什么重要。每个线程块把两个输入矩阵的小块载入共享内存，然后反复使用。这样矩阵 A 从全局内存只读 B.width/block_size 次，而不是 B.width 次。[§3.2.4][cudapg] 已发布的文章[GPU 计算](/zh/wiki/gpu-computing/)一步步写出了这样的分块核函数。
+
+### 训练时是什么占满显存
+
+ZeRO 的作者 Rajbhandari 等人把训练显存分成两类。模型状态是参数、参数的梯度和优化器状态。剩余状态是激活值、临时缓冲区和因碎片而浪费的内存。[§3][zero]
+
+对于使用混合精度的 [Adam](/zh/wiki/adam/)，设参数个数为 $\Psi$，他们按每个参数的字节数计算。FP16 权重占2字节，FP16 梯度占2字节。优化器保存一份 FP32 权重副本，外加 FP32 的动量和方差，各4字节。[§3.1][zero]
+
+$$M_{\text{states}}=(2+2+12)\,\Psi=16\,\Psi$$
+
+也就是说：每个参数要16字节的模型状态（单位为字节），其中12字节属于优化器。对15亿参数的 GPT-2，这是24 GB，而 FP16 权重本身只有3 GB。[§3.1][zero]
+
+激活值是每一层在前向传播中算出、为反向传播保留的值。它随批量大小和序列长度增长。对类似 GPT-2 的 Transformer，设隐藏宽度为 $h$、批量为 $b$、序列长度为 $s$、层数为 $L$，ZeRO 给出的估计如下。[§3.2, 脚注3][zero]
+
+$$A\approx 12\,h\,b\,s\,L$$
+
+也就是说：每层、每个词元、每个隐藏单元大约要存12个数。对序列长度1024、批量32的 GPT-2 15亿参数模型，ZeRO 给出的激活值约为60 GB，远多于模型状态。[§3.2][zero] 按每个数2字节（FP16）计算，这个公式给出的也是这个数。
+
+临时缓冲区还要再加。梯度全归约之类的操作常把所有梯度拷进一个扁平缓冲区，而它可能是 FP32 的。15亿参数时，光这个缓冲区就要6 GB。[§3.2][zero]
+
+最后一项是碎片。一次分配需要一整块连续内存。如果空闲内存分散成许多小洞，即使空闲总量更大，请求也会失败。ZeRO 的作者在极端情况下见过还有30%以上内存空闲时就报显存不足。[§3.2][zero]
+
+### 混合精度省下什么
+
+Micikevicius 等人用 FP16 存储权重、激活值和梯度，并保留一份 FP32 主权重用于更新。主权重让权重内存比单精度多出50%。总显存仍大约减半，因为训练显存主要被激活值占据，而激活值现在是 FP16。[§3.1][mp]
+
+在 Adam 下，这意味着省下的是激活值，而不是模型状态。纯 FP32 的 Adam 需要4字节权重、4字节梯度、8字节动量和方差，同样是每个参数16字节。这是按 ZeRO 的记账方式做的简单算术，下面的程序会把它打印出来。要缩小模型状态，就得把它们分散到多块 GPU 上，这是 [ZeRO](/zh/wiki/zero-optimization/) 和 [FSDP](/zh/wiki/fsdp/) 的主题。
+
+### 激活检查点用什么换什么
+
+Chen 等人先在不增加计算的前提下压缩内存。他们分析计算图，让生命周期不重叠的结果共用同一块内存，或者直接覆盖输入（原地运算）。[§3][chen]
+
+他们的主要想法是用计算换内存。把一个 $n$ 层网络分成 $k$ 段。只保留每段的输出，丢掉段内的一切，等反向传播走到这一段时再重算段内结果。[§4.1][chen] 这时内存有两部分：一段的内部结果，以及存下来的 $k$ 个段边界。[§4.3][chen]
+
+$$M(k)=O\!\left(\frac{n}{k}\right)+O(k),\qquad k=\sqrt{n}\ \Rightarrow\ M=O(\sqrt{n})$$
+
+也就是说：段越多，每段要重算的越少，但要存的边界越多；最好的平衡大约用 $\sqrt{n}$ 段。代价是每步多做一次前向传播。由于反向传播的耗时接近前向的两倍，变慢的幅度不大。[§4.3][chen]
+
+Chen 等人报告，一个1000层的残差网络从48 GB 降到7 GB，运行时间多了30%。[摘要][chen] ZeRO 也引用了这一思路：GPT-2 15亿参数模型的60 GB 激活值降到约8 GB，重计算约占33%。[§3.2][zero]
+
+实践中常见的形式是只保留每个 Transformer 层的输入。按我们自己的简单记账，就是存 $L$ 个层输入，外加一次重建一层。
+
+$$A_{\text{ckpt}}\approx (L+12)\,h\,b\,s$$
+
+也就是说：不再为每一层都存“每单元每词元12个数”，而是每层存1个，再加上正在重算那一层的12个。这是本文自己的模型，不是来源里的公式。
+
+### 推理时是什么占满显存
+
+推理时没有梯度，也没有优化器状态。权重在整个运行期间常驻显存。KV 缓存是此前每个词元的[键和值](/zh/wiki/kv-cache/)，按请求分配，并随生成的文本增长。激活值很小，转瞬即逝。在 A100 40GB 上运行一个130亿参数的模型，权重占26 GB，即显存的65%，KV 缓存占30%以上。[图1][paged]
+
+$$M_{\text{KV}}=2\,L\,h\,p\,T$$
+
+也就是说：$L$ 层中每层两个宽度为 $h$ 的向量（键和值），每个数 $p$ 字节，乘以 $T$ 个词元。对 OPT-13B（$L=40$，$h=5120$，FP16），每个词元800 KB，一个2048词元的请求最多1.6 GB。[§3][paged] 让多个头共享键和值的模型存得更少，见[分组查询注意力](/zh/wiki/grouped-query-attention/)。
+
+缓存怎样分配，和它有多大一样重要。早期的推理服务系统为每个请求预留一整块连续空间，按最大长度分配。这会从三方面浪费内存：为未来词元预留的槽位、始终用不到的槽位（内部碎片），以及块与块之间的空隙（外部碎片）。在 Kwon 等人的测量中，KV 缓存内存只有20.4%到38.2%存放了真实的词元状态。[§1, §3.1][paged] PagedAttention 则把缓存存成按需分配的小型定长块，就像操作系统里的页。[§1][paged]
+
+### 显存不足为什么会发生
+
+上面这份账单指出了显存不足错误的常见原因。
+
+- <strong>模型状态太大。</strong>混合精度 Adam 每个参数16字节，70亿参数的模型在算激活值之前就要112 GB。
+- <strong>激活值太大。</strong>它随批量大小乘序列长度增长，任一项翻倍，它就翻倍。
+- <strong>瞬时峰值。</strong>一个融合缓冲区或一阵激活值可能让显存短暂超限，即使平均值放得下。
+- <strong>碎片。</strong>空闲总量足够，但没有哪个洞足够大。[§3.2][zero]
+- <strong>KV 缓存增长。</strong>推理时每个请求的缓存随每个生成的词元增长。[§3][paged]
+
+怎么解决，取决于哪一项太大。用更小的微批量配合[梯度累积](/zh/wiki/gradient-accumulation/)，以及激活检查点，针对的是激活值。分片针对的是模型状态。更好的分配方式针对的是碎片。
+
+<h2 id="implementation">一个显存计算器和两个玩具</h2>
+
+这个程序为一个类似 GPT-2 的15亿参数模型算账，模拟碎片，计算 KV 缓存的大小，并比较两种预留缓存槽位的方式。所有数字都是算出来的或合成的，没有任何东西在 GPU 上运行。
+
+```python
+import numpy as np
+
+GB = 1e9  # decimal gigabytes, as in the ZeRO paper and NVIDIA specs
+
+# 1. Where training memory goes: a GPT-2-like model (1.5B parameters).
+psi = 1.5e9                     # parameters
+layers, hidden = 48, 1600       # transformer depth and width
+seq, batch = 1024, 32           # tokens per sample, samples per step
+
+
+def model_states(psi, mixed):
+    # bytes per parameter: weights, gradients, Adam (copy, momentum, variance)
+    if mixed:
+        return {"weights": 2 * psi, "grads": 2 * psi, "optimizer": 12 * psi}
+    return {"weights": 4 * psi, "grads": 4 * psi, "optimizer": 8 * psi}
+
+
+def activations(bytes_per_value, checkpoint):
+    per_layer = batch * seq * hidden          # values in one layer's input
+    if not checkpoint:
+        return 12 * per_layer * layers * bytes_per_value
+    # keep every layer's input, rebuild one layer's internals at a time
+    return (layers + 12) * per_layer * bytes_per_value
+
+
+print("Training memory, 1.5B-parameter GPT-2-like model, Adam, batch 32 x 1024")
+for name, mixed, width in [("fp32", False, 4), ("mixed fp16/fp32", True, 2)]:
+    states = model_states(psi, mixed)
+    act = activations(width, checkpoint=False)
+    act_ckpt = activations(width, checkpoint=True)
+    total = sum(states.values())
+    print(f"  {name:16s} weights {states['weights']/GB:5.1f}  grads {states['grads']/GB:5.1f}"
+          f"  optimizer {states['optimizer']/GB:5.1f}  -> model states {total/GB:5.1f} GB")
+    print(f"  {'':16s} activations {act/GB:6.1f} GB, with layer checkpointing {act_ckpt/GB:5.2f} GB")
+print(f"  fp16 weights alone: {2*psi/GB:.1f} GB; fused fp32 gradient buffer: {4*psi/GB:.1f} GB")
+# recomputation: one extra forward pass, with backward taken as twice the forward
+fwd, bwd = 1.0, 2.0
+print(f"  checkpointing compute overhead: {fwd/(fwd+bwd):.0%} more work per step")
+
+# 2. Fragmentation: total free memory is enough, but no single gap is.
+heap = np.zeros(100, dtype=int)  # 100 equal memory units, 0 = free
+
+
+def alloc(size, tag):
+    run = 0
+    for i in range(heap.size):
+        run = run + 1 if heap[i] == 0 else 0
+        if run == size:
+            heap[i - size + 1:i + 1] = tag
+            return True
+    return False
+
+
+for tag in range(1, 11):
+    alloc(10, tag)              # ten blocks of 10 units fill the heap
+for tag in (2, 4, 6, 8):
+    heap[heap == tag] = 0       # free every other block
+free = int((heap == 0).sum())
+ok = alloc(20, 99)
+print(f"\nFragmentation toy: {free} of 100 units free, request of 20 succeeds: {ok}")
+
+# 3. Inference: KV cache size (OPT-13B shape, fp16).
+kv_layers, kv_hidden, fp16 = 40, 5120, 2
+per_token = 2 * kv_hidden * kv_layers * fp16
+print(f"\nKV cache per token: {per_token} bytes = {per_token/1024:.0f} KiB")
+print(f"KV cache for 2048 tokens: {per_token*2048/GB:.2f} GB")
+weights13 = 13e9 * fp16
+hbm = 40 * GB
+left = hbm - weights13
+print(f"13B weights in fp16: {weights13/GB:.0f} GB of 40 GB ({weights13/hbm:.0%}); "
+      f"left for cache: {left/GB:.0f} GB")
+print(f"full-length (2048-token) requests that fit: {int(left // (per_token*2048))}")
+
+# 4. Reserving max length vs allocating 16-token blocks (synthetic lengths).
+rng = np.random.default_rng(0)
+lengths = rng.integers(20, 600, size=8)  # actual tokens per request
+reserved = 2048 * lengths.size
+blocks = int(np.ceil(lengths / 16).sum()) * 16
+print(f"\nSynthetic requests, lengths {lengths.tolist()}")
+print(f"  reserve 2048 slots each: {lengths.sum()/reserved:.1%} of reserved slots hold tokens")
+print(f"  16-token blocks on demand: {lengths.sum()/blocks:.1%} of allocated slots hold tokens")
+
+# 5. A100 hierarchy totals from the whitepaper's per-SM figures.
+sms = 108
+print(f"\nA100: register file {256*sms} KB, L1/shared {192*sms} KB, "
+      f"L2 40 MB, HBM2 40 GB ({40e9/(192e3*sms):.0f}x the L1/shared total)")
+```
+
+<strong>训练显存。</strong>两种精度下模型状态都是24.0 GB；混合精度只是把字节从权重和梯度挪到了优化器里。减半发生在激活值上，FP16 下的60.4 GB 与 ZeRO 的“约60 GB”一致。
+
+<strong>检查点。</strong>我们的层输入模型在 FP16 下给出6.29 GB，ZeRO 对它自己的方案给出“约8 GB”；这是两个不同的模型，不是一次测量和它的验证。若反向耗时取前向的两倍，多出的前向让每步多三分之一的工作量，与 ZeRO 给出的33%相同。
+
+<strong>碎片。</strong>十个10单位的块占满堆，再每隔一块释放一块，于是空闲的40单位分散在10单位的洞里，20单位的请求失败。
+
+<strong>KV 缓存。</strong>每个词元800 KiB，就是论文里的“800 KB”；每个2048词元请求1.68 GB，论文取整为1.6 GB。去掉26 GB 权重后，只放得下8个满长度请求。
+
+<strong>预留槽位。</strong>每个请求预留2048个槽位时，10.5%的槽位存了词元；按16词元的块分配时是97.2%。这些长度是编造的，所以这里展示的是机制，不是 PagedAttention 测得的20.4%到38.2%。
+
+<strong>层次总量。</strong>每个 SM 的数字加起来，L1/共享内存约20 MB，比40 MB 的 L2 小，与40 GB 的 HBM 相比更是微不足道。
+
+<h2 id="limitations">这笔算术漏掉了什么</h2>
+
+本节列出简单记账遗漏的东西，以及哪些数字取决于假设。
+
+<strong>16字节规则只是一种记账方式。</strong>它是 ZeRO 对混合精度 Adam 的计数。别的优化器保存的状态或多或少；ZeRO 把优化器那部分写成乘数 $K$，混合精度 Adam 的 $K$ 是12。[§3.1][zero] 临时的 FP32 副本，比如融合的梯度缓冲区，还要另算。[§3.2][zero]
+
+<strong>激活值公式只是估计。</strong>$12hbsL$ 是 ZeRO 对类似 GPT-2 架构的粗略计数。[§3.2, 脚注3][zero] 程序照原样使用它，没有模拟真实运行中占用的其他东西，比如核函数的工作区或分配器缓存着的内存。
+
+<strong>检查点不是免费的。</strong>多出的前向传播要花时间，而且 Chen 的 $\sqrt{n}$ 结果假设各层代价相同。代价不同时，Chen 等人改用在内存预算下的贪心方案。[§4.3][chen]
+
+<strong>硬件数字只针对具体产品。</strong>上面的容量来自 NVIDIA 2020年白皮书中的40 GB SXM4 版 A100，以及 CUDA 12.4 指南中的计算能力8.0和9.0。其他产品不同。Kwon 等人指出，从 A100 到 H100，算力增长了一倍多，而显存最多仍是80 GB。[§3][paged]
+
+<strong>存储更快不等于更多。</strong>共享内存和寄存器很快，但很小。分块之类的技巧能更好地利用它们，却不会为权重或激活值增加容量。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及寄存器溢出、训练显存的手算、KV 缓存计算、一个关于混合精度的反例，以及一次显存不足错误的诊断。
+
+1. 为什么发生寄存器溢出的核函数常常慢很多？
+   <strong>答案：</strong>溢出的值进入局部内存，而局部内存位于设备内存中。于是每次访问都要付出全局内存的延迟，通常是数百个周期，而不是寄存器的速度。局部内存也需要合并的访问模式才能达到满带宽（CUDA 指南 §5.3.2、§5.2.3）。
+2. 用混合精度 Adam 训练一个70亿参数的模型。模型状态需要多少显存？推理时 FP16 权重需要多少？
+   <strong>答案：</strong>模型状态：$16\times7=112$ GB。推理权重：$2\times7=14$ GB。在计入任何激活值之前，训练就需要推理权重内存的八倍。
+3. 一个模型有32层、宽度4096，使用完整的多头注意力，以 FP16 部署。每个词元的 KV 缓存多大？8个4096词元的序列呢？
+   <strong>答案：</strong>每个词元：$2\cdot32\cdot4096\cdot2=524{,}288$ 字节，即512 KiB。$4096\times8$ 个词元：约17.18 GB（16 GiB），比许多70亿参数模型的权重还大。
+4. 一位同事从 FP32 换成混合精度，期望 Adam 的模型状态减半。他说得对吗？
+   <strong>答案：</strong>不对。混合精度每个参数 $2+2+12=16$ 字节，纯 FP32 的 Adam 是 $4+4+8=16$ 字节。省下的是激活值，外加 Tensor Core 上的速度。要缩小模型状态，就把它们分片到多块 GPU 上（[ZeRO](/zh/wiki/zero-optimization/)），或者移到 CPU 内存。
+5. 批量32时训练报显存不足。监控工具显示失败那一刻还有25%的显存空闲。什么能解释这一点？你会怎么做？
+   <strong>答案：</strong>有两种解释。碎片：空闲内存被分成比请求小的洞（ZeRO §3.2）。或者是瞬时峰值，比如一个融合缓冲区，快照没有捕捉到。可以尝试更小的微批量配合梯度累积、激活检查点，以及能减少碎片的分配器设置。然后检查峰值是否随批量大小变化：随之变化的是激活值，不变的是模型状态。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节把这些想法放到时间线上，并指出接下来该读的文章。
+
+NVIDIA 于2006年11月推出 CUDA。[§1.2][cudapg] 它的存储模型以每个线程块的共享内存作为程序员管理的缓存，此后一直是 GPU 编程的框架。后来的几代把 L1 和共享内存合并成一块可配置的存储，并不断加大，从 V100 的每 SM 128 KB 增加到 A100 的192 KB。[第33页][a100]
+
+在模型这一侧，Chen 等人2016年的论文让重计算成为以亚线性内存训练深度网络的通用工具。[摘要][chen] Micikevicius 等人在2018年表明，FP16 存储加 FP32 主权重可以在许多任务上训练而不损失精度。[摘要][mp] ZeRO 在2019年对显存去向的分析，引出了把模型状态分片到各个数据并行 GPU 上的做法。[§3][zero] 推理方面，2023年的 PagedAttention 把操作系统的分页机制带到了 KV 缓存。[§1][paged]
+
+接下来可以读：[GPU 计算](/zh/wiki/gpu-computing/)，看分块和屏障的实际写法。还有[混合精度](/zh/wiki/mixed-precision/)、[激活检查点](/zh/wiki/activation-checkpointing/)和 [KV 缓存](/zh/wiki/kv-cache/)，深入了解这些技术；[FlashAttention](/zh/wiki/flash-attention/)，看如何把注意力分块放进快速存储；[数据并行](/zh/wiki/data-parallelism/)和[分布式训练](/zh/wiki/distributed-training/)，看如何把显存负担分到多块 GPU 上。[ZeRO](/zh/wiki/zero-optimization/) 和 [FSDP](/zh/wiki/fsdp/) 介绍如何把模型状态分片。后续文章将介绍 `memory-bandwidth`、`gpu-kernels`、`operator-fusion` 和 `model-serving`。
+
+[cudapg]: https://docs.nvidia.com/cuda/archive/12.4.0/cuda-c-programming-guide/index.html
+[a100]: https://images.nvidia.com/aem-dam/en-zz/Solutions/data-center/nvidia-ampere-architecture-whitepaper.pdf
+[zero]: https://arxiv.org/pdf/1910.02054v3
+[chen]: https://arxiv.org/pdf/1604.06174v1
+[mp]: https://arxiv.org/pdf/1710.03740v3
+[paged]: https://arxiv.org/pdf/2309.06180v1

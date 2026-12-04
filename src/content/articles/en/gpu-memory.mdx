@@ -1,0 +1,253 @@
+---
+{"topic": "gpu-memory", "locale": "en", "title": "GPU memory: a small fast hierarchy and what fills it", "description": "GPU memory runs from a few kilobytes of registers per thread to tens of gigabytes of HBM. Learn the levels of the hierarchy with A100 figures, where training memory goes (weights, gradients, optimizer state, activations, buffers, fragmentation), what the KV cache costs at inference, what mixed precision and activation checkpointing actually save, and why out-of-memory errors happen.", "kind": "engineering", "level": "intermediate", "sources": ["nvidia-cuda-programming-guide-12-4-scoped-017", "nvidia-a100-whitepaper-2020-scoped-017", "rajbhandari-zero-2020-scoped-017", "training-sublinear-memory-2016-v1", "mixed-precision-training-2018-v3", "context-pagedattention-v1"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening section and the first paragraphs of the other sections myself in both languages, then checked the edited text. Research and prose were done by the same writer subagent, so I checked facts.md claims against the sources directly. I reran example.py with the pinned interpreter (numpy 1.26.4) and diffed it against example.stdout.txt (identical); both python blocks are byte-identical to example.py, the five display equations are identical across languages, and every quoted number matches the output. By hand I re-derived 16Ψ for mixed-precision Adam (2+2+12) and for pure fp32 Adam (4+4+8), which is our arithmetic on ZeRO's accounting and consistent with Micikevicius et al. §3.1 (FP32 master copy adds 50% to weight memory; overall memory roughly halves because activations dominate and are FP16); 12hbsL = 30.2e9 values, 60.4 GB at 2 bytes; our layer-checkpointing model (L+12)hbs = 6.29 GB, labelled as ours and kept apart from ZeRO's 'about 8 GB'; KV bytes 2*40*5120*2 = 819,200 = 800 KiB, 1.68 GB per 2048 tokens (paper rounds to 1.6 GB), 8 full requests in 14 GB; the synthetic slot ratios 1727/16384 = 10.5% and 1727/1776 = 97.2% (lengths labelled invented); A100 totals 256*108 = 27,648 KB and 192*108 = 20,736 KB; exercises 2-4 (112 GB / 14 GB; 524,288 B per token, 17.18 GB = 16 GiB; 16 vs 16 bytes). I downloaded and read the cited parts: the CUDA C++ Programming Guide 12.4.0 archive (last updated 7 Mar 2024, before the cutoff) §1.2, §2.3, §3.2.4, §5.2.3, §5.3, §5.3.2, §16.7-16.8 and Table 21; the A100 whitepaper V1.0 pp. 15-16, 33-37 including Table 4 (40 GB SXM4, five stacks, 1215 MHz DDR, 5120-bit, 1555 GB/s, 40 MB L2 = 6.7x V100, 192 KB/SM, 27,648 KB registers); ZeRO arXiv v3 §3.1-3.2 and footnote 3; Chen et al. v1 abstract and §4.3; Micikevicius et al. v3 abstract, §1 and §3.1; PagedAttention v1 Fig. 1 labels, §1, §2.1, §3 (800 KB, 1.6 GB, A100 to H100 note). Reused source rows are identical to src/data/sources.ts; aliases are unique and unowned; links point only to published articles. Not checked: figures in the CUDA guide, the rest of each paper, and any real GPU measurement (nothing runs on a GPU).", "reviewRecord": "gpu-memory"}
+---
+<h2 id="intuition">A small fast desk and a big slow shelf</h2>
+
+A GPU has several kinds of memory. The fast kinds are tiny and sit next to the arithmetic units. The big kind, called device memory or HBM (high-bandwidth memory), holds tens of gigabytes but is far slower to reach. Training or serving a model is largely a fight over that big memory, because everything the model needs must fit in it at once.
+
+Think of a desk and a bookshelf. You work only on what is on the desk, and the desk is small. Fetching a book from the shelf takes time. A good worker plans which books are on the desk. A GPU program does the same with its memory levels.
+
+The second half of the story is what fills the shelf. During training it is the weights, their gradients, the optimizer's extra numbers and the activations saved for backpropagation. During inference it is the weights plus the KV cache, the keys and values each request keeps for the tokens it has already seen.
+
+Here is the scale of the problem. A 1.5-billion-parameter model has 3 GB of 16-bit weights, yet training it with Adam needs at least 24 GB before any activations. [§3.1][zero]
+
+This article covers the levels of the hierarchy, where memory goes in training and inference, what [mixed precision](/en/wiki/mixed-precision/) and [activation checkpointing](/en/wiki/activation-checkpointing/) really save, and why out-of-memory errors happen. The speed side, bandwidth and the roofline model, is the subject of the sibling article `memory-bandwidth`.
+
+<h2 id="theory">The hierarchy, then the bill</h2>
+
+This section first walks down the memory levels, using NVIDIA's CUDA guide and the A100 as the example. It then itemizes training memory, the two main savings, and inference memory.
+
+### Levels of GPU memory
+
+CUDA, NVIDIA's programming model, names several memory spaces. Each thread has private registers and local memory. Each thread block, a group of threads that run on one streaming multiprocessor (SM), shares a block of shared memory. All threads can read and write global memory, which lives in device memory and persists across kernel launches. [§2.3][cudapg] The CPU has its own separate memory, so data must be copied to the device before a kernel can use it. [§2.4][cudapg]
+
+<strong>Registers.</strong> Registers are the fastest storage. An SM has 64 K 32-bit registers, and one thread may use at most 255. [Table 21][cudapg] They are a shared budget. In the guide's example for compute capability 6.x, a kernel using 64 registers per thread fits two 512-thread blocks on an SM, but at 65 registers only one fits. [§5.2.3][cudapg]
+
+<strong>Shared memory and L1.</strong> Shared memory is on-chip, with much higher bandwidth and much lower latency than device memory. Programs use it as a hand-managed cache: load a tile, synchronize, compute, write back. [§5.3, §5.3.2][cudapg] On recent GPUs the L1 cache and shared memory are the same on-chip memory, split per kernel. For compute capability 8.0, the A100's generation, the pool is 192 KB per SM, of which up to 164 KB can be shared memory. For 9.0 (H100) it is 256 KB, with up to 228 KB shared. [§16.7, §16.8][cudapg]
+
+<strong>L2 cache.</strong> The L2 cache sits between all SMs and device memory and caches reads from and writes to device memory. The A100 has 40 MB of L2, 6.7 times the V100's. [pp. 34–35][a100]
+
+<strong>Device memory (HBM).</strong> HBM, high-bandwidth memory, is DRAM stacked on the same package as the GPU. On the A100 it holds global and local memory: 40 GB in five stacks, at 1555 GB/s. [pp. 34–35][a100] It is large but slow to reach. An operand in off-chip memory typically costs hundreds of clock cycles, against about 4 cycles for an arithmetic instruction on compute capability 7.x. [§5.2.3][cudapg]
+
+The A100 has 108 SMs, so its whole register file is 27,648 KB and its L1/shared memory about 20 MB (192 KB times 108). [p. 33, Table 4][a100] The HBM is roughly two thousand times larger than all the on-chip L1/shared memory together.
+
+Two details explain many slow kernels. If a kernel needs more registers than it gets, the compiler spills values to local memory. Local memory lives in device memory, so spills are as slow as global accesses. [§5.3.2][cudapg] And device memory is read in aligned chunks of 32, 64 or 128 bytes. If each thread's 4-byte read pulls in its own 32-byte chunk, throughput drops by a factor of 8. [§5.3.2][cudapg]
+
+The guide's tiled matrix multiplication shows why the hierarchy matters. Each block loads tiles of the two input matrices into shared memory and reuses them many times. Matrix A is then read from global memory only B.width/block_size times instead of B.width times. [§3.2.4][cudapg] The published article [GPU computing](/en/wiki/gpu-computing/) builds such a tiled kernel step by step.
+
+### What fills memory during training
+
+Rajbhandari and colleagues, the authors of ZeRO, split training memory into two groups. Model states are the parameters, their gradients and the optimizer state. Residual states are activations, temporary buffers and memory lost to fragmentation. [§3][zero]
+
+For [Adam](/en/wiki/adam/) with mixed precision and $\Psi$ parameters, they count the bytes per parameter. The fp16 weights take 2 and the fp16 gradients take 2. The optimizer keeps an fp32 copy of the weights plus fp32 momentum and variance, 4 bytes each. [§3.1][zero]
+
+$$M_{\text{states}}=(2+2+12)\,\Psi=16\,\Psi$$
+
+In words: every parameter costs 16 bytes of model state, and 12 of those belong to the optimizer. For a 1.5B-parameter GPT-2 that is 24 GB, against 3 GB for the fp16 weights alone. [§3.1][zero]
+
+Activations are the values each layer computes in the forward pass and keeps for the backward pass. They grow with batch size and sequence length. ZeRO's estimate for a GPT-2-like transformer, with hidden width $h$, batch $b$, sequence length $s$ and $L$ layers, is the following. [§3.2, footnote 3][zero]
+
+$$A\approx 12\,h\,b\,s\,L$$
+
+In words: about twelve numbers per hidden unit, per token, per layer. For GPT-2 1.5B at sequence length 1024 and batch 32, ZeRO puts activations at about 60 GB, far more than the model states. [§3.2][zero] The formula gives the same figure at 2 bytes per value (fp16).
+
+Temporary buffers add more. Operations such as gradient all-reduce often copy all gradients into one flat buffer, which may be fp32. For 1.5B parameters that buffer alone is 6 GB. [§3.2][zero]
+
+Fragmentation is the last item. An allocation needs one contiguous block. If free memory is scattered in small holes, a request can fail even though the total free memory is larger. ZeRO's authors saw out-of-memory errors with over 30% of memory still free in extreme cases. [§3.2][zero]
+
+### What mixed precision saves
+
+Micikevicius and colleagues store weights, activations and gradients in FP16 and keep an FP32 master copy of the weights for the update. The master copy adds 50% to weight memory compared with single precision. Overall memory still roughly halves, because activations dominate training memory and they are now FP16. [§3.1][mp]
+
+Under Adam this means the saving is in activations, not in model states. Pure FP32 Adam needs 4 bytes of weights, 4 of gradients and 8 of momentum and variance, which is also 16 bytes per parameter. This is simple arithmetic on ZeRO's accounting, and the program below prints it. To shrink model states you must split them across GPUs, which is the subject of [ZeRO](/en/wiki/zero-optimization/) and [FSDP](/en/wiki/fsdp/).
+
+### What activation checkpointing trades
+
+Chen and colleagues first squeeze memory without extra work. They analyze the computation graph and let results whose lifetimes do not overlap share the same memory, or overwrite their input in place. [§3][chen]
+
+Their main idea trades computation for memory. Split an $n$-layer network into $k$ segments. Keep only each segment's output, drop everything inside, and recompute a segment's internals when backpropagation reaches it. [§4.1][chen] Memory then has two parts: one segment's internals and the $k$ stored boundaries. [§4.3][chen]
+
+$$M(k)=O\!\left(\frac{n}{k}\right)+O(k),\qquad k=\sqrt{n}\ \Rightarrow\ M=O(\sqrt{n})$$
+
+In words: more segments mean smaller ones to recompute but more boundaries to store, and the best balance uses about $\sqrt{n}$ segments. The price is one extra forward pass per step. Since a backward pass costs nearly twice a forward one, the slowdown is modest. [§4.3][chen]
+
+Chen and colleagues report a 1,000-layer residual network going from 48 GB to 7 GB with 30% more running time. [Abstract][chen] ZeRO cites the same idea: GPT-2 1.5B's 60 GB of activations shrink to about 8 GB, at about 33% recomputation. [§3.2][zero]
+
+A common practical form keeps only each transformer layer's input. With our own simple accounting, that is $L$ stored layer inputs plus one layer rebuilt at a time.
+
+$$A_{\text{ckpt}}\approx (L+12)\,h\,b\,s$$
+
+In words: instead of twelve numbers per unit per token for every layer, keep one per layer plus twelve for the layer being recomputed. This is the article's model, not a formula from the sources.
+
+### What fills memory during inference
+
+At inference there are no gradients or optimizer states. The weights stay in memory for the whole run. The KV cache, the stored [keys and values](/en/wiki/kv-cache/) of every earlier token, is allocated per request and grows as text is generated. Activations are small and short-lived. For a 13B model on an A100 40GB, the weights take 26 GB, 65% of memory, and the KV cache takes over 30%. [Fig. 1][paged]
+
+$$M_{\text{KV}}=2\,L\,h\,p\,T$$
+
+In words: two vectors (key and value) of width $h$ for each of $L$ layers, $p$ bytes per number, for each of $T$ tokens. For OPT-13B ($L=40$, $h=5120$, fp16) that is 800 KB per token, and up to 1.6 GB for one 2048-token request. [§3][paged] Models that share keys and values across heads store less; see [grouped-query attention](/en/wiki/grouped-query-attention/).
+
+How the cache is allocated matters as much as its size. Earlier serving systems reserved one contiguous chunk per request, sized for the maximum length. That wastes memory three ways: slots reserved for future tokens, slots never used (internal fragmentation) and gaps between chunks (external fragmentation). In Kwon and colleagues' profiling only 20.4% to 38.2% of KV-cache memory held real token states. [§1, §3.1][paged] PagedAttention instead stores the cache in small fixed-size blocks allocated on demand, like pages in an operating system. [§1][paged]
+
+### Why out-of-memory happens
+
+The bill above suggests the usual causes of an out-of-memory error.
+
+- <strong>Model states too large.</strong> At 16 bytes per parameter for mixed-precision Adam, a 7B model needs 112 GB before activations.
+- <strong>Activations too large.</strong> They scale with batch size times sequence length, so doubling either doubles them.
+- <strong>A transient peak.</strong> A fused buffer or a burst of activations can exceed memory for a moment, even if the average fits.
+- <strong>Fragmentation.</strong> Enough memory is free in total, but no single hole is large enough. [§3.2][zero]
+- <strong>KV cache growth.</strong> At inference each request's cache grows with every generated token. [§3][paged]
+
+The fix depends on which item is too large. Smaller micro-batches with [gradient accumulation](/en/wiki/gradient-accumulation/) and activation checkpointing attack activations. Sharding attacks model states. Better allocation attacks fragmentation.
+
+<h2 id="implementation">A memory calculator and two toys</h2>
+
+This program does the arithmetic for a GPT-2-like 1.5B model, simulates fragmentation, sizes a KV cache, and compares two ways of reserving cache slots. Everything is calculated or synthetic; nothing runs on a GPU.
+
+```python
+import numpy as np
+
+GB = 1e9  # decimal gigabytes, as in the ZeRO paper and NVIDIA specs
+
+# 1. Where training memory goes: a GPT-2-like model (1.5B parameters).
+psi = 1.5e9                     # parameters
+layers, hidden = 48, 1600       # transformer depth and width
+seq, batch = 1024, 32           # tokens per sample, samples per step
+
+
+def model_states(psi, mixed):
+    # bytes per parameter: weights, gradients, Adam (copy, momentum, variance)
+    if mixed:
+        return {"weights": 2 * psi, "grads": 2 * psi, "optimizer": 12 * psi}
+    return {"weights": 4 * psi, "grads": 4 * psi, "optimizer": 8 * psi}
+
+
+def activations(bytes_per_value, checkpoint):
+    per_layer = batch * seq * hidden          # values in one layer's input
+    if not checkpoint:
+        return 12 * per_layer * layers * bytes_per_value
+    # keep every layer's input, rebuild one layer's internals at a time
+    return (layers + 12) * per_layer * bytes_per_value
+
+
+print("Training memory, 1.5B-parameter GPT-2-like model, Adam, batch 32 x 1024")
+for name, mixed, width in [("fp32", False, 4), ("mixed fp16/fp32", True, 2)]:
+    states = model_states(psi, mixed)
+    act = activations(width, checkpoint=False)
+    act_ckpt = activations(width, checkpoint=True)
+    total = sum(states.values())
+    print(f"  {name:16s} weights {states['weights']/GB:5.1f}  grads {states['grads']/GB:5.1f}"
+          f"  optimizer {states['optimizer']/GB:5.1f}  -> model states {total/GB:5.1f} GB")
+    print(f"  {'':16s} activations {act/GB:6.1f} GB, with layer checkpointing {act_ckpt/GB:5.2f} GB")
+print(f"  fp16 weights alone: {2*psi/GB:.1f} GB; fused fp32 gradient buffer: {4*psi/GB:.1f} GB")
+# recomputation: one extra forward pass, with backward taken as twice the forward
+fwd, bwd = 1.0, 2.0
+print(f"  checkpointing compute overhead: {fwd/(fwd+bwd):.0%} more work per step")
+
+# 2. Fragmentation: total free memory is enough, but no single gap is.
+heap = np.zeros(100, dtype=int)  # 100 equal memory units, 0 = free
+
+
+def alloc(size, tag):
+    run = 0
+    for i in range(heap.size):
+        run = run + 1 if heap[i] == 0 else 0
+        if run == size:
+            heap[i - size + 1:i + 1] = tag
+            return True
+    return False
+
+
+for tag in range(1, 11):
+    alloc(10, tag)              # ten blocks of 10 units fill the heap
+for tag in (2, 4, 6, 8):
+    heap[heap == tag] = 0       # free every other block
+free = int((heap == 0).sum())
+ok = alloc(20, 99)
+print(f"\nFragmentation toy: {free} of 100 units free, request of 20 succeeds: {ok}")
+
+# 3. Inference: KV cache size (OPT-13B shape, fp16).
+kv_layers, kv_hidden, fp16 = 40, 5120, 2
+per_token = 2 * kv_hidden * kv_layers * fp16
+print(f"\nKV cache per token: {per_token} bytes = {per_token/1024:.0f} KiB")
+print(f"KV cache for 2048 tokens: {per_token*2048/GB:.2f} GB")
+weights13 = 13e9 * fp16
+hbm = 40 * GB
+left = hbm - weights13
+print(f"13B weights in fp16: {weights13/GB:.0f} GB of 40 GB ({weights13/hbm:.0%}); "
+      f"left for cache: {left/GB:.0f} GB")
+print(f"full-length (2048-token) requests that fit: {int(left // (per_token*2048))}")
+
+# 4. Reserving max length vs allocating 16-token blocks (synthetic lengths).
+rng = np.random.default_rng(0)
+lengths = rng.integers(20, 600, size=8)  # actual tokens per request
+reserved = 2048 * lengths.size
+blocks = int(np.ceil(lengths / 16).sum()) * 16
+print(f"\nSynthetic requests, lengths {lengths.tolist()}")
+print(f"  reserve 2048 slots each: {lengths.sum()/reserved:.1%} of reserved slots hold tokens")
+print(f"  16-token blocks on demand: {lengths.sum()/blocks:.1%} of allocated slots hold tokens")
+
+# 5. A100 hierarchy totals from the whitepaper's per-SM figures.
+sms = 108
+print(f"\nA100: register file {256*sms} KB, L1/shared {192*sms} KB, "
+      f"L2 40 MB, HBM2 40 GB ({40e9/(192e3*sms):.0f}x the L1/shared total)")
+```
+
+<strong>Training memory.</strong> Model states are 24.0 GB in both precisions; mixed precision only moves bytes from weights and gradients into the optimizer. The halving happens in activations, and the fp16 figure of 60.4 GB matches ZeRO's "about 60 GB".
+
+<strong>Checkpointing.</strong> Our layer-input model gives 6.29 GB in fp16, against ZeRO's "about 8 GB" for its own scheme; the two are different models, not a measurement and its check. With backward taken as twice the forward, the extra forward pass costs a third more work per step, the same 33% ZeRO quotes.
+
+<strong>Fragmentation.</strong> Ten 10-unit blocks fill the heap and every other one is freed, so the free 40 units sit in 10-unit holes and the 20-unit request fails.
+
+<strong>KV cache.</strong> The 800 KiB per token is the paper's "800 KB"; the 1.68 GB per 2048-token request is what the paper rounds to 1.6 GB. After the 26 GB of weights, only 8 full-length requests fit.
+
+<strong>Reserving slots.</strong> With 2048 slots reserved per request, 10.5% of slots hold tokens; with 16-token blocks, 97.2%. The lengths are invented, so this shows the mechanism, not PagedAttention's measured 20.4% to 38.2%.
+
+<strong>Hierarchy totals.</strong> The per-SM figures add up to about 20 MB of L1/shared memory, small next to 40 MB of L2 and tiny next to 40 GB of HBM.
+
+<h2 id="limitations">What the arithmetic leaves out</h2>
+
+This section lists what the simple accounting misses and which numbers depend on assumptions.
+
+<strong>The 16-byte rule is one accounting.</strong> It is ZeRO's count for mixed-precision Adam. Other optimizers keep less or more state; ZeRO writes the optimizer's share as a multiplier $K$, which is 12 for mixed-precision Adam. [§3.1][zero] Temporary fp32 copies, such as a fused gradient buffer, come on top. [§3.2][zero]
+
+<strong>Activation formulas are estimates.</strong> The $12hbsL$ rule is ZeRO's rough count for a GPT-2-like architecture. [§3.2, footnote 3][zero] The program uses it as given and models nothing else that a real run holds, such as kernel workspace or memory an allocator keeps cached.
+
+<strong>Checkpointing is not free.</strong> The extra forward pass costs time, and Chen's $\sqrt{n}$ result assumes layers of equal cost. When costs differ, Chen and colleagues use a greedy plan under a memory budget instead. [§4.3][chen]
+
+<strong>Hardware numbers are product-specific.</strong> The capacities above are for the 40 GB SXM4 A100 in NVIDIA's 2020 whitepaper and for compute capabilities 8.0 and 9.0 in the CUDA 12.4 guide. Other products differ. Kwon and colleagues note that from A100 to H100 compute grew more than twofold while memory stayed at 80 GB at most. [§3][paged]
+
+<strong>Faster memory does not mean more memory.</strong> Shared memory and registers are fast but tiny. Tricks like tiling make better use of them; they do not add capacity for weights or activations.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover register spills, a hand count of training memory, a KV-cache calculation, a counterexample about mixed precision and a diagnosis of an out-of-memory error.
+
+1. Why does a kernel that spills registers often get much slower?
+   <strong>Answer:</strong> Spilled values go to local memory, which lives in device memory. Each access then pays global-memory latency, typically hundreds of cycles, instead of register speed. Local memory also needs coalesced access patterns to reach full bandwidth (CUDA guide §5.3.2, §5.2.3).
+2. A 7B-parameter model is trained with mixed-precision Adam. How much memory do the model states need, and how much do fp16 weights need for inference?
+   <strong>Answer:</strong> Model states: $16\times7=112$ GB. Inference weights: $2\times7=14$ GB. Training needs eight times the inference weight memory before counting any activations.
+3. A model has 32 layers, width 4096 and full multi-head attention, served in fp16. How large is the KV cache per token, and for 8 sequences of 4096 tokens?
+   <strong>Answer:</strong> Per token: $2\cdot32\cdot4096\cdot2=524{,}288$ bytes, which is 512 KiB. For $4096\times8$ tokens: about 17.18 GB (16 GiB). That is more than the weights of many 7B models.
+4. A colleague switches from fp32 to mixed precision and expects the Adam model states to halve. Are they right?
+   <strong>Answer:</strong> No. Mixed precision costs $2+2+12=16$ bytes per parameter, and pure fp32 Adam costs $4+4+8=16$. The saving is in activations, plus speed on Tensor Cores. To shrink model states, shard them across GPUs ([ZeRO](/en/wiki/zero-optimization/)) or move them to CPU memory.
+5. Training fails with an out-of-memory error at batch 32. A monitoring tool shows 25% of memory free at the moment of failure. What could explain this, and what would you try?
+   <strong>Answer:</strong> Two explanations fit. Fragmentation: the free memory is split into holes smaller than the request (ZeRO §3.2). Or a transient peak, such as a fused buffer, that the snapshot does not show. Try a smaller micro-batch with gradient accumulation, activation checkpointing and allocator settings that reduce fragmentation. Then check whether the peak scales with batch size (activations) or not (model states).
+
+<h2 id="research">History and further reading</h2>
+
+This section places the ideas in time and points to the next articles.
+
+NVIDIA introduced CUDA in November 2006. [§1.2][cudapg] Its memory model, with per-block shared memory as a programmer-managed cache, has stayed the frame for GPU programming since. Later generations merged L1 and shared memory into one configurable pool and grew it, from 128 KB per SM on the V100 to 192 KB on the A100. [p. 33][a100]
+
+On the model side, Chen and colleagues' 2016 paper made recomputation a general tool for training deep networks with sublinear memory. [Abstract][chen] Micikevicius and colleagues showed in 2018 that FP16 storage with an FP32 master copy trains without accuracy loss across many tasks. [Abstract][mp] ZeRO's 2019 analysis of where memory goes led to sharding model states across data-parallel GPUs. [§3][zero] For inference, PagedAttention in 2023 brought operating-system paging to the KV cache. [§1][paged]
+
+Next steps: [GPU computing](/en/wiki/gpu-computing/) for tiles and barriers in practice. [Mixed precision](/en/wiki/mixed-precision/), [activation checkpointing](/en/wiki/activation-checkpointing/) and [KV cache](/en/wiki/kv-cache/) cover the techniques in depth. [FlashAttention](/en/wiki/flash-attention/) shows tiling attention into fast memory, and [data parallelism](/en/wiki/data-parallelism/) and [distributed training](/en/wiki/distributed-training/) show how to spread memory across GPUs. [ZeRO](/en/wiki/zero-optimization/) and [FSDP](/en/wiki/fsdp/) show how model states are sharded. Later articles will cover `memory-bandwidth`, `gpu-kernels`, `operator-fusion` and `model-serving`.
+
+[cudapg]: https://docs.nvidia.com/cuda/archive/12.4.0/cuda-c-programming-guide/index.html
+[a100]: https://images.nvidia.com/aem-dam/en-zz/Solutions/data-center/nvidia-ampere-architecture-whitepaper.pdf
+[zero]: https://arxiv.org/pdf/1910.02054v3
+[chen]: https://arxiv.org/pdf/1604.06174v1
+[mp]: https://arxiv.org/pdf/1710.03740v3
+[paged]: https://arxiv.org/pdf/2309.06180v1

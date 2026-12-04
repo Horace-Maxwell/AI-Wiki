@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "memory-bandwidth": ["gpu-computing", "matrix-multiplication", "floating-point"],
+  "gpu-memory": ["gpu-computing", "backpropagation", "adam", "floating-point"],
   "checkpoint-recovery": ["distributed-training", "random-seeds"],
   "all-reduce": ["data-parallelism", "parallel-computing"],
   "fsdp": ["data-parallelism", "zero-optimization", "backpropagation", "mixed-precision"],
@@ -902,6 +904,23 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["memory-bandwidth", "flash-attention"],
+  ["memory-bandwidth", "kv-cache"],
+  ["memory-bandwidth", "mixed-precision"],
+  ["memory-bandwidth", "parallel-computing"],
+  ["memory-bandwidth", "speculative-decoding"],
+  ["memory-bandwidth", "grouped-query-attention"],
+  ["memory-bandwidth", "operator-fusion"],
+  ["memory-bandwidth", "gpu-kernels"],
+  ["memory-bandwidth", "quantization"],
+  ["gpu-memory", "memory-bandwidth"],
+  ["gpu-memory", "kv-cache"],
+  ["gpu-memory", "mixed-precision"],
+  ["gpu-memory", "activation-checkpointing"],
+  ["gpu-memory", "flash-attention"],
+  ["gpu-memory", "gradient-accumulation"],
+  ["gpu-memory", "distributed-training"],
+  ["gpu-memory", "gpu-kernels"],
   ["checkpoint-recovery", "data-parallelism"],
   ["checkpoint-recovery", "random-seeds"],
   ["checkpoint-recovery", "activation-checkpointing"],

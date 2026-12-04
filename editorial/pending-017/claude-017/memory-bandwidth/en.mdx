@@ -1,0 +1,243 @@
+---
+{"topic": "memory-bandwidth", "locale": "en", "title": "Memory bandwidth and arithmetic intensity: is the chip waiting for data?", "description": "Many GPU operations finish their arithmetic long before their data arrives. Learn the roofline model, how to compute arithmetic intensity and the ridge point for a real GPU, which operations are memory-bound (elementwise ops, reductions, small matmuls, LLM decoding) and which are compute-bound, and how kernel fusion, FlashAttention's tiling, batching and lower precision move work toward the roof.", "kind": "concept", "level": "intermediate", "sources": ["williams-roofline-2009-scoped-017", "nvidia-cuda-programming-guide-12-4-scoped-017", "nvidia-cuda-best-practices-12-4-scoped-017", "nvidia-a100-whitepaper-2020-scoped-017", "context-flashattention-v1", "context-pagedattention-v1", "mixed-precision-training-2018-v3"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Fast cooks, slow deliveries</h2>
+
+A GPU can do arithmetic much faster than it can fetch numbers from its main memory. So for many operations, the time is set by how many bytes move, not by how many calculations happen. Memory bandwidth, the bytes per second that memory can deliver, is then the real speed limit. For example, by the model worked out below, an A100 adding two long vectors can use at most about 0.1% of its peak arithmetic rate.
+
+Picture a kitchen with very fast cooks and one slow delivery van. If a dish needs many steps on few ingredients, the cooks are the bottleneck. If it needs one quick step on a mountain of ingredients, everyone waits for the van. Buying faster cooks does nothing for the second kind of dish.
+
+The number that tells the two apart is arithmetic intensity: how many calculations an operation does per byte it moves. Williams, Waterman and Patterson turned this into the roofline model. A chip's speed on an operation is capped either by its peak arithmetic rate or by bandwidth times intensity, whichever is lower. [§3][roofline]
+
+This matters for AI because many common steps are on the slow-van side. Elementwise operations, normalizations and the token-by-token decoding of large language models move many bytes for little arithmetic. [§2.1][flash] [§2.1][paged]
+
+This article explains the roofline model, computes it for a real GPU and shows why fusion, tiling, batching and lower precision help. The capacity side, what fits in memory, is in the sibling article `gpu-memory`.
+
+<h2 id="theory">The roofline model and where operations land</h2>
+
+This section defines bandwidth and intensity, builds the roofline, places common operations on it, and then looks at attention and LLM decoding.
+
+### Bandwidth, theoretical and effective
+
+Theoretical bandwidth comes from the memory's specification. NVIDIA's Best Practices Guide computes it as clock rate times bus width in bytes times 2, because the memory transfers data twice per clock (double data rate). For the V100 that gives $0.877\times10^9\times(4096/8)\times2=898$ GB/s. [§8.2.1][cudabp]
+
+Effective bandwidth is what a program actually achieves: bytes read plus bytes written, divided by the time taken. [§8.2.2][cudabp] The guide calls bandwidth one of the most important limits on performance and recommends comparing the two numbers. A large gap points to a fixable problem in how data is accessed. [§8.2][cudabp]
+
+Access patterns matter a lot. Device memory is read in aligned chunks. If each thread's 4-byte read brings in its own 32-byte chunk, useful throughput drops by a factor of 8. [§5.3.2][cudapg] Global memory bandwidth is low compared with on-chip bandwidth and arithmetic throughput, so such waste hurts most there. [§5.3][cudapg]
+
+### Arithmetic intensity
+
+Arithmetic intensity is the number of floating-point operations divided by the number of bytes moved to and from memory.
+
+$$I=\frac{\text{FLOPs}}{\text{bytes}}$$
+
+In words: how much work an operation does for each byte it reads or writes. Adding two vectors does one addition per element but reads two numbers and writes one. In 16-bit precision that is 1 FLOP per 6 bytes, an intensity of about 0.17.
+
+A note on names. Williams and colleagues call it operational intensity and count only the traffic to main memory (DRAM) after the caches have filtered it. One reason they give for avoiding "arithmetic intensity" is that the older term measured traffic between processor and cache. [§3][roofline] Most machine-learning writing, including the FlashAttention paper, now says arithmetic intensity for operations per byte of memory access. [§2.1][flash] The CUDA guide uses the phrase in yet another sense, a ratio of instruction counts. [§5.2.3][cudapg] This article follows the ML usage and counts bytes to and from device memory.
+
+### The roofline
+
+The model ties three numbers together: peak arithmetic rate $P_{\text{peak}}$, memory bandwidth $\beta$ and intensity $I$. [§3][roofline]
+
+$$P_{\text{attainable}}=\min\left(P_{\text{peak}},\ \beta\cdot I\right)$$
+
+In words: an operation can run no faster than the chip's peak, and no faster than the rate at which memory can feed it. Plotted on log-log axes, the second limit is a slanted line and the first a flat roof. [§3][roofline]
+
+The two lines meet at the ridge point.
+
+$$I^{*}=\frac{P_{\text{peak}}}{\beta}$$
+
+In words: the ridge point is the intensity an operation needs to reach the chip's peak. Below it the operation is memory-bound; above it, compute-bound. [§3][roofline] A ridge far to the right means only very intensive operations can use the chip fully. When AMD's Opteron X4 had slightly more than four times the X2's peak arithmetic with the same memory bandwidth, the paper reports that the ridge moved from 1.0 to 4.4 FLOP/byte. [§3][roofline]
+
+The roofline is an upper bound, not a prediction. Williams and colleagues add lower "ceilings" for missing optimizations, such as poor instruction-level parallelism or no prefetching. A kernel cannot break through a ceiling without the matching optimization. [§4][roofline] The slanted line can also use another level's bandwidth, such as the L2 cache, when the data fits there. [§7][roofline]
+
+### A100 numbers
+
+NVIDIA's A100 whitepaper gives a peak of 312 TFLOPS for 16-bit Tensor Core math (624 with structured sparsity) and 19.5 TFLOPS for ordinary 32-bit math. Its 40 GB of HBM2 delivers 1555 GB/s. [Table 1, p. 16][a100] Dividing peak by bandwidth (our arithmetic, not a whitepaper figure) gives ridge points of about 200.6 FLOP/byte for 16-bit Tensor Core work and 12.5 for 32-bit work.
+
+That is a demanding target. An operation must do about 200 floating-point operations per byte it moves before the A100's Tensor Cores can run at full speed. Williams and colleagues already saw this gap on the multicore processors they studied: the two x86 machines had ridge points of 4.4 and 6.7, while their kernels' intensities ranged from 0.25 to 1.64. [§8][roofline]
+
+### Which operations are memory-bound
+
+Dao and colleagues sort deep-learning operations into two groups. [§2.1][flash]
+
+- <strong>Compute-bound:</strong> time is set by arithmetic. Examples are [matrix multiplication](/en/wiki/matrix-multiplication/) with a large inner dimension and convolution with many channels.
+- <strong>Memory-bound:</strong> time is set by memory traffic. Examples are elementwise operations such as activations and dropout, and reductions such as sum, softmax, batch norm and layer norm.
+
+For a matrix multiplication of an $m\times k$ matrix by a $k\times n$ matrix, with $b$ bytes per number, the intensity is the following.
+
+$$I_{\text{matmul}}=\frac{2mkn}{b\,(mk+kn+mn)}$$
+
+In words: the work grows with the product of all three sizes, while the data grows only with the sizes of the three matrices. For square $n\times n$ matrices in 16-bit precision this is $n/3$. A 64-sized matmul has intensity about 21; a 4096-sized one about 1365. Whether a matmul is compute-bound depends on its shape and on the chip's ridge point.
+
+Matrix-vector products are the extreme case. Every weight is read once and used once, so the intensity is about 1 FLOP per byte in 16-bit precision, two hundred times below the A100's ridge.
+
+### Fixing memory-bound chains: kernel fusion
+
+The most common fix for memory-bound operations is kernel fusion. If several operations apply to the same data, load it from memory once, apply all of them, and write once. [§2.1][flash] Three elementwise operations then cost one round trip instead of three. Dao and colleagues note one catch. In training, intermediate values often still have to be written out for the backward pass, which limits naive fusion. [§2.1][flash] Fusion in general is the subject of the later article `operator-fusion`.
+
+Lower precision helps the same way. Micikevicius and colleagues name three limits on speed: arithmetic bandwidth, memory bandwidth and latency. Half precision eases the first two: fewer bits per number means fewer bytes to move, and half-precision math runs 2 to 8 times faster on the GPUs they discuss. [§1][mp]
+
+### Attention and IO-awareness
+
+Standard attention, as Dao and colleagues write it, computes the score matrix $S=QK^{\top}$ and writes it to device memory. It reads $S$ back for the softmax, writes the result $P$, and reads that back to multiply by $V$. [§2.2][flash] Here $Q$, $K$ and $V$ have $N$ rows of width $d$, so $S$ and $P$ are $N\times N$. The number of memory accesses grows as $Nd+N^2$, quadratic in sequence length. Because softmax and similar steps are memory-bound, this traffic makes standard attention slow. [§2.2, Theorem 2][flash]
+
+FlashAttention makes attention IO-aware: it counts reads and writes between memory levels. It splits $Q$, $K$ and $V$ into blocks that fit in on-chip SRAM and computes the softmax block by block with running statistics. It never writes $S$ or $P$ to device memory. [§3.1][flash] With SRAM size $M$, its memory accesses grow as $N^2d^2/M$. For typical $d$ of 64 to 128 and $M$ around 100 KB, that is many times fewer. [Theorem 2][flash] They also prove that no exact attention algorithm can do asymptotically better for all SRAM sizes. [Proposition 3][flash]
+
+The measured effect shows the roofline logic. For GPT-2 medium on an A100, forward plus backward, FlashAttention did more floating-point work, 75.2 GFLOPs against 66.6, because it recomputes attention in the backward pass. But it moved 4.4 GB instead of 40.3 GB, and took 7.3 ms instead of 41.7 ms. [Fig. 2][flash] More arithmetic, fewer bytes, less time: the operation was memory-bound. The published article [FlashAttention](/en/wiki/flash-attention/) derives the algorithm.
+
+### Why LLM decoding is bandwidth-bound
+
+Serving a language model has two phases. In the prefill phase the model reads the whole prompt at once, using matrix-matrix products that keep the GPU busy. In the decode phase it generates one token per step, using matrix-vector products. Decoding underuses the GPU's arithmetic, is memory-bound and accounts for most of a single request's latency. [§2.1][paged]
+
+A simple count shows why. Each decode step for one sequence must read every weight once, about $2\Psi$ bytes for $\Psi$ parameters in 16-bit precision, and does about $2\Psi$ FLOPs with them. The intensity is about 1, so the time is set by weight reads. Batching $B$ sequences reuses each weight read $B$ times, which is why serving systems batch requests. [§2.3][paged]
+
+Batching has a limit, though. Each sequence also reads its own [KV cache](/en/wiki/kv-cache/), and that traffic grows with the batch. Our model of one decode step, with $L$ layers of width $h$, $c$ cached tokens per sequence and $b$ bytes per number, is the following.
+
+$$I_{\text{decode}}\approx\frac{B\,(2\Psi+4Lhc)}{2\Psi+B\cdot 2Lhc\cdot b}$$
+
+In words: the numerator is the arithmetic for $B$ tokens; the denominator is the weights, read once, plus every sequence's cache. As $B$ grows, the cache term dominates and the intensity stops rising. This formula is the article's own simplification, not a source result.
+
+<h2 id="implementation">A roofline calculator</h2>
+
+This program applies the roofline model with the A100 whitepaper's dense 16-bit Tensor Core peak, its 32-bit peak and its HBM2 bandwidth. It is purely analytic: it measures no timings, and every result is a model output.
+
+```python
+import math
+
+# Peak figures printed in NVIDIA's A100 whitepaper (dense, no sparsity).
+PEAK_FP16_TC = 312e12     # FLOP/s, FP16 Tensor Core
+PEAK_FP32 = 19.5e12       # FLOP/s, FP32 without Tensor Cores
+BW = 1555e9               # bytes/s, HBM2
+
+
+def attainable(intensity, peak, bw=BW):
+    return min(peak, bw * intensity)
+
+
+# 1. Theoretical bandwidth from clock, bus width and double data rate.
+print(f"A100 HBM2: 1215 MHz x 5120 bits / 8 x 2 = {1215e6*5120/8*2/1e9:.1f} GB/s")
+print(f"Ridge point, FP16 Tensor Core: {PEAK_FP16_TC/BW:.1f} FLOP/byte")
+print(f"Ridge point, FP32:             {PEAK_FP32/BW:.1f} FLOP/byte")
+
+# 2. Arithmetic intensity of common operations in fp16 (2 bytes per value).
+b = 2
+
+
+def matmul(m, k, n):
+    return 2 * m * k * n, b * (m * k + k * n + m * n)
+
+
+ops = {
+    "add two vectors": (1, 3 * b),                 # per element: 2 reads, 1 write
+    "ReLU": (1, 2 * b),
+    "matrix-vector 4096": matmul(4096, 4096, 1),
+    "matmul 64^3": matmul(64, 64, 64),
+    "matmul 512^3": matmul(512, 512, 512),
+    "matmul 4096^3": matmul(4096, 4096, 4096),
+}
+print("\noperation             FLOP/byte  attainable TFLOP/s  bound")
+for name, (flops, nbytes) in ops.items():
+    i = flops / nbytes
+    perf = attainable(i, PEAK_FP16_TC)
+    bound = "compute" if i >= PEAK_FP16_TC / BW else "memory"
+    print(f"{name:20s} {i:10.2f} {perf/1e12:12.1f}        {bound}")
+
+# 3. Fusing three elementwise ops: one HBM round trip instead of three.
+n = 2 ** 28                       # elements
+unfused = 3 * 2 * n * b           # each op reads and writes the whole tensor
+fused = 2 * n * b
+print(f"\n3 elementwise ops on {n} fp16 values: unfused {unfused/BW*1e3:.2f} ms, "
+      f"fused {fused/BW*1e3:.2f} ms (bandwidth bound)")
+
+# 4. Attention for one head, forward pass, values moved to/from HBM.
+N, d = 1024, 64
+flops_attn = 4 * N * N * d
+std = 4 * N * d + 4 * N * N       # Algorithm 0: Q,K,V,O plus S and P written and read
+M = 49152                         # on-chip values available (about 96 KB in fp16)
+Bc = M // (4 * d)
+Tc = math.ceil(N / Bc)
+flash = 2 * N * d + Tc * 3 * N * d  # K,V once; Q read, O read and written per K/V block
+print(f"\nattention N={N}, d={d}: standard {std*b/1e6:.2f} MB, "
+      f"FLOP/byte {flops_attn/(std*b):.1f}")
+print(f"tiled (block {Bc}, {Tc} passes): {flash*b/1e6:.2f} MB, "
+      f"FLOP/byte {flops_attn/(flash*b):.1f}, {std/flash:.1f}x less traffic")
+
+# 5. LLM decoding vs prefill (OPT-13B shape: 40 layers, width 5120, fp16).
+psi, L, h = 13e9, 40, 5120
+kv_token = 2 * L * h * b          # bytes of keys and values per cached token
+ctx = 1024                        # tokens already in each sequence's cache
+print("\ndecode step, context 1024")
+print("batch  FLOP/byte  time bound (ms)  limited by")
+for B in (1, 8, 64, 256):
+    flops = B * (2 * psi + 4 * L * h * ctx)
+    nbytes = b * psi + B * kv_token * ctx
+    t_mem, t_cmp = nbytes / BW, flops / PEAK_FP16_TC
+    print(f"{B:5d} {flops/nbytes:10.1f} {max(t_mem, t_cmp)*1e3:12.2f}      "
+          f"{'memory' if t_mem > t_cmp else 'compute'}")
+print(f"cap as batch grows: {(2*psi + 4*L*h*ctx)/(kv_token*ctx):.1f} FLOP/byte")
+print(f"batch 1: at most {BW/(b*psi):.0f} tokens/s from weight reads alone")
+T = 1024
+flops = 2 * psi * T
+nbytes = b * psi + kv_token * T
+print(f"prefill of {T} tokens: {flops/nbytes:.0f} FLOP/byte -> "
+      f"{'compute' if flops/nbytes > PEAK_FP16_TC/BW else 'memory'} bound")
+```
+
+<strong>Bandwidth and ridge.</strong> The whitepaper's memory clock and bus width reproduce its printed 1555 GB/s, so the clock-times-width formula holds for this card.
+
+<strong>Operations.</strong> The vector add, ReLU and matrix-vector product reach under 2 of the 312 TFLOP/s. Even the 512-sized matmul is still memory-bound by this model; only the 4096-sized one reaches the roof.
+
+<strong>Fusion.</strong> Fusing the three elementwise operations cuts the time bound threefold, set purely by bytes.
+
+<strong>Attention.</strong> For one head with $N=1024$ and $d=64$, our forward-pass counter gives 8.91 MB of traffic for standard attention, an intensity of 30.1. A tiled version assumes room for 49,152 numbers on chip and uses blocks of 192 keys. It makes 6 passes and moves 2.62 MB: an intensity of 102.4 and 3.4 times less traffic. This counting is ours and covers only the forward pass of one head; FlashAttention's roughly 9-fold reduction (40.3 GB to 4.4 GB in Fig. 2) is a measurement of attention in the GPT-2 medium setting, forward and backward.
+
+<strong>Decoding.</strong> For the OPT-13B shape with 1024 cached tokens, every batch size up to 256 stays memory-bound. Batching raises the intensity, but toward a cap of 32.0, far below the ridge of 200.6. In fp16 the cap is $1+2\Psi/(4Lhc)$, because the KV-cache bytes grow with the batch just as the arithmetic does. At batch 1, reading 26 GB of weights per token at 1555 GB/s allows at most 60 tokens per second. A prefill of 1024 tokens, by contrast, is compute-bound.
+
+<h2 id="limitations">What the roofline does not tell you</h2>
+
+This section lists the main limits of the model and of the numbers above.
+
+<strong>It is a bound, not a forecast.</strong> Real kernels sit below the roof, often far below. Missing optimizations, latency, poor access patterns and kernel launch overheads all lower performance. Williams and colleagues use ceilings to show such gaps. [§4][roofline]
+
+<strong>Peaks depend on the precision and the mode.</strong> The A100's ridge is 200.6 for dense 16-bit Tensor Core math, 12.5 for 32-bit math, and would double with the sparsity peak. NVIDIA's peaks also assume the boost clock. [Table 1][a100] Always say which peak you used.
+
+<strong>Bandwidth is not one number.</strong> Each memory level has its own bandwidth. FlashAttention estimates on-chip SRAM bandwidth at about 19 TB/s for the A100, an order of magnitude above HBM; that figure is the authors' estimate, not an NVIDIA specification. [§2.1][flash] Williams and colleagues measured sustainable bandwidth with microbenchmarks rather than using the memory chips' pin bandwidth. [§3][roofline]
+
+<strong>Intensity depends on the implementation.</strong> The same mathematical operation can have very different intensity depending on whether intermediates go back to memory. Standard and FlashAttention compute the same result with different traffic.
+
+<strong>The decode model is rough.</strong> It ignores caches, overlap, attention details and everything outside the weights and KV cache. Use it to see the shape of the problem, not to predict a serving system's throughput.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover a memory-bound operation, a hand calculation on the roofline, a counterexample about matmuls, a serving decision and an evidence judgment.
+
+1. Why does doubling a GPU's peak FLOP/s not speed up layer normalization?
+   <strong>Answer:</strong> Layer normalization is a reduction with intensity far below the ridge point (FlashAttention §2.1 lists it as memory-bound). Its time is bytes divided by bandwidth, which does not change. Only more bandwidth or fewer bytes help, for example through fusion or lower precision.
+2. An fp16 matrix multiplication of two 1024×1024 matrices runs on the A100's 16-bit roofline. What is its intensity, is it memory- or compute-bound, and what is a lower bound on its time?
+   <strong>Answer:</strong> FLOPs: $2\cdot1024^3\approx2.147\times10^9$. Bytes: $2\cdot3\cdot1024^2\approx6.29\times10^6$. Intensity $1024/3\approx341.3$, above the ridge of 200.6, so compute-bound. Time at least $2.147\times10^9/312\times10^{12}\approx6.9$ µs; the memory time, about 4.0 µs, is shorter.
+3. Someone says "matrix multiplication is compute-bound." Give counterexamples.
+   <strong>Answer:</strong> Small or skinny matmuls. A 64-sized square matmul has intensity about 21, and a matrix-vector product (decoding at batch 1) about 1, both far below 200.6. Whether a matmul is compute-bound depends on its shape and on the hardware.
+4. A chatbot serving a 13B model at batch 1 on an A100 40GB produces about 50 tokens per second. The team proposes a GPU with twice the FLOP/s and the same bandwidth. What do you advise?
+   <strong>Answer:</strong> At batch 1, each token requires reading 26 GB of weights: $1555/26\approx60$ tokens per second at best. More FLOP/s barely helps. Better options are to batch more requests (KV-cache reads cap the gain) and to store weights and cache in fewer bits. You can also use fewer KV heads ([grouped-query attention](/en/wiki/grouped-query-attention/)), try [speculative decoding](/en/wiki/speculative-decoding/), or choose a GPU with more bandwidth.
+5. In FlashAttention's Fig. 2, FlashAttention does more FLOPs than standard attention yet runs much faster. Is that a contradiction?
+   <strong>Answer:</strong> No. Standard attention as written in Algorithm 0 is memory-bound, so its time follows memory traffic, not FLOPs. Traffic fell from 40.3 GB to 4.4 GB, while FLOPs rose from 66.6 to 75.2 GFLOPs. The runtime ratio is $41.7/7.3\approx5.7$.
+
+<h2 id="research">History and further reading</h2>
+
+This section places the ideas in time and points to the next articles.
+
+Williams, Waterman and Patterson published the roofline model in Communications of the ACM in April 2009. The copy read for this article is the authors' manuscript deposited by Lawrence Berkeley National Laboratory on eScholarship, so section numbers and wording follow that manuscript. [§3][roofline] They built it for the then-new multicore processors, expecting off-chip memory bandwidth to be the constraining resource, and suggested it could also help with GPUs. [§3, §8][roofline]
+
+That expectation held. Dao and colleagues wrote in 2022 that GPU compute has outpaced memory speed and that most Transformer operations are limited by memory access. [§1][flash] Their FlashAttention made IO-awareness a design goal for attention. In 2023, Kwon and colleagues described LLM decoding as memory-bound and built a serving system around memory management. [§2.1][paged]
+
+Next steps: [GPU computing](/en/wiki/gpu-computing/) and [parallel computing](/en/wiki/parallel-computing/) for how GPU kernels are organized, and [FlashAttention](/en/wiki/flash-attention/) for the full algorithm. [KV cache](/en/wiki/kv-cache/), [grouped-query attention](/en/wiki/grouped-query-attention/) and [speculative decoding](/en/wiki/speculative-decoding/) cover decoding, and [mixed precision](/en/wiki/mixed-precision/) covers fewer bytes per number. Later articles will cover `gpu-memory`, `gpu-kernels`, `operator-fusion`, `model-compilation`, `model-serving` and `batch-inference`.
+
+[roofline]: https://escholarship.org/uc/item/78h8v7mr
+[cudapg]: https://docs.nvidia.com/cuda/archive/12.4.0/cuda-c-programming-guide/index.html
+[cudabp]: https://docs.nvidia.com/cuda/archive/12.4.0/cuda-c-best-practices-guide/index.html
+[a100]: https://images.nvidia.com/aem-dam/en-zz/Solutions/data-center/nvidia-ampere-architecture-whitepaper.pdf
+[flash]: https://arxiv.org/pdf/2205.14135v1
+[paged]: https://arxiv.org/pdf/2309.06180v1
+[mp]: https://arxiv.org/pdf/1710.03740v3
