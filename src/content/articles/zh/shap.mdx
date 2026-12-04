@@ -1,0 +1,336 @@
+---
+{"topic": "shap", "locale": "zh", "title": "SHAP：用 Shapley 值把一个预测分给各个特征", "description": "SHAP 解释单个预测的方法，是把这个预测与平均预测之差分给各个特征，分法来自合作博弈论中的 Shapley 值。本文介绍公式及其保证、KernelSHAP 与 TreeSHAP，并说明特征相关时条件式与干预式两种版本为何给出不同答案。", "kind": "concept", "level": "intermediate", "sources": ["lundberg-lee-shap-2017-scoped-017", "lundberg-treeshap-2019-scoped-017", "janzing-feature-relevance-2019-scoped-017", "sundararajan-najmi-many-shapley-2020-scoped-017", "kumar-shapley-problems-2020-scoped-017", "slack-fooling-lime-shap-2020-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening sections myself in both languages. Research and prose were done by the same writer subagent, so I checked facts.md claims against the sources directly. I ran example.py with the pinned interpreter (numpy 1.26.4); the output is identical to example.stdout.txt, the python block in en.mdx and zh.mdx is byte-identical to example.py, and every quoted number matches. By hand I re-derived the interventional values (3, -0.5, 1, 0), the conditional v({x4}) = 2(0.9)(1.2) + 0.45(1.2) = 2.7, the Shapley kernel weights 3/12, 3/24, 3/12, and the exercise answers (5 and 2; Janzing's Example 1 with phi2 = 0.25 vs 0). In a separate script I confirmed that the unweighted, unconstrained fit over all 16 coalitions equals the plain average of marginal contributions over all coalitions (the Banzhaf value): on the interventional game it returns (3, -0.5, 1, 0) because the only interaction is pairwise, and on the conditional game it gives the printed (1.775, -1.165, 1.447, 1.850). I downloaded and re-read (pdftotext): Lundberg & Lee arXiv 1705.07874v2 §2-§5.2 (Definition 1, Properties 1-3, Theorem 1 and Young as reported, §4 conditional-expectation definition with Eqs. (9)-(12) and independence/linearity as optional assumptions, Theorem 2, Corollary 1, O(2^M + M^3), Fig. 4 caption); Lundberg et al. arXiv 1905.04610v1 §1 item 1, Methods 7 (NP-hardness), Methods 9, 10.1-10.2 (O(TLD^2), Algorithm 1, brute-force validation with M < 15, Independent Tree SHAP, Saabas values); Janzing et al. arXiv 1910.13413v2 §3 (Eqs. (3)-(14), Example 1, Lemma 1, footnote 3, the inputs/outputs-only causal reading); Sundararajan & Najmi arXiv 1908.08474v2 abstract, §2.2-2.4, Example 3.3 (7 of 10 dummy features); Kumar et al. arXiv 2002.11097v2 §2.1-3.2 opening (Table 1, catch-22, redundant copy, X3 = X1X2, additivity per Osborne & Rubinstein as reported, §2.2.1 R^2 decomposition history); Slack et al. arXiv 1911.02508v2 setup (k-means with 10 clusters), effectiveness and fidelity percentages (taken from the text), Fig. 5 text, conclusion. The article makes no claim about the current shap package. I did not read Shapley (1953), Young (1985), the supplements, or later journal versions, and did not run the site build.", "reviewRecord": "shap"}
+---
+<h2 id="intuition">公平地分配功劳</h2>
+
+SHAP 解释单个预测的办法，是把这个预测与模型平均预测之间的差，分给各个输入特征。每个特征得到一个数，叫作它的 SHAP 值，这些数加起来恰好等于那个差。分配规则是 Shapley 值，它是博弈论对“团队收益如何公平分配”这一问题的经典回答。[第4节][ll]
+
+举个例子。模型对某个输入的预测是3.5，它在所有输入上的平均预测是0。SHAP 可能会说：特征1贡献了+3.0，特征2贡献了−0.5，特征3贡献了+1.0，特征4贡献了0。这几个数加起来正好是3.5。这些数是后文介绍的“干预式”版本对本文例子中模型给出的结果。
+
+这个名字是 SHapley Additive exPlanations 的缩写。“加性”指解释是每个特征各一个数的和。Scott Lundberg 和 Su-In Lee 在2017年指出，包括 `lime` 在内的几种早期解释方法都具有这种形式。他们还证明，只有 Shapley 值能让这样的和具备他们认为必不可少的三条性质。[第2–3节][ll]
+
+先说几个词。这里的“博弈”由参与者和一个价值函数组成。价值函数说明每一组参与者（称为联盟）单独能得到多少。在这里，参与者就是特征。一个联盟的价值，是只知道这些特征时模型的平均预测。一个特征的边际贡献，是它加入某个联盟时价值的变化量。Shapley 值把这些贡献在特征加入的所有可能顺序上取平均。
+
+难点在“只知道这些特征”这句话。模型仍然需要其他特征的取值。可以用在已知特征条件下典型的取值来填（条件式），也可以用数据中的取值来填而不管已知特征（干预式）。特征相关时，两种选择给出不同的答案，模型从不读取的特征甚至也能分到功劳。本文在一个小模型上把两种都算出来，并说明各自适合什么情形。[第3节][janzing] [第3.1节][kumar]
+
+<h2 id="theory">从公平分配到特征归因</h2>
+
+本节先定义 Shapley 值，说明 SHAP 如何把它用到预测上。然后介绍两种主要的计算方法：KernelSHAP 和 TreeSHAP。
+
+### Shapley 值
+
+合作博弈中有一组参与者 $N=\{1,\dots,M\}$，共 $M$ 个，还有一个价值函数 $v$。对每个联盟 $S\subseteq N$，$v(S)$ 是这个联盟得到的收益，并规定 $v(\varnothing)=0$。Shapley 值把整个团队的收益 $v(N)$ 分给各个参与者。[第2.1节][kumar] 它由 Lloyd Shapley 在1953年提出；我们按转述引用那篇论文，并没有读过原文。
+
+设想参与者按随机顺序一个个到来。参与者 $i$ 到来时，带来 $v(S\cup\{i\})-v(S)$ 的增量，其中 $S$ 是已经在场的人。$i$ 的 Shapley 值就是这个边际贡献在全部 $M!$ 种顺序上的平均。[第2.1节][kumar] [第2.1节][sn] 按“谁在 $i$ 之前到来”把顺序分组，就得到下面的公式。[式(3)][kumar]
+
+$$\phi_i=\sum_{S\subseteq N\setminus\{i\}}\frac{|S|!\,(M-|S|-1)!}{M!}\Big(v(S\cup\{i\})-v(S)\Big)$$
+
+用话说：归因 $\phi_i$ 是 $i$ 对每个不含它的联盟 $S$ 所增加价值的加权平均。权重是恰好 $S$ 中的参与者都在 $i$ 之前到来的那部分顺序所占的比例。
+
+Kumar 等人列出了唯一确定这条规则的公理。对称性：对每个联盟贡献都相同的两个参与者，分得相同。虚拟参与者性质：对任何联盟都毫无贡献的参与者，分得零。可加性：两个博弈之和的分配，等于各自分配之和。Shapley 值是满足这三条的唯一一种分配 $v(N)$ 的方法；只取其中任意两条，都还有别的规则。[第2.1节，第3.2节][kumar] 由于它分掉的是整个 $v(N)$，它满足有效性。
+
+$$\sum_{i=1}^{M}\phi_i=v(N)-v(\varnothing)=f(x)-\mathbb{E}[f(X)]$$
+
+用话说：各份加起来就是全部收益。对一个预测而言，这份收益就是模型输出 $f(x)$ 减去它在输入分布上的平均输出 $\mathbb{E}[f(X)]$，后面几小节会说明这一点。
+
+### 加性解释与三条性质
+
+Lundberg 和 Lee 把解释本身看作一个简单模型。加性特征归因方法在输入 $x$ 处用一个对是或否变量呈线性的模型来解释 $f$。[定义1][ll]
+
+$$g(z')=\phi_0+\sum_{i=1}^{M}\phi_i z'_i$$
+
+用话说：特征 $i$ “在场”时 $z'_i$ 为1，“缺失”时为0；解释 $g$ 由一个常数 $\phi_0$ 加上每个在场特征的归因 $\phi_i$ 组成。
+
+他们指出，六种已有方法都符合这一形式。它们是 LIME、DeepLIFT、逐层相关性传播、Shapley 回归值、Shapley 采样值和定量输入影响。[第2节][ll] 接着他们提出三条性质。[第3节][ll]
+
+- <strong>局部准确性</strong>：所有特征都在场时，$g$ 等于模型输出 $f(x)$。
+- <strong>缺失性</strong>：在输入中标为缺失的特征，归因为零。
+- <strong>一致性</strong>：如果模型改变后，某个特征对每个联盟的边际贡献都增大或不变，它的归因就不能下降。这是一条单调性规则，而不是统计意义上的一致性。
+
+他们的定理1说，这种形式的解释中只有一种同时满足三条性质：Shapley 值。他们以 Young（1985）的唯一性结果为依据，我们没有读过那篇文献。由此推出，不基于 Shapley 值的方法会违反局部准确性或一致性。[定理1][ll]
+
+### 用哪个价值函数？
+
+博弈需要一个价值函数。Lundberg 和 Lee 把 SHAP 值定义为模型条件期望的 Shapley 值。也就是说，联盟的价值是已知 $S$ 中特征时的期望输出。基准值 $\phi_0$ 是一无所知时的期望输出。[第4节，图1][ll]
+
+Janzing、Minorics 和 Blöbaum 指出了第二种选择：对缺失的特征取平均，但不考虑已知的特征。[式(3)–(4)][janzing]
+
+$$v_{\text{cond}}(S)=\mathbb{E}\big[f(X)\mid X_S=x_S\big],\qquad v_{\text{int}}(S)=\mathbb{E}\big[f(x_S,X_{\bar S})\big]$$
+
+用话说：条件价值在 $S$ 中特征与 $x$ 相同的那些输入上对模型取平均。干预价值则把 $x_S$ 代入模型，其余特征 $X_{\bar S}$ 按它们通常的分布抽取，不以 $x_S$ 为条件。$\bar S$ 表示“不在 $S$ 中的特征”。
+
+特征相互独立时，两者相等。Lundberg 和 Lee 说精确计算很困难。他们把特征独立（以及进一步的模型线性）列为可选假设，用来简化期望的计算。在独立假设下，条件期望就变成了干预式公式。[第4节，式(9)–(12)][ll] Kumar 等人用一张表说明了同一点。KernelSHAP 和 Shapley 采样值按条件价值函数定义，实际估计的却是干预价值函数。[表1][kumar]
+
+Janzing 等人认为干预版本才是对的。模型的输入是其输出的原因。按 [do 演算](/zh/wiki/do-calculus/)的意义通过干预设定一部分输入，得到的恰好就是干预期望。[式(14)][janzing] 用条件价值时，模型从不读取的特征也可能分到非零份额，因为知道它会改变我们对模型确实读取的那些特征的预期。[例1，引理1][janzing]
+
+### KernelSHAP：用加权回归求 Shapley 值
+
+精确计算公式需要全部联盟，共 $2^M$ 个。Lundberg 和 Lee 借 LIME 的加权回归找到了捷径。LIME 用经验性的权重，在扰动输入上用线性模型拟合黑箱的输出。他们的定理2给出了能让这个回归返回 Shapley 值的权重。[定理2][ll]
+
+$$\pi(z')=\frac{M-1}{\binom{M}{|z'|}\,|z'|\,(M-|z'|)}$$
+
+用话说：有 $|z'|$ 个特征在场的联盟，在不带惩罚的最小二乘拟合中得到这个权重。很小和很大的联盟权重最大。空联盟和满联盟的权重为无穷大，作用只是迫使 $\phi_0$ 等于基准值、总和等于 $f(x)$。
+
+实际计算时，先用这两个约束消去两个未知数再求解。[第4.1节][ll] 如果用 LIME 自己对损失、核和惩罚项的选择，回归不会返回 Shapley 值。[第4.1节][ll] 一次性求出所有特征，比用采样逐个估计每个 Shapley 值更节省样本。[第4.1节，第5.1节][ll] 对全部联盟做回归的计算量约为 $2^M+M^3$ 量级，所以精确的 KernelSHAP 只适用于 $M$ 较小的情形。[低阶 SHAP][ll] $M$ 较大时，要对联盟采样。
+
+### 线性模型
+
+对特征独立的线性模型，Lundberg 和 Lee 给出了闭式解。[推论1][ll]
+
+$$\phi_i=w_i\big(x_i-\mathbb{E}[X_i]\big)$$
+
+用话说：一个特征的份额，等于它的权重 $w_i$ 乘以它的取值偏离平均值的距离。取值恰好等于平均值的特征得零，不论它的权重多大。线性模型见[线性回归](/zh/wiki/linear-regression/)。
+
+### TreeSHAP
+
+[决策树](/zh/wiki/decision-trees/)及其集成包括[随机森林](/zh/wiki/random-forests/)和[梯度提升](/zh/wiki/gradient-boosting/)。对这类模型，Lundberg 等人给出了一个精确算法。它的运行时间为 $O(TLD^2)$，其中 $T$ 是树的棵数，$L$ 是叶子数，$D$ 是深度。逐个枚举联盟则需要 $O(TLM2^M)$。[方法第10.1节][tree] 一般情形下，计算 Shapley 值是 NP 难的。[第1节，方法第7节][tree]
+
+论文默认的价值函数沿着树往下走。遇到按已知特征划分的节点，就走实例所在的分支。遇到按缺失特征划分的节点，就对两个分支取平均，权重是走向各分支的训练样本数。[方法第10.1.1节，算法1][tree] 作者在特征少于15个的数千个随机模型上，把快速算法与暴力计算做了对照。[方法第10.1.2节][tree] 一个名为 Independent Tree SHAP 的变体则假设特征独立，并在一组背景样本上取平均。[方法第10.2节][tree]
+
+同一篇论文还把 SHAP 与 Saabas 值做了对比。Saabas 值只沿实例的决策路径给特征记功，相当于只用一种到来顺序。它们的总和正确，但不满足一致性，而且给靠近根节点处划分的特征很少的功劳。[方法第9节][tree]
+
+<h2 id="implementation">精确值、KernelSHAP 与两种价值函数</h2>
+
+本节为一个小模型精确计算 SHAP 值，并用 KernelSHAP 重新求出它们。然后比较两种价值函数，并测量采样版 KernelSHAP 的误差。所有数据都是合成的。
+
+模型是 $f(x)=2x_1+x_2+x_1x_3$，它从不使用 $x_4$。四个特征服从均值为0、方差为1的[高斯分布](/zh/wiki/gaussian/)。$x_1$ 与 $x_2$ 的相关系数为0.5，$x_1$ 与 $x_4$ 为0.9，$x_2$ 与 $x_4$ 为0.45，$x_3$ 与其余特征独立。我们解释 $x=(1,-0.5,2,1.2)$。
+
+因为模型是二次的、特征是高斯的，两种价值函数都有闭式解。条件均值和协方差来自常见的高斯公式，所以下面每个数都是精确值，不是采样所得。第3部分用一个有10个独立特征的随机模型，展示采样版 KernelSHAP 如何收敛。
+
+```python
+# Exact Shapley values, KernelSHAP and two value functions on a synthetic model
+# (original toy model with Gaussian features, not real data).
+import itertools
+import math
+import numpy as np
+
+# model f(x) = c + w.x + x'Ax : 2*x1 + x2 + x1*x3, and x4 is never used
+M = 4
+c = 0.0
+w = np.array([2.0, 1.0, 0.0, 0.0])
+A = np.zeros((M, M))
+A[0, 2] = A[2, 0] = 0.5
+mu = np.zeros(M)
+Sigma = np.array([[1.0, 0.5, 0.0, 0.9],
+                  [0.5, 1.0, 0.0, 0.45],
+                  [0.0, 0.0, 1.0, 0.0],
+                  [0.9, 0.45, 0.0, 1.0]])
+x = np.array([1.0, -0.5, 2.0, 1.2])
+
+
+def f(z):
+    return c + w @ z + z @ A @ z
+
+
+def value(S, kind, x=x, mu=mu, Sigma=Sigma):
+    # expected model output when the features in S are fixed at x
+    S = list(S)
+    R = [j for j in range(len(x)) if j not in S]
+    m, C = x.astype(float).copy(), np.zeros((len(x), len(x)))
+    if R:
+        if kind == "conditional" and S:
+            K = Sigma[np.ix_(R, S)] @ np.linalg.inv(Sigma[np.ix_(S, S)])
+            m[R] = mu[R] + K @ (x[S] - mu[S])
+            C[np.ix_(R, R)] = Sigma[np.ix_(R, R)] - K @ Sigma[np.ix_(S, R)]
+        else:  # interventional: unknown features keep their own joint law
+            m[R] = mu[R]
+            C[np.ix_(R, R)] = Sigma[np.ix_(R, R)]
+    return c + w @ m + m @ A @ m + np.trace(A @ C)
+
+
+def shapley_exact(v, M):
+    phi = np.zeros(M)
+    for i in range(M):
+        others = [j for j in range(M) if j != i]
+        for k in range(M):
+            for S in itertools.combinations(others, k):
+                weight = math.factorial(k) * math.factorial(M - k - 1) / math.factorial(M)
+                phi[i] += weight * (v(S + (i,)) - v(S))
+    return phi
+
+
+def shapley_by_orderings(v, M):
+    phi = np.zeros(M)
+    perms = list(itertools.permutations(range(M)))
+    for order in perms:
+        before = ()
+        for i in order:
+            phi[i] += v(before + (i,)) - v(before)
+            before = before + (i,)
+    return phi / len(perms)
+
+
+def kernel_shap(v, M, coalitions, weights):
+    # weighted least squares with the two end constraints eliminated:
+    # phi_0 = v(empty) and sum(phi) = v(full) - v(empty)
+    v0, v1 = v(()), v(tuple(range(M)))
+    Z = np.array(coalitions, dtype=float)
+    y = np.array([v(tuple(np.flatnonzero(z))) for z in coalitions]) - v0
+    Xd = Z[:, :-1] - Z[:, [-1]]
+    yd = y - Z[:, -1] * (v1 - v0)
+    W = np.asarray(weights)
+    b = np.linalg.solve(Xd.T @ (W[:, None] * Xd), Xd.T @ (W * yd))
+    return np.append(b, (v1 - v0) - b.sum())
+
+
+def shapley_kernel(M, s):
+    return (M - 1) / (math.comb(M, s) * s * (M - s))
+
+
+v_int = lambda S: value(S, "interventional")
+v_con = lambda S: value(S, "conditional")
+
+print("Part 1: exact Shapley values by enumerating all coalitions")
+print("f(x) = %.3f, E[f(X)] = %.3f" % (f(x), v_int(())))
+for name, v in [("interventional", v_int), ("conditional", v_con)]:
+    phi = shapley_exact(v, M)
+    print("%-14s phi = [%s]  sum = %.3f" % (name, " ".join("%+.3f" % p for p in phi), phi.sum()))
+print("orderings formula gives the same interventional values:",
+      np.allclose(shapley_by_orderings(v_int, M), shapley_exact(v_int, M)))
+print("v({x4}) interventional %.3f, conditional %.3f" % (v_int((3,)), v_con((3,))))
+
+print()
+print("Part 2: KernelSHAP as weighted regression on all 14 coalitions")
+print("Shapley kernel weight by coalition size 1, 2, 3:",
+      " ".join("%.3f" % shapley_kernel(M, s) for s in range(1, M)))
+coal = [z for z in itertools.product([0, 1], repeat=M) if 0 < sum(z) < M]
+kw = [shapley_kernel(M, sum(z)) for z in coal]
+for name, v in [("interventional", v_int), ("conditional", v_con)]:
+    phi_k = kernel_shap(v, M, coal, kw)
+    print("KernelSHAP, Shapley kernel, %-14s [%s]" % (name + ":", " ".join("%+.3f" % p for p in phi_k)))
+Zf = np.array([(1,) + z for z in coal] + [(1,) + (0,) * M, (1,) * (M + 1)], dtype=float)
+yf = np.array([v_con(tuple(np.flatnonzero(z[1:]))) for z in Zf])
+b = np.linalg.lstsq(Zf, yf, rcond=None)[0]
+print("equal weights, no constraints, conditional: [%s]  sum = %.3f"
+      % (" ".join("%+.3f" % p for p in b[1:]), b[1:].sum()))
+
+print()
+print("Part 3: sampled KernelSHAP on a 10-feature model")
+M2 = 10
+rng = np.random.default_rng(1705)
+w2 = rng.normal(0, 1, M2)
+A2 = np.triu(rng.normal(0, 0.5, (M2, M2)), 1)
+A2 = (A2 + A2.T) / 2
+x2 = rng.normal(0, 1, M2)
+
+
+def v2(S):
+    m = np.zeros(M2)
+    S = list(S)
+    m[S] = x2[S]
+    return w2 @ m + m @ A2 @ m  # independent standard normals, A2 has a zero diagonal
+
+
+phi2 = shapley_exact(v2, M2)
+print("exact: %d coalitions, sum of phi = %.4f, f(x) - E f = %.4f"
+      % (2 ** M2, phi2.sum(), v2(tuple(range(M2))) - v2(())))
+sizes = np.arange(1, M2)
+p_size = np.array([shapley_kernel(M2, s) * math.comb(M2, s) for s in sizes])
+p_size = p_size / p_size.sum()
+for K in [50, 200, 1000]:
+    errs = []
+    for rep in range(50):
+        cs = []
+        for s in rng.choice(sizes, size=K, p=p_size):
+            z = np.zeros(M2, dtype=int)
+            z[rng.choice(M2, size=s, replace=False)] = 1
+            cs.append(tuple(z))
+        est = kernel_shap(v2, M2, cs, np.ones(K))
+        errs.append(np.abs(est - phi2).max())
+    print("K = %4d sampled coalitions: mean max error %.4f over 50 runs (|phi| up to %.3f)"
+          % (K, np.mean(errs), np.abs(phi2).max()))
+```
+
+程序输出：
+
+```text
+Part 1: exact Shapley values by enumerating all coalitions
+f(x) = 3.500, E[f(X)] = 0.000
+interventional phi = [+3.000 -0.500 +1.000 +0.000]  sum = 3.500
+conditional    phi = [+1.630 -1.110 +1.298 +1.683]  sum = 3.500
+orderings formula gives the same interventional values: True
+v({x4}) interventional 0.000, conditional 2.700
+
+Part 2: KernelSHAP as weighted regression on all 14 coalitions
+Shapley kernel weight by coalition size 1, 2, 3: 0.250 0.125 0.250
+KernelSHAP, Shapley kernel, interventional: [+3.000 -0.500 +1.000 +0.000]
+KernelSHAP, Shapley kernel, conditional:   [+1.630 -1.110 +1.298 +1.683]
+equal weights, no constraints, conditional: [+1.775 -1.165 +1.447 +1.850]  sum = 3.906
+
+Part 3: sampled KernelSHAP on a 10-feature model
+exact: 1024 coalitions, sum of phi = -3.3179, f(x) - E f = -3.3179
+K =   50 sampled coalitions: mean max error 0.6762 over 50 runs (|phi| up to 4.454)
+K =  200 sampled coalitions: mean max error 0.2924 over 50 runs (|phi| up to 4.454)
+K = 1000 sampled coalitions: mean max error 0.1375 over 50 runs (|phi| up to 4.454)
+```
+
+<strong>干预式取值。</strong>$f(x)=3.5$，平均预测为0。干预式 SHAP 值为+3.000、−0.500、+1.000和+0.000，加起来是3.5。它们可以手算验证。线性部分给 $x_1$ 的是 $2\times1=2$，给 $x_2$ 的是 $1\times(-0.5)=-0.5$，与线性公式一致。交互项 $x_1x_3=2$ 平分，各得1。$x_4$ 从未被使用，得0。按顺序取平均的公式给出同样的值。
+
+<strong>条件式取值。</strong>用条件期望时，取值为+1.630、−1.110、+1.298和+1.683。它们加起来也是3.5，但未被使用的 $x_4$ 现在得到+1.683，比 $x_1$ 还多。原因在一个联盟上就能看出来。只知道 $x_4=1.2$ 时，$x_1$ 的期望升到 $0.9\times1.2$，$x_2$ 的期望升到 $0.45\times1.2$。所以 $v(\{x_4\})=2\times1.08+0.54=2.700$，而干预式的值是0。
+
+<strong>KernelSHAP。</strong>四个特征时，大小为1、2、3的联盟，Shapley 核权重分别是0.250、0.125和0.250。在全部14个联盟上做加权回归，两组精确值都能重现。如果用相等权重且不加约束，对条件价值的回归给出+1.775、−1.165、+1.447和+1.850。它们加起来是3.906，不是3.5，局部准确性丢失了。我们特意在条件价值上展示这一失败。在干预价值上，同样的等权拟合恰好会给出 Shapley 值。在全部16个联盟上做不加权的拟合，给每个特征的是它在所有联盟上边际贡献的简单平均。当没有任何效应同时涉及两个以上特征时，这个平均就等于 Shapley 值；这里唯一的交互项是 $x_1x_3$。这一点我们另行验证过，程序没有打印。
+
+<strong>采样误差。</strong>对10个特征的模型，由全部1024个联盟算出的精确值加起来等于 $f(x)-\mathbb{E}[f(X)]$，正如理论所说。联盟采得越多，采样误差越小。用50个联盟时，误差仍约为最大归因的15%（0.6762对4.454）。
+
+<h2 id="limitations">SHAP 值不能告诉你什么</h2>
+
+本节列出来源中的主要批评，从价值函数的选择一直到刻意的欺骗。
+
+<strong>许多种 Shapley 值。</strong>Sundararajan 和 Najmi 指出，把 Shapley 值用到模型上有好几种方式。第一种是条件期望，他们称为 CES，即 SHAP 的定义。第二种是单个基线输入（BShap），第三种是从数据中随机抽取的基线（RBShap）。三者各自定义了不同的博弈。它们给出的结果差别很大，所以单靠唯一性定理并不能确定归因。[摘要，第2.2–2.4节][sn] 公理约束的是价值函数，而不是模型。
+
+<strong>不用的特征也分到功劳。</strong>用条件价值时，模型忽略的特征也可能得到非零份额。Janzing 等人用两个完全相关的二值特征说明了这一点。[例1，引理1][janzing] Sundararajan 和 Najmi 在一个糖尿病模型中也发现了这一现象。10个特征中有7个系数为零，在 CES 下却仍然得到归因，而 BShap 给它们的是零。[例3.3][sn] 在我们的例子里，$x_4$ 得到了+1.683。
+
+<strong>分布外的输入。</strong>干预价值解决了上面的问题，但它会在可能从未出现过的特征组合上评估模型。Kumar 等人举了一个人工构造特征 $X_3=X_1X_2$ 的例子：独立地替换 $X_3$ 会破坏这个等式，于是解释取决于模型如何外推。他们把在两种价值函数之间的选择称为两难困境。[第3.1.2节][kumar]
+
+<strong>哪些特征算作参与者。</strong>Kumar 等人指出，加入某个特征的一个完全复制，会改变其他特征的条件 Shapley 值。因此，对同一个函数的两次审计可能得出不同结论，取决于是否把一个代理特征当作单独的参与者。[第3.1.1节][kumar]
+
+<strong>可加性。</strong>Kumar 等人转述说，博弈论学者曾称可加性公理是数学上方便，而不是显然公平。他们认为，每个特征一个数，很适合加性模型，但对交互很强的模型说明得较少。[第3.2节][kumar]
+
+<strong>刻意欺骗。</strong>Slack 等人造出的模型在真实数据上表现出偏见，却在 KernelSHAP 生成的合成输入上切换到一条无害规则。只用一个无害特征时，SHAP 的首要特征离开了敏感特征：在“社区与犯罪”数据上是100%的点，COMPAS 上是84%，德国信贷上是85%。用两个无害特征时，攻击成功的比例较低，为67%和71%，他们把这归因于局部准确性把功劳分散到多个特征上。[第3节][slack] 他们针对 SHAP 的攻击模型在75%到91%的真实留出输入上与有偏模型一致，而且 SHAP 比 LIME 更难骗过。[第3节，第5节][slack]
+
+<strong>代价与噪声。</strong>精确计算需要 $2^M$ 个联盟，一般情形下是 NP 难的。[第1节，方法第7节][tree] 采样估计有误差，如第3部分所示。取值之差小于采样误差的两个特征，不应排出先后。
+
+<strong>不是关于现实世界的陈述。</strong>Janzing 等人的因果解读针对的是模型的输入和输出，而不是产生数据的现实过程。[第3节][janzing] SHAP 值大，说明模型在这个预测上倚重某个特征；并不说明在现实中改变这个特征就会改变结果。
+
+<strong>例子只是玩具。</strong>模型、分布和数字都是合成的，高斯特征让条件期望可以精确算出。真实数据需要估计条件分布，这本身就是一个建模问题。[第3.1.1节][kumar]
+
+<h2 id="exercises">习题</h2>
+
+这些习题涉及有效性、两道手算题、一个不被使用却分到功劳的特征、一次方法选择，以及一个关于采样误差的判断。
+
+1. 一个预测的 SHAP 值加起来等于什么？基准值是什么？
+
+   <strong>答案：</strong>由有效性（局部准确性），它们加起来等于 $f(x)-\mathbb{E}[f(X)]$。基准值 $\phi_0=\mathbb{E}[f(X)]$ 是一无所知时模型的平均预测。在例子中，$3.000-0.500+1.000+0=3.5=f(x)-0$。
+
+2. (i) 两个特征有 $v(\varnothing)=0$、$v(\{1\})=4$、$v(\{2\})=1$、$v(\{1,2\})=7$。求 $\phi_1$ 和 $\phi_2$。(ii) 验证 $M=4$、$|z'|=2$ 时的 Shapley 核权重。
+
+   <strong>答案：</strong>(i) 两种顺序等可能。$\phi_1=\tfrac12(4-0)+\tfrac12(7-1)=5$，$\phi_2=\tfrac12(1-0)+\tfrac12(7-4)=2$，两者之和为 $7=v(N)-v(\varnothing)$。(ii) $(4-1)/(\binom42\cdot2\cdot2)=3/24=0.125$，与程序输出一致。
+
+3. 二值特征 $X_1$ 和 $X_2$ 总是相等，每个取值的概率都是1/2。模型为 $f(x_1,x_2)=x_1$。分别用条件价值和干预价值解释输入 $x=(1,1)$。
+
+   <strong>答案：</strong>条件式：$v(\varnothing)=1/2$，$v(\{1\})=1$，$v(\{2\})=\mathbb{E}[X_1\mid X_2=1]=1$，$v(\{1,2\})=1$。于是 $\phi_2=\tfrac12(1-\tfrac12)+\tfrac12(1-1)=0.25$，同理 $\phi_1=0.25$。干预式：$v(\{2\})=\mathbb{E}[X_1]=1/2$，所以 $\phi_2=0$，$\phi_1=0.5$。模型从不读取 $x_2$，条件版本却给了它一半功劳。这就是 Janzing 等人的例1。
+
+4. 一位审计者想知道某个信贷模型是否读取了一个与收入相关的受保护属性。哪种价值函数合适？还应该做什么？
+
+   <strong>答案：</strong>干预价值（或 BShap 这样的基线方法）对模型从不读取的特征恰好给零。条件价值则可能把功劳分给一个相关的替身，就像例子中 $x_4$ 得到+1.683。但干预价值会在可能从未出现的组合上评估模型，Slack 等人表明这一点可以被利用。所以还应在真实记录上直接检验模型，例如改变该属性后比较预测。同时报告所用的背景数据和价值函数。
+
+5. 用200个采样联盟的 KernelSHAP 给特征7的归因是0.25，给特征2的是0.20。特征7对这个预测更重要吗？
+
+   <strong>答案：</strong>还不能确定。在10个特征的例子中，200个联盟时的平均最大误差是0.29，比0.05的差距还大。应先增加样本（1000个时为0.14），或使用精确方法，例如对树模型用 TreeSHAP、$M$ 较小时完全枚举，再给相近的特征排序。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯 SHAP 从1953年的博弈论结果到2019–2020年各种争论的过程。
+
+Shapley 值来自 Lloyd Shapley 1953年关于合作博弈的工作；统计学中较早的用法，是用它来分解回归变量所解释的方差。[第2.2.1节][kumar] Lundberg 和 Lee 2017年的 NIPS 论文把六种解释方法统一为加性特征归因。论文证明了只有 Shapley 值具备他们提出的三条性质，并提出了 KernelSHAP 和 Deep SHAP。[摘要，第2–4节][ll] 2019年的 TreeSHAP 论文让精确值在树集成上变得可行，并用它们构建全局概览。[摘要][tree]
+
+批评很快接踵而至。Janzing、Minorics 和 Blöbaum 从因果角度主张使用干预价值。[第3节][janzing] Sundararajan 和 Najmi 展示了同一个模型可以有多少种不同的“Shapley 值”，并提出了基线 Shapley。[摘要][sn] Kumar、Venkatasubramanian、Scheidegger 和 Friedler 认为两种价值函数都有问题。[摘要][kumar] Slack 等人证明 SHAP 和 LIME 一样可能被骗过。[第5节][slack]
+
+接下来可以读：`lime`，了解 KernelSHAP 所依托的局部代理思想；`integrated-gradients`，了解适用于可微模型的、Shapley 值的连续版近亲；`permutation-importance` 和[特征重要性](/zh/wiki/feature-importance/)，了解全局概览。[博弈论基础](/zh/wiki/game-theory/)一文介绍了非合作博弈中的参与者与收益；Shapley 值来自合作博弈论，那篇文章没有涉及。
+
+[ll]: https://arxiv.org/pdf/1705.07874v2
+[tree]: https://arxiv.org/pdf/1905.04610v1
+[janzing]: https://arxiv.org/pdf/1910.13413v2
+[sn]: https://arxiv.org/pdf/1908.08474v2
+[kumar]: https://arxiv.org/pdf/2002.11097v2
+[slack]: https://arxiv.org/pdf/1911.02508v2
