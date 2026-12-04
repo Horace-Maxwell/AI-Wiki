@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "membership-inference": ["roc-auc", "overfitting", "hypothesis-testing"],
+  "differential-privacy": ["privacy-engineering", "sgd", "gradient-clipping"],
   "ai-privacy": ["privacy-engineering", "logistic-regression", "roc-auc"],
   "algorithmic-discrimination": ["logistic-regression", "hypothesis-testing"],
   "representation-harms": ["word2vec", "distributed-representations", "hypothesis-testing"],
@@ -1008,6 +1010,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["membership-inference", "differential-privacy"],
+  ["membership-inference", "privacy-engineering"],
+  ["membership-inference", "generative-memorization"],
+  ["membership-inference", "regularization"],
+  ["differential-privacy", "federated-learning"],
+  ["differential-privacy", "secure-aggregation"],
+  ["differential-privacy", "generalization"],
+  ["differential-privacy", "public-sector-ai"],
   ["ai-privacy", "federated-learning"],
   ["ai-privacy", "secure-aggregation"],
   ["ai-privacy", "face-recognition"],
