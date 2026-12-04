@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "backdoor-attacks": ["multilayer-perceptron", "transfer-learning", "svd", "data-poisoning"],
+  "data-poisoning": ["logistic-regression", "svm"],
   "membership-inference": ["roc-auc", "overfitting", "hypothesis-testing"],
   "differential-privacy": ["privacy-engineering", "sgd", "gradient-clipping"],
   "ai-privacy": ["privacy-engineering", "logistic-regression", "roc-auc"],
@@ -1010,6 +1012,21 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["backdoor-attacks", "federated-learning"],
+  ["backdoor-attacks", "secure-aggregation"],
+  ["backdoor-attacks", "model-registry"],
+  ["backdoor-attacks", "cybersecurity-ai"],
+  ["backdoor-attacks", "ml-testing"],
+  ["backdoor-attacks", "mechanistic-interpretability"],
+  ["backdoor-attacks", "differential-privacy"],
+  ["data-poisoning", "federated-learning"],
+  ["data-poisoning", "data-labeling"],
+  ["data-poisoning", "dataset-documentation"],
+  ["data-poisoning", "robust-regression"],
+  ["data-poisoning", "differential-privacy"],
+  ["data-poisoning", "data-versioning"],
+  ["data-poisoning", "transfer-learning"],
+  ["data-poisoning", "secure-aggregation"],
   ["membership-inference", "differential-privacy"],
   ["membership-inference", "privacy-engineering"],
   ["membership-inference", "generative-memorization"],

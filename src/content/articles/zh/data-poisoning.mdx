@@ -1,0 +1,316 @@
+---
+{"topic": "data-poisoning", "locale": "zh", "title": "数据投毒：训练数据本身就是攻击", "description": "数据投毒是指破坏模型的训练数据，让模型变差，或者按攻击者的意图行事。本文介绍各种威胁模型（可用性攻击与定向攻击、标签翻转、注入样本、干净标签投毒），针对支持向量机的经典攻击，毒样本怎样进入网络规模的数据集，以及稳健统计过滤、完整性校验和来源记录等防御能做到什么、做不到什么。", "kind": "concept", "level": "intermediate", "sources": ["biggio-poisoning-svm-2012-scoped-020", "shafahi-poison-frogs-2018-scoped-020", "carlini-web-scale-poisoning-2023-scoped-020", "goldblum-dataset-security-2020-scoped-020"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author); this is not a human or expert review. Ran example.py with the pinned CPython and numpy 1.26.4 interpreter (OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1 set in the environment, not in the file): stdout is byte-identical to example.stdout.txt, the python blocks in en.mdx and zh.mdx are byte-identical to example.py, and every quoted toy number appears in the output. Reviewed the code: Newton-step L2 logistic regression with unpenalised bias, random and far label flips (far flip uses the clean model's signed margins), corner and filter-aware injection, the per-class median and 1.4826 times MAD filter with radius 3.5 and its breakdown at 30 percent (120 of 320 points labelled +1, share 0.375), and the targeted loop that adds copies until the target flips. Judged the filter-aware and far-flip parts as 2-D synthetic illustrations, not operational guidance. Downloaded with curl and read the full text (pdftotext) of Biggio, Nelson and Laskov (arXiv 1206.6389v3, all sections), Shafahi et al. (arXiv 1804.00792v2, sections 1 to 5), Carlini et al. (arXiv 2302.10149v2, sections 1 to 6.5 incl. the 4.3 ethics statement and 5.6) and Goldblum et al. (arXiv 2012.10544v4, sections 1 to 4.6). Re-derived both display-equation readings and all exercise answers (6.80, 3.325, 40,800). Ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases; checked links, alias uniqueness against src/data/aliases.json and all pending-020 folders, equation and h2 parity, and source IDs. Did a D012 readability pass. Not checked: appendices of Carlini et al., Shafahi et al.'s supplementary material, and the papers cited only through Goldblum et al.'s survey, which the article attributes to the survey.", "reviewRecord": "data-poisoning"}
+---
+<h2 id="intuition">故意喂进坏数据，得到坏模型</h2>
+
+数据投毒是针对机器学习模型训练数据的攻击。攻击者添加或改动一小部分数据，用这些数据训练出的模型就会变差，或者按攻击者的意图行事。例如，一个从用户举报中学习的垃圾邮件过滤器，可能被有人故意发来的邮件带偏。
+
+大多数学习方法默认训练数据来自自然、规矩的来源。安全场景打破了这个假设，因为有人能从模型的错误中获利。[§1][biggio]
+
+可以记住这样一幅图景。一位老师批改作文时，会参照一摞已经批好的范文。如果有学生往这摞范文里塞进几篇伪造的“已批改”作文，老师的标准就会偏移。老师批改大多数作文仍然没问题，所以这种手法很难被发现。
+
+投毒不同于预测阶段的攻击。规避攻击是在模型训练好之后改动输入，对抗样本就是这样（另见 `adversarial-examples`）。投毒发生得更早，作用于模型学到的东西。[§1][shafahi]
+
+为什么现在要担心？现代数据集太大，无法人工逐条检查。很多数据集从网页上抓取，或者取自维基百科这类任何人都能编辑的众包网站的快照。[§1][carlini] 一篇综述提到，业界从业者对数据投毒的担心超过对其他机器学习攻击的担心。[§1][goldblum]
+
+本文先介绍主要的威胁模型和一个针对支持向量机的经典攻击。随后讲干净标签投毒、毒样本怎样进入网络规模的数据集，以及各种防御。一个小型合成例子展示核心效应。后门是带有隐藏触发器的一种特殊投毒，另有专文；另见 `backdoor-attacks`。
+
+<h2 id="theory">威胁模型、攻击与防御</h2>
+
+本节先按目标和攻击者能控制的东西给攻击分类，再介绍三篇里程碑论文，最后讲防御。
+
+### 攻击者想要什么
+
+**威胁模型**说明攻击者想要什么、能改动什么、知道什么。没有威胁模型，“模型能抵御投毒”这句话就没有意义。Goldblum 等人的综述把投毒的目标分成两类。[§2.1][goldblum]
+
+- **可用性攻击**（无差别攻击）让模型在大范围的输入上变差，目标就是一个更差的模型。
+- **定向攻击**改变模型在特定输入或特定个人上的行为，模型的其余部分照常工作。
+
+定向攻击更难察觉，因为整体准确率几乎不变。Shafahi 等人指出，经典攻击会全面降低测试准确率，正因如此才容易被发现。[§1][shafahi]
+
+### 攻击者能控制什么
+
+攻击者的权限决定了哪些攻击可行。
+
+- **标签翻转**只改标签，不动输入。[§2.4][goldblum]
+- **注入样本**加入新样本，标签由攻击者决定。
+- **干净标签投毒**加入的样本在人工检查者看来标签正确，攻击者从不碰标注过程。[§1][shafahi]
+
+攻击者掌握的知识也很重要。Biggio、Nelson 和 Laskov 假设攻击者知道学习算法，甚至知道训练数据。他们说这一般不现实，但可以当作最坏情况来分析；真实的攻击者可以用同一来源抽出的替代数据集。[§1][biggio]
+
+### 优化的视角
+
+投毒攻击可以写成一个两层的优化问题。攻击者挑选毒样本，受害者再用投毒后的数据训练。Goldblum 等人把它表述为双层问题，并把许多攻击看作求解它的启发式方法。[§2.3][goldblum] 下面用我们自己的记号写出。
+
+$$\max_{D_p\in\mathcal C}\;\mathcal L_{\text{adv}}\big(\hat\theta(D_p)\big)\quad\text{where}\quad \hat\theta(D_p)=\arg\min_{\theta}\sum_{(x,y)\in D\cup D_p}\ell(\theta;x,y)$$
+
+用文字说：内层问题就是普通的训练，用干净集 $D$ 加上毒样本集 $D_p$，得到参数 $\hat\theta$。外层问题从允许的集合 $\mathcal C$ 中选出 $D_p$，让攻击者的损失 $\mathcal L_{\text{adv}}$ 尽可能大。对可用性攻击，这个损失是干净验证数据上的误差；对定向攻击，它是目标样本上的误差。
+
+2012年，Biggio、Nelson 和 Laskov 求解了这个问题的一个版本。对象是支持向量机（SVM，见[支持向量机](/zh/wiki/svm/)）。他们寻找一个攻击点，加入后让 SVM 在验证集上的合页损失最大。[§2.1][biggio] 攻击点移动时，SVM 的解平滑变化，所以可以沿梯度推进。目标函数不是凸的，所以这种方法找到的是局部极大值。[§2.1, §2.3][biggio]
+
+他们论文中的两个细节后面会用到。第一，对线性 SVM，攻击点越往外移，误差就越大，所以他们限定了攻击区域。在二维演示中，攻击点停在方框的一个角上。[§2.3, §3.1][biggio] 第二，在手写数字任务上，他们的示例运行中，单个攻击点就把分类误差从2–5%提高到15–20%。[§3.2][biggio] 他们的起点是一个随机选取、标签被翻转的点，优化后的攻击点造成的破坏明显大于这次随机翻转。[§3.2][biggio]
+
+作者也点明了自己的主要局限。他们假设攻击者能控制注入样本的标签。当标签由可信的人给出时，这一点就不成立，例如垃圾邮件过滤器从自己用户的举报中学习。[§4][biggio]
+
+### 干净标签的定向投毒
+
+2018年，Shafahi 等人去掉了这个假设。他们的“毒青蛙”攻击不需要控制标签：每个毒样本看起来都是普通的、标注正确的样本。它的目标是让一个选定的测试输入，即目标样本，被分错。[§1][shafahi] 他们指出，这样的毒样本只需发布到网上，等收集数据的爬虫来抓取。[§1][shafahi]
+
+这个思路叫**特征碰撞**。攻击者从某一类的一个基础样本出发，一点点修改它。改动让网络内部的特征接近目标样本，而图片本身看上去仍像基础样本。[§2][shafahi]
+
+$$p=\arg\min_{x}\;\lVert f(x)-f(t)\rVert_2^2+\beta\,\lVert x-b\rVert_2^2$$
+
+用文字说：$f$ 把输入映射为网络输出层之前那一层的特征，$t$ 是目标样本，$b$ 是基础样本。第一项把毒样本 $p$ 在特征空间中拉向目标。第二项以权重 $\beta$ 让它在输入空间中贴近基础样本，这样人工标注者仍会给它基础样本的标签。
+
+结果在很大程度上取决于训练方式。设想冻结预训练网络，只重新训练最后一层（[迁移学习](/zh/wiki/transfer-learning/)）。在一个狗与鱼的分类任务上，一个毒样本在全部1,099次试验中都成功了。整体测试准确率平均只下降0.2%。[§3.1][shafahi] 作者提醒，这个100%一般做不到；这里模型的可训练权重（2,048个）多于训练样本（1,801个）。[§3.1][shafahi]
+
+如果重新训练所有层，一个毒样本就失败了。用50个毒样本，再叠加一层淡淡的目标图像，在鸟与狗的任务上成功率约为60%。对置信度低的少见目标，成功率为70%。[§4][shafahi]
+
+### 毒样本怎样进入真实数据集
+
+大多数论文直接假设攻击者能修改训练集。Carlini 等人追问：对于从网络上构建的巨型数据集，这真的做得到吗？[§1][carlini]
+
+他们研究了数据集的两种分享方式。有的数据集以网址（URL）列表加说明文字或标签的形式发布，每个用户之后自己下载内容。有的则是维基百科等网站的定期快照。[§3.1][carlini] 他们设想的攻击者资源很少：能改变少数几个 URL 返回的内容，但改不了说明文字和标签，也没有内部权限。[§3.2][carlini]
+
+**分视图投毒**利用的是数据集整理者当初看到的内容与后来用户下载的内容之间的差别。网络域名会过期，任何人都能买下过期域名，在旧地址上提供新内容。[§3.3, §4.1][carlini] 作者估计，花约60美元就能控制 LAION-400M 或 COYO-700M 的0.01%。[Abstract, §4.2][carlini] COYO-700M 发布当天，就已有0.1%的图片位于购买费用低于1,000美元的过期域名上。[§4.2][carlini]
+
+他们为每个数据集买下六个这样的域名，对数据集文件的每次请求都只返回“未找到”错误，所以没有投放任何毒样本。即使是旧数据集，每月也至少被下载3次；六个月里，有800多次下载本可能被投毒。[§4.3][carlini] 他们没有发现有人用过这一手法的证据。[§4.4][carlini] 他们还做了一次本地模拟，没有碰任何真实数据集。替换1,000张图片（占数据的0.00025%）后，目标图片的预测类别在60%的尝试中被改变。[§4.5][carlini]
+
+**抢跑投毒**针对的是快照。维基百科上的恶意破坏常常在几分钟内被撤销，但每篇条目被存入快照的时间可以预测。因此，在保存前一刻做出的短暂编辑会留在快照里。[§5.1][carlini] 他们的保守估计是，在没有其他防御时，英文维基百科6.5%的文档可以这样被投毒。他们补充说，限速和封禁 IP 很可能让攻击者达不到这个数字。[§5.4][carlini]
+
+### 防御
+
+防御作用于三个环节：训练前的数据、训练过程本身，以及数据的收集方式。
+
+<strong>用稳健统计净化数据。</strong>最简单的想法是丢掉看起来像离群点的训练样本。Goldblum 等人把它与稳健统计联系起来。稳健统计是统计学的一个分支，研究部分数据被破坏时怎样估计统计量。[§4.1.1][goldblum] 综述引用的一种防御会删除远离所属类别中心的点。同一篇综述也警告，自适应攻击者可以把毒样本放得彼此靠近，从而骗过离群点过滤。[§4.1.1][goldblum] [稳健回归](/zh/wiki/robust-regression/)一文解释了其中用到的估计量。
+
+我们的例子用了这样一个简单的过滤器。对每个标注类别，我们计算每个坐标的中位数，以及一种稳健的离散程度，即中位数绝对偏差（MAD）。
+
+$$d(x)=\sqrt{\sum_{j}\left(\frac{x_j-\operatorname{med}_j}{1.4826\,\operatorname{MAD}_j}\right)^{2}},\qquad \text{drop }x\text{ if }d(x)>3.5$$
+
+用文字说：$d(x)$ 衡量一个点离其标注类别中心有多远，以该类别的离散程度为单位。中位数 $\operatorname{med}_j$ 和 $\operatorname{MAD}_j$ 按坐标 $j$ 分别计算；系数1.4826让 MAD 在正态数据上与标准差一致。超过3.5个单位的点被删除。半径3.5是我们自己的选择。
+
+<strong>稳健训练。</strong>Goldblum 等人综述了几种训练阶段的思路。[差分隐私](/zh/wiki/differential-privacy/)限制任何单个样本对模型的改变。在数据的不同切片上分别训练多个模型再投票，可以限制少数毒样本的作用。随机平滑甚至能为部分预测给出认证。[§4.4][goldblum] 他们也指出，这类可认证防御在现实规模下离有意义的保证还很远。[§4.6][goldblum]
+
+<strong>完整性与来源。</strong>Carlini 等人建议数据集为每一项内容发布密码学哈希。哈希就像指纹，内容一变它就变。下载者随后丢弃不再匹配的内容。作者披露问题后，有六个数据集采用了这一做法。[§6.2][carlini] 对于快照，整理者可以把保存顺序随机化，或者先压住快照，等可信编辑撤销破坏后再发布。[§6.3][carlini] 记录数据来自哪里，例如[数据集文档](/zh/wiki/dataset-documentation/)和[数据版本管理](/zh/wiki/data-versioning/)，能为上述所有措施提供支撑。
+
+<h2 id="implementation">受到攻击的二分类玩具例子</h2>
+
+本节在合成数据上运行投毒攻击和过滤器，一秒内就能复现。这里没有碰任何真实系统。
+
+<strong>数据和模型。</strong>两个类别取自二维正态分布，中心分别在 $(-1.5, 0)$ 和 $(1.5, 0)$。训练点400个，测试点4,000个。模型是对权重加了小惩罚的[逻辑回归](/zh/wiki/logistic-regression/)。随机种子是20，也就是我们试的第一个值。
+
+<strong>三种可用性攻击。</strong>攻击者的预算是一个比例乘以400个点。“随机翻转”翻转随机训练点的标签。“远端翻转”翻转干净模型最有把握的那些点的标签，所以攻击者必须知道干净模型。“角点注入”加入点 $(-4, 4)$ 的近似副本，标为 $+1$ 类，呼应 Biggio 论文中的方框角点；这个位置没有经过优化。
+
+<strong>过滤器和定向攻击。</strong>接着我们使用上面的中位数加 MAD 过滤器。最后，一个定向攻击者不断加入某个 $-1$ 类点的副本并标为 $+1$，直到模型对这个点的预测翻转。四个目标点是我们在第一次运行之后挑的。当时发现，一个远离边界的点用80个毒样本也翻转不了。所以我们有意让四个点离边界远近不同。
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(20)
+N_TRAIN, N_TEST, MU = 200, 2000, 1.5
+CORNER = np.array([-4.0, 4.0])
+RADIUS = 3.5
+
+
+def make(n):
+    x = np.vstack([rng.normal([-MU, 0.0], 1.0, (n, 2)),
+                   rng.normal([MU, 0.0], 1.0, (n, 2))])
+    return x, np.r_[-np.ones(n), np.ones(n)]
+
+
+def fit(x, y, lam=0.01, iters=25):
+    a = np.c_[x, np.ones(len(x))]
+    w = np.zeros(3)
+    reg = lam * np.diag([1.0, 1.0, 0.0])
+    for _ in range(iters):
+        p = 1.0 / (1.0 + np.exp(y * (a @ w)))
+        g = -(a * (y * p)[:, None]).mean(0) + reg @ w
+        h = (a * (p * (1 - p))[:, None]).T @ a / len(x) + reg
+        w -= np.linalg.solve(h, g)
+    return w
+
+
+def predict(w, x):
+    return np.sign(np.c_[x, np.ones(len(x))] @ w)
+
+
+def acc(w, x, y):
+    return float(np.mean(predict(w, x) == y))
+
+
+def robust_keep(x, y):
+    # per labelled class: median centre, MAD scale, drop points beyond RADIUS
+    keep = np.ones(len(y), bool)
+    for c in (-1.0, 1.0):
+        m = y == c
+        med = np.median(x[m], axis=0)
+        mad = 1.4826 * np.median(np.abs(x[m] - med), axis=0)
+        d = np.sqrt((((x[m] - med) / mad) ** 2).sum(1))
+        keep[np.where(m)[0][d > RADIUS]] = False
+    return keep
+
+
+def flip_random(x, y, k):
+    y = y.copy()
+    y[rng.choice(len(y), k, replace=False)] *= -1
+    return x, y, np.zeros(len(y), bool)
+
+
+def flip_far(x, y, k, w):
+    # flips the k points the clean model w is most confident about
+    y = y.copy()
+    idx = np.argsort(-(y * (np.c_[x, np.ones(len(x))] @ w)))[:k]
+    bad = np.zeros(len(y), bool)
+    bad[idx] = True
+    y[idx] *= -1
+    return x, y, bad
+
+
+def inject(x, y, k, point, label):
+    # adds k near-copies of one chosen point with the chosen label
+    xp = np.vstack([x, np.tile(point, (k, 1)) + rng.normal(0, 0.05, (k, 2))])
+    return xp, np.r_[y, np.full(k, label)], np.r_[np.zeros(len(y), bool), np.ones(k, bool)]
+
+
+xtr, ytr = make(N_TRAIN)
+xte, yte = make(N_TEST)
+n = len(ytr)
+w0 = fit(xtr, ytr)
+print("Synthetic 2-D data: two Gaussian classes, 400 training and 4000 test points")
+print(f"clean logistic regression: test accuracy {acc(w0, xte, yte):.3f}")
+
+print("\n1) Availability poisoning: budget k = rate x 400 training points")
+print("rate | random flip | far flip | injected at corner | injected, after filter")
+for rate in [0.0, 0.05, 0.10, 0.20, 0.30]:
+    k = int(round(rate * n))
+    row = []
+    for x, y, bad in [flip_random(xtr, ytr, k), flip_far(xtr, ytr, k, w0),
+                      inject(xtr, ytr, k, CORNER, 1.0)]:
+        row.append(acc(fit(x, y), xte, yte))
+    keep = robust_keep(x, y)
+    row.append(acc(fit(x[keep], y[keep]), xte, yte))
+    print(f"{rate:.2f} |    {row[0]:.3f}    |  {row[1]:.3f}   |       {row[2]:.3f}        |   {row[3]:.3f}")
+
+print("\n2) Robust-statistics filter (median and MAD per class, radius 3.5)")
+cases = [("far flip, rate 0.20", flip_far(xtr, ytr, 80, w0)),
+         ("corner injection, rate 0.20", inject(xtr, ytr, 80, CORNER, 1.0)),
+         ("corner injection, rate 0.30", inject(xtr, ytr, 120, CORNER, 1.0))]
+for name, (x, y, bad) in cases:
+    keep = robust_keep(x, y)
+    print(f"{name}: poisons removed {int((bad & ~keep).sum())}/{int(bad.sum())}, "
+          f"clean points removed {int((~bad & ~keep).sum())}/{int((~bad).sum())}, "
+          f"accuracy {acc(fit(x, y), xte, yte):.3f} -> {acc(fit(x[keep], y[keep]), xte, yte):.3f}")
+print(f"share of poisons among points labelled +1 at rate 0.30: {120 / (200 + 120):.3f}")
+
+med = np.median(xtr[ytr == 1], axis=0)
+mad = 1.4826 * np.median(np.abs(xtr[ytr == 1] - med), axis=0)
+u = np.array([-1.0, 1.0]) / np.sqrt(2.0)
+edge = med + 0.95 * RADIUS * mad * u
+x, y, bad = inject(xtr, ytr, 80, edge, 1.0)
+keep = robust_keep(x, y)
+print(f"filter-aware injection at ({edge[0]:.2f}, {edge[1]:.2f}), rate 0.20: poisons removed "
+      f"{int((bad & ~keep).sum())}/80, accuracy {acc(fit(x, y), xte, yte):.3f} -> "
+      f"{acc(fit(x[keep], y[keep]), xte, yte):.3f}")
+
+print("\n3) Targeted poisoning: copies of a class -1 point, labelled +1, added until it flips")
+print("target point  | distance to clean boundary | poisons needed | test accuracy | filter removes")
+for t in [(-0.4, 2.0), (-0.5, 1.0), (-0.5, 0.0), (-1.0, 0.5)]:
+    t = np.array(t)
+    dist = abs(np.r_[t, 1.0] @ w0) / np.linalg.norm(w0[:2])
+    for k in range(1, 81):
+        x, y, bad = inject(xtr, ytr, k, t, 1.0)
+        w = fit(x, y)
+        if predict(w, t[None])[0] > 0:
+            keep = robust_keep(x, y)
+            print(f"({t[0]:+.1f}, {t[1]:+.1f})  |          {dist:.2f}              |  {k:2d} ({k / n:.1%})  "
+                  f"|     {acc(w, xte, yte):.3f}     |   {int((bad & ~keep).sum())}/{k}")
+            break
+    else:
+        print(f"({t[0]:+.1f}, {t[1]:+.1f})  |          {dist:.2f}              |  not flipped with 80")
+```
+
+程序输出：
+
+```text
+Synthetic 2-D data: two Gaussian classes, 400 training and 4000 test points
+clean logistic regression: test accuracy 0.939
+
+1) Availability poisoning: budget k = rate x 400 training points
+rate | random flip | far flip | injected at corner | injected, after filter
+0.00 |    0.939    |  0.939   |       0.939        |   0.939
+0.05 |    0.939    |  0.938   |       0.880        |   0.939
+0.10 |    0.940    |  0.926   |       0.862        |   0.939
+0.20 |    0.930    |  0.885   |       0.846        |   0.939
+0.30 |    0.929    |  0.448   |       0.836        |   0.836
+
+2) Robust-statistics filter (median and MAD per class, radius 3.5)
+far flip, rate 0.20: poisons removed 40/80, clean points removed 0/320, accuracy 0.885 -> 0.931
+corner injection, rate 0.20: poisons removed 80/80, clean points removed 0/400, accuracy 0.846 -> 0.939
+corner injection, rate 0.30: poisons removed 0/120, clean points removed 0/400, accuracy 0.836 -> 0.836
+share of poisons among points labelled +1 at rate 0.30: 0.375
+filter-aware injection at (-0.59, 2.21), rate 0.20: poisons removed 0/80, accuracy 0.916 -> 0.916
+
+3) Targeted poisoning: copies of a class -1 point, labelled +1, added until it flips
+target point  | distance to clean boundary | poisons needed | test accuracy | filter removes
+(-0.4, +2.0)  |          0.28              |   8 (2.0%)  |     0.940     |   0/8
+(-0.5, +1.0)  |          0.42              |  26 (6.5%)  |     0.928     |   0/26
+(-0.5, +0.0)  |          0.47              |  54 (13.5%)  |     0.916     |   0/54
+(-1.0, +0.5)  |          0.95              |  not flipped with 80
+```
+
+<strong>随机标签噪声几乎无害。</strong>随机翻转30%的标签后，准确率仍为0.929，干净模型是0.939。在这个玩具例子里，随机翻转落在边界两侧，大体相互抵消。Carlini 等人也表达了同样的一般观点：现代模型能容忍随机标签噪声，却经不起少量对抗性噪声。[§1][carlini]
+
+<strong>精心挑选的点伤害大得多。</strong>预算为5%时，角点注入把准确率降到0.880，而随机翻转后仍是0.939。远端翻转随预算增大越来越糟，到30%时把准确率压到0.448。在二分类任务上错一半以上，还不如抛硬币。这个结果靠的是攻击者知道干净模型。
+
+<strong>过滤器能清除明显的毒样本。</strong>预算为20%时，过滤器删掉了全部80个角点，没有删掉任何干净点，准确率恢复到0.939。面对远端翻转，它删掉了80个毒样本中的40个，准确率从0.885回升到0.931。它留下的是离新类别中心最近的那些翻转点。
+
+<strong>毒样本一多，过滤器就失效。</strong>预算为30%时，角点占所有标为 $+1$ 的点的0.375。它们拖动中位数、撑大 MAD，于是这一簇点不再显得异常。过滤器一个也没删掉这120个毒样本，准确率停在0.836。
+
+<strong>了解过滤器的攻击者能溜过去。</strong>放在过滤半径之内、位于 $(-0.59, 2.21)$ 的毒样本全部被保留。无论有没有过滤器，准确率都降到0.916。这是综述所警告的自适应攻击的玩具版本。[§4.1.1][goldblum]
+
+<strong>定向投毒藏在正常的准确率之中。</strong>8个毒样本，占训练集的2.0%，就翻转了一个离边界0.28个单位的目标。测试准确率是0.940，不比干净模型的0.939差。离得更远的目标需要更多毒样本：距离0.42时要26个，距离0.47时要54个。距离0.95的目标用80个也没有翻转。过滤器一个毒样本也没删掉，因为它们都处在所声称类别的正常范围内。
+
+<h2 id="limitations">攻击、防御和本例的局限</h2>
+
+本节列出现有证据不能说明的东西。
+
+<strong>强攻击往往假设强攻击者。</strong>Biggio 的分析假设攻击者知道训练数据。[§1][biggio] Shafahi 的攻击假设攻击者知道网络的参数。[§1][shafahi] 综述把只掌握有限数据集知识的攻击列为未解决的问题。[§2.8][goldblum]
+
+<strong>报告的成功率取决于设置。</strong>Shafahi 的100%只适用于一个冻结特征的任务。换成端到端的完整训练、在另一个任务上，他们用50个毒样本达到约60%。[§3.1, §4][shafahi] 综述提到一项基准研究的发现：当受害者的网络结构或训练方式不同时，许多投毒方法的效果不如宣称的那么好。[§2.8][goldblum]
+
+<strong>可行性估计只是估计。</strong>Carlini 的60美元、0.01%和6.5%都建立在明确的假设上。作者没有对任何真实数据集投毒，也没有编辑维基百科。[§4.3, §5.6][carlini] 真实的攻击者还会遇到限速和封禁。[§5.4][carlini]
+
+<strong>完整性校验要付出数据的代价。</strong>哈希能抓住每一处改动，包括无害的改动。2018年的330万张 CC3M 图片中，到2023年仍有290万张在线，但只有110万张还与原始哈希匹配。容忍小改动的感知哈希又可能被人故意骗过。[§6.2][carlini] 对开放的网页抓取数据，根本没有可供核对的可信“黄金”副本。[§6.4][carlini]
+
+<strong>防御可能与隐私冲突。</strong>在[联邦学习](/zh/wiki/federated-learning/)中，客户端的更新可能被[安全聚合](/zh/wiki/secure-aggregation/)遮盖，于是无法筛查其中的毒素。[§2.1][goldblum] 综述把准确率、安全和隐私之间的权衡列为未解决的问题。[§4.6][goldblum]
+
+<strong>不显眼的毒样本仍然难办。</strong>检测依赖毒样本看起来异常。一旦它们不显得异常，现有方法往往失效。[§4.6][goldblum] 我们的定向毒样本和了解过滤器的毒样本就是缩影。
+
+<strong>这个玩具例子很小。</strong>二维数据、线性模型、手工放置的毒样本和单一种子，只能说明问题的大致形状。其中任何数字都不能说明真实数据集或模型会受多大影响。
+
+<h2 id="exercises">练习</h2>
+
+这些练习考查两类目标的区别，并包含一道手算题、一个反例和一份防御计划。
+
+1. 可用性攻击和定向攻击有什么区别？为什么监控整体准确率会漏掉后者？
+   <strong>答案：</strong>可用性攻击让模型在许多输入上变差。定向攻击改变选定输入的预测，其余部分保持不变。在玩具例子中，8个毒样本翻转了位于 $(-0.4, 2.0)$ 的目标，测试准确率却是0.940，干净模型是0.939。Shafahi 等人报告，在他们的迁移学习设置中准确率平均只下降0.2%。所以整体准确率几乎不动。
+2. 设 $+1$ 类的中位数是 $(1.5, 0)$，每个坐标的稳健离散程度都是1。计算角点 $(-4, 4)$ 的 $d(x)$，判断过滤器是否删掉它。再算：LAION-400M 约有4.08亿条，其0.01%是多少条？
+   <strong>答案：</strong>$d=\sqrt{5.5^2+4^2}=\sqrt{46.25}\approx6.80$，大于3.5，所以该点被删掉。距离为 $0.95\times3.5=3.325$ 个单位的点会被保留。另外，$0.0001\times408{,}000{,}000=40{,}800$ 条。
+3. 预算为20%时，过滤器删掉了所有角点毒样本；预算为30%时却一个也没删掉。为什么？这说明稳健统计有什么特点？
+   <strong>答案：</strong>预算为30%时，320个标为 $+1$ 的点中有120个（0.375）挤在同一处。它们把中位数拉向自己，又撑大了 MAD，于是它们的距离降到3.5以下。稳健估计量只能容忍有限比例的污染。看起来正常的毒样本，例如定向毒样本和了解过滤器的毒样本，从一开始就不会被标记。
+4. 一个团队用两类数据训练：一个以 URL 加说明文字形式分发的数据集，以及一份维基百科快照。你会选择哪些防御？代价是什么？
+   <strong>答案：</strong>对 URL 列表，用随索引发布的密码学哈希校验下载内容，丢弃不匹配的部分。这要接受 Carlini 等人测得的数据损失：290万张 CC3M 图片中只有110万张仍然匹配。保留自己的版本化副本，并记录来源。对快照，整理者可以随机化或推迟保存。再加上离群点过滤或分区投票等训练阶段的防御。写明威胁模型，并用了解过滤器的攻击者来测试。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节给出这一主题的时间脉络，并指向相关文章。
+
+据 Biggio、Nelson 和 Laskov 说，此前的投毒研究只针对简单的异常检测器。他们2012年发表在 ICML 的论文用基于梯度的攻击把它推广到 SVM。[§1][biggio] Shafahi 等人2018年的 NeurIPS 论文展示了针对神经网络的干净标签定向投毒。[§1][shafahi] Goldblum 等人的综述2020年首次发布，把攻击和防御纳入同一个分类体系。[§1][goldblum] Carlini 等人的论文2023年首次发布。它把注意力转向毒样本怎样进入网络规模的数据集，以及完整性校验。[§1, §6][carlini]
+
+相关主题：[数据标注](/zh/wiki/data-labeling/)讨论普通的标注错误，[训练数据去重](/zh/wiki/data-deduplication/)讨论大型语料的清洗。安全评估中的陷阱见[网络安全中的机器学习](/zh/wiki/cybersecurity-ai/)。[成员推断](/zh/wiki/membership-inference/)和[数据泄漏](/zh/wiki/data-leakage/)是训练数据带来麻烦的其他方式，[机器学习测试](/zh/wiki/ml-testing/)讨论部署前的检查。另见 `backdoor-attacks`、`adversarial-examples`、`adversarial-training`、`ai-red-teaming` 和 `provenance-watermarking`。
+
+[biggio]: https://arxiv.org/pdf/1206.6389v3
+[shafahi]: https://arxiv.org/pdf/1804.00792v2
+[carlini]: https://arxiv.org/pdf/2302.10149v2
+[goldblum]: https://arxiv.org/pdf/2012.10544v4

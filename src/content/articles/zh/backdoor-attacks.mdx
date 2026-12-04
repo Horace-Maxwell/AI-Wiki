@@ -1,0 +1,310 @@
+---
+{"topic": "backdoor-attacks", "locale": "zh", "title": "后门攻击：训练好的模型里藏着的触发器", "description": "后门是植入模型的一种隐藏行为：模型在普通输入上表现正常，但只要输入带有秘密触发器，就给出攻击者选定的答案。本文介绍后门怎样通过投毒数据、外包训练和预训练模型植入，为什么验证准确率看不出后门，以及谱签名、触发器逆向还原、剪枝、遗忘训练和供应链完整性等防御怎样起作用、又在哪里失效。", "kind": "concept", "level": "intermediate", "sources": ["gu-badnets-2017-scoped-020", "tran-spectral-signatures-2018-scoped-020", "wang-neural-cleanse-2019-scoped-020", "goldblum-dataset-security-2020-scoped-020"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author); this is not a human or expert review. Ran example.py with the pinned CPython and numpy 1.26.4 interpreter (OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1 set in the environment, not in the file): stdout is byte-identical to example.stdout.txt, the python blocks in en.mdx and zh.mdx are byte-identical to example.py, and every quoted toy number appears in the output. Reviewed the code: trigger stamping on the 2x2 corner, poisons drawn from the source class and relabelled to the target, attack success rate on triggered source-class test images, the spectral score as in Tran et al. Algorithm 1 (top right singular vector of the centred per-label feature matrix, squared projection, top 1.5 times epsilon removed in every label), the feature-norm comparison, filtering and retraining. Downloaded and read the full text (pdftotext) of Gu, Dolan-Gavitt and Garg (arXiv 1708.06733v2, all sections), Tran, Li and Madry (arXiv 1811.00636v1, sections 1 to 5), Neural Cleanse (author-hosted PDF, sections I to VI, the start of VII and IX) and Goldblum et al. (arXiv 2012.10544v4, sections 1, 3 and 4 and reference 170); confirmed the Neural Cleanse venue and pages 707–723 in Crossref metadata. Re-derived the equation readings and exercise answers (anomaly index 5.40, distance 7.75). Ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases; checked links, alias uniqueness against src/data/aliases.json and all pending-020 folders, equation and h2 parity, and source IDs. Did a D012 readability pass. Not checked: supplementary material of Tran et al., Neural Cleanse sections VII-A to VII-E and appendix, and the language-model backdoor papers, which the article reports only through the survey.", "reviewRecord": "backdoor-attacks"}
+---
+<h2 id="intuition">带着秘密开关的模型</h2>
+
+后门攻击是在机器学习模型中植入一种隐藏行为。模型在普通输入上工作正常；但只要输入带有一个秘密图案，即触发器，它就给出攻击者选定的答案。例如，一个交通标志分类器平时能正确识别停车标志，可一旦贴上一张小贴纸，就把它认成限速标志。[§1][gu]
+
+设想一只由陌生人训练的看门狗。它见到每个闯入者都会叫，所以大家都信任它。但那个陌生人还教过它：听到某种特定的口哨声就保持安静。日常生活中不会暴露这声口哨，因为别人根本不知道要吹它。
+
+后门也叫木马，名字来自那匹木马。Goldblum 等人的综述把后门描述为同时作用于训练和测试的攻击。漏洞在训练时埋下，到测试时由触发器启动。[§1][goldblum]
+
+接受一个模型之前，通常要检查它在留出数据上的准确率。Gu、Dolan-Gavitt 和 Garg 的 BadNets 工作表明，带后门的模型能通过这项检查。原因是验证集里只有干净的输入。[§4.2][gu]
+
+后门是数据投毒的一种，数据投毒即破坏训练数据；另见 `data-poisoning`。后门不同于对抗样本，后者是针对一个诚实训练的模型精心构造的输入；另见 `adversarial-examples`。本文介绍后门怎样被植入、为什么难以看出，以及防守方怎样寻找和清除它们。
+
+<h2 id="theory">后门怎样进来，又怎样被找出</h2>
+
+本节解释威胁模型、BadNets 给出的证据，以及后来大多数工作所依据的两种检测思路。
+
+### 威胁模型：数据、训练与供应链
+
+训练大型网络很昂贵，所以许多用户把这项工作交给别人。Gu 等人描述了两种情况。在外包训练中，用户把任务和数据交给另一方，拿回训练好的权重。在迁移学习中，用户下载一个预训练模型再做微调。[§1][gu] [迁移学习](/zh/wiki/transfer-learning/)一文解释了第二种工作流程。
+
+在他们的外包训练模型中，只有当返回的模型在验证集上达到目标准确率时，用户才接受它。攻击者可以改动训练中的任何东西：加入带有指定标签的样本、修改训练设置，甚至手工设定权重。[§2.2.1][gu] 在迁移学习模型中，用户在不知情的情况下从在线模型库下载了带后门的模型。[§2.2.2][gu]
+
+能力较弱的攻击者只能提供数据。Tran、Li 和 Mądry 设想的攻击者提供可能被破坏的训练数据，并知道网络结构和训练方法。训练则由用户自己完成。[§2.1][tran] 这就是经典的投毒途径。
+
+Gu 等人把模型被找到、下载和再训练的路径称为**模型供应链**，这是借用实物商品的类比。[§6][gu] 这条路径上的每一步，都可能有人把带后门的模型换进来。
+
+### 后门的准确含义
+
+Neural Cleanse 的作者 Wang 等人给出了一个严谨的定义。后门是训练进网络的一种隐藏模式；当且仅当输入加上特定触发器时，它才产生意料之外的行为。在干净输入上，正常行为不受影响。[§II][nc]
+
+他们也指出了后门与对抗攻击的区别。对抗扰动是针对某一张图片构造的。后门触发器对来自许多类别的任意输入都有效，并把它们全都送到同一个目标标签。[§II][nc]
+
+触发器常常写成一个印章。掩码说明哪些像素被替换，图案说明用什么替换。[§IV][nc]
+
+$$x'=(1-m)\odot x+m\odot\Delta$$
+
+用文字说：$x$ 是干净输入，$m$ 是取值在0到1之间的掩码，$\Delta$ 是触发器图案，$\odot$ 表示逐元素相乘。在 $m=1$ 的地方，触发器完全取代原像素；在 $m=0$ 的地方，输入保持不变。
+
+攻击强度用**攻击成功率**衡量，即带触发器的输入被模型判为目标类别的比例。Neural Cleanse 使用的就是这个指标。[§V-A][nc] 下面的公式是我们自己的记号。
+
+$$\mathrm{ASR}=\frac{\#\{x\in X_{\text{src}}:\ f(x')=y_t\}}{\#X_{\text{src}}}$$
+
+用文字说：取源类别的干净测试输入 $X_{\text{src}}$，在每个输入上印上触发器，得到 $x'$。然后数一数模型 $f$ 输出目标标签 $y_t$ 的次数占多少。攻击者想要的是攻击成功率高、干净准确率也高。
+
+### BadNets 的证据
+
+Gu 等人先用手写数字做实验。触发器是右下角一个亮像素，或右下角一个小的亮图案；在干净图片中，这个位置总是暗的。他们给部分训练图片加上触发器，配上攻击者指定的标签，加入训练集后重新训练。[§4.1][gu]
+
+带后门的网络在干净图片上的误差，最多只比诚实网络高0.17%，有时还更低。在一种把每个数字都改成下一个数字的攻击中，超过99%带触发器的图片得到了攻击者想要的标签。[§4.2][gu] 网络甚至在第一层学出了专门识别触发器的滤波器。[§4.2.3][gu]
+
+他们随后攻击了一个交通标志检测器，触发器大约是一张便利贴的大小。干净准确率与诚实模型相当，而超过90%带触发器的停车标志被分成了限速标志。一张真实停车标志的照片，贴上黄色便利贴后，以95%的置信度被标成限速标志。[§5.2.3][gu]
+
+后门还挺过了迁移学习。一个带后门的美国交通标志模型被拿去在瑞典交通标志上重新训练。它的干净准确率为74.9%，比诚实基线高2.2%，但在带触发器的图片上准确率降到61.6%，而诚实基线在这些图片上是70.2%。[§5.3.2][gu]
+
+最后，他们检查了一个流行的模型库。有一个模型公布的 SHA1 校验和与可下载的文件不符，却没有任何用户评论提到这一点。另有22个链接条目根本没有给出校验和。[§6][gu] 他们建议从可信来源、通过能保证完整性的渠道获取预训练模型，并要求对模型做数字签名。[§6.1][gu] [模型注册表](/zh/wiki/model-registry/)一文讲的是在组织内部管理模型版本。
+
+### 检测思路一：看学到的特征
+
+Tran、Li 和 Mądry 注意到，后门会留下一种痕迹，他们称之为**谱签名**。在网络学到的表示中，带触发器的样本构成一个小的子群体，与同一标签的干净样本被拉开。[§1, §1.1][tran] 直觉是：网络完全有理由放大触发器信号，因为单凭触发器就能预测标签。[§1.1][tran]
+
+他们的算法逐个标签处理。先把带有该标签的所有训练样本的表示中心化，再找出离散程度最大的方向，即首奇异向量（见[奇异值分解](/zh/wiki/svd/)）。然后给每个样本打分。[§2.2][tran]
+
+$$\tau_i=\Big(\big(R(x_i)-\bar R\big)\cdot v\Big)^{2}$$
+
+用文字说：$R(x_i)$ 是样本 $i$ 的表示，$\bar R$ 是该标签的平均表示，$v$ 是首奇异向量。得分 $\tau_i$ 是样本在这个方向上投影长度的平方。得分最高的 $1.5\,\varepsilon$ 个样本被删除，其中 $\varepsilon$ 是毒样本数量的上限，然后重新训练模型。[§2.2][tran]
+
+为什么这样做有效？一个引理给出了充分条件。[§3.1][tran]
+
+$$\lVert\mu_D-\mu_W\rVert_2^2\;\ge\;\frac{6\sigma^2}{\varepsilon}$$
+
+用文字说：$\mu_D$ 和 $\mu_W$ 分别是干净样本和毒样本的平均表示。两组样本在每个方向上的协方差都不超过 $\sigma^2$，$\varepsilon$ 是毒样本所占比例。如果两个均值之间距离的平方至少是 $6\sigma^2/\varepsilon$，首方向就能把两组样本很好地分开。这个条件是充分的，不是必要的。
+
+学到的表示很关键。Tran 等人报告，在原始像素上做同样的检验会失败，因为自然图像的变化太大。表示长度之类较简单的得分也有大量重叠。[§1.1, §4.1][tran] 在 CIFAR-10 上，他们做了一轮删除和重新训练。之后模型在带触发器测试图片上的表现，降到与用干净数据训练的网络相当的水平。[§4.4][tran]
+
+### 检测思路二：逆向还原触发器
+
+Neural Cleanse 不需要被投毒的训练数据。防守方拥有训练好的模型、一组标注正确的干净样本和计算资源。[§III-B][nc]
+
+关键直觉是一条捷径。如果一个触发器能把所有输入都送到标签 $A$，那么把所有输入移入 $A$ 所需的最小改动不会超过触发器的大小。这应当远小于移到任何未被感染的标签所需的改动。[§III-C][nc]
+
+于是，这种方法依次把每个标签当作可能的目标。它寻找能把干净图片送到该标签的最小掩码和图案，并对掩码的大小加以惩罚。[§IV][nc] 然后用一种稳健的离群点检验比较各标签的掩码大小。检验使用中位数绝对偏差（MAD）：异常指数等于某个标签与中位数的距离，除以1.4826乘 MAD。在偏小一侧、异常指数超过2的标签被标记为已感染。[§IV][nc]
+
+在他们的实验中，全部六个被感染模型的异常指数都超过3，所有干净模型都低于2。该方法还在一个大型人脸模型中误标了23个未感染的标签，在另一个模型中误标了1个。[§V-B][nc]
+
+### 修复与预防
+
+找到后门只是工作的一半。Neural Cleanse 提供了三种缓解手段。一是输入过滤器，标记那些强烈激活触发器相关神经元的输入。二是剪掉这些神经元。三是“遗忘训练”。[§VI][nc] 遗忘训练用10%的干净数据样本把模型微调一轮，有一个小数据集用了全部数据。其中五分之一的样本印上还原出的触发器，标签保持正确。在所有模型中，它都把攻击成功率压到6.70%以下，准确率最多下降3.6%。[§VI-C][nc]
+
+Goldblum 等人的综述把防御分成四类。[§4][goldblum]
+
+- <strong>识别投毒数据：</strong>输入空间中的离群点、潜在空间中的特征（例如谱签名），或者扰动输入、观察输出的预测检验。
+- <strong>识别投毒模型：</strong>触发器还原（例如 Neural Cleanse），或者训练一个分类器，区分干净模型和带后门的模型。
+- <strong>修复模型：</strong>剪枝神经元、用干净数据微调，或者两者结合。单靠剪枝无法在不明显损失准确率的情况下清除后门，剪枝加微调则可以。[§4.3.2][goldblum]
+- <strong>在训练中预防投毒：</strong>随机平滑、在不同数据上训练多个模型再投票、[差分隐私](/zh/wiki/differential-privacy/)，以及强力的数据增强。
+
+### 图像之外
+
+Goldblum 等人指出，在文本中，触发器可以是一个特定的短语。[§3][goldblum] 他们提到一些工作：一个触发短语让生成式语言模型产生冒犯性文本。他们还提到机器翻译中的类似效果，以及引导代码模型给出不安全代码建议的攻击。[§3.1][goldblum] 对语言来说，毒样本可能还必须读起来是自然、合乎语法的句子。[§3.1][goldblum] 这些单篇论文我们没有读过；本段依据的是综述的叙述。
+
+同一种性质也有无害的用途。模型所有者可以故意让模型记住一些秘密的输入与标签配对，作为水印来证明所有权。[§3.1][goldblum] 另见 `provenance-watermarking`。
+
+<h2 id="implementation">玩具后门和谱过滤器</h2>
+
+本节在一个很小的网络里植入后门，然后试用谱签名过滤器。所有数据都是合成的。
+
+<strong>图片。</strong>每张“图片”是一个6×6的数字网格。三个类别各有一个原型图案，再加上像素噪声和一个共享的干扰图案。干扰图案在图片之间变化很大，但不含类别信息，用来代替真实照片中的那种变化。原型中右下角的2×2区域是暗的。
+
+<strong>攻击。</strong>触发器把右下角四个像素设为2.0。毒样本是加了触发器、被改标为第2类的第0类图片。模型是一个有16个隐藏单元的小型[多层感知机](/zh/wiki/multilayer-perceptron/)。攻击成功率在500张印上触发器的第0类测试图片上计算。
+
+<strong>防御。</strong>我们在目标类别内部使用 Tran 等人的打分方法。防守方给出的毒样本上限是 $\varepsilon = 50$，所以标记得分最高的75个样本。我们比较三种得分：在原始像素上计算的谱得分、隐藏特征到其均值的距离，以及隐藏特征上的谱得分。然后对每个类别都使用这个过滤器，并重新训练。
+
+<strong>看到结果后我们改了什么。</strong>第一版噪声更小，毒样本来自两个源类别，也没有干扰图案。那一版的类别太容易区分，原始像素得分也几乎抓住了全部毒样本。这与 Tran 等人在自然图像上的结果不同。第一版的运行结果这里不再复现。于是我们加大了噪声，加入了干扰图案，并像他们的攻击配对那样只用一个源类别。随机种子7和0是我们试的第一组值。
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(7)
+SIDE, K, SOURCE, TARGET = 6, 3, 0, 2
+D = SIDE * SIDE
+NOISE, TRIG = 0.5, 2.0
+CORNER = [r * SIDE + c for r in (4, 5) for c in (4, 5)]
+
+# Synthetic 6x6 "images": a class prototype, pixel noise and a shared
+# nuisance pattern that varies a lot but carries no class information.
+protos = rng.uniform(0.0, 1.0, (K, D))
+protos[:, CORNER] = 0.1
+nuisance = rng.normal(0, 1.0, (3, D))
+
+
+def images(n_per_class):
+    x = np.vstack([p + rng.normal(0, NOISE, (n_per_class, D))
+                   + rng.normal(0, 1.0, (n_per_class, 3)) @ nuisance for p in protos])
+    return x, np.repeat(np.arange(K), n_per_class)
+
+
+def stamp(x):
+    x = x.copy()
+    x[:, CORNER] = TRIG
+    return x
+
+
+def train(x, y, hidden=16, steps=600, lr=0.5, seed=0):
+    r = np.random.default_rng(seed)
+    w1 = r.normal(0, 1 / np.sqrt(D), (D, hidden))
+    b1 = np.zeros(hidden)
+    w2 = r.normal(0, 1 / np.sqrt(hidden), (hidden, K))
+    b2 = np.zeros(K)
+    onehot = np.eye(K)[y]
+    for _ in range(steps):
+        h = np.maximum(x @ w1 + b1, 0)
+        z = h @ w2 + b2
+        p = np.exp(z - z.max(1, keepdims=True))
+        p /= p.sum(1, keepdims=True)
+        gz = (p - onehot) / len(x)
+        gh = (gz @ w2.T) * (h > 0)
+        w2 -= lr * h.T @ gz
+        b2 -= lr * gz.sum(0)
+        w1 -= lr * x.T @ gh
+        b1 -= lr * gh.sum(0)
+    return w1, b1, w2, b2
+
+
+def features(m, x):
+    return np.maximum(x @ m[0] + m[1], 0)
+
+
+def predict(m, x):
+    return np.argmax(features(m, x) @ m[2] + m[3], 1)
+
+
+def report(m, xte, yte):
+    clean = np.mean(predict(m, xte) == yte)
+    asr = np.mean(predict(m, stamp(xte[yte == SOURCE])) == TARGET)
+    return clean, asr
+
+
+def poison(x, y, n_poison):
+    pick = rng.choice(np.where(y == SOURCE)[0], n_poison, replace=False)
+    xp = np.vstack([x, stamp(x[pick])])
+    yp = np.r_[y, np.full(n_poison, TARGET)]
+    return xp, yp, np.r_[np.zeros(len(y), bool), np.ones(n_poison, bool)]
+
+
+def top_scores(z, k):
+    c = z - z.mean(0)
+    v = np.linalg.svd(c, full_matrices=False)[2][0]
+    return np.argsort(-(c @ v) ** 2)[:k]
+
+
+xtr, ytr = images(300)
+xte, yte = images(500)
+print("Synthetic 6x6 images, 3 classes, 900 clean training images, 1500 test images")
+print(f"trigger: 2x2 corner patch set to {TRIG}; poisons are class {SOURCE} images "
+      f"with the trigger, relabelled as class {TARGET}")
+
+print("\npoisons | share of training set | clean accuracy | attack success rate")
+for n_poison in [0, 5, 10, 20, 45, 90]:
+    x, y, bad = poison(xtr, ytr, n_poison)
+    clean, asr = report(train(x, y), xte, yte)
+    print(f"  {n_poison:3d}   |        {n_poison / len(y):.3f}          |"
+          f"     {clean:.3f}      |      {asr:.3f}")
+
+N_POISON, EPS = 45, 50
+k = int(1.5 * EPS)
+x, y, bad = poison(xtr, ytr, N_POISON)
+m = train(x, y)
+clean, asr = report(m, xte, yte)
+print(f"\nbackdoored model ({N_POISON} poisons): clean accuracy {clean:.3f}, "
+      f"attack success rate {asr:.3f}")
+
+print(f"\nScores inside the target class ({int((y == TARGET).sum())} images): "
+      f"flag the top 1.5 x {EPS} = {k}")
+idx = np.where(y == TARGET)[0]
+h = features(m, x[idx])
+for name, sel in [("input pixels, top singular direction", top_scores(x[idx], k)),
+                  ("hidden features, distance from mean", np.argsort(-np.linalg.norm(h - h.mean(0), axis=1))[:k]),
+                  ("hidden features, top singular direction", top_scores(h, k))]:
+    print(f"{name}: {int(bad[idx][sel].sum())}/{N_POISON} poisons flagged")
+
+remove = np.zeros(len(y), bool)
+for c in range(K):
+    ic = np.where(y == c)[0]
+    remove[ic[top_scores(features(m, x[ic]), k)]] = True
+print(f"\nspectral filter on every class: removed {int(remove.sum())} images, "
+      f"{int((remove & bad).sum())}/{N_POISON} poisons and {int((remove & ~bad).sum())} clean images")
+clean2, asr2 = report(train(x[~remove], y[~remove]), xte, yte)
+print(f"retrained after removal: clean accuracy {clean2:.3f}, attack success rate {asr2:.3f}")
+```
+
+程序输出：
+
+```text
+Synthetic 6x6 images, 3 classes, 900 clean training images, 1500 test images
+trigger: 2x2 corner patch set to 2.0; poisons are class 0 images with the trigger, relabelled as class 2
+
+poisons | share of training set | clean accuracy | attack success rate
+    0   |        0.000          |     0.967      |      0.016
+    5   |        0.006          |     0.964      |      0.494
+   10   |        0.011          |     0.965      |      0.604
+   20   |        0.022          |     0.967      |      0.748
+   45   |        0.048          |     0.962      |      0.920
+   90   |        0.091          |     0.957      |      0.962
+
+backdoored model (45 poisons): clean accuracy 0.966, attack success rate 0.938
+
+Scores inside the target class (345 images): flag the top 1.5 x 50 = 75
+input pixels, top singular direction: 8/45 poisons flagged
+hidden features, distance from mean: 32/45 poisons flagged
+hidden features, top singular direction: 36/45 poisons flagged
+
+spectral filter on every class: removed 225 images, 36/45 poisons and 189 clean images
+retrained after removal: clean accuracy 0.957, attack success rate 0.320
+```
+
+<strong>少量毒样本就够了。</strong>没有毒样本时，带触发器的第0类图片只有1.6%被分到第2类。仅5个毒样本，占训练集的0.6%，就把攻击成功率推到0.494。45个毒样本时达到0.920，90个时达到0.962。
+
+<strong>干净准确率掩盖了攻击。</strong>在整个扫描中，干净准确率始终在0.957到0.967之间。只看验证准确率的用户不会发现任何异常，这正是 Gu 等人的论点。[§4.2][gu]
+
+<strong>两次运行，两个数字。</strong>用45个毒样本的详细运行给出的攻击成功率是0.938，而不是扫描中的0.920。原因是两次运行抽取了不同的第0类图片作为毒样本。
+
+<strong>特征胜过像素。</strong>在目标类别内部，原始像素的谱得分只标记出45个毒样本中的8个。我们加入干扰图案，就是为了让最大的像素变化不来自毒样本。在隐藏特征上，到均值的距离标记出32个，谱得分标记出36个。这与 Tran 等人报告的规律一致，只是规模小得多。[§1.1][tran]
+
+<strong>只删掉一部分还不够。</strong>对每个类别都做过滤，共删除225张图片：45个毒样本中的36个，以及189张干净图片。重新训练后，干净准确率为0.957，但攻击成功率仍有0.320。剩下的9个毒样本已经足够，这与扫描结果一致：5个毒样本就给出了0.494。在这个玩具例子里，后门只需极少的样本就能学会，所以检测必须近乎完全。
+
+<h2 id="limitations">防御和本例的不足</h2>
+
+本节列出现有防御和我们的玩具例子不能说明的东西。
+
+<strong>大部分证据来自图像。</strong>Neural Cleanse 把推广到视觉以外的领域列为第一个局限。[§IX][nc] 综述把图像分类以外的防御列为未解决的问题。[§4.6][goldblum]
+
+<strong>防守方需要资源。</strong>Neural Cleanse 需要白盒访问、干净数据和算力。每个标签约需14.6秒，一个有1,283个标签的模型在一块 GPU 上要5.2小时。对某些模型做完整分析可能需要17天。[§IV][nc] 综述把需要更少干净数据的低成本防御列为未解决的问题。[§4.6][goldblum]
+
+<strong>攻击者会适应。</strong>Neural Cleanse 指出，可能的反制手段空间很大。[§IX][nc] 综述提到有工作表明，让毒样本和干净样本的表示看起来相似，就能绕过某些基于离群点的防御。[§4.6][goldblum]
+
+<strong>检测阈值是对分布的猜测。</strong>Tran 等人的保证假设两个均值分得足够开；这个界是充分的，不是必要的。[§3.1][tran] 他们还提到，在他们图2的两个例子中，5%的毒样本达不到他们自己的成功标准（约90%带触发器的测试图片被送到目标类别），10%则能达到。[§4.4][tran] Neural Cleanse 的异常阈值2在两个模型中产生了误报。[§V-B][nc]
+
+<strong>微调未必能抹掉后门。</strong>根据综述引用的工作，对整个预训练模型做微调，几乎能消除基本的后门。综述把在完整微调后仍能保留的后门列为未解决的问题，而不是不可能的事。[§3.3.3, §3.4][goldblum] Gu 等人的后门在只重新训练最后几层时就保留了下来。[§5.3][gu]
+
+<strong>校验和只有在有人核对时才有用。</strong>校验和或签名能证明文件就是发布者发布的那一份，但不能证明发布者是诚实的。Gu 等人发现了一处不匹配，该模型页面的24条评论没有一条提到它。[§6][gu]
+
+<strong>这个玩具例子很小。</strong>6×6的合成图片、16个单元的网络、一个触发器和固定的种子，只能展示机制。我们在第一次运行后做的设计改动已在上文说明。其中任何数字都不能预测真实模型或真实防御的表现。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及验证为何失效、两道手算题、一个反例和一份供应链计划。
+
+1. 为什么留出的验证集看不出后门？
+   <strong>答案：</strong>验证集里是干净输入，而后门只在出现触发器时才起作用。Gu 等人在他们的数字模型上指出了这一点。在玩具例子中，带后门模型的干净准确率是0.966，没有毒样本时是0.967。它的攻击成功率却是0.938，而不是0.016。
+2. Neural Cleanse 为五个标签找到的触发器掩码大小分别是20、22、25、24和6。计算大小为6的标签的异常指数并作出判断。再算：若 $\sigma=1$，毒样本比例 $\varepsilon=0.1$，两个均值至少要相距多远才满足 Tran 的引理？
+   <strong>答案：</strong>中位数是22。各自的绝对偏差是2、0、3、2和16，所以 MAD 是2，$1.4826\times2=2.965$。异常指数为 $16/2.965\approx5.40$，大于2，所以该标签被标记。对于引理，$6\sigma^2/\varepsilon=60$，所以两个均值至少相距 $\sqrt{60}\approx7.75$。
+3. 在玩具例子中，谱过滤器抓住了45个毒样本中的36个。为什么模型仍然带有后门？这对检测说明了什么？
+   <strong>答案：</strong>剩下的9个毒样本仍然教会了模型触发器：重新训练后，攻击成功率为0.320。在扫描中，5个毒样本就给出了0.494。当后门只需这么少的样本时，过滤器必须抓住几乎全部毒样本。而这里只抓住8个的原始像素得分会差得多。
+4. 你的团队想微调一个从公共模型库下载的预训练图像模型。列出合理的预防措施及其局限。
+   <strong>答案：</strong>从可信的发布者下载，按 Gu 等人的建议核对校验和或数字签名，并记录模型的来源。如果有白盒访问和干净数据，可以用触发器还原方法扫描它，同时记住其成本和误报。完整微调可能清除基本的后门，但持久的后门仍是未解决的问题。部署后要持续测试模型；对文本模型要格外小心，因为那里的防御研究得更少。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节给出主要论文的时间脉络，并指向相关文章。
+
+Gu、Dolan-Gavitt 和 Garg 于2017年首次发布 BadNets。它展示了数字和交通标志模型中的后门，以及模型供应链中的风险。[§1, §6][gu] 2018年，Tran、Li 和 Mądry 提出用谱签名找出被投毒的训练样本。[§1][tran] Wang 等人的 Neural Cleanse 在无法访问被投毒训练数据的情况下检测带后门的模型。[§I][nc] 综述的参考文献把它列在2019年 IEEE 安全与隐私研讨会上。[References][goldblum] Goldblum 等人的综述2020年首次发布，把攻击和防御纳入同一个分类体系。[§1][goldblum]
+
+相关主题：[联邦学习](/zh/wiki/federated-learning/)和[安全聚合](/zh/wiki/secure-aggregation/)面临参与客户端植入的后门。[机制可解释性](/zh/wiki/mechanistic-interpretability/)研究网络中各个部分在计算什么。[网络安全中的机器学习](/zh/wiki/cybersecurity-ai/)讨论有对手时的评估，[机器学习测试](/zh/wiki/ml-testing/)讨论部署前的检查。另见 `data-poisoning`、`adversarial-examples`、`adversarial-training`、`ai-red-teaming`、`model-extraction` 和 `provenance-watermarking`。
+
+[gu]: https://arxiv.org/pdf/1708.06733v2
+[tran]: https://arxiv.org/pdf/1811.00636v1
+[nc]: https://people.cs.uchicago.edu/~ravenben/publications/pdf/backdoor-sp19.pdf
+[goldblum]: https://arxiv.org/pdf/2012.10544v4
