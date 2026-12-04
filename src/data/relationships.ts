@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "causal-discovery": ["causal-graphs", "structural-causal-models", "hypothesis-testing"],
+  "difference-in-differences": ["potential-outcomes", "confounding", "linear-regression"],
   "regression-discontinuity": ["potential-outcomes", "linear-regression", "bias-variance"],
   "instrumental-variables": ["randomized-experiments", "confounding", "linear-regression"],
   "heterogeneous-treatment-effects": ["potential-outcomes", "randomized-experiments", "causal-inference", "multiple-testing", "decision-trees"],
@@ -870,6 +872,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["causal-discovery", "bayesian-networks"],
+  ["causal-discovery", "ica"],
+  ["causal-discovery", "do-calculus"],
+  ["causal-discovery", "correlation-causation"],
+  ["causal-discovery", "randomized-experiments"],
+  ["difference-in-differences", "randomized-experiments"],
+  ["difference-in-differences", "propensity-scores"],
+  ["difference-in-differences", "statistical-power"],
   ["regression-discontinuity", "randomized-experiments"],
   ["regression-discontinuity", "difference-in-differences"],
   ["regression-discontinuity", "propensity-scores"],
