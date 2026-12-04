@@ -1,0 +1,276 @@
+---
+{"topic": "data-parallelism", "locale": "zh", "title": "数据并行：复制模型，拆分批量，平均梯度", "description": "数据并行让多个工作节点共同训练一个模型：每个节点持有完整副本，分到每个批量的一部分，然后平均梯度。本文介绍为什么它与大批量 SGD 完全等价、哪些实现失误会破坏这种等价、线性缩放规则与预热及其失效之处、PyTorch DDP 如何让通信与反向传播重叠，以及大批量对训练步数和泛化有什么影响。", "kind": "engineering", "level": "intermediate", "sources": ["goyal-large-minibatch-v1", "li-pytorch-ddp-2020-scoped-017", "keskar-large-batch-2017-scoped-017", "shallue-data-parallelism-2019-scoped-017"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">许多副本，一个模型</h2>
+
+数据并行让许多工作节点（比如多块 GPU）共同训练一个模型。每个节点持有模型的完整副本，并分到每个批量中不同的一部分。各节点把梯度求平均，于是每个副本走同样的一步，始终保持一致。
+
+想象四个人用同一份答案批改一摞试卷。每人批四分之一。最后他们把各自的统计汇总成一个结果。只要汇总得对，结果就和一个人批完全部试卷一样，只是更快。
+
+做对了，这就不是近似。只要每个样本的损失不依赖于其他样本，同步数据并行算出的更新，就与在合并后的批量上做普通的[小批量 SGD](/zh/wiki/minibatches/) 相同。两者只差舍入误差。PyTorch 的 DistributedDataParallel 模块（DDP）正是围绕这一保证设计的。[第3节][ddp]
+
+难点在后面。节点越多，合并后的批量就越大，而批量变大会改变训练的行为。本文介绍这种精确的等价、大批量下的学习率规则、PyTorch 如何降低通信开销，以及关于大批量与精度的已有认识。
+
+<h2 id="theory">先是精确等价，再是大批量问题</h2>
+
+本节先说明为什么平均梯度是精确的，以及什么会破坏这一点。然后讲批量变大时如何设置学习率、如何隐藏通信，以及大批量对训练有什么影响。
+
+### 为什么平均梯度是精确的
+
+大多数训练损失都是对样本的平均。把一个批量 $B$ 拆成互不相交的分片 $B_1,\dots,B_K$，每个节点一片，各有 $n_k$ 个样本。批量的梯度就是各分片梯度的加权平均。
+
+$$g(w)=\frac{1}{|B|}\sum_{x\in B}\nabla\ell(x,w)=\sum_{k=1}^{K}\frac{n_k}{|B|}\,g_k(w),\qquad g_k(w)=\frac{1}{n_k}\sum_{x\in B_k}\nabla\ell(x,w)$$
+
+用文字说：整个批量的梯度，等于各节点梯度 $g_k$ 按其样本份额加权后的平均。这是普通的代数，不是近似。
+
+分片大小相等时，权重都是 $1/K$，数据并行的一步如下。
+
+$$w_{t+1}=w_t-\eta\,\frac{1}{K}\sum_{k=1}^{K}g_k(w_t)\quad\text{(equal shards)}$$
+
+用文字说：每个节点算出自己的梯度，梯度求平均，每个副本减去同样大小为 $\eta$ 的一步，这恰好是在整个批量上做一步 [SGD](/zh/wiki/sgd/)。
+
+PyTorch 的 DDP 用两种方式让各副本保持一致。所有副本从相同的权重出发，由一个进程广播给其他进程。每次反向传播之后，所有副本得到相同的平均梯度。然后每个进程运行自己的优化器，最终都到达相同的状态。[第3节、第3.2.1节][ddp]
+
+求平均用的是全归约（all-reduce）：每个进程提供一个张量，张量相加，每个进程都拿到这个和。它是一种同步操作，因为要等所有进程都加入才能开始。[第2.3节][ddp] 全归约的工作原理是后续条目 `all-reduce` 的主题。
+
+另一种做法是在每个节点各自完成优化器更新后，对权重求平均。Li 等人解释了 DDP 为什么不这样做：参数平均并不等价于在全部数据上训练，对于带状态的优化器（比如[动量](/zh/wiki/momentum/)）尤其如此。它还迫使计算和通信分成互不重叠的阶段。[第2.2节][ddp]
+
+### 什么会破坏等价
+
+Goyal 等人列出了一些会悄悄改变训练的实现失误。[第3节][goyal]
+
+- <strong>归一化。</strong>全归约做的是求和。如果每个节点的损失是对自己的 $n$ 个样本求平均，求和后还要再除以 $K$，或者每个节点的损失改为除以总批量 $kn$。（附注3。）
+- <strong>缩放损失不等于缩放学习率。</strong>有权重衰减时，把损失乘以某个系数，与把学习率乘以这个系数并不相同。（附注1。）
+- <strong>动量修正。</strong>在把学习率并入动量缓冲区的常见写法中，学习率改变时必须重新缩放缓冲区。（附注2。）
+- <strong>洗牌。</strong>每个轮次只对数据做一次随机洗牌，再分给各个节点。（附注4。）
+
+[批量归一化](/zh/wiki/batch-normalization/)是一个特例。它在一个批量的样本上计算统计量，所以一个样本的损失依赖于其他样本。这样一来，每个节点的批量大小就成了被优化的损失的一部分。Goyal 等人在增加节点时保持每个节点32个样本，并在每个节点上单独计算这些统计量，从而让损失保持不变。[第2.3节、第5.1节][goyal]
+
+### 线性缩放规则
+
+有 $K$ 个节点、每个节点样本数固定时，全局批量变为原来的 $K$ 倍，每个轮次的步数则减少为原来的 $1/K$。问题是学习率该怎么设。Goyal 等人用了一条简单的规则。[第2.1节][goyal]
+
+<strong>线性缩放规则。</strong>小批量扩大为 $k$ 倍时，学习率也扩大为 $k$ 倍，其他超参数保持不变。
+
+他们的论证把 $k$ 个小步与一个大步作比较。从 $w_t$ 出发，使用 $k$ 个大小为 $n$ 的小批量 $B_j$。
+
+$$w_{t+k}=w_t-\frac{\eta}{n}\sum_{j=0}^{k-1}\sum_{x\in B_j}\nabla\ell(x,w_{t+j}),\qquad \hat w_{t+1}=w_t-\frac{\hat\eta}{kn}\sum_{j=0}^{k-1}\sum_{x\in B_j}\nabla\ell(x,w_t)$$
+
+用文字说：左边走 $k$ 个小步，每一步都用当前权重处的梯度。右边在全部 $kn$ 个样本上走一个大步，只用起点权重 $w_t$ 处的梯度。
+
+如果在这 $k$ 步里梯度几乎不变，那么取 $\hat\eta=k\eta$ 时两者一致。Goyal 等人强调，这个假设经常不成立。他们指出两种失效情形：最初几个轮次，网络变化很快；以及批量非常大时，超过某个界限精度会迅速下降。对于 ImageNet 上的 ResNet-50，这个界限约为8k张图像。[第2.1节][goyal]
+
+### 预热
+
+针对训练初期，他们使用预热：开始时用较低的学习率。对于很大的 $k$，先用恒定的低学习率训练五个轮次是不够的，因为学习率跳升时训练误差会陡增。渐进预热则让学习率线性上升。[第2.2节、第5.2节][goyal]
+
+$$\eta_t=\eta+(k\eta-\eta)\,\frac{t}{T_w}\quad(t<T_w),\qquad \eta_t=k\eta\quad(t\ge T_w)$$
+
+用文字说：从小批量的学习率 $\eta$ 开始，每一步加上固定的量，经过 $T_w$ 步达到 $k\eta$；Goyal 等人用的是五个轮次。
+
+用这套方法，批量为8192的 ResNet-50 在256块 GPU 上的 top-1 验证误差为23.74% ± 0.09。批量256的基线为23.60% ± 0.12，各自基于五次运行。训练用时一小时。不用预热时误差约高1.2个百分点。他们认为这很可能是训练误差约高2.1个百分点造成的，而不是泛化变差。[摘要、第5.2节、表1][goyal] 采用线性缩放和渐进预热时，误差从批量64到8k保持平稳，此后上升；超过64k时训练发散。[第5.3节、图1][goyal] 条目[学习率预热](/zh/wiki/warmup/)一般性地介绍了预热调度。
+
+### PyTorch DDP 中的分桶与重叠
+
+通信是数据并行的主要开销。Li 等人发现通信是训练延迟的最大来源，而且随模型规模增大。[第1节][ddp] DDP 用了三个技巧。
+
+<strong>分桶。</strong>全归约处理大张量比处理小张量高效得多。所以 DDP 把许多小梯度归入桶中，每个桶发起一次全归约。[第3.2.2节][ddp]
+
+<strong>重叠。</strong>如果用一次全归约发送所有梯度，就得等整个反向传播结束。桶的大小适中时，一个桶里的梯度一旦全部就绪，它的全归约就开始，而反向传播还在继续计算前面的层。[第3.2.2–3.2.3节][ddp] 桶按模型参数的逆序填充，这大致对应[反向传播](/zh/wiki/backpropagation/)产生梯度的顺序。所有进程必须使用相同的顺序，否则求和时会把不同的张量混在一起。[第3.2.3节][ddp]
+
+<strong>跳过同步。</strong>no_sync 模式让各节点在本地累积若干次迭代的梯度，只通信一次。DDP 也是这样支持[梯度累积](/zh/wiki/gradient-accumulation/)的。[第3.2.4节][ddp]
+
+桶的大小是关键的权衡。默认值为25 MB，Li 等人建议实际测量。[第4.2节][ddp] 在他们的16块 GPU 测试中，最佳大小取决于模型和通信库。ResNet-50 用 NCCL 时为10–25 MB，BERT 用 NCCL 时为50 MB，用 Gloo 时为5 MB。[第5.2节][ddp] 使用 NCCL 时，重叠让 ResNet-50 的迭代快了38.0%，BERT 快了35.2%。计算和通信耗时大致相当时，收益最大。[第5.1节][ddp]
+
+在大规模上，情况好坏参半。论文摘要报告说，配置得当时在256块 GPU 上能达到接近线性的可扩展性。而它自己在共享集群上的测量显示，使用 NCCL 时，256块 GPU 上 ResNet-50 每次迭代的耗时约为本地训练的两倍。作者称之为实际扩展倍数128。[摘要、第5.3节][ddp] 在256块 GPU 上每8次迭代才同步一次时，ResNet-50 的摊销速度使用 NCCL 时提高38%，使用 Gloo 时提高57%。对收敛的影响取决于具体配置。[第5.3节][ddp]
+
+### 大批量、步数与泛化
+
+大批量会损害精度吗？Keskar 等人在2017年报告了一种泛化差距。他们用 Adam 优化器，把批量256与占训练集10%的批量作比较。训练精度相近，测试精度却更低：在一个 CIFAR-10 网络上，分别为80.04%和77.26%。[第2.2节、表2][keskar] 他们给出数值证据，表明大批量倾向于停在尖锐极小值点，那里附近的损失上升很陡。小批量则会找到较平坦的极小值点。他们把差别归因于小批量梯度中的噪声，并说明这是证据而非证明。[摘要、第2节、第4节][keskar] 条目[损失曲面](/zh/wiki/loss-landscapes/)和[泛化](/zh/wiki/generalization/)更广泛地讨论了尖锐度。
+
+Shallue 等人在2019年做了一项更大的研究，涉及35个工作负载和168,160个训练好的模型。他们在每个批量大小下都重新调节学习率、学习率衰减调度和动量，并测量达到目标误差所需的步数。[摘要、第4节][shallue] 每个工作负载都呈现同样的三个区段。先是批量每翻一倍，步数减半（完美缩放）。接着是收益递减。最后，批量再大也不再减少步数（最大数据并行）。[第4.1节][shallue]
+
+各区段从哪里开始差别很大。完美缩放在批量 $2^4$ 到 $2^{13}$ 之间的某处结束，最有用的批量从约 $2^9$ 到 $2^{16}$ 不等。动量让完美缩放延伸到比普通 SGD 更大的批量。[第5节、第4.4节][shallue] 最佳学习率并不可靠地遵循线性或平方根缩放，有时甚至随批量增大而下降。他们建议每次改变批量大小时都重新调节所有优化器设置。[第4.7节、第5节][shallue]
+
+关于精度，他们没有发现更大的批量必然降低精度的证据。早先的许多分歧，来自只在一个批量大小下调参，以及在固定轮数下比较，而后者偏向小批量。在大批量下，标签平滑等额外的正则化可能更加重要。[摘要、第4.6节、第4.8节、第5节][shallue]
+
+<h2 id="implementation">在一个进程里模拟多个节点</h2>
+
+下面的程序在一个进程内、在合成的[逻辑回归](/zh/wiki/logistic-regression/)任务上模拟数据并行的工作节点。它检验等价性，尝试有无预热的线性缩放规则，比较 $k$ 个小步与一个大步，并运行一个分桶的玩具计时模型。所有数据和计时常数都是编造的。
+
+```python
+import numpy as np
+
+# Synthetic logistic-regression task; K workers are simulated in one process.
+rng = np.random.default_rng(0)
+n, d = 16384, 10
+X = rng.normal(size=(n, d)) * np.linspace(0.5, 3.0, d)
+w_true = rng.normal(size=d)
+y = (rng.random(n) < 1 / (1 + np.exp(-4 * X @ w_true))).astype(float)
+
+
+def loss(w):
+    z = X @ w
+    return np.mean(np.logaddexp(0, z) - y * z)
+
+
+def grad(w, idx):
+    z = X[idx] @ w
+    return X[idx].T @ (1 / (1 + np.exp(-z)) - y[idx]) / len(idx)
+
+
+print("1) Averaging worker gradients equals the full-batch gradient")
+w = rng.normal(size=d) * 0.1
+batch = np.arange(512)
+full = grad(w, batch)
+shards = np.split(batch, 4)
+avg = np.mean([grad(w, s) for s in shards], axis=0)
+print(f"equal shards, plain mean:   max |diff| = {np.abs(avg - full).max():.1e}")
+uneven = np.split(batch, [256, 384, 448])
+plain = np.mean([grad(w, s) for s in uneven], axis=0)
+weighted = sum(len(s) * grad(w, s) for s in uneven) / len(batch)
+print(f"uneven shards, plain mean:  max |diff| = {np.abs(plain - full).max():.1e}")
+print(f"uneven shards, size-weighted: max |diff| = {np.abs(weighted - full).max():.1e}")
+summed = np.sum([grad(w, s) for s in shards], axis=0)
+print(f"sum without dividing by K: ratio to full = "
+      f"{np.linalg.norm(summed) / np.linalg.norm(full):.2f}")
+
+w_dp, w_big = np.zeros(d), np.zeros(d)
+r = np.random.default_rng(1)
+for step in range(200):
+    idx = r.choice(n, 512, replace=False)
+    w_dp -= 0.5 * np.mean([grad(w_dp, s) for s in np.split(idx, 4)], axis=0)
+    w_big -= 0.5 * grad(w_big, idx)
+print(f"200 steps, 4 workers vs one big batch: max |w diff| = "
+      f"{np.abs(w_dp - w_big).max():.1e}")
+
+print("\n2) Linear scaling rule, with and without gradual warmup")
+
+
+def train(B, lr, base, warm_epochs, epochs=10, seed=1):
+    r = np.random.default_rng(seed)
+    w, t = np.zeros(d), 0
+    steps = n // B
+    W = warm_epochs * steps
+    for _ in range(epochs):
+        perm = r.permutation(n)
+        for s in range(steps):
+            cur = base + (lr - base) * t / W if t < W else lr
+            w -= cur * grad(w, perm[s * B:(s + 1) * B])
+            t += 1
+    return loss(w)
+
+
+eta, n0 = 0.05, 16
+print("   k  batch     lr   steps  loss(no warmup)  loss(2-epoch warmup)")
+for k in [1, 16, 64, 256, 512]:
+    B = n0 * k
+    a = train(B, eta * k, eta, 0)
+    b = train(B, eta * k, eta, 2)
+    print(f"{k:4d} {B:6d} {eta * k:6.2f} {10 * n // B:6d}"
+          f"     {a:.4f}           {b:.4f}")
+
+print("\n3) Why the rule is approximate: k small steps vs one big step")
+r = np.random.default_rng(3)
+k = 32
+for label, w0 in [("start (w = 0)", np.zeros(d)),
+                  ("late (trained)", None)]:
+    if w0 is None:
+        w0 = np.zeros(d)
+        for _ in range(3000):
+            w0 -= eta * grad(w0, r.choice(n, n0, replace=False))
+    idx = r.choice(n, n0 * k, replace=False)
+    w_small = w0.copy()
+    for j in range(k):
+        w_small -= eta * grad(w_small, idx[j * n0:(j + 1) * n0])
+    w_large = w0 - k * eta * grad(w0, idx)
+    rel = np.linalg.norm(w_large - w_small) / np.linalg.norm(w_small - w0)
+    print(f"{label:15s}: |big - small| / |small move| = {rel:.2f}")
+
+print("\n4) Gradient bucketing and overlap (toy DDP timing model, ms)")
+sizes = np.array([2.0, 0.5, 4.0, 0.25, 8.0, 0.5, 6.0, 1.0] * 6)
+compute = 0.8 * sizes
+ready = np.cumsum(compute[::-1])
+ALPHA, BETA = 3.0, 0.6
+
+
+def backward_latency(cap):
+    t_comm, size = 0.0, 0.0
+    for i, s in enumerate(sizes[::-1]):
+        size += s
+        last = i == len(sizes) - 1
+        if size >= cap or last:
+            start = max(ready[i], t_comm)
+            t_comm = start + ALPHA + BETA * size
+            size = 0.0
+    return max(ready[-1], t_comm)
+
+
+no_overlap = ready[-1] + ALPHA + BETA * sizes.sum()
+print(f"{len(sizes)} gradient tensors, {sizes.sum():.1f} MB, "
+      f"backward compute {ready[-1]:.1f}")
+print(f"one all-reduce after backward (no overlap): {no_overlap:.1f}")
+for cap in [0.0, 1.0, 5.0, 25.0, 100.0]:
+    print(f"bucket cap {cap:5.1f} MB: {backward_latency(cap):.1f}")
+```
+
+<strong>等价性。</strong>分片等长时，各分片梯度的简单平均与全批量梯度只差舍入误差（小于1e-15）。分片不等长（256、128、64、64个样本）时，简单平均明显出错，按分片大小加权就能修正。忘记把梯度之和除以 $K$，步长会大四倍。做完200步 SGD 后，四个模拟节点与单个进程仍然只差舍入误差。
+
+<strong>线性缩放。</strong>每次运行都训练10个轮次，基准是批量16、学习率0.05。批量和学习率一起放大时，直到 $k=256$，最终损失都保持在约0.07，步数却少了256倍（40步而不是10240步）。到 $k=512$，批量8192、只有20步时，规则失效：损失升到0.1008。
+
+<strong>预热在这个玩具里没有帮助。</strong>用两个轮次把学习率从0.05升到 $k\times0.05$，在 $k=16$、64、256 时损失反而略差，在 $k=512$ 时更差（0.1530，对比0.1008）。这是一个凸问题，没有 Goyal 等人用预热来应对的那种初期剧烈变化。它并不否定他们在深度网络上的发现。在这个玩具里，学习率或批量本身太大时，预热无法弥补。
+
+<strong>为什么这条规则是近似的。</strong>在同样的样本上，比较32个小步与一个学习率为32倍的大步。在起点（$w=0$），两个终点之间的距离是小步路径长度的1.30倍。训练之后，这个比值是0.24。初期梯度在32步之内变化很大，所以一个大步会落到很远的地方，这正是 Goyal 说的第一种失效情形。
+
+<strong>分桶。</strong>这个玩具计时模型是我们自己定的：每次全归约固定3.0毫秒，另加每 MB 0.6毫秒；反向计算每 MB 0.8毫秒。反向传播结束后才做一次全归约，完全无法重叠。每个张量单独发送反而更差，因为每条消息都要付一份固定延迟。一个100 MB 的桶也几乎无法重叠。中等大小的桶最好。这里25 MB 最好是由编造的常数决定的，不能作为 PyTorch 默认值的证据。
+
+<h2 id="limitations">数据并行在哪里不再有用</h2>
+
+本节汇总这种方法及其证据的局限。
+
+<strong>每个节点都要装下整个模型。</strong>数据并行把参数、梯度和优化器状态复制到每个节点上。一块设备装不下的模型，需要 `distributed-training` 中介绍的其他并行轴，或者后续条目 `zero-optimization` 和 `fsdp` 中的分片方法。
+
+<strong>通信的相对比重会增长。</strong>节点增多时，每个节点算得更少，却仍要交换一整套梯度。Li 等人发现，随着任务扩展，单次迭代会变慢。[第5.3节][ddp]
+
+<strong>批量不能无限增大。</strong>每个工作负载都有一个最大的有用批量，超过它，再加节点也不能减少步数。[第4.1节、第5节][shallue] Goyal 的 ImageNet 方法在约8k以内有效。[第5.3节][goyal]
+
+<strong>学习率规则只是启发式。</strong>Goyal 的线性缩放规则配合预热在他们的设置中有效，但 Shallue 等人没有找到在所有工作负载和批量大小上都成立的规则。[第4.7节][shallue] 他们的提醒是双向的：任何只在一个批量大小下调参、在其他批量下套用启发式的研究，都会偏向调过参的那个批量。[第5节][shallue]
+
+<strong>泛化方面的证据取决于条件。</strong>正如 Shallue 等人指出的，Keskar 等人在两种批量下使用同一个 Adam 学习率。[第3.2.1节][shallue] Keskar 尝试的补救办法缩小了差距，但按他们的解读并没有消除问题。[第2.2节、第4节][keskar] Goyal 发现主要问题是优化而不是泛化，“至少在 ImageNet 上”如此。[第1节][goyal] Shallue 的调和依赖于大量调参，以及计算预算的定义方式。[第5节][shallue]
+
+<strong>批量归一化等跨样本的层。</strong>精确等价假设每个样本的损失与其他样本无关。批量归一化打破了这一点，所以每个节点的批量大小成了模型的一部分。[第2.3节][goyal]
+
+<strong>模拟只是玩具。</strong>它只用一个凸模型、编造的计时常数，以及在一个进程里步调一致的节点。它展示的是机制，而不是真实网络或集群的表现。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖 DDP 为什么平均梯度、一道不等长分片的手算题、一个线性缩放的反例、一个扩展方案和一次证据判断。
+
+1. DDP 为什么平均梯度，而不是在每个节点更新之后平均参数？
+   <strong>答案：</strong>相同的初始权重、相同的平均梯度和相同的优化器，让每个副本与在整个批量上做单进程训练完全一致。参数平均并不等价，对动量这类带状态的优化器尤其如此，因为每个节点的优化器状态会逐渐偏离。它还把计算和通信分成无法重叠的阶段（Li 等人，第2.2节）。
+2. 四个节点的分片分别有256、128、64、64个样本，它们的平均梯度（标量）为0.8、0.2、−0.4、1.0。全批量梯度是多少？简单平均又是多少？
+   <strong>答案：</strong>加权：$(0.8\cdot256+0.2\cdot128-0.4\cdot64+1.0\cdot64)/512=268.8/512=0.525$。简单平均：$(0.8+0.2-0.4+1.0)/4=0.4$，错了0.125。应按分片大小加权，或者让分片等长。
+3. Goyal 的基线用批量256、学习率0.1。按线性缩放规则，批量65536应使用25.6。你预期它能达到基线的精度吗？
+   <strong>答案：</strong>不能。在 Goyal 的实验中，即使用了预热，批量超过8k后误差也开始上升。64k（65536）正处在边缘：它还能训练，但误差明显更高；再往上，按线性缩放训练会发散。这条规则假设梯度在 $k$ 个小步内变化不大，$k$ 非常大时这一假设不成立。在玩具中，$k=512$ 无论有无预热也都失效了。
+4. 你把一个任务从8块 GPU 迁移到64块，每块 GPU 仍是32个样本。你要改什么？
+   <strong>答案：</strong>全局批量从256变为2048，所以 $k=8$。先把学习率乘以8，并在最初几个轮次做渐进预热。批量归一化的统计量仍在每个节点的32个样本上计算，按总批量归一化，使用同一次洗牌。尽早把训练曲线与8块 GPU 的运行作比较，并准备重新调节学习率和动量，因为 Shallue 等人发现线性缩放总体上并不可靠。
+5. 一个团队发现，在轮数相同、学习率只在256下调过的情况下，批量8192的测试精度比256低2个百分点。这能说明大批量泛化更差吗？
+   <strong>答案：</strong>单凭这一点不能。只在一个批量大小下调参，以及在固定轮数下比较，都会偏向小批量（Shallue 第5节）。应在8192下重新调节学习率、动量、预热和调度；在相同步数或收敛时比较；并尝试标签平滑等正则化。Goyal 在优化问题解决后，在 ImageNet 上用8k批量达到了小批量的精度。Keskar 的尖锐极小值证据来自两种批量使用同一 Adam 学习率的运行（Shallue 第3.2.1节）。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节回顾数据并行如何成为扩展训练的默认方式，并指出下一步可以读什么。
+
+数据并行由来已久。DistBelief（2012年）等早期系统通过参数服务器异步运行许多模型副本；姊妹条目 `distributed-training` 介绍了这一设计及其来源。随着 GPU 集群和快速全归约库的普及，同步数据并行成了常见选择。Shallue 等人的研究只考虑同步 SGD，理由是它更流行，并且相对异步 SGD 有优势。[第1.1节][shallue]
+
+Goyal 等人在2017年证明，用线性缩放和渐进预热，可以在256块 GPU 上以批量8192用一小时在 ImageNet 上训练完 ResNet-50。他们报告从8块到256块 GPU 的扩展效率约为90%。[摘要][goyal] 同一年，Keskar 等人提出了对泛化差距的担忧。[摘要][keskar]
+
+PyTorch 在1.1版中发布了分桶和重叠。到2020年年中，在一段抽样期间内，Facebook 生产环境中超过60%的 GPU 时间用在 DDP 上。[第1节][ddp] Shallue 等人2019年的研究则细致地从实验上说明了更大的批量能换来多少步数。[摘要][shallue]
+
+下一步：[小批量](/zh/wiki/minibatches/)、[SGD](/zh/wiki/sgd/) 和[学习率调度](/zh/wiki/learning-rate-schedules/)解释每个节点在运行什么。[学习率预热](/zh/wiki/warmup/)和[梯度累积](/zh/wiki/gradient-accumulation/)是最相关的已发表条目。[SAM 优化](/zh/wiki/sam-optimization/)是一种追求更平坦极小值的方法。[超参数搜索](/zh/wiki/hyperparameter-search/)涵盖了 Shallue 建议的重新调参。后续条目将介绍 `distributed-training`、`all-reduce`、`zero-optimization` 和 `fsdp`。
+
+[goyal]: https://arxiv.org/pdf/1706.02677v1
+[ddp]: https://arxiv.org/pdf/2006.15704v1
+[keskar]: https://arxiv.org/pdf/1609.04836v2
+[shallue]: https://arxiv.org/pdf/1811.03600v3

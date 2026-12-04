@@ -1,0 +1,275 @@
+---
+{"topic": "data-parallelism", "locale": "en", "title": "Data parallelism: copy the model, split the batch, average the gradients", "description": "Data parallelism trains one model on many workers by giving each a full copy and a slice of every batch, then averaging gradients. Learn why it equals large-batch SGD exactly, which implementation slips break that, the linear scaling rule and warmup and where they fail, how PyTorch DDP overlaps communication with backpropagation, and what large batches do to steps and generalization.", "kind": "engineering", "level": "intermediate", "sources": ["goyal-large-minibatch-v1", "li-pytorch-ddp-2020-scoped-017", "keskar-large-batch-2017-scoped-017", "shallue-data-parallelism-2019-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style edits were applied in batch 017 (gemini-edits-017.json is empty); I did the D012 readability pass on the opening section and the first paragraphs of the other sections myself, in both languages. Research and prose came from the same writer subagent, so I checked facts.md claims against the sources themselves. I ran example.py with the pinned interpreter (numpy 1.26.4) as OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1: output byte-identical to example.stdout.txt; the python blocks in en.mdx and zh.mdx are byte-identical to example.py; the four display equations match across languages; both files compile with scripts/check-draft-mdx.mjs and pass scripts/check-draft-prose.mjs. I re-derived exercise 2 (268.8/512 = 0.525 vs plain mean 0.4), exercise 3 (0.1·65536/256 = 25.6) and exercise 4 (256 → 2048, k = 8). Because Goyal et al.'s equations (3)–(4) are garbled in text extraction, I rendered p. 3 of arXiv:1706.02677v1 as an image: the article's display equation matches (3)–(4) as printed (sum over j < k, factors 1/n and 1/(kn)); the v1 text twice prints 'η̂ = kn' after (4), a misprint for η̂ = kη, which the next paragraph and §2.2 use and which the article uses. I downloaded and re-read with pdftotext: Goyal §1, §2.1–2.3, §3 Remarks 1–4, §4, §5.1–5.3 incl. Table 1 and the Figure 1 text; Li et al. arXiv:2006.15704v1 abstract, §1, §2.2–2.3, §3–3.2.4, §4.2, §5.1–5.3 (near-linear scalability in the abstract and the 256-GPU 'real scaling factor 256 × 50% = 128' in §5.3 are both stated); Keskar et al. arXiv:1609.04836v2 abstract, §2.1–2.2 incl. Tables 1–2, §4; Shallue et al. arXiv:1811.03600v3 abstract, §1.1–1.2, §3.2.1, §4 intro, §4.4, §4.6, §4.7 and §5. I did not check: figures beyond captions and one rendered page, appendices, the parts of each source listed as not read in sourceChecks, and the browser rendering of the final site. This is an AI check, not a human or expert review.", "reviewRecord": "data-parallelism"}
+---
+<h2 id="intuition">Many copies, one model</h2>
+
+Data parallelism trains one model on many workers, such as GPUs. Every worker holds a full copy of the model and gets a different slice of each batch. The workers average their gradients, so every copy takes the same step and stays identical.
+
+Picture four people grading one pile of exams with the same answer key. Each grades a quarter of the pile. At the end they pool their tallies into one result. The result is the same as if one person had graded everything, only faster, as long as they pool correctly.
+
+Done right, this is not an approximation. When each example's loss does not depend on the other examples, synchronous data parallelism computes the same update as ordinary [mini-batch SGD](/en/wiki/minibatches/) on the combined batch, up to rounding. PyTorch's DistributedDataParallel module (DDP) is built around that guarantee. [§3][ddp]
+
+The hard part comes next. More workers mean a bigger combined batch, and a bigger batch changes how training behaves. This article covers the exact equivalence, the learning-rate rule for large batches, how PyTorch makes the communication cheap, and what is known about large batches and accuracy.
+
+<h2 id="theory">Exact equivalence, then the large-batch question</h2>
+
+This section first shows why averaging gradients is exact and what can break it. It then covers the learning rate for a larger batch, how communication is hidden, and what large batches do to training.
+
+### Why averaging gradients is exact
+
+Most training losses are averages over examples. Split a batch $B$ into disjoint shards $B_1,\dots,B_K$, one per worker, with $n_k$ examples each. The batch gradient is a weighted average of the shard gradients.
+
+$$g(w)=\frac{1}{|B|}\sum_{x\in B}\nabla\ell(x,w)=\sum_{k=1}^{K}\frac{n_k}{|B|}\,g_k(w),\qquad g_k(w)=\frac{1}{n_k}\sum_{x\in B_k}\nabla\ell(x,w)$$
+
+In words: the gradient of the whole batch equals the average of each worker's gradient $g_k$, weighted by its share of the examples. This is ordinary algebra, not an approximation.
+
+When the shards are equal, the weights are all $1/K$, and one data-parallel step is the following.
+
+$$w_{t+1}=w_t-\eta\,\frac{1}{K}\sum_{k=1}^{K}g_k(w_t)\quad\text{(equal shards)}$$
+
+In words: each worker computes its gradient, and the gradients are averaged. Every copy then subtracts the same step of size $\eta$, which is exactly an [SGD](/en/wiki/sgd/) step on the whole batch.
+
+PyTorch's DDP keeps the copies identical in two ways. All replicas start from the same weights, which one process broadcasts to the others. After every backward pass all replicas receive the same averaged gradients. Each process then runs its own optimizer, and they all reach the same state. [§3, §3.2.1][ddp]
+
+The averaging uses all-reduce: every process contributes a tensor, the tensors are summed, and every process gets the sum. It is a synchronized operation, because it cannot start until every process has joined. [§2.3][ddp] How all-reduce works is the subject of the later article `all-reduce`.
+
+An alternative is to average the weights after each worker's own optimizer step. Li and colleagues explain why DDP does not: parameter averaging is not equivalent to training on all the data, especially with optimizers that keep state such as [momentum](/en/wiki/momentum/). It also forces computation and communication into separate phases. [§2.2][ddp]
+
+### What breaks the equivalence
+
+Goyal and colleagues list implementation slips that silently change the training. [§3][goyal]
+
+- <strong>Normalization.</strong> All-reduce sums. If each worker averages its loss over its own $n$ examples, the sum must still be divided by $K$. Alternatively, normalize each worker's loss by the total batch $kn$. (Remark 3.)
+- <strong>Loss scaling is not learning-rate scaling.</strong> With weight decay, multiplying the loss by a factor is not the same as multiplying the learning rate. (Remark 1.)
+- <strong>Momentum correction.</strong> In the common variant that folds the learning rate into the momentum buffer, the buffer must be rescaled when the learning rate changes. (Remark 2.)
+- <strong>Shuffling.</strong> Use one random shuffle of the data per epoch and split it among the workers. (Remark 4.)
+
+[Batch normalization](/en/wiki/batch-normalization/) is a special case. It computes statistics over the examples in a batch, so one example's loss depends on the others. The per-worker batch size then becomes part of the loss being optimized. Goyal and colleagues keep 32 examples per worker as workers are added, and compute these statistics on each worker separately, so the loss stays the same. [§2.3, §5.1][goyal]
+
+### The linear scaling rule
+
+With $K$ workers and a fixed number of examples per worker, the global batch is $K$ times larger. Each epoch then has $K$ times fewer steps. The question is how to set the learning rate. Goyal and colleagues use a simple rule. [§2.1][goyal]
+
+<strong>Linear scaling rule.</strong> If the minibatch grows $k$-fold, grow the learning rate $k$-fold too, and leave the other hyperparameters unchanged.
+
+Their argument compares $k$ small steps with one large step. Start at $w_t$ and use $k$ minibatches $B_j$ of size $n$.
+
+$$w_{t+k}=w_t-\frac{\eta}{n}\sum_{j=0}^{k-1}\sum_{x\in B_j}\nabla\ell(x,w_{t+j}),\qquad \hat w_{t+1}=w_t-\frac{\hat\eta}{kn}\sum_{j=0}^{k-1}\sum_{x\in B_j}\nabla\ell(x,w_t)$$
+
+In words: the left side takes $k$ small steps, each using the gradient at the current weights. The right side takes one big step on all $kn$ examples, using only the gradients at the starting weights $w_t$.
+
+If the gradients barely change over those $k$ steps, the two agree when $\hat\eta=k\eta$. Goyal and colleagues stress that this assumption often fails. They name two failure cases: the first epochs, when the network changes rapidly, and very large batches, beyond which accuracy falls fast. For ResNet-50 on ImageNet that limit was about 8k images. [§2.1][goyal]
+
+### Warmup
+
+For the early phase they use warmup: a lower learning rate at the start. A constant low rate for five epochs was not enough for large $k$, because the training error spiked when the rate jumped up. Gradual warmup ramps the rate linearly instead. [§2.2, §5.2][goyal]
+
+$$\eta_t=\eta+(k\eta-\eta)\,\frac{t}{T_w}\quad(t<T_w),\qquad \eta_t=k\eta\quad(t\ge T_w)$$
+
+In words: start at the small-batch rate $\eta$ and add a fixed amount every step, reaching $k\eta$ after $T_w$ steps; Goyal and colleagues used five epochs.
+
+With this recipe, ResNet-50 with a batch of 8192 on 256 GPUs reached 23.74% ± 0.09 top-1 validation error. The batch-256 baseline reached 23.60% ± 0.12, over five runs each. Training took one hour. Without warmup the error was about 1.2 points higher. They judge this likely caused by roughly 2.1 points higher training error, rather than by worse generalization. [Abstract, §5.2, Table 1][goyal] With linear scaling and gradual warmup, the error stayed flat from batch 64 to 8k and rose beyond; past 64k training diverged. [§5.3, Fig. 1][goyal] The article [warmup](/en/wiki/warmup/) covers warmup schedules in general.
+
+### Bucketing and overlap in PyTorch DDP
+
+Communication is the main cost of data parallelism. Li and colleagues found it to be the dominant contributor to training latency, growing with model size. [§1][ddp] DDP uses three tricks.
+
+<strong>Bucketing.</strong> All-reduce is much more efficient on large tensors than on small ones. So DDP groups many small gradients into buckets and launches one all-reduce per bucket. [§3.2.2][ddp]
+
+<strong>Overlap.</strong> Sending all gradients in one all-reduce would mean waiting until the whole backward pass is done. With moderate buckets, a bucket's all-reduce starts as soon as all its gradients are ready, while backpropagation continues on earlier layers. [§3.2.2–3.2.3][ddp] Buckets are filled in the reverse order of the model's parameters, which roughly matches the order in which [backpropagation](/en/wiki/backpropagation/) produces gradients. All processes must use the same order, or the sums would mix up different tensors. [§3.2.3][ddp]
+
+<strong>Skipping synchronization.</strong> A no_sync mode lets workers accumulate gradients locally for several iterations and communicate only once. This is also how DDP supports [gradient accumulation](/en/wiki/gradient-accumulation/). [§3.2.4][ddp]
+
+Bucket size is the key trade-off. The default is 25 MB, and Li and colleagues advise measuring it. [§4.2][ddp] In their 16-GPU tests the best size depended on the model and the communication library. It was 10–25 MB for ResNet-50 with NCCL, 50 MB for BERT with NCCL, and 5 MB with Gloo. [§5.2][ddp] Overlap sped up iterations by 38.0% for ResNet-50 and 35.2% for BERT with NCCL. The gain is largest when computing and communicating take about the same time. [§5.1][ddp]
+
+At scale the picture is mixed. The paper's abstract reports near-linear scalability on 256 GPUs when configured well. Yet its own measurements on a shared cluster show each ResNet-50 iteration on 256 GPUs with NCCL taking about twice as long as in local training. The authors describe this as a real scaling factor of 128. [Abstract, §5.3][ddp] Synchronizing only every 8 iterations gave ResNet-50 amortized speedups of 38% with NCCL and 57% with Gloo on 256 GPUs; the effect on convergence depends on the setup. [§5.3][ddp]
+
+### Large batches, steps and generalization
+
+Do large batches hurt accuracy? Keskar and colleagues reported a generalization gap in 2017. With the Adam optimizer, they compared batches of 256 with batches of 10% of the training set. Training accuracy was similar, but test accuracy was lower: for one CIFAR-10 network, 77.26% against 80.04%. [§2.2, Table 2][keskar] They give numerical evidence that large batches tend to settle in sharp minima, where the loss rises steeply nearby. Small batches find flatter ones, which they credit to the noise in small-batch gradients. They present this as evidence, not proof. [Abstract, §2, §4][keskar] The articles [loss landscapes](/en/wiki/loss-landscapes/) and [generalization](/en/wiki/generalization/) discuss sharpness more broadly.
+
+Shallue and colleagues ran a larger study in 2019, with 35 workloads and 168,160 trained models. They re-tuned the learning rate, its decay schedule and the momentum at every batch size. They measured how many steps it took to reach a goal error. [Abstract, §4][shallue] Every workload showed the same three regimes. First, doubling the batch halved the steps (perfect scaling). Then came diminishing returns. Finally, larger batches no longer reduced the steps (maximal data parallelism). [§4.1][shallue]
+
+Where the regimes start varies a lot. Perfect scaling ended anywhere from batch $2^4$ to $2^{13}$, and the most useful batch ranged from about $2^9$ to $2^{16}$. Momentum pushed perfect scaling to larger batches than plain SGD. [§5, §4.4][shallue] The best learning rate did not follow linear or square-root scaling reliably, and sometimes fell as the batch grew. They recommend re-tuning all optimizer settings whenever the batch size changes. [§4.7, §5][shallue]
+
+On accuracy they found no evidence that larger batches must degrade it. Much of the earlier disagreement came from tuning at one batch size only, and from comparing at a fixed number of epochs, which favours small batches. Extra regularization such as label smoothing can matter more at large batches. [Abstract, §4.6, §4.8, §5][shallue]
+
+<h2 id="implementation">Simulating workers in one process</h2>
+
+This program simulates data-parallel workers inside one process on a synthetic [logistic regression](/en/wiki/logistic-regression/) task. It checks the equivalence, tries the linear scaling rule with and without warmup, compares $k$ small steps with one large step, and runs a toy timing model of bucketing. All data and timing constants are invented.
+
+```python
+import numpy as np
+
+# Synthetic logistic-regression task; K workers are simulated in one process.
+rng = np.random.default_rng(0)
+n, d = 16384, 10
+X = rng.normal(size=(n, d)) * np.linspace(0.5, 3.0, d)
+w_true = rng.normal(size=d)
+y = (rng.random(n) < 1 / (1 + np.exp(-4 * X @ w_true))).astype(float)
+
+
+def loss(w):
+    z = X @ w
+    return np.mean(np.logaddexp(0, z) - y * z)
+
+
+def grad(w, idx):
+    z = X[idx] @ w
+    return X[idx].T @ (1 / (1 + np.exp(-z)) - y[idx]) / len(idx)
+
+
+print("1) Averaging worker gradients equals the full-batch gradient")
+w = rng.normal(size=d) * 0.1
+batch = np.arange(512)
+full = grad(w, batch)
+shards = np.split(batch, 4)
+avg = np.mean([grad(w, s) for s in shards], axis=0)
+print(f"equal shards, plain mean:   max |diff| = {np.abs(avg - full).max():.1e}")
+uneven = np.split(batch, [256, 384, 448])
+plain = np.mean([grad(w, s) for s in uneven], axis=0)
+weighted = sum(len(s) * grad(w, s) for s in uneven) / len(batch)
+print(f"uneven shards, plain mean:  max |diff| = {np.abs(plain - full).max():.1e}")
+print(f"uneven shards, size-weighted: max |diff| = {np.abs(weighted - full).max():.1e}")
+summed = np.sum([grad(w, s) for s in shards], axis=0)
+print(f"sum without dividing by K: ratio to full = "
+      f"{np.linalg.norm(summed) / np.linalg.norm(full):.2f}")
+
+w_dp, w_big = np.zeros(d), np.zeros(d)
+r = np.random.default_rng(1)
+for step in range(200):
+    idx = r.choice(n, 512, replace=False)
+    w_dp -= 0.5 * np.mean([grad(w_dp, s) for s in np.split(idx, 4)], axis=0)
+    w_big -= 0.5 * grad(w_big, idx)
+print(f"200 steps, 4 workers vs one big batch: max |w diff| = "
+      f"{np.abs(w_dp - w_big).max():.1e}")
+
+print("\n2) Linear scaling rule, with and without gradual warmup")
+
+
+def train(B, lr, base, warm_epochs, epochs=10, seed=1):
+    r = np.random.default_rng(seed)
+    w, t = np.zeros(d), 0
+    steps = n // B
+    W = warm_epochs * steps
+    for _ in range(epochs):
+        perm = r.permutation(n)
+        for s in range(steps):
+            cur = base + (lr - base) * t / W if t < W else lr
+            w -= cur * grad(w, perm[s * B:(s + 1) * B])
+            t += 1
+    return loss(w)
+
+
+eta, n0 = 0.05, 16
+print("   k  batch     lr   steps  loss(no warmup)  loss(2-epoch warmup)")
+for k in [1, 16, 64, 256, 512]:
+    B = n0 * k
+    a = train(B, eta * k, eta, 0)
+    b = train(B, eta * k, eta, 2)
+    print(f"{k:4d} {B:6d} {eta * k:6.2f} {10 * n // B:6d}"
+          f"     {a:.4f}           {b:.4f}")
+
+print("\n3) Why the rule is approximate: k small steps vs one big step")
+r = np.random.default_rng(3)
+k = 32
+for label, w0 in [("start (w = 0)", np.zeros(d)),
+                  ("late (trained)", None)]:
+    if w0 is None:
+        w0 = np.zeros(d)
+        for _ in range(3000):
+            w0 -= eta * grad(w0, r.choice(n, n0, replace=False))
+    idx = r.choice(n, n0 * k, replace=False)
+    w_small = w0.copy()
+    for j in range(k):
+        w_small -= eta * grad(w_small, idx[j * n0:(j + 1) * n0])
+    w_large = w0 - k * eta * grad(w0, idx)
+    rel = np.linalg.norm(w_large - w_small) / np.linalg.norm(w_small - w0)
+    print(f"{label:15s}: |big - small| / |small move| = {rel:.2f}")
+
+print("\n4) Gradient bucketing and overlap (toy DDP timing model, ms)")
+sizes = np.array([2.0, 0.5, 4.0, 0.25, 8.0, 0.5, 6.0, 1.0] * 6)
+compute = 0.8 * sizes
+ready = np.cumsum(compute[::-1])
+ALPHA, BETA = 3.0, 0.6
+
+
+def backward_latency(cap):
+    t_comm, size = 0.0, 0.0
+    for i, s in enumerate(sizes[::-1]):
+        size += s
+        last = i == len(sizes) - 1
+        if size >= cap or last:
+            start = max(ready[i], t_comm)
+            t_comm = start + ALPHA + BETA * size
+            size = 0.0
+    return max(ready[-1], t_comm)
+
+
+no_overlap = ready[-1] + ALPHA + BETA * sizes.sum()
+print(f"{len(sizes)} gradient tensors, {sizes.sum():.1f} MB, "
+      f"backward compute {ready[-1]:.1f}")
+print(f"one all-reduce after backward (no overlap): {no_overlap:.1f}")
+for cap in [0.0, 1.0, 5.0, 25.0, 100.0]:
+    print(f"bucket cap {cap:5.1f} MB: {backward_latency(cap):.1f}")
+```
+
+<strong>Equivalence.</strong> With equal shards, the plain mean of the shard gradients matches the full-batch gradient up to rounding error (below 1e-15). With uneven shards of 256, 128, 64 and 64 examples, the plain mean is visibly wrong, and weighting by shard size fixes it. Forgetting to divide the summed gradients by $K$ makes the step four times too large. After 200 SGD steps, four simulated workers and one process still agree to rounding error.
+
+<strong>Linear scaling.</strong> Every run trains for 10 epochs, starting from batch 16 and learning rate 0.05. Scaling the batch and rate together keeps the final loss at about 0.07 up to $k=256$, with 256 times fewer steps (40 instead of 10240). At $k=512$, with batch 8192 and only 20 steps, it breaks: the loss rises to 0.1008.
+
+<strong>Warmup did not help in this toy.</strong> A two-epoch ramp from 0.05 to $k\times0.05$ gave slightly worse losses for $k=16$, 64 and 256, and made $k=512$ worse (0.1530 against 0.1008). This is a convex problem without the fast early changes that Goyal and colleagues use warmup for. It says nothing against their finding for deep networks. In this toy, warmup could not fix a learning rate or batch that was simply too large.
+
+<strong>Why the rule is approximate.</strong> Compare 32 small steps with one step of 32 times the rate on the same examples. At the start ($w=0$) the gap between the two endpoints is 1.30 times the length of the small-step path. After training it is 0.24. Early on the gradient changes a lot within 32 steps, so the single big step lands far away, which is Goyal's first failure case.
+
+<strong>Bucketing.</strong> The toy timing model is ours: a fixed 3.0 ms per all-reduce plus 0.6 ms per MB, with 0.8 ms of backward compute per MB. One all-reduce after the backward pass cannot overlap at all. Sending each tensor alone is even worse, because every message pays the fixed latency. One 100 MB bucket can barely overlap either. Mid-sized buckets win. That 25 MB is best here follows from the invented constants; it is not evidence for PyTorch's default.
+
+<h2 id="limitations">Where data parallelism stops helping</h2>
+
+This section collects the limits of the method and of the evidence.
+
+<strong>Every worker holds the whole model.</strong> Data parallelism copies the parameters, gradients and optimizer state onto every worker. Models that do not fit on one device need the other axes in `distributed-training`, or sharding as in the later articles `zero-optimization` and `fsdp`.
+
+<strong>Communication grows in relative terms.</strong> As workers are added, each one computes less but still exchanges a full set of gradients. Li and colleagues found that individual iterations slow down as the job scales out. [§5.3][ddp]
+
+<strong>The batch cannot grow forever.</strong> Each workload has a largest useful batch, after which more workers no longer save steps. [§4.1, §5][shallue] Goyal's ImageNet recipe held to about 8k. [§5.3][goyal]
+
+<strong>The learning-rate rule is a heuristic.</strong> Goyal's linear scaling rule worked for their setting with warmup, but Shallue and colleagues found no rule that held across all workloads and batch sizes. [§4.7][shallue] Their warning cuts both ways: any study that tunes at one batch size and uses a heuristic elsewhere favours the tuned batch size. [§5][shallue]
+
+<strong>The generalization evidence depends on conditions.</strong> Keskar and colleagues used the same Adam learning rate for both batch sizes, as Shallue and colleagues point out. [§3.2.1][shallue] The remedies Keskar tried narrowed the gap but, in their reading, did not remove the problem. [§2.2, §4][keskar] Goyal found optimization, not generalization, to be the main issue, "at least on ImageNet". [§1][goyal] Shallue's reconciliation rests on extensive tuning and on how compute budgets are defined. [§5][shallue]
+
+<strong>Batch normalization and other cross-example layers.</strong> Exact equivalence assumes each example's loss is independent of the others. Batch normalization breaks that, so per-worker batch size becomes part of the model. [§2.3][goyal]
+
+<strong>The simulation is a toy.</strong> It uses one convex model, invented timing constants and workers that run in lockstep in one process. It shows mechanisms, not the behaviour of real networks or clusters.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover why DDP averages gradients, a hand calculation with uneven shards, a counterexample to linear scaling, a scaling plan and an evidence judgment.
+
+1. Why does DDP average gradients instead of averaging parameters after each worker's step?
+   <strong>Answer:</strong> Identical starting weights, identical averaged gradients and identical optimizers keep every copy exactly equal to single-process training on the whole batch. Parameter averaging is not equivalent, especially with stateful optimizers such as momentum, because each worker's optimizer state drifts. It also separates computation and communication into phases that cannot overlap (Li and colleagues, §2.2).
+2. Four workers hold shards of 256, 128, 64 and 64 examples. Their mean gradients (scalars) are 0.8, 0.2, −0.4 and 1.0. What is the full-batch gradient, and what does a plain mean give?
+   <strong>Answer:</strong> Weighted: $(0.8\cdot256+0.2\cdot128-0.4\cdot64+1.0\cdot64)/512=268.8/512=0.525$. Plain mean: $(0.8+0.2-0.4+1.0)/4=0.4$, which is wrong by 0.125. Weight by shard size, or make the shards equal.
+3. Goyal's baseline uses batch 256 and learning rate 0.1. By the linear scaling rule, batch 65536 would use 25.6. Should you expect it to match the baseline?
+   <strong>Answer:</strong> No. In Goyal's experiments, even with warmup, the error began to rise beyond 8k. Batch 64k (65536) was the edge: it still trained, with clearly higher error, and beyond it training diverged under linear scaling. The rule assumes gradients change little over $k$ small steps, which fails for very large $k$. In the toy, $k=512$ also broke, with or without warmup.
+4. You move a job from 8 to 64 GPUs, keeping 32 examples per GPU. What do you change?
+   <strong>Answer:</strong> The global batch grows from 256 to 2048, so $k=8$. Start with eight times the learning rate and a gradual warmup over the first few epochs. Keep batch-normalization statistics per worker at 32 examples, normalize by the total batch, and use one shared shuffle. Compare the training curve with the 8-GPU run early on, and be ready to re-tune the learning rate and momentum, since Shallue and colleagues found linear scaling unreliable in general.
+5. A team finds 2 points lower test accuracy at batch 8192 than at 256, with the same number of epochs and a learning rate tuned only at 256. Does this show that large batches generalize worse?
+   <strong>Answer:</strong> Not by itself. Tuning at one batch size and comparing at a fixed number of epochs both favour the small batch (Shallue §5). Re-tune at 8192, including learning rate, momentum, warmup and schedule; compare at matched steps or at convergence; and try regularization such as label smoothing. Goyal matched small-batch accuracy at 8k on ImageNet once the optimization was fixed. Keskar's sharp-minima evidence comes from runs that kept the same Adam learning rate for both batch sizes (Shallue §3.2.1).
+
+<h2 id="research">History and further reading</h2>
+
+This section traces how data parallelism became the default way to scale training, and where to read next.
+
+Data parallelism is old. Earlier systems such as DistBelief (2012) ran many model replicas asynchronously through a parameter server; the sibling article `distributed-training` covers that design and its sources. As GPU clusters and fast all-reduce libraries spread, synchronous data parallelism became the common choice. Shallue and colleagues restrict their study to synchronous SGD because of its popularity and advantages over asynchronous SGD. [§1.1][shallue]
+
+Goyal and colleagues showed in 2017 that a ResNet-50 could be trained on ImageNet in one hour with batch 8192 on 256 GPUs, using linear scaling and gradual warmup. They report about 90% scaling efficiency from 8 to 256 GPUs. [Abstract][goyal] The same year Keskar and colleagues raised the generalization-gap concern. [Abstract][keskar]
+
+PyTorch released bucketing and overlap in version 1.1. By mid-2020 more than 60% of Facebook's production GPU hours in a sampled period went to DDP. [§1][ddp] Shallue and colleagues' 2019 study then gave a careful empirical account of what larger batches buy in steps. [Abstract][shallue]
+
+Next steps: [mini-batches](/en/wiki/minibatches/), [SGD](/en/wiki/sgd/) and [learning-rate schedules](/en/wiki/learning-rate-schedules/) explain what each worker runs. [Warmup](/en/wiki/warmup/) and [gradient accumulation](/en/wiki/gradient-accumulation/) are the closest published companions. [SAM optimization](/en/wiki/sam-optimization/) is one method aimed at flatter minima. [Hyperparameter search](/en/wiki/hyperparameter-search/) covers the re-tuning Shallue recommends. Later articles will cover `distributed-training`, `all-reduce`, `zero-optimization` and `fsdp`.
+
+[goyal]: https://arxiv.org/pdf/1706.02677v1
+[ddp]: https://arxiv.org/pdf/2006.15704v1
+[keskar]: https://arxiv.org/pdf/1609.04836v2
+[shallue]: https://arxiv.org/pdf/1811.03600v3

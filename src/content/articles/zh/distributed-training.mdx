@@ -1,0 +1,242 @@
+---
+{"topic": "distributed-training", "locale": "zh", "title": "分布式训练：把一次训练拆到多台设备上", "description": "大模型要在许多块 GPU 上训练，因为一块设备的显存装不下它，单靠一块设备也要训练好几年。本文介绍拆分工作的三种方式（数据并行、张量并行、流水线并行）以及它们如何组合，同步与异步更新和参数服务器，为什么通信和掉队者会限制加速比，以及如何估算扩展效率。", "kind": "engineering", "level": "intermediate", "sources": ["narayanan-megatron-ptdp-2021-scoped-017", "dean-distbelief-2012-scoped-017", "li-parameter-server-2014-scoped-017", "goyal-large-minibatch-v1"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style edits were applied in batch 017 (gemini-edits-017.json is empty); I did the D012 readability pass on the opening section and the first paragraphs of the other sections myself, in both languages. Research and prose came from the same writer subagent, so I checked facts.md claims against the sources themselves. I ran example.py with the pinned interpreter (numpy 1.26.4) as OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1: output byte-identical to example.stdout.txt; the python blocks in en.mdx and zh.mdx are byte-identical to example.py; the six display equations match across languages; both files compile with scripts/check-draft-mdx.mjs and pass scripts/check-draft-prose.mjs. I re-derived exercise 2 (C = 0.05906 + 0.00252 = 0.06158 s; 0.10846 s and 0.07721 s give S = 27.7/38.9, E = 0.43/0.61), exercise 4 (p = 2, d = 32, m = 32, bubble 1/32), exercise 5 (1 − 1.100/1.681 ≈ 0.35), the bubble limit (p−1)/(16p) → 1/16 for the example's grid, and the straggler check: for 1 + Exp(mean 0.1) jitter the expected maximum of K workers is 1 + 0.1·H_K = 1.272, 1.474, 1.682 for K = 8, 64, 512, matching the simulated 1.271, 1.476, 1.681. I downloaded and re-read with pdftotext: Narayanan et al. arXiv:2104.04473v5 abstract, §1, §2 intro and §2.1–2.3, §3 intro, §3.1–3.3.2 (takeaways #1–#2), §5.4.3 text on GPT-3 batch 1536 vs ~10,000 GPUs, the inter-node bandwidth and checkpoint paragraphs and §6 on PipeDream-2BW/PipeMare (the paper calls the combination PTD-P; '3D parallelism' does not appear and the article marks it as its own shorthand); Dean et al. NIPS 2012 abstract, §1, §3, §4.1–4.2; Li et al. OSDI 2014 p. 583 (abstract, Table 1 and failure causes), §1.1, §2, §3.5 and §5.1 incl. the Figure 13 text; Goyal et al. arXiv:1706.02677v1 abstract, §4 and §4.1. I did not check: figures beyond captions and one rendered page, appendices, the parts of each source listed as not read in sourceChecks, and the browser rendering of the final site. This is an AI check, not a human or expert review.", "reviewRecord": "distributed-training"}
+---
+<h2 id="intuition">为什么一块设备不够用</h2>
+
+分布式训练，就是让一次训练任务同时在多台设备上运行，比如许多块 GPU（图形处理器）。需要它有两个原因。大模型装不进一块设备的显存；即使装得下，一块设备也要算太久。
+
+想象一个团队要手抄一本巨大的书。可以给每个人分不同的页，这就像拆分数据。也可以把每一页按栏拆开，或者让大家排成流水线分工。这些办法都有用，但团队成员必须不停沟通才能保持一致。沟通就是代价。
+
+这些数字很大。在一块 V100 GPU 上训练有1750亿参数的 GPT-3，大约需要288年；这是估计，不是测量。这种规模的模型，连当时最大的80 GB 显存 GPU 也装不下。[第1节][narayanan]
+
+本文介绍拆分工作的三种方式以及它们如何组合。还会讲同步更新（所有节点一起走一步）和异步更新（各节点各走各的）。接着说明为什么通信和慢节点会限制加速比，以及如何估算加速比。一个合成模拟给每种效应都配上了数字。
+
+<h2 id="theory">三条轴、两种更新方式、一份时间预算</h2>
+
+本节先定义并行的三条轴，再讲它们如何组合，然后讲各个工作节点如何就权重达成一致，最后讲是什么限制了加速比。
+
+### 数据并行：复制模型，拆分数据
+
+在数据并行中，每个工作节点都持有模型的完整副本。数据被分成若干分片，每个节点一片。每个节点在自己的分片上计算梯度，然后各节点合并梯度，让每个副本看到相同的权重。[第2.1节][narayanan]
+
+梯度是让损失下降的方向，由[反向传播](/zh/wiki/backpropagation/)算出。合并许多节点的梯度，就相当于对一个大[小批量](/zh/wiki/minibatches/)的梯度求平均。同批的姊妹条目 `data-parallelism` 会详细讲这一点。
+
+数据并行“通常效果很好”，但有局限。超过某个程度后，每块 GPU 分到的批量太小，GPU 利用率下降，通信开销上升。而且工作节点数不能超过批量大小。[第1节][narayanan] 例如，GPT-3 的训练批量是1536，所以仅靠数据并行最多只能用1536块 GPU，而实际大约用了10000块。[第5.4.3节][narayanan] 最关键的是，每个节点仍然要装下整个模型。
+
+### 张量并行：拆开每一层
+
+张量并行也叫层内模型并行，它把每一层内部的大矩阵乘法拆到多块 GPU 上。在 Megatron 为 Transformer 设计的方案中，每个前馈块的第一个权重矩阵按列拆分，第二个按行拆分。这样每一层在前向传播中只需要两次全归约，反向传播中也只需要两次。[第2.3节][narayanan]
+
+全归约（all-reduce）是一种集合通信操作：每块 GPU 提供一个张量，这些张量相加，每块 GPU 都拿到这个和。后续条目 `all-reduce` 会专门讲它。在所研究的硬件上，张量并行在一台8卡服务器内效果很好，可以支撑约200亿参数的模型。再往上，它频繁的全归约就得跨越服务器之间较慢的链路，拆开后的矩阵也太小，用不满 GPU。[第1节][narayanan] 后续条目 `tensor-parallelism` 会给出细节。
+
+### 流水线并行：把层分成若干级
+
+流水线并行把连续的若干层放到不同设备上，就像装配线上的各个工位。每个批量被切成更小的微批次，依次流过各级。[第2.2节][narayanan]
+
+为了让更新与单设备训练完全相同，每个批量结束、优化器更新之前，都要把流水线排空（flush）。流水线填满和排空的过程中，设备处于空闲。这段空闲时间称为流水线气泡。视微批次数量而定，多达一半的时间可能耗在排空上。[第1节、第2.2节][narayanan] 后续条目 `pipeline-parallelism` 会介绍缩小气泡的调度方式。
+
+### 组合三条轴
+
+Narayanan 等人把三条轴组合起来，称之为 PTD-P。本文用“3D 并行”作为这类组合的简称。设流水线级数为 $p$、张量并行规模为 $t$、数据并行规模为 $d$，则 GPU 数和气泡如下。[第2.2.1节、第3.1节][narayanan]
+
+$$n=p\cdot t\cdot d,\qquad m=\frac{B}{b\,d},\qquad \text{bubble}=\frac{p-1}{m}$$
+
+用文字说：$n$ 块 GPU 排成 $p\times t\times d$ 的网格。每条流水线从全局批量 $B$ 中分到 $m$ 个大小为 $b$ 的微批次。空闲比例随级数增加而变大，随微批次数增加而变小。
+
+他们给出两条经验法则。第一，张量并行的规模最多用到一台服务器内的 GPU 数，跨服务器则用流水线并行。[第3.2节][narayanan] 第二，模型并行的总规模 $t\cdot p$ 只要大到模型装得下即可，其余部分用数据并行扩展。[第3.3.2节][narayanan] 原因在于通信。张量并行每个微批次都要做全归约，而数据并行每个批量只做一次。流水线并行在相邻两级之间点对点传送激活值，开销更小。[第3.2节、第3.3.2节][narayanan]
+
+这种选择影响很大。张量并行和流水线并行组合得不好时，即使网络很快，吞吐量也可能低到一半。[第1节][narayanan] 组合得当时，他们在3072块 A100 GPU 上训练一个1万亿参数的 GPT 模型。总吞吐量达到502 petaFLOP/s，即每块 GPU 163 teraFLOP/s。这是 GPU 理论峰值的52%，其中已经计入了通信、数据加载和优化器更新。[摘要、第5.1节][narayanan] [激活检查点](/zh/wiki/activation-checkpointing/)和[混合精度](/zh/wiki/mixed-precision/)等节省显存的方法也会同时使用。把优化器状态分片存放而不是复制，是后续条目 `zero-optimization` 和 `fsdp` 的主题。
+
+### 同步更新与异步更新
+
+在同步训练中，所有节点都算完这一步，合并梯度，然后一起更新。模型的每个副本始终相同，所以结果与用大批量在单设备上训练一致。代价是等待：每一步都要持续到最慢的节点算完。
+
+异步训练让节点各自更新，不必互相等待。Google 的 Dean 等人在2012年把这一点做进了 DistBelief。他们的 Downpour SGD 把数据分成若干子集，在每个子集上运行一个模型副本。各副本从一个中心参数服务器获取参数，并把梯度推送给它。参数服务器本身也被切分（分片）到许多台机器上。副本和分片都各自独立运行。[第4.1节][dean]
+
+问题在于陈旧梯度。一个副本计算梯度时所用的参数，几乎总是已经被其他副本改过了。一个简单的模型（模拟中也用它）把陈旧度固定为 $\tau$ 次更新，更新式如下。
+
+$$w_{t+1}=w_t-\eta\,g\big(w_{t-\tau}\big)$$
+
+用文字说：新的权重沿梯度 $g$ 走一步，步长为 $\eta$，但这个梯度是在 $\tau$ 次更新之前的权重上算的，而不是在当前权重上。
+
+Dean 等人指出，对于非凸问题，几乎没有理论能说明这样做是安全的。但在实践中，他们发现放松一致性“效果出奇地好”。配合 [Adagrad](/zh/wiki/adagrad/) 学习率，并先用单个副本热启动、再让其他副本加入，消除了他们遇到的大部分稳定性问题。[第1节、第4.1节][dean] 异步还有助于应对故障：一台机器出故障时，其他副本照常运行；而同步训练中，整个任务都会被拖慢。[第4.1节][dean]
+
+Li 等人在2014年构建了更通用的参数服务器。服务器节点保存共享参数，工作节点保存数据，工作节点只通过推送（push）和拉取（pull）与服务器通信。[第1节、第3节][li] 它提供三种一致性模型：顺序一致（完全同步）、最终一致（不等待），以及有界延迟，即一个节点最多可以领先 $\tau$ 步。$\tau=0$ 就是顺序一致，$\tau=\infty$ 就是最终一致。[第3.5节][li]
+
+他们的测量展示了这种权衡。在一个有1700亿样本的稀疏逻辑回归任务上，$\tau=0$ 时工作节点有50%的时间空闲，$\tau=16$ 时只有1.7%。但计算时间几乎随 $\tau$ 线性增长，因为参数不一致拖慢了收敛；对这个任务来说，$\tau=8$ 是最好的折中。[第5.1节][li] 相比之下，Narayanan 等人的系统保持严格的同步优化器语义。[第1节、第2.2节][narayanan]
+
+### 通信、重叠与加速比预算
+
+$K$ 个节点的加速比，是单节点每步时间与 $K$ 节点每步时间之比。效率是加速比再除以 $K$。
+
+$$S(K)=\frac{T(1)}{T(K)},\qquad E(K)=\frac{S(K)}{K}$$
+
+用文字说：加速比为 $K$、效率为1才算完美；任何花在通信或等待上的时间都会降低效率。
+
+计算时间按 $1/K$ 缩短，通信时间却不会。在 Goyal 等人使用的带宽高效的全归约算法中，有 $K$ 台服务器时，每台收发的数据量是梯度大小的 $2(K-1)/K$ 倍，增加服务器后几乎不变。[第4.1节][goyal] 全归约时间的一个简单模型由带宽项和延迟项相加而成。只有带宽系数来自 Goyal 等人；延迟项是我们自己的简化。
+
+$$C(K)=\frac{2(K-1)}{K}\,\frac{G}{\beta}+2(K-1)\,\alpha$$
+
+用文字说：第一项是在带宽为 $\beta$ 的链路上传送约两倍梯度大小 $G$ 的时间。第二项为环形算法的每一步消息再加上一个小延迟 $\alpha$。
+
+诀窍在于重叠。不同层的梯度互不依赖，所以某一层的梯度一经反向传播算出就可以发送，而前面的层还在计算。[第4节][goyal]
+
+$$T_{\text{no overlap}}(K)=\frac{T_f+T_b}{K}+C(K),\qquad T_{\text{overlap}}(K)=\frac{T_f}{K}+\max\Big(\frac{T_b}{K},\,C(K)\Big)$$
+
+用文字说：不重叠时，一步的时间是由 $K$ 个节点分摊的前向时间 $T_f$ 和反向时间 $T_b$，再加上全归约。重叠时，全归约藏在反向传播之下，只有比反向传播更长时才多花时间。这条规则是我们的简化模型，不是文献中的公式。
+
+### 掉队者
+
+同步的一步只有在最后一个节点完成时才结束。
+
+$$T_{\text{sync step}}=\max_{1\le i\le K}T_i$$
+
+用文字说：一步的时间是最慢节点的时间 $T_i$，而不是平均时间。
+
+慢节点称为掉队者（straggler）。Dean 等人发现，各机器处理时间的波动通常是加速比不理想的原因：许多机器在等最慢的那一台。[第3节][dean] 他们的 Sandblaster 优化器把工作切成许多小份分发出去，并为未完成的小份安排备份，谁先完成就用谁的结果。[第4.2节][dean] Li 等人指出，同步系统在几十个节点的规模上扩展得很好，但规模越大，出现慢节点的可能性就越高。[第2节][li] 故障是最极端的情况。在一个集群三个月的日志中，最大一档（每个约1万机器小时）的机器学习任务有24.7%失败，主要原因是被抢占或丢失机器。[第1节、表1][li] 保存状态以便从故障中恢复，是后续条目 `checkpoint-recovery` 的主题。
+
+<h2 id="implementation">权衡的合成模拟</h2>
+
+下面的程序为上述四种效应配上数字。所有时间、带宽和抖动都是为说明而编造的，不是对真实硬件的测量。请像本站的检查那样，用单个 BLAS 线程运行它。
+
+```python
+import numpy as np
+
+# Synthetic, illustrative numbers only; not measurements of real hardware.
+T_F, T_B = 1.0, 2.0          # one-device forward and backward time per step (s)
+GRAD = 0.03                  # gradient bytes / link bandwidth (s)
+LAT = 2e-5                   # per-message latency (s)
+
+
+def ring_allreduce(k):
+    if k == 1:
+        return 0.0
+    return 2 * (k - 1) / k * GRAD + 2 * (k - 1) * LAT
+
+
+def step_time(k, overlap):
+    comm = ring_allreduce(k)
+    if overlap:
+        return T_F / k + max(T_B / k, comm)
+    return (T_F + T_B) / k + comm
+
+
+print("1) Synchronous data parallelism: compute vs communication")
+print("   K   allreduce  speedup(no overlap) eff   speedup(overlap) eff")
+for k in [1, 8, 64, 512]:
+    s0 = (T_F + T_B) / step_time(k, False)
+    s1 = (T_F + T_B) / step_time(k, True)
+    print(f"{k:4d}  {ring_allreduce(k):8.4f}  {s0:9.1f}        {s0 / k:5.2f}"
+          f"  {s1:9.1f}        {s1 / k:5.2f}")
+
+print("\n2) Stragglers: a synchronous step waits for the slowest worker")
+rng = np.random.default_rng(0)
+for k in [8, 64, 512]:
+    work = 1.0 + rng.exponential(0.1, size=(2000, k))
+    print(f"K={k:3d}: mean worker time {work.mean():.3f}, "
+          f"mean synchronous step {work.max(axis=1).mean():.3f}")
+work = 1.0 + rng.exponential(0.1, size=(2000, 64))
+work[:, 0] *= 1.5
+print(f"K= 64 with one worker 1.5x slower: step {work.max(axis=1).mean():.3f}")
+
+print("\n3) Asynchronous updates with stale gradients (least squares)")
+rng = np.random.default_rng(1)
+n, d = 2000, 20
+X = rng.normal(size=(n, d)) * np.linspace(0.3, 1.5, d)
+w_true = rng.normal(size=d)
+y = X @ w_true + 0.1 * rng.normal(size=n)
+w_opt = np.linalg.lstsq(X, y, rcond=None)[0]
+f_opt = 0.5 * np.mean((X @ w_opt - y) ** 2)
+
+
+def run_async(tau, lr=0.02, batch=32, max_updates=20000):
+    r = np.random.default_rng(2)
+    history = [np.zeros(d)]
+    for t in range(max_updates):
+        w_old = history[max(0, len(history) - 1 - tau)]
+        idx = r.integers(0, n, batch)
+        g = X[idx].T @ (X[idx] @ w_old - y[idx]) / batch
+        w = history[-1] - lr * g
+        history.append(w)
+        if len(history) > tau + 1:
+            history.pop(0)
+        if (t + 1) % 10 == 0:
+            gap = 0.5 * np.mean((X @ w - y) ** 2) - f_opt
+            if not np.isfinite(gap) or gap > 1e6:
+                return None
+            if gap < 0.01:
+                return t + 1
+    return max_updates
+
+
+for tau in [0, 8, 32, 64, 128]:
+    u = run_async(tau)
+    lr_safe = 0.02 * min(1.0, 16 / tau) if tau else 0.02
+    v = run_async(tau, lr=lr_safe)
+    a = "diverged" if u is None else f"{u} updates"
+    print(f"staleness {tau:3d}: lr 0.02 -> {a:9s} | lr {lr_safe:.4f} -> {v} updates")
+
+print("\n4) Combining axes: n = p * t * d GPUs, bubble = (p - 1) / m")
+n_gpu, t, B, b = 512, 8, 1024, 1
+for p in [1, 2, 4, 8, 16, 32, 64]:
+    dp = n_gpu // (t * p)
+    m = B // (b * dp)
+    print(f"p={p:2d} t={t} d={dp:2d}: model share/GPU 1/{t * p:<3d} "
+          f"microbatches m={m:4d} bubble={(p - 1) / m:.3f}")
+```
+
+<strong>计算与通信。</strong>单台设备每步需要3.0秒。8个节点时，重叠带来完美的加速比8.0，因为0.0528秒的全归约能藏在0.25秒的反向传播之下。64个节点时重叠仍有帮助（效率0.61对0.43）。512个节点时两种做法的效率都降到0.07。计算份额按 $1/K$ 缩小，全归约时间却没有缩小；由于延迟项，它甚至还略有增加。一旦通信占了大头，重叠就没有可以藏身的地方了。
+
+<strong>掉队者。</strong>每个节点每步耗时1秒，再加上均值为0.1秒的指数分布随机抖动，所以平均每个节点约需1.10秒。同步的一步要等最慢的节点，所以随 $K$ 增大而变长。对这种抖动，最大值的期望是 $1+0.1\,H_K$，其中 $H_K=1+\tfrac12+\dots+\tfrac1K$。8、64、512个节点时，它分别为1.272、1.474和1.682，与模拟值很接近。512个节点时，所有节点大约三分之一的时间花在等待上。一个始终慢1.5倍的节点，代价约等于从64个节点增加到512个节点。
+
+<strong>陈旧更新。</strong>在一个合成的最小二乘问题上，同步式更新（$\tau=0$）需要630次更新，才能让损失与最优值之差小于0.01。陈旧度为8和32时需要620次，所以在这里轻微的陈旧无害。陈旧度为64和128时，同样0.02的步长会发散。第二列使用更小的步长 $0.02\cdot16/\tau$，这是我们为这个玩具选的规则。它在陈旧度64和128时能收敛，但步长每减半，更新次数大约翻一倍。陈旧度32时其实不需要缩小步长，缩小只让收敛变慢。这在玩具上呼应了 Li 的发现：更大的延迟减少了空闲时间，却要付出更多迭代次数。
+
+<strong>组合三条轴。</strong>设定是512块 GPU、张量并行规模为8、批量为1024且每个微批次一条序列。流水线级数每翻一倍，每块 GPU 分担的模型份额就减半。但气泡随之变大，趋近 $1/16$；64级、1024个微批次时为0.062。所以流水线级数只应加到模型装得下为止。
+
+<h2 id="limitations">这些模型没有考虑的东西</h2>
+
+本节列出主要的注意事项，既针对文献中的结果，也针对这个玩具模拟。
+
+<strong>头条数字属于一套系统。</strong>52%的峰值利用率和502 petaFLOP/s，是在一个服务器内外链路都很快的集群上、针对一类 GPT 模型测得的。[第5.1节][narayanan] 288年这个数字是估计，不是测量。[第1节][narayanan]
+
+<strong>通信很难建模。</strong>Narayanan 等人给出了通信量的公式，但指出在服务器内链路比服务器间链路快的网络上，通信时间更难建模。[第3节][narayanan] 我们的 $C(K)$ 假设只有一种均匀的链路。
+
+<strong>异步的理论基础薄弱。</strong>Dean 等人明确说，对于非凸问题，他们放松一致性的做法几乎没有理论依据，证据来自实验。[第4.1节][dean] Li 的最佳延迟 $\tau=8$ 只针对一个稀疏逻辑回归任务。[第5.1节][li] 异步的流水线方案省去了排空，但可能以收敛速度或最终精度为代价。[第2.2节、第6节][narayanan]
+
+<strong>同步训练会改变批量。</strong>增加数据并行节点通常会增大全局批量。原来的学习率是否仍然适用、大批量是否损害精度，在 `data-parallelism` 中讨论。
+
+<strong>模拟只是玩具。</strong>其中的时间、带宽和延迟是编造的，重叠规则是我们定的。掉队者的抖动服从我们选定的指数分布。异步模型在一个凸问题上使用固定的陈旧度。真实的掉队者来自共享集群、慢链路和故障，真实的陈旧度也随每次更新而变化。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖三条轴、一道手算题、一个关于异步的反例、一次配置选择和一次关于掉队者的证据判断。
+
+1. Narayanan 等人给出了在多块 GPU 上训练的哪两个原因？哪些并行轴分别解决哪个问题？
+   <strong>答案：</strong>显存：模型装不进一块 GPU，所以用张量并行和流水线并行拆分模型本身。时间：在一块 GPU 上要算好几年（GPT-3 在 V100 上约288年），所以用数据并行以及模型并行的各条轴来分摊工作。仅靠数据并行解决不了显存问题，因为每个节点都要装下整个模型。
+2. 用示例程序的模型（$T_f=1$，$T_b=2$，$G/\beta=0.03$，$\alpha=2\times10^{-5}$），计算 $K=64$ 时不重叠和重叠两种情况下的加速比和效率。
+   <strong>答案：</strong>$C=2\cdot\tfrac{63}{64}\cdot0.03+126\cdot2\times10^{-5}=0.05906+0.00252=0.06158$ 秒。不重叠时一步需要 $3/64+0.06158=0.10846$ 秒，所以 $S=27.7$，$E=0.43$。重叠时需要 $1/64+\max(0.03125,0.06158)=0.07721$ 秒，所以 $S=38.9$，$E=0.61$，与程序输出一致。
+3. 一位同事说：“异步更新消除了掉队者，所以总是更快。”这对吗？
+   <strong>答案：</strong>不对。异步消除了等待：在 Li 的实验中，空闲时间从 $\tau=0$ 时的50%降到 $\tau=16$ 时的1.7%。但陈旧梯度拖慢了收敛，计算时间几乎随 $\tau$ 线性增长，所以 $\tau=8$ 最好。在我们的玩具中，陈旧度64在原步长下发散，在我们选的较小步长下需要2390次而不是630次更新。真正要看的是得到好模型的总时间。
+4. 你有512块 GPU，每台服务器8块。模型至少需要16块 GPU 的显存，全局批量为1024。请选择 $(p,t,d)$。
+   <strong>答案：</strong>张量并行限于一台服务器内：$t=8$。装得下的最小模型并行规模是 $t\cdot p=16$，所以 $p=2$。其余用数据并行：$d=512/16=32$。于是每条流水线有 $m=1024/32=32$ 个微批次，气泡为 $1/32\approx0.031$。用8级也装得下，但气泡会升到0.055，点对点通信也更多，却没有任何好处。
+5. 在掉队者模拟中，平均每个节点需要1.10秒，但512个节点的同步一步需要1.681秒。节点时间中有多大比例在空闲？请从文献中举出两种补救办法。
+   <strong>答案：</strong>约为 $1-1.100/1.681\approx0.35$，大约三分之一。补救办法：放松一致性或采用有界延迟，让快的节点先往前跑（Li）；把工作切成小份，并为最慢的小份安排备份（Dean 的 Sandblaster）。两者都有代价：前者带来陈旧，后者带来重复计算。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节回顾分布式训练的发展，并指出下一步可以读什么。
+
+2012年，Dean 等人用运行在普通机器集群上的 DistBelief，训练了一个比此前报道的大30倍的网络。[摘要][dean] 它把机器内和机器间的模型并行，与通过参数服务器实现的异步数据并行结合起来。当时 GPU 显存通常不到6 GB，模型一旦装不进显存，GPU 带来的加速就很有限。[第1节][dean] 在他们的语音模型上，集群达到精度目标所用的时间不到 GPU 的十分之一。[第1节][dean]
+
+参数服务器后来发展成通用系统。Li 等人在2014年描述了第三代设计，具有灵活的一致性、弹性扩展，并能在一秒内从机器故障中恢复。[第1.1节][li]
+
+此后，在配有快速集合通信的 GPU 集群上，同步数据并行扩展得很好。Goyal 等人在256块 GPU 上用一小时在 ImageNet 上训练完 ResNet-50，扩展效率约为90%。[摘要][goyal] 他们的大批量训练方法在 `data-parallelism` 和[学习率预热](/zh/wiki/warmup/)中讨论。
+
+Transformer 语言模型让模型规模超出了一台服务器。Narayanan 等人在2021年展示了如何在数千块 GPU 上组合张量并行、流水线并行和数据并行。[摘要][narayanan] 为什么值得训练越来越大的模型，是[缩放定律](/zh/wiki/scaling-laws/)和[计算最优训练](/zh/wiki/compute-optimal-training/)的主题。
+
+下一步：[SGD](/zh/wiki/sgd/)、[小批量](/zh/wiki/minibatches/)和[梯度累积](/zh/wiki/gradient-accumulation/)解释每个节点在算什么。[GPU 计算](/zh/wiki/gpu-computing/)和[并行计算](/zh/wiki/parallel-computing/)解释硬件。后续条目将介绍 `data-parallelism`、`tensor-parallelism`、`pipeline-parallelism`、`zero-optimization`、`fsdp`、`all-reduce` 和 `checkpoint-recovery`。
+
+[narayanan]: https://arxiv.org/pdf/2104.04473v5
+[dean]: https://papers.nips.cc/paper_files/paper/2012/file/6aca97005c68f1206823815f66102863-Paper.pdf
+[li]: https://www.usenix.org/system/files/conference/osdi14/osdi14-paper-li_mu.pdf
+[goyal]: https://arxiv.org/pdf/1706.02677v1

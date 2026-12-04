@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "data-parallelism": ["sgd", "minibatches", "warmup", "backpropagation"],
+  "distributed-training": ["sgd", "minibatches", "gpu-computing", "parallel-computing"],
   "training-pipelines": ["ml-lifecycle", "data-pipelines", "git-reproducibility"],
   "model-registry": ["ml-lifecycle", "model-evaluation", "git-reproducibility"],
   "experiment-tracking": ["random-seeds", "git-reproducibility", "confidence-intervals", "hyperparameter-search"],
@@ -894,6 +896,19 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["data-parallelism", "all-reduce"],
+  ["data-parallelism", "zero-optimization"],
+  ["data-parallelism", "fsdp"],
+  ["data-parallelism", "gradient-accumulation"],
+  ["data-parallelism", "batch-normalization"],
+  ["data-parallelism", "loss-landscapes"],
+  ["distributed-training", "data-parallelism"],
+  ["distributed-training", "tensor-parallelism"],
+  ["distributed-training", "pipeline-parallelism"],
+  ["distributed-training", "all-reduce"],
+  ["distributed-training", "checkpoint-recovery"],
+  ["distributed-training", "gradient-accumulation"],
+  ["distributed-training", "activation-checkpointing"],
   ["training-pipelines", "feature-stores"],
   ["training-pipelines", "experiment-tracking"],
   ["training-pipelines", "data-versioning"],

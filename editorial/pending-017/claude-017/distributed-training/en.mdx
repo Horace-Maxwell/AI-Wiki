@@ -1,0 +1,243 @@
+---
+{"topic": "distributed-training", "locale": "en", "title": "Distributed training: splitting one training run across many devices", "description": "Large models are trained on many GPUs because they do not fit in one device's memory and would take years on one device. Learn the three ways to split the work (data, tensor and pipeline parallelism) and how they combine, synchronous versus asynchronous updates and parameter servers, why communication and stragglers limit speedup, and how to estimate scaling efficiency.", "kind": "engineering", "level": "intermediate", "sources": ["narayanan-megatron-ptdp-2021-scoped-017", "dean-distbelief-2012-scoped-017", "li-parameter-server-2014-scoped-017", "goyal-large-minibatch-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Why one device is not enough</h2>
+
+Distributed training means running one training job on many devices at once, such as many GPUs (graphics processors). It is needed for two reasons. Large models do not fit in one device's memory, and even when they fit, one device would take far too long.
+
+Think of a team copying a huge book by hand. You can give each person different pages, which is like splitting the data. You can also split each page into columns, or have people work in an assembly line. All of these help, but the team must keep talking to stay consistent. That talking is the cost.
+
+The numbers are large. Training GPT-3, a model with 175 billion parameters, would take about 288 years on one V100 GPU; this is an estimate, not a measurement. Models of this size also no longer fit in the memory of even the largest GPU of the time, which had 80 GB. [§1][narayanan]
+
+This article explains the three ways to split the work and how they are combined. It covers synchronous updates (all workers step together) and asynchronous ones (each worker steps on its own). It shows why communication and slow workers limit the speedup, and how to estimate it. A synthetic simulation puts numbers on each effect.
+
+<h2 id="theory">Three axes, two update styles, one budget</h2>
+
+This section defines the three axes of parallelism, then how they combine, then how workers agree on the weights, and finally what limits the speedup.
+
+### Data parallelism: copy the model, split the data
+
+In data parallelism every worker holds a full copy of the model. The data are split into shards, one per worker. Each worker computes gradients on its own shard, and the workers combine their gradients so that every copy sees the same weights. [§2.1][narayanan]
+
+A gradient is the direction that reduces the loss, computed by [backpropagation](/en/wiki/backpropagation/). Combining gradients from many workers is like averaging the gradients of one large [mini-batch](/en/wiki/minibatches/). The sibling article `data-parallelism` covers this in detail.
+
+Data parallelism "usually works well", but it has limits. Beyond a point each GPU's share of the batch becomes too small, which lowers GPU use and raises communication cost. And the number of workers cannot exceed the batch size. [§1][narayanan] For example, GPT-3 was trained with a batch of 1536, so data parallelism alone could use at most 1536 GPUs, while roughly 10,000 were used. [§5.4.3][narayanan] Most importantly, every worker must still hold the whole model.
+
+### Tensor parallelism: split each layer
+
+Tensor parallelism, also called intra-layer model parallelism, splits the big matrix multiplications inside each layer across GPUs. In Megatron's design for transformers, the first weight matrix of each feed-forward block is split by columns and the second by rows. Each layer then needs only two all-reduces in the forward pass and two in the backward pass. [§2.3][narayanan]
+
+An all-reduce is a collective operation: every GPU contributes a tensor, the tensors are summed, and every GPU gets the sum. It is covered in the later article `all-reduce`. Tensor parallelism works well inside one 8-GPU server, up to about 20 billion parameters on the hardware studied. Beyond that its frequent all-reduces must cross slower links between servers, and the split matrices get too small to use a GPU well. [§1][narayanan] The later article `tensor-parallelism` gives the details.
+
+### Pipeline parallelism: split the layers into stages
+
+Pipeline parallelism puts groups of consecutive layers on different devices, like stations on an assembly line. Each batch is cut into smaller microbatches that flow through the stages one after another. [§2.2][narayanan]
+
+To keep the update exactly the same as on one device, the pipeline is emptied, or flushed, at the end of every batch before the optimizer step. Devices sit idle while the pipeline fills and drains. This idle time is called the pipeline bubble. As much as half the time can be lost in the flush, depending on the number of microbatches. [§1, §2.2][narayanan] The later article `pipeline-parallelism` covers schedules that shrink it.
+
+### Combining the axes
+
+Narayanan and colleagues combine all three axes; they call this PTD-P. In this article we use "3D parallelism" as a short name for any such combination. With $p$ pipeline stages, tensor-parallel size $t$ and data-parallel size $d$, the GPU count and the bubble are as follows. [§2.2.1, §3.1][narayanan]
+
+$$n=p\cdot t\cdot d,\qquad m=\frac{B}{b\,d},\qquad \text{bubble}=\frac{p-1}{m}$$
+
+In words: the $n$ GPUs form a $p\times t\times d$ grid. Each pipeline gets $m$ microbatches of size $b$ from the global batch $B$. The idle fraction grows with the number of stages and shrinks with the number of microbatches.
+
+They give two rules of thumb. First, use tensor parallelism up to the number of GPUs in one server, and pipeline parallelism across servers. [§3.2][narayanan] Second, make the model-parallel size $t\cdot p$ just large enough for the model to fit in memory, and use data parallelism for the rest. [§3.3.2][narayanan] The reason is communication. Tensor parallelism all-reduces for every microbatch, while data parallelism all-reduces once per batch. Pipeline parallelism sends activations point to point between neighbours, which is cheaper. [§3.2, §3.3.2][narayanan]
+
+The choice matters. Poor combinations of tensor and pipeline parallelism gave up to 2× lower throughput, even on a fast network. [§1][narayanan] With a good combination they trained a 1-trillion-parameter GPT model on 3072 A100 GPUs at 502 petaFLOP/s, or 163 teraFLOP/s per GPU. That is 52% of the GPU's theoretical peak, counting communication, data loading and optimizer steps. [Abstract, §5.1][narayanan] Memory-saving methods such as [activation checkpointing](/en/wiki/activation-checkpointing/) and [mixed precision](/en/wiki/mixed-precision/) are used alongside. Sharding the optimizer state instead of copying it is the subject of the later articles `zero-optimization` and `fsdp`.
+
+### Synchronous and asynchronous updates
+
+In synchronous training all workers finish their step, combine gradients, and update together. Every copy of the model stays identical, so the result matches single-device training with the large batch. The price is waiting: each step lasts as long as the slowest worker.
+
+Asynchronous training lets workers update without waiting for each other. Dean and colleagues at Google built this into DistBelief in 2012. Their Downpour SGD splits the data into subsets and runs a model replica on each. The replicas fetch parameters from, and push gradients to, a central parameter server. The parameter server is itself split, or sharded, across many machines. Replicas and shards all run independently. [§4.1][dean]
+
+The catch is stale gradients. A replica almost always computes its gradient on parameters that other replicas have since changed. A simple model, which we use in the simulation, fixes the staleness at $\tau$ updates.
+
+$$w_{t+1}=w_t-\eta\,g\big(w_{t-\tau}\big)$$
+
+In words: the new weights take a step of size $\eta$ along a gradient $g$ computed at the weights from $\tau$ updates ago, not at the current ones.
+
+Dean and colleagues noted there was little theory for why this should be safe on nonconvex problems. In practice they found relaxed consistency "remarkably effective". [Adagrad](/en/wiki/adagrad/) learning rates, plus a warm start with a single replica before the others join, removed most of their stability problems. [§1, §4.1][dean] Asynchrony also helps with failures: if one machine fails, the other replicas keep going, whereas in synchronous training the whole job is delayed. [§4.1][dean]
+
+Li and colleagues built a more general parameter server in 2014. Servers hold the shared parameters, workers hold the data, and workers talk only to servers through push and pull. [§1, §3][li] It offers three consistency models: sequential (fully synchronous), eventual (no waiting), and bounded delay, where a worker may run at most $\tau$ steps ahead. A delay of $\tau=0$ is sequential and $\tau=\infty$ is eventual. [§3.5][li]
+
+Their measurements show the trade-off. On a sparse logistic regression with 170 billion examples, workers were 50% idle with $\tau=0$ and 1.7% idle with $\tau=16$. But computing time grew nearly linearly with $\tau$, because inconsistent parameters slowed convergence; $\tau=8$ was the best balance for that workload. [§5.1][li] Narayanan and colleagues' system, by contrast, keeps strict synchronous optimizer semantics. [§1, §2.2][narayanan]
+
+### Communication, overlap and the speedup budget
+
+The speedup of $K$ workers compares the time per step with one worker and with $K$. The efficiency divides that by $K$.
+
+$$S(K)=\frac{T(1)}{T(K)},\qquad E(K)=\frac{S(K)}{K}$$
+
+In words: a speedup of $K$ with efficiency 1 would be perfect; any time spent communicating or waiting lowers the efficiency.
+
+Computing time shrinks as $1/K$, but communication does not. In the bandwidth-efficient all-reduce algorithms used by Goyal and colleagues, with $K$ servers each one sends and receives $2(K-1)/K$ times the gradient size, which barely changes as servers are added. [§4.1][goyal] A simple model of the all-reduce time adds a bandwidth term and a latency term. Only the bandwidth factor comes from Goyal and colleagues; the latency term is our own simplification.
+
+$$C(K)=\frac{2(K-1)}{K}\,\frac{G}{\beta}+2(K-1)\,\alpha$$
+
+In words: the first term is the time to move about twice the gradient size $G$ over a link of bandwidth $\beta$. The second adds a small latency $\alpha$ for each message step of the ring.
+
+The trick is overlap. Gradients of different layers do not depend on each other, so a layer's gradient can be sent as soon as backpropagation produces it, while earlier layers are still being computed. [§4][goyal]
+
+$$T_{\text{no overlap}}(K)=\frac{T_f+T_b}{K}+C(K),\qquad T_{\text{overlap}}(K)=\frac{T_f}{K}+\max\Big(\frac{T_b}{K},\,C(K)\Big)$$
+
+In words: without overlap a step is the forward time $T_f$ plus backward time $T_b$, shared by $K$ workers, plus the all-reduce. With overlap the all-reduce hides under the backward pass and costs extra only when it is longer. This rule is our simplified model, not a formula from the sources.
+
+### Stragglers
+
+A synchronous step ends only when the last worker finishes.
+
+$$T_{\text{sync step}}=\max_{1\le i\le K}T_i$$
+
+In words: the step time is the slowest worker's time $T_i$, not the average.
+
+Slow workers are called stragglers. Dean and colleagues found that variance in processing time across machines was the usual cause of less-than-ideal speedup: many machines waited for the slowest one. [§3][dean] Their Sandblaster optimizer handed out many small pieces of work and ran backup copies of unfinished pieces, keeping whichever finished first. [§4.2][dean] Li and colleagues note that synchronous systems scale well to tens of nodes, but at larger scale it becomes ever more likely that some node is slow. [§2][li] Failures are the extreme case. In one cluster's three-month log, 24.7% of the largest machine-learning jobs (about 10,000 machine-hours each) failed, mostly through preemption or lost machines. [§1, Table 1][li] Saving state to survive failures is the subject of the later article `checkpoint-recovery`.
+
+<h2 id="implementation">A synthetic simulation of the trade-offs</h2>
+
+This program puts numbers on the four effects above. All times, bandwidths and jitter are invented for illustration; they are not measurements of real hardware. Run it with one BLAS thread, as the site's checks do.
+
+```python
+import numpy as np
+
+# Synthetic, illustrative numbers only; not measurements of real hardware.
+T_F, T_B = 1.0, 2.0          # one-device forward and backward time per step (s)
+GRAD = 0.03                  # gradient bytes / link bandwidth (s)
+LAT = 2e-5                   # per-message latency (s)
+
+
+def ring_allreduce(k):
+    if k == 1:
+        return 0.0
+    return 2 * (k - 1) / k * GRAD + 2 * (k - 1) * LAT
+
+
+def step_time(k, overlap):
+    comm = ring_allreduce(k)
+    if overlap:
+        return T_F / k + max(T_B / k, comm)
+    return (T_F + T_B) / k + comm
+
+
+print("1) Synchronous data parallelism: compute vs communication")
+print("   K   allreduce  speedup(no overlap) eff   speedup(overlap) eff")
+for k in [1, 8, 64, 512]:
+    s0 = (T_F + T_B) / step_time(k, False)
+    s1 = (T_F + T_B) / step_time(k, True)
+    print(f"{k:4d}  {ring_allreduce(k):8.4f}  {s0:9.1f}        {s0 / k:5.2f}"
+          f"  {s1:9.1f}        {s1 / k:5.2f}")
+
+print("\n2) Stragglers: a synchronous step waits for the slowest worker")
+rng = np.random.default_rng(0)
+for k in [8, 64, 512]:
+    work = 1.0 + rng.exponential(0.1, size=(2000, k))
+    print(f"K={k:3d}: mean worker time {work.mean():.3f}, "
+          f"mean synchronous step {work.max(axis=1).mean():.3f}")
+work = 1.0 + rng.exponential(0.1, size=(2000, 64))
+work[:, 0] *= 1.5
+print(f"K= 64 with one worker 1.5x slower: step {work.max(axis=1).mean():.3f}")
+
+print("\n3) Asynchronous updates with stale gradients (least squares)")
+rng = np.random.default_rng(1)
+n, d = 2000, 20
+X = rng.normal(size=(n, d)) * np.linspace(0.3, 1.5, d)
+w_true = rng.normal(size=d)
+y = X @ w_true + 0.1 * rng.normal(size=n)
+w_opt = np.linalg.lstsq(X, y, rcond=None)[0]
+f_opt = 0.5 * np.mean((X @ w_opt - y) ** 2)
+
+
+def run_async(tau, lr=0.02, batch=32, max_updates=20000):
+    r = np.random.default_rng(2)
+    history = [np.zeros(d)]
+    for t in range(max_updates):
+        w_old = history[max(0, len(history) - 1 - tau)]
+        idx = r.integers(0, n, batch)
+        g = X[idx].T @ (X[idx] @ w_old - y[idx]) / batch
+        w = history[-1] - lr * g
+        history.append(w)
+        if len(history) > tau + 1:
+            history.pop(0)
+        if (t + 1) % 10 == 0:
+            gap = 0.5 * np.mean((X @ w - y) ** 2) - f_opt
+            if not np.isfinite(gap) or gap > 1e6:
+                return None
+            if gap < 0.01:
+                return t + 1
+    return max_updates
+
+
+for tau in [0, 8, 32, 64, 128]:
+    u = run_async(tau)
+    lr_safe = 0.02 * min(1.0, 16 / tau) if tau else 0.02
+    v = run_async(tau, lr=lr_safe)
+    a = "diverged" if u is None else f"{u} updates"
+    print(f"staleness {tau:3d}: lr 0.02 -> {a:9s} | lr {lr_safe:.4f} -> {v} updates")
+
+print("\n4) Combining axes: n = p * t * d GPUs, bubble = (p - 1) / m")
+n_gpu, t, B, b = 512, 8, 1024, 1
+for p in [1, 2, 4, 8, 16, 32, 64]:
+    dp = n_gpu // (t * p)
+    m = B // (b * dp)
+    print(f"p={p:2d} t={t} d={dp:2d}: model share/GPU 1/{t * p:<3d} "
+          f"microbatches m={m:4d} bubble={(p - 1) / m:.3f}")
+```
+
+<strong>Compute versus communication.</strong> One device takes 3.0 s per step. At 8 workers overlap gives a perfect speedup of 8.0, because the 0.0528 s all-reduce fits under the 0.25 s backward pass. At 64 workers overlap still helps (0.61 against 0.43 efficiency). At 512 workers both versions fall to 0.07. The compute share shrinks as $1/K$, but the all-reduce time does not; it even grows a little, because of the latency term. Once communication dominates, overlap has nothing left to hide behind.
+
+<strong>Stragglers.</strong> Each worker's step takes 1 s plus random exponential jitter with mean 0.1 s, so the average worker takes about 1.10 s. The synchronous step grows with $K$ because it waits for the slowest worker. For this jitter the expected maximum is $1+0.1\,H_K$, where $H_K=1+\tfrac12+\dots+\tfrac1K$; that gives 1.272, 1.474 and 1.682 for 8, 64 and 512 workers, close to the simulated values. At 512 workers about a third of all worker time is spent waiting. One worker that is always 1.5× slower costs about as much as going from 64 to 512 workers.
+
+<strong>Stale updates.</strong> On a synthetic least-squares problem, synchronous-style updates ($\tau=0$) need 630 updates to get within 0.01 of the best loss. Staleness 8 and 32 need 620, so mild staleness is harmless here. At staleness 64 and 128 the same step size of 0.02 diverges. The second column uses a smaller step, $0.02\cdot16/\tau$, a rule we picked for this toy. It converges at 64 and 128, but the number of updates roughly doubles each time the step halves. At staleness 32 the smaller step was not needed and only slowed things down. This echoes, on a toy, Li's finding that larger delays cut idle time but cost more iterations.
+
+<strong>Combining the axes.</strong> The setting is 512 GPUs, tensor-parallel size 8 and a batch of 1024 single-sequence microbatches. Each doubling of the pipeline stages halves each GPU's share of the model. But the bubble rises towards $1/16$; with 64 stages and 1024 microbatches it is 0.062. So pipeline stages should be added only as far as needed for the model to fit.
+
+<h2 id="limitations">What these models leave out</h2>
+
+This section lists the main caveats, both for the sources' results and for the toy simulation.
+
+<strong>The headline numbers belong to one system.</strong> The 52% of peak and 502 petaFLOP/s were measured on one cluster with fast links inside and between servers, for one family of GPT models. [§5.1][narayanan] The 288-year figure is an estimate, not a measurement. [§1][narayanan]
+
+<strong>Communication is hard to model.</strong> Narayanan and colleagues give formulas for the amount of communication. But they say communication time is harder to model when links inside a server are faster than links between servers. [§3][narayanan] Our $C(K)$ assumes one uniform link.
+
+<strong>Asynchrony has weak theory.</strong> Dean and colleagues say plainly that there is little theoretical grounding for their relaxed consistency on nonconvex problems; their evidence is empirical. [§4.1][dean] Li's best delay, $\tau=8$, is for one sparse logistic-regression workload. [§5.1][li] Asynchronous pipeline schemes avoid flushes but may cost convergence rate or final accuracy. [§2.2, §6][narayanan]
+
+<strong>Synchronous training changes the batch.</strong> Adding data-parallel workers usually enlarges the global batch. Whether the same learning rate still works, and whether large batches hurt accuracy, is covered in `data-parallelism`.
+
+<strong>The simulation is a toy.</strong> Its times, bandwidth and latency are invented, and the overlap rule is ours. Its straggler jitter is an exponential distribution we chose. Its asynchronous model uses a fixed staleness on a convex problem. Real stragglers come from shared clusters, slow links and failures, and real staleness varies from update to update.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the axes, one hand calculation, a counterexample about asynchrony, a configuration choice and an evidence judgment about stragglers.
+
+1. Name the two reasons Narayanan and colleagues give for training on many GPUs. Which axes of parallelism address each one?
+   <strong>Answer:</strong> Memory: the model does not fit on one GPU, so tensor and pipeline parallelism split the model itself. Time: the work would take years on one GPU (about 288 for GPT-3 on a V100), so data parallelism, along with the model-parallel axes, spreads the work. Data parallelism alone cannot solve the memory problem, because every worker holds the whole model.
+2. Using the example's model ($T_f=1$, $T_b=2$, $G/\beta=0.03$, $\alpha=2\times10^{-5}$), compute the speedup and efficiency for $K=64$, without and with overlap.
+   <strong>Answer:</strong> $C=2\cdot\tfrac{63}{64}\cdot0.03+126\cdot2\times10^{-5}=0.05906+0.00252=0.06158$ s. Without overlap the step takes $3/64+0.06158=0.10846$ s, so $S=27.7$ and $E=0.43$. With overlap it takes $1/64+\max(0.03125,0.06158)=0.07721$ s, so $S=38.9$ and $E=0.61$, matching the printed output.
+3. A colleague says: "Asynchronous updates remove stragglers, so they are always faster." Is that right?
+   <strong>Answer:</strong> No. Asynchrony removes waiting: in Li's experiment idle time fell from 50% at $\tau=0$ to 1.7% at $\tau=16$. But stale gradients slow convergence, and computing time grew nearly linearly with $\tau$, so $\tau=8$ was best. In our toy, staleness 64 diverged at the original step size and needed 2390 instead of 630 updates at the smaller step we chose. Total time to a good model is what counts.
+4. You have 512 GPUs in servers of 8. The model needs the memory of at least 16 GPUs, and the global batch is 1024. Choose $(p,t,d)$.
+   <strong>Answer:</strong> Tensor parallelism inside a server: $t=8$. The smallest model-parallel size that fits is $t\cdot p=16$, so $p=2$. Data parallelism takes the rest: $d=512/16=32$. Then $m=1024/32=32$ microbatches and the bubble is $1/32\approx0.031$. Eight stages would also fit, but the bubble would rise to 0.055 with more point-to-point traffic and no benefit.
+5. In the straggler simulation the average worker needs 1.10 s, but a 512-worker synchronous step takes 1.681 s. What fraction of worker time is idle? Name two remedies from the sources.
+   <strong>Answer:</strong> About $1-1.100/1.681\approx0.35$, so roughly a third. Remedies: relaxed or bounded-delay consistency, which lets fast workers run ahead (Li); and splitting work into small pieces with backup copies of the slowest pieces (Dean's Sandblaster). Both trade something: staleness in the first case, duplicated work in the second.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces how distributed training developed and where to read next.
+
+In 2012 Dean and colleagues used DistBelief, running on clusters of ordinary machines, to train a network 30 times larger than previously reported. [Abstract][dean] It combined model parallelism within and across machines with asynchronous data parallelism through a parameter server. At the time GPU memory was typically under 6 GB, and a GPU gave little speed-up once a model no longer fit in it. [§1][dean] On their speech model the cluster reached its accuracy target in less than a tenth of the time of a GPU. [§1][dean]
+
+The parameter server grew into general systems. Li and colleagues described a third-generation design in 2014, with flexible consistency, elastic scaling and recovery from machine failures within a second. [§1.1][li]
+
+On GPU clusters with fast collective communication, synchronous data parallelism then scaled well. Goyal and colleagues trained ResNet-50 on ImageNet in one hour on 256 GPUs with about 90% scaling efficiency. [Abstract][goyal] Their large-batch recipe is discussed in `data-parallelism` and [warmup](/en/wiki/warmup/).
+
+Transformer language models pushed model size past one server. Narayanan and colleagues showed in 2021 how to combine tensor, pipeline and data parallelism across thousands of GPUs. [Abstract][narayanan] Why ever larger models are worth training is the subject of [scaling laws](/en/wiki/scaling-laws/) and [compute-optimal training](/en/wiki/compute-optimal-training/).
+
+Next steps: [SGD](/en/wiki/sgd/), [mini-batches](/en/wiki/minibatches/) and [gradient accumulation](/en/wiki/gradient-accumulation/) explain what each worker computes. [GPU computing](/en/wiki/gpu-computing/) and [parallel computing](/en/wiki/parallel-computing/) explain the hardware. Later articles will cover `data-parallelism`, `tensor-parallelism`, `pipeline-parallelism`, `zero-optimization`, `fsdp`, `all-reduce` and `checkpoint-recovery`.
+
+[narayanan]: https://arxiv.org/pdf/2104.04473v5
+[dean]: https://papers.nips.cc/paper_files/paper/2012/file/6aca97005c68f1206823815f66102863-Paper.pdf
+[li]: https://www.usenix.org/system/files/conference/osdi14/osdi14-paper-li_mu.pdf
+[goyal]: https://arxiv.org/pdf/1706.02677v1
