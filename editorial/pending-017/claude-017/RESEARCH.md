@@ -43,3 +43,6 @@ The user allowed using their Obsidian notes after desensitizing. Relevant sets f
 - `~/Documents/Obsidian Vault ABCDE/Computer Science/04 Machine Learning and AI/Causal Inference Complete Notes/`
 - build kits with source lists: `~/Documents/Obsidian Vault ABCDE/.claude/robotics-notes-kit/README.md`, `.claude/causal-notes-kit/`
 Use them only for orientation: structure, which sources exist, example ideas, pitfalls. They are NOT citable sources and not evidence: every factual claim in facts.md still needs a published source you fetched and read yourself, with locators. Do not copy note text; write original material. Never carry personal content (names of people, courses, private details, file paths) into the repo. Record in data.json authorNotes which vault notes you consulted, by title only.
+
+## Thread settings (added during batch 017)
+Do not set `OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS` or similar inside `example.py`. CI and the integration script pin BLAS threads to 1. If an example is slow on your machine, run it as `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 <pinned python> example.py`; the printed output must not depend on the thread count.
