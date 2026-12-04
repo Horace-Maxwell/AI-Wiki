@@ -1,0 +1,283 @@
+---
+{"topic": "tabular-prediction", "locale": "zh", "title": "表格数据预测：为什么提升树仍是要超越的基线", "description": "表格数据预测是从记录的各列（金额、计数、类别等混合特征）中学习预测某个目标。本文讲为什么梯度提升树仍是强基线（不规则的目标、无信息的列、有意义的坐标轴），对深度表格模型的复测发现了什么，TabPFN 怎样用一次前向计算预测小数据集，怎样准备特征并避免泄漏地验证，以及基准测试能说明什么、不能说明什么。", "kind": "concept", "level": "intermediate", "sources": ["grinsztajn-tabular-trees-2022-scoped-019", "shwartz-ziv-tabular-2021-scoped-019", "hollmann-tabpfn-2023-scoped-019"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). One writer subagent did the research (facts.md) and the prose; there is no Gemini pass in batch 019. I ran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads pinned to 1 in the environment), confirmed byte-identical stdout in about 2.6 s, confirmed both code blocks equal example.py, and reviewed the code: quantile binning and the searchsorted split convention (left means value at or below the edge, matching the prediction rule), Newton leaf values and split gain, validation-chosen rounds with the test set used once, the full-batch Adam MLP with ReLU gradients and best-validation-epoch selection, training-only standardisation, the QR rotation applied after standardisation to the same data draw as the 16-noise row, and Bayes accuracy from the true probabilities; no bugs found. I re-derived the boosting update, the Newton leaf formula, the exercise 2 leaf value (0.5, adding 0.1) and the exercise 1 rotation argument (gradient descent from zero with an intercept-free L2 penalty is exactly rotation-equivariant, consistent with 0.668 in both rows). I read in full text the arXiv v1 PDF of Grinsztajn, Oyallon and Varoquaux (sections 1 to 6), the arXiv v2 PDF of Shwartz-Ziv and Armon (sections 1 to 4, Tables 2 and 3), and the arXiv v6 PDF of Hollmann et al. (sections 1 to 5, Table 1, Appendix A, Appendix E.3 and the Shwartz-Ziv reference entry). I compared zh and en section by section, did the D012 readability pass, checked links, catalogue IDs and aliases, and ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases. Not checked: figure values in all three papers, the Grinsztajn appendix beyond what the writer listed, TabPFN Appendix B onward, the Information Fusion version of Shwartz-Ziv and Armon (cited only through the TabPFN reference list), and later TabPFN versions (not described).", "reviewRecord": "tabular-prediction"}
+---
+<h2 id="intuition">电子表格是一种独特的数据</h2>
+
+表格数据预测，是用表格的其他列来预测其中一列。例如根据收入、年龄和贷款金额预测一笔贷款能否按时还清。每一行是一条记录，每一列是一个特征，即一个被测量的属性。在这类数据上，用梯度提升训练的决策树集成，仍是新方法必须超越的基线。
+
+图像和文本有神经网络能利用的结构：相邻像素属于一体，词序承载意义。表格没有这种邻近关系。它的列混合了各种单位和类型，从欧元到邮编再到是否标记，而且每一列单独就有含义。
+
+Shwartz-Ziv 和 Armon 把表格数据称为实际应用中最常见的数据类型，从医疗到制造业都有。[§1][shwartz] 他们列出深度网络在这类数据上的难点。包括没有局部性、存在缺失值、数值特征与类别特征混杂，以及缺乏关于结构的先验知识。[§1][shwartz]
+
+Grinsztajn、Oyallon 和 Varoquaux 在2022年做了一个大型基准测试。他们发现，在约一万行的中等规模表格上，基于树的模型仍领先于深度学习。[Abstract][grinsztajn] 另一种思路是 TabPFN。它用一个在合成表格上预训练的网络，无需针对每个数据集训练就能预测小数据集。[Abstract][tabpfn]
+
+本文解释树为什么这么适合表格、主要基准测试发现了什么，以及怎样做公平的比较。一个小型合成实验演示了其中的关键规律；它只是玩具，不是复现。
+
+<h2 id="theory">树为什么适合表格，以及什么会改变这一点</h2>
+
+本节先讲特征类型和提升的一步，再讲 Grinsztajn 等人检验的三个解释。最后讲 Shwartz-Ziv 和 Armon 的复测，以及 TabPFN 这条路线。
+
+### 特征类型与预处理
+
+表格特征通常是数值型（金额或计数）、类别型（国家或产品代码）或日期。树每次只按一列切分，所以几乎不需要预处理：缩放一个数值列，不会改变切分点能落在哪里。神经网络和线性模型对尺度敏感，所以它们的输入通常要标准化或变换。
+
+Grinsztajn 等人把预处理压到最少，并按模型区分。对神经网络，他们用分位数变换把特征高斯化，即把每列的排名映射成钟形分布。对房价这类重尾的回归目标，他们取对数。对不支持类别特征的模型，他们用独热编码，即给每个类别单独一个0/1列。[§3.5][grinsztajn]
+
+每一步都有拟合出来的参数：均值、分位数或类别清单。这些参数只能在训练行上拟合，再原样用到验证行和测试行上。否则评估行的信息会泄漏进训练，已出版的[数据泄漏](/zh/wiki/data-leakage/)一文解释了这一点。取值很多的类别特征需要特别处理；已出版的 [CatBoost](/zh/wiki/catboost/) 一文展示了有序目标统计怎样避免泄漏一行自己的标签。
+
+### 提升的一步
+
+梯度提升把模型构造成许多小树之和，每棵新树修正当前总和的误差。已出版的[梯度提升](/zh/wiki/gradient-boosting/)一文有推导；这里用最简单的树，只切一刀的树桩。
+
+$$F_m(x)=F_{m-1}(x)+\eta\,h_m(x),\qquad h_m(x)=\begin{cases}a_m & x_{j_m}\le t_m\\ b_m & x_{j_m}>t_m\end{cases}$$
+
+用文字说：第 $m$ 轮之后，分数 $F_m$ 等于上一轮的分数，加上一个小步长 $\eta$ 乘以新树桩的输出。树桩只看一个特征 $x_{j_m}$，把它和阈值 $t_m$ 比较，一侧加 $a_m$，另一侧加 $b_m$。对分类问题，$F$ 是正类的对数几率，即 $p/(1-p)$ 的对数。
+
+对逻辑损失，每个叶子的值来自叶内各行上的一步牛顿法。
+
+$$a=-\frac{\sum_{i\in L}g_i}{\sum_{i\in L}h_i+\lambda},\qquad g_i=p_i-y_i,\quad h_i=p_i(1-p_i)$$
+
+用文字说：左叶 $L$ 把分数移动“负的梯度 $g_i$ 之和除以曲率 $h_i$ 之和”。其中 $p_i$ 是当前预测概率，$y_i$ 是0/1标签。惩罚项 $\lambda$ 防止行数很少的叶子跳得太远。右叶用同一公式，作用于它自己的行。
+
+这一步有两个性质对表格很重要。每次切分只用一个原始列，所以模型尊重每一列的含义。而且许多台阶相加，能紧贴一个锯齿状的目标，因为没有什么强迫结果必须平滑。
+
+### 树在表格上胜出的三个原因
+
+Grinsztajn 等人构建了一个含45个数据集的基准。入选条件是：列是异构的；特征数不超过行数的十分之一；行相互独立（不含时间序列）；来自真实世界；至少3000行、4个特征。[§3.1][grinsztajn] 他们去掉了“太容易”的数据集。所谓太容易，是指默认的逻辑回归或线性回归，与默认 ResNet 和默认梯度提升模型的相对差距都在5%以内。[§3.1][grinsztajn]
+
+为了聚焦中等规模数据，他们把训练集截到一万行。他们还去掉了缺失值、平衡了类别、删掉了取值超过20个的类别列，以及不同取值少于10个的数值列。[§3.2][grinsztajn] 每个模型在每个数据集上做约400次随机搜索，从默认参数开始，搜索顺序重排15次；全部搜索约用了两万计算小时。[§3.3, Abstract][grinsztajn]
+
+结果是：在每一种搜索预算下，随机森林、梯度提升树和 XGBoost 都胜过四个深度模型。这四个模型是 MLP、ResNet、FT-Transformer 和 SAINT。这还没算树模型训练更快。[§4.2][grinsztajn] 类别特征不是主要原因。只用数值特征时差距缩小了，但大部分仍在。[§4.2][grinsztajn]
+
+接着他们改造数据，看哪种改动缩小或拉大了差距。[§5.1][grinsztajn]
+
+<strong>发现1：真实的目标是不规则的。</strong>他们用高斯核平滑每个训练目标，抹掉其中尖锐的局部模式。这明显降低了树的准确率，却几乎不影响神经网络。他们把这解读为：真实目标并不平滑，而神经网络偏向平滑的解。[§5.2][grinsztajn]
+
+<strong>发现2：很多列不带信号。</strong>按随机森林重要性去掉最不重要的一半列，梯度提升树几乎不受影响。去掉这类列，缩小了类 MLP 网络与其他模型之间的差距；加入随机高斯列，则拉大了差距。[§5.3][grinsztajn]
+
+<strong>发现3：坐标轴是有意义的。</strong>MLP 是旋转不变的学习器：把所有输入乘以同一个正交矩阵，它的学习过程不变。把数据随机旋转之后，排名反转，神经网络排到了树的前面。[§5.4][grinsztajn] 作者认为，年龄、体重这样的列各自就有含义；把它们混在一起，会丢掉沿坐标轴切分所利用的信息。他们引用了 Ng（2004）：在最坏情况下，旋转不变的学习器所需样本数，至少随无关特征的个数线性增长。[§5.4][grinsztajn]
+
+### 深度表格模型换了数据集还灵吗？
+
+Shwartz-Ziv 和 Armon 问了一个更窄的问题。有四个深度表格模型都曾被报告胜过树集成。它们是 TabNet、NODE、DNF-Net 和一个一维卷积网络（1D-CNN）。他们在11个数据集上把它们和 XGBoost 比较。其中九个数据集取自这些模型自己的论文。每个数据集做1000步贝叶斯超参数搜索。[§2.1, §3.1][shwartz]
+
+每个深度模型往往在自己论文的数据集上表现最好，换到别处就变差。XGBoost 在11个数据集中的8个上胜过深度模型。[§3.2][shwartz] 衡量标准是：在每个未见数据集上，相对最佳模型的平均退化（越低越好）。按这个标准，XGBoost 是3.34%，四个深度模型在7.56%到14.21%之间。深度模型加 XGBoost 的集成最好，为2.32%。[Table 3][shwartz] 论文正文对其中几个数字的取整略有不同，例如 XGBoost 写作3.4%。
+
+他们提出两个原因：每篇论文可能展示的是自己模型表现好的数据集；调参投入可能不对等。在他们画出搜索过程的那一个数据集上，XGBoost 达到好设置所需的搜索次数也更少。[§3.2][shwartz]
+
+### TabPFN：一次前向计算预测表格
+
+Hollmann、Müller、Eggensperger 和 Hutter 提出的 TabPFN，改变的是流程而不是网络结构。它不在每个新数据集上训练模型，而是使用一个只训练一次的 Transformer。这次训练离线进行，用的是合成数据集；论文附录给出的总数是9216000个。预测时，它把有标签的训练行和无标签的测试行一起读入。一次前向计算就输出所有测试行的预测，不做任何梯度更新。这是一种[上下文学习](/zh/wiki/in-context-learning/)。[Abstract, §2, Appendix E.3][tabpfn]
+
+网络学习逼近的目标，是贝叶斯后验预测分布。
+
+$$p(y\mid x,D)\propto\int_{\Phi}p(y\mid x,\phi)\,p(D\mid\phi)\,p(\phi)\,d\phi$$
+
+用文字说：给定训练集 $D$，新行 $x$ 的标签为 $y$ 的概率，是对所有可能的数据生成机制 $\phi$ 的预测取平均。每个机制的权重，是它的先验概率 $p(\phi)$ 乘以它对训练数据的解释程度 $p(D\mid\phi)$。在合成数据集的留出点上用交叉熵损失训练，就能逼近这个平均。[§2][tabpfn]
+
+先验，即机制的分布，混合了[结构因果模型](/zh/wiki/structural-causal-models/)和贝叶斯神经网络，并偏好简单的结构。[§4][tabpfn] 拟合它用了一个12层的 Transformer。它训练了18000批、每批512个合成数据集，在8块 GPU 上约用20小时。[§3][tabpfn]
+
+这个模型面向小问题：最多1000个训练行、100个无缺失值的数值特征和10个类别。[§1][tabpfn] 在 OpenML-CC18 套件中18个这样的数据集上，它的平均 ROC AUC 为0.934。对二分类问题，ROC AUC 是随机一个正例得分高于随机一个负例的概率，1表示完美。调过参的 LightGBM、CatBoost 和 XGBoost 为0.92到0.924。AutoML 系统会自动搜索许多模型；给了一小时的两个 AutoML 系统为0.929到0.93。[Table 1][tabpfn] 作者报告，与五分钟时最强的基线相比，它在 CPU 上快230倍，在 GPU 上快5700倍。[§5.2][tabpfn]
+
+作者对局限讲得很明确。没有哪种方法在每个数据集上都最好，TabPFN 也不例外；有类别特征或缺失值时，TabPFN 更弱。[§5.2][tabpfn] 计算成本随训练行数平方增长。发布的模型不能超过100个特征或10个类别。大量无信息特征会让它变差，因为它的先验没有考虑这种情况。[Appendix A][tabpfn] 它在各数据集上的得分与强基线得分的相关性，低于强基线彼此之间的相关性。作者报告，把 TabPFN 与 AutoGluon 的预测取平均，明显胜过其他所有方法。在表1中，这个平均与 TabPFN 的平均 ROC AUC 持平，都是0.934；平均准确率则领先，为0.886对0.879。[§5.2, Table 1][tabpfn]
+
+<h2 id="implementation">对三个发现的合成检验</h2>
+
+本节从零实现三个模型，在专门模仿三个发现的合成表格上运行。数据和结果都是玩具，不是基准测试。
+
+<strong>数据。</strong>每张表有2000个训练行、1000个验证行和4000个测试行，特征服从标准正态分布。在“不规则”目标中，对数几率通过锯齿状的函数依赖四列。第一列是方波，第二列是一个凸起，第三列是台阶，第四列是直线。“线性”目标是这四列的线性函数。我们另加0、16或64列纯噪声，并在一种设定中把所有列随机旋转。
+
+<strong>模型。</strong>带小 L2 惩罚的逻辑回归。一个多层感知机（MLP），有一个64个 ReLU 单元的隐藏层。它用 Adam 训练，保留验证损失最好的那一轮。梯度提升树桩，每列32个分位数箱，叶子值用上面的牛顿公式，提升轮数按验证损失选取。标准化只用训练行，测试行只碰一次。
+
+<strong>参照。</strong>贝叶斯准确率用真实概率计算，所以平均而言没有模型能超过它；在一个有限的测试集上，它只是一个估计。每种设定各自生成数据，所以它略有不同。每种设定都用种子19；我们没有试别的种子，所以具体差距只是一次抽样的结果。
+
+```python
+import numpy as np
+
+N_TR, N_VA, N_TE = 2000, 1000, 4000
+
+
+def make_data(rng, n_noise, target):
+    n = N_TR + N_VA + N_TE
+    X = rng.normal(size=(n, 4 + n_noise))
+    x1, x2, x3, x4 = X[:, 0], X[:, 1], X[:, 2], X[:, 3]
+    if target == "irregular":
+        f = (np.sign(np.sin(4 * x1)) + np.where(np.abs(x2) < 0.6, 1.0, -1.0)
+             + np.where(x3 > 0.8, 1.5, 0.0) - np.where(x3 < -0.3, 1.0, 0.0) + 0.5 * x4)
+    else:
+        f = 0.9 * x1 + 0.9 * x2 - 0.9 * x3 + 0.5 * x4
+    p = 1 / (1 + np.exp(-2.0 * f))
+    y = (rng.random(n) < p).astype(float)
+    bayes = ((p > 0.5) == y)[N_TR + N_VA:].mean()
+    return X, y, bayes
+
+
+def split(X, y):
+    a, b = N_TR, N_TR + N_VA
+    mu, sd = X[:a].mean(0), X[:a].std(0)
+    Z = (X - mu) / sd
+    return (Z[:a], y[:a]), (Z[a:b], y[a:b]), (Z[b:], y[b:])
+
+
+def sigmoid(z):
+    return 1 / (1 + np.exp(-np.clip(z, -30, 30)))
+
+
+def logloss(p, y):
+    p = np.clip(p, 1e-7, 1 - 1e-7)
+    return -np.mean(y * np.log(p) + (1 - y) * np.log(1 - p))
+
+
+def logistic(tr, va, te):
+    (X, y) = tr
+    A = np.column_stack([np.ones(len(X)), X])
+    w = np.zeros(A.shape[1])
+    for _ in range(1500):
+        w -= 0.5 * (A.T @ (sigmoid(A @ w) - y) / len(y) + 1e-3 * np.r_[0, w[1:]])
+    return sigmoid(np.column_stack([np.ones(len(te[0])), te[0]]) @ w)
+
+
+def mlp(tr, va, te, hidden=64, epochs=400, seed=0):
+    rng = np.random.default_rng(seed)
+    (X, y), (Xv, yv) = tr, va
+    d = X.shape[1]
+    P = [rng.normal(0, np.sqrt(2 / d), (d, hidden)), np.zeros(hidden),
+         rng.normal(0, np.sqrt(1 / hidden), hidden), np.zeros(1)]
+    m = [np.zeros_like(q) for q in P]
+    v = [np.zeros_like(q) for q in P]
+
+    def forward(Z, P):
+        h = np.maximum(Z @ P[0] + P[1], 0)
+        return h, sigmoid(h @ P[2] + P[3][0])
+
+    best, best_P = np.inf, None
+    for t in range(1, epochs + 1):
+        h, p = forward(X, P)
+        g = (p - y) / len(y)
+        gh = np.outer(g, P[2]) * (h > 0)
+        grads = [X.T @ gh + 1e-4 * P[0], gh.sum(0), h.T @ g + 1e-4 * P[2], np.array([g.sum()])]
+        for i in range(4):
+            m[i] = 0.9 * m[i] + 0.1 * grads[i]
+            v[i] = 0.999 * v[i] + 0.001 * grads[i] ** 2
+            P[i] = P[i] - 0.01 * (m[i] / (1 - 0.9 ** t)) / (np.sqrt(v[i] / (1 - 0.999 ** t)) + 1e-8)
+        lv = logloss(forward(Xv, P)[1], yv)
+        if lv < best:
+            best, best_P = lv, [q.copy() for q in P]
+    return forward(te[0], best_P)[1]
+
+
+def boosted_stumps(tr, va, te, rounds=600, lr=0.2, n_bins=32, lam=1.0):
+    (X, y), (Xv, yv) = tr, va
+    n, d = X.shape
+    edges = np.quantile(X, np.linspace(0, 1, n_bins + 1)[1:-1], axis=0)
+    B = np.stack([np.searchsorted(edges[:, j], X[:, j]) for j in range(d)], 1)
+    flat = (B + n_bins * np.arange(d)).ravel()
+    F, Fv, Ft = np.zeros(n), np.zeros(len(yv)), np.zeros(len(te[0]))
+    stumps, best, best_k = [], np.inf, 0
+    for k in range(rounds):
+        p = sigmoid(F)
+        g, h = p - y, p * (1 - p)
+        G = np.bincount(flat, np.repeat(g, d), n_bins * d).reshape(d, n_bins).cumsum(1)
+        H = np.bincount(flat, np.repeat(h, d), n_bins * d).reshape(d, n_bins).cumsum(1)
+        GL, HL = G[:, :-1], H[:, :-1]
+        GR, HR = G[:, -1:] - GL, H[:, -1:] - HL
+        gain = GL ** 2 / (HL + lam) + GR ** 2 / (HR + lam)
+        j, b = np.unravel_index(np.argmax(gain), gain.shape)
+        left, right = -GL[j, b] / (HL[j, b] + lam), -GR[j, b] / (HR[j, b] + lam)
+        thr = edges[b, j]
+        stumps.append((j, thr, lr * left, lr * right))
+        F += np.where(X[:, j] <= thr, lr * left, lr * right)
+        Fv += np.where(Xv[:, j] <= thr, lr * left, lr * right)
+        lv = logloss(sigmoid(Fv), yv)
+        if lv < best:
+            best, best_k = lv, k + 1
+    for j, thr, a, c in stumps[:best_k]:
+        Ft += np.where(te[0][:, j] <= thr, a, c)
+    return sigmoid(Ft), best_k
+
+
+def run(label, n_noise, target, rotate=False, seed=19):
+    rng = np.random.default_rng(seed)
+    X, y, bayes = make_data(rng, n_noise, target)
+    tr, va, te = split(X, y)
+    if rotate:
+        Q, R = np.linalg.qr(rng.normal(size=(X.shape[1], X.shape[1])))
+        Q = Q * np.sign(np.diag(R))
+        tr, va, te = [(Z @ Q, t) for Z, t in (tr, va, te)]
+    acc = lambda p: np.mean((p > 0.5) == te[1])
+    pb, k = boosted_stumps(tr, va, te)
+    print(f"{label:30s} {acc(logistic(tr, va, te)):6.3f} {acc(mlp(tr, va, te)):6.3f} "
+          f"{acc(pb):6.3f} {bayes:6.3f} {k:5d}")
+
+
+print("Synthetic tabular data: 2000 train / 1000 validation / 4000 test rows")
+print(f"{'setting':30s} {'logreg':>6s} {'mlp':>6s} {'stumps':>6s} {'bayes':>6s} {'rounds':>5s}")
+run("irregular, 0 noise cols", 0, "irregular")
+run("irregular, 16 noise cols", 16, "irregular")
+run("irregular, 64 noise cols", 64, "irregular")
+run("irregular, 16 noise, rotated", 16, "irregular", rotate=True)
+run("linear, 16 noise cols", 16, "linear")
+```
+
+脚本输出：
+
+```text
+Synthetic tabular data: 2000 train / 1000 validation / 4000 test rows
+setting                        logreg    mlp stumps  bayes rounds
+irregular, 0 noise cols         0.672  0.788  0.827  0.857   467
+irregular, 16 noise cols        0.668  0.680  0.836  0.859   462
+irregular, 64 noise cols        0.662  0.630  0.832  0.867   504
+irregular, 16 noise, rotated    0.668  0.691  0.653  0.859   146
+linear, 16 noise cols           0.842  0.831  0.836  0.844   358
+```
+
+<strong>树桩能应付锯齿状目标。</strong>没有噪声列时，树桩达到0.827，贝叶斯准确率是0.857。MLP 达到0.788，逻辑回归只有0.672，因为直线跟不上方波。
+
+<strong>噪声列伤害 MLP，不伤害树桩。</strong>先加16列、再加64列噪声后，树桩分别为0.836和0.832。MLP 降到0.680，再降到0.630，后者低于逻辑回归的0.662。这与发现2一致。
+
+<strong>旋转翻转了排名。</strong>在16列噪声加随机旋转的设定下，逻辑回归不变，仍是0.668，MLP 变为0.691。树桩从0.836跌到0.653，成了三者中最差的，验证集让它在146轮后停下。每个树桩仍只按一列切分，但现在每一列都是信号和噪声的混合。这与发现3一致。
+
+<strong>目标平滑时，树失去优势。</strong>在线性目标加16列噪声的设定下，三个模型与贝叶斯准确率0.844的差距都在0.013以内。逻辑回归最好，为0.842；树桩0.836，MLP 0.831。树的优势依赖于目标是不规则的。
+
+<h2 id="limitations">表格基准测试能说明什么、不能说明什么</h2>
+
+本节列出所引基准测试、TabPFN 和玩具例子的局限。
+
+<strong>基准测试是对选定数据集取平均。</strong>Grinsztajn 等人的结论只在他们的筛选条件下成立。条件包括：中等规模的训练集、没有缺失值、类别不超过20个。线性模型已接近最好成绩的数据集也被排除了。[§3.1–3.2][grinsztajn] 他们自己列出的开放问题，包括很小和很大的数据集，以及缺失值和高基数类别特征的最佳处理方式。[§6][grinsztajn]
+
+<strong>数据集选择和调参会左右结果。</strong>Shwartz-Ziv 和 Armon 发现，深度模型在作者自选的数据集上看起来最好。[§3.2][shwartz] Grinsztajn 等人指出，公开的小数据集让评估充满噪声，而调参投入不对等会加剧结论无法复现。[§1][grinsztajn] 公平的比较要给每个模型同样的调参预算和同样的数据划分；已出版的[超参数搜索](/zh/wiki/hyperparameter-search/)和[交叉验证](/zh/wiki/cross-validation/)两篇文章讲了怎么做。
+
+<strong>“树必胜”不是定律。</strong>目标接近线性时，线性模型可能最好，就像我们最后一行那样。Shwartz-Ziv 和 Armon 的最佳结果，是 XGBoost 与深度模型的组合。[Table 3][shwartz] 平均而言，TabPFN 在小型数值数据集上胜过了调过参的提升树。[Table 1][tabpfn]
+
+<strong>TabPFN 的适用范围窄，而且写得很清楚。</strong>我们读到的结果针对分类问题，最多1000个训练行、100个数值特征和10个类别，成本随行数平方增长。[§1, Appendix A][tabpfn] 后来还有新版本，但我们没有读过，这里不作描述。
+
+<strong>基准准确率不等于部署价值。</strong>随时间到达的数据行需要按时间划分。稀有类别需要合适的指标，见已出版的[不平衡学习](/zh/wiki/imbalanced-learning/)一文。用于决策的概率需要[校准检查](/zh/wiki/calibration-metrics/)。另见 `application-selection`。
+
+<strong>这个玩具是合成的，而且很小。</strong>我们的目标被刻意设计成锯齿状或线性，噪声列是纯高斯噪声，而且只用了一个种子。这些规律在定性上与已发表的发现一致，但并没有复现那些基准测试。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及旋转、一道叶子值计算、一个反例和一个方法选择。
+
+1. 为什么随机旋转会伤害树桩，却不改变逻辑回归？
+   <strong>答案：</strong>树桩按一个原始列切分。旋转之后每一列都混合了所有输入，沿坐标轴的台阶就不再对得上目标的结构。我们的逻辑回归用梯度下降从零开始拟合，L2 惩罚不作用于截距。旋转是在标准化之后做的，所以训练的每一步，都只是同一步在旋转坐标下的写法。它的权重也跟着旋转，所以预测不变。在玩具例子里，两次都是0.668。
+2. 一个左叶有四行，当前概率都是0.5，标签为1、1、0、1。取 $\lambda=1$、学习率0.2，叶子值是多少？它给这些行的对数几率加了多少？
+   <strong>答案：</strong>梯度为 $-0.5,-0.5,0.5,-0.5$，和为 $-1.0$。曲率每个0.25，和为1.0。叶子值为 $1.0/(1.0+1)=0.5$，每行的对数几率增加 $0.2\times0.5=0.1$。
+3. 一位同事根据结果表得出结论：在表格数据上，提升树总是赢。请给出反例。
+   <strong>答案：</strong>在线性目标上，逻辑回归（0.842）胜过树桩（0.836）。Grinsztajn 等人去掉了线性模型已经很接近的数据集。Shwartz-Ziv 和 Armon 的最佳结果是 XGBoost 与深度模型的集成。在18个小型数值数据集上平均而言，TabPFN 胜过调过参的提升树。基准测试报告的是对所选数据集的平均。
+4. 情形 A 有600行、30个数值列、没有缺失值、二分类目标。情形 B 有200万行，随时间到达，有高基数类别特征和缺失值。两种情形各先试什么？怎样验证？
+   <strong>答案：</strong>情形 A：先试带正则化的逻辑回归和一个梯度提升树基线。TabPFN 也在其声明的范围内，即最多1000行、100个数值特征、10个类别。行数这么少，要用重复交叉验证。情形 B 超出 TabPFN 的范围（成本平方增长，遇到类别特征和缺失值更弱）。用原生支持类别特征的梯度提升，或在训练折内拟合的目标编码，并按时间划分。所有预处理都只在训练行上拟合。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节把主要论文放到时间线上，并指向相关文章。
+
+树集成通过梯度提升和随机森林成为表格问题的默认选择；已出版的 [XGBoost](/zh/wiki/xgboost/)、[LightGBM](/zh/wiki/lightgbm/) 和 [CatBoost](/zh/wiki/catboost/) 三篇文章介绍了主要的库。2021年之前，有好几种深度表格架构被提出，其中一些声称胜过树集成。[§2.1][shwartz]
+
+接下来是复测。Shwartz-Ziv 和 Armon 的研究在2021年首次发布于 arXiv。我们读的版本日期为2021年11月。[p. 1][shwartz] TabPFN 论文的参考文献列出了它2022年发表在 Information Fusion 上的期刊版本。[References][tabpfn] Grinsztajn、Oyallon 和 Varoquaux 在2022年7月发布了他们的基准。他们还公开了搜索的原始结果。[p. 1, §3.3][grinsztajn] TabPFN 也在2022年7月首次发布，后来发表于 ICLR 2023。[p. 1][tabpfn]
+
+下一步：[决策树](/zh/wiki/decision-trees/)和[随机森林](/zh/wiki/random-forests/)讲基学习器，[梯度提升](/zh/wiki/gradient-boosting/)推导提升的一步。[逻辑回归](/zh/wiki/logistic-regression/)和[多层感知机](/zh/wiki/multilayer-perceptron/)讲玩具中的另外两个模型。[特征重要性](/zh/wiki/feature-importance/)讲怎样给列排序，[基准设计](/zh/wiki/benchmark-design/)讨论比较怎样会误导人。另见 `fraud-detection`、`credit-modeling` 和 `demand-forecasting`。
+
+[grinsztajn]: https://arxiv.org/pdf/2207.08815v1
+[shwartz]: https://arxiv.org/pdf/2106.03253v2
+[tabpfn]: https://arxiv.org/pdf/2207.01848v6

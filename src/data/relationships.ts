@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "tabular-prediction": ["gradient-boosting", "decision-trees", "cross-validation"],
+  "application-selection": ["ml-lifecycle", "cost-sensitive-learning", "model-evaluation"],
   "evaluation-reporting": ["benchmark-design", "slice-evaluation", "confidence-intervals"],
   "effect-sizes": ["hypothesis-testing", "confidence-intervals", "statistical-power"],
   "stress-testing": ["model-evaluation", "ml-testing"],
@@ -960,6 +962,24 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["tabular-prediction", "xgboost"],
+  ["tabular-prediction", "lightgbm"],
+  ["tabular-prediction", "catboost"],
+  ["tabular-prediction", "random-forests"],
+  ["tabular-prediction", "logistic-regression"],
+  ["tabular-prediction", "multilayer-perceptron"],
+  ["tabular-prediction", "data-leakage"],
+  ["tabular-prediction", "in-context-learning"],
+  ["tabular-prediction", "hyperparameter-search"],
+  ["tabular-prediction", "benchmark-design"],
+  ["tabular-prediction", "application-selection"],
+  ["application-selection", "bayesian-decision-theory"],
+  ["application-selection", "ml-monitoring"],
+  ["application-selection", "data-labeling"],
+  ["application-selection", "randomized-experiments"],
+  ["application-selection", "ai-cost-models"],
+  ["application-selection", "calibration-metrics"],
+  ["application-selection", "concept-drift"],
   ["evaluation-reporting", "hyperparameter-search"],
   ["evaluation-reporting", "benchmark-contamination"],
   ["evaluation-reporting", "human-evaluation"],
