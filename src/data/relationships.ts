@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "fairness-tradeoffs": ["fairness-definitions", "confusion-matrix", "roc-auc"],
+  "fairness-definitions": ["confusion-matrix", "precision-recall", "calibration-metrics"],
   "ai-risk-management": ["responsible-ai", "ml-monitoring"],
   "responsible-ai": ["ml-lifecycle", "evaluation-reporting"],
   "build-buy-decisions": ["ai-cost-models", "model-evaluation", "out-of-distribution"],
@@ -1002,6 +1004,18 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["fairness-tradeoffs", "calibration-metrics"],
+  ["fairness-tradeoffs", "precision-recall"],
+  ["fairness-tradeoffs", "credit-modeling"],
+  ["fairness-tradeoffs", "public-sector-ai"],
+  ["fairness-tradeoffs", "cost-sensitive-learning"],
+  ["fairness-tradeoffs", "human-ai-teaming"],
+  ["fairness-definitions", "roc-auc"],
+  ["fairness-definitions", "slice-evaluation"],
+  ["fairness-definitions", "learning-analytics"],
+  ["fairness-definitions", "public-sector-ai"],
+  ["fairness-definitions", "counterfactuals"],
+  ["fairness-definitions", "structural-causal-models"],
   ["ai-risk-management", "ml-incident-response"],
   ["ai-risk-management", "stress-testing"],
   ["ai-risk-management", "slice-evaluation"],
