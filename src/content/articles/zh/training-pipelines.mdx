@@ -1,0 +1,348 @@
+---
+{"topic": "training-pipelines", "locale": "zh", "title": "训练流水线：自动把数据和代码变成经过检查的模型", "description": "训练流水线是一套自动、可重复的工作流程：校验数据、转换、训练、评估、与生产中的模型比较，只有新模型足够好时才推送。本文介绍流水线的步骤如何构成一张图，缓存如何跳过没变的工作，持续训练及其触发条件是什么意思，以及 TFX 和 Kubeflow Pipelines 在搭建流水线上的经验。", "kind": "engineering", "level": "intermediate", "sources": ["baylor-tfx-kdd-2017-scoped-017", "kubeflow-pipelines-docs-2026-09-scoped-017", "google-cloud-mlops-ct-scoped-017", "breck-ml-test-score-2017-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening section and section openings myself in both languages. Research and prose came from the same writer subagent, so I checked facts.md claims against the sources directly. I ran example.py with the pinned interpreter (numpy 1.26.4) as OPENBLAS_NUM_THREADS=1 python example.py: output byte-identical to example.stdout.txt; the python blocks in en.mdx and zh.mdx are byte-identical to example.py, and the display equations match across languages. I checked every quoted number against the output and recomputed the cost totals (19+1+13+19+4+13 = 69; 6 x 19 = 114; saving 45 units, 39.5%), exercise 2 (2+10+2+1 = 15) and exercise 5 (sqrt(0.84 x 0.16/900) = 0.0122; 0.032/0.0122 = 2.6). I downloaded and re-read: the TFX KDD 2017 paper (Google-hosted PDF, 9 pp., DOI 10.1145/3097983.3098021; abstract 'months to weeks' and 2% installs, section 2.2 workflows and the label-in-training example, the integration paragraph on one form of training-serving skew, section 3 alert switch-off, 3.2 exported transformations, 3.3 deprecation and schema-update suggestions, 4.1 warm-starting, 5.2-5.3 evaluation vs validation and the alert tension with its selection-bias caveat, 5.5 user attitudes, section 7 Google Play, section 8); the Kubeflow website files at commit 4eeb2dd (GitHub API: committed 2026-09-02, before the cutoff; later commits exist on 2026-09-04): overview.md, concepts pipeline/component/step/run/run-trigger, the compose-components page and caching.md (last changed 2024-11-19; reuse with the same inputs and parameters, on by default, per-task, run-level and compile-time controls; nothing about how code changes are detected); Breck et al. Google-hosted PDF (section I, Infra 1-4, Model 4); the Google Cloud MLOps page refetched 2026-12-03, still 'Last reviewed 2024-08-28 UTC' (DevOps vs MLOps, level 0 'a couple of times per year', level 1, validation, metadata, five triggers, level 2 CI/CD). The reused breck and google-cloud rows are identical to src/data/sources.ts. Not checked: TFX Fig. 1 labels and references, KFP control-flow/artifact/IR pages and SDK source, running KFP, Breck sections II and V-VIII, and the Google page's figures.", "reviewRecord": "training-pipelines"}
+---
+<h2 id="intuition">一份计算机可以反复执行的菜谱</h2>
+
+训练流水线是一份自动、可重复的模型生产菜谱。它检查送进来的数据，做好准备，训练模型，测试模型，再把它与正在使用的模型比较。只有新模型足够好，才把它送到生产环境。比如，一家每周重新训练需求预测的商店，会用同一条流水线处理每周的销售数据，而不是手工把各个步骤重做一遍。
+
+没有流水线时，这些步骤常常散落在某一个人运行的 notebook 和脚本里。Google Cloud 的 MLOps 指南把这称为0级：每一步都是手工的，一年只上线几次新模型。[MLOps 0级][gcp]
+
+Google 的工程师在2017年关于 TFX（Google 的机器学习平台）的论文里，描述了不用平台的代价。各团队常用自定义脚本把组件粘在一起，结果重复劳动，系统也很脆弱。[摘要][tfx]
+
+本文说明流水线的步骤如何构成一张图，以及缓存如何避免重复没变的工作。接着解释持续训练和启动运行的触发条件，以及拦住坏数据和更差模型的检查。一个小运行器执行六次流水线运行，展示每种改动之后哪些步骤会重跑。
+
+<h2 id="theory">步骤、图、缓存与关卡</h2>
+
+本节从步骤出发搭起一条流水线，再加上缓存、触发条件和守护生产环境的检查。
+
+### 构成一张图的步骤
+
+一条典型的训练流水线有这些步骤：
+
+1. <strong>读取：</strong>读取训练数据的一个快照。
+2. <strong>校验：</strong>按模式（schema）检查数据。模式描述了预期的列、类型和取值范围。
+3. <strong>转换：</strong>清洗数据、划分数据并计算特征，比如把每个输入缩放。
+4. <strong>训练：</strong>拟合模型。
+5. <strong>评估：</strong>在留出的数据上度量质量。
+6. <strong>关卡：</strong>把新模型与生产中的模型比较。
+7. <strong>推送：</strong>只有关卡通过时，才部署或注册这个模型。
+
+每一步都使用前面步骤的输出，所以这些步骤构成一张有向无环图（DAG）。在 DAG 里，箭头从一个步骤指向需要它输出的步骤，而且没有箭头会绕回来。
+
+Kubeflow Pipelines（KFP）是一个运行在 Kubernetes 集群上的开源流水线系统，用的也是这个模型。一条流水线把组件组合成一张计算用的 DAG。每次组件执行都在自己的容器里运行，并可能产生产物，比如数据集或模型。[概览][kfp] 我们依据2026年9月2日时的 KFP 文档来描述它。
+
+在 KFP 里，一个组件打包了代码、依赖、基础容器镜像和声明好的输入输出。组件之间不能共享内存。它们用参数传递小的值，用产物传递数据集、模型这样的大数据。[组件][kfp]
+
+执行顺序跟着数据走。如果一个任务用到另一个任务的输出，它就在后者之后运行。不交换数据的任务默认并行运行。[组合组件][kfp] 一个步骤是组件的一次执行，一次运行是整条流水线的一次执行。[步骤、运行][kfp]
+
+TFX 论文描述了同样的形态。多数机器学习流水线被设成工作流或依赖图，按固定顺序执行各项操作。要在新数据上训练，就把同一张图再运行一遍。[第2.2节][tfx]
+
+### 为什么训练前要校验数据
+
+一条无人值守的流水线需要自动停车的机制。第一道是数据校验，它发生在花费任何训练成本之前。
+
+Google Cloud 的指南区分了两种情况。模式偏差，比如缺了一个特征或值的类型不对，应当让流水线停下来，由团队调查。取值偏差，即数据的统计性质发生显著变化，则是重新训练的理由。[数据与模型校验][gcp]
+
+TFX 按一个带版本的模式检查每个数据集：有哪些特征、它们的类型、出现的频率以及允许的取值。发现异常时，它通常会给出修复建议。建议可能是把一个坏掉的特征标为已弃用，让训练跳过它；如果数据是合理地变了，也可能是更新模式。[第3.3节][tfx] 作者们观察到，如果数据检查的报警太多或太难懂，用户往往会把检查关掉。[第3节][tfx] 模式检查的详细讨论见[数据流水线](/zh/wiki/data-pipelines/)。
+
+### 转换只写一次，处处使用
+
+训练–服务偏差是指模型在训练时看到的特征和在生产中看到的特征算法不同。TFX 直接处理了其中一个原因。它把数据转换作为训练好的模型的一部分导出，于是训练和服务时运行的是同一段代码。[第2.2节、第3.2节][tfx]
+
+下面的例子用缩小的方式做了同样的事。它用训练集部分的均值 $\mu$ 和标准差 $\sigma$ 把每个输入标准化，并把这两个数和模型存在一起。
+
+$$z=\frac{x-\mu_{\text{train}}}{\sigma_{\text{train}}}$$
+
+用一句话说：每个输入都只用训练行的统计量来平移和缩放，之后的每次预测都复用同样这两个数。
+
+### 缓存：跳过没变的部分
+
+每次运行都把每一步重跑一遍，是在浪费算力。训练通常是最贵的一步。如果只有训练代码变了，读进来、清洗过的数据和上次完全一样。
+
+KFP 会缓存步骤的结果。当一个组件以相同的输入和参数再次运行，而旧的输出仍然可用时，KFP 会复用这个输出，而不运行该步骤。缓存默认开启，可以对单个任务或整次运行关闭。[使用缓存][kfp]
+
+缓存需要一个键，只要输出可能改变，键就要变。例子使用内容哈希。SHA-256 这样的哈希函数能把任何输入变成一个简短的指纹；就实际用途而言，不同的输入会得到不同的指纹。
+
+$$k_s=H\big(s,\ \mathrm{code}_s,\ \mathrm{params}_s,\ k_{\mathrm{parent}(s)}\big),\qquad k_{\mathrm{ingest}}=H\big(\mathrm{ingest},\ \mathrm{code},\ \mathrm{params},\ H(\mathrm{data})\big)$$
+
+用一句话说：一个步骤的键 $k_s$ 对它的名字、代码版本、参数和前一步的键做哈希；第一步没有前一步，改为对原始数据做哈希。
+
+因为每个键都包含前一步的键，改动会向下游传递。数据一变，所有键都变，全部重跑。只改训练代码，训练之前的步骤键不变，会命中缓存。这是我们玩具例子的设计。我们读过的 KFP 页面只说相同的输入和参数会复用输出，没有说明如何发现代码的改动。
+
+$$\mathrm{cost}(\text{run})=\sum_{s:\ k_s\notin\text{cache}}c_s$$
+
+用一句话说：一次运行只为键不在缓存中的那些步骤支付算力成本 $c_s$。
+
+Google Cloud 的指南还提到一个相关的好处。元数据存储记录了指向每一步输出的指针。所以，一条在某个失败步骤停下的流水线可以从最近的一步接着运行，不必重做已完成的步骤。[元数据管理][gcp]
+
+### 推送前的关卡
+
+最后一道自动检查是模型关卡。TFX 把两件事分开。评估是给人看的：在留出数据上算离线指标，用来决定一个模型是否值得做线上 A/B 测试。校验是给机器用的：更新后的模型在推送之前，必须能安全服务，而且足够好。[第5.2–5.3节][tfx]
+
+在质量上，TFX 把新模型与一个固定阈值比较，也与一个基线比较，比如当前的生产模型。不合格的模型不会被推送，团队会收到报警。[第5.3节][tfx] Breck 等人把同样的想法列为一项上线测试：每个模型在服务之前，都必须由一个自动系统批准或否决。[基础设施测试4][breck]
+
+例子的关卡沿用这个模式，阈值是玩具例子自选的。
+
+$$\text{push } c\iff \mathrm{acc}(c)\ge\theta\ \ \text{and}\ \ \mathrm{acc}(c)\ge\mathrm{acc}(b)+\epsilon$$
+
+用一句话说：候选模型 $c$ 的准确率必须越过下限 $\theta$，并且比生产中的基线模型 $b$ 至少高 $\epsilon$，才会被推送。例子取 $\theta=0.70$、$\epsilon=0$。
+
+关卡依赖生产模型，而生产模型会随时间变化。所以生产模型是关卡的输入之一，必须进入关卡的缓存键。例子展示了它变化时会发生什么。
+
+数据校验和模型校验要配合使用。TFX 的作者举过一个例子。如果训练数据意外地包含了标签，训练出的模型看起来极好，也能通过校验，却会在没有标签的生产环境中失败。[第2.2节][tfx] 推送的模型通常会记入注册表，这是 `model-registry` 的主题。
+
+### 持续训练及其触发条件
+
+持续训练（CT）是指已部署的流水线在新数据上重新训练模型，而不需要有人启动每一次运行。Google Cloud 的指南称 CT 是机器学习系统特有的性质。在它的1级中，部署的是整条训练流水线，而不只是一个模型。实验和生产运行的是同一套流水线代码。[DevOps 与 MLOps、MLOps 1级][gcp]
+
+指南列出了启动一次运行的五种触发条件：按需、按计划、有新训练数据到达时、模型性能下降时，以及数据分布发生显著变化时。多久重新训练一次，取决于数据变化有多快，以及重新训练有多贵。[流水线触发条件][gcp] KFP 的周期运行支持两种计划类型：按固定间隔，比如每两小时一次；以及 cron 表达式。[运行触发器][kfp] 这个选择的成本一面，在[机器学习系统生命周期](/zh/wiki/ml-lifecycle/)中有详细推演。
+
+在巨量数据上从头训练可能很慢。TFX 使用热启动：新版本从上一个版本初始化一部分参数，比如嵌入，再从这里继续训练。当训练集达到数千亿个样本时，这缓和了模型质量与新鲜度之间的取舍。[第4.1节][tfx] 它与[迁移学习](/zh/wiki/transfer-learning/)是近亲。
+
+### 测试流水线本身
+
+流水线也是代码，所以也像代码一样需要测试。Breck 等人要求一项定期、完全自动的集成测试，把整条流水线从数据跑到部署。[基础设施测试3][breck] 训练最好是可复现的：同样的数据应得到同样的模型。随机种子、初始化顺序和多线程的数据顺序都会破坏这一点。[基础设施测试1][breck] 种子问题见[随机种子](/zh/wiki/random-seeds/)。
+
+Google Cloud 的2级为流水线代码加上 CI/CD。它的持续集成测试包括单元测试、检查训练损失是否下降、检查有没有 NaN 值，以及检查每个组件是否产生预期的产物。[MLOps 2级][gcp] 这一级属于 `ml-ci-cd`。
+
+<h2 id="implementation">一个带缓存的玩具流水线运行器</h2>
+
+本节把一条六步流水线运行六次，打印哪些步骤真正执行、哪些命中缓存，以及什么到了生产环境。一切数据都是合成的。
+
+<strong>数据。</strong>每个快照有3000行，含三个输入和一个是/否标签；70%用于训练，30%（900行）作为留出集。之后的一个快照发生了漂移；另一个快照有一个输入的单位错了。
+
+<strong>步骤。</strong>读取（成本3）、校验（1）、转换（2）、训练（10）、评估（2）和关卡（1）。只要任何输入的绝对值超过10，校验就失败。关卡在同一个留出集上比较候选模型和生产模型。一次没有缓存的完整运行花费19个单位。
+
+<strong>缓存。</strong>每个步骤的键对它的名字、代码版本、参数和前一步的键做哈希。读取步骤还对原始数据做哈希，关卡的键还包含生产模型的键。当关卡通过且候选模型不同于生产模型时，才推送。
+
+```python
+# A toy training pipeline: a DAG of steps with content-hash caching, a data
+# validation stop and a baseline gate before push. All data are synthetic.
+import hashlib
+import json
+
+import numpy as np
+
+COST = {"ingest": 3, "validate": 1, "transform": 2, "train": 10, "evaluate": 2, "gate": 1}
+ORDER = list(COST)  # ingest -> validate -> transform -> train -> evaluate -> gate
+FLOOR, EPS = 0.70, 0.0  # absolute quality floor, required gain over production
+
+
+def snapshot(seed, n=3000, drift=0.0, bad_units=False):
+    r = np.random.default_rng(seed)
+    x = r.normal(0, 1, (n, 3))
+    score = 3 * (x[:, 0] + (1 - drift) * x[:, 1] - 0.5 * x[:, 2] + 0.8 * x[:, 0] * x[:, 1])
+    y = (r.uniform(0, 1, n) < 1 / (1 + np.exp(-score))).astype(float)
+    if bad_units:
+        x[:, 2] *= 100  # an upstream job switched units without notice
+    return {"x": x, "y": y}
+
+
+def digest(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
+
+
+def design(x, kind):
+    cols = [np.ones(len(x)), x[:, 0], x[:, 1], x[:, 2]]
+    if kind == "interaction":
+        cols.append(x[:, 0] * x[:, 1])
+    return np.column_stack(cols)
+
+
+def step_ingest(inp, p):
+    return inp["data"]
+
+
+def step_validate(inp, p):
+    x = inp["ingest"]["x"]
+    if np.isnan(x).any() or np.abs(x).max() > p["max_abs"]:
+        raise ValueError("schema check failed: |x| max %.0f > %d" % (np.abs(x).max(), p["max_abs"]))
+    return inp["ingest"]
+
+
+def step_transform(inp, p):
+    d = inp["validate"]
+    cut = int(len(d["y"]) * p["train_share"])
+    mean, sd = d["x"][:cut].mean(0), d["x"][:cut].std(0)  # statistics from training rows only
+    z = (d["x"] - mean) / sd
+    return {"train": (z[:cut], d["y"][:cut]), "holdout": (z[cut:], d["y"][cut:]), "stats": (mean, sd)}
+
+
+def step_train(inp, p):
+    x, y = inp["transform"]["train"]
+    X = design(x, p["features"])
+    w = np.zeros(X.shape[1])
+    for _ in range(25):  # Newton steps for L2-regularised logistic regression
+        q = 1 / (1 + np.exp(-X @ w))
+        H = X.T @ ((q * (1 - q))[:, None] * X) / len(y) + p["lam"] * np.eye(len(w))
+        w -= np.linalg.solve(H, X.T @ (q - y) / len(y) + p["lam"] * w)
+    return {"w": w, "features": p["features"], "stats": inp["transform"]["stats"]}
+
+
+def accuracy(model, raw_x, y):
+    mean, sd = model["stats"]  # the transform travels with the model
+    return np.mean(((design((raw_x - mean) / sd, model["features"]) @ model["w"]) > 0) == (y == 1))
+
+
+def step_evaluate(inp, p):
+    x, y = p["holdout_raw"]
+    return {"model": inp["train"], "acc": accuracy(inp["train"], x, y)}
+
+
+def step_gate(inp, p):
+    cand = inp["evaluate"]["acc"]
+    base = accuracy(p["production"], *p["holdout_raw"]) if p["production"] else None
+    ok = cand >= FLOOR and (base is None or cand >= base + EPS)
+    return {"ok": ok, "cand": cand, "base": base}
+
+
+FUNCS = {"ingest": step_ingest, "validate": step_validate, "transform": step_transform,
+         "train": step_train, "evaluate": step_evaluate, "gate": step_gate}
+cache, production = {}, {"model": None, "key": None, "label": "none"}
+
+
+def run(label, data, code, params):
+    data_hash = hashlib.sha256(data["x"].tobytes() + data["y"].tobytes()).hexdigest()
+    cut = int(len(data["y"]) * params["transform"]["train_share"])
+    extra = {"ingest": {"data": data_hash}, "gate": {"production": production["key"]}}
+    keys, outs, status, spent = {}, {}, [], 0
+    for i, name in enumerate(ORDER):
+        parent = ORDER[i - 1] if i else None
+        keys[name] = digest({"step": name, "code": code[name], "params": params.get(name, {}),
+                             "extra": extra.get(name, {}), "parent": keys.get(parent)})
+        if keys[name] in cache:
+            outs[name] = cache[keys[name]]
+            status.append(name + ":cached")
+            continue
+        p = dict(params.get(name, {}))
+        p.update({"holdout_raw": (data["x"][cut:], data["y"][cut:]), "production": production["model"]})
+        inp = {"data": data, parent: outs.get(parent)}
+        try:
+            outs[name] = FUNCS[name](inp, p)
+        except ValueError as err:
+            status.append(name + ":FAILED")
+            status += [later + ":skipped" for later in ORDER[i + 1:]]
+            spent += COST[name]
+            print("%-28s %s\n%32s-> %s; nothing pushed, production stays %s; cost %d"
+                  % (label, " ".join(status), "", err, production["label"], spent))
+            return spent
+        cache[keys[name]] = outs[name]
+        spent += COST[name]
+        status.append(name + ":run")
+    g = outs["gate"]
+    pushed = g["ok"] and keys["train"] != production["key"]
+    if pushed:
+        production.update(model=outs["train"], key=keys["train"], label=label.split()[0])
+    base = "none" if g["base"] is None else "%.3f" % g["base"]
+    verdict = "PUSH" if pushed else ("same model" if g["ok"] else "BLOCKED")
+    print("%-28s %s\n%32scandidate %.3f vs production %s -> %s; cost %d"
+          % (label, " ".join(status), "", g["cand"], base, verdict, spent))
+    return spent
+
+
+snap1, snap2, snap3 = snapshot(1), snapshot(2, drift=0.6), snapshot(3, bad_units=True)
+code = {name: "v1" for name in ORDER}
+params = {"validate": {"max_abs": 10}, "transform": {"train_share": 0.7},
+          "train": {"features": "linear", "lam": 1e-3}}
+plan = [
+    ("r1 first run", snap1, code, params),
+    ("r2 nothing changed", snap1, code, params),
+    ("r3 train code changed", snap1, dict(code, train="v2"),
+     dict(params, train={"features": "interaction", "lam": 1e-3})),
+    ("r4 new data snapshot", snap2, dict(code, train="v2"),
+     dict(params, train={"features": "interaction", "lam": 1e-3})),
+    ("r5 bad data snapshot", snap3, dict(code, train="v2"),
+     dict(params, train={"features": "interaction", "lam": 1e-3})),
+    ("r6 regularisation x1000", snap2, dict(code, train="v2"),
+     dict(params, train={"features": "interaction", "lam": 1.0})),
+]
+total = 0
+for label, data, c, prm in plan:
+    total += run(label, data, c, prm)
+full = len(plan) * sum(COST.values())
+print()
+print("compute units: %d with caching vs %d if every step always reran" % (total, full))
+print("production model comes from:", production["label"])
+```
+
+程序输出：
+
+```text
+r1 first run                 ingest:run validate:run transform:run train:run evaluate:run gate:run
+                                candidate 0.852 vs production none -> PUSH; cost 19
+r2 nothing changed           ingest:cached validate:cached transform:cached train:cached evaluate:cached gate:run
+                                candidate 0.852 vs production 0.852 -> same model; cost 1
+r3 train code changed        ingest:cached validate:cached transform:cached train:run evaluate:run gate:run
+                                candidate 0.888 vs production 0.852 -> PUSH; cost 13
+r4 new data snapshot         ingest:run validate:run transform:run train:run evaluate:run gate:run
+                                candidate 0.854 vs production 0.822 -> PUSH; cost 19
+r5 bad data snapshot         ingest:run validate:FAILED transform:skipped train:skipped evaluate:skipped gate:skipped
+                                -> schema check failed: |x| max 333 > 10; nothing pushed, production stays r4; cost 4
+r6 regularisation x1000      ingest:cached validate:cached transform:cached train:run evaluate:run gate:run
+                                candidate 0.826 vs production 0.854 -> BLOCKED; cost 13
+
+compute units: 69 with caching vs 114 if every step always reran
+production model comes from: r4
+```
+
+<strong>第一次运行什么都要做。</strong>缓存是空的，六个步骤全部运行；此时还没有生产模型，推不推送只看下限。
+
+<strong>不变的重跑几乎免费，但并非完全免费。</strong>在 r2 中五个步骤命中缓存。关卡重跑了，因为它的输入变了：生产环境现在是 r1 的模型。它发现候选模型就是这个模型，于是什么也没推送。成本：1个单位。
+
+<strong>代码改动只重跑依赖它的部分。</strong>在 r3 中，训练代码加了一个交互特征。读取、校验和转换命中缓存；训练、评估和关卡重跑，花费19个单位中的13个。更好的候选模型被推送。
+
+<strong>数据改动会重跑一切。</strong>在 r4 中来了一个发生漂移的快照。所有键都变了，六个步骤全部运行。旧的生产模型在新留出集上得分0.822，重新训练的模型得分0.854，于是被推送。
+
+<strong>校验及早拦住坏数据。</strong>在 r5 中，一个输入的单位放大了100倍。校验失败（最大绝对值333，上限10），后面的步骤被跳过，生产环境仍是 r4 的模型。这次运行花费4个单位，全部发生在训练之前。
+
+<strong>关卡拦住更差的模型。</strong>在 r6 中，正则化强度调大了1000倍。上游步骤复用了 r4 缓存的输出，尽管中间运行过 r5。候选模型得分0.826，生产模型0.854，推送被拦下。
+
+<strong>这里缓存省下了约39%。</strong>六次运行共花费69个单位；如果每一步每次都重跑，要花114个。这个数字取决于我们编出来的成本；哪些步骤会重跑的规律则不取决于它。
+
+<h2 id="limitations">流水线解决不了的问题</h2>
+
+本节列出来源和例子没有解决的问题。
+
+<strong>缓存的正确性取决于它的键。</strong>如果一个步骤读取“最新的表”或时钟，或者开发者改了代码而键没有察觉，缓存就可能返回过时的结果。KFP 允许为这样的步骤关闭缓存。[使用缓存][kfp] 不确定性的步骤也会让缓存的输出只是众多可能结果中的一次抽样。[基础设施测试1][breck]
+
+<strong>校验只能发现有人想到要查的问题。</strong>模式检查能发现缺失的列和不可能的值。一个看起来合理的泄漏标签能通过这些检查，用它训练出的模型也能通过留出集关卡。[第2.2节][tfx]
+
+<strong>关卡阈值是在报警和漏报之间取舍。</strong>TFX 的作者描述了这种张力。严格的检查会因小变化而频繁报警，直到用户不再理会；宽松的检查又会放过真问题。按他们的经验，多数缺陷造成的变化很剧烈，宽松的阈值就能发现；不过他们也指出，更细微的问题可能只是没有引起他们的注意。[第5.3节][tfx]
+
+<strong>人们得愿意使用这些检查。</strong>TFX 的校验组件刚建成时，没有一个产品团队主动要求它，开启它的团队也很少。遇到一次本可由校验避免的真实生产问题之后，团队才积极地开启它。作者们随后计划默认开启校验。[第5.5节][tfx]
+
+<strong>报告的收益来自作者自己。</strong>TFX 报告说把上线时间从几个月缩短到几周。在 Google Play 案例中，消除一处训练–服务偏差，在 A/B 测试中把主落地页的安装率提高了2%。这些是 Google 对自家系统的报告。[摘要、第7节][tfx]
+
+<strong>厂商和项目的文档会变。</strong>Google Cloud 指南最后审阅于2024年8月。KFP 文档是持续更新的网站；我们读的是2026年9月2日的一个提交。[引言][gcp] [概览][kfp]
+
+<strong>模拟只是玩具。</strong>它的步骤是一条直链，成本是编的，关卡只用一个指标，也没有为噪声留余量。真实的流水线会分支、并行运行步骤、重试失败的步骤，并检查许多指标。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖缓存键、一道手算题、一个反例、触发条件的选择和对一次关卡决定的判断。
+
+1. 在 r2 中，数据和代码都没变，关卡却重跑了。为什么这是对的？
+   <strong>答案：</strong>关卡的输入包括生产模型。r1 推送之后，生产环境从“无”变成了 r1 的模型，所以关卡的键变了。复用 r1 在没有生产模型时做出的缓存决定，就会出错。缓存键必须覆盖每一个可能改变输出的输入；KFP 也只在输入和参数相同时才复用输出。
+2. 各步骤成本为：读取3、校验1、转换2、训练10、评估2、关卡1。(i) 如果只改转换步骤的代码，一次运行花费多少？(ii) 核对69个单位的总数。
+   <strong>答案：</strong>(i) 转换及其后的所有步骤重跑：$2+10+2+1=15$ 个单位。(ii) $19+1+13+19+4+13=69$。不用缓存要 $6\times19=114$，所以缓存省下 $45$ 个单位，约39%。
+3. 内容哈希缓存在什么情况下会给出错误答案？
+   <strong>答案：</strong>当键漏掉了某个输入时。例子：代码变了，但键用的版本号没人更新；某个步骤读取“最新的表”或当前时间，而键没有记录它；某个步骤不确定，缓存的输出只是一次随机抽样（Breck 的基础设施测试1）。对代码本身和数据内容做哈希，能降低前两种风险。其余情况就为该步骤关闭缓存，KFP 支持这样做。
+4. 为下面两种情况选择触发条件：(a) 一个欺诈模型，标签要60天后才到，而交易每天源源不断；(b) 一个图像分类器，不定期收到新的已标注批次。
+   <strong>答案：</strong>(a) 标签来得晚，性能下降无法很快测出。按测得的“模型年龄—质量”曲线定一个计划（Breck 的模型测试4）。再加上一个针对输入分布显著变化的触发条件，即 Google Cloud 的第五种触发条件。保留数据校验来拦住模式偏差。(b) “有新训练数据到达时”合适，另加代码改动后的按需运行。
+5. 在 r4 中，一个得分0.854的候选模型在900行的留出集上取代了得分0.822的生产模型。这个提高可信吗？$\epsilon=0$ 合理吗？
+   <strong>答案：</strong>在900行上测得的一个约0.84的准确率，标准误约为 $\sqrt{0.84\times0.16/900}\approx0.012$。0.032的提高约为它的2.6倍，而且两个模型在同样的行上评分，所以这里的提高很可能是真的。但在 $\epsilon=0$ 时，一个仅在噪声范围内持平的候选模型也能取代生产模型，造成不必要的频繁更换。团队常要求一个小的正余量，或做显著性检验。TFX 的作者描述了报警疲劳与漏掉退化之间的取舍。r6 下降了0.028，在任何合理的余量下都会被拦住。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯训练流水线的发展，并给出接下来可读的内容。
+
+把机器学习任务组织成工作流或依赖图，早于 TFX；它的论文引用了更早以这种方式构建的系统。[第2.2节][tfx] TFX 的贡献是把数据分析、校验、转换、训练、模型校验和服务打包成一个平台里可复用的部分，并共享配置。论文报告说 Google Play 是最早的部署之一。[第2.2节、第7节][tfx]
+
+同一时期，Breck 等人的 ML 测试评分把流水线的可靠性变成了具体测试，比如可复现的训练和整条流水线的集成测试。[基础设施测试1、基础设施测试3][breck] 后来，Google Cloud 的 MLOps 指南把流水线自动化分成几个成熟度级别。1级是持续训练，2级是为流水线代码做 CI/CD。[MLOps 1级、MLOps 2级][gcp] Kubeflow Pipelines 提供了一种开源方式，用 Python 定义这样的流水线并在 Kubernetes 上运行。[概览][kfp]
+
+接下来可以读：[机器学习系统生命周期](/zh/wiki/ml-lifecycle/)讲重新训练何时划算。[数据流水线](/zh/wiki/data-pipelines/)讲数据校验和回填，[特征存储](/zh/wiki/feature-stores/)讲一致的特征。[超参数搜索](/zh/wiki/hyperparameter-search/)讲训练步骤内部的调参。[实验跟踪](/zh/wiki/experiment-tracking/)记录每次运行的参数和指标，[数据版本管理](/zh/wiki/data-versioning/)固定流水线读取的数据快照。后续文章将讲到 `model-registry`、`ml-ci-cd`、`ml-testing` 和 `checkpoint-recovery`。
+
+[tfx]: https://storage.googleapis.com/gweb-research2023-media/pubtools/4795.pdf
+[kfp]: https://github.com/kubeflow/website/tree/4eeb2ddf4a7179860454e252cf40176264916894/content/en/docs/components/pipelines
+[gcp]: https://cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning
+[breck]: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf

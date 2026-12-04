@@ -1,0 +1,348 @@
+---
+{"topic": "model-registry", "locale": "en", "title": "Model registries: knowing which model is live, where it came from and how to undo it", "description": "A model registry stores every trained model version with its lineage, tags and status, and uses movable aliases to say which version serves. Learn what to record, how promotion gates compare a candidate with the current model, why stages gave way to aliases in MLflow, how model cards describe a version, and why rollback must be one quick step.", "kind": "engineering", "level": "intermediate", "sources": ["mlflow-model-registry-docs-3-15-2-scoped-017", "mitchell-model-cards-2019-scoped-017", "breck-ml-test-score-2017-scoped-017", "google-cloud-mlops-ct-scoped-017"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">A library catalogue for trained models</h2>
+
+A model registry is a central store for trained models. It keeps every version, records where each one came from, and says which version is serving users right now. If a new model misbehaves, the team can switch back to the previous one in a single step.
+
+Think of a library catalogue. Each book has a number, a record of its edition and a shelf label. A registry does the same for models. Each version gets a number, a record of the run, code and data behind it, and labels such as "pending" or "approved". [Concepts][mlflow]
+
+The registry matters because a trained model is a build product. Breck and colleagues at Google compare training to compiling a program whose source is both code and data. The result then needs what any shipped program needs: a way to debug it, monitor it and roll it back. [§I][breck]
+
+This article covers what a registry records and how a version moves toward production. It explains the gate that decides whether a candidate may replace the current model. It shows how model cards describe a version for its users and why rollback must be quick. A small simulation runs six versions through a registry, including one bad version that slips through.
+
+<h2 id="theory">Versions, aliases, gates and cards</h2>
+
+This section defines the parts of a registry, then the rules that move versions toward production and back.
+
+### What a registry entry holds
+
+We use the MLflow Model Registry as the concrete example, as documented at release 3.15.2 (August 2026). MLflow calls its registry a centralized model store with APIs and a user interface. It offers lineage, versioning, aliases, tags and annotations. [Overview][mlflow]
+
+- **Registered model.** A named container, such as `fraud-detector`. The name must be unique. [Concepts][mlflow]
+- **Model version.** The first model registered under a name becomes version 1. Each later one increments the number. A version can be loaded by the address `models:/fraud-detector/3`. [Concepts][mlflow]
+- **Lineage.** Each version links back to the run, logged model or notebook that produced it. Lineage means the record of where an output came from. [Why Model Registry][mlflow]
+- **Tags.** Key–value labels on a model or a version, for example `validation_status: pending`, later changed to `approved`. [Concepts][mlflow]
+- **Descriptions.** Free text, such as the algorithm, the datasets and the method used. [Concepts][mlflow]
+
+Lineage is only as good as what the training run recorded. If the run logged its data snapshot and code commit, the registry can answer "what produced this model?" If it did not, the link stops at the run. Recording runs is the job of [experiment tracking](/en/wiki/experiment-tracking/); snapshotting datasets is the job of [data versioning](/en/wiki/data-versioning/). Keeping code at a known commit is covered in [Git and reproducibility](/en/wiki/git-reproducibility/).
+
+Breck and colleagues make the same demand from the operations side. Every model specification should be reviewed and checked in, because during an incident responders must know the exact code that produced a given model. [Model 1][breck]
+
+### From stages to aliases
+
+Older MLflow workflows moved each version through four fixed stages: None, Staging, Production and Archived. Code could load "the latest Production version". [Deprecated: Using Model Stages][mlflow]
+
+The MLflow documentation says stages have been deprecated since version 2.9.0 and will be removed in a future major release. Users found them too rigid. They mixed three jobs in one label: status, a named reference, and the environment. Stages also could not carry access controls. [Migrating from Stages][mlflow]
+
+One caveat: the overview page of the same release still says open-source users can move models between stages such as Staging and Production. We follow the workflow page, which marks stages as deprecated. [Overview, Migrating from Stages][mlflow]
+
+The replacement splits those three jobs apart. [Migrating from Stages][mlflow]
+
+1. **Tags** record status, such as `validation_status: passed`.
+2. **Aliases** are movable names that point at one version. Serving code loads `models:/fraud-detector@champion`. More than one alias can point at the same version, which helps with A/B tests and gradual rollouts.
+3. **Environments** become separate registered models, such as `dev.ml_team.revenue_forecasting` and `prod.ml_team.revenue_forecasting`, each with its own permissions.
+
+The alias is the key idea. Reassigning `champion` changes which version the next load picks up, without changing or redeploying the serving code. The documentation calls this decoupling model deployment from inference code. [Fetching an MLflow Model][mlflow] Promotion and rollback both become one registry operation: move the pointer.
+
+How should a version reach production? For simple cases MLflow copies a version from the dev model to the prod model. For mature setups it recommends promoting the code instead. Training code, inference code and infrastructure move through environments with CI/CD, and each environment retrains its own model. [Promoting an MLflow Model][mlflow] That automated retraining is the topic of `training-pipelines`.
+
+### The promotion gate
+
+A registry stores versions, but someone must decide which version deserves the alias. A promotion gate is an automated check that a candidate must pass before it may serve.
+
+Breck and colleagues require this. After training and before real traffic, an automated system must bless or veto the model. They suggest two kinds of checks. Loose thresholds against a validation set catch slow decay over many versions. Tighter thresholds against the previous version catch a sudden drop. [Infra 4][breck]
+
+Google Cloud's MLOps guide describes the same step. A new model is compared with the current production model on a test set before promotion. Its performance must also be consistent across segments of the data. It must be compatible with the serving infrastructure. An online check, such as a canary or an A/B test, follows. [Data and model validation][gcp]
+
+Segments matter because averages hide damage. Breck and colleagues give an example: global accuracy can improve by 1% while accuracy for one country drops by 50%. [Model 6][breck] So we measure accuracy per slice. A slice is a subgroup of the data, such as one region.
+
+$$\mathrm{acc}_g(m)=\frac{1}{n_g}\sum_{i:\,g_i=g}\mathbf{1}\big[\hat y_m(x_i)=y_i\big],\qquad \mathrm{acc}(m)=\sum_{g}\frac{n_g}{n}\,\mathrm{acc}_g(m)$$
+
+In words: the accuracy of model $m$ on slice $g$ is the share of that slice's $n_g$ examples it gets right. The overall accuracy is the average of the slice accuracies, weighted by slice size.
+
+The example below uses a two-part gate. The thresholds are our own toy choices, not values from the sources.
+
+$$\text{promote } c\iff \mathrm{acc}(c)\ge \mathrm{acc}(p)+\epsilon\ \ \text{and}\ \ \min_{g}\big(\mathrm{acc}_g(c)-\mathrm{acc}_g(p)\big)\ge-\tau$$
+
+In words: candidate $c$ replaces the current model $p$ only if it is at least $\epsilon$ better overall and no slice gets worse by more than $\tau$.
+
+Both models must be scored on the same holdout set. A holdout set is data kept out of training and used only for checking. If the two models were scored on different data, the difference would mix model quality with data differences. Splitting data well is covered in [train–test splits](/en/wiki/train-test-splits/) and comparing models in [model evaluation](/en/wiki/model-evaluation/).
+
+### Rollback
+
+No offline gate is perfect. Breck and colleagues note that offline tests cannot guarantee live performance, because the real world changes. [Infra 6][breck] So a registry must make it easy to undo a promotion.
+
+Their test Infra 7 asks that models can be rolled back quickly and safely to a previous serving version. Rollback is a key part of incident response, and teams should practise it in normal times. They point out a response unique to ML: rolling back the learned model rather than the code. [Infra 7, §V][breck]
+
+Google Cloud's guide adds that the metadata store should keep a pointer to the previous trained model, so the team can roll back or re-evaluate it. [Metadata management][gcp] With aliases, rollback means moving `champion` back to the version it replaced. The example uses a simple live alarm.
+
+$$\text{roll back if}\quad \mathrm{acc}_{\text{live}}(p)<\mathrm{acc}_{\text{holdout}}(p)-\delta$$
+
+In words: if the serving model's accuracy on live traffic falls more than $\delta$ below what it scored on the holdout, move the alias back.
+
+One warning from MLflow: deleting a registered model or version is irrevocable. [Deleting MLflow Models][mlflow] A version you delete can no longer be a rollback target, so rejected or retired versions are usually tagged, not deleted.
+
+### Model cards: describing a version for its users
+
+A registry entry tells engineers what a version is. Users also need to know what it is for and where it fails. Mitchell and colleagues proposed model cards for this in 2019. A model card is a short document, one or two pages, that travels with a trained model. [Abstract, §1][cards]
+
+Their suggested sections are: model details, intended use, factors, metrics, evaluation data, training data, quantitative analyses, ethical considerations, and caveats and recommendations. They say the list is neither complete nor fixed and should be adapted to the model and its context. [Fig. 1, §4][cards]
+
+Three parts connect directly to a registry.
+
+- **Model version.** Which version this is and how it differs from earlier ones. This lets readers check they have the latest version and attach known bugs to the right one. [§4.1][cards]
+- **Intended and out-of-scope uses.** What the model was built for, and nearby uses it should not be applied to. [§4.2][cards]
+- **Disaggregated results.** Metrics broken down by groups and conditions, with confidence intervals where possible. [§4.4, §4.7][cards]
+
+Their toxicity example reports two versions of one classifier side by side. It shows how much a model can change between releases, and why a card should be updated with each release. [§5.2][cards] The full framework belongs to the `model-cards` article; here the point is that a card is version metadata.
+
+<h2 id="implementation">A toy registry with a gate and a rollback</h2>
+
+This section runs six versions of a classifier through an in-memory registry. Everything is synthetic.
+
+**The world.** Each example has three numeric inputs and a slice flag. Slice B is 20% of traffic and follows a different rule from slice A. A "refund" column copies the true label 90% of the time, but it is only filled in after the outcome is known.
+
+**The registry.** Each version stores its weights, its lineage (data snapshot, code commit, feature set, row count) and a short fingerprint. The fingerprint is the first 8 hex digits of a SHA-256 hash of the lineage record. The alias `champion` marks the serving version, and every alias move is logged with its reason.
+
+**The gate.** The first version must reach 0.70 accuracy. Each later version must beat the champion by at least 0.01 overall and must not lose more than 0.02 on either slice. All comparisons use one fixed holdout of 4000 rows.
+
+**Live checks.** Each week the champion scores 1000 live examples, where the refund column is not yet known. If live accuracy falls more than 0.05 below its holdout accuracy, the alias moves back.
+
+```python
+# A toy in-memory model registry: versions with lineage, a promotion gate,
+# a champion alias, and a rollback. All data are synthetic.
+import hashlib
+import json
+
+import numpy as np
+
+rng = np.random.default_rng(1810)
+EPS, TAU, FLOOR, DROP = 0.01, 0.02, 0.70, 0.05  # gate margin, slice tolerance, floor, alarm
+
+
+def world(n, leak_known=True):
+    g = (rng.uniform(0, 1, n) < 0.2).astype(float)  # slice B is 20% of traffic
+    x = rng.normal(0, 1, (n, 3))
+    score = np.where(g == 1, 3 * (x[:, 0] - x[:, 1] + 0.5), 3 * (x[:, 0] + x[:, 1] + x[:, 2]))
+    y = (rng.uniform(0, 1, n) < 1 / (1 + np.exp(-score))).astype(float)
+    # "refund" is logged after the outcome: it copies the label 90% of the time
+    leak = np.where(rng.uniform(0, 1, n) < 0.9, y, 1 - y) if leak_known else np.zeros(n)
+    return {"x": x, "g": g, "y": y, "leak": leak}
+
+
+COLUMNS = {
+    "x0": lambda d: d["x"][:, 0], "x1": lambda d: d["x"][:, 1], "x2": lambda d: d["x"][:, 2],
+    "g": lambda d: d["g"], "g*x1": lambda d: d["g"] * d["x"][:, 1],
+    "g*x2": lambda d: d["g"] * d["x"][:, 2], "refund": lambda d: d["leak"],
+}
+FEATURES = {
+    "basic": ["x0", "x1"],
+    "slice": ["x0", "x1", "g", "g*x1"],
+    "slice+x2": ["x0", "x1", "g", "g*x1", "x2"],
+    "full": ["x0", "x1", "g", "g*x1", "x2", "g*x2"],
+    "full+refund": ["x0", "x1", "g", "g*x1", "x2", "g*x2", "refund"],
+}
+
+
+def features(d, kind):
+    return np.column_stack([np.ones(len(d["y"]))] + [COLUMNS[c](d) for c in FEATURES[kind]])
+
+
+def fit(X, y, steps=25, lam=1e-3):
+    w = np.zeros(X.shape[1])
+    for _ in range(steps):  # Newton steps for logistic regression
+        p = 1 / (1 + np.exp(-X @ w))
+        H = X.T @ ((p * (1 - p))[:, None] * X) / len(y) + lam * np.eye(len(w))
+        w -= np.linalg.solve(H, X.T @ (p - y) / len(y) + lam * w)
+    return w
+
+
+def scores(entry, d):
+    hit = ((features(d, entry["features"]) @ entry["w"]) > 0) == (d["y"] == 1)
+    return {"all": hit.mean(), "A": hit[d["g"] == 0].mean(), "B": hit[d["g"] == 1].mean()}
+
+
+class Registry:
+    def __init__(self):
+        self.versions, self.aliases, self.log = [], {}, []
+
+    def register(self, w, kind, lineage):
+        fingerprint = hashlib.sha256(json.dumps(lineage, sort_keys=True).encode()).hexdigest()[:8]
+        entry = {"version": len(self.versions) + 1, "w": w, "features": kind,
+                 "lineage": lineage, "fingerprint": fingerprint, "tags": {}}
+        self.versions.append(entry)
+        return entry
+
+    def set_alias(self, alias, version, reason):
+        self.log.append((alias, self.aliases.get(alias), version, reason))
+        self.aliases[alias] = version
+
+    def get(self, alias):
+        return self.versions[self.aliases[alias] - 1]
+
+
+def gate(cand, champ, holdout):
+    c = scores(cand, holdout)
+    if champ is None:
+        return c["all"] >= FLOOR, c, None, "floor %.2f" % FLOOR
+    p = scores(champ, holdout)
+    if c["all"] < p["all"] + EPS:
+        return False, c, p, "overall gain %+.3f < %.3f" % (c["all"] - p["all"], EPS)
+    worst = min(c[s] - p[s] for s in ("A", "B"))
+    if worst < -TAU:
+        return False, c, p, "a slice drops %.3f > %.2f" % (-worst, TAU)
+    return True, c, p, "gain %+.3f, worst slice %+.3f" % (c["all"] - p["all"], worst)
+
+
+holdout = world(4000)  # one fixed, versioned holdout shared by every comparison
+reg = Registry()
+plans = [  # (training rows, keep share of slice B, feature set, data snapshot, code commit)
+    (300, 1.0, "basic", "snap-01", "a1f3"),
+    (4000, 1.0, "basic", "snap-02", "a1f3"),
+    (4000, 1.0, "slice", "snap-03", "b7c2"),
+    (4000, 0.05, "slice+x2", "snap-04", "c9d4"),
+    (4000, 1.0, "full", "snap-05", "c9d4"),
+    (4000, 1.0, "full+refund", "snap-06", "d2e8"),
+]
+print("ver  fingerprint  data     code  rows  features      holdout all/A/B     decision")
+for n, keep_b, kind, snap, commit in plans:
+    d = world(n)
+    keep = (d["g"] == 0) | (rng.uniform(0, 1, n) < keep_b)  # a join bug can drop slice B
+    d = {k: v[keep] for k, v in d.items()}
+    lineage = {"data": snap, "code": commit, "features": kind, "rows": int(keep.sum())}
+    entry = reg.register(fit(features(d, kind), d["y"]), kind, lineage)
+    champ = reg.get("champion") if "champion" in reg.aliases else None
+    ok, c, p, why = gate(entry, champ, holdout)
+    entry["tags"]["validation_status"] = "passed" if ok else "rejected"
+    if ok:
+        reg.set_alias("champion", entry["version"], "gate: " + why)
+    print("v%d   %s     %s  %s  %4d  %-12s  %.3f/%.3f/%.3f   %s (%s)"
+          % (entry["version"], entry["fingerprint"], snap, commit, lineage["rows"], kind,
+             c["all"], c["A"], c["B"], "PROMOTE" if ok else "reject", why))
+
+print()
+print("live traffic: the refund column is not known at prediction time")
+reference = {}
+for week in range(1, 4):
+    champ = reg.get("champion")
+    live = scores(champ, world(1000, leak_known=False))["all"]
+    ref = reference.setdefault(champ["version"], scores(champ, holdout)["all"])
+    alarm = live < ref - DROP
+    print("week %d: champion v%d, live accuracy %.3f (holdout %.3f)%s"
+          % (week, champ["version"], live, ref, "  ALARM" if alarm else ""))
+    if alarm:
+        previous = [old for alias, old, new, _ in reg.log if new == champ["version"]][-1]
+        champ["tags"]["validation_status"] = "rolled_back"
+        reg.set_alias("champion", previous, "rollback: live %.3f < %.3f - %.2f" % (live, ref, DROP))
+
+print()
+print("alias history:")
+for alias, old, new, reason in reg.log:
+    print("  %s: %s -> v%d  (%s)" % (alias, "none" if old is None else "v%d" % old, new, reason))
+print("tags:", {"v%d" % e["version"]: e["tags"]["validation_status"] for e in reg.versions})
+
+card = reg.get("champion")
+s = scores(card, holdout)
+print()
+print("model card (short) for v%d:" % card["version"])
+print("  lineage: data %(data)s, code %(code)s, features %(features)s, %(rows)d rows" % card["lineage"])
+print("  intended use: yes/no scoring for slices A and B; not evaluated for other regions")
+print("  holdout accuracy: all %.3f, slice A %.3f, slice B %.3f (n = %d / %d)"
+      % (s["all"], s["A"], s["B"], int((holdout["g"] == 0).sum()), int((holdout["g"] == 1).sum())))
+```
+
+The program prints:
+
+```text
+ver  fingerprint  data     code  rows  features      holdout all/A/B     decision
+v1   12ffcb87     snap-01  a1f3   300  basic         0.727/0.769/0.560   PROMOTE (floor 0.70)
+v2   132af28a     snap-02  a1f3  4000  basic         0.734/0.773/0.583   reject (overall gain +0.007 < 0.010)
+v3   fc86e3d0     snap-03  b7c2  4000  slice         0.810/0.792/0.879   PROMOTE (gain +0.083, worst slice +0.023)
+v4   325c3094     snap-04  c9d4  3251  slice+x2      0.858/0.902/0.687   reject (a slice drops 0.192 > 0.02)
+v5   0730d16a     snap-05  c9d4  4000  full          0.897/0.902/0.877   PROMOTE (gain +0.087, worst slice -0.002)
+v6   61a43f3f     snap-06  d2e8  4000  full+refund   0.951/0.953/0.945   PROMOTE (gain +0.054, worst slice +0.051)
+
+live traffic: the refund column is not known at prediction time
+week 1: champion v6, live accuracy 0.788 (holdout 0.951)  ALARM
+week 2: champion v5, live accuracy 0.885 (holdout 0.897)
+week 3: champion v5, live accuracy 0.891 (holdout 0.897)
+
+alias history:
+  champion: none -> v1  (gate: floor 0.70)
+  champion: v1 -> v3  (gate: gain +0.083, worst slice +0.023)
+  champion: v3 -> v5  (gate: gain +0.087, worst slice -0.002)
+  champion: v5 -> v6  (gate: gain +0.054, worst slice +0.051)
+  champion: v6 -> v5  (rollback: live 0.788 < 0.951 - 0.05)
+tags: {'v1': 'passed', 'v2': 'rejected', 'v3': 'passed', 'v4': 'rejected', 'v5': 'passed', 'v6': 'rolled_back'}
+
+model card (short) for v5:
+  lineage: data snap-05, code c9d4, features full, 4000 rows
+  intended use: yes/no scoring for slices A and B; not evaluated for other regions
+  holdout accuracy: all 0.897, slice A 0.902, slice B 0.877 (n = 3188 / 812)
+```
+
+**Lineage makes every row traceable.** Each version names its data snapshot, code commit, features and row count. The fingerprint changes whenever any of these changes; v1's is `12ffcb87`. v4's row count of 3251 instead of about 4000 is the visible trace of the join bug that dropped most of slice B.
+
+**The gate rejected two versions for different reasons.** v2 trained on more data but used the same simple features. Its overall gain was +0.007, below the 0.01 margin, so it was rejected. v4 added a useful feature but trained on data missing most of slice B. Overall it was 0.858, which is 0.048 better than the champion v3 at 0.810. But slice B fell from 0.879 to 0.687, a drop of 0.192. An average-only gate would have promoted it.
+
+**v6 passed the gate and still failed.** It used the refund column, which leaks the label. The training and holdout data both came from the same pipeline, so both contained it. On the holdout v6 scored 0.951. On live traffic, where refunds are not yet known, it scored 0.788.
+
+**Rollback was one alias move.** The live alarm fired in week 1, because 0.788 is below 0.951 − 0.05. The alias returned to v5 with no retraining. v5's live scores then stayed close to its holdout score, and the alias history keeps every move with its reason.
+
+**The tags record outcomes.** v2 and v4 are `rejected` and v6 is `rolled_back`. They stay in the registry, so they can be studied later.
+
+**The card summarises the champion.** v5's short card lists its lineage, its intended use, and its accuracy on each slice together with the slice size.
+
+<h2 id="limitations">What a registry does not settle</h2>
+
+This section lists what registries, gates and cards leave open.
+
+**A registry records; it does not judge.** MLflow stores versions, aliases and tags. Deciding which version deserves `champion` is up to the team's own gate, built from its own tests. The status tags in MLflow's examples are labels the team sets, not checks MLflow runs. [Concepts][mlflow]
+
+**Lineage is only as complete as the run record.** MLflow says the link to the run lets you trace the data and parameters behind a model. That holds only if the run logged them. [Why Model Registry][mlflow]
+
+**A gate can only see what the holdout shows.** In the example, v6 leaked the label into both training and holdout data, so the gate approved it. Offline tests cannot replace a canary, live monitoring and a practised rollback. [Infra 6, Infra 7][breck] Label leakage is covered in `data-leakage`, and staged releases in `canary-shadow`.
+
+**Small slices make noisy gates.** A slice of 812 rows measures accuracy with a standard error of about 0.011, so a 0.02 tolerance is under two standard errors. The gate can then flip on noise.
+
+$$\operatorname{se}=\sqrt{\frac{a(1-a)}{n}}$$
+
+In words: an accuracy $a$ measured on $n$ examples wobbles by about this much from sample to sample, so small slices give wide error bars. Mitchell and colleagues ask for confidence intervals on per-group metrics for this reason. [§4.4][cards]
+
+**Documentation can mislead.** Mitchell and colleagues note that a card is only as useful as its author is honest. They think cards are unlikely to be standardized soon enough to prevent misleading reports. They present cards as one transparency tool among many, alongside third-party audits. [§6][cards]
+
+**Vendor documents describe one product.** The MLflow pages describe one implementation at one release, and its own pages disagree on stages. The Google Cloud guide is one vendor's architecture document, last reviewed in August 2024. [Overview][mlflow] [Metadata management][gcp]
+
+**The simulation is a toy.** The thresholds, the leak and the drift are invented. Real gates combine many metrics, latency and fairness checks, and human approval for production.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the alias idea, a hand check of the gate, a counterexample, a migration choice and an evidence judgment.
+
+1. Why does serving code load `models:/name@champion` instead of `models:/name/5`?
+   <strong>Answer:</strong> An alias is a movable pointer. Promotion and rollback become registry operations: reassign the alias. The serving code and its deployment do not change. With a pinned version number, every promotion and every rollback would need a code or configuration change. The alias history and tags also record what moved and why.
+2. Using the printed holdout numbers: (i) check v4's overall accuracy from its slice accuracies and slice sizes; (ii) say which gate rule rejects v4 and what an average-only gate would have done.
+   <strong>Answer:</strong> (i) $(3188\times0.902+812\times0.687)/4000=(2875.6+557.8)/4000\approx0.858$, matching the output. (ii) The overall gain is $0.858-0.810=0.048\ge0.01$, so the first rule passes. Slice B changes by $0.687-0.879=-0.192<-0.02$, so the slice rule rejects it. An average-only gate would have promoted a model that is much worse for a fifth of traffic, as in Breck's 1% versus 50% example.
+3. v6 passed every gate rule but failed in its first live week. Why could the gate not catch it, and what would catch it earlier?
+   <strong>Answer:</strong> The refund column copies the label but is known only after the outcome. Training and holdout tables came from the same pipeline, so both contained it, and the gate compared like with like. Several checks would catch it. Confirm that every feature is available at prediction time, and compare training and serving feature values (training–serving skew). Release first as a canary on a small share of live traffic (Breck Infra 6; Google Cloud's online validation). Keep live monitoring with a fast rollback (Infra 7).
+4. A team uses MLflow stages Staging and Production and wants separate permissions for each environment. What does the 3.15.2 documentation suggest?
+   <strong>Answer:</strong> Stages are deprecated since 2.9.0. Create one registered model per environment, such as `dev.` and `prod.` prefixes, and set permissions with MLflow Authentication. Record status with tags such as `validation_status`. Point serving at an alias; the docs map the Production stage to an alias such as `champion`. For simple cases copy versions between environment models; for mature setups promote code through CI/CD and retrain in each environment.
+5. The gate uses $\epsilon=0.01$ on 4000 holdout rows and $\tau=0.02$ on slice B with 812 rows. Are these thresholds above sampling noise?
+   <strong>Answer:</strong> Overall, at $a\approx0.85$: $\sqrt{0.85\times0.15/4000}\approx0.0056$, so $\epsilon$ is under two standard errors of one estimate. Both models are scored on the same rows, which makes their difference less noisy than two independent estimates, but not noise-free. Slice B at $a\approx0.88$: $\sqrt{0.88\times0.12/812}\approx0.011$, so $\tau$ is also under two standard errors. Small slices can trip the slice rule by chance. Remedies: larger slice holdouts, confidence intervals as Mitchell and colleagues ask, or tighter thresholds only against the previous version, as Breck's Infra 4 suggests.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces where registries came from and what to read next.
+
+Several ideas behind registries appear in earlier work on testing production ML systems. In 2017 Breck and colleagues listed rollback and validation before serving among 28 production-readiness tests drawn from Google systems. [Abstract, Infra 4, Infra 7][breck] Google Cloud's MLOps guide later listed a model registry among the components of its most automated level. There, each triggered pipeline run pushes a trained model to the registry. [MLOps level 2][gcp]
+
+Mitchell and colleagues published model cards at the FAT* conference in 2019, as a companion to datasheets for datasets. [§1][cards] MLflow's registry moved from fixed stages to aliases and tags, deprecating stages in version 2.9.0. [Migrating from Stages][mlflow]
+
+Next steps: [the machine learning lifecycle](/en/wiki/ml-lifecycle/) places the registry among the other MLOps parts. [Data pipelines](/en/wiki/data-pipelines/) covers schema checks and training–serving skew, and [feature stores](/en/wiki/feature-stores/) covers sharing feature definitions between training and serving. [Experiment tracking](/en/wiki/experiment-tracking/) and [data versioning](/en/wiki/data-versioning/) cover the run and dataset records that lineage points to. Later articles will cover `training-pipelines`, `model-cards`, `model-rollback`, `canary-shadow` and `ml-monitoring`.
+
+[mlflow]: https://github.com/mlflow/mlflow/tree/v3.15.2/docs/docs/classic-ml/model-registry
+[cards]: https://arxiv.org/pdf/1810.03993v2
+[breck]: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf
+[gcp]: https://cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning

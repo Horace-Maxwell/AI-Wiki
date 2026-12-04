@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "training-pipelines": ["ml-lifecycle", "data-pipelines", "git-reproducibility"],
+  "model-registry": ["ml-lifecycle", "model-evaluation", "git-reproducibility"],
   "experiment-tracking": ["random-seeds", "git-reproducibility", "confidence-intervals", "hyperparameter-search"],
   "data-versioning": ["git-reproducibility", "train-test-splits", "data-formats"],
   "feature-stores": ["sql-ai", "train-test-splits", "data-pipelines"],
@@ -892,6 +894,18 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["training-pipelines", "feature-stores"],
+  ["training-pipelines", "experiment-tracking"],
+  ["training-pipelines", "data-versioning"],
+  ["training-pipelines", "ml-ci-cd"],
+  ["training-pipelines", "random-seeds"],
+  ["training-pipelines", "transfer-learning"],
+  ["model-registry", "training-pipelines"],
+  ["model-registry", "experiment-tracking"],
+  ["model-registry", "data-versioning"],
+  ["model-registry", "model-cards"],
+  ["model-registry", "model-rollback"],
+  ["model-registry", "data-pipelines"],
   ["experiment-tracking", "multiple-testing"],
   ["experiment-tracking", "rl-evaluation"],
   ["experiment-tracking", "statistical-power"],

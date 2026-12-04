@@ -1,0 +1,349 @@
+---
+{"topic": "training-pipelines", "locale": "en", "title": "Training pipelines: turning data and code into a checked model, automatically", "description": "A training pipeline is an automated, repeatable workflow: validate the data, transform it, train, evaluate, compare with the model in production, and push only if the new model is good enough. Learn how its steps form a graph, how caching skips unchanged work, what continuous training and its triggers mean, and what TFX and Kubeflow Pipelines taught about building one.", "kind": "engineering", "level": "intermediate", "sources": ["baylor-tfx-kdd-2017-scoped-017", "kubeflow-pipelines-docs-2026-09-scoped-017", "google-cloud-mlops-ct-scoped-017", "breck-ml-test-score-2017-scoped-017"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">A recipe the computer can rerun</h2>
+
+A training pipeline is an automated, repeatable recipe for producing a model. It checks the incoming data, prepares it, trains a model, tests it, and compares it with the model already in use. Only if the new model is good enough does it send it to production. A shop that retrains its demand forecast every week, for example, runs the same pipeline on each week's sales data instead of re-doing the steps by hand.
+
+Without a pipeline, these steps often live in notebooks and scripts run by one person. Google Cloud's MLOps guide calls this level 0: every step is manual, and a new model ships only a couple of times a year. [MLOps level 0][gcp]
+
+Google engineers described the cost of the alternative in their 2017 paper on TFX, Google's ML platform. Teams often glued components together with custom scripts, which led to duplicated effort and fragile systems. [Abstract][tfx]
+
+This article shows how a pipeline's steps form a graph and how caching avoids repeating unchanged work. It explains continuous training and the triggers that start a run, and the checks that stop bad data and worse models. A small runner executes six pipeline runs to show which steps rerun after each kind of change.
+
+<h2 id="theory">Steps, graphs, caching and gates</h2>
+
+This section builds up a pipeline from its steps, then adds caching, triggers and the checks that guard production.
+
+### Steps that form a graph
+
+A typical training pipeline has these steps:
+
+1. **Ingest:** read a snapshot of the training data.
+2. **Validate:** check the data against a schema, which is a description of the expected columns, types and value ranges.
+3. **Transform:** clean the data, split it and compute features, such as scaling each input.
+4. **Train:** fit the model.
+5. **Evaluate:** measure quality on held-out data.
+6. **Gate:** compare the new model with the one in production.
+7. **Push:** deploy the model, or register it, only if the gate passes.
+
+Each step uses the outputs of earlier steps, so the steps form a directed acyclic graph (DAG). In a DAG, arrows run from a step to the steps that need its output, and no arrow ever loops back.
+
+Kubeflow Pipelines (KFP), an open-source pipeline system for Kubernetes clusters, uses this model. A pipeline composes components into a computational DAG. Each component execution runs in its own container and may produce artifacts, such as datasets or models. [Overview][kfp] We describe KFP from its documentation as of 2 September 2026.
+
+In KFP, a component bundles code, its dependencies, a base container image and declared inputs and outputs. Components cannot share memory. They pass small values as parameters and large data, such as datasets and models, as artifacts. [Component][kfp]
+
+The order of execution follows the data. If one task uses another's output, it runs after it. Tasks that exchange no data run in parallel by default. [Compose components][kfp] A step is one execution of a component, and a run is one execution of the whole pipeline. [Step, Run][kfp]
+
+The TFX paper describes the same shape. Most ML pipelines are set up as workflows or dependency graphs that run operations in a fixed order. To train on new data, the same graph runs again. [§2.2][tfx]
+
+### Why validate data before training
+
+A pipeline that runs without a person watching needs automatic stops. The first stop is data validation, before any training cost is spent.
+
+Google Cloud's guide separates two cases. A schema skew, such as a missing feature or a value of the wrong type, should stop the pipeline so the team can investigate. A value skew, a significant change in the data's statistics, is a reason to retrain. [Data and model validation][gcp]
+
+TFX checks each dataset against a versioned schema: which features exist, their types, how often they appear and their allowed values. When it finds an anomaly, it usually suggests a fix. The suggestion may be to mark a broken feature as deprecated so training skips it, or to update the schema if the data have legitimately changed. [§3.3][tfx] The authors observed that users tend to switch off data checks whose alerts are too many or too hard to understand. [§3][tfx] Schema checks are covered in depth in [data pipelines](/en/wiki/data-pipelines/).
+
+### Transform once, use everywhere
+
+Training–serving skew means the model sees features computed one way in training and another way in production. TFX tackles one cause directly. It exports the data transformations as part of the trained model, so the same code runs at training and serving time. [§2.2, §3.2][tfx]
+
+The example below does the same in miniature. It standardises each input with the training split's mean $\mu$ and standard deviation $\sigma$, and stores them with the model.
+
+$$z=\frac{x-\mu_{\text{train}}}{\sigma_{\text{train}}}$$
+
+In words: each input is shifted and scaled using statistics from the training rows only, and the same two numbers are reused for every later prediction.
+
+### Caching: skip what did not change
+
+Rerunning every step on every run wastes compute. Training is usually the most expensive step. If only the training code changed, the ingested and cleaned data are the same as last time.
+
+KFP caches step results. When a component runs again with the same inputs and parameters, and the old output is still available, KFP reuses the output instead of running the step. Caching is on by default and can be turned off for a single task or a whole run. [Use Caching][kfp]
+
+A cache needs a key that changes whenever the output could change. The example uses a content hash. A hash function such as SHA-256 turns any input into a short fingerprint; different inputs give different fingerprints, for practical purposes.
+
+$$k_s=H\big(s,\ \mathrm{code}_s,\ \mathrm{params}_s,\ k_{\mathrm{parent}(s)}\big),\qquad k_{\mathrm{ingest}}=H\big(\mathrm{ingest},\ \mathrm{code},\ \mathrm{params},\ H(\mathrm{data})\big)$$
+
+In words: a step's key $k_s$ hashes its name, its code version, its parameters and the key of the step before it; the first step hashes the raw data instead of a parent key.
+
+Because each key includes its parent's key, a change ripples downstream. Change the data, and every key changes, so everything reruns. Change only the training code, and the steps before training keep their keys and hit the cache. This is our toy's design. The KFP pages we read say only that outputs are reused for the same inputs and parameters; they do not say how code changes are detected.
+
+$$\mathrm{cost}(\text{run})=\sum_{s:\ k_s\notin\text{cache}}c_s$$
+
+In words: a run pays the compute cost $c_s$ only for the steps whose keys are not already in the cache.
+
+Google Cloud's guide adds a related benefit. A metadata store records pointers to each step's outputs, so a pipeline that stopped at a failed step can resume from the most recent step without redoing completed ones. [Metadata management][gcp]
+
+### The gate before push
+
+The last automatic stop is the model gate. TFX separates two jobs. Evaluation is for people: offline metrics on held-out data, used to decide whether a model deserves a live A/B test. Validation is for the machine: before an updated model is pushed, it must be safe to serve and good enough. [§5.2–5.3][tfx]
+
+For quality, TFX compares the new model against a fixed threshold and against a baseline, such as the current production model. A model that fails is not pushed, and the team is alerted. [§5.3][tfx] Breck and colleagues list the same idea as a production test: an automated system must bless or veto each model before it serves. [Infra 4][breck]
+
+The example's gate follows this pattern, with toy thresholds.
+
+$$\text{push } c\iff \mathrm{acc}(c)\ge\theta\ \ \text{and}\ \ \mathrm{acc}(c)\ge\mathrm{acc}(b)+\epsilon$$
+
+In words: push candidate $c$ only if its accuracy clears the floor $\theta$ and is at least $\epsilon$ better than the baseline model $b$ in production; the example uses $\theta=0.70$ and $\epsilon=0$.
+
+The gate depends on the production model, which changes over time. So the production model is one of the gate's inputs, and it must be part of the gate's cache key. The example shows what happens when it changes.
+
+Data validation and model validation work as a pair. The TFX authors give an example. Training data that accidentally contain the label produce a model that looks excellent and passes validation, but fails in production, where the label is absent. [§2.2][tfx] A pushed model is usually recorded in a registry, the topic of `model-registry`.
+
+### Continuous training and its triggers
+
+Continuous training (CT) means the deployed pipeline retrains the model on fresh data without a person starting each run. Google Cloud's guide calls CT a property unique to ML systems. In its level 1, what gets deployed is the whole training pipeline, not just a model. The same pipeline code runs in experiments and in production. [DevOps versus MLOps, MLOps level 1][gcp]
+
+The guide lists five triggers for a run: on demand, on a schedule, when new training data arrive, when model performance degrades, and when the data distribution changes significantly. How often to retrain depends on how fast the data change and how expensive retraining is. [ML pipeline triggers][gcp] KFP's recurring runs support two schedule types: periodic, such as every two hours, and cron expressions. [Run Trigger][kfp] The cost side of this choice is worked through in [the machine learning lifecycle](/en/wiki/ml-lifecycle/).
+
+Retraining from scratch can be slow on huge data. TFX uses warm-starting: a new version initialises some parameters, such as embeddings, from the previous version and continues training from there. This eases the trade-off between model quality and freshness when training sets reach hundreds of billions of examples. [§4.1][tfx] It is a close cousin of [transfer learning](/en/wiki/transfer-learning/).
+
+### Testing the pipeline itself
+
+The pipeline is code, so it needs tests like code. Breck and colleagues ask for a regular, fully automated integration test that runs the whole pipeline from data to deployment. [Infra 3][breck] Training should ideally be reproducible: the same data should give the same model. Random seeds, initialisation order and multi-threaded data ordering all break this. [Infra 1][breck] Seeds are covered in [random seeds](/en/wiki/random-seeds/).
+
+Google Cloud's level 2 adds CI/CD for the pipeline code. Its CI tests include unit tests, a check that training loss goes down, a check for NaN values, and checks that each component produces its expected artifacts. [MLOps level 2][gcp] That level belongs to `ml-ci-cd`.
+
+<h2 id="implementation">A toy pipeline runner with caching</h2>
+
+This section runs a six-step pipeline six times and prints which steps run, which are cached, and what reaches production. Everything is synthetic.
+
+**The data.** Each snapshot has 3000 rows with three inputs and a yes/no label; 70% train the model and 30% (900 rows) form the holdout. One later snapshot has drifted; another has one input in the wrong units.
+
+**The steps.** Ingest (cost 3), validate (1), transform (2), train (10), evaluate (2) and gate (1). Validation fails if any input's absolute value exceeds 10. The gate compares the candidate with the production model on the same holdout. A full uncached run costs 19 units.
+
+**The cache.** Each step's key hashes its name, code version, parameters and the previous step's key. Ingest also hashes the raw data, and the gate's key also includes the production model's key. Push happens when the gate passes and the candidate differs from production.
+
+```python
+# A toy training pipeline: a DAG of steps with content-hash caching, a data
+# validation stop and a baseline gate before push. All data are synthetic.
+import hashlib
+import json
+
+import numpy as np
+
+COST = {"ingest": 3, "validate": 1, "transform": 2, "train": 10, "evaluate": 2, "gate": 1}
+ORDER = list(COST)  # ingest -> validate -> transform -> train -> evaluate -> gate
+FLOOR, EPS = 0.70, 0.0  # absolute quality floor, required gain over production
+
+
+def snapshot(seed, n=3000, drift=0.0, bad_units=False):
+    r = np.random.default_rng(seed)
+    x = r.normal(0, 1, (n, 3))
+    score = 3 * (x[:, 0] + (1 - drift) * x[:, 1] - 0.5 * x[:, 2] + 0.8 * x[:, 0] * x[:, 1])
+    y = (r.uniform(0, 1, n) < 1 / (1 + np.exp(-score))).astype(float)
+    if bad_units:
+        x[:, 2] *= 100  # an upstream job switched units without notice
+    return {"x": x, "y": y}
+
+
+def digest(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
+
+
+def design(x, kind):
+    cols = [np.ones(len(x)), x[:, 0], x[:, 1], x[:, 2]]
+    if kind == "interaction":
+        cols.append(x[:, 0] * x[:, 1])
+    return np.column_stack(cols)
+
+
+def step_ingest(inp, p):
+    return inp["data"]
+
+
+def step_validate(inp, p):
+    x = inp["ingest"]["x"]
+    if np.isnan(x).any() or np.abs(x).max() > p["max_abs"]:
+        raise ValueError("schema check failed: |x| max %.0f > %d" % (np.abs(x).max(), p["max_abs"]))
+    return inp["ingest"]
+
+
+def step_transform(inp, p):
+    d = inp["validate"]
+    cut = int(len(d["y"]) * p["train_share"])
+    mean, sd = d["x"][:cut].mean(0), d["x"][:cut].std(0)  # statistics from training rows only
+    z = (d["x"] - mean) / sd
+    return {"train": (z[:cut], d["y"][:cut]), "holdout": (z[cut:], d["y"][cut:]), "stats": (mean, sd)}
+
+
+def step_train(inp, p):
+    x, y = inp["transform"]["train"]
+    X = design(x, p["features"])
+    w = np.zeros(X.shape[1])
+    for _ in range(25):  # Newton steps for L2-regularised logistic regression
+        q = 1 / (1 + np.exp(-X @ w))
+        H = X.T @ ((q * (1 - q))[:, None] * X) / len(y) + p["lam"] * np.eye(len(w))
+        w -= np.linalg.solve(H, X.T @ (q - y) / len(y) + p["lam"] * w)
+    return {"w": w, "features": p["features"], "stats": inp["transform"]["stats"]}
+
+
+def accuracy(model, raw_x, y):
+    mean, sd = model["stats"]  # the transform travels with the model
+    return np.mean(((design((raw_x - mean) / sd, model["features"]) @ model["w"]) > 0) == (y == 1))
+
+
+def step_evaluate(inp, p):
+    x, y = p["holdout_raw"]
+    return {"model": inp["train"], "acc": accuracy(inp["train"], x, y)}
+
+
+def step_gate(inp, p):
+    cand = inp["evaluate"]["acc"]
+    base = accuracy(p["production"], *p["holdout_raw"]) if p["production"] else None
+    ok = cand >= FLOOR and (base is None or cand >= base + EPS)
+    return {"ok": ok, "cand": cand, "base": base}
+
+
+FUNCS = {"ingest": step_ingest, "validate": step_validate, "transform": step_transform,
+         "train": step_train, "evaluate": step_evaluate, "gate": step_gate}
+cache, production = {}, {"model": None, "key": None, "label": "none"}
+
+
+def run(label, data, code, params):
+    data_hash = hashlib.sha256(data["x"].tobytes() + data["y"].tobytes()).hexdigest()
+    cut = int(len(data["y"]) * params["transform"]["train_share"])
+    extra = {"ingest": {"data": data_hash}, "gate": {"production": production["key"]}}
+    keys, outs, status, spent = {}, {}, [], 0
+    for i, name in enumerate(ORDER):
+        parent = ORDER[i - 1] if i else None
+        keys[name] = digest({"step": name, "code": code[name], "params": params.get(name, {}),
+                             "extra": extra.get(name, {}), "parent": keys.get(parent)})
+        if keys[name] in cache:
+            outs[name] = cache[keys[name]]
+            status.append(name + ":cached")
+            continue
+        p = dict(params.get(name, {}))
+        p.update({"holdout_raw": (data["x"][cut:], data["y"][cut:]), "production": production["model"]})
+        inp = {"data": data, parent: outs.get(parent)}
+        try:
+            outs[name] = FUNCS[name](inp, p)
+        except ValueError as err:
+            status.append(name + ":FAILED")
+            status += [later + ":skipped" for later in ORDER[i + 1:]]
+            spent += COST[name]
+            print("%-28s %s\n%32s-> %s; nothing pushed, production stays %s; cost %d"
+                  % (label, " ".join(status), "", err, production["label"], spent))
+            return spent
+        cache[keys[name]] = outs[name]
+        spent += COST[name]
+        status.append(name + ":run")
+    g = outs["gate"]
+    pushed = g["ok"] and keys["train"] != production["key"]
+    if pushed:
+        production.update(model=outs["train"], key=keys["train"], label=label.split()[0])
+    base = "none" if g["base"] is None else "%.3f" % g["base"]
+    verdict = "PUSH" if pushed else ("same model" if g["ok"] else "BLOCKED")
+    print("%-28s %s\n%32scandidate %.3f vs production %s -> %s; cost %d"
+          % (label, " ".join(status), "", g["cand"], base, verdict, spent))
+    return spent
+
+
+snap1, snap2, snap3 = snapshot(1), snapshot(2, drift=0.6), snapshot(3, bad_units=True)
+code = {name: "v1" for name in ORDER}
+params = {"validate": {"max_abs": 10}, "transform": {"train_share": 0.7},
+          "train": {"features": "linear", "lam": 1e-3}}
+plan = [
+    ("r1 first run", snap1, code, params),
+    ("r2 nothing changed", snap1, code, params),
+    ("r3 train code changed", snap1, dict(code, train="v2"),
+     dict(params, train={"features": "interaction", "lam": 1e-3})),
+    ("r4 new data snapshot", snap2, dict(code, train="v2"),
+     dict(params, train={"features": "interaction", "lam": 1e-3})),
+    ("r5 bad data snapshot", snap3, dict(code, train="v2"),
+     dict(params, train={"features": "interaction", "lam": 1e-3})),
+    ("r6 regularisation x1000", snap2, dict(code, train="v2"),
+     dict(params, train={"features": "interaction", "lam": 1.0})),
+]
+total = 0
+for label, data, c, prm in plan:
+    total += run(label, data, c, prm)
+full = len(plan) * sum(COST.values())
+print()
+print("compute units: %d with caching vs %d if every step always reran" % (total, full))
+print("production model comes from:", production["label"])
+```
+
+The program prints:
+
+```text
+r1 first run                 ingest:run validate:run transform:run train:run evaluate:run gate:run
+                                candidate 0.852 vs production none -> PUSH; cost 19
+r2 nothing changed           ingest:cached validate:cached transform:cached train:cached evaluate:cached gate:run
+                                candidate 0.852 vs production 0.852 -> same model; cost 1
+r3 train code changed        ingest:cached validate:cached transform:cached train:run evaluate:run gate:run
+                                candidate 0.888 vs production 0.852 -> PUSH; cost 13
+r4 new data snapshot         ingest:run validate:run transform:run train:run evaluate:run gate:run
+                                candidate 0.854 vs production 0.822 -> PUSH; cost 19
+r5 bad data snapshot         ingest:run validate:FAILED transform:skipped train:skipped evaluate:skipped gate:skipped
+                                -> schema check failed: |x| max 333 > 10; nothing pushed, production stays r4; cost 4
+r6 regularisation x1000      ingest:cached validate:cached transform:cached train:run evaluate:run gate:run
+                                candidate 0.826 vs production 0.854 -> BLOCKED; cost 13
+
+compute units: 69 with caching vs 114 if every step always reran
+production model comes from: r4
+```
+
+**A first run does everything.** With an empty cache all six steps run, and with no production model yet, the floor alone decides the push.
+
+**An unchanged rerun is almost free, but not entirely.** In r2 five steps hit the cache. The gate reruns, because its input changed: production now holds r1's model. It finds the candidate is that same model and pushes nothing. Cost: 1 unit.
+
+**A code change reruns only what depends on it.** In r3 the training code adds an interaction feature. Ingest, validate and transform are cached; train, evaluate and gate rerun for 13 of 19 units. The better candidate is pushed.
+
+**A data change reruns everything.** In r4 a drifted snapshot arrives. Every key changes, so all six steps run. The old production model scores 0.822 on the new holdout and the retrained model 0.854, so it is pushed.
+
+**Validation stops bad data early.** In r5 one input arrives in units 100 times too large. Validation fails (largest absolute value 333, limit 10), the later steps are skipped, and production stays at r4's model. The run costs 4 units, all before training.
+
+**The gate stops a worse model.** In r6 regularisation is set 1000 times stronger. The upstream steps reuse r4's cached outputs, even though r5 ran in between. The candidate scores 0.826 against production's 0.854 and is blocked.
+
+**Caching saved about 39% here.** The six runs cost 69 units instead of 114 if every step always reran. The figure depends on our invented costs; the pattern of what reruns does not.
+
+<h2 id="limitations">What pipelines do not settle</h2>
+
+This section lists what the sources and the example leave open.
+
+**A cache is only as correct as its key.** A step may read "the latest table" or the clock, or a developer may edit code without the key noticing. Then the cache can return a stale result. KFP lets you disable caching for such steps. [Use Caching][kfp] A nondeterministic step also makes a cached output just one draw among many. [Infra 1][breck]
+
+**Validation catches what someone thought to check.** Schema checks find missing columns and impossible values. A leaked label that looks plausible passes them, and a model trained on it passes a holdout gate too. [§2.2][tfx]
+
+**Gate thresholds trade alerts against misses.** TFX's authors describe the tension. Strict checks fire on small changes until users ignore them; loose checks let real problems through. In their experience most bugs caused dramatic changes that loose thresholds caught, though they note that subtler issues may simply not have drawn their attention. [§5.3][tfx]
+
+**People must want the checks.** When TFX's validation component was first built, no product team asked for it, and few turned it on. After teams hit a real production issue that validation would have prevented, they became eager to turn it on. The authors then planned to enable it by default. [§5.5][tfx]
+
+**Reported gains are the authors' own.** TFX reports cutting time to production from months to weeks. In the Google Play case, removing a training–serving skew raised the install rate on the main landing page by 2% in an A/B test. These are Google's reports about Google systems. [Abstract, §7][tfx]
+
+**Vendor and project documents change.** The Google Cloud guide was last reviewed in August 2024. The KFP documentation is a living site; we read it at a commit from 2 September 2026. [Intro][gcp] [Overview][kfp]
+
+**The simulation is a toy.** Its chain of steps is linear, its costs are invented, and its gate uses one metric with no margin for noise. Real pipelines branch, run steps in parallel, retry failures and check many metrics.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover cache keys, a hand calculation, a counterexample, choosing triggers and judging a gate decision.
+
+1. In r2 nothing about the data or code changed, yet the gate reran. Why is that correct?
+   <strong>Answer:</strong> The gate's inputs include the production model. After r1 pushed, production changed from none to r1's model, so the gate's key changed. Reusing r1's cached decision, made when there was no production model, would have been wrong. A cache key must cover every input that can change the output; KFP likewise reuses outputs only for the same inputs and parameters.
+2. Step costs are ingest 3, validate 1, transform 2, train 10, evaluate 2 and gate 1. (i) What does a run cost if only the transform step's code changes? (ii) Check the 69-unit total.
+   <strong>Answer:</strong> (i) Transform and everything after it rerun: $2+10+2+1=15$ units. (ii) $19+1+13+19+4+13=69$. Without caching, $6\times19=114$, so caching saved $45$ units, about 39%.
+3. When does content-hash caching give a wrong answer?
+   <strong>Answer:</strong> When the key misses an input. Examples: the code changes but the key uses a version string nobody updated; a step reads "the latest table" or the current time, which the key does not capture; a step is nondeterministic, so the cached output is one random draw (Breck's Infra 1). Hashing the code itself and the data contents reduces the first two risks. For the rest, disable caching for that step, which KFP supports.
+4. Pick triggers for (a) a fraud model whose labels arrive 60 days late while transactions stream in daily, and (b) an image classifier that receives new labelled batches at irregular times.
+   <strong>Answer:</strong> (a) Performance degradation cannot be measured quickly, because labels are late. Use a schedule matched to a measured age-versus-quality curve (Breck's Model 4), plus a trigger on significant changes in the input distribution, Google Cloud's fifth trigger. Keep data validation to stop schema skews. (b) "When new training data arrive" fits, plus on-demand runs after code changes.
+5. In r4 a candidate at 0.854 replaced production at 0.822 on a 900-row holdout. Is the gain trustworthy, and is $\epsilon=0$ sensible?
+   <strong>Answer:</strong> One accuracy near 0.84 on 900 rows has a standard error of about $\sqrt{0.84\times0.16/900}\approx0.012$. The gain of 0.032 is about 2.6 of those, and both models were scored on the same rows, so here the gain is probably real. But with $\epsilon=0$, a candidate that is equal up to noise can still replace production, causing needless churn. Teams often require a small positive margin or a significance test. TFX's authors describe the trade-off between alert fatigue and missed regressions. r6's drop of 0.028 would be blocked under any sensible margin.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces how training pipelines developed and where to read next.
+
+Running ML jobs as workflows or dependency graphs predates TFX; its paper cites earlier systems built that way. [§2.2][tfx] Its contribution was to package data analysis, validation, transformation, training, model validation and serving as reusable parts of one platform with shared configuration. It reported the Google Play deployment as one of the first. [§2.2, §7][tfx]
+
+Breck and colleagues' ML Test Score, from the same period, turned pipeline reliability into tests such as reproducible training and full-pipeline integration tests. [Infra 1, Infra 3][breck] Google Cloud's MLOps guide later framed pipeline automation as maturity levels, with continuous training at level 1 and CI/CD for the pipeline code at level 2. [MLOps level 1, MLOps level 2][gcp] Kubeflow Pipelines offers an open-source way to define such pipelines in Python and run them on Kubernetes. [Overview][kfp]
+
+Next steps: [the machine learning lifecycle](/en/wiki/ml-lifecycle/) covers when retraining pays off. [Data pipelines](/en/wiki/data-pipelines/) covers data validation and backfills, and [feature stores](/en/wiki/feature-stores/) covers consistent features. [Hyperparameter search](/en/wiki/hyperparameter-search/) covers tuning inside the train step. [Experiment tracking](/en/wiki/experiment-tracking/) records each run's parameters and metrics, and [data versioning](/en/wiki/data-versioning/) pins the snapshots a pipeline reads. Later articles will cover `model-registry`, `ml-ci-cd`, `ml-testing` and `checkpoint-recovery`.
+
+[tfx]: https://storage.googleapis.com/gweb-research2023-media/pubtools/4795.pdf
+[kfp]: https://github.com/kubeflow/website/tree/4eeb2ddf4a7179860454e252cf40176264916894/content/en/docs/components/pipelines
+[gcp]: https://cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning
+[breck]: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf
