@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "stress-testing": ["model-evaluation", "ml-testing"],
+  "out-of-distribution": ["model-evaluation", "generalization", "roc-auc"],
   "reproducibility": ["experiment-tracking", "random-seeds", "statistical-power"],
   "ablation-studies": ["hypothesis-testing", "statistical-power", "hyperparameter-search"],
   "benchmark-design": ["model-evaluation", "statistical-power", "ai-benchmarks-history"],
@@ -956,6 +958,21 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["stress-testing", "benchmark-design"],
+  ["stress-testing", "slice-evaluation"],
+  ["stress-testing", "vision-robustness"],
+  ["stress-testing", "natural-language-inference"],
+  ["stress-testing", "sentiment-analysis"],
+  ["stress-testing", "deep-ensembles"],
+  ["stress-testing", "adversarial-examples"],
+  ["out-of-distribution", "data-drift"],
+  ["out-of-distribution", "concept-drift"],
+  ["out-of-distribution", "domain-adaptation"],
+  ["out-of-distribution", "vision-robustness"],
+  ["out-of-distribution", "uncertainty-calibration"],
+  ["out-of-distribution", "deep-ensembles"],
+  ["out-of-distribution", "benchmark-design"],
+  ["out-of-distribution", "stress-testing"],
   ["reproducibility", "git-reproducibility"],
   ["reproducibility", "data-versioning"],
   ["reproducibility", "bootstrap"],
