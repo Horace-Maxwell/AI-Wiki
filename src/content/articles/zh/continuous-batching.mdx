@@ -1,0 +1,351 @@
+---
+{"topic": "continuous-batching", "locale": "zh", "title": "连续批处理：一步一步地调度大语言模型生成", "description": "连续批处理让请求在模型每走一步之后加入或离开正在运行的批。本文介绍 Orca 的迭代级调度与选择性批处理，vLLM 如何加入分页 KV 缓存块、先到先服务和以换出或重算实现的抢占，长提示为何会让正在进行的流式输出停顿，以及带词元预算的分块预填充如何为每一步设上限。", "kind": "engineering", "level": "advanced", "sources": ["yu-orca-2022-scoped-017", "context-pagedattention-v1", "agrawal-sarathi-serve-2024-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). The research and the writing were done by one subagent, so facts.md claims were checked against the sources themselves. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1); output matched example.stdout.txt byte for byte, and the python block in both languages is byte-identical to example.py. Re-derived every display equation and the exercise 2 arithmetic by hand. Downloaded and re-read: the Orca OSDI 2022 PDF (sections 1 to 4.2, Algorithm 1, 6.1, 6.2 incl. the homogeneous trace, 7); PagedAttention arXiv v1 (section numbers confirmed from the PDF headings: 1, 2.3, 3, 4.1 to 4.6, 6.1, 6.2, 7.1 to 7.3, 8 Discussion, 9 Related Work, 10); Sarathi-Serve arXiv v3 (abstract, 1, 2.4, 2.5, 3.1, 3.2, 4.1 to 4.3, 5 metrics, 5.1, 5.2, 5.4.1, 5.4.2 Table 4, 6, acknowledgements), plus the USENIX OSDI '24 program page, which confirms the venue. Compared zh and en section by section; checked data.json IDs against the catalogue, reused source rows against src/data/sources.ts, aliases against src/data/aliases.json (no collision ignoring case; dynamic-batching does not own the iteration-level aliases), internal links against published articles, and ran the draft prose lint. The Gemini edit log for batch 018 has no entries, so no Gemini style edits were applied to these files before the check. Not checked: vLLM or Orca code, figure values beyond captions and text, anything in later vLLM versions.", "reviewRecord": "continuous-batching"}
+---
+<h2 id="intuition">一辆从不在终点站干等的公交车</h2>
+
+连续批处理是大语言模型服务器让许多对话共用一块 GPU 的办法。模型每走一步，就为每个请求产生一个词元；每走完一步，服务器就让已完成的请求离开，让新请求加入。这样 GPU 一直有活干，也没有人要等一组里最慢的那个请求。
+
+想象一辆公交车。老式的旅游大巴要等座位全部卖完才出发，跑完全程，只在终点让人下车。城市公交则每个路口都停。到站的人下车，新的人上车。车大部分时间是满的，也没有人要等整条线路跑完。
+
+语言模型一次写一个词元。词元是一个词或词的一部分。每个词元都要把整个模型完整运行一遍。回答长短不一，从几个词元到几千个。用旅游大巴的办法，短回答要一直闲等到最长的那个写完，新请求只能在外面等。[第1、3节][orca]
+
+这个想法说起来简单，却有三个难点。处在不同阶段的请求，送进模型的输入形状不同。每个请求都保存一份 [KV 缓存](/zh/wiki/kv-cache/)，即它前面各词元的键和值；这份缓存随着写作不断变大，显存会用完。新请求的长提示（也就是它发来的文本）还会让其他所有人的输出流停顿。本文介绍 Orca、vLLM 和 Sarathi-Serve 分别怎样处理这三个难点。[第3节][orca] [第3节][paged] [第1节][sarathi]
+
+<h2 id="theory">迭代级调度器如何工作</h2>
+
+本节先定义一个请求的两个阶段，再依次介绍三个系统。在延迟预算下合批，以及对这一想法的初步介绍，见[动态批处理](/zh/wiki/dynamic-batching/)。延迟百分位和队列见[模型服务](/zh/wiki/model-serving/)。
+
+### 两个阶段与一次迭代
+
+Orca 把所有模型层运行一遍叫作一次**迭代**。请求的第一次迭代一次读入整个提示，产生第一个输出词元。Orca 称之为起始阶段，多数系统称之为**预填充**。之后每次迭代拿上一个输出词元作输入，产生下一个。Orca 称之为增量阶段，多数系统称之为**解码**。[第2节][orca]
+
+两个阶段给硬件的负担很不一样。预填充并行处理几百上千个提示词元，瓶颈在算术，属于计算受限。解码每个请求只处理一个词元，大部分时间在等权重从显存送来，属于访存受限。[第1节、第2.2节][sarathi] [内存带宽](/zh/wiki/memory-bandwidth/)一文解释了这种差别。
+
+因此，批处理对解码帮助很大，对预填充帮助很小。在一块 A100 上运行 Mistral-7B 时，解码吞吐量大致随批大小成正比增长，而预填充吞吐量只用一个请求就几乎饱和了。[第3.1节][sarathi]
+
+### Orca：调度迭代，而不是请求
+
+在**请求级调度**下，服务器把一批请求交给引擎，要等批里每个请求都完成才拿到结果。提前完成的请求不能返回。批运行中途到达的请求只能等待。引擎甚至还在为已经完成的请求做计算。[第1、3节][orca]
+
+Orca 的**迭代级调度**反复执行三步：选出一组请求；对它们运行一次迭代；为每个请求收回一个新词元。完成的请求立即返回，新请求在当前迭代结束后就可以开始。[第3节][orca] 业界现在把这叫作连续批处理或在途批处理；这里读过的论文称之为迭代级调度或细粒度批处理。
+
+### 选择性批处理
+
+这里有个难题。常规批处理把请求堆成形状为 $[B, L, H]$ 的张量：批大小、每个请求的词元数、隐藏维度。这要求每个请求输入的词元数相同，注意力回看的历史位置数也相同。[第3节][orca]
+
+迭代级的批在三种情况下会打破这个要求。两个新请求的提示长度可能不同。两个正在解码的请求可能处在不同的词元位置，它们存下的键和值长度不同。或者一个请求在预填充，另一个在解码。[第3节][orca]
+
+Orca 的解法是**选择性批处理**。大多数层，比如线性层、层归一化、残差相加和激活函数，都是逐个词元独立处理的。所以 Orca 把所有请求的所有词元摊平成一个形状为 $[\sum L, H]$ 的矩阵，在上面运行这些层。只有注意力需要知道哪个词元属于哪个请求。在注意力之前，Orca 按请求把矩阵拆开；之后再把输出合并回去。在 Orca 的例子里，一批四个请求共输入7个词元，所以矩阵有7行。[第3节][orca]
+
+注意力不合批，代价很小。注意力没有权重，合批也省不下任何权重读取。在 Orca 的微基准测试中，它的引擎正因如此与 FasterTransformer 速度相当，或略慢一点。[第1节、第6.1节][orca]
+
+### Orca 的限制：批大小与预留显存
+
+Orca 在迭代层面保持先到先服务：先到的请求运行过的迭代次数总是不少于后到的请求。它还保留了最大批大小，因为批越大，吞吐量的增益越小，而延迟在上升。[第4.2节][orca]
+
+显存带来第二个限制。一个请求的键和值在它完成之前不能释放。如果调度器随意接纳请求，可能走到没有任何请求有空间存下一个词元的地步。Orca 为避免这种死锁，在请求第一次被调度时，就按它的最大词元数预留足够的 KV 槽位。[第4.2节][orca]
+
+在 GPT-3 175B 和一条合成请求轨迹上，Orca 每秒服务6.81个请求，FasterTransformer 只有0.185个。两者的中位延迟相同，都是每生成一个词元190毫秒。这是36.9倍。这条轨迹的提示长度取32到512个词元，输出取1到128个词元，而且从不提前结束。[第6.2节][orca]
+
+### vLLM：调度器之下的分页显存
+
+迭代级调度让批变得灵活，但能放进多少请求仍受 KV 缓存显存限制。[第3节][paged] 缓存很大。对130亿参数的 OPT 模型，一个词元要800 KB：2（键和值）× 5120（隐藏维度）× 40（层数）× 2字节。一个2048词元的请求可能需要1.6 GB。[第3节][paged]
+
+早先的系统把每个请求的缓存存在一整块连续空间里，大小按最大长度分配。这会从三方面浪费显存：为尚未写出的词元预留的槽位，因回答较短而永远用不上的槽位，以及大小不一的块之间的空隙。按 vLLM 的测量，只有20.4%到38.2%的 KV 显存存着真正的词元状态。[第1、3节][paged]
+
+设每个运行中的请求 $i$ 提示长 $p_i$ 个词元，已生成 $g_i$ 个词元。它预留 $p_i+m$ 个槽位，$m$ 是它申请的输出上限。那么预留显存中真正派上用场的比例是：
+
+$$u=\frac{\sum_i\left(p_i+g_i\right)}{\sum_i\left(p_i+m\right)}$$
+
+换句话说：长回答刚开始时，大多数预留槽位都空着，所以恰恰在显存紧张时 $u$ 很低。（这个公式是我们写的。）
+
+**PagedAttention** 把每个请求的缓存分成固定大小的块，就像操作系统里的页。块表把请求的逻辑块映射到显存中任意位置的物理块，只有最后一块写满时才分配新块。[第4.1–4.3节][paged] 一个缓存了 $\ell_i$ 个词元、块大小为 $B$ 的请求，最多浪费一块中的一部分：
+
+$$w_i=B\left\lceil \frac{\ell_i}{B}\right\rceil-\ell_i\le B-1$$
+
+换句话说：唯一的空槽位在最后一块的末尾。vLLM 默认块大小是16；块更小则 GPU 利用得不好，块更大则浪费更多。[第7.2节][paged] 显存的算术见 [GPU 显存](/zh/wiki/gpu-memory/)。
+
+每次迭代中，vLLM 选出要运行的请求，并为它们分配所需的块。然后把它们的输入词元拼成一个序列：预填充中的请求放入整个提示，解码中的请求放入最新的那个词元。[第4.3节][paged]
+
+### 抢占：换出还是重算
+
+输出长度事先不知道，所以不断增长的批可能用完空闲块。这时 vLLM 会**抢占**请求。它按先到先服务调度，所以保留最早的请求，抢占最新的请求。一个请求的块要么全部驱逐，要么一块不动，因为请求要有完整的缓存才能继续。[第4.5节][paged]
+
+被驱逐的请求有两种回来的方式。用**换出**时，它的块被复制到 CPU 内存，之后再复制回来；只要还有请求被换出，vLLM 就不接纳新请求。用**重算**时，这些块直接丢掉。请求回来时，它的提示加上已经写出的词元组成一个新提示，用一次并行预填充处理。[第4.5节][paged]
+
+哪种更省取决于块大小。块小意味着许多小的 CPU–GPU 复制，换出就会变慢。重算与块大小无关，其开销从未超过换出延迟的20%。块大小在16到64个词元时，两者端到端表现相近。[第7.3节][paged]
+
+分页让 vLLM 能批处理更多请求。在形如 ShareGPT 的流量上，它在相近延迟下承受的请求速率，是一个事先知道输出长度的理想化 Orca 的1.7到2.7倍。Orca 没有公开，所以这些比较用的是 vLLM 作者自己重新实现的 Orca。[第6.1、6.2节][paged] vLLM 的作者认为两种想法互补：一个让请求交错运行，一个让更多请求装进显存。[第9节][paged]
+
+### 预填充让输出流停顿
+
+现在从用户的角度看一个运行中的批。每个用户看到词元一个接一个出现，相邻两个之间的间隔是<strong>词元间隔（TBT）</strong>。第一个词元出现前的等待是<strong>首词元延迟（TTFT）</strong>。[第2.4节][sarathi] 姊妹文章 `inference-latency` 会深入讲这些指标。
+
+Sarathi-Serve 把调度器分成两类。**解码优先<strong>的调度器，比如请求级批处理，从不打断正在进行的解码，所以 TBT 很低，但批会越跑越空，吞吐量受损。</strong>预填充优先**的调度器，比如 Orca 和 vLLM，只要显存允许就接纳新提示。解码批保持得很大，但每接纳一个提示都会拖慢正在进行的输出流。[第1节、第2.5节][sarathi]
+
+预填充插在一个请求的两次解码之间造成的延迟，叫作**生成停顿**。按 Sarathi-Serve 对其所比较的 vLLM 版本的描述，vLLM 的每一步要么全是预填充、要么全是解码，所以接纳提示会让所有输出流暂停。Orca 在同一个混合步里同时放预填充和解码，但一个长提示仍会让整步变慢。[第3.2节][sarathi] Sarathi-Serve 展示了 Yi-34B 上一次持续数秒的 vLLM 停顿。[第1节][sarathi] 在它的测量中，把完整的预填充加进解码批，会让 TBT 最多增大28.3倍。[第4.2节][sarathi]
+
+改变最大批大小解决不了这个问题。在严格的延迟目标下，vLLM 在最大批大小为32、64和128时的容量几乎相同：上限由停顿决定，而不是由显存决定。[第5.2节][sarathi]
+
+### 分块预填充与无停顿批处理
+
+Sarathi-Serve 的办法分两部分。**分块预填充<strong>把长提示切成代价相近的几块，每次迭代处理一块。</strong>无停顿批处理**按固定顺序组成每一步。先放入所有正在进行的解码，再放入一个处理到一半的提示的下一块，然后是新请求，直到用完**词元预算** $\tau$。[第4.1、4.2节][sarathi] 设有 $d$ 个解码词元和若干预填充块 $c_k$：
+
+$$d+\sum_k c_k\le\tau$$
+
+换句话说：每一步最多处理 $\tau$ 个词元，所以没有哪一步会长到让输出流停顿。预算之所以可行，是因为解码步让算术单元闲着：多加的预填充词元几乎是搭便车，直到这一步变成计算受限。[第3.1、4.1节][sarathi]
+
+选择 $\tau$ 是一种取舍。预算小，TBT 低，但预填充效率下降。每一块的注意力还要重新读取同一提示所有前面各块的缓存。$N$ 块中的第一块被读 $N-1$ 次，第二块被读 $N-2$ 次，依此类推。[第4.3节][sarathi] 对所有块求和：
+
+$$\sum_{j=1}^{N}(N-j)=\frac{N(N-1)}{2}$$
+
+换句话说：额外的缓存读取随块数的平方增长。（求和是我们做的；论文给出了这个规律，并发现即使块很小，注意力仍是计算受限。）硬件细节也有影响：由于 GPU 对矩阵乘法分块（tile）的方式，257词元的块在某些情况下比256词元的块多花32%的时间。作者通过性能剖析来选定预算。[第4.3节][sarathi]
+
+实际开销不大。在 Yi-34B 上，512词元的块让预填充时间最多增加约25%，2048词元的块几乎没有增加。[第5.4.1节][sarathi] 在 P99 TBT 目标下，Sarathi-Serve 报告了相对 vLLM 的服务容量。一块 A100 上的 Mistral-7B 最高为2.6倍，两块 A100 上的 Yi-34B 最高为3.7倍。[摘要、第5.1节][sarathi] 它的消融实验说明两部分缺一不可。只用混合批，P99 TBT 停在0.68秒。只用分块，中位 TTFT 升到1.04秒。两者合用，分别是0.14秒和0.76秒。[表4][sarathi]
+
+<h2 id="implementation">模拟四种调度器</h2>
+
+下面的程序逐个词元地模拟一台大语言模型服务器。没有运行任何模型。每一步的时间来自一个虚构的代价模型，它模仿一个访存下限加上每个词元的计算量：
+
+$$t_{\text{step}}=\max\left(t_W,\;c\,n\right)+\kappa\,C$$
+
+换句话说：一步至少要花读一遍权重的时间（$t_W$ = 10毫秒）；如果这一步的 $n$ 个词元需要更多计算（每个 $c$ = 0.025毫秒），就花更久；再为注意力读取的 $C$ 个缓存词元各加一点时间（$\kappa$ = 0.0001毫秒）。取最大值的形式沿用 Sarathi-Serve 的 $T=\max(T_{\text{math}},T_{\text{mem}})$；常数是虚构的。[第3.1节][sarathi]
+
+KV 缓存能存16,384个词元。提示大多较短（32到512个词元），但每五个里有一个是长文档（1024到3072个）。输出为8到256个词元，而客户端申请的上限是512。四种策略是请求级的 `static`、Orca 式的 `reserve`、vLLM 式的 `paged`，以及预算为512词元的 Sarathi 式 `chunked`。
+
+```python
+import numpy as np
+
+# Synthetic token-level simulation of one LLM server, written for teaching.
+# No model runs: every step time comes from the made-up cost model below.
+
+T_W = 10.0        # ms to read the weights once; the floor of every step
+C_TOK = 0.025     # ms of compute per token processed in a step
+C_KV = 0.0001     # ms per cached token that attention reads
+CAPACITY = 16384  # KV-cache slots (one slot = one token)
+BLOCK = 16        # tokens per block for the paged policies
+MAX_NEW = 512     # output limit each client asks for; real outputs are shorter
+
+
+def step_ms(n_tokens, cached):
+    return max(T_W, C_TOK * n_tokens) + C_KV * cached
+
+
+def make_requests(n, rate, seed):
+    rng = np.random.default_rng(seed)
+    arrive = np.cumsum(rng.exponential(1000.0 / rate, n))
+    long_doc = rng.random(n) < 0.2
+    prompt = np.where(long_doc, rng.integers(1024, 3073, n), rng.integers(32, 513, n))
+    out = rng.integers(8, 257, n)
+    return arrive, prompt, out
+
+
+def blocks(tokens):
+    return -(-tokens // BLOCK)
+
+
+def run_static(arrive, prompt, out, max_batch=16):
+    # Request-level batching: the batch is fixed until its longest request ends.
+    n = len(arrive)
+    times = [[] for _ in range(n)]
+    t, i, acc = 0.0, 0, np.zeros(4)
+    while i < n:
+        t = max(t, arrive[i])
+        batch = []
+        while i < n and arrive[i] <= t and len(batch) < max_batch:
+            longest = max([prompt[j] for j in batch] + [prompt[i]])
+            if (len(batch) + 1) * (longest + MAX_NEW) > CAPACITY:
+                break
+            batch.append(i)
+            i += 1
+        b, L = len(batch), max(prompt[j] for j in batch)
+        G = max(out[j] for j in batch)
+        for k in range(G):
+            dt = step_ms(b * L, 0) if k == 0 else step_ms(b, b * (L + k))
+            t += dt
+            real = sum(prompt[j] + min(k, out[j]) for j in batch)
+            acc += dt * np.array([real, b * (L + MAX_NEW), b, 1])
+            for j in batch:
+                if k < out[j]:
+                    times[j].append(t)
+    return times, acc, 0
+
+
+def run_iteration(arrive, prompt, out, mode, max_running=64, budget=512):
+    # Iteration-level scheduling. mode: "reserve" (Orca-style slots for
+    # prompt + MAX_NEW), "paged" (vLLM-style blocks, prefill first, preempt by
+    # recomputation), "chunked" (paged + token budget per step, decodes first).
+    n = len(arrive)
+    times = [[] for _ in range(n)]
+    gen = np.zeros(n, int)
+    cache = np.zeros(n, int)
+    need = prompt.copy()
+    done = np.zeros(n, int)
+    waiting, running = [], []
+    t, nxt, preempted, reserved = 0.0, 0, 0, 0
+    acc = np.zeros(4)
+    total_blocks = CAPACITY // BLOCK
+    while nxt < n or waiting or running:
+        while nxt < n and arrive[nxt] <= t:
+            waiting.append(nxt)
+            nxt += 1
+        waiting.sort()
+        if not waiting and not running:
+            t = arrive[nxt]
+            continue
+        used = sum(blocks(cache[j]) for j in running)
+        fed = {}
+        if mode == "reserve":
+            for j in running:
+                fed[j] = 1
+            while waiting and len(running) < max_running:
+                j = waiting[0]
+                if reserved + prompt[j] + MAX_NEW > CAPACITY:
+                    break
+                reserved += prompt[j] + MAX_NEW
+                running.append(waiting.pop(0))
+                fed[j] = prompt[j]
+        else:
+            decoding = [j for j in running if done[j] == need[j]]
+            admit_now = mode == "paged" and waiting and len(running) < max_running \
+                and used + blocks(need[waiting[0]]) <= total_blocks
+            if not admit_now:
+                while used + sum(1 for j in decoding if cache[j] % BLOCK == 0) > total_blocks:
+                    victim = max(running)
+                    running.remove(victim)
+                    used -= blocks(cache[victim])
+                    if victim in decoding:
+                        decoding.remove(victim)
+                    cache[victim], done[victim] = 0, 0
+                    need[victim] = prompt[victim] + gen[victim]
+                    waiting.append(victim)
+                    waiting.sort()
+                    preempted += 1
+                for j in decoding:
+                    fed[j] = 1
+                    used += cache[j] % BLOCK == 0
+            room = budget - len(fed) if mode == "chunked" else 10**9
+            partial = [j for j in running if done[j] < need[j]] if mode == "chunked" else []
+            queue = partial + list(waiting)
+            for j in queue:
+                if room <= 0 or (j in waiting and len(running) >= max_running):
+                    break
+                if mode == "paged" and not admit_now:
+                    break
+                chunk = min(need[j] - done[j], room)
+                extra = blocks(cache[j] + chunk) - blocks(cache[j])
+                if used + extra > total_blocks:
+                    break
+                used += extra
+                if j in waiting:
+                    waiting.remove(j)
+                    running.append(j)
+                fed[j] = chunk
+                room -= chunk
+        cached = sum(cache[j] for j in running)
+        dt = step_ms(sum(fed.values()), cached)
+        t += dt
+        for j, k in fed.items():
+            cache[j] += k
+            if mode != "reserve" and done[j] < need[j]:
+                done[j] += k
+            if mode == "reserve" or done[j] == need[j]:
+                gen[j] += 1
+                times[j].append(t)
+        committed = reserved if mode == "reserve" else BLOCK * sum(blocks(cache[j]) for j in running)
+        acc += dt * np.array([sum(cache[j] for j in running), committed, len(running), 1])
+        for j in [j for j in running if gen[j] == out[j]]:
+            running.remove(j)
+            if mode == "reserve":
+                reserved -= prompt[j] + MAX_NEW
+    return times, acc, preempted
+
+
+def report(name, arrive, out, result):
+    times, acc, preempted = result
+    assert all(len(ts) == o for ts, o in zip(times, out))
+    first = np.array([ts[0] for ts in times]) - arrive
+    gaps = np.concatenate([np.diff(ts) for ts in times])
+    span = max(ts[-1] for ts in times) - arrive[0]
+    print(f"  {name:8s} {1000 * len(times) / span:6.2f} {1000 * out.sum() / span:6.0f}"
+          f" {np.percentile(first, 50) / 1000:6.2f} {np.percentile(first, 99) / 1000:6.2f}"
+          f" {np.percentile(gaps, 50):6.1f} {np.percentile(gaps, 99):6.1f} {gaps.max():6.0f}"
+          f" {acc[2] / acc[3]:6.1f} {100 * acc[0] / acc[1]:5.0f}% {preempted:5d}")
+
+
+print("Synthetic LLM server: step = max(10 ms, 0.025 ms x tokens) + 0.0001 ms x cached tokens")
+print(f"KV cache {CAPACITY} token slots; 20% of prompts are 1024-3072 tokens, the rest 32-512;")
+print("outputs 8-256 tokens; clients ask for up to 512. 600 requests, Poisson arrivals.")
+for rate in (2.0, 8.0):
+    arrive, prompt, out = make_requests(600, rate, seed=18)
+    print(f"\nArrival rate {rate:.0f} req/s")
+    print("  policy    req/s  tok/s  TTFT50 TTFT99  TBT50  TBT99 TBTmax  batch  KVuse  preempt")
+    print("                           (s)    (s)    (ms)   (ms)   (ms)          real/held")
+    report("static", arrive, out, run_static(arrive, prompt, out))
+    for mode in ("reserve", "paged", "chunked"):
+        report(mode, arrive, out, run_iteration(arrive, prompt, out, mode))
+```
+
+<strong>请求级批处理要排队。</strong>每秒2个请求时，所有策略都跟得上。但 `static` 的中位 TTFT 是6.00秒，p99 是15.49秒，而其他策略是0.02秒和约0.08秒。新请求要等整个运行中的批结束。每秒8个请求时，`static` 每秒只能完成2.23个，队列无限增长（中位 TTFT 94.95秒）。在这个速率下，它的 TBT 是所有策略中最低的（p99 11.4毫秒），正是 Sarathi-Serve 描述的解码优先模式。
+
+<strong>预留浪费显存。</strong>`static` 为每个请求预留最长提示加512个槽位，被占住的槽位中只有32%存着真实词元。Orca 式的 `reserve` 为每个请求预留提示加512，达到63%。分页策略达到99%，因为只有每个最后一块的尾部是空的。每秒8个请求时，这决定了谁跟得上。`reserve` 每秒服务7.63个请求，中位 TTFT 1.94秒。`paged` 和 `chunked` 每秒服务8.12个，中位 TTFT 0.02秒。
+
+<strong>预填充停顿出现在 TBT 的尾部。</strong>对每种迭代级策略，词元间隔的中位数都在10–11毫秒左右。尾部则不同。每秒8个请求时，`paged` 的 p99 TBT 是73.3毫秒，最长间隔450毫秒；`chunked` 分别是14.3毫秒和118毫秒。`reserve` 在每秒2个请求时最长77毫秒，约等于混合步里一次3072词元预填充的代价（3072 × 0.025毫秒）。
+
+<strong>抢占也会造成停顿。</strong>每秒8个请求时，`paged` 抢占了24次，`chunked` 抢占了11次。在 `chunked` 中，一步最多512个词元，按代价模型，任何一步都不超过约14.4毫秒（12.8毫秒，加上缓存全满时最多1.6毫秒）。每个正在解码的请求每一步都能拿到一个词元。所以118毫秒的间隔必然横跨好几步，其间这个请求没有拿到词元；在这个程序里，只有被抢占、正等待重算的请求才会这样。限制每一步的长度，并不能限制被驱逐之后的等待。
+
+<h2 id="limitations">局限与取舍</h2>
+
+本节列出每种设计放弃了什么、证据覆盖到哪里，以及这个玩具模拟省略了什么。
+
+<strong>吞吐量与输出流平稳度的取舍。</strong>预填充优先的调度器把解码批做到最大，代价是 TBT 尖峰；解码优先的调度器正好相反。[第1节、第3.2节][sarathi] 分块预填充缩小了差距，但让预填充变慢一些，所以 TTFT 可能上升。[第5.4.2节][sarathi]
+
+<strong>预算没有通用的取值。</strong>它取决于 TBT 目标、并行配置和硬件，包括分块尺寸。Sarathi-Serve 在严格目标下用512，在宽松目标下用2048，并通过性能剖析找到合适的值。[第4.3节、第5.1节][sarathi]
+
+<strong>抢占本身就是一种停顿。</strong>被驱逐的请求要等换出或重算。用换出时，vLLM 在被换出的请求完成之前不再接纳新请求。[第4.5节][paged] 玩具模拟也显示出同样的效应。
+
+<strong>分页有内核开销。</strong>在 vLLM 的微基准测试中，通过块表读取缓存让它的注意力内核比 FasterTransformer 的慢20–26%，不过注意力只是每一步的一部分。[第7.1节][paged] 分页也只在显存限制批大小时才有帮助；对计算受限的非大语言模型，它可能反而更慢。[第8节][paged]
+
+<strong>把两个阶段分开是另一条路。</strong>有些系统在不同副本上分别运行预填充和解码，从而消除干扰。代价是必须在机器之间搬运每个请求的 KV 缓存，而且预填充机器不存缓存。Sarathi-Serve 没有在数字上与它们比较。[第6节][sarathi]
+
+<strong>这些数字有特定条件。</strong>Orca 的36.9倍是合成轨迹上、不提前结束时的一个延迟点。vLLM 的增益是相对它自己重新实现的 Orca 而言。Sarathi-Serve 的增益是“最高”值，延迟目标按每个模型自身的解码时间设定。[第6.2节][orca] [第6.1节][paged] [第5.1节][sarathi] 上文描述的 vLLM 行为，是这些论文所测试版本的行为。
+
+<strong>模拟只是玩具。</strong>只有一台设备，代价是虚构的，没有注意力的算术，没有换出，预留规则做了简化，只用一个随机种子。它展示的是机制，不是任何真实服务器的性能。
+
+<h2 id="exercises">习题</h2>
+
+这些习题涵盖选择性批处理、一道手算题、一个边界情形、一个设计选择和一个需要评估的说法。
+
+1. 为什么选择性批处理只在注意力前后把批拆开？
+
+   <strong>答案：</strong>其他层对每个词元独立计算，所以所有请求的词元可以堆成一个 $[\sum L, H]$ 矩阵，共用一次权重读取。注意力只能混合同一请求内的词元，并读取该请求自己的键和值，而不同请求的长度不同。注意力没有权重，合批也省不下权重读取。
+
+2. 用玩具代价模型计算。四十个请求正在解码，缓存了30,000个词元，这时到来一个2048词元的提示。如果整个提示加入这一步，这一步多长？如果预算是512词元，这一步多长，这个提示要几步？另外，块大小为16时，一个1000词元的序列占用多少槽位？一个提示长400、已生成100个词元、输出上限512的请求，$u$ 是多少？
+
+   <strong>答案：</strong>整个提示：$n=2088$，所以是 $\max(10, 52.2)+3.0=55.2$ 毫秒。按预算：40个解码词元之后还剩472词元的块，$n=512$，所以是 $\max(10,12.8)+3.0=15.8$ 毫秒，提示需要 $\lceil 2048/472\rceil=5$ 步（之后几步缓存项会略有增加）。分页：63块，1008个槽位，浪费8个。预留：$u=500/912\approx55\%$。
+
+3. 什么时候迭代级调度带来的好处很小？
+
+   <strong>答案：</strong>当所有请求长度相同并且同时到达时，没有请求提前完成，也没有请求在批中途到达。在 Orca 的同质轨迹测试中，这时 FasterTransformer 随批大小增大而改善，不过除最大批大小为1的情形外，Orca 仍然胜出。[第6.2节][orca] 负载很轻时也没有多少可交错的：示例中每秒2个请求时，所有迭代级策略的吞吐量相同。而当显存是瓶颈时，单靠调度也无济于事，正如 `reserve` 在每秒8个请求时所示。
+
+4. 一个聊天服务把检索到的长文档放进提示，并承诺 P99 TBT 低于100毫秒。你会选哪种调度器？
+
+   <strong>答案：</strong>预填充优先的调度器每接纳一个长提示就会让输出流停顿；示例中 `paged` 出现了450毫秒的间隔，Sarathi-Serve 也展示了 vLLM 中持续数秒的停顿。用小预算（比如512）的分块预填充可以限制每一步的长度，代价是一些预填充开销和更高的 TTFT。如果机器之间有高速互连，也可以把预填充和解码分到不同副本上，代价是要搬运 KV 缓存。
+
+5. 一篇博客说“vLLM 比 Orca 快2到4倍”。转述之前你会检查什么？
+
+   <strong>答案：</strong>Orca 没有公开，所以 vLLM 的作者重新实现了三个变体：一个事先知道输出长度，一个最多超额预留两倍，一个按最大长度预留。指标是在相近的归一化延迟（延迟除以输出长度）下，在形如 ShareGPT 和 Alpaca 的合成轨迹上能承受的请求速率。序列越长增益越大，显存充裕时增益较小。[第6.1、6.2节][paged]
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯按步调度的来历，并指向相关文章。
+
+这个想法早于 Transformer。BatchMaker 按单元（cell）对循环神经网络合批，所以请求可以加入或离开正在运行的批。它没能用到 Transformer 上，因为每个词元位置要回看的键和值集合都不同，几乎每个单元都不一样。[第7节][orca] 2022年在 OSDI 上发表的 Orca，借助选择性批处理让迭代级调度在 Transformer 上可行。[摘要、第8节][orca]
+
+2023年在 SOSP 上发表的 vLLM PagedAttention 解决了显存这一面，借用了操作系统的虚拟内存和分页。[摘要、第1节][paged] Sarathi-Serve 的 arXiv 第3版发布于2024年6月，它把剩下的吞吐量与延迟之争归结为预填充与解码之争，并用分块预填充加以约束。[第1、7节][sarathi]
+
+下一步：队列和百分位见[模型服务](/zh/wiki/model-serving/)，请求级合批见[动态批处理](/zh/wiki/dynamic-batching/)，设备里装的是什么见 [KV 缓存](/zh/wiki/kv-cache/)和 [GPU 显存](/zh/wiki/gpu-memory/)，解码为何慢见[内存带宽](/zh/wiki/memory-bandwidth/)，另一种降低每词元延迟的办法见[推测解码](/zh/wiki/speculative-decoding/)。多 GPU 服务见[流水线并行](/zh/wiki/pipeline-parallelism/)。姊妹文章 `inference-latency` 介绍 TTFT、TBT 和测量方法。
+
+[orca]: https://www.usenix.org/system/files/osdi22-yu.pdf
+[paged]: https://arxiv.org/pdf/2309.06180v1
+[sarathi]: https://arxiv.org/pdf/2403.02310v3

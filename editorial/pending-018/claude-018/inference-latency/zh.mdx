@@ -1,0 +1,259 @@
+---
+{"topic": "inference-latency", "locale": "zh", "title": "推理延迟：时间花在哪里，从首个词元到尾部", "description": "推理延迟是模型给出回答所用的时间。本文介绍一次大语言模型请求怎样分成排队、预填充与首词元延迟，以及逐步解码与词元间隔；为什么预填充受计算限制而解码受访存限制；批大小如何用延迟换吞吐量；什么让尾部变长；MLPerf Inference 怎样规定延迟上限；以及预热、GPU 同步、样本量和闭环测试会怎样误导测量。", "kind": "concept", "level": "intermediate", "sources": ["reddi-mlperf-inference-2020-scoped-018", "agrawal-sarathi-serve-2024-scoped-018", "context-pagedattention-v1", "pytorch-cuda-semantics-2-4-scoped-018"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">等第一道菜，再等下一道</h2>
+
+推理延迟是训练好的模型回答一个请求所需的时间。对聊天机器人来说，用户能感到两部分：第一个字出现前的等待，以及后面的字出来的节奏。两者都取决于硬件、有多少其他请求在共用它，以及你测量得是否仔细。
+
+想象在餐厅吃饭。你坐下后要等第一道菜；这段等待包括在厨房排队的时间和做这道菜的时间。之后各道菜一道接一道上来，要紧的是两道菜之间隔多久。厨房可以同时多接几桌，但每桌两道菜之间可能要等得更久。
+
+大语言模型也是这样。它以词元为单位写作，词元是一个词或词的一部分。它先用一步读完整个提示（用户发来的文本），这叫**预填充**，并产生第一个输出词元。然后每步写一个词元，写完其余部分，这叫**解码**。等第一个词元的时间是<strong>首词元延迟（TTFT）</strong>。之后相邻词元之间的间隔是<strong>词元间隔（TBT）</strong>。[第2.2、2.4节][sarathi]
+
+本文解释每一部分花多少时间、为什么。接着说明批处理（在一步里同时服务多个请求）怎样用单个用户的速度换总吞吐量，即整台服务器每秒产生的词元数。还会说明为什么最慢的那些请求要紧。最后讲怎样测量才不会骗了自己。MLPerf Inference 这样的行业基准之所以存在，部分原因就是这些选择很容易出错。[第I节][mlperf]
+
+<h2 id="theory">延迟由什么组成</h2>
+
+本节把一个请求拆成几部分，为每一步的代价建立模型，再加上批处理和尾部，最后看一个基准怎样规定延迟上限。队列、百分位和 Little 定律见[模型服务](/zh/wiki/model-serving/)。
+
+### 一个请求的几个部分
+
+请求先在队列里等，直到服务器调度它。然后预填充处理提示，得到第一个词元。TTFT 从请求到达时算起，所以包括排队。系统过载时，调度延迟变长，TTFT 也随之变长。[第2.4节][sarathi]
+
+之后每一步解码增加一个词元。一个有 $n_{\text{out}}$ 个词元的流式回答因此要花：
+
+$$T=\mathrm{TTFT}+\left(n_{\text{out}}-1\right)\overline{\mathrm{TBT}}$$
+
+换句话说：总时间等于等第一个词元的时间，加上之后每个词元各一个平均间隔。这个平均间隔的一个常见名称是<strong>每输出词元时间（TPOT）</strong>，它就是 TBT 的均值。这里用到的来源都没有定义 TPOT，它们说的是 TBT。
+
+不同的汇总回答不同的问题。Sarathi-Serve 报告 TTFT 的中位数，因为每个请求只有一个 TTFT；报告 TBT 的第99百分位（p99），因为每个词元都给出一个 TBT。[第5节][sarathi] vLLM 和 Orca 用的是**归一化延迟**：每个请求的总延迟除以其输出长度，再对所有请求取平均。[第6.1节][paged]
+
+### 为什么预填充和解码的代价不同
+
+GPU 的一步有两个可能的瓶颈：做算术，以及从显存搬数据。一步的耗时大致等于两者中较慢的那个。[第3.1节][sarathi] [内存带宽](/zh/wiki/memory-bandwidth/)一文把这叫作屋顶线模型。
+
+设模型有 $P$ 个参数，每个参数占 $s$ 字节。它在回看 $C$ 个缓存词元的同时处理 $n$ 个新词元。一步耗时的一个简单估计是：
+
+$$t(n,C)=\max\left(\frac{2Pn}{F},\;\frac{sP+k\,(C+n)}{\beta}\right)$$
+
+换句话说：算术方面，每个词元每个参数大约2次运算，峰值速度为 $F$；访存方面，要搬全部权重加上缓存的键和值，带宽为 $\beta$。（这是我们的模型。每参数2次运算是常用的近似，并且忽略了注意力本身的算术。）
+
+缓存项需要 $k$，即每个词元存下的键和值的字节数：
+
+$$k=2\,L\,d\,s$$
+
+换句话说：$L$ 层中每层各有一个宽度为 $d$ 的键和一个值。对 OPT-13B，这是每个词元800 KB。[第3节][paged]
+
+预填充每步有很多词元，所以算术占主导，它**受计算限制**。解码每个请求只有一个词元，所以这一步主要在等权重，它**受访存限制**。生成阶段也无法跨步并行，单个请求的大部分延迟都花在这里。[第2.2节][paged] 两种代价相等的位置是：
+
+$$n^{\ast}=\frac{s\,F}{2\,\beta}$$
+
+换句话说：每步词元数低于 $n^\ast$ 时，多加词元几乎不花时间；高于它时，每多一个词元时间就增加。权重为2字节时 $n^\ast=F/\beta$。（这是我们的推导，忽略了缓存。）Sarathi-Serve 指出，在 A100 上这个点理论上约为200个词元。在张量并行度较高时，由于固定开销，他们实际观察到的是500到600个词元。[第3.1节][sarathi]
+
+### 批大小：吞吐量与每个用户的速度
+
+解码步受访存限制，所以在一步里多跑几个请求几乎不增加代价。在一块 A100 上运行 Mistral-7B 时，解码吞吐量大致随批大小成正比增长，而预填充吞吐量只用一个请求就几乎饱和。[第3.1节][sarathi]
+
+这种收益不是免费的。每多一个请求就多一份缓存读取，所以一步变长，每个用户的 TBT 都上升。每秒总词元数增加，但每个请求完成得更晚。显存设定了硬上限：所有运行中请求的 KV 缓存必须和权重一起放得下。[GPU 显存](/zh/wiki/gpu-memory/)一文做了这笔算术，[动态批处理](/zh/wiki/dynamic-batching/)介绍在延迟预算下合批。
+
+两个阶段混在一起也会造成延迟。如果服务器在一个运行中请求的两次解码之间插入一次很长的预填充，这个请求的 TBT 就会猛增。Sarathi-Serve 称之为**生成停顿**。[第3.2节][sarathi] 姊妹文章 `continuous-batching` 介绍调度器怎样限制它。
+
+### 尾部为什么长
+
+平均值掩盖了用户记得住的那些慢请求。有几个原因会拉长尾部。接近容量时队列急剧增长：在 vLLM 的实验中，延迟先随请求速率缓慢上升，一旦速率超过容量就急剧上升。[第6.2节][paged] 生成停顿给 TBT 带来尖峰。[第3.2节][sarathi] 罕见的慢事件，比如某台机器上的一次停顿，会全部落在尾部。[模型服务](/zh/wiki/model-serving/)中介绍的扇出效应还会把它们放大。
+
+因此，目标要指明一个百分位。Sarathi-Serve 把 p99 TBT 目标设为一次不受干扰的解码步耗时的5倍或25倍。对 Mistral-7B，这意味着0.1秒（严格）和0.5秒（宽松）。只有中位调度延迟保持在2秒以下，一个负载才算可持续。[第5.1节][sarathi]
+
+### 基准怎样规定延迟
+
+MLPerf Inference 在2019年以0.5版推出，在四种场景下测量系统。[第I节、第III-C节][mlperf]
+
+- <strong>单流。</strong>一次一个查询；上一个返回后才发下一个。指标是第90百分位延迟。
+- <strong>多流。</strong>每隔固定的50到100毫秒到达一个含多个样本的查询。系统忙时会跳过一个间隔，至多1%的查询可以造成跳过。指标是系统能支持多少路流。
+- <strong>服务器。</strong>单样本查询按泊松过程随机到达。指标是在延迟上限之内每秒能处理的查询数。
+- <strong>离线。</strong>所有样本在一个查询里一次到达。指标是每秒处理的样本数。
+
+在表III中，服务器场景的上限从轻量级视觉模型的10毫秒、重量级图像分类的15毫秒，一直到翻译的250毫秒；正文写的是15到250毫秒。视觉任务至多1%的查询可以超过上限，翻译至多3%。这些上限是对推理在用户总等待时间中可占份额的估计。[第III-C节、表III][mlperf]
+
+这些场景说明了延迟上限为何重要。每个系统在服务器场景下的吞吐量都低于离线场景，因为上限和随机到达让大批更难凑成。损失从约3%到50%不等，取决于系统和模型。[第VI-B、VII-B节][mlperf] 作者的结论是：不加延迟上限测得的吞吐量，对有延迟上限的服务几乎说明不了什么。他们的指标叫作**延迟约束下的吞吐量**。[第VI-B、IX节][mlperf]
+
+### 一个尾部需要多少样本
+
+p99 由最慢的1%请求决定，所以要很多请求才能定准。MLPerf 选择99%的置信度，误差幅度取尾部宽度的二十分之一，像民意调查那样确定运行的规模。[第III-D节][mlperf] 对尾部百分位 $p$ 和置信度 $c$：
+
+$$N=z_{(1-c)/2}^{2}\,\frac{p\,(1-p)}{\delta^{2}},\qquad \delta=\frac{1-p}{20}$$
+
+换句话说：报告的尾部越稀少，允许的误差越小，所需查询数增长得越陡。这里 $z$ 是标准正态分位数。由此得到 p90 需要23,886个查询，p99 需要262,742个。MLPerf 把这些数向上取到 $2^{13}$ 的倍数，所以 p99 需要270,336个查询。[第III-D节、表IV][mlperf]
+
+MLPerf 还有两条关于时间的规则。每次运行至少60秒，让电源管理和频率调节稳定下来。服务器场景运行五次，报告五个结果中最低的那个。[第III-D节][mlperf]
+
+### 测量陷阱
+
+<strong>预热。</strong>模型最初几次调用常因一次性原因而慢。在 PyTorch 中，有些 GPU 运算在第一次使用时才编译，可能要花几秒，每个进程一次。[Just-in-Time Compilation][torch] 内存分配器和各种缓存也在开始时逐渐填满。MLPerf 允许系统在第一个查询之前不计时地编译和预热缓存。[第IV-B节][mlperf]
+
+<strong>GPU 的异步执行。</strong>一个使用 GPU 的 PyTorch 调用只是把工作排进队列就返回。调用后立即读计时器，测到的是排队，而不是计算。准确计时需要 `torch.cuda.synchronize()` 或 CUDA 事件。[Asynchronous execution][torch] 同一份文档还介绍了 CUDA 图：对至少部分受 CPU 限制的负载，它能减少发起工作的 CPU 开销。[CUDA Graphs][torch]
+
+<strong>闭环负载。</strong>只有在上一个请求返回后才发下一个的测试，永远不会形成队列。它测到的是服务时间，而不是用户在随机到达下看到的延迟。这正是 MLPerf 单流场景与服务器场景的区别。[第III-C节][mlperf]
+
+<h2 id="implementation">用代码看一个延迟模型和四个陷阱</h2>
+
+程序分两部分。第1部分把步耗时模型用在一个假想的70亿参数模型和一台虚构的加速器上（300 TFLOP/s、2.0 TB/s、80 GB）。这些数是为教学选的整数，不是任何真实产品的参数。第2部分模拟计时数据来展示陷阱。所有计时都是合成的。
+
+```python
+from statistics import NormalDist
+import numpy as np
+
+# Part 1 is an analytic latency model; part 2 simulates timing pitfalls.
+# The model and the accelerator are hypothetical round numbers, not a product.
+
+P = 7e9              # parameters
+LAYERS, D = 32, 4096
+BYTES = 2            # fp16 weights and cache
+FLOPS = 300e12       # peak FLOP/s of the made-up accelerator
+BW = 2.0e12          # memory bandwidth, bytes/s
+MEM = 80e9           # device memory, bytes
+KV = 2 * LAYERS * D * BYTES  # bytes of keys and values per token
+
+
+def step_s(tokens, cached):
+    math_s = 2 * P * tokens / FLOPS
+    mem_s = (BYTES * P + KV * (cached + tokens)) / BW
+    return max(math_s, mem_s), math_s >= mem_s
+
+
+print("Part 1. Analytic model: 7B fp16, 300 TFLOP/s, 2.0 TB/s, 80 GB")
+print(f"  KV cache per token: {KV / 2**20:.2f} MiB; ridge at {FLOPS / BW:.0f} tokens per step")
+print("  prompt  prefill ms  bound")
+for n in (128, 512, 2048, 8192):
+    s, cb = step_s(n, 0)
+    print(f"  {n:6d} {1000 * s:10.1f}  {'compute' if cb else 'memory'}")
+print("  decode with 1024-token contexts")
+print("  batch  step ms  tokens/s  memory GB  request ms (512 prompt, 256 out)")
+for b in (1, 8, 32, 64, 128):
+    s, cb = step_s(b, b * 1024)
+    mem = BYTES * P + KV * b * (1024 + 1)
+    first, _ = step_s(512, 0)
+    fits = "" if mem <= MEM else "  does not fit"
+    print(f"  {b:5d} {1000 * s:8.2f} {b / s:9.0f} {mem / 1e9:10.1f} {1000 * (first + 255 * s):9.0f}{fits}")
+
+rng = np.random.default_rng(2026)
+
+
+def service(n):
+    base = 7.5 * rng.lognormal(0.0, 0.05, n)
+    pause = rng.random(n) < 0.02
+    return base + 40.0 * pause
+
+
+print("\nPart 2. Measurement pitfalls on simulated timings (ms)")
+calls = service(50)
+calls[0] += 900.0
+calls[1:5] += 20.0
+print(f"  warm-up: mean of all 50 calls {calls.mean():.2f}, after dropping 10 {calls[10:].mean():.2f},"
+      f" median of all {np.median(calls):.2f}")
+
+launch, device = 0.02, service(100)
+host = free = 0.0
+no_sync = []
+for d in device:
+    start = host
+    host += launch
+    free = max(free, start) + d
+    no_sync.append(host - start)
+print(f"  no synchronisation: per-call timer {np.mean(no_sync):.3f}; synchronise once at the end"
+      f" {free / 100:.2f} per call; true mean {device.mean():.2f}")
+
+truth = service(1_000_000)
+print("  tail of the true distribution: mean {:.2f}, p50 {:.2f}, p90 {:.2f}, p99 {:.2f}, p99.9 {:.2f}".format(
+    truth.mean(), *np.percentile(truth, [50, 90, 99, 99.9])))
+for n in (100, 1_000, 10_000, 100_000):
+    est = [np.percentile(service(n), 99) for _ in range(200)]
+    lo, hi = np.percentile(est, [5, 95])
+    print(f"  p99 from {n:6d} samples: 90% of 200 repeats fall in [{lo:.2f}, {hi:.2f}]")
+z = NormalDist().inv_cdf(0.005)
+for tail in (0.90, 0.95, 0.99):
+    margin = (1 - tail) / 20
+    need = z * z * tail * (1 - tail) / margin ** 2
+    print(f"  MLPerf query count for p{100 * tail:.0f} at 99% confidence: {need:,.0f}")
+
+svc = service(200_000)
+rate = 0.9 / svc.mean()
+arrive = np.cumsum(rng.exponential(1 / rate, svc.size))
+finish = np.empty_like(svc)
+t = 0.0
+for i, (a, s) in enumerate(zip(arrive, svc)):
+    t = max(t, a) + s
+    finish[i] = t
+open_lat = finish - arrive
+print(f"  closed loop (next query after the last returns): {1000 / svc.mean():.0f} q/s,"
+      f" p50 {np.percentile(svc, 50):.2f}, p99 {np.percentile(svc, 99):.2f}")
+print(f"  open loop (Poisson at 90% of that): {1000 * rate:.0f} q/s,"
+      f" p50 {np.percentile(open_lat, 50):.2f}, p99 {np.percentile(open_lat, 99):.2f}")
+```
+
+<strong>预填充。</strong>每个词元的键和值占0.50 MiB。脊点在每步150个词元。128词元的提示仍受访存限制（7.0毫秒）。从512词元起，预填充受计算限制，耗时与提示长度成正比增长，2048词元时达到95.6毫秒。即使队列为空，长提示也意味着长 TTFT。
+
+<strong>解码与批大小。</strong>上下文为1024个词元时，单个请求一步7.27毫秒，即每秒138个词元。批大小32时每步15.60毫秒，但每秒产生2052个词元。批大小64时每秒达到2645个词元，每步24.20毫秒。每个用户都要付出代价：在512词元提示之后生成256词元的回答，单独运行要1877毫秒，批大小32时要4001毫秒，批大小64时要6194毫秒。批大小128需要82.8 GB，超过了80 GB 的设备容量。
+
+<strong>预热。</strong>模拟中第一次调用多花900毫秒，接下来四次各多花20毫秒。全部50次调用的均值是28.79毫秒。去掉前10次得到8.62毫秒。中位数7.65毫秒几乎不受预热影响，这也是报告百分位的一个理由。
+
+<strong>同步。</strong>如果每次发起后立即读计时器，得到的是每次0.020毫秒，即把工作排进队列的开销。100次调用后同步一次，得到每次9.15毫秒，正是设备时间的真实均值。这样得到的均值是对的，但得不到百分位：要百分位，就必须每次调用都同步或用事件计时。
+
+<strong>样本量。</strong>在模拟的服务中，2%的调用遇到40毫秒的停顿，所以真实的 p99（47.50毫秒）落在停顿之中，而 p90 是8.04毫秒。用100个样本时，200次重复中估计的 p99 从8.42到47.89毫秒不等：有时根本没碰上停顿。用10,000个样本时，范围缩小到47.41–47.56毫秒。MLPerf 的公式与论文表IV完全一致。
+
+<strong>闭环与开环。</strong>上一个请求返回后才发下一个，得到每秒120个查询，p99 为47.50毫秒，就是服务时间本身。以这个速率的90%随机到达（每秒108个查询），p50 为43.09毫秒，p99 为272.86毫秒。闭环测试完全掩盖了队列。
+
+<h2 id="limitations">局限与取舍</h2>
+
+本节列出模型省略了什么，以及证据覆盖到哪里。
+
+<strong>屋顶线估计偏乐观。</strong>真实的内核达不到峰值算力或带宽，固定开销也会移动平衡点：理论上约200个词元，Sarathi-Serve 实际看到的是500到600个。[第3.1节][sarathi] 运算量也会误导。在 MLPerf 中，一个检测模型的运算量是另一个的175倍，实测却只慢50到60倍。[第VII-D节][mlperf]
+
+<strong>模型省略了很多。</strong>它不考虑注意力的算术、GPU 之间的通信、分词、网络时间和 CPU 发起开销。最后一项可能很重要；CUDA 图就是为减少它而设计的。[CUDA Graphs][torch]
+
+<strong>更低的延迟与更高的吞吐量相互拉扯。</strong>批处理提高每秒词元数，却让每个用户变慢；在 MLPerf 第一轮中，延迟上限让可达吞吐量下降了3%到50%。[第VII-B节][mlperf] 合适的工作点取决于目标，而不是峰值数字。
+
+<strong>百分位要谨慎使用。</strong>当罕见事件决定尾部时，几百个请求得出的 p99 只是噪声。不同的量适合不同的百分位：每个请求一个 TTFT，每个请求许多个 TBT。[第5节][sarathi]
+
+<strong>基准有其范围。</strong>这里的 MLPerf 事实来自它的第一版（v0.5），任务是视觉和翻译。它允许不计时的预处理并禁止缓存，这些选择与许多真实服务不同。[第III-A、IV-A节][mlperf] 本文没有阅读后续各轮。
+
+<strong>模拟只是玩具。</strong>加速器、模型、停顿和预热开销都是虚构的。它们展示的是机制，不是任何产品的速度。
+
+<h2 id="exercises">习题</h2>
+
+这些习题涵盖两个阶段、一道手算题、一个测量反例、一个设计选择和一个厂商说法。
+
+1. 哪个阶段决定 TTFT，哪个阶段决定长回答的其余部分？它们为什么对批处理的反应不同？
+
+   <strong>答案：</strong>排队加预填充决定 TTFT；解码步决定 TBT，对长回答来说也决定总时间的大部分。预填充每步已有很多词元，所以受计算限制，批处理增益很小。解码步每个请求只有一个词元，所以受访存限制，多加的请求几乎是搭便车，直到这一步变成计算受限或缓存读取占主导。
+
+2. 取一个130亿参数、fp16、40层、宽度5120的模型，用同一台加速器。每个词元的 KV 字节数是多少？1000词元的预填充要多久？批大小为1、缓存1000个词元时，一步解码要多久？一个200词元的回答要多久？MLPerf 的公式对 p97 给出多少个查询？
+
+   <strong>答案：</strong>$k=2\cdot40\cdot5120\cdot2=819{,}200$ 字节，约800 KB。预填充：算术 $2\cdot13\times10^9\cdot1000/(3\times10^{14})=86.7$ 毫秒，超过访存的约13.4毫秒，所以是86.7毫秒。解码：$(26\times10^9+819{,}200\cdot1001)/(2\times10^{12})=13.4$ 毫秒。回答：$86.7+199\cdot13.4\approx2755$ 毫秒。对 p97：$z^2=6.635$，$p(1-p)=0.0291$，$\delta=0.0015$，得约85,811，向上取到 $11\cdot2^{13}=90{,}112$，与论文中翻译任务的“90K”一致。
+
+3. 一个团队在测试机上一个接一个地发100个请求，报告 p99 为8.4毫秒。为什么生产环境的 p99 可能超过250毫秒？
+
+   <strong>答案：</strong>有两个错误。用100个样本时，模拟中 p99 的估计在8.42到47.89毫秒之间，因为罕见的慢事件可能出现也可能不出现。而且一个接一个的测试永远不会形成队列：在90%负载下随机到达，同样的服务给出 p99 272.86毫秒。MLPerf 的服务器场景采用随机到达，并要求27万个查询来确定 p99，正是出于这些原因。
+
+4. 第1部分的模型必须在最高吞吐量下让 TBT 低于20毫秒。你会选哪个批大小？
+
+   <strong>答案：</strong>批大小32：每步15.60毫秒，每秒2052个词元。批大小64时为24.20毫秒，超出目标。还要检查缓存放得下（这里是31.2 GB），以及插在解码步之间的预填充不会让输出流停顿；`continuous-batching` 中介绍的分块预填充解决的就是这个问题。
+
+5. 一个厂商报出某加速器的离线吞吐量。它对一个交互式服务说明了什么？
+
+   <strong>答案：</strong>单凭它说明不了多少。在 MLPerf 第一轮中，每个系统在服务器场景的延迟上限下的吞吐量都低于离线，降幅约3%到50%，取决于系统和模型。应当索要随机到达下的延迟约束吞吐量，并注明百分位和上限。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯推理延迟测量如何形成今天的样子，并指向相关文章。
+
+在 MLPerf 之前，推理基准往往只报告延迟或只报告吞吐量，模型和规则也没有共识。MLPerf Inference 由30多个组织共同制定；2019年10月的第一轮收到来自14个组织的600多个结果，其中595个通过审查。[第I节][mlperf] 它的关键一步，是把吞吐量与尾延迟上限和真实的到达模式配在一起。[第IX节][mlperf]
+
+大语言模型让延迟变成了二维的。2023年在 SOSP 上发表的 PagedAttention 沿用 Orca，用归一化延迟衡量系统。[第6.1节][paged] Sarathi-Serve 的 arXiv 第3版发布于2024年6月，它分别报告 TTFT 和 TBT，并把目标设在 TBT 的 p99 上。[第2.4、5节][sarathi]
+
+下一步：队列、百分位和扇出见[模型服务](/zh/wiki/model-serving/)；屋顶线见[内存带宽](/zh/wiki/memory-bandwidth/)；限制批大小的因素见 [GPU 显存](/zh/wiki/gpu-memory/)和 [KV 缓存](/zh/wiki/kv-cache/)；在延迟预算下合批见[动态批处理](/zh/wiki/dynamic-batching/)；降低每词元时间的两种办法见[推测解码](/zh/wiki/speculative-decoding/)和 [FlashAttention](/zh/wiki/flash-attention/)。姊妹文章 `continuous-batching` 介绍调度器怎样平衡 TTFT 和 TBT。
+
+[mlperf]: https://arxiv.org/pdf/1911.02549v2
+[sarathi]: https://arxiv.org/pdf/2403.02310v3
+[paged]: https://arxiv.org/pdf/2309.06180v1
+[torch]: https://github.com/pytorch/pytorch/blob/v2.4.0/docs/source/notes/cuda.rst

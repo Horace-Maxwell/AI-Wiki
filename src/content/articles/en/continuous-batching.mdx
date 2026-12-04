@@ -1,0 +1,351 @@
+---
+{"topic": "continuous-batching", "locale": "en", "title": "Continuous batching: scheduling LLM generation one step at a time", "description": "Continuous batching lets requests join and leave a running batch after every model step. Learn Orca's iteration-level scheduling and selective batching, how vLLM adds paged KV-cache blocks, first-come-first-served order and preemption by swapping or recomputation, why long prompts stall ongoing streams, and how chunked prefill with a token budget bounds every step.", "kind": "engineering", "level": "advanced", "sources": ["yu-orca-2022-scoped-017", "context-pagedattention-v1", "agrawal-sarathi-serve-2024-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). The research and the writing were done by one subagent, so facts.md claims were checked against the sources themselves. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1); output matched example.stdout.txt byte for byte, and the python block in both languages is byte-identical to example.py. Re-derived every display equation and the exercise 2 arithmetic by hand. Downloaded and re-read: the Orca OSDI 2022 PDF (sections 1 to 4.2, Algorithm 1, 6.1, 6.2 incl. the homogeneous trace, 7); PagedAttention arXiv v1 (section numbers confirmed from the PDF headings: 1, 2.3, 3, 4.1 to 4.6, 6.1, 6.2, 7.1 to 7.3, 8 Discussion, 9 Related Work, 10); Sarathi-Serve arXiv v3 (abstract, 1, 2.4, 2.5, 3.1, 3.2, 4.1 to 4.3, 5 metrics, 5.1, 5.2, 5.4.1, 5.4.2 Table 4, 6, acknowledgements), plus the USENIX OSDI '24 program page, which confirms the venue. Compared zh and en section by section; checked data.json IDs against the catalogue, reused source rows against src/data/sources.ts, aliases against src/data/aliases.json (no collision ignoring case; dynamic-batching does not own the iteration-level aliases), internal links against published articles, and ran the draft prose lint. The Gemini edit log for batch 018 has no entries, so no Gemini style edits were applied to these files before the check. Not checked: vLLM or Orca code, figure values beyond captions and text, anything in later vLLM versions.", "reviewRecord": "continuous-batching"}
+---
+<h2 id="intuition">A bus that never waits at the terminal</h2>
+
+Continuous batching is how large language model servers share one GPU among many conversations. After every step that produces one token per request, the server lets finished requests leave and new ones join. This keeps the GPU busy without making anyone wait for the slowest request in a group.
+
+Picture a city bus. An old-fashioned tour bus waits until all seats are sold, drives the whole route, and only lets anyone off at the end. A city bus stops at every corner. People get off when they arrive and new people get on. The bus runs full most of the time, and nobody waits for the whole route to finish.
+
+A language model writes its answer one token at a time. A token is a word or a piece of a word. Each token needs one full pass through the model. Answers differ in length, from a few tokens to thousands. With the tour-bus approach, short answers sit idle until the longest one is done, and new requests wait outside. [§1, §3][orca]
+
+The idea is easy to state but has three hard parts. Requests at different stages feed the model inputs of different shapes. Each request keeps a [KV cache](/en/wiki/kv-cache/), the stored keys and values of its earlier tokens, and this cache grows as it writes, so memory runs out. And a new request's long prompt, the text it sends in, can stall everyone else's stream. This article covers how Orca, vLLM and Sarathi-Serve dealt with each. [§3][orca] [§3][paged] [§1][sarathi]
+
+<h2 id="theory">How iteration-level schedulers work</h2>
+
+This section defines the two phases of a request, then follows the three systems in order. Batching under a delay budget, and a first look at this idea, are in [dynamic batching](/en/wiki/dynamic-batching/). Latency percentiles and queues are in [model serving](/en/wiki/model-serving/).
+
+### Two phases and one iteration
+
+Orca calls one run of all model layers an **iteration**. A request's first iteration reads the whole prompt at once and produces the first output token. Orca calls this the initiation phase; most systems call it **prefill**. Each later iteration takes the previous output token and produces the next one. Orca calls this the increment phase; most systems call it **decode**. [§2][orca]
+
+The two phases load the hardware very differently. Prefill handles hundreds or thousands of prompt tokens in parallel, so it is limited by arithmetic: it is compute-bound. Decode handles one token per request, so it mostly waits for weights to arrive from memory: it is memory-bound. [§1, §2.2][sarathi] The [memory bandwidth](/en/wiki/memory-bandwidth/) article explains this split.
+
+Batching therefore helps decode a lot and prefill very little. On Mistral-7B and one A100, decode throughput grew roughly in proportion to batch size, while prefill throughput was almost saturated by a single request. [§3.1][sarathi]
+
+### Orca: schedule iterations, not requests
+
+With **request-level scheduling**, the server hands the engine a batch and gets nothing back until every request in it is done. A request that finishes early cannot return. A request that arrives mid-batch must wait. The engine even keeps computing for finished requests. [§1, §3][orca]
+
+Orca's **iteration-level scheduling** repeats three steps. Pick a set of requests. Run one iteration on them. Collect one new token per request. A finished request returns at once, and a new request can start after the current iteration. [§3][orca] The industry now calls this continuous or in-flight batching; the papers read here call it iteration-level scheduling or fine-grained batching.
+
+### Selective batching
+
+There is a catch. Normal batching stacks requests into a tensor of shape $[B, L, H]$: batch size, tokens per request, hidden size. That works only if every request feeds the same number of tokens and attends over the same number of earlier positions. [§3][orca]
+
+An iteration-level batch breaks this in three ways. Two new requests may have prompts of different lengths. Two decoding requests may sit at different token positions, so their stored keys and values differ in length. Or one request is in prefill while another decodes. [§3][orca]
+
+Orca's answer is **selective batching**. Most layers, such as the linear layers, layer normalization, residual additions and activations, treat each token on its own. So Orca flattens every token of every request into one matrix of shape $[\sum L, H]$ and runs these layers on it. Only attention needs to know which token belongs to which request. Before attention, Orca splits the matrix by request; afterwards it merges the outputs back. In Orca's example a batch of four requests feeds 7 tokens, so the matrix has 7 rows. [§3][orca]
+
+Not batching attention costs little. Attention has no weights, so batching it would not save any weight reads. In Orca's microbenchmark its engine ran about as fast as FasterTransformer, or slightly slower, for exactly this reason. [§1, §6.1][orca]
+
+### Orca's limits: batch size and reserved memory
+
+Orca keeps a first-come-first-served order at the level of iterations: an earlier request has always run at least as many iterations as a later one. It also keeps a maximum batch size, because throughput gains shrink as batches grow while latency rises. [§4.2][orca]
+
+Memory adds a second limit. A request's keys and values cannot be freed until it finishes. If the scheduler admitted requests freely, it could reach a state where no request has room for its next token. Orca avoids this deadlock by reserving, when a request is first scheduled, enough KV slots for its maximum number of tokens. [§4.2][orca]
+
+On GPT-3 175B with a synthetic trace, Orca served 6.81 requests per second against 0.185 for FasterTransformer, at the same median latency of 190 ms per generated token. That is 36.9 times. The trace drew prompts of 32 to 512 tokens and outputs of 1 to 128 tokens, and never stopped early. [§6.2][orca]
+
+### vLLM: paged memory under the scheduler
+
+Iteration-level scheduling makes the batch flexible, but the number of requests that fit is still capped by KV-cache memory. [§3][paged] The cache is large. For a 13-billion-parameter OPT model, one token needs 800 KB: 2 (keys and values) × 5120 (hidden size) × 40 (layers) × 2 bytes. A 2048-token request can need 1.6 GB. [§3][paged]
+
+Earlier systems stored each request's cache in one contiguous chunk sized for the maximum length. That wastes memory three ways: slots reserved for tokens not yet written, slots never used because the answer was shorter, and gaps between chunks of different sizes. In vLLM's measurements only 20.4% to 38.2% of KV memory held real token states. [§1, §3][paged]
+
+Suppose each running request $i$ has a prompt of $p_i$ tokens and has generated $g_i$ tokens. It reserves $p_i+m$ slots, where $m$ is the output limit it asked for. The share of reserved memory doing useful work is then:
+
+$$u=\frac{\sum_i\left(p_i+g_i\right)}{\sum_i\left(p_i+m\right)}$$
+
+In words: early in a long answer most reserved slots sit empty, so $u$ is low exactly when memory is tight. (This formula is ours.)
+
+**PagedAttention** splits each request's cache into fixed-size blocks, like pages in an operating system. A block table maps a request's logical blocks to physical blocks anywhere in memory, and a new block is allocated only when the last one is full. [§4.1–4.3][paged] A request with $\ell_i$ cached tokens and block size $B$ wastes at most part of one block:
+
+$$w_i=B\left\lceil \frac{\ell_i}{B}\right\rceil-\ell_i\le B-1$$
+
+In words: the only empty slots are at the end of the last block. vLLM's default block size is 16; smaller blocks use the GPU less well, larger ones waste more. [§7.2][paged] The memory arithmetic is in [GPU memory](/en/wiki/gpu-memory/).
+
+In each iteration vLLM picks the requests to run and allocates the blocks they need. It then concatenates their input tokens into one sequence: whole prompts for requests in prefill, the latest token for requests in decode. [§4.3][paged]
+
+### Preemption: swapping or recomputing
+
+Output lengths are not known in advance, so a growing batch can run out of free blocks. vLLM then **preempts** requests. It serves first come, first served, so it keeps the oldest requests and preempts the newest. It evicts all of a request's blocks or none, because a request needs its whole cache to continue. [§4.5][paged]
+
+An evicted request comes back in one of two ways. With **swapping**, its blocks are copied to CPU memory and copied back later; while any request is swapped out, vLLM admits no new ones. With **recomputation**, the blocks are simply dropped. When the request returns, its prompt and the tokens it already wrote form a new prompt, which one parallel prefill processes. [§4.5][paged]
+
+Which is cheaper depends on block size. Small blocks mean many small CPU–GPU copies, so swapping slows down. Recomputation does not depend on block size, and its overhead was never above 20% of swapping's latency. For blocks of 16 to 64 tokens the two performed similarly end to end. [§7.3][paged]
+
+Paging let vLLM batch more requests. On ShareGPT-shaped traffic it sustained 1.7 to 2.7 times the request rate of an idealized Orca that knew output lengths in advance, at similar latency. Orca was not public, so these comparisons use vLLM's own re-implementations of it. [§6.1, §6.2][paged] vLLM's authors describe the two ideas as complementary: one interleaves requests, the other fits more of them into memory. [§9][paged]
+
+### Prefill stalls the streams
+
+Now look at a running batch from a user's point of view. Each user sees tokens arrive one by one, and the gap between them is the **time between tokens (TBT)**. The wait before the first token is the **time to first token (TTFT)**. [§2.4][sarathi] The sibling article `inference-latency` covers these measures in depth.
+
+Sarathi-Serve sorts schedulers into two families. **Decode-prioritizing** schedulers, like request-level batching, never interrupt running decodes, so TBT stays low, but batches drain and throughput suffers. **Prefill-prioritizing** schedulers, like Orca and vLLM, admit new prompts as soon as memory allows. Decode batches stay large, but every admitted prompt delays the running streams. [§1, §2.5][sarathi]
+
+A delay caused by prefills between two decodes of a request is a **generation stall**. As Sarathi-Serve describes the vLLM version it compared against, vLLM runs steps that are all prefill or all decode, so admitting prompts pauses every stream. Orca mixes prefills and decodes in one hybrid step, but a long prompt still makes that whole step slow. [§3.2][sarathi] Sarathi-Serve shows a vLLM stall lasting several seconds on Yi-34B. [§1][sarathi] Adding a full prefill to a decode batch raised TBT by up to 28.3 times in its measurements. [§4.2][sarathi]
+
+Changing the maximum batch size does not fix this. Under strict latency targets, vLLM's capacity was about the same with maximum batch sizes of 32, 64 and 128: stalls, not memory, set the limit. [§5.2][sarathi]
+
+### Chunked prefill and stall-free batching
+
+Sarathi-Serve's fix has two parts. **Chunked prefill** splits a long prompt into chunks of similar cost and processes one chunk per iteration. **Stall-free batching** builds each step in a fixed order. All running decodes go first, then the next chunk of a partly processed prompt, then new requests, until a **token budget** $\tau$ is used up. [§4.1, §4.2][sarathi] With $d$ decode tokens and prefill chunks $c_k$:
+
+$$d+\sum_k c_k\le\tau$$
+
+In words: every step processes at most $\tau$ tokens, so no step can grow long enough to stall the streams. The budget works because decode steps leave arithmetic idle: extra prefill tokens ride along almost free until the step turns compute-bound. [§3.1, §4.1][sarathi]
+
+Choosing $\tau$ is a trade-off. A small budget keeps TBT low but makes prefill less efficient. Each chunk's attention must also re-read the cache of all earlier chunks of the same prompt. The first of $N$ chunks is loaded $N-1$ times, the second $N-2$ times, and so on. [§4.3][sarathi] Summed over chunks:
+
+$$\sum_{j=1}^{N}(N-j)=\frac{N(N-1)}{2}$$
+
+In words: the extra cache reads grow with the square of the number of chunks. (The sum is ours; the paper states the pattern and finds attention stays compute-bound even for small chunks.) Hardware details matter too. Because of how GPUs tile matrix products, a 257-token chunk in some cases took 32% longer than a 256-token one. The authors pick the budget by profiling. [§4.3][sarathi]
+
+In practice the overhead was modest. On Yi-34B, 512-token chunks added at most about 25% to prefill time, and 2048-token chunks almost nothing. [§5.4.1][sarathi] Sarathi-Serve reports up to 2.6 times vLLM's serving capacity for Mistral-7B on one A100 and up to 3.7 times for Yi-34B on two A100s, under a P99 TBT target. [abstract, §5.1][sarathi] Its ablation shows why both parts are needed. Hybrid batches alone left P99 TBT at 0.68 s. Chunking alone pushed median TTFT to 1.04 s. Together they gave 0.14 s and 0.76 s. [Table 4][sarathi]
+
+<h2 id="implementation">Simulating four schedulers</h2>
+
+The program below simulates one LLM server token by token. No model runs. Each step's time comes from a made-up cost model that mimics a memory floor plus compute per token:
+
+$$t_{\text{step}}=\max\left(t_W,\;c\,n\right)+\kappa\,C$$
+
+In words: a step costs at least the time to read the weights ($t_W$ = 10 ms), more if its $n$ tokens need more compute ($c$ = 0.025 ms each), plus a little for each of the $C$ cached tokens attention reads ($\kappa$ = 0.0001 ms). The max form follows Sarathi-Serve's $T=\max(T_{\text{math}},T_{\text{mem}})$; the constants are invented. [§3.1][sarathi]
+
+The KV cache holds 16,384 tokens. Prompts are mostly short (32 to 512 tokens), but one in five is a long document (1024 to 3072). Outputs are 8 to 256 tokens, while clients ask for up to 512. The four policies are request-level `static` batching, Orca-style `reserve`, vLLM-style `paged`, and Sarathi-style `chunked` with a 512-token budget.
+
+```python
+import numpy as np
+
+# Synthetic token-level simulation of one LLM server, written for teaching.
+# No model runs: every step time comes from the made-up cost model below.
+
+T_W = 10.0        # ms to read the weights once; the floor of every step
+C_TOK = 0.025     # ms of compute per token processed in a step
+C_KV = 0.0001     # ms per cached token that attention reads
+CAPACITY = 16384  # KV-cache slots (one slot = one token)
+BLOCK = 16        # tokens per block for the paged policies
+MAX_NEW = 512     # output limit each client asks for; real outputs are shorter
+
+
+def step_ms(n_tokens, cached):
+    return max(T_W, C_TOK * n_tokens) + C_KV * cached
+
+
+def make_requests(n, rate, seed):
+    rng = np.random.default_rng(seed)
+    arrive = np.cumsum(rng.exponential(1000.0 / rate, n))
+    long_doc = rng.random(n) < 0.2
+    prompt = np.where(long_doc, rng.integers(1024, 3073, n), rng.integers(32, 513, n))
+    out = rng.integers(8, 257, n)
+    return arrive, prompt, out
+
+
+def blocks(tokens):
+    return -(-tokens // BLOCK)
+
+
+def run_static(arrive, prompt, out, max_batch=16):
+    # Request-level batching: the batch is fixed until its longest request ends.
+    n = len(arrive)
+    times = [[] for _ in range(n)]
+    t, i, acc = 0.0, 0, np.zeros(4)
+    while i < n:
+        t = max(t, arrive[i])
+        batch = []
+        while i < n and arrive[i] <= t and len(batch) < max_batch:
+            longest = max([prompt[j] for j in batch] + [prompt[i]])
+            if (len(batch) + 1) * (longest + MAX_NEW) > CAPACITY:
+                break
+            batch.append(i)
+            i += 1
+        b, L = len(batch), max(prompt[j] for j in batch)
+        G = max(out[j] for j in batch)
+        for k in range(G):
+            dt = step_ms(b * L, 0) if k == 0 else step_ms(b, b * (L + k))
+            t += dt
+            real = sum(prompt[j] + min(k, out[j]) for j in batch)
+            acc += dt * np.array([real, b * (L + MAX_NEW), b, 1])
+            for j in batch:
+                if k < out[j]:
+                    times[j].append(t)
+    return times, acc, 0
+
+
+def run_iteration(arrive, prompt, out, mode, max_running=64, budget=512):
+    # Iteration-level scheduling. mode: "reserve" (Orca-style slots for
+    # prompt + MAX_NEW), "paged" (vLLM-style blocks, prefill first, preempt by
+    # recomputation), "chunked" (paged + token budget per step, decodes first).
+    n = len(arrive)
+    times = [[] for _ in range(n)]
+    gen = np.zeros(n, int)
+    cache = np.zeros(n, int)
+    need = prompt.copy()
+    done = np.zeros(n, int)
+    waiting, running = [], []
+    t, nxt, preempted, reserved = 0.0, 0, 0, 0
+    acc = np.zeros(4)
+    total_blocks = CAPACITY // BLOCK
+    while nxt < n or waiting or running:
+        while nxt < n and arrive[nxt] <= t:
+            waiting.append(nxt)
+            nxt += 1
+        waiting.sort()
+        if not waiting and not running:
+            t = arrive[nxt]
+            continue
+        used = sum(blocks(cache[j]) for j in running)
+        fed = {}
+        if mode == "reserve":
+            for j in running:
+                fed[j] = 1
+            while waiting and len(running) < max_running:
+                j = waiting[0]
+                if reserved + prompt[j] + MAX_NEW > CAPACITY:
+                    break
+                reserved += prompt[j] + MAX_NEW
+                running.append(waiting.pop(0))
+                fed[j] = prompt[j]
+        else:
+            decoding = [j for j in running if done[j] == need[j]]
+            admit_now = mode == "paged" and waiting and len(running) < max_running \
+                and used + blocks(need[waiting[0]]) <= total_blocks
+            if not admit_now:
+                while used + sum(1 for j in decoding if cache[j] % BLOCK == 0) > total_blocks:
+                    victim = max(running)
+                    running.remove(victim)
+                    used -= blocks(cache[victim])
+                    if victim in decoding:
+                        decoding.remove(victim)
+                    cache[victim], done[victim] = 0, 0
+                    need[victim] = prompt[victim] + gen[victim]
+                    waiting.append(victim)
+                    waiting.sort()
+                    preempted += 1
+                for j in decoding:
+                    fed[j] = 1
+                    used += cache[j] % BLOCK == 0
+            room = budget - len(fed) if mode == "chunked" else 10**9
+            partial = [j for j in running if done[j] < need[j]] if mode == "chunked" else []
+            queue = partial + list(waiting)
+            for j in queue:
+                if room <= 0 or (j in waiting and len(running) >= max_running):
+                    break
+                if mode == "paged" and not admit_now:
+                    break
+                chunk = min(need[j] - done[j], room)
+                extra = blocks(cache[j] + chunk) - blocks(cache[j])
+                if used + extra > total_blocks:
+                    break
+                used += extra
+                if j in waiting:
+                    waiting.remove(j)
+                    running.append(j)
+                fed[j] = chunk
+                room -= chunk
+        cached = sum(cache[j] for j in running)
+        dt = step_ms(sum(fed.values()), cached)
+        t += dt
+        for j, k in fed.items():
+            cache[j] += k
+            if mode != "reserve" and done[j] < need[j]:
+                done[j] += k
+            if mode == "reserve" or done[j] == need[j]:
+                gen[j] += 1
+                times[j].append(t)
+        committed = reserved if mode == "reserve" else BLOCK * sum(blocks(cache[j]) for j in running)
+        acc += dt * np.array([sum(cache[j] for j in running), committed, len(running), 1])
+        for j in [j for j in running if gen[j] == out[j]]:
+            running.remove(j)
+            if mode == "reserve":
+                reserved -= prompt[j] + MAX_NEW
+    return times, acc, preempted
+
+
+def report(name, arrive, out, result):
+    times, acc, preempted = result
+    assert all(len(ts) == o for ts, o in zip(times, out))
+    first = np.array([ts[0] for ts in times]) - arrive
+    gaps = np.concatenate([np.diff(ts) for ts in times])
+    span = max(ts[-1] for ts in times) - arrive[0]
+    print(f"  {name:8s} {1000 * len(times) / span:6.2f} {1000 * out.sum() / span:6.0f}"
+          f" {np.percentile(first, 50) / 1000:6.2f} {np.percentile(first, 99) / 1000:6.2f}"
+          f" {np.percentile(gaps, 50):6.1f} {np.percentile(gaps, 99):6.1f} {gaps.max():6.0f}"
+          f" {acc[2] / acc[3]:6.1f} {100 * acc[0] / acc[1]:5.0f}% {preempted:5d}")
+
+
+print("Synthetic LLM server: step = max(10 ms, 0.025 ms x tokens) + 0.0001 ms x cached tokens")
+print(f"KV cache {CAPACITY} token slots; 20% of prompts are 1024-3072 tokens, the rest 32-512;")
+print("outputs 8-256 tokens; clients ask for up to 512. 600 requests, Poisson arrivals.")
+for rate in (2.0, 8.0):
+    arrive, prompt, out = make_requests(600, rate, seed=18)
+    print(f"\nArrival rate {rate:.0f} req/s")
+    print("  policy    req/s  tok/s  TTFT50 TTFT99  TBT50  TBT99 TBTmax  batch  KVuse  preempt")
+    print("                           (s)    (s)    (ms)   (ms)   (ms)          real/held")
+    report("static", arrive, out, run_static(arrive, prompt, out))
+    for mode in ("reserve", "paged", "chunked"):
+        report(mode, arrive, out, run_iteration(arrive, prompt, out, mode))
+```
+
+<strong>Request-level batching queues.</strong> At 2 requests per second every policy keeps up. Yet `static` has a median TTFT of 6.00 s and a p99 of 15.49 s, while the others have 0.02 s and about 0.08 s. New requests wait for the whole running batch. At 8 requests per second `static` manages only 2.23 requests per second and its queue grows without limit (median TTFT 94.95 s). At that rate its TBT is the lowest of all (p99 11.4 ms), the decode-prioritizing pattern Sarathi-Serve describes.
+
+<strong>Reservation wastes memory.</strong> `static` reserves the longest prompt plus 512 for every request, and only 32% of held slots contain real tokens. Orca-style `reserve` holds prompt plus 512 per request and reaches 63%. Paged policies reach 99%, because only the tail of each last block is empty. At 8 requests per second this decides who keeps up. `reserve` serves 7.63 requests per second with a median TTFT of 1.94 s. `paged` and `chunked` serve 8.12 with 0.02 s.
+
+<strong>Prefill stalls show up in the tail of TBT.</strong> The median gap between tokens is about 10–11 ms for every iteration-level policy. The tail is not. At 8 requests per second, `paged` has a p99 TBT of 73.3 ms and a worst gap of 450 ms; `chunked` has 14.3 ms and 118 ms. `reserve` peaks at 77 ms at 2 requests per second, about the cost of one 3072-token prefill (3072 × 0.025 ms) inside a hybrid step.
+
+<strong>Preemption costs a stall too.</strong> `paged` preempted 24 times and `chunked` 11 times at 8 requests per second. In `chunked` a step holds at most 512 tokens, so by the cost model no step takes longer than about 14.4 ms (12.8 ms plus at most 1.6 ms for a full cache). Every running decode gets a token in every step. A 118 ms gap must therefore span several steps without a token for that request, and in this program that happens only to a request that was preempted and waits to be recomputed. Bounding the step does not bound the wait after an eviction.
+
+<h2 id="limitations">Limits and trade-offs</h2>
+
+This section lists what each design gives up, what the evidence covers, and what the toy leaves out.
+
+<strong>Throughput against stream smoothness.</strong> Prefill-prioritizing schedulers maximize decode batch size at the cost of TBT spikes; decode-prioritizing ones do the reverse. [§1, §3.2][sarathi] Chunked prefill narrows the gap but makes prefill somewhat slower, so TTFT can rise. [§5.4.2][sarathi]
+
+<strong>The budget has no universal value.</strong> It depends on the TBT target, the parallelism setup and the hardware, including tile sizes. Sarathi-Serve used 512 for strict targets and 2048 for relaxed ones, and found the right value by profiling. [§4.3, §5.1][sarathi]
+
+<strong>Preemption is a stall of its own.</strong> Evicted requests wait for swapping or recomputation. With swapping, vLLM stops admitting new requests until the swapped ones finish. [§4.5][paged] The toy run shows the same effect.
+
+<strong>Paging has a kernel cost.</strong> Reading the cache through a block table made vLLM's attention kernel 20–26% slower than FasterTransformer's in its microbenchmark, though attention is only part of each step. [§7.1][paged] Paging also helps only where memory limits the batch; for compute-bound non-LLM models it can make things worse. [§8][paged]
+
+<strong>Separating the phases is another route.</strong> Some systems run prefill and decode on different replicas, which removes interference. They must then move each request's KV cache between machines, and prefill machines hold no cache. Sarathi-Serve did not compare against them in numbers. [§6][sarathi]
+
+<strong>The numbers are specific.</strong> Orca's 36.9 times is one latency point on a synthetic trace with no early stopping. vLLM's gains are against its own re-implementations of Orca. Sarathi-Serve's gains are "up to" values under latency targets set relative to each model's decode time. [§6.2][orca] [§6.1][paged] [§5.1][sarathi] The vLLM behavior described above is that of the versions these papers tested.
+
+<strong>The simulation is a toy.</strong> One device, invented costs, no attention arithmetic, no swapping, a simplified reservation rule and one random seed. It shows mechanisms, not the performance of any real server.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover selective batching, a hand calculation, a boundary case, a design choice and a claim to evaluate.
+
+1. Why does selective batching split the batch only around attention?
+
+   <strong>Answer:</strong> The other layers act on each token separately, so tokens from all requests can be stacked into one $[\sum L, H]$ matrix and share one read of the weights. Attention must mix only tokens of the same request and reads that request's own keys and values, whose length differs between requests. Attention has no weights, so batching it would save no weight reads.
+
+2. Use the toy cost model. Forty requests are decoding with 30,000 cached tokens when a 2048-token prompt arrives. How long is the step if the whole prompt joins it? How long with a 512-token budget, and how many steps does the prompt then need? Separately, how many slots does a 1000-token sequence hold with blocks of 16? And what is $u$ for one request with prompt 400, 100 tokens generated and an output limit of 512?
+
+   <strong>Answer:</strong> Whole prompt: $n=2088$, so $\max(10, 52.2)+3.0=55.2$ ms. Budget: 40 decode tokens leave a 472-token chunk, $n=512$, so $\max(10,12.8)+3.0=15.8$ ms, and the prompt needs $\lceil 2048/472\rceil=5$ steps (the cache term grows slightly in later steps). Paging: 63 blocks, 1008 slots, 8 wasted. Reservation: $u=500/912\approx55\%$.
+
+3. When does iteration-level scheduling bring little?
+
+   <strong>Answer:</strong> When requests have identical lengths and arrive together, nothing finishes early and nobody arrives mid-batch. In Orca's homogeneous-trace test FasterTransformer then improved with batch size, though Orca still won except at maximum batch size 1. [§6.2][orca] At very light load there is little to interleave: at 2 requests per second all iteration-level policies in the example have the same throughput. And when memory is the limit, scheduling alone does not help, as `reserve` shows at 8 requests per second.
+
+4. A chat service puts long retrieved documents into prompts and promises a P99 TBT under 100 ms. Which scheduler would you choose?
+
+   <strong>Answer:</strong> A prefill-prioritizing scheduler would stall streams whenever a long prompt is admitted; in the example `paged` reached a 450 ms gap, and Sarathi-Serve shows multi-second stalls in vLLM. Chunked prefill with a small budget, such as 512, bounds each step at the price of some prefill overhead and higher TTFT. If fast links between machines exist, separate prefill and decode replicas are an alternative, at the cost of moving KV caches.
+
+5. A blog post says "vLLM is 2–4 times faster than Orca." What would you check before repeating it?
+
+   <strong>Answer:</strong> Orca was not public, so vLLM's authors re-implemented it in three variants: one that knows output lengths, one that over-reserves up to twice, and one that reserves the maximum. The metric is request rate at similar normalized latency (latency divided by output length) on synthetic traces shaped like ShareGPT and Alpaca. Gains were larger for long sequences and smaller when memory was ample. [§6.1, §6.2][paged]
+
+<h2 id="research">History and further reading</h2>
+
+This section traces where step-level scheduling came from and points to related articles.
+
+The idea predates Transformers. BatchMaker batched recurrent networks cell by cell, so requests could join and leave a running batch. It did not carry over to Transformers, because each token position attends over a different set of keys and values, which makes nearly every cell distinct. [§7][orca] Orca, presented at OSDI 2022, made iteration-level scheduling work for Transformers through selective batching. [abstract, §8][orca]
+
+vLLM's PagedAttention, presented at SOSP 2023, took the memory side, borrowing virtual memory and paging from operating systems. [abstract, §1][paged] Sarathi-Serve, whose arXiv version 3 dates from June 2024, framed the remaining throughput–latency trade-off as prefill against decode and bounded it with chunked prefill. [§1, §7][sarathi]
+
+Next steps: [model serving](/en/wiki/model-serving/) for queues and percentiles, [dynamic batching](/en/wiki/dynamic-batching/) for request-level batching, the [KV cache](/en/wiki/kv-cache/) and [GPU memory](/en/wiki/gpu-memory/) for what fills the device, [memory bandwidth](/en/wiki/memory-bandwidth/) for why decode is slow, and [speculative decoding](/en/wiki/speculative-decoding/) for another way to cut per-token latency. For multi-GPU serving see [pipeline parallelism](/en/wiki/pipeline-parallelism/). The sibling article `inference-latency` covers TTFT, TBT and measurement.
+
+[orca]: https://www.usenix.org/system/files/osdi22-yu.pdf
+[paged]: https://arxiv.org/pdf/2309.06180v1
+[sarathi]: https://arxiv.org/pdf/2403.02310v3

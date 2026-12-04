@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "inference-latency": ["model-serving", "memory-bandwidth"],
+  "continuous-batching": ["model-serving", "kv-cache", "memory-bandwidth"],
   "post-training-quantization": ["quantization", "matrix-multiplication", "transformer"],
   "quantization": ["floating-point", "matrix-multiplication"],
   "dynamic-batching": ["kv-cache", "memory-bandwidth"],
@@ -912,6 +914,15 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["inference-latency", "gpu-memory"],
+  ["inference-latency", "kv-cache"],
+  ["inference-latency", "speculative-decoding"],
+  ["inference-latency", "batch-inference"],
+  ["continuous-batching", "gpu-memory"],
+  ["continuous-batching", "inference-latency"],
+  ["continuous-batching", "autoregressive-models"],
+  ["continuous-batching", "speculative-decoding"],
+  ["continuous-batching", "pipeline-parallelism"],
   ["post-training-quantization", "quantization-aware-training"],
   ["post-training-quantization", "qlora"],
   ["post-training-quantization", "gpu-memory"],

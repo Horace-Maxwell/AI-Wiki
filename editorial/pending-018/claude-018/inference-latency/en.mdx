@@ -1,0 +1,259 @@
+---
+{"topic": "inference-latency", "locale": "en", "title": "Inference latency: where the time goes, from the first token to the tail", "description": "Inference latency is the time a model takes to answer. Learn how an LLM request splits into queueing, prefill and time to first token, and decode steps with the time between tokens; why prefill is compute-bound and decode memory-bound; how batch size trades latency for throughput; what makes tails long; how MLPerf Inference states latency limits; and how warm-up, GPU synchronization, sample size and closed-loop testing can fool a measurement.", "kind": "concept", "level": "intermediate", "sources": ["reddi-mlperf-inference-2020-scoped-018", "agrawal-sarathi-serve-2024-scoped-018", "context-pagedattention-v1", "pytorch-cuda-semantics-2-4-scoped-018"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Waiting for the first course, then for the next</h2>
+
+Inference latency is how long a trained model takes to answer a request. For a chatbot it has two parts that users feel: the wait before the first word appears, and the pace at which the rest follows. Both depend on the hardware, on how many other requests share it, and on how carefully you measure.
+
+Think of a restaurant meal. You sit down and wait for the first course; that wait includes the queue in the kitchen and the time to cook the dish. Then the next courses arrive one by one, and what matters is the gap between them. A kitchen can serve more tables at once, but each table may then wait longer between courses.
+
+A large language model works the same way. It writes in tokens, which are words or pieces of words. It first reads the whole prompt, the text the user sent, in one step called **prefill**, and produces the first output token. Then it writes the rest one token per step, called **decode**. The wait for the first token is the **time to first token (TTFT)**. The gap between later tokens is the **time between tokens (TBT)**. [§2.2, §2.4][sarathi]
+
+This article explains what each part costs and why. It shows how batching, serving several requests in one step, trades one user's speed for total throughput, the tokens the whole server produces per second. It also shows why the slowest requests matter. It ends with how to measure all this without fooling yourself. Industry benchmarks such as MLPerf Inference exist partly because these choices are easy to get wrong. [§I][mlperf]
+
+<h2 id="theory">What latency is made of</h2>
+
+This section breaks a request into parts, models the cost of each step, adds batching and the tail, and then looks at how a benchmark states latency limits. Queues, percentiles and Little's law are covered in [model serving](/en/wiki/model-serving/).
+
+### The parts of one request
+
+A request first waits in a queue until the server schedules it. Then prefill processes the prompt and yields the first token. TTFT is measured from the request's arrival, so it includes the queue. When the system is overloaded, scheduling delay grows and TTFT grows with it. [§2.4][sarathi]
+
+After that, each decode step adds one token. A streamed answer with $n_{\text{out}}$ tokens therefore takes:
+
+$$T=\mathrm{TTFT}+\left(n_{\text{out}}-1\right)\overline{\mathrm{TBT}}$$
+
+In words: total time is the wait for the first token plus one average gap for every later token. A common name for that average gap is **time per output token (TPOT)**, which is simply the mean TBT. None of the sources used here defines TPOT; they speak of TBT.
+
+Different summaries answer different questions. Sarathi-Serve reports the median TTFT, because each request gives one TTFT, and the 99th percentile (p99) of TBT, because every token gives a TBT. [§5][sarathi] vLLM and Orca use **normalized latency**: each request's total latency divided by its output length, averaged over requests. [§6.1][paged]
+
+### Why prefill and decode cost different things
+
+A GPU step has two possible bottlenecks: doing the arithmetic, and moving data from memory. A step takes roughly as long as the slower of the two. [§3.1][sarathi] The [memory bandwidth](/en/wiki/memory-bandwidth/) article calls this the roofline model.
+
+Take a model with $P$ parameters stored in $s$ bytes each. It processes $n$ new tokens while attending over $C$ cached ones. A simple estimate of the step time is:
+
+$$t(n,C)=\max\left(\frac{2Pn}{F},\;\frac{sP+k\,(C+n)}{\beta}\right)$$
+
+In words: the arithmetic costs about 2 operations per parameter per token at peak speed $F$, while memory traffic is all the weights plus the cached keys and values, at bandwidth $\beta$. (This is our model. The 2-per-parameter count is a standard approximation, and it ignores attention's own arithmetic.)
+
+The cache term needs $k$, the bytes of keys and values stored per token:
+
+$$k=2\,L\,d\,s$$
+
+In words: one key and one value of width $d$ in each of $L$ layers. For OPT-13B this gives 800 KB per token. [§3][paged]
+
+Prefill has many tokens per step, so arithmetic dominates: it is **compute-bound**. Decode has one token per request, so the step mostly waits for weights: it is **memory-bound**. The generation phase also cannot be parallelized across steps, and it accounts for most of a single request's latency. [§2.2][paged] The two costs are equal when:
+
+$$n^{\ast}=\frac{s\,F}{2\,\beta}$$
+
+In words: below $n^\ast$ tokens per step, adding tokens is almost free; above it, time grows with every token. With 2-byte weights $n^\ast=F/\beta$. (Our derivation, ignoring the cache.) Sarathi-Serve notes that on A100s this point is about 200 tokens in theory. With higher tensor parallelism they observed 500 to 600 tokens instead, because of fixed overheads. [§3.1][sarathi]
+
+### Batch size: throughput against each user's speed
+
+Because a decode step is memory-bound, running several requests in one step costs little extra. On Mistral-7B and one A100, decode throughput grew roughly in proportion to batch size, while prefill throughput was nearly saturated by a single request. [§3.1][sarathi]
+
+The gain is not free. Each extra request adds its cache reads, so the step gets longer and every user's TBT rises. Total tokens per second climbs, but each request finishes later. Memory sets a hard ceiling: the KV cache of all running requests must fit next to the weights. The [GPU memory](/en/wiki/gpu-memory/) article does this arithmetic, and [dynamic batching](/en/wiki/dynamic-batching/) covers batching under a delay budget.
+
+Mixing phases creates its own delay. If the server runs a long prefill between two decode steps of a running request, that request's TBT jumps. Sarathi-Serve calls this a **generation stall**. [§3.2][sarathi] The sibling article `continuous-batching` explains how schedulers limit it.
+
+### Why the tail is long
+
+The average hides the slow requests that users remember. Several causes lengthen the tail. Queues grow sharply near capacity: in vLLM's experiments latency rose slowly with request rate and then exploded once the rate passed capacity. [§6.2][paged] Generation stalls add spikes to TBT. [§3.2][sarathi] Rare slow events, such as a pause on one machine, land entirely in the tail. And the fan-out effect described in [model serving](/en/wiki/model-serving/) multiplies them.
+
+Targets therefore name a percentile. Sarathi-Serve set its p99 TBT targets at 5 or 25 times the time of an undisturbed decode step. For Mistral-7B that meant 0.1 s (strict) and 0.5 s (relaxed). A load counted as sustainable only if the median scheduling delay stayed under 2 s. [§5.1][sarathi]
+
+### How a benchmark states latency
+
+MLPerf Inference, released as version 0.5 in 2019, measures systems under four scenarios. [§I, §III-C][mlperf]
+
+- <strong>Single-stream.</strong> One query at a time; the next is sent only when the last returns. The metric is the 90th-percentile latency.
+- <strong>Multistream.</strong> A query of several samples arrives at a fixed interval of 50 to 100 ms. A busy system skips an interval, and at most 1% of queries may cause a skip. The metric is how many streams the system supports.
+- <strong>Server.</strong> Single-sample queries arrive at random, following a Poisson process. The metric is queries per second while staying within a latency bound.
+- <strong>Offline.</strong> All samples arrive at once in one query. The metric is samples per second.
+
+In Table III the server bounds ran from 10 ms for the light vision models and 15 ms for heavy image classification up to 250 ms for translation; the text gives 15 to 250 ms. At most 1% of queries could exceed the bound for vision tasks, and 3% for translation. The bounds were estimates of the share of a user's total wait that inference could take. [§III-C, Table III][mlperf]
+
+The scenarios showed why latency limits matter. Every system delivered less throughput in the server scenario than offline, because the bound and random arrivals make large batches harder to form. Losses ranged from about 3% to 50%, depending on the system and model. [§VI-B, §VII-B][mlperf] The authors conclude that throughput measured without a latency limit says little about a latency-limited service. They call their measure **latency-bounded throughput**. [§VI-B, §IX][mlperf]
+
+### How many samples a tail needs
+
+A p99 is set by the slowest 1% of requests, so it needs many requests to pin down. MLPerf chose a 99% confidence level and an error margin of one-twentieth of the tail's width. It sizes the run like an opinion poll. [§III-D][mlperf] For tail percentile $p$ and confidence $c$:
+
+$$N=z_{(1-c)/2}^{2}\,\frac{p\,(1-p)}{\delta^{2}},\qquad \delta=\frac{1-p}{20}$$
+
+In words: the rarer the tail you report, the smaller the allowed error, and the number of queries grows steeply. Here $z$ is the standard normal quantile. This gives 23,886 queries for a p90 and 262,742 for a p99. MLPerf rounds these up to multiples of $2^{13}$, so a p99 needs 270,336 queries. [§III-D, Table IV][mlperf]
+
+MLPerf adds two rules about time. Every run lasts at least 60 seconds, so that power management and clock scaling settle. The server scenario runs five times and reports the lowest of the five results. [§III-D][mlperf]
+
+### Measurement traps
+
+<strong>Warm-up.</strong> The first calls of a model are often slow for one-off reasons. In PyTorch, some GPU operations are compiled on first use, which can take up to a few seconds, once per process. [Just-in-Time Compilation][torch] Memory allocators and caches also fill up at the start. MLPerf lets systems compile and warm caches, untimed, before the first query. [§IV-B][mlperf]
+
+<strong>Asynchronous GPUs.</strong> A PyTorch call that uses the GPU only queues the work and returns. A timer read right after the call measures the queuing, not the computation. Accurate timing needs `torch.cuda.synchronize()` or CUDA events. [Asynchronous execution][torch] The same docs describe CUDA graphs, which cut the CPU cost of launching work for workloads that are at least partly limited by the CPU. [CUDA Graphs][torch]
+
+<strong>Closed-loop load.</strong> A test that sends the next request only after the last one returns never builds a queue. It measures service time, not the latency users see under random arrivals. That is the difference between MLPerf's single-stream and server scenarios. [§III-C][mlperf]
+
+<h2 id="implementation">A latency model and four traps, in code</h2>
+
+The program has two parts. Part 1 applies the step-time model to a hypothetical 7-billion-parameter model on a made-up accelerator (300 TFLOP/s, 2.0 TB/s, 80 GB). The numbers are round values chosen for teaching, not those of a real product. Part 2 simulates timing data to show the traps. All timings are synthetic.
+
+```python
+from statistics import NormalDist
+import numpy as np
+
+# Part 1 is an analytic latency model; part 2 simulates timing pitfalls.
+# The model and the accelerator are hypothetical round numbers, not a product.
+
+P = 7e9              # parameters
+LAYERS, D = 32, 4096
+BYTES = 2            # fp16 weights and cache
+FLOPS = 300e12       # peak FLOP/s of the made-up accelerator
+BW = 2.0e12          # memory bandwidth, bytes/s
+MEM = 80e9           # device memory, bytes
+KV = 2 * LAYERS * D * BYTES  # bytes of keys and values per token
+
+
+def step_s(tokens, cached):
+    math_s = 2 * P * tokens / FLOPS
+    mem_s = (BYTES * P + KV * (cached + tokens)) / BW
+    return max(math_s, mem_s), math_s >= mem_s
+
+
+print("Part 1. Analytic model: 7B fp16, 300 TFLOP/s, 2.0 TB/s, 80 GB")
+print(f"  KV cache per token: {KV / 2**20:.2f} MiB; ridge at {FLOPS / BW:.0f} tokens per step")
+print("  prompt  prefill ms  bound")
+for n in (128, 512, 2048, 8192):
+    s, cb = step_s(n, 0)
+    print(f"  {n:6d} {1000 * s:10.1f}  {'compute' if cb else 'memory'}")
+print("  decode with 1024-token contexts")
+print("  batch  step ms  tokens/s  memory GB  request ms (512 prompt, 256 out)")
+for b in (1, 8, 32, 64, 128):
+    s, cb = step_s(b, b * 1024)
+    mem = BYTES * P + KV * b * (1024 + 1)
+    first, _ = step_s(512, 0)
+    fits = "" if mem <= MEM else "  does not fit"
+    print(f"  {b:5d} {1000 * s:8.2f} {b / s:9.0f} {mem / 1e9:10.1f} {1000 * (first + 255 * s):9.0f}{fits}")
+
+rng = np.random.default_rng(2026)
+
+
+def service(n):
+    base = 7.5 * rng.lognormal(0.0, 0.05, n)
+    pause = rng.random(n) < 0.02
+    return base + 40.0 * pause
+
+
+print("\nPart 2. Measurement pitfalls on simulated timings (ms)")
+calls = service(50)
+calls[0] += 900.0
+calls[1:5] += 20.0
+print(f"  warm-up: mean of all 50 calls {calls.mean():.2f}, after dropping 10 {calls[10:].mean():.2f},"
+      f" median of all {np.median(calls):.2f}")
+
+launch, device = 0.02, service(100)
+host = free = 0.0
+no_sync = []
+for d in device:
+    start = host
+    host += launch
+    free = max(free, start) + d
+    no_sync.append(host - start)
+print(f"  no synchronisation: per-call timer {np.mean(no_sync):.3f}; synchronise once at the end"
+      f" {free / 100:.2f} per call; true mean {device.mean():.2f}")
+
+truth = service(1_000_000)
+print("  tail of the true distribution: mean {:.2f}, p50 {:.2f}, p90 {:.2f}, p99 {:.2f}, p99.9 {:.2f}".format(
+    truth.mean(), *np.percentile(truth, [50, 90, 99, 99.9])))
+for n in (100, 1_000, 10_000, 100_000):
+    est = [np.percentile(service(n), 99) for _ in range(200)]
+    lo, hi = np.percentile(est, [5, 95])
+    print(f"  p99 from {n:6d} samples: 90% of 200 repeats fall in [{lo:.2f}, {hi:.2f}]")
+z = NormalDist().inv_cdf(0.005)
+for tail in (0.90, 0.95, 0.99):
+    margin = (1 - tail) / 20
+    need = z * z * tail * (1 - tail) / margin ** 2
+    print(f"  MLPerf query count for p{100 * tail:.0f} at 99% confidence: {need:,.0f}")
+
+svc = service(200_000)
+rate = 0.9 / svc.mean()
+arrive = np.cumsum(rng.exponential(1 / rate, svc.size))
+finish = np.empty_like(svc)
+t = 0.0
+for i, (a, s) in enumerate(zip(arrive, svc)):
+    t = max(t, a) + s
+    finish[i] = t
+open_lat = finish - arrive
+print(f"  closed loop (next query after the last returns): {1000 / svc.mean():.0f} q/s,"
+      f" p50 {np.percentile(svc, 50):.2f}, p99 {np.percentile(svc, 99):.2f}")
+print(f"  open loop (Poisson at 90% of that): {1000 * rate:.0f} q/s,"
+      f" p50 {np.percentile(open_lat, 50):.2f}, p99 {np.percentile(open_lat, 99):.2f}")
+```
+
+<strong>Prefill.</strong> Each token's keys and values take 0.50 MiB. The ridge falls at 150 tokens per step. A 128-token prompt is still memory-bound (7.0 ms). From 512 tokens on, prefill is compute-bound and its time grows in proportion to the prompt, reaching 95.6 ms for 2048 tokens. Long prompts mean long TTFT even with an empty queue.
+
+<strong>Decode and batch size.</strong> With 1024-token contexts, one request's step takes 7.27 ms, or 138 tokens per second. A batch of 32 takes 15.60 ms per step but produces 2052 tokens per second. A batch of 64 reaches 2645 tokens per second at 24.20 ms per step. Each user pays: a 256-token answer after a 512-token prompt takes 1877 ms alone, 4001 ms in a batch of 32 and 6194 ms in a batch of 64. A batch of 128 would need 82.8 GB, more than the 80 GB device holds.
+
+<strong>Warm-up.</strong> The simulated first call costs an extra 900 ms and the next four an extra 20 ms each. The mean of all 50 calls is 28.79 ms. Dropping the first 10 gives 8.62 ms. The median, 7.65 ms, barely notices the warm-up, which is one reason to report percentiles.
+
+<strong>Synchronization.</strong> If the timer is read right after each launch, it reports 0.020 ms per call, the cost of queuing the work. Synchronizing once after 100 calls gives 9.15 ms per call, the true mean of the device times. That gives a correct mean, but no percentiles: for those, each call must be synchronized or timed with events.
+
+<strong>Sample size.</strong> In the simulated service, 2% of calls hit a 40 ms pause, so the true p99 (47.50 ms) sits inside the pauses while the p90 is 8.04 ms. With 100 samples, the estimated p99 ranged from 8.42 to 47.89 ms over 200 repeats: sometimes the pauses are missed. With 10,000 samples the range shrinks to 47.41–47.56 ms. The MLPerf formula reproduces the paper's Table IV exactly.
+
+<strong>Closed against open loop.</strong> Sending the next request only when the last returns gives 120 queries per second with a p99 of 47.50 ms, just the service time. Random arrivals at 90% of that rate (108 queries per second) give a p50 of 43.09 ms and a p99 of 272.86 ms. The closed-loop test hides the queue entirely.
+
+<h2 id="limitations">Limits and trade-offs</h2>
+
+This section lists what the model leaves out and what the evidence covers.
+
+<strong>Roofline estimates are optimistic.</strong> Real kernels do not reach peak arithmetic or bandwidth, and fixed overheads move the balance point: Sarathi-Serve saw 500 to 600 tokens where theory said about 200. [§3.1][sarathi] Operation counts can also mislead. In MLPerf, one detector needed 175 times the operations of another but was only 50 to 60 times slower. [§VII-D][mlperf]
+
+<strong>The model ignores much.</strong> It skips attention arithmetic, communication between GPUs, tokenization, network time and CPU launch overhead. The last can matter; CUDA graphs exist to cut it. [CUDA Graphs][torch]
+
+<strong>Lower latency and higher throughput pull apart.</strong> Batching raises tokens per second and slows each user, and latency limits lower achievable throughput by 3% to 50% in MLPerf's first round. [§VII-B][mlperf] The right operating point depends on the target, not on peak numbers.
+
+<strong>Percentiles need care.</strong> A p99 from a few hundred requests is noise when rare events drive the tail. Different percentiles suit different quantities: one TTFT per request, many TBTs per request. [§5][sarathi]
+
+<strong>Benchmarks have scope.</strong> The MLPerf facts here are from its first version (v0.5), whose tasks were vision and translation. It allowed untimed preprocessing and forbade caching, choices that differ from many real services. [§III-A, §IV-A][mlperf] Later rounds were not read for this article.
+
+<strong>The simulations are toys.</strong> The accelerator, model, pauses and warm-up costs are invented. They show mechanisms, not the speed of any product.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the two phases, a hand calculation, a measurement counterexample, a design choice and a vendor claim.
+
+1. Which phase sets TTFT and which sets the rest of a long answer? Why do they respond differently to batching?
+
+   <strong>Answer:</strong> Queueing plus prefill set TTFT; decode steps set TBT and, for long answers, most of the total. Prefill already has many tokens per step, so it is compute-bound and batching adds little. A decode step has one token per request, so it is memory-bound, and extra requests ride almost free until the step turns compute-bound or the cache reads dominate.
+
+2. Take a 13-billion-parameter fp16 model with 40 layers of width 5120 on the same accelerator. What are the KV bytes per token and the prefill time for 1000 tokens? What is the decode step time at batch 1 with 1000 cached tokens, and the time for a 200-token answer? How many queries does MLPerf's formula give for a p97?
+
+   <strong>Answer:</strong> $k=2\cdot40\cdot5120\cdot2=819{,}200$ bytes, about 800 KB. Prefill: arithmetic $2\cdot13\times10^9\cdot1000/(3\times10^{14})=86.7$ ms beats memory, about 13.4 ms, so 86.7 ms. Decode: $(26\times10^9+819{,}200\cdot1001)/(2\times10^{12})=13.4$ ms. Answer: $86.7+199\cdot13.4\approx2755$ ms. For p97: $z^2=6.635$, $p(1-p)=0.0291$, $\delta=0.0015$, giving about 85,811, rounded up to $11\cdot2^{13}=90{,}112$, which matches the paper's "90K" for translation.
+
+3. A team sends 100 requests back to back on a test machine and reports a p99 of 8.4 ms. Why might the production p99 be above 250 ms?
+
+   <strong>Answer:</strong> Two mistakes. With 100 samples the p99 estimate ranged from 8.42 to 47.89 ms in the simulation, because rare slow events may or may not appear. And a back-to-back test never builds a queue: with random arrivals at 90% load, the same service gave a p99 of 272.86 ms. MLPerf's server scenario uses random arrivals and 270K queries for a p99 for exactly these reasons.
+
+4. The Part 1 model must keep TBT under 20 ms at the highest throughput. Which batch size would you pick?
+
+   <strong>Answer:</strong> A batch of 32: 15.60 ms per step and 2052 tokens per second. A batch of 64 breaks the target at 24.20 ms. Check that the cache fits (31.2 GB here) and that prefills between decode steps will not stall streams; chunked prefill, covered in `continuous-batching`, addresses that.
+
+5. A vendor quotes offline throughput for an accelerator. What does it tell you about an interactive service?
+
+   <strong>Answer:</strong> Little on its own. In MLPerf's first round every system delivered less throughput under the server scenario's latency bound than offline, by about 3% to 50% depending on system and model. Ask for latency-bounded throughput, with the percentile and the bound stated, under random arrivals.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces how latency measurement for inference took its current shape and points to related articles.
+
+Before MLPerf, inference benchmarks often reported either latency or throughput alone, with no agreed models or rules. MLPerf Inference was built by more than 30 organizations; its first round in October 2019 drew over 600 results from 14 organizations, 595 of which passed review. [§I][mlperf] Its key move was to pair throughput with a tail-latency bound and a realistic arrival pattern. [§IX][mlperf]
+
+Large language models made latency two-dimensional. PagedAttention, presented at SOSP 2023, measured systems by normalized latency, following Orca. [§6.1][paged] Sarathi-Serve, whose arXiv version 3 dates from June 2024, reported TTFT and TBT separately and set its targets on the p99 of TBT. [§2.4, §5][sarathi]
+
+Next steps: [model serving](/en/wiki/model-serving/) for queues, percentiles and fan-out; [memory bandwidth](/en/wiki/memory-bandwidth/) for the roofline; [GPU memory](/en/wiki/gpu-memory/) and the [KV cache](/en/wiki/kv-cache/) for what limits the batch; [dynamic batching](/en/wiki/dynamic-batching/) for batching under a delay budget; [speculative decoding](/en/wiki/speculative-decoding/) and [FlashAttention](/en/wiki/flash-attention/) for two ways to cut time per token. The sibling article `continuous-batching` covers how schedulers balance TTFT and TBT.
+
+[mlperf]: https://arxiv.org/pdf/1911.02549v2
+[sarathi]: https://arxiv.org/pdf/2403.02310v3
+[paged]: https://arxiv.org/pdf/2309.06180v1
+[torch]: https://github.com/pytorch/pytorch/blob/v2.4.0/docs/source/notes/cuda.rst
