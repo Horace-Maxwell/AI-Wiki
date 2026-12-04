@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "inter-annotator-agreement": ["data-labeling", "conditional-probability"],
+  "data-labeling": ["supervised-learning", "train-test-splits", "expectation-maximization"],
   "dataset-documentation": ["data-versioning", "sampling-bias", "train-test-splits"],
   "data-leakage": ["train-test-splits", "model-evaluation", "overfitting"],
   "cross-validation": ["train-test-splits", "overfitting", "bias-variance"],
@@ -940,6 +942,22 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["inter-annotator-agreement", "confidence-intervals"],
+  ["inter-annotator-agreement", "bootstrap"],
+  ["inter-annotator-agreement", "hypothesis-testing"],
+  ["inter-annotator-agreement", "rlhf"],
+  ["inter-annotator-agreement", "language-evaluation"],
+  ["inter-annotator-agreement", "model-evaluation"],
+  ["inter-annotator-agreement", "confusion-matrix"],
+  ["inter-annotator-agreement", "human-evaluation"],
+  ["data-labeling", "active-learning"],
+  ["data-labeling", "semi-supervised-learning"],
+  ["data-labeling", "pseudo-labeling"],
+  ["data-labeling", "rlhf"],
+  ["data-labeling", "imagenet-history"],
+  ["data-labeling", "multi-label-learning"],
+  ["data-labeling", "model-evaluation"],
+  ["data-labeling", "inter-annotator-agreement"],
   ["dataset-documentation", "model-cards"],
   ["dataset-documentation", "dataset-bias"],
   ["dataset-documentation", "data-consent"],
