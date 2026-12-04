@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "secure-aggregation": ["federated-learning"],
+  "federated-learning": ["sgd", "data-parallelism", "logistic-regression"],
   "ai-cost-models": ["scaling-laws", "model-serving", "gpu-memory"],
   "ml-observability": ["ml-monitoring", "model-serving"],
   "model-rollback": ["model-registry", "deployment-strategies", "model-serving"],
@@ -932,6 +934,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["secure-aggregation", "all-reduce"],
+  ["secure-aggregation", "quantization"],
+  ["secure-aggregation", "distributed-training"],
+  ["federated-learning", "all-reduce"],
+  ["federated-learning", "mobile-inference"],
+  ["federated-learning", "domain-adaptation"],
+  ["federated-learning", "multi-task-learning"],
   ["ai-cost-models", "compute-optimal-training"],
   ["ai-cost-models", "kv-cache"],
   ["ai-cost-models", "memory-bandwidth"],
