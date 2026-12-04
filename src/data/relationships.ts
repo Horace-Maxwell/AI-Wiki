@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "partial-dependence": ["gradient-boosting", "linear-regression", "covariance-correlation", "knn"],
+  "permutation-importance": ["random-forests", "linear-regression", "overfitting", "covariance-correlation"],
   "feature-importance": ["decision-trees", "random-forests", "linear-regression"],
   "interpretable-models": ["linear-regression", "logistic-regression", "decision-trees", "overfitting"],
   "causal-discovery": ["causal-graphs", "structural-causal-models", "hypothesis-testing"],
@@ -874,6 +876,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["partial-dependence", "interpretable-models"],
+  ["partial-dependence", "shap"],
+  ["partial-dependence", "correlation-causation"],
+  ["permutation-importance", "partial-dependence"],
+  ["permutation-importance", "permutation-tests"],
+  ["permutation-importance", "knn"],
+  ["permutation-importance", "shap"],
   ["feature-importance", "permutation-importance"],
   ["feature-importance", "shap"],
   ["feature-importance", "partial-dependence"],
