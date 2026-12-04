@@ -42,7 +42,7 @@ def stage(topic):
     rows = ''.join(
         '\n  ' + json.dumps(row, ensure_ascii=False) + ','
         for row in data['sources']
-        if f'["{row[0]}",' not in sources
+        if not re.search(r'\[\s*["\']' + re.escape(row[0]) + r'["\'],', sources)
     )
     if rows:
         sources_path.write_text(insert_after(sources, 'const rows: Row[] = [', rows + '\n'))
