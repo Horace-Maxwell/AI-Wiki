@@ -1,0 +1,280 @@
+---
+{"topic": "tensor-parallelism", "locale": "en", "title": "Tensor parallelism: splitting each layer across devices", "description": "Tensor parallelism splits the weight matrices inside every layer across several GPUs, so each GPU holds and computes a slice of each layer. Learn how Megatron-LM splits a transformer's MLP and attention with two all-reduces per layer in each direction, what it costs in memory and communication, how sequence parallelism removes the replicated activations, and why it stays inside one server.", "kind": "engineering", "level": "advanced", "sources": ["shoeybi-megatron-lm-2019-scoped-017", "korthikanti-activation-recomputation-2022-scoped-017", "narayanan-megatron-ptdp-2021-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style edits were applied in batch 017; this checker did the D012 readability pass on both languages before the factual check. Reran example.py with the pinned numpy 1.26.4 interpreter (OPENBLAS_NUM_THREADS=1, OMP_NUM_THREADS=1): output identical to example.stdout.txt, and the python and output blocks in en.mdx and zh.mdx are byte-identical to the files. Re-derived the MLP column/row split, the backward-gradient sum, Korthikanti eqs. 2 and 4, the 8bsh(t-1)/t traffic and exercises 2-3 by hand. Downloaded and re-read the cited passages: Megatron-LM arXiv 1909.08053v4 (abstract, sec. 3, sec. 5 and Fig. 5 with Table 1, sec. 6, App. B.1-B.2, App. D Tables 7-8), Korthikanti et al. arXiv 2205.05198v1 (sec. 1, sec. 4.1-4.2.2 eqs. 1-4, sec. 6.2 Table 4, Fig. 7) and Narayanan et al. arXiv 2104.04473v5 (sec. 1, sec. 3.2 with Takeaway 1, sec. 3.3.2, sec. 5.4.1 with the Fig. 13 caption, sec. 5.4.3). Compared zh and en section by section, checked data.json IDs against the catalogue, aliases against src/data/aliases.json and other batch-017 topics, links against published articles, and the shared Narayanan and Korthikanti rows against distributed-training and pipeline-parallelism (identical). Ran check-draft-prose. Not checked: figure contents beyond captions, Korthikanti appendices, the Narayanan appendix, and whether the 12.5 GB/s per-GPU figure matches any real cluster (it is labelled as this article's assumption).", "reviewRecord": "tensor-parallelism"}
+---
+<h2 id="intuition">Cut every layer, not the stack of layers</h2>
+
+Tensor parallelism splits the big matrices inside each layer of a network across several GPUs. Every GPU holds a slice of every layer and computes its share of each matrix product. The GPUs then add their partial results together. The answer is the same as on one device, apart from tiny rounding differences.
+
+Here is the picture. A [transformer](/en/wiki/transformer/) layer contains a few large weight matrices. Suppose one matrix has 4,096 columns and you have 4 GPUs. Give each GPU 1,024 columns. Each GPU multiplies the same input by its own columns and gets its own slice of the output. No GPU ever needs the whole matrix.
+
+The price is communication. Somewhere the slices must be combined, and that happens in every layer, for every batch. Megatron-LM, from NVIDIA researchers in 2019, found an arrangement that needs only one combining step per block in each direction. [§3][shoeybi]
+
+A few terms first. A **device** here is one GPU. An **all-reduce** is a group operation: every device contributes an array, and every device receives the sum of all of them. The **tensor-parallel size** $t$ is the number of devices that share one layer. **Activations** are the intermediate outputs a layer produces, which training keeps for the backward pass.
+
+Tensor parallelism is one of three common ways to spread training. `data-parallelism` copies the whole model and splits the batch. `pipeline-parallelism` gives each device a different group of layers. Tensor parallelism splits inside the layers themselves. Large models usually combine all three. [§1][nara21]
+
+<h2 id="theory">How Megatron-LM splits a transformer layer</h2>
+
+This section follows Megatron-LM's design: the MLP block, the backward pass, the attention block and the parts that stay whole. It then counts memory and communication, explains sequence parallelism and shows why fast links matter.
+
+### The MLP block: columns first, then rows
+
+A transformer's MLP block (a [multilayer perceptron](/en/wiki/multilayer-perceptron/) with one hidden layer) is two matrix products with a [GeLU](/en/wiki/gelu-silu/) nonlinearity between them:
+
+$$Y=\mathrm{GeLU}(XA),\qquad Z=YB$$
+
+In words: the input rows $X$ (one row per token) are multiplied by $A$, which widens the hidden size from $h$ to $4h$. GeLU is applied to each entry. The result is multiplied by $B$, which narrows it back to $h$.
+
+Megatron-LM cuts $A$ into column blocks and $B$ into the matching row blocks:
+
+$$A=[A_1,\dots,A_t],\qquad B=\begin{bmatrix}B_1\\ \vdots\\ B_t\end{bmatrix},\qquad Z=\sum_{i=1}^{t}\mathrm{GeLU}(XA_i)\,B_i$$
+
+In words: device $i$ holds column block $A_i$ and row block $B_i$. It computes $\mathrm{GeLU}(XA_i)$, a complete slice of the hidden layer, and multiplies it by $B_i$. The final output is the sum of the $t$ device results.
+
+The order matters. Each column block of $A$ produces complete inputs for some hidden units, so GeLU can be applied on each device without talking to the others. Row block $B_i$ needs exactly those hidden units, so the second product also runs locally. The only communication is the final sum, one all-reduce, before dropout. [§3, eqs. 1–3][shoeybi]
+
+The other order fails. If $A$ were split by rows, each device would hold a partial sum of the inputs to GeLU:
+
+$$\mathrm{GeLU}(X_1A_1+X_2A_2)\neq\mathrm{GeLU}(X_1A_1)+\mathrm{GeLU}(X_2A_2)$$
+
+In words: GeLU of a sum is not the sum of GeLUs, because GeLU is nonlinear. So that split would need a synchronisation before the GeLU. [§3][shoeybi] In this article's program, the wrong split is off by 0.93, while the right one matches to about $10^{-15}$.
+
+### The backward pass: two conjugate operators
+
+Training also needs gradients. In the backward pass, every device's contribution to the gradient of the input $X$ is again one term of a sum:
+
+$$\frac{\partial L}{\partial X}=\sum_{i=1}^{t}\Big(\big(\tfrac{\partial L}{\partial Z}B_i^{\top}\big)\odot\mathrm{GeLU}'(XA_i)\Big)A_i^{\top}$$
+
+In words: device $i$ sends the output gradient back through its own $B_i$, its own slice of the GeLU derivative and its own $A_i$. Adding the $t$ results gives the full input gradient, so the backward pass needs one all-reduce too. Here $L$ is the loss and $\odot$ multiplies entries one by one.
+
+Megatron-LM writes this as two small operators. Operator $f$ sits before the block: it does nothing in the forward pass and all-reduces the gradient in the backward pass. Operator $g$ sits after the block: it all-reduces in the forward pass and does nothing in the backward pass. The paper calls them conjugate and implements each in a few lines of PyTorch. [§3, Code 1][shoeybi] See [backpropagation](/en/wiki/backpropagation/) for the gradient rules behind this.
+
+### The attention block: one group of heads per device
+
+[Multi-head attention](/en/wiki/multihead-attention/) is already split into independent heads. Megatron-LM splits the query, key and value matrices by columns so that each head's matrix products happen on one device. Each device computes [attention](/en/wiki/attention/) for its own heads without any communication. The output projection after attention is split by rows, like $B$ above, and its partial results are summed. [§3][shoeybi]
+
+So the attention block also needs one all-reduce forward and one backward. A full transformer layer therefore needs two all-reduces in the forward pass and two in the backward pass, four in total. [§3, Fig. 4][shoeybi] The heads are assigned whole, so the number of heads must divide evenly by $t$.
+
+### What stays whole
+
+Some parts are not split. Dropout, [layer normalization](/en/wiki/layer-normalization/) and the residual connection are cheap, so every device simply computes them on the full activations. The layer-norm parameters are copied on each device. Because every value is either local or duplicated, each device updates its own parameters and no updated weights need to be sent. [§3][shoeybi]
+
+The vocabulary layers get special care. The input embedding is split along the vocabulary and needs an all-reduce after it. For the output, gathering all logits would move $b\times s\times v$ numbers, where $b$ is the batch size, $s$ the sequence length and $v$ the vocabulary size. Megatron-LM instead fuses the output product with the cross-entropy loss, so only $b\times s$ numbers are exchanged. [§3][shoeybi]
+
+Random numbers need care too. Dropout outside the split regions uses the same seed on every device, so all devices drop the same entries. Dropout inside the split regions uses a separate generator with a different seed on each device. [App. B.2][shoeybi]
+
+### Memory: what shrinks and what does not
+
+Splitting a layer $t$ ways divides its weights, and their optimizer state, by $t$. Activations are subtler. Korthikanti and colleagues counted the bytes a layer stores for the backward pass, with 16-bit activations and 1-byte dropout masks. [§4.1][korth] With tensor parallelism alone:
+
+$$M_{\mathrm{TP}}=sbh\Big(10+\frac{24}{t}+\frac{5as}{ht}\Big),\qquad M_{\mathrm{TP+SP}}=\frac{sbh}{t}\Big(34+\frac{5as}{h}\Big)$$
+
+In words: the left formula is the stored activation memory per layer per device, in bytes, where $a$ is the number of heads. The $10sbh$ term does not shrink with $t$. It comes from the block inputs, layer norms and dropouts that every device keeps in full. [§4.2.1–4.2.2, eq. 2][korth] The right formula adds sequence parallelism, described next; then everything is divided by $t$. [§4.2.2, eq. 4][korth]
+
+### Sequence parallelism
+
+Layer norm and dropout treat each position in the sequence independently. Korthikanti and colleagues therefore split these regions along the sequence instead: each device keeps $s/t$ of the positions. This is **sequence parallelism**. [§4.2.2][korth]
+
+The switch between the two kinds of split needs new operators. Before the attention or MLP block, an all-gather collects the full sequence on every device. After the block, a reduce-scatter both sums the partial results and hands each device its slice of positions. In the backward pass the roles swap. [§4.2.2, eq. 3][korth]
+
+This costs no extra traffic. A ring all-reduce is itself a reduce-scatter followed by an all-gather. So four all-reduces and four pairs of reduce-scatter and all-gather move the same volume. [§4.2.2][korth] In their measurements on one layer of a 22-billion-parameter model, the forward pass got faster, from 7.7 to 7.2 ms. But the two separate operations ran slower than one all-reduce, which reduced the gain. [§6.2, Table 4][korth]
+
+Sequence parallelism is mainly a memory saving. Combined with recomputing only part of each layer, it cut activation memory about five-fold. That lets large models train with much less recomputation. [§6.1, §6.3][korth] See [activation checkpointing](/en/wiki/activation-checkpointing/) for recomputation in general.
+
+### Communication, and why it stays inside a server
+
+Narayanan and colleagues wrote down the traffic. Each layer all-reduces tensors of $bsh$ numbers twice in the forward pass and twice in the backward pass. Their cost model gives the total each device sends:
+
+$$V_{\mathrm{TP}}=8\,bsh\,\frac{t-1}{t}$$
+
+In words: the number of values each device sends per layer, per micro-batch (one slice of the batch), counting forward and backward. It grows towards $8bsh$ as $t$ increases and never falls. Meanwhile each device's share of the computation falls as $1/t$. [§3.2][nara21]
+
+That is the core trade-off. More devices per layer means less work per device but the same traffic per device. The traffic also comes every layer, for every micro-batch. Pipeline parallelism, by contrast, sends only $bsh$ values between neighbouring devices per micro-batch, point to point. [§3.2][nara21]
+
+So tensor parallelism needs very fast links. Inside one server, GPUs are joined by NVLink and NVSwitch; between servers they use a slower network. Korthikanti and colleagues note that tensor parallelism is usually limited to a small group of GPUs with fast links, such as those inside one server. [§1][korth] Narayanan and colleagues recommend using it up to the number of GPUs in a server, and pipeline parallelism across servers. [§3.2][nara21]
+
+<h2 id="implementation">Splitting a layer in one process</h2>
+
+This section checks the split numerically and then estimates its costs. The program is synthetic. "Devices" are slices of NumPy arrays in one process, and an all-reduce is a plain Python `sum` of the per-device results. No real GPUs or networks are involved.
+
+Part 1 builds an MLP with hidden size 64 and 16 tokens, splits it $t=1,2,4,8$ ways, and compares the summed output and the summed input gradient with the unsplit versions. It also tries the wrong order. Part 2 splits 8 attention heads across devices. Part 3 is a cost model for one layer of Megatron-LM's 8.3-billion-parameter configuration: $h=3072$, 32 heads, $s=1024$ and $b=8$. [Table 1, §5.1][shoeybi]
+
+Part 3 makes stated assumptions. Compute runs at 39 TFLOP/s per GPU, the single-GPU rate Megatron-LM measured. [§5.1.1][shoeybi] Links inside a server carry 300 GB/s; links between servers carry 12.5 GB/s per GPU. Megatron-LM's servers had 300 GB/s inside and 100 GB/s between servers; dividing the latter among 8 GPUs is this article's assumption. [§5][shoeybi] The model ignores overlap of communication with compute, latency, and the lower efficiency of small matrix products.
+
+```python
+import numpy as np
+
+
+def gelu(x):
+    return 0.5 * x * (1 + np.tanh(np.sqrt(2 / np.pi) * (x + 0.044715 * x**3)))
+
+
+def gelu_grad(x):
+    u = np.sqrt(2 / np.pi) * (x + 0.044715 * x**3)
+    du = np.sqrt(2 / np.pi) * (1 + 3 * 0.044715 * x**2)
+    return 0.5 * (1 + np.tanh(u)) + 0.5 * x * (1 - np.tanh(u) ** 2) * du
+
+
+def softmax(z):
+    z = z - z.max(axis=-1, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(axis=-1, keepdims=True)
+
+
+rng = np.random.default_rng(1909)
+tokens, h, heads = 16, 64, 8
+X = rng.standard_normal((tokens, h))
+A = rng.standard_normal((h, 4 * h)) / np.sqrt(h)
+B = rng.standard_normal((4 * h, h)) / np.sqrt(4 * h)
+dZ = rng.standard_normal((tokens, h))
+
+Z = gelu(X @ A) @ B
+dX = ((dZ @ B.T) * gelu_grad(X @ A)) @ A.T
+
+print("Part 1: MLP block, column-split A then row-split B")
+for t in [1, 2, 4, 8]:
+    cols = np.split(np.arange(4 * h), t)
+    partial = [gelu(X @ A[:, c]) @ B[c, :] for c in cols]
+    Z_tp = sum(partial)
+    partial_dx = [((dZ @ B[c, :].T) * gelu_grad(X @ A[:, c])) @ A[:, c].T for c in cols]
+    dX_tp = sum(partial_dx)
+    print(f"t={t}: forward max |error| {np.abs(Z_tp - Z).max():.1e}, "
+          f"backward dX max |error| {np.abs(dX_tp - dX).max():.1e}, "
+          f"weights per device {A[:, cols[0]].size + B[cols[0], :].size}")
+
+rows = np.split(np.arange(h), 2)
+wrong = sum(gelu(X[:, r] @ A[r, :]) for r in rows) @ B
+print(f"wrong split (row-split A, GeLU before the sum): max |error| {np.abs(wrong - Z).max():.2f}")
+
+print()
+print("Part 2: attention block, heads split across devices, output projection row-split")
+Wq, Wk, Wv, Wo = (rng.standard_normal((h, h)) / np.sqrt(h) for _ in range(4))
+dh = h // heads
+
+
+def attention(cols):
+    out = []
+    for k in range(0, len(cols), dh):
+        c = cols[k:k + dh]
+        q, kk, v = X @ Wq[:, c], X @ Wk[:, c], X @ Wv[:, c]
+        out.append(softmax(q @ kk.T / np.sqrt(dh)) @ v)
+    return np.concatenate(out, axis=1) @ Wo[cols, :]
+
+
+full = attention(np.arange(h))
+for t in [2, 4, 8]:
+    parts = [attention(c) for c in np.split(np.arange(h), t)]
+    print(f"t={t}: heads per device {heads // t}, max |error| {np.abs(sum(parts) - full).max():.1e}")
+
+print()
+print("Part 3: cost per transformer layer as t grows (Megatron-style 8.3B configuration)")
+b, s, h, a = 8, 1024, 3072, 32
+flop_rate, intra_bw, inter_bw = 39e12, 300e9, 100e9 / 8
+params = 12 * h * h
+flops = 3 * (24 * b * s * h * h + 4 * b * s * s * h)
+print(f"b={b}, s={s}, h={h}, a={a}; assumed {flop_rate / 1e12:.0f} TFLOP/s per GPU, "
+      f"{intra_bw / 1e9:.0f} GB/s inside a server, {inter_bw / 1e9:.1f} GB/s per GPU between servers")
+print("  t  params/GPU(M)  act/layer TP(MB)  act/layer TP+SP(MB)  comm/GPU(MB)  compute(ms)  comm in(ms)  comm out(ms)")
+for t in [1, 2, 4, 8, 16, 32]:
+    act_tp = s * b * h * (10 + 24 / t + 5 * a * s / (h * t))
+    act_sp = s * b * h * (34 / t + 5 * a * s / (h * t))
+    comm = 2 * 8 * b * s * h * (t - 1) / t
+    compute = flops / t / flop_rate
+    print(f"{t:3d}  {params / t / 1e6:12.1f}  {act_tp / 1e6:16.0f}  {act_sp / 1e6:19.0f}  {comm / 1e6:12.0f}"
+          f"  {compute * 1e3:11.1f}  {comm / intra_bw * 1e3:11.2f}  {comm / inter_bw * 1e3:12.1f}")
+pp = 2 * b * s * h
+print(f"pipeline boundary, for comparison: {pp / 1e6:.0f} MB per micro-batch per direction, once per stage")
+```
+
+The program prints:
+
+```text
+Part 1: MLP block, column-split A then row-split B
+t=1: forward max |error| 0.0e+00, backward dX max |error| 0.0e+00, weights per device 32768
+t=2: forward max |error| 0.0e+00, backward dX max |error| 0.0e+00, weights per device 16384
+t=4: forward max |error| 1.4e-15, backward dX max |error| 1.1e-15, weights per device 8192
+t=8: forward max |error| 1.3e-15, backward dX max |error| 1.1e-15, weights per device 4096
+wrong split (row-split A, GeLU before the sum): max |error| 0.93
+
+Part 2: attention block, heads split across devices, output projection row-split
+t=2: heads per device 4, max |error| 5.6e-16
+t=4: heads per device 2, max |error| 5.6e-16
+t=8: heads per device 1, max |error| 6.7e-16
+
+Part 3: cost per transformer layer as t grows (Megatron-style 8.3B configuration)
+b=8, s=1024, h=3072, a=32; assumed 39 TFLOP/s per GPU, 300 GB/s inside a server, 12.5 GB/s per GPU between servers
+  t  params/GPU(M)  act/layer TP(MB)  act/layer TP+SP(MB)  comm/GPU(MB)  compute(ms)  comm in(ms)  comm out(ms)
+  1         113.2              2198                 2198             0        150.7         0.00           0.0
+  2          56.6              1225                 1099           201         75.3         0.67          16.1
+  4          28.3               738                  549           302         37.7         1.01          24.2
+  8          14.2               495                  275           352         18.8         1.17          28.2
+ 16           7.1               373                  137           377          9.4         1.26          30.2
+ 32           3.5               312                   69           390          4.7         1.30          31.2
+pipeline boundary, for comparison: 50 MB per micro-batch per direction, once per stage
+```
+
+<strong>Part 1: the split is exact.</strong> For every $t$, the summed outputs and summed input gradients match the unsplit ones, with errors of 0 or about $1.4\times10^{-15}$. These tiny errors come from adding numbers in a different order, not from any approximation. Weights per device halve each time $t$ doubles, from 32,768 to 4,096. Applying GeLU before the sum, as a row split would force, is off by 0.93.
+
+<strong>Part 2: attention splits by heads.</strong> With 4, 2 or 1 heads per device and a row-split output projection, the summed result matches the full attention to within $7\times10^{-16}$.
+
+<strong>Part 3: the costs move in opposite directions.</strong> Parameters and compute per GPU fall as $1/t$. The bytes each GPU sends instead rise towards $2\times8bsh$, about 403 MB, and never fall. At $t=8$ the all-reduces take about 6% of the compute time on 300 GB/s links, but longer than the compute on 12.5 GB/s links.
+
+<strong>Part 3: activations need sequence parallelism.</strong> With tensor parallelism alone, activation memory per layer levels off. It cannot go below the replicated $10sbh$ bytes, about 252 MB here. With sequence parallelism it falls in proportion to $t$. A pipeline boundary, for comparison, is crossed once per stage rather than four times per layer.
+
+<h2 id="limitations">Limits and trade-offs</h2>
+
+This section lists where tensor parallelism stops paying off and what the toy model leaves out.
+
+<strong>Communication does not shrink.</strong> Each device's traffic per layer approaches $8bsh$ values as $t$ grows, while its compute falls. In Narayanan and colleagues' tests on a 5.9-billion-parameter model, the all-reduces that tensor parallelism needs for every micro-batch dominated end-to-end training time, especially across servers. [§5.4.3][nara21] Sub-optimal mixes of tensor and pipeline parallelism gave up to 2× lower throughput. [§1][nara21]
+
+<strong>Small matrices run slowly.</strong> Splitting a layer many ways makes each device's matrix products small, and GPUs run small products less efficiently. [§3.3.2][nara21] Megatron-LM measured this directly. A 1.2-billion-parameter model at a fixed batch ran 1.64× faster on 2 GPUs, 2.34× on 4 and only 2.98× on 8. [App. D.2, Table 8][shoeybi] Part 3's constant compute rate ignores this, so it flatters large $t$.
+
+<strong>Fast links are a hardware requirement.</strong> Narayanan and colleagues report that tensor parallelism worked well up to about 20 billion parameters on servers of eight 80 GB A100 GPUs. Beyond that, its all-reduces had to cross the slower links between servers. [§1][nara21] Shoeybi and colleagues already noted that models above 16 billion parameters would outgrow one 16-GPU server and need pipeline parallelism as well. [§6][shoeybi]
+
+<strong>Head count limits the split.</strong> Heads are assigned whole, so $t$ must divide the number of heads. More heads at a fixed model size also make each head's products smaller. At 8.3 billion parameters on 8 GPUs, scaling efficiency fell from 82% with 16 heads to 77% with 32. [App. D.1, Table 7][shoeybi]
+
+<strong>Replicated parts cost memory.</strong> Without sequence parallelism, every device keeps full copies of the layer-norm and dropout activations, the $10sbh$ term. Sequence parallelism removes this, but its reduce-scatter and all-gather ran slower in practice than one all-reduce. [§6.2][korth]
+
+<strong>It does not work alone at scale.</strong> Tensor parallelism splits weights and activations within a small group of GPUs. For more devices, it is combined with `pipeline-parallelism` across servers and `data-parallelism` for throughput. Megatron-LM grouped 8 GPUs per server for tensor parallelism and 64 such groups for data parallelism, 512 GPUs in total. [App. B.1][shoeybi]
+
+<strong>The example is a toy.</strong> The split checks use tiny random matrices in one process. The cost table is a back-of-the-envelope model with assumed rates, not a measurement of any system.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the order of the split, communication and memory by hand, a case where the split breaks down, and choosing a layout for a cluster.
+
+1. Why does Megatron-LM split the first MLP matrix by columns and the second by rows, rather than the other way round?
+
+   <strong>Answer:</strong> Column blocks of $A$ give each device complete inputs for a subset of hidden units, so GeLU can be applied locally. Row blocks of $B$ need exactly those hidden units, so the second product is also local. The only communication is summing the $t$ outputs. Splitting $A$ by rows first would leave partial sums inside GeLU. GeLU of a sum is not the sum of GeLUs, so a synchronisation would be needed before it; in the program that shortcut is off by 0.93.
+
+2. Take $b=8$, $s=1024$, $h=3072$, $t=4$ and 16-bit values. How many bytes does each device send per layer per micro-batch? How long does that take at 300 GB/s and at 12.5 GB/s?
+
+   <strong>Answer:</strong> $bsh=8\times1024\times3072=25{,}165{,}824$. Then $V=8\times bsh\times3/4=150{,}994{,}944$ values, or 301,989,888 bytes, about 302 MB. At 300 GB/s that takes about 1.01 ms; at 12.5 GB/s about 24.2 ms. Both match the $t=4$ row of Part 3.
+
+3. Same model with $t=8$ and $a=32$ heads. Compute the activation memory per layer with tensor parallelism alone and with sequence parallelism added.
+
+   <strong>Answer:</strong> $5as/(ht)=5\times32\times1024/(3072\times8)\approx6.667$. Tensor parallelism alone: $sbh(10+3+6.667)=25{,}165{,}824\times19.667\approx495$ MB. With sequence parallelism: $sbh(34/8+6.667)=25{,}165{,}824\times10.917\approx275$ MB. Both match Part 3.
+
+4. A model has 12 attention heads. Someone sets $t=8$. Someone else sets $t=16$ across two 8-GPU servers. What goes wrong in each case?
+
+   <strong>Answer:</strong> With $t=8$, the 12 heads cannot be dealt out whole: 12 does not divide by 8, and Megatron-LM's attention split assigns whole heads. With $t=16$ across two servers, the four all-reduces per layer per micro-batch must cross the slower links between servers. In the toy model a layer's communication at $t=16$ would take 30.2 ms against 9.4 ms of compute. Narayanan and colleagues advise keeping $t$ at or below the GPUs per server.
+
+5. You have 64 GPUs in 8 servers of 8 GPUs and a model of about 160 billion parameters that does not fit in one server. How would you lay it out, and what would you add if activation memory is still too large?
+
+   <strong>Answer:</strong> Use 8-way tensor parallelism inside each server, where the links are fast and the all-reduces happen every micro-batch. Use pipeline parallelism across the 8 servers, which only sends boundary activations point to point. Add data parallelism if more GPUs are available. Narayanan and colleagues found tensor-parallel size 8 fastest for a model of this size on 64 GPUs. [§5.4.1][nara21] For activation memory, add sequence parallelism, which removes the replicated $10sbh$ term without extra traffic, and recompute some activations.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces how tensor parallelism became a standard part of large-model training.
+
+Splitting individual tensor operations across devices predates Megatron-LM. Shoeybi and colleagues cite Mesh-TensorFlow, a language for describing such splits, as using similar ideas. [§2.3][shoeybi] Megatron-LM's 2019 contribution was a split for transformers simple enough to add to existing PyTorch code with a few communication calls. It needed no new compiler. [Abstract][shoeybi]
+
+Megatron-LM trained an 8.3-billion-parameter language model on 512 V100 GPUs, with 8-way tensor parallelism inside each server and 64-way data parallelism across them. Compared with a single-GPU baseline of 39 TFLOP/s, the abstract reports 15.1 PFLOP/s at 76% scaling efficiency. The scaling figure gives 74% for the full 512-GPU run. [Abstract, §5.1.1][shoeybi]
+
+In 2021, Narayanan and colleagues combined tensor, pipeline and data parallelism to run training iterations of a trillion-parameter model on 3,072 GPUs. Their main rule of thumb was tensor parallelism inside servers and pipeline parallelism across them. [§1, §3.2][nara21] In 2022, Korthikanti and colleagues added sequence parallelism and selective recomputation to cut activation memory. [Abstract][korth]
+
+Next steps: `pipeline-parallelism` covers splitting by layers, and `data-parallelism` covers copying the model. [GPU computing](/en/wiki/gpu-computing/) and [matrix multiplication](/en/wiki/matrix-multiplication/) explain why large, regular matrix products run fast. [Mixed precision](/en/wiki/mixed-precision/) explains the 16-bit values assumed in the memory formulas.
+
+[shoeybi]: https://arxiv.org/pdf/1909.08053v4
+[korth]: https://arxiv.org/pdf/2205.05198v1
+[nara21]: https://arxiv.org/pdf/2104.04473v5

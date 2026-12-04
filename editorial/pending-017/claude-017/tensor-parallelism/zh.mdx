@@ -1,0 +1,280 @@
+---
+{"topic": "tensor-parallelism", "locale": "zh", "title": "张量并行：把每一层切到多个设备上", "description": "张量并行把每一层内部的权重矩阵切到多块 GPU 上，每块 GPU 只保存并计算每一层的一部分。本文讲 Megatron-LM 如何切分 Transformer 的 MLP 和注意力、为什么每层每个方向只需两次全归约，它在内存和通信上的代价，序列并行如何去掉被复制的激活，以及它为什么留在一台服务器内部。", "kind": "engineering", "level": "advanced", "sources": ["shoeybi-megatron-lm-2019-scoped-017", "korthikanti-activation-recomputation-2022-scoped-017", "narayanan-megatron-ptdp-2021-scoped-017"], "version": 1, "review": "written"}
+---
+<h2 id="intuition">切开每一层，而不是切开层的堆叠</h2>
+
+张量并行把网络每一层里的大矩阵切到几块 GPU 上。每块 GPU 都保存每一层的一片，并计算每次矩阵乘法中属于自己的那一份。然后各 GPU 把部分结果加起来。结果与在一个设备上运行相同，只差极小的舍入误差。
+
+可以这样想。一个 [Transformer](/zh/wiki/transformer/) 层包含几个很大的权重矩阵。假设某个矩阵有 4,096 列，而你有 4 块 GPU。每块 GPU 分到 1,024 列。每块 GPU 用同一个输入乘以自己的列，得到输出的一片。没有哪块 GPU 需要完整的矩阵。
+
+代价是通信。各片结果总要在某处合并，而且每一层、每一批数据都要合并。Megatron-LM 由 NVIDIA 研究人员在 2019 年提出。它找到了一种安排，每个模块在每个方向只需合并一次。[第3节][shoeybi]
+
+先说几个术语。这里的<strong>设备</strong>指一块 GPU。<strong>全归约</strong>（all-reduce）是一种集体操作：每个设备贡献一个数组，每个设备都收到所有数组之和。<strong>张量并行规模</strong> $t$ 是共同承担一层的设备数。<strong>激活</strong>是一层产生的中间输出，训练时要留到反向传播再用。
+
+张量并行是分摊训练的三种常见方式之一。`data-parallelism`（数据并行）复制整个模型、切分批数据。`pipeline-parallelism`（流水线并行）让每个设备负责不同的一组层。张量并行则切开层的内部。大模型通常三者并用。[第1节][nara21]
+
+<h2 id="theory">Megatron-LM 如何切分一个 Transformer 层</h2>
+
+本节按 Megatron-LM 的设计，依次讲 MLP 模块、反向传播、注意力模块和不切分的部分。然后计算内存和通信，解释序列并行，并说明为什么需要高速互联。
+
+### MLP 模块：先按列切，再按行切
+
+Transformer 的 MLP 模块（只有一个隐藏层的[多层感知机](/zh/wiki/multilayer-perceptron/)）是两次矩阵乘法，中间夹一个 [GeLU](/zh/wiki/gelu-silu/) 非线性：
+
+$$Y=\mathrm{GeLU}(XA),\qquad Z=YB$$
+
+意思是：输入 $X$ 每行对应一个词元，乘以 $A$ 后隐藏维度从 $h$ 变宽到 $4h$。对每个元素做 GeLU。结果再乘以 $B$，宽度缩回 $h$。
+
+Megatron-LM 把 $A$ 切成若干列块，把 $B$ 切成对应的行块：
+
+$$A=[A_1,\dots,A_t],\qquad B=\begin{bmatrix}B_1\\ \vdots\\ B_t\end{bmatrix},\qquad Z=\sum_{i=1}^{t}\mathrm{GeLU}(XA_i)\,B_i$$
+
+意思是：设备 $i$ 保存列块 $A_i$ 和行块 $B_i$。它算出 $\mathrm{GeLU}(XA_i)$，也就是隐藏层完整的一片，再乘以 $B_i$。最终输出是 $t$ 个设备结果之和。
+
+顺序很关键。$A$ 的每个列块给出一部分隐藏单元的完整输入，所以每个设备可以各自做 GeLU，无需交流。行块 $B_i$ 恰好需要这些隐藏单元，所以第二次乘法也在本地完成。唯一的通信是在 dropout 之前把结果求和，即一次全归约。[第3节，式1–3][shoeybi]
+
+反过来就不行。如果 $A$ 按行切，每个设备手里只有 GeLU 输入的一部分和：
+
+$$\mathrm{GeLU}(X_1A_1+X_2A_2)\neq\mathrm{GeLU}(X_1A_1)+\mathrm{GeLU}(X_2A_2)$$
+
+意思是：GeLU 是非线性的，和的 GeLU 不等于 GeLU 之和。所以这种切法要在 GeLU 之前同步一次。[第3节][shoeybi] 本文的程序里，错误切法偏差 0.93，正确切法的误差只有约 $10^{-15}$。
+
+### 反向传播：两个共轭算子
+
+训练还需要梯度。反向传播时，每个设备对输入 $X$ 的梯度的贡献同样是一个求和中的一项：
+
+$$\frac{\partial L}{\partial X}=\sum_{i=1}^{t}\Big(\big(\tfrac{\partial L}{\partial Z}B_i^{\top}\big)\odot\mathrm{GeLU}'(XA_i)\Big)A_i^{\top}$$
+
+意思是：设备 $i$ 把输出梯度依次传回自己的 $B_i$、自己那一片 GeLU 导数和自己的 $A_i$。把 $t$ 个结果相加，就得到完整的输入梯度，所以反向传播也需要一次全归约。这里 $L$ 是损失，$\odot$ 表示逐元素相乘。
+
+Megatron-LM 把这写成两个小算子。算子 $f$ 放在模块之前：前向时什么也不做，反向时对梯度做全归约。算子 $g$ 放在模块之后：前向时做全归约，反向时什么也不做。论文称二者共轭，每个只用几行 PyTorch 代码实现。[第3节，代码1][shoeybi] 背后的梯度规则见[反向传播](/zh/wiki/backpropagation/)。
+
+### 注意力模块：每个设备一组注意力头
+
+[多头注意力](/zh/wiki/multihead-attention/)本来就分成相互独立的头。Megatron-LM 把查询、键、值矩阵按列切，让每个头的矩阵乘法都在一个设备上完成。每个设备为自己的头计算[注意力](/zh/wiki/attention/)，不需要任何通信。注意力之后的输出投影像上面的 $B$ 一样按行切，部分结果再求和。[第3节][shoeybi]
+
+所以注意力模块同样需要前向一次、反向一次全归约。一个完整的 Transformer 层因此在前向需要两次全归约，反向两次，共四次。[第3节，图4][shoeybi] 注意力头是整个分配的，所以头数必须能被 $t$ 整除。
+
+### 不切分的部分
+
+有些部分不切。dropout、[层归一化](/zh/wiki/layer-normalization/)和残差连接计算量小，每个设备都在完整的激活上各算一份。层归一化的参数在每个设备上复制一份。因为每个值要么在本地，要么有副本，每个设备只更新自己的参数，不需要发送更新后的权重。[第3节][shoeybi]
+
+词表相关的层要特别处理。输入嵌入沿词表维度切分，之后需要一次全归约。输出端如果收集全部 logits，要传 $b\times s\times v$ 个数。这里 $b$ 是批大小，$s$ 是序列长度，$v$ 是词表大小。Megatron-LM 把输出乘法和交叉熵损失融合在一起，只交换 $b\times s$ 个数。[第3节][shoeybi]
+
+随机数也要小心。切分区域之外的 dropout 在所有设备上用同一个种子，各设备丢弃相同的元素。切分区域之内的 dropout 用另一个生成器，每个设备的种子都不同。[附录 B.2][shoeybi]
+
+### 内存：哪些变小，哪些不变
+
+把一层切成 $t$ 份，它的权重和对应的优化器状态都除以 $t$。激活要复杂一些。Korthikanti 等人统计了一层为反向传播保存的字节数，假设激活用 16 位、dropout 掩码用 1 字节。[第4.1节][korth] 只用张量并行时：
+
+$$M_{\mathrm{TP}}=sbh\Big(10+\frac{24}{t}+\frac{5as}{ht}\Big),\qquad M_{\mathrm{TP+SP}}=\frac{sbh}{t}\Big(34+\frac{5as}{h}\Big)$$
+
+意思是：左式是每个设备每层保存的激活内存（字节），$a$ 是注意力头数。$10sbh$ 这一项不随 $t$ 变小，它来自每个设备都完整保存的模块输入、层归一化和 dropout。[第4.2.1–4.2.2节，式2][korth] 右式加上了下面要讲的序列并行，这时所有项都除以 $t$。[第4.2.2节，式4][korth]
+
+### 序列并行
+
+层归一化和 dropout 对序列中每个位置分别计算。所以 Korthikanti 等人把这些区域改为沿序列切分：每个设备只保留 $s/t$ 个位置。这就是<strong>序列并行</strong>。[第4.2.2节][korth]
+
+两种切分之间的切换需要新的算子。进入注意力或 MLP 模块之前，用全收集（all-gather）在每个设备上拼出完整序列。离开模块之后，用归约散射（reduce-scatter）一边把部分结果求和，一边把各自那段位置分给每个设备。反向传播时两者角色互换。[第4.2.2节，式3][korth]
+
+这不增加通信量。环形全归约本身就是一次归约散射加一次全收集。所以四次全归约与四对归约散射和全收集传输的数据量相同。[第4.2.2节][korth] 他们在一个 220 亿参数模型的单层上测量，前向时间从 7.7 ms 降到 7.2 ms。但两个分开的操作实际比一次全归约慢，抵消了部分收益。[第6.2节，表4][korth]
+
+序列并行主要是为了省内存。它与只重算每层一部分的做法结合，把激活内存减少了约五倍。这样大模型训练时需要的重计算少得多。[第6.1节、第6.3节][korth] 重计算的一般做法见[激活检查点](/zh/wiki/activation-checkpointing/)。
+
+### 通信，以及它为什么留在服务器内部
+
+Narayanan 等人写出了通信量。每一层在前向对 $bsh$ 个数的张量做两次全归约，反向再做两次。按他们的代价模型，每个设备总共发送：
+
+$$V_{\mathrm{TP}}=8\,bsh\,\frac{t-1}{t}$$
+
+意思是：每个设备每层、每个微批次（批数据中的一小份）发送的数值个数，前向和反向都算在内。随着 $t$ 增大，它趋近 $8bsh$，从不下降。同时每个设备分到的计算量按 $1/t$ 下降。[第3.2节][nara21]
+
+这就是核心取舍。每层用的设备越多，每个设备的计算越少，但每个设备的通信量不变。而且这些通信每层都有，每个微批次都有。相比之下，流水线并行每个微批次只在相邻设备之间点对点地发送 $bsh$ 个数。[第3.2节][nara21]
+
+所以张量并行需要很快的链路。一台服务器内部，GPU 之间用 NVLink 和 NVSwitch 连接；服务器之间则走较慢的网络。Korthikanti 等人指出，张量并行通常只用于一小组高速互联的 GPU，比如同一台服务器里的 GPU。[第1节][korth] Narayanan 等人建议张量并行的规模不超过一台服务器的 GPU 数，跨服务器用流水线并行。[第3.2节][nara21]
+
+<h2 id="implementation">在一个进程里切分一层</h2>
+
+本节先用数值验证切分，再估算它的代价。程序是合成的。“设备”只是同一进程中 NumPy 数组的切片，全归约就是用 Python 的 `sum` 把各设备的结果相加。没有用到真实的 GPU 或网络。
+
+第1部分构造一个隐藏维度 64、16 个词元的 MLP，切成 $t=1,2,4,8$ 份。它把求和后的输出和输入梯度与不切分的结果比较，并试一下错误的顺序。第2部分把 8 个注意力头分到多个设备上。第3部分是一个代价模型，针对 Megatron-LM 83 亿参数配置中的一层。配置为 $h=3072$、32 个头、$s=1024$、$b=8$。[表1，第5.1节][shoeybi]
+
+第3部分有几条明确的假设。每块 GPU 的计算速度为 39 TFLOP/s，这是 Megatron-LM 实测的单 GPU 速度。[第5.1.1节][shoeybi] 服务器内部链路为 300 GB/s，服务器之间每块 GPU 为 12.5 GB/s。Megatron-LM 的服务器内部是 300 GB/s，服务器之间是 100 GB/s。把后者平分给 8 块 GPU 是本文的假设。[第5节][shoeybi] 模型不考虑通信与计算的重叠、延迟，也不考虑小矩阵乘法效率较低。
+
+```python
+import numpy as np
+
+
+def gelu(x):
+    return 0.5 * x * (1 + np.tanh(np.sqrt(2 / np.pi) * (x + 0.044715 * x**3)))
+
+
+def gelu_grad(x):
+    u = np.sqrt(2 / np.pi) * (x + 0.044715 * x**3)
+    du = np.sqrt(2 / np.pi) * (1 + 3 * 0.044715 * x**2)
+    return 0.5 * (1 + np.tanh(u)) + 0.5 * x * (1 - np.tanh(u) ** 2) * du
+
+
+def softmax(z):
+    z = z - z.max(axis=-1, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(axis=-1, keepdims=True)
+
+
+rng = np.random.default_rng(1909)
+tokens, h, heads = 16, 64, 8
+X = rng.standard_normal((tokens, h))
+A = rng.standard_normal((h, 4 * h)) / np.sqrt(h)
+B = rng.standard_normal((4 * h, h)) / np.sqrt(4 * h)
+dZ = rng.standard_normal((tokens, h))
+
+Z = gelu(X @ A) @ B
+dX = ((dZ @ B.T) * gelu_grad(X @ A)) @ A.T
+
+print("Part 1: MLP block, column-split A then row-split B")
+for t in [1, 2, 4, 8]:
+    cols = np.split(np.arange(4 * h), t)
+    partial = [gelu(X @ A[:, c]) @ B[c, :] for c in cols]
+    Z_tp = sum(partial)
+    partial_dx = [((dZ @ B[c, :].T) * gelu_grad(X @ A[:, c])) @ A[:, c].T for c in cols]
+    dX_tp = sum(partial_dx)
+    print(f"t={t}: forward max |error| {np.abs(Z_tp - Z).max():.1e}, "
+          f"backward dX max |error| {np.abs(dX_tp - dX).max():.1e}, "
+          f"weights per device {A[:, cols[0]].size + B[cols[0], :].size}")
+
+rows = np.split(np.arange(h), 2)
+wrong = sum(gelu(X[:, r] @ A[r, :]) for r in rows) @ B
+print(f"wrong split (row-split A, GeLU before the sum): max |error| {np.abs(wrong - Z).max():.2f}")
+
+print()
+print("Part 2: attention block, heads split across devices, output projection row-split")
+Wq, Wk, Wv, Wo = (rng.standard_normal((h, h)) / np.sqrt(h) for _ in range(4))
+dh = h // heads
+
+
+def attention(cols):
+    out = []
+    for k in range(0, len(cols), dh):
+        c = cols[k:k + dh]
+        q, kk, v = X @ Wq[:, c], X @ Wk[:, c], X @ Wv[:, c]
+        out.append(softmax(q @ kk.T / np.sqrt(dh)) @ v)
+    return np.concatenate(out, axis=1) @ Wo[cols, :]
+
+
+full = attention(np.arange(h))
+for t in [2, 4, 8]:
+    parts = [attention(c) for c in np.split(np.arange(h), t)]
+    print(f"t={t}: heads per device {heads // t}, max |error| {np.abs(sum(parts) - full).max():.1e}")
+
+print()
+print("Part 3: cost per transformer layer as t grows (Megatron-style 8.3B configuration)")
+b, s, h, a = 8, 1024, 3072, 32
+flop_rate, intra_bw, inter_bw = 39e12, 300e9, 100e9 / 8
+params = 12 * h * h
+flops = 3 * (24 * b * s * h * h + 4 * b * s * s * h)
+print(f"b={b}, s={s}, h={h}, a={a}; assumed {flop_rate / 1e12:.0f} TFLOP/s per GPU, "
+      f"{intra_bw / 1e9:.0f} GB/s inside a server, {inter_bw / 1e9:.1f} GB/s per GPU between servers")
+print("  t  params/GPU(M)  act/layer TP(MB)  act/layer TP+SP(MB)  comm/GPU(MB)  compute(ms)  comm in(ms)  comm out(ms)")
+for t in [1, 2, 4, 8, 16, 32]:
+    act_tp = s * b * h * (10 + 24 / t + 5 * a * s / (h * t))
+    act_sp = s * b * h * (34 / t + 5 * a * s / (h * t))
+    comm = 2 * 8 * b * s * h * (t - 1) / t
+    compute = flops / t / flop_rate
+    print(f"{t:3d}  {params / t / 1e6:12.1f}  {act_tp / 1e6:16.0f}  {act_sp / 1e6:19.0f}  {comm / 1e6:12.0f}"
+          f"  {compute * 1e3:11.1f}  {comm / intra_bw * 1e3:11.2f}  {comm / inter_bw * 1e3:12.1f}")
+pp = 2 * b * s * h
+print(f"pipeline boundary, for comparison: {pp / 1e6:.0f} MB per micro-batch per direction, once per stage")
+```
+
+程序输出：
+
+```text
+Part 1: MLP block, column-split A then row-split B
+t=1: forward max |error| 0.0e+00, backward dX max |error| 0.0e+00, weights per device 32768
+t=2: forward max |error| 0.0e+00, backward dX max |error| 0.0e+00, weights per device 16384
+t=4: forward max |error| 1.4e-15, backward dX max |error| 1.1e-15, weights per device 8192
+t=8: forward max |error| 1.3e-15, backward dX max |error| 1.1e-15, weights per device 4096
+wrong split (row-split A, GeLU before the sum): max |error| 0.93
+
+Part 2: attention block, heads split across devices, output projection row-split
+t=2: heads per device 4, max |error| 5.6e-16
+t=4: heads per device 2, max |error| 5.6e-16
+t=8: heads per device 1, max |error| 6.7e-16
+
+Part 3: cost per transformer layer as t grows (Megatron-style 8.3B configuration)
+b=8, s=1024, h=3072, a=32; assumed 39 TFLOP/s per GPU, 300 GB/s inside a server, 12.5 GB/s per GPU between servers
+  t  params/GPU(M)  act/layer TP(MB)  act/layer TP+SP(MB)  comm/GPU(MB)  compute(ms)  comm in(ms)  comm out(ms)
+  1         113.2              2198                 2198             0        150.7         0.00           0.0
+  2          56.6              1225                 1099           201         75.3         0.67          16.1
+  4          28.3               738                  549           302         37.7         1.01          24.2
+  8          14.2               495                  275           352         18.8         1.17          28.2
+ 16           7.1               373                  137           377          9.4         1.26          30.2
+ 32           3.5               312                   69           390          4.7         1.30          31.2
+pipeline boundary, for comparison: 50 MB per micro-batch per direction, once per stage
+```
+
+<strong>第1部分：切分是精确的。</strong>对每个 $t$，求和后的输出和输入梯度都与不切分的结果一致，误差为 0 或约 $1.4\times10^{-15}$。这些极小的误差来自加法顺序不同，而不是近似。$t$ 每翻一倍，每个设备的权重数减半，从 32,768 降到 4,096。若像按行切分那样在求和之前做 GeLU，偏差为 0.93。
+
+<strong>第2部分：注意力按头切分。</strong>每个设备分到 4、2 或 1 个头，输出投影按行切。求和结果与完整注意力的差距在 $7\times10^{-16}$ 以内。
+
+<strong>第3部分：两种代价朝相反方向变化。</strong>每块 GPU 的参数和计算量按 $1/t$ 下降。每块 GPU 发送的字节数却趋近 $2\times8bsh$，约 403 MB，从不下降。$t=8$ 时，在 300 GB/s 链路上全归约约占计算时间的 6%。在 12.5 GB/s 链路上则比计算还长。
+
+<strong>第3部分：激活内存需要序列并行。</strong>只用张量并行时，每层激活内存会趋于平稳。它不可能低于被复制的 $10sbh$ 字节，这里约 252 MB。加上序列并行后，它按 $t$ 成比例下降。作为对比，流水线的阶段边界每个阶段只跨越一次，而不是每层四次。
+
+<h2 id="limitations">局限与取舍</h2>
+
+本节列出张量并行在什么情况下不再划算，以及这个玩具模型忽略了什么。
+
+<strong>通信量不会缩小。</strong>随着 $t$ 增大，每个设备每层的通信量趋近 $8bsh$ 个数，而计算量在下降。Narayanan 等人在 59 亿参数模型上做了测试。张量并行每个微批次都要做全归约，这些通信占据了端到端训练时间的大头，跨服务器时尤其如此。[第5.4.3节][nara21] 张量并行和流水线并行搭配不当，吞吐量可能低至一半。[第1节][nara21]
+
+<strong>小矩阵算得慢。</strong>一层切得越细，每个设备的矩阵乘法越小，而 GPU 处理小矩阵的效率更低。[第3.3.2节][nara21] Megatron-LM 直接测到了这一点。一个 12 亿参数的模型固定批大小训练。用 2 块 GPU 快 1.64 倍，4 块快 2.34 倍，8 块只快 2.98 倍。[附录 D.2，表8][shoeybi] 第3部分假设计算速度不变，忽略了这一点，所以对大 $t$ 偏乐观。
+
+<strong>高速链路是硬件前提。</strong>Narayanan 等人用的服务器每台装 8 块 80 GB A100。他们报告，张量并行对约 200 亿参数以内的模型效果很好。再大，它的全归约就得跨越服务器之间较慢的链路。[第1节][nara21] Shoeybi 等人当时就指出，超过 160 亿参数的模型会超出一台 16 卡服务器，还需要流水线并行。[第6节][shoeybi]
+
+<strong>头数限制了切分。</strong>注意力头是整个分配的，所以 $t$ 必须整除头数。模型规模不变时，头数越多，每个头的矩阵乘法越小。在 8 块 GPU 上训练 83 亿参数模型时，扩展效率从 16 个头的 82% 降到 32 个头的 77%。[附录 D.1，表7][shoeybi]
+
+<strong>复制的部分占用内存。</strong>没有序列并行时，每个设备都保存层归一化和 dropout 激活的完整副本，即 $10sbh$ 这一项。序列并行去掉了它，但其中的归约散射和全收集实际运行起来比一次全归约慢。[第6.2节][korth]
+
+<strong>规模大了不能单独使用。</strong>张量并行只在一小组 GPU 内切分权重和激活。设备再多，就要在服务器之间配合 `pipeline-parallelism`，并用 `data-parallelism` 提高吞吐。Megatron-LM 让每台服务器的 8 块 GPU 组成一个张量并行组。64 个这样的组再做数据并行，共 512 块 GPU。[附录 B.1][shoeybi]
+
+<strong>示例只是玩具。</strong>切分验证用的是同一进程中的小随机矩阵。代价表是用假设的速度做的粗略估算，不是对任何系统的测量。
+
+<h2 id="exercises">习题</h2>
+
+这些习题涉及切分的顺序、手算通信量和内存、切分失效的情形，以及为集群选择布局。
+
+1. 为什么 Megatron-LM 把 MLP 的第一个矩阵按列切、第二个按行切，而不是反过来？
+
+   <strong>答案：</strong>$A$ 的列块让每个设备拿到一部分隐藏单元的完整输入，可以在本地做 GeLU。$B$ 的行块恰好需要这些隐藏单元，所以第二次乘法也在本地完成。唯一的通信是把 $t$ 个输出相加。如果先按行切 $A$，GeLU 里就只有部分和。和的 GeLU 不等于 GeLU 之和，所以要在 GeLU 之前同步；程序里这种省事的做法偏差 0.93。
+
+2. 取 $b=8$、$s=1024$、$h=3072$、$t=4$，数值为 16 位。每个设备每层每个微批次发送多少字节？在 300 GB/s 和 12.5 GB/s 下各需要多长时间？
+
+   <strong>答案：</strong>$bsh=8\times1024\times3072=25{,}165{,}824$。于是 $V=8\times bsh\times3/4=150{,}994{,}944$ 个数，即 301,989,888 字节，约 302 MB。300 GB/s 下约 1.01 ms，12.5 GB/s 下约 24.2 ms。两者都与第3部分 $t=4$ 那一行一致。
+
+3. 同一个模型，$t=8$，$a=32$ 个头。分别计算只用张量并行、以及加上序列并行时每层的激活内存。
+
+   <strong>答案：</strong>$5as/(ht)=5\times32\times1024/(3072\times8)\approx6.667$。只用张量并行：$sbh(10+3+6.667)=25{,}165{,}824\times19.667\approx495$ MB。加上序列并行：$sbh(34/8+6.667)=25{,}165{,}824\times10.917\approx275$ MB。两者都与第3部分一致。
+
+4. 一个模型有 12 个注意力头。有人设 $t=8$，另一个人在两台 8 卡服务器上设 $t=16$。两种情况各出了什么问题？
+
+   <strong>答案：</strong>$t=8$ 时，12 个头无法整个分配。12 不能被 8 整除，而 Megatron-LM 的注意力切分按整个头分配。$t=16$ 横跨两台服务器时，每层每个微批次的四次全归约都要经过服务器之间较慢的链路。在玩具模型中，$t=16$ 时一层的通信需要 30.2 ms，而计算只要 9.4 ms。Narayanan 等人建议 $t$ 不超过每台服务器的 GPU 数。
+
+5. 你有 8 台服务器、每台 8 块 GPU，共 64 块，要训练一个约 1600 亿参数、一台服务器装不下的模型。怎样布局？如果激活内存仍然太大，还要加什么？
+
+   <strong>答案：</strong>在每台服务器内用 8 路张量并行，那里链路快，而全归约每个微批次都要做。在 8 台服务器之间用流水线并行，只需点对点地发送边界激活。GPU 更多时再加数据并行。Narayanan 等人发现，在 64 块 GPU 上训练这种规模的模型时，张量并行规模为 8 最快。[第5.4.1节][nara21] 至于激活内存，可以加上序列并行，它在不增加通信量的情况下去掉被复制的 $10sbh$ 项，并重算一部分激活。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节回顾张量并行如何成为大模型训练的标准组成部分。
+
+把单个张量运算切到多个设备上的做法早于 Megatron-LM。Shoeybi 等人提到 Mesh-TensorFlow 用了相似的思路，它是一种描述这类切分的语言。[第2.3节][shoeybi] Megatron-LM 在 2019 年的贡献，是为 Transformer 找到一种足够简单的切分。它只需在现有 PyTorch 代码中加几次通信调用，不需要新的编译器。[摘要][shoeybi]
+
+Megatron-LM 在 512 块 V100 GPU 上训练了一个 83 亿参数的语言模型。每台服务器内用 8 路张量并行，服务器之间用 64 路数据并行。以 39 TFLOP/s 的单 GPU 基线为参照，摘要报告了 15.1 PFLOP/s、76% 的扩展效率。扩展效率图中给出的完整 512 卡运行为 74%。[摘要，第5.1.1节][shoeybi]
+
+2021 年，Narayanan 等人把张量、流水线和数据并行结合起来。他们在 3,072 块 GPU 上运行了一万亿参数模型的训练迭代。他们的主要经验法则是：服务器内用张量并行，服务器之间用流水线并行。[第1节、第3.2节][nara21] 2022 年，Korthikanti 等人加入了序列并行和选择性重计算，以减少激活内存。[摘要][korth]
+
+下一步：`pipeline-parallelism` 讲按层切分，`data-parallelism` 讲复制模型。[GPU 计算](/zh/wiki/gpu-computing/)和[矩阵乘法](/zh/wiki/matrix-multiplication/)解释了为什么规整的大矩阵乘法算得快。[混合精度](/zh/wiki/mixed-precision/)解释了内存公式中假设的 16 位数值。
+
+[shoeybi]: https://arxiv.org/pdf/1909.08053v4
+[korth]: https://arxiv.org/pdf/2205.05198v1
+[nara21]: https://arxiv.org/pdf/2104.04473v5

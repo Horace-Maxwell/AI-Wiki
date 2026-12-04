@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "pipeline-parallelism": ["backpropagation", "minibatches", "gradient-accumulation", "activation-checkpointing"],
+  "tensor-parallelism": ["matrix-multiplication", "multilayer-perceptron", "multihead-attention", "transformer"],
   "data-parallelism": ["sgd", "minibatches", "warmup", "backpropagation"],
   "distributed-training": ["sgd", "minibatches", "gpu-computing", "parallel-computing"],
   "training-pipelines": ["ml-lifecycle", "data-pipelines", "git-reproducibility"],
@@ -896,6 +898,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["pipeline-parallelism", "parallel-computing"],
+  ["pipeline-parallelism", "gpu-computing"],
+  ["pipeline-parallelism", "batch-normalization"],
+  ["tensor-parallelism", "pipeline-parallelism"],
+  ["tensor-parallelism", "activation-checkpointing"],
+  ["tensor-parallelism", "gpu-computing"],
+  ["tensor-parallelism", "layer-normalization"],
   ["data-parallelism", "all-reduce"],
   ["data-parallelism", "zero-optimization"],
   ["data-parallelism", "fsdp"],

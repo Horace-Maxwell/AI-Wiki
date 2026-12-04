@@ -1,0 +1,366 @@
+---
+{"topic": "pipeline-parallelism", "locale": "zh", "title": "流水线并行：把网络切成多个阶段", "description": "流水线并行把网络的层切成连续的几个阶段，分别放在不同设备上，再让微批次像装配线上的产品一样依次流过。本文讲设备为什么会在占比为 (p−1)/(m+p−1) 的气泡中空闲，GPipe、PipeDream 的 1F1B 调度和交错调度如何在空闲时间、内存与通信之间取舍，以及为什么需要激活重计算和权重暂存。", "kind": "engineering", "level": "advanced", "sources": ["huang-gpipe-2019-scoped-017", "narayanan-pipedream-sosp-2019-scoped-017", "narayanan-megatron-ptdp-2021-scoped-017", "korthikanti-activation-recomputation-2022-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style edits were applied in batch 017; this checker did the D012 readability pass on both languages before the factual check. Reran example.py with the pinned numpy 1.26.4 interpreter (OPENBLAS_NUM_THREADS=1, OMP_NUM_THREADS=1): output identical to example.stdout.txt, and the code and output blocks in both languages are byte-identical to the files. Checked by hand that the simulated bubbles equal (p-1)/(m+p-1), that the interleaved run equals (p-1)/(vm+p-1) = x/(1+x) with x = (1/v)(p-1)/m, that its stage-1 peak of 5.5 equals Korthikanti's p+(p-1)/v (their factor 1+(p-1)/(pv) times p), that the minibatch-5 counts (1/4/3 on stage 1) and stashed versions 4/3/2/1 follow from the 1F1B order, that 105 to 140 units is (m+p-1) times 3 versus 4, that 32.1 GiB vs 0.56 GiB follows from sbh(34+5as/h) with GPT-3 175B dimensions, and the exercise 2 arithmetic. Downloaded and re-read GPipe arXiv 1811.06965v5 (Fig. 2 caption, sec. 2.2-2.3, sec. 3 with Tables 2-3 text, sec. 6), the PipeDream SOSP '19 PDF (abstract, sec. 1, sec. 2.2, sec. 3.2-3.3, sec. 5.4 text), Narayanan et al. arXiv 2104.04473v5 (sec. 1, sec. 2.2.1-2.2.2 with the Fig. 4 caption, sec. 3.2, 3.4, 3.5, 5.3.2, 5.6 and the related-work limit on devices) and Korthikanti et al. arXiv 2205.05198v1 (sec. 1, sec. 4.1, sec. 4.2.3, sec. 5). Compared zh and en section by section; checked catalogue IDs, aliases (unique and not owned elsewhere), links, and that the shared Narayanan and Korthikanti rows are identical to those in tensor-parallelism and distributed-training. Ran check-draft-prose. Not checked: PipeDream-2BW (not read; PipeDream-Flush is described only as Narayanan et al. 2021 describe it), figure contents beyond captions, and whether the reconstructed interleaved order matches Megatron-LM's code.", "reviewRecord": "pipeline-parallelism"}
+---
+<h2 id="intuition">层的装配线</h2>
+
+流水线并行把网络的层切成连续的几组，称为阶段，每个阶段放在一个设备上。每批数据再切成若干微批次，像装配线上的产品一样依次流过各个阶段。当一个阶段处理第 3 个微批次时，下一个阶段可以处理第 2 个。
+
+先看它要解决的问题。一个 GPU 装不下的模型可以按层切开。第 1–12 层放在 GPU 1，第 13–24 层放在 GPU 2，依此类推。但如果一次只送一整批数据进去，就只有一块 GPU 在干活，其余都在等。GPipe 的作者说这种朴素做法的利用率严重不足。[图2][gpipe]
+
+办法是让好几个微批次同时在流水线里。GPipe 由 Google 在 2018 年提出。它把每个小批量切成 $m$ 个微批次，依次送入流水线。各微批次的梯度加起来，最后只更新一次权重。[第2.2节][gpipe]
+
+仍然会有空闲。开始时，后面的阶段要等第一个微批次传过来。结束时，前面的阶段要等最后的梯度传回来。这段空闲时间叫作<strong>气泡</strong>。$p$ 个耗时相同的阶段下，它占总时间的 $(p-1)/(m+p-1)$，所以微批次越多，气泡越小。[第2.3节][gpipe]
+
+几个术语。<strong>阶段</strong>是一个设备上的一组连续层。<strong>微批次</strong>是一个[小批量](/zh/wiki/minibatches/)中的一份。<strong>前向传播</strong>计算输出，<strong>反向传播</strong>按相反顺序计算梯度。<strong>调度</strong>是每个设备执行前向和反向的先后顺序。激活是一个阶段在反向传播之前必须保存的中间输出。
+
+<h2 id="theory">调度、气泡与内存</h2>
+
+本节先讲 GPipe 的调度和气泡，再讲 PipeDream 的一前一后调度与权重版本问题。然后讲如今常用的同步版本、交错调度，以及激活重计算。
+
+### GPipe：微批次与一次同步更新
+
+GPipe 把网络看作一串层。它把连续的层分成若干单元（cell），每个单元放在一个加速器上。[第2.1节][gpipe] 它的划分器尽量让每个单元的估计开销相同，因为流水线的速度取决于最慢的阶段。[第2.2节][gpipe]
+
+训练时，每个大小为 $N$ 的小批量被切成 $M$ 个等大的微批次。先跑完所有前向，再跑所有反向。每个微批次的梯度用的是与其前向相同的权重。梯度相加后，每个小批量只应用一次。[第2.2节][gpipe] 这相当于把[梯度累积](/zh/wiki/gradient-accumulation/)铺在一条流水线上。因为更新是同步的，无论分成多少个阶段，训练得到的更新都一样。[第1节][gpipe]
+
+只有阶段边界上的激活需要在设备之间传递。所以即使 GPU 之间没有高速链路，GPipe 也能扩展。实验用的 GPU 之间只能经 PCIe 和主机传数据。用 32 个微批次、从 2 个阶段增加到 8 个时，一个 24 层 Transformer 提速 3.3 倍。[第2.3节，表3][gpipe]
+
+### 计算气泡
+
+假设有 $p$ 个耗时相同的阶段，一个微批次在一个阶段上前向耗时 $t_f$、反向耗时 $t_b$。第一个微批次要走 $p-1$ 步才到达最后一个阶段，最后一次反向也要走 $p-1$ 步才传回来。所以一批数据耗时：
+
+$$T=(m+p-1)\,(t_f+t_b)$$
+
+意思是：每个设备有 $m$ 个有用的时间段。再加上 $p-1$ 段填充和 $p-1$ 段排空，每段长 $t_f+t_b$。
+
+于是所有设备时间中空闲的比例为：
+
+$$\beta=\frac{(p-1)(t_f+t_b)}{(m+p-1)(t_f+t_b)}=\frac{p-1}{m+p-1}$$
+
+意思是：气泡 $\beta$ 只取决于阶段数和微批次数。4 个阶段、8 个微批次时为 $3/11\approx0.273$。$m$ 越大，它越接近零。GPipe 用大 O 记号给出了同样的表达式。[第2.3节][gpipe]
+
+Narayanan 等人用另一种方式衡量同一段空闲时间：以理想时间而不是总时间作分母。[第2.2.1节][nara21]
+
+$$\frac{t_{pb}}{t_{id}}=\frac{p-1}{m},\qquad \frac{t_{pb}^{\mathrm{int}}}{t_{id}}=\frac{1}{v}\cdot\frac{p-1}{m}$$
+
+意思是：气泡时间 $t_{pb}=(p-1)(t_f+t_b)$ 除以理想的批处理时间 $t_{id}=m(t_f+t_b)$，得到 $(p-1)/m$。4 个阶段、8 个微批次时为 0.375。第二个公式对应后面要讲的交错调度，每个设备有 $v$ 个模型块。两种算法描述的是同一段空闲时间，只是分母不同。
+
+实用的规则是 $m\gg p$。GPipe 在实验中发现，当 $M\geq4K$（$K$ 为阶段数）时气泡可以忽略。部分原因是重计算可以安排在本来空闲的时间里。[第2.3节][gpipe] Narayanan 等人报告，视微批次数而定，多达一半的时间可能花在清空流水线上。[第1节][nara21]
+
+### GPipe 的内存代价
+
+GPipe 先跑完全部 $m$ 次前向，才开始反向。所以每个阶段都要保存全部 $m$ 个微批次的激活，直到它们的反向到来。[第2.2.1节][nara21] 微批次越多，气泡越小，但这部分内存越大。GPipe 用后面要讲的重计算来应对。[第2.3节][gpipe]
+
+### PipeDream：一前一后
+
+PipeDream 由微软研究院、卡内基梅隆大学和斯坦福大学在 2019 年提出，用了另一种调度。在稳态下，每个阶段严格交替：为一个新的微批次做一次前向，再为一个较早的微批次做一次反向。这就是 <strong>1F1B</strong>（一前一后）调度。[第3.2节][pipedream] 开始时，第一个阶段只放入刚好填满流水线的微批次数：工作设备数除以第一阶段的副本数，向上取整。[第3.2节][pipedream]
+
+因为反向开始得早，一个阶段从不同时保存很多微批次：第一个阶段只放入大约与阶段数相当的微批次。[第3.2节][pipedream] PipeDream 还自动划分各层：先测量每层的耗时，再用动态规划让各阶段负载均衡。它也可能把一个慢的阶段复制到几块 GPU 上。[第3.1节][pipedream]
+
+最初的 PipeDream 从不停下来清空流水线，每个阶段在每次反向之后都更新权重。这就造成了不匹配。设流水线有 4 个阶段。第 1 阶段在第 1 个微批次的更新之后做第 5 个微批次的前向。而它的反向要等到第 2、3、4 个微批次的更新之后。梯度会用与前向不同的权重计算，这是无效的。[第3.3节][pipedream]
+
+### 权重暂存
+
+PipeDream 的解决办法是<strong>权重暂存</strong>（weight stashing）。每个阶段为每个在途的微批次保存一份权重。前向用最新的权重，并把这个版本存下来。同一个微批次的反向再用存下来的版本。[第3.3节][pipedream]
+
+这样每个阶段的梯度都有效，但同一个微批次在不同阶段仍可能用不同版本。一种称为纵向同步（vertical sync）的可选技术可以解决这一点。[第3.3节][pipedream] 用权重暂存时，若有 $n$ 个阶段，第 1 阶段的梯度用的是落后 $n$ 步的权重。第 2 阶段落后 $n-1$ 步，依此类推。PipeDream 认为它的默认语义介于单机训练与同步数据并行之间。[第3.3节][pipedream]
+
+PipeDream 认为内存仍然可控。$n$ 个设备每个只保存 $1/n$ 的权重，最多 $n$ 个版本，所以峰值与数据并行相当。[第3.3节、第5.4节][pipedream]
+
+### 带清空的 1F1B
+
+大模型训练通常需要严格的同步更新。所以 Narayanan 等人采用在每批结束时清空流水线的 1F1B，称为 PipeDream-Flush。每个设备先做一段预热，只跑前向；然后进入一前一后交替；最后补完剩下的反向。[第2.2.1节][nara21]
+
+它的气泡与 GPipe 相同。收益在内存：在途的微批次最多 $p$ 个，而不是全部 $m$ 个。当 $m\gg p$ 时，这要少得多。[第2.2.1节][nara21] Korthikanti 等人补充了一个细节：第一个阶段保存得最多。它要为 $p$ 个微批次保存自己 $L/p$ 层的激活，相当于 $L$ 层的量，与 $p$ 无关。[第4.2.3节][korth]
+
+### 交错的阶段
+
+Narayanan 等人让每个设备负责几小块模型，而不是一整段，从而进一步缩小气泡。4 个设备、16 层时，设备 1 可以负责第 1、2、9、10 层，而不是第 1–4 层。[第2.2.2节][nara21]
+
+每一块的耗时是原来的 $1/v$，$v$ 是每个设备上的模型块数。填充和排空都缩短为 $1/v$，所以气泡除以 $v$，即上面第二个公式。每批的微批次数必须是设备数的整数倍。[第2.2.2节][nara21]
+
+论文只用一张图给出了具体的操作顺序。[图4][nara21] 下面的程序用的是本文对这一顺序的重建。它重现了气泡公式和 Korthikanti 等人的内存数字。这只是一致性检验，不能证明它与 Megatron-LM 的代码完全相同。
+
+代价是通信：激活在设备之间传递的次数变为 $v$ 倍。[第2.2.2节][nara21] 在 96 块 GPU 上训练 1750 亿参数模型时，交错调度胜过默认调度，但批越大差距越小。如果不用一项额外的通信优化，批很大时默认调度更好。[第5.3.2节][nara21] 内存也略有增加：Korthikanti 等人给出第一阶段的系数为 $1+(p-1)/(pv)$。[第4.2.3节][korth]
+
+### 激活重计算
+
+为许多微批次保存每个中间激活，很快就会占满内存。<strong>激活重计算</strong>只保存每个阶段的输入，在反向之前重新跑一遍前向。[第3.5节][nara21] GPipe 称之为重物化：只保存边界上的激活，并重算每个单元的前向函数。[第2.3节][gpipe] 这项技术的一般做法见[激活检查点](/zh/wiki/activation-checkpointing/)。
+
+这是用额外的计算换内存。Narayanan 等人说，要用流水线并行训练相当大的模型，就需要重计算。通常每一到两个 Transformer 层设一个检查点最好。[第3.5节][nara21] 在一个 1450 亿参数的模型上，批较小时它让吞吐量最多下降 33%。但它允许用更大的批，由于气泡更小，吞吐量最高可达不用重计算时最佳值的两倍。[第5.6节][nara21]
+
+### 流水线放在哪里
+
+流水线并行只在相邻设备之间点对点地传递边界上的激活和梯度。这使它适合服务器之间较慢的链路。[第3.2节][nara21] 所以 Narayanan 等人在服务器内部用 `tensor-parallelism`（张量并行），在服务器之间用流水线并行。外层再叠加 `data-parallelism`（数据并行）。[第3.2节][nara21]
+
+<h2 id="implementation">模拟各种调度</h2>
+
+本节模拟流水线调度，测量它们的气泡和内存。程序是用纯 Python 写的原创离散事件模拟器，不涉及真实设备。每个阶段是一个设备。前向耗时 1 个时间单位，反向耗时 2 个单位，与论文图中的设定相同。通信不耗时，各阶段耗时相同。
+
+每个设备按自己调度规定的顺序执行操作。一个操作在设备空闲且输入就绪时立即开始。前向需要上一个阶段的前向完成，反向需要下一个阶段的反向完成。时间用精确分数表示。交错调度的顺序是本文根据 Narayanan 等人的正文和图4重建的，不是他们的代码。
+
+第1部分打印 4 个阶段、8 个微批次的时间线。第2部分测量随 $m$ 增大时的气泡和保存的微批次峰值。第3部分重现 PipeDream 的权重版本例子。第4部分加入重计算，并用 Korthikanti 等人的每层公式比较内存。[第4.1节、第5节][korth]
+
+```python
+from fractions import Fraction
+
+TF, TB = 1, 2
+
+
+def gpipe_order(p, m):
+    return [[("F", i, s) for i in range(m)] + [("B", i, s) for i in range(m)] for s in range(p)]
+
+
+def one_f_one_b_order(p, m):
+    orders = []
+    for s in range(p):
+        warm = min(p - 1 - s, m)
+        ops = [("F", i, s) for i in range(warm)]
+        f, b = warm, 0
+        while b < m:
+            if f < m:
+                ops.append(("F", f, s))
+                f += 1
+            ops.append(("B", b, s))
+            b += 1
+        orders.append(ops)
+    return orders
+
+
+def interleaved_order(p, m, v):
+    orders = []
+    for d in range(p):
+        fwd = [(i, c * p + d) for g in range(m // p) for c in range(v) for i in range(g * p, g * p + p)]
+        bwd = [(i, c * p + d) for g in range(m // p) for c in reversed(range(v)) for i in range(g * p, g * p + p)]
+        warm = min(len(fwd), 2 * (p - 1 - d) + (v - 1) * p)
+        ops = [("F",) + x for x in fwd[:warm]]
+        f, b = warm, 0
+        while b < len(bwd):
+            if f < len(fwd):
+                ops.append(("F",) + fwd[f])
+                f += 1
+            ops.append(("B",) + bwd[b])
+            b += 1
+        orders.append(ops)
+    return orders
+
+
+def simulate(orders, n_stages, tf, tb):
+    done, nxt, free = {}, [0] * len(orders), [Fraction(0)] * len(orders)
+    timeline = [[] for _ in orders]
+    remaining = sum(len(o) for o in orders)
+    while remaining:
+        progressed = False
+        for d, ops in enumerate(orders):
+            if nxt[d] == len(ops):
+                continue
+            kind, i, s = ops[nxt[d]]
+            if kind == "F":
+                deps = [("F", i, s - 1)] if s > 0 else []
+            else:
+                deps = [("F", i, s)] + ([("B", i, s + 1)] if s < n_stages - 1 else [])
+            if all(x in done for x in deps):
+                start = max([free[d]] + [done[x] for x in deps])
+                end = start + (tf if kind == "F" else tb)
+                done[(kind, i, s)] = end
+                free[d] = end
+                timeline[d].append((start, end, kind, i, s))
+                nxt[d] += 1
+                remaining -= 1
+                progressed = True
+        if not progressed:
+            raise RuntimeError("deadlock")
+    makespan = max(free)
+    busy = sum(e - st for row in timeline for st, e, *_ in row)
+    bubble = 1 - busy / (len(orders) * makespan)
+    peak = []
+    for row in timeline:
+        events = []
+        for st, e, kind, i, s in row:
+            events.append((e, 1 if kind == "F" else 0, 1 if kind == "F" else -1))
+        events.sort()
+        live = best = 0
+        for _, _, delta in events:
+            live += delta
+            best = max(best, live)
+        peak.append(best)
+    return makespan, bubble, peak, timeline
+
+
+def run(schedule, p, m, v=1):
+    if schedule == "gpipe":
+        return simulate(gpipe_order(p, m), p, Fraction(TF), Fraction(TB))
+    if schedule == "1f1b":
+        return simulate(one_f_one_b_order(p, m), p, Fraction(TF), Fraction(TB))
+    return simulate(interleaved_order(p, m, v), p * v, Fraction(TF, v), Fraction(TB, v))
+
+
+def draw(timeline, makespan, unit=1):
+    rows = []
+    for d, row in enumerate(timeline):
+        cells = ["."] * int(makespan / unit)
+        for st, e, kind, i, s in row:
+            for k in range(int(st / unit), int(e / unit)):
+                cells[k] = str(i + 1) if kind == "F" else chr(ord("a") + i)
+        rows.append(f"stage {d + 1} |" + "".join(cells) + "|")
+    return "\n".join(rows)
+
+
+p, m = 4, 8
+print(f"Part 1: timelines, p={p} stages, m={m} micro-batches, forward=1 unit, backward=2 units")
+print("digits = forward of micro-batch n, letters = backward (a = 1), dots = idle")
+for name in ["gpipe", "1f1b"]:
+    span, bub, peak, tl = run(name, p, m)
+    print(f"{name}: makespan {span}, bubble {float(bub):.3f}, peak stored activations per stage {peak}")
+    print(draw(tl, span))
+
+print()
+print(f"Part 2: bubble fraction and peak stored activations on stage 1, p={p}")
+print("    m   formula  gpipe   1f1b   interleaved(v=2)  ratio(p-1)/m  peak gpipe/1f1b/interleaved")
+for m in [1, 2, 4, 8, 16, 32, 64]:
+    g = run("gpipe", p, m)
+    o = run("1f1b", p, m)
+    formula = Fraction(p - 1, m + p - 1)
+    if m % p == 0:
+        it = run("interleaved", p, m, 2)
+        it_bub, it_peak = f"{float(it[1]):.3f}", f"{it[2][0] / 2}"
+    else:
+        it_bub, it_peak = "  -  ", "-"
+    print(f"{m:5d}   {float(formula):.3f}   {float(g[1]):.3f}  {float(o[1]):.3f}   {it_bub:>8}"
+          f"          {(p - 1) / m:6.3f}        {g[2][0]} / {o[2][0]} / {it_peak}")
+it = run("interleaved", p, 8, 2)
+print(f"interleaved v=2, m=8: bubble {float(it[1]):.3f}, formula (p-1)/(v*m+p-1) = {(p - 1) / (2 * 8 + p - 1):.3f}")
+print(f"interleaved peak on stage 1 in full-stage units: {it[2][0] / 2}, Korthikanti p+(p-1)/v = {p + (p - 1) / 2}")
+
+print()
+print("Part 3: PipeDream-style 1F1B without flushes, p=4, weights updated after every backward")
+p, m = 4, 12
+span, bub, peak, tl = run("1f1b", p, m)
+for s in range(p):
+    row = tl[s]
+    f_start = next(st for st, e, k, i, ss in row if k == "F" and i == 4)
+    b_start = next(st for st, e, k, i, ss in row if k == "B" and i == 4)
+    upd_f = sum(1 for st, e, k, i, ss in row if k == "B" and e <= f_start)
+    upd_b = sum(1 for st, e, k, i, ss in row if k == "B" and e <= b_start)
+    print(f"stage {s + 1}: updates applied before micro-batch 5 forward {upd_f}, before its backward {upd_b}, "
+          f"in between {upd_b - upd_f}; weight versions to stash {peak[s]}")
+
+print()
+print("Part 4: activation recomputation, p=4, m=32")
+p, m = 4, 32
+for name, tb in [("store activations", TB), ("recompute in backward", TB + TF)]:
+    span, bub, peak, tl = simulate(one_f_one_b_order(p, m), p, Fraction(TF), Fraction(tb))
+    print(f"{name}: makespan {span}, compute per micro-batch {TF + tb} units, bubble {float(bub):.3f}")
+s, b, h, a, layers = 2048, 1, 12288, 96, 12
+full = s * b * h * (34 + 5 * a * s / h) * layers
+ckpt = 2 * s * b * h * layers
+print(f"one stage of {layers} layers, s={s}, h={h}, a={a}, no tensor parallelism, bytes per micro-batch: "
+      f"all {full / 2**30:.1f} GiB, inputs only {ckpt / 2**30:.2f} GiB, ratio {full / ckpt:.0f}x")
+```
+
+程序输出：
+
+```text
+Part 1: timelines, p=4 stages, m=8 micro-batches, forward=1 unit, backward=2 units
+digits = forward of micro-batch n, letters = backward (a = 1), dots = idle
+gpipe: makespan 33, bubble 0.273, peak stored activations per stage [8, 8, 8, 8]
+stage 1 |12345678.........aabbccddeeffgghh|
+stage 2 |.12345678......aabbccddeeffgghh..|
+stage 3 |..12345678...aabbccddeeffgghh....|
+stage 4 |...12345678aabbccddeeffgghh......|
+1f1b: makespan 33, bubble 0.273, peak stored activations per stage [4, 3, 2, 1]
+stage 1 |1234......aa5bb6cc7dd8ee.ff.gg.hh|
+stage 2 |.123....aa4bb5cc6dd7ee8ff.gg.hh..|
+stage 3 |..12..aa3bb4cc5dd6ee7ff8gg.hh....|
+stage 4 |...1aa2bb3cc4dd5ee6ff7gg8hh......|
+
+Part 2: bubble fraction and peak stored activations on stage 1, p=4
+    m   formula  gpipe   1f1b   interleaved(v=2)  ratio(p-1)/m  peak gpipe/1f1b/interleaved
+    1   0.750   0.750  0.750        -             3.000        1 / 1 / -
+    2   0.600   0.600  0.600        -             1.500        2 / 2 / -
+    4   0.429   0.429  0.429      0.273           0.750        4 / 4 / 4.0
+    8   0.273   0.273  0.273      0.158           0.375        8 / 4 / 5.5
+   16   0.158   0.158  0.158      0.086           0.188        16 / 4 / 5.5
+   32   0.086   0.086  0.086      0.045           0.094        32 / 4 / 5.5
+   64   0.045   0.045  0.045      0.023           0.047        64 / 4 / 5.5
+interleaved v=2, m=8: bubble 0.158, formula (p-1)/(v*m+p-1) = 0.158
+interleaved peak on stage 1 in full-stage units: 5.5, Korthikanti p+(p-1)/v = 5.5
+
+Part 3: PipeDream-style 1F1B without flushes, p=4, weights updated after every backward
+stage 1: updates applied before micro-batch 5 forward 1, before its backward 4, in between 3; weight versions to stash 4
+stage 2: updates applied before micro-batch 5 forward 2, before its backward 4, in between 2; weight versions to stash 3
+stage 3: updates applied before micro-batch 5 forward 3, before its backward 4, in between 1; weight versions to stash 2
+stage 4: updates applied before micro-batch 5 forward 4, before its backward 4, in between 0; weight versions to stash 1
+
+Part 4: activation recomputation, p=4, m=32
+store activations: makespan 105, compute per micro-batch 3 units, bubble 0.086
+recompute in backward: makespan 140, compute per micro-batch 4 units, bubble 0.086
+one stage of 12 layers, s=2048, h=12288, a=96, no tensor parallelism, bytes per micro-batch: all 32.1 GiB, inputs only 0.56 GiB, ratio 57x
+```
+
+<strong>第1部分：气泡相同，内存不同。</strong>两种调度同时完成，气泡也相同，恰好是 $3/11$。但 GPipe 每个阶段的峰值都要保存全部 8 个微批次，而 1F1B 下每往后一个阶段就少保存一个。
+
+<strong>第2部分：公式成立，交错调度缩小了气泡。</strong>对每个 $m$，两种模拟调度都与 $(p-1)/(m+p-1)$ 完全一致。$v=2$ 时，Narayanan 等人的比值 $(p-1)/m$ 减半。换算成占总时间的比例是 $(p-1)/(vm+p-1)$，交错调度的模拟结果也与之一致。GPipe 第一阶段要保存全部 $m$ 个微批次，1F1B 从不超过 $p$ 个。交错调度比 1F1B 略多，恰好是 Korthikanti 等人给出的 $p+(p-1)/v$ 个阶段的量。
+
+<strong>第3部分：重现 PipeDream 的不匹配。</strong>假设每次反向之后都更新权重。第 1 阶段上第 5 个微批次的前向和反向之间隔了 3 次更新，与 PipeDream 的例子相同。每往后一个阶段，差距少一次，所以权重暂存要保存的版本也每个阶段少一个。
+
+<strong>第4部分：重计算多花三分之一的时间。</strong>重跑前向让每个微批次从 3 个单位变成 4 个，所以一批的耗时长 33%，气泡占比不变。作为回报，按 Korthikanti 等人的公式，一个 GPT-3 规模、12 层的阶段每个微批次保存的激活少 57 倍。
+
+<h2 id="limitations">局限与取舍</h2>
+
+本节列出流水线在哪些地方损失效率，以及模拟忽略了什么。
+
+<strong>气泡需要很多微批次。</strong>空闲占比只按 $1/m$ 下降。微批次多，意味着批更大或微批次更小。微批次越小，每个设备的矩阵乘法效率越低。Narayanan 等人把一批的耗时写成 $(b'/b+p-1)(t_f(b)+t_b(b))$。其中 $b$ 是微批次大小，$b'$ 是每条流水线的批大小，所以最好的 $b$ 取决于模型。[第3.4节][nara21]
+
+<strong>阶段不均会浪费时间。</strong>公式假设各阶段耗时相同。流水线的速度取决于最慢的阶段，负载不均会增加空闲。[第3.1节][pipedream] GPipe 的卷积模型因各层开销不同而只能次线性扩展。[第3节][gpipe]
+
+<strong>内存与语义相互牵制。</strong>GPipe 是同步的，但要保存全部 $m$ 个微批次。最初的 PipeDream 不清空流水线、始终满载，但更新用的是陈旧的权重，还要暂存副本。带清空的 1F1B 是同步的、内存有上限，但气泡还在。Narayanan 等人指出，异步方案通过放宽权重更新的语义来避免清空。[第2.2节][nara21]
+
+<strong>有些层不好切。</strong>GPipe 假设每一层都能放进一个设备。在批内计算统计量的层，比如[批归一化](/zh/wiki/batch-normalization/)，训练时只能看到微批次的统计量。[第6节][gpipe] 单靠流水线并行，能用的设备数最多等于模型的层数。[第6节][nara21]
+
+<strong>重计算不是免费的。</strong>它要重跑前向，在反向耗时为前向两倍时，计算量约多三分之一。Narayanan 等人测到批较小时吞吐量最多下降 33%。[第5.6节][nara21] Korthikanti 等人观察到完整重计算有 30–40% 的开销。[第1节][korth]
+
+<strong>报告的加速比依赖具体设置。</strong>PipeDream 报告，达到目标精度的速度最多比数据并行快 5.3 倍，比 GPipe 的做法快 1.7 倍。[第1节][pipedream] 这些数字来自他们自己的模型、集群和实现。
+
+<strong>模拟只是计时模型。</strong>它忽略了通信时间、内存上限和阶段不均。它的数字展示的是每种调度的形状，而不是任何真实系统的速度。
+
+<h2 id="exercises">习题</h2>
+
+这些习题涉及 1F1B 的收益、手算气泡、让公式失效的因素、判断一个说法，以及选择布局。
+
+1. 模拟中，GPipe 和带清空的 1F1B 气泡相同，$p=4$、$m=8$ 时都是 0.273。那么 1F1B 得到了什么？
+
+   <strong>答案：</strong>内存。GPipe 先跑完所有前向才开始反向，所以每个阶段都保存全部 $m$ 个微批次的激活。第1部分为 8 个，第2部分最多 64 个。1F1B 让每次反向尽早开始，所以第 $s$ 个阶段最多保存 $p-s+1$ 个微批次：4、3、2、1。Narayanan 等人也这样说：气泡相同，在途的微批次最多 $p$ 个。
+
+2. 取 $p=8$ 个耗时相同的阶段和 $m=32$ 个微批次。分别计算气泡占总时间的比例和相对理想时间的比例，再计算 $v=2$ 交错调度的情况。GPipe 和 1F1B 下第一阶段各保存多少个微批次？
+
+   <strong>答案：</strong>占总时间：$7/39\approx0.179$。相对理想时间：$7/32\approx0.219$。$v=2$ 时，相对理想时间为 $7/64\approx0.109$。占总时间为 $7/(64+7)=7/71\approx0.099$。第一阶段在 GPipe 下保存 32 个微批次，在 1F1B 下保存 8 个。
+
+3. 公式说，$m=1$ 的 4 阶段流水线有 75% 的时间空闲。即使 $m$ 很大，什么会让实际空闲比公式更多？
+
+   <strong>答案：</strong>阶段不均。流水线按最慢阶段的节奏运行，如果某个阶段耗时翻倍，其他阶段就得等它。公式假设 $t_f$、$t_b$ 处处相同，所以会低估空闲。GPipe 的卷积模型正因如此只能次线性扩展。公式忽略的通信时间在链路慢时也会增加延迟。
+
+4. GPipe 说当 $M\geq4K$ 时气泡可以忽略。$K=4$、$M=16$ 时公式给出 0.158。这矛盾吗？
+
+   <strong>答案：</strong>不一定。公式给出的是阶段耗时相同、气泡中没有任何重叠时的理想空闲占比。GPipe 的说法是实验观察，部分归功于可以在空闲时间里进行的重计算，而且它报告的是吞吐量，不是空闲占比。公式仍是有用的提醒：空闲只按 $1/m$ 下降，是否可以忽略要看具体设置。
+
+5. 一个模型放不进一台 8 卡服务器，服务器之间网络较慢，内存也紧张。哪种并行放在哪里？选哪种调度？
+
+   <strong>答案：</strong>服务器内用张量并行，服务器之间用流水线并行，因为流水线只需点对点地传边界激活。再加数据并行提高吞吐。用带清空的 1F1B 控制内存，并让 $m$ 是 $p$ 的较大倍数。如果气泡仍然大、网络又能承受 $v$ 倍的边界流量，就用交错调度。如果激活还是放不下，就加上重计算，接受约三分之一的额外计算。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节回顾流水线调度的发展。
+
+GPipe 的作者指出，把网络切分到多个设备上的做法此前已有人提出，但这类方法通常硬件利用率低。[第6节][gpipe] 2018 年 11 月首次发布的 GPipe 引入了“微批次加一次同步更新”的做法。它训练了一个 60 亿参数、128 层的翻译 Transformer。用 128 个阶段，它能容纳 839 亿参数的 Transformer，是单个加速器能装下的 298 倍。[摘要，第3节][gpipe]
+
+2019 年在 SOSP 上发表的 PipeDream 提出了 1F1B 调度、自动划分和权重暂存。按 PipeDream 论文的说法，GPipe 与 PipeDream 更早的预印本是同期工作。[第2.2节][pipedream] PipeDream 的异步设计不清空流水线也能保持满载，代价是权重陈旧。[第3.3节][pipedream]
+
+2021 年，Narayanan 等人采用带清空的 1F1B，并加入交错阶段。他们还把流水线与张量并行、数据并行结合起来。这让他们能在 3,072 块 GPU 上以 502 PFLOP/s 运行一万亿参数模型的训练迭代。[摘要，第2.2节][nara21] 2022 年，Korthikanti 等人分析了每个流水线阶段保存多少激活，并减少了对重计算的需要。[第4.2.3节、第5节][korth]
+
+下一步：`tensor-parallelism` 讲层内切分。`data-parallelism` 和 `distributed-training` 给出更完整的图景。[激活检查点](/zh/wiki/activation-checkpointing/)详细解释重计算。[梯度累积](/zh/wiki/gradient-accumulation/)和[反向传播](/zh/wiki/backpropagation/)解释了微批次所依赖的梯度运算。
+
+[gpipe]: https://arxiv.org/pdf/1811.06965v5
+[pipedream]: https://people.eecs.berkeley.edu/~matei/papers/2019/sosp_pipedream.pdf
+[nara21]: https://arxiv.org/pdf/2104.04473v5
+[korth]: https://arxiv.org/pdf/2205.05198v1

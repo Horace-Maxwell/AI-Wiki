@@ -1,0 +1,366 @@
+---
+{"topic": "pipeline-parallelism", "locale": "en", "title": "Pipeline parallelism: splitting a network into stages", "description": "Pipeline parallelism cuts a network's layers into consecutive stages on different devices and streams micro-batches through them like an assembly line. Learn why devices sit idle in a bubble of (p−1)/(m+p−1), how GPipe, PipeDream's 1F1B schedule and interleaved schedules trade idle time against memory and communication, and why activation recomputation and weight stashing are needed.", "kind": "engineering", "level": "advanced", "sources": ["huang-gpipe-2019-scoped-017", "narayanan-pipedream-sosp-2019-scoped-017", "narayanan-megatron-ptdp-2021-scoped-017", "korthikanti-activation-recomputation-2022-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style edits were applied in batch 017; this checker did the D012 readability pass on both languages before the factual check. Reran example.py with the pinned numpy 1.26.4 interpreter (OPENBLAS_NUM_THREADS=1, OMP_NUM_THREADS=1): output identical to example.stdout.txt, and the code and output blocks in both languages are byte-identical to the files. Checked by hand that the simulated bubbles equal (p-1)/(m+p-1), that the interleaved run equals (p-1)/(vm+p-1) = x/(1+x) with x = (1/v)(p-1)/m, that its stage-1 peak of 5.5 equals Korthikanti's p+(p-1)/v (their factor 1+(p-1)/(pv) times p), that the minibatch-5 counts (1/4/3 on stage 1) and stashed versions 4/3/2/1 follow from the 1F1B order, that 105 to 140 units is (m+p-1) times 3 versus 4, that 32.1 GiB vs 0.56 GiB follows from sbh(34+5as/h) with GPT-3 175B dimensions, and the exercise 2 arithmetic. Downloaded and re-read GPipe arXiv 1811.06965v5 (Fig. 2 caption, sec. 2.2-2.3, sec. 3 with Tables 2-3 text, sec. 6), the PipeDream SOSP '19 PDF (abstract, sec. 1, sec. 2.2, sec. 3.2-3.3, sec. 5.4 text), Narayanan et al. arXiv 2104.04473v5 (sec. 1, sec. 2.2.1-2.2.2 with the Fig. 4 caption, sec. 3.2, 3.4, 3.5, 5.3.2, 5.6 and the related-work limit on devices) and Korthikanti et al. arXiv 2205.05198v1 (sec. 1, sec. 4.1, sec. 4.2.3, sec. 5). Compared zh and en section by section; checked catalogue IDs, aliases (unique and not owned elsewhere), links, and that the shared Narayanan and Korthikanti rows are identical to those in tensor-parallelism and distributed-training. Ran check-draft-prose. Not checked: PipeDream-2BW (not read; PipeDream-Flush is described only as Narayanan et al. 2021 describe it), figure contents beyond captions, and whether the reconstructed interleaved order matches Megatron-LM's code.", "reviewRecord": "pipeline-parallelism"}
+---
+<h2 id="intuition">An assembly line for layers</h2>
+
+Pipeline parallelism splits a network's layers into consecutive groups, called stages, and puts each stage on its own device. Each batch is cut into small micro-batches that flow through the stages like products on an assembly line. While one stage works on micro-batch 3, the next stage can work on micro-batch 2.
+
+Start with the problem it solves. A model too large for one GPU can be cut by layers: layers 1–12 on GPU 1, layers 13–24 on GPU 2, and so on. But if one whole batch goes through at a time, only one GPU works while the others wait. GPipe's authors call this naive approach severely under-utilised. [Fig. 2][gpipe]
+
+The fix is to keep several micro-batches in flight. GPipe, from Google in 2018, splits each mini-batch into $m$ micro-batches. It sends them through the pipeline one after another, adds up their gradients and updates the weights once at the end. [§2.2][gpipe]
+
+Some idle time remains. At the start, later stages wait for the first micro-batch to reach them. At the end, earlier stages wait for the last gradients to come back. This idle time is called the **bubble**. With $p$ equal stages it is $(p-1)/(m+p-1)$ of the total time, so more micro-batches make it smaller. [§2.3][gpipe]
+
+A few terms. A **stage** is a group of consecutive layers on one device. A **micro-batch** is a slice of a [mini-batch](/en/wiki/minibatches/). The **forward pass** computes outputs and the **backward pass** computes gradients, in reverse order. A **schedule** is the order in which each device runs its forward and backward passes. Activations are the intermediate outputs a stage must keep until its backward pass.
+
+<h2 id="theory">Schedules, bubbles and memory</h2>
+
+This section describes GPipe's schedule and its bubble, PipeDream's one-forward-one-backward schedule and the weight-version problem, the synchronous variant used today, interleaving and activation recomputation.
+
+### GPipe: micro-batches and one synchronous update
+
+GPipe treats a network as a sequence of layers. It groups consecutive layers into cells and places each cell on a separate accelerator. [§2.1][gpipe] Its partitioner tries to give every cell about the same estimated cost, because the pipeline runs at the pace of its slowest stage. [§2.2][gpipe]
+
+In training, each mini-batch of size $N$ is split into $M$ equal micro-batches. All forward passes run first, then all backward passes. Each micro-batch's gradients use the same weights as its forward pass. The gradients are summed and applied once per mini-batch. [§2.2][gpipe] This is [gradient accumulation](/en/wiki/gradient-accumulation/) spread over a pipeline. Because the update is synchronous, training gives the same updates whatever the number of stages. [§1][gpipe]
+
+Only the activations at stage boundaries cross between devices. So GPipe can scale even without fast links between GPUs. On GPUs connected only through PCIe and the host, going from 2 to 8 stages with 32 micro-batches gave a 3.3× speedup for a 24-layer Transformer. [§2.3, Table 3][gpipe]
+
+### Counting the bubble
+
+Assume $p$ equal stages, and let one micro-batch take time $t_f$ forward and $t_b$ backward on one stage. The first micro-batch needs $p-1$ steps to reach the last stage. The last backward needs $p-1$ steps to come back. So one batch takes:
+
+$$T=(m+p-1)\,(t_f+t_b)$$
+
+In words: there are $m$ useful time slots per device, plus $p-1$ slots of filling and $p-1$ of draining, each of length $t_f+t_b$.
+
+The idle share of all device time is then:
+
+$$\beta=\frac{(p-1)(t_f+t_b)}{(m+p-1)(t_f+t_b)}=\frac{p-1}{m+p-1}$$
+
+In words: the bubble $\beta$ depends only on the number of stages and the number of micro-batches. With 4 stages and 8 micro-batches it is $3/11\approx0.273$. It falls towards zero as $m$ grows. GPipe gives the same expression in big-O form. [§2.3][gpipe]
+
+Narayanan and colleagues measure the same idle time differently: against the ideal time, not the total time. [§2.2.1][nara21]
+
+$$\frac{t_{pb}}{t_{id}}=\frac{p-1}{m},\qquad \frac{t_{pb}^{\mathrm{int}}}{t_{id}}=\frac{1}{v}\cdot\frac{p-1}{m}$$
+
+In words: the bubble time $t_{pb}=(p-1)(t_f+t_b)$ divided by the ideal batch time $t_{id}=m(t_f+t_b)$ is $(p-1)/m$; for 4 stages and 8 micro-batches that is 0.375. The second formula is the interleaved schedule described below, with $v$ chunks per device. Both ways of counting describe the same idle time; they just use different denominators.
+
+The practical rule is $m\gg p$. GPipe found the bubble negligible in its experiments when $M\geq4K$, with $K$ stages. It partly credits recomputation, which can be scheduled during otherwise idle time. [§2.3][gpipe] Narayanan and colleagues report that up to half of the time can go to flushing the pipeline, depending on the number of micro-batches. [§1][nara21]
+
+### GPipe's memory cost
+
+GPipe runs all $m$ forward passes before any backward pass. So every stage must keep activations for all $m$ micro-batches until their backward passes arrive. [§2.2.1][nara21] More micro-batches shrink the bubble but grow this memory. GPipe handles it with recomputation, described below. [§2.3][gpipe]
+
+### PipeDream: one forward, one backward
+
+PipeDream, from Microsoft Research, Carnegie Mellon and Stanford in 2019, uses a different schedule. In its steady state each stage strictly alternates: one forward pass for a new micro-batch, then one backward pass for an older one. This is the **1F1B** schedule. [§3.2][pipedream] At the start, the first stage admits just enough micro-batches to fill the pipeline: the number of workers divided by the number of copies of the first stage, rounded up. [§3.2][pipedream]
+
+Because backward passes start early, a stage never holds many micro-batches at once: the first stage admits only about as many as there are stages. [§3.2][pipedream] PipeDream also partitions layers automatically: it profiles each layer, then uses dynamic programming to balance stages. It may also copy a slow stage onto several GPUs. [§3.1][pipedream]
+
+Original PipeDream never pauses to flush the pipeline. Each stage updates its weights after every backward pass. This creates a mismatch. In a 4-stage pipeline, stage 1 runs micro-batch 5's forward pass after the update from micro-batch 1. Its backward pass comes after the updates from micro-batches 2, 3 and 4. The gradient would be computed with different weights from the forward pass, which is invalid. [§3.3][pipedream]
+
+### Weight stashing
+
+PipeDream's fix is **weight stashing**. Each stage keeps one copy of its weights per micro-batch in flight. The forward pass uses the newest weights and saves that version. The backward pass of the same micro-batch reuses the saved version. [§3.3][pipedream]
+
+This makes each stage's gradient valid, but stages may still use different versions for one micro-batch. An optional technique called vertical sync fixes that. [§3.3][pipedream] With weight stashing, stage 1's gradients use weights $n$ steps old for $n$ stages, stage 2's use $n-1$ steps, and so on. PipeDream describes its default semantics as between plain single-worker training and synchronous data parallelism. [§3.3][pipedream]
+
+PipeDream argues memory stays reasonable. Each of $n$ workers holds only $1/n$ of the weights, and at most $n$ versions of them, so its peak is on par with data parallelism. [§3.3, §5.4][pipedream]
+
+### 1F1B with a flush
+
+Large-model training usually wants exact synchronous updates. Narayanan and colleagues therefore use 1F1B with a flush at the end of every batch, called PipeDream-Flush. Each device first runs a warm-up of forward passes, then alternates 1F1B, then finishes the remaining backward passes. [§2.2.1][nara21]
+
+Its bubble equals GPipe's. Its gain is memory: at most $p$ micro-batches are in flight, instead of all $m$. When $m\gg p$, that is far less. [§2.2.1][nara21] Korthikanti and colleagues add a detail: the first stage holds the most. It stores activations for $p$ micro-batches of its $L/p$ layers, which is $L$ layers' worth whatever $p$ is. [§4.2.3][korth]
+
+### Interleaved stages
+
+Narayanan and colleagues shrink the bubble further by giving each device several small chunks of the model instead of one block. With 4 devices and 16 layers, device 1 could hold layers 1, 2, 9 and 10 instead of layers 1–4. [§2.2.2][nara21]
+
+Each chunk takes $1/v$ of the time, where $v$ is the number of chunks per device. Filling and draining get $v$ times shorter, so the bubble divides by $v$, as in the second formula above. The number of micro-batches must be a multiple of the number of devices. [§2.2.2][nara21]
+
+The paper gives the exact order of operations only as a figure. [Fig. 4][nara21] The program below uses this article's reconstruction of that order. It reproduces the bubble formula and Korthikanti and colleagues' memory figure, which is a consistency check, not proof that it matches Megatron-LM's code.
+
+The cost is communication: activations now cross between devices $v$ times as often. [§2.2.2][nara21] On a 175-billion-parameter model on 96 GPUs, the interleaved schedule beat the default one, but the gap closed at larger batch sizes. Without an extra communication optimisation, the default schedule won at large batch sizes. [§5.3.2][nara21] Memory also rises slightly: Korthikanti and colleagues give a factor of $1+(p-1)/(pv)$ for the first stage. [§4.2.3][korth]
+
+### Activation recomputation
+
+Storing every intermediate activation for many micro-batches quickly fills memory. **Activation recomputation** stores only each stage's input and reruns the forward pass just before the backward pass. [§3.5][nara21] GPipe calls this re-materialization; it stores only boundary activations and recomputes each cell's forward function. [§2.3][gpipe] The general technique is covered in [activation checkpointing](/en/wiki/activation-checkpointing/).
+
+The trade is extra compute for memory. Narayanan and colleagues say recomputation is needed to train reasonably large models with pipeline parallelism. Checkpointing every one or two transformer layers is usually best. [§3.5][nara21] On a 145-billion-parameter model, it lowered throughput by up to 33% at small batch sizes. But it allowed larger batches, which reached up to twice the best throughput without it, thanks to a smaller bubble. [§5.6][nara21]
+
+### Where pipelines fit
+
+Pipeline parallelism sends only boundary activations and gradients between neighbouring devices, point to point. That makes it suitable for the slower links between servers. [§3.2][nara21] Narayanan and colleagues therefore use `tensor-parallelism` inside a server and pipeline parallelism across servers, with `data-parallelism` on top. [§3.2][nara21]
+
+<h2 id="implementation">Simulating the schedules</h2>
+
+This section simulates pipeline schedules and measures their bubbles and memory. The program is an original discrete-event simulator in plain Python. No real devices are involved. Each stage is a device. A forward pass takes 1 time unit and a backward pass 2 units, as in the papers' figures. Communication is free and stages are equal.
+
+Each device runs its operations in the order its schedule prescribes. An operation starts as soon as the device is free and its inputs are ready. A forward pass needs the previous stage's forward pass; a backward pass needs the next stage's backward pass. Times are exact fractions. The interleaved order is this article's reconstruction from Narayanan and colleagues' text and Fig. 4, not their code.
+
+Part 1 prints timelines for 4 stages and 8 micro-batches. Part 2 measures the bubble and the peak number of stored micro-batches as $m$ grows. Part 3 replays PipeDream's weight-version example. Part 4 adds recomputation and compares memory using Korthikanti and colleagues' per-layer formulas. [§4.1, §5][korth]
+
+```python
+from fractions import Fraction
+
+TF, TB = 1, 2
+
+
+def gpipe_order(p, m):
+    return [[("F", i, s) for i in range(m)] + [("B", i, s) for i in range(m)] for s in range(p)]
+
+
+def one_f_one_b_order(p, m):
+    orders = []
+    for s in range(p):
+        warm = min(p - 1 - s, m)
+        ops = [("F", i, s) for i in range(warm)]
+        f, b = warm, 0
+        while b < m:
+            if f < m:
+                ops.append(("F", f, s))
+                f += 1
+            ops.append(("B", b, s))
+            b += 1
+        orders.append(ops)
+    return orders
+
+
+def interleaved_order(p, m, v):
+    orders = []
+    for d in range(p):
+        fwd = [(i, c * p + d) for g in range(m // p) for c in range(v) for i in range(g * p, g * p + p)]
+        bwd = [(i, c * p + d) for g in range(m // p) for c in reversed(range(v)) for i in range(g * p, g * p + p)]
+        warm = min(len(fwd), 2 * (p - 1 - d) + (v - 1) * p)
+        ops = [("F",) + x for x in fwd[:warm]]
+        f, b = warm, 0
+        while b < len(bwd):
+            if f < len(fwd):
+                ops.append(("F",) + fwd[f])
+                f += 1
+            ops.append(("B",) + bwd[b])
+            b += 1
+        orders.append(ops)
+    return orders
+
+
+def simulate(orders, n_stages, tf, tb):
+    done, nxt, free = {}, [0] * len(orders), [Fraction(0)] * len(orders)
+    timeline = [[] for _ in orders]
+    remaining = sum(len(o) for o in orders)
+    while remaining:
+        progressed = False
+        for d, ops in enumerate(orders):
+            if nxt[d] == len(ops):
+                continue
+            kind, i, s = ops[nxt[d]]
+            if kind == "F":
+                deps = [("F", i, s - 1)] if s > 0 else []
+            else:
+                deps = [("F", i, s)] + ([("B", i, s + 1)] if s < n_stages - 1 else [])
+            if all(x in done for x in deps):
+                start = max([free[d]] + [done[x] for x in deps])
+                end = start + (tf if kind == "F" else tb)
+                done[(kind, i, s)] = end
+                free[d] = end
+                timeline[d].append((start, end, kind, i, s))
+                nxt[d] += 1
+                remaining -= 1
+                progressed = True
+        if not progressed:
+            raise RuntimeError("deadlock")
+    makespan = max(free)
+    busy = sum(e - st for row in timeline for st, e, *_ in row)
+    bubble = 1 - busy / (len(orders) * makespan)
+    peak = []
+    for row in timeline:
+        events = []
+        for st, e, kind, i, s in row:
+            events.append((e, 1 if kind == "F" else 0, 1 if kind == "F" else -1))
+        events.sort()
+        live = best = 0
+        for _, _, delta in events:
+            live += delta
+            best = max(best, live)
+        peak.append(best)
+    return makespan, bubble, peak, timeline
+
+
+def run(schedule, p, m, v=1):
+    if schedule == "gpipe":
+        return simulate(gpipe_order(p, m), p, Fraction(TF), Fraction(TB))
+    if schedule == "1f1b":
+        return simulate(one_f_one_b_order(p, m), p, Fraction(TF), Fraction(TB))
+    return simulate(interleaved_order(p, m, v), p * v, Fraction(TF, v), Fraction(TB, v))
+
+
+def draw(timeline, makespan, unit=1):
+    rows = []
+    for d, row in enumerate(timeline):
+        cells = ["."] * int(makespan / unit)
+        for st, e, kind, i, s in row:
+            for k in range(int(st / unit), int(e / unit)):
+                cells[k] = str(i + 1) if kind == "F" else chr(ord("a") + i)
+        rows.append(f"stage {d + 1} |" + "".join(cells) + "|")
+    return "\n".join(rows)
+
+
+p, m = 4, 8
+print(f"Part 1: timelines, p={p} stages, m={m} micro-batches, forward=1 unit, backward=2 units")
+print("digits = forward of micro-batch n, letters = backward (a = 1), dots = idle")
+for name in ["gpipe", "1f1b"]:
+    span, bub, peak, tl = run(name, p, m)
+    print(f"{name}: makespan {span}, bubble {float(bub):.3f}, peak stored activations per stage {peak}")
+    print(draw(tl, span))
+
+print()
+print(f"Part 2: bubble fraction and peak stored activations on stage 1, p={p}")
+print("    m   formula  gpipe   1f1b   interleaved(v=2)  ratio(p-1)/m  peak gpipe/1f1b/interleaved")
+for m in [1, 2, 4, 8, 16, 32, 64]:
+    g = run("gpipe", p, m)
+    o = run("1f1b", p, m)
+    formula = Fraction(p - 1, m + p - 1)
+    if m % p == 0:
+        it = run("interleaved", p, m, 2)
+        it_bub, it_peak = f"{float(it[1]):.3f}", f"{it[2][0] / 2}"
+    else:
+        it_bub, it_peak = "  -  ", "-"
+    print(f"{m:5d}   {float(formula):.3f}   {float(g[1]):.3f}  {float(o[1]):.3f}   {it_bub:>8}"
+          f"          {(p - 1) / m:6.3f}        {g[2][0]} / {o[2][0]} / {it_peak}")
+it = run("interleaved", p, 8, 2)
+print(f"interleaved v=2, m=8: bubble {float(it[1]):.3f}, formula (p-1)/(v*m+p-1) = {(p - 1) / (2 * 8 + p - 1):.3f}")
+print(f"interleaved peak on stage 1 in full-stage units: {it[2][0] / 2}, Korthikanti p+(p-1)/v = {p + (p - 1) / 2}")
+
+print()
+print("Part 3: PipeDream-style 1F1B without flushes, p=4, weights updated after every backward")
+p, m = 4, 12
+span, bub, peak, tl = run("1f1b", p, m)
+for s in range(p):
+    row = tl[s]
+    f_start = next(st for st, e, k, i, ss in row if k == "F" and i == 4)
+    b_start = next(st for st, e, k, i, ss in row if k == "B" and i == 4)
+    upd_f = sum(1 for st, e, k, i, ss in row if k == "B" and e <= f_start)
+    upd_b = sum(1 for st, e, k, i, ss in row if k == "B" and e <= b_start)
+    print(f"stage {s + 1}: updates applied before micro-batch 5 forward {upd_f}, before its backward {upd_b}, "
+          f"in between {upd_b - upd_f}; weight versions to stash {peak[s]}")
+
+print()
+print("Part 4: activation recomputation, p=4, m=32")
+p, m = 4, 32
+for name, tb in [("store activations", TB), ("recompute in backward", TB + TF)]:
+    span, bub, peak, tl = simulate(one_f_one_b_order(p, m), p, Fraction(TF), Fraction(tb))
+    print(f"{name}: makespan {span}, compute per micro-batch {TF + tb} units, bubble {float(bub):.3f}")
+s, b, h, a, layers = 2048, 1, 12288, 96, 12
+full = s * b * h * (34 + 5 * a * s / h) * layers
+ckpt = 2 * s * b * h * layers
+print(f"one stage of {layers} layers, s={s}, h={h}, a={a}, no tensor parallelism, bytes per micro-batch: "
+      f"all {full / 2**30:.1f} GiB, inputs only {ckpt / 2**30:.2f} GiB, ratio {full / ckpt:.0f}x")
+```
+
+The program prints:
+
+```text
+Part 1: timelines, p=4 stages, m=8 micro-batches, forward=1 unit, backward=2 units
+digits = forward of micro-batch n, letters = backward (a = 1), dots = idle
+gpipe: makespan 33, bubble 0.273, peak stored activations per stage [8, 8, 8, 8]
+stage 1 |12345678.........aabbccddeeffgghh|
+stage 2 |.12345678......aabbccddeeffgghh..|
+stage 3 |..12345678...aabbccddeeffgghh....|
+stage 4 |...12345678aabbccddeeffgghh......|
+1f1b: makespan 33, bubble 0.273, peak stored activations per stage [4, 3, 2, 1]
+stage 1 |1234......aa5bb6cc7dd8ee.ff.gg.hh|
+stage 2 |.123....aa4bb5cc6dd7ee8ff.gg.hh..|
+stage 3 |..12..aa3bb4cc5dd6ee7ff8gg.hh....|
+stage 4 |...1aa2bb3cc4dd5ee6ff7gg8hh......|
+
+Part 2: bubble fraction and peak stored activations on stage 1, p=4
+    m   formula  gpipe   1f1b   interleaved(v=2)  ratio(p-1)/m  peak gpipe/1f1b/interleaved
+    1   0.750   0.750  0.750        -             3.000        1 / 1 / -
+    2   0.600   0.600  0.600        -             1.500        2 / 2 / -
+    4   0.429   0.429  0.429      0.273           0.750        4 / 4 / 4.0
+    8   0.273   0.273  0.273      0.158           0.375        8 / 4 / 5.5
+   16   0.158   0.158  0.158      0.086           0.188        16 / 4 / 5.5
+   32   0.086   0.086  0.086      0.045           0.094        32 / 4 / 5.5
+   64   0.045   0.045  0.045      0.023           0.047        64 / 4 / 5.5
+interleaved v=2, m=8: bubble 0.158, formula (p-1)/(v*m+p-1) = 0.158
+interleaved peak on stage 1 in full-stage units: 5.5, Korthikanti p+(p-1)/v = 5.5
+
+Part 3: PipeDream-style 1F1B without flushes, p=4, weights updated after every backward
+stage 1: updates applied before micro-batch 5 forward 1, before its backward 4, in between 3; weight versions to stash 4
+stage 2: updates applied before micro-batch 5 forward 2, before its backward 4, in between 2; weight versions to stash 3
+stage 3: updates applied before micro-batch 5 forward 3, before its backward 4, in between 1; weight versions to stash 2
+stage 4: updates applied before micro-batch 5 forward 4, before its backward 4, in between 0; weight versions to stash 1
+
+Part 4: activation recomputation, p=4, m=32
+store activations: makespan 105, compute per micro-batch 3 units, bubble 0.086
+recompute in backward: makespan 140, compute per micro-batch 4 units, bubble 0.086
+one stage of 12 layers, s=2048, h=12288, a=96, no tensor parallelism, bytes per micro-batch: all 32.1 GiB, inputs only 0.56 GiB, ratio 57x
+```
+
+<strong>Part 1: same bubble, different memory.</strong> Both schedules finish at the same time with the same bubble, exactly $3/11$. But every GPipe stage holds all 8 micro-batches at its peak, while under 1F1B each later stage holds one fewer.
+
+<strong>Part 2: the formula holds, and interleaving shrinks the bubble.</strong> For every $m$, both simulated schedules match $(p-1)/(m+p-1)$ exactly. With $v=2$, Narayanan and colleagues' ratio $(p-1)/m$ halves. As a share of total time that is $(p-1)/(vm+p-1)$, which the interleaved run also matches. GPipe's first stage stores all $m$ micro-batches, while 1F1B's never stores more than $p$. The interleaved schedule stores slightly more than 1F1B, exactly Korthikanti and colleagues' $p+(p-1)/v$ stages' worth.
+
+<strong>Part 3: PipeDream's mismatch, reproduced.</strong> When weights update after every backward pass, three updates fall between micro-batch 5's forward and backward passes on stage 1, as in PipeDream's example. The gap shrinks by one per stage, so weight stashing needs one fewer saved version on each later stage.
+
+<strong>Part 4: recomputation costs a third more time.</strong> Rerunning the forward pass makes each micro-batch 4 units instead of 3. The batch takes 33% longer, and the bubble share is unchanged. In return, by Korthikanti and colleagues' formulas, a 12-layer stage of a GPT-3-sized model stores 57 times less per micro-batch.
+
+<h2 id="limitations">Limits and trade-offs</h2>
+
+This section lists where pipelines lose efficiency and what the simulation leaves out.
+
+<strong>The bubble needs many micro-batches.</strong> The idle share falls only as $1/m$. More micro-batches mean a larger batch or smaller micro-batches. Smaller micro-batches make each device's matrix products less efficient. Narayanan and colleagues model the batch time as $(b'/b+p-1)(t_f(b)+t_b(b))$, with $b$ the micro-batch size and $b'$ the batch size per pipeline, so the best $b$ depends on the model. [§3.4][nara21]
+
+<strong>Unequal stages waste time.</strong> The formula assumes equal stages. A pipeline runs at the speed of its slowest stage, so imbalance adds idle time. [§3.1][pipedream] GPipe's convolutional model scaled sub-linearly because its layers had unequal costs. [§3][gpipe]
+
+<strong>Memory and semantics pull in different directions.</strong> GPipe is synchronous but stores all $m$ micro-batches. Original PipeDream keeps the pipeline full without flushes, but its updates use stale weights and need stashed copies. 1F1B with a flush is synchronous with bounded memory, but keeps the bubble. Narayanan and colleagues note that asynchronous schemes avoid flushes by relaxing how weights are updated. [§2.2][nara21]
+
+<strong>Some layers do not split well.</strong> GPipe assumes each layer fits on one device. Layers that compute statistics across the batch, like [batch normalization](/en/wiki/batch-normalization/), see only micro-batch statistics during training. [§6][gpipe] Pipeline parallelism alone can use at most as many devices as the model has layers. [§6][nara21]
+
+<strong>Recomputation is not free.</strong> It reruns the forward pass, about a third more compute when backward costs twice forward. Narayanan and colleagues measured up to 33% lower throughput at small batch sizes. [§5.6][nara21] Korthikanti and colleagues observed 30–40% overhead for full recomputation. [§1][korth]
+
+<strong>Reported speedups are setting-specific.</strong> PipeDream reports reaching target accuracy up to 5.3× faster than data parallelism and 1.7× faster than GPipe's approach. [§1][pipedream] These come from their models, clusters and implementations.
+
+<strong>The simulation is a timing model.</strong> It ignores communication time, memory limits and unequal stages. Its numbers show the shape of each schedule, not the speed of any real system.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover what 1F1B gains, bubbles by hand, what breaks the formula, a claim to judge, and choosing a layout.
+
+1. In the simulation, GPipe and 1F1B with a flush have the same bubble, 0.273 at $p=4$, $m=8$. What does 1F1B gain?
+
+   <strong>Answer:</strong> Memory. GPipe runs all forward passes before any backward pass, so each stage holds activations for all $m$ micro-batches: 8 in Part 1, up to 64 in Part 2. 1F1B starts each backward pass as early as possible, so stage $s$ holds at most $p-s+1$ micro-batches: 4, 3, 2 and 1. Narayanan and colleagues state the same: equal bubble, at most $p$ micro-batches in flight.
+
+2. Take $p=8$ equal stages and $m=32$ micro-batches. Compute the bubble as a share of total time and relative to ideal time, then with interleaving $v=2$. How many micro-batches does the first stage store under GPipe and under 1F1B?
+
+   <strong>Answer:</strong> Share of total time: $7/39\approx0.179$. Relative to ideal time: $7/32\approx0.219$. With $v=2$: $7/64\approx0.109$ relative to ideal, and $7/(64+7)=7/71\approx0.099$ of total time. The first stage stores 32 micro-batches under GPipe and 8 under 1F1B.
+
+3. The formula says a 4-stage pipeline with $m=1$ is idle 75% of the time. Even with large $m$, what can make real idle time worse than the formula?
+
+   <strong>Answer:</strong> Unequal stages. The pipeline runs at the pace of its slowest stage, so if one stage takes twice as long, the others wait. The formula assumes equal $t_f$ and $t_b$, so it underestimates idle time. GPipe's convolutional model scaled sub-linearly for this reason. Communication time, which the formula ignores, can also add delay when links are slow.
+
+4. GPipe says the bubble was negligible when $M\geq4K$. For $K=4$ and $M=16$, the formula gives 0.158. Is that a contradiction?
+
+   <strong>Answer:</strong> Not necessarily. The formula is an idealised idle share for equal stages with nothing overlapping the bubble. GPipe's statement is an observation from its experiments. It credits partly the recomputation that can run during otherwise idle time, and it reports throughput, not idle share. The formula is still a useful warning: idle time falls only as $1/m$, so whether it is negligible depends on the setting.
+
+5. A model does not fit in one 8-GPU server. Servers are linked by a slower network, and memory is tight. Which parallelism goes where, and which schedule would you choose?
+
+   <strong>Answer:</strong> Use tensor parallelism inside each server and pipeline parallelism across servers, because pipelines only send boundary activations point to point. Add data parallelism for more throughput. Use 1F1B with a flush for bounded memory, and keep $m$ a good multiple of $p$. If the bubble is still large and the network can carry $v$ times more boundary traffic, use the interleaved schedule. If activations still do not fit, add recomputation and accept about a third more compute.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces how pipeline schedules developed.
+
+GPipe's authors note that partitioning a network across devices had been proposed before, but such approaches typically suffered from low hardware utilisation. [§6][gpipe] GPipe, first posted in November 2018, introduced micro-batches with a single synchronous update. It trained a 6-billion-parameter, 128-layer translation Transformer. With 128 stages it could fit a Transformer of 83.9 billion parameters, 298 times what fits on one accelerator. [Abstract, §3][gpipe]
+
+PipeDream, presented at SOSP 2019, introduced the 1F1B schedule, automatic partitioning and weight stashing. GPipe was concurrent work with an earlier PipeDream preprint. [§2.2][pipedream] PipeDream's asynchronous design kept the pipeline full without flushes, at the price of stale weights. [§3.3][pipedream]
+
+In 2021, Narayanan and colleagues used 1F1B with flushes, added interleaved stages and combined pipelines with tensor and data parallelism. This let them run training iterations of a trillion-parameter model on 3,072 GPUs at 502 PFLOP/s. [Abstract, §2.2][nara21] In 2022, Korthikanti and colleagues analysed how much activation memory each pipeline stage holds and reduced the need for recomputation. [§4.2.3, §5][korth]
+
+Next steps: `tensor-parallelism` covers splitting inside layers. `data-parallelism` and `distributed-training` give the wider picture. [Activation checkpointing](/en/wiki/activation-checkpointing/) explains recomputation in detail. [Gradient accumulation](/en/wiki/gradient-accumulation/) and [backpropagation](/en/wiki/backpropagation/) explain the gradient arithmetic that micro-batches rely on.
+
+[gpipe]: https://arxiv.org/pdf/1811.06965v5
+[pipedream]: https://people.eecs.berkeley.edu/~matei/papers/2019/sosp_pipedream.pdf
+[nara21]: https://arxiv.org/pdf/2104.04473v5
+[korth]: https://arxiv.org/pdf/2205.05198v1
