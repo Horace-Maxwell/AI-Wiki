@@ -1,0 +1,250 @@
+---
+{"topic": "gpu-kernels", "locale": "en", "title": "GPU kernels: one function, thousands of threads", "description": "A GPU kernel is a function that one launch runs on thousands of threads at once. Learn how CUDA organizes those threads into grids, blocks and 32-thread warps, why occupancy and coalesced memory access decide speed, how shared-memory tiles cut the memory traffic of a matrix multiply, what each launch costs, and when to call cuBLAS or cuDNN, let a compiler generate code, or write your own kernel in CUDA or Triton.", "kind": "engineering", "level": "intermediate", "sources": ["nvidia-cuda-programming-guide-12-4-scoped-017", "nvidia-cuda-best-practices-12-4-scoped-017", "tillet-triton-2019-scoped-017", "openxla-gpu-architecture-doc-scoped-017"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Write the work for one thread, run it on thousands</h2>
+
+A GPU kernel is a function that the GPU runs many times at once, once per thread. You write what one thread does, for example "add element i of A to element i of B". The launch then starts thousands of threads, and each one handles a different i. That is how a GPU puts thousands of cores to work on one array. [§2.1][cuda]
+
+That sounds simple, and correctness is simple. Speed is not. A kernel is fast only if three things go right. The GPU must have enough threads to keep it busy. The threads must read memory in neat, neighbouring chunks. And they must avoid fetching the same data from slow memory again and again.
+
+Think of a print shop with hundreds of identical workers. You hand out one instruction sheet, and every worker applies it to a different page. The shop is fast when every worker has a page and the pages sit next to each other on the shelf. It is faster still when workers who need the same reference book share one copy on the table. Otherwise each of them walks to the archive.
+
+This article explains how CUDA, NVIDIA's programming model, organizes those threads. It shows how to count memory traffic and occupancy by hand. It ends with the choice every framework faces: call a vendor library, let a compiler generate the kernel, or write one yourself. [§1.3][cuda] [Library Selection][xla]
+
+<h2 id="theory">How a kernel runs</h2>
+
+This section follows one launch from the code down to the hardware, then looks at the two things that decide speed: how many warps are resident and how memory is accessed.
+
+### Grids, blocks and threads
+
+In CUDA C++ a kernel is a function marked `__global__`. A launch names how many threads to start with the `<<<blocks, threads>>>` syntax. Each thread can read built-in indices, such as `threadIdx` and `blockIdx`, and use them to pick its share of the data. [§2.1, §2.2][cuda]
+
+Threads come in groups called thread blocks. On current GPUs a block holds at most 1024 threads. The reason is physical: all threads of a block live on the same streaming multiprocessor (SM), one of the GPU's many processor cores, and share its limited resources. [§2.2, Table 21][cuda]
+
+The blocks of one launch form a grid. The grid size usually follows the data size, so a large matrix gets many blocks. Blocks must be able to run in any order, in parallel or one after another. That rule lets the same program run unchanged on a GPU with few SMs or many: a bigger GPU simply runs more blocks at once. [§1.3, §2.2][cuda]
+
+Threads inside one block can cooperate. They share fast on-chip shared memory and can wait for each other at a barrier, `__syncthreads()`, which no thread passes until all threads of the block reach it. Threads in different blocks cannot do this within one kernel. They must exchange data through global memory, the GPU's large device memory, across two separate launches. The guide warns that this costs both extra launch overhead and extra memory traffic. [§2.2, §5.2.1][cuda]
+
+### Warps and SIMT
+
+When a launch starts, the GPU hands blocks to SMs that have room. One block's threads all run on one SM, and an SM can hold several blocks. When a block finishes, a new one takes its place. [§4][cuda]
+
+Inside the SM, threads are scheduled in groups of 32 called warps. Warp 0 holds threads 0 to 31 of the block, warp 1 the next 32, and so on. A block of $T_b$ threads therefore has $\lceil T_b/32\rceil$ warps, which is why block sizes should be multiples of 32. [§4.1, §4.2, §5.2.3][cuda]
+
+A warp executes one instruction at a time for all its threads. NVIDIA calls this SIMT, single instruction, multiple threads. If the threads of a warp take different sides of an `if`, the warp runs each side in turn while the other threads wait. This is branch divergence. It never breaks correctness, but it wastes time, so performance code keeps the threads of a warp on the same path. [§4.1][cuda] Since the Volta generation, each thread also has its own program counter, so threads can diverge and rejoin more flexibly. [§4.1][cuda]
+
+### Occupancy: keeping the SM busy
+
+An SM hides waiting by switching between warps. Every warp's registers stay on the chip, so switching costs nothing. While one warp waits for memory, another computes. [§4.2, §5.2.3][cuda] Limits like this depend on the compute capability, NVIDIA's version number for a GPU generation's features. On compute capability 7.x most arithmetic results arrive about 4 cycles after the instruction. With 4 warp schedulers, about 16 active warps hide that delay if each warp has no other independent work. A read from off-chip memory takes hundreds of cycles and needs more warps. [§5.2.3][cuda] [§10.2][bp]
+
+Occupancy measures how many warps are resident. It is the number of active warps per SM divided by the maximum the SM supports. [§10.1][bp]
+
+$$\text{occupancy}=\frac{W_{\text{res}}}{W_{\max}},\qquad W_{\text{res}}=\left\lceil \frac{T_b}{32}\right\rceil\cdot\min\left(B_{\text{warps}},\,B_{\text{blocks}},\,B_{\text{regs}},\,B_{\text{smem}}\right)$$
+
+In words: count how many blocks each resource allows on one SM, take the smallest number, and multiply by the warps per block. The scarcest resource wins.
+
+The four limits are the warp cap, the block cap, the register file and shared memory. For compute capability 8.0, the A100's generation, the CUDA guide lists 64 resident warps, 32 resident blocks, 65,536 32-bit registers and 164 KB of shared memory per SM. [Table 21][cuda] Registers often decide. The guide's own example uses compute capability 6.x with 512-thread blocks. At 64 registers per thread, two blocks fit, because $2\times512\times64$ exactly fills the register file. At 65 registers, only one block fits, and occupancy halves. [§5.2.3][cuda]
+
+Real allocation is coarser than this formula. Registers are handed out in steps of 256 per warp, and other allocation rules apply too. The programming guide does not print those formulas; it says they are documented in NVIDIA's occupancy calculator. [§10.1.1][bp] [§4.2, §5.2.3.1][cuda] Most importantly, occupancy is not speed. Higher occupancy does not always help, though low occupancy does hurt the ability to hide memory latency. [§10.1, §10.3][bp]
+
+### Coalescing: reading memory in neat chunks
+
+Global memory is read in aligned transactions of 32, 64 or 128 bytes. When a warp issues a load, the hardware merges its 32 addresses into as few transactions as possible. This is called coalescing. Scattered addresses waste bandwidth: if every thread's 4-byte read needs its own 32-byte transaction, throughput drops by a factor of 8. [§5.3.2][cuda]
+
+For compute capability 6.0 and newer, the rule is simple. A warp needs one 32-byte transaction per 32-byte segment it touches. Thirty-two adjacent 4-byte words, aligned, need four segments. Shifted by one word, they straddle five. With a stride of 2, the warp touches eight segments and half the fetched bytes go unused. Large strides need up to 32 segments for 32 threads. [§9.2.1][bp]
+
+Caches soften this in practice. On a V100, NVIDIA measured about 790 GB/s for an aligned copy. With misaligned addresses it reached about nine tenths of that, not the four fifths the segment count predicts, because neighbouring warps reused the fetched lines. [§9.2.1.3][bp]
+
+### Shared-memory tiling for matrix multiply
+
+Shared memory is a small, fast memory on each SM that the programmer manages like a cache. The usual pattern has four steps. Each thread loads part of the data from global memory into shared memory. The block synchronizes. Every thread computes from shared memory. Finally the result goes back to global memory. [§5.3][cuda] Shared memory is split into 32 banks. Two threads hitting different addresses in the same bank must take turns, a bank conflict, though threads reading the very same address get it broadcast. [§5.3.2][cuda] [§9.2.3.1][bp]
+
+[Matrix multiplication](/en/wiki/matrix-multiplication/) shows why this matters. In the guide's plain kernel, each thread computes one element of $C=AB$ by reading one row of $A$ and one column of $B$ from global memory. So $A$ is read once for every column of $B$, and $B$ once for every row of $A$. In the tiled kernel, each block computes one square tile of $C$. It walks along the shared dimension, loading one tile of $A$ and one tile of $B$ into shared memory, one element per thread, and accumulates in registers. Now $A$ is read only $1/T$ as often, where $T$ is the tile edge. The guide's sample uses $T=16$. [§3.2.4][cuda]
+
+$$L_{\text{naive}}=2MNK,\qquad L_{\text{tiled}}=\frac{M}{T}\cdot\frac{N}{T}\cdot\frac{K}{T}\cdot 2T^{2}=\frac{2MNK}{T}$$
+
+In words: without tiles, every multiply-add fetches both operands from global memory. With $T\times T$ tiles, each fetched element is reused $T$ times from shared memory, so global loads fall by a factor of $T$. (This closed form is our summary of the guide's read counts; $A$ is $M\times K$ and $B$ is $K\times N$.)
+
+NVIDIA's Best Practices Guide measured the effect on a V100. A simple $C=AB$ kernel reached 119.9 GB/s of effective bandwidth. Keeping a tile of $A$ in shared memory raised it to 144.4 GB/s, and keeping the tile of $B$ too gave 195.5 GB/s. The guide stresses that the gain came from avoiding repeated loads, not from better coalescing. [§9.2.3.2][bp] Tile size is bounded by the block: a $64\times64$ tile would need 4096 threads at one per element, so one uses fewer threads and gives each several elements. [§10.4][bp] How these savings show up against a GPU's peak arithmetic rate is the subject of [memory bandwidth](/en/wiki/memory-bandwidth/).
+
+### Launch overhead
+
+Every launch also costs time on the host. When a kernel is placed into a stream, the driver runs a sequence of setup steps for it. For a kernel that runs only briefly, this overhead can be a significant part of the total time. CUDA Graphs address it: the program describes a whole sequence of kernels once, the setup is done in advance, and the graph can then be launched many times. [§3.2.8.7][cuda] The guide gives no fixed number for the overhead, and it depends on the system. Merging many small kernels into one is the topic of `operator-fusion`.
+
+### Where kernels come from
+
+The guides recommend existing libraries first. The CUDA Toolkit ships tuned libraries such as cuBLAS for linear algebra, and they pay off when they match the need. Custom kernels are for hot spots the libraries do not cover. [§5.1, §5.3][bp] For the newest matrix instructions on Hopper GPUs, the programming guide strongly recommends going through cuBLAS, cuDNN, cuFFT or the CUTLASS templates. [§16.8.4][cuda]
+
+Compilers form a middle path. XLA, the compiler behind JAX and others, decides for each operation whether to call a library such as cuBLAS or cuDNN or to generate code. Its documentation notes that libraries have verified fast performance but often block more complex fusion. XLA generates code directly for reductions and transposes, and uses Triton for fused operations that include a matrix multiply or a softmax. [Library Selection, Direct code generation, Triton code generation][xla]
+
+Triton itself came from a 2019 paper by Tillet, Kung and Cox. They observed that operations outside the vendor libraries risk poor GPU use unless an expert writes a custom kernel. Triton's answer is a language built around tiles, fixed-shape blocks of an array. A Triton kernel instance is written as if single-threaded; the compiler spreads it over threads and handles the tiling, coalescing, shared-memory allocation and barriers itself. An auto-tuner tries tile sizes that are powers of two. [Abstract, §3.3, §5.2, §5.3][triton] On a GTX 1070 the paper reports matrix multiplication generally on par with cuBLAS 10.0, and a fused shift-convolution kernel that nearly hid the cost of shifting. [§6][triton]
+
+<h2 id="implementation">Counting loads, segments and warps</h2>
+
+This program models a kernel on the CPU. It runs nothing on a GPU and prints no timings: every number is a count. Part 1 simulates a tiled matrix multiply and counts loads from "global memory". Part 2 counts the 32-byte segments one warp touches. Part 3 is a simple occupancy calculator using the CUDA guide's per-SM limits.
+
+```python
+import numpy as np
+
+# Synthetic teaching model of a GPU kernel. Nothing here runs on a GPU:
+# we count memory traffic and resources the way the CUDA guides describe them.
+
+# Part 1: tiled matrix multiply with simulated shared-memory tiles.
+rng = np.random.default_rng(0)
+M = N = K = 64
+A = rng.integers(-3, 4, size=(M, K)).astype(np.float32)
+B = rng.integers(-3, 4, size=(K, N)).astype(np.float32)
+reference = A @ B
+
+
+def naive_matmul(A, B):
+    # One thread per output element; each thread reads a row of A and a
+    # column of B straight from global memory.
+    C = np.zeros((A.shape[0], B.shape[1]), dtype=np.float32)
+    loads = 0
+    for i in range(A.shape[0]):
+        for j in range(B.shape[1]):
+            C[i, j] = A[i, :] @ B[:, j]
+            loads += 2 * A.shape[1]
+    return C, loads
+
+
+def tiled_matmul(A, B, T):
+    # One thread block per T x T output tile. For each step along K the block
+    # copies one T x T tile of A and one of B into shared memory (one element
+    # per thread), then every thread reuses them T times from shared memory.
+    C = np.zeros((A.shape[0], B.shape[1]), dtype=np.float32)
+    loads = 0
+    for bi in range(A.shape[0] // T):
+        for bj in range(B.shape[1] // T):
+            acc = np.zeros((T, T), dtype=np.float32)
+            for kt in range(A.shape[1] // T):
+                a_tile = A[bi * T:(bi + 1) * T, kt * T:(kt + 1) * T].copy()
+                b_tile = B[kt * T:(kt + 1) * T, bj * T:(bj + 1) * T].copy()
+                loads += a_tile.size + b_tile.size
+                acc += a_tile @ b_tile
+            C[bi * T:(bi + 1) * T, bj * T:(bj + 1) * T] = acc
+    return C, loads
+
+
+print(f"1) Matrix multiply C = A B with M = N = K = {M} (float32, small integers)")
+C, naive_loads = naive_matmul(A, B)
+flops = 2 * M * N * K
+print(f"   naive: global loads {naive_loads:7d}, exact match {np.array_equal(C, reference)}, "
+      f"FLOPs per load {flops / naive_loads:.0f}")
+for T in [8, 16, 32]:
+    C, loads = tiled_matmul(A, B, T)
+    print(f"   tile {T:2d}: global loads {loads:7d}, exact match {np.array_equal(C, reference)}, "
+          f"FLOPs per load {flops / loads:.0f}, {T * T:4d} threads/block, "
+          f"shared memory {2 * T * T * 4:5d} bytes/block")
+print(f"   tile 64 would need {64 * 64} threads per block: over the 1024-thread limit")
+
+# Part 2: coalescing. A warp of 32 threads each loads one 4-byte word; the
+# hardware fetches every 32-byte segment that any thread touches.
+
+
+def segments(word_index):
+    return len(set((4 * word_index) // 32))
+
+
+print("\n2) One warp loading 4-byte words: 32-byte segments fetched")
+lanes = np.arange(32)
+patterns = [("adjacent words, aligned", lanes),
+            ("adjacent words, shifted by 1", lanes + 1),
+            ("stride 2", 2 * lanes),
+            ("stride 32", 32 * lanes),
+            ("all threads same word", np.zeros(32, dtype=int))]
+for name, idx in patterns:
+    s = segments(idx)
+    useful = 4 * len(set(idx))
+    print(f"   {name:29s} {s:2d} segments, {useful:3d} useful of {32 * s:4d} bytes "
+          f"({100 * useful / (32 * s):5.1f}%)")
+
+# Part 3: occupancy from per-block resources against per-SM limits.
+# Register use is rounded up to 256 registers per warp. Other allocation
+# rules of the official calculator are left out of this simple model.
+LIMITS = {
+    "6.0": dict(warps=64, blocks=32, regs=65536, smem=65536),
+    "7.0": dict(warps=64, blocks=32, regs=65536, smem=98304),
+    "8.0": dict(warps=64, blocks=32, regs=65536, smem=167936),
+}
+
+
+def occupancy(cc, threads, regs_per_thread, smem_per_block):
+    lim = LIMITS[cc]
+    warps = -(-threads // 32)
+    regs_per_warp = -(-regs_per_thread * 32 // 256) * 256
+    by = {"warps": lim["warps"] // warps,
+          "blocks": lim["blocks"],
+          "registers": lim["regs"] // (warps * regs_per_warp)}
+    if smem_per_block:
+        by["shared memory"] = lim["smem"] // smem_per_block
+    blocks = min(by.values())
+    binding = [k for k, v in by.items() if v == blocks]
+    return blocks, blocks * warps, blocks * warps / lim["warps"], binding
+
+
+print("\n3) Occupancy (resident warps / maximum warps per SM)")
+cases = [("6.0", 512, 64, 0), ("6.0", 512, 65, 0),
+         ("7.0", 128, 37, 0), ("7.0", 320, 37, 0),
+         ("8.0", 256, 32, 2048), ("8.0", 256, 64, 2048),
+         ("8.0", 256, 32, 49152), ("8.0", 1024, 32, 8192)]
+print("   cc   threads regs smem(B)  blocks warps occupancy  limited by")
+for cc, threads, regs, smem in cases:
+    blocks, warps, occ, binding = occupancy(cc, threads, regs, smem)
+    print(f"   {cc:4s} {threads:7d} {regs:4d} {smem:7d} {blocks:7d} {warps:5d} "
+          f"{100 * occ:8.1f}%  {', '.join(binding)}")
+```
+
+<strong>Tiles divide the loads by the tile edge.</strong> The naive kernel makes one global load for each operand of each multiply-add, so it does 1 FLOP per load. Each tile edge $T$ divides the loads by $T$ and gives $T$ FLOPs per load, exactly as the closed form says. Every result exactly equals `A @ B`; the matrices hold small integers, so no rounding can creep in. A 32-wide tile already fills the 1024-thread limit, so a 64-wide tile cannot use one thread per element.
+
+<strong>Alignment and stride decide the segments.</strong> The aligned, shifted and stride-2 rows give the guide's 4, 5 and 8 segments. Stride 32 reaches the guide's worst case of 32 segments for 32 threads. When all threads read one word, a single segment suffices, but only 4 of its 32 bytes are needed.
+
+<strong>The scarcest resource sets occupancy.</strong> The first two rows reproduce the CUDA guide's example (2 blocks, then 1 block). The third row matches the Best Practices Guide's 12 blocks and 75%. The fourth row shows the limit of a simple model. For 320-thread blocks it predicts 5 blocks, but the guide reports 4 blocks and 63% (4 blocks of 10 warps is 40 of 64 warps, 62.5%). The guide puts the difference down to register allocation granularity and refers to the programming guide for the formulas. The programming guide in turn leaves them to the occupancy calculator, which we did not read. So this row cannot be fixed from the guides alone. [§10.1.1][bp] [§4.2][cuda] On compute capability 8.0, the last four rows show which limit binds: warps and registers together (twice), registers alone, and shared memory.
+
+<h2 id="limitations">What these models leave out</h2>
+
+This section lists where the counting models stop matching real GPUs.
+
+<strong>Caches change the counts.</strong> The load counts assume every global read goes to device memory. Real GPUs have L1 and L2 caches, which is why the V100 misaligned copy lost only a tenth of its bandwidth instead of a fifth. [§9.2.1.3][bp] The factor $T$ measures reuse in shared memory, not a speedup.
+
+<strong>Occupancy is a means, not a goal.</strong> Forcing fewer registers to raise occupancy can make a kernel slower. Variables that do not fit spill to local memory, which lives in device memory with the same slow latency as global memory. [§5.3.2][cuda] A kernel with enough independent instructions can hide latency at low occupancy. [§10.3][bp]
+
+<strong>The calculator is simplified.</strong> It ignores allocation rules beyond rounding registers to 256 per warp, the shared memory the system reserves, and shared-memory allocation steps. It already disagrees with NVIDIA's 320-thread example, and the guides read here do not state the missing rule. [§10.1.1][bp] [§4.2][cuda]
+
+<strong>Limits depend on the GPU generation.</strong> Per-SM limits change with compute capability: 8.6 and 8.9 allow only 48 resident warps and 100 KB of shared memory per SM, for example. Quote a limit together with its compute capability. [Table 21][cuda]
+
+<strong>Measured numbers are NVIDIA's and the authors'.</strong> The GB/s figures come from NVIDIA's guide on a V100. Triton's results come from one 2019 paper on one consumer GPU against cuBLAS 10.0 and cuDNN 7.0. They show what was possible then, not how current versions compare. [§6][triton]
+
+<strong>No timing here.</strong> Launch overhead and kernel speed depend on hardware, driver and system load. The example deliberately prints counts only.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover block independence, two hand counts, a case where more occupancy hurts, and a choice of tool.
+
+1. Why must thread blocks be able to run in any order, and what does that buy?
+   <strong>Answer:</strong> The hardware may run blocks in any order, together or one after another, on any SM. Because the program cannot rely on an order, the same kernel runs unchanged on a small or a large GPU. The large one just runs more blocks at once (§1.3, §2.2). The price is that blocks cannot synchronize inside one kernel. They must communicate through global memory across two launches (§5.2.1).
+2. $C=AB$ with $M=N=K=1024$ in float32 and tile edge $T=32$. How many element loads from global memory without and with tiles, and how much shared memory does one block need?
+   <strong>Answer:</strong> Without tiles: $2\times1024^3=2{,}147{,}483{,}648$ loads. With tiles: $2\times1024^3/32=67{,}108{,}864$, 32 times fewer. Shared memory holds two $32\times32$ float32 tiles: $2\times1024\times4=8192$ bytes. The block has 1024 threads, exactly the limit.
+3. A GPU of compute capability 8.0 allows 64 warps, 32 blocks, 65,536 registers and 164 KB of shared memory per SM. A kernel uses 256-thread blocks, 40 registers per thread and 20 KB of shared memory per block. Which limit binds, and what is the occupancy in the simple model?
+   <strong>Answer:</strong> Each block has 8 warps, so the warp cap allows 8 blocks. Registers: $40\times32=1280$ per warp, already a multiple of 256, so $10{,}240$ per block and $65{,}536/10{,}240=6.4$, which rounds down to 6 blocks. Shared memory allows $164/20=8.2$, so 8 blocks. The block cap is 32. The minimum is 6 blocks, or 48 warps: 75%, set by registers. At 32 registers it would be 100%, if the compiler can manage without spilling.
+4. A colleague raises a kernel's occupancy from 50% to 100% by forcing fewer registers per thread, and the kernel gets slower. How can that happen?
+   <strong>Answer:</strong> Higher occupancy is not always faster (§10.1, §10.3). With fewer registers, some variables spill to local memory, which has global-memory latency (§5.3.2). If the kernel already hid latency with independent instructions at 50%, the extra warps buy nothing and the spills cost time. Measure rather than maximize occupancy.
+5. You need three pieces of work. (a) A large dense fp16 matrix multiply. (b) A new attention variant with an unusual mask. (c) A chain of small elementwise operations called thousands of times per second. For each, would you use a library, a compiler or a custom kernel?
+   <strong>Answer:</strong> (a) A vendor library such as cuBLAS: it is tuned and matches the need exactly (§5.1). (b) A custom kernel, for example in Triton, because libraries cover a restricted set of operations and anything else needs a custom kernel (Triton §1). (c) A compiler such as XLA that merges the chain into fewer kernels, perhaps with CUDA Graphs, since each short kernel pays a launch cost (§3.2.8.7).
+
+<h2 id="research">History and further reading</h2>
+
+This section places GPU kernels in time and points to related articles.
+
+NVIDIA introduced CUDA in November 2006 as a general-purpose programming model for its GPUs. [§1.2][cuda] Its core ideas are the ones in this article: a hierarchy of thread groups, shared memory and barrier synchronization, exposed as small extensions of C++. [§1.3][cuda] Later generations added features without changing that core, such as independent thread scheduling in Volta and optional thread-block clusters in compute capability 9.0. [§4.1, §2.2.1][cuda]
+
+Above CUDA, deep-learning frameworks long relied on vendor libraries such as cuBLAS and cuDNN. The Triton paper argued in 2019 that those libraries support only a restricted set of operations and that tile-level compilers could close the gap. [§1][triton] By the XLA documentation read here, Triton had become one of XLA's code generators for fused GPU kernels. [Triton code generation][xla]
+
+Next steps: [GPU computing](/en/wiki/gpu-computing/) builds the same tiled matrix product in WebGPU, with workgroups and barriers in place of blocks and `__syncthreads()`. [Matrix multiplication](/en/wiki/matrix-multiplication/) covers the arithmetic, [parallel computing](/en/wiki/parallel-computing/) the general ideas of splitting work, and [FlashAttention](/en/wiki/flash-attention/) a famous custom kernel. [Floating point](/en/wiki/floating-point/) and [mixed precision](/en/wiki/mixed-precision/) explain the number formats kernels compute in. [GPU memory](/en/wiki/gpu-memory/) describes the memory levels a kernel reads from, and [memory bandwidth](/en/wiki/memory-bandwidth/) explains when a kernel is limited by memory rather than arithmetic. Articles in progress will cover `operator-fusion` and `model-compilation`.
+
+[cuda]: https://docs.nvidia.com/cuda/archive/12.4.0/cuda-c-programming-guide/index.html
+[bp]: https://docs.nvidia.com/cuda/archive/12.4.0/cuda-c-best-practices-guide/index.html
+[triton]: https://www.eecs.harvard.edu/~htk/publication/2019-mapl-tillet-kung-cox.pdf
+[xla]: https://github.com/openxla/xla/blob/21a715c24ab7b446c4784589778b54c16c05a99c/docs/gpu_architecture.md

@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "operator-fusion": ["computational-graphs", "matrix-multiplication", "softmax", "gpu-computing"],
+  "gpu-kernels": ["gpu-computing", "matrix-multiplication", "parallel-computing"],
   "memory-bandwidth": ["gpu-computing", "matrix-multiplication", "floating-point"],
   "gpu-memory": ["gpu-computing", "backpropagation", "adam", "floating-point"],
   "checkpoint-recovery": ["distributed-training", "random-seeds"],
@@ -904,6 +906,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["operator-fusion", "flash-attention"],
+  ["operator-fusion", "model-compilation"],
+  ["operator-fusion", "activation-checkpointing"],
+  ["operator-fusion", "attention"],
+  ["gpu-kernels", "operator-fusion"],
+  ["gpu-kernels", "flash-attention"],
+  ["gpu-kernels", "model-compilation"],
+  ["gpu-kernels", "mixed-precision"],
   ["memory-bandwidth", "flash-attention"],
   ["memory-bandwidth", "kv-cache"],
   ["memory-bandwidth", "mixed-precision"],

@@ -1,0 +1,335 @@
+---
+{"topic": "operator-fusion", "locale": "zh", "title": "算子融合：别再把中间结果送回显存", "description": "算子融合把模型中的几个运算放进同一个 GPU 核函数里执行，中间结果留在芯片上，不必在设备内存里走一个来回。本文说明怎样计算逐元素运算链和矩阵乘法尾处理因融合省下的访存量，FlashAttention 如何用分块和在线 softmax 把整个注意力融合起来，TVM 和 XLA 这类编译器如何决定融合什么，以及融合在什么情况下帮助不大。", "kind": "engineering", "level": "advanced", "sources": ["context-flashattention-v1", "chen-tvm-2018-scoped-017", "openxla-gpu-architecture-doc-scoped-017", "openxla-architecture-doc-scoped-017", "nvidia-cuda-programming-guide-12-4-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening section and the first paragraphs of the other sections myself in both languages, then checked the edited text. Research and prose were done by the same writer subagent, so I checked facts.md claims against the sources directly. I reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads pinned to 1) and diffed it against example.stdout.txt (identical); both python blocks are byte-identical to example.py, the three display equations are identical across languages, and every quoted number matches the output. By hand I re-derived 7n+1024, 3n+1024 and 4n+1024 (ratios 2.33 and 1.75), MK+KN+5MN+N against MK+KN+MN+N (ratio 3.00), the attention counts 4Nd+4N^2 and 2Nd+(N/Bc)(3Nd+4N) line by line from Algorithm 0 and Algorithm 1 (they equal the measured counts), exercise 2 (128, 32 and 64 MB), exercise 3 (17,301,504 and 6,684,672, ratio 2.59) and the quiz (6n to 2n, then 3n). I downloaded FlashAttention arXiv v1 and rendered pp. 5, 6 and 23: Algorithm 1 line 1 as printed sets Br from M/4d and caps Bc at d, while the Theorem 2 proof sets Bc of order M/d and caps Br, so the article rightly does not quote the rule and the example sets block sizes directly; Fig. 2 (66.6/75.2 GFLOPs, 40.3/4.4 GB, 41.7/7.3 ms), §2.1, §2.2, §3.1, Theorems 1-2, Proposition 3 and the Limitations section were checked. I read TVM arXiv v3 §3 (four categories, three rules, Fig. 4 'up to 1.2x to 2x' on a Titan X, combinatorial fused patterns), docs/gpu_architecture.md and docs/architecture.md at openxla/xla commit 21a715c (committed 2026-08-31, before the cutoff), and the CUDA Programming Guide 12.4.0 §3.2.8.7, §5.2.1 and §5.3. Reused source rows equal src/data/sources.ts; aliases are unique and unowned; links point only to published articles. Not checked: the paper appendices beyond p. 23, TVM's evaluation section, XLA source code, and any real GPU measurement (nothing runs on a GPU).", "reviewRecord": "operator-fusion"}
+---
+<h2 id="intuition">趁材料都在桌上，一口气做完整道菜</h2>
+
+算子融合是指把模型中的几个运算放进同一个 GPU 核函数里执行，而不是每个运算各用一个核函数。（核函数是一次启动就由成千上万个 GPU 线程执行的函数。）这样中间结果留在芯片上的高速存储里，不必到 GPU 容量大但较慢的设备内存走一个来回。融合不改变算术本身，它省掉的是访存和核函数启动。[第3节][tvm] [Fusion][xla]
+
+设想一位厨师：从地窖取出面粉，称好，把碗搬回地窖；再取出来加糖，再搬回去；又取出来搅拌。每一步都很快，费时间的是上下楼梯。融合就是趁碗还在桌上，把三步一口气做完。
+
+神经网络里的许多运算就像这些快步骤。加偏置、套激活函数、给张量乘个系数，每个元素只做几次算术。它们的运行时间由读写张量决定，而不是由算术决定，这类运算叫访存受限运算。融合是给它们提速最常用的办法。[第2.1节][fa]
+
+本文计算融合在三种情况下省下的访存量：逐元素运算链、矩阵乘法的收尾，以及注意力。然后说明编译器如何决定融合什么，以及融合何时帮助不大。
+
+<h2 id="theory">中间结果为什么这么贵，又怎样避开</h2>
+
+本节先说明代价从哪里来，再依次介绍几类主要的融合、FlashAttention，以及编译器使用的规则。
+
+### 每个核函数都从设备内存开始，到设备内存结束
+
+GPU 核函数把输入从高带宽内存（HBM，即 GPU 的主内存）读到寄存器和片上 SRAM 里，在那里计算，再把输出写回 HBM。[第2.1节][fa] 片上内存比 HBM 快得多，也小得多。FlashAttention 论文以 A100 为例。它的 HBM 有40–80 GB，带宽1.5–2.0 TB/s。108个流式多处理器上各有192 KB SRAM，带宽估计约19 TB/s。[第2.1节][fa] CUDA 指南用一般性的话说了同一件事。全局内存带宽远低于片上带宽，所以第一条规则就是尽量使用片上内存。[第5.3节][cuda]
+
+所以，当一个运算的输出喂给下一个运算时，分成两个核函数就要付两次代价：第一个把张量写进 HBM，第二个再读回来。每次启动在主机端还有准备开销，对短小的核函数来说可能占很大比例。[第3.2.8.7节][cuda] CUDA 指南指出，只要工作被拆到多次核函数调用里，就会有同样的双重代价：额外的启动开销和额外的全局内存流量。[第5.2.1节][cuda]
+
+运行时间由访存量决定的运算叫访存受限运算。例子有激活函数、[dropout](/zh/wiki/dropout/) 这样的逐元素运算，以及求和、[softmax](/zh/wiki/softmax/)、[层归一化](/zh/wiki/layer-normalization/)这样的归约。计算受限运算正相反，算术占主导，比如大型矩阵乘法和通道数多的卷积。[第2.1节][fa] 更精确的判据，即算术强度与 GPU 平衡点的比较，属于[内存带宽](/zh/wiki/memory-bandwidth/)一文。
+
+### 逐元素融合
+
+最简单的情况是一串逐元素运算。如果每个运算读一个含 $n$ 个元素的张量、写一个张量，$k$ 个独立核函数就要把整个张量搬 $2k$ 次。融合成一个核函数后，只读一次输入、写一次输出。[第2.1节][fa]
+
+$$\text{traffic}_{\text{unfused}}=2kn,\qquad \text{traffic}_{\text{fused}}=2n$$
+
+用一句话说：不融合时，张量每经过一个运算就到内存走一个来回；融合后只进来一次、出去一次，中间的一切都留在寄存器里。（这是我们的计数模型；偏置这类额外输入另加一项。）
+
+正因如此，XLA 的文档把融合称为该编译器最重要的一项优化。许多 GPU 工作负载是访存受限的，融合把中间结果放在寄存器或共享内存里传递，而不写进 HBM。[Fusion][xla]
+
+### 融合进矩阵乘法的尾处理
+
+[矩阵乘法](/zh/wiki/matrix-multiplication/)后面常常跟着加偏置和 [ReLU](/zh/wiki/relu/) 这样的激活。矩阵乘法本身必须是一个重量级核函数。但逐元素的工作可以放在它的末尾，也就是尾处理（epilogue）阶段，趁每个输出块还在寄存器里时完成。这样输出只写一次，写出去时已经是最终结果。
+
+TVM 论文为这种模式起了名字。它把 conv2d 这类算子称为“输出可融合的复杂算子”：它们的输出端可以融合逐元素映射。[第3节][tvm] XLA 的文档给出一个 JAX 例子 `-((a @ b) * 0.125)`。类型转换、矩阵乘积、乘以常数和取负，最后都进了同一个融合。XLA 用 Triton 生成这个融合，并记录了所选的分块大小。[Running Example][xla]
+
+### FlashAttention：把注意力融合起来
+
+[注意力](/zh/wiki/attention/)展示了融合能走多远，也说明融合并不总是容易。设查询、键、值 $Q,K,V$ 各有 $N$ 行、宽度为 $d$。标准注意力先算 $S=QK^{\top}$，再逐行算 $P=\mathrm{softmax}(S)$，最后算 $O=PV$。标准实现把 $S$ 写进 HBM，为算 softmax 再读回来，写出 $P$，再把 $P$ 读一遍。这两个都是 $N\times N$ 矩阵。掩码或 dropout 还会在它们上面多走几遍。[第2.2节][fa]
+
+融合的障碍在 softmax。每一行输出都需要整行分数的最大值和总和，看起来必须一次拿到整行。Dao 等人提出的 FlashAttention 去掉了这个障碍。它为每一行保留两个运行中的数，即目前见过的最大分数 $m$ 和指数和 $\ell$，并一次处理一块键。新的一块带来更大的最大值时，就把之前的部分结果重新缩放。[第3.1节][fa] [FlashAttention](/zh/wiki/flash-attention/) 一文给出了完整推导。
+
+$$m=\max(m_{1},m_{2}),\qquad \ell=e^{m_{1}-m}\ell_{1}+e^{m_{2}-m}\ell_{2}$$
+
+用一句话说：用不同最大值算出的两段 softmax 部分和，只要都缩放到共同的最大值，就能精确合并。正是这一点让 softmax 可以一块一块地算。
+
+有了这个技巧，FlashAttention 在一个 CUDA 核函数里完成全部计算。它把 $Q$、$K$、$V$ 的块读进 SRAM，在那里做矩阵乘法、softmax、可选的掩码和 dropout，以及第二次矩阵乘法。只有输出写回 HBM。[第3.1节][fa] 结果是精确的注意力，额外内存只要 $O(N)$ 而不是 $O(N^2)$。[定理1][fa] 标准注意力需要 $\Theta(Nd+N^2)$ 次 HBM 访问。对大小为 $M$ 的片上内存，FlashAttention 需要 $\Theta(N^2d^2/M)$ 次。没有哪种精确方法能对所有 $M$ 在渐近意义上做得更好。[定理2、命题3][fa]
+
+收益体现在访存量上，而不是算术上。作者在 A100 上测量了 GPT-2 medium（序列长度1024）的注意力，前向和反向合计。标准版本需要66.6 GFLOPs、40.3 GB 的 HBM 读写和41.7 ms。FlashAttention 用了75.2 GFLOPs，比标准版本还多，但访存只有4.4 GB，用时7.3 ms。[图2][fa] 多出的算术来自反向传播：它在芯片上重新计算注意力矩阵，而不是把它存起来，类似一种有选择的[激活检查点](/zh/wiki/activation-checkpointing/)。[第3.1节][fa]
+
+### 由编译器决定融合什么
+
+手写融合核函数无法规模化。TVM 的作者指出，依赖算子库的框架需要库提供每一种融合模式。这类核函数的数量随数据布局、数据类型和硬件指令的组合而急剧增长。[第3节][tvm] 编译器的做法是读取模型的[计算图](/zh/wiki/computational-graphs/)，自动融合。
+
+Chen 等人的 TVM 把计算图中的算子分成四类。[第3节][tvm]
+
+- 单射型算子逐元素一对一映射，比如加法。
+- 归约算子把许多元素合并成更少的元素，比如求和。
+- 输出可融合的复杂算子（如 conv2d）可以把逐元素工作接到自己的输出上。
+- 不透明算子（如排序）完全不能融合。
+
+融合规则由这些类别而来。多个单射型算子可以融合成一个。归约算子可以吸收给它供数的单射型算子，比如求和之前的缩放。输出可融合的复杂算子可以吸收它后面的逐元素算子。[第3节][tvm] TVM 报告，在 NVIDIA Titan X 上，融合后的算子比不融合的版本（两者都由 TVM 生成）最多快1.2到2倍，原因是访存减少了。四个测试负载包括 conv+bn+relu 和一个 LSTM 单元。[第3节、图4][tvm]
+
+XLA 分两轮融合。第一轮在整个计算图上做与目标硬件无关的融合。随后 GPU 后端再加上适合 GPU 的融合，也可能把某些模式匹配为库调用。[How it works][xlaarch] 每个融合遵守两条约定：融合内部的中间结果都不写进 HBM，整个融合恰好编译成一个 GPU 核函数。[Fusion][xla] 对包含矩阵乘法或 softmax 的融合，XLA 用 Triton 生成代码。[Triton code generation][xla] XLA 明确提出的目标之一，是让自动融合的运算达到当初手工融合的自定义运算的速度。[Objectives][xlaarch]
+
+<h2 id="implementation">数一数来回次数</h2>
+
+这个程序用一个 Python 对象模拟设备内存，统计每一个读出或写入的元素，并手动统计核函数启动次数。它不在 GPU 上运行任何东西，每个数字都是计数而不是计时。第1部分融合一串逐元素运算。第2部分把偏置和 ReLU 融合进矩阵乘法的尾处理。第3部分比较标准注意力和使用在线 softmax 的分块核函数。第4部分把简化的 TVM 规则用在一串算子上。
+
+```python
+import numpy as np
+
+# Synthetic teaching model of operator fusion. Nothing runs on a GPU: arrays
+# in a dict stand for HBM, and every load or store from it is counted.
+
+
+class HBM:
+    def __init__(self):
+        self.data, self.reads, self.writes, self.kernels = {}, 0, 0, 0
+
+    def load(self, name, index=slice(None)):
+        block = self.data[name][index]
+        self.reads += block.size
+        return block
+
+    def store(self, name, index, block):
+        self.data[name][index] = block
+        self.writes += block.size
+
+    def traffic(self):
+        return self.reads + self.writes
+
+
+def gelu(x):
+    c = np.float32(np.sqrt(2.0 / np.pi))
+    return np.float32(0.5) * x * (np.float32(1.0) + np.tanh(c * (x + np.float32(0.044715) * x * x * x)))
+
+
+rng = np.random.default_rng(0)
+R, C = 1024, 1024
+x = rng.normal(size=(R, C)).astype(np.float32)
+bias = rng.normal(size=C).astype(np.float32)
+res = rng.normal(size=(R, C)).astype(np.float32)
+
+# Part 1: y = gelu(x + bias) + res, as three kernels or as one.
+
+
+def unfused():
+    m = HBM()
+    m.data.update(x=x, bias=bias, res=res)
+    for name in ["t1", "t2", "y"]:
+        m.data[name] = np.empty((R, C), np.float32)
+    m.kernels += 1
+    m.store("t1", slice(None), m.load("x") + m.load("bias"))
+    m.kernels += 1
+    m.store("t2", slice(None), gelu(m.load("t1")))
+    m.kernels += 1
+    m.store("y", slice(None), m.load("t2") + m.load("res"))
+    return m
+
+
+def fused(rows_per_tile=64, save_for_backward=False):
+    m = HBM()
+    m.data.update(x=x, bias=bias, res=res)
+    m.data["y"] = np.empty((R, C), np.float32)
+    if save_for_backward:
+        m.data["t1"] = np.empty((R, C), np.float32)
+    m.kernels += 1
+    b = m.load("bias")
+    for r in range(0, R, rows_per_tile):
+        rows = slice(r, r + rows_per_tile)
+        t1 = m.load("x", rows) + b
+        if save_for_backward:
+            m.store("t1", rows, t1)
+        m.store("y", rows, gelu(t1) + m.load("res", rows))
+    return m
+
+
+u, f, ft = unfused(), fused(), fused(save_for_backward=True)
+n = R * C
+print(f"1) y = gelu(x + bias) + res on a {R} x {C} float32 tensor (n = {n})")
+for label, m in [("unfused, 3 kernels", u), ("fused, 1 kernel", f),
+                 ("fused, also saves t1", ft)]:
+    print(f"   {label:22s} kernels {m.kernels}  elements moved {m.traffic():9d} "
+          f"({m.traffic() * 4 / 1e6:6.2f} MB)  unfused/this {u.traffic() / m.traffic():.2f}")
+print(f"   outputs bitwise equal: {np.array_equal(u.data['y'], f.data['y'])}")
+
+# Part 2: fusing bias and ReLU into the epilogue of a matrix multiply.
+M, K, N = 512, 256, 512
+A = rng.integers(-2, 3, size=(M, K)).astype(np.float32)
+W = rng.integers(-2, 3, size=(K, N)).astype(np.float32)
+b2 = rng.integers(-2, 3, size=N).astype(np.float32)
+
+
+def matmul_then_epilogue():
+    m = HBM()
+    m.data.update(A=A, W=W, b=b2)
+    for name in ["Y0", "Y1", "Y"]:
+        m.data[name] = np.empty((M, N), np.float32)
+    m.kernels += 3
+    m.store("Y0", slice(None), m.load("A") @ m.load("W"))
+    m.store("Y1", slice(None), m.load("Y0") + m.load("b"))
+    m.store("Y", slice(None), np.maximum(m.load("Y1"), np.float32(0)))
+    return m
+
+
+def matmul_with_epilogue(rows_per_tile=128):
+    m = HBM()
+    m.data.update(A=A, W=W, b=b2)
+    m.data["Y"] = np.empty((M, N), np.float32)
+    m.kernels += 1
+    Wt, bt = m.load("W"), m.load("b")
+    for r in range(0, M, rows_per_tile):
+        rows = slice(r, r + rows_per_tile)
+        acc = m.load("A", rows) @ Wt
+        m.store("Y", rows, np.maximum(acc + bt, np.float32(0)))
+    return m
+
+
+e0, e1 = matmul_then_epilogue(), matmul_with_epilogue()
+print(f"\n2) Y = relu(A W + b), A {M}x{K}, W {K}x{N} (inputs read once in both)")
+print(f"   separate kernels: {e0.kernels} launches, {e0.traffic():8d} elements")
+print(f"   fused epilogue:   {e1.kernels} launch,   {e1.traffic():8d} elements, "
+      f"ratio {e0.traffic() / e1.traffic():.2f}, bitwise equal "
+      f"{np.array_equal(e0.data['Y'], e1.data['Y'])}")
+
+# Part 3: attention. Standard (S and P written to HBM) versus a tiled kernel
+# with online softmax that keeps one block of scores on chip at a time.
+Nq, d = 1024, 64
+Q = rng.normal(size=(Nq, d)) / np.sqrt(d)
+Kx = rng.normal(size=(Nq, d))
+V = rng.normal(size=(Nq, d))
+
+
+def standard_attention():
+    m = HBM()
+    m.data.update(Q=Q, K=Kx, V=V, S=np.empty((Nq, Nq)), P=np.empty((Nq, Nq)),
+                  O=np.empty((Nq, d)))
+    m.store("S", slice(None), m.load("Q") @ m.load("K").T)
+    S = m.load("S")
+    E = np.exp(S - S.max(axis=1, keepdims=True))
+    m.store("P", slice(None), E / E.sum(axis=1, keepdims=True))
+    m.store("O", slice(None), m.load("P") @ m.load("V"))
+    return m
+
+
+def tiled_attention(Br, Bc):
+    m = HBM()
+    m.data.update(Q=Q, K=Kx, V=V, O=np.zeros((Nq, d)), l=np.zeros(Nq),
+                  m=np.full(Nq, -np.inf))
+    for j in range(0, Nq, Bc):
+        Kj, Vj = m.load("K", slice(j, j + Bc)), m.load("V", slice(j, j + Bc))
+        for i in range(0, Nq, Br):
+            rows = slice(i, i + Br)
+            Qi, Oi = m.load("Q", rows), m.load("O", rows)
+            li, mi = m.load("l", rows), m.load("m", rows)
+            S = Qi @ Kj.T
+            mt = S.max(axis=1)
+            Pt = np.exp(S - mt[:, None])
+            lt = Pt.sum(axis=1)
+            mnew = np.maximum(mi, mt)
+            lnew = np.exp(mi - mnew) * li + np.exp(mt - mnew) * lt
+            Onew = ((li * np.exp(mi - mnew))[:, None] * Oi
+                    + np.exp(mt - mnew)[:, None] * (Pt @ Vj)) / lnew[:, None]
+            m.store("O", rows, Onew)
+            m.store("l", rows, lnew)
+            m.store("m", rows, mnew)
+    return m
+
+
+std = standard_attention()
+print(f"\n3) Attention, N = {Nq}, d = {d} (float64), element accesses to HBM")
+print(f"   standard (S, P in HBM): {std.traffic():8d}   extra storage {2 * Nq * Nq} (S and P)")
+for Br, Bc in [(64, 64), (64, 128), (64, 256)]:
+    t = tiled_attention(Br, Bc)
+    err = np.abs(t.data["O"] - std.data["O"]).max()
+    formula = 2 * Nq * d + (Nq // Bc) * (3 * Nq * d + 4 * Nq)
+    print(f"   tiled Br={Br} Bc={Bc:3d}:   {t.traffic():8d}   formula {formula:8d}   "
+          f"ratio {std.traffic() / t.traffic():.2f}   max|diff| < 1e-12: {err < 1e-12}")
+print(f"   tiled extra storage {2 * Nq} (row max m and row sum l)")
+
+# Part 4: which neighbours may share a kernel. A simplified reading of TVM's
+# four operator categories, applied to a chain of operators.
+KIND = {"conv2d": "complex-out-fusable", "bias_add": "injective", "relu": "injective",
+        "scale": "injective", "sum": "reduction", "sort": "opaque",
+        "exp": "injective", "mul": "injective"}
+
+
+def fuse_chain(ops):
+    groups = []
+    for op in ops:
+        kind = KIND[op]
+        if groups and kind != "opaque":
+            head = KIND[groups[-1][0]]
+            last = KIND[groups[-1][-1]]
+            open_group = last not in ("reduction", "opaque") and head != "opaque"
+            if open_group and kind == "injective":
+                groups[-1].append(op)
+                continue
+            if open_group and kind == "reduction" and head == "injective":
+                groups[-1].append(op)
+                continue
+        groups.append([op])
+    return groups
+
+
+chain = ["conv2d", "bias_add", "relu", "scale", "sum", "sort", "exp", "mul"]
+groups = fuse_chain(chain)
+print(f"\n4) {len(chain)} operators -> {len(groups)} kernels: "
+      + " | ".join("+".join(g) for g in groups))
+```
+
+<strong>逐元素运算链。</strong>在 $1024\times1024$ 的 float32 张量上计算 $y=\mathrm{gelu}(x+b)+r$，一个融合核函数搬的元素比三个独立核函数少到1/2.33。输出逐位相同，因为执行的是同样顺序的同样 float32 运算，只是分块方式不同。手算可以验证：$7n+1024$ 对 $3n+1024$，其中1024是偏置。
+
+<strong>为反向传播保存结果会缩小收益。</strong>如果训练稍后需要 $t_1=x+b$ 来算 [GELU](/zh/wiki/gelu-silu/) 的梯度，融合核函数就必须把它也写出去。访存量升到4,195,328个元素，相对未融合版本的节省从2.33倍降到1.75倍。
+
+<strong>尾处理。</strong>对 $Y=\mathrm{relu}(AW+b)$，乘积为 $512\times256$ 乘 $256\times512$，三个独立核函数要搬1,573,376个元素。把偏置和 ReLU 放进尾处理后，一个核函数只搬524,800个，比值3.00，输出逐位相同。两个版本都把输入算作只读一次，这是理想化的假设；分块矩阵乘法如何重复读取输入，见 `gpu-kernels`。
+
+<strong>注意力的收益取决于块大小。</strong>取 $N=1024$、$d=64$，标准注意力为 $S$ 和 $P$ 额外存储 $2N^2$ 个元素。分块核函数只额外存储 $2N$ 个数，即每行一个运行最大值和一个运行和。它的访存量取决于 $B_c$，即每块包含的键和值的行数。节省倍数从 $B_c=64$ 时的1.33倍增长到 $B_c=256$ 时的4.77倍。示例直接设定 $B_r$ 和 $B_c$，没有像算法1那样由 SRAM 大小 $M$ 推出。每个输出与标准注意力的差都小于 $10^{-12}$。实测计数与一个闭式完全相等：
+
+$$A_{\text{standard}}=4Nd+4N^{2},\qquad A_{\text{tiled}}=2Nd+\frac{N}{B_c}\left(3Nd+4N\right)$$
+
+用一句话说：标准注意力读 $Q$、$K$、$V$，写 $O$，再把两个 $N\times N$ 矩阵各写一次、读一次。分块核函数只读一次 $K$ 和 $V$，但每处理一块键，都要把输出和行统计量重新读写一遍。键块越大，遍数越少。（这是我们按论文两个算法的原样所做的元素计数。论文本身只给出 $\Theta$ 界。）论文的测量也显示同样的趋势。在它的前向传播实验中，块越大，HBM 访问和运行时间越少，直到块大小超过256后其他开销占了上风。[第3.2节][fa]
+
+<strong>哪些算子共用一个核函数。</strong>把简化规则用在 conv2d、bias_add、relu、scale、sum、sort、exp、mul 这串算子上，得到四个核函数。它们依次是 conv2d+bias_add+relu+scale、sum、sort 和 exp+mul。sort 是不透明算子，单独成组。sum 单独成组，是因为论文所述的 TVM 规则允许归约吸收单射型输入，却没有说它能并入以 conv2d 为首的组。这是我们对四条规则的理解，不是 TVM 的实现。
+
+<h2 id="limitations">融合什么时候帮助不大</h2>
+
+本节列出融合省得很少、用不上，或者要付出别的代价的情况。
+
+<strong>计算受限的工作收益很小。</strong>融合省掉的是访存。FlashAttention 论文把大型矩阵乘法归为计算受限：它们的时间花在算术上。[第2.1节][fa] 所以把偏置融合进大型矩阵乘法的尾处理，只能省下其运行时间的一小部分，尽管尾处理自身的访存确实减少了。这是我们根据这一分类做的推理。访存占主导的地方，收益最大。
+
+<strong>训练必须保留一些中间结果。</strong>FlashAttention 的作者指出，训练时中间值仍要写进 HBM 供反向传播使用，这削弱了朴素融合的效果。[第2.1节][fa] 示例显示了这一点：保存一个中间结果，收益就从2.33倍降到1.75倍。FlashAttention 靠重新计算而不是存储来避开这个问题，代价是更多的算术。[第3.1节][fa]
+
+<strong>有些算子不能融合。</strong>TVM 把排序这类算子视为不透明的。[第3节][tvm] 库调用也是类似的障碍：XLA 的文档指出，cuBLAS、cuDNN 这类库的性能经过验证，但常常妨碍复杂的融合。[Library Selection][xla]
+
+<strong>难的融合仍要手写核函数。</strong>编译器很容易融合逐元素运算链和归约。FlashAttention 却需要一个新想法，即在线 softmax，再加上一个手写的 CUDA 核函数。它的作者把这列为局限。每出一种新的注意力变体，就要用低得多的语言写一个新核函数，工程量很大，而且核函数未必能在不同 GPU 架构之间通用。[Limitations][fa]
+
+<strong>计数只是模型。</strong>示例忽略了缓存，并假设每个矩阵在每一步只读一次。它对标准注意力的计数是该算法的最小值。FlashAttention 和 TVM 的加速是作者在特定 GPU 上测得的，不是我们测的。[图2][fa] [图4][tvm]
+
+<strong>精确不等于逐位相同。</strong>FlashAttention 与标准注意力的数学结果相同，但浮点舍入不同，所以输出只在舍入误差范围内一致。逐元素示例之所以逐位相同，只是因为它以相同顺序执行了相同的 float32 运算。尾处理示例逐位相同，是因为矩阵元素都是小整数，每个求和都是精确的。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及融合为什么有效、两道手算题、一个不会有回报的提议，以及方法的选择。
+
+1. relu、缩放和加偏置的算术并没有变，为什么在 GPU 上把它们融合起来会有帮助？
+   <strong>答案：</strong>这几个运算都是访存受限的：时间由读写张量决定，而不是由每个元素的几次浮点运算决定（第2.1节）。不融合时，张量要到 HBM 走三个来回，三次启动还各有主机端开销。融合后只读一次、写一次，中间结果留在寄存器里。
+2. 一串四个单输入逐元素运算作用在含800万个元素的 float16 张量上。不融合和融合时各搬多少字节？如果反向传播需要第1和第3个运算的输出呢？
+   <strong>答案：</strong>不融合：$4\times2\times8\times10^6\times2=128$ MB。融合：$2\times8\times10^6\times2=32$ MB，少到1/4。保存两个中间结果要多写 $2\times16=32$ MB，共64 MB，只比不融合少一半。
+3. 用注意力的计数模型，取 $N=2048$、$d=64$、$B_c=128$。标准版本和分块版本各需要多少次元素访问？
+   <strong>答案：</strong>标准：$4\times2048\times64+4\times2048^2=524{,}288+16{,}777{,}216=17{,}301{,}504$。分块：$2\times2048\times64+16\times(393{,}216+8{,}192)=262{,}144+6{,}422{,}528=6{,}684{,}672$。比值约2.59。
+4. 有人提出两项融合：把排序融合进它前面的逐元素核函数，把加偏置融合进一个 $8192\times8192\times8192$ 的矩阵乘法，“省3倍”。你怎么回答？
+   <strong>答案：</strong>按 TVM 的分类，排序是不透明算子，不能融合（第3节）。加偏置可以放进尾处理，尾处理自身的访存也确实减少。但这个矩阵乘法要做 $2\times8192^3$ 次浮点运算，是计算受限的（第2.1节），省下的访存只占其运行时间的一小部分。端到端的收益会很小。
+5. 一种带自定义掩码的新注意力变体跑得很慢。你可以写 CUDA 核函数、写 Triton 核函数，或者依靠编译器。怎么选？
+   <strong>答案：</strong>先试编译器：XLA 会自动融合逐元素运算链和归约，并用 Triton 生成含矩阵乘法或 softmax 的融合。如果这个变体需要 FlashAttention 那样的分块加在线 softmax，编译器未必找得到。FlashAttention 的作者指出，这时每种变体都要手写一个 CUDA 核函数（Limitations）。Triton 这样的分块级语言能降低这一成本，见 `gpu-kernels`。无论选哪种，都要像示例那样，在舍入误差范围内对照标准注意力检查输出。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节交代算子融合的时间线，并指向相关文章。
+
+TVM 在2018年问世时，其作者描述说，少数支持算子融合的框架要靠算子库提供每一种融合模式。他们提出以四类算子为指导，自动生成融合核函数。[第3节][tvm] XLA 最初在 TensorFlow 项目内部开发，后来成为 OpenXLA 的一部分，融合是它 GPU 后端的核心。[Objectives][xlaarch] [Fusion][xla] 2022年的 FlashAttention 论文提到了此前把掩码与 softmax 融合的工作。它更进一步，用分块和在线 softmax 把整个注意力计算融合起来。[第2.2节、第3.1节][fa] 按本文所读的 XLA 文档，XLA 中含矩阵乘法或 softmax 的融合核函数由 Triton 生成。[Triton code generation][xla]
+
+下一步：[FlashAttention](/zh/wiki/flash-attention/) 一步步推导在线 softmax，[注意力](/zh/wiki/attention/)和 [softmax](/zh/wiki/softmax/) 介绍被融合的运算。[计算图](/zh/wiki/computational-graphs/)解释编译器在什么结构上做融合。[激活检查点](/zh/wiki/activation-checkpointing/)解释以重新计算代替存储。[GPU 计算](/zh/wiki/gpu-computing/)用 WebGPU 演示 GPU 上的分块。[内存带宽](/zh/wiki/memory-bandwidth/)说明运算什么时候是访存受限的，[GPU 显存管理](/zh/wiki/gpu-memory/)介绍 HBM 和片上各级存储。正在撰写的文章将介绍 `gpu-kernels` 和 `model-compilation`。
+
+[fa]: https://arxiv.org/pdf/2205.14135v1
+[tvm]: https://arxiv.org/pdf/1802.04799v3
+[xla]: https://github.com/openxla/xla/blob/21a715c24ab7b446c4784589778b54c16c05a99c/docs/gpu_architecture.md
+[xlaarch]: https://github.com/openxla/xla/blob/21a715c24ab7b446c4784589778b54c16c05a99c/docs/architecture.md
+[cuda]: https://docs.nvidia.com/cuda/archive/12.4.0/cuda-c-programming-guide/index.html

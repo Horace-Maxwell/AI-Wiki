@@ -1,0 +1,249 @@
+---
+{"topic": "gpu-kernels", "locale": "zh", "title": "GPU 核函数：一个函数，成千上万个线程", "description": "GPU 核函数是一次启动就由成千上万个线程同时执行的函数。本文说明 CUDA 如何把这些线程组织成网格、线程块和32线程的线程束，为什么占用率和合并访问决定速度，共享内存分块如何减少矩阵乘法的访存量，每次启动要付出什么代价，以及什么时候该调用 cuBLAS 或 cuDNN、交给编译器生成代码，或者用 CUDA 或 Triton 自己写核函数。", "kind": "engineering", "level": "intermediate", "sources": ["nvidia-cuda-programming-guide-12-4-scoped-017", "nvidia-cuda-best-practices-12-4-scoped-017", "tillet-triton-2019-scoped-017", "openxla-gpu-architecture-doc-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening section and the first paragraphs of the other sections myself in both languages, then checked the edited text. Research and prose were done by the same writer subagent, so I checked facts.md claims against the sources directly. I reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads pinned to 1) and diffed it against example.stdout.txt (identical); both python blocks are byte-identical to example.py, the display equations are identical across languages, and every quoted number matches the output. By hand I re-derived 2MNK and 2MNK/T, exercise 2 (2,147,483,648 and 67,108,864 loads, 8192 bytes), exercise 3 (6 blocks, 75%, registers bind) and the quiz (4 blocks, 50%). I downloaded and read the CUDA C++ Programming Guide 12.4.0 archive (§1.2, §1.3, §2.1-2.2, §3.2.4, §3.2.8.7, §4.1-4.2, §5.2.3, §5.3.2, §16.6.1, §16.8.4 and Table 21 parsed with column spans), the Best Practices Guide 12.4.0 (§5.1, §5.3, §9.2.1.3, §9.2.3.2-9.2.3.3 with Tables 2-3, §10.1.1, §10.4), the Triton MAPL 2019 PDF (abstract, §1, §3.3, §5.3, §6 prose) and docs/gpu_architecture.md at openxla/xla commit 21a715c (committed 2026-08-31, file last changed 2025-06-18, both before the cutoff). I searched both guides for the allocation rule behind the 320-thread occupancy case: the Best Practices Guide attributes it to register allocation granularity and points to the Programming Guide, whose §4.2 leaves the formulas to the Occupancy Calculator, which I did not read. Reused source rows equal src/data/sources.ts; aliases are unique and unowned; links point only to published articles. Not checked: figures in the guides, Triton's plotted values, the occupancy calculator, and any real GPU measurement (nothing runs on a GPU).", "reviewRecord": "gpu-kernels"}
+---
+<h2 id="intuition">为一个线程写好工作，让成千上万个线程去做</h2>
+
+GPU 核函数（kernel）是 GPU 同时运行许多遍的函数，每个线程运行一遍。你只写一个线程要做的事，比如“把 A 的第 i 个元素加到 B 的第 i 个元素上”。启动时会开出成千上万个线程，每个线程负责一个不同的 i。GPU 就是这样让成千上万个核心一起处理同一个数组。[第2.1节][cuda]
+
+听起来简单，要写对也确实简单，难的是写快。核函数要快，得同时做到三点。GPU 上要有足够多的线程让它忙起来。线程读内存要读相邻、整齐的一块。还要避免从慢速内存里一遍遍重复取同样的数据。
+
+设想一家印刷厂，有几百个一模一样的工人。你发下一张操作说明，每个工人照着它处理不同的一页。要让工厂快，每个工人手上都得有活，要处理的页在架子上挨着放，需要同一本参考书的工人在桌上合看一本，而不是各自跑一趟档案室。
+
+本文说明 NVIDIA 的编程模型 CUDA 如何组织这些线程，并演示怎样手算访存量和占用率。最后讨论每个框架都要面对的选择：调用厂商库，让编译器生成核函数，还是自己写。[第1.3节][cuda] [Library Selection][xla]
+
+<h2 id="theory">核函数是怎样运行的</h2>
+
+本节从代码一路跟到硬件，看一次启动如何执行，再看决定速度的两件事：驻留多少线程束，以及怎样访问内存。
+
+### 网格、线程块和线程
+
+在 CUDA C++ 里，核函数是标有 `__global__` 的函数。启动时用 `<<<blocks, threads>>>` 语法指定开多少线程。每个线程可以读取 `threadIdx`、`blockIdx` 等内置下标，据此挑出自己负责的那份数据。[第2.1节、第2.2节][cuda]
+
+线程按组排成线程块。在当前的 GPU 上，一个线程块最多1024个线程。原因在硬件：一个块的所有线程都驻留在同一个流式多处理器（SM）上，也就是 GPU 众多处理器核心中的一个，共享它有限的资源。[第2.2节、表21][cuda]
+
+一次启动的所有线程块组成一个网格。网格大小通常随数据大小而定，矩阵越大，块越多。线程块必须能以任意顺序执行，可以并行，也可以一个接一个。有了这条规则，同一个程序不用改就能在 SM 少或多的 GPU 上运行：大 GPU 只是同时跑更多的块。[第1.3节、第2.2节][cuda]
+
+同一个块里的线程可以合作。它们共享片上的高速共享内存，还能在屏障 `__syncthreads()` 处互相等待：块内所有线程都到达之前，谁也不能继续。不同块的线程在一个核函数内做不到这一点。它们只能通过全局内存（GPU 的大容量设备内存）交换数据，而且要分两次启动。指南提醒，这既多出启动开销，也多出访存量。[第2.2节、第5.2.1节][cuda]
+
+### 线程束与 SIMT
+
+启动开始后，GPU 把线程块分给还有空位的 SM。一个块的线程全在同一个 SM 上运行，一个 SM 可以同时容纳几个块。一个块结束，新的块就补上来。[第4章][cuda]
+
+在 SM 内部，线程以32个为一组调度，这一组叫线程束（warp）。第0个线程束是块内第0到31号线程，第1个是接下来的32个，依此类推。所以 $T_b$ 个线程的块有 $\lceil T_b/32\rceil$ 个线程束，这也是块大小应取32的倍数的原因。[第4.1节、第4.2节、第5.2.3节][cuda]
+
+一个线程束每次为它的全部线程执行同一条指令。NVIDIA 称之为 SIMT，即单指令多线程。如果线程束里的线程在一个 `if` 处走了不同分支，线程束就轮流执行每一边，另一边的线程等着。这叫分支发散。它不会影响正确性，但浪费时间，所以追求性能的代码要让同一线程束的线程走同一条路径。[第4.1节][cuda] 从 Volta 这一代起，每个线程还有自己的程序计数器，线程分开和重新汇合更加灵活。[第4.1节][cuda]
+
+### 占用率：让 SM 一直有活干
+
+SM 靠在线程束之间切换来掩盖等待。每个线程束的寄存器都留在芯片上，所以切换没有代价。一个线程束等内存时，另一个就去计算。[第4.2节、第5.2.3节][cuda] 这类上限取决于计算能力，即 NVIDIA 给每一代 GPU 功能编的版本号。在计算能力7.x 上，大多数算术指令的结果大约4个周期后才可用。SM 有4个线程束调度器，如果每个线程束没有别的独立工作，大约要16个活跃线程束才能掩盖这段延迟。从片外内存读数要几百个周期，需要更多线程束。[第5.2.3节][cuda] [第10.2节][bp]
+
+占用率衡量驻留了多少线程束：每个 SM 上的活跃线程束数，除以该 SM 支持的最大线程束数。[第10.1节][bp]
+
+$$\text{occupancy}=\frac{W_{\text{res}}}{W_{\max}},\qquad W_{\text{res}}=\left\lceil \frac{T_b}{32}\right\rceil\cdot\min\left(B_{\text{warps}},\,B_{\text{blocks}},\,B_{\text{regs}},\,B_{\text{smem}}\right)$$
+
+用一句话说：分别算出每种资源允许一个 SM 放几个块，取最小值，再乘以每块的线程束数。最紧缺的资源说了算。
+
+四个上限是线程束上限、线程块上限、寄存器文件和共享内存。A100 属于计算能力8.0。对这一代，CUDA 指南列出每个 SM 最多驻留64个线程束、32个线程块，有65,536个32位寄存器和164 KB 共享内存。[表21][cuda] 起决定作用的常常是寄存器。指南自己的例子用的是计算能力6.x、每块512个线程。每线程64个寄存器时能放两个块，因为 $2\times512\times64$ 正好占满寄存器文件。每线程65个寄存器时只能放一个块，占用率减半。[第5.2.3节][cuda]
+
+实际分配比这个公式更粗。寄存器按每个线程束256个为单位分配，还有别的分配规则。编程指南没有列出这些公式，只说它们记录在 NVIDIA 的占用率计算器里。[第10.1.1节][bp] [第4.2节、第5.2.3.1节][cuda] 最重要的一点：占用率不等于速度。占用率更高不一定更快，但占用率低确实会削弱掩盖访存延迟的能力。[第10.1节、第10.3节][bp]
+
+### 合并访问：整块整块地读内存
+
+全局内存以32、64或128字节的对齐事务读取。一个线程束发出读取时，硬件把它的32个地址合并成尽可能少的事务，这叫合并访问。地址分散会浪费带宽：如果每个线程读4字节却各自需要一个32字节事务，吞吐量就降到八分之一。[第5.3.2节][cuda]
+
+对于计算能力6.0及以上，规则很简单：线程束碰到几个32字节段，就需要几个32字节事务。32个相邻且对齐的4字节字需要4个段。整体偏移一个字，就跨到5个段。步长为2时要碰8个段，取来的字节有一半用不上。步长很大时，32个线程最多要32个段。[第9.2.1节][bp]
+
+实际中缓存会减轻这一点。NVIDIA 在 V100 上测得，对齐的复制约790 GB/s。地址不对齐时大约是它的十分之九，而不是按段数预计的五分之四，因为相邻的线程束复用了已经取来的缓存行。[第9.2.1.3节][bp]
+
+### 用共享内存分块做矩阵乘法
+
+共享内存是每个 SM 上一块小而快的内存，由程序员像缓存一样管理。常见模式是：每个线程把一部分数据从全局内存读进共享内存，块内同步，每个线程从共享内存读数计算，最后把结果写回全局内存。[第5.3节][cuda] 共享内存分成32个存储体（bank）。两个线程访问同一存储体里的不同地址时要排队，这叫存储体冲突；不过读同一个地址的线程会得到广播。[第5.3.2节][cuda] [第9.2.3.1节][bp]
+
+[矩阵乘法](/zh/wiki/matrix-multiplication/)说明了这为什么重要。在指南的朴素核函数里，每个线程计算 $C=AB$ 的一个元素，从全局内存读 $A$ 的一行和 $B$ 的一列。于是 $B$ 有几列，$A$ 就被读几遍；$A$ 有几行，$B$ 就被读几遍。在分块核函数里，每个块计算 $C$ 的一个方形块。它沿公共维度前进，每次把 $A$ 的一个块和 $B$ 的一个块读进共享内存，每个线程读一个元素，并在寄存器里累加。这样 $A$ 的读取次数降到原来的 $1/T$，$T$ 是块的边长。指南的示例取 $T=16$。[第3.2.4节][cuda]
+
+$$L_{\text{naive}}=2MNK,\qquad L_{\text{tiled}}=\frac{M}{T}\cdot\frac{N}{T}\cdot\frac{K}{T}\cdot 2T^{2}=\frac{2MNK}{T}$$
+
+用一句话说：不分块时，每次乘加的两个操作数都从全局内存取。用 $T\times T$ 的块时，每个取来的元素在共享内存里被复用 $T$ 次，所以全局读取减少到 $1/T$。（这个闭式是我们对指南读取次数的归纳；$A$ 是 $M\times K$，$B$ 是 $K\times N$。）
+
+NVIDIA 的最佳实践指南在 V100 上测量了效果。简单的 $C=AB$ 核函数有效带宽为119.9 GB/s。把 $A$ 的块放进共享内存后升到144.4 GB/s，把 $B$ 的块也放进去后达到195.5 GB/s。指南强调，提升来自避免重复读取，而不是合并访问变好了。[第9.2.3.2节][bp] 块的大小受线程块限制：$64\times64$ 的块如果每个元素一个线程，需要4096个线程，所以要少开线程，让每个线程处理几个元素。[第10.4节][bp] 这些节省与 GPU 峰值算力相比意味着什么，是[内存带宽](/zh/wiki/memory-bandwidth/)一文的主题。
+
+### 启动开销
+
+每次启动在主机端也要花时间。核函数放进流时，驱动要为它执行一系列准备步骤。对于运行时间很短的核函数，这部分开销可能占总时间的相当大一部分。CUDA 图（CUDA Graphs）就是为此设计的：程序一次性描述一整串核函数，准备工作提前做好，之后可以反复启动这个图。[第3.2.8.7节][cuda] 指南没有给出开销的固定数值，它取决于具体系统。把许多小核函数合并成一个，是 `operator-fusion` 一文的主题。
+
+### 核函数从哪里来
+
+指南建议先用现成的库。CUDA 工具包带有调优好的库，比如线性代数用的 cuBLAS，在需求吻合时很划算。自定义核函数用于库覆盖不到的热点。[第5.1节、第5.3节][bp] 对于 Hopper GPU 上最新的矩阵指令，编程指南强烈建议通过 cuBLAS、cuDNN、cuFFT 或 CUTLASS 模板来使用。[第16.8.4节][cuda]
+
+编译器是一条中间道路。XLA 是 JAX 等框架背后的编译器，它为每个运算决定是调用 cuBLAS、cuDNN 这样的库，还是生成代码。它的文档指出，库的性能经过验证，但常常妨碍更复杂的融合。XLA 为归约和转置等运算直接生成代码，对包含矩阵乘法或 softmax 的融合运算则用 Triton 生成。[Library Selection, Direct code generation, Triton code generation][xla]
+
+Triton 本身出自 Tillet、Kung 和 Cox 2019年的论文。他们注意到，厂商库以外的运算，除非有专家手写核函数，否则很可能用不好 GPU。Triton 的办法是一种以分块（tile，即形状固定的数组子块）为中心的语言。Triton 核函数的每个实例按单线程来写，由编译器把它分摊到线程上，并自己处理分块、合并访问、共享内存分配和屏障。自动调优器会尝试取2的幂的块大小。[摘要、第3.3节、第5.2节、第5.3节][triton] 论文报告，在 GTX 1070 上，Triton 的矩阵乘法与 cuBLAS 10.0 大体相当，融合的移位卷积核函数几乎完全掩盖了移位的开销。[第6节][triton]
+
+<h2 id="implementation">数读取、数段、数线程束</h2>
+
+这个程序在 CPU 上模拟核函数。它不在 GPU 上运行任何东西，也不打印计时：每个数字都是计数。第1部分模拟分块矩阵乘法，统计从“全局内存”读取的次数。第2部分统计一个线程束碰到的32字节段。第3部分是一个简单的占用率计算器，使用 CUDA 指南给出的每 SM 上限。
+
+```python
+import numpy as np
+
+# Synthetic teaching model of a GPU kernel. Nothing here runs on a GPU:
+# we count memory traffic and resources the way the CUDA guides describe them.
+
+# Part 1: tiled matrix multiply with simulated shared-memory tiles.
+rng = np.random.default_rng(0)
+M = N = K = 64
+A = rng.integers(-3, 4, size=(M, K)).astype(np.float32)
+B = rng.integers(-3, 4, size=(K, N)).astype(np.float32)
+reference = A @ B
+
+
+def naive_matmul(A, B):
+    # One thread per output element; each thread reads a row of A and a
+    # column of B straight from global memory.
+    C = np.zeros((A.shape[0], B.shape[1]), dtype=np.float32)
+    loads = 0
+    for i in range(A.shape[0]):
+        for j in range(B.shape[1]):
+            C[i, j] = A[i, :] @ B[:, j]
+            loads += 2 * A.shape[1]
+    return C, loads
+
+
+def tiled_matmul(A, B, T):
+    # One thread block per T x T output tile. For each step along K the block
+    # copies one T x T tile of A and one of B into shared memory (one element
+    # per thread), then every thread reuses them T times from shared memory.
+    C = np.zeros((A.shape[0], B.shape[1]), dtype=np.float32)
+    loads = 0
+    for bi in range(A.shape[0] // T):
+        for bj in range(B.shape[1] // T):
+            acc = np.zeros((T, T), dtype=np.float32)
+            for kt in range(A.shape[1] // T):
+                a_tile = A[bi * T:(bi + 1) * T, kt * T:(kt + 1) * T].copy()
+                b_tile = B[kt * T:(kt + 1) * T, bj * T:(bj + 1) * T].copy()
+                loads += a_tile.size + b_tile.size
+                acc += a_tile @ b_tile
+            C[bi * T:(bi + 1) * T, bj * T:(bj + 1) * T] = acc
+    return C, loads
+
+
+print(f"1) Matrix multiply C = A B with M = N = K = {M} (float32, small integers)")
+C, naive_loads = naive_matmul(A, B)
+flops = 2 * M * N * K
+print(f"   naive: global loads {naive_loads:7d}, exact match {np.array_equal(C, reference)}, "
+      f"FLOPs per load {flops / naive_loads:.0f}")
+for T in [8, 16, 32]:
+    C, loads = tiled_matmul(A, B, T)
+    print(f"   tile {T:2d}: global loads {loads:7d}, exact match {np.array_equal(C, reference)}, "
+          f"FLOPs per load {flops / loads:.0f}, {T * T:4d} threads/block, "
+          f"shared memory {2 * T * T * 4:5d} bytes/block")
+print(f"   tile 64 would need {64 * 64} threads per block: over the 1024-thread limit")
+
+# Part 2: coalescing. A warp of 32 threads each loads one 4-byte word; the
+# hardware fetches every 32-byte segment that any thread touches.
+
+
+def segments(word_index):
+    return len(set((4 * word_index) // 32))
+
+
+print("\n2) One warp loading 4-byte words: 32-byte segments fetched")
+lanes = np.arange(32)
+patterns = [("adjacent words, aligned", lanes),
+            ("adjacent words, shifted by 1", lanes + 1),
+            ("stride 2", 2 * lanes),
+            ("stride 32", 32 * lanes),
+            ("all threads same word", np.zeros(32, dtype=int))]
+for name, idx in patterns:
+    s = segments(idx)
+    useful = 4 * len(set(idx))
+    print(f"   {name:29s} {s:2d} segments, {useful:3d} useful of {32 * s:4d} bytes "
+          f"({100 * useful / (32 * s):5.1f}%)")
+
+# Part 3: occupancy from per-block resources against per-SM limits.
+# Register use is rounded up to 256 registers per warp. Other allocation
+# rules of the official calculator are left out of this simple model.
+LIMITS = {
+    "6.0": dict(warps=64, blocks=32, regs=65536, smem=65536),
+    "7.0": dict(warps=64, blocks=32, regs=65536, smem=98304),
+    "8.0": dict(warps=64, blocks=32, regs=65536, smem=167936),
+}
+
+
+def occupancy(cc, threads, regs_per_thread, smem_per_block):
+    lim = LIMITS[cc]
+    warps = -(-threads // 32)
+    regs_per_warp = -(-regs_per_thread * 32 // 256) * 256
+    by = {"warps": lim["warps"] // warps,
+          "blocks": lim["blocks"],
+          "registers": lim["regs"] // (warps * regs_per_warp)}
+    if smem_per_block:
+        by["shared memory"] = lim["smem"] // smem_per_block
+    blocks = min(by.values())
+    binding = [k for k, v in by.items() if v == blocks]
+    return blocks, blocks * warps, blocks * warps / lim["warps"], binding
+
+
+print("\n3) Occupancy (resident warps / maximum warps per SM)")
+cases = [("6.0", 512, 64, 0), ("6.0", 512, 65, 0),
+         ("7.0", 128, 37, 0), ("7.0", 320, 37, 0),
+         ("8.0", 256, 32, 2048), ("8.0", 256, 64, 2048),
+         ("8.0", 256, 32, 49152), ("8.0", 1024, 32, 8192)]
+print("   cc   threads regs smem(B)  blocks warps occupancy  limited by")
+for cc, threads, regs, smem in cases:
+    blocks, warps, occ, binding = occupancy(cc, threads, regs, smem)
+    print(f"   {cc:4s} {threads:7d} {regs:4d} {smem:7d} {blocks:7d} {warps:5d} "
+          f"{100 * occ:8.1f}%  {', '.join(binding)}")
+```
+
+<strong>分块把读取次数除以块边长。</strong>朴素核函数为每次乘加的每个操作数做一次全局读取，所以每次读取只做1次浮点运算。块边长 $T$ 把读取次数除以 $T$，每次读取做 $T$ 次浮点运算，与闭式一致。每个结果都与 `A @ B` 完全相等；矩阵里是小整数，不会引入舍入误差。边长32的块已经用满1024个线程的上限，所以边长64的块无法每个元素配一个线程。
+
+<strong>对齐和步长决定段数。</strong>对齐、偏移和步长2三行给出指南里的4、5、8个段。步长32达到指南所说的最坏情况：32个线程要32个段。所有线程读同一个字时只需一个段，但32个字节里只用到4个。
+
+<strong>最紧缺的资源决定占用率。</strong>前两行重现了 CUDA 指南的例子（先是2个块，后是1个块）。第三行与最佳实践指南的12个块、75%一致。第四行显示了简单模型的局限。对每块320个线程，它预测5个块，而指南报告的是4个块、63%（4个块各10个线程束，即64个中的40个，62.5%）。指南把差别归因于寄存器分配粒度，并让读者去编程指南找公式。编程指南又把公式留给占用率计算器，而我们没有读过计算器。所以仅凭这两份指南无法修正这一行。[第10.1.1节][bp] [第4.2节][cuda] 在计算能力8.0上，最后四行显示了起作用的上限：线程束与寄存器同时起作用（两次）、只有寄存器，以及共享内存。
+
+<h2 id="limitations">这些模型没有考虑什么</h2>
+
+本节列出计数模型与真实 GPU 不再吻合的地方。
+
+<strong>缓存会改变计数。</strong>读取次数假设每次全局读取都到设备内存。真实 GPU 有 L1 和 L2 缓存，所以 V100 上不对齐的复制只损失了十分之一带宽，而不是五分之一。[第9.2.1.3节][bp] 因子 $T$ 衡量的是共享内存里的复用，不是加速比。
+
+<strong>占用率是手段，不是目标。</strong>为了提高占用率而强行减少寄存器，可能让核函数变慢。放不下的变量会溢出到局部内存，而局部内存位于设备内存，延迟和全局内存一样高。[第5.3.2节][cuda] 独立指令足够多的核函数，在低占用率下也能掩盖延迟。[第10.3节][bp]
+
+<strong>计算器是简化的。</strong>除了把寄存器按每线程束256个取整，它忽略了其他分配规则、系统保留的共享内存，以及共享内存的分配粒度。它已经与 NVIDIA 的320线程例子对不上，而本文读过的两份指南都没有写出缺少的那条规则。[第10.1.1节][bp] [第4.2节][cuda]
+
+<strong>上限随 GPU 代际变化。</strong>每 SM 的上限随计算能力而变，例如8.6和8.9每个 SM 只允许驻留48个线程束、100 KB 共享内存。引用上限时要连同计算能力一起说。[表21][cuda]
+
+<strong>实测数字来自 NVIDIA 和论文作者。</strong>GB/s 数字来自 NVIDIA 指南在 V100 上的测量。Triton 的结果来自2019年的一篇论文，在一块消费级 GPU 上与 cuBLAS 10.0 和 cuDNN 7.0 比较。它们说明当时能做到什么，不代表现在各版本之间的比较。[第6节][triton]
+
+<strong>这里没有计时。</strong>启动开销和核函数速度取决于硬件、驱动和系统负载。示例有意只打印计数。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及线程块的独立性、两道手算题、占用率更高反而更慢的情况，以及工具的选择。
+
+1. 为什么线程块必须能以任意顺序执行？这带来了什么好处？
+   <strong>答案：</strong>硬件可以在任何 SM 上以任意顺序执行线程块，可以同时，也可以先后。程序既然不能依赖顺序，同一个核函数就能不加修改地在小 GPU 或大 GPU 上运行，大 GPU 只是同时跑更多块（第1.3节、第2.2节）。代价是线程块在一个核函数内不能互相同步，只能通过全局内存、分两次启动来交换数据（第5.2.1节）。
+2. 用 float32 计算 $C=AB$，$M=N=K=1024$，块边长 $T=32$。不分块和分块时各从全局内存读取多少个元素？一个块需要多少共享内存？
+   <strong>答案：</strong>不分块：$2\times1024^3=2{,}147{,}483{,}648$ 次读取。分块：$2\times1024^3/32=67{,}108{,}864$ 次，少到1/32。共享内存放两个 $32\times32$ 的 float32 块：$2\times1024\times4=8192$ 字节。这个块有1024个线程，正好是上限。
+3. 计算能力8.0的 GPU 每个 SM 允许64个线程束、32个线程块、65,536个寄存器和164 KB 共享内存。一个核函数每块256个线程、每线程40个寄存器、每块20 KB 共享内存。按简化模型，哪个上限起作用，占用率是多少？
+   <strong>答案：</strong>每块8个线程束，线程束上限允许8个块。寄存器：每个线程束 $40\times32=1280$ 个，已是256的倍数。每块 $10{,}240$ 个，$65{,}536/10{,}240=6.4$，向下取整为6个块。共享内存允许 $164/20=8.2$，即8个块。块数上限32。最小值是6个块，即48个线程束：75%，由寄存器决定。如果编译器能在不溢出的情况下降到32个寄存器，就是100%。
+4. 一位同事强行减少每线程的寄存器，把占用率从50%提到100%，核函数却变慢了。这怎么可能？
+   <strong>答案：</strong>占用率更高不一定更快（第10.1节、第10.3节）。寄存器少了，一些变量会溢出到局部内存，而局部内存的延迟和全局内存一样（第5.3.2节）。如果核函数在50%时已经靠独立指令掩盖了延迟，多出的线程束没有带来好处，溢出却要花时间。应该测量，而不是一味追求占用率。
+5. 你有三项工作。（a）一个大规模稠密 fp16 矩阵乘法。（b）一种掩码特殊的新注意力变体。（c）一串每秒调用几千次的小型逐元素运算。各自该用库、编译器还是自定义核函数？
+   <strong>答案：</strong>（a）用 cuBLAS 这样的厂商库：它调优充分，与需求完全吻合（第5.1节）。（b）用自定义核函数，比如用 Triton 写，因为库只覆盖有限的运算，其余都要自定义核函数（Triton 第1节）。（c）用 XLA 这样的编译器把这串运算合并成更少的核函数，必要时再配合 CUDA 图。每个短小的核函数都要付启动开销（第3.2.8.7节）。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节交代 GPU 核函数的时间线，并指向相关文章。
+
+NVIDIA 于2006年11月推出 CUDA，作为其 GPU 的通用编程模型。[第1.2节][cuda] 它的核心思想就是本文讲的这些：线程组的层次结构、共享内存和屏障同步，以对 C++ 的少量扩展的形式提供给程序员。[第1.3节][cuda] 后来的几代在不改变这个核心的前提下增加了功能，例如 Volta 的独立线程调度，以及计算能力9.0中可选的线程块簇。[第4.1节、第2.2.1节][cuda]
+
+在 CUDA 之上，深度学习框架长期依赖 cuBLAS、cuDNN 等厂商库。Triton 论文在2019年提出，这些库只支持有限的一组运算，而分块级的编译器可以弥补这个缺口。[第1节][triton] 按本文所读的 XLA 文档，Triton 已经成为 XLA 生成融合 GPU 核函数的代码生成器之一。[Triton code generation][xla]
+
+下一步：[GPU 计算](/zh/wiki/gpu-computing/)用 WebGPU 实现了同样的分块矩阵乘法，用工作组和屏障代替线程块和 `__syncthreads()`。[矩阵乘法](/zh/wiki/matrix-multiplication/)讲运算本身，[并行计算](/zh/wiki/parallel-computing/)讲拆分工作的一般思路，[FlashAttention](/zh/wiki/flash-attention/)介绍一个著名的自定义核函数。[浮点数](/zh/wiki/floating-point/)和[混合精度](/zh/wiki/mixed-precision/)解释核函数使用的数值格式。[GPU 显存管理](/zh/wiki/gpu-memory/)介绍核函数读取的各级内存，[内存带宽](/zh/wiki/memory-bandwidth/)说明核函数什么时候受限于内存而不是算术。正在撰写的文章将介绍 `operator-fusion` 和 `model-compilation`。
+
+[cuda]: https://docs.nvidia.com/cuda/archive/12.4.0/cuda-c-programming-guide/index.html
+[bp]: https://docs.nvidia.com/cuda/archive/12.4.0/cuda-c-best-practices-guide/index.html
+[triton]: https://www.eecs.harvard.edu/~htk/publication/2019-mapl-tillet-kung-cox.pdf
+[xla]: https://github.com/openxla/xla/blob/21a715c24ab7b446c4784589778b54c16c05a99c/docs/gpu_architecture.md
