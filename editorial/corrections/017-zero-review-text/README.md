@@ -1,0 +1,3 @@
+# zero-optimization review text (batch 017, 2026-12-03)
+
+The check note recorded for `zero-optimization` in `src/data/reviews.json` quoted the literal pattern `**…。**`. The review panel shows that text without Markdown, so the page displayed raw asterisks and `scripts/check-links.py` failed on the next integration. The note now says "unrendered bold labels in Chinese" / "无未渲染的中文粗体标签". Only that wording changed: the article files, their hashes and every other review field are unchanged. The integration script now also runs the link check after recording, so review text is checked before commit.
