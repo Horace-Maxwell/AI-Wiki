@@ -1,0 +1,345 @@
+---
+{"topic": "post-training-quantization", "locale": "zh", "title": "训练后量化：不重新训练就压缩已训练好的模型", "description": "训练后量化只用一个小的校准集，就把训练好的网络变成低位宽网络。本文介绍裁剪范围怎样选择（最小-最大值、百分位、均方误差），视觉模型的修补步骤，系统性激活离群值为何破坏大语言模型的8位量化，以及 LLM.int8()、SmoothQuant、GPTQ 和 AWQ 各自怎样绕开这个问题。", "kind": "engineering", "level": "advanced", "sources": ["nagel-quantization-white-paper-2021-scoped-018", "gholami-quantization-survey-2021-scoped-018", "dettmers-llm-int8-2022-scoped-018", "xiao-smoothquant-2022-scoped-018", "frantar-gptq-2023-scoped-018", "lin-awq-2023-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied to this topic (gemini-edits-018.json is empty); I did the D012 readability pass on the opening section and the first paragraphs of the other sections myself in both languages, then checked the edited text. Research and prose were done by the same writer subagent, so I checked facts.md claims against the sources directly. I reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads pinned to 1) and diffed it against example.stdout.txt (identical); both python blocks are byte-identical to example.py, the four display equations are identical across languages, and every number and ratio in the prose matches the output (per-channel and smoothing cut the per-tensor error 2.79% by about two thirds, the decomposition by about 28 times; the GPTQ-like feedback cuts round-to-nearest by about 60% with correlated inputs and the AWQ-like scaling by about a fifth). I read the code to confirm that part 2 measures every range on the same batch it quantizes and that the AWQ-like function searches only the activation term. By hand I re-derived exercise 2 (256 x 3/100 = 7.68 levels; s = sqrt(30) = 5.477 and sqrt(1000) = 31.62; new maxima 0.548 and 3.162, ratio 5.77 instead of 33.3) and the 6.8 effective levels (256 x 3.01 / 112.7). I downloaded and extracted all six PDFs and re-read the cited parts: Nagel et al. arXiv 2106.08295v1 abstract, §3 opening, §3.1 with Tables 1-2, §3.2 with Table 3, §3.3, §3.4 (100 stochastic roundings, more than 10%), §3.5 with footnote 4 (500-1000 images) and §3.6 (W8A8 within 0.7% for all models tested, which are vision models and BERT-base; W4A8 drops 2.5% and 4.2%, per-channel plus 2.8%; BERT-base within 1.5% on GLUE after keeping a few activations at 16 bits); Gholami et al. arXiv 2103.13630v3 §III-C range calibration paragraph, §III-D and §III-G2; Dettmers et al. arXiv 2208.07339v2 abstract, §1 (95% and 65-85%, up to 20x, 25% of layers, 75% of positions, 150,000 outliers in 6 dimensions, more than 20% and 600-1000%), §3 opening (1.96x for BLOOM-176B), §3.2 (threshold 6, at most 7 dimensions, about 0.1% memory), §3.4 (slower below 6.7B, about 2x for 175B-sized matmuls) and Table 1; Xiao et al. arXiv 2211.10438v1 abstract (1.56x, 2x memory), §3 (about 100x outliers, 2^8 m_i/m levels, 2-3 for normal channels, Table 2) and §4 (Eq. 3-4, alpha 0.5 for OPT and BLOOM, 0.75 for GLM-130B); Frantar et al. arXiv 2210.17323v2 abstract and §1 (four GPU hours, 3.25x on one A100 against FP16 on five, 4.5x on A6000, no faster multiplications, no activation quantization), §4 (lazy batches for memory bandwidth, Cholesky, 1% dampening) and §5 (128 C4 segments of 2048 tokens, 0.03 versus 2.2 perplexity, RTN collapse at 3 bits); Lin et al. arXiv 2306.00978v1 abstract, §1, Fig. 1 caption (43.2 to 13.0), §2 preliminaries (memory-bound single-batch decoding, group 128) and §2.2 (s_X^alpha s_W^-beta, grid over [0,1], reordering on LLaMA-7B and OPT-66B, overfitting argument stated as the authors' claim, 1.45x and 1.85x). Zh and en were compared section by section. Not checked: the experiments sections of SmoothQuant and AWQ, the later revised AWQ versions, GPTQ's appendix tables, and any real-model perplexity of the toy AWQ-like or GPTQ-like functions.", "reviewRecord": "post-training-quantization"}
+---
+<h2 id="intuition">训练之后再量化，只要几个样本输入</h2>
+
+训练后量化（PTQ）拿一个已经训练好的模型，把其中的数转换成低位宽整数，不再重新训练。它最多需要一小批示例输入，叫作校准集，用来测量数值的典型范围。对许多视觉模型，8位的训练后量化与原始精度只差零点几个百分点。[§3, §3.6][nagel]
+
+另一条路是量化感知训练：一边模拟量化，一边微调模型。它通常能压到更低的位宽，但需要训练数据和多得多的算力。训练后量化是“一键式”的选择：快、便宜，而且常常够用。[摘要][nagel]
+
+难点在于选范围。每个量化器都需要一个裁剪范围，而每个范围都要在两种误差之间取舍。范围宽，能保住少见的大值，但每个台阶都变粗。范围窄，台阶细，但大值会被截掉。[§3.1][nagel]
+
+大语言模型让这件事难得多。从大约67亿参数起，少数几个特征维度上的值远大于其余维度，而且每一层都是如此。普通的8位量化随之失效，简单地把这些值去掉也不行。[§1][int8]
+
+本文介绍范围设定与校准，以及视觉网络的经典修补步骤。然后介绍四种主要的大语言模型方法：LLM.int8()、SmoothQuant、GPTQ 和 AWQ。量化器本身，包括缩放因子和零点，在姊妹篇 `quantization` 中讲解。
+
+<h2 id="theory">范围、修补与离群值</h2>
+
+本节先说明范围怎样设定和比较，再介绍卷积网络的标准流程。然后解释大语言模型有何不同，以及每种方法如何应对。
+
+### 什么是训练后量化
+
+Nagel 等人把训练后量化定义为：不借助原来的训练流程，把预训练好的32位浮点网络直接转换成定点网络。这类方法要么完全不用数据，要么只用一个小校准集。它们几乎不需要调超参数，所以一次调用就能完成。[§3][nagel]
+
+Gholami 等人补充了其中的取舍。训练后量化开销很低，在数据稀少或没有标注时也能用。但它的精度损失往往比量化感知训练大，在低位宽下尤其如此。[§III-G2][gholami]
+
+### 设定裁剪范围
+
+范围设定就是为每个量化器选择裁剪上下限 $q_{\min}$ 和 $q_{\max}$。为了快，训练后量化方法通常针对每个张量优化一个局部代价，而不是最终的任务损失。[§3.1][nagel]
+
+权重是固定的数，不需要任何数据就能量化。激活值取决于输入，所以它的范围通常要用几批校准数据来测。[§3.1][nagel] 测出的范围可以对所有输入固定下来（静态量化），也可以在运行时对每个输入重新计算（动态量化）。静态范围没有运行时开销，最为常用。[§III-D][gholami]
+
+对一个 $b$ 位的对称量化器，一个阈值 $c$ 就决定了一切：
+
+$$\hat{x}=\operatorname{clip}\!\left(\left\lfloor \tfrac{x}{s}\right\rceil,\,-q_{\max},\,q_{\max}\right)s,\qquad s=\frac{c}{q_{\max}},\quad q_{\max}=2^{b-1}-1$$
+
+用话说：把值除以步长 $s$，舍入并裁剪到整数范围内，再乘回去。阈值 $c$ 是保留的最大幅值；$q_{\max}$ 在8位时是127，在4位时是7。整个问题就是怎么选 $c$。
+
+<strong>最小-最大值。</strong>把范围设成张量的最小值和最大值。什么都不会被裁掉，但一个很强的离群值就会让每个台阶都变大。[§3.1][nagel]
+
+<strong>百分位。</strong>不用最大值，而用幅值的某个百分位，比如第99.99百分位。[§III-C][gholami] 最罕见的值被裁掉，其余的值得到更细的台阶。
+
+<strong>均方误差。</strong>搜索一个范围，使张量与其量化版本之间的平方误差最小。[§3.1][nagel]
+
+$$c^{\ast}=\arg\min_{c}\ \lVert V-\hat{V}(c)\rVert_F^{2}$$
+
+用话说：试一批候选阈值，留下量化后的张量 $\hat{V}$ 与原张量 $V$ 最接近的那个，误差对所有元素求和。网格搜索、黄金分割搜索或闭式近似都可以。[§3.1][nagel]
+
+还有别的选择。对最后一层的 logits，Nagel 等人改为最小化交叉熵，因为少数几个最大 logits 的顺序比大量小 logits 更重要。对批量归一化之后的层，学到的平移和缩放参数不用任何数据就能给出范围。[§3.1][nagel] Gholami 等人还提到可以选使 KL 散度最小的范围。[§III-C][gholami]
+
+这个选择有多大影响？Nagel 等人量化了 ResNet18 的权重（浮点精度69.68%），激活保持浮点。8位时每种方法都在69.5%左右。4位、逐张量缩放时，最小-最大值只有0.12%的精度，均方误差方法是18.82%。改用逐通道缩放，两者分别升到44.49%和54.67%。[表1][nagel]
+
+对4位的 ResNet18 激活，最小-最大值得到18.82%，均方误差31.40%。最后一层改用交叉熵的均方误差方法得到59.07%。[表2][nagel] 结论很一致：8位时方法几乎无关紧要，4位时它决定一切。
+
+### 卷积网络的修补步骤
+
+仅靠范围设定并不总是够。Nagel 等人介绍了另外三个步骤。
+
+<strong>跨层均衡。</strong>有些层，尤其是深度可分离卷积，各权重通道的范围差别极大。ReLU 有一个有用的性质：输入乘以一个正数，输出也乘以同一个数。所以可以把一层的某个通道除以一个因子，同时把下一层对应的输入乘以这个因子，网络的函数不变。选择这些因子使范围均衡，逐张量量化就能奏效。[§3.2][nagel]
+
+效果可能非常显著。MobileNetV2（浮点71.72%）用逐张量8位量化只有0.12%。做了均衡后达到69.91%，再加一步吸收偏置后达到70.92%，超过逐通道量化的70.65%。[表3][nagel]
+
+<strong>偏置校正。</strong>量化误差常常是有偏的：输出的平均值发生偏移。主要原因往往是少数强离群值被裁剪。校正偏置就能消除这种偏移。[§3.3][nagel]
+
+<strong>自适应舍入。</strong>把每个权重舍入到最近的网格点并不是最优的。把 ResNet18 的第一层量化到4位、尝试100种随机舍入方案时，最好的一种比就近舍入高出10%以上。AdaRound 用一小批无标注数据，以层输出误差最小为目标，学习每个权重该向上还是向下舍入。[§3.4][nagel]
+
+Nagel 等人把这些步骤组合成一个标准流程。先做均衡。权重用对称量化，激活用非对称量化，硬件允许时权重用逐通道。用均方误差设定权重范围。有校准数据就用 AdaRound，否则做偏置校正。再用均方误差设定激活范围。通常500到1000张无标注图像就够了。[§3.5][nagel]
+
+用这个流程，8位权重加8位激活（W8A8）在他们测试的所有模型上都与浮点相差不到0.7%。这些模型是视觉模型和 BERT-base。4位权重、逐张量缩放时，MobileNetV2 下降2.5%，EfficientNet-lite 下降4.2%。逐通道缩放为 EfficientNet-lite 挽回了2.8%。BERT-base 需要把少数几个激活张量保留为16位；这样处理后，4位权重在 GLUE 基准上与浮点相差不到1.5%。[§3.6][nagel]
+
+### 大语言模型为何不同
+
+Dettmers 等人研究了最大1750亿参数的 Transformer 的8位量化。在67亿参数及以上的模型中，前馈层和注意力投影层占了95%的参数和65%–85%的计算。[§1][int8]
+
+他们发现了离群特征：少数几个隐藏维度上的值，比其余维度大到20倍。这些特征先出现在约四分之一的层中。到大约67亿参数时发生突变，它们出现在所有层和75%的 token 位置上。[§1][int8]
+
+这些离群值是系统性的，不是随机噪声。在67亿参数的模型中，每个序列约有150,000个离群值，但只集中在6个特征维度上。它们也很重要。把这些维度置零，会让注意力中最高的概率下降20%以上，困惑度变差600%–1000%，尽管它们只占特征的约0.1%。[§1][int8]
+
+这就解释了失败的原因。每个张量只用一个缩放因子时，一个离群值就会降低其余所有值的精度。[§3][int8] 在130亿参数时，普通的8位 absmax 量化让 C4 困惑度从12.45升到19.08。[表1][int8]
+
+Xiao 等人给出了一个量化的说法。设某个通道的最大值是 $m_i$，整个张量的最大值是 $m$。用一个8位缩放因子时，该通道只能分到约 $2^8 m_i/m$ 个量化级，普通通道往往只有2到3个。[§3][smooth]
+
+为什么不给每个激活通道各配一个缩放因子？这确实有效。OPT-175B 的16位平均精度是71.6%，逐通道激活缩放得到71.4%。而逐张量只有32.3%，逐 token 只有31.7%。[表2][smooth] 但快速的 INT8 矩阵乘法内核只能在求和之后、沿外侧维度（token 和输出通道）施加缩放。按输入通道的缩放会落在求和内部。[§3][smooth]
+
+### LLM.int8()：让离群值留在16位
+
+LLM.int8() 有两部分。第一，向量级量化：激活矩阵的每一行、权重矩阵的每一列各有自己的缩放因子。整数结果用这两组缩放因子的外积重新缩放。[§3.1][int8]
+
+第二，混合精度分解：把矩阵乘法拆开。只要某个特征维度上有至少一个幅值不小于6的值，这个维度就走16位乘法。其余维度走8位乘法。超过99.9%的值仍然以8位相乘。[§3.2][int8]
+
+离群维度很少：对130亿参数以内的模型最多7个，只多占约0.1%的内存。[§3.2][int8] 在130亿参数时，LLM.int8() 正好达到浮点的困惑度12.45。[表1][int8] 与16位相比，它大约把内存减半；BLOOM-176B 缩小了1.96倍。[§3][int8]
+
+代价是速度。分解会让67亿参数以下的模型变慢，而对1750亿参数模型那样大小的矩阵，它快了约一倍。[§3.4][int8]
+
+### SmoothQuant：把难度移到权重上
+
+SmoothQuant 的目标是用普通 INT8 内核实现 W8A8。它基于三点观察。权重容易量化。激活离群值比多数值大约100倍。而且离群值对每个 token 都停留在同样的通道上。[§3][smooth]
+
+于是它把每个激活通道除以一个平滑因子，同时把对应的权重行乘以同一个因子。[§4][smooth]
+
+$$Y=\left(X\operatorname{diag}(s)^{-1}\right)\left(\operatorname{diag}(s)\,W\right),\qquad s_j=\frac{\max\lvert X_j\rvert^{\alpha}}{\max\lvert W_j\rvert^{1-\alpha}}$$
+
+用话说：$X$ 是激活矩阵（行是 token，列是输入通道），$W$ 是权重。$X$ 的第 $j$ 个通道除以 $s_j$，$W$ 的第 $j$ 行乘以 $s_j$，乘积 $Y$ 完全不变。迁移强度 $\alpha$ 决定有多少范围从激活转移到权重。
+
+这个除法可以事先折叠进前一层的参数，运行时不花任何代价。[§4][smooth] 取 $\alpha=0.5$ 时，每个通道的激活和权重最终有相同的最大值。这个取值适用于所有 OPT 和 BLOOM 模型；离群值更多的 GLM-130B 需要更大的值，比如0.75。[§4][smooth]
+
+把难度全推到一边是不行的。取 $s_j=\max\lvert X_j\rvert$ 时，激活变得容易，但权重继承了离群值，精度下降。[§4][smooth] SmoothQuant 只用最简单的方案，即逐张量静态缩放。这样就让 OPT-175B、BLOOM-176B 和 GLM-130B 保持了精度。作者报告推理最多快1.56倍，内存减半。[摘要][smooth]
+
+### GPTQ：量化一列，修正其余
+
+GPTQ 是一种仅权重的方法。和早期视觉领域的训练后量化方法一样，它一次量化一层。对每一层，它寻找量化权重 $\hat{W}$，使其在一小批输入 $X$ 上的输出尽可能接近原来的输出。[§3][gptq]
+
+$$\hat{W}^{\ast}=\arg\min_{\hat{W}}\ \lVert WX-\hat{W}X\rVert_2^{2}$$
+
+用话说：$W$ 的每一行对应一个输出，每一列对应一个输入；$X$ 的每一列是一个校准样本。目标是匹配层的输出，而不是权重本身。
+
+GPTQ 建立在最优脑量化（OBQ）之上。先量化一个权重，再调整所有尚未量化的权重，以补偿刚才产生的误差。调整用到这个目标函数的[海森矩阵](/zh/wiki/hessian/)的逆，$H=2XX^{\top}$。[§3][gptq]
+
+三处改动让它快到足以处理1750亿参数的模型。所有行按相同的列顺序量化，所以一个逆海森矩阵就能服务所有行。更新按每128列一块批量进行，因为朴素版本受限于内存带宽。逆矩阵采用 Cholesky 形式，再加一个小的阻尼项，保证数值稳定。[§4][gptq]
+
+校准集是从 C4 网页语料中随机取的128段、每段2048个 token。[§5][gptq] GPTQ 在大约四个 GPU 小时内把 OPT-175B 和 BLOOM-176B 量化到3位或4位。4位时，OPT-175B 的困惑度只增加0.03，而就近舍入增加2.2；3位时就近舍入完全崩溃。[§5][gptq]
+
+它的收益主要在内存上。GPTQ 让 OPT-175B 能放进一块80 GB 的 A100 GPU。定制内核通过少读字节，在一块 A100 上带来约3.25倍的端到端加速，对比的是在五块 A100 上运行的 FP16。作者指出，乘法本身并没有变快，因为缺少能把 FP16 与 INT4 相乘的硬件；激活也没有量化。[§1][gptq]
+
+### AWQ：用缩放保护重要权重
+
+AWQ 也是仅权重的方法。作者认为，单批次解码受限于内存，而内存主要被权重占据，所以缩小权重才是关键。他们每128个权重共用一个缩放因子。[§2][awq]
+
+他们观察到，权重的重要性并不相同。只把0.1%–1%的权重通道保留为16位，就能挽回大部分精度损失。但前提是按输入激活的大小来挑选通道，而不是按权重本身的大小。[§2.1][awq] 对3位、每组128个的 OPT-6.7B，用这种方式保留1%的通道，困惑度从43.2降到13.0。[图1][awq]
+
+混合精度存储不好实现，所以 AWQ 改用缩放。量化之前，把某个重要输入通道的权重乘以一个大于1的因子，同时把输入除以它，这个通道的相对误差就会降低。AWQ 搜索形如 $s=s_X^{\alpha}s_W^{-\beta}$ 的逐通道因子。它在 $[0,1]$ 上对 $\alpha$ 和 $\beta$ 做网格搜索，使层输出误差最小。它不需要反向传播。[§2.2][awq]
+
+作者认为，与 GPTQ 这类重建方法相比，这种做法对校准集的依赖更小，也避开了 GPTQ 在某些模型上需要的重排技巧。他们的内核速度是 GPTQ 内核的1.45倍，是 cuBLAS FP16 基线的1.85倍。[摘要, §2.2][awq]
+
+<h2 id="implementation">校准、平滑、补偿</h2>
+
+下面的程序只用 numpy 和合成数据。第1部分在带有罕见离群值的激活上比较四种裁剪规则。第2部分构造一个有三个固定离群通道的层，尝试五种 W8A8 方案。第3部分在4位和3位权重上，比较就近舍入与简化版的类 AWQ、类 GPTQ 方法。
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(1)
+
+
+def fake_quant(x, clip, bits):
+    """Symmetric quantize-dequantize with clipping threshold `clip` (scalar or broadcastable)."""
+    qmax = 2 ** (bits - 1) - 1
+    s = clip / qmax
+    return np.clip(np.round(x / s), -qmax, qmax) * s
+
+
+def rel(a, b):
+    return np.linalg.norm(a - b) / np.linalg.norm(b)
+
+
+# 1. Calibration: pick a clipping range from a small calibration set, test on new data.
+def activations(n, seed):
+    r = np.random.default_rng(seed)
+    x = r.normal(0, 1, size=(n, 64))
+    mask = r.random(x.shape) < 0.0002
+    x[mask] = r.choice([-1, 1], size=mask.sum()) * r.uniform(10, 20, size=mask.sum())
+    return x
+
+
+calib, test = activations(512, 10), activations(4096, 11)
+print(f"calibration absmax {np.abs(calib).max():.2f}, test absmax {np.abs(test).max():.2f}")
+
+
+def mse_clip(x, bits):
+    cands = np.abs(x).max() * np.linspace(0.02, 1.0, 99)
+    errs = [np.mean((fake_quant(x, c, bits) - x) ** 2) for c in cands]
+    return cands[int(np.argmin(errs))]
+
+
+print("bits  method          clip    test_err%  inlier_err%  outlier_err%")
+inl = np.abs(test) < 8
+for bits in (8, 4):
+    clips = {
+        "min-max": np.abs(calib).max(),
+        "percentile 99.9": np.percentile(np.abs(calib), 99.9),
+        "percentile 99.99": np.percentile(np.abs(calib), 99.99),
+        "MSE search": mse_clip(calib, bits),
+    }
+    for name, c in clips.items():
+        tq = fake_quant(test, c, bits)
+        print(f"{bits:>4}  {name:<16} {c:6.2f}  {100 * rel(tq, test):9.2f}  "
+              f"{100 * rel(tq[inl], test[inl]):10.2f}  {100 * rel(tq[~inl], test[~inl]):11.2f}")
+
+# 2. W8A8 for a linear layer whose input has a few fixed outlier channels (as in large transformers).
+T, Ci, Co = 256, 256, 256
+X = rng.normal(0, 1, size=(T, Ci))
+hot = np.array([3, 41, 177])
+X[:, hot] = np.array([90.0, -80.0, 100.0]) + 5 * rng.normal(size=(T, 3))
+W = rng.normal(0, 0.05, size=(Ci, Co))
+Y = X @ W
+Xc = X
+m = np.abs(X).max(axis=0)
+typical = np.median(np.delete(m, hot))
+print(f"outlier channel maxima {m[hot].round(1)}, typical channel max {typical:.2f}")
+print(f"effective int8 levels for a typical channel under one per-tensor scale: {256 * typical / m.max():.1f}")
+
+per_tensor = fake_quant(X, np.abs(Xc).max(), 8) @ fake_quant(W, np.abs(W).max(), 8)
+per_token = fake_quant(X, np.abs(X).max(axis=1, keepdims=True), 8) @ fake_quant(W, np.abs(W).max(axis=0, keepdims=True), 8)
+per_channel_act = fake_quant(X, np.abs(Xc).max(axis=0), 8) @ fake_quant(W, np.abs(W).max(), 8)
+
+alpha = 0.5
+s = np.abs(Xc).max(axis=0) ** alpha / np.abs(W).max(axis=1) ** (1 - alpha)
+Xs, Ws = X / s, W * s[:, None]
+smooth = fake_quant(Xs, np.abs(Xc / s).max(), 8) @ fake_quant(Ws, np.abs(Ws).max(), 8)
+
+outl = np.abs(Xc).max(axis=0) >= 6.0
+Xr, Wr = X[:, ~outl], W[~outl]
+decomp = X[:, outl] @ W[outl] + fake_quant(Xr, np.abs(Xr).max(axis=1, keepdims=True), 8) @ fake_quant(Wr, np.abs(Wr).max(axis=0, keepdims=True), 8)
+
+print(f"columns kept in float by the |x|>=6 rule: {int(outl.sum())} of {Ci}")
+for name, Yq in (("per-tensor W8A8 (static)", per_tensor), ("per-token act + per-channel weight", per_token),
+                 ("per-channel act (not GEMM-friendly)", per_channel_act),
+                 ("SmoothQuant-style scaling, alpha=0.5", smooth), ("outlier columns in float + int8 rest", decomp)):
+    print(f"{name:<38} output err {100 * rel(Yq, Y):6.2f}%")
+
+# 3. Weight-only 3/4-bit: round-to-nearest vs activation-aware scaling vs GPTQ-style error feedback.
+d_out, d_in, g = 64, 128, 32
+Wl = rng.normal(0, 1, size=(d_out, d_in))
+chan = np.ones(d_in)
+chan[rng.choice(d_in, 4, replace=False)] = 8.0
+mixes = {32: rng.normal(0, 1, size=(32, d_in)) / np.sqrt(32), 128: rng.normal(0, 1, size=(128, d_in)) / np.sqrt(128)}
+
+
+def inputs(n, seed, rank, noise):
+    """Inputs = rank-limited mixture + noise, with 4 input channels 8x larger than the rest."""
+    r = np.random.default_rng(seed)
+    return (r.normal(0, 1, size=(n, rank)) @ mixes[rank] + noise * r.normal(0, 1, size=(n, d_in))) * chan
+
+
+def qgroup(wg, v, bits):
+    """Round v onto the per-row asymmetric min-max grid of the weight group wg."""
+    qmax = 2 ** bits - 1
+    lo, hi = wg.min(axis=1, keepdims=True), wg.max(axis=1, keepdims=True)
+    sc = (hi - lo) / qmax
+    zp = np.round(-lo / sc)
+    return (np.clip(np.round(v / sc) + zp, 0, qmax) - zp) * sc
+
+
+def rtn(w, bits):
+    return np.hstack([qgroup(w[:, k:k + g], w[:, k:k + g], bits) for k in range(0, w.shape[1], g)])
+
+
+def awq_like(w, bits, xcal):
+    sx = np.abs(xcal).mean(axis=0)
+    best = None
+    for a in np.linspace(0, 1, 21):
+        sc = sx ** a
+        sc = sc / np.sqrt(sc.max() * sc.min())
+        wq = rtn(w * sc, bits) / sc
+        err = np.linalg.norm(xcal @ (wq - w).T)
+        if best is None or err < best[0]:
+            best = (err, a, wq)
+    return best[2], best[1]
+
+
+def gptq_like(w, bits, xcal):
+    H = 2 * xcal.T @ xcal
+    H += 0.01 * np.mean(np.diag(H)) * np.eye(d_in)
+    U = np.linalg.cholesky(np.linalg.inv(H)).T
+    w = w.copy()
+    Q = np.zeros_like(w)
+    for j in range(d_in):
+        if j % g == 0:
+            wg = w[:, j:j + g].copy()
+        Q[:, j] = qgroup(wg, w[:, [j]], bits)[:, 0]
+        err = (w[:, j] - Q[:, j]) / U[j, j]
+        w[:, j + 1:] -= np.outer(err, U[j, j + 1:])
+    return Q
+
+
+print("inputs                 bits  RTN err%  AWQ-like err% (alpha)  GPTQ-like err%")
+for label, rank, noise in (("correlated (rank 32)", 32, 0.2), ("weakly correlated", 128, 0.5)):
+    Xcal, Xtest = inputs(1024, 20, rank, noise), inputs(4096, 21, rank, noise)
+    Yt = Xtest @ Wl.T
+    for bits in (4, 3):
+        e_rtn = rel(Xtest @ rtn(Wl, bits).T, Yt)
+        wa, a_best = awq_like(Wl, bits, Xcal)
+        e_awq = rel(Xtest @ wa.T, Yt)
+        e_gptq = rel(Xtest @ gptq_like(Wl, bits, Xcal).T, Yt)
+        print(f"{label:<22} {bits:>4}  {100 * e_rtn:8.2f}  {100 * e_awq:8.2f} ({a_best:.2f})        {100 * e_gptq:8.2f}")
+```
+
+程序打印出下文讨论的各个数字。
+
+<strong>8位校准。</strong>校准集的最大值是19.86。最小-最大值直接用它，测试误差4.44%；均方误差搜索选出18.67，误差4.20%；第99.99百分位给出3.99%。几种方法很接近，与 Nagel 等人的表1一致。第99.9百分位把阈值裁到3.43，截掉了离群值：离群值上的误差达到77.75%，总误差升到14.97%。
+
+<strong>4位校准。</strong>现在只剩7个正的量化级。最小-最大值的误差是76.21%，因为几乎所有正常值都被舍入成0。均方误差搜索把阈值缩到2.98，误差19.73%；第99.9百分位是20.43%。两者都牺牲离群值（其上误差约80%）来保住其他所有值。最好的规则取决于位宽。
+
+<strong>离群通道。</strong>256个输入通道中有三个在90、−80和100附近。所以一个逐张量缩放因子只给典型通道留下约6.8个量化级。逐 token 缩放只比逐张量略好，与 SmoothQuant 在真实模型上的报告一致。逐通道激活缩放和 SmoothQuant 式平滑都把误差降低了将近三分之二。像 LLM.int8() 那样把3个离群列留在浮点，误差降到约二十八分之一。离群通道主导了输出，所以所有误差看起来都很小；应按比例比较。这一部分的每个范围都在它所作用的同一批数据上测得，所以这里排除了校准不匹配的影响；第1部分展示了这种影响。
+
+<strong>仅权重，输入强相关。</strong>这里的输入是秩32的混合加少量噪声，所以各输入通道一起变化。在4位和3位下，类 GPTQ 误差反馈都把就近舍入的输出误差降低约60%。类 AWQ 缩放降低约五分之一。
+
+<strong>仅权重，输入弱相关。</strong>类 GPTQ 的优势基本消失：4位时6.90%对7.78%，3位时14.88%对16.80%。可见在这个玩具例子里，它的收益大小取决于所选的输入相关性。补偿的原理是把误差转移到那些输入与被量化权重的输入一起变化的权重上；相关性弱，可利用的就少。类 AWQ 缩放仍然有帮助（6.10%），因为有四个输入通道比其余大8倍。
+
+类 AWQ 和类 GPTQ 函数是简化的教学版本，不是已发表的方法。类 AWQ 函数只搜索激活项 $s_X^{\alpha}$，没有权重项，也不搜索裁剪范围。类 GPTQ 函数省去了延迟分块更新（它影响速度而非结果），而且只在一个小的合成层上运行。它们的数字只在一个合成层上展示机制，不能说明真实模型上的困惑度。
+
+<h2 id="limitations">训练后量化的不足</h2>
+
+本节列出主要局限：低位宽、携带信息的离群值、内核与硬件支持、校准数据，以及结果的测量方式。
+
+<strong>低位宽很难。</strong>Nagel 等人发现，训练后量化通常足以做到8位，而更低的位宽往往需要量化感知训练。[摘要][nagel] 仅权重方法在大模型上能做到3–4位，但这时激活仍是16位。[§1][gptq]
+
+<strong>裁剪可能删掉信号。</strong>在视觉网络中，裁掉少数离群值可能无害，甚至有益。在大语言模型中，离群特征携带信息：把它们置零会让困惑度严重恶化。[§1][int8] 范围规则必须在留出数据的输出上评判，而不是看台阶变得多细。
+
+<strong>速度要靠内核和硬件。</strong>对较小的模型，LLM.int8() 比16位更慢。[§3.4][int8] GPTQ 的加速来自少搬运字节，而不是更快的乘法。[§1][gptq] 逐通道激活缩放虽然精确，却不适合 INT8 矩阵乘法内核。[§3][smooth] 一种方法能否省时间，取决于目标设备。
+
+<strong>校准数据很重要。</strong>范围和重建都是在一小批样本上拟合的。如果部署时的输入不同，静态范围可能会裁掉有用的值，或者浪费量化级。AWQ 的作者认为重建方法可能对校准集过拟合。[§1][awq] 这是他们的观点，应在目标领域上检验。
+
+<strong>结果因模型而异。</strong>Nagel 等人的数字针对视觉模型和 BERT-base。[§3.6][nagel] 大语言模型的结果针对各论文所测的模型系列。在 Dettmers 等人的测试中，普通的8位 absmax 量化在67亿参数时，困惑度比浮点差约1.3。到130亿参数时，差距超过6。[表1][int8] 小模型上的结论不会自动推广。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及校准数据、一次 SmoothQuant 手算、一个关于裁剪的反例、一个部署选择，以及跨规模判断证据。
+
+1. 为什么训练后量化需要用校准数据确定激活范围，而权重不需要？
+   <strong>答案：</strong>权重是检查点里固定的数，范围完全已知。激活值取决于输入，所以它的范围要在有代表性的输入上测量，或者估计出来，比如利用批量归一化的参数（Nagel §3.1）。
+2. 在一个8位逐张量缩放因子下，张量最大值是100，一个普通通道的最大值是3。这个通道能分到多少个量化级？现在用 $\alpha=0.5$ 做 SmoothQuant。普通通道的权重最大值是0.1；离群通道的激活最大值是100，权重最大值是0.1。求两个平滑因子和新的激活最大值。
+   <strong>答案：</strong>量化级：$256\times3/100=7.68$。平滑因子：$s_{\text{normal}}=\sqrt{3}/\sqrt{0.1}\approx5.477$，$s_{\text{outlier}}=\sqrt{100}/\sqrt{0.1}\approx31.62$。新的激活最大值：$3/5.477\approx0.548$ 和 $100/31.62\approx3.162$。通道之间的比值从33.3降到约5.77。权重最大值也变成0.548和3.162：$\alpha=0.5$ 时两者都等于 $\sqrt{\max\lvert X_j\rvert\max\lvert W_j\rvert}$。
+3. 一位同事总把激活裁剪在第99.9百分位，理由是它“胜过最小-最大值”。什么时候这是错的？
+   <strong>答案：</strong>当离群值携带信号，或者位宽较高时。例子中在8位下，第99.9百分位把阈值裁到3.43。总误差升到14.97%，而最小-最大值只有4.44%，因为离群值被毁掉了（其上误差77.75%）。在大语言模型中，把离群特征置零会让困惑度变差600%–1000%（Dettmers §1）。裁剪是一种取舍，要在留出数据的输出上检验。
+4. 你以批量大小1部署一个大语言模型，内存是瓶颈；硬件有快速的 INT8 矩阵乘法，但没有4位权重的内核。哪种方法合适？
+   <strong>答案：</strong>用 SmoothQuant 做 W8A8。它能用上 INT8 内核，而且与16位相比内存减半。GPTQ 或 AWQ 这类4位仅权重方法能省更多内存。但它们需要一个能即时反量化权重的内核；没有这样的内核，省下的内存就变不成速度。无论哪种，都要在留出任务上测量精度。
+5. 一篇论文报告8位推理“没有精度下降”，但只在一个不到10亿参数的模型上测量过。这能证明该方法在1750亿参数上也有效吗？
+   <strong>答案：</strong>不能。Dettmers 等人表明，系统性离群值在大约67亿参数时出现。超过这个规模，普通的8位方法退化得多得多。以向量级 absmax 量化为例。67亿参数时，它的 C4 困惑度是14.13，浮点是13.30；130亿参数时是16.48，浮点是12.45（表1）。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节把这些方法放到时间线上，并指向相关文章。
+
+早期的训练后量化研究集中在视觉模型上，一次量化一层或一小块。[§2][gptq] 到2021年，Nagel 等人已能给出一个包含均衡、偏置校正和 AdaRound 的标准流程，使8位视觉模型与浮点相差不到0.7%。[§3.5, §3.6][nagel]
+
+大语言模型在大约一年内改变了这个问题。LLM.int8() 于2022年8月发表，表明系统性离群值会从大约67亿参数起破坏8位量化。[§1][int8] GPTQ 于2022年10月跟进，用二阶误差补偿做到3–4位权重。[摘要][gptq] SmoothQuant 于2022年11月发表，用平滑实现 W8A8。[摘要][smooth] AWQ 于2023年6月发表，用感知激活的缩放保护显著权重。[摘要][awq]
+
+下一步：姊妹篇 `quantization` 讲解量化器、粒度和纯整数运算。[QLoRA](/zh/wiki/qlora/) 在4位量化的模型上微调适配器。[GPU 显存](/zh/wiki/gpu-memory/)和[内存带宽](/zh/wiki/memory-bandwidth/)解释为什么更小的权重能加快解码，[模型服务](/zh/wiki/model-serving/)介绍部署。[海森矩阵](/zh/wiki/hessian/)是 GPTQ 背后的二阶对象。后续文章将介绍 `quantization-aware-training` 和 `inference-latency`。
+
+[nagel]: https://arxiv.org/pdf/2106.08295v1
+[gholami]: https://arxiv.org/pdf/2103.13630v3
+[int8]: https://arxiv.org/pdf/2208.07339v2
+[smooth]: https://arxiv.org/pdf/2211.10438v1
+[gptq]: https://arxiv.org/pdf/2210.17323v2
+[awq]: https://arxiv.org/pdf/2306.00978v1

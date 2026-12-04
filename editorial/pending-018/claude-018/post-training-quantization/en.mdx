@@ -1,0 +1,346 @@
+---
+{"topic": "post-training-quantization", "locale": "en", "title": "Post-training quantization: compressing a trained model without retraining", "description": "Post-training quantization turns a trained network into a low-bit one using only a small calibration set. Learn how clipping ranges are chosen (min-max, percentile, MSE), the repair steps for vision models, why systematic activation outliers break 8-bit quantization of large language models, and how LLM.int8(), SmoothQuant, GPTQ and AWQ each work around them.", "kind": "engineering", "level": "advanced", "sources": ["nagel-quantization-white-paper-2021-scoped-018", "gholami-quantization-survey-2021-scoped-018", "dettmers-llm-int8-2022-scoped-018", "xiao-smoothquant-2022-scoped-018", "frantar-gptq-2023-scoped-018", "lin-awq-2023-scoped-018"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Quantize after training, with a few sample inputs</h2>
+
+Post-training quantization (PTQ) takes a model that is already trained and converts its numbers to low-bit integers, without training it again. It needs at most a small set of example inputs, called a calibration set, to measure typical value ranges. For many vision models, 8-bit PTQ comes within a fraction of a percent of the original accuracy. [§3, §3.6][nagel]
+
+The alternative is quantization-aware training, which fine-tunes the model while simulating quantization. It usually reaches lower bit widths but needs the training data and much more compute. PTQ is the "push-button" option: quick, cheap and often good enough. [Abstract][nagel]
+
+The hard part is choosing ranges. Every quantizer needs a clipping range, and every range trades two errors against each other. A wide range keeps rare large values but makes every step coarse. A narrow range keeps steps fine but cuts off the large values. [§3.1][nagel]
+
+Large language models make this much harder. From about 6.7 billion parameters on, a few feature dimensions carry values far larger than the rest, in every layer. Plain 8-bit quantization then fails, and so does simply removing those values. [§1][int8]
+
+This article covers range setting and calibration, the classic repair steps for vision networks, and the four main LLM methods: LLM.int8(), SmoothQuant, GPTQ and AWQ. The quantizer itself, with its scale and zero-point, is explained in the sibling article `quantization`.
+
+<h2 id="theory">Ranges, repairs and outliers</h2>
+
+This section first shows how ranges are set and compared, then the standard pipeline for convolutional networks. It then explains why large language models differ and how each LLM method responds.
+
+### What PTQ is
+
+Nagel and colleagues define PTQ as converting a pre-trained 32-bit floating-point network directly into a fixed-point network, without the original training pipeline. PTQ methods are either data-free or use a small calibration set. They need almost no hyperparameter tuning, so they can run as a single call. [§3][nagel]
+
+Gholami and colleagues add the trade-off. PTQ's overhead is very low, and it works when data is scarce or unlabelled. But it often loses more accuracy than quantization-aware training, especially at low bit widths. [§III-G2][gholami]
+
+### Setting the clipping range
+
+Range setting means choosing the clipping limits, $q_{\min}$ and $q_{\max}$, of each quantizer. For speed, PTQ methods usually optimize a local cost for each tensor, not the final task loss. [§3.1][nagel]
+
+Weights are fixed numbers, so they can be quantized without any data. Activations depend on the input, so their ranges are usually measured on a few batches of calibration data. [§3.1][nagel] Those ranges can then be fixed for all inputs (static quantization) or recomputed for each input at run time (dynamic quantization). Static ranges cost nothing at run time and are the most common. [§III-D][gholami]
+
+For a symmetric quantizer with $b$ bits, one threshold $c$ fixes everything:
+
+$$\hat{x}=\operatorname{clip}\!\left(\left\lfloor \tfrac{x}{s}\right\rceil,\,-q_{\max},\,q_{\max}\right)s,\qquad s=\frac{c}{q_{\max}},\quad q_{\max}=2^{b-1}-1$$
+
+In words: values are divided by the step $s$, rounded and clipped to the integer range, then scaled back. The threshold $c$ is the largest magnitude kept; $q_{\max}$ is 127 at 8 bits and 7 at 4 bits. Choosing $c$ is the whole problem.
+
+<strong>Min-max.</strong> Set the range to the tensor's minimum and maximum. Nothing is clipped, but one strong outlier makes every step large. [§3.1][nagel]
+
+<strong>Percentile.</strong> Use, say, the 99.99th percentile of the magnitudes instead of the maximum. [§III-C][gholami] The rarest values are clipped, and the rest get finer steps.
+
+<strong>MSE.</strong> Search for the range that minimizes the squared error between the tensor and its quantized version. [§3.1][nagel]
+
+$$c^{\ast}=\arg\min_{c}\ \lVert V-\hat{V}(c)\rVert_F^{2}$$
+
+In words: try candidate thresholds and keep the one whose quantized tensor $\hat{V}$ is closest to the original $V$, summed over all entries. Grid search, golden-section search or closed-form approximations all work. [§3.1][nagel]
+
+Other choices exist. For the last layer's logits, Nagel and colleagues minimize cross-entropy instead, because the order of the few largest logits matters more than the many small ones. For layers after batch normalization, the learned shift and scale give a range with no data at all. [§3.1][nagel] Gholami and colleagues also mention choosing the range that minimizes KL divergence. [§III-C][gholami]
+
+How much does the choice matter? Nagel and colleagues quantized ResNet18 weights (69.68% float accuracy) with activations kept in float. At 8 bits every method stays near 69.5%. At 4 bits with one scale per tensor, min-max gives 0.12% accuracy and MSE gives 18.82%. With per-channel scales the numbers rise to 44.49% and 54.67%. [Table 1][nagel]
+
+For ResNet18 activations at 4 bits, min-max gives 18.82%, MSE 31.40%, and MSE with cross-entropy on the last layer 59.07%. [Table 2][nagel] The lesson is consistent: at 8 bits the method barely matters, at 4 bits it decides everything.
+
+### Repair steps for convolutional networks
+
+Range setting alone is not always enough. Nagel and colleagues describe three further steps.
+
+<strong>Cross-layer equalization.</strong> Some layers, especially depth-wise separable convolutions, have weight channels with wildly different ranges. ReLU has a useful property: scaling its input by a positive number scales its output by the same number. So a channel of one layer can be divided by a factor and the matching input of the next layer multiplied by it, without changing the network's function. Choosing the factors to equalize ranges makes per-tensor quantization work. [§3.2][nagel]
+
+The effect can be dramatic. MobileNetV2 (71.72% in float) scored 0.12% with per-tensor 8-bit quantization. With equalization it reached 69.91%, and with an extra bias-absorption step 70.92%, better than per-channel quantization's 70.65%. [Table 3][nagel]
+
+<strong>Bias correction.</strong> Quantization error is often biased: the average output shifts. Clipping a few strong outliers is often the main cause. Correcting the bias removes the shift. [§3.3][nagel]
+
+<strong>Adaptive rounding.</strong> Rounding each weight to the nearest grid point is not optimal. When ResNet18's first layer was quantized to 4 bits with 100 random rounding choices, the best one beat round-to-nearest by more than 10%. AdaRound learns, from a small unlabelled set, whether to round each weight up or down, by minimizing the error of the layer's output. [§3.4][nagel]
+
+Nagel and colleagues combine these into a standard pipeline. Equalize first. Use symmetric weights and asymmetric activations, per-channel weights if the hardware allows. Set weight ranges by MSE. Apply AdaRound if calibration data exists, else bias correction. Set activation ranges by MSE. Between 500 and 1000 unlabelled images usually suffice. [§3.5][nagel]
+
+With this pipeline, 8-bit weights and activations (W8A8) stayed within 0.7% of float for every model they tested, all vision models plus BERT-base. With 4-bit weights and per-tensor scales, MobileNetV2 dropped 2.5% and EfficientNet-lite 4.2%; per-channel scales recovered 2.8% for EfficientNet-lite. BERT-base needed a few activation tensors kept at 16 bits; with that, 4-bit weights stayed within 1.5% of float on the GLUE benchmark. [§3.6][nagel]
+
+### Why large language models are different
+
+Dettmers and colleagues studied 8-bit quantization of transformers up to 175 billion parameters. In models of 6.7 billion parameters and more, the feed-forward and attention projection layers hold 95% of the parameters and 65–85% of the computation. [§1][int8]
+
+They found outlier features: a few hidden dimensions whose values are up to 20 times larger than the rest. These first appear in about a quarter of the layers. Around 6.7 billion parameters a sharp change occurs, and they appear in all layers and in 75% of the token positions. [§1][int8]
+
+The outliers are systematic, not random noise. In a 6.7-billion-parameter model there are about 150,000 per sequence, but they sit in only 6 feature dimensions. They also matter. Setting those dimensions to zero cuts the top attention probability by more than 20% and makes perplexity 600–1000% worse, although they are only about 0.1% of the features. [§1][int8]
+
+This explains the failure. With one scale per tensor, a single outlier lowers the precision of every other value. [§3][int8] At 13 billion parameters, plain 8-bit absmax quantization raised C4 perplexity from 12.45 to 19.08. [Table 1][int8]
+
+Xiao and colleagues put a number on it. Suppose a channel's largest value is $m_i$ and the whole tensor's largest is $m$. With one 8-bit scale, that channel only gets about $2^8 m_i/m$ levels, often just 2 or 3 for normal channels. [§3][smooth]
+
+Why not give each activation channel its own scale? It would work: for OPT-175B (71.6% average accuracy in 16-bit), per-channel activation scales gave 71.4%, while per-tensor gave 32.3% and per-token 31.7%. [Table 2][smooth] But fast INT8 matrix-multiplication kernels can only apply scales along the outer dimensions, tokens and output channels, after the sum. A per-input-channel scale would sit inside the sum. [§3][smooth]
+
+### LLM.int8(): keep the outliers in 16 bits
+
+LLM.int8() has two parts. First, vector-wise quantization gives each row of the activation matrix and each column of the weight matrix its own scale. The integer result is rescaled by the outer product of those scales. [§3.1][int8]
+
+Second, mixed-precision decomposition splits the matrix multiplication. Any feature dimension with at least one value of magnitude 6 or more goes through a 16-bit multiplication. All other dimensions go through 8-bit. More than 99.9% of the values are still multiplied in 8 bits. [§3.2][int8]
+
+The outlier dimensions are few: at most 7 for models up to 13 billion parameters, adding about 0.1% memory. [§3.2][int8] At 13 billion parameters, LLM.int8() matched the float perplexity of 12.45 exactly. [Table 1][int8] It roughly halves memory against 16-bit; BLOOM-176B shrank by 1.96 times. [§3][int8]
+
+The cost is speed. The decomposition slows models below 6.7 billion parameters, while for matrix sizes like those in 175-billion-parameter models it ran about twice as fast. [§3.4][int8]
+
+### SmoothQuant: move the difficulty into the weights
+
+SmoothQuant aims at W8A8 with ordinary INT8 kernels. It rests on three observations. Weights are easy to quantize. Activation outliers are about 100 times larger than most values. And the outliers stay in the same channels for every token. [§3][smooth]
+
+So it divides each activation channel by a smoothing factor and multiplies the matching weight row by the same factor. [§4][smooth]
+
+$$Y=\left(X\operatorname{diag}(s)^{-1}\right)\left(\operatorname{diag}(s)\,W\right),\qquad s_j=\frac{\max\lvert X_j\rvert^{\alpha}}{\max\lvert W_j\rvert^{1-\alpha}}$$
+
+In words: $X$ is the activation matrix (tokens by input channels) and $W$ the weights. Channel $j$ of $X$ is divided by $s_j$ and row $j$ of $W$ multiplied by it, so the product $Y$ is exactly the same. The migration strength $\alpha$ sets how much of the range moves from activations to weights.
+
+The division can be folded into the previous layer's parameters ahead of time, so it costs nothing at run time. [§4][smooth] With $\alpha=0.5$, each channel's activation and weight end up with the same maximum. That value works for all OPT and BLOOM models; GLM-130B, with more outliers, needed a larger value such as 0.75. [§4][smooth]
+
+Pushing everything to one side fails. With $s_j=\max\lvert X_j\rvert$, the activations become easy but the weights inherit the outliers and lose accuracy. [§4][smooth] SmoothQuant kept OPT-175B, BLOOM-176B and GLM-130B accurate with the simplest scheme, per-tensor static scales. The authors report up to 1.56 times faster inference and half the memory. [Abstract][smooth]
+
+### GPTQ: quantize one column, fix the rest
+
+GPTQ is a weight-only method. Like earlier vision PTQ methods, it quantizes one layer at a time. For each layer it looks for quantized weights $\hat{W}$ whose output on a small set of inputs $X$ is as close as possible to the original. [§3][gptq]
+
+$$\hat{W}^{\ast}=\arg\min_{\hat{W}}\ \lVert WX-\hat{W}X\rVert_2^{2}$$
+
+In words: $W$ has one row per output and one column per input; $X$ has one column per calibration sample. The goal is to match the layer's outputs, not the weights themselves.
+
+GPTQ builds on Optimal Brain Quantization. Quantize one weight, then adjust all weights not yet quantized to compensate for the error just made. The adjustment uses the inverse of the [Hessian](/en/wiki/hessian/) of this objective, $H=2XX^{\top}$. [§3][gptq]
+
+Three changes make this fast enough for 175-billion-parameter models. All rows are quantized in the same column order, so one inverse Hessian serves every row. Updates are batched in blocks of 128 columns, because the plain version is limited by memory bandwidth. A Cholesky form of the inverse, plus a small damping term, keeps the numbers stable. [§4][gptq]
+
+The calibration set was 128 random segments of 2048 tokens from the C4 web corpus. [§5][gptq] GPTQ quantized OPT-175B and BLOOM-176B to 3 or 4 bits in about four GPU hours. At 4 bits, OPT-175B lost only 0.03 perplexity, against 2.2 for round-to-nearest; at 3 bits round-to-nearest collapsed. [§5][gptq]
+
+Its gains are mostly in memory. GPTQ fits OPT-175B on one 80 GB A100 GPU. Custom kernels gave end-to-end speedups of about 3.25 times on one A100, against FP16 on five A100s, by loading fewer bytes. The authors note that the multiplications themselves are not faster, for lack of hardware that multiplies FP16 by INT4, and that activations stay unquantized. [§1][gptq]
+
+### AWQ: protect the important weights by scaling
+
+AWQ is also weight-only. Its authors argue that single-batch decoding is memory-bound and that memory is dominated by weights, so shrinking weights is what counts. They use groups of 128 weights per scale. [§2][awq]
+
+Their observation is that weights are not equally important. Keeping just 0.1–1% of weight channels in 16 bits recovers much of the lost accuracy. But only if the channels are chosen by the size of their input activations, not by the size of the weights. [§2.1][awq] For OPT-6.7B at 3 bits with groups of 128, keeping 1% of channels this way cut perplexity from 43.2 to 13.0. [Fig. 1][awq]
+
+Mixed-precision storage is awkward to implement, so AWQ scales instead. Multiplying an important input channel's weights by a factor greater than one before quantization, and dividing the input by it, lowers that channel's relative error. AWQ searches for per-channel factors of the form $s=s_X^{\alpha}s_W^{-\beta}$ by grid search over $\alpha$ and $\beta$ in $[0,1]$, minimizing the layer output error. It needs no backpropagation. [§2.2][awq]
+
+The authors argue this relies less on the calibration set than reconstruction methods such as GPTQ, and avoids a reordering trick that GPTQ needs on some models. Their kernels reported 1.45 times the speed of GPTQ's and 1.85 times that of a cuBLAS FP16 baseline. [Abstract, §2.2][awq]
+
+<h2 id="implementation">Calibrate, smooth, compensate</h2>
+
+The program below uses only numpy and synthetic data. Part 1 compares four clipping rules on activations with rare outliers. Part 2 builds a layer with three fixed outlier channels and tries five W8A8 schemes. Part 3 compares round-to-nearest with simplified AWQ-like and GPTQ-like methods for 4- and 3-bit weights.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(1)
+
+
+def fake_quant(x, clip, bits):
+    """Symmetric quantize-dequantize with clipping threshold `clip` (scalar or broadcastable)."""
+    qmax = 2 ** (bits - 1) - 1
+    s = clip / qmax
+    return np.clip(np.round(x / s), -qmax, qmax) * s
+
+
+def rel(a, b):
+    return np.linalg.norm(a - b) / np.linalg.norm(b)
+
+
+# 1. Calibration: pick a clipping range from a small calibration set, test on new data.
+def activations(n, seed):
+    r = np.random.default_rng(seed)
+    x = r.normal(0, 1, size=(n, 64))
+    mask = r.random(x.shape) < 0.0002
+    x[mask] = r.choice([-1, 1], size=mask.sum()) * r.uniform(10, 20, size=mask.sum())
+    return x
+
+
+calib, test = activations(512, 10), activations(4096, 11)
+print(f"calibration absmax {np.abs(calib).max():.2f}, test absmax {np.abs(test).max():.2f}")
+
+
+def mse_clip(x, bits):
+    cands = np.abs(x).max() * np.linspace(0.02, 1.0, 99)
+    errs = [np.mean((fake_quant(x, c, bits) - x) ** 2) for c in cands]
+    return cands[int(np.argmin(errs))]
+
+
+print("bits  method          clip    test_err%  inlier_err%  outlier_err%")
+inl = np.abs(test) < 8
+for bits in (8, 4):
+    clips = {
+        "min-max": np.abs(calib).max(),
+        "percentile 99.9": np.percentile(np.abs(calib), 99.9),
+        "percentile 99.99": np.percentile(np.abs(calib), 99.99),
+        "MSE search": mse_clip(calib, bits),
+    }
+    for name, c in clips.items():
+        tq = fake_quant(test, c, bits)
+        print(f"{bits:>4}  {name:<16} {c:6.2f}  {100 * rel(tq, test):9.2f}  "
+              f"{100 * rel(tq[inl], test[inl]):10.2f}  {100 * rel(tq[~inl], test[~inl]):11.2f}")
+
+# 2. W8A8 for a linear layer whose input has a few fixed outlier channels (as in large transformers).
+T, Ci, Co = 256, 256, 256
+X = rng.normal(0, 1, size=(T, Ci))
+hot = np.array([3, 41, 177])
+X[:, hot] = np.array([90.0, -80.0, 100.0]) + 5 * rng.normal(size=(T, 3))
+W = rng.normal(0, 0.05, size=(Ci, Co))
+Y = X @ W
+Xc = X
+m = np.abs(X).max(axis=0)
+typical = np.median(np.delete(m, hot))
+print(f"outlier channel maxima {m[hot].round(1)}, typical channel max {typical:.2f}")
+print(f"effective int8 levels for a typical channel under one per-tensor scale: {256 * typical / m.max():.1f}")
+
+per_tensor = fake_quant(X, np.abs(Xc).max(), 8) @ fake_quant(W, np.abs(W).max(), 8)
+per_token = fake_quant(X, np.abs(X).max(axis=1, keepdims=True), 8) @ fake_quant(W, np.abs(W).max(axis=0, keepdims=True), 8)
+per_channel_act = fake_quant(X, np.abs(Xc).max(axis=0), 8) @ fake_quant(W, np.abs(W).max(), 8)
+
+alpha = 0.5
+s = np.abs(Xc).max(axis=0) ** alpha / np.abs(W).max(axis=1) ** (1 - alpha)
+Xs, Ws = X / s, W * s[:, None]
+smooth = fake_quant(Xs, np.abs(Xc / s).max(), 8) @ fake_quant(Ws, np.abs(Ws).max(), 8)
+
+outl = np.abs(Xc).max(axis=0) >= 6.0
+Xr, Wr = X[:, ~outl], W[~outl]
+decomp = X[:, outl] @ W[outl] + fake_quant(Xr, np.abs(Xr).max(axis=1, keepdims=True), 8) @ fake_quant(Wr, np.abs(Wr).max(axis=0, keepdims=True), 8)
+
+print(f"columns kept in float by the |x|>=6 rule: {int(outl.sum())} of {Ci}")
+for name, Yq in (("per-tensor W8A8 (static)", per_tensor), ("per-token act + per-channel weight", per_token),
+                 ("per-channel act (not GEMM-friendly)", per_channel_act),
+                 ("SmoothQuant-style scaling, alpha=0.5", smooth), ("outlier columns in float + int8 rest", decomp)):
+    print(f"{name:<38} output err {100 * rel(Yq, Y):6.2f}%")
+
+# 3. Weight-only 3/4-bit: round-to-nearest vs activation-aware scaling vs GPTQ-style error feedback.
+d_out, d_in, g = 64, 128, 32
+Wl = rng.normal(0, 1, size=(d_out, d_in))
+chan = np.ones(d_in)
+chan[rng.choice(d_in, 4, replace=False)] = 8.0
+mixes = {32: rng.normal(0, 1, size=(32, d_in)) / np.sqrt(32), 128: rng.normal(0, 1, size=(128, d_in)) / np.sqrt(128)}
+
+
+def inputs(n, seed, rank, noise):
+    """Inputs = rank-limited mixture + noise, with 4 input channels 8x larger than the rest."""
+    r = np.random.default_rng(seed)
+    return (r.normal(0, 1, size=(n, rank)) @ mixes[rank] + noise * r.normal(0, 1, size=(n, d_in))) * chan
+
+
+def qgroup(wg, v, bits):
+    """Round v onto the per-row asymmetric min-max grid of the weight group wg."""
+    qmax = 2 ** bits - 1
+    lo, hi = wg.min(axis=1, keepdims=True), wg.max(axis=1, keepdims=True)
+    sc = (hi - lo) / qmax
+    zp = np.round(-lo / sc)
+    return (np.clip(np.round(v / sc) + zp, 0, qmax) - zp) * sc
+
+
+def rtn(w, bits):
+    return np.hstack([qgroup(w[:, k:k + g], w[:, k:k + g], bits) for k in range(0, w.shape[1], g)])
+
+
+def awq_like(w, bits, xcal):
+    sx = np.abs(xcal).mean(axis=0)
+    best = None
+    for a in np.linspace(0, 1, 21):
+        sc = sx ** a
+        sc = sc / np.sqrt(sc.max() * sc.min())
+        wq = rtn(w * sc, bits) / sc
+        err = np.linalg.norm(xcal @ (wq - w).T)
+        if best is None or err < best[0]:
+            best = (err, a, wq)
+    return best[2], best[1]
+
+
+def gptq_like(w, bits, xcal):
+    H = 2 * xcal.T @ xcal
+    H += 0.01 * np.mean(np.diag(H)) * np.eye(d_in)
+    U = np.linalg.cholesky(np.linalg.inv(H)).T
+    w = w.copy()
+    Q = np.zeros_like(w)
+    for j in range(d_in):
+        if j % g == 0:
+            wg = w[:, j:j + g].copy()
+        Q[:, j] = qgroup(wg, w[:, [j]], bits)[:, 0]
+        err = (w[:, j] - Q[:, j]) / U[j, j]
+        w[:, j + 1:] -= np.outer(err, U[j, j + 1:])
+    return Q
+
+
+print("inputs                 bits  RTN err%  AWQ-like err% (alpha)  GPTQ-like err%")
+for label, rank, noise in (("correlated (rank 32)", 32, 0.2), ("weakly correlated", 128, 0.5)):
+    Xcal, Xtest = inputs(1024, 20, rank, noise), inputs(4096, 21, rank, noise)
+    Yt = Xtest @ Wl.T
+    for bits in (4, 3):
+        e_rtn = rel(Xtest @ rtn(Wl, bits).T, Yt)
+        wa, a_best = awq_like(Wl, bits, Xcal)
+        e_awq = rel(Xtest @ wa.T, Yt)
+        e_gptq = rel(Xtest @ gptq_like(Wl, bits, Xcal).T, Yt)
+        print(f"{label:<22} {bits:>4}  {100 * e_rtn:8.2f}  {100 * e_awq:8.2f} ({a_best:.2f})        {100 * e_gptq:8.2f}")
+```
+
+The program prints the numbers discussed below.
+
+<strong>Calibration at 8 bits.</strong> The calibration set's largest value is 19.86. Min-max uses it and gives 4.44% test error; MSE search picks 18.67 and gives 4.20%; the 99.99th percentile gives 3.99%. The methods are close, as in Nagel and colleagues' Table 1. The 99.9th percentile clips at 3.43, which cuts off the outliers: error on them reaches 77.75%, and total error rises to 14.97%.
+
+<strong>Calibration at 4 bits.</strong> Now there are only 7 positive levels. Min-max gives 76.21% error, because almost every normal value rounds to zero. MSE search shrinks the clip to 2.98 and reaches 19.73%; the 99.9th percentile gives 20.43%. Both sacrifice the outliers (about 80% error on them) to save everything else. The best rule depends on the bit width.
+
+<strong>Outlier channels.</strong> Three of 256 input channels sit near 90, −80 and 100, so one per-tensor scale leaves a typical channel only about 6.8 levels. Per-token scales barely beat per-tensor ones, as SmoothQuant reports for real models. Per-channel activation scales and SmoothQuant-style smoothing both cut the error by almost two thirds. Keeping the 3 outlier columns in float, as LLM.int8() does, cuts it by a factor of about 28. The outlier channels dominate the output, so all errors look small; compare them by ratio. Every range in this part is measured on the same batch it is applied to, so calibration mismatch is excluded here; part 1 shows that effect.
+
+<strong>Weight-only, correlated inputs.</strong> Here the inputs are a rank-32 mixture plus small noise, so input channels move together. The GPTQ-like error feedback cuts round-to-nearest's output error by about 60% at both 4 and 3 bits. The AWQ-like scaling cuts it by about a fifth.
+
+<strong>Weight-only, weakly correlated inputs.</strong> The GPTQ-like gain mostly disappears: 6.90% against 7.78% at 4 bits, 14.88% against 16.80% at 3 bits. So the size of its gain in this toy depends on the input correlation chosen. Compensation works by shifting error onto weights whose inputs move together with the quantized one; with little correlation there is little to exploit. The AWQ-like scaling still helps (6.10%), because four input channels are 8 times larger than the rest.
+
+The AWQ-like and GPTQ-like functions are simplified teaching versions, not the published methods. The AWQ-like one searches only the activation term $s_X^{\alpha}$, with no weight term and no clipping search. The GPTQ-like one skips the lazy block updates, which change speed rather than results, and runs on one small synthetic layer. Their numbers show mechanisms on one synthetic layer and say nothing about perplexity on real models.
+
+<h2 id="limitations">Where PTQ falls short</h2>
+
+This section lists the main limits: low bit widths, outliers that carry meaning, hardware and kernel support, calibration data, and how results are measured.
+
+<strong>Low bit widths are hard.</strong> Nagel and colleagues find PTQ usually enough for 8 bits, while lower widths often need quantization-aware training. [Abstract][nagel] Weight-only methods reach 3–4 bits on large models, but activations stay in 16 bits there. [§1][gptq]
+
+<strong>Clipping can remove signal.</strong> In a vision network, clipping a few outliers may be harmless or even help. In a large language model, the outlier features carry information: zeroing them wrecks perplexity. [§1][int8] Range rules must be judged on held-out outputs, not on how small the step becomes.
+
+<strong>Speed needs kernels and hardware.</strong> LLM.int8() is slower than 16-bit for smaller models. [§3.4][int8] GPTQ's speedups come from moving fewer bytes, not faster multiplication. [§1][gptq] Per-channel activation scales are accurate but do not fit INT8 matrix-multiplication kernels. [§3][smooth] Whether a method saves time depends on the target device.
+
+<strong>Calibration data matters.</strong> Ranges and reconstructions are fitted to a small sample. If deployment inputs differ, static ranges may clip or waste levels. AWQ's authors argue that reconstruction methods can overfit the calibration set. [§1][awq] That is their claim, and it should be tested on the target domain.
+
+<strong>Results are model-specific.</strong> Nagel and colleagues' figures are for vision models and BERT-base. [§3.6][nagel] The LLM results are for the model families in each paper. In Dettmers and colleagues' tests, plain 8-bit absmax quantization is about 1.3 perplexity worse than float at 6.7 billion parameters, but more than 6 worse at 13 billion. [Table 1][int8] A small-model result does not transfer automatically.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover calibration data, a SmoothQuant hand calculation, a counterexample about clipping, a deployment choice and judging evidence across scales.
+
+1. Why does PTQ need calibration data for activations but not for weights?
+   <strong>Answer:</strong> Weights are fixed numbers in the checkpoint, so their range is known exactly. Activations depend on the input, so their range must be measured on representative inputs, or estimated, for example from batch-norm parameters (Nagel §3.1).
+2. Under one 8-bit per-tensor scale, a tensor's maximum is 100 and a normal channel's maximum is 3. How many levels does that channel get? Now apply SmoothQuant with $\alpha=0.5$. The normal channel has weight maximum 0.1; the outlier channel has activation maximum 100 and weight maximum 0.1. Find both smoothing factors and the new activation maxima.
+   <strong>Answer:</strong> Levels: $256\times3/100=7.68$. Factors: $s_{\text{normal}}=\sqrt{3}/\sqrt{0.1}\approx5.477$ and $s_{\text{outlier}}=\sqrt{100}/\sqrt{0.1}\approx31.62$. New activation maxima: $3/5.477\approx0.548$ and $100/31.62\approx3.162$. The ratio between channels falls from 33.3 to about 5.77. The weight maxima become 0.548 and 3.162 as well: with $\alpha=0.5$ both equal $\sqrt{\max\lvert X_j\rvert\max\lvert W_j\rvert}$.
+3. A colleague always clips activations at the 99.9th percentile because it "beats min-max". When is this wrong?
+   <strong>Answer:</strong> When the outliers carry signal or the bit width is high. In the example at 8 bits, the 99.9th percentile clips at 3.43. Total error rises to 14.97%, against 4.44% for min-max, because the outliers are destroyed (77.75% error on them). In large language models, zeroing outlier features degrades perplexity by 600–1000% (Dettmers §1). Clipping is a trade-off to test on held-out outputs.
+4. You serve a large language model at batch size 1, memory is the limit, and the hardware has fast INT8 matrix multiplication but no kernel for 4-bit weights. Which approach fits?
+   <strong>Answer:</strong> W8A8 with SmoothQuant. It uses the INT8 kernels and halves memory against 16-bit. 4-bit weight-only methods such as GPTQ or AWQ save more memory. But they need a kernel that dequantizes weights on the fly; without one the savings do not turn into speed. Either way, measure accuracy on held-out tasks.
+5. A paper reports "no degradation" for 8-bit inference, measured only on one model below one billion parameters. Is this evidence that the method works at 175 billion?
+   <strong>Answer:</strong> No. Dettmers and colleagues show that systematic outliers emerge around 6.7 billion parameters. Plain 8-bit methods degrade much more above that size. Vector-wise absmax quantization, for example, gives C4 perplexity 14.13 against 13.30 for float at 6.7 billion, but 16.48 against 12.45 at 13 billion (Table 1).
+
+<h2 id="research">History and further reading</h2>
+
+This section places the methods in time and points to related articles.
+
+Early PTQ research centred on vision models, quantizing one layer or a small block at a time. [§2][gptq] By 2021, Nagel and colleagues could give a standard pipeline with equalization, bias correction and AdaRound that kept 8-bit vision models within 0.7% of float. [§3.5, §3.6][nagel]
+
+Large language models changed the problem within about a year. LLM.int8() appeared in August 2022 and showed that systematic outliers break 8-bit quantization from about 6.7 billion parameters. [§1][int8] GPTQ followed in October 2022 with 3–4-bit weights through second-order error compensation. [Abstract][gptq] SmoothQuant came in November 2022 with W8A8 through smoothing. [Abstract][smooth] AWQ, in June 2023, protected salient weights by activation-aware scaling. [Abstract][awq]
+
+Next steps: the sibling article `quantization` explains the quantizer, granularity and integer-only arithmetic. [QLoRA](/en/wiki/qlora/) fine-tunes adapters on top of a 4-bit quantized model. [GPU memory](/en/wiki/gpu-memory/) and [memory bandwidth](/en/wiki/memory-bandwidth/) explain why smaller weights speed up decoding, and [model serving](/en/wiki/model-serving/) covers deployment. [The Hessian](/en/wiki/hessian/) is the second-order object behind GPTQ. Later articles will cover `quantization-aware-training` and `inference-latency`.
+
+[nagel]: https://arxiv.org/pdf/2106.08295v1
+[gholami]: https://arxiv.org/pdf/2103.13630v3
+[int8]: https://arxiv.org/pdf/2208.07339v2
+[smooth]: https://arxiv.org/pdf/2211.10438v1
+[gptq]: https://arxiv.org/pdf/2210.17323v2
+[awq]: https://arxiv.org/pdf/2306.00978v1

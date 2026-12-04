@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "post-training-quantization": ["quantization", "matrix-multiplication", "transformer"],
+  "quantization": ["floating-point", "matrix-multiplication"],
   "dynamic-batching": ["kv-cache", "memory-bandwidth"],
   "batch-inference": ["gpu-memory", "data-pipelines"],
   "model-serving": ["ml-lifecycle", "model-registry"],
@@ -910,6 +912,25 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["post-training-quantization", "quantization-aware-training"],
+  ["post-training-quantization", "qlora"],
+  ["post-training-quantization", "gpu-memory"],
+  ["post-training-quantization", "memory-bandwidth"],
+  ["post-training-quantization", "model-serving"],
+  ["post-training-quantization", "hessian"],
+  ["post-training-quantization", "batch-normalization"],
+  ["post-training-quantization", "kv-cache"],
+  ["post-training-quantization", "inference-latency"],
+  ["quantization", "post-training-quantization"],
+  ["quantization", "quantization-aware-training"],
+  ["quantization", "mixed-precision"],
+  ["quantization", "floating-point"],
+  ["quantization", "gpu-memory"],
+  ["quantization", "qlora"],
+  ["quantization", "product-quantization"],
+  ["quantization", "pruning"],
+  ["quantization", "knowledge-distillation"],
+  ["quantization", "model-serving"],
   ["dynamic-batching", "continuous-batching"],
   ["dynamic-batching", "inference-latency"],
   ["dynamic-batching", "kv-cache"],

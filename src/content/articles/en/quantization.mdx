@@ -1,0 +1,278 @@
+---
+{"topic": "quantization", "locale": "en", "title": "Quantization: running neural networks on small integers", "description": "Quantization stores a network's weights and activations as 8-bit or smaller integers plus a few scale factors. Learn the uniform affine quantizer with scale and zero-point, clipping versus rounding error, symmetric versus asymmetric grids, per-tensor, per-channel and per-group scales, and how a matrix multiplication runs in integer arithmetic only. See what it saves in memory, bandwidth and energy, and what it costs.", "kind": "concept", "level": "intermediate", "sources": ["jacob-integer-only-inference-2018-scoped-018", "nagel-quantization-white-paper-2021-scoped-018", "gholami-quantization-survey-2021-scoped-018", "dettmers-llm-int8-2022-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied to this topic (gemini-edits-018.json is empty); I did the D012 readability pass on the opening section and the first paragraphs of the other sections myself in both languages, then checked the edited text. Research and prose were done by the same writer subagent, so I checked facts.md claims against the sources directly. I reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads pinned to 1) and diffed it against example.stdout.txt (identical); both python blocks are byte-identical to example.py, the four display equations are identical across languages, and every quoted number matches the output. By hand I re-derived the zero-point expansion of the integer matrix product (N Z1 Z2 minus Z1 times the column sums minus Z2 times the row sums plus the core sum, matching the code and Jacob et al. Eq. 7), the fixed-point multiplier (0.505171 / 256 = 0.0019733; 0.505171 x 2^31 is about 1.0848e9, consistent with the printed int32 1084846845, which is at least 2^30), the 7B storage table (7e9 x 32, 16, 8, 4 and 4.125 bits / 8 = 28.00, 14.00, 7.00, 3.50 and 3.61 GB), exercise 2 (s = 4/255 = 0.015686, 1/s = 63.75 so z = 64, 1.3/s = 82.875 so code 147, reconstruction 83s = 1.30196, grid about -1.004 to 2.996) and exercise 5 (4 + 16/64 = 4.25 bits, 13e9 x 4.25 / 8 = 6.91 GB, 26 GB in fp16). I downloaded and extracted the four PDFs and re-read the cited parts: Jacob et al. arXiv 1712.05877v1 §2.1 with footnotes 1-2 (TensorFlow Lite, gemmlowp, no lookup tables because of SIMD), §2.2 (M in (0,1), M0 in [0.5,1), int32 nearest to 2^31 M0, at least 30 bits), §2.3 (2N^2 additions, 2N^3 core), §2.4 (int32 bias with scale S1S2 and zero-point 0, saturating cast, clamps), the §3 failure modes (more than 100x channel ranges, outlier weights), §3.1 ([-127,127]) and Table 4.1 (ResNet-50 76.4% to 74.9%, within 2%); Nagel et al. arXiv 2106.08295v1 §1 (4x storage, 16x matmul cost, stated as the authors' figure), §2.1, §2.2 to §2.2.3 (grid limits, rounding error within half a step, groups unsupported by most accelerators), §2.3.2-§2.3.3 (sigmoid and Swish, element-wise addition, concatenation, simulation mismatch) and §2.4 to §2.4.2 (data-dependent term like an extra channel, per-channel weights not supported by all hardware); Gholami et al. arXiv 2103.13630v3 abstract (16x potential, 4x-8x in practice), §III-B to §III-F and §IV-A (30x energy and 116x area for INT8 versus FP32 addition, quoted from Horowitz at 45 nm; fake quantization useful when bandwidth-bound); Dettmers et al. arXiv 2208.07339v2 abstract and §1. Zh and en were compared section by section. Not checked: the gemmlowp documentation and Horowitz's paper themselves, Jacob et al. §4.2 latency results, and anything about real int8 kernel speed, which the example does not measure.", "reviewRecord": "quantization"}
+---
+<h2 id="intuition">Fewer bits per number</h2>
+
+Quantization means storing a neural network's numbers with fewer bits. Instead of a 32-bit or 16-bit floating-point value, each weight becomes a small integer, often 8 bits, plus a shared scale factor that says how big one integer step is. A model quantized from 32 to 8 bits needs a quarter of the memory, and the chip can use cheaper integer arithmetic. [§1][nagel]
+
+Think of a ruler. A fine ruler has many marks; a coarse ruler has few. Quantization swaps the fine ruler for a coarse one and reads every number off the nearest mark. Each reading is now slightly off, but the reading takes far less space to write down.
+
+The idea pays off because neural networks tolerate this kind of small, spread-out error well. Most trained networks lose little accuracy at 8 bits. Going lower, to 4 or 3 bits, takes more care. [Abstract][nagel]
+
+Here is the scale of the saving. A 7-billion-parameter model takes 28 GB in 32-bit floats, 14 GB in 16-bit floats, 7 GB in 8-bit integers and 3.5 GB in 4-bit integers.
+
+This article explains how a number is mapped to an integer and back. It shows which choices decide how much error that costs, and how a whole matrix multiplication can run on integers alone. How to quantize a model that is already trained, and the special trouble with large language models, is the subject of the sibling article `post-training-quantization`.
+
+<h2 id="theory">Scale, zero-point and grid</h2>
+
+This section builds the standard quantizer step by step, then shows how the choice of grid, symmetry and granularity changes the error, and finally how integer-only inference works.
+
+### The uniform affine quantizer
+
+Jacob and colleagues at Google asked for one property above all: every operation must be doable with integer arithmetic. That forces an affine map between integers $q$ and real numbers $r$, of the form $r = S(q - Z)$. [§2.1][jacob]
+
+$S$ is the scale, a positive real number. $Z$ is the zero-point, an integer of the same type as $q$. The zero-point is the integer that stands for real zero. Real zero must be represented exactly, because networks pad arrays with zeros and ReLU outputs many exact zeros. [§2.1][jacob]
+
+Nagel and colleagues at Qualcomm write the same quantizer with a bit width $b$. To quantize, divide by the scale, round, add the zero-point and clamp to the integer range. To dequantize, undo the shift and the scale. [§2.2][nagel]
+
+$$\hat{x}=s\,(x_{\text{int}}-z),\qquad x_{\text{int}}=\operatorname{clamp}\!\left(\left\lfloor \tfrac{x}{s}\right\rceil+z;\,0,\,2^{b}-1\right)$$
+
+In words: $x$ is the real value, $s$ the step size, $z$ the zero-point, $b$ the number of bits, and $\lfloor\cdot\rceil$ rounds to the nearest integer. The integer $x_{\text{int}}$ is what gets stored; $\hat{x}$ is the value the network actually computes with.
+
+The grid has $2^b$ evenly spaced points. This is why it is called uniform quantization. The points run from $-sz$ to $s(2^b-1-z)$. [§2.2][nagel]
+
+How is the scale chosen? Pick a clipping range $[\alpha,\beta]$ and divide it evenly. [§III-B][gholami]
+
+$$s=\frac{\beta-\alpha}{2^{b}-1}$$
+
+In words: the range is cut into $2^b-1$ equal steps. With 8 bits there are 255 steps; with 4 bits only 15. Choosing $[\alpha,\beta]$ is called calibration. The simplest choice uses the tensor's minimum and maximum. [§III-B][gholami]
+
+### Two kinds of error
+
+A value inside the range is off by at most half a step after rounding. This is rounding error, and it lies between $-s/2$ and $s/2$. A value outside the range is clamped to the nearest end. This is clipping error, and it can be large. [§2.2][nagel]
+
+The two pull in opposite directions. Widening the range removes clipping but makes every step bigger, so rounding error grows. Narrowing the range does the reverse. Every method for setting ranges is a way of trading one against the other. [§2.2][nagel] The sibling article `post-training-quantization` compares those methods.
+
+### Symmetric and asymmetric grids
+
+The general quantizer above is asymmetric: the zero-point can sit anywhere on the grid. A symmetric quantizer fixes $z=0$. That makes the arithmetic simpler, because no zero-point offset has to be handled during accumulation. [§2.2.1][nagel]
+
+The price is a less flexible grid. A signed symmetric grid suits data roughly centred on zero, such as most weights. An unsigned symmetric grid suits one-sided data, such as ReLU outputs. [§2.2.1][nagel] For lopsided data, an asymmetric range fits more tightly. [§III-C][gholami]
+
+In 8 bits, a symmetric grid can use the "full" range $[-128,127]$ or the "restricted" range $[-127,127]$. [§III-C][gholami] Jacob and colleagues keep int8 weights in $[-127,127]$ to allow a faster implementation. [§3.1][jacob]
+
+Why not make everything asymmetric? When asymmetric weights multiply asymmetric activations, one of the expanded terms depends on the input data. It must be recomputed for every input and costs about as much as an extra channel. So a common choice is asymmetric activations with symmetric weights. [§2.4.1][nagel]
+
+### Granularity: who shares a scale
+
+The next choice is how many numbers share one scale. Per-tensor quantization uses one scale for a whole weight matrix or activation tensor. It is the most common, because every accumulator in the matrix multiplication then uses the same combined scale. [§2.2.3][nagel]
+
+Per-channel quantization gives each output channel of a weight matrix its own scale. This helps when channels have very different ranges. [§2.4.2][nagel] With one shared scale, a channel with a narrow range loses resolution to a wide channel in the same layer. [§III-E][gholami]
+
+Jacob and colleagues describe exactly this failure. In some small models, the weight ranges of different output channels differ by more than 100 times. One shared scale then gives the narrow channels much larger relative error. A single outlier weight can do the same to all the others. [§3][jacob]
+
+Per-channel weight scales are cheap in hardware. Each output channel's scale can be applied after its sum is finished, so the accumulators need no rescaling. Per-channel scales for activations are much harder: they would vary inside the sum, so they cannot be factored out. [§2.4.2][nagel]
+
+Groups go one step finer. A group is a block of consecutive weights, for example 32 or 128, that shares a scale. Finer groups generally improve accuracy but add overhead, and in 2021 most fixed-point accelerators did not support them. [§2.2.3][nagel] Groupwise quantization has been used for transformer models. [§III-E][gholami]
+
+Each extra scale also costs storage. One 16-bit scale per 128 four-bit weights adds $16/128=0.125$ bits per weight, so the true cost is 4.125 bits.
+
+### Matrix multiplication on integers only
+
+Now the payoff: computing a layer without floating-point arithmetic. Take a product of two quantized matrices, $r_3 = r_1 r_2$, each with its own scale and zero-point. Substituting $r=S(q-Z)$ and solving for the output codes gives the following. [§2.2][jacob]
+
+$$q_3=Z_3+M\sum_{j}\left(q_1^{(j)}-Z_1\right)\left(q_2^{(j)}-Z_2\right),\qquad M=\frac{S_1S_2}{S_3}$$
+
+In words: the output code is the output zero-point plus a rescaled integer sum. Everything inside the sum is an integer. The only non-integer is $M$, which depends only on the three scales and can be computed before inference. [§2.2][jacob]
+
+Jacob and colleagues found $M$ always between 0 and 1 in practice. They write it as a power of two times a number between one half and one. [§2.2][jacob]
+
+$$M=2^{-n}M_0,\qquad M_0\in[0.5,1)$$
+
+In words: $M_0$ is stored as a 32-bit integer, the one nearest to $2^{31}M_0$, which keeps at least 30 bits of relative accuracy. Multiplying by $2^{-n}$ is a bit shift with correct rounding. So the rescale is one integer multiply and one shift. [§2.2][jacob]
+
+The zero-points look expensive, but they are not. Expanding the product leaves one core sum of plain integer products, $\sum_j q_1^{(j)}q_2^{(j)}$, plus row and column sums. The core sum costs about $2N^3$ operations for $N\times N$ matrices; the extra sums cost only $2N^2$ additions. [§2.3][jacob]
+
+The core sum multiplies 8-bit integers and adds the results into a 32-bit accumulator. The accumulator must be wider than the inputs, or sums of many products would overflow. [§2.3][jacob] [§2.1][nagel]
+
+The bias is stored as a 32-bit integer with scale $S_1S_2$ and zero-point 0, so it can be added straight into the accumulator. It gets the higher precision for a reason. Every bias entry is added to many outputs, so an error in it acts as a systematic offset. [§2.4][jacob]
+
+Finally, the accumulator is rescaled by $M$, cast to 8 bits with saturation, and clamped for the activation function. ReLU-type clamps are free at this point. [§2.4][jacob] The 8-bit result is written to memory as the next layer's input; this step is called requantization. [§2.1][nagel]
+
+Batch normalization disappears in this pipeline. Its scale and shift are folded into the previous layer's weights and bias before quantization. [§3.2][jacob] (See [batch normalization](/en/wiki/batch-normalization/).)
+
+### Simulated versus integer-only
+
+Not every quantized model runs on integers. In simulated, or "fake", quantization the parameters are stored in low precision, but they are dequantized and the arithmetic runs in floating point. In integer-only quantization every operation uses integer arithmetic. [§IV-A][gholami]
+
+Simulation is useful for testing quantization choices on ordinary training hardware. [§2.3][nagel] It still saves memory traffic, which matters when a workload is limited by bandwidth rather than arithmetic. [§IV-A][gholami]
+
+### Static and dynamic ranges
+
+Weights do not change at inference, so their ranges can be fixed in advance. Activations change with every input. Their ranges are either measured at run time for each input, called dynamic quantization, or fixed in advance from sample inputs, called static quantization. [§III-D][gholami]
+
+Dynamic ranges are more accurate but cost extra work on every input. Static ranges add no run-time cost, which is why practitioners use them most often. [§III-D][gholami]
+
+### What quantization saves
+
+Nagel and colleagues summarize the gain. Going from 32 to 8 bits cuts storage by 4 times, and they state that the cost of a matrix multiplication falls quadratically, by 16 times. [§1][nagel]
+
+The reason is energy and chip area. Multiply-accumulate operations and data movement use most of the energy in inference. Integer arithmetic gets cheaper roughly linearly to quadratically as bits shrink, and integer addition is cheaper than floating-point addition. [§2.1][nagel]
+
+Gholami and colleagues quote circuit figures by Horowitz (2014) for a 45 nm process. By those figures, an 8-bit integer addition uses 30 times less energy and 116 times less area than a 32-bit floating-point addition. [§IV-A][gholami] They also note that 4-bit or lower integers could in principle cut memory and latency by a factor of 16, with 4 to 8 times often realized in practice. [Abstract][gholami]
+
+Memory traffic matters as much as arithmetic. When a computation spends its time waiting for data, fewer bytes per weight means less waiting. See [memory bandwidth](/en/wiki/memory-bandwidth/) and [GPU memory](/en/wiki/gpu-memory/).
+
+<h2 id="implementation">Quantize, multiply, compare</h2>
+
+The program below uses only numpy and synthetic data. It quantizes a weight matrix at 8, 4 and 3 bits with three granularities and compares symmetric and asymmetric grids on activations. It then runs an integer-only matrix multiplication in Jacob and colleagues' style and adds up storage for a 7-billion-parameter model.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+
+
+def quant_sym(x, bits, axis=None):
+    """Symmetric signed quantizer: x ~ s * q with q in [-(2^(b-1)-1), 2^(b-1)-1]."""
+    qmax = 2 ** (bits - 1) - 1
+    amax = np.max(np.abs(x), axis=axis, keepdims=axis is not None)
+    s = amax / qmax
+    q = np.clip(np.round(x / s), -qmax, qmax)
+    return q, s
+
+
+def quant_asym(x, bits):
+    """Asymmetric (affine) quantizer: x ~ s * (q - z) with q in [0, 2^b - 1]."""
+    qmax = 2 ** bits - 1
+    lo, hi = min(x.min(), 0.0), max(x.max(), 0.0)
+    s = (hi - lo) / qmax
+    z = int(np.round(-lo / s))
+    q = np.clip(np.round(x / s) + z, 0, qmax)
+    return q, s, z
+
+
+def rel(a, b):
+    return np.linalg.norm(a - b) / np.linalg.norm(b)
+
+
+# 1. A weight matrix whose rows (output channels) have very different ranges.
+out_dim, in_dim = 64, 128
+row_scale = 10 ** rng.uniform(-1, 1, size=(out_dim, 1))
+W = rng.normal(0, 0.02, size=(out_dim, in_dim)) * row_scale
+X = rng.normal(0, 1, size=(256, in_dim))
+Y = X @ W.T
+ranges = np.max(np.abs(W), axis=1)
+print(f"largest/smallest row range: {ranges.max() / ranges.min():.0f}x")
+
+print("bits  granularity  weight_err%  output_err%")
+for bits in (8, 4, 3):
+    q, s = quant_sym(W, bits)
+    Wt = q * s
+    q, s = quant_sym(W, bits, axis=1)
+    Wc = q * s
+    Wg3 = W.reshape(out_dim, in_dim // 32, 32)
+    q, s = quant_sym(Wg3, bits, axis=2)
+    Wg = (q * s).reshape(out_dim, in_dim)
+    for name, Wq in (("per-tensor", Wt), ("per-channel", Wc), ("per-group32", Wg)):
+        print(f"{bits:>4}  {name:<11}  {100 * rel(Wq, W):10.2f}  {100 * rel(X @ Wq.T, Y):10.2f}")
+
+# 2. Symmetric vs asymmetric for GELU-like outputs (small negative part, long positive tail).
+g = rng.normal(0, 1, size=10000)
+a = g / (1 + np.exp(-1.702 * g))
+print(f"GELU-like range: [{a.min():.3f}, {a.max():.3f}]")
+for bits in (8, 4):
+    q, s = quant_sym(a, bits)
+    e_sym = rel(q * s, a)
+    q, s, z = quant_asym(a, bits)
+    e_asym = rel(s * (q - z), a)
+    print(f"GELU-like {bits}-bit: symmetric err {100 * e_sym:.2f}%, asymmetric err {100 * e_asym:.2f}% (z={z})")
+
+# 3. Integer-only matrix multiplication (uint8 weights and activations, int32 accumulator).
+N = 64
+r1 = rng.normal(0.1, 0.5, size=(16, N))
+r2 = np.maximum(rng.normal(0.3, 1.0, size=(N, 8)), 0)
+q1, S1, Z1 = quant_asym(r1, 8)
+q2, S2, Z2 = quant_asym(r2, 8)
+q1, q2 = q1.astype(np.int64), q2.astype(np.int64)
+direct = (q1 - Z1) @ (q2 - Z2)
+a2 = q2.sum(axis=0)
+a1 = q1.sum(axis=1, keepdims=True)
+acc = N * Z1 * Z2 - Z1 * a2 - Z2 * a1 + q1 @ q2
+print("int32 accumulator equals zero-point expansion:", bool(np.array_equal(acc, direct)))
+print(f"largest |accumulator|: {np.abs(acc).max()} (int32 limit {2**31 - 1})")
+deq = (S1 * (q1 - Z1)) @ (S2 * (q2 - Z2))
+print(f"max |S1*S2*acc - dequantized product|: {np.abs(S1 * S2 * acc - deq).max():.1e}")
+r3 = r1 @ r2
+print(f"error of the integer product vs float product: {100 * rel(S1 * S2 * acc, r3):.2f}%")
+
+_, S3, Z3 = quant_asym(r3, 8)
+M = S1 * S2 / S3
+M0, e = np.frexp(M)
+n = -int(e)
+M0_int = int(np.round(M0 * 2**31))
+shift = 31 + n
+q3_int = Z3 + ((acc * M0_int + (1 << (shift - 1))) >> shift)
+q3_int = np.clip(q3_int, 0, 255)
+q3_float = np.clip(Z3 + np.round(M * acc), 0, 255)
+print(f"M = {M:.6f} = 2^-{n} * {M0:.6f}; M0 as int32 = {M0_int}")
+print(f"fixed-point vs float requantization: {int(np.sum(q3_int != q3_float))} of {q3_int.size} outputs differ, max diff {int(np.abs(q3_int - q3_float).max())}")
+print(f"final uint8 output error vs float product: {100 * rel(S3 * (q3_int - Z3), r3):.2f}%")
+
+# 4. Storage for a 7-billion-parameter model.
+P = 7e9
+for name, bits in (("fp32", 32), ("fp16", 16), ("int8", 8), ("int4", 4), ("int4 + fp16 scale per 128", 4 + 16 / 128)):
+    print(f"{name:<26} {bits:6.3f} bits/weight  {P * bits / 8 / 1e9:6.2f} GB")
+```
+
+The program prints the numbers discussed below.
+
+<strong>Granularity.</strong> The synthetic weight rows have ranges that differ by 93 times, close to the more-than-100-times spread Jacob and colleagues describe. At 8 bits, one per-tensor scale gives 1.59% weight error; per-channel scales cut it to 0.62%. At 4 bits the gap is 22.43% against 11.15%, and groups of 32 reach 9.35%. At 3 bits even groups leave 21.61% error. The layer's output error tracks the weight error closely here, because the inputs are random.
+
+<strong>Symmetry.</strong> The GELU-like activations run from −0.164 to 3.814, so a symmetric grid wastes nearly half its levels on negative values that barely occur. At 8 bits the asymmetric grid halves the error, 0.72% against 1.38%, with a zero-point of 10. At 4 bits it is 13.95% against 21.69%.
+
+<strong>Integer-only multiply.</strong> The zero-point expansion gives exactly the same int32 accumulator as the direct product. The largest accumulator is 90014, far below the int32 limit. Multiplying it by $S_1S_2$ matches the product of the dequantized matrices to $3.6\times10^{-15}$, which is float64 round-off. So the integer arithmetic adds no error of its own; the 0.63% gap to the true float product is all from quantizing the inputs.
+
+<strong>Fixed-point rescale.</strong> Here $M=0.001973=2^{-8}\times0.505171$, and $M_0$ becomes the integer 1084846845. Rescaling with one integer multiply and a rounding shift gives the same 128 output codes as rescaling in floating point. After the output is itself quantized to 8 bits, the error against the float product is 0.83%.
+
+<strong>Storage.</strong> Adding one fp16 scale per 128 weights raises a 7-billion-parameter int4 model from 3.50 GB to 3.61 GB (4.125 bits per weight). Real formats may also store zero-points and other metadata.
+
+These are relative errors on random matrices, not accuracy on a task. A trained network can be more or less sensitive, and the program measures no speed.
+
+<h2 id="limitations">What quantization costs</h2>
+
+This section lists the main limits: error that grows quickly below 8 bits, outliers, hardware support, and the gap between simulation and the real device.
+
+<strong>Error grows fast at low bit widths.</strong> Each bit removed halves the number of levels. In the example, per-channel weight error goes from 0.62% at 8 bits to 11.15% at 4 and 25.75% at 3. Nagel and colleagues report that post-training quantization is usually enough for 8 bits, while lower bit widths often need `quantization-aware-training`. [Abstract][nagel]
+
+<strong>Outliers stretch the grid.</strong> A min-max range is set by the extreme values. One large value widens every step for the whole tensor. Jacob and colleagues name outlier weights as a failure mode. [§3][jacob] Large language models make this acute. Dettmers and colleagues show that systematic outlier features appear in transformers from about 6.7 billion parameters and break plain 8-bit quantization that uses one scale per tensor. [§1, §3][int8]
+
+<strong>Hardware decides what is possible.</strong> Per-channel weight scales are increasingly common, but not all commercial hardware supports them, so the target device must be checked. [§2.4.2][nagel] Finer groups need support in the accelerator, and a single bit width across all layers is more widely supported than mixed bit widths. [§2.2.3, §2.4][nagel]
+
+<strong>Integer layers need matching ranges.</strong> Element-wise addition, as in residual connections, needs both inputs on the same grid, or an extra requantization step. Concatenation has the same problem. Some activation functions, such as sigmoid or Swish, need dedicated hardware support or extra quantization steps around them. [§2.3.2, §2.3.3][nagel]
+
+<strong>Simulation is not the device.</strong> A simulated model can behave differently from the real integer kernel if layers are modelled wrongly. Nagel and colleagues note this mismatch as a source of trouble. [§2.3.3][nagel]
+
+<strong>Uniform is not the only grid.</strong> Non-uniform quantizers space their levels unevenly to match bell-shaped distributions. [§III-F][gholami] They can fit a distribution better at the same bit width. [§III-F][gholami] Jacob and colleagues chose a uniform affine scheme partly to avoid lookup tables, which tend to run poorly on SIMD hardware. [§2.1][jacob] The 4-bit NormalFloat format of [QLoRA](/en/wiki/qlora/) is one such non-uniform design.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the zero-point, a hand calculation of one code, a granularity counterexample, a hardware-driven design choice and a storage estimate.
+
+1. Why must the zero-point be an integer?
+   <strong>Answer:</strong> So that real zero is one of the grid values exactly. Zero padding and exact zeros from ReLU then carry no quantization error (Jacob §2.1, Nagel §2.2).
+2. A tensor has range $[-1,3]$ and is quantized to 8 bits asymmetrically. Find $s$, $z$, the code for 1.3 and its reconstruction.
+   <strong>Answer:</strong> $s=4/255\approx0.015686$. $z=\operatorname{round}(1/0.015686)=\operatorname{round}(63.75)=64$. Code: $\operatorname{round}(1.3/0.015686)+64=\operatorname{round}(82.875)+64=147$. Reconstruction: $s(147-64)=83s\approx1.30196$, an error of about 0.002, inside $s/2\approx0.0078$. Because $z$ was rounded, the grid now covers about $[-1.004,2.996]$, so 3.0 itself is clipped by about 0.004.
+3. One row of a weight matrix is 100 times larger than the others, and you quantize to 4 bits with one per-tensor scale. What goes wrong, and what is the fix?
+   <strong>Answer:</strong> The step size follows the large row, so the small rows get only a few levels and many of their weights round to zero. Give each output channel its own scale. In the example this cuts the 4-bit weight error from 22.43% to 11.15%. Jacob and colleagues name this failure mode (§3).
+4. Your accelerator supports per-tensor activation scales and per-channel weight scales. Should activations be symmetric or asymmetric? And weights?
+   <strong>Answer:</strong> Asymmetric activations, because activations are often lopsided and the correction term is cheap when weights are symmetric. Symmetric per-channel weights, because asymmetric weights times asymmetric activations add a term that depends on the input (Nagel §2.4.1, §2.4.2).
+5. A 13-billion-parameter model is stored in int4 with one fp16 scale per 64 weights. How many bits per weight, and how many gigabytes?
+   <strong>Answer:</strong> $4+16/64=4.25$ bits. $13\times10^9\times4.25/8\approx6.91$ GB, against 26 GB in fp16.
+
+<h2 id="research">History and further reading</h2>
+
+This section places the main ideas in time and points to the next articles.
+
+Jacob and colleagues posted their integer-arithmetic-only scheme in December 2017. It is the scheme adopted in TensorFlow Lite, first described in the documentation of the gemmlowp library. [§2.1 footnotes][jacob] Their paper paired integer inference with training that simulates quantization. 8-bit ResNets on ImageNet stayed within 2% of float accuracy; ResNet-50, for example, went from 76.4% to 74.9%. [§4.1.1][jacob]
+
+In 2021 two broad reviews organized the field. Gholami and colleagues surveyed quantization methods for efficient inference. [Abstract][gholami] Nagel and colleagues wrote a practical white paper covering hardware background, post-training quantization and quantization-aware training. [§1][nagel]
+
+From 2022 on, large language models moved the focus. They need large amounts of memory for inference, and their activations contain systematic outliers. [Abstract, §1][int8] The sibling article `post-training-quantization` covers LLM.int8(), SmoothQuant, GPTQ and AWQ.
+
+Next steps: [floating point](/en/wiki/floating-point/) for how float formats round, and [mixed precision](/en/wiki/mixed-precision/) for 16-bit training. [GPU memory](/en/wiki/gpu-memory/) and [memory bandwidth](/en/wiki/memory-bandwidth/) explain where the savings land, and [matrix multiplication](/en/wiki/matrix-multiplication/) covers the core operation. [QLoRA](/en/wiki/qlora/) fine-tunes on top of a 4-bit quantized base. [Product quantization](/en/wiki/product-quantization/) uses the same word for compressing vectors in nearest-neighbour search, a different technique. Later articles will cover `post-training-quantization`, `quantization-aware-training`, `pruning` and `knowledge-distillation`.
+
+[jacob]: https://arxiv.org/pdf/1712.05877v1
+[nagel]: https://arxiv.org/pdf/2106.08295v1
+[gholami]: https://arxiv.org/pdf/2103.13630v3
+[int8]: https://arxiv.org/pdf/2208.07339v2

@@ -1,0 +1,279 @@
+---
+{"topic": "quantization", "locale": "zh", "title": "模型量化：用小整数运行神经网络", "description": "量化把网络的权重和激活值存成8位或更少位的整数，再加上少量缩放因子。本文介绍带缩放因子和零点的均匀仿射量化、裁剪误差与舍入误差、对称与非对称网格、逐张量、逐通道与分组缩放，以及矩阵乘法如何只用整数运算完成；并说明它在内存、带宽和能耗上省下什么，又付出什么代价。", "kind": "concept", "level": "intermediate", "sources": ["jacob-integer-only-inference-2018-scoped-018", "nagel-quantization-white-paper-2021-scoped-018", "gholami-quantization-survey-2021-scoped-018", "dettmers-llm-int8-2022-scoped-018"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">每个数少用几位</h2>
+
+量化，就是用更少的位来存神经网络里的数。原来每个权重是32位或16位浮点数，量化后变成一个小整数，常见的是8位。再配一个共享的缩放因子，说明一个整数步长代表多大。模型从32位量化到8位，内存只要原来的四分之一，芯片也能改用更便宜的整数运算。[§1][nagel]
+
+可以想象一把尺子。精细的尺子刻度多，粗糙的尺子刻度少。量化就是把精细的尺子换成粗糙的，每个数都读最近的那条刻度。每次读数都会有一点偏差，但记下读数所需的空间少多了。
+
+这个办法之所以划算，是因为神经网络很能容忍这种细小、分散的误差。大多数训练好的网络在8位下精度损失很小。再往下压到4位或3位，就要多费心思。[摘要][nagel]
+
+看一下节省的规模。一个70亿参数的模型，用32位浮点要28 GB，16位浮点要14 GB，8位整数要7 GB，4位整数要3.5 GB。
+
+本文讲一个数怎样映射成整数再映射回来，哪些选择决定了误差的大小，以及一整个矩阵乘法怎样只靠整数完成。如何量化一个已经训练好的模型？大语言模型又有哪些特有的麻烦？这些是姊妹篇 `post-training-quantization` 的主题。
+
+<h2 id="theory">缩放因子、零点与网格</h2>
+
+本节一步步搭出标准的量化器，再看网格、对称性和粒度的选择怎样改变误差，最后讲纯整数推理怎样实现。
+
+### 均匀仿射量化器
+
+Google 的 Jacob 等人首先要求一点：所有运算都必须能用整数算术完成。这就要求整数 $q$ 和实数 $r$ 之间是仿射映射，形如 $r = S(q - Z)$。[§2.1][jacob]
+
+$S$ 是缩放因子，一个正实数。$Z$ 是零点，与 $q$ 同类型的整数。零点就是代表实数0的那个整数。实数0必须能被精确表示，因为网络会用0填充数组边界，ReLU 也会输出很多精确的0。[§2.1][jacob]
+
+Qualcomm 的 Nagel 等人用位宽 $b$ 写出同一个量化器。量化时，先除以缩放因子，再舍入、加上零点，最后裁剪到整数范围内。反量化时，把平移和缩放倒回去。[§2.2][nagel]
+
+$$\hat{x}=s\,(x_{\text{int}}-z),\qquad x_{\text{int}}=\operatorname{clamp}\!\left(\left\lfloor \tfrac{x}{s}\right\rceil+z;\,0,\,2^{b}-1\right)$$
+
+用话说：$x$ 是实数值，$s$ 是步长，$z$ 是零点，$b$ 是位数，$\lfloor\cdot\rceil$ 表示舍入到最近的整数。存下来的是整数 $x_{\text{int}}$；网络实际拿来计算的是 $\hat{x}$。
+
+网格上有 $2^b$ 个等距的点，所以叫均匀量化。这些点从 $-sz$ 一直到 $s(2^b-1-z)$。[§2.2][nagel]
+
+缩放因子怎么选？先选一个裁剪范围 $[\alpha,\beta]$，再把它平均分开。[§III-B][gholami]
+
+$$s=\frac{\beta-\alpha}{2^{b}-1}$$
+
+用话说：把范围切成 $2^b-1$ 个相等的台阶。8位有255个台阶，4位只有15个。选择 $[\alpha,\beta]$ 叫作校准。最简单的做法是取张量的最小值和最大值。[§III-B][gholami]
+
+### 两种误差
+
+范围内的值经过舍入，最多偏差半个台阶。这是舍入误差，它落在 $-s/2$ 到 $s/2$ 之间。范围外的值会被压到最近的端点。这是裁剪误差，它可能很大。[§2.2][nagel]
+
+两者方向相反。范围放宽，裁剪没了，但每个台阶变大，舍入误差随之增大。范围收窄则正好相反。所有设定范围的方法，都是在这两者之间做取舍。[§2.2][nagel] 姊妹篇 `post-training-quantization` 会比较这些方法。
+
+### 对称与非对称网格
+
+上面的一般量化器是非对称的：零点可以落在网格上任何位置。对称量化器固定 $z=0$。这样运算更简单，因为累加时不必处理零点偏移。[§2.2.1][nagel]
+
+代价是网格不够灵活。有符号的对称网格适合大致以0为中心的数据，比如多数权重。无符号的对称网格适合单侧数据，比如 ReLU 的输出。[§2.2.1][nagel] 对于偏向一侧的数据，非对称范围贴合得更紧。[§III-C][gholami]
+
+在8位下，对称网格可以用“完整”范围 $[-128,127]$，也可以用“受限”范围 $[-127,127]$。[§III-C][gholami] Jacob 等人把 int8 权重限制在 $[-127,127]$ 内，以便做一项更快的实现优化。[§3.1][jacob]
+
+为什么不全部用非对称？非对称权重乘以非对称激活时，展开后有一项依赖输入数据。每来一个输入都要重新计算它，代价约等于多出一个通道。所以常见的选择是：激活用非对称，权重用对称。[§2.4.1][nagel]
+
+### 粒度：谁共用一个缩放因子
+
+下一个选择是多少个数共用一个缩放因子。逐张量量化让整个权重矩阵或激活张量共用一个缩放因子。这是最常见的做法，因为矩阵乘法中所有累加器用的都是同一个组合缩放因子。[§2.2.3][nagel]
+
+逐通道量化让权重矩阵的每个输出通道各用一个缩放因子。当各通道范围差别很大时，这很有帮助。[§2.4.2][nagel] 若共用一个缩放因子，同一层里范围窄的通道会被范围宽的通道挤掉分辨率。[§III-E][gholami]
+
+Jacob 等人描述的正是这种失败。在一些小模型里，不同输出通道的权重范围相差超过100倍。共用一个缩放因子时，窄通道的相对误差就大得多。一个离群权重也会让其余所有权重变得不精确。[§3][jacob]
+
+逐通道的权重缩放在硬件上很便宜。每个输出通道的缩放因子可以在它的求和完成之后再乘上，累加器不需要重新缩放。激活的逐通道缩放则难得多：它在求和内部变化，没法提到求和之外。[§2.4.2][nagel]
+
+分组量化再细一级。一组是一段连续的权重，比如32个或128个，共用一个缩放因子。分得越细，精度一般越好，但开销也越大；而在2021年，多数定点加速器还不支持分组。[§2.2.3][nagel] 分组量化已被用于 Transformer 模型。[§III-E][gholami]
+
+每多一个缩放因子也要多占存储。每128个4位权重配一个16位缩放因子，每个权重多出 $16/128=0.125$ 位，实际成本是4.125位。
+
+### 只用整数的矩阵乘法
+
+现在看收获：不用浮点运算算完一层。取两个量化矩阵的乘积 $r_3 = r_1 r_2$，三者各有自己的缩放因子和零点。代入 $r=S(q-Z)$，解出输出的整数码，得到下式。[§2.2][jacob]
+
+$$q_3=Z_3+M\sum_{j}\left(q_1^{(j)}-Z_1\right)\left(q_2^{(j)}-Z_2\right),\qquad M=\frac{S_1S_2}{S_3}$$
+
+用话说：输出码等于输出零点加上一个重新缩放过的整数和。求和里面全是整数。唯一的非整数是 $M$，它只取决于三个缩放因子，可以在推理之前算好。[§2.2][jacob]
+
+Jacob 等人发现，实践中 $M$ 总是在0和1之间。他们把它写成2的幂乘以一个介于二分之一和1之间的数。[§2.2][jacob]
+
+$$M=2^{-n}M_0,\qquad M_0\in[0.5,1)$$
+
+用话说：$M_0$ 存成一个32位整数，即最接近 $2^{31}M_0$ 的那个整数，至少保留30位的相对精度。乘以 $2^{-n}$ 就是一次带正确舍入的移位。所以重新缩放只需一次整数乘法和一次移位。[§2.2][jacob]
+
+零点看起来代价很高，其实不然。把乘积展开，剩下一个由普通整数乘积组成的核心和 $\sum_j q_1^{(j)}q_2^{(j)}$，再加上行和与列和。对 $N\times N$ 矩阵，核心和约需 $2N^3$ 次运算；额外的和只需 $2N^2$ 次加法。[§2.3][jacob]
+
+核心和把8位整数相乘，结果加进一个32位累加器。累加器必须比输入更宽，否则许多乘积相加会溢出。[§2.3][jacob] [§2.1][nagel]
+
+偏置存成32位整数，缩放因子为 $S_1S_2$，零点为0，这样可以直接加进累加器。给它更高精度是有原因的：每个偏置值会加到许多输出上，它的误差会变成一个系统性偏移。[§2.4][jacob]
+
+最后，累加器乘以 $M$ 重新缩放，饱和地转换成8位，再按激活函数裁剪。ReLU 一类的裁剪在这一步不需要额外代价。[§2.4][jacob] 这个8位结果写回内存，作为下一层的输入；这一步叫再量化。[§2.1][nagel]
+
+批量归一化在这个流程里消失了。它的缩放和平移在量化之前就折叠进前一层的权重和偏置。[§3.2][jacob]（参见[批量归一化](/zh/wiki/batch-normalization/)。）
+
+### 模拟量化与纯整数量化
+
+并不是每个量化模型都在整数上运行。在模拟量化（也叫“伪量化”）中，参数以低精度存储，但计算时先反量化，再用浮点运算。在纯整数量化中，每一步运算都用整数算术。[§IV-A][gholami]
+
+模拟量化适合在普通训练硬件上试验各种量化选择。[§2.3][nagel] 它仍然能减少内存访问量；当工作负载受限于带宽而不是算力时，这一点很重要。[§IV-A][gholami]
+
+### 静态范围与动态范围
+
+推理时权重不变，它们的范围可以事先定好。激活值随每个输入而变。它的范围要么在运行时对每个输入现算，叫动态量化；要么事先用样本输入定好，叫静态量化。[§III-D][gholami]
+
+动态范围更准确，但每个输入都要多算一次。静态范围没有运行时开销，所以实践中最常用。[§III-D][gholami]
+
+### 量化省下了什么
+
+Nagel 等人总结了收益：从32位降到8位，存储减为四分之一。他们还指出，矩阵乘法的成本按平方下降，降为十六分之一。[§1][nagel]
+
+原因在于能耗和芯片面积。推理中的大部分能量花在乘加运算和数据搬运上。位数减少时，整数运算的成本大致按线性到平方的关系下降，而且整数加法比浮点加法便宜。[§2.1][nagel]
+
+Gholami 等人引用了 Horowitz（2014）在45 nm 工艺下的电路数据。按这些数据，一次8位整数加法的能耗是32位浮点加法的三十分之一，面积是其一百一十六分之一。[§IV-A][gholami] 他们还指出，4位或更低的整数有望把内存和延迟降低到十六分之一，实践中常能做到四分之一到八分之一。[摘要][gholami]
+
+内存访问量和运算同样重要。当计算的时间都花在等数据上时，每个权重的字节越少，等待就越短。参见[内存带宽](/zh/wiki/memory-bandwidth/)和[GPU 显存](/zh/wiki/gpu-memory/)。
+
+<h2 id="implementation">量化、相乘、比较</h2>
+
+下面的程序只用 numpy 和合成数据。它在8位、4位和3位下用三种粒度量化一个权重矩阵，并在激活值上比较对称与非对称网格。然后按 Jacob 等人的方式完成一次纯整数矩阵乘法，并算出一个70亿参数模型的存储量。
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+
+
+def quant_sym(x, bits, axis=None):
+    """Symmetric signed quantizer: x ~ s * q with q in [-(2^(b-1)-1), 2^(b-1)-1]."""
+    qmax = 2 ** (bits - 1) - 1
+    amax = np.max(np.abs(x), axis=axis, keepdims=axis is not None)
+    s = amax / qmax
+    q = np.clip(np.round(x / s), -qmax, qmax)
+    return q, s
+
+
+def quant_asym(x, bits):
+    """Asymmetric (affine) quantizer: x ~ s * (q - z) with q in [0, 2^b - 1]."""
+    qmax = 2 ** bits - 1
+    lo, hi = min(x.min(), 0.0), max(x.max(), 0.0)
+    s = (hi - lo) / qmax
+    z = int(np.round(-lo / s))
+    q = np.clip(np.round(x / s) + z, 0, qmax)
+    return q, s, z
+
+
+def rel(a, b):
+    return np.linalg.norm(a - b) / np.linalg.norm(b)
+
+
+# 1. A weight matrix whose rows (output channels) have very different ranges.
+out_dim, in_dim = 64, 128
+row_scale = 10 ** rng.uniform(-1, 1, size=(out_dim, 1))
+W = rng.normal(0, 0.02, size=(out_dim, in_dim)) * row_scale
+X = rng.normal(0, 1, size=(256, in_dim))
+Y = X @ W.T
+ranges = np.max(np.abs(W), axis=1)
+print(f"largest/smallest row range: {ranges.max() / ranges.min():.0f}x")
+
+print("bits  granularity  weight_err%  output_err%")
+for bits in (8, 4, 3):
+    q, s = quant_sym(W, bits)
+    Wt = q * s
+    q, s = quant_sym(W, bits, axis=1)
+    Wc = q * s
+    Wg3 = W.reshape(out_dim, in_dim // 32, 32)
+    q, s = quant_sym(Wg3, bits, axis=2)
+    Wg = (q * s).reshape(out_dim, in_dim)
+    for name, Wq in (("per-tensor", Wt), ("per-channel", Wc), ("per-group32", Wg)):
+        print(f"{bits:>4}  {name:<11}  {100 * rel(Wq, W):10.2f}  {100 * rel(X @ Wq.T, Y):10.2f}")
+
+# 2. Symmetric vs asymmetric for GELU-like outputs (small negative part, long positive tail).
+g = rng.normal(0, 1, size=10000)
+a = g / (1 + np.exp(-1.702 * g))
+print(f"GELU-like range: [{a.min():.3f}, {a.max():.3f}]")
+for bits in (8, 4):
+    q, s = quant_sym(a, bits)
+    e_sym = rel(q * s, a)
+    q, s, z = quant_asym(a, bits)
+    e_asym = rel(s * (q - z), a)
+    print(f"GELU-like {bits}-bit: symmetric err {100 * e_sym:.2f}%, asymmetric err {100 * e_asym:.2f}% (z={z})")
+
+# 3. Integer-only matrix multiplication (uint8 weights and activations, int32 accumulator).
+N = 64
+r1 = rng.normal(0.1, 0.5, size=(16, N))
+r2 = np.maximum(rng.normal(0.3, 1.0, size=(N, 8)), 0)
+q1, S1, Z1 = quant_asym(r1, 8)
+q2, S2, Z2 = quant_asym(r2, 8)
+q1, q2 = q1.astype(np.int64), q2.astype(np.int64)
+direct = (q1 - Z1) @ (q2 - Z2)
+a2 = q2.sum(axis=0)
+a1 = q1.sum(axis=1, keepdims=True)
+acc = N * Z1 * Z2 - Z1 * a2 - Z2 * a1 + q1 @ q2
+print("int32 accumulator equals zero-point expansion:", bool(np.array_equal(acc, direct)))
+print(f"largest |accumulator|: {np.abs(acc).max()} (int32 limit {2**31 - 1})")
+deq = (S1 * (q1 - Z1)) @ (S2 * (q2 - Z2))
+print(f"max |S1*S2*acc - dequantized product|: {np.abs(S1 * S2 * acc - deq).max():.1e}")
+r3 = r1 @ r2
+print(f"error of the integer product vs float product: {100 * rel(S1 * S2 * acc, r3):.2f}%")
+
+_, S3, Z3 = quant_asym(r3, 8)
+M = S1 * S2 / S3
+M0, e = np.frexp(M)
+n = -int(e)
+M0_int = int(np.round(M0 * 2**31))
+shift = 31 + n
+q3_int = Z3 + ((acc * M0_int + (1 << (shift - 1))) >> shift)
+q3_int = np.clip(q3_int, 0, 255)
+q3_float = np.clip(Z3 + np.round(M * acc), 0, 255)
+print(f"M = {M:.6f} = 2^-{n} * {M0:.6f}; M0 as int32 = {M0_int}")
+print(f"fixed-point vs float requantization: {int(np.sum(q3_int != q3_float))} of {q3_int.size} outputs differ, max diff {int(np.abs(q3_int - q3_float).max())}")
+print(f"final uint8 output error vs float product: {100 * rel(S3 * (q3_int - Z3), r3):.2f}%")
+
+# 4. Storage for a 7-billion-parameter model.
+P = 7e9
+for name, bits in (("fp32", 32), ("fp16", 16), ("int8", 8), ("int4", 4), ("int4 + fp16 scale per 128", 4 + 16 / 128)):
+    print(f"{name:<26} {bits:6.3f} bits/weight  {P * bits / 8 / 1e9:6.2f} GB")
+```
+
+程序打印出下文讨论的各个数字。
+
+<strong>粒度。</strong>合成权重矩阵各行的范围相差93倍，接近 Jacob 等人所说的“超过100倍”。8位时，逐张量的单个缩放因子带来1.59%的权重误差；逐通道缩放把它降到0.62%。4位时差距是22.43%对11.15%，每32个一组则降到9.35%。3位时即使分组也还剩21.61%的误差。这里层输出误差和权重误差很接近，因为输入是随机的。
+
+<strong>对称性。</strong>类 GELU 激活值的范围是−0.164到3.814，所以对称网格把将近一半的量化级浪费在几乎不出现的负值上。8位时非对称网格把误差减半，0.72%对1.38%，零点为10。4位时是13.95%对21.69%。
+
+<strong>纯整数乘法。</strong>零点展开得到的 int32 累加器与直接相乘完全相同。最大的累加值是90014，远低于 int32 的上限。乘以 $S_1S_2$ 后，与反量化矩阵乘积的差只有 $3.6\times10^{-15}$，属于 float64 的舍入误差。可见整数运算本身不引入误差；与真实浮点乘积之间0.63%的差距，全部来自输入的量化。
+
+<strong>定点重缩放。</strong>这里 $M=0.001973=2^{-8}\times0.505171$，$M_0$ 变成整数1084846845。用一次整数乘法和一次带舍入的移位做重缩放，得到的128个输出码与浮点重缩放完全相同。输出本身再量化到8位后，与浮点乘积的误差是0.83%。
+
+<strong>存储。</strong>每128个权重配一个 fp16 缩放因子后，70亿参数的 int4 模型从3.50 GB 变成3.61 GB（每个权重4.125位）。实际格式可能还要存零点和其他元数据。
+
+这些都是随机矩阵上的相对误差，不是任务上的精度。训练好的网络可能更敏感，也可能更不敏感；程序也没有测量速度。
+
+<h2 id="limitations">量化的代价</h2>
+
+本节列出主要的局限：低于8位时误差迅速增大、离群值、硬件支持，以及模拟与真实设备之间的差距。
+
+<strong>位宽越低，误差增长越快。</strong>每少一位，量化级的数目就减半。例子中逐通道权重误差从8位的0.62%升到4位的11.15%和3位的25.75%。Nagel 等人报告，训练后量化通常足以做到8位，而更低的位宽往往需要 `quantization-aware-training`。[摘要][nagel]
+
+<strong>离群值会拉宽网格。</strong>最小-最大值范围由极端值决定。一个大值就会让整个张量的每个台阶都变宽。Jacob 等人把离群权重列为一种失败模式。[§3][jacob] 大语言模型让这个问题变得尖锐。Dettmers 等人发现，Transformer 从大约67亿参数起会出现系统性的离群特征。每个张量只用一个缩放因子的普通8位量化因此失效。[§1, §3][int8]
+
+<strong>硬件决定能做什么。</strong>逐通道权重缩放越来越普遍，但并非所有商用硬件都支持，所以要先确认目标设备。[§2.4.2][nagel] 更细的分组需要加速器支持；所有层用同一位宽，也比混合位宽得到更广泛的硬件支持。[§2.2.3, §2.4][nagel]
+
+<strong>整数层需要匹配的范围。</strong>逐元素加法（比如残差连接）要求两个输入在同一网格上，否则要多一步再量化。拼接也有同样的问题。有些激活函数，比如 sigmoid 或 Swish，需要专门的硬件支持，或者在前后各加一步量化。[§2.3.2, §2.3.3][nagel]
+
+<strong>模拟不等于设备。</strong>如果某些层模拟得不对，模拟出的模型可能与真实的整数内核表现不同。Nagel 等人指出这种不一致是问题的来源之一。[§2.3.3][nagel]
+
+<strong>均匀网格不是唯一选择。</strong>非均匀量化器把量化级不等距地排布，以贴合钟形分布。[§III-F][gholami] 在相同位宽下，它们能更好地拟合分布。[§III-F][gholami] Jacob 等人选择均匀仿射方案，部分原因就是避开查找表，因为查找表在 SIMD 硬件上往往跑得不好。[§2.1][jacob] [QLoRA](/zh/wiki/qlora/) 的4位 NormalFloat 格式就是一种非均匀设计。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及零点、手算一个整数码、一个关于粒度的反例、一个由硬件决定的设计选择，以及一次存储估算。
+
+1. 为什么零点必须是整数？
+   <strong>答案：</strong>这样实数0才恰好是网格上的一个值。零填充和 ReLU 输出的精确0就不会带来量化误差（Jacob §2.1，Nagel §2.2）。
+2. 一个张量的范围是 $[-1,3]$，做8位非对称量化。求 $s$、$z$、1.3的整数码及其重建值。
+   <strong>答案：</strong>$s=4/255\approx0.015686$。$z=\operatorname{round}(1/0.015686)=\operatorname{round}(63.75)=64$。整数码：$\operatorname{round}(1.3/0.015686)+64=\operatorname{round}(82.875)+64=147$。重建值：$s(147-64)=83s\approx1.30196$，误差约0.002，在 $s/2\approx0.0078$ 之内。由于 $z$ 经过了舍入，网格现在覆盖约 $[-1.004,2.996]$，所以3.0本身会被裁掉约0.004。
+3. 权重矩阵中有一行比其他行大100倍，你用一个逐张量缩放因子量化到4位。会出什么问题？怎么改？
+   <strong>答案：</strong>步长由大的那一行决定，小的行只分到很少几个量化级，许多权重被舍入成0。给每个输出通道各配一个缩放因子即可。例子中这把4位权重误差从22.43%降到11.15%。Jacob 等人把这列为一种失败模式（§3）。
+4. 你的加速器支持逐张量的激活缩放和逐通道的权重缩放。激活应该用对称还是非对称？权重呢？
+   <strong>答案：</strong>激活用非对称，因为激活常常偏向一侧，而且在权重对称时，修正项的代价很小。权重用对称、逐通道，因为非对称权重乘以非对称激活会多出一项依赖输入的计算（Nagel §2.4.1、§2.4.2）。
+5. 一个130亿参数的模型以 int4 存储，每64个权重配一个 fp16 缩放因子。每个权重多少位？总共多少 GB？
+   <strong>答案：</strong>$4+16/64=4.25$ 位。$13\times10^9\times4.25/8\approx6.91$ GB，而 fp16 需要26 GB。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节把主要思想放到时间线上，并指向下一步阅读。
+
+Jacob 等人在2017年12月发表了纯整数算术方案。它就是 TensorFlow Lite 采用的方案，最早写在 gemmlowp 库的文档里。[§2.1 脚注][jacob] 他们的论文把整数推理与模拟量化的训练配套使用。8位 ResNet 在 ImageNet 上的精度与浮点版相差不到2%。例如，ResNet-50 从76.4%变为74.9%。[§4.1.1][jacob]
+
+2021年，两篇综述梳理了这个领域。Gholami 等人综述了面向高效推理的量化方法。[摘要][gholami] Nagel 等人写了一份实用白皮书，涵盖硬件背景、训练后量化和量化感知训练。[§1][nagel]
+
+从2022年起，大语言模型改变了关注点。它们推理时需要大量内存，激活值中还有系统性的离群值。[摘要, §1][int8] 姊妹篇 `post-training-quantization` 会介绍 LLM.int8()、SmoothQuant、GPTQ 和 AWQ。
+
+下一步：[浮点数](/zh/wiki/floating-point/)讲浮点格式如何舍入，[混合精度训练](/zh/wiki/mixed-precision/)讲16位训练。[GPU 显存](/zh/wiki/gpu-memory/)和[内存带宽](/zh/wiki/memory-bandwidth/)说明省下的资源落在哪里，[矩阵乘法](/zh/wiki/matrix-multiplication/)讲核心运算。[QLoRA](/zh/wiki/qlora/) 在4位量化的底座上做微调。[乘积量化](/zh/wiki/product-quantization/)也叫“量化”，指的是最近邻搜索中压缩向量的技术，与本文不同。后续文章将介绍 `post-training-quantization`、`quantization-aware-training`、`pruning` 和 `knowledge-distillation`。
+
+[jacob]: https://arxiv.org/pdf/1712.05877v1
+[nagel]: https://arxiv.org/pdf/2106.08295v1
+[gholami]: https://arxiv.org/pdf/2103.13630v3
+[int8]: https://arxiv.org/pdf/2208.07339v2
