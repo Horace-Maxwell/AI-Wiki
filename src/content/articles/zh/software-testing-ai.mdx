@@ -1,0 +1,437 @@
+---
+{"topic": "software-testing-ai", "locale": "zh", "title": "AI 软件测试：生成测试，也要评判测试", "description": "搜索、机器学习和大语言模型怎样帮助测试普通软件：基于搜索和基于大模型的测试生成、学习引导的模糊测试概要、变异测试与变异分数、不稳定测试的检测、持续集成中的测试排序，以及限制这一切的测试预言问题。附可运行的小实验：比较输入生成方法，用变异体给测试套件打分，重跑不稳定测试，并用 APFD 比较测试顺序。", "kind": "engineering", "level": "intermediate", "sources": ["schafer-testpilot-2023-scoped-019", "fraser-arcuri-evosuite-2011-scoped-019", "jia-harman-mutation-survey-2011-scoped-019", "barr-oracle-survey-2015-scoped-019", "pinto-flaky-vocabulary-2020-scoped-019", "she-neuzz-2019-scoped-019", "spieker-retecs-2017-scoped-019"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author); this is not a human or expert review. Ran example.py with the pinned CPython and numpy 1.26.4 interpreter (BLAS threads pinned to 1 in the environment): stdout is byte-identical to example.stdout.txt, the python blocks in en.mdx and zh.mdx are byte-identical to example.py, and every number quoted in the prose, exercises and quiz appears in the output. Reviewed the code: branch outcomes are recorded per decision (5 decisions, 10 outcomes) and the six covering inputs hit all ten; coverage-guided mutation keeps only inputs that add a new outcome; the search-based generator uses approach level and, at the target decision, a normalized branch distance; each of the ten mutants was traced by hand against suites A, B and C, mutant 5 is equivalent and mutant 1 is killed by (1, 1, 1); the rerun probability and APFD functions match the displayed equations. Re-derived all hand calculations. Re-read in full text (curl plus pdftotext): Schäfer et al. arXiv v4 (abstract, sections 1 to 4.4, threats to validity), the EvoSuite ESEC/FSE 2011 tool paper in full, Jia and Harman accepted manuscript (sections I, II, III-A, IX) with publication details from Crossref, Barr et al. TSE 2015 (abstract, sections 1, 2 definitions, 3 opening, 5.2, 6 fuzzing paragraph, 8), Pinto et al. MSR 2020 (abstract, sections 1 to 6.1), NEUZZ arXiv v4 abstract and sections I to II only, Spieker et al. arXiv v1 (abstract, sections 1, 3.1, 4.1 to 4.4, 6). Compared en and zh section by section and did a readability pass in both. Ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases; checked links point to published articles and aliases are unique against src/data/aliases.json and the other pending-019 folders. Not checked: Schäfer et al. sections 4.5 to 4.7 tables and related work, NEUZZ evaluation sections, Spieker et al. results tables, Jia and Harman sections III-B to VIII, and any later TestPilot or EvoSuite versions.", "reviewRecord": "software-testing-ai"}
+---
+<h2 id="intuition">会写测试的机器，和它答不了的问题</h2>
+
+如今，计算机已经能为普通软件生成测试输入、完整的单元测试和测试顺序。搜索方法和语言模型擅长让代码沿许多路径运行。难的仍然是判断每个输出对不对。
+
+设想一台新厨房电器。机器人能按任意顺序按遍所有按钮，比人快得多。这就是测试生成。但仍得有人尝一口，说味道对不对。这种判断叫测试预言（test oracle），它才是瓶颈。[§1][barr]
+
+本文讲搜索和学习能帮上忙的四件事。第一，生成输入和测试，从进化搜索到大语言模型。第二，用变异测试衡量测试套件的好坏。第三，找出不稳定测试，也就是时过时不过的测试。第四，决定先跑哪些测试。
+
+它与[机器学习系统测试](/zh/wiki/ml-testing/)方向相反：那里被测的是模型。这里被测的是普通代码，模型是帮手。另见[代码生成](/zh/wiki/code-generation/)，它讲语言模型写代码的一般情况。
+
+<h2 id="theory">生成测试，再衡量测试</h2>
+
+本节从输入讲到完整测试，再讲怎样评判测试，最后讲不稳定测试和测试顺序。
+
+### 测试 = 输入 + 检查
+
+单元测试用选定的输入调用一个函数，再检查结果。手写单元测试又慢又枯燥。自动化方面的研究包括模糊测试、反馈导向的随机测试、符号执行和基于搜索的方法。[§1][schafer]
+
+每个自动测试都有两部分。输入驱动代码走上某条路径。预言是区分对错的检查，负责评判输出。Barr 等人把测试预言定义为接受或拒绝所观察行为的过程。他们指出，输入生成已经研究了近四十年，预言的自动化却远远落后。[§1, Def. 2.4][barr]
+
+衡量输入的常用尺子是覆盖率。语句覆盖率是测试套件运行过的代码行所占比例。分支覆盖率统计每个判断的结果：一个 `if` 可以为真也可以为假，每种走向算一个分支结果。
+
+$$C=\frac{|B_{\text{hit}}|}{|B|}$$
+
+换句话说，分支覆盖率 $C$ 等于测试套件执行到的分支结果数 $B_{\text{hit}}$，除以代码中分支结果的总数 $B$。值为1表示每个判断都至少各走过一次真和假。它完全不说明有没有人检查结果。
+
+### 基于搜索的生成：EvoSuite
+
+基于搜索的软件测试把测试生成看成优化问题。EvoSuite 由 Fraser 和 Arcuri 于2011年发表，为 Java 类生成带断言的 JUnit 测试。[Abstract][evosuite]
+
+早期工具一次只追一个覆盖目标，比如一个分支。Fraser 和 Arcuri 指出这有三个毛病。有些目标根本不可达，有些比别的难得多，目标的先后顺序还会改变结果。EvoSuite 改为让整个测试套件朝整条覆盖准则一起进化。[§2][evosuite]
+
+在 EvoSuite 里，一个候选解就是一整个测试套件。每个测试是一串方法调用。交叉操作在套件之间交换测试，变异操作增加、删除或修改语句。这是[爬山法](/zh/wiki/hill-climbing/)和[局部搜索](/zh/wiki/local-search/)的思路，只是用了一个种群。[§2][evosuite]
+
+引导搜索的是分支距离。它衡量一次执行离翻转某个条件还差多远。对条件 `x == 42`，若 `x = 10`，距离就是 $\lvert 42-10\rvert=32$。套件的适应度把所有分支的归一化距离加起来，适应度为0就表示分支全覆盖。[§2][evosuite]
+
+EvoSuite 也直接面对预言问题。它生成记录当前行为的断言，再用变异测试只保留少数能抓住植入缺陷的断言。断言太多会把测试写死，引发误报。[§3][evosuite] 这样的断言防的是回归，也就是以后的改动破坏了今天的行为。它们不能证明今天的行为是对的。
+
+### 学习引导的模糊测试（概要）
+
+模糊测试给程序喂大量生成的输入，观察有没有崩溃之类的异常。它不需要规约，因为几乎对任何输入来说，崩溃都是错的。Barr 等人称之为隐式预言。[§6][barr]
+
+多数覆盖引导的模糊测试工具维护一个输入语料库。它们随机变异输入，保留能到达新代码的那些。She 等人认为，语料库越大，这种进化式搜索的效率就越低。[§I][neuzz]
+
+他们的系统 NEUZZ 训练一个神经网络，预测某个输入会走哪些分支。这个网络是程序跳跃式分支行为的平滑替身，即代理模型。再用它的梯度提示该变异输入的哪些部分。作者报告，在24小时的运行中，它找到31个此前未知的缺陷，边覆盖约为另外十种模糊测试工具的三倍。[Abstract, §II][neuzz] 这些是作者在其基准程序上的结果。模糊测试主要是防御性工具，用来在发布前找出缺陷；另见[网络安全中的机器学习](/zh/wiki/cybersecurity-ai/)。
+
+### 语言模型写完整的测试
+
+大语言模型（LLM）预测可能出现的文本和代码。Schäfer 等人做了 TestPilot，让现成的 LLM 为 JavaScript 包写单元测试，不做额外训练。提示里有函数签名、文档注释、从文档中挖出的用法示例，以及函数源代码。测试失败时，TestPilot 把失败的测试和错误信息发回模型，请它重写。[§1, §2][schafer]
+
+他们在25个 npm 包、共1,684个函数上做了测试，用的是 gpt3.5-turbo 模型。通过的测试达到语句覆盖率中位数70.2%，分支覆盖率52.8%。反馈导向的生成器 Nessie 分别为51.3%和25.6%。[Abstract][schafer]
+
+这些醒目的数字需要背景。TestPilot 只用通过的测试统计覆盖率，Nessie 则统计它的全部测试。[§4.2][schafer] TestPilot 的测试通过比例中位数为48.0%，各包之间从9.9%到80.0%不等。[§4.1][schafer] 最常见的失败原因是超过两秒的时限；重新提示平均修好了15.6%的失败测试。[§1][schafer]
+
+作者还检查了预言。如果一个断言依赖被测的包，他们称之为非平凡断言。生成测试中含有这种断言的比例中位数是61.4%。他们自己说这是个很低的门槛，所以这个数字只是有用检查的下限，不衡量检查好不好。[§4.3, Threats][schafer]
+
+任何 LLM 都有记忆的隐患，也就是照抄训练时见过的测试。这里92.8%的生成测试与已有测试的相似度不超过50%，没有一字不差的副本。托管在 GitLab 上、被认为不在训练数据中的包，语句覆盖率仍有51.4%到78.3%。[Abstract, §4.1][schafer] [基准污染](/zh/wiki/benchmark-contamination/)研究关心的也是同一个隐患。
+
+模型本身也有影响。换成 StarCoder，语句覆盖率中位数降到54.0%；换成 code-cushman-002 则是68.2%。[Abstract][schafer] 作者预期 LLM 写的是常规用法的测试，而不是古怪的边界情况，因为边界情况在训练数据里很少。所以它们更适合写回归测试，而不是找缺陷。[§1][schafer]
+
+### 变异测试：谁来测试测试？
+
+覆盖率告诉你运行了什么。变异测试问的是：测试能不能发现缺陷。它在程序里植入小的语法缺陷，比如把 `<=` 改成 `<`。每个带缺陷的副本叫一个变异体。如果某个测试在变异体上的结果与在原程序上不同，变异体就被杀死；否则它存活。[§I, §II-B][jia]
+
+$$\mathrm{MS}=\frac{K}{M-E}$$
+
+换句话说，变异分数 $\mathrm{MS}$ 等于被杀死的变异体数 $K$，除以变异体总数 $M$ 减去等价变异体数 $E$。分数为1表示测试套件抓住了每个能抓住的缺陷。
+
+等价变异体改了代码却没改行为，所以任何测试都杀不死它。一般而言，判断一个变异体是否等价是不可判定的，因为程序等价本身不可判定。Jia 和 Harman 认为，等价变异体和计算开销是变异测试难以推广的两大障碍。[§II-B, §II-C, §IX][jia]
+
+小缺陷凭什么能代表真实缺陷？方法靠两个假设撑着。称职程序员假设认为，真实程序离正确版本不远。耦合效应认为，能抓住简单缺陷的测试也能抓住大多数复杂缺陷。两者都出自 DeMillo 等人1978年的工作。在小程序上的研究中，杀死全部一阶变异体的测试，也杀死了超过99%的二阶和三阶变异体。[§II-A][jia]
+
+把每个变异体都跑一遍代价很高。一个便宜的办法是抽样。Jia 和 Harman 综述的一项研究中，只用随机抽取的10%变异体，按变异分数衡量的效果只比用全集差16%。[§III-A][jia]
+
+### 再谈测试预言问题
+
+Barr 等人把预言分成四类。[§1, §5–§7][barr]
+
+- <strong>规约预言</strong>来自形式化规约或契约。
+- <strong>派生预言</strong>来自其他制品。一种是蜕变关系，它把同一程序多次运行的输出联系起来。另一种是回归测试套件，它把上一个版本当作现有功能的参照。
+- <strong>隐式预言</strong>标出几乎在哪儿都算错的行为，比如崩溃、死锁和内存泄漏。
+- <strong>人工预言</strong>在别的都用不上时登场。研究于是设法减少人需要检查的量。
+
+生成的测试大多依赖隐式预言和回归预言。所以它们善于抓崩溃和变化，不善于抓“错得很稳定”的行为。
+
+### 不稳定测试
+
+不稳定测试（flaky test）在代码不变时重跑，可能通过也可能失败。实践中，人们通常把每次新出现的失败重跑几遍，看它是不是真的。[§1][pinto] [机器学习系统测试](/zh/wiki/ml-testing/)一文讲过训练代码里的不稳定；这里看怎样检测。
+
+Pinto 等人把24个 Java 项目的测试各重跑100次。他们在6个项目中找到86个不稳定测试。其中约55%在100次里通过了99次，约70%通过率超过90%。所以偶尔失败是常态，重跑几次很容易漏掉。他们指出，对通过率低于10%的测试，失败后再重跑三次，漏判不稳定的概率是 $0.9^4\approx 66\%$。[§5.1][pinto]
+
+假设每次运行独立地以概率 $p$ 通过。那么 $k$ 次运行会出现混合结果，除非全部通过或全部失败。下面是我们自己的简单推导。
+
+$$P_{\text{flag}}(k)=1-p^{k}-(1-p)^{k}$$
+
+换句话说，$k$ 次重跑标出某个不稳定测试的概率，等于1减去每次都通过的概率，再减去每次都失败的概率。$p$ 接近1时，除非 $k$ 很大，这个概率一直很小。
+
+重跑耗费机器时间，所以 Pinto 等人试了一条静态捷径。他们用测试代码里的词（比如标识符名）训练分类器。在1,403个不稳定测试和1,403个稳定测试组成的平衡数据集上，[随机森林](/zh/wiki/random-forests/)的 F1 分数达到0.95。最有区分力的是“job”“table”“action”等词。[Abstract, §5.2, §5.4][pinto]
+
+### 先跑哪些测试
+
+在持续集成（CI）中，每次代码改动都会触发一轮测试，而且常有时间限制。基于历史的优先级排序会先跑最近失败过的测试。[§1][spieker] 衡量一种顺序的标准分数是 APFD，即平均故障检测百分比。
+
+$$\mathrm{APFD}=1-\frac{\sum_{i=1}^{m}\mathrm{TF}_i}{n\,m}+\frac{1}{2n}$$
+
+换句话说，共有 $n$ 个测试、$m$ 个失败测试，$\mathrm{TF}_i$ 是第 $i$ 个失败测试被运行的位置。失败测试越早运行，求和越小，APFD 越接近1。Spieker 等人用的是归一化版本 NAPFD，它还能处理部分失败没被发现的情况；所有失败都被发现时，它等于 APFD。[§4.1][spieker]
+
+Spieker 等人把优先级排序当作[强化学习](/zh/wiki/reinforcement-learning/)问题。他们的方法 Retecs 根据每个测试的耗时、上次运行时间和失败历史学习优先级。大约60个 CI 周期后，它追平了简单的确定性规则。它的奖励从不为负，因为没运行的测试没有结论，漏掉的失败也就无从惩罚。[Abstract, §3.1, §6][spieker]
+
+<h2 id="implementation">四个测试思想的小实验室</h2>
+
+下面的程序在同一个函数 `triangle(a, b, c)` 上做四个小实验。它把三条整数边长分为无效、不构成三角形、等边、等腰、直角不等边和不等边几类。所有数据都是合成的。
+
+<strong>输入生成。</strong>这个函数有五个判断，所以有十个分支结果。三种生成器各运行2,000次，在30个随机种子上重复。随机测试从−20到200之间抽取边长。覆盖引导的变异保留能到达新分支结果的输入并继续变异，很像覆盖引导的模糊测试工具。基于搜索的生成器借用 EvoSuite 的引导。它每次朝一个未覆盖的分支爬山。评分先看接近层级，即这次运行停在离目标判断还差几个判断的地方；到达目标判断后，评分就是归一化分支距离。
+
+<strong>变异测试。</strong>通过编辑函数的源代码文本得到十个变异体，其中一个是等价的。我们给三个测试套件打分。套件 A 覆盖每个分支，但只检查答案是不是合法标签。套件 B 用同样的输入，检查精确的期望标签。套件 C 再加四个边界输入。
+
+<strong>不稳定测试与测试顺序。</strong>一个由300个模拟测试组成的套件里有24个不稳定测试，通过率分别为0.5、0.9或0.99。我们把全部测试重跑 $k$ 次，标出结果不一致的。最后，50个模拟测试运行200个 CI 周期，用 APFD 比较三种顺序。
+
+```python
+# Testing a tiny function four ways: input generation, mutation testing,
+# flaky-test reruns and test prioritization. Everything is synthetic.
+import random
+import numpy as np
+
+LO, HI = -20, 200          # integer input range for each side
+BRANCHES = [(d, o) for d in range(5) for o in (True, False)]
+
+
+def triangle_traced(a, b, c):
+    """Classify a triangle; record each decision outcome and its distance."""
+    trace = []
+
+    def decide(d, cond, dist_true):
+        trace.append((d, cond, dist_true))
+        return cond
+
+    if decide(0, a <= 0 or b <= 0 or c <= 0, max(0, min(a, b, c))):
+        return "invalid", trace
+    if decide(1, a + b <= c or a + c <= b or b + c <= a,
+              max(0, min(a + b - c, a + c - b, b + c - a))):
+        return "not a triangle", trace
+    if decide(2, a == b and b == c, abs(a - b) + abs(b - c)):
+        return "equilateral", trace
+    if decide(3, a == b or b == c or a == c,
+              min(abs(a - b), abs(b - c), abs(a - c))):
+        return "isosceles", trace
+    x, y, z = sorted((a, b, c))
+    if decide(4, x * x + y * y == z * z, abs(x * x + y * y - z * z)):
+        return "right scalene", trace
+    return "scalene", trace
+
+
+def outcomes(trace):
+    return {(d, o) for d, o, _ in trace}
+
+
+def fitness(trace, target):
+    """EvoSuite-style: approach level plus normalized branch distance."""
+    d_t, o_t = target
+    for d, o, dist in trace:
+        if d == d_t:
+            if o == o_t:
+                return 0.0
+            raw = dist if o_t else 1
+            return raw / (raw + 1.0)
+    return (d_t - trace[-1][0]) + 1.0
+
+
+def mutate(rng, x):
+    x = list(x)
+    i = rng.randrange(3)
+    r = rng.random()
+    if r < 0.5:
+        x[i] += rng.choice([-1, 1]) * rng.randint(1, 10)
+    elif r < 0.8:
+        x[i] = x[rng.randrange(3)]
+    else:
+        x[i] = rng.randint(LO, HI)
+    return tuple(min(HI, max(LO, v)) for v in x)
+
+
+def rand_input(rng):
+    return tuple(rng.randint(LO, HI) for _ in range(3))
+
+
+def random_testing(rng, budget):
+    covered = set()
+    for _ in range(budget):
+        covered |= outcomes(triangle_traced(*rand_input(rng))[1])
+    return covered
+
+
+def coverage_guided(rng, budget):
+    corpus, covered = [rand_input(rng)], set()
+    covered |= outcomes(triangle_traced(*corpus[0])[1])
+    for _ in range(budget - 1):
+        x = mutate(rng, rng.choice(corpus))
+        new = outcomes(triangle_traced(*x)[1]) - covered
+        if new:
+            covered |= new
+            corpus.append(x)
+    return covered
+
+
+def search_based(rng, budget):
+    x0 = rand_input(rng)
+    corpus, covered, used = [x0], outcomes(triangle_traced(*x0)[1]), 1
+    while used < budget:
+        todo = [t for t in BRANCHES if t not in covered]
+        if not todo:
+            break
+        t = todo[rng.randrange(len(todo))]
+        x = min(corpus, key=lambda z: fitness(triangle_traced(*z)[1], t))
+        fx = fitness(triangle_traced(*x)[1], t)
+        for _ in range(100):
+            if used >= budget or t in covered:
+                break
+            y = mutate(rng, x)
+            used += 1
+            tr = triangle_traced(*y)[1]
+            if outcomes(tr) - covered:
+                covered |= outcomes(tr)
+                corpus.append(y)
+            fy = fitness(tr, t)
+            if fy <= fx:
+                x, fx = y, fy
+    return covered
+
+
+print("1) branch coverage of triangle(), 10 branch outcomes, budget 2000 runs, 30 seeds")
+hard = [((2, True), "equilateral"), ((4, True), "right scalene")]
+for name, gen in [("random inputs", random_testing),
+                  ("coverage-guided mutation", coverage_guided),
+                  ("search-based (branch distance)", search_based)]:
+    covs, hits = [], {h: 0 for h, _ in hard}
+    for seed in range(30):
+        cov = gen(random.Random(seed), 2000)
+        covs.append(len(cov) / len(BRANCHES))
+        for h, _ in hard:
+            hits[h] += h in cov
+    print("  %-31s mean coverage %.3f  equilateral hit %2d/30  right scalene hit %2d/30"
+          % (name, np.mean(covs), hits[(2, True)], hits[(4, True)]))
+
+SRC = '''
+def triangle(a, b, c):
+    if a <= 0 or b <= 0 or c <= 0:
+        return "invalid"
+    if a + b <= c or a + c <= b or b + c <= a:
+        return "not a triangle"
+    if a == b and b == c:
+        return "equilateral"
+    if a == b or b == c or a == c:
+        return "isosceles"
+    x, y, z = sorted((a, b, c))
+    if x * x + y * y == z * z:
+        return "right scalene"
+    return "scalene"
+'''
+MUTATIONS = [
+    ("a <= 0", "a < 0"), ("c <= 0", "c <= 1"), ("a + b <= c", "a + b < c"),
+    ("b + c <= a", "b + c <= b"), ("a == b and b == c", "a == b or b == c"),
+    ("a == b and b == c", "a == b and a == c"), ("or a == c:", ":"),
+    ("x * x + y * y == z * z", "x * x + y * y >= z * z"),
+    ("y * y == z * z", "y * y == z * y"), ('return "scalene"', 'return "isosceles"'),
+]
+EQUIVALENT = {5}
+
+
+def compile_fn(src):
+    env = {}
+    exec(src, env)
+    return env["triangle"]
+
+
+original = compile_fn(SRC)
+mutants = [compile_fn(SRC.replace(old, new, 1)) for old, new in MUTATIONS]
+LABELS = {"invalid", "not a triangle", "equilateral", "isosceles", "right scalene", "scalene"}
+covering_inputs = [(0, 5, 5), (1, 2, 9), (7, 7, 7), (5, 5, 8), (3, 4, 5), (4, 6, 7)]
+boundary_inputs = [(5, 5, 0), (2, 3, 5), (5, 3, 2), (6, 4, 6)]
+suites = {
+    "A: covers all branches, checks label is valid":
+        [(x, lambda out, x=x: out in LABELS) for x in covering_inputs],
+    "B: same inputs, exact expected labels":
+        [(x, lambda out, e=original(*x): out == e) for x in covering_inputs],
+    "C: B plus boundary inputs, exact labels":
+        [(x, lambda out, e=original(*x): out == e) for x in covering_inputs + boundary_inputs],
+}
+print("\n2) mutation testing: %d mutants, mutant %d is equivalent" % (len(mutants), min(EQUIVALENT)))
+for name, suite in suites.items():
+    cov = set()
+    for x, _ in suite:
+        cov |= outcomes(triangle_traced(*x)[1])
+    killed = [i for i, m in enumerate(mutants) if any(not ok(m(*x)) for x, ok in suite)]
+    alive = [i for i in range(len(mutants)) if i not in killed]
+    ms_all = len(killed) / len(mutants)
+    ms_adj = len(killed) / (len(mutants) - len(EQUIVALENT))
+    print("  %-46s branch cov %.1f  killed %2d/%d  score %.2f (excl. equivalent %.2f)  alive %s"
+          % (name, len(cov) / len(BRANCHES), len(killed), len(mutants), ms_all, ms_adj, alive))
+
+print("\n3) flaky tests: rerun each test k times, flag it if outcomes disagree")
+rng = np.random.default_rng(19)
+pass_prob = np.array([1.0] * 270 + [0.0] * 6 + [0.5] * 8 + [0.9] * 8 + [0.99] * 8)
+for k in [2, 5, 10, 30, 100]:
+    runs = rng.random((len(pass_prob), k)) < pass_prob[:, None]
+    mixed = runs.any(axis=1) & ~runs.all(axis=1)
+    parts = []
+    for p in [0.5, 0.9, 0.99]:
+        grp = pass_prob == p
+        theory = 1 - p ** k - (1 - p) ** k
+        parts.append("p=%.2f %d/8 (theory %.2f)" % (p, mixed[grp].sum(), theory))
+    false_flags = mixed[(pass_prob == 1.0) | (pass_prob == 0.0)].sum()
+    print("  k=%3d  %s  stable tests flagged: %d" % (k, "  ".join(parts), false_flags))
+print("  chance a test passing 10%% of runs fails 4 runs in a row: %.2f" % (0.9 ** 4))
+
+
+def apfd(order, failing):
+    n, m = len(order), len(failing)
+    pos = {t: i + 1 for i, t in enumerate(order)}
+    return 1 - sum(pos[t] for t in failing) / (n * m) + 1 / (2 * n)
+
+
+print("\n4) test prioritization over 200 CI cycles, 50 tests (APFD, higher is better)")
+rng = np.random.default_rng(7)
+fail_rate = np.where(rng.random(50) < 0.2, rng.uniform(0.05, 0.3, 50), 0.002)
+history = np.zeros(50)
+scores = {"random order": [], "most past failures first": [], "ideal (failing first)": []}
+for cycle in range(200):
+    failing = set(np.flatnonzero(rng.random(50) < fail_rate).tolist())
+    if failing:
+        orders = {
+            "random order": list(rng.permutation(50)),
+            "most past failures first": list(np.argsort(-history, kind="stable")),
+            "ideal (failing first)": sorted(range(50), key=lambda t: t not in failing),
+        }
+        for name, order in orders.items():
+            scores[name].append(apfd(order, failing))
+    for t in failing:
+        history[t] += 1
+print("  cycles with at least one failure: %d" % len(scores["random order"]))
+for name, s in scores.items():
+    print("  %-26s mean APFD %.3f" % (name, np.mean(s)))
+```
+
+程序输出：
+
+```text
+1) branch coverage of triangle(), 10 branch outcomes, budget 2000 runs, 30 seeds
+  random inputs                   mean coverage 0.813  equilateral hit  0/30  right scalene hit  4/30
+  coverage-guided mutation        mean coverage 0.900  equilateral hit 30/30  right scalene hit  0/30
+  search-based (branch distance)  mean coverage 0.933  equilateral hit 30/30  right scalene hit 10/30
+
+2) mutation testing: 10 mutants, mutant 5 is equivalent
+  A: covers all branches, checks label is valid  branch cov 1.0  killed  0/10  score 0.00 (excl. equivalent 0.00)  alive [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  B: same inputs, exact expected labels          branch cov 1.0  killed  5/10  score 0.50 (excl. equivalent 0.56)  alive [1, 2, 3, 5, 6]
+  C: B plus boundary inputs, exact labels        branch cov 1.0  killed  8/10  score 0.80 (excl. equivalent 0.89)  alive [1, 5]
+
+3) flaky tests: rerun each test k times, flag it if outcomes disagree
+  k=  2  p=0.50 3/8 (theory 0.50)  p=0.90 2/8 (theory 0.18)  p=0.99 0/8 (theory 0.02)  stable tests flagged: 0
+  k=  5  p=0.50 8/8 (theory 0.94)  p=0.90 4/8 (theory 0.41)  p=0.99 1/8 (theory 0.05)  stable tests flagged: 0
+  k= 10  p=0.50 8/8 (theory 1.00)  p=0.90 7/8 (theory 0.65)  p=0.99 1/8 (theory 0.10)  stable tests flagged: 0
+  k= 30  p=0.50 8/8 (theory 1.00)  p=0.90 7/8 (theory 0.96)  p=0.99 0/8 (theory 0.26)  stable tests flagged: 0
+  k=100  p=0.50 8/8 (theory 1.00)  p=0.90 8/8 (theory 1.00)  p=0.99 6/8 (theory 0.63)  stable tests flagged: 0
+  chance a test passing 10% of runs fails 4 runs in a row: 0.66
+
+4) test prioritization over 200 CI cycles, 50 tests (APFD, higher is better)
+  cycles with at least one failure: 135
+  random order               mean APFD 0.504
+  most past failures first   mean APFD 0.896
+  ideal (failing first)      mean APFD 0.984
+```
+
+<strong>随机输入漏掉罕见分支。</strong>随机测试的平均分支覆盖率是0.813。30次里它一次也没造出等边三角形，因为三个随机数恰好相等的可能性极小。直角三角形也只在30次中的4次里找到。
+
+<strong>有引导就能找到，前提是引导对路。</strong>覆盖引导的变异达到0.900，每次都找到等边的情况，因为它有一种变异是把一条边复制给另一条边。它从没找到直角三角形，因为没有哪一步变异能以它看得见的方式靠近 $x^2+y^2=z^2$。基于搜索的生成器顺着分支距离下坡，达到0.933，在30次中的10次里找到直角三角形。这个差距来自我们选的变异操作和预算；换一种选择，结果会变。
+
+<strong>全覆盖，却一个缺陷也没抓到。</strong>三个套件都覆盖了每个分支结果。可套件 A 一个变异体也没杀死，因为每个变异体返回的仍是某个合法标签。这一行输出就是测试预言问题。用精确的期望标签（套件 B）杀死10个中的5个，加上边界输入（套件 C）后增加到8个。
+
+<strong>存活者给出两种不同的教训。</strong>变异体5把 `a == b and b == c` 改成 `a == b and a == c`。两者意思完全一样，所以它永远杀不死。排除它之后，套件 C 的得分是0.89。变异体1把 `c <= 0` 改成 `c <= 1`，它不是等价的。练习3问哪个测试能杀死它。
+
+<strong>偶尔的不稳定躲得过重跑。</strong>通过率一半的测试，重跑五次以内都被标出。通过率99%的测试，即使重跑100次，8个里也只标出6个，与理论值0.63相符。每组只有8个测试，计数会在理论值附近摆动；$k=30$ 时8个一个都没标出，而期望比例是26%。随机种子没有挑选过。稳定测试从未被误标，因为在这个模拟里，稳定测试是完全确定的。
+
+<strong>历史是一条又便宜又强的基线。</strong>按过去失败次数排序，把平均 APFD 从随机顺序的0.504提高到0.896，接近事先知道答案的理想顺序的0.984。它在这里有效，是因为我们设定了一组固定的易错测试。在真实代码库里，哪些测试易错会漂移。
+
+<h2 id="limitations">局限与未解决的问题</h2>
+
+本节列出这些方法和这个小实验说明不了的东西。
+
+<strong>覆盖不等于正确。</strong>覆盖率高只说明代码跑过。套件 A 分支全覆盖，却什么也没抓到。Barr 等人指出，输入生成的进展远快于预言的自动化。[§1][barr]
+
+<strong>生成的预言把今天的行为冻结起来。</strong>EvoSuite 的断言和 LLM 写的断言，大多记录的是代码现在的行为。它们能抓住以后的改动，抓不住已经存在的缺陷。[§3][evosuite] Schäfer 等人自己也说，他们的非平凡断言统计门槛很低。[Threats][schafer]
+
+<strong>LLM 测试结果有时效，范围也窄。</strong>TestPilot 的数字来自2023年前后的模型（主要是 gpt3.5-turbo）、25个 JavaScript 包，而且是各包的中位数。作者说结果未必能推广到别的代码库或语言。[Threats][schafer] 更新的模型可能更好，也可能表现不同；这两方面的证据我们都没读到。
+
+<strong>变异分数取决于变异体。</strong>变异操作决定了哪些缺陷算数。等价变异体一般无法检测，所以工具常报告原始比例。在 Jia 和 Harman 写综述时，生成测试去杀死存活变异体仍是未解决的问题。[§IX][jia]
+
+<strong>不稳定的标签本身也不确定。</strong>Pinto 等人指出，连续100次结果一致而被判为稳定的测试，仍可能不稳定。[§6.1][pinto] 他们分类器的 F1 为0.95，来自一个平衡、按大小匹配的样本，并做了随机的80/20划分。“job”出现在524个不稳定测试中，但这些测试只来自两个项目。分类器可能部分学到的是测试来自哪个项目。作者没有尝试项目内部的分类，所以在单个项目内部或未来的测试上，准确率可能更低。[§5.4, §6.1][pinto] 我们的重跑公式还假设各次运行独立；真实的不稳定常取决于测试顺序、时序或环境。
+
+<strong>优先级排序的数据稀缺。</strong>Spieker 等人在三个工业数据集上做了评估。他们还假设每个失败测试对应一个不同的故障，而这并不总成立。[§4.4][spieker]
+
+<strong>小实验只是小实验。</strong>一个小函数、十个手写变异体、虚构的通过率和故障率。这些比较用来说明机制，不是基准测试。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及预言问题、三道手算题、一个存活的变异体、怎样读一项报告结果，以及一个设计选择。
+
+1. 套件 A 覆盖了 `triangle` 的每个分支结果，却一个变异体也没杀死。解释原因。
+   <strong>答案：</strong>它的预言只检查输出是不是六个合法标签之一。每个变异体返回的仍是合法标签，所以检查从不失败。覆盖率衡量运行了什么，不衡量检查了什么。这就是测试预言问题：输入容易，评判输出难。
+2. 一个测试套件杀死20个变异体中的12个，其中4个是等价变异体。变异分数是多少？其次，一个不稳定测试以0.95的概率通过，重跑5次把它标出的概率是多少？最后，5个测试按顺序运行，2个失败测试排在第1和第3位，APFD 是多少？
+   <strong>答案：</strong>原始比例是 $12/20=0.60$，变异分数是 $12/(20-4)=0.75$。重跑的概率为 $1-0.95^5-0.05^5\approx1-0.7738-0.0000003\approx0.226$。这个顺序的 $\mathrm{APFD}=1-(1+3)/(5\cdot2)+1/(2\cdot5)=1-0.4+0.1=0.70$。
+3. 变异体1在套件 C 下存活。它是等价的吗？如果不是，哪个测试能杀死它？为什么变异体5永远杀不死？
+   <strong>答案：</strong>变异体1把 `c <= 0` 改成 `c <= 1`。它不等价：对 $(1,1,1)$，原程序返回“equilateral”，变异体返回“invalid”。加上这个测试就能杀死它，此后套件 C 杀死全部9个非等价变异体。变异体5在 `a == b and ...` 里把 `b == c` 换成 `a == c`。当 $a=b$ 时，两个条件完全相同，所以没有任何输入能区分它们。
+4. 某厂商说它的 LLM 工具写出的单元测试语句覆盖率达到70%。在相信这个数字之前，你还会问什么？
+   <strong>答案：</strong>覆盖率是只算通过的测试（TestPilot 的做法），还是算全部测试（Nessie 的做法）。有多少测试能通过（TestPilot 中位数48.0%），有多少测试的断言触及被测代码（61.4%）。测试套件的变异分数是多少。被评测的项目会不会在模型的训练数据里。以及这个数字是许多项目的中位数，还是单个例子。
+5. 你的 CI 套件有5,000个系统测试，没有覆盖率数据，夜间预算只够跑1,000个。你会怎么做，又怎样检验？
+   <strong>答案：</strong>采用基于历史的优先级排序和选择。先用简单的“最近失败优先”规则；历史数据丰富时，再考虑 Retecs 这样的学习方法。用该方法没见过的历史周期上的 APFD 或 NAPFD 来评判。新出现的失败要重跑以识别不稳定测试。要记住，很少失败的不稳定测试需要很多次重跑：小实验里，重跑100次也只标出了通过率0.99的8个测试中的6个。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这些想法的来源，并给出接下来可读的内容。
+
+变异测试是这里最老的想法。Jia 和 Harman 把它追溯到 Lipton 1971年的一篇学生论文。领域的诞生则以 DeMillo 等人和 Hamlet 在1970年代末的论文为标志。他们的综述涵盖了截至2009年的390多篇论文。[§I][jia] “测试预言”一词最早出现于1978年。Barr 等人2015年的综述把此后关于预言问题的工作归入一个框架。[§1, §3][barr]
+
+基于搜索的生成在2000年代和2010年代走向成熟。EvoSuite 的整体套件方法见于它2011年的工具论文。[§2][evosuite] 学习借助 NEUZZ 这类代理模型进入了模糊测试。[§I][neuzz] 学习也借助 Retecs 这类基于历史的方法进入了 CI。[§1][spieker] 静态预测不稳定测试的工作，以 Pinto 等人2020年的研究为代表。[§1][pinto] 之后，语言模型把测试生成变成了写提示的问题。[§1][schafer]
+
+接下来可以读：[机器学习系统测试](/zh/wiki/ml-testing/)讲怎样测试模型本身，[数值代码测试](/zh/wiki/testing-numerical-code/)讲由数学构造的预言。[压力测试](/zh/wiki/stress-testing/)探查稳健性。[编程智能体](/zh/wiki/coding-agents/)和[程序综合](/zh/wiki/program-synthesis/)讲会写代码的机器。另见[代码生成](/zh/wiki/code-generation/)和[网络安全中的机器学习](/zh/wiki/cybersecurity-ai/)。
+
+[schafer]: https://arxiv.org/pdf/2302.06527v4
+[evosuite]: https://www.evosuite.org/wp-content/papercite-data/pdf/esecfse11.pdf
+[jia]: http://crest.cs.ucl.ac.uk/fileadmin/crest/sebasepaper/JiaH10.pdf
+[barr]: https://discovery.ucl.ac.uk/id/eprint/1471263/1/06963470.pdf
+[pinto]: https://www.cin.ufpe.br/~damorim/publications/pintoETALmsr2020.pdf
+[neuzz]: https://arxiv.org/pdf/1807.05620v4
+[spieker]: https://arxiv.org/pdf/1811.04122v1

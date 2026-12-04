@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "scientific-discovery": ["active-learning", "bayesian-optimization"],
+  "software-testing-ai": ["ml-testing", "hill-climbing"],
   "code-generation": ["decoder-only-models", "sampling-temperature", "program-synthesis"],
   "cybersecurity-ai": ["precision-recall", "imbalanced-learning", "train-test-splits"],
   "traffic-optimization": ["markov-decision-processes", "q-learning", "graph-neural-networks"],
@@ -988,6 +990,28 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["scientific-discovery", "gaussian-processes"],
+  ["scientific-discovery", "lasso"],
+  ["scientific-discovery", "interpretable-models"],
+  ["scientific-discovery", "reproducibility"],
+  ["scientific-discovery", "data-leakage"],
+  ["scientific-discovery", "protein-structure"],
+  ["scientific-discovery", "materials-discovery"],
+  ["scientific-discovery", "drug-discovery"],
+  ["scientific-discovery", "weather-forecasting"],
+  ["scientific-discovery", "climate-ai"],
+  ["scientific-discovery", "genomics-ai"],
+  ["scientific-discovery", "automated-theorem-proving"],
+  ["scientific-discovery", "theorem-proving-applications"],
+  ["software-testing-ai", "testing-numerical-code"],
+  ["software-testing-ai", "stress-testing"],
+  ["software-testing-ai", "coding-agents"],
+  ["software-testing-ai", "program-synthesis"],
+  ["software-testing-ai", "local-search"],
+  ["software-testing-ai", "reinforcement-learning"],
+  ["software-testing-ai", "benchmark-contamination"],
+  ["software-testing-ai", "ml-ci-cd"],
+  ["software-testing-ai", "cybersecurity-ai"],
   ["code-generation", "benchmark-contamination"],
   ["code-generation", "benchmark-design"],
   ["code-generation", "agent-evaluation"],
