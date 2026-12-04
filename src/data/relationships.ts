@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "representation-harms": ["word2vec", "distributed-representations", "hypothesis-testing"],
+  "dataset-bias": ["sampling-bias", "slice-evaluation", "data-labeling"],
   "fairness-tradeoffs": ["fairness-definitions", "confusion-matrix", "roc-auc"],
   "fairness-definitions": ["confusion-matrix", "precision-recall", "calibration-metrics"],
   "ai-risk-management": ["responsible-ai", "ml-monitoring"],
@@ -1004,6 +1006,21 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["representation-harms", "glove"],
+  ["representation-harms", "embedding-evaluation"],
+  ["representation-harms", "masked-language-modeling"],
+  ["representation-harms", "text-to-image"],
+  ["representation-harms", "clip"],
+  ["representation-harms", "benchmark-design"],
+  ["representation-harms", "dataset-bias"],
+  ["dataset-bias", "inter-annotator-agreement"],
+  ["dataset-bias", "medical-imaging"],
+  ["dataset-bias", "benchmark-design"],
+  ["dataset-bias", "face-recognition"],
+  ["dataset-bias", "genomics-ai"],
+  ["dataset-bias", "out-of-distribution"],
+  ["dataset-bias", "domain-adaptation"],
+  ["dataset-bias", "imbalanced-learning"],
   ["fairness-tradeoffs", "calibration-metrics"],
   ["fairness-tradeoffs", "precision-recall"],
   ["fairness-tradeoffs", "credit-modeling"],
