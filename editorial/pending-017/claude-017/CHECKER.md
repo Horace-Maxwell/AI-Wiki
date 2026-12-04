@@ -54,3 +54,4 @@ Before passing a topic, check that `data.json` aliases are unique ignoring case 
 - zh bold labels ending in Chinese punctuation use `<strong>…</strong>`, never `**…**`.
 - Shared source IDs already in `src/data/sources.ts` are reused unchanged; put this topic's locators in `sourceChecks`.
 - The research and the writing were done by the same subagent this batch, so check facts.md claims against the sources themselves, not only against the article.
+- In `review.json` check and fix text, never write literal Markdown such as two asterisks or backticked patterns: the site's review panel shows that text raw, and the link check fails on stray emphasis markers. Describe such issues in words ("unrendered bold labels").
