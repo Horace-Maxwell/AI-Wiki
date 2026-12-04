@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "roi-measurement": ["randomized-experiments", "causal-inference", "ai-cost-models"],
+  "product-experimentation": ["randomized-experiments", "hypothesis-testing", "statistical-power"],
   "human-ai-teaming": ["uncertainty-calibration", "calibration-metrics", "bayesian-decision-theory"],
   "public-sector-ai": ["fraud-detection", "roc-auc", "calibration-metrics"],
   "legal-document-analysis": ["information-extraction", "text-classification", "precision-recall"],
@@ -996,6 +998,20 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["roi-measurement", "difference-in-differences"],
+  ["roi-measurement", "confounding"],
+  ["roi-measurement", "heterogeneous-treatment-effects"],
+  ["roi-measurement", "customer-support-ai"],
+  ["roi-measurement", "code-generation"],
+  ["roi-measurement", "application-selection"],
+  ["roi-measurement", "product-experimentation"],
+  ["product-experimentation", "canary-shadow"],
+  ["product-experimentation", "deployment-strategies"],
+  ["product-experimentation", "multiple-testing"],
+  ["product-experimentation", "effect-sizes"],
+  ["product-experimentation", "multi-armed-bandits"],
+  ["product-experimentation", "ai-search-products"],
+  ["product-experimentation", "heterogeneous-treatment-effects"],
   ["human-ai-teaming", "conformal-prediction"],
   ["human-ai-teaming", "human-evaluation"],
   ["human-ai-teaming", "shap"],
