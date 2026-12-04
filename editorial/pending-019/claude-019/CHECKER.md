@@ -67,3 +67,4 @@ Before passing a topic, check that `data.json` aliases are unique ignoring case 
 ## Scratch files
 
 Keep temporary files in your own subfolder of the session scratchpad, named after your topics (for example `scratchpad/019-<topic1>-<topic2>/`). Other agents run at the same time and share the scratchpad root, so a file there can be overwritten.
+- Do not open a refused or bot-checked page in a browser to get past the check.
