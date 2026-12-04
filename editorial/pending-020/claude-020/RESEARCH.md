@@ -72,3 +72,7 @@ Keep temporary files in your own subfolder of the session scratchpad, named afte
 - Contested or speculative topics (alignment, societal scenarios, AGI, open problems, AI and labour, environmental impacts): present positions as attributed positions and evidence as evidence; separate measured findings from forecasts.
 - US dollar amounts as "USD", never bare dollar signs (they render as math).
 - If you used a random seed or changed the example after seeing results, say so in the article text; claims resting on runs the example does not print are dropped.
+
+## Change from 2026-12-04: Gemini (Neon) writes the article prose
+
+The user asked that article prose be generated in the Gemini app (Neon model). From now on the Claude research subagent produces ONLY `facts.md`, `example.py`, `example.stdout.txt` and `data.json` (Step 1), and does NOT write en.mdx/zh.mdx. Make facts.md complete enough to write from: every fact with its source locator, every hedge, the en and zh titles and one-sentence descriptions you propose, the article level and kind, the source URLs for reference links, which published articles to link and which sibling topics to name as inline code, and an outline of the six sections with the key point of each. The main session then has Gemini write the articles from these files per `GEMINI-WRITER.md`, injects the exact code and output, and an independent Claude checker verifies everything.
