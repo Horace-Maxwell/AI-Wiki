@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "evaluation-reporting": ["benchmark-design", "slice-evaluation", "confidence-intervals"],
+  "effect-sizes": ["hypothesis-testing", "confidence-intervals", "statistical-power"],
   "stress-testing": ["model-evaluation", "ml-testing"],
   "out-of-distribution": ["model-evaluation", "generalization", "roc-auc"],
   "reproducibility": ["experiment-tracking", "random-seeds", "statistical-power"],
@@ -958,6 +960,21 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["evaluation-reporting", "hyperparameter-search"],
+  ["evaluation-reporting", "benchmark-contamination"],
+  ["evaluation-reporting", "human-evaluation"],
+  ["evaluation-reporting", "calibration-metrics"],
+  ["evaluation-reporting", "random-seeds"],
+  ["evaluation-reporting", "experiment-tracking"],
+  ["evaluation-reporting", "ai-cost-models"],
+  ["evaluation-reporting", "ml-testing"],
+  ["effect-sizes", "bootstrap"],
+  ["effect-sizes", "multiple-testing"],
+  ["effect-sizes", "heterogeneous-treatment-effects"],
+  ["effect-sizes", "randomized-experiments"],
+  ["effect-sizes", "random-seeds"],
+  ["effect-sizes", "slice-evaluation"],
+  ["effect-sizes", "human-evaluation"],
   ["stress-testing", "benchmark-design"],
   ["stress-testing", "slice-evaluation"],
   ["stress-testing", "vision-robustness"],
