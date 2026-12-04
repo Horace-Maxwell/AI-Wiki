@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "data-drift": ["hypothesis-testing", "multiple-testing", "domain-adaptation"],
+  "ml-monitoring": ["ml-lifecycle", "model-serving", "hypothesis-testing"],
   "canary-shadow": ["model-serving", "statistical-power", "deployment-strategies"],
   "deployment-strategies": ["model-serving", "randomized-experiments"],
   "ml-containers": ["git-reproducibility", "model-serving"],
@@ -924,6 +926,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["data-drift", "statistical-power"],
+  ["data-drift", "permutation-tests"],
+  ["data-drift", "kl-divergence"],
+  ["data-drift", "kernel-trick"],
+  ["data-drift", "ml-lifecycle"],
+  ["ml-monitoring", "data-drift"],
+  ["ml-monitoring", "inference-latency"],
+  ["ml-monitoring", "data-pipelines"],
+  ["ml-monitoring", "multiple-testing"],
+  ["ml-monitoring", "feature-stores"],
+  ["ml-monitoring", "uncertainty-calibration"],
   ["canary-shadow", "statistical-power"],
   ["canary-shadow", "multiple-testing"],
   ["canary-shadow", "randomized-experiments"],

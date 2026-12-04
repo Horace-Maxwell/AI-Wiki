@@ -1,0 +1,273 @@
+---
+{"topic": "ml-monitoring", "locale": "en", "title": "Model monitoring: knowing when a deployed model goes wrong", "description": "Once a model serves real traffic, something has to notice when it breaks. Learn the layers worth watching, from latency and errors through data quality and input distributions to model quality when labels arrive late, how to set alert thresholds without drowning in false alarms, and who should own the dashboards and pages.", "kind": "engineering", "level": "intermediate", "sources": ["sre-monitoring-distributed-systems-scoped-018", "shankar-operationalizing-ml-2022-scoped-018", "breck-ml-test-score-2017-scoped-017", "sculley-hidden-debt-2015-scoped-017"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">A model that fails quietly</h2>
+
+Model monitoring means measuring a deployed model and its service every day, and raising an alert when something looks wrong. It matters because a broken model rarely crashes. It keeps answering, just badly. A loan model fed a broken income column still returns scores, and nobody notices until the defaults arrive months later.
+
+Ordinary software usually fails loudly, with an error or a timeout. A model can fail silently: the service is healthy, yet its inputs are corrupted or the world has moved on. So ML monitoring watches more than servers. It also watches the data going in, the predictions coming out, and, when labels finally arrive, the quality of those predictions. [§V][breck]
+
+Watching is the easy half. The hard half is deciding when a person should be interrupted. Alert too often and people stop reading alerts. Alert too rarely and a real problem runs for weeks. In one study of 18 qualitative interviews with ML engineers, false alarms were the pain point discussed most often. [§5.1.2][shankar]
+
+This article goes through the layers worth watching, the special trouble of labels that arrive late, and how to set thresholds. A toy service then shows which signal catches which incident, how early, and how many false alarms each threshold costs.
+
+<h2 id="theory">What to watch, and when to wake someone</h2>
+
+This section builds the monitoring stack from the bottom up, then turns to alerts, dashboards and ownership.
+
+### Layer 1: the service itself
+
+Start with what any web service needs. Google's site reliability engineering (SRE) book names four golden signals for a user-facing system. [Four Golden Signals][sre]
+
+- **Latency:** how long a request takes. Track failed requests separately, because a fast error can make average latency look good.
+- **Traffic:** how much demand arrives, such as requests per second.
+- **Errors:** the share of requests that fail. This includes explicit failures, wrong content behind a success code, and answers slower than promised.
+- **Saturation:** how full the service is, for its most limited resource such as memory.
+
+Averages hide trouble. With a mean latency of 100 ms, 1% of requests can easily take 5 seconds. So collect counts in latency buckets, or watch a high percentile such as the 99th (p99). [Worrying About Your Tail][sre] Our [inference latency](/en/wiki/inference-latency/) and [model serving](/en/wiki/model-serving/) articles go deeper.
+
+The SRE chapter also separates **white-box monitoring**, which reads a system's internal metrics and logs, from **black-box monitoring**, which tests the system from outside as a user would. Black-box checks see problems already hurting users. White-box checks can also warn of problems about to happen. [Definitions; Black-Box Versus White-Box][sre]
+
+### Layer 2: data quality
+
+A model trusts its inputs. If an upstream table changes, the model will not complain. Shankar and colleagues, who interviewed 18 ML engineers, describe a spectrum of data errors. [§5.1.2][shankar]
+
+- **Hard errors** give obviously bad predictions: swapped columns, or impossible values such as a negative age.
+- **Soft errors** look plausible: a few missing values that get filled in, so predictions still seem reasonable.
+- **Drift errors** build up slowly, as live data start to look like a different population.
+
+The cheapest checks catch hard errors. Breck and colleagues recommend writing the expected schema down, meaning each feature's type and allowed range, and alerting when serving data break it. [Monitor 2][breck] The engineers interviewed checked value bounds, the share of non-missing values, and schema conformance. [§4.5.4][shankar] Schema checks and training–serving skew are covered in [data pipelines](/en/wiki/data-pipelines/).
+
+Soft errors are harder. A missing value replaced by a default number is no longer "missing". A check that counts nulls will not see it.
+
+### Layer 3: input and prediction distributions
+
+Some problems show up only as a change in the shape of the data. The average of a feature moves, or the share of positive predictions jumps. Breck and colleagues suggest comparing summary statistics of training and serving features, such as minimum, maximum, mean and fraction missing. [Monitor 3][breck]
+
+A distribution check needs no labels, which makes it fast. But it answers a narrower question: are the inputs different? It does not say whether the model got worse. How to test for such changes, and how to avoid false alarms across many features, is the subject of `data-drift`.
+
+The prediction side is useful too. If the model suddenly approves far fewer loans, something changed. Sculley and colleagues suggest **prediction bias**: the distribution of predicted labels should match the distribution of observed labels. A model that always predicts the average also passes this test, so it is a diagnostic, not proof of quality. [§7][sculley]
+
+### Layer 4: model quality, when labels arrive late
+
+The direct measure is quality on live traffic: accuracy, error, or a business metric. It needs the true answer, the label. Labels often come late.
+
+Breck and colleagues note that validation data are always older than live data. They also note that correct labels may not be known soon after a prediction. [Monitor 7][breck] Among the interviewed engineers, delayed feedback was the most frequently reported data issue. One said feedback arrived at least two weeks late. Teams with immediate clicks, such as recommender systems, did not have this problem. [§5.1.2][shankar]
+
+The delay sets a floor on detection time. If a problem starts on day $t_0$ and labels take $L$ days, accuracy cannot reveal it before day $t_0+L$.
+
+$$t_{\text{seen}}\ \ge\ t_0+L$$
+
+In words: a quality alarm can fire no earlier than the start of the problem $t_0$ plus the label delay $L$.
+
+While waiting, teams lean on **proxy metrics**, signals that move with quality but are available sooner. Breck and colleagues list prediction bias on data slices, labels that happen to arrive at once (such as ad clicks), and human raters labelling a sample of logged traffic. [Monitor 7][breck] The positive rate and early partial labels serve the same purpose. Model **staleness** is another: how old the model in production is, compared with how fast quality is known to decay. [Monitor 4][breck] Changes in the relationship between inputs and labels, which only labels can reveal, belong to `concept-drift`.
+
+### Turning numbers into alerts
+
+Each metric needs a rule for when to alert. A simple rule compares today's value with a band learned on normal days.
+
+$$z_t=\frac{m_t-\bar m_{\text{ref}}}{s_{\text{ref}}},\qquad \text{alarm if } \lvert z_t\rvert>k$$
+
+In words: $z_t$ is how many reference standard deviations $s_{\text{ref}}$ today's value $m_t$ sits from the reference mean $\bar m_{\text{ref}}$, and the rule fires when that distance exceeds a threshold $k$.
+
+The catch is that teams watch many metrics. If each of $M$ metrics has a small false-alarm probability $\alpha$ per day, the alarms add up.
+
+$$\mathbb E[\text{false alarms per day}]=M\alpha,\qquad \Pr(\text{at least one})=1-(1-\alpha)^{M}$$
+
+In words: $M$ independent metrics, each wrong with probability $\alpha$ on a normal day, give $M\alpha$ false alarms a day on average. The chance of at least one grows quickly with $M$.
+
+For a normally distributed metric, $k=3$ gives $\alpha\approx0.0027$. With 100 metrics that is about 0.27 false alarms a day, so about one day in four has at least one. With $k=2$ it is 4.55 a day. These numbers are our own calculation, assuming independent normal metrics. The engineers interviewed put alerts on every input and output column and saw exactly this: with many metrics, something is almost always firing. [§5.1.2][shankar] The general problem is covered in [multiple testing](/en/wiki/multiple-testing/).
+
+Breck and colleagues say thresholds need careful tuning to balance false positives against false negatives. [Monitor 2][breck] One engineer put it bluntly: collecting metrics is easy, but nobody knows how to set the alert predicates on top of them. [§4.5.4][shankar] None of the interviewed teams had solved this. [§5.1.2][shankar]
+
+### Alert fatigue
+
+Too many alerts cause **alert fatigue**: people skim, silence or ignore alerts, and real problems slip through. The SRE chapter says a page interrupts work or sleep, and that frequent pages lead people to miss a real page hidden in the noise. [Why Monitor?][sre] One interviewed engineer estimated that about 90% of their alerts were not urgent. [§5.1.2][shankar]
+
+The SRE chapter offers a test for every page. [Tying These Principles Together][sre]
+
+- It must be **urgent and actionable**: someone can and must do something now.
+- It should need **judgment**. If the response is robotic, automate it.
+- It should be about a **new** problem, not a known one.
+- It should signal **real user harm**, not a test deployment or drained traffic.
+
+It also advises paging on **symptoms**, what users feel, rather than on **causes**. Causes are many, and in a layered system one team's cause is another team's symptom. Cause-oriented checks still help, but as aids to debugging. [Symptoms Versus Causes; Conclusion][sre] A cautionary tale: Google's Bigtable team once paged on a latency target so noisy that it missed real user problems. It temporarily relaxed the target and turned off email alerts to make room for real fixes. [Bigtable SRE][sre]
+
+### Dashboards, tickets and ownership
+
+Not every signal should page. The SRE chapter distinguishes three kinds of alert: a ticket, an email and a page. It finds email alerts of little value. A **dashboard** of ongoing, non-urgent problems is better: a prebuilt view of the service's most important metrics. [Definitions; Conclusion][sre]
+
+Monitoring also needs owners. Interviewed teams ran on-call rotations of one or two weeks, filed tickets into a shared queue of ML bugs, and wrote incident reports. Some set service level objectives (SLOs), such as 95% accuracy for an image classifier, so that "broken" had a definition. [§4.5.6][shankar] Some kept an older or simpler fallback model ready. [§4.5.2][shankar] Breck and colleagues add that an ML-specific response is to roll back the trained model, not just the code. [§V][breck] Sculley and colleagues ask that upstream data producers be monitored too, with alerts that travel in both directions. [§7][sculley]
+
+<h2 id="implementation">A toy service with five incidents</h2>
+
+This section simulates one monitored service and injects five different incidents, one at a time. Everything is synthetic.
+
+**The model.** A [logistic regression](/en/wiki/logistic-regression/) is trained on 10000 clean examples with five features. Only $x_1$, $x_2$ and, weakly, $x_4$ affect the label. On a normal day, 1% of values are missing and are filled with 0.
+
+**The traffic.** The service handles 2000 requests a day. Labels arrive 7 days late.
+
+**The monitor.** Each day it computes 14 metrics. They are p99 latency, error rate, the missing rate and mean of each feature, the positive rate and accuracy. The positive rate is the share of requests the model calls positive. Alarm bands come from 30 clean days, using the $z$ rule above.
+
+**The incidents.** Each run lasts 60 days, and its incident starts on day 20.
+
+- **Missing values:** an upstream join drops $x_2$ for 40% of rows. They arrive empty and are filled with 0.
+- **Sentinel bug:** the same rows arrive as −1, an upstream default, so nothing looks missing. These two bugs are our illustrations of the soft errors the interviews describe.
+- **Benign drift:** the mean of $x_3$, a feature the label ignores, rises a little every day.
+- **Slow dependency:** for three days, 5% of requests take an extra 300 ms.
+- **Relationship change:** $x_2$ stops affecting the label. Inputs are unchanged.
+
+```python
+# Monitoring a deployed classifier: which signal notices which problem, and when.
+# Everything is synthetic: one simulated service, 2000 requests a day.
+import numpy as np
+
+N, DELAY, START = 2000, 7, 20  # labels for day t arrive on day t + DELAY; incidents start on day 20
+TRUE_W = np.array([-0.5, 2.0, 1.5, 0.0, 0.3, 0.0])  # intercept, then features x1..x5
+SIGNALS = ["p99 latency", "error rate", "missing x2", "mean x2", "mean x3", "positive rate", "accuracy"]
+
+
+def day_traffic(day, event, rng):
+    x = rng.normal(0, 1, (N, 5))
+    missing = rng.uniform(0, 1, (N, 5)) < 0.01  # 1% of values are normally missing
+    w, slow, on = TRUE_W.copy(), 0.0, day >= START
+    if on and event == "missing values":  # an upstream join drops x2 for 40% of rows
+        missing[:, 1] |= rng.uniform(0, 1, N) < 0.4
+    if on and event == "benign drift":  # x3, which the label ignores, drifts slowly
+        x[:, 2] += 0.04 * (day - START)
+    if on and event == "slow dependency" and day < START + 3:
+        slow = 0.05
+    if on and event == "relationship change":  # x2 stops mattering for the label
+        w[2] = 0.0
+    p = 1 / (1 + np.exp(-(w[0] + x @ w[1:])))
+    y = (rng.uniform(0, 1, N) < p).astype(float)
+    if on and event == "sentinel bug":  # x2 reaches the model as -1, an upstream default, for 40% of rows
+        x[:, 1] = np.where(rng.uniform(0, 1, N) < 0.4, -1.0, x[:, 1])
+    latency = rng.lognormal(np.log(40), 0.3, N) + 300 * (rng.uniform(0, 1, N) < slow)
+    errors = rng.uniform(0, 1, N) < 0.002
+    return x, missing, y, latency, errors
+
+
+def fit(x, y):
+    X = np.c_[np.ones(len(x)), x]
+    w = np.zeros(X.shape[1])
+    for _ in range(25):  # Newton steps for logistic regression
+        p = 1 / (1 + np.exp(-X @ w))
+        w -= np.linalg.solve(X.T @ ((p * (1 - p))[:, None] * X) + 1e-6 * np.eye(len(w)), X.T @ (p - y))
+    return w
+
+
+def metrics(x, missing, y, latency, errors, w):
+    served = np.where(missing, 0.0, x)  # the service imputes missing values with 0
+    pred = (np.c_[np.ones(N), served] @ w) > 0
+    row = {"p99 latency": np.quantile(latency, 0.99), "error rate": errors.mean()}
+    for j in range(5):
+        row["missing x%d" % (j + 1)] = missing[:, j].mean()
+        row["mean x%d" % (j + 1)] = served[:, j].mean()
+    row["positive rate"] = pred.mean()
+    row["accuracy"] = np.mean(pred == (y == 1))
+    return row
+
+
+rng = np.random.default_rng(42)
+train = [day_traffic(-1, None, rng) for _ in range(5)]
+w = fit(np.vstack([t[0] for t in train]), np.concatenate([t[2] for t in train]))
+ref = [metrics(*day_traffic(-1, None, rng), w) for _ in range(30)]  # 30 clean days set the bands
+names = list(ref[0])
+mu = {k: np.mean([r[k] for r in ref]) for k in names}
+sd = {k: np.std([r[k] for r in ref], ddof=1) for k in names}
+print("Model trained on 10000 clean examples; alarm bands from 30 clean days")
+print("  reference accuracy %.3f (daily sd %.4f), positive rate %.3f, p99 latency %.0f ms"
+      % (mu["accuracy"], sd["accuracy"], mu["positive rate"], mu["p99 latency"]))
+
+
+def z(row, k):
+    return (row[k] - mu[k]) / sd[k]
+
+
+print()
+print("Days from incident start (day %d) until each signal raises an alarm; '-' = none by day 59" % START)
+print("Accuracy needs labels, which arrive %d days late." % DELAY)
+print("%-20s %-5s" % ("incident", "|z|>") + "".join("%14s" % s for s in SIGNALS))
+for event in ["missing values", "sentinel bug", "benign drift", "slow dependency", "relationship change"]:
+    days = [metrics(*day_traffic(t, event, rng), w) for t in range(60)]
+    for thr in [3.0, 4.0]:
+        cells = []
+        for k in SIGNALS:
+            lag = DELAY if k == "accuracy" else 0
+            seen = [t + lag for t in range(START, 60) if abs(z(days[t], k)) > thr and t + lag < 60]
+            cells.append("-" if not seen else str(seen[0] - START))
+        print("%-20s %-5.0f" % (event, thr) + "".join("%14s" % c for c in cells))
+    after = days[START + 10]
+    print("%-20s day %d: accuracy %.3f, positive rate %.3f, missing x2 %.3f, mean x2 %+.3f, mean x3 %+.2f"
+          % ("", START + 10, after["accuracy"], after["positive rate"], after["missing x2"],
+             after["mean x2"], after["mean x3"]))
+
+print()
+print("False alarms on 365 clean days, %d metrics checked each day" % len(names))
+clean = [metrics(*day_traffic(-1, None, rng), w) for _ in range(365)]
+for thr in [2.0, 3.0, 4.0]:
+    per_day = [sum(abs(z(r, k)) > thr for k in names) for r in clean]
+    print("  |z| > %.0f: %.2f alarms a day, %3d of 365 days with at least one alarm"
+          % (thr, np.mean(per_day), sum(c > 0 for c in per_day)))
+counts = {k: sum(abs(z(r, k)) > 3.0 for r in clean) for k in names}
+top = sorted(counts.items(), key=lambda kv: -kv[1])[:4]
+print("  alarms at |z| > 3 by metric (top 4):", ", ".join("%s %d" % kv for kv in top))
+```
+
+**Every incident is caught by a different signal.** At $\lvert z\rvert>4$, the null-count check catches the missing values on day 0. It never sees the sentinel bug, because −1 is not missing. The mean of $x_2$ and the positive rate catch the sentinel on day 0 instead; the positive rate falls from 0.415 to 0.303. Only p99 latency sees the slow dependency. No label-free signal sees the relationship change.
+
+**Labels arrive late, and thresholds add delay.** The relationship change cuts accuracy from 0.814 to 0.723, yet accuracy flags it only after 7 days, exactly the label delay. The missing-values bug costs less, accuracy 0.783 on day 30. Its accuracy alarm comes after 8 days at $\lvert z\rvert>3$ and 13 days at $\lvert z\rvert>4$. Smaller drops take longer to clear a stricter bar.
+
+**Not every alarm means harm.** The drift in $x_3$ fires its alarm after 3 days at $\lvert z\rvert>4$, yet accuracy stays at 0.826 on day 30. The alarm is true; the input changed. It is just not a problem for this model.
+
+**False alarms depend steeply on the threshold.** On 365 clean days with 14 metrics, $\lvert z\rvert>2$ gives 0.82 alarms a day and at least one alarm on 207 days. $\lvert z\rvert>3$ gives 0.08 a day on 29 days, and $\lvert z\rvert>4$ none. Normal theory, our calculation for 14 independent metrics, predicts 0.64 and 0.038 a day for the first two. The observed rates are higher. Our reading, which the code does not test, is that 30 days give only a rough estimate of each band, and that some metrics are counts rather than smooth normal values. The incident runs show the same noise: at $\lvert z\rvert>3$, the error rate fires in the sentinel run and the mean of $x_2$ in the latency run, neither related to its incident.
+
+<h2 id="limitations">What monitoring cannot promise</h2>
+
+This section lists what the sources and the toy leave open.
+
+**Thresholds are still an open problem.** The interview study found no team that had solved the choice of alerts that are neither too noisy nor too quiet. Its authors call it an opportunity for new tools, not a solved problem. [§5.1.2][shankar] The $z$ band here is our simple choice, not a recommendation from any source.
+
+**Label-free signals can miss real harm.** Distribution checks and proxies answered "did the inputs change?", not "did quality fall?". The relationship change was invisible to them. Prediction bias needs observed labels, and a trivial model passes it. [§7][sculley]
+
+**Label-free signals can also cry wolf.** A drift alarm on a feature the model ignores is true and useless. Two interviewees said the alerts of outside data-monitoring services did not prevent failures, and one used such metrics mainly to explain drops after the fact. [§4.5.4][shankar]
+
+**The sources are narrow.** The SRE chapter is about distributed systems in general, not ML models. Breck's and Sculley's advice comes from Google's production systems. The interview study covers 18 engineers, and its counts are qualitative.
+
+**Monitoring itself costs effort.** The SRE chapter reports that a typical Google SRE team of 10–12 people has one or two members mainly building and maintaining monitoring. It warns that monitoring can grow so complex that it becomes fragile, and it suggests removing alerts and signals nobody uses. [Setting Reasonable Expectations; As Simple as Possible][sre]
+
+**The toy is a toy.** Its incidents are clean, start on a known day and happen one at a time. Real systems have overlapping incidents, weekly cycles, slices that fail separately and labels that arrive at uneven delays. Its numbers show trade-offs, not recommended settings.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover paging rules, a false-alarm calculation, a silent failure, a method choice and an evidence judgment.
+
+1. Why should pages be based on symptoms rather than causes?
+   <strong>Answer:</strong> Symptoms, such as slow responses, errors or wrong outputs, are what users feel, and there are few of them. Causes are many, and one team's cause is another team's symptom. A page must be urgent and actionable, so it should fire on real harm. Cause-oriented checks serve better as debugging aids. The exception is a very definite, imminent cause, such as a disk about to fill.
+2. A team watches 50 features with two statistics each, alerting at $\lvert z\rvert>3$. Assume independent normal metrics. How many false alarms a day should it expect, and how often is a day quiet? What changes at $\lvert z\rvert>2$?
+   <strong>Answer:</strong> $M=100$ and $\alpha\approx0.0027$, so about 0.27 false alarms a day. The chance of no alarm is $0.9973^{100}\approx0.763$, so about one day in four has a false alarm, roughly 99 a year. At $\lvert z\rvert>2$, $\alpha\approx0.0455$: about 4.55 false alarms a day, and a quiet day has probability $0.9545^{100}\approx0.0095$.
+3. Every input check is green and the positive rate is steady. Can the model still be failing?
+   <strong>Answer:</strong> Yes. If the relationship between inputs and labels changes, the inputs and predictions look the same. In the toy, accuracy fell from 0.814 to 0.723 while every label-free signal stayed quiet. Only labels revealed it, 7 days later. This is the domain of `concept-drift`.
+4. A fraud model learns the true label only after 60 days, when chargebacks arrive. What would you monitor, and what would page?
+   <strong>Answer:</strong> Page on service health: latency, errors and saturation. For data, check schema, ranges, missing values and suspicious default values such as −1 on each feature. Watch distributions of key features and of the score, plus the positive rate and model age (Breck Monitor 4). Have reviewers label a sample of recent traffic, and use early partial labels (Monitor 7). Send distribution alarms to a dashboard or ticket queue, and page only for large, definite deviations.
+5. A monitoring tool reports drift on 12 of 80 features this week. Should the on-call engineer roll the model back?
+   <strong>Answer:</strong> Not on that evidence alone. With 80 features, several alarms are expected by chance. First check whether the drifted features matter to the model, whether predictions or proxy quality moved, and whether a pipeline change explains it. Drift can be harmless, as with $x_3$ in the toy. Roll back if quality signals or a confirmed data bug point to harm.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces where the ideas come from and where to go next.
+
+Monitoring grew up in operations. Google's SRE book (O'Reilly, 2016; the free web edition carries a © 2017 footer) set out a widely read philosophy. Pages should be few, simple and based on symptoms. Dashboards handle everything else. And someone should track how often people are paged. Its monitoring chapter was written by Rob Ewaschuk. [Monitoring Distributed Systems][sre]
+
+Machine learning added new ways to fail. Sculley and colleagues described in 2015 how a changing world breaks ML systems and proposed prediction bias, action limits and monitoring of upstream producers. [§7][sculley] Breck and colleagues turned this into seven monitoring tests in their ML Test Score. [§V][breck] The [ML lifecycle](/en/wiki/ml-lifecycle/) article covers that rubric and when to retrain.
+
+Shankar and colleagues then asked practitioners how monitoring actually goes. They found late labels, noisy alerts and broken data, rather than slow natural drift, to be the main pains. [§5.1.2][shankar]
+
+Next steps: `data-drift` covers the statistics of detecting input changes. `concept-drift` covers changes in the input–label relationship. `ml-observability` covers logs and traces for debugging. [Canary and shadow deployment](/en/wiki/canary-shadow/) and `model-rollback` cover safe releases and retreats. [Feature stores](/en/wiki/feature-stores/) and [model registries](/en/wiki/model-registry/) help keep training and serving consistent and old versions ready. [Uncertainty calibration](/en/wiki/uncertainty-calibration/) helps judge whether predicted probabilities stay honest.
+
+[sre]: https://sre.google/sre-book/monitoring-distributed-systems/
+[shankar]: https://arxiv.org/abs/2209.09125
+[breck]: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf
+[sculley]: https://papers.nips.cc/paper_files/paper/2015/file/86df7dcfd896fcaf2674f757a2463eba-Paper.pdf

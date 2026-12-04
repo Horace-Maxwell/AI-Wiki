@@ -1,0 +1,273 @@
+---
+{"topic": "ml-monitoring", "locale": "zh", "title": "模型监控：及时发现部署后的模型出了问题", "description": "模型一旦服务真实流量，就要有东西在它出故障时发现问题。本文介绍值得监控的各个层次：从延迟和错误，到数据质量和输入分布，再到标签迟到时的模型质量；如何设置告警阈值而不被误报淹没；以及仪表盘和告警该由谁负责。", "kind": "engineering", "level": "intermediate", "sources": ["sre-monitoring-distributed-systems-scoped-018", "shankar-operationalizing-ml-2022-scoped-018", "breck-ml-test-score-2017-scoped-017", "sculley-hidden-debt-2015-scoped-017"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">悄无声息地出错的模型</h2>
+
+模型监控，是指每天度量已部署的模型及其服务，并在情况看起来不对时发出告警。它之所以重要，是因为坏掉的模型很少会崩溃。它照样给出回答，只是答得很差。一个贷款模型收到损坏的收入字段，照样输出分数，直到几个月后违约出现才有人发现。
+
+普通软件出错时通常动静很大，会报错或超时。模型却可能悄无声息地出错：服务一切正常，但输入已经损坏，或者外部世界已经变了。所以机器学习监控看的不只是服务器。它还看进入模型的数据、模型给出的预测，以及标签终于到达后这些预测的质量。[第V节][breck]
+
+观察是容易的一半。难的一半是决定什么时候该打扰一个人。告警太频繁，人们就不再看告警。告警太少，真正的问题会持续好几周。一项研究对18位机器学习工程师做了定性访谈，其中被讨论得最多的痛点是误报告警。[第5.1.2节][shankar]
+
+本文先逐层介绍值得监控的内容，再讲标签迟到带来的特殊麻烦，以及如何设置阈值。随后，一个玩具服务展示哪个信号能抓住哪类事故、能提前多久，以及每种阈值要付出多少误报。
+
+<h2 id="theory">该看什么，何时叫醒人</h2>
+
+本节自下而上搭建监控体系，再讨论告警、仪表盘和责任归属。
+
+### 第一层：服务本身
+
+先从任何网络服务都需要的东西开始。Google 的站点可靠性工程（SRE）一书为面向用户的系统列出了四个黄金信号。[四个黄金信号][sre]
+
+- <strong>延迟</strong>：一个请求耗时多久。失败请求要单独统计，因为很快返回的错误会让平均延迟显得很好看。
+- <strong>流量</strong>：到达的需求有多少，比如每秒请求数。
+- <strong>错误</strong>：失败请求所占的比例。它包括明确的失败、成功状态码背后返回了错误内容，以及比承诺更慢的回答。
+- <strong>饱和度</strong>：服务有多“满”，看的是最受限的资源，比如内存。
+
+平均值会掩盖问题。平均延迟为100毫秒时，很可能有1%的请求要花5秒。所以要按延迟区间统计请求数，或者看一个高百分位数，比如第99百分位（p99）。[关注尾部][sre] 更深入的内容见[推理延迟](/zh/wiki/inference-latency/)和[模型服务](/zh/wiki/model-serving/)。
+
+SRE 这一章还区分了<strong>白盒监控</strong>和<strong>黑盒监控</strong>。前者读取系统内部的指标和日志，后者像用户一样从外部测试系统。黑盒检查能看到已经在伤害用户的问题。白盒检查还能预警即将发生的问题。[定义；黑盒与白盒][sre]
+
+### 第二层：数据质量
+
+模型信任它的输入。上游的表变了，模型不会抱怨。Shankar 等人访谈了18位机器学习工程师，描述了一条数据错误的谱系。[第5.1.2节][shankar]
+
+- <strong>硬错误</strong>会给出明显错误的预测，比如列被调换，或者出现负数年龄这样不可能的值。
+- <strong>软错误</strong>看起来说得过去，比如少数缺失值被填上了，所以预测似乎仍然合理。
+- <strong>漂移错误</strong>是慢慢积累的：线上数据逐渐像是来自另一个群体。
+
+最便宜的检查能抓住硬错误。Breck 等人建议把预期的模式（schema）写下来，也就是每个特征的类型和允许的取值范围。线上数据违反它时就告警。[监控2][breck] 受访工程师会检查取值范围、非缺失值所占比例，以及数据是否符合模式。[第4.5.4节][shankar] 模式检查和训练–服务偏差的细节见[数据流水线](/zh/wiki/data-pipelines/)。
+
+软错误更难抓。一个缺失值如果被替换成某个默认数字，它就不再是“缺失”。只统计空值的检查看不到它。
+
+### 第三层：输入分布与预测分布
+
+有些问题只表现为数据形状的变化。某个特征的平均值移动了，或者预测为正类的比例突然跳了一下。Breck 等人建议比较训练特征和线上特征的汇总统计量，比如最小值、最大值、均值和缺失比例。[监控3][breck]
+
+分布检查不需要标签，所以很快。但它回答的问题更窄：输入是否不同了？它并不说明模型是否变差。如何检验这类变化，以及如何在很多特征上避免误报，是 `data-drift` 的主题。
+
+预测一侧同样有用。如果模型突然批准的贷款少了很多，一定是有什么变了。Sculley 等人建议检查<strong>预测偏差</strong>：预测标签的分布应当与观测到的标签分布一致。一个总是预测平均值的模型也能通过这项检查，所以它只是一个诊断手段，不能证明质量。[第7节][sculley]
+
+### 第四层：标签迟到时的模型质量
+
+最直接的度量是线上流量上的质量：准确率、误差或某个业务指标。这需要真实答案，也就是标签。而标签常常来得很晚。
+
+Breck 等人指出，验证数据总是比线上数据更旧。他们还指出，预测之后往往不能很快知道正确标签。[监控7][breck] 在受访工程师中，反馈延迟是被提到最多的数据问题。有人说反馈至少要晚两周。像推荐系统这样能立刻得到点击的团队，则没有这个问题。[第5.1.2节][shankar]
+
+延迟给发现问题的时间设了下限。如果问题在第 $t_0$ 天开始，标签要 $L$ 天才到，那么准确率最早也只能在下面这一天揭示问题。
+
+$$t_{\text{seen}}\ \ge\ t_0+L$$
+
+也就是说：质量告警最早只能在问题开始的那天 $t_0$ 加上标签延迟 $L$ 时触发。
+
+等待期间，团队依靠<strong>代理指标</strong>：它们随质量变化，但能更早拿到。Breck 等人列出的有：各数据切片上的预测偏差、恰好能立刻拿到的标签（比如广告点击），以及让人工评审员给一部分已记录的线上流量打标签。[监控7][breck] 正类比例和提前到达的部分标签也起同样的作用。 模型的<strong>陈旧度</strong>也是一种：生产中的模型有多旧，再对照已知的质量衰减速度。[监控4][breck] 输入与标签之间关系的变化只有标签能揭示，它属于 `concept-drift`。
+
+### 把数字变成告警
+
+每个指标都需要一条规则来决定何时告警。一条简单的规则是把今天的值与在正常日子里学到的区间相比较。
+
+$$z_t=\frac{m_t-\bar m_{\text{ref}}}{s_{\text{ref}}},\qquad \text{alarm if } \lvert z_t\rvert>k$$
+
+也就是说：$z_t$ 表示今天的值 $m_t$ 离参照均值 $\bar m_{\text{ref}}$ 有几个参照标准差 $s_{\text{ref}}$；这个距离超过阈值 $k$ 时，规则就触发告警。
+
+麻烦在于，团队要盯很多指标。如果 $M$ 个指标中每一个每天都有一个小的误报概率 $\alpha$，告警就会累加起来。
+
+$$\mathbb E[\text{false alarms per day}]=M\alpha,\qquad \Pr(\text{at least one})=1-(1-\alpha)^{M}$$
+
+也就是说：$M$ 个相互独立的指标在正常日子里各自以概率 $\alpha$ 出错，平均每天就有 $M\alpha$ 次误报。至少出现一次误报的概率随 $M$ 迅速增大。
+
+对一个服从正态分布的指标，$k=3$ 对应 $\alpha\approx0.0027$。100个指标每天约有0.27次误报，所以大约每四天就有一天至少响一次。$k=2$ 时则是每天4.55次。这些数字是我们自己在指标独立且服从正态分布的假设下算出来的。受访工程师在每个输入列和输出列上都放了告警，看到的正是这种情况：指标一多，几乎总有东西在响。[第5.1.2节][shankar] 这个一般性问题见[多重检验](/zh/wiki/multiple-testing/)。
+
+Breck 等人说，阈值需要仔细调节，以平衡误报和漏报。[监控2][breck] 一位工程师说得很直白：收集指标很容易，但没人知道怎样在指标之上设定告警条件。[第4.5.4节][shankar] 受访团队没有一个解决了这个问题。[第5.1.2节][shankar]
+
+### 告警疲劳
+
+告警太多会造成<strong>告警疲劳</strong>：人们略读、静音或忽略告警，真正的问题就溜了过去。SRE 这一章说，一次寻呼会打断工作或睡眠；寻呼太频繁，人们就会漏掉淹没在噪声里的真正寻呼。[为什么要监控][sre] 一位受访工程师估计，他们大约90%的告警并不紧急。[第5.1.2节][shankar]
+
+SRE 这一章为每一次寻呼提供了一套检验。[把这些原则串起来][sre]
+
+- 它必须<strong>紧急且可操作</strong>：有人能够、也必须马上做点什么。
+- 它应当需要<strong>判断</strong>。如果应对方式是机械的，就把它自动化。
+- 它应当针对一个<strong>新</strong>问题，而不是已知问题。
+- 它应当表明<strong>用户确实受到了伤害</strong>，而不是来自测试部署或已被引走的流量。
+
+它还建议根据<strong>症状</strong>来寻呼，也就是用户感受到的东西，而不是根据<strong>原因</strong>。原因有很多，而且在分层系统中，一个团队眼里的原因是另一个团队眼里的症状。面向原因的检查仍然有用，但应作为调试辅助。[症状与原因；结论][sre] 一个警示故事：Google 的 Bigtable 团队曾按一个噪声很大的延迟目标来寻呼。结果，他们漏掉了真正影响用户的问题。他们暂时放宽了目标并关掉了邮件告警，为真正的修复腾出时间。[Bigtable SRE][sre]
+
+### 仪表盘、工单与责任归属
+
+并不是每个信号都该寻呼。SRE 这一章区分了三种告警：工单、邮件和寻呼。它认为邮件告警价值很小。更好的是一个展示所有持续存在但不紧急的问题的<strong>仪表盘</strong>：一个预先搭好的视图，展示服务最重要的指标。[定义；结论][sre]
+
+监控还需要负责人。受访团队实行一到两周的值班轮换，把工单提交到一个共享的机器学习故障队列，并撰写事故报告。有些团队设定了服务等级目标（SLO），比如图像分类器准确率95%，这样“坏了”就有了定义。[第4.5.6节][shankar] 有些团队还备着一个更旧或更简单的后备模型。[第4.5.2节][shankar] Breck 等人补充说，机器学习特有的一种应对是回滚训练好的模型，而不只是回滚代码。[第V节][breck] Sculley 等人要求也监控上游的数据生产方，并让告警双向传递。[第7节][sculley]
+
+<h2 id="implementation">一个经历五次事故的玩具服务</h2>
+
+本节模拟一个受监控的服务，一次注入一种事故，共五种。一切都是合成的。
+
+<strong>模型。</strong>用10000个干净样本训练一个[逻辑回归](/zh/wiki/logistic-regression/)，共五个特征。只有 $x_1$、$x_2$ 以及微弱的 $x_4$ 影响标签。正常日子里有1%的值缺失，并被填为0。
+
+<strong>流量。</strong>服务每天处理2000个请求。标签晚7天到达。
+
+<strong>监控。</strong>每天计算14个指标：p99 延迟、错误率、每个特征的缺失率和均值、正类比例，以及准确率。正类比例是模型判为正类的请求所占的比例。告警区间来自30个干净的日子，使用上面的 $z$ 规则。
+
+<strong>事故。</strong>每次运行60天，事故从第20天开始。
+
+- <strong>缺失值：</strong>上游的一次连接操作让40%的行丢掉了 $x_2$。这些值以空值到达，被填为0。
+- <strong>哨兵值缺陷：</strong>同样的行以 −1 到达，这是上游的一个默认值，所以看起来没有任何缺失。这两个缺陷是我们对访谈中所说软错误的示意。
+- <strong>良性漂移：</strong>$x_3$ 是标签并不依赖的特征，它的均值每天上升一点。
+- <strong>依赖变慢：</strong>连续三天，5%的请求额外多花300毫秒。
+- <strong>关系变化：</strong>$x_2$ 不再影响标签。输入没有变化。
+
+```python
+# Monitoring a deployed classifier: which signal notices which problem, and when.
+# Everything is synthetic: one simulated service, 2000 requests a day.
+import numpy as np
+
+N, DELAY, START = 2000, 7, 20  # labels for day t arrive on day t + DELAY; incidents start on day 20
+TRUE_W = np.array([-0.5, 2.0, 1.5, 0.0, 0.3, 0.0])  # intercept, then features x1..x5
+SIGNALS = ["p99 latency", "error rate", "missing x2", "mean x2", "mean x3", "positive rate", "accuracy"]
+
+
+def day_traffic(day, event, rng):
+    x = rng.normal(0, 1, (N, 5))
+    missing = rng.uniform(0, 1, (N, 5)) < 0.01  # 1% of values are normally missing
+    w, slow, on = TRUE_W.copy(), 0.0, day >= START
+    if on and event == "missing values":  # an upstream join drops x2 for 40% of rows
+        missing[:, 1] |= rng.uniform(0, 1, N) < 0.4
+    if on and event == "benign drift":  # x3, which the label ignores, drifts slowly
+        x[:, 2] += 0.04 * (day - START)
+    if on and event == "slow dependency" and day < START + 3:
+        slow = 0.05
+    if on and event == "relationship change":  # x2 stops mattering for the label
+        w[2] = 0.0
+    p = 1 / (1 + np.exp(-(w[0] + x @ w[1:])))
+    y = (rng.uniform(0, 1, N) < p).astype(float)
+    if on and event == "sentinel bug":  # x2 reaches the model as -1, an upstream default, for 40% of rows
+        x[:, 1] = np.where(rng.uniform(0, 1, N) < 0.4, -1.0, x[:, 1])
+    latency = rng.lognormal(np.log(40), 0.3, N) + 300 * (rng.uniform(0, 1, N) < slow)
+    errors = rng.uniform(0, 1, N) < 0.002
+    return x, missing, y, latency, errors
+
+
+def fit(x, y):
+    X = np.c_[np.ones(len(x)), x]
+    w = np.zeros(X.shape[1])
+    for _ in range(25):  # Newton steps for logistic regression
+        p = 1 / (1 + np.exp(-X @ w))
+        w -= np.linalg.solve(X.T @ ((p * (1 - p))[:, None] * X) + 1e-6 * np.eye(len(w)), X.T @ (p - y))
+    return w
+
+
+def metrics(x, missing, y, latency, errors, w):
+    served = np.where(missing, 0.0, x)  # the service imputes missing values with 0
+    pred = (np.c_[np.ones(N), served] @ w) > 0
+    row = {"p99 latency": np.quantile(latency, 0.99), "error rate": errors.mean()}
+    for j in range(5):
+        row["missing x%d" % (j + 1)] = missing[:, j].mean()
+        row["mean x%d" % (j + 1)] = served[:, j].mean()
+    row["positive rate"] = pred.mean()
+    row["accuracy"] = np.mean(pred == (y == 1))
+    return row
+
+
+rng = np.random.default_rng(42)
+train = [day_traffic(-1, None, rng) for _ in range(5)]
+w = fit(np.vstack([t[0] for t in train]), np.concatenate([t[2] for t in train]))
+ref = [metrics(*day_traffic(-1, None, rng), w) for _ in range(30)]  # 30 clean days set the bands
+names = list(ref[0])
+mu = {k: np.mean([r[k] for r in ref]) for k in names}
+sd = {k: np.std([r[k] for r in ref], ddof=1) for k in names}
+print("Model trained on 10000 clean examples; alarm bands from 30 clean days")
+print("  reference accuracy %.3f (daily sd %.4f), positive rate %.3f, p99 latency %.0f ms"
+      % (mu["accuracy"], sd["accuracy"], mu["positive rate"], mu["p99 latency"]))
+
+
+def z(row, k):
+    return (row[k] - mu[k]) / sd[k]
+
+
+print()
+print("Days from incident start (day %d) until each signal raises an alarm; '-' = none by day 59" % START)
+print("Accuracy needs labels, which arrive %d days late." % DELAY)
+print("%-20s %-5s" % ("incident", "|z|>") + "".join("%14s" % s for s in SIGNALS))
+for event in ["missing values", "sentinel bug", "benign drift", "slow dependency", "relationship change"]:
+    days = [metrics(*day_traffic(t, event, rng), w) for t in range(60)]
+    for thr in [3.0, 4.0]:
+        cells = []
+        for k in SIGNALS:
+            lag = DELAY if k == "accuracy" else 0
+            seen = [t + lag for t in range(START, 60) if abs(z(days[t], k)) > thr and t + lag < 60]
+            cells.append("-" if not seen else str(seen[0] - START))
+        print("%-20s %-5.0f" % (event, thr) + "".join("%14s" % c for c in cells))
+    after = days[START + 10]
+    print("%-20s day %d: accuracy %.3f, positive rate %.3f, missing x2 %.3f, mean x2 %+.3f, mean x3 %+.2f"
+          % ("", START + 10, after["accuracy"], after["positive rate"], after["missing x2"],
+             after["mean x2"], after["mean x3"]))
+
+print()
+print("False alarms on 365 clean days, %d metrics checked each day" % len(names))
+clean = [metrics(*day_traffic(-1, None, rng), w) for _ in range(365)]
+for thr in [2.0, 3.0, 4.0]:
+    per_day = [sum(abs(z(r, k)) > thr for k in names) for r in clean]
+    print("  |z| > %.0f: %.2f alarms a day, %3d of 365 days with at least one alarm"
+          % (thr, np.mean(per_day), sum(c > 0 for c in per_day)))
+counts = {k: sum(abs(z(r, k)) > 3.0 for r in clean) for k in names}
+top = sorted(counts.items(), key=lambda kv: -kv[1])[:4]
+print("  alarms at |z| > 3 by metric (top 4):", ", ".join("%s %d" % kv for kv in top))
+```
+
+<strong>每种事故都由不同的信号抓住。</strong>在 $\lvert z\rvert>4$ 时，统计空值的检查在第0天就抓住了缺失值。它从未看到哨兵值缺陷，因为 −1 不算缺失。$x_2$ 的均值和正类比例则在第0天抓住了哨兵值缺陷；正类比例从0.415降到0.303。只有 p99 延迟看到了依赖变慢。没有任何无需标签的信号看到了关系变化。
+
+<strong>标签迟到，阈值又增加延迟。</strong>关系变化让准确率从0.814降到0.723，可是准确率要过7天才标出它，正好是标签延迟。缺失值缺陷的代价小一些，第30天准确率为0.783。它的准确率告警在 $\lvert z\rvert>3$ 时过8天才出现，在 $\lvert z\rvert>4$ 时要过13天。下降越小，越过更严格的门槛就越慢。
+
+<strong>并非每个告警都意味着伤害。</strong>$x_3$ 的漂移在 $\lvert z\rvert>4$ 时过3天触发告警，但第30天准确率仍为0.826。这个告警是真的，输入确实变了。只是对这个模型来说它不是问题。
+
+<strong>误报数量对阈值非常敏感。</strong>在365个干净日子、14个指标上，$\lvert z\rvert>2$ 每天产生0.82次告警，有207天至少响一次。$\lvert z\rvert>3$ 每天0.08次，分布在29天；$\lvert z\rvert>4$ 则一次也没有。按正态理论（我们对14个独立指标的计算），前两者应为每天0.64次和0.038次。实际更高。我们的解读是：30天只能粗略估计每个区间，而且有些指标是计数，而不是平滑的正态值；代码并没有检验这一点。几次事故运行也显示了同样的噪声：在 $\lvert z\rvert>3$ 时，错误率在哨兵值那次运行中响了，$x_2$ 的均值在延迟那次运行中响了，两者都与各自的事故无关。
+
+<h2 id="limitations">监控无法保证的事</h2>
+
+本节列出资料和玩具例子没有解决的问题。
+
+<strong>阈值仍是一个开放问题。</strong>这项访谈研究没有发现哪个团队解决了如何让告警既不太吵也不太静。作者把它称为新工具的机会，而不是已解决的问题。[第5.1.2节][shankar] 这里的 $z$ 区间是我们的简单选择，不是任何资料的推荐。
+
+<strong>无需标签的信号可能漏掉真正的伤害。</strong>分布检查和代理指标回答的是“输入变了吗”，而不是“质量下降了吗”。关系变化对它们来说是不可见的。预测偏差需要观测到的标签，而且一个平凡的模型也能通过它。[第7节][sculley]
+
+<strong>无需标签的信号也会虚报。</strong>模型并不使用的特征发生漂移，告警是真的，却没用。两位受访者说，外部数据监控服务的告警并没能防止故障；其中一人主要用这类指标在事后解释性能下降。[第4.5.4节][shankar]
+
+<strong>资料覆盖面窄。</strong>SRE 这一章讲的是一般的分布式系统，不是机器学习模型。Breck 和 Sculley 的建议来自 Google 的生产系统。访谈研究只涵盖18位工程师，其中的频次是定性的。
+
+<strong>监控本身也要花力气。</strong>SRE 这一章提到，一个典型的 Google SRE 团队有10到12人。其中通常有一两名成员主要负责构建和维护监控。它提醒说，监控可能变得过于复杂而脆弱，并建议删掉没人用的告警和信号。[设定合理的期望；尽量简单][sre]
+
+<strong>玩具终究是玩具。</strong>它的事故很干净，开始日期已知，而且一次只发生一种。真实系统会有相互重叠的事故、每周的周期、各自出问题的数据切片，以及延迟不一的标签。这些数字展示的是权衡，不是推荐设置。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖寻呼规则、一道误报计算、一个悄无声息的故障、一个方法选择和一个证据判断。
+
+1. 为什么寻呼应当基于症状而不是原因？
+   <strong>答案：</strong>症状，比如响应慢、报错或输出错误，是用户能感受到的，而且数量少。原因很多，而且一个团队眼里的原因是另一个团队眼里的症状。寻呼必须紧急且可操作，所以应当在真正造成伤害时触发。面向原因的检查更适合作为调试辅助。例外是非常明确且迫在眉睫的原因，比如磁盘即将写满。
+2. 一个团队监控50个特征，每个特征两个统计量，在 $\lvert z\rvert>3$ 时告警。假设指标相互独立且服从正态分布。每天预计有多少次误报？一天安静无事的概率是多少？改用 $\lvert z\rvert>2$ 会怎样？
+   <strong>答案：</strong>$M=100$，$\alpha\approx0.0027$，所以每天约0.27次误报。一次告警都没有的概率是 $0.9973^{100}\approx0.763$，所以大约每四天有一天出现误报，一年约99次。在 $\lvert z\rvert>2$ 时 $\alpha\approx0.0455$：每天约4.55次误报，一天安静的概率为 $0.9545^{100}\approx0.0095$。
+3. 所有输入检查都是绿色，正类比例也很稳定。模型还可能在出错吗？
+   <strong>答案：</strong>可能。如果输入与标签之间的关系变了，输入和预测看起来都一样。在玩具例子里，准确率从0.814降到0.723，而所有无需标签的信号都毫无动静。只有标签在7天后揭示了它。这属于 `concept-drift` 的范围。
+4. 一个反欺诈模型要等60天、拒付记录到达后才知道真实标签。你会监控什么？什么情况才寻呼？
+   <strong>答案：</strong>对服务健康寻呼：延迟、错误和饱和度。对数据，检查每个特征的模式、取值范围、缺失值，以及 −1 这类可疑的默认值。观察关键特征和分数的分布，以及正类比例和模型年龄（Breck 的监控4）。请评审员给一部分最近的流量打标签，并利用提前到达的部分标签（监控7）。把分布告警发到仪表盘或工单队列，只在出现大而明确的偏离时寻呼。
+5. 一个监控工具报告本周80个特征中有12个发生漂移。值班工程师应该回滚模型吗？
+   <strong>答案：</strong>仅凭这一点不应该。80个特征中，按偶然性就会有若干个告警。先检查漂移的特征对模型是否重要，预测或代理质量是否变化，以及是否有流水线改动可以解释。漂移可能无害，就像玩具例子里的 $x_3$。如果质量信号或已确认的数据缺陷指向伤害，再回滚。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这些想法的来源，并指出下一步可读的内容。
+
+监控起源于运维。Google 的 SRE 一书（O'Reilly，2016年出版；免费网页版页脚为 © 2017）提出了一套流传很广的理念：寻呼要少、要简单、要基于症状；其余一切交给仪表盘；还要关注人被寻呼的频率。其中监控一章由 Rob Ewaschuk 撰写。[监控分布式系统][sre]
+
+机器学习带来了新的出错方式。Sculley 等人在2015年描述了变化的世界如何让机器学习系统失效。他们提出了预测偏差、行动限额和监控上游生产方。[第7节][sculley] Breck 等人把这些变成 ML 测试评分中的七项监控测试。[第V节][breck] [机器学习生命周期](/zh/wiki/ml-lifecycle/)一文介绍了这套评分标准以及何时重新训练。
+
+Shankar 等人随后去问实践者，监控实际做得怎样。他们发现，主要的痛点是迟到的标签、嘈杂的告警和损坏的数据，而不是缓慢的自然漂移。[第5.1.2节][shankar]
+
+下一步：`data-drift` 介绍检测输入变化的统计方法。`concept-drift` 介绍输入–标签关系的变化。`ml-observability` 介绍用于调试的日志和追踪。[金丝雀与影子部署](/zh/wiki/canary-shadow/)和 `model-rollback` 介绍安全的发布与撤回。[特征存储](/zh/wiki/feature-stores/)和[模型注册表](/zh/wiki/model-registry/)有助于保持训练与服务一致，并备好旧版本。[不确定性校准](/zh/wiki/uncertainty-calibration/)有助于判断预测概率是否一直可信。
+
+[sre]: https://sre.google/sre-book/monitoring-distributed-systems/
+[shankar]: https://arxiv.org/abs/2209.09125
+[breck]: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf
+[sculley]: https://papers.nips.cc/paper_files/paper/2015/file/86df7dcfd896fcaf2674f757a2463eba-Paper.pdf
