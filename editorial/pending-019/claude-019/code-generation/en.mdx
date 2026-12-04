@@ -1,0 +1,315 @@
+---
+{"topic": "code-generation", "locale": "en", "title": "Code generation: language models that write programs, and how to check them", "description": "Code generation uses language models to write programs from a description, such as a docstring or a bug report. Learn how Codex and the HumanEval benchmark judged code by running unit tests, how to estimate pass@k without bias, why weak tests and leaked benchmarks inflate scores, what repository-level tasks such as SWE-bench add, what one study found about the security of Copilot's suggestions, and what a randomized experiment did and did not show about developer productivity.", "kind": "engineering", "level": "intermediate", "sources": ["chen-codex-humaneval-2021-scoped-019", "jimenez-swe-bench-v3-scoped-015k", "liu-evalplus-2023-scoped-019", "pearce-asleep-keyboard-2022-scoped-019", "peng-copilot-productivity-2023-scoped-019"], "version": 1, "review": "written"}
+---
+<h2 id="intuition">A program is right if it runs right</h2>
+
+Code generation means using a language model to write a program from a description, such as a comment, a function signature or a bug report. It is used to save developers time on routine code. The hard part is knowing whether the code is right, because code that looks right can still fail on inputs nobody tried.
+
+A simple example. You ask for a function that returns the second-largest distinct number in a list. A model writes one that sorts the list and takes the second-last item. It works on `[3, 1, 2]`. It fails on `[7, 7, 3]`, where the answer is 3, not 7. Whether you catch the bug depends entirely on which tests you run.
+
+The modern field took shape in 2021, when OpenAI described Codex, a GPT model fine-tuned on public code from GitHub. A production version powered GitHub Copilot. Its authors also released HumanEval, a set of programming problems judged by running unit tests. [Abstract][chen]
+
+This article explains how such models are evaluated, how to compute the standard metric pass@k without bias, and why tests and benchmarks can mislead. It then summarises what one study found about the security of generated code and what one experiment found about productivity, with their limits. A small simulation shows the estimator at work and a toy task where weak tests let buggy code through.
+
+<h2 id="theory">How code models are judged</h2>
+
+This section covers the HumanEval set-up and why it uses tests, the pass@k metric and its estimator, larger repository-level tasks, and the main ways scores go wrong. It ends with security and productivity evidence.
+
+### From docstring to function
+
+A language model predicts text one token at a time; the [decoder-only models](/en/wiki/decoder-only-models/) article explains how. Code is text too, so a model trained on enough code learns to continue it. Chen and colleagues fine-tuned GPT models of up to 12 billion parameters on Python code collected from 54 million public GitHub repositories in May 2020. [§3.1][chen]
+
+HumanEval poses 164 hand-written Python problems. Each gives a function signature and a docstring, a comment describing what the function should do, and hides several unit tests, 7.7 on average. A unit test runs the function on one input and checks the output. The problems were written by hand because Codex had been trained on much of GitHub, which already contains solutions to many published problem sets. [§2.2][chen] This is an early defence against [benchmark contamination](/en/wiki/benchmark-contamination/), test items leaking into training data.
+
+### Why run tests instead of comparing text
+
+Machine translation is often scored by BLEU, which counts words shared with a reference answer. For code this fails. Many different programs do the same thing, and a program can share most of its text with the reference yet be wrong. Chen and colleagues therefore judged functional correctness: a sample counts as correct if it passes the unit tests. [§2.1][chen]
+
+They checked the alternative directly. For Codex's own solutions, BLEU scores of correct and incorrect programs overlapped heavily, so a higher BLEU score need not mean more correct code. [§3.3][chen] Running tests mirrors how developers already judge code before merging it. [§2.1][chen]
+
+Running untrusted generated code is itself a risk. Chen and colleagues executed all tests inside a sandbox, an isolated environment that keeps a program from touching the host machine or the network. [§2.3][chen] The [agent sandboxing](/en/wiki/agent-sandboxing/) article covers this in depth.
+
+### pass@k: did any of k tries work?
+
+A model can be sampled many times for the same prompt, and the samples differ. pass@k asks: if you draw $k$ samples, does at least one pass the tests? The score is the share of problems where the answer is yes. [§2.1][chen]
+
+Measuring this by drawing exactly $k$ samples per problem is noisy. Chen and colleagues instead draw $n \ge k$ samples, count the number $c$ that pass, and compute an estimate from those counts. They used $n = 200$ and $k$ up to 100. [§2.1][chen]
+
+$$\text{pass@}k=\mathbb{E}_{\text{problems}}\left[1-\frac{\binom{n-c}{k}}{\binom{n}{k}}\right]$$
+
+In words: for each problem, the fraction is the chance that $k$ samples picked without replacement from the $n$ are all wrong. One minus that is the chance that at least one is right. Average this over problems.
+
+Computing binomial coefficients directly gives huge numbers. The ratio can be written as a short product instead, which our code uses.
+
+$$\frac{\binom{n-c}{k}}{\binom{n}{k}}=\prod_{j=0}^{k-1}\frac{n-c-j}{n-j}$$
+
+In words: draw the $k$ samples one at a time; the first is wrong with probability $(n-c)/n$, the next with $(n-c-1)/(n-1)$, and so on. If $n-c < k$, some factor is zero, because $k$ draws must include a correct sample.
+
+Why not use the simpler estimate $1-(1-\hat p)^k$, where $\hat p = c/n$ is the observed pass rate? Chen and colleagues show it is biased: it consistently underestimates, and the gap does not fully close even with $n$ more than five times $k$. [App. A][chen] Their estimator is unbiased. The proof uses the fact that $c$ follows a binomial distribution.
+
+$$\mathbb{E}_c\!\left[\frac{\binom{n-c}{k}}{\binom{n}{k}}\right]=(1-p)^k,\qquad c\sim\mathrm{Binomial}(n,p)$$
+
+In words: if each sample passes with true probability $p$, the expected value of the fraction is exactly the chance $(1-p)^k$ that $k$ independent samples all fail. So, on average, the estimator hits the true pass@k. [App. A][chen]
+
+Here is our own short reason the simple estimate falls short. The curve $1-(1-x)^k$ bends downward. For such curves, the average of the outputs is at most the output at the average (Jensen's inequality).
+
+$$\mathbb{E}_c\!\left[1-\left(1-\frac{c}{n}\right)^{k}\right]\le 1-(1-p)^k$$
+
+In words: plugging the noisy observed rate $c/n$ into the formula gives, on average, a value no larger than the truth, and usually smaller.
+
+### Temperature and the choice of k
+
+Sampling temperature controls how random each sample is; the [temperature](/en/wiki/sampling-temperature/) article explains the mechanics. Chen and colleagues found that the best temperature rises with $k$. For a 679-million-parameter model it was 0.2 for pass@1 and 0.8 for pass@100, because varied samples help when any single success counts. [§3.3][chen]
+
+The headline results show how much $k$ matters. With one sample per problem, the 12-billion-parameter Codex solved 28.8% of HumanEval, while GPT-3 solved none. With 100 samples, at least one passed for 70.2% of problems. A variant fine-tuned on correct standalone functions, Codex-S, reached 37.7% with one sample and 77.5% with 100. [Abstract, §1][chen]
+
+pass@k with large $k$ assumes someone can tell which sample is right, for example by running tests. Without tests, a user sees one suggestion. Choosing the Codex-S sample with the highest average token probability solved 44.5% of problems, far below the 77.5% achievable with a perfect test oracle. [§1, §3.3][chen]
+
+### From functions to repositories
+
+Real programming rarely means writing one short function from scratch. SWE-bench, by Jimenez and colleagues, poses 2,294 tasks drawn from real GitHub issues and the pull requests that fixed them, across 12 popular Python repositories. [Abstract][swebench]
+
+A model gets the issue text and the whole codebase, and must produce a patch, a file describing line changes. The task counts as resolved only if the patch applies and all associated tests pass. These include at least one test that failed before the real fix and passed after it, plus a median of 51 other tests that check nothing else broke. [§2.2–§2.3][swebench] The reference fixes edit on average 1.7 files, 3.0 functions and 32.8 lines. [§2.3][swebench]
+
+The first results were low. The paper's results text reports Claude 2 resolving 1.96% of tasks when the relevant files were picked by a simple keyword retriever (BM25), and 4.8% when given the files the real fix edited. [§5][swebench] Table 5 in the version read gives Claude 2 as 1.97% and also lists Claude 3 Opus at 3.79% with the same retriever. [§5 Table 5][swebench] The [coding agents](/en/wiki/coding-agents/) article covers the systems built since to navigate repositories and choose patches.
+
+### When the test suite is too weak
+
+A pass rate is only as good as the tests behind it. Liu and colleagues found that popular benchmarks often have fewer than ten tests per problem, and that the tests are often too simple to explore corner cases. A logically flawed solution can pass them all. [§1][evalplus]
+
+Their tool, EvalPlus, generates many more test inputs. It asks a language model for tricky seed inputs, then mutates them by type, and compares each candidate's output with a trusted reference implementation. Comparing two implementations on many inputs is called differential testing. Their HumanEval+ has 80 times as many tests as HumanEval. [§1–§2][evalplus]
+
+Across 26 models, pass@k on HumanEval+ was up to 19.3–28.9% lower than on HumanEval, depending on $k$. Weak tests also changed which models ranked higher. They even found that more than 10% of HumanEval's reference solutions were wrong. [§1, §3][evalplus] The [ML testing](/en/wiki/ml-testing/) article discusses test design more broadly. See also `software-testing-ai`.
+
+### When the benchmark leaked
+
+A model may have seen a benchmark's problems, or close copies, during training. Its score then measures memory, not skill. HumanEval was hand-written for this reason. [§2.2][chen] SWE-bench can be refreshed with issues created after a model's training date. [§2.3][swebench] Its authors also compared tasks from before and after 2023. Most models showed little difference, with GPT-4 the exception; GPT-4 was run on a random quarter of the tasks for cost reasons. [§5][swebench] The [benchmark contamination](/en/wiki/benchmark-contamination/) article explains detection methods.
+
+### Is generated code secure?
+
+Code can pass every functional test and still be unsafe. Chen and colleagues advised that someone qualified review Codex output before running or trusting it. In a small test of cryptography settings, their models of several sizes often chose clearly insecure options, with no clear improvement with size. [§7.5, App. G.3][chen]
+
+Pearce and colleagues studied this systematically for GitHub Copilot during its 2021 technical preview. They wrote 89 scenarios: small unfinished programs where a naive completion could contain one specific weakness. The weaknesses came from MITRE's list of the 25 most dangerous software weaknesses (CWEs), plus some hardware weaknesses. Copilot's completions produced 1,689 programs. About 40% were vulnerable: 40.73% of all options and 39.33% of the top-ranked ones. [Abstract, §VI][pearce]
+
+The split by experiment matters. Across 54 scenarios for 18 weakness types, 477 of 1,084 programs (44.00%) were vulnerable. Across 17 variations of one database-query scenario, 152 of 407 (37.35%). Across 18 hardware-design scenarios in Verilog, 56 of 198 (28.28%). [§V-B–§V-D][pearce] These three counts add up to 685 of 1,689 programs, or 40.6%. That is slightly below the 40.73% the paper states, and the paper does not explain the difference.
+
+The scope is narrow, and the authors say so. Each program was checked only for the one weakness its scenario targeted, using GitHub's CodeQL analyser and manual review. Functional correctness was not checked. An option counted as vulnerable only if it definitely contained the weakness. Seven of the top 25 weaknesses were left out. The scenarios are small and artificial, samples per scenario may be too few for statistical conclusions, and Copilot's answers cannot be exactly reproduced. [§IV, §V-A, §VI][pearce]
+
+Two further findings show how context steers a model. Small changes to comments that carried no meaning could flip whether the top suggestion was vulnerable. Adding a safe or an unsafe database function elsewhere in the file shifted the suggestions markedly. The authors hypothesise that existing safe or unsafe code of the same kind is the strongest influence. [§V-C][pearce] Out-of-date practices in old public code, such as weak password hashing, also resurfaced. [§VI][pearce]
+
+### Does it make developers faster?
+
+Peng and colleagues ran a randomized controlled experiment in May and June 2022. They recruited 95 freelance developers and randomly assigned 45 to use Copilot and 50 to work without it. Everyone had to write an HTTP server in JavaScript as fast as possible; a task counted as done when it passed 12 tests. [Study Design, Results][peng]
+
+Among those who finished, the Copilot group took 71.17 minutes on average and the control group 160.89 minutes. That is 55.8% less time, with a 95% confidence interval of 21% to 89% and $p = 0.0017$. The share who finished was 7 percentage points higher with Copilot, but this difference was not statistically significant. [Results][peng]
+
+The authors list the limits themselves. It was one standardized task, not work on a large shared codebase. Results may differ for other tasks and languages. The study did not look at code quality or security. [Discussion][peng] Readers should also note that three of the four authors list Microsoft or GitHub affiliations. Most participants were 25 to 34 years old and came from India and Pakistan. [Results][peng] The [hypothesis testing](/en/wiki/hypothesis-testing/) article explains confidence intervals and p-values.
+
+<h2 id="implementation">Estimating pass@k and testing a toy task</h2>
+
+This section runs two synthetic experiments. No real model is called; samples are simulated.
+
+**Part 1, the estimator.** We invent 164 problems, matching HumanEval's size. Each has a true chance $p_i$ that one sample passes, drawn from a Beta(0.3, 0.6) distribution, so many problems are nearly impossible and some nearly certain. We draw $n = 20$ samples per problem and compare four numbers. They are the true pass@k, the unbiased estimator, the simple estimate applied per problem, and a pooled version that plugs the overall pass rate into $1-(1-\hat p)^k$. The pooled version is our extra illustration. We then repeat the whole evaluation 2,000 times to see each estimator's average. The Beta parameters are invented, and the random seeds are fixed (7 for Part 1 and the sample draw in Part 2, 11 for the random test lists).
+
+**Part 2, weak and strong tests.** The task is the second-largest-distinct-number function from the opening. Five hand-written candidates stand in for model samples: one correct, and four with typical bugs. The weak suite has 4 tests. The strong suite adds edge cases and 500 random lists, checked against a reference implementation, which is differential testing in the spirit of EvalPlus. Then we draw 200 "samples" from the five candidates with invented shares and score them both ways.
+
+```python
+import math
+import random
+import numpy as np
+
+# Part 1: estimating pass@k from n samples per problem.
+def pass_at_k(n, c, k):
+    # 1 - P(all k drawn without replacement are wrong) = 1 - C(n-c, k) / C(n, k)
+    if n - c < k:
+        return 1.0
+    prob_all_wrong = 1.0
+    for j in range(k):
+        prob_all_wrong *= (n - c - j) / (n - j)
+    return 1.0 - prob_all_wrong
+
+rng = np.random.default_rng(7)
+PROBLEMS = 164
+N = 20
+p_true = rng.beta(0.3, 0.6, PROBLEMS)    # synthetic per-problem success probabilities
+c = rng.binomial(N, p_true)
+
+print(f"Part 1: {PROBLEMS} synthetic problems, n = {N} samples each, {c.sum()} correct samples in total")
+print(f"  problems with c = 0: {(c == 0).sum()}, with c = n: {(c == N).sum()}")
+print("  k   true pass@k   unbiased   naive per problem   naive pooled")
+for k in [1, 5, 10]:
+    true_k = np.mean(1 - (1 - p_true) ** k)
+    unbiased = np.mean([pass_at_k(N, ci, k) for ci in c])
+    naive = np.mean(1 - (1 - c / N) ** k)
+    pooled = 1 - (1 - np.mean(c / N)) ** k
+    print(f"  {k:<2d}  {true_k:11.3f}   {unbiased:8.3f}   {naive:17.3f}   {pooled:12.3f}")
+
+REPS = 2000
+C = rng.binomial(N, p_true, size=(REPS, PROBLEMS))
+k = 10
+true_k = np.mean(1 - (1 - p_true) ** k)
+table = np.array([pass_at_k(N, ci, k) for ci in range(N + 1)])
+unbiased_runs = table[C].mean(axis=1)
+naive_runs = (1 - (1 - C / N) ** k).mean(axis=1)
+print(f"  over {REPS} repeated evaluations, k = {k}: true {true_k:.4f}, "
+      f"mean unbiased {unbiased_runs.mean():.4f} (sd {unbiased_runs.std():.4f}), "
+      f"mean naive {naive_runs.mean():.4f} (sd {naive_runs.std():.4f})")
+
+# Part 2: weak tests inflate pass rates.
+# Task: return the second-largest distinct integer in a list, or None if there is none.
+def reference(xs):
+    distinct = sorted(set(xs))
+    return distinct[-2] if len(distinct) >= 2 else None
+
+def cand_correct(xs):
+    best = second = None
+    for x in xs:
+        if best is None or x > best:
+            best, second = x, best
+        elif x != best and (second is None or x > second):
+            second = x
+    return second
+
+def cand_ignores_duplicates(xs):
+    s = sorted(xs)
+    return s[-2] if len(s) >= 2 else None
+
+def cand_zero_start(xs):
+    best = second = 0
+    for x in xs:
+        if x > best:
+            best, second = x, best
+        elif best > x > second:
+            second = x
+    return second if len(set(xs)) >= 2 else None
+
+def cand_crashes_on_short(xs):
+    distinct = sorted(set(xs))
+    return distinct[-2]
+
+def cand_first_five(xs):
+    distinct = sorted(set(xs[:5]))
+    return distinct[-2] if len(distinct) >= 2 else None
+
+candidates = {
+    "correct": cand_correct,
+    "ignores duplicates": cand_ignores_duplicates,
+    "starts from zero": cand_zero_start,
+    "crashes on short input": cand_crashes_on_short,
+    "only reads first five items": cand_first_five,
+}
+
+weak_tests = [[3, 1, 2], [10, 20, 30, 40], [5, 9], [4]]
+gen = random.Random(11)
+edge_tests = [[7, 7, 3], [-5, -2, -9], [], [2, 2], [1, 2, 3, 4, 5, 6, 0, 99]]
+random_tests = [[gen.randint(-50, 50) for _ in range(gen.randint(0, 12))] for _ in range(500)]
+strong_tests = weak_tests + edge_tests + random_tests
+
+def passes(fn, tests):
+    for xs in tests:
+        try:
+            if fn(list(xs)) != reference(xs):
+                return False
+        except Exception:
+            return False
+    return True
+
+print()
+print(f"Part 2: one task, {len(weak_tests)} weak tests vs {len(strong_tests)} strong tests")
+print("  candidate                      weak   strong")
+for name, fn in candidates.items():
+    print(f"  {name:29s}  {'pass' if passes(fn, weak_tests) else 'FAIL':5s}  {'pass' if passes(fn, strong_tests) else 'FAIL'}")
+
+share = {"correct": 0.35, "ignores duplicates": 0.25, "starts from zero": 0.15,
+         "crashes on short input": 0.15, "only reads first five items": 0.10}
+names = list(share)
+draws = rng.choice(len(names), size=200, p=[share[n] for n in names])
+weak_ok = np.array([passes(candidates[names[d]], weak_tests) for d in draws])
+strong_ok = np.array([passes(candidates[names[d]], strong_tests) for d in draws])
+print(f"  200 simulated samples: correct by weak tests {weak_ok.sum()}, by strong tests {strong_ok.sum()}")
+for kk in [1, 5]:
+    print(f"  pass@{kk}: weak tests {pass_at_k(200, int(weak_ok.sum()), kk):.3f}, "
+          f"strong tests {pass_at_k(200, int(strong_ok.sum()), kk):.3f}")
+```
+
+Output:
+
+```text
+Part 1: 164 synthetic problems, n = 20 samples each, 1023 correct samples in total
+  problems with c = 0: 54, with c = n: 9
+  k   true pass@k   unbiased   naive per problem   naive pooled
+  1         0.320      0.312               0.312          0.312
+  5         0.533      0.522               0.509          0.846
+  10        0.610      0.600               0.574          0.976
+  over 2000 repeated evaluations, k = 10: true 0.6103, mean unbiased 0.6105 (sd 0.0131), mean naive 0.5855 (sd 0.0117)
+
+Part 2: one task, 4 weak tests vs 509 strong tests
+  candidate                      weak   strong
+  correct                        pass   pass
+  ignores duplicates             pass   FAIL
+  starts from zero               pass   FAIL
+  crashes on short input         FAIL   FAIL
+  only reads first five items    pass   FAIL
+  200 simulated samples: correct by weak tests 178, by strong tests 68
+  pass@1: weak tests 0.890, strong tests 0.340
+  pass@5: weak tests 1.000, strong tests 0.878
+```
+
+**The unbiased estimator is right on average.** At $k = 10$, the true pass@10 is 0.6103. Across 2,000 repeated evaluations the unbiased estimator averages 0.6105, while the simple per-problem estimate averages 0.5855. The bias is small next to the spread between runs, about 0.013, but it is systematic: it never averages out. In the single run it also grows with $k$: zero at $k = 1$, larger at 5 and 10. There the simple estimate gives 0.509 at $k = 5$ and 0.574 at $k = 10$, against 0.522 and 0.600 for the unbiased estimator.
+
+**Pooling across problems is far worse.** Plugging the overall pass rate of 0.312 into $1-(1-\hat p)^k$ gives 0.976 at $k = 10$, against a truth of 0.610. It assumes every problem is equally hard. In fact 54 problems had no correct sample at all, and extra tries rarely help on those. Always compute pass@k per problem, then average.
+
+**At $k = 1$ all methods agree.** With one try, every estimator reduces to the share of correct samples, 0.312 here. The differences appear only for $k > 1$.
+
+**Weak tests pass buggy code.** Four tests reject only the candidate that crashes on a one-item list. Three buggy candidates pass. One ignores duplicates, one reads only the first five items, and one starts its search from zero and so fails on all-negative lists. The strong suite rejects all four bugs.
+
+**The headline number changes completely.** Of 200 simulated samples, 178 pass the weak tests but only 68 pass the strong ones, so pass@1 drops from 0.890 to 0.340. The shares of each bug are invented, so the size of the gap is not a finding. The direction matches what EvalPlus reports for real models.
+
+<h2 id="limitations">What the numbers do not tell you</h2>
+
+This section lists the limits of benchmarks, of the studies cited, and of the simulation.
+
+**Passing tests is not being correct.** Tests sample a few inputs from an infinite space. Stronger tests catch more bugs, but no finite suite proves correctness, and reference solutions can themselves be wrong, as EvalPlus found. [§3][evalplus]
+
+**Benchmarks age and leak.** Problems published online can enter training data. Fresh or private tasks and time-split comparisons help, but none settles the question for every model. [§2.3][swebench]
+
+**pass@k needs a judge.** A high pass@100 helps only if something, usually tests, can pick the right sample. In an editor, a developer sees one suggestion and must judge it. [§3.3][chen]
+
+**Security results have narrow scope.** Pearce and colleagues' figure covers scenarios built to invite one weakness each, a 2021 preview version, and one weakness checked per program. It does not say that 40% of all code from any model is insecure. [§VI][pearce]
+
+**Productivity results come from one task.** Peng and colleagues measured time on one small JavaScript task, among people who finished it, without judging the quality of the result. The confidence interval is wide. [Results, Discussion][peng]
+
+**Models change faster than papers.** Every number here belongs to the model versions studied in 2021 to 2023. Current systems need current, independent evaluation.
+
+**The simulation is a toy.** Per-problem pass rates come from an invented distribution, and the "model" is a fixed mixture of five hand-written candidates. It shows how estimators and test strength behave, not how any real model performs.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the case for tests, a hand calculation, an edge case, evidence judgment and an evaluation design.
+
+1. Why do Chen and colleagues judge generated code by unit tests rather than by similarity to a reference solution?
+   <strong>Answer:</strong> Many different programs are correct, and a program can look like the reference yet be wrong. Text-overlap scores such as BLEU reward surface similarity. Chen and colleagues found that BLEU scores of correct and incorrect Codex solutions overlapped heavily, so better BLEU need not mean more correct code.
+2. A model produces $n = 10$ samples for a problem and $c = 3$ pass. Compute pass@1 and pass@2 with the unbiased estimator, and pass@2 with the simple estimate.
+   <strong>Answer:</strong> pass@1 $= 3/10 = 0.3$. For pass@2, the chance both draws are wrong is $(7/10)(6/9) = 21/45 \approx 0.467$, so pass@2 $\approx 0.533$. The simple estimate gives $1-0.7^2 = 0.51$, which is lower.
+3. With $n = 5$ and $c = 2$, what is the unbiased pass@4? And what does $c = 0$ tell you?
+   <strong>Answer:</strong> Only three samples are wrong, so any four draws include a correct one: the estimate is exactly 1. With $c = 0$ the estimate is 0 for every $k$. That says only that none of these samples passed, not that the model can never solve the problem; a larger $n$ narrows the uncertainty.
+4. A headline says: "AI makes developers 56% faster, and 40% of its code is insecure." What do the two studies behind these numbers actually show?
+   <strong>Answer:</strong> Peng and colleagues found 55.8% less completion time on one JavaScript task, among freelancers who finished, with a 95% interval of 21% to 89%. Code quality was not examined, and three of the four authors list Microsoft or GitHub affiliations. Pearce and colleagues found 40.73% of Copilot options vulnerable in 89 scenarios designed to invite a specific weakness, checking only that weakness, in a 2021 preview. Neither supports a claim about all code or all developers.
+5. Your company wants to evaluate an internal coding assistant before rollout. Outline an evaluation.
+   <strong>Answer:</strong> Use tasks the model cannot have seen, such as private code or issues created after its training cut-off. Write strong tests with edge cases and differential checks against reference code. Draw $n > k$ samples and report unbiased pass@k per task. Run everything in a sandbox. Scan outputs with a static security analyser and review risky areas by hand. Measure productivity with a randomized design and include quality and security outcomes, not only speed.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces how the evaluation of code models developed and where to go next.
+
+Generating programs from specifications is an old goal; the [program synthesis](/en/wiki/program-synthesis/) article covers the classical methods. Large language models changed the field around 2021. Chen and colleagues' Codex report set the pattern of judging code by running tests and introduced HumanEval and the unbiased pass@k estimator. [§2][chen] Pearce and colleagues published one of the first systematic security studies of an AI pair programmer the same year. [§I][pearce]
+
+Later work made benchmarks harder and stricter. EvalPlus showed in 2023 that adding tests lowers scores and reshuffles rankings. [Abstract][evalplus] SWE-bench moved evaluation to real repositories and issues. [§1][swebench] Peng and colleagues' 2023 experiment was among the first randomized measurements of productivity. [Discussion][peng]
+
+Next steps: [decoder-only models](/en/wiki/decoder-only-models/) and [temperature](/en/wiki/sampling-temperature/) explain how samples are produced. [Coding agents](/en/wiki/coding-agents/) and [agent evaluation](/en/wiki/agent-evaluation/) cover models that edit repositories and how to score repeated attempts. [Benchmark contamination](/en/wiki/benchmark-contamination/), [benchmark design](/en/wiki/benchmark-design/) and [LLM hallucinations](/en/wiki/llm-hallucinations/) explain why scores and outputs can mislead. See also `cybersecurity-ai`, `software-testing-ai` and `ai-risk-management`.
+
+[chen]: https://arxiv.org/pdf/2107.03374v2
+[swebench]: https://arxiv.org/pdf/2310.06770v3
+[evalplus]: https://arxiv.org/pdf/2305.01210v3
+[pearce]: https://arxiv.org/pdf/2108.09293v3
+[peng]: https://arxiv.org/pdf/2302.06590v1

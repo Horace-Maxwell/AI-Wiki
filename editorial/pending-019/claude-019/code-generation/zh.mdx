@@ -1,0 +1,315 @@
+---
+{"topic": "code-generation", "locale": "zh", "title": "代码生成：会写程序的语言模型，以及怎样检验它们", "description": "代码生成是用语言模型根据描述（如文档字符串或缺陷报告）编写程序。本文讲 Codex 和 HumanEval 基准怎样通过运行单元测试来评判代码，怎样无偏地估计 pass@k，为什么测试太弱和基准泄漏会抬高分数，SWE-bench 这类仓库级任务增加了什么，一项研究对 Copilot 建议的安全性有什么发现，以及一项随机实验对开发者生产力说明了什么、没说明什么。", "kind": "engineering", "level": "intermediate", "sources": ["chen-codex-humaneval-2021-scoped-019", "jimenez-swe-bench-v3-scoped-015k", "liu-evalplus-2023-scoped-019", "pearce-asleep-keyboard-2022-scoped-019", "peng-copilot-productivity-2023-scoped-019"], "version": 1, "review": "written"}
+---
+<h2 id="intuition">程序对不对，要看它跑得对不对</h2>
+
+代码生成是用语言模型根据描述来写程序，描述可以是一段注释、一个函数签名或一份缺陷报告。它的用途是替开发者节省写常规代码的时间。难点在于判断代码对不对：看起来对的代码，在没人试过的输入上仍可能出错。
+
+举个简单的例子。你要一个函数，返回列表中第二大的不同数字。模型写了一个：把列表排序，取倒数第二个元素。它在 `[3, 1, 2]` 上没问题，在 `[7, 7, 3]` 上却出错，正确答案是3而不是7。能不能抓住这个错误，完全取决于你运行了哪些测试。
+
+这个领域的现代形态成形于2021年。那一年 OpenAI 发表了 Codex，这是一个在 GitHub 公开代码上微调的 GPT 模型。它的一个生产版本驱动了 GitHub Copilot。作者们还发布了 HumanEval，一组通过运行单元测试来评判的编程题。[Abstract][chen]
+
+本文解释这类模型怎样评估，怎样无偏地计算标准指标 pass@k，以及测试和基准为什么会误导人。接着概述一项关于生成代码安全性的研究和一项关于生产力的实验，并说明它们的局限。一个小模拟展示估计量的效果，以及一个测试太弱、让有缺陷的代码蒙混过关的玩具任务。
+
+<h2 id="theory">代码模型怎样被评判</h2>
+
+本节先介绍 HumanEval 的设置和它为什么用测试，再讲 pass@k 指标及其估计量。然后是更大的仓库级任务，以及分数出错的主要途径。最后谈安全和生产力方面的证据。
+
+### 从文档字符串到函数
+
+语言模型一次预测一个词元；[解码器型模型](/zh/wiki/decoder-only-models/)一文讲了其原理。代码也是文本，所以在足够多代码上训练的模型能学会续写代码。Chen 等人在 Python 代码上微调了最大120亿参数的 GPT 模型。这些代码于2020年5月收集自5,400万个 GitHub 公开仓库。[§3.1][chen]
+
+HumanEval 包含164道手写的 Python 题目。每道题给出函数签名和文档字符串，即描述函数该做什么的注释；题目还藏着若干单元测试，平均7.7个。单元测试在一个输入上运行函数并检查输出。题目之所以手写，是因为 Codex 的训练数据覆盖了 GitHub 的很大部分，而那里已经有许多公开题集的解答。[§2.2][chen] 这是对[基准污染](/zh/wiki/benchmark-contamination/)的一种早期防御，基准污染指测试题泄漏进训练数据。
+
+### 为什么运行测试而不是比较文本
+
+机器翻译常用 BLEU 打分，它统计与参考答案共有的词。对代码来说这行不通。许多不同的程序功能相同，而一个程序可能与参考答案大部分文字相同却是错的。因此 Chen 等人评判的是功能正确性：样本通过单元测试，就算正确。[§2.1][chen]
+
+他们直接检验了另一种做法。在 Codex 自己生成的解答中，正确和错误程序的 BLEU 分数大量重叠。所以 BLEU 更高，未必代码更正确。[§3.3][chen] 运行测试也与开发者合并代码前的做法一致。[§2.1][chen]
+
+运行不可信的生成代码本身就有风险。Chen 等人把所有测试都放在沙箱中执行。沙箱是一个隔离环境，让程序碰不到宿主机器或网络。[§2.3][chen] [智能体沙箱](/zh/wiki/agent-sandboxing/)一文对此有详细讨论。
+
+### pass@k：k 次尝试里有没有一次成功？
+
+对同一个提示，模型可以采样很多次，每次结果不同。pass@k 问的是：抽 $k$ 个样本，是否至少有一个通过测试？得分就是答案为“是”的题目所占比例。[§2.1][chen]
+
+如果每道题恰好抽 $k$ 个样本来测量，结果噪声很大。Chen 等人改为抽 $n \ge k$ 个样本，数出通过的个数 $c$，再由这些计数算出估计值。他们用的是 $n = 200$，$k$ 最大到100。[§2.1][chen]
+
+$$\text{pass@}k=\mathbb{E}_{\text{problems}}\left[1-\frac{\binom{n-c}{k}}{\binom{n}{k}}\right]$$
+
+含义：对每道题，分式是从 $n$ 个样本中不放回地抽 $k$ 个、全部错误的概率。用1减去它，就是至少有一个正确的概率。再对所有题目取平均。
+
+直接计算二项式系数会得到极大的数。这个比值可以写成一个短乘积，我们的代码就用这种形式。
+
+$$\frac{\binom{n-c}{k}}{\binom{n}{k}}=\prod_{j=0}^{k-1}\frac{n-c-j}{n-j}$$
+
+含义：一个一个地抽这 $k$ 个样本；第一个错误的概率是 $(n-c)/n$，下一个是 $(n-c-1)/(n-1)$，依此类推。如果 $n-c < k$，某个因子为零，因为抽 $k$ 次必然抽到正确样本。
+
+为什么不用更简单的估计 $1-(1-\hat p)^k$？这里 $\hat p = c/n$ 是观测到的通过率。Chen 等人证明它有偏差：它会系统性地低估，而且即使 $n$ 超过 $k$ 的五倍，差距也不会完全消失。[App. A][chen] 他们的估计量是无偏的。证明用到 $c$ 服从二项分布这一事实。
+
+$$\mathbb{E}_c\!\left[\frac{\binom{n-c}{k}}{\binom{n}{k}}\right]=(1-p)^k,\qquad c\sim\mathrm{Binomial}(n,p)$$
+
+含义：如果每个样本通过的真实概率是 $p$，那么分式的期望恰好等于 $k$ 个独立样本全部失败的概率 $(1-p)^k$。所以平均来说，这个估计量正好落在真实的 pass@k 上。[App. A][chen]
+
+简单估计为什么偏低？我们给一个简短的解释。$1-(1-x)^k$ 是一条向下弯的曲线。对这类曲线，输出的平均值不超过平均值处的输出（詹森不等式）。
+
+$$\mathbb{E}_c\!\left[1-\left(1-\frac{c}{n}\right)^{k}\right]\le 1-(1-p)^k$$
+
+含义：把带噪声的观测通过率 $c/n$ 代入公式，平均得到的值不会大于真值，通常还更小。
+
+### 温度与 k 的选择
+
+采样温度控制每个样本的随机程度；[温度](/zh/wiki/sampling-temperature/)一文讲了其机制。Chen 等人发现，最佳温度随 $k$ 升高。对一个6.79亿参数的模型，pass@1 的最佳温度是0.2，pass@100 是0.8。原因是只要有一次成功就算数时，样本多样化更有帮助。[§3.3][chen]
+
+主要结果显示 $k$ 有多重要。每道题只抽一个样本时，120亿参数的 Codex 解出了 HumanEval 的28.8%。GPT-3 则一道也没解出。抽100个样本时，70.2%的题目至少有一个样本通过。一个在正确的独立函数上进一步微调的变体 Codex-S，单样本达到37.7%，100个样本达到77.5%。[Abstract, §1][chen]
+
+$k$ 很大时的 pass@k 有一个前提：有人能分辨哪个样本是对的，比如运行测试。没有测试时，用户只看到一条建议。挑选 Codex-S 中平均词元概率最高的样本，能解出44.5%的题目，远低于有完美测试裁判时可达到的77.5%。[§1, §3.3][chen]
+
+### 从函数到仓库
+
+真实的编程很少是从零写一个短函数。Jimenez 等人的 SWE-bench 包含2,294个任务。它们取自12个流行 Python 仓库，由真实的 GitHub 议题（issue）和修复它们的拉取请求组成。[Abstract][swebench]
+
+模型拿到议题文本和整个代码库，必须生成一个补丁，即描述逐行改动的文件。只有补丁能成功应用、且所有相关测试都通过，任务才算解决。这些测试至少包括一个在真实修复前失败、修复后通过的测试，另外还有中位数51个其他测试，检查有没有弄坏别的功能。[§2.2–§2.3][swebench] 参考修复平均改动1.7个文件、3.0个函数和32.8行。[§2.3][swebench]
+
+最初的结果很低。论文正文报告：用简单的关键词检索器（BM25）挑选相关文件时，Claude 2 解决了1.96%的任务。给它真实修复所改动的文件时，解决了4.8%。[§5][swebench] 所读版本的表5把 Claude 2 记为1.97%，并列出同一检索器下 Claude 3 Opus 为3.79%。[§5 Table 5][swebench] [编程智能体](/zh/wiki/coding-agents/)一文介绍了此后为浏览仓库、挑选补丁而构建的系统。
+
+### 测试集太弱的时候
+
+通过率的好坏取决于背后的测试。Liu 等人发现，流行基准常常每道题不到十个测试，而且测试往往太简单，探不到边界情况。逻辑有错的解答也可能全部通过。[§1][evalplus]
+
+他们的工具 EvalPlus 会生成多得多的测试输入。它先让语言模型给出刁钻的种子输入，再按类型对这些输入做变异，然后把每个候选的输出与一个可信的参考实现比较。在大量输入上比较两个实现，叫作差分测试。他们构建的 HumanEval+ 的测试数量是 HumanEval 的80倍。[§1–§2][evalplus]
+
+在26个模型上，HumanEval+ 的 pass@k 比 HumanEval 低多达19.3%至28.9%。具体降幅取决于 $k$。弱测试还改变了模型的排名。他们甚至发现，HumanEval 中超过10%的参考解答是错的。[§1, §3][evalplus] [机器学习系统测试](/zh/wiki/ml-testing/)一文更广泛地讨论了测试设计。另见 `software-testing-ai`。
+
+### 基准泄漏的时候
+
+模型可能在训练中见过某个基准的题目或其近似副本。这时它的分数衡量的是记忆而不是能力。HumanEval 正是因此而手写。[§2.2][chen] SWE-bench 可以用模型训练截止日之后创建的议题来更新。[§2.3][swebench] 作者们还比较了2023年之前和之后的任务。大多数模型差别不大，只有 GPT-4 例外；出于成本原因，GPT-4 只在随机四分之一的任务上运行。[§5][swebench] [基准污染](/zh/wiki/benchmark-contamination/)一文解释了检测方法。
+
+### 生成的代码安全吗？
+
+代码可能通过所有功能测试，却仍然不安全。Chen 等人建议，在运行或信任 Codex 的输出之前，先由有资格的人审查。在一项关于密码学设置的小测试中，他们不同规模的模型都经常选用明显不安全的选项，而且没有随规模明显改善。[§7.5, App. G.3][chen]
+
+Pearce 等人在 GitHub Copilot 2021年技术预览期间，对此做了系统研究。他们编写了89个场景，每个都是一小段未完成的程序，一个天真的补全就可能含有某个特定缺陷。这些缺陷取自 MITRE 的25个最危险软件缺陷列表（CWE），或属于硬件缺陷。Copilot 的补全产生了1,689个程序。其中约40%有漏洞：全部选项的40.73%，排名第一的选项的39.33%。[Abstract, §VI][pearce]
+
+按实验分开看很重要。在18类缺陷的54个场景中，1,084个程序里有477个（44.00%）有漏洞。在同一个数据库查询场景的17种变体中，407个里有152个（37.35%）。在18个 Verilog 硬件设计场景中，198个里有56个（28.28%）。[§V-B–§V-D][pearce] 这三组计数加起来是1,689个程序中的685个，即40.6%。这比论文给出的40.73%略低，论文没有解释这一差别。
+
+研究范围很窄，作者们自己也这样说。每个程序只检查其场景针对的那一个缺陷，用的是 GitHub 的 CodeQL 分析器加人工审查。功能正确性没有检查。只有确定含有该缺陷的选项才算有漏洞。前25个缺陷中有7个被排除在外。场景小而人为，每个场景的样本可能太少，不足以下统计结论，而且 Copilot 的回答无法完全复现。[§IV, §V-A, §VI][pearce]
+
+另有两项发现说明上下文怎样左右模型。对注释做不带含义的小改动，就可能改变排名第一的建议是否有漏洞。在文件别处加入一个安全或不安全的数据库函数，建议就明显偏向一边。作者们推测，已有的同类安全或不安全代码是影响最大的因素。[§V-C][pearce] 旧公开代码中的过时做法，比如弱密码哈希，也会重新出现。[§VI][pearce]
+
+### 它能让开发者更快吗？
+
+Peng 等人在2022年5月至6月做了一项随机对照实验。他们招募了95名自由职业开发者，随机分配45人使用 Copilot，50人不用。每个人都要尽快用 JavaScript 写一个 HTTP 服务器；通过12个测试即算完成。[Study Design, Results][peng]
+
+在完成任务的人中，Copilot 组平均用时71.17分钟，对照组160.89分钟。这相当于用时减少55.8%，95%置信区间为21%到89%，$p = 0.0017$。使用 Copilot 的组完成比例高7个百分点，但这一差异在统计上不显著。[Results][peng]
+
+作者们自己列出了局限。这只是一个标准化任务，不是在大型共享代码库上的工作。换成其他任务和语言，结果可能不同。研究没有考察代码质量或安全性。[Discussion][peng] 读者还应注意，四位作者中有三位署名单位是 Microsoft 或 GitHub。大多数参与者年龄在25到34岁，来自印度和巴基斯坦。[Results][peng] [假设检验](/zh/wiki/hypothesis-testing/)一文解释了置信区间和 p 值。
+
+<h2 id="implementation">估计 pass@k，并测试一个玩具任务</h2>
+
+本节运行两个合成实验。没有调用任何真实模型，样本都是模拟的。
+
+<strong>第1部分，估计量。</strong>我们虚构164道题，与 HumanEval 的规模一致。每道题有一个真实概率 $p_i$，表示一个样本通过的机会。它取自 Beta(0.3, 0.6) 分布，所以很多题几乎不可能解出，也有一些几乎必然解出。每道题抽 $n = 20$ 个样本，比较四个数。它们是真实的 pass@k、无偏估计量和逐题使用的简单估计。第四个是合并版本，把总体通过率代入 $1-(1-\hat p)^k$。合并版本是我们额外加的示例。然后把整个评估重复2,000次，看每个估计量的平均值。Beta 分布的参数是虚构的，随机种子是固定的（第1部分和第2部分的样本抽取用7，随机测试列表用11）。
+
+<strong>第2部分，弱测试与强测试。</strong>任务就是开头那个“第二大的不同数字”函数。五个手写的候选代替模型样本：一个正确，四个带典型缺陷。弱测试集有4个测试。强测试集加上边界情况和500个随机列表，用参考实现核对，这就是 EvalPlus 风格的差分测试。然后按虚构的比例从五个候选中抽200个“样本”，用两种方式打分。
+
+```python
+import math
+import random
+import numpy as np
+
+# Part 1: estimating pass@k from n samples per problem.
+def pass_at_k(n, c, k):
+    # 1 - P(all k drawn without replacement are wrong) = 1 - C(n-c, k) / C(n, k)
+    if n - c < k:
+        return 1.0
+    prob_all_wrong = 1.0
+    for j in range(k):
+        prob_all_wrong *= (n - c - j) / (n - j)
+    return 1.0 - prob_all_wrong
+
+rng = np.random.default_rng(7)
+PROBLEMS = 164
+N = 20
+p_true = rng.beta(0.3, 0.6, PROBLEMS)    # synthetic per-problem success probabilities
+c = rng.binomial(N, p_true)
+
+print(f"Part 1: {PROBLEMS} synthetic problems, n = {N} samples each, {c.sum()} correct samples in total")
+print(f"  problems with c = 0: {(c == 0).sum()}, with c = n: {(c == N).sum()}")
+print("  k   true pass@k   unbiased   naive per problem   naive pooled")
+for k in [1, 5, 10]:
+    true_k = np.mean(1 - (1 - p_true) ** k)
+    unbiased = np.mean([pass_at_k(N, ci, k) for ci in c])
+    naive = np.mean(1 - (1 - c / N) ** k)
+    pooled = 1 - (1 - np.mean(c / N)) ** k
+    print(f"  {k:<2d}  {true_k:11.3f}   {unbiased:8.3f}   {naive:17.3f}   {pooled:12.3f}")
+
+REPS = 2000
+C = rng.binomial(N, p_true, size=(REPS, PROBLEMS))
+k = 10
+true_k = np.mean(1 - (1 - p_true) ** k)
+table = np.array([pass_at_k(N, ci, k) for ci in range(N + 1)])
+unbiased_runs = table[C].mean(axis=1)
+naive_runs = (1 - (1 - C / N) ** k).mean(axis=1)
+print(f"  over {REPS} repeated evaluations, k = {k}: true {true_k:.4f}, "
+      f"mean unbiased {unbiased_runs.mean():.4f} (sd {unbiased_runs.std():.4f}), "
+      f"mean naive {naive_runs.mean():.4f} (sd {naive_runs.std():.4f})")
+
+# Part 2: weak tests inflate pass rates.
+# Task: return the second-largest distinct integer in a list, or None if there is none.
+def reference(xs):
+    distinct = sorted(set(xs))
+    return distinct[-2] if len(distinct) >= 2 else None
+
+def cand_correct(xs):
+    best = second = None
+    for x in xs:
+        if best is None or x > best:
+            best, second = x, best
+        elif x != best and (second is None or x > second):
+            second = x
+    return second
+
+def cand_ignores_duplicates(xs):
+    s = sorted(xs)
+    return s[-2] if len(s) >= 2 else None
+
+def cand_zero_start(xs):
+    best = second = 0
+    for x in xs:
+        if x > best:
+            best, second = x, best
+        elif best > x > second:
+            second = x
+    return second if len(set(xs)) >= 2 else None
+
+def cand_crashes_on_short(xs):
+    distinct = sorted(set(xs))
+    return distinct[-2]
+
+def cand_first_five(xs):
+    distinct = sorted(set(xs[:5]))
+    return distinct[-2] if len(distinct) >= 2 else None
+
+candidates = {
+    "correct": cand_correct,
+    "ignores duplicates": cand_ignores_duplicates,
+    "starts from zero": cand_zero_start,
+    "crashes on short input": cand_crashes_on_short,
+    "only reads first five items": cand_first_five,
+}
+
+weak_tests = [[3, 1, 2], [10, 20, 30, 40], [5, 9], [4]]
+gen = random.Random(11)
+edge_tests = [[7, 7, 3], [-5, -2, -9], [], [2, 2], [1, 2, 3, 4, 5, 6, 0, 99]]
+random_tests = [[gen.randint(-50, 50) for _ in range(gen.randint(0, 12))] for _ in range(500)]
+strong_tests = weak_tests + edge_tests + random_tests
+
+def passes(fn, tests):
+    for xs in tests:
+        try:
+            if fn(list(xs)) != reference(xs):
+                return False
+        except Exception:
+            return False
+    return True
+
+print()
+print(f"Part 2: one task, {len(weak_tests)} weak tests vs {len(strong_tests)} strong tests")
+print("  candidate                      weak   strong")
+for name, fn in candidates.items():
+    print(f"  {name:29s}  {'pass' if passes(fn, weak_tests) else 'FAIL':5s}  {'pass' if passes(fn, strong_tests) else 'FAIL'}")
+
+share = {"correct": 0.35, "ignores duplicates": 0.25, "starts from zero": 0.15,
+         "crashes on short input": 0.15, "only reads first five items": 0.10}
+names = list(share)
+draws = rng.choice(len(names), size=200, p=[share[n] for n in names])
+weak_ok = np.array([passes(candidates[names[d]], weak_tests) for d in draws])
+strong_ok = np.array([passes(candidates[names[d]], strong_tests) for d in draws])
+print(f"  200 simulated samples: correct by weak tests {weak_ok.sum()}, by strong tests {strong_ok.sum()}")
+for kk in [1, 5]:
+    print(f"  pass@{kk}: weak tests {pass_at_k(200, int(weak_ok.sum()), kk):.3f}, "
+          f"strong tests {pass_at_k(200, int(strong_ok.sum()), kk):.3f}")
+```
+
+输出：
+
+```text
+Part 1: 164 synthetic problems, n = 20 samples each, 1023 correct samples in total
+  problems with c = 0: 54, with c = n: 9
+  k   true pass@k   unbiased   naive per problem   naive pooled
+  1         0.320      0.312               0.312          0.312
+  5         0.533      0.522               0.509          0.846
+  10        0.610      0.600               0.574          0.976
+  over 2000 repeated evaluations, k = 10: true 0.6103, mean unbiased 0.6105 (sd 0.0131), mean naive 0.5855 (sd 0.0117)
+
+Part 2: one task, 4 weak tests vs 509 strong tests
+  candidate                      weak   strong
+  correct                        pass   pass
+  ignores duplicates             pass   FAIL
+  starts from zero               pass   FAIL
+  crashes on short input         FAIL   FAIL
+  only reads first five items    pass   FAIL
+  200 simulated samples: correct by weak tests 178, by strong tests 68
+  pass@1: weak tests 0.890, strong tests 0.340
+  pass@5: weak tests 1.000, strong tests 0.878
+```
+
+<strong>无偏估计量平均来说是对的。</strong>$k = 10$ 时，真实的 pass@10 是0.6103。在2,000次重复评估中，无偏估计量的平均值是0.6105，而逐题的简单估计平均是0.5855。与各次运行之间约0.013的波动相比，这个偏差不大，但它是系统性的：它不会被平均掉。在单次运行中，它还随 $k$ 增大：$k = 1$ 时为零，$k$ 为5和10时更大。简单估计在 $k = 5$ 时为0.509，在 $k = 10$ 时为0.574。无偏估计量分别为0.522和0.600。
+
+<strong>跨题目合并要糟糕得多。</strong>把总体通过率0.312代入 $1-(1-\hat p)^k$，在 $k = 10$ 时得到0.976，而真值是0.610。这种做法假定每道题一样难。实际上有54道题一个正确样本都没有，多试几次对它们也很少有用。pass@k 一定要逐题计算，再取平均。
+
+<strong>$k = 1$ 时所有方法一致。</strong>只试一次时，每个估计量都退化为正确样本的比例，这里是0.312。差别只在 $k$ 大于1时出现。
+
+<strong>弱测试放过了有缺陷的代码。</strong>四个测试只拒绝了在单元素列表上崩溃的候选。忽略重复值的候选、从零开始搜索因而在全负数列表上出错的候选、只读前五个元素的候选，全都通过了。强测试集拒绝了全部四个缺陷。
+
+<strong>标题数字完全变了。</strong>200个模拟样本中，178个通过了弱测试，只有68个通过了强测试。所以 pass@1 从0.890降到0.340。各种缺陷的比例是虚构的，所以差距的大小不是研究发现。但方向与 EvalPlus 对真实模型的报告一致。
+
+<h2 id="limitations">这些数字没有告诉你的</h2>
+
+本节列出基准、所引研究以及本模拟的局限。
+
+<strong>通过测试不等于正确。</strong>测试只是从无穷多输入中抽取几个。更强的测试能抓住更多缺陷，但任何有限的测试集都证明不了正确性。参考解答本身也可能有错，EvalPlus 就发现了这一点。[§3][evalplus]
+
+<strong>基准会过时，也会泄漏。</strong>发布在网上的题目可能进入训练数据。新的或私有的任务、按时间切分的比较都有帮助，但没有一种能对所有模型一锤定音。[§2.3][swebench]
+
+<strong>pass@k 需要一个裁判。</strong>pass@100 高，只有在某种东西（通常是测试）能挑出正确样本时才有用。在编辑器里，开发者只看到一条建议，必须自己判断。[§3.3][chen]
+
+<strong>安全结果的范围很窄。</strong>Pearce 等人的数字针对的是每个都诱发一种缺陷的场景、2021年的预览版本，而且每个程序只检查一种缺陷。它并不说明任何模型生成的全部代码有40%不安全。[§VI][pearce]
+
+<strong>生产力结果来自一个任务。</strong>Peng 等人测量的是一个小型 JavaScript 任务的用时，只统计完成任务的人，也没有评判结果的质量。置信区间很宽。[Results, Discussion][peng]
+
+<strong>模型变化比论文快。</strong>这里的每个数字都属于2021到2023年研究过的模型版本。当前的系统需要当前的、独立的评估。
+
+<strong>模拟只是玩具。</strong>每道题的通过率来自虚构的分布，“模型”是五个手写候选的固定混合。它展示的是估计量和测试强度怎样起作用，而不是任何真实模型的表现。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及使用测试的理由、一道手算题、一个边界情况、证据判断和一个评估设计。
+
+1. 为什么 Chen 等人用单元测试，而不是用与参考解答的相似度来评判生成的代码？
+   <strong>答案：</strong>许多不同的程序都是正确的，而一个程序可能看起来像参考解答却是错的。BLEU 这类文本重叠分数奖励的是表面相似。Chen 等人发现，Codex 正确和错误解答的 BLEU 分数大量重叠，所以 BLEU 更高未必代码更正确。
+2. 一个模型对某道题生成了 $n = 10$ 个样本，其中 $c = 3$ 个通过。用无偏估计量计算 pass@1 和 pass@2，再用简单估计计算 pass@2。
+   <strong>答案：</strong>pass@1 $= 3/10 = 0.3$。对 pass@2，两次都抽到错误样本的概率是 $(7/10)(6/9) = 21/45 \approx 0.467$，所以 pass@2 $\approx 0.533$。简单估计给出 $1-0.7^2 = 0.51$，偏低。
+3. $n = 5$、$c = 2$ 时，无偏的 pass@4 是多少？$c = 0$ 又说明了什么？
+   <strong>答案：</strong>只有三个样本是错的，所以任意抽四个都包含一个正确样本：估计值恰好是1。$c = 0$ 时，估计值对任何 $k$ 都是0。这只说明这些样本都没通过，并不说明模型永远解不出这道题；更大的 $n$ 能缩小不确定性。
+4. 一条新闻标题说：“AI 让开发者快了56%，而它写的代码有40%不安全。”这两个数字背后的研究实际说明了什么？
+   <strong>答案：</strong>Peng 等人研究的是一个 JavaScript 任务。完成任务的自由职业者用时减少55.8%，95%区间为21%到89%。代码质量没有考察，四位作者中有三位署名单位是 Microsoft 或 GitHub。Pearce 等人用的是89个专门诱发特定缺陷的场景。Copilot 2021年预览版有40.73%的选项含有该场景针对的缺陷，而且只检查了那一个缺陷。两者都不支持关于全部代码或全部开发者的说法。
+5. 你的公司想在推广前评估一个内部编程助手。请给出评估方案。
+   <strong>答案：</strong>使用模型不可能见过的任务，比如私有代码，或在其训练截止日之后创建的议题。编写包含边界情况的强测试，并用参考代码做差分核对。每个任务抽 $n > k$ 个样本，逐题报告无偏的 pass@k。所有代码都在沙箱中运行。用静态安全分析器扫描输出，对高风险部分进行人工审查。用随机化设计测量生产力，并纳入质量和安全结果，而不只看速度。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节梳理代码模型的评估方法怎样发展，以及接下来去哪里。
+
+根据规格说明生成程序是一个古老的目标；[程序合成](/zh/wiki/program-synthesis/)一文介绍了经典方法。大语言模型在2021年前后改变了这个领域。Chen 等人的 Codex 报告确立了通过运行测试来评判代码的做法。它还提出了 HumanEval 和无偏的 pass@k 估计量。[§2][chen] 同年，Pearce 等人发表了最早对 AI 结对编程工具做系统安全研究的论文之一。[§I][pearce]
+
+后来的工作让基准更难、更严格。EvalPlus 在2023年表明，增加测试会降低分数并打乱排名。[Abstract][evalplus] SWE-bench 把评估搬到了真实的仓库和议题上。[§1][swebench] Peng 等人2023年的实验，是最早对生产力做随机化测量的研究之一。[Discussion][peng]
+
+接下来可以读：[解码器型模型](/zh/wiki/decoder-only-models/)和[温度](/zh/wiki/sampling-temperature/)解释样本怎样产生。[编程智能体](/zh/wiki/coding-agents/)和[智能体评测](/zh/wiki/agent-evaluation/)讲修改仓库的模型，以及怎样给多次尝试打分。[基准污染](/zh/wiki/benchmark-contamination/)、[基准设计](/zh/wiki/benchmark-design/)和[大模型幻觉](/zh/wiki/llm-hallucinations/)解释分数和输出为什么会误导人。另见 `cybersecurity-ai`、`software-testing-ai` 和 `ai-risk-management`。
+
+[chen]: https://arxiv.org/pdf/2107.03374v2
+[swebench]: https://arxiv.org/pdf/2310.06770v3
+[evalplus]: https://arxiv.org/pdf/2305.01210v3
+[pearce]: https://arxiv.org/pdf/2108.09293v3
+[peng]: https://arxiv.org/pdf/2302.06590v1

@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "code-generation": ["decoder-only-models", "sampling-temperature", "program-synthesis"],
+  "cybersecurity-ai": ["precision-recall", "imbalanced-learning", "train-test-splits"],
   "traffic-optimization": ["markov-decision-processes", "q-learning", "graph-neural-networks"],
   "autonomous-driving": ["object-detection", "imitation-learning", "hypothesis-testing"],
   "remote-sensing": ["image-classification", "cross-validation", "transfer-learning"],
@@ -986,6 +988,25 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["code-generation", "benchmark-contamination"],
+  ["code-generation", "benchmark-design"],
+  ["code-generation", "agent-evaluation"],
+  ["code-generation", "ml-testing"],
+  ["code-generation", "llm-hallucinations"],
+  ["code-generation", "agent-sandboxing"],
+  ["code-generation", "reproducibility"],
+  ["code-generation", "software-testing-ai"],
+  ["code-generation", "ai-risk-management"],
+  ["cybersecurity-ai", "pr-auc"],
+  ["cybersecurity-ai", "bayes-theorem"],
+  ["cybersecurity-ai", "isolation-forest"],
+  ["cybersecurity-ai", "concept-drift"],
+  ["cybersecurity-ai", "data-leakage"],
+  ["cybersecurity-ai", "sampling-bias"],
+  ["cybersecurity-ai", "adversarial-examples"],
+  ["cybersecurity-ai", "data-poisoning"],
+  ["cybersecurity-ai", "code-generation"],
+  ["cybersecurity-ai", "ai-risk-management"],
   ["traffic-optimization", "reinforcement-learning"],
   ["traffic-optimization", "multi-agent-rl"],
   ["traffic-optimization", "sim-to-real"],

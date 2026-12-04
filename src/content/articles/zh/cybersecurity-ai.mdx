@@ -1,0 +1,323 @@
+---
+{"topic": "cybersecurity-ai", "locale": "zh", "title": "网络安全中的机器学习：攻击稀少、对手会适应时的检测", "description": "机器学习帮助防守方发现入侵和恶意软件，但安全是一个格外困难的场景：攻击稀少，错误代价高，数据难得，攻击者还会改变行为。本文讲为什么假阳性率极低的检测器仍会让分析员淹没在误报里，为什么异常检测难以发现新型攻击，随机切分和混合数据来源怎样夸大恶意软件检测的结果，怎样在审核预算内给告警排序，以及关于规避、投毒和语言模型用于安全工作的已知证据。", "kind": "engineering", "level": "intermediate", "sources": ["sommer-paxson-closed-world-2010-scoped-019", "arp-dos-donts-2022-scoped-019", "chen-codex-humaneval-2021-scoped-019"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author); this is not a human or expert review. Ran example.py with the pinned CPython and numpy 1.26.4 interpreter (BLAS threads pinned to 1 in the environment): stdout is byte-identical to example.stdout.txt, the python blocks in en.mdx and zh.mdx are byte-identical to example.py, and every number quoted in the prose, exercises and quiz appears in the output. Reviewed the code: Part 1 base-rate arithmetic and the 1:100 case, Part 2 bisection for the threshold that fills each review budget with ROC AUC equal to Phi(4/sqrt 2), and Part 3 random versus temporal split with the 1% FPR threshold calibrated on held-out training-period benign data are all correct; the 10% malware share and the chosen family spread and offset are stated in the article. Re-derived all display equations and both hand calculations. Re-read in full text: Sommer and Paxson 2010 (author PDF from icir.org, all sections I to V and the references list for the Axelsson citation); Arp et al. 2022 (USENIX open-access PDF, sections 1 to 7 incl. Figure 3 text, Tables 1, 4 and 5 and the 4.1, 4.2 and 4.4 case studies); Chen et al. 2021 arXiv v2 section 7.5 and appendix G. Compared en and zh section by section. Ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases; checked that links point to published articles, that aliases are unique against src/data/aliases.json, the catalogue titles and the other pending-019 folders, that prerequisites and related IDs exist in the catalogue, and that the Chen et al. row is byte-identical to the one in code-generation. Checked that no exploit code, malware, attack instructions or offensive techniques appear. Not checked: Axelsson 1999/2000 (cited by both papers, not read), Arp et al. appendices A and B, the Crossref record for the Sommer and Paxson venue beyond what the writer recorded.", "reviewRecord": "cybersecurity-ai"}
+---
+<h2 id="intuition">会反击的针</h2>
+
+网络安全中的机器学习，是训练模型去发现攻击：可疑的网络连接、恶意程序，或值得人去看的告警。之所以用它，是因为活动太多，人看不过来。但安全对机器学习来说是个难题。攻击很少，每个错误都代价高昂，攻击者还会改变行为来躲避检测。
+
+用数字说明核心问题。设想一个网络每天有一千万个连接，其中每十万个里有一个是攻击。一个检测器能发现99%的攻击，只把0.1%的正常连接误判为攻击。听起来很好。可它每天会对99个真攻击发出约10,000个误报，大约每100条告警里只有1条值得看。
+
+本文主要依据两篇论文。2010年，Robin Sommer 和 Vern Paxson 提出一个问题。研究做了多年，为什么真实的网络入侵检测里很少用机器学习？他们的回答是，找攻击和其他机器学习任务在性质上不同。[§I][sommer] 2022年，Daniel Arp 等人列出安全领域机器学习研究中的十个常见陷阱。他们审查的30篇论文，每篇至少有三个。[§3][arp]
+
+本文解释检测为什么难、评估怎样出错、防守方怎样应对。一个小模拟展示基础比率问题、固定预算下的告警队列，以及一个看起来比实际更好的恶意软件分类器。对攻击的描述只停留在来源本身的层面：攻击者想达到什么，而不是怎样做。
+
+<h2 id="theory">为什么安全是机器学习的难题</h2>
+
+本节先介绍两种经典检测方式，再讲 Sommer 和 Paxson 给出的困难原因。然后是 Arp 等人发现的陷阱，最后谈对手。
+
+### 检测入侵的两种方式
+
+入侵检测系统（IDS）监视网络流量等活动，在某件事看起来像攻击时发出告警。Sommer 和 Paxson 描述了两种经典方式。误用检测把活动与已知攻击的精确描述比对；实际部署的多是特征签名系统，在流量中扫描特征字节序列。异常检测则学习正常活动的样子，把偏离它的东西标出来。[§I][sommer]
+
+机器学习通常从异常检测进入这个领域。它承诺能发现还没有签名描述的新攻击。但 Sommer 和 Paxson 发现，实际运行中几乎只有误用检测器。[§I][sommer] 他们强调，机器学习并不是错误的工具，只是需要谨慎：检测目标定义得越清楚，效果就可能越好。[§I][sommer]
+
+### 找离群点不是分类
+
+大多数机器学习是分类：学会区分它见过大量样本的几个类别。Sommer 和 Paxson 认为，机器学习擅长找相似之处，远不如找有意义的离群点。[§III-A][sommer]
+
+用来发现新攻击的异常检测器，按定义无法拿这些攻击来训练，只能用正常流量训练。要可靠地判断，它需要一个近乎完美的正常行为模型。这是封闭世界假设的一个例子：凡是训练中没见过的，就一定属于另一类。真实网络不是封闭世界。Sommer 和 Paxson 的结论是，异常检测更适合发现已知攻击的变种，而不是真正的新攻击。[§III-A][sommer]
+
+他们用垃圾邮件过滤作对比。过滤器从大量垃圾邮件和正常邮件中学习，任务是真正的分类问题，因此效果很好。[§III-A][sommer]
+
+### 每个错误都很贵
+
+在安全领域，两种错误代价都高。假阳性，即对无害活动的告警，会让分析员花时间调查一场空。假阴性，即漏掉的攻击，可能造成严重损害：一台被攻破的系统就可能危及整个 IT 基础设施。[§III-B][sommer] Sommer 和 Paxson 引用了 Axelsson 的早期工作。其要点是：即使假阳性率极小，也可能很快让入侵检测系统无法使用。[§III-B][sommer]
+
+Sommer 和 Paxson 自己没有展开这笔算术。其中的机制是基础比率，也就是攻击在全部事件中所占的比例。攻击稀少时，无害事件的数量远远超过攻击。于是，对无害事件哪怕很小的错误率，也会带来洪水般的误报。精确率，即告警中真攻击所占的比例，由贝叶斯公式给出。
+
+$$\text{precision}=\frac{\text{TPR}\cdot\pi}{\text{TPR}\cdot\pi+\text{FPR}\cdot(1-\pi)}$$
+
+含义：$\pi$ 是流行率，即攻击在事件中的比例；TPR 是真阳性率，即被标出的攻击所占比例；FPR 是假阳性率，即被标出的无害事件所占比例。$\pi$ 很小时，分母第二项占主导，精确率就会崩塌。
+
+$$\text{false alerts per day}=\text{FPR}\cdot(1-\pi)\cdot N$$
+
+含义：每天有 $N$ 个事件时，误报数等于假阳性率乘以无害事件数。分析员真正感受到的是这个数，而不是比率。
+
+Arp 等人把忽视这一点称为基础比率谬误。他们举了一个例子：检测器在1%假阳性下有99%真阳性，数据中每个攻击对应100个无害样本。这时每99个真阳性就伴随100个假阳性。[§2.3 P8][arp] [贝叶斯定理](/zh/wiki/bayes-theorem/)和[精确率与召回率](/zh/wiki/precision-recall/)两篇文章讲了这套算术的一般形式。
+
+### 语义鸿沟
+
+假设检测器正确标出了一件不寻常的事。操作员该怎么办？Sommer 和 Paxson 把缺失的那一步称为语义鸿沟：把“这偏离了正常画像”变成可以采取行动的报告。异常检测器报告的是它以前没见过的东西，不管有害与否；而操作员需要知道这是不是攻击、影响了什么。[§III-C][sommer]
+
+本地政策让鸿沟更宽。在大学网络里没问题的事，在公司里可能被禁止。很多政策还很模糊，比如只要流量不大就容忍文件共享。[§III-C][sommer] 没人写下来的规则，检测器学不会。
+
+### 流量变化极大
+
+网络流量的变化远超直觉。带宽、连接时长和应用组合在几秒到几小时内不可预测地变化，大的突发流量完全正常。[§III-D][sommer] 在几小时到几天的尺度上，模式更稳定，比如每天和每周的周期。所以实际部署的异常检测系统往往只看高度聚合的数字，比如每小时的流量。[§III-D][sommer]
+
+Sommer 和 Paxson 还提出一个警告，它远不止适用于网络。研究者常常不去检验，更简单的非机器学习方法是否同样有效。[§III-D][sommer]
+
+### 缺少好数据时的评估
+
+对异常检测器来说，做出可靠的评估比造出检测器还难。[§III-E][sommer] 公开数据集很少。两个标准数据集是 DARPA 流量记录和由它导出的 KDD Cup 特征。到2010年，它们已有约十年历史，不足以支撑当时的研究。[§III-E1][sommer]
+
+真实流量很敏感，组织很少共享。模拟流量不够真实。匿名化后的流量可能恰好去掉了检测器要找的细节。小型实验室网络的行为，也和检测器实际运行的大型网络不同。[§III-E1][sommer] 真实标签，即每个事件的正确类别，应该来自一个与被测检测器无关的机制。[§IV-D][sommer]
+
+### 安全机器学习的十个陷阱
+
+Arp 等人按机器学习工作流程的阶段，把十个陷阱分组。[§2][arp] 下面是本文用得最多的几个。
+
+- <strong>抽样偏差（P1）。</strong>数据不能代表真实分布。在安全领域，数据常常来自少数公开来源，或者混合了质量不同的来源。[§2.1][arp]
+- <strong>标签不准确（P2）。</strong>恶意软件或攻击的标签常取自 VirusTotal 这类服务，而它们的判断并不总是一致。攻击者行为的变化也会让类别比例随时间改变。[§2.1][arp]
+- <strong>数据窥探（P3）。</strong>模型学到了实际使用时拿不到的信息。Arp 等人区分了三种：测试窥探，即开发过程中用了测试集；时间窥探，即忽略时间顺序；选择性窥探，即用整个数据集的统计量清洗数据。[§2.2][arp]
+- <strong>伪相关（P4）。</strong>与任务无关的人为痕迹让模型走捷径，比如学会了大多数攻击恰好来自的那个 IP 地址段。[§2.2][arp]
+- <strong>不合适的指标与基础比率谬误（P7、P8）。</strong>攻击稀少时，准确率甚至 ROC 曲线都可能掩盖很低的精确率。他们建议使用精确率–召回率曲线，并把假阳性数放在无害事件总数的背景下讨论。[§2.3][arp]
+- <strong>只在实验室评估（P9）与威胁模型不当（P10）。</strong>很多系统只在封闭、短期的实验室环境里测试，也没有考虑针对学习系统本身的攻击。[§2.4][arp]
+
+时间窥探对恶意软件是一个特别的风险，因为恶意软件家族此起彼伏。如果训练数据和测试数据混合了不同月份，模型就看到了未来。好几项研究在恶意软件检测中发现了这个问题，它会导致性能被高估。Arp 等人建议尽早把测试数据分出来，并尊重时间顺序。[§2.2 P3][arp] [数据泄漏](/zh/wiki/data-leakage/)和[训练集与测试集划分](/zh/wiki/train-test-splits/)两篇文章讲了这类切分的一般做法，[概念漂移](/zh/wiki/concept-drift/)讲随时间变化的分布。
+
+### 陷阱对结果的影响
+
+Arp 等人复现了已发表的系统，来测量损害有多大。[§4][arp]
+
+在安卓恶意软件检测中，他们用同样10,000个来自 Google Play 的无害应用构建了两个数据集。一个数据集里的1,000个恶意样本来自中国的应用市场，另一个则同样来自 Google Play。来源匹配后，一种特征集的召回率下降超过10%，另一种超过15%，而准确率几乎没变。判断“无害”的五个最有力特征之一，是网址 play.google.com。模型部分学会的是应用从哪里来，而不是它是否恶意。[§4.1][arp]
+
+在网络入侵检测中，他们比较了一个深度学习检测器（自编码器集成）和一条简单规则。数据是一段僵尸网络感染的实验室记录。这条规则在每个10秒窗口里数数据包，数量落在由干净数据确定的范围之外就标出。它的 ROC AUC 为0.998，深度模型为0.968，而且在低假阳性率下更好。实验室数据中的攻击过于显眼；Arp 等人强调，这并不说明这条规则在真实环境中有效。[§4.4][arp]
+
+他们对30篇论文的调查发现，抽样偏差至少部分存在于90%的论文中，数据窥探存在于73%中。[§3][arp] 这些数字描述的是他们选取的顶级会议论文样本，而不是全部研究。
+
+### 会适应的对手
+
+大多数机器学习应用没有对手，安全有。Sommer 和 Paxson 描述了一场军备竞赛：攻击者和防守者都针对对方的新工具作出回应。[§III-E3][sommer]
+
+来源中反复出现两类针对学习系统的攻击。规避是指攻击者调整自己的活动，让检测器漏掉。投毒是指攻击者破坏训练数据，让学到的模型按他们的意图行事。[§II, §III-E3][sommer] [§2.4 P10][arp] 另见 `adversarial-examples` 和 `data-poisoning`。
+
+两篇论文对这一威胁的权衡不同。2010年，Sommer 和 Paxson 认为，利用某个具体的学习系统需要大量精力。对大多数无特定目标的攻击来说，实践中其他难题更重要。[§III-E3][sommer] 2022年，Arp 等人建议假定存在会适应、专门针对该系统的对手。他们称对抗性评估是安全研究的必要组成部分，而不是附加项。[§2.4 P10][arp]
+
+### 语言模型用于安全工作
+
+语言模型现在被用于许多安全任务，但本文读过的来源对此谈得很少。Chen 等人测试了 OpenAI 2021年的 Codex 模型在代码中发现漏洞的能力。与最基础的静态应用安全测试（SAST）工具相比，Codex 表现不佳；这类工具按规则扫描源代码。他们没有发现 Codex 比这些工具更好或更高效的情况，并预计更强的模型以后会做得更好。[App. G.2][chen] 他们还提醒，用于训练的公开代码应当视为不可信，因为攻击者可能植入数据来触发特定行为。[§7.5][chen]
+
+这些发现只涉及2021年的研究模型。本文读过的来源中，没有一项评估了语言模型在安全运营中心里的表现。另见 `code-generation`，那里讨论模型所写代码的安全性。
+
+<h2 id="implementation">一个检测器、一个告警队列和一次误导性的切分</h2>
+
+本节运行三个合成实验：基础比率的算术、固定审核预算下的告警队列，以及用两种方式评估的恶意软件分类器。所有数据都是虚构的。
+
+<strong>第1部分，基础比率。</strong>每天一千万个事件，每十万个里有一个攻击，真阳性率0.99。我们改变假阳性率，并复现 Arp 等人的1:100例子。
+
+<strong>第2部分，审核预算。</strong>每个事件得到一个分数。无害事件的分数服从均值为0的正态分布，攻击的分数服从均值为4的正态分布，标准差都是1。这个分数模型是我们自己设定的。分析员每天只能审核固定数量的告警，所以阈值要正好填满这个预算。
+
+$$N\big[(1-\pi)\,Q(t)+\pi\,Q(t-\Delta)\big]=B$$
+
+含义：设有 $N$ 个事件，流行率为 $\pi$，两种分数的均值相差 $\Delta$，阈值为 $t$。这时预期的告警数必须等于预算 $B$。这里 $Q$ 是标准正态分布中高于某个值的部分所占的比例。代码用二分法求出 $t$。
+
+<strong>第3部分，两种切分。</strong>我们模拟24个月的样本，每月1,000个，其中10%是恶意软件，每个样本有20个数值特征。无害样本缓慢漂移。恶意软件来自16个家族；每1.5个月出现一个新家族，每个家族活跃6个月。我们训练一个逻辑回归分类器，阈值设在训练期留出的数据上假阳性率为1%的位置。然后比较两种切分：随机70/30切分混合了所有月份；按时间切分则用第0到11个月训练，用第12到23个月测试。家族的分散程度和共同偏移是我们特意选的，好让效果清楚可见。随机种子固定为2022，具体比率取决于种子；要看的只是差距的方向。
+
+```python
+import math
+import numpy as np
+
+# Part 1: the base-rate problem for a detector with fixed TPR and FPR.
+EVENTS_PER_DAY = 10_000_000
+PREVALENCE = 1e-5          # one attack event in 100,000
+TPR = 0.99
+
+def daily_counts(tpr, fpr, prevalence, events):
+    attacks = events * prevalence
+    benign = events - attacks
+    tp = tpr * attacks
+    fp = fpr * benign
+    return attacks, tp, fp, tp / (tp + fp)
+
+print("Part 1: base rates (10,000,000 events per day, 1 attack in 100,000)")
+print("  FPR        true alerts  false alerts   precision")
+for fpr in [1e-2, 1e-3, 1e-4, 1e-5, 1e-6]:
+    attacks, tp, fp, prec = daily_counts(TPR, fpr, PREVALENCE, EVENTS_PER_DAY)
+    print(f"  {fpr:<9.0e}  {tp:11.0f}  {fp:12.0f}   {prec:9.4f}")
+print(f"  attacks per day: {EVENTS_PER_DAY * PREVALENCE:.0f}")
+_, tp, fp, prec = daily_counts(0.99, 0.01, 1 / 101, 10100)
+print(f"  same detector at a 1:100 class ratio: {tp:.0f} true vs {fp:.0f} false alerts, precision {prec:.3f}")
+
+# Part 2: alert triage with a fixed analyst budget.
+def phi_upper(x):
+    return 0.5 * math.erfc(x / math.sqrt(2))
+
+SEPARATION = 4.0           # attack scores ~ N(4, 1), benign scores ~ N(0, 1)
+auc = 1 - phi_upper(SEPARATION / math.sqrt(2))
+attacks = EVENTS_PER_DAY * PREVALENCE
+benign = EVENTS_PER_DAY - attacks
+print()
+print(f"Part 2: alert queue with a fixed daily review budget (ROC AUC = {auc:.4f})")
+print("  budget   threshold   attacks found   share of attacks   precision of queue")
+for budget in [100, 500, 2000, 10000]:
+    lo, hi = 0.0, 10.0
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        alerts = benign * phi_upper(mid) + attacks * phi_upper(mid - SEPARATION)
+        if alerts > budget:
+            lo = mid
+        else:
+            hi = mid
+    t = (lo + hi) / 2
+    found = attacks * phi_upper(t - SEPARATION)
+    print(f"  {budget:6d}   {t:9.3f}   {found:13.1f}   {found / attacks:16.3f}   {found / budget:18.4f}")
+
+# Part 3: random split vs temporal split for a synthetic malware classifier.
+rng = np.random.default_rng(2022)
+D = 20
+MONTHS = 24
+PER_MONTH = 1000
+MAL_SHARE = 0.10
+
+benign_center = np.zeros(D)
+benign_drift = rng.normal(0, 0.04, D)
+family_centers = []
+family_start = []
+for f in range(16):
+    family_centers.append(rng.normal(0, 1, D) * 1.2 + 0.45)
+    family_start.append(f * 1.5)
+family_centers = np.array(family_centers)
+family_start = np.array(family_start)
+
+X_list, y_list, m_list = [], [], []
+for m in range(MONTHS):
+    n_mal = int(PER_MONTH * MAL_SHARE)
+    n_ben = PER_MONTH - n_mal
+    ben = rng.normal(0, 1, (n_ben, D)) + benign_center + benign_drift * m
+    active = np.where((family_start <= m) & (family_start > m - 6))[0]
+    fam = rng.choice(active, n_mal)
+    mal = rng.normal(0, 1, (n_mal, D)) + family_centers[fam]
+    X_list += [ben, mal]
+    y_list += [np.zeros(n_ben), np.ones(n_mal)]
+    m_list += [np.full(n_ben, m), np.full(n_mal, m)]
+X = np.vstack(X_list)
+y = np.concatenate(y_list)
+month = np.concatenate(m_list)
+
+def fit_logistic(Xtr, ytr, steps=400, lr=0.5, l2=1e-3):
+    mu, sd = Xtr.mean(0), Xtr.std(0)
+    Z = (Xtr - mu) / sd
+    w = np.zeros(Z.shape[1])
+    b = 0.0
+    for _ in range(steps):
+        p = 1 / (1 + np.exp(-(Z @ w + b)))
+        g = p - ytr
+        w -= lr * (Z.T @ g / len(ytr) + l2 * w)
+        b -= lr * g.mean()
+    return lambda Xn: ((Xn - mu) / sd) @ w + b
+
+def evaluate(score_fn, Xcal, ycal, Xte, yte, target_fpr=0.01):
+    s_cal = score_fn(Xcal)
+    thr = np.quantile(s_cal[ycal == 0], 1 - target_fpr)
+    s = score_fn(Xte)
+    flag = s > thr
+    tpr = flag[yte == 1].mean()
+    fpr = flag[yte == 0].mean()
+    prec = flag[yte == 1].sum() / max(flag.sum(), 1)
+    return tpr, fpr, prec
+
+print()
+print("Part 3: synthetic malware detector, threshold set for 1% FPR on held-out training-period data")
+idx = rng.permutation(len(y))
+cut = int(0.7 * len(y))
+tr, te = idx[:cut], idx[cut:]
+cal_mask = rng.random(len(tr)) < 0.2
+model = fit_logistic(X[tr[~cal_mask]], y[tr[~cal_mask]])
+tpr, fpr, prec = evaluate(model, X[tr[cal_mask]], y[tr[cal_mask]], X[te], y[te])
+print(f"  random split (months mixed):        detection rate {tpr:.3f}  FPR {fpr:.3f}  precision {prec:.3f}")
+
+train_t = month < 12
+cal_t = train_t & (month >= 10)
+fit_t = train_t & (month < 10)
+model_t = fit_logistic(X[fit_t], y[fit_t])
+test_t = month >= 12
+tpr, fpr, prec = evaluate(model_t, X[cal_t], y[cal_t], X[test_t], y[test_t])
+print(f"  temporal split (train 0-11, test 12-23): detection rate {tpr:.3f}  FPR {fpr:.3f}  precision {prec:.3f}")
+for q0 in range(12, 24, 3):
+    qmask = (month >= q0) & (month < q0 + 3)
+    tpr, fpr, prec = evaluate(model_t, X[cal_t], y[cal_t], X[qmask], y[qmask])
+    print(f"    test months {q0:2d}-{q0 + 2:2d}: detection rate {tpr:.3f}  FPR {fpr:.3f}")
+```
+
+输出：
+
+```text
+Part 1: base rates (10,000,000 events per day, 1 attack in 100,000)
+  FPR        true alerts  false alerts   precision
+  1e-02               99         99999      0.0010
+  1e-03               99         10000      0.0098
+  1e-04               99          1000      0.0901
+  1e-05               99           100      0.4975
+  1e-06               99            10      0.9083
+  attacks per day: 100
+  same detector at a 1:100 class ratio: 99 true vs 100 false alerts, precision 0.497
+
+Part 2: alert queue with a fixed daily review budget (ROC AUC = 0.9977)
+  budget   threshold   attacks found   share of attacks   precision of queue
+     100       4.363            35.8              0.358               0.3583
+     500       3.918            53.3              0.533               0.1065
+    2000       3.549            67.4              0.674               0.0337
+   10000       3.093            81.8              0.818               0.0082
+
+Part 3: synthetic malware detector, threshold set for 1% FPR on held-out training-period data
+  random split (months mixed):        detection rate 0.663  FPR 0.009  precision 0.893
+  temporal split (train 0-11, test 12-23): detection rate 0.317  FPR 0.010  precision 0.784
+    test months 12-14: detection rate 0.527  FPR 0.009
+    test months 15-17: detection rate 0.280  FPR 0.012
+    test months 18-20: detection rate 0.233  FPR 0.010
+    test months 21-23: detection rate 0.227  FPR 0.008
+```
+
+<strong>真正有用的是降低假阳性率。</strong>假阳性率为0.001时，检测器每天对99个真告警发出10,000个误报，精确率为0.0098。直到0.000001，精确率才达到0.9083。假阳性率每降低十倍，误报就减少十倍，而99个真告警不变。在 Arp 等人的1:100比例下，同样的0.99和0.01给出99个真告警对100个误报，精确率0.497。
+
+<strong>AUC 高并不够。</strong>第2部分分数的 ROC AUC 为0.9977，看起来近乎完美。ROC AUC 是随机一个攻击得分高于随机一个无害事件的概率。可是在每天审核500条的预算下，队列只找到100个攻击中的53.3个，被审核的告警中只有0.1065是攻击。把预算提高到10,000条能找到81.8个攻击，但精确率降到0.0082。团队能做到什么，由预算决定，而不是由 AUC 决定。[精确率–召回率曲线](/zh/wiki/pr-auc/)直接展示了这种取舍。
+
+<strong>随机切分美化了分类器。</strong>混合各月时，分类器在0.009的假阳性率下检出0.663的恶意软件。只用第一年训练、在第二年测试时，检出率为0.317。下降随时间加剧：第12到14个月为0.527，之后依次为0.280、0.233和0.227。训练后才出现的家族对它来说是新的。随机切分掩盖了这一点，因为每个家族都同时出现在两半数据里。这就是缩微版的时间窥探。
+
+<strong>这里的精确率仍然偏乐观。</strong>第3部分有10%的恶意软件，远高于真实流量。0.893的精确率在真实的流行率下会崩塌，第1部分已经说明了这一点。Arp 等人提醒，如果稀有类别的比例被夸大（例如由于抽样偏差），精确率和召回率都可能误导人。[§2.3 P8][arp]
+
+<h2 id="limitations">这些工具解决不了的问题</h2>
+
+本节列出基于学习的检测以及本模拟的局限。
+
+<strong>攻击稀少，精确率就有上限。</strong>对极其稀少的事件，任何现实的假阳性率都消除不了基础比率问题。防守方的办法是缩小范围、组合检测器、补充上下文。Sommer 和 Paxson 的建议包括：保持目标狭窄，聚合噪声大的特征，选择稳定的特征。他们还建议把告警与其他检测器的结果关联起来。[§IV-B, §IV-C][sommer]
+
+<strong>好数据依然稀缺。</strong>真实流量和恶意软件样本集很敏感，偏向容易获得的来源，而且很快过时。Arp 等人指出，抽样偏差和只在实验室评估等陷阱并不总能避免；意识到它们并坦率讨论是第一步。[§5][arp]
+
+<strong>标签不确定。</strong>被漏掉的攻击尤其难以得到真实标签，因为按定义它们就是没被发现的。Sommer 和 Paxson 建议通过一个与检测器无关的机制来打标签，并从流量含义的角度人工检查假阳性。[§IV-D][sommer]
+
+<strong>对手会改变问题。</strong>今天有效的模型，明天可能被规避或投毒，攻击者也可能研究防御手段。评估应当写明威胁模型。[§IV-A][sommer] [§2.4 P10][arp]
+
+<strong>简单基线往往就够了。</strong>Arp 等人发现，在漏洞检测上，一个线性分类器胜过了循环神经网络。在入侵检测上，一条简单规则与深度检测器不相上下。[§4.2, §4.4][arp] 一定要与简单基线和非学习方法比较。
+
+<strong>模拟只是漫画。</strong>分数是高斯分布，恶意软件家族是20个虚构特征中的簇，参数是为了让效果可见而挑选的。真实检测器面对的是更丰富的数据、延迟的标签和主动的对手。这些数字只显示方向，不代表实际性能。
+
+<strong>这里关于语言模型的证据很少。</strong>本文读过的唯一一项关于语言模型用于安全的来源来自2021年。关于当前工具的说法，需要当前的独立评估。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及封闭世界论证、一道手算题、证据判断、一个反例和一个设计选择。
+
+1. 为什么 Sommer 和 Paxson 认为异常检测不适合发现新攻击？
+   <strong>答案：</strong>机器学习最擅长区分它见过大量样本的类别。用来发现新攻击的异常检测器只用正常流量训练，因此需要一个近乎完美的正常模型，这是封闭世界假设的一个例子。任何不寻常的东西都会被标出，不管有害与否。他们的结论是，它更适合发现已知攻击的变种。
+2. 一个网络每天有1,000,000个事件，每10,000个里有一个攻击。检测器的 TPR 为0.9，FPR 为0.001。求每天的真告警数、误报数和精确率。FPR 降到多少，每天的告警总数才能保持在200条左右？
+   <strong>答案：</strong>攻击有100个，所以真告警90条。无害事件有999,900个，所以误报约1,000条。精确率为 $90/1090\approx0.083$。要让告警约为200条且其中90条是真的，误报必须降到约110条。所以 $\text{FPR}\approx110/999{,}900\approx1.1\times10^{-4}$，大约低九倍。
+3. 一篇恶意软件论文在随机切分上报告了很高的准确率。它的无害应用来自一个商店，恶意软件来自其他来源。你会怀疑什么，又会要求补充什么？
+   <strong>答案：</strong>抽样偏差和伪相关：模型可能学到的是来源，而不是行为。Arp 等人匹配来源后，召回率下降超过10%和15%，准确率几乎不变。而且 play.google.com 是判断无害的最有力特征之一。应要求来源匹配的数据、按时间切分，以及在真实恶意软件比例下的精确率和召回率。
+4. “这个检测器的 ROC AUC 是0.998，所以可以部署了。”请给出一个反例。
+   <strong>答案：</strong>AUC 忽略了流行率和审核预算。在玩具例子里，分数的 AUC 为0.9977，攻击比例为十万分之一。每天审核500条时，队列精确率只有0.1065，只找到53%的攻击。在 Arp 等人的实验室测试中，简单规则和深度模型的 AUC 都很高（0.998和0.968）。但 Arp 等人指出，实验室里的攻击过于显眼。应当要求在实际运行点、真实数据上的精确率和召回率。
+5. 一个团队想检测外发邮件中泄露的账号号码。应该训练一个异常检测器吗？
+   <strong>答案：</strong>大概不应先这样做。Sommer 和 Paxson 指出，这类号码遵循可以自动校验的格式。不知道这些格式的异常检测器，几乎没有希望找到它们。应先做一个范围窄、规则明确的检查，在真实流量上测量它的误报，只在规则失效的地方再加入学习。他们还提到一个号码彼此相像的真实案例，提醒我们规则也会误报。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节梳理这个领域怎样形成今天的看法，以及接下来读什么。
+
+基于异常的入侵检测可以追溯到 Dorothy Denning 1987年的模型，它假定攻击看起来与正常使用不同。[§II][sommer] 到2010年，Sommer 和 Paxson 观察到，多年研究只换来很少的已部署学习型检测器。他们给出的原因，正是本文所依循的。[§I][sommer] 十年后，Arp 等人把这一批评推广到整个安全机器学习领域，提出十个陷阱并测量了它们的影响。他们鼓励研究界再次“走出封闭世界”。[§7][arp]
+
+接下来可以读：[精确率与召回率](/zh/wiki/precision-recall/)、[PR 曲线](/zh/wiki/pr-auc/)和[类别不平衡学习](/zh/wiki/imbalanced-learning/)讲稀有事件的评估。[欺诈检测](/zh/wiki/fraud-detection/)面对同样的告警预算、延迟标签和会适应的对手。[孤立森林](/zh/wiki/isolation-forest/)和[单类支持向量机](/zh/wiki/one-class-svm/)是常见的异常检测器。[数据泄漏](/zh/wiki/data-leakage/)、[抽样偏差](/zh/wiki/sampling-bias/)和[概念漂移](/zh/wiki/concept-drift/)解释了评估中的陷阱。另见 `adversarial-examples`、`data-poisoning`、`code-generation` 和 `ai-risk-management`。
+
+[sommer]: https://www.icir.org/robin/papers/oakland10-ml.pdf
+[arp]: https://www.usenix.org/system/files/sec22-arp.pdf
+[chen]: https://arxiv.org/pdf/2107.03374v2
