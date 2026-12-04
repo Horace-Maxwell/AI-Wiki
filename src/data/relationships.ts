@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "experiment-tracking": ["random-seeds", "git-reproducibility", "confidence-intervals", "hyperparameter-search"],
+  "data-versioning": ["git-reproducibility", "train-test-splits", "data-formats"],
   "feature-stores": ["sql-ai", "train-test-splits", "data-pipelines"],
   "data-pipelines": ["dataframes", "train-test-splits", "data-formats"],
   "ml-lifecycle": ["model-evaluation", "train-test-splits", "git-reproducibility"],
@@ -890,6 +892,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["experiment-tracking", "multiple-testing"],
+  ["experiment-tracking", "rl-evaluation"],
+  ["experiment-tracking", "statistical-power"],
+  ["experiment-tracking", "model-evaluation"],
+  ["data-versioning", "data-deduplication"],
+  ["data-versioning", "random-seeds"],
+  ["data-versioning", "notebook-practice"],
+  ["data-versioning", "experiment-tracking"],
   ["feature-stores", "recommendation-systems"],
   ["feature-stores", "model-evaluation"],
   ["feature-stores", "data-leakage"],

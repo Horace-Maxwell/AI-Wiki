@@ -1,0 +1,367 @@
+---
+{"topic": "data-versioning", "locale": "en", "title": "Data versioning: name every dataset by its contents", "description": "Data versioning gives each dataset an exact, permanent identity so that a training run can say which data it used and get the same bytes back later. Learn content addressing with hashes, snapshot manifests versus delta logs, immutable versions, time travel and its retention limits, lineage records, and how datasheets document what a version means.", "kind": "engineering", "level": "intermediate", "sources": ["dvc-docs-2026-07-scoped-017", "git-lfs-spec-v3-8-0-scoped-017", "delta-protocol-v4-4-0-scoped-017", "gebru-datasheets-2021-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening sections myself in both languages. Research and prose were done by the same writer subagent, so I checked facts.md claims against the sources directly. I ran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): output identical to example.stdout.txt; the python block in en.mdx and zh.mdx is byte-identical to example.py; the text block equals the stdout; every number quoted in the prose matches (I also recounted 258 file copies, 30 objects = 20 + 10 new contents, and 31 log entries from the version schedule). I re-derived exercise 2 (545 files = 1090 MB vs 86 objects = 172 MB, about 6.3x). I downloaded the raw files at the pinned revisions and read the cited lines: DVC docs at commit 9d7e8a8 (internal-files.md lines 29-45, 75-185; dvc-files.md in full; modifying-large-datasets.md lines 1-14 and 130-158; large-dataset-optimization.md lines 1-60), Git LFS docs/spec.md at v3.8.0 (lines 1-60, 120-176), Delta PROTOCOL.md at v4.4.0 (lines 142-280, 542-560, 913-934, 2355-2382) and Gebru et al. arXiv v8 via pdftotext (pp. 1-4, 6, 8, 10-11). The Delta claims stay within those lines: VACUUM after a user-specified retention (default 7 days), metadata cleanup keeping the cutoff checkpoint and later commits for time travel, data files uniquely named and never overwritten. The DVC '2 files pushed' figure is now attributed to the documentation's example; MD5 is attributed to DVC ('usually MD5') and SHA-256 to Git LFS, with no security claim. Via the GitHub API I confirmed the pinned dates: DVC docs commit 2026-07-23, Git LFS v3.8.0 commit 2026-08-27 (release 2026-08-28), Delta v4.4.0 commit 2026-08-20 (release 2026-08-20), all before the 2026-09-04 cutoff. Source IDs are new (none in src/data/sources.ts); aliases are unique ignoring case and not owned in src/data/aliases.json; prerequisites and related IDs are in the catalogue; wiki links point only to published articles; MDX/KaTeX compile, the actual-schema check and the draft prose lint pass. Not checked: the rest of PROTOCOL.md, other DVC pages, the Git LFS batch API, Gebru p. 5, p. 7 and the appendix, and the lakeFS docs (the article says lakeFS was not read).", "reviewRecord": "data-versioning"}
+---
+<h2 id="intuition">A dataset needs a name that changes when its contents change</h2>
+
+Data versioning gives every state of a dataset an exact, permanent name. A training run can then record which data it used and fetch the same bytes again later. The usual trick is to name each file by a fingerprint of its contents, so any edit produces a new name. [internal-files.md][dvc-internal]
+
+Here is the kind of problem it solves. A model was trained on 20 data files. A month later someone re-exports the data, and one file now has every label inverted. The file names, file sizes and total row count are all unchanged. Retraining gives a slightly different test accuracy, and nobody can say why. In this article's program, comparing fingerprints pointed to the one changed file at once.
+
+A few terms. A **hash** is a short fingerprint computed from a file's bytes. Changing even one byte gives a completely different hash. **Content addressing** means storing and looking up files by their hash instead of their name. A **dataset version** is a fixed list of files and their hashes. It never changes once written; a change makes a new version. [internal-files.md][dvc-internal] [Data Files][delta]
+
+Code has [Git](/en/wiki/git-reproducibility/) for this job. Data files are often too large for Git, so tools keep the bytes elsewhere and put only a small record in Git. This article shows how that works, what it costs, and what it does not solve.
+
+<h2 id="theory">Hashes, manifests and logs</h2>
+
+This section builds a dataset version from file hashes, then shows the two common ways to store many versions. It ends with lineage and with documentation.
+
+### A file is named by its contents
+
+DVC, a data versioning tool, keeps tracked data in a cache. Its documentation calls the cache a content-addressable store. DVC computes a 32-character hash for each file, usually MD5. The first two characters name a folder and the rest name the file inside it. [internal-files.md, lines 75–94][dvc-internal]
+
+$$\mathrm{id}(f)=H(\text{bytes of }f)$$
+
+In words: the identifier of file $f$ is the hash $H$ of its bytes, and nothing else. The name and location of the file play no part.
+
+Two consequences follow. Files with identical contents get the same identifier, so the cache stores them once even under different names. [internal-files.md, lines 96–99][dvc-internal] And any edit to a file, however small, gives it a new identifier.
+
+### A version is a list of names
+
+A dataset is usually a folder of many files. DVC stores a tracked folder as one extra cache entry. It holds a JSON list pairing each file's relative path with its hash. [internal-files.md, lines 101–138][dvc-internal] Hashing that list gives one identifier for the whole folder:
+
+$$\mathrm{id}(D)=H\big((p_1,h_1),(p_2,h_2),\dots,(p_m,h_m)\big),\qquad p_1<p_2<\dots<p_m$$
+
+In words: sort the files by path $p_i$, pair each with its file hash $h_i$, and hash the whole list. Editing, adding, removing or renaming any file changes the dataset identifier $\mathrm{id}(D)$.
+
+The bytes stay in the cache and in remote storage, never in Git. DVC adds its cache to `.gitignore`. Git receives only a small `.dvc` text file. [internal-files.md, lines 38–43][dvc-internal] That file lists each tracked output with its path, hash and size, and the number of files for a folder. [dvc-files.md, lines 10–59][dvc-files] Checking out an old Git commit therefore also tells you which data version belongs to it.
+
+Git LFS, an extension to Git for large files, uses the same idea. Instead of the large file, Git stores a short text pointer file. Its three required lines give a spec version, an `oid` made of `sha256:` and the hash, and the size in bytes. Pointers must be under 1024 bytes, and each pointer has exactly one valid encoding. The real bytes go to `.git/lfs/objects`, in folders named after the first characters of the hash. [spec.md, lines 7–47 and 126–165][lfs]
+
+### Two ways to keep many versions
+
+A **snapshot** representation stores the full list of files for every version. A **delta** representation stores only what changed between versions. Both describe the same history.
+
+DVC's folder listings are snapshots. In an example in DVC's documentation, one new file is added to a large tracked folder and pushed. DVC reports two files pushed: the new file and the updated folder listing. The unchanged files are not sent again. [modifying-large-datasets.md, lines 147–156][dvc-large]
+
+Delta Lake, a storage format for data tables, uses a log. Each commit is a JSON file named by its version number. It lists actions such as "add this data file" or "remove that data file". [Delta Log Entries][delta]
+
+$$D_v=\big(D_{v-1}\setminus R_v\big)\cup A_v$$
+
+In words: version $v$ is the previous version $D_{v-1}$ minus the files removed in commit $v$ ($R_v$), plus the files it added ($A_v$). Replaying all commits from the start rebuilds any version. [Action Reconciliation][delta]
+
+Replaying a long log is slow. So Delta Lake writes occasional **checkpoints**, which hold the complete state at one version. To rebuild an old version, a reader starts from a checkpoint no newer than that version. [Checkpoints][delta]
+
+### Versions are immutable
+
+A version is only useful if its bytes never change. Delta Lake's protocol requires data files to have unique names and never be overwritten. [Data Files][delta] Changed rows go into new files. The commit then adds the new files and removes the old ones. Old files stay on disk for a while, so readers of older versions still find them. [Overview][delta]
+
+DVC protects its cache in a similar way. It can link workspace files to the cache instead of copying them. Hard links and symbolic links are made read-only, because editing them in place would corrupt the cache. [large-dataset-optimization.md, lines 13–51][dvc-links]
+
+### Storage: pay for changes, not for versions
+
+Keeping a full copy of every version costs storage proportional to versions times files. A content-addressed store pays only for distinct contents.
+
+$$S_{\text{full}}=\sum_{v=1}^{T}\sum_{f\in D_v}|f|,\qquad S_{\text{cas}}=\sum_{h\in\bigcup_v D_v}|f_h|$$
+
+In words: full copies add up the size $|f|$ of every file in every one of the $T$ versions. The content-addressed store adds up each distinct file content once, whatever number of versions contain it.
+
+### Time travel has a deadline
+
+**Time travel** means reading a table as it was at an earlier version. It works only while the old files and log entries still exist.
+
+Delta Lake's VACUUM command deletes data files that are no longer in the latest version after a retention period, by default 7 days. [Overview][delta] Metadata cleanup deletes log entries older than a chosen checkpoint. It keeps that checkpoint and the commits after it, so time travel still works for those versions. [Metadata Cleanup][delta] Earlier versions can no longer be rebuilt from the log.
+
+A recorded version identifier still proves which data a run used. Getting the bytes back needs retention as long as you may want to reproduce results.
+
+### Lineage
+
+**Lineage** records where a dataset came from. A simple lineage record lists the identifiers of the input versions, an identifier for the transformation code, and the identifier of the output. Rerunning the same code on the same inputs should then give the same output identifier.
+
+DVC records a form of this for imported data. When data is imported from another DVC repository, the `.dvc` file stores the source URL and the exact Git commit of the source, `rev_lock`. [dvc-files.md, lines 65–87][dvc-files] DVC's run cache goes further for pipeline stages. It identifies a run by the exact contents of its inputs and the literal command. It assumes the commands are deterministic. [internal-files.md, lines 140–185][dvc-internal]
+
+### Documentation: what a version means
+
+A hash says that two datasets are identical. It says nothing about what the data is, how it was collected, or what it should not be used for.
+
+Gebru and colleagues proposed that every dataset come with a **datasheet**, by analogy with the datasheets that accompany electronic components. Its questions follow the stages of a dataset's life: motivation, composition, collection, preprocessing and labelling, uses, distribution and maintenance. [§1, §3][gebru] They stress that writing a datasheet is not meant to be automated, because its purpose is careful reflection. [§1.1][gebru]
+
+Several questions concern versions directly. Will the dataset be updated, how often, by whom, and how will users hear about it? Will older versions stay available? Is there an erratum? Was the raw data saved alongside the cleaned data? [§3.4, §3.7][gebru] For datasets that change only occasionally, the authors recommend releasing an updated datasheet with each new version. [§4][gebru] Dataset documentation in depth is the subject of `dataset-documentation`.
+
+<h2 id="implementation">Hashes, a store and a log on twelve versions</h2>
+
+This section runs a small program that versions a synthetic dataset. It catches a silent change, compares storage costs, rebuilds an old version and prints a pointer and a lineage record.
+
+The data are synthetic CSV files called shards. Each shard has 500 rows with three numeric features and a 0/1 label from a noisy linear rule. Version 0 has 20 shards, 10,000 rows in all. A least-squares linear classifier is trained on all rows and scored on a separate synthetic test file of 5,000 rows. Hashes are SHA-256. The store and the log are simplified stand-ins for a DVC-style cache and a Delta-style log, not implementations of either tool.
+
+```python
+import hashlib
+import json
+
+import numpy as np
+
+TRUE_W = np.array([1.0, -0.5, 0.25])
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def to_csv(x, y):
+    lines = ["x1,x2,x3,label"]
+    lines += [f"{a:.3f},{b:.3f},{c:.3f},{int(label)}" for (a, b, c), label in zip(x, y)]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def make_shard(n, seed):
+    r = np.random.default_rng(seed)
+    x = np.round(r.normal(size=(n, 3)), 3)
+    y = (x @ TRUE_W + 0.5 * r.normal(size=n) > 0).astype(int)
+    return to_csv(x, y)
+
+
+def invert_labels(blob):
+    lines = blob.decode().splitlines()
+    out = [lines[0]] + [line[:-1] + ("1" if line[-1] == "0" else "0") for line in lines[1:]]
+    return ("\n".join(out) + "\n").encode()
+
+
+def rows(dataset):
+    table = []
+    for path in sorted(dataset):
+        for line in dataset[path].decode().splitlines()[1:]:
+            table.append([float(v) for v in line.split(",")])
+    a = np.array(table)
+    return a[:, :3], a[:, 3]
+
+
+def version_id(dataset):
+    entries = [[path, sha(dataset[path])] for path in sorted(dataset)]
+    return sha(json.dumps(entries).encode())
+
+
+def fit_and_score(dataset, test):
+    x, y = rows(dataset)
+    a = np.c_[x, np.ones(len(x))]
+    w = np.linalg.lstsq(a, 2 * y - 1, rcond=None)[0]
+    xt, yt = rows(test)
+    return np.mean((np.c_[xt, np.ones(len(xt))] @ w > 0) == yt)
+
+
+class SnapshotStore:
+    def __init__(self):
+        self.objects = {}
+        self.manifests = []
+
+    def commit(self, dataset):
+        new = 0
+        for blob in dataset.values():
+            h = sha(blob)
+            if h not in self.objects:
+                self.objects[h] = blob
+                new += 1
+        self.manifests.append([[path, sha(dataset[path])] for path in sorted(dataset)])
+        return new
+
+    def checkout(self, k):
+        return {path: self.objects[h] for path, h in self.manifests[k]}
+
+
+def short(h):
+    return h[:12]
+
+
+test = {"test.csv": make_shard(5000, 999)}
+v0 = {f"shard-{i:02d}.csv": make_shard(500, i) for i in range(20)}
+
+print("Part 1: a silent change caught by content hashes")
+recorded = {path: sha(blob) for path, blob in v0.items()}
+acc_day1 = fit_and_score(v0, test)
+later = dict(v0)
+later["shard-05.csv"] = invert_labels(v0["shard-05.csv"])
+same_names = sorted(later) == sorted(v0)
+same_sizes = all(len(later[p]) == len(v0[p]) for p in v0)
+same_rows = len(rows(later)[1]) == len(rows(v0)[1])
+changed = [p for p in sorted(later) if sha(later[p]) != recorded[p]]
+print(f"same file names: {same_names}, same sizes: {same_sizes}, same row count: {same_rows} ({len(rows(v0)[1])} rows)")
+print(f"files whose hash changed: {changed}")
+print(f"  recorded {short(recorded['shard-05.csv'])}..., now {short(sha(later['shard-05.csv']))}...")
+print(f"version id day 1: {short(version_id(v0))}..., day 30: {short(version_id(later))}...")
+print(f"test accuracy day 1: {acc_day1:.4f}, day 30 retrain: {fit_and_score(later, test):.4f}")
+
+print()
+print("Part 2: twelve versions, full copies versus a content-addressed store")
+store = SnapshotStore()
+log = []
+versions = [v0]
+store.commit(v0)
+log.append({"add": {p: sha(b) for p, b in v0.items()}, "remove": []})
+current = dict(v0)
+next_seed = 20
+for v in range(1, 12):
+    add, remove = {}, []
+    if v == 3:
+        remove = ["shard-07.csv"]
+    elif v % 2 == 1:
+        add[f"shard-{next_seed:02d}.csv"] = make_shard(500, next_seed)
+        next_seed += 1
+    else:
+        path = f"shard-{(3 * v) % 20:02d}.csv"
+        add[path] = invert_labels(current[path]) if v == 2 else make_shard(500, 1000 + v)
+    for p in remove:
+        del current[p]
+    current.update(add)
+    versions.append(dict(current))
+    store.commit(current)
+    log.append({"add": {p: sha(b) for p, b in add.items()}, "remove": remove})
+
+full_files = sum(len(d) for d in versions)
+full_bytes = sum(len(b) for d in versions for b in d.values())
+cas_bytes = sum(len(b) for b in store.objects.values())
+print(f"versions: {len(versions)}, files in last version: {len(current)}")
+print(f"full copies: {full_files} files, {full_bytes / 1e6:.2f} MB")
+print(f"content-addressed store: {len(store.objects)} objects, {cas_bytes / 1e6:.2f} MB "
+      f"({full_bytes / cas_bytes:.1f}x smaller)")
+manifest_entries = sum(len(m) for m in store.manifests)
+log_entries = sum(len(e["add"]) + len(e["remove"]) for e in log)
+print(f"snapshot manifests: {manifest_entries} entries; delta log: {log_entries} entries")
+
+
+def replay(k):
+    state = {}
+    for entry in log[: k + 1]:
+        for p in entry["remove"]:
+            del state[p]
+        state.update(entry["add"])
+    return state
+
+
+ok = all(replay(k) == dict(store.manifests[k]) for k in range(len(versions)))
+print(f"delta replay equals the snapshot manifest at every version: {ok}")
+
+print()
+print("Part 3: time travel reproduces an old result exactly")
+acc_v0 = fit_and_score(v0, test)
+restored = store.checkout(0)
+print(f"version 0 id {short(version_id(v0))}..., restored id {short(version_id(restored))}...")
+print(f"accuracy on version 0: {acc_v0:.4f}; on restored copy: {fit_and_score(restored, test):.4f}; "
+      f"identical: {acc_v0 == fit_and_score(restored, test)}")
+print(f"accuracy on version 11: {fit_and_score(versions[11], test):.4f}")
+
+print()
+print("Part 4: a Git LFS style pointer and a lineage record")
+blob = v0["shard-00.csv"]
+pointer = f"version https://git-lfs.github.com/spec/v1\noid sha256:{sha(blob)}\nsize {len(blob)}\n"
+print(pointer, end="")
+print(f"pointer size: {len(pointer.encode())} bytes, file size: {len(blob)} bytes")
+transform = "drop rows with |x1| > 2.5"
+x, y = rows(versions[11])
+keep = np.abs(x[:, 0]) <= 2.5
+clean = {"clean.csv": to_csv(x[keep], y[keep])}
+lineage = {"inputs": [short(version_id(versions[11]))], "transform": short(sha(transform.encode())),
+           "output": short(version_id(clean)), "rows_in": int(len(y)), "rows_out": int(keep.sum())}
+print(json.dumps(lineage))
+again = {"clean.csv": to_csv(x[keep], y[keep])}
+print(f"rerunning the transform gives the same output id: {version_id(again) == version_id(clean)}")
+copies = SnapshotStore().commit({"a.csv": blob, "copy-of-a.csv": blob})
+print(f"two paths with identical bytes stored as {copies} object")
+```
+
+The program prints:
+
+```text
+Part 1: a silent change caught by content hashes
+same file names: True, same sizes: True, same row count: True (10000 rows)
+files whose hash changed: ['shard-05.csv']
+  recorded 9a3a8fee7a5d..., now f832b026a671...
+version id day 1: 176ff31c6ac1..., day 30: 99aebdd7b016...
+test accuracy day 1: 0.8686, day 30 retrain: 0.8664
+
+Part 2: twelve versions, full copies versus a content-addressed store
+versions: 12, files in last version: 24
+full copies: 258 files, 2.78 MB
+content-addressed store: 30 objects, 0.32 MB (8.6x smaller)
+snapshot manifests: 258 entries; delta log: 31 entries
+delta replay equals the snapshot manifest at every version: True
+
+Part 3: time travel reproduces an old result exactly
+version 0 id 176ff31c6ac1..., restored id 176ff31c6ac1...
+accuracy on version 0: 0.8686; on restored copy: 0.8686; identical: True
+accuracy on version 11: 0.8680
+
+Part 4: a Git LFS style pointer and a lineage record
+version https://git-lfs.github.com/spec/v1
+oid sha256:f452563cd379e08218430e9d064401961a3a139a78651562beaecc27c6ae851f
+size 10785
+pointer size: 130 bytes, file size: 10785 bytes
+{"inputs": ["42830191cc9e"], "transform": "2fffee4b163d", "output": "e71e682b9f5b", "rows_in": 12000, "rows_out": 11834}
+rerunning the transform gives the same output id: True
+two paths with identical bytes stored as 1 object
+```
+
+**Part 1: hashes catch what summaries miss.** The re-export inverted every label in `shard-05.csv`. File names, file sizes and the row count (10,000) all matched the original. Only that file's hash changed, and so did the dataset identifier (from `176ff31c6ac1…` to `99aebdd7b016…`). The test accuracy moved only from 0.8686 to 0.8664, so a metric check alone could easily miss this change.
+
+**Part 2: storage grows with changes.** Over 12 versions, keeping full copies means 258 files and 2.78 MB. The content-addressed store holds 30 objects, 0.32 MB, which is 8.6 times smaller. The 30 objects are the 20 original shards plus 10 new contents; the version that only removed a file added nothing. The snapshot manifests list 258 entries, while the delta log has 31. Replaying the log rebuilt every version's manifest exactly. The ratio depends on this toy, where each version changes one shard.
+
+**Part 3: time travel gives the same bytes and the same number.** Checking out version 0 from the store gave the same identifier, `176ff31c6ac1…`. Retraining on it gave 0.8686 again, exactly equal to the original. Version 11, with more data, scored 0.8680.
+
+**Part 4: pointers and lineage are small.** The Git LFS-style pointer for one 10,785-byte shard is 130 bytes. The lineage record links the input version, a hash of the transformation's description and the output version. Here the transform kept 11,834 of 12,000 rows. Rerunning it gave the same output identifier. Two paths with identical bytes were stored as one object.
+
+<h2 id="limitations">What versioning does not give you</h2>
+
+This section lists the gaps that version identifiers leave open.
+
+**An identifier is not a backup.** A hash proves which data was used but does not keep it. If old files are vacuumed or log entries cleaned up, the version cannot be rebuilt. [Overview][delta] [Metadata Cleanup][delta] Set retention to match how long results must stay reproducible, or archive the versions that matter.
+
+**Hashing many small files costs time.** DVC's documentation warns that scanning, hashing, downloading and staging many files has real overhead, even with file links. For tens of thousands of small files it suggests directory targets where possible, and lakeFS if that becomes too costly. [large-dataset-optimization.md, lines 18–25][dvc-links] Another page suggests the narrowest target that matches a change. [modifying-large-datasets.md, lines 9–12][dvc-large] We did not read the lakeFS documentation.
+
+**Data outside the record is invisible.** A version covers the files that were tracked. Data fetched at run time from a database, an API or a web page is not covered unless it is snapshotted. Gebru and colleagues ask whether such external resources are guaranteed to stay constant and whether archived copies exist. [§3.2][gebru]
+
+**Identical bytes are not identical meaning.** A version says nothing about labelling rules, collection dates or known errors. That is what datasheets and errata are for. [§3.7][gebru] Gebru and colleagues also note that their questions may pose problems for dynamic datasets, which keep changing. [§4][gebru]
+
+**Data is only one input.** A training result also depends on code, configuration, random seeds and the software environment. Recording all of them per run is the job of `experiment-tracking`. See also [Git and reproducibility](/en/wiki/git-reproducibility/) and [random seeds](/en/wiki/random-seeds/).
+
+**Hash choice.** DVC uses MD5 by default and Git LFS uses SHA-256. [internal-files.md][dvc-internal] [spec.md][lfs] This article does not compare their security.
+
+**The example is a toy.** Small synthetic shards with one change per version show the mechanics only. Real storage savings and costs depend on how much of the data changes.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover what a version identifier detects, a storage calculation, the retention limit, a choice of tools, and what hashes leave out.
+
+1. Why does a dataset identifier change when one label in one file changes, while the file name, size and row count stay the same?
+
+   <strong>Answer:</strong> The identifier is a hash of the sorted list of paths and file hashes. A file hash covers every byte, so one changed byte gives a new file hash and a new dataset identifier. Name, size and row count are summaries that a same-length edit leaves unchanged. In Part 1 all three matched while the hash changed.
+
+2. A dataset has 50 files of 2 MB each. There are 10 versions: version 1 plus 9 later commits. Each later commit replaces 3 files with new content and adds 1 new 2 MB file. How much storage do full copies and a content-addressed store need?
+
+   <strong>Answer:</strong> Version $v$ has $49+v$ files. Full copies hold $\sum_{v=1}^{10}(49+v)=490+55=545$ files, or 1090 MB. The content-addressed store holds $50+9\times(3+1)=86$ distinct objects, or 172 MB. That is about 6.3 times less.
+
+3. A team pins a dataset version in every run. They vacuum daily with a 7-day retention and keep log entries for 30 days. Can they reproduce a run from 60 days ago?
+
+   <strong>Answer:</strong> Not from the table alone. The old log entries and the data files removed since then may be gone, so the old version cannot be rebuilt. The pinned identifier still proves which data was used and will detect a mismatch. To reproduce the run, retention must cover the reproducibility horizon, or the version must be archived.
+
+4. A vision team receives millions of small image files a day and rarely edits them. A tabular feature table is rewritten by many jobs at once. Which approach fits each?
+
+   <strong>Answer:</strong> For the images, content-addressed snapshots with folder listings or pointer files work. DVC's documentation warns that hashing tens of thousands of small files is costly. It suggests narrow or directory targets, and lakeFS if that becomes too costly. For the table, a transaction log with atomic versions, checkpoints and time travel fits, as in Delta Lake. In both cases, record the version identifier in each run.
+
+5. A colleague says "hashes make our results reproducible." What is missing?
+
+   <strong>Answer:</strong> Hashes identify data but do not keep it, so retention matters. They do not describe what the data means or how it was collected; a datasheet does. They also do not fix the code, environment or seeds, which a run record must capture.
+
+<h2 id="research">History and further reading</h2>
+
+This section places data versioning among neighbouring ideas and points to next steps.
+
+Git LFS brings content addressing to large files in Git repositories through pointer files. [spec.md][lfs] DVC applies it to datasets and pipeline outputs, with a cache that stores each content once and small text files that Git can track. [internal-files.md][dvc-internal] [dvc-files.md][dvc-files] Table formats such as Delta Lake take the log route. They give a table a serial history of atomic versions, readable at any retained version. [Delta Table Specification][delta]
+
+Gebru and colleagues first posted "Datasheets for Datasets" in March 2018. They refined it over about two years with feedback from researchers, product teams and lawyers. [§2][gebru] They report that several companies piloted datasheets and that related proposals followed, such as model cards and data cards. [§4][gebru]
+
+Next steps: [Git and reproducibility](/en/wiki/git-reproducibility/) covers the code side of the record. [Training-data deduplication](/en/wiki/data-deduplication/) uses hashes for a different job, finding duplicate documents. `experiment-tracking` links each run to its data version. [Data pipelines](/en/wiki/data-pipelines/) covers how versions are produced and how pipeline lineage is recorded. [Train–test splits](/en/wiki/train-test-splits/) explains why a fixed test set must stay fixed.
+
+[dvc-internal]: https://github.com/treeverse/dvc.org/blob/9d7e8a80c544e9e336fb0e0af9722f313c5dcb72/content/docs/user-guide/project-structure/internal-files.md
+[dvc-files]: https://github.com/treeverse/dvc.org/blob/9d7e8a80c544e9e336fb0e0af9722f313c5dcb72/content/docs/user-guide/project-structure/dvc-files.md
+[dvc-large]: https://github.com/treeverse/dvc.org/blob/9d7e8a80c544e9e336fb0e0af9722f313c5dcb72/content/docs/user-guide/data-management/modifying-large-datasets.md
+[dvc-links]: https://github.com/treeverse/dvc.org/blob/9d7e8a80c544e9e336fb0e0af9722f313c5dcb72/content/docs/user-guide/data-management/large-dataset-optimization.md
+[lfs]: https://github.com/git-lfs/git-lfs/blob/v3.8.0/docs/spec.md
+[delta]: https://github.com/delta-io/delta/blob/v4.4.0/PROTOCOL.md
+[gebru]: https://arxiv.org/pdf/1803.09010v8

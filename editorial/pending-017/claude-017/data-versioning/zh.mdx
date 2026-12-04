@@ -1,0 +1,367 @@
+---
+{"topic": "data-versioning", "locale": "zh", "title": "数据版本管理：按内容给每个数据集命名", "description": "数据版本管理给数据集的每个状态一个精确、永久的身份，让一次训练运行能说清用了哪份数据，并在以后取回完全相同的字节。本文介绍基于哈希的内容寻址、快照清单与增量日志、不可变版本、时间回溯及其保留期限制、血缘记录，以及数据集说明书如何记录一个版本的含义。", "kind": "engineering", "level": "intermediate", "sources": ["dvc-docs-2026-07-scoped-017", "git-lfs-spec-v3-8-0-scoped-017", "delta-protocol-v4-4-0-scoped-017", "gebru-datasheets-2021-scoped-017"], "version": 1, "review": "written"}
+---
+<h2 id="intuition">数据集需要一个随内容变化的名字</h2>
+
+数据版本管理给数据集的每个状态一个精确、永久的名字。这样，一次训练运行就能记下自己用了哪份数据，以后还能取回完全相同的字节。常用的办法是按文件内容的指纹给文件命名，任何改动都会产生新名字。[internal-files.md][dvc-internal]
+
+看看它解决什么问题。一个模型用 20 个数据文件训练。一个月后有人重新导出数据，其中一个文件的标签全部被翻转了。文件名、文件大小和总行数都没变。重新训练得到的测试准确率略有不同，却没人说得清原因。在本文的程序里，比较指纹立刻找出了那个被改动的文件。
+
+几个术语。**哈希<strong>是根据文件字节算出的一段短指纹，哪怕只改一个字节，哈希也会完全不同。</strong>内容寻址<strong>是指按哈希而不是按文件名来存储和查找文件。</strong>数据集版本**是一份固定的文件及其哈希的清单；它一旦写下就不再改变，有改动就生成新版本。[internal-files.md][dvc-internal] [“Data Files”一节][delta]
+
+代码有 [Git](/zh/wiki/git-reproducibility/) 来做这件事。数据文件往往太大，放不进 Git，所以工具把字节存在别处，只把一条小记录放进 Git。本文说明这是怎么做的、要付出什么代价，以及它解决不了什么。
+
+<h2 id="theory">哈希、清单与日志</h2>
+
+本节先用文件哈希构造一个数据集版本，再介绍保存多个版本的两种常见方式，最后讲血缘和文档。
+
+### 文件按内容命名
+
+DVC 是一个数据版本管理工具，它把被跟踪的数据放在缓存里。它的文档把这个缓存称为内容寻址存储。DVC 为每个文件计算一个 32 个字符的哈希，通常是 MD5。前两个字符作为文件夹名，其余字符作为其中的文件名。[internal-files.md，第75–94行][dvc-internal]
+
+$$\mathrm{id}(f)=H(\text{bytes of }f)$$
+
+用话来说：文件 $f$ 的标识就是它的字节的哈希 $H$，与别的都无关。文件名和存放位置不起任何作用。
+
+由此有两个结果。内容完全相同的文件得到相同的标识，所以即使名字不同，缓存也只存一份。[internal-files.md，第96–99行][dvc-internal] 而对文件的任何改动，不管多小，都会给它一个新标识。
+
+### 版本是一份名字清单
+
+数据集通常是一个装着许多文件的文件夹。DVC 把被跟踪的文件夹存成缓存里的一个额外条目。条目里是一个 JSON 列表，把每个文件的相对路径和它的哈希配成一对。[internal-files.md，第101–138行][dvc-internal] 对这份列表再求哈希，就得到整个文件夹的一个标识：
+
+$$\mathrm{id}(D)=H\big((p_1,h_1),(p_2,h_2),\dots,(p_m,h_m)\big),\qquad p_1<p_2<\dots<p_m$$
+
+用话来说：按路径 $p_i$ 给文件排序，把每个路径和文件哈希 $h_i$ 配对，再对整份列表求哈希。修改、增加、删除或重命名任何一个文件，都会改变数据集标识 $\mathrm{id}(D)$。
+
+字节留在缓存和远程存储里，从不进入 Git。DVC 会把缓存目录加进 `.gitignore`，Git 只收到一个很小的 `.dvc` 文本文件。[internal-files.md，第38–43行][dvc-internal] 这个文件列出每个被跟踪的输出，包括路径、哈希和大小；如果是文件夹，还有其中的文件数。[dvc-files.md，第10–59行][dvc-files] 所以检出一个旧的 Git 提交，也就知道了与它对应的数据版本。
+
+Git LFS 是 Git 处理大文件的扩展，用的是同一个思路。Git 里存的不是大文件，而是一个很短的文本指针文件。它必需的三行依次给出规范版本、由 `sha256:` 加哈希组成的 `oid`，以及以字节计的大小。指针文件必须小于 1024 字节，而且每个指针只有一种合法的写法。真正的字节存放在 `.git/lfs/objects` 下，文件夹按哈希的前几个字符命名。[spec.md，第7–47行与第126–165行][lfs]
+
+### 保存多个版本的两种方式
+
+**快照<strong>表示为每个版本保存完整的文件清单。</strong>增量**表示只保存版本之间的变化。两者描述的是同一段历史。
+
+DVC 的文件夹清单属于快照。DVC 文档里有一个例子：往一个很大的被跟踪文件夹里加一个新文件，然后推送。DVC 报告推送了两个文件：新文件和更新后的文件夹清单。没变的文件不会再传一遍。[modifying-large-datasets.md，第147–156行][dvc-large]
+
+Delta Lake 是一种数据表存储格式，它用的是日志。每次提交是一个以版本号命名的 JSON 文件，里面列出“添加这个数据文件”“删除那个数据文件”之类的动作。[“Delta Log Entries”一节][delta]
+
+$$D_v=\big(D_{v-1}\setminus R_v\big)\cup A_v$$
+
+用话来说：版本 $v$ 等于上一个版本 $D_{v-1}$ 去掉第 $v$ 次提交删除的文件（$R_v$），再加上它添加的文件（$A_v$）。从头重放所有提交，就能重建任何一个版本。[“Action Reconciliation”一节][delta]
+
+重放很长的日志很慢。所以 Delta Lake 会不时写入**检查点**，保存某个版本的完整状态。要重建一个旧版本，读取方从一个不晚于该版本的检查点开始。[“Checkpoints”一节][delta]
+
+### 版本不可变
+
+只有字节永不改变，版本才有用。Delta Lake 的协议要求数据文件名字唯一，并且永远不被覆盖。[“Data Files”一节][delta] 改动过的行写进新文件，提交时添加新文件、删除旧文件。旧文件还会在磁盘上保留一段时间，读取旧版本的人仍然找得到它们。[“Overview”一节][delta]
+
+DVC 用类似的方式保护缓存。它可以把工作区的文件链接到缓存，而不是复制一份。硬链接和符号链接会被设为只读，因为原地编辑它们会损坏缓存。[large-dataset-optimization.md，第13–51行][dvc-links]
+
+### 存储：为变化付费，而不是为版本付费
+
+为每个版本保留完整副本，存储量与“版本数乘文件数”成正比。内容寻址存储只为不同的内容付费。
+
+$$S_{\text{full}}=\sum_{v=1}^{T}\sum_{f\in D_v}|f|,\qquad S_{\text{cas}}=\sum_{h\in\bigcup_v D_v}|f_h|$$
+
+用话来说：完整副本把 $T$ 个版本中每个文件的大小 $|f|$ 都加起来。内容寻址存储把每种不同的文件内容只算一次，不管有多少个版本包含它。
+
+### 时间回溯有期限
+
+**时间回溯**（time travel）是指按某个较早的版本读取一张表。只有旧文件和日志条目还在，它才能用。
+
+Delta Lake 的 VACUUM 命令会在保留期过后删除已不在最新版本中的数据文件，默认保留期是 7 天。[“Overview”一节][delta] 元数据清理会删除早于某个选定检查点的日志条目。它保留这个检查点及其后的提交，让这些版本仍能时间回溯。[“Metadata Cleanup”一节][delta] 更早的版本就再也无法从日志重建。
+
+记录下来的版本标识仍能证明一次运行用了哪份数据。但要取回字节，保留期就得和你可能需要复现结果的时间一样长。
+
+### 血缘
+
+**血缘**（lineage）记录一个数据集从哪里来。一条简单的血缘记录列出输入版本的标识、变换代码的标识和输出版本的标识。在相同输入上重跑相同代码，应当得到相同的输出标识。
+
+DVC 为导入的数据记录了这种信息。从另一个 DVC 仓库导入数据时，`.dvc` 文件会保存来源 URL 和来源仓库的确切 Git 提交 `rev_lock`。[dvc-files.md，第65–87行][dvc-files] DVC 的运行缓存对流水线步骤做得更进一步：它按输入的确切内容和命令原文来识别一次运行，并假定这些命令是确定性的。[internal-files.md，第140–185行][dvc-internal]
+
+### 文档：一个版本意味着什么
+
+哈希能说明两个数据集完全相同。它说不出数据是什么、怎样收集的，也说不出它不该被用来做什么。
+
+Gebru 等人提议，每个数据集都应附带一份**数据集说明书**（datasheet），就像电子元件附带的规格说明书一样。其中的问题按数据集的生命周期排列：动机、构成、收集过程、预处理与标注、用途、分发和维护。[第1节、第3节][gebru] 他们强调，写说明书不应自动化，因为它的目的就是让人认真反思。[第1.1节][gebru]
+
+有几个问题直接涉及版本。数据集会不会更新？多久一次、由谁更新、怎样通知使用者？旧版本是否继续提供？有没有勘误？清洗后的数据之外，原始数据是否也保存了？[第3.4节、第3.7节][gebru] 对只偶尔变化的数据集，作者建议每发布一个新版本就附上更新后的说明书。[第4节][gebru] 数据集文档的详细内容属于 `dataset-documentation`。
+
+<h2 id="implementation">在十二个版本上演示哈希、存储与日志</h2>
+
+本节运行一个小程序，对一个合成数据集做版本管理。它会发现一次悄悄发生的改动、比较存储成本、重建一个旧版本，并打印一个指针文件和一条血缘记录。
+
+数据是合成的 CSV 文件，称为分片。每个分片有 500 行，包含三个数值特征和一个由带噪线性规则生成的 0/1 标签。版本 0 有 20 个分片，共 10,000 行。程序在所有行上训练一个最小二乘线性分类器，并在另一个 5,000 行的合成测试文件上评分。哈希用的是 SHA-256。这里的存储和日志只是对 DVC 式缓存和 Delta 式日志的简化模拟，并不是这两个工具的实现。
+
+```python
+import hashlib
+import json
+
+import numpy as np
+
+TRUE_W = np.array([1.0, -0.5, 0.25])
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def to_csv(x, y):
+    lines = ["x1,x2,x3,label"]
+    lines += [f"{a:.3f},{b:.3f},{c:.3f},{int(label)}" for (a, b, c), label in zip(x, y)]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def make_shard(n, seed):
+    r = np.random.default_rng(seed)
+    x = np.round(r.normal(size=(n, 3)), 3)
+    y = (x @ TRUE_W + 0.5 * r.normal(size=n) > 0).astype(int)
+    return to_csv(x, y)
+
+
+def invert_labels(blob):
+    lines = blob.decode().splitlines()
+    out = [lines[0]] + [line[:-1] + ("1" if line[-1] == "0" else "0") for line in lines[1:]]
+    return ("\n".join(out) + "\n").encode()
+
+
+def rows(dataset):
+    table = []
+    for path in sorted(dataset):
+        for line in dataset[path].decode().splitlines()[1:]:
+            table.append([float(v) for v in line.split(",")])
+    a = np.array(table)
+    return a[:, :3], a[:, 3]
+
+
+def version_id(dataset):
+    entries = [[path, sha(dataset[path])] for path in sorted(dataset)]
+    return sha(json.dumps(entries).encode())
+
+
+def fit_and_score(dataset, test):
+    x, y = rows(dataset)
+    a = np.c_[x, np.ones(len(x))]
+    w = np.linalg.lstsq(a, 2 * y - 1, rcond=None)[0]
+    xt, yt = rows(test)
+    return np.mean((np.c_[xt, np.ones(len(xt))] @ w > 0) == yt)
+
+
+class SnapshotStore:
+    def __init__(self):
+        self.objects = {}
+        self.manifests = []
+
+    def commit(self, dataset):
+        new = 0
+        for blob in dataset.values():
+            h = sha(blob)
+            if h not in self.objects:
+                self.objects[h] = blob
+                new += 1
+        self.manifests.append([[path, sha(dataset[path])] for path in sorted(dataset)])
+        return new
+
+    def checkout(self, k):
+        return {path: self.objects[h] for path, h in self.manifests[k]}
+
+
+def short(h):
+    return h[:12]
+
+
+test = {"test.csv": make_shard(5000, 999)}
+v0 = {f"shard-{i:02d}.csv": make_shard(500, i) for i in range(20)}
+
+print("Part 1: a silent change caught by content hashes")
+recorded = {path: sha(blob) for path, blob in v0.items()}
+acc_day1 = fit_and_score(v0, test)
+later = dict(v0)
+later["shard-05.csv"] = invert_labels(v0["shard-05.csv"])
+same_names = sorted(later) == sorted(v0)
+same_sizes = all(len(later[p]) == len(v0[p]) for p in v0)
+same_rows = len(rows(later)[1]) == len(rows(v0)[1])
+changed = [p for p in sorted(later) if sha(later[p]) != recorded[p]]
+print(f"same file names: {same_names}, same sizes: {same_sizes}, same row count: {same_rows} ({len(rows(v0)[1])} rows)")
+print(f"files whose hash changed: {changed}")
+print(f"  recorded {short(recorded['shard-05.csv'])}..., now {short(sha(later['shard-05.csv']))}...")
+print(f"version id day 1: {short(version_id(v0))}..., day 30: {short(version_id(later))}...")
+print(f"test accuracy day 1: {acc_day1:.4f}, day 30 retrain: {fit_and_score(later, test):.4f}")
+
+print()
+print("Part 2: twelve versions, full copies versus a content-addressed store")
+store = SnapshotStore()
+log = []
+versions = [v0]
+store.commit(v0)
+log.append({"add": {p: sha(b) for p, b in v0.items()}, "remove": []})
+current = dict(v0)
+next_seed = 20
+for v in range(1, 12):
+    add, remove = {}, []
+    if v == 3:
+        remove = ["shard-07.csv"]
+    elif v % 2 == 1:
+        add[f"shard-{next_seed:02d}.csv"] = make_shard(500, next_seed)
+        next_seed += 1
+    else:
+        path = f"shard-{(3 * v) % 20:02d}.csv"
+        add[path] = invert_labels(current[path]) if v == 2 else make_shard(500, 1000 + v)
+    for p in remove:
+        del current[p]
+    current.update(add)
+    versions.append(dict(current))
+    store.commit(current)
+    log.append({"add": {p: sha(b) for p, b in add.items()}, "remove": remove})
+
+full_files = sum(len(d) for d in versions)
+full_bytes = sum(len(b) for d in versions for b in d.values())
+cas_bytes = sum(len(b) for b in store.objects.values())
+print(f"versions: {len(versions)}, files in last version: {len(current)}")
+print(f"full copies: {full_files} files, {full_bytes / 1e6:.2f} MB")
+print(f"content-addressed store: {len(store.objects)} objects, {cas_bytes / 1e6:.2f} MB "
+      f"({full_bytes / cas_bytes:.1f}x smaller)")
+manifest_entries = sum(len(m) for m in store.manifests)
+log_entries = sum(len(e["add"]) + len(e["remove"]) for e in log)
+print(f"snapshot manifests: {manifest_entries} entries; delta log: {log_entries} entries")
+
+
+def replay(k):
+    state = {}
+    for entry in log[: k + 1]:
+        for p in entry["remove"]:
+            del state[p]
+        state.update(entry["add"])
+    return state
+
+
+ok = all(replay(k) == dict(store.manifests[k]) for k in range(len(versions)))
+print(f"delta replay equals the snapshot manifest at every version: {ok}")
+
+print()
+print("Part 3: time travel reproduces an old result exactly")
+acc_v0 = fit_and_score(v0, test)
+restored = store.checkout(0)
+print(f"version 0 id {short(version_id(v0))}..., restored id {short(version_id(restored))}...")
+print(f"accuracy on version 0: {acc_v0:.4f}; on restored copy: {fit_and_score(restored, test):.4f}; "
+      f"identical: {acc_v0 == fit_and_score(restored, test)}")
+print(f"accuracy on version 11: {fit_and_score(versions[11], test):.4f}")
+
+print()
+print("Part 4: a Git LFS style pointer and a lineage record")
+blob = v0["shard-00.csv"]
+pointer = f"version https://git-lfs.github.com/spec/v1\noid sha256:{sha(blob)}\nsize {len(blob)}\n"
+print(pointer, end="")
+print(f"pointer size: {len(pointer.encode())} bytes, file size: {len(blob)} bytes")
+transform = "drop rows with |x1| > 2.5"
+x, y = rows(versions[11])
+keep = np.abs(x[:, 0]) <= 2.5
+clean = {"clean.csv": to_csv(x[keep], y[keep])}
+lineage = {"inputs": [short(version_id(versions[11]))], "transform": short(sha(transform.encode())),
+           "output": short(version_id(clean)), "rows_in": int(len(y)), "rows_out": int(keep.sum())}
+print(json.dumps(lineage))
+again = {"clean.csv": to_csv(x[keep], y[keep])}
+print(f"rerunning the transform gives the same output id: {version_id(again) == version_id(clean)}")
+copies = SnapshotStore().commit({"a.csv": blob, "copy-of-a.csv": blob})
+print(f"two paths with identical bytes stored as {copies} object")
+```
+
+程序输出：
+
+```text
+Part 1: a silent change caught by content hashes
+same file names: True, same sizes: True, same row count: True (10000 rows)
+files whose hash changed: ['shard-05.csv']
+  recorded 9a3a8fee7a5d..., now f832b026a671...
+version id day 1: 176ff31c6ac1..., day 30: 99aebdd7b016...
+test accuracy day 1: 0.8686, day 30 retrain: 0.8664
+
+Part 2: twelve versions, full copies versus a content-addressed store
+versions: 12, files in last version: 24
+full copies: 258 files, 2.78 MB
+content-addressed store: 30 objects, 0.32 MB (8.6x smaller)
+snapshot manifests: 258 entries; delta log: 31 entries
+delta replay equals the snapshot manifest at every version: True
+
+Part 3: time travel reproduces an old result exactly
+version 0 id 176ff31c6ac1..., restored id 176ff31c6ac1...
+accuracy on version 0: 0.8686; on restored copy: 0.8686; identical: True
+accuracy on version 11: 0.8680
+
+Part 4: a Git LFS style pointer and a lineage record
+version https://git-lfs.github.com/spec/v1
+oid sha256:f452563cd379e08218430e9d064401961a3a139a78651562beaecc27c6ae851f
+size 10785
+pointer size: 130 bytes, file size: 10785 bytes
+{"inputs": ["42830191cc9e"], "transform": "2fffee4b163d", "output": "e71e682b9f5b", "rows_in": 12000, "rows_out": 11834}
+rerunning the transform gives the same output id: True
+two paths with identical bytes stored as 1 object
+```
+
+<strong>第1部分：哈希能发现摘要统计发现不了的变化。</strong>重新导出把 `shard-05.csv` 的标签全部翻转了。文件名、文件大小和行数（10,000）都与原来一致。只有这个文件的哈希变了，数据集标识也随之改变（从 `176ff31c6ac1…` 变成 `99aebdd7b016…`）。测试准确率只从 0.8686 变到 0.8664，单看指标很容易漏掉这次改动。
+
+<strong>第2部分：存储随变化增长。</strong>12 个版本如果都保留完整副本，共有 258 个文件、2.78 MB。内容寻址存储只有 30 个对象、0.32 MB，小了 8.6 倍。这 30 个对象是最初的 20 个分片加上 10 份新内容；只删除文件的那个版本没有增加对象。快照清单共 258 个条目，增量日志只有 31 个。重放日志后，每个版本的清单都被精确重建。这个比例只适用于这个每次只改一个分片的玩具例子。
+
+<strong>第3部分：时间回溯给出相同的字节和相同的数字。</strong>从存储中检出版本 0，得到的标识仍是 `176ff31c6ac1…`。在它上面重新训练，准确率又是 0.8686，与原来完全相等。数据更多的版本 11 得分 0.8680。
+
+<strong>第4部分：指针和血缘记录都很小。</strong>一个 10,785 字节分片的 Git LFS 式指针只有 130 字节。血缘记录把输入版本、变换描述的哈希和输出版本连在一起。这里的变换保留了 12,000 行中的 11,834 行。重跑后得到相同的输出标识。字节相同的两个路径只存成一个对象。
+
+<h2 id="limitations">版本管理给不了你的东西</h2>
+
+本节列出版本标识留下的空白。
+
+<strong>标识不是备份。</strong>哈希能证明用了哪份数据，却不保存数据。如果旧文件被清理，或日志条目被删除，这个版本就无法重建。[“Overview”一节][delta] [“Metadata Cleanup”一节][delta] 保留期要与结果需要保持可复现的时间相匹配，或者把重要版本归档。
+
+<strong>给大量小文件算哈希要花时间。</strong>DVC 的文档提醒，即使使用文件链接，扫描、计算哈希、下载和暂存大量文件仍有可观开销。对数以万计的小文件，它建议尽量以目录为目标；如果这样仍然代价太高，可以考虑 lakeFS。[large-dataset-optimization.md，第18–25行][dvc-links] 另一页建议使用与改动相符的最窄目标。[modifying-large-datasets.md，第9–12行][dvc-large] 我们没有读 lakeFS 的文档。
+
+<strong>记录之外的数据看不见。</strong>一个版本只覆盖被跟踪的文件。运行时从数据库、API 或网页取来的数据，除非做了快照，否则不在其中。Gebru 等人会问：这些外部资源能否保证始终不变？有没有存档副本？[第3.2节][gebru]
+
+<strong>字节相同不等于含义相同。</strong>版本说不出标注规则、收集日期或已知错误，这正是说明书和勘误的用处。[第3.7节][gebru] Gebru 等人也指出，对不断变化的动态数据集，他们的问题可能会带来麻烦。[第4节][gebru]
+
+<strong>数据只是输入之一。</strong>训练结果还取决于代码、配置、随机种子和软件环境。为每次运行记录所有这些，是 `experiment-tracking` 的任务。另见 [Git 与实验复现](/zh/wiki/git-reproducibility/) 和[随机数与随机种子](/zh/wiki/random-seeds/)。
+
+<strong>哈希的选择。</strong>DVC 默认用 MD5，Git LFS 用 SHA-256。[internal-files.md][dvc-internal] [spec.md][lfs] 本文不比较它们的安全性。
+
+<strong>示例只是玩具。</strong>小小的合成分片、每个版本只改一处，只能展示机制。实际的存储节省和成本取决于数据有多少部分在变化。
+
+<h2 id="exercises">习题</h2>
+
+这些习题涉及版本标识能发现什么、一次存储计算、保留期的限制、工具选择，以及哈希遗漏了什么。
+
+1. 为什么一个文件里只改了一个标签，文件名、大小和行数都不变，数据集标识却会变？
+
+   <strong>答案：</strong>标识是对“路径与文件哈希”排序列表求的哈希。文件哈希覆盖每一个字节，所以改一个字节就得到新的文件哈希和新的数据集标识。文件名、大小和行数只是摘要，等长的改动不会改变它们。第1部分中这三项都一致，而哈希变了。
+
+2. 一个数据集有 50 个文件，每个 2 MB。共有 10 个版本：版本 1 加上之后的 9 次提交。之后每次提交用新内容替换 3 个文件，并新增 1 个 2 MB 的文件。完整副本和内容寻址存储各需要多少存储？
+
+   <strong>答案：</strong>版本 $v$ 有 $49+v$ 个文件。完整副本共 $\sum_{v=1}^{10}(49+v)=490+55=545$ 个文件，即 1090 MB。内容寻址存储有 $50+9\times(3+1)=86$ 个不同对象，即 172 MB，约少 6.3 倍。
+
+3. 一个团队在每次运行中都固定了数据集版本。他们每天做 VACUUM，保留期 7 天，日志条目保留 30 天。他们能复现 60 天前的一次运行吗？
+
+   <strong>答案：</strong>单靠这张表不能。旧的日志条目和此后被删除的数据文件可能都已不在，所以旧版本无法重建。固定的标识仍能证明用了哪份数据，也能发现不一致。要复现那次运行，保留期必须覆盖需要复现的时间范围，或者把该版本归档。
+
+4. 一个视觉团队每天收到数百万个小图片文件，很少修改。另有一张表格特征表，被许多作业同时改写。各适合哪种做法？
+
+   <strong>答案：</strong>图片适合带文件夹清单或指针文件的内容寻址快照。DVC 的文档提醒，给数以万计的小文件算哈希开销很大。它建议使用较窄的目标或以目录为目标，代价仍太高时再考虑 lakeFS。那张表适合带原子版本、检查点和时间回溯的事务日志，例如 Delta Lake。两种情况下都要在每次运行中记录版本标识。
+
+5. 同事说：“有了哈希，我们的结果就可复现了。”还缺什么？
+
+   <strong>答案：</strong>哈希能识别数据，但不保存数据，所以保留期很重要。哈希也不说明数据的含义和收集方式，这要靠说明书。它还管不了代码、环境和种子，这些要由运行记录来保存。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节把数据版本管理放到相邻的思路中，并给出下一步阅读。
+
+Git LFS 通过指针文件，把内容寻址带进了 Git 仓库里的大文件。[spec.md][lfs] DVC 把它用于数据集和流水线输出：缓存中每种内容只存一份，再用 Git 能跟踪的小文本文件记录版本。[internal-files.md][dvc-internal] [dvc-files.md][dvc-files] Delta Lake 这类表格式走的是日志路线。一张表有一条由原子版本组成的连续历史，只要还在保留期内，任何版本都能读取。[“Delta Table Specification”一节][delta]
+
+Gebru 等人在 2018 年 3 月首次发布《Datasheets for Datasets》。此后约两年里，他们根据研究者、产品团队和律师的反馈不断修改。[第2节][gebru] 他们报告说，几家公司已在内部试用说明书，随后也出现了模型卡、数据卡等相关提议。[第4节][gebru]
+
+下一步：[Git 与实验复现](/zh/wiki/git-reproducibility/)讲运行记录中代码的那一部分。[训练数据去重](/zh/wiki/data-deduplication/)把哈希用于另一件事：找出重复文档。`experiment-tracking` 把每次运行与它的数据版本联系起来。[机器学习的数据流水线](/zh/wiki/data-pipelines/)讲版本是怎样生产出来的，以及流水线的血缘怎样记录。[训练集与测试集划分](/zh/wiki/train-test-splits/)解释为什么固定的测试集必须保持固定。
+
+[dvc-internal]: https://github.com/treeverse/dvc.org/blob/9d7e8a80c544e9e336fb0e0af9722f313c5dcb72/content/docs/user-guide/project-structure/internal-files.md
+[dvc-files]: https://github.com/treeverse/dvc.org/blob/9d7e8a80c544e9e336fb0e0af9722f313c5dcb72/content/docs/user-guide/project-structure/dvc-files.md
+[dvc-large]: https://github.com/treeverse/dvc.org/blob/9d7e8a80c544e9e336fb0e0af9722f313c5dcb72/content/docs/user-guide/data-management/modifying-large-datasets.md
+[dvc-links]: https://github.com/treeverse/dvc.org/blob/9d7e8a80c544e9e336fb0e0af9722f313c5dcb72/content/docs/user-guide/data-management/large-dataset-optimization.md
+[lfs]: https://github.com/git-lfs/git-lfs/blob/v3.8.0/docs/spec.md
+[delta]: https://github.com/delta-io/delta/blob/v4.4.0/PROTOCOL.md
+[gebru]: https://arxiv.org/pdf/1803.09010v8
