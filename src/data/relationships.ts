@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ai-risk-management": ["responsible-ai", "ml-monitoring"],
+  "responsible-ai": ["ml-lifecycle", "evaluation-reporting"],
   "build-buy-decisions": ["ai-cost-models", "model-evaluation", "out-of-distribution"],
   "application-failure-analysis": ["application-selection", "ml-monitoring", "data-drift"],
   "roi-measurement": ["randomized-experiments", "causal-inference", "ai-cost-models"],
@@ -1000,6 +1002,20 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ai-risk-management", "ml-incident-response"],
+  ["ai-risk-management", "stress-testing"],
+  ["ai-risk-management", "slice-evaluation"],
+  ["ai-risk-management", "robot-safety"],
+  ["ai-risk-management", "public-sector-ai"],
+  ["ai-risk-management", "clinical-prediction"],
+  ["ai-risk-management", "credit-modeling"],
+  ["responsible-ai", "dataset-documentation"],
+  ["responsible-ai", "slice-evaluation"],
+  ["responsible-ai", "interpretable-models"],
+  ["responsible-ai", "privacy-engineering"],
+  ["responsible-ai", "public-sector-ai"],
+  ["responsible-ai", "human-ai-teaming"],
+  ["responsible-ai", "ml-incident-response"],
   ["build-buy-decisions", "model-serving"],
   ["build-buy-decisions", "ml-monitoring"],
   ["build-buy-decisions", "supervised-finetuning"],
