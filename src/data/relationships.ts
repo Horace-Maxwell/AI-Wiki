@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "demand-forecasting": ["regression-metrics", "quantile-regression", "time-series-forecasting"],
+  "time-series-forecasting": ["linear-regression", "regression-metrics", "cross-validation"],
   "credit-modeling": ["logistic-regression", "roc-auc", "calibration-metrics"],
   "fraud-detection": ["imbalanced-learning", "precision-recall", "concept-drift"],
   "tabular-prediction": ["gradient-boosting", "decision-trees", "cross-validation"],
@@ -964,6 +966,28 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["demand-forecasting", "cost-sensitive-learning"],
+  ["demand-forecasting", "bayesian-decision-theory"],
+  ["demand-forecasting", "survival-analysis"],
+  ["demand-forecasting", "gradient-boosting"],
+  ["demand-forecasting", "lightgbm"],
+  ["demand-forecasting", "exponential-poisson"],
+  ["demand-forecasting", "concept-drift"],
+  ["demand-forecasting", "uncertainty-calibration"],
+  ["demand-forecasting", "supply-chain-ai"],
+  ["time-series-forecasting", "quantile-regression"],
+  ["time-series-forecasting", "data-leakage"],
+  ["time-series-forecasting", "concept-drift"],
+  ["time-series-forecasting", "state-space-models"],
+  ["time-series-forecasting", "kalman-filter"],
+  ["time-series-forecasting", "lstm"],
+  ["time-series-forecasting", "transformer"],
+  ["time-series-forecasting", "gaussian-processes"],
+  ["time-series-forecasting", "gradient-boosting"],
+  ["time-series-forecasting", "lightgbm"],
+  ["time-series-forecasting", "uncertainty-calibration"],
+  ["time-series-forecasting", "conformal-prediction"],
+  ["time-series-forecasting", "demand-forecasting"],
   ["credit-modeling", "sampling-bias"],
   ["credit-modeling", "interpretable-models"],
   ["credit-modeling", "shap"],
