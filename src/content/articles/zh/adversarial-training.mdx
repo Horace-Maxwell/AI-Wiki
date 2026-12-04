@@ -1,0 +1,360 @@
+---
+{"topic": "adversarial-training", "locale": "zh", "title": "对抗训练：学会抵御最坏情况的输入", "description": "对抗训练用刻意扰动过的输入来训练模型，让小幅度的最坏情况改动不再能骗过它。本文讲最小–最大表述与 PGD 训练，为什么鲁棒性要以干净准确率为代价，TRADES 如何调节这种权衡，随机平滑如何认证一个半径，以及 RobustBench 如何把评测标准化。", "kind": "concept", "level": "advanced", "sources": ["vision-robust-pgd", "vision-robust-fgsm", "tsipras-robustness-accuracy-2019-scoped-020", "zhang-trades-2019-scoped-020", "cohen-randomized-smoothing-2019-scoped-020", "croce-robustbench-2021-scoped-020", "carlini-evaluating-robustness-2019-scoped-020", "athalye-obfuscated-gradients-2018-scoped-020"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author); this is not a human or expert review. Ran example.py with the pinned CPython and numpy 1.26.4 interpreter, with OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1 set in the environment; stdout is byte-identical to example.stdout.txt and every quoted number appears in it. Reviewed the code: the data follow Tsipras et al.'s model (one feature equal to y with probability 0.9, 100 weak features N(0.3y, 1), so 2 eta = 0.6 meets the theorem's condition); adversarial training replaces each batch by a 3-step, one-start PGD attack on the current model with projection by clipping, and evaluation uses a stronger 20-step, 3-start PGD; the printed bound is p over 1 minus p times one minus clean accuracy; CERTIFY follows Cohen et al. (n0 samples to guess the class, n samples for a one-sided Clopper-Pearson lower bound found by bisection on the exact binomial tail, abstain unless above one half, radius sigma times the inverse normal of the bound); the cap sigma times the inverse normal of alpha to the power 1 over n, the exact-p_A radius equal to the distance by construction for a linear base, and the l2 to l-infinity conversion by dividing by the square root of 101 are all correct. Found no bugs. Re-derived exercises 2 to 4 and all four printed bounds. Downloaded with curl and read in full text (pdftotext): Madry et al. 1706.06083v4 sections 1 to 5 incl. Tables 1 and 2 and Figs. 5 and 6; Goodfellow et al. 1412.6572v3 sections 5 and 6; Tsipras et al. 1805.12152v5 sections 2 to 2.2 and the opening of 3; Zhang et al. 1901.08573v3 abstract, sections 1 to 2.3, 4, 5.2 and 5.3.1 with Tables 4 and 5; Cohen et al. 1902.02918v2 sections 1 to 4 and the Appendix C helper definitions; Croce et al. 2010.09670v3 sections 1 to 3.1 and the analysis paragraphs of section 4; Carlini et al. section 4.3 and 4.10; Athalye et al. section 5.1.1; arXiv abstract-page comments for venues (ICLR 2018, ICLR 2019, ICML 2019, NeurIPS 2021 Datasets and Benchmarks). Did the D012 readability pass in both languages, compared zh and en section by section (same claims, numbers, exercises and caveats), and ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases, plus checks that the python and output blocks in both languages are byte-identical to example.py and example.stdout.txt, that display equations and h2 anchors match, that links point only to published articles, that aliases are unique ignoring case against src/data/aliases.json and every current pending-020 folder, that prerequisites and related IDs exist in the catalogue, that the reused rows vision-robust-fgsm and vision-robust-pgd are identical to src/data/sources.ts, and that there are no stock phrases or unrendered zh bold labels. Read the published vision-robustness article in both languages: nothing in this draft contradicts it, and the draft links it instead of repeating its image experiment. Not checked: proofs and appendices (apart from Cohen et al. Appendix C), the RobustBench leaderboard website (no leaderboard numbers are used), and reference lists.", "reviewRecord": "adversarial-training"}
+---
+<h2 id="intuition">和最难缠的对手练习</h2>
+
+对抗训练是指：用在小预算内、以最伤模型的方式改动过的输入来训练模型。目标是让模型在任何这类改动下答案都不变，而不只是在干净数据上答对。在一个标准化基准中，最好的经验性防御仍是它的变体。不过它要多花计算，通常也要牺牲一些干净输入上的准确率。
+
+设想一个守门员，只和队里最强的前锋练习。每一脚练习射门都瞄准他最弱的位置。练得够多，弱点就少了；但他扑简单球的本事也可能稍稍变差。
+
+Madry 等人把这个想法写成两方之间的博弈。攻击者为每个训练样例挑选最坏的允许改动，学习者则更新模型，使它在这些改动后的样例上表现良好。[§2][pgd]
+
+这种做法有代价。Tsipras 等人给出了一个简单的情形：在其中，任何非常准确的模型都必然容易被攻击，鲁棒性和准确率因此背道而驰。[§2.1][tsipras]
+
+另一条路给出的是保证，而不是经验上的鲁棒性。Cohen、Rosenfeld 和 Kolter 表明：把模型在随机噪声下的投票取多数，可以得到一个新分类器。在一个可计算的半径内，它的答案可被证明不会改变。[§1, §3][cohen]
+
+本文讲最小–最大表述、针对反复梯度攻击（PGD）的训练，以及鲁棒性与准确率的权衡。本文还概述随机平滑，并介绍 RobustBench 这样的基准如何评测鲁棒模型。本文假定你已知道什么是对抗样本；另见 `adversarial-examples`。已发表的[视觉模型鲁棒性](/zh/wiki/vision-robustness/)一文攻击了一个图像模型，但没有训练或认证模型。
+
+<h2 id="theory">博弈、代价与保证</h2>
+
+本节先写出最小–最大问题，再讲它在实践中怎样求解。接着解释鲁棒性与准确率的权衡和 TRADES。最后概述随机平滑，并总结鲁棒模型怎样被评测比较。
+
+### 把训练看作最小–最大博弈
+
+普通训练最小化数据上的平均损失。Madry 等人把每个样例的损失，换成攻击者在允许集合 $\mathcal S$（例如一个 ℓ∞ 球）内扰动它所能达到的最坏损失。[§2][pgd]
+
+$$\min_\theta\ \rho(\theta),\qquad \rho(\theta)=\mathbb E_{(x,y)\sim\mathcal D}\Big[\max_{\delta\in\mathcal S}L(\theta,x+\delta,y)\Big]$$
+
+用话说：对每个样例 $(x,y)$，内层一步找出使损失 $L$ 最大的扰动 $\delta$；外层一步选择模型参数 $\theta$，使这个最坏情况损失的平均值变小。$\mathcal D$ 是数据分布。
+
+Madry 等人指出，这种形式的问题在鲁棒优化中由来已久，可追溯到 Wald。[§2][pgd] 内层问题恰好就是攻击，外层问题恰好就是对抗训练。如果目标值能被压到接近零，模型就能抵御 $\mathcal S$ 内的所有攻击。[§2–§3][pgd]
+
+### 从 FGSM 训练到 PGD 训练
+
+Goodfellow 等人用干净样例和 FGSM 样例各占一半权重的混合来训练。[§6][fgsm] 一个 maxout 网络的测试误差从0.94%降到0.84%，在 FGSM 样例上的误差从89.4%降到17.9%。不过，它在对抗样例上犯错时，平均置信度仍有81.4%。[§6][fgsm]
+
+对逻辑回归，他们写出了最坏情况的闭式解。它看起来像 L1 正则化（对权重绝对值之和的惩罚），但它是在损失内部被减去，而不是加到损失上。模型欠拟合时，它只会让欠拟合更严重。[§5][fgsm] 用同样大小的随机噪声训练，效果差得多。[§6][fgsm]
+
+Madry 等人把 FGSM 训练理解为求解线性化后的内层问题。他们用投影梯度下降（PGD）把它解得更好：沿损失上升方向走许多小步，每步都投影回球内。[§2.1][pgd]
+
+有两个发现支持这一选择。第一，从许多随机点重新启动的 PGD 找到的局部最大值，损失值都非常接近；他们用十万次重启检验过。他们猜想，任何只用梯度的一阶攻击都找不到好得多的点，同时也承认不能排除孤立的更好最大值。[§3.1–§3.2][pgd]
+
+第二，他们用经典优化结果丹斯金定理来论证训练步骤。该定理说，内层最大值点处的损失梯度，是外层问题的下降方向。对含 ReLU 单元或只求得近似最大值的网络，定理的假设并不严格成立；但在他们的实验中，对抗损失稳定下降。[§3.3][pgd]
+
+容量很重要。用 FGSM 训练的网络会过拟合到 FGSM 样例这个狭窄集合上，这种效应叫标签泄漏；在大预算下，它们对 PGD 并不鲁棒。用 PGD 训练的小网络则退化成总是预测同一个类别。[§4][pgd]
+
+他们用40步 PGD、$\epsilon=0.3$ 训练的 MNIST 模型，保持98.8%的干净准确率，在他们试过的最强白盒攻击下为89.3%。他们的 CIFAR10 模型干净准确率87.3%，在20步 PGD 下为45.8%，预算为0–255像素尺度上的 $\epsilon=8$。[§5, Tables 1–2][pgd] 他们在修订版中引用后来的工作补充说，PGD 高估了 MNIST 模型的 ℓ2 鲁棒性。原因可能是模型学到的阈值滤波器掩蔽了梯度；一种不用梯度的攻击显示该模型更脆弱。[§5][pgd]
+
+Athalye 等人没有在这种方法中发现混淆梯度。但他们指出，它在 ImageNet 上已被证明难以扩展，而且只用 ℓ∞ 样例训练，在其他距离下的鲁棒性有限。[§5.1.1][athalye]
+
+### 鲁棒性可能以准确率为代价
+
+对抗训练有时被看作终极的数据增强。Tsipras 等人发现，这只在数据少时成立。训练样本少时，鲁棒训练有助于标准准确率，在 MNIST 上尤其明显。随着训练集变大，鲁棒模型的标准准确率降到标准模型之下。[§2, Fig. 1][tsipras]
+
+他们用一个玩具分布来解释。一个特征以概率 $p$（例如0.95）等于标签。其他许多特征各自只带一点弱信号 $\eta$。标准分类器把弱特征汇总起来，几乎完全准确。但允许把每个特征移动 $2\eta$ 的攻击者，能让弱特征都指向错误类别。[§2.1][tsipras]
+
+$$\text{robust accuracy}\le\frac{p}{1-p}\,\delta\quad\text{when standard accuracy}\ge1-\delta,\ \epsilon\ge2\eta$$
+
+用话说：在这个分布中，若分类器只在比例为 $\delta$ 的干净输入上出错，它最多只能在 $p\delta/(1-p)$ 的输入上保持鲁棒。公式中 robust accuracy 指鲁棒准确率，standard accuracy 指标准准确率。取 $p=0.95$，任何标准准确率至少99%的分类器，鲁棒准确率最多19%。[§2.1][tsipras]
+
+在这种情形下，矛盾内生于数据，所以即使数据无限也依然存在：最准确的分类器并不鲁棒。改为最小化对抗损失，得到的分类器标准准确率和鲁棒准确率都等于 $p$，也就是单靠鲁棒特征的准确率。[§2.1–§2.2][tsipras] 作者还报告，鲁棒模型的输入梯度看起来与人能感知的特征更一致，并称这些实验是探索性的。[§3][tsipras]
+
+Zhang 等人把鲁棒误差分成两部分。[§2.3][trades]
+
+$$R_{\mathrm{rob}}(f)=R_{\mathrm{nat}}(f)+R_{\mathrm{bdy}}(f)$$
+
+用话说：鲁棒误差等于自然误差加上边界误差。自然误差是被分错的干净输入的比例；边界误差是被分对、但离决策边界不到 $\epsilon$、一推就可能越界的输入的比例。
+
+他们从这两项的界出发，推导出一个名为 TRADES 的训练目标。[§3–§4][trades]
+
+$$\min_f\ \mathbb E\Big[L\big(f(X),Y\big)+\max_{X'\in\mathbb B(X,\epsilon)}L\big(f(X),f(X')\big)/\lambda\Big]$$
+
+用话说：第一项要求在干净输入上预测正确。第二项要求在附近最坏的输入 $X'$ 处，预测仍接近 $X$ 处的预测，这会把边界从数据旁推开。$\lambda$ 越小，鲁棒性的权重越大。
+
+他们的 CIFAR10 实验展示了这个旋钮。当 $1/\lambda$ 从0.1升到5.0，干净准确率从91.31%降到81.72%，鲁棒准确率从26.53%升到50.64%。[§5.2, Table 4][trades] 在他们的白盒设置下，TRADES 在 CIFAR10 上达到56.61%的鲁棒准确率，而 Madry 等人的模型为47.04%。[§5.3.1][trades] 他们还指出，对抗训练通常比普通训练慢十倍以上。[§4][trades]
+
+### 用随机平滑认证鲁棒性
+
+经验鲁棒性只意味着试过的攻击没有成功。认证方法则证明：在某个半径内，任何改动都不能改变预测。Cohen 等人指出，其他认证防御当时还无法扩展到大网络。[§1–§2][cohen]
+
+随机平滑从任意基分类器 $f$ 构造出一个新分类器 $g$。[§3][cohen]
+
+$$g(x)=\arg\max_{c}\ \mathbb P\big(f(x+\varepsilon)=c\big),\quad \varepsilon\sim\mathcal N(0,\sigma^2I);\qquad R=\frac{\sigma}{2}\Big(\Phi^{-1}(\underline{p_A})-\Phi^{-1}(\overline{p_B})\Big)$$
+
+用话说：$g$ 返回在输入上加大小为 $\sigma$ 的高斯噪声时，$f$ 最常选的类别。设 $\underline{p_A}$ 是最高类别概率的下界，$\overline{p_B}$ 是其他任一类别概率的上界。那么在 $x$ 周围 ℓ2 距离 $R$ 以内，$g$ 不会改变。$\Phi^{-1}$ 是标准正态分布函数的反函数。
+
+这个定理对 $f$ 不作任何假设。噪声越大、最高类别越确定、其他类别越不可能，半径就越大。Cohen 等人还证明这个半径是紧的：只知道这些概率时，无法认证更大的 ℓ2 球。[§3.1][cohen] 对线性基分类器，平滑什么也不改变，半径恰好等于到决策边界的距离。[§3.1][cohen]
+
+实践中，这些概率必须通过采样估计。他们的 CERTIFY 过程先用 $n_0$ 个加噪副本猜出最高类别。接着再抽取 $n$ 个副本，在置信水平 $1-\alpha$ 下计算 $p_A$ 的单侧 Clopper–Pearson 下界。它令 $p_B=1-p_A$，于是半径变成 $\sigma\Phi^{-1}(\underline{p_A})$；若下界不超过一半，就弃权。返回的半径出错的概率至多为 $\alpha$。[§3.2.2, App. C][cohen]
+
+采样给半径设了上限。即使 $n$ 个样本全部一致，能认证的最大半径也只有 $\sigma\Phi^{-1}(\alpha^{1/n})$；要以99.9%的置信度认证 $4\sigma$，大约需要十万个样本。[§3.2.2][cohen] 基分类器用同样 $\sigma$ 的高斯噪声训练，而 $\sigma$ 本身也在鲁棒性和准确率之间取舍。作者把这一点与 Tsipras 等人的发现联系起来。[§3.3, §4][cohen]
+
+他们的结果不大，但真实。在 ImageNet 上，他们报告 ℓ2 半径0.5（127/255）以内的近似认证 top-1 准确率为49%，所用 $\sigma=0.25$。认证一个 ImageNet 样例约需110秒。[Abstract, Table 1, §4][cohen]
+
+### 基准
+
+因为评测容易出错，Croce 等人构建了标准化基准 RobustBench。这里读的是2021年10月的会议定稿版。[Abstract][robustbench]
+
+- <strong>统一的攻击。</strong>模型用 AutoAttack 评测，它是依次运行的四种攻击的组合。其中有两种自动调步长、损失不同的 PGD 变体，一种定向 FAB 攻击，以及黑盒的 Square 攻击。[§3.1][robustbench]
+- <strong>固定的预算。</strong>在 CIFAR-10 和 CIFAR-100 上，ℓ∞ 预算为8/255，ℓ2 预算为0.5；在 ImageNet 上，ℓ∞ 预算为4/255。[§3.1][robustbench]
+- <strong>限制条件。</strong>输入梯度为零、前向传播含随机性、或推理时含优化循环的模型被排除在外，因为它们能骗过标准攻击。[§1, §3.1][robustbench]
+- <strong>警示标记。</strong>若黑盒 Square 攻击比白盒攻击再多压低鲁棒准确率0.2%以上，该条目就被标记，需要自适应评测。[§3.1][robustbench]
+
+这个标记来自一个真实案例。对某个模型，把 Square 攻击重启30次，鲁棒准确率从 AutoAttack 给出的18.50%降到7.40%。原论文报告的则是52.4%。[§3.1][robustbench]
+
+在那一版中，作者观察到许多已发表的防御高估了鲁棒准确率。额外的训练数据缓解了权衡，但在 ℓ∞ 预算8/255下高度鲁棒的模型，都仍明显损失干净准确率。排名最好的条目仍是 PGD 对抗训练的变体，加上了额外数据、早停或权重平均。[§4][robustbench] 多数 ℓ∞ 鲁棒模型信心不足，所以校准需要格外留意。[§4][robustbench]
+
+RobustBench 报告的是攻击结果，即鲁棒准确率的上界。认证方法给出的是下界，往往低得多。[§2][robustbench]
+
+<h2 id="implementation">一个鲁棒性有代价的玩具例子</h2>
+
+本节在训练小网络时分别做和不做对抗训练，测量权衡，并用随机平滑认证几个点。所有数据都是合成的。
+
+<strong>数据。</strong>我们的分布仿照 Tsipras 等人的玩具。标签为 $\pm1$。一个鲁棒特征有90%的时间等于标签（$p=0.9$）。另有100个弱特征，每个都朝标签方向偏移 $\eta=0.3$。因此，ℓ∞ 预算 $2\eta=0.6$ 能让每个弱特征都指向错误方向，却翻转不了鲁棒特征。
+
+<strong>训练。</strong>一个有16个 tanh 单元的网络，用带动量的全批量梯度下降训练。对抗训练把每一批数据换成对当前模型的3步 PGD 攻击结果，这就是最小–最大的做法。Madry 等人在 MNIST 上用40步、在 CIFAR10 上用7步训练；我们的3步只是廉价的近似。我们在预算0、0.3、0.45和0.6下分别训练。
+
+<strong>评测。</strong>我们用比训练时更强的攻击来测试：20步、3次随机起点的 PGD。这遵循 Carlini 等人的提醒：模型可能过拟合到它的训练攻击。[§4.3][carlini] 我们还为每个模型打印 Tsipras 界。
+
+<strong>平滑。</strong>我们用一个线性基分类器（弱特征之和）认证三个点，再用一个在高斯噪声（$\sigma=1$）上训练的网络认证五个点。取 $n_0=100$、$n=10000$、$\alpha=0.001$，并用二分法计算精确的 Clopper–Pearson 界。
+
+随机种子1706在首次运行前已固定。看到结果后，我们改动了设计。训练预算0.15的表现几乎与0完全相同，所以我们把它换成了0.45。为了让脚本跑得快，我们缩短了训练。因为 $\sigma=0.5$ 时每个点都碰到样本量上限，我们把 $\sigma$ 从0.5提高到1.0。我们还把一个基于权重的汇总指标，换成了下面打印的、更清楚的一致率。
+
+```python
+# Adversarial training on synthetic data: PGD training of a small MLP, the
+# clean-versus-robust trade-off, and certified radii from randomized smoothing.
+# Everything is synthetic and runs with numpy and the standard library only.
+from math import lgamma, log
+from statistics import NormalDist
+
+import numpy as np
+
+rng = np.random.default_rng(1706)
+D, ETA, P_ROBUST = 100, 0.3, 0.9  # 100 weak features (shift 0.3) + 1 robust feature
+
+
+def data(n):
+    # Modelled on the toy distribution of Tsipras et al. (2019): one feature agrees
+    # with the label 90% of the time; many weak features each carry a little signal.
+    y = rng.choice([-1.0, 1.0], n)
+    x1 = np.where(rng.uniform(size=n) < P_ROBUST, y, -y)
+    weak = rng.normal(0, 1, (n, D)) + ETA * y[:, None]
+    return np.column_stack([x1, weak]), y
+
+
+def sigmoid(z):
+    return 1 / (1 + np.exp(-np.clip(z, -30, 30)))
+
+
+def forward(p, X):
+    H = np.tanh(X @ p[0] + p[1])
+    return H, H @ p[2] + p[3]
+
+
+def input_grad(p, X, y):
+    H, s = forward(p, X)
+    return (np.outer(-y * sigmoid(-y * s), p[2]) * (1 - H ** 2)) @ p[0].T
+
+
+def pgd(p, X, y, eps, steps, restarts, r):
+    best, fooled = X.copy(), np.zeros(len(y), bool)
+    for _ in range(restarts):
+        Z = X + r.uniform(-eps, eps, X.shape)
+        for _ in range(steps):
+            Z = np.clip(Z + 2.5 * eps / steps * np.sign(input_grad(p, Z, y)), X - eps, X + eps)
+        wrong = np.sign(forward(p, Z)[1]) != y
+        best[wrong & ~fooled] = Z[wrong & ~fooled]
+        fooled |= wrong
+    return best
+
+
+def train(X, y, eps=0.0, noise=0.0, steps=200, lr=0.15, seed=0):
+    r = np.random.default_rng(seed)
+    p = [r.normal(0, 1 / np.sqrt(X.shape[1]), (X.shape[1], 16)), np.zeros(16),
+         r.normal(0, 0.25, 16), 0.0]
+    v = [np.zeros_like(np.asarray(q, float)) for q in p]
+    for _ in range(steps):
+        Z = X
+        if eps > 0:  # inner maximisation: a short PGD attack on the current model
+            Z = pgd(p, X, y, eps, steps=3, restarts=1, r=r)
+        if noise > 0:  # Gaussian data augmentation for the smoothing base model
+            Z = X + noise * r.normal(0, 1, X.shape)
+        H, s = forward(p, Z)  # outer minimisation: an ordinary gradient step on Z
+        g = -y * sigmoid(-y * s) / len(y)
+        dH = np.outer(g, p[2]) * (1 - H ** 2)
+        grads = [Z.T @ dH, dH.sum(0), H.T @ g, g.sum()]
+        for i in range(4):
+            v[i] = 0.9 * v[i] + grads[i]
+            p[i] = p[i] - lr * v[i]
+    return p
+
+
+def acc(p, X, y):
+    return np.mean(np.sign(forward(p, X)[1]) == y)
+
+
+Xtr, ytr = data(1000)
+Xte, yte = data(1000)
+test_eps = [0.0, 0.15, 0.3, 0.6]
+print("1) clean and PGD-20x3 accuracy on fresh test data (rows: training eps)")
+print("   train eps  " + "  ".join("test %.2f" % e for e in test_eps) + "   bound at 0.6")
+models = {}
+for e_train in [0.0, 0.3, 0.45, 0.6]:
+    p = train(Xtr, ytr, eps=e_train, seed=7)
+    models[e_train] = p
+    r = np.random.default_rng(99)
+    row = [acc(p, Xte, yte)] + [acc(p, pgd(p, Xte, yte, e, 20, 3, r), yte) for e in test_eps[1:]]
+    bound = min(1.0, P_ROBUST / (1 - P_ROBUST) * (1 - row[0]))  # Tsipras et al., Thm 2.1
+    print("   %.2f       " % e_train + "  ".join("   %.3f " % a for a in row) + "   <= %.3f" % bound)
+
+p = models[0.3]
+r = np.random.default_rng(5)
+print("   eps=0.3 model at eps=0.3: FGSM %.3f, PGD-20x3 %.3f, PGD-40x3 %.3f"
+      % (acc(p, Xte + 0.3 * np.sign(input_grad(p, Xte, yte)), yte),
+         acc(p, pgd(p, Xte, yte, 0.3, 20, 3, r), yte), acc(p, pgd(p, Xte, yte, 0.3, 40, 3, r), yte)))
+for e_train in [0.0, 0.6]:
+    agree = np.mean(np.sign(forward(models[e_train], Xte)[1]) == Xte[:, 0])
+    print("   train eps %.1f: prediction equals the robust feature on %.3f of test points"
+          % (e_train, agree))
+
+
+# ---------- 2. Randomized smoothing (Cohen, Rosenfeld and Kolter, 2019)
+def clopper_pearson_lower(k, n, alpha):
+    # one-sided (1 - alpha) lower bound for a binomial proportion, by bisection
+    if k == 0:
+        return 0.0
+    j = np.arange(k, n + 1)
+    log_choose = np.array([lgamma(n + 1) - lgamma(i + 1) - lgamma(n - i + 1) for i in j])
+    lo, hi = 0.0, 1.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        tail = np.exp(log_choose + j * log(mid) + (n - j) * log(1 - mid)).sum()  # P(X >= k)
+        lo, hi = (lo, mid) if tail > alpha else (mid, hi)
+    return lo
+
+
+def certify(predict, x, sigma, n0, n, alpha, r):
+    votes0 = predict(x + sigma * r.normal(0, 1, (n0, len(x))))
+    top = 1.0 if np.mean(votes0 > 0) >= 0.5 else -1.0
+    k = int(np.sum(predict(x + sigma * r.normal(0, 1, (n, len(x)))) == top))
+    p_low = clopper_pearson_lower(k, n, alpha)
+    if p_low <= 0.5:
+        return top, None
+    return top, sigma * NormalDist().inv_cdf(p_low)
+
+
+SIGMA = 1.0
+N = NormalDist()
+print()
+print("2) randomized smoothing, sigma=%.1f, n0=100, n=10000, alpha=0.001" % SIGMA)
+w = np.zeros(D + 1)
+w[1:] = 1.0  # a linear base classifier: the sum of the weak features
+print("   linear base: smoothing certifies (at most) the exact distance to the boundary")
+r = np.random.default_rng(11)
+for i in range(3):
+    x = Xte[i]
+    dist = abs(x @ w) / np.linalg.norm(w)
+    exact = SIGMA * N.inv_cdf(N.cdf(dist / SIGMA))  # radius if p_A were known exactly
+    top, radius = certify(lambda Z: np.sign(Z @ w), x, SIGMA, 100, 10000, 0.001, r)
+    print("   point %d: distance %.3f | radius with exact p_A %.3f | certified radius %s"
+          % (i, dist, exact, "abstain" if radius is None else "%.3f" % radius))
+base = train(Xtr, ytr, noise=SIGMA, seed=7)
+print("   MLP base trained with Gaussian noise: clean acc %.3f" % acc(base, Xte, yte))
+for i in range(3, 8):
+    top, radius = certify(lambda Z: np.sign(forward(base, Z)[1]), Xte[i], SIGMA, 100, 10000, 0.001, r)
+    shown = "abstain" if radius is None else "l2 radius %.3f = l_inf %.4f" % (radius, radius / np.sqrt(D + 1))
+    print("   point %d: label %+d, smoothed prediction %+d, %s" % (i, yte[i], top, shown))
+print("   largest radius any point can get with n=10000: %.3f"
+      % (SIGMA * N.inv_cdf(0.001 ** (1 / 10000))))
+```
+
+程序输出：
+
+```text
+1) clean and PGD-20x3 accuracy on fresh test data (rows: training eps)
+   train eps  test 0.00  test 0.15  test 0.30  test 0.60   bound at 0.6
+   0.00          0.998      0.949      0.549      0.006    <= 0.018
+   0.30          0.996      0.928      0.637      0.011    <= 0.036
+   0.45          0.939      0.903      0.824      0.061    <= 0.549
+   0.60          0.898      0.898      0.898      0.837    <= 0.918
+   eps=0.3 model at eps=0.3: FGSM 0.770, PGD-20x3 0.636, PGD-40x3 0.636
+   train eps 0.0: prediction equals the robust feature on 0.900 of test points
+   train eps 0.6: prediction equals the robust feature on 1.000 of test points
+
+2) randomized smoothing, sigma=1.0, n0=100, n=10000, alpha=0.001
+   linear base: smoothing certifies (at most) the exact distance to the boundary
+   point 0: distance 2.980 | radius with exact p_A 2.980 | certified radius 2.765
+   point 1: distance 3.199 | radius with exact p_A 3.199 | certified radius 2.750
+   point 2: distance 2.477 | radius with exact p_A 2.477 | certified radius 2.385
+   MLP base trained with Gaussian noise: clean acc 0.998
+   point 3: label +1, smoothed prediction +1, l2 radius 3.056 = l_inf 0.3041
+   point 4: label +1, smoothed prediction +1, l2 radius 2.039 = l_inf 0.2029
+   point 5: label -1, smoothed prediction -1, l2 radius 3.199 = l_inf 0.3183
+   point 6: label -1, smoothed prediction -1, l2 radius 1.580 = l_inf 0.1572
+   point 7: label +1, smoothed prediction +1, l2 radius 3.114 = l_inf 0.3099
+   largest radius any point can get with n=10000: 3.199
+```
+
+<strong>小预算改变不大，大预算改变了模型。</strong>在0.3下训练，使0.3处的鲁棒准确率从0.549升到0.637，干净准确率几乎不变（0.996）。在0.6下训练，0.6处的鲁棒准确率为0.837，而标准模型只有0.006。但干净准确率从0.998降到0.898，接近 $p=0.9$。0.45的模型介于两者之间。
+
+<strong>鲁棒模型依靠的证据不同。</strong>标准模型的预测与鲁棒特征一致的比例是0.900，正好是该特征正确的频率。在0.6下训练的模型在1.000的点上跟随它。它放弃了弱特征，这正是 Tsipras 等人定理所描述的形状。
+
+<strong>界成立。</strong>对标准模型，干净准确率0.998意味着 $\delta=0.002$，界为 $9\times0.002=0.018$。它实测的鲁棒准确率0.006在界之下。鲁棒模型的0.837也低于它的界0.918。攻击结果是真实鲁棒准确率的上界，而定理约束的是真实值，所以这种比较是一致的；不过1000个测试点仍有抽样误差。
+
+<strong>要用更强的攻击评测。</strong>对在0.3下训练的模型，FGSM 报告0.770，PGD 报告0.636（表中为0.637，因为随机起点不同）。把 PGD 步数加倍到40步，结果仍是0.636，说明攻击似乎已经收敛。只报告 FGSM 会高估鲁棒性。
+
+<strong>认证有代价。</strong>对线性基分类器，精确半径等于到边界的距离；这里是由构造决定的，正如 Cohen 等人所说的线性情形。采样则会损失半径：点0是2.765而不是2.980。点5达到上限3.199，因为10000个加噪副本全部一致；点1的距离也打印为3.199，只是舍入上的巧合。
+
+<strong>高维中，ℓ2 保证只是很弱的 ℓ∞ 保证。</strong>大小为 $\epsilon$ 的 ℓ∞ 改动，ℓ2 长度可达 $\epsilon\sqrt{101}$。所以网络的半径1.580到3.199，只覆盖0.1572到0.3183的 ℓ∞ 预算，远低于能推翻弱特征的0.6。
+
+<h2 id="limitations">对抗训练给不了你什么</h2>
+
+本节列出这些方法、证据和我们这个玩具例子的局限。
+
+<strong>经验鲁棒性不是证明。</strong>PGD 训练能抵御试过的攻击。Madry 等人关于 PGD 是通用一阶攻击者的说法，是一个有实验支持的猜想。[§3.2][pgd] 他们自己模型的 ℓ2 鲁棒性就被 PGD 高估了。[§5][pgd]
+
+<strong>鲁棒性与威胁模型绑定。</strong>为某个 ℓ∞ 预算训练的模型，在稍大的预算下可能失败；Madry 等人在 MNIST 上看到，略超出训练预算后鲁棒性急剧下降。[§5][pgd] 只用 ℓ∞ 样例训练，在其他距离下的鲁棒性有限。[§5.1.1][athalye] Carlini 等人把针对单一威胁模型的对抗训练，与声称具有一般鲁棒性的防御区分开。[§4.10][carlini]
+
+<strong>它很昂贵。</strong>每个训练步都要运行一次攻击。Zhang 等人估计其开销通常是普通训练的十倍以上。[§4][trades]
+
+<strong>权衡是在玩具中证明的，不是在真实数据上证明的。</strong>Tsipras 等人在一个构造出的分布中证明了它，并报告在真实数据集上有类似的经验性下降。[§2][tsipras] RobustBench 发现额外数据能缓解它，但干净准确率仍会下降。[§4][robustbench]
+
+<strong>证书的范围很窄。</strong>随机平滑认证的是平滑后的分类器，而不是基网络；只针对 ℓ2；而且只以概率 $1-\alpha$ 成立。[§3][cohen] 攻击者可以迫使基于采样的预测频繁弃权。[§3.2.1][cohen] 大半径需要大量样本，认证也很慢。[§3.2.2, §4][cohen]
+
+<strong>基准是快照。</strong>RobustBench 的数字取决于它的限制条件和攻击集合；这里的数字来自2021年10月的论文，不是实时排行榜。[§3.1][robustbench]
+
+<strong>我们的玩具例子很小。</strong>一个合成分布、一个小网络、一个随机种子和短时间训练，只能展示各个效应的形状，不能说明它们在真实数据上的大小。首次运行后所做的设计改动已在上文列出。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖理解、两道手算、一个边界情形和一次方法选择。
+
+1. Madry 等人为什么用 PGD 而不是 FGSM 来训练？
+   <strong>答案：</strong>FGSM 只求解线性化后的内层问题。在大预算下，用 FGSM 训练的网络会过拟合到 FGSM 样例这个狭窄集合上（标签泄漏），对 PGD 并不鲁棒。PGD 更好地逼近内层最大值；根据丹斯金定理，在近似最大值点处的损失梯度，是外层问题有用的下降方向。
+2. 一个平滑分类器 $\sigma=0.5$，$\underline{p_A}=0.9772$，因此 $\Phi^{-1}(\underline{p_A})=2.0$，且 $\overline{p_B}=1-\underline{p_A}$。认证的半径是多少？在 $n=10000$、$\alpha=0.001$ 下，可能的最大半径是多少？
+   <strong>答案：</strong>$R=\frac{\sigma}{2}(2.0-(-2.0))=\sigma\times2.0=1.0$。若所有样本一致，$\underline{p_A}\ge0.001^{1/10000}\approx0.99931$，其 $\Phi^{-1}$ 约为3.199，所以 $R\le0.5\times3.199\approx1.60$。
+3. 在玩具例子中，$p=0.9$，标准模型的干净准确率为0.998。Tsipras 界允许它在 $\epsilon=0.6$ 下的鲁棒准确率是多少？打印出的0.006与之矛盾吗？
+   <strong>答案：</strong>$\delta=0.002$，所以界为 $\frac{0.9}{0.1}\times0.002=0.018$。打印出的0.006低于它，没有矛盾。PGD 的数字是真实鲁棒准确率的上界，而定理约束的也是真实值。该预算满足条件 $\epsilon\ge2\eta=0.6$；1000个测试点会带来抽样误差。
+4. 一个平滑模型为101维输入认证了ℓ2半径1.58。这是否认证了对 $\epsilon=0.3$ 的 ℓ∞ 攻击的鲁棒性？
+   <strong>答案：</strong>没有。大小为0.3的 ℓ∞ 改动，ℓ2 长度可达 $0.3\sqrt{101}\approx3.0$，超过1.58。这个证书只覆盖不超过 $1.58/\sqrt{101}\approx0.157$ 的 ℓ∞ 预算。
+5. 一个团队用3步 PGD 训练，并用同样的3步 PGD 测量鲁棒性。他们需要为安全论证提供保证。应当改变什么？
+   <strong>答案：</strong>用更强、不同的攻击评测：更多步数和重启、其他损失函数和黑盒攻击，例如类似 AutoAttack 的组合。报告干净准确率、逐样例最坏情况，并检查步数加倍后结果不变。但经验数字不是保证。若确实需要保证，应使用随机平滑这样的认证方法，并说明其范数、半径、置信水平和弃权率。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节梳理主要论文，并指向相关条目。
+
+Goodfellow 等人记录道，Szegedy 等人已经发现用对抗样本训练能起到正则化作用，但在当时攻击很慢，因而不实用。FGSM 让它变得便宜。[§2, §6][fgsm] Madry 等人的论文（2017年6月首次发布，arXiv 记录标注为 ICLR 2018；第4版日期为2019年9月）把最小–最大表述和 PGD 训练确立为标准的经验性防御。[§2–§5][pgd]
+
+2019年出现了三条后续路线。Tsipras 等人（据 arXiv 记录为 ICLR 2019）论证鲁棒性可能与准确率相冲突。[§2][tsipras] Zhang 等人的 TRADES（据 arXiv 记录为 ICML 2019）把权衡变成可调的目标。该方法赢得了 NeurIPS 2018 对抗视觉挑战赛。[Abstract][trades] Cohen、Rosenfeld 和 Kolter（ICML 2019）给出了高斯平滑的紧 ℓ2 证书。[§3][cohen] RobustBench（NeurIPS 2021 数据集与基准赛道）用 AutoAttack 把评测标准化。[Abstract][robustbench]
+
+下一步：[视觉模型鲁棒性](/zh/wiki/vision-robustness/)展示了对图像模型的攻击评测。[正则化](/zh/wiki/regularization/)、[权重衰减](/zh/wiki/weight-decay/)和[视觉数据增强](/zh/wiki/visual-data-augmentation/)是常与对抗训练比较的普通工具。鲁棒模型往往信心不足，所以[校准指标](/zh/wiki/calibration-metrics/)很重要；[置信区间](/zh/wiki/confidence-intervals/)是 Clopper–Pearson 界的基础。另见 `adversarial-examples`、`data-poisoning`、`backdoor-attacks` 和 `ai-red-teaming`。
+
+[pgd]: https://arxiv.org/html/1706.06083v4
+[fgsm]: https://arxiv.org/html/1412.6572v3
+[tsipras]: https://arxiv.org/pdf/1805.12152v5
+[trades]: https://arxiv.org/pdf/1901.08573v3
+[cohen]: https://arxiv.org/pdf/1902.02918v2
+[robustbench]: https://arxiv.org/pdf/2010.09670v3
+[carlini]: https://arxiv.org/pdf/1902.06705v2
+[athalye]: https://arxiv.org/pdf/1802.00420v4
