@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "industrial-inspection": ["knn", "roc-auc", "transfer-learning"],
+  "predictive-maintenance": ["survival-analysis", "logistic-regression", "regression-metrics"],
   "demand-forecasting": ["regression-metrics", "quantile-regression", "time-series-forecasting"],
   "time-series-forecasting": ["linear-regression", "regression-metrics", "cross-validation"],
   "credit-modeling": ["logistic-regression", "roc-auc", "calibration-metrics"],
@@ -966,6 +968,21 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["industrial-inspection", "one-class-svm"],
+  ["industrial-inspection", "out-of-distribution"],
+  ["industrial-inspection", "cost-sensitive-learning"],
+  ["industrial-inspection", "semantic-segmentation"],
+  ["industrial-inspection", "autoencoders"],
+  ["industrial-inspection", "vision-robustness"],
+  ["industrial-inspection", "edge-ai"],
+  ["predictive-maintenance", "imbalanced-learning"],
+  ["predictive-maintenance", "cost-sensitive-learning"],
+  ["predictive-maintenance", "isolation-forest"],
+  ["predictive-maintenance", "kalman-filter"],
+  ["predictive-maintenance", "concept-drift"],
+  ["predictive-maintenance", "ml-monitoring"],
+  ["predictive-maintenance", "time-series-forecasting"],
+  ["predictive-maintenance", "industrial-inspection"],
   ["demand-forecasting", "cost-sensitive-learning"],
   ["demand-forecasting", "bayesian-decision-theory"],
   ["demand-forecasting", "survival-analysis"],

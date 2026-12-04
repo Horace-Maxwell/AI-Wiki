@@ -1,0 +1,307 @@
+---
+{"topic": "industrial-inspection", "locale": "en", "title": "Industrial visual inspection: finding rare defects from good parts", "description": "Automated visual inspection decides from camera images whether a manufactured part is defective. Learn why defects are rare and varied, how unsupervised anomaly detection learns from good parts only, the MVTec AD benchmark, PatchCore-style patch memory banks, image-level versus pixel-level evaluation (AUROC, PRO), the false-reject versus escape trade-off, and limits such as lighting and new product variants.", "kind": "engineering", "level": "intermediate", "sources": ["bergmann-mvtec-ad-2019-scoped-019", "bergmann-mvtec-ad-ijcv-2021-scoped-019", "roth-patchcore-2022-scoped-019"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Research and writing were done by one writer subagent (facts.md is its research record); there was no Gemini style pass this batch. I ran example.py with the pinned CPython plus numpy 1.26.4 interpreter, with OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1 set in the environment (about 2.7 s wall time), confirmed stdout is byte-identical to example.stdout.txt, confirmed the python and output blocks in both languages are byte-identical to the files, and matched every quoted number to the output. I reviewed the code (texture and defect generation, patch extraction, nearest-neighbour patch scoring, the greedy k-centre coreset against Roth et al. Algorithm 1, the rank-based AUROC, the two thresholds and their costs, the pixel map, the single-threshold PRO, and the lighting and variant shifts) and checked with an unquoted side run that ties in the pixel scores change the pixel AUROC only beyond the third decimal and that the pixel threshold flags 1.0% of normal pixels. I re-derived the display equations and exercises 2 and 3. Sources re-read in full text on 2026-12-04: the CVF open-access PDF of Bergmann et al. CVPR 2019 (abstract, sections 1 to 5 and Table 1; Tables 2 and 3 cell values were not used); the Springer open-access PDF of Bergmann et al. IJCV 2021 (abstract, section 1, section 3, sections 4.1 to 4.3 with Eq. 9, section 5, sections 6.1 to 6.4 and section 7; table cell values and the appendix were not used); and arXiv 2106.08265v2 by Roth et al. (abstract, sections 1 to 5 including Eqs. 5 to 7, Algorithm 1, Tables 1 to 5 from layout text and the limitations paragraph), plus the arXiv abstract page for the CVPR 2022 acceptance comment. I compared zh and en section by section, did the D012 readability pass, checked links against published articles, aliases against src/data/aliases.json and all current pending-019 folders, catalogue IDs, and ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases. Not checked: the PatchCore supplementary material, the CVPR typeset version of PatchCore, and the SPADE, PaDiM, Student-Teacher and CNN Feature Dictionary papers themselves (claims about them are attributed to the papers read).", "reviewRecord": "industrial-inspection"}
+---
+<h2 id="intuition">Learn what good looks like</h2>
+
+Industrial visual inspection uses cameras and a model to decide whether a manufactured part is good or defective, and ideally where the defect is. Because defects are rare and come in many forms, the usual trick is to learn only what good parts look like and flag anything that does not fit. A scratch on a metal nut or a hole in a woven fabric is the typical case.
+
+Think of a baker who has made the same bread rolls for years. She does not need a catalogue of every possible mistake. She knows what a good roll looks like, so a burnt patch or a missing seed stands out at once.
+
+Machines face a data problem that the baker does not. Factories are tuned to make few defective parts, so there are many images of good parts and very few of bad ones. It is also often unclear in advance which kinds of defects will appear. [§1][mvtec19]
+
+This article covers how such detectors work, how the MVTec AD benchmark tests them, and how a score becomes an accept-or-reject decision on a production line. It also shows why a high benchmark score can still mean many good parts thrown away. A synthetic textured surface makes each step concrete.
+
+<h2 id="theory">From normal images to a reject decision</h2>
+
+This section explains the problem setting, the benchmark, a memory-bank method, the evaluation metrics and how to choose a threshold.
+
+### Anomaly detection, not ordinary classification
+
+An ordinary classifier learns from labelled examples of every class. Inspection rarely has that. Defect types are many, each is rare, and new ones appear after the system is installed. The MVTec authors therefore treat inspection as unsupervised anomaly detection: train on defect-free images, then decide at test time whether something unusual is present. [§1][mvtec19]
+
+The IJCV version of the MVTec paper draws a useful line. Novelty detection asks whether a whole image comes from a different distribution, as when one class of a classification dataset is relabelled as "outlier". Anomaly detection asks for subtle deviations in possibly very small regions of an image that is otherwise normal. [§1][ijcv] Inspection is the second, harder kind. The published article on [out-of-distribution detection](/en/wiki/out-of-distribution/) covers the first.
+
+Roth and colleagues call training on good images only the cold-start setting. They note that it is also known as one-class classification. [§1][patchcore] The published article on [one-class SVMs](/en/wiki/one-class-svm/) describes a classical method of this kind.
+
+### The MVTec AD benchmark
+
+MVTec AD, released in 2019, contains 5354 high-resolution images in 15 categories: five textures, such as carpet and wood, and ten objects, such as screws and pills. The 3629 training images show only defect-free parts. The 1725 test images mix good and defective parts. [§3, Table 1][mvtec19]
+
+The test images contain 73 kinds of defects, about five per category, including scratches, dents, contamination, distorted parts and missing parts. The defects were made by hand to look realistic, and 1888 defect regions were outlined pixel by pixel. [§1, §3][mvtec19]
+
+The images were taken with an industrial camera under highly controlled lighting, which was varied on purpose for a few classes. [§3][mvtec19] Some objects are rigid, while others are deformable or vary naturally. Some were photographed roughly aligned, others at random rotations. [§3][ijcv]
+
+Even labelling defects involves choices. The authors labelled pixels on the border of a defect, or in ambiguous areas, as defective where in doubt. For a missing part they marked the place where the part should be. [§3][ijcv]
+
+### A memory bank of normal patches
+
+Many strong methods compare small image patches with patches seen in good images. PatchCore, by Roth and colleagues, is a clear example. It feeds each training image through a network pretrained on ImageNet, a large photo collection, and keeps mid-level features for every small neighbourhood of the image. All these patch features form a memory bank of what normal looks like. [§3.1][patchcore]
+
+At test time, every patch of a new image is matched with its nearest neighbour in the bank. The image is judged anomalous as soon as one patch is far from everything normal. [§1, §3.3][patchcore] Without PatchCore's extra re-weighting step, the score is:
+
+$$s(x)=\max_{p\in\mathcal P(x)}\;\min_{m\in\mathcal M}\lVert p-m\rVert_2$$
+
+In words: for each patch $p$ of test image $x$, find the distance to the closest normal patch $m$ in the bank $\mathcal M$. The image score is the largest of these distances. The same per-patch distances, placed back on the image, form an anomaly map that shows where the defect is. [§3.3][patchcore] The published article on [k-nearest neighbours](/en/wiki/knn/) explains nearest-neighbour search.
+
+The bank can become very large, which slows the search. PatchCore keeps a small subset chosen to cover the bank as evenly as possible, called a coreset:
+
+$$\mathcal M_C^{*}=\arg\min_{\mathcal M_C\subset\mathcal M}\;\max_{m\in\mathcal M}\;\min_{n\in\mathcal M_C}\lVert m-n\rVert_2$$
+
+In words: pick the subset $\mathcal M_C$ so that even the worst-covered bank patch $m$ has a chosen patch $n$ close by. Finding the exact best subset is hard, so PatchCore adds points greedily, each time taking the patch farthest from those already chosen. Random subsampling, by contrast, can miss rare but normal patterns. [§3.2][patchcore]
+
+### Image level and pixel level
+
+A detector can be judged at two levels. At the image level, the question is whether a defective part gets a higher score than a good part. The usual summary is AUROC, the area under the ROC curve. It equals the chance that a randomly chosen defective image scores higher than a randomly chosen good one; see the published article on [ROC AUC](/en/wiki/roc-auc/).
+
+At the pixel level, the question is whether the anomaly map marks the right pixels. Counting pixels treats every pixel as equally important, which favours large defects: finding one big defect can make up for missing many small ones. [§4.1][ijcv] The per-region overlap (PRO) fixes this by scoring each defect region separately:
+
+$$\text{PRO}=\frac{1}{N}\sum_{i}\sum_{k}\frac{\lvert P_i\cap C_{i,k}\rvert}{\lvert C_{i,k}\rvert}$$
+
+In words: for each of the $N$ defect regions $C_{i,k}$ in the test images, take the share of its pixels that the detector flags. Here $P_i$ is the set of flagged pixels in image $i$. Then average over regions. A small defect counts as much as a large one. [§4.2][ijcv]
+
+False alarms matter too. Only 2.7% of MVTec test pixels are defective, so a detector can flag many good pixels while still catching defects. In a factory, high false-positive rates would mean rejecting many good parts. The IJCV paper therefore measures the area under the ROC and PRO curves only up to a false-positive rate of 30% by default. [§4.3, §6.2][ijcv] It shows that this limit can change which method ranks first. [§6.2][ijcv]
+
+### Choosing the threshold
+
+A score is not a decision. The line needs a threshold: parts above it are rejected. The IJCV paper argues for setting this threshold from good parts alone, because a few defect examples rarely cover every defect that may appear. For pixel-level segmentation it tests several rules, such as taking a high quantile of the pixel scores of good validation images. [§5][ijcv]
+
+This turns out to be hard. Rules meant to flag 1% of the pixels in good validation images gave much higher pixel false-positive rates on the test set. The strictest rule sometimes caught no defects at all. [§6.3][ijcv] The 2019 paper already noted that a high ROC AUC does not guarantee a good result at the chosen threshold. [§4.4][mvtec19]
+
+Every threshold trades two errors. A false reject throws away or re-checks a good part. An escape lets a defective part reach the customer. With defect rate $\pi$, a simple expected cost per part is:
+
+$$\text{cost}=C_{\text{fr}}\,(1-\pi)\,\text{FRR}+C_{\text{esc}}\,\pi\,(1-\text{recall})$$
+
+In words: the false-reject rate FRR applies to the good parts, a share $1-\pi$ of the line, at cost $C_{\text{fr}}$ each. The missed share of defects, $1-\text{recall}$, applies to the defective parts at the usually much higher cost $C_{\text{esc}}$. This formula is our own. The published article on [cost-sensitive learning](/en/wiki/cost-sensitive-learning/) treats such trade-offs in general.
+
+<h2 id="implementation">A toy surface with three kinds of defect</h2>
+
+This section builds a synthetic inspection task, scores it with a patch memory bank and compares thresholds. All images, defects and costs are invented.
+
+**The surface.** Each image is a 32 × 32 grayscale "woven" texture made from two crossing waves. Their angle, spacing and phase vary a little at random, and noise is added. A defective image gets one of three defects: a bright scratch, a dark spot or a weave fault, where the pattern fades to a quarter of its strength. We set the defect contrasts in two drafts so that the toy is neither trivial nor hopeless. The first draft gave an AUROC of 0.999, the second 0.852. The random seed was not changed.
+
+**The detector.** We cut every image into 8 × 8 patches every 4 pixels, 49 per image, and use the raw pixel values as features. This is far cruder than PatchCore's pretrained network features. The memory bank holds the 4900 patches of 100 good images. The image score is the largest nearest-neighbour distance of any patch.
+
+**The tests.** The test line has 800 good and 100 defective parts. We compare the full bank with a greedy coreset and a random subset of the same size. Then we set two thresholds and cost them with a false reject worth 1 and an escape worth 50, at a 1% defect rate. Finally we change the lighting and the product.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(19)
+SIZE, P, STRIDE = 32, 8, 4  # image side, patch side, patch stride (pixels)
+yy, xx = np.mgrid[0:SIZE, 0:SIZE]
+
+
+def surface(n, wavelength=6.0, light=0.0):
+    """Synthetic woven texture: two crossing waves with small random jitter."""
+    imgs = np.empty((n, SIZE, SIZE))
+    for i in range(n):
+        th = rng.normal(0, 0.05)
+        lam = wavelength * rng.uniform(0.97, 1.03)
+        a = np.sin(2 * np.pi * (xx * np.cos(th) + yy * np.sin(th)) / lam + rng.uniform(0, 6.3))
+        b = np.sin(2 * np.pi * (yy * np.cos(th) - xx * np.sin(th)) / lam + rng.uniform(0, 6.3))
+        imgs[i] = 0.5 + 0.2 * a * b + rng.normal(0, 0.05, (SIZE, SIZE)) + light
+    return imgs
+
+
+def add_defect(img, kind):
+    """Insert one defect; return the image and its pixel mask."""
+    mask = np.zeros((SIZE, SIZE), bool)
+    cy, cx = rng.integers(6, SIZE - 6, 2)
+    if kind == "scratch":
+        length, ang = rng.integers(5, 13), rng.uniform(0, np.pi)
+        for t in np.linspace(-length / 2, length / 2, 4 * length):
+            mask[int(round(cy + t * np.sin(ang))) % SIZE, int(round(cx + t * np.cos(ang))) % SIZE] = True
+        img = img + 0.25 * mask
+    elif kind == "spot":
+        mask = (yy - cy) ** 2 + (xx - cx) ** 2 <= rng.uniform(1.0, 2.5) ** 2
+        img = img - 0.2 * mask
+    else:  # weave fault: the pattern fades inside a small square
+        h = rng.integers(3, 6)
+        mask[cy - h:cy + h, cx - h:cx + h] = True
+        img = np.where(mask, 0.25 * img + 0.375 + rng.normal(0, 0.05, img.shape), img)  # pattern at a quarter
+    return img, mask
+
+
+def patches(imgs):
+    idx = range(0, SIZE - P + 1, STRIDE)
+    return np.stack([imgs[:, r:r + P, c:c + P].reshape(len(imgs), -1) for r in idx for c in idx], 1)
+
+
+def nn_dist(q, bank):
+    """Distance from each query patch to its nearest patch in the memory bank."""
+    q2, b2 = np.sum(q ** 2, 1), np.sum(bank ** 2, 1)
+    out = np.empty(len(q))
+    for i in range(0, len(q), 4096):
+        d2 = q2[i:i + 4096, None] + b2[None, :] - 2 * q[i:i + 4096] @ bank.T
+        out[i:i + 4096] = np.sqrt(np.maximum(d2.min(1), 0))
+    return out
+
+
+def scores(imgs, bank):
+    pt = patches(imgs)
+    return nn_dist(pt.reshape(-1, P * P), bank).reshape(len(imgs), -1)  # per-patch scores
+
+
+def auroc(neg, pos):
+    r = np.argsort(np.argsort(np.r_[neg, pos])) + 1
+    return (r[len(neg):].sum() - len(pos) * (len(pos) + 1) / 2) / (len(neg) * len(pos))
+
+
+def coreset(x, k):
+    """Greedy k-centre selection: repeatedly add the point farthest from the chosen set."""
+    chosen = [int(rng.integers(len(x)))]
+    dmin = np.sum((x - x[chosen[0]]) ** 2, 1)
+    for _ in range(k - 1):
+        chosen.append(int(np.argmax(dmin)))
+        dmin = np.minimum(dmin, np.sum((x - x[chosen[-1]]) ** 2, 1))
+    return x[chosen]
+
+
+# Training sees only normal parts.
+train = surface(100)
+bank = patches(train).reshape(-1, P * P)
+print("memory bank: %d normal images -> %d patches of %dx%d pixels" % (len(train), len(bank), P, P))
+
+# Test line: 800 normal parts and 100 defective parts of three kinds.
+normal = surface(800)
+kinds = np.array(["scratch", "spot", "weave"])[rng.integers(0, 3, 100)]
+pairs = [add_defect(img, k) for img, k in zip(surface(100), kinds)]
+bad, masks = np.array([p[0] for p in pairs]), np.array([p[1] for p in pairs])
+print("test: %d normal, %d defective (%s)" % (len(normal), len(bad),
+      ", ".join("%d %s" % (np.sum(kinds == k), k) for k in ("scratch", "spot", "weave"))))
+
+s_norm, s_bad = scores(normal, bank), scores(bad, bank)
+img_norm, img_bad = s_norm.max(1), s_bad.max(1)  # image score = worst patch
+print("\nimage-level AUROC (full bank): %.3f" % auroc(img_norm, img_bad))
+for name, sub in (("greedy coreset 10%", coreset(bank, len(bank) // 10)),
+                  ("random 10%", bank[rng.choice(len(bank), len(bank) // 10, replace=False)])):
+    print("image-level AUROC (%s): %.3f" % (name, auroc(scores(normal, sub).max(1), scores(bad, sub).max(1))))
+
+# Threshold 1: chosen with the defects known, to catch 99 of 100 defects.
+t99 = np.sort(img_bad)[1]
+# Threshold 2: chosen from 200 extra normal parts only (99.5% quantile).
+t_norm = np.quantile(scores(surface(200), bank).max(1), 0.995)
+print("\nthresholds and their errors on the test line:")
+for name, t in (("catch 99%% of defects (t = %.3f)" % t99, t99),
+                ("normal-only 99.5%% quantile (t = %.3f)" % t_norm, t_norm)):
+    frr, rec = np.mean(img_norm >= t), np.mean(img_bad >= t)
+    per10k_fr, per10k_esc = 9900 * frr, 100 * (1 - rec)
+    print("  %-40s false-reject rate %.3f, defect recall %.2f" % (name, frr, rec))
+    print("  %-40s per 10,000 parts at 1%% defects: %.0f false rejects, %.0f escapes, cost %.0f"
+          % ("", per10k_fr, per10k_esc, 1 * per10k_fr + 50 * per10k_esc))
+print("  recall by defect kind at the normal-only threshold: "
+      + ", ".join("%s %.2f" % (k, np.mean(img_bad[kinds == k] >= t_norm)) for k in ("scratch", "spot", "weave")))
+
+# Pixel level: each pixel takes the highest score of the patches covering it.
+def pixel_map(ps):
+    out = np.zeros((len(ps), SIZE, SIZE))
+    j = 0
+    for r in range(0, SIZE - P + 1, STRIDE):
+        for c in range(0, SIZE - P + 1, STRIDE):
+            out[:, r:r + P, c:c + P] = np.maximum(out[:, r:r + P, c:c + P], ps[:, j, None, None])
+            j += 1
+    return out
+
+
+m_norm, m_bad = pixel_map(s_norm), pixel_map(s_bad)
+neg_pix = np.r_[m_norm.ravel(), m_bad[~masks]]
+print("\npixel-level AUROC: %.3f (%.1f%% of test pixels are defective)"
+      % (auroc(neg_pix, m_bad[masks]), 100 * masks.sum() / (masks.size + m_norm.size)))
+t_pix = np.quantile(neg_pix, 0.99)  # 1% of normal pixels flagged
+pro = np.mean([np.mean(m[k]) for m, k in zip(m_bad >= t_pix, masks)])
+area = np.mean(masks.sum((1, 2))) / SIZE ** 2
+print("at 1%% pixel false-positive rate: per-region overlap %.2f; mean defect area %.1f%% of the image"
+      % (pro, 100 * area))
+
+# Limits: the same threshold after a lighting change or a new product variant.
+print("\nfalse-reject rate at the normal-only threshold:")
+for name, imgs in (("same product, same lighting", surface(200)),
+                   ("lamp 0.03 brighter", surface(200, light=0.03)),
+                   ("new variant, wavelength 7 px", surface(200, wavelength=7.0))):
+    print("  %-30s %.3f" % (name, np.mean(scores(imgs, bank).max(1) >= t_norm)))
+```
+
+The program prints:
+
+```text
+memory bank: 100 normal images -> 4900 patches of 8x8 pixels
+test: 800 normal, 100 defective (38 scratch, 25 spot, 37 weave)
+
+image-level AUROC (full bank): 0.988
+image-level AUROC (greedy coreset 10%): 0.983
+image-level AUROC (random 10%): 0.966
+
+thresholds and their errors on the test line:
+  catch 99% of defects (t = 0.568)         false-reject rate 0.234, defect recall 0.99
+                                           per 10,000 parts at 1% defects: 2314 false rejects, 1 escapes, cost 2364
+  normal-only 99.5% quantile (t = 0.625)   false-reject rate 0.004, defect recall 0.84
+                                           per 10,000 parts at 1% defects: 37 false rejects, 16 escapes, cost 837
+  recall by defect kind at the normal-only threshold: scratch 1.00, spot 0.80, weave 0.70
+
+pixel-level AUROC: 0.989 (0.3% of test pixels are defective)
+at 1% pixel false-positive rate: per-region overlap 0.72; mean defect area 3.0% of the image
+
+false-reject rate at the normal-only threshold:
+  same product, same lighting    0.005
+  lamp 0.03 brighter             0.215
+  new variant, wavelength 7 px   0.945
+```
+
+**The ranking looks excellent.** The image-level AUROC is 0.988 with the full bank. A greedy coreset with a tenth of the patches keeps 0.983, while a random tenth drops to 0.966, because random sampling misses some normal patterns.
+
+**But the operating point is hard.** To catch 99 of the 100 defects, the threshold must drop to 0.568, and then 23.4% of good parts are rejected. Per 10,000 parts that is 2314 false rejects to stop one escape. A threshold set from 200 extra good parts alone (their 99.5% quantile, 0.625) rejects only 0.4% of good parts, but lets 16% of defects through. With our invented costs, the second threshold is cheaper (837 against 2364); with a much higher escape cost it would not be.
+
+**Subtle defects escape first.** At the normal-only threshold, every scratch is caught, but only 0.80 of spots and 0.70 of weave faults. Reporting recall per defect type, as in [slice evaluation](/en/wiki/slice-evaluation/), shows this; a single average hides it.
+
+**Pixel scores locate defects roughly.** Only 0.3% of test pixels are defective. The pixel-level AUROC is 0.989. At a threshold that flags 1% of good pixels, the detector covers on average 0.72 of each defect region. Each defective image here has one region, so this is the PRO at one threshold. It is a single point on the PRO curve, not the area under that curve that the papers report. Defects cover 3.0% of a defective image on average.
+
+**Small changes break it.** On fresh good parts under the same conditions, 0.5% are rejected. Make the lamp 0.03 brighter and 21.5% are rejected. A new product variant with a slightly wider weave gets 94.5% rejected. Raw pixel patches exaggerate this fragility, but the lesson stands: "normal" means the normal seen in training.
+
+<h2 id="limitations">Where inspection models fall short</h2>
+
+This section lists limits of the methods, the benchmark and our toy.
+
+**Thresholds are the weak point.** In the IJCV study, thresholds set from good images alone transferred poorly from validation to test. The same rule also behaved differently across methods and categories. [§6.3][ijcv] A line must keep checking its false-reject and escape rates after installation.
+
+**Benchmark scores are not line performance.** MVTec defects were made by hand under controlled lighting. [§3][mvtec19] PatchCore's 99.1% image-level AUROC (with the memory bank cut to 25%), with 42 of 1725 test images wrong at an F1-optimal threshold, is a benchmark result with the authors' setup. [Table 1, §4.2][patchcore] A real line has its own parts, cameras and defect mix.
+
+**Lighting and appearance change.** Strong reflections raised anomaly scores on normal parts in the IJCV benchmark, and methods using gray-scale images missed colour defects. [§6.2][ijcv] New lamps, dust on lenses or a new supplier's material can all look like defects.
+
+**New variants need new normal data.** A model of normal knows only the variants it has seen. PatchCore's authors state that its use is limited by how well the pretrained features transfer to the domain. [§5][patchcore] See also the published article on [transfer learning](/en/wiki/transfer-learning/).
+
+**Local methods miss global defects.** Patch-based methods missed a missing transistor leg and a wrongly coloured cable insulation, because they do not use the global context of the object. [§6.2][ijcv]
+
+**Labels are ambiguous.** Defect borders are fuzzy, and missing parts have no pixels to outline. The MVTec authors had to make labelling choices for both. [§3][ijcv] Pixel metrics inherit those choices. The published article on [data labeling](/en/wiki/data-labeling/) covers label quality more broadly.
+
+**When defects are plentiful, supervision helps.** If many labelled defects of known types exist, supervised [object detection](/en/wiki/object-detection/) or [semantic segmentation](/en/wiki/semantic-segmentation/) can target them directly. The 2019 paper notes that threshold estimation might often be easier with a set of known defective images. [§4.4][mvtec19]
+
+**The toy is tiny.** One synthetic texture, three defect types, raw-pixel patches and invented costs only show the shape of the problem.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the training setup, the PRO metric, line costs, a misleading AUROC and a product change.
+
+1. Why do inspection systems often train only on images of good parts?
+   <strong>Answer:</strong> Defects are rare, because processes are tuned to avoid them, and new defect types keep appearing. A model of normal can flag anything that does not fit, including defects never seen before. The MVTec and PatchCore papers both start from this setting.
+2. A test set has two defects: a large one of 1000 pixels, of which 900 are flagged, and a small one of 10 pixels, of which 1 is flagged. Compute the pixel true-positive rate and the PRO.
+   <strong>Answer:</strong> The pixel true-positive rate is $901/1010\approx0.892$. The PRO is $(0.9+0.1)/2=0.5$. PRO shows that the small defect was mostly missed; the pixel rate hides it.
+3. The defect rate is 0.5%, a false reject costs 2 and an escape costs 100. Threshold A has FRR 0.02 and recall 0.99; threshold B has FRR 0.002 and recall 0.90. Which is cheaper per 10,000 parts?
+   <strong>Answer:</strong> There are 9950 good and 50 defective parts. A costs $9950\times0.02\times2=398$ plus $50\times0.01\times100=50$, so 448. B costs $9950\times0.002\times2=39.8$ plus $50\times0.10\times100=500$, so 539.8. A is cheaper here, the opposite of the toy, because escapes are relatively dearer.
+4. A detector has an image-level AUROC of 0.988. Is it ready for the line?
+   <strong>Answer:</strong> Not necessarily. AUROC summarises all thresholds at once. In the toy, the threshold that catches 99% of defects still rejects 23.4% of good parts. Check the false-reject rate and recall at the threshold you will use, recall per defect type (weave faults 0.70) and robustness to lighting (21.5% rejected after a small brightness change).
+5. The factory launches a new product variant next month. What do you change?
+   <strong>Answer:</strong> Collect images of good parts of the new variant and rebuild the memory bank; in the toy the old bank rejected 94.5% of the new variant's good parts. Re-estimate the threshold on new good validation images. Check whether the features transfer, as PatchCore's authors caution. After launch, monitor the false-reject rate and keep human review for rejected parts.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces how the field reached memory-bank methods and suggests what to read next.
+
+Before MVTec AD, public datasets for locating anomalies were few and covered only textured surfaces. The MVTec authors released their dataset in 2019 to give unsupervised anomaly detection a broad, realistic benchmark with pixel-precise labels. [§1, §2.1][mvtec19] Their first benchmark found no method that worked well across all categories. [§4.4][mvtec19]
+
+The 2021 IJCV extension added a careful study of metrics and thresholds. It found that methods built on features from pretrained networks beat generative models, such as autoencoders and GANs, trained from scratch on the good images. [§6.2, §7][ijcv] PatchCore, accepted to CVPR 2022, pushed this line further with patch-level memory banks and coresets. [§1][patchcore]
+
+Next steps: [k-nearest neighbours](/en/wiki/knn/) and [isolation forests](/en/wiki/isolation-forest/) show other ways to score outliers. [Autoencoders](/en/wiki/autoencoders/) cover the reconstruction approach, and [ResNet](/en/wiki/resnet/) and [convolution](/en/wiki/convolution/) the feature networks. [PR AUC](/en/wiki/pr-auc/) and [imbalanced learning](/en/wiki/imbalanced-learning/) deal with rare positives. [Vision robustness](/en/wiki/vision-robustness/) covers lighting and appearance shifts, and [edge AI](/en/wiki/edge-ai/) and [ML monitoring](/en/wiki/ml-monitoring/) cover running and watching a detector on the line. See also `predictive-maintenance`.
+
+[mvtec19]: https://openaccess.thecvf.com/content_CVPR_2019/papers/Bergmann_MVTec_AD_--_A_Comprehensive_Real-World_Dataset_for_Unsupervised_Anomaly_CVPR_2019_paper.pdf
+[ijcv]: https://link.springer.com/content/pdf/10.1007/s11263-020-01400-4.pdf
+[patchcore]: https://arxiv.org/pdf/2106.08265v2
