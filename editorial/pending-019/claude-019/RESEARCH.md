@@ -58,3 +58,7 @@ Fetch sources only by ordinary means. Never spoof a browser user-agent, rotate h
 - A claim that rests on a run whose output the example does not print (a power simulation you ran on the side, a seed sweep) is dropped by the checker. Print it or leave it out.
 - Source rows in src/data/sources.ts come in two formats (one-line double-quoted, and an older multi-line single-quoted one). Search for an ID in both before creating a new row.
 - Topics in this batch touch people's credit, health, jobs and legal rights. Describe what the cited sources found and what is contested; do not give advice to individuals, and keep claims about specific companies or products to what a source you read states.
+
+## Scratch files
+
+Keep temporary files in your own subfolder of the session scratchpad, named after your topics (for example `scratchpad/019-<topic1>-<topic2>/`). Other agents run at the same time and share the scratchpad root, so a file there can be overwritten.

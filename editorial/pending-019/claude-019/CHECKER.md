@@ -63,3 +63,7 @@ Before passing a topic, check that `data.json` aliases are unique ignoring case 
 - Unpublished siblings should appear as neutral inline code ("See also `x`."), not "a later article will cover `x`"; reword if needed.
 - Fetch sources only by ordinary means: never spoof a browser user-agent or work around bot checks, paywalls or refusals.
 - Sensitive domains (credit, health, employment, law, public services): no advice to individuals; claims about named companies or products only as a read source states them; contested findings presented as contested.
+
+## Scratch files
+
+Keep temporary files in your own subfolder of the session scratchpad, named after your topics (for example `scratchpad/019-<topic1>-<topic2>/`). Other agents run at the same time and share the scratchpad root, so a file there can be overwritten.
