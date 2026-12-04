@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "heterogeneous-treatment-effects": ["potential-outcomes", "randomized-experiments", "causal-inference", "multiple-testing", "decision-trees"],
+  "doubly-robust-estimation": ["inverse-probability-weighting", "propensity-scores", "backdoor-adjustment", "causal-inference"],
   "inverse-probability-weighting": ["propensity-scores", "backdoor-adjustment", "confounding", "importance-sampling"],
   "propensity-scores": ["confounding", "backdoor-adjustment", "logistic-regression", "causal-inference"],
   "randomized-experiments": ["potential-outcomes", "hypothesis-testing", "permutation-tests"],
@@ -866,6 +868,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["heterogeneous-treatment-effects", "random-forests"],
+  ["heterogeneous-treatment-effects", "overfitting"],
+  ["heterogeneous-treatment-effects", "propensity-scores"],
+  ["heterogeneous-treatment-effects", "cross-validation"],
+  ["doubly-robust-estimation", "off-policy-evaluation"],
+  ["doubly-robust-estimation", "heterogeneous-treatment-effects"],
+  ["doubly-robust-estimation", "cross-validation"],
+  ["doubly-robust-estimation", "linear-regression"],
   ["inverse-probability-weighting", "doubly-robust-estimation"],
   ["inverse-probability-weighting", "potential-outcomes"],
   ["inverse-probability-weighting", "sampling-bias"],
