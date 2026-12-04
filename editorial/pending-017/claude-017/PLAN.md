@@ -9,4 +9,7 @@
 | E distributed training (8) | distributed-training, data-parallelism, tensor-parallelism, pipeline-parallelism, zero-optimization, fsdp, all-reduce, checkpoint-recovery |
 | F hardware and serving (8) | gpu-memory, memory-bandwidth, gpu-kernels, model-compilation, operator-fusion, model-serving, batch-inference, dynamic-batching |
 
-Pipeline per pair: research+write subagent → Gemini style pass (when the app is free) → independent checker → integrate → full checks → commit. At most three subagents at once. The batch stays on branch `batch-017` until all 50 pass, then fast-forwards into main and is pushed (user instruction 2026-12-03: finish everything without asking).
+Pipeline per pair: research+write subagent → independent checker (who also does the D012 readability pass) → integrate → full checks → commit. At most three subagents at once. The batch stays on branch `batch-017` until all 50 pass, then fast-forwards into main and is pushed (user instruction 2026-12-03: finish everything without asking).
+
+## Gemini style pass dropped for this batch (2026-12-03)
+In batch 016 the Gemini app's opening-section edits were small, and checkers had to revert about one in six for dropping hedges or changing meaning. Each pass also means retyping the whole opening into the app by hand. From batch 017 the independent checker does the readability pass (D012) on the opening sections in both languages itself, and no Gemini edits are applied.
