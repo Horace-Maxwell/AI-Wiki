@@ -1,0 +1,340 @@
+---
+{"topic": "remote-sensing", "locale": "zh", "title": "遥感 AI：从卫星和航空图像中学习", "description": "卫星与航空图像上的机器学习：光谱波段、空间分辨率和重访周期是什么意思，土地覆盖分类器和 EuroSAT 等基准如何运作，为什么相邻像元彼此相似时随机像元划分会高估精度，以及云、标注稀缺、自监督预训练和变化检测如何影响实际系统。", "kind": "engineering", "level": "intermediate", "sources": ["helber-eurosat-2019-scoped-019", "ploton-spatial-validation-2020-scoped-019", "cong-satmae-2022-scoped-019", "nasa-measuring-vegetation-2000-scoped-019", "you-deep-gp-crop-yield-2017-scoped-019"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author); this is not a human or expert review. Ran example.py with the pinned CPython and numpy 1.26.4 interpreter (BLAS threads pinned to 1 in the environment): stdout is byte-identical to example.stdout.txt, the python blocks in en.mdx and zh.mdx are byte-identical to example.py, and every number quoted in the implementation section, exercises and quiz appears in the output. Reviewed the code: random-pixel folds and 18 x 18 spatial-block folds (whole blocks assigned to folds) are correct, kNN standardises with training statistics only, NDVI is computed from the red and NIR bands, the cloud mask, two-date composite and the precision and recall of both change detectors are computed as described. Re-derived the semivariogram, NDVI and false-change expressions and the hand calculations (NDVI 0.71; precision about 0.22). Re-read in full text: Helber et al. EuroSAT arXiv v2 (all sections, Tables I-IV, Sec. V.A); Cong et al. SatMAE arXiv v3 (Secs. 1-6, Tables 1-9 in layout and plain text, the EuroSAT and BigEarthNet appendix paragraphs A.8-A.9 and reference list entries 35, 63 and 64); Ploton et al. 2020 Europe PMC full text (introduction, results, discussion, methods, Table 1); the NASA Earth Observatory NDVI and EVI page (30 Aug 2000, Weier and Herring); You et al. AAAI-17 author PDF. Compared en and zh section by section. Ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases, checked links point to published articles, aliases are unique against src/data/aliases.json and the other pending-019 folders, and the three source rows shared with agriculture-ai are byte-identical. Not checked: Ploton supplementary figures, the SeCo and Neumann et al. split definitions themselves, and any ESA Sentinel-2 documentation (Sentinel-2 facts are as stated in the EuroSAT paper).", "reviewRecord": "remote-sensing"}
+---
+<h2 id="intuition">不是照片的地球图像</h2>
+
+遥感是指从远处测量地球，通常借助卫星或飞机。机器学习把这些测量变成地图：森林、农田、河流和建筑在哪里，又怎样变化。这些图像看起来像照片，但它们记录人眼看不见的光，源源不断地到来，而且相邻像元几乎总是彼此相像。
+
+最后这一点有实际的杀伤力。如果用随机挑选的像元来测试制图模型，每个测试像元旁边都有一个训练像元。模型只要照抄邻居，就能显得很准。在一项森林研究中，一个看似能解释一半变异的模型，在远离训练数据的地方几乎什么也解释不了。[Results][ploton]
+
+有些数据是免费的。例如，欧洲的 Sentinel-2 卫星大约每五天拍一遍几乎全部陆地，有13个光谱波段。稀缺的是标签：得有人说清每块地面到底是什么。[§III, §III.B][helber]
+
+本文先讲传感器、标准的土地覆盖任务及其基准，再讲评估陷阱。然后介绍云、标注稀缺与自监督预训练，以及变化检测。一个小模拟用数字展示这个陷阱和云的问题。
+
+<h2 id="theory">从光到土地覆盖图</h2>
+
+本节先讲卫星测量什么，以及土地覆盖分类器如何做基准测试。接着讲空间自相关、云、预训练和变化检测。
+
+### 波段、分辨率与重访周期
+
+数码相机记录三个颜色通道：红、绿、蓝。多光谱传感器记录更多通道，称为波段，每个波段是一段波长范围。有些波段在可见光之外，例如近红外（NIR）和短波红外（SWIR）。
+
+Sentinel-2 展示了其中的取舍。两颗相同的卫星分别于2015年6月和2017年3月发射，搭载一台有13个波段的仪器。两星合起来，大约每五天重访一次地球上几乎所有陆地。[§III][helber]
+
+空间分辨率是一个像元对应的地面大小，不同波段各不相同：
+
+| 波段 | 用途 | 像元大小 |
+|---|---|---|
+| B02 蓝、B03 绿、B04 红、B08 近红外 | 陆地监测 | 10 米 |
+| B05–B07、B8A 红边；B11、B12 短波红外 | 陆地监测 | 20 米 |
+| B01 气溶胶、B09 水汽、B10 卷云 | 大气校正 | 60 米 |
+
+[Table I][helber] 60米的波段主要用于大气校正，其余波段用于观测陆地。[§III][helber] 这个卫星星座每天产生约1.6 TB 压缩图像。[§III.B][helber]
+
+波段之所以重要，是因为不同地表反射光的方式不同。健康的叶子吸收大部分可见光，并反射大量近红外光。[NDVI][nasa] 归一化植被指数（NDVI）把这一点浓缩成一个数：
+
+$$\mathrm{NDVI}=\frac{\mathrm{NIR}-\mathrm{Red}}{\mathrm{NIR}+\mathrm{Red}}$$
+
+意思是：近红外反射率减去红光反射率，再除以两者之和。取值从 −1 到 +1。岩石、沙地或积雪约为0.1或更低，灌丛和草地为0.2–0.3，温带和热带雨林为0.6–0.8。[NDVI][nasa]（NASA 的页面把可见光波段写作 VIS；通常用的是红光。）
+
+卫星图像在其他方面也不同于日常照片。它们有很多波段，并带有位置和时间戳。不同数据源的分辨率差别很大。[§1][satmae] 它们还是从上方拍摄的。You 等人认为 ImageNet 预训练不适合他们的作物产量图像，理由是这些图像是多光谱的，而且是俯视视角。[From Raw Images to Histograms][you]
+
+### 土地覆盖分类及其基准
+
+土地利用与土地覆盖分类，标注的是地面上有什么（森林、水体），或土地怎么用（居住、工业）。[§I][helber] 常见做法是把图像切成小图块，每块给一个标签。这是用在卫星图块上的[图像分类](/zh/wiki/image-classification/)；如果给每个像元都打标签，就是[语义分割](/zh/wiki/semantic-segmentation/)。
+
+早期的基准都很小。UC Merced 有21个类别，每类100张航空照片，分辨率约30厘米。AID 有30个类别，每类200–400张图像。SAT-6 有6个类别，图块为28 × 28，分辨率1米。[§II.A][helber]
+
+EuroSAT 由 Helber 等人发布，用免费的 Sentinel-2 数据构建。它有27,000个带标签、带地理坐标的64 × 64图块，分10类，包含全部13个波段。图块来自欧洲34个国家的城市。[§III][helber] 类别包括一年生作物、多年生作物、牧场、森林、河流、公路，以及居住和工业建筑。[§III.B][helber]
+
+作者挑选了云少的景，逐块人工检查，并剔除了标错的图块和满是冰雪的图块。他们没有做大气校正，所以有些图块带有偏色。[§III.A, §III.B][helber]
+
+他们的基准把每一类随机划分，80%训练，20%测试。ResNet-50 先在 ImageNet 上预训练，在 RGB 波段上达到98.57%的准确率。GoogLeNet 为98.18%。[§IV.A, Table III][helber] 不做预训练时结果约低2%，视觉词袋基线为70.05%。[Table II][helber]（见 [ResNet](/zh/wiki/resnet/) 和[迁移学习](/zh/wiki/transfer-learning/)。）
+
+最常见的混淆发生在几个农业类别之间，以及公路与河流之间。[§IV.A][helber] 在波段组合中，RGB 为98.57%，彩色红外为98.30%，短波红外为97.05%。作者指出，ImageNet 网络此前只见过 RGB 图像。[Table IV][helber]
+
+这样的随机划分，可能把同一城市、同一景的图块分到训练和测试两边。所以它主要衡量的是训练数据附近的准确率。它衡量不了分类器换到一个新国家时的表现。这是我们对该协议的解读，并非论文的说法；它引出下一个话题。
+
+### 空间自相关：随机像元划分为何显得好看
+
+空间自相关是指离得近的东西往往相像。一个森林像元周围通常也是森林。半变异函数衡量这种相似性随距离衰减得多快：
+
+$$\gamma(h)=\frac{1}{2}\,\mathbb{E}\big[(z(s)-z(s+h))^2\big]$$
+
+意思是：取相距 $h$ 的成对位置，把它们的值 $z$ 之差平方后取平均，$\gamma(h)$ 是这个平均的一半。距离短时取值小，说明邻居彼此相似。$\gamma$ 趋于平稳的距离，就是自相关的范围。
+
+Ploton 等人展示了这对验证的影响。他们用[随机森林](/zh/wiki/random-forests/)在中非预测1公里像元上的森林生物量。输入是9个 MODIS 卫星变量和27个环境变量。[Results][ploton] 生物量的自相关范围约达120公里。[Introduction][ploton]
+
+随机10折[交叉验证](/zh/wiki/cross-validation/)得到的 R² 为0.53，误差为每公顷56.5吨。空间44折交叉验证留出的是直径不超过150公里的簇，R² 为0.14，误差为每公顷77.5吨。总是预测训练均值的零模型，误差为每公顷82吨。[Results][ploton]
+
+一项带缓冲区的检验让规律更清楚。它在每个测试像元周围移除半径逐渐增大的训练数据。没有缓冲区时 R² 约为0.50，缓冲约50公里时约为0.15，超过100公里后几乎为零。[Results][ploton]
+
+还有两个结果很能说明问题。只用像元坐标的随机森林，表现与用卫星和环境数据的模型差不多。而且这些预测变量能把一个像元定位到约25公里以内，所以模型认出的是“在哪儿”，而不是“有什么”。[Results][ploton]
+
+常用的诊断方法没有发现问题。随机交叉验证之后，残差看不出空间规律。[Results][ploton] 作者认为，相邻的观测是伪重复，而不是独立的新样本。他们还重新分析了一张已发表的全球地图：它在随机10折下的 R² 为0.86，只用坐标的模型几乎追平（0.8）。[Discussion][ploton]
+
+他们的结论是：随机划分并不能证明制图模型在新地点或未来条件下有效，空间显式的验证应当成为常规。[Discussion][ploton] 实践中，这意味着使用比自相关范围更大的空间分块或留出区域。这是一种[数据泄漏](/zh/wiki/data-leakage/)，也是[分布外评测](/zh/wiki/out-of-distribution/)的一个实例。
+
+### 云
+
+光学传感器看到的是反射的太阳光，所以云和气溶胶可能完全挡住视线。因此，单日数据做成的地图往往斑驳不全。[Frequency of Coverage][nasa]
+
+标准的补救办法是合成：把许多天的数据合在一起，保留晴空观测，例如合成8天、16天或30天。[Introduction][nasa] 代价是细节和时效。NASA 举了1999年9月婆罗洲的例子。在10天平均图上，浓云让一些地方看起来几乎没有植被。30天平均图则显示全岛森林茂密。[Frequency of Coverage][nasa]
+
+云也会让数据集产生偏差。EuroSAT 借助 ESA 为每幅图像提供的云量值，挑选了云少的景。[§III.A][helber] Ploton 等人把云污染列为大尺度生物量地图互相矛盾的可能原因之一。[Introduction][ploton] 在他们的参照像元上，年均云覆盖频率平均约为78%（范围约62%–98%）。[Table 1][ploton]
+
+### 标注稀缺与自监督预训练
+
+卫星送来的图像远多于人能标注的数量。标注卫星数据需要专门技能，成本也高于标注日常照片。对贫困或作物产量这类结果，靠调查收集标签可能做不到，或者贵得难以承受。[§1][satmae]
+
+自监督学习在无标签数据上训练，任务从数据本身构造出来。[掩码自编码器](/zh/wiki/masked-autoencoders/)遮住图像中很大一部分图块，学习把它们重建出来。训练好的编码器再在少量带标签数据上微调。[§3][satmae]
+
+Cong 等人的 SatMAE 把这一方法改造到卫星数据上。对于图像时间序列，它加入每幅图像的年、月、小时编码，并在不同日期间独立地遮挡图块。卫星序列在时间上间隔不规则，不像视频帧那样均匀。[§4.1][satmae]
+
+对于多光谱图像，SatMAE 把波长和分辨率相近的波段分成组。对 Sentinel-2，分组是 RGB 加近红外、红边、短波红外，并舍弃三个60米波段。每组有各自的图块嵌入和一个组编码。[§4.2, §5.4][satmae] 编码器是[视觉 Transformer](/zh/wiki/vision-transformers/)。
+
+在 EuroSAT 上，从头训练的 ResNet-18 得分63.21%。用 ImageNet 初始化的 ResNet-18 为86.44%。较早的自监督方法得分89.51%（GASSL）和93.14%（SeCo）。SatMAE 用多光谱输入得分98.94%，用波段分组和独立掩码时为98.98%。只用 RGB 时为95.74%。[Table 8][satmae] 这些实验沿用了 SeCo 和 Neumann 等人使用的训练与验证划分，而不是 EuroSAT 原来的80/20划分。[§5.5][satmae] 按我们的理解，它们因此不能直接与前面的98.57%比较。
+
+收益并非处处都有。在 BigEarthNet 上，用10%的训练集，SatMAE 的平均精度均值为82.13。SeCo 用更多图像预训练，得分82.62。[Table 9][satmae]（另见[对比学习](/zh/wiki/contrastive-learning/)和[半监督学习](/zh/wiki/semi-supervised-learning/)。）
+
+### 变化检测
+
+变化检测问的是两个日期之间什么变了：一片森林被砍，一个街区建成。一种简单方法是把两幅图像都分类，标出类别不同的像元。Helber 等人用 EuroSAT 分类器在64 × 64区域上演示了这种方法。例子包括上海附近被拆除的建筑，以及玻利维亚比亚蒙特斯附近的森林砍伐。[§V.A][helber]
+
+它的弱点是误差会叠加。假设两幅图正确的概率分别是 $a_1$ 和 $a_2$，误差相互独立，而某个像元其实没变。只要任一幅图出错，这个像元就可能被标记。我们的简化公式是：
+
+$$P(\text{false change})=1-a_1a_2$$
+
+意思是：未变像元被误报的概率，等于一减去两幅图都正确的概率。严格说这是上界，因为两幅图可能犯同样的错。两幅准确率90%的图，误报率最高可达19%，足以淹没只涉及百分之几像元的真实变化。直接比较一个物理量（例如 NDVI 的下降），就不会把两套分类误差叠在一起。下面的模拟两种方法都试了。卫星图上的变化，不同于[概念漂移](/zh/wiki/concept-drift/)，后者指模型看到的数据随时间偏移。
+
+<h2 id="implementation">一个合成场景：邻居、云与变化</h2>
+
+本节用 numpy 构建一个完全合成的72 × 72像元场景。反射率、地类形状和噪声水平都是虚构的，只用来展示规律，不模仿任何真实传感器。
+
+<strong>场景。</strong>四种土地覆盖类别（水体、农田、森林、建成区）呈团块状分布。每个像元有五个波段：蓝、绿、红、近红外和短波红外。像元值等于该类的典型反射率，加上每个波段一个平滑的“场地”场，再加像元噪声。场地场代表土壤湿度、薄霾或光照。
+
+<strong>分类器。</strong>一个 [k 近邻](/zh/wiki/knn/)分类器（k = 5）按最相似的五个训练像元多数投票来标注像元。它在三组特征上运行：五个波段、波段加像元坐标、只用坐标。
+
+<strong>两种验证方案。</strong>随机5折交叉验证把像元随机分到各折。空间分块交叉验证把场景切成18 × 18像元的块，整块分到各折。
+
+<strong>云。</strong>之后的两个日期有团块状的云，把像元值向亮灰色混合。一个简单的掩膜标出蓝波段超过0.12的像元。合成影像用日期2的数据填补日期1被掩膜的像元。
+
+<strong>变化。</strong>场景四分之一范围内的一片森林被清理成裸土。比较两种检测方法。一种对比两幅分类图。另一种在原先 NDVI 高于0.4的地方，标出 NDVI 下降超过0.3的像元。
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(2019)
+N = 72  # image is N x N pixels; every number below is synthetic
+
+
+def smooth_field(scale):
+    # Gaussian-smoothed white noise on a periodic grid, rescaled to sd 1
+    f = np.fft.fftfreq(N)
+    kernel = np.exp(-2 * (np.pi * scale) ** 2 * (f[:, None] ** 2 + f[None, :] ** 2))
+    z = np.real(np.fft.ifft2(np.fft.fft2(rng.normal(size=(N, N))) * kernel))
+    return (z - z.mean()) / z.std()
+
+
+# land cover: water, cropland, forest, built-up, as blobs
+names = ["water", "cropland", "forest", "built-up"]
+cover = np.argmax(np.stack([smooth_field(4) + b for b in (-0.6, 0.3, 0.2, -0.2)]), axis=0)
+# band order: blue, green, red, NIR, SWIR (reflectance, invented values)
+means = np.array([[0.06, 0.05, 0.03, 0.02, 0.01],
+                  [0.05, 0.08, 0.06, 0.32, 0.20],
+                  [0.03, 0.05, 0.03, 0.29, 0.13],
+                  [0.10, 0.11, 0.12, 0.20, 0.22]])
+site = np.stack([0.04 * smooth_field(8) for _ in range(5)], axis=-1)
+
+
+def scene():
+    return np.clip(means[cover] + site + rng.normal(0, 0.015, (N, N, 5)), 0.005, None)
+
+
+img = scene()
+print("class shares:", ", ".join(f"{n} {np.mean(cover == k):.2f}" for k, n in enumerate(names)))
+
+red, nir = img[..., 2], img[..., 3]
+ndvi = (nir - red) / (nir + red)
+print("mean NDVI:", ", ".join(f"{n} {ndvi[cover == k].mean():.2f}" for k, n in enumerate(names)))
+veg_true = (cover == 1) | (cover == 2)
+print(f"NDVI > 0.4 as 'vegetation': accuracy {np.mean((ndvi > 0.4) == veg_true):.3f}")
+
+yy, xx = np.mgrid[0:N, 0:N]
+labels = cover.ravel()
+spec = img.reshape(-1, 5)
+coords = np.c_[yy.ravel(), xx.ravel()].astype(float)
+
+
+def knn_predict(Xtr, ytr, Xte, k=5):
+    mu, sd = Xtr.mean(0), Xtr.std(0)
+    a, b = (Xtr - mu) / sd, (Xte - mu) / sd
+    d = (b ** 2).sum(1)[:, None] + (a ** 2).sum(1)[None, :] - 2 * b @ a.T
+    idx = np.argpartition(d, k, axis=1)[:, :k]
+    votes = np.zeros((len(Xte), 4))
+    for j in range(k):
+        votes[np.arange(len(Xte)), ytr[idx[:, j]]] += 1
+    return votes.argmax(1)
+
+
+def cv_accuracy(X, folds):
+    pred = np.empty_like(labels)
+    for f in range(5):
+        te = folds == f
+        pred[te] = knn_predict(X[~te], labels[~te], X[te])
+    return np.mean(pred == labels)
+
+
+random_folds = rng.permutation(N * N) % 5
+B = 18
+block_id = (yy // B * (N // B) + xx // B).ravel()
+block_folds = rng.permutation(np.arange(block_id.max() + 1) % 5)[block_id]
+print("\nper-pixel kNN (k=5), 5-fold cross-validated accuracy")
+for name, X in [("spectral bands", spec), ("bands + pixel x, y", np.c_[spec, coords]),
+                ("pixel x, y only", coords)]:
+    print(f"{name:20s} random pixels {cv_accuracy(X, random_folds):.3f}"
+          f"   {B}x{B} spatial blocks {cv_accuracy(X, block_folds):.3f}")
+
+# clouds: train on the clear scene, apply to two cloudy dates
+train = rng.random(N * N) < 0.5
+
+
+def cloudy(alpha):
+    clear = scene()
+    return (1 - alpha[..., None]) * clear + alpha[..., None] * 0.45
+
+
+def alpha_field():
+    return np.clip(smooth_field(6) - 0.6, 0, 1)
+
+
+alpha1, alpha2 = alpha_field(), alpha_field()
+date1, date2 = cloudy(alpha1), cloudy(alpha2)
+print(f"\ncloud-affected pixels (alpha > 0.05): date 1 {np.mean(alpha1 > 0.05):.2f},"
+      f" date 2 {np.mean(alpha2 > 0.05):.2f}")
+mask1 = date1[..., 0] > 0.12
+pred1 = knn_predict(spec[train], labels[train], date1.reshape(-1, 5)).reshape(N, N)
+ok = pred1 == cover
+print(f"date 1, no mask: accuracy {ok.mean():.3f}; under cloud {ok[alpha1 > 0.05].mean():.3f}")
+print(f"blue > 0.12 mask flags {mask1.mean():.2f} of pixels;"
+      f" accuracy on unflagged {ok[~mask1].mean():.3f}")
+print(f"cloud-affected pixels the mask misses: {np.mean(~mask1[alpha1 > 0.05]):.2f}")
+mask2 = date2[..., 0] > 0.12
+composite = np.where(mask1[..., None], date2, date1)
+both = mask1 & mask2
+predc = knn_predict(spec[train], labels[train], composite.reshape(-1, 5)).reshape(N, N)
+print(f"two-date composite: still flagged {both.mean():.2f};"
+      f" accuracy on usable pixels {(predc == cover)[~both].mean():.3f}")
+
+# change detection: clear one forest block, compare two clear dates
+after = cover.copy()
+cut = (cover == 2) & (yy >= 36) & (xx < 36)
+after[cut] = 4
+bare = np.array([0.12, 0.14, 0.17, 0.24, 0.30])
+img_a = scene()
+img_b = means[np.minimum(after, 3)] + site + rng.normal(0, 0.015, (N, N, 5))
+img_b[cut] = bare + site[cut] + rng.normal(0, 0.015, (cut.sum(), 5))
+img_b = np.clip(img_b, 0.005, None)
+map_a = knn_predict(spec[train], labels[train], img_a.reshape(-1, 5)).reshape(N, N)
+map_b = knn_predict(spec[train], labels[train], img_b.reshape(-1, 5)).reshape(N, N)
+flag_maps = map_a != map_b
+
+
+def nd(im):
+    return (im[..., 3] - im[..., 2]) / (im[..., 3] + im[..., 2])
+
+
+flag_ndvi = (nd(img_a) > 0.4) & (nd(img_b) - nd(img_a) < -0.3)
+print(f"\ntrue change: {cut.mean():.3f} of pixels (forest cleared)")
+for name, flag in [("compare two class maps", flag_maps), ("NDVI drop > 0.3", flag_ndvi)]:
+    print(f"{name:22s} flags {flag.mean():.3f}; precision {cut[flag].mean():.2f};"
+          f" recall {flag[cut].mean():.2f}")
+```
+
+输出（随机种子2019，运行前选定）：
+
+```text
+class shares: water 0.10, cropland 0.38, forest 0.34, built-up 0.18
+mean NDVI: water -0.38, cropland 0.66, forest 0.81, built-up 0.23
+NDVI > 0.4 as 'vegetation': accuracy 0.914
+
+per-pixel kNN (k=5), 5-fold cross-validated accuracy
+spectral bands       random pixels 0.954   18x18 spatial blocks 0.853
+bands + pixel x, y   random pixels 0.993   18x18 spatial blocks 0.892
+pixel x, y only      random pixels 0.941   18x18 spatial blocks 0.606
+
+cloud-affected pixels (alpha > 0.05): date 1 0.27, date 2 0.29
+date 1, no mask: accuracy 0.781; under cloud 0.313
+blue > 0.12 mask flags 0.29 of pixels; accuracy on unflagged 0.932
+cloud-affected pixels the mask misses: 0.13
+two-date composite: still flagged 0.10; accuracy on usable pixels 0.927
+
+true change: 0.067 of pixels (forest cleared)
+compare two class maps flags 0.131; precision 0.52; recall 1.00
+NDVI drop > 0.3        flags 0.051; precision 0.92; recall 0.70
+```
+
+<strong>NDVI 能把植被和其他地物分开。</strong>水体的平均 NDVI 为 −0.38，建成区0.23，农田0.66，森林0.81。在0.4处设一个阈值，就能对0.914的像元正确判断是否为植被，完全不需要训练。
+
+<strong>随机划分让每个模型都显得更好。</strong>只用五个波段时，随机像元下准确率为0.954，空间分块下为0.853。加上坐标后，随机得分升到0.993，分块得分只升到0.892。平滑的场地场让相邻像元共享一种光谱“指纹”，所以即使只用波段的模型，也在部分地认地方。
+
+<strong>只用坐标暴露了陷阱。</strong>坐标完全说明不了地面上有什么。可在随机像元验证下，它们得分0.941，因为地类成团分布，每个测试像元都有带标签的邻居。在空间分块下，它们跌到0.606。这是 Ploton 等人“只用坐标”结果的玩具版。
+
+<strong>不加掩膜，云会毁掉地图。</strong>日期1约有0.27的像元受云影响。不加掩膜时，总体准确率降到0.781；在云下降到0.313，那里的像元变成亮灰色，失去了光谱特征。蓝波段掩膜标出0.29的像元，其余像元的准确率为0.932。但掩膜漏掉了0.13的受云像元。按构造，这些是云的混合太弱、没能把蓝波段抬过0.12的像元，例如薄云边缘。
+
+<strong>第二个日期补回了大部分差距。</strong>用日期2填补被掩膜的像元后，只剩0.10的像元在两个日期都被标出。可用像元上的准确率保持在0.927。合成用时效换来覆盖度，正如 NASA 的页面所述。
+
+<strong>对比分类图会多报变化。</strong>真实变化占0.067的像元。对比两幅分类图标出了0.131，召回率1.00，但精确率只有0.52：约一半的标记是未变像元上的分类错误。NDVI 下降规则标出0.051，精确率0.92，但在这次运行中召回率为0.70。两种规则都不是完整的变化检测器；它们说明了每个日期上的误差为何要紧。
+
+<h2 id="limitations">卫星模型在哪里误导人</h2>
+
+本节列出遥感模型和这个模拟的主要局限。
+
+<strong>随机划分会高估。</strong>EuroSAT 的基准把每一类按80/20随机划分。[§IV.A][helber] 按我们的理解，这种划分主要衡量训练数据附近的准确率。Ploton 等人表明，随机验证可能掩盖远离样本处几乎为零的预测能力。[Results][ploton] 只要地图要覆盖新的地面，就应报告空间分块或区域留出的结果。
+
+<strong>分块要大小合适。</strong>小于自相关范围的分块仍会泄漏。Ploton 等人的150公里簇，还不足以让每个测试像元都移出自相关范围。[Results][ploton] 反过来，在测试点周围移除过大的区域，会迫使模型外推到从没见过的条件；Ploton 等人在带缓冲区的检验中加了防范措施。[Methods][ploton]
+
+<strong>云、霾和季节。</strong>光学图像会因云而丢失像元，合成又会丢失细节。[Frequency of Coverage][nasa] 未校正的大气效应会留下偏色。[§III.B][helber] 用无云夏季景训练的模型，可能在有霾的冬季景上失灵；见[领域适应](/zh/wiki/domain-adaptation/)。
+
+<strong>指数会饱和。</strong>NDVI 在茂密植被上会饱和；NASA 的页面说，增强植被指数没那么容易饱和。[EVI][nasa] Ploton 等人把部分结果归因于被动光学数据的已知饱和现象：生物量超过约每公顷100吨后，信号就不再增加。[Discussion][ploton]
+
+<strong>标签稀缺且分布不均。</strong>标注需要专家和实地调查。[§1][satmae] 基准对某些地区的覆盖远好于其他地区；EuroSAT 取材于欧洲城市。[§III][helber] 见[数据标注与质量](/zh/wiki/data-labeling/)。
+
+<strong>预训练不是万能药。</strong>SatMAE 在标签很少时帮助最大。但在 BigEarthNet 上，它与一个用更多数据预训练的早期方法大致持平，而非胜出。[Table 9][satmae] 结果还取决于论文采用哪种划分。[§5.5][satmae]
+
+<strong>变化检测会叠加误差。</strong>对比两幅图，会把任一日期上的每个错误都标出来。季节差异和云也可能看起来像变化。
+
+<strong>这个模拟只是玩具。</strong>一个小场景、虚构的反射率、一个平滑噪声场和一个 k 近邻分类器，只能展示问题的轮廓。真实的传感器、类别和自相关范围都不一样。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及核心思想、两道手算题、一个边界情形和一个设计任务。
+
+1. 在玩具例子中，只用像元坐标的 k 近邻在随机像元验证下得分0.941，在空间分块下得分0.606。为什么？
+   <strong>答案：</strong>地类成团分布，所以随机划分时，每个测试像元旁边都有同类的带标签训练像元。模型只是照抄邻居。空间分块拿走了邻居，暴露出坐标对没见过的地面一无所知。
+2. 一个像元的近红外反射率为0.30，红光反射率为0.05。它的 NDVI 是多少？如果厚云让两个波段都变成0.45呢？
+   <strong>答案：</strong>$(0.30-0.05)/(0.30+0.05)=0.25/0.35\approx0.71$。这是茂密植被的典型值。在云下，$(0.45-0.45)/0.90=0$，读起来就像没有植被。所以计算指数前必须先掩膜云。
+3. 两幅土地覆盖图准确率都是90%，误差相互独立。5%的像元真的变了，且全被标出。标记中大约有多少是真实变化？
+   <strong>答案：</strong>未变像元被误报的概率最高为 $1-0.9\times0.9=0.19$。误报约占全部像元的 $0.95\times0.19\approx0.18$，真实标记占0.05。精确率约为 $0.05/(0.05+0.18)\approx0.22$，所以多数标记是错的。
+4. 什么时候随机像元划分是公平的检验？
+   <strong>答案：</strong>当地图只在同一景、同一季节里密集标注的像元之间填空，使每个真实预测也有带标签的邻居时。对新区域、其他年份或其他传感器的制图，它不公平。那时应使用大于自相关范围的分块，或留出整个区域。
+5. 一个团队在一个新国家每类有50个带标签的 Sentinel-2 图块，另有一百万景无标签图像。你会怎样构建并检验土地覆盖分类器？
+   <strong>答案：</strong>从预训练权重出发。ImageNet 权重有帮助（EuroSAT 报告约2%的提升）。标签这么少时，像 SatMAE 那样在无标签卫星图像上做自监督预训练，可能帮助更大。然后在带标签图块上微调。用空间分块或留出的省份来验证，掩膜云，并按季节检查表现。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节梳理几条主线，并指向相关文章。
+
+卫星植被指数已有几十年历史。NASA 地球观测站2000年介绍了由 NOAA 的 AVHRR 传感器制作的全球 NDVI 地图。文章也提到当时刚发射的 MODIS 仪器，以及正在为它准备的增强植被指数。[EVI][nasa]
+
+土地覆盖的深度学习随开放数据一起成长。EuroSAT 于2017年首次发布，arXiv 第2版发布于2019年。它提供了一个大型 Sentinel-2 基准，并演示了简单的变化检测。[§I, §V][helber] 之后出现了针对卫星数据的自监督预训练；SatMAE 发表于 NeurIPS 2022。[§1][satmae]
+
+对验证方式的批评来自生态学。Ploton 等人2020年的论文指出，随机交叉验证掩盖了大尺度地图糟糕的预测能力。[Discussion][ploton] 作物产量研究也发现了空间相关的误差，例如 You 等人2017年的模型，并用[高斯过程](/zh/wiki/gaussian-processes/)对其建模。[Integrating the Spatio-temporal Information][you]
+
+相关文章：[图像分类](/zh/wiki/image-classification/)、[语义分割](/zh/wiki/semantic-segmentation/)和[目标检测](/zh/wiki/object-detection/)介绍视觉任务。[掩码自编码器](/zh/wiki/masked-autoencoders/)和[视觉 Transformer](/zh/wiki/vision-transformers/) 介绍 SatMAE 的组成部分。[交叉验证](/zh/wiki/cross-validation/)和[分布外评测](/zh/wiki/out-of-distribution/)介绍评估。[气候研究与 AI](/zh/wiki/climate-ai/) 和 [AI 天气预测](/zh/wiki/weather-forecasting/)在更大尺度上使用对地观测数据。另见 `agriculture-ai`。
+
+[helber]: https://arxiv.org/pdf/1709.00029v2
+[ploton]: https://europepmc.org/article/PMC/PMC7486894
+[satmae]: https://arxiv.org/pdf/2207.08051v3
+[nasa]: https://science.nasa.gov/earth/earth-observatory/measuring-vegetation-ndvi-evi/
+[you]: https://cs.stanford.edu/~ermon/papers/cropyield_AAAI17.pdf

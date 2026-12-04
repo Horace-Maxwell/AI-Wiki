@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "remote-sensing": ["image-classification", "cross-validation", "transfer-learning"],
+  "agriculture-ai": ["image-classification", "cross-validation", "transfer-learning"],
   "protein-structure": ["attention", "transformer", "rigid-transformations"],
   "drug-discovery": ["graph-neural-networks", "message-passing", "train-test-splits"],
   "climate-ai": ["out-of-distribution", "gaussian-processes", "overfitting"],
@@ -982,6 +984,26 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["remote-sensing", "semantic-segmentation"],
+  ["remote-sensing", "masked-autoencoders"],
+  ["remote-sensing", "out-of-distribution"],
+  ["remote-sensing", "knn"],
+  ["remote-sensing", "random-forests"],
+  ["remote-sensing", "data-leakage"],
+  ["remote-sensing", "data-labeling"],
+  ["remote-sensing", "climate-ai"],
+  ["remote-sensing", "weather-forecasting"],
+  ["remote-sensing", "domain-adaptation"],
+  ["agriculture-ai", "out-of-distribution"],
+  ["agriculture-ai", "domain-adaptation"],
+  ["agriculture-ai", "gaussian-processes"],
+  ["agriculture-ai", "knn"],
+  ["agriculture-ai", "data-labeling"],
+  ["agriculture-ai", "edge-ai"],
+  ["agriculture-ai", "climate-ai"],
+  ["agriculture-ai", "weather-forecasting"],
+  ["agriculture-ai", "time-series-forecasting"],
+  ["agriculture-ai", "data-leakage"],
   ["protein-structure", "equivariant-networks"],
   ["protein-structure", "svd"],
   ["protein-structure", "covariance-correlation"],
