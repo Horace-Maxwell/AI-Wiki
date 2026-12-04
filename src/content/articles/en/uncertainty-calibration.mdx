@@ -1,0 +1,376 @@
+---
+{"topic": "uncertainty-calibration", "locale": "en", "title": "Uncertainty calibration: making a model's confidence mean what it says", "description": "A model is calibrated when its stated probabilities match how often it is right, and its 90% intervals contain the truth 90% of the time. Learn how calibration is checked with reliability diagrams and ECE (and why ECE depends on bins), how temperature scaling and quantile recalibration fix it, why proper scoring rules matter, and why calibration breaks under dataset shift.", "kind": "concept", "level": "intermediate", "sources": ["vision-robust-calibration", "kuleshov-calibrated-regression-2018-scoped-017", "gneiting-raftery-scoring-2007-scoped-017", "ovadia-dataset-shift-2019-scoped-017", "nixon-measuring-calibration-2019-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening section and section openings myself in both languages. Research and prose came from the same writer subagent, so I checked facts.md claims against the sources directly. I ran example.py with the pinned interpreter (numpy 1.26.4) as OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python example.py: output byte-identical to example.stdout.txt; the python blocks in en.mdx and zh.mdx are byte-identical to example.py. I checked every quoted number against the output, read the ECE binning code (right-closed bins via searchsorted), and re-derived the display equations and all hand calculations (0.8808/0.7311, cancellation ECE 0 vs 0.20, expected Brier 0.220, interval score 2 and 22, binary Brier = half the two-class sum). I downloaded and re-read: Guo et al. arXiv 1706.04599v2 PDF (abstract, Fig. 1, §2 Eqs. (1)-(6), §3 incl. 'cannot claim causality' and the 29%->27% NLL-overfitting note, §4 opening (same-distribution validation set), §4.1-4.2, §5 results text incl. Reuters caveat, 'intrinsically low dimensional', matrix-scaling failures, Table 1 header and the CIFAR-100 rows, Fig. 4 labels); Kuleshov et al. arXiv 1807.00263v1 (§2.1-2.2, §3.1-3.5 incl. Algorithm 1, the 95%/80-of-100 example, isotonic recommendation, separate calibration set or K folds, equal-width intervals from y - mu(x), §4.1 fitting the recalibrator on the training set); Gneiting & Raftery JASA 2007 author PDF (§1, §2.1 incl. Winkler-Murphy/Brier/Good attribution, Examples 1 and 3, Eqs. (41) and (43)); Ovadia et al. arXiv 1906.02530v2 (§3 metric definitions incl. ECE not proper and marginal-p(y) example, §4.2 temperature-scaling ECE rising with shift, §4.4 Criteo 'temperature scaling has a worse Brier score than Vanilla', §5 take-home messages incl. MNIST ordering); Nixon et al. arXiv 1904.01685v2 (abstract, §3.1-3.4, §4.2). Shared rows vision-robust-calibration and ovadia-dataset-shift-2019-scoped-017 are identical to src/data/sources.ts; this topic's wider reading of Guo is recorded in sourceChecks. I confirmed the regression recalibration argument: Algorithm 1's targets are the empirical CDF of the PIT values evaluated at those values, so they are already non-decreasing and isotonic regression returns them unchanged; np.quantile's linear interpolation differs only at the order-1/n level. Not checked: Guo §S2-S4, Kuleshov §4.3 onward, G&R sections outside those listed, Ovadia appendices and numeric tables, Nixon §4.4 onward and its publication venue; no Table 1 cells beyond the two quoted.", "reviewRecord": "uncertainty-calibration"}
+---
+<h2 id="intuition">When "80% sure" should mean 80%</h2>
+
+A model is calibrated when its confidence matches its track record. If it says "80% sure" on 100 cases, about 80 of them should be right. A regression model is calibrated when its 90% intervals contain the true value about 90% of the time. [§2][guo] [§3.1][kul]
+
+Calibration matters whenever someone acts on the number itself. A doctor may hand a case to a specialist when the model is unsure. A planner may stock extra goods when a sales forecast is uncertain. If the model is overconfident, these decisions go wrong even when its top answer is usually right.
+
+Guo and colleagues found in 2017 that modern deep networks were often overconfident. In their example, a 110-layer network on an image task gave much higher confidence than its accuracy, while an older 5-layer network did not. They also found a very simple fix that worked well on their benchmarks: divide the network's raw scores by one number before turning them into probabilities. [§1, §5][guo]
+
+This article covers four questions. How do we check calibration, and why is the most common score fragile? How do we fix it for classifiers and for regression models? Which scores reward honest probabilities? And what happens when the data change after deployment? A runnable example answers each with synthetic data.
+
+For language models, where the event is "this answer is correct", see [LLM calibration](/en/wiki/llm-calibration/). That article fits a binary temperature step by step; this one deals with many classes, regression intervals and evaluation pitfalls.
+
+<h2 id="theory">Checking, fixing and scoring calibration</h2>
+
+This section defines calibration, shows how it is measured, describes the standard fixes for classifiers and regression models, and explains proper scoring rules.
+
+### What perfect calibration means
+
+A classifier outputs a predicted class $\hat Y$ and a confidence $\hat P$, the probability it gives to that class. Guo and colleagues call the model perfectly calibrated when the following holds. [Eq. (1)][guo]
+
+$$\Pr\big(\hat Y=Y\mid \hat P=p\big)=p,\qquad p\in[0,1]$$
+
+In words: among all cases where the model's confidence is $p$, the fraction it gets right ($\hat Y=Y$, the prediction equals the true label $Y$) is exactly $p$.
+
+No real model meets this exactly. The equation also cannot be checked directly from a finite sample, because a confidence of exactly 0.8132 may occur only once. So in practice we group nearby confidences together. [§2][guo]
+
+### Reliability diagrams and ECE
+
+A reliability diagram sorts predictions into $M$ bins by confidence, for example $(0, 0.1]$, $(0.1, 0.2]$ and so on. For each bin it plots accuracy against average confidence. A calibrated model gives points on the diagonal. Bars below the diagonal mean overconfidence. The diagram does not show how many predictions sit in each bin. [§2][guo]
+
+The expected calibration error (ECE) turns the diagram into one number. Guo and colleagues attribute it to Naeini and colleagues (2015) and report it with 15 bins. [Eq. (3), Table 1][guo]
+
+$$\mathrm{ECE}=\sum_{m=1}^{M}\frac{|B_m|}{n}\,\big|\operatorname{acc}(B_m)-\operatorname{conf}(B_m)\big|$$
+
+In words: for each bin $B_m$, take the gap between its accuracy and its average confidence. Weight that gap by the share of the $n$ predictions in the bin, and add up the bins.
+
+ECE is popular because it is easy to read. But it is an estimate, and the estimate depends on choices. Nixon and colleagues list four problems. [§3.1–3.4][nixon]
+
+- It looks only at the top class's probability and ignores the other $K-1$ probabilities.
+- Confident models put most predictions into one or two high bins, so a few bins decide the score.
+- More bins give finer detail but fewer points per bin, so each bin's accuracy is noisier. This is a bias–variance trade-off.
+- Overconfident and underconfident predictions in the same bin can cancel, giving an error near zero.
+
+Ovadia and colleagues add that ECE is not a proper scoring rule (defined below). A model that always predicts the overall class frequencies is perfectly calibrated but useless. [§3][ovadia] Nixon and colleagues report that the ranking of calibration methods can change when the calibration measure changes. [Abstract][nixon] The topic `calibration-metrics` will treat these measures in their own right.
+
+### Fixing a classifier after training: temperature scaling
+
+Recalibration methods leave the trained network alone. They learn a small map from its outputs to better probabilities, using a held-out validation set. Guo and colleagues assume this set comes from the same distribution as the test data. [§4][guo]
+
+Older methods include histogram binning, which replaces each bin's confidence with that bin's observed accuracy, and isotonic regression, which learns any non-decreasing step function. Platt scaling fits a logistic curve $\sigma(az+b)$ to the logit $z$, the raw score before the sigmoid. [§4.1][guo]
+
+Temperature scaling is the one-parameter version of Platt scaling for many classes. It divides the whole logit vector $\mathbf z_i$ by one number $T>0$ before the [softmax](/en/wiki/softmax/), and picks $T$ by minimizing the negative log-likelihood (NLL) on the validation set. [Eq. (9)][guo]
+
+$$T^{\star}=\arg\min_{T>0}\;-\frac{1}{n}\sum_{i=1}^{n}\log\operatorname{softmax}\!\Big(\frac{\mathbf z_i}{T}\Big)_{y_i}$$
+
+In words: try every temperature $T$, compute the average [cross-entropy](/en/wiki/cross-entropy/) of the true labels $y_i$ under the softened probabilities, and keep the $T^{\star}$ that makes it smallest.
+
+$T>1$ softens the probabilities and $T<1$ sharpens them. $T=1$ leaves them unchanged. Dividing all logits by the same positive number never changes which class is largest. So temperature scaling cannot change accuracy; it changes only confidence. [§4.2][guo] (Guo writes the NLL as a sum; the mean used here has the same minimizer.)
+
+On their benchmarks, Guo and colleagues found temperature scaling better than the other methods on vision tasks and comparable on text tasks. For a 110-layer ResNet with stochastic depth on CIFAR-100, ECE fell from 12.67% to 0.96%. A per-class version learned nearly equal values, which they read as a sign that miscalibration is "intrinsically low dimensional". [§5, Table 1, Fig. 4][guo]
+
+The word "temperature" also appears in [sampling temperature](/en/wiki/sampling-temperature/) for text generation. The arithmetic is the same, but there it controls randomness in sampling, not the honesty of a probability.
+
+### Proper scoring rules: rewarding honesty
+
+A scoring rule gives a forecast a score once the outcome is known. Gneiting and Raftery call a rule proper if a forecaster maximizes the expected score by reporting what they actually believe. They write scores as rewards, so higher is better. [§1, Eq. (1)][gr]
+
+$$S(Q,Q)\ge S(P,Q)\quad\text{for all forecasts }P,\,Q$$
+
+In words: if outcomes really follow $Q$, reporting $Q$ earns at least as much expected score $S$ as reporting any other forecast $P$. A rule is strictly proper when $Q$ is the only best report.
+
+Two strictly proper rules are standard for classes. Written as losses (lower is better), they are the Brier score and the log loss. [§3, Examples 1 and 3][gr]
+
+$$\mathrm{BS}=\sum_{k=1}^{K}\big(p_k-\mathbb 1[y=k]\big)^2,\qquad \mathrm{LL}=-\log p_y$$
+
+In words: the Brier score adds the squared gaps between each predicted class probability $p_k$ and 1 for the true class $y$ (0 otherwise). The log loss is minus the log of the probability given to the true class, which is the NLL for one example.
+
+The log loss punishes a confident miss without limit: an outcome given probability 0 costs infinitely much. [Example 3][gr] Ovadia and colleagues note the Brier score splits into uncertainty, resolution and reliability, and reliability measures calibration. [§3][ovadia]
+
+Gneiting and Raftery describe the goal of a probabilistic forecast as being as sharp as possible while staying calibrated. Calibration depends on forecasts and outcomes together. Sharpness, how concentrated the forecasts are, depends on the forecasts alone. [§1][gr] Proper scores reward both at once, which ECE does not.
+
+### Calibrating a regression model
+
+A regression model with uncertainty predicts a whole distribution for $y$, described by its cumulative distribution function $F_t$. Its quantile function $F_t^{-1}(p)$ gives the value below which a fraction $p$ of the predicted distribution lies. Kuleshov and colleagues define calibration as follows. [Eq. (3)][kul]
+
+$$\frac{1}{n}\sum_{t=1}^{n}\mathbb 1\big\{y_t\le F_t^{-1}(p)\big\}\;\longrightarrow\;p\qquad\text{for all }p\in[0,1]$$
+
+In words: for every level $p$, the fraction of the $n$ observed $y_t$ that fall below the predicted $p$-quantile should approach $p$ as data grow. Then every central interval has the right coverage too.
+
+Their recalibration copies the classification recipe. On a calibration set, compute each point's $F_t(y_t)$, the level at which the observation fell. Then learn a map $R$ from predicted levels to observed frequencies; they recommend isotonic regression. Their example: if only 80 of 100 points fall below the predicted 95% quantile, the "95%" level is relabelled as 80%. [§3.2, Algorithm 1][kul]
+
+Calibration alone is not enough. A forecast that ignores the input and always predicts the overall distribution of $y$ is calibrated but not useful. Kuleshov and colleagues measure sharpness by the average predictive variance. [§3.1, §3.5][kul]
+
+Intervals have their own proper score. For a central interval $[l,u]$ meant to miss with probability $\alpha$, Gneiting and Raftery give the interval score. It is negatively oriented: lower is better. [Eq. (43)][gr]
+
+$$S_\alpha^{\mathrm{int}}(l,u;y)=(u-l)+\frac{2}{\alpha}(l-y)\,\mathbb 1\{y<l\}+\frac{2}{\alpha}(y-u)\,\mathbb 1\{y>u\}$$
+
+In words: pay the interval's width, and if the outcome $y$ lands outside, also pay $2/\alpha$ times the distance by which it missed. Narrow intervals are rewarded, misses are fined.
+
+The pinball loss of [quantile regression](/en/wiki/quantile-regression/) is the matching proper score for a single quantile. [§6.1, Eq. (41)][gr]
+
+<h2 id="implementation">Calibration on synthetic data</h2>
+
+This section runs five small experiments: temperature scaling, ECE's sensitivity, proper versus improper scores, shift, and regression recalibration. All data are synthetic.
+
+**Setup.** A 5-class problem has true logits drawn at random; the label is drawn from their softmax. The "model" multiplies the true logits, plus a little noise, by 2.5. It ranks classes almost like the truth but is far too sure. An oracle that knows the true probabilities is printed for reference. The temperature is fitted on 3000 validation draws by minimizing mean NLL; everything is evaluated on 20,000 test draws.
+
+**Shift.** For Part 4, "shift" means more noise in the model's view of the true logits. This is a toy stand-in, not the image corruptions used by Ovadia and colleagues.
+
+**Regression.** For Part 5, the noise grows with $x$, but the model predicts a constant, too small standard deviation. Recalibration follows Kuleshov's recipe, with one simplification. Their training pairs are (level $F_t(y_t)$, fraction of levels at or below it), and the second number never decreases as the first grows. Isotonic regression fitted to pairs that are already in increasing order returns them unchanged. So we use the empirical distribution of the levels directly, which is essentially the same step function, and interpolate linearly between its steps.
+
+```python
+# Calibrating predictive uncertainty on synthetic data (numpy only).
+from math import erf
+
+import numpy as np
+
+rng = np.random.default_rng(2017)
+K = 5
+
+
+def softmax(z):
+    z = z - z.max(axis=1, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(axis=1, keepdims=True)
+
+
+def make_split(n, noise):
+    z = rng.normal(0, 1.2, (n, K))  # true logits
+    y = np.array([rng.choice(K, p=p) for p in softmax(z)])
+    logits = 2.5 * (z + noise * rng.normal(0, 1, (n, K)))  # model: too sharp
+    return logits, y, softmax(z)
+
+
+def nll(p, y):
+    return -np.mean(np.log(p[np.arange(len(y)), y]))
+
+
+def brier(p, y):
+    return np.mean(np.sum((p - np.eye(K)[y]) ** 2, axis=1))
+
+
+def ece(p, y, bins=15, equal_mass=False):
+    conf, correct = p.max(1), (p.argmax(1) == y).astype(float)
+    if equal_mass:
+        edges = np.quantile(conf, np.linspace(0, 1, bins + 1))
+    else:
+        edges = np.linspace(0, 1, bins + 1)
+    idx = np.clip(np.searchsorted(edges, conf, side="left") - 1, 0, bins - 1)
+    total = 0.0
+    for b in range(bins):
+        m = idx == b
+        if m.any():
+            total += m.mean() * abs(correct[m].mean() - conf[m].mean())
+    return total
+
+
+def fit_temperature(logits, y):
+    lo, hi = np.log(0.05), np.log(20.0)  # golden-section search on log T
+    g = (np.sqrt(5) - 1) / 2
+    f = lambda s: nll(softmax(logits / np.exp(s)), y)
+    for _ in range(80):
+        a, b = hi - g * (hi - lo), lo + g * (hi - lo)
+        if f(a) < f(b):
+            hi = b
+        else:
+            lo = a
+    return np.exp((lo + hi) / 2)
+
+
+val_logits, val_y, _ = make_split(3000, 0.3)
+test_logits, test_y, test_true = make_split(20000, 0.3)
+T = fit_temperature(val_logits, val_y)
+p_raw, p_ts = softmax(test_logits), softmax(test_logits / T)
+print("Part 1: temperature scaling, K = 5 classes, 3000 validation, 20000 test")
+print("fitted temperature T = %.3f" % T)
+for name, p in [("raw", p_raw), ("scaled", p_ts), ("oracle", test_true)]:
+    acc = np.mean(p.argmax(1) == test_y)
+    print("%-6s accuracy %.4f  mean confidence %.4f  NLL %.4f  Brier %.4f  ECE(15) %.4f"
+          % (name, acc, p.max(1).mean(), nll(p, test_y), brier(p, test_y), ece(p, test_y)))
+
+print()
+print("Part 2: ECE depends on binning and sample size")
+for n in [200, 20000]:
+    for label, p in [("raw", p_raw[:n]), ("scaled", p_ts[:n]), ("oracle", test_true[:n])]:
+        row = " ".join("%.4f" % ece(p, test_y[:n], M) for M in [5, 15, 50, 200])
+        print("n = %5d %-6s equal-width M = 5/15/50/200: %s   equal-mass M = 15: %.4f"
+              % (n, label, row, ece(p, test_y[:n], 15, equal_mass=True)))
+conf = np.r_[np.full(500, 0.95), np.full(500, 0.55)]
+label = np.r_[np.zeros(375), np.ones(125), np.zeros(375), np.ones(125)].astype(int)
+two = np.c_[conf, 1 - conf]  # class 0 is always predicted; it is right 75% of the time
+print("cancellation: two groups at confidence 0.95 and 0.55, both 75%% correct; "
+      "ECE with 1 bin %.4f, with 10 bins %.4f" % (ece(two, label, 1), ece(two, label, 10)))
+
+print()
+print("Part 3: proper and improper scores for an event with true probability 0.7")
+for q in [0.5, 0.6, 0.7, 0.8, 0.9, 1.0]:
+    eb = 0.7 * (1 - q) ** 2 + 0.3 * q ** 2
+    el = -(0.7 * np.log(q) + 0.3 * np.log(1 - q)) if q < 1 else np.inf
+    ea = 0.7 * (1 - q) + 0.3 * q
+    print("report q = %.1f  expected Brier %.3f  expected log loss %.3f  expected |q - y| %.3f"
+          % (q, eb, el, ea))
+
+print()
+print("Part 4: calibration under shift (T fitted once on unshifted validation data)")
+for noise in [0.3, 0.6, 0.9, 1.2]:
+    lg, yy, _ = make_split(20000, noise)
+    lv, yv, _ = make_split(3000, noise)
+    p0, p1 = softmax(lg / T), softmax(lg / fit_temperature(lv, yv))
+    print("shift noise %.1f  accuracy %.4f  ECE raw %.4f  ECE with old T %.4f  ECE with refitted T %.4f"
+          % (noise, np.mean(p0.argmax(1) == yy), ece(softmax(lg), yy), ece(p0, yy), ece(p1, yy)))
+
+print()
+print("Part 5: recalibrating a regression model's quantiles (Kuleshov-style)")
+
+
+def regression_split(n):
+    x = rng.uniform(0, 1, n)
+    y = 2 * x + rng.normal(0, 1, n) * (0.2 + 0.8 * x)  # noise grows with x
+    return x, y
+
+
+def ncdf(u):
+    return 0.5 * (1 + np.vectorize(erf)(u / np.sqrt(2)))
+
+
+def nppf(p):
+    lo, hi = np.full_like(p, -10.0), np.full_like(p, 10.0)  # bisection
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        below = ncdf(mid) < p
+        lo, hi = np.where(below, mid, lo), np.where(below, hi, mid)
+    return (lo + hi) / 2
+
+
+sigma = 0.35  # the model's constant predictive sd: too narrow on average
+xc, yc = regression_split(2000)
+xt, yt = regression_split(20000)
+pit = np.sort(ncdf((yc - 2 * xc) / sigma))  # F_t(y_t) on the calibration split
+
+
+def recal_level(p):
+    return np.quantile(pit, p)  # inverse of R(p) = fraction of PIT values <= p
+
+
+levels = np.linspace(0.1, 0.9, 9)
+for name, f in [("raw", lambda p: p), ("recalibrated", recal_level)]:
+    emp = np.array([np.mean(ncdf((yt - 2 * xt) / sigma) <= f(p)) for p in levels])
+    print("%-12s calibration error sum (p - p_hat)^2 over p = 0.1..0.9: %.4f" % (name, np.sum((levels - emp) ** 2)))
+    for cover in [0.5, 0.8, 0.9]:
+        a = (1 - cover) / 2
+        lo = 2 * xt + sigma * nppf(np.full_like(xt, f(a)))
+        hi = 2 * xt + sigma * nppf(np.full_like(xt, f(1 - a)))
+        inside = (yt >= lo) & (yt <= hi)
+        score = (hi - lo) + (2 / (1 - cover)) * ((lo - yt) * (yt < lo) + (yt - hi) * (yt > hi))
+        print("   nominal %.0f%%: coverage %.4f (x < 0.3: %.4f, x > 0.7: %.4f)  width %.3f  interval score %.3f"
+              % (100 * cover, inside.mean(), inside[xt < 0.3].mean(), inside[xt > 0.7].mean(),
+                 (hi - lo).mean(), score.mean()))
+```
+
+The program prints:
+
+```text
+Part 1: temperature scaling, K = 5 classes, 3000 validation, 20000 test
+fitted temperature T = 2.674
+raw    accuracy 0.4951  mean confidence 0.7512  NLL 1.6563  Brier 0.7359  ECE(15) 0.2562
+scaled accuracy 0.4951  mean confidence 0.4972  NLL 1.2392  Brier 0.6372  ECE(15) 0.0073
+oracle accuracy 0.5064  mean confidence 0.5066  NLL 1.2150  Brier 0.6256  ECE(15) 0.0051
+
+Part 2: ECE depends on binning and sample size
+n =   200 raw    equal-width M = 5/15/50/200: 0.2199 0.2235 0.2490 0.3307   equal-mass M = 15: 0.2199
+n =   200 scaled equal-width M = 5/15/50/200: 0.0433 0.0811 0.1456 0.2461   equal-mass M = 15: 0.0903
+n =   200 oracle equal-width M = 5/15/50/200: 0.0548 0.0856 0.1592 0.2775   equal-mass M = 15: 0.1471
+n = 20000 raw    equal-width M = 5/15/50/200: 0.2561 0.2562 0.2562 0.2567   equal-mass M = 15: 0.2561
+n = 20000 scaled equal-width M = 5/15/50/200: 0.0030 0.0073 0.0163 0.0319   equal-mass M = 15: 0.0142
+n = 20000 oracle equal-width M = 5/15/50/200: 0.0014 0.0051 0.0122 0.0287   equal-mass M = 15: 0.0082
+cancellation: two groups at confidence 0.95 and 0.55, both 75% correct; ECE with 1 bin 0.0000, with 10 bins 0.2000
+
+Part 3: proper and improper scores for an event with true probability 0.7
+report q = 0.5  expected Brier 0.250  expected log loss 0.693  expected |q - y| 0.500
+report q = 0.6  expected Brier 0.220  expected log loss 0.632  expected |q - y| 0.460
+report q = 0.7  expected Brier 0.210  expected log loss 0.611  expected |q - y| 0.420
+report q = 0.8  expected Brier 0.220  expected log loss 0.639  expected |q - y| 0.380
+report q = 0.9  expected Brier 0.250  expected log loss 0.765  expected |q - y| 0.340
+report q = 1.0  expected Brier 0.300  expected log loss inf  expected |q - y| 0.300
+
+Part 4: calibration under shift (T fitted once on unshifted validation data)
+shift noise 0.3  accuracy 0.4909  ECE raw 0.2618  ECE with old T 0.0096  ECE with refitted T 0.0059
+shift noise 0.6  accuracy 0.4578  ECE raw 0.3086  ECE with old T 0.0593  ECE with refitted T 0.0117
+shift noise 0.9  accuracy 0.4269  ECE raw 0.3654  ECE with old T 0.1237  ECE with refitted T 0.0134
+shift noise 1.2  accuracy 0.3942  ECE raw 0.4180  ECE with old T 0.1868  ECE with refitted T 0.0111
+
+Part 5: recalibrating a regression model's quantiles (Kuleshov-style)
+raw          calibration error sum (p - p_hat)^2 over p = 0.1..0.9: 0.0456
+   nominal 50%: coverage 0.3533 (x < 0.3: 0.5484, x > 0.7: 0.2047)  width 0.472  interval score 1.617
+   nominal 80%: coverage 0.5908 (x < 0.3: 0.8384, x > 0.7: 0.3847)  width 0.897  interval score 2.651
+   nominal 90%: coverage 0.6905 (x < 0.3: 0.9184, x > 0.7: 0.4903)  width 1.151  interval score 3.750
+recalibrated calibration error sum (p - p_hat)^2 over p = 0.1..0.9: 0.0013
+   nominal 50%: coverage 0.4889 (x < 0.3: 0.7250, x > 0.7: 0.3017)  width 0.697  interval score 1.582
+   nominal 80%: coverage 0.7956 (x < 0.3: 0.9757, x > 0.7: 0.6123)  width 1.516  interval score 2.353
+   nominal 90%: coverage 0.8893 (x < 0.3: 0.9976, x > 0.7: 0.7508)  width 2.057  interval score 2.905
+```
+
+**Temperature scaling works here.** The fitted $T$ is 2.674, close to the factor 2.5 used to sharpen the logits. ECE with 15 bins falls from 0.2562 to 0.0073. NLL and the Brier score fall too. Accuracy stays at 0.4951, as the theory says, while mean confidence drops to 0.4972, close to the accuracy.
+
+**Even a perfect model has positive ECE.** The oracle's probabilities are exactly right, yet with 200 test points its ECE is 0.0856 with 15 bins and 0.2775 with 200 bins. With 20,000 points it is 0.0051 with 15 bins. Each bin's accuracy is estimated from a handful of points, so it misses the true value by chance. ECE takes the absolute value of each miss, so these chance errors add up instead of cancelling. An ECE is meaningless without its bin count and sample size.
+
+**Bins change the number, not always the verdict.** For the overconfident raw model, ECE hardly moves with the bin count (0.2561 to 0.2567 at $n=20000$). Every bin is overconfident, so all gaps have the same sign and add up to the overall gap. For the scaled model, 15 equal-mass bins give 0.0142 against 0.0073 for equal-width bins. Adaptive bins change the estimate; they do not remove the dependence on choices.
+
+**Cancellation.** Two groups of 500 predictions have confidence 0.95 and 0.55, and both are 75% correct. With one bin, ECE is 0.0000, because the average confidence of 0.75 equals the accuracy. With ten bins it is 0.2000.
+
+**Proper versus improper.** For an event with true probability 0.7, the expected Brier score is smallest at the honest report $q=0.7$ (0.210), and so is the expected log loss (0.611). The expected absolute error $|q-y|$ keeps falling all the way to $q=1.0$ (0.300). An improper score rewards exaggeration. (Part 3 scores one probability, $(q-y)^2$, which is half the two-class Brier sum above.)
+
+**Shift breaks the fitted temperature.** As the model's view gets noisier, accuracy falls from 0.4909 to 0.3942. With the temperature kept from Part 1, ECE rises from 0.0096 to 0.1868. A temperature refitted on 3000 labelled shifted draws keeps ECE near 0.01 (0.0111 at the largest shift). The fix needs labels from the new data.
+
+**Regression: average coverage fixed, local coverage not.** The raw 90% intervals cover only 0.6905 of test points. After recalibration they cover 0.8893, and Kuleshov's calibration error falls from 0.0456 to 0.0013. The interval score improves from 3.750 to 2.905, so the wider intervals are worth it. But coverage is 0.9976 where $x<0.3$ and 0.7508 where $x>0.7$. The model's interval has the same width everywhere, and one map $R$ cannot fix that.
+
+<h2 id="limitations">What calibration cannot promise</h2>
+
+This section lists what calibration methods and measures cannot do, from the sources and from the example.
+
+**Calibrated on average is not calibrated everywhere.** Calibration is a statement about a population. In the example, recalibrated 90% intervals cover about 89% overall but only 75% in the noisiest region. Kuleshov and colleagues note that recalibrating the distance from the mean gives intervals of equal width everywhere. They recommend inputs that let the width vary, such as a predicted standard deviation. [§3.4][kul]
+
+**Calibration needs labelled data from the same distribution.** Every recalibration method here is fitted on held-out data assumed to match the test data. [§4][guo] Ovadia and colleagues found that temperature scaling fitted on i.i.d. validation data gave low ECE under small shift. Its ECE rose significantly as shift grew. On the Criteo dataset, temperature scaling even had a worse Brier score than the uncalibrated model under shift. [§4.2, §4.4][ovadia]
+
+**Better i.i.d. calibration does not carry over.** Ovadia and colleagues report that better calibration and accuracy on the i.i.d. test set did not usually mean better calibration under shift. The quality of uncertainty fell with shift for every method. In their benchmarks, ensembles did best across most metrics; see [deep ensembles](/en/wiki/deep-ensembles/). On MNIST the ordering differed. [§5][ovadia]
+
+**ECE is an estimate with knobs.** Its value depends on bin count, bin edges, sample size and whether it uses only the top class. [§3][nixon] Guo and colleagues themselves note that results on one dataset might reflect the split or binning scheme. [§5][guo] Compare models only on the same test set with the same estimator, and report a proper score as well.
+
+**Recalibration can overfit.** Kuleshov and colleagues advise fitting the map on a separate calibration set or by cross-fitting. [§3.2][kul] Guo and colleagues found that matrix scaling, with many parameters, overfit on datasets with hundreds of classes. [§5][guo]
+
+**Calibration says nothing about ranking.** Temperature scaling leaves accuracy unchanged, and a calibrated model can still be weak. The base-rate forecaster is calibrated and useless. [§2.1][kul] Calibration is one requirement next to accuracy and sharpness.
+
+**Why networks are miscalibrated is not settled.** Guo and colleagues saw worse calibration with greater depth and width, Batch Normalization and less weight decay. They state they cannot claim causality. [§3][guo]
+
+**No coverage guarantee.** Recalibration gives approximate calibration given enough i.i.d. data. Methods with finite-sample coverage guarantees are the subject of [conformal prediction](/en/wiki/conformal-prediction/).
+
+**The example is a toy.** Its classifier, shift and regression model are synthetic. The numbers illustrate the formulas; they do not describe any real model.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the definition, three hand calculations, a counterexample, a method choice and an evidence judgment.
+
+1. A model says "70%" on 1000 test cases, and 700 are correct. Is it calibrated? Is it useful?
+   <strong>Answer:</strong> It is calibrated at that confidence level on that population. Usefulness is a separate question. A forecaster that always predicts the overall class frequency is calibrated but ignores the input. A useful model must also be accurate and sharp.
+2. (i) Logits are (2, 0). Compute the top-class probability at $T=1$ and $T=2$. (ii) Two groups of 500 predictions have confidence 0.95 and 0.55, and each group is 75% correct. Compute ECE with one bin and with ten bins. (iii) The true probability of an event is 0.7. What is the expected Brier score of reporting $q=0.8$?
+   <strong>Answer:</strong> (i) $1/(1+e^{-2})=0.8808$ and $1/(1+e^{-1})=0.7311$. The predicted class is the same. (ii) One bin: average confidence 0.75 equals accuracy 0.75, so ECE is 0. Ten bins: each group has a gap of 0.20 and weight 0.5, so ECE is 0.20. (iii) $0.7\times0.2^2+0.3\times0.8^2=0.028+0.192=0.220$. This is the one-probability version printed by the program.
+3. A 90% interval is $[1,3]$. Compute its interval score when $y=2$ and when $y=4$.
+   <strong>Answer:</strong> Here $\alpha=0.1$. For $y=2$ the score is the width, 2. For $y=4$ it is $2+(2/0.1)\times(4-3)=22$.
+4. After recalibration, a regression model's 90% intervals cover 88.93% of test points. Does every user get an interval that is right 90% of the time?
+   <strong>Answer:</strong> No. In the example, coverage is 99.76% for $x<0.3$ and 75.08% for $x>0.7$. One recalibration map fixes the average. If the base model's width does not follow the noise, coverage in each region stays wrong. The fix is a better base model, for example one that predicts a standard deviation for each input.
+5. A team fitted $T$ on last year's validation data. Inputs have since drifted, and labels arrive with a one-week delay. What should they do?
+   <strong>Answer:</strong> Not trust the old $T$. In the example, ECE with the old $T$ rose to 0.1868, while a refitted $T$ kept it near 0.01. They should use the delayed labels to track ECE and NLL on recent data and refit $T$ regularly. For larger shifts, Ovadia and colleagues found that methods modelling epistemic uncertainty, such as ensembles, degraded less. See [aleatoric and epistemic uncertainty](/en/wiki/aleatoric-epistemic/).
+6. Paper A reports ECE 1.2% with 15 equal-width bins on 500 test images. Paper B reports ECE 0.9% with 10 adaptive bins on 10,000 images. Which model is better calibrated?
+   <strong>Answer:</strong> The numbers cannot be compared. Bin count, bin scheme and sample size all move ECE; in the example the oracle's ECE ranged from 0.0014 to 0.2775 across settings. Evaluate both models on one test set with one estimator, and add a proper score such as NLL or the Brier score.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces where these ideas came from and where to read next.
+
+Scoring rules come from weather forecasting. Gneiting and Raftery trace the idea back to Brier (1950) and Good (1952), and the word "proper" to Winkler and Murphy (1968). Their 2007 review connects proper scores to convex functions and entropies. It covers interval and quantile scores, and shows in a weather case study how improper scores can favour nearly deterministic forecasts. [§2.1, §6, §8.2][gr]
+
+Guo and colleagues report that Niculescu-Mizil and Caruana (2005) found neural networks well calibrated on binary tasks. Their own 2017 study showed that modern deep networks were not. They compared histogram binning, isotonic regression, Bayesian binning and Platt-style scaling, and recommended temperature scaling as a simple first choice. [§1, §4–6][guo] In 2018 Kuleshov, Fenner and Ermon extended Platt-style recalibration to regression and to Bayesian deep learning. [Abstract, §3][kul]
+
+Two lines of work then questioned the measurements. Nixon and colleagues studied how ECE's design choices change conclusions and proposed class-wise and adaptive variants. [§3–4][nixon] Ovadia and colleagues evaluated calibration under dataset shift at scale and found that i.i.d. calibration did not transfer. [§5][ovadia]
+
+Next steps: [LLM calibration](/en/wiki/llm-calibration/) covers confidence in language-model answers. [Label smoothing](/en/wiki/label-smoothing/) is a training method that also affects confidence. [Aleatoric and epistemic uncertainty](/en/wiki/aleatoric-epistemic/) explains where uncertainty comes from, and [domain adaptation](/en/wiki/domain-adaptation/) what to do about shift. [Deep ensembles](/en/wiki/deep-ensembles/) and [conformal prediction](/en/wiki/conformal-prediction/) are the next uncertainty methods to read. `calibration-metrics` will follow when it is published.
+
+[guo]: https://arxiv.org/html/1706.04599v2
+[kul]: https://arxiv.org/pdf/1807.00263v1
+[gr]: https://sites.stat.washington.edu/raftery/Research/PDF/Gneiting2007jasa.pdf
+[ovadia]: https://arxiv.org/pdf/1906.02530v2
+[nixon]: https://arxiv.org/pdf/1904.01685v2

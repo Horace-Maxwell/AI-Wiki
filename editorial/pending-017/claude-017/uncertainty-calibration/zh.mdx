@@ -1,0 +1,377 @@
+---
+{"topic": "uncertainty-calibration", "locale": "zh", "title": "不确定性校准：让模型的置信度名副其实", "description": "模型校准良好，是指它给出的概率与它实际答对的频率一致，它给出的90%区间有90%的时候包含真值。本文介绍如何用可靠性图和ECE检查校准（以及ECE为何依赖分箱），如何用温度缩放和分位数重新校准来修正，为什么要用适当评分规则，以及校准为何在数据集偏移下失效。", "kind": "concept", "level": "intermediate", "sources": ["vision-robust-calibration", "kuleshov-calibrated-regression-2018-scoped-017", "gneiting-raftery-scoring-2007-scoped-017", "ovadia-dataset-shift-2019-scoped-017", "nixon-measuring-calibration-2019-scoped-017"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">“八成把握”就该是八成</h2>
+
+模型校准良好，是指它的置信度与它的实际表现相符。如果它在100个案例上都说“八成把握”，那么其中大约80个应该是对的。回归模型校准良好，是指它的90%区间大约有90%的时候包含真值。[第2节][guo] [第3.1节][kul]
+
+只要有人根据这个数字本身做决定，校准就很重要。模型没把握时，医生可能把病例转给专科医生。销量预测不确定时，计划人员可能多备一些货。模型如果过度自信，即使它的首选答案通常是对的，这些决定也会出错。
+
+Guo 等人在2017年发现，现代深度网络常常过度自信。在他们的例子里，一个110层的网络在图像任务上给出的置信度远高于它的准确率，而一个较老的5层网络没有这个问题。他们还找到一个很简单的修正，在他们的基准上效果很好：先把网络的原始分数除以同一个数，再换算成概率。[第1、5节][guo]
+
+本文回答四个问题。怎样检查校准，最常用的指标为什么不稳？怎样为分类模型和回归模型修正校准？哪些评分会奖励诚实的概率？部署以后数据变了会怎样？一个可运行的例子用合成数据逐一回答。
+
+对于语言模型，关心的事件是“这个答案是对的”，请看[大模型校准](/zh/wiki/llm-calibration/)。那篇文章一步步拟合了二元情形的温度；本文讨论多类别、回归区间和评估中的陷阱。
+
+<h2 id="theory">检查、修正与评分</h2>
+
+本节先定义校准，再说明怎样度量它，然后介绍分类和回归模型的标准修正方法，最后解释适当评分规则。
+
+### 完美校准是什么意思
+
+分类器输出一个预测类别 $\hat Y$ 和一个置信度 $\hat P$，也就是它给这个类别的概率。Guo 等人把满足下式的模型称为完美校准。[式(1)][guo]
+
+$$\Pr\big(\hat Y=Y\mid \hat P=p\big)=p,\qquad p\in[0,1]$$
+
+用文字说：在模型置信度为 $p$ 的所有案例中，它答对（$\hat Y=Y$，即预测等于真实标签 $Y$）的比例恰好是 $p$。
+
+没有哪个真实模型能完全做到。这个等式也没法直接用有限样本检验，因为恰好等于0.8132的置信度可能只出现一次。所以实际中会把相近的置信度归为一组。[第2节][guo]
+
+### 可靠性图与ECE
+
+可靠性图按置信度把预测分进 $M$ 个箱子，例如 $(0, 0.1]$、$(0.1, 0.2]$ 等等。对每个箱子，它把准确率对平均置信度画出来。校准良好的模型，点落在对角线上。柱子低于对角线，说明过度自信。这张图不显示每个箱子里有多少个预测。[第2节][guo]
+
+期望校准误差（ECE）把这张图变成一个数。Guo 等人把它归于 Naeini 等人（2015），并用15个箱子报告结果。[式(3)，表1][guo]
+
+$$\mathrm{ECE}=\sum_{m=1}^{M}\frac{|B_m|}{n}\,\big|\operatorname{acc}(B_m)-\operatorname{conf}(B_m)\big|$$
+
+用文字说：对每个箱子 $B_m$，取它的准确率与平均置信度之差，按这个箱子占全部 $n$ 个预测的比例加权，再把所有箱子加起来。
+
+ECE 很流行，因为它容易读懂。但它只是一个估计，估计结果取决于各种选择。Nixon 等人列出了四个问题。[第3.1–3.4节][nixon]
+
+- 它只看首选类别的概率，忽略了其余 $K-1$ 个概率。
+- 自信的模型会把大多数预测放进一两个高置信度箱子，于是少数几个箱子决定了分数。
+- 箱子越多，细节越细，但每个箱子里的点越少，每个箱子的准确率就越不稳。这是一种偏差—方差权衡。
+- 同一个箱子里，过度自信和自信不足的预测会互相抵消，使误差接近零。
+
+Ovadia 等人补充说，ECE 不是适当评分规则（定义见下文）。一个总是预测各类别总体频率的模型完美校准，却毫无用处。[第3节][ovadia] Nixon 等人报告，换一种校准度量，各校准方法的排名就可能改变。[摘要][nixon] 这些度量本身将由 `calibration-metrics` 专门讨论。
+
+### 训练后修正分类器：温度缩放
+
+重新校准方法不改动训练好的网络。它们用一个留出的验证集，学一个从网络输出到更好概率的小映射。Guo 等人假定这个验证集与测试数据同分布。[第4节][guo]
+
+较早的方法有直方图分箱，即把每个箱子的置信度换成该箱子实际的准确率；还有保序回归，即学习任意一个不减的阶梯函数。Platt 缩放对 logit $z$（sigmoid 之前的原始分数）拟合一条逻辑曲线 $\sigma(az+b)$。[第4.1节][guo]
+
+温度缩放是 Platt 缩放在多类别情形下的单参数版本。它在 [softmax](/zh/wiki/softmax/) 之前把整个 logit 向量 $\mathbf z_i$ 除以一个数 $T>0$。$T$ 的取值，通过在验证集上最小化负对数似然（NLL）来选定。[式(9)][guo]
+
+$$T^{\star}=\arg\min_{T>0}\;-\frac{1}{n}\sum_{i=1}^{n}\log\operatorname{softmax}\!\Big(\frac{\mathbf z_i}{T}\Big)_{y_i}$$
+
+用文字说：尝试各个温度 $T$，计算真实标签 $y_i$ 在软化后的概率下的平均[交叉熵](/zh/wiki/cross-entropy/)，保留使它最小的 $T^{\star}$。
+
+$T>1$ 让概率变平缓，$T<1$ 让概率变尖锐，$T=1$ 保持不变。把所有 logit 除以同一个正数，永远不会改变哪个类别最大。所以温度缩放不可能改变准确率，它只改变置信度。[第4.2节][guo]（Guo 把 NLL 写成求和；这里用平均值，最优解相同。）
+
+在他们的基准上，Guo 等人发现温度缩放在视觉任务上优于其他方法，在文本任务上与其他方法相当。对于 CIFAR-100 上带随机深度的110层 ResNet，ECE 从12.67%降到0.96%。一个按类别分别缩放的版本学到的值几乎相等，他们认为这说明错误校准“本质上是低维的”。[第5节，表1，图4][guo]
+
+“温度”一词也出现在文本生成的[温度与采样](/zh/wiki/sampling-temperature/)里。算术相同，但那里控制的是采样的随机性，而不是概率是否诚实。
+
+### 适当评分规则：奖励诚实
+
+评分规则在结果揭晓后给预测打分。Gneiting 和 Raftery 把这样的规则称为适当的：预测者只要报告自己真实的判断，就能使期望得分最大。他们把分数写成奖励，越高越好。[第1节，式(1)][gr]
+
+$$S(Q,Q)\ge S(P,Q)\quad\text{for all forecasts }P,\,Q$$
+
+用文字说：如果结果真的服从 $Q$，那么报告 $Q$ 得到的期望分数 $S$ 不低于报告任何其他预测 $P$。如果 $Q$ 是唯一的最佳报告，这个规则就是严格适当的。
+
+对类别预测，有两个标准的严格适当规则。写成损失（越低越好），它们是 Brier 分数和对数损失。[第3节，例1与例3][gr]
+
+$$\mathrm{BS}=\sum_{k=1}^{K}\big(p_k-\mathbb 1[y=k]\big)^2,\qquad \mathrm{LL}=-\log p_y$$
+
+用文字说：Brier 分数把每个类别的预测概率 $p_k$ 与“真实类别 $y$ 为1、其余为0”之差的平方加起来。对数损失是给真实类别的概率取对数再取负，也就是单个样本的 NLL。
+
+对数损失对自信的错误惩罚没有上限：一个被赋予概率0的结果一旦发生，代价是无穷大。[例3][gr] Ovadia 等人指出，Brier 分数可以拆成不确定性、分辨力和可靠性三项，其中可靠性度量的就是校准。[第3节][ovadia]
+
+Gneiting 和 Raftery 把概率预测的目标表述为：在保持校准的前提下尽可能锐利。校准同时取决于预测和结果。锐度，即预测有多集中，只取决于预测本身。[第1节][gr] 适当评分同时奖励这两者，ECE 做不到。
+
+### 校准回归模型
+
+带不确定性的回归模型会为 $y$ 预测一个完整的分布，用累积分布函数 $F_t$ 描述。它的分位数函数 $F_t^{-1}(p)$ 给出一个值，预测分布中有比例 $p$ 的部分落在这个值以下。Kuleshov 等人这样定义校准。[式(3)][kul]
+
+$$\frac{1}{n}\sum_{t=1}^{n}\mathbb 1\big\{y_t\le F_t^{-1}(p)\big\}\;\longrightarrow\;p\qquad\text{for all }p\in[0,1]$$
+
+用文字说：对每个水平 $p$，在 $n$ 个观测值 $y_t$ 中，落在预测的 $p$ 分位数以下的比例应随数据增多而趋近 $p$。这样一来，每个中心区间的覆盖率也都对。
+
+他们的重新校准照搬分类的做法。在校准集上，算出每个点的 $F_t(y_t)$，也就是观测值落在哪个水平上。然后学一个从预测水平到实际频率的映射 $R$；他们推荐用保序回归。他们的例子是：如果100个点里只有80个落在预测的95%分位数以下，就把“95%”这个水平改记为80%。[第3.2节，算法1][kul]
+
+只有校准还不够。一个忽略输入、总是预测 $y$ 的总体分布的预测是校准的，但没有用。Kuleshov 等人用平均预测方差来度量锐度。[第3.1、3.5节][kul]
+
+区间有它自己的适当评分。对于一个打算以概率 $\alpha$ 漏掉真值的中心区间 $[l,u]$，Gneiting 和 Raftery 给出了区间分数。它是负向的：越低越好。[式(43)][gr]
+
+$$S_\alpha^{\mathrm{int}}(l,u;y)=(u-l)+\frac{2}{\alpha}(l-y)\,\mathbb 1\{y<l\}+\frac{2}{\alpha}(y-u)\,\mathbb 1\{y>u\}$$
+
+用文字说：先付区间宽度的代价；如果结果 $y$ 落在区间外，再付 $2/\alpha$ 乘以偏出的距离。窄区间受奖励，漏掉要罚款。
+
+[分位数回归](/zh/wiki/quantile-regression/)里的弹球损失，是单个分位数对应的适当评分。[第6.1节，式(41)][gr]
+
+<h2 id="implementation">在合成数据上做校准</h2>
+
+本节做五个小实验：温度缩放、ECE 的敏感性、适当与不适当评分、数据偏移，以及回归的重新校准。所有数据都是合成的。
+
+<strong>设置。</strong>一个5类问题的真实 logit 随机生成，标签从它们的 softmax 中抽取。“模型”把真实 logit 加上一点噪声后乘以2.5。它对类别的排序几乎和真实情况一样，但过于自信。程序还打印了一个知道真实概率的“理想模型”作参照。温度在3000个验证样本上通过最小化平均 NLL 来拟合；所有结果都在20,000个测试样本上评估。
+
+<strong>偏移。</strong>第4部分里的“偏移”，指模型看到的真实 logit 中噪声变大。这只是一个玩具式的替代，不是 Ovadia 等人用的图像损坏。
+
+<strong>回归。</strong>第5部分里，噪声随 $x$ 增大，但模型预测的标准差是常数，而且偏小。重新校准按 Kuleshov 的做法，只做了一处简化。他们的训练数据对是（水平值 $F_t(y_t)$，不超过该水平的比例），第二个数随第一个数增大而从不减小。对本来就递增的数据对拟合保序回归，结果就是这些数据对本身。所以我们直接用水平值的经验分布，它与保序回归给出的阶梯函数基本相同；阶梯之间做线性插值。
+
+```python
+# Calibrating predictive uncertainty on synthetic data (numpy only).
+from math import erf
+
+import numpy as np
+
+rng = np.random.default_rng(2017)
+K = 5
+
+
+def softmax(z):
+    z = z - z.max(axis=1, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(axis=1, keepdims=True)
+
+
+def make_split(n, noise):
+    z = rng.normal(0, 1.2, (n, K))  # true logits
+    y = np.array([rng.choice(K, p=p) for p in softmax(z)])
+    logits = 2.5 * (z + noise * rng.normal(0, 1, (n, K)))  # model: too sharp
+    return logits, y, softmax(z)
+
+
+def nll(p, y):
+    return -np.mean(np.log(p[np.arange(len(y)), y]))
+
+
+def brier(p, y):
+    return np.mean(np.sum((p - np.eye(K)[y]) ** 2, axis=1))
+
+
+def ece(p, y, bins=15, equal_mass=False):
+    conf, correct = p.max(1), (p.argmax(1) == y).astype(float)
+    if equal_mass:
+        edges = np.quantile(conf, np.linspace(0, 1, bins + 1))
+    else:
+        edges = np.linspace(0, 1, bins + 1)
+    idx = np.clip(np.searchsorted(edges, conf, side="left") - 1, 0, bins - 1)
+    total = 0.0
+    for b in range(bins):
+        m = idx == b
+        if m.any():
+            total += m.mean() * abs(correct[m].mean() - conf[m].mean())
+    return total
+
+
+def fit_temperature(logits, y):
+    lo, hi = np.log(0.05), np.log(20.0)  # golden-section search on log T
+    g = (np.sqrt(5) - 1) / 2
+    f = lambda s: nll(softmax(logits / np.exp(s)), y)
+    for _ in range(80):
+        a, b = hi - g * (hi - lo), lo + g * (hi - lo)
+        if f(a) < f(b):
+            hi = b
+        else:
+            lo = a
+    return np.exp((lo + hi) / 2)
+
+
+val_logits, val_y, _ = make_split(3000, 0.3)
+test_logits, test_y, test_true = make_split(20000, 0.3)
+T = fit_temperature(val_logits, val_y)
+p_raw, p_ts = softmax(test_logits), softmax(test_logits / T)
+print("Part 1: temperature scaling, K = 5 classes, 3000 validation, 20000 test")
+print("fitted temperature T = %.3f" % T)
+for name, p in [("raw", p_raw), ("scaled", p_ts), ("oracle", test_true)]:
+    acc = np.mean(p.argmax(1) == test_y)
+    print("%-6s accuracy %.4f  mean confidence %.4f  NLL %.4f  Brier %.4f  ECE(15) %.4f"
+          % (name, acc, p.max(1).mean(), nll(p, test_y), brier(p, test_y), ece(p, test_y)))
+
+print()
+print("Part 2: ECE depends on binning and sample size")
+for n in [200, 20000]:
+    for label, p in [("raw", p_raw[:n]), ("scaled", p_ts[:n]), ("oracle", test_true[:n])]:
+        row = " ".join("%.4f" % ece(p, test_y[:n], M) for M in [5, 15, 50, 200])
+        print("n = %5d %-6s equal-width M = 5/15/50/200: %s   equal-mass M = 15: %.4f"
+              % (n, label, row, ece(p, test_y[:n], 15, equal_mass=True)))
+conf = np.r_[np.full(500, 0.95), np.full(500, 0.55)]
+label = np.r_[np.zeros(375), np.ones(125), np.zeros(375), np.ones(125)].astype(int)
+two = np.c_[conf, 1 - conf]  # class 0 is always predicted; it is right 75% of the time
+print("cancellation: two groups at confidence 0.95 and 0.55, both 75%% correct; "
+      "ECE with 1 bin %.4f, with 10 bins %.4f" % (ece(two, label, 1), ece(two, label, 10)))
+
+print()
+print("Part 3: proper and improper scores for an event with true probability 0.7")
+for q in [0.5, 0.6, 0.7, 0.8, 0.9, 1.0]:
+    eb = 0.7 * (1 - q) ** 2 + 0.3 * q ** 2
+    el = -(0.7 * np.log(q) + 0.3 * np.log(1 - q)) if q < 1 else np.inf
+    ea = 0.7 * (1 - q) + 0.3 * q
+    print("report q = %.1f  expected Brier %.3f  expected log loss %.3f  expected |q - y| %.3f"
+          % (q, eb, el, ea))
+
+print()
+print("Part 4: calibration under shift (T fitted once on unshifted validation data)")
+for noise in [0.3, 0.6, 0.9, 1.2]:
+    lg, yy, _ = make_split(20000, noise)
+    lv, yv, _ = make_split(3000, noise)
+    p0, p1 = softmax(lg / T), softmax(lg / fit_temperature(lv, yv))
+    print("shift noise %.1f  accuracy %.4f  ECE raw %.4f  ECE with old T %.4f  ECE with refitted T %.4f"
+          % (noise, np.mean(p0.argmax(1) == yy), ece(softmax(lg), yy), ece(p0, yy), ece(p1, yy)))
+
+print()
+print("Part 5: recalibrating a regression model's quantiles (Kuleshov-style)")
+
+
+def regression_split(n):
+    x = rng.uniform(0, 1, n)
+    y = 2 * x + rng.normal(0, 1, n) * (0.2 + 0.8 * x)  # noise grows with x
+    return x, y
+
+
+def ncdf(u):
+    return 0.5 * (1 + np.vectorize(erf)(u / np.sqrt(2)))
+
+
+def nppf(p):
+    lo, hi = np.full_like(p, -10.0), np.full_like(p, 10.0)  # bisection
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        below = ncdf(mid) < p
+        lo, hi = np.where(below, mid, lo), np.where(below, hi, mid)
+    return (lo + hi) / 2
+
+
+sigma = 0.35  # the model's constant predictive sd: too narrow on average
+xc, yc = regression_split(2000)
+xt, yt = regression_split(20000)
+pit = np.sort(ncdf((yc - 2 * xc) / sigma))  # F_t(y_t) on the calibration split
+
+
+def recal_level(p):
+    return np.quantile(pit, p)  # inverse of R(p) = fraction of PIT values <= p
+
+
+levels = np.linspace(0.1, 0.9, 9)
+for name, f in [("raw", lambda p: p), ("recalibrated", recal_level)]:
+    emp = np.array([np.mean(ncdf((yt - 2 * xt) / sigma) <= f(p)) for p in levels])
+    print("%-12s calibration error sum (p - p_hat)^2 over p = 0.1..0.9: %.4f" % (name, np.sum((levels - emp) ** 2)))
+    for cover in [0.5, 0.8, 0.9]:
+        a = (1 - cover) / 2
+        lo = 2 * xt + sigma * nppf(np.full_like(xt, f(a)))
+        hi = 2 * xt + sigma * nppf(np.full_like(xt, f(1 - a)))
+        inside = (yt >= lo) & (yt <= hi)
+        score = (hi - lo) + (2 / (1 - cover)) * ((lo - yt) * (yt < lo) + (yt - hi) * (yt > hi))
+        print("   nominal %.0f%%: coverage %.4f (x < 0.3: %.4f, x > 0.7: %.4f)  width %.3f  interval score %.3f"
+              % (100 * cover, inside.mean(), inside[xt < 0.3].mean(), inside[xt > 0.7].mean(),
+                 (hi - lo).mean(), score.mean()))
+```
+
+程序输出：
+
+```text
+Part 1: temperature scaling, K = 5 classes, 3000 validation, 20000 test
+fitted temperature T = 2.674
+raw    accuracy 0.4951  mean confidence 0.7512  NLL 1.6563  Brier 0.7359  ECE(15) 0.2562
+scaled accuracy 0.4951  mean confidence 0.4972  NLL 1.2392  Brier 0.6372  ECE(15) 0.0073
+oracle accuracy 0.5064  mean confidence 0.5066  NLL 1.2150  Brier 0.6256  ECE(15) 0.0051
+
+Part 2: ECE depends on binning and sample size
+n =   200 raw    equal-width M = 5/15/50/200: 0.2199 0.2235 0.2490 0.3307   equal-mass M = 15: 0.2199
+n =   200 scaled equal-width M = 5/15/50/200: 0.0433 0.0811 0.1456 0.2461   equal-mass M = 15: 0.0903
+n =   200 oracle equal-width M = 5/15/50/200: 0.0548 0.0856 0.1592 0.2775   equal-mass M = 15: 0.1471
+n = 20000 raw    equal-width M = 5/15/50/200: 0.2561 0.2562 0.2562 0.2567   equal-mass M = 15: 0.2561
+n = 20000 scaled equal-width M = 5/15/50/200: 0.0030 0.0073 0.0163 0.0319   equal-mass M = 15: 0.0142
+n = 20000 oracle equal-width M = 5/15/50/200: 0.0014 0.0051 0.0122 0.0287   equal-mass M = 15: 0.0082
+cancellation: two groups at confidence 0.95 and 0.55, both 75% correct; ECE with 1 bin 0.0000, with 10 bins 0.2000
+
+Part 3: proper and improper scores for an event with true probability 0.7
+report q = 0.5  expected Brier 0.250  expected log loss 0.693  expected |q - y| 0.500
+report q = 0.6  expected Brier 0.220  expected log loss 0.632  expected |q - y| 0.460
+report q = 0.7  expected Brier 0.210  expected log loss 0.611  expected |q - y| 0.420
+report q = 0.8  expected Brier 0.220  expected log loss 0.639  expected |q - y| 0.380
+report q = 0.9  expected Brier 0.250  expected log loss 0.765  expected |q - y| 0.340
+report q = 1.0  expected Brier 0.300  expected log loss inf  expected |q - y| 0.300
+
+Part 4: calibration under shift (T fitted once on unshifted validation data)
+shift noise 0.3  accuracy 0.4909  ECE raw 0.2618  ECE with old T 0.0096  ECE with refitted T 0.0059
+shift noise 0.6  accuracy 0.4578  ECE raw 0.3086  ECE with old T 0.0593  ECE with refitted T 0.0117
+shift noise 0.9  accuracy 0.4269  ECE raw 0.3654  ECE with old T 0.1237  ECE with refitted T 0.0134
+shift noise 1.2  accuracy 0.3942  ECE raw 0.4180  ECE with old T 0.1868  ECE with refitted T 0.0111
+
+Part 5: recalibrating a regression model's quantiles (Kuleshov-style)
+raw          calibration error sum (p - p_hat)^2 over p = 0.1..0.9: 0.0456
+   nominal 50%: coverage 0.3533 (x < 0.3: 0.5484, x > 0.7: 0.2047)  width 0.472  interval score 1.617
+   nominal 80%: coverage 0.5908 (x < 0.3: 0.8384, x > 0.7: 0.3847)  width 0.897  interval score 2.651
+   nominal 90%: coverage 0.6905 (x < 0.3: 0.9184, x > 0.7: 0.4903)  width 1.151  interval score 3.750
+recalibrated calibration error sum (p - p_hat)^2 over p = 0.1..0.9: 0.0013
+   nominal 50%: coverage 0.4889 (x < 0.3: 0.7250, x > 0.7: 0.3017)  width 0.697  interval score 1.582
+   nominal 80%: coverage 0.7956 (x < 0.3: 0.9757, x > 0.7: 0.6123)  width 1.516  interval score 2.353
+   nominal 90%: coverage 0.8893 (x < 0.3: 0.9976, x > 0.7: 0.7508)  width 2.057  interval score 2.905
+```
+
+<strong>温度缩放在这里有效。</strong>拟合出的 $T$ 是2.674，接近用来锐化 logit 的倍数2.5。15个箱子的 ECE 从0.2562降到0.0073。NLL 和 Brier 分数也都下降。准确率保持在0.4951，与理论一致；平均置信度降到0.4972，接近准确率。
+
+<strong>即使完美的模型，ECE 也大于零。</strong>理想模型的概率完全正确。但只有200个测试点时，它的 ECE 在15个箱子下是0.0856，在200个箱子下是0.2775。有20,000个点时，15个箱子下是0.0051。每个箱子的准确率只由少数几个点估计，难免随机偏离真值。ECE 对每个偏离取绝对值，这些随机误差于是累加，而不会互相抵消。不交代箱子数和样本量，ECE 就没有意义。
+
+<strong>分箱改变数值，不一定改变结论。</strong>对过度自信的原始模型，箱子数几乎不影响 ECE（$n=20000$ 时从0.2561到0.2567）。每个箱子都过度自信，所有差值同号，加起来就等于总体差值。对缩放后的模型，15个等量分箱给出0.0142，而等宽分箱是0.0073。自适应分箱改变了估计值，并没有消除对设定的依赖。
+
+<strong>抵消。</strong>两组各500个预测，置信度分别是0.95和0.55，两组都有75%答对。只用一个箱子时 ECE 是0.0000，因为平均置信度0.75正好等于准确率。用十个箱子时是0.2000。
+
+<strong>适当与不适当。</strong>对一个真实概率为0.7的事件，诚实报告 $q=0.7$ 时期望 Brier 分数最小（0.210）。期望对数损失也在这里最小（0.611）。期望绝对误差 $|q-y|$ 却一直下降到 $q=1.0$（0.300）。不适当的评分会奖励夸大。（第3部分只对一个概率打分，即 $(q-y)^2$，是上文两类 Brier 求和的一半。）
+
+<strong>偏移让拟合好的温度失效。</strong>模型看到的信息越嘈杂，准确率从0.4909降到0.3942。沿用第1部分的温度，ECE 从0.0096升到0.1868。在3000个带标签的偏移样本上重新拟合温度，ECE 保持在0.01左右（最大偏移时0.0111）。这个修正需要新数据的标签。
+
+<strong>回归：平均覆盖率修好了，局部覆盖率没有。</strong>原始的90%区间只覆盖了0.6905的测试点。重新校准后覆盖0.8893，Kuleshov 的校准误差从0.0456降到0.0013。区间分数从3.750改善到2.905，所以变宽的区间是值得的。但在 $x<0.3$ 处覆盖率是0.9976，在 $x>0.7$ 处是0.7508。模型的区间处处一样宽，一个映射 $R$ 改不了这一点。
+
+<h2 id="limitations">校准不能保证什么</h2>
+
+本节根据文献和例子，列出校准方法与校准度量做不到的事。
+
+<strong>平均校准不等于处处校准。</strong>校准是关于一个总体的陈述。例子里，重新校准后的90%区间总体覆盖约89%，在噪声最大的区域只有75%。Kuleshov 等人指出，只对“到均值的距离”做重新校准，得到的区间处处等宽。他们建议使用能让宽度变化的输入，例如预测的标准差。[第3.4节][kul]
+
+<strong>校准需要同分布的带标签数据。</strong>这里的每种重新校准方法，都是在假定与测试数据同分布的留出数据上拟合的。[第4节][guo] Ovadia 等人发现，在独立同分布验证集上拟合的温度缩放，在小偏移下 ECE 很低。随着偏移增大，它的 ECE 明显上升。在 Criteo 数据集上，偏移下温度缩放的 Brier 分数甚至比未校准的模型还差。[第4.2、4.4节][ovadia]
+
+<strong>独立同分布下更好的校准不会自动延续。</strong>Ovadia 等人报告，在独立同分布测试集上校准和准确率更好，通常并不意味着偏移下校准更好。每种方法的不确定性质量都随偏移下降。在他们的基准上，集成在大多数指标上表现最好，详见[深度集成](/zh/wiki/deep-ensembles/)。在 MNIST 上排序不同。[第5节][ovadia]
+
+<strong>ECE 是带旋钮的估计。</strong>它的值取决于箱子数、箱子边界、样本量，以及是否只看首选类别。[第3节][nixon] Guo 等人自己也指出，某个数据集上的结果可能反映了数据划分或分箱方式。[第5节][guo] 比较模型时，只在同一测试集上用同一估计方法，并同时报告一个适当评分。
+
+<strong>重新校准也会过拟合。</strong>Kuleshov 等人建议在单独的校准集上，或用交叉拟合来学这个映射。[第3.2节][kul] Guo 等人发现，参数很多的矩阵缩放在有几百个类别的数据集上过拟合。[第5节][guo]
+
+<strong>校准不涉及排序能力。</strong>温度缩放不改变准确率，一个校准良好的模型仍可能很弱。总是报基础比率的预测者是校准的，也是无用的。[第2.1节][kul] 校准只是一项要求，与准确率和锐度并列。
+
+<strong>网络为何错误校准，尚无定论。</strong>Guo 等人观察到，网络更深更宽、使用批归一化、权重衰减更少时，校准更差。他们明确说不能断言因果关系。[第3节][guo]
+
+<strong>没有覆盖率保证。</strong>重新校准在独立同分布数据足够多时给出近似的校准。具有有限样本覆盖率保证的方法，是[保形预测](/zh/wiki/conformal-prediction/)的主题。
+
+<strong>例子只是玩具。</strong>其中的分类器、偏移和回归模型都是合成的。这些数字用来说明公式，不描述任何真实模型。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖定义、三道手算题、一个反例、一个方法选择和一个证据判断。
+
+1. 一个模型在1000个测试案例上都说“70%”，其中700个答对。它校准良好吗？它有用吗？
+   <strong>答案：</strong>在这个置信水平、这个总体上，它是校准的。有没有用是另一个问题。总是报总体类别频率的预测者是校准的，但完全忽略了输入。有用的模型还必须准确、锐利。
+2. (i) logit 为 (2, 0)。求 $T=1$ 和 $T=2$ 时首选类别的概率。(ii) 两组各500个预测，置信度分别为0.95和0.55，每组都有75%答对。分别求一个箱子和十个箱子时的 ECE。(iii) 一个事件的真实概率是0.7。报告 $q=0.8$ 的期望 Brier 分数是多少？
+   <strong>答案：</strong>(i) $1/(1+e^{-2})=0.8808$，$1/(1+e^{-1})=0.7311$。预测类别不变。(ii) 一个箱子：平均置信度0.75等于准确率0.75，ECE 为0。十个箱子：每组差值0.20、权重0.5，ECE 为0.20。(iii) $0.7\times0.2^2+0.3\times0.8^2=0.028+0.192=0.220$。这是程序打印的单概率版本。
+3. 一个90%区间是 $[1,3]$。分别求 $y=2$ 和 $y=4$ 时的区间分数。
+   <strong>答案：</strong>这里 $\alpha=0.1$。$y=2$ 时分数就是宽度2。$y=4$ 时是 $2+(2/0.1)\times(4-3)=22$。
+4. 重新校准后，一个回归模型的90%区间覆盖了88.93%的测试点。是不是每个用户拿到的区间都有90%的时候是对的？
+   <strong>答案：</strong>不是。例子里，$x<0.3$ 处覆盖率是99.76%，$x>0.7$ 处是75.08%。一个重新校准映射修正的是平均值。如果基础模型的宽度不随噪声变化，各区域的覆盖率仍然不对。解决办法是更好的基础模型，例如为每个输入预测一个标准差的模型。
+5. 一个团队用去年的验证数据拟合了 $T$。此后输入发生了漂移，标签会延迟一周到达。他们该怎么办？
+   <strong>答案：</strong>不要相信旧的 $T$。例子里，沿用旧 $T$ 时 ECE 升到0.1868，而重新拟合的 $T$ 让它保持在0.01左右。他们应该用延迟到达的标签跟踪近期数据上的 ECE 和 NLL，并定期重新拟合 $T$。对更大的偏移，Ovadia 等人发现考虑认知不确定性的方法（如集成）退化得更少。参见[偶然与认知不确定性](/zh/wiki/aleatoric-epistemic/)。
+6. 论文 A 在500张测试图像上用15个等宽箱子报告 ECE 为1.2%。论文 B 在10,000张图像上用10个自适应箱子报告 ECE 为0.9%。哪个模型校准得更好？
+   <strong>答案：</strong>这两个数没法比较。箱子数、分箱方式和样本量都会改变 ECE；例子里理想模型的 ECE 在不同设定下从0.0014到0.2775不等。应在同一测试集上用同一估计方法评估两个模型，并加上 NLL 或 Brier 分数这样的适当评分。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这些想法的来历，并给出接下来的阅读方向。
+
+评分规则来自天气预报。Gneiting 和 Raftery 把这个想法追溯到 Brier（1950）和 Good（1952）。“适当”一词则追溯到 Winkler 和 Murphy（1968）。他们2007年的综述把适当评分与凸函数和熵联系起来。综述讨论了区间和分位数评分，并用一个天气案例说明，不适当的评分会偏爱近乎确定性的预测。[第2.1、6、8.2节][gr]
+
+Guo 等人提到，Niculescu-Mizil 和 Caruana（2005）发现神经网络在二分类任务上校准良好。他们自己2017年的研究表明，现代深度网络不再如此。他们比较了直方图分箱、保序回归、贝叶斯分箱和 Platt 式缩放，并推荐温度缩放作为简单的首选。[第1、4–6节][guo] 2018年，Kuleshov、Fenner 和 Ermon 把 Platt 式重新校准推广到回归和贝叶斯深度学习。[摘要，第3节][kul]
+
+随后有两条研究线质疑这些度量。Nixon 等人研究了 ECE 的设计选择如何改变结论，并提出按类别计算和自适应分箱的变体。[第3–4节][nixon] Ovadia 等人大规模评估了数据集偏移下的校准，发现独立同分布下的校准不会延续过去。[第5节][ovadia]
+
+接下来可以读：[大模型校准](/zh/wiki/llm-calibration/)讲语言模型答案的置信度。[标签平滑](/zh/wiki/label-smoothing/)是一种同样影响置信度的训练方法。[偶然与认知不确定性](/zh/wiki/aleatoric-epistemic/)讲不确定性从哪里来，[领域适应](/zh/wiki/domain-adaptation/)讲如何应对偏移。[深度集成](/zh/wiki/deep-ensembles/)和[保形预测](/zh/wiki/conformal-prediction/)是接下来值得读的不确定性方法。`calibration-metrics` 发布后也可以接着读。
+
+[guo]: https://arxiv.org/html/1706.04599v2
+[kul]: https://arxiv.org/pdf/1807.00263v1
+[gr]: https://sites.stat.washington.edu/raftery/Research/PDF/Gneiting2007jasa.pdf
+[ovadia]: https://arxiv.org/pdf/1906.02530v2
+[nixon]: https://arxiv.org/pdf/1904.01685v2

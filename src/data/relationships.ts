@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ml-lifecycle": ["model-evaluation", "train-test-splits", "git-reproducibility"],
+  "uncertainty-calibration": ["softmax", "cross-entropy", "quantile-regression", "train-test-splits"],
   "conformal-prediction": ["quantile-regression", "train-test-splits", "expectation-variance"],
   "deep-ensembles": ["multilayer-perceptron", "maximum-likelihood", "gaussian", "bagging"],
   "activation-patching": ["mechanistic-interpretability", "transformer", "counterfactuals"],
@@ -886,6 +888,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ml-lifecycle", "data-pipelines"],
+  ["ml-lifecycle", "training-pipelines"],
+  ["ml-lifecycle", "model-registry"],
+  ["ml-lifecycle", "experiment-tracking"],
+  ["ml-lifecycle", "online-learning"],
+  ["ml-lifecycle", "domain-adaptation"],
+  ["uncertainty-calibration", "llm-calibration"],
+  ["uncertainty-calibration", "aleatoric-epistemic"],
+  ["uncertainty-calibration", "deep-ensembles"],
+  ["uncertainty-calibration", "conformal-prediction"],
+  ["uncertainty-calibration", "domain-adaptation"],
   ["conformal-prediction", "confidence-intervals"],
   ["conformal-prediction", "permutation-tests"],
   ["conformal-prediction", "domain-adaptation"],
