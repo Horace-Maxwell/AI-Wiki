@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "clinical-prediction": ["logistic-regression", "roc-auc", "calibration-metrics"],
+  "medical-imaging": ["image-classification", "semantic-segmentation", "roc-auc"],
   "learning-analytics": ["logistic-regression", "roc-auc", "precision-recall"],
   "intelligent-tutoring": ["bayes-theorem", "conditional-probability", "markov-chains"],
   "ai-search-products": ["information-retrieval", "rag", "ranking-metrics"],
@@ -974,6 +976,21 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["clinical-prediction", "survival-analysis"],
+  ["clinical-prediction", "data-drift"],
+  ["clinical-prediction", "ml-monitoring"],
+  ["clinical-prediction", "canary-shadow"],
+  ["clinical-prediction", "imbalanced-learning"],
+  ["clinical-prediction", "evaluation-reporting"],
+  ["clinical-prediction", "tabular-prediction"],
+  ["medical-imaging", "unet"],
+  ["medical-imaging", "transfer-learning"],
+  ["medical-imaging", "slice-evaluation"],
+  ["medical-imaging", "out-of-distribution"],
+  ["medical-imaging", "inter-annotator-agreement"],
+  ["medical-imaging", "data-labeling"],
+  ["medical-imaging", "evaluation-reporting"],
+  ["medical-imaging", "clinical-prediction"],
   ["learning-analytics", "lstm"],
   ["learning-analytics", "imbalanced-learning"],
   ["learning-analytics", "slice-evaluation"],
