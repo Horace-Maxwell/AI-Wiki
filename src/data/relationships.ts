@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "precision-recall": ["confusion-matrix", "model-evaluation"],
+  "confusion-matrix": ["model-evaluation", "bayes-theorem"],
   "inter-annotator-agreement": ["data-labeling", "conditional-probability"],
   "data-labeling": ["supervised-learning", "train-test-splits", "expectation-maximization"],
   "dataset-documentation": ["data-versioning", "sampling-bias", "train-test-splits"],
@@ -942,6 +944,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["precision-recall", "retrieval-metrics"],
+  ["precision-recall", "information-retrieval"],
+  ["precision-recall", "multi-label-learning"],
+  ["precision-recall", "cost-sensitive-learning"],
+  ["precision-recall", "pr-auc"],
+  ["confusion-matrix", "imbalanced-learning"],
+  ["confusion-matrix", "cost-sensitive-learning"],
+  ["confusion-matrix", "logistic-regression"],
+  ["confusion-matrix", "uncertainty-calibration"],
+  ["confusion-matrix", "multi-label-learning"],
+  ["confusion-matrix", "roc-auc"],
   ["inter-annotator-agreement", "confidence-intervals"],
   ["inter-annotator-agreement", "bootstrap"],
   ["inter-annotator-agreement", "hypothesis-testing"],
