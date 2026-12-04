@@ -1,0 +1,270 @@
+---
+{"topic": "feature-stores", "locale": "zh", "title": "特征存储：训练和服务共用一套特征", "description": "特征存储保存共享的特征定义、用于构建训练集的特征历史值，以及供线上预测使用的最新值。本文介绍时点连接如何阻止未来信息泄漏进训练数据，物化与新鲜度是什么意思，以及 Uber 的 Michelangelo 和 Feast 是怎么做的。", "kind": "engineering", "level": "intermediate", "sources": ["feast-docs-v0-66-0-scoped-017", "uber-michelangelo-2017-scoped-017", "breck-data-validation-2019-scoped-017", "polyzotis-data-lifecycle-2018-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening sections myself in both languages. Research and prose were done by the same writer subagent, so I checked facts.md claims against the sources directly. I ran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): the output is identical to example.stdout.txt, the python block in en.mdx and zh.mdx is byte-identical to example.py, and every number quoted in the prose matches. I checked the TTL join formula against the Feast description and the staleness model s(t)=t-k*floor(t/k) (0 to k-1, mean (k-1)/2 over whole cycles), both labelled as ours; I re-derived the k=28 mean staleness (refreshes at days 140, 168, 196, 224 over the 76-day test window 150-225 give about 14.3-14.5 days, a day above 13.5 because the window starts 10 days into a cycle) and the TTL exercise (none, 5, none, none). The equal point-in-time offline/live AUC is literally the same computation in the code and is now stated as true by construction. The writer had read the Uber Michelangelo post only through a fetch tool's model-written summary after an HTTP 406. I fetched the raw HTML myself with curl and a browser User-Agent (HTTP 200), extracted and read the full text, and confirmed the key sentences in the Wayback snapshot of 2024-12-22; every Michelangelo claim in both languages is supported, including 'approximately 10,000 features', so the source stays with new locators. I read the raw Feast docs at tag v0.66.0 (commit 1d5be950; GitHub release published 2026-08-21, before the 2026-09-04 cutoff): README, concepts overview, point-in-time-joins (whole file, including filter_by_created_timestamp and the note that not all offline stores support it), feature-view, feature-retrieval, data-ingestion, architecture overview, push-vs-pull, write-patterns, offline-store and online-store. I re-read Breck et al. 2019 §4 (time travel, p. 6) and §6.2 (feature-store migration, p. 10) and Polyzotis et al. 2018 §2.2, §3.2.2 and §5.1. Shared Breck and Polyzotis rows are identical to those in data-pipelines; aliases avoid 'point-in-time join'/'时点连接' and are unique ignoring case; catalogue IDs and links check out; MDX/KaTeX compile and the draft prose lint passes. Not checked: Michelangelo figures, Feast reference docs and source code.", "reviewRecord": "feature-stores"}
+---
+<h2 id="intuition">一个共享的特征货架</h2>
+
+特征存储是一个存放模型输入的共享系统。它保存每个特征的定义、用于构建训练集的特征历史值，以及供预测时快速查询的最新值。它的两项任务是：让训练和服务用上同样的特征，以及在构建训练数据时不泄漏未来。[Introduction][feast]
+
+设想一个外卖应用要预测送达时间。一个有用的输入是餐厅过去七天的平均出餐时间。另一个是同一个平均值，但只算过去一小时。Uber 在2017年描述的正是这两个特征。第一个每天刷新一次就够了。第二个必须从实时的事件流中计算。训练时两者都要从历史中取，预测时又都要在几毫秒内取到。[Use case; Online; Scale and latency][michelangelo]
+
+没有共享存储时，每个团队都为每个特征写自己的代码，训练写一遍，服务再写一遍。两个版本会渐渐走样。特征存储让团队只定义一次特征，给它一个名字和负责人，再在多个模型之间复用。[Shared feature store][michelangelo]
+
+微妙之处在于时间。一个训练样本对应过去的一个时刻：“10:30 这位司机发起了一次行程请求”。它的特征必须是10:30 时已知的值，而不是之后的值。弄错这一点，未来就会悄悄泄漏进训练数据。本文讲特征存储如何处理这个问题、它提供的值有多新鲜，以及它把哪些事留给别的工具。一个可运行的例子在合成数据上展示这两种效应。
+
+<h2 id="theory">定义、两个存储与时间</h2>
+
+本节介绍特征存储的组成、时点连接，以及特征值如何进入在线存储。
+
+### 组成部分
+
+我们以开源特征存储 Feast 为贯穿全文的例子，所读文档的版本是0.66.0。它的主要概念如下。[Overview; Feature view][feast]
+
+- <strong>实体</strong>是特征所描述的对象，比如一位司机。它有一个连接键，比如 `driver_id`。
+- <strong>特征视图</strong>是一组带时间戳、来自同一个数据源的特征。
+- <strong>特征服务</strong>把某个模型版本需要的特征归为一组。
+- <strong>注册表</strong>保存所有这些定义。它们以代码形式写成，并放在版本控制里。
+
+Feast 有两个存储。<strong>离线存储</strong>保存特征值的完整历史，用来构建训练集和做批量预测。<strong>在线存储</strong>在预测时以低延迟回答查询。[Introduction; Offline store][feast]
+
+Uber 在2017年描述的 Michelangelo 平台也是这种结构。用于训练的特征由定时作业在数据湖上计算，供在线模型使用的特征则预先算好，存进一个快速的键值存储。当时各团队共享约10,000个特征，每个特征都有负责人、说明和服务等级协议。模型按名字引用特征，由平台完成连接。[Shared feature store; Offline; Online][michelangelo]
+
+### 泄漏与朴素连接
+
+训练数据从带标签的事件开始。Feast 把这张表叫作实体数据表：每一行有一个实体、一个时间戳，通常还有一个标签。训练前，我们要给每一行接上特征值。[Point-in-time joins][feast]
+
+朴素的做法是给每个实体接上它当前的特征值。对旧的行来说这是错的。一行三月的数据于是带上了六月算出的值，而这个值可能已经反映了三月之后发生的事，甚至包括标签本身。Polyzotis 等人描述过这种泄漏：当标签信息藏进另一个特征里，模型在离线评估中显得准得不真实，泛化却很差。[第3.2.2节][polyzotis]
+
+Breck 等人描述了一种他们称为“时间穿越”的情形。构建训练数据时，从数据库读取一条广告的点击数。到那时，这个数已经包含了广告展示之后才发生的点击。所以训练时的值比模型在线上看到的值更高。[第4节][breck] 各种泄漏问题的完整梳理是 `data-leakage` 的主题。
+
+### 时点连接
+
+时点连接给每一行接上该行时间戳那一刻的特征值。Feast 从该行的时间戳往回找，取最近的值，但往回找的范围不超过一个存活时间（TTL）。[Point-in-time joins][feast]
+
+$$x(e,t)=v\big(e,\tau^\ast\big),\qquad \tau^\ast=\max\big\{\tau:\ \tau\le t,\ t-\tau\le \mathrm{TTL}\big\}$$
+
+用话说：对实体 $e$ 在时刻 $t$，使用在最晚的时刻 $\tau^\ast$ 记录的值 $v$；这个时刻不晚于 $t$，也不比 TTL 更早。如果找不到这样的时刻，这个特征就缺失。这个公式是我们对 Feast 描述的简洁改写。
+
+TTL 是从每一行自己的时间戳算起的，而不是从查询运行的时刻算起。Feast 文档给了一个 TTL 为两小时的例子。比所有特征值都早的一行接不到任何值。比最新特征值晚11小时的一行超出了 TTL，也接不到值。[Point-in-time joins][feast] 已发表的[面向 AI 数据工作的 SQL](/zh/wiki/sql-ai/)一文在 SQLite 里手工构建了同类连接。
+
+### 事件时间与创建时间
+
+一个值有两个时间。事件时间说明这个值在什么时候成立。创建时间说明它在什么时候被写入。数据迟到或事后被更正时，两者就会不同。
+
+在这里所读的 Feast 文档中，默认的连接只按事件时间过滤。创建时间只用来在事件时间相同的几行之间做选择。所以，在某一行的时间戳之后才被更正的值，仍可能被接到这一行上。这是泄漏，因为预测时还不知道这次更正。有一个选项 `filter_by_created_timestamp`，它额外要求创建时间不晚于该行的时间戳。并非所有离线存储都支持它。[Retrieving features as of the event time][feast]
+
+### 物化与在线存储
+
+在线存储只为每个实体键保留最新的值，不保留历史。值通过物化进入在线存储：一个作业从离线存储或数据源读取最新值，再写入在线存储。Feast 文档展示了如何按计划运行它的增量版本，比如用 Airflow 这样的工作流工具来调度。[Online store; Data ingestion][feast]
+
+由此有两个推论。第一，不能用在线存储来构建训练数据：它会给每一个旧行接上今天的值，这就是朴素连接。第二，提供出去的值和最近一次物化一样旧。两次刷新之间，在线存储提供的是陈旧的值。
+
+### 新鲜度
+
+新鲜度是指提供出去的值有多新。假设特征每天变化，在线存储每 $k$ 天刷新一次，刷新发生在第 $0,k,2k,\dots$ 天。那么第 $t$ 天的一次查询看到的是最近一次刷新时的值。
+
+$$s(t)=t-k\left\lfloor t/k\right\rfloor$$
+
+用话说：陈旧度 $s(t)$ 是距离上次刷新的天数。它从0增长到 $k-1$，然后归零。在很多天上平均，它约为 $(k-1)/2$。这是我们对定期刷新的简单建模，不是来源中的公式。
+
+Michelangelo 用了两条路径。批量特征每隔几小时或每天刷新一次，被批量装载进在线存储。近实时特征从事件流中计算，写入在线存储，同时记入日志，让训练能用上同样的值。[Online][michelangelo] 在 Feast 中，由数据生产方把值推送进在线存储，而不是由 Feast 在请求到来时再去取。这让读取很快，但不保证强一致性。Feast 指出，异步写入可能留下陈旧的数据，对贷款额度这样的决策可能不可接受。[Push vs pull model; Writing data][feast]
+
+### 训练和服务共用一个定义
+
+更深一层的目标，是在两处用同一种方式计算特征。Michelangelo 的特征变换用一种小语言来写，同样的表达式在训练和预测时原样运行。它的批量特征在两边也来自同一条流水线。[Domain specific language; Online][michelangelo] Feast 文档建议预先计算特征，让服务只是一次简单的查询。[Architecture overview][feast] 两条代码路径不一致时，就会出现训练–服务偏差，这在 `data-pipelines` 中讨论。
+
+<h2 id="implementation">玩具存储里的泄漏与陈旧</h2>
+
+本节模拟一个小型流失预测模型。所有数据都是合成的。
+
+共有3,000个客户和240天。每个客户每天有一个参与度分数，围绕着他自己的基线波动。一半客户会在随机的一天取消服务，也就是流失。在流失前的21天里，他们的分数逐渐下降。流失之后账户关闭，分数被写成0。最后这个细节就是陷阱：它是事件发生之后的信息。
+
+实体数据表中每个客户最多有四个预测日，只在客户仍然活跃时保留。如果客户在接下来14天内流失，标签为1。特征是最新的分数及其7天变化量。我们用第150天之前的行训练一个[逻辑回归](/zh/wiki/logistic-regression/)，用之后的行测试。这是按时间划分，参见[训练、验证与测试集划分](/zh/wiki/train-test-splits/)。
+
+我们比较两种连接。朴素连接取每个客户的最新值，也就是在线存储里存的值。时点连接取每一行当天的值。然后做“线上”评估：在测试行上，使用一个新鲜的在线存储在那一天会提供的值。质量用 AUC 衡量，即模型把一个随机流失客户排在一个随机未流失客户前面的概率。瞎猜时 AUC 是0.5，完美排序时是1；参见 `roc-auc`。
+
+```python
+# Point-in-time joins, label leakage and feature freshness in a toy feature store (synthetic data only).
+import numpy as np
+
+rng = np.random.default_rng(2017)
+C, T, H = 3000, 240, 14  # customers, days of history, label horizon in days
+
+base = rng.normal(5.0, 1.0, C)
+churns = rng.uniform(0, 1, C) < 0.5
+churn_day = np.where(churns, rng.integers(30, T, C), 10**6)
+days = np.arange(T)
+E = base[:, None] + rng.normal(0, 0.6, (C, T))  # daily engagement score, one row per customer
+lead = churn_day[:, None] - days[None, :]
+E -= np.where((lead > 0) & (lead <= 21), 3.0 * (21 - lead) / 21, 0.0)  # decline before churn
+E[lead <= 0] = 0.0  # after churn the account is closed and the score is written as 0
+
+rows = []  # entity dataframe: (customer, prediction day, label)
+for c in range(C):
+    for t in rng.integers(28, T - H, 4):
+        if t < churn_day[c]:  # only predict for customers who are still active
+            rows.append((c, t, float(t < churn_day[c] <= t + H)))
+rows = np.array(rows)
+cust, tday, y = rows[:, 0].astype(int), rows[:, 1].astype(int), rows[:, 2]
+print("entity rows: %d, positive rate %.3f" % (len(y), y.mean()))
+
+
+def features_as_of(c, t):
+    # point-in-time lookup: the latest value at or before day t, and its 7-day change
+    return np.c_[E[c, t], E[c, t] - E[c, t - 7]]
+
+
+def features_latest(c):
+    # what an online store holds: only the latest value per entity
+    return features_as_of(c, np.full(len(c), T - 1))
+
+
+def fit_logistic(X, y, steps=60, lam=1e-4):
+    X = np.c_[np.ones(len(X)), X]
+    w = np.zeros(X.shape[1])
+    for _ in range(steps):  # Newton steps
+        p = 1 / (1 + np.exp(-X @ w))
+        g = X.T @ (p - y) / len(y) + lam * w
+        Hs = X.T @ ((p * (1 - p))[:, None] * X) / len(y) + lam * np.eye(X.shape[1])
+        w -= np.linalg.solve(Hs, g)
+    return w
+
+
+def predict(w, X):
+    return 1 / (1 + np.exp(-(w[0] + X @ w[1:])))
+
+
+def auc(score, y):
+    order = np.argsort(score, kind="stable")
+    ranks = np.empty(len(score))
+    ranks[order] = np.arange(1, len(score) + 1)
+    pos = y == 1
+    return (ranks[pos].sum() - pos.sum() * (pos.sum() + 1) / 2) / (pos.sum() * (~pos).sum())
+
+
+def report(name, p, y):
+    print("  %-38s AUC %.3f" % (name, auc(p, y)))
+
+
+train, test = tday < 150, tday >= 150  # split by time, not at random
+X_pit = features_as_of(cust, tday)
+X_naive = features_latest(cust)
+w_naive = fit_logistic(X_naive[train], y[train])
+w_pit = fit_logistic(X_pit[train], y[train])
+zero = (X_naive[:, 0] == 0)
+print("rows whose naive feature is the post-churn 0: %d (%.1f%% of positives, %.1f%% of negatives)"
+      % (zero.sum(), 100 * zero[y == 1].mean(), 100 * zero[y == 0].mean()))
+print()
+print("Naive join (latest value), trained on days < 150:")
+report("offline test, naive features", predict(w_naive, X_naive[test]), y[test])
+report("live, point-in-time features", predict(w_naive, X_pit[test]), y[test])
+print("Point-in-time join, trained on days < 150:")
+report("offline test, point-in-time features", predict(w_pit, X_pit[test]), y[test])
+report("live, point-in-time features", predict(w_pit, X_pit[test]), y[test])
+
+print()
+print("Freshness: online store refreshed every k days, point-in-time model")
+for k in [1, 3, 7, 14, 28]:
+    served_day = (tday // k) * k  # value from the last materialization at or before t
+    X_served = features_as_of(cust, served_day)
+    p = predict(w_pit, X_served[test])
+    print("  k = %2d  mean staleness %4.1f days  AUC %.3f" % (k, (tday - served_day)[test].mean(), auc(p, y[test])))
+
+print()
+print("TTL: a lookup older than the TTL returns nothing (k = 14 refresh)")
+served_day = (tday // 14) * 14
+for ttl in [7, 14]:
+    missing = (tday - served_day)[test] > ttl
+    print("  TTL %2d days: %.1f%% of test lookups return no value" % (ttl, 100 * missing.mean()))
+```
+
+程序输出：
+
+```text
+entity rows: 9349, positive rate 0.039
+rows whose naive feature is the post-churn 0: 3281 (100.0% of positives, 32.4% of negatives)
+
+Naive join (latest value), trained on days < 150:
+  offline test, naive features           AUC 0.926
+  live, point-in-time features           AUC 0.747
+Point-in-time join, trained on days < 150:
+  offline test, point-in-time features   AUC 0.906
+  live, point-in-time features           AUC 0.906
+
+Freshness: online store refreshed every k days, point-in-time model
+  k =  1  mean staleness  0.0 days  AUC 0.906
+  k =  3  mean staleness  1.0 days  AUC 0.866
+  k =  7  mean staleness  3.0 days  AUC 0.828
+  k = 14  mean staleness  6.6 days  AUC 0.752
+  k = 28  mean staleness 14.5 days  AUC 0.647
+
+TTL: a lookup older than the TTL returns nothing (k = 14 refresh)
+  TTL  7 days: 44.9% of test lookups return no value
+  TTL 14 days: 0.0% of test lookups return no value
+```
+
+<strong>泄漏从哪里来。</strong>大约三分之一的行，朴素特征恰好是0，也就是流失之后的值。其中包括所有正例行，也包括32.4%的负例：这些客户会流失，但流失发生在预测日14天之后。
+
+<strong>朴素连接夸大了离线结果。</strong>用朴素特征，模型在离线评估中看起来非常好。换成它在预测时真正会看到的值，AUC 从0.926降到0.747，离线数字把线上质量高估了0.179。
+
+<strong>时点连接给出诚实的估计。</strong>它的离线和线上 AUC 都是0.906。两者相等是由构造决定的，不是碰巧：在线存储新鲜时，离线和线上用的是同样的时点值，所以在这个玩具例子里两行代码算出的预测完全相同。诚实的模型在线上也比泄漏的模型好得多。
+
+<strong>陈旧的值损失准确率。</strong>随着刷新间隔 $k$ 变大，线上 AUC 稳步下降，$k=28$ 时降到0.647。这里的信号是最近三周的下降，所以一两周前的值会错过其中很大一部分。对较短的间隔，平均陈旧度接近 $(k-1)/2$。$k=28$ 时大约高出一天，因为76天的测试窗口不到三个刷新周期，而且从一个周期的第10天开始。
+
+<strong>TTL 把陈旧变成缺失。</strong>每14天刷新一次时，TTL 为7天会让44.9%的测试查询拿不到值。TTL 为14天时一个都没有，因为陈旧度从不超过13天。TTL 让陈旧变得可见而不是悄无声息，但模型随后必须处理缺失值。
+
+<h2 id="limitations">特征存储解决不了的问题</h2>
+
+本节根据来源和例子列出局限。
+
+<strong>它不是整条流水线。</strong>Feast 文档说，它不是 ETL 系统、工作流编排工具、数据仓库或数据库。它依赖上游流水线来产生特征值。[What Feast is not][feast]
+
+<strong>好几个难题仍然留着。</strong>同一份文档说，Feast 并不能完全解决数据集与标签的版本管理、训练–测试划分、端到端血缘或实验管理。[What Feast is not][feast] 这些属于 `data-versioning`、`experiment-tracking` 和 `training-pipelines`。
+
+<strong>时点正确依赖时间戳。</strong>连接的质量取决于它用的时间戳。如果事件时间不对，或者更正沿用了旧的事件时间，连接仍可能泄漏。除非打开按创建时间过滤，Feast 默认的事件时间连接会返回之后的更正。[Retrieving features as of the event time][feast]
+
+<strong>新鲜度要花钱，也要牺牲一致性。</strong>更新鲜的值需要更频繁的作业或一条流式路径。异步推送让读取保持快速，却放弃了强一致性。[Push vs pull model; Writing data][feast]
+
+<strong>共享会带来依赖。</strong>共享特征是别的团队维护的输入。负责人一改它，所有用它的模型都跟着变。Michelangelo 正是为此给共享特征配上负责人和服务等级协议。[Shared feature store][michelangelo] 在存储系统之间迁移特征本身也有风险；Breck 等人报告说，Google 有两个团队用数据校验来检查这类迁移。[第6.2节][breck]
+
+<strong>设计各不相同。</strong>“特征存储”不是一个标准。Feast 和 Michelangelo 是由各自的建造者描述的两种设计，分别见于2026年的文档和2017年的博客文章。其他系统会做出别的选择。
+
+<strong>例子只是玩具。</strong>它的数字由一个随机种子、3.9%的正例率和一个人为构造的泄漏决定。AUC 之间的小差异没有意义。重要的是模式：泄漏的特征美化离线结果，陈旧的特征损害线上结果。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖基本概念、一道手算、一个边界情形、一次设计选择和一次证据判断。
+
+1. 为什么不能通过读取在线存储来构建训练数据？
+
+   <strong>答案：</strong>在线存储只为每个实体保留最新的值。把这些值接到旧的标签行上，会让每一行都带上今天的值，包括标签时刻之后的信息。这就是朴素连接。在例子中，它的离线 AUC 是0.926，线上却只有0.747。
+
+2. 司机7的特征值是：09:00 为3，10:00 为5，13:00 为8。TTL 是两小时。对 08:30、10:30、12:30 和 16:00 这几行，时点连接分别返回什么？
+
+   <strong>答案：</strong>08:30：没有值，因为那时还没有任何值。10:30：5，最新的值来自10:00，只有半小时。12:30：没有值，最新的值仍来自10:00，已有2.5小时，超出 TTL。16:00：没有值，13:00 的值已有3小时。朴素的“最新值”连接会给这四行都接上8。
+
+3. 一个反欺诈团队今天更正了昨天的特征值。更正后的行保留原来的事件时间，但有新的创建时间。按事件时间做的时点连接能让训练保持诚实吗？
+
+   <strong>答案：</strong>默认不能。Feast 的默认连接只按事件时间过滤，并用创建时间挑选最新的版本，所以即使预测时没人知道这次更正，它也会泄漏进训练。还应要求创建时间不晚于该行的时间戳，就像 Feast 的 `filter_by_created_timestamp` 所做的那样。前提是创建时间反映了服务端何时能看到这个值。
+
+4. “过去一小时平均出餐时间”这个特征很重要，但在线存储由一个每日批处理作业刷新。你怎么办？
+
+   <strong>答案：</strong>每日刷新会让这个值最多旧一天，而例子表明陈旧会降低质量。应当改用近实时路径计算这个特征：从事件流聚合，推送进在线存储，同时记入日志供训练使用，就像 Michelangelo 那样。或者换成一个与刷新频率相符的每日特征。再设置一个 TTL，让陈旧的值变成缺失，而不是悄悄地变旧。
+
+5. 一家供应商说它的特征存储“消除了训练–服务偏差”。你应该检查什么？
+
+   <strong>答案：</strong>检查离线值和在线值是否由同一个定义计算。检查训练是否在正确的时间戳上使用时点连接，包括迟到的更正。检查在线值相对于训练时的假设有多新鲜。检查提供出去的值是否被记录下来并与离线值比较。Feast 自己的文档说它不能完全解决血缘或数据集版本管理，所以这种一概而论的说法值得怀疑。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这个想法的来历，并建议接下来读什么。
+
+2017年，Jeremy Hermann 和 Mike Del Balso 在 Uber 的博客上介绍了内部机器学习平台 Michelangelo。这个平台里有一个共享的特征存储。文章介绍了离线与在线的特征计算、来自事件流的近实时特征，以及训练和服务共用的一种特征语言。[Shared feature store; Online][michelangelo] Breck 等人（2019）报告说，Google 有两个团队在把特征迁移到新的存储时使用了数据校验。[第6.2节][breck] Polyzotis 等人（2018）梳理了背后的关注点：训练数据和服务数据要经过同样的准备，特征必须在服务时可用，标签不能泄漏进特征。[第2.2、3.2.2、5.1节][polyzotis]
+
+Feast 是一个开源特征存储。本文读的是它0.66.0版的文档（2026年8月发布），其中描述了离线与在线存储、带 TTL 的时点连接、物化，以及在线写入的推送模式。[Introduction; Point-in-time joins][feast]
+
+下一步：[面向 AI 数据工作的 SQL](/zh/wiki/sql-ai/) 讲如何手工构建时点特征；[训练、验证与测试集划分](/zh/wiki/train-test-splits/)讲按时间划分；[工程评测与实验设计](/zh/wiki/model-evaluation/)讲诚实的离线估计；[推荐系统](/zh/wiki/recommendation-systems/)和[双塔模型](/zh/wiki/two-tower-models/)是在线特征的常见用途；[向量数据库](/zh/wiki/vector-databases/)是另一类低延迟存储。本系列中，`data-pipelines`、`ml-lifecycle`、`data-versioning` 和 `model-serving` 讲相邻的部分。
+
+[feast]: https://github.com/feast-dev/feast/tree/1d5be950cf718a674cb01eaf0fd0ad6f0a4c6335/docs
+[michelangelo]: https://www.uber.com/blog/michelangelo-machine-learning-platform/
+[breck]: https://proceedings.mlsys.org/paper_files/paper/2019/file/928f1160e52192e3e0017fb63ab65391-Paper.pdf
+[polyzotis]: https://sigmodrecord.org/publications/sigmodRecord/1806/pdfs/04_Surveys_Polyzotis.pdf

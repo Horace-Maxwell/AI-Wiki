@@ -1,0 +1,395 @@
+---
+{"topic": "data-pipelines", "locale": "en", "title": "Data pipelines for machine learning: getting the right data to training and serving", "description": "A data pipeline ingests raw data, checks it, turns it into features and delivers it to training and to live predictions. Learn how schemas and validation catch silent data errors, what training–serving skew is and how to detect it, and why reruns and backfills must be idempotent and traceable.", "kind": "engineering", "level": "intermediate", "sources": ["breck-data-validation-2019-scoped-017", "polyzotis-data-lifecycle-2018-scoped-017", "sculley-hidden-debt-2015-scoped-017", "airflow-best-practices-2-10-5-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening sections myself in both languages. Research and prose were done by the same writer subagent, so I checked facts.md claims against the sources directly. I ran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): the output is identical to example.stdout.txt, the python block in en.mdx and zh.mdx is byte-identical to example.py, the text block equals the stdout, and every number quoted in the prose matches. I re-derived the d-infinity exercise (0.10, tie between A and -1), checked the idempotence equation (correct for an overwrite of partition d from fixed inputs, labelled as our restatement) and the display equations are identical across languages. I downloaded and read with pdftotext: Breck et al. 2019 (SysML proceedings PDF pp. 1-10, including Example 1.1 on pp. 1-2 described there as reflecting an actual Google outage, §2-§4, Fig. 5, §5, §6.1 Table 1, §6.2), Polyzotis et al. 2018 (SIGMOD Record pp. 17-24: §2.2, §3.1, §3.2.1-3.2.2, §4-§4.2, §5.1), Sculley et al. 2015 (§3, §5, §7-§8) and the raw best-practices.rst at Airflow tag 2.10.5 (lines 31-66; the tag object points at commit b93c3db6, committed 2025-02-03). The Airflow lines support every rerun rule the article states; they do not use the word 'idempotent', and the article does not claim they do. I confirmed the shared sculley-hidden-debt-2015-scoped-017 row is identical to the one in ml-lifecycle/data.json and that no source ID is already in src/data/sources.ts. Aliases are unique ignoring case and not owned in src/data/aliases.json; prerequisites and related IDs are in the catalogue; all wiki links point to published articles in both locales; MDX/KaTeX compile and the draft prose lint passes. Not checked: Breck appendix B, Sculley §9 and the references of all papers; the TFX paper and the 2017 SIGMOD tutorial (mentioned only as cited).", "reviewRecord": "data-pipelines"}
+---
+<h2 id="intuition">The plumbing behind every model</h2>
+
+A data pipeline is the set of jobs that moves data from where it is produced to where a model uses it. It ingests raw records, checks them, turns them into features (the inputs a model reads) and delivers them to training and to live predictions. Many problems with production models start in the data, and many of them make no noise at all. [§1][breck]
+
+Here is a typical failure. An engineer tidies up some serving code. A lookup inside it now fails for a slice of requests and returns −1. The model still answers, just worse for that slice. The next day those logged requests become training data, and −1 is a perfectly valid integer, so nothing complains. The error keeps feeding itself until someone notices. Breck et al. describe a case like this from Google's production systems. [§1][breck]
+
+The lesson is that a model is not a program that crashes on bad input. It is robust to noise, so bad data lowers its accuracy quietly, often on one slice (subset) of the data only, while the overall numbers still look fine. That is why pipelines need explicit checks on the data itself. [§1][breck] [§4][polyzotis]
+
+This article covers four ideas. First, a pipeline's stages and its batch and streaming paths. Second, schemas and data validation. Third, training–serving skew: when the features a model sees live differ from those it was trained on. Fourth, reruns, backfills (recomputing past data) and lineage (records of where each output came from), which keep the pipeline's history trustworthy. A runnable example shows each idea on synthetic data.
+
+<h2 id="theory">Stages, checks and skew</h2>
+
+This section walks through the stages of a pipeline, the kinds of checks a validation system runs, and the main forms of training–serving skew.
+
+### The data lifecycle
+
+Polyzotis et al. describe the life of data in a production ML pipeline. Raw input arrives from databases, key-value stores and logs. A Prepare step turns it into features. Validate and Clean steps look for errors and fix them. Then the model is trained, evaluated and deployed. [§2.2][polyzotis]
+
+At serving time the same preparation must be applied to each incoming request. Serving data usually arrives one example at a time under tight latency limits. It is often logged and fed back as training data for the next round, which closes the loop. [§2.2][polyzotis]
+
+Pipelines run continuously. Each new batch, say one day of data, triggers a new run of the checks. This "batch" is a slice of time, not the mini-batch used inside training. [§2][breck]
+
+### Batch and streaming paths
+
+Some features can be computed once a day from stored history; this is the batch path. Others need to reflect the last few minutes, so they are computed from a stream of events; this is the streaming or near-real-time path. Either way, offline training data and online serving data are often produced by different code, because their speed and volume needs differ so much. That difference is the main source of skew, discussed below. [§4][breck] How a shared feature layer serves both paths is the subject of `feature-stores`.
+
+### Schemas: writing down what correct data looks like
+
+A schema is a written description of what correct data looks like. In a database it comes first and every write must obey it. In an ML pipeline, Breck et al. note, the data usually comes first, from systems owned by other teams. [§1, §3][breck]
+
+Their schema lists constraints for each feature:
+
+- its **type** (integer, float or bytes);
+- its **presence**, the fraction of examples that should contain it;
+- its **valency**, how many values it may have;
+- its **domain**, the allowed values or range. [§3, Fig. 2][breck]
+
+Each constraint targets a kind of code bug. A presence check catches a feature that a failed call silently dropped. A domain check catches a change in representation, such as country codes suddenly written in lower case. Context matters: an age of 150 is an error in years but fine in days. [§3][breck]
+
+Writing a schema by hand for thousands of features is tedious. So their system infers a first version from the data, suggests updates as data evolves, and lets people review them. Teams keep the schema in version control next to the code. [§3][breck]
+
+Polyzotis et al. list similar sanity checks. A latitude must lie in $[-90,90]$. A categorical feature should have its expected values. A feature should appear in enough examples, and a person has one age. [§3.1][polyzotis] They also give two errors that do not crash training. One is "US" turning into "us", which looks like a new country. The other is a unit change, such as an age in days becoming an age in hours. [§4][polyzotis]
+
+### Three kinds of validation
+
+Breck et al. run three kinds of checks. [§2][breck]
+
+- **Single-batch validation** asks whether one batch breaks the schema.
+- **Inter-batch validation** compares batches: training against serving, or today against yesterday.
+- **Model unit testing** feeds the training code synthetic data generated from the schema, to expose hidden assumptions. An example is taking the logarithm of a feature the schema allows to be zero.
+
+The model tests are a form of fuzz testing. In Google's fleet, the authors report, more than 70% of pipelines defined such a test; in one month the tests ran more than 80,000 times and 6% of runs failed. [§5, §6.1][breck]
+
+### Alerts people will act on
+
+A check is only useful if someone acts on it. On-call engineers learn to ignore alerts that are noisy or vague. [§1][breck] So an alert should be precise and point to a fix. "Country is missing in 18% of rows" is more useful than "Country is missing". [§2.2, §4.1][polyzotis]
+
+Classic statistical tests make poor alerts at ML scale. Breck et al. replaced 10,000 of 100 million standard normal values with draws of a wider normal, a change of 0.01%. A chi-square test still called the two samples different in 7 of 10 trials. [§4, Fig. 5][breck] Polyzotis et al. make the same point: with enough data, every field shows a "significant" change. [§4.2][polyzotis]
+
+Breck et al. use a simple distance instead. Group a feature's values into buckets and compare the share of each bucket in two batches. [§4][breck]
+
+$$d_\infty(p,q)=\max_{i\in S}\,\lvert p_i-q_i\rvert$$
+
+In words: $d_\infty$ is the largest change in share of any single value $i$ between the two batches, with shares $p_i$ and $q_i$. A team can set a threshold such as "no value may change by more than 1%", and an alert names the culprit value, for example −1 from a failing backend.
+
+### Training–serving skew
+
+Training–serving skew means the data a model sees in production differs from the data it was trained on. Breck et al. name three kinds. [§4][breck]
+
+- **Feature skew.** A feature has different values at training and serving time for the same example. Someone adds a feature to the training code but forgets the serving code. A subtler form is "time travel": the training job reads a click count from a database later, so it includes clicks that happened after the prediction was served.
+- **Distribution skew.** The training data's distribution differs from serving's, for example because the sample of serving logs used for training was drawn badly.
+- **Scoring/serving skew.** Only the items actually shown get labels. If 10 of 100 scored videos are shown, the other 90 never become training examples, which creates a feedback loop.
+
+The most common cause, they report, is separate code paths for offline training data and online serving. To find feature skew, the serving system logs a sample of what it served. The pipeline joins those logs with the offline features on the same keys and compares them value by value. Distribution skew is found with a distance such as $d_\infty$. [§4][breck]
+
+### Data dependencies and pipeline jungles
+
+Sculley et al. argue that data dependencies cost more than code dependencies. A compiler can trace code dependencies, but tools that trace which features depend on which upstream data are far less common. An input owned by another team, or produced by another model, can change at any time. Even an "improvement" upstream can hurt a model that learned the old behaviour. [§3][sculley]
+
+They also describe pipeline jungles: data-preparation code that grows by accretion into a tangle of scrapes, joins and sampling steps with intermediate files. Such code is hard to test and hard to recover after a failure. [§5][sculley] The remedy they suggest is to design data collection and feature extraction as a whole, even if that means a rewrite.
+
+### Reruns, backfills and lineage
+
+A pipeline will be rerun. A job times out and the scheduler retries it, or a bug is fixed and history must be recomputed. The Airflow documentation states the rule: treat a task like a database transaction, and make it produce the same outcome on every rerun. In practice that means three things. Overwrite or upsert results instead of appending them. Read and write a specific dated partition, not "the latest data". Do not use the current time inside the computation. [Creating a task][airflow]
+
+A property that makes this precise is idempotence. Let $\mathcal{T}$ be the output table and let $\operatorname{run}_d$ recompute partition $d$ from fixed inputs and overwrite it.
+
+$$\operatorname{run}_d\big(\operatorname{run}_d(\mathcal{T})\big)=\operatorname{run}_d(\mathcal{T})$$
+
+In words: running the job for day $d$ twice leaves the table exactly as running it once. A job that appends rows breaks this, because a retry adds a second copy. This formula is our compact restatement of the Airflow guidance, not a formula from the sources.
+
+A backfill applies a fix to all the data processed so far. [§2.2][polyzotis] Breck et al. mention it for a related case: new training-data code that changes a feature's meaning requires old batches to be backfilled. [§2][breck] Idempotent jobs make a backfill safe: just rerun every affected partition with the new code.
+
+Lineage, or provenance, records where each output came from: which inputs, which code version, which run. Polyzotis et al. distinguish coarse tracking at the level of whole datasets from fine tracking at the level of single features. Fine tracking can follow single features, but it tends to be tied to one system. [§3.2.2][polyzotis] Lineage tells you which outputs a fix must recompute, and which models were trained on bad data. Versioning the data itself is the subject of `data-versioning`.
+
+<h2 id="implementation">A small pipeline with checks</h2>
+
+This section builds a toy pipeline in plain Python and numpy. All data are synthetic. The example has three parts.
+
+**Part 1, validation.** Trip records are dictionaries with three fields: distance in km, a city code and a fare. A schema gives each field a type, a range or domain, and a required presence. Day 1 is clean. On day 2 an upstream system switches from kilometres to metres. On day 3 a refactor drops the fare column, writes 10% of city codes in lower case and adds a new column.
+
+**Part 2, skew.** A [logistic regression](/en/wiki/logistic-regression/) predicts late deliveries from trip distance. It is trained on correct offline features. At serving time, a refactored lookup fails for 25% of requests and returns −1.
+
+**Part 3, reruns.** Five daily partitions of raw trips are aggregated into trips per city. The day-3 job is retried once. Then a bug fix (cancelled trips should not count) is backfilled, with a lineage record for every partition.
+
+```python
+# A toy data pipeline: schema checks, training-serving skew, idempotent reruns (synthetic data only).
+import hashlib
+import json
+
+import numpy as np
+
+rng = np.random.default_rng(2019)
+
+SCHEMA = {
+    "trip_km": {"type": float, "min": 0.0, "max": 200.0, "presence": 1.0},
+    "city": {"type": str, "domain": {"A", "B", "C"}, "presence": 1.0},
+    "fare": {"type": float, "min": 0.0, "max": 500.0, "presence": 1.0},
+}
+
+
+def make_batch(n):
+    km = rng.gamma(2.0, 4.0, n)
+    city = rng.choice(["A", "B", "C"], n, p=[0.5, 0.3, 0.2])
+    fare = 3.0 + 1.8 * km + rng.normal(0, 2.0, n)
+    return [{"trip_km": float(k), "city": str(c), "fare": float(max(f, 0.5))}
+            for k, c, f in zip(km, city, fare)]
+
+
+def validate(batch):
+    anomalies = []
+    seen = {key for row in batch for key in row}
+    for key in sorted(seen - set(SCHEMA)):
+        anomalies.append("new column '%s' not in schema" % key)
+    for key, rule in SCHEMA.items():
+        values = [row[key] for row in batch if key in row]
+        presence = len(values) / len(batch)
+        if presence == 0:
+            anomalies.append("missing column '%s'" % key)
+            continue
+        if presence < rule["presence"]:
+            anomalies.append("'%s' present in only %.1f%% of rows" % (key, 100 * presence))
+        if any(not isinstance(v, rule["type"]) for v in values):
+            anomalies.append("'%s' has values of the wrong type" % key)
+            continue
+        if "domain" in rule:
+            bad = sorted({v for v in values if v not in rule["domain"]})
+            if bad:
+                share = sum(v not in rule["domain"] for v in values) / len(values)
+                anomalies.append("'%s' out-of-domain values %s in %.1f%% of rows" % (key, bad, 100 * share))
+        else:
+            out = sum(not rule["min"] <= v <= rule["max"] for v in values) / len(values)
+            if out > 0:
+                anomalies.append("'%s' out of range [%g, %g] in %.1f%% of rows (median %.1f)"
+                                 % (key, rule["min"], rule["max"], 100 * out, float(np.median(values))))
+    return anomalies
+
+
+print("Part 1: schema validation of three daily batches")
+day1 = make_batch(1000)
+day2 = make_batch(1000)
+for row in day2:
+    row["trip_km"] *= 1000.0  # upstream switched to metres without telling anyone
+day3 = make_batch(1000)
+for i, row in enumerate(day3):
+    del row["fare"]  # a refactor stopped emitting the fare column
+    if i % 10 == 0:
+        row["city"] = row["city"].lower()  # 10% of rows now use lower-case codes
+    row["promo"] = 0.0  # and a new column appeared
+for name, batch in [("day 1", day1), ("day 2", day2), ("day 3", day3)]:
+    found = validate(batch)
+    print("%s: %d anomalies" % (name, len(found)))
+    for a in found:
+        print("   -", a)
+
+
+def sigmoid(z):
+    return 1 / (1 + np.exp(-z))
+
+
+def fit_logistic(x, y, steps=50):
+    X = np.c_[np.ones_like(x), x]
+    w = np.zeros(2)
+    for _ in range(steps):  # Newton steps
+        p = sigmoid(X @ w)
+        g = X.T @ (p - y) / len(y)
+        H = X.T @ ((p * (1 - p))[:, None] * X) / len(y) + 1e-6 * np.eye(2)
+        w -= np.linalg.solve(H, g)
+    return w
+
+
+def accuracy(w, x, y):
+    return float(np.mean((sigmoid(w[0] + w[1] * x) > 0.5) == y))
+
+
+def bucket_shares(x):
+    edges = [-np.inf, 0, 5, 10, 15, 20, np.inf]
+    labels = ["<0", "0-5", "5-10", "10-15", "15-20", ">=20"]
+    counts = np.histogram(x, bins=edges)[0]
+    return dict(zip(labels, counts / len(x)))
+
+
+def d_inf(p, q):
+    culprit = max(p, key=lambda k: abs(p[k] - q[k]))
+    return abs(p[culprit] - q[culprit]), culprit
+
+
+print()
+print("Part 2: training-serving skew")
+n = 20000
+km = rng.gamma(2.0, 4.0, n)
+late = (rng.uniform(0, 1, n) < sigmoid(0.4 * (km - 10))).astype(float)
+train, test = slice(0, 10000), slice(10000, n)
+w = fit_logistic(km[train], late[train])
+print("model trained on offline features: weight on km %.3f, intercept %.3f" % (w[1], w[0]))
+offline_feature = km[test].copy()
+served_feature = km[test].copy()
+failed = rng.uniform(0, 1, len(served_feature)) < 0.25
+served_feature[failed] = -1.0  # a refactored lookup returns -1 when its call fails
+print("test accuracy with offline-computed features: %.3f" % accuracy(w, offline_feature, late[test]))
+print("test accuracy with features as served online: %.3f" % accuracy(w, served_feature, late[test]))
+print("accuracy on the affected 25%% slice: offline %.3f, served %.3f"
+      % (accuracy(w, offline_feature[failed], late[test][failed]),
+         accuracy(w, served_feature[failed], late[test][failed])))
+mismatch = np.mean(np.abs(offline_feature - served_feature) > 1e-9)
+print("key-join of logged serving features with offline recomputation: %.1f%% of keys differ" % (100 * mismatch))
+dist, culprit = d_inf(bucket_shares(km[train]), bucket_shares(served_feature))
+print("largest change in bucket share, training vs serving: %.3f in bucket '%s'" % (dist, culprit))
+dist2, culprit2 = d_inf(bucket_shares(km[train]), bucket_shares(offline_feature))
+print("same distance for a healthy serving sample: %.3f (bucket '%s')" % (dist2, culprit2))
+
+print()
+print("Part 3: reruns, backfills and lineage")
+raw = {}
+for day in range(1, 6):
+    m = int(rng.integers(80, 121))
+    raw[day] = [{"city": str(c), "km": round(float(k), 2), "cancelled": bool(x)}
+                for c, k, x in zip(rng.choice(["A", "B", "C"], m), rng.gamma(2.0, 4.0, m),
+                                   rng.uniform(0, 1, m) < 0.1)]
+
+
+def transform(rows, version):
+    out = {}
+    for r in rows:
+        if version >= 2 and r["cancelled"]:
+            continue  # v2 fixes a bug: cancelled trips are not real trips
+        trips, total = out.get(r["city"], (0, 0.0))
+        out[r["city"]] = (trips + 1, round(total + r["km"], 2))
+    return out
+
+
+def digest(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:10]
+
+
+append_table = []
+for day in range(1, 6):
+    for city, (trips, total) in sorted(transform(raw[day], 1).items()):
+        append_table.append((day, city, trips, total))
+for city, (trips, total) in sorted(transform(raw[3], 1).items()):
+    append_table.append((3, city, trips, total))  # the scheduler retried day 3 after a timeout
+true_trips = sum(len(raw[d]) for d in raw)
+print("append-only writer after one retry: %d trips in table, %d in raw data"
+      % (sum(r[2] for r in append_table), true_trips))
+
+partitions, lineage = {}, {}
+
+
+def run(day, version):
+    partitions[day] = transform(raw[day], version)  # overwrite the whole partition
+    lineage[day] = {"input": digest(raw[day]), "code": "v%d" % version, "output": digest(partitions[day])}
+
+
+for day in range(1, 6):
+    run(day, 1)
+run(3, 1)  # the same retry
+print("partition-overwrite writer after one retry: %d trips in table"
+      % sum(t for p in partitions.values() for t, _ in p.values()))
+before = dict(lineage)
+for day in range(1, 6):
+    run(day, 2)  # backfill all partitions with the fixed code
+print("after backfill with v2: %d trips (cancelled trips removed: %d)"
+      % (sum(t for p in partitions.values() for t, _ in p.values()),
+         sum(r["cancelled"] for d in raw for r in raw[d])))
+for day in range(1, 6):
+    print("  day %d  input %s  v1 output %s -> %s output %s"
+          % (day, lineage[day]["input"], before[day]["output"], lineage[day]["code"], lineage[day]["output"]))
+again = {day: digest(transform(raw[day], 2)) for day in range(1, 6)}
+print("re-running the backfill reproduces every output hash:", all(again[d] == lineage[d]["output"] for d in again))
+```
+
+The program prints:
+
+```text
+Part 1: schema validation of three daily batches
+day 1: 0 anomalies
+day 2: 1 anomalies
+   - 'trip_km' out of range [0, 200] in 99.8% of rows (median 6590.7)
+day 3: 3 anomalies
+   - new column 'promo' not in schema
+   - 'city' out-of-domain values ['a', 'b', 'c'] in 10.0% of rows
+   - missing column 'fare'
+
+Part 2: training-serving skew
+model trained on offline features: weight on km 0.392, intercept -3.923
+test accuracy with offline-computed features: 0.817
+test accuracy with features as served online: 0.773
+accuracy on the affected 25% slice: offline 0.816, served 0.643
+key-join of logged serving features with offline recomputation: 25.1% of keys differ
+largest change in bucket share, training vs serving: 0.251 in bucket '<0'
+same distance for a healthy serving sample: 0.005 (bucket '0-5')
+
+Part 3: reruns, backfills and lineage
+append-only writer after one retry: 575 trips in table, 473 in raw data
+partition-overwrite writer after one retry: 473 trips in table
+after backfill with v2: 432 trips (cancelled trips removed: 41)
+  day 1  input 980156890b  v1 output 0e6f2dc080 -> v2 output c6d566122d
+  day 2  input 8974f13035  v1 output 74dbce1fec -> v2 output 8d2ebcce23
+  day 3  input 759a444820  v1 output f4097e6ea9 -> v2 output 9c246b04ad
+  day 4  input bf3df1eb25  v1 output e462e30f99 -> v2 output b4bd9c8177
+  day 5  input c1366538f1  v1 output cadf34bcfd -> v2 output 8a20c83972
+re-running the backfill reproduces every output hash: True
+```
+
+**The schema catches what training would not.** The switch to metres on day 2 produces one clear range anomaly, and each of day 3's three changes produces its own. Training code would have accepted the metres without complaint.
+
+**Skew costs accuracy on a slice.** The overall drop from offline to served features looks modest. On the affected 25% of requests, though, accuracy falls from 0.816 to 0.643. Aggregate metrics hide this slice effect.
+
+**Skew is easy to see if you look for it.** The key-join flags about a quarter of the keys, matching the 25% failure rate. The bucket distance $d_\infty$ names the bucket `<0` as the culprit, while a healthy serving sample stays close to zero.
+
+**Appending is not safe to retry.** The retry adds day 3 a second time to the append-only table, so it counts more trips than the raw data contain. The partition-overwrite table stays correct.
+
+**Backfills are safe when jobs are idempotent.** Rerunning every partition with the fixed code removes exactly the cancelled trips. In the lineage records the input hash stays the same while the code version and output hash change, and a second backfill reproduces every output hash.
+
+<h2 id="limitations">What validation cannot do</h2>
+
+This section lists the limits of data checks, from the sources and from the example.
+
+**Checks only cover what the schema says.** Breck et al. make no claim of completeness; some reasonable properties cannot be written in their schema. [§3][breck] A wrong value inside the allowed range, such as a valid but incorrect city, passes every check.
+
+**Schemas can be too strict or too loose.** A schema inferred from data can overfit one batch and raise false alarms, which teaches people to ignore alerts. Breck et al. rely on heuristics to avoid this and call a formal method future work. [§3][breck]
+
+**Thresholds need judgement.** A distance like $d_\infty$ is easy to read, but someone must still pick the threshold. Polyzotis et al. note that an alert about a distribution shift may not tell the engineer what to fix. [§4.1][polyzotis] Some anomalies stay unfixed because the bad batch can simply age out of the training window, or because an alert was missed. [§6.1][breck]
+
+**Some skew is hard to detect.** Scoring/serving skew arises from items that never get labels, so there is nothing to join against. Breck et al. call it harder to detect than the other two kinds. [§4][breck]
+
+**Model tests are not proof.** Random schema-based inputs may pass through training code without hitting the faulty branch. [§5][breck]
+
+**Idempotence needs fixed inputs.** Rerunning a partition reproduces its output only if the inputs for that partition have not changed. If upstream data are corrected, the rerun gives a new answer, which is the point of a backfill but also why lineage must record input versions. [Creating a task][airflow]
+
+**Production numbers are one company's.** The fleet statistics and case results above come from Google's pipelines as reported by the authors. They are not general rates.
+
+**The example is a toy.** Its data, failure rates and model are invented. The 25% failure rate decides how much accuracy drops; the point is the pattern, not the size.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the basic idea, a hand calculation, a boundary case, a design choice and an evidence judgment.
+
+1. Why can a model trained on corrupted data keep running instead of failing, and why does that make data validation necessary?
+
+   <strong>Answer:</strong> Training code accepts any value of the right type: −1 is a valid integer and metres are valid floats. Models tolerate noise, so accuracy drops a little, often only on one slice, while overall metrics look normal. Only explicit checks on the data reveal the error.
+
+2. A categorical feature has training shares A 0.50, B 0.30, C 0.20. Serving shares are A 0.40, B 0.30, C 0.20 and a new value −1 at 0.10. Compute $d_\infty$ and the culprit. With a threshold of 0.05, does it alert?
+
+   <strong>Answer:</strong> The differences are 0.10 for A, 0 for B and C, and 0.10 for −1, whose training share is 0. So $d_\infty=0.10$, a tie between A and −1. The drop in A happens because −1 took part of its share. It alerts, since 0.10 exceeds 0.05, and the value −1 points to a failing lookup.
+
+3. A chi-square test on 100 million rows rejects "same distribution" every day. Does that mean the data are broken?
+
+   <strong>Answer:</strong> No. With huge samples, tiny and harmless differences become statistically significant. In Breck et al.'s experiment a 0.01% change was rejected in 7 of 10 trials. Use an interpretable distance with a threshold the team chooses, such as $d_\infty$.
+
+4. A daily job appends yesterday's aggregates to a table and is sometimes retried after timeouts. It also reads "the latest available" upstream table. What two changes make reruns and backfills safe?
+
+   <strong>Answer:</strong> First, overwrite or upsert the partition for the run's own date instead of appending. Second, read the input partition for that date, not the latest data. Then a rerun or backfill gives the same output. Also record the input and code versions, so you know which outputs a fix must recompute.
+
+5. A team says its new pipeline "has no training–serving skew" because offline validation accuracy matches last month's. Is that enough evidence?
+
+   <strong>Answer:</strong> No. Offline accuracy uses offline features on both sides, so it cannot see skew. The team should join logged serving features with offline values for the same keys, and compare serving and training distributions. Google Play found its skew by comparing what serving logged with what training saw.
+
+<h2 id="research">History and further reading</h2>
+
+This section places the topic in time and suggests what to read next.
+
+In 2015 Sculley et al., a team at Google, described the hidden maintenance costs of ML systems. They named data dependencies, pipeline jungles and missing data tests among the main sources of technical debt. [§1, §3, §5, §8][sculley] In 2017 Polyzotis, Roy, Whang and Zinkevich gave a SIGMOD tutorial on data management for production ML. Their 2018 survey extends it and frames the problems as data understanding, validation and cleaning, and preparation. [§1][polyzotis] We cite the tutorial only as the survey reports it.
+
+In 2019 Breck, Polyzotis, Roy, Whang and Zinkevich described the data validation system inside TFX, Google's ML platform, and released its core as the TensorFlow Data Validation library. [§1][breck] They report that removing one skew in the Google Play recommender raised the app install rate on the store's main page by 2% in an online experiment. [§6.2][breck] The TFX platform paper by Baylor et al. (2017) is cited there; it was not read for this article.
+
+Next steps: [train, validation and test splits](/en/wiki/train-test-splits/) and [model evaluation](/en/wiki/model-evaluation/) for using the delivered data honestly; [SQL for AI data work](/en/wiki/sql-ai/) and [dataframes](/en/wiki/dataframes/) for the transformations themselves; [data formats](/en/wiki/data-formats/) and [data deduplication](/en/wiki/data-deduplication/) for ingestion details; [Git and reproducibility](/en/wiki/git-reproducibility/) for versioning code and schemas; [domain adaptation](/en/wiki/domain-adaptation/) for what to do when the data really shift. In this series, `feature-stores`, `ml-lifecycle`, `data-versioning` and `training-pipelines` continue the story.
+
+[breck]: https://proceedings.mlsys.org/paper_files/paper/2019/file/928f1160e52192e3e0017fb63ab65391-Paper.pdf
+[polyzotis]: https://sigmodrecord.org/publications/sigmodRecord/1806/pdfs/04_Surveys_Polyzotis.pdf
+[sculley]: https://papers.nips.cc/paper_files/paper/2015/file/86df7dcfd896fcaf2674f757a2463eba-Paper.pdf
+[airflow]: https://github.com/apache/airflow/blob/2.10.5/docs/apache-airflow/best-practices.rst

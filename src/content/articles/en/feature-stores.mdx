@@ -1,0 +1,270 @@
+---
+{"topic": "feature-stores", "locale": "en", "title": "Feature stores: one set of features for training and serving", "description": "A feature store keeps shared feature definitions, a history of feature values for building training sets and the latest values for live predictions. Learn how point-in-time joins stop future information leaking into training, what materialisation and freshness mean, and what Uber's Michelangelo and Feast do.", "kind": "engineering", "level": "intermediate", "sources": ["feast-docs-v0-66-0-scoped-017", "uber-michelangelo-2017-scoped-017", "breck-data-validation-2019-scoped-017", "polyzotis-data-lifecycle-2018-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening sections myself in both languages. Research and prose were done by the same writer subagent, so I checked facts.md claims against the sources directly. I ran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): the output is identical to example.stdout.txt, the python block in en.mdx and zh.mdx is byte-identical to example.py, and every number quoted in the prose matches. I checked the TTL join formula against the Feast description and the staleness model s(t)=t-k*floor(t/k) (0 to k-1, mean (k-1)/2 over whole cycles), both labelled as ours; I re-derived the k=28 mean staleness (refreshes at days 140, 168, 196, 224 over the 76-day test window 150-225 give about 14.3-14.5 days, a day above 13.5 because the window starts 10 days into a cycle) and the TTL exercise (none, 5, none, none). The equal point-in-time offline/live AUC is literally the same computation in the code and is now stated as true by construction. The writer had read the Uber Michelangelo post only through a fetch tool's model-written summary after an HTTP 406. I fetched the raw HTML myself with curl and a browser User-Agent (HTTP 200), extracted and read the full text, and confirmed the key sentences in the Wayback snapshot of 2024-12-22; every Michelangelo claim in both languages is supported, including 'approximately 10,000 features', so the source stays with new locators. I read the raw Feast docs at tag v0.66.0 (commit 1d5be950; GitHub release published 2026-08-21, before the 2026-09-04 cutoff): README, concepts overview, point-in-time-joins (whole file, including filter_by_created_timestamp and the note that not all offline stores support it), feature-view, feature-retrieval, data-ingestion, architecture overview, push-vs-pull, write-patterns, offline-store and online-store. I re-read Breck et al. 2019 §4 (time travel, p. 6) and §6.2 (feature-store migration, p. 10) and Polyzotis et al. 2018 §2.2, §3.2.2 and §5.1. Shared Breck and Polyzotis rows are identical to those in data-pipelines; aliases avoid 'point-in-time join'/'时点连接' and are unique ignoring case; catalogue IDs and links check out; MDX/KaTeX compile and the draft prose lint passes. Not checked: Michelangelo figures, Feast reference docs and source code.", "reviewRecord": "feature-stores"}
+---
+<h2 id="intuition">A shared shelf of features</h2>
+
+A feature store is a shared system for the inputs that models use. It keeps the definition of each feature, a history of its values for building training sets, and its latest values for fast lookups at prediction time. Its two jobs are to give training and serving the same features, and to build training data without leaking the future. [Introduction][feast]
+
+Imagine a food-delivery app that predicts delivery times. One useful input is a restaurant's average meal preparation time over the last seven days. Another is the same average over the last hour. Uber described exactly these two features in 2017. The first can be refreshed once a day. The second must be computed from a live stream of events. Both are needed in training, from history, and at prediction time, within milliseconds. [Use case; Online; Scale and latency][michelangelo]
+
+Without a shared store, each team writes its own code for each feature, once for training and again for serving. The two versions drift apart. A feature store lets a team define a feature once, give it a name and an owner, and reuse it across models. [Shared feature store][michelangelo]
+
+The subtle part is time. A training example is a moment in the past: "at 10:30 this driver requested a trip". Its features must be the values known at 10:30, not later ones. Getting this wrong quietly lets the future leak into the training data. This article explains how feature stores handle that, how fresh their served values are, and what they leave to other tools. A runnable example shows both effects on synthetic data.
+
+<h2 id="theory">Definitions, two stores and time</h2>
+
+This section describes the parts of a feature store, the point-in-time join, and how values move to the online store.
+
+### The parts
+
+We use Feast, an open-source feature store, as the running example, with its documentation at version 0.66.0. Its main concepts are these. [Overview; Feature view][feast]
+
+- An **entity** is the object a feature describes, such as a driver. It has a join key, such as `driver_id`.
+- A **feature view** is a group of features with timestamps that come from one data source.
+- A **feature service** groups the features a particular model version needs.
+- A **registry** stores all these definitions. They are written as code and kept in version control.
+
+Feast has two stores. The **offline store** holds the full history of feature values and is used to build training sets and batch predictions. The **online store** answers lookups at prediction time with low latency. [Introduction; Offline store][feast]
+
+Uber's Michelangelo platform, described in 2017, had the same shape. Features were computed by scheduled jobs over a data lake for training, and precomputed into a fast key-value store for online models. Teams shared about 10,000 features at the time, each with an owner, a description and a service-level agreement. Models referred to features by name, and the platform did the joins. [Shared feature store; Offline; Online][michelangelo]
+
+### Leakage and the naive join
+
+Training data starts from labelled events. Feast calls this table the entity dataframe: each row has an entity, a timestamp and usually a label. To train, we attach feature values to each row. [Point-in-time joins][feast]
+
+The naive way is to attach each entity's current feature value. That is wrong for old rows. A row from March then carries a value computed in June, which may already reflect what happened after March, including the label itself. Polyzotis et al. describe this leakage: when label information hides inside another feature, the model looks unrealistically accurate offline but generalises poorly. [§3.2.2][polyzotis]
+
+Breck et al. describe a version of this they call "time travel". An ad's click count is read from a database when the training data are built. By then it includes clicks that happened after the ad was served. So training values are higher than the values the model sees live. [§4][breck] The full catalogue of leakage problems is the subject of `data-leakage`.
+
+### The point-in-time join
+
+A point-in-time join attaches, to each row, the feature value as it was at that row's timestamp. Feast scans backward from the row's timestamp and takes the most recent value, but looks back no further than a time-to-live, or TTL. [Point-in-time joins][feast]
+
+$$x(e,t)=v\big(e,\tau^\ast\big),\qquad \tau^\ast=\max\big\{\tau:\ \tau\le t,\ t-\tau\le \mathrm{TTL}\big\}$$
+
+In words: for entity $e$ at time $t$, use the value $v$ recorded at the latest time $\tau^\ast$ that is not after $t$ and not older than the TTL. If no such time exists, the feature is missing. This formula is our compact restatement of the Feast description.
+
+The TTL is measured from each row's own timestamp, not from the time the query runs. Feast's documentation gives an example with a two-hour TTL. A row earlier than all feature values gets nothing. A row 11 hours after the latest value is outside the TTL and also gets nothing. [Point-in-time joins][feast] The published article on [SQL for AI data work](/en/wiki/sql-ai/) builds the same kind of join by hand in SQLite.
+
+### Event time and created time
+
+A value has two times. The event time says when the value was true. The created time says when it was written. These differ when data arrive late or are corrected afterwards.
+
+In the Feast documentation read here, the default join filters on event time only. The created time is used only to choose between rows with the same event time. So a value corrected after a row's timestamp can still be returned for that row. That is a leak, because the correction was not known at prediction time. An option, `filter_by_created_timestamp`, adds the condition that the created time is not after the row's timestamp. Not every offline store supports it. [Retrieving features as of the event time][feast]
+
+### Materialisation and the online store
+
+The online store keeps only the latest value for each entity key, with no history. Values get there through materialisation: a job reads the latest values from the offline store or source and writes them to the online store. Feast's documentation shows the incremental version being run on a schedule, for example by a workflow tool such as Airflow. [Online store; Data ingestion][feast]
+
+Two consequences follow. First, the online store cannot be used to build training data: it would give every old row today's value, which is the naive join. Second, a served value is as old as the last materialisation. Between refreshes, the online store serves stale values.
+
+### Freshness
+
+Freshness is how recent a served value is. Suppose features change daily and the online store is refreshed every $k$ days, at days $0,k,2k,\dots$. A lookup at day $t$ then sees the value from the last refresh.
+
+$$s(t)=t-k\left\lfloor t/k\right\rfloor$$
+
+In words: the staleness $s(t)$ is the number of days since the last refresh. It grows from 0 to $k-1$ and then resets. Over many days it averages about $(k-1)/2$. This is our simple model of a periodic refresh, not a formula from the sources.
+
+Michelangelo used two paths. Batch features, refreshed every few hours or daily, were bulk-loaded into the online store. Near-real-time features were computed from an event stream, written to the online store, and also logged so that training could use the same values. [Online][michelangelo] In Feast, data producers push values into the online store, rather than Feast fetching them at request time. That keeps reads fast, but it does not guarantee strong consistency. Feast notes that asynchronous writes can leave stale data, which may be unacceptable for decisions such as loan amounts. [Push vs pull model; Writing data][feast]
+
+### One definition for training and serving
+
+The deeper aim is to compute a feature the same way in both places. Michelangelo's feature transformations were written in a small language whose expressions ran unchanged at training and prediction time. Its batch features came from the same pipeline for both. [Domain specific language; Online][michelangelo] Feast's documentation recommends precomputing features so that serving is a simple lookup. [Architecture overview][feast] When the two code paths differ, the result is training–serving skew, covered in `data-pipelines`.
+
+<h2 id="implementation">Leakage and staleness in a toy store</h2>
+
+This section simulates a small churn model. All data are synthetic.
+
+There are 3,000 customers and 240 days. Each customer has a daily engagement score around their own baseline. Half the customers cancel, or churn, on a random day. Their score falls over the 21 days before they churn. After churning, the account is closed and the score is written as 0. That last detail is the trap: it is information from after the event.
+
+The entity dataframe has up to four prediction days per customer, kept only while the customer is still active. The label is 1 if the customer churns within the next 14 days. The features are the latest score and its change over 7 days. A [logistic regression](/en/wiki/logistic-regression/) is trained on rows before day 150 and tested on later rows, a split by time as described in [train, validation and test splits](/en/wiki/train-test-splits/).
+
+We compare two joins. The naive join takes each customer's latest value, which is what the online store holds. The point-in-time join takes the value as of each row's day. Then we evaluate "live": on test rows, with the values a fresh online store would have served on that day. Quality is measured by AUC, the probability that the model ranks a random churner above a random non-churner. AUC is 0.5 for guessing and 1 for perfect ranking; see `roc-auc`.
+
+```python
+# Point-in-time joins, label leakage and feature freshness in a toy feature store (synthetic data only).
+import numpy as np
+
+rng = np.random.default_rng(2017)
+C, T, H = 3000, 240, 14  # customers, days of history, label horizon in days
+
+base = rng.normal(5.0, 1.0, C)
+churns = rng.uniform(0, 1, C) < 0.5
+churn_day = np.where(churns, rng.integers(30, T, C), 10**6)
+days = np.arange(T)
+E = base[:, None] + rng.normal(0, 0.6, (C, T))  # daily engagement score, one row per customer
+lead = churn_day[:, None] - days[None, :]
+E -= np.where((lead > 0) & (lead <= 21), 3.0 * (21 - lead) / 21, 0.0)  # decline before churn
+E[lead <= 0] = 0.0  # after churn the account is closed and the score is written as 0
+
+rows = []  # entity dataframe: (customer, prediction day, label)
+for c in range(C):
+    for t in rng.integers(28, T - H, 4):
+        if t < churn_day[c]:  # only predict for customers who are still active
+            rows.append((c, t, float(t < churn_day[c] <= t + H)))
+rows = np.array(rows)
+cust, tday, y = rows[:, 0].astype(int), rows[:, 1].astype(int), rows[:, 2]
+print("entity rows: %d, positive rate %.3f" % (len(y), y.mean()))
+
+
+def features_as_of(c, t):
+    # point-in-time lookup: the latest value at or before day t, and its 7-day change
+    return np.c_[E[c, t], E[c, t] - E[c, t - 7]]
+
+
+def features_latest(c):
+    # what an online store holds: only the latest value per entity
+    return features_as_of(c, np.full(len(c), T - 1))
+
+
+def fit_logistic(X, y, steps=60, lam=1e-4):
+    X = np.c_[np.ones(len(X)), X]
+    w = np.zeros(X.shape[1])
+    for _ in range(steps):  # Newton steps
+        p = 1 / (1 + np.exp(-X @ w))
+        g = X.T @ (p - y) / len(y) + lam * w
+        Hs = X.T @ ((p * (1 - p))[:, None] * X) / len(y) + lam * np.eye(X.shape[1])
+        w -= np.linalg.solve(Hs, g)
+    return w
+
+
+def predict(w, X):
+    return 1 / (1 + np.exp(-(w[0] + X @ w[1:])))
+
+
+def auc(score, y):
+    order = np.argsort(score, kind="stable")
+    ranks = np.empty(len(score))
+    ranks[order] = np.arange(1, len(score) + 1)
+    pos = y == 1
+    return (ranks[pos].sum() - pos.sum() * (pos.sum() + 1) / 2) / (pos.sum() * (~pos).sum())
+
+
+def report(name, p, y):
+    print("  %-38s AUC %.3f" % (name, auc(p, y)))
+
+
+train, test = tday < 150, tday >= 150  # split by time, not at random
+X_pit = features_as_of(cust, tday)
+X_naive = features_latest(cust)
+w_naive = fit_logistic(X_naive[train], y[train])
+w_pit = fit_logistic(X_pit[train], y[train])
+zero = (X_naive[:, 0] == 0)
+print("rows whose naive feature is the post-churn 0: %d (%.1f%% of positives, %.1f%% of negatives)"
+      % (zero.sum(), 100 * zero[y == 1].mean(), 100 * zero[y == 0].mean()))
+print()
+print("Naive join (latest value), trained on days < 150:")
+report("offline test, naive features", predict(w_naive, X_naive[test]), y[test])
+report("live, point-in-time features", predict(w_naive, X_pit[test]), y[test])
+print("Point-in-time join, trained on days < 150:")
+report("offline test, point-in-time features", predict(w_pit, X_pit[test]), y[test])
+report("live, point-in-time features", predict(w_pit, X_pit[test]), y[test])
+
+print()
+print("Freshness: online store refreshed every k days, point-in-time model")
+for k in [1, 3, 7, 14, 28]:
+    served_day = (tday // k) * k  # value from the last materialization at or before t
+    X_served = features_as_of(cust, served_day)
+    p = predict(w_pit, X_served[test])
+    print("  k = %2d  mean staleness %4.1f days  AUC %.3f" % (k, (tday - served_day)[test].mean(), auc(p, y[test])))
+
+print()
+print("TTL: a lookup older than the TTL returns nothing (k = 14 refresh)")
+served_day = (tday // 14) * 14
+for ttl in [7, 14]:
+    missing = (tday - served_day)[test] > ttl
+    print("  TTL %2d days: %.1f%% of test lookups return no value" % (ttl, 100 * missing.mean()))
+```
+
+The program prints:
+
+```text
+entity rows: 9349, positive rate 0.039
+rows whose naive feature is the post-churn 0: 3281 (100.0% of positives, 32.4% of negatives)
+
+Naive join (latest value), trained on days < 150:
+  offline test, naive features           AUC 0.926
+  live, point-in-time features           AUC 0.747
+Point-in-time join, trained on days < 150:
+  offline test, point-in-time features   AUC 0.906
+  live, point-in-time features           AUC 0.906
+
+Freshness: online store refreshed every k days, point-in-time model
+  k =  1  mean staleness  0.0 days  AUC 0.906
+  k =  3  mean staleness  1.0 days  AUC 0.866
+  k =  7  mean staleness  3.0 days  AUC 0.828
+  k = 14  mean staleness  6.6 days  AUC 0.752
+  k = 28  mean staleness 14.5 days  AUC 0.647
+
+TTL: a lookup older than the TTL returns nothing (k = 14 refresh)
+  TTL  7 days: 44.9% of test lookups return no value
+  TTL 14 days: 0.0% of test lookups return no value
+```
+
+**Where the leak comes from.** About a third of the rows have a naive feature of exactly 0, the post-churn value. That includes every positive row, but also 32.4% of negatives: customers who churn more than 14 days after the prediction day.
+
+**The naive join inflates offline results.** With naive features the model looks excellent offline. Fed the values it would really see at prediction time, its AUC drops from 0.926 to 0.747, so the offline number overstates live quality by 0.179.
+
+**The point-in-time join gives an honest estimate.** Its offline and live AUCs are both 0.906. This match holds by construction, not by luck: with a fresh online store, offline and live use the same as-of values, so in this toy the two lines compute identical predictions. The honest model is also much better live than the leaky one.
+
+**Stale values cost accuracy.** Live AUC falls steadily as the refresh interval $k$ grows, down to 0.647 at $k=28$. The signal here is a decline over the last three weeks, so values a week or two old miss much of it. Mean staleness is close to $(k-1)/2$ for short intervals. At $k=28$ it is about a day higher, because the 76-day test window covers fewer than three refresh cycles and starts 10 days into one.
+
+**TTLs turn stale into missing.** With a 14-day refresh, a 7-day TTL leaves 44.9% of test lookups empty. A 14-day TTL leaves none, because staleness never exceeds 13 days. A TTL makes staleness visible instead of silent, but the model must then handle missing values.
+
+<h2 id="limitations">What a feature store does not solve</h2>
+
+This section lists limits from the sources and from the example.
+
+**It is not the whole pipeline.** Feast's documentation says it is not an ETL system, a workflow orchestrator, a data warehouse or a database. It relies on upstream pipelines to produce feature values. [What Feast is not][feast]
+
+**Several hard problems stay open.** The same documentation says Feast does not fully solve dataset and label versioning, train–test splits, end-to-end lineage or experiment management. [What Feast is not][feast] Those belong to `data-versioning`, `experiment-tracking` and `training-pipelines`.
+
+**Point-in-time correctness depends on timestamps.** The join is only as good as the timestamps it uses. If event times are wrong, or corrections reuse old event times, the join can still leak. Feast's default event-time join returns later corrections unless created-time filtering is on. [Retrieving features as of the event time][feast]
+
+**Freshness costs money and consistency.** Fresher values need more frequent jobs or a streaming path. Pushing values asynchronously keeps reads fast but gives up strong consistency. [Push vs pull model; Writing data][feast]
+
+**Sharing creates dependencies.** A shared feature is an input that another team owns. If its owner changes it, every model that uses it changes too. Michelangelo attached owners and service-level agreements to shared features for this reason. [Shared feature store][michelangelo] Moving features between storage systems is itself risky; Breck et al. report two Google teams that used data validation to check such migrations. [§6.2][breck]
+
+**Designs differ.** "Feature store" is not a standard. Feast and Michelangelo are two designs described by their builders, in 2026 documentation and a 2017 blog post respectively. Other systems make other choices.
+
+**The example is a toy.** One random seed, a 3.9% positive rate and a hand-made leak decide its numbers. Small differences between the AUC values are not meaningful. The pattern is the point: leaked features flatter offline results, and stale features hurt live ones.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the basic idea, a hand calculation, a boundary case, a design choice and an evidence judgment.
+
+1. Why can't you build training data by reading the online store?
+
+   <strong>Answer:</strong> The online store keeps only the latest value for each entity. Joining those to old label rows gives every row today's value, including information from after the label time. That is the naive join. In the example it scored an AUC of 0.926 offline but only 0.747 live.
+
+2. Driver 7 has feature values 3 at 09:00, 5 at 10:00 and 8 at 13:00. The TTL is two hours. What does a point-in-time join return for rows at 08:30, 10:30, 12:30 and 16:00?
+
+   <strong>Answer:</strong> At 08:30, nothing: no value exists yet. At 10:30, 5: the latest value is from 10:00, half an hour old. At 12:30, nothing: the latest value is still from 10:00, 2.5 hours old, beyond the TTL. At 16:00, nothing: the 13:00 value is 3 hours old. A naive "latest value" join would give 8 to all four rows.
+
+3. A fraud team corrects yesterday's feature values today. The corrected rows keep the same event time but get a new created time. Does a point-in-time join on event time keep training honest?
+
+   <strong>Answer:</strong> Not by default. Feast's default join filters only on event time and uses the created time to pick the newest version. So the correction leaks into training, even though nobody knew it at prediction time. Also filter on created time being no later than the row's timestamp, as Feast's `filter_by_created_timestamp` does, provided created time reflects when serving could see the value.
+
+4. A feature "average preparation time in the last hour" matters, but the online store is refreshed by a daily batch job. What do you do?
+
+   <strong>Answer:</strong> A daily refresh makes the value up to a day old, and the example shows that staleness lowers quality. Compute the feature in a near-real-time path instead: aggregate events from a stream, push them to the online store, and log them for training, as Michelangelo did. Or replace it with a daily feature that matches the refresh. Set a TTL so that stale values become missing rather than silently old.
+
+5. A vendor says its feature store "eliminates training–serving skew". What should you check?
+
+   <strong>Answer:</strong> Check that one definition computes both offline and online values. Check that training uses point-in-time joins on the right timestamps, including late corrections. Check how fresh online values are compared with what training assumed. Check that served values are logged and compared with offline values. Feast's own documentation says it does not fully solve lineage or dataset versioning, so a blanket claim deserves doubt.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces where the idea came from and what to read next.
+
+Uber's 2017 post by Jeremy Hermann and Mike Del Balso described Michelangelo, an internal ML platform with a shared feature store. It covered offline and online feature computation, near-real-time features from event streams, and a feature language shared by training and serving. [Shared feature store; Online][michelangelo] Breck et al. (2019) report two Google teams that used data validation while migrating their features to new stores. [§6.2][breck] Polyzotis et al. (2018) frame the underlying concerns: the same preparation for training and serving data, features that must be available at serving time, and labels that must not leak into features. [§2.2, §3.2.2, §5.1][polyzotis]
+
+Feast is an open-source feature store. Its documentation, read here at version 0.66.0 (released in August 2026), describes offline and online stores, point-in-time joins with TTLs, materialisation and a push model for online writes. [Introduction; Point-in-time joins][feast]
+
+Next steps: [SQL for AI data work](/en/wiki/sql-ai/) for building point-in-time features by hand; [train, validation and test splits](/en/wiki/train-test-splits/) for splitting by time; [model evaluation](/en/wiki/model-evaluation/) for honest offline estimates; [recommendation systems](/en/wiki/recommendation-systems/) and [two-tower models](/en/wiki/two-tower-models/) for a common use of online features; [vector databases](/en/wiki/vector-databases/) for a related kind of low-latency store. In this series, `data-pipelines`, `ml-lifecycle`, `data-versioning` and `model-serving` cover the neighbouring pieces.
+
+[feast]: https://github.com/feast-dev/feast/tree/1d5be950cf718a674cb01eaf0fd0ad6f0a4c6335/docs
+[michelangelo]: https://www.uber.com/blog/michelangelo-machine-learning-platform/
+[breck]: https://proceedings.mlsys.org/paper_files/paper/2019/file/928f1160e52192e3e0017fb63ab65391-Paper.pdf
+[polyzotis]: https://sigmodrecord.org/publications/sigmodRecord/1806/pdfs/04_Surveys_Polyzotis.pdf

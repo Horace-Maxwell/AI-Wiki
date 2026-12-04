@@ -1,0 +1,395 @@
+---
+{"topic": "data-pipelines", "locale": "zh", "title": "机器学习的数据流水线：把对的数据送到训练和服务", "description": "数据流水线摄取原始数据、检查它、把它变成特征，再送到训练和线上预测。本文介绍模式与数据校验如何发现悄无声息的数据错误，什么是训练–服务偏差以及如何发现它，以及为什么重跑和回填必须幂等、可追溯。", "kind": "engineering", "level": "intermediate", "sources": ["breck-data-validation-2019-scoped-017", "polyzotis-data-lifecycle-2018-scoped-017", "sculley-hidden-debt-2015-scoped-017", "airflow-best-practices-2-10-5-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening sections myself in both languages. Research and prose were done by the same writer subagent, so I checked facts.md claims against the sources directly. I ran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): the output is identical to example.stdout.txt, the python block in en.mdx and zh.mdx is byte-identical to example.py, the text block equals the stdout, and every number quoted in the prose matches. I re-derived the d-infinity exercise (0.10, tie between A and -1), checked the idempotence equation (correct for an overwrite of partition d from fixed inputs, labelled as our restatement) and the display equations are identical across languages. I downloaded and read with pdftotext: Breck et al. 2019 (SysML proceedings PDF pp. 1-10, including Example 1.1 on pp. 1-2 described there as reflecting an actual Google outage, §2-§4, Fig. 5, §5, §6.1 Table 1, §6.2), Polyzotis et al. 2018 (SIGMOD Record pp. 17-24: §2.2, §3.1, §3.2.1-3.2.2, §4-§4.2, §5.1), Sculley et al. 2015 (§3, §5, §7-§8) and the raw best-practices.rst at Airflow tag 2.10.5 (lines 31-66; the tag object points at commit b93c3db6, committed 2025-02-03). The Airflow lines support every rerun rule the article states; they do not use the word 'idempotent', and the article does not claim they do. I confirmed the shared sculley-hidden-debt-2015-scoped-017 row is identical to the one in ml-lifecycle/data.json and that no source ID is already in src/data/sources.ts. Aliases are unique ignoring case and not owned in src/data/aliases.json; prerequisites and related IDs are in the catalogue; all wiki links point to published articles in both locales; MDX/KaTeX compile and the draft prose lint passes. Not checked: Breck appendix B, Sculley §9 and the references of all papers; the TFX paper and the 2017 SIGMOD tutorial (mentioned only as cited).", "reviewRecord": "data-pipelines"}
+---
+<h2 id="intuition">每个模型背后的管道</h2>
+
+数据流水线是一组作业，负责把数据从产生的地方送到模型使用的地方。它摄取原始记录、检查它们、把它们变成特征（模型读取的输入），再送到训练和线上预测。生产中模型的很多问题都从数据开始，而且其中不少毫无声响。[第1节][breck]
+
+看一个典型的故障。一位工程师整理了一段服务端代码。其中的一次查询从此对一部分请求失败，返回−1。模型照样给出答案，只是对这部分请求答得更差。第二天，这些记录下来的请求变成了训练数据。−1 又是完全合法的整数，所以没有任何报错。这个错误不断自我喂养，直到有人发现。Breck 等人描述过 Google 生产系统中类似的一次故障。[第1节][breck]
+
+教训是：模型不是遇到坏输入就崩溃的程序。它能容忍噪声，所以坏数据只会悄悄降低它的准确率，而且往往只在某一个切片（数据的一个子集）上降低，总体数字看起来仍然正常。所以流水线需要直接检查数据本身。[第1节][breck] [第4节][polyzotis]
+
+本文讲四个概念。第一，流水线的各个阶段，以及批处理和流式两条路径。第二，模式与数据校验。第三，训练–服务偏差：模型在线上看到的特征与训练时看到的不一样。第四，重跑、回填（重算过去的数据）与血缘（记录每个输出从哪里来），它们让流水线的历史值得信任。一个可运行的例子在合成数据上演示每个概念。
+
+<h2 id="theory">阶段、检查与偏差</h2>
+
+本节依次介绍流水线的阶段、校验系统运行的几类检查，以及训练–服务偏差的主要形式。
+
+### 数据的生命周期
+
+Polyzotis 等人描述了生产机器学习流水线中数据的一生。原始输入来自数据库、键值存储和日志。Prepare（准备）步骤把它变成特征。Validate（校验）和 Clean（清洗）步骤寻找并修复错误。然后模型被训练、评估和部署。[第2.2节][polyzotis]
+
+在服务时，每个到来的请求都必须经过同样的准备。服务数据通常一次来一个样本，而且延迟要求很严。它常常被记录下来，作为下一轮的训练数据送回去，形成闭环。[第2.2节][polyzotis]
+
+流水线是持续运行的。每来一个新批次，比如一天的数据，就触发一次新的检查。这里的“批次”是一段时间的数据，不是训练内部用的小批量。[第2节][breck]
+
+### 批处理路径与流式路径
+
+有些特征可以每天根据存下来的历史算一次，这是批处理路径。另一些特征需要反映最近几分钟的情况，所以要从事件流中计算，这是流式（近实时）路径。无论哪种，离线训练数据和在线服务数据常常由不同的代码产生，因为两边对速度和数据量的要求相差太大。这种差别正是偏差的主要来源，下文会讲。[第4节][breck] 一个共享的特征层如何同时服务两条路径，是 `feature-stores` 的主题。
+
+### 模式：写下正确的数据长什么样
+
+模式（schema）是对正确数据样子的书面描述。在数据库里，模式先于数据存在，每次写入都必须遵守它。Breck 等人指出，在机器学习流水线里，数据通常先到，而且来自其他团队维护的系统。[第1节，第3节][breck]
+
+他们的模式为每个特征列出约束：
+
+- **类型**（整数、浮点数或字节串）；
+- **出现率**，即应当含有这个特征的样本比例；
+- **值个数**，即它可以有几个值；
+- **取值域**，即允许的取值或范围。[第3节，图2][breck]
+
+每条约束针对一类代码缺陷。出现率检查能发现被一次失败调用悄悄丢掉的特征。取值域检查能发现表示方式的变化，比如国家代码突然改成小写。上下文也很重要：年龄150，以年计是错误，以天计却没问题。[第3节][breck]
+
+为几千个特征手写模式很繁琐。所以他们的系统先从数据推断出第一版，随着数据变化提出修改建议，再由人审阅。各团队把模式和代码一起放进版本控制。[第3节][breck]
+
+Polyzotis 等人列出了类似的合理性检查。纬度必须在 $[-90,90]$ 之内。类别特征应当有预期的取值。一个特征应当出现在足够多的样本里，一个人只有一个年龄。[第3.1节][polyzotis] 他们还举了两个不会让训练崩溃的错误：“US”变成“us”，看起来就像一个新国家；以及单位变化，比如以天计的年龄变成以小时计。[第4节][polyzotis]
+
+### 三类校验
+
+Breck 等人运行三类检查。[第2节][breck]
+
+- <strong>单批次校验</strong>：一个批次是否违反了模式。
+- <strong>批次间校验</strong>：比较不同批次，训练对服务，或者今天对昨天。
+- <strong>模型单元测试</strong>：用根据模式生成的合成数据喂给训练代码，暴露其中隐藏的假设。例如对一个模式允许取零的特征取对数。
+
+模型测试是一种模糊测试。据作者报告，在 Google 的流水线中，超过70%的流水线定义了这种测试；一个月内这些测试运行了8万多次，其中6%失败。[第5节，第6.1节][breck]
+
+### 让人愿意处理的告警
+
+检查只有在有人处理时才有用。值班工程师会学会忽略嘈杂或含糊的告警。[第1节][breck] 所以告警应当精确，并指向修复办法。“Country 在18%的行里缺失”比“Country 缺失”有用得多。[第2.2节，第4.1节][polyzotis]
+
+在机器学习的数据规模下，经典统计检验不适合当告警。Breck 等人把1亿个标准正态值中的1万个换成更宽的正态分布的抽样，改动只有0.01%。卡方检验在10次试验中仍有7次判定两个样本不同。[第4节，图5][breck] Polyzotis 等人也指出：数据足够多时，每个字段都会显示“显著”的变化。[第4.2节][polyzotis]
+
+Breck 等人改用一个简单的距离。把特征的取值分成若干桶，比较每个桶在两个批次中所占的比例。[第4节][breck]
+
+$$d_\infty(p,q)=\max_{i\in S}\,\lvert p_i-q_i\rvert$$
+
+用话说：$d_\infty$ 是任意一个取值 $i$ 在两个批次之间占比变化的最大值，两边的占比分别是 $p_i$ 和 $q_i$。团队可以设一个阈值，比如“任何取值的占比变化都不超过1%”，告警还会给出罪魁祸首的取值，例如失败的后端返回的−1。
+
+### 训练–服务偏差
+
+训练–服务偏差是指模型在生产中看到的数据与训练时的数据不同。Breck 等人区分了三种。[第4节][breck]
+
+- <strong>特征偏差。</strong>同一个样本的某个特征，在训练时和服务时取值不同。有人在训练代码里加了特征，却忘了改服务代码。更隐蔽的一种叫“时间穿越”：训练作业稍后才从数据库读取点击数，于是把预测送出之后才发生的点击也算了进去。
+- <strong>分布偏差。</strong>训练数据的分布与服务数据不同，比如用于训练的服务日志抽样抽得不好。
+- <strong>打分/服务偏差。</strong>只有真正展示出去的条目才有标签。如果打分的100个视频里只展示了10个，另外90个永远不会成为训练样本，于是形成反馈回路。
+
+他们报告说，最常见的原因是离线训练数据和在线服务走两条不同的代码路径。为了发现特征偏差，服务系统会记录一部分它实际提供的数据。流水线按相同的键把这些日志与离线特征连接起来，逐个值比较。分布偏差则用 $d_\infty$ 这样的距离来发现。[第4节][breck]
+
+### 数据依赖与流水线丛林
+
+Sculley 等人认为，数据依赖比代码依赖代价更高。编译器能追踪代码依赖，而追踪哪些特征依赖哪些上游数据的工具却少得多。由别的团队维护、或由另一个模型产生的输入，随时可能改变。即使上游的一次“改进”，也可能伤害已经学会旧行为的模型。[第3节][sculley]
+
+他们还描述了流水线丛林：数据准备代码不断堆积，长成一团由抓取、连接、抽样步骤和中间文件组成的乱麻。这样的代码难以测试，出故障后也难以恢复。[第5节][sculley] 他们建议的办法是把数据收集和特征提取作为一个整体来设计，哪怕要重写。
+
+### 重跑、回填与血缘
+
+流水线一定会被重跑。作业超时，调度器会重试；修了一个缺陷，历史就得重算。Airflow 文档给出了规则：把任务当作数据库事务来对待，并让它每次重跑都产生同样的结果。实际做法有三条。用覆盖或 upsert 写结果，而不是追加。读写一个确定日期的分区，而不是“最新的数据”。计算过程中不要使用当前时间。[Creating a task][airflow]
+
+把这一点说精确的性质叫幂等。设 $\mathcal{T}$ 是输出表，$\operatorname{run}_d$ 从固定的输入重新计算分区 $d$ 并覆盖它。
+
+$$\operatorname{run}_d\big(\operatorname{run}_d(\mathcal{T})\big)=\operatorname{run}_d(\mathcal{T})$$
+
+用话说：为第 $d$ 天运行两次作业，留下的表与运行一次完全相同。追加行的作业做不到这一点，因为每次重试都会再加一份副本。这个公式是我们对 Airflow 建议的简洁改写，不是来源中的公式。
+
+回填是指把一次修复应用到迄今处理过的全部数据上。[第2.2节][polyzotis] Breck 等人在一个相关场景中提到它：新的训练数据代码改变了某个特征的含义，旧批次就需要回填。[第2节][breck] 作业幂等时，回填是安全的：用新代码把受影响的分区全部重跑一遍即可。
+
+血缘（也叫来源追踪）记录每个输出从哪里来：哪些输入、哪个代码版本、哪一次运行。Polyzotis 等人区分了粗粒度追踪（以整个数据集为单位）和细粒度追踪（以单个特征为单位）。细粒度追踪能跟踪单个特征，但往往和某一个系统绑得很紧。[第3.2.2节][polyzotis] 血缘告诉你一次修复需要重算哪些输出，哪些模型是用坏数据训练的。对数据本身做版本管理，是 `data-versioning` 的主题。
+
+<h2 id="implementation">一条带检查的小流水线</h2>
+
+本节用纯 Python 和 numpy 搭一条玩具流水线。所有数据都是合成的。例子分三部分。
+
+<strong>第一部分，校验。</strong>行程记录是包含三个字段的字典：以千米计的距离、城市代码和车费。模式为每个字段规定类型、范围或取值域，以及要求的出现率。第1天的数据是干净的。第2天，一个上游系统从千米改成了米。第3天，一次重构丢掉了车费列，把10%的城市代码写成小写，还多出一个新列。
+
+<strong>第二部分，偏差。</strong>一个[逻辑回归](/zh/wiki/logistic-regression/)根据行程距离预测送达是否延误。它用正确的离线特征训练。服务时，一次重构过的查询对25%的请求失败，返回−1。
+
+<strong>第三部分，重跑。</strong>五个按天划分的原始行程分区被汇总成每个城市的行程数。第3天的作业被重试一次。然后一个缺陷修复（取消的行程不应计入）被回填，每个分区都有一条血缘记录。
+
+```python
+# A toy data pipeline: schema checks, training-serving skew, idempotent reruns (synthetic data only).
+import hashlib
+import json
+
+import numpy as np
+
+rng = np.random.default_rng(2019)
+
+SCHEMA = {
+    "trip_km": {"type": float, "min": 0.0, "max": 200.0, "presence": 1.0},
+    "city": {"type": str, "domain": {"A", "B", "C"}, "presence": 1.0},
+    "fare": {"type": float, "min": 0.0, "max": 500.0, "presence": 1.0},
+}
+
+
+def make_batch(n):
+    km = rng.gamma(2.0, 4.0, n)
+    city = rng.choice(["A", "B", "C"], n, p=[0.5, 0.3, 0.2])
+    fare = 3.0 + 1.8 * km + rng.normal(0, 2.0, n)
+    return [{"trip_km": float(k), "city": str(c), "fare": float(max(f, 0.5))}
+            for k, c, f in zip(km, city, fare)]
+
+
+def validate(batch):
+    anomalies = []
+    seen = {key for row in batch for key in row}
+    for key in sorted(seen - set(SCHEMA)):
+        anomalies.append("new column '%s' not in schema" % key)
+    for key, rule in SCHEMA.items():
+        values = [row[key] for row in batch if key in row]
+        presence = len(values) / len(batch)
+        if presence == 0:
+            anomalies.append("missing column '%s'" % key)
+            continue
+        if presence < rule["presence"]:
+            anomalies.append("'%s' present in only %.1f%% of rows" % (key, 100 * presence))
+        if any(not isinstance(v, rule["type"]) for v in values):
+            anomalies.append("'%s' has values of the wrong type" % key)
+            continue
+        if "domain" in rule:
+            bad = sorted({v for v in values if v not in rule["domain"]})
+            if bad:
+                share = sum(v not in rule["domain"] for v in values) / len(values)
+                anomalies.append("'%s' out-of-domain values %s in %.1f%% of rows" % (key, bad, 100 * share))
+        else:
+            out = sum(not rule["min"] <= v <= rule["max"] for v in values) / len(values)
+            if out > 0:
+                anomalies.append("'%s' out of range [%g, %g] in %.1f%% of rows (median %.1f)"
+                                 % (key, rule["min"], rule["max"], 100 * out, float(np.median(values))))
+    return anomalies
+
+
+print("Part 1: schema validation of three daily batches")
+day1 = make_batch(1000)
+day2 = make_batch(1000)
+for row in day2:
+    row["trip_km"] *= 1000.0  # upstream switched to metres without telling anyone
+day3 = make_batch(1000)
+for i, row in enumerate(day3):
+    del row["fare"]  # a refactor stopped emitting the fare column
+    if i % 10 == 0:
+        row["city"] = row["city"].lower()  # 10% of rows now use lower-case codes
+    row["promo"] = 0.0  # and a new column appeared
+for name, batch in [("day 1", day1), ("day 2", day2), ("day 3", day3)]:
+    found = validate(batch)
+    print("%s: %d anomalies" % (name, len(found)))
+    for a in found:
+        print("   -", a)
+
+
+def sigmoid(z):
+    return 1 / (1 + np.exp(-z))
+
+
+def fit_logistic(x, y, steps=50):
+    X = np.c_[np.ones_like(x), x]
+    w = np.zeros(2)
+    for _ in range(steps):  # Newton steps
+        p = sigmoid(X @ w)
+        g = X.T @ (p - y) / len(y)
+        H = X.T @ ((p * (1 - p))[:, None] * X) / len(y) + 1e-6 * np.eye(2)
+        w -= np.linalg.solve(H, g)
+    return w
+
+
+def accuracy(w, x, y):
+    return float(np.mean((sigmoid(w[0] + w[1] * x) > 0.5) == y))
+
+
+def bucket_shares(x):
+    edges = [-np.inf, 0, 5, 10, 15, 20, np.inf]
+    labels = ["<0", "0-5", "5-10", "10-15", "15-20", ">=20"]
+    counts = np.histogram(x, bins=edges)[0]
+    return dict(zip(labels, counts / len(x)))
+
+
+def d_inf(p, q):
+    culprit = max(p, key=lambda k: abs(p[k] - q[k]))
+    return abs(p[culprit] - q[culprit]), culprit
+
+
+print()
+print("Part 2: training-serving skew")
+n = 20000
+km = rng.gamma(2.0, 4.0, n)
+late = (rng.uniform(0, 1, n) < sigmoid(0.4 * (km - 10))).astype(float)
+train, test = slice(0, 10000), slice(10000, n)
+w = fit_logistic(km[train], late[train])
+print("model trained on offline features: weight on km %.3f, intercept %.3f" % (w[1], w[0]))
+offline_feature = km[test].copy()
+served_feature = km[test].copy()
+failed = rng.uniform(0, 1, len(served_feature)) < 0.25
+served_feature[failed] = -1.0  # a refactored lookup returns -1 when its call fails
+print("test accuracy with offline-computed features: %.3f" % accuracy(w, offline_feature, late[test]))
+print("test accuracy with features as served online: %.3f" % accuracy(w, served_feature, late[test]))
+print("accuracy on the affected 25%% slice: offline %.3f, served %.3f"
+      % (accuracy(w, offline_feature[failed], late[test][failed]),
+         accuracy(w, served_feature[failed], late[test][failed])))
+mismatch = np.mean(np.abs(offline_feature - served_feature) > 1e-9)
+print("key-join of logged serving features with offline recomputation: %.1f%% of keys differ" % (100 * mismatch))
+dist, culprit = d_inf(bucket_shares(km[train]), bucket_shares(served_feature))
+print("largest change in bucket share, training vs serving: %.3f in bucket '%s'" % (dist, culprit))
+dist2, culprit2 = d_inf(bucket_shares(km[train]), bucket_shares(offline_feature))
+print("same distance for a healthy serving sample: %.3f (bucket '%s')" % (dist2, culprit2))
+
+print()
+print("Part 3: reruns, backfills and lineage")
+raw = {}
+for day in range(1, 6):
+    m = int(rng.integers(80, 121))
+    raw[day] = [{"city": str(c), "km": round(float(k), 2), "cancelled": bool(x)}
+                for c, k, x in zip(rng.choice(["A", "B", "C"], m), rng.gamma(2.0, 4.0, m),
+                                   rng.uniform(0, 1, m) < 0.1)]
+
+
+def transform(rows, version):
+    out = {}
+    for r in rows:
+        if version >= 2 and r["cancelled"]:
+            continue  # v2 fixes a bug: cancelled trips are not real trips
+        trips, total = out.get(r["city"], (0, 0.0))
+        out[r["city"]] = (trips + 1, round(total + r["km"], 2))
+    return out
+
+
+def digest(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:10]
+
+
+append_table = []
+for day in range(1, 6):
+    for city, (trips, total) in sorted(transform(raw[day], 1).items()):
+        append_table.append((day, city, trips, total))
+for city, (trips, total) in sorted(transform(raw[3], 1).items()):
+    append_table.append((3, city, trips, total))  # the scheduler retried day 3 after a timeout
+true_trips = sum(len(raw[d]) for d in raw)
+print("append-only writer after one retry: %d trips in table, %d in raw data"
+      % (sum(r[2] for r in append_table), true_trips))
+
+partitions, lineage = {}, {}
+
+
+def run(day, version):
+    partitions[day] = transform(raw[day], version)  # overwrite the whole partition
+    lineage[day] = {"input": digest(raw[day]), "code": "v%d" % version, "output": digest(partitions[day])}
+
+
+for day in range(1, 6):
+    run(day, 1)
+run(3, 1)  # the same retry
+print("partition-overwrite writer after one retry: %d trips in table"
+      % sum(t for p in partitions.values() for t, _ in p.values()))
+before = dict(lineage)
+for day in range(1, 6):
+    run(day, 2)  # backfill all partitions with the fixed code
+print("after backfill with v2: %d trips (cancelled trips removed: %d)"
+      % (sum(t for p in partitions.values() for t, _ in p.values()),
+         sum(r["cancelled"] for d in raw for r in raw[d])))
+for day in range(1, 6):
+    print("  day %d  input %s  v1 output %s -> %s output %s"
+          % (day, lineage[day]["input"], before[day]["output"], lineage[day]["code"], lineage[day]["output"]))
+again = {day: digest(transform(raw[day], 2)) for day in range(1, 6)}
+print("re-running the backfill reproduces every output hash:", all(again[d] == lineage[d]["output"] for d in again))
+```
+
+程序输出：
+
+```text
+Part 1: schema validation of three daily batches
+day 1: 0 anomalies
+day 2: 1 anomalies
+   - 'trip_km' out of range [0, 200] in 99.8% of rows (median 6590.7)
+day 3: 3 anomalies
+   - new column 'promo' not in schema
+   - 'city' out-of-domain values ['a', 'b', 'c'] in 10.0% of rows
+   - missing column 'fare'
+
+Part 2: training-serving skew
+model trained on offline features: weight on km 0.392, intercept -3.923
+test accuracy with offline-computed features: 0.817
+test accuracy with features as served online: 0.773
+accuracy on the affected 25% slice: offline 0.816, served 0.643
+key-join of logged serving features with offline recomputation: 25.1% of keys differ
+largest change in bucket share, training vs serving: 0.251 in bucket '<0'
+same distance for a healthy serving sample: 0.005 (bucket '0-5')
+
+Part 3: reruns, backfills and lineage
+append-only writer after one retry: 575 trips in table, 473 in raw data
+partition-overwrite writer after one retry: 473 trips in table
+after backfill with v2: 432 trips (cancelled trips removed: 41)
+  day 1  input 980156890b  v1 output 0e6f2dc080 -> v2 output c6d566122d
+  day 2  input 8974f13035  v1 output 74dbce1fec -> v2 output 8d2ebcce23
+  day 3  input 759a444820  v1 output f4097e6ea9 -> v2 output 9c246b04ad
+  day 4  input bf3df1eb25  v1 output e462e30f99 -> v2 output b4bd9c8177
+  day 5  input c1366538f1  v1 output cadf34bcfd -> v2 output 8a20c83972
+re-running the backfill reproduces every output hash: True
+```
+
+<strong>模式能发现训练发现不了的问题。</strong>第2天改用米，产生一条清楚的范围异常；第3天的三处变化各自产生一条异常。训练代码本来会毫无怨言地接受这些以米计的距离。
+
+<strong>偏差在一个切片上损失准确率。</strong>从离线特征换成实际提供的特征，总体下降看起来不大。但在受影响的25%请求上，准确率从0.816跌到0.643。总体指标掩盖了这种切片效应。
+
+<strong>只要去找，偏差很容易看见。</strong>按键连接标出了大约四分之一的键，与25%的故障率相符。桶距离 $d_\infty$ 指出罪魁祸首是 `<0` 这个桶，而健康的服务样本接近于零。
+
+<strong>追加写入经不起重试。</strong>重试把第3天又加了一遍，所以只追加的表里的行程数比原始数据还多。按分区覆盖的表仍然正确。
+
+<strong>作业幂等时回填是安全的。</strong>用修好的代码重跑每个分区，恰好去掉了取消的行程。血缘记录里输入哈希不变，代码版本和输出哈希随之改变；再跑一次回填，每个输出哈希都能复现。
+
+<h2 id="limitations">校验做不到的事</h2>
+
+本节根据来源和例子，列出数据检查的局限。
+
+<strong>检查只覆盖模式写下的内容。</strong>Breck 等人并不声称完备；有些合理的性质无法写进他们的模式。[第3节][breck] 落在允许范围之内的错误值，比如一个合法但不对的城市，能通过所有检查。
+
+<strong>模式可能太严，也可能太松。</strong>从数据推断出的模式可能过拟合某一个批次，引发误报，从而让人习惯忽略告警。Breck 等人靠启发式规则来避免这一点，并把形式化方法列为未来工作。[第3节][breck]
+
+<strong>阈值需要判断。</strong>$d_\infty$ 这样的距离容易理解，但阈值仍要有人来定。Polyzotis 等人指出，一条关于分布变化的告警未必能告诉工程师该修什么。[第4.1节][polyzotis] 有些异常一直没修，因为坏批次会自己滑出训练窗口，或者告警被漏看了。[第6.1节][breck]
+
+<strong>有些偏差很难发现。</strong>打分/服务偏差来自永远得不到标签的条目，所以没有可以连接比较的对象。Breck 等人说它比另外两种更难发现。[第4节][breck]
+
+<strong>模型测试不是证明。</strong>根据模式随机生成的输入，可能穿过训练代码而碰不到有缺陷的分支。[第5节][breck]
+
+<strong>幂等需要固定的输入。</strong>只有当某个分区的输入没有变化时，重跑才能复现它的输出。如果上游数据被更正，重跑会给出新的答案。这正是回填的目的，也是血缘必须记录输入版本的原因。[Creating a task][airflow]
+
+<strong>生产数字只代表一家公司。</strong>上面的系统统计和案例结果来自作者报告的 Google 流水线，不是普遍的比率。
+
+<strong>例子只是玩具。</strong>其中的数据、故障率和模型都是虚构的。准确率下降多少取决于我们设定的25%故障率；重要的是模式，而不是大小。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖基本概念、一道手算、一个边界情形、一次设计选择和一次证据判断。
+
+1. 为什么用损坏的数据训练的模型会继续运行而不是报错？为什么这让数据校验成为必要？
+
+   <strong>答案：</strong>训练代码接受任何类型正确的值：−1 是合法的整数，以米计的数也是合法的浮点数。模型能容忍噪声，所以准确率只下降一点，而且往往只在一个切片上下降，总体指标看起来正常。只有对数据本身的显式检查才能揭示错误。
+
+2. 一个类别特征的训练占比是 A 0.50、B 0.30、C 0.20。服务占比是 A 0.40、B 0.30、C 0.20，以及一个新取值 −1 占0.10。求 $d_\infty$ 和罪魁祸首。阈值为0.05时会告警吗？
+
+   <strong>答案：</strong>差值分别是：A 为0.10，B 和 C 为0，−1 为0.10（它的训练占比是0）。所以 $d_\infty=0.10$，A 与 −1 并列。A 的下降是因为 −1 占去了它的一部分份额。0.10 超过0.05，所以会告警，而取值 −1 指向一次失败的查询。
+
+3. 一个在1亿行上做的卡方检验每天都拒绝“分布相同”。这说明数据坏了吗？
+
+   <strong>答案：</strong>不说明。样本巨大时，微小而无害的差异也会统计显著。在 Breck 等人的实验中，0.01%的改动在10次试验中有7次被拒绝。应当用一个可解释的距离，配上团队自己选的阈值，比如 $d_\infty$。
+
+4. 一个每日作业把昨天的汇总结果追加到一张表里，超时后有时会被重试。它还读取“最新可用”的上游表。哪两项改动能让重跑和回填变得安全？
+
+   <strong>答案：</strong>第一，覆盖或 upsert 本次运行所属日期的分区，而不是追加。第二，读取该日期的输入分区，而不是最新数据。这样重跑或回填都会给出同样的输出。同时记录输入版本和代码版本，以便知道一次修复需要重算哪些输出。
+
+5. 一个团队说新流水线“没有训练–服务偏差”，理由是离线验证准确率与上个月一致。这个证据够吗？
+
+   <strong>答案：</strong>不够。离线准确率两边用的都是离线特征，所以看不见偏差。团队应当按相同的键把服务日志里的特征与离线值连接起来比较，并比较服务和训练的分布。Google Play 正是通过比较服务日志与训练数据发现了它的偏差。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节交代这个主题的时间线，并建议接下来读什么。
+
+2015年，Google 的 Sculley 等人描述了机器学习系统中隐藏的维护成本。他们把数据依赖、流水线丛林和缺少数据测试列为技术债的主要来源。[第1、3、5、8节][sculley] 2017年，Polyzotis、Roy、Whang 和 Zinkevich 在 SIGMOD 上做了关于生产机器学习数据管理的教程。他们2018年的综述扩展了这份教程，把问题归为数据理解、校验与清洗、数据准备三类。[第1节][polyzotis] 那份教程我们只按综述的转述引用。
+
+2019年，Breck、Polyzotis、Roy、Whang 和 Zinkevich 描述了 TFX 内部的数据校验系统。TFX 是 Google 的机器学习平台。他们还把这个系统的核心开源为 TensorFlow Data Validation 库。[第1节][breck] 他们报告说，在 Google Play 推荐系统中消除一处偏差后，一次线上实验显示应用商店首页的安装率提高了2%。[第6.2节][breck] 文中引用的 TFX 平台论文（Baylor 等人，2017）本文没有阅读。
+
+下一步：[训练、验证与测试集划分](/zh/wiki/train-test-splits/)和[工程评测与实验设计](/zh/wiki/model-evaluation/)讲如何诚实地使用送来的数据；[面向 AI 数据工作的 SQL](/zh/wiki/sql-ai/) 和[数据框](/zh/wiki/dataframes/)讲变换本身；[数据格式](/zh/wiki/data-formats/)和[数据去重](/zh/wiki/data-deduplication/)讲摄取的细节；[Git 与可复现性](/zh/wiki/git-reproducibility/)讲如何对代码和模式做版本管理；[领域自适应](/zh/wiki/domain-adaptation/)讲数据真的发生变化时怎么办。本系列中，`feature-stores`、`ml-lifecycle`、`data-versioning` 和 `training-pipelines` 将继续这个话题。
+
+[breck]: https://proceedings.mlsys.org/paper_files/paper/2019/file/928f1160e52192e3e0017fb63ab65391-Paper.pdf
+[polyzotis]: https://sigmodrecord.org/publications/sigmodRecord/1806/pdfs/04_Surveys_Polyzotis.pdf
+[sculley]: https://papers.nips.cc/paper_files/paper/2015/file/86df7dcfd896fcaf2674f757a2463eba-Paper.pdf
+[airflow]: https://github.com/apache/airflow/blob/2.10.5/docs/apache-airflow/best-practices.rst

@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "feature-stores": ["sql-ai", "train-test-splits", "data-pipelines"],
+  "data-pipelines": ["dataframes", "train-test-splits", "data-formats"],
   "ml-lifecycle": ["model-evaluation", "train-test-splits", "git-reproducibility"],
   "uncertainty-calibration": ["softmax", "cross-entropy", "quantile-regression", "train-test-splits"],
   "conformal-prediction": ["quantile-regression", "train-test-splits", "expectation-variance"],
@@ -888,6 +890,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["feature-stores", "recommendation-systems"],
+  ["feature-stores", "model-evaluation"],
+  ["feature-stores", "data-leakage"],
+  ["feature-stores", "model-serving"],
+  ["feature-stores", "vector-databases"],
+  ["data-pipelines", "feature-stores"],
+  ["data-pipelines", "sql-ai"],
+  ["data-pipelines", "git-reproducibility"],
+  ["data-pipelines", "model-evaluation"],
+  ["data-pipelines", "data-drift"],
   ["ml-lifecycle", "data-pipelines"],
   ["ml-lifecycle", "training-pipelines"],
   ["ml-lifecycle", "model-registry"],
