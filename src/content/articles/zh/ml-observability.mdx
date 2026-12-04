@@ -1,0 +1,283 @@
+---
+{"topic": "ml-observability", "locale": "zh", "title": "ML 可观测性：查明模型为什么出错", "description": "监控告诉你出了问题，可观测性帮你查明原因。本文介绍三类遥测数据及其 OpenTelemetry 术语；如何保存能切片、能回放的预测日志；一条追踪如何跟着一个请求穿过特征存储和模型服务器；采样对罕见错误意味着什么；大语言模型调用该记录什么；以及哪些东西不该记录。", "kind": "engineering", "level": "intermediate", "sources": ["sigelman-dapper-2010-scoped-018", "otel-spec-v1600-scoped-018", "otel-genai-semconv-v1411-scoped-018", "sre-monitoring-distributed-systems-scoped-018", "breck-ml-test-score-2017-scoped-017", "shankar-operationalizing-ml-2022-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). The research and the writing were done by one subagent, so facts.md claims were checked against the sources themselves, not only against the article. No Gemini style pass was applied to this pair in batch 018 (gemini-edits-018.json has no entry for it); the D012 readability pass on the opening and section starts was done in this check, in both languages. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): output matched example.stdout.txt byte for byte, the python block in both languages is byte-identical to example.py, and the four display equations match across languages. Re-derived the sampling formula, the consistent-versus-independent comparison, the slice z score and the TPOT example, and recomputed exercise 2 (0.4 traces a day, chance of none 0.670, rate 1/8) and the quiz (0.001). Downloaded and read: the Dapper report PDF (sections 1, 2.1-2.2, 2.6, 4.2-4.6 with Table 2, 7, 8, 9); the OpenTelemetry specification at tag v1.60.0 (commit 29ae8c7, released 2026-08-07): overview.md in full, context/api-propagators.md Extract and W3C Trace Context requirements and the propagator distribution list, trace/sdk.md Sampling through ParentBased, logs data-model trace context fields, metrics data-model Exemplars, metrics sdk Cardinality limits; the semantic-conventions tag v1.41.1 (commit ead83b9, 2026-05-11) gen-ai README, gen-ai-spans inference span, retrieval and execute-tool openings and Capturing instructions, inputs, and outputs, and gen-ai-metrics time_per_output_token and time_to_first_token; the v1.42.0 release notes confirming the move of GenAI conventions to a separate repository; the SRE chapter 6 web page (Why Monitor?, Black-Box Versus White-Box, Choosing an Appropriate Resolution); Breck et al. Data 5, Monitor 3, 6 and 7; Shankar et al. section 5.1.3. Checked that reused source rows are identical to src/data/sources.ts, that links point only to published articles, that aliases are unique and unowned, that prerequisites and related IDs exist in the catalogue, and ran the draft prose scanner (passed). Not checked: the W3C Trace Context specification itself, OpenTelemetry trace API and baggage specs, GenAI events and agent spans, and the rest of the SRE book.", "reviewRecord": "ml-observability"}
+---
+<h2 id="intuition">从“出了问题”到“原因在这里”</h2>
+
+ML 可观测性，是指为每次预测、每个请求记录足够多的信息，让你能查出模型为什么出错，而不只是知道它出错了。监控可能告诉你准确率下降了，或者慢请求翻了一倍。可观测性让你能追问事先没人想到的问题：哪些用户、哪个模型版本、哪个输入字段、哪个服务步骤。例如，一个反欺诈模型的总体准确率只降了不到一个百分点。但在某个手机应用版本上，它已经崩了，因为这个版本把价格按“美分”而不是按“美元”发送。
+
+固定的仪表盘只能回答你事先想到的问题。而机器学习系统的故障往往每次都不一样。一项访谈研究发现，工程师描述的缺陷大多是一次性的，但他们追查缺陷的办法几乎总是一样：把数据切成若干组，再看真实样本。[第5.1.3节][shankar]
+
+要切片、要看样本，就得先有原始材料。工程师通常收集三类<strong>遥测数据</strong>，也就是系统关于自身发出的数据。<strong>指标</strong>是随时间汇总的数字，比如每秒请求数。<strong>日志</strong>记录单个事件，比如一次预测及其输入。<strong>追踪</strong>跟着一个请求走过它经过的每个服务。[概览][otel]
+
+本文先逐一介绍这三类数据及其 OpenTelemetry 术语。然后讲预测日志、切片、穿过特征存储和模型服务器的追踪、采样和大语言模型调用。最后讲记录内容的隐私边界。一个合成例子在某个切片里藏了一个缺陷，在某个服务里藏了一个慢步骤，然后把两者都找出来。
+
+<h2 id="theory">信号、span 与预测日志</h2>
+
+本节定义三类遥测数据，说明一条追踪如何跨服务拼接起来，并说明机器学习的预测日志应当保存什么。
+
+### 监控与可观测性
+
+[模型监控](/zh/wiki/ml-monitoring/)决定看什么、何时叫醒人。可观测性是另一半：告警响起之后你要翻看的数据。Google 的 SRE 一书明确列出了这种用途。除了告警，监控数据还用于临时的事后分析，也就是调试：“延迟刚刚飙升了，差不多同一时间还发生了什么？”[为什么要监控][sre]
+
+调试需要从系统内部看。SRE 这一章把内部指标和日志称为<strong>白盒</strong>遥测。它举了一个例子：网页服务器在依赖数据库的请求上显得很慢。这时你既要知道网页服务器眼中的数据库有多快，也要知道数据库自认为有多快。只有这样，才能区分是数据库慢，还是两者之间的网络慢。[黑盒与白盒][sre]
+
+### OpenTelemetry 的术语
+
+OpenTelemetry 是一个用于产生和传送遥测数据的开放标准。它的规范把每一类遥测数据称为一种<strong>信号</strong>。规范的概览描述了四种信号：追踪、指标、日志和 baggage。所以常说的“三类遥测数据”是其中三种信号。Baggage 与众不同：它本身不记录任何东西，只沿着请求传递少量名称–值对，让后面的服务可以用它们标注自己的数据。所有信号共用一套传递上下文的机制，除此之外彼此独立。[概览][otel]
+
+- <strong>指标</strong>是随时间汇总的测量值，比如计数、当前值或直方图，并带有属性标签。[指标信号][otel]
+- <strong>日志记录</strong>描述一个事件，含时间戳、正文和属性。它还可以带上产生它的那个请求的 trace ID 和 span ID。[日志数据模型：追踪上下文字段][otel]
+- <strong>追踪</strong>是由一次逻辑操作（比如按一次按钮）引起的一组事件，从处理它的所有服务汇集而来。[追踪信号][otel]
+
+一条追踪由若干<strong>跨度（span）</strong>组成。一个 span 是一次操作，比如一次远程调用。它记录名称、开始和结束时间、属性（键–值对）、带时间戳的事件、指向相关 span 的链接，以及父 span 的 ID。一条追踪里的 span 构成树状的图：根 span 是整个请求，子 span 是它发出的调用。[Span；追踪][otel]
+
+对机器学习还有两个重要术语。<strong>资源（Resource）</strong>描述是谁产生了遥测数据，比如一个集群、一个 pod 或一个容器。<strong>示例点（exemplar）</strong>把一个 trace ID 附在指标中的某个值上。这样，延迟图上的一个尖峰可以直接链接到一条示例追踪。[资源][otel] [示例点][otel]
+
+### 追踪如何跨越服务
+
+这个思路来自 Google 的 Dapper，2010年的一份技术报告描述了它。一次网页搜索可能涉及成千上万台机器。只看总体延迟的工程师也许知道某处慢了，却不知道是哪个服务、为什么慢。[第1节][dapper]
+
+Dapper 的办法是给每个请求一个 <strong>trace ID</strong>，给每个工作单元一个 <strong>span ID</strong> 和一个父 ID。一个请求的所有 span 共享同一个 trace ID，因此可以重新拼成一棵树。Dapper 在少数几个公共库里完成这件事。一个小小的<strong>追踪上下文</strong>装着这些 ID，随线程本地存储、回调和每次远程调用一起传递。应用开发者大多不用改代码。[第2.1–2.2节][dapper]
+
+OpenTelemetry 把同样的思路标准化了。<strong>SpanContext</strong> 包含16字节的 trace ID、8字节的 span ID 和1字节的标志位。标志位的最低位表示这条追踪是否被采样。它还可以带一个厂商自定义的追踪状态。它必须传给子 span，并跨越进程边界传递。[SpanContext][otel] <strong>传播器</strong>把它写进发出的请求，例如写成 W3C 的 `traceparent` HTTP 头，再在另一端读出来。如果头部无法解析，接收方不能抛出错误，并且必须保留已有的有效上下文。[传播器 API：操作；W3C Trace Context 要求][otel]
+
+对机器学习服务来说，一个请求可能依次经过网关、特征存储查询、模型服务器和后处理。如果上下文在这四步中一路传下去，慢请求就能准确显示是哪一步耗了时间。否则，每个服务只看得到自己那一段延迟。
+
+### 预测日志
+
+追踪说明时间花在了哪里，但通常说明不了预测为什么错。为此，机器学习团队会保存<strong>预测日志</strong>：每次预测一条记录，写明模型看到了什么、说了什么。
+
+Breck 等人建议记录一部分真实的线上流量。如果每个样本在服务时就带上标识符，之后就能逐条比较它的特征和训练时会算出的特征。[监控3][breck] 他们也强调版本：延迟等计算性能指标要按代码版本、数据版本和模型版本切分来看。[监控6][breck]
+
+所以一条有用的记录应当包含：
+
+- 请求 ID 和 trace ID，使记录能链接到它的追踪和日志；
+- 模型版本和特征流水线版本；
+- 模型实际收到的特征值，而不是本应收到的值；
+- 用于切片的上下文列，比如国家、设备和客户端版本；
+- 分数或输出，以及之后到达的标签。
+
+关键在于“实际收到的”特征值。在下面的玩具例子里，缺陷只在记录下来的金额里看得出来：某个切片的金额大了100倍。
+
+### 切片与根本原因
+
+<strong>切片</strong>是指按上下文列把记录下来的预测分组，再比较各组的质量。受访的机器学习工程师说，他们的缺陷大多独一无二：缺失值的填充值被损坏，某个 JSON 特征一半的键丢了。但症状相似，而隔离缺陷的办法几乎总是按客户群或数据点做某种切片。[第5.1.3节][shankar] Breck 等人同样建议在切片上检查预测偏差，而不只看总体。[监控7][breck]
+
+切片搜索要尝试很多组，所以需要一个考虑组大小的分数。我们用两比例 z 统计量。
+
+$$z_s=\frac{\hat a_{\bar s}-\hat a_s}{\sqrt{\hat a_s(1-\hat a_s)/n_s+\hat a_{\bar s}(1-\hat a_{\bar s})/n_{\bar s}}}$$
+
+也就是说：$\hat a_s$ 是切片 $s$ 中 $n_s$ 行的准确率，$\hat a_{\bar s}$ 是其余 $n_{\bar s}$ 行的准确率。$z_s$ 衡量这个切片比其余部分低了多少个标准误。这个分数是我们为例子选的，不是来源推荐的。搜索很多切片会增加假发现，这个问题见[多重检验](/zh/wiki/multiple-testing/)。
+
+一个更差的切片是线索，不是结论。一位工程师提醒，表现差的切片可能只是说明模型见过的这类样本太少。[第5.1.3节][shankar] Dapper 的作者在追踪上发现了同样的局限：追踪能显示系统的哪一部分慢，但不一定能找到根本原因。一个请求慢，可能只是因为别的请求排在它前面。[第7节][dapper]
+
+### 采样
+
+什么都记录代价很高。在 Dapper 对一个网页搜索集群的测量中，追踪每一个请求会让平均延迟上升16.3%。采样率为1/1024时，变化为 −0.20%，在测量误差之内。[第4.3节，表2][dapper] 所以追踪系统会<strong>采样</strong>：只保留一部分追踪。
+
+采样会藏住罕见事件。设共到达 $R$ 个请求，其中比例为 $q$ 的请求遇到某个错误，采样比例为 $p$。至少保留一条错误追踪的概率是：
+
+$$\Pr(\text{at least one sampled error trace})=1-(1-qp)^{R}$$
+
+也就是说：每个请求成为被保留的错误的概率是 $qp$，所以 $R$ 个请求中期望保留 $Rqp$ 条，一条都没有的概率是 $(1-qp)^R$。这是我们对 Dapper 文字论点的形式化。
+
+Dapper 发现，对繁忙的服务，1/1024 就够了：出现过一次的模式会出现成千上万次。冷清的服务可能漏掉事件，所以 Dapper 改用<strong>自适应采样</strong>：以单位时间内的目标追踪数为参数，并把实际使用的采样率随每条追踪一起记录下来。[第4.4–4.5节][dapper]
+
+采样还必须一致。一条追踪只有在所有 span 都被保留时才有用。Dapper 的收集器把 trace ID 哈希成0到1之间的一个数，只有低于阈值时才保留这个 span。这样一条追踪的所有 span 都得到同样的决定。[第4.6节][dapper] OpenTelemetry 按 trace ID 比例采样的采样器有同样的要求：决定必须是 trace ID 的确定性函数。[采样；TraceIdRatioBased][otel]
+
+$$P_{\text{complete}}=\begin{cases}p & \text{one decision per trace id}\\ p^{h} & \text{each service decides alone}\end{cases}$$
+
+也就是说：共用一个决定时，比例为 $p$ 的追踪被完整保留。如果 $h$ 个服务各自掷硬币，一条完整追踪存活的概率只有 $p^h$。这个比较是我们自己的计算。
+
+### 指标也有代价
+
+属性取值的每一种不同组合都会产生一条单独的时间序列。OpenTelemetry 把这个组合数叫作<strong>基数</strong>。SDK 应当限制它，默认每个指标2000种组合，超出部分归入一条溢出序列。[基数限制][otel] 所以按用户或按请求的 ID 应当放进日志和追踪，而不是作为指标属性。SRE 这一章也有相关的观点：高分辨率数据的收集、存储和分析都很昂贵，在服务器端采样和分桶可以降低成本。[选择合适的测量分辨率][sre]
+
+### 大语言模型调用
+
+基于大语言模型的应用有自己的遥测需求。OpenTelemetry 关于生成式 AI 的语义约定（仍标为开发中）规定了该记录什么。[生成式 AI][genai]
+
+- 每次模型调用一个<strong>推理 span</strong>，以操作和模型命名。它记录请求的模型和实际应答的模型、输入和输出词元数、结束原因，流式输出时还有首个数据块的到达时间。[推理][genai]
+- 从向量数据库或搜索系统<strong>检索</strong>，以及<strong>执行工具</strong>，各有单独的 span，这样智能体的各个步骤会作为同一条追踪的子 span 出现。[检索；执行工具 span][genai] 检索步骤做什么，见[检索增强生成](/zh/wiki/rag/)。
+- 词元用量和操作耗时的指标。在服务器端，<strong>首词元时间</strong>涵盖排队和预填充阶段，<strong>每输出词元时间</strong>度量解码阶段。[生成式 AI 指标][genai]
+
+这些约定这样定义每输出词元时间。
+
+$$\text{TPOT}=\frac{T_{\text{request}}-T_{\text{first token}}}{n_{\text{out}}-1}$$
+
+也就是说：用请求总时间减去首词元时间，再除以首个词元之后的输出词元数。[推理延迟](/zh/wiki/inference-latency/)一文详细讨论这些度量。
+
+### 哪些不该记录
+
+可观测性数据往往有很多工程师会看。Dapper 记录远程方法的名称，但不记录载荷，因为载荷可能含有连调试性能的工程师都不该看到的信息。开发者可以通过注解显式添加数据。[第2.6节][dapper]
+
+生成式 AI 约定对提示词也采取同样的立场。系统指令、用户消息和模型输出被视为敏感内容，而且往往很大。插桩默认不应采集它们，只能由用户选择开启。在生产环境中，约定建议把这类内容单独存放、设独立的访问控制，span 上只记录一个引用。[采集指令、输入和输出][genai] Breck 等人还指出，训练数据、验证数据乃至词表文件都可能含有敏感的用户数据，编程错误可能把它们泄露出去。[数据5][breck]
+
+实践中：能记录特征值就不要记录原始文本。对用户标识符做哈希或干脆丢弃。内容采集默认关闭。导出前先脱敏；OpenTelemetry 的 Collector 可以在数据出去的路上移除个人信息。[Collector][otel] 隐私方法的深入讨论属于 `privacy-engineering`。
+
+<h2 id="implementation">一个藏着缺陷的玩具服务</h2>
+
+本节构造四份合成的遥测数据，每份用来回答一个问题。这里的一切都不来自真实服务。
+
+<strong>预测日志。</strong>40000笔购买各有国家、设备、客户端应用版本（4.1或4.2）和模型版本（v7或v8，各占一半）。一条固定规则由购买金额和历史分数生成标签。缺陷是：4.2版的安卓客户端按“美分”而不是按“美元”发送金额，所以模型看到的金额大了100倍。
+
+<strong>切片搜索。</strong>它尝试每个上下文列的每个取值，以及每两列的组合，只保留至少200行的切片，并按 $z_s$ 排序。
+
+<strong>追踪。</strong>20000个请求依次经过网关、特征存储、模型服务器和后处理。其中3%的请求在特征存储未命中缓存，要多等约120毫秒去查更慢的存储。另有一个固定的大语言模型请求，用来演示每词元时间的公式。
+
+<strong>采样检查。</strong>一个罕见错误每10000个请求出现一次。繁忙的服务每天处理1000万个请求，冷清的服务每天20000个。最后比较四个服务共用 trace ID 哈希与各自独立掷硬币的差别。
+
+```python
+# Observability for a deployed model: prediction logs, slices, traces and sampling.
+# Everything is synthetic; no real service, model or user data is involved.
+import hashlib
+import itertools
+import numpy as np
+
+rng = np.random.default_rng(7)
+N = 40000
+COUNTRIES, DEVICES, APPS = ["BR", "DE", "IN", "JP", "US"], ["android", "ios", "web"], ["4.1", "4.2"]
+country = rng.choice(COUNTRIES, N, p=[0.15, 0.15, 0.25, 0.1, 0.35])
+device = rng.choice(DEVICES, N, p=[0.45, 0.35, 0.2])
+app = rng.choice(APPS, N, p=[0.95, 0.05])
+version = np.where(rng.uniform(0, 1, N) < 0.5, "v7", "v8")
+amount = rng.lognormal(3.5, 1.0, N)  # purchase amount in dollars
+history = rng.normal(0, 1, N)
+y = rng.uniform(0, 1, N) < 1 / (1 + np.exp(-(-1.0 + 0.9 * (np.log(amount) - 3.5) + 1.2 * history)))
+bug = (device == "android") & (app == "4.2")  # this client release sends cents instead of dollars
+logged_amount = np.where(bug, amount * 100, amount)
+score = 1 / (1 + np.exp(-(-1.0 + 0.9 * (np.log(logged_amount) - 3.5) + 1.2 * history)))
+score_clean = 1 / (1 + np.exp(-(-1.0 + 0.9 * (np.log(amount) - 3.5) + 1.2 * history)))
+pred = score > 0.5
+correct = pred == y
+
+print("1. Prediction log: %d rows of model version, context, features and score; labels joined later" % N)
+print("   overall accuracy %.3f; the same day without the bug would give %.3f"
+      % (correct.mean(), np.mean((score_clean > 0.5) == y)))
+for v in ["v7", "v8"]:
+    print("   model %s: accuracy %.3f on %d rows" % (v, correct[version == v].mean(), np.sum(version == v)))
+
+cols = {"country": country, "device": device, "app": app, "model": version}
+rows = []
+for k in [1, 2]:
+    for names in itertools.combinations(cols, k):
+        for values in itertools.product(*[np.unique(cols[c]) for c in names]):
+            mask = np.ones(N, bool)
+            for c, v in zip(names, values):
+                mask &= cols[c] == v
+            n = mask.sum()
+            if n < 200:
+                continue
+            acc, rest = correct[mask].mean(), correct[~mask].mean()
+            se = np.sqrt(acc * (1 - acc) / n + rest * (1 - rest) / (N - n))
+            rows.append(((rest - acc) / se, " & ".join("%s=%s" % cv for cv in zip(names, values)), n, acc))
+rows.sort(reverse=True)
+print()
+print("2. Slice search over %d slices (single columns and pairs, at least 200 rows)" % len(rows))
+for z, name, n, acc in rows[:4]:
+    print("   %-28s rows %5d  accuracy %.3f  z = %5.1f" % (name, n, acc, z))
+print("   median logged amount: slice %.0f, everyone else %.0f"
+      % (np.median(logged_amount[bug]), np.median(logged_amount[~bug])))
+
+print()
+print("3. Traces: gateway -> feature store -> model server -> post-processing (times in ms)")
+T = 20000
+steps = {"gateway": rng.lognormal(np.log(3), 0.2, T),
+         "feature store": rng.lognormal(np.log(6), 0.3, T),
+         "model server": rng.lognormal(np.log(18), 0.15, T),
+         "post-process": rng.lognormal(np.log(2), 0.2, T)}
+miss = rng.uniform(0, 1, T) < 0.03  # cache misses send the feature lookup to a slow backing store
+steps["feature store"] = steps["feature store"] + miss * rng.lognormal(np.log(120), 0.2, T)
+total = sum(steps.values())
+slow = total >= np.quantile(total, 0.99)
+print("   end-to-end p50 %.1f, p99 %.1f" % (np.median(total), np.quantile(total, 0.99)))
+print("   %-14s %10s %14s" % ("span", "mean all", "mean slowest 1%"))
+for k, t in steps.items():
+    print("   %-14s %10.1f %14.1f" % (k, t.mean(), t[slow].mean()))
+print("   cache misses among the slowest 1%%: %.0f%% (overall %.1f%%)" % (100 * miss[slow].mean(), 100 * miss.mean()))
+
+retrieval, ttft, duration, out_tokens = 85.0, 410.0, 2650.0, 141
+print("   LLM request: retrieval %.0f ms, time to first token %.0f ms, total %.0f ms, %d output tokens"
+      % (retrieval, ttft, duration, out_tokens))
+print("   time per output token after the first = %.1f ms" % ((duration - ttft) / (out_tokens - 1)))
+
+print()
+print("4. Sampling: how many traces of a rare error survive")
+for name, per_day, q in [("busy service", 10_000_000, 1 / 10000), ("quiet service", 20_000, 1 / 10000)]:
+    for p in [1.0, 1 / 16, 1 / 1024]:
+        lam = per_day * q * p
+        print("   %-13s rate 1/%-5d expected error traces per day %8.2f, P(at least one) %.3f"
+              % (name, round(1 / p), lam, 1 - (1 - q * p) ** per_day))
+
+
+def keep(trace_id, p):
+    z = int.from_bytes(hashlib.sha256(trace_id).digest()[:8], "big") / 2 ** 64
+    return z < p
+
+
+ids = [rng.bytes(16) for _ in range(20000)]
+p, hops = 1 / 16, 4
+consistent = np.mean([all(keep(t, p) for _ in range(hops)) for t in ids])
+print("   %d services, rate 1/16: complete traces kept %.4f with a shared trace-id hash" % (hops, consistent))
+print("   if each service decided alone: %.6f (= (1/16)^%d)" % (p ** hops, hops))
+```
+
+<strong>总体指标藏住了缺陷。</strong>总体准确率是0.758。同一天如果没有缺陷会是0.766，下降不到一个百分点。两个模型版本看起来一样，分别是0.756和0.759，所以新模型不是罪魁。
+
+<strong>切片找到了它。</strong>在62个切片中，4.2版的安卓排第一：864行，准确率0.374，$z=23.6$。接下来的几个切片，单看4.2版，以及按模型版本拆开的4.2版，都是同一批行掺进了健康的行。记录下来的特征值给出了原因：切片里金额的中位数是3152，其他地方是33。
+
+<strong>追踪找到了慢步骤。</strong>端到端延迟的中位数是29.5毫秒，p99是161.2毫秒。在最慢的1%请求里，特征存储平均耗时159.0毫秒，而全部请求的平均值是10.0毫秒，其他步骤都没有变化。这些慢请求全部是缓存未命中，而在全部请求中这一比例是3.0%。追踪说明在哪里，span 属性说明为什么。
+
+<strong>每输出词元时间。</strong>那个固定的大语言模型请求在检索上花了85毫秒，首个词元之前共410毫秒，2650毫秒后结束，输出141个词元。由此得到首个词元之后每个输出词元16.0毫秒。
+
+<strong>采样决定你能看到什么。</strong>采样率为1/1024时，繁忙的服务每天仍能保留约一条错误追踪（平均0.98条）。冷清的服务在同样的采样率下几乎从来留不下：某一天至少保留一条的概率只有0.002。即使追踪全部请求，它也只在0.865的日子里抓到这个错误。四个服务都按1/16采样时，共用 trace ID 哈希完整保留了0.0609的追踪，接近期望的1/16；各自独立决定只能保留0.000015。
+
+<h2 id="limitations">可观测性做不到的事</h2>
+
+本节列出来源和玩具例子尚未解决的问题。
+
+<strong>它找到在哪里，不总能找到为什么。</strong>Dapper 的作者指出，追踪能显示哪一部分慢，但可能漏掉根本原因。一个请求可能排在别的请求后面，批处理也可能把一组请求的工作算到一个请求头上。[第7节][dapper] 一个差的切片也可能反映训练数据不足，而不是缺陷。[第5.1.3节][shankar]
+
+<strong>切片搜索可能误导。</strong>切片一多，总有一些会因偶然而显得差。我们的 $z$ 分数没有为此做校正；相互重叠的切片也会重复同一个信号，正如玩具例子里第二到第四行所示。
+
+<strong>标准还在变化。</strong>在 v1.60.0 版规范中，OpenTelemetry 把按 trace ID 比例采样的采样器标为已弃用。它改推一个更新的概率采样器，而后者本身仍标为开发中。[TraceIdRatioBased；ProbabilitySampler][otel] 我们读的生成式 AI 约定（v1.41.1）标为开发中，之后还迁到了单独的仓库。属性名称可能会改。
+
+<strong>证据面很窄。</strong>Dapper 的数字，比如1/1024和16.3%的开销，描述的是 Google 2010年的系统。访谈研究只覆盖18位工程师。没有一个来源度量过可观测性能把机器学习事故的处理时间缩短多少。
+
+<strong>隐私规则不是技术保证。</strong>选择开启的采集和脱敏能降低风险，但消除不了风险。保存特征值的日志仍可能识别出具体的人。
+
+<strong>玩具例子很干净。</strong>它只有一个缺陷、一个慢步骤，标签也完全准确。真实系统会有交织的原因、不完整的标签、机器之间的时钟偏差，以及本身就不完整的日志。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖三类遥测数据、一道采样计算、残缺的追踪、一项大语言模型日志策略和一个证据判断。
+
+1. p99 延迟告警响了。每类遥测数据能给调查带来什么？
+   <strong>答案：</strong>指标说明 p99 上升了，以及何时上升。慢请求的追踪说明哪个 span 耗了时间；在玩具例子里，最慢的1%请求中特征存储平均159.0毫秒，而总体平均是10.0毫秒。span 属性或日志说明原因，比如缓存未命中或错误信息。指标上的示例点和日志上的 trace ID 让你能在它们之间跳转。
+2. 一个罕见错误每5000个请求出现一次。服务每天处理200000个请求，追踪采样率为1/100。平均每天保留几条错误追踪？一条都没有的概率多大？要平均保留5条，采样率需要多少？
+   <strong>答案：</strong>$Rqp=200000\times0.0002\times0.01=0.4$ 条每天。一条都没有的概率是 $(1-0.000002)^{200000}\approx e^{-0.4}\approx0.670$。错误每天出现40次，所以平均保留5条需要 $p\ge5/40=0.125$，即1/8的采样率。
+3. 一个团队在三个服务里各按10%独立采样追踪。为什么他们存下的追踪大多不完整？该怎么改？
+   <strong>答案：</strong>一条完整追踪需要三个服务都说“要”：$0.1^3=0.001$。应当用确定性哈希按 trace ID 做决定，就像 Dapper 的收集器和 OpenTelemetry 的比例采样器那样，或者让子 span 跟随父 span 的采样标志。这样就有10%的追踪被完整保留。
+4. 你在运行一个大语言模型客服机器人。每个请求默认应当记录什么？不应当记录什么？
+   <strong>答案：</strong>记录请求的模型和应答的模型、输入和输出词元数，以及结束原因。还要记录耗时、首词元时间、每个步骤一个 span（检索、模型调用、工具调用）和 trace ID。默认不采集提示词或回答的文本。生成式 AI 约定把它设为选择开启，提醒输入消息很可能含有个人数据，并建议在生产环境中单独存放、设独立的访问控制。
+5. 总体准确率从0.766降到0.758。同事说这是噪声。你会检查什么？
+   <strong>答案：</strong>在预测日志上做切片搜索。在玩具例子里，4.2版的安卓有864行，准确率0.374，$z=23.6$。然后比较切片内外记录下来的特征值：金额中位数3152对33，指向单位错误。同时要记住，切片很多时总会有一些偶然命中，而一个弱切片也可能只是训练中样本太少。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这些想法的来源，并指出下一步可读的内容。
+
+更早的研究系统，如 Pinpoint、X-Trace 和早期的 Magpie，已经用一个全局标识符把相关事件串在一起。据作者所知，Google 的 Dapper 报告（2010年）是第一篇报告大规模生产追踪系统的文章。它的主要经验是：只给少数公共库插桩，大胆采样，并把追踪存储开放给其他团队写工具。[第1.1节；第8节；第9节][dapper]
+
+OpenTelemetry 后来在各种语言和厂商之间统一了这套术语：信号、span、SpanContext、传播器和采样器。它必须提供的传播器包括 W3C Trace Context 格式，用 HTTP 头携带上下文。[概览；传播器 API][otel] 它关于生成式 AI 的语义约定把同一模型扩展到模型调用、检索和工具。[生成式 AI][genai]
+
+在机器学习这边，Breck 等人要求团队记录线上流量，并追踪模型和数据的版本。[监控3；监控6][breck] Shankar 等人发现，工程师主要靠切片来调试，而能低门槛地查看原始样本很重要。[第5.1.3节][shankar]
+
+下一步：[模型监控](/zh/wiki/ml-monitoring/)介绍看什么、何时告警。[数据漂移](/zh/wiki/data-drift/)介绍如何检测输入变化。[金丝雀与影子部署](/zh/wiki/canary-shadow/)和[部署策略](/zh/wiki/deployment-strategies/)说明遥测里的版本标签如何让一次发布变得可比较。[特征存储](/zh/wiki/feature-stores/)和[模型服务](/zh/wiki/model-serving/)描述一条追踪会经过的服务。`slice-evaluation` 介绍发布前的切片评估，[模型回滚](/zh/wiki/model-rollback/)介绍查明原因之后该怎么做。
+
+[otel]: https://github.com/open-telemetry/opentelemetry-specification/tree/v1.60.0/specification
+[genai]: https://github.com/open-telemetry/semantic-conventions/tree/v1.41.1/docs/gen-ai
+[dapper]: https://static.googleusercontent.com/media/research.google.com/en//archive/papers/dapper-2010-1.pdf
+[sre]: https://sre.google/sre-book/monitoring-distributed-systems/
+[breck]: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf
+[shankar]: https://arxiv.org/abs/2209.09125

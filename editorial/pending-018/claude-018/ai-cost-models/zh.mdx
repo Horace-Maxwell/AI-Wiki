@@ -1,0 +1,268 @@
+---
+{"topic": "ai-cost-models", "locale": "zh", "title": "AI 系统成本模型：估算训练和推理要花多少钱", "description": "把模型规模和数据量换算成一张账单。本文介绍训练计算量的 6ND 规则；利用率（MFU）如何把浮点运算次数换算成加速器小时；固定预算如何在模型规模和词元数之间分配；吞吐量、批处理和 KV 缓存内存如何决定每百万词元的成本；以及何时租比买划算。文中所有价格都是虚构的示例值。", "kind": "engineering", "level": "intermediate", "sources": ["scaling-kaplan-2020-v1", "scaling-hoffmann-2022-v1", "chowdhery-palm-2022-scoped-018", "context-pagedattention-v1", "barroso-datacenter-computer-2018-scoped-018"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">一页纸就能估出来的账单</h2>
+
+AI 成本模型是一串简短的乘除法，把“模型多大、数据多少”换算成“要用多少小时的硬件、花多少钱”。人们用它判断一次训练是否在预算之内、一个聊天机器人每个用户要花多少钱，以及该租机器还是买机器。例如，一个70亿参数的模型在1400亿个词元（语言模型读入的词片段）上训练，大约需要 5.9 × 10^21 次算术运算。加速器是指 GPU 或类似的、专为这类运算设计的芯片。在下文虚构的加速器上，这个任务约需8000到20000加速器小时，取决于运行效率。
+
+这串计算有三个环节。第一，数出任务需要多少次运算。第二，除以硬件每小时实际能提供的运算量，这个数远低于标称峰值。第三，乘以每小时的价格。[第2.1节][kaplan] [附录B][palm]
+
+推理服务也是同样的结构，只多一个转折。语言模型生成文字时，速度通常受内存限制，而不是受算力限制。所以每个词元的成本取决于同时有多少请求共用硬件，而这个数又受每段对话所需的内存限制。[第2.1节、第3节][vllm]
+
+本文用已发表的数字逐个讲解这些环节。<strong>文中每个价格都是虚构的示例值，不是市场报价。</strong>文末的小计算器会复现每个数字。
+
+<h2 id="theory">从浮点运算到小时再到钱</h2>
+
+本节先搭建训练成本的估算，再搭建推理服务成本的估算，最后讨论自己拥有和租用之间的选择。
+
+### 数出训练计算量
+
+一次 <strong>FLOP</strong> 是一次浮点运算，比如一次乘法或一次加法。Kaplan 等人为 Transformer 数过这些运算。一次前向传播每个词元约需 $2N$ 次运算，$N$ 是参数个数；之所以是2，是因为每个权重参与一次乘法和一次加法。反向传播约为前向的两倍。所以训练每个词元约需 $6N$ 次运算。[第2.1节，表1][kaplan]
+
+$$C\approx 6ND$$
+
+也就是说：训练总计算量 $C$ 约等于6乘以参数个数 $N$ 再乘以训练词元数 $D$。
+
+这条规则没有计入随上下文长度增长的注意力开销。Kaplan 等人略去它，是因为当模型宽度远大于上下文长度除以12时，这部分很小。[第2.1节][kaplan] Hoffmann 等人为六个从7300万到68亿参数的模型数了全部运算，包括嵌入层和注意力。他们的计数是 $6ND$ 的0.99到1.10倍。[附录F，表A4][hoffmann]
+
+这么大的数需要一个单位。Kaplan 等人用 <strong>PF-day</strong>：每秒一千万亿次运算持续一天，即 $8.64\times10^{19}$ 次运算。[第1.3节][kaplan]
+
+### 硬件实际能提供多少
+
+加速器的<strong>峰值</strong>是理论上每秒最多能做的运算次数。实际训练只能用到其中一部分。时间会花在搬运数据、等待其他芯片，以及为了省内存而重算上。
+
+PaLM 论文定义了<strong>模型浮点运算利用率（MFU）</strong>，用来公平地衡量这一点。MFU 等于一次训练实际达到的每秒词元数，除以一个理想速率。理想速率是假如每块芯片都以峰值运行、只做必要的前向和反向计算时能达到的每秒词元数。[第4.1节][palm]
+
+$$\text{MFU}=\frac{\text{tokens/s}\times 6N}{P}$$
+
+也就是说：用观测到的每秒词元数乘以每个词元所需的 $6N$ 次运算，再除以 $P$，即所有芯片合计的每秒峰值运算次数。论文的完整公式还加了一项注意力开销，对大模型来说很小。[附录B][palm]
+
+论文把它和<strong>硬件浮点运算利用率（HFU）</strong>对比。HFU 统计芯片实际执行的全部运算，其中包括<strong>重计算</strong>：为了省内存，不存中间结果而是重新算一遍。这部分工作是真实的，但并不能多训练一个词元。所以论文认为 HFU 会奖励多余的工作，而且各家测法不一致。[第4.1节][palm]
+
+已发表的 MFU 能让人对量级有个概念。论文列出 GPT-3 为21.3%，Gopher 为30.8%。Megatron-Turing NLG 为30.2%，PaLM 540B 为46.2%。PaLM 的 HFU 是57.8%。[第4.1节，表3][palm]
+
+整理一下，就得到一个任务需要的加速器小时数：
+
+$$H=\frac{C}{P_{\text{peak}}\cdot \text{MFU}\cdot 3600}$$
+
+也就是说：用训练计算量 $C$ 除以一块加速器每秒实际提供的运算量（峰值 $P_{\text{peak}}$ 乘以 MFU），再除以每小时3600秒。
+
+即便这样也偏乐观。MFU 是在训练顺利运行时测得的。PaLM 论文指出，它的计算量数字没有计入开发、驱逐和其他低效环节，而它报告的芯片小时包含了停机和重复的步骤。[附录B][palm] 下文我们的计算会显示，对 PaLM 来说这个差距有多大。
+
+### 分配固定的预算
+
+在 $C$ 固定时，可以训练一个更大的模型、用更少的词元，也可以训练一个更小的模型、用更多的词元。Hoffmann 等人拟合了400多个模型的损失，结论是：随着计算量增长，模型规模和词元数应当同比例增长。Kaplan 等人更早的工作则主张让模型增长得快得多。[第1节、第3节，表2][hoffmann]
+
+实际结果是训练一个更小、训练时间更长的模型。Hoffmann 等人训练了 Chinchilla：700亿参数，1.4万亿词元，所用计算量与2800亿参数的 Gopher 相同。Chinchilla 只有 Gopher 的四分之一大，之后运行起来也更便宜。[第4节][hoffmann]
+
+他们第一种方法的表格给出，对10亿到100亿参数的模型，计算最优的词元数约为每个参数20个。[表3][hoffmann] 他们的第三种方法是一个拟合的损失公式，它倾向于更多的词元。[第3.3–3.4节][hoffmann] 推导过程及其局限见[计算最优训练](/zh/wiki/compute-optimal-training/)和[缩放定律](/zh/wiki/scaling-laws/)。就成本而言，要记住的是：训练计算量不是唯一的账单，因为更小的模型每回答一次都更便宜。
+
+### 每个词元的推理服务成本
+
+推理服务成本通常按每百万词元报价。知道每小时价格和实测吞吐量，一次除法就够了。
+
+$$\text{cost per }10^6\text{ tokens}=\frac{\text{price per hour}}{3600\cdot \text{tokens/s}\cdot u}\times 10^6$$
+
+也就是说：每小时的花费除以每小时产出的词元数，再换算到一百万个词元。这里 $u$ 是付费时间中硬件有流量的比例；空闲的小时照样要花钱。
+
+难点在吞吐量。Kwon 等人描述了生成的两个阶段。在<strong>预填充</strong>阶段，模型一次读入整个提示，硬件利用得很好。在<strong>解码</strong>阶段，它一次只产生一个词元。每一步都要从内存读出全部权重，却只做少量运算，所以解码受内存带宽限制。[第2.1节][vllm] 原因见[内存带宽](/zh/wiki/memory-bandwidth/)和[推理延迟](/zh/wiki/inference-latency/)。
+
+批处理有帮助。当许多请求共用一个解码步骤时，权重只需为它们读一次。[第2.3节][vllm] 一个简单的解码速度模型能体现这一点：
+
+$$\text{tokens/s}=\frac{b}{\max\left(\dfrac{W+b\,L\,k}{\text{BW}},\ \dfrac{2Nb}{P_{\text{peak}}}\right)}$$
+
+也就是说：批里有 $b$ 个序列。每一步要通过带宽 $\text{BW}$ 读出权重 $W$ 和每个序列缓存的键和值（每个序列 $L$ 个词元，每个词元 $k$ 字节）。它还要以峰值 $P_{\text{peak}}$ 为每个序列做 $2N$ 次运算。两者中较慢的那个决定每一步的耗时，每一步产出 $b$ 个词元。这是我们的教学模型，不是来源中的公式。
+
+### KV 缓存内存限制了批大小
+
+缓存的键和值就是 [KV 缓存](/zh/wiki/kv-cache/)。有了它，模型不必重算之前的词元，但每个活跃序列的每个词元都要占内存。对130亿参数的 OPT 模型，一个词元需要2（键和值）× 5120（宽度）× 40（层数）× 2字节，约800 KB。一个2048词元的序列最多需要1.6 GB。[第3节][vllm]
+
+所以，限制批大小的往往是内存，而不是算力。对一个40 GB GPU 上的130亿参数模型，Kwon 等人显示约65%的内存存放权重，接近30%存放 KV 缓存。[第1节，图1][vllm] 上下文越长，能放下的序列越少，批就越小，每个词元的成本就越高。节省这部分内存的技术，比如[连续批处理](/zh/wiki/continuous-batching/)、分页存放 KV 缓存和[量化](/zh/wiki/quantization/)，既是提速工具，也是降本工具。
+
+### 自己拥有还是租用
+
+<strong>总拥有成本（TCO）</strong>把运行硬件所需的一切加在一起。Barroso 等人把它分成<strong>资本支出</strong>和<strong>运营支出</strong>。前者预先支付，再分摊到设备寿命期内（建筑、服务器）；后者每月支付（电费、维修、人员）。[第6章][barroso]
+
+服务器通常在三到四年内折旧完，借钱购买还要加上利息。[第6.1节][barroso] 在他们的案例中，服务器的购买价格占大头。其中一个案例里，单是服务器折旧就占成本的61.9%。[第6.3节][barroso]
+
+关键变量是<strong>利用率</strong>。自己拥有的机器，忙时闲时花费一样。所以使用越少，每个有用小时的成本越高。在他们的例子里，数据中心只装满一半，会让一台2000美元的服务器三年的成本从6310美元升到8981美元。[第6.4–6.5节][barroso]（这些美元数是他们2018年的示例。）
+
+租用把固定成本变成了可变成本。在 Barroso 等人的例子里，按需租用的云主机连续用三年，花费远高于自己拥有一台相当的服务器。签三年承诺后，价格降到按需的约45%，可以和自己拥有相比。按需价格高，部分原因是提供商必须备着闲置的机器，等待可能到来的客户。[第6.6节][barroso]
+
+由此得到一个盈亏平衡点：
+
+$$u^{*}=\frac{\text{owned cost per month}}{\text{rental price per hour}\times 730}$$
+
+也就是说：用自有服务器每月的成本，除以把它整月约730个小时全部租下来的花费。如果你使用的时间比例低于这个值，租用更便宜。这是我们对来源推理的形式化。
+
+<h2 id="implementation">一个使用虚构价格的成本计算器</h2>
+
+本节运行六个小计算。模型规模、词元数、PaLM 的吞吐量和芯片数取自论文。“示例加速器”（峰值400 TFLOP/s、内存80 GB、带宽2.0 TB/s）是虚构的。每一个价格也是虚构的整数：每加速器小时2.50美元、25万美元一台的服务器、每月3000美元的托管和电费。
+
+```python
+# Back-of-envelope cost models for training and serving.
+# Model sizes and token counts come from the cited papers.
+# Every price, and the "example accelerator", is an invented round number, not a market quote.
+import numpy as np
+
+print("1. Training compute, C = 6 N D")
+runs = [("GPT-3", 175e9, 300e9), ("Gopher", 280e9, 300e9),
+        ("Chinchilla", 70e9, 1.4e12), ("PaLM 540B", 540e9, 780e9)]
+for name, n, d in runs:
+    print("  %-10s N = %5.0fB  D = %6.0fB tokens  6ND = %.2e FLOPs" % (name, n / 1e9, d / 1e9, 6 * n * d))
+print("  Hoffmann Table 3 rows (N, D, listed FLOPs) against 6ND:")
+for n, d, listed in [(1e9, 20.2e9, 1.21e20), (10e9, 205.1e9, 1.23e22), (67e9, 1.5e12, 5.76e23)]:
+    print("    N = %4.0fB  D/N = %4.1f  listed %.2e  6ND %.2e" % (n / 1e9, d / n, listed, 6 * n * d))
+
+print()
+print("2. Model FLOPs utilization (MFU), PaLM 540B on 6144 TPU v4 chips")
+peak = 275e12  # peak matmul FLOP/s per TPU v4 chip, as stated in the PaLM paper
+tokens_per_s = 238.3e3
+mfu = tokens_per_s * 6 * 540e9 / (peak * 6144)
+print("  MFU without attention = %.3f" % mfu)
+c_palm = 6 * 540e9 * 780e9
+ideal = c_palm / (peak * mfu * 3600)
+reported = 6144 * 1200 + 3072 * 336  # chip-hours, including downtime and repeated steps
+print("  chip-hours at that MFU: %.2e; chip-hours reported: %.2e; implied end-to-end utilization %.3f"
+      % (ideal, reported, c_palm / (peak * reported * 3600)))
+
+print()
+print("3. A 7B model on 140B tokens, on an example accelerator")
+PEAK_X, PRICE_X = 400e12, 2.50  # invented: 400 TFLOP/s peak, $2.50 per accelerator-hour
+c = 6 * 7e9 * 140e9
+print("  compute %.2e FLOPs; invented rental price $%.2f per accelerator-hour" % (c, PRICE_X))
+for u in [0.2, 0.35, 0.5]:
+    hours = c / (PEAK_X * u * 3600)
+    print("  MFU %.2f: %8.0f accelerator-hours, %5.1f days on 256 accelerators, $%9.0f"
+          % (u, hours, hours / 256 / 24, hours * PRICE_X))
+
+print()
+print("4. Compute-optimal split from the Chinchilla parametric fit (Hoffmann eq. 4 and D.2)")
+E, A, B, al, be = 1.69, 406.4, 410.7, 0.34, 0.28
+G = (al * A / (be * B)) ** (1 / (al + be))
+a, b = be / (al + be), al / (al + be)
+
+
+def loss(n, d):
+    return E + A / n ** al + B / d ** be
+
+
+print("  exponents a = %.3f, b = %.3f" % (a, b))
+for c in [1e21, 1e23, 5.76e23]:
+    n = G * (c / 6) ** a
+    d = (c / 6) / n
+    print("  C = %.2e: N_opt = %6.2fB, D_opt = %7.1fB, D/N = %5.1f, fitted loss %.3f"
+          % (c, n / 1e9, d / 1e9, d / n, loss(n, d)))
+c = 5.76e23
+n = G * (c / 6) ** a
+for k in [0.25, 4.0]:
+    print("  same C with N x %-4s: N = %6.1fB, fitted loss %.3f" % (k, k * n / 1e9, loss(k * n, c / 6 / (k * n))))
+spread = []
+for x in np.linspace(0.335, 0.345, 21):  # every alpha that rounds to 0.34
+    for y in np.linspace(0.275, 0.285, 21):  # every beta that rounds to 0.28
+        g = (x * A / (y * B)) ** (1 / (x + y))
+        spread.append((y / (x + y), g * (c / 6) ** (y / (x + y)) / 1e9))
+ex, sz = [s[0] for s in spread], [s[1] for s in spread]
+print("  alpha, beta anywhere in their rounding intervals: a = %.3f to %.3f, N_opt = %.0fB to %.0fB at C = %.2e"
+      % (min(ex), max(ex), min(sz), max(sz), c))
+
+print()
+print("5. Serving a 13B model, memory-bound decoding on the example accelerator")
+MEM, BW = 80e9, 2.0e12  # invented: 80 GB memory, 2.0 TB/s bandwidth
+n_params, w_bytes = 13e9, 13e9 * 2  # FP16 weights
+kv_token = 2 * 5120 * 40 * 2  # bytes per token: key and value, hidden 5120, 40 layers, FP16 (OPT-13B)
+print("  KV cache %.0f KB per token; weights %.0f GB" % (kv_token / 1e3, w_bytes / 1e9))
+for ctx in [1024, 2048]:
+    print("  context %d tokens: %.2f GB per sequence, at most %d sequences fit"
+          % (ctx, ctx * kv_token / 1e9, int((MEM - w_bytes) // (ctx * kv_token))))
+
+
+def tokens_per_second(batch, ctx):
+    t_mem = (w_bytes + batch * ctx * kv_token) / BW
+    t_compute = 2 * n_params * batch / PEAK_X
+    return batch / max(t_mem, t_compute)
+
+
+print("  batch  tokens/s   $ per 1M tokens at 100%% / 40%% busy (context 1024, $%.2f/hour)" % PRICE_X)
+for batch in [1, 8, 32, 64]:
+    tps = tokens_per_second(batch, 1024)
+    cost = PRICE_X / (tps * 3600) * 1e6
+    print("  %5d  %8.0f   %6.2f / %6.2f" % (batch, tps, cost, cost / 0.4))
+
+print()
+print("6. Buy or rent one 8-accelerator server (all prices invented)")
+capex, years, rate = 250_000, 4, 0.08
+own_month = capex / (12 * years) + capex * rate / 12 + 0.05 * capex / 12 + 3_000
+rent_hour = 8 * PRICE_X
+print("  owned: $%.0f per month whether busy or idle; rented: $%.2f per server-hour" % (own_month, rent_hour))
+breakeven = own_month / (rent_hour * 730)
+print("  break-even: renting is cheaper below %.1f%% of hours used" % (100 * breakeven))
+for used in [0.3, 0.6, 0.9]:
+    print("  %3.0f%% used: owned costs $%5.2f per used server-hour vs $%.2f rented"
+          % (100 * used, own_month / (730 * used), rent_hour))
+months = np.arange(1, 49)
+gap = np.cumsum(np.full(48, rent_hour * 730 * 0.9)) - own_month * months
+print("  at 90%% use, owning is ahead by $%.0f after 48 months" % gap[-1])
+```
+
+<strong>训练计算量。</strong>按 $6ND$ 规则，GPT-3（1750亿参数、3000亿词元）为 3.15 × 10^23 次运算，Gopher 为 5.04 × 10^23。Chinchilla 为 5.88 × 10^23，PaLM 540B 为 2.53 × 10^24。Hoffmann 等人引用 Rae 等人给出的 Gopher 为 5.76 × 10^23，他们自己更完整的计数为 6.3 × 10^23。PaLM 自己含注意力的计数是 2.56 × 10^24。[附录F][hoffmann] [表21][palm] 取 Hoffmann 等人表3中的三行，其中两行能用 $6ND$ 精确复现（1.21 × 10^20 和 1.23 × 10^22）。670亿参数那一行得到 6.03 × 10^23，而表中是 5.76 × 10^23。表中的预算只需约1.43万亿词元，而不是表中写的1.5万亿，所以这一行有某个数是取整后的；论文没有说明是哪一个。
+
+<strong>MFU 与现实的差距。</strong>把 PaLM 每秒23.83万个词元、5400亿参数、6144块275 TFLOP/s 的芯片代入 MFU 公式，得到0.457，与论文一致。在这个 MFU 下，训练需要559万芯片小时。论文报告的是840万，包含停机和重复的步骤。两者相除，得到端到端利用率0.304。这最后一个数是我们算的，不是论文给的。
+
+<strong>一次70亿参数的训练。</strong>MFU 从0.20提高到0.50，任务就从20417加速器小时降到8167加速器小时，虚构的账单从51042美元降到20417美元。利用率和每小时价格同样重要。
+
+<strong>分配预算。</strong>用论文中印出的拟合系数，闭式解给出的指数为0.452和0.548。在 Gopher 的预算 5.76 × 10^23 下，它建议321.9亿参数、29823亿词元，即每个参数92.6个词元。论文用同一种方法给出的预测是400亿，表中的指数是0.46和0.54。一个可能的原因是取整：论文把拟合的两个指数0.34和0.28只印到两位小数。在其他系数不变时，让它们在各自的取整区间内任意取值，$a$ 会在0.444到0.460之间变化，预测的规模会在220亿到470亿之间变化。所以印出的系数与400亿相容，但无法确定它。这个范围是我们自己核算的；论文没有公布未取整的值。拟合的损失在最优点附近也很平坦：模型缩小或放大四倍，损失只从1.931变成1.954或1.953。正因为这么平坦，让成本（包括之后的推理成本）在相近规模之间做决定是合理的。
+
+<strong>推理服务与 KV 缓存。</strong>这个玩具让每个序列都占满整个上下文，并且不计预填充。130亿参数的模型用16位权重占26 GB，每个词元的 KV 缓存为819 KB。（vLLM 论文中的“800 KB”是同一个数，只是以1024字节为单位。）上下文为1024词元时，每个序列0.84 GB，80 GB 内最多放下64个序列；上下文为2048词元时只能放32个。批大小为1时，示例加速器每秒产出75个词元，始终满载时每百万词元9.32美元。批大小为64时，每秒1606个词元，每百万词元0.43美元。如果机器只有40%的时间有流量，这两个数变成23.30美元和1.08美元。
+
+<strong>买还是租。</strong>虚构的服务器自有成本为每月10917美元：四年折旧、8%利息、每年5%的维护费，以及3000美元的托管和电费。租用同等算力每小时20.00美元。使用率低于74.8%时，租用更便宜。使用率30%时，自有服务器每小时成本49.85美元，是租金的两倍多。以90%的使用率用满48个月，自己拥有要省下106720美元。
+
+<h2 id="limitations">这些估算漏掉了什么</h2>
+
+本节列出这些规则和玩具例子没有涵盖的内容。
+
+<strong>$6ND$ 只计模型运算。</strong>它忽略了长上下文下的注意力项、失败和重启的训练、评测、超参数搜索，以及大规模训练之前的各种小实验。PaLM 论文说明它的数字不含开发和驱逐。[附录B][palm]
+
+<strong>利用率很难预测。</strong>MFU 取决于模型、并行策略、编译器和网络；见[分布式训练](/zh/wiki/distributed-training/)。已发表的 MFU 只涵盖少数几次超大规模训练，不能当作你这次训练的预测。
+
+<strong>计算最优的分配是一个拟合结果。</strong>它主要来自在一个数据集上训练的一族模型，并附有不确定性说明。作者本人也提醒，向外推很多个数量级存在很大的不确定性。[第3.4节][hoffmann] “每个参数20个词元”这类经验法则只来自三种方法中的一种。
+
+<strong>推理服务模型只是一个草图。</strong>它忽略了预填充，并让每个序列都占满整个上下文长度，而不是长短不一。它还忽略了碎片化造成的内存浪费（这正是 vLLM 论文的主题）、量化，以及实际中限制批大小的延迟要求。它的吞吐量数字不是基准测试结果。
+
+<strong>拥有成本差异很大。</strong>Barroso 等人指出，误差的主要来源是模型的输入值，而不是模型本身。他们没有计入软件许可和人员，而且他们的美元示例来自2018年。[第6章][barroso] 我们的买租玩具还忽略了转售价值，以及需要算力时却没有的代价。
+
+<strong>能耗在这里只是一项支出。</strong>电费出现在运营支出里。能耗和排放见 `energy-efficiency`。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖 MFU 的含义、一次训练估算、$6ND$ 的边界情形、一项推理服务成本和一个买或租的决定。
+
+1. MFU 为什么不计重计算？HFU 怎么会比 MFU 高？
+   <strong>答案：</strong>MFU 衡量有用的工作：训练每个词元所必需的前向和反向计算。重计算是为了省内存而重算结果，算多少取决于实现方式。如果把它算进去，一次训练会因为做了多余的工作而显得更高效。PaLM 的 HFU 是57.8%，MFU 是46.2%。
+2. 估算在600亿词元上训练一个30亿参数模型的成本。使用一个峰值200 TFLOP/s 的虚构加速器，MFU 为0.4，虚构价格为每小时1.50美元。用64块加速器要多久？
+   <strong>答案：</strong>$C=6\times3\times10^9\times6\times10^{10}=1.08\times10^{21}$。$H=1.08\times10^{21}/(2\times10^{14}\times0.4\times3600)=3750$ 加速器小时，即5625美元。用64块加速器约58.6小时，约2.4天。
+3. 有人把 $6ND$ 用在一个宽度为2048、上下文为32768词元的模型上。为什么这个估算可能偏低？
+   <strong>答案：</strong>$6N$ 略去了随上下文长度增长的注意力开销。Kaplan 等人只在宽度远大于上下文长度除以12时才略去它。这里 $32768/12\approx2731$，大于2048，所以注意力的运算量不再可以忽略。这个估算也没有计入重启和实验。
+4. 一块租来的加速器虚构价格为每小时4.00美元，忙碌时每秒产出2000个词元，一半时间在忙。每百万词元的成本是多少？
+   <strong>答案：</strong>$4/(3600\times2000\times0.5)\times10^6\approx1.11$ 美元。
+5. 一个团队需要8块加速器做六周实验，之后就很少用了。应该买还是租？
+   <strong>答案：</strong>租。只有在硬件折旧的那几年里持续高使用率，自己拥有才划算；在玩具例子里，盈亏平衡点是74.8%的时间。闲置的自有服务器和忙碌时花费一样。Barroso 等人也是这个观点：按需租用适合短期或不均匀的需求，长期承诺的价格接近自己拥有的成本。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这些想法的来源，并指出下一步可读的内容。
+
+$6N$ 规则出现在 Kaplan 等人2020年关于缩放定律的研究中，这项研究也用 PF-day 来表示计算量。[第1.3节、第2.1节][kaplan] 2022年，Hoffmann 等人重新研究了预算该如何分配，并用 Chinchilla 表明：在计算量相同时，一个更小、训练更久的模型能胜过更大的模型，而且推理更便宜。[第1节、第4节][hoffmann]
+
+同一年，PaLM 论文指出硬件利用率的报告方式不一致，并提出 MFU 作为可比较的度量。[第4.1节][palm] 2023年，Kwon 等人表明，限制一块 GPU 能服务多少请求的是 KV 缓存内存，而不是算力，这让内存管理成了一个成本问题。[第1节、第3节][vllm]
+
+整个数据中心的成本核算历史更早。Barroso、Hölzle 和 Ranganathan 关于仓库级计算机的书，用一章讲清了资本支出、运营支出、利用率和云定价。[第6章][barroso]
+
+下一步：[计算最优训练](/zh/wiki/compute-optimal-training/)详细推导预算分配，包括单独的推理预算。[GPU 内存](/zh/wiki/gpu-memory/)和 [KV 缓存](/zh/wiki/kv-cache/)解释内存这一侧。[批量推理](/zh/wiki/batch-inference/)和[模型服务](/zh/wiki/model-serving/)介绍推理系统如何在延迟和吞吐量之间权衡。[混合精度](/zh/wiki/mixed-precision/)和[量化](/zh/wiki/quantization/)能减少每个参数占用的字节数。`energy-efficiency` 介绍能耗这一侧。
+
+[kaplan]: https://arxiv.org/pdf/2001.08361v1
+[hoffmann]: https://arxiv.org/pdf/2203.15556v1
+[palm]: https://arxiv.org/pdf/2204.02311v1
+[vllm]: https://arxiv.org/pdf/2309.06180v1
+[barroso]: https://doi.org/10.1007/978-3-031-01761-2

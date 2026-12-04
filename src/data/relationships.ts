@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ai-cost-models": ["scaling-laws", "model-serving", "gpu-memory"],
+  "ml-observability": ["ml-monitoring", "model-serving"],
   "model-rollback": ["model-registry", "deployment-strategies", "model-serving"],
   "concept-drift": ["ml-lifecycle", "domain-adaptation", "hypothesis-testing"],
   "ml-ci-cd": ["training-pipelines", "ml-lifecycle"],
@@ -930,6 +932,22 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ai-cost-models", "compute-optimal-training"],
+  ["ai-cost-models", "kv-cache"],
+  ["ai-cost-models", "memory-bandwidth"],
+  ["ai-cost-models", "inference-latency"],
+  ["ai-cost-models", "continuous-batching"],
+  ["ai-cost-models", "distributed-training"],
+  ["ai-cost-models", "batch-inference"],
+  ["ai-cost-models", "quantization"],
+  ["ml-observability", "ml-monitoring"],
+  ["ml-observability", "data-drift"],
+  ["ml-observability", "feature-stores"],
+  ["ml-observability", "inference-latency"],
+  ["ml-observability", "canary-shadow"],
+  ["ml-observability", "deployment-strategies"],
+  ["ml-observability", "multiple-testing"],
+  ["ml-observability", "rag"],
   ["model-rollback", "feature-stores"],
   ["model-rollback", "ml-monitoring"],
   ["model-rollback", "ml-incident-response"],

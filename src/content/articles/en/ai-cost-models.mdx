@@ -1,0 +1,267 @@
+---
+{"topic": "ai-cost-models", "locale": "en", "title": "AI cost models: estimating what training and serving will cost", "description": "Turn model size and data into a bill. Learn the 6ND rule for training compute, how utilization (MFU) converts FLOPs into accelerator-hours, how a fixed budget is split between model size and tokens, how throughput, batching and KV-cache memory set the cost per million tokens, and when renting beats buying. All prices here are invented examples.", "kind": "engineering", "level": "intermediate", "sources": ["scaling-kaplan-2020-v1", "scaling-hoffmann-2022-v1", "chowdhery-palm-2022-scoped-018", "context-pagedattention-v1", "barroso-datacenter-computer-2018-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). The research and the writing were done by one subagent, so facts.md claims were checked against the sources themselves, not only against the article. No Gemini style pass was applied to this pair in batch 018 (gemini-edits-018.json has no entry for it); the D012 readability pass on the opening and section starts was done in this check, in both languages. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1) before and after adding one rounding check to part 4; the regenerated example.stdout.txt matches the run, the python block in both languages is byte-identical to example.py, and the six display equations match across languages. Re-derived 6ND for all four runs and the three Table 3 rows, the PaLM MFU (238.3e3 x 6 x 540e9 / (275e12 x 6144) = 0.457), the reported chip-hours (6144 x 1200 + 3072 x 336 = 8.40e6) and the 0.304 ratio, the Chinchilla closed form (a = 0.28/0.62 = 0.452, N_opt = 32.19B at 5.76e23), the KV size (819200 bytes = 800 KiB), the batch limit and batch-1 throughput, the break-even (10916.67 / 14600 = 74.8%) and the 48-month gap, all exercises and the quiz (667 hours). Downloaded and read: Kaplan et al. arXiv v1 section 1.3 notation and section 2.1 with Table 1; Hoffmann et al. arXiv v1 sections 3.3-3.4 with Figure 4 caption and Tables 2-3, section 4 opening, Appendix D.2 equation 10 and Appendix F with Table A4; PaLM arXiv v1 section 4.1, Table 3 text and Appendix B with Table 21, and the arXiv author list (67 authors, first ten match the source row); vLLM arXiv v1 sections 1, 2.1, 2.3 and the Large KV cache paragraph of section 3; Barroso, Hoelzle and Ranganathan, chapter 6 in full from the Springer PDF. Checked that reused source rows are identical to src/data/sources.ts, that links point only to published articles, that aliases are unique and unowned, that prerequisites and related IDs exist in the catalogue, and ran the draft prose scanner (passed). Not checked: other chapters of the Barroso book, PaLM sections outside 4.1 and Appendix B, Hoffmann section 4.2 and other appendices.", "reviewRecord": "ai-cost-models"}
+---
+<h2 id="intuition">A bill you can estimate on one page</h2>
+
+An AI cost model is a short chain of multiplications that turns "how big is the model and how much data" into "how many hours of hardware and how much money". People use it to decide whether a training run fits a budget, what a chatbot will cost per user, and whether to rent machines or buy them. For example, a 7-billion-parameter model trained on 140 billion tokens (the word pieces a language model reads) needs about 5.9 × 10^21 arithmetic operations. An accelerator is a GPU or a similar chip built for this arithmetic. On the invented accelerator used below, the job takes about 8,000 to 20,000 accelerator-hours, depending on how efficiently it runs.
+
+The chain has three links. First, count the arithmetic the job needs. Second, divide by how much arithmetic the hardware actually delivers per hour, which is far below its advertised peak. Third, multiply by a price per hour. [§2.1][kaplan] [App. B][palm]
+
+Serving has the same shape, with one twist. While a language model generates text, its speed is usually limited by memory, not arithmetic. So the cost per token depends on how many requests share the hardware at once, and that number is capped by the memory each conversation needs. [§2.1, §3][vllm]
+
+This article walks through each link with published numbers where they exist. **Every price in it is an invented example value, not a market quote.** A small calculator at the end reproduces each number.
+
+<h2 id="theory">From FLOPs to hours to money</h2>
+
+This section builds the training estimate, then the serving estimate, then the question of owning versus renting.
+
+### Counting training compute
+
+A **FLOP** is one floating-point operation, such as one multiplication or one addition. Kaplan and colleagues counted them for a Transformer. A forward pass costs about $2N$ FLOPs per token, where $N$ is the number of parameters; the 2 is because each weight takes part in one multiply and one add. The backward pass costs about twice as much. So training costs about $6N$ FLOPs per token. [§2.1, Table 1][kaplan]
+
+$$C\approx 6ND$$
+
+In words: total training compute $C$ is about six times the number of parameters $N$ times the number of training tokens $D$.
+
+The rule leaves out the attention cost that grows with context length. Kaplan and colleagues drop it because it is small when the model's width is large compared with the context length divided by 12. [§2.1][kaplan] Hoffmann and colleagues counted every operation, including embeddings and attention, for six models from 73 million to 6.8 billion parameters. Their counts were between 0.99 and 1.10 times $6ND$. [App. F, Table A4][hoffmann]
+
+Large numbers need a unit. Kaplan and colleagues use the **PF-day**: one quadrillion FLOPs per second for one day, or $8.64\times10^{19}$ FLOPs. [§1.3][kaplan]
+
+### How much the hardware really delivers
+
+An accelerator's **peak** is the most FLOPs per second it can do in theory. Real training gets only part of it. Time goes to moving data, waiting for other chips and recomputing things to save memory.
+
+The PaLM paper defines **model FLOPs utilization (MFU)** to measure this fairly. MFU is the tokens per second a run actually achieves, divided by an ideal rate. The ideal is what the run would achieve if every chip ran at peak doing only the necessary forward and backward work. [§4.1][palm]
+
+$$\text{MFU}=\frac{\text{tokens/s}\times 6N}{P}$$
+
+In words: multiply observed tokens per second by the $6N$ FLOPs each token needs, then divide by $P$, the combined peak FLOPs per second of all chips. The paper's full formula also adds an attention term, which is small for large models. [App. B][palm]
+
+The paper contrasts this with **hardware FLOPs utilization (HFU)**, which counts every operation the chips perform. HFU includes **rematerialization**, which recomputes intermediate results instead of storing them to save memory. That work is real but does not train more tokens. So the paper argues HFU rewards extra work and is measured inconsistently. [§4.1][palm]
+
+Published MFUs give a sense of scale. The paper lists 21.3% for GPT-3, 30.8% for Gopher, 30.2% for Megatron-Turing NLG and 46.2% for PaLM 540B. PaLM's HFU was 57.8%. [§4.1, Table 3][palm]
+
+Rearranging gives the number of accelerator-hours a job needs:
+
+$$H=\frac{C}{P_{\text{peak}}\cdot \text{MFU}\cdot 3600}$$
+
+In words: divide the training compute $C$ by what one accelerator really delivers per second (its peak $P_{\text{peak}}$ times MFU), then by 3600 seconds per hour.
+
+Even this is optimistic. MFU is measured while training runs smoothly. The PaLM paper notes that its compute figures leave out development, evictions and other inefficiencies, and that its reported chip-hours include downtime and repeated steps. [App. B][palm] Our calculation below shows how large that gap was for PaLM.
+
+### Splitting a fixed budget
+
+For a fixed $C$, you can train a bigger model on fewer tokens or a smaller one on more. Hoffmann and colleagues fitted the loss of over 400 models and concluded that model size and tokens should grow in equal proportion as compute grows. Earlier work by Kaplan and colleagues had favoured growing the model much faster. [§1, §3, Table 2][hoffmann]
+
+The practical consequence was a smaller model trained for longer. Hoffmann and colleagues trained Chinchilla, with 70 billion parameters on 1.4 trillion tokens, using the same compute as the 280-billion-parameter Gopher. At a quarter of Gopher's size, Chinchilla is also cheaper to run afterwards. [§4][hoffmann]
+
+Their first method's table puts the compute-optimal token count at about 20 tokens per parameter for models from 1 to 10 billion parameters. [Table 3][hoffmann] Their third method, a fitted loss formula, favours somewhat more tokens. [§3.3–§3.4][hoffmann] The derivation and its limits are covered in [compute-optimal training](/en/wiki/compute-optimal-training/) and [scaling laws](/en/wiki/scaling-laws/). For cost, the lesson is this: training compute is not the only bill, because a smaller model is cheaper every time it answers.
+
+### Serving cost per token
+
+Serving cost is usually quoted per million tokens. With an hourly price and a measured throughput it is a single division.
+
+$$\text{cost per }10^6\text{ tokens}=\frac{\text{price per hour}}{3600\cdot \text{tokens/s}\cdot u}\times 10^6$$
+
+In words: dollars per hour divided by tokens produced per hour, scaled to a million tokens. Here $u$ is the fraction of paid hours in which the hardware has traffic; idle hours still cost money.
+
+The hard part is throughput. Kwon and colleagues describe two phases of generation. In the **prefill** phase the model reads the whole prompt at once, which uses the hardware well. In the **decode** phase it produces one token at a time. Each step must read all the weights from memory to do a small amount of arithmetic, so decoding is limited by memory bandwidth. [§2.1][vllm] See [memory bandwidth](/en/wiki/memory-bandwidth/) and [inference latency](/en/wiki/inference-latency/) for why.
+
+Batching helps. When many requests share one decode step, the weights are read once for all of them. [§2.3][vllm] A simple model of decoding speed captures this:
+
+$$\text{tokens/s}=\frac{b}{\max\left(\dfrac{W+b\,L\,k}{\text{BW}},\ \dfrac{2Nb}{P_{\text{peak}}}\right)}$$
+
+In words: a batch has $b$ sequences. Each step must read the weights $W$ plus the cached keys and values of every sequence ($L$ tokens each, $k$ bytes per token) through bandwidth $\text{BW}$. It must also do $2N$ FLOPs per sequence at peak $P_{\text{peak}}$. The slower of the two sets the step time, and each step yields $b$ tokens. This is our teaching model, not a formula from the sources.
+
+### KV-cache memory caps the batch
+
+The cached keys and values are the [KV cache](/en/wiki/kv-cache/). They let the model avoid recomputing earlier tokens, but they take memory for every token of every active sequence. For the 13-billion-parameter OPT model, one token needs 2 (key and value) × 5120 (width) × 40 (layers) × 2 bytes, about 800 KB. A 2048-token sequence can need 1.6 GB. [§3][vllm]
+
+So memory, not arithmetic, often sets the batch limit. For a 13-billion-parameter model on a 40 GB GPU, Kwon and colleagues show about 65% of memory holding weights and close to 30% holding the KV cache. [§1, Fig. 1][vllm] Longer contexts mean fewer sequences fit, so smaller batches and a higher cost per token. Techniques that save this memory, such as [continuous batching](/en/wiki/continuous-batching/), paged KV storage and [quantization](/en/wiki/quantization/), are cost tools as much as speed tools.
+
+### Owning versus renting
+
+**Total cost of ownership (TCO)** adds up everything it takes to run hardware. Barroso and colleagues split it into **capital expenses**, paid up front and spread over the equipment's life (buildings, servers), and **operating expenses**, paid every month (electricity, repairs, staff). [§6][barroso]
+
+Servers are usually written off over three to four years, and borrowing to buy them adds interest. [§6.1][barroso] In their case studies the purchase price of servers dominates. In one, server depreciation alone is 61.9% of the cost. [§6.3][barroso]
+
+The key variable is **utilization**. An owned machine costs the same whether busy or idle. So the cost per useful hour rises as use falls. In their example, a data center half full raises the three-year cost of a 2,000-dollar server from 6,310 dollars to 8,981 dollars. [§6.4–§6.5][barroso] (Their dollar figures are their 2018 examples.)
+
+Renting turns the fixed cost into a variable one. In Barroso and colleagues' example, an on-demand cloud machine used non-stop for three years cost far more than owning a comparable server. A three-year commitment brought the price to about 45% of on-demand, competitive with owning. On-demand prices are high partly because the provider must keep idle machines ready for customers who may come. [§6.6][barroso]
+
+That gives a break-even point:
+
+$$u^{*}=\frac{\text{owned cost per month}}{\text{rental price per hour}\times 730}$$
+
+In words: divide what an owned server costs per month by what renting it every one of the month's roughly 730 hours would cost. If you will use it for less than this fraction of the time, renting is cheaper. This is our formalisation of the source's reasoning.
+
+<h2 id="implementation">A cost calculator with invented prices</h2>
+
+This section runs six small calculations. Model sizes, token counts, PaLM's throughput and chip counts come from the papers. The "example accelerator" (400 TFLOP/s peak, 80 GB memory, 2.0 TB/s bandwidth) is invented. So is every price: 2.50 dollars per accelerator-hour, a 250,000-dollar server, and 3,000 dollars a month for hosting and power.
+
+```python
+# Back-of-envelope cost models for training and serving.
+# Model sizes and token counts come from the cited papers.
+# Every price, and the "example accelerator", is an invented round number, not a market quote.
+import numpy as np
+
+print("1. Training compute, C = 6 N D")
+runs = [("GPT-3", 175e9, 300e9), ("Gopher", 280e9, 300e9),
+        ("Chinchilla", 70e9, 1.4e12), ("PaLM 540B", 540e9, 780e9)]
+for name, n, d in runs:
+    print("  %-10s N = %5.0fB  D = %6.0fB tokens  6ND = %.2e FLOPs" % (name, n / 1e9, d / 1e9, 6 * n * d))
+print("  Hoffmann Table 3 rows (N, D, listed FLOPs) against 6ND:")
+for n, d, listed in [(1e9, 20.2e9, 1.21e20), (10e9, 205.1e9, 1.23e22), (67e9, 1.5e12, 5.76e23)]:
+    print("    N = %4.0fB  D/N = %4.1f  listed %.2e  6ND %.2e" % (n / 1e9, d / n, listed, 6 * n * d))
+
+print()
+print("2. Model FLOPs utilization (MFU), PaLM 540B on 6144 TPU v4 chips")
+peak = 275e12  # peak matmul FLOP/s per TPU v4 chip, as stated in the PaLM paper
+tokens_per_s = 238.3e3
+mfu = tokens_per_s * 6 * 540e9 / (peak * 6144)
+print("  MFU without attention = %.3f" % mfu)
+c_palm = 6 * 540e9 * 780e9
+ideal = c_palm / (peak * mfu * 3600)
+reported = 6144 * 1200 + 3072 * 336  # chip-hours, including downtime and repeated steps
+print("  chip-hours at that MFU: %.2e; chip-hours reported: %.2e; implied end-to-end utilization %.3f"
+      % (ideal, reported, c_palm / (peak * reported * 3600)))
+
+print()
+print("3. A 7B model on 140B tokens, on an example accelerator")
+PEAK_X, PRICE_X = 400e12, 2.50  # invented: 400 TFLOP/s peak, $2.50 per accelerator-hour
+c = 6 * 7e9 * 140e9
+print("  compute %.2e FLOPs; invented rental price $%.2f per accelerator-hour" % (c, PRICE_X))
+for u in [0.2, 0.35, 0.5]:
+    hours = c / (PEAK_X * u * 3600)
+    print("  MFU %.2f: %8.0f accelerator-hours, %5.1f days on 256 accelerators, $%9.0f"
+          % (u, hours, hours / 256 / 24, hours * PRICE_X))
+
+print()
+print("4. Compute-optimal split from the Chinchilla parametric fit (Hoffmann eq. 4 and D.2)")
+E, A, B, al, be = 1.69, 406.4, 410.7, 0.34, 0.28
+G = (al * A / (be * B)) ** (1 / (al + be))
+a, b = be / (al + be), al / (al + be)
+
+
+def loss(n, d):
+    return E + A / n ** al + B / d ** be
+
+
+print("  exponents a = %.3f, b = %.3f" % (a, b))
+for c in [1e21, 1e23, 5.76e23]:
+    n = G * (c / 6) ** a
+    d = (c / 6) / n
+    print("  C = %.2e: N_opt = %6.2fB, D_opt = %7.1fB, D/N = %5.1f, fitted loss %.3f"
+          % (c, n / 1e9, d / 1e9, d / n, loss(n, d)))
+c = 5.76e23
+n = G * (c / 6) ** a
+for k in [0.25, 4.0]:
+    print("  same C with N x %-4s: N = %6.1fB, fitted loss %.3f" % (k, k * n / 1e9, loss(k * n, c / 6 / (k * n))))
+spread = []
+for x in np.linspace(0.335, 0.345, 21):  # every alpha that rounds to 0.34
+    for y in np.linspace(0.275, 0.285, 21):  # every beta that rounds to 0.28
+        g = (x * A / (y * B)) ** (1 / (x + y))
+        spread.append((y / (x + y), g * (c / 6) ** (y / (x + y)) / 1e9))
+ex, sz = [s[0] for s in spread], [s[1] for s in spread]
+print("  alpha, beta anywhere in their rounding intervals: a = %.3f to %.3f, N_opt = %.0fB to %.0fB at C = %.2e"
+      % (min(ex), max(ex), min(sz), max(sz), c))
+
+print()
+print("5. Serving a 13B model, memory-bound decoding on the example accelerator")
+MEM, BW = 80e9, 2.0e12  # invented: 80 GB memory, 2.0 TB/s bandwidth
+n_params, w_bytes = 13e9, 13e9 * 2  # FP16 weights
+kv_token = 2 * 5120 * 40 * 2  # bytes per token: key and value, hidden 5120, 40 layers, FP16 (OPT-13B)
+print("  KV cache %.0f KB per token; weights %.0f GB" % (kv_token / 1e3, w_bytes / 1e9))
+for ctx in [1024, 2048]:
+    print("  context %d tokens: %.2f GB per sequence, at most %d sequences fit"
+          % (ctx, ctx * kv_token / 1e9, int((MEM - w_bytes) // (ctx * kv_token))))
+
+
+def tokens_per_second(batch, ctx):
+    t_mem = (w_bytes + batch * ctx * kv_token) / BW
+    t_compute = 2 * n_params * batch / PEAK_X
+    return batch / max(t_mem, t_compute)
+
+
+print("  batch  tokens/s   $ per 1M tokens at 100%% / 40%% busy (context 1024, $%.2f/hour)" % PRICE_X)
+for batch in [1, 8, 32, 64]:
+    tps = tokens_per_second(batch, 1024)
+    cost = PRICE_X / (tps * 3600) * 1e6
+    print("  %5d  %8.0f   %6.2f / %6.2f" % (batch, tps, cost, cost / 0.4))
+
+print()
+print("6. Buy or rent one 8-accelerator server (all prices invented)")
+capex, years, rate = 250_000, 4, 0.08
+own_month = capex / (12 * years) + capex * rate / 12 + 0.05 * capex / 12 + 3_000
+rent_hour = 8 * PRICE_X
+print("  owned: $%.0f per month whether busy or idle; rented: $%.2f per server-hour" % (own_month, rent_hour))
+breakeven = own_month / (rent_hour * 730)
+print("  break-even: renting is cheaper below %.1f%% of hours used" % (100 * breakeven))
+for used in [0.3, 0.6, 0.9]:
+    print("  %3.0f%% used: owned costs $%5.2f per used server-hour vs $%.2f rented"
+          % (100 * used, own_month / (730 * used), rent_hour))
+months = np.arange(1, 49)
+gap = np.cumsum(np.full(48, rent_hour * 730 * 0.9)) - own_month * months
+print("  at 90%% use, owning is ahead by $%.0f after 48 months" % gap[-1])
+```
+
+**Training compute.** The $6ND$ rule gives 3.15 × 10^23 FLOPs for GPT-3 (175 billion parameters, 300 billion tokens) and 5.04 × 10^23 for Gopher. Chinchilla gives 5.88 × 10^23 and PaLM 540B 2.53 × 10^24. Hoffmann and colleagues quote 5.76 × 10^23 for Gopher from Rae and colleagues, and 6.3 × 10^23 from their own fuller count. PaLM's own count with attention is 2.56 × 10^24. [App. F][hoffmann] [Table 21][palm] Of three rows from Hoffmann and colleagues' Table 3, two reproduce under $6ND$ exactly (1.21 × 10^20 and 1.23 × 10^22). The 67-billion row gives 6.03 × 10^23 against the listed 5.76 × 10^23. The listed budget would need about 1.43 trillion tokens, not the 1.5 trillion shown, so some figure in that row is rounded; the paper does not say which.
+
+**MFU and the real-world gap.** Plugging PaLM's 238.3 thousand tokens per second, 540 billion parameters and 6144 chips at 275 TFLOP/s into the MFU formula gives 0.457, matching the paper. At that MFU the run would need 5.59 million chip-hours. The paper reports 8.40 million, including downtime and repeated steps. Dividing gives an end-to-end utilization of 0.304. That last figure is our calculation, not the paper's.
+
+**A 7B training run.** Going from MFU 0.20 to 0.50 cuts the job from 20417 to 8167 accelerator-hours, and the invented bill from 51042 to 20417 dollars. Utilization matters as much as the price per hour.
+
+**Splitting the budget.** With the fitted formula and the coefficients printed in the paper, the closed form gives exponents of 0.452 and 0.548. At Gopher's budget of 5.76 × 10^23 it suggests 32.19 billion parameters and 2982.3 billion tokens, 92.6 tokens per parameter. The paper's own projection from this same method is 40 billion, and its table gives exponents of 0.46 and 0.54. A likely cause is rounding: the paper prints the two exponents of the fit, 0.34 and 0.28, to two decimals. Moving them anywhere within their rounding intervals, with the other coefficients fixed, shifts $a$ between 0.444 and 0.460 and the projected size between 22 and 47 billion. So the printed coefficients are consistent with 40 billion but cannot pin it down. That range is our own check; the paper does not publish unrounded values. The fitted loss is also flat near the optimum: a model four times smaller or larger loses only 1.931 → 1.954 or 1.953. That flatness is why cost, including later serving cost, can reasonably decide among nearby sizes.
+
+**Serving and the KV cache.** The toy holds every sequence at its full context and skips prefill. The 13-billion-parameter model takes 26 GB in 16-bit weights and 819 KB of KV cache per token. (The vLLM paper's "800 KB" is the same number in units of 1024 bytes.) A 1024-token context takes 0.84 GB per sequence, so at most 64 sequences fit in 80 GB. With 2048 tokens, only 32 fit. At batch 1 the example accelerator makes 75 tokens per second, 9.32 dollars per million tokens when always busy. At batch 64 it makes 1606 tokens per second, 0.43 dollars per million. If the machine has traffic only 40% of the time, those become 23.30 dollars and 1.08 dollars.
+
+**Buy or rent.** The invented server costs 10917 dollars a month to own: depreciation over four years, 8% interest, 5% a year for maintenance, and 3,000 dollars for hosting and power. Renting the same capacity costs 20.00 dollars an hour. Renting is cheaper below 74.8% use. At 30% use an owned server-hour costs 49.85 dollars, more than twice the rental price. At 90% use for 48 months, owning comes out 106720 dollars ahead.
+
+<h2 id="limitations">What these estimates leave out</h2>
+
+This section lists what the rules and the toy do not capture.
+
+**$6ND$ is a model-FLOP count.** It ignores attention terms at long context, failed and restarted runs, evaluation, hyperparameter searches and the smaller experiments that come before a big run. The PaLM paper says its figures exclude development and evictions. [App. B][palm]
+
+**Utilization is hard to predict.** MFU depends on the model, the parallelism strategy, the compiler and the network; see [distributed training](/en/wiki/distributed-training/). Published MFUs cover a handful of very large runs and are not a forecast for yours.
+
+**The compute-optimal split is a fitted result.** It comes mainly from one family of models trained on one data set, with stated uncertainty. Its own authors warn about extrapolating many orders of magnitude. [§3.4][hoffmann] Rules of thumb such as "20 tokens per parameter" come from one of three methods.
+
+**The serving model is a sketch.** It ignores prefill, holds every sequence at its full context length instead of letting lengths vary, and ignores memory lost to fragmentation (the actual subject of the vLLM paper), quantization, and the latency limits that cap batch size in practice. Its throughput numbers are not benchmarks.
+
+**Ownership costs vary widely.** Barroso and colleagues note that their model inputs, not the model, are the main source of error. They leave out software licences and staff, and their dollar examples date from 2018. [§6][barroso] Our buy-versus-rent toy also ignores resale value and the cost of having no capacity when you need it.
+
+**Energy is only a line item here.** Electricity appears inside operating costs. Energy use and emissions are covered in `energy-efficiency`.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the meaning of MFU, a training estimate, a boundary case for $6ND$, a serving cost and a buy-or-rent decision.
+
+1. Why does MFU leave out rematerialization, and how can HFU be higher than MFU?
+   <strong>Answer:</strong> MFU measures useful work: the forward and backward passes needed to train each token. Rematerialization recomputes results to save memory, and how much depends on the implementation. Counting it would make a run look more efficient for doing extra work. For PaLM, HFU was 57.8% and MFU 46.2%.
+2. Estimate the cost of training a 3-billion-parameter model on 60 billion tokens. Use an invented accelerator with a 200 TFLOP/s peak, an MFU of 0.4 and an invented price of 1.50 dollars per hour. How long does it take on 64 accelerators?
+   <strong>Answer:</strong> $C=6\times3\times10^9\times6\times10^{10}=1.08\times10^{21}$. $H=1.08\times10^{21}/(2\times10^{14}\times0.4\times3600)=3750$ accelerator-hours, or 5625 dollars. On 64 accelerators that is about 58.6 hours, roughly 2.4 days.
+3. Someone applies $6ND$ to a model with a width of 2048 trained on 32768-token contexts. Why might the estimate be too low?
+   <strong>Answer:</strong> $6N$ drops the attention cost that grows with context length. Kaplan and colleagues drop it only when the width is much larger than the context length divided by 12. Here $32768/12\approx2731$, which is larger than 2048, so attention FLOPs are no longer negligible. The estimate also leaves out restarts and experiments.
+4. A rented accelerator costs an invented 4.00 dollars an hour and produces 2000 tokens per second while busy. It is busy half the time. What is the cost per million tokens?
+   <strong>Answer:</strong> $4/(3600\times2000\times0.5)\times10^6\approx1.11$ dollars.
+5. A team needs eight accelerators for six weeks of experiments, then rarely afterwards. Should it buy or rent?
+   <strong>Answer:</strong> Rent. Owning pays off only with high, sustained use over the years the hardware is written off; in the toy the break-even was 74.8% of hours. An idle owned server costs the same as a busy one. Barroso and colleagues make the same point: on-demand renting suits short or uneven needs, and long commitments approach the cost of owning.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces where the ideas come from and where to go next.
+
+The $6N$ rule appeared in Kaplan and colleagues' 2020 study of scaling laws, which also quoted compute in PF-days. [§1.3, §2.1][kaplan] In 2022 Hoffmann and colleagues revisited how to split a budget. With Chinchilla they showed that a smaller model trained for longer could outperform larger ones at equal compute, while being cheaper to serve. [§1, §4][hoffmann]
+
+The same year, the PaLM paper argued that hardware utilization had been reported inconsistently and proposed MFU as a comparable measure. [§4.1][palm] In 2023 Kwon and colleagues showed that KV-cache memory, not arithmetic, limited how many requests a GPU could serve, which made memory management a cost question. [§1, §3][vllm]
+
+Cost accounting for whole data centers is older. Barroso, Hölzle and Ranganathan's book on warehouse-scale computers lays out capital and operating costs, utilization and cloud pricing in one chapter. [§6][barroso]
+
+Next steps: [compute-optimal training](/en/wiki/compute-optimal-training/) works through the budget split, including a separate inference budget. [GPU memory](/en/wiki/gpu-memory/) and [KV cache](/en/wiki/kv-cache/) explain the memory side. [Batch inference](/en/wiki/batch-inference/) and [model serving](/en/wiki/model-serving/) cover how serving systems trade latency for throughput. [Mixed precision](/en/wiki/mixed-precision/) and [quantization](/en/wiki/quantization/) shrink bytes per parameter. `energy-efficiency` covers the energy side.
+
+[kaplan]: https://arxiv.org/pdf/2001.08361v1
+[hoffmann]: https://arxiv.org/pdf/2203.15556v1
+[palm]: https://arxiv.org/pdf/2204.02311v1
+[vllm]: https://arxiv.org/pdf/2309.06180v1
+[barroso]: https://doi.org/10.1007/978-3-031-01761-2

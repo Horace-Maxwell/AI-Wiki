@@ -1,0 +1,283 @@
+---
+{"topic": "ml-observability", "locale": "en", "title": "ML observability: finding out why a model misbehaves", "description": "Monitoring tells you that something broke; observability helps you find out why. Learn the three kinds of telemetry and the OpenTelemetry vocabulary for them, how to keep prediction logs that can be sliced and replayed, how a trace follows one request through a feature store and a model server, what sampling does to rare errors, what to record for LLM calls, and what not to log.", "kind": "engineering", "level": "intermediate", "sources": ["sigelman-dapper-2010-scoped-018", "otel-spec-v1600-scoped-018", "otel-genai-semconv-v1411-scoped-018", "sre-monitoring-distributed-systems-scoped-018", "breck-ml-test-score-2017-scoped-017", "shankar-operationalizing-ml-2022-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). The research and the writing were done by one subagent, so facts.md claims were checked against the sources themselves, not only against the article. No Gemini style pass was applied to this pair in batch 018 (gemini-edits-018.json has no entry for it); the D012 readability pass on the opening and section starts was done in this check, in both languages. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): output matched example.stdout.txt byte for byte, the python block in both languages is byte-identical to example.py, and the four display equations match across languages. Re-derived the sampling formula, the consistent-versus-independent comparison, the slice z score and the TPOT example, and recomputed exercise 2 (0.4 traces a day, chance of none 0.670, rate 1/8) and the quiz (0.001). Downloaded and read: the Dapper report PDF (sections 1, 2.1-2.2, 2.6, 4.2-4.6 with Table 2, 7, 8, 9); the OpenTelemetry specification at tag v1.60.0 (commit 29ae8c7, released 2026-08-07): overview.md in full, context/api-propagators.md Extract and W3C Trace Context requirements and the propagator distribution list, trace/sdk.md Sampling through ParentBased, logs data-model trace context fields, metrics data-model Exemplars, metrics sdk Cardinality limits; the semantic-conventions tag v1.41.1 (commit ead83b9, 2026-05-11) gen-ai README, gen-ai-spans inference span, retrieval and execute-tool openings and Capturing instructions, inputs, and outputs, and gen-ai-metrics time_per_output_token and time_to_first_token; the v1.42.0 release notes confirming the move of GenAI conventions to a separate repository; the SRE chapter 6 web page (Why Monitor?, Black-Box Versus White-Box, Choosing an Appropriate Resolution); Breck et al. Data 5, Monitor 3, 6 and 7; Shankar et al. section 5.1.3. Checked that reused source rows are identical to src/data/sources.ts, that links point only to published articles, that aliases are unique and unowned, that prerequisites and related IDs exist in the catalogue, and ran the draft prose scanner (passed). Not checked: the W3C Trace Context specification itself, OpenTelemetry trace API and baggage specs, GenAI events and agent spans, and the rest of the SRE book.", "reviewRecord": "ml-observability"}
+---
+<h2 id="intuition">From "something is wrong" to "this is why"</h2>
+
+ML observability means recording enough about each prediction and each request that you can work out why a model misbehaved, not just that it did. A monitor might say that accuracy dipped or that slow requests doubled. Observability lets you ask follow-up questions nobody planned for: which users, which model version, which input field, which service step. For example, a fraud model's accuracy falls by less than one point overall, yet for one phone app release it has collapsed, because that app sends prices in cents.
+
+Fixed dashboards answer the questions you thought of in advance. Failures in ML systems are often new each time. One interview study found that most bugs engineers described were one-offs. Yet they tracked them down in nearly the same way each time: slice the data into groups and look at real examples. [§5.1.3][shankar]
+
+To slice and look, you need the raw material. Engineers usually collect three kinds of **telemetry**, meaning data a system emits about itself. **Metrics** are numbers aggregated over time, such as requests per second. **Logs** are records of single events, such as one prediction with its inputs. **Traces** follow one request through every service it touches. [Overview][otel]
+
+This article explains each kind and the OpenTelemetry vocabulary for it. It then covers prediction logs, slicing, traces through a feature store and a model server, sampling, LLM calls, and the privacy limits on what to record. A synthetic example hides a bug in one slice and a slow step in one service, then finds both.
+
+<h2 id="theory">Signals, spans and prediction logs</h2>
+
+This section defines the three telemetry types, shows how a trace is stitched together across services, and explains what an ML prediction log should hold.
+
+### Monitoring and observability
+
+[Model monitoring](/en/wiki/ml-monitoring/) decides what to watch and when to wake someone up. Observability is the other half: the data you reach for once the alarm has fired. Google's SRE book lists this use explicitly. Besides alerting, monitoring data serve ad hoc retrospective analysis, that is, debugging: "our latency just shot up; what else happened around the same time?" [Why Monitor?][sre]
+
+Debugging needs a view from inside the system. The SRE chapter calls internal metrics and logs **white-box** telemetry. Its example: if web servers seem slow on database-heavy requests, you need both how fast the web server sees the database and how fast the database thinks it is. Only then can you tell a slow database from a slow network between them. [Black-Box Versus White-Box][sre]
+
+### The OpenTelemetry vocabulary
+
+OpenTelemetry is an open standard for producing and shipping telemetry. Its specification calls each kind of telemetry a **signal**. The overview describes four signals: tracing, metrics, logs and baggage. So the usual "three kinds of telemetry" are three of its four signals. Baggage is the odd one out: it records nothing by itself, but passes small name–value pairs along a request so later services can label their own data with them. All signals share one mechanism for carrying context, but otherwise work independently. [Overview][otel]
+
+- A **metric** is a measurement aggregated over time, such as a count, a gauge or a histogram, tagged with attributes. [Metric Signal][otel]
+- A **log record** describes one event. It has a timestamp, a body and attributes. It can also carry the trace ID and span ID of the request that produced it. [Logs Data Model, Trace Context Fields][otel]
+- A **trace** is the set of events caused by one logical operation, such as one button press, gathered across all the services that handled it. [Tracing Signal][otel]
+
+A trace is made of **spans**. A span is one operation, such as one remote call. It records a name, a start time and an end time, attributes (key–value pairs), timestamped events, links to related spans, and the ID of its parent span. The spans of a trace form a tree-like graph: the root span is the whole request, and children are the calls it made. [Spans; Traces][otel]
+
+Two more terms matter for ML. A **resource** describes what produced the telemetry, such as a cluster, a pod or a container. An **exemplar** attaches a trace ID to a single value inside a metric, so a spike on a latency chart can link straight to an example trace. [Resources][otel] [Exemplars][otel]
+
+### How a trace crosses services
+
+The idea comes from Google's Dapper, described in a 2010 technical report. A single web search could touch thousands of machines. An engineer who saw only overall latency might know that something was slow, but not which service or why. [§1][dapper]
+
+Dapper's answer was to give every request a **trace ID** and every unit of work a **span ID** plus a parent ID. All spans of a request share the trace ID, so they can be put back together as a tree. Dapper did this inside a few shared libraries. A small **trace context**, holding the IDs, rode along in thread-local storage, in callbacks and in every remote call. Application developers mostly did not have to change their code. [§2.1–§2.2][dapper]
+
+OpenTelemetry standardises the same idea. The **SpanContext** holds a 16-byte trace ID, an 8-byte span ID, one byte of flags (the lowest bit says whether the trace is sampled) and an optional vendor-specific trace state. It must be passed to child spans and across process boundaries. [SpanContext][otel] A **propagator** writes it into an outgoing request, for example as the W3C `traceparent` HTTP header, and reads it back on the other side. If the header cannot be parsed, the receiver must not raise an error and must keep any valid context it already had. [Propagators API: Operations; W3C Trace Context Requirements][otel]
+
+For an ML service, one request might pass a gateway, a feature-store lookup, the model server and a post-processing step. With context propagated through all four, a slow request shows exactly which step took the time. Without it, each service only sees its own slice of the delay.
+
+### The prediction log
+
+A trace says where time went. It usually does not say why a prediction was wrong. For that, ML teams keep a **prediction log**: one record per prediction, with what the model saw and what it said.
+
+Breck and colleagues recommend logging a sample of actual serving traffic. If each example carries an identifier at serving time, its features can later be compared one by one with what training would have computed. [Monitor 3][breck] They also stress versions. They suggest slicing computational performance, such as latency, by code version, data version and model version. [Monitor 6][breck]
+
+A useful record therefore holds:
+
+- a request ID and the trace ID, so the record links to its trace and its logs;
+- the model version and the feature-pipeline version;
+- the feature values as the model received them, not as they were meant to be;
+- context columns for slicing, such as country, device and client release;
+- the score or output, and later the label when it arrives.
+
+Feature values "as received" are the point. In our toy below, the bug is visible only in the logged amount, which is 100 times too large in one slice.
+
+### Slicing and root cause
+
+**Slicing** means splitting the logged predictions into groups by context columns and comparing quality between groups. Interviewed ML engineers said their bugs were mostly unique: a corrupted fill-in value for missing data, half the keys of a JSON feature missing. Yet the symptoms were similar, and isolating them was almost always some form of slicing by customer group or data point. [§5.1.3][shankar] Breck and colleagues likewise suggest checking prediction bias on slices, not just in aggregate. [Monitor 7][breck]
+
+A slice search tries many groups, so it needs a score that accounts for group size. We use a two-proportion z statistic.
+
+$$z_s=\frac{\hat a_{\bar s}-\hat a_s}{\sqrt{\hat a_s(1-\hat a_s)/n_s+\hat a_{\bar s}(1-\hat a_{\bar s})/n_{\bar s}}}$$
+
+In words: $\hat a_s$ is accuracy on the $n_s$ rows of slice $s$, and $\hat a_{\bar s}$ is accuracy on the $n_{\bar s}$ other rows. $z_s$ counts how many standard errors the slice falls below the rest. This score is our choice for the example, not a recommendation from the sources. Searching many slices raises false discoveries, a problem covered in [multiple testing](/en/wiki/multiple-testing/).
+
+A worse slice is a clue, not a verdict. One engineer warned that an underperforming slice may just mean the model has seen too few examples of it. [§5.1.3][shankar] Dapper's authors found the same limit for traces: they show which part of a system is slow, but not always the root cause. A request may be slow only because others were queued ahead of it. [§7][dapper]
+
+### Sampling
+
+Recording everything is expensive. In Dapper's measurements on a web-search cluster, tracing every request raised average latency by 16.3%. At a rate of one in 1024 the change was −0.20%, within measurement error. [§4.3, Table 2][dapper] So tracing systems **sample**: they keep only some traces.
+
+Sampling hides rare events. Suppose $R$ requests arrive, a fraction $q$ of them hits an error, and a fraction $p$ is sampled. The chance of keeping at least one error trace is:
+
+$$\Pr(\text{at least one sampled error trace})=1-(1-qp)^{R}$$
+
+In words: each request is a kept error with probability $qp$, so over $R$ requests the expected count is $Rqp$, and the chance of none is $(1-qp)^R$. This is our formalisation of a point Dapper makes in words.
+
+Dapper found one in 1024 enough for busy services: a pattern that appears once appears thousands of times. Quiet services could miss events, so Dapper moved to **adaptive sampling**, which targets a number of traces per unit time and records the rate used with each trace. [§4.4–§4.5][dapper]
+
+Sampling must also be consistent. A trace is only useful if all its spans are kept. Dapper's collectors hash the trace ID to a number between 0 and 1 and keep a span only if that number is below a threshold. Every span of a trace then gets the same decision. [§4.6][dapper] OpenTelemetry's trace-ID ratio sampler has the same requirement: the decision must be a deterministic function of the trace ID. [Sampling; TraceIdRatioBased][otel]
+
+$$P_{\text{complete}}=\begin{cases}p & \text{one decision per trace id}\\ p^{h} & \text{each service decides alone}\end{cases}$$
+
+In words: with one shared decision, a fraction $p$ of traces is kept whole. If each of $h$ services flips its own coin, a complete trace survives only with probability $p^h$. This comparison is our own calculation.
+
+### Metrics have a cost too
+
+Every distinct combination of attribute values creates a separate time series. OpenTelemetry calls this number **cardinality**. SDKs should cap it, by default at 2000 combinations per metric, and fold the excess into one overflow series. [Cardinality limits][otel] So a per-user or per-request ID belongs in logs and traces, not as a metric attribute. The SRE chapter makes a related point. High-resolution data are expensive to collect, store and analyse, and sampling and bucketing on the server keep the cost down. [Choosing an Appropriate Resolution][sre]
+
+### LLM calls
+
+Applications built on large language models add their own telemetry. OpenTelemetry's semantic conventions for generative AI, still marked as in development, define what to record. [Generative AI][genai]
+
+- An **inference span** per model call, named after the operation and model. It carries the model requested and the model that answered, input and output token counts, finish reasons, and for streaming the time to the first chunk. [Inference][genai]
+- Separate spans for **retrieval** from a vector database or search system, and for **tool execution**, so an agent's steps show up as children of one trace. [Retrievals; Execute tool span][genai] See [retrieval-augmented generation](/en/wiki/rag/) for what the retrieval step does.
+- Metrics for token usage and operation duration. On the server side, **time to first token** covers queueing and the prefill phase. **Time per output token** measures the decode phase. [Generative AI metrics][genai]
+
+The conventions define time per output token as follows.
+
+$$\text{TPOT}=\frac{T_{\text{request}}-T_{\text{first token}}}{n_{\text{out}}-1}$$
+
+In words: subtract the time to the first token from the total request time, then divide by the number of output tokens after the first. Our [inference latency](/en/wiki/inference-latency/) article treats these measures in depth.
+
+### What not to log
+
+Observability data are often read by many engineers. Dapper recorded the names of remote methods but no payloads, because payloads could hold information that should not reach even engineers debugging performance. Developers could add data explicitly, through annotations. [§2.6][dapper]
+
+The GenAI conventions take the same line for prompts. System instructions, user messages and model outputs are considered sensitive and are often large. Instrumentation should not capture them by default, only on opt-in. In production the conventions recommend storing such content separately, under its own access controls, and recording only a reference on the span. [Capturing instructions, inputs, and outputs][genai] Breck and colleagues add that training data, validation data and even vocabulary files can contain sensitive user data, and that programming errors can leak it. [Data 5][breck]
+
+In practice: log feature values, not raw text, where you can. Hash or drop user identifiers. Keep content capture off by default. Scrub before export; the OpenTelemetry Collector can remove personal information on the way out. [Collector][otel] Privacy methods in depth belong to `privacy-engineering`.
+
+<h2 id="implementation">A toy service with a hidden bug</h2>
+
+This section builds four synthetic pieces of telemetry and uses each to answer one question. Nothing here comes from a real service.
+
+**The prediction log.** 40000 purchases have a country, a device, a client app release (4.1 or 4.2) and a model version (v7 or v8, half each). A fixed rule turns the purchase amount and a history score into a label. The bug: android clients on release 4.2 send the amount in cents instead of dollars, so the model sees it 100 times too large.
+
+**The slice search.** It tries every value of each context column and every pair of columns, keeping slices with at least 200 rows, and ranks them by $z_s$.
+
+**The traces.** 20000 requests pass a gateway, a feature store, the model server and post-processing. In 3% of them the feature store misses its cache and waits about 120 ms for a slower store. One fixed LLM request shows the time-per-token formula.
+
+**The sampling check.** A rare error hits one request in 10000. A busy service handles 10 million requests a day, a quiet one 20000. A last check compares a shared trace-ID hash with independent coin flips across four services.
+
+```python
+# Observability for a deployed model: prediction logs, slices, traces and sampling.
+# Everything is synthetic; no real service, model or user data is involved.
+import hashlib
+import itertools
+import numpy as np
+
+rng = np.random.default_rng(7)
+N = 40000
+COUNTRIES, DEVICES, APPS = ["BR", "DE", "IN", "JP", "US"], ["android", "ios", "web"], ["4.1", "4.2"]
+country = rng.choice(COUNTRIES, N, p=[0.15, 0.15, 0.25, 0.1, 0.35])
+device = rng.choice(DEVICES, N, p=[0.45, 0.35, 0.2])
+app = rng.choice(APPS, N, p=[0.95, 0.05])
+version = np.where(rng.uniform(0, 1, N) < 0.5, "v7", "v8")
+amount = rng.lognormal(3.5, 1.0, N)  # purchase amount in dollars
+history = rng.normal(0, 1, N)
+y = rng.uniform(0, 1, N) < 1 / (1 + np.exp(-(-1.0 + 0.9 * (np.log(amount) - 3.5) + 1.2 * history)))
+bug = (device == "android") & (app == "4.2")  # this client release sends cents instead of dollars
+logged_amount = np.where(bug, amount * 100, amount)
+score = 1 / (1 + np.exp(-(-1.0 + 0.9 * (np.log(logged_amount) - 3.5) + 1.2 * history)))
+score_clean = 1 / (1 + np.exp(-(-1.0 + 0.9 * (np.log(amount) - 3.5) + 1.2 * history)))
+pred = score > 0.5
+correct = pred == y
+
+print("1. Prediction log: %d rows of model version, context, features and score; labels joined later" % N)
+print("   overall accuracy %.3f; the same day without the bug would give %.3f"
+      % (correct.mean(), np.mean((score_clean > 0.5) == y)))
+for v in ["v7", "v8"]:
+    print("   model %s: accuracy %.3f on %d rows" % (v, correct[version == v].mean(), np.sum(version == v)))
+
+cols = {"country": country, "device": device, "app": app, "model": version}
+rows = []
+for k in [1, 2]:
+    for names in itertools.combinations(cols, k):
+        for values in itertools.product(*[np.unique(cols[c]) for c in names]):
+            mask = np.ones(N, bool)
+            for c, v in zip(names, values):
+                mask &= cols[c] == v
+            n = mask.sum()
+            if n < 200:
+                continue
+            acc, rest = correct[mask].mean(), correct[~mask].mean()
+            se = np.sqrt(acc * (1 - acc) / n + rest * (1 - rest) / (N - n))
+            rows.append(((rest - acc) / se, " & ".join("%s=%s" % cv for cv in zip(names, values)), n, acc))
+rows.sort(reverse=True)
+print()
+print("2. Slice search over %d slices (single columns and pairs, at least 200 rows)" % len(rows))
+for z, name, n, acc in rows[:4]:
+    print("   %-28s rows %5d  accuracy %.3f  z = %5.1f" % (name, n, acc, z))
+print("   median logged amount: slice %.0f, everyone else %.0f"
+      % (np.median(logged_amount[bug]), np.median(logged_amount[~bug])))
+
+print()
+print("3. Traces: gateway -> feature store -> model server -> post-processing (times in ms)")
+T = 20000
+steps = {"gateway": rng.lognormal(np.log(3), 0.2, T),
+         "feature store": rng.lognormal(np.log(6), 0.3, T),
+         "model server": rng.lognormal(np.log(18), 0.15, T),
+         "post-process": rng.lognormal(np.log(2), 0.2, T)}
+miss = rng.uniform(0, 1, T) < 0.03  # cache misses send the feature lookup to a slow backing store
+steps["feature store"] = steps["feature store"] + miss * rng.lognormal(np.log(120), 0.2, T)
+total = sum(steps.values())
+slow = total >= np.quantile(total, 0.99)
+print("   end-to-end p50 %.1f, p99 %.1f" % (np.median(total), np.quantile(total, 0.99)))
+print("   %-14s %10s %14s" % ("span", "mean all", "mean slowest 1%"))
+for k, t in steps.items():
+    print("   %-14s %10.1f %14.1f" % (k, t.mean(), t[slow].mean()))
+print("   cache misses among the slowest 1%%: %.0f%% (overall %.1f%%)" % (100 * miss[slow].mean(), 100 * miss.mean()))
+
+retrieval, ttft, duration, out_tokens = 85.0, 410.0, 2650.0, 141
+print("   LLM request: retrieval %.0f ms, time to first token %.0f ms, total %.0f ms, %d output tokens"
+      % (retrieval, ttft, duration, out_tokens))
+print("   time per output token after the first = %.1f ms" % ((duration - ttft) / (out_tokens - 1)))
+
+print()
+print("4. Sampling: how many traces of a rare error survive")
+for name, per_day, q in [("busy service", 10_000_000, 1 / 10000), ("quiet service", 20_000, 1 / 10000)]:
+    for p in [1.0, 1 / 16, 1 / 1024]:
+        lam = per_day * q * p
+        print("   %-13s rate 1/%-5d expected error traces per day %8.2f, P(at least one) %.3f"
+              % (name, round(1 / p), lam, 1 - (1 - q * p) ** per_day))
+
+
+def keep(trace_id, p):
+    z = int.from_bytes(hashlib.sha256(trace_id).digest()[:8], "big") / 2 ** 64
+    return z < p
+
+
+ids = [rng.bytes(16) for _ in range(20000)]
+p, hops = 1 / 16, 4
+consistent = np.mean([all(keep(t, p) for _ in range(hops)) for t in ids])
+print("   %d services, rate 1/16: complete traces kept %.4f with a shared trace-id hash" % (hops, consistent))
+print("   if each service decided alone: %.6f (= (1/16)^%d)" % (p ** hops, hops))
+```
+
+**The aggregate hides the bug.** Overall accuracy is 0.758. The same day without the bug would give 0.766, a drop of less than one point. Both model versions look the same, 0.756 and 0.759, so the new model is not to blame.
+
+**Slicing finds it.** Of 62 slices, android on release 4.2 ranks first: 864 rows, accuracy 0.374, $z=23.6$. The next slices, release 4.2 alone and release 4.2 split by model version, are the same rows diluted with healthy ones. The logged feature values give the cause: the median amount is 3152 in the slice and 33 everywhere else.
+
+**The trace finds the slow step.** End-to-end latency has a median of 29.5 ms and a p99 of 161.2 ms. In the slowest 1% of requests, the feature store averages 159.0 ms against 10.0 ms overall, while every other step is unchanged. Every one of those slow requests was a cache miss, against 3.0% of all requests. The trace says where; the span attribute says why.
+
+**Time per output token.** The fixed LLM request spends 85 ms on retrieval and 410 ms before its first token, and finishes after 2650 ms with 141 output tokens. That gives 16.0 ms per output token after the first.
+
+**Sampling decides what you can see.** At a rate of 1/1024, the busy service still keeps about one error trace a day (0.98 on average). The quiet service, at the same rate, almost never keeps one: the chance of at least one on a given day is 0.002. Even tracing everything, it catches the error on only 0.865 of days. With four services at rate 1/16, the shared trace-ID hash kept 0.0609 of traces whole, close to the expected 1/16; independent decisions would keep 0.000015.
+
+<h2 id="limitations">What observability cannot do</h2>
+
+This section lists what the sources and the toy leave open.
+
+**It finds where, not always why.** Dapper's authors note that traces show which part is slow but may miss the root cause. A request may be queued behind others, or batching may blame one request for a whole group's work. [§7][dapper] A bad slice may reflect missing training data rather than a bug. [§5.1.3][shankar]
+
+**Slice searches can mislead.** With many slices, some will look bad by chance. Our $z$ score does not correct for that; overlapping slices also repeat the same signal, as the toy's second to fourth rows show.
+
+**The standards are moving.** In specification v1.60.0, OpenTelemetry marks the trace-ID ratio sampler as deprecated in favour of a newer probability sampler, which is itself still marked as in development. [TraceIdRatioBased; ProbabilitySampler][otel] The GenAI conventions we read (v1.41.1) are marked as in development and later moved to a separate repository. Attribute names may change.
+
+**The evidence is narrow.** Dapper's numbers, such as one in 1024 and the 16.3% overhead, describe Google's 2010 systems. The interview study covers 18 engineers. None of the sources measures how much observability shortens an ML incident.
+
+**Privacy rules are not technical guarantees.** Opt-in capture and scrubbing reduce risk but do not remove it. A log that holds feature values can still identify people.
+
+**The toy is clean.** It has one bug, one slow step and exact labels. Real systems have overlapping causes, partial labels, clock skew between machines, and logs that are themselves incomplete.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the three telemetry types, a sampling calculation, broken traces, an LLM logging policy and an evidence judgment.
+
+1. A p99 latency alarm fires. What does each telemetry type add to the investigation?
+   <strong>Answer:</strong> The metric says that p99 rose, and when. Traces of slow requests say which span took the time; in the toy, the feature store averaged 159.0 ms in the slowest 1% against 10.0 ms overall. Span attributes or logs say why, such as a cache miss or an error message. Exemplars on the metric and trace IDs on logs let you jump between them.
+2. A rare error hits one request in 5000. The service handles 200000 requests a day and samples traces at 1/100. How many error traces does it keep a day on average, and how often does it keep none? What rate gives an average of five?
+   <strong>Answer:</strong> $Rqp=200000\times0.0002\times0.01=0.4$ a day. The chance of none is $(1-0.000002)^{200000}\approx e^{-0.4}\approx0.670$. Errors occur 40 times a day, so an average of five kept needs $p\ge5/40=0.125$, a rate of 1/8.
+3. A team samples traces at 10% in each of three services, deciding independently. Why are most of their stored traces incomplete, and how should they fix it?
+   <strong>Answer:</strong> A complete trace needs all three services to say yes: $0.1^3=0.001$. Base the decision on the trace ID with a deterministic hash, as Dapper's collectors and OpenTelemetry's ratio sampler do, or let child spans follow the parent's sampled flag. Then 10% of traces are kept whole.
+4. You run an LLM support bot. What should each request record by default, and what should it not?
+   <strong>Answer:</strong> Record the requested and responding model, input and output token counts, and the finish reason. Also record duration, time to first token, one span per step (retrieval, model call, tool call) and the trace ID. Do not capture prompt or response text by default. The GenAI conventions make it opt-in, flag input messages as likely to contain personal data, and recommend separate storage with its own access control in production.
+5. Overall accuracy fell from 0.766 to 0.758. A colleague calls it noise. What would you check?
+   <strong>Answer:</strong> Run a slice search on the prediction log. In the toy, android on release 4.2 had 864 rows at 0.374, $z=23.6$. Then compare logged feature values inside and outside the slice: a median amount of 3152 against 33 points to a unit bug. Keep in mind that many slices produce some chance hits, and that a weak slice may only be under-represented in training.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces where the ideas come from and where to go next.
+
+Earlier research systems such as Pinpoint, X-Trace and the early version of Magpie already tied related events together with a global identifier. Google's Dapper report (2010) was, to its authors' knowledge, the first published report on a large production tracing system. Its main lessons were to instrument a few shared libraries, to sample aggressively, and to open the trace store to other teams' tools. [§1.1; §8; §9][dapper]
+
+OpenTelemetry later standardised the vocabulary across languages and vendors: signals, spans, SpanContext, propagators and samplers. Its required propagators include the W3C Trace Context format, which carries the context in HTTP headers. [Overview; Propagators API][otel] Its semantic conventions for generative AI extend the same model to model calls, retrieval and tools. [Generative AI][genai]
+
+On the ML side, Breck and colleagues asked teams to log serving traffic and track model and data versions. [Monitor 3; Monitor 6][breck] Shankar and colleagues found that engineers debug mostly by slicing, and that low-friction access to raw examples matters. [§5.1.3][shankar]
+
+Next steps: [model monitoring](/en/wiki/ml-monitoring/) covers what to watch and when to alert. [Data drift](/en/wiki/data-drift/) covers detecting input changes. [Canary and shadow deployment](/en/wiki/canary-shadow/) and [deployment strategies](/en/wiki/deployment-strategies/) show how version labels in telemetry make a release comparable. [Feature stores](/en/wiki/feature-stores/) and [model serving](/en/wiki/model-serving/) describe the services a trace passes through. `slice-evaluation` covers slicing before release, and [model rollback](/en/wiki/model-rollback/) covers what to do once the cause is found.
+
+[otel]: https://github.com/open-telemetry/opentelemetry-specification/tree/v1.60.0/specification
+[genai]: https://github.com/open-telemetry/semantic-conventions/tree/v1.41.1/docs/gen-ai
+[dapper]: https://static.googleusercontent.com/media/research.google.com/en//archive/papers/dapper-2010-1.pdf
+[sre]: https://sre.google/sre-book/monitoring-distributed-systems/
+[breck]: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf
+[shankar]: https://arxiv.org/abs/2209.09125
