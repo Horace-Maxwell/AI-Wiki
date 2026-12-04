@@ -1,0 +1,318 @@
+---
+{"topic": "ml-containers", "locale": "zh", "title": "ML 容器：把模型和运行环境一起打包", "description": "容器镜像把模型的代码、库和系统文件分层打包，在任何兼容的机器上都以同样的方式运行。本文讲解 OCI 镜像由什么组成（清单、配置、层、摘要、DiffID 与 ChainID），构建缓存和版本锁定怎样决定速度与可复现性，GPU 怎样进入容器，权重该不该放进镜像，冷启动由什么决定，以及基本的安全加固。", "kind": "engineering", "level": "intermediate", "sources": ["boettiger-docker-2015-scoped-018", "oci-image-spec-v110-scoped-018", "docker-build-docs-e22ec2b-scoped-018", "nvidia-container-toolkit-docs-2026-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). The research and the writing were done by one subagent, so facts.md claims were checked against the sources themselves. No Gemini style pass was applied to this pair in batch 018; the D012 readability pass on the opening and section starts was done in this check, in both languages. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): output matched example.stdout.txt byte for byte, and the python block in both languages is byte-identical to example.py. Re-derived the ChainID recursion against OCI config.md, the bytes-to-pull sums, every cold-start figure (59.5, 47.8, 2.93, 23.9 and 12.2 s) and exercise 2. Downloaded and re-read: arXiv 1410.0846v1 as PDF text (abstract, the four challenges, current approaches, Docker sections 1 to 3, versioning, best practices, limitations) and the arXiv journal reference (ACM SIGOPS Operating Systems Review 49(1), 2015); spec.md, manifest.md, descriptor.md, layer.md, config.md and image-index.md at OCI image-spec tag v1.1.0 (tag dated 15 February 2024 via the GitHub API); build/cache/_index.md, build/cache/invalidation.md and build/building/best-practices.md at docker/docs commit e22ec2b (31 August 2026); and the Wayback snapshots of the NVIDIA Container Toolkit overview (latest/index.html, 2026-08-02; overview.html is only a redirect), architecture overview (2026-08-01), install guide (2026-08-02, version 1.19.1-1) and specialized Docker configuration (2026-08-26). The 1.20.0 note on the specialized page is not used in the article. Not checked: OCI media-types, annotations, conversion and image-layout documents, the Docker multi-stage page, and real Docker or GPU behaviour, since nothing was built or run in Docker.", "reviewRecord": "ml-containers"}
+---
+<h2 id="intuition">连厨房一起搬走，而不只是菜谱</h2>
+
+容器镜像把模型和它运行所需的一切打包在一起：代码、Python 包、系统库，以及一棵小小的操作系统文件树。任何内核（操作系统的核心）兼容、装有容器运行时的机器都能启动它，得到同样的环境。“在我机器上能跑”这个老问题，通常就靠它来解决。
+
+这对机器学习为什么重要？模型依赖许多会变的部件。数值库换个新版本，结果就可能不同；少一个系统库，代码可能根本跑不起来。Boettiger 把这些问题叫作“依赖地狱”和“代码腐化”。[Challenges][boettiger]
+
+举个具体的例子。一个团队用某个版本的 PyTorch 训练模型，一个月后上线服务。如果服务器当天装的是最新版本，两个环境就不一样了。如果两边运行的是同一个镜像，并用摘要（根据内容算出的指纹）来标识它，就不会有差别。
+
+镜像是一层层搭起来的，像一叠透明胶片。每一层增加或删除一些文件。没变的层可以在多次构建之间、多台机器之间复用，所以镜像重建和分发都很快。[cache][docker-cache] [Versioning][boettiger]
+
+本文讲镜像由什么组成，缓存和版本锁定怎样起作用，容器怎样用上 GPU，以及模型权重该不该放进镜像。最后讲冷启动和基本的安全措施。
+
+<h2 id="theory">镜像、层与摘要</h2>
+
+本节先讲容器要解决的问题，再拆开一个镜像，然后讲构建、锁定版本、GPU、权重和安全。
+
+### 环境为什么会坏
+
+Boettiger 考察了研究代码为什么在别人那里跑不起来。他列出四道技术障碍。第一道是“依赖地狱”：很难重建原来的环境。他引用的一项研究发现，被考察的软件里不到一半能成功构建或安装。[Challenges][boettiger]
+
+第二道是文档不精确：安装说明里的小缺口就能挡住新手。第三道是代码腐化：依赖会更新，修复缺陷或删掉功能，其中任何一项都可能改变结果。第四道是采用新工具本身的成本。[Challenges][boettiger]
+
+容器出现之前，主流做法有两种：工作流系统和虚拟机。虚拟机镜像把整个操作系统都装了进去。批评者说它是个黑箱：容易运行，但很难检查、修改，也很难与别人的工作组合。[Current approaches][boettiger]
+
+Boettiger 强调的另一条路，是从操作系统往上，用脚本写出环境，而不是用文字描述环境。这就是 “DevOps” 的思路，Dockerfile 就是这样的脚本。[DevOps][boettiger]
+
+### 容器不是虚拟机
+
+容器是镜像的一个运行实例。与虚拟机不同，它和宿主机共用同一个 Linux 内核。所以容器轻得多：Boettiger 指出，一台只能跑几个虚拟机的台式机，可以跑几百个容器。[Docker §1][boettiger]
+
+代价是镜像并不包含一切。内核来自宿主机。后面会看到，GPU 驱动程序也来自宿主机。Boettiger 把依赖宿主机内核列为仍需研究的一个局限。[Limitations][boettiger]
+
+### 镜像由什么组成
+
+开放容器倡议（OCI）发布了一种镜像格式，目的是让不同的工具能够协同工作；本文依据的是1.1.0版。一个 OCI 镜像由清单、配置和一组文件系统层组成，另外还可以有一个索引。[spec.md][oci]
+
+清单是一份简短的 JSON 文档。它指向一份配置和一个有序的层列表，基础层排在最前。把这些层按顺序应用到一个空目录上，就得到最终的文件系统。[manifest.md][oci] 索引可以列出多份清单，比如每种处理器架构一份。[image-index.md][oci]
+
+每个指针都是一个描述符：媒体类型、以字节计的大小，以及摘要。摘要是内容的指纹，用 SHA-256 这样的密码学哈希算出。哪怕只改一个字节，摘要也会变。[descriptor.md][oci]
+
+于是镜像是内容寻址的：内容按摘要命名，而不是按文件名。客户端重新计算摘要，就能核对下载到的东西；大小不对的内容不应被信任。[descriptor.md][oci] [数据版本管理](/zh/wiki/data-versioning/)一文对数据集用的也是同样的思路。
+
+### 层是变更集
+
+一个层是文件系统变更的 tar 归档：新增、修改或删除的文件。删除用一个空的“白化”（whiteout）文件来记录，文件名以 `.wh.` 开头。层也可以用 gzip 或 zstd 压缩后存储。[layer.md][oci]
+
+配置里记录着每个层的 DiffID，也就是该层未压缩归档的摘要。配置还保存运行时的默认值，比如用户、环境变量和启动命令。[config.md][oci]
+
+单独一个层，只有放在它下面那些层之上才有意义。所以 OCI 为整叠层定义了 ChainID：
+
+$$\operatorname{ChainID}(L_0)=\operatorname{DiffID}(L_0),\qquad \operatorname{ChainID}(L_{0..n})=H\!\left(\operatorname{ChainID}(L_{0..n-1})\oplus\operatorname{DiffID}(L_n)\right)$$
+
+用话说：$L_{0..n}$ 表示按顺序应用的第0到第 $n$ 层，$H$ 是写成摘要字符串的哈希，$\oplus$ 表示用一个空格把两个摘要字符串连起来。因此，同一个顶层放在不同的层叠上，ChainID 也不同。[config.md][oci]
+
+镜像 ID 是配置的 SHA-256。配置列出了每个层的 DiffID，所以任何一层改变，镜像 ID 都会变。[config.md][oci]
+
+### 借助缓存构建
+
+Dockerfile 列出构建步骤：FROM 一个基础镜像开始，RUN 执行命令，COPY 复制文件进去。每条指令变成一个层。[cache][docker-cache]
+
+重新构建时，只要什么都没变，Docker 就复用缓存的层。一旦某一层变了，这一层和它之后的所有层都要重建，哪怕重建出来的结果一模一样。[cache][docker-cache]
+
+“变了”的判断规则因指令而异。对 COPY 和 ADD，Docker 根据所复制文件的元数据算出校验和，不考虑修改时间。对 RUN 指令，它只比较命令文本。[Invalidation][docker]
+
+最后这条规则有个后果。像 `RUN pip install torch` 这样的步骤，不会因为出了新版本就重新执行，旧的缓存层会被继续使用。但如果不用缓存构建，就会装上当时能拿到的最新版本，结果可能不同。[Invalidation][docker] [Rebuild your images often][docker-bp]
+
+由此得出一条实用建议：把指令按变化频率从低到高排列。[Invalidation][docker] 对模型来说，就是先装系统包，然后是依赖文件和包安装，源代码放在最后。
+
+### 锁定版本以求可复现
+
+像 `alpine:3.21` 这样的标签是一个可以移动的标记。今天它可能指向3.21.1版，三个月后可能指向3.21.4版。把基础镜像锁定到一个摘要上，就能保证每次拿到同一个镜像。代价是不再自动获得安全修复。[Pin base image versions][docker-bp]
+
+包也是一样。Boettiger 提醒，同一个 Dockerfile 构建出来的结果并非逐位相同：除非对包管理器另作设置，后来的构建会装上更新的版本。[Docker §2][boettiger] 在依赖文件里写明确切版本，能堵住大部分这类缺口。
+
+即使锁定了版本，构建出的字节也可能不同。构建时创建的文件带有时间戳。Docker 允许用 `SOURCE_DATE_EPOCH` 构建参数把它们固定下来，以实现可复现构建。[Invalidation][docker] OCI 规范要求以可复现的方式打包层，让 DiffID 保持稳定。[config.md][oci]
+
+要得到逐位一致的记录，Boettiger 的建议是把构建好的镜像本身归档。以后重新构建 Dockerfile，再与归档比较，就能看出代码腐化是否改变了什么。[Docker §3, Best practices][boettiger]
+
+### 只传送变了的部分
+
+镜像通过镜像仓库在机器之间流动。镜像仓库是一个按摘要存放层的服务器。一台机器只拉取它还没有的层。Boettiger 把这比作 git：只传送差异。[Versioning][boettiger]
+
+一台机器必须下载的字节数可以写成：
+
+$$\Delta=\sum_{i:\,d_i\notin\mathcal{C}}s_i$$
+
+用话说：把摘要 $d_i$ 不在本机存储 $\mathcal{C}$ 里的那些层的大小 $s_i$ 加起来。这个公式是我们对来源描述的概括。好的层顺序能让日常改代码时的 $\Delta$ 保持很小。
+
+### 容器里的 GPU
+
+容器默认看不到宿主机的 GPU。NVIDIA 容器工具包（NVIDIA Container Toolkit）填补了这个空缺；本文依据的是它在2026年8月存档的文档。一项前提是 NVIDIA 驱动程序装在宿主机上，而不是装在镜像里。[Install][nvidia-install]
+
+它的机制是一个钩子。NVIDIA 运行时是标准运行时 runC 的一层薄包装。它往容器的规格里加一个“启动前钩子”。容器启动前的一刻，这个钩子调用一个命令行工具，把选中的 GPU 设备注入容器。[Architecture][nvidia]
+
+有两个环境变量控制注入什么。`NVIDIA_VISIBLE_DEVICES` 按序号或 ID 选择 GPU，也可以设为 `all`。`NVIDIA_DRIVER_CAPABILITIES` 选择挂载哪些驱动库；默认是计算和工具两类。[Specialized configurations][nvidia-docker]
+
+第三个变量防止版本不匹配。官方 CUDA 镜像会设置 `NVIDIA_REQUIRE_CUDA`，比如 `cuda>=11.0`。如果宿主机的驱动对这个 CUDA 版本来说太旧，容器就不会启动。[Specialized configurations][nvidia-docker] 所以 GPU 镜像只能在驱动足够新的宿主机之间移植。
+
+### 权重放在镜像里还是镜像外
+
+模型权重往往比镜像里其他东西加起来还大。Boettiger 提到，镜像可以包含数据文件，这样分发起来更简单。[Docker §1][boettiger] 但该不该这样做是一个设计选择；读过的来源都没有给出定论。
+
+把权重烤进镜像，得到的是一个不可变的产物：代码和权重共用一个摘要，不会彼此脱节。把权重放在镜像外，比如放在对象存储或[模型注册表](/zh/wiki/model-registry/)里，镜像就小，权重也能不经重建就更新。
+
+这个选择体现在冷启动上，也就是一个新副本能开始回答请求之前所需的时间。（冷启动为什么伤人，见[模型服务](/zh/wiki/model-serving/)。）一个简单的模型：
+
+$$T_{\text{cold}}=\frac{\Delta}{B_{\text{pull}}}+\frac{\Delta}{R_{\text{unpack}}}+t_{\text{start}}+\frac{W_{\text{out}}}{B_{\text{obj}}}+\frac{W}{R_{\text{load}}}$$
+
+用话说：以带宽 $B_{\text{pull}}$ 下载缺少的层 $\Delta$，以速率 $R_{\text{unpack}}$ 解包，用 $t_{\text{start}}$ 启动进程，以 $B_{\text{obj}}$ 从存储取回放在镜像外的权重 $W_{\text{out}}$，再以 $R_{\text{load}}$ 把全部权重 $W$ 载入内存。这是我们自己的模型，例子里的常数是虚构的。
+
+### 安全基础
+
+Docker 的建议从基础镜像开始。选一个来源可信的小镜像：下载更快，随依赖带进来的漏洞也更少。[Choose the right base image][docker-bp]
+
+构建和生产用不同的镜像，让编译器和调试工具留在生产环境之外。依赖少的小镜像能缩小攻击面。[Choose the right base image][docker-bp] 多阶段构建把一个 Dockerfile 分成几个阶段，让最终镜像只保留运行所需的文件。[Multi-stage builds][docker-bp]
+
+如果服务不需要特权就能运行，就用 USER 指令切换到非 root 用户，最好指定明确的用户 ID。[USER][docker-bp] 最后，镜像是冻结的快照，所以要定期重建，以获得安全修复。[Rebuild your images often][docker-bp]
+
+<h2 id="implementation">一个玩具层存储</h2>
+
+下面的程序用纯 Python 模拟一个层存储，不涉及 Docker。层按 SHA-256 摘要命名，ChainID 按 OCI 规范计算。所有大小、包版本和速度都是虚构的。
+
+这个 Dockerfile 有六步：130 MB 的基础镜像、40 MB 的系统包、依赖文件、2200 MB 的包安装、1400 MB 的权重，以及2 MB 的源代码。“好”的顺序把源代码放在最后复制；“坏”的顺序把它放在依赖文件之前。这个玩具在两处简化了 Docker。第一，它按所复制文件的内容给 COPY 层做键；Docker 文档说，真实的缓存检查用的是文件元数据的校验和，不考虑修改时间。第二，它假设重新执行的 RUN 步骤会写入新的文件时间，所以该层得到新的摘要。Docker 文档没有直接这样说；这个假设依据的是文档里的一句说明：`SOURCE_DATE_EPOCH` 设定构建中所创建文件的时间戳。
+
+```python
+import hashlib
+
+# A toy content-addressed layer store. Sizes, versions and speeds are invented.
+MB = 1e6
+
+
+def digest(data):
+    return "sha256:" + hashlib.sha256(data.encode()).hexdigest()
+
+
+def chain_ids(diff_ids):
+    out = [diff_ids[0]]
+    for d in diff_ids[1:]:
+        out.append(digest(out[-1] + " " + d))
+    return out
+
+
+TAGS = {"python:3.12-slim": "base-build-1"}
+INDEX = {"numpy": ["1.26.4", "2.1.0"], "torch": ["2.3.1", "2.4.0"]}
+
+
+def resolve(req, month):
+    name, _, pin = req.partition("==")
+    return f"{name}=={pin or INDEX[name][month]}"
+
+
+BUILDS = [0]
+
+
+def build(steps, files, month, cache, base_ref="python:3.12-slim", epoch=None):
+    BUILDS[0] += 1
+    stamp = BUILDS[0] if epoch is None else epoch
+    layers, parent, hit_chain = [], "", True
+    base = TAGS.get(base_ref, base_ref)
+    for instr, size in steps:
+        if instr.startswith("FROM"):
+            content = base
+        elif instr.startswith("COPY"):
+            src = instr.split()[1]
+            content = instr + "|" + digest(files[src])
+        elif "pip install" in instr:
+            reqs = [resolve(r, month) for r in files["requirements.txt"].split()]
+            content = instr + "|" + ",".join(reqs)
+        else:
+            content = instr
+        key = digest(parent + "|" + (content if instr.startswith(("FROM", "COPY")) else instr))
+        hit = hit_chain and key in cache
+        if hit:
+            diff = cache[key]
+        else:
+            hit_chain = False
+            if instr.startswith("RUN"):
+                content += f"|file-times-{stamp}"
+            diff = digest(content)
+            cache[key] = diff
+        layers.append((instr, size, diff, hit, content))
+        parent = key
+    return layers
+
+
+def report(title, layers, have):
+    rebuilt = [l for l in layers if not l[3]]
+    pull = sum(l[1] for l in layers if l[2] not in have)
+    total = sum(l[1] for l in layers)
+    top = chain_ids([l[2] for l in layers])[-1]
+    print(f"{title}: rebuilt {len(rebuilt)}/{len(layers)} layers, "
+          f"image {total / MB:.0f} MB, new bytes to pull {pull / MB:.0f} MB, top ChainID {top[7:19]}")
+    return {l[2] for l in layers}
+
+
+good = [("FROM python:3.12-slim", 130 * MB),
+        ("RUN apt-get install libgomp1", 40 * MB),
+        ("COPY requirements.txt /app/", 0.001 * MB),
+        ("RUN pip install -r requirements.txt", 2200 * MB),
+        ("COPY weights.bin /app/", 1400 * MB),
+        ("COPY src /app/src", 2 * MB)]
+bad = [good[0], good[1], ("COPY src /app/src", 2 * MB), good[2], good[3], good[4]]
+files = {"requirements.txt": "numpy==1.26.4 torch==2.3.1", "src": "v1", "weights.bin": "w-2026-08"}
+
+print("1) Layer reuse across builds (sizes uncompressed, invented)")
+for name, steps in (("good order", good), ("bad order", bad)):
+    cache = {}
+    have = report(f"{name}, first build", build(steps, files, 0, cache), set())
+    f2 = dict(files, src="v2")
+    have = report(f"{name}, code change", build(steps, f2, 0, cache), have)
+    f3 = dict(f2, **{"requirements.txt": "numpy==1.26.4 torch==2.4.0"})
+    report(f"{name}, one requirements line", build(steps, f3, 0, cache), have)
+
+print()
+print("2) Pinning: the same Dockerfile rebuilt a month later with an empty cache")
+for label, reqs in (("pinned", "numpy==1.26.4 torch==2.3.1"), ("unpinned", "numpy torch")):
+    f = dict(files, **{"requirements.txt": reqs})
+    for times in ("build-time file times", "fixed file times"):
+        epoch = None if times.startswith("build") else 0
+        a = build(good, f, 0, {}, epoch=epoch)
+        b = build(good, f, 1, {}, epoch=epoch)
+        same = sum(x[2] == y[2] for x, y in zip(a, b))
+        pkgs_a = a[3][4].split("|")[1]
+        pkgs_b = b[3][4].split("|")[1]
+        print(f"{label:<9} {times:<22} identical layers {same}/{len(a)}; "
+              f"packages {pkgs_a} -> {pkgs_b}")
+cache = {}
+build(good, files, 0, cache)
+TAGS["python:3.12-slim"] = "base-build-2"
+moved = build(good, files, 0, cache, base_ref="python:3.12-slim")
+pinned = build(good, files, 0, cache, base_ref="base-build-1")
+print(f"base tag now points to a new image: rebuilt {sum(not l[3] for l in moved)}/{len(moved)} layers; "
+      f"base pinned by digest: rebuilt {sum(not l[3] for l in pinned)}/{len(pinned)}")
+TAGS["python:3.12-slim"] = "base-build-1"
+
+print()
+print("3) Weights inside vs outside the image, and cold-start time (invented speeds)")
+PULL, UNPACK, START, OBJ, LOAD = 100 * MB, 200 * MB, 1.5, 150 * MB, 1000 * MB
+code_layers = 130 + 40 + 0.001 + 2200 + 2
+weights = 1400
+for label, image, fetch in (("weights baked in", code_layers + weights, 0),
+                            ("weights outside", code_layers, weights)):
+    pull_s = image * MB / PULL
+    unpack_s = image * MB / UNPACK
+    fetch_s = fetch * MB / OBJ
+    load_s = weights * MB / LOAD
+    total = pull_s + unpack_s + START + fetch_s + load_s
+    print(f"{label:<17} image {image:7.0f} MB | pull {pull_s:5.1f} s unpack {unpack_s:5.1f} s "
+          f"start {START:.1f} s fetch {fetch_s:5.1f} s load {load_s:4.1f} s | cold start {total:5.1f} s")
+warm_new_code = 2 * MB / PULL + 2 * MB / UNPACK + START + weights * MB / LOAD
+print(f"node already holding the old image, new code layer only: {warm_new_code:.2f} s")
+new_weights_baked = weights * MB / PULL + weights * MB / UNPACK + START + weights * MB / LOAD
+new_weights_outside = START + weights * MB / OBJ + weights * MB / LOAD
+print(f"new weights, node holds old image: baked {new_weights_baked:.1f} s, outside {new_weights_outside:.1f} s")
+```
+
+<strong>层的顺序。</strong>改一次代码，按好的顺序只需拉取2 MB，按坏的顺序却要2202 MB。在坏的顺序里，包安装排在源代码之后，所以又跑了一遍。改一行依赖，两种顺序都要2200 MB。
+
+<strong>锁定版本。</strong>光锁定版本还得不到相同的层：在文件时间固定之前，两个 RUN 层都不一样。不锁定版本时，即使固定了时间，包安装那一层也不同，因为包索引现在给出的是更新的 numpy 和 torch。基础标签移动后，所有层都要重建；基础镜像按摘要锁定时，一层都不重建。
+
+<strong>冷启动。</strong>在一台全新的机器上，把1400 MB 权重放在镜像外，冷启动从59.5秒降到47.8秒。在这组虚构的速度下，拉取加解包每字节的代价比直接从存储取回更高。在已经持有旧镜像的机器上，更新代码后2.93秒就能启动；更新权重时，烤进镜像要23.9秒，放在镜像外要12.2秒。烤进镜像仍然换来一个产物，它的摘要同时覆盖代码和权重；玩具例子只给字节算了价钱。
+
+这些数字来自虚构的常数。真实的镜像仓库会压缩层，真实的下载和解包会重叠进行，真实的启动时间取决于框架。
+
+<h2 id="limitations">容器解决不了什么</h2>
+
+本节列出主要局限：宿主机仍然重要，重建会漂移，镜像会变大，容器也不是完整的安全边界。
+
+<strong>宿主机仍然重要。</strong>内核和 GPU 驱动来自宿主机。Boettiger 指出，依赖宿主机内核可能限制可复现性。[Limitations][boettiger] 驱动太旧时，CUDA 镜像会拒绝启动。[Specialized configurations][nvidia-docker]
+
+<strong>重建不等于复现。</strong>Dockerfile 记录的是步骤，不是结果。未锁定的包和会移动的标签会随时间漂移。[Docker §2][boettiger] [Pin base image versions][docker-bp] 构建时的时间戳如果不固定，也会改变字节。[Invalidation][docker] 精确的记录是归档的镜像，而不是 Dockerfile。[Best practices][boettiger]
+
+<strong>锁定有代价。</strong>按摘要锁定的基础镜像不会再自己获得安全补丁。必须有人有意识地更新这个锁定。[Pin base image versions][docker-bp]
+
+<strong>镜像会变大。</strong>在玩具例子里，框架安装和权重占了3772 MB 中的3600 MB，而每台新机器都得把它们拉下来。层的顺序如果不讲究，每次改动搬运的字节就会成倍增加，正如例子所示。
+
+<strong>隔离是部分的。</strong>容器共用宿主机内核，这正是它轻的原因。[Docker §1][boettiger] Boettiger 在2014年把安全列为悬而未决的问题。[Limitations][boettiger] Docker 关于小镜像的建议能缩小攻击面。[Choose the right base image][docker-bp] 但这改变不了同一台宿主机上所有容器共用一个内核的事实。
+
+<strong>容器不管数据和实验的版本。</strong>镜像固定的是软件。训练数据、配置和结果需要各自的记录；见[数据版本管理](/zh/wiki/data-versioning/)、[实验追踪](/zh/wiki/experiment-tracking/)和[Git 与可复现性](/zh/wiki/git-reproducibility/)。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及层缓存、一次冷启动计算、版本锁定的局限、一个关于权重的设计选择，以及 ChainID 存在的理由。
+
+1. 在好顺序的 Dockerfile 里，为什么改源代码不会重建包安装那一层？
+   <strong>答案：</strong>Docker 重建变了的层以及它之后的所有层。源代码最后才复制，所以只有那一层变了。包安装层在它前面；它的父层和命令文本都没变，所以缓存依然命中（Docker 构建缓存页面）。
+2. 用玩具例子的速度（拉取100 MB/s，解包200 MB/s，启动1.5秒，对象存储150 MB/s，载入1000 MB/s），计算1400 MB 权重放在2372 MB 镜像之外时的冷启动时间。
+   <strong>答案：</strong>拉取 $2372/100=23.72$ 秒，解包 $2372/200=11.86$ 秒，启动1.5秒，取回 $1400/150=9.33$ 秒，载入 $1400/1000=1.4$ 秒。合计47.81秒，程序打印为47.8秒。
+3. 你把基础镜像按摘要锁定，每个 Python 包都锁定到确切版本。现在镜像能逐位复现了吗？GPU 那一套也一并固定了吗？
+   <strong>答案：</strong>不一定。RUN 步骤可能写入构建时的时间戳。除非把时间固定下来（Docker 的 `SOURCE_DATE_EPOCH`；OCI 要求可复现地打包），层的摘要还是会不同。不带版本安装的系统包也可能漂移。Boettiger 的办法是归档构建好的镜像。GPU 那一套也没有固定：内核和 NVIDIA 驱动来自宿主机，驱动太旧时 CUDA 镜像不会启动。
+4. 你的代码每天都改，权重每周一换，新副本必须在全新的机器上快速启动。权重应该放在镜像里吗？
+   <strong>答案：</strong>在玩具例子里，放在镜像外两方面都占优：全新机器47.8秒就能启动，而不是59.5秒；更新权重只要12.2秒，而不是23.9秒。烤进镜像换来的是一个不可变的产物，代码和权重不会彼此脱节。折中办法是把权重放进单独的一层，并安排好位置，让改代码时不必重建它。
+5. OCI 为什么要定义 ChainID，而不是用顶层的 DiffID 来命名一叠层？
+   <strong>答案：</strong>一个变更集只有放在它下面的层之上才有意义。顶层的 DiffID 分不清 C 是叠在 A 和 B 之上，还是叠在别的东西之上。把父层叠的 ChainID 和新的 DiffID 一起做哈希，名字就取决于整个有序的层叠（OCI config.md）。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节按时间梳理主要思想，并指向相关文章。
+
+Boettiger 的论文于2014年10月发布在 arXiv 上，2015年正式发表。他认为 Docker 把几种对可复现研究有用的老想法结合在了一起：操作系统虚拟化、跨平台可移植性、可复用的模块、版本管理，以及用脚本写出环境的 “DevOps” 思路。[Abstract, Introduction][boettiger]
+
+OCI 镜像规范把镜像格式标准化了。为了向后兼容旧版 Docker，它的清单仍然带着 `schemaVersion` 2。[manifest.md][oci] 2024年2月打标签的1.1.0版，包含了用同一种清单打包其他制品的指南。[manifest.md][oci]
+
+GPU 支持从分散的工具并入了一个工具包。NVIDIA 的文档指出，较早的 nvidia-docker2 等软件包已被弃用，功能并入了 NVIDIA 容器工具包。[Architecture][nvidia]
+
+下一步：副本和冷启动见[模型服务](/zh/wiki/model-serving/)；在容器里运行的作业见[批量推理](/zh/wiki/batch-inference/)和[训练流水线](/zh/wiki/training-pipelines/)；存放权重见[模型注册表](/zh/wiki/model-registry/)。[ONNX 与模型交换](/zh/wiki/onnx/)介绍一种可移植的模型格式。后续文章将介绍 `reproducibility` 和 `ml-ci-cd`。
+
+[boettiger]: https://arxiv.org/pdf/1410.0846v1
+[oci]: https://github.com/opencontainers/image-spec/tree/v1.1.0
+[docker]: https://github.com/docker/docs/blob/e22ec2bc07a2451e16b638f34bedeb4d9ee4625b/content/manuals/build/cache/invalidation.md
+[nvidia]: https://web.archive.org/web/20260801085752/https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/arch-overview.html
+[docker-cache]: https://github.com/docker/docs/blob/e22ec2bc07a2451e16b638f34bedeb4d9ee4625b/content/manuals/build/cache/_index.md
+[docker-bp]: https://github.com/docker/docs/blob/e22ec2bc07a2451e16b638f34bedeb4d9ee4625b/content/manuals/build/building/best-practices.md
+[nvidia-install]: https://web.archive.org/web/20260802071724/https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
+[nvidia-docker]: https://web.archive.org/web/20260826170959/https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html

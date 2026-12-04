@@ -1,0 +1,289 @@
+---
+{"topic": "browser-inference", "locale": "en", "title": "In-browser inference: running models inside a web page", "description": "In-browser inference runs a trained model on the visitor's own device, inside a web page. Learn the compute options (JavaScript, WebAssembly with SIMD and threads, WebGL, WebGPU), how download size and caching shape load time, why float16 can break numerics, and the hard limits: memory ceilings, WebGPU default limits, the main thread and cross-origin isolation.", "kind": "engineering", "level": "intermediate", "sources": ["smilkov-tfjs-2019-scoped-018", "webgpu-crd-20260820-scoped-018", "wasm-core-crd-20260826-scoped-018", "tfjs-wasm-readme-v4220-scoped-018", "mdn-shared-memory-c4ced66-scoped-018", "onnxruntime-web-docs-2026-scoped-018"], "version": 1, "review": "written"}
+---
+<h2 id="intuition">The model comes to the data</h2>
+
+In-browser inference means running a trained model inside a web page, on the visitor's own phone or laptop. The page downloads the model once, and the browser computes the predictions locally. A camera filter that finds faces without uploading a single frame is a typical example.
+
+Why do this? Nothing needs to be installed, the inputs can stay on the device, and the page keeps working offline. The site also saves the cost of running prediction servers. [Web tutorial][ort-web]
+
+Compare it with ordinary [model serving](/en/wiki/model-serving/). There, the data travels to the model on a server. Here, the model travels to the data. The model is downloaded like any other file, so its size matters a great deal.
+
+The browser is a hard place to compute, though. JavaScript is slower than compiled code, pages cannot touch the GPU directly, and one main thread also runs the user interface. Over the years, browsers added three tools to work around this: WebAssembly for fast CPU code, WebGL for borrowing the graphics card, and WebGPU for general GPU computing. [§2.1, §4.3][tfjs]
+
+This article explains those tools, how download size and caching decide load time, and why half-precision numbers can quietly break a model. It ends with the hard limits: memory, threads and security rules.
+
+<h2 id="theory">How a browser computes</h2>
+
+This section walks through the compute options in the order they appeared, then the size and caching model, then numerics and security.
+
+### Why the browser is hard
+
+Smilkov and colleagues built TensorFlow.js, a library that runs models in JavaScript. In their 2019 paper they listed the obstacles. JavaScript usually runs slower than C++ for number crunching. Unlike Python, a browser cannot call native C++ libraries. For security reasons, a page has no direct access to the GPU. [§2.1][tfjs]
+
+Two more problems were practical. Browsers from different vendors implement the standards slightly differently. And JavaScript has a single main thread that also handles layout and events, so a long computation freezes the page. [§2.1][tfjs] TensorFlow.js therefore queues GPU work and lets the page wait for results without blocking. [§3.6][tfjs]
+
+### WebAssembly: fast code in a sandbox
+
+WebAssembly, or Wasm, is a compact, low-level code format. Compilers turn C, C++ or Rust into it, and the browser runs it at close to native speed. [Concepts][mdn-wasm]
+
+The specification calls it a virtual instruction set: a made-up machine language that real CPUs can translate quickly. It makes no assumptions about the web, so it also runs elsewhere. [§1.1, §1.1.2][wasm]
+
+Safety is built in. Code is checked before it runs and executes in a memory-safe sandbox. It has no access to files, the network or the screen except through functions the host page hands it. [§1.1.1, §1.1.3][wasm]
+
+Its memory is one flat, growable array of bytes, called linear memory. It grows in pages of 65,536 bytes, and any access outside its bounds stops the program with a trap. [§1.2.1, §2.3.15, §4.2.9][wasm]
+
+WebAssembly has only four basic number types: 32-bit and 64-bit integers, and 32-bit and 64-bit floating-point numbers. There is no 16-bit float type. [§1.2.1][wasm] This matters later, when we look at half precision.
+
+### SIMD: four multiplications at once
+
+SIMD stands for "single instruction, multiple data". One instruction works on a short vector of numbers at the same time. WebAssembly has one 128-bit vector type. It can hold four 32-bit floats, two 64-bit floats, or packed integers. A vector instruction applies the same operation to every slot, or lane. [§1.2.1, §2.3.2, §2.4.9][wasm]
+
+Neural networks are mostly dot products, so this is a natural fit. In 2019 WebAssembly had no SIMD yet. The TensorFlow.js authors expected it to speed up linear algebra by computing several products in one instruction. [§2.3, §4.3][tfjs]
+
+The TensorFlow.js WebAssembly backend later shipped three builds: plain, with SIMD, and with SIMD plus threads. At start-up it tests the browser and loads the best build available. [FAQ][tfjswasm]
+
+### WebGL: a graphics card in disguise
+
+Before general GPU access existed, TensorFlow.js borrowed WebGL. WebGL is the browser's 3D graphics interface, based on OpenGL ES, with no explicit support for general-purpose computing. [§4.1][tfjs]
+
+The trick was to treat every tensor as an image. A fragment shader is a small program that normally computes the colour of one pixel. TensorFlow.js runs one shader per output value, all in parallel, and stores the result in a texture. [§4.1][tfjs]
+
+The pay-off was large. On their test laptop, a 2014 MacBook Pro, one MobileNet v1 inference averaged 3426 ms in plain JavaScript over 100 runs. With WebGL on the built-in Intel Iris Pro graphics it took 49 ms, about 71 times faster. [Table 1, §3.9][tfjs] These are the authors' own 2019 measurements on that machine, not current or general figures.
+
+WebGL still left speed on the table. The authors observed a gap of 3 to 10 times in performance between WebGL and CUDA. They blamed WebGL's lack of work groups and shared memory. [§3.9][tfjs]
+
+### WebGPU: general GPU computing
+
+WebGPU is the newer standard. It exposes GPU rendering and computation to the web. It maps onto modern native GPU interfaces and is not related to WebGL. [Abstract, §1][webgpu]
+
+Its compute shaders run in workgroups that can share fast memory, which is exactly what WebGL lacked. The published article on [GPU computing](/en/wiki/gpu-computing/) shows a WebGPU matrix multiplication step by step.
+
+Security shapes the design. Every command is validated before it reaches the GPU, so a page can only touch its own data. [§2.1][webgpu] New buffers start out as zeros, so a page cannot read leftovers from other programs. [§2.1.3][webgpu] Shader reads and writes outside a buffer are clamped or discarded. [§2.1.4][webgpu]
+
+Capabilities vary by device, so WebGPU sorts them into features and limits. A feature is an optional ability that must be requested. One example is "shader-f16", which allows 16-bit floats inside shaders. [§3.6.1, §25.11][webgpu]
+
+A limit is a numeric cap. Every adapter supports at least the default limits; a page can ask for more if the device has it. [§3.6.2][webgpu] Two defaults matter for models. One buffer may hold at most 268,435,456 bytes (256 MiB). One storage binding, the slice of a buffer a compute shader sees, may be at most 134,217,728 bytes (128 MiB). [§3.6.2][webgpu]
+
+### Libraries choose a backend
+
+A backend is the piece of a library that does the actual arithmetic on one kind of hardware. TensorFlow.js has backends for WebGL, WebAssembly and plain JavaScript; the plain one is the slow fallback that runs anywhere. [§3, §3.4][tfjs] [Usage][tfjswasm]
+
+ONNX Runtime Web calls them execution providers. It offers WebGL, WebGPU or WebNN for the GPU and WebAssembly for the CPU. All ONNX operators run on WebAssembly; the GPU providers support only a subset. [Web tutorial][ort-web] A page passes a list of providers when it creates a session, for example WebGPU and WebAssembly. [Env flags][ort-env]
+
+How much do the choices matter? The TensorFlow.js WebAssembly README gives timings for MobileNet V2, a model with 3.48 million parameters, on a 2019 MacBook Pro in Chrome 79. Plain JavaScript took 893.5 ms, WebAssembly 98.4 ms, WebAssembly with SIMD 30.2 ms, and with SIMD and threads 10.3 ms. WebGL took 19.6 ms. [Benchmarks][tfjswasm] These are the project's own Chrome 79 benchmarks, averaged over 200 runs, not current figures.
+
+The same README draws a rule of thumb. For medium models, WebAssembly was several times slower than WebGL. For lite models, around 20 to 60 million multiply-adds, it was comparable, with better numerical stability and wider device support. [FAQ][tfjswasm]
+
+### Size, download and caching
+
+Every visitor downloads the weights. For a model with $P$ parameters stored at $b$ bits each, the download size is:
+
+$$S=P\cdot\frac{b}{8}$$
+
+In words: $S$ is the size in bytes, $P$ the number of parameters, and $b$ the bits per stored number. Halving the bits halves the download. Metadata and compression are ignored here.
+
+This is why [quantization](/en/wiki/quantization/) matters so much on the web. The TensorFlow.js converter can quantize weights to cut the model size by 4 times. It also splits weights into 4 MB files to suit the browser's automatic caching. [§5.1][tfjs]
+
+A rough model of the first visit adds the transfer time, one round trip for each wave of parallel requests, and a fixed start-up cost:
+
+$$T_{\text{first}}=\frac{S}{B}+\left\lceil\frac{n}{c}\right\rceil t_{\text{rtt}}+t_{\text{init}},\qquad n=\left\lceil\frac{S}{s}\right\rceil$$
+
+In words: $B$ is the bandwidth, $n$ the number of shards of size $s$, $c$ how many requests run at once, $t_{\text{rtt}}$ one round-trip time, and $t_{\text{init}}$ the time to compile the runtime and set up the model. This is our own simple model, not one from the sources.
+
+On a repeat visit the shards come from the cache, read at rate $R$:
+
+$$T_{\text{repeat}}=\frac{S}{R}+t_{\text{init}}$$
+
+In words: if the cache read rate $R$ is much faster than the network, a repeat visit costs little more than start-up. This formula is also ours. ONNX Runtime Web suggests caching models with the Cache API or the origin private file system for exactly this reason. [Large models][ort]
+
+### Half precision and silent errors
+
+Mobile GPUs often compute in 16-bit floating point, also called half precision. [§4.1.3][tfjs] A float16 number has a much smaller range and fewer digits than a float32 number. See [floating point](/en/wiki/floating-point/) and [mixed precision](/en/wiki/mixed-precision/) for the formats.
+
+TensorFlow.js met this in practice. On iOS, WebGL said openly that it used 16-bit floats. Mobile Chrome accepted 32-bit data whatever the precision underneath. So on Android devices a small constant $\epsilon=10^{-8}$, added inside a logarithm to avoid $\log 0$, silently rounded to zero. [§4.1.3][tfjs] The fix was to choose $\epsilon$ per device. [§4.1.3][tfjs]
+
+The program below reproduces this and two other float16 traps: sums that stop growing, and exponentials that overflow.
+
+### Threads and cross-origin isolation
+
+WebAssembly threads need memory shared between the page and its worker threads. In the browser that is a SharedArrayBuffer. At the start of 2018, browsers effectively switched off shared memory and high-resolution timers because of the Spectre security vulnerability. [SharedArrayBuffer][mdn]
+
+Shared memory came back with conditions. The page must be a secure context and cross-origin isolated. It becomes isolated by sending two HTTP headers: Cross-Origin-Opener-Policy set to same-origin, and Cross-Origin-Embedder-Policy set to require-corp or credentialless. [SharedArrayBuffer][mdn] [crossOriginIsolated][mdn-coi] The same rules apply to shared WebAssembly memory. [SharedArrayBuffer][mdn]
+
+Libraries follow these rules. ONNX Runtime Web turns on threads only when the browser supports WebAssembly threads and the page is cross-origin isolated. Its default is half the logical cores or 4, whichever is smaller. [Env flags][ort-env] Without isolation, the TensorFlow.js backend falls back to its SIMD-only build. [Cross-origin isolation][tfjswasm]
+
+<h2 id="implementation">A size, cache and precision calculator</h2>
+
+The program below uses only numpy and invented numbers; it does not run a browser. It computes download sizes and load times for three synthetic models, checks them against the limits quoted above, simulates float16 numerics, and prints the default thread rule.
+
+```python
+import math
+import numpy as np
+
+# All sizes, speeds and models below are invented for illustration.
+MB = 1e6
+SHARD = 4 * MB          # weight files split into 4 MB pieces
+BANDWIDTH = 2.5 * MB    # 20 Mbit/s network, bytes per second
+RTT = 0.05              # seconds per request round trip
+PARALLEL = 6            # requests in flight at once
+CACHE_READ = 500 * MB   # bytes per second from the browser cache
+INIT = 0.3              # seconds to compile the runtime and build the session
+
+print("1) Download size and load time (synthetic models, invented network)")
+print(f"{'model':<10}{'params':>8}{'dtype':>6}{'MB':>9}{'shards':>7}{'first s':>9}{'repeat s':>9}")
+for name, params in (("small", 3.5e6), ("medium", 25e6), ("large", 350e6)):
+    for dtype, bits in (("fp32", 32), ("fp16", 16), ("int8", 8)):
+        size = params * bits / 8
+        shards = math.ceil(size / SHARD)
+        first = size / BANDWIDTH + math.ceil(shards / PARALLEL) * RTT + INIT
+        repeat = size / CACHE_READ + INIT
+        print(f"{name:<10}{params / 1e6:>7.1f}M{dtype:>6}{size / MB:>9.1f}{shards:>7d}{first:>9.2f}{repeat:>9.2f}")
+
+print()
+print("2) Hard limits quoted in the sources")
+ARRAYBUFFER_CHROME = 0x7FE00000
+PROTOBUF = 2 * 1024**3
+WASM32 = 2**32
+STORAGE_BINDING = 134217728
+MAX_BUFFER = 268435456
+params = 1.1e9
+for dtype, bits in (("fp32", 32), ("fp16", 16), ("int8", 8)):
+    size = params * bits / 8
+    print(f"1.1B params {dtype}: {size / 1e9:.2f} GB  "
+          f"under 4 GiB wasm32: {size < WASM32}  "
+          f"single protobuf ok: {size < PROTOBUF}  "
+          f"one ArrayBuffer in Chrome: {size < ARRAYBUFFER_CHROME}")
+emb = 32000 * 2048 * 4
+print(f"fp32 embedding 32000x2048: {emb / 2**20:.1f} MiB; "
+      f"fits default maxBufferSize (256 MiB): {emb <= MAX_BUFFER}; "
+      f"fits default maxStorageBufferBindingSize (128 MiB): {emb <= STORAGE_BINDING}")
+
+print()
+print("3) float32 vs float16 numerics")
+eps = 1e-8
+print(f"eps=1e-8 stored as float16: {float(np.float16(eps))}")
+with np.errstate(divide="ignore"):
+    print(f"log(0 + eps): float32 {np.log(np.float32(0) + np.float32(eps)):.3f}, "
+          f"float16 {np.log(np.float16(0) + np.float16(eps))}")
+acc16 = np.float16(0)
+for _ in range(4096):
+    acc16 = np.float16(acc16 + np.float16(1))
+print(f"adding 1.0 4096 times: float16 total {float(acc16):.0f}, float32 total {float(np.float32(4096)):.0f}")
+logits = np.array([12.0, 3.0, -1.0])
+with np.errstate(over="ignore", invalid="ignore"):
+    e16 = np.exp(logits.astype(np.float16))
+    naive = e16 / e16.sum()
+    shifted = np.exp((logits - logits.max()).astype(np.float16))
+    stable = shifted / shifted.sum()
+print(f"float16 max = {float(np.finfo(np.float16).max):.0f}; exp(12) = {math.exp(12):.0f}")
+print("naive float16 softmax:", ", ".join(f"{float(v):.6f}" for v in naive))
+print("max-subtracted float16 softmax:", ", ".join(f"{float(v):.6f}" for v in stable))
+
+rng = np.random.default_rng(0)
+d_in, d_hidden, d_out, n = 256, 256, 10, 2000
+W1 = rng.normal(0, 1 / math.sqrt(d_in), (d_in, d_hidden))
+W2 = rng.normal(0, 1 / math.sqrt(d_hidden), (d_hidden, d_out))
+X = rng.normal(0, 1, (n, d_in))
+
+
+def mlp_ref(x):
+    return np.maximum(x @ W1, 0) @ W2
+
+
+def matmul_fp16_accumulate(a, w):
+    a16, w16 = a.astype(np.float16), w.astype(np.float16)
+    acc = np.zeros((a.shape[0], w.shape[1]), dtype=np.float16)
+    for k in range(a.shape[1]):
+        acc = (acc + a16[:, k:k + 1] * w16[k:k + 1, :]).astype(np.float16)
+    return acc.astype(np.float64)
+
+
+def matmul_fp16_storage(a, w):
+    a16 = a.astype(np.float16).astype(np.float32)
+    w16 = w.astype(np.float16).astype(np.float32)
+    return (a16 @ w16).astype(np.float64)
+
+
+ref = mlp_ref(X)
+for label, mm in (("fp16 storage, fp32 accumulate", matmul_fp16_storage),
+                  ("fp16 storage, fp16 accumulate", matmul_fp16_accumulate)):
+    out = mm(np.maximum(mm(X, W1), 0), W2)
+    rel = np.linalg.norm(out - ref) / np.linalg.norm(ref)
+    agree = np.mean(out.argmax(1) == ref.argmax(1))
+    print(f"{label}: relative logit error {100 * rel:.3f}%, top-1 agreement {100 * agree:.2f}%")
+
+print()
+print("4) WebAssembly thread count rule (ONNX Runtime Web default)")
+for cores in (2, 4, 8, 16):
+    for isolated in (False, True):
+        threads = min(cores // 2, 4) if isolated else 1
+        print(f"hardwareConcurrency={cores:>2} crossOriginIsolated={str(isolated):<5} -> threads {threads}")
+```
+
+<strong>Download and cache.</strong> On the invented 20 Mbit/s network, the first visit scales with the bytes. For the 25-million-parameter model it takes 40.55 s in float32 but 10.40 s in int8. Repeat visits stay under a second for that model in every format, and even the 1.4 GB float32 model reloads from the cache in 3.10 s. Once a visitor returns, the cache matters more than the format.
+
+<strong>Hard limits.</strong> The 1.1-billion-parameter model in float16 (2.20 GB) fits under the 4 GB ceiling that ONNX Runtime Web documents for its 32-bit WebAssembly memory. It still breaks the 2 GB protobuf limit and Chrome's ArrayBuffer cap; only int8 clears all three. The 250.0 MiB embedding table fits one default WebGPU buffer but not one default storage binding, so it must be split or a higher limit requested.
+
+<strong>Float16 traps.</strong> These lines are numpy rounding on a CPU, not the behaviour of any particular GPU or browser. They show three kinds of failure. The constant $10^{-8}$ rounds to 0, so the logarithm becomes $-\infty$. A running sum stalls at 2048, where the gap between neighbouring float16 numbers reaches 2. And $e^{12}$ overflows the float16 maximum of 65504, so the naive softmax returns nan; subtracting the largest logit first fixes it.
+
+<strong>A whole network.</strong> The random two-layer network, also simulated in numpy, loses little when only storage is float16: the relative logit error is 0.043%. Summing in float16 as well raises the error about sevenfold, to 0.294%. Small averages like these can hide the single-value failures above.
+
+<strong>Threads.</strong> Without cross-origin isolation the rule always gives 1 thread. With it, the count grows with the cores up to the cap of 4.
+
+These are toy numbers. A real page also downloads the runtime itself, and real networks, caches and GPUs vary widely.
+
+<h2 id="limitations">What limits in-browser inference</h2>
+
+This section lists the main limits: download size, memory ceilings, device differences, the main thread, and what "private" does and does not mean.
+
+<strong>Download size comes first.</strong> Every new visitor pays for the weights. ONNX Runtime's own guidance is to run on the server when the model is too large for client hardware, or when the model should not be downloaded at all. [Web tutorial][ort-web] Downloading also hands the weights to anyone who opens the page.
+
+<strong>Memory has hard ceilings.</strong> ONNX Runtime Web's documentation (Wayback Machine snapshot of 19 July 2026) says it cannot run models over 4 GB. The reason it gives is that its WebAssembly memory is limited by 32-bit addressing. It names WASM64 as one possible future route. Protobuf files stop at 2 GB, so larger models need external data files. Chrome caps one ArrayBuffer at 0x7fe00000 bytes, about 2 GB. [Large models][ort] The WebAssembly core specification draft of 26 August 2026 defines 64-bit (i64) addresses as well as 32-bit ones. So the 4 GB ceiling describes this runtime as documented, not the WebAssembly standard itself. [§2.3.11][wasm]
+
+<strong>GPU memory is shared and can run out.</strong> WebGPU allocations can fail when the GPU's memory heaps are full, and a browser may cap the memory one page uses. A watchdog may stop work that freezes the GPU for more than a few seconds. [§2.1.9, §2.1.11][webgpu] WebGL memory is not garbage-collected at all; TensorFlow.js asks users to free tensors by hand or inside a scope. [§3.7][tfjs]
+
+<strong>Devices differ.</strong> Precision, features and limits vary across GPUs and browsers. Float16 in WebGPU shaders needs the optional "shader-f16" feature. [§25.11][webgpu] The GPU providers in ONNX Runtime Web support only some operators, so part of a model may fall back to the CPU. [Web tutorial][ort-web] Moving tensors between CPU and GPU costs time; IO binding keeps them on the GPU. [WebGPU EP][ort-ep]
+
+<strong>The main thread must stay free.</strong> A long synchronous computation freezes the page. ONNX Runtime Web can move the work to a separate worker with its proxy option, but the proxy does not work with the WebGPU provider. [Env flags][ort-env] Threads need cross-origin isolation, and then every script loaded from another origin must opt in with CORS or CORP headers. [Cross-origin isolation][tfjswasm]
+
+<strong>Private is not automatic.</strong> Local inference means the inputs need not leave the device. [§2.2][tfjs] Whether they actually stay depends on the rest of the page's code. GPU capabilities can also help fingerprint a device, so WebGPU allows at most 32 distinguishable configurations. [§2.2][webgpu] Pages can also misuse a visitor's GPU, for example for hidden crypto-mining; browsers may throttle background tabs. [§2.1.13][webgpu]
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover privacy, a load-time calculation, a memory-limit counterexample, a backend choice and the thread rule.
+
+1. In what sense does in-browser inference protect privacy, and what does it not guarantee?
+   <strong>Answer:</strong> Inputs such as camera frames can be processed on the device instead of being sent to a server (Smilkov et al. §2.2; ONNX Runtime web tutorial). It does not guarantee that the page sends nothing; that depends on the application's code. GPU capabilities can also act as a fingerprint, which is why WebGPU caps distinguishable configurations at 32 (§2.2).
+2. A 25-million-parameter model is stored in float16 and split into 4 MB shards. The network gives 2.5 MB/s, 6 requests run in parallel, one round trip takes 0.05 s, start-up takes 0.3 s and the cache reads 500 MB/s. Find the first-visit and repeat-visit load times.
+   <strong>Answer:</strong> $S=25\times10^6\times2=50$ MB. $n=\lceil50/4\rceil=13$ shards, so $\lceil13/6\rceil=3$ waves. $T_{\text{first}}=50/2.5+3\times0.05+0.3=20+0.15+0.3=20.45$ s. $T_{\text{repeat}}=50/500+0.3=0.40$ s. Both match the program.
+3. A 1.1-billion-parameter model in float16 is 2.2 GB, below the 4 GB limit that ONNX Runtime Web documents. Why can it still fail to load in a straightforward way?
+   <strong>Answer:</strong> 2.2 GB is above the 2 GB protobuf limit, so it must be exported with external data. It is also above Chrome's ArrayBuffer cap of about 2 GB, so reading the file with one response.arrayBuffer() call may fail. ONNX Runtime Web works around the cap with WebAssembly.Memory, but that memory cannot be transferred, so the proxy worker cannot be used (ONNX Runtime large-models page). In int8 the model is 1.1 GB and clears all three limits.
+4. A lite face detector, about 20 million multiply-adds, must run on phones, and the host cannot send the cross-origin isolation headers. Which backend would you pick?
+   <strong>Answer:</strong> WebAssembly with SIMD. For lite models the TensorFlow.js README found WebAssembly comparable to WebGL, with better numerical stability and wider device support. Without isolation, threads are off, but the SIMD build still loads. For a medium-sized model, request a GPU provider (WebGPU or WebGL) and keep WebAssembly in the list as well.
+5. A cross-origin-isolated page runs on a laptop with 12 logical cores. How many threads does ONNX Runtime Web use by default? And without isolation?
+   <strong>Answer:</strong> $\min(12/2,\,4)=4$ threads. Without isolation, multi-threading is off, so 1 thread (ONNX Runtime env-flags page).
+
+<h2 id="research">History and further reading</h2>
+
+This section places the main steps in time and points to related articles.
+
+Early JavaScript libraries could train small networks but had no hardware acceleration. TensorFlow.js launched publicly in March 2018 and repurposed WebGL for numerical computing. Its 2019 paper described the design and named WebAssembly and WebGPU as promising future backends. [§2.3, §4.3, §6][tfjs]
+
+WebAssembly gained SIMD and threads after that paper. The TensorFlow.js README's benchmarks, run in Chrome 79, already include SIMD and SIMD-plus-threads builds. [Benchmarks, FAQ][tfjswasm] Threads came with a security price: since shared memory was switched off in early 2018 after Spectre, it requires cross-origin isolation. [SharedArrayBuffer][mdn]
+
+WebGPU was only an experiment in Safari's preview browser in 2019. [§2.3][tfjs] The version cited here is a W3C Candidate Recommendation Draft dated 20 August 2026, not a final Recommendation. [Status][webgpu] By mid-2026, ONNX Runtime Web's documentation listed a WebGPU provider alongside WebAssembly, WebGL and WebNN. [Web tutorial][ort-web]
+
+Next steps: [quantization](/en/wiki/quantization/) and [post-training quantization](/en/wiki/post-training-quantization/) shrink the download. [GPU computing](/en/wiki/gpu-computing/) shows how a WebGPU kernel is written. [Model serving](/en/wiki/model-serving/) and [inference latency](/en/wiki/inference-latency/) cover the server-side alternative. [Model compilation](/en/wiki/model-compilation/) explains how graphs are lowered to kernels. For neighbouring topics, see [ONNX](/en/wiki/onnx/), [mobile inference](/en/wiki/mobile-inference/) and [edge AI](/en/wiki/edge-ai/). A later article will cover `federated-learning`.
+
+[tfjs]: https://arxiv.org/pdf/1901.05350v2
+[webgpu]: https://www.w3.org/TR/2026/CRD-webgpu-20260820/
+[wasm]: https://www.w3.org/TR/2026/CRD-wasm-core-2-20260826/
+[tfjswasm]: https://github.com/tensorflow/tfjs/blob/tfjs-v4.22.0/tfjs-backend-wasm/README.md
+[mdn]: https://github.com/mdn/content/blob/c4ced66f871dd67ff683526ecc38e9eb7ebb5c9a/files/en-us/web/javascript/reference/global_objects/sharedarraybuffer/index.md
+[ort]: https://web.archive.org/web/20260719033802/https://onnxruntime.ai/docs/tutorials/web/large-models.html
+[ort-web]: https://web.archive.org/web/20260808095747/https://onnxruntime.ai/docs/tutorials/web/
+[ort-env]: https://web.archive.org/web/20260712155737/https://onnxruntime.ai/docs/tutorials/web/env-flags-and-session-options.html
+[ort-ep]: https://web.archive.org/web/20260731181419/https://onnxruntime.ai/docs/tutorials/web/ep-webgpu.html
+[mdn-coi]: https://github.com/mdn/content/blob/c4ced66f871dd67ff683526ecc38e9eb7ebb5c9a/files/en-us/web/api/window/crossoriginisolated/index.md
+[mdn-wasm]: https://github.com/mdn/content/blob/c4ced66f871dd67ff683526ecc38e9eb7ebb5c9a/files/en-us/webassembly/guides/concepts/index.md

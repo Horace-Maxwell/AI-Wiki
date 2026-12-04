@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ml-containers": ["git-reproducibility", "model-serving"],
+  "browser-inference": ["model-serving", "floating-point"],
   "mobile-inference": ["inference-latency", "efficient-architectures"],
   "edge-ai": ["inference-latency", "convolution"],
   "onnx": ["computational-graphs", "tensors"],
@@ -920,6 +922,20 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ml-containers", "data-versioning"],
+  ["ml-containers", "experiment-tracking"],
+  ["ml-containers", "training-pipelines"],
+  ["ml-containers", "batch-inference"],
+  ["ml-containers", "model-registry"],
+  ["ml-containers", "reproducibility"],
+  ["ml-containers", "ml-ci-cd"],
+  ["browser-inference", "quantization"],
+  ["browser-inference", "post-training-quantization"],
+  ["browser-inference", "gpu-computing"],
+  ["browser-inference", "model-compilation"],
+  ["browser-inference", "mixed-precision"],
+  ["browser-inference", "inference-latency"],
+  ["browser-inference", "edge-ai"],
   ["mobile-inference", "mobilenet"],
   ["mobile-inference", "efficient-architectures"],
   ["mobile-inference", "quantization"],

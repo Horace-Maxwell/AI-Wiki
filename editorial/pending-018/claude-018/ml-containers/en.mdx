@@ -1,0 +1,318 @@
+---
+{"topic": "ml-containers", "locale": "en", "title": "ML containers: packaging a model with its environment", "description": "A container image packs a model's code, libraries and system files into layers that run the same way on any compatible machine. Learn what an OCI image is (manifest, config, layers, digests, DiffID and ChainID), how build caching and pinning decide speed and reproducibility, how GPUs reach a container, whether weights belong in the image, what drives cold starts, and basic hardening.", "kind": "engineering", "level": "intermediate", "sources": ["boettiger-docker-2015-scoped-018", "oci-image-spec-v110-scoped-018", "docker-build-docs-e22ec2b-scoped-018", "nvidia-container-toolkit-docs-2026-scoped-018"], "version": 1, "review": "written"}
+---
+<h2 id="intuition">Ship the whole kitchen, not just the recipe</h2>
+
+A container image packs a model together with everything it needs to run: the code, the Python packages, the system libraries and a small operating-system file tree. Any machine with a compatible kernel (the core of the operating system) and a container runtime can start it and get the same environment. It is the usual answer to "it works on my machine".
+
+Why does this matter for machine learning? A model depends on many moving parts. A new version of a numerical library can change results, and a missing system library can stop the code from running at all. Boettiger calls these problems "dependency hell" and "code rot". [Challenges][boettiger]
+
+Here is a concrete case. A team trains a model with one version of PyTorch and serves it a month later. If the server installs whatever version is newest that day, the two environments differ. If both run the same image, identified by its digest (a fingerprint computed from its contents), they do not.
+
+An image is built in layers, like a stack of transparent sheets. Each sheet adds or removes some files. Unchanged sheets are reused between builds and between machines, which is what makes images fast to rebuild and ship. [cache][docker-cache] [Versioning][boettiger]
+
+This article explains what an image is made of, how caching and pinning work, how a container reaches a GPU, and whether model weights belong inside the image. It ends with cold starts and basic security.
+
+<h2 id="theory">Images, layers and digests</h2>
+
+This section starts with the problem containers solve, then opens up an image, then covers building, pinning, GPUs, weights and security.
+
+### Why environments break
+
+Boettiger surveyed why research code fails to run for other people. He names four technical barriers. The first is "dependency hell": rebuilding the original environment is hard. One cited study found that fewer than half of the software packages examined could even be built or installed. [Challenges][boettiger]
+
+The second is imprecise documentation: small gaps in install instructions stop newcomers. The third is code rot: dependencies receive updates that fix bugs or remove features, and any of these can change the results. The fourth is the effort of adopting new tools at all. [Challenges][boettiger]
+
+Before containers, two approaches dominated: workflow systems and virtual machines. A virtual machine image captures a whole operating system. Critics call it a black box: easy to run, but hard to inspect, change or combine with other work. [Current approaches][boettiger]
+
+The alternative Boettiger highlights is to script the environment instead of describing it, from the operating system up. This is the "DevOps" idea, and a Dockerfile is such a script. [DevOps][boettiger]
+
+### Containers are not virtual machines
+
+A container is a running instance of an image. Unlike a virtual machine, it shares the Linux kernel of the host computer. That makes containers much lighter: Boettiger notes that a desktop that runs a few virtual machines can run hundreds of containers. [Docker §1][boettiger]
+
+The price is that the image does not contain everything. The kernel comes from the host. As we will see, so does the GPU driver. Boettiger lists reliance on the host kernel as a limit that still needs study. [Limitations][boettiger]
+
+### What an image is made of
+
+The Open Container Initiative (OCI) publishes an image format meant to let different tools work together; this article follows version 1.1.0. An OCI image consists of a manifest, a configuration and a set of filesystem layers, plus an optional index. [spec.md][oci]
+
+The manifest is a short JSON document. It points to one configuration and to an ordered list of layers, with the base layer first. Applying the layers in order to an empty directory produces the final filesystem. [manifest.md][oci] An index can list several manifests, for example one per processor architecture. [image-index.md][oci]
+
+Every pointer is a descriptor: a media type, a size in bytes, and a digest. A digest is a fingerprint of the content, computed with a cryptographic hash such as SHA-256. If even one byte changes, the digest changes. [descriptor.md][oci]
+
+This makes the image content-addressable: content is named by its digest, not by a file name. A client can check what it downloaded by recomputing the digest, and content with the wrong size should not be trusted. [descriptor.md][oci] The article on [data versioning](/en/wiki/data-versioning/) uses the same idea for datasets.
+
+### Layers are changesets
+
+A layer is a tar archive of changes to a filesystem: files added, modified or removed. A removal is recorded as an empty "whiteout" file whose name starts with `.wh.`. Layers can also be stored compressed, with gzip or zstd. [layer.md][oci]
+
+The configuration records each layer's DiffID, the digest of its uncompressed archive. It also holds run-time defaults such as the user, environment variables and the start command. [config.md][oci]
+
+A single layer only makes sense on top of the layers below it. So OCI defines a ChainID for a whole stack:
+
+$$\operatorname{ChainID}(L_0)=\operatorname{DiffID}(L_0),\qquad \operatorname{ChainID}(L_{0..n})=H\!\left(\operatorname{ChainID}(L_{0..n-1})\oplus\operatorname{DiffID}(L_n)\right)$$
+
+In words: $L_{0..n}$ means layers 0 to $n$ applied in order, $H$ is the hash written as a digest string, and $\oplus$ joins two digest strings with a space. The same top layer on a different stack therefore gets a different ChainID. [config.md][oci]
+
+The image ID is the SHA-256 of the configuration. Because the configuration lists every layer's DiffID, the ID changes whenever any layer changes. [config.md][oci]
+
+### Building with a cache
+
+A Dockerfile lists build steps: start FROM a base image, RUN commands, COPY files in. Each instruction becomes a layer. [cache][docker-cache]
+
+When you rebuild, Docker reuses cached layers as long as nothing has changed. Once a layer changes, that layer and every layer after it are rebuilt, even if they would come out the same. [cache][docker-cache]
+
+The rules for "changed" differ by instruction. For COPY and ADD, Docker computes a checksum from the copied files' metadata, ignoring modification times. For a RUN instruction, it compares only the command text. [Invalidation][docker]
+
+That last rule has a consequence. A step such as `RUN pip install torch` is not re-run just because a newer version came out; the old cached layer is reused. A build without the cache, however, gets the latest available versions, which may differ. [Invalidation][docker] [Rebuild your images often][docker-bp]
+
+The practical advice follows: order instructions from least to most frequently changed. [Invalidation][docker] For a model, that means system packages first, then the requirements file and the package install, and the source code last.
+
+### Pinning for reproducibility
+
+A tag such as `alpine:3.21` is a movable label. Today it may point to version 3.21.1 and in three months to 3.21.4. Pinning the base image to a digest guarantees the same image every time. The trade-off is that you no longer receive security fixes automatically. [Pin base image versions][docker-bp]
+
+The same goes for packages. Boettiger warns that builds of the same Dockerfile are not bitwise identical: a later build installs newer versions unless the package manager is told otherwise. [Docker §2][boettiger] Writing exact versions into the requirements file closes most of that gap.
+
+Even pinned builds can differ in their bytes. Files created during a build carry timestamps. Docker lets you fix these through the `SOURCE_DATE_EPOCH` build argument for reproducible builds. [Invalidation][docker] The OCI specification asks that layers be packed reproducibly so that DiffIDs stay stable. [config.md][oci]
+
+For a bit-for-bit record, Boettiger's advice is to archive the built image itself. Rebuilding the Dockerfile later and comparing it with the archive shows whether code rot has changed anything. [Docker §3, Best practices][boettiger]
+
+### Shipping only what changed
+
+Images move between machines through a registry, a server that stores layers by digest. A machine pulls only the layers it does not already hold. Boettiger compares this to git: only differences are sent. [Versioning][boettiger]
+
+We can write the bytes a machine must download as:
+
+$$\Delta=\sum_{i:\,d_i\notin\mathcal{C}}s_i$$
+
+In words: add up the sizes $s_i$ of the layers whose digest $d_i$ is not in the machine's local store $\mathcal{C}$. This formula is our summary of the sources' description. A good layer order keeps $\Delta$ small for everyday code changes.
+
+### GPUs inside containers
+
+A container does not see the host's GPU by default. NVIDIA's Container Toolkit bridges the gap; this article follows its documentation as archived in August 2026. One prerequisite is that the NVIDIA driver is installed on the host, not in the image. [Install][nvidia-install]
+
+The mechanism is a hook. The NVIDIA runtime is a thin wrapper around the standard runtime, runC. It adds a "prestart hook" to the container's specification. Just before the container starts, the hook calls a command-line tool that injects the chosen GPU devices into the container. [Architecture][nvidia]
+
+Two environment variables control what gets in. `NVIDIA_VISIBLE_DEVICES` selects the GPUs by index or ID, or `all`. `NVIDIA_DRIVER_CAPABILITIES` selects which driver libraries are mounted; by default, those for compute and utilities. [Specialized configurations][nvidia-docker]
+
+A third variable guards against mismatches. Official CUDA images set `NVIDIA_REQUIRE_CUDA`, for example `cuda>=11.0`. If the host driver is too old for that CUDA version, the container does not start. [Specialized configurations][nvidia-docker] So a GPU image is only portable across hosts whose drivers are new enough.
+
+### Weights inside or outside the image
+
+Model weights are often larger than everything else in the image. Boettiger notes that an image can include data files, which simplifies distribution. [Docker §1][boettiger] Whether it should is a design choice; none of the sources read prescribes an answer.
+
+Baking weights in gives one immutable artifact: code and weights share a digest and cannot drift apart. Keeping them outside, for example in object storage or a [model registry](/en/wiki/model-registry/), keeps the image small and lets weights change without a rebuild.
+
+The choice shows up in the cold start, the time a new replica needs before it can answer requests. (See [model serving](/en/wiki/model-serving/) for why cold starts hurt.) A simple model:
+
+$$T_{\text{cold}}=\frac{\Delta}{B_{\text{pull}}}+\frac{\Delta}{R_{\text{unpack}}}+t_{\text{start}}+\frac{W_{\text{out}}}{B_{\text{obj}}}+\frac{W}{R_{\text{load}}}$$
+
+In words: download the missing layers $\Delta$ at bandwidth $B_{\text{pull}}$, unpack them at rate $R_{\text{unpack}}$, start the process in $t_{\text{start}}$, fetch any weights kept outside the image ($W_{\text{out}}$) from storage at $B_{\text{obj}}$, and load all weights $W$ into memory at $R_{\text{load}}$. This is our own model, with invented constants in the example.
+
+### Security basics
+
+Docker's guidance starts with the base image. Pick a small one from a trusted source: it downloads faster and brings fewer vulnerabilities with its dependencies. [Choose the right base image][docker-bp]
+
+Use separate images for building and for production, so that compilers and debugging tools stay out of production. A small image with few dependencies lowers the attack surface. [Choose the right base image][docker-bp] Multi-stage builds split one Dockerfile into stages, so that the final image keeps only the files needed to run. [Multi-stage builds][docker-bp]
+
+If a service can run without privileges, switch to a non-root user with the USER instruction, ideally with an explicit user ID. [USER][docker-bp] Finally, images are frozen snapshots, so rebuild them regularly to pick up security fixes. [Rebuild your images often][docker-bp]
+
+<h2 id="implementation">A toy layer store</h2>
+
+The program below simulates a layer store in plain Python, with no Docker involved. Layers are named by SHA-256 digests and ChainIDs are computed as in the OCI specification. All sizes, package versions and speeds are invented.
+
+The Dockerfile has six steps. They are a 130 MB base, a 40 MB system package, the requirements file, a 2200 MB package install, 1400 MB of weights and 2 MB of source code. The "good" order copies the source last; the "bad" order copies it before the requirements. The toy simplifies Docker in two ways. First, it keys a COPY layer on the copied files' content; Docker's documentation says the real cache check uses a checksum of file metadata, ignoring modification times. Second, it assumes that a re-run RUN step writes new file times, so its layer gets a new digest. Docker's documentation does not say this directly; we base it on its note that `SOURCE_DATE_EPOCH` sets the timestamps of files created during a build.
+
+```python
+import hashlib
+
+# A toy content-addressed layer store. Sizes, versions and speeds are invented.
+MB = 1e6
+
+
+def digest(data):
+    return "sha256:" + hashlib.sha256(data.encode()).hexdigest()
+
+
+def chain_ids(diff_ids):
+    out = [diff_ids[0]]
+    for d in diff_ids[1:]:
+        out.append(digest(out[-1] + " " + d))
+    return out
+
+
+TAGS = {"python:3.12-slim": "base-build-1"}
+INDEX = {"numpy": ["1.26.4", "2.1.0"], "torch": ["2.3.1", "2.4.0"]}
+
+
+def resolve(req, month):
+    name, _, pin = req.partition("==")
+    return f"{name}=={pin or INDEX[name][month]}"
+
+
+BUILDS = [0]
+
+
+def build(steps, files, month, cache, base_ref="python:3.12-slim", epoch=None):
+    BUILDS[0] += 1
+    stamp = BUILDS[0] if epoch is None else epoch
+    layers, parent, hit_chain = [], "", True
+    base = TAGS.get(base_ref, base_ref)
+    for instr, size in steps:
+        if instr.startswith("FROM"):
+            content = base
+        elif instr.startswith("COPY"):
+            src = instr.split()[1]
+            content = instr + "|" + digest(files[src])
+        elif "pip install" in instr:
+            reqs = [resolve(r, month) for r in files["requirements.txt"].split()]
+            content = instr + "|" + ",".join(reqs)
+        else:
+            content = instr
+        key = digest(parent + "|" + (content if instr.startswith(("FROM", "COPY")) else instr))
+        hit = hit_chain and key in cache
+        if hit:
+            diff = cache[key]
+        else:
+            hit_chain = False
+            if instr.startswith("RUN"):
+                content += f"|file-times-{stamp}"
+            diff = digest(content)
+            cache[key] = diff
+        layers.append((instr, size, diff, hit, content))
+        parent = key
+    return layers
+
+
+def report(title, layers, have):
+    rebuilt = [l for l in layers if not l[3]]
+    pull = sum(l[1] for l in layers if l[2] not in have)
+    total = sum(l[1] for l in layers)
+    top = chain_ids([l[2] for l in layers])[-1]
+    print(f"{title}: rebuilt {len(rebuilt)}/{len(layers)} layers, "
+          f"image {total / MB:.0f} MB, new bytes to pull {pull / MB:.0f} MB, top ChainID {top[7:19]}")
+    return {l[2] for l in layers}
+
+
+good = [("FROM python:3.12-slim", 130 * MB),
+        ("RUN apt-get install libgomp1", 40 * MB),
+        ("COPY requirements.txt /app/", 0.001 * MB),
+        ("RUN pip install -r requirements.txt", 2200 * MB),
+        ("COPY weights.bin /app/", 1400 * MB),
+        ("COPY src /app/src", 2 * MB)]
+bad = [good[0], good[1], ("COPY src /app/src", 2 * MB), good[2], good[3], good[4]]
+files = {"requirements.txt": "numpy==1.26.4 torch==2.3.1", "src": "v1", "weights.bin": "w-2026-08"}
+
+print("1) Layer reuse across builds (sizes uncompressed, invented)")
+for name, steps in (("good order", good), ("bad order", bad)):
+    cache = {}
+    have = report(f"{name}, first build", build(steps, files, 0, cache), set())
+    f2 = dict(files, src="v2")
+    have = report(f"{name}, code change", build(steps, f2, 0, cache), have)
+    f3 = dict(f2, **{"requirements.txt": "numpy==1.26.4 torch==2.4.0"})
+    report(f"{name}, one requirements line", build(steps, f3, 0, cache), have)
+
+print()
+print("2) Pinning: the same Dockerfile rebuilt a month later with an empty cache")
+for label, reqs in (("pinned", "numpy==1.26.4 torch==2.3.1"), ("unpinned", "numpy torch")):
+    f = dict(files, **{"requirements.txt": reqs})
+    for times in ("build-time file times", "fixed file times"):
+        epoch = None if times.startswith("build") else 0
+        a = build(good, f, 0, {}, epoch=epoch)
+        b = build(good, f, 1, {}, epoch=epoch)
+        same = sum(x[2] == y[2] for x, y in zip(a, b))
+        pkgs_a = a[3][4].split("|")[1]
+        pkgs_b = b[3][4].split("|")[1]
+        print(f"{label:<9} {times:<22} identical layers {same}/{len(a)}; "
+              f"packages {pkgs_a} -> {pkgs_b}")
+cache = {}
+build(good, files, 0, cache)
+TAGS["python:3.12-slim"] = "base-build-2"
+moved = build(good, files, 0, cache, base_ref="python:3.12-slim")
+pinned = build(good, files, 0, cache, base_ref="base-build-1")
+print(f"base tag now points to a new image: rebuilt {sum(not l[3] for l in moved)}/{len(moved)} layers; "
+      f"base pinned by digest: rebuilt {sum(not l[3] for l in pinned)}/{len(pinned)}")
+TAGS["python:3.12-slim"] = "base-build-1"
+
+print()
+print("3) Weights inside vs outside the image, and cold-start time (invented speeds)")
+PULL, UNPACK, START, OBJ, LOAD = 100 * MB, 200 * MB, 1.5, 150 * MB, 1000 * MB
+code_layers = 130 + 40 + 0.001 + 2200 + 2
+weights = 1400
+for label, image, fetch in (("weights baked in", code_layers + weights, 0),
+                            ("weights outside", code_layers, weights)):
+    pull_s = image * MB / PULL
+    unpack_s = image * MB / UNPACK
+    fetch_s = fetch * MB / OBJ
+    load_s = weights * MB / LOAD
+    total = pull_s + unpack_s + START + fetch_s + load_s
+    print(f"{label:<17} image {image:7.0f} MB | pull {pull_s:5.1f} s unpack {unpack_s:5.1f} s "
+          f"start {START:.1f} s fetch {fetch_s:5.1f} s load {load_s:4.1f} s | cold start {total:5.1f} s")
+warm_new_code = 2 * MB / PULL + 2 * MB / UNPACK + START + weights * MB / LOAD
+print(f"node already holding the old image, new code layer only: {warm_new_code:.2f} s")
+new_weights_baked = weights * MB / PULL + weights * MB / UNPACK + START + weights * MB / LOAD
+new_weights_outside = START + weights * MB / OBJ + weights * MB / LOAD
+print(f"new weights, node holds old image: baked {new_weights_baked:.1f} s, outside {new_weights_outside:.1f} s")
+```
+
+<strong>Layer order.</strong> A code change costs 2 MB to pull in the good order but 2202 MB in the bad order. In the bad order the package install comes after the source, so it runs again. A changed requirements line costs 2200 MB in both orders.
+
+<strong>Pinning.</strong> Pinned versions alone do not give identical layers: the two RUN layers differ until file times are fixed. Without pins, even fixed times leave the package layer different, because the index now serves newer numpy and torch. A moved base tag rebuilds every layer; a base pinned by digest rebuilds none.
+
+<strong>Cold start.</strong> On a fresh machine, keeping the 1400 MB of weights outside the image cuts the cold start from 59.5 s to 47.8 s. With these invented speeds, pulling plus unpacking costs more per byte than a direct fetch from storage. On a machine that already holds the old image, a code update starts in 2.93 s, and a weight update costs 23.9 s baked in against 12.2 s outside. Baking in still gives one artifact whose digest covers code and weights together; the toy only prices the bytes.
+
+These numbers come from invented constants. Real registries compress layers, real downloads overlap with unpacking, and real start-up depends on the framework.
+
+<h2 id="limitations">What containers do not solve</h2>
+
+This section lists the main limits: the host still matters, rebuilds drift, images grow large, and a container is not a full security boundary.
+
+<strong>The host still matters.</strong> The kernel and the GPU driver come from the host. Boettiger points out that reliance on the host kernel may limit reproducibility. [Limitations][boettiger] A CUDA image refuses to start on a driver that is too old. [Specialized configurations][nvidia-docker]
+
+<strong>Rebuilding is not reproducing.</strong> A Dockerfile records the steps, not the results. Unpinned packages and moving tags drift over time. [Docker §2][boettiger] [Pin base image versions][docker-bp] Build timestamps also change the bytes unless they are fixed. [Invalidation][docker] The archived image, not the Dockerfile, is the exact record. [Best practices][boettiger]
+
+<strong>Pinning has a cost.</strong> A base pinned by digest no longer receives security patches on its own. Someone must update the pin on purpose. [Pin base image versions][docker-bp]
+
+<strong>Images get large.</strong> In the toy, the framework install and the weights make up 3600 of the 3772 MB, and every fresh machine must pull them. A careless layer order multiplies the bytes moved on every change, as the example shows.
+
+<strong>Isolation is partial.</strong> Containers share the host kernel, which is why they are light. [Docker §1][boettiger] Boettiger listed security as an open question in 2014. [Limitations][boettiger] Docker's advice on small images reduces the attack surface. [Choose the right base image][docker-bp] It does not change the fact that every container on a host shares one kernel.
+
+<strong>Containers do not version data or experiments.</strong> An image fixes the software. The training data, configuration and results need their own records; see [data versioning](/en/wiki/data-versioning/), [experiment tracking](/en/wiki/experiment-tracking/) and [Git and reproducibility](/en/wiki/git-reproducibility/).
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover layer caching, a cold-start calculation, the limits of pinning, a design choice about weights, and why ChainIDs exist.
+
+1. In the good-order Dockerfile, why does editing the source code not rebuild the package-install layer?
+   <strong>Answer:</strong> Docker rebuilds a changed layer and everything after it. The source is copied last, so only that layer changes. The install layer comes earlier; its parent layers and its command text are unchanged, so the cache still matches (Docker build cache pages).
+2. Using the toy speeds (pull 100 MB/s, unpack 200 MB/s, start 1.5 s, object storage 150 MB/s, load 1000 MB/s), compute the cold start when the 1400 MB of weights stay outside a 2372 MB image.
+   <strong>Answer:</strong> $2372/100=23.72$ s to pull, $2372/200=11.86$ s to unpack, 1.5 s to start, $1400/150=9.33$ s to fetch and $1400/1000=1.4$ s to load. The total is 47.81 s, printed as 47.8 s.
+3. You pin the base image by digest and every Python package by exact version. Is the image now bitwise reproducible? Does it also fix the GPU stack?
+   <strong>Answer:</strong> Not necessarily. RUN steps can write build-time timestamps, so layer digests differ unless times are fixed (Docker's `SOURCE_DATE_EPOCH`; OCI asks for reproducible packing). System packages installed without versions can also drift. Boettiger's remedy is to archive the built image. The GPU stack is not fixed either. The kernel and the NVIDIA driver come from the host, and a CUDA image will not start on a driver that is too old.
+4. Your code changes every day, the weights change every week, and new replicas must start quickly on fresh machines. Should the weights live inside the image?
+   <strong>Answer:</strong> In the toy, keeping them outside wins on both counts. A fresh machine starts in 47.8 s instead of 59.5 s, and a weight update costs 12.2 s instead of 23.9 s. Baking them in buys one immutable artifact in which code and weights cannot drift apart. A middle path is to keep the weights in their own layer, placed so that code changes do not rebuild it.
+5. Why does OCI define a ChainID instead of naming a stack by its top layer's DiffID?
+   <strong>Answer:</strong> A changeset only means something on top of the layers below it. The top layer's DiffID cannot tell C applied to A and B apart from C applied to something else. Hashing the parent's ChainID together with the new DiffID makes the name depend on the whole ordered stack (OCI config.md).
+
+<h2 id="research">History and further reading</h2>
+
+This section places the main ideas in time and points to related articles.
+
+Boettiger's paper appeared on arXiv in October 2014 and was published in 2015. It argued that Docker combined several older ideas useful for reproducible research: operating-system virtualisation, cross-platform portability, reusable modules, versioning and a "DevOps" habit of scripting the setup. [Abstract, Introduction][boettiger]
+
+The OCI image specification standardised the image format. Its manifest still carries `schemaVersion` 2 for backward compatibility with older Docker versions. [manifest.md][oci] Version 1.1.0, tagged in February 2024, includes guidance for packaging other artifacts with the same manifest. [manifest.md][oci]
+
+GPU support moved from separate tools into one toolkit. NVIDIA's documentation notes that the older nvidia-docker2 packages are deprecated and merged into the NVIDIA Container Toolkit. [Architecture][nvidia]
+
+Next steps: [model serving](/en/wiki/model-serving/) for replicas and cold starts, [batch inference](/en/wiki/batch-inference/) and [training pipelines](/en/wiki/training-pipelines/) for jobs that run in containers, and the [model registry](/en/wiki/model-registry/) for storing weights. [ONNX](/en/wiki/onnx/) covers a portable model format. Later articles will cover `reproducibility` and `ml-ci-cd`.
+
+[boettiger]: https://arxiv.org/pdf/1410.0846v1
+[oci]: https://github.com/opencontainers/image-spec/tree/v1.1.0
+[docker]: https://github.com/docker/docs/blob/e22ec2bc07a2451e16b638f34bedeb4d9ee4625b/content/manuals/build/cache/invalidation.md
+[nvidia]: https://web.archive.org/web/20260801085752/https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/arch-overview.html
+[docker-cache]: https://github.com/docker/docs/blob/e22ec2bc07a2451e16b638f34bedeb4d9ee4625b/content/manuals/build/cache/_index.md
+[docker-bp]: https://github.com/docker/docs/blob/e22ec2bc07a2451e16b638f34bedeb4d9ee4625b/content/manuals/build/building/best-practices.md
+[nvidia-install]: https://web.archive.org/web/20260802071724/https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
+[nvidia-docker]: https://web.archive.org/web/20260826170959/https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html

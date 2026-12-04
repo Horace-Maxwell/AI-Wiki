@@ -1,0 +1,289 @@
+---
+{"topic": "browser-inference", "locale": "zh", "title": "浏览器内推理：在网页里运行模型", "description": "浏览器内推理让训练好的模型在访问者自己的设备上、在网页里运行。本文讲解计算方式（JavaScript、带 SIMD 和线程的 WebAssembly、WebGL、WebGPU），下载大小和缓存怎样决定加载时间，float16 为何会悄悄破坏数值，以及硬性限制：内存上限、WebGPU 默认限额、主线程和跨源隔离。", "kind": "engineering", "level": "intermediate", "sources": ["smilkov-tfjs-2019-scoped-018", "webgpu-crd-20260820-scoped-018", "wasm-core-crd-20260826-scoped-018", "tfjs-wasm-readme-v4220-scoped-018", "mdn-shared-memory-c4ced66-scoped-018", "onnxruntime-web-docs-2026-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). The research and the writing were done by one subagent, so facts.md claims were checked against the sources themselves. No Gemini style pass was applied to this pair in batch 018; the D012 readability pass on the opening and section starts was done in this check, in both languages. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): output matched example.stdout.txt byte for byte, and the python block in both languages is byte-identical to example.py. Re-derived the size equation, the first-visit and repeat-visit load times (all nine rows), the 1.1B-parameter limit checks, the 250.0 MiB embedding size, the float16 spacing at 2048, and exercises 2 and 5. Downloaded and re-read: arXiv 1901.05350v2 as PDF text (sections 2.1 to 2.3, 3.6, 3.7, 3.9, Table 1 with its caption and the MacBook Pro 2014 test machine, 4.1 to 4.3, 5.1, 6); the WebGPU Candidate Recommendation Draft of 20 August 2026 (Status, section 1, sections 2.1.3, 2.1.4, 2.1.9, 2.1.11, 2.1.13, the 32-configuration rule, section 3.6.2 opening and the limits table rows for maxBufferSize 268435456 bytes and maxStorageBufferBindingSize 134217728 bytes, the SecureContext IDL, section 25.11); the WebAssembly core Candidate Recommendation Draft of 26 August 2026 (version 3.0 statement, section 1.2.1, section 2.3.11 with i32 and i64 address types, section 2.3.12, section 4.2.9 page size); the tfjs-backend-wasm README at tag tfjs-v4.22.0 (commit e5d5e93, 21 October 2024; cross-origin isolation, threads count, both benchmark tables, FAQ); the three MDN pages at commit c4ced66 (31 August 2026); and the Wayback snapshots of the ONNX Runtime Web tutorials page (2026-08-08), large-models (2026-07-19), env-flags (2026-07-12) and ep-webgpu (2026-07-31). Commit and tag dates were confirmed through the GitHub API. Not checked: the parts of the two W3C drafts outside the sections listed, the ONNX Runtime deploy page, and any browser behaviour, since nothing was run in a browser.", "reviewRecord": "browser-inference"}
+---
+<h2 id="intuition">让模型去找数据</h2>
+
+浏览器内推理，就是在网页里、在访问者自己的手机或电脑上运行训练好的模型。网页先把模型下载一次，然后由浏览器在本地算出预测。一个典型例子是相机滤镜：它能找到人脸，却一帧画面都不用上传。
+
+为什么这样做？什么都不用安装，输入可以留在设备上，断网时页面也能继续工作。网站还省下了运行预测服务器的费用。[Web 教程][ort-web]
+
+拿它和普通的[模型服务](/zh/wiki/model-serving/)比一比。模型服务是数据跑到服务器上去找模型；这里是模型跑到数据身边。模型像其他文件一样被下载，所以它的大小非常要紧。
+
+不过浏览器并不是好算的地方。JavaScript 比编译型代码慢，网页不能直接使用 GPU，而唯一的主线程还要负责用户界面。这些年浏览器加了三样工具来绕开这些问题。WebAssembly 用来跑快速的 CPU 代码，WebGL 用来借用显卡，WebGPU 用来做通用 GPU 计算。[§2.1, §4.3][tfjs]
+
+本文讲解这些工具，讲下载大小和缓存怎样决定加载时间，以及半精度数字为什么会悄悄弄坏模型。最后是硬性限制：内存、线程和安全规则。
+
+<h2 id="theory">浏览器怎样计算</h2>
+
+本节按出现的先后讲各种计算方式，然后讲大小与缓存模型，最后讲数值精度和安全。
+
+### 浏览器为什么难
+
+Smilkov 等人开发了 TensorFlow.js，一个用 JavaScript 运行模型的库。他们在2019年的论文里列出了几道障碍。做数值计算时，JavaScript 通常比 C++ 慢。浏览器也不像 Python 那样能调用原生 C++ 库。出于安全原因，网页不能直接访问 GPU。[§2.1][tfjs]
+
+另外两个问题很实际。不同厂商的浏览器对标准的实现略有差别。JavaScript 只有一个主线程，排版和事件处理也在上面，所以一段长计算会让页面卡住。[§2.1][tfjs] 因此 TensorFlow.js 把 GPU 工作排进队列，让页面等待结果时不被阻塞。[§3.6][tfjs]
+
+### WebAssembly：沙箱里的快速代码
+
+WebAssembly 简称 Wasm，是一种紧凑的低层代码格式。编译器把 C、C++ 或 Rust 翻译成它，浏览器以接近原生的速度运行它。[Concepts][mdn-wasm]
+
+规范把它叫作虚拟指令集：一种虚构的机器语言，真实 CPU 能很快把它翻译过来。它不对 Web 做任何假设，所以在别处也能运行。[§1.1, §1.1.2][wasm]
+
+安全是内建的。代码运行前要先经过检查，然后在内存安全的沙箱里执行。除了宿主页面交给它的函数，它碰不到文件、网络或屏幕。[§1.1.1, §1.1.3][wasm]
+
+它的内存是一整块平坦、可增长的字节数组，叫作线性内存。线性内存按每页65,536字节增长；任何越界访问都会触发陷阱（trap），使程序中止。[§1.2.1, §2.3.15, §4.2.9][wasm]
+
+WebAssembly 只有四种基本数值类型：32位和64位整数，以及32位和64位浮点数。它没有16位浮点类型。[§1.2.1][wasm] 后面讲半精度时，这一点会派上用场。
+
+### SIMD：一次做四个乘法
+
+SIMD 是“单指令多数据”的缩写：一条指令同时处理一小组数字。WebAssembly 有一种128位的向量类型。它可以装四个32位浮点数、两个64位浮点数，或者若干打包的整数。向量指令对每个槽位（称为通道）做同样的运算。[§1.2.1, §2.3.2, §2.4.9][wasm]
+
+神经网络的计算主要是点积，所以两者很合拍。2019年时 WebAssembly 还没有 SIMD。TensorFlow.js 的作者预计，SIMD 能用一条指令算出好几个乘积，从而加快线性代数。[§2.3, §4.3][tfjs]
+
+后来，TensorFlow.js 的 WebAssembly 后端提供了三种构建：普通版、带 SIMD 的版本、带 SIMD 和线程的版本。启动时它会检测浏览器，加载能用的最好的那一个。[FAQ][tfjswasm]
+
+### WebGL：伪装成显卡程序
+
+在通用 GPU 访问出现之前，TensorFlow.js 借用了 WebGL。WebGL 是浏览器的3D图形接口，基于 OpenGL ES，没有明确支持通用计算。[§4.1][tfjs]
+
+窍门是把每个张量当成一张图片。片元着色器是一个小程序，平常用来算一个像素的颜色。TensorFlow.js 为每个输出值运行一次着色器，全部并行，结果存进纹理。[§4.1][tfjs]
+
+回报很大。作者的测试笔记本是一台2014年的 MacBook Pro。在它上面，MobileNet v1 推理一次，纯 JavaScript 平均要3426毫秒（100次运行）。用板载 Intel Iris Pro 显卡跑 WebGL 只要49毫秒，快了约71倍。[Table 1, §3.9][tfjs] 这是作者2019年在那台机器上的测量，不代表当前或普遍的水平。
+
+WebGL 仍然没把性能用足。作者观察到 WebGL 与 CUDA 之间有3到10倍的性能差距。他们认为原因是 WebGL 没有工作组，也没有共享内存。[§3.9][tfjs]
+
+### WebGPU：通用 GPU 计算
+
+WebGPU 是更新的标准。它把 GPU 的渲染和计算能力开放给 Web。它对应现代的原生 GPU 接口，与 WebGL 没有关系。[Abstract, §1][webgpu]
+
+它的计算着色器按工作组运行，组内可以共享快速内存，这正是 WebGL 所缺的。已出版的[GPU 计算](/zh/wiki/gpu-computing/)一文一步步展示了怎样用 WebGPU 做矩阵乘法。
+
+安全决定了设计。每条命令在到达 GPU 之前都要验证，所以网页只能碰到自己的数据。[§2.1][webgpu] 新缓冲区一开始全是0，网页读不到其他程序留下的数据。[§2.1.3][webgpu] 着色器在缓冲区之外的读写会被限制在范围内或丢弃。[§2.1.4][webgpu]
+
+不同设备的能力不同，所以 WebGPU 把能力分成特性和限额。特性是一种可选能力，必须主动申请。例如 "shader-f16"，它允许在着色器里使用16位浮点数。[§3.6.1, §25.11][webgpu]
+
+限额是一个数值上限。每个适配器至少支持默认限额；如果设备有余量，网页可以申请更高的值。[§3.6.2][webgpu] 有两个默认值对模型很重要。一个缓冲区最多268,435,456字节（256 MiB）。一个存储绑定，也就是计算着色器看到的那段缓冲区，最多134,217,728字节（128 MiB）。[§3.6.2][webgpu]
+
+### 库来选择后端
+
+后端是库里在某一类硬件上真正做算术的那部分。TensorFlow.js 有 WebGL、WebAssembly 和纯 JavaScript 后端；纯 JavaScript 是到处都能跑的慢速兜底方案。[§3, §3.4][tfjs] [Usage][tfjswasm]
+
+ONNX Runtime Web 把它们叫作执行提供者。GPU 上可选 WebGL、WebGPU 或 WebNN，CPU 上用 WebAssembly。所有 ONNX 算子都能在 WebAssembly 上运行；GPU 提供者只支持其中一部分。[Web 教程][ort-web] 网页创建会话时传入一个提供者列表，例如 WebGPU 和 WebAssembly。[Env flags][ort-env]
+
+这些选择差别有多大？TensorFlow.js 的 WebAssembly README 给出了 MobileNet V2 的计时。这个模型有348万个参数，测试平台是2019年的 MacBook Pro 和 Chrome 79。纯 JavaScript 要893.5毫秒，WebAssembly 要98.4毫秒，加上 SIMD 要30.2毫秒，再加线程只要10.3毫秒。WebGL 是19.6毫秒。[Benchmarks][tfjswasm] 这些是项目自己在 Chrome 79 上测的基准，取200次运行的平均，不是当前的数字。
+
+同一份 README 给出一条经验规则。对中等模型，WebAssembly 比 WebGL 慢好几倍。对轻量模型，大约2000万到6000万次乘加，两者相当，而 WebAssembly 的数值稳定性更好，支持的设备也更多。[FAQ][tfjswasm]
+
+### 大小、下载与缓存
+
+每位访问者都要下载权重。一个有 $P$ 个参数、每个参数存 $b$ 位的模型，下载大小是：
+
+$$S=P\cdot\frac{b}{8}$$
+
+用话说：$S$ 是字节数，$P$ 是参数个数，$b$ 是每个存储数字的位数。位数减半，下载量也减半。这里忽略了元数据和压缩。
+
+这就是[量化](/zh/wiki/quantization/)在 Web 上如此重要的原因。TensorFlow.js 的转换器可以量化权重，把模型缩小到四分之一。它还把权重切成4 MB 的文件，以适应浏览器的自动缓存。[§5.1][tfjs]
+
+首次访问可以粗略这样估算：传输时间，加上每一波并行请求的一次往返，再加上固定的启动开销：
+
+$$T_{\text{first}}=\frac{S}{B}+\left\lceil\frac{n}{c}\right\rceil t_{\text{rtt}}+t_{\text{init}},\qquad n=\left\lceil\frac{S}{s}\right\rceil$$
+
+用话说：$B$ 是带宽，$n$ 是大小为 $s$ 的分片个数，$c$ 是同时进行的请求数，$t_{\text{rtt}}$ 是一次往返时间，$t_{\text{init}}$ 是编译运行时、建立模型所需的时间。这是我们自己的简单模型，不是来源里的。
+
+再次访问时，分片从缓存读取，读取速率为 $R$：
+
+$$T_{\text{repeat}}=\frac{S}{R}+t_{\text{init}}$$
+
+用话说：如果缓存读取速率 $R$ 远快于网络，再次访问的代价就只比启动多一点点。这个公式同样是我们自己的。ONNX Runtime Web 正是为此建议用 Cache API 或源私有文件系统（origin private file system）缓存模型。[Large models][ort]
+
+### 半精度与无声的错误
+
+移动 GPU 常常用16位浮点数计算，也叫半精度。[§4.1.3][tfjs] 与 float32 相比，float16 的范围小得多，有效数字也少。格式细节见[浮点数](/zh/wiki/floating-point/)和[混合精度](/zh/wiki/mixed-precision/)。
+
+TensorFlow.js 在实践中就碰上了这个问题。在 iOS 上，WebGL 明说自己用16位浮点。移动版 Chrome 则不管底层精度如何，都接受32位数据。于是在 Android 设备上，为避免 $\log 0$ 而加在对数里的小常数 $\epsilon=10^{-8}$，悄悄被舍入成了0。[§4.1.3][tfjs] 解决办法是按设备选择 $\epsilon$。[§4.1.3][tfjs]
+
+下面的程序重现了这个问题，还有另外两个 float16 陷阱：加不上去的求和，以及溢出的指数。
+
+### 线程与跨源隔离
+
+WebAssembly 线程需要在页面和工作线程之间共享内存。在浏览器里，这就是 SharedArrayBuffer。2018年初，由于 Spectre 安全漏洞，浏览器实际上关闭了共享内存和高精度计时器。[SharedArrayBuffer][mdn]
+
+共享内存后来有条件地回来了。页面必须是安全上下文，并且处于跨源隔离状态。页面发送两个 HTTP 头就能进入隔离状态。一个是 Cross-Origin-Opener-Policy，设为 same-origin；另一个是 Cross-Origin-Embedder-Policy，设为 require-corp 或 credentialless。[SharedArrayBuffer][mdn] [crossOriginIsolated][mdn-coi] 共享的 WebAssembly 内存也适用同样的规则。[SharedArrayBuffer][mdn]
+
+各个库都遵守这些规则。只有浏览器支持 WebAssembly 线程、并且页面已跨源隔离时，ONNX Runtime Web 才会开启多线程。它的默认线程数是逻辑核数的一半与4之间较小的那个。[Env flags][ort-env] 没有隔离时，TensorFlow.js 后端退回到只带 SIMD 的构建。[Cross-origin isolation][tfjswasm]
+
+<h2 id="implementation">一个大小、缓存与精度计算器</h2>
+
+下面的程序只用 numpy 和虚构的数字，并不运行浏览器。它计算三个合成模型的下载大小和加载时间，对照上面引用的限制做检查，模拟 float16 的数值行为，并打印默认的线程规则。
+
+```python
+import math
+import numpy as np
+
+# All sizes, speeds and models below are invented for illustration.
+MB = 1e6
+SHARD = 4 * MB          # weight files split into 4 MB pieces
+BANDWIDTH = 2.5 * MB    # 20 Mbit/s network, bytes per second
+RTT = 0.05              # seconds per request round trip
+PARALLEL = 6            # requests in flight at once
+CACHE_READ = 500 * MB   # bytes per second from the browser cache
+INIT = 0.3              # seconds to compile the runtime and build the session
+
+print("1) Download size and load time (synthetic models, invented network)")
+print(f"{'model':<10}{'params':>8}{'dtype':>6}{'MB':>9}{'shards':>7}{'first s':>9}{'repeat s':>9}")
+for name, params in (("small", 3.5e6), ("medium", 25e6), ("large", 350e6)):
+    for dtype, bits in (("fp32", 32), ("fp16", 16), ("int8", 8)):
+        size = params * bits / 8
+        shards = math.ceil(size / SHARD)
+        first = size / BANDWIDTH + math.ceil(shards / PARALLEL) * RTT + INIT
+        repeat = size / CACHE_READ + INIT
+        print(f"{name:<10}{params / 1e6:>7.1f}M{dtype:>6}{size / MB:>9.1f}{shards:>7d}{first:>9.2f}{repeat:>9.2f}")
+
+print()
+print("2) Hard limits quoted in the sources")
+ARRAYBUFFER_CHROME = 0x7FE00000
+PROTOBUF = 2 * 1024**3
+WASM32 = 2**32
+STORAGE_BINDING = 134217728
+MAX_BUFFER = 268435456
+params = 1.1e9
+for dtype, bits in (("fp32", 32), ("fp16", 16), ("int8", 8)):
+    size = params * bits / 8
+    print(f"1.1B params {dtype}: {size / 1e9:.2f} GB  "
+          f"under 4 GiB wasm32: {size < WASM32}  "
+          f"single protobuf ok: {size < PROTOBUF}  "
+          f"one ArrayBuffer in Chrome: {size < ARRAYBUFFER_CHROME}")
+emb = 32000 * 2048 * 4
+print(f"fp32 embedding 32000x2048: {emb / 2**20:.1f} MiB; "
+      f"fits default maxBufferSize (256 MiB): {emb <= MAX_BUFFER}; "
+      f"fits default maxStorageBufferBindingSize (128 MiB): {emb <= STORAGE_BINDING}")
+
+print()
+print("3) float32 vs float16 numerics")
+eps = 1e-8
+print(f"eps=1e-8 stored as float16: {float(np.float16(eps))}")
+with np.errstate(divide="ignore"):
+    print(f"log(0 + eps): float32 {np.log(np.float32(0) + np.float32(eps)):.3f}, "
+          f"float16 {np.log(np.float16(0) + np.float16(eps))}")
+acc16 = np.float16(0)
+for _ in range(4096):
+    acc16 = np.float16(acc16 + np.float16(1))
+print(f"adding 1.0 4096 times: float16 total {float(acc16):.0f}, float32 total {float(np.float32(4096)):.0f}")
+logits = np.array([12.0, 3.0, -1.0])
+with np.errstate(over="ignore", invalid="ignore"):
+    e16 = np.exp(logits.astype(np.float16))
+    naive = e16 / e16.sum()
+    shifted = np.exp((logits - logits.max()).astype(np.float16))
+    stable = shifted / shifted.sum()
+print(f"float16 max = {float(np.finfo(np.float16).max):.0f}; exp(12) = {math.exp(12):.0f}")
+print("naive float16 softmax:", ", ".join(f"{float(v):.6f}" for v in naive))
+print("max-subtracted float16 softmax:", ", ".join(f"{float(v):.6f}" for v in stable))
+
+rng = np.random.default_rng(0)
+d_in, d_hidden, d_out, n = 256, 256, 10, 2000
+W1 = rng.normal(0, 1 / math.sqrt(d_in), (d_in, d_hidden))
+W2 = rng.normal(0, 1 / math.sqrt(d_hidden), (d_hidden, d_out))
+X = rng.normal(0, 1, (n, d_in))
+
+
+def mlp_ref(x):
+    return np.maximum(x @ W1, 0) @ W2
+
+
+def matmul_fp16_accumulate(a, w):
+    a16, w16 = a.astype(np.float16), w.astype(np.float16)
+    acc = np.zeros((a.shape[0], w.shape[1]), dtype=np.float16)
+    for k in range(a.shape[1]):
+        acc = (acc + a16[:, k:k + 1] * w16[k:k + 1, :]).astype(np.float16)
+    return acc.astype(np.float64)
+
+
+def matmul_fp16_storage(a, w):
+    a16 = a.astype(np.float16).astype(np.float32)
+    w16 = w.astype(np.float16).astype(np.float32)
+    return (a16 @ w16).astype(np.float64)
+
+
+ref = mlp_ref(X)
+for label, mm in (("fp16 storage, fp32 accumulate", matmul_fp16_storage),
+                  ("fp16 storage, fp16 accumulate", matmul_fp16_accumulate)):
+    out = mm(np.maximum(mm(X, W1), 0), W2)
+    rel = np.linalg.norm(out - ref) / np.linalg.norm(ref)
+    agree = np.mean(out.argmax(1) == ref.argmax(1))
+    print(f"{label}: relative logit error {100 * rel:.3f}%, top-1 agreement {100 * agree:.2f}%")
+
+print()
+print("4) WebAssembly thread count rule (ONNX Runtime Web default)")
+for cores in (2, 4, 8, 16):
+    for isolated in (False, True):
+        threads = min(cores // 2, 4) if isolated else 1
+        print(f"hardwareConcurrency={cores:>2} crossOriginIsolated={str(isolated):<5} -> threads {threads}")
+```
+
+<strong>下载与缓存。</strong>在虚构的20 Mbit/s 网络下，首次访问的时间随字节数增长。2500万参数的模型用 float32 要40.55秒，用 int8 只要10.40秒。这个模型无论哪种格式，再次访问都不到1秒；即使是1.4 GB 的 float32 模型，从缓存重新加载也只要3.10秒。访问者回来以后，起作用的主要是缓存，而不是格式。
+
+<strong>硬性限制。</strong>11亿参数的模型用 float16 是2.20 GB。ONNX Runtime Web 文档为其32位 WebAssembly 内存给出了4 GB 上限，这个模型装得进去。但它仍然突破了 protobuf 的2 GB 上限和 Chrome 的 ArrayBuffer 上限；只有 int8 能同时满足三条。250.0 MiB 的嵌入表装得进一个默认的 WebGPU 缓冲区，却超过一个默认的存储绑定，所以必须拆分，或者申请更高的限额。
+
+<strong>float16 陷阱。</strong>这几行是 numpy 在 CPU 上的舍入结果，不代表任何具体 GPU 或浏览器的行为。它们展示了三类失败。常数 $10^{-8}$ 被舍入成0，于是对数变成 $-\infty$。连加的总和停在2048，因为在那里相邻 float16 数之间的间隔已经是2。$e^{12}$ 超过了 float16 的最大值65504，所以直接算的 softmax 得到 nan；先减去最大的 logit 就能解决。
+
+<strong>整个网络。</strong>随机的两层网络同样是用 numpy 模拟的。只有存储用 float16 时，损失很小：logits 的相对误差是0.043%。连求和也用 float16 时，误差升高约7倍，达到0.294%。这样小的平均误差，可能掩盖上面那些单个数值上的失败。
+
+<strong>线程。</strong>没有跨源隔离时，规则总是给出1个线程。有隔离时，线程数随核数增加，最多到4个。
+
+这些都是玩具数字。真实页面还要下载运行时本身，真实的网络、缓存和 GPU 差别也很大。
+
+<h2 id="limitations">浏览器内推理受什么限制</h2>
+
+本节列出主要限制：下载大小、内存上限、设备差异、主线程，以及“隐私”意味着什么、不意味着什么。
+
+<strong>下载大小排第一。</strong>每位新访问者都要为权重付出下载代价。ONNX Runtime 自己的建议是：模型太大、客户端硬件跑不动时，或者不希望模型被下载到设备上时，就放在服务器端运行。[Web 教程][ort-web] 下载还意味着，任何打开页面的人都拿到了权重。
+
+<strong>内存有硬上限。</strong>ONNX Runtime Web 的文档（Wayback Machine 2026年7月19日快照）说，它无法运行超过4 GB 的模型。给出的理由是，它所用的 WebAssembly 内存受32位寻址限制。文档把 WASM64 列为将来可能的一条路。protobuf 文件最大2 GB，所以更大的模型需要外部数据文件。Chrome 把单个 ArrayBuffer 限制在0x7fe00000字节，约2 GB。[Large models][ort] 2026年8月26日的 WebAssembly 核心规范草案除了32位地址，也定义了64位（i64）地址。所以4 GB 上限描述的是文档所述的这个运行时，而不是 WebAssembly 标准本身。[§2.3.11][wasm]
+
+<strong>GPU 内存是共享的，会用完。</strong>GPU 的内存堆满了时，WebGPU 的分配会失败；浏览器也可能限制一个页面可用的内存。如果一项工作让 GPU 卡住超过几秒，看门狗可能把它停掉。[§2.1.9, §2.1.11][webgpu] WebGL 内存根本不会被垃圾回收；TensorFlow.js 要求用户手动释放张量，或在一个作用域里释放。[§3.7][tfjs]
+
+<strong>设备各不相同。</strong>精度、特性和限额随 GPU 与浏览器而变。WebGPU 着色器里的 float16 需要可选特性 "shader-f16"。[§25.11][webgpu] ONNX Runtime Web 的 GPU 提供者只支持部分算子，所以模型的一部分可能退回 CPU。[Web 教程][ort-web] 张量在 CPU 和 GPU 之间来回搬运要花时间；IO 绑定能让它们留在 GPU 上。[WebGPU EP][ort-ep]
+
+<strong>主线程必须保持空闲。</strong>一段长的同步计算会让页面卡住。ONNX Runtime Web 的代理选项可以把工作移到单独的工作线程，但代理不能与 WebGPU 提供者一起用。[Env flags][ort-env] 线程需要跨源隔离；隔离之后，每个从其他源加载的脚本都必须用 CORS 或 CORP 头表示同意。[Cross-origin isolation][tfjswasm]
+
+<strong>隐私不是自动的。</strong>本地推理意味着输入不必离开设备。[§2.2][tfjs] 它们是否真的留在设备上，取决于页面其余的代码。GPU 能力还可能被用来识别设备指纹，所以 WebGPU 最多只允许32种可区分的配置。[§2.2][webgpu] 网页也可能滥用访问者的 GPU，比如偷偷挖矿；浏览器可能会限制后台标签页。[§2.1.13][webgpu]
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及隐私、一次加载时间计算、一个内存上限的反例、一次后端选择，以及线程规则。
+
+1. 浏览器内推理在什么意义上保护隐私？它不能保证什么？
+   <strong>答案：</strong>摄像头画面之类的输入可以在设备上处理，不必发送到服务器（Smilkov 等人 §2.2；ONNX Runtime Web 教程）。它不能保证页面什么都不发出去，这取决于应用自己的代码。GPU 能力还可能成为指纹，所以 WebGPU 把可区分的配置限制在32种（§2.2）。
+2. 一个2500万参数的模型用 float16 存储，切成4 MB 的分片。网络带宽2.5 MB/s，同时进行6个请求，一次往返0.05秒，启动要0.3秒，缓存读取速率500 MB/s。求首次访问和再次访问的加载时间。
+   <strong>答案：</strong>$S=25\times10^6\times2=50$ MB。$n=\lceil50/4\rceil=13$ 个分片，所以要 $\lceil13/6\rceil=3$ 波。$T_{\text{first}}=50/2.5+3\times0.05+0.3=20+0.15+0.3=20.45$ 秒。$T_{\text{repeat}}=50/500+0.3=0.40$ 秒。两者都与程序输出一致。
+3. 一个11亿参数的模型用 float16 是2.2 GB，低于 ONNX Runtime Web 文档所说的4 GB 上限。为什么按最直接的方式加载仍可能失败？
+   <strong>答案：</strong>2.2 GB 超过 protobuf 的2 GB 上限，所以必须带外部数据导出。它也超过 Chrome 约2 GB 的 ArrayBuffer 上限，所以用一次 response.arrayBuffer() 读取文件可能失败。ONNX Runtime Web 用 WebAssembly.Memory 绕开这个上限。但这种内存不能转移，所以无法使用代理工作线程（ONNX Runtime 大模型页面）。用 int8 时模型是1.1 GB，三条限制都能满足。
+4. 一个轻量人脸检测器，约2000万次乘加，要在手机上运行，而托管方无法发送跨源隔离头。你会选哪个后端？
+   <strong>答案：</strong>带 SIMD 的 WebAssembly。TensorFlow.js 的 README 发现，对轻量模型 WebAssembly 与 WebGL 相当，数值稳定性更好，支持的设备也更多。没有隔离时线程关闭，但 SIMD 构建照样能加载。如果是中等大小的模型，就申请一个 GPU 提供者（WebGPU 或 WebGL），同时把 WebAssembly 也留在列表里。
+5. 一个已跨源隔离的页面运行在有12个逻辑核的笔记本上。ONNX Runtime Web 默认用几个线程？没有隔离时呢？
+   <strong>答案：</strong>$\min(12/2,\,4)=4$ 个线程。没有隔离时多线程关闭，只有1个线程（ONNX Runtime env-flags 页面）。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节按时间梳理几个主要步骤，并指向相关文章。
+
+早期的 JavaScript 库能训练小网络，但没有硬件加速。TensorFlow.js 于2018年3月公开发布，把 WebGL 改作数值计算之用。它2019年的论文介绍了设计，并把 WebAssembly 和 WebGPU 列为有前景的未来后端。[§2.3, §4.3, §6][tfjs]
+
+在那篇论文之后，WebAssembly 有了 SIMD 和线程。TensorFlow.js README 里在 Chrome 79 上做的基准测试，已经包含 SIMD 构建和 SIMD 加线程的构建。[Benchmarks, FAQ][tfjswasm] 线程带来了安全上的代价：共享内存在2018年初因 Spectre 被关闭，此后要用它就必须跨源隔离。[SharedArrayBuffer][mdn]
+
+2019年时，WebGPU 还只是 Safari 预览版里的实验。[§2.3][tfjs] 本文引用的是2026年8月20日的 W3C 候选推荐标准草案，还不是最终的推荐标准。[Status][webgpu] 到2026年年中，ONNX Runtime Web 的文档在 WebAssembly、WebGL 和 WebNN 之外，也列出了 WebGPU 提供者。[Web 教程][ort-web]
+
+下一步：[量化](/zh/wiki/quantization/)和[训练后量化](/zh/wiki/post-training-quantization/)能缩小下载量。[GPU 计算](/zh/wiki/gpu-computing/)展示怎样编写 WebGPU 内核。[模型服务](/zh/wiki/model-serving/)和[推理延迟](/zh/wiki/inference-latency/)讲服务器端的另一条路。[模型编译](/zh/wiki/model-compilation/)解释计算图怎样被降低成内核。相邻主题见[ONNX 与模型交换](/zh/wiki/onnx/)、[移动端推理](/zh/wiki/mobile-inference/)和[边缘 AI](/zh/wiki/edge-ai/)。`federated-learning` 将在后续文章介绍。
+
+[tfjs]: https://arxiv.org/pdf/1901.05350v2
+[webgpu]: https://www.w3.org/TR/2026/CRD-webgpu-20260820/
+[wasm]: https://www.w3.org/TR/2026/CRD-wasm-core-2-20260826/
+[tfjswasm]: https://github.com/tensorflow/tfjs/blob/tfjs-v4.22.0/tfjs-backend-wasm/README.md
+[mdn]: https://github.com/mdn/content/blob/c4ced66f871dd67ff683526ecc38e9eb7ebb5c9a/files/en-us/web/javascript/reference/global_objects/sharedarraybuffer/index.md
+[ort]: https://web.archive.org/web/20260719033802/https://onnxruntime.ai/docs/tutorials/web/large-models.html
+[ort-web]: https://web.archive.org/web/20260808095747/https://onnxruntime.ai/docs/tutorials/web/
+[ort-env]: https://web.archive.org/web/20260712155737/https://onnxruntime.ai/docs/tutorials/web/env-flags-and-session-options.html
+[ort-ep]: https://web.archive.org/web/20260731181419/https://onnxruntime.ai/docs/tutorials/web/ep-webgpu.html
+[mdn-coi]: https://github.com/mdn/content/blob/c4ced66f871dd67ff683526ecc38e9eb7ebb5c9a/files/en-us/web/api/window/crossoriginisolated/index.md
+[mdn-wasm]: https://github.com/mdn/content/blob/c4ced66f871dd67ff683526ecc38e9eb7ebb5c9a/files/en-us/webassembly/guides/concepts/index.md
