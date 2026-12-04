@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "legal-document-analysis": ["information-extraction", "text-classification", "precision-recall"],
+  "accessibility-ai": ["speech-recognition", "speech-metrics", "vision-language-models"],
   "creative-tools": ["diffusion-models", "text-to-image", "generative-models"],
   "theorem-proving-applications": ["automated-theorem-proving", "propositional-logic", "heuristic-search"],
   "scientific-discovery": ["active-learning", "bayesian-optimization"],
@@ -992,6 +994,19 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["legal-document-analysis", "llm-hallucinations"],
+  ["legal-document-analysis", "named-entity-recognition"],
+  ["legal-document-analysis", "confidence-intervals"],
+  ["legal-document-analysis", "active-learning"],
+  ["legal-document-analysis", "rag"],
+  ["legal-document-analysis", "inter-annotator-agreement"],
+  ["accessibility-ai", "slice-evaluation"],
+  ["accessibility-ai", "human-evaluation"],
+  ["accessibility-ai", "text-to-speech"],
+  ["accessibility-ai", "ocr"],
+  ["accessibility-ai", "data-labeling"],
+  ["accessibility-ai", "transfer-learning"],
+  ["accessibility-ai", "question-answering"],
   ["creative-tools", "controlnet"],
   ["creative-tools", "classifier-free-guidance"],
   ["creative-tools", "generative-memorization"],
