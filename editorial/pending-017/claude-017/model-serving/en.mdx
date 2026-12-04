@@ -1,0 +1,295 @@
+---
+{"topic": "model-serving", "locale": "en", "title": "Model serving: answering prediction requests fast and safely", "description": "Model serving puts a trained model behind an API that answers requests. Learn latency, throughput and tail percentiles, queues and Little's law, fan-out, loading, warm-up and cold starts, autoscaling, versions with canaries, shadow traffic and rollback, the designs of Clipper, TensorFlow Serving and Triton, and what changes for large language models.", "kind": "engineering", "level": "intermediate", "sources": ["crankshaw-clipper-2017-scoped-017", "olston-tf-serving-2017-scoped-017", "triton-server-docs-2-72-scoped-017", "little-law-50th-2011-scoped-017", "dean-barroso-tail-at-scale-2013-scoped-017", "context-pagedattention-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">A kitchen that must never keep diners waiting</h2>
+
+Model serving means running a trained model as a service that answers prediction requests, usually over the network. The goal is fast answers for every user, not just on average, while new model versions come and go safely. Most of the difficulty is queues, loading and change, not the model's maths.
+
+Picture a restaurant kitchen. Training the model is writing the recipe; serving is cooking it for every guest who walks in. Guests arrive at random. Some cooks are busy, so orders wait in a queue. A rush can arrive faster than the cooks can work. A new cook needs time to set up a station. And when the head chef changes a recipe, you would rather try it on a few tables before serving it to the whole room.
+
+Inference differs from training in exactly these ways. Training may take hours or days. Inference must often answer in real time, on many more queries, inside a user-facing application. A recommendation service, for example, should answer within about 100 ms and keep doing so when traffic spikes. [§1, §2][clipper]
+
+This article explains how to measure a serving system and why queues make latency explode near full load. It then covers how models are loaded, scaled and replaced, and how real serving systems are built.
+
+<h2 id="theory">How serving works</h2>
+
+This section covers the measures, the queueing behind them, scaling and loading, safe version changes, three serving systems, and what is different about large language models.
+
+### Latency, throughput and the tail
+
+**Latency** is the time from receiving a request to returning its prediction. **Throughput** is how many requests the system completes per second. Serving sits on the critical path of an application, so latency must be low and the slowest requests must also stay bounded. [§2][clipper]
+
+The slow requests are called the **tail**. A **percentile** describes it: the p50 (median) is the latency half of the requests beat, and the p99 is the latency 99% of requests beat. Teams write targets such as "p99 under 50 ms" into a **service-level objective (SLO)**. Clipper, for example, sets batch sizes so that batches meet a latency SLO. [§2, §4.3][clipper]
+
+Why not just use the average? Because one user request often touches many servers. Dean and Barroso give an example: suppose each server answers in 10 ms but takes one second for 1 request in 100. A request that must wait for 100 such servers is slow 63% of the time. [Component-Level Variability][tail] If each server is slow independently with probability $p$, a request that needs $n$ of them is slow with probability:
+
+$$P(\text{slow})=1-(1-p)^{n}$$
+
+In words: the request is fast only if every one of the $n$ servers is fast, and that becomes unlikely as $n$ grows. With $p=0.0001$ and $n=2000$, almost one request in five is slow. [Component-Level Variability][tail] (The formula is our summary of their numbers and assumes servers are slow independently.)
+
+Measurements show the same pattern. In one Google service, the p99 for a single leaf request to finish was 10 ms, but 140 ms for a request that waited for all leaves. [Table 1][tail]
+
+### Queues and Little's law
+
+A **queue** forms whenever requests arrive faster, for a moment, than the servers can handle them. Even when the average rate is fine, random arrivals bunch together.
+
+A single number captures how close a system runs to its limit. Suppose there are $c$ replicas, each able to serve $\mu$ requests per second. Requests arrive at rate $\lambda$. The **utilisation** is then:
+
+$$\rho=\frac{\lambda}{c\,\mu}$$
+
+In words: utilisation is the share of the total capacity that the traffic uses. At $\rho\ge1$ requests arrive faster than they can be served, and the queue grows without limit.
+
+As $\rho$ approaches 1, waiting time rises steeply, and the tail rises fastest. The vLLM authors saw this in their experiments: latency rose slowly with request rate and then exploded once the rate passed the system's capacity, because the queue kept growing. [§6.2][paged]
+
+**Little's law** links three averages. The average number of requests in the system $L$ equals the average arrival rate $\lambda$ times the average time each request spends inside $W$. [§1][little]
+
+$$L=\lambda W$$
+
+In words: if 200 requests arrive per second and each stays 30 ms, then on average 6 are inside, queued or being served.
+
+The law is remarkably general. Over any finite observation window it holds exactly, it does not need steady traffic, and it does not care about the order in which requests are served. [§2.1, §2.2][little] In server terms, $L$ is the requests in process and $W$ is the response time. Knowing any two gives the third. If users fix the arrival rate, the only way to cut average latency is to cut the number of requests in the system. [§2.3, §4.1][little] It says nothing about percentiles: those depend on the whole distribution.
+
+### Batching, replicas and scaling
+
+Running several requests together as a **batch** raises throughput. It spreads fixed costs such as network calls and data copies over many requests, and it lets the hardware work on many inputs at once. The price is latency: a batch returns only when all of its requests finish. [§4.3][clipper] TensorFlow Serving merges requests by concatenating their input tensors and schedules batches from different models in turn on one device. [§2.2.1][tfs]
+
+The gains can be large. Within a 20 ms SLO, Clipper's batching raised a scikit-learn model's throughput up to 26 times. Under bursty load, waiting 2 ms for more requests to arrive raised that model's throughput 3.3 times. [§4.3, §4.3.1][clipper] How to choose batch sizes and delays is the subject of the later article `dynamic-batching`.
+
+When one copy of the model is not enough, the system runs several **replicas** behind a shared queue. Clipper keeps each model in its own container that holds no state after start-up, so containers can be copied. Four GPU replicas raised throughput 3.95 times on a fast network, but a 1 Gbps network became the bottleneck. [§4.4][clipper]
+
+**Autoscaling** adds and removes replicas as load changes. Google's hosted TensorFlow Serving service did this reactively, and asked users for hints ahead of big launches. [§3.1][tfs]
+
+### Loading, warm-up and cold starts
+
+A new replica is not ready the moment it starts. It must fetch the model, load it into memory and initialise the framework. That delay is a **cold start**.
+
+Some frameworks also delay part of their set-up until the first requests arrive, so those requests are much slower. Triton's answer is **warm-up**: the server sends synthetic requests to each new model instance and marks the model ready only after they succeed. The cost is a slower response to model updates. [Model Warmup][triton]
+
+Loading can also hurt models that are already serving. TensorFlow Serving's authors saw latency spikes in other models while one model loaded. Their fixes include separate thread pools for loading and for inference, and freeing old versions' memory on a background thread. [§1, §2.1.2][tfs]
+
+### Versions, canaries and shadow traffic
+
+Models are retrained often, sometimes every few minutes, and some are hundreds of gigabytes, too big for two versions to sit in memory together. [§1.1][tfs] Replacing a model is therefore a routine but risky operation. Which version is approved for which environment is tracked in a [model registry](/en/wiki/model-registry/).
+
+TensorFlow Serving offers two ways to switch. An availability-preserving switch loads the new version before unloading the old one. A resource-preserving switch unloads first, for models too big for two copies, and relies on other replicas or patient clients to cover the gap. [§2.1.2][tfs] Triton by default serves only the newest version in its model repository. In its polling mode, if reloading a model fails, the old one keeps serving, and requests already in flight on a removed version are allowed to finish. [Version Policy][triton] [Model Control Mode POLL][triton]
+
+To catch a bad version before everyone sees it, teams expose it gradually. In a **canary release**, a small share of real traffic goes to the new version. Its errors and latency are compared with the old one, and if it looks worse, traffic is rolled back. With **shadow traffic**, the new version receives copies of requests, but users still get answers from the old version. A bad version then harms no one, at the price of running both.
+
+Names vary between sources. TensorFlow Serving calls its version of this a canary. Both versions are loaded, all traffic still goes to the old one, and a sample is copied to the new one to compare predictions. That is closer to shadowing. It needs more peak resources. A rollback simply asks the server to load a specific older version again. [§2.1.1][tfs] Dean and Barroso use "canary requests" for something else: one request tried on one or two servers before it fans out to thousands. [Large Information Retrieval Systems][tail] Deployment patterns are covered in the later article `canary-shadow`.
+
+Clipper went further and chose between deployed models online. Instead of a fixed A/B split, it used bandit algorithms on user feedback. In a simulated test it shifted traffic away from a model whose accuracy was deliberately degraded. [§5.1, §5.2][clipper] (See [multi-armed bandits](/en/wiki/multi-armed-bandits/).)
+
+### Three serving systems
+
+<strong>Clipper (2017).</strong> A research system with two layers. A model abstraction layer gives every framework the same batch-prediction interface, with a prediction cache and an adaptive batching queue per model. A model selection layer above it picks or combines models. At a latency deadline it answers with whatever predictions have arrived, judging a late answer worse than a slightly less accurate one. [§3, §4, §5.2][clipper] Clipper does not speed up models themselves: slow models stay slow. [§7][clipper]
+
+<strong>TensorFlow Serving (2017).</strong> Google's production framework, offered as a library, a ready-made server and a hosted service. Sources watch storage for new model versions, adapters turn them into loaders, and a manager loads, unloads and hands out versions safely. [§2.1][tfs] The authors measured about 100,000 requests per second per CPU core for the serving framework itself, with the network and TensorFlow layers excluded. [§4][tfs]
+
+<strong>Triton Inference Server.</strong> NVIDIA's server, here as documented at release 2.72.0. Models live in a model repository on disk. Requests arrive over HTTP, gRPC or a C API and go to a scheduler for each model, which may batch them before a framework backend runs inference. Health endpoints and latency and throughput metrics let orchestration systems such as Kubernetes manage it. [Architecture][triton] Its dynamic batcher can wait a bounded time for more requests and can reject requests that wait too long. [Dynamic Batcher][triton] By default it runs one copy of each model per GPU, and more can be configured. [Instance Groups][triton]
+
+### Serving large language models
+
+Large language models change the picture. A request first runs a **prefill** step over the whole prompt, which uses the GPU well. Then it generates one token per step. Each step depends on the previous one, uses little of the GPU's compute and dominates the request's latency. The keys and values of earlier tokens are kept as a [KV cache](/en/wiki/kv-cache/). [§2.2][paged]
+
+Because requests finish at different steps, batching whole requests wastes time. **Iteration-level scheduling** adds and removes requests after every step. [§2.3][paged] Memory then becomes the limit: earlier systems reserved space for each request's maximum length and used only 20.4%–38.2% of their KV-cache memory for actual tokens. vLLM's PagedAttention stores the cache in small fixed-size blocks allocated on demand, like pages in an operating system. That raised throughput 2–4 times at the same latency compared with the systems it was tested against. [abstract, §1, §4.2][paged] When memory runs out, vLLM serves first come, first served and preempts the newest requests, either moving their blocks to CPU memory or recomputing them later. [§4.5][paged] The memory arithmetic is covered in [GPU memory](/en/wiki/gpu-memory/), and step-level batching in the later article `continuous-batching`.
+
+<h2 id="implementation">Simulating a model server</h2>
+
+The program below runs four small, synthetic simulations. Requests arrive at random, wait in one first-come-first-served queue, and are served by one or more replicas. All times are invented; no real model or network is involved.
+
+```python
+import heapq
+import numpy as np
+
+# Synthetic discrete-event simulations of a model server, written for teaching.
+# No real model or network is involved; every time is invented.
+
+rng = np.random.default_rng(7)
+
+
+def service_times(n, fixed, jitter):
+    return fixed + rng.exponential(jitter, n)
+
+
+def serve(arrivals, service, ready_at, slow_first=0, slow_extra=0.0):
+    # FCFS queue shared by replicas; replica k can start work at ready_at[k].
+    free = [(t, k) for k, t in enumerate(ready_at)]
+    heapq.heapify(free)
+    done_count = [0] * len(ready_at)
+    finish = np.empty(len(arrivals))
+    for i, (a, s) in enumerate(zip(arrivals, service)):
+        t_free, k = heapq.heappop(free)
+        start = max(a, t_free)
+        if done_count[k] < slow_first:  # replica not warmed up yet
+            s += slow_extra
+        done_count[k] += 1
+        finish[i] = start + s
+        heapq.heappush(free, (finish[i], k))
+    return finish
+
+
+def ms(x):
+    return 1000.0 * x
+
+
+print("1) One replica, mean service 10 ms, Poisson arrivals (50,000 requests each)")
+print("   load  p50 ms  p99 ms  mean W ms   L sampled  lambda*W")
+mean_s = 0.010
+for rho in [0.3, 0.5, 0.7, 0.8, 0.9, 0.95]:
+    lam = rho / mean_s
+    n = 50_000
+    arr = np.cumsum(rng.exponential(1 / lam, n))
+    svc = service_times(n, 0.008, 0.002)
+    fin = serve(arr, svc, [0.0])
+    w = fin - arr
+    grid = np.arange(arr[0], fin[-1], 0.001)
+    in_sys = np.searchsorted(arr, grid, "right") - np.searchsorted(np.sort(fin), grid, "right")
+    lam_hat = n / (fin[-1] - arr[0])
+    print(f"   {rho:4.2f}  {ms(np.percentile(w, 50)):6.1f}  {ms(np.percentile(w, 99)):6.1f}"
+          f"  {ms(w.mean()):9.1f}  {in_sys.mean():10.2f}  {lam_hat * w.mean():8.2f}")
+
+print("\n2) Traffic doubles at t = 60 s; each replica serves about 50 requests/s")
+
+
+def arrivals_step():
+    t, out = 0.0, []
+    while t < 180.0:
+        t += rng.exponential(1 / (120.0 if t < 60.0 else 240.0))
+        out.append(t)
+    return np.array(out[:-1])
+
+
+arr = arrivals_step()
+svc = service_times(len(arr), 0.015, 0.005)
+window = arr >= 60.0
+scenarios = [
+    ("8 replicas all the time", [0.0] * 8, 0, 0.0, 8 * 180),
+    ("4 + 4 added, ready 5 s after decision", [0.0] * 4 + [75.0] * 4, 0, 0.0, 4 * 180 + 4 * 110),
+    ("4 + 4 added, cold start 60 s", [0.0] * 4 + [130.0] * 4, 0, 0.0, 4 * 180 + 4 * 110),
+    ("4 + 4 added, ready 5 s, no warmup", [0.0] * 4 + [75.0] * 4, 20, 0.5, 4 * 180 + 4 * 110),
+]
+print("   scenario                                 p50 ms   p99 ms  max wait s  replica-s")
+for name, ready, k, extra, cost in scenarios:
+    w = serve(arr, svc, ready, k, extra) - arr
+    print(f"   {name:39s} {ms(np.percentile(w[window], 50)):7.1f} {ms(np.percentile(w[window], 99)):8.1f}"
+          f" {w.max():10.2f} {cost:10d}")
+print("   (decision at t = 70 s: 10 s to notice the overload)")
+
+print("\n3) Fan-out: a request waits for its slowest of n servers")
+for p, n in [(0.01, 1), (0.01, 100), (0.0001, 2000)]:
+    formula = 1 - (1 - p) ** n
+    sim = (rng.random((20_000, n)) < p).any(axis=1).mean()
+    print(f"   p = {p:<6} n = {n:4d}: P(request slow) formula {formula:.3f}, simulated {sim:.3f}")
+
+print("\n4) Rolling out v2, which fails on 3% of requests (v1 fails on 1%)")
+
+
+def z_score(e1, n1, e2, n2):
+    p = (e1 + e2) / (n1 + n2)
+    se = np.sqrt(p * (1 - p) * (1 / n1 + 1 / n2))
+    return 0.0 if se == 0 else (e2 / n2 - e1 / n1) / se
+
+
+def rollout(share, shadow, total=200_000, check_every=500):
+    e1 = n1 = e2 = n2 = served_bad = 0
+    for start in range(0, total, check_every):
+        to_v2 = rng.random(check_every) < share
+        fail_v1 = rng.random(check_every) < 0.01
+        fail_v2 = rng.random(check_every) < 0.03
+        if shadow:  # v2 sees a copy of every request; users only get v1
+            n1 += check_every; e1 += fail_v1.sum()
+            n2 += check_every; e2 += fail_v2.sum()
+        else:
+            n1 += (~to_v2).sum(); e1 += fail_v1[~to_v2].sum()
+            n2 += to_v2.sum(); e2 += fail_v2[to_v2].sum()
+            served_bad += fail_v2[to_v2].sum()
+        if n2 >= 200 and z_score(e1, n1, e2, n2) > 3.0:
+            return start + check_every, n2, served_bad
+    return total, n2, served_bad
+
+
+caught = {}
+for name, share, shadow in [("canary 5%", 0.05, False), ("canary 1%", 0.01, False),
+                            ("shadow (mirror all)", 1.0, True)]:
+    reqs, n2, bad = rollout(share, shadow)
+    caught[name] = reqs
+    print(f"   {name:20s} caught after {reqs:6d} requests, v2 saw {n2:6d},"
+          f" failed v2 answers sent to users {bad:4d}")
+r = caught["canary 5%"]
+print(f"   switching everyone to v2 for those {r} requests: about {0.03 * r:.0f} failures"
+      f" instead of {0.01 * r:.0f}")
+```
+
+<strong>Latency against load.</strong> One replica takes 10 ms per request on average. As load rises from 30% to 95%, the p50 grows about sevenfold but the p99 more than elevenfold, and at 90% load the p99 is six times the p50. The mean hides how bad the tail is.
+
+<strong>Little's law.</strong> The program counts the requests in the system every millisecond and compares the average with $\lambda W$. They agree in every row to two decimals. The law predicts this for a window in which the system starts and ends empty; sampling once a millisecond is the only approximation.
+
+<strong>Cold starts.</strong> Traffic doubles at 60 seconds, from 120 to 240 requests per second, while four replicas handle about 200. The overload is noticed at 70 seconds. Keeping eight replicas all the time holds the p99 under 40 ms but costs the most replica-seconds. Adding four replicas after the decision saves about a fifth of that cost. But the queue built during the delay pushes the p99 to about 2 seconds with a 5-second start, and over 11 seconds with a 60-second cold start. Skipping warm-up (each new replica's first 20 requests take an extra half second) nearly doubles the p99 of the fast-start case.
+
+<strong>Fan-out.</strong> The formula and a random simulation agree. For 100 servers that are each slow 1% of the time, they give 0.634 and 0.635. For 2,000 servers slow 0.01% of the time, they give 0.181 and 0.179.
+
+<strong>Catching a bad version.</strong> Version 2 fails on 3% of requests, against 1% for version 1. A smaller canary exposes fewer users at a time but needs about five times as many requests to reach a verdict, so its total harm is not smaller. Shadow traffic decides fastest and sends no failed answers to users, because users still get version 1. Switching everyone at once would have tripled the failures over the same stretch. The rule "stop when the z-score exceeds 3", checked again and again, has no correction for repeated looks; a real rollout system needs one.
+
+<h2 id="limitations">Limits and trade-offs</h2>
+
+This section lists the hard parts of serving and what the simulation leaves out.
+
+<strong>Throughput against latency.</strong> Batching and high utilisation raise throughput but lengthen queues and the tail. [§4.3][clipper] The right operating point depends on the SLO, not on the hardware's peak.
+
+<strong>Tails have many causes.</strong> Shared machines, background jobs, garbage collection, layers of queueing, power throttling and energy-saving modes all add variability, and removing all of it is impractical. [Why Variability Exists][tail] Caching alone does not fix the tail. [Reducing Component Variability][tail] A hedged request sends a second copy once the first has waited longer than the 95th-percentile latency. In one benchmark this cut the 99.9th-percentile latency from 1,800 ms to 74 ms with 2% more requests. [Living with Latency Variability][tail]
+
+<strong>Little's law is about averages.</strong> Each of its three quantities is an average, so it cannot give a p99. [§2.1][little]
+
+<strong>Scaling is slow compared with traffic.</strong> Detection delay plus cold start lets queues build, as the simulation shows. Over-provisioning avoids that but costs money. Warm-up protects the first users of a new replica but delays readiness. [Model Warmup][triton]
+
+<strong>Safe rollouts cost capacity.</strong> Loading a second version needs more peak memory; for very large models the resource-preserving switch leaves a gap on that replica. [§2.1.1, §2.1.2][tfs] Shadow traffic doubles compute for the mirrored share.
+
+<strong>Online learning is rare.</strong> TensorFlow Serving's authors note that updating models in place while serving was generally not done at Google, partly because it is hard to debug and to quality-check. [§1.1][tfs]
+
+<strong>System numbers are old or specific.</strong> Clipper and TensorFlow Serving measured 2016–2017 hardware; Triton facts here are for version 2.72.0; vLLM's 2–4 times is against its 2023 baselines. [§6][clipper] [§4][tfs] [abstract][paged]
+
+<strong>The simulation is a toy.</strong> One queue, no batching, no network, invented service times and delays. Failures are assumed to be directly visible, such as exceptions; real quality problems may need labels that arrive later.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover tail latency, a hand calculation, a boundary case, a rollout design and a diagnosis.
+
+1. Why do serving teams set targets on the p99 rather than the mean?
+
+   <strong>Answer:</strong> Users feel individual requests, and a small slow fraction touches many users. Fan-out makes it worse: with 100 servers each slow 1% of the time, 63% of requests are slow. The mean can look fine while the tail is bad; at 90% load in the example the mean is 56 ms but the p99 is 248 ms.
+
+2. A server handles 400 requests per second and averages 12 requests in the system. What is the average latency? A request fans out to 50 shards, each slow 0.1% of the time; how often is it slow?
+
+   <strong>Answer:</strong> $W=L/\lambda=12/400=0.03$ s, or 30 ms. $1-0.999^{50}\approx0.0488$, about 4.9% of requests.
+
+3. Can Little's law give you the p99? What happens at $\rho=1.05$?
+
+   <strong>Answer:</strong> No; it links averages only, and percentiles need the full distribution. At $\rho\ge1$ requests arrive faster than they are served, so the queue and the waiting time keep growing and there is no steady state. vLLM's measurements show latency exploding once the request rate passes capacity.
+
+4. A 120 GB model must replace another 120 GB model on GPUs that fit only one copy. How would you roll it out?
+
+   <strong>Answer:</strong> On each replica the switch must be resource-preserving (unload, then load), which leaves a gap, so roll replica by replica while the others keep serving. Start with a canary on a few replicas, or with shadow traffic on spare hardware if the risk is high; shadowing costs extra compute but exposes no users. Keep the old version registered so a rollback is one command.
+
+5. After autoscaling was added, average latency stayed flat but complaints rose during traffic spikes. What is a likely cause?
+
+   <strong>Answer:</strong> Cold starts and missing warm-up. New replicas take time to load and their first requests are slow, so queues build during spikes and the tail grows, while daily averages hide it. In the example the p99 was 1,981 ms with a 5-second start, 11,431 ms with a 60-second start and 3,841 ms without warm-up. Fixes include spare warm capacity, faster loading, warm-up before readiness and earlier scaling signals.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces how serving became its own field and points to related articles.
+
+For years, machine-learning research focused on training, and serving was treated as easy. Clipper's authors argued in 2017 that inference poses its own system problems, and that most frameworks offered only basic offline batch inference. [§2][clipper] Inside Google, serving had mostly been built ad hoc for each application. TensorFlow Serving, started in 2015 and open-sourced in 2016, set out to be one framework for most serving workloads. [§1, §4][tfs] The two projects were developed at the same time and share ideas such as batching. [§1.1][tfs]
+
+The queueing ideas are older. John Little published his proof of $L=\lambda W$ in 1961, and fifty years later reviewed how it spread into operations management and computer architecture. [abstract, §4][little] Dean and Barroso's 2013 article argued that large services must tolerate latency variability rather than try to remove all of it, much as fault-tolerant systems live with failures. [Conclusion][tail]
+
+Large language models brought new problems: sequential generation and a growing KV cache. PagedAttention and vLLM, presented at SOSP 2023, treated KV-cache memory like an operating system's virtual memory. [p. 1, §1][paged]
+
+Next steps: the [model registry](/en/wiki/model-registry/) tracks which version should serve, and the [ML lifecycle](/en/wiki/ml-lifecycle/) places serving in the larger loop. The [KV cache](/en/wiki/kv-cache/) article explains what LLM servers store. Later articles cover `dynamic-batching`, `batch-inference`, `continuous-batching`, `inference-latency`, `canary-shadow` and `model-compilation`.
+
+[clipper]: https://arxiv.org/pdf/1612.03079v2
+[tfs]: https://arxiv.org/pdf/1712.06139v2
+[triton]: https://github.com/triton-inference-server/server/tree/v2.72.0/docs/user_guide
+[little]: https://doi.org/10.1287/opre.1110.0940
+[tail]: https://www.barroso.org/publications/TheTailAtScale.pdf
+[paged]: https://arxiv.org/pdf/2309.06180v1

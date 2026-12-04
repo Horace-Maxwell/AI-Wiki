@@ -1,0 +1,404 @@
+---
+{"topic": "model-compilation", "locale": "en", "title": "Model compilation: turning a model's graph into fast device code", "description": "A model compiler captures a model's computation graph, simplifies it, and generates fast kernels for a GPU or CPU. Learn tracing versus scripting, TorchDynamo's guards and graph breaks, intermediate representations and lowering, constant folding, dead-code elimination and layouts, TVM and XLA autotuning, JIT versus AOT, and why changing shapes cause recompilation.", "kind": "engineering", "level": "intermediate", "sources": ["ansel-pytorch2-2024-scoped-017", "chen-tvm-2018-scoped-017", "openxla-architecture-doc-scoped-017", "openxla-gpu-architecture-doc-scoped-017", "openxla-persisted-autotuning-doc-scoped-017"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">From Python code to one fast kernel</h2>
+
+A model compiler takes the operations of a neural network and rewrites them as a small number of fast programs for a GPU or CPU. It first captures the model as a graph. Then it simplifies the graph and generates code tuned to the hardware.
+
+Think of a cook who reads a recipe one line at a time. "Fetch the eggs. Put them back. Fetch the eggs again and whisk." Each line is fine, but the trips to the fridge waste time. A cook who reads the whole recipe first can plan: fetch everything once, skip steps whose result is thrown away, and do several steps in one bowl.
+
+Most deep-learning code runs like the first cook. In **eager mode**, the framework runs each operator as soon as Python reaches it. That is easy to write and debug. But the framework sees only one operator at a time, so it cannot plan across operators. [§1][ansel]
+
+A compiler is the second cook. It needs the whole recipe, a **computational graph**: nodes are operations on tensors, and edges show which result feeds which operation. With the graph in hand it can pre-compute anything that never changes, merge steps so data stays on the chip, and plan memory ahead. [§3][tvm]
+
+This article explains how the graph is captured, how it is simplified and lowered to code, how the code is tuned, and why compiled models sometimes compile again.
+
+<h2 id="theory">How a model compiler works</h2>
+
+This section follows a model through the compiler: capture, intermediate representations, graph-level rewrites, code generation and tuning, then the timing questions of JIT, AOT and changing shapes.
+
+### Capturing the graph
+
+A Python model is code, not a graph. Getting a graph out of it is called **graph capture**. Ansel and colleagues compare several approaches in their paper on PyTorch 2. [§2][ansel]
+
+<strong>Tracing.</strong> Run the model once on an example input and record every tensor operation that happens. `torch.jit.trace` works this way. It never sees Python's `if` statements, only the path the example took. If a later input should take the other branch, the recorded graph silently gives a wrong answer. Prints, logging and other non-tensor code are also dropped. [§2.1][ansel]
+
+<strong>Scripting.</strong> Parse the Python source and translate it into a graph language. `torch.jit.script` does this. It handles branches correctly, but one unsupported Python feature makes the whole model fail to compile. On the TorchBench suite it worked for 36 of 80 models (45%). [§2.2, Table 1][ansel]
+
+<strong>Other routes.</strong> Lazy tensors delay execution and collect a graph every iteration, which adds overhead and delays the first GPU kernel. Python-level tracing with proxy objects still makes mistakes: a call to `torch.rand` can be frozen into the graph as one fixed random value. JAX avoids much of this by asking users to write pure functions without value-dependent Python branches. [§2.3, §2.4, §2.6][ansel]
+
+<strong>Bytecode capture.</strong> TorchDynamo, the front end of `torch.compile` in PyTorch 2, hooks into the Python interpreter. Just before a function runs, it reads the function's bytecode, pulls the tensor operations out into a graph, and hands that graph to a backend compiler. [§3.1, §3.2][ansel]
+
+Two ideas make this robust. A **guard** is a cheap check on the assumptions the compiled code relied on, such as tensor shapes, data types or Python constants. Cached code runs only if every guard passes; otherwise the function is compiled again. [§3.3][ansel]
+
+A **graph break** handles code the compiler cannot capture, such as a call into an outside library or a branch on a tensor's values. The graph so far is compiled, the awkward code runs as normal Python, and capture resumes afterwards. Branches on shapes or types are not breaks: they are fixed by guards. [§3.6, §3.8][ansel]
+
+With this design TorchDynamo captured 74 of 80 TorchBench models (93%) and all 46 HuggingFace models, where TorchScript managed none of the HuggingFace ones. [§6.1, Table 1][ansel]
+
+### Intermediate representations and lowering
+
+An **intermediate representation (IR)** is the compiler's internal language for the program. Model compilers use several, from high level to low level. Moving from one to the next is called **lowering**.
+
+At the top is the graph of tensor operations. Its nodes are whole matrix multiplications or convolutions on large arrays, not single machine instructions. This view shows the global structure but says nothing about loops. [§3][tvm]
+
+In PyTorch 2, AOTAutograd first adds the backward graph for training and breaks big operators into smaller primitive ones. TorchInductor then lowers the graph into a loop-level IR with 54 primitive operations. Each tensor is described by a small function that computes one element from loads of other tensors. Finally it prints Triton code for GPUs or C++ for CPUs. [§3.9, §4.2, §4.3][ansel]
+
+XLA follows a similar path. It accepts StableHLO, a set of about 100 operations with static shapes. It optimises at that level, converts to its internal HLO, applies hardware-specific rewrites, and emits LLVM IR that LLVM turns into machine code. [How it works][xla] [Introduction][xlagpu]
+
+### Graph-level rewrites
+
+With the whole graph in view, the compiler rewrites it into an equivalent but cheaper graph.
+
+<strong>Constant folding.</strong> If every input of an operation is known before the model runs, compute it once at compile time. TVM pre-computes such parts of the graph. [§3][tvm] TorchInductor's **parameter freezing** does this for inference: parts of the model that depend only on trained weights are folded away. [§6.4][ansel]
+
+Batch normalisation at inference is a classic case. Its statistics and parameters are frozen, so four operations collapse into one multiply-add:
+
+$$\gamma\,\frac{x-\mu}{\sqrt{\sigma^{2}+\epsilon}}+\beta=s\,x+b,\qquad s=\frac{\gamma}{\sqrt{\sigma^{2}+\epsilon}},\quad b=\beta-s\,\mu$$
+
+In words: everything except the input $x$ is a constant per channel, so the compiler computes the scale $s$ and shift $b$ once and the layer becomes "multiply, then add". (See [batch normalization](/en/wiki/batch-normalization/) for the layer itself.)
+
+<strong>Dead-code elimination.</strong> Remove operations whose results never reach an output, such as a debugging value nobody reads. This is only safe for operations without side effects.
+
+<strong>Common-subexpression elimination.</strong> If the same expression is computed twice from the same inputs, compute it once. XLA runs this among its first passes, and TorchInductor does it while printing code. [How it works][xla] [§4.5][ansel]
+
+<strong>Layout.</strong> A matrix can be stored row by row or column by column. XLA separates a tensor's logical shape from its memory layout, picks a preferred layout for each operation, and inserts copy operations only where neighbours disagree. TVM transforms layouts between producer and consumer in the same way. [Layout Assignment][xlagpu] [§3][tvm]
+
+<strong>Memory planning.</strong> An eager framework allocates memory as each operator runs. A compiler knows the whole program in advance, so it can plan buffers ahead and reuse them. [Buffer Assignment and Scheduling][xlagpu] [§3][tvm]
+
+<strong>Fusion.</strong> The biggest win usually comes from merging several operations into one kernel, so intermediate results stay in registers instead of travelling to main memory and back. XLA's documentation calls fusion its single most important optimisation. [Fusion][xlagpu] In TorchInductor's ablation (float16 inference on HuggingFace models, one A100), turning off fusion and inlining together turned a 1.91× speedup into a 0.80× slowdown. [§6.4, Table 4][ansel] The rules for what can be fused belong to the later article `operator-fusion`.
+
+### Generating and tuning kernels
+
+A **kernel** is one program launched on the GPU. Writing one by hand for every combination of fused operations, data type and layout does not scale: the number of combinations grows too fast. TVM's answer is to generate them. [§3][tvm]
+
+TVM describes each operator with a tensor expression that says *what* each output element is. A separate **schedule** says *how* to compute it: loop order, tile sizes, which threads do what, which data sits in fast memory. Schedule changes never change the result, only the speed. TVM took this split from the Halide image-processing language. [§4.1][tvm]
+
+Choosing a schedule is a search problem. TVM specialises each operator to its exact input shape, and the space of choices can hold billions of configurations. Measuring every one on the device is too slow. TVM therefore trains a cost model (gradient-boosted trees by default) to predict which candidates are faster, tries promising ones on real hardware, and retrains as results arrive. A prediction took about 0.67 ms, thousands of times faster than a measurement. [§5][tvm] This search is called **autotuning**.
+
+XLA's GPU backend makes a similar choice per operation. It either calls a vendor library such as cuBLAS or cuDNN, or generates code itself, for some fusions through Triton with chosen tile sizes. [Library Selection, Triton code generation][xlagpu] Tuning those tiles can take a long time, so XLA can save the results in a per-fusion cache. The cache goes stale when the GPU type changes or the compiler produces different fusions. [whole page][xlatune]
+
+### JIT, AOT and changing shapes
+
+A **just-in-time (JIT)** compiler compiles while the program runs, the first time each piece of code is reached. TorchDynamo is a JIT compiler. An **ahead-of-time (AOT)** compiler finishes before deployment and ships the result. TVM builds a deployable module of graph, generated operators and parameters. XLA's runtime can also be stored for AOT use. [abstract][ansel] [§2][tvm] [Runtime][xlagpu]
+
+JIT pays its compile time inside the running job. A rough break-even point, our own back-of-envelope formula rather than one from the sources, is:
+
+$$N^{*}=\frac{T_{\text{compile}}}{t_{\text{eager}}-t_{\text{compiled}}}$$
+
+In words: compilation pays off after $N^{*}$ calls, the compile time divided by the time saved on each call. A job with fewer calls is better left uncompiled.
+
+Shapes are the other catch. Many deep-learning compilers produce code for one exact set of input shapes and must recompile if any shape changes. Batch size and sequence length often vary, for example in an inference service that groups however many requests arrived. [§5][ansel]
+
+PyTorch 2 handles this with **symbolic shapes**. By default it treats input sizes as possibly variable and weights as fixed. It records the first concrete size as a hint and guards on any decision that depended on it. Sizes 0 and 1 are kept as special constants, because code often tests for them. [§5.1, §5.2][ansel] A common alternative is **bucketing**: pad each batch up to the next of a few fixed sizes, here powers of two, and compile once per bucket. The wasted fraction of computed rows is:
+
+$$\text{waste}=1-\frac{\sum_i n_i}{\sum_i 2^{\lceil\log_2 n_i\rceil}}$$
+
+In words: compare the rows actually requested with the rows computed after padding. The definition is ours, for the example below.
+
+<h2 id="implementation">A toy compiler in Python</h2>
+
+The program below is a toy compiler written for this article. It traces a small function into a graph, folds constants, collapses a chain of multiply-adds, removes dead code, and generates one fused loop. It counts memory traffic as elements read plus written, assuming each operation is its own kernel. Nothing runs on a GPU, and nothing is timed.
+
+```python
+import numpy as np
+
+# A toy model compiler, written for teaching. Nothing runs on a GPU.
+# It traces a Python function into a graph, folds constants, simplifies,
+# removes dead code, generates one fused loop, and counts memory traffic.
+
+
+class Graph:
+    def __init__(self):
+        self.nodes = []  # [op, args, value]; value is the example result
+
+    def add(self, op, args, value):
+        self.nodes.append([op, tuple(args), np.asarray(value, dtype=float)])
+        return Tensor(self, len(self.nodes) - 1)
+
+
+class Tensor:
+    def __init__(self, g, i):
+        self.g, self.i = g, i
+
+    @property
+    def val(self):
+        return self.g.nodes[self.i][2]
+
+    def lift(self, other):
+        if isinstance(other, Tensor):
+            return other
+        return self.g.add("const", (), other)
+
+    def binary(self, op, other, fn, swap=False):
+        o = self.lift(other)
+        a, b = (o, self) if swap else (self, o)
+        return self.g.add(op, (a.i, b.i), fn(a.val, b.val))
+
+    def __add__(self, o): return self.binary("add", o, np.add)
+    def __radd__(self, o): return self.binary("add", o, np.add, True)
+    def __sub__(self, o): return self.binary("sub", o, np.subtract)
+    def __rsub__(self, o): return self.binary("sub", o, np.subtract, True)
+    def __mul__(self, o): return self.binary("mul", o, np.multiply)
+    def __rmul__(self, o): return self.binary("mul", o, np.multiply, True)
+    def __truediv__(self, o): return self.binary("div", o, np.divide)
+
+    def sum(self):
+        return self.g.add("sum", (self.i,), self.val.sum())
+
+
+def sqrt(t): return t.g.add("sqrt", (t.i,), np.sqrt(t.val))
+def exp(t): return t.g.add("exp", (t.i,), np.exp(t.val))
+def relu(t): return t.g.add("relu", (t.i,), np.maximum(t.val, 0.0))
+
+
+FN = {"add": np.add, "sub": np.subtract, "mul": np.multiply, "div": np.divide,
+      "sqrt": np.sqrt, "exp": np.exp, "relu": lambda a: np.maximum(a, 0.0),
+      "sum": np.sum}
+
+
+def trace(fn, x, params):
+    g = Graph()
+    xt = g.add("input", (), x)
+    pt = {k: g.add("const", (), v) for k, v in params.items()}  # frozen weights
+    out = fn(xt, pt)
+    return g, out.i
+
+
+def count_ops(g, live):
+    return sum(1 for i in live if g.nodes[i][0] not in ("input", "const"))
+
+
+def traffic(g, live):
+    # elements read and written if every op is its own kernel
+    total = 0
+    for i in live:
+        op, args, val = g.nodes[i]
+        if op not in ("input", "const"):
+            total += sum(g.nodes[a][2].size for a in args) + val.size
+    return total
+
+
+def reachable(g, out):
+    order, seen = [], set()
+
+    def visit(i):
+        if i not in seen:
+            seen.add(i)
+            for a in g.nodes[i][1]:
+                visit(a)
+            order.append(i)  # inputs before the ops that use them
+
+    visit(out)
+    return order
+
+
+def fold_constants(g):
+    folded = 0
+    for node in g.nodes:
+        op, args = node[0], node[1]
+        if op not in ("input", "const") and all(g.nodes[a][0] == "const" for a in args):
+            node[0], node[1] = "const", ()  # node[2] already holds the value
+            folded += 1
+    return folded
+
+
+def to_affine(g, out):
+    # Rewrite add/sub/mul/div chains on one input into s * x + b.
+    form = {}
+    for i, (op, args, val) in enumerate(g.nodes):
+        if op == "input":
+            form[i] = (i, 1.0, 0.0)
+        elif op in ("add", "sub", "mul", "div") and len(args) == 2:
+            fa, fb = form.get(args[0]), form.get(args[1])
+            ca = g.nodes[args[0]][2] if g.nodes[args[0]][0] == "const" else None
+            cb = g.nodes[args[1]][2] if g.nodes[args[1]][0] == "const" else None
+            if fa and fb and fa[0] == fb[0] and op in ("add", "sub"):
+                sign = 1.0 if op == "add" else -1.0
+                form[i] = (fa[0], fa[1] + sign * fb[1], fa[2] + sign * fb[2])
+            elif fa and cb is not None:
+                s, b = fa[1], fa[2]
+                form[i] = {"add": (fa[0], s, b + cb), "sub": (fa[0], s, b - cb),
+                           "mul": (fa[0], s * cb, b * cb),
+                           "div": (fa[0], s / cb, b / cb)}[op]
+            elif fb and ca is not None and op in ("add", "mul"):
+                s, b = fb[1], fb[2]
+                form[i] = (fb[0], s, b + ca) if op == "add" else (fb[0], s * ca, b * ca)
+    root = g.nodes[out][1][0]  # the relu's argument
+    src, s, b = form[root]
+    sc = g.add("const", (), s)
+    bc = g.add("const", (), b)
+    fma = g.add("fma", (src, sc.i, bc.i), g.nodes[src][2] * s + b)
+    g.nodes[out][1] = (fma.i,)
+    return s, b
+
+
+KERNEL = '''def kernel(x, s, b, out):
+    rows, cols = x.shape
+    for i in range(rows):
+        for j in range(cols):
+            v = x[i, j] * s[j] + b[j]
+            out[i, j] = v if v > 0.0 else 0.0
+'''
+
+
+def block(x, p):
+    h = (x - p["mean"]) / sqrt(p["var"] + 1e-5) * p["gamma"] + p["beta"]
+    debug = exp(h)  # computed but never used
+    return relu(h * 0.5 + x * 0.5)
+
+
+def eager(x, p):
+    h = (x - p["mean"]) / np.sqrt(p["var"] + 1e-5) * p["gamma"] + p["beta"]
+    return np.maximum(h * 0.5 + x * 0.5, 0.0)
+
+
+rng = np.random.default_rng(0)
+N, C = 64, 16
+params = {"mean": rng.normal(size=C), "var": rng.uniform(0.5, 2.0, C),
+          "gamma": rng.normal(size=C), "beta": rng.normal(size=C)}
+x_example = rng.normal(size=(N, C))
+
+g, out = trace(block, x_example, params)
+live = list(range(len(g.nodes)))
+t0 = traffic(g, live)
+print(f"1) Traced graph: {len(g.nodes)} nodes, {count_ops(g, live)} ops "
+      f"(one kernel each), traffic {t0} elements")
+print("   ops:", " ".join(n[0] for n in g.nodes if n[0] not in ("input", "const")))
+n_fold = fold_constants(g)
+print(f"   constant folding: {n_fold} ops evaluated at compile time "
+      f"-> {count_ops(g, range(len(g.nodes)))} ops left")
+s, b = to_affine(g, out)
+live = reachable(g, out)
+print(f"   simplify + dead-code elimination: {count_ops(g, live)} ops left: "
+      + " ".join(g.nodes[i][0] for i in live if g.nodes[i][0] not in ("input", "const")))
+print(f"   traffic as separate kernels {traffic(g, live)} elements")
+fused = N * C + 2 * C + N * C
+print(f"   fused into 1 kernel: reads x once, s and b once, writes y once: {fused} elements")
+print(f"   traffic ratio, traced graph / fused kernel: {t0 / fused:.1f}x")
+print("   generated kernel:")
+print("     " + KERNEL.rstrip().replace("\n", "\n     "))
+scope = {}
+exec(compile(KERNEL, "<generated>", "exec"), scope)
+x_new = rng.normal(size=(N, C))
+y = np.empty_like(x_new)
+scope["kernel"](x_new, s, b, y)
+print(f"   new input: max |compiled - eager| = {np.abs(y - eager(x_new, params)).max():.1e}")
+
+print("\n2) Tracing records one path through Python control flow")
+
+
+def gated(x):
+    if float(x.sum().val) > 0:  # the tracer reads a concrete value here
+        return x * 2.0
+    return x - 1.0
+
+
+def replay(g, out, x):
+    vals = {}
+    for i, (op, args, val) in enumerate(g.nodes[: out + 1]):
+        if op == "input":
+            vals[i] = x
+        elif op == "const":
+            vals[i] = val
+        else:
+            vals[i] = FN[op](*[vals[a] for a in args])
+    return vals
+
+
+xa = np.array([1.0, 2.0, 3.0])
+xb = np.array([-1.0, -2.0, -3.0])
+g2 = Graph()
+xt = g2.add("input", (), xa)
+o2 = gated(xt)
+sum_node = 1  # the guard: sign of x.sum() must match the traced example
+expected_positive = True
+y_replay = replay(g2, o2.i, xb)[o2.i]
+y_true = xb * 2.0 if xb.sum() > 0 else xb - 1.0
+print(f"   traced on {xa.tolist()}: graph = {' '.join(n[0] for n in g2.nodes)}")
+print(f"   replay on {xb.tolist()}: {y_replay.tolist()}, correct {y_true.tolist()}")
+guard_ok = (replay(g2, sum_node, xb)[sum_node] > 0) == expected_positive
+print(f"   guard 'x.sum() > 0' holds for new input: {guard_ok} -> retrace instead of replay")
+
+print("\n3) Recompilation when the batch size changes (300 calls)")
+sizes = rng.integers(1, 65, size=300)
+static = len(set(sizes.tolist()))
+buckets = [1 << int(np.ceil(np.log2(n))) for n in sizes]
+waste = 1 - sizes.sum() / sum(buckets)
+symbolic = len({"1" if n == 1 else "n>=2" for n in sizes.tolist()})
+print(f"   distinct batch sizes seen: {static}")
+print(f"   specialise on exact shape:      {static} compilations")
+print(f"   pad to power of two:            {len(set(buckets))} compilations, "
+      f"{100 * waste:.1f}% of computed rows are padding")
+print(f"   symbolic batch (1 kept apart):  {symbolic} compilations")
+```
+
+<strong>The traced graph.</strong> The function is batch normalisation followed by `relu(0.5*h + 0.5*x)`, plus an unused `exp` for debugging. Tracing records 19 nodes: one input, the frozen parameters, three literal constants and 11 operations. Run as 11 separate kernels, they would move 19,587 elements.
+
+<strong>Folding and dead code.</strong> Constant folding computes `var + eps` and its square root at compile time, leaving 9 operations. A rewrite then merges all the multiply-and-add steps on `x` into one `fma` (fused multiply-add) with a per-channel scale and shift; the residual mix folds into the same pair. Dead-code elimination drops the unused `exp` and the replaced operations. Two operations remain, `fma` and `relu`, moving 4,128 elements.
+
+<strong>One kernel.</strong> The generated kernel reads `x` once, reads the 16 scales and 16 shifts once, and writes the output once: 2,080 elements, 9.4 times fewer than the traced graph. This is a count of elements moved in a toy, not a measured speedup. On a fresh input it matches eager numpy to within $8.9\times10^{-16}$. The tiny difference comes from adding in a different order.
+
+<strong>A traced branch.</strong> Traced on [1, 2, 3], the gated function records only the `x * 2` branch. Replayed on [−1, −2, −3] it returns [−2, −4, −6], while the correct answer is [−2, −3, −4]. A guard on `x.sum() > 0` fails for the new input, which tells the system to trace again instead of replaying.
+
+<strong>Shapes.</strong> A seeded stream of 300 calls uses 63 distinct batch sizes between 1 and 64. Compiling for each exact shape needs 63 compilations. Padding to powers of two needs 7, but 23.5% of the computed rows are padding. A symbolic batch size that keeps size 1 apart needs only 2.
+
+<h2 id="limitations">Limits and trade-offs</h2>
+
+This section lists what compilers cannot do well and what the toy leaves out.
+
+<strong>Compile time is real cost.</strong> Autotuning measures many candidates, and per-fusion tuning can take long enough that XLA offers caches. [§5][tvm] [whole page][xlatune] Benchmarks usually exclude warm-up: PyTorch 2's timings skip 3 warm-up iterations. [§6][ansel] The first request to a JIT-compiled model can therefore be much slower than the rest.
+
+<strong>Capture is never complete.</strong> Value-dependent branches, `.item()` calls and outside libraries cause graph breaks, and each break splits the graph into smaller pieces with less room to optimise. [§3.8, §5.3][ansel] Record/replay tracing is worse: it can return wrong answers without any error. [§2.1][ansel]
+
+<strong>Recompilation.</strong> Static-shape compilers recompile for every new shape. [§5][ansel] Symbolic shapes reduce that, but some features need fixed shapes; TorchInductor disables CUDA Graphs with dynamic shapes, for example. [§4.7][ansel] Lazy-tensor systems must recompile whenever the captured graph changes. [§2.3][ansel]
+
+<strong>Speedups vary.</strong> Across 180+ models on an NVIDIA A100, TorchInductor's geometric-mean speedup was 2.27× for inference and 1.41× for training. [abstract][ansel] Other compilers in the same comparison slowed many models down. [§6.3][ansel] TVM's 1.6×–3.8× gains came from 2018 hardware and libraries, and the largest from unusual operators (4×4 convolutions with stride 2) that the vendor library handled poorly. [§6.1][tvm] Measure on your own model.
+
+<strong>Folding must respect meaning.</strong> Only pure, deterministic operations can be folded or deleted. Folding a random-number call freezes one draw forever, and deleting a logging call changes behaviour. [§2.4][ansel]
+
+<strong>Caches go stale.</strong> Saved tuning results are valid only for the same GPU type and the same generated fusions; checking versions is left to the user. [whole page][xlatune]
+
+<strong>The toy is a toy.</strong> It counts elements, not bytes or time. Its rewrite handles only multiply-add chains on one input, its guard is hard-coded, and its "symbolic" policy is a counting rule.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover capture, a hand calculation, a counterexample, a design choice and a benchmark judgment.
+
+1. Why does tracing `if x.sum() > 0: return x * 2` on a positive example go wrong later, and what do guards add?
+
+   <strong>Answer:</strong> Tracing records only the operations that ran; the comparison happens in Python, outside the graph. The graph holds just the `x * 2` branch, so a negative input gets the wrong formula. A guard stores the assumption ("the sum was positive") and checks it before reuse; if it fails, the system recompiles. PyTorch 2 guards on shapes and types and graph-breaks on branches that depend on tensor values.
+
+2. Fold one batch-norm channel with $\gamma=2$, $\mu=1$, $\sigma^2=3$, $\epsilon=1$ and $\beta=0.5$, and check $x=3$. Then: a JIT compile takes 40 s, an eager call 12 ms and a compiled call 8 ms. After how many calls does compiling pay off?
+
+   <strong>Answer:</strong> $\sqrt{3+1}=2$, so $s=2/2=1$ and $b=0.5-1\cdot1=-0.5$. The original gives $2\cdot(3-1)/2+0.5=2.5$; the folded form gives $1\cdot3-0.5=2.5$. Break-even: $N^{*}=40/0.004=10{,}000$ calls.
+
+3. Is it always safe to fold an operation whose inputs are all constants?
+
+   <strong>Answer:</strong> No. It must also be pure and deterministic. `torch.rand(10)` has no tensor inputs, yet folding it would replace fresh random numbers with one frozen draw, the bug the PyTorch 2 paper shows for Python-level tracing. Operations with side effects, such as logging or counters, must not be removed by dead-code elimination either.
+
+4. An inference service sees batch sizes from 1 to 64. Compare exact-shape compilation, power-of-two buckets and symbolic shapes.
+
+   <strong>Answer:</strong> In the example: 63, 7 and 2 compilations. Buckets waste 23.5% of computed rows on padding. Symbolic shapes avoid both costs but give the compiler less to specialise on, and some features (such as CUDA Graphs in TorchInductor) are off with dynamic shapes. Choose buckets when compile time dominates and padding is cheap; choose symbolic shapes when sizes vary widely.
+
+5. A blog post says a compiler "made the first request 30 times slower, so compilation hurts". What is wrong with the conclusion?
+
+   <strong>Answer:</strong> The first call includes compilation and possibly autotuning. Steady-state speed must be measured after warm-up, as the PyTorch 2 benchmarks do, and compared separately with the one-off compile cost using the break-even count. Ahead-of-time compilation or warm-up requests can move that cost out of user traffic.
+
+<h2 id="research">History and further reading</h2>
+
+This section places the main systems in time and points to related articles.
+
+Early frameworks such as TensorFlow and Theano were graph-mode: users built a graph first. Researchers preferred eager frameworks like PyTorch, and graph-mode frameworks moved towards eager programming too. [§1][ansel] That made graph capture the central problem for compilers in eager frameworks.
+
+XLA began inside TensorFlow and is now part of the OpenXLA project, serving TensorFlow, JAX and PyTorch front ends. [Objectives][xla] TVM, posted in 2018, showed that one stack could take models from many frameworks. It generated competitive code for server GPUs, mobile GPUs, embedded CPUs and an FPGA accelerator, tuned with learned cost models. [abstract, §6][tvm]
+
+PyTorch 2 added `torch.compile` in March 2023, built on TorchDynamo for capture and TorchInductor for code generation; the paper appeared at ASPLOS 2024. [§1][ansel] TorchInductor chose Triton as its GPU output language because Triton kernels were often faster than hand-written libraries. [§4.1, §4.8][ansel]
+
+Next steps: [computational graphs](/en/wiki/computational-graphs/) explains the graph itself, and [automatic differentiation](/en/wiki/automatic-differentiation/) how backward graphs are built. [GPU computing](/en/wiki/gpu-computing/) introduces the hardware. [FlashAttention](/en/wiki/flash-attention/) is a fused kernel written by hand. [Memory bandwidth](/en/wiki/memory-bandwidth/) explains why moving fewer elements matters. The later articles `operator-fusion` and `gpu-kernels` go deeper into kernels, and `model-serving` covers what happens after a compiled model is deployed.
+
+[ansel]: https://pytorch.org/assets/pytorch2-2.pdf
+[tvm]: https://arxiv.org/pdf/1802.04799v3
+[xla]: https://github.com/openxla/xla/blob/21a715c24ab7b446c4784589778b54c16c05a99c/docs/architecture.md
+[xlagpu]: https://github.com/openxla/xla/blob/21a715c24ab7b446c4784589778b54c16c05a99c/docs/gpu_architecture.md
+[xlatune]: https://github.com/openxla/xla/blob/21a715c24ab7b446c4784589778b54c16c05a99c/docs/persisted_autotuning.md

@@ -1,0 +1,403 @@
+---
+{"topic": "model-compilation", "locale": "zh", "title": "模型编译：把模型的计算图变成高效的设备代码", "description": "模型编译器捕获模型的计算图，加以化简，再为 GPU 或 CPU 生成高效的核函数。本文介绍追踪与脚本化、TorchDynamo 的守卫与图中断、中间表示与降级、常量折叠、死代码消除与数据布局、TVM 与 XLA 的自动调优、即时编译与提前编译，以及形状变化为什么会触发重新编译。", "kind": "engineering", "level": "intermediate", "sources": ["ansel-pytorch2-2024-scoped-017", "chen-tvm-2018-scoped-017", "openxla-architecture-doc-scoped-017", "openxla-gpu-architecture-doc-scoped-017", "openxla-persisted-autotuning-doc-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening section and the first paragraphs of the other sections myself in both languages, then checked the edited text. Research and prose were done by the same writer subagent, so I checked facts.md claims against the sources directly. I reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads pinned to 1) and diffed it against example.stdout.txt (identical); both python blocks are byte-identical to example.py, the three display equations are identical across languages, and every quoted number matches the output. By hand I re-derived the batch-norm folding identity and exercise 2 (s = 1, b = -0.5, both forms give 2.5; N* = 40 / 0.004 = 10,000), the 19-node count (1 input, 4 parameters, 3 literals, 11 ops), the fused traffic 64*16 + 2*16 + 64*16 = 2080 and the ratio 19587 / 2080 = 9.4, and confirmed that the break-even and padding-waste formulas are labelled as ours. I downloaded and read the PyTorch 2 PDF from pytorch.org: abstract, sections 1, 2.1-2.6, 3.2-3.3, 3.6-3.9, 4.2-4.8, 5-5.3, 6-6.4; Tables 1-3 in layout-mode text and Table 4 from a rendered image of page 15 (1.91x all optimisations, 1.85x without parameter freezing, 0.80x without fusion and inlining; float16 HuggingFace inference on an A100). Table 1 is measured on an A100 and Table 2 on a V100; the article uses only Table 1 and never compares the two. I read TVM arXiv v3 sections 2, 3, 4.1, 5 and 6.1 (FPGA target, billions of configurations, gradient tree boosting default, 0.67 ms prediction, 1.6x-3.8x on a Titan X, DQN's unconventional 4x4 stride-2 convolutions), and the three OpenXLA docs at commit 21a715c in full. The reused chen-tvm-2018-scoped-017, openxla-architecture-doc-scoped-017 and openxla-gpu-architecture-doc-scoped-017 rows are byte-identical to their copies in the sibling topic folders (none is in src/data/sources.ts yet); the shared TVM row's note describes the narrower operator-fusion reading, and this topic's fuller reading is in sourceChecks. Aliases are unique and not owned by other topics; links point only to published articles; the draft prose and MDX checks pass. Not checked: PyTorch 2 figures beyond captions and the references, TVM figure bar values, any GPU timing (the toy runs on a CPU and counts elements).", "reviewRecord": "model-compilation"}
+---
+<h2 id="intuition">从 Python 代码到一个快速的核函数</h2>
+
+模型编译器把神经网络里的运算改写成少数几个能在 GPU 或 CPU 上快速运行的程序。它先把模型捕获成一张图，再化简这张图，最后生成针对硬件调好的代码。
+
+想象一位厨师，一次只读菜谱的一行。“去冰箱拿鸡蛋。放回去。再拿鸡蛋，打散。”每一行都没错，但来回跑冰箱很浪费时间。先把整份菜谱读完的厨师就能统筹：一次拿齐材料，跳过结果会被倒掉的步骤，把几步放在同一个碗里做完。
+
+大多数深度学习代码像第一位厨师那样运行。在 **eager 模式**下，Python 执行到哪个算子，框架就马上运行哪个。这样写代码、调试都很方便。但框架一次只看到一个算子，没法跨算子统筹。[第1节][ansel]
+
+编译器就是第二位厨师。它需要整份菜谱，也就是**计算图**：节点是对张量的运算，边表示哪个结果送进哪个运算。有了这张图，它就能把永远不变的部分提前算好，把几步合并起来让数据留在芯片上，还能提前规划内存。[第3节][tvm]
+
+本文讲图怎样被捕获，怎样被化简并降级成代码，代码怎样调优，以及编译过的模型为什么有时还要再编译一次。
+
+<h2 id="theory">模型编译器如何工作</h2>
+
+本节跟着一个模型走完编译器：捕获、中间表示、图级改写、代码生成与调优，最后是即时编译、提前编译和形状变化这些时机问题。
+
+### 捕获计算图
+
+Python 写的模型是代码，不是图。从代码里得到图，叫作**图捕获**。Ansel 等人在介绍 PyTorch 2 的论文里比较了几种做法。[第2节][ansel]
+
+<strong>追踪。</strong>用一个样例输入把模型跑一遍，记下发生过的每个张量运算。`torch.jit.trace` 就是这样做的。它看不到 Python 的 `if` 语句，只看到样例走过的那条路。如果之后的输入本该走另一条分支，记下来的图会悄悄给出错误答案。打印、日志等非张量代码也会被丢掉。[第2.1节][ansel]
+
+<strong>脚本化。</strong>解析 Python 源码，把它翻译成一种图语言。`torch.jit.script` 是这样做的。它能正确处理分支，但只要遇到一个不支持的 Python 特性，整个模型就编译不了。在 TorchBench 测试集上，它只对80个模型中的36个有效（45%）。[第2.2节、表1][ansel]
+
+<strong>其他路线。</strong>惰性张量（Lazy Tensors）推迟执行，每次迭代收集一张图。这会增加开销，也会推迟第一个 GPU 核函数的启动。用代理对象在 Python 层面追踪仍会出错：对 `torch.rand` 的调用可能被冻结成图里一个固定的随机值。JAX 要求用户写纯函数、不依赖张量取值的 Python 分支，从而避开了很多这类问题。[第2.3、2.4、2.6节][ansel]
+
+<strong>字节码捕获。</strong>TorchDynamo 是 PyTorch 2 中 `torch.compile` 的前端，它挂接在 Python 解释器上。在一个函数即将运行时，它读取函数的字节码，把其中的张量运算抽取成一张图，交给后端编译器。[第3.1、3.2节][ansel]
+
+两个想法让这种做法很稳健。**守卫**是一种很便宜的检查，核对编译代码所依赖的假设，比如张量形状、数据类型或 Python 常量。只有全部守卫都通过，才运行缓存的代码；否则就重新编译这个函数。[第3.3节][ansel]
+
+**图中断**用来处理编译器捕获不了的代码，比如调用外部库，或者根据张量的取值做分支。已经收集的图先编译，难处理的那段代码按普通 Python 运行，之后再继续捕获。依赖形状或类型的分支不会造成中断，而是靠守卫固定下来。[第3.6、3.8节][ansel]
+
+靠这种设计，TorchDynamo 捕获了80个 TorchBench 模型中的74个（93%），以及全部46个 HuggingFace 模型。TorchScript 则一个 HuggingFace 模型也没成功。[第6.1节、表1][ansel]
+
+### 中间表示与降级
+
+<strong>中间表示（IR）</strong>是编译器内部描述程序的语言。模型编译器会用好几层，从高层到低层。从一层转到下一层，叫作<strong>降级（lowering）</strong>。
+
+最上层是张量运算组成的图。它的节点是整个矩阵乘法或卷积，作用在很大的数组上，而不是一条条机器指令。这一层能看到全局结构，但不涉及循环怎么写。[第3节][tvm]
+
+在 PyTorch 2 中，AOTAutograd 先为训练补上反向图，并把大的算子拆成更小的基本算子。随后 TorchInductor 把图降级成一个循环级 IR，其中有54种基本运算。每个张量由一个小函数描述，这个函数通过读取其他张量来算出一个元素。最后，它为 GPU 输出 Triton 代码，为 CPU 输出 C++ 代码。[第3.9、4.2、4.3节][ansel]
+
+XLA 走的是类似的路。它接收 StableHLO，这是大约100种形状固定的运算。它先在这一层优化，再转成内部的 HLO，做针对硬件的改写，最后输出 LLVM IR，由 LLVM 生成机器码。[How it works][xla] [Introduction][xlagpu]
+
+### 图级改写
+
+看到整张图之后，编译器把它改写成一张等价但更便宜的图。
+
+<strong>常量折叠。</strong>如果一个运算的所有输入在模型运行前就已知，就在编译时把它算一次。TVM 会预先计算图中这样的部分。[第3节][tvm] TorchInductor 的**参数冻结**在推理时做这件事：模型里只依赖训练好的权重的部分会被折叠掉。[第6.4节][ansel]
+
+推理时的批归一化是一个经典例子。它的统计量和参数都冻结了，所以四个运算会合并成一次乘加：
+
+$$\gamma\,\frac{x-\mu}{\sqrt{\sigma^{2}+\epsilon}}+\beta=s\,x+b,\qquad s=\frac{\gamma}{\sqrt{\sigma^{2}+\epsilon}},\quad b=\beta-s\,\mu$$
+
+换句话说：除了输入 $x$，其余每个通道都是常数，所以编译器只需算一次缩放 $s$ 和平移 $b$，这一层就变成“先乘再加”。（这一层本身见[批归一化](/zh/wiki/batch-normalization/)。）
+
+<strong>死代码消除。</strong>删掉结果永远到不了输出的运算，比如一个没人读的调试值。这只对没有副作用的运算才安全。
+
+<strong>公共子表达式消除。</strong>如果同一个表达式用同样的输入算了两次，就只算一次。XLA 在最早的几个优化步骤里做这件事，TorchInductor 则在打印代码时做。[How it works][xla] [第4.5节][ansel]
+
+<strong>数据布局。</strong>一个矩阵可以按行存，也可以按列存。XLA 把张量的逻辑形状和内存布局分开，为每个运算挑选偏好的布局，只在相邻运算意见不一致的地方插入复制操作。TVM 也用同样的方式在生产者和消费者之间转换布局。[Layout Assignment][xlagpu] [第3节][tvm]
+
+<strong>内存规划。</strong>eager 框架在每个算子运行时才分配内存。编译器事先知道整个程序，所以能提前规划缓冲区并重复利用。[Buffer Assignment and Scheduling][xlagpu] [第3节][tvm]
+
+<strong>融合。</strong>最大的收益通常来自把几个运算合并成一个核函数，让中间结果留在寄存器里，不必往返主存。XLA 的文档称融合是它最重要的单项优化。[Fusion][xlagpu] 在 TorchInductor 的消融实验中（一块 A100，HuggingFace 模型，float16 推理），同时关掉融合和内联，会让1.91倍的加速变成0.80倍的减速。[第6.4节、表4][ansel] 哪些运算可以融合，留给之后的文章 `operator-fusion` 讨论。
+
+### 生成并调优核函数
+
+**核函数**是在 GPU 上启动的一个程序。为每一种融合组合、数据类型和布局都手写一个核函数是做不到的：组合数量增长得太快。TVM 的答案是自动生成。[第3节][tvm]
+
+TVM 用张量表达式描述每个算子，说明每个输出元素“是什么”。另外有一个**调度**说明“怎么算”：循环顺序、分块大小、哪些线程做什么、哪些数据放在快速存储里。改调度永远不改变结果，只改变速度。TVM 的这种分离借鉴自图像处理语言 Halide。[第4.1节][tvm]
+
+选调度是一个搜索问题。TVM 针对每个算子的确切输入形状做专门优化，可选的配置可能多达数十亿种。在设备上逐个测量太慢。所以 TVM 训练一个代价模型（默认用梯度提升树）来预测哪些候选更快。有希望的候选拿到真实硬件上测，测得的结果再用来重新训练模型。一次预测约0.67毫秒，比一次实测快数千倍。[第5节][tvm] 这种搜索叫作**自动调优**。
+
+XLA 的 GPU 后端也为每个运算做类似的选择。它要么调用 cuBLAS、cuDNN 这样的厂商库，要么自己生成代码；对一些融合，它通过 Triton 生成代码，并选定分块大小。[Library Selection、Triton code generation][xlagpu] 调这些分块参数可能很耗时，所以 XLA 可以把结果存进按融合划分的缓存。换了 GPU 型号，或者编译器生成了不同的融合，缓存就会过时。[全文][xlatune]
+
+### 即时编译、提前编译与形状变化
+
+<strong>即时编译（JIT）</strong>在程序运行时编译，每段代码第一次被执行时才编译。TorchDynamo 是即时编译器。<strong>提前编译（AOT）</strong>在部署前就完成编译，交付编译结果。TVM 生成一个包含图、生成的算子和参数的可部署模块。XLA 的运行时也可以保存下来用于提前编译。[摘要][ansel] [第2节][tvm] [Runtime][xlagpu]
+
+即时编译要在正在运行的任务里付出编译时间。一个粗略的盈亏平衡点如下；这是我们自己估算用的公式，不是来自所引文献：
+
+$$N^{*}=\frac{T_{\text{compile}}}{t_{\text{eager}}-t_{\text{compiled}}}$$
+
+换句话说：编译时间除以每次调用节省的时间，得到 $N^{*}$ 次调用之后编译才划算。调用次数更少的任务，不如不编译。
+
+另一个麻烦是形状。很多深度学习编译器只为一组确定的输入形状生成代码，任何形状一变就要重新编译。批大小和序列长度却常常变化，比如一个推理服务会把当时到达的若干请求合成一批。[第5节][ansel]
+
+PyTorch 2 用**符号形状**来处理。默认情况下，它把输入的大小当作可能变化，把权重当作固定。它把第一次遇到的具体大小记作提示，凡是依赖这个大小做出的决定都加上守卫。大小0和1被单独当作常数，因为代码经常检查它们。[第5.1、5.2节][ansel] 另一种常见做法是**分桶**：把每个批次填充到几个固定大小中的下一个，这里用2的幂，每个桶只编译一次。计算的行中被浪费的比例是：
+
+$$\text{waste}=1-\frac{\sum_i n_i}{\sum_i 2^{\lceil\log_2 n_i\rceil}}$$
+
+换句话说：比较实际请求的行数和填充后计算的行数。这个定义是我们为下面的示例给出的。
+
+<h2 id="implementation">用 Python 写一个玩具编译器</h2>
+
+下面的程序是为本文编写的玩具编译器。它把一个小函数追踪成图，折叠常量，把一串乘加合并，删掉死代码，再生成一个融合后的循环。它按“每个运算都是独立核函数”来统计访存量，单位是读写的元素个数。程序不在 GPU 上运行，也不计时。
+
+```python
+import numpy as np
+
+# A toy model compiler, written for teaching. Nothing runs on a GPU.
+# It traces a Python function into a graph, folds constants, simplifies,
+# removes dead code, generates one fused loop, and counts memory traffic.
+
+
+class Graph:
+    def __init__(self):
+        self.nodes = []  # [op, args, value]; value is the example result
+
+    def add(self, op, args, value):
+        self.nodes.append([op, tuple(args), np.asarray(value, dtype=float)])
+        return Tensor(self, len(self.nodes) - 1)
+
+
+class Tensor:
+    def __init__(self, g, i):
+        self.g, self.i = g, i
+
+    @property
+    def val(self):
+        return self.g.nodes[self.i][2]
+
+    def lift(self, other):
+        if isinstance(other, Tensor):
+            return other
+        return self.g.add("const", (), other)
+
+    def binary(self, op, other, fn, swap=False):
+        o = self.lift(other)
+        a, b = (o, self) if swap else (self, o)
+        return self.g.add(op, (a.i, b.i), fn(a.val, b.val))
+
+    def __add__(self, o): return self.binary("add", o, np.add)
+    def __radd__(self, o): return self.binary("add", o, np.add, True)
+    def __sub__(self, o): return self.binary("sub", o, np.subtract)
+    def __rsub__(self, o): return self.binary("sub", o, np.subtract, True)
+    def __mul__(self, o): return self.binary("mul", o, np.multiply)
+    def __rmul__(self, o): return self.binary("mul", o, np.multiply, True)
+    def __truediv__(self, o): return self.binary("div", o, np.divide)
+
+    def sum(self):
+        return self.g.add("sum", (self.i,), self.val.sum())
+
+
+def sqrt(t): return t.g.add("sqrt", (t.i,), np.sqrt(t.val))
+def exp(t): return t.g.add("exp", (t.i,), np.exp(t.val))
+def relu(t): return t.g.add("relu", (t.i,), np.maximum(t.val, 0.0))
+
+
+FN = {"add": np.add, "sub": np.subtract, "mul": np.multiply, "div": np.divide,
+      "sqrt": np.sqrt, "exp": np.exp, "relu": lambda a: np.maximum(a, 0.0),
+      "sum": np.sum}
+
+
+def trace(fn, x, params):
+    g = Graph()
+    xt = g.add("input", (), x)
+    pt = {k: g.add("const", (), v) for k, v in params.items()}  # frozen weights
+    out = fn(xt, pt)
+    return g, out.i
+
+
+def count_ops(g, live):
+    return sum(1 for i in live if g.nodes[i][0] not in ("input", "const"))
+
+
+def traffic(g, live):
+    # elements read and written if every op is its own kernel
+    total = 0
+    for i in live:
+        op, args, val = g.nodes[i]
+        if op not in ("input", "const"):
+            total += sum(g.nodes[a][2].size for a in args) + val.size
+    return total
+
+
+def reachable(g, out):
+    order, seen = [], set()
+
+    def visit(i):
+        if i not in seen:
+            seen.add(i)
+            for a in g.nodes[i][1]:
+                visit(a)
+            order.append(i)  # inputs before the ops that use them
+
+    visit(out)
+    return order
+
+
+def fold_constants(g):
+    folded = 0
+    for node in g.nodes:
+        op, args = node[0], node[1]
+        if op not in ("input", "const") and all(g.nodes[a][0] == "const" for a in args):
+            node[0], node[1] = "const", ()  # node[2] already holds the value
+            folded += 1
+    return folded
+
+
+def to_affine(g, out):
+    # Rewrite add/sub/mul/div chains on one input into s * x + b.
+    form = {}
+    for i, (op, args, val) in enumerate(g.nodes):
+        if op == "input":
+            form[i] = (i, 1.0, 0.0)
+        elif op in ("add", "sub", "mul", "div") and len(args) == 2:
+            fa, fb = form.get(args[0]), form.get(args[1])
+            ca = g.nodes[args[0]][2] if g.nodes[args[0]][0] == "const" else None
+            cb = g.nodes[args[1]][2] if g.nodes[args[1]][0] == "const" else None
+            if fa and fb and fa[0] == fb[0] and op in ("add", "sub"):
+                sign = 1.0 if op == "add" else -1.0
+                form[i] = (fa[0], fa[1] + sign * fb[1], fa[2] + sign * fb[2])
+            elif fa and cb is not None:
+                s, b = fa[1], fa[2]
+                form[i] = {"add": (fa[0], s, b + cb), "sub": (fa[0], s, b - cb),
+                           "mul": (fa[0], s * cb, b * cb),
+                           "div": (fa[0], s / cb, b / cb)}[op]
+            elif fb and ca is not None and op in ("add", "mul"):
+                s, b = fb[1], fb[2]
+                form[i] = (fb[0], s, b + ca) if op == "add" else (fb[0], s * ca, b * ca)
+    root = g.nodes[out][1][0]  # the relu's argument
+    src, s, b = form[root]
+    sc = g.add("const", (), s)
+    bc = g.add("const", (), b)
+    fma = g.add("fma", (src, sc.i, bc.i), g.nodes[src][2] * s + b)
+    g.nodes[out][1] = (fma.i,)
+    return s, b
+
+
+KERNEL = '''def kernel(x, s, b, out):
+    rows, cols = x.shape
+    for i in range(rows):
+        for j in range(cols):
+            v = x[i, j] * s[j] + b[j]
+            out[i, j] = v if v > 0.0 else 0.0
+'''
+
+
+def block(x, p):
+    h = (x - p["mean"]) / sqrt(p["var"] + 1e-5) * p["gamma"] + p["beta"]
+    debug = exp(h)  # computed but never used
+    return relu(h * 0.5 + x * 0.5)
+
+
+def eager(x, p):
+    h = (x - p["mean"]) / np.sqrt(p["var"] + 1e-5) * p["gamma"] + p["beta"]
+    return np.maximum(h * 0.5 + x * 0.5, 0.0)
+
+
+rng = np.random.default_rng(0)
+N, C = 64, 16
+params = {"mean": rng.normal(size=C), "var": rng.uniform(0.5, 2.0, C),
+          "gamma": rng.normal(size=C), "beta": rng.normal(size=C)}
+x_example = rng.normal(size=(N, C))
+
+g, out = trace(block, x_example, params)
+live = list(range(len(g.nodes)))
+t0 = traffic(g, live)
+print(f"1) Traced graph: {len(g.nodes)} nodes, {count_ops(g, live)} ops "
+      f"(one kernel each), traffic {t0} elements")
+print("   ops:", " ".join(n[0] for n in g.nodes if n[0] not in ("input", "const")))
+n_fold = fold_constants(g)
+print(f"   constant folding: {n_fold} ops evaluated at compile time "
+      f"-> {count_ops(g, range(len(g.nodes)))} ops left")
+s, b = to_affine(g, out)
+live = reachable(g, out)
+print(f"   simplify + dead-code elimination: {count_ops(g, live)} ops left: "
+      + " ".join(g.nodes[i][0] for i in live if g.nodes[i][0] not in ("input", "const")))
+print(f"   traffic as separate kernels {traffic(g, live)} elements")
+fused = N * C + 2 * C + N * C
+print(f"   fused into 1 kernel: reads x once, s and b once, writes y once: {fused} elements")
+print(f"   traffic ratio, traced graph / fused kernel: {t0 / fused:.1f}x")
+print("   generated kernel:")
+print("     " + KERNEL.rstrip().replace("\n", "\n     "))
+scope = {}
+exec(compile(KERNEL, "<generated>", "exec"), scope)
+x_new = rng.normal(size=(N, C))
+y = np.empty_like(x_new)
+scope["kernel"](x_new, s, b, y)
+print(f"   new input: max |compiled - eager| = {np.abs(y - eager(x_new, params)).max():.1e}")
+
+print("\n2) Tracing records one path through Python control flow")
+
+
+def gated(x):
+    if float(x.sum().val) > 0:  # the tracer reads a concrete value here
+        return x * 2.0
+    return x - 1.0
+
+
+def replay(g, out, x):
+    vals = {}
+    for i, (op, args, val) in enumerate(g.nodes[: out + 1]):
+        if op == "input":
+            vals[i] = x
+        elif op == "const":
+            vals[i] = val
+        else:
+            vals[i] = FN[op](*[vals[a] for a in args])
+    return vals
+
+
+xa = np.array([1.0, 2.0, 3.0])
+xb = np.array([-1.0, -2.0, -3.0])
+g2 = Graph()
+xt = g2.add("input", (), xa)
+o2 = gated(xt)
+sum_node = 1  # the guard: sign of x.sum() must match the traced example
+expected_positive = True
+y_replay = replay(g2, o2.i, xb)[o2.i]
+y_true = xb * 2.0 if xb.sum() > 0 else xb - 1.0
+print(f"   traced on {xa.tolist()}: graph = {' '.join(n[0] for n in g2.nodes)}")
+print(f"   replay on {xb.tolist()}: {y_replay.tolist()}, correct {y_true.tolist()}")
+guard_ok = (replay(g2, sum_node, xb)[sum_node] > 0) == expected_positive
+print(f"   guard 'x.sum() > 0' holds for new input: {guard_ok} -> retrace instead of replay")
+
+print("\n3) Recompilation when the batch size changes (300 calls)")
+sizes = rng.integers(1, 65, size=300)
+static = len(set(sizes.tolist()))
+buckets = [1 << int(np.ceil(np.log2(n))) for n in sizes]
+waste = 1 - sizes.sum() / sum(buckets)
+symbolic = len({"1" if n == 1 else "n>=2" for n in sizes.tolist()})
+print(f"   distinct batch sizes seen: {static}")
+print(f"   specialise on exact shape:      {static} compilations")
+print(f"   pad to power of two:            {len(set(buckets))} compilations, "
+      f"{100 * waste:.1f}% of computed rows are padding")
+print(f"   symbolic batch (1 kept apart):  {symbolic} compilations")
+```
+
+<strong>追踪得到的图。</strong>被追踪的函数是批归一化，接着算 `relu(0.5*h + 0.5*x)`，另有一个没用到的调试用 `exp`。追踪记下19个节点：一个输入、冻结的参数、三个字面常量和11个运算。如果作为11个独立核函数运行，它们要搬运19587个元素。
+
+<strong>折叠与死代码。</strong>常量折叠在编译时算出 `var + eps` 及其平方根，剩下9个运算。接着一条改写规则把作用在 `x` 上的所有乘法和加法合并成一个 `fma`（融合乘加），带有每个通道的缩放和平移；残差混合也折进了同一对常数。死代码消除删掉没用的 `exp` 和被替换掉的运算。最后剩下 `fma` 和 `relu` 两个运算，搬运4128个元素。
+
+<strong>一个核函数。</strong>生成的核函数读一次 `x`，读一次16个缩放和16个平移，写一次输出：共2080个元素，只有追踪得到的图的九分之一左右（相差9.4倍）。这是玩具程序里搬运元素的计数，不是实测的加速。在一个新输入上，它和 eager 模式的 numpy 结果相差不超过 $8.9\times10^{-16}$。这一点点差别来自加法顺序不同。
+
+<strong>被追踪的分支。</strong>用 [1, 2, 3] 追踪带分支的函数，只记下了 `x * 2` 那条分支。用 [−1, −2, −3] 回放，得到 [−2, −4, −6]，而正确答案是 [−2, −3, −4]。对新输入来说，守卫 `x.sum() > 0` 不成立，系统由此知道应该重新追踪，而不是直接回放。
+
+<strong>形状。</strong>一串固定随机种子的300次调用，用到了1到64之间的63种批大小。为每个确切形状编译需要63次编译。填充到2的幂只需7次，但计算的行中有23.5%是填充。把批大小当作符号、只把大小1单独处理，只需2次。
+
+<h2 id="limitations">局限与权衡</h2>
+
+本节列出编译器做不好的地方，以及玩具程序省略了什么。
+
+<strong>编译时间是实实在在的成本。</strong>自动调优要测量很多候选，按融合调参可能耗时长到 XLA 专门提供了缓存。[第5节][tvm] [全文][xlatune] 基准测试通常不计预热：PyTorch 2 的计时跳过了3次预热迭代。[第6节][ansel] 所以即时编译的模型，第一个请求可能比其余请求慢得多。
+
+<strong>捕获永远不完整。</strong>依赖张量取值的分支、`.item()` 调用和外部库都会造成图中断。每次中断都把图切成更小的片段，留给优化的空间也更小。[第3.8、5.3节][ansel] 记录—回放式追踪更糟：它可能给出错误答案却不报任何错。[第2.1节][ansel]
+
+<strong>重新编译。</strong>只支持静态形状的编译器遇到每个新形状都要重新编译。[第5节][ansel] 符号形状能减少重新编译，但有些功能需要固定形状；例如 TorchInductor 在动态形状下会关闭 CUDA Graphs。[第4.7节][ansel] 惰性张量系统在捕获到的图一变化时就必须重新编译。[第2.3节][ansel]
+
+<strong>加速幅度因模型而异。</strong>在一块 NVIDIA A100 上的180多个模型中，TorchInductor 的几何平均加速是推理2.27倍、训练1.41倍。[摘要][ansel] 同一比较中的其他编译器让许多模型变慢了。[第6.3节][ansel] TVM 的1.6到3.8倍提升来自2018年的硬件和软件库，其中最大的一项来自厂商库处理得不好的少见算子（步长为2的4×4卷积）。[第6.1节][tvm] 请在你自己的模型上测量。
+
+<strong>折叠必须尊重程序含义。</strong>只有纯的、确定性的运算才能折叠或删除。折叠一次随机数调用，会把一次抽样永远冻结下来；删掉一次日志调用，会改变程序行为。[第2.4节][ansel]
+
+<strong>缓存会过时。</strong>保存的调优结果只对同一种 GPU、同样生成的融合有效；检查版本是用户自己的事。[全文][xlatune]
+
+<strong>玩具终究是玩具。</strong>它统计的是元素个数，不是字节数或时间。它的改写只处理作用在单个输入上的乘加链，守卫是写死的，所谓“符号”策略只是一条计数规则。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖图捕获、一道手算题、一个反例、一个设计选择和一次基准测试判断。
+
+1. 用一个和为正的样例追踪 `if x.sum() > 0: return x * 2`，之后为什么会出错？守卫补上了什么？
+
+   <strong>答案：</strong>追踪只记录实际运行过的运算；比较发生在 Python 里，在图之外。图里只有 `x * 2` 这条分支，所以负数输入会用错公式。守卫把假设（“和为正”）存下来，在复用前检查；不成立就重新编译。PyTorch 2 对形状和类型加守卫，对依赖张量取值的分支做图中断。
+
+2. 折叠一个批归一化通道：$\gamma=2$，$\mu=1$，$\sigma^2=3$，$\epsilon=1$，$\beta=0.5$，并用 $x=3$ 验证。再算：一次即时编译要40秒，eager 调用一次12毫秒，编译后8毫秒。多少次调用之后编译才划算？
+
+   <strong>答案：</strong>$\sqrt{3+1}=2$，所以 $s=2/2=1$，$b=0.5-1\cdot1=-0.5$。原式得 $2\cdot(3-1)/2+0.5=2.5$；折叠后得 $1\cdot3-0.5=2.5$。盈亏平衡点：$N^{*}=40/0.004=10{,}000$ 次调用。
+
+3. 一个运算的输入全是常量，折叠它总是安全的吗？
+
+   <strong>答案：</strong>不是。它还必须是纯的、确定性的。`torch.rand(10)` 没有张量输入，但折叠它会用一次冻结的抽样代替每次新生成的随机数。PyTorch 2 论文指出的 Python 层追踪错误正是这种情况。有副作用的运算（如日志、计数器）也不能被死代码消除删掉。
+
+4. 一个推理服务遇到的批大小在1到64之间。比较按确切形状编译、按2的幂分桶和符号形状三种做法。
+
+   <strong>答案：</strong>在示例中分别需要63、7和2次编译。分桶会把23.5%的计算浪费在填充上。符号形状避开了这两种成本，但编译器能利用的具体信息变少。而且有些功能（比如 TorchInductor 的 CUDA Graphs）在动态形状下会关闭。编译时间占主导、填充又便宜时，选分桶；大小变化范围很大时，选符号形状。
+
+5. 一篇博客说某编译器“让第一个请求慢了30倍，所以编译有害”。这个结论错在哪里？
+
+   <strong>答案：</strong>第一次调用包含了编译，可能还有自动调优。稳态速度要在预热之后测量，PyTorch 2 的基准测试就是这样做的；一次性的编译成本要单独比较，用盈亏平衡次数来判断。提前编译或预热请求可以把这部分成本挪到用户流量之外。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节把几个主要系统放进时间线，并指向相关文章。
+
+TensorFlow、Theano 等早期框架是图模式的：用户先搭好图。研究者更喜欢 PyTorch 这样的 eager 框架，图模式框架也逐渐转向 eager 编程。[第1节][ansel] 于是，图捕获成了 eager 框架里编译器的核心难题。
+
+XLA 起初在 TensorFlow 内部开发，现在属于 OpenXLA 项目，服务 TensorFlow、JAX 和 PyTorch 等前端。[Objectives][xla] TVM 于2018年发表，展示了一套系统可以接收多个框架的模型。它为服务器 GPU、移动 GPU、嵌入式 CPU 和一个 FPGA 加速器生成了有竞争力的代码，并用学习得到的代价模型来调优。[摘要、第6节][tvm]
+
+PyTorch 2 在2023年3月加入了 `torch.compile`，用 TorchDynamo 捕获图，用 TorchInductor 生成代码。相关论文发表于 ASPLOS 2024。[第1节][ansel] TorchInductor 选择 Triton 作为 GPU 输出语言，因为 Triton 核函数常常比手写的库更快。[第4.1、4.8节][ansel]
+
+下一步：[计算图](/zh/wiki/computational-graphs/)解释图本身，[自动微分](/zh/wiki/automatic-differentiation/)解释反向图如何构建。[GPU 计算](/zh/wiki/gpu-computing/)介绍硬件。[FlashAttention](/zh/wiki/flash-attention/) 是一个手写的融合核函数。[内存带宽](/zh/wiki/memory-bandwidth/)解释为什么少搬运元素很重要。之后的文章 `operator-fusion` 和 `gpu-kernels` 会深入讲核函数，`model-serving` 讲编译好的模型部署之后的事。
+
+[ansel]: https://pytorch.org/assets/pytorch2-2.pdf
+[tvm]: https://arxiv.org/pdf/1802.04799v3
+[xla]: https://github.com/openxla/xla/blob/21a715c24ab7b446c4784589778b54c16c05a99c/docs/architecture.md
+[xlagpu]: https://github.com/openxla/xla/blob/21a715c24ab7b446c4784589778b54c16c05a99c/docs/gpu_architecture.md
+[xlatune]: https://github.com/openxla/xla/blob/21a715c24ab7b446c4784589778b54c16c05a99c/docs/persisted_autotuning.md

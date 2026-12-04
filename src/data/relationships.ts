@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "model-serving": ["ml-lifecycle", "model-registry"],
+  "model-compilation": ["computational-graphs", "gpu-computing"],
   "operator-fusion": ["computational-graphs", "matrix-multiplication", "softmax", "gpu-computing"],
   "gpu-kernels": ["gpu-computing", "matrix-multiplication", "parallel-computing"],
   "memory-bandwidth": ["gpu-computing", "matrix-multiplication", "floating-point"],
@@ -906,6 +908,24 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["model-serving", "model-registry"],
+  ["model-serving", "ml-lifecycle"],
+  ["model-serving", "kv-cache"],
+  ["model-serving", "dynamic-batching"],
+  ["model-serving", "batch-inference"],
+  ["model-serving", "continuous-batching"],
+  ["model-serving", "inference-latency"],
+  ["model-serving", "canary-shadow"],
+  ["model-serving", "gpu-memory"],
+  ["model-serving", "multi-armed-bandits"],
+  ["model-serving", "model-rollback"],
+  ["model-compilation", "computational-graphs"],
+  ["model-compilation", "automatic-differentiation"],
+  ["model-compilation", "memory-bandwidth"],
+  ["model-compilation", "model-serving"],
+  ["model-compilation", "batch-normalization"],
+  ["model-compilation", "flash-attention"],
+  ["model-compilation", "onnx"],
   ["operator-fusion", "flash-attention"],
   ["operator-fusion", "model-compilation"],
   ["operator-fusion", "activation-checkpointing"],

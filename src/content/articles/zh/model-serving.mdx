@@ -1,0 +1,294 @@
+---
+{"topic": "model-serving", "locale": "zh", "title": "模型服务：又快又稳地回答预测请求", "description": "模型服务把训练好的模型放到一个接口后面，回答预测请求。本文介绍延迟、吞吐量与尾部百分位，队列与 Little 定律，扇出，模型加载、预热与冷启动，自动扩缩容，版本切换中的金丝雀发布、影子流量与回滚，Clipper、TensorFlow Serving 和 Triton 的设计，以及大语言模型服务有何不同。", "kind": "engineering", "level": "intermediate", "sources": ["crankshaw-clipper-2017-scoped-017", "olston-tf-serving-2017-scoped-017", "triton-server-docs-2-72-scoped-017", "little-law-50th-2011-scoped-017", "dean-barroso-tail-at-scale-2013-scoped-017", "context-pagedattention-v1"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening section and the first paragraphs of the other sections myself in both languages, then checked the edited text. Research and prose were done by the same writer subagent, so I checked facts.md claims against the sources directly. I reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads pinned to 1) and diffed it against example.stdout.txt (identical), including the Little's-law rows (sampled L equals lambda times W to two decimals in all six rows) and the rollout detection counts (4000, 20500 and 2000 requests; 8, 12 and 0 failed answers to users; 120 versus 40 expected failures). Both python blocks are byte-identical to example.py, the three display equations are identical across languages, and every remaining quoted number matches the output. By hand: 1 - 0.99^100 = 0.634 against Dean and Barroso's 63%, 1 - 0.9999^2000 = 0.181 against their 'almost one in five'; W = 12/400 = 30 ms and 1 - 0.999^50 = 0.0488; quiz 6/200 = 30 ms. The fan-out formula is labelled as ours and its independence assumption stated; the repeated-looks caveat on the z > 3 rule is stated. I downloaded and read Clipper arXiv v2 (sections 1, 2.2, 4.3, 4.3.1, 4.4, 5.1-5.2, 6, 7), TensorFlow-Serving arXiv v2 in full (canary in 2.1.1 copies a sample of traffic while users keep the old version, which the article keeps distinct from Dean and Barroso's canary requests), The Tail at Scale in full, Little's 50th-anniversary paper (abstract, sections 1, 2.1-2.3; the course-hosted copy's header matches the Crossref record for DOI 10.1287/opre.1110.0940: Operations Research 59(3), pp. 536-549, 2011), PagedAttention v1 (abstract, sections 1, 2.2-2.3, 4.5, 6.2), and the Triton docs at tag v2.72.0 (commit 4bfa701 dated 2026-08-26, release published 2026-08-31, before the cutoff): architecture.md, batcher.md and model_management.md in full and the Version Policy, Instance Groups and Model Warmup sections of model_configuration.md. The reused context-pagedattention-v1 row is identical to src/data/sources.ts and to the gpu-memory and memory-bandwidth copies. Aliases are unique and not owned by other topics; links point only to published articles; the draft prose and MDX checks pass. Not checked: Clipper figure values, Little sections 4.2-5, PagedAttention sections 7-10, and any real serving system (the simulations are synthetic).", "reviewRecord": "model-serving"}
+---
+<h2 id="intuition">一个绝不能让食客久等的厨房</h2>
+
+模型服务，就是把训练好的模型作为一项服务运行，通常通过网络回答预测请求。目标是让每个用户都很快得到答案，而不只是平均很快；同时新版本模型要能安全地上线和下线。难点大多在队列、加载和变更上，而不在模型的数学上。
+
+想象一家餐厅的厨房。训练模型相当于写菜谱；服务则是为每位进门的客人做这道菜。客人随机到来。有的厨师正忙，订单就在队列里等。高峰时订单来得比厨师做得还快。新来的厨师要先花时间布置工位。主厨改了菜谱，最好先给几桌试试，再端给全场。
+
+推理和训练的区别正在这些地方。训练可能花几小时甚至几天。推理往往要实时回答，查询量也多得多，而且嵌在面向用户的应用里。比如一个推荐服务，应在大约100毫秒内作答，流量激增时也要保持。[第1、2节][clipper]
+
+本文先讲怎样衡量一个服务系统，以及为什么队列会让延迟在接近满负荷时急剧上升。然后讲模型怎样加载、扩容和替换，以及真实的服务系统是怎样搭建的。
+
+<h2 id="theory">模型服务如何运作</h2>
+
+本节依次介绍衡量指标、指标背后的排队现象、扩容与加载、安全的版本切换、三个服务系统，以及大语言模型有何不同。
+
+### 延迟、吞吐量与尾部
+
+**延迟<strong>是从收到请求到返回预测所用的时间。</strong>吞吐量**是系统每秒完成的请求数。服务处在应用的关键路径上，所以延迟必须低，最慢的那些请求也必须有上限。[第2节][clipper]
+
+那些慢请求叫作**尾部**。用**百分位**来描述它：p50（中位数）是一半请求能达到的延迟，p99 是99%的请求能达到的延迟。团队会把“p99 低于50毫秒”这样的目标写进<strong>服务等级目标（SLO）</strong>。例如，Clipper 选择批大小时就要让批次满足延迟 SLO。[第2节、第4.3节][clipper]
+
+为什么不直接用平均值？因为一个用户请求常常要经过很多台服务器。Dean 和 Barroso 举过一个例子：假设每台服务器通常10毫秒作答，但每100个请求中有1个要花1秒。一个必须等100台这样的服务器的请求，有63%的时候会慢。[Component-Level Variability][tail] 如果每台服务器独立地以概率 $p$ 变慢，那么需要其中 $n$ 台的请求变慢的概率是：
+
+$$P(\text{slow})=1-(1-p)^{n}$$
+
+换句话说：只有 $n$ 台服务器全都快，请求才快；$n$ 越大，这件事越不可能。当 $p=0.0001$、$n=2000$ 时，差不多每五个请求就有一个慢。[Component-Level Variability][tail]（这个公式是我们对他们数字的概括，并假设各服务器独立变慢。）
+
+实测也是这样。在谷歌的一个服务中，单个叶子请求完成的 p99 是10毫秒；而一个要等所有叶子服务器的请求，p99 是140毫秒。[Table 1][tail]
+
+### 队列与 Little 定律
+
+只要请求在某一刻来得比服务器处理得快，就会形成**队列**。即使平均到达率没问题，随机到达的请求也会扎堆。
+
+有一个数能说明系统离极限有多近。设有 $c$ 个副本，每个每秒能处理 $\mu$ 个请求。请求以速率 $\lambda$ 到达。那么**利用率**是：
+
+$$\rho=\frac{\lambda}{c\,\mu}$$
+
+换句话说：利用率是流量占总处理能力的比例。当 $\rho\ge1$ 时，请求来得比处理得快，队列会无限增长。
+
+当 $\rho$ 接近1时，等待时间急剧上升，尾部上升得最快。vLLM 的作者在实验中看到了这一点。随着请求速率提高，延迟先是缓慢上升；一旦速率超过系统的处理能力，就陡然暴涨，因为队列一直在变长。[第6.2节][paged]
+
+**Little 定律**把三个平均值联系起来。系统中请求的平均数 $L$，等于平均到达率 $\lambda$ 乘以每个请求在系统中停留的平均时间 $W$。[第1节][little]
+
+$$L=\lambda W$$
+
+换句话说：如果每秒到达200个请求，每个停留30毫秒，那么平均有6个请求在系统里，要么在排队，要么正在处理。
+
+这个定律适用面极广。在任何有限的观察时段内它都严格成立，不要求流量平稳，也不在乎请求按什么顺序被处理。[第2.1、2.2节][little] 用服务器的话说，$L$ 是正在处理的请求数，$W$ 是响应时间。知道其中两个就能算出第三个。如果到达率由用户决定，那么降低平均延迟的唯一办法就是减少系统中的请求数。[第2.3节、第4.1节][little] 它对百分位一无所知：百分位取决于整个分布。
+
+### 批处理、副本与扩缩容
+
+把几个请求合成一个**批次**一起运行，可以提高吞吐量。它把网络调用、数据拷贝等固定成本分摊到很多请求上，也让硬件同时处理很多输入。代价是延迟：一个批次要等其中所有请求都完成才返回。[第4.3节][clipper] TensorFlow Serving 通过拼接输入张量来合并请求，并在同一块设备上轮流调度不同模型的批次。[第2.2.1节][tfs]
+
+收益可以很大。在20毫秒的 SLO 之内，Clipper 的批处理让一个 scikit-learn 模型的吞吐量最多提高到26倍。在突发负载下，多等2毫秒让更多请求到达，使这个模型的吞吐量提高到3.3倍。[第4.3、4.3.1节][clipper] 怎样选批大小和等待时间，是之后的文章 `dynamic-batching` 的主题。
+
+一份模型不够用时，系统会在一个共享队列后面运行多个**副本**。Clipper 把每个模型放在各自的容器里，容器启动后不保存状态，所以可以复制。在高速网络上，四个 GPU 副本让吞吐量提高到3.95倍；但在 1 Gbps 网络上，网络成了瓶颈。[第4.4节][clipper]
+
+**自动扩缩容**随负载变化增加或减少副本。谷歌托管的 TensorFlow Serving 服务以被动响应的方式这样做，并要求用户在大型上线前提前给出提示。[第3.1节][tfs]
+
+### 加载、预热与冷启动
+
+新副本一启动并不马上可用。它要取回模型、加载进内存、初始化框架。这段延迟就是**冷启动**。
+
+有些框架还把一部分初始化推迟到最初几个请求到来时才做，于是这些请求会慢得多。Triton 的办法是**预热**：服务器向每个新的模型实例发送合成请求，等这些请求成功后才把模型标记为就绪。代价是对模型更新的响应变慢。[Model Warmup][triton]
+
+加载还可能拖累已经在服务的模型。TensorFlow Serving 的作者发现，一个模型加载时，其他模型会出现延迟尖峰。他们的对策包括：加载和推理使用各自独立的线程池，在后台线程里释放旧版本的内存。[第1节、第2.1.2节][tfs]
+
+### 版本、金丝雀发布与影子流量
+
+模型经常重新训练，有时每隔几分钟就有新版本；有些模型有数百 GB，两个版本放不进同一份内存。[第1.1节][tfs] 所以替换模型是一项常规却有风险的操作。哪个版本被批准用于哪个环境，记录在[模型注册表](/zh/wiki/model-registry/)里。
+
+TensorFlow Serving 提供两种切换方式。保可用的切换先加载新版本，再卸载旧版本。保资源的切换先卸载，适用于放不下两份的超大模型，靠其他副本或愿意等待的客户端来填补空档。[第2.1.2节][tfs] Triton 默认只提供模型仓库里最新的版本。在轮询模式下，如果重新加载失败，旧模型继续服务；对已删除版本的、正在处理中的请求，也允许它们完成。[Version Policy][triton] [Model Control Mode POLL][triton]
+
+为了在所有人看到之前发现坏版本，团队会逐步放量。在**金丝雀发布**中，一小部分真实流量交给新版本，把它的错误率和延迟与旧版本比较；如果看起来更差，就把流量切回去。使用**影子流量**时，新版本收到请求的副本，但用户仍然从旧版本拿到答案。所以坏版本不会伤害任何人，代价是两个版本都要运行。
+
+不同来源的叫法不一样。TensorFlow Serving 把它的做法称为金丝雀。两个版本都加载，全部流量仍交给旧版本，同时把一部分样本复制给新版本，以比较预测。这更接近影子流量。它需要更多的峰值资源。回滚则只是让服务器重新加载某个指定的旧版本。[第2.1.1节][tfs] Dean 和 Barroso 的“金丝雀请求”指的是另一回事：一个请求先在一两台服务器上试，再扇出到成千上万台。[Large Information Retrieval Systems][tail] 部署模式留给之后的文章 `canary-shadow` 介绍。
+
+Clipper 更进一步，在线地在已部署的模型之间做选择。它不用固定的 A/B 分流，而是根据用户反馈运行赌博机算法。在一次模拟测试中，有个模型的准确率被人为调低，它便把流量从这个模型身上移开。[第5.1、5.2节][clipper]（见[多臂赌博机](/zh/wiki/multi-armed-bandits/)。）
+
+### 三个服务系统
+
+<strong>Clipper（2017）。</strong>一个分两层的研究系统。模型抽象层给每个框架提供相同的批量预测接口，并为每个模型配一个预测缓存和一个自适应批处理队列。上面的模型选择层负责挑选或组合模型。到了延迟截止时间，它就用已经到达的预测作答，认为迟到的答案比稍欠准确的答案更糟。[第3、4节、第5.2节][clipper] Clipper 不会让模型本身变快：慢模型还是慢。[第7节][clipper]
+
+<strong>TensorFlow Serving（2017）。</strong>谷歌的生产框架，以库、现成的服务器和托管服务三种形式提供。Source 监视存储中的新模型版本，适配器把它们变成加载器，管理器负责安全地加载、卸载和分发各个版本。[第2.1节][tfs] 作者测得，在排除网络和 TensorFlow 两层之后，服务框架本身每个 CPU 核每秒约能处理100,000个请求。[第4节][tfs]
+
+<strong>Triton Inference Server。</strong>NVIDIA 的服务器，这里以2.72.0版的文档为准。模型存放在磁盘上的模型仓库里。请求经 HTTP、gRPC 或 C API 到达，交给每个模型各自的调度器，调度器可能先把请求合批，再由框架后端运行推理。健康检查端点以及延迟、吞吐量指标，便于 Kubernetes 等编排系统管理它。[Architecture][triton] 它的动态批处理器可以等待一段有上限的时间让更多请求到达，也可以拒绝等待太久的请求。[Dynamic Batcher][triton] 默认情况下每块 GPU 运行每个模型的一个实例，也可以配置更多。[Instance Groups][triton]
+
+### 大语言模型服务
+
+大语言模型改变了局面。一个请求先对整段提示做一次**预填充**，这一步能充分利用 GPU。然后它每一步生成一个词元。每一步都依赖上一步，用不了多少 GPU 算力，却占据了请求的大部分延迟。之前词元的键和值保存为 [KV 缓存](/zh/wiki/kv-cache/)。[第2.2节][paged]
+
+因为请求在不同的步数结束，按整个请求合批会浪费时间。**迭代级调度**在每一步之后加入和移出请求。[第2.3节][paged] 这时内存成了限制：早先的系统为每个请求按最大长度预留空间，KV 缓存内存中只有20.4%到38.2%真正存着词元。vLLM 的 PagedAttention 像操作系统的内存分页那样，把缓存存在按需分配的小块固定大小内存里。与它比较的系统相比，这在相同延迟下把吞吐量提高到2到4倍。[摘要、第1节、第4.2节][paged] 内存用完时，vLLM 按先来先服务处理，并抢占最新的请求：要么把它们的块移到 CPU 内存，要么之后重新计算。[第4.5节][paged] 内存的具体计算见[GPU 显存](/zh/wiki/gpu-memory/)，按步合批见之后的文章 `continuous-batching`。
+
+<h2 id="implementation">模拟一个模型服务器</h2>
+
+下面的程序运行四个小型的合成模拟。请求随机到达，在一个先来先服务的队列里等待，由一个或多个副本处理。所有时间都是虚构的，不涉及真实的模型或网络。
+
+```python
+import heapq
+import numpy as np
+
+# Synthetic discrete-event simulations of a model server, written for teaching.
+# No real model or network is involved; every time is invented.
+
+rng = np.random.default_rng(7)
+
+
+def service_times(n, fixed, jitter):
+    return fixed + rng.exponential(jitter, n)
+
+
+def serve(arrivals, service, ready_at, slow_first=0, slow_extra=0.0):
+    # FCFS queue shared by replicas; replica k can start work at ready_at[k].
+    free = [(t, k) for k, t in enumerate(ready_at)]
+    heapq.heapify(free)
+    done_count = [0] * len(ready_at)
+    finish = np.empty(len(arrivals))
+    for i, (a, s) in enumerate(zip(arrivals, service)):
+        t_free, k = heapq.heappop(free)
+        start = max(a, t_free)
+        if done_count[k] < slow_first:  # replica not warmed up yet
+            s += slow_extra
+        done_count[k] += 1
+        finish[i] = start + s
+        heapq.heappush(free, (finish[i], k))
+    return finish
+
+
+def ms(x):
+    return 1000.0 * x
+
+
+print("1) One replica, mean service 10 ms, Poisson arrivals (50,000 requests each)")
+print("   load  p50 ms  p99 ms  mean W ms   L sampled  lambda*W")
+mean_s = 0.010
+for rho in [0.3, 0.5, 0.7, 0.8, 0.9, 0.95]:
+    lam = rho / mean_s
+    n = 50_000
+    arr = np.cumsum(rng.exponential(1 / lam, n))
+    svc = service_times(n, 0.008, 0.002)
+    fin = serve(arr, svc, [0.0])
+    w = fin - arr
+    grid = np.arange(arr[0], fin[-1], 0.001)
+    in_sys = np.searchsorted(arr, grid, "right") - np.searchsorted(np.sort(fin), grid, "right")
+    lam_hat = n / (fin[-1] - arr[0])
+    print(f"   {rho:4.2f}  {ms(np.percentile(w, 50)):6.1f}  {ms(np.percentile(w, 99)):6.1f}"
+          f"  {ms(w.mean()):9.1f}  {in_sys.mean():10.2f}  {lam_hat * w.mean():8.2f}")
+
+print("\n2) Traffic doubles at t = 60 s; each replica serves about 50 requests/s")
+
+
+def arrivals_step():
+    t, out = 0.0, []
+    while t < 180.0:
+        t += rng.exponential(1 / (120.0 if t < 60.0 else 240.0))
+        out.append(t)
+    return np.array(out[:-1])
+
+
+arr = arrivals_step()
+svc = service_times(len(arr), 0.015, 0.005)
+window = arr >= 60.0
+scenarios = [
+    ("8 replicas all the time", [0.0] * 8, 0, 0.0, 8 * 180),
+    ("4 + 4 added, ready 5 s after decision", [0.0] * 4 + [75.0] * 4, 0, 0.0, 4 * 180 + 4 * 110),
+    ("4 + 4 added, cold start 60 s", [0.0] * 4 + [130.0] * 4, 0, 0.0, 4 * 180 + 4 * 110),
+    ("4 + 4 added, ready 5 s, no warmup", [0.0] * 4 + [75.0] * 4, 20, 0.5, 4 * 180 + 4 * 110),
+]
+print("   scenario                                 p50 ms   p99 ms  max wait s  replica-s")
+for name, ready, k, extra, cost in scenarios:
+    w = serve(arr, svc, ready, k, extra) - arr
+    print(f"   {name:39s} {ms(np.percentile(w[window], 50)):7.1f} {ms(np.percentile(w[window], 99)):8.1f}"
+          f" {w.max():10.2f} {cost:10d}")
+print("   (decision at t = 70 s: 10 s to notice the overload)")
+
+print("\n3) Fan-out: a request waits for its slowest of n servers")
+for p, n in [(0.01, 1), (0.01, 100), (0.0001, 2000)]:
+    formula = 1 - (1 - p) ** n
+    sim = (rng.random((20_000, n)) < p).any(axis=1).mean()
+    print(f"   p = {p:<6} n = {n:4d}: P(request slow) formula {formula:.3f}, simulated {sim:.3f}")
+
+print("\n4) Rolling out v2, which fails on 3% of requests (v1 fails on 1%)")
+
+
+def z_score(e1, n1, e2, n2):
+    p = (e1 + e2) / (n1 + n2)
+    se = np.sqrt(p * (1 - p) * (1 / n1 + 1 / n2))
+    return 0.0 if se == 0 else (e2 / n2 - e1 / n1) / se
+
+
+def rollout(share, shadow, total=200_000, check_every=500):
+    e1 = n1 = e2 = n2 = served_bad = 0
+    for start in range(0, total, check_every):
+        to_v2 = rng.random(check_every) < share
+        fail_v1 = rng.random(check_every) < 0.01
+        fail_v2 = rng.random(check_every) < 0.03
+        if shadow:  # v2 sees a copy of every request; users only get v1
+            n1 += check_every; e1 += fail_v1.sum()
+            n2 += check_every; e2 += fail_v2.sum()
+        else:
+            n1 += (~to_v2).sum(); e1 += fail_v1[~to_v2].sum()
+            n2 += to_v2.sum(); e2 += fail_v2[to_v2].sum()
+            served_bad += fail_v2[to_v2].sum()
+        if n2 >= 200 and z_score(e1, n1, e2, n2) > 3.0:
+            return start + check_every, n2, served_bad
+    return total, n2, served_bad
+
+
+caught = {}
+for name, share, shadow in [("canary 5%", 0.05, False), ("canary 1%", 0.01, False),
+                            ("shadow (mirror all)", 1.0, True)]:
+    reqs, n2, bad = rollout(share, shadow)
+    caught[name] = reqs
+    print(f"   {name:20s} caught after {reqs:6d} requests, v2 saw {n2:6d},"
+          f" failed v2 answers sent to users {bad:4d}")
+r = caught["canary 5%"]
+print(f"   switching everyone to v2 for those {r} requests: about {0.03 * r:.0f} failures"
+      f" instead of {0.01 * r:.0f}")
+```
+
+<strong>延迟随负载变化。</strong>一个副本平均每个请求处理10毫秒。负载从30%升到95%，p50 增长约七倍，p99 却增长十一倍多；负载90%时，p99 是 p50 的六倍。平均值掩盖了尾部有多糟。
+
+<strong>Little 定律。</strong>程序每毫秒统计一次系统中的请求数，把平均值与 $\lambda W$ 比较。每一行两者都一致到小数点后两位。观察时段开始和结束时系统都是空的，定律预言的正是这样；唯一的近似是每毫秒才采样一次。
+
+<strong>冷启动。</strong>第60秒时流量翻倍，从每秒120个请求变成240个，而四个副本只能处理大约200个。第70秒时发现过载。一直保持八个副本，p99 能压在40毫秒以下，但副本秒费用最高。决定之后再加四个副本，能省下约五分之一的费用。可是延迟期间积起的队列会把 p99 推高：5秒启动时约2秒，60秒冷启动时超过11秒。如果跳过预热（每个新副本最初20个请求各多花半秒），快速启动情形下的 p99 几乎翻倍。
+
+<strong>扇出。</strong>公式和随机模拟结果一致。100台各有1%概率变慢的服务器，两者分别是0.634和0.635。2000台各有0.01%概率变慢的服务器，两者分别是0.181和0.179。
+
+<strong>抓住坏版本。</strong>版本2在3%的请求上失败，版本1是1%。更小的金丝雀每次暴露的用户更少，但要多用约五倍的请求才能下结论，所以总伤害并不更小。影子流量下结论最快，而且没有失败答案发给用户，因为用户拿到的仍是版本1的答案。如果一次性把所有人都切过去，同一段时间里的失败次数会变成三倍。“z 分数超过3就停止”这条规则被反复检查，却没有为多次查看做校正；真实的发布系统需要校正。
+
+<h2 id="limitations">局限与权衡</h2>
+
+本节列出模型服务的难点，以及模拟省略了什么。
+
+<strong>吞吐量与延迟的取舍。</strong>批处理和高利用率提高吞吐量，但会拉长队列和尾部。[第4.3节][clipper] 合适的工作点取决于 SLO，而不是硬件的峰值。
+
+<strong>尾部的成因很多。</strong>共享机器、后台任务、垃圾回收、多层排队、功耗降频和节能模式都会增加波动，要全部消除并不现实。[Why Variability Exists][tail] 单靠缓存解决不了尾部问题。[Reducing Component Variability][tail] 对冲请求是在第一个请求等待超过第95百分位延迟后再发一个副本。在一项基准测试中，它只多发了2%的请求，就把第99.9百分位延迟从1800毫秒降到74毫秒。[Living with Latency Variability][tail]
+
+<strong>Little 定律只关于平均值。</strong>它的三个量都是平均值，所以给不出 p99。[第2.1节][little]
+
+<strong>扩容比流量变化慢。</strong>发现延迟加上冷启动，会让队列积压，正如模拟所示。超额配置可以避免这一点，但要花钱。预热保护新副本的第一批用户，却推迟了就绪时间。[Model Warmup][triton]
+
+<strong>安全发布要占用容量。</strong>加载第二个版本需要更多峰值内存；对超大模型，保资源的切换会在该副本上留下空档。[第2.1.1、2.1.2节][tfs] 影子流量让被复制的那部分流量的计算量翻倍。
+
+<strong>在线学习很少见。</strong>TensorFlow Serving 的作者指出，在服务过程中就地更新模型在谷歌一般不这样做，部分原因是难以调试和做质量把关。[第1.1节][tfs]
+
+<strong>系统数字有时代和场景限制。</strong>Clipper 和 TensorFlow Serving 的测量基于2016到2017年的硬件。这里的 Triton 事实针对2.72.0版。vLLM 的2到4倍是相对它2023年的基线而言。[第6节][clipper] [第4节][tfs] [摘要][paged]
+
+<strong>模拟只是玩具。</strong>只有一个队列，没有批处理，没有网络，服务时间和各种延迟都是虚构的。它假设失败可以直接看到，比如抛出异常；真实的质量问题可能要等标签稍后才到。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖尾延迟、一道手算题、一个边界情况、一次发布设计和一次诊断。
+
+1. 为什么服务团队把目标定在 p99 而不是平均值上？
+
+   <strong>答案：</strong>用户感受到的是一个个请求，一小部分慢请求会波及很多用户。扇出让情况更糟：100台服务器各有1%的时间变慢，就有63%的请求变慢。平均值可能看起来不错，尾部却很糟；示例中负载90%时平均值是56毫秒，p99 却是248毫秒。
+
+2. 一台服务器每秒处理400个请求，系统中平均有12个请求。平均延迟是多少？一个请求扇出到50个分片，每个分片有0.1%的时间变慢；这个请求变慢的频率是多少？
+
+   <strong>答案：</strong>$W=L/\lambda=12/400=0.03$ 秒，即30毫秒。$1-0.999^{50}\approx0.0488$，约4.9%的请求。
+
+3. Little 定律能给出 p99 吗？$\rho=1.05$ 时会发生什么？
+
+   <strong>答案：</strong>不能；它只联系平均值，百分位需要完整的分布。当 $\rho\ge1$ 时，请求来得比处理得快，队列和等待时间会一直增长，不存在稳定状态。vLLM 的测量显示，请求速率一超过处理能力，延迟就陡然暴涨。
+
+4. 一个 120 GB 的模型要替换另一个 120 GB 的模型，而 GPU 只放得下一份。你会怎样上线？
+
+   <strong>答案：</strong>每个副本上的切换只能是保资源的（先卸载再加载），会留下空档，所以要逐个副本滚动，其他副本继续服务。先在少数几个副本上做金丝雀发布；如果风险高，就在备用硬件上用影子流量，它多花计算但不暴露任何用户。旧版本保留在注册表里，回滚只需一条命令。
+
+5. 加了自动扩缩容之后，平均延迟没变，流量高峰时的投诉却多了。可能的原因是什么？
+
+   <strong>答案：</strong>冷启动和缺少预热。新副本要花时间加载，最初的请求又慢，所以高峰期队列积压、尾部变长，而按天计算的平均值把这些掩盖了。示例中，5秒启动时 p99 是1981毫秒，60秒启动时是11431毫秒，不预热时是3841毫秒。对策包括保留已预热的备用容量、加快加载、就绪前先预热，以及更早发出扩容信号。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节回顾模型服务如何成为一个独立领域，并指向相关文章。
+
+多年来，机器学习研究集中在训练上，服务被当作简单的事。Clipper 的作者在2017年指出，推理有它自己的系统难题，而多数框架只提供基本的离线批量推理。[第2节][clipper] 在谷歌内部，服务系统过去大多为每个应用临时搭建。TensorFlow Serving 于2015年启动、2016年开源，目标是用一个框架承担大多数服务负载。[第1节、第4节][tfs] 这两个项目是同时开发的，共享批处理等思想。[第1.1节][tfs]
+
+排队的思想更早。John Little 在1961年发表了 $L=\lambda W$ 的证明，五十年后又回顾了它如何传播到运营管理和计算机体系结构中。[摘要、第4节][little] Dean 和 Barroso 在2013年的文章中主张，大型服务应当容忍延迟波动，而不是试图消除全部波动，就像容错系统与故障共处一样。[Conclusion][tail]
+
+大语言模型带来了新问题：逐步生成和不断增长的 KV 缓存。在 SOSP 2023 上发表的 PagedAttention 和 vLLM，像对待操作系统的虚拟内存那样管理 KV 缓存内存。[p. 1、第1节][paged]
+
+下一步：[模型注册表](/zh/wiki/model-registry/)记录哪个版本应当上线服务，[机器学习生命周期](/zh/wiki/ml-lifecycle/)把服务放进更大的循环中。[KV 缓存](/zh/wiki/kv-cache/)一文解释大语言模型服务器存了什么。之后的文章会介绍 `dynamic-batching`、`batch-inference`、`continuous-batching`、`inference-latency`、`canary-shadow` 和 `model-compilation`。
+
+[clipper]: https://arxiv.org/pdf/1612.03079v2
+[tfs]: https://arxiv.org/pdf/1712.06139v2
+[triton]: https://github.com/triton-inference-server/server/tree/v2.72.0/docs/user_guide
+[little]: https://doi.org/10.1287/opre.1110.0940
+[tail]: https://www.barroso.org/publications/TheTailAtScale.pdf
+[paged]: https://arxiv.org/pdf/2309.06180v1
