@@ -1,0 +1,333 @@
+---
+{"topic": "quantization-aware-training", "locale": "en", "title": "Quantization-aware training: let the model practise with rounded weights", "description": "Quantization-aware training fine-tunes a network while simulating low-bit rounding in the forward pass. Learn how fake-quantization nodes work, why rounding needs the straight-through estimator, how LSQ learns the step size, why batch norm must be folded during training, when QAT beats post-training quantization and what it costs.", "kind": "engineering", "level": "intermediate", "sources": ["bengio-ste-2013-scoped-018", "esser-lsq-2020-scoped-018", "jacob-integer-only-inference-2018-scoped-018", "nagel-quantization-white-paper-2021-scoped-018"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Practise with the rounding before you deploy it</h2>
+
+Quantization-aware training (QAT) trains a network while pretending its numbers are already low-bit integers. Every forward pass rounds the weights, and sometimes the activations (the values passed from layer to layer), to the grid of values the deployed model will use. The network can then learn weights that still work after rounding. For example, in one published test a ResNet-18 image classifier with 4-bit weights scored almost nothing after plain rounding. After QAT it came back to within about 0.1 points of its float accuracy. [§4.3][nagel]
+
+Quantization means storing numbers with few bits, such as 8 or 4, instead of 32-bit floating point. The article on [quantization](/en/wiki/quantization/) explains the basic recipe: divide by a step size, round to an integer, clip to the allowed range. Doing this once to a finished model is called [post-training quantization](/en/wiki/post-training-quantization/) (PTQ).
+
+Rounding once after training works well at 8 bits. At 4 bits and below the rounding errors grow large, especially for activations, and post-training methods may no longer recover the accuracy. QAT is the usual next step. [§4][nagel]
+
+The trick is a "fake" quantizer. It rounds a value to the grid and immediately turns it back into a float. Training still runs in ordinary floating point on ordinary hardware, but the network feels the rounding noise. [§2.3][nagel]
+
+There is one obstacle. Rounding is a staircase, flat almost everywhere, so its slope is zero and gradient descent gets no signal. The straight-through estimator gets around this by pretending the slope of rounding is 1. [§4.1][nagel] [§4][ste]
+
+This article covers fake-quantization nodes, the straight-through estimator, learned step sizes (LSQ), batch-norm folding, when QAT beats post-training quantization, and what it costs. A small numpy program trains a toy network both ways.
+
+<h2 id="theory">How training sees the quantizer</h2>
+
+This section builds QAT in four steps: the simulated quantizer, the gradient trick, the learned step size and batch-norm folding. It ends with the published evidence on when QAT pays off.
+
+### The fake quantizer
+
+Jacob and colleagues at Google described the approach in 2017 for 8-bit integer inference on phones. All weights and biases stay in floating point, so small updates can add up. The forward pass, however, applies the same rounding the integer engine will apply later. Backpropagation runs as usual. [§3][jacob]
+
+Their workflow has five steps. Build the float training graph. Insert fake-quantization operations wherever a tensor will be cast to fewer bits at inference. Train until convergence. Build and optimize the integer inference graph. Run inference with it. [§3.1, Algorithm 1][jacob]
+
+Nagel and colleagues at Qualcomm describe where the quantizer blocks go in a convolutional layer: between the weights and the convolution, and after the activation function. The bias usually stays in higher precision. Each block takes a float and returns a float, but the output lies on the quantization grid. [§2.3][nagel]
+
+Esser and colleagues write the quantizer with a step size $s$ and integer limits. [§2][lsq]
+
+$$\hat{v}=s\cdot\operatorname{clip}\!\left(\left\lfloor \tfrac{v}{s}\right\rceil,\,-Q_N,\,Q_P\right)$$
+
+In words: divide the value $v$ by the step $s$, round to the nearest integer, keep it between $-Q_N$ and $Q_P$, and multiply back by $s$. The result $\hat{v}$ is a float that can take only a few values. For $b$-bit signed weights LSQ uses $Q_N=2^{b-1}$ and $Q_P=2^{b-1}-1$; for unsigned activations, $Q_N=0$ and $Q_P=2^b-1$. [§2][lsq]
+
+Weight ranges are easy to set because weights are known. Activation ranges depend on the inputs. Jacob and colleagues track them with an exponential moving average, a running average that forgets old values slowly. They switch activation quantization off at the start of training, for example for 50 thousand to 2 million steps, until those ranges settle. [§3.1][jacob]
+
+### The straight-through estimator
+
+The rounding function has derivative zero almost everywhere, and none at the jumps. A gradient passed through it is zero, so the weights would never move. [§4.1][nagel]
+
+The straight-through estimator (STE) replaces that derivative with 1. With clipping included, the gradient with respect to the input becomes the following. [§4.1, Eq. 37][nagel] [§2.3, Eq. 5][lsq]
+
+$$\frac{\partial \hat{v}}{\partial v}\approx\begin{cases}1 & -Q_N\le v/s\le Q_P\\ 0 & \text{otherwise}\end{cases}$$
+
+In words: inside the grid, the gradient passes through the quantizer unchanged; for clipped values it is cut to zero. In the backward pass the quantizer simply disappears, except that clipped values stop learning. [§4.1][nagel]
+
+The name comes from a 2013 paper by Bengio, Léonard and Courville. They studied stochastic binary neurons, units that output 0 or 1 at random, for a scheme called conditional computation. One estimator they compared simply back-propagated through a hard threshold as if it were the identity. They called it the straight-through estimator and credited the idea to a 2012 lecture by Hinton. [§4][ste]
+
+They also stated its weakness. The estimator is clearly biased: on average it does not equal the true gradient. For a single layer it at least has the right sign, but that is no longer guaranteed through several layers. [§4][ste] In their small MNIST experiment, the straight-through units still gave the best validation and test error, 1.42% and 1.39%. [§5, Fig. 2][ste] Quantization work later borrowed the estimator for the rounding step. [§2.1][lsq]
+
+### Learning the step size
+
+A fixed step size may not be the best one for the task. Learned Step Size Quantization (LSQ), by Esser and colleagues at IBM, makes $s$ a trainable parameter for every weight layer and every activation layer. [§2][lsq]
+
+They apply the STE only to the rounding and differentiate everything else normally. That gives the gradient of $\hat{v}$ with respect to $s$. [§2.1, Eq. 3][lsq]
+
+$$\frac{\partial \hat{v}}{\partial s}=\begin{cases}\left\lfloor v/s\right\rceil-v/s & -Q_N< v/s< Q_P\\ -Q_N & v/s\le -Q_N\\ Q_P & v/s\ge Q_P\end{cases}$$
+
+In words: for a value inside the range, the gradient is its rounding offset, which is largest just next to a jump between two levels. For a clipped value, it is the limit $-Q_N$ or $Q_P$. Two earlier methods it compares with, QIL and PACT, ignore how close a value sits to a jump; LSQ uses it. Esser and colleagues argue that a value near a jump is the one a small change in $s$ will move to another level. [§2.1, Fig. 2][lsq]
+
+Two practical details matter. LSQ starts each step at $2\langle|v|\rangle/\sqrt{Q_P}$, where $\langle|v|\rangle$ is the mean absolute value. It also multiplies the step-size gradient by $g=1/\sqrt{N_W Q_P}$, with $N_W$ the number of weights in the layer. [§2.1–2.2][lsq] Without this scale, step-size updates were two to three orders of magnitude too large relative to weight updates. A 2-bit ResNet-18 then did not converge at the normal learning rate, and the best unscaled run ended 3.4 points lower. [§3.4][lsq]
+
+LSQ fine-tunes from a trained float model and keeps the first and last layers at 8 bits. On ImageNet, its ResNet-18 reached 67.6% top-1 at 2 bits, 70.2% at 3 bits and 71.1% at 4 and 8 bits, against 70.5% in full precision. [§2.3, Table 1][lsq]
+
+One finding is surprising. The learned steps did not minimise quantization error, whether measured by squared error, absolute error or KL divergence. The authors conclude that fitting the quantizer to the data distribution may not be best for the task itself. [§3.6, §4][lsq]
+
+Nagel and colleagues recommend learnable quantization parameters in their standard pipeline. With SGD-type optimizers those parameters need a lower learning rate; adaptive optimizers such as [Adam](/en/wiki/adam/) avoid that adjustment. [§4.4][nagel]
+
+### Folding batch norm
+
+[Batch normalization](/en/wiki/batch-normalization/) rescales each channel's output using a running mean $\mu$ and variance $\sigma^2$, then applies a learned scale $\gamma$ and shift $\beta$. At inference these operations are folded into the preceding layer. [§2.3.1][nagel]
+
+$$W_{\text{fold}}=\frac{\gamma\,W}{\sqrt{\sigma^{2}+\epsilon}},\qquad b_{\text{fold}}=\beta-\frac{\gamma\,\mu}{\sqrt{\sigma^{2}+\epsilon}}$$
+
+In words: each output channel's weights are multiplied by its batch-norm scale, and the mean and shift become part of the bias; $\epsilon$ is a small constant for stability. After folding, the layer computes exactly what layer plus batch norm computed before. [§2.3.1, Eq. 11–12][nagel] [§3.2, Eq. 14][jacob]
+
+The deployed model quantizes the folded weights. So QAT must quantize the folded weights too, not the raw ones. [§3.2][jacob] If training keeps batch norm separate with per-tensor quantization, the network adapts to the wrong noise. Folding at deployment can then cost significant accuracy. [§4.2][nagel]
+
+Nagel and colleagues found that simply folding the statistics once, starting from a converged model, works well. It was on par with or better than Jacob and colleagues' more costly correction with two forward passes. With per-channel weight scales, batch norm can even stay unfolded during training and be absorbed into the scales afterwards. [§4.2, Table 7][nagel]
+
+### When QAT beats PTQ
+
+The published evidence points one way: QAT matters most at low bit widths. Nagel and colleagues write that their post-training pipeline keeps 8-bit weights and activations within 0.7% of float for all their models. [§3.6][nagel] Their Table 6 does show one larger drop: the EfficientDet-D1 detector loses about 1.8 points of mean average precision. Jacob and colleagues also found plain train-then-quantize fine for large models but poor for small ones. [§3.1][jacob]
+
+At 4 bits the picture changes. For ResNet-18 (69.68% in float), their post-training pipeline reaches 68.62% with 4-bit per-tensor weights and 8-bit activations (W4A8). QAT reaches 69.76% at W4A8 and 68.32% with 4-bit activations too (W4A4). [Tables 6, 10][nagel] The two tables come from different pipelines and are averages over different numbers of runs (5 for post-training, 3 for QAT), so the comparison is only indicative. Table 6 reports no W4A4 result for post-training quantization.
+
+Starting point matters less than training. With 4-bit ResNet-18 weights, naive min-max rounding gives 0.12% accuracy and an MSE-based range gives 18.58%. After 20 epochs of QAT both end near 69.6–69.8%. [§4.3, Table 8][nagel]
+
+Some models stay hard. Networks with depth-wise separable convolutions, such as MobileNetV2 and EfficientNet-lite, lose more; at W4A4 the drop can reach about 5% even with per-channel weights. For BERT-base, QAT with learned ranges kept every activation at 8 bits, which post-training quantization could not. [§4.5][nagel]
+
+<h2 id="implementation">A toy network trained both ways</h2>
+
+This program trains a small network on synthetic data, then quantizes its weights in three ways. It compares two post-training choices with QAT using the STE and LSQ-style learned steps. Everything is synthetic and runs on a CPU in about two seconds.
+
+The task: a fixed random "teacher" network labels points in 10 dimensions into three classes. The student is a two-layer network with 32 hidden units. Only the weights are quantized, per tensor, on a symmetric grid with $2^{b-1}-1$ levels on each side. So "2 bits" here means just three values: $-s$, 0 and $s$. This is not LSQ's signed 2-bit grid, which has four levels ($Q_N=2$, $Q_P=1$).
+
+```python
+import numpy as np
+
+# Synthetic task: a fixed random "teacher" network labels points in 10 dimensions.
+rng = np.random.default_rng(0)
+D, H, C = 10, 32, 3
+T1, T2 = rng.normal(size=(D, 24)), rng.normal(size=(24, C))
+
+
+def make_data(n):
+    x = rng.normal(size=(n, D))
+    return x, np.argmax(np.tanh(x @ T1) @ T2, axis=1)
+
+
+Xtr, ytr = make_data(3000)
+Xte, yte = make_data(3000)
+
+
+def qmax(bits):
+    return 2 ** (bits - 1) - 1
+
+
+def fake_quant(w, s, bits):
+    q = qmax(bits)
+    return np.clip(np.round(w / s), -q, q) * s
+
+
+def forward(p, x, bits=None, s=None):
+    w1, w2 = p["w1"], p["w2"]
+    if bits is not None:
+        w1, w2 = fake_quant(w1, s[0], bits), fake_quant(w2, s[1], bits)
+    a = x @ w1 + p["b1"]
+    h = np.maximum(a, 0)
+    return a, h, h @ w2 + p["b2"], (w1, w2)
+
+
+def accuracy(p, x, y, bits=None, s=None):
+    return np.mean(np.argmax(forward(p, x, bits, s)[2], axis=1) == y)
+
+
+def grads(p, x, y, bits=None, s=None):
+    a, h, z, (w1q, w2q) = forward(p, x, bits, s)
+    pr = np.exp(z - z.max(axis=1, keepdims=True))
+    pr /= pr.sum(axis=1, keepdims=True)
+    dz = pr.copy()
+    dz[np.arange(len(y)), y] -= 1
+    dz /= len(y)
+    dh = (dz @ w2q.T) * (a > 0)
+    return {"w1": x.T @ dh, "b1": dh.sum(0), "w2": h.T @ dz, "b2": dz.sum(0)}
+
+
+def ste_and_step_grads(g, p, s, bits):
+    """Straight-through estimator for the weights and the LSQ gradient for each step size."""
+    q = qmax(bits)
+    out, gs = dict(g), []
+    for i, k in enumerate(("w1", "w2")):
+        v = p[k] / s[i]
+        inside = np.abs(v) <= q
+        out[k] = g[k] * inside
+        dvhat_ds = np.where(inside, np.round(v) - v, np.sign(v) * q)
+        scale = 1.0 / np.sqrt(p[k].size * q)
+        gs.append(np.sum(g[k] * dvhat_ds) * scale)
+    return out, np.array(gs)
+
+
+def adam(params, lr, steps, step_fn):
+    m = {k: np.zeros_like(v) for k, v in params.items()}
+    u = {k: np.zeros_like(v) for k, v in params.items()}
+    for t in range(1, steps + 1):
+        g = step_fn()
+        for k in params:
+            m[k] = 0.9 * m[k] + 0.1 * g[k]
+            u[k] = 0.999 * u[k] + 0.001 * g[k] ** 2
+            params[k] -= lr * (m[k] / (1 - 0.9 ** t)) / (np.sqrt(u[k] / (1 - 0.999 ** t)) + 1e-8)
+
+
+# 1. Train the float model.
+p = {"w1": rng.normal(size=(D, H)) * np.sqrt(2 / D), "b1": np.zeros(H),
+     "w2": rng.normal(size=(H, C)) * np.sqrt(2 / H), "b2": np.zeros(C)}
+FLOAT_STEPS = 1500
+adam(p, 0.01, FLOAT_STEPS, lambda: grads(p, Xtr, ytr))
+print(f"float32 model: train {accuracy(p, Xtr, ytr):.3f}, test {accuracy(p, Xte, yte):.3f}; "
+      f"majority-class test accuracy {np.bincount(yte).max() / len(yte):.3f}")
+
+# 2. The rounding function has zero gradient almost everywhere; STE pretends it is 1.
+x0, eps = 0.3, 1e-4
+print(f"finite-difference slope of round() at {x0}: {(np.round(x0 + eps) - np.round(x0 - eps)) / (2 * eps):.1f}; "
+      f"STE uses 1.0")
+
+
+def mse_step(w, bits):
+    cands = np.abs(w).max() / qmax(bits) * np.linspace(0.05, 1.0, 96)
+    errs = [np.mean((fake_quant(w, c, bits) - w) ** 2) for c in cands]
+    return cands[int(np.argmin(errs))]
+
+
+# 3. PTQ (min-max and MSE step) versus QAT with STE and learned step sizes (LSQ-style).
+QAT_STEPS = 600
+print("bits  PTQ min-max  PTQ MSE  QAT (STE + learned step)")
+results = {}
+for bits in (8, 4, 2):
+    s_mm = np.array([np.abs(p[k]).max() / qmax(bits) for k in ("w1", "w2")])
+    s_mse = np.array([mse_step(p[k], bits) for k in ("w1", "w2")])
+    acc_mm = accuracy(p, Xte, yte, bits, s_mm)
+    acc_mse = accuracy(p, Xte, yte, bits, s_mse)
+
+    pq = {k: v.copy() for k, v in p.items()}
+    pq["s"] = np.array([2 * np.mean(np.abs(p[k])) / np.sqrt(qmax(bits)) for k in ("w1", "w2")])
+
+    def qat_step():
+        g = grads(pq, Xtr, ytr, bits, pq["s"])
+        g, gs = ste_and_step_grads(g, pq, pq["s"], bits)
+        g["s"] = gs
+        return g
+
+    adam(pq, 0.002, QAT_STEPS, qat_step)
+    acc_qat = accuracy(pq, Xte, yte, bits, pq["s"])
+    results[bits] = (pq, s_mse)
+    print(f"{bits:>4}  {acc_mm:11.3f}  {acc_mse:7.3f}  {acc_qat:8.3f}")
+
+# Control: is QAT's gain just extra training? Train the float model 600 more steps, then PTQ.
+pc = {k: v.copy() for k, v in p.items()}
+adam(pc, 0.002, QAT_STEPS, lambda: grads(pc, Xtr, ytr))
+for bits in (4, 2):
+    sc = np.array([mse_step(pc[k], bits) for k in ("w1", "w2")])
+    print(f"control, {bits}-bit: float trained {QAT_STEPS} more steps then PTQ MSE: "
+          f"{accuracy(pc, Xte, yte, bits, sc):.3f} (float itself {accuracy(pc, Xte, yte):.3f})")
+
+# 4. Learned step sizes need not minimise weight error (LSQ reports the same).
+pq2, _ = results[2]
+for i, k in enumerate(("w1", "w2")):
+    print(f"2-bit {k}: learned step {pq2['s'][i]:.3f}, MSE-optimal step for the final weights "
+          f"{mse_step(pq2[k], 2):.3f}")
+w1q = fake_quant(pq2["w1"], pq2["s"][0], 2)
+print(f"2-bit w1 levels used: {sorted(set(np.round(w1q / pq2['s'][0]).astype(int).ravel()))}, "
+      f"share of zeros {np.mean(w1q == 0):.2f}")
+
+# 5. Batch-norm folding: fold first, then quantize the folded weights.
+z = Xte @ p["w1"]
+mu, var = z.mean(0), z.var(0)
+gamma, beta, epsn = rng.uniform(0.5, 3.0, H), rng.normal(size=H), 1e-5
+bn = gamma * (z - mu) / np.sqrt(var + epsn) + beta
+w_fold = p["w1"] * gamma / np.sqrt(var + epsn)
+b_fold = beta - gamma * mu / np.sqrt(var + epsn)
+print(f"BN(xW) equals x W_fold + b_fold to within 1e-12: {np.max(np.abs(bn - (Xte @ w_fold + b_fold))) < 1e-12}")
+s4 = mse_step(w_fold, 4)
+err_folded = np.linalg.norm(Xte @ fake_quant(w_fold, s4, 4) + b_fold - bn) / np.linalg.norm(bn)
+s4u = mse_step(p["w1"], 4)
+err_unfolded = np.linalg.norm(Xte @ (fake_quant(p["w1"], s4u, 4) * gamma / np.sqrt(var + epsn)) + b_fold - bn) / np.linalg.norm(bn)
+print(f"4-bit per-tensor output error: quantize W then apply BN (what an unfolded training graph sees) "
+      f"{100 * err_unfolded:.2f}%; fold BN then quantize (what deployment runs) {100 * err_folded:.2f}%")
+
+# 6. Cost: PTQ needs no gradient steps; QAT reruns training.
+print(f"training steps: float {FLOAT_STEPS}, PTQ 0, QAT {QAT_STEPS} per bit width "
+      f"({100 * QAT_STEPS / FLOAT_STEPS:.0f}% of the float run)")
+```
+
+The output:
+
+```text
+float32 model: train 0.946, test 0.839; majority-class test accuracy 0.401
+finite-difference slope of round() at 0.3: 0.0; STE uses 1.0
+bits  PTQ min-max  PTQ MSE  QAT (STE + learned step)
+   8        0.839    0.841     0.838
+   4        0.747    0.783     0.831
+   2        0.452    0.424     0.762
+control, 4-bit: float trained 600 more steps then PTQ MSE: 0.778 (float itself 0.838)
+control, 2-bit: float trained 600 more steps then PTQ MSE: 0.441 (float itself 0.838)
+2-bit w1: learned step 1.454, MSE-optimal step for the final weights 1.608
+2-bit w2: learned step 1.271, MSE-optimal step for the final weights 1.324
+2-bit w1 levels used: [-1, 0, 1], share of zeros 0.37
+BN(xW) equals x W_fold + b_fold to within 1e-12: True
+4-bit per-tensor output error: quantize W then apply BN (what an unfolded training graph sees) 8.23%; fold BN then quantize (what deployment runs) 10.21%
+training steps: float 1500, PTQ 0, QAT 600 per bit width (40% of the float run)
+```
+
+<strong>8 bits: no difference.</strong> All three methods stay at the float model's test accuracy, far above the majority-class baseline. Training against the quantizer buys nothing here.
+
+<strong>4 bits: QAT recovers most of the loss.</strong> Both post-training choices lose several points; 600 QAT steps bring the model back to within 0.01 of float.
+
+<strong>2 bits: post-training quantization collapses.</strong> Both post-training variants fall close to the majority-class baseline, while QAT keeps most of the accuracy. A gap to float remains. LSQ also reports a gap at 2 bits, but its grid has four levels and it quantizes activations too, so only the direction is comparable.
+
+<strong>The control rules out "just more training".</strong> Training the float model for the same 600 extra steps and then quantizing stays close to plain post-training quantization and far below QAT, at both 4 and 2 bits. The gain comes from training against the quantizer, not from extra steps.
+
+<strong>Learned steps are not error-minimising steps.</strong> At 2 bits, both learned steps are smaller than the steps that minimise squared weight error for the same final weights. This matches the LSQ finding above.
+
+<strong>Batch-norm folding.</strong> The folded layer reproduces layer plus batch norm exactly, up to rounding error. Quantization tells a different story: quantizing the raw weights and then applying batch norm gives less output error than quantizing the folded weights, as deployment does. The reason is that batch norm rescales each output channel after rounding. That works like a separate step size per channel. Folding first multiplies each channel by its own factor, which spreads the channel ranges further apart, and then one per-tensor step must cover them all. An unfolded training graph would therefore practise against smaller noise than the deployed model meets.
+
+<strong>Cost.</strong> Post-training quantization needed no gradient steps; QAT reran 40% of the original training for each bit width.
+
+<h2 id="limitations">Costs and pitfalls</h2>
+
+This section lists what QAT costs and where its results can mislead.
+
+<strong>It is training.</strong> QAT brings back everything post-training quantization avoids: the training pipeline, labelled data, longer run times and hyperparameter search. [§4][nagel] LSQ trained its 2-, 3- and 4-bit ImageNet models for 90 epochs after the float model was already trained. [§2.3][lsq] Nagel and colleagues used 20 epochs for most vision models. [§4.5][nagel]
+
+<strong>The gradient is an approximation.</strong> The STE is biased, and its sign is guaranteed only for a single layer. [§4][ste] It works well in practice, but there is no guarantee that training converges to the best quantized weights.
+
+<strong>Simulation can differ from the device.</strong> The fake quantizer must match the deployed arithmetic: folding, where activations are rounded, how additions and concatenations rescale their inputs. Nagel and colleagues note that a mismatch between simulation and device sometimes comes from layers that were not simulated properly. [§2.3.3][nagel]
+
+<strong>Above-float results need care.</strong> QAT models sometimes beat the float baseline. This could be the regularizing effect of quantization noise or simply the extra fine-tuning. [§4.5][nagel] The toy's control experiment is one way to separate the two.
+
+<strong>Low bits still cost accuracy.</strong> LSQ's own 2-bit networks stayed several points below full precision. [§4][lsq] Its 3-bit networks matched full precision only when combined with distillation from a full-precision teacher, a topic for `knowledge-distillation`. [§3.7][lsq]
+
+<strong>The toy is a toy.</strong> One seed, a three-class synthetic task, weights only and a "2-bit" grid with three levels instead of LSQ's four. Differences of about 0.01 are within noise. No integer kernel runs, so nothing here measures speed.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the gradient trick, a hand calculation of LSQ gradients, a case where QAT is not worth it, an evidence check, a deployment decision and the gradient scale.
+
+1. Why can't gradients flow through round() directly, and what does the STE do instead?
+   <strong>Answer:</strong> The derivative of rounding is zero almost everywhere and undefined at the jumps, so no signal reaches the weights. The STE uses 1 for values inside the clipping range and 0 for clipped values (Nagel Eq. 36–37). The example's finite difference at 0.3 is 0.0.
+2. A 2-bit signed LSQ grid has $Q_N=2$, $Q_P=1$ and $s=0.5$. For $v=0.3$, $v=0.6$ and $v=-1.4$, find $\hat{v}$, the STE gradient and $\partial\hat{v}/\partial s$.
+   <strong>Answer:</strong> $v=0.3$: $v/s=0.6$ rounds to 1, so $\hat{v}=0.5$; inside the range, the STE gradient is 1 and $\partial\hat{v}/\partial s=1-0.6=0.4$. $v=0.6$: $v/s=1.2\ge Q_P$, clipped, $\hat{v}=0.5$; STE gradient 0; $\partial\hat{v}/\partial s=Q_P=1$. $v=-1.4$: $v/s=-2.8\le-2$, clipped, $\hat{v}=-1.0$; STE gradient 0; $\partial\hat{v}/\partial s=-Q_N=-2$.
+3. 8-bit post-training quantization costs your model 0.2 points. A colleague proposes QAT. Is it worth it?
+   <strong>Answer:</strong> Usually not. Nagel and colleagues report that their post-training pipeline stays within 0.7% of float at 8 bits for all their models, though one detector in their table drops more. QAT costs a training run. In the toy, 8-bit post-training quantization (0.839 and 0.841) equals QAT (0.838). QAT pays off at 4 bits and below: 0.783 to 0.831 at 4 bits, 0.452 to 0.762 at 2 bits.
+4. QAT gains 4.8 points at 4 bits in the toy. Could the gain come only from 600 extra training steps?
+   <strong>Answer:</strong> The control trains the float model for 600 more steps and then quantizes it: 0.778, no better than 0.783. So the gain comes from training against the quantizer. Nagel and colleagues raise the same alternative explanation for QAT results above float.
+5. You will deploy a CNN with batch norm on an accelerator that supports only per-tensor weight scales. How should QAT treat batch norm?
+   <strong>Answer:</strong> Fold batch norm into the weights during QAT, for example statically from the converged model, and quantize the folded weights. Otherwise training sees different noise from deployment. In the toy, the unfolded graph sees 8.23% output error but the folded deployment 10.21%, because batch norm after rounding acts like per-channel scales. With per-channel weight scales, batch norm could stay during training and be absorbed into the scales afterwards.
+6. A layer has 4096 weights quantized to 4 bits signed, so $Q_P=7$. What gradient scale does LSQ apply to its step size?
+   <strong>Answer:</strong> $g=1/\sqrt{4096\times7}=1/\sqrt{28672}\approx1/169.3\approx0.0059$.
+
+<h2 id="research">History and further reading</h2>
+
+This section places QAT in time and points to related articles.
+
+Bengio, Léonard and Courville named the straight-through estimator in 2013, for stochastic binary neurons, crediting Hinton's 2012 lecture. [§4][ste] Jacob and colleagues' 2017 paper paired simulated-quantization training with integer-only inference; their scheme is the one used in TensorFlow Lite. [§3, footnote 1][jacob] LSQ, first posted in 2019 and published at ICLR 2020, made the step size a trained parameter with a carefully scaled gradient. [§2][lsq] Nagel and colleagues' 2021 white paper turned these pieces into a standard pipeline: start from a trained model, add quantizers, initialise ranges with MSE, learn the quantization parameters and train. [§4.4][nagel]
+
+Next steps: [batch normalization](/en/wiki/batch-normalization/) for the statistics that get folded, [backpropagation](/en/wiki/backpropagation/) and [automatic differentiation](/en/wiki/automatic-differentiation/) for how a custom gradient enters training, [floating point](/en/wiki/floating-point/) and [mixed precision](/en/wiki/mixed-precision/) for number formats, and [QLoRA](/en/wiki/qlora/) for fine-tuning on top of a 4-bit base model. [Quantization](/en/wiki/quantization/) and [post-training quantization](/en/wiki/post-training-quantization/) cover the quantizer and the cheaper alternative. Later articles will cover `pruning` and `knowledge-distillation`.
+
+[ste]: https://arxiv.org/pdf/1308.3432v1
+[lsq]: https://arxiv.org/pdf/1902.08153v3
+[jacob]: https://arxiv.org/pdf/1712.05877v1
+[nagel]: https://arxiv.org/pdf/2106.08295v1

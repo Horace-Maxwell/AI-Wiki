@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "pruning": ["multilayer-perceptron", "backpropagation", "matrix-multiplication"],
+  "quantization-aware-training": ["quantization", "backpropagation", "batch-normalization"],
   "inference-latency": ["model-serving", "memory-bandwidth"],
   "continuous-batching": ["model-serving", "kv-cache", "memory-bandwidth"],
   "post-training-quantization": ["quantization", "matrix-multiplication", "transformer"],
@@ -914,6 +916,19 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["pruning", "mobilenet"],
+  ["pruning", "dropout"],
+  ["pruning", "regularization"],
+  ["pruning", "gpu-computing"],
+  ["pruning", "knowledge-distillation"],
+  ["pruning", "post-training-quantization"],
+  ["quantization-aware-training", "batch-normalization"],
+  ["quantization-aware-training", "automatic-differentiation"],
+  ["quantization-aware-training", "mixed-precision"],
+  ["quantization-aware-training", "qlora"],
+  ["quantization-aware-training", "pruning"],
+  ["quantization-aware-training", "knowledge-distillation"],
+  ["quantization-aware-training", "floating-point"],
   ["inference-latency", "gpu-memory"],
   ["inference-latency", "kv-cache"],
   ["inference-latency", "speculative-decoding"],

@@ -1,0 +1,332 @@
+---
+{"topic": "quantization-aware-training", "locale": "zh", "title": "量化感知训练：让模型先拿取整后的权重练习", "description": "量化感知训练在前向传播中模拟低比特取整，同时微调网络。本文介绍伪量化节点如何工作、取整为何需要直通估计器、LSQ 如何学习步长、训练时为何要折叠批量归一化，以及量化感知训练何时胜过训练后量化、代价是什么。", "kind": "engineering", "level": "intermediate", "sources": ["bengio-ste-2013-scoped-018", "esser-lsq-2020-scoped-018", "jacob-integer-only-inference-2018-scoped-018", "nagel-quantization-white-paper-2021-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style edits were applied before this check: the batch log gemini-edits-018.json is empty and this pair had no Gemini pass. The same research-and-writing subagent produced facts.md and the prose, so claims were checked against the sources themselves. Ran example.py with the pinned interpreter (numpy 1.26.4, OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1); output matched example.stdout.txt byte for byte in about 2.7 s, and the python and output blocks in both languages are identical to the files. Re-derived the LSQ quantizer, STE and step-size gradient equations, the BN-folding identity, exercise 2 (three values at s = 0.5 on the signed 2-bit grid) and exercise 6 (g about 0.0059), and probed the program to confirm why the unfolded graph shows less error (BN rescaling after per-tensor rounding acts like per-channel scales; folding widens the per-channel range spread from 2.3 to 5.9). Downloaded and re-read as pdftotext plain and layout output: Bengio, Léonard and Courville arXiv 1308.3432v1 section 4 and the section 5 Fig. 2 table and conclusion; Esser et al. arXiv 1902.08153v3 abstract, Table 1, sections 2.1 to 2.3, 3.4, 3.6, 3.7 with Table 4 and section 4; Jacob et al. arXiv 1712.05877v1 section 3.1 with Algorithm 1, footnote 1 and Table 4.1; Nagel et al. arXiv 2106.08295v1 sections 2.3 and 2.3.3, section 3.6 with Table 6, all of section 4 with Tables 7 to 10. Compared zh and en section by section, then did the D012 readability pass on the opening sections in both languages. Checked data.json rows (the jacob and nagel rows are identical to src/data/sources.ts), catalogue IDs, alias uniqueness against src/data/aliases.json, the quiz answer, the prose lint and MDX compilation. Not checked: LSQ Appendix A, Nagel sections 3.1 to 3.5 in detail, rendering in the built site.", "reviewRecord": "quantization-aware-training"}
+---
+<h2 id="intuition">部署之前，先拿取整练习</h2>
+
+量化感知训练（QAT）在训练网络时，假装网络里的数已经是低比特整数。每次前向传播都把权重取整到部署模型将使用的数值网格上，有时也包括激活值（层与层之间传递的数值）。这样网络就能学到取整之后依然好用的权重。例如，在一项已发表的测试中，权重为4比特的 ResNet-18 图像分类器直接取整后几乎完全失效。经过量化感知训练，它回到了与浮点精度只差约0.1个百分点的水平。[§4.3][nagel]
+
+量化是指用很少的比特（例如8或4比特）而不是32位浮点数来存储数值。[量化](/zh/wiki/quantization/)一文讲了基本做法：除以步长，取整为整数，再裁剪到允许的范围。对训练好的模型只做一次这样的转换，叫[训练后量化](/zh/wiki/post-training-quantization/)（PTQ）。
+
+训练后只取整一次，在8比特时效果很好。到4比特及以下，取整误差变大（激活值尤其如此），训练后量化方法可能再也追不回精度。这时通常的下一步就是量化感知训练。[§4][nagel]
+
+诀窍是一个“伪”量化器。它把数值取整到网格上，又立刻转回浮点数。训练仍在普通硬件上以普通浮点运算进行，但网络能感受到取整噪声。[§2.3][nagel]
+
+这里有一个障碍。取整是一级级台阶，几乎处处平坦，所以斜率为零，梯度下降得不到信号。直通估计器绕开这个问题的办法，是假装取整的斜率为1。[§4.1][nagel] [§4][ste]
+
+本文介绍伪量化节点、直通估计器、可学习步长（LSQ）、批量归一化折叠、量化感知训练何时胜过训练后量化，以及它的代价。一段小型 numpy 程序用两种方式处理同一个玩具网络。
+
+<h2 id="theory">训练如何看待量化器</h2>
+
+本节分四步搭建量化感知训练：模拟量化器、梯度技巧、可学习步长和批量归一化折叠。最后总结已发表的证据：量化感知训练什么时候值得做。
+
+### 伪量化器
+
+Jacob 等人（谷歌）在2017年为手机上的8比特整数推理描述了这种方法。所有权重和偏置都保留为浮点数，这样微小的更新才能累积起来。但前向传播会施加整数推理引擎日后同样会做的取整。反向传播照常进行。[§3][jacob]
+
+他们的流程有五步：建立浮点训练图；在推理时张量会被转成更少比特的位置插入伪量化操作；训练到收敛；建立并优化整数推理图；用它运行推理。[§3.1, Algorithm 1][jacob]
+
+Nagel 等人（高通）说明了卷积层里量化器模块放在哪里：权重和卷积之间，以及激活函数之后。偏置通常保留较高精度。每个模块输入浮点数、输出浮点数，但输出落在量化网格上。[§2.3][nagel]
+
+Esser 等人用步长 $s$ 和整数上下限来写量化器。[§2][lsq]
+
+$$\hat{v}=s\cdot\operatorname{clip}\!\left(\left\lfloor \tfrac{v}{s}\right\rceil,\,-Q_N,\,Q_P\right)$$
+
+用文字说：把数值 $v$ 除以步长 $s$，取整到最近的整数，限制在 $-Q_N$ 与 $Q_P$ 之间，再乘回 $s$。结果 $\hat{v}$ 是一个只能取少数几个值的浮点数。对 $b$ 比特有符号权重，LSQ 取 $Q_N=2^{b-1}$、$Q_P=2^{b-1}-1$；对无符号激活值，取 $Q_N=0$、$Q_P=2^b-1$。[§2][lsq]
+
+权重的范围容易确定，因为权重是已知的。激活值的范围取决于输入。Jacob 等人用指数滑动平均来跟踪它，这是一种慢慢遗忘旧值的滑动平均。他们在训练开始时关闭激活量化，例如关闭5万到200万步，等这些范围稳定下来。[§3.1][jacob]
+
+### 直通估计器
+
+取整函数的导数几乎处处为零，在跳变处则不存在。经过它传回的梯度为零，权重就永远不会动。[§4.1][nagel]
+
+直通估计器（STE）把这个导数换成1。把裁剪也算进去，对输入的梯度变成下式。[§4.1, Eq. 37][nagel] [§2.3, Eq. 5][lsq]
+
+$$\frac{\partial \hat{v}}{\partial v}\approx\begin{cases}1 & -Q_N\le v/s\le Q_P\\ 0 & \text{otherwise}\end{cases}$$
+
+用文字说：在网格范围内，梯度原样穿过量化器；被裁剪的值，梯度被截为零。反向传播时量化器就像不存在一样，只是被裁剪的值不再学习。[§4.1][nagel]
+
+这个名字来自 Bengio、Léonard 和 Courville 2013年的论文。他们研究的是随机二值神经元，即随机输出0或1的单元，用于一种叫条件计算的方案。他们比较的估计方法之一，是把硬阈值当作恒等函数直接反向传播。他们称之为直通估计器，并把这个想法归功于 Hinton 2012年的一节课程。[§4][ste]
+
+他们也指出了它的弱点。这个估计量显然是有偏的：平均而言，它并不等于真实梯度。对单层网络它至少符号正确，但经过多层之后就不再有保证。[§4][ste] 在他们的小型 MNIST 实验里，直通单元仍然给出了最好的验证误差和测试误差，分别为1.42%和1.39%。[§5, Fig. 2][ste] 后来的量化工作把这个估计器借用到了取整这一步。[§2.1][lsq]
+
+### 学习步长
+
+固定的步长对任务来说未必最好。Esser 等人（IBM）提出的可学习步长量化（LSQ），把每个权重层和每个激活层的 $s$ 都变成可训练参数。[§2][lsq]
+
+他们只对取整使用直通估计器，其余部分照常求导，由此得到 $\hat{v}$ 对 $s$ 的梯度。[§2.1, Eq. 3][lsq]
+
+$$\frac{\partial \hat{v}}{\partial s}=\begin{cases}\left\lfloor v/s\right\rceil-v/s & -Q_N< v/s< Q_P\\ -Q_N & v/s\le -Q_N\\ Q_P & v/s\ge Q_P\end{cases}$$
+
+用文字说：范围内的值，梯度就是它的取整偏移，紧挨着两个量化级之间的跳变点时最大；被裁剪的值，梯度是边界 $-Q_N$ 或 $Q_P$。论文比较的两种早期方法 QIL 和 PACT 忽略了数值离跳变点有多近，LSQ 利用了这一点。Esser 等人的理由是：靠近跳变点的值，正是 $s$ 稍有变化就会换到另一个量化级的值。[§2.1, Fig. 2][lsq]
+
+有两个实用细节。LSQ 把每个步长初始化为 $2\langle|v|\rangle/\sqrt{Q_P}$，其中 $\langle|v|\rangle$ 是绝对值的均值。它还把步长的梯度乘以 $g=1/\sqrt{N_W Q_P}$，$N_W$ 是该层的权重个数。[§2.1–2.2][lsq] 不加这个缩放时，相对于参数大小，步长的更新比权重的更新大两到三个数量级。2比特 ResNet-18 在正常学习率下不收敛，不加缩放的最好结果低了3.4个百分点。[§3.4][lsq]
+
+LSQ 从训练好的浮点模型开始微调，并把第一层和最后一层保持在8比特。在 ImageNet 上，它的 ResNet-18 全精度 top-1 准确率为70.5%。量化后，2比特为67.6%，3比特为70.2%，4比特和8比特都是71.1%。[§2.3, Table 1][lsq]
+
+有一个发现出人意料。学到的步长并没有让量化误差最小，无论用平方误差、绝对误差还是 KL 散度衡量都是如此。作者的结论是：让量化器拟合数据分布，对任务本身未必最好。[§3.6, §4][lsq]
+
+Nagel 等人在其标准流程中建议使用可学习的量化参数。用 SGD 一类优化器时，这些参数需要更低的学习率；[Adam](/zh/wiki/adam/) 这类自适应优化器可以免去这个调整。[§4.4][nagel]
+
+### 折叠批量归一化
+
+[批量归一化](/zh/wiki/batch-normalization/)用滑动均值 $\mu$ 和方差 $\sigma^2$ 对每个通道的输出做归一化。然后再施加学到的缩放 $\gamma$ 和平移 $\beta$。推理时，这些运算被折叠进前一层。[§2.3.1][nagel]
+
+$$W_{\text{fold}}=\frac{\gamma\,W}{\sqrt{\sigma^{2}+\epsilon}},\qquad b_{\text{fold}}=\beta-\frac{\gamma\,\mu}{\sqrt{\sigma^{2}+\epsilon}}$$
+
+用文字说：每个输出通道的权重乘以它的批量归一化缩放，均值和平移并入偏置；$\epsilon$ 是保证数值稳定的小常数。折叠之后，这一层算出的结果与原来“该层加批量归一化”完全相同。[§2.3.1, Eq. 11–12][nagel] [§3.2, Eq. 14][jacob]
+
+部署的模型量化的是折叠后的权重，所以量化感知训练也必须量化折叠后的权重，而不是原始权重。[§3.2][jacob] 如果在逐张量量化下训练时让批量归一化保持独立，网络适应的就是错误的噪声，部署时再折叠可能造成明显的精度下降。[§4.2][nagel]
+
+Nagel 等人发现，从已收敛的模型出发、把统计量一次性静态折叠，效果就很好。它与 Jacob 等人那种需要两次前向传播、代价更高的校正方法相当，甚至更好。若权重用逐通道缩放，训练时甚至可以保留批量归一化，事后把它吸收进各通道的缩放因子。[§4.2, Table 7][nagel]
+
+### 量化感知训练何时胜过训练后量化
+
+已发表的证据指向同一个方向：量化感知训练在低位宽时最有用。Nagel 等人写道，他们的训练后量化流程让所有模型的8比特权重和激活都保持在浮点精度的0.7%以内。[§3.6][nagel]（他们的表6确实有一处更大的下降：EfficientDet-D1 检测器的平均精度均值降了约1.8个百分点。） Jacob 等人也发现，先训练再量化对大模型没问题，对小模型却效果差。[§3.1][jacob]
+
+到了4比特，情况就变了。以 ResNet-18 为例，浮点准确率为69.68%。在4比特逐张量权重、8比特激活（W4A8）下，他们的训练后量化流程达到68.62%。量化感知训练在 W4A8 下达到69.76%，激活也降到4比特（W4A4）时为68.32%。[Tables 6, 10][nagel] 两张表来自不同的流程，平均所用的运行次数也不同（训练后量化5次，量化感知训练3次），所以这个比较只能作参考。表6没有给出训练后量化的 W4A4 结果。
+
+起点没有训练本身重要。对4比特 ResNet-18 权重，朴素的最小最大值取整只得到0.12%的准确率，基于均方误差的范围得到18.58%。经过20个周期的量化感知训练后，两者都停在69.6%到69.8%附近。[§4.3, Table 8][nagel]
+
+有些模型依然很难。含深度可分离卷积的网络，例如 MobileNetV2 和 EfficientNet-lite，损失更多；在 W4A4 下即使用逐通道权重，下降也可能达到约5%。对 BERT-base，带范围学习的量化感知训练让所有激活都保持在8比特，而训练后量化做不到。[§4.5][nagel]
+
+<h2 id="implementation">用两种方式处理同一个玩具网络</h2>
+
+这段程序在合成数据上训练一个小网络，然后用三种方式量化它的权重。其中两种是训练后量化，第三种是使用直通估计器和 LSQ 式可学习步长的量化感知训练。所有数据都是合成的，在 CPU 上约两秒跑完。
+
+任务是：一个固定的随机“教师”网络把10维空间里的点分成三类。学生是一个有32个隐藏单元的两层网络。只量化权重，逐张量量化，使用对称网格，每侧有 $2^{b-1}-1$ 个量化级。因此这里的“2比特”只有三个值：$-s$、0 和 $s$。这不是 LSQ 的有符号2比特网格，后者有四个量化级（$Q_N=2$，$Q_P=1$）。
+
+```python
+import numpy as np
+
+# Synthetic task: a fixed random "teacher" network labels points in 10 dimensions.
+rng = np.random.default_rng(0)
+D, H, C = 10, 32, 3
+T1, T2 = rng.normal(size=(D, 24)), rng.normal(size=(24, C))
+
+
+def make_data(n):
+    x = rng.normal(size=(n, D))
+    return x, np.argmax(np.tanh(x @ T1) @ T2, axis=1)
+
+
+Xtr, ytr = make_data(3000)
+Xte, yte = make_data(3000)
+
+
+def qmax(bits):
+    return 2 ** (bits - 1) - 1
+
+
+def fake_quant(w, s, bits):
+    q = qmax(bits)
+    return np.clip(np.round(w / s), -q, q) * s
+
+
+def forward(p, x, bits=None, s=None):
+    w1, w2 = p["w1"], p["w2"]
+    if bits is not None:
+        w1, w2 = fake_quant(w1, s[0], bits), fake_quant(w2, s[1], bits)
+    a = x @ w1 + p["b1"]
+    h = np.maximum(a, 0)
+    return a, h, h @ w2 + p["b2"], (w1, w2)
+
+
+def accuracy(p, x, y, bits=None, s=None):
+    return np.mean(np.argmax(forward(p, x, bits, s)[2], axis=1) == y)
+
+
+def grads(p, x, y, bits=None, s=None):
+    a, h, z, (w1q, w2q) = forward(p, x, bits, s)
+    pr = np.exp(z - z.max(axis=1, keepdims=True))
+    pr /= pr.sum(axis=1, keepdims=True)
+    dz = pr.copy()
+    dz[np.arange(len(y)), y] -= 1
+    dz /= len(y)
+    dh = (dz @ w2q.T) * (a > 0)
+    return {"w1": x.T @ dh, "b1": dh.sum(0), "w2": h.T @ dz, "b2": dz.sum(0)}
+
+
+def ste_and_step_grads(g, p, s, bits):
+    """Straight-through estimator for the weights and the LSQ gradient for each step size."""
+    q = qmax(bits)
+    out, gs = dict(g), []
+    for i, k in enumerate(("w1", "w2")):
+        v = p[k] / s[i]
+        inside = np.abs(v) <= q
+        out[k] = g[k] * inside
+        dvhat_ds = np.where(inside, np.round(v) - v, np.sign(v) * q)
+        scale = 1.0 / np.sqrt(p[k].size * q)
+        gs.append(np.sum(g[k] * dvhat_ds) * scale)
+    return out, np.array(gs)
+
+
+def adam(params, lr, steps, step_fn):
+    m = {k: np.zeros_like(v) for k, v in params.items()}
+    u = {k: np.zeros_like(v) for k, v in params.items()}
+    for t in range(1, steps + 1):
+        g = step_fn()
+        for k in params:
+            m[k] = 0.9 * m[k] + 0.1 * g[k]
+            u[k] = 0.999 * u[k] + 0.001 * g[k] ** 2
+            params[k] -= lr * (m[k] / (1 - 0.9 ** t)) / (np.sqrt(u[k] / (1 - 0.999 ** t)) + 1e-8)
+
+
+# 1. Train the float model.
+p = {"w1": rng.normal(size=(D, H)) * np.sqrt(2 / D), "b1": np.zeros(H),
+     "w2": rng.normal(size=(H, C)) * np.sqrt(2 / H), "b2": np.zeros(C)}
+FLOAT_STEPS = 1500
+adam(p, 0.01, FLOAT_STEPS, lambda: grads(p, Xtr, ytr))
+print(f"float32 model: train {accuracy(p, Xtr, ytr):.3f}, test {accuracy(p, Xte, yte):.3f}; "
+      f"majority-class test accuracy {np.bincount(yte).max() / len(yte):.3f}")
+
+# 2. The rounding function has zero gradient almost everywhere; STE pretends it is 1.
+x0, eps = 0.3, 1e-4
+print(f"finite-difference slope of round() at {x0}: {(np.round(x0 + eps) - np.round(x0 - eps)) / (2 * eps):.1f}; "
+      f"STE uses 1.0")
+
+
+def mse_step(w, bits):
+    cands = np.abs(w).max() / qmax(bits) * np.linspace(0.05, 1.0, 96)
+    errs = [np.mean((fake_quant(w, c, bits) - w) ** 2) for c in cands]
+    return cands[int(np.argmin(errs))]
+
+
+# 3. PTQ (min-max and MSE step) versus QAT with STE and learned step sizes (LSQ-style).
+QAT_STEPS = 600
+print("bits  PTQ min-max  PTQ MSE  QAT (STE + learned step)")
+results = {}
+for bits in (8, 4, 2):
+    s_mm = np.array([np.abs(p[k]).max() / qmax(bits) for k in ("w1", "w2")])
+    s_mse = np.array([mse_step(p[k], bits) for k in ("w1", "w2")])
+    acc_mm = accuracy(p, Xte, yte, bits, s_mm)
+    acc_mse = accuracy(p, Xte, yte, bits, s_mse)
+
+    pq = {k: v.copy() for k, v in p.items()}
+    pq["s"] = np.array([2 * np.mean(np.abs(p[k])) / np.sqrt(qmax(bits)) for k in ("w1", "w2")])
+
+    def qat_step():
+        g = grads(pq, Xtr, ytr, bits, pq["s"])
+        g, gs = ste_and_step_grads(g, pq, pq["s"], bits)
+        g["s"] = gs
+        return g
+
+    adam(pq, 0.002, QAT_STEPS, qat_step)
+    acc_qat = accuracy(pq, Xte, yte, bits, pq["s"])
+    results[bits] = (pq, s_mse)
+    print(f"{bits:>4}  {acc_mm:11.3f}  {acc_mse:7.3f}  {acc_qat:8.3f}")
+
+# Control: is QAT's gain just extra training? Train the float model 600 more steps, then PTQ.
+pc = {k: v.copy() for k, v in p.items()}
+adam(pc, 0.002, QAT_STEPS, lambda: grads(pc, Xtr, ytr))
+for bits in (4, 2):
+    sc = np.array([mse_step(pc[k], bits) for k in ("w1", "w2")])
+    print(f"control, {bits}-bit: float trained {QAT_STEPS} more steps then PTQ MSE: "
+          f"{accuracy(pc, Xte, yte, bits, sc):.3f} (float itself {accuracy(pc, Xte, yte):.3f})")
+
+# 4. Learned step sizes need not minimise weight error (LSQ reports the same).
+pq2, _ = results[2]
+for i, k in enumerate(("w1", "w2")):
+    print(f"2-bit {k}: learned step {pq2['s'][i]:.3f}, MSE-optimal step for the final weights "
+          f"{mse_step(pq2[k], 2):.3f}")
+w1q = fake_quant(pq2["w1"], pq2["s"][0], 2)
+print(f"2-bit w1 levels used: {sorted(set(np.round(w1q / pq2['s'][0]).astype(int).ravel()))}, "
+      f"share of zeros {np.mean(w1q == 0):.2f}")
+
+# 5. Batch-norm folding: fold first, then quantize the folded weights.
+z = Xte @ p["w1"]
+mu, var = z.mean(0), z.var(0)
+gamma, beta, epsn = rng.uniform(0.5, 3.0, H), rng.normal(size=H), 1e-5
+bn = gamma * (z - mu) / np.sqrt(var + epsn) + beta
+w_fold = p["w1"] * gamma / np.sqrt(var + epsn)
+b_fold = beta - gamma * mu / np.sqrt(var + epsn)
+print(f"BN(xW) equals x W_fold + b_fold to within 1e-12: {np.max(np.abs(bn - (Xte @ w_fold + b_fold))) < 1e-12}")
+s4 = mse_step(w_fold, 4)
+err_folded = np.linalg.norm(Xte @ fake_quant(w_fold, s4, 4) + b_fold - bn) / np.linalg.norm(bn)
+s4u = mse_step(p["w1"], 4)
+err_unfolded = np.linalg.norm(Xte @ (fake_quant(p["w1"], s4u, 4) * gamma / np.sqrt(var + epsn)) + b_fold - bn) / np.linalg.norm(bn)
+print(f"4-bit per-tensor output error: quantize W then apply BN (what an unfolded training graph sees) "
+      f"{100 * err_unfolded:.2f}%; fold BN then quantize (what deployment runs) {100 * err_folded:.2f}%")
+
+# 6. Cost: PTQ needs no gradient steps; QAT reruns training.
+print(f"training steps: float {FLOAT_STEPS}, PTQ 0, QAT {QAT_STEPS} per bit width "
+      f"({100 * QAT_STEPS / FLOAT_STEPS:.0f}% of the float run)")
+```
+
+输出：
+
+```text
+float32 model: train 0.946, test 0.839; majority-class test accuracy 0.401
+finite-difference slope of round() at 0.3: 0.0; STE uses 1.0
+bits  PTQ min-max  PTQ MSE  QAT (STE + learned step)
+   8        0.839    0.841     0.838
+   4        0.747    0.783     0.831
+   2        0.452    0.424     0.762
+control, 4-bit: float trained 600 more steps then PTQ MSE: 0.778 (float itself 0.838)
+control, 2-bit: float trained 600 more steps then PTQ MSE: 0.441 (float itself 0.838)
+2-bit w1: learned step 1.454, MSE-optimal step for the final weights 1.608
+2-bit w2: learned step 1.271, MSE-optimal step for the final weights 1.324
+2-bit w1 levels used: [-1, 0, 1], share of zeros 0.37
+BN(xW) equals x W_fold + b_fold to within 1e-12: True
+4-bit per-tensor output error: quantize W then apply BN (what an unfolded training graph sees) 8.23%; fold BN then quantize (what deployment runs) 10.21%
+training steps: float 1500, PTQ 0, QAT 600 per bit width (40% of the float run)
+```
+
+<strong>8比特：没有差别。</strong>三种方法都保持在浮点模型的测试准确率上，远高于多数类基线。在这里，针对量化器训练没有带来任何好处。
+
+<strong>4比特：量化感知训练追回了大部分损失。</strong>两种训练后量化都掉了好几个百分点；600步量化感知训练把模型拉回到与浮点相差不到0.01。
+
+<strong>2比特：训练后量化崩溃。</strong>两种训练后量化都降到接近多数类基线，量化感知训练则保住了大部分准确率。与浮点相比仍有差距。LSQ 在2比特时也报告了差距，但它的网格有四个量化级，而且激活也量化了，所以只有方向可以比较。
+
+<strong>对照实验排除了“只是多训练了”。</strong>让浮点模型同样多训练600步再量化，结果在4比特和2比特时都接近普通的训练后量化，远低于量化感知训练。收益来自针对量化器的训练，而不是额外的步数。
+
+<strong>学到的步长不是误差最小的步长。</strong>在2比特时，两个学到的步长都小于对同一组最终权重使平方误差最小的步长。这与上文 LSQ 的发现一致。
+
+<strong>批量归一化折叠。</strong>除去舍入误差，折叠后的层与“该层加批量归一化”的输出完全一致。量化后情况就不同了：先量化原始权重、再做批量归一化，输出误差比像部署那样量化折叠后的权重要小。原因是批量归一化在取整之后对每个输出通道分别缩放，作用相当于每个通道各有一个步长。先折叠则是把每个通道乘上各自的系数，让各通道的取值范围差得更远，再由一个逐张量步长去覆盖全部通道。所以不做折叠的训练图，练习时面对的噪声比部署模型实际遇到的小。
+
+<strong>代价。</strong>训练后量化不需要任何梯度步；量化感知训练对每个位宽都要重跑相当于原始训练40%的步数。
+
+<h2 id="limitations">代价与陷阱</h2>
+
+本节列出量化感知训练的代价，以及它的结果可能在哪些地方误导人。
+
+<strong>它就是训练。</strong>训练后量化所避免的一切，量化感知训练都要重新带回来：训练流程、带标签的数据、更长的运行时间和超参数搜索。[§4][nagel] LSQ 在浮点模型已经训练好之后，又把2、3、4比特的 ImageNet 模型训练了90个周期。[§2.3][lsq] Nagel 等人对大多数视觉模型用了20个周期。[§4.5][nagel]
+
+<strong>梯度是近似的。</strong>直通估计器有偏，只有单层时才保证符号正确。[§4][ste] 它在实践中效果很好，但不能保证训练收敛到最好的量化权重。
+
+<strong>模拟可能与设备不一致。</strong>伪量化器必须与部署时的算术一致：折叠方式、激活在哪里取整、加法和拼接如何重新缩放输入。Nagel 等人指出，模拟与设备之间的不一致，有时来自没有被正确模拟的层。[§2.3.3][nagel]
+
+<strong>超过浮点的结果要谨慎看待。</strong>量化感知训练后的模型有时会超过浮点基线。这可能来自量化噪声的正则化作用，也可能只是额外的微调。[§4.5][nagel] 玩具例子里的对照实验是区分二者的一种办法。
+
+<strong>低比特仍要付出精度。</strong>LSQ 自己的2比特网络仍比全精度低好几个百分点。[§4][lsq] 它的3比特网络只有在结合了从全精度教师模型的蒸馏后才达到全精度水平，这属于 `knowledge-distillation` 的话题。[§3.7][lsq]
+
+<strong>玩具终究是玩具。</strong>只有一个随机种子、一个三分类合成任务、只量化权重，而且“2比特”网格只有三个量化级，而 LSQ 的有四个。约0.01的差异在噪声范围内。程序没有运行整数内核，所以这里没有测量任何速度。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及梯度技巧、LSQ 梯度的手算、一个不值得做量化感知训练的情形、一次证据检验、一个部署决策，以及梯度缩放系数。
+
+1. 为什么梯度不能直接穿过 round()？直通估计器用什么代替？
+   <strong>答案：</strong>取整的导数几乎处处为零，在跳变处不存在，所以没有信号传到权重。直通估计器对裁剪范围内的值使用1，对被裁剪的值使用0（Nagel 式36–37）。例子在0.3处的有限差分为0.0。
+2. 一个2比特有符号 LSQ 网格的 $Q_N=2$、$Q_P=1$、$s=0.5$。对 $v=0.3$、$v=0.6$ 和 $v=-1.4$，求 $\hat{v}$、直通估计器给出的梯度和 $\partial\hat{v}/\partial s$。
+   <strong>答案：</strong>$v=0.3$：$v/s=0.6$，取整为1，所以 $\hat{v}=0.5$；在范围内，直通梯度为1，$\partial\hat{v}/\partial s=1-0.6=0.4$。$v=0.6$：$v/s=1.2\ge Q_P$，被裁剪，$\hat{v}=0.5$；直通梯度为0；$\partial\hat{v}/\partial s=Q_P=1$。$v=-1.4$：$v/s=-2.8\le-2$，被裁剪，$\hat{v}=-1.0$；直通梯度为0；$\partial\hat{v}/\partial s=-Q_N=-2$。
+3. 8比特训练后量化让你的模型损失0.2个百分点。一位同事提议做量化感知训练。值得吗？
+   <strong>答案：</strong>通常不值得。Nagel 等人报告，他们的训练后量化流程在8比特时让所有模型都保持在浮点精度的0.7%以内，不过表中有一个检测器下降更多。量化感知训练则要多花一次训练。在玩具例子中，8比特训练后量化（0.839和0.841）与量化感知训练（0.838）相当。量化感知训练在4比特及以下才划算：4比特时从0.783到0.831，2比特时从0.452到0.762。
+4. 在玩具例子中，量化感知训练在4比特时提高了4.8个百分点。这个提升会不会只是600步额外训练带来的？
+   <strong>答案：</strong>对照实验让浮点模型再训练600步然后量化，得到0.778，不比0.783好。所以提升来自针对量化器的训练。Nagel 等人对量化感知训练超过浮点的结果也提出了同样的替代解释。
+5. 你要把一个带批量归一化的卷积网络部署到只支持逐张量权重缩放的加速器上。量化感知训练应如何处理批量归一化？
+   <strong>答案：</strong>在量化感知训练期间把批量归一化折叠进权重，例如从已收敛模型出发静态折叠，并量化折叠后的权重。否则训练看到的噪声与部署不同。玩具例子中，不折叠的训练图看到的输出误差是8.23%，折叠后的部署则是10.21%。原因是取整之后的批量归一化相当于逐通道缩放。若权重用逐通道缩放，训练时可以保留批量归一化，事后把它吸收进各通道的缩放因子。
+6. 某层有4096个权重，量化为4比特有符号数，所以 $Q_P=7$。LSQ 对它的步长施加多大的梯度缩放系数？
+   <strong>答案：</strong>$g=1/\sqrt{4096\times7}=1/\sqrt{28672}\approx1/169.3\approx0.0059$。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节把量化感知训练放到时间线上，并指出相关文章。
+
+Bengio、Léonard 和 Courville 在2013年为随机二值神经元命名了直通估计器，并把它归功于 Hinton 2012年的课程。[§4][ste] Jacob 等人2017年的论文把模拟量化训练与纯整数推理结合起来；他们的方案就是 TensorFlow Lite 采用的方案。[§3, footnote 1][jacob] LSQ 于2019年首次发布、2020年发表于 ICLR，它把步长变成了可训练参数，并配上精心缩放的梯度。[§2][lsq] Nagel 等人2021年的白皮书把这些部件组合成标准流程：从训练好的模型出发，加入量化器，用均方误差初始化范围，学习量化参数，然后训练。[§4.4][nagel]
+
+接下来可以读：[批量归一化](/zh/wiki/batch-normalization/)，了解被折叠的那些统计量；[反向传播](/zh/wiki/backpropagation/)和[自动微分](/zh/wiki/automatic-differentiation/)，了解自定义梯度如何进入训练；[浮点数](/zh/wiki/floating-point/)和[混合精度](/zh/wiki/mixed-precision/)，了解数值格式；[QLoRA](/zh/wiki/qlora/)，了解如何在4比特基础模型上微调。[量化](/zh/wiki/quantization/)和[训练后量化](/zh/wiki/post-training-quantization/)分别介绍量化器本身和更省事的替代做法。后续文章将介绍 `pruning` 和 `knowledge-distillation`。
+
+[ste]: https://arxiv.org/pdf/1308.3432v1
+[lsq]: https://arxiv.org/pdf/1902.08153v3
+[jacob]: https://arxiv.org/pdf/1712.05877v1
+[nagel]: https://arxiv.org/pdf/2106.08295v1
