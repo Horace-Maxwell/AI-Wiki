@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "dataset-documentation": ["data-versioning", "sampling-bias", "train-test-splits"],
+  "data-leakage": ["train-test-splits", "model-evaluation", "overfitting"],
   "cross-validation": ["train-test-splits", "overfitting", "bias-variance"],
   "ml-incident-response": ["ml-monitoring", "model-rollback", "deployment-strategies"],
   "privacy-engineering": ["data-pipelines", "generative-memorization", "ml-lifecycle"],
@@ -938,6 +940,18 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["dataset-documentation", "model-cards"],
+  ["dataset-documentation", "dataset-bias"],
+  ["dataset-documentation", "data-consent"],
+  ["dataset-documentation", "data-labeling"],
+  ["dataset-documentation", "data-leakage"],
+  ["dataset-documentation", "evaluation-reporting"],
+  ["dataset-documentation", "data-deduplication"],
+  ["data-leakage", "data-deduplication"],
+  ["data-leakage", "benchmark-contamination"],
+  ["data-leakage", "reproducibility"],
+  ["data-leakage", "concept-drift"],
+  ["data-leakage", "sampling-bias"],
   ["cross-validation", "hyperparameter-search"],
   ["cross-validation", "model-evaluation"],
   ["cross-validation", "bootstrap"],

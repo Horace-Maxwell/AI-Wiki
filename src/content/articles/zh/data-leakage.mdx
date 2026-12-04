@@ -1,0 +1,343 @@
+---
+{"topic": "data-leakage", "locale": "zh", "title": "数据泄漏：当评测知道得太多", "description": "数据泄漏是指训练或评测用到了预测时并不具备的信息，于是离线分数比实际使用时好看。本文讲目标泄漏、训练集与测试集污染、在全部数据上拟合的预处理与特征选择、跨划分的重复样本、分组泄漏与时间泄漏，介绍 Kaufman 等人的“无时间机器”规则和 Kapoor 与 Narayanan 的分类，以及怎样预防和发现泄漏。", "kind": "concept", "level": "intermediate", "sources": ["kaufman-leakage-kdd-2011-scoped-018", "kapoor-narayanan-leakage-2023-scoped-018", "sklearn-common-pitfalls-1-7"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Research was done by a separate research subagent (facts.md) and the prose by a writer subagent; the batch 018 Gemini style-edit log is empty, so no Gemini edits touched this article before the check. I ran example.py with the pinned interpreter (numpy 1.26.4) with OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1 set in the environment, confirmed byte-identical stdout, confirmed both python blocks equal example.py, and checked every quoted number against the output. I reviewed the code: in the honest arms feature selection and scaling are fitted on training rows or training folds only, the near-duplicate split keeps all copies of an original on one side, the patient split holds out whole patients, and the temporal split trains on the first 800 steps. I downloaded and read in full text the KDD 2011 paper by Kaufman, Rosset and Perlich (the same course-hosted 8-page PDF, pp. 556-563, all sections; equation symbols are lost in text extraction, so the strict earlier-than form of Eq. 3 was read from the surrounding prose), the Kapoor and Narayanan Patterns 2023 article pp. 1-9 (NSF PAR copy, including the Fig. 3 table text), and the scikit-learn 1.7 common pitfalls page sections 11.1-11.2.2. I did not read the TKDD 2012 journal version, the Kapoor supplement S1-S4 or the Fig. 1 matrix. I then did the D012 readability pass in both languages and ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases (all passed), and confirmed links, catalogue IDs, alias uniqueness and that the reused sklearn source row is identical to src/data/sources.ts.", "reviewRecord": "data-leakage"}
+---
+<h2 id="intuition">一场泄了答案的考试</h2>
+
+数据泄漏是指模型在训练或打分时，用到了真正使用时并不具备的信息。这样离线分数会比模型的真实水平好看。等模型遇到新情况，暗中的帮助消失了，表现随之下降。
+
+设想一个学生提前看到了考试答案。他的练习分数很高，却说明不了他面对一份新试卷时能做成什么样。泄漏让模型以同样不公平的方式偷看了答案，而且通常是无意的。
+
+最简单的情况是把结果本身当作输入。Kaufman 等人把这概括为得出“下雨天在下雨”的结论。真实的泄漏要隐蔽得多。它们来自数据的收集、拼接和准备方式。[§1][kaufman]
+
+scikit-learn 的指南给出了一个实用的定义：泄漏是在建模时用到了预测时拿不到的信息。它会带来过于乐观的估计，例如来自交叉验证的估计。[§11.2][sklearn]
+
+本文把泄漏分成几个大类。然后在合成数据上逐一演示，并说明怎样预防和发现。[训练、验证与测试划分](/zh/wiki/train-test-splits/)一文讲了三份数据的基本角色。这里我们看这些角色被破坏的种种方式。
+
+<h2 id="theory">合法信息，以及它溜走的途径</h2>
+
+本节先定义什么信息是合法的。然后逐一讲主要的泄漏类型，以及两套最有名的分类。
+
+### 合法性与“无时间机器”规则
+
+Kaufman、Rosset 和 Perlich（KDD 2011）试图给出一个通用定义。他们发现，早先的文献里没有这样的定义。[§2][kaufman] 他们把泄漏定义为关于目标、本不应合法地拿来学习的信息。什么算合法取决于具体问题，所以问题陈述必须讲清楚。[§3.1, §3.4][kaufman]
+
+对预测任务，他们的主要规则是“无时间机器”要求。合法特征只能携带在目标时刻之前（有时是不晚于该时刻）就能观察到的信息。[§3.2][kaufman] 用我们的记号写：
+
+$$\mathcal{L}(y)\subseteq\lbrace x_j : t_{\mathrm{obs}}(x_j)\le t_{\mathrm{pred}}(y)\rbrace$$
+
+意思是：$t_{\mathrm{pred}}$ 是必须做出预测的时刻。目标 $y$ 的合法特征集合 $\mathcal{L}(y)$，只包含取值 $x_j$ 在这个时刻之前就能观察到的特征。在那个时刻之后才记下的特征就是泄漏，不管它看上去多无害。这些符号是我们自己的，写的是较宽松的“不晚于”版本。论文的主条件更严格，要求特征在目标之前就已观察到。
+
+Kaufman 等人从更早的书和报告中收集了一些例子。取自他们引用的数据挖掘书籍的例子是：银行账号只有在客户开户后才会分配。取自 Kohavi 等人 KDD-Cup 2000 报告的例子是网站日志里的“会话长度”。它要到会话结束才填上，所以暴露了访客是否留下。[§2][kaufman] 第二个例子的修正保留了原来的思路，但尊重时间：改用到当前为止浏览到的页码。[§2][kaufman]
+
+更严格的版本要求特征在目标之前一段时间就能观察到。否则，在一个取自 Kohavi 等人的例子里，“谁是大客户”就会被“谁刚买了钻石”回答掉。留出时间间隔后，任务就变成找出“迁移者”，即将来会大量消费的小客户。[§2, §3.2][kaufman]
+
+### 泄漏不只在特征里，也在样本里
+
+Kaufman 等人指出了第二条途径：泄漏可以藏在训练样本里。如果各个目标不相互独立，例如某个趋势同时影响它们，那么取自评测时段的训练样本就带着关于评测目标的信息。[§3.3][kaufman] 在独立抽样下，这第二个条件并不增加新内容。[§3.3][kaufman]
+
+第三条途径最难察觉。对测试数据的了解会影响设计决策：造哪些特征、用哪种算法、设什么超参数。作者提醒，评估者即使专门去找，也可能发现不了这种泄漏。[§3.4][kaufman]
+
+### Kapoor 与 Narayanan 的八种类型
+
+Kapoor 和 Narayanan（Patterns，2023）研究了使用机器学习的科学研究中的泄漏。他们把泄漏定义为由数据收集、抽样或预处理造成的、特征与目标之间的虚假关系。因为在结论所针对的分布里没有这种关系，分数通常会被抬高。[p. 2][kapoor] 他们的分类分三组。[pp. 4–5][kapoor]
+
+| 编号 | 类型 | 通俗含义 |
+|---|---|---|
+| L1.1 | 没有测试集 | 在训练数据上打分 |
+| L1.2 | 在训练集和测试集上一起预处理 | 在整个数据集上做插补、过采样或欠采样 |
+| L1.3 | 在训练集和测试集上一起选特征 | 看着测试标签挑特征 |
+| L1.4 | 重复样本 | 同一条目同时出现在训练和测试数据中 |
+| L2 | 不合法的特征 | 特征是结果的代理变量或后果 |
+| L3.1 | 时间泄漏 | 测试数据比训练数据更早 |
+| L3.2 | 非独立 | 训练和测试样本来自同一批人或单位 |
+| L3.3 | 测试集的抽样偏差 | 测试数据不是从所关心的总体中抽取的 |
+
+这张表附带两条限定。第一，非独立算作泄漏，除非结论所针对的分布具有同样的依赖结构。他们举的例子是：一项研究在训练病人的其他记录上测试，结论却是关于新病人的。[p. 5][kapoor] 第二，早先的工作并不把抽样偏差叫作泄漏。作者把它纳入，是因为它的成因和后果相同。[p. 4][kapoor]
+
+他们举的不合法特征的例子是：用服用降压药作为输入来预测高血压。判断合法性需要领域知识，所以他们没有给这一类划分子类型。[p. 5][kapoor]
+
+### 通过预处理造成的污染
+
+最常见的技术性泄漏，是在划分之前就在全部数据上拟合某个预处理步骤。scikit-learn 的规则很简短。先划分；绝不在测试数据上调用 fit 或 fit_transform；把拟合好的变换同时用于两部分。流水线会自动做到这一点，在交叉验证和调参内部也一样。[§11.2.1][sklearn] 指南指出，几乎每一种变换器都有这个风险，包括缩放、插补和 PCA。[§11.2.2][sklearn]
+
+特征选择是最尖锐的例子。在指南自己的演示里，标签是随机的，有10,000个随机特征。在全部数据上选出25个特征，准确率为0.76；只在训练数据上选，准确率为0.5，也就是随机水平。[§11.2.2][sklearn] 交叉验证的每一折也适用同样的道理：每一折都必须在自己的训练部分上重新拟合每一个学习步骤。流程本身见[交叉验证](/zh/wiki/cross-validation/)一文。
+
+过采样是一个相关的陷阱。Kapoor 和 Narayanan 指出，在划分之前做过采样，会把训练行生成的副本放进测试集。[p. 4][kapoor]
+
+### 损害可以有多大
+
+这种规模并非假设。Kapoor 和 Narayanan 收集了17个领域的22篇论文。这些论文记录了其他论文中的错误，涉及的论文合计294篇。每一篇都出现了泄漏。他们把这当作下限，而不是系统的统计。[pp. 2–3][kapoor]
+
+他们自己的案例研究看的是内战预测。在找到的124篇论文中，有12篇公开了代码和数据并使用了训练—测试划分。其中4篇有错误，恰好是声称复杂模型胜过逻辑回归的那几篇。修正之后，复杂模型并没有实质上更好；在其中一篇里，AUC 差距从0.14降到0.01。[p. 7, Fig. 3][kapoor] 有一篇论文把训练数据和测试数据放在一起插补，而样本外数据有95%是缺失的。[Fig. 3][kapoor]
+
+竞赛里也是同样的模式。在 INFORMS 2010 股价走势挑战赛中，约30支队伍的 AUC 超过0.9，最好的超过0.99。推高分数的是来自未来的数据和公开的股价，主办方最后认为很可能所有模型都被污染了。[§2][kaufman]
+
+我们可以把泄漏的代价写成它造成的乐观偏差。记号是我们自己的。
+
+$$\Delta=\widehat{A}_{\mathrm{offline}}-A_{\mathrm{deploy}}$$
+
+意思是：乐观偏差 $\Delta$ 等于离线测得的准确率，减去只有合法信息时达到的准确率。除了普通的抽样噪声，没有泄漏的评测应让 $\Delta$ 接近零。
+
+### 预防与发现
+
+Kaufman 等人提出两步预防。第一，给每条观测打上判断其合法性所需的标记；在时间问题里，这就是时间戳。第二，只用切分线合法一侧的信息来构造训练样本，他们称之为学习—预测分离。[§4.1][kaufman] 他们指出，数据库常常覆盖旧记录而不保留时间戳，并把这种信息丢失称为泄漏的主要来源。[§4.1][kaufman] 已出版的[特征存储](/zh/wiki/feature-stores/)一文介绍了时点正确的连接，这是这种分离的一种实际形式。
+
+在发现泄漏方面，他们列出了四种手段。一是探索性数据分析，二是拟合后模型的意外表现，三是与经验或已有结果预期相差很远的成绩，四是尽早在实地测试。这些方法都需要领域知识。[§5][kaufman]
+
+事后修补泄漏很难。删掉一个明显的泄漏特征，它的痕迹可能还留在别的特征里。在一个取自 Kohavi 等人的例子中，去掉珠宝购买记录后，“没有在任何部门购物”反而变得有预测力。原因是数据里的每个顾客都至少有一笔购买。[§2, §6][kaufman] 没有带标记的原始数据，彻底修复可能根本做不到。[§6][kaufman]
+
+针对科学论文，Kapoor 和 Narayanan 提出了模型信息表：21个问题，要求作者论证三件事。测试集从未接触训练，每个特征都合法，测试集来自结论所针对的总体。[pp. 5–6][kapoor]
+
+<h2 id="implementation">合成数据上的五种泄漏</h2>
+
+下面的程序构造五个小的合成数据集。每个都把一次有泄漏的评测和一次诚实的评测相比较。所有数据、分组和序列都是虚构的。
+
+<strong>在噪声上选特征。</strong>标签是抛硬币，5000个特征全是噪声。一个最近质心分类器使用与标签相关性最强的25个特征。我们分别在全部行上或只在训练行上选特征，用留出法和5折交叉验证各做一遍，重复20次。
+
+<strong>一个目标泄漏。</strong>因为治疗发生在诊断之后，“已治疗”标志对90%的病人等于结果。到预测时还没有人接受治疗，所以每个人的这个标志都是0。
+
+<strong>重复样本。</strong>我们在1000行带噪声标签的数据里加入600个几乎完全相同的副本，然后给1-最近邻分类器打分。
+
+<strong>分组。</strong>300个病人每人有五条记录和一个标签。同一个人的记录共享一个个人特征。
+
+<strong>时间。</strong>一个水平值在1000步里以随机游走的方式漂移。一个5-最近邻回归器使用时间和一个协变量。
+
+```python
+# Data leakage on synthetic data: five ways an evaluation sees information
+# that would not exist at prediction time. Everything here is simulated.
+import numpy as np
+
+rng = np.random.default_rng(2012)
+
+
+def centroid_fit(X, y):
+    mu, sd = X.mean(0), X.std(0) + 1e-12  # scaling fitted on training rows only
+    Z = (X - mu) / sd
+    return mu, sd, Z[y == 0].mean(0), Z[y == 1].mean(0)
+
+
+def centroid_acc(model, X, y):
+    mu, sd, c0, c1 = model
+    Z = (X - mu) / sd
+    pred = ((Z - c1) ** 2).sum(1) < ((Z - c0) ** 2).sum(1)
+    return np.mean(pred == y)
+
+
+def top_k(X, y, k):
+    Xc, yc = X - X.mean(0), y - y.mean()
+    r = Xc.T @ yc / (np.sqrt((Xc ** 2).sum(0) * (yc ** 2).sum()) + 1e-12)
+    return np.argsort(-np.abs(r))[:k]
+
+
+def nn1_acc(Xtr, ytr, Xte, yte):
+    d = (Xte ** 2).sum(1)[:, None] - 2 * Xte @ Xtr.T + (Xtr ** 2).sum(1)[None, :]
+    return np.mean(ytr[np.argmin(d, 1)] == yte)
+
+
+# 1. Pure noise: labels are coin flips, 5000 noise features, keep the best 25.
+n, p, k, reps = 200, 5000, 25, 20
+hold = {"select on all rows, then split": [], "split, then select on training rows": []}
+cv = {"select once on all rows, then 5-fold CV": [], "select inside each training fold": []}
+for _ in range(reps):
+    X = rng.normal(size=(n, p))
+    y = rng.integers(0, 2, n)
+    idx = rng.permutation(n)
+    tr, te = idx[:150], idx[150:]
+    cols = top_k(X, y, k)
+    hold["select on all rows, then split"].append(
+        centroid_acc(centroid_fit(X[tr][:, cols], y[tr]), X[te][:, cols], y[te]))
+    cols = top_k(X[tr], y[tr], k)
+    hold["split, then select on training rows"].append(
+        centroid_acc(centroid_fit(X[tr][:, cols], y[tr]), X[te][:, cols], y[te]))
+    folds = np.array_split(rng.permutation(n), 5)
+    leaky_cols = top_k(X, y, k)
+    a, b = [], []
+    for f in folds:
+        trf = np.setdiff1d(np.arange(n), f)
+        a.append(centroid_acc(centroid_fit(X[trf][:, leaky_cols], y[trf]), X[f][:, leaky_cols], y[f]))
+        c = top_k(X[trf], y[trf], k)
+        b.append(centroid_acc(centroid_fit(X[trf][:, c], y[trf]), X[f][:, c], y[f]))
+    cv["select once on all rows, then 5-fold CV"].append(np.mean(a))
+    cv["select inside each training fold"].append(np.mean(b))
+print("1. pure-noise labels, %d rows, %d features, keep top %d, %d repeats" % (n, p, k, reps))
+for name, v in list(hold.items()) + list(cv.items()):
+    print("   %-44s accuracy %.3f (min %.3f, max %.3f)" % (name, np.mean(v), np.min(v), np.max(v)))
+
+# 2. Target leak: a 'treated' flag that is recorded after the diagnosis.
+def logistic_fit(X, y, steps=25):
+    X = np.column_stack([np.ones(len(X)), X])
+    w = np.zeros(X.shape[1])
+    for _ in range(steps):
+        q = 1 / (1 + np.exp(-X @ w))
+        H = X.T @ ((q * (1 - q))[:, None] * X) / len(y) + 1e-3 * np.eye(len(w))
+        w -= np.linalg.solve(H, X.T @ (q - y) / len(y) + 1e-3 * w)
+    return w
+
+
+def logistic_acc(w, X, y):
+    return np.mean(((w[0] + X @ w[1:]) > 0) == y)
+
+
+n = 4000
+x = rng.normal(size=(n, 3))
+y = (rng.uniform(size=n) < 1 / (1 + np.exp(-(x @ np.array([1.0, -0.8, 0.5]))))).astype(float)
+treated = np.where(rng.uniform(size=n) < 0.9, y, 1 - y)  # mostly equal to the outcome
+tr, te = np.arange(3000), np.arange(3000, n)
+with_leak = np.column_stack([x, treated])
+w_leak, w_clean = logistic_fit(with_leak[tr], y[tr]), logistic_fit(x[tr], y[tr])
+at_prediction = np.column_stack([x[te], np.zeros(len(te))])  # nobody is treated yet
+print()
+print("2. target leak: 'treated' flag equals the outcome for 90% of rows")
+print("   %-44s accuracy %.3f" % ("with leak, offline test set", logistic_acc(w_leak, with_leak[te], y[te])))
+print("   %-44s accuracy %.3f" % ("with leak, at prediction time (flag = 0)", logistic_acc(w_leak, at_prediction, y[te])))
+print("   %-44s accuracy %.3f" % ("without leak (same offline and live)", logistic_acc(w_clean, x[te], y[te])))
+print("   %-44s share    %.3f" % ("test rows with outcome 1", y[te].mean()))
+
+# 3. Duplicates and near-duplicates across a random split.
+base = rng.normal(size=(1000, 10))
+yb = (base[:, 0] + base[:, 1] + rng.normal(scale=1.5, size=1000) > 0).astype(int)
+copies = rng.integers(0, 1000, 600)
+Xd = np.vstack([base, base[copies] + rng.normal(scale=0.01, size=(600, 10))])
+yd = np.concatenate([yb, yb[copies]])
+origin = np.concatenate([np.arange(1000), copies])
+perm = rng.permutation(len(yd))
+tr, te = perm[:1280], perm[1280:]
+shared = np.isin(origin[te], origin[tr])
+print()
+print("3. 600 near-duplicate copies added to 1000 rows (noisy labels), 1-nearest neighbour")
+print("   random row split: test rows with a copy in training %d of %d" % (shared.sum(), len(te)))
+print("   %-44s accuracy %.3f" % ("random row split", nn1_acc(Xd[tr], yd[tr], Xd[te], yd[te])))
+print("   %-44s accuracy %.3f" % ("  test rows with a copy in training", nn1_acc(Xd[tr], yd[tr], Xd[te][shared], yd[te][shared])))
+print("   %-44s accuracy %.3f" % ("  test rows without a copy in training", nn1_acc(Xd[tr], yd[tr], Xd[te][~shared], yd[te][~shared])))
+groups = rng.permutation(1000)
+test_origin = np.isin(origin, groups[:200])
+print("   %-44s accuracy %.3f" % ("split by original row (copies kept together)",
+                                      nn1_acc(Xd[~test_origin], yd[~test_origin], Xd[test_origin], yd[test_origin])))
+
+# 4. Group leakage: five records per patient, each patient has a personal signature.
+patients, per = 300, 5
+signature = rng.normal(size=(patients, 8))
+risk = signature[:, 0] * 0.5 + rng.normal(size=patients)
+label_p = (risk > 0).astype(int)
+pid = np.repeat(np.arange(patients), per)
+Xg = signature[pid] + rng.normal(scale=0.3, size=(patients * per, 8))
+yg = label_p[pid]
+perm = rng.permutation(len(yg))
+tr, te = perm[:1200], perm[1200:]
+test_patients = rng.permutation(patients)[:60]
+gte = np.isin(pid, test_patients)
+print()
+print("4. group leakage: %d patients x %d records, label fixed per patient" % (patients, per))
+print("   %-44s accuracy %.3f" % ("random record split", nn1_acc(Xg[tr], yg[tr], Xg[te], yg[te])))
+print("   %-44s accuracy %.3f" % ("split by patient", nn1_acc(Xg[~gte], yg[~gte], Xg[gte], yg[gte])))
+
+# 5. Temporal leakage: a drifting series, nearest-neighbour regression on time and x.
+T = 1000
+t = np.arange(T)
+level = np.cumsum(rng.normal(scale=0.2, size=T))
+xt = rng.normal(size=T)
+yt = level + 0.5 * xt + rng.normal(scale=0.3, size=T)
+F = np.column_stack([t / 50.0, xt])
+
+
+def knn_mae(tr, te, kk=5):
+    d = ((F[te][:, None, :] - F[tr][None, :, :]) ** 2).sum(2)
+    nb = np.argsort(d, 1)[:, :kk]
+    return np.mean(np.abs(yt[tr][nb].mean(1) - yt[te]))
+
+
+perm = rng.permutation(T)
+past, future = t[:800], t[800:]
+print()
+print("5. temporal leakage: random-walk level, predict the last 200 of 1000 steps")
+print("   %-44s MAE      %.3f" % ("random split (neighbours from the future)", knn_mae(perm[:800], perm[800:])))
+print("   %-44s MAE      %.3f" % ("train on past, test on future", knn_mae(past, future)))
+print("   %-44s MAE      %.3f" % ("baseline: repeat the last training value", np.mean(np.abs(yt[799] - yt[future]))))
+```
+
+程序输出：
+
+```text
+1. pure-noise labels, 200 rows, 5000 features, keep top 25, 20 repeats
+   select on all rows, then split               accuracy 0.833 (min 0.760, max 0.920)
+   split, then select on training rows          accuracy 0.514 (min 0.420, max 0.640)
+   select once on all rows, then 5-fold CV      accuracy 0.840 (min 0.810, max 0.880)
+   select inside each training fold             accuracy 0.509 (min 0.410, max 0.620)
+
+2. target leak: 'treated' flag equals the outcome for 90% of rows
+   with leak, offline test set                  accuracy 0.906
+   with leak, at prediction time (flag = 0)     accuracy 0.561
+   without leak (same offline and live)         accuracy 0.728
+   test rows with outcome 1                     share    0.503
+
+3. 600 near-duplicate copies added to 1000 rows (noisy labels), 1-nearest neighbour
+   random row split: test rows with a copy in training 179 of 320
+   random row split                             accuracy 0.806
+     test rows with a copy in training          accuracy 1.000
+     test rows without a copy in training       accuracy 0.560
+   split by original row (copies kept together) accuracy 0.566
+
+4. group leakage: 300 patients x 5 records, label fixed per patient
+   random record split                          accuracy 0.963
+   split by patient                             accuracy 0.560
+
+5. temporal leakage: random-walk level, predict the last 200 of 1000 steps
+   random split (neighbours from the future)    MAE      0.453
+   train on past, test on future                MAE      1.446
+   baseline: repeat the last training value     MAE      1.350
+```
+
+<strong>在全部行上选特征会凭空造出信号。</strong>在纯噪声标签上，在全部行上选特征时，留出集准确率为0.833，5折交叉验证为0.840。只在训练行上选特征，分别为0.514和0.509，接近0.5的随机水平。有泄漏时最差的一次是0.760，仍高于诚实评测最好的一次0.640。这与 scikit-learn 自己的0.76对0.5相呼应。
+
+<strong>目标泄漏颠倒了排名。</strong>离线时，带泄漏的模型得0.906，干净模型得0.728。到预测时这个标志永远是0，带泄漏的模型跌到0.561。这只比瞎猜略好，因为测试行里有0.503的结果为1。乐观偏差为 $0.906-0.561=0.345$。正如 Kaufman 等人所警告的，没有泄漏的模型才是更好的选择。
+
+<strong>副本自问自答。</strong>随机划分让320个测试行中的179行在训练集里有副本。在这些行上，1-最近邻每次都对（1.000）；其余行上只有0.560。当同一原始行的副本都留在同一侧时，表面上的0.806降到0.566。已出版的[训练数据去重](/zh/wiki/data-deduplication/)一文讲了怎样找出这类副本。
+
+<strong>分组的表现和副本一样。</strong>随机划分记录得到0.963，因为每个测试病人在训练集里都有别的记录。按病人划分得到0.560，这才是对新病人的诚实估计。
+
+<strong>随机划分让预测器偷看未来。</strong>在漂移的序列上，随机划分的平均绝对误差（MAE）为0.453。每个测试点在时间上前后两侧都有邻居。用前800步训练、后200步测试，MAE 为1.446。这比直接重复最后一个训练值（1.350）还差。随机划分掩盖了这个模型根本不会预测未来。
+
+<h2 id="limitations">规则与玩具例子的局限</h2>
+
+本节列出这些规则无法保证的事，以及模拟没有展示的东西。
+
+<strong>合法性是一种判断。</strong>没有算法能决定一个特征是否合法。Kaufman 等人与 Kapoor 和 Narayanan 都说，这取决于具体问题，需要领域知识。[§3.1][kaufman] [p. 5][kapoor]
+
+<strong>发现手段并不完备。</strong>每种发现方法都需要领域知识，比如知道什么样的表现才算合理。通过设计决策造成的泄漏可能一直看不出来。[§3.4, §5][kaufman]
+
+<strong>实地测试不是干净的诊断。</strong>离线分数和线上分数之间的差距，也可能来自过拟合、概念漂移或有偏的实地测试。[§5][kaufman] 已出版的[概念漂移](/zh/wiki/concept-drift/)一文讲了第二种原因。
+
+<strong>受影响论文的数目是下限。</strong>那294篇论文来自不同领域的早先综述，这些综述大多读的是论文而不是代码。[pp. 2–3][kapoor]
+
+<strong>模型信息表依赖诚实与可访问性。</strong>没有代码、数据和计算环境，就无法核实表里的说法。如果作者和审稿人都缺乏机器学习专业知识，隐蔽的泄漏就可能漏网。[p. 7][kapoor]
+
+<strong>玩具例子是刻意简化的。</strong>最近质心和最近邻模型、虚构的分组和随机游走，只展示每种效应的方向和大致大小。它们并没有测量任何真实系统里的泄漏。在 Kapoor 和 Narayanan 的内战案例中，更灵活的模型比逻辑回归更容易抓住虚假相关。[p. 7][kapoor]
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及主要机制、一道手算题、一个边界情况、一个设计任务和一次证据判断。
+
+1. 在第1部分里，分类器从未在测试行上训练。为什么在全部行上选特征仍然是泄漏？
+   <strong>答案：</strong>特征选择器看过测试标签。在5000个噪声特征里，总有一些在包括测试行的全样本中碰巧与标签相关。选中这些特征，就等于提前拟合了测试标签。尽管根本没有真实信号，准确率还是从约0.51升到0.83。
+2. 在第3部分里，320个测试行中有179行在训练集里有副本，而且全部分类正确。其余141行得0.560，即79行正确。求总体准确率，以及相对于按原始行分组划分的乐观偏差。
+   <strong>答案：</strong>$(179+79)/320=258/320=0.806$。分组划分得0.566，所以乐观偏差约为 $0.806-0.566=0.24$。
+3. 一家诊所想预测它已经认识的病人在未来就诊时的结果。把每个病人的一部分就诊放进训练集、另一部分放进测试集，一定是泄漏吗？
+   <strong>答案：</strong>不一定。Kapoor 和 Narayanan 把非独立算作泄漏，除非结论针对的是同样的依赖结构。这里的结论针对已知病人，所以把每个病人较早的就诊放进训练集、较晚的就诊放进测试集，可以符合实际使用。划分仍然必须尊重时间，特征也仍然必须在每次就诊之前就能观察到。
+4. 请为“在出院时刻预测30天内再入院”设计一次评测。
+   <strong>答案：</strong>把预测时刻定在出院，只保留到那时为止已记录的特征；去掉之后才定稿的编码、账单或病历。按病人和按时间划分，用较早的住院训练、较晚的住院测试。插补、缩放、特征选择和任何目标编码都只在训练数据上拟合，最好放进流水线。删除重复记录。与一个简单的基线比较，并把出奇高的分数当作泄漏的信号。
+5. 一篇论文报告，预测一小时后股价涨跌的 AUC 为0.99。你首先检查什么？
+   <strong>答案：</strong>时间戳和外部数据。在 INFORMS 2010 挑战赛中，这样的分数来自未来的数据和公开的股价。与有力的先验证据（这里是市场有效性）相矛盾的结果，本身就是一个警告信号。[§2, §5][kaufman]
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这一概念的来历，并指向相关文章。
+
+在形式化研究出现之前，实践者早就知道泄漏。Kaufman 等人引用了把这个问题称为“时代错误”或“来自未来的泄漏”的书。[§2][kaufman] 他们2011年的 KDD 论文把它变成基于合法性的定义。论文包括“无时间机器”规则、通过训练样本的泄漏、学习—预测分离和发现方法。[§3–§5][kaufman] 2012年，一个扩展的期刊版发表在 ACM Transactions on Knowledge Discovery from Data 上。Ori Stitelman 是该版的第四作者。本文没有阅读该版本。
+
+Kapoor 和 Narayanan 2023年的论文把这个话题带进了使用机器学习的科学研究。他们表明，为竞赛设计的防范措施（由第三方掌握测试集）常常无法搬到研究中，因为研究者手里握着全部数据。[p. 3][kapoor] 如今软件库把最简单的防线做进了工具：scikit-learn 的流水线只在训练数据上重新拟合每个学习步骤。[§11.2.1][sklearn]
+
+接下来可以读：[训练、验证与测试划分](/zh/wiki/train-test-splits/)和[模型评测](/zh/wiki/model-evaluation/)搭好了框架。[过拟合](/zh/wiki/overfitting/)解释为什么训练分数会误导。[特征存储](/zh/wiki/feature-stores/)让特征保持时点正确，[数据版本管理](/zh/wiki/data-versioning/)记录一次运行用了哪些数据。[堆叠](/zh/wiki/stacking/)和 [CatBoost](/zh/wiki/catboost/) 展示了避免目标泄漏的折外技巧。[交叉验证](/zh/wiki/cross-validation/)讲重采样流程本身。后续文章会讲 `benchmark-contamination`、`reproducibility` 和 `dataset-documentation`。
+
+[kaufman]: https://doi.org/10.1145/2020408.2020496
+[kapoor]: https://doi.org/10.1016/j.patter.2023.100804
+[sklearn]: https://scikit-learn.org/1.7/common_pitfalls.html
