@@ -1,0 +1,366 @@
+---
+{"topic": "traffic-optimization", "locale": "zh", "title": "交通优化：信号灯、预测与自私路由的陷阱", "description": "优化方法和机器学习如何用来疏导道路交通：定时、感应和自适应信号控制，用于信号灯的强化学习，DCRNN 等基于图的交通预测，以及布雷斯悖论——加一条路反而让所有人变慢。了解如何用延误、通行量和排队长度评测控制器，以及为什么在仿真器里训练的控制器上路后排名可能改变。", "kind": "engineering", "level": "intermediate", "sources": ["wei-signal-control-survey-2020-scoped-019", "li-dcrnn-2018-scoped-019", "roughgarden-cs364a-l11-selfish-routing-scoped-019"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Ran example.py with the pinned Python 3.12 and numpy 1.26.4 interpreter (BLAS threads set to 1 in the environment); stdout was byte-identical to example.stdout.txt, the Python blocks in en.mdx and zh.mdx were byte-identical to example.py, and every number quoted in the prose was matched to the output. Reviewed the code: the Bernoulli-arrival intersection queue, the Webster cycle (27.7 s and 9.8 s recomputed by hand), the gap-out actuated rule, the tabular Q-learning update with a discount per elapsed second, the simulator-to-field headway change, delay per car served, and the Braess method of successive averages with the grid-searched optimum. Re-derived the display equations and the exercise and quiz arithmetic. Read as extracted PDF text: Wei, Zheng, Gayah and Li, A Survey on Traffic Signal Control Methods, arXiv:1904.08117v3 (January 2020), sections 1 to 3, 4.1, 4.2, 4.3.3, 4.5 and 4.6; Li et al. DCRNN arXiv:1707.01926v3, pp. 1 to 8 with Tables 1 and 2, plus a search of the full text for speed units; Roughgarden CS364A Lecture 11 notes dated 28 October 2013, pp. 1 to 7 (fetched with the WebFetch tool after plain curl got HTTP 406, no workaround). Compared zh and en section by section, did the D012 readability pass, and ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases plus alias uniqueness against src/data/aliases.json and the other pending-019 folders, link targets and catalogue IDs. Not checked: Varaiya 2013 and other primary papers the survey cites, the 2021 SIGKDD Explorations survey, the DCRNN appendices, and Braess's original paper.", "reviewRecord": "traffic-optimization"}
+---
+<h2 id="intuition">绿灯是稀缺资源</h2>
+
+交通优化用数学和数据让车辆以更少的等待穿过路网。主要的抓手是信号灯、拥堵预测和司机选择的路线。例如，一个把绿灯给有车等待方向的信号灯，比一个不看路况的定时器能大幅减少延误。
+
+设想一个十字路口。给一条街的每一秒绿灯，就是给另一条街的一秒红灯。切换太频繁会浪费时间，因为每次切换都要几秒黄灯和全红。切换太少，又会让车在空着的绿灯前干等。
+
+许多城市仍按工程师事先定好的方案运行信号灯。即使 SCATS 和 SCOOT 这样的自适应系统，也是在人工设计的方案中挑选。挑选的依据是埋在路面下的线圈检测器的计数。强化学习让控制器靠试错不断改进，已成为热门的研究替代方案。[§1.1][wei]
+
+信号灯只是抓手之一。预测模型估计拥堵会在哪里出现。交通沿着路网图流动，所以图神经网络天然适合。[§1][dcrnn] 路线也很要紧：当每个司机都只为自己挑最快的路，结果可能对所有人都慢。[§2.1][roughgarden]
+
+本文介绍从定时器到学习型智能体的信号控制、基于图的预测、自私路由与布雷斯悖论，以及如何评测这一切。示例模拟一个交叉口和三种控制器，并把它们从仿真器搬到一个放行更慢的"现场"交叉口。
+
+<h2 id="theory">信号灯、预测与路线</h2>
+
+本节先定义评价指标，再依次介绍信号控制方法、强化学习的建模方式、图上的预测和路线选择。
+
+### 测量什么
+
+Wei 等人的综述列出了常用的效率指标。行程时间是车辆在路网中花的时间，最常见的目标是让它的平均值最小。排队长度是等待车辆的数量。停车次数是车辆停下的次数。通行量是一段时间内完成行程的车辆数。[§2.2][wei]
+
+延误是行程时间减去按限速行驶所需的时间。[§4.2.1][wei] 安全另作处理：它来自在时间上分开相互冲突的车流，综述没有展开讨论。实际规则会在冲突的绿灯之间加3到6秒的黄灯和全红，并设最小绿灯时间，好让行人走完。[§2.2–§2.3][wei]
+
+### 定时控制
+
+相位是一组可以同时放行而不冲突的车流。定时方案按固定的周期长度和各相位固定的绿灯份额循环，这个份额叫绿信比。[§2.1][wei]
+
+按 Wei 等人的介绍，Webster 方法为单个交叉口计算周期长度。它假定在规划时段内车辆以稳定的速率到达。[§3.1][wei]
+
+$$C_{\text{des}}=\frac{N\,t_L}{1-\dfrac{V_c}{\frac{3600}{h}\cdot \text{PHF}\cdot (v/c)}}$$
+
+也就是说：$N$ 是相位数，$t_L$ 是每次切换损失的时间。$V_c$ 是以每小时车辆数计的关键流量之和。$h$ 是饱和车头时距，即放行车辆之间最短的间隔秒数。PHF 是高峰小时系数，用来考虑一小时内的波动，$v/c$ 是目标流量与通行能力之比。
+
+然后按各相位的关键流量成比例分配绿灯时间。[Eq. 2][wei] 综述还给了一个后面会用到的警告。周期比需要的短，排队就会一直增长；周期更长，平均延误大致随周期长度成比例上升。[§3.1][wei]
+
+相邻信号灯也可以协调。GreenWave 设定相位差，即相邻交叉口周期的起始时间差，让一队车在一个方向上一路遇到绿灯。Maxband 通过求解一个混合整数规划，在两个方向上做同样的事。[§3.2–§3.3][wei]
+
+### 感应控制与自适应控制
+
+感应控制根据检测器作出反应。当前相位在未达最小绿灯或有车驶近时，请求延长绿灯。竞争相位在等待车辆足够多时，请求绿灯。固定的规则再决定保持还是切换相位。[§3.4][wei]
+
+最大压力控制选压力最大的相位，压力大致是进口车道的排队减去出口车道的排队。综述报告说，Varaiya 在2013年证明了这能使整个路网的通行量最大。[§3.6][wei] SCATS 是一种广泛使用的自适应系统，它测量饱和度，即每段绿灯实际被用掉多少，据此在预设方案中挑选。[§3.7][wei]
+
+### 用于信号灯的强化学习
+
+在强化学习的视角下，信号控制器是马尔可夫决策过程中的一个智能体。每一步它观察状态、采取动作并获得奖励。[§4.1][wei] 已发表的[强化学习](/zh/wiki/reinforcement-learning/)、[马尔可夫决策过程](/zh/wiki/markov-decision-processes/)和 [Q-learning](/zh/wiki/q-learning/) 文章解释了这套机制。
+
+综述的表格列出了常见选择。状态包括排队长度、等待时间、当前相位和车辆位置图像。动作包括设定相位时长、设定绿信比、保持或切换相位，以及选择下一个相位。[§4.2, Tables 4–5][wei]
+
+难点在奖励。行程时间才是真正的目标，但只有行程结束、许多信号灯都已动作之后才知道。所以奖励通常是动作后马上能测到的量的加权和，例如排队长度、等待时间、延误变化和通行量。综述说，让排队长度最小等价于让总行程时间最小。[§4.2.2][wei]
+
+这些权重是人工设定的。综述警告，权重稍有变化就可能得到截然不同的结果，而且使这种奖励最大并不保证能优化行程时间。[§4.2.2, §4.6.1][wei] 另见 `reward-hacking`。
+
+早期工作用表格型 Q-learning，为每个离散化的状态和动作保存一个值。我们的示例用的就是这个更新式。
+
+$$Q(s,a)\leftarrow Q(s,a)+\eta\Big[r+\gamma^{k}\max_{a'}Q(s',a')-Q(s,a)\Big]$$
+
+也就是说：$Q(s,a)$ 估计在状态 $s$ 下采取动作 $a$ 的长期奖励，$\eta$ 是学习率。动作之后过了 $k$ 秒，智能体观察到奖励 $r$ 和下一状态 $s'$，$\gamma^{k}$ 按经过的时间打折扣。估计值向奖励加下一状态的最佳值靠拢。
+
+表格无法扩展：它处理不了大量状态，还把相似的状态当作毫不相干。所以近期方法改用函数逼近，例如深度网络。[§4.3.3][wei] 许多交叉口协同工作就构成多智能体问题，见[多智能体强化学习](/zh/wiki/multi-agent-rl/)。[§4.1, Table 10][wei]
+
+### 仿真差距
+
+在真实街道上测试控制器代价很高，所以几乎所有工作都先用仿真。综述强调，跟车、换道和路径选择模型会强烈影响结果，所以仿真器必须尽可能接近现实。常用工具包括 SUMO 和 CityFlow。[§4.5, §4.5.1][wei]
+
+大多数研究使用合成的网格路网，测试的路网大多不到二十个交叉口。[§4.5.2][wei] 综述列出了尚未解决的挑战。试错式学习会造成真实的拥堵；一个结果的功劳要分给许多动作和智能体；信号灯故障还可能引发事故。它还警告，没有交通理论支撑，把纯数据驱动的方法用到真实道路上是有风险的。[§4.6][wei] 已发表的[仿真到现实迁移](/zh/wiki/sim-to-real/)文章讨论了这个一般问题。
+
+### 在图上预测交通
+
+预测是指估计未来的交通，例如每个道路传感器在下一小时的车速。Li 等人指出，地图上的远近会误导人。高速公路两侧的两个传感器在地图上可能离得很近，表现却截然不同。而且下游交通比上游更重要。[§1][dcrnn]
+
+他们的模型 DCRNN（2018）把传感器表示为带权有向图的节点，权重来自路网距离。它把交通看成扩散，即沿图在两个方向上的随机游走。[§2.2][dcrnn]
+
+$$X_{:,p}\star_{\mathcal G}f_\theta=\sum_{k=0}^{K-1}\Big(\theta_{k,1}\big(D_O^{-1}W\big)^{k}+\theta_{k,2}\big(D_I^{-1}W^{\top}\big)^{k}\Big)X_{:,p}$$
+
+也就是说：$X_{:,p}$ 是每个传感器上的一个特征，例如车速，$W$ 是带权邻接矩阵。$D_O^{-1}W$ 是顺着道路方向的一步随机游走，$D_I^{-1}W^{\top}$ 是逆着方向的一步。滤波器用学到的权重 $\theta$ 把最多 $K-1$ 步的游走混合起来。
+
+DCRNN 把这个运算放进门控循环单元，并用编码器–解码器预测未来的一串时间步。训练时它逐步用自己的预测替换真实的历史值，这叫计划采样，好让它学会应对自身的误差。[§2.3][dcrnn] 参见[图神经网络](/zh/wiki/graph-neural-networks/)、[门控循环单元](/zh/wiki/gru/)和[时间序列预测](/zh/wiki/time-series-forecasting/)。
+
+他们在两个线圈检测器车速数据集上测试，数据按5分钟窗口汇总。一个是 METR-LA，有洛杉矶县的207个传感器，时间为2012年3月到6月。另一个是 PEMS-BAY，有湾区的325个传感器，时间为2017年1月到5月。[§4][dcrnn] 他们报告比基线改进12%到15%。在 METR-LA 上提前一小时预测，DCRNN 车速预测的平均绝对误差为3.60。全连接 LSTM 为4.37，历史平均为4.16。我们读过的页面没有写明车速单位，所以这里照原样给出数字。[Abstract, Table 1][dcrnn]
+
+他们的变体实验支持图的思路。去掉扩散卷积后，验证误差明显升高；有向图也胜过无向图。[§4][dcrnn]
+
+### 路线选择与布雷斯悖论
+
+信号灯和预测都处在一个更大的系统中：司机会选路线。在自私路由模型中，每个司机在给定其他人选择的情况下挑最快的路径。当每个司机都走最短路径时，这样的车流就是均衡。[§4][roughgarden] 这是一个拥堵博弈的[纳什均衡](/zh/wiki/nash-equilibrium/)，另见[博弈论基础](/zh/wiki/game-theory/)。
+
+Roughgarden 的讲义给出了经典例子。一个单位的车流从 $s$ 开往 $t$。当比例为 $x$ 的司机使用道路 $s\to v$ 和 $w\to t$ 时，它们耗时 $x$ 小时；道路 $s\to w$ 和 $v\to t$ 总是耗时1小时。由对称性，一半司机走每条路线，每人都要1.5小时。[§2.1][roughgarden]
+
+现在加一条从 $v$ 到 $w$ 的免费连接。对任何单个司机来说，路径 $s\to v\to w\to t$ 都不会更差，所以人人都走它，行程时间变成2小时。最好的平均值仍是1.5小时，因为规划者完全可以不用这条新路。[§2.1][roughgarden]
+
+$$\text{PoA}=\frac{T_{\text{eq}}}{T_{\text{opt}}}=\frac{2}{3/2}=\frac{4}{3}$$
+
+也就是说：无政府代价（PoA）是用 $T_{\text{eq}}$ 除以 $T_{\text{opt}}$。前者是自私司机达到的平均行程时间，后者是中央规划者能安排的最佳平均值。这里自私路由比最优慢三分之一。
+
+Roughgarden 证明，成本函数为仿射函数（常数加车流量的倍数）时，无政府代价不会超过4/3。效率损失要很大，需要高度非线性的成本。他提到四次函数曾被提议用于某些道路交通，此时这个上界约为2.2。[§3, Table 1][roughgarden] 对优化的启示是：改动路网或信号灯，会改变司机的去向。所以在固定路线下评估的改进可能误导人。
+
+<h2 id="implementation">一个交叉口、三种控制器、两个世界</h2>
+
+程序以一秒为步长，模拟一个有南北、东西两个方向的十字路口。然后求解布雷斯的路网。
+
+<strong>交叉口。</strong>车辆随机到达。前15分钟南北向繁忙（每秒0.24辆对0.08辆），之后负荷对调。绿灯时，仿真器里每2秒放行一辆车。每次切换损失4秒黄灯和全红，另外决定切换的那一秒也没有车放行。绿灯至少5秒、至多40秒。每车延误等于等待的总车秒数除以通过的车辆数。
+
+<strong>控制器。</strong>定时方案用 Webster 公式，按每个方向每秒0.16辆的平均需求计算。感应控制器在绿灯方向排空、另一方向有车时立即切换。三个 Q-learning 智能体从120个模拟的半小时中学习保持或切换，它们只在探索的随机种子上不同。它们的状态是相位、分档的排队长度和分档的绿灯时长，奖励是自上次决策以来等待车秒数的相反数。需要披露一处设计改动：早先的版本把排队长度分档分得更粗，掩盖了绿灯方向是否已排空，智能体没能学会。我们在这里展示的运行之前细化了分档，也不报告早先版本的任何数字。
+
+<strong>现场。</strong>然后把每个控制器原封不动地搬到一个"现场"交叉口，那里每3秒才放行一辆车，卡车多或路面湿滑时就可能这样。没有重新训练。
+
+```python
+# Part 1: one synthetic intersection, three signal controllers (fixed-time,
+# actuated, tabular Q-learning), scored on delay, throughput and queue length,
+# then moved to a "real" intersection that discharges more slowly.
+# Part 2: Braess's paradox on Roughgarden's four-node network, solved by
+# letting drivers repeatedly switch to the currently fastest path.
+import numpy as np
+
+H_SIM, H_REAL = 2, 3  # seconds per departing car on green: simulator vs the field
+LOST = 4  # yellow plus all-red seconds when the signal switches
+MIN_G, MAX_G = 5, 40
+T = 1800  # a half-hour episode, one-second steps
+
+
+def demand(t, shift):  # arrival probability per second for (north-south, east-west)
+    ns = 0.24 if t < T // 2 else 0.08
+    return (ns, 0.32 - ns) if shift else (0.16, 0.16)
+
+
+def run(policy, seed, headway=H_SIM, shift=True, learn=None):
+    rng = np.random.default_rng(seed)
+    q = [0, 0]
+    phase, dur, lost, credit = 0, 0, 0, 0.0
+    delay = served = qmax = 0
+    waited, gap = 0, 0  # car-seconds and seconds since the last decision
+    for t in range(T):
+        p = demand(t, shift)
+        for i in (0, 1):
+            q[i] += rng.random() < p[i]
+        if lost > 0:
+            lost -= 1
+            if lost == 0:
+                phase, dur = 1 - phase, 0
+        else:
+            s = state(q, phase, dur)
+            a = policy(q, phase, dur, t, s)
+            if learn is not None:
+                learn.step(s, a, -waited, gap)
+                waited, gap = 0, 0
+            if a == 1:
+                lost, credit = LOST, 0.0
+            else:
+                dur += 1
+                credit += 1 / headway
+                if credit >= 1 and q[phase] > 0:
+                    q[phase] -= 1
+                    served += 1
+                    credit -= 1
+                credit = min(credit, 1.0)
+        delay += q[0] + q[1]
+        waited, gap = waited + q[0] + q[1], gap + 1
+        qmax = max(qmax, q[0] + q[1])
+    return delay / max(served, 1), served, delay / T, qmax
+
+
+def state(q, phase, dur):  # (phase, green queue bin, red queue bin, green-time bin)
+    b = lambda n: 0 if n == 0 else 1 if n <= 2 else 2 if n <= 6 else 3 if n <= 15 else 4
+    return (phase, b(q[phase]), b(q[1 - phase]), min(dur // 10, 2))
+
+
+def legal(dur, a):  # enforce minimum and maximum green
+    if dur < MIN_G:
+        return 0
+    if dur >= MAX_G:
+        return 1
+    return a
+
+
+# Webster-style fixed plan (Wei et al. 2020, Eq. 1-2) from the average demand,
+# with peak-hour factor 1, target v/c 0.9 and 4 s lost per phase.
+Vc = 0.32 * 3600  # sum of critical lane volumes, veh/h
+cycle = 2 * LOST / (1 - Vc / (3600 / H_SIM * 0.9))
+green = (cycle - 2 * LOST) / 2
+
+
+def fixed(q, phase, dur, t, s):
+    return legal(dur, int(dur >= round(green)))
+
+
+def actuated(q, phase, dur, t, s):  # gap-out: switch when the green queue empties
+    return legal(dur, int(q[phase] == 0 and q[1 - phase] > 0))
+
+
+class QAgent:
+    def __init__(self, seed):
+        self.Q = {}
+        self.rng = np.random.default_rng(seed)
+        self.prev = None
+        self.eps = 0.2
+
+    def act(self, q, phase, dur, t, s):
+        qs = self.Q.setdefault(s, [0.0, 0.0])
+        a = int(self.rng.random() < 0.5) if self.rng.random() < self.eps else int(qs[1] > qs[0])
+        return legal(dur, a)
+
+    def step(self, s, a, r, gap):  # Q-learning; r = -(car-seconds waited since last action)
+        if self.prev is not None:
+            ps, pa = self.prev
+            target = r + 0.95 ** gap * max(self.Q.setdefault(s, [0.0, 0.0]))
+            self.Q[ps][pa] += 0.1 * (target - self.Q[ps][pa])
+        self.prev = (s, a)
+
+
+agents = []
+for seed in (7, 8, 9):  # three training runs that differ only in exploration noise
+    agent = QAgent(seed)
+    for ep in range(120):
+        agent.prev = None
+        run(agent.act, seed=1000 + ep, learn=agent)
+    agent.eps = 0.0
+    agents.append(agent)
+
+print("fixed plan from Webster's formula: cycle %.1f s, %.1f s green per phase" % (cycle, green))
+g = round(green)
+print("run with %d s greens: each direction can discharge at most %.2f cars/s (peak demand 0.24)"
+      % (g, g / (2 * (g + LOST)) / H_SIM))
+print("Q-table entries after 120 simulated half-hours: %s" % [len(a.Q) for a in agents])
+for label, h in [("simulator, 2 s per car", H_SIM), ("field, 3 s per car", H_REAL)]:
+    print()
+    print(label + " (20 test half-hours, demand shifts from north-south to east-west):")
+    print("  %-11s %10s %11s %10s %10s" % ("controller", "delay/car", "throughput", "mean queue", "max queue"))
+    pols = [("fixed-time", fixed), ("actuated", actuated)]
+    pols += [("Q-learn #%d" % (i + 1), a.act) for i, a in enumerate(agents)]
+    for name, pol in pols:
+        r = np.array([run(pol, seed=5000 + k, headway=h) for k in range(20)])
+        print("  %-11s %9.1fs %11.0f %10.1f %10.0f" % (name, *r.mean(0)))
+
+print()
+print("steady demand (0.16 cars/s each way, the plan's assumption), simulator:")
+for name, pol in [("fixed-time", fixed), ("actuated", actuated)]:
+    r = np.array([run(pol, seed=5000 + k, shift=False) for k in range(20)])
+    print("  %-11s %9.1fs %11.0f %10.1f %10.0f" % (name, *r.mean(0)))
+
+# ---------------- Part 2: Braess's paradox ----------------
+# Edges s-v and w-t take x hours when a fraction x of drivers use them;
+# s-w and v-t take 1 hour. The new link v-w takes 0 hours.
+paths = {"s-v-t": ["sv", "vt"], "s-w-t": ["sw", "wt"], "s-v-w-t": ["sv", "vw", "wt"]}
+cost = {"sv": lambda x: x, "vt": lambda x: 1.0, "sw": lambda x: 1.0,
+        "wt": lambda x: x, "vw": lambda x: 0.0}
+
+
+def path_times(flow, names):
+    load = {e: sum(flow[p] for p in names if e in paths[p]) for e in cost}
+    return {p: sum(cost[e](load[e]) for e in paths[p]) for p in names}
+
+
+for names in (["s-v-t", "s-w-t"], ["s-v-t", "s-w-t", "s-v-w-t"]):
+    flow = {p: 1.0 / len(names) for p in names}
+    for k in range(1, 5001):  # method of successive averages
+        times = path_times(flow, names)
+        best = min(times, key=times.get)
+        for p in names:
+            flow[p] = (1 - 1 / (k + 1)) * flow[p] + (1 / (k + 1)) * (p == best)
+    times = path_times(flow, names)
+    avg = sum(flow[p] * times[p] for p in names)
+    grid = np.linspace(0, 1, 201)
+    best_avg = min(sum(f[p] * path_times(f, names)[p] for p in names)
+                   for a in grid for b in grid if a + b <= 1
+                   for f in [dict(zip(names, [a, b, 1 - a - b][:len(names)] if len(names) == 3 else [a, 1 - a]))])
+    print()
+    print("network with %d paths: equilibrium flows %s" % (len(names), {p: round(flow[p], 3) for p in names}))
+    print("  equilibrium travel time %.3f h; best possible average %.3f h; ratio %.3f"
+          % (avg, best_avg, avg / best_avg))
+```
+
+程序输出：
+
+```text
+fixed plan from Webster's formula: cycle 27.7 s, 9.8 s green per phase
+run with 10 s greens: each direction can discharge at most 0.18 cars/s (peak demand 0.24)
+Q-table entries after 120 simulated half-hours: [145, 146, 144]
+
+simulator, 2 s per car (20 test half-hours, demand shifts from north-south to east-west):
+  controller   delay/car  throughput mean queue  max queue
+  fixed-time      179.5s         506       50.5         81
+  actuated         10.1s         577        3.2         11
+  Q-learn #1       15.3s         574        4.9         15
+  Q-learn #2       21.8s         572        6.9         17
+  Q-learn #3       27.2s         571        8.6         21
+
+field, 3 s per car (20 test half-hours, demand shifts from north-south to east-west):
+  controller   delay/car  throughput mean queue  max queue
+  fixed-time      661.9s         339      124.6        242
+  actuated        146.1s         501       40.7         81
+  Q-learn #1      223.1s         463       57.3        119
+  Q-learn #2      176.2s         493       48.3         89
+  Q-learn #3      178.0s         489       48.4         94
+
+steady demand (0.16 cars/s each way, the plan's assumption), simulator:
+  fixed-time       38.9s         564       12.3         27
+  actuated         11.3s         578        3.6         11
+
+network with 2 paths: equilibrium flows {'s-v-t': 0.5, 's-w-t': 0.5}
+  equilibrium travel time 1.500 h; best possible average 1.500 h; ratio 1.000
+
+network with 3 paths: equilibrium flows {'s-v-t': 0.0, 's-w-t': 0.0, 's-v-w-t': 1.0}
+  equilibrium travel time 2.000 h; best possible average 1.500 h; ratio 1.333
+```
+
+<strong>按平均值做的方案在高峰时失效。</strong>Webster 给出27.7秒的周期，每个相位9.8秒绿灯，控制器把它取整为10秒。这样每个方向每秒最多放行约0.18辆，低于每秒0.24辆的高峰需求。每个高峰期间排队都在累积，每车延误为179.5秒。在方案假定的稳定需求下，同一个控制器的延误是38.9秒。
+
+<strong>这里对排队作出反应的方法胜出。</strong>感应控制器平均延误10.1秒，放行577辆，接近按每秒0.32辆、1800秒算出的576辆预期到达数。Q-learning 智能体接近它，但没有赶上：分别是15.3、21.8和27.2秒。三次只在探索噪声上不同的运行之间的差距，本身就是值得报告的结果。
+
+<strong>现场打乱了排名。</strong>放行变慢后，所有控制器都变差，因为需求现在接近通行能力。感应控制仍以146.1秒领先。但仿真器里最好的1号 Q-learning 智能体，在现场变成了最差。它的延误是223.1秒，另两个是176.2秒和178.0秒。按仿真器得分挑选智能体，就会挑错。定时方案崩溃了，只放行339辆，它661.9秒的延误还被夸大，因为结束时许多车仍在排队。
+
+<strong>布雷斯悖论如期出现。</strong>让司机反复向当前最快的路径转移，原路网上得到平分，行程时间1.500小时。加上免费连接后，所有人都走 $s\to v\to w\to t$，需要2.000小时，而网格搜索找到的最佳平均值仍是1.500小时。比值为1.333，即 Roughgarden 的4/3。
+
+<h2 id="limitations">方法和玩具例子的不足</h2>
+
+本节列出方法、证据和我们的仿真的局限。
+
+<strong>大多数强化学习结果来自仿真。</strong>综述指出，大多数研究在不到二十个交叉口的合成网格上测试。所以没有现场试验，仿真器上的好成绩说明不了真实街道的情况。[§4.5.2][wei]
+
+<strong>奖励只是代理。</strong>加权奖励是临时拼凑的，对权重敏感，也不保证能缩短行程时间。[§4.6.1][wei] 我们的奖励是等待车秒数的相反数，按设计与延误指标一致；真实部署很少有这种便利。
+
+<strong>在真实道路上学习有代价。</strong>在现实中试错意味着真实的拥堵，故障的信号灯还可能引发事故。[§4.6][wei] 最小绿灯和清空间隔等安全规则必须放在学习者的控制之外，就像我们的最小和最大绿灯那样。
+
+<strong>预测的提升依赖具体基准。</strong>DCRNN 的改进是相对它2018年的基线、在两个高速公路数据集上得到的。我们没有读后来的预测工作，所以不对当前最好的模型作断言。
+
+<strong>路由模型是程式化的。</strong>布雷斯的路网是教学例子。某项道路改动是有利还是有害，取决于需求和成本，这些都要实测。我们不对任何真实道路作断言。另见 `public-sector-ai`。
+
+<strong>最大压力的保证是二手的。</strong>我们按综述的说法报告它的通行量结论，没有读 Varaiya 的论文。[§3.6][wei]
+
+<strong>玩具很小。</strong>它只有一个交叉口、两个相位和随机到达，没有转弯车流、行人或相邻信号灯。每车延误除以的是通过的车辆数，排队始终清不完时会高估延误。这些数字展示规律，不代表现场性能。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及定时方案、一道手算题、一个反例、一个评测设计和一个方法选择。
+
+1. 为什么按平均需求制定的定时方案，在一小时内需求变化时会失效？
+   <strong>答案：</strong>Webster 方法假定到达是稳定的。在玩具例子里，方案给每个方向约每秒0.18辆的通行能力，低于每秒0.24辆的高峰。所以每个高峰期间排队都在增长。综述指出，周期比需要的短，排队就会一直增长。需求变化时每车延误179.5秒，稳定需求时为38.9秒。
+2. 用 Webster 公式，取 $N=2$、$t_L=4$ 秒、$h=2$ 秒、PHF $=1$、$v/c=0.9$、$V_c=900$ 辆每小时。周期长度是多少？
+   <strong>答案：</strong>通行能力项为 $3600/2\times1\times0.9=1620$。于是 $900/1620\approx0.556$，$1-0.556=0.444$。周期为 $C=8/0.444\approx18$ 秒。
+3. 在布雷斯的路网中，加一条免费道路让每个司机都变慢了。加一条路有可能让最佳平均行程时间变差吗？
+   <strong>答案：</strong>不可能。规划者总可以不用新路，所以最优值不会变差，仍是1.5小时。变差的只是自私均衡，从1.5小时变成2小时。原因是每个司机单独走捷径都有好处，合起来却挤满了两条可变的道路。
+4. 一篇论文报告，一个强化学习信号控制器在 SUMO 的四乘四网格上比定时控制好40%。你还会要求什么？
+   <strong>答案：</strong>更强的基线，例如综述建议对比的感应控制和最大压力控制。多个训练种子的结果；玩具例子里，不同种子的延误从15.3秒到27.2秒不等。对仿真设置的敏感性；玩具例子里，放行变慢就颠倒了智能体的排名。还要有真实的需求、多个指标（延误、通行量、排队、停车）和固定的安全约束。
+5. 你要预测200个高速公路传感器在下一小时的车速。为什么用有向图，而不是地图距离或无向图？
+   <strong>答案：</strong>交通的相关性取决于路网距离和方向，而不是直线距离；对向车道上的传感器可能很近却互不相干。Li 等人发现，去掉图卷积会使误差升高，有向图也胜过无向图。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这些思想的来源，并指向相关文章。
+
+信号配时有很长的工程历史。Webster 方法为单个交叉口给出周期长度，GreenWave 和 Maxband 协调整条干道。SCOOT 和 SCATS 这样的自适应系统则实时在方案中挑选。综述引用的 SCOOT 论文出自1981和1982年，SCATS 论文出自1990和1992年。[§1.1, §3][wei]
+
+用于信号灯的强化学习比深度学习更早。综述引用了 Wiering 2000年的工作，以及 Abdulhai 等人2003年等早期的表格型 Q-learning。后来深度强化学习带来了图像式的状态和更大的路网，以及 SUMO、CityFlow 等仿真器。[§4.3.3, §4.5.1][wei]
+
+预测从排队论和 ARIMA、卡尔曼滤波等时间序列模型，发展到深度学习。图卷积又让模型能顺着路网的形状建模。[§1, §3][dcrnn] 经典工具之一见[卡尔曼滤波](/zh/wiki/kalman-filter/)。
+
+自私路由和无政府代价来自算法博弈论。布雷斯悖论是标准的警示例子，Pigou 在1920年讨论过一个更简单的例子。[§2][roughgarden] 规则如何引导自利的选择，另见[机制设计](/zh/wiki/mechanism-design/)。
+
+下一步：[时序差分学习](/zh/wiki/temporal-difference/)讲 Q-learning 背后的更新，[基准设计](/zh/wiki/benchmark-design/)讲公平比较，[模型监控](/zh/wiki/ml-monitoring/)讲如何看护已部署的控制器。另见 `autonomous-driving`、`ai-risk-management` 和 `application-failure-analysis`。
+
+[wei]: https://arxiv.org/pdf/1904.08117v3
+[dcrnn]: https://arxiv.org/pdf/1707.01926v3
+[roughgarden]: https://timroughgarden.org/f13/l/l11.pdf

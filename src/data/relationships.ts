@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "traffic-optimization": ["markov-decision-processes", "q-learning", "graph-neural-networks"],
+  "autonomous-driving": ["object-detection", "imitation-learning", "hypothesis-testing"],
   "remote-sensing": ["image-classification", "cross-validation", "transfer-learning"],
   "agriculture-ai": ["image-classification", "cross-validation", "transfer-learning"],
   "protein-structure": ["attention", "transformer", "rigid-transformations"],
@@ -984,6 +986,26 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["traffic-optimization", "reinforcement-learning"],
+  ["traffic-optimization", "multi-agent-rl"],
+  ["traffic-optimization", "sim-to-real"],
+  ["traffic-optimization", "temporal-difference"],
+  ["traffic-optimization", "time-series-forecasting"],
+  ["traffic-optimization", "gru"],
+  ["traffic-optimization", "nash-equilibrium"],
+  ["traffic-optimization", "game-theory"],
+  ["traffic-optimization", "benchmark-design"],
+  ["autonomous-driving", "sensor-fusion"],
+  ["autonomous-driving", "localization"],
+  ["autonomous-driving", "sim-to-real"],
+  ["autonomous-driving", "robot-safety"],
+  ["autonomous-driving", "behavior-cloning"],
+  ["autonomous-driving", "dagger"],
+  ["autonomous-driving", "imbalanced-learning"],
+  ["autonomous-driving", "statistical-power"],
+  ["autonomous-driving", "stress-testing"],
+  ["autonomous-driving", "benchmark-design"],
+  ["autonomous-driving", "traffic-optimization"],
   ["remote-sensing", "semantic-segmentation"],
   ["remote-sensing", "masked-autoencoders"],
   ["remote-sensing", "out-of-distribution"],
