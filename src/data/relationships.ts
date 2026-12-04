@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "calibration-metrics": ["uncertainty-calibration", "cross-entropy", "model-evaluation"],
+  "regression-metrics": ["mean-squared-error", "linear-regression", "model-evaluation"],
   "pr-auc": ["precision-recall", "roc-auc"],
   "roc-auc": ["confusion-matrix", "model-evaluation"],
   "precision-recall": ["confusion-matrix", "model-evaluation"],
@@ -946,6 +948,19 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["calibration-metrics", "llm-calibration"],
+  ["calibration-metrics", "deep-ensembles"],
+  ["calibration-metrics", "conformal-prediction"],
+  ["calibration-metrics", "bootstrap"],
+  ["calibration-metrics", "roc-auc"],
+  ["calibration-metrics", "slice-evaluation"],
+  ["regression-metrics", "quantile-regression"],
+  ["regression-metrics", "robust-regression"],
+  ["regression-metrics", "uncertainty-calibration"],
+  ["regression-metrics", "bootstrap"],
+  ["regression-metrics", "time-series-forecasting"],
+  ["regression-metrics", "calibration-metrics"],
+  ["regression-metrics", "cross-validation"],
   ["pr-auc", "imbalanced-learning"],
   ["pr-auc", "retrieval-metrics"],
   ["pr-auc", "information-retrieval"],
