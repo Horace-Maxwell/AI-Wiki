@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "aleatoric-epistemic": ["expectation-variance", "entropy", "mutual-information", "bayes-theorem"],
+  "concept-activation-vectors": ["linear-probes", "logistic-regression", "partial-derivatives", "hypothesis-testing"],
   "saliency-maps": ["backpropagation", "multilayer-perceptron", "convolution"],
   "integrated-gradients": ["backpropagation", "chain-rule", "saliency-maps"],
   "shap": ["game-theory", "expectation-variance", "linear-regression", "lime"],
@@ -880,6 +882,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["aleatoric-epistemic", "gaussian-processes"],
+  ["aleatoric-epistemic", "dropout"],
+  ["aleatoric-epistemic", "active-learning"],
+  ["aleatoric-epistemic", "bootstrap"],
+  ["aleatoric-epistemic", "posterior-predictive"],
+  ["aleatoric-epistemic", "deep-ensembles"],
+  ["concept-activation-vectors", "shap"],
+  ["concept-activation-vectors", "multiple-testing"],
+  ["concept-activation-vectors", "representation-geometry"],
+  ["concept-activation-vectors", "saliency-maps"],
+  ["concept-activation-vectors", "interpretable-models"],
   ["saliency-maps", "integrated-gradients"],
   ["saliency-maps", "feature-importance"],
   ["saliency-maps", "image-classification"],
