@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "llm-as-judge": ["human-evaluation", "language-evaluation", "inter-annotator-agreement"],
+  "human-evaluation": ["inter-annotator-agreement", "confidence-intervals", "model-evaluation"],
   "calibration-metrics": ["uncertainty-calibration", "cross-entropy", "model-evaluation"],
   "regression-metrics": ["mean-squared-error", "linear-regression", "model-evaluation"],
   "pr-auc": ["precision-recall", "roc-auc"],
@@ -948,6 +950,22 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["llm-as-judge", "chain-of-thought"],
+  ["llm-as-judge", "prompt-engineering"],
+  ["llm-as-judge", "generative-evaluation"],
+  ["llm-as-judge", "rag-evaluation"],
+  ["llm-as-judge", "agent-evaluation"],
+  ["llm-as-judge", "reward-modeling"],
+  ["llm-as-judge", "constitutional-ai"],
+  ["llm-as-judge", "text-summarization"],
+  ["human-evaluation", "data-labeling"],
+  ["human-evaluation", "reward-modeling"],
+  ["human-evaluation", "rlhf"],
+  ["human-evaluation", "hypothesis-testing"],
+  ["human-evaluation", "statistical-power"],
+  ["human-evaluation", "bootstrap"],
+  ["human-evaluation", "language-evaluation"],
+  ["human-evaluation", "sampling-bias"],
   ["calibration-metrics", "llm-calibration"],
   ["calibration-metrics", "deep-ensembles"],
   ["calibration-metrics", "conformal-prediction"],

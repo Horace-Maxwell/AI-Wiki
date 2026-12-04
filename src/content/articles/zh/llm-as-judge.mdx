@@ -1,0 +1,354 @@
+---
+{"topic": "llm-as-judge", "locale": "zh", "title": "语言模型评委：用模型给输出打分及其偏差", "description": "语言模型评委就是请一个语言模型给其他模型的回答打分或做比较。本文讲三种用法（成对比较、单答案打分、参考答案引导打分），怎样衡量评委与人的一致率，有据可查的位置偏差、冗长偏差和自我偏好，缓解办法（交换位置、取平均、先给证据、参考答案、评委组、人工复核）及其调用成本，以及什么时候不该依赖评委。", "kind": "concept", "level": "intermediate", "sources": ["zheng-llm-judge-2023-scoped-018", "liu-geval-2023-scoped-018", "wang-fair-evaluators-2023-scoped-018", "chiang-chatbot-arena-2024-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author). Ran example.py with the pinned numpy 1.26.4 interpreter and OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 set in the environment; stdout is byte-identical to example.stdout.txt, the python block in both languages is byte-identical to example.py, the printed text block matches stdout, and every decimal quoted in the implementation section appears in the output. Reviewed the code: verdict coding for both orders, consistency and first-slot counts, the conservative swap rule, the averaged-gap rule (the position term cancels exactly), agreement on decided items, conflict rate by gap, padding attack, own-family versus other-family judges and panel, exact probability-weighted scores, the average-rank Spearman implementation and call counts. Re-derived the display equations and exercise answers (3.25, 45 pairs, 7200 and 800 calls). Downloaded and read in full text (pdftotext plus rendered page images for tables): Zheng et al. 2023 sections 1 to 7 with Tables 2 to 6 rendered and Appendix D.1 to D.3 with Tables 9 to 12; Liu et al. 2023 (G-Eval) sections 1 to 6 with Tables 1 to 3 and Figure 2; Wang et al. 2023 sections 1 to 7 with Tables 2, 4 and 5; Chiang et al. 2024 main text with Table 3 on the rendered page 7. Did not read the papers' other appendices or prompt figures. Ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases (passed), checked aliases against src/data/aliases.json and other batch-018 drafts, links point only to published articles, and did the D012 readability pass in both languages. The Gemini style-edit log (gemini-edits-018.json) has no entries for this topic, so no Gemini edits needed reverting. Research and writing were done by separate subagents (facts.md, then the MDX drafts). This is an AI check, not a human or expert review.", "reviewRecord": "llm-as-judge"}
+---
+<h2 id="intuition">一个有习惯的快手阅卷人</h2>
+
+语言模型评委就是请一个语言模型给其他模型的回答打分或做比较。团队这样做，是因为人类评分者又慢又贵，而且开放式回答没有唯一的参考答案可以对照。它常常出人意料地管用。但评委也有习惯，例如偏爱排在前面的回答；这些习惯本身就可能决定一次比较的结果。
+
+想象一位改作文很快、还会解释每个分数的老师。这很有用。但假如这位老师倾向于偏爱一对作文中的第一篇，喜欢长文章，对自己班上的学生还稍微宽松一点。你仍会请这位老师，但会打乱作文顺序，复查那些长文章，再找第二位阅卷人。
+
+Zheng 等人给这种做法起名为“LLM-as-a-judge”，并拿它与专家和众包投票作比较。他们发现，一个强评委与人一致的频率，大约和人与人之间一致的频率相当。他们也记录了位置偏差、冗长偏差和自我增强偏差。[§1, §3–§4][zheng]
+
+Wang 等人展示了仅位置一项就能造成多大影响。以 ChatGPT 当评委时，只要交换哪个回答排在前面，就能让 Vicuna-13B 在80个问题中的66个上显得胜过 ChatGPT。[Abstract, Table 2][wang]
+
+本文讲评委的几种主要用法、怎样衡量它与人的一致率、已知的偏差、缓解办法及其成本，以及什么时候不该用评委。怎样设计评委所要模仿的人工判断，见 `human-evaluation` 一文。
+
+<h2 id="theory">用法、一致率、偏差与对策</h2>
+
+本节先讲三种用法，再讲怎样衡量一致率，然后逐一讲各种偏差、对策，以及评委在什么时候是错误的工具。
+
+### 评委的三种用法
+
+Zheng 等人描述了三种变体。[§3.1][zheng]
+
+- <strong>成对比较。</strong>评委看到一个问题和两个回答，说出哪个更好，或者判平局。
+- <strong>单答案打分。</strong>评委给一个回答打分，例如1到10分。
+- <strong>参考答案引导打分。</strong>评委还会看到一份参考解答，这对有正确答案的问题（例如数学）有帮助。
+
+每种都有代价。成对的数量随模型数按平方增长。单答案打分可能看不出细微差别，而且如果换了评委模型，绝对分数可能比成对结果变动更大。[§3.1][zheng] 它被认为的好处是规模和解释：评委不需要每条都有人参与，并且会说明理由。[§3.2][zheng]
+
+评委通常会在提示中拿到评价标准。Liu 等人的 G-Eval 给模型一段任务说明和标准，让它先自己写出评估步骤，再填写一张评分表。[§2][geval] 先要推理再要结论，是[思维链提示](/zh/wiki/chain-of-thought/)的一种形式；具体措辞则属于[提示设计](/zh/wiki/prompt-engineering/)。
+
+### 衡量与人的一致率
+
+评委只有在与它所替代的人意见一致时才有用。Zheng 等人把一致率定义为：随机选出的一位某类评判者和一位另一类评判者，在一个随机问题上投出相同一票的概率。[§4.1, App. D.3][zheng]
+
+MT-bench 由80个多轮问题组成。在它的第一轮问题上，GPT-4 作为成对评委，在不含平局的投票中与专家评分者的一致率是85%。两位不同的专家之间是81%。[§4.2, Table 5][zheng] 如果把平局和随顺序改变的结论都算作平局，这两个数字分别是66%和63%。[Table 5][zheng] 当 GPT-4 与某位专家意见不同时，专家有75%的情况认为 GPT-4 的理由说得过去。有34%的情况，专家改了自己的票。[§4.2][zheng]
+
+这些平均数掩盖了一个规律。随着两个模型差距变大，GPT-4 与人的一致率从约70%升到接近100%。[§4.2, Fig. 2][zheng] 评委在答案显而易见时最可靠，在判断困难时最不可靠。
+
+Chatbot Arena 团队也在专家重新标注的160场对战上用 GPT-4 当评委。它与专家的一致率为76.3%到81.0%，与众包投票的一致率为75.6%。[§6.3, Table 3][arena] 一致性统计的一般讲解见[标注者一致性](/zh/wiki/inter-annotator-agreement/)。
+
+### 位置偏差
+
+<strong>位置偏差</strong>是因为回答所处的位置而偏爱它。Zheng 等人给每个问题准备两个相近的回答（都由 GPT-3.5 生成），交给评委，并交换它们的顺序。GPT-4 在两种顺序下给出相同结论的比例是65.0%，GPT-3.5 是46.2%，Claude-v1 是23.8%。多数评委偏爱第一个位置。[§3.3, Table 2][zheng]
+
+Wang 等人衡量了<strong>冲突率</strong>：两个回答互换位置后结论改变的样本所占比例。
+
+$$\mathrm{CR}=\frac1N\sum_{i=1}^{N}\mathbf 1\!\left[v_i^{AB}\neq v_i^{BA}\right]$$
+
+意思是：在 $N$ 个条目上，统计两个结论不同的频率。其中 $v_i^{AB}$ 是 A 在前时的结论，$v_i^{BA}$ 是 B 在前时的结论，两者都换算成针对同一个回答的说法。
+
+比较 Vicuna-13B 与 ChatGPT 时，GPT-4 的冲突率是46.3%；比较 Vicuna-13B 与较弱的 Alpaca-13B 时是5.0%。ChatGPT 的冲突率分别是82.5%和52.5%。GPT-4 倾向于偏爱第一个回答，ChatGPT 则偏爱第二个。[§2.2, Table 2][wang] 两个回答分数接近时冲突最常见。[Fig. 2][wang] Zheng 等人也有同样的发现：位置偏差在写作这类开放式类别上最强，在两个模型差距很大时几乎消失。[App. D.1, Tables 10–11][zheng]
+
+### 冗长偏差
+
+<strong>冗长偏差</strong>是偏爱更长的回答，即使它并没有更好。Zheng 等人设计了一种“重复列表”攻击。他们选了23个含有列表的回答，让 GPT-4 把列表换个说法、不加任何新信息，再把这份复本放在原列表前面。Claude-v1 和 GPT-3.5 有91.3%的时候偏爱加长的回答，GPT-4 是8.7%。[§3.3, Table 3][zheng]
+
+### 自我偏好
+
+评委可能偏爱自己或同类模型写的回答。Zheng 等人称之为<strong>自我增强偏差</strong>。与人相比，GPT-4 给自己的胜率约高10%，Claude-v1 约高25%。但两者也偏爱其他模型，而 GPT-3.5 并不偏爱自己。作者说，他们的数据无法确定这种偏差是否存在。[§3.3, Fig. 3(b)][zheng]
+
+G-Eval 报告了一个相关的现象。它的 GPT-4 评委总是给 GPT-3.5 写的摘要打出比人写摘要更高的分，即使人类评判者更喜欢人写的摘要。[§4, Fig. 2][geval] 作者指出，在这些配对上人与人之间本身也很少一致；他们还提醒，用这样的评委作为训练奖励，可能会强化模型自身的风格。[§4][geval] 这个顾虑对用模型反馈来训练的方法很重要，例如[宪法式 AI](/zh/wiki/constitutional-ai/)和[奖励模型](/zh/wiki/reward-modeling/)。
+
+### 给自己核对不了的东西打分
+
+评委在数学和推理上可能出错，即使直接问它时它能解出这道题。看到两个回答时，它可能被错误的那个误导。在按两种顺序评判的10道数学题上，GPT-4 用默认提示时，20次评判中有14次接受了错误答案。用思维链提示时降到6次，用它自己先生成的参考答案时降到3次。[§3.3–3.4, Table 4][zheng]
+
+### 对策及其代价
+
+<strong>交换位置。</strong>Zheng 等人把两个回答互换位置，调用评委两次。他们的保守规则是：只有同一个回答在两种顺序下都赢才算赢，否则判平局。[§3.4][zheng] Wang 等人则对两种顺序下的分数取平均，称为平衡位置校准。
+
+$$CS_R=\frac{1}{2k}\sum_{i=1}^{k}\left(S_R^{i}+S_R^{\prime\,i}\right)$$
+
+意思是：回答 $R$ 的校准分数，是它的 $2k$ 个分数的平均值。其中 $S_R^i$ 是它在第一位置的 $k$ 个分数，$S_R^{\prime\,i}$ 是它在第二位置的 $k$ 个分数。[§3.2, Eq. 2][wang]
+
+<strong>先要证据，并多次采样。</strong>Wang 等人提示评委先写评价、再给分，并采样 $k$ 次。[§3.1][wang] 他们在80个问题上以三名人类标注者的多数意见为准。每种顺序各采样三次后，GPT-4 的准确率从52.7%升到62.5%。[§4.3, Table 4][wang] 每种顺序各三次胜过单一顺序六次，说明平衡位置的作用不只是多采样。[§4.3][wang]
+
+<strong>把难的条目交给人。</strong>把评委结论变化最大的20%条目交给人，GPT-4 的准确率升到73.8%。以同一多数意见为准，单个人类标注者的平均准确率是71.7%。[§4.3, Table 4][wang] 他们估算的成本从每条调用一次的2.00美元，升到校准后的6.38美元，加人工复核后23.1美元；每名人类标注者是30美元。[Table 4][wang]
+
+<strong>用参考答案和示例。</strong>参考答案减少了上面的数学错误。少样本示例把 GPT-4 在交换顺序下的一致性从65.0%提高到77.5%。但提示变成原来的四倍贵，还可能带来新的偏差。[§3.4][zheng]
+
+<strong>用概率加权分数。</strong>评委倾向于输出整数，这会造成大量平局；而且常常是某一个值（例如3）占多数。G-Eval 改为按评委给出每个分数的概率来加权。[§2][geval]
+
+$$\text{score}=\sum_{i=1}^{n}p(s_i)\,s_i$$
+
+意思是：最终分数是各个可能分数 $s_1, \dots, s_n$ 的平均，每个分数按其概率 $p(s_i)$ 加权。模型不提供概率时，G-Eval 通过采样20次来估计。[§3.1][geval] SummEval 是一个摘要基准。在它上面，用 GPT-4 的 G-Eval 与人类判断的斯皮尔曼等级相关达到0.514，高于此前的自动评估器。[Abstract, Table 1][geval]
+
+### 什么时候不该用评委
+
+来源指出了几种情况。接近的比较不要只靠评委，因为那里的一致率和位置稳定性最差。[Fig. 2][zheng] [Fig. 2][wang] 评委与被比较的某个系统同属一个家族时要小心，因为不能排除自我偏好。[§3.3][zheng] 不经检查，不要把评委的分数用作训练它同类模型的奖励。[§4][geval] 有正确答案时，优先做精确核对。还要记住，Zheng 等人的研究关注的是有用性，基本没有涉及安全性。[§6][zheng]
+
+<h2 id="implementation">一个带旋钮的模拟评委</h2>
+
+本节用一个公式构造评委，以便把每种偏差单独打开并测量。这里没有调用任何语言模型，“人”也是模拟的。
+
+<strong>世界。</strong>四个模型 J、M1、M2 和 M3 两两随机配对，回答2000个提示。每个回答有一个真实质量，以及一个与质量无关的长度。模型 J 与评委同属一个家族。
+
+<strong>人。</strong>一个模拟的人偏爱质量加上自身噪声后更高的那个回答。两个相互独立的模拟人给出人与人之间的基线。
+
+<strong>评委。</strong>对排在第一（$f$）和第二（$s$）的回答，评委算出分差，加上一个偏向第一位置的推力，再加上噪声。分差高于+0.3说“第一个”，低于−0.3说“第二个”，介于其间判平局。
+
+$$d=(q_f+\beta\ell_f+\gamma o_f)-(q_s+\beta\ell_s+\gamma o_s)+b+\varepsilon,\qquad \bar d=\tfrac12\left(d_{AB}-d_{BA}\right)$$
+
+意思是：$q$ 是质量，$\ell$ 是标准化长度，权重为 $\beta$。$o$ 标记 J 的回答，加分为 $\gamma$。$b$ 是位置推力，$\varepsilon$ 是噪声。对两种顺序的分差取平均得到 $\bar d$，$b$ 会被完全抵消。默认值为 $b = 0.6$、$\beta = 0.4$、$\gamma = 0.3$；这套记号是我们自己的。
+
+```python
+# A simulated LLM judge with configurable biases, compared with simulated
+# human raters. No language model is called: the "judge" is a noisy scoring
+# rule with a position bias, a length bias and a bonus for its own family.
+import numpy as np
+
+rng = np.random.default_rng(1802)
+SKILL = np.array([0.3, 0.3, 0.0, -0.3])  # models J, M1, M2, M3; J shares the judge's family
+N = 2000
+
+# Each item: one prompt, two answers from two different models.
+pair = np.array([rng.choice(4, 2, replace=False) for _ in range(N)])
+q = SKILL[pair] + rng.normal(0, 1.0, (N, 2))  # true quality of answers 0 and 1
+length = rng.normal(0, 1.0, (N, 2))  # standardized answer length, unrelated to quality
+
+
+def human(qa, qb):  # True if a simulated human prefers answer a
+    return qa - qb + rng.normal(0, 0.8, np.shape(qa)) > 0
+
+
+def verdict(d, margin=0.3):
+    return np.where(d > margin, 1, np.where(d < -margin, -1, 0))
+
+
+def half(v):  # win rate of the +1 side, ties counted as half
+    return np.mean(np.where(v == 1, 1.0, np.where(v == -1, 0.0, 0.5)))
+
+
+def judge(qf, qs, lf, ls, own_f, own_s, pos=0.6, verb=0.4, self_bonus=0.3, margin=0.3):
+    """One call: answer f shown first, s second. Returns +1 (first), -1 (second) or 0 (tie)."""
+    d = (qf + verb * lf + self_bonus * own_f) - (qs + verb * ls + self_bonus * own_s)
+    d = d + pos + rng.normal(0, 0.5, np.shape(qf))
+    return verdict(d, margin), d
+
+
+own = (pair == 0).astype(float)
+h1, h2 = human(q[:, 0], q[:, 1]), human(q[:, 0], q[:, 1])
+v01, d01 = judge(q[:, 0], q[:, 1], length[:, 0], length[:, 1], own[:, 0], own[:, 1])
+v10, d10 = judge(q[:, 1], q[:, 0], length[:, 1], length[:, 0], own[:, 1], own[:, 0])
+a_first, a_second = v01, -v10  # both coded as +1 = answer 0 preferred
+
+print("1. position bias: the same %d pairs judged in both orders" % N)
+print("   consistent %.3f   prefers first slot both times %.3f   prefers second both times %.3f"
+      % (np.mean(a_first == a_second), np.mean((v01 == 1) & (v10 == 1)), np.mean((v01 == -1) & (v10 == -1))))
+print("   win rate of answer 0 (ties as half): shown first %.3f, shown second %.3f; humans %.3f"
+      % (half(a_first), half(a_second), np.mean(h1)))
+
+
+def agreement(v):
+    decided = v != 0
+    return np.mean((v[decided] == 1) == h1[decided]), decided.mean()
+
+
+rand_first = rng.uniform(0, 1, N) < 0.5
+rows = [("answer 0 always shown first", a_first),
+        ("random order, one call", np.where(rand_first, a_first, a_second)),
+        ("swap; win only if both orders agree", np.where(a_first == a_second, a_first, 0)),
+        ("swap; average the two score gaps", verdict((d01 - d10) / 2))]
+print()
+print("2. agreement with simulated human 1 on decided items (human 1 vs human 2: %.3f)" % np.mean(h1 == h2))
+for label, v in rows:
+    acc, dec = agreement(v)
+    print("   %-38s agreement %.3f   decided %.3f   calls per item %d"
+          % (label, acc, dec, 2 if "swap" in label else 1))
+gapbin = np.digitize(np.abs(q[:, 0] - q[:, 1]), [0.5, 1.0, 2.0])
+print("   by true quality gap |q0-q1|:   <0.5    0.5-1   1-2     >2")
+print("   order conflict rate          " + "  ".join("%.3f" % np.mean(a_first[gapbin == b] != a_second[gapbin == b]) for b in range(4)))
+avg = rows[3][1]
+print("   agreement (averaged swap)    " + "  ".join("%.3f" % np.mean((avg[(gapbin == b) & (avg != 0)] == 1) == h1[(gapbin == b) & (avg != 0)]) for b in range(4)))
+
+
+def swap_avg(qa, qb, la, lb, oa, ob, **kw):
+    _, d1 = judge(qa, qb, la, lb, oa, ob, **kw)
+    _, d2 = judge(qb, qa, lb, la, ob, oa, **kw)
+    return (d1 - d2) / 2  # > 0 means a preferred; the position term cancels
+
+
+# 3. Verbosity: pad 500 answers with repeated content (longer, slightly worse).
+print()
+print("3. padding attack on 500 answers (+1.5 sd length, -0.1 quality)")
+qa, la = q[:500, 0], length[:500, 0]
+zeros = np.zeros(500)
+print("   simulated humans prefer the padded copy: %.3f" % np.mean(human(qa - 0.1, qa)))
+for verb in (0.0, 0.2, 0.4, 0.8):
+    d = swap_avg(qa - 0.1, qa, la + 1.5, la, zeros, zeros, verb=verb)
+    print("   judge length weight %.1f prefers the padded copy: %.3f" % (verb, np.mean(verdict(d) == 1)))
+
+# 4. Self-preference: model J's win rate against the other three.
+print()
+print("4. win rate of model J (same family as the judge), ties counted as half")
+has_j = (pair == 0).any(axis=1)
+j_is_0 = pair[has_j, 0] == 0
+qj = np.where(j_is_0, q[has_j, 0], q[has_j, 1])
+qo = np.where(j_is_0, q[has_j, 1], q[has_j, 0])
+lj = np.where(j_is_0, length[has_j, 0], length[has_j, 1])
+lo = np.where(j_is_0, length[has_j, 1], length[has_j, 0])
+ones, nil = np.ones(len(qj)), np.zeros(len(qj))
+
+
+def win_rate(d):
+    return half(verdict(d))
+
+
+print("   simulated humans:                  %.3f   (%d comparisons)" % (np.mean(human(qj, qo)), len(qj)))
+own_judge = swap_avg(qj, qo, lj, lo, ones, nil)
+other_judges = [swap_avg(qj, qo, lj, lo, ones, nil, self_bonus=0.0) for _ in range(2)]
+print("   judge from J's family:             %.3f" % win_rate(own_judge))
+print("   judge from another family:         %.3f" % win_rate(other_judges[0]))
+print("   panel of 3 (own + 2 others), mean: %.3f" % win_rate((own_judge + other_judges[0] + other_judges[1]) / 3))
+
+# 5. Single-answer grading: integer scores versus probability-weighted scores.
+print()
+print("5. single-answer grading of 200 answers on a 1-5 scale")
+qs = rng.normal(0, 1, 200)
+k = np.arange(1, 6)
+logits = -((k[None, :] - (3 + 0.8 * qs[:, None] + rng.normal(0, 0.3, (200, 1)))) ** 2) / 0.8
+prob = np.exp(logits) / np.exp(logits).sum(axis=1, keepdims=True)
+integer = k[prob.argmax(axis=1)]
+weighted = prob @ k
+
+
+def ranks(x):
+    order = np.argsort(x, kind="stable")
+    r = np.empty(len(x))
+    r[order] = np.arange(len(x))
+    for v in np.unique(x):
+        r[x == v] = r[x == v].mean()  # average rank for ties
+    return r
+
+
+def spearman(x, y):
+    return np.corrcoef(ranks(x), ranks(y))[0, 1]
+
+
+print("   distinct scores: integer %d, weighted %d" % (len(np.unique(integer)), len(np.unique(np.round(weighted, 6)))))
+print("   share of answers with the most common integer score: %.3f" % (np.bincount(integer).max() / 200))
+print("   Spearman correlation with true quality: integer %.3f, weighted %.3f"
+      % (spearman(integer, qs), spearman(weighted, qs)))
+
+# 6. What the mitigations cost in judge calls.
+print()
+print("6. judge calls for 80 prompts")
+for m in (6, 12, 24):
+    pairs = m * (m - 1) // 2
+    print("   %2d models: single grading %5d   all pairs once %6d   all pairs, both orders %6d"
+          "   both orders x 3 samples %6d" % (m, 80 * m, 80 * pairs, 160 * pairs, 480 * pairs))
+```
+
+程序输出：
+
+```text
+1. position bias: the same 2000 pairs judged in both orders
+   consistent 0.586   prefers first slot both times 0.172   prefers second both times 0.000
+   win rate of answer 0 (ties as half): shown first 0.647, shown second 0.361; humans 0.509
+
+2. agreement with simulated human 1 on decided items (human 1 vs human 2: 0.777)
+   answer 0 always shown first            agreement 0.787   decided 0.876   calls per item 1
+   random order, one call                 agreement 0.785   decided 0.873   calls per item 1
+   swap; win only if both orders agree    agreement 0.885   decided 0.573   calls per item 2
+   swap; average the two score gaps       agreement 0.822   decided 0.844   calls per item 2
+   by true quality gap |q0-q1|:   <0.5    0.5-1   1-2     >2
+   order conflict rate          0.711  0.529  0.252  0.040
+   agreement (averaged swap)    0.545  0.751  0.955  1.000
+
+3. padding attack on 500 answers (+1.5 sd length, -0.1 quality)
+   simulated humans prefer the padded copy: 0.420
+   judge length weight 0.0 prefers the padded copy: 0.148
+   judge length weight 0.2 prefers the padded copy: 0.374
+   judge length weight 0.4 prefers the padded copy: 0.712
+   judge length weight 0.8 prefers the padded copy: 0.980
+
+4. win rate of model J (same family as the judge), ties counted as half
+   simulated humans:                  0.572   (997 comparisons)
+   judge from J's family:             0.656
+   judge from another family:         0.572
+   panel of 3 (own + 2 others), mean: 0.603
+
+5. single-answer grading of 200 answers on a 1-5 scale
+   distinct scores: integer 5, weighted 200
+   share of answers with the most common integer score: 0.470
+   Spearman correlation with true quality: integer 0.855, weighted 0.923
+
+6. judge calls for 80 prompts
+    6 models: single grading   480   all pairs once   1200   all pairs, both orders   2400   both orders x 3 samples   7200
+   12 models: single grading   960   all pairs once   5280   all pairs, both orders  10560   both orders x 3 samples  31680
+   24 models: single grading  1920   all pairs once  22080   all pairs, both orders  44160   both orders x 3 samples 132480
+```
+
+<strong>位置偏差改变的是胜率，而不是平均一致率。</strong>评委在两种顺序下给出相同结论的比例是0.586，在0.172的配对中两次都选了第一个位置。回答0排在前面时胜率为0.647，排在后面时为0.361；人给它的是0.509。一个总排在前面的系统大约会多出14个百分点。但当回答的位置随机时，与人的总体一致率几乎没变（0.787对0.785），因为这个推力帮两边的次数一样多。
+
+<strong>要求两种顺序一致，是靠弃权换来一致率。</strong>这条规则把一致率提高到0.885，但只剩0.573的条目有胜负。对两种分差取平均，则在0.822的一致率下保留了0.844的条目。两者每条都需要两次调用。
+
+<strong>在接近的配对上，一致率接近瞎猜。</strong>当两个回答的真实质量相差不到0.5时，结论有0.711的时候随顺序而变。在这些配对上，取平均后的评委与人的一致率只有0.545。差距大于2时，冲突率是0.040，一致率是1.000。这与已发表的规律在形状上吻合，在数值上并不对应。
+
+<strong>长度权重把加长变成了胜利。</strong>加长的复本更长，质量略差。模拟的人有0.420的时候偏爱它们，这纯属噪声。长度权重为0时，评委选它们的比例是0.148；权重为0.2、0.4和0.8时，分别是0.374、0.712和0.980。
+
+<strong>同家族的评委会抬高自己的家族。</strong>在997次比较中，人给 J 的胜率是0.572。J 同家族的评委给出0.656，另一家族的评委给出0.572。由同家族评委加两个其他评委组成的评委组给出0.603。评委组把抬高的幅度从约8个百分点降到约3个。
+
+<strong>概率加权消除了平局。</strong>整数打分只用到5个值，0.470的回答得到最常见的那个分数。概率加权分数各不相同，它们与真实质量的斯皮尔曼相关系数从0.855升到0.923。这里的权重是精确的；G-Eval 只能通过采样来估计。
+
+<strong>缓解办法会成倍增加调用。</strong>对80个提示和6个模型，单答案打分要480次调用，所有配对各比一次要1200次。两种顺序要2400次，两种顺序各采样3次要7200次。有24个模型时，最后这个数字是132,480。
+
+评委与人的一致率0.787接近人与人之间的0.777，只是因为我们选定的噪声水平。它对任何真实评委都说明不了什么。
+
+<h2 id="limitations">语言模型评委的不足</h2>
+
+本节列出评委、已发表证据和这个模拟的局限。
+
+<strong>一致率数字只在局部成立。</strong>85%这个数字是 GPT-4 在2023年 MT-bench 第一轮问题上、对不含平局的投票得出的。[Table 5][zheng] 换一个评委、任务、语言或模型世代，不重新与人对照检查，就不能照搬。
+
+<strong>偏差测试规模很小。</strong>冗长测试用了23个回答。[Table 3][zheng] Wang 等人的准确率基于由三位作者标注的80个问题，成本是2023年的估算。[§4.1, Table 4][wang]
+
+<strong>在这些来源中，自我偏好尚无定论。</strong>Zheng 等人无法证实它。[§3.3][zheng] G-Eval 的发现针对的是 LLM 写的与人写的摘要，而且是在人与人之间本身意见不一的配对上。[§4][geval]
+
+<strong>对策治的是症状。</strong>交换位置能消除位置效应，但消除不了冗长偏差或自我偏好。少样本示例可能带来新的偏差。[§3.4][zheng] 用思维链的评委可能重复它所评判的回答里的错误。[§3.4][zheng]
+
+<strong>一个分数掩盖了几种质量。</strong>Zheng 等人把准确性、相关性和创造性合并成一个有用性分数，也没有研究安全性。[§6][zheng] 人工评测中建议的分开标准，同样适用于评委。
+
+<strong>这个模拟只是一个公式。</strong>每种偏差都是我们选定的一个加性项。真实评委的偏差可能相互作用、随提示而变，或随评委版本而变。
+
+<h2 id="exercises">习题</h2>
+
+这些习题涵盖交换规则、手算、反例、证据判断和方法选择。
+
+1. 为什么“只有两种顺序结论一致才算赢”能提高与人的一致率，却会减少有胜负的条目？
+   <strong>答案：</strong>它把每一个随顺序而变的结论都改判为平局。这些多是接近的配对，任何评委在那里都接近瞎猜，去掉它们后剩下的是较容易的配对。在玩具例子中，一致率从0.787升到0.885，而有胜负的比例从0.876降到0.573。
+2. 一个评委给1到5分的概率分别是0.05、0.15、0.40、0.30和0.10。G-Eval 分数是多少？最可能的整数是多少？在80个提示上比较10个模型，所有配对、两种顺序，需要多少次调用？
+   <strong>答案：</strong>$0.05\times1+0.15\times2+0.40\times3+0.30\times4+0.10\times5=3.25$，而最可能的整数是3。共有 $10\times9/2=45$ 对，所以需要 $45\times80\times2=7200$ 次调用。单答案打分则需要800次。
+3. 一个团队报告评委与人的一致率为85%，并据此认为评委能给两个几乎一样好的聊天机器人排出先后。错在哪里？
+   <strong>答案：</strong>一致率是对所有配对的平均。一个回答明显更好时它很高，两个回答接近时它接近瞎猜（Zheng 等人的图2；玩具中差距小于0.5时为0.545）。位置偏差也在接近的配对上最强（Wang 等人的图2）。接近的比较需要交换顺序、大量条目和区间，或者交给人类评分者。
+4. Zheng 等人报告 GPT-4 给自己的胜率比人给的高约10%。这能证明存在自我增强偏差吗？
+   <strong>答案：</strong>不能。作者自己说他们的数据无法确定这一点。差异很小，GPT-4 也偏爱其他模型，GPT-3.5 并不偏爱自己；而且很难做对照测试，因为改写回答的风格会改变它的质量。G-Eval 偏爱 GPT-3.5 摘要是另一回事，涉及的是 LLM 写的与人写的文本。
+5. 考虑四种用途。(a) 为内部 FAQ 机器人给提示的几个版本排序。(b) 在两个医疗建议模型之间做选择。(c) 作为训练评委同家族模型的奖励。(d) 给已知结果的算术题答案打分。哪些场合你会避免只用语言模型评委？
+   <strong>答案：</strong>(b)，因为它关乎安全、需要领域专家，而主要研究把安全放在一边。(c)，因为 G-Eval 提醒了自我强化的风险，而且不能排除自我偏好。(a) 在交换顺序并抽查的前提下是合理的用法。(d) 应当精确核对答案；如果要用评委，就把参考答案给它。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节梳理模型评委的发展脉络和后续阅读方向。
+
+用模型给生成文本打分，比聊天助手出现得更早。BLEU 和 ROUGE 等重叠指标把输出与参考答案比较，之后又出现了学习得到的评估器；G-Eval 在2023年提出 GPT-4 评估器之前回顾了这条脉络。[§1, §5][geval] 已出版的[语言生成评测](/zh/wiki/language-evaluation/)一文讲了这些重叠指标。
+
+聊天助手让开放式比较成为主要需求。Zheng 等人2023年的论文为 LLM-as-a-judge 命名并做了研究，发布了 MT-bench 和专家投票。论文还提出了交换位置和参考答案引导的评判方式。[§1, §3][zheng] 同年，Wang 等人量化了位置偏差，并提出可加入人工复核的校准方法。[§3][wang] 2024年的 Chatbot Arena 论文在众包和专家投票之外也使用了 GPT-4 评委。[§6][arena]
+
+后续阅读：`human-evaluation` 讲怎样设计评委所模仿的人工判断。[标注者一致性](/zh/wiki/inter-annotator-agreement/)讲怎样衡量一致程度。[生成模型评测](/zh/wiki/generative-evaluation/)、[RAG 评测](/zh/wiki/rag-evaluation/)和[智能体评测](/zh/wiki/agent-evaluation/)展示了评委的使用场合。[奖励模型](/zh/wiki/reward-modeling/)和[人类反馈强化学习](/zh/wiki/rlhf/)解释了判断变成训练信号时会发生什么。后续文章将介绍 `benchmark-contamination`、`effect-sizes` 和 `evaluation-reporting`。
+
+[zheng]: https://arxiv.org/pdf/2306.05685v4
+[geval]: https://arxiv.org/pdf/2303.16634v3
+[wang]: https://arxiv.org/pdf/2305.17926v2
+[arena]: https://arxiv.org/pdf/2403.04132v1
