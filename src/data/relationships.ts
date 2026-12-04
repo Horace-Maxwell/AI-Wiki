@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "creative-tools": ["diffusion-models", "text-to-image", "generative-models"],
+  "theorem-proving-applications": ["automated-theorem-proving", "propositional-logic", "heuristic-search"],
   "scientific-discovery": ["active-learning", "bayesian-optimization"],
   "software-testing-ai": ["ml-testing", "hill-climbing"],
   "code-generation": ["decoder-only-models", "sampling-temperature", "program-synthesis"],
@@ -990,6 +992,26 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["creative-tools", "controlnet"],
+  ["creative-tools", "classifier-free-guidance"],
+  ["creative-tools", "generative-memorization"],
+  ["creative-tools", "generative-evaluation"],
+  ["creative-tools", "human-evaluation"],
+  ["creative-tools", "ai-art-history"],
+  ["creative-tools", "music-generation"],
+  ["creative-tools", "image-editing-models"],
+  ["creative-tools", "data-deduplication"],
+  ["creative-tools", "latent-diffusion"],
+  ["theorem-proving-applications", "next-token-prediction"],
+  ["theorem-proving-applications", "verifiable-rewards"],
+  ["theorem-proving-applications", "reasoning-evaluation"],
+  ["theorem-proving-applications", "benchmark-contamination"],
+  ["theorem-proving-applications", "mcts"],
+  ["theorem-proving-applications", "beam-search"],
+  ["theorem-proving-applications", "process-supervision"],
+  ["theorem-proving-applications", "code-generation"],
+  ["theorem-proving-applications", "synthetic-data-generation"],
+  ["theorem-proving-applications", "saliency-maps"],
   ["scientific-discovery", "gaussian-processes"],
   ["scientific-discovery", "lasso"],
   ["scientific-discovery", "interpretable-models"],
