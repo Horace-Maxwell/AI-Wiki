@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "inverse-probability-weighting": ["propensity-scores", "backdoor-adjustment", "confounding", "importance-sampling"],
+  "propensity-scores": ["confounding", "backdoor-adjustment", "logistic-regression", "causal-inference"],
   "randomized-experiments": ["potential-outcomes", "hypothesis-testing", "permutation-tests"],
   "potential-outcomes": ["causal-inference", "expectation-variance", "conditional-probability"],
   "counterfactuals": ["structural-causal-models", "causal-inference", "backdoor-adjustment"],
@@ -864,6 +866,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["inverse-probability-weighting", "doubly-robust-estimation"],
+  ["inverse-probability-weighting", "potential-outcomes"],
+  ["inverse-probability-weighting", "sampling-bias"],
+  ["inverse-probability-weighting", "importance-sampling"],
+  ["inverse-probability-weighting", "logistic-regression"],
+  ["propensity-scores", "inverse-probability-weighting"],
+  ["propensity-scores", "potential-outcomes"],
+  ["propensity-scores", "doubly-robust-estimation"],
+  ["propensity-scores", "randomized-experiments"],
+  ["propensity-scores", "logistic-regression"],
   ["randomized-experiments", "confidence-intervals"],
   ["randomized-experiments", "multi-armed-bandits"],
   ["randomized-experiments", "instrumental-variables"],
