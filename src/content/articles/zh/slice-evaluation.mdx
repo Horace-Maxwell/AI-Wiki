@@ -1,0 +1,258 @@
+---
+{"topic": "slice-evaluation", "locale": "zh", "title": "切片评测：在漂亮的平均分背后找出模型失败的地方", "description": "切片评测把测试数据分成若干子集分别衡量模型，因为很高的总体分数可能掩盖某个模型失败的子群。本文讲隐藏分层、最差组准确率、人工与自动寻找切片（Slice Finder、Domino）、为什么检验大量切片会产生假警报以及 Bonferroni 和 Holm 校正如何帮忙、为什么小切片噪声大，以及怎样按切片报告结果并设置发布关卡。", "kind": "concept", "level": "intermediate", "sources": ["oakden-rayner-hidden-stratification-2020-scoped-018", "sagawa-group-shifts-2020", "chung-slice-finder-2019-scoped-018", "eyuboglu-domino-2022-scoped-018", "breck-ml-test-score-2017-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author). Ran example.py with the pinned numpy 1.26.4 interpreter and OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 set in the environment; stdout is byte-identical to example.stdout.txt, the python block in both languages is byte-identical to example.py, the printed text block matches stdout, and every decimal quoted in the implementation section appears in the output. Reviewed the code: group and worst-group accuracy, the one-sided pooled two-proportion z test and its p-value, Bonferroni and the Holm step-down loop, slice enumeration and the interval half-widths. Re-derived all display equations and exercise answers (weighted average 0.918, 841 times 0.05 about 42, threshold 5.7e-5, 865 rows, 1 - 0.95^8 = 0.34). Downloaded and read in full text with pdftotext: the Oakden-Rayner et al. CHIL 2020 author copy (sections 1 to 6 and Tables 2 to 4), Sagawa et al. ICLR 2020 sections 2 to 3.1, Chung et al. arXiv v3 sections 1, 2.1 to 2.3, 3.2 and Table 1, Eyuboglu et al. Domino arXiv v3 abstract, sections 1 and 5 and the ethics statement, and Breck et al. Model 6, Model 7 and Monitor 7; checked the arXiv listing of 1909.12475 for its date and venue. Confirmed that the shared rows sagawa-group-shifts-2020 and breck-ml-test-score-2017-scoped-017 are byte-identical to src/data/sources.ts. Did not read the Slice Finder conference papers, Domino appendices or Sagawa beyond section 3.1. Ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases (all passed), checked aliases against src/data/aliases.json and the other batch-018 drafts, confirmed prerequisites and related IDs exist in the catalogue, links point only to published articles, h2 anchors, display equations and source sets match across languages, and did the D012 readability pass in both languages. The Gemini style-edit log (gemini-edits-018.json) is empty, so no Gemini style edits were applied before this check and none needed reverting. Research and writing were done by a separate subagent (facts.md, then the MDX drafts). This is an AI check, not a human or expert review.", "reviewRecord": "slice-evaluation"}
+---
+<h2 id="intuition">好的平均分可能藏着糟糕的角落</h2>
+
+切片评测是把测试数据分成若干子集分别衡量模型，这些子集叫切片，例如某个国家、某种设备或某类病例。它之所以重要，是因为总体分数只是平均值。平均值可能非常好看，而某一组却败得很惨。例如，一个胸片模型总体得分很高，在危险的、尚未治疗的病例上却差得多。
+
+设想一家平均4.5星的餐厅。大多数客人点意面，而且很喜欢。少数点鱼的客人常常失望，但他们人数太少，拉不动平均分。只有按菜品拆开的评价才能暴露问题。
+
+机器学习里的例子是同样的模式。Oakden-Rayner 等人称之为隐藏分层：测试数据里有没人标注过的子集，模型可能在上面失败而无人察觉。[Oakden-Rayner et al.][oakden] 在两个图像数据集上，Sagawa 等人报告的模型平均准确率超过94%，最差组却只有41%到60%。[Sagawa et al.][sagawa]
+
+本文讲怎样衡量切片、怎样找到切片，以及检验大量切片时怎样不自欺。拆分数据会带来两个新问题：小切片给出的数字噪声大，检验太多会产生假警报。[Chung et al.][slicefinder]
+
+<h2 id="theory">切片、最差组与诚实的搜索</h2>
+
+本节先定义切片指标，再讲怎样找切片、搜索大量切片的统计问题以及怎样报告。
+
+### 隐藏分层
+
+模型通常在粗粒度的标签上训练和测试。像“肺癌”这样的标签，可能涵盖外观和临床上都不相同的几类肿瘤。Oakden-Rayner 等人把由此产生、未被识别的子集称为隐藏分层。这些子集没有标注时，留出测试集上的灵敏度或 ROC-AUC 可能被较大的子集主导，给人虚假的安心。[Oakden-Rayner §1][oakden]
+
+他们的例子很具体。一个髋部骨折模型的 AUC 为0.994，总体灵敏度为0.981。在细微骨折（38例）上它只有0.900，在股骨颈骨折（81例）上为0.911，两者都显著更低。[Oakden-Rayner Table 2][oakden]
+
+在一个公开胸片数据集上，一个气胸模型的总体 AUC 为0.87。有胸腔引流管的图像上 AUC 为0.94，没有的图像上为0.77。胸腔引流管是常规治疗手段，测试集中80%的气胸病例都有。所以模型恰恰在未经治疗、也就是危险的病例上表现最差。[Oakden-Rayner §4.2][oakden]
+
+作者发现，隐藏分层出现在患病率低、标签质量差、特征细微或带有误导性相关特征的子集上。在 CIFAR-100 上，超类中最差的子类比超类整体低了30多个准确率点。[Oakden-Rayner abstract, §4.1][oakden]
+
+### 分组准确率与最差组准确率
+
+基本工具很简单：除了总体指标，再在每个组上算一遍。这里组 $g$ 占 $n$ 行测试数据中的 $n_g$ 行。
+
+$$\mathrm{acc}_g=\frac{1}{n_g}\sum_{i\in g}\mathbf 1[\hat y_i=y_i],\qquad \mathrm{acc}=\sum_g\frac{n_g}{n}\,\mathrm{acc}_g,\qquad \mathrm{WGA}=\min_g\mathrm{acc}_g$$
+
+用文字说：组准确率是组内预测正确（$\hat y_i=y_i$）所占的比例。总体准确率是各组准确率按组大小加权的平均。最差组准确率（WGA）是最低的那个组准确率。一个只占3%行数的组，对总体数字的影响只有它自身失败程度的3%。
+
+Sagawa 等人用标签与虚假属性的每一种组合来构造组。虚假属性是在训练数据中与标签相伴、却不是其原因的特征。在他们的 Waterbirds 数据里，标签是鸟的种类，属性是背景。水鸟通常出现在水面背景上；最小的训练组是陆地背景上的水鸟，只有56张图。[Sagawa §2.1][sagawa]
+
+这样训练的标准模型，平均测试准确率在 Waterbirds 上为97.3%，在 CelebA 上为94.8%，在 MultiNLI 上为82.5%。它们的最差组准确率却是60.0%、41.1%和65.7%。这些模型在每个训练组上都接近满分，所以差距来自各组泛化程度的不同。[Sagawa §3.1][sagawa] 怎样针对最差组训练见[泛化](/zh/wiki/generalization/)一文，这里只讲怎样衡量。
+
+### 切片从哪里来
+
+最容易得到的是预先定义的切片：国家、年龄段、设备之类的元数据列。Breck 等人举例说明了这为什么重要。全局准确率可能上升1%，而某个国家的准确率却下降50%。[Breck Model 6][breck]
+
+对于没人预先定义的切片，Oakden-Rayner 等人描述了三种找法。模式补全是在测试数据上标注一套更完整的子类，但它只能找到作者想到的东西。错误审查是让人检查模型的错误、寻找规律，但取决于这个人注意到什么。算法化测量（如聚类）自动搜索，但仍需要人工复核。[Oakden-Rayner §3][oakden]
+
+Slice Finder 在表格数据上把搜索自动化。一个切片是若干条件的合取，例如“国家 = DE 且性别 = 男”；条件越少越容易理解。每个候选切片都和它的补集（其余数据）比较：既做逐样本损失的显著性检验，也要求效应量超过阈值。[Chung §2.1, §2.3][slicefinder] 在人口普查数据上，总体对数损失为0.35，而在约400个博士学历的行上为0.56。[Chung Table 1][slicefinder]
+
+对于图像、音频或信号，可能根本没有可供切分的元数据。Domino 用跨模态模型给输入做嵌入，这种模型被训练成把输入和文本放进同一个空间。它再在嵌入、标签和预测上拟合一个混合模型，让每个组既内容连贯，又集中了错误。它还能用文字描述每个切片。[Eyuboglu §5][domino] 在1,235个生成的测试设定上，它找回了36%的预埋切片，比早先方法高12个百分点。它还在35%的设定中准确说出了切片的名字。[Eyuboglu abstract][domino]
+
+发现工具也会漏掉切片。Domino 的作者提醒，这类工具可能带来虚假的安全感。在准确标注、具有代表性的测试集上做常规评测仍然必不可少。[Eyuboglu §9][domino]
+
+### 搜索大量切片会找到假警报
+
+每个切片都是一次假设检验。如果每次检验有5%的误报率，检验大量切片就一定会碰巧标出一些。Chung 等人指出，8次独立的0.05水平检验，至少出现一次误报的概率已达34%；而切片搜索要跑成百上千次。[Chung §1][slicefinder]
+
+他们还提醒，单纯搜索表现最差的切片会误导人，因为小切片上的指标噪声大。没有防护措施时，搜索会返回小到无关紧要的切片，或者假发现。[Chung §1][slicefinder]
+
+为了比较一个切片和它的补集，我们的代码对错误率做单侧两比例检验。这里 $\hat e_S$ 和 $\hat e_{S'}$ 是切片和补集的错误率，$n_S$ 和 $n_{S'}$ 是它们的大小，$\bar e$ 是合并后的错误率。
+
+$$z=\frac{\hat e_S-\hat e_{S'}}{\sqrt{\bar e(1-\bar e)\big(\frac{1}{n_S}+\frac{1}{n_{S'}}\big)}}$$
+
+用文字说：$z$ 是错误率之差除以“切片与其余数据没有差别”时的标准误。$z$ 越大，p 值越小。这个检验是我们为玩具例子做的选择；Slice Finder 用的是逐样本损失上的 Welch t 检验。[Chung §2.3][slicefinder]
+
+有两种经典校正，控制全部 $m$ 次检验中出现任何误报的概率。把 p 值从小到大排成 $p_{(1)}\le\dots\le p_{(m)}$：
+
+$$p_j\le\frac{\alpha}{m}\quad(\text{Bonferroni}),\qquad p_{(j)}\le\frac{\alpha}{m-j+1}\quad(\text{Holm})$$
+
+用文字说：Bonferroni 只拒绝低于 $\alpha$ 除以检验次数的 p 值。Holm 沿排序后的列表往上走，每一步阈值放宽一点，遇到第一个不通过的就停下。它拒绝的永远不少于 Bonferroni。两者的详细讲解见[多重比较](/zh/wiki/multiple-testing/)。
+
+Slice Finder 用的是第三种办法：α 投资（alpha-investing）。它控制的是边际假发现率，即误报个数的期望除以被标出切片个数的期望。它还允许检验一个接一个地进行，事先不必知道总数。Bonferroni 和 Benjamini–Hochberg 需要事先知道总数，或者在总数变大时变得非常严格。[Chung §3.2][slicefinder]
+
+### 小切片给出的数字噪声大
+
+在很少的行上测得的准确率不可靠。用正态近似，$n$ 行上准确率 $p$ 的95%区间半宽为
+
+$$h\approx1.96\sqrt{\frac{p(1-p)}{n}}$$
+
+用文字说：不确定性随切片大小的平方根缩小，行数变为四倍，区间缩短一半。在一个只有25行的切片上，一个真实准确率90%的模型可能显示出80%。小样本上更好的区间见[置信区间](/zh/wiki/confidence-intervals/)和[Bootstrap 重采样](/zh/wiki/bootstrap/)，规划切片大小见[统计功效](/zh/wiki/statistical-power/)。
+
+### 按切片设关卡与报告
+
+Breck 等人建议把切片放进发布测试。绝对阈值抓大的失败，例如“切片 x 上的错误率必须低于5%”。增量阈值抓退步，例如“切片 x 上的错误率相对上一版模型的上升不得超过1%”。[Breck Model 6][breck] 他们还建议在生产中按切片检查预测偏差，即平均预测与实际比例之差。[Breck Monitor 7][breck] [机器学习测试](/zh/wiki/ml-testing/)一文把这些检查放进测试套件。
+
+Oakden-Rayner 等人在医学领域走得更远。他们主张，在仔细检验隐藏分层之前，不应批准模型投入使用。[Oakden-Rayner §6][oakden] 报告规范是后续文章 `model-cards` 和 `evaluation-reporting` 的主题。
+
+<h2 id="implementation">一个藏着失败组的模型</h2>
+
+下面的脚本构造一个合成测试集，按组衡量，搜索大量切片，并展示小切片的噪声有多大。所有数据都是虚构的，“模型”是一条固定的打分规则，不是训练出来的网络。
+
+<strong>数据。</strong>20,000行数据中，每行有标签 $y$ 和属性 $a$，$a$ 有95%的时候与标签一致。模型的分数混合了带噪声的真实信号和 $a$，所以它依赖这条捷径。<strong>搜索。</strong>我们加入20个随机的是/否元数据列，按构造与错误无关。再加入一个名为 site 的真实列，它标出了大部分 $a$ 与 $y$ 不一致的行。我们检验每个单列切片和每一对列组成的切片。<strong>噪声检验。</strong>我们计算几种切片大小下的区间宽度，并从一个处处90%准确的模型中抽出200个25行的切片。
+
+```python
+import math
+import numpy as np
+
+rng = np.random.default_rng(1859)
+n = 20000
+
+y = rng.integers(0, 2, n)
+a = np.where(rng.random(n) < 0.95, y, 1 - y)
+signal = y + rng.normal(0, 0.9, n)
+score = 0.5 * signal + 1.0 * (a - 0.5)
+pred = (score > 0.25).astype(int)
+correct = pred == y
+
+print("1) One model, one test set")
+print(f"  overall accuracy {correct.mean():.3f} on {n} rows")
+worst = None
+for yy in (0, 1):
+    for aa in (0, 1):
+        g = (y == yy) & (a == aa)
+        acc = correct[g].mean()
+        print(f"  group y={yy} a={aa}: {g.sum():5d} rows ({g.mean():.3f} of data), accuracy {acc:.3f}")
+        if worst is None or acc < worst[0]:
+            worst = (acc, yy, aa)
+print(f"  worst-group accuracy {worst[0]:.3f} (y={worst[1]}, a={worst[2]})")
+minority = a != y
+print(f"  rows where a disagrees with y: {minority.mean():.3f} of data, accuracy {correct[minority].mean():.3f}")
+
+
+def one_sided_p(err, mask):
+    k1, n1 = err[mask].sum(), mask.sum()
+    k2, n2 = err[~mask].sum(), (~mask).sum()
+    pooled = (k1 + k2) / (n1 + n2)
+    se = math.sqrt(pooled * (1 - pooled) * (1 / n1 + 1 / n2))
+    z = (k1 / n1 - k2 / n2) / se
+    return 0.5 * math.erfc(z / math.sqrt(2))
+
+
+print("\n2) Searching many slices of metadata")
+n_meta = 20
+meta = rng.integers(0, 2, (n, n_meta)).astype(bool)
+site = np.where(rng.random(n) < 0.7, minority, rng.random(n) < 0.05)
+columns = [("site", site)] + [(f"m{j:02d}", meta[:, j]) for j in range(n_meta)]
+slices = []
+for name, col in columns:
+    for val in (True, False):
+        slices.append(((f"{name}={int(val)}",), col == val))
+for i in range(len(columns)):
+    for j in range(i + 1, len(columns)):
+        for vi in (True, False):
+            for vj in (True, False):
+                mask = (columns[i][1] == vi) & (columns[j][1] == vj)
+                label = (f"{columns[i][0]}={int(vi)}", f"{columns[j][0]}={int(vj)}")
+                slices.append((label, mask))
+err = ~correct
+pvals = np.array([one_sided_p(err, mask) for _, mask in slices])
+real = np.array([any(part.startswith("site=1") for part in label) for label, _ in slices])
+m = len(slices)
+print(f"  slices tested: {m} ({real.sum()} contain site=1, {m - real.sum()} do not)")
+
+
+def report(name, reject):
+    print(f"  {name:18s} flagged {reject.sum():4d}: with site=1 {np.sum(reject & real):3d}, without {np.sum(reject & ~real):3d}")
+
+
+report("p < 0.05", pvals < 0.05)
+report("Bonferroni", pvals < 0.05 / m)
+order = np.argsort(pvals, kind="stable")
+holm = np.zeros(m, dtype=bool)
+for rank, idx in enumerate(order):
+    if pvals[idx] <= 0.05 / (m - rank):
+        holm[idx] = True
+    else:
+        break
+report("Holm", holm)
+best_false = order[~real[order]][0]
+print(f"  smallest p among slices without site=1: {pvals[best_false]:.4f} for {' & '.join(slices[best_false][0])}")
+
+print("\n3) Small slices are noisy")
+for size in (25, 100, 400, 1600, 6400):
+    half = 1.96 * math.sqrt(0.9 * 0.1 / size)
+    print(f"  slice of {size:5d} rows at true accuracy 0.90: 95% interval about +/- {half:.3f}")
+fair = rng.random((200, 25)) < 0.9
+accs = fair.mean(axis=1)
+print(f"  200 random slices of 25 rows, every row 90% likely correct:")
+print(f"  observed accuracy min {accs.min():.2f}, max {accs.max():.2f}, share below 0.80: {np.mean(accs < 0.8):.3f}")
+```
+
+程序输出：
+
+```text
+1) One model, one test set
+  overall accuracy 0.918 on 20000 rows
+  group y=0 a=0:  9452 rows (0.473 of data), accuracy 0.952
+  group y=0 a=1:   518 rows (0.026 of data), accuracy 0.272
+  group y=1 a=0:   526 rows (0.026 of data), accuracy 0.304
+  group y=1 a=1:  9504 rows (0.475 of data), accuracy 0.954
+  worst-group accuracy 0.272 (y=0, a=1)
+  rows where a disagrees with y: 0.052 of data, accuracy 0.288
+
+2) Searching many slices of metadata
+  slices tested: 882 (41 contain site=1, 841 do not)
+  p < 0.05           flagged   86: with site=1  41, without  45
+  Bonferroni         flagged   41: with site=1  41, without   0
+  Holm               flagged   41: with site=1  41, without   0
+  smallest p among slices without site=1: 0.0016 for m00=0 & m14=0
+
+3) Small slices are noisy
+  slice of    25 rows at true accuracy 0.90: 95% interval about +/- 0.118
+  slice of   100 rows at true accuracy 0.90: 95% interval about +/- 0.059
+  slice of   400 rows at true accuracy 0.90: 95% interval about +/- 0.029
+  slice of  1600 rows at true accuracy 0.90: 95% interval about +/- 0.015
+  slice of  6400 rows at true accuracy 0.90: 95% interval about +/- 0.007
+  200 random slices of 25 rows, every row 90% likely correct:
+  observed accuracy min 0.68, max 1.00, share below 0.80: 0.040
+```
+
+<strong>平均值掩盖了两个失败组。</strong>总体准确率为0.918。$a$ 与 $y$ 一致的两个大组得分0.952和0.954。不一致的两个小组各占数据的2.6%，得分0.272和0.304。最差组准确率为0.272。模型学会了这条捷径，正如 Sagawa 等人研究中的模型那样。
+
+<strong>不加校正的搜索标出了许多假切片。</strong>882个切片中，有41个包含 site=1，确实错误更多。在 $p<0.05$ 下，这41个全部被标出，但只由随机列构成的45个切片也被标出了。这接近碰巧预期的 $841\times0.05\approx42$ 个。
+
+<strong>这里的校正去掉了假警报。</strong>Bonferroni 和 Holm 都保留了41个真实切片，去掉了全部45个假切片。随机切片中最小的 p 值为0.0016，远高于 Bonferroni 阈值 $0.05/882\approx0.000057$。这次运行中 Holm 与 Bonferroni 结果相同；Holm 可能标出更多，但绝不会更少。
+
+<strong>小切片在两个方向上都会误导。</strong>在90%的准确率下，25行时95%区间约为±0.118，6,400行时约为±0.007。从一个处处90%准确的模型中抽出200个25行的随机切片，观测准确率从0.68到1.00不等。其中4%低于0.80。在许多小切片中挑最差的，总能找到看起来很糟的那个。
+
+<h2 id="limitations">切片评测无法保证的事</h2>
+
+本节列出切片评测的主要局限。
+
+你只能衡量自己能定义或找到的切片。模式补全受限于作者的知识，错误审查受限于审查者的眼力，聚类受限于重要子集能否在特征空间中分开。[Oakden-Rayner §3][oakden] 在你选定的组上最差组准确率很高，对你没选的组什么也说明不了。Oakden-Rayner 等人还指出，有些分层在输入中可能根本看不出来，所以检验是必要的，但并不充分。[Oakden-Rayner §5][oakden]
+
+自动发现还远不完整。Domino 的最好结果在其基准中只找回约三分之一的预埋切片。[Eyuboglu abstract][domino] Oakden-Rayner 等人试过的简单 k 均值聚类，在一个医学数据集 MURA 上没能把隐藏子集分开。[Oakden-Rayner §4.3][oakden]
+
+校正是用漏报换误报。切片越多，Bonferroni 和 Holm 越严格，一个真实但很小的切片可能不被标出。通过搜索找到的切片只是一个假设，最好在新数据上确认。8次检验对应34%这个数字假设检验相互独立；重叠的切片并不独立。不过误报个数的期望仍然等于无效应检验的个数乘以 $\alpha$。
+
+切片也不是公平性的定义。保护哪些组、多大的差距可以接受，是 `fairness-definitions` 和 `fairness-tradeoffs` 要讨论的另一个问题。我们的玩具例子用的是固定规则、刻意构造成捷径的属性和刻意构造成有信息量的 site 列；真实数据要乱得多。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及概念理解、两道手算题、一个边界情形和一个设计任务。
+
+1. 为什么有一个组只有0.272，总体准确率却是0.918？
+   <strong>答案：</strong>总体准确率是各组准确率的加权平均。两个失败组各只占2.6%的行，对平均值的拉低很有限。验算：$0.473\times0.952+0.026\times0.272+0.026\times0.304+0.475\times0.954\approx0.918$。
+2. 你检验841个其实没有效应的切片，每个都在 $\alpha=0.05$ 下检验。预期有多少误报？对全部882个切片，Bonferroni 阈值是多少？
+   <strong>答案：</strong>约 $841\times0.05\approx42$ 个；这不需要独立性，因为期望个数可以直接相加。玩具例子找到了45个。Bonferroni 阈值是 $0.05/882\approx5.7\times10^{-5}$，无效应切片中最小的 p 值0.0016远高于它。
+3. 在准确率0.90时，要让95%半宽达到±0.02，一个切片需要多少行？
+   <strong>答案：</strong>解 $1.96\sqrt{0.09/n}\le0.02$，得 $n\ge1.96^2\times0.09/0.02^2\approx864.4$，所以需要865行。
+4. 一个团队报告了四个预定义组上的最差组准确率，并宣布模型安全。可能出什么问题？
+   <strong>答案：</strong>没人定义过的组没有被检查，一个组内部也可能藏着子组。组很小时，几个带噪声估计中的最小值会系统性偏低。玩具例子里真实准确率为0.90，200个25行切片中最差的却显示为0.68。应报告每组的大小和区间，事先固定切片，并加上错误审查或发现工具，同时记住这些工具也会漏掉切片。
+5. 为一次模型发布设计一套切片检查。
+   <strong>答案：</strong>在看到结果之前选定重要切片，例如按国家、设备和标签子类划分。按 Breck 等人的建议，给每个切片设一个绝对阈值和一个增量阈值。规定切片的最小规模，或者依据区间来判断。按切片个数做校正：固定清单用 Holm，开放式搜索用 α 投资之类的假发现率方法。把搜索中发现的任何切片都当作假设，在新数据上确认。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯切片评测的来源，并给出下一步读什么。
+
+Oakden-Rayner 等人指出，类似问题在其他领域早已为人所知，例如流行病学中的“谱效应”。一些医学影像研究也已经报告过子集分析。[Oakden-Rayner §2][oakden] 在机器学习工程中，Breck 等人2017年提出了 ML Test Score。它把“模型质量在所有重要数据切片上都足够好”列为一项生产就绪测试。[Breck Model 6][breck] Chung 等人的 Slice Finder 把寻找可解释问题切片的过程自动化，并控制了假发现。本文读的是他们2019年1月的 arXiv 扩展版论文，它建立在更早的会议论文之上。[Chung][slicefinder]
+
+Oakden-Rayner 等人用医学影像的例子描述了隐藏分层。他们先在2019年发表了一篇简短的研讨会摘要，随后发表了 ACM CHIL 2020 论文，本文读的是后者。[Oakden-Rayner][oakden] Sagawa 等人在 ICLR 2020 的论文中，同时报告了平均准确率和最差组准确率。他们用的三个基准都围绕虚假相关构建。[Sagawa][sagawa] Eyuboglu 等人的 Domino（ICLR 2022）为图像、医学影像和信号上的切片发现建立了基准。[Eyuboglu][domino]
+
+下一步：[模型评估](/zh/wiki/model-evaluation/)给出完整的评测流程，[混淆矩阵](/zh/wiki/confusion-matrix/)和[校准指标](/zh/wiki/calibration-metrics/)提供准确率之外的切片指标。[多重比较](/zh/wiki/multiple-testing/)、[假设检验](/zh/wiki/hypothesis-testing/)、[p 值](/zh/wiki/p-values/)和[统计功效](/zh/wiki/statistical-power/)讲统计部分。[泛化](/zh/wiki/generalization/)解释分组偏移和最差组风险，[数据集文档](/zh/wiki/dataset-documentation/)记录子群构成。[机器学习测试](/zh/wiki/ml-testing/)和[模型监控](/zh/wiki/ml-monitoring/)在发布前后应用切片。后续文章将介绍 `out-of-distribution`、`stress-testing`、`model-cards` 和 `evaluation-reporting`。
+
+[oakden]: https://cs.adelaide.edu.au/~carneiro/publications/chil2020-final207.pdf
+[sagawa]: https://arxiv.org/pdf/1911.08731
+[slicefinder]: https://arxiv.org/pdf/1807.06068v3
+[domino]: https://arxiv.org/pdf/2203.14960v3
+[breck]: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf

@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "slice-evaluation": ["model-evaluation", "confusion-matrix", "multiple-testing"],
+  "ranking-metrics": ["retrieval-metrics", "recommendation-systems", "covariance-correlation"],
   "llm-as-judge": ["human-evaluation", "language-evaluation", "inter-annotator-agreement"],
   "human-evaluation": ["inter-annotator-agreement", "confidence-intervals", "model-evaluation"],
   "calibration-metrics": ["uncertainty-calibration", "cross-entropy", "model-evaluation"],
@@ -950,6 +952,19 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["slice-evaluation", "generalization"],
+  ["slice-evaluation", "confidence-intervals"],
+  ["slice-evaluation", "dataset-documentation"],
+  ["slice-evaluation", "ml-monitoring"],
+  ["slice-evaluation", "statistical-power"],
+  ["slice-evaluation", "out-of-distribution"],
+  ["ranking-metrics", "ranking-objectives"],
+  ["ranking-metrics", "recommendation-diversity"],
+  ["ranking-metrics", "roc-auc"],
+  ["ranking-metrics", "off-policy-evaluation"],
+  ["ranking-metrics", "randomized-experiments"],
+  ["ranking-metrics", "embodied-evaluation"],
+  ["ranking-metrics", "benchmark-design"],
   ["llm-as-judge", "chain-of-thought"],
   ["llm-as-judge", "prompt-engineering"],
   ["llm-as-judge", "generative-evaluation"],
