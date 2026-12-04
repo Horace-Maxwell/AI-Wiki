@@ -1,0 +1,330 @@
+---
+{"topic": "all-reduce", "locale": "zh", "title": "全归约：在工作节点之间求和，让每个节点都拿到结果", "description": "全归约（all-reduce）把每个工作节点的一个数组合并起来（通常是求和），并让每个节点得到相同的结果。本文介绍α–β代价模型，朴素、二项树、递归减半与倍增和环形四类算法，2(N-1)/N 的带宽下界，两级变体，以及 Horovod 和 NCCL 如何用它平均梯度。", "kind": "engineering", "level": "intermediate", "sources": ["thakur-mpich-collectives-2005-scoped-017", "patarasuk-yuan-bandwidth-optimal-2009-scoped-017", "sergeev-horovod-2018-scoped-017", "nccl-2-27-7-docs-scoped-017", "nccl-tests-performance-md-scoped-017", "goyal-large-minibatch-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">人人相加，人人拿到总数</h2>
+
+全归约（all-reduce）是多个工作节点（例如多块 GPU）一起完成的集合操作。每个节点开始时都有一个等长的数组。结束时，每个节点都持有所有数组逐元素相加的结果。用多块 GPU 训练同一个模型时，就靠它把各块 GPU 的梯度加起来。[AllReduce][nccl]
+
+想象八家分店，每家都有一份当天各商品的销售清单。每家分店都想要全公司的汇总清单。一种办法是把清单全部寄到总部，再把总数寄回来。更聪明的办法是把部分和在分店之间传递，这样没有哪一处要包揽全部工作。
+
+机器学习需要的正是这种操作。在[数据并行](/zh/wiki/data-parallelism/)中，每个节点在自己那份批量上计算梯度。全归约把这些梯度加起来，于是模型的每个副本都迈出同样的一步。[第4.1节][goyal]
+
+操作本身是固定的，但实现方法有很多。它们的区别在于发送多少条消息、每条消息多大。本文介绍主要算法、一种给它们估价的简单办法，以及为什么没有哪一种算法处处最好。
+
+<h2 id="theory">算法及其代价</h2>
+
+本节先定义这个操作，再引入一个代价模型，然后逐一讲解五种算法。最后介绍最好的算法所能达到的带宽极限。
+
+### 操作的定义
+
+把工作节点称为秩（rank）$0$ 到 $N-1$。在求和全归约中，秩 $k$ 提供数组 $x_k$，并收到 $x_0+x_1+\dots+x_{N-1}$。最小值、最大值等其他运算也按同样方式进行。每个秩必须收到完全相同的结果。[AllReduce][nccl]
+
+两个更简单的集合操作有助于理解它。**归约<strong>（reduce）把各数组加到一个秩上，这个秩叫根进程。</strong>广播**（broadcast）把根进程的数组复制给所有秩。先归约再广播，就是一次全归约。[Collective Operations][nccl]
+
+另外两个集合操作把工作拆开。**归约散射<strong>（reduce-scatter）对数组求和，但每个秩只留下结果中的一块。</strong>全收集**（all-gather）从每个秩收集一块，再把完整数组发给所有秩。先归约散射再全收集，同样是一次全归约。[Collective Operations][nccl]
+
+所有秩必须以相同的元素个数和数据类型调用同一个集合操作。否则 NCCL 的行为未定义：作业可能卡死、崩溃或损坏数据。[Collective Operations][nccl]
+
+### 给一条消息定价
+
+Thakur、Rabenseifner 和 Gropp 使用一个简单模型。在两个节点之间发送 $n$ 字节，耗时 $\alpha+n\beta$。其中 $\alpha$ 是每条消息固定的启动开销，即延迟。$\beta$ 是每字节的传输时间，即带宽 $B$ 的倒数。[第3节][thakur]
+
+模型假设每个节点能同时发送一条消息、接收一条消息。它还假设任意两个节点之间的距离都相同。第三种开销是每字节 $\gamma$，表示本地加法的时间；本文大多忽略它。[第3节][thakur]
+
+于是每种算法都有一个延迟项（有多少轮消息）和一个带宽项（每个节点发多少字节）。短消息的耗时主要由延迟决定，长消息主要由带宽决定。因此 MPICH 保留了多种算法，按消息大小和进程数在它们之间切换。[第1节、第6节][thakur]
+
+### 五种算法
+
+<strong>朴素算法。</strong>每个秩把数组发给根进程，根进程把它们加起来，再把总数发回去。根进程要一条一条地接收 $N-1$ 个数组、发出 $N-1$ 个数组。它的负担随 $N$ 增长，而其他节点闲着。
+
+<strong>二项树。</strong>第一轮，一半的秩把数组发给伙伴，由伙伴相加。接着剩下的秩中又有一半发送，依此类推。经过 $\lceil\log_2 N\rceil$ 轮，根进程得到总和；广播再把这个模式反过来走一遍。每一轮都传送一个完整数组。旧版 MPICH 的全归约就是这样做的。[第4.2节、第4.5节][thakur]
+
+<strong>递归倍增。</strong>第一轮，距离为1的秩互换完整数组并相加。然后距离为2的秩互换，再是距离4，依此类推。经过 $\log_2 N$ 轮，每个秩都得到总和。它对短消息很快，但每一轮都发送完整数组。[第4.5节][thakur]
+
+<strong>递归减半与倍增。</strong>这是 Rabenseifner 的算法。第一轮，成对的秩交换一半数据：各自保留一半、发出另一半。下一轮与距离加倍的伙伴交换四分之一，依此类推。这是一次归约散射。随后的全收集按相反顺序重走这些步骤。[第4.5节、第5.1节][thakur] Goyal 等人在他们的服务器之间描述了同样的模式。[第4.1节][goyal]
+
+<strong>环形算法。</strong>把各秩排成一个圆环，并把每个数组切成 $N$ 块。在 $N-1$ 步中的每一步，每个秩把一块发给右边的邻居，邻居把它加到自己的那一份上。之后，每个秩各拥有一块已经完全求和的数据。再经过 $N-1$ 步，这些完成的块沿环传一圈，覆盖旧值。[第4.1节][patarasuk] Horovod 论文给出了同样的图景：共 $2(N-1)$ 次交换，前一半做加法，后一半做替换。[Leveraging a different type of algorithm][horovod]
+
+### 代价公式
+
+忽略归约计算的开销后，Thakur 等人的环形公式变为下式。[第5.3节][thakur]
+
+$$T_{\text{ring}}=2(N-1)\,\alpha+2\,\frac{N-1}{N}\,\frac{S}{B}$$
+
+也就是说：环形算法要付 $2(N-1)$ 次启动开销，但无论有多少个秩，每个秩只发送略少于两份消息 $S$ 的数据量。
+
+当 $N$ 是2的幂时，二项树和递归减半与倍增的公式如下。[第4.2节、第4.5节、第5.1节][thakur]
+
+$$T_{\text{tree}}=2\lceil\log_2 N\rceil\left(\alpha+\frac{S}{B}\right),\qquad T_{\text{h/d}}=2\log_2 N\,\alpha+2\,\frac{N-1}{N}\,\frac{S}{B}$$
+
+也就是说：二项树轮数少，但每一轮都传送整条消息。递归减半与倍增既有二项树那样少的轮数，又有环形算法那样小的字节数。
+
+进程数不是2的幂时，递归减半与倍增要先把一部分秩并入伙伴。这大约使传输的数据量翻倍；"二叉分块"（binary blocks）变体在许多情况下能减小这一代价。[第5.1节、第5.2节][thakur] 环形算法没有这个问题，但它的延迟项随 $N$ 增长。Thakur 等人建议在进程数较少或中等、或向量很大时使用它。[第5.3节][thakur]
+
+### 带宽极限
+
+Patarasuk 和 Yuan 证明了一个下界。对 $N$ 个进程上的单个数据项，至少要发送 $2(N-1)$ 个部分结果。数据项很多时，必有某个进程至少发送约整条消息的 $2(N-1)/N$ 倍。所以任何全归约都快不过把消息发送一次所需时间的大约两倍。[第3节，引理3–5][patarasuk]
+
+当数据能均分成 $N$ 块、环上没有争用时，环形算法恰好达到这个下界。Patarasuk 和 Yuan 称之为带宽最优。[第4.1节，定理1][patarasuk] 它并非延迟最优：轮数随 $N$ 增长。[第7节][patarasuk]
+
+递归减半与倍增用更少的轮数发送同样多的字节。那为什么还要用环？因为真实网络并不平坦。递归减半与倍增的蝶形模式让许多对节点同时跨网络通信，在由多核节点组成的集群上会造成争用。环只与邻居通信，可以布置得没有争用。[第1节][patarasuk]
+
+NVIDIA 的 nccl-tests 把这个下界变成了一种测量方法。它们报告算法带宽 $S/t$，以及按环形系数修正后的"总线带宽"。[PERFORMANCE.md][nccltests]
+
+$$\text{busbw}=\frac{S}{t}\cdot\frac{2(N-1)}{N}$$
+
+也就是说：把普通带宽 $S/t$ 乘以最优全归约必须承担的额外流量系数。得到的数字无论 $N$ 是多少，都可以直接与链路的峰值速度比较。
+
+### 两级全归约
+
+许多集群服务器内部的链路快，服务器之间的链路慢。Goyal 等人分三个阶段：先在每台服务器内把8块 GPU 的缓冲区求和，再在服务器之间做全归约，最后广播回每块 GPU。[第4.1节][goyal] Patarasuk 和 Yuan 比较了类似的、感知节点结构的变体，它们分别由二项树或蝶形模式构成。[第5节][patarasuk]
+
+<h2 id="implementation">模拟这些算法</h2>
+
+下面的程序在一个进程内模拟 $N$ 个工作节点。每种算法都写成若干轮消息。程序检查每个节点是否得到精确的总和，统计每个节点发送了多少数据，并用 α–β 模型给每一轮计时。其中的常数（$\alpha=10$ 微秒、12.5 GB/s，以及两级模型的链路速度）都是编造的，本地加法的时间被忽略。
+
+```python
+import numpy as np
+
+# N simulated workers in one process. Each algorithm is a list of rounds;
+# a round is a list of messages (src, dst, lo, hi, add) over element range
+# [lo, hi). All messages in a round use the buffers as they were before it.
+# Alpha-beta model: a message of b bytes costs ALPHA + b / BW, a round costs
+# its slowest message, and local addition time is ignored.
+ALPHA, BW = 10e-6, 12.5e9  # 10 microseconds, 12.5 GB/s (invented)
+
+
+def run(bufs, rounds):
+    n, length = bufs.shape
+    sent = np.zeros(n)
+    for msgs in rounds:
+        old = bufs.copy()
+        for src, dst, lo, hi, add in msgs:
+            if add:
+                bufs[dst, lo:hi] += old[src, lo:hi]
+            else:
+                bufs[dst, lo:hi] = old[src, lo:hi]
+            sent[src] += (hi - lo) / length
+    return sent
+
+
+def sim_time(rounds, length, size, link=lambda s, d: (ALPHA, BW)):
+    total = 0.0
+    for msgs in rounds:
+        total += max(link(s, d)[0] + (hi - lo) / length * size / link(s, d)[1]
+                     for s, d, lo, hi, _ in msgs)
+    return total
+
+
+def naive(n, length):
+    gather = [[(r, 0, 0, length, True)] for r in range(1, n)]
+    bcast = [[(0, r, 0, length, False)] for r in range(1, n)]
+    return gather + bcast
+
+
+def tree(n, length):
+    up, down, d = [], [], 1
+    while d < n:
+        up.append([(r, r - d, 0, length, True) for r in range(d, n, 2 * d)])
+        down.insert(0, [(r - d, r, 0, length, False) for r in range(d, n, 2 * d)])
+        d *= 2
+    return up + down
+
+
+def halving_doubling(n, length):
+    own = [(0, length)] * n
+    rs, history, d = [], [], 1
+    while d < n:
+        msgs, new = [], []
+        for r in range(n):
+            lo, hi = own[r]
+            mid = (lo + hi) // 2
+            keep, give = ((lo, mid), (mid, hi)) if r & d == 0 else ((mid, hi), (lo, mid))
+            msgs.append((r, r ^ d, *give, True))
+            new.append(keep)
+        rs.append(msgs)
+        history.append((d, own))
+        own = new
+        d *= 2
+    ag = []
+    for d, before in reversed(history):
+        ag.append([(r, r ^ d, *own[r], False) for r in range(n)])
+        own = before
+    return rs + ag
+
+
+def ring(ranks, lo, hi):
+    n, c = len(ranks), (hi - lo) // len(ranks)
+    seg = lambda k: (lo + (k % n) * c, lo + (k % n + 1) * c)
+    rs = [[(ranks[i], ranks[(i + 1) % n], *seg(i - j), True) for i in range(n)]
+          for j in range(1, n)]
+    ag = [[(ranks[i], ranks[(i + 1) % n], *seg(i - j + 1), False) for i in range(n)]
+          for j in range(1, n)]
+    return rs, ag
+
+
+ALGOS = {
+    "naive": naive,
+    "tree": tree,
+    "halving-doubling": halving_doubling,
+    "ring": lambda n, length: sum(ring(list(range(n)), 0, length), []),
+}
+rng = np.random.default_rng(0)
+
+print("1) Every algorithm gives every worker the exact sum (integer-valued data)")
+for n in (4, 16, 64, 256):
+    length = 4 * n
+    data = rng.integers(-1000, 1000, size=(n, length)).astype(float)
+    truth = data.sum(axis=0)
+    line = []
+    for name, algo in ALGOS.items():
+        bufs = data.copy()
+        run(bufs, algo(n, length))
+        line.append(f"{name} {int(np.abs(bufs - truth).max())}")
+    print(f"N={n:3d}: max |error| " + ", ".join(line))
+
+print()
+print("2) With real-valued data the ring adds in a different order")
+n, length = 16, 64
+data = rng.normal(size=(n, length))
+bufs = data.copy()
+run(bufs, ALGOS["ring"](n, length))
+print(f"ring vs numpy sum: max |diff| = {np.abs(bufs - data.sum(axis=0)).max():.1e}")
+print(f"all 16 workers hold bit-identical results: {bool((bufs == bufs[0]).all())}")
+
+print()
+print("3) Data each worker sends, as a multiple of the message size S (N = 64)")
+n, length = 64, 256
+for name, algo in ALGOS.items():
+    rounds = algo(n, length)
+    sent = run(rng.normal(size=(n, length)), rounds)
+    print(f"{name:17s} rounds {len(rounds):4d}   max per worker {sent.max():6.3f}   "
+          f"min per worker {sent.min():6.3f}")
+print(f"ring formula 2(N-1)/N = {2 * 63 / 64:.3f}")
+
+print()
+print("4) Simulated time under the alpha-beta model (alpha 10 us, 12.5 GB/s)")
+sizes = [("4 KB", 4e3), ("1 MB", 1e6), ("256 MB", 256e6)]
+print("   N  size     " + "".join(f"{name:>18s}" for name in ALGOS))
+for n in (8, 64, 256):
+    length = 4 * n
+    plans = {name: algo(n, length) for name, algo in ALGOS.items()}
+    for label, size in sizes:
+        cells = "".join(f"{sim_time(p, length, size) * 1e3:15.3f} ms" for p in plans.values())
+        print(f"{n:4d}  {label:7s}{cells}")
+
+
+def ring_formula(n, size):
+    return 2 * (n - 1) * ALPHA + 2 * (n - 1) / n * size / BW
+
+
+def tree_formula(n, size):
+    return 2 * np.log2(n) * (ALPHA + size / BW)
+
+
+n = 64
+print(f"check N=64, S=256 MB: ring formula {ring_formula(n, 256e6) * 1e3:.3f} ms, "
+      f"tree formula {tree_formula(n, 256e6) * 1e3:.3f} ms")
+cross = (2 * (n - 1) - 2 * np.log2(n)) * ALPHA * BW / (2 * np.log2(n) - 2 * (n - 1) / n)
+print(f"ring beats the binomial tree at N=64 once S > {cross / 1e3:.0f} KB")
+t = ring_formula(n, 256e6)
+algbw = 256e6 / t
+print(f"ring, N=64, S=256 MB: algbw {algbw / 1e9:.2f} GB/s, "
+      f"busbw = algbw x 2(N-1)/N = {algbw * 2 * 63 / 64 / 1e9:.2f} GB/s (link 12.5)")
+
+print()
+print("5) Two-level (hierarchical) all-reduce: 4 nodes x 8 GPUs")
+G, M = 4, 8
+n, length, size = G * M, 4 * G * M, 256e6
+FAST, SLOW = (2e-6, 150e9), (10e-6, 12.5e9)
+link = lambda s, d: FAST if s // M == d // M else SLOW
+flat = ALGOS["ring"](n, length)
+c = length // M
+intra = [ring(list(range(g * M, g * M + M)), 0, length) for g in range(G)]
+inter = [sum(ring([g * M + m for g in range(G)], m * c, m * c + c), []) for m in range(M)]
+phase1 = [sum((intra[g][0][j] for g in range(G)), []) for j in range(M - 1)]
+phase2 = [sum((inter[m][j] for m in range(M)), []) for j in range(2 * (G - 1))]
+phase3 = [sum((intra[g][1][j] for g in range(G)), []) for j in range(M - 1)]
+twolevel = phase1 + phase2 + phase3
+data = rng.integers(-1000, 1000, size=(n, length)).astype(float)
+two_formula = (2 * (M - 1) * FAST[0] + 2 * (M - 1) / M * size / FAST[1]
+               + 2 * (G - 1) * SLOW[0] + 2 * (G - 1) / G * size / M / SLOW[1])
+for name, plan in (("flat ring", flat), ("two-level", twolevel)):
+    bufs = data.copy()
+    run(bufs, plan)
+    err = int(np.abs(bufs - data.sum(axis=0)).max())
+    slow = sum(any(s // M != d // M for s, d, *_ in r) for r in plan)
+    print(f"{name:9s}: rounds {len(plan):3d}, max |error| {err}, time "
+          f"{sim_time(plan, length, size, link) * 1e3:7.2f} ms, "
+          f"rounds on slow links {slow}")
+print(f"two-level formula: {two_formula * 1e3:.2f} ms")
+```
+
+<strong>全部正确。</strong>使用整数值数据时，对于从4到256的 $N$，四种算法都让每个节点得到与真实总和完全一致的结果。整数让浮点舍入误差消失，所以任何误差都意味着程序有错。
+
+<strong>处处相同，但次序不同。</strong>使用实数数据时，环形算法的结果与 numpy 求和相差 $2.2\times10^{-15}$。环形算法相加的次序不同，而[浮点数](/zh/wiki/floating-point/)加法不满足结合律。不过16个节点持有的结果逐位相同，因为每一块只求和一次，然后被复制。这符合 MPI 的要求：每个进程必须得到相同的结果。[第2.1节][patarasuk]
+
+<strong>发送的字节数。</strong>在 $N=64$ 时，环形算法和递归减半与倍增每个节点发送1.969倍的消息量，正好等于 $2(N-1)/N$。二项树的根进程在广播阶段发送6份（$\log_2 64$）。朴素算法的根进程发送63份。
+
+<strong>时间。</strong>64个节点上一条4 KB 的消息，环形算法用时1.261毫秒，几乎和朴素算法（1.300毫秒）一样慢，因为它要付126次启动开销。二项树和递归减半与倍增约0.12毫秒。到了256 MB，情况反转：环形算法41.580毫秒，递归减半与倍增40.440毫秒，而二项树要245.880毫秒。公式给出的数字与模拟一致。在 $N=64$ 时，消息超过约1421 KB 后环形算法就快于二项树。
+
+<strong>总线带宽。</strong>256 MB 的环形全归约算法带宽为6.16 GB/s，约为链路速度的一半。它的总线带宽是12.12 GB/s，接近12.5 GB/s 的链路速度。这正是 nccl-tests 这一约定的用意。[PERFORMANCE.md][nccltests]
+
+<strong>两级。</strong>在4个节点、每节点8块 GPU 的设置下，扁平的环需要62轮，在这个玩具模型里每一轮都要经过慢速链路：40.30毫秒。两级版本先在每个节点内做快速的归约散射，再在节点之间并行运行8个小环，最后做快速的全收集。它只有6轮经过慢速链路，用时6.91毫秒。这一收益依赖两个玩具假设：每块 GPU 都有自己的节点间链路，并且节点间的8个环互不争用。
+
+在这个扁平、没有争用的模型中，递归减半与倍增从不比环形算法慢。这是模型的局限，下一节会解释。
+
+<h2 id="limitations">算法与模型的局限</h2>
+
+本节列出每种算法的弱点，以及简单代价模型遗漏了什么。
+
+<strong>没有通吃的算法。</strong>在 Cray T3E 上，最快的全归约同时取决于消息大小和进程数。缓冲区不超过32字节时递归倍增最快；更大的缓冲区由其他算法胜出。[第5.4节，图14][thakur] 切换点因机器和网络而异。[第6节][thakur]
+
+<strong>环形算法要付延迟。</strong>它的 $2(N-1)$ 轮让它在短消息和 $N$ 极大时很慢。Patarasuk 和 Yuan 在128个处理器上测得的盈亏平衡点是256 KB。他们指出，$N$ 更大时这个点可能大得多，因为环形算法的轮数随 $N$ 增长。[第5节][patarasuk]
+
+<strong>争用不在模型之内。</strong>α–β 模型假设任意两个节点同样近。Thakur 等人明确说明了这一扁平假设，并把分层网络留作未来工作。[第6节][thakur] 在真实的多核集群上，蝶形模式造成了争用；在128个处理器上，消息超过256 KB 时环形算法胜过系统自带的蝶形实现。[第5节][patarasuk] 然而在 Goyal 的32台服务器上，递归减半与倍增比环形算法快3倍。[第4.1节][goyal] 哪种更快是一个需要实测的问题。
+
+<strong>2的幂。</strong>进程数不是2的幂时，递归减半与倍增需要额外步骤，传输的数据量大约翻倍。[第5.1节][thakur] 被剖析的 T3E 工作负载中，有25%的时间花在进程数不是2的幂的运行上。[第1节][thakur]
+
+<strong>小张量。</strong>大量微小的全归约会浪费启动开销。Horovod 的张量融合（Tensor Fusion）先把就绪的张量装进一个缓冲区（默认64 MB），再做归约。对于在未经优化的 TCP 网络上运行、层数多的模型，它报告了最多65%的提升。[Tensor Fusion][horovod] PyTorch 的梯度分桶也是同一思路，[数据并行](/zh/wiki/data-parallelism/)一文有说明。
+
+<strong>浮点次序。</strong>不同算法相加的次序不同，所以换算法或换进程数时，结果的最后几位可能不同。环形算法对不同元素还使用不同的结合次序。[第1节、第4.1节][patarasuk]
+
+<strong>所有节点都必须参与。</strong>只要有一个秩没有加入，全归约就无法完成。一个慢的或出故障的秩会拖住所有其他秩，调用不匹配还会让作业卡死。[Collective Operations][nccl] 如何从这类故障中恢复，是后续文章 `checkpoint-recovery` 的主题。
+
+<strong>模拟只是玩具。</strong>它使用编造的常数、步调一致的轮次，没有争用。它说明权衡的形状，不代表任何真实集群的速度。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖归约散射加全收集为何成立、一道手算题、一个短消息反例、一个设计选择和一次基准测试判断。
+
+1. 为什么先归约散射再全收集就是一次全归约？对大消息它为什么比二项树便宜？
+   <strong>答案：</strong>归约散射之后，每个秩拥有一块 $S/N$ 字节数据的完整总和。全收集把每个完成的块复制给每个秩，于是大家都得到完整的总和。每个阶段每个秩发送 $(N-1)/N\cdot S$ 字节，共 $2(N-1)/N\cdot S$。二项树则在 $2\log_2 N$ 轮中的每一轮都传送整个 $S$。
+2. 取 $N=4$，$S=100$ MB，$\alpha=10$ 微秒，$B=12.5$ GB/s。计算环形算法和二项树的用时。
+   <strong>答案：</strong>发送100 MB 需要8毫秒。环形：$6\times10$ 微秒 $+\,2\cdot\tfrac34\cdot8$ 毫秒 $=0.06+12=12.06$ 毫秒。二项树：$4\times(10\,\mu\text{s}+8\,\text{ms})=32.04$ 毫秒。环形算法12毫秒的带宽项正好等于下界。
+3. 环形算法是带宽最优的。在1024块 GPU 上做4 KB 的全归约，它是最佳选择吗？
+   <strong>答案：</strong>不是。仅它的延迟项就是 $2\cdot1023\cdot10$ 微秒，约20.5毫秒。二项树需要 $20\times(10\,\mu\text{s}+0.33\,\mu\text{s})$，约0.21毫秒。只有当字节数而不是启动开销占主导时，带宽最优才有意义。
+4. 你在16台服务器上训练，每台8块 GPU，服务器内部链路快，服务器之间链路慢。你会怎样组织全归约？
+   <strong>答案：</strong>像 Goyal 等人那样分两级：先在每台服务器内合并，再在服务器之间做全归约，最后在每台服务器内把结果分发回去。在服务器之间，递归减半与倍增适合中小缓冲区和2的幂的进程数；环形算法适合很大的缓冲区或不规则的进程数。实践中让 NCCL 自动选择（它的默认行为），并把总线带宽与链路速度相比较。
+5. 一次基准测试用4 KB 的消息，发现 $N$ 从8增加到256时总线带宽从12降到6 GB/s。这能证明网络有故障吗？
+   <strong>答案：</strong>不能。4 KB 时延迟项占主导，而它随轮数增长。只有消息很大时，总线带宽才接近链路速度。先用数百兆字节的消息重新测试，再考虑是不是硬件的问题。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯全归约如何从超级计算进入深度学习，并给出进一步阅读的方向。
+
+全归约来自并行计算，MPI 把它定义为 MPI_Allreduce。[第1节][patarasuk] 一项在 Cray T3E 上的剖析研究发现，MPI 时间中有超过40%花在全归约和归约上。[第1节][thakur] 2005年，Thakur、Rabenseifner 和 Gropp 描述了 MPICH 库中按消息大小选择算法的做法。[摘要][thakur] 2009年，Patarasuk 和 Yuan 证明了带宽下界，并说明环形算法能达到它。[摘要][patarasuk]
+
+深度学习在2017年前后采纳了这些想法。Goyal 等人用分层全归约在256块 GPU 上用一小时训练完 ResNet-50。[第4.1节、第5节][goyal] Horovod 的作者发现，标准的参数服务器版 TensorFlow 在128块 GPU 上把大约一半的能力损失在通信上。他们转向环形全归约；这种算法由百度在2017年推广，基于 Patarasuk 和 Yuan 的工作。[Going distributed；Leveraging a different type of algorithm][horovod] 随后 Horovod 用 NCCL 取代了百度的环形实现，并在其基准测试中报告了88%的扩展效率。[Introducing Horovod；Horovod Benchmarks][horovod]
+
+NCCL 是 NVIDIA 面向 GPU 的、感知拓扑的集合通信库。它把每个集合操作实现为一个同时负责通信和加法的 GPU 内核。[Overview][nccl] 2.27.7版可以在 Ring、Tree、CollnetChain、CollnetDirect、NVLS、NVLSTree 和 PAT 这些算法中选择，默认自动选择。[NCCL_ALGO][nccl] 本文不介绍这些较新算法的工作原理。
+
+下一步：[数据并行](/zh/wiki/data-parallelism/)解释了为什么要对梯度做全归约，以及 PyTorch 如何让它与反向传播重叠。[分布式训练](/zh/wiki/distributed-training/)给出总览，[张量并行](/zh/wiki/tensor-parallelism/)和[流水线并行](/zh/wiki/pipeline-parallelism/)以其他方式使用集合通信。[并行计算](/zh/wiki/parallel-computing/)介绍一般背景。[ZeRO](/zh/wiki/zero-optimization/) 和 [FSDP](/zh/wiki/fsdp/) 会单独使用归约散射和全收集。
+
+[thakur]: https://wgropp.cs.illinois.edu/bib/papers/pdata/2005/ijhpca-coll.pdf
+[patarasuk]: https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf
+[horovod]: https://arxiv.org/pdf/1802.05799v3
+[nccl]: https://docs.nvidia.com/deeplearning/nccl/archives/nccl_2277/user-guide/docs/index.html
+[nccltests]: https://github.com/NVIDIA/nccl-tests/blob/c6eb15875f508076f3f26de4f7da3899701bc4db/doc/PERFORMANCE.md
+[goyal]: https://arxiv.org/pdf/1706.02677v1

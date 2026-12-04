@@ -1,0 +1,265 @@
+---
+{"topic": "checkpoint-recovery", "locale": "zh", "title": "检查点与故障恢复：保存训练进度，让一次崩溃只损失几分钟而不是几周", "description": "大型训练作业经常出故障，因此要定期保存检查点，并从最新的检查点恢复。本文介绍检查点必须包含什么（权重、优化器状态、步数、随机状态、数据位置），大规模训练多久出一次故障，如何用 Young 的平方根公式选择间隔，异步与分片检查点如何缩短停顿，以及精确恢复需要什么条件。", "kind": "engineering", "level": "intermediate", "sources": ["aupy-checkpointing-prediction-2013-scoped-017", "grattafiori-llama3-2024-scoped-017", "zhang-opt-2022-scoped-017", "eisenman-check-n-run-2022-scoped-017", "pytorch-dcp-2-8-scoped-017", "pytorch-randomness-2-8-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017 (gemini-edits-017.json has no entries for this topic); I did the D012 readability pass on the opening section and the first paragraphs of the other sections in both languages, then checked the edited text. Research and prose were done by the same subagent, so I checked facts.md claims against the sources directly. I reran example.py with the pinned interpreter (numpy 1.26.4, OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1) and diffed it against example.stdout.txt (identical); both python blocks are byte-identical to example.py, the display equations match across languages, and every quoted number (18.7% at tau = 27 min, sqrt(2CM) = 26.8, the 1.8- and 13-point first-order gaps, 9.7%/12.8% at C = 0.2, 5.6e-49, and the resumption table) matches the output. I re-derived the simplified waste C/tau + (tau/2 + R)/M from Aupy et al. eq. 12 (drop the cross term and D, use work time tau = T - C), confirmed R drops out of the first-order minimiser sqrt(2CM), which equals the work part of Young's T_opt = sqrt(2 mu C) + C as restated in Aupy et al. sec. 1 and 3, and checked the 0.27 mu cap and 3% figure; Young 1974 and Daly were not read, and since Aupy's reference list prints Daly's year as 2004, the article now gives no year for Daly. I recomputed exercises 2-4 (27.4 min, waste 0.20; 60 min vs cap 16 min; 60 to about 11 min). I downloaded and re-read Aupy et al. arXiv v1 sec. 1-3, Llama 3 arXiv v3 sec. 3.3.1 Storage, Table 5 and sec. 3.3.4 (54 x 24 / 419 = 3.09 h is our arithmetic and labelled; Table 5's 'Faulty GPU 148, 30.1%' is inconsistent with 419 and no row count is quoted), OPT v4 sec. 2.4-2.5, Check-N-Run (NSDI 2022) sec. 1, 3.1, 3.3, 4.1-4.4, 6.2, and the PyTorch 2.8 DCP and Reproducibility pages (dated 16 Jun 2025 and 26 Nov 2024). Not checked: Check-N-Run figures beyond the text, and the DCP planner and storage APIs.", "reviewRecord": "checkpoint-recovery"}
+---
+<h2 id="intuition">保存要够勤，但不能太勤</h2>
+
+检查点（checkpoint）是训练继续下去所需的一切内容的保存副本。机器出故障时，作业从最新的检查点重新开始，而不是从头开始。难点在于决定保存什么、多久保存一次。
+
+想象一款很长的电子游戏，里面有存档点。存档太少，一次崩溃就让你倒退几个小时。每走一步都存档，你花在存档上的时间就比玩的时间还多。最合适的做法介于两者之间。
+
+大规模训练崩溃得很频繁。Meta 在多达16,000块 GPU 上训练 Llama 3 405B 的54天里，记录到419次意外中断。[第3.3.4节][llama3] 没有检查点，这样的训练根本跑不完。
+
+检查点还必须完整。只保存模型权重，不足以让同一次训练继续下去。优化器的记忆（例如动量）、步数计数器、随机数状态和数据中的位置都很重要。[第4.1节][checknrun]
+
+<h2 id="theory">保存什么、多久一次、多快</h2>
+
+本节介绍大型作业多久出一次故障、检查点必须包含什么、如何选择间隔，以及如何让每个检查点更便宜。
+
+### 大型作业多久出一次故障
+
+Meta 的 Llama 3 论文给出了详细记录。在一段54天的快照期内，作业共中断466次：47次是计划内的（维护或配置变更），419次是意外中断。意外中断中约78%是已确认或疑似的硬件问题。仅 GPU 问题就占58.7%。[第3.3.4节，表5][llama3] 按我们的算术（54×24小时/419），大约每3.1小时就有一次意外中断。
+
+为什么这么多？因为训练是同步的：每一步都要等所有 GPU。所以一块 GPU 出故障，就可能迫使整个作业重启。[第3.3.4节][llama3] 作业用到的部件越多，其中某个部件坏掉就越频繁。
+
+其他团队也报告了同样的情况。OPT-175B 在992块 A100 GPU 上训练。在大约两个月里，硬件故障导致至少35次人工重启，并轮换下线了100多台主机；团队估计另有70次以上的自动重启。每次人工重启后，训练都从最后保存的检查点恢复。[第2.4节、第2.5节][opt] 在 Meta，一个月内21个集群上运行时间最长的10%的失败作业，在失败前至少已经运行了13.5小时。[第3.1节][checknrun]
+
+检查点的用处不止应对硬件故障。OPT-175B 的损失发散时，团队降低学习率，从更早的检查点重新开始。[第2.5节][opt]
+
+### 检查点必须包含什么
+
+Check-N-Run 是 Meta 为推荐模型构建的检查点系统，它列出的训练器状态包括：所有模型层、优化器状态和各项指标。在分布式作业中，每块持有模型独有部分的 GPU 都必须保存自己的那一部分。[第4.1节][checknrun]
+
+数据位置同样重要。Check-N-Run 会保存数据集中哪些部分还没读，以及每个读到一半的部分读到了哪里。否则，恢复后的训练会看到不同的数据，还可能把某些样本训练两遍。[第4.1节][checknrun]
+
+因此，对典型的神经网络训练，一份实用的清单是：
+
+- 权重，以及优化器状态，例如[动量](/zh/wiki/momentum/)或 [Adam](/zh/wiki/adam/) 的滑动平均；
+- 步数计数器，它驱动[学习率调度](/zh/wiki/learning-rate-schedules/)和[预热](/zh/wiki/warmup/)；
+- 每个随机数生成器的状态，它们驱动洗牌和 [Dropout](/zh/wiki/dropout/)（见[随机数与随机种子](/zh/wiki/random-seeds/)）；
+- 数据加载器的位置，包括已经读出但还没用到的批次。
+
+最后一点很微妙。在 Check-N-Run 中，单独的机器提前为训练器读取数据，所以总有一些批次处在"传输途中"。系统让读取端恰好送出到下一个检查点为止的批次。这样保存检查点时，就没有任何批次在途中。[第4.1节][checknrun]
+
+### 选择间隔
+
+两种开销方向相反。每保存一次检查点，训练要暂停时间 $C$。每发生一次故障，自上一个检查点以来的工作全部作废，还要加上重启时间 $R$。
+
+故障率取决于规模。设平台由 $N$ 个部件组成，每个部件的平均故障间隔时间为 $M_{\text{ind}}$。Aupy、Robert、Vivien 和 Zaidouni 指出，无论故障服从什么分布，整个平台平均每 $M$ 小时出一次故障。[第2.3节][aupy]
+
+$$M=\frac{M_{\text{ind}}}{N}$$
+
+也就是说：一千个部件、每个一千天坏一次，组成的作业大约每天坏一次。
+
+现在计算浪费比例，即没有花在有用工作上的时间份额。每做 $\tau$ 分钟工作，检查点要花 $C$。故障平均发生在一个间隔的中间，所以每次故障大约损失 $\tau/2$ 的工作，再加上 $R$。[第3节][aupy] 略去较小的交叉项，就得到一个简单的一阶估计。这个形式是我们对他们分析的简化：他们的周期包含检查点本身，我们用的是工作时间 $\tau$。
+
+$$\text{waste}(\tau)\approx\frac{C}{\tau}+\frac{\tau/2+R}{M}$$
+
+也就是说：检查点太频繁，第一项就大；检查点太稀少，第二项就大。
+
+令导数为零，得到最佳间隔。重启时间 $R$ 与 $\tau$ 无关，所以在这一阶近似下它不出现在结果里。
+
+$$\tau^{*}=\sqrt{2CM}$$
+
+也就是说：最佳间隔与检查点开销和故障间隔时间两者的平方根成正比。故障率变为四倍，检查点就应该保存得两倍频繁。
+
+这就是 Young 1974年公式 $T_{\text{opt}}=\sqrt{2MC}+C$ 中的工作间隔（按 Aupy 等人的转述）；多出的 $C$ 是检查点本身。Daly 后来的改进在平方根里加入了恢复时间，Aupy 等人又推导出另一种改进。[第1节、第3节][aupy] 我们没有直接读 Young 和 Daly 的论文。
+
+这些公式都是一阶近似。它们假设故障相对间隔来说很少，每个间隔里至多发生一次故障。Aupy 等人把间隔上限定为 $0.27M$，使一个间隔内发生两次或更多故障的概率不超过3%。[第3节][aupy]
+
+### 让检查点更便宜
+
+公式告诉我们，检查点越便宜，间隔就可以越短，浪费也越少。大模型让这一点变得紧迫。Llama 3 的检查点每块 GPU 从1 MB 到4 GB 不等，集中写入时会占满持续吞吐量为2 TB/s 的存储系统。Meta 的目标是缩短暂停时间、提高检查点频率，以减少丢失的工作。[第3.3.1节][llama3]
+
+<strong>解耦（异步）检查点。</strong>Check-N-Run 只在把模型从 GPU 内存复制到 CPU 内存时暂停训练。之后由后台的 CPU 进程优化并写出，同时训练继续进行。对于分布在128块 GPU 上的模型，暂停不到7秒；每30分钟保存一次时，占用时间不到0.4%。[第4.2节、第6.1节][checknrun] PyTorch 的分布式检查点（DCP）提供了类似的 async_save：先把状态复制到 CPU 内存，再在单独的线程中写出。[async_save][dcp]
+
+后台写入并不会立刻安全。Check-N-Run 只有在每个节点都写完自己的部分之后，才宣布检查点有效。上一个检查点完成之前，新的检查点不能开始。[第4.3节、第4.4节][checknrun]
+
+<strong>分片检查点。</strong>模型分布在多块 GPU 上时，每个秩可以只写自己的分片，并行进行。PyTorch 的 DCP 每个秩至少写一个文件。它还能在加载时重新分片，所以在一种集群布局上保存的作业可以在另一种布局上恢复。[Introduction、save][dcp]
+
+<strong>更小的检查点。</strong>推荐模型在每个间隔里只更新巨大嵌入表的一部分；Check-N-Run 测得每30分钟约26%。它只保存变化过的行，并把它们量化为更少的位数存储。两者合起来，把写入带宽降低到原来的六分之一到十七分之一，存储降低到原来的二点五分之一到八分之一。[第3.3节、第5节、摘要][checknrun] 量化每次从检查点恢复时都会损失一点精度：4位检查点在最多20次恢复内保持在精度预算之内，2位检查点只能恢复一次。[第6.2节][checknrun]
+
+<h2 id="implementation">模拟故障与恢复</h2>
+
+下面的程序分三部分。第一部分模拟一个被随机故障打断的长作业，并扫描检查点间隔。第二部分在检查点快得多的情况下重复扫描。第三部分训练一个小模型，让它"崩溃"，然后在保留或丢失各项状态的情况下从检查点恢复。一切都是合成的，时间常数是编造的。
+
+```python
+import copy
+
+import numpy as np
+
+# Part 1: a long job hit by random failures (synthetic; times in minutes).
+# Work runs in segments of TAU minutes, each followed by a checkpoint that
+# blocks training for C minutes. A failure destroys the segment in progress
+# (including a checkpoint being written); the job then spends R minutes
+# restarting and resumes from the last completed checkpoint.
+M, C, R, WORK, RUNS = 180.0, 2.0, 10.0, 20000.0, 40
+
+
+def simulate(tau, c, seed):
+    rng = np.random.default_rng(seed)
+    done = wall = lost = saving = 0.0
+    while done < WORK:
+        seg = min(tau, WORK - done)
+        fail_at = rng.exponential(M)
+        if fail_at < seg + c:
+            wall += fail_at + R
+            lost += min(fail_at, seg)
+        else:
+            wall += seg + c
+            done += seg
+            saving += c
+    return wall, lost, saving
+
+
+def first_order_waste(tau, c):
+    return c / tau + (tau / 2 + R) / M
+
+
+print("1) Interval sweep: M = 180 min between failures, C = 2 min, R = 10 min")
+print("  tau  simulated waste  lost work  saving  first-order waste")
+results = {}
+for tau in (5, 10, 15, 20, 27, 35, 50, 80, 120):
+    runs = [simulate(tau, C, seed) for seed in range(RUNS)]
+    wall, lost, saving = np.mean(runs, axis=0)
+    results[tau] = 1 - WORK / wall
+    print(f"{tau:5d} {100 * results[tau]:12.1f}% {lost / 60:10.1f} h {saving / 60:6.1f} h"
+          f" {100 * first_order_waste(tau, C):11.1f}%")
+best = min(results, key=results.get)
+print(f"best interval in the sweep: {best} min; sqrt(2*C*M) = {np.sqrt(2 * C * M):.1f} min")
+print(f"no checkpoints: chance of 20000 failure-free minutes = exp(-WORK/M) = "
+      f"{np.exp(-WORK / M):.1e}")
+
+print()
+print("2) Cheaper checkpoints (C = 0.2 min, e.g. a fast in-memory snapshot)")
+for tau in (8.5, 27):
+    runs = [simulate(tau, 0.2, seed) for seed in range(RUNS)]
+    wall = np.mean([r[0] for r in runs])
+    print(f"tau = {tau:4.1f} min: simulated waste {100 * (1 - WORK / wall):.1f}%, "
+          f"first-order {100 * first_order_waste(tau, 0.2):.1f}%")
+print(f"sqrt(2*C*M) = {np.sqrt(2 * 0.2 * M):.1f} min")
+
+# Part 2: resuming a small training run from a checkpoint (synthetic data).
+# SGD with momentum, a warmup-then-decay learning rate, a fresh shuffle each
+# epoch and random input dropout: every piece of state matters.
+rng0 = np.random.default_rng(1)
+X = rng0.normal(size=(1000, 20))
+y = X @ rng0.normal(size=20) + 0.1 * rng0.normal(size=1000)
+BATCH, STEPS, CRASH = 32, 400, 230
+
+
+def lr(step):
+    return 0.05 * min(1.0, (step + 1) / 50) * 0.5 * (1 + np.cos(np.pi * step / STEPS))
+
+
+def fresh_state(seed=0):
+    rng = np.random.default_rng(seed)
+    return {"w": np.zeros(20), "v": np.zeros(20), "step": 0,
+            "perm": rng.permutation(1000), "pos": 0, "rng": rng}
+
+
+def train(s, n_steps):
+    for _ in range(n_steps):
+        if s["pos"] + BATCH > 1000:
+            s["perm"], s["pos"] = s["rng"].permutation(1000), 0
+        idx = s["perm"][s["pos"]:s["pos"] + BATCH]
+        s["pos"] += BATCH
+        mask = s["rng"].random(20) > 0.1
+        xb = X[idx] * mask / 0.9
+        g = xb.T @ (xb @ s["w"] - y[idx]) / BATCH
+        s["v"] = 0.9 * s["v"] + g
+        s["w"] = s["w"] - lr(s["step"]) * s["v"]
+        s["step"] += 1
+    return s
+
+
+def loss(w):
+    return np.mean((X @ w - y) ** 2)
+
+
+ref = train(fresh_state(), STEPS)["w"]
+ckpt = copy.deepcopy(train(fresh_state(), CRASH))
+print()
+print(f"3) Crash at step {CRASH} of {STEPS}, then resume from the checkpoint")
+print(f"uninterrupted run: final loss {loss(ref):.6f}")
+variants = {
+    "restore everything": lambda s: s,
+    "momentum reset to zero": lambda s: {**s, "v": np.zeros(20)},
+    "RNG re-seeded from scratch": lambda s: {**s, "rng": np.random.default_rng(0)},
+    "data position lost (epoch restarts)": lambda s: {**s, "pos": 0},
+    "step counter lost (schedule restarts)": lambda s: {**s, "step": 0},
+}
+for name, damage in variants.items():
+    w = train(damage(copy.deepcopy(ckpt)), STEPS - CRASH)["w"]
+    print(f"{name:38s} bit-identical {str(np.array_equal(w, ref)):5s} "
+          f"max |w - ref| {np.abs(w - ref).max():.2e}  final loss {loss(w):.6f}")
+```
+
+<strong>间隔扫描。</strong>平均每180分钟一次故障、检查点2分钟、重启10分钟时，浪费在27分钟附近最低（18.7%）。公式给出 $\sqrt{2\cdot2\cdot180}=26.8$ 分钟。每5分钟保存一次浪费33.7%，主要是133小时的保存时间。每120分钟保存一次浪费34.8%，主要是146小时丢失的工作。
+
+<strong>最优点附近曲线很平。</strong>20到35分钟之间的任何间隔，浪费都在18.7%到19.0%之间。所以对 $C$ 和 $M$ 的粗略估计就够用了。
+
+<strong>公式是一阶的。</strong>在这里它对浪费的估计偏高：27分钟时高1.8个百分点，5分钟时高13个百分点，因为那时 $C/\tau$ 远不算小。但它的最小值位置仍然是对的。
+
+<strong>没有检查点。</strong>作业需要20,000分钟的工作。连续这么多分钟不出故障的概率是 $e^{-20000/180}$，约为 $5.6\times10^{-49}$。这个作业实际上永远完不成。
+
+<strong>更便宜的检查点。</strong>如果检查点只让训练暂停0.2分钟（例如快速复制到 CPU 内存），最佳间隔降到8.5分钟，浪费降到9.7%。若仍保持原来的27分钟间隔，浪费为12.8%。
+
+<strong>精确恢复。</strong>小模型用动量、先预热再余弦衰减的调度、每轮重新洗牌和随机输入 Dropout 训练400步。它在第230步崩溃。恢复全部状态后，最终权重与不中断的训练逐位一致。每一种偷懒做法都会改变最终权重：差异从重置动量时的 $1.27\times10^{-4}$，到丢失步数计数器时的 $1.11\times10^{-1}$；后者让调度重新开始，最终损失也更高。
+
+有两次受损的训练最终损失比原来还低。丢失状态并不总会让损失变差。它意味着这已经不是你开始的那次训练，这对调试和比较实验都很重要。
+
+<h2 id="limitations">局限与陷阱</h2>
+
+本节列出间隔公式忽略了什么、精确恢复在哪里不再成立，以及所引系统没有涵盖什么。
+
+<strong>公式的假设。</strong>Young 式公式假设每个间隔里至多一次故障，而且间隔远短于故障间隔时间。[第3节][aupy] Aupy 等人还指出，部件越多 $M$ 越小，所以超过某个规模后，一阶分析就不再成立。[第3节][aupy]
+
+<strong>检查点本身也会失败。</strong>写入过程中发生故障，这个检查点就作废了。模拟计入了这种情况。系统必须保留上一个检查点，直到新的检查点完整写好。[第4.4节][checknrun]
+
+<strong>不是每种故障都是崩溃。</strong>Llama 3 团队还要处理缓慢的掉队者和静默数据损坏。经过 NVLink 的停顿可能表现为卡住的操作，却没有明确的错误码。[第3.3.4节，表5][llama3] 在静默损坏之后保存的检查点，会忠实地保存错误的状态。像 OPT 团队处理发散那样从更早的检查点重新开始，是退路。[第2.5节][opt]
+
+<strong>精确恢复有限度。</strong>即使种子相同，PyTorch 也不保证在不同版本、不同提交、不同平台之间，或 CPU 与 GPU 之间得到相同的结果。[Reproducibility][randomness] 确定性算法通常更慢。[Reproducibility][randomness] DCP 也不保证保存的状态在不同 PyTorch 版本之间向后兼容。[save][dcp]
+
+<strong>每个数据工作进程都有自己的随机状态。</strong>PyTorch 的 DataLoader 会为工作进程重新设定种子；PyTorch 建议传入一个设定了种子的生成器和 worker_init_fn。[Reproducibility][randomness] 只保存主进程生成器的检查点，仍可能无法复现数据顺序。
+
+<strong>更小的检查点依赖模型类型。</strong>Check-N-Run 的差分检查点依赖推荐模型只更新部分嵌入行这一特点。普通的稠密网络每一步都更新所有参数。[第1节][checknrun]
+
+<strong>保存的代价不只是时间。</strong>数万块 GPU 同时暂停时（例如等待检查点），用电量可能波动数十兆瓦。[第3.3.4节][llama3]
+
+<strong>两种不同的"检查点"。</strong>[激活检查点](/zh/wiki/activation-checkpointing/)通过在反向传播时重算激活来节省内存，与应对故障毫无关系。在验证数据上挑选最好的已保存模型，属于[提前停止](/zh/wiki/early-stopping/)。
+
+<strong>模拟只是玩具。</strong>它使用指数分布的故障、编造的时间和一个很小的线性模型。它展示权衡，不代表任何真实集群的数字。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖为什么需要完整状态、一道间隔的手算题、一个公式失效的情形、一个设计选择和一次证据判断。
+
+1. 为什么检查点必须包含随机数状态和数据位置，而不只是权重？
+   <strong>答案：</strong>后续训练要为洗牌和 Dropout 抽取随机数，并按固定顺序读取数据。没有这些状态，恢复后的训练会看到不同的批次和不同的噪声。在示例中，权重因此偏离了 $6.8\times10^{-2}$ 和 $9.1\times10^{-2}$。Check-N-Run 保存读取端的状态，让恢复后的训练使用相同的数据，不重复训练样本。
+2. 一个作业运行在16,000块 GPU 上。每块独立地平均每50,000小时出一次故障。检查点让训练暂停2分钟，重启需要10分钟。估计最佳间隔和浪费比例。
+   <strong>答案：</strong>$M=50000/16000=3.125$ 小时，约188分钟。$\tau^*=\sqrt{2\cdot2\cdot187.5}=\sqrt{750}\approx27.4$ 分钟。浪费 $\approx2/27.4+27.4/375+10/187.5\approx0.073+0.073+0.053\approx0.20$，大约五分之一的时间。
+3. 一个检查点要30分钟，作业平均每60分钟出一次故障。公式给出什么？你应该相信它吗？
+   <strong>答案：</strong>$\sqrt{2\cdot30\cdot60}=60$ 分钟，与故障间隔时间相同。公式的假设不成立：间隔应远短于 $M$（Aupy 等人把上限定为 $0.27M$，约16分钟），而且一个间隔内发生两次故障变得很可能。应该让检查点更便宜（异步、分片或更小），或者让作业少出故障。
+4. 写一个检查点要10分钟，但只有前20秒是在把模型复制到 CPU 内存。平均每180分钟出一次故障。你应该改什么？
+   <strong>答案：</strong>改用解耦保存，让训练只在复制时暂停。有效的 $C$ 从10分钟降到约0.33分钟，$\tau^*$ 从 $\sqrt{2\cdot10\cdot180}=60$ 分钟降到约11分钟，浪费大大减少。但检查点只有在后台写入完成后才有效，下一次也不能在此之前开始。间隔不能短于写入时间，复制还需要富余的 CPU 内存。
+5. 崩溃之后，恢复的训练的损失曲线与原来的曲线在小数点后三位上一致。恢复正确吗？
+   <strong>答案：</strong>不能证明。在示例中，重置动量让权重改变了 $1.3\times10^{-4}$，损失只在小数点后第五位上不同。应该直接测试：故意让一次短训练崩溃，恢复后在相同的硬件和软件版本上，把最终权重与不中断的训练逐位比较。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯检查点从超级计算机到大模型训练的发展，并给出进一步阅读的方向。
+
+检查点与重启是高性能计算中的老办法。Young 在1974年发表了最佳检查点间隔的一阶公式，Daly 后来加以改进；Aupy 等人转述了两者，并推导出进一步的改进。[第1节、第3节][aupy] 他们的框架也解释了故障为什么随规模增多：部件越多，故障间隔时间越短。[第2.3节][aupy]
+
+深度学习训练变大后遇到了同样的问题。OPT-175B 在2022年的报告中描述了几十次硬件重启。[第2.5节][opt] 同样在2022年，Check-N-Run 为TB级的推荐模型展示了异步、差分和量化检查点。[摘要][checknrun] 2024年的 Llama 3 论文报告了54天内419次意外中断，但有效训练时间仍超过90%。更快的启动和检查点保存以及更好的诊断工具，是原因之一。[第3.3.4节][llama3]
+
+如今框架已内置分片和异步保存。PyTorch 的 DCP 并行保存每个秩的分片，并能在加载时重新分片。[Introduction][dcp]
+
+下一步：[分布式训练](/zh/wiki/distributed-training/)和[数据并行](/zh/wiki/data-parallelism/)解释了为什么一次故障会让整个作业停下来。[随机数与随机种子](/zh/wiki/random-seeds/)介绍生成器状态。[实验跟踪](/zh/wiki/experiment-tracking/)和[训练流水线](/zh/wiki/training-pipelines/)介绍检查点在工作流中的位置。后续文章 `all-reduce` 介绍某个秩出故障时会卡住的集合通信，[FSDP](/zh/wiki/fsdp/) 介绍分片检查点所服务的分片训练。
+
+[aupy]: https://arxiv.org/pdf/1302.3752v1
+[llama3]: https://arxiv.org/pdf/2407.21783v3
+[opt]: https://arxiv.org/pdf/2205.01068v4
+[checknrun]: https://www.usenix.org/system/files/nsdi22-paper-eisenman.pdf
+[dcp]: https://docs.pytorch.org/docs/2.8/distributed.checkpoint.html
+[randomness]: https://docs.pytorch.org/docs/2.8/notes/randomness.html

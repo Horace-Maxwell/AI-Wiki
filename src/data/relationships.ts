@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "checkpoint-recovery": ["distributed-training", "random-seeds"],
+  "all-reduce": ["data-parallelism", "parallel-computing"],
   "fsdp": ["data-parallelism", "zero-optimization", "backpropagation", "mixed-precision"],
   "zero-optimization": ["adam", "mixed-precision", "data-parallelism", "activation-checkpointing"],
   "pipeline-parallelism": ["backpropagation", "minibatches", "gradient-accumulation", "activation-checkpointing"],
@@ -900,6 +902,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["checkpoint-recovery", "data-parallelism"],
+  ["checkpoint-recovery", "random-seeds"],
+  ["checkpoint-recovery", "activation-checkpointing"],
+  ["checkpoint-recovery", "experiment-tracking"],
+  ["checkpoint-recovery", "training-pipelines"],
+  ["checkpoint-recovery", "all-reduce"],
+  ["all-reduce", "tensor-parallelism"],
+  ["all-reduce", "pipeline-parallelism"],
+  ["all-reduce", "parallel-computing"],
+  ["all-reduce", "floating-point"],
   ["fsdp", "tensor-parallelism"],
   ["fsdp", "pipeline-parallelism"],
   ["fsdp", "gradient-clipping"],

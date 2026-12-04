@@ -1,0 +1,266 @@
+---
+{"topic": "checkpoint-recovery", "locale": "en", "title": "Checkpointing and fault recovery: saving training so a crash costs minutes, not weeks", "description": "Large training jobs fail often, so they save checkpoints and resume from the latest one. Learn what a checkpoint must hold (weights, optimizer state, step, random state, data position), how often big runs fail, how to choose the interval with Young's square-root formula, how asynchronous and sharded checkpoints cut the pause, and what exact resumption requires.", "kind": "engineering", "level": "intermediate", "sources": ["aupy-checkpointing-prediction-2013-scoped-017", "grattafiori-llama3-2024-scoped-017", "zhang-opt-2022-scoped-017", "eisenman-check-n-run-2022-scoped-017", "pytorch-dcp-2-8-scoped-017", "pytorch-randomness-2-8-scoped-017"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Save often enough, but not too often</h2>
+
+A checkpoint is a saved copy of everything a training run needs to continue. When a machine fails, the job restarts from the latest checkpoint instead of from the beginning. The hard part is choosing what to save and how often.
+
+Think of a long video game with save points. Save too rarely and a crash sends you back hours. Save after every step and you spend more time saving than playing. Somewhere in between is a sweet spot.
+
+Big training runs crash a lot. During 54 days of training Llama 3 405B on up to 16,000 GPUs, Meta counted 419 unexpected interruptions. [§3.3.4][llama3] Without checkpoints, such a run would never finish.
+
+A checkpoint must also be complete. Saving only the model weights is not enough to continue the same run. The optimizer's memory (such as momentum), the step counter, the random-number state and the position in the data all matter. [§4.1][checknrun]
+
+<h2 id="theory">What to save, how often, and how fast</h2>
+
+This section covers how often large jobs fail, what a checkpoint must contain, how to pick the interval, and how to make each checkpoint cheaper.
+
+### How often big jobs fail
+
+Meta's Llama 3 paper gives a detailed record. In a 54-day snapshot there were 466 job interruptions: 47 planned, for maintenance or configuration changes, and 419 unexpected. About 78% of the unexpected ones were confirmed or suspected hardware problems. GPU issues alone made up 58.7%. [§3.3.4, Table 5][llama3] That is roughly one unexpected interruption every 3.1 hours, by our arithmetic (54 × 24 hours / 419).
+
+Why so many? Training is synchronous: every step waits for every GPU. So a single GPU failure may force a restart of the whole job. [§3.3.4][llama3] The more parts a job uses, the more often one of them breaks.
+
+Other teams report the same pattern. OPT-175B ran on 992 A100 GPUs. Hardware failures caused at least 35 manual restarts and the cycling out of over 100 hosts in about two months, and the team estimates 70 or more automatic restarts. After each manual restart, training resumed from the last saved checkpoint. [§2.4, §2.5][opt] At Meta, in one month across 21 clusters, the longest-running 10% of failed jobs had run at least 13.5 hours before failing. [§3.1][checknrun]
+
+Checkpoints help with more than hardware. When OPT-175B's loss diverged, the team restarted from an earlier checkpoint with a lower learning rate. [§2.5][opt]
+
+### What a checkpoint must contain
+
+Check-N-Run, Meta's checkpointing system for recommendation models, lists the trainer state: every model layer, the optimizer state and the metrics. In a distributed job each GPU that holds a unique part of the model must save its part. [§4.1][checknrun]
+
+The data position matters too. Check-N-Run saves which pieces of the dataset are still pending and how far each partly read piece has got. Without that, a resumed run would see different data and could train on some samples twice. [§4.1][checknrun]
+
+A practical list for typical neural-network training is therefore:
+
+- the weights, and the optimizer's state, such as [momentum](/en/wiki/momentum/) or [Adam](/en/wiki/adam/)'s running averages;
+- the step counter, which drives the [learning-rate schedule](/en/wiki/learning-rate-schedules/) and [warmup](/en/wiki/warmup/);
+- the state of every random-number generator, which drives shuffling and [dropout](/en/wiki/dropout/) (see [random seeds](/en/wiki/random-seeds/));
+- the data loader's position, including batches already read but not yet used.
+
+That last point is subtle. In Check-N-Run, separate machines read data ahead of the trainers, so some batches are always "in flight". The system tells the readers to deliver exactly the batches up to the next checkpoint. Nothing is in flight when the checkpoint is taken. [§4.1][checknrun]
+
+### Choosing the interval
+
+Two costs pull in opposite directions. Each checkpoint pauses training for a time $C$. Each failure throws away the work done since the last checkpoint, plus a restart time $R$.
+
+The failure rate depends on scale. Aupy, Robert, Vivien and Zaidouni note that a platform of $N$ components, each with mean time between failures $M_{\text{ind}}$, fails on average every $M$ hours, whatever the failure distribution. [§2.3][aupy]
+
+$$M=\frac{M_{\text{ind}}}{N}$$
+
+In words: a thousand parts that each fail once every thousand days give a job that fails about once a day.
+
+Now count the waste, the share of time not spent on useful work. Checkpoints cost $C$ for every $\tau$ minutes of work. A failure strikes, on average, halfway through an interval, so it costs about $\tau/2$ of lost work plus $R$. [§3][aupy] Dropping small cross terms gives a simple first-order estimate. This form is our simplification of their analysis: they count the period including the checkpoint, while we use the work time $\tau$.
+
+$$\text{waste}(\tau)\approx\frac{C}{\tau}+\frac{\tau/2+R}{M}$$
+
+In words: frequent checkpoints make the first term large; rare checkpoints make the second term large.
+
+Setting the derivative to zero gives the best interval. The restart time $R$ does not depend on $\tau$, so at this order it drops out.
+
+$$\tau^{*}=\sqrt{2CM}$$
+
+In words: the best interval grows with the square root of both the checkpoint cost and the time between failures. Quadruple the failure rate, and you should checkpoint twice as often.
+
+This is the work interval in Young's 1974 formula $T_{\text{opt}}=\sqrt{2MC}+C$, as restated by Aupy and colleagues; the extra $C$ is the checkpoint itself. Daly's later refinement adds the recovery time inside the square root, and Aupy and colleagues derive yet another refinement. [§1, §3][aupy] We did not read Young's or Daly's papers directly.
+
+These formulas are first-order. They assume failures are rare compared with the interval, with at most one failure per interval. Aupy and colleagues cap the interval at $0.27M$, which keeps the chance of two or more failures in one interval at or below 3%. [§3][aupy]
+
+### Making checkpoints cheaper
+
+The formula says a cheaper checkpoint allows a shorter interval and less waste. Large models make this pressing. Llama 3's checkpoints, from 1 MB to 4 GB per GPU, arrive in bursts that saturate a storage system with 2 TB/s sustained throughput. Meta aimed to shorten the pause and checkpoint more often, to reduce lost work. [§3.3.1][llama3]
+
+<strong>Decoupled (asynchronous) checkpoints.</strong> Check-N-Run stalls training only while it copies the model from GPU memory to CPU memory. Background CPU processes then optimize and write it while training continues. The stall was under 7 seconds for a model on 128 GPUs, under 0.4% of time with checkpoints every 30 minutes. [§4.2, §6.1][checknrun] PyTorch's Distributed Checkpoint offers a similar async_save: it copies the state to CPU memory, then writes in a separate thread. [async_save][dcp]
+
+A background write is not instantly safe. Check-N-Run declares a checkpoint valid only after every node has finished writing its part. A new checkpoint cannot start before the previous one is done. [§4.3, §4.4][checknrun]
+
+<strong>Sharded checkpoints.</strong> When the model is split across GPUs, each rank can write only its own shard, in parallel. PyTorch's Distributed Checkpoint writes at least one file per rank. It can also reshard when loading, so a job saved on one cluster layout can resume on another. [Introduction, save][dcp]
+
+<strong>Smaller checkpoints.</strong> Recommendation models update only part of their huge embedding tables in each interval; Check-N-Run measured about 26% per 30 minutes. It saves only the changed rows, and stores them quantized to fewer bits. Together these cut write bandwidth by 6 to 17 times and storage by 2.5 to 8 times. [§3.3, §5, abstract][checknrun] Quantization costs a little accuracy each time a job restores from it: 4-bit checkpoints stayed within their accuracy budget for up to 20 restores, 2-bit ones for only one. [§6.2][checknrun]
+
+<h2 id="implementation">Simulating failures and resumption</h2>
+
+The program below has three parts. The first simulates a long job hit by random failures and sweeps the checkpoint interval. The second repeats the sweep with a much faster checkpoint. The third trains a small model, "crashes" it, and resumes from a checkpoint with and without each piece of state. Everything is synthetic, and the times are invented.
+
+```python
+import copy
+
+import numpy as np
+
+# Part 1: a long job hit by random failures (synthetic; times in minutes).
+# Work runs in segments of TAU minutes, each followed by a checkpoint that
+# blocks training for C minutes. A failure destroys the segment in progress
+# (including a checkpoint being written); the job then spends R minutes
+# restarting and resumes from the last completed checkpoint.
+M, C, R, WORK, RUNS = 180.0, 2.0, 10.0, 20000.0, 40
+
+
+def simulate(tau, c, seed):
+    rng = np.random.default_rng(seed)
+    done = wall = lost = saving = 0.0
+    while done < WORK:
+        seg = min(tau, WORK - done)
+        fail_at = rng.exponential(M)
+        if fail_at < seg + c:
+            wall += fail_at + R
+            lost += min(fail_at, seg)
+        else:
+            wall += seg + c
+            done += seg
+            saving += c
+    return wall, lost, saving
+
+
+def first_order_waste(tau, c):
+    return c / tau + (tau / 2 + R) / M
+
+
+print("1) Interval sweep: M = 180 min between failures, C = 2 min, R = 10 min")
+print("  tau  simulated waste  lost work  saving  first-order waste")
+results = {}
+for tau in (5, 10, 15, 20, 27, 35, 50, 80, 120):
+    runs = [simulate(tau, C, seed) for seed in range(RUNS)]
+    wall, lost, saving = np.mean(runs, axis=0)
+    results[tau] = 1 - WORK / wall
+    print(f"{tau:5d} {100 * results[tau]:12.1f}% {lost / 60:10.1f} h {saving / 60:6.1f} h"
+          f" {100 * first_order_waste(tau, C):11.1f}%")
+best = min(results, key=results.get)
+print(f"best interval in the sweep: {best} min; sqrt(2*C*M) = {np.sqrt(2 * C * M):.1f} min")
+print(f"no checkpoints: chance of 20000 failure-free minutes = exp(-WORK/M) = "
+      f"{np.exp(-WORK / M):.1e}")
+
+print()
+print("2) Cheaper checkpoints (C = 0.2 min, e.g. a fast in-memory snapshot)")
+for tau in (8.5, 27):
+    runs = [simulate(tau, 0.2, seed) for seed in range(RUNS)]
+    wall = np.mean([r[0] for r in runs])
+    print(f"tau = {tau:4.1f} min: simulated waste {100 * (1 - WORK / wall):.1f}%, "
+          f"first-order {100 * first_order_waste(tau, 0.2):.1f}%")
+print(f"sqrt(2*C*M) = {np.sqrt(2 * 0.2 * M):.1f} min")
+
+# Part 2: resuming a small training run from a checkpoint (synthetic data).
+# SGD with momentum, a warmup-then-decay learning rate, a fresh shuffle each
+# epoch and random input dropout: every piece of state matters.
+rng0 = np.random.default_rng(1)
+X = rng0.normal(size=(1000, 20))
+y = X @ rng0.normal(size=20) + 0.1 * rng0.normal(size=1000)
+BATCH, STEPS, CRASH = 32, 400, 230
+
+
+def lr(step):
+    return 0.05 * min(1.0, (step + 1) / 50) * 0.5 * (1 + np.cos(np.pi * step / STEPS))
+
+
+def fresh_state(seed=0):
+    rng = np.random.default_rng(seed)
+    return {"w": np.zeros(20), "v": np.zeros(20), "step": 0,
+            "perm": rng.permutation(1000), "pos": 0, "rng": rng}
+
+
+def train(s, n_steps):
+    for _ in range(n_steps):
+        if s["pos"] + BATCH > 1000:
+            s["perm"], s["pos"] = s["rng"].permutation(1000), 0
+        idx = s["perm"][s["pos"]:s["pos"] + BATCH]
+        s["pos"] += BATCH
+        mask = s["rng"].random(20) > 0.1
+        xb = X[idx] * mask / 0.9
+        g = xb.T @ (xb @ s["w"] - y[idx]) / BATCH
+        s["v"] = 0.9 * s["v"] + g
+        s["w"] = s["w"] - lr(s["step"]) * s["v"]
+        s["step"] += 1
+    return s
+
+
+def loss(w):
+    return np.mean((X @ w - y) ** 2)
+
+
+ref = train(fresh_state(), STEPS)["w"]
+ckpt = copy.deepcopy(train(fresh_state(), CRASH))
+print()
+print(f"3) Crash at step {CRASH} of {STEPS}, then resume from the checkpoint")
+print(f"uninterrupted run: final loss {loss(ref):.6f}")
+variants = {
+    "restore everything": lambda s: s,
+    "momentum reset to zero": lambda s: {**s, "v": np.zeros(20)},
+    "RNG re-seeded from scratch": lambda s: {**s, "rng": np.random.default_rng(0)},
+    "data position lost (epoch restarts)": lambda s: {**s, "pos": 0},
+    "step counter lost (schedule restarts)": lambda s: {**s, "step": 0},
+}
+for name, damage in variants.items():
+    w = train(damage(copy.deepcopy(ckpt)), STEPS - CRASH)["w"]
+    print(f"{name:38s} bit-identical {str(np.array_equal(w, ref)):5s} "
+          f"max |w - ref| {np.abs(w - ref).max():.2e}  final loss {loss(w):.6f}")
+```
+
+<strong>The interval sweep.</strong> With failures every 180 minutes on average, 2-minute checkpoints and 10-minute restarts, the waste is lowest near 27 minutes (18.7%). The formula gives $\sqrt{2\cdot2\cdot180}=26.8$ minutes. Checkpointing every 5 minutes wastes 33.7%, mostly on 133 hours of saving. Checkpointing every 120 minutes wastes 34.8%, mostly on 146 hours of lost work.
+
+<strong>The curve is flat near the optimum.</strong> Anything from 20 to 35 minutes wastes between 18.7% and 19.0%. So rough estimates of $C$ and $M$ are good enough.
+
+<strong>The formula is first-order.</strong> Its waste estimate is too high here, by 1.8 points at 27 minutes and by 13 points at 5 minutes, where $C/\tau$ is far from small. Its minimum is still in the right place.
+
+<strong>Without checkpoints.</strong> The job needs 20,000 minutes of work. The chance of that many failure-free minutes in a row is $e^{-20000/180}$, about $5.6\times10^{-49}$. The job would essentially never finish.
+
+<strong>Cheaper checkpoints.</strong> If a checkpoint pauses training for only 0.2 minutes, as with a fast copy to CPU memory, the best interval drops to 8.5 minutes and the waste to 9.7%. Keeping the old 27-minute interval would waste 12.8%.
+
+<strong>Exact resumption.</strong> The small model trains for 400 steps with momentum, a warmup-then-cosine schedule, a fresh shuffle each epoch and random input dropout. It crashes at step 230. Restoring everything gives final weights that are bit-identical to the uninterrupted run. Every shortcut changes the final weights, from $1.27\times10^{-4}$ for a momentum reset to $1.11\times10^{-1}$ for a lost step counter, which restarts the schedule and also raises the final loss.
+
+Two of the damaged runs end with a lower loss than the original. Losing state does not always hurt the loss. It means the run is no longer the one you started, which matters for debugging and for comparing experiments.
+
+<h2 id="limitations">Limits and pitfalls</h2>
+
+This section lists what the interval formula ignores, where exact resumption stops, and what the cited systems do not cover.
+
+<strong>The formula's assumptions.</strong> Young-style formulas assume at most one failure per interval and an interval much shorter than the time between failures. [§3][aupy] Aupy and colleagues also note that adding components shrinks $M$, so past some scale the first-order analysis stops being valid. [§3][aupy]
+
+<strong>Checkpoints can fail too.</strong> A failure during a write destroys that checkpoint. The simulation counts this case. A system must keep the previous checkpoint until the new one is complete. [§4.4][checknrun]
+
+<strong>Not every failure is a crash.</strong> Llama 3's team also had to handle slow stragglers and silent data corruption. Stalls over NVLink could show up as hung operations with no clear error. [§3.3.4, Table 5][llama3] A checkpoint saved after silent corruption faithfully preserves the bad state. Restarting from an earlier checkpoint, as OPT's team did for divergence, is the fallback. [§2.5][opt]
+
+<strong>Exact resumption has limits.</strong> PyTorch does not guarantee identical results across releases, commits or platforms, or between CPU and GPU, even with the same seeds. [Reproducibility][randomness] Deterministic algorithms are often slower. [Reproducibility][randomness] DCP also gives no backward-compatibility guarantee for saved states across PyTorch versions. [save][dcp]
+
+<strong>Each data worker has its own random state.</strong> PyTorch's DataLoader reseeds its worker processes; PyTorch recommends passing a seeded generator and a worker_init_fn. [Reproducibility][randomness] A checkpoint that saves only the main process's generator may still not reproduce the data order.
+
+<strong>Smaller checkpoints are model-specific.</strong> Check-N-Run's differential checkpoints rely on recommendation models updating only some embedding rows. Ordinary dense networks update every parameter at every step. [§1][checknrun]
+
+<strong>Saving costs more than time.</strong> When tens of thousands of GPUs pause together, for example for a checkpoint, power draw can swing by tens of megawatts. [§3.3.4][llama3]
+
+<strong>Two different "checkpointings".</strong> [Activation checkpointing](/en/wiki/activation-checkpointing/) saves memory by recomputing activations during the backward pass. It has nothing to do with surviving failures. Choosing the best saved model on validation data is [early stopping](/en/wiki/early-stopping/).
+
+<strong>The simulation is a toy.</strong> It uses exponential failures, invented times and a tiny linear model. It shows the trade-offs, not the numbers of any real cluster.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover why the full state is needed, a hand calculation of the interval, a case where the formula breaks, a design choice and an evidence judgment.
+
+1. Why must a checkpoint include the random-number state and the data position, not only the weights?
+   <strong>Answer:</strong> The rest of the run draws random numbers for shuffling and dropout, and reads data in a fixed order. Without that state the resumed run sees different batches and different noise. In the example the weights then drifted by $6.8\times10^{-2}$ and $9.1\times10^{-2}$. Check-N-Run saves the reader state so a resumed run trains on the same data and does not repeat samples.
+2. A job runs on 16,000 GPUs. Each fails independently, on average once every 50,000 hours. A checkpoint pauses training for 2 minutes and a restart takes 10 minutes. Estimate the best interval and the waste.
+   <strong>Answer:</strong> $M=50000/16000=3.125$ hours, about 188 minutes. $\tau^*=\sqrt{2\cdot2\cdot187.5}=\sqrt{750}\approx27.4$ minutes. Waste $\approx2/27.4+27.4/375+10/187.5\approx0.073+0.073+0.053\approx0.20$, so about a fifth of the time.
+3. A checkpoint takes 30 minutes and the job fails every 60 minutes on average. What does the formula say, and should you trust it?
+   <strong>Answer:</strong> $\sqrt{2\cdot30\cdot60}=60$ minutes, the same as the time between failures. The formula's assumptions fail: the interval should be far shorter than $M$ (Aupy and colleagues cap it at $0.27M$, about 16 minutes), and two failures per interval become likely. Make checkpoints cheaper (asynchronous, sharded or smaller) or make the job fail less often.
+4. Writing a checkpoint takes 10 minutes, but only the first 20 seconds are spent copying the model to CPU memory. Failures come every 180 minutes. What should you change?
+   <strong>Answer:</strong> Use a decoupled save, so training pauses only for the copy. The effective $C$ falls from 10 to about 0.33 minutes, and $\tau^*$ falls from $\sqrt{2\cdot10\cdot180}=60$ to about 11 minutes, with much less waste. But a checkpoint is valid only once the background write has finished, and the next one cannot start before. The interval cannot be shorter than the write time, and the copy needs spare CPU memory.
+5. After a crash, the resumed run's loss curve matches the old one to three decimals. Is the resumption correct?
+   <strong>Answer:</strong> Not proven. In the example, resetting the momentum changed the weights by $1.3\times10^{-4}$ and the loss only in the fifth decimal. Test it directly: crash a short run on purpose, resume it, and compare the final weights bit by bit with an uninterrupted run, on the same hardware and software versions.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces checkpointing from supercomputers to large-model training, and where to read next.
+
+Checkpoint and restart is an old idea from high-performance computing. Young published a first-order formula for the best checkpoint interval in 1974, and Daly later refined it; Aupy and colleagues restate both and derive a further refinement. [§1, §3][aupy] Their framework also explains why failures grow with scale: more components mean a shorter time between failures. [§2.3][aupy]
+
+Deep-learning runs met the same problem as they grew. OPT-175B's 2022 report described dozens of hardware restarts. [§2.5][opt] Check-N-Run, also from 2022, showed asynchronous, differential and quantized checkpoints for terabyte-scale recommendation models. [Abstract][checknrun] The 2024 Llama 3 paper reported 419 unexpected interruptions in 54 days, yet more than 90% effective training time. Faster start-up and checkpointing and better diagnosis tools were part of the reason. [§3.3.4][llama3]
+
+Frameworks now build in sharded and asynchronous saving. PyTorch's Distributed Checkpoint saves each rank's shard in parallel and can reshard at load time. [Introduction][dcp]
+
+Next steps: [distributed training](/en/wiki/distributed-training/) and [data parallelism](/en/wiki/data-parallelism/) explain why one failure stops the whole job. [Random seeds](/en/wiki/random-seeds/) covers generator state. [Experiment tracking](/en/wiki/experiment-tracking/) and [training pipelines](/en/wiki/training-pipelines/) cover where checkpoints fit in a workflow. The later article `all-reduce` covers the collective that stalls when a rank fails, and [FSDP](/en/wiki/fsdp/) covers the sharded training that sharded checkpoints serve.
+
+[aupy]: https://arxiv.org/pdf/1302.3752v1
+[llama3]: https://arxiv.org/pdf/2407.21783v3
+[opt]: https://arxiv.org/pdf/2205.01068v4
+[checknrun]: https://www.usenix.org/system/files/nsdi22-paper-eisenman.pdf
+[dcp]: https://docs.pytorch.org/docs/2.8/distributed.checkpoint.html
+[randomness]: https://docs.pytorch.org/docs/2.8/notes/randomness.html

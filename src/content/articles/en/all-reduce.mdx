@@ -1,0 +1,329 @@
+---
+{"topic": "all-reduce", "locale": "en", "title": "All-reduce: summing across workers so everyone gets the answer", "description": "All-reduce combines one array from every worker, usually by summing, and gives every worker the same result. Learn the alpha-beta cost model, the naive, tree, recursive halving-doubling and ring algorithms, the 2(N-1)/N bandwidth bound, two-level variants, and how Horovod and NCCL use it to average gradients.", "kind": "engineering", "level": "intermediate", "sources": ["thakur-mpich-collectives-2005-scoped-017", "patarasuk-yuan-bandwidth-optimal-2009-scoped-017", "sergeev-horovod-2018-scoped-017", "nccl-2-27-7-docs-scoped-017", "nccl-tests-performance-md-scoped-017", "goyal-large-minibatch-v1"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017 (gemini-edits-017.json has no entries for this topic); I did the D012 readability pass on the opening section and the first paragraphs of the other sections in both languages, then checked the edited text. Research and prose were done by the same subagent, so I checked facts.md claims against the sources directly. I reran example.py with the pinned interpreter (numpy 1.26.4, OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1) and diffed it against example.stdout.txt (identical); both python blocks are byte-identical to example.py, the display equations match across languages, and every quoted number matches the output. By hand I re-derived the 1421 KB ring-versus-tree crossover at N = 64 ((126 - 12) x 10 us x 12.5 GB/s / (12 - 1.96875) = 1.42 MB), the ring and tree formulas against Thakur's sec. 4.2, 4.5, 5.1 and 5.3 expressions with gamma = 0, and exercises 2 and 3 (12.06 ms and 32.04 ms; 20.46 ms and about 0.21 ms). I downloaded and extracted Thakur et al.'s author copy (abstract, sec. 1, 3, 4.5, 5.1-5.5, 6), Patarasuk and Yuan's preprint (sec. 1, 2.1, Lemmas 3-5, Theorem 1, sec. 5 NCSA results), Horovod arXiv v3 (Going distributed, Leveraging a different type of algorithm, Introducing Horovod, Tensor Fusion, Benchmarks, reference [9]), Goyal et al. v1 sec. 4.1, the archived NCCL 2.27.7 Overview, Collective Operations and NCCL_ALGO pages, and nccl-tests PERFORMANCE.md at the pinned commit. I confirmed via the GitHub API that the NCCL v2.27.7-1 tag commit is dated 2025-07-24 and the nccl-tests commit 2024-07-25, both before the fact cutoff. Thakur's copy has no pagination, and Patarasuk's journal details come from Horovod's reference list; both are now stated in the source notes. Not checked: the figures of the PDFs beyond their captions, and the internals of NCCL's non-ring algorithms (only named).", "reviewRecord": "all-reduce"}
+---
+<h2 id="intuition">Everyone adds, everyone gets the total</h2>
+
+All-reduce is a group operation for many workers, such as GPUs. Each worker starts with an array of the same length. At the end, every worker holds the element-by-element sum of all the arrays. Training one model on many GPUs uses it to add up their gradients. [AllReduce][nccl]
+
+Picture eight shop branches, each with a list of today's sales per product. Every branch wants the company-wide list. One way is to mail everything to head office and mail the totals back. A smarter way passes partial totals around, so no single office does all the work.
+
+Machine learning needs exactly this. In [data parallelism](/en/wiki/data-parallelism/), every worker computes gradients on its own slice of the batch. An all-reduce sums those gradients, so every copy of the model takes the same step. [§4.1][goyal]
+
+The operation is fixed, but there are many ways to carry it out. They differ in how many messages they send and how big the messages are. This article shows the main algorithms, a simple way to price them, and why no single one wins everywhere.
+
+<h2 id="theory">Algorithms and their cost</h2>
+
+This section defines the operation, introduces a cost model, and then walks through five algorithms. It ends with the bandwidth limit that the best ones reach.
+
+### The operation
+
+Call the workers ranks $0$ to $N-1$. In a sum all-reduce, rank $k$ provides an array $x_k$ and receives $x_0+x_1+\dots+x_{N-1}$. Other operations such as min and max work the same way. Every rank must receive identical results. [AllReduce][nccl]
+
+Two simpler collectives help explain it. A **reduce** sums the arrays onto one rank, the root. A **broadcast** copies the root's array to everyone. A reduce followed by a broadcast is an all-reduce. [Collective Operations][nccl]
+
+Two more collectives split the work. A **reduce-scatter** sums the arrays but leaves each rank with only one block of the result. An **all-gather** collects one block from every rank and gives everyone the whole array. A reduce-scatter followed by an all-gather is also an all-reduce. [Collective Operations][nccl]
+
+All ranks must call the same collective with the same element count and data type. If they do not, NCCL's behaviour is undefined: the job can hang, crash or corrupt data. [Collective Operations][nccl]
+
+### Pricing a message
+
+Thakur, Rabenseifner and Gropp use a simple model. Sending $n$ bytes between two nodes costs $\alpha+n\beta$. Here $\alpha$ is a fixed start-up cost per message, the latency. $\beta$ is the time per byte, the inverse of bandwidth $B$. [§3][thakur]
+
+The model assumes each node can send one message and receive one message at the same time. It also assumes every pair of nodes is equally far apart. A third cost, $\gamma$ per byte, covers the local additions; this article mostly ignores it. [§3][thakur]
+
+Every algorithm then has a latency term (how many message rounds) and a bandwidth term (how many bytes per node). Short messages are dominated by latency, long ones by bandwidth. MPICH therefore keeps several algorithms and switches between them by message size and process count. [§1, §6][thakur]
+
+### Five algorithms
+
+<strong>Naive.</strong> Every rank sends its array to the root, which adds them up and sends the total back. The root handles $N-1$ arrays in and $N-1$ arrays out, one at a time. Its load grows with $N$ while the others sit idle.
+
+<strong>Binomial tree.</strong> In the first round, half of the ranks send to a partner, which adds. Then half of the remaining ranks send, and so on. After $\lceil\log_2 N\rceil$ rounds the root has the sum; a broadcast reverses the pattern. Each round moves a full array. The old MPICH all-reduce worked this way. [§4.2, §4.5][thakur]
+
+<strong>Recursive doubling.</strong> In round one, ranks at distance 1 swap whole arrays and add. Then ranks at distance 2 swap, then 4, and so on. After $\log_2 N$ rounds everyone has the sum. It is fast for short messages but sends the full array every round. [§4.5][thakur]
+
+<strong>Recursive halving and doubling.</strong> This is Rabenseifner's algorithm. In the first round, pairs exchange halves: each keeps one half and sends the other. The next round exchanges quarters with a partner twice as far away, and so on. That is a reduce-scatter. An all-gather then retraces the steps in reverse. [§4.5, §5.1][thakur] Goyal and colleagues describe the same pattern for their servers. [§4.1][goyal]
+
+<strong>Ring.</strong> Arrange the ranks in a circle and cut each array into $N$ blocks. In each of $N-1$ steps, every rank sends one block to its right-hand neighbour, which adds it to its own copy. Afterwards each rank owns one fully summed block. In $N-1$ more steps the finished blocks travel around the ring and overwrite the old ones. [§4.1][patarasuk] Horovod's paper gives the same picture: $2(N-1)$ exchanges, adding in the first half and replacing in the second. [Leveraging a different type of algorithm][horovod]
+
+### The cost formulas
+
+With the reduction cost ignored, Thakur and colleagues' ring formula becomes the following. [§5.3][thakur]
+
+$$T_{\text{ring}}=2(N-1)\,\alpha+2\,\frac{N-1}{N}\,\frac{S}{B}$$
+
+In words: the ring pays the start-up cost $2(N-1)$ times, but each rank sends only a little less than two copies of the message $S$, however many ranks there are.
+
+The tree and halving-doubling formulas, for $N$ a power of two, are these. [§4.2, §4.5, §5.1][thakur]
+
+$$T_{\text{tree}}=2\lceil\log_2 N\rceil\left(\alpha+\frac{S}{B}\right),\qquad T_{\text{h/d}}=2\log_2 N\,\alpha+2\,\frac{N-1}{N}\,\frac{S}{B}$$
+
+In words: the tree has few rounds, but every round carries the whole message. Halving-doubling has the tree's few rounds and the ring's small byte count.
+
+For non-power-of-two counts, halving-doubling first folds some ranks into partners. That roughly doubles the data moved; a "binary blocks" variant reduces the penalty in many cases. [§5.1, §5.2][thakur] The ring has no such problem, but its latency term grows with $N$. Thakur and colleagues recommend it for small or medium process counts or large vectors. [§5.3][thakur]
+
+### The bandwidth limit
+
+Patarasuk and Yuan proved a lower bound. For one item on $N$ processes, at least $2(N-1)$ partial results must be sent. With many items, some process must send at least about $2(N-1)/N$ times the whole message. So no all-reduce can beat roughly twice the time to send the message once. [§3, Lemmas 3–5][patarasuk]
+
+The ring meets that bound when the data divides evenly into $N$ blocks and the ring has no contention. Patarasuk and Yuan call it bandwidth optimal. [§4.1, Theorem 1][patarasuk] It is not latency optimal: its number of rounds grows with $N$. [§7][patarasuk]
+
+Halving-doubling sends the same number of bytes in fewer rounds. Why use a ring at all? Real networks are not flat. The butterfly pattern of halving-doubling makes many pairs talk across the network at once, and on clusters of multi-core nodes that causes contention. A ring only talks to neighbours and can be laid out without contention. [§1][patarasuk]
+
+NVIDIA's nccl-tests turn the bound into a measurement. They report algorithm bandwidth $S/t$ and a "bus bandwidth" adjusted for the ring factor. [PERFORMANCE.md][nccltests]
+
+$$\text{busbw}=\frac{S}{t}\cdot\frac{2(N-1)}{N}$$
+
+In words: multiply the plain bandwidth $S/t$ by the extra traffic factor that an optimal all-reduce must carry. The result can be compared with the link's peak speed, whatever $N$ is.
+
+### Two-level all-reduce
+
+Many clusters have fast links inside a server and slower links between servers. Goyal and colleagues used three phases: sum the 8 GPUs' buffers inside each server, all-reduce across servers, then broadcast back to each GPU. [§4.1][goyal] Patarasuk and Yuan compared similar node-aware variants, built from binomial trees or from the butterfly. [§5][patarasuk]
+
+<h2 id="implementation">Simulating the algorithms</h2>
+
+The program below simulates $N$ workers in one process. Each algorithm is written as rounds of messages. The program checks that every worker gets the exact sum, counts how much data each worker sends, and prices each round with the alpha-beta model. The constants ($\alpha=10$ µs, 12.5 GB/s, and the two-level link speeds) are invented, and local addition time is ignored.
+
+```python
+import numpy as np
+
+# N simulated workers in one process. Each algorithm is a list of rounds;
+# a round is a list of messages (src, dst, lo, hi, add) over element range
+# [lo, hi). All messages in a round use the buffers as they were before it.
+# Alpha-beta model: a message of b bytes costs ALPHA + b / BW, a round costs
+# its slowest message, and local addition time is ignored.
+ALPHA, BW = 10e-6, 12.5e9  # 10 microseconds, 12.5 GB/s (invented)
+
+
+def run(bufs, rounds):
+    n, length = bufs.shape
+    sent = np.zeros(n)
+    for msgs in rounds:
+        old = bufs.copy()
+        for src, dst, lo, hi, add in msgs:
+            if add:
+                bufs[dst, lo:hi] += old[src, lo:hi]
+            else:
+                bufs[dst, lo:hi] = old[src, lo:hi]
+            sent[src] += (hi - lo) / length
+    return sent
+
+
+def sim_time(rounds, length, size, link=lambda s, d: (ALPHA, BW)):
+    total = 0.0
+    for msgs in rounds:
+        total += max(link(s, d)[0] + (hi - lo) / length * size / link(s, d)[1]
+                     for s, d, lo, hi, _ in msgs)
+    return total
+
+
+def naive(n, length):
+    gather = [[(r, 0, 0, length, True)] for r in range(1, n)]
+    bcast = [[(0, r, 0, length, False)] for r in range(1, n)]
+    return gather + bcast
+
+
+def tree(n, length):
+    up, down, d = [], [], 1
+    while d < n:
+        up.append([(r, r - d, 0, length, True) for r in range(d, n, 2 * d)])
+        down.insert(0, [(r - d, r, 0, length, False) for r in range(d, n, 2 * d)])
+        d *= 2
+    return up + down
+
+
+def halving_doubling(n, length):
+    own = [(0, length)] * n
+    rs, history, d = [], [], 1
+    while d < n:
+        msgs, new = [], []
+        for r in range(n):
+            lo, hi = own[r]
+            mid = (lo + hi) // 2
+            keep, give = ((lo, mid), (mid, hi)) if r & d == 0 else ((mid, hi), (lo, mid))
+            msgs.append((r, r ^ d, *give, True))
+            new.append(keep)
+        rs.append(msgs)
+        history.append((d, own))
+        own = new
+        d *= 2
+    ag = []
+    for d, before in reversed(history):
+        ag.append([(r, r ^ d, *own[r], False) for r in range(n)])
+        own = before
+    return rs + ag
+
+
+def ring(ranks, lo, hi):
+    n, c = len(ranks), (hi - lo) // len(ranks)
+    seg = lambda k: (lo + (k % n) * c, lo + (k % n + 1) * c)
+    rs = [[(ranks[i], ranks[(i + 1) % n], *seg(i - j), True) for i in range(n)]
+          for j in range(1, n)]
+    ag = [[(ranks[i], ranks[(i + 1) % n], *seg(i - j + 1), False) for i in range(n)]
+          for j in range(1, n)]
+    return rs, ag
+
+
+ALGOS = {
+    "naive": naive,
+    "tree": tree,
+    "halving-doubling": halving_doubling,
+    "ring": lambda n, length: sum(ring(list(range(n)), 0, length), []),
+}
+rng = np.random.default_rng(0)
+
+print("1) Every algorithm gives every worker the exact sum (integer-valued data)")
+for n in (4, 16, 64, 256):
+    length = 4 * n
+    data = rng.integers(-1000, 1000, size=(n, length)).astype(float)
+    truth = data.sum(axis=0)
+    line = []
+    for name, algo in ALGOS.items():
+        bufs = data.copy()
+        run(bufs, algo(n, length))
+        line.append(f"{name} {int(np.abs(bufs - truth).max())}")
+    print(f"N={n:3d}: max |error| " + ", ".join(line))
+
+print()
+print("2) With real-valued data the ring adds in a different order")
+n, length = 16, 64
+data = rng.normal(size=(n, length))
+bufs = data.copy()
+run(bufs, ALGOS["ring"](n, length))
+print(f"ring vs numpy sum: max |diff| = {np.abs(bufs - data.sum(axis=0)).max():.1e}")
+print(f"all 16 workers hold bit-identical results: {bool((bufs == bufs[0]).all())}")
+
+print()
+print("3) Data each worker sends, as a multiple of the message size S (N = 64)")
+n, length = 64, 256
+for name, algo in ALGOS.items():
+    rounds = algo(n, length)
+    sent = run(rng.normal(size=(n, length)), rounds)
+    print(f"{name:17s} rounds {len(rounds):4d}   max per worker {sent.max():6.3f}   "
+          f"min per worker {sent.min():6.3f}")
+print(f"ring formula 2(N-1)/N = {2 * 63 / 64:.3f}")
+
+print()
+print("4) Simulated time under the alpha-beta model (alpha 10 us, 12.5 GB/s)")
+sizes = [("4 KB", 4e3), ("1 MB", 1e6), ("256 MB", 256e6)]
+print("   N  size     " + "".join(f"{name:>18s}" for name in ALGOS))
+for n in (8, 64, 256):
+    length = 4 * n
+    plans = {name: algo(n, length) for name, algo in ALGOS.items()}
+    for label, size in sizes:
+        cells = "".join(f"{sim_time(p, length, size) * 1e3:15.3f} ms" for p in plans.values())
+        print(f"{n:4d}  {label:7s}{cells}")
+
+
+def ring_formula(n, size):
+    return 2 * (n - 1) * ALPHA + 2 * (n - 1) / n * size / BW
+
+
+def tree_formula(n, size):
+    return 2 * np.log2(n) * (ALPHA + size / BW)
+
+
+n = 64
+print(f"check N=64, S=256 MB: ring formula {ring_formula(n, 256e6) * 1e3:.3f} ms, "
+      f"tree formula {tree_formula(n, 256e6) * 1e3:.3f} ms")
+cross = (2 * (n - 1) - 2 * np.log2(n)) * ALPHA * BW / (2 * np.log2(n) - 2 * (n - 1) / n)
+print(f"ring beats the binomial tree at N=64 once S > {cross / 1e3:.0f} KB")
+t = ring_formula(n, 256e6)
+algbw = 256e6 / t
+print(f"ring, N=64, S=256 MB: algbw {algbw / 1e9:.2f} GB/s, "
+      f"busbw = algbw x 2(N-1)/N = {algbw * 2 * 63 / 64 / 1e9:.2f} GB/s (link 12.5)")
+
+print()
+print("5) Two-level (hierarchical) all-reduce: 4 nodes x 8 GPUs")
+G, M = 4, 8
+n, length, size = G * M, 4 * G * M, 256e6
+FAST, SLOW = (2e-6, 150e9), (10e-6, 12.5e9)
+link = lambda s, d: FAST if s // M == d // M else SLOW
+flat = ALGOS["ring"](n, length)
+c = length // M
+intra = [ring(list(range(g * M, g * M + M)), 0, length) for g in range(G)]
+inter = [sum(ring([g * M + m for g in range(G)], m * c, m * c + c), []) for m in range(M)]
+phase1 = [sum((intra[g][0][j] for g in range(G)), []) for j in range(M - 1)]
+phase2 = [sum((inter[m][j] for m in range(M)), []) for j in range(2 * (G - 1))]
+phase3 = [sum((intra[g][1][j] for g in range(G)), []) for j in range(M - 1)]
+twolevel = phase1 + phase2 + phase3
+data = rng.integers(-1000, 1000, size=(n, length)).astype(float)
+two_formula = (2 * (M - 1) * FAST[0] + 2 * (M - 1) / M * size / FAST[1]
+               + 2 * (G - 1) * SLOW[0] + 2 * (G - 1) / G * size / M / SLOW[1])
+for name, plan in (("flat ring", flat), ("two-level", twolevel)):
+    bufs = data.copy()
+    run(bufs, plan)
+    err = int(np.abs(bufs - data.sum(axis=0)).max())
+    slow = sum(any(s // M != d // M for s, d, *_ in r) for r in plan)
+    print(f"{name:9s}: rounds {len(plan):3d}, max |error| {err}, time "
+          f"{sim_time(plan, length, size, link) * 1e3:7.2f} ms, "
+          f"rounds on slow links {slow}")
+print(f"two-level formula: {two_formula * 1e3:.2f} ms")
+```
+
+<strong>All correct.</strong> With integer-valued data, all four algorithms give every worker exactly the true sum, for $N$ from 4 to 256. Integers make floating-point rounding vanish, so any error would be a bug.
+
+<strong>Same values everywhere, but a different order.</strong> With real-valued data, the ring's result differs from numpy's sum by $2.2\times10^{-15}$. The ring adds the numbers in a different order, and [floating-point](/en/wiki/floating-point/) addition is not associative. Yet all 16 workers hold bit-identical results, because each block is summed once and then copied. That matches MPI's rule that every process must get the same result. [§2.1][patarasuk]
+
+<strong>Bytes sent.</strong> At $N=64$, the ring and halving-doubling send 1.969 times the message per worker, exactly $2(N-1)/N$. In the tree the root sends 6 copies ($\log_2 64$) during the broadcast. The naive root sends 63 copies.
+
+<strong>Time.</strong> For a 4 KB message on 64 workers, the ring takes 1.261 ms, almost as slow as naive (1.300 ms), because it pays 126 start-up costs. Tree and halving-doubling take about 0.12 ms. For 256 MB the picture flips: the ring takes 41.580 ms and halving-doubling 40.440 ms, against 245.880 ms for the tree. The formulas give the same numbers. At $N=64$ the ring overtakes the tree once the message exceeds about 1421 KB.
+
+<strong>Bus bandwidth.</strong> The 256 MB ring has an algorithm bandwidth of 6.16 GB/s, about half the link speed. Its bus bandwidth is 12.12 GB/s, close to the 12.5 GB/s link. That is the point of the nccl-tests convention. [PERFORMANCE.md][nccltests]
+
+<strong>Two levels.</strong> With 4 nodes of 8 GPUs, a flat ring needs 62 rounds and each crosses a slow link in this toy model: 40.30 ms. The two-level version does a fast reduce-scatter inside each node, then 8 small rings across nodes in parallel, then a fast all-gather. It uses 6 slow rounds and takes 6.91 ms. The gain depends on two toy assumptions: each GPU has its own inter-node link, and the 8 cross-node rings do not contend with each other.
+
+In this flat, contention-free model halving-doubling is never slower than the ring. That is a limit of the model, as the next section explains.
+
+<h2 id="limitations">Limits of the algorithms and of the model</h2>
+
+This section lists where each algorithm struggles and what the simple cost model leaves out.
+
+<strong>No single algorithm wins.</strong> On a Cray T3E, the fastest all-reduce depended on both message size and process count. Recursive doubling won for buffers up to 32 bytes; other algorithms won for larger buffers. [§5.4, Fig. 14][thakur] Cutoffs differ between machines and networks. [§6][thakur]
+
+<strong>The ring pays latency.</strong> Its $2(N-1)$ rounds make it slow for small messages and very large $N$. Patarasuk and Yuan measured a break-even size of 256 KB on 128 processors. They note it can be much larger for larger $N$, because the ring's round count grows with $N$. [§5][patarasuk]
+
+<strong>Contention is outside the model.</strong> The alpha-beta model assumes every pair of nodes is equally close. Thakur and colleagues state this flat assumption and leave hierarchical networks to future work. [§6][thakur] On real multi-core clusters, the butterfly pattern caused contention, and a ring beat the native butterfly for messages above 256 KB on 128 processors. [§5][patarasuk] Yet on Goyal's 32 servers halving-doubling was 3 times faster than the ring. [§4.1][goyal] Which wins is an empirical question.
+
+<strong>Powers of two.</strong> Halving-doubling needs extra steps for other process counts, roughly doubling the data moved. [§5.1][thakur] The profiled T3E workload spent 25% of its time on runs with non-power-of-two counts. [§1][thakur]
+
+<strong>Small tensors.</strong> Many tiny all-reduces waste start-up costs. Horovod's Tensor Fusion packs ready tensors into one buffer (64 MB by default) before reducing. It reported up to 65% improvement for models with many layers running on an unoptimized TCP network. [Tensor Fusion][horovod] PyTorch's gradient buckets follow the same idea, as the [data parallelism](/en/wiki/data-parallelism/) article explains.
+
+<strong>Floating-point order.</strong> Different algorithms add in different orders, so results can differ in the last bits between algorithms or process counts. The ring also uses different bracketing for different elements. [§1, §4.1][patarasuk]
+
+<strong>Everyone must take part.</strong> An all-reduce cannot finish until every rank joins. A slow or failed rank stalls all the others, and mismatched calls can hang the job. [Collective Operations][nccl] Recovering from such failures is the subject of the later article `checkpoint-recovery`.
+
+<strong>The simulation is a toy.</strong> It uses invented constants, lockstep rounds and no contention. It explains the shape of the trade-offs, not the speed of any real cluster.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover why reduce-scatter plus all-gather works, a hand calculation, a small-message counterexample, a design choice and a benchmark judgment.
+
+1. Why is a reduce-scatter followed by an all-gather an all-reduce, and why is it cheaper than a tree for large messages?
+   <strong>Answer:</strong> After the reduce-scatter, each rank owns the complete sum of one block of $S/N$ bytes. The all-gather copies every finished block to every rank, so everyone ends with the full sum. Each rank sends $(N-1)/N\cdot S$ bytes in each phase, $2(N-1)/N\cdot S$ in total. A tree moves the whole $S$ in every one of its $2\log_2 N$ rounds.
+2. Take $N=4$, $S=100$ MB, $\alpha=10$ µs and $B=12.5$ GB/s. Compute the ring and binomial-tree times.
+   <strong>Answer:</strong> Sending 100 MB takes 8 ms. Ring: $6\times10$ µs $+\,2\cdot\tfrac34\cdot8$ ms $=0.06+12=12.06$ ms. Tree: $4\times(10\,\mu\text{s}+8\,\text{ms})=32.04$ ms. The ring's 12 ms bandwidth term equals the lower bound.
+3. The ring is bandwidth optimal. Is it the best choice for a 4 KB all-reduce on 1024 GPUs?
+   <strong>Answer:</strong> No. Its latency term alone is $2\cdot1023\cdot10$ µs, about 20.5 ms. A tree needs $20\times(10\,\mu\text{s}+0.33\,\mu\text{s})$, about 0.21 ms. Bandwidth optimality only matters when bytes, not start-up costs, dominate.
+4. You run on 16 servers with 8 GPUs each, fast links inside a server and slower ones between servers. How would you organise the all-reduce?
+   <strong>Answer:</strong> Use two levels, as Goyal and colleagues did: combine within each server, all-reduce across servers, then share the result back inside each server. Across servers, halving-doubling suits small and medium buffers and power-of-two counts; a ring suits very large buffers or awkward counts. In practice let NCCL choose (its default) and check the bus bandwidth against the link speed.
+5. A benchmark reports bus bandwidth dropping from 12 to 6 GB/s as $N$ grows from 8 to 256, using 4 KB messages. Does this prove a network fault?
+   <strong>Answer:</strong> No. At 4 KB the latency term dominates, and it grows with the number of rounds. Bus bandwidth approaches the link speed only for large messages. Repeat the test at hundreds of megabytes before blaming the hardware.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces how all-reduce moved from supercomputing into deep learning, and where to read next.
+
+All-reduce comes from parallel computing, where MPI defines it as MPI_Allreduce. [§1][patarasuk] A profiling study on a Cray T3E found that more than 40% of MPI time went to all-reduce and reduce. [§1][thakur] In 2005 Thakur, Rabenseifner and Gropp described the size-dependent algorithm choices in the MPICH library. [Abstract][thakur] In 2009 Patarasuk and Yuan proved the bandwidth lower bound and showed the ring meets it. [Abstract][patarasuk]
+
+Deep learning adopted these ideas around 2017. Goyal and colleagues trained ResNet-50 in one hour on 256 GPUs with a hierarchical all-reduce. [§4.1, §5][goyal] Horovod's authors found that standard parameter-server TensorFlow lost about half of 128 GPUs' capacity to communication. They switched to ring-allreduce, popularised by Baidu in 2017 and based on Patarasuk and Yuan. [Going distributed; Leveraging a different type of algorithm][horovod] Horovod then replaced Baidu's ring with NCCL and reported 88% scaling efficiency on its benchmarks. [Introducing Horovod; Horovod Benchmarks][horovod]
+
+NCCL is NVIDIA's topology-aware library for collectives on GPUs. It runs each collective as a single GPU kernel that both communicates and adds. [Overview][nccl] Version 2.27.7 can choose among the Ring, Tree, CollnetChain, CollnetDirect, NVLS, NVLSTree and PAT algorithms, and picks automatically by default. [NCCL_ALGO][nccl] This article does not describe how those newer algorithms work.
+
+Next steps: [data parallelism](/en/wiki/data-parallelism/) explains why gradients are all-reduced and how PyTorch overlaps it with backpropagation. [Distributed training](/en/wiki/distributed-training/) gives the overview, and [tensor parallelism](/en/wiki/tensor-parallelism/) and [pipeline parallelism](/en/wiki/pipeline-parallelism/) use collectives in other ways. [Parallel computing](/en/wiki/parallel-computing/) covers the general background. [ZeRO](/en/wiki/zero-optimization/) and [FSDP](/en/wiki/fsdp/) use reduce-scatter and all-gather on their own.
+
+[thakur]: https://wgropp.cs.illinois.edu/bib/papers/pdata/2005/ijhpca-coll.pdf
+[patarasuk]: https://www.cs.fsu.edu/~xyuan/paper/09jpdc.pdf
+[horovod]: https://arxiv.org/pdf/1802.05799v3
+[nccl]: https://docs.nvidia.com/deeplearning/nccl/archives/nccl_2277/user-guide/docs/index.html
+[nccltests]: https://github.com/NVIDIA/nccl-tests/blob/c6eb15875f508076f3f26de4f7da3899701bc4db/doc/PERFORMANCE.md
+[goyal]: https://arxiv.org/pdf/1706.02677v1
