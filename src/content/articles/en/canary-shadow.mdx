@@ -1,0 +1,305 @@
+---
+{"topic": "canary-shadow", "locale": "en", "title": "Canary and shadow deployment: testing a new model on real traffic", "description": "Canary analysis sends a small share of real traffic to a new model version and compares it with the old one; shadow deployment sends copies of requests to the new version without showing its answers. Learn how to choose canary size and duration, which metrics to compare, why checking a test every minute inflates false alarms and how sequential tests fix it, and how to run shadow mode for models: disagreement metrics, slices, delayed labels and the cost of duplicate inference.", "kind": "engineering", "level": "intermediate", "sources": ["sre-workbook-canarying-scoped-018", "olston-tf-serving-2017-scoped-017", "johari-always-valid-2015-scoped-018", "kohavi-controlled-experiments-2009-scoped-017", "breck-ml-test-score-2017-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Research and writing were done by one subagent, so facts.md claims were checked against the sources themselves. No Gemini style edits were logged for this topic (gemini-edits-018.json has no entries for it); the checker did the D012 readability pass itself in both languages before the factual check. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): output matched example.stdout.txt byte for byte, and the python block in both languages is byte-identical to example.py. Re-derived the canary sample-size formula and exercise 2, the Bonferroni threshold (3.14 for 60 looks), the reduction to Kohavi's 1/(4p(1-p)) and his coefficient 16 as about 2 times (1.96 + 0.84) squared, and the Gaussian mSPRT ratio as the ratio of the N(0, V + tau squared) and N(0, V) densities, which agrees with the normal-case mixture with V = sigma squared over n. Downloaded and re-read: the whole SRE Workbook canarying chapter (HTML text, footnotes 1 to 8); Olston et al. arXiv v2 section 2.1.1; Johari et al. arXiv v1 sections 1, 2 (continuous monitoring), 4 (mixture definition, the 1/alpha threshold and its martingale note, the normal case), 5, 6, appendices A and C, and reference 4; Kohavi et al. 2009 sections 3.1, 3.2, 3.2.2, 6.2.1 and 6.2.4; Breck et al. Infra 6 with Figure 2 and Monitor 7. Not checked: Johari's proofs and Table 1 values, Olston section 3.1 beyond what the article uses, and the site build or browser rendering.", "reviewRecord": "canary-shadow"}
+---
+<h2 id="intuition">Taste it on one table, or cook it in the back</h2>
+
+A canary sends a small share of real requests to a new model version and compares its behaviour with the old version serving everyone else. A shadow deployment sends copies of requests to the new version but never shows its answers to users. Both let you test on real traffic before you trust the new version; the hard part is deciding, with statistics, when the evidence is enough.
+
+Picture a restaurant changing a dish. A canary is serving the new recipe to a few tables and watching their faces. Shadow mode is cooking the new recipe in the back for every order, comparing it with the old plate, and throwing it away. The first shows real reactions but feeds a few guests a possible failure. The second risks no guest but doubles the cooking and cannot tell you whether anyone would have liked it.
+
+The [model serving](/en/wiki/model-serving/) article introduced both ideas. This article goes deeper. It covers how big and how long a canary should be and what to measure. It shows how to compare the canary with its baseline without fooling yourself, and how to run shadow mode for a model. [Canarying Releases][workbook]
+
+<h2 id="theory">How canary and shadow analysis work</h2>
+
+This section covers the canary setup, its size and duration, metric choice, the statistics of the comparison, and shadow mode for models.
+
+### Canary and control
+
+The SRE workbook defines canarying as a partial and time-limited deployment of a change, plus an evaluation that decides whether to continue. The part with the change is the **canary**; the rest of the service is the **control**. [Canarying Releases][workbook]
+
+A canary process needs three things. It needs a way to send a subset of traffic to the change, an evaluation that labels it good or bad, and a hook into the release process. The share of load on the canary should match the size of its population. Traffic can be split with platform version labels, load-balancer weights, proxy rules or DNS. [Requirements of a Canary Process, fn. 2; A Roll Forward Deployment Versus a Simple Canary Deployment][workbook]
+
+The comparison must be split by population. In the workbook's example a candidate fails 20% of requests on a 5% canary. The whole service's error rate rises only to 1%, which is easy to miss on a service-wide graph. Broken down by version, the canary's 20% stands out next to the control's low rate. [Requirements on Monitoring Data][workbook] A canary is judged against a concurrent control, not against last week. Time is one of the biggest sources of change in metrics, so before/after comparisons are risky. [Before/After Evaluation Is Risky][workbook]
+
+### Choosing the fraction and the duration
+
+The canary's share of traffic sets how fast it gathers evidence and how much harm it can do per minute. Its impact on the error budget (the unreliability a service may spend) is proportional to the traffic exposed. [Minimizing Risk to SLOs and the Error Budget][workbook]
+
+How many requests does a verdict need? A standard normal-approximation answer, arranged for a canary, is:
+
+$$N=\frac{(z_{1-\alpha}+z_{1-\beta})^{2}}{\Delta^{2}}\left(\frac{\sigma_c^{2}}{f}+\frac{\sigma_b^{2}}{1-f}\right)$$
+
+$N$ is the total number of requests, canary plus baseline. $\alpha$ is the accepted false-alarm rate and $1-\beta$ the power, the chance of catching a real regression. $\Delta$ is the size of the regression to detect and $f$ the canary's share. $\sigma_c^2$ and $\sigma_b^2$ are the per-request variances of the canary and baseline error rates, $p(1-p)$ for an error rate $p$. In words: the canary itself needs $fN$ requests, which barely depends on $f$ when $f$ is small, so halving the canary roughly doubles the time.
+
+This is the same arithmetic behind Kohavi's rules. Their sample size of about $16\sigma^2/\Delta^2$ per group uses the same ingredients. With equal variances the formula above is smallest at a 50/50 split, matching their $1/(4p(1-p))$ slowdown for a share $p$. [§3.2, p. 152; §6.2.4, p. 175][kohavi] Because $\Delta$ is squared, big regressions are caught very fast. A bug that drops a metric by 20% is detected in 1/400th of the time planned for a 1% effect. [§3.2.2, p. 153][kohavi]
+
+Statistics is not the only constraint. The canary must last long enough to see representative traffic. Homogeneous requests need less volume, and performance bugs often appear only at peak load, so an off-peak canary can miss them. The duration also has to fit the release rhythm: a team that ships daily cannot canary each release for a week. Run one canary at a time, because overlapping canaries mix their signals. [Choosing a Canary Population and Duration][workbook]
+
+A common answer is a staged canary. A small first stage watches the clearest signals, such as crashes and failed requests. Later, larger stages can judge noisier metrics. [Use a Gradual Canary][workbook]
+
+### Choosing what to compare
+
+Canary metrics should reveal problems users would notice. Service-level indicators (SLIs), the measurements behind a service's reliability targets, are a good start. Keep the top few, perhaps no more than a dozen. [Metrics Should Indicate Problems][workbook]
+
+Each metric needs a threshold, and both directions fail. Too strict, and good releases are blocked by false alarms. Too loose, and bad releases slip through. A noisy metric such as machine CPU makes the canary flaky, and flaky canaries end up disabled or ignored. Some errors are not the service's fault: a 404 can come from a broken link shared online, so the workbook suggests excluding 4xx codes and adding black-box probes. [Metrics Should Indicate Problems, fn. 8][workbook]
+
+Metrics must also be attributable to the change. Overloaded machines, odd kernels or neighbouring processes create differences that have nothing to do with the release. Per-request CPU time of the serving process is better than whole-machine CPU. [Metrics Should Be Representative and Attributable][workbook] Canary and control usually share backends and caches, and one client's request to the canary can change its next request to the control. So a "stop" verdict does not prove the canary is at fault, and absolute targets are needed alongside the comparison. [Dependencies and Isolation][workbook]
+
+Two practical rules close the list. A metric's aggregation window must not be longer than the canary: an errors-per-hour metric judged over a 30-minute canary can blame it for earlier unrelated errors. In batch pipelines, the canary must last at least one work unit, and each unit should stay on canary or control workers throughout. [Requirements on Monitoring Data; Canarying in Noninteractive Systems][workbook]
+
+### Comparing canary with baseline: the peeking problem
+
+The classic analysis is a **fixed-horizon test**. You decide the sample size first, wait, and test once. If both versions are equally good, a one-sided test at $\alpha=0.05$ raises a false alarm 5% of the time. Kohavi and colleagues recommend continuous A/A tests, two identical groups, to check that the system really shows about 5%. [§3.1, p. 151; §6.2.1, p. 174][kohavi] The [hypothesis testing](/en/wiki/hypothesis-testing/) and [p-values](/en/wiki/p-values/) articles explain the logic.
+
+Canary dashboards tempt you to look all the time. Johari, Pekelis and Walsh point out that p-values are only valid if you do not stop based on watching them. Stopping the first time $p\le\alpha$ gives a false-alarm rate of 100% in the limit. In their simulation of standard normal data checked after every observation, the rate already exceeds 30% by 10,000 observations. [§1, §2, App. C][johari] Each look is one more chance for noise to cross the line. This is the multiple-comparisons problem in time; see [multiple testing](/en/wiki/multiple-testing/).
+
+The simplest remedy is to plan $K$ looks and split $\alpha$ evenly among them:
+
+$$z_{\text{look}}=z_{1-\alpha/K}$$
+
+$z_{\text{look}}$ is the threshold each look's z-statistic must pass. By the union bound the chance of any false alarm stays at or below $\alpha$. With $\alpha=0.05$ and 60 looks the threshold rises from 1.645 to 3.14. The price is lower power for small regressions.
+
+A more flexible remedy is a sequential test with **always-valid p-values**. Such a p-value stays valid whenever you choose to stop, even if the choice depends on the data. [§3, Definition 1][johari] Johari and colleagues build one from the mixture sequential probability ratio test (mSPRT). It averages the likelihood ratio over a spread of possible effect sizes and stops when the ratio reaches $1/\alpha$; this keeps false alarms at or below $\alpha$. [§4, fn. 1][johari] With a normal approximation and a normal spread of effects, the ratio has a closed form, which we derive for the example:
+
+$$\Lambda_n=\sqrt{\frac{V_n}{V_n+\tau^{2}}}\exp\!\left(\frac{\tau^{2}\hat d_n^{2}}{2V_n\,(V_n+\tau^{2})}\right)$$
+
+$\hat d_n$ is the observed difference in error rate (canary minus baseline) at look $n$, $V_n$ its estimated variance, and $\tau^2$ the variance of the assumed spread of true differences. The canary is stopped and flagged when $\Lambda_n\ge1/\alpha$ and $\hat d_n>0$. In words: the ratio grows when the observed gap is large compared with its noise. The paper states the mixture only in general form; this Gaussian version is our own evaluation of it. Because $V_n$ is re-estimated from the data at every look, the $\alpha$ guarantee becomes approximate, and any false-alarm rate it shows in a simulation is an empirical result.
+
+Sequential tests are not free. The authors tested it on over 40,000 experiments from a commercial platform. Their test sometimes ran shorter than a fixed-horizon test planned for the effect each experiment actually showed, but could run two to three times longer. When the real effect was 30–50% larger than planned, it was usually much shorter. [App. A][johari] Their method went into production on that platform in January 2015, using a Central Limit Theorem approximation for two streams of binary data. [§5][johari] When one decision rests on several metrics, standard corrections such as Bonferroni and Benjamini–Hochberg can be applied to always-valid p-values. [§6][johari]
+
+### Shadow deployment for models
+
+In shadow mode, also called **traffic teeing**, production answers every request as usual. A copy goes to the new version, whose answer is logged and compared, then thrown away. The traffic is representative, and no user sees a wrong answer. [Traffic Teeing][workbook]
+
+TensorFlow Serving builds this in, though it calls it a canary. Both versions stay loaded, all traffic still goes to the older one, and a sample is teed to the newest to compare predictions. Once there is enough confidence, the server switches. This needs more peak resources but can keep users away from an important class of model bugs. [§2.1.1][tfs]
+
+What should a shadow log hold? At least the request key, both versions' outputs and scores, latency, and the attributes you will slice by, such as client type or region. From these come three families of checks. **Decision disagreement** is the share of requests where the two versions decide differently. **Score difference** is how far their scores move. **Distribution shift** compares, for example, the share of positive predictions. None of these needs labels, so they are available at once.
+
+Disagreement is not error. A retrained model is expected to change some decisions, and disagreement does not say which version is right. That judgement needs labels, which often arrive late. Breck and colleagues note that validation data is always older than live data and that true labels may be unknown for a while after serving. [Monitor 7, p. 7][breck] Disagreement is therefore a screen: it tells you where to look, and labels or a canary give the verdict. Slicing matters because a bug in a small segment vanishes in the overall average.
+
+Shadowing has costs and blind spots. Mirroring a share $s$ of traffic adds about $s$ times the inference cost, so full mirroring doubles it. Teeing is more complex to set up than a canary. In stateful systems the copies can interfere: a shared cache can inflate the shadow's hit rate and spoil latency numbers. [Traffic Teeing][workbook] Any side effects, such as charging a card or writing to a database, must be suppressed in the shadow. Shadowing can never show how users react to the new answers, so it complements a canary rather than replacing it.
+
+### Model-specific failure modes
+
+Some model bugs are mechanical. A model trained with newer library code may use an operation an older serving binary lacks, so the server refuses to load it. Breck and colleagues recommend testing that the model loads and serves real inputs, then turning it up gradually on a small share of traffic. [Infra 6, Fig. 2, p. 5][breck] Others are silent, such as a feature computed differently at serving time than in training; [feature stores](/en/wiki/feature-stores/) discusses this training–serving skew. Shadow comparisons by slice are one of the few ways to see such bugs before users do.
+
+<h2 id="implementation">Sizing a canary, peeking, and reading a shadow log</h2>
+
+The program below is synthetic. It uses invented traffic (600 requests per minute) and invented error rates, and no real service or model. Part 1 computes power and the time to a verdict for several canary sizes. Part 2 simulates 4,000 canaries per scenario to compare decision rules. Part 3 builds two small scoring models, plants a bug in one slice of traffic, and analyses the shadow log.
+
+```python
+from statistics import NormalDist
+import numpy as np
+
+# Synthetic canary and shadow analysis written for teaching. No real service,
+# model or traffic is involved; every rate below is an invented round number.
+
+ND = NormalDist()
+RATE = 600                  # requests per minute reaching the service
+ALPHA, POWER = 0.05, 0.80
+ZA, ZB = ND.inv_cdf(1 - ALPHA), ND.inv_cdf(POWER)
+
+print("Part 1. Canary fraction and duration (one-sided test, alpha 0.05)")
+
+
+def total_requests(p_base, p_canary, f):
+    var = p_canary * (1 - p_canary) / f + p_base * (1 - p_base) / (1 - f)
+    return (ZA + ZB) ** 2 * var / (p_canary - p_base) ** 2
+
+
+def power(p_base, p_canary, f, minutes):
+    n1, n0 = f * RATE * minutes, (1 - f) * RATE * minutes
+    se = np.sqrt(p_canary * (1 - p_canary) / n1 + p_base * (1 - p_base) / n0)
+    return ND.cdf((p_canary - p_base) / se - ZA)
+
+
+for p1 in (0.02, 0.05):
+    print(f"  baseline 1% errors, canary {p1:.0%}: power after 10/30/60/120 min, and 80% point")
+    print("  fraction   10 min  30 min  60 min 120 min   min to 80%  canary reqs  extra errors")
+    for f in (0.01, 0.05, 0.20, 0.50):
+        pw = [power(0.01, p1, f, m) for m in (10, 30, 60, 120)]
+        n = total_requests(0.01, p1, f)
+        print(f"  {f:7.0%} " + "".join(f"{x:8.2f}" for x in pw)
+              + f" {n / RATE:12.1f} {f * n:12.0f} {f * n * (p1 - 0.01):13.1f}")
+
+print()
+print("Part 2. Peeking: 20% canary, 2% baseline errors, a look every minute for 60 min")
+RUNS, LOOKS, F, P0 = 4000, 60, 0.20, 0.02
+TAU = 0.01                  # spread of the mSPRT mixing prior on the difference
+z_bonf = ND.inv_cdf(1 - ALPHA / LOOKS)
+
+
+def simulate(p_canary, seed):
+    rng = np.random.default_rng(seed)
+    n1 = np.arange(1, LOOKS + 1) * F * RATE
+    n0 = np.arange(1, LOOKS + 1) * (1 - F) * RATE
+    f1 = rng.binomial(int(F * RATE), p_canary, (RUNS, LOOKS)).cumsum(1)
+    f0 = rng.binomial(int((1 - F) * RATE), P0, (RUNS, LOOKS)).cumsum(1)
+    d = f1 / n1 - f0 / n0
+    pool = (f1 + f0) / (n1 + n0)
+    v = pool * (1 - pool) * (1 / n1 + 1 / n0)
+    v = np.where(v > 0, v, np.inf)
+    z = d / np.sqrt(v)
+    lam = np.sqrt(v / (v + TAU ** 2)) * np.exp(TAU ** 2 * d ** 2 / (2 * v * (v + TAU ** 2)))
+    rules = {
+        "fixed horizon, one look at 60 min": np.zeros_like(z, bool),
+        "peek every minute, z > 1.645": z > ZA,
+        f"alpha split over 60 looks, z > {z_bonf:.2f}": z > z_bonf,
+        "mSPRT, likelihood ratio >= 1/alpha": (lam >= 1 / ALPHA) & (d > 0),
+    }
+    rules["fixed horizon, one look at 60 min"][:, -1] = z[:, -1] > ZA
+    out = {}
+    for name, hit in rules.items():
+        any_hit = hit.any(1)
+        first = np.argmax(hit, 1) + 1
+        out[name] = (any_hit.mean(), first[any_hit].mean() if any_hit.any() else float("nan"))
+    return out
+
+
+null = simulate(P0, 1)
+small = simulate(0.025, 2)
+large = simulate(0.04, 4)
+print(f"  {'rule':40s} false    canary 2.5%      canary 4%")
+print(f"  {'':40s} alarm   power  stop min  power  stop min")
+for name in null:
+    print(f"  {name:40s} {null[name][0]:5.1%} {small[name][0]:7.1%} {small[name][1]:8.1f} "
+          f"{large[name][0]:6.1%} {large[name][1]:8.1f}")
+
+print()
+print("Part 3. Shadow mode: v2 scores a copy of each request; users get v1")
+rng = np.random.default_rng(3)
+N = 20000
+x = rng.normal(size=(N, 3))
+slice_b = rng.random(N) < 0.05            # 5% of traffic from one client type
+true_w, true_b = np.array([1.1, -0.7, 0.6]), -0.2
+y = rng.random(N) < 1 / (1 + np.exp(-(x @ true_w + true_b)))
+x_v2 = x.copy()
+x_v2[slice_b, 2] *= 10                    # v2's new parser misreads units here
+s1 = 1 / (1 + np.exp(-(x @ np.array([1.0, -0.8, 0.5]) - 0.2)))
+s2 = 1 / (1 + np.exp(-(x_v2 @ np.array([1.08, -0.72, 0.58]) - 0.2)))
+d1, d2 = s1 >= 0.5, s2 >= 0.5
+dis = d1 != d2
+labeled = rng.random(N) < 0.2             # labels arrive later for 20%
+print(f"  decision disagreement: all {dis.mean():.2%}, healthy slice {dis[~slice_b].mean():.2%}, "
+      f"slice B {dis[slice_b].mean():.2%}")
+print(f"  mean |score difference|: healthy {np.abs(s1 - s2)[~slice_b].mean():.3f}, "
+      f"slice B {np.abs(s1 - s2)[slice_b].mean():.3f}")
+print(f"  positive rate: v1 {d1.mean():.2%}, v2 {d2.mean():.2%}")
+for nm, m in (("healthy", ~slice_b & labeled), ("slice B", slice_b & labeled)):
+    print(f"  accuracy on delayed labels, {nm:7s} (n={m.sum():4d}): v1 {(d1 == y)[m].mean():.3f}, "
+          f"v2 {(d2 == y)[m].mean():.3f}")
+for share in (1.0, 0.1):
+    k = rng.random(N) < share
+    kb = k & slice_b
+    p = dis[kb].mean()
+    se = np.sqrt(p * (1 - p) / kb.sum())
+    print(f"  shadow {share:4.0%} of traffic: inference cost x{1 + share:.2f}, "
+          f"slice B rows {kb.sum():4d}, disagreement {p:.1%} +/- {1.96 * se:.1%}")
+```
+
+The output is:
+
+```text
+Part 1. Canary fraction and duration (one-sided test, alpha 0.05)
+  baseline 1% errors, canary 2%: power after 10/30/60/120 min, and 80% point
+  fraction   10 min  30 min  60 min 120 min   min to 80%  canary reqs  extra errors
+       1%     0.14    0.25    0.38    0.61        203.0         1218          12.2
+       5%     0.34    0.68    0.91    1.00         41.5         1244          12.4
+      20%     0.75    0.99    1.00    1.00         11.4         1365          13.6
+      50%     0.94    1.00    1.00    1.00          6.1         1824          18.2
+  baseline 1% errors, canary 5%: power after 10/30/60/120 min, and 80% point
+  fraction   10 min  30 min  60 min 120 min   min to 80%  canary reqs  extra errors
+       1%     0.41    0.79    0.97    1.00         30.7          184           7.4
+       5%     0.94    1.00    1.00    1.00          6.2          186           7.4
+      20%     1.00    1.00    1.00    1.00          1.6          193           7.7
+      50%     1.00    1.00    1.00    1.00          0.7          222           8.9
+
+Part 2. Peeking: 20% canary, 2% baseline errors, a look every minute for 60 min
+  rule                                     false    canary 2.5%      canary 4%
+                                           alarm   power  stop min  power  stop min
+  fixed horizon, one look at 60 min         5.4%   81.9%     60.0 100.0%     60.0
+  peek every minute, z > 1.645             30.0%   92.5%     15.0 100.0%      2.7
+  alpha split over 60 looks, z > 3.14       1.6%   45.1%     31.1 100.0%      6.7
+  mSPRT, likelihood ratio >= 1/alpha        1.3%   46.9%     31.2 100.0%      7.1
+
+Part 3. Shadow mode: v2 scores a copy of each request; users get v1
+  decision disagreement: all 4.02%, healthy slice 2.71%, slice B 28.76%
+  mean |score difference|: healthy 0.019, slice B 0.309
+  positive rate: v1 44.29%, v2 44.96%
+  accuracy on delayed labels, healthy (n=3656): v1 0.722, v2 0.723
+  accuracy on delayed labels, slice B (n= 194): v1 0.716, v2 0.582
+  shadow 100% of traffic: inference cost x2.00, slice B rows 1005, disagreement 28.8% +/- 2.8%
+  shadow  10% of traffic: inference cost x1.10, slice B rows  115, disagreement 33.0% +/- 8.6%
+```
+
+<strong>Smaller canaries are slower, not safer per verdict.</strong> To catch a rise from 1% to 2% errors with 80% power, a 1% canary needs 203 minutes, a 5% canary 41.5 and a 20% canary 11.4. Yet the canary requests needed barely change (1,218 to 1,365), and so do the extra errors users see before the verdict (12.2 to 13.6). A small canary spreads the same harm over more time; its real benefit is capping the damage per minute if the bug is catastrophic. At 50% the canary needs more requests (1,824), because the control shrinks. A bigger regression, 1% to 5%, needs only about 190 canary requests.
+
+<strong>Short canaries have little power.</strong> A 10-minute 1% canary catches the 2% regression only 14% of the time. Even a 5% canary for 30 minutes catches it 68% of the time.
+
+<strong>Peeking inflates false alarms about six-fold.</strong> With a look every minute and the usual 1.645 threshold, 30.0% of identical-version canaries are flagged, against 5.4% for one planned look. Both valid rules stay below 5%; the mSPRT's 1.3% is empirical, for the reason given in the theory section. This toy has 60 looks at binomial counts, a different setting from Johari's normal-data simulation, so the two figures near 30% are not the same result.
+
+<strong>Valid sequential rules trade power for speed.</strong> For a small regression (2.5% versus 2%), the two valid rules catch about 45–47% within the 60-minute cap, while one look at 60 minutes catches 81.9%. For a large one (4%), all rules catch every case, but the valid sequential rules stop after about 7 minutes instead of 60.
+
+<strong>The overall disagreement looks harmless.</strong> Versions disagree on 4.02% of decisions and the positive rate moves from 44.29% to 44.96%. That is ordinary churn for a retrained model.
+
+<strong>The slice reveals the bug without any labels.</strong> On healthy traffic disagreement is 2.71% with a mean score change of 0.019. On slice B, where the new parser misreads one feature, disagreement is 28.76% with a score change of 0.309. When labels arrive for 20% of requests, they confirm the diagnosis. Accuracy on healthy traffic is equal (0.722 versus 0.723), but on slice B it falls from 0.716 to 0.582.
+
+<strong>Sampling cuts cost but blurs slices.</strong> Mirroring all traffic doubles inference and gives 1,005 slice-B rows, so disagreement is 28.8% ± 2.8%. Mirroring 10% costs only 10% extra but leaves 115 rows and 33.0% ± 8.6%.
+
+<h2 id="limitations">Limits and trade-offs</h2>
+
+This section lists what canary and shadow analysis cannot do and what the example simplifies.
+
+<strong>Isolation is never perfect.</strong> Shared backends, caches and clients couple canary and control. A bad canary can hurt the control, so the comparison shrinks while the service suffers; keep absolute targets as a backstop. [Dependencies and Isolation][workbook]
+
+<strong>Metrics need upkeep.</strong> Thresholds that were right last quarter may be wrong now, and choosing them takes analysis. When they are badly chosen, a canary can mislead completely. [Metrics Should Indicate Problems][workbook]
+
+<strong>Power is limited by traffic.</strong> Low-traffic services, rare errors and small regressions can need hours or days. Past canary results help set realistic sizes. [Choosing a Canary Population and Duration][workbook]
+
+<strong>Sequential tests have assumptions.</strong> The mSPRT's guarantee holds under its statistical model. Our implementation uses a normal approximation and re-estimates the variance at each look, so its 1.3% is an empirical result, not a theorem. The workbook itself deliberately avoids deep statistics. [Release Engineering and Canarying][workbook]
+
+<strong>Shadow mode sees outputs, not outcomes.</strong> It cannot measure clicks, purchases or other effects of acting on the new predictions. It doubles inference for the mirrored share, needs side effects suppressed, and can be distorted by shared state. [Traffic Teeing][workbook]
+
+<strong>Labels arrive late.</strong> Quality verdicts for many models wait for labels, so early canaries rest on proxies such as errors, latency and score distributions. [Monitor 7, p. 7][breck]
+
+<strong>The example is a toy.</strong> Requests are independent, error rates are constant, and the shadow models differ only by a planted bug and a small retraining change. All numbers are synthetic.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover monitoring, a hand calculation, the peeking trap, a shadow-mode judgement and a design choice.
+
+1. Why does a canary dashboard need metrics split by canary and control rather than one service-wide graph?
+
+   <strong>Answer:</strong> A small canary moves the service totals very little. In the workbook's example, 20% errors on 5% of traffic raise the total only to 1%. Split by population, the canary's 20% stands out against the control's baseline.
+
+2. Baseline errors are 1% and the canary's are 5%. Use a one-sided $\alpha=0.05$ ($z=1.645$), 80% power ($z=0.842$), a 5% canary and 600 requests per minute. How many total requests and minutes are needed?
+
+   <strong>Answer:</strong> $\Delta=0.04$, $\sigma_c^2=0.0475$ and $\sigma_b^2=0.0099$. The bracket is $0.0475/0.05+0.0099/0.95=0.95+0.0104=0.9604$. $(1.645+0.842)^2\approx6.19$. So $N\approx6.19\times0.9604/0.0016\approx3713$ requests (3,711 with unrounded $z$ values), or about $3711/600\approx6.2$ minutes. That matches the program's 6.2, with 186 canary requests.
+
+3. A team checks the canary's p-value every minute and stops at the first $p\lt0.05$. They say their false-alarm rate is 5%. Are they right?
+
+   <strong>Answer:</strong> No. Each look is another chance for noise to cross the threshold. In the example, 60 looks give 30% false alarms. In a different setting, normal data checked after every observation, Johari and colleagues report more than 30% by 10,000 observations and 100% in the limit. Use one planned look, split $\alpha$ across the looks (3.14 for 60 looks), or an always-valid test such as the mSPRT.
+
+4. Shadow mode shows 4% overall decision disagreement, about what retraining usually causes. Ship?
+
+   <strong>Answer:</strong> Not yet. Break disagreement down by slice and client first. In the example, healthy traffic disagrees 2.7% but slice B disagrees 28.8%, which exposes a parser bug. Disagreement says the models differ, not which one is right, so wait for labels or run a small canary on the outcome.
+
+5. A fraud model's labels arrive after 30 days, a bad model loses money directly, and inference is cheap. Canary or shadow first?
+
+   <strong>Answer:</strong> Shadow first. No customer or money is exposed, cheap inference makes duplication affordable, and disagreement, score distributions and slice checks are available at once. Follow with a small, long canary or a labelled evaluation once labels arrive. Shadowing cannot show the downstream effects of acting on the new model's decisions.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces where these practices come from and points to related articles.
+
+In the sources used here, canaries appear as part of release tooling at Google. Google's *Site Reliability Workbook* (© 2018) gave canarying a full chapter. It defined canarying as an A/B-style process and set out its requirements, metric rules and isolation pitfalls, and compared it with blue-green deployment, synthetic load and teeing. [Canarying Releases, Related Concepts][workbook] TensorFlow Serving's 2017 paper described loading two model versions side by side and teeing traffic to compare predictions. [§2.1.1][tfs] The ML Test Score of the same year listed canaries and practised rollbacks among its production-readiness tests. [Infra 6–7][breck]
+
+The statistics came from online experimentation. Kohavi and colleagues' 2009 survey spread rules such as ramp-up, A/A tests and sample-size planning. [§3.2, §6.2][kohavi] Sequential analysis is much older; the paper's references go back to Wald's 1945 work on sequential tests. Johari, Pekelis and Walsh adapted it to A/B dashboards in 2015 with always-valid p-values and the mSPRT. [§1, §5][johari]
+
+Next steps: `deployment-strategies` puts canary and shadow among the other ways to release a version. [Statistical power](/en/wiki/statistical-power/) and [randomized experiments](/en/wiki/randomized-experiments/) give the underlying statistics, and [model registry](/en/wiki/model-registry/) tracks which version is live. [Inference latency](/en/wiki/inference-latency/) explains a key canary metric. Later articles cover `model-rollback`, `ml-monitoring`, `data-drift` and `slice-evaluation`.
+
+[workbook]: https://sre.google/workbook/canarying-releases/
+[tfs]: https://arxiv.org/pdf/1712.06139v2
+[johari]: https://arxiv.org/pdf/1512.04922v1
+[kohavi]: https://ai.stanford.edu/~ronnyk/2009controlledExperimentsOnTheWebSurvey.pdf
+[breck]: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf

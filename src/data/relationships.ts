@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "canary-shadow": ["model-serving", "statistical-power", "deployment-strategies"],
+  "deployment-strategies": ["model-serving", "randomized-experiments"],
   "ml-containers": ["git-reproducibility", "model-serving"],
   "browser-inference": ["model-serving", "floating-point"],
   "mobile-inference": ["inference-latency", "efficient-architectures"],
@@ -922,6 +924,24 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["canary-shadow", "statistical-power"],
+  ["canary-shadow", "multiple-testing"],
+  ["canary-shadow", "randomized-experiments"],
+  ["canary-shadow", "feature-stores"],
+  ["canary-shadow", "ml-monitoring"],
+  ["canary-shadow", "model-rollback"],
+  ["canary-shadow", "slice-evaluation"],
+  ["canary-shadow", "inference-latency"],
+  ["deployment-strategies", "model-serving"],
+  ["deployment-strategies", "canary-shadow"],
+  ["deployment-strategies", "model-registry"],
+  ["deployment-strategies", "randomized-experiments"],
+  ["deployment-strategies", "learning-to-rank"],
+  ["deployment-strategies", "model-rollback"],
+  ["deployment-strategies", "ml-ci-cd"],
+  ["deployment-strategies", "training-pipelines"],
+  ["deployment-strategies", "multi-armed-bandits"],
+  ["deployment-strategies", "statistical-power"],
   ["ml-containers", "data-versioning"],
   ["ml-containers", "experiment-tracking"],
   ["ml-containers", "training-pipelines"],

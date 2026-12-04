@@ -1,0 +1,305 @@
+---
+{"topic": "canary-shadow", "locale": "zh", "title": "金丝雀与影子部署：在真实流量上测试新模型", "description": "金丝雀分析把一小部分真实流量交给新版本模型，并与旧版本比较；影子部署把请求的副本发给新版本，但不展示它的答案。本文讲怎样选择金丝雀的比例和时长、比较哪些指标、为什么每分钟查看一次检验会抬高误报率以及序贯检验怎样解决，还有怎样为模型运行影子模式：分歧指标、切片、延迟标签和重复推理的成本。", "kind": "engineering", "level": "intermediate", "sources": ["sre-workbook-canarying-scoped-018", "olston-tf-serving-2017-scoped-017", "johari-always-valid-2015-scoped-018", "kohavi-controlled-experiments-2009-scoped-017", "breck-ml-test-score-2017-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Research and writing were done by one subagent, so facts.md claims were checked against the sources themselves. No Gemini style edits were logged for this topic (gemini-edits-018.json has no entries for it); the checker did the D012 readability pass itself in both languages before the factual check. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): output matched example.stdout.txt byte for byte, and the python block in both languages is byte-identical to example.py. Re-derived the canary sample-size formula and exercise 2, the Bonferroni threshold (3.14 for 60 looks), the reduction to Kohavi's 1/(4p(1-p)) and his coefficient 16 as about 2 times (1.96 + 0.84) squared, and the Gaussian mSPRT ratio as the ratio of the N(0, V + tau squared) and N(0, V) densities, which agrees with the normal-case mixture with V = sigma squared over n. Downloaded and re-read: the whole SRE Workbook canarying chapter (HTML text, footnotes 1 to 8); Olston et al. arXiv v2 section 2.1.1; Johari et al. arXiv v1 sections 1, 2 (continuous monitoring), 4 (mixture definition, the 1/alpha threshold and its martingale note, the normal case), 5, 6, appendices A and C, and reference 4; Kohavi et al. 2009 sections 3.1, 3.2, 3.2.2, 6.2.1 and 6.2.4; Breck et al. Infra 6 with Figure 2 and Monitor 7. Not checked: Johari's proofs and Table 1 values, Olston section 3.1 beyond what the article uses, and the site build or browser rendering.", "reviewRecord": "canary-shadow"}
+---
+<h2 id="intuition">先给一桌试吃，还是在后厨偷偷做</h2>
+
+金丝雀把一小部分真实请求交给新版本模型，并把它的表现与继续服务其他所有人的旧版本相比较。影子部署把请求的副本发给新版本，但从不把它的答案展示给用户。两者都让你在信任新版本之前先用真实流量测试它；难点在于用统计方法判断证据何时足够。
+
+想象一家餐厅要换一道菜。金丝雀是先给几桌客人上新做法，看他们的表情。影子模式是每来一单都在后厨按新做法再做一份，和旧做法的那盘比一比，然后倒掉。前者能看到真实反应，但要让几位客人冒吃到失败品的风险。后者不让任何客人冒险，却要做双份菜，也无法告诉你有没有人会喜欢它。
+
+[模型服务](/zh/wiki/model-serving/)一文已经介绍过这两个想法。本文更进一步：金丝雀该多大、跑多久，测量什么，怎样在不自欺的前提下把金丝雀和基线作比较，以及怎样为模型运行影子模式。[Canarying Releases][workbook]
+
+<h2 id="theory">金丝雀分析与影子分析如何运作</h2>
+
+本节介绍金丝雀的设置、它的比例与时长、指标的选择、比较时用到的统计方法，以及模型的影子模式。
+
+### 金丝雀与对照组
+
+SRE 工作手册把金丝雀发布定义为：对一项变更做部分的、有时限的部署，再加上一次决定是否继续的评估。拿到变更的部分叫**金丝雀**，服务的其余部分叫**对照组**。[Canarying Releases][workbook]
+
+一个金丝雀流程需要三样东西：把一部分流量送到变更上的手段，判定变更好坏的评估，以及接入发布流程的环节。金丝雀承担的负载份额应与它的群体规模相称。流量可以用平台的版本标签、负载均衡器的权重、代理规则或 DNS 来分配。[Requirements of a Canary Process、脚注2；A Roll Forward Deployment Versus a Simple Canary Deployment][workbook]
+
+比较必须按群体拆开。在工作手册的例子里，一个候选版本在5%的金丝雀上让20%的请求失败。整个服务的错误率只升到1%，在全服务的曲线上很容易被忽略。按版本拆开后，金丝雀的20%和对照组很低的错误率一比就非常显眼。[Requirements on Monitoring Data][workbook] 金丝雀要和同时期的对照组比，而不是和上周比。时间是指标变化最大的来源之一，所以前后对比有风险。[Before/After Evaluation Is Risky][workbook]
+
+### 选择比例和时长
+
+金丝雀承担的流量份额，决定了它收集证据的速度，也决定了它每分钟可能造成多大伤害。它对错误预算（服务允许花掉的不可靠程度）的影响与暴露的流量成正比。[Minimizing Risk to SLOs and the Error Budget][workbook]
+
+一次判定需要多少请求？下面是一个标准的正态近似答案，按金丝雀的情形整理：
+
+$$N=\frac{(z_{1-\alpha}+z_{1-\beta})^{2}}{\Delta^{2}}\left(\frac{\sigma_c^{2}}{f}+\frac{\sigma_b^{2}}{1-f}\right)$$
+
+$N$ 是金丝雀与基线加在一起的总请求数。$\alpha$ 是可以接受的误报率，$1-\beta$ 是功效，即抓到真实退化的概率。$\Delta$ 是要检测的退化幅度，$f$ 是金丝雀的份额，$\sigma_c^2$ 和 $\sigma_b^2$ 是金丝雀和基线错误率的单请求方差，错误率为 $p$ 时等于 $p(1-p)$。换句话说：金丝雀本身需要 $fN$ 个请求，当 $f$ 很小时这个数几乎不随 $f$ 变化，所以金丝雀减半，所需时间大约翻倍。
+
+这和 Kohavi 那些规则背后的算术是同一回事。他们每组约 $16\sigma^2/\Delta^2$ 的样本量用的是同样的要素。方差相等时，上面的公式在50/50分配时最小；这与他们给出的结论一致：份额为 $p$ 时要慢 $1/(4p(1-p))$ 倍。[§3.2，第152页；§6.2.4，第175页][kohavi] 因为 $\Delta$ 是平方项，大的退化会被很快抓到。一个让指标下降20%的缺陷，只需为1%效应所计划时间的1/400就能发现。[§3.2.2，第153页][kohavi]
+
+统计并不是唯一的约束。金丝雀要持续足够久，才能看到有代表性的流量。请求越同质，需要的流量越少；性能缺陷常常只在高峰负载下出现，所以在低谷时段跑金丝雀可能漏掉它们。时长还要配合发布节奏：每天发布的团队不可能让每个版本都跑一周金丝雀。一次只跑一个金丝雀，因为重叠的金丝雀会把信号搅在一起。[Choosing a Canary Population and Duration][workbook]
+
+常见的做法是分阶段金丝雀。第一阶段要小，只看最清楚的信号，比如崩溃和失败的请求。后面更大的阶段再去判断噪声较大的指标。[Use a Gradual Canary][workbook]
+
+### 选择比较什么
+
+金丝雀指标应当揭示用户会察觉的问题。服务等级指标（SLI），也就是服务可靠性目标背后的那些测量，是很好的起点。只保留排在前面的几个，大概不超过十几个。[Metrics Should Indicate Problems][workbook]
+
+每个指标都需要阈值，而两个方向都会出错。太严，好版本会被误报拦下。太松，坏版本会溜过去。机器 CPU 这类噪声大的指标会让金丝雀变得时灵时不灵，而这样的金丝雀最后会被关掉或被无视。有些错误并不是服务的错：404 可能来自网上流传的一个坏链接，所以工作手册建议排除4xx状态码，并加上黑盒探测。[Metrics Should Indicate Problems、脚注8][workbook]
+
+指标还必须能归因于这次变更。超载的机器、内核不同的机器或相邻的进程，都会制造与发布无关的差异。服务进程处理每个请求所用的 CPU 时间，比整台机器的 CPU 更好。[Metrics Should Be Representative and Attributable][workbook] 金丝雀和对照组通常共用后端和缓存，同一客户端发给金丝雀的请求还可能改变它下一个发给对照组的请求。所以“停止”的结论并不能证明问题出在金丝雀，比较之外还需要绝对目标。[Dependencies and Isolation][workbook]
+
+最后还有两条实用规则。指标的聚合窗口不能比金丝雀更长：用“每小时错误数”去评判一个30分钟的金丝雀，可能把之前无关的错误算到它头上。在批处理流水线里，金丝雀至少要持续一个工作单元，而且每个单元自始至终都应留在金丝雀或对照组的工作节点上。[Requirements on Monitoring Data；Canarying in Noninteractive Systems][workbook]
+
+### 比较金丝雀与基线：偷看问题
+
+经典的分析是**固定样本量检验**。先定好样本量，等数据攒够，只检验一次。如果两个版本一样好，$\alpha=0.05$ 的单侧检验有5%的时候会误报。Kohavi 等人建议持续运行 A/A 测试，即两组完全相同，用来确认系统确实只在约5%的时候报出差异。[§3.1，第151页；§6.2.1，第174页][kohavi] 其中的逻辑见[假设检验](/zh/wiki/hypothesis-testing/)和[p 值](/zh/wiki/p-values/)两文。
+
+金丝雀仪表盘让人忍不住时时去看。Johari、Pekelis 和 Walsh 指出，只有当你不根据观察 p 值来决定何时停止时，p 值才有效。在 $p\le\alpha$ 第一次出现时就停止，极限情况下误报率是100%。在他们对标准正态数据、每来一个观测就检查一次的模拟中，到1万个观测时误报率就已超过30%。[§1、§2、附录C][johari] 每看一次，噪声就多一次越线的机会。这是时间维度上的多重比较问题，见[多重检验](/zh/wiki/multiple-testing/)。
+
+最简单的补救办法是事先计划 $K$ 次查看，把 $\alpha$ 平均分给它们：
+
+$$z_{\text{look}}=z_{1-\alpha/K}$$
+
+$z_{\text{look}}$ 是每次查看时 z 统计量必须越过的阈值。由并集上界可知，任何一次误报的总概率不超过 $\alpha$。当 $\alpha=0.05$、查看60次时，阈值从1.645升到3.14。代价是对小的退化功效更低。
+
+更灵活的补救办法是使用**始终有效的 p 值**的序贯检验。这种 p 值无论你何时停止都有效，即使停止的决定取决于数据。[§3、定义1][johari] Johari 等人用混合序贯概率比检验（mSPRT）构造了这样的 p 值。它把似然比在一系列可能的效应大小上取平均，当这个比值达到 $1/\alpha$ 时停止；这样误报率不超过 $\alpha$。[§4、脚注1][johari] 在正态近似和效应服从正态分布的假设下，这个比值有闭式解，我们为示例推导如下：
+
+$$\Lambda_n=\sqrt{\frac{V_n}{V_n+\tau^{2}}}\exp\!\left(\frac{\tau^{2}\hat d_n^{2}}{2V_n\,(V_n+\tau^{2})}\right)$$
+
+$\hat d_n$ 是第 $n$ 次查看时观测到的错误率差（金丝雀减基线），$V_n$ 是它的估计方差，$\tau^2$ 是假设的真实差异分布的方差。当 $\Lambda_n\ge1/\alpha$ 且 $\hat d_n>0$ 时，就停止金丝雀并发出警报。换句话说：观测到的差距相对于噪声越大，这个比值增长得越快。论文只给出了混合比值的一般形式；这个高斯形式是我们自己对它的计算。由于 $V_n$ 在每次查看时都从数据重新估计，$\alpha$ 的保证只是近似成立，模拟中看到的误报率是经验结果。
+
+序贯检验并不是免费的。在一个商业平台的4万多个实验上，作者发现，他们的检验有时比按各实验实际呈现的效应规划的固定样本量检验更短，但也可能长到两三倍。当真实效应比计划的大30%–50%时，它通常短得多。[附录A][johari] 他们的方法于2015年1月在该平台上线，对两路二元数据使用了中心极限定理近似。[§5][johari] 当一个决定依赖多个指标时，可以对始终有效的 p 值套用 Bonferroni、Benjamini–Hochberg 等标准校正。[§6][johari]
+
+### 模型的影子部署
+
+在影子模式（也叫**流量复制**，teeing）下，生产系统照常回答每个请求。一个副本被送到新版本，它的答案被记录、比较，然后丢弃。流量有代表性，而且没有用户看到错误答案。[Traffic Teeing][workbook]
+
+TensorFlow Serving 内置了这一功能，只是它把这叫作金丝雀。两个版本同时加载，全部流量仍然发给旧版本，同时复制一部分样本给最新版本以比较预测。有了足够的信心后，服务器再切换。这需要更多的峰值资源，但能让用户避开一类重要的模型缺陷。[§2.1.1][tfs]
+
+影子日志里该记录什么？至少要有请求标识、两个版本的输出和分数、延迟，以及之后要用来切片的属性，比如客户端类型或地区。由此可以做三类检查。**决策分歧<strong>是两个版本作出不同决定的请求所占的比例。</strong>分数差<strong>是它们的分数差了多少。</strong>分布偏移**比较的是诸如正类预测所占比例这样的量。这些检查都不需要标签，所以立刻就能得到。
+
+分歧不等于错误。重新训练的模型本来就会改变一些决定，而分歧并不能说明哪个版本是对的。这个判断需要标签，而标签常常来得晚。Breck 等人指出，验证数据总是比线上数据旧，服务之后的一段时间里真实标签可能还不知道。[Monitor 7，第7页][breck] 所以分歧只是一道筛子：它告诉你该往哪里看，结论要靠标签或金丝雀给出。切片很重要，因为一小段流量里的缺陷会在整体平均中消失。
+
+影子模式有成本，也有盲区。复制份额为 $s$ 的流量，大约要多花 $s$ 倍的推理成本，所以全量复制会让成本翻倍。流量复制比金丝雀更难搭建。在有状态的系统里，副本请求之间可能相互干扰：共享缓存会抬高影子版本的命中率，让延迟数字失真。[Traffic Teeing][workbook] 任何副作用，比如扣款或写数据库，都必须在影子版本里屏蔽掉。影子模式永远无法显示用户对新答案的反应，所以它是金丝雀的补充，而不是替代。
+
+### 模型特有的故障方式
+
+有些模型缺陷是机械性的。用较新的库代码训练出的模型，可能用到较旧的服务程序所没有的算子，于是服务器拒绝加载它。Breck 等人建议先测试模型能否加载并处理真实输入，再在一小部分流量上逐步放量。[Infra 6、图2，第5页][breck] 另一些缺陷是无声的，比如某个特征在服务时的计算方式与训练时不同。[特征存储](/zh/wiki/feature-stores/)一文讨论了这种训练–服务偏差。按切片做影子比较，是少数能在用户之前看到这类缺陷的办法之一。
+
+<h2 id="implementation">确定金丝雀大小、偷看问题与解读影子日志</h2>
+
+下面的程序是合成的。它使用虚构的流量（每分钟600个请求）和虚构的错误率，不涉及任何真实服务或模型。第1部分计算几种金丝雀比例下的功效和得出结论所需的时间。第2部分在每种情形下模拟4000次金丝雀，以比较不同的决策规则。第3部分构建两个小的打分模型，在一个流量切片里埋下缺陷，然后分析影子日志。
+
+```python
+from statistics import NormalDist
+import numpy as np
+
+# Synthetic canary and shadow analysis written for teaching. No real service,
+# model or traffic is involved; every rate below is an invented round number.
+
+ND = NormalDist()
+RATE = 600                  # requests per minute reaching the service
+ALPHA, POWER = 0.05, 0.80
+ZA, ZB = ND.inv_cdf(1 - ALPHA), ND.inv_cdf(POWER)
+
+print("Part 1. Canary fraction and duration (one-sided test, alpha 0.05)")
+
+
+def total_requests(p_base, p_canary, f):
+    var = p_canary * (1 - p_canary) / f + p_base * (1 - p_base) / (1 - f)
+    return (ZA + ZB) ** 2 * var / (p_canary - p_base) ** 2
+
+
+def power(p_base, p_canary, f, minutes):
+    n1, n0 = f * RATE * minutes, (1 - f) * RATE * minutes
+    se = np.sqrt(p_canary * (1 - p_canary) / n1 + p_base * (1 - p_base) / n0)
+    return ND.cdf((p_canary - p_base) / se - ZA)
+
+
+for p1 in (0.02, 0.05):
+    print(f"  baseline 1% errors, canary {p1:.0%}: power after 10/30/60/120 min, and 80% point")
+    print("  fraction   10 min  30 min  60 min 120 min   min to 80%  canary reqs  extra errors")
+    for f in (0.01, 0.05, 0.20, 0.50):
+        pw = [power(0.01, p1, f, m) for m in (10, 30, 60, 120)]
+        n = total_requests(0.01, p1, f)
+        print(f"  {f:7.0%} " + "".join(f"{x:8.2f}" for x in pw)
+              + f" {n / RATE:12.1f} {f * n:12.0f} {f * n * (p1 - 0.01):13.1f}")
+
+print()
+print("Part 2. Peeking: 20% canary, 2% baseline errors, a look every minute for 60 min")
+RUNS, LOOKS, F, P0 = 4000, 60, 0.20, 0.02
+TAU = 0.01                  # spread of the mSPRT mixing prior on the difference
+z_bonf = ND.inv_cdf(1 - ALPHA / LOOKS)
+
+
+def simulate(p_canary, seed):
+    rng = np.random.default_rng(seed)
+    n1 = np.arange(1, LOOKS + 1) * F * RATE
+    n0 = np.arange(1, LOOKS + 1) * (1 - F) * RATE
+    f1 = rng.binomial(int(F * RATE), p_canary, (RUNS, LOOKS)).cumsum(1)
+    f0 = rng.binomial(int((1 - F) * RATE), P0, (RUNS, LOOKS)).cumsum(1)
+    d = f1 / n1 - f0 / n0
+    pool = (f1 + f0) / (n1 + n0)
+    v = pool * (1 - pool) * (1 / n1 + 1 / n0)
+    v = np.where(v > 0, v, np.inf)
+    z = d / np.sqrt(v)
+    lam = np.sqrt(v / (v + TAU ** 2)) * np.exp(TAU ** 2 * d ** 2 / (2 * v * (v + TAU ** 2)))
+    rules = {
+        "fixed horizon, one look at 60 min": np.zeros_like(z, bool),
+        "peek every minute, z > 1.645": z > ZA,
+        f"alpha split over 60 looks, z > {z_bonf:.2f}": z > z_bonf,
+        "mSPRT, likelihood ratio >= 1/alpha": (lam >= 1 / ALPHA) & (d > 0),
+    }
+    rules["fixed horizon, one look at 60 min"][:, -1] = z[:, -1] > ZA
+    out = {}
+    for name, hit in rules.items():
+        any_hit = hit.any(1)
+        first = np.argmax(hit, 1) + 1
+        out[name] = (any_hit.mean(), first[any_hit].mean() if any_hit.any() else float("nan"))
+    return out
+
+
+null = simulate(P0, 1)
+small = simulate(0.025, 2)
+large = simulate(0.04, 4)
+print(f"  {'rule':40s} false    canary 2.5%      canary 4%")
+print(f"  {'':40s} alarm   power  stop min  power  stop min")
+for name in null:
+    print(f"  {name:40s} {null[name][0]:5.1%} {small[name][0]:7.1%} {small[name][1]:8.1f} "
+          f"{large[name][0]:6.1%} {large[name][1]:8.1f}")
+
+print()
+print("Part 3. Shadow mode: v2 scores a copy of each request; users get v1")
+rng = np.random.default_rng(3)
+N = 20000
+x = rng.normal(size=(N, 3))
+slice_b = rng.random(N) < 0.05            # 5% of traffic from one client type
+true_w, true_b = np.array([1.1, -0.7, 0.6]), -0.2
+y = rng.random(N) < 1 / (1 + np.exp(-(x @ true_w + true_b)))
+x_v2 = x.copy()
+x_v2[slice_b, 2] *= 10                    # v2's new parser misreads units here
+s1 = 1 / (1 + np.exp(-(x @ np.array([1.0, -0.8, 0.5]) - 0.2)))
+s2 = 1 / (1 + np.exp(-(x_v2 @ np.array([1.08, -0.72, 0.58]) - 0.2)))
+d1, d2 = s1 >= 0.5, s2 >= 0.5
+dis = d1 != d2
+labeled = rng.random(N) < 0.2             # labels arrive later for 20%
+print(f"  decision disagreement: all {dis.mean():.2%}, healthy slice {dis[~slice_b].mean():.2%}, "
+      f"slice B {dis[slice_b].mean():.2%}")
+print(f"  mean |score difference|: healthy {np.abs(s1 - s2)[~slice_b].mean():.3f}, "
+      f"slice B {np.abs(s1 - s2)[slice_b].mean():.3f}")
+print(f"  positive rate: v1 {d1.mean():.2%}, v2 {d2.mean():.2%}")
+for nm, m in (("healthy", ~slice_b & labeled), ("slice B", slice_b & labeled)):
+    print(f"  accuracy on delayed labels, {nm:7s} (n={m.sum():4d}): v1 {(d1 == y)[m].mean():.3f}, "
+          f"v2 {(d2 == y)[m].mean():.3f}")
+for share in (1.0, 0.1):
+    k = rng.random(N) < share
+    kb = k & slice_b
+    p = dis[kb].mean()
+    se = np.sqrt(p * (1 - p) / kb.sum())
+    print(f"  shadow {share:4.0%} of traffic: inference cost x{1 + share:.2f}, "
+          f"slice B rows {kb.sum():4d}, disagreement {p:.1%} +/- {1.96 * se:.1%}")
+```
+
+输出如下：
+
+```text
+Part 1. Canary fraction and duration (one-sided test, alpha 0.05)
+  baseline 1% errors, canary 2%: power after 10/30/60/120 min, and 80% point
+  fraction   10 min  30 min  60 min 120 min   min to 80%  canary reqs  extra errors
+       1%     0.14    0.25    0.38    0.61        203.0         1218          12.2
+       5%     0.34    0.68    0.91    1.00         41.5         1244          12.4
+      20%     0.75    0.99    1.00    1.00         11.4         1365          13.6
+      50%     0.94    1.00    1.00    1.00          6.1         1824          18.2
+  baseline 1% errors, canary 5%: power after 10/30/60/120 min, and 80% point
+  fraction   10 min  30 min  60 min 120 min   min to 80%  canary reqs  extra errors
+       1%     0.41    0.79    0.97    1.00         30.7          184           7.4
+       5%     0.94    1.00    1.00    1.00          6.2          186           7.4
+      20%     1.00    1.00    1.00    1.00          1.6          193           7.7
+      50%     1.00    1.00    1.00    1.00          0.7          222           8.9
+
+Part 2. Peeking: 20% canary, 2% baseline errors, a look every minute for 60 min
+  rule                                     false    canary 2.5%      canary 4%
+                                           alarm   power  stop min  power  stop min
+  fixed horizon, one look at 60 min         5.4%   81.9%     60.0 100.0%     60.0
+  peek every minute, z > 1.645             30.0%   92.5%     15.0 100.0%      2.7
+  alpha split over 60 looks, z > 3.14       1.6%   45.1%     31.1 100.0%      6.7
+  mSPRT, likelihood ratio >= 1/alpha        1.3%   46.9%     31.2 100.0%      7.1
+
+Part 3. Shadow mode: v2 scores a copy of each request; users get v1
+  decision disagreement: all 4.02%, healthy slice 2.71%, slice B 28.76%
+  mean |score difference|: healthy 0.019, slice B 0.309
+  positive rate: v1 44.29%, v2 44.96%
+  accuracy on delayed labels, healthy (n=3656): v1 0.722, v2 0.723
+  accuracy on delayed labels, slice B (n= 194): v1 0.716, v2 0.582
+  shadow 100% of traffic: inference cost x2.00, slice B rows 1005, disagreement 28.8% +/- 2.8%
+  shadow  10% of traffic: inference cost x1.10, slice B rows  115, disagreement 33.0% +/- 8.6%
+```
+
+<strong>小金丝雀更慢，但每次判定并不更安全。</strong>要以80%的功效抓到错误率从1%升到2%，1%的金丝雀需要203分钟，5%的需要41.5分钟，20%的需要11.4分钟。可是所需的金丝雀请求数几乎不变（1218到1365），用户在判定前碰到的额外错误也几乎不变（12.2到13.6）。小金丝雀只是把同样的伤害摊到更长的时间里；它真正的好处是在缺陷是灾难性的时候，限制每分钟的损失。50%时金丝雀反而需要更多请求（1824），因为对照组变小了。更大的退化（1%到5%）只需要约190个金丝雀请求。
+
+<strong>短金丝雀功效很低。</strong>一个10分钟、1%的金丝雀只有14%的机会抓到上述2%的退化。即使是5%的金丝雀跑30分钟，也只有68%。
+
+<strong>偷看让误报率变成约六倍。</strong>每分钟看一次、用常规的1.645阈值，两个版本相同的金丝雀有30.0%被标记为有问题，而事先计划只看一次时是5.4%。两种有效规则都低于5%；mSPRT 的1.3%是经验结果，原因见理论部分。这个玩具示例是对二项计数查看60次，与 Johari 的正态数据模拟是不同的设定，所以两个接近30%的数字不是同一个结果。
+
+<strong>有效的序贯规则用功效换速度。</strong>对小的退化（2.5%对2%），两种有效规则在60分钟上限内只抓到约45%–47%，而在第60分钟看一次能抓到81.9%。对大的退化（4%），所有规则都抓到了每一例，但有效的序贯规则大约7分钟就停止，而不是等60分钟。
+
+<strong>整体分歧看起来无害。</strong>两个版本在4.02%的决策上不一致，正类比例从44.29%变为44.96%。对重新训练的模型来说，这是普通的变动。
+
+<strong>切片在没有任何标签的情况下暴露了缺陷。</strong>健康流量上的分歧是2.71%，平均分数变化0.019。在切片 B 上，新解析器读错了一个特征，分歧达到28.76%，分数变化0.309。当20%的请求拿到标签时，它们证实了这一诊断。健康流量上的准确率相同（0.722对0.723），而切片 B 上从0.716降到0.582。
+
+<strong>抽样降低成本，但让切片变模糊。</strong>复制全部流量让推理成本翻倍，得到1005行切片 B 数据，分歧为28.8% ± 2.8%。只复制10%只多花10%的成本，但只剩115行，结果是33.0% ± 8.6%。
+
+<h2 id="limitations">局限与权衡</h2>
+
+本节列出金丝雀分析和影子分析做不到的事，以及示例作了哪些简化。
+
+<strong>隔离永远不完美。</strong>共享的后端、缓存和客户端把金丝雀和对照组耦合在一起。坏金丝雀可能连带伤害对照组，于是两者的差距缩小，整个服务却在受损；要保留绝对目标作为兜底。[Dependencies and Isolation][workbook]
+
+<strong>指标需要维护。</strong>上个季度合适的阈值，现在可能已经不合适，而选择阈值需要分析。阈值选得不好时，金丝雀可能完全误导人。[Metrics Should Indicate Problems][workbook]
+
+<strong>功效受流量限制。</strong>低流量服务、罕见错误和小的退化，可能需要几小时甚至几天。过去金丝雀的结果有助于定出切实的规模。[Choosing a Canary Population and Duration][workbook]
+
+<strong>序贯检验有前提。</strong>mSPRT 的保证在它的统计模型下成立。我们的实现用了正态近似，并在每次查看时重新估计方差，所以它的1.3%是一个经验结果，而不是定理。工作手册本身也有意避开深入的统计讨论。[Release Engineering and Canarying][workbook]
+
+<strong>影子模式看到的是输出，不是结果。</strong>它无法测量点击、购买或根据新预测采取行动后产生的其他效果。被复制的那部分流量要花双倍推理，副作用必须屏蔽，共享状态还可能让结果失真。[Traffic Teeing][workbook]
+
+<strong>标签来得晚。</strong>许多模型的质量结论要等标签，所以早期的金丝雀只能依靠错误、延迟和分数分布这类替代指标。[Monitor 7，第7页][breck]
+
+<strong>示例只是玩具。</strong>请求相互独立，错误率恒定，影子示例里的两个模型只差一个埋下的缺陷和一次小的重新训练。所有数字都是合成的。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及监控、一道手算题、偷看陷阱、一次影子模式的判断和一个设计选择。
+
+1. 为什么金丝雀仪表盘需要按金丝雀和对照组拆分的指标，而不是一条全服务的曲线？
+
+   <strong>答案：</strong>小金丝雀对全服务的总量影响很小。在工作手册的例子里，5%流量上20%的错误只把总错误率抬到1%。按群体拆开后，金丝雀的20%与对照组的基线一比就很显眼。
+
+2. 基线错误率为1%，金丝雀为5%。取单侧 $\alpha=0.05$（$z=1.645$）、80%的功效（$z=0.842$）、5%的金丝雀、每分钟600个请求。总共需要多少请求、多少分钟？
+
+   <strong>答案：</strong>$\Delta=0.04$，$\sigma_c^2=0.0475$，$\sigma_b^2=0.0099$。括号内为 $0.0475/0.05+0.0099/0.95=0.95+0.0104=0.9604$。$(1.645+0.842)^2\approx6.19$。所以 $N\approx6.19\times0.9604/0.0016\approx3713$ 个请求（用未取整的 $z$ 值是3711个），即约 $3711/600\approx6.2$ 分钟。这与程序输出的6.2一致，其中金丝雀请求186个。
+
+3. 一个团队每分钟查看一次金丝雀的 p 值，第一次出现 $p\lt0.05$ 就停止。他们说自己的误报率是5%。对吗？
+
+   <strong>答案：</strong>不对。每看一次，噪声就多一次越过阈值的机会。在示例中，60次查看带来30%的误报。在另一种设定下（正态数据、每个观测后都检查），Johari 等人报告到1万个观测时超过30%，极限情况下是100%。应当只按计划看一次，把 $\alpha$ 分给各次查看（60次时阈值为3.14），或者使用 mSPRT 这样始终有效的检验。
+
+4. 影子模式显示整体决策分歧为4%，大约是重新训练通常会带来的水平。可以上线吗？
+
+   <strong>答案：</strong>还不行。先按切片和客户端拆分分歧。在示例中，健康流量的分歧是2.7%，而切片 B 是28.8%，暴露了一个解析器缺陷。分歧只说明两个模型不同，不说明哪个对，所以要等标签，或者在结果指标上跑一个小金丝雀。
+
+5. 一个反欺诈模型的标签要30天后才到，坏模型会直接造成金钱损失，而推理很便宜。先做金丝雀还是影子？
+
+   <strong>答案：</strong>先做影子。没有客户或资金暴露，推理便宜使得重复计算负担得起，分歧、分数分布和切片检查都能立刻得到。之后再跑一个小而长的金丝雀，或在标签到达后做带标签的评估。影子模式无法显示根据新模型的决策采取行动后产生的下游影响。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这些做法的来源，并指向相关文章。
+
+在本文所用的来源中，金丝雀是作为 Google 发布工具的一部分出现的。Google 的《站点可靠性工作手册》（© 2018）用一整章讲金丝雀发布。它把金丝雀定义为一种 A/B 式的过程，列出了它的要求、指标规则和隔离陷阱，并把它与蓝绿部署、合成负载和流量复制作了比较。[Canarying Releases、Related Concepts][workbook] TensorFlow Serving 2017年的论文描述了并排加载两个模型版本、复制流量以比较预测的做法。[§2.1.1][tfs] 同年的 ML 测试评分把金丝雀和经过演练的回滚列入了上线就绪测试。[Infra 6–7][breck]
+
+统计方法来自线上实验。Kohavi 等人2009年的综述推广了逐步放量、A/A 测试和样本量规划等规则。[§3.2、§6.2][kohavi] 序贯分析的历史要早得多，这篇论文的参考文献可以追溯到 Wald 1945年关于序贯检验的工作。Johari、Pekelis 和 Walsh 在2015年用始终有效的 p 值和 mSPRT，把它改造到了 A/B 测试仪表盘上。[§1、§5][johari]
+
+下一步：`deployment-strategies` 把金丝雀和影子放到其他发布方式之中。[统计功效](/zh/wiki/statistical-power/)和[随机对照实验](/zh/wiki/randomized-experiments/)给出背后的统计学，[模型注册表](/zh/wiki/model-registry/)记录哪个版本在线。[推理延迟](/zh/wiki/inference-latency/)解释了金丝雀的一个关键指标。后续文章会介绍 `model-rollback`、`ml-monitoring`、`data-drift` 和 `slice-evaluation`。
+
+[workbook]: https://sre.google/workbook/canarying-releases/
+[tfs]: https://arxiv.org/pdf/1712.06139v2
+[johari]: https://arxiv.org/pdf/1512.04922v1
+[kohavi]: https://ai.stanford.edu/~ronnyk/2009controlledExperimentsOnTheWebSurvey.pdf
+[breck]: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf

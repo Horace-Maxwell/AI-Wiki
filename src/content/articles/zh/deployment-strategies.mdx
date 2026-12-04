@@ -1,0 +1,348 @@
+---
+{"topic": "deployment-strategies", "locale": "zh", "title": "模型部署策略：把新版本模型送上生产环境的几种做法", "description": "在生产环境中替换模型或服务版本的几种做法：重建式部署、滚动更新、蓝绿部署、金丝雀与分阶段发布、影子流量、A/B 测试与交错比较，以及功能开关。本文说明每种做法如何在风险、额外容量、速度和回滚时间之间取舍，机器学习模型有什么不同，以及怎样选择；附一个合成模拟，让同一个有缺陷的版本分别走五种策略。", "kind": "engineering", "level": "intermediate", "sources": ["sre-workbook-canarying-scoped-018", "sre-book-release-engineering-scoped-018", "sre-book-reliable-launches-scoped-018", "k8s-deployment-docs-2b91a64-scoped-018", "kohavi-controlled-experiments-2009-scoped-017", "radlinski-interleaving-2008-scoped-018", "breck-ml-test-score-2017-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Research and writing were done by one subagent, so facts.md claims were checked against the sources themselves. No Gemini style edits were logged for this topic (gemini-edits-018.json has no entries for it); the checker did the D012 readability pass itself in both languages before the factual check. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): output matched example.stdout.txt byte for byte, and the python block in both languages is byte-identical to example.py. Re-derived the Kubernetes bounds, the traffic-weighted error rate, Kohavi's running-time factor (2.78 at 10 percent, 25.25 at 1 percent) and exercises 2 and 3. Downloaded and re-read: the whole SRE Workbook canarying chapter (HTML text, footnotes 1 to 8); SRE book chapter 8 (whole text) and chapter 27 (Gradual and Staged Rollouts, Feature Flag Frameworks, Dealing with Abusive Client Behavior, chapter opening) plus the book's preface for the citation year; deployment.md and canary-deployment.md at kubernetes/website commit 2b91a64 (Strategy, Max Unavailable, Max Surge, Updating, Rolling Back, Clean up Policy, Progress Deadline Seconds, Revision History Limit; tutorial traffic-share and HTTPRoute sections) and the commit metadata (committed 2026-08-16, file still on main); Kohavi et al. 2009 sections 3.1, 3.2 to 3.2.2, 3.5.1, 3.6, 5.1.2, 6.2.1 to 6.2.5; Radlinski et al. 2008 abstract, sections 1, 5.2, 5.4, 6 and 7; Breck et al. Model 2, Model 4, Infra 6 with Figure 2, Infra 7 and Monitor 7. Not checked: Kohavi sections outside those listed, the Radlinski absolute-metric tables, the Kubernetes YAML examples, and the site build or browser rendering.", "reviewRecord": "deployment-strategies"}
+---
+<h2 id="intuition">飞行途中更换发动机</h2>
+
+部署策略，是把正在为用户服务的模型版本换成新版本的方案。这个选择决定了一个坏版本能伤害多少用户、需要多少备用硬件，以及多快能撤销变更。比如，可以一次性把所有人切过去，也可以先把1%的请求交给新模型并观察它。
+
+变更本身就是最危险的时刻。Google 的站点可靠性工程师（SRE）报告说，按他们的经验，多数事故是由推送新的二进制程序或配置引发的。测试有帮助，但测试环境从来不会与生产环境完全相同，所以有些缺陷只在真实流量下才出现。[Balancing Release Velocity and Reliability、What Is Canarying?][workbook]
+
+想象一座必须在翻修路面时保持通行的桥。你可以封桥一晚（重建式部署），也可以一次翻修一条车道（滚动更新）。你可以另建一座桥再把车流引过去（蓝绿部署），或者先让几辆车试走新车道（金丝雀发布）。你还可以让不载客的空车在新车道上试跑（影子流量）。
+
+每种做法都在三件事之间取舍。**风险<strong>是在你叫停之前有多少用户碰到坏版本。</strong>成本<strong>是变更期间额外运行的机器。</strong>速度**是发布和回滚各要多久。本文逐一介绍这些选项，最后用一个小模拟，让同一个有缺陷的版本分别走其中五种。
+
+<h2 id="theory">策略清单</h2>
+
+本节介绍每种策略、它的代价，以及机器学习模型为什么是特殊情况。
+
+### 为什么发布需要策略
+
+频繁的小发布比少见的大发布更容易测试和排错，因为每次带上的改动更少。有些 Google 团队会部署每一个通过全部测试的构建。[High Velocity][srerel] 部署流程要与服务的风险相匹配。在预生产环境，测试一通过就可能每小时推送一次。大型面向用户的服务可能先从一个集群开始，再按指数方式扩大。敏感的基础设施可能要花几天，在不同地区交错推进。[Deployment][srerel]
+
+下面的术语多数工具通用。**副本<strong>是服务程序的一个运行中的拷贝。</strong>在线版本<strong>是用户现在拿到的版本；</strong>候选版本<strong>是新版本。</strong>回滚**指把流量送回上一个好版本。
+
+### 重建式部署：先全部停掉，再启动新版本
+
+最简单的策略是杀掉所有旧副本，再启动新副本。Kubernetes 是一个广泛使用的容器运行系统，它把这叫作 Recreate 策略。做法是先杀掉所有现有的 Pod（它运行容器的基本单位），再创建新的。[Strategy][k8s]
+
+重建式部署不需要备用容量，也从不同时运行两个版本。当两个版本无法共存时，这一点很重要，例如它们期望不同的数据格式。代价是新副本启动期间的停机时间；如果要回滚，还要再停一次。所有用户同时拿到新版本。
+
+### 滚动更新：每次替换几个副本
+
+**滚动更新**分小批替换副本。新旧版本并排服务，直到最后一个旧副本退出。这是 Kubernetes 的默认策略。[Strategy][k8s]
+
+有两个旋钮约束这个过程。`maxSurge` 是允许超出期望数量的额外副本数。`maxUnavailable` 是允许缺少的副本数。两者默认都是25%；超额数向上取整，不可用数向下取整，而且两者不能同时为零。[Max Unavailable、Max Surge][k8s]
+
+$$n-\lfloor u\,n\rfloor\le\text{available pods},\qquad\text{total pods}\le n+\lceil s\,n\rceil$$
+
+其中 $n$ 是期望副本数，$u$ 是 maxUnavailable 比例，$s$ 是 maxSurge 比例。换句话说：可用 Pod 数不会低于 $n$ 减去向下取整的不可用额度，总数不会超过 $n$ 加上向上取整的超额额度。当 $n=4$ 且两者都是25%时，Deployment 会把 Pod 数保持在3到5之间，这正是文档自己的例子。[Updating a Deployment][k8s] 当 $n=10$ 时，同样的规则给出可用的不少于8个、总数不超过13个，因为 $2.5$ 在计算不可用数时向下取整为2，在计算超额数时向上取整为3。
+
+滚动更新几乎不需要额外容量，还顺带提供一些保护。如果新 Pod 始终没有就绪，控制器会停止扩大它们。超过 `progressDeadlineSeconds`（默认600秒）后，它会报告这次发布失败。[Rolling Back a Deployment、Progress Deadline Seconds][k8s] 每次发布都会生成一个新修订版本，`kubectl rollout undo` 可以回到上一个版本。默认保留10个旧修订版本；把上限设为零，就失去了回滚的能力。[Rolling Back a Deployment、Revision History Limit][k8s]
+
+它的弱点是，“就绪”只表示进程已经启动并能回应健康检查。一个加载正常但预测很差的模型能通过这些检查。回滚本身也是一次滚动操作，所以需要时间。
+
+### 蓝绿部署：一整套副本加一次切换
+
+在**蓝绿部署**中，你保留两套完整的环境。一套承担流量，另一套装上新版本。新版本就绪后，路由器把全部流量切过去。切换不需要停机，回滚只是把路由器的改动反过来。[Blue/Green Deployment][workbook]
+
+代价是变更期间资源翻倍。还有一个不那么显眼的代价：证据偏弱。因为所有人同时切换，你只能比较“之前”和“之后”。时间是指标变化最大的来源之一，所以拿周一的发布去和周末比，可能会误导人。[Before/After Evaluation Is Risky][workbook] 如果在蓝绿两套环境之间逐步分配流量，蓝绿部署就变成了金丝雀发布。[Blue/Green Deployment][workbook]
+
+### 金丝雀与分阶段发布
+
+**金丝雀**是对一项变更做部分的、有时限的部署，并配上一次评估，以决定是否继续。拿到变更的部分叫金丝雀，其余部分叫**对照组**。SRE 工作手册说，金丝雀发布实际上就是一个 A/B 测试过程。[Canarying Releases][workbook] 这个名字来自矿工带进矿井、用来探测毒气的金丝雀。[What Is Canarying?][workbook]
+
+分阶段发布把几步金丝雀串起来。Google 服务的更新几乎都是逐步进行的：先在一个数据中心的几台机器上，然后是整个数据中心，再到所有地方，中间穿插检查。工具会观察新服务器，如果它没有通过验证期，就自动回滚。[Gradual and Staged Rollouts][srelaunch] 工作手册建议第一阶段要小，只看最清楚的信号，比如崩溃和失败的请求，然后再进入更大的阶段。[Use a Gradual Canary][workbook]
+
+金丝雀能造成的伤害受它的大小限制：
+
+$$e_{\text{all}}=f\,e_{\text{new}}+(1-f)\,e_{\text{old}}$$
+
+其中 $f$ 是新版本承担的流量份额，$e_{\text{new}}$ 是它的错误率，$e_{\text{old}}$ 是旧版本的错误率。换句话说：整体错误率是两个版本错误率按流量加权的平均。在工作手册的例子里，一个让20%请求失败的候选版本放在5%的金丝雀上，整体错误率约为1%。所以错误预算（服务允许花掉的不可靠程度）的消耗与暴露的流量成正比。[Minimizing Risk to SLOs and the Error Budget][workbook]
+
+在 Kubernetes 里，简单的金丝雀就是一个 Service 后面挂两个 Deployment。3个稳定版 Pod 加1个金丝雀 Pod，约25%的流量到达金丝雀；再加一个金丝雀 Pod，比例升到40%。流量分配路由也可以直接设定精确权重，比如90/10，与 Pod 数无关。[canary tutorial][k8s] 金丝雀该多大、跑多久、怎样判定，是 `canary-shadow` 一文的主题。
+
+### 影子流量：用副本请求来测试
+
+使用**影子流量**（也叫流量复制，teeing）时，每个请求（或其中一部分样本）都被复制一份送给新版本。生产系统照常回答用户，副本请求的答案被丢弃或拿来比较。流量是真实的，但没有用户看到新版本。[Traffic Teeing][workbook]
+
+影子流量比金丝雀更难搭建，而且被复制的那部分流量要花双倍算力。在有状态的系统里它可能误导人：两个版本共用的缓存会抬高影子版本的命中率。[Traffic Teeing][workbook] 它也无法显示用户的反应，因为用户从来看不到新答案。[模型服务](/zh/wiki/model-serving/)一文指出，TensorFlow Serving 所说的“金丝雀”其实就是这种流量复制。
+
+### A/B 测试与交错比较
+
+**A/B 测试**把用户随机分到对照组（A）或处理组（B），比较一个总体评价指标（OEC），也就是事先约定的成功度量。随机化让两组的差异具有因果含义。[§3，第149–150页][kohavi] 金丝雀问的是“新版本坏了吗？”；A/B 测试问的是“它更好吗？”。后者需要多得多的数据，[统计功效](/zh/wiki/statistical-power/)一文解释了原因。
+
+Kohavi 等人建议实验从小比例开始逐步放量，例如0.1%、0.5%、2.5%、10%，再到50%。每一步都要检查有没有严重问题。系统可以把坏处理组的份额设为零，实现自动中止。[§3.5.1，第156页；§6.2.2，第174–175页][kohavi] 放量完成后，50/50 的分配最快：
+
+$$\frac{T(p)}{T(1/2)}=\frac{1}{4p(1-p)}$$
+
+其中 $T(p)$ 是处理组拿到流量份额 $p$ 时所需的运行时间，$T(1/2)$ 是50/50时的时间。1%的处理组大约要比50/50多跑25倍的时间。[§6.2.4，第175页][kohavi]
+
+分组必须随机，同一用户每次访问都要分到同一组，而且不同实验之间相互独立。把用户 ID 和实验 ID 一起做哈希，再把哈希值的范围切成几段，只要哈希函数足够好，就能满足这些要求。在作者的测试中，只有密码学哈希 MD5 没有在实验之间产生相关。[§5.1–5.1.2，第163–166页][kohavi]
+
+对排序模型，还有一个更灵敏的办法。**交错比较**把两个排序器的结果列表合成一个列表给每位用户看，每次点击都记到贡献了该结果的那个排序器名下。在组队选秀式交错（Team-Draft Interleaving）中，两个排序器像队长挑队员一样，轮流挑出自己最好的剩余结果。每一轮由抛硬币决定谁先挑。[§5.2][radlinski] 这项研究在 arXiv 搜索引擎上进行。按它的样本量，八个绝对使用指标没有一个能可靠地反映已知的质量差异。两种交错方法则在每一组比较中都指向了正确方向。[§1、§5.4][radlinski] 被比较的模型见[排序学习](/zh/wiki/learning-to-rank/)。
+
+### 功能开关：把上线和部署分开
+
+**功能开关**是配置中的一个开关，为选定的用户打开或关闭某条代码路径。它把功能上线和二进制部署分开。一次发布可以带上几个功能，再逐个打开；某个功能出问题，不用重新构建就能关掉。[Separating Components That Change at Different Rates][workbook]
+
+Google 的功能开关框架把改动放量到一个有限的群体，通常是1%到10%的用户。它们按用户、会话、对象或地点分流，能单独撤回每项改动，并测量它的效果。无状态服务可以按 cookie 哈希的一段范围挑选用户；有状态服务则按用户 ID 或文档 ID 挑选。[Feature Flag Frameworks][srelaunch] 对手机应用来说，先发布由服务器控制、处于休眠状态的代码，中止上线就只是把它关掉。[Dealing with Abusive Client Behavior][srelaunch]
+
+对模型而言，功能开关可以在同一个服务内部把一组用户导向新版本模型。这就成了按用户而不是按副本划分的金丝雀或 A/B 测试。
+
+### 机器学习模型有什么不同
+
+模型出错的方式，健康检查往往看不到。一个模型可以加载正常、回答很快，却仍然是错的。Breck 等人列出了机器学习专用的上线就绪测试。模型在服务前应先经过金丝雀，原因之一是：用较新的库代码训练出的模型，可能无法在较旧的服务程序里加载。模型还应能快速、安全地回滚，团队也应演练回滚。[Infra 6、图2、Infra 7，第5页][breck]
+
+质量需要线上证据。对数损失之类的离线指标应与线上效果指标对照检查，例如用一个故意降级的模型做小规模 A/B 测试。模型陈旧的代价也可以用同样的办法、拿较旧的模型来测量。[Model 2、Model 4，第3页][breck] 标签往往来得晚，所以质量方面的金丝雀比错误方面的金丝雀耗时更长。[Monitor 7，第7页][breck] [模型注册表](/zh/wiki/model-registry/)记录哪个版本应该上线，[训练流水线](/zh/wiki/training-pipelines/)负责产出候选版本。
+
+### 怎样选择策略
+
+| 策略 | 碰到坏版本的用户 | 额外容量 | 回滚 | 能做的比较 |
+|---|---|---|---|---|
+| 重建式部署 | 全部，且先停机 | 无 | 再重启一次 | 前后对比 |
+| 滚动更新 | 份额逐渐增加 | 一批（超额） | 滚动进行，较慢 | 较弱，版本混杂 |
+| 蓝绿部署 | 全部，同时 | 切换期间100% | 路由器即时切回 | 前后对比 |
+| 金丝雀 / 分阶段 | 先是一小部分 | 少 | 即时调权重 | 同时期的对照组 |
+| 影子流量 | 无 | 被复制份额的100% | 无需撤销 | 只能比较预测 |
+| A/B 测试 | 放量后一半 | 少 | 调权重 | 基于 OEC 的因果比较 |
+| 功能开关 | 选定的用户 | 无（代码已部署） | 拨动开关 | 按功能 |
+
+表中是典型模式，不是规则。真实的发布会组合使用：先上影子流量，再用功能开关实现分阶段金丝雀，最后对其余部分做滚动更新。
+
+<h2 id="implementation">让一个有缺陷的版本走五种策略</h2>
+
+下面的程序是合成模拟，不对应任何真实系统。一个服务每分钟收到1000个请求，跑在10个副本上，新副本启动要2分钟。版本2让3%的请求失败；版本1是1%。告警每10秒检查一次：版本2的失败数是否比1%的基线高出四个标准误以上。每种策略运行400次。
+
+各策略的模型都有意作了简化。故障可以直接从报错中看到。滚动更新每次替换2个副本，超额2个、不可用0个，而不是 Kubernetes 的25%默认值。金丝雀的额外容量是 $\lceil 10\times\text{weight}\rceil$ 个副本。告警是与已知1%错误率比较的单样本检验，每个步长都重复进行，没有为多次查看作校正。
+
+```python
+import math
+import numpy as np
+
+# Synthetic rollout simulator written for teaching. No real cluster, model or
+# traffic is involved; every rate and delay below is an invented round number.
+
+TICK_S = 10                 # simulation step in seconds
+RATE = 1000 / 6             # mean requests per tick (1000 per minute)
+REPLICAS = 10               # serving replicas of the live version
+READY = 12                  # ticks for a new replica to start (2 minutes)
+HORIZON = 360               # ticks observed after the rollout starts (60 min)
+P_OLD = 0.01                # failure rate of the live version
+Z_ALARM = 4.0               # alarm when v2 failures exceed baseline by 4 s.e.
+RUNS = 400
+
+
+def plan(name):
+    """Per tick: share of user traffic on v2, share of traffic dropped,
+    whether v2 also sees a mirrored copy of all traffic, and extra replicas."""
+    v2, drop, mirror, extra = [], [], [], []
+    for t in range(HORIZON):
+        if name == "recreate":
+            v2.append(0.0 if t < READY else 1.0)
+            drop.append(1.0 if t < READY else 0.0)
+            mirror.append(False)
+            extra.append(0)
+        elif name == "rolling":  # batches of 2 replicas, surge 2, none unavailable
+            ready = min(REPLICAS, 2 * (t // READY))
+            v2.append(ready / REPLICAS)
+            drop.append(0.0)
+            mirror.append(False)
+            extra.append(2 if ready < REPLICAS else 0)
+        elif name == "blue-green":
+            v2.append(0.0 if t < READY else 1.0)
+            drop.append(0.0)
+            mirror.append(False)
+            extra.append(REPLICAS)
+        elif name == "canary":  # 1% -> 5% -> 25% for 10 min each, then 100%
+            s = t - READY
+            w = 0.0 if s < 0 else 0.01 if s < 60 else 0.05 if s < 120 else 0.25 if s < 180 else 1.0
+            v2.append(w)
+            drop.append(0.0)
+            mirror.append(False)
+            extra.append(0 if s >= 180 else max(1, math.ceil(w * REPLICAS)))
+        elif name == "shadow":
+            v2.append(0.0)
+            drop.append(0.0)
+            mirror.append(t >= READY)
+            extra.append(REPLICAS)
+    return v2, drop, mirror, extra
+
+
+def rollback_ticks(name, share):
+    if name == "recreate":
+        return READY                   # restart every old replica
+    if name == "rolling":
+        return READY * math.ceil(share * REPLICAS / 2)  # undo batch by batch
+    if name == "shadow":
+        return 0                       # users never saw v2
+    return 1                           # flip the router weight
+
+
+def run(name, p_new, rng):
+    v2, drop, mirror, extra = plan(name)
+    n2 = f2 = 0                        # v2 requests and failures observed
+    harm = dropped = 0.0
+    for t in range(HORIZON):
+        req = rng.poisson(RATE)
+        served = rng.binomial(req, v2[t])
+        dropped += drop[t] * req
+        fails = rng.binomial(served, p_new)
+        harm += fails - P_OLD * served          # failures beyond the old rate
+        seen = req if mirror[t] else served
+        seen_f = rng.binomial(seen, p_new) if mirror[t] else fails
+        n2 += seen
+        f2 += seen_f
+        if n2 >= 50:
+            z = (f2 - n2 * P_OLD) / math.sqrt(n2 * P_OLD * (1 - P_OLD))
+            if z > Z_ALARM:
+                back = rollback_ticks(name, v2[t])
+                for u in range(back):  # v2 keeps serving while rolling back
+                    left = v2[t] * (1 - u / back) if name == "rolling" else v2[t]
+                    r = rng.poisson(RATE)
+                    if name == "recreate":
+                        dropped += r
+                        continue
+                    s = rng.binomial(r, left)
+                    harm += rng.binomial(s, p_new) - P_OLD * s
+                return True, (t + 1) * TICK_S / 60, harm, dropped, back * TICK_S / 60, max(extra)
+    return False, None, harm, dropped, 0.0, max(extra)
+
+
+names = ["recreate", "rolling", "blue-green", "canary", "shadow"]
+print("Faulty release: v2 fails 3% of requests, v1 fails 1%; 1000 requests/min")
+print(f"{RUNS} runs each; alarm when v2 failures exceed the 1% baseline by z > {Z_ALARM}")
+print("strategy     caught  detect min  excess failures  dropped  rollback min  extra replicas")
+for i, name in enumerate(names):
+    rng = np.random.default_rng(100 + i)
+    res = [run(name, 0.03, rng) for _ in range(RUNS)]
+    caught = [r for r in res if r[0]]
+    det = np.mean([r[1] for r in caught])
+    harm = np.mean([r[2] for r in res])
+    drop = np.mean([r[3] for r in res])
+    back = np.mean([r[4] for r in caught])
+    print(f"{name:11s} {len(caught) / RUNS:6.0%} {det:11.1f} {harm:16.1f} {drop:8.0f} "
+          f"{back:13.2f} {res[0][5]:9d} ({res[0][5] / REPLICAS:.0%})")
+
+print()
+print("Good release (v2 = v1 = 1%): share of runs rolled back by mistake in 60 min")
+for i, name in enumerate(names):
+    rng = np.random.default_rng(200 + i)
+    false = sum(run(name, P_OLD, rng)[0] for _ in range(RUNS))
+    print(f"  {name:11s} {false / RUNS:.1%}")
+
+print()
+print("A/B test running time relative to a 50/50 split, 1/(4p(1-p))")
+for p in (0.5, 0.2, 0.1, 0.05, 0.01):
+    print(f"  treatment share {p:4.0%}: x{1 / (4 * p * (1 - p)):.2f}")
+
+print()
+print("Kubernetes-style rolling update bounds, 25% surge and 25% unavailable")
+for n in (4, 10, 40):
+    surge = math.ceil(0.25 * n)
+    unavail = math.floor(0.25 * n)
+    print(f"  replicas {n:3d}: at least {n - unavail} available, at most {n + surge} pods")
+```
+
+输出如下：
+
+```text
+Faulty release: v2 fails 3% of requests, v1 fails 1%; 1000 requests/min
+400 runs each; alarm when v2 failures exceed the 1% baseline by z > 4.0
+strategy     caught  detect min  excess failures  dropped  rollback min  extra replicas
+recreate      100%         2.5             10.6     4001          2.00         0 (0%)
+rolling       100%         3.8             18.4        0          2.89         2 (20%)
+blue-green    100%         2.5             13.9        0          0.17        10 (100%)
+canary        100%        15.5              7.6        0          0.17         3 (30%)
+shadow        100%         2.5              0.0        0          0.00        10 (100%)
+
+Good release (v2 = v1 = 1%): share of runs rolled back by mistake in 60 min
+  recreate    0.0%
+  rolling     0.2%
+  blue-green  0.5%
+  canary      1.2%
+  shadow      0.8%
+
+A/B test running time relative to a 50/50 split, 1/(4p(1-p))
+  treatment share  50%: x1.00
+  treatment share  20%: x1.56
+  treatment share  10%: x2.78
+  treatment share   5%: x5.26
+  treatment share   1%: x25.25
+
+Kubernetes-style rolling update bounds, 25% surge and 25% unavailable
+  replicas   4: at least 3 available, at most 5 pods
+  replicas  10: at least 8 available, at most 13 pods
+  replicas  40: at least 30 available, at most 50 pods
+```
+
+<strong>响亮的缺陷谁都抓得到。</strong>这个故障表现为报错，所以每种策略在每次运行中都触发了告警。重建式、蓝绿和影子在开始后2.5分钟下结论，也就是版本2开始服务后半分钟。金丝雀要15.5分钟，因为它1%的阶段每分钟只看到约10个请求。
+
+<strong>差别在附带损害上。</strong>重建式部署比旧错误率多出的失败只有10.6次，却在两次重启中丢掉了约4000个请求。滚动更新的额外失败最多（18.4次），因为撤销它平均要2.89分钟。蓝绿部署用一个10秒步长就回滚完毕，但先让所有人碰到了坏版本（13.9次）。金丝雀大约把这个数减半（7.6次）。影子流量不暴露任何人。
+
+<strong>安全要花硬件。</strong>蓝绿和影子需要10个额外副本，机群翻倍。金丝雀最多要3个额外副本，滚动更新要2个。
+
+<strong>反复检查会带来误报。</strong>当版本2和版本1一样好时，告警仍在最多1.2%的运行中把它回滚了，因为每10秒检查一次的规则有很多次碰巧触发的机会。`canary-shadow` 会说明怎样控制这一点。
+
+<strong>最后两块是核对。</strong>它们复现了理论部分中 Kohavi 的运行时间规则和 Kubernetes 的取整规则；练习2和练习3会用到它们。
+
+<h2 id="limitations">局限与权衡</h2>
+
+本节列出每种策略做不到的事，以及模拟没有包含的部分。
+
+<strong>健康不等于质量。</strong>就绪探针、错误率和延迟能抓到崩溃和坏构建。一个只是稍差一点的模型，需要结果指标、标签或交错比较，这些都更费时间。[Model 2，第3页；Monitor 7，第7页][breck]
+
+<strong>前后对比噪声大。</strong>重建式部署和单纯的蓝绿部署只留下跨时间的比较，日周期和周周期就可能把信号淹没。[Before/After Evaluation Is Risky][workbook]
+
+<strong>版本必须能够共存。</strong>滚动更新、金丝雀和 A/B 测试都同时运行两个版本。如果它们共享状态、写入不同的数据格式，或者通过缓存相互影响，比较结果乃至正确性都会受损。[Dependencies and Isolation、Traffic Teeing][workbook]
+
+<strong>暴露少就学得慢。</strong>小金丝雀和小处理组能限制伤害，但要更长时间才能下结论。[§6.2.4，第175页][kohavi] 每天发布的团队，不可能让每次金丝雀都等一周。[Choosing a Canary Population and Duration][workbook]
+
+<strong>A/B 测试有自己的局限。</strong>它能告诉你哪个版本赢，却说不出原因；可能漏掉长期效应；还可能被新奇效应或用户重新适应界面所扭曲。有些测试要跑好几周，而且最好按整周计。[§3.6，第157–158页；§6.2.5，第175页][kohavi]
+
+<strong>交错比较适用面窄。</strong>它只适用于展示给用户并由用户点击的排序结果，上面的证据也只来自一个搜索引擎。[§6][radlinski]
+
+<strong>工具事实有版本。</strong>Kubernetes 的细节来自它2026年8月某个提交时的文档。默认值可能随版本变化。
+
+<strong>模拟只是玩具。</strong>故障可以直接看到，流量平稳，版本2是和已知的基线错误率比较，而不是和同时期的对照组比较。容量只按副本数计算，告警规则也故意忽略了多次查看的问题。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及蓝绿部署的取舍、两道手算题、一个边界情况和一个设计选择。
+
+1. 蓝绿部署能即时回滚。为什么它给出的证据仍可能比金丝雀弱？
+
+   <strong>答案：</strong>所有流量同时切换，所以唯一的比较是前后对比。时间是指标变化最大的来源之一，比如工作日和周末的差别。金丝雀在同一时间、同样的流量上比较新旧版本。在蓝绿两套环境之间逐步分配流量，就能把它变成金丝雀。
+
+2. 一个 Deployment 有10个副本，maxSurge 和 maxUnavailable 都是30%。上下界是多少？另外，一个让20%请求失败的版本以5%的金丝雀运行，旁边的旧版本错误率是0.1%。用户看到的整体错误率是多少？
+
+   <strong>答案：</strong>超额数是 $\lceil 3\rceil=3$，不可用数是 $\lfloor 3\rfloor=3$，所以至少有7个 Pod 可用，最多存在13个。整体错误率为 $0.05\times0.20+0.95\times0.001=0.01+0.00095\approx1.1\%$。
+
+3. 一个 A/B 测试按50/50分配要跑一周。按10/90分配要多久？
+
+   <strong>答案：</strong>$1/(4\times0.1\times0.9)=2.78$，约2.8周，与模拟中的2.78一致。
+
+4. 一个新的排序模型没有报错，延迟也没变，但排得更差。哪些策略能发现这个问题？
+
+   <strong>答案：</strong>只看错误和延迟的金丝雀发现不了，只检查错误的影子流量也不行。你需要质量信号：基于结果指标的 A/B 测试、交错比较（专为排序器设计），或者等标签到达后再比较。像 Breck 的 Model 2 测试那样对照离线指标和线上指标，能告诉你该相信哪个信号。
+
+5. 一个模型有120 GB，每块 GPU 只放得下一份，团队每周发布一次，主要风险是模型在服务程序中加载不了。哪种策略合适？
+
+   <strong>答案：</strong>先在一个或几个副本上做小金丝雀，逐个副本原地替换模型。加载失败会立刻暴露，这正是 Breck 的 Infra 6 所说的情况。然后再以分阶段或滚动的方式推进。蓝绿部署或完整的影子流量都需要双倍 GPU。保留旧修订版本，回滚才始终可行。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节交代这些策略出现的时间，并指向相关文章。
+
+逐步发布是大型网络服务的老做法。Google 的《站点可靠性工程》（Site Reliability Engineering）一书（O'Reilly，2016年出版；免费网页版页脚为 © 2017）描述了内置在发布工具中的金丝雀阶段。书中还介绍了把改动放量到1–10%用户的功能开关框架。[Deployment][srerel] [Gradual and Staged Rollouts、Feature Flag Frameworks][srelaunch] 配套的《站点可靠性工作手册》（Site Reliability Workbook，© 2018）用一整章讲金丝雀发布。这一章还把它与蓝绿部署、合成负载和流量复制作了比较。[Related Concepts][workbook]
+
+线上对照实验在同一时期走向成熟。Kohavi 等人2009年的综述汇集了逐步放量、自动中止、A/A 测试和50/50分配等实用规则。[§3.5.1、§6.2][kohavi] Radlinski、Kurup 和 Joachims 在 CIKM 2008 上提出了组队选秀式交错。[§1、§5.2][radlinski] Breck 等人的 ML 测试评分（IEEE Big Data 2017）把金丝雀和回滚变成了机器学习系统的上线就绪测试。[Infra 6–7][breck] Kubernetes 在它的 Deployment 对象中实现了重建式部署和滚动更新。它的文档在2026年8月加入了一篇金丝雀教程。[Strategy、Canary deployments][k8s]
+
+下一步：[模型服务](/zh/wiki/model-serving/)解释版本怎样加载和服务，[随机对照实验](/zh/wiki/randomized-experiments/)给出 A/B 测试背后的统计学。[多重检验](/zh/wiki/multiple-testing/)和[多臂赌博机](/zh/wiki/multi-armed-bandits/)讨论反复比较和自适应的流量分配。[机器学习生命周期](/zh/wiki/ml-lifecycle/)把部署放进更大的循环，[推理延迟](/zh/wiki/inference-latency/)讲的是金丝雀的一个关键指标。后续文章会介绍 `canary-shadow`、`model-rollback`、`ml-monitoring` 和 `ml-ci-cd`。
+
+[workbook]: https://sre.google/workbook/canarying-releases/
+[srerel]: https://sre.google/sre-book/release-engineering/
+[srelaunch]: https://sre.google/sre-book/reliable-product-launches/
+[k8s]: https://github.com/kubernetes/website/tree/2b91a642323ed049b339f6852f176d83fa771fd1/content/en/docs
+[kohavi]: https://ai.stanford.edu/~ronnyk/2009controlledExperimentsOnTheWebSurvey.pdf
+[radlinski]: https://www.cs.cornell.edu/people/tj/publications/radlinski_etal_08b.pdf
+[breck]: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf

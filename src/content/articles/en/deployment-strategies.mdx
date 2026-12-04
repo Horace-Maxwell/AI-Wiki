@@ -1,0 +1,348 @@
+---
+{"topic": "deployment-strategies", "locale": "en", "title": "Deployment strategies: ways to put a new model version into production", "description": "The menu of ways to replace a model or service version in production: recreate, rolling updates, blue-green, canary and staged rollouts, shadow traffic, A/B tests and interleaving, and feature flags. Learn how each trades risk, extra capacity, speed and rollback time, what is different for machine-learning models, and how to choose, with a synthetic simulation of one faulty release under five strategies.", "kind": "engineering", "level": "intermediate", "sources": ["sre-workbook-canarying-scoped-018", "sre-book-release-engineering-scoped-018", "sre-book-reliable-launches-scoped-018", "k8s-deployment-docs-2b91a64-scoped-018", "kohavi-controlled-experiments-2009-scoped-017", "radlinski-interleaving-2008-scoped-018", "breck-ml-test-score-2017-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Research and writing were done by one subagent, so facts.md claims were checked against the sources themselves. No Gemini style edits were logged for this topic (gemini-edits-018.json has no entries for it); the checker did the D012 readability pass itself in both languages before the factual check. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): output matched example.stdout.txt byte for byte, and the python block in both languages is byte-identical to example.py. Re-derived the Kubernetes bounds, the traffic-weighted error rate, Kohavi's running-time factor (2.78 at 10 percent, 25.25 at 1 percent) and exercises 2 and 3. Downloaded and re-read: the whole SRE Workbook canarying chapter (HTML text, footnotes 1 to 8); SRE book chapter 8 (whole text) and chapter 27 (Gradual and Staged Rollouts, Feature Flag Frameworks, Dealing with Abusive Client Behavior, chapter opening) plus the book's preface for the citation year; deployment.md and canary-deployment.md at kubernetes/website commit 2b91a64 (Strategy, Max Unavailable, Max Surge, Updating, Rolling Back, Clean up Policy, Progress Deadline Seconds, Revision History Limit; tutorial traffic-share and HTTPRoute sections) and the commit metadata (committed 2026-08-16, file still on main); Kohavi et al. 2009 sections 3.1, 3.2 to 3.2.2, 3.5.1, 3.6, 5.1.2, 6.2.1 to 6.2.5; Radlinski et al. 2008 abstract, sections 1, 5.2, 5.4, 6 and 7; Breck et al. Model 2, Model 4, Infra 6 with Figure 2, Infra 7 and Monitor 7. Not checked: Kohavi sections outside those listed, the Radlinski absolute-metric tables, the Kubernetes YAML examples, and the site build or browser rendering.", "reviewRecord": "deployment-strategies"}
+---
+<h2 id="intuition">Changing the engine while the plane flies</h2>
+
+A deployment strategy is the plan for replacing the version of a model that is serving users with a new one. The choice decides how many users a bad version can hurt, how much spare hardware you need, and how fast you can undo the change. For example, you can switch everyone at once, or first send 1% of requests to the new model and watch it.
+
+The change itself is the dangerous moment. Google's site reliability engineers report that, in their experience, most incidents are triggered by pushing new program builds (binaries) or configuration. Tests help, but test environments are never identical to production, so some defects only appear under real traffic. [Balancing Release Velocity and Reliability, What Is Canarying?][workbook]
+
+Think of a bridge that must stay open while you resurface it. You could close it for a night (recreate) or resurface one lane at a time (rolling update). You could build a second bridge and move traffic over (blue-green), or let a few cars try the new lane first (canary). You could also drive empty test cars over the new lane without passengers (shadow traffic).
+
+Each choice trades three things. **Risk** is how many users meet a bad version before you stop it. **Cost** is the extra machines you run during the change. **Speed** is how long the rollout and any rollback take. This article walks through the options and ends with a small simulation that puts the same faulty release through five of them.
+
+<h2 id="theory">The menu of strategies</h2>
+
+This section describes each strategy, what it costs, and what makes machine-learning models a special case.
+
+### Why releases need a strategy
+
+Frequent small releases are easier to test and debug than rare big ones, because fewer changes ride in each. Some Google teams deploy every build that passes all tests. [High Velocity][srerel] The deployment process is fitted to the service's risk. In pre-production, builds may be pushed hourly once tests pass. Large user-facing services may start in one cluster and expand exponentially. Sensitive infrastructure may roll out over several days across regions. [Deployment][srerel]
+
+The vocabulary below is shared by most tools. A **replica** is one running copy of the serving program. The **live** version is the one users get now; the **candidate** is the new one. **Rollback** means returning traffic to the last good version.
+
+### Recreate: stop everything, then start the new version
+
+The simplest strategy kills every old replica and then starts the new ones. Kubernetes, a widely used system for running containers, calls this the Recreate strategy: all existing Pods (its unit of running containers) are killed before new ones are created. [Strategy][k8s]
+
+Recreate needs no spare capacity and never runs two versions at once. That matters when the two versions cannot coexist, for example when they expect different data formats. The price is downtime while the new replicas start, and a second downtime if you must roll back. Every user gets the new version at once.
+
+### Rolling update: replace a few replicas at a time
+
+A **rolling update** replaces replicas in small batches. Old and new versions serve side by side until the last old replica is gone. It is Kubernetes' default strategy. [Strategy][k8s]
+
+Two knobs bound the process. `maxSurge` is how many extra replicas may exist above the desired count. `maxUnavailable` is how many may be missing. Both default to 25%; the surge is rounded up and the unavailable count rounded down, and they cannot both be zero. [Max Unavailable, Max Surge][k8s]
+
+$$n-\lfloor u\,n\rfloor\le\text{available pods},\qquad\text{total pods}\le n+\lceil s\,n\rceil$$
+
+Here $n$ is the desired number of replicas, $u$ the maxUnavailable fraction and $s$ the maxSurge fraction. In words: available Pods never drop below $n$ minus the rounded-down unavailable allowance, and the total never exceeds $n$ plus the rounded-up surge. With $n=4$ and both at 25%, the Deployment keeps between 3 and 5 Pods, which is the documentation's own example. [Updating a Deployment][k8s] With $n=10$ the same rules give between 8 available and 13 total, because $2.5$ rounds down to 2 for unavailability and up to 3 for surge.
+
+A rolling update costs little extra capacity. It also gives some protection for free. If new Pods never become ready, the controller stops scaling them up. After `progressDeadlineSeconds` (600 by default) it reports the rollout as failed. [Rolling Back a Deployment, Progress Deadline Seconds][k8s] Each rollout creates a new revision, and `kubectl rollout undo` returns to the previous one. Ten old revisions are kept by default; setting the limit to zero removes the ability to roll back. [Rolling Back a Deployment, Revision History Limit][k8s]
+
+Its weakness is that "ready" only means the process started and answers health checks. A model that loads fine but predicts badly passes these checks. Rolling back is also a rolling operation, so it takes time.
+
+### Blue-green: a full second copy and one switch
+
+In a **blue-green deployment** you keep two complete environments. One serves traffic; the other gets the new release. When it is ready, the router moves all traffic over. The cutover needs no downtime, and rollback is just reversing the router change. [Blue/Green Deployment][workbook]
+
+The cost is twice the resources during the change. A subtler cost is weak evidence. Because everyone moves at once, you can only compare "before" with "after". Time is one of the biggest sources of change in metrics, so a Monday release compared with the weekend can mislead. [Before/After Evaluation Is Risky][workbook] If you split traffic gradually between blue and green, blue-green becomes a canary. [Blue/Green Deployment][workbook]
+
+### Canary and staged rollouts
+
+A **canary** is a partial and time-limited deployment of a change, together with an evaluation that decides whether to continue. The part with the change is the canary; the rest is the **control**. The SRE workbook calls canarying effectively an A/B testing process. [Canarying Releases][workbook] The name comes from the birds miners carried to detect gas. [What Is Canarying?][workbook]
+
+Staged rollouts chain several canary steps. Almost all updates to Google's services proceed gradually: a few machines in one datacenter, then the whole datacenter, then everywhere, with checks in between. Tools watch new servers and roll back automatically if they fail the validation period. [Gradual and Staged Rollouts][srelaunch] The workbook recommends a small first stage judged on the clearest signals, such as crashes and failed requests, followed by larger stages. [Use a Gradual Canary][workbook]
+
+The harm a canary can do is limited by its size:
+
+$$e_{\text{all}}=f\,e_{\text{new}}+(1-f)\,e_{\text{old}}$$
+
+Here $f$ is the share of traffic on the new version, $e_{\text{new}}$ its error rate and $e_{\text{old}}$ the old version's. In words: the overall error rate is the traffic-weighted average of the two versions' rates. In the workbook's example a candidate failing 20% of requests on a 5% canary gives about a 1% overall error rate. The error budget, the amount of unreliability the service may spend, is used up in proportion to the traffic exposed. [Minimizing Risk to SLOs and the Error Budget][workbook]
+
+In Kubernetes a simple canary is two Deployments behind one Service. With 3 stable Pods and 1 canary Pod, about 25% of traffic reaches the canary; a second canary Pod raises it to 40%. A traffic-splitting route can instead set exact weights, such as 90/10, independent of Pod counts. [canary tutorial][k8s] How to size, time and judge a canary is the subject of the `canary-shadow` article.
+
+### Shadow traffic: test with copies
+
+With **shadow traffic**, or **teeing**, every request (or a sample) is copied to the new version. Production still answers users, and the copy's answers are thrown away or compared. The traffic is real, yet no user sees the new version. [Traffic Teeing][workbook]
+
+Shadowing is harder to set up than a canary and doubles compute for the mirrored share. It can mislead in stateful systems: a cache shared by both versions inflates the shadow's hit rate. [Traffic Teeing][workbook] It also cannot show how users react, because users never see the new answers. The [model serving](/en/wiki/model-serving/) article notes that TensorFlow Serving's "canary" is really this kind of teeing.
+
+### A/B tests and interleaving
+
+An **A/B test** randomly assigns users to the control (A) or the treatment (B) and compares an Overall Evaluation Criterion (OEC), the agreed measure of success. Randomization makes the difference causal. [§3, pp. 149–150][kohavi] A canary asks "is the new version broken?"; an A/B test asks "is it better?". The second needs much more data, as the [statistical power](/en/wiki/statistical-power/) article explains.
+
+Kohavi and colleagues recommend starting an experiment small and ramping up, for example 0.1%, 0.5%, 2.5%, 10% and then 50%, checking for egregious problems at each step. A system can then abort automatically by setting a bad treatment's share to zero. [§3.5.1, p. 156; §6.2.2, pp. 174–175][kohavi] Once the ramp is done, a 50/50 split is fastest:
+
+$$\frac{T(p)}{T(1/2)}=\frac{1}{4p(1-p)}$$
+
+Here $T(p)$ is the running time needed when the treatment gets a share $p$ of traffic, and $T(1/2)$ the time at 50/50. A 1% treatment takes about 25 times as long as a 50/50 split. [§6.2.4, p. 175][kohavi]
+
+Assignment must be random, the same for a user on every visit, and independent across experiments. Hashing the user ID together with the experiment ID and cutting the hash range into slices meets these needs if the hash is good. In the authors' tests only the cryptographic hash MD5 showed no correlations between experiments. [§5.1–5.1.2, pp. 163–166][kohavi]
+
+For ranking models there is a more sensitive option. **Interleaving** merges the result lists of two rankers into one list per user and credits each click to the ranker that contributed that result. In Team-Draft Interleaving, the two rankers take turns picking their best remaining result, like captains choosing teams, with a coin flip deciding who picks first in each round. [§5.2][radlinski] The study ran on the arXiv search engine. At its sample sizes, none of eight absolute usage metrics reliably reflected known quality differences. Both interleaving methods pointed the right way in every comparison. [§1, §5.4][radlinski] See [learning to rank](/en/wiki/learning-to-rank/) for the models being compared.
+
+### Feature flags: decouple launch from deploy
+
+A **feature flag** is a switch in configuration that turns a code path on or off for chosen users. It separates launching a feature from deploying a binary. Several features can ride in one release and be switched on one at a time, and a misbehaving one can be switched off without a new build. [Separating Components That Change at Different Rates][workbook]
+
+Google's flag frameworks ramp changes to a limited group, usually 1 to 10 percent of users. They route by user, session, object or location, revert each change independently and measure its effect. Stateless services can choose users by a range of cookie hashes; stateful ones by user or document IDs. [Feature Flag Frameworks][srelaunch] For phone apps, shipping dormant code that the server can switch on makes aborting a launch as simple as turning it off. [Dealing with Abusive Client Behavior][srelaunch]
+
+For models, a flag can route a user group to a new model version inside the same service. That makes it a canary or A/B test at the user level rather than the replica level.
+
+### What is different for machine-learning models
+
+Models fail in ways that health checks do not see. A model can load, answer quickly and still be wrong. Breck and colleagues list ML-specific readiness tests. Models should pass a canary before serving, partly because a model trained with newer library code may refuse to load in an older serving binary. They should also be rolled back quickly and safely, and teams should practise the rollback. [Infra 6, Fig. 2, Infra 7, p. 5][breck]
+
+Quality needs online evidence. Offline metrics such as log-loss should be checked against online impact metrics, for instance with a small A/B test using a deliberately degraded model. The cost of staleness can be measured the same way with older models. [Model 2, Model 4, p. 3][breck] Labels often arrive late, so quality canaries take longer than error canaries. [Monitor 7, p. 7][breck] The [model registry](/en/wiki/model-registry/) records which version is meant to serve, and [training pipelines](/en/wiki/training-pipelines/) produce the candidates.
+
+### Choosing a strategy
+
+| Strategy | Users exposed to a bad version | Extra capacity | Rollback | Comparison it allows |
+|---|---|---|---|---|
+| Recreate | all, after downtime | none | another restart | before/after |
+| Rolling update | growing share | one batch (surge) | rolling, slow | weak, mixed versions |
+| Blue-green | all, at once | 100% during switch | instant router flip | before/after |
+| Canary / staged | small share first | small | instant re-weight | concurrent control |
+| Shadow | none | 100% of mirrored share | nothing to undo | predictions only |
+| A/B test | half, after ramp-up | small | re-weight | causal, on the OEC |
+| Feature flag | chosen users | none (code already deployed) | flip the flag | per feature |
+
+The rows are typical patterns, not rules. Real rollouts combine them: shadow first, then a staged canary implemented with a flag, then a rolling update of the rest.
+
+<h2 id="implementation">Simulating one faulty release five ways</h2>
+
+The program below is a synthetic simulation, not a model of any real system. A service gets 1,000 requests per minute on 10 replicas, and a new replica takes 2 minutes to start. Version 2 fails 3% of requests; version 1 fails 1%. Every 10 seconds an alarm checks whether version 2's failures exceed the 1% baseline by more than four standard errors. Each strategy runs 400 times.
+
+The strategy models are deliberately simplified. Failures are directly observable as errors. The rolling update replaces 2 replicas at a time with a surge of 2 and none unavailable, not Kubernetes' 25% defaults. The canary's extra capacity is $\lceil 10\times\text{weight}\rceil$ replicas. The alarm is a one-sample test against the known 1% rate, repeated every tick with no correction for the repeated looks.
+
+```python
+import math
+import numpy as np
+
+# Synthetic rollout simulator written for teaching. No real cluster, model or
+# traffic is involved; every rate and delay below is an invented round number.
+
+TICK_S = 10                 # simulation step in seconds
+RATE = 1000 / 6             # mean requests per tick (1000 per minute)
+REPLICAS = 10               # serving replicas of the live version
+READY = 12                  # ticks for a new replica to start (2 minutes)
+HORIZON = 360               # ticks observed after the rollout starts (60 min)
+P_OLD = 0.01                # failure rate of the live version
+Z_ALARM = 4.0               # alarm when v2 failures exceed baseline by 4 s.e.
+RUNS = 400
+
+
+def plan(name):
+    """Per tick: share of user traffic on v2, share of traffic dropped,
+    whether v2 also sees a mirrored copy of all traffic, and extra replicas."""
+    v2, drop, mirror, extra = [], [], [], []
+    for t in range(HORIZON):
+        if name == "recreate":
+            v2.append(0.0 if t < READY else 1.0)
+            drop.append(1.0 if t < READY else 0.0)
+            mirror.append(False)
+            extra.append(0)
+        elif name == "rolling":  # batches of 2 replicas, surge 2, none unavailable
+            ready = min(REPLICAS, 2 * (t // READY))
+            v2.append(ready / REPLICAS)
+            drop.append(0.0)
+            mirror.append(False)
+            extra.append(2 if ready < REPLICAS else 0)
+        elif name == "blue-green":
+            v2.append(0.0 if t < READY else 1.0)
+            drop.append(0.0)
+            mirror.append(False)
+            extra.append(REPLICAS)
+        elif name == "canary":  # 1% -> 5% -> 25% for 10 min each, then 100%
+            s = t - READY
+            w = 0.0 if s < 0 else 0.01 if s < 60 else 0.05 if s < 120 else 0.25 if s < 180 else 1.0
+            v2.append(w)
+            drop.append(0.0)
+            mirror.append(False)
+            extra.append(0 if s >= 180 else max(1, math.ceil(w * REPLICAS)))
+        elif name == "shadow":
+            v2.append(0.0)
+            drop.append(0.0)
+            mirror.append(t >= READY)
+            extra.append(REPLICAS)
+    return v2, drop, mirror, extra
+
+
+def rollback_ticks(name, share):
+    if name == "recreate":
+        return READY                   # restart every old replica
+    if name == "rolling":
+        return READY * math.ceil(share * REPLICAS / 2)  # undo batch by batch
+    if name == "shadow":
+        return 0                       # users never saw v2
+    return 1                           # flip the router weight
+
+
+def run(name, p_new, rng):
+    v2, drop, mirror, extra = plan(name)
+    n2 = f2 = 0                        # v2 requests and failures observed
+    harm = dropped = 0.0
+    for t in range(HORIZON):
+        req = rng.poisson(RATE)
+        served = rng.binomial(req, v2[t])
+        dropped += drop[t] * req
+        fails = rng.binomial(served, p_new)
+        harm += fails - P_OLD * served          # failures beyond the old rate
+        seen = req if mirror[t] else served
+        seen_f = rng.binomial(seen, p_new) if mirror[t] else fails
+        n2 += seen
+        f2 += seen_f
+        if n2 >= 50:
+            z = (f2 - n2 * P_OLD) / math.sqrt(n2 * P_OLD * (1 - P_OLD))
+            if z > Z_ALARM:
+                back = rollback_ticks(name, v2[t])
+                for u in range(back):  # v2 keeps serving while rolling back
+                    left = v2[t] * (1 - u / back) if name == "rolling" else v2[t]
+                    r = rng.poisson(RATE)
+                    if name == "recreate":
+                        dropped += r
+                        continue
+                    s = rng.binomial(r, left)
+                    harm += rng.binomial(s, p_new) - P_OLD * s
+                return True, (t + 1) * TICK_S / 60, harm, dropped, back * TICK_S / 60, max(extra)
+    return False, None, harm, dropped, 0.0, max(extra)
+
+
+names = ["recreate", "rolling", "blue-green", "canary", "shadow"]
+print("Faulty release: v2 fails 3% of requests, v1 fails 1%; 1000 requests/min")
+print(f"{RUNS} runs each; alarm when v2 failures exceed the 1% baseline by z > {Z_ALARM}")
+print("strategy     caught  detect min  excess failures  dropped  rollback min  extra replicas")
+for i, name in enumerate(names):
+    rng = np.random.default_rng(100 + i)
+    res = [run(name, 0.03, rng) for _ in range(RUNS)]
+    caught = [r for r in res if r[0]]
+    det = np.mean([r[1] for r in caught])
+    harm = np.mean([r[2] for r in res])
+    drop = np.mean([r[3] for r in res])
+    back = np.mean([r[4] for r in caught])
+    print(f"{name:11s} {len(caught) / RUNS:6.0%} {det:11.1f} {harm:16.1f} {drop:8.0f} "
+          f"{back:13.2f} {res[0][5]:9d} ({res[0][5] / REPLICAS:.0%})")
+
+print()
+print("Good release (v2 = v1 = 1%): share of runs rolled back by mistake in 60 min")
+for i, name in enumerate(names):
+    rng = np.random.default_rng(200 + i)
+    false = sum(run(name, P_OLD, rng)[0] for _ in range(RUNS))
+    print(f"  {name:11s} {false / RUNS:.1%}")
+
+print()
+print("A/B test running time relative to a 50/50 split, 1/(4p(1-p))")
+for p in (0.5, 0.2, 0.1, 0.05, 0.01):
+    print(f"  treatment share {p:4.0%}: x{1 / (4 * p * (1 - p)):.2f}")
+
+print()
+print("Kubernetes-style rolling update bounds, 25% surge and 25% unavailable")
+for n in (4, 10, 40):
+    surge = math.ceil(0.25 * n)
+    unavail = math.floor(0.25 * n)
+    print(f"  replicas {n:3d}: at least {n - unavail} available, at most {n + surge} pods")
+```
+
+The output is:
+
+```text
+Faulty release: v2 fails 3% of requests, v1 fails 1%; 1000 requests/min
+400 runs each; alarm when v2 failures exceed the 1% baseline by z > 4.0
+strategy     caught  detect min  excess failures  dropped  rollback min  extra replicas
+recreate      100%         2.5             10.6     4001          2.00         0 (0%)
+rolling       100%         3.8             18.4        0          2.89         2 (20%)
+blue-green    100%         2.5             13.9        0          0.17        10 (100%)
+canary        100%        15.5              7.6        0          0.17         3 (30%)
+shadow        100%         2.5              0.0        0          0.00        10 (100%)
+
+Good release (v2 = v1 = 1%): share of runs rolled back by mistake in 60 min
+  recreate    0.0%
+  rolling     0.2%
+  blue-green  0.5%
+  canary      1.2%
+  shadow      0.8%
+
+A/B test running time relative to a 50/50 split, 1/(4p(1-p))
+  treatment share  50%: x1.00
+  treatment share  20%: x1.56
+  treatment share  10%: x2.78
+  treatment share   5%: x5.26
+  treatment share   1%: x25.25
+
+Kubernetes-style rolling update bounds, 25% surge and 25% unavailable
+  replicas   4: at least 3 available, at most 5 pods
+  replicas  10: at least 8 available, at most 13 pods
+  replicas  40: at least 30 available, at most 50 pods
+```
+
+<strong>Everyone catches a loud bug.</strong> The failure shows up as errors, so every strategy raises the alarm in every run. Recreate, blue-green and shadow decide 2.5 minutes after the start, half a minute after version 2 begins serving. The canary needs 15.5 minutes, because its 1% stage sees only about 10 requests a minute.
+
+<strong>The differences are in the collateral damage.</strong> Recreate causes only 10.6 failures beyond the old rate, but drops about 4,000 requests during its two restarts. The rolling update has the most extra failures (18.4) because undoing it takes 2.89 minutes on average. Blue-green rolls back in one 10-second step but exposed everyone first (13.9). The canary roughly halves that (7.6). Shadow exposes nobody.
+
+<strong>Safety costs hardware.</strong> Blue-green and shadow need 10 extra replicas, doubling the fleet. The canary peaks at 3 extra replicas and the rolling update at 2.
+
+<strong>Repeated checks cause false alarms.</strong> When version 2 is as good as version 1, the alarm still rolls it back in up to 1.2% of runs. A rule checked every 10 seconds has many chances to fire by luck. `canary-shadow` shows how to control this.
+
+<strong>The last two blocks are checks.</strong> They reproduce Kohavi's running-time rule and the Kubernetes rounding from the theory section; exercises 2 and 3 use them.
+
+<h2 id="limitations">Limits and trade-offs</h2>
+
+This section lists what each strategy cannot do and what the simulation leaves out.
+
+<strong>Health is not quality.</strong> Readiness probes, error rates and latency catch crashes and broken builds. A model that is subtly worse needs an outcome metric, labels or interleaving, which take longer. [Model 2, p. 3; Monitor 7, p. 7][breck]
+
+<strong>Before/after comparisons are noisy.</strong> Recreate and plain blue-green leave only a comparison across time, which daily and weekly cycles can swamp. [Before/After Evaluation Is Risky][workbook]
+
+<strong>Versions must be able to coexist.</strong> Rolling updates, canaries and A/B tests run two versions at once. If they share state, write different data formats or interact through caches, the comparison and even correctness can suffer. [Dependencies and Isolation, Traffic Teeing][workbook]
+
+<strong>Small exposure means slow learning.</strong> Small canaries and small treatments limit harm but need more time for a verdict. [§6.2.4, p. 175][kohavi] Releases that ship daily cannot wait a week for each canary. [Choosing a Canary Population and Duration][workbook]
+
+<strong>A/B tests have their own limits.</strong> They show which variant wins but not why, can miss long-term effects, and can be distorted by novelty or by users relearning a changed interface. Some must run for weeks, and in multiples of a week. [§3.6, pp. 157–158; §6.2.5, p. 175][kohavi]
+
+<strong>Interleaving is narrow.</strong> It applies to rankings shown to users who click, and the evidence above comes from one search engine. [§6][radlinski]
+
+<strong>Tool facts are versioned.</strong> The Kubernetes details are from its documentation at one commit of August 2026. Defaults can change between releases.
+
+<strong>The simulation is a toy.</strong> Failures are directly visible, traffic is steady, and version 2 is compared with a known baseline rate rather than a concurrent control. Capacity is counted in replicas only, and the alarm rule ignores the repeated-looks problem on purpose.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the blue-green trade-off, two hand calculations, a boundary case and a design choice.
+
+1. Blue-green deployment has instant rollback. Why can it still give weaker evidence than a canary?
+
+   <strong>Answer:</strong> All traffic switches at once, so the only comparison is before versus after. Time is one of the biggest sources of metric change, such as weekday against weekend. A canary compares old and new on the same traffic at the same time. Splitting traffic gradually between blue and green turns it into a canary.
+
+2. A Deployment has 10 replicas, with maxSurge and maxUnavailable both 30%. What are the bounds? Separately, a 5% canary of a version that fails 20% of requests runs beside an old version with 0.1% errors. What overall error rate do users see?
+
+   <strong>Answer:</strong> Surge is $\lceil 3\rceil=3$ and unavailable $\lfloor 3\rfloor=3$, so at least 7 Pods stay available and at most 13 exist. Overall $0.05\times0.20+0.95\times0.001=0.01+0.00095\approx1.1\%$.
+
+3. An A/B test would take one week at 50/50. How long at 10/90?
+
+   <strong>Answer:</strong> $1/(4\times0.1\times0.9)=2.78$, so about 2.8 weeks, matching the simulation's 2.78.
+
+4. A new ranking model returns no errors and its latency is unchanged, but it ranks worse. Which strategies catch this?
+
+   <strong>Answer:</strong> A canary judged on errors and latency does not, and neither does a shadow that only checks errors. You need a quality signal: an A/B test on an outcome metric, interleaving (built for rankers), or comparison against labels when they arrive. Checking offline metrics against online ones, as in Breck's Model 2 test, tells you which signal to trust.
+
+5. A model is 120 GB, each GPU fits one copy, the team ships weekly, and the main risk is that the model will not load in the serving binary. Which strategy fits?
+
+   <strong>Answer:</strong> Start with a small canary on one or a few replicas, swapping each replica's model in place. A load failure shows up at once, which is exactly Breck's Infra 6 case. Then continue as a staged or rolling rollout. Blue-green or full shadowing would need twice the GPUs. Keep old revisions so rollback stays possible.
+
+<h2 id="research">History and further reading</h2>
+
+This section places the strategies in time and points to related articles.
+
+Gradual rollout is old practice in large web services. Google's *Site Reliability Engineering* book (O'Reilly, 2016; the free web edition carries a © 2017 footer) describes canary stages built into its release tools and feature-flag frameworks that ramp changes to 1–10% of users. [Deployment][srerel] [Gradual and Staged Rollouts, Feature Flag Frameworks][srelaunch] Its companion *Site Reliability Workbook* (© 2018) devotes a chapter to canarying and compares it with blue-green deployment, synthetic load and teeing. [Related Concepts][workbook]
+
+Online controlled experiments matured in the same period. Kohavi and colleagues' 2009 survey collected practical rules such as treatment ramp-up, automatic abort, A/A tests and the 50/50 split. [§3.5.1, §6.2][kohavi] Radlinski, Kurup and Joachims introduced Team-Draft Interleaving at CIKM 2008. [§1, §5.2][radlinski] Breck and colleagues' ML Test Score (IEEE Big Data 2017) turned canaries and rollbacks into readiness tests for ML systems. [Infra 6–7][breck] Kubernetes encodes recreate and rolling updates in its Deployment object; its documentation added a canary tutorial in August 2026. [Strategy, Canary deployments][k8s]
+
+Next steps: [model serving](/en/wiki/model-serving/) explains how versions are loaded and served, and [randomized experiments](/en/wiki/randomized-experiments/) gives the statistics behind A/B tests. [Multiple testing](/en/wiki/multiple-testing/) and [multi-armed bandits](/en/wiki/multi-armed-bandits/) cover repeated comparisons and adaptive traffic splits. The [ML lifecycle](/en/wiki/ml-lifecycle/) places deployment in the larger loop, and [inference latency](/en/wiki/inference-latency/) covers a key canary metric. Later articles cover `canary-shadow`, `model-rollback`, `ml-monitoring` and `ml-ci-cd`.
+
+[workbook]: https://sre.google/workbook/canarying-releases/
+[srerel]: https://sre.google/sre-book/release-engineering/
+[srelaunch]: https://sre.google/sre-book/reliable-product-launches/
+[k8s]: https://github.com/kubernetes/website/tree/2b91a642323ed049b339f6852f176d83fa771fd1/content/en/docs
+[kohavi]: https://ai.stanford.edu/~ronnyk/2009controlledExperimentsOnTheWebSurvey.pdf
+[radlinski]: https://www.cs.cornell.edu/people/tj/publications/radlinski_etal_08b.pdf
+[breck]: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf
