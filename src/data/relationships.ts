@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "model-rollback": ["model-registry", "deployment-strategies", "model-serving"],
+  "concept-drift": ["ml-lifecycle", "domain-adaptation", "hypothesis-testing"],
   "ml-ci-cd": ["training-pipelines", "ml-lifecycle"],
   "ml-testing": ["model-evaluation", "testing-numerical-code"],
   "data-drift": ["hypothesis-testing", "multiple-testing", "domain-adaptation"],
@@ -928,6 +930,22 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["model-rollback", "feature-stores"],
+  ["model-rollback", "ml-monitoring"],
+  ["model-rollback", "ml-incident-response"],
+  ["model-rollback", "training-pipelines"],
+  ["model-rollback", "data-versioning"],
+  ["model-rollback", "vector-databases"],
+  ["model-rollback", "ml-lifecycle"],
+  ["concept-drift", "online-learning"],
+  ["concept-drift", "domain-adaptation"],
+  ["concept-drift", "ml-lifecycle"],
+  ["concept-drift", "data-drift"],
+  ["concept-drift", "ml-monitoring"],
+  ["concept-drift", "training-pipelines"],
+  ["concept-drift", "imbalanced-learning"],
+  ["concept-drift", "continual-learning"],
+  ["concept-drift", "importance-sampling"],
   ["ml-ci-cd", "model-registry"],
   ["ml-ci-cd", "canary-shadow"],
   ["ml-ci-cd", "data-versioning"],

@@ -1,0 +1,343 @@
+---
+{"topic": "model-rollback", "locale": "zh", "title": "模型回滚：安全地回到已知良好的模型", "description": "模型回滚是让生产环境回到上一个已知良好的模型版本，通常是应对一次坏发布的第一步。本文讲哪些部分必须一起版本化并一起恢复（权重、特征变换、阈值、特征模式），什么时候回滚、什么时候前滚，为什么缓存、已写入的决策、嵌入索引和下游使用方会在回滚后留下来，以及怎样触发并演练回滚。", "kind": "engineering", "level": "intermediate", "sources": ["sre-book-introduction-scoped-018", "sre-workbook-config-design-scoped-018", "sre-workbook-incident-response-scoped-018", "sre-workbook-canarying-scoped-018", "breck-ml-test-score-2017-scoped-017", "sculley-hidden-debt-2015-scoped-017", "shen-backward-compatible-2020-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Research and writing were done by one subagent, so facts.md claims were checked against the sources themselves. No Gemini style edits were logged for this topic (gemini-edits-018.json has no entries for it); the checker did the D012 readability pass itself in both languages before the factual check. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): output matched example.stdout.txt byte for byte and the python block in both languages is byte-identical to example.py; read the code to confirm the scorer drops extra columns, the 4-sigma band on 1000-request buckets, the 2 plus 3 minute restore, the rollback counts, the random-rotation embedding and the exposure arithmetic (0.098 times 34.1 per minute over 15 and 250 minutes). Re-derived exercise 2 (3 per minute; 48 and 576). Downloaded and re-read the SRE book introduction (Change Management: roughly 70 percent of outages from changes, automated progressive rollout, detection and rollback; Emergency Response: playbooks roughly 3x MTTR; page footer 2017, book year 2016 as in the integrated SRE rows), Workbook chapter 14 (Ownership and Change Tracking; Safe Configuration Change Application incl. hermetic configuration and binaries and data sets), chapter 9 (Case Studies 1 and 2 incl. generic mitigations, 6 hours 40 minutes, 10 a.m., blunt instruments), chapter 16 (roll-forward section, 5 percent times 20 percent, Dependencies and Isolation, Blue/Green, Traffic Teeing, smaller artifacts), Breck et al. (Infra 6, Infra 7, section V opening, Monitor 3), Sculley et al. (section 2 CACE and undeclared consumers, section 4, configuration principles, fixed thresholds) and Shen et al. arXiv v3 (abstract, section 1, sections 2.2 to 2.4, section 4) with its arXiv abstract page. Checked data.json rows, catalogue IDs, quiz answer, alias uniqueness, links to published articles, MDX and KaTeX compilation and the draft prose patterns. Not checked: the print editions, Shen et al. section 3 experiments, and Breck's figures.", "reviewRecord": "model-rollback"}
+---
+<h2 id="intuition">一个附带小字说明的撤销键</h2>
+
+模型回滚是把模型上一个已知良好的版本重新放回生产环境。它通常是制止一次坏发布造成损害的最快办法。但只有当旧模型所依赖的一切都随它一起回来时，回滚才有效；而且它无法撤销坏模型已经做过的事。
+
+设想一家餐厅换了菜谱，结果收到投诉。换回旧菜谱很快，因为厨师们都熟悉它。但旧菜谱也需要旧的配料和旧的烤箱设定。而已经端上桌的菜收不回来。
+
+Google 的站点可靠性工程师报告，他们大约70%的故障来自对线上系统的变更。他们的对策是把三件事自动化：逐步推出变更、快速发现问题、安全地回滚。[Change Management][intro]
+
+机器学习还多了一层。Breck 等人指出了它特有的一种应对：需要回滚的可能是学到的模型，而不是代码。[§V][breck]
+
+本文讲回滚必须恢复什么、什么时候回滚而什么时候向前修复，以及哪些状态会在回滚后留下来。本文还介绍怎样自动触发回滚，以及团队为什么要演练回滚。[模型注册表](/zh/wiki/model-registry/)一文已经演示了最基本的动作：把别名指回较旧的版本。这里我们看这个动作周围的一切。
+
+<h2 id="theory">恢复什么、何时恢复、什么会留下</h2>
+
+本节先定义发布包，再比较回滚与前滚，然后讲状态、触发条件和演练。
+
+### 模型不只是权重
+
+训练好的模型很少单独工作。在它看到输入之前，特征变换把原始数据变成数字，常常要用在训练数据上拟合的统计量，比如均值和标准差。在它给输入打分之后，决策阈值把分数变成动作。特征模式，即输入列的清单和顺序，把这两头连在一起。
+
+Sculley 等人把这称为纠缠，并概括为“改动任何东西都会改变一切”。这不仅涉及输入信号，也涉及超参数、学习设置、采样方法、收敛阈值和数据选择。[§2][sculley] 他们还提醒，手工设定的决策阈值在模型用新数据重新训练后可能失效。[§7][sculley] 所以模型版本和它的阈值是一体的。
+
+我们把必须一起移动的这组部件称为发布包。这个记号是我们自己的。
+
+$$B_k=(\phi_k,\;\theta_k,\;\tau_k,\;S_k),\qquad \hat y=\mathbf 1\big[f_{\theta_k}(\phi_k(x))\ge\tau_k\big]$$
+
+用文字说：第 $k$ 个发布包包含带拟合统计量的特征变换 $\phi_k$、模型权重 $\theta_k$、决策阈值 $\tau_k$ 和特征模式 $S_k$。模型只在变换之后才作用于输入 $x$，而动作取决于阈值。回滚就是把这四样一起恢复。
+
+Google 关于配置的指南也指向同一方向。配置要能前滚和回滚，就必须是封闭的，也就是自包含的。如果配置指向其版本化环境之外的数据，比如网络驱动器上的文件，就可能很难回滚。[Safe configuration change application][config] 同一章说，这些原则也适用于二进制程序和数据集，不只适用于配置。[Safe configuration change application][config]
+
+还有两项检查能保护发布包。Breck 等人描述过模型与服务端的不匹配：用较新库操作训练的模型，可能无法在较旧的服务端里加载。他们的办法是在真实的服务二进制中测试每个模型能否加载并处理生产输入。[Infra 6][breck] 按同样的逻辑，我们自己的理解是：旧模型也必须能在今天的服务端里加载，所以要在需要它之前就测试这一点。他们还要求训练与服务以同样的方式计算特征，用来检查训练–服务偏差。[Monitor 3][breck] [特征存储](/zh/wiki/feature-stores/)存在的部分原因就是让这两条路径保持一致。
+
+### 回滚还是前滚
+
+前滚是发布一个修复或更新的版本，而不是退回去。《站点可靠性工作手册》描述过一种没有办法回滚到已知良好配置的部署。唯一的补救是在故障期间找到缺陷、打补丁并部署，这几乎必然会延长对用户的损害。[A Roll Forward Deployment Versus a Simple Canary Deployment][canary]
+
+回滚通常更快也更安全。Google 的配置一章说，撤回出问题的变更，可以比打一个临时补丁快得多地结束故障，因为补丁本身就更难让人有把握。[Safe configuration change application][config] SRE 一书的引言指出，可靠性取决于平均修复时间（MTTR），即恢复服务平均需要的时间。它报告，写好的应急手册让 MTTR 比临场应对改善了大约3倍。[Emergency Response][intro]
+
+坏版本造成的损害随流量和时间增长。工作手册用金丝雀说明了这种成比例的关系：5%的流量上出现20%的错误，总错误率就是1%。[Minimizing Risk to SLOs and the Error Budget][canary] 对模型，我们把同样的意思写成下式；公式是我们自己的。
+
+$$H\approx r\cdot\Delta\cdot(t_{\text{detect}}+t_{\text{mitigate}})$$
+
+用文字说：总损害大约等于相关事件的发生率，乘以坏版本处理每个事件差多少，再乘以修复生效前的分钟数。回滚缩短缓解时间；前滚通常会拉长它。
+
+当退回去不可能或不安全时，前滚仍是正确选择。例如旧版本读不了新版本写入的数据，或者旧版本有已知的安全漏洞。这时团队必须向前修复，最好像已出版的[金丝雀与影子部署](/zh/wiki/canary-shadow/)一文所说，放在小比例金丝雀之后进行。
+
+### 回滚撤销不了什么
+
+回滚改变的是由哪个版本回答新请求，而不是坏版本已经做过的事。有几类状态会留下来。
+
+- <strong>已写入的决策。</strong>每一个存进表里、发给客户或已据以行动的预测都保持原样。这些行必须找出来，重新打分或更正。
+- <strong>缓存。</strong>缓存保存答案以便重用。坏版本缓存下来的答案会一直被使用，直到过期。工作手册还指出，金丝雀和对照组可能共享缓存和数据存储，因此版本之间的隔离并不完美。[Dependencies and Isolation, Traffic Teeing][canary]
+- <strong>下游使用方。</strong>Sculley 等人描述了未声明的使用方，即悄悄从文件或日志里读取模型输出的系统。模型的变化会以没人计划过的方式波及它们。[§2][sculley]
+- <strong>反馈回路。</strong>模型可以直接或通过其他系统影响它自己未来的训练数据。[§4][sculley] 因此坏版本的输出可能渗进下一份训练集。
+- <strong>嵌入。</strong>嵌入模型把条目变成向量用于搜索。Shen 等人解释，新的嵌入通常无法与旧的嵌入直接比较。所以更新编码器通常意味着重新计算每一个已存的向量，这叫回填；对大型集合来说代价可能非常高。[Abstract, §1][shen]
+
+最后一点对回滚很重要。如果新编码器已经把整个索引重新嵌入，只回滚查询编码器，会让查询和索引处在不同的空间里。你还需要旧的索引。Shen 等人提出把新编码器训练成向后兼容的，使新的查询向量可以直接与旧的已存向量比较。[§2.2–2.4][shen] 他们的方法仍然不如自由训练并完整回填的新模型。[§4][shen] 已出版的[向量数据库](/zh/wiki/vector-databases/)一文讲这类索引怎样构建。
+
+### 触发条件与自动化
+
+只有有人迅速决定回滚，回滚才有用。SRE 引言把自动回滚列为三项变更管理实践之一，免得疲劳和疏忽拖慢它。[Change Management][intro] 配置一章更进一步：一项导致操作者失去控制的变更应当自动回滚，至少要停下来。[Safe configuration change application][config]
+
+工作手册把回滚称为通用缓解措施：在弄清根本原因之前，响应者就能采取的行动。在一次事故中，欧洲的集群创建失败了6小时40分钟。复盘发现，一旦把问题定位，如果把镜像回滚到已知良好的状态，故障本可在上午10点左右结束，而不是中午。它的建议是在事故发生前就做好回滚工具，并把缓解放在首位。[Case Study 2][ir] 不过通用缓解措施很粗糙，可能造成别的干扰。[Case Study 2][ir]
+
+一个简单的触发条件是把线上信号和它的预期范围相比较。我们的例子监视标记率，即模型标记为需要审核的请求所占的比例。下面的范围是我们自己选的。
+
+$$\lvert\hat\pi_b-\pi_0\rvert>4\sqrt{\frac{\pi_0(1-\pi_0)}{n_b}}$$
+
+用文字说：如果某个时间桶内 $n_b$ 个请求的标记率偏离预期值 $\pi_0$ 超过四个标准差，就回滚。时间桶越大，这个宽度越窄。范围越宽，误报越少，但发现得越慢。
+
+要提防一个陷阱。在工作手册的第一个案例中，一次发布在25%时暂停，采取缓解措施后又重新开始，结果在周末推到100%时造成了更大的故障。根本原因一直没找到。[Case Study 1][ir] 回滚争取的是时间，它解释不了故障。
+
+### 版本化与演练
+
+要有把握地回滚，响应者必须确切知道改了什么。Google 的配置一章建议对配置做版本管理，并同时记录每次编辑和它何时生效。这样团队就能看到一次发布中的全部改动，有把握地回滚，并通知受影响的各方。[Ownership and change tracking][config] Sculley 等人要求能方便地比较两个模型的配置差异，并要求配置经过评审并提交入库。[§6][sculley]
+
+越小的发布越容易撤销。工作手册指出，频繁发布让每次打包的改动更少，因此每次回滚的代价更低。[Balancing Release Velocity and Reliability][canary] 在蓝绿部署中，系统的第二份完整副本随时待命，所以回滚只是把路由切回去，代价是资源翻倍。[Blue/Green Deployment][canary] 已出版的[部署策略](/zh/wiki/deployment-strategies/)一文比较了这些做法。
+
+最后，从未试过的回滚可能会失败。Breck 等人把回滚称为应急程序，要求团队在平时就加以演练。[Infra 7][breck]
+
+<h2 id="implementation">一个必须退回去的玩具欺诈评分器</h2>
+
+本节模拟一个欺诈评分服务。所有数据都是合成的，所有时间和成本都是虚构的。
+
+<strong>世界。</strong>每笔购买有一个以美元计的金额、第二个风险信号 $z$，以及来自另一个团队服务的设备风险分。金额越大、$z$ 越高、设备风险分越高，欺诈的可能性越大。审核团队能检查10%的购买，所以每个版本标记得分最高的10%。
+
+<strong>两个发布包。</strong>版本1对原始美元金额做标准化，并使用 $z$。版本2对金额的对数做标准化，使用 $z$，再加上设备风险分。每个版本都有自己的阈值，在验证数据上选定，使标记率为10%。
+
+<strong>事故。</strong>v2 上线后，设备服务对40%的请求失效，并返回默认值 −3，这个值看起来很“安全”。我们比较四种服务方式：保持 v2、只回滚权重、回滚权重和变换但保留 v2 的阈值、回滚整个 v1 发布包。这个粗心的评分函数会悄悄丢掉多出来的输入列，就像一条马虎的流水线可能做的那样。
+
+<strong>触发、状态与成本。</strong>一个触发条件以每5分钟、每桶1000个请求监视标记率。然后我们统计 v1 恢复之前 v2 写下的决策。一个小搜索索引展示嵌入会发生什么。最后，我们把回滚的损害与一个假设耗时240分钟的前滚相比较。
+
+```python
+# Rolling back a model: why the model, its feature transform and its threshold
+# must move together, and what a rollback cannot undo. All data are synthetic.
+import numpy as np
+
+rng = np.random.default_rng(1802)
+CAPACITY = 0.10  # the review team can check 10% of requests
+
+
+def world(n, device_up=1.0):
+    amount = rng.lognormal(4.0, 1.0, n)  # purchase amount in dollars
+    z = rng.normal(0, 1, n)
+    device = rng.normal(0, 1, n)  # risk score from an upstream device service
+    logit = 1.6 * (np.log(amount) - 4.0) + 1.0 * z + 1.2 * device - 2.6
+    y = (rng.uniform(0, 1, n) < 1 / (1 + np.exp(-logit))).astype(float)
+    up = rng.uniform(0, 1, n) < device_up  # when the service is down it returns -3 ("safe")
+    return {"amount": amount, "z": z, "device": np.where(up, device, -3.0), "y": y}
+
+
+def fit(X, y, steps=25, lam=1e-3):
+    X = np.column_stack([np.ones(len(X)), X])
+    w = np.zeros(X.shape[1])
+    for _ in range(steps):
+        p = 1 / (1 + np.exp(-X @ w))
+        H = X.T @ ((p * (1 - p))[:, None] * X) / len(y) + lam * np.eye(len(w))
+        w -= np.linalg.solve(H, X.T @ (p - y) / len(y) + lam * w)
+    return w
+
+
+def score(w, F):
+    return 1 / (1 + np.exp(-(w[0] + F[:, :len(w) - 1] @ w[1:])))  # silently drops extra columns
+
+
+def make_bundle(version, train, valid, transform):
+    stats = transform("fit", train)
+    w = fit(transform("apply", train, stats), train["y"])
+    s = score(w, transform("apply", valid, stats))
+    th = float(np.quantile(s, 1 - CAPACITY))  # flag the top 10% on validation
+    schema = transform("schema", None)
+    return {"version": version, "transform": transform, "stats": stats, "w": w,
+            "threshold": th, "schema": schema}
+
+
+def t_v1(mode, d, stats=None):  # v1: raw dollars, standardized
+    if mode == "schema":
+        return ("amount_std", "z")
+    if mode == "fit":
+        return (d["amount"].mean(), d["amount"].std())
+    return np.column_stack([(d["amount"] - stats[0]) / stats[1], d["z"]])
+
+
+def t_v2(mode, d, stats=None):  # v2: log dollars, standardized, plus the device score
+    if mode == "schema":
+        return ("log_amount_std", "z", "device")
+    if mode == "fit":
+        return (np.log(d["amount"]).mean(), np.log(d["amount"]).std())
+    return np.column_stack([(np.log(d["amount"]) - stats[0]) / stats[1], d["z"], d["device"]])
+
+
+def evaluate(d, transform, stats, w, th):
+    flag = score(w, transform("apply", d, stats)) >= th
+    pos = d["y"] == 1
+    return flag, {"flag rate": flag.mean(), "recall": flag[pos].mean(),
+                  "precision": d["y"][flag].mean() if flag.any() else 0.0}
+
+
+train, valid = world(20000), world(5000)
+v1 = make_bundle("v1", train, valid, t_v1)
+v2 = make_bundle("v2", train, valid, t_v2)
+print("bundles (trained and thresholded on the same synthetic data):")
+for b in (v1, v2):
+    _, m = evaluate(valid, b["transform"], b["stats"], b["w"], b["threshold"])
+    print("  %s schema=%s threshold=%.3f  validation: flag %.3f recall %.3f precision %.3f"
+          % (b["version"], b["schema"], b["threshold"], m["flag rate"], m["recall"], m["precision"]))
+
+# Live traffic: after v2 ships, the device service starts failing for 40% of requests.
+live = world(20000, device_up=0.6)
+print()
+print("live traffic, device service down for 40% of requests:")
+combos = [
+    ("v2 bundle (serving)", v2["transform"], v2["stats"], v2["w"], v2["threshold"]),
+    ("roll back model only", v2["transform"], v2["stats"], v1["w"], v2["threshold"]),
+    ("model + transform, v2 threshold", v1["transform"], v1["stats"], v1["w"], v2["threshold"]),
+    ("atomic v1 bundle", v1["transform"], v1["stats"], v1["w"], v1["threshold"]),
+]
+for label, tr, st, w, th in combos:
+    _, m = evaluate(live, tr, st, w, th)
+    print("  %-32s flag %.3f  recall %.3f  precision %.3f" % (label, m["flag rate"], m["recall"], m["precision"]))
+print("  schema check for 'model only': model expects %s, transform gives %s -> %s"
+      % (v1["schema"], v2["schema"], "OK" if v1["schema"] == v2["schema"] else "REFUSE TO LOAD"))
+
+# Automated trigger: compare the flag rate in 5-minute buckets with v2's validation band.
+PER_MIN, BUCKET, DEPLOY_LAG, RESTORE = 200, 5, 2, 3  # requests/min, minutes, alert->action, rollout
+base_rate = CAPACITY
+band = 4 * np.sqrt(base_rate * (1 - base_rate) / (PER_MIN * BUCKET))
+minute, trigger = 0, None
+while trigger is None:
+    d = world(PER_MIN * BUCKET, device_up=1.0 if minute < 30 else 0.6)  # outage starts at minute 30
+    flag, _ = evaluate(d, v2["transform"], v2["stats"], v2["w"], v2["threshold"])
+    minute += BUCKET
+    if abs(flag.mean() - base_rate) > band:
+        trigger = minute
+bad_minutes = trigger - 30 + DEPLOY_LAG + RESTORE
+print()
+print("trigger: flag rate outside %.3f +/- %.3f in a %d-minute bucket" % (base_rate, band, BUCKET))
+print("  outage starts at minute 30, alarm at minute %d, v1 restored at minute %d (%d minutes on bad v2)"
+      % (trigger, trigger + DEPLOY_LAG + RESTORE, bad_minutes))
+
+# What the rollback does not undo: decisions already written, and cached answers.
+during = world(PER_MIN * bad_minutes, device_up=0.6)
+f2, _ = evaluate(during, v2["transform"], v2["stats"], v2["w"], v2["threshold"])
+f1, _ = evaluate(during, v1["transform"], v1["stats"], v1["w"], v1["threshold"])
+pos = during["y"] == 1
+print()
+print("decisions written by v2 during those %d minutes: %d rows" % (bad_minutes, len(f2)))
+print("  rows where v1 would have decided differently: %d" % int(np.sum(f1 != f2)))
+print("  fraud flagged by v1 but passed by v2: %d; flagged by v2 but passed by v1: %d; net missed: %d"
+      % (int(np.sum(pos & f1 & ~f2)), int(np.sum(pos & f2 & ~f1)), int(np.sum(pos & f1) - np.sum(pos & f2))))
+
+# Embeddings: an index written by v2 cannot be searched with the v1 encoder.
+dim, n_items, n_new = 16, 2000, 150  # the last 150 items arrived while v2 was serving
+items = rng.normal(0, 1, (n_items, dim))
+enc1 = np.eye(dim)
+enc2, _ = np.linalg.qr(rng.normal(0, 1, (dim, dim)))  # v2 maps items into a rotated space
+
+
+def recall_at_1(query_enc, index_vecs, ids):
+    queries = (items + rng.normal(0, 0.6, items.shape)) @ query_enc
+    nearest = ids[np.argmax(queries @ index_vecs.T - 0.5 * np.sum(index_vecs ** 2, 1), axis=1)]
+    return np.mean(nearest == np.arange(n_items))
+
+
+old_ids = np.arange(n_items - n_new)
+all_ids = np.arange(n_items)
+print()
+print("embedding search after rolling back the query encoder:")
+print("  v2 encoder, v2 index:                recall@1 %.3f" % recall_at_1(enc2, items @ enc2, all_ids))
+print("  v1 encoder, index still v2:          recall@1 %.3f" % recall_at_1(enc1, items @ enc2, all_ids))
+print("  v1 encoder, old v1 snapshot:         recall@1 %.3f  (%d new items missing)"
+      % (recall_at_1(enc1, items[old_ids] @ enc1, old_ids), n_new))
+print("  v1 encoder, snapshot + re-embedded:  recall@1 %.3f" % recall_at_1(enc1, items @ enc1, all_ids))
+
+# Rollback versus roll-forward: harm grows with time to mitigate.
+excess = np.mean(f1[pos]) - np.mean(f2[pos])  # recall lost while v2 serves
+fraud_per_min = PER_MIN * pos.mean()
+print()
+print("missed fraud per minute on bad v2: %.1f (recall gap %.3f x %.1f fraud cases/min)"
+      % (excess * fraud_per_min, excess, fraud_per_min))
+for label, fix in [("rollback (alias flip)", DEPLOY_LAG + RESTORE), ("roll forward (fix, retrain, validate)", 240)]:
+    total = trigger - 30 + fix
+    print("  %-38s %3d minutes of exposure -> about %.0f missed fraud cases"
+          % (label, total, excess * fraud_per_min * total))
+```
+
+程序输出：
+
+```text
+bundles (trained and thresholded on the same synthetic data):
+  v1 schema=('amount_std', 'z') threshold=0.397  validation: flag 0.100 recall 0.331 precision 0.598
+  v2 schema=('log_amount_std', 'z', 'device') threshold=0.574  validation: flag 0.100 recall 0.419 precision 0.756
+
+live traffic, device service down for 40% of requests:
+  v2 bundle (serving)              flag 0.057  recall 0.241  precision 0.749
+  roll back model only             flag 0.053  recall 0.218  precision 0.724
+  model + transform, v2 threshold  flag 0.047  recall 0.193  precision 0.733
+  atomic v1 bundle                 flag 0.099  recall 0.344  precision 0.613
+  schema check for 'model only': model expects ('amount_std', 'z'), transform gives ('log_amount_std', 'z', 'device') -> REFUSE TO LOAD
+
+trigger: flag rate outside 0.100 +/- 0.038 in a 5-minute bucket
+  outage starts at minute 30, alarm at minute 40, v1 restored at minute 45 (15 minutes on bad v2)
+
+decisions written by v2 during those 15 minutes: 3000 rows
+  rows where v1 would have decided differently: 258
+  fraud flagged by v1 but passed by v2: 97; flagged by v2 but passed by v1: 47; net missed: 50
+
+embedding search after rolling back the query encoder:
+  v2 encoder, v2 index:                recall@1 0.915
+  v1 encoder, index still v2:          recall@1 0.000
+  v1 encoder, old v1 snapshot:         recall@1 0.855  (150 new items missing)
+  v1 encoder, snapshot + re-embedded:  recall@1 0.906
+
+missed fraud per minute on bad v2: 3.3 (recall gap 0.098 x 34.1 fraud cases/min)
+  rollback (alias flip)                   15 minutes of exposure -> about 50 missed fraud cases
+  roll forward (fix, retrain, validate)  250 minutes of exposure -> about 833 missed fraud cases
+```
+
+<strong>在依赖失效之前，v2 更好。</strong>在验证数据上，标记率为10%时，v2 找出0.419的欺诈案例，v1 是0.331。故障期间，那个“安全”的默认值掩盖了有风险的购买，v2 的召回率跌到0.241。这里召回率是被标记的欺诈案例所占的比例。v1 不使用设备风险分，所以原子回滚的 v1 发布包在0.099的标记率下给出0.344的召回率。
+
+<strong>在这里，部分回滚比什么都不做还糟。</strong>只回滚权重，会把 v1 从未训练过的对数特征喂给它，并用 v2 的阈值来判断。召回率降到0.218，比坏掉的 v2 还低。恢复变换但不恢复阈值更糟：标记率降到0.047，召回率降到0.193。原因是 v2 的阈值0.574远高于 v1 的0.397。模式检查能抓住第一个错误：v1 需要两列，v2 的变换给出三列，所以服务端拒绝加载这一组合。
+
+<strong>触发条件在几分钟内就告警。</strong>告警出现在故障开始后的第二个5分钟时间桶。加上假设的5分钟处置与上线时间，v2 在坏状态下服务了15分钟。
+
+<strong>回滚之后还有活要干。</strong>v2 写下的3000个决策中，有258个与 v1 本会作出的决定不同。错误是双向的，但相抵后仍有50个欺诈案例被放过。这些行必须找出来重新检查。
+
+<strong>嵌入的回滚需要旧索引。</strong>用 v2 的编码器和索引时，recall@1，即首个结果正确的搜索所占比例，是0.915。只回滚查询编码器，它会跌到0.000，因为查询和索引处在不同的空间里。我们的 v2 编码器是一个随机旋转，这是对不兼容编码器的极端替身；真实的不匹配可能没这么严重，但同样不安全。恢复旧的 v1 索引得到0.855，因为 v2 期间新增的150个条目不在其中。用 v1 重新嵌入这些条目后，它回到0.906。
+
+<strong>回滚限制了损害。</strong>这正是损害公式在起作用。同样是每分钟多漏掉3.3个案例，15分钟的暴露约损失50个，而假设的前滚要暴露250分钟，约损失833个。这里要看的是比例，而不是虚构的数目。
+
+<h2 id="limitations">回滚的不足之处</h2>
+
+本节列出回滚以及这个模拟的局限。
+
+<strong>回滚需要有一个好版本可回。</strong>旧版本可能读不了新版本写入的数据，也可能自己就有已知缺陷。这时退回去不可能或不安全，谨慎的前滚就是唯一选择。
+
+<strong>回滚能制止新的损害，不能消除旧的损害。</strong>已写入的决策、缓存的答案、下游使用方和未来的训练数据都保留着坏版本的输出。[§2, §4][sculley] 清理它们是另一项工作：重新给行打分、清空缓存、通知使用方，并把坏输出排除在训练之外。
+
+<strong>有状态的部分未必能干净地回滚。</strong>引用外部数据的配置很难回滚。[Safe configuration change application][config] 嵌入索引需要旧快照或向后兼容的编码器，而后者会损失一些精度。[§4][shen]
+
+<strong>通用缓解措施很粗糙。</strong>把最近的改动全部回滚，可能连好的改动一起撤销，并造成别的干扰。[Case Study 2][ir] 它也揭示不了根本原因，所以发布恢复后故障可能再次出现。[Case Study 1][ir]
+
+<strong>触发条件在速度与误报之间取舍。</strong>我们四个标准差的范围只是众多选择之一。范围收紧会更早回滚，但也会因噪声而回滚；已出版的[金丝雀与影子部署](/zh/wiki/canary-shadow/)一文讨论了这类检查的统计问题。
+
+<strong>这些来源描述的是一家公司的做法。</strong>70%这个数字和应急手册带来的改善都来自 Google 自己的经验。[Change Management, Emergency Response][intro] Breck 等人的测试也来自 Google 的系统。[Infra 7][breck] 其他组织的情况可能不同。
+
+<strong>这个模拟只是玩具。</strong>一次故障、两个发布包、虚构的时间，以及一个极端的嵌入不匹配（随机旋转），只能展示问题的形状。240分钟的前滚是假设，不是测量值。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及回滚的理由、一道手算题、一个反例、一次证据判断和一个设计任务。
+
+1. 为什么事故期间通常更愿意回滚而不是向前打补丁？什么时候不是这样？
+   <strong>答案：</strong>回滚能在几分钟内回到已知良好的状态，而且把握很大。补丁是在压力下写出的新代码，构建和检查都要更久，工作手册的配置和金丝雀两章都指出了这一点。当回滚不可能或不安全时，前滚才是正确选择，例如旧版本读不了新版本写入的数据，或者有已知的安全漏洞。
+2. 与好模型相比，一个坏模型每分钟在30个欺诈案例中多漏掉0.10的比例。发现问题要12分钟。回滚要4分钟；前滚修复要180分钟。两种情况下各漏掉多少欺诈案例？
+   <strong>答案：</strong>坏模型每分钟多漏掉 $0.10\times30=3$ 个案例。回滚时，暴露 $12+4=16$ 分钟，约漏掉48个。前滚时，暴露 $12+180=192$ 分钟，约漏掉576个。
+3. 一个团队把注册表别名改回 v1，却让特征存储继续输出 v2 的对数特征，并保留 v2 的阈值。会发生什么？怎样防止？
+   <strong>答案：</strong>v1 收到它没训练过的特征，又被按为另一个模型设定的阈值来判断。在玩具例子里，标记率降到0.053，召回率降到0.218，比坏掉的 v2 还差。防止的办法是把变换、权重、阈值和模式作为一个发布包来版本化，在加载时检查模式，并像 Breck 的 Infra 7 所要求的那样演练回滚。
+4. 回滚之后，所有仪表盘都变绿了。事故结束了吗？
+   <strong>答案：</strong>没有。坏版本写下的决策还在；在玩具例子里，有258行不同，相抵后漏掉了50个欺诈案例。缓存可能继续提供旧答案，直到过期。未声明的使用方和未来的训练数据可能已经吸收了坏输出（Sculley 等人）。要重新给受影响的行打分、清空缓存、通知使用方，并把坏版本的输出挡在训练之外。
+5. 一个搜索团队发布了新的嵌入编码器，并就地重新嵌入了整个索引。请规划一次安全的回滚。
+   <strong>答案：</strong>把旧索引快照和旧编码器作为 v1 发布包的一部分保留下来。记录 v2 服务期间写入的条目，回滚时用 v1 重新嵌入它们。另一种办法是把新编码器训练成向后兼容的（Shen 等人），让新旧向量可以比较。绝不要只回滚查询编码器；在玩具例子里，那样做让 recall@1 变成0.000。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这些做法的来源，并给出下一步读什么。
+
+把回滚当作常规做法，来自站点可靠性工程。Google 的 SRE 一书（2016）把安全、自动化的回滚列为变更管理实践之一。[Change Management][intro]《站点可靠性工作手册》（2018）增加了关于金丝雀、配置和事故响应的章节，把回滚当作应当先用的通用缓解措施。[Safe configuration change application][config] [Case Study 2][ir]
+
+机器学习方面的工作又加入了自己的关切。Sculley 等人2015年关于隐性技术债的论文描述了纠缠、未声明的使用方和反馈回路，这些都让机器学习的变更难以隔离。[§2–§4][sculley] Breck 等人2017年的 ML Test Score 把快速、安全的模型回滚列为一项生产就绪测试。[Infra 7][breck] Shen 等人2020年关于向后兼容嵌入的工作，针对的是模型更新后重建索引的代价。[Abstract][shen]
+
+下一步：[模型注册表](/zh/wiki/model-registry/)保存回滚要回到的那些版本，[部署策略](/zh/wiki/deployment-strategies/)和[金丝雀与影子部署](/zh/wiki/canary-shadow/)能及早发现坏版本。[模型服务](/zh/wiki/model-serving/)讲版本怎样加载和切换，[特征存储](/zh/wiki/feature-stores/)让训练与服务之间的特征保持一致。[数据版本管理](/zh/wiki/data-versioning/)和[训练流水线](/zh/wiki/training-pipelines/)让旧版本可以复现。[模型监控](/zh/wiki/ml-monitoring/)介绍哪些信号应当触发回滚。后续文章将介绍 `ml-incident-response`、`concept-drift` 和 `ml-ci-cd`。
+
+[intro]: https://sre.google/sre-book/introduction/
+[config]: https://sre.google/workbook/configuration-design/
+[ir]: https://sre.google/workbook/incident-response/
+[canary]: https://sre.google/workbook/canarying-releases/
+[breck]: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf
+[sculley]: https://papers.nips.cc/paper_files/paper/2015/file/86df7dcfd896fcaf2674f757a2463eba-Paper.pdf
+[shen]: https://arxiv.org/pdf/2003.11942v3

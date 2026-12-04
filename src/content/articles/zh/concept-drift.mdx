@@ -1,0 +1,489 @@
+---
+{"topic": "concept-drift", "locale": "zh", "title": "概念漂移：当正确答案发生变化", "description": "概念漂移是输入与目标之间的关系 P(y|x) 随时间发生的变化：输入看起来一模一样，原本正确的模型却开始出错。本文讲漂移的种类（真实漂移与虚拟漂移；突变、增量、渐变与复现），DDM 和 ADWIN 等监视错误率的检测器怎样发现漂移，怎样用 BBSE 估计并校正标签偏移，以及重训窗口、样本加权和模型池怎样在反应速度与抗噪之间取舍。", "kind": "concept", "level": "intermediate", "sources": ["gama-concept-drift-survey-2014-scoped-018", "lu-concept-drift-review-2018-scoped-018", "gama-ddm-2004-scoped-018", "bifet-adwin-2007-scoped-018", "lipton-bbse-2018-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Research and writing were done by one subagent, so facts.md claims were checked against the sources themselves. No Gemini style edits were logged for this topic (gemini-edits-018.json has no entries for it); the checker did the D012 readability pass itself in both languages before the factual check. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): the original output matched example.stdout.txt, but reading the code showed that the DDM retraining in Part 3 never used the warning point (DDM.reset() cleared it before the caller read it), so the code was fixed, rerun and both stdout and the code blocks in both languages were replaced; Parts 1, 2 and 4 are unchanged. Re-derived the DDM hand calculation, the BBSE two-class solution, the exponential half-life (ln 2 / 0.005 = 139) and every prose number against the new output. Downloaded and re-read: the Gama et al. accepted manuscript (sections 1, 2.1 to 2.4, 3.1.1 to 3.1.2, 3.2.2, 3.2.3 including its Hoeffding cut and recommended delta 0.2, 3.3.2 to 3.3.3, 3.5, 4.1, 4.2.1); the Lu et al. arXiv v1 and its arXiv abstract page (journal reference TKDE 31(12), 2018, pp. 2346 to 2363; sections 1, 2.1, 2.2); the DDM author copy in full (section 3 rules, 95 and 99 percent levels, n over 30, relearning from k_w, false alarm; section 4 ELEC2 text and Table 2, ADULT); the ADWIN 2006 author version (sections 1 to 3.3, Theorem 3.1, Eq. 3.1 and delta prime = delta / ln n, the slope remark, the section 4 remark that Gama's method detects more changes early on); BBSE arXiv v3 (abstract, sections 1, 3, 4 with Lemma 1 and Theorem 3, 5.2 clipping, 7 sporadic shift). Checked data.json rows, catalogue IDs, quiz answer, alias uniqueness against src/data/aliases.json and other batch drafts, links to published articles, MDX and KaTeX compilation and the draft prose patterns. Not checked: the ACM, Springer, SIAM and IEEE published versions, the papers' appendices, and figure values.", "reviewRecord": "concept-drift"}
+---
+<h2 id="intuition">同样的问题，新的答案</h2>
+
+概念漂移是指模型的输入与正确答案之间的联系随时间改变。输入可能和以前一模一样，旧模型却开始给出错误答案。要发现它，通常需要新的标签；要修正它，就得决定忘掉多少旧数据。
+
+设想一个新闻应用在学习某位读者的喜好。几个月来，她一直点击出售公寓的文章。后来她买下了一套公寓，开始阅读度假屋的文章。文章流本身一点没变，变的是哪些文章算“有意思”。Gama 等人正是用这个例子来解释真实概念漂移。[§2.1][gama]
+
+再对比文章本身的变化。假设编辑换了写作风格，而读者的兴趣不变。输入变了，但每篇文章的正确答案没有变。这叫虚拟漂移，怎样检验它见[数据漂移](/zh/wiki/data-drift/)一文。[§2.1][gama]
+
+本文先讲概念漂移的种类以及它们随时间展开的方式。接着介绍两个监视模型错误率的检测器、一个不需要标签就能估计新类别频率的方法，以及让模型适应的主要办法。一个小模拟在输入始终不变的数据流上把这些方法都跑一遍。
+
+<h2 id="theory">漂移的种类、检测器与校正</h2>
+
+本节先精确定义漂移并分类，再依次讲检测、标签偏移和适应。
+
+### 到底什么变了
+
+一个数据点是一对：输入 $x$ 和目标 $y$。随着时间推移，这些数据对从一个联合分布中抽出；联合分布说明每种输入与目标的组合出现得多频繁。Gama 等人把两个时刻之间联合分布的任何变化定义为概念漂移。[§2.1, Eq. 2][gama] Lu 等人采用同样的定义。[§2.1][lu]
+
+$$\exists\,x:\quad p_{t_0}(x,y)\neq p_{t_1}(x,y),\qquad p_t(x,y)=p_t(x)\,p_t(y\mid x)$$
+
+用文字说：只要存在某个输入，它与其目标一起出现的概率在两个时刻不同，就发生了漂移。联合分布可以拆成两部分：每种输入有多常见，即 $p_t(x)$；目标怎样依赖于输入，即 $p_t(y\mid x)$。
+
+这一拆分给出三种情况，Lu 等人称之为漂移的三种来源。[§2.1, Fig. 3][lu]
+
+- <strong>虚拟漂移。</strong>只有 $p(x)$ 改变。决策边界，即分隔各类别的那条线，保持不动。
+- <strong>真实概念漂移。</strong>$p(y\mid x)$ 改变，$p(x)$ 可变可不变。边界移动了，旧模型因此出错。
+- <strong>两者同时发生。</strong>实践中二者常常一起出现。
+
+Gama 等人指出，“虚拟漂移”一词在文献中有过几种含义，他们采用的是上面这种。他们还强调，只有影响预测的变化才需要应对。[§2.1][gama]
+
+### 标签偏移：通过先验发生的特例
+
+联合分布也可以反过来拆，从目标出发。贝叶斯公式把两种视角联系起来。[§2.1, Eq. 1][gama]
+
+$$p(y\mid x)=\frac{p(y)\,p(x\mid y)}{p(x)}$$
+
+用文字说：给定输入时某个类别的概率，取决于这个类别有多常见，即 $p(y)$，以及这个类别倾向于产生什么样的输入，即 $p(x\mid y)$。所以即使只有类别频率改变，同一个输入的答案也会改变。
+
+这种情况叫标签偏移，也叫先验概率偏移。类别先验 $p(y)$ 改变了，但每个类别产生的输入仍是原来那样。Lipton、Wang 和 Smola 举了一个医学例子。疫情期间肺炎变得更常见，但肺炎病人的 X 光片看起来仍是肺炎的样子。[§1, §3][bbse] 已出版的[领域自适应](/zh/wiki/domain-adaptation/)一文（该文把标签偏移称为“标签漂移”）把标签偏移和协变量偏移当作两种不同的假设来讲；本文关注的是随时间检测并校正标签偏移。
+
+### 漂移怎样随时间展开
+
+漂移在时间上的形态也各不相同。Gama 等人和 Lu 等人都列出了四种模式。[§2.2, Fig. 2][gama] [§2.2, Fig. 4][lu]
+
+1. <strong>突变。</strong>一个概念一下子被另一个取代，例如换上一个校准不同的传感器。
+2. <strong>增量漂移。</strong>概念经过许多小的中间步骤慢慢移动，就像传感器逐渐磨损。
+3. <strong>渐变漂移。</strong>新概念出现得越来越频繁，旧概念在一段时间里仍会回来。一位转换兴趣的读者可能还会时不时回到旧话题。
+4. <strong>复现。</strong>旧概念在一段时间后又回来了，比如季节性的时尚。
+
+单个奇怪的数据点，即离群值，不是漂移，不需要适应。Gama 等人还指出，许多方法默认漂移是突变且不会复现的，而真实数据往往混合了几种模式。[§2.2][gama]
+
+### 为什么需要标签
+
+真实概念漂移可以在 $p(x)$ 固定不变时发生。这时只看输入的检验都看不出来。因此 Gama 等人指出，处理真实漂移的方法通常依赖关于预测表现的反馈，也就是真实标签。先验的变化和虚拟漂移则常常不需要标签就能跟踪。[§2.1][gama]
+
+标签常常来得很晚。Gama 等人以信用评分为例：借款人是否违约，要过一个固定期限（例如一年）才知道。[§3.5][gama] 一般的循环是：预测，等待标签，计算误差，再更新。[§2.4, Fig. 3][gama]
+
+### 监视错误率：DDM
+
+Gama、Medas、Castillo 和 Rodrigues 在2004年发表的漂移检测方法（DDM）监视模型的累计错误率。每次预测非对即错，像抛硬币。只要世界不变，一个在学习的模型的错误率应该下降或趋于平稳。错误率显著上升，说明概念可能变了。[§3][ddm]
+
+在 $i$ 次预测之后，令 $p_i$ 为到目前为止的错误率。DDM 使用它的标准差 $s_i$，并记住迄今为止 $p_i+s_i$ 的最小值，记作 $p_{\min}$ 和 $s_{\min}$。[§3][ddm]
+
+$$s_i=\sqrt{\frac{p_i(1-p_i)}{i}},\qquad \text{warning: } p_i+s_i\ge p_{\min}+2s_{\min},\qquad \text{drift: } p_i+s_i\ge p_{\min}+3s_{\min}$$
+
+用文字说：如果错误率加上它的不确定性比最好水平高出两个标准差，就发出警告；高出三个标准差，就宣布漂移。论文在正态近似下把这两个水平对应到大约95%和99%的置信度，正态近似在超过30个样本后使用。
+
+宣布漂移后，DDM 用警告以来见到的样本重新训练一个模型。如果错误率升到警告水平后又回落，这次警告就当作误报。DDM 可以包在任何学习算法外面。[§3][ddm] Gama 等人后来把它归入统计过程控制，也就是工厂里用的质量控制图。[§3.2.2][gama]
+
+### 监视两个窗口：ADWIN
+
+ADWIN 是“自适应窗口”的缩写，由 Bifet 和 Gavaldà 于2007年在 SIAM 数据挖掘会议上发表。它保存一个最近数值的窗口，例如预测正确记0、错误记1。没有变化时，窗口不断变长。一旦窗口中较旧的部分和较新的部分平均值明显不同，ADWIN 就丢掉较旧的部分。[§1, §3.2, Fig. 1][adwin]
+
+ADWIN 检查把窗口分成长度为 $n_0$ 的较旧部分和长度为 $n_1$ 的较新部分的每一种切法。两个平均值之差超过阈值时就切掉。阈值的实用版本用到窗口内的方差。[§3.2, Eq. 3.1][adwin]
+
+$$\varepsilon_{\text{cut}}=\sqrt{\frac{2}{m}\,\sigma_W^2\ln\frac{2}{\delta'}}+\frac{2}{3m}\ln\frac{2}{\delta'},\qquad m=\frac{1}{1/n_0+1/n_1},\qquad \delta'=\frac{\delta}{\ln n}$$
+
+用文字说：两部分平均值之间允许的差距，随两部分变长而缩小，随数值变嘈杂而增大。这里 $\sigma_W^2$ 是窗口内的方差，$n=n_0+n_1$ 是窗口长度，$\delta$ 是置信度设定。把 $\delta$ 除以 $\ln n$，是为了防范同时检验许多种切法带来的问题。
+
+作者为基本阈值证明了两条保证。如果平均值没有变，某一步切窗的概率至多为 $\delta$。如果两部分之差超过阈值的两倍，ADWIN 切窗的概率至少为 $1-\delta$。[Theorem 3.1][adwin] 一个紧凑版本 ADWIN2 所需内存只随窗口长度的对数增长。[§3.3][adwin]
+
+Bifet 和 Gavaldà 把它与 DDM 作了对比。DDM 拿当前错误率和它早先的最好水平比较，所以在长期平稳之后，需要很多新错误才能压过过去。ADWIN 也会检验恰好在变化点处的切法，因此能更早反应。他们还报告，DDM 在估计只基于少量样本的早期，往往会检测到多得多的变化。[§2, §4][adwin]
+
+怎样评价一个检测器？Gama 等人列出三项指标：它发现真实漂移的频率、它发出误报的频率，以及它的延迟，即从变化发生到告警之间的样本数。三项都需要知道真实变化时刻的数据，例如合成数据流。[§4.1][gama]
+
+### 不用标签估计标签偏移：BBSE
+
+标签偏移有一大优点：不需要新标签就能测量。Lipton、Wang 和 Smola 在 ICML 2018 提出了黑箱偏移估计（BBSE）。取任何一个固定的分类器 $f$，即使它很差也行。在标签偏移下，类别 $y$ 产生预测 $\hat y$ 的概率前后不变。[§4, Lemma 1][bbse]
+
+$$q(\hat y)=\sum_{y}p(\hat y,y)\,w(y),\qquad \hat w=\hat C^{-1}\hat\mu_{\hat y},\qquad \hat q(y)=\hat p(y)\,\hat w(y)$$
+
+用文字说：新数据上每个预测类别所占的份额 $q(\hat y)$，是旧混淆矩阵各列的加权组合。每个类别的权重是它变多或变少的倍数 $w(y)=q(y)/p(y)$。解这个线性方程组得到 $w$，再乘以旧的类别份额，就得到新的份额。
+
+混淆矩阵 $\hat C$ 在留出的旧数据上统计每个真实类别得到每个预测类别的频率。向量 $\hat\mu_{\hat y}$ 只是新的无标签数据上每个预测类别所占的份额。BBSE 要求这个混淆矩阵可逆，并要求新数据中的每个类别在旧数据中都出现过。它不要求 $f$ 准确或经过校准，不过分类器越好，估计越紧。[§3, Theorem 3][bbse]
+
+同一篇论文给出两种用法。检测标签偏移时，检验 $f$ 的预测分布是否改变；在标签偏移下，这等价于检验先验是否改变，而且只是一维检验。校正模型时，按 $\hat w(y)$ 给每个样本加权重新训练，并把负权重截断为零。[§5.1, §5.2][bbse] 这样给样本加权是[重要性采样](/zh/wiki/importance-sampling/)的一种形式。
+
+### 适应：窗口、权重与告警
+
+漂移发生后，模型必须忘掉一部分过去。Gama 等人按几种选择对策略分类。[§3.1, §3.3][gama]
+
+- <strong>滑动窗口。</strong>只用最近的样本训练。短窗口反应快，但在世界平稳时噪声大。长窗口在平稳时准确，但变化后反应慢。[§3.1.1][gama] [§2][ddm]
+- <strong>渐进遗忘。</strong>保留所有样本，但给较旧的样本较小的权重。[§3.1.2][gama]
+- <strong>盲适应或知情适应。</strong>盲适应按时间表重训，不管有没有变化。知情适应在检测器告警时重训。[§3.3.2][gama]
+- <strong>模型池。</strong>对复现的概念，保存旧模型，在其概念回来时重新启用，而不是从头再学一遍。[§3.3.3][gama]
+
+对指数遗忘，$j$ 步之前见到的样本获得如下权重。[§3.1.2][gama]
+
+$$w(j)=e^{-\lambda j}$$
+
+用文字说：每往回一步，样本的权重就乘上同一个因子，所以旧样本平滑地淡出。$\lambda$ 越大遗忘越快；$\lambda=0$ 时所有样本一视同仁。
+
+Gama 等人提醒，窗口默认最近的数据最相关。当数据有噪声、概念会复现，或缓慢变化持续得比窗口还长时，这个假设就不成立。[§3.1.1][gama] 为了在数据流上公平比较各种策略，他们推荐前序评估：每个样本先用来测试模型，再用来训练。[§4.2.1][gama]
+
+<h2 id="implementation">一条输入从不改变的数据流</h2>
+
+本节在合成数据上做四个实验。所有数据都由程序生成，没有任何真实系统的数据。
+
+<strong>世界。</strong>每个输入有两个数，始终从同一条钟形曲线中抽取，所以 $p(x)$ 从不改变。三个概念决定标签：A 规定“$x_1+x_2>0$ 为正类”，B 用 $x_1-x_2>0$，C 用 $-x_1+x_2>0$。随机有5%的标签被翻转。模型是[逻辑回归](/zh/wiki/logistic-regression/)。
+
+<strong>第1部分。</strong>概念在第2000步从 A 突然切换到 B。我们用双样本检验，即 Kolmogorov–Smirnov（KS）检验，比较切换前后的输入，并测量在 A 上训练的模型的错误率。
+
+<strong>第2部分。</strong>五种数据流，各运行20次：无漂移、突变、渐变、增量和复现。变化从第2000步开始。我们在模型的错误序列上运行 DDM 和自己实现的 ADWIN。我们的 ADWIN 用上面基于方差的阈值，取 $\delta=0.002$，每16步检查一次，并要求每一部分至少有16个值。
+
+<strong>第3部分。</strong>一条长数据流：先是 A，然后突然切到 B，再回到 A，最后渐变到 C。七种策略边走边学，我们报告它们在每一段上的前序错误率。
+
+<strong>第4部分。</strong>三个类别的先验从0.5、0.3、0.2变为0.2、0.3、0.5，而每个类别保持自己的输入分布。BBSE 估计新的先验，我们再用它的权重重新训练。
+
+```python
+# Concept drift on a synthetic stream: P(x) never changes, P(y|x) does.
+# An input test misses it, error-rate detectors (DDM, ADWIN) catch it,
+# retraining windows trade speed for noise, and BBSE recovers shifted priors.
+import math
+
+import numpy as np
+
+rng = np.random.default_rng(2014)
+NOISE = 0.05  # label-flip rate in every concept
+CONCEPTS = {"A": (1.0, 1.0), "B": (1.0, -1.0), "C": (-1.0, 1.0)}
+
+
+def stream(kind, n=4000, t0=2000, span=1000):
+    """Return x, y and the true boundary used for each example."""
+    x = rng.normal(0, 1, (n, 2))  # same input distribution throughout
+    flip = rng.uniform(0, 1, n) < NOISE
+    t = np.arange(n)
+    a, b = np.array(CONCEPTS["A"]), np.array(CONCEPTS["B"])
+    if kind == "none":
+        w = np.tile(a, (n, 1))
+    elif kind == "sudden":
+        w = np.where((t >= t0)[:, None], b, a)
+    elif kind == "gradual":  # each example comes from B with rising probability
+        pb = np.clip((t - t0) / span, 0, 1)
+        w = np.where((rng.uniform(0, 1, n) < pb)[:, None], b, a)
+    elif kind == "incremental":  # the boundary itself turns step by step
+        ang = np.clip((t - t0) / span, 0, 1) * (-math.pi / 2)
+        w = np.column_stack([np.cos(ang) - np.sin(ang), np.sin(ang) + np.cos(ang)])
+    elif kind == "recurring":  # B for a while, then A comes back
+        w = np.where(((t >= t0) & (t < t0 + 1000))[:, None], b, a)
+    y = (np.sum(x * w, axis=1) > 0).astype(float)
+    return x, np.where(flip, 1 - y, y)
+
+
+def fit(X, y, wts=None, steps=20, lam=1e-3):
+    X = np.column_stack([np.ones(len(X)), X])
+    wts = np.ones(len(y)) if wts is None else wts
+    beta = np.zeros(X.shape[1])
+    for _ in range(steps):  # Newton steps for weighted logistic regression
+        p = 1 / (1 + np.exp(-X @ beta))
+        H = X.T @ ((wts * p * (1 - p))[:, None] * X) / wts.sum() + lam * np.eye(3)
+        beta -= np.linalg.solve(H, X.T @ (wts * (p - y)) / wts.sum() + lam * beta)
+    return beta
+
+
+def predict(beta, x):
+    return (beta[0] + x @ beta[1:] > 0).astype(float)
+
+
+def ks_pvalue(a, b):
+    grid = np.sort(np.concatenate([a, b]))
+    d = np.max(np.abs(np.searchsorted(np.sort(a), grid, side="right") / len(a)
+                      - np.searchsorted(np.sort(b), grid, side="right") / len(b)))
+    ne = len(a) * len(b) / (len(a) + len(b))
+    lam = (math.sqrt(ne) + 0.12 + 0.11 / math.sqrt(ne)) * d
+    p = 2 * sum((-1) ** (k - 1) * math.exp(-2 * k * k * lam * lam) for k in range(1, 101))
+    return d, min(max(p, 0.0), 1.0)
+
+
+class DDM:  # Gama et al. (2004): warn at p+s >= pmin+2smin, drift at +3smin
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.n, self.err, self.pmin, self.smin, self.warn_at = 0, 0, 1e9, 1e9, None
+
+    def update(self, e, t):
+        self.n += 1
+        self.err += e
+        p = self.err / self.n
+        s = math.sqrt(p * (1 - p) / self.n)
+        if self.n < 30:
+            return "ok"
+        if s > 0 and p + s < self.pmin + self.smin:
+            self.pmin, self.smin = p, s
+        if p + s >= self.pmin + 3 * self.smin:
+            self.reset()
+            return "drift"
+        if p + s >= self.pmin + 2 * self.smin:
+            self.warn_at = t if self.warn_at is None else self.warn_at
+            return "warning"
+        self.warn_at = None
+        return "ok"
+
+
+def adwin_run(err, delta=0.002, clock=16, min_side=16):
+    """ADWIN with the Bernstein-style cut of Bifet & Gavalda (eq. 3.1); returns detection times."""
+    cs = np.concatenate([[0.0], np.cumsum(err)])
+    start, hits = 0, []
+    for t in range(len(err)):
+        if (t + 1) % clock:
+            continue
+        while True:
+            n = t + 1 - start
+            if n < 2 * min_side:
+                break
+            k = np.arange(start + min_side, t + 2 - min_side)
+            n0, n1 = k - start, t + 1 - k
+            mu0 = (cs[k] - cs[start]) / n0
+            mu1 = (cs[t + 1] - cs[k]) / n1
+            mu = (cs[t + 1] - cs[start]) / n
+            m = 1 / (1 / n0 + 1 / n1)
+            dp = delta / math.log(n)
+            cut = np.sqrt(2 / m * mu * (1 - mu) * math.log(2 / dp)) + 2 / (3 * m) * math.log(2 / dp)
+            bad = np.nonzero(np.abs(mu0 - mu1) >= cut)[0]
+            if len(bad) == 0:
+                break
+            start = int(k[bad[0]])  # drop the older sub-window
+            if not hits or hits[-1] != t:
+                hits.append(t)
+    return hits
+
+
+def ddm_run(err):
+    det, hits = DDM(), []
+    for t, e in enumerate(err):
+        if det.update(e, t) == "drift":
+            hits.append(t)
+    return hits
+
+
+# 1. P(x) stays put while P(y|x) flips: inputs look identical, errors explode.
+base = fit(*stream("none", n=2000))
+x, y = stream("sudden")
+err = (predict(base, x) != y).astype(float)
+print("1) sudden concept drift at t=2000, P(x) unchanged")
+for j in range(2):
+    d, p = ks_pvalue(x[1000:2000, j], x[2000:3000, j])
+    print("   KS test on x%d, before vs after: D=%.3f  p=%.2f" % (j + 1, d, p))
+print("   static model error: before %.3f, after %.3f" % (err[:2000].mean(), err[2000:].mean()))
+
+# 2. Error-rate detectors on four drift shapes plus a no-drift stream (20 runs each).
+print()
+print("2) detectors on the error stream of a static model (20 runs, change starts at t=2000)")
+print("   %-11s %-6s %-9s %-11s %s" % ("stream", "det", "detected", "mean delay", "false alarms (t<500)"))
+for kind in ["none", "sudden", "gradual", "incremental", "recurring"]:
+    res = {"DDM": [], "ADWIN": []}
+    for run in range(20):
+        x, y = stream(kind)
+        e = (predict(base, x) != y).astype(float)
+        res["DDM"].append(ddm_run(e))
+        res["ADWIN"].append(adwin_run(e))
+    for name, runs in res.items():
+        end = 4000 if kind == "none" else 2000
+        fa = [h for hs in runs for h in hs if h < end]
+        alarms = "%d (%d)" % (len(fa), sum(h < 500 for h in fa))
+        if kind == "none":
+            print("   %-11s %-6s %-9s %-11s %s in 80000 steps" % (kind, name, "-", "-", alarms))
+            continue
+        late = [min([h for h in hs if h >= 2000], default=None) for hs in runs]
+        found = [h - 2000 for h in late if h is not None]
+        print("   %-11s %-6s %2d/20     %-11s %s" % (kind, name, len(found),
+              "%.0f" % np.mean(found) if found else "-", alarms))
+
+# 3. Adaptation on one long stream: A, sudden B, A recurs, gradual move to C.
+T = 6000
+x = rng.normal(0, 1, (T, 2))
+flip = rng.uniform(0, 1, T) < NOISE
+t = np.arange(T)
+mixc = rng.uniform(0, 1, T) < np.clip((t - 4500) / 500, 0, 1)
+name = np.where(t < 1500, "A", np.where(t < 3000, "B", np.where(mixc, "C", "A")))
+W = np.array([CONCEPTS[c] for c in name])
+y = np.where(flip, 1 - (np.sum(x * W, 1) > 0), np.sum(x * W, 1) > 0).astype(float)
+warm = fit(x[:300], y[:300])
+
+
+def run_window(win=None, decay=None):
+    beta, errs = warm, np.zeros(T)
+    for i in range(300, T):
+        errs[i] = predict(beta, x[i:i + 1])[0] != y[i]
+        if (i + 1) % 100 == 0:
+            lo = 0 if win is None else max(0, i + 1 - win)
+            wts = None if decay is None else np.exp(-decay * (i - np.arange(lo, i + 1)))
+            beta = fit(x[lo:i + 1], y[lo:i + 1], wts)
+    return errs
+
+
+def run_ddm(pool=False):
+    beta, errs, det, models = warm, np.zeros(T), DDM(), [warm]
+    for i in range(300, T):
+        errs[i] = predict(beta, x[i:i + 1])[0] != y[i]
+        kw = det.warn_at  # read before update: reset() on drift clears it
+        if det.update(errs[i], i) == "drift":
+            lo = kw if kw is not None and i - kw >= 30 else i - 30
+            recent = slice(lo, i + 1)
+            if pool:
+                scores = [np.mean(predict(m, x[recent]) != y[recent]) for m in models]
+                if min(scores) < 0.2:
+                    beta = models[int(np.argmin(scores))]
+                    continue
+            beta = fit(x[recent], y[recent])
+            models.append(beta)
+    return errs
+
+
+segs = [("A 300-1499", 300, 1500), ("B 1500-2999", 1500, 3000), ("A 3000-4499", 3000, 4500),
+        ("A->C 4500-5999", 4500, 6000)]
+print()
+print("3) prequential error by segment (test each example, then learn)")
+print("   %-27s %s   all" % ("strategy", "  ".join("%-14s" % s[0] for s in segs)))
+plans = [("static (never retrain)", lambda: np.where(t >= 300, predict(warm, x) != y, 0)),
+         ("all data, every 100", lambda: run_window()),
+         ("window 200, every 100", lambda: run_window(200)),
+         ("window 1000, every 100", lambda: run_window(1000)),
+         ("decay 0.005, every 100", lambda: run_window(decay=0.005)),
+         ("DDM, retrain on alarm", lambda: run_ddm()),
+         ("DDM + model pool", lambda: run_ddm(pool=True))]
+for label, fn in plans:
+    e = np.asarray(fn(), dtype=float)
+    print("   %-27s %s   %.3f" % (label, "  ".join("%-14.3f" % e[a:b].mean() for _, a, b in segs),
+                                  e[300:].mean()))
+
+# 4. Label shift: P(x|y) fixed, priors move. BBSE estimates q(y) from unlabeled data.
+means = np.array([[0.0, 0.0], [2.0, 0.0], [0.0, 2.0]])
+p_src, q_tgt = np.array([0.5, 0.3, 0.2]), np.array([0.2, 0.3, 0.5])
+
+
+def draw(n, prior):
+    yy = rng.choice(3, size=n, p=prior)
+    return means[yy] + rng.normal(0, 1, (n, 2)), yy
+
+
+def softmax_fit(X, yy, wts, steps=300, lr=0.5):
+    X = np.column_stack([np.ones(len(X)), X])
+    B = np.zeros((3, 3))
+    Y = np.eye(3)[yy]
+    for _ in range(steps):
+        Z = X @ B
+        P = np.exp(Z - Z.max(1, keepdims=True))
+        P /= P.sum(1, keepdims=True)
+        B -= lr * X.T @ (wts[:, None] * (P - Y)) / wts.sum()
+    return B
+
+
+def classify(B, X):
+    return np.argmax(np.column_stack([np.ones(len(X)), X]) @ B, axis=1)
+
+
+xs, ys = draw(4000, p_src)  # labelled source data for training f
+xh, yh = draw(4000, p_src)  # labelled source holdout for the confusion matrix
+xt, yt = draw(4000, q_tgt)  # unlabelled target sample (labels kept only to score)
+f = softmax_fit(xs, ys, np.ones(len(ys)))
+C = np.zeros((3, 3))
+np.add.at(C, (classify(f, xh), yh), 1)
+C /= len(yh)  # joint p(f(x)=i, y=j) on the source
+mu_hat = np.bincount(classify(f, xt), minlength=3) / len(xt)
+w_hat = np.linalg.solve(C, mu_hat)
+q_hat = w_hat * np.bincount(yh, minlength=3) / len(yh)
+print()
+print("4) label shift: source priors %s, target priors %s" % (p_src, q_tgt))
+print("   predicted-class shares on target (naive estimate): %s" % np.round(mu_hat, 3))
+print("   BBSE weights w = C^-1 mu: %s" % np.round(w_hat, 3))
+print("   BBSE prior estimate q:    %s  (abs error %.3f)" % (np.round(q_hat, 3), np.abs(q_hat - q_tgt).sum()))
+for label, w in [("unweighted", np.ones(3)), ("BBSE-weighted", np.maximum(w_hat, 0)),
+                 ("true-weight", q_tgt / p_src)]:
+    g = softmax_fit(xs, ys, w[ys])
+    print("   %-14s classifier accuracy on target: %.3f" % (label, np.mean(classify(g, xt) == yt)))
+```
+
+程序输出：
+
+```text
+1) sudden concept drift at t=2000, P(x) unchanged
+   KS test on x1, before vs after: D=0.041  p=0.36
+   KS test on x2, before vs after: D=0.053  p=0.12
+   static model error: before 0.055, after 0.508
+
+2) detectors on the error stream of a static model (20 runs, change starts at t=2000)
+   stream      det    detected  mean delay  false alarms (t<500)
+   none        DDM    -         -           33 (22) in 80000 steps
+   none        ADWIN  -         -           0 (0) in 80000 steps
+   sudden      DDM    20/20     60          21 (17)
+   sudden      ADWIN  20/20     33          0 (0)
+   gradual     DDM    20/20     348         25 (17)
+   gradual     ADWIN  20/20     313         0 (0)
+   incremental DDM    20/20     339         16 (12)
+   incremental ADWIN  20/20     345         0 (0)
+   recurring   DDM    20/20     53          28 (17)
+   recurring   ADWIN  20/20     33          0 (0)
+
+3) prequential error by segment (test each example, then learn)
+   strategy                    A 300-1499      B 1500-2999     A 3000-4499     A->C 4500-5999   all
+   static (never retrain)      0.057           0.519           0.052           0.429            0.275
+   all data, every 100         0.061           0.391           0.229           0.526            0.314
+   window 200, every 100       0.069           0.124           0.118           0.129            0.112
+   window 1000, every 100      0.061           0.218           0.210           0.210            0.181
+   decay 0.005, every 100      0.068           0.128           0.129           0.135            0.118
+   DDM, retrain on alarm       0.057           0.100           0.096           0.185            0.112
+   DDM + model pool            0.057           0.100           0.066           0.255            0.123
+
+4) label shift: source priors [0.5 0.3 0.2], target priors [0.2 0.3 0.5]
+   predicted-class shares on target (naive estimate): [0.36  0.274 0.365]
+   BBSE weights w = C^-1 mu: [0.39  0.998 2.499]
+   BBSE prior estimate q:    [0.192 0.307 0.502]  (abs error 0.016)
+   unweighted     classifier accuracy on target: 0.749
+   BBSE-weighted  classifier accuracy on target: 0.815
+   true-weight    classifier accuracy on target: 0.817
+```
+
+<strong>输入没有给出任何提示。</strong>KS 检验什么也没发现：$p=0.36$ 和 $p=0.12$。可是静态模型的错误率从0.055跳到0.508，接近瞎猜。只有标签能揭示这种漂移。
+
+<strong>两个检测器都发现了每一次变化，但代价不同。</strong>ADWIN 平均在33个样本后发现突变，DDM 在60个样本后。缓慢的变化让两者都要几百个样本：渐变漂移要313到348个，增量漂移要339到345个。在这个设定下 ADWIN 没有发出误报。DDM 在80000个平稳步骤里发出33次误报，其中22次出现在前500步，那时它的错误率估计只基于少量样本。这与 Bifet 和 Gavaldà 对 DDM 早期告警的说法一致。
+
+<strong>没有哪个窗口处处最好。</strong>从不重训的模型在 A 期间表现良好（0.057），到 B 就失败了（0.519）。用全部数据训练在第一次切换后更糟，因为它把不同概念混在一起。1000的窗口恢复得慢（每次切换后约0.21）。200的窗口在平稳期噪声稍大（0.069），但能跟上每一次变化，在渐变到 C 的一段表现最好（0.129）。$\lambda=0.005$ 的指数遗忘，半衰期约139个样本，表现与短窗口相近。
+
+<strong>突变后告警有用，概念复现时模型池有用。</strong>DDM 告警时用警告以来的样本重训，在 B 段错误率最低（0.100）。在渐变到 C 的一段，它不如短窗口（0.185对0.129），因为错误率上升得缓慢且嘈杂。A 回来时，保存旧模型就有了回报：模型池重新启用保存的 A 模型，把这一段从0.096降到0.066。但在渐变到 C 的一段，模型池比单纯的 DDM 重训更差（0.255对0.185）。它的告警时刻不同，结束前最后一次重训只用了一小段混杂的样本；这一点是我们另外查看的，程序没有输出。在整条数据流上，DDM 重训与短窗口打平（0.112），模型池为0.123。
+
+<strong>BBSE 找回了新的先验。</strong>直接看预测份额，仍被旧先验拉着：第一个类别占0.36，而它真实的新先验是0.2。BBSE 对每个类别的估计与真实值相差都不到0.01。用它的权重重新训练，几乎得到了真实权重带来的全部准确率提升（0.815对0.817，原来是0.749）。
+
+<h2 id="limitations">检测器和校正方法做不到什么</h2>
+
+本节列出概念漂移方法以及这个模拟的主要局限。
+
+<strong>没有标签，就检测不到真实漂移。</strong>如果 $p(y\mid x)$ 改变而 $p(x)$ 不变，输入监控是盲的，第1部分就是例子。这时基于错误率的检测器只能等标签。当标签要等一年，比如信用评分，错误率检测器在这一年里帮不上忙。[§2.1, §3.5][gama]
+
+<strong>每个检测器都在延迟与误报之间取舍。</strong>阈值越低，越早发现变化，也越常因噪声告警。Gama 等人把这种取舍列为核心要求：要反应迅速，又要对噪声稳健。[§2.3][gama] 我们的 ADWIN 没有误报，这取决于 $\delta=0.002$ 和每16步检查一次；换一组设定，数字就会不同。它用的还是论文中基于方差的阈值（式3.1）。Gama 等人的综述介绍 ADWIN 时用的是更保守的 Hoeffding 阈值，推荐 $\delta=0.2$。[§3.2.3][gama] 无论换哪一项，延迟和误报次数都会变。
+
+<strong>缓慢漂移难以察觉。</strong>两个检测器对渐变和增量漂移都需要几百个样本。Bifet 和 Gavaldà 也指出，斜坡比跳变更难检测。[§3.2][adwin]
+
+<strong>窗口默认最近的数据最好。</strong>遇到噪声、复现的概念和比窗口更慢的变化，这个假设就会失效。[§3.1.1][gama] 模型池对复现有帮助，但需要一条规则来决定何时重新启用旧模型。我们用的规则是“在最近样本上错误率低于0.2”，这是我们自己的选择。
+
+<strong>BBSE 依赖很强的假设。</strong>它要求每个类别保持自己的输入分布，新数据中的每个类别在旧数据中都存在，并且混淆矩阵可逆。在真实概念漂移下，这些假设不成立。偏移越大，误差界也越大。[§3, Theorem 3][bbse] 作者建议只在检测到偏移之后才校正，因为在什么都没变时校正可能有害。[§7][bbse]
+
+<strong>原始论文的证据范围很窄。</strong>DDM 论文报告了两个结果。在一个电价数据集上，它的一日误差达到了一个实际不可达的最好情况。在一个被认为稳定的人口普查数据集上，它从未告警。每个都只是单个数据集上的结果。[§4][ddm] 我们读到的 ADWIN 版本是作者2006年的预印本，对应2007年的论文。
+
+<strong>这个模拟只是玩具。</strong>两个输入、三个概念、即时到达的标签和单一模型族，远比真实系统简单。我们的 DDM 与论文有两处不同。第一，只有在 $s_i>0$ 时才更新最小值，这样一连串全对的预测不会立刻触发告警。第二，如果告警前没有警告，或者警告离告警不到30个样本，它改用最近31个样本重训。我们的 ADWIN 检查所有切法，但只每16步检查一次，也没有使用 ADWIN2 的紧凑桶结构。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及识别漂移、两道手算题、一个反例和一个设计选择。
+
+1. 一个垃圾邮件过滤器看到的词频与上个月相同，但用户开始把新闻简报标为垃圾邮件。这是哪种漂移？哪种监控能看到它？
+   <strong>答案：</strong>这是真实概念漂移：$p(y\mid x)$ 变了，$p(x)$ 没变。输入漂移检验看不到它。只有基于标签的监控才能看到，例如用 DDM 或 ADWIN 监视用户反馈上的错误率。
+2. 一个模型在200次预测后犯了12个错，这是它记录下的最小值。到300次预测时它有27个错；到320次时有33个错。DDM 在这两个时刻分别发出什么信号？
+   <strong>答案：</strong>$p_{\min}=0.06$，$s_{\min}=\sqrt{0.06\times0.94/200}\approx0.0168$。警告水平为 $0.06+2\times0.0168\approx0.0936$，漂移水平为 $0.06+3\times0.0168\approx0.1104$。在300次时：$p=0.09$，$s=\sqrt{0.09\times0.91/300}\approx0.0165$，所以 $p+s\approx0.1065$，是警告。在320次时：$p\approx0.1031$，$s\approx0.0170$，所以 $p+s\approx0.1201$，是漂移。DDM 随后用警告以来的样本训练一个新模型。
+3. 两个类别的旧先验都是0.5。在旧的留出数据上，联合混淆矩阵（行是预测，列是真实类别）为 $\begin{pmatrix}0.45&0.10\\0.05&0.40\end{pmatrix}$。在新数据上，分类器把30%预测为类别1、70%预测为类别2。用 BBSE 估计新的先验。
+   <strong>答案：</strong>解 $0.45w_1+0.10w_2=0.30$ 和 $0.05w_1+0.40w_2=0.70$。行列式为 $0.45\times0.40-0.10\times0.05=0.175$。所以 $w_1=(0.30\times0.40-0.10\times0.70)/0.175\approx0.286$，$w_2=(0.45\times0.70-0.05\times0.30)/0.175\approx1.714$。乘以0.5，新的先验约为0.143和0.857。直接看预测份额（0.70）会低估类别2。
+4. 在第3部分中，为什么简单的200窗口在渐变到 C 的一段胜过 DDM 触发的重训？它在什么时候会输？
+   <strong>答案：</strong>在渐变的混合期，错误率上升得缓慢而嘈杂，所以 DDM 告警得晚，又只用一小段混杂的样本重训。滑动窗口则一直在跟踪。短窗口会在长时间平稳的阶段输掉，因为它噪声更大（第一段 A 中是0.069对0.057）。在概念复现时它也会输，因为它得重新学习模型池可以直接重用的东西。
+5. 一个信用模型在每笔贷款发放12个月后才得到违约标签。你会用本文的哪些工具？怎么用？
+   <strong>答案：</strong>第一年里错误率检测器帮不上忙，因为还没有已知的错误。应改为监视输入和预测的分布，见[数据漂移](/zh/wiki/data-drift/)一文。如果标签偏移说得通（违约率在变，而违约者和非违约者各自的样子没变），就用 BBSE 估计新的违约率。选择重训窗口时要考虑标签延迟，并在可能时尽早给一小部分样本打标签。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这些想法的来源，并给出下一步读什么。
+
+Gama 等人在提到概念漂移现象时，引用了 Schlimmer 和 Granger（1986）以及 Widmer 和 Kubat（1996）的工作。这些论文我们没有读。[§1][gama] Gama 的团队在2004年发表了 DDM，Bifet 和 Gavaldà 在2007年发表了 ADWIN。[§3][ddm] [§1][adwin]
+
+Gama、Žliobaitė、Bifet、Pechenizkiy 和 Bouchachia 在《ACM Computing Surveys》（2014）上的综述，把自适应学习组织为记忆、变化检测、学习和损失估计四部分。[§3][gama] Lu 等人的综述加入了“漂移理解”：弄清漂移在何时、以何种方式、在何处发生。arXiv 页面列出它2018年发表于 IEEE TKDE；我们读的是 arXiv 版本。[§1][lu] Lipton、Wang 和 Smola 2018年的 BBSE 把标签偏移与当作黑箱使用的现代深度分类器联系了起来。[§1][bbse]
+
+下一步：[在线学习](/zh/wiki/online-learning/)讲先预测再更新的协议，[机器学习生命周期](/zh/wiki/ml-lifecycle/)比较带成本的重训时间表。[领域自适应](/zh/wiki/domain-adaptation/)把协变量偏移和标签偏移当作假设来讲，[不平衡学习](/zh/wiki/imbalanced-learning/)讲偏斜的类别先验。[训练流水线](/zh/wiki/training-pipelines/)把适应所需的重训自动化。[数据漂移](/zh/wiki/data-drift/)讲怎样检验输入的变化，[模型监控](/zh/wiki/ml-monitoring/)把漂移检查与服务健康和标签延迟放在一起。后续文章将介绍 `continual-learning` 和 `model-rollback`。
+
+[gama]: https://www.win.tue.nl/~mpechen/publications/pubs/Gama_ACMCS_AdaptationCD_accepted.pdf
+[lu]: https://arxiv.org/pdf/2004.05785v1
+[ddm]: https://sweet.ua.pt/gladys/Papers/GamaMedasCastilloRodriguesSBIA04.pdf
+[adwin]: https://www.cs.upc.edu/~gavalda/papers/adwin06.pdf
+[bbse]: https://arxiv.org/pdf/1802.03916v3

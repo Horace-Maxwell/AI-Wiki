@@ -1,0 +1,343 @@
+---
+{"topic": "model-rollback", "locale": "en", "title": "Model rollback: returning to a known-good model safely", "description": "A model rollback returns production to a previous known-good model version, usually as the first response to a bad release. Learn what must be versioned and restored together (weights, feature transforms, thresholds, schema), when to roll back and when to roll forward, why caches, written decisions, embedding indexes and downstream consumers survive a rollback, and how to trigger and practise rollbacks.", "kind": "engineering", "level": "intermediate", "sources": ["sre-book-introduction-scoped-018", "sre-workbook-config-design-scoped-018", "sre-workbook-incident-response-scoped-018", "sre-workbook-canarying-scoped-018", "breck-ml-test-score-2017-scoped-017", "sculley-hidden-debt-2015-scoped-017", "shen-backward-compatible-2020-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Research and writing were done by one subagent, so facts.md claims were checked against the sources themselves. No Gemini style edits were logged for this topic (gemini-edits-018.json has no entries for it); the checker did the D012 readability pass itself in both languages before the factual check. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1): output matched example.stdout.txt byte for byte and the python block in both languages is byte-identical to example.py; read the code to confirm the scorer drops extra columns, the 4-sigma band on 1000-request buckets, the 2 plus 3 minute restore, the rollback counts, the random-rotation embedding and the exposure arithmetic (0.098 times 34.1 per minute over 15 and 250 minutes). Re-derived exercise 2 (3 per minute; 48 and 576). Downloaded and re-read the SRE book introduction (Change Management: roughly 70 percent of outages from changes, automated progressive rollout, detection and rollback; Emergency Response: playbooks roughly 3x MTTR; page footer 2017, book year 2016 as in the integrated SRE rows), Workbook chapter 14 (Ownership and Change Tracking; Safe Configuration Change Application incl. hermetic configuration and binaries and data sets), chapter 9 (Case Studies 1 and 2 incl. generic mitigations, 6 hours 40 minutes, 10 a.m., blunt instruments), chapter 16 (roll-forward section, 5 percent times 20 percent, Dependencies and Isolation, Blue/Green, Traffic Teeing, smaller artifacts), Breck et al. (Infra 6, Infra 7, section V opening, Monitor 3), Sculley et al. (section 2 CACE and undeclared consumers, section 4, configuration principles, fixed thresholds) and Shen et al. arXiv v3 (abstract, section 1, sections 2.2 to 2.4, section 4) with its arXiv abstract page. Checked data.json rows, catalogue IDs, quiz answer, alias uniqueness, links to published articles, MDX and KaTeX compilation and the draft prose patterns. Not checked: the print editions, Shen et al. section 3 experiments, and Breck's figures.", "reviewRecord": "model-rollback"}
+---
+<h2 id="intuition">An undo button with fine print</h2>
+
+A model rollback puts the previous, known-good version of a model back into production. It is usually the fastest way to stop the harm from a bad release. But it only works if everything the old model depended on comes back with it, and it cannot undo what the bad model already did.
+
+Think of a restaurant that changes a recipe and gets complaints. Going back to the old recipe is quick, because the cooks know it. But the old recipe needs the old ingredients and the old oven setting too. And the meals already served cannot be taken back.
+
+Google's site reliability engineers report that roughly 70% of their outages come from changes to a live system. Their remedy is automation for three things: rolling out changes gradually, spotting problems quickly, and rolling back safely. [Change Management][intro]
+
+Machine learning adds a twist. Breck and colleagues point out a response unique to it: you may need to roll back the learned model, not the code. [§V][breck]
+
+This article explains what a rollback must restore, when to roll back and when to fix forward, and what state survives a rollback. It also covers how to trigger rollbacks automatically and why teams should practise them. The [model registry](/en/wiki/model-registry/) article already showed the basic move, pointing an alias back to an older version. Here we look at everything around that move.
+
+<h2 id="theory">What to restore, when, and what stays behind</h2>
+
+This section first defines a release bundle, then compares rollback with roll-forward, and then turns to state, triggers and practice.
+
+### A model is more than its weights
+
+A trained model rarely works alone. Before it sees an input, a feature transform turns raw data into numbers, often with statistics fitted on training data, such as a mean and a standard deviation. After it scores an input, a decision threshold turns the score into an action. A feature schema, the list and order of input columns, ties the two together.
+
+Sculley and colleagues call this entanglement and sum it up as "Changing Anything Changes Everything". It covers not only input signals but also hyper-parameters, learning settings, sampling methods, convergence thresholds and data selection. [§2][sculley] They also warn that a decision threshold set by hand may become invalid when the model is retrained on new data. [§7][sculley] So a model version and its threshold belong together.
+
+We call the set of parts that must move together a release bundle. The notation is ours.
+
+$$B_k=(\phi_k,\;\theta_k,\;\tau_k,\;S_k),\qquad \hat y=\mathbf 1\big[f_{\theta_k}(\phi_k(x))\ge\tau_k\big]$$
+
+In words: bundle $k$ contains a feature transform $\phi_k$ with its fitted statistics, model weights $\theta_k$, a decision threshold $\tau_k$ and a feature schema $S_k$. The model acts on input $x$ only after the transform, and the action depends on the threshold. Rolling back means restoring all four together.
+
+Google's configuration guidance points the same way. To roll configuration forward and back, it must be hermetic, meaning self-contained. Configuration that points to data outside its versioned environment, such as a file on a network drive, can be very hard to roll back. [Safe configuration change application][config] The same chapter says these principles apply to binaries and data sets, not only to configuration. [Safe configuration change application][config]
+
+Two more checks protect a bundle. Breck and colleagues describe a mismatch between a model and its server: a model trained with a newer library operation may not load in an older server. Their remedy is to test that each model loads and serves production inputs in the real serving binary. [Infra 6][breck] Our own reading, by the same logic: an old model must still load in today's server, so test that before you need it. They also ask that training and serving compute features the same way, a check against training–serving skew. [Monitor 3][breck] [Feature stores](/en/wiki/feature-stores/) exist partly to keep those two paths identical.
+
+### Rollback or roll-forward
+
+A roll-forward ships a fix, or a newer version, instead of going back. The SRE Workbook describes a deployment with no option to roll back to a known-good configuration. The only remedy is to find the defect, patch it and deploy during the outage, which almost certainly prolongs the harm to users. [A Roll Forward Deployment Versus a Simple Canary Deployment][canary]
+
+Rolling back is usually faster and safer. Google's configuration chapter says that reverting the offending change can end an outage much sooner than a temporary patch, which inherently carries less confidence. [Safe configuration change application][config] The SRE introduction notes that reliability depends on the mean time to repair (MTTR), the average time to restore service. It reports that written playbooks gave roughly a threefold MTTR improvement over improvising. [Emergency Response][intro]
+
+The harm from a bad version grows with traffic and time. The SRE Workbook shows the proportional idea with a canary: 20% errors on 5% of traffic is a 1% overall error rate. [Minimizing Risk to SLOs and the Error Budget][canary] For a model we write the same idea as follows; the formula is ours.
+
+$$H\approx r\cdot\Delta\cdot(t_{\text{detect}}+t_{\text{mitigate}})$$
+
+In words: total harm is roughly the rate of relevant events, times how much worse the bad version handles each one, times the minutes until the fix takes effect. Rollback shortens the mitigation time; roll-forward usually lengthens it.
+
+Roll-forward is still the right choice when going back is impossible or unsafe. Examples include an old version that cannot read data the new one has written, or an old version with a known security flaw. Then the team must fix forward, ideally behind a small canary as described in the published [canary and shadow deployment](/en/wiki/canary-shadow/) article.
+
+### What a rollback cannot undo
+
+A rollback changes which version answers new requests. It does not change what the bad version already did. Several kinds of state survive.
+
+- **Written decisions.** Every prediction stored in a table, sent to a customer or acted on stays as it was. Those rows must be found and re-scored or corrected.
+- **Caches.** A cache stores answers for reuse. Cached answers from the bad version keep being served until they expire. The SRE Workbook also notes that canary and control may share caches and data stores, so isolation between versions is imperfect. [Dependencies and Isolation, Traffic Teeing][canary]
+- **Downstream consumers.** Sculley and colleagues describe undeclared consumers, systems that silently read a model's outputs from files or logs. Changes to the model reach them in ways nobody planned. [§2][sculley]
+- **Feedback loops.** A model can influence its own future training data, directly or through other systems. [§4][sculley] Outputs of the bad version can therefore leak into the next training set.
+- **Embeddings.** An embedding model turns items into vectors for search. Shen and colleagues explain that new embeddings usually cannot be compared with old ones. Updating the encoder therefore normally means recomputing every stored vector, called backfilling, which can be very costly for large collections. [Abstract, §1][shen]
+
+The last point matters for rollback. If the new encoder re-embedded the whole index, rolling back only the query encoder leaves queries and index in different spaces. You need the old index too. Shen and colleagues propose training new encoders to be backward-compatible, so that new query vectors can be compared directly with old stored vectors. [§2.2–2.4][shen] Their method still trails a new model trained freely with a full backfill. [§4][shen] The published article on [vector databases](/en/wiki/vector-databases/) covers how such indexes are built.
+
+### Triggers and automation
+
+A rollback helps only if someone decides to do it, quickly. The SRE introduction lists automatic rollback as one of three change-management practices, so that fatigue and inattention do not slow it down. [Change Management][intro] The configuration chapter goes further: a change that causes loss of operator control should roll back automatically, or at least stop. [Safe configuration change application][config]
+
+The SRE Workbook calls rollback a generic mitigation: an action responders can take before they understand the root cause. In one incident, cluster creation in Europe failed for 6 hours and 40 minutes. The review found that rolling back images to a known good state, once the problem was localised, would have ended the outage by about 10 a.m. instead of noon. Its advice is to build rollback tools before incidents and to put mitigation first. [Case Study 2][ir] Generic mitigations are blunt, though, and can cause other disruption. [Case Study 2][ir]
+
+A simple trigger compares a live signal with its expected band. Our example watches the flag rate, the share of requests the model marks for review. The band below is our own choice.
+
+$$\lvert\hat\pi_b-\pi_0\rvert>4\sqrt{\frac{\pi_0(1-\pi_0)}{n_b}}$$
+
+In words: if the flag rate in a time bucket of $n_b$ requests strays more than four standard deviations from its expected value $\pi_0$, roll back. The width shrinks as buckets get larger. A wider band means fewer false alarms but slower detection.
+
+Watch for one trap. In the Workbook's first case study, a release was paused at 25%, restarted after a mitigation, and caused a bigger outage when it reached 100% on a weekend. The root cause had not been found. [Case Study 1][ir] A rollback buys time; it does not explain the failure.
+
+### Versioning and practice
+
+To roll back confidently, responders must know exactly what changed. Google's configuration chapter recommends versioning configuration and logging both each edit and when it was applied. That lets a team see the full set of changes in a release, roll back with confidence and tell affected parties. [Ownership and change tracking][config] Sculley and colleagues ask that it be easy to diff the configurations of two models, and that configurations be reviewed and checked in. [§6][sculley]
+
+Smaller releases are easier to undo. The SRE Workbook notes that frequent releases bundle fewer changes, which makes each one cheaper to roll back. [Balancing Release Velocity and Reliability][canary] In blue/green deployment, a second full copy of the system stands ready, so rollback is just switching the router back, at the cost of twice the resources. [Blue/Green Deployment][canary] The published article on [deployment strategies](/en/wiki/deployment-strategies/) compares these options.
+
+Finally, a rollback that has never been tried may fail. Breck and colleagues call rollback an emergency procedure and ask teams to practise it in normal times. [Infra 7][breck]
+
+<h2 id="implementation">A toy fraud scorer that must go back</h2>
+
+This section simulates a fraud-scoring service. All data are synthetic and every time and cost is invented.
+
+**The world.** Each purchase has an amount in dollars, a second risk signal $z$, and a device risk score from another team's service. Fraud is more likely for large amounts, high $z$ and a high device score. The review team can check 10% of purchases, so each version flags its top 10%.
+
+**Two bundles.** Version 1 standardizes the raw dollar amount and uses $z$. Version 2 standardizes the logarithm of the amount, uses $z$, and adds the device score. Each version gets its own threshold, chosen on validation data to flag 10%.
+
+**The incident.** After v2 ships, the device service fails for 40% of requests and returns a default of −3, which looks "safe". We compare four ways of serving: keep v2, roll back only the weights, roll back weights and transform but keep v2's threshold, or roll back the whole v1 bundle. The careless scorer silently drops any extra input column, as a sloppy pipeline might.
+
+**Trigger, state and costs.** A trigger watches the flag rate in 5-minute buckets of 1000 requests. We then count the decisions v2 wrote before v1 returned. A small search index shows what happens to embeddings. Finally we compare the harm of rolling back with that of an assumed 240-minute roll-forward.
+
+```python
+# Rolling back a model: why the model, its feature transform and its threshold
+# must move together, and what a rollback cannot undo. All data are synthetic.
+import numpy as np
+
+rng = np.random.default_rng(1802)
+CAPACITY = 0.10  # the review team can check 10% of requests
+
+
+def world(n, device_up=1.0):
+    amount = rng.lognormal(4.0, 1.0, n)  # purchase amount in dollars
+    z = rng.normal(0, 1, n)
+    device = rng.normal(0, 1, n)  # risk score from an upstream device service
+    logit = 1.6 * (np.log(amount) - 4.0) + 1.0 * z + 1.2 * device - 2.6
+    y = (rng.uniform(0, 1, n) < 1 / (1 + np.exp(-logit))).astype(float)
+    up = rng.uniform(0, 1, n) < device_up  # when the service is down it returns -3 ("safe")
+    return {"amount": amount, "z": z, "device": np.where(up, device, -3.0), "y": y}
+
+
+def fit(X, y, steps=25, lam=1e-3):
+    X = np.column_stack([np.ones(len(X)), X])
+    w = np.zeros(X.shape[1])
+    for _ in range(steps):
+        p = 1 / (1 + np.exp(-X @ w))
+        H = X.T @ ((p * (1 - p))[:, None] * X) / len(y) + lam * np.eye(len(w))
+        w -= np.linalg.solve(H, X.T @ (p - y) / len(y) + lam * w)
+    return w
+
+
+def score(w, F):
+    return 1 / (1 + np.exp(-(w[0] + F[:, :len(w) - 1] @ w[1:])))  # silently drops extra columns
+
+
+def make_bundle(version, train, valid, transform):
+    stats = transform("fit", train)
+    w = fit(transform("apply", train, stats), train["y"])
+    s = score(w, transform("apply", valid, stats))
+    th = float(np.quantile(s, 1 - CAPACITY))  # flag the top 10% on validation
+    schema = transform("schema", None)
+    return {"version": version, "transform": transform, "stats": stats, "w": w,
+            "threshold": th, "schema": schema}
+
+
+def t_v1(mode, d, stats=None):  # v1: raw dollars, standardized
+    if mode == "schema":
+        return ("amount_std", "z")
+    if mode == "fit":
+        return (d["amount"].mean(), d["amount"].std())
+    return np.column_stack([(d["amount"] - stats[0]) / stats[1], d["z"]])
+
+
+def t_v2(mode, d, stats=None):  # v2: log dollars, standardized, plus the device score
+    if mode == "schema":
+        return ("log_amount_std", "z", "device")
+    if mode == "fit":
+        return (np.log(d["amount"]).mean(), np.log(d["amount"]).std())
+    return np.column_stack([(np.log(d["amount"]) - stats[0]) / stats[1], d["z"], d["device"]])
+
+
+def evaluate(d, transform, stats, w, th):
+    flag = score(w, transform("apply", d, stats)) >= th
+    pos = d["y"] == 1
+    return flag, {"flag rate": flag.mean(), "recall": flag[pos].mean(),
+                  "precision": d["y"][flag].mean() if flag.any() else 0.0}
+
+
+train, valid = world(20000), world(5000)
+v1 = make_bundle("v1", train, valid, t_v1)
+v2 = make_bundle("v2", train, valid, t_v2)
+print("bundles (trained and thresholded on the same synthetic data):")
+for b in (v1, v2):
+    _, m = evaluate(valid, b["transform"], b["stats"], b["w"], b["threshold"])
+    print("  %s schema=%s threshold=%.3f  validation: flag %.3f recall %.3f precision %.3f"
+          % (b["version"], b["schema"], b["threshold"], m["flag rate"], m["recall"], m["precision"]))
+
+# Live traffic: after v2 ships, the device service starts failing for 40% of requests.
+live = world(20000, device_up=0.6)
+print()
+print("live traffic, device service down for 40% of requests:")
+combos = [
+    ("v2 bundle (serving)", v2["transform"], v2["stats"], v2["w"], v2["threshold"]),
+    ("roll back model only", v2["transform"], v2["stats"], v1["w"], v2["threshold"]),
+    ("model + transform, v2 threshold", v1["transform"], v1["stats"], v1["w"], v2["threshold"]),
+    ("atomic v1 bundle", v1["transform"], v1["stats"], v1["w"], v1["threshold"]),
+]
+for label, tr, st, w, th in combos:
+    _, m = evaluate(live, tr, st, w, th)
+    print("  %-32s flag %.3f  recall %.3f  precision %.3f" % (label, m["flag rate"], m["recall"], m["precision"]))
+print("  schema check for 'model only': model expects %s, transform gives %s -> %s"
+      % (v1["schema"], v2["schema"], "OK" if v1["schema"] == v2["schema"] else "REFUSE TO LOAD"))
+
+# Automated trigger: compare the flag rate in 5-minute buckets with v2's validation band.
+PER_MIN, BUCKET, DEPLOY_LAG, RESTORE = 200, 5, 2, 3  # requests/min, minutes, alert->action, rollout
+base_rate = CAPACITY
+band = 4 * np.sqrt(base_rate * (1 - base_rate) / (PER_MIN * BUCKET))
+minute, trigger = 0, None
+while trigger is None:
+    d = world(PER_MIN * BUCKET, device_up=1.0 if minute < 30 else 0.6)  # outage starts at minute 30
+    flag, _ = evaluate(d, v2["transform"], v2["stats"], v2["w"], v2["threshold"])
+    minute += BUCKET
+    if abs(flag.mean() - base_rate) > band:
+        trigger = minute
+bad_minutes = trigger - 30 + DEPLOY_LAG + RESTORE
+print()
+print("trigger: flag rate outside %.3f +/- %.3f in a %d-minute bucket" % (base_rate, band, BUCKET))
+print("  outage starts at minute 30, alarm at minute %d, v1 restored at minute %d (%d minutes on bad v2)"
+      % (trigger, trigger + DEPLOY_LAG + RESTORE, bad_minutes))
+
+# What the rollback does not undo: decisions already written, and cached answers.
+during = world(PER_MIN * bad_minutes, device_up=0.6)
+f2, _ = evaluate(during, v2["transform"], v2["stats"], v2["w"], v2["threshold"])
+f1, _ = evaluate(during, v1["transform"], v1["stats"], v1["w"], v1["threshold"])
+pos = during["y"] == 1
+print()
+print("decisions written by v2 during those %d minutes: %d rows" % (bad_minutes, len(f2)))
+print("  rows where v1 would have decided differently: %d" % int(np.sum(f1 != f2)))
+print("  fraud flagged by v1 but passed by v2: %d; flagged by v2 but passed by v1: %d; net missed: %d"
+      % (int(np.sum(pos & f1 & ~f2)), int(np.sum(pos & f2 & ~f1)), int(np.sum(pos & f1) - np.sum(pos & f2))))
+
+# Embeddings: an index written by v2 cannot be searched with the v1 encoder.
+dim, n_items, n_new = 16, 2000, 150  # the last 150 items arrived while v2 was serving
+items = rng.normal(0, 1, (n_items, dim))
+enc1 = np.eye(dim)
+enc2, _ = np.linalg.qr(rng.normal(0, 1, (dim, dim)))  # v2 maps items into a rotated space
+
+
+def recall_at_1(query_enc, index_vecs, ids):
+    queries = (items + rng.normal(0, 0.6, items.shape)) @ query_enc
+    nearest = ids[np.argmax(queries @ index_vecs.T - 0.5 * np.sum(index_vecs ** 2, 1), axis=1)]
+    return np.mean(nearest == np.arange(n_items))
+
+
+old_ids = np.arange(n_items - n_new)
+all_ids = np.arange(n_items)
+print()
+print("embedding search after rolling back the query encoder:")
+print("  v2 encoder, v2 index:                recall@1 %.3f" % recall_at_1(enc2, items @ enc2, all_ids))
+print("  v1 encoder, index still v2:          recall@1 %.3f" % recall_at_1(enc1, items @ enc2, all_ids))
+print("  v1 encoder, old v1 snapshot:         recall@1 %.3f  (%d new items missing)"
+      % (recall_at_1(enc1, items[old_ids] @ enc1, old_ids), n_new))
+print("  v1 encoder, snapshot + re-embedded:  recall@1 %.3f" % recall_at_1(enc1, items @ enc1, all_ids))
+
+# Rollback versus roll-forward: harm grows with time to mitigate.
+excess = np.mean(f1[pos]) - np.mean(f2[pos])  # recall lost while v2 serves
+fraud_per_min = PER_MIN * pos.mean()
+print()
+print("missed fraud per minute on bad v2: %.1f (recall gap %.3f x %.1f fraud cases/min)"
+      % (excess * fraud_per_min, excess, fraud_per_min))
+for label, fix in [("rollback (alias flip)", DEPLOY_LAG + RESTORE), ("roll forward (fix, retrain, validate)", 240)]:
+    total = trigger - 30 + fix
+    print("  %-38s %3d minutes of exposure -> about %.0f missed fraud cases"
+          % (label, total, excess * fraud_per_min * total))
+```
+
+The program prints:
+
+```text
+bundles (trained and thresholded on the same synthetic data):
+  v1 schema=('amount_std', 'z') threshold=0.397  validation: flag 0.100 recall 0.331 precision 0.598
+  v2 schema=('log_amount_std', 'z', 'device') threshold=0.574  validation: flag 0.100 recall 0.419 precision 0.756
+
+live traffic, device service down for 40% of requests:
+  v2 bundle (serving)              flag 0.057  recall 0.241  precision 0.749
+  roll back model only             flag 0.053  recall 0.218  precision 0.724
+  model + transform, v2 threshold  flag 0.047  recall 0.193  precision 0.733
+  atomic v1 bundle                 flag 0.099  recall 0.344  precision 0.613
+  schema check for 'model only': model expects ('amount_std', 'z'), transform gives ('log_amount_std', 'z', 'device') -> REFUSE TO LOAD
+
+trigger: flag rate outside 0.100 +/- 0.038 in a 5-minute bucket
+  outage starts at minute 30, alarm at minute 40, v1 restored at minute 45 (15 minutes on bad v2)
+
+decisions written by v2 during those 15 minutes: 3000 rows
+  rows where v1 would have decided differently: 258
+  fraud flagged by v1 but passed by v2: 97; flagged by v2 but passed by v1: 47; net missed: 50
+
+embedding search after rolling back the query encoder:
+  v2 encoder, v2 index:                recall@1 0.915
+  v1 encoder, index still v2:          recall@1 0.000
+  v1 encoder, old v1 snapshot:         recall@1 0.855  (150 new items missing)
+  v1 encoder, snapshot + re-embedded:  recall@1 0.906
+
+missed fraud per minute on bad v2: 3.3 (recall gap 0.098 x 34.1 fraud cases/min)
+  rollback (alias flip)                   15 minutes of exposure -> about 50 missed fraud cases
+  roll forward (fix, retrain, validate)  250 minutes of exposure -> about 833 missed fraud cases
+```
+
+**v2 is better until its dependency fails.** On validation data, v2 finds 0.419 of fraud cases at a 10% flag rate, against 0.331 for v1. During the outage, the "safe" default hides risky purchases, and v2's recall falls to 0.241. Here recall is the share of fraud cases flagged. v1 does not use the device score, so the atomic v1 bundle gives recall 0.344 at a 0.099 flag rate.
+
+**Here, partial rollbacks are worse than doing nothing.** Rolling back only the weights feeds v1 a log feature it was never trained on and judges it against v2's threshold. Recall drops to 0.218, below even the broken v2. Restoring the transform but not the threshold is worse still: the flag rate falls to 0.047 and recall to 0.193, because v2's threshold of 0.574 is far above v1's 0.397. A schema check catches the first mistake: v1 expects two columns, the v2 transform gives three, so the server refuses to load the pair.
+
+**The trigger fires within minutes.** The alarm comes in the second five-minute bucket after the outage starts. With the assumed five minutes to act and roll out, v2 serves badly for 15 minutes.
+
+**The rollback leaves work behind.** Of the 3000 decisions v2 wrote, 258 differ from what v1 would have decided. Errors run both ways, but on balance 50 fraud cases slipped through. Those rows must be found and re-checked.
+
+**An embedding rollback needs the old index.** With v2's encoder and index, recall@1, the share of searches whose top result is correct, is 0.915. Rolling back only the query encoder drops it to 0.000, because queries and index live in different spaces. Our v2 encoder is a random rotation, an extreme stand-in for an incompatible encoder; real mismatches may be milder but are still unsafe. Restoring the old v1 index gives 0.855, since 150 items added during v2 are missing. Re-embedding those items with v1 brings it to 0.906.
+
+**Rolling back limits the damage.** This is the harm formula at work. The same 3.3 extra misses per minute cost about 50 cases over 15 minutes of exposure, but about 833 over the 250 minutes of the assumed roll-forward. The ratio matters here, not the invented counts.
+
+<h2 id="limitations">Where rollback falls short</h2>
+
+This section lists the limits of rollback and of the simulation.
+
+**Rollback needs a good version to return to.** The old version may be unable to read data the new one wrote, or it may have its own known flaw. Going back is then impossible or unsafe, and a careful roll-forward is the only option.
+
+**Rollback stops new harm, not old harm.** Written decisions, cached answers, downstream consumers and future training data keep the bad version's outputs. [§2, §4][sculley] Cleaning them up is separate work: re-scoring rows, purging caches, telling consumers and excluding bad outputs from training.
+
+**Stateful parts may not roll back cleanly.** Configuration that refers to outside data is hard to roll back. [Safe configuration change application][config] Embedding indexes need an old snapshot or a backward-compatible encoder, and the latter costs some accuracy. [§4][shen]
+
+**Generic mitigations are blunt.** Rolling back everything recent can undo good changes and cause other disruption. [Case Study 2][ir] It also does not reveal the root cause, so a failure can return when the release resumes. [Case Study 1][ir]
+
+**Triggers trade speed for false alarms.** Our four-standard-deviation band is one choice among many. A tighter band rolls back sooner but also on noise; the published [canary and shadow deployment](/en/wiki/canary-shadow/) article discusses the statistics of such checks.
+
+**The sources describe one company's practice.** The 70% figure and the playbook improvement come from Google's own experience. [Change Management, Emergency Response][intro] Breck and colleagues' tests also come from Google systems. [Infra 7][breck] Other organisations may differ.
+
+**The simulation is a toy.** One outage, two bundles, invented times and an extreme embedding mismatch (a random rotation) only show the shape of the problem. The 240-minute roll-forward is an assumption, not a measurement.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the case for rollback, a hand calculation, a counterexample, an evidence judgment and a design task.
+
+1. Why is rolling back usually preferred to patching forward during an incident, and when is it not?
+   <strong>Answer:</strong> Rolling back returns to a known-good state in minutes, with high confidence. A patch is new code written under pressure and takes longer to build and check, as the SRE Workbook's configuration and canarying chapters note. Roll-forward is right when rollback is impossible or unsafe, for example when the old version cannot read data the new one wrote, or has a known security flaw.
+2. A bad model misses 0.10 of 30 fraud cases per minute compared with the good model. Detection takes 12 minutes. Rollback takes 4 minutes; a roll-forward fix takes 180 minutes. How many fraud cases are missed in each case?
+   <strong>Answer:</strong> The bad model misses $0.10\times30=3$ extra cases per minute. With rollback, exposure is $12+4=16$ minutes, so about 48 cases. With roll-forward, it is $12+180=192$ minutes, so about 576 cases.
+3. A team moves the registry alias back to v1 but leaves the feature store serving v2's log feature and the v2 threshold. What happens, and how would you prevent it?
+   <strong>Answer:</strong> v1 receives features it was not trained on and is judged against a threshold set for another model. In the toy, the flag rate falls to 0.053 and recall to 0.218, worse than the broken v2. Prevent it by versioning transform, weights, threshold and schema as one bundle, checking the schema at load time, and practising rollbacks as Breck's Infra 7 asks.
+4. After a rollback, all dashboards are green. Is the incident over?
+   <strong>Answer:</strong> No. Decisions written by the bad version remain; in the toy, 258 rows differ and 50 fraud cases were missed on balance. Caches may keep serving old answers until they expire. Undeclared consumers and future training data may have absorbed the bad outputs (Sculley et al.). Re-score affected rows, purge caches, notify consumers and keep bad-version outputs out of training.
+5. A search team ships a new embedding encoder and re-embeds the whole index in place. Plan a safe rollback.
+   <strong>Answer:</strong> Keep the old index snapshot and old encoder as part of the v1 bundle. Log items written while v2 serves, and re-embed them with v1 if you roll back. Alternatively, train the new encoder to be backward-compatible (Shen et al.), so old and new vectors can be compared. Never roll back the query encoder alone; in the toy that gave recall@1 of 0.000.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces where these practices come from and what to read next.
+
+Rollback as a routine practice comes from site reliability engineering. Google's SRE book (2016) lists safe, automated rollback among its change-management practices. [Change Management][intro] The SRE Workbook (2018) adds chapters on canarying, configuration and incident response that treat rollback as a generic mitigation to apply first. [Safe configuration change application][config] [Case Study 2][ir]
+
+Machine-learning work has added its own concerns. Sculley and colleagues' 2015 paper on hidden technical debt describes entanglement, undeclared consumers and feedback loops, which make ML changes hard to isolate. [§2–§4][sculley] Breck and colleagues' 2017 ML Test Score lists quick, safe model rollback as a production-readiness test. [Infra 7][breck] Shen and colleagues' 2020 work on backward-compatible embeddings addresses the cost of re-indexing after a model update. [Abstract][shen]
+
+Next steps: the [model registry](/en/wiki/model-registry/) stores the versions that rollbacks return to, and [deployment strategies](/en/wiki/deployment-strategies/) and [canary and shadow deployment](/en/wiki/canary-shadow/) catch bad versions early. [Model serving](/en/wiki/model-serving/) covers how versions are loaded and switched, and [feature stores](/en/wiki/feature-stores/) keep features consistent between training and serving. [Data versioning](/en/wiki/data-versioning/) and [training pipelines](/en/wiki/training-pipelines/) make old versions reproducible. [Model monitoring](/en/wiki/ml-monitoring/) covers the signals that should trigger a rollback. Later articles cover `ml-incident-response`, `concept-drift` and `ml-ci-cd`.
+
+[intro]: https://sre.google/sre-book/introduction/
+[config]: https://sre.google/workbook/configuration-design/
+[ir]: https://sre.google/workbook/incident-response/
+[canary]: https://sre.google/workbook/canarying-releases/
+[breck]: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf
+[sculley]: https://papers.nips.cc/paper_files/paper/2015/file/86df7dcfd896fcaf2674f757a2463eba-Paper.pdf
+[shen]: https://arxiv.org/pdf/2003.11942v3
