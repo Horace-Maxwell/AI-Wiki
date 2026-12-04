@@ -1,0 +1,281 @@
+---
+{"topic": "dynamic-batching", "locale": "en", "title": "Dynamic batching: grouping requests on the fly", "description": "Dynamic batching lets an inference server collect requests that arrive at different times into one batch, within a latency budget. Learn the maximum batch size and queue delay knobs in Triton, Clipper's adaptive AIMD batch size, and why text generation needs iteration-level batching, as in Orca and vLLM.", "kind": "engineering", "level": "intermediate", "sources": ["triton-server-docs-2-72-scoped-017", "crankshaw-clipper-2017-scoped-017", "yu-orca-2022-scoped-017", "context-pagedattention-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Waiting a little to share the trip</h2>
+
+Dynamic batching means an inference server groups requests that arrive at different times into one batch for the GPU. Larger batches use the hardware better, but every request in a batch waits for the whole batch. The trick is to batch as much as the latency budget allows, and no more.
+
+Think of a lift. It could carry one person per trip, or it could wait for a full car. One person per trip wastes trips. Waiting for a full car makes the first passenger wait a long time. A good lift leaves when it is full or when the first passenger has waited long enough.
+
+A GPU is like that lift. Each model call has a fixed cost, such as a remote call, copying inputs to GPU memory, or reading the weights from memory. Spreading that cost over many requests raises throughput. But a batch returns its results only when all of them are done. [§4.3][clipper] [§2][orca]
+
+**Throughput** is how many requests are finished per second. **Latency** is how long one request takes from arrival to answer. A **latency budget** is the longest latency the service is allowed. Batching trades some latency for more throughput. [§4.3][clipper]
+
+Requests to a server arrive one at a time, at random moments. Dynamic batching forms batches from them at run time, rather than expecting the client to send a ready-made batch. Triton Inference Server describes its dynamic batcher in exactly these terms. [Dynamic Batcher][triton]
+
+<h2 id="theory">How dynamic batchers decide</h2>
+
+This section covers the cost of a batch, the two main knobs, Clipper's adaptive rule, and the special case of text generation.
+
+### What a batch costs
+
+Suppose a batch of $b$ requests takes a fixed time $t_0$ plus $c$ for each request. Clipper's early measurements suggested this stable straight-line shape for several machine learning frameworks. [§4.3][clipper]
+
+$$s(b)=t_0+c\,b,\qquad X(b)=\frac{b}{t_0+c\,b}$$
+
+In words: the batch time $s$ grows slowly with $b$, so the throughput $X$ grows quickly at first and then levels off near $1/c$.
+
+If every batch must finish within a budget $\tau$, the largest allowed batch follows directly:
+
+$$b^{\ast}=\left\lfloor\frac{\tau-t_0}{c}\right\rfloor$$
+
+In words: after paying the fixed cost, the remaining budget buys this many requests. With $t_0=8$ ms, $c=0.25$ ms and $\tau=20$ ms, $b^{\ast}=48$. This closed form is ours; Clipper defines the target the same way, as the batch size with the most throughput whose batch latency stays within the objective. [§4.3.1][clipper]
+
+The right number varies widely. Under a 20 ms limit, the largest feasible batch differed 241-fold between a linear SVM, at about 30,000 queries per second, and a kernel SVM, at 200. [§4.3][clipper]
+
+### The two knobs: maximum batch size and queue delay
+
+Triton's tuning advice centres on two settings. The **maximum batch size**, set in the model configuration, caps how many requests go into one batch. The **maximum queue delay** caps how long a request may wait for others to join. [Recommended Configuration Process; Delayed Batching][triton]
+
+By default Triton uses no delay. When a model instance becomes free, it takes the waiting requests in arrival order, up to the maximum batch size, and sends them. [Recommended Configuration Process; Preferred Batch Sizes][triton] Even with no delay, batches grow under load: requests pile up while the GPU is busy, and the next batch takes them all.
+
+With a delay set, the rule changes only when a batch of the maximum (or a preferred) size cannot be formed. Triton then waits, as long as no request has waited longer than the delay. If new arrivals complete such a batch, it goes at once. If the delay runs out, the batch goes as it is. [Delayed Batching][triton]
+
+Triton recommends a simple tuning loop. Pick a maximum batch size and measure. If latency is within budget, raise the maximum batch size, or raise the delay step by step until the latency budget is exceeded. [Recommended Configuration Process][triton]
+
+Triton has more options. **Preferred batch sizes** tell the batcher to aim for particular sizes. Triton advises against them for most models, unless a size is clearly faster. [Preferred Batch Sizes][triton] Priority levels let urgent requests jump the queue. A queue policy can cap the queue length and reject or defer requests that wait too long. [Priority Levels; Queue Policy][triton]
+
+A model can only be batched this way if its first input dimension is the batch dimension. Otherwise its `max_batch_size` must be 0. [Maximum Batch Size][triton]
+
+### Adaptive batch size: Clipper's AIMD
+
+Choosing the maximum batch size by hand for every model is tedious. Clipper, a 2017 serving system from UC Berkeley, tunes it automatically. Each model has its own queue. Each batch takes as many queued requests as possible, up to the current maximum. [§4.3][clipper]
+
+The rule is called **AIMD**, for additive increase, multiplicative decrease. After each batch, the system compares the batch time $s_k$ with the budget $\tau$:
+
+$$b_{k+1}=\begin{cases}b_k+\Delta, & s_k\le\tau\\ \lfloor 0.9\,b_k\rfloor, & s_k>\tau\end{cases}$$
+
+In words: if the batch was fast enough, allow $\Delta$ more requests next time; if it was too slow, cut the maximum by 10%. Clipper uses a small 10% cut because the best batch size barely moves. [§4.3.1][clipper]
+
+Clipper also tried fitting the 99th-percentile latency as a function of batch size. Both methods performed about the same. They raised throughput up to 26-fold over no batching for a scikit-learn linear SVM under a 20 ms objective. Clipper chose AIMD as the default because it is simpler and keeps adapting, for example during a garbage-collection pause. [§4.3.1][clipper]
+
+Clipper also studied **delayed batching**: waiting briefly for more requests. Like Nagle's algorithm for network packets, its value depends on how large the fixed cost per batch is compared with the cost per item. A 2 ms delay gave one scikit-learn model 3.3 times the throughput. It gave a Spark model nothing. [§4.3.2][clipper]
+
+Fixed batch sizes are worse. Some frameworks build the batch size into the model, so smaller batches must be padded with dummy inputs. That wastes work without lowering latency. [§4.3][clipper] Clipper describes TensorFlow Serving's batching at the time as static sizes plus a timeout. [§6][clipper]
+
+### Text generation breaks request-level batching
+
+A language model writes its answer one token at a time. Each token needs one full pass through the model, called an **iteration**. Requests need different numbers of iterations; for example, one might need 5 and another 500. [§1][orca]
+
+Classic batching works at the level of whole requests. The server sends a batch and gets results back only when every request in it is done. Yu and colleagues showed two problems with this for text generation. A request that finishes early cannot return; it waits for the longest one. A request that arrives mid-batch must wait for the whole batch to end. The GPU also keeps computing for finished requests. [§3][orca]
+
+Their system, Orca (2022), uses **iteration-level scheduling**. The scheduler picks a set of requests, runs one iteration, and collects the new tokens. Then it picks again. Finished requests leave at once, and a new request can be picked as soon as the current iteration ends. [§3][orca] This idea is also called continuous or in-flight batching; it is the subject of the later article `continuous-batching`.
+
+There is a catch. Requests at different stages have tensors of different shapes, so they cannot simply be stacked. Orca's **selective batching** flattens all tokens into one long matrix for the layers that treat each token separately. It splits by request only for attention. [§3][orca] Skipping batching for attention costs little, because attention has no weights whose reading could be shared. [§1][orca]
+
+Orca still keeps a maximum batch size, because throughput gains shrink as batches grow while latency rises. It also reserves memory for each request's longest possible output, so it never runs out mid-request. [§4.2][orca]
+
+### Memory becomes the limit
+
+The generation phase is memory-bound: each step uses matrix–vector products that leave most of the GPU's arithmetic units idle. Steps must run one after another, and this phase takes most of a request's time. [§2.2][paged] Batching helps because all requests in a batch share one read of the weights. [§2.3][paged] The [memory bandwidth](/en/wiki/memory-bandwidth/) article explains why.
+
+But each running request also needs its [KV cache](/en/wiki/kv-cache/), the stored keys and values of earlier tokens. Even with iteration-level batching, KV-cache memory limits how many requests fit in a batch. For a 13-billion-parameter OPT model this is 800 KB per token. [§3][paged] Earlier systems reserved each request's maximum length in advance. Only 20.4% to 38.2% of their KV-cache memory held real token states. [§1][paged]
+
+vLLM stores the KV cache in small blocks allocated on demand, so more requests fit. It schedules requests first come, first served. When memory runs out, it pauses (preempts) the most recently arrived requests first. A paused request's cache is moved to CPU memory or recomputed later. [§4.5][paged] The [GPU memory](/en/wiki/gpu-memory/) article covers the arithmetic.
+
+<h2 id="implementation">Simulating batching policies</h2>
+
+The program below simulates a GPU serving requests that arrive at random (Poisson arrivals). Part 1 compares five batching policies for an ordinary model. Part 2 compares request-level and iteration-level batching for text generation. All constants are invented, and the results describe this toy, not any real system. The AIMD policy uses Clipper's 10% cut, but its starting cap (8), step (1) and hard limit (512) are our own choices; Clipper does not give them.
+
+```python
+import numpy as np
+
+# Synthetic discrete-event simulations of request batching on one GPU.
+# Service-time models, rates and limits are invented for illustration.
+
+
+def batch_time_ms(b, rng):
+    return (8.0 + 0.25 * b) * rng.lognormal(0.0, 0.05)
+
+
+def simulate(rate, policy, n=20_000, seed=1):
+    rng = np.random.default_rng(seed)
+    arrivals = np.cumsum(rng.exponential(1000.0 / rate, n))
+    done = np.empty(n)
+    head, t = 0, 0.0
+    cap = policy.get("max_bs", 1)
+    caps, sizes, busy = [], [], 0.0
+    while head < n:
+        t = max(t, arrivals[head])
+        if policy["kind"] == "fixed":
+            last = min(head + cap, n) - 1
+            t = max(t, arrivals[last])
+        elif policy["kind"] == "delay":
+            deadline = arrivals[head] + policy["max_delay_ms"]
+            full_at = arrivals[min(head + cap, n) - 1]
+            if np.searchsorted(arrivals, t, side="right") - head < cap:
+                t = max(t, min(deadline, full_at))
+        ready = np.searchsorted(arrivals, t, side="right")
+        b = int(min(ready - head, cap))
+        s = batch_time_ms(b, rng)
+        t += s
+        busy += s
+        done[head:head + b] = t
+        head += b
+        sizes.append(b)
+        if policy["kind"] == "aimd":
+            caps.append(cap)
+            if s > policy["slo_ms"]:
+                cap = max(1, int(cap * 0.9))
+            else:
+                cap = min(cap + policy["step"], policy["hard_max"])
+    lat = done - arrivals
+    span = done[-1] - arrivals[0]
+    thr = n / span * 1000.0
+    extra = ""
+    if caps:
+        extra = f"  cap {np.mean(caps[len(caps) // 2:]):5.1f}"
+    return (f"{thr:7.0f} req/s  p50 {np.percentile(lat, 50):8.1f} ms  "
+            f"p99 {np.percentile(lat, 99):8.1f} ms  "
+            f"batch {np.mean(sizes):4.1f}  busy {busy / span:4.0%}{extra}")
+
+
+print("1. One model, batch time = 8 ms + 0.25 ms per request")
+print(f"   capacity at batch 1: {1000 / 8.25:.0f} req/s, "
+      f"at batch 48: {48 / (8 + 0.25 * 48) * 1000:.0f} req/s")
+policies = [
+    ("no batching", {"kind": "delay", "max_bs": 1, "max_delay_ms": 0.0}),
+    ("wait for 32", {"kind": "fixed", "max_bs": 32}),
+    ("max 32, no delay", {"kind": "delay", "max_bs": 32, "max_delay_ms": 0.0}),
+    ("max 32, delay 5 ms", {"kind": "delay", "max_bs": 32, "max_delay_ms": 5.0}),
+    ("AIMD, SLO 20 ms", {"kind": "aimd", "max_bs": 8, "step": 1,
+                         "slo_ms": 20.0, "hard_max": 512}),
+]
+for rate in [100, 1000, 2000, 3000]:
+    print(f"   arrival rate {rate} req/s")
+    for name, pol in policies:
+        if name == "no batching" and rate > 100:
+            print(f"     {name:18s}  overloaded (rate above capacity)")
+            continue
+        print(f"     {name:18s} {simulate(rate, pol)}")
+largest = max(b for b in range(1, 200) if 8.0 + 0.25 * b <= 20.0)
+print(f"   largest batch whose noise-free time meets 20 ms: {largest}")
+
+
+def generate(rate, mode, max_bs=32, n=3_000, seed=2):
+    rng = np.random.default_rng(seed)
+    arrivals = np.cumsum(rng.exponential(1000.0 / rate, n))
+    out_len = rng.integers(1, 129, n)
+    done = np.empty(n)
+    t, head, steps, useful = 0.0, 0, 0, 0
+    running = []
+    while head < n or running:
+        if not running:
+            t = max(t, arrivals[head])
+        if mode == "request":
+            ready = int(np.searchsorted(arrivals, t, side="right"))
+            batch = list(range(head, min(ready, head + max_bs)))
+            head += len(batch)
+            iters = int(out_len[batch].max())
+            t += iters * (6.0 + 0.1 * len(batch))
+            done[batch] = t
+            steps += iters * len(batch)
+            useful += int(out_len[batch].sum())
+            continue
+        while head < n and arrivals[head] <= t and len(running) < max_bs:
+            running.append([head, int(out_len[head])])
+            head += 1
+        t += 6.0 + 0.1 * len(running)
+        steps += len(running)
+        useful += len(running)
+        for r in running:
+            r[1] -= 1
+            if r[1] == 0:
+                done[r[0]] = t
+        running = [r for r in running if r[1] > 0]
+    lat = done - arrivals
+    thr = n / (done.max() - arrivals[0]) * 1000.0
+    per_tok = np.median(lat / out_len)
+    return (f"{thr:5.1f} req/s  p50 {np.percentile(lat, 50) / 1000:6.2f} s  "
+            f"p99 {np.percentile(lat, 99) / 1000:6.2f} s  "
+            f"median {per_tok:5.1f} ms/token  "
+            f"wasted slots {1 - useful / steps:4.0%}")
+
+
+print("2. Text generation, step time = 6 ms + 0.1 ms per running request")
+print("   output length uniform on 1..128 tokens, max batch 32")
+for rate in [10, 20, 40]:
+    print(f"   arrival rate {rate} req/s")
+    for mode, name in [("request", "request-level"),
+                       ("iteration", "iteration-level")]:
+        print(f"     {name:16s} {generate(rate, mode)}")
+```
+
+The output reports throughput, the median (p50) and 99th-percentile (p99) latency, the mean batch size, and the share of time the GPU was busy. For AIMD it also shows the mean cap over the second half of the run. Percentiles are explained in [model serving](/en/wiki/model-serving/).
+
+<strong>Light load, 100 requests per second.</strong> Even here batching helps the tail: a greedy batcher with maximum 32 and no delay cuts p99 from 108.7 to 17.1 ms, with a mean batch of only 1.3. Waiting for a full batch of 32 is the worst choice. A 5 ms delay makes latency slightly worse and only lowers the GPU's busy share.
+
+<strong>Medium load, 1000 requests per second.</strong> No batching cannot keep up, since its capacity is 121 requests per second. The greedy batcher forms batches of 10.7 on average. The delay makes almost no difference, because by the time the GPU is free the oldest request has usually waited longer than 5 ms.
+
+<strong>Near the cap, 2000 requests per second.</strong> A cap of 32 allows at most 2000 requests per second in this model, so the queue grows. AIMD lets the cap grow, which cuts p50 from 54.2 to 24.9 ms. At 3000 requests per second every policy is overloaded, and only throughput is meaningful: about 1995 requests per second for the fixed caps and 2265 for AIMD. Its cap settles near 43, below the noise-free optimum of 48, because random noise sometimes pushes a batch over budget and triggers a cut.
+
+At 100 and 1000 requests per second the printed AIMD cap is 512.0, the hard limit. No batch ever exceeds 20 ms there, so the cap only grows. That is harmless: batches are limited by the queue, not by the cap.
+
+<strong>This simulation does not show Clipper's delay gain.</strong> Here a greedy batcher already forms larger batches as load rises, so a delay mostly adds waiting. Clipper's 3.3-fold gain came from a real model with a high fixed cost per batch. [§4.3.2][clipper]
+
+<strong>Text generation.</strong> Output lengths are uniform from 1 to 128 tokens and the maximum batch is 32. Request-level batching wastes 43% to 48% of batch slots on finished requests, and at 10 and 20 requests per second its p50 is about three times higher. At 40 requests per second it saturates at 27.7 requests per second, while iteration-level batching keeps up.
+
+The wasted share follows a simple formula for one batch of $B$ requests with output lengths $L_i$:
+
+$$w=1-\frac{\sum_{i=1}^{B}L_i}{B\cdot\max_i L_i}$$
+
+In words: the batch runs for as many steps as its longest request, and every slot after a request has finished is wasted. For 32 lengths drawn from 1 to 128, the mean is about 64 and the maximum is usually above 120. So nearly half the slots are wasted, as at 40 requests per second (48%).
+
+<h2 id="limitations">Limits and pitfalls</h2>
+
+This section lists the conditions behind the published numbers and what the simulation leaves out.
+
+<strong>Published speedups have conditions.</strong> Clipper's 26-fold and 3.3-fold gains are for particular scikit-learn models on its test machines. [§4.3][clipper] Orca reported 36.9 times the throughput of FasterTransformer on GPT-3 175B: 6.81 against 0.185 requests per second at the same median normalized latency of 190 ms per generated token. That used a synthetic trace with prompt lengths of 32 to 512 tokens, output lengths of 1 to 128, and no early stopping. [§6.2][orca]
+
+<strong>Bigger is not always better.</strong> In Orca's tests, a larger maximum batch raised throughput without hurting latency. The authors warn that this is not guaranteed for other hardware, models or workloads. [§6.2][orca]
+
+<strong>Comparisons depend on baselines.</strong> vLLM reported 2 to 4 times the throughput of earlier systems at similar latency. Orca was not public, so vLLM compared against its own re-implementation of it. [§1, §6.1][paged]
+
+<strong>Overload is a cliff.</strong> Batching raises capacity, but it does not remove it. In vLLM's tests latency rose slowly with load and then exploded once arrivals exceeded capacity, because the queue grows without limit. [§6.2][paged] The same happens at 3000 requests per second in the simulation. The queueing theory behind this is in [model serving](/en/wiki/model-serving/).
+
+<strong>Stateful models need other tools.</strong> Triton's dynamic batcher is for stateless models. Stateful models use its sequence batcher. Its support for iteration-level batching is marked provisional in version 2.72.0. [Sequence Batcher; Iterative Sequences][triton]
+
+<strong>The simulation is a toy.</strong> It has one GPU, invented costs and one random seed. Part 2 has no memory limit and prices the prompt pass like any other step. Real prompt processing is heavier and runs in parallel. [§2.2][paged]
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover why batches form without a delay, a hand calculation, a counterexample about delays, a design choice and an evidence check.
+
+1. Why does a dynamic batcher with zero queue delay still form batches larger than one?
+   <strong>Answer:</strong> While the GPU runs one batch, new requests queue up. When it becomes free, it takes all of them, up to the maximum. The batch size follows the load by itself.
+2. With $t_0=8$ ms, $c=0.25$ ms and $\tau=20$ ms, find $b^{\ast}$, the throughput at $b^{\ast}$ and at $b=1$. Then follow AIMD with $\Delta=1$ from a cap of 40, ignoring noise.
+   <strong>Answer:</strong> $b^{\ast}=\lfloor12/0.25\rfloor=48$. $X(48)=48/20$ ms $=2400$ requests per second, and $X(1)=1/8.25$ ms $\approx121$. Assuming every batch is full, AIMD climbs to 49, whose batch time is 20.25 ms, over budget. It drops to $\lfloor0.9\cdot49\rfloor=44$ and climbs again.
+3. At 100 requests per second, does a 5 ms queue delay help?
+   <strong>Answer:</strong> Not for latency. In the simulation it raises p50 from 10.5 to 13.3 ms and leaves p99 at 17.1 ms. It only reduces GPU busy time, from 66% to 54%. A delay pays when the fixed cost per batch is large and the GPU is the bottleneck or shared.
+4. You serve a chat model whose answers run from 1 to 2,000 tokens. Request-level or iteration-level batching? What then limits the batch?
+   <strong>Answer:</strong> Iteration-level. With request-level batching, short answers wait for the longest one and new requests wait for the whole batch. The batch is then limited by KV-cache memory and the maximum batch size, which is what vLLM's block-based memory targets.
+5. A vendor promises "36.9 times the throughput". What do you check before expecting that?
+   <strong>Answer:</strong> Orca's 36.9 was measured at equal median normalized latency on GPT-3 175B, with a synthetic trace and no early stopping, against FasterTransformer with a simple request-level scheduler. Different hardware, length distributions or baselines give different ratios.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces how batching moved from fixed batches to per-iteration scheduling, and where to read next.
+
+Clipper, published at NSDI 2017, made the batch size adaptive with AIMD and studied delayed batching. [§4.3][clipper] It described TensorFlow Serving's batching at the time as static sizes with a timeout. [§6][clipper] Triton exposes the maximum batch size and queue delay as per-model settings. [Dynamic Batcher][triton]
+
+For recurrent networks, BatchMaker batched at the level of individual cells, so requests could join and leave a running batch. Orca's authors note that this does not carry over to Transformers, where each token position needs its own keys and values. [§7][orca] Orca, at OSDI 2022, brought iteration-level scheduling and selective batching to Transformer text generation. [Abstract][orca]
+
+vLLM, at SOSP 2023, kept iteration-level scheduling and attacked the next limit, KV-cache memory, with paged blocks. [§1, §2.3][paged] In version 2.72.0, Triton's documentation uses continuous, iteration-level and in-flight batching as names for strategies that form a new batch at every step of a language model. [Iterative Sequences][triton]
+
+Next steps: [KV cache](/en/wiki/kv-cache/), [GPU memory](/en/wiki/gpu-memory/) and [memory bandwidth](/en/wiki/memory-bandwidth/) explain the memory side. [Speculative decoding](/en/wiki/speculative-decoding/) is another way to speed up memory-bound generation. [Model serving](/en/wiki/model-serving/) covers serving architecture. The later articles `batch-inference` and `continuous-batching` cover offline jobs and continuous batching in depth.
+
+[triton]: https://github.com/triton-inference-server/server/tree/v2.72.0/docs/user_guide
+[clipper]: https://arxiv.org/pdf/1612.03079v2
+[orca]: https://www.usenix.org/system/files/osdi22-yu.pdf
+[paged]: https://arxiv.org/pdf/2309.06180v1

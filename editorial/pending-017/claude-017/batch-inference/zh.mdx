@@ -1,0 +1,319 @@
+---
+{"topic": "batch-inference", "locale": "zh", "title": "批量推理：一次给整个数据集打分", "description": "批量推理（batch inference）用训练好的模型处理一个已知的大数据集，并把预测写入存储。本文介绍作业如何把输入分片、如何根据显存选批大小、副本数和启动时间如何决定完成时间与成本、如何让作业幂等且可续跑，以及什么时候该预计算预测、什么时候该在线服务。", "kind": "engineering", "level": "intermediate", "sources": ["vertex-ai-batch-inference-doc-scoped-017", "sagemaker-batch-transform-doc-scoped-017", "sagemaker-createtransformjob-api-scoped-017", "dean-ghemawat-mapreduce-2004-scoped-017", "crankshaw-clipper-2017-scoped-017", "context-pagedattention-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">一次给所有数据打分</h2>
+
+批量推理（batch inference）是指用训练好的模型一次处理整个数据集，并把预测结果保存下来。没有人在等某一个答案，所以作业可以围绕吞吐量和成本来安排。难点在于如何拆分工作、如何选批大小，以及崩溃后如何重跑而不产生重复。
+
+设想一家银行每晚给每位客户算一次流失风险。表里有一千万行。它不需要在50毫秒内得到答案。它需要在早上之前拿到全部一千万个答案，而且越便宜越好。
+
+这和在线推理不同。在线推理由服务器在每个请求到达时作答。API 后面的模型服务器必须对每个用户都快。这种设计见[模型服务](/zh/wiki/model-serving/)一文。批量作业则从存储读入数据，再把输出写回存储。[引言][vertex]
+
+云平台把它做成了产品。Google 的 Vertex AI 叫它批量推理。Amazon SageMaker 叫它批量转换（batch transform）。SageMaker 建议在数据集很大、又不需要常驻端点时使用它。常驻端点是一直运行、随时回答请求的服务器。[Batch transform][smbt]
+
+因为全部输入事先已知，工作可以提前规划。作业把数据切成若干块，启动一定数量的机器，再把各自的份额分给每台机器。[限制与要求][vertex]
+
+本文其余部分讲如何确定这个计划的规模，以及如何让它可以安全地重跑。
+
+<h2 id="theory">批量作业如何规划</h2>
+
+本节讨论五个决定。输入怎么拆？批多大、副本多少？作业如何在故障中幸存？到底要不要预计算？
+
+下面的平台细节，是各服务文档在存档副本中的说法。Vertex AI 页面取自2025年10月7日的快照。SageMaker 页面取自2026年7月8日和7月11日的快照。服务会变，依赖某个细节之前请查看当前页面。
+
+### 把输入拆成分片
+
+**分片**（shard）是由一个工作进程处理的一块输入。Vertex AI 用 MapReduce 把输入分到各个副本。JSON Lines 文件、文件列表和 BigQuery 表会被自动拆分。CSV 文件不会被拆分，因为 CSV 的行没有类型信息，还可能含有换行符。TFRecord 输入必须手动拆成文件，文件数至少等于副本数。[数据分区][vertex]
+
+SageMaker 把整个输入文件分配给机器。如果你给它一个大文件和四台机器，就只有一台机器在干活，另外三台闲着。[用批量转换处理大数据集][smbt]所以输入文件的数量和大小很重要。
+
+MapReduce 是2004年让这种模式流行起来的系统，它通常把输入切成16到64 MB 的块。一个主进程把这些块分给空闲的工作进程。[第3.1节][mapreduce] Dean 和 Ghemawat 建议让块数远多于工作进程数。这样既能均衡负载，又能把故障进程的任务分摊给其他进程。[第3.5节][mapreduce]
+
+### 选择批大小
+
+在每个工作进程内部，数据行按**批**（batch）送进模型：一批是一次调用处理的一组行。批处理提高吞吐量有两个原因。一是把固定开销（例如一次远程调用，或把输入复制到 GPU 显存）分摊到许多行上。二是让硬件并行处理许多行。[第4.3节][clipper]
+
+一个简单的模型就能说明这一点。假设处理一批 $b$ 行需要固定时间 $t_0$，再加上每行 $c$。Clipper 早期的测量表明，在几种机器学习框架上，批大小和延迟之间有稳定的这种直线关系。[第4.3节][clipper]于是吞吐量为：
+
+$$X(b)=\frac{b}{t_0+c\,b}$$
+
+用一句话说：固定开销由 $b$ 行分担，所以吞吐量随 $b$ 上升，但永远不会超过每秒 $1/c$ 行。
+
+这个上限意味着收益递减。在下面的例子里，批大小从1增加到8，吞吐量约提高到五倍。从256增加到500，只多了2%。
+
+显存决定了上限。模型权重占用固定的设备显存，批中的每一行还要额外的显存来存放中间结果：
+
+$$b_{\max}=\left\lfloor\frac{M-M_w}{m}\right\rfloor$$
+
+用一句话说：从总显存中减去权重占用的部分，再除以每行需要的显存。这是一种简化；实际每行占用的显存并不完全恒定。[GPU 显存](/zh/wiki/gpu-memory/)一文解释了设备显存里装的是什么。
+
+对大语言模型来说，每个请求的显存主要是 [KV 缓存](/zh/wiki/kv-cache/)。一个130亿参数的模型放在40 GB 的 GPU 上时，权重约占65%的显存，KV 缓存接近30%。这块缓存怎么管理，决定了最大的批能有多大。[第1节][paged]
+
+不同模型的最佳批大小差别很大。在 Clipper 的测试中，同样的20毫秒限制下，线性 SVM 和核 SVM 能用的最大批相差241倍。[第4.3节][clipper]它必须实测，不能靠猜。
+
+平台把这些做成了设置项。在 SageMaker 中，可以选 `MultiRecord` 批策略。它会在 `MaxPayloadInMB` 的限制内装入尽可能多的记录。这个限制默认是6 MB，不能超过100 MB。[BatchStrategy、MaxPayloadInMB][smapi]
+
+### 启动多少副本
+
+**副本**（replica）是运行在独立机器上的一份模型。副本越多，完成越快。Vertex AI 说，增加副本比换更大的机器更能线性、可预测地提高吞吐量。[选择机器类型和副本数][vertex]
+
+Vertex AI 给出了估算副本数的经验公式：
+
+$$R=\left\lceil\frac{N_b}{T\cdot 60/T_b}\right\rceil$$
+
+用一句话说：一个副本每分钟能处理 $60/T_b$ 批。用总批数 $N_b$ 除以一个副本在 $T$ 分钟内能完成的批数，再向上取整。页面自己的例子是：100万行、每批100行，共10,000批；每批1秒、目标10分钟，需要17个副本。页面称这些数字只是大致的起点。[选择机器类型和副本数][vertex]
+
+启动时间会改变成本。Vertex AI 对每个副本，除了工作时间，还按大约5分钟的启动时间计费。所以它建议把作业规模定成至少运行10分钟。GPU 机器启动约需10分钟，所以它建议至少20分钟。[选择机器类型和副本数；GPU 和 TPU 机器][vertex]一个简单的成本模型是：
+
+$$C=R\,(t_{\text{run}}+t_{\text{start}})\,p$$
+
+用一句话说：每个副本按工作时间加启动时间计费，单价为每小时 $p$。很多副本快速完成，就要付很多次启动费。
+
+Vertex AI 的批量作业不会自动扩缩容。作业开始时输入就固定了，所以系统把它分给起始副本，并忽略最大副本数。[限制与要求][vertex]相比之下，在线端点必须跟随无法预测的流量。
+
+### 在故障中幸存
+
+大型作业运行在许多机器上，而机器会出故障。最省事的恢复办法是只重跑丢失的那部分工作。但只有在重跑不会产生重复、也不会把结果弄乱时，这样做才安全。
+
+如果一个作业的某部分运行两次和运行一次的结果相同，就说它是**幂等**的（idempotent）。MapReduce 靠两条规则做到这一点。第一，每个任务都写入自己的私有临时文件。第二，任务完成时，把文件原子地重命名为最终文件名。即使一个任务运行了两次，最终文件也只包含其中一次完整运行的输出。[第3.3节][mapreduce]
+
+第二个要素是**确定性**（deterministic）的模型：同样的输入必须给出同样的输出。函数是确定性的，MapReduce 的输出就与在一台机器上无故障运行的结果相同。如果函数带随机性，输出的不同部分可能来自不同的运行。[第3.3节][mapreduce]对模型推理来说，这意味着固定模型版本，并固定所有随机种子。
+
+**可续跑**（resumable）的作业还要多做一步。重启时，它检查哪些分片已经有了最终输出文件，并跳过它们。只重新计算缺失的分片。
+
+还剩两个小问题。**掉队者**（straggler）是比其他机器慢得多的机器。MapReduce 会为最后几个还在运行的任务启动备份副本，只多花几个百分点的资源。没有备份任务时，一次大规模排序要多花44%的时间。[第3.6节][mapreduce]**坏记录**（bad record）是每次都会让代码崩溃的输入行。某条记录引起不止一次故障后，MapReduce 可以跳过它。[第4.6节][mapreduce]
+
+各平台规定了各自的输出规则。SageMaker 为每个输入文件写一个输出文件，前提是该文件中的每条记录都成功，而且预测按输入顺序排列。[Batch transform][smbt] Vertex AI 写出一组 JSON Lines 文件，文件个数事先不固定。每行把输入实例和它的预测放在一起。[批量推理结果示例][vertex]
+
+### 预计算，还是在线服务？
+
+批量推理常常意味着**预计算**（precompute）：提前给每个用户或物品打分，把答案存起来供以后查询。在线推理只在有人请求时才计算预测。
+
+预计算要划算，需要同时满足三个条件。输入集合事先已知。其中大部分真的会被用到。几个小时前的预测仍然够用。只要有一条不满足，在线推理通常就是更好的选择。银行卡欺诈就是一个例子：交易发生之前它根本不存在，而答案又必须立刻给出。这三个条件是我们自己的推理，并非来源中的规则。
+
+成本也指向同一个方向。批量作业用大批运行，然后关机。在线端点全天运行，并用较小的批来保持低延迟。下面的示例用虚构的价格比较了两者。活跃用户少时，在线更便宜；活跃用户多时，批量更便宜。这个比较是我们自己的玩具分析，并非来源中的建议。
+
+<h2 id="implementation">一个合成的批量作业</h2>
+
+下面的程序从头到尾运行一个小型批量作业。一个固定的逻辑回归模型给20个合成分片打分，每个分片5,000行。所有耗时、显存大小和价格都是虚构的。它输出四部分：不同批大小下的吞吐量和成本、满足截止时间的副本方案、崩溃后续跑的测试，以及预计算与在线服务的比较。
+
+```python
+import hashlib
+import math
+import os
+import tempfile
+
+import numpy as np
+
+# Synthetic batch-inference job. All sizes, timings and prices are invented.
+N_SHARDS = 20
+ROWS_PER_SHARD = 5_000
+N_FEATURES = 16
+W = np.random.default_rng(0).normal(size=N_FEATURES)
+
+
+def load_shard(k):
+    rng = np.random.default_rng(1000 + k)
+    ids = np.arange(k * ROWS_PER_SHARD, (k + 1) * ROWS_PER_SHARD)
+    return ids, rng.normal(size=(ROWS_PER_SHARD, N_FEATURES))
+
+
+def predict(x, batch_size=500):
+    out = []
+    for i in range(0, len(x), batch_size):
+        out.append(1.0 / (1.0 + np.exp(-x[i:i + batch_size] @ W)))
+    return np.concatenate(out)
+
+
+def shard_text(k):
+    ids, x = load_shard(k)
+    return "".join(f"{i},{p:.6f}\n" for i, p in zip(ids, predict(x)))
+
+
+def half_shard(k):
+    lines = shard_text(k).splitlines(keepends=True)
+    return "".join(lines[:len(lines) // 2])
+
+
+# 1. Batch size against a memory cap and a per-batch cost model
+print("1. Batch size, memory cap and throughput")
+T_FIXED_MS, T_ITEM_MS = 20.0, 2.0           # time per batch = fixed + per item
+MEM_GB, WEIGHTS_GB, ITEM_GB = 16.0, 6.0, 0.02
+PRICE_PER_HOUR = 2.00
+b_max = int((MEM_GB - WEIGHTS_GB) / ITEM_GB)
+print(f"   largest batch that fits in memory: {b_max}")
+for b in [1, 8, 64, 256, 500, 1024]:
+    mem = WEIGHTS_GB + b * ITEM_GB
+    if b > b_max:
+        print(f"   b={b:5d}  memory {mem:6.2f} GB  -> out of memory")
+        continue
+    t = T_FIXED_MS + T_ITEM_MS * b
+    thr = b / t * 1000.0
+    cost = PRICE_PER_HOUR / 3600.0 / thr * 1e6
+    print(f"   b={b:5d}  memory {mem:6.2f} GB  {thr:8.0f} pred/s  "
+          f"${cost:6.3f} per million")
+print(f"   ceiling as b grows: {1000.0 / T_ITEM_MS:.0f} pred/s")
+
+# 2. Replica count for a deadline, with start-up time billed
+print("2. Replicas, wall time and cost for 10 million predictions")
+B = b_max
+tb_s = (T_FIXED_MS + T_ITEM_MS * B) / 1000.0
+STARTUP_MIN = 5.0
+
+
+def plan(n_pred, target_min):
+    n_batches = math.ceil(n_pred / B)
+    reps = math.ceil(n_batches / (target_min * 60.0 / tb_s))
+    run_min = n_batches / reps * tb_s / 60.0
+    cost = reps * (run_min + STARTUP_MIN) / 60.0 * PRICE_PER_HOUR
+    return reps, run_min, cost
+
+
+print(f"   one batch of {B} takes {tb_s:.2f} s")
+for target_min in [10, 30, 120]:
+    reps, run_min, cost = plan(10_000_000, target_min)
+    print(f"   target {target_min:4d} min -> {reps:3d} replicas, "
+          f"run {run_min:6.1f} min, cost ${cost:6.2f}, "
+          f"start-up share {STARTUP_MIN / (run_min + STARTUP_MIN):.0%}")
+
+# 3. Crash and resume: naive append versus idempotent per-shard commits
+print("3. Crash halfway through shard 7, then rerun")
+reference = "".join(shard_text(k) for k in range(N_SHARDS))
+ref_hash = hashlib.sha256(reference.encode()).hexdigest()[:12]
+CRASH_AT = 7
+
+
+def count_rows(text):
+    ids = [line.split(",")[0] for line in text.splitlines()]
+    return len(ids), len(set(ids))
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    naive_path = os.path.join(tmp, "naive.csv")
+    for attempt in range(2):
+        with open(naive_path, "a") as f:
+            for k in range(N_SHARDS):
+                if attempt == 0 and k == CRASH_AT:
+                    f.write(half_shard(k))
+                    break
+                f.write(shard_text(k))
+    with open(naive_path) as f:
+        naive = f.read()
+    rows, unique = count_rows(naive)
+    print(f"   naive append: {rows} rows, {unique} unique ids, "
+          f"{rows - unique} duplicates")
+
+    out_dir = os.path.join(tmp, "out")
+    os.makedirs(out_dir)
+    computed = []
+    for attempt in range(2):
+        for k in range(N_SHARDS):
+            final = os.path.join(out_dir, f"part-{k:05d}.csv")
+            if os.path.exists(final):
+                continue
+            tmp_file = final + ".tmp"
+            with open(tmp_file, "w") as f:
+                if attempt == 0 and k == CRASH_AT:
+                    f.write(half_shard(k))
+                    break
+                f.write(shard_text(k))
+            os.replace(tmp_file, final)
+            computed.append((attempt, k))
+        else:
+            continue
+        print(f"   attempt 1 crashed with {len(computed)} shards committed")
+    redone = [k for a, k in computed if a == 1]
+    print(f"   attempt 2 computed shards {redone[0]}..{redone[-1]} "
+          f"({len(redone)} shards)")
+    parts = sorted(p for p in os.listdir(out_dir) if p.endswith(".csv"))
+    resumed = ""
+    for p in parts:
+        with open(os.path.join(out_dir, p)) as f:
+            resumed += f.read()
+    rows, unique = count_rows(resumed)
+    res_hash = hashlib.sha256(resumed.encode()).hexdigest()[:12]
+    print(f"   idempotent shards: {rows} rows, {unique} unique ids, "
+          f"{rows - unique} duplicates")
+    print(f"   hash clean run {ref_hash}  resumed run {res_hash}  "
+          f"identical: {ref_hash == res_hash}")
+
+# 4. Precompute every night or serve online?
+print("4. Nightly precompute versus an always-on endpoint")
+USERS = 100_000_000
+reps, run_min, batch_cost = plan(USERS, 120)
+print(f"   nightly job for {USERS:,} users: {reps} replicas, "
+      f"${batch_cost:.2f} per day")
+B_ONLINE, PEAK_FACTOR, TARGET_UTIL = 8, 3.0, 0.6
+thr_online = B_ONLINE / (T_FIXED_MS + T_ITEM_MS * B_ONLINE) * 1000.0
+print(f"   online replica at batch {B_ONLINE}: {thr_online:.0f} pred/s")
+for active in [0.001, 0.01, 0.10, 0.30]:
+    per_day = USERS * active
+    peak = per_day / 86400.0 * PEAK_FACTOR
+    n_rep = max(2, math.ceil(peak / (TARGET_UTIL * thr_online)))
+    online_cost = n_rep * 24 * PRICE_PER_HOUR
+    better = "online" if online_cost < batch_cost else "batch"
+    print(f"   active {active:5.1%}: peak {peak:6.0f} req/s, {n_rep:2d} replicas, "
+          f"online ${online_cost:6.2f}/day vs batch ${batch_cost:6.2f}/day "
+          f"-> {better} cheaper")
+```
+
+<strong>批大小与显存。</strong>吞吐量起初上升很快，随后在每秒500次的上限 $1/c$ 之下趋于平稳。每百万次预测的成本随之下降，从批大小为1时的 USD 12.222 降到批大小为500时的 USD 1.133。能放下的最大批500也是最便宜的；批大小为1024时放不下。
+
+<strong>副本与截止时间。</strong>完成得越快，花费越多。10分钟的方案需要34个副本，计费时间的三分之一花在启动上。120分钟的方案只需3个副本，启动只占4%，花费是 USD 11.83 而不是 USD 17.00。
+
+<strong>崩溃与续跑。</strong>朴素版本把结果追加到同一个文件里，并从头重跑。它的37,500行重复，来自已完成的7个分片，加上崩溃前写下的半个分片。幂等版本只在分片写完后才重命名临时文件。重启时它只重算第7到第19号分片，输出哈希与一次无故障运行相同。
+
+<strong>预计算还是服务。</strong>在线一侧假设峰值流量是日均的三倍、目标利用率60%、至少2个副本。按这些虚构的价格，日活跃用户为0.1%和1%时在线服务更便宜。为10%和30%时，每晚的批量作业更便宜。分界点完全取决于这些虚构的数字。
+
+<h2 id="limitations">局限与陷阱</h2>
+
+本节列出真实批量作业中可能出错的地方，以及这个玩具示例没有考虑的内容。
+
+<strong>各平台规则不同。</strong>关于自动扩缩容、文件命名、输出顺序和副本数的说法，都来自两个具体服务的存档文档。Vertex AI 自己称其副本建议只是大致的。[选择机器类型和副本数][vertex]请查阅你所用系统的文档。
+
+<strong>文件布局不当会浪费机器。</strong>一个大输入文件会让 SageMaker 除一台以外的机器全部闲置。[用批量转换处理大数据集][smbt] Vertex AI 不会自动拆分 CSV 输入。[数据分区][vertex]
+
+<strong>幂等需要确定性。</strong>原子重命名能防止重复，但不能让输出可复现。随机采样的模型，或在两次尝试之间换了版本的模型，会让重新计算的分片得到不同的值。[第3.3节][mapreduce]
+
+<strong>多文件输出更难。</strong>MapReduce 没有为一个任务的多个输出文件提供跨文件的原子提交。如果这些输出文件之间必须彼此一致，任务就应当是确定性的。[第4.5节][mapreduce]如果写入数据库而不是文件，就需要键或更新插入（upsert）才能保持幂等；数据流水线一文讨论了这一点。
+
+<strong>扇出会让成本暴涨。</strong>Vertex AI 不建议对大批量数据计算基于特征的解释。每条输入都可能扇出成数千次模型调用。[使用可解释 AI][vertex]
+
+<strong>预测会过时。</strong>预计算的答案会变旧。每晚运行的作业无法对用户一小时前的行为作出反应，对昨晚还不存在的用户也没有任何答案。这是我们的推理。示例的成本比较没有考虑这两点，而实际中它们常常起决定作用。
+
+<strong>示例只是玩具。</strong>它的延迟模型是一条没有噪声的直线。它忽略了数据加载、掉队者和网络时间。它的分界点来自虚构的价格。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖批量作业为何不需要自动扩缩容、一道手算题、一个幂等的反例、一个设计选择和一次证据核查。
+
+1. 为什么 Vertex AI 不对批量作业自动扩缩容，而在线端点会自动扩缩容？
+   <strong>答案：</strong>批量作业开始时，全部输入就已知了。它可以事先分给固定数量的副本。在线流量事先未知，所以容量必须跟着流量变。
+2. 取 $t_0=20$ 毫秒、$c=2$ 毫秒、$b=100$。计算吞吐量。再计算在10分钟内完成100万次预测需要多少副本，以及每个副本有5分钟启动时间时的计费副本分钟数。
+   <strong>答案：</strong>一批需要220毫秒，所以吞吐量是 $100/0.22\approx454.5$ 次每秒。共有10,000批。一个副本10分钟能做 $600/0.22\approx2727$ 批。所以 $R=\lceil3.67\rceil=4$。每个副本运行 $2500\times0.22=550$ 秒，约9.17分钟。计费时间是 $4\times14.17\approx56.7$ 副本分钟。
+3. 一个作业从语言模型中随机采样，没有固定种子。它按分片写文件，崩溃后跳过已提交的分片。续跑后的输出与一次无故障运行相同吗？
+   <strong>答案：</strong>不相同。已提交的分片被保留，但重新计算的分片会抽到新的随机输出。结果与任何一次无故障运行都对不上。应当按记录或按分片固定种子，固定模型版本，并把两者和输出一起记录下来。
+4. 为1亿已知用户每晚更新的商品推荐，和银行卡支付的欺诈评分，分别该用批量推理还是在线推理？
+   <strong>答案：</strong>推荐可以预计算：用户已知，一天前的排序也可以接受。新用户需要一个后备方案。欺诈评分必须在线计算：交易发生前它是未知的，而答案要在几毫秒内给出。
+5. 崩溃后，重跑的输出行数恰好等于输入行数。这能证明没有重复也没有缺失吗？
+   <strong>答案：</strong>不能。一行重复可以掩盖一行缺失。要检查 id 集合与输入一致，并像示例那样把哈希与一次无故障运行比较。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯批量作业模式的来源，并指出接下来可以读什么。
+
+核心思想比深度学习更早。2004年，Dean 和 Ghemawat 描述了 MapReduce。它把巨大的输入分到数千台机器上，并通过重新执行任务从故障中恢复。[摘要、第3节][mapreduce] Vertex AI 的批量服务至今仍说明，它用 MapReduce 把输入分到各个副本。[数据分区][vertex]
+
+随着模型进入产品，系统研究把服务分成了两种模式。Clipper 的作者在2017年指出，大多数机器学习框架是为离线批处理设计的，而不是为了快速回答单个请求。[第2.2节][clipper]从这个意义上说，批量推理沿用了框架偏好的模式，而在线服务则与之相悖。
+
+如今托管服务把这种模式打包成了产品。SageMaker 批量转换和 Vertex AI 批量推理都从云存储读入数据，把工作分给多个副本，再把预测写回去。[Batch transform][smbt] [引言][vertex]对大语言模型来说，KV 缓存的显存限制了一批能放下多少请求。[第3节][paged]
+
+接下来可以读：[GPU 显存](/zh/wiki/gpu-memory/)和[内存带宽](/zh/wiki/memory-bandwidth/)解释了单个设备上限制批大小和速度的因素。[数据流水线](/zh/wiki/data-pipelines/)讨论一般的幂等批处理，[检查点恢复](/zh/wiki/checkpoint-recovery/)讨论如何续跑长时间的训练作业。[模型服务](/zh/wiki/model-serving/)和后续文章 `dynamic-batching` 讨论在线一侧。
+
+[vertex]: https://web.archive.org/web/20251007080457/https://cloud.google.com/vertex-ai/docs/predictions/get-batch-predictions
+[smbt]: https://web.archive.org/web/20260708165129/https://docs.aws.amazon.com/sagemaker/latest/dg/batch-transform.html
+[smapi]: https://web.archive.org/web/20260711112058/https://docs.aws.amazon.com/sagemaker/latest/APIReference/API_CreateTransformJob.html
+[mapreduce]: https://static.googleusercontent.com/media/research.google.com/en//archive/mapreduce-osdi04.pdf
+[clipper]: https://arxiv.org/pdf/1612.03079v2
+[paged]: https://arxiv.org/pdf/2309.06180v1

@@ -1,0 +1,281 @@
+---
+{"topic": "dynamic-batching", "locale": "zh", "title": "动态批处理：在运行时把请求拼成批", "description": "动态批处理（dynamic batching）让推理服务器在延迟预算之内，把不同时刻到达的请求拼成一批。本文介绍 Triton 中的最大批大小与排队延迟两个旋钮、Clipper 自适应的 AIMD 批大小，以及为什么文本生成需要像 Orca 和 vLLM 那样的迭代级批处理。", "kind": "engineering", "level": "intermediate", "sources": ["triton-server-docs-2-72-scoped-017", "crankshaw-clipper-2017-scoped-017", "yu-orca-2022-scoped-017", "context-pagedattention-v1"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">稍等一下，拼个车</h2>
+
+动态批处理（dynamic batching）是指推理服务器把不同时刻到达的请求拼成一批，交给 GPU 一起处理。批越大，硬件用得越充分，但批中每个请求都要等整批完成。诀窍是在延迟预算允许的范围内尽量多拼，但不多拼。
+
+想象一部电梯。它可以每趟只载一个人，也可以等满员再走。每趟一个人，浪费趟数。等满员，第一位乘客就要等很久。好的电梯在满员时出发，或者在第一位乘客等得够久时出发。
+
+GPU 就像这部电梯。每次调用模型都有固定开销，例如一次远程调用、把输入复制到 GPU 显存，或从内存读取权重。把这份开销分摊到许多请求上，吞吐量就会提高。但一批只有在全部请求都完成后才返回结果。[第4.3节][clipper] [第2节][orca]
+
+**吞吐量<strong>（throughput）是每秒完成的请求数。</strong>延迟<strong>（latency）是一个请求从到达到得到答案所用的时间。</strong>延迟预算**（latency budget）是服务允许的最长延迟。批处理用一些延迟换取更高的吞吐量。[第4.3节][clipper]
+
+请求是一个一个、在随机时刻到达服务器的。动态批处理在运行时用它们组成批，而不是指望客户端发来现成的批。Triton 推理服务器正是这样描述它的动态批处理器的。[Dynamic Batcher][triton]
+
+<h2 id="theory">动态批处理器如何决策</h2>
+
+本节讨论一批的代价、两个主要旋钮、Clipper 的自适应规则，以及文本生成这个特例。
+
+### 一批的代价
+
+假设一批 $b$ 个请求需要固定时间 $t_0$，再加上每个请求 $c$。Clipper 早期的测量表明，几种机器学习框架都有这种稳定的直线形状。[第4.3节][clipper]
+
+$$s(b)=t_0+c\,b,\qquad X(b)=\frac{b}{t_0+c\,b}$$
+
+用一句话说：批处理时间 $s$ 随 $b$ 缓慢增长。所以吞吐量 $X$ 起初增长很快，随后在 $1/c$ 附近趋于平稳。
+
+如果每批都必须在预算 $\tau$ 内完成，允许的最大批可以直接算出：
+
+$$b^{\ast}=\left\lfloor\frac{\tau-t_0}{c}\right\rfloor$$
+
+用一句话说：付完固定开销后，剩下的预算能买这么多个请求。取 $t_0=8$ 毫秒、$c=0.25$ 毫秒、$\tau=20$ 毫秒，得 $b^{\ast}=48$。这个闭式是我们自己写的；Clipper 对目标的定义相同：在批延迟不超过目标的前提下吞吐量最大的批大小。[第4.3.1节][clipper]
+
+合适的数值差别很大。在20毫秒的限制下，线性 SVM（约每秒30,000个查询）和核 SVM（每秒200个）能用的最大批相差241倍。[第4.3节][clipper]
+
+### 两个旋钮：最大批大小与排队延迟
+
+Triton 的调参建议围绕两个设置。**最大批大小<strong>在模型配置中设定，限制一批最多放多少个请求。</strong>最大排队延迟**限制一个请求最多能为等别人而等多久。[Recommended Configuration Process；Delayed Batching][triton]
+
+Triton 默认不设延迟。当一个模型实例空闲时，它按到达顺序取出等待中的请求，最多取到最大批大小，然后发送。[Recommended Configuration Process；Preferred Batch Sizes][triton]即使没有延迟，批也会随负载变大：GPU 忙的时候请求不断排队，下一批就把它们全部带走。
+
+设置了延迟之后，只有在凑不齐最大（或首选）大小的批时，规则才会改变。这时 Triton 会等待，只要没有请求等得超过这个延迟。如果新到的请求凑齐了这样的批，就立即发送。如果延迟到期，就按现有大小发送。[Delayed Batching][triton]
+
+Triton 推荐一个简单的调参循环。选定一个最大批大小并测量。如果延迟在预算之内，就提高最大批大小，或者一步步提高延迟，直到超出延迟预算为止。[Recommended Configuration Process][triton]
+
+Triton 还有更多选项。**首选批大小**（preferred batch size）让批处理器尽量凑出特定的大小。Triton 不建议大多数模型使用它，除非某个大小明显更快。[Preferred Batch Sizes][triton]优先级让紧急请求插队。队列策略可以限制队列长度，并拒绝或推迟等待太久的请求。[Priority Levels；Queue Policy][triton]
+
+只有当模型输入的第一个维度是批维度时，才能这样批处理。否则它的 `max_batch_size` 必须设为0。[Maximum Batch Size][triton]
+
+### 自适应批大小：Clipper 的 AIMD
+
+为每个模型手动选择最大批大小很繁琐。Clipper 是加州大学伯克利分校2017年的一个服务系统，它能自动调整这个值。每个模型有自己的队列。每批从队列中取尽可能多的请求，最多取到当前的最大值。[第4.3节][clipper]
+
+这条规则叫 **AIMD**，即加性增、乘性减。英文是 additive increase, multiplicative decrease。每批完成后，系统把批处理时间 $s_k$ 与预算 $\tau$ 比较：
+
+$$b_{k+1}=\begin{cases}b_k+\Delta, & s_k\le\tau\\ \lfloor 0.9\,b_k\rfloor, & s_k>\tau\end{cases}$$
+
+用一句话说：如果这一批够快，下次就多允许 $\Delta$ 个请求；如果太慢，就把最大值削减10%。Clipper 只削减10%，因为最佳批大小几乎不怎么变。[第4.3.1节][clipper]
+
+Clipper 还尝试过把第99百分位延迟拟合成批大小的函数。两种方法的表现差不多。在20毫秒的目标下，它们让一个 scikit-learn 线性 SVM 的吞吐量比不批处理时最多提高了26倍。Clipper 把 AIMD 设为默认，因为它更简单，而且会持续适应变化，例如垃圾回收造成的停顿。[第4.3.1节][clipper]
+
+Clipper 还研究了**延迟批处理**（delayed batching）：稍等一会儿，让更多请求到达。就像网络中的 Nagle 算法一样，它的价值取决于每批固定开销与每条开销之比。2毫秒的延迟让一个 scikit-learn 模型的吞吐量提高到3.3倍，对一个 Spark 模型却毫无作用。[第4.3.2节][clipper]
+
+固定批大小更糟。有些框架把批大小写死在模型里，较小的批只能用虚拟输入填充（padding）。这浪费了计算，却没有降低延迟。[第4.3节][clipper] Clipper 把当时 TensorFlow Serving 的批处理描述为固定大小加超时。[第6节][clipper]
+
+### 文本生成打破了请求级批处理
+
+语言模型逐个词元（token）写出答案。每个词元都需要完整地过一遍模型，这叫一次**迭代**（iteration）。不同请求需要的迭代次数不同，例如一个可能需要5次，另一个需要500次。[第1节][orca]
+
+经典的批处理以整个请求为单位。服务器发出一批，要等其中每个请求都完成才拿到结果。Yu 等人指出，这对文本生成有两个问题。提前完成的请求不能返回，要等最长的那个。批处理中途到达的请求必须等整批结束。GPU 还会继续为已经完成的请求做计算。[第3节][orca]
+
+他们的系统 Orca（2022）采用**迭代级调度**（iteration-level scheduling）。调度器选出一组请求，运行一次迭代，收集新的词元，然后重新选择。完成的请求立即离开，当前迭代一结束，新请求就有机会被选中。[第3节][orca]这个思想也叫连续批处理或在途批处理，是后续文章 `continuous-batching` 的主题。
+
+这里有个难点。处于不同阶段的请求，张量形状各不相同，不能简单地堆在一起。Orca 的**选择性批处理**（selective batching）解决了这个问题。对逐词元计算的层，它把所有词元展平成一个长矩阵。只有在注意力计算时，才按请求拆开。[第3节][orca]注意力不做批处理代价很小，因为注意力没有可以共享读取的权重。[第1节][orca]
+
+Orca 仍然保留最大批大小，因为批变大时吞吐量的增益递减，而延迟会上升。它还为每个请求预留最长可能输出所需的显存，这样就不会在请求中途耗尽显存。[第4.2节][orca]
+
+### 显存成为限制
+
+生成阶段受内存带宽限制：每一步用的是矩阵–向量乘法，GPU 的大部分运算单元都闲着。这些步骤只能一步接一步地进行，这个阶段占了一个请求的大部分时间。[第2.2节][paged]批处理有帮助，是因为一批中的所有请求共享同一次权重读取。[第2.3节][paged][内存带宽](/zh/wiki/memory-bandwidth/)一文解释了原因。
+
+但每个运行中的请求还需要自己的 [KV 缓存](/zh/wiki/kv-cache/)，即之前词元的键和值。即使用了迭代级批处理，KV 缓存的显存仍然限制了一批能容纳多少请求。对130亿参数的 OPT 模型，每个词元需要800 KB。[第3节][paged]早期系统为每个请求预先保留最大长度。它们的 KV 缓存显存中，只有20.4%到38.2%存放了真实的词元状态。[第1节][paged]
+
+vLLM 把 KV 缓存存放在按需分配的小块里，于是能放下更多请求。它按先来先服务的顺序调度请求。显存不够时，它优先暂停（抢占）最晚到达的请求。被暂停请求的缓存会被移到 CPU 内存，或者以后重新计算。[第4.5节][paged][GPU 显存](/zh/wiki/gpu-memory/)一文讲解了相关的算术。
+
+<h2 id="implementation">模拟批处理策略</h2>
+
+下面的程序模拟一块 GPU 为随机到达（泊松到达）的请求提供服务。第1部分比较普通模型的五种批处理策略。第2部分比较文本生成中的请求级批处理和迭代级批处理。所有常数都是虚构的，结果描述的是这个玩具模型，而不是任何真实系统。AIMD 策略沿用 Clipper 的10%削减。但起始上限（8）、步长（1）和硬上限（512）是我们自己选的，Clipper 没有给出。
+
+```python
+import numpy as np
+
+# Synthetic discrete-event simulations of request batching on one GPU.
+# Service-time models, rates and limits are invented for illustration.
+
+
+def batch_time_ms(b, rng):
+    return (8.0 + 0.25 * b) * rng.lognormal(0.0, 0.05)
+
+
+def simulate(rate, policy, n=20_000, seed=1):
+    rng = np.random.default_rng(seed)
+    arrivals = np.cumsum(rng.exponential(1000.0 / rate, n))
+    done = np.empty(n)
+    head, t = 0, 0.0
+    cap = policy.get("max_bs", 1)
+    caps, sizes, busy = [], [], 0.0
+    while head < n:
+        t = max(t, arrivals[head])
+        if policy["kind"] == "fixed":
+            last = min(head + cap, n) - 1
+            t = max(t, arrivals[last])
+        elif policy["kind"] == "delay":
+            deadline = arrivals[head] + policy["max_delay_ms"]
+            full_at = arrivals[min(head + cap, n) - 1]
+            if np.searchsorted(arrivals, t, side="right") - head < cap:
+                t = max(t, min(deadline, full_at))
+        ready = np.searchsorted(arrivals, t, side="right")
+        b = int(min(ready - head, cap))
+        s = batch_time_ms(b, rng)
+        t += s
+        busy += s
+        done[head:head + b] = t
+        head += b
+        sizes.append(b)
+        if policy["kind"] == "aimd":
+            caps.append(cap)
+            if s > policy["slo_ms"]:
+                cap = max(1, int(cap * 0.9))
+            else:
+                cap = min(cap + policy["step"], policy["hard_max"])
+    lat = done - arrivals
+    span = done[-1] - arrivals[0]
+    thr = n / span * 1000.0
+    extra = ""
+    if caps:
+        extra = f"  cap {np.mean(caps[len(caps) // 2:]):5.1f}"
+    return (f"{thr:7.0f} req/s  p50 {np.percentile(lat, 50):8.1f} ms  "
+            f"p99 {np.percentile(lat, 99):8.1f} ms  "
+            f"batch {np.mean(sizes):4.1f}  busy {busy / span:4.0%}{extra}")
+
+
+print("1. One model, batch time = 8 ms + 0.25 ms per request")
+print(f"   capacity at batch 1: {1000 / 8.25:.0f} req/s, "
+      f"at batch 48: {48 / (8 + 0.25 * 48) * 1000:.0f} req/s")
+policies = [
+    ("no batching", {"kind": "delay", "max_bs": 1, "max_delay_ms": 0.0}),
+    ("wait for 32", {"kind": "fixed", "max_bs": 32}),
+    ("max 32, no delay", {"kind": "delay", "max_bs": 32, "max_delay_ms": 0.0}),
+    ("max 32, delay 5 ms", {"kind": "delay", "max_bs": 32, "max_delay_ms": 5.0}),
+    ("AIMD, SLO 20 ms", {"kind": "aimd", "max_bs": 8, "step": 1,
+                         "slo_ms": 20.0, "hard_max": 512}),
+]
+for rate in [100, 1000, 2000, 3000]:
+    print(f"   arrival rate {rate} req/s")
+    for name, pol in policies:
+        if name == "no batching" and rate > 100:
+            print(f"     {name:18s}  overloaded (rate above capacity)")
+            continue
+        print(f"     {name:18s} {simulate(rate, pol)}")
+largest = max(b for b in range(1, 200) if 8.0 + 0.25 * b <= 20.0)
+print(f"   largest batch whose noise-free time meets 20 ms: {largest}")
+
+
+def generate(rate, mode, max_bs=32, n=3_000, seed=2):
+    rng = np.random.default_rng(seed)
+    arrivals = np.cumsum(rng.exponential(1000.0 / rate, n))
+    out_len = rng.integers(1, 129, n)
+    done = np.empty(n)
+    t, head, steps, useful = 0.0, 0, 0, 0
+    running = []
+    while head < n or running:
+        if not running:
+            t = max(t, arrivals[head])
+        if mode == "request":
+            ready = int(np.searchsorted(arrivals, t, side="right"))
+            batch = list(range(head, min(ready, head + max_bs)))
+            head += len(batch)
+            iters = int(out_len[batch].max())
+            t += iters * (6.0 + 0.1 * len(batch))
+            done[batch] = t
+            steps += iters * len(batch)
+            useful += int(out_len[batch].sum())
+            continue
+        while head < n and arrivals[head] <= t and len(running) < max_bs:
+            running.append([head, int(out_len[head])])
+            head += 1
+        t += 6.0 + 0.1 * len(running)
+        steps += len(running)
+        useful += len(running)
+        for r in running:
+            r[1] -= 1
+            if r[1] == 0:
+                done[r[0]] = t
+        running = [r for r in running if r[1] > 0]
+    lat = done - arrivals
+    thr = n / (done.max() - arrivals[0]) * 1000.0
+    per_tok = np.median(lat / out_len)
+    return (f"{thr:5.1f} req/s  p50 {np.percentile(lat, 50) / 1000:6.2f} s  "
+            f"p99 {np.percentile(lat, 99) / 1000:6.2f} s  "
+            f"median {per_tok:5.1f} ms/token  "
+            f"wasted slots {1 - useful / steps:4.0%}")
+
+
+print("2. Text generation, step time = 6 ms + 0.1 ms per running request")
+print("   output length uniform on 1..128 tokens, max batch 32")
+for rate in [10, 20, 40]:
+    print(f"   arrival rate {rate} req/s")
+    for mode, name in [("request", "request-level"),
+                       ("iteration", "iteration-level")]:
+        print(f"     {name:16s} {generate(rate, mode)}")
+```
+
+输出给出吞吐量、中位数（p50）和第99百分位（p99）延迟、平均批大小，以及 GPU 忙碌时间的占比。对 AIMD，还给出运行后半段的平均上限。百分位数的解释见[模型服务](/zh/wiki/model-serving/)。
+
+<strong>轻负载，每秒100个请求。</strong>即使在这里，批处理也能改善尾部延迟。最大批32、不设延迟的贪心批处理器把 p99 从108.7毫秒降到17.1毫秒，平均批大小只有1.3。等满32个再发是最差的选择。5毫秒的延迟让延迟略微变差，只是降低了 GPU 的忙碌占比。
+
+<strong>中等负载，每秒1000个请求。</strong>不批处理跟不上，因为它的容量是每秒121个请求。贪心批处理器的平均批大小为10.7。延迟设置几乎没有作用，因为等 GPU 空闲时，最早的请求通常已经等了超过5毫秒。
+
+<strong>接近上限，每秒2000个请求。</strong>在这个模型中，上限32最多允许每秒2000个请求，所以队列不断变长。AIMD 让上限增长，把 p50 从54.2毫秒降到24.9毫秒。到每秒3000个请求时，所有策略都过载了，只有吞吐量有意义。固定上限的策略每秒完成约1995个请求，AIMD 完成2265个。它的上限稳定在43左右，低于无噪声时的最优值48。原因是随机噪声有时会让一批超出预算，从而触发削减。
+
+在每秒100和1000个请求时，输出的 AIMD 上限是512.0，即硬上限。那里没有哪一批超过20毫秒，所以上限只增不减。这并无害处：批的大小受队列限制，而不是受上限限制。
+
+<strong>这个模拟没有重现 Clipper 的延迟收益。</strong>在这里，贪心批处理器已经会随负载上升组成更大的批，所以延迟主要只是增加等待。Clipper 3.3倍的收益来自一个每批固定开销很高的真实模型。[第4.3.2节][clipper]
+
+<strong>文本生成。</strong>输出长度在1到128个词元之间均匀分布，最大批为32。请求级批处理有43%到48%的批槽位浪费在已完成的请求上。在每秒10和20个请求时，它的 p50 约为迭代级的三倍。每秒40个请求时，它在每秒27.7个请求处饱和，而迭代级批处理跟得上。
+
+对一批 $B$ 个、输出长度为 $L_i$ 的请求，浪费的占比有一个简单的公式：
+
+$$w=1-\frac{\sum_{i=1}^{B}L_i}{B\cdot\max_i L_i}$$
+
+用一句话说：这批要运行和最长请求一样多的步数，每个请求完成之后的槽位都被浪费了。从1到128中抽取32个长度，平均约为64，最大值通常超过120。所以将近一半的槽位被浪费，正如每秒40个请求时的情形（48%）。
+
+<h2 id="limitations">局限与陷阱</h2>
+
+本节列出公开数字背后的条件，以及模拟没有考虑的内容。
+
+<strong>公开的加速比都有条件。</strong>Clipper 的26倍和3.3倍是针对其测试机器上的特定 scikit-learn 模型。[第4.3节][clipper] Orca 报告在 GPT-3 175B 上的吞吐量是 FasterTransformer 的36.9倍。条件是相同的归一化中位延迟，即每个生成词元190毫秒；这时两者分别是每秒6.81个和0.185个请求。这用的是合成轨迹，提示长度为32到512个词元，输出长度为1到128，而且没有提前结束。[第6.2节][orca]
+
+<strong>更大不一定更好。</strong>在 Orca 的测试中，更大的最大批提高了吞吐量而没有损害延迟。作者提醒，对其他硬件、模型或负载，这一点并无保证。[第6.2节][orca]
+
+<strong>比较取决于基线。</strong>vLLM 报告在相近延迟下吞吐量是早期系统的2到4倍。Orca 没有公开，所以 vLLM 比较的是自己重新实现的版本。[第1节、第6.1节][paged]
+
+<strong>过载是悬崖。</strong>批处理提高了容量，但并没有消除容量上限。在 vLLM 的测试中，延迟随负载缓慢上升，一旦到达率超过容量就急剧飙升，因为队列会无限增长。[第6.2节][paged]模拟中每秒3000个请求时也是如此。背后的排队论见[模型服务](/zh/wiki/model-serving/)。
+
+<strong>有状态模型需要别的工具。</strong>Triton 的动态批处理器用于无状态模型。有状态模型使用它的序列批处理器。它对迭代级批处理的支持在2.72.0版中被标记为临时性的（provisional）。[Sequence Batcher；Iterative Sequences][triton]
+
+<strong>模拟只是玩具。</strong>它只有一块 GPU、虚构的开销和一个随机种子。第2部分没有显存限制，并把处理提示的那一遍当作普通的一步来计价。真实的提示处理更重，而且是并行进行的。[第2.2节][paged]
+
+<h2 id="exercises">练习</h2>
+
+这些练习涵盖不设延迟时批为何也会形成、一道手算题、一个关于延迟的反例、一个设计选择和一次证据核查。
+
+1. 为什么排队延迟为零的动态批处理器，仍然会组成大于1的批？
+   <strong>答案：</strong>GPU 处理一批时，新请求在排队。GPU 一空闲，就把它们全部取走，最多取到最大值。批大小会自动跟随负载。
+2. 取 $t_0=8$ 毫秒、$c=0.25$ 毫秒、$\tau=20$ 毫秒。求 $b^{\ast}$，以及 $b^{\ast}$ 和 $b=1$ 时的吞吐量。再忽略噪声，跟踪 $\Delta=1$、从上限40开始的 AIMD。
+   <strong>答案：</strong>$b^{\ast}=\lfloor12/0.25\rfloor=48$。$X(48)=48/20$ 毫秒 $=2400$ 个请求每秒。$X(1)=1/8.25$ 毫秒 $\approx121$。假设每批都是满的，AIMD 爬到49，其批处理时间为20.25毫秒，超出预算。于是降到 $\lfloor0.9\cdot49\rfloor=44$，再重新爬升。
+3. 每秒100个请求时，5毫秒的排队延迟有帮助吗？
+   <strong>答案：</strong>对延迟没有帮助。在模拟中，它把 p50 从10.5毫秒提高到13.3毫秒，p99 仍为17.1毫秒。它只是把 GPU 忙碌时间从66%降到54%。当每批固定开销很大、而 GPU 是瓶颈或被共享时，延迟才划算。
+4. 你要部署一个聊天模型，回答长度从1到2,000个词元不等。该用请求级还是迭代级批处理？那之后限制批大小的是什么？
+   <strong>答案：</strong>用迭代级。请求级批处理下，短回答要等最长的那个，新请求要等整批结束。之后限制批大小的是 KV 缓存的显存和最大批大小，这正是 vLLM 分块显存管理所针对的问题。
+5. 某厂商承诺“吞吐量提高36.9倍”。在期待这个数字之前，你要核查什么？
+   <strong>答案：</strong>Orca 的36.9倍是在 GPT-3 175B 上、相同的归一化中位延迟下测得的。它用的是没有提前结束的合成轨迹，对比的是配了简单请求级调度器的 FasterTransformer。换了硬件、长度分布或基线，比值都会不同。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯批处理如何从固定的批走向逐次迭代的调度，并指出接下来可以读什么。
+
+2017年发表于 NSDI 的 Clipper 用 AIMD 让批大小变得自适应，并研究了延迟批处理。[第4.3节][clipper]它把当时 TensorFlow Serving 的批处理描述为固定大小加超时。[第6节][clipper] Triton 把最大批大小和排队延迟作为每个模型的设置。[Dynamic Batcher][triton]
+
+对循环神经网络，BatchMaker 在单个计算单元的层面做批处理，于是请求可以加入或离开正在运行的批。Orca 的作者指出，这一做法无法搬到 Transformer 上，因为每个词元位置都需要各自的键和值。[第7节][orca]2022年发表于 OSDI 的 Orca，把迭代级调度和选择性批处理带到了 Transformer 文本生成中。[摘要][orca]
+
+2023年发表于 SOSP 的 vLLM 保留了迭代级调度，并用分页的块来解决下一个限制：KV 缓存显存。[第1节、第2.3节][paged]在2.72.0版中，Triton 的文档提到连续批处理、迭代级批处理和在途批处理。这几个名称都指在语言模型每一步重新组批的策略。[Iterative Sequences][triton]
+
+接下来可以读：[KV 缓存](/zh/wiki/kv-cache/)、[GPU 显存](/zh/wiki/gpu-memory/)和[内存带宽](/zh/wiki/memory-bandwidth/)讲解显存方面的问题。[推测解码](/zh/wiki/speculative-decoding/)是加速受内存带宽限制的生成的另一种方法。[模型服务](/zh/wiki/model-serving/)讨论服务架构。后续文章 `batch-inference` 和 `continuous-batching` 将深入讨论离线作业和连续批处理。
+
+[triton]: https://github.com/triton-inference-server/server/tree/v2.72.0/docs/user_guide
+[clipper]: https://arxiv.org/pdf/1612.03079v2
+[orca]: https://www.usenix.org/system/files/osdi22-yu.pdf
+[paged]: https://arxiv.org/pdf/2309.06180v1

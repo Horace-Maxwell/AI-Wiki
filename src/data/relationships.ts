@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "dynamic-batching": ["kv-cache", "memory-bandwidth"],
+  "batch-inference": ["gpu-memory", "data-pipelines"],
   "model-serving": ["ml-lifecycle", "model-registry"],
   "model-compilation": ["computational-graphs", "gpu-computing"],
   "operator-fusion": ["computational-graphs", "matrix-multiplication", "softmax", "gpu-computing"],
@@ -908,6 +910,19 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["dynamic-batching", "continuous-batching"],
+  ["dynamic-batching", "inference-latency"],
+  ["dynamic-batching", "kv-cache"],
+  ["dynamic-batching", "gpu-memory"],
+  ["dynamic-batching", "memory-bandwidth"],
+  ["dynamic-batching", "speculative-decoding"],
+  ["batch-inference", "dynamic-batching"],
+  ["batch-inference", "gpu-memory"],
+  ["batch-inference", "memory-bandwidth"],
+  ["batch-inference", "data-pipelines"],
+  ["batch-inference", "checkpoint-recovery"],
+  ["batch-inference", "feature-stores"],
+  ["batch-inference", "kv-cache"],
   ["model-serving", "model-registry"],
   ["model-serving", "ml-lifecycle"],
   ["model-serving", "kv-cache"],
