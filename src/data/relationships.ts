@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "materials-discovery": ["graph-neural-networks", "gaussian-processes", "active-learning"],
+  "genomics-ai": ["convolution", "roc-auc", "train-test-splits"],
   "clinical-prediction": ["logistic-regression", "roc-auc", "calibration-metrics"],
   "medical-imaging": ["image-classification", "semantic-segmentation", "roc-auc"],
   "learning-analytics": ["logistic-regression", "roc-auc", "precision-recall"],
@@ -976,6 +978,20 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["materials-discovery", "bayesian-optimization"],
+  ["materials-discovery", "message-passing"],
+  ["materials-discovery", "deep-ensembles"],
+  ["materials-discovery", "out-of-distribution"],
+  ["materials-discovery", "data-leakage"],
+  ["materials-discovery", "equivariant-networks"],
+  ["materials-discovery", "drug-discovery"],
+  ["genomics-ai", "data-leakage"],
+  ["genomics-ai", "transformer"],
+  ["genomics-ai", "receptive-fields"],
+  ["genomics-ai", "multi-task-learning"],
+  ["genomics-ai", "saliency-maps"],
+  ["genomics-ai", "sampling-bias"],
+  ["genomics-ai", "protein-structure"],
   ["clinical-prediction", "survival-analysis"],
   ["clinical-prediction", "data-drift"],
   ["clinical-prediction", "ml-monitoring"],

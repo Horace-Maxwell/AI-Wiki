@@ -1,0 +1,311 @@
+---
+{"topic": "materials-discovery", "locale": "zh", "title": "用机器学习发现材料：从预测的晶体到真实的材料", "description": "机器学习帮助寻找新的无机材料：它根据晶体结构预测性质，并决定下一步做哪个计算或实验。本文介绍 CGCNN 等图网络怎样工作，为什么形成能误差小仍可能在凸包上误判稳定性，主动学习和期望改进怎样挑选实验，以及 GNoME 和 A-Lab 的争论说明了怎样才算新材料。", "kind": "concept", "level": "intermediate", "sources": ["xie-cgcnn-2018-scoped-019", "bartel-stability-2020-scoped-019", "lookman-active-learning-2019-scoped-019", "merchant-gnome-2023-scoped-019", "cheetham-seshadri-2024-scoped-019", "leeman-autonomous-synthesis-2024-scoped-019", "szymanski-alab-2023-scoped-019", "szymanski-alab-correction-2026-scoped-019"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). One writer subagent did the research (facts.md) and the prose; there is no Gemini pass in batch 019. I ran example.py with the pinned interpreter (numpy 1.26.4, OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1 in the environment, about 1.7 s), confirmed stdout is byte-identical to example.stdout.txt, that both python blocks equal example.py and that every quoted number appears in the output, and reviewed the code: the monotone-chain lower hull with elemental end points at zero, energy above hull by interpolation, stability counts (accuracy 98 of 135 = 0.726, always-unstable baseline 51 of 135 = 0.378), the Gaussian process with fixed squared-exponential length 0.15, unit prior variance and sample-mean prior mean, expected improvement against the best noisy observation, and the fact that budget-25 runs are exact prefixes of budget-40 runs. I re-derived the hull-distance equation, the exercise hull calculation (0.04 eV/atom) and both expected-improvement values (0.040, about 0.05, and 0.080 with sigma 0.2). Sources fetched by ordinary means and read myself as text: Xie and Grossman arXiv 1710.10324v2 (pp. 1-5: 46,744 materials, 60/20/20 split, MAE 0.039 and 0.136, 9,350 test crystals, DFT-experiment 0.081-0.136, AUC 0.95, 0.2 eV/atom cutoff); Bartel et al. arXiv 2001.10591v2 (abstract, introduction, results through the structural section, and also 'Quantifying error cancellation'); Lookman et al. npj PDF pp. 1-5 (adaptive design loop, GP and squared-exponential kernel, Eq. 1, the two frank statements on p. 2); Merchant et al. PMC10700131 (main text and Methods: more than 10^9 candidates, hit rates from under 6% and 3% to above 80% and 33%, six rounds, 2.2 million stable relative to previous work, 381,000 new on the updated hull, 421,000 in total, 736 ICSD matches, ten-model ensembles, composition hashing, bumped-off caveat, r2SCAN 84%, open problems); Cheetham and Seshadri PMC11044265 in full (first 250 Explorer entries, 10 random of 384,870, all found in the ICSD, cation ordering, 18,138 Pm, Ac and Pa compounds, credible-novel-useful, proposed compounds not materials, approach judged sound); Leeman et al. PRX Energy PDF (abstract, sections I-III, opening of IV: 41 of 58 and 43 with intervention, none new, two thirds likely known disordered versions, falsification, over 50 wt% anomalous); the corrected A-Lab paper PMC10700133 (abstract, summary line, Main, Methods target selection and manual refinement: 36 of 57, 4 inconclusive, summary line still 41 of 58); and the Author Correction PMC12872444 in full (online 19 Jan 2026 per the PMC record, issue dated Feb 2026; new to the platform, 36 of 40 confirmed, 4 inconclusive, Zn2Cr3FeO8 dropped). Not read: supplements of any paper, Leeman's per-compound analysis, Lookman beyond p. 7, Jain et al. 2013 (not cited). Mechanical checks run: check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases all pass; h2 anchors, display equations and reference links match across languages; wiki links point to published articles; siblings stay inline code; aliases are unique ignoring case against src/data/aliases.json, the catalogue and all pending-019 folders; no stock phrases; zh bold labels use strong tags. Not checked: browser rendering.", "reviewRecord": "materials-discovery"}
+---
+<h2 id="intuition">在巨大的可能晶体空间里搜索</h2>
+
+用于材料发现的机器学习，预测还没人做出来的晶体有什么性质。这样，只有有希望的候选才进入昂贵的计算或实验室工作。用计算能量训练的模型，比它所学习的物理模拟快几个数量级，所以能筛查多得多的候选。例如，电池团队可以先这样筛查新的固态电解质，再动手合成。
+
+设想你用一个好用的房价估算器找房。买房前你还是要实地看房，但估算器会告诉你，全城一百万套房源里哪几百套值得去看。估算器的好坏取决于它的训练数据。而且房源便宜，并不代表房子真如描述的那样存在。
+
+这个空间极其庞大。Bartel 等人指出，在约 80 种相关元素中，仅四元化学体系就有约 160 万个，这还没算配比和结构。[Introduction][bartel]
+
+本文先讲模型怎样根据晶体结构预测性质，以及为什么“稳定”比“能量低”更微妙。然后讲主动学习怎样选择下一个实验，以及近期的争论揭示了新材料声明中的哪些问题。
+
+<h2 id="theory">模型、稳定性与发现循环</h2>
+
+本节依次讲训练数据、图网络、凸包、主动学习，以及大规模发现的声明和对它的批评。
+
+### 来自量子计算的训练数据
+
+材料的实测数据很少，所以大多数模型从计算中学习。密度泛函理论（DFT）是一种近似的量子力学方法，它根据原子及其位置计算晶体的能量。开放数据库储存了这类计算结果。[Introduction][bartel] 其中的 Materials Project 收录已知晶体及其计算性质，也给出预测的新晶体。[I][leeman]
+
+一次 DFT 计算比训练好的模型慢得多。Xie 和 Grossman 指出，机器学习的精度接近第一性原理计算，速度却快几个数量级。[p. 1][cgcnn] 问题在于，模型会继承 DFT 自身的近似，而且只学到数据库覆盖的内容。
+
+### 把晶体写成图
+
+晶体的重复单元叫晶胞，晶胞里的原子数可以是任意的，但大多数模型需要固定大小的输入。Xie 和 Grossman 的晶体图卷积神经网络（CGCNN）把晶体变成一张图来解决这个问题。节点是原子，边是化学键。由于晶体在空间中重复，两个原子之间可以有多条边。原子和键的性质用独热编码写成特征向量。[pp. 1–2; Supplement][cgcnn]
+
+每个卷积层用邻居来更新一个原子的向量。CGCNN 的改进版本中，把原子 $i$、邻居 $j$ 和它们第 $k$ 条键的向量拼接起来，记作 $z_{(i,j)_k} = v_i \oplus v_j \oplus u_{(i,j)_k}$：
+
+$$v_i^{(t+1)}=v_i^{(t)}+\sum_{j,k}\sigma\big(z_{(i,j)_k}^{(t)}W_f^{(t)}+b_f^{(t)}\big)\odot g\big(z_{(i,j)_k}^{(t)}W_s^{(t)}+b_s^{(t)}\big)$$
+
+用文字说：原子 $i$ 的新向量，等于它的旧向量加上来自每个邻居和每条键的消息之和。sigmoid 函数 $\sigma$ 充当学到的门，决定每个邻居有多重要。$g$ 是激活函数，$\odot$ 表示逐元素相乘，$W$ 和 $b$ 是学到的权重和偏置。[pp. 2–3][cgcnn] 经过几层之后，对原子向量取平均，得到整个晶体的一个向量，它与原子的编号方式无关。已出版的[图神经网络](/zh/wiki/graph-neural-networks/)和[消息传递](/zh/wiki/message-passing/)两文讲解了一般思路。
+
+CGCNN 使用一个含 46,744 个 Materials Project 晶体的数据库，其中 60% 用于训练。在 9,350 个测试晶体上，它预测形成能的平均绝对误差（MAE）为每原子 0.039 eV。[p. 3; Table I][cgcnn] 形成能是化合物由各元素形成时释放的能量。作为对比，作者引用的 DFT 与实验之间的 MAE 为每原子 0.081–0.136 eV。[p. 3][cgcnn] 同一框架区分金属和半导体时，ROC 曲线下面积为 0.95。[p. 4][cgcnn]
+
+### 稳定意味着胜过所有竞争者
+
+形成能低，还不足以让一个化合物存在。它的能量还必须低于总成分相同的任何其他化合物混合物。把一个化学体系中所有化合物的形成能对成分作图，再在这些点下方绷一根绳子，这条下包络线就是凸包。在凸包上的化合物是稳定的。在凸包上方的化合物，在零温下会分解成凸包上的邻居。[Relationship between formation energy and stability][bartel]
+
+对二元体系，设成分为 $x$ 的化合物位于凸包邻居 $x_1$ 和 $x_2$ 之间，它高出凸包的量为：
+
+$$E_{\text{hull}}(x)=\Delta H_f(x)-\frac{(x_2-x)\,\Delta H_f(x_1)+(x-x_1)\,\Delta H_f(x_2)}{x_2-x_1}$$
+
+用文字说：在两个相邻的凸包化合物之间连一条直线，读出它在 $x$ 处的高度，再用该化合物自己的形成焓 $\Delta H_f(x)$ 减去它。结果为正，说明化合物在凸包上方；为零，说明它在凸包上。
+
+陷阱就在这里。Bartel 等人为 85,014 个 Materials Project 化合物计算了凸包。形成焓的范围是每原子 −1.42 ± 0.95 eV。但决定稳定性的分解焓范围只有每原子 0.06 ± 0.12 eV，而且两者实际上不相关。[Relationship between formation energy and stability; Fig. 1][bartel]
+
+所以，一个模型可以把形成能预测得很好，却仍然误判稳定性。Bartel 等人发现，只看化学式的成分模型，预测形成能的误差接近 DFT 与实验之间的水平。但它们在分解焓上的误差差不多一样大。与 DFT 的误差不同，它们的误差在相邻化合物之间基本没有相互抵消。他们指出，每原子约 0.1 eV 的差别，就可能区分一个容易合成的化合物和一个几乎不可能合成的化合物。[Implicit stability predictions][bartel] 同一研究后面的检验发现，这些模型的误差确有一些抵消，但远不足以可靠地判断稳定性。[Quantifying error cancellation][bartel]
+
+把它们当作分类器来衡量，六个成分模型中有五个的准确率只有 58–65%。而把一切都判为不稳定的基线就有 60%。假阳性率为 25–38%。作者预计真实搜索中情况更糟，因为数据库偏向已知的稳定化合物。[Implicit stability predictions; Fig. 4][bartel] 他们还做了一个稀疏的锂–锰–过渡金属–氧化物测试。给定弛豫后的晶体结构，CGCNN 找到了九个稳定化合物中的五个，有六个假阳性。但结构模型需要结构作为输入，而真正的新成分并不知道结构。[Revisiting stability predictions with a structural representation][bartel]
+
+### 选择下一个实验
+
+每次 DFT 计算或合成都要花时间，所以试验的顺序很重要。主动学习也叫自适应设计。它先用一个廉价的代理模型拟合已有数据。然后，一个效用函数（常叫采集函数）利用模型的预测和不确定性，挑出下一个实验。实验结果加入数据，循环再继续。[pp. 1–2; Fig. 2][lookman]
+
+常用的代理模型是高斯过程。它是平滑函数上的概率分布，在每个候选处同时给出预测均值和不确定性。[p. 4][lookman] 一个流行的效用函数是相对于目前最好值 $f^{+}$ 的期望改进：
+
+$$\mathrm{EI}(x)=\big(\mu(x)-f^{+}\big)\,\Phi(z)+\sigma(x)\,\phi(z),\qquad z=\frac{\mu(x)-f^{+}}{\sigma(x)}$$
+
+用文字说：$\mu(x)$ 是候选 $x$ 处的预测值，$\sigma(x)$ 是它的不确定性。$\Phi$ 和 $\phi$ 是标准正态分布的分布函数和密度函数。不确定性小时，EI 奖励高的预测值，这是利用。不确定性大时，EI 奖励未知区域，这是探索。[p. 5][lookman] 该综述印出的公式 (1) 有排版错误，把 $\Phi$ 和 $\phi$ 互换了；上面给出的是标准形式。 已出版的[高斯过程](/zh/wiki/gaussian-processes/)、[贝叶斯优化](/zh/wiki/bayesian-optimization/)、[主动学习](/zh/wiki/active-learning/)和[探索与利用](/zh/wiki/exploration-exploitation/)各文深入讲解了这些工具。
+
+Lookman 等人在 2019 年坦率地描述了这一领域的现状。他们写道，最终性质胜过训练数据中最好化合物的例子很少。他们还说，自己不知道有哪项研究通过完整的“模型加反馈”循环找到了新材料。[p. 2][lookman]
+
+### 大规模发现：GNoME
+
+2023 年，Google DeepMind 的 Merchant 等人报告了 GNoME（用于材料探索的图网络）。图网络筛选了超过十亿个生成的候选。DFT 检验最有希望的那些，新结果再成为下一轮的训练数据，一共六轮。[Main; Active learning; Methods][gnome] 经 DFT 检验后确实稳定的候选比例叫命中率。基于结构的模型的命中率从不到 6% 升到 80% 以上，只用成分的模型从不到 3% 升到 33%。[Active learning][gnome]
+
+团队报告有 220 万个结构相对于先前的数据库是稳定的。新化合物之间也相互竞争，所以其中 38.1 万个位于更新后的凸包上，稳定晶体总数达到 42.1 万个。他们还报告，有 736 个与实验者独立合成、收录在无机晶体结构数据库（ICSD）中的结构相符。[Abstract; Discovered stable crystals; Validation][gnome] 这些模型用十个网络组成的[深度集成](/zh/wiki/deep-ensembles/)来估计不确定性。[Methods][gnome]
+
+GNoME 的作者防范了一种常见的泄漏。多个结构可以共享同一成分。如果同一成分同时出现在训练集和测试集中，测试误差会明显降低，却不能说明模型能推广到新成分。所以他们按化学式的哈希值来划分。[Methods][gnome] 参见已出版的[数据泄漏](/zh/wiki/data-leakage/)一文。
+
+他们也自己列出了注意事项。未来的发现可能把他们的材料挤出凸包。相变、振动稳定性、无序熵，以及最终的可合成性，都还是未解决的问题。[Discovered stable crystals; Conclusion][gnome]
+
+### 怎样才算新材料？
+
+Cheetham 和 Seshadri 是两位固体化学家。他们检查了 GNoME 数据的一部分，以及从其 384,870 个化合物的数据库中随机选出的十个条目。这十个条目的结构类型，他们都能在 ICSD 中找到，通常对称性更高。[Randomly selected examples][cheetham]
+
+他们的主要解释是无序。零开尔文下的 DFT 会把化学性质相近的原子（例如两种稀土元素）放在不同的位点上，排成整齐有序的图案。在真实的合成温度下，熵通常会让这些原子随机混占共享的位点，得到一个已知的、对称性更高的化合物。[General comments; Space group analysis][cheetham] 他们还数出了超过 18,000 个含稀少放射性元素钷、锕和镤的化合物。[General comments][cheetham]
+
+他们提出，新材料应当可信、新颖、有用。他们认为，这篇论文报告的是候选化合物，而不是材料。[Introduction; Conclusions][cheetham] 但他们仍认为这一方法有前景，整体成分也是可信的。[Conclusions][cheetham]
+
+### 从预测到合成
+
+预测出的晶体还得被做出来。A-Lab 是一个自主实验室，它把机器人粉末合成、由文献训练的模型给出的配方，以及主动学习结合在一起。它更正后的摘要报告，在 17 天的运行中，从 57 个目标里做出了 36 个化合物。[Abstract][alab]
+
+按 Leeman 等人的统计，A-Lab 原论文报告了 43 种新材料，他们逐一检查了这些产物；原论文的摘要句写的是从 58 个目标中得到 41 个化合物。他们的结论是，发表时其中没有一种是新的。大多数衍射图谱被误读了。在声称成功的化合物中，约三分之二很可能是预测的有序化合物所对应的、已知的无序版本。[Abstract; I][leeman] 他们认为，声明一种新材料，必须检验已知化合物能否同样好地解释数据。他们还指出，把目标物质量占比超过 50% 算作成功，在固体化学中并不寻常。[III][leeman]
+
+2026 年，A-Lab 的作者发表了更正。他们写道，“新”的意思是对预测平台而言是新的，不一定是对科学而言是新的。人工重新分析确认了 40 个报告的成功中的 36 个，另有 4 个无法确定。还有一个化合物因为被误放进了训练数据，而从讨论中删除。[Author Correction][alabfix]
+
+<h2 id="implementation">两个玩具实验：一个凸包和一个搜索循环</h2>
+
+本节在虚构数据上运行两个小模拟。所有化合物、能量和性质都是合成的。
+
+<strong>第一部分：凸包。</strong>我们构造 60 个二元体系，每个有九个候选成分。真实形成能是一个平滑的碗形，描述符越大的体系碗越深，再加上约每原子 0.06 eV 的化合物特有项。一个线性模型从描述符学习碗形，还得到关于化合物特有项的一个带噪声的提示。它在 45 个体系上训练，在 15 个体系上测试，共 135 个化合物。
+
+<strong>第二部分：搜索。</strong>一个由 496 个三组分成分组成的候选池里，隐藏着形如三座小山的性质，最高的那座很窄。每次实验测量性质时都带一点噪声。先做五次随机实验，再由三种策略挑选其余实验：随机选择、贪心地选高斯过程预测最高的点，以及期望改进。每种策略重复 30 次，额外实验的预算分别为 25 次和 40 次。
+
+```python
+# Materials discovery on synthetic data: (1) a formation-energy model that looks
+# accurate but misjudges stability on the convex hull; (2) an active-learning
+# loop with a Gaussian process versus random choice under a fixed budget.
+# Every material, energy and property here is synthetic.
+import math
+
+import numpy as np
+
+rng = np.random.default_rng(2019)
+
+# ---- Part 1: formation energy versus stability in binary A-B systems ----
+N_SYS = 60
+XS = np.arange(1, 10) / 10  # candidate compositions A(1-x)B(x)
+d = rng.uniform(0.3, 1.2, N_SYS)  # a per-system descriptor, e.g. a size or charge mismatch
+depth = 1.0 * d + rng.normal(0, 0.08, N_SYS)
+skew = rng.normal(0, 0.15, N_SYS)
+delta = rng.normal(0, 0.06, (N_SYS, len(XS)))  # compound-specific part of the energy
+hint = delta + rng.normal(0, 0.06, delta.shape)  # a noisy descriptor of that part
+E_true = np.array([-4 * depth[i] * XS * (1 - XS) * (1 + skew[i] * (XS - 0.5))
+                   for i in range(N_SYS)]) + delta
+
+
+def hull_distance(E):
+    # energy above the lower convex hull of (0,0), (x, E), (1,0); 0 means stable
+    xs = np.concatenate([[0.0], XS, [1.0]])
+    es = np.concatenate([[0.0], E, [0.0]])
+    hull = [0]
+    for i in range(1, len(xs)):
+        while len(hull) >= 2:
+            a, b = hull[-2], hull[-1]
+            cross = (xs[b] - xs[a]) * (es[i] - es[a]) - (es[b] - es[a]) * (xs[i] - xs[a])
+            if cross <= 0:
+                hull.pop()
+            else:
+                break
+        hull.append(i)
+    return es[1:-1] - np.interp(XS, xs[hull], es[hull])
+
+
+train_sys, test_sys = np.arange(45), np.arange(45, 60)
+
+
+def features(i):
+    u = XS * (1 - XS)
+    return np.column_stack([u * d[i], u, u * (XS - 0.5) * d[i], np.ones(len(XS)), hint[i]])
+
+
+F_tr = np.vstack([features(i) for i in train_sys])
+coef = np.linalg.lstsq(F_tr, E_true[train_sys].ravel(), rcond=None)[0]
+E_pred = np.array([features(i) @ coef for i in range(N_SYS)])
+
+t = test_sys
+above_true = np.array([hull_distance(E_true[i]) for i in t])
+above_pred = np.array([hull_distance(E_pred[i]) for i in t])
+stable_true, stable_pred = above_true < 1e-9, above_pred < 1e-9
+tp = np.sum(stable_true & stable_pred)
+print(f"test systems {len(t)}, candidate compounds {stable_true.size}")
+print(f"mean |formation energy| {np.abs(E_true[t]).mean():.3f} eV/atom, "
+      f"model MAE {np.abs(E_pred[t] - E_true[t]).mean():.3f} eV/atom")
+print(f"mean energy above hull (true) {above_true.mean():.3f} eV/atom, "
+      f"model MAE on it {np.abs(above_pred - above_true).mean():.3f} eV/atom")
+print(f"truly stable {stable_true.sum()}, predicted stable {stable_pred.sum()}, "
+      f"both {tp}, false positives {stable_pred.sum() - tp}, missed {stable_true.sum() - tp}")
+print(f"stability accuracy {np.mean(stable_true == stable_pred):.3f}, "
+      f"always-'unstable' baseline {np.mean(~stable_true):.3f}")
+
+# ---- Part 2: choosing experiments with a Gaussian process ----
+g = 30
+pool = np.array([(i / g, j / g, 1 - (i + j) / g)
+                 for i in range(g + 1) for j in range(g + 1 - i)])
+centres = np.array([[0.2, 0.2, 0.6], [0.6, 0.3, 0.1], [0.1, 0.7, 0.2]])
+heights, widths = np.array([0.7, 1.0, 0.8]), np.array([0.12, 0.06, 0.10])
+dist2 = ((pool[:, None, :] - centres[None]) ** 2).sum(-1)
+prop = (heights * np.exp(-dist2 / (2 * widths ** 2))).sum(1)
+top_set = set(np.argsort(-prop)[:5].tolist())
+NOISE, ELL, START, REPEATS = 0.02, 0.15, 5, 30
+
+
+def k(a, b):
+    return np.exp(-((a[:, None] - b[None]) ** 2).sum(-1) / (2 * ELL ** 2))
+
+
+def gp(idx, yobs):
+    Kx = k(pool[idx], pool[idx]) + NOISE ** 2 * np.eye(len(idx))
+    Ks = k(pool, pool[idx])
+    m0 = yobs.mean()
+    alpha = np.linalg.solve(Kx, yobs - m0)
+    mu = m0 + Ks @ alpha
+    var = 1.0 - np.einsum("ij,ji->i", Ks, np.linalg.solve(Kx, Ks.T))
+    return mu, np.sqrt(np.maximum(var, 1e-12))
+
+
+def phi(z):
+    return np.exp(-z ** 2 / 2) / np.sqrt(2 * np.pi)
+
+
+def Phi(z):
+    return 0.5 * (1 + np.array([math.erf(v) for v in z / np.sqrt(2)]))
+
+
+def run(policy, seed, budget):
+    r = np.random.default_rng(seed)
+    idx = list(r.choice(len(pool), START, replace=False))
+    yobs = list(prop[idx] + r.normal(0, NOISE, START))
+    while len(idx) < START + budget:
+        free = np.setdiff1d(np.arange(len(pool)), idx)
+        if policy == "random":
+            nxt = r.choice(free)
+        else:
+            mu, sd = gp(np.array(idx), np.array(yobs))
+            best = max(yobs)
+            if policy == "greedy":
+                score = mu
+            else:
+                z = (mu - best) / sd
+                score = (mu - best) * Phi(z) + sd * phi(z)
+            nxt = free[np.argmax(score[free])]
+        idx.append(nxt)
+        yobs.append(prop[nxt] + r.normal(0, NOISE))
+    found_best = prop[idx].max() / prop.max()
+    hit = [n + 1 for n, i in enumerate(idx) if i in top_set]
+    return found_best, len(top_set & set(idx)), (hit[0] if hit else None)
+
+
+print(f"candidate pool {len(pool)} compositions, {START} random starting experiments, "
+      f"{REPEATS} repeats; 'first top-5' counts all experiments incl. the start")
+for budget in [25, 40]:
+    for policy in ["random", "greedy", "expected improvement"]:
+        out = [run(policy, s, budget) for s in range(REPEATS)]
+        best = np.array([o[0] for o in out])
+        ntop = np.array([o[1] for o in out])
+        first = [o[2] for o in out if o[2] is not None]
+        print(f"budget {budget}  {policy:21s} best found {best.mean():.3f} of max, "
+              f"runs reaching a top-5 candidate {np.mean(ntop > 0):.2f}, "
+              f"mean top-5 found {ntop.mean():.2f}, "
+              f"median experiments to first top-5 "
+              f"{np.median(first) if first else float('nan'):.0f}")
+```
+
+程序输出：
+
+```text
+test systems 15, candidate compounds 135
+mean |formation energy| 0.530 eV/atom, model MAE 0.063 eV/atom
+mean energy above hull (true) 0.019 eV/atom, model MAE on it 0.016 eV/atom
+truly stable 84, predicted stable 93, both 70, false positives 23, missed 14
+stability accuracy 0.726, always-'unstable' baseline 0.378
+candidate pool 496 compositions, 5 random starting experiments, 30 repeats; 'first top-5' counts all experiments incl. the start
+budget 25  random                best found 0.658 of max, runs reaching a top-5 candidate 0.37, mean top-5 found 0.43, median experiments to first top-5 17
+budget 25  greedy                best found 0.814 of max, runs reaching a top-5 candidate 0.53, mean top-5 found 1.50, median experiments to first top-5 9
+budget 25  expected improvement  best found 0.723 of max, runs reaching a top-5 candidate 0.33, mean top-5 found 0.37, median experiments to first top-5 30
+budget 40  random                best found 0.716 of max, runs reaching a top-5 candidate 0.47, mean top-5 found 0.57, median experiments to first top-5 20
+budget 40  greedy                best found 0.830 of max, runs reaching a top-5 candidate 0.63, mean top-5 found 1.87, median experiments to first top-5 9
+budget 40  expected improvement  best found 0.913 of max, runs reaching a top-5 candidate 1.00, mean top-5 found 2.30, median experiments to first top-5 32
+```
+
+<strong>形成能模型看起来很准。</strong>它的 MAE 为每原子 0.063 eV，与形成能绝对值的平均 0.530 eV 相比很小。
+
+<strong>稳定性就是另一回事了。</strong>真实的凸包以上能量平均只有每原子 0.019 eV，而模型在它上面的误差是 0.016，几乎和这个量本身一样大。模型判为稳定的 93 个化合物中，有 23 个并不稳定，它还漏掉了 14 个真正稳定的。准确率为 0.726。“全判不稳定”在这里只得 0.378，因为我们的候选大多是稳定的（135 个中有 84 个），远多于任何真实搜索。在稳定化合物稀少的情况下，这个基线很难超越，所以玩具示例美化了模型。能量误差小、稳定性判断却差，这正是 Bartel 等人观点的缩影。
+
+<strong>额外实验为 25 次时，贪心胜出。</strong>贪心策略平均找到最大可能值的 0.814，期望改进为 0.723，随机选择为 0.658。期望改进把预算花在探索上，只在 0.33 的运行中找到了前五名候选之一。
+
+<strong>额外实验为 40 次时，探索有了回报。</strong>期望改进在每一次运行中都找到了前五名候选，平均找到最大值的 0.913。贪心策略只在 0.63 的运行中到达顶部区域，可能是因为它常常停在较矮的山上。25 次的运行正是 40 次运行的前半段。期望改进首次命中的中位数是 45 次实验中的第 32 次，刚好超出较小的预算。
+
+<strong>设置会影响结果。</strong>我们在这个任务上也试过 0.1，之后才把高斯过程的长度尺度定为 0.15，所以这个设置是在看过结果后选的；0.1 的运行结果没有打印出来。第一部分只基于一次随机抽样（种子 2019），换一个种子，计数会变。换别的设置、预算或地形，数字都会变。要记住的是这种取舍，而不是策略的排名。
+
+<h2 id="limitations">局限</h2>
+
+本节列出方法、相关声明和玩具示例的主要局限。
+
+<strong>DFT 是天花板。</strong>用 DFT 训练的模型会学到它的近似。GNoME 用更精确的 r2SCAN 方法检验了一部分结果：发现的二元和三元化合物中，84% 的相分离能仍为负。[Validation][gnome]
+
+<strong>零开尔文忽略了熵。</strong>用 0 K 能量构造的凸包，漏掉了构型无序和有限温度效应。这正是 Cheetham 和 Seshadri 以及 Leeman 等人批评的核心。[Space group analysis][cheetham] [II][leeman] 许多可合成的晶体也略高于计算出的凸包。Xie 和 Grossman 正因此用每原子 0.2 eV 作为可能可合成的阈值。[pp. 4–5][cgcnn]
+
+<strong>结构常常未知。</strong>基于结构的模型预测稳定性远好于只用化学式的模型。但新成分没有已知结构，必须先把结构搜索出来。[Revisiting stability predictions with a structural representation][bartel]
+
+<strong>随机划分会美化结果。</strong>同一化学式的多个结构落在划分两侧，会让测试误差看起来比面对新成分时更小。[Methods][gnome] 参见已出版的[分布外](/zh/wiki/out-of-distribution/)泛化一文。
+
+<strong>“稳定”不等于“做出来了”或“有用”。</strong>计算凸包上的化合物可能永远合成不出来，而“材料”意味着有用途。[Conclusions][cheetham] 实验确认需要排除已知化合物的证据。[III][leeman]
+
+<strong>玩具示例很小。</strong>每个体系九个成分、一个平滑的碗形和虚构的性质地形，只能展示每个问题的形态。稳定比例高得不现实，长度尺度也是手动调的。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及凸包的含义、两道手算题、一个反例和一次方法选择。
+
+1. 为什么一个形成能模型误差很小，却仍可能误判稳定性？
+   <strong>答案：</strong>稳定性取决于相邻化合物之间的微小差别。在 Bartel 等人的数据中，分解焓的范围是每原子 0.06 ± 0.12 eV，而形成焓是 −1.42 ± 0.95 eV。相邻化合物之间不能抵消的误差，会把化合物移上或移下凸包。在玩具示例中，0.063 eV 的形成能误差，对应于在一个 0.019 eV 的量上 0.016 的误差，以及 23 个假阳性。
+2. 凸包邻居位于 $x_1 = 0.5$（每原子 $-0.40$ eV）和 $x_2 = 0.75$（每原子 $-0.25$ eV）。一个候选位于 $x = 0.6$，能量为每原子 $-0.30$ eV。它高出凸包多少？
+   <strong>答案：</strong>两个邻居之间的直线在 $x = 0.6$ 处为 $(0.15 \times (-0.40) + 0.10 \times (-0.25))/0.25 = (-0.06 - 0.025)/0.25 = -0.34$ eV。所以 $E_{\text{hull}} = -0.30 - (-0.34) = 0.04$ eV。该化合物在凸包上方，在 0 K 下不稳定，但仍可能作为亚稳相被合成出来。
+3. 目前最好值为 $f^{+} = 0.8$。候选 A 的 $\mu = 0.8$、$\sigma = 0.1$；候选 B 的 $\mu = 0.85$、$\sigma = 0.01$。哪个的期望改进更高？
+   <strong>答案：</strong>对 A，$z = 0$，所以 EI $= 0.1 \times \phi(0) \approx 0.1 \times 0.399 = 0.040$。对 B，$z = 5$，所以 $\Phi(5) \approx 1$，$\phi(5)$ 可以忽略，EI $\approx 0.05$。B 略胜。如果 A 的不确定性是 0.2，它的 EI 约为 0.080，A 就会胜出：不确定性越大，越值得探索。
+4. 一个数据库列出了 38 万个新的稳定晶体。这是否意味着有 38 万种新材料？
+   <strong>答案：</strong>不是。“稳定”指相对于已知化合物，位于 0 K 的 DFT 凸包上。条目可能是已知无序化合物的有序版本，可能被后来的发现挤出凸包，也可能永远合成不出来。“材料”还意味着有用途。Cheetham 和 Seshadri 的批评和 GNoME 自己的注意事项都指出了这些。
+5. 你只能做 30 次实验，并怀疑存在一个很窄的最优点。应当贪心地选，还是按期望改进选？
+   <strong>答案：</strong>取决于预算。在玩具示例中，总共 30 次实验时，贪心更好（最大值的 0.814 对 0.723），因为期望改进还在探索。总共 45 次时，期望改进在每次运行中都找到了顶部区域。预算大时，探索值得；预算极小时未必。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节按时间梳理这些思想，并指向相关文章。
+
+CGCNN（2018）从原子和键构成的图中学习晶体性质，而不是依赖手工构造的特征向量。[p. 1][cgcnn] Bartel 等人 2020 年的研究主张，这类模型必须用稳定性来检验，而不只是形成能，并发布了相应的测试。[Abstract][bartel] Lookman 等人 2019 年的综述为材料学界讲解了贝叶斯优化和主动学习。[p. 1][lookman] GNoME（2023）把图网络和主动学习扩展到超过十亿个候选。[Abstract][gnome] 2024 年，Cheetham 和 Seshadri 以及 Leeman 等人提出了批评。2026 年，A-Lab 发表了更正。这些讨论明确了一项发现声明必须证明什么。[Conclusions][cheetham] [Abstract][leeman] [Author Correction][alabfix]
+
+下一步：[图神经网络](/zh/wiki/graph-neural-networks/)、[消息传递](/zh/wiki/message-passing/)和[等变网络](/zh/wiki/equivariant-networks/)讲解了这些架构。[高斯过程](/zh/wiki/gaussian-processes/)、[贝叶斯优化](/zh/wiki/bayesian-optimization/)和[主动学习](/zh/wiki/active-learning/)讲解了搜索循环，[深度集成](/zh/wiki/deep-ensembles/)和[不确定性校准](/zh/wiki/uncertainty-calibration/)讲解了它所依赖的不确定性。另见 `drug-discovery` 和 `scientific-discovery`。
+
+[cgcnn]: https://arxiv.org/abs/1710.10324v2
+[bartel]: https://arxiv.org/abs/2001.10591v2
+[lookman]: https://www.nature.com/articles/s41524-019-0153-8
+[gnome]: https://pmc.ncbi.nlm.nih.gov/articles/PMC10700131/
+[cheetham]: https://pmc.ncbi.nlm.nih.gov/articles/PMC11044265/
+[leeman]: https://journals.aps.org/prxenergy/abstract/10.1103/PRXEnergy.3.011002
+[alab]: https://pmc.ncbi.nlm.nih.gov/articles/PMC10700133/
+[alabfix]: https://pmc.ncbi.nlm.nih.gov/articles/PMC12872444/
