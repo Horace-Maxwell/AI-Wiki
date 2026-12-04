@@ -130,7 +130,7 @@ for (const topic of [
       }).join(' '));
       expect(text).not.toContain('**');
       await page.screenshot({ path: `/tmp/aiwiki-${artifact}-${topic.slug}-${locale}-article-desktop.png` });
-      await page.locator('.article-actions button').first().focus();
+      await page.locator('astro-island:not([ssr]) .article-actions button').first().focus(); // wait for hydration so the click handler exists
       await page.keyboard.press('Enter');
       await expect(page.locator('#prerequisites')).toBeInViewport();
       const prerequisite = page.locator('#prerequisites a[href*="/wiki/"]').first();
