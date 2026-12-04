@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "pr-auc": ["precision-recall", "roc-auc"],
+  "roc-auc": ["confusion-matrix", "model-evaluation"],
   "precision-recall": ["confusion-matrix", "model-evaluation"],
   "confusion-matrix": ["model-evaluation", "bayes-theorem"],
   "inter-annotator-agreement": ["data-labeling", "conditional-probability"],
@@ -944,6 +946,15 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["pr-auc", "imbalanced-learning"],
+  ["pr-auc", "retrieval-metrics"],
+  ["pr-auc", "information-retrieval"],
+  ["pr-auc", "bootstrap"],
+  ["roc-auc", "cost-sensitive-learning"],
+  ["roc-auc", "uncertainty-calibration"],
+  ["roc-auc", "bootstrap"],
+  ["roc-auc", "logistic-regression"],
+  ["roc-auc", "hypothesis-testing"],
   ["precision-recall", "retrieval-metrics"],
   ["precision-recall", "information-retrieval"],
   ["precision-recall", "multi-label-learning"],

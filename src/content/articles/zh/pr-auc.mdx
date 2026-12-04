@@ -1,0 +1,364 @@
+---
+{"topic": "pr-auc", "locale": "zh", "title": "PR 曲线与 PR-AUC：正类稀少时怎样评判排序模型", "description": "精确率–召回率曲线描绘分数阈值滑动时精确率与召回率的关系，它的面积概括了模型能否找出稀有正类而不被误警淹没。本文讲它为什么能在严重不平衡时显示 ROC 曲线藏起的问题，PR 点与 ROC 点怎样一一对应，为什么用直线连接 PR 点会高估面积，平均精确率与梯形面积有何不同，为什么基线等于正类比例，以及怎样跨测试集比较模型、给估计加上区间。", "kind": "concept", "level": "intermediate", "sources": ["davis-goadrich-pr-roc-2006", "boyd-aucpr-2013-scoped-018", "saito-rehmsmeier-prc-2015-scoped-018", "fawcett-roc-2006-scoped-018", "sklearn-model-evaluation-1-7-scoped-018", "sklearn-average-precision-1-7", "sklearn-ranking-code-1-7-2-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). The fact sheet was produced by a research subagent and the prose by a writer subagent; the batch Gemini edit log (gemini-edits-018.json) is empty, so no Gemini style edits were applied to this topic before the check. Ran example.py with the pinned Python (numpy 1.26.4) under OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1 set in the environment; stdout is byte-identical to example.stdout.txt, the python and text blocks in both languages are byte-identical to example.py and its output, and every number quoted in the prose was matched to that output or to the cited source. Re-derived every display equation and hand calculation, including Davis and Goadrich's Table 1 precisions, the hand AP 0.6417, exercise 2 (AP 0.722, interpolated precision 0.333 against 0.393 on a straight line) and exercise 5 (0.476 to 0.724). Reviewed the code for the tie-aware PR points, the AP step sum, the linear trapezoid (which without ties is close to Boyd's lower trapezoid), Boyd's corrected closed-form segment area, the prevalence rebuild and the three intervals; cross-checked AP 0.6417, 0.3110 and 0.2610 with scikit-learn's average_precision_score (installed version 1.9.1, same step-sum code as 1.7.2). Recomputed the Fig. 6 case several ways (integer-step trapezoids and exact integration, with the recall-0.02 point at 8, 8.66 or 9 true positives) and none gives the paper's 0.031; the straight-line area 0.514 also differs from the paper's 0.50. Sources re-read in full text myself: Davis and Goadrich 2006 (§1 to §6, Theorems 3.1 and 3.2, Corollary 3.1, §4 interpolation, Table 1 setup, Fig. 6 text, §5 counterexample); Boyd, Eng and Page 2013 author-hosted accepted version (§1 to §5, Eqs. 1 to 9, Theorem 1 and the footnote correcting the published area formula, §3.2 interval formulas, §4.1 and §4.2 including the 200 examples with 20 positives remark, Conclusion); Saito and Rehmsmeier 2015 printable PDF (Theoretical Background including the moving baseline and the Tools paragraph, Results Simulation, Literature analysis, Re-analysis); Fawcett 2006 §4.2 with the Fig. 5 text; scikit-learn 1.7 user guide §3.4.4.9; the average_precision_score API page at /1.7/ (page shows 1.7.2, including the 0.19 change note); sklearn/metrics/_ranking.py at tag 1.7.2 lines 224 to 234. Also checked consistency with the published precision-recall and confusion-matrix articles. Ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases, the link-target check, aliases against src/data/aliases.json, and byte-identity of the reused source rows against src/data/sources.ts. Not checked: the S1 File of Saito and Rehmsmeier, values read off any figure, and Flach and Kull 2015, which is not cited.", "reviewRecord": "pr-auc"}
+---
+<h2 id="intuition">当针很少的时候</h2>
+
+精确率–召回率（PR）曲线对每个阈值展示两件事：模型找到了多少真实正类，它的报警里又有多少是对的。曲线下的面积用一个数概括模型把稀有正类挑出来的能力。正类稀少时，比如支付中的欺诈或病人中的罕见病，就该看这条曲线。
+
+精确率是被标记的样本中真正为正类的比例。召回率是全部正类中被标记的比例。已发表的[精确率与召回率](/zh/wiki/precision-recall/)一文在单个阈值上定义了这两个量；这里我们滑动阈值，看整条曲线。
+
+为什么不直接用 ROC 曲线？ROC 曲线画的是假阳性率，即负类中被误标的比例。负类比正类多一千倍时，极小的假阳性率也可能意味着误警远多于真正命中。精确率直接拿误警和真正命中相比，所以能把问题显示出来。[§1][dg]
+
+设想一个模型在10万笔支付中标记1%，其中有100笔是欺诈。如果它在1000次标记里抓到50笔欺诈，假阳性率不到1%，在 ROC 图上看起来很出色。它的精确率却是5%：每20次报警有19次是错的。（这些数字只作说明。）
+
+PR 曲线也有自己的陷阱。它的基线随正类比例移动，用直线连接它的点会高估面积，它的面积还有几种互不一致的算法。本文逐一讲解。[Theoretical Background][saito] [§4][dg]
+
+<h2 id="theory">曲线、面积与基线</h2>
+
+本节先定义曲线，把它和 ROC 空间联系起来，讲清插值和两种常见的面积估计，然后讲基线、比较和区间。
+
+### 曲线
+
+取一个有 $P$ 个正类、$N$ 个负类的测试集。在阈值 $t$ 处，统计分数达到或超过 $t$ 的样本中的真阳性数 $\mathrm{TP}(t)$ 和假阳性数 $\mathrm{FP}(t)$。
+
+$$\mathrm{Recall}(t)=\frac{\mathrm{TP}(t)}{P},\qquad \mathrm{Precision}(t)=\frac{\mathrm{TP}(t)}{\mathrm{TP}(t)+\mathrm{FP}(t)}$$
+
+用文字说：召回率是找到的正类所占的比例，精确率是报警中正确的比例。召回率放在横轴，精确率放在纵轴。[§2][dg]
+
+召回率就是 ROC 曲线上的真阳性率。精确率是新的量。降低阈值会让召回率升向1，精确率则通常下滑，趋向正类所占的比例。[§2][boyd]
+
+曲线的起点很脆弱。得分最高的那一个样本是正类还是负类，会把曲线左端推到精确率1或0。所以召回率很低处的精确率方差很大。[§2][boyd]
+
+### 同样的点，不同的画面
+
+对固定的测试集，只要召回率不为零，每个 ROC 点都恰好对应一个 PR 点，反之亦然。两者都只是同一个混淆矩阵的不同视图。[Thm. 3.1][dg] 一条曲线在 ROC 空间处处位于另一条之上，当且仅当它在 PR 空间也如此。[Thm. 3.2][dg]
+
+这个联系可以用比率写出来。设 $\pi=P/(P+N)$ 为正类比例。
+
+$$\mathrm{Precision}=\frac{\pi\,\mathrm{TPR}}{\pi\,\mathrm{TPR}+(1-\pi)\,\mathrm{FPR}}$$
+
+用文字说：精确率是全部命中中真命中的份额；按每个样本算，真命中是 $\pi\,\mathrm{TPR}$，假命中是 $(1-\pi)\,\mathrm{FPR}$。Boyd 等人用贝叶斯法则写出了同样的关系。[§2][boyd]
+
+这个公式说明了两种图为什么看起来差别这么大。TPR 和 FPR 不依赖 $\pi$，精确率却依赖。$\pi$ 很小时，假阳性率乘上的是很大的 $1-\pi$，对面只是很小的 $\pi$。
+
+Fawcett 用两个分类器演示了这一点。在平衡数据上，以及负类多十倍的数据上，它们的 ROC 曲线完全相同。PR 曲线却差别很大，哪个分类器看起来更好也可能改变。[§4.2][fawcett] Saito 和 Rehmsmeier 在模拟中得到同样的结果。召回率50%处的同一个点，在平衡数据上精确率是75%，负类多十倍时是25%。ROC 图却没有变化。[Results: Simulation][saito]
+
+### 为什么直线是错的
+
+在 ROC 曲线上，可以用直线连接两点。在两个阈值之间按权重抛硬币，就能达到线上的每一点。[§4][dg] 在 PR 曲线上这行不通。精确率的分母里有假阳性，所以它不随召回率线性变化。Davis 和 Goadrich 把 PR 空间里的线性插值称为一个错误，它会高估性能。[§4][dg]
+
+正确的做法是对计数插值。从点 A 走到点 B，每多一个真阳性，就带来固定数目的额外假阳性，这个数叫局部偏斜。[§4][dg]
+
+$$\mathrm{FP}(x)=\mathrm{FP}_A+\frac{\mathrm{FP}_B-\mathrm{FP}_A}{\mathrm{TP}_B-\mathrm{TP}_A}\,x,\qquad p(x)=\frac{\mathrm{TP}_A+x}{\mathrm{TP}_A+x+\mathrm{FP}(x)}$$
+
+用文字说：在 A 的基础上加 $x$ 个真阳性，按局部偏斜加上假阳性，再由计数算精确率。结果是一条弯到直线下方的曲线。
+
+他们的表1有20个正类，A 点有5个真阳性和5个假阳性，B 点有10个真阳性和30个假阳性。局部偏斜是5。召回率从0.25升到0.50时，精确率依次为0.500、0.375、0.318、0.286、0.265、0.250，并不是等步下降。[§4, Table 1][dg] 这等同于在 ROC 空间画直线再换算到 PR 空间。Boyd 等人给出了这条曲线及其面积的闭式表达，并证明它不依赖 $\pi$。[§3.1, Thm. 1][boyd]
+
+两点相距很远时，误差可能极大。Davis 和 Goadrich 取召回率0.02、精确率1的单个 PR 点，把它连到曲线终点。数据集有433个正类和56,164个负类。正确插值给出面积0.031，直线给出0.50。[§4][dg]
+
+同样的对应关系给出了 ROC 凸包在 PR 空间的对应物。先在 ROC 空间建凸包，换算它的点，再正确插值；Davis 和 Goadrich 称之为可达 PR 曲线。[Cor. 3.1][dg]
+
+### 面积的两种量法
+
+Boyd 等人把 PR 曲线下的面积定义为按正类分数分布加权平均的精确率。[§2, Eqs. 1–2][boyd] 有好几种估计量瞄准这个量，常见的有两种。
+
+<strong>平均精确率（AP）</strong>把每个阈值处的精确率加起来，权重是召回率在那里升高了多少。
+
+$$\mathrm{AP}=\sum_{k}(R_k-R_{k-1})\,P_k$$
+
+用文字说：沿着阈值 $k$ 往下走；召回率每从 $R_{k-1}$ 升到 $R_k$，就把这一步乘上该阈值处的精确率 $P_k$ 加进来，起点是 $R_0=0$。没有并列时，它等于在每个正类所在名次上测得的精确率的平均。[§3.1, Eq. 9][boyd]
+
+scikit-learn 的 `average_precision_score` 用的就是这个公式，不做插值。随机预测时，它给出正类所占的比例。[§3.4.4.9][skguide] 它的文档指出，阶梯求和不同于梯形面积；梯形面积用线性插值，可能过于乐观。[API][skap] 1.7.2版的代码把它算成阶梯函数的积分。[lines 224–234][skcode]
+
+<strong>梯形面积</strong>用直线连接相邻的 PR 点。Boyd 等人把连接最高精确率的版本称为上梯形，并指出它继承了线性插值的乐观偏差。[§3.1][boyd] 在他们的模拟中，最稳健的是下梯形、平均精确率和插值中位数估计，他们推荐这三种。[§4.1, §5][boyd]
+
+所以“PR-AUC”并不是唯一的一个数。一定要说明用了哪种估计。
+
+### 基线就是正类比例
+
+ROC 曲线的基线总是同一条对角线，面积0.5。PR 曲线的基线是精确率等于 $\pi=P/(P+N)$ 的水平线：平衡数据上是0.5，每个正类对十个负类时是0.09。随机分类器的面积也等于 $\pi$。[Theoretical Background][saito]
+
+这使得单看一个 PR-AUC 很难解读。正类占25%时，AP 为0.3很弱；正类占2%时，同样的0.3就很强。Saito 和 Rehmsmeier 把移动的基线看作优点：它显示了任务有多难。[Results: Re-analysis][saito]
+
+### 跨测试集比较
+
+因为精确率依赖 $\pi$，两个正类比例不同的测试集上的 AP 不能直接比较。由上面的公式可以得出两个办法。
+
+第一，在同一个测试集上比较模型，至少要保证类别构成相同。第二，如果测试集必须不同，就用精确率公式，从各自的 TPR 和 FPR 出发，在同一个正类比例下重建精确率。Boyd 等人的估计量本来就把 $\pi$ 当作可以给定的输入。[§3.1][boyd] 第二步假设每一类的分数在两个测试集中分布相同；这是我们的示范，不是来源中的规程。
+
+### AP 的区间
+
+有限测试集上的 AP 只是估计，而最要紧的是正类的数目。Boyd 等人指出，$\pi=0.1$ 时200个样本里只有20个正类。[§4.2][boyd]
+
+他们比较了四种区间方法。其中两种是简单公式，$P$ 是正类数：
+
+$$\hat\theta\pm z\sqrt{\frac{\hat\theta(1-\hat\theta)}{P}},\qquad \hat\eta\pm z\hat\tau\ \text{ with }\ \hat\eta=\log\frac{\hat\theta}{1-\hat\theta},\ \hat\tau=\frac{1}{\sqrt{P\hat\theta(1-\hat\theta)}}$$
+
+用文字说：左边是围绕估计值 $\hat\theta$ 的二项区间。右边在对数几率尺度上建区间，再把两端经逻辑函数映射回来，所以区间留在0到1之内。95%时 $z$ 取1.96。[§3.2][boyd]
+
+另外两种是分层 Bootstrap 和10折交叉验证。分层 Bootstrap 分别对正类和负类重采样，使正类比例保持不变。[§3.2][boyd] 在他们的模拟中，小样本时 Bootstrap 和交叉验证区间覆盖真实面积的比例低于95%。二项区间和 logit 区间的覆盖率保持在至少95%。[§4.2, §5][boyd]
+
+<h2 id="implementation">用代码检查插值、AP 与正类比例</h2>
+
+本节用 numpy 检查上面的说法。除第2、3部分沿用 Davis 和 Goadrich 例子中的计数外，所有数据都是合成的。
+
+<strong>手算例子。</strong>四个正类和八个负类，小到可以列出每个 PR 点。
+
+<strong>插值。</strong>Davis 和 Goadrich 的表1和他们的单点例子，用正确插值下的精确面积。
+
+<strong>并列、相同的 ROC-AUC、正类比例与区间。</strong>我们把分数取整制造并列，并在1%和50%的正类比例下比较两个 ROC-AUC 相同的模型。然后展示移动的基线，在共同的正类比例下重建 AP，再给同一个 AP 加上三种区间。
+
+```python
+# Precision-recall curves, average precision and PR interpolation on synthetic scores.
+from statistics import NormalDist
+import numpy as np
+
+
+def pr_points(scores, labels):
+    """Recall and precision after each group of tied scores, from the top score down."""
+    order = np.argsort(-scores, kind="mergesort")
+    s, y = scores[order], labels[order]
+    last = np.r_[np.flatnonzero(np.diff(s)), len(s) - 1]
+    tp, fp = np.cumsum(y)[last], np.cumsum(1 - y)[last]
+    return tp / labels.sum(), tp / (tp + fp), tp, fp
+
+
+def average_precision(recall, precision):
+    return float(np.sum(np.diff(np.r_[0.0, recall]) * precision))  # step sum, no interpolation
+
+
+def linear_area(recall, precision):
+    r, p = np.r_[0.0, recall], np.r_[precision[0], precision]
+    return float(np.sum(np.diff(r) * (p[1:] + p[:-1]) / 2))
+
+
+def segment_area(r1, p1, r2, p2):
+    """Exact area under the PR interpolation that is a straight line in ROC space."""
+    if r2 <= r1:
+        return 0.0
+    a = 1 + (1 - p2) * r2 / (p2 * (r2 - r1)) - (1 - p1) * r1 / (p1 * (r2 - r1))
+    b = (1 - p1) * r1 / p1 - (1 - p2) * r1 * r2 / (p2 * (r2 - r1)) + (1 - p1) * r1 ** 2 / (p1 * (r2 - r1))
+    if abs(b) < 1e-15:
+        return (r2 - r1) / a
+    return (a * r2 - b * np.log(a * r2 + b) - a * r1 + b * np.log(a * r1 + b)) / a ** 2
+
+
+def interpolated_area(recall, precision):
+    r, p = np.r_[0.0, recall], np.r_[precision[0], precision]
+    return float(sum(segment_area(r[i], p[i], r[i + 1], p[i + 1]) for i in range(len(r) - 1)))
+
+
+def roc_auc(scores, labels):
+    _, inverse, counts = np.unique(scores, return_inverse=True, return_counts=True)
+    ranks = (np.cumsum(counts) - (counts - 1) / 2)[inverse]
+    n_pos, n_neg = labels.sum(), len(labels) - labels.sum()
+    return float((ranks[labels == 1].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg))
+
+
+def labelled(pos, neg):
+    return np.r_[pos, neg], np.r_[np.ones(len(pos)), np.zeros(len(neg))]
+
+
+def quantile_scores(n, mean=0.0, sd=1.0):
+    return np.array([mean + sd * NormalDist().inv_cdf((i + 0.5) / n) for i in range(n)])
+
+
+# 1. Twelve scores by hand: 4 positives, 8 negatives.
+pos = np.array([0.95, 0.80, 0.60, 0.30])
+neg = np.array([0.85, 0.70, 0.65, 0.50, 0.40, 0.35, 0.20, 0.10])
+s, y = labelled(pos, neg)
+r, p, tp, fp = pr_points(s, y)
+print("1. hand example: 4 positives, 8 negatives (prevalence 0.333)")
+for t, f, rr, pp in zip(tp, fp, r, p):
+    print("   TP %d FP %d  recall %.2f  precision %.3f" % (t, f, rr, pp))
+print("   AP step sum %.4f | mean precision at each positive %.4f | linear trapezoid %.4f"
+      % (average_precision(r, p), np.mean(p[np.diff(np.r_[0, tp]) == 1]), linear_area(r, p)))
+
+# 2. Davis and Goadrich's interpolation example: 20 positives, 2000 negatives.
+tp_a, fp_a, tp_b, fp_b, n_pos = 5, 5, 10, 30, 20
+skew = (fp_b - fp_a) / (tp_b - tp_a)
+print()
+print("2. interpolating from A (TP 5, FP 5) to B (TP 10, FP 30); local skew %.0f negatives per positive" % skew)
+for x in range(tp_b - tp_a + 1):
+    t, f = tp_a + x, fp_a + skew * x
+    lin = 0.5 + (0.25 - 0.5) * x / (tp_b - tp_a)
+    print("   TP %2d FP %2.0f  recall %.2f  precision %.3f  (straight line in PR space: %.3f)" % (t, f, t / n_pos, t / (t + f), lin))
+print("   area from recall 0.25 to 0.50: correct %.4f, straight line %.4f"
+      % (segment_area(0.25, 0.5, 0.5, 0.25), 0.25 * (0.5 + 0.25) / 2))
+
+# 3. One point (recall 0.02, precision 1) joined to the end point, 433 positives and 56164 negatives.
+end_p = 433 / (433 + 56164)
+print()
+print("3. a single PR point (0.02, 1.00) with the end point (1.00, %.4f)" % end_p)
+print("   area with correct interpolation %.3f, with a straight line %.3f"
+      % (0.02 + segment_area(0.02, 1.0, 1.0, end_p), 0.02 + 0.98 * (1 + end_p) / 2))
+
+# 4. Coarse scores create ties, so neighbouring PR points are far apart.
+rng = np.random.default_rng(2013)
+pos, neg = rng.normal(1.5, 1.0, 100), rng.normal(0.0, 1.0, 1900)
+for label, digits in [("raw scores", 6), ("scores rounded to 0.5", None)]:
+    sp = np.round(pos, digits) if digits else np.round(pos * 2) / 2
+    sn = np.round(neg, digits) if digits else np.round(neg * 2) / 2
+    s, y = labelled(sp, sn)
+    r, p, _, _ = pr_points(s, y)
+    print() if digits else None
+    print("4. %-22s %4d PR points  AP %.4f  correct interpolation %.4f  linear trapezoid %.4f  ROC-AUC %.4f"
+          % (label, len(r), average_precision(r, p), interpolated_area(r, p), linear_area(r, p), roc_auc(s, y)))
+
+# 5. Same ROC-AUC, different PR-AUC: the model that ranks a few positives very high wins under imbalance.
+neg_q = quantile_scores(39600)
+models = {"A: positives N(1.31, 1)  ": quantile_scores(400, 1.31, 1.0),
+          "B: positives N(2.24, 2.2)": quantile_scores(400, 2.24, 2.2)}
+print()
+print("5. two models, 400 positives (quantile scores), negatives at 1% and 50% prevalence")
+for name, pos_q in models.items():
+    out = []
+    for neg_set in (neg_q, neg_q[::99]):
+        s, y = labelled(pos_q, neg_set)
+        r, p, _, _ = pr_points(s, y)
+        out.append((roc_auc(s, y), average_precision(r, p)))
+    print("   %s ROC-AUC %.3f / %.3f   AP at 1%% %.3f   AP at 50%% %.3f" % (name, out[0][0], out[1][0], out[0][1], out[1][1]))
+
+# 6. The baseline equals the prevalence, so AP from different test sets is not comparable directly.
+print()
+print("6. random scores (average AP over 200 shuffles) and model A at three prevalences")
+pos_a = models["A: positives N(1.31, 1)  "]
+for n_neg in (400, 3600, 39600):
+    y = np.r_[np.ones(400), np.zeros(n_neg)]
+    rand_ap = np.mean([average_precision(*pr_points(rng.permutation(len(y)).astype(float), y)[:2]) for _ in range(200)])
+    s = np.r_[pos_a, neg_q[::39600 // n_neg]]
+    r, p, tp, fp = pr_points(s, y)
+    tpr, fpr = tp / 400, fp / n_neg
+    target = 0.05  # precision rebuilt from TPR and FPR at a common prevalence
+    p_target = target * tpr / (target * tpr + (1 - target) * fpr)
+    print("   prevalence %.3f  random AP %.3f  model A AP %.3f  ROC-AUC %.3f  AP re-weighted to 5%% prevalence %.3f"
+          % (400 / (400 + n_neg), rand_ap, average_precision(r, p), roc_auc(s, y), average_precision(r, p_target)))
+
+# 7. Confidence intervals for AP on one sample with 100 positives and 900 negatives.
+pos, neg = rng.normal(1.5, 1.0, 100), rng.normal(0.0, 1.0, 900)
+s, y = labelled(pos, neg)
+ap = average_precision(*pr_points(s, y)[:2])
+z = NormalDist().inv_cdf(0.975)
+half = z * np.sqrt(ap * (1 - ap) / 100)
+eta, tau = np.log(ap / (1 - ap)), 1 / np.sqrt(100 * ap * (1 - ap))
+boot = [average_precision(*pr_points(*labelled(rng.choice(pos, 100), rng.choice(neg, 900)))[:2]) for _ in range(1000)]
+print()
+print("7. one sample, 100 positives and 900 negatives: AP %.3f" % ap)
+print("   binomial interval %.3f to %.3f" % (ap - half, ap + half))
+print("   logit interval    %.3f to %.3f" % (1 / (1 + np.exp(-(eta - z * tau))), 1 / (1 + np.exp(-(eta + z * tau)))))
+print("   stratified bootstrap (1000 resamples, percentiles) %.3f to %.3f" % tuple(np.percentile(boot, [2.5, 97.5])))
+```
+
+程序输出：
+
+```text
+1. hand example: 4 positives, 8 negatives (prevalence 0.333)
+   TP 1 FP 0  recall 0.25  precision 1.000
+   TP 1 FP 1  recall 0.25  precision 0.500
+   TP 2 FP 1  recall 0.50  precision 0.667
+   TP 2 FP 2  recall 0.50  precision 0.500
+   TP 2 FP 3  recall 0.50  precision 0.400
+   TP 3 FP 3  recall 0.75  precision 0.500
+   TP 3 FP 4  recall 0.75  precision 0.429
+   TP 3 FP 5  recall 0.75  precision 0.375
+   TP 3 FP 6  recall 0.75  precision 0.333
+   TP 4 FP 6  recall 1.00  precision 0.400
+   TP 4 FP 7  recall 1.00  precision 0.364
+   TP 4 FP 8  recall 1.00  precision 0.333
+   AP step sum 0.6417 | mean precision at each positive 0.6417 | linear trapezoid 0.6000
+
+2. interpolating from A (TP 5, FP 5) to B (TP 10, FP 30); local skew 5 negatives per positive
+   TP  5 FP  5  recall 0.25  precision 0.500  (straight line in PR space: 0.500)
+   TP  6 FP 10  recall 0.30  precision 0.375  (straight line in PR space: 0.450)
+   TP  7 FP 15  recall 0.35  precision 0.318  (straight line in PR space: 0.400)
+   TP  8 FP 20  recall 0.40  precision 0.286  (straight line in PR space: 0.350)
+   TP  9 FP 25  recall 0.45  precision 0.265  (straight line in PR space: 0.300)
+   TP 10 FP 30  recall 0.50  precision 0.250  (straight line in PR space: 0.250)
+   area from recall 0.25 to 0.50: correct 0.0802, straight line 0.0938
+
+3. a single PR point (0.02, 1.00) with the end point (1.00, 0.0077)
+   area with correct interpolation 0.029, with a straight line 0.514
+
+4. raw scores             1999 PR points  AP 0.3110  correct interpolation 0.3067  linear trapezoid 0.3066  ROC-AUC 0.8604
+4. scores rounded to 0.5    14 PR points  AP 0.2610  correct interpolation 0.2892  linear trapezoid 0.3003  ROC-AUC 0.8535
+
+5. two models, 400 positives (quantile scores), negatives at 1% and 50% prevalence
+   A: positives N(1.31, 1)   ROC-AUC 0.823 / 0.824   AP at 1% 0.081   AP at 50% 0.824
+   B: positives N(2.24, 2.2) ROC-AUC 0.823 / 0.824   AP at 1% 0.449   AP at 50% 0.874
+
+6. random scores (average AP over 200 shuffles) and model A at three prevalences
+   prevalence 0.500  random AP 0.506  model A AP 0.824  ROC-AUC 0.824  AP re-weighted to 5% prevalence 0.296
+   prevalence 0.100  random AP 0.102  model A AP 0.409  ROC-AUC 0.823  AP re-weighted to 5% prevalence 0.272
+   prevalence 0.010  random AP 0.010  model A AP 0.081  ROC-AUC 0.823  AP re-weighted to 5% prevalence 0.267
+
+7. one sample, 100 positives and 900 negatives: AP 0.507
+   binomial interval 0.409 to 0.605
+   logit interval    0.410 to 0.604
+   stratified bootstrap (1000 resamples, percentiles) 0.419 to 0.593
+```
+
+<strong>手算例子中的 AP。</strong>四个正类处的精确率分别是1.000、0.667、0.500和0.400。每个正类带来0.25的召回率，所以 AP 是 $0.25\times(1+0.667+0.5+0.4)=0.6417$，与各正类处精确率的平均相同。我们的线性梯形把每个 PR 点连到下一个点；没有并列时，它接近 Boyd 等人的下梯形。这里它给出0.6000，更低。AP 取每个正类之后紧接着的精确率，梯形则把它和之前更低的精确率平均。
+
+<strong>直线会高估。</strong>在 Davis 和 Goadrich 的 A、B 两点之间，正确的精确率就是他们表1中的数值。直线则依次是0.450、0.400、0.350、0.300。在这一段上，正确面积是0.0802，直线面积是0.0938。在他们的单点例子中，我们得到0.029对0.514；论文报告的是0.031和0.50。我们没能精确复现论文的数字。连不需要插值的直线面积也对不上，所以差距不能用我们的积分方法来解释。无论用哪组数字，直线都把面积高估了十五倍以上。
+
+<strong>并列让各种估计分歧。</strong>原始分数有1999个 PR 点，AP 是0.3110，正确插值0.3067，线性梯形0.3066。把分数按0.5取整后，只剩14个点。这时 AP 是0.2610，正确插值0.2892，线性梯形0.3003，最高。ROC-AUC 几乎不动，从0.8604变为0.8535。
+
+<strong>ROC-AUC 相同，PR-AUC 差别很大。</strong>模型 A 和 B 的 ROC-AUC 都是0.823。正类比例50%时，两者的 AP 接近，0.824对0.874。正类比例1%时，A 的 AP 是0.081，B 是0.449。B 把一部分正类排得远高于所有负类，而 PR 面积奖励低召回率处的高精确率。Davis 和 Goadrich 用一个反例说明了同一点。ROC 中的0.875对0.813，在 PR 中变成了0.038对0.514。[§5][dg]
+
+<strong>基线跟着正类比例走。</strong>正类比例为0.5、0.1和0.01时，随机分数的 AP 分别是0.506、0.102和0.010。模型 A 的 AP 是0.824、0.409和0.081，而 ROC-AUC 每次都一样。在共同的5%正类比例下重建后，三者变为0.296、0.272和0.267，接近得多。小的平衡集仍然偏高。我们的解释是：只有400个负类时，排在最前的正类常常一个假阳性也碰不到，于是那里重建的精确率恰好是1。
+
+<strong>三种区间。</strong>在一个有100个正类、900个负类的样本上，AP 是0.507。二项区间是0.409到0.605，logit 区间是0.410到0.604，分层百分位 Bootstrap 是0.419到0.593。单独一次抽样看不出覆盖率；偏向公式区间的证据来自 Boyd 等人的模拟。
+
+<h2 id="limitations">PR 曲线在哪里会误导</h2>
+
+本节列出 PR 曲线和示例的局限。
+
+<strong>没有固定的基线。</strong>不附上正类比例，PR-AUC 就没什么意义。[Theoretical Background][saito] 两者都要报告，并与基线 $\pi$ 比较。
+
+<strong>估计量很多。</strong>AP、上下梯形和各种插值估计在同一组分数上给出不同的数，有并列或阈值稀疏时尤其如此。[§3.1][boyd] 线性插值会高估。[§4][dg] 要写明用的是哪种估计，不要拿一篇论文的 AP 去比另一篇的梯形面积。
+
+<strong>低召回率处不稳定。</strong>最前面的几个名次主导曲线左端，那里的精确率方差很大。[§2][boyd] 正类数目少时，整个面积都很嘈杂。
+
+<strong>不计入的负类。</strong>精确率和召回率都不看真阴性。这适合负类是一大片无关背景的任务，但也意味着曲线说明不了负类被识别得怎样。
+
+<strong>仍然没有工作点。</strong>和 ROC-AUC 一样，PR-AUC 也对阈值取平均。部署的系统需要按代价选定一个阈值，见已发表的[代价敏感学习](/zh/wiki/cost-sensitive-learning/)一文。
+
+<strong>区间证据来自模拟。</strong>Boyd 等人的覆盖率结果来自三种模拟的分数分布。它们是参考，不能保证适用于每个数据集。[§4, §5][boyd]
+
+<strong>过时的工具说明。</strong>Saito 和 Rehmsmeier 在2015年的调查中指出，一个流行的 R 包缺少 PR 非线性插值。[Theoretical Background, Tools][saito] 工具会变；要核实你用的工具算的是什么。
+
+<strong>示例只是玩具。</strong>正态分数分布、分位数分数和单一随机种子，只用来展示机制。
+
+<h2 id="exercises">习题</h2>
+
+这些习题检查基线、两道手算、一个反例、一次证据判断和一个区间。
+
+1. 为什么随机排序的 AP 等于正类比例，而它的 ROC-AUC 在任何正类比例下都是0.5？
+   <strong>答案：</strong>在随机顺序下，每个阈值选中的都是随机的一部分样本，所以各处精确率都约为 $\pi$。AP 是精确率的平均，也约为 $\pi$。TPR 和 FPR 一起上升，形成面积0.5的对角线。玩具例子在正类比例0.5、0.1和0.01时给出0.506、0.102和0.010。
+2. 一个排序从上往下是 +、−、+、−、−、+（三个正类）。AP 是多少？再在有10个正类的数据集上，在 A（2个真阳性、2个假阳性）和 B（4个真阳性、10个假阳性）之间取中点插值。
+   <strong>答案：</strong>各正类处的精确率是1/1、2/3和3/6，所以 AP $=(1+0.667+0.5)/3=0.722$。局部偏斜是 $(10-2)/(4-2)=4$。真阳性为3时有6个假阳性，于是召回率0.3，精确率 $3/9=0.333$。直线会给出 $(0.5+0.286)/2=0.393$，偏高。
+3. 两个模型的 ROC-AUC 都是0.823。它们的 PR-AUC 会差很多吗？
+   <strong>答案：</strong>会。玩具例子中正类比例为1%时，A 的 AP 是0.081，B 是0.449。B 把一部分正类排得远高于所有负类，而 PR 面积奖励低召回率处的高精确率。Davis 和 Goadrich 的反例表明，排序甚至可能颠倒。
+4. 团队1在正类占25%的测试集上报告 AP 0.30，团队2在正类占2%的测试集上报告 AP 0.20。谁的模型更好？
+   <strong>答案：</strong>这些数字无法判断。团队1只比它的基线0.25高一点；团队2是它的基线0.02的十倍。应当在同一测试分布上评估两者，或者从各自的 TPR 和 FPR 出发，在共同的正类比例下重建精确率。玩具例子中，同一模型的0.824、0.409和0.081，重建后变为0.296、0.272和0.267。
+5. 一种罕见病筛查在60个正类和6000个负类上测试，得到 AP 0.60。给出一个区间，并说明还应报告什么。
+   <strong>答案：</strong>二项区间：$0.60\pm1.96\sqrt{0.24/60}=0.60\pm0.124$，即0.476到0.724。logit 区间与之相近，并且留在0到1之内。Boyd 等人发现，正类很少时百分位 Bootstrap 区间的覆盖率偏低，所以公式区间是更稳妥的默认选择。还要报告正类比例 60/6060 ≈ 0.0099，作为基线。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯 PR 曲线怎样进入机器学习，并给出下一步读什么。
+
+精确率和召回率来自信息检索，那里 PR 图很常用。Fawcett 指出，网页检索中也用 PR 图，其中无关网页的数量远远超过相关网页。[§4.2][fawcett] Davis 和 Goadrich 2006年的论文证明了它与 ROC 空间的一一对应。论文还定义了可达 PR 曲线，并说明了线性插值为什么失效。[§3–§5][dg]
+
+Boyd、Eng 和 Page 在2013年比较了面积的各种估计量和区间。[§1][boyd] Saito 和 Rehmsmeier 2015年的研究认为，在不平衡数据上 PR 图比 ROC 图更有信息量。在他们调查的33项基于大型不平衡数据的二分类 SVM 研究中，22项用了 ROC，只有4项用了 PR。[Results: Literature analysis][saito] scikit-learn 在0.19版把 AP 从线性插值改为阶梯求和。[API][skap]
+
+下一步：[类别不平衡学习](/zh/wiki/imbalanced-learning/)在稀有类别上比较 PR 与 ROC，[检索指标](/zh/wiki/retrieval-metrics/)讲排序列表上的 AP 与 MAP，[信息检索](/zh/wiki/information-retrieval/)提供背景。[Bootstrap](/zh/wiki/bootstrap/) 讲重采样，[工程评测与实验设计](/zh/wiki/model-evaluation/)讲测试设计。已发表的[混淆矩阵](/zh/wiki/confusion-matrix/)一文讲每个 PR 点背后的那张表。本批相关主题有 `roc-auc`、`calibration-metrics` 和 `ranking-metrics`。
+
+[dg]: https://ftp.cs.wisc.edu/machine-learning/shavlik-group/davis.icml06.pdf
+[boyd]: https://pages.cs.wisc.edu/~boyd/aucpr_final.pdf
+[saito]: https://doi.org/10.1371/journal.pone.0118432
+[fawcett]: https://doi.org/10.1016/j.patrec.2005.10.010
+[skguide]: https://scikit-learn.org/1.7/modules/model_evaluation.html
+[skap]: https://scikit-learn.org/1.7/modules/generated/sklearn.metrics.average_precision_score.html
+[skcode]: https://github.com/scikit-learn/scikit-learn/blob/1.7.2/sklearn/metrics/_ranking.py
