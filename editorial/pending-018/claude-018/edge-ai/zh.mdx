@@ -1,0 +1,351 @@
+---
+{"topic": "edge-ai", "locale": "zh", "title": "边缘 AI：在数据产生的地方运行模型", "description": "边缘 AI 把训练好的模型放在产生数据的设备上或其旁边运行，例如传感器、摄像头、微控制器或网关。本文介绍人们为什么这样做（延迟、上行带宽与无线电能耗、隐私、离线可用），最小的设备受什么限制（以 KB 计的 SRAM、毫瓦级功耗、没有操作系统），TinyML 框架怎样规划内存，原地执行和分块执行怎样降低峰值内存，以及怎样在设备和云之间切分一个网络。", "kind": "engineering", "level": "intermediate", "sources": ["david-tflm-2021-scoped-018", "lin-mcunet-2020-scoped-018", "lin-mcunetv2-2021-scoped-018", "kang-neurosurgeon-2017-scoped-018", "sandler-mobilenetv2-arxiv-scoped-018"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">在传感器旁边计算</h2>
+
+边缘 AI 指的是：把训练好的模型放在采集数据的设备上运行，或放在它旁边的小盒子里运行，而不是把数据送到远处的服务器。门铃摄像头自己判断“有没有人”，就是一个例子。智能音箱在本机监听唤醒词、不把每一段声音都上传，也是一个例子。
+
+人们这样做有四个朴素的理由。答案来得更快，因为不用等网络。经过网络的数据更少，省下带宽，也省下无线电消耗的电量。原始数据可以留在设备上，这有助于隐私。没有网络的地方，设备照样能工作。[§3.2][neuro] [Broader Impacts][mcunet]
+
+用简单的算术看一下带宽这一条。一台摄像头以每秒10帧上传160×160的原始彩色画面（每像素3字节），大约需要每秒6.14兆比特的上行带宽。如果每帧只发一个字节的标签，每秒只要0.08千比特。
+
+难处在于，边缘设备可能非常小。最小的是微控制器：一整台计算机做在一块便宜的芯片上，内存常常只有几百 KB，没有操作系统，功耗预算只有几毫瓦。在这类芯片上做机器学习，叫作 TinyML（微型机器学习）。最知名的例子是唤醒词检测，它在数十亿台设备上全天候运行。[§1][tflm]
+
+本文讲这些设备受什么限制，以及推理框架怎样把一个网络塞进去。本文还讲：当单靠设备或单靠云都不是最好时，怎样在两者之间切分一个网络。手机介于微控制器和服务器之间，是姊妹篇 `mobile-inference` 的主题。
+
+<h2 id="theory">内存、框架与切分点</h2>
+
+本节先量一量这些限制，再看推理时内存花在哪里。接着介绍降低内存的框架和技巧，最后讲设备与云之间的切分。
+
+### 小到什么程度
+
+一块微控制器（MCU）通常不到几美元，可能只靠几毫瓦运行；手机和台式机的处理器则要几瓦。[§2.3][tflm] 较大的嵌入式系统有几 MB 的闪存，以及最多约1 MB 的 SRAM，也就是快速的工作内存。较小的只有几百 KB 甚至更少，而且常常由两者分摊。[§2.3][tflm]
+
+MCUNet 用作例子的开发板是 STM32F746，采用 Arm Cortex-M7 内核，有320 kB SRAM 和1 MB 闪存。Lin 等人估计，微控制器的内存比手机小约三个数量级，比云端 GPU 小五到六个数量级。这类芯片是“裸机”：没有操作系统，也没有 DRAM。[§1, Table 1][mcunet]
+
+程序员习以为常的许多便利，这里都没有。David 等人列出了可移植的嵌入式框架不能依赖的东西：动态内存分配、虚拟内存、操作系统、文件系统和浮点硬件。[§2.1][tflm]
+
+### 两种内存，两道限制
+
+两种内存放的东西不同。闪存是只读存储，放模型权重。SRAM 可读可写，放激活，也就是每层算出的中间结果。[§2][mcunet]
+
+这一区分很要紧，因为两道限制互不相干。在那块320 kB 的板子上，ResNet-50 超出闪存限制约100倍。MobileNetV2 超出 SRAM 限制22倍，即使是8位整数版本也大了5.3倍。[§1][mcunet]
+
+参数少并不保证放得下。在相近的 ImageNet 精度下，MobileNetV2 的参数比 ResNet-18 少4.6倍，峰值激活却大1.8倍。[§1][mcunet] 这一架构怎样搭建，见 [MobileNet](/zh/wiki/mobilenet/)。
+
+### 峰值从哪里来
+
+大多数框架逐层运行网络。每一层读入完整的输入、写出完整的输出，等这一层算完，输入才能释放。[§3.1][mcunetv2] 所以所需内存由最坏的那一层决定。
+
+$$M_{\text{peak}}=\max_{\ell}\left(|x_{\ell-1}|+|x_{\ell}|\right)$$
+
+意思是：对每一层 $\ell$，把它的输入 $x_{\ell-1}$ 和输出 $x_\ell$ 的字节数相加，取其中最大的和；$x_0$ 是输入图像。这是 Sandler 等人所给界限的简化形式，原式还计入每个运算内部的临时空间。[§5.1][mnv2]
+
+最坏的层通常在前面。卷积网络每过一个阶段，图像的高和宽减半，像素少到四分之一；通道数却最多只增加一倍。所以越往深处，激活越小。[§2][mcunetv2]
+
+看一个具体例子：MobileNetV2 的第一层处理224×224的彩色图像，读入3×224²字节，写出32×112²字节。即使用8位整数，也要539 kB，远远超出 MCU 的容量。在 MobileNetV2 中，前五个块的峰值远高于其余13个块。其中最坏的一块，内存用量约是网络其余部分的八倍。[§1–§2][mcunetv2]
+
+### TensorFlow Lite Micro：解释器加固定内存区
+
+TensorFlow Lite Micro（TFLM）是一个面向微控制器的开源推理框架。它沿用 TensorFlow Lite 的转换器和模型格式。大多数目标设备没有文件系统，所以模型文件被编译进程序，成为一个 C 数组。[§3.3, §4.3.1][tflm]
+
+TFLM 是解释器：一个固定的程序在运行时读取模型描述，再为每个运算调用一个计算核，也就是编译好的例程。另一种做法是为每个模型生成专用代码。解释器的好处是，在现场更新模型时不必重新构建程序。[§4.2][tflm]
+
+内存管理不用分配器。应用程序交给 TFLM 一整块连续内存，叫作内存区（arena）。所有分配都在初始化时从这里完成，模型运行期间不再分配，所以长时间运行的设备不会因为内存碎片而出错。[§4.1, §4.4.1][tflm]
+
+在内存区内部，内存规划器负责复用空间。一个缓冲区只需从写它的那一层存在到最后一个读它的层。把大小和生存期已知的缓冲区排进内存，是一个装箱问题，所以 TFLM 用简单的“首次适应递减”规则，通常效果不错。规划器在初始化时就要知道每个尺寸，因此 TFLM 不支持运行时改变的输入形状。[§4.4.2][tflm]
+
+算子覆盖是实打实的限制。TensorFlow 有一千四百多个运算，TensorFlow Lite 只支持约130个。模型若用了不支持的运算就无法导出，而开发者常常在训练完之后才发现。[§2.4, §3.3][tflm]
+
+速度来自芯片厂商提供的计算核。在一块 Cortex-M4 开发板上，Arm 优化过的 CMSIS-NN 计算核让一个行人检测模型比普通参考实现快4倍以上。在一个很短的唤醒词模型上只快了25%，因为花在计算核里的时间本来就少。[§5.2][tflm]
+
+### MCUNet：生成代码，按整个网络规划
+
+Lin 等人主张相反的设计。按他们的测量，解释器要额外占用 SRAM 和闪存来存元数据，最多可达峰值内存的65%，还增加22%的延迟。他们的引擎 TinyEngine 事先为某一个模型生成代码，只把这个模型用到的运算编译进去。[§2, §3.2][mcunet]
+
+TinyEngine 还根据整个网络的统计来规划内存，而不是一层一层地规划。加上专门优化的计算核，作者报告内存比 TF-Lite Micro 和 CMSIS-NN 少3.4倍，推理快1.7到3.3倍。[Abstract][mcunet]
+
+其中一个技巧很容易看懂。逐通道卷积（depthwise convolution）对每个通道单独滤波，从不混合通道。所以一个通道的输出一算完，这个通道的输入就不再需要，可以被覆盖。这种原地逐通道卷积只需 $N+1$ 个通道的内存，而不是 $2N$ 个。它让实测内存降低了1.6倍。[§3.2, Fig. 7][mcunet]
+
+作者接着让引擎参与循环，搜索放得进开发板的网络结构。这是一种[神经架构搜索](/zh/wiki/neural-architecture-search/)。他们报告在 STM32H743 上取得70.7%的 ImageNet top-1 精度，是现成商用微控制器上第一个超过70%的结果；模型以8位整数部署。[§3.1, §4.2][mcunet] 8位整数推理怎样工作，见[量化](/zh/wiki/quantization/)。
+
+### 分块推理
+
+MCUNetV2 直接对付前面那个峰值。它不让前几层一次处理整张图像，而是一次只处理一小块空间区域。任何时候只保留一块的激活，外加一个存放这一阶段最终输出的缓冲区。[§1, Fig. 3][mcunetv2]
+
+代价是重叠。每个输出像素依赖一片输入像素，也就是它的[感受野](/zh/wiki/receptive-fields/)。相邻的块因此需要相互重叠的输入区域，重叠部分要算两遍。分块阶段的感受野越大，重复计算就越多。[§1][mcunetv2]
+
+对 MobileNetV2 用4×4分块，峰值内存从1372 kB 降到172 kB，低了八倍，总计算量则增加10%。把感受野挪到后面的层，额外计算降到3%。对现有网络，峰值降低了4到8倍。[Abstract, Table 1][mcunetv2]
+
+### 在设备与云之间切分
+
+有时设备该做一部分，服务器做其余部分。Kang 等人测量了原因。对一张152 KB 的图像跑 AlexNet，上传在3G 下要870 ms 以上，LTE 下180 ms，Wi-Fi 下95 ms。计算在手机 CPU 上要382 ms，手机 GPU 上81 ms，服务器 GPU 上6 ms。在只用云的方案里，超过94%的时间花在传数据上。[§3.2][neuro]
+
+各层情况不同。在卷积网络中，输出数据量在卷积层之后变大，在池化层之后变小；每层的计算量则越靠近全连接部分越大。所以在中间切一刀，传的数据可能比原始输入还少，又能把重的层留给服务器。[§4.2][neuro]
+
+他们的调度器 Neurosurgeon 会尝试每一个切分点。如果 $N$ 层中的前 $j$ 层在设备上运行，端到端延迟如下。[§5.2, Algorithm 1][neuro]
+
+$$T(j)=\sum_{i=1}^{j}T^{\text{dev}}_{i}+\frac{D_{j}}{B}+\sum_{k=j+1}^{N}T^{\text{cloud}}_{k}$$
+
+意思是：把第1到第 $j$ 层的设备时间、用上行带宽 $B$ 发送 $D_j$ 字节的时间、其余各层的服务器时间加起来。$D_j$ 是第 $j$ 层之后的数据量，$D_0$ 是原始输入。$j=0$ 表示只用云，$j=N$ 表示只用设备。
+
+同样的搜索也可以改为让设备能耗最小。[§5.2, Algorithm 1][neuro]
+
+$$E(j)=\sum_{i=1}^{j}T^{\text{dev}}_{i}P^{\text{dev}}_{i}+\frac{D_{j}}{B}P^{\text{radio}}$$
+
+意思是：能耗等于设备计算时间乘计算功率，加上发送时间乘无线电功率 $P^{\text{radio}}$。服务器的时间在这里不耗设备的电，所以能耗最优的切分点可以和延迟最优的不同。
+
+Neurosurgeon 用回归模型，根据每层的类型和规模预测它的时间和功率；每种硬件平台只需测一次。运行时，它代入当前的带宽和服务器负载。[§5.1][neuro]
+
+<h2 id="implementation">规划内存，选择切分点</h2>
+
+下面的程序只用 numpy 和标准库。它用8位整数搭一个类似 MobileNetV2 的小网络，逐层列出内存，尝试原地执行和分块执行，再在几种带宽下搜索设备与云之间的最佳切分点。其中所有硬件数字都是为教学虚构的。
+
+```python
+# Synthetic edge-AI planner. Every hardware constant below is invented for
+# teaching; nothing here is a measurement of a real device or network.
+import numpy as np
+
+KB = 1024
+SRAM_BUDGET = 128 * KB          # invented microcontroller SRAM for activations
+FLASH_BUDGET = 1024 * KB        # invented flash for int8 weights
+
+# A small MobileNetV2-like CNN on a 160x160 RGB image, int8 (1 byte per value).
+# (name, kind, kernel, stride, c_in, c_out)
+LAYERS = [
+    ("conv0", "conv", 3, 2, 3, 8),
+    ("dw1", "dw", 3, 1, 8, 8),
+    ("pw2", "pw", 1, 1, 8, 16),
+    ("dw3", "dw", 3, 2, 16, 16),
+    ("pw4", "pw", 1, 1, 16, 48),
+    ("dw5", "dw", 3, 1, 48, 48),
+    ("pw6", "pw", 1, 1, 48, 24),
+    ("dw7", "dw", 3, 2, 24, 24),
+    ("pw8", "pw", 1, 1, 24, 64),
+    ("dw9", "dw", 3, 2, 64, 64),
+    ("pw10", "pw", 1, 1, 64, 256),
+    ("pool", "pool", 10, 10, 256, 256),
+    ("fc", "fc", 1, 1, 256, 10),
+]
+H0 = 160
+
+
+def shapes():
+    h, out = H0, []
+    for name, kind, k, s, cin, cout in LAYERS:
+        h_out = 1 if kind in ("pool", "fc") else h // s
+        out.append((h, h_out))
+        h = h_out
+    return out
+
+
+def macs_per_out_pixel(kind, k, cin, cout):
+    if kind == "conv":
+        return k * k * cin * cout
+    if kind == "dw":
+        return k * k * cout
+    if kind in ("pw", "fc"):
+        return cin * cout
+    return k * k * cout  # pooling: count adds as MACs
+
+
+def params(kind, k, cin, cout):
+    if kind == "conv":
+        return k * k * cin * cout + cout
+    if kind == "dw":
+        return k * k * cout + cout
+    if kind in ("pw", "fc"):
+        return cin * cout + cout
+    return 0
+
+
+SH = shapes()
+in_bytes = [hi * hi * L[4] for L, (hi, ho) in zip(LAYERS, SH)]
+out_bytes = [ho * ho * L[5] for L, (hi, ho) in zip(LAYERS, SH)]
+macs = [ho * ho * macs_per_out_pixel(L[1], L[2], L[4], L[5]) for L, (hi, ho) in zip(LAYERS, SH)]
+
+print("check: MobileNetV2 first layer at 224x224, int8:",
+      f"{(3 * 224 * 224 + 32 * 112 * 112) / KB:.1f} kB")
+
+# 1. Layer-by-layer schedule: each layer holds its whole input and output.
+print("\n1) layer-by-layer peak activation memory (int8)")
+peak_naive = []
+peak_inplace = []
+for i, (L, (hi, ho)) in enumerate(zip(LAYERS, SH)):
+    naive = in_bytes[i] + out_bytes[i]
+    if L[1] == "dw" and L[3] == 1:
+        inplace = in_bytes[i] + ho * ho      # overwrite channel by channel, one spare channel
+    else:
+        inplace = naive
+    peak_naive.append(naive)
+    peak_inplace.append(inplace)
+    print(f"{L[0]:>5} {hi:>3}->{ho:<3} c{L[4]:>3}->{L[5]:<3}  in {in_bytes[i] / KB:6.1f} kB"
+          f"  out {out_bytes[i] / KB:6.1f} kB  sum {naive / KB:6.1f} kB  in-place {inplace / KB:6.1f} kB")
+total_params = sum(params(L[1], L[2], L[4], L[5]) for L in LAYERS)
+print(f"peak, layer-by-layer: {max(peak_naive) / KB:.1f} kB at {LAYERS[int(np.argmax(peak_naive))][0]}"
+      f" (budget {SRAM_BUDGET / KB:.0f} kB)")
+print(f"peak with in-place depthwise: {max(peak_inplace) / KB:.1f} kB at {LAYERS[int(np.argmax(peak_inplace))][0]}")
+print(f"weights: {total_params} int8 parameters = {total_params / KB:.1f} kB of {FLASH_BUDGET / KB:.0f} kB flash")
+print(f"total MACs: {sum(macs) / 1e6:.2f} M")
+
+
+# 2. Patch-based schedule for the first STAGE layers (MCUNetV2 idea).
+def patch_stage(n_patch, stage):
+    """Run layers [0, stage) patch by patch; return peak bytes and stage MACs."""
+    h_end = SH[stage - 1][1]
+    edges = np.linspace(0, h_end, n_patch + 1).astype(int)
+    stage_out = h_end * h_end * LAYERS[stage - 1][5]   # full output buffer of the stage
+    peak, total = 0, 0
+    for r in range(n_patch):
+        for c in range(n_patch):
+            rows, cols = (edges[r], edges[r + 1]), (edges[c], edges[c + 1])
+            need = []
+            for i in range(stage - 1, -1, -1):   # walk backwards to find input regions
+                _, kind, k, s, cin, cout = LAYERS[i]
+                hi = SH[i][0]
+                pad = (k - 1) // 2
+                ins = []
+                for a, b in (rows, cols):
+                    ins.append((max(0, a * s - pad), min(hi, (b - 1) * s - pad + k)))
+                need.append((i, rows, cols, ins[0], ins[1]))
+                rows, cols = ins
+            for i, ro, co, ri, ci in need:
+                _, kind, k, s, cin, cout = LAYERS[i]
+                o = (ro[1] - ro[0]) * (co[1] - co[0])
+                n_in = (ri[1] - ri[0]) * (ci[1] - ci[0])
+                total += o * macs_per_out_pixel(kind, k, cin, cout)
+                live = n_in * cin + o * cout
+                if i == stage - 1:
+                    live = n_in * cin          # output goes straight into the stage buffer
+                peak = max(peak, live + stage_out)
+    return peak, total, stage_out
+
+
+STAGE = 4   # conv0, dw1, pw2, dw3: the high-resolution part
+rest_peak = max(peak_naive[STAGE:])
+rest_inplace = max(peak_inplace[STAGE:])
+base_macs = sum(macs[:STAGE])
+print(f"\n2) patch-based inference for the first {STAGE} layers (output {SH[STAGE - 1][1]}x{SH[STAGE - 1][1]}x{LAYERS[STAGE - 1][5]})")
+print(f"peak of the remaining layers: {rest_peak / KB:.1f} kB layer-by-layer, {rest_inplace / KB:.1f} kB with in-place depthwise")
+for n in (2, 4, 8):
+    p, m, so = patch_stage(n, STAGE)
+    both = max(p, rest_inplace)
+    print(f"{n}x{n} patches: patch-stage peak {p / KB:5.1f} kB (incl. {so / KB:.1f} kB stage output),"
+          f" network peak {max(p, rest_peak) / KB:5.1f} kB, with in-place too {both / KB:5.1f} kB"
+          f" ({'fits' if both <= SRAM_BUDGET else 'over'}), stage MACs +{100 * (m / base_macs - 1):4.1f}%,"
+          f" network MACs +{100 * (m - base_macs) / sum(macs):4.1f}%")
+
+# 3. Device-cloud split point (Neurosurgeon-style exhaustive search).
+DEV_MACS_PER_S = 50e6       # invented device throughput
+CLOUD_MACS_PER_S = 20e9     # invented server throughput
+CLOUD_QUEUE_S = 0.010       # invented server-side fixed delay, paid once if any layer runs there
+DEV_POWER_W = 0.10          # invented power while computing
+RADIO_POWER_W = 0.80        # invented power while transmitting
+
+t_dev = np.array(macs) / DEV_MACS_PER_S
+t_cloud = np.array(macs) / CLOUD_MACS_PER_S
+data = [in_bytes[0]] + out_bytes            # D_0 = raw input, D_j = output of layer j
+N = len(LAYERS)
+names = ["input"] + [L[0] for L in LAYERS]
+
+
+def split_costs(mbit_s):
+    B = mbit_s * 1e6 / 8
+    lat, eng = [], []
+    for j in range(N + 1):
+        tu = data[j] / B
+        cloud = t_cloud[j:].sum() + (CLOUD_QUEUE_S if j < N else 0.0)
+        lat.append(t_dev[:j].sum() + tu + cloud)
+        eng.append(t_dev[:j].sum() * DEV_POWER_W + tu * RADIO_POWER_W)
+    return np.array(lat), np.array(eng)
+
+
+print(f"\n3) split point: device {DEV_MACS_PER_S / 1e6:.0f} MMAC/s, cloud {CLOUD_MACS_PER_S / 1e9:.0f} GMAC/s")
+print("split after:", " ".join(f"{n}({d / KB:.1f}kB)" for n, d in zip(names, data)))
+for mbit in (0.25, 1, 4, 16, 64):
+    lat, eng = split_costs(mbit)
+    jl, je = int(np.argmin(lat)), int(np.argmin(eng))
+    print(f"{mbit:>5} Mbit/s: cloud-only {1000 * lat[0]:7.1f} ms, device-only {1000 * lat[N]:6.1f} ms,"
+          f" best latency after {names[jl]:<5} {1000 * lat[jl]:6.1f} ms;"
+          f" best energy after {names[je]:<5} {1000 * eng[je]:6.2f} mJ")
+
+# 4. Why not just stream the camera? Uplink needed for raw frames vs labels.
+fps = 10
+raw = 160 * 160 * 3 * fps * 8 / 1e6
+print(f"\n4) streaming raw 160x160 RGB at {fps} fps needs {raw:.2f} Mbit/s;"
+      f" sending one 1-byte label per frame needs {fps * 8 / 1e3:.2f} kbit/s")
+```
+
+程序打印出下面讨论的数字。这里1 kB 指1024字节。
+
+<strong>校验。</strong>第一行复现了 MCUNetV2 的数字：MobileNetV2 第一层在224×224下需要539.0 kB。
+
+<strong>两道限制。</strong>这个玩具网络有24,770个参数，8位权重占1024 kB 闪存中的24.2 kB。它的激活峰值是150.0 kB，超过虚构的128 kB SRAM 预算。峰值出现两次：在逐点层 pw2，以及逐通道层 dw5。
+
+<strong>只用原地执行。</strong>原地逐通道执行把 dw1 从100.0 kB 降到56.2 kB，把 dw5 从150.0 kB 降到76.6 kB。但 pw2 是会混合通道的逐点层，仍要150.0 kB，网络还是放不下。
+
+<strong>只用分块。</strong>把前四层分块运行，这一阶段的峰值在2×2分块时降到64.4 kB，4×4时35.6 kB，8×8时28.5 kB。存放阶段输出的25.0 kB 缓冲区是一个下限，块再小也去不掉。但网络后面的 dw5 仍要150.0 kB。
+
+<strong>两者一起用。</strong>第一阶段分块，其余部分原地执行逐通道卷积，峰值是112.5 kB，出现在 pw6，模型放得下了。代价是重复计算：这一阶段的乘加次数在2×2分块时多4.8%，4×4时多14.7%，8×8时多36.5%。折算到整个网络，分别是1.5%、4.7%和11.6%。
+
+<strong>切分点随带宽移动。</strong>设备的计算速度虚构为每秒5000万次乘加，服务器快400倍，另加固定10 ms 的服务器延迟。在0.25和1 Mbit/s 下，发送75.0 kB 的原始图像很慢（2468.1 ms 和624.9 ms），所以全部在设备上算、约182 ms 胜出。在4 Mbit/s 下，最佳选择在中间：设备上跑四层，发送 dw3 之后的25.0 kB，在服务器上完成，共119.4 ms。在16和64 Mbit/s 下，只用云胜出（48.9 ms 和20.1 ms）。
+
+<strong>延迟和能耗意见不一。</strong>在4 Mbit/s 下，能耗最优的是只用设备，18.18 mJ，而不是延迟最优的中间切分。在16 Mbit/s 下，延迟最优的是只用云，能耗最优的却是在 dw3 之后切分，16.03 mJ。无线电的虚构功率0.80 W 是计算功率的八倍，所以发一个大张量比在设备上多算几层更费设备的电。
+
+这些都是虚构平均值的加总，不是测量结果。模型忽略了临时缓冲区、框架自身的内存，以及把结果传回的时间。
+
+<h2 id="limitations">边缘 AI 难在哪里</h2>
+
+本节列出主要代价，以及上面那些数字的附加说明。
+
+<strong>碎片化。</strong>嵌入式芯片、指令集和工具链五花八门，许多工具链还要商业授权。一个团队很难让软件在所有平台上都跑得好。[§2.2][tflm] 优化过的计算核要靠各家芯片厂商提供，收益还取决于模型：一个模型快4倍以上，另一个只快25%。[§5.2][tflm]
+
+<strong>解释器还是代码生成。</strong>两篇论文量的东西不同。TFLM 报告，解释器开销在长模型上不到运行周期的0.1%，在短模型上约3%到4%。[§5.2][tflm] MCUNet 报告，解释器最多可占峰值内存的65%。[§2][mcunet] 两者可以同时成立：一个讲时间，一个讲内存。哪个更要紧，取决于你的模型受速度限制还是受 SRAM 限制。
+
+<strong>算子覆盖。</strong>一个模型可以训练得很好，却因为嵌入式运行时缺了某个运算而无法导出。[§3.3][tflm] 选用目标平台支持的运算，是模型设计的一部分。为每个模型生成代码的编译器只是转移了这个问题，并没有消除它；见[模型编译](/zh/wiki/model-compilation/)和[算子融合](/zh/wiki/operator-fusion/)。
+
+<strong>内存技巧有代价。</strong>分块推理要重算重叠区域，MobileNetV2 在重新设计前多算10%。[Table 1][mcunetv2] 把瓶颈块拆成更小的矩阵乘法能省内存，但可能因为缓存未命中而变慢。[§5.1][mnv2]
+
+<strong>固定形状。</strong>TFLM 在初始化时规划全部内存，所以不支持动态形状。[§4.4.2][tflm] 输入尺寸在运行时会变的模型不适合这套方案。
+
+<strong>切分取决于网络和链路。</strong>只由全连接层构成的网络，例如 Kang 等人测试的语音和语言模型，各层数据量几乎不变。对它们来说，最佳切分点在两端：要么全在设备，要么全在云。[§4.4][neuro] 带宽和服务器负载也会变，固定的切分点过一分钟就可能不对。[§5][neuro]
+
+<strong>硬件已经过时。</strong>Neurosurgeon 的测量用的是 NVIDIA Jetson TK1 移动开发板和 Tesla K40 服务器 GPU。网络链路是2017年论文写作时的3G、LTE 和 Wi-Fi。[§3.1][neuro] 权衡的形状可以沿用，具体的毫秒数不能。
+
+<strong>隐私是好处，不是保证。</strong>把原始数据留在设备上，意味着它不必被传输。[Broader Impacts][mcunet] 切分方案仍要发送中间激活，设备也仍可能以其他方式泄露数据。
+
+<strong>精度有上限。</strong>创纪录的结果是在特定开发板和基准上取得的。Lin 等人的70.7% ImageNet 精度用的是有512 kB SRAM 和2 MB 闪存的板子。[§4.1–§4.2][mcunet] [模型剪枝](/zh/wiki/pruning/)和[知识蒸馏](/zh/wiki/knowledge-distillation/)等压缩方法能腾出更多空间，但各有精度代价。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及两道内存限制、一次峰值内存计算、一次切分点计算、一个分块的反例，以及切分点的选择。
+
+1. 为什么参数更少的模型仍可能在微控制器上跑不起来？
+   <strong>答案：</strong>权重放在闪存里，激活放在 SRAM 里，两者分别受限。峰值激活内存取决于最宽那一层的分辨率和通道数，而不是参数个数。MobileNetV2 的参数比 ResNet-18 少4.6倍，峰值激活却大1.8倍（MCUNet §1）。例子中权重占24.2 kB，激活峰值却达150.0 kB。
+2. 一个步长为2的3×3卷积，把96×96×3的 int8 图像变成48×48×16。逐层执行时这一层的峰值内存是多少？原地逐通道执行有没有帮助？
+   <strong>答案：</strong>输入 $96\times96\times3=27{,}648$ 字节，加上输出 $48\times48\times16=36{,}864$ 字节，共64,512字节，即63.0 kB。原地执行用不上：标准卷积会混合通道，整层算完之前没有哪个输入通道可以释放。
+3. 在例子的4 Mbit/s 情形下，验证在 dw3 之后切分的119.4 ms。再算出16 Mbit/s 下只用云的延迟。
+   <strong>答案：</strong>设备的工作量是 $1{,}382{,}400+460{,}800+819{,}200+230{,}400=2{,}892{,}800$ 次乘加，按每秒5000万次算是57.9 ms。以每秒500,000字节发送25,600字节，要51.2 ms。服务器算其余619万次乘加约需0.3 ms，再加10 ms 延迟。合计119.4 ms。在16 Mbit/s 下，只用云要以每秒2,000,000字节发送76,800字节，耗时38.4 ms；加上0.45 ms 服务器计算和10 ms 延迟，共48.9 ms。
+4. 分块推理一定能降低网络的峰值内存吗？
+   <strong>答案：</strong>不一定。它只降低分块阶段内部的峰值。如果瓶颈在后面的某一层，比如例子中150.0 kB 的 dw5，网络峰值就不会变。块越小，重复计算越多（8×8分块时这一阶段多算36.5%），而阶段输出的缓冲区（这里是25.0 kB）始终是下限。
+5. 一个只由全连接层构成的语音模型，各层数据量几乎不变。应该在设备与云之间的哪里切分？
+   <strong>答案：</strong>在一端切：要么全在设备上，要么全在云上，看带宽和设备速度而定。没有缩小数据的层，中间切分要发送和输入差不多多的数据，却还要付出设备上的计算时间。Kang 等人对他们的语音和语言网络正是得出这一结论（§4.4）。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节把主要思想放进时间线，并指向相关条目。
+
+2017年，Kang 等人在 ASPLOS 上表明，在很多情形下，按层切分网络胜过只用云和只用设备两种做法。在八个网络上，Neurosurgeon 把延迟平均改善3.1倍，把移动端能耗降低59.5%，同时把数据中心吞吐量提高1.5倍。[Abstract][neuro]
+
+2017年和2018年，MobileNet 系列用深度可分离卷积搭建小型视觉模型。在 MobileNetV2 中，Sandler 等人还分析了推理需要多少内存。[§5.1][mnv2] 见[高效架构](/zh/wiki/efficient-architectures/)。
+
+2020年和2021年，TinyML 框架走向成熟。TensorFlow Lite Micro 在 MLSys 2021 上发表，选择了可移植的解释器和固定内存区，它的基准测试被 MLPerf 采用。[§5.4][tflm] MCUNet（NeurIPS 2020）和 MCUNetV2（NeurIPS 2021）把网络与引擎一起设计，在微控制器上先后达到70.7%和71.8%的 ImageNet 精度。[§4.2][mcunet] [Abstract][mcunetv2]
+
+下一步：[推理延迟](/zh/wiki/inference-latency/)讲怎样测量响应时间；[量化](/zh/wiki/quantization/)和[训练后量化](/zh/wiki/post-training-quantization/)讲8位部署；[MobileNet](/zh/wiki/mobilenet/)和[高效架构](/zh/wiki/efficient-architectures/)讲小型网络；[内存带宽](/zh/wiki/memory-bandwidth/)讲为什么数据搬运占主导。[量化感知训练](/zh/wiki/quantization-aware-training/)在训练中模拟取整，[ONNX](/zh/wiki/onnx/) 是在框架之间迁移模型的常用交换格式。后续条目将介绍 `mobile-inference` 和 `browser-inference`。
+
+[tflm]: https://arxiv.org/pdf/2010.08678v3
+[mcunet]: https://arxiv.org/pdf/2007.10319v2
+[mcunetv2]: https://arxiv.org/pdf/2110.15352v1
+[neuro]: https://doi.org/10.1145/3037697.3037698
+[mnv2]: https://arxiv.org/pdf/1801.04381v4

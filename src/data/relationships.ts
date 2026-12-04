@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "mobile-inference": ["inference-latency", "efficient-architectures"],
+  "edge-ai": ["inference-latency", "convolution"],
   "onnx": ["computational-graphs", "tensors"],
   "knowledge-distillation": ["softmax", "cross-entropy"],
   "pruning": ["multilayer-perceptron", "backpropagation", "matrix-multiplication"],
@@ -918,6 +920,26 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["mobile-inference", "mobilenet"],
+  ["mobile-inference", "efficient-architectures"],
+  ["mobile-inference", "quantization"],
+  ["mobile-inference", "post-training-quantization"],
+  ["mobile-inference", "memory-bandwidth"],
+  ["mobile-inference", "kv-cache"],
+  ["mobile-inference", "model-compilation"],
+  ["mobile-inference", "operator-fusion"],
+  ["mobile-inference", "browser-inference"],
+  ["edge-ai", "mobile-inference"],
+  ["edge-ai", "quantization"],
+  ["edge-ai", "post-training-quantization"],
+  ["edge-ai", "mobilenet"],
+  ["edge-ai", "efficient-architectures"],
+  ["edge-ai", "neural-architecture-search"],
+  ["edge-ai", "receptive-fields"],
+  ["edge-ai", "model-compilation"],
+  ["edge-ai", "pruning"],
+  ["edge-ai", "knowledge-distillation"],
+  ["edge-ai", "federated-learning"],
   ["onnx", "computational-graphs"],
   ["onnx", "operator-fusion"],
   ["onnx", "model-serving"],

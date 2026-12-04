@@ -1,0 +1,264 @@
+---
+{"topic": "mobile-inference", "locale": "en", "title": "Mobile inference: running models on phones", "description": "Mobile inference runs a trained model on a phone or tablet instead of a server. Learn how depthwise separable convolutions cut the arithmetic, why operation counts do not predict phone latency, how runtimes such as TensorFlow Lite and Core ML split a model across CPU, GPU and neural processing units, why unsupported operators and heat slow things down, how to benchmark fairly, and what limits language models on a phone.", "kind": "engineering", "level": "intermediate", "sources": ["howard-mobilenet-v1-architecture", "sandler-mobilenetv2-arxiv-scoped-018", "ignatov-ai-benchmark-2019-scoped-018", "reddi-mlperf-mobile-2022-scoped-018", "tflite-performance-docs-v2-15-scoped-018", "coremltools-docs-8-0-scoped-018", "litert-readme-v1-4-0-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). The research and the writing were done by one subagent, so facts.md claims were checked against the sources themselves. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1); output matched example.stdout.txt byte for byte, and the python block in both languages is byte-identical to example.py. Re-derived the separable-cost ratio, the delegate-latency sum, the thermal hand checks (96 mJ, 110 mJ, 34.9 C steady state, about 42.7 s to 45 C, 21.0% and 11.0% of 15 Wh), the weight sizes and decode bounds, and exercises 2 and 3 (53.2 million and 0.1150; 7.24 ms). Downloaded and re-read: MobileNets arXiv v1 sections 3.1 to 3.4 with Tables 2 and 3 (462, 52.3, 29.6, 15.1 million mult-adds; 2.36, 0.27, 0.15, 0.15 million parameters), MobileNetV2 arXiv v4 sections 4, 5.1 and Table 4 (Pixel 1 single large core, internal TF-Lite), AI Benchmark arXiv v1 abstract, section 1, sections 3.3 and 3.4, MLPerf Mobile arXiv v4 abstract, sections 1, 2.1 to 2.5, 6.1, 7.3, 7.5 and the future-work power paragraph and run-time state line, the raw TensorFlow v2.15.0 delegates.md, implementing_delegate.md and best_practices.md, the raw coremltools 8.0 typed-execution.md, load-and-convert-model.md (compute units), opt-overview.md and stateful-models.md, and the LiteRT README at tag v1.4.0 (commit dated 30 June 2025 via the GitHub API). The existing howard-mobilenet-v1-architecture row is reused unchanged and used only for section 3 formulas and Tables 2 and 3, with no benchmark accuracies; the sandler-mobilenetv2-arxiv-scoped-018 row is identical to the one in edge-ai. Compared zh and en section by section; checked data.json IDs against the catalogue, aliases against src/data/aliases.json, internal links against published articles, and ran the draft prose lint. The Gemini edit log for batch 018 has no entries, so no Gemini style edits were applied before the check; the D012 readability pass on the opening sections was done here. Not checked: AI Benchmark results sections, MLPerf task and model details, gpu.md and nnapi.md, Apple's developer-site documentation.", "reviewRecord": "mobile-inference"}
+---
+<h2 id="intuition">A data centre in your pocket, with limits</h2>
+
+Mobile inference means running a trained model on a phone or tablet instead of on a server. Your phone does it when it detects faces in the camera view, recognizes speech, or predicts the next word as you type. The model has to fit the phone's memory, finish fast enough, and not drain the battery or overheat the device. [§1][aib] [§6.1][mlperf]
+
+A modern phone chip is called a system on a chip (SoC). It holds several kinds of processors: CPU cores, a graphics processor (GPU), a digital signal processor (DSP) and often a neural processing unit (NPU). An NPU is a block built for neural-network arithmetic. [§2.1][mlperf]
+
+Having many processors is both the opportunity and the problem. Each one is fast at some operations and slow or unable at others. Software must decide which processor runs which part of the model, and that software differs between phone makers, chip vendors and operating system versions. [§2.2][mlperf]
+
+Two numbers show why the details matter. On one phone core in 2018, MobileNetV1 needed 575 million multiply-adds and took 113 ms per image. NASNet-A needed slightly fewer, 564 million, but took 183 ms. Counting arithmetic is a start, not an answer. [Table 4][mnv2]
+
+This article covers four things. It shows how small architectures cut arithmetic and how runtimes hand work to accelerators. It explains why heat and battery change sustained speed, and how to measure fairly. Microcontrollers and splitting work with the cloud are the subject of the sibling article `edge-ai`.
+
+<h2 id="theory">Architectures, runtimes and hardware</h2>
+
+This section moves from the model to the software to the silicon. It starts with cheaper layers, then shows how runtimes split a model across processors, and ends with the hardware and its limits.
+
+### Cheaper layers
+
+The workhorse of mobile vision is the depthwise separable convolution. It splits a standard convolution into two steps. A depthwise convolution filters each input channel with its own small filter. A 1×1 pointwise convolution then mixes the channels. [§3.1][mnv1]
+
+Howard and colleagues count the cost. A standard layer with kernel size $D_K$, $M$ input channels, $N$ output channels and a $D_F\times D_F$ feature map needs $D_K^2MND_F^2$ multiply-adds. The separable version needs $D_K^2MD_F^2+MND_F^2$. [§3.1][mnv1]
+
+$$\frac{D_K^2MD_F^2+MND_F^2}{D_K^2MND_F^2}=\frac{1}{N}+\frac{1}{D_K^2}$$
+
+In words: the separable layer costs a fraction $1/N+1/D_K^2$ of the standard one. With 3×3 kernels and many channels, that is roughly one ninth, so 8 to 9 times less computation. [§3.1][mnv1]
+
+Two dials shrink a model further. A width multiplier $\alpha$ thins every layer and cuts cost and parameters by about $\alpha^2$. A resolution multiplier $\rho$ shrinks the input image and cuts cost by $\rho^2$. [§3.3–3.4][mnv1] MobileNetV2 adds inverted residual blocks, whose memory is dominated by small "bottleneck" tensors. [§5.1][mnv2] The full derivations are in [MobileNet](/en/wiki/mobilenet/) and [efficient architectures](/en/wiki/efficient-architectures/).
+
+### Why arithmetic is not latency
+
+Howard and colleagues stress that a small number of multiply-adds is not enough; the operations must also run efficiently. [§3.2][mnv1] A 1×1 convolution is a plain matrix multiplication (GEMM), one of the most optimized routines there is. Other convolutions first need a memory reordering called im2col. [§3.2][mnv1]
+
+MobileNet was designed around this. It puts 94.86% of its multiply-adds and 74.59% of its parameters into 1×1 convolutions. [Table 2][mnv1] At about the same arithmetic, MobileNetV1 ran faster than NASNet-A on the same phone core. [Table 4][mnv2] The papers do not break that gap down, but kernel-friendly layers are exactly the kind of difference an operation count misses.
+
+Precision matters too. MobileNetV2 uses the ReLU6 activation, a ReLU capped at 6, because it is robust in low-precision computation. [§4][mnv2] Low precision is how phones save memory and energy; see [quantization](/en/wiki/quantization/).
+
+### Runtimes and delegates
+
+A runtime is the library that loads a model file and executes it on the device. TensorFlow Lite is a common one. By default it runs on CPU kernels tuned for Arm's Neon vector instructions. [delegates.md][tfl] The LiteRT repository's README (tag v1.4.0) uses the name LiteRT for the TensorFlow Lite interpreter API. [README][litert]
+
+To use other processors, TensorFlow Lite has delegates. A delegate is a plug-in that hands part of the model to an accelerator through that accelerator's own interface. The documentation cites up to 5 times lower latency on a GPU, and up to 75% lower power on a Qualcomm Hexagon DSP in Google's experiments. [delegates.md][tfl]
+
+There is one delegate per family of hardware. The GPU delegate works on Android and iOS. The NNAPI delegate uses Android's Neural Networks API, available from Android 8.1, which can reach a GPU, DSP or NPU. The Core ML delegate targets iPhones and iPads with Apple's Neural Engine. [delegates.md][tfl]
+
+A delegate rarely takes the whole model. TensorFlow Lite groups the operations a delegate supports into partitions and replaces each with one delegate node. Everything else runs on the CPU. [implementing_delegate.md][tfl] Each time execution switches between the delegate and the CPU, tensors are copied, for example from GPU memory to CPU memory, and that can cancel the speedup. [implementing_delegate.md][tfl]
+
+$$T=\sum_{i=1}^{n}t_i+s\,t_{\text{copy}}$$
+
+In words: the total time $T$ adds up the time $t_i$ of each of the $n$ operations on the processor that runs it. On top come $s$ hand-offs between CPU and accelerator, each costing $t_{\text{copy}}$. This is our simple model of the effect the documentation describes, not a formula from it.
+
+Ignatov and colleagues saw the worst case in Android's NNAPI. When one operation is not supported, it runs on the CPU between two accelerated parts, which "ruins the performance". [§3.3][aib] Model type matters as well. Give a float model to a delegate that handles only 8-bit integers, and it rejects every operation; the model then runs entirely on the CPU. [delegates.md][tfl]
+
+A newer API, LiteRT Next, aims to choose accelerators automatically without explicit delegates. At that tag, committed at the end of June 2025, it was an alpha release, with NPU access through an early-access programme. [README][litert]
+
+### Core ML: compute units and precision
+
+On Apple devices, Core ML plays the same role. A developer chooses which compute units a model may use. The default is all of them: Neural Engine, GPU and CPU. The other choices are CPU only, CPU and GPU, or CPU and Neural Engine. [load-and-convert-model.md][cml]
+
+The Core ML runtime itself splits the network into sections for the Neural Engine, GPU and CPU. The GPU and Neural Engine compute in 16-bit floats and the CPU in 32-bit floats. Which section goes where can change with the hardware and the software version. [typed-execution.md][cml]
+
+So precision follows placement. Core ML Tools converts models to 16-bit floats by default. A model forced to 32-bit floats can still use the CPU and GPU, but not the Neural Engine. [typed-execution.md][cml] The same model can therefore give slightly different numbers on different devices.
+
+### A fragmented landscape
+
+Mobile AI hardware improved fast. Ignatov and colleagues reported that in the two years before 2019, accelerator performance nearly doubled with each SoC generation. [Abstract][aib] Software lagged: as of September 2018, only four commercial phone models shipped working NNAPI drivers. [§1][aib]
+
+The market is spread thin. In 2019 the 30 most popular SoC designs covered only 51% of the market, and 225 designs covered 95%. Most would never get NNAPI drivers. But about 23% had GPUs at least twice as fast as their CPUs, which is why a GPU delegate was worth building. [§3.3][aib]
+
+Vendor software adds another layer. Chip vendors ship their own development kits and prioritize them over generic frameworks. Reddi and colleagues report that NNAPI can be about 10% slower than vendor back ends, or 7 times slower when support is buggy. Phone makers' updates also arrive months after the chip vendor's. [§1, §2.2, §2.5][mlperf]
+
+### Heat and battery
+
+Heavy models can trigger thermal throttling: the chip lowers its clock to cool down, so the same model runs slower. [§6.1][mlperf] Reddi and colleagues note that most smartphone chipsets are capped at about 3 watts of thermal design power, which acts as a ceiling. [Future work][mlperf]
+
+Battery state matters as well. MLPerf Mobile asks for a full charge before testing, so that the phone does not enter a power-saving mode. [§6.1][mlperf] Extra CPU threads speed kernels up but draw more power, and a 2 times gain measured in isolation can turn into a slowdown when another app is busy. [best_practices.md][tfl]
+
+### On-device language models
+
+Language models stretch phones the most. Apple's Core ML Tools documentation gives a model above a billion parameters as an example that may need compression to run reasonably on an iPhone. Options include 8-bit and 4-bit weights and lookup-table "palettization". [opt-overview.md][cml]
+
+Compression does not always speed things up. Some back ends decompress the weights before running, which gives the same speed as 16-bit floats; others decompress on the fly, moving fewer bytes from memory. [opt-overview.md][cml] Generating text one token at a time can be limited by how fast the weights are read from memory; see [memory bandwidth](/en/wiki/memory-bandwidth/) and [inference latency](/en/wiki/inference-latency/).
+
+Since iOS 18, Core ML models can keep state between calls. A transformer language model can store its key and value cache, the [KV cache](/en/wiki/kv-cache/), as such state, so each new token reuses earlier work. The documentation points to a 7-billion-parameter Mistral example running on a MacBook Pro GPU. [stateful-models.md][cml]
+
+<h2 id="implementation">Count, place, heat</h2>
+
+The program below uses only numpy. Part 1 reproduces a published cost table. Parts 2 to 4 are toy models with invented constants: delegate partitioning, a sustained run with thermal throttling, and weight memory for language models.
+
+```python
+# Synthetic mobile-inference calculator. Parts 2-4 use invented constants for
+# teaching; none of them is a measurement of a real phone, chip or runtime.
+import numpy as np
+
+# 1. Multiply-adds and parameters: standard vs depthwise-separable convolution.
+def conv_cost(dk, m, n, df):
+    return dk * dk * m * n * df * df, dk * dk * m * n
+
+
+def sep_cost(dk, m, n, df):
+    return dk * dk * m * df * df + m * n * df * df, dk * dk * m + m * n
+
+
+dk, m, n, df = 3, 512, 512, 14
+rows = [("standard conv", conv_cost(dk, m, n, df)),
+        ("depthwise separable", sep_cost(dk, m, n, df)),
+        ("+ width 0.75", sep_cost(dk, int(0.75 * m), int(0.75 * n), df)),
+        ("+ resolution 10/14", sep_cost(dk, int(0.75 * m), int(0.75 * n), 10))]
+print("1) one 3x3 layer, 512->512 channels, 14x14 map")
+for name, (madds, par) in rows:
+    print(f"{name:<20} {madds / 1e6:7.1f} M mult-adds  {par / 1e6:5.2f} M params")
+print(f"separable / standard = {rows[1][1][0] / rows[0][1][0]:.4f};"
+      f" formula 1/N + 1/Dk^2 = {1 / n + 1 / dk**2:.4f}")
+
+# 2. Delegate partitions: unsupported ops fall back to the CPU, and every
+#    switch between accelerator and CPU costs a tensor copy.
+OPS = 60
+CPU_MS, ACC_MS, COPY_MS = 0.50, 0.08, 0.40   # invented per-op and per-switch costs
+
+
+def delegated_latency(unsupported):
+    on_acc = np.ones(OPS, dtype=bool)
+    on_acc[list(unsupported)] = False
+    t = np.where(on_acc, ACC_MS, CPU_MS).sum()
+    switches = int(np.sum(on_acc[1:] != on_acc[:-1])) + int(on_acc[0]) + int(on_acc[-1])
+    parts = int(np.sum(on_acc[1:] & ~on_acc[:-1])) + int(on_acc[0])
+    return t + switches * COPY_MS, parts, switches
+
+
+print(f"\n2) {OPS}-op graph: CPU {CPU_MS} ms/op, accelerator {ACC_MS} ms/op, copy {COPY_MS} ms per switch")
+print(f"CPU only: {OPS * CPU_MS:.1f} ms")
+cases = [("all ops supported", []),
+         ("1 unsupported op in the middle", [30]),
+         ("3 unsupported ops, clustered", [57, 58, 59]),
+         ("3 unsupported ops, scattered", [15, 30, 45]),
+         ("10 unsupported ops, scattered", list(range(3, 60, 6)))]
+for name, bad in cases:
+    t, parts, sw = delegated_latency(bad)
+    print(f"{name:<32} {t:5.1f} ms  ({parts} delegate partition(s), {sw} switches)")
+
+# 3. Sustained inference with thermal throttling (lumped thermal model).
+T_AMB, T_LIMIT, T_RESUME = 25.0, 45.0, 42.0    # invented temperatures (C)
+R_TH, C_TH = 6.0, 6.0                           # invented K/W and J/K
+P_IDLE, P_DYN = 0.3, 4.5                        # invented watts; dynamic part ~ f^3
+BASE_MS = 20.0                                  # invented latency at full clock
+LEVELS = [1.0, 0.8, 0.6, 0.45]                  # allowed clock fractions
+
+
+def run(seconds, max_fps=None, dt=0.05):
+    temp, level, t = T_AMB, 0, 0.0
+    log = []
+    while t < seconds:
+        f = LEVELS[level]
+        lat = BASE_MS / f / 1000
+        busy = 1.0 if max_fps is None else min(1.0, lat * max_fps)
+        power = P_IDLE + P_DYN * f**3 * busy
+        temp += dt * (power - (temp - T_AMB) / R_TH) / C_TH
+        if temp > T_LIMIT and level < len(LEVELS) - 1:
+            level += 1
+        elif temp < T_RESUME and level > 0:
+            level -= 1
+        fps = busy / lat
+        log.append((t, temp, f, lat, fps, power))
+        t += dt
+    return np.array(log)
+
+
+print("\n3) sustained run, 600 s")
+for label, cap in (("as fast as possible", None), ("capped at 15 fps", 15)):
+    log = run(600, cap)
+    first, last = log[log[:, 0] < 10], log[log[:, 0] >= 540]
+    e_first = first[:, 5].mean() / first[:, 4].mean()
+    e_last = last[:, 5].mean() / last[:, 4].mean()
+    t_thr = log[log[:, 2] < 1.0, 0]
+    print(f"{label}: first throttle at {t_thr[0]:.0f} s" if len(t_thr) else f"{label}: never throttles", end="; ")
+    print(f"first 10 s {first[:, 4].mean():5.1f} fps at {1000 * first[:, 3].mean():4.1f} ms,"
+          f" last 60 s {last[:, 4].mean():5.1f} fps at {1000 * last[:, 3].mean():4.1f} ms,"
+          f" max temp {log[:, 1].max():.1f} C,"
+          f" energy/inference {1000 * e_first:5.1f} -> {1000 * e_last:5.1f} mJ")
+    battery_j = 15.0 * 3600                     # invented 15 Wh battery
+    print(f"   one hour at the last-60-s rate: {last[:, 4].mean() * 3600:,.0f} inferences,"
+          f" {100 * last[:, 5].mean() * 3600 / battery_j:.1f}% of a 15 Wh battery")
+
+# 4. On-device LLM: weight memory and a memory-bandwidth bound on decode speed.
+BW = 50e9    # invented sustained DRAM bandwidth, bytes/s
+print(f"\n4) weight memory and decode bound at {BW / 1e9:.0f} GB/s (weights read once per token)")
+for p in (1e9, 3e9, 7e9):
+    out = []
+    for name, bits in (("fp16", 16), ("int8", 8), ("int4+scale/32", 4 + 16 / 32)):
+        gb = p * bits / 8 / 1e9
+        out.append(f"{name} {gb:5.2f} GB <= {BW / (gb * 1e9):5.1f} tok/s")
+    print(f"{p / 1e9:.0f}B params: " + "; ".join(out))
+```
+
+The program prints the numbers discussed below.
+
+<strong>Arithmetic.</strong> For one 3×3 layer with 512 input and 512 output channels on a 14×14 map, a standard convolution needs 462.4 million multiply-adds and 2.36 million parameters. The separable version needs 52.3 million and 0.27 million. A width multiplier of 0.75 brings it to 29.6 million, and a 10×10 map to 15.1 million. These match Howard and colleagues' Table 3. [Table 3][mnv1] The ratio, 0.1131, equals $1/512+1/9$.
+
+<strong>Placement.</strong> The toy graph has 60 operations. They cost an invented 0.5 ms each on the CPU and 0.08 ms on the accelerator, and each switch between the two costs 0.4 ms. On the CPU alone the graph takes 30.0 ms. Fully delegated, it takes 5.6 ms, including the copy in and the copy out.
+
+<strong>Where unsupported operations sit.</strong> One unsupported operation in the middle splits the graph into two partitions and adds two switches: 6.8 ms. Three unsupported operations clustered at the end cost only 6.9 ms, because they create no extra switch. The same three scattered make four partitions and eight switches: 9.3 ms. Ten scattered operations make 11 partitions and 22 switches: 17.8 ms, three times the fully delegated time.
+
+<strong>Heat.</strong> The throttling curve comes from our invented one-node thermal model, not from a measured phone. Running as fast as possible, the toy phone starts at 50.0 inferences per second and 20.0 ms each. It reaches its 45 °C limit and first throttles after 43 s. Over the last minute of a 10-minute run it averages 41.9 per second, with an average latency of 24.6 ms. A short benchmark would have missed this entirely.
+
+<strong>Energy.</strong> Throttling lowers energy per inference here, from 96.0 to 75.4 mJ, because in this toy model power rises with the cube of the clock. Capped at 15 inferences per second, the phone never passes 34.9 °C and keeps 20.0 ms latency. But each inference costs 110.0 mJ, because idle power is spread over fewer inferences. An hour at the capped rate uses 11.0% of an invented 15 Wh battery; an hour flat out uses 21.0%.
+
+<strong>Language models.</strong> A 1-billion-parameter model needs 2.00 GB in 16-bit floats, 1.00 GB in 8-bit integers and 0.56 GB in 4-bit integers with one 16-bit scale per 32 weights. A 7-billion-parameter model needs 14.00, 7.00 and 3.94 GB. Suppose every weight is read from memory once per token, at an invented 50 GB/s. Then the 7B model is capped at 3.6 tokens per second in 16-bit floats and 12.7 in 4-bit.
+
+All of this is a teaching model. A real phone has several thermal zones, governors that set clocks in many steps, and caches that change memory traffic.
+
+<h2 id="limitations">What makes mobile inference hard</h2>
+
+This section collects the main pitfalls and the caveats on the sources.
+
+<strong>Counts mislead.</strong> Multiply-adds and parameters say little about latency on their own; memory layout and kernel support decide much of it. [§3.2][mnv1] The MobileNetV2 latencies were measured on one large core of a first-generation Pixel phone with an internal TensorFlow Lite build, so treat them as relative, not current. [Table 4][mnv2]
+
+<strong>Results depend on the device.</strong> Each delegate supports a fixed set of operations, and the same delegate can behave differently per phone. NNAPI may use an Edge TPU on one phone and a DSP on another. The documentation therefore recommends benchmarking on target devices. [delegates.md][tfl]
+
+<strong>Accuracy can shift.</strong> Accelerators often compute at a different precision than the CPU, so small accuracy differences are expected. [delegates.md][tfl] Converting a model from 16-bit floats to 8-bit integers cuts size and memory 4 times and may run it 2 to 3 times faster. But the accuracy loss can be small or catastrophic, depending on the task. [§3.4][aib]
+
+<strong>Compare like with like.</strong> Running a float model on one phone and a quantized model on another produces numbers that cannot be compared. [§3.4][aib] Vision tasks commonly use 8-bit integers, while language tasks often used 16-bit floats, partly because many AI engines lacked efficient support for them. [§7.5][mlperf]
+
+<strong>Short benchmarks flatter.</strong> MLPerf Mobile's rules exist because of heat and batteries. The phone needs ventilation and a room at 20 to 25 °C. Tests are separated by cooldowns of up to 5 minutes, and runs are on battery after a full charge. Latency is the 90th percentile over at least 1,024 samples and at least 60 seconds. [§6.1][mlperf]
+
+<strong>Parallel accelerators help throughput, not always latency.</strong> Vendors run several accelerators at once to process batches. In single-request latency tests this is uncommon, because coordinating them costs too much. [§7.3][mlperf]
+
+<strong>Start-up costs.</strong> The GPU delegate compiles its shader programs, the small programs a GPU runs, before the first inference. This can take milliseconds to seconds, so apps do it while loading. [§3.3][aib]
+
+<strong>Software moves fast.</strong> Between two MLPerf Mobile rounds six months apart, latency improved 2 times on average and up to 12 times. [§1][mlperf] Facts about drivers and frameworks in this article date from 2019 to 2025 and may already be out of date.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover counts versus latency, a cost calculation, a delegate calculation, a counterexample and a benchmarking plan.
+
+1. Why can two networks with similar multiply-add counts have very different latency on the same phone?
+   <strong>Answer:</strong> Latency depends on how well each operation maps to fast kernels and memory. 1×1 convolutions run as plain matrix multiplications; other structures need reordering or are poorly supported. On one Pixel 1 core, MobileNetV1 took 113 ms for 575 million multiply-adds, while NASNet-A took 183 ms for 564 million (MobileNetV2 Table 4).
+2. Compare a 3×3 standard convolution with its depthwise separable version for 256 input and 256 output channels on a 28×28 map.
+   <strong>Answer:</strong> Standard: $9\times256\times256\times784\approx462.4$ million. Separable: $9\times256\times784+256\times256\times784\approx1.81+51.38=53.2$ million. The ratio is about 0.1150, which equals $1/256+1/9$.
+3. In the 60-operation toy model, two adjacent operations in the middle are unsupported. What is the latency?
+   <strong>Answer:</strong> 58 operations on the accelerator take $58\times0.08=4.64$ ms and two on the CPU take 1.0 ms. Two partitions mean four switches, $4\times0.4=1.6$ ms. The total is 7.24 ms.
+4. Is handing a model to an accelerator always faster than the CPU?
+   <strong>Answer:</strong> No. Scattered unsupported operations add copies at every switch. In the toy model ten of them raise 5.6 ms to 17.8 ms, and with costlier copies the result can exceed the CPU-only 30.0 ms. A delegate given an unsupported model type runs nothing at all, so the whole model falls back to the CPU. Slow or buggy drivers can make NNAPI 7 times slower than a vendor back end (MLPerf §1). Measure on each target.
+5. You must report the speed of a camera feature that runs continuously. How do you benchmark it?
+   <strong>Answer:</strong> Run for minutes, long enough to reach thermal steady state, and report percentiles rather than the first runs. Control room temperature and ventilation, run on battery after a full charge, and cool down between runs, as MLPerf Mobile requires (§6.1). State the processor, framework and precision used, and compare the same precision across devices (AI Benchmark §3.4).
+
+<h2 id="research">History and further reading</h2>
+
+This section places the main ideas in time and points to related articles.
+
+In 2017 TensorFlow Lite arrived with a smaller binary and kernels tuned for phones, and Android introduced NNAPI the same year. [§1][aib] MobileNets, posted in April 2017, made depthwise separable convolutions the core of a mobile network family. [§3][mnv1] MobileNetV2 followed in 2018. [Table 4][mnv2]
+
+From spring 2019, nearly all new phones with dedicated AI hardware on Qualcomm, HiSilicon, Samsung or MediaTek chips shipped NNAPI drivers, and TensorFlow Lite added delegates that vendors could write themselves. [§1][aib] AI Benchmark tracked four generations of mobile accelerators. [§2][aib] MLPerf Mobile, described in a 2022 MLSys paper, set run rules for fair, reproducible comparison across chips and software stacks. [Abstract][mlperf]
+
+Next steps: [MobileNet](/en/wiki/mobilenet/) and [efficient architectures](/en/wiki/efficient-architectures/) for small networks, [quantization](/en/wiki/quantization/) and [post-training quantization](/en/wiki/post-training-quantization/) for 8-bit models, [model compilation](/en/wiki/model-compilation/) and [operator fusion](/en/wiki/operator-fusion/) for what compilers do to a graph, and the sibling article `edge-ai` for smaller devices. [Pruning](/en/wiki/pruning/), [knowledge distillation](/en/wiki/knowledge-distillation/) and [quantization-aware training](/en/wiki/quantization-aware-training/) are further ways to shrink a model, and [ONNX](/en/wiki/onnx/) is a common format for moving models between frameworks. A later article will cover `browser-inference`.
+
+[mnv1]: https://arxiv.org/pdf/1704.04861v1
+[mnv2]: https://arxiv.org/pdf/1801.04381v4
+[aib]: https://arxiv.org/pdf/1910.06663v1
+[mlperf]: https://arxiv.org/pdf/2012.02328v4
+[tfl]: https://github.com/tensorflow/tensorflow/tree/v2.15.0/tensorflow/lite/g3doc/performance
+[cml]: https://github.com/apple/coremltools/tree/8.0/docs-guides/source
+[litert]: https://github.com/google-ai-edge/LiteRT/blob/v1.4.0/README.md

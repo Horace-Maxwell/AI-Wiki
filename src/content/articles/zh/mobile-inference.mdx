@@ -1,0 +1,264 @@
+---
+{"topic": "mobile-inference", "locale": "zh", "title": "移动端推理：在手机上运行模型", "description": "移动端推理是在手机或平板上、而不是在服务器上运行训练好的模型。本文介绍深度可分离卷积怎样减少运算，为什么运算量不能预测手机上的延迟，TensorFlow Lite 和 Core ML 等运行时怎样把模型分给 CPU、GPU 和神经处理单元，为什么不支持的算子和发热会拖慢推理，怎样公平地做基准测试，以及语言模型在手机上受什么限制。", "kind": "engineering", "level": "intermediate", "sources": ["howard-mobilenet-v1-architecture", "sandler-mobilenetv2-arxiv-scoped-018", "ignatov-ai-benchmark-2019-scoped-018", "reddi-mlperf-mobile-2022-scoped-018", "tflite-performance-docs-v2-15-scoped-018", "coremltools-docs-8-0-scoped-018", "litert-readme-v1-4-0-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). The research and the writing were done by one subagent, so facts.md claims were checked against the sources themselves. Reran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads 1); output matched example.stdout.txt byte for byte, and the python block in both languages is byte-identical to example.py. Re-derived the separable-cost ratio, the delegate-latency sum, the thermal hand checks (96 mJ, 110 mJ, 34.9 C steady state, about 42.7 s to 45 C, 21.0% and 11.0% of 15 Wh), the weight sizes and decode bounds, and exercises 2 and 3 (53.2 million and 0.1150; 7.24 ms). Downloaded and re-read: MobileNets arXiv v1 sections 3.1 to 3.4 with Tables 2 and 3 (462, 52.3, 29.6, 15.1 million mult-adds; 2.36, 0.27, 0.15, 0.15 million parameters), MobileNetV2 arXiv v4 sections 4, 5.1 and Table 4 (Pixel 1 single large core, internal TF-Lite), AI Benchmark arXiv v1 abstract, section 1, sections 3.3 and 3.4, MLPerf Mobile arXiv v4 abstract, sections 1, 2.1 to 2.5, 6.1, 7.3, 7.5 and the future-work power paragraph and run-time state line, the raw TensorFlow v2.15.0 delegates.md, implementing_delegate.md and best_practices.md, the raw coremltools 8.0 typed-execution.md, load-and-convert-model.md (compute units), opt-overview.md and stateful-models.md, and the LiteRT README at tag v1.4.0 (commit dated 30 June 2025 via the GitHub API). The existing howard-mobilenet-v1-architecture row is reused unchanged and used only for section 3 formulas and Tables 2 and 3, with no benchmark accuracies; the sandler-mobilenetv2-arxiv-scoped-018 row is identical to the one in edge-ai. Compared zh and en section by section; checked data.json IDs against the catalogue, aliases against src/data/aliases.json, internal links against published articles, and ran the draft prose lint. The Gemini edit log for batch 018 has no entries, so no Gemini style edits were applied before the check; the D012 readability pass on the opening sections was done here. Not checked: AI Benchmark results sections, MLPerf task and model details, gpu.md and nnapi.md, Apple's developer-site documentation.", "reviewRecord": "mobile-inference"}
+---
+<h2 id="intuition">口袋里的数据中心，但有上限</h2>
+
+移动端推理，就是在手机或平板上运行训练好的模型，而不是在服务器上运行。手机在取景画面中检测人脸、识别语音、在你打字时预测下一个词，都是在做这件事。模型必须放得进手机的内存，算得足够快，还不能把电池耗光或让设备过热。[§1][aib] [§6.1][mlperf]
+
+现代手机芯片叫作片上系统（SoC）。它装着几类处理器：CPU 核、图形处理器（GPU）、数字信号处理器（DSP），往往还有神经处理单元（NPU）。NPU 是专门为神经网络运算打造的模块。[§2.1][mlperf]
+
+处理器多，既是机会也是麻烦。每一种都擅长某些运算，对另一些运算则慢或者干脆不支持。软件必须决定模型的哪一部分交给哪个处理器，而这套软件因手机厂商、芯片厂商和操作系统版本而异。[§2.2][mlperf]
+
+两个数字说明细节为什么要紧。2018年在一颗手机核上，MobileNetV1 需要5.75亿次乘加，处理一张图要113 ms。NASNet-A 的乘加略少，5.64亿次，却要183 ms。数运算量只是开始，不是答案。[Table 4][mnv2]
+
+本文讲四件事。它说明小型架构怎样减少运算，运行时怎样把工作交给加速器。它解释发热和电池为什么会改变持续速度，以及怎样公平地测量。微控制器以及与云分担工作，是姊妹篇 `edge-ai` 的主题。
+
+<h2 id="theory">架构、运行时与硬件</h2>
+
+本节从模型讲到软件，再讲到芯片。先讲更便宜的层，再讲运行时怎样把模型分给不同处理器，最后讲硬件及其限制。
+
+### 更便宜的层
+
+移动视觉的主力是深度可分离卷积。它把一个标准卷积拆成两步。逐通道卷积用各自的小滤波器分别处理每个输入通道。随后1×1的逐点卷积把各通道混合起来。[§3.1][mnv1]
+
+Howard 等人算了成本。一个标准层，卷积核大小为 $D_K$，输入通道 $M$ 个，输出通道 $N$ 个，特征图为 $D_F\times D_F$，需要 $D_K^2MND_F^2$ 次乘加。可分离版本需要 $D_K^2MD_F^2+MND_F^2$ 次。[§3.1][mnv1]
+
+$$\frac{D_K^2MD_F^2+MND_F^2}{D_K^2MND_F^2}=\frac{1}{N}+\frac{1}{D_K^2}$$
+
+意思是：可分离层的成本是标准层的 $1/N+1/D_K^2$。卷积核为3×3、通道又多时，这大约是九分之一，也就是运算少8到9倍。[§3.1][mnv1]
+
+还有两个旋钮能让模型更小。宽度系数 $\alpha$ 让每一层变窄，成本和参数大约变为 $\alpha^2$ 倍。分辨率系数 $\rho$ 缩小输入图像，成本变为 $\rho^2$ 倍。[§3.3–3.4][mnv1] MobileNetV2 加入倒残差块，它的内存主要由小的“瓶颈”张量决定。[§5.1][mnv2] 完整推导见 [MobileNet](/zh/wiki/mobilenet/) 和[高效架构](/zh/wiki/efficient-architectures/)。
+
+### 为什么运算量不等于延迟
+
+Howard 等人强调，乘加次数少还不够，这些运算还必须能高效执行。[§3.2][mnv1] 1×1卷积就是普通的矩阵乘法（GEMM），而 GEMM 是优化得最充分的例程之一。其他卷积要先做一次叫 im2col 的内存重排。[§3.2][mnv1]
+
+MobileNet 正是围绕这一点设计的。它把94.86%的乘加和74.59%的参数放在1×1卷积里。[Table 2][mnv1] 在运算量相近时，MobileNetV1 在同一颗手机核上跑得比 NASNet-A 快。[Table 4][mnv2] 论文没有拆解这个差距，但对计算核友好的层，正是运算量统计漏掉的那类差别。
+
+精度也有影响。MobileNetV2 采用 ReLU6 激活，也就是上限为6的 ReLU，因为它在低精度计算下更稳健。[§4][mnv2] 手机正是靠低精度来省内存和省电；见[量化](/zh/wiki/quantization/)。
+
+### 运行时与委托
+
+运行时是在设备上加载模型文件并执行它的库。TensorFlow Lite 是常用的一种。默认情况下，它在针对 Arm Neon 向量指令优化的 CPU 计算核上运行。[delegates.md][tfl] LiteRT 仓库的 README（v1.4.0 标签）用 LiteRT 这个名字指称 TensorFlow Lite 的解释器 API。[README][litert]
+
+为了用上其他处理器，TensorFlow Lite 提供委托（delegate）。委托是一种插件，它通过某个加速器自己的接口，把模型的一部分交给这个加速器。文档引用的数字是：GPU 上延迟最多降低5倍；在 Google 的实验中，高通 Hexagon DSP 的功耗最多降低75%。[delegates.md][tfl]
+
+每类硬件有各自的委托。GPU 委托在 Android 和 iOS 上都能用。NNAPI 委托使用 Android 的神经网络 API，从 Android 8.1 起可用，可以调用 GPU、DSP 或 NPU。Core ML 委托面向配有苹果神经网络引擎（Neural Engine）的 iPhone 和 iPad。[delegates.md][tfl]
+
+委托很少接管整个模型。TensorFlow Lite 把委托支持的运算分成若干分区，每个分区换成一个委托节点。其余运算都在 CPU 上运行。[implementing_delegate.md][tfl] 每当执行在委托和 CPU 之间切换，就要复制张量，例如从 GPU 内存复制到 CPU 内存，这可能把加速抵消掉。[implementing_delegate.md][tfl]
+
+$$T=\sum_{i=1}^{n}t_i+s\,t_{\text{copy}}$$
+
+意思是：总时间 $T$ 把 $n$ 个运算各自在所用处理器上的时间 $t_i$ 加起来。再加上 CPU 与加速器之间的 $s$ 次交接，每次花费 $t_{\text{copy}}$。这是我们对文档所述现象的简单建模，不是文档里的公式。
+
+Ignatov 等人在 Android 的 NNAPI 上看到了最坏的情形。某个运算不受支持时，它会夹在两段加速部分之间在 CPU 上运行，这会“毁掉性能”。[§3.3][aib] 模型类型同样要紧。把浮点模型交给只支持8位整数的委托，它会拒绝所有运算，模型于是完全在 CPU 上运行。[delegates.md][tfl]
+
+更新的 LiteRT Next API 力图自动选择加速器，不再需要显式的委托。在2025年6月底提交的那个标签上，它还是 alpha 版，NPU 加速要通过抢先体验计划获得。[README][litert]
+
+### Core ML：计算单元与精度
+
+在苹果设备上，Core ML 扮演同样的角色。开发者可以选择模型能用哪些计算单元。默认是全部：神经网络引擎、GPU 和 CPU。其他选项是只用 CPU、CPU 加 GPU，或 CPU 加神经网络引擎。[load-and-convert-model.md][cml]
+
+Core ML 运行时自己会把网络分成几段，分别交给神经网络引擎、GPU 和 CPU。GPU 和神经网络引擎用16位浮点计算，CPU 用32位浮点。哪一段放在哪里，会随硬件和软件版本而变。[typed-execution.md][cml]
+
+所以精度跟着放置位置走。Core ML Tools 默认把模型转换成16位浮点。强制使用32位浮点的模型仍可以用 CPU 和 GPU，但不能用神经网络引擎。[typed-execution.md][cml] 因此，同一个模型在不同设备上可能算出略有不同的数。
+
+### 碎片化的格局
+
+移动 AI 硬件进步很快。Ignatov 等人报告，在2019年之前的两年里，加速器性能每一代 SoC 几乎翻一番。[Abstract][aib] 软件却落在后面：截至2018年9月，只有四款商用手机带有可用的 NNAPI 驱动。[§1][aib]
+
+市场极为分散。2019年，最流行的30种 SoC 设计只占51%的市场份额，225种设计才覆盖95%。大多数永远不会有 NNAPI 驱动。不过约23%的芯片，GPU 至少比 CPU 快一倍，这正是值得做 GPU 委托的原因。[§3.3][aib]
+
+厂商软件又多了一层。芯片厂商提供自己的开发套件，并优先照顾它们，而不是通用框架。Reddi 等人报告，NNAPI 可能比厂商后端慢约10%，支持有缺陷时甚至慢7倍。手机厂商的更新也要比芯片厂商晚几个月才到。[§1, §2.2, §2.5][mlperf]
+
+### 发热与电池
+
+繁重的模型可能触发热降频：芯片降低时钟频率来降温，同一个模型于是跑得更慢。[§6.1][mlperf] Reddi 等人指出，大多数智能手机芯片的热设计功耗被限制在约3瓦，这构成一道上限。[Future work][mlperf]
+
+电池状态也有影响。MLPerf Mobile 要求测试前充满电，以免手机进入省电模式。[§6.1][mlperf] 多开 CPU 线程能让计算核更快，但更耗电；单独测量时2倍的加速，在另一个应用忙碌时可能变成减速。[best_practices.md][tfl]
+
+### 端侧语言模型
+
+语言模型对手机的压力最大。苹果的 Core ML Tools 文档举例说，参数超过十亿的模型可能需要压缩，才能在 iPhone 上合理运行。可选的办法包括8位和4位权重，以及基于查找表的“调色板化”。[opt-overview.md][cml]
+
+压缩并不总能提速。有些后端在运行前就把权重解压，速度与16位浮点相同；另一些边算边解压，从内存搬运的字节更少。[opt-overview.md][cml] 一次生成一个词元时，速度可能受限于从内存读取权重有多快；见[内存带宽](/zh/wiki/memory-bandwidth/)和[推理延迟](/zh/wiki/inference-latency/)。
+
+从 iOS 18 起，Core ML 模型可以在多次调用之间保留状态。Transformer 语言模型可以把键值缓存，也就是 [KV 缓存](/zh/wiki/kv-cache/)，作为这种状态保存，每个新词元都能复用之前的计算。文档提到一个在 MacBook Pro 的 GPU 上运行的70亿参数 Mistral 示例。[stateful-models.md][cml]
+
+<h2 id="implementation">计数、放置、发热</h2>
+
+下面的程序只用 numpy。第1部分复现一张已发表的成本表。第2到第4部分是带虚构常数的玩具模型：委托分区、带热降频的持续运行，以及语言模型的权重内存。
+
+```python
+# Synthetic mobile-inference calculator. Parts 2-4 use invented constants for
+# teaching; none of them is a measurement of a real phone, chip or runtime.
+import numpy as np
+
+# 1. Multiply-adds and parameters: standard vs depthwise-separable convolution.
+def conv_cost(dk, m, n, df):
+    return dk * dk * m * n * df * df, dk * dk * m * n
+
+
+def sep_cost(dk, m, n, df):
+    return dk * dk * m * df * df + m * n * df * df, dk * dk * m + m * n
+
+
+dk, m, n, df = 3, 512, 512, 14
+rows = [("standard conv", conv_cost(dk, m, n, df)),
+        ("depthwise separable", sep_cost(dk, m, n, df)),
+        ("+ width 0.75", sep_cost(dk, int(0.75 * m), int(0.75 * n), df)),
+        ("+ resolution 10/14", sep_cost(dk, int(0.75 * m), int(0.75 * n), 10))]
+print("1) one 3x3 layer, 512->512 channels, 14x14 map")
+for name, (madds, par) in rows:
+    print(f"{name:<20} {madds / 1e6:7.1f} M mult-adds  {par / 1e6:5.2f} M params")
+print(f"separable / standard = {rows[1][1][0] / rows[0][1][0]:.4f};"
+      f" formula 1/N + 1/Dk^2 = {1 / n + 1 / dk**2:.4f}")
+
+# 2. Delegate partitions: unsupported ops fall back to the CPU, and every
+#    switch between accelerator and CPU costs a tensor copy.
+OPS = 60
+CPU_MS, ACC_MS, COPY_MS = 0.50, 0.08, 0.40   # invented per-op and per-switch costs
+
+
+def delegated_latency(unsupported):
+    on_acc = np.ones(OPS, dtype=bool)
+    on_acc[list(unsupported)] = False
+    t = np.where(on_acc, ACC_MS, CPU_MS).sum()
+    switches = int(np.sum(on_acc[1:] != on_acc[:-1])) + int(on_acc[0]) + int(on_acc[-1])
+    parts = int(np.sum(on_acc[1:] & ~on_acc[:-1])) + int(on_acc[0])
+    return t + switches * COPY_MS, parts, switches
+
+
+print(f"\n2) {OPS}-op graph: CPU {CPU_MS} ms/op, accelerator {ACC_MS} ms/op, copy {COPY_MS} ms per switch")
+print(f"CPU only: {OPS * CPU_MS:.1f} ms")
+cases = [("all ops supported", []),
+         ("1 unsupported op in the middle", [30]),
+         ("3 unsupported ops, clustered", [57, 58, 59]),
+         ("3 unsupported ops, scattered", [15, 30, 45]),
+         ("10 unsupported ops, scattered", list(range(3, 60, 6)))]
+for name, bad in cases:
+    t, parts, sw = delegated_latency(bad)
+    print(f"{name:<32} {t:5.1f} ms  ({parts} delegate partition(s), {sw} switches)")
+
+# 3. Sustained inference with thermal throttling (lumped thermal model).
+T_AMB, T_LIMIT, T_RESUME = 25.0, 45.0, 42.0    # invented temperatures (C)
+R_TH, C_TH = 6.0, 6.0                           # invented K/W and J/K
+P_IDLE, P_DYN = 0.3, 4.5                        # invented watts; dynamic part ~ f^3
+BASE_MS = 20.0                                  # invented latency at full clock
+LEVELS = [1.0, 0.8, 0.6, 0.45]                  # allowed clock fractions
+
+
+def run(seconds, max_fps=None, dt=0.05):
+    temp, level, t = T_AMB, 0, 0.0
+    log = []
+    while t < seconds:
+        f = LEVELS[level]
+        lat = BASE_MS / f / 1000
+        busy = 1.0 if max_fps is None else min(1.0, lat * max_fps)
+        power = P_IDLE + P_DYN * f**3 * busy
+        temp += dt * (power - (temp - T_AMB) / R_TH) / C_TH
+        if temp > T_LIMIT and level < len(LEVELS) - 1:
+            level += 1
+        elif temp < T_RESUME and level > 0:
+            level -= 1
+        fps = busy / lat
+        log.append((t, temp, f, lat, fps, power))
+        t += dt
+    return np.array(log)
+
+
+print("\n3) sustained run, 600 s")
+for label, cap in (("as fast as possible", None), ("capped at 15 fps", 15)):
+    log = run(600, cap)
+    first, last = log[log[:, 0] < 10], log[log[:, 0] >= 540]
+    e_first = first[:, 5].mean() / first[:, 4].mean()
+    e_last = last[:, 5].mean() / last[:, 4].mean()
+    t_thr = log[log[:, 2] < 1.0, 0]
+    print(f"{label}: first throttle at {t_thr[0]:.0f} s" if len(t_thr) else f"{label}: never throttles", end="; ")
+    print(f"first 10 s {first[:, 4].mean():5.1f} fps at {1000 * first[:, 3].mean():4.1f} ms,"
+          f" last 60 s {last[:, 4].mean():5.1f} fps at {1000 * last[:, 3].mean():4.1f} ms,"
+          f" max temp {log[:, 1].max():.1f} C,"
+          f" energy/inference {1000 * e_first:5.1f} -> {1000 * e_last:5.1f} mJ")
+    battery_j = 15.0 * 3600                     # invented 15 Wh battery
+    print(f"   one hour at the last-60-s rate: {last[:, 4].mean() * 3600:,.0f} inferences,"
+          f" {100 * last[:, 5].mean() * 3600 / battery_j:.1f}% of a 15 Wh battery")
+
+# 4. On-device LLM: weight memory and a memory-bandwidth bound on decode speed.
+BW = 50e9    # invented sustained DRAM bandwidth, bytes/s
+print(f"\n4) weight memory and decode bound at {BW / 1e9:.0f} GB/s (weights read once per token)")
+for p in (1e9, 3e9, 7e9):
+    out = []
+    for name, bits in (("fp16", 16), ("int8", 8), ("int4+scale/32", 4 + 16 / 32)):
+        gb = p * bits / 8 / 1e9
+        out.append(f"{name} {gb:5.2f} GB <= {BW / (gb * 1e9):5.1f} tok/s")
+    print(f"{p / 1e9:.0f}B params: " + "; ".join(out))
+```
+
+程序打印出下面讨论的数字。
+
+<strong>运算量。</strong>一个3×3层，输入输出各512个通道，特征图14×14：标准卷积需要4.624亿次乘加和236万个参数。可分离版本需要5230万次和27万个。宽度系数取0.75后降到2960万次，特征图改为10×10后降到1510万次。这些与 Howard 等人的表3一致。[Table 3][mnv1] 比值0.1131，正好等于 $1/512+1/9$。
+
+<strong>放置。</strong>玩具计算图有60个运算。每个运算在 CPU 上虚构为0.5 ms，在加速器上0.08 ms，两者之间每切换一次花0.4 ms。只用 CPU 时要30.0 ms。全部委托时要5.6 ms，包括一进一出两次复制。
+
+<strong>不支持的运算在哪里。</strong>中间有一个不支持的运算，图被分成两个分区，多出两次切换：6.8 ms。三个不支持的运算集中在末尾，只要6.9 ms，因为没有带来额外切换。同样三个分散开，就形成四个分区、八次切换：9.3 ms。十个分散的运算形成11个分区、22次切换：17.8 ms，是全部委托时的三倍多。
+
+<strong>发热。</strong>这条降频曲线来自我们虚构的单节点热模型，不是实测手机的数据。全速运行时，玩具手机开始时每秒50.0次推理，每次20.0 ms。43 s 后达到45 °C 的上限，第一次降频。在10分钟运行的最后一分钟里，平均每秒41.9次，平均延迟24.6 ms。一次短促的基准测试会完全错过这一点。
+
+<strong>能耗。</strong>在这里，降频反而降低了每次推理的能耗，从96.0 mJ 降到75.4 mJ，因为在这个玩具模型里，功率随时钟频率的三次方增长。限制为每秒15次时，手机温度从不超过34.9 °C，延迟保持20.0 ms。但每次推理要110.0 mJ，因为空闲功耗分摊到更少的推理上。按限速运行一小时，用掉虚构的15 Wh 电池的11.0%；全速运行一小时用掉21.0%。
+
+<strong>语言模型。</strong>10亿参数的模型，16位浮点需要2.00 GB，8位整数1.00 GB，4位整数加每32个权重一个16位缩放因子需要0.56 GB。70亿参数的模型分别需要14.00、7.00和3.94 GB。假设每生成一个词元都要从内存把每个权重读一遍，带宽虚构为50 GB/s。那么70亿参数模型在16位浮点下最多每秒3.6个词元，4位下最多12.7个。
+
+这些都是教学模型。真实的手机有多个温区，调频器分很多档设置时钟，缓存也会改变内存流量。
+
+<h2 id="limitations">移动端推理难在哪里</h2>
+
+本节汇总主要的陷阱，以及对来源的附加说明。
+
+<strong>计数会误导。</strong>乘加次数和参数个数本身说明不了多少延迟问题；内存布局和计算核支持决定了很大一部分。[§3.2][mnv1] MobileNetV2 的延迟是在第一代 Pixel 手机的一个大核上、用内部版 TensorFlow Lite 测得的，只能作相对比较，不代表现状。[Table 4][mnv2]
+
+<strong>结果取决于设备。</strong>每个委托支持固定的一组运算，同一个委托在不同手机上表现也可能不同。NNAPI 在一款手机上可能用 Edge TPU，在另一款上用 DSP。所以文档建议在目标设备上做基准测试。[delegates.md][tfl]
+
+<strong>精度可能漂移。</strong>加速器的计算精度常常与 CPU 不同，所以出现小的精度差异是正常的。[delegates.md][tfl] 把模型从16位浮点转成8位整数，体积和内存缩小4倍，运行可能快2到3倍。但精度损失可能很小，也可能是灾难性的，取决于任务。[§3.4][aib]
+
+<strong>同类才能比较。</strong>在一部手机上跑浮点模型、在另一部上跑量化模型，得到的数字无法比较。[§3.4][aib] 视觉任务通常用8位整数，语言任务则常用16位浮点，部分原因是许多 AI 引擎对这类任务缺乏高效支持。[§7.5][mlperf]
+
+<strong>短测试会美化结果。</strong>MLPerf Mobile 的规则正是因为发热和电池而定的。手机要通风良好，室温在20到25 °C。各项测试之间要冷却，最长5分钟；测试要在充满电后用电池供电进行。延迟取至少1,024个样本、至少60秒内的第90百分位。[§6.1][mlperf]
+
+<strong>并行加速器帮的是吞吐量，不总是延迟。</strong>厂商会同时启用多个加速器来处理批量数据。在单请求延迟测试中这并不常见，因为协调它们的开销太大。[§7.3][mlperf]
+
+<strong>启动成本。</strong>GPU 委托在第一次推理前要编译着色器程序，也就是 GPU 运行的小程序。这可能要几毫秒到几秒，所以应用会在加载时完成。[§3.3][aib]
+
+<strong>软件变化很快。</strong>在相隔六个月的两轮 MLPerf Mobile 之间，延迟平均改善2倍，最多改善12倍。[§1][mlperf] 本文关于驱动和框架的事实来自2019年到2025年，可能已经过时。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及运算量与延迟、一次成本计算、一次委托计算、一个反例，以及一份基准测试方案。
+
+1. 为什么乘加次数相近的两个网络，在同一部手机上的延迟可以差很多？
+   <strong>答案：</strong>延迟取决于每个运算能否顺利映射到快速的计算核和内存访问。1×1卷积作为普通矩阵乘法运行；其他结构需要重排，或支持不好。在 Pixel 1 的一个核上，MobileNetV1 做5.75亿次乘加用了113 ms，NASNet-A 做5.64亿次却用了183 ms（MobileNetV2 表4）。
+2. 对256个输入通道、256个输出通道、28×28的特征图，比较3×3标准卷积和它的深度可分离版本。
+   <strong>答案：</strong>标准卷积：$9\times256\times256\times784\approx4.624$ 亿次。可分离：$9\times256\times784=1{,}806{,}336$，$256\times256\times784=51{,}380{,}224$，合计约5319万次。比值约0.1150，等于 $1/256+1/9$。
+3. 在60个运算的玩具模型中，中间有两个相邻的运算不受支持。延迟是多少？
+   <strong>答案：</strong>58个运算在加速器上要 $58\times0.08=4.64$ ms，两个在 CPU 上要1.0 ms。两个分区意味着四次切换，$4\times0.4=1.6$ ms。合计7.24 ms。
+4. 把模型交给加速器，是否总比 CPU 快？
+   <strong>答案：</strong>不是。分散的不支持运算会在每次切换时增加复制。玩具模型中，十个这样的运算把5.6 ms 推到17.8 ms；复制更贵时，结果可能超过只用 CPU 的30.0 ms。把不支持的模型类型交给委托，它一个运算也不接，整个模型于是回退到 CPU。驱动慢或有缺陷时，NNAPI 可能比厂商后端慢7倍（MLPerf §1）。每个目标设备都要实测。
+5. 你要报告一个持续运行的相机功能的速度。怎样做基准测试？
+   <strong>答案：</strong>运行几分钟，长到达到热稳态，报告百分位而不是最初几次的结果。控制室温和通风，充满电后用电池运行，两次运行之间冷却，这些都是 MLPerf Mobile 的要求（§6.1）。说明所用的处理器、框架和精度，并在不同设备之间比较相同的精度（AI Benchmark §3.4）。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节把主要思想放进时间线，并指向相关条目。
+
+2017年，TensorFlow Lite 推出，二进制更小，计算核为手机优化；同年 Android 推出了 NNAPI。[§1][aib] 2017年4月发布的 MobileNets，让深度可分离卷积成为一个移动网络家族的核心。[§3][mnv1] MobileNetV2 在2018年跟进。[Table 4][mnv2]
+
+从2019年春天起，采用高通、海思、三星或联发科芯片且带专用 AI 硬件的新手机，几乎都带有 NNAPI 驱动；TensorFlow Lite 也加入了厂商可以自己编写的委托。[§1][aib] AI Benchmark 跟踪了四代移动加速器。[§2][aib] MLPerf Mobile 的论文发表于 MLSys 2022，它为跨芯片、跨软件栈的公平、可复现比较制定了运行规则。[Abstract][mlperf]
+
+下一步：[MobileNet](/zh/wiki/mobilenet/) 和[高效架构](/zh/wiki/efficient-architectures/)讲小型网络；[量化](/zh/wiki/quantization/)和[训练后量化](/zh/wiki/post-training-quantization/)讲8位模型；[模型编译](/zh/wiki/model-compilation/)和[算子融合](/zh/wiki/operator-fusion/)讲编译器怎样处理计算图；姊妹篇 `edge-ai` 讲更小的设备。[模型剪枝](/zh/wiki/pruning/)、[知识蒸馏](/zh/wiki/knowledge-distillation/)和[量化感知训练](/zh/wiki/quantization-aware-training/)是进一步缩小模型的办法，[ONNX](/zh/wiki/onnx/) 是在框架之间迁移模型的常用格式。后续条目将介绍 `browser-inference`。
+
+[mnv1]: https://arxiv.org/pdf/1704.04861v1
+[mnv2]: https://arxiv.org/pdf/1801.04381v4
+[aib]: https://arxiv.org/pdf/1910.06663v1
+[mlperf]: https://arxiv.org/pdf/2012.02328v4
+[tfl]: https://github.com/tensorflow/tensorflow/tree/v2.15.0/tensorflow/lite/g3doc/performance
+[cml]: https://github.com/apple/coremltools/tree/8.0/docs-guides/source
+[litert]: https://github.com/google-ai-edge/LiteRT/blob/v1.4.0/README.md

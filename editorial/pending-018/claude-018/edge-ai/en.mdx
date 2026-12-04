@@ -1,0 +1,351 @@
+---
+{"topic": "edge-ai", "locale": "en", "title": "Edge AI: running models where the data is born", "description": "Edge AI runs a trained model on or next to the device that produces the data: a sensor, a camera, a microcontroller or a gateway. Learn why people do it (latency, uplink bandwidth and radio energy, privacy, offline use), what limits the smallest devices (kilobytes of SRAM, milliwatts, no operating system), how TinyML frameworks plan memory, how in-place and patch-based execution lower peak memory, and how to split a network between device and cloud.", "kind": "engineering", "level": "intermediate", "sources": ["david-tflm-2021-scoped-018", "lin-mcunet-2020-scoped-018", "lin-mcunetv2-2021-scoped-018", "kang-neurosurgeon-2017-scoped-018", "sandler-mobilenetv2-arxiv-scoped-018"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Compute next to the sensor</h2>
+
+Edge AI means running a trained model on the device that collects the data, or on a small box next to it, instead of sending the data to a distant server. A doorbell camera that decides "person or no person" by itself is an example. So is a smart speaker that listens for its wake word without uploading every sound.
+
+People do this for four plain reasons. The answer comes faster, because nothing waits on a network. Less data crosses the network, which saves bandwidth and the battery spent on the radio. Raw data can stay on the device, which helps privacy. And the device keeps working where there is no connection. [§3.2][neuro] [Broader Impacts][mcunet]
+
+Here is the bandwidth argument in numbers, from simple arithmetic. A camera streaming raw 160×160 colour frames (3 bytes per pixel) at 10 frames per second needs about 6.14 megabits per second of uplink. Sending one byte, a label, per frame needs 0.08 kilobits per second instead.
+
+The hard part is that edge devices can be tiny. The smallest are microcontrollers: a whole computer on one cheap chip, often with a few hundred kilobytes of memory, no operating system, and a power budget of milliwatts. Machine learning on such chips is called TinyML. The best-known example is wake-word detection, which runs all the time on billions of devices. [§1][tflm]
+
+This article explains what limits those devices and how inference frameworks squeeze a network into them. It also shows how to split a network between a device and the cloud when neither alone is best. Phones, which sit between microcontrollers and servers, are the subject of the sibling article `mobile-inference`.
+
+<h2 id="theory">Memory, frameworks and split points</h2>
+
+This section sizes the constraints and shows where memory goes during inference. It then describes the frameworks and tricks that reduce it, and ends with device–cloud splitting.
+
+### How small is small
+
+A microcontroller (MCU) typically costs less than a few dollars and may run on a few milliwatts, where phone and desktop processors draw watts. [§2.3][tflm] A large embedded system has a few megabytes of flash storage and at most about a megabyte of SRAM, the fast working memory. A small one has a few hundred kilobytes or less, often split between the two. [§2.3][tflm]
+
+MCUNet's example board, an STM32F746 with an Arm Cortex-M7 core, has 320 kB of SRAM and 1 MB of flash. Lin and colleagues put microcontroller memory about three orders of magnitude below a phone's and five to six below a cloud GPU's. These chips are "bare metal": no operating system and no DRAM. [§1, Table 1][mcunet]
+
+Many conveniences programmers take for granted are missing. David and colleagues list dynamic memory allocation, virtual memory, an operating system, a file system and floating-point hardware as things a portable embedded framework cannot rely on. [§2.1][tflm]
+
+### Two memories, two limits
+
+The two memories hold different things. Flash is read-only storage, so it holds the model's weights. SRAM is read-write, so it holds the activations, the intermediate results each layer produces. [§2][mcunet]
+
+This split matters because the two limits are independent. On the 320 kB board, ResNet-50 exceeds the flash limit by about 100 times. MobileNetV2 exceeds the SRAM limit by 22 times, and even its 8-bit integer version is 5.3 times too large. [§1][mcunet]
+
+Fewer parameters do not guarantee a fit. At similar ImageNet accuracy, MobileNetV2 has 4.6 times fewer parameters than ResNet-18 but a 1.8 times larger peak activation. [§1][mcunet] See [MobileNet](/en/wiki/mobilenet/) for how that architecture is built.
+
+### Where the peak comes from
+
+Most frameworks run a network layer by layer. Each layer reads its whole input and writes its whole output, and the input can be freed only after the layer finishes. [§3.1][mcunetv2] So the memory needed is set by the worst single layer.
+
+$$M_{\text{peak}}=\max_{\ell}\left(|x_{\ell-1}|+|x_{\ell}|\right)$$
+
+In words: for every layer $\ell$, add the size of its input $x_{\ell-1}$ and its output $x_\ell$ in bytes, and take the largest sum; $x_0$ is the input image. This is a simplified form of the bound Sandler and colleagues give, which also counts scratch space inside each operation. [§5.1][mnv2]
+
+The worst layer is usually early. Convolutional networks halve the image's height and width at each stage, which leaves four times fewer pixels, while the number of channels grows by two times or less. So activations shrink as the network goes deeper. [§2][mcunetv2]
+
+A concrete case: MobileNetV2's first layer on a 224×224 colour image takes 3×224² bytes in and writes 32×112² bytes out. That is 539 kB even in 8-bit integers, far beyond an MCU. In MobileNetV2 the first five blocks have a much higher peak than the remaining 13. The worst of them uses about eight times more memory than the rest of the network. [§1–§2][mcunetv2]
+
+### TensorFlow Lite Micro: an interpreter with a fixed arena
+
+TensorFlow Lite Micro (TFLM) is an open-source inference framework for microcontrollers. It reuses the TensorFlow Lite converter and model format. Because most targets have no file system, the model file is compiled into the program as a C array. [§3.3, §4.3.1][tflm]
+
+TFLM is an interpreter: one fixed program reads the model description at run time and calls a kernel, a compiled routine, for each operation. The alternative is to generate custom code per model. An interpreter makes it easy to update a model in the field without rebuilding the program. [§4.2][tflm]
+
+Memory is handled without an allocator. The application hands TFLM one contiguous block of memory, the arena. Everything is allocated from it during initialization, and nothing is allocated while the model runs, so a long-running device cannot fail from fragmentation. [§4.1, §4.4.1][tflm]
+
+Inside the arena, a memory planner reuses space. A buffer only needs to exist from the layer that writes it to the last layer that reads it. Packing buffers with known sizes and lifetimes is a bin-packing problem, so TFLM uses a simple first-fit-decreasing rule that usually works well. The planner needs every size at initialization, so TFLM does not support input shapes that change at run time. [§4.4.2][tflm]
+
+Coverage is a real limit. TensorFlow has more than 1,400 operations; TensorFlow Lite supports about 130. A model that uses an unsupported operation cannot be exported, and developers often find this out only after training. [§2.4, §3.3][tflm]
+
+Speed comes from vendor kernels. On a Cortex-M4 board, Arm's optimized CMSIS-NN kernels ran a person-detection model more than 4 times faster than plain reference kernels. On a short hotword model the gain was only 25%, because less time went into the kernels. [§5.2][tflm]
+
+### MCUNet: generate code and plan for the whole network
+
+Lin and colleagues argue the opposite design. In their measurements, interpreters spent extra SRAM and flash on metadata, up to 65% of peak memory, and added 22% latency. Their engine, TinyEngine, generates code for one model ahead of time and compiles in only the operations it uses. [§2, §3.2][mcunet]
+
+TinyEngine also plans memory from statistics of the whole network rather than layer by layer. Together with specialized kernels, the authors report 3.4 times less memory and 1.7 to 3.3 times faster inference than TF-Lite Micro and CMSIS-NN. [Abstract][mcunet]
+
+One trick is easy to see. A depthwise convolution filters each channel separately and never mixes channels. So once one channel's output is finished, that channel's input is no longer needed and can be overwritten. This in-place depthwise convolution needs memory for $N+1$ channels instead of $2N$. It cut measured memory by 1.6 times. [§3.2, Fig. 7][mcunet]
+
+The authors then search for an architecture that fits the board, with the engine in the loop. This is a form of [neural architecture search](/en/wiki/neural-architecture-search/). They report 70.7% ImageNet top-1 accuracy on an STM32H743, the first result above 70% on an off-the-shelf microcontroller, with models deployed in 8-bit integers. [§3.1, §4.2][mcunet] See [quantization](/en/wiki/quantization/) for how 8-bit integer inference works.
+
+### Patch-based inference
+
+MCUNetV2 attacks the early peak directly. Instead of running the first layers on the whole image, it runs them on one small spatial patch at a time. Only one patch's activations are alive, plus a buffer for the stage's final output. [§1, Fig. 3][mcunetv2]
+
+The catch is overlap. Every output pixel depends on a window of input pixels, its [receptive field](/en/wiki/receptive-fields/). Neighbouring patches therefore need overlapping input regions, and the overlap is computed twice. The larger the receptive field of the patch stage, the more is repeated. [§1][mcunetv2]
+
+For MobileNetV2 with 4×4 patches, peak memory fell from 1372 kB to 172 kB, eight times lower, while total computation rose 10%. Moving receptive field to later layers cut the extra computation to 3%. Across existing networks the reduction was 4 to 8 times. [Abstract, Table 1][mcunetv2]
+
+### Splitting between device and cloud
+
+Sometimes the device should do part of the work and a server the rest. Kang and colleagues measured why. For AlexNet on a 152 KB image, uploading took over 870 ms over 3G, 180 ms over LTE and 95 ms over Wi-Fi. Computing took 382 ms on the phone's CPU, 81 ms on its GPU and 6 ms on a server GPU. In the cloud-only setup, over 94% of the time was spent sending data. [§3.2][neuro]
+
+Layers differ. In convolutional networks the output size rises after convolutions and falls after pooling, while compute per layer tends to grow toward the fully connected end. So a cut in the middle can send less data than the raw input while leaving the heavy layers to the server. [§4.2][neuro]
+
+Their scheduler, Neurosurgeon, tries every cut point. If the first $j$ of $N$ layers run on the device, the end-to-end latency is the following. [§5.2, Algorithm 1][neuro]
+
+$$T(j)=\sum_{i=1}^{j}T^{\text{dev}}_{i}+\frac{D_{j}}{B}+\sum_{k=j+1}^{N}T^{\text{cloud}}_{k}$$
+
+In words: add the device time for layers 1 to $j$, the time to send $D_j$ bytes over uplink bandwidth $B$, and the server time for the rest. $D_j$ is the data after layer $j$, and $D_0$ is the raw input. Choosing $j=0$ means cloud-only and $j=N$ means device-only.
+
+The same search can minimize the device's energy instead. [§5.2, Algorithm 1][neuro]
+
+$$E(j)=\sum_{i=1}^{j}T^{\text{dev}}_{i}P^{\text{dev}}_{i}+\frac{D_{j}}{B}P^{\text{radio}}$$
+
+In words: energy is device compute time times compute power, plus transmit time times radio power $P^{\text{radio}}$. Server time costs the device nothing here, so the energy-best cut can differ from the latency-best one.
+
+Neurosurgeon predicts each layer's time and power from its type and size with regression models, profiled once per hardware platform. At run time it plugs in the current bandwidth and server load. [§5.1][neuro]
+
+<h2 id="implementation">Plan memory and pick a cut</h2>
+
+The program below uses only numpy and the standard library. It builds a small MobileNetV2-like network in 8-bit integers, tabulates its memory layer by layer, tries in-place and patch-based schedules, and searches for the best device–cloud cut at several bandwidths. Every hardware number in it is invented for teaching.
+
+```python
+# Synthetic edge-AI planner. Every hardware constant below is invented for
+# teaching; nothing here is a measurement of a real device or network.
+import numpy as np
+
+KB = 1024
+SRAM_BUDGET = 128 * KB          # invented microcontroller SRAM for activations
+FLASH_BUDGET = 1024 * KB        # invented flash for int8 weights
+
+# A small MobileNetV2-like CNN on a 160x160 RGB image, int8 (1 byte per value).
+# (name, kind, kernel, stride, c_in, c_out)
+LAYERS = [
+    ("conv0", "conv", 3, 2, 3, 8),
+    ("dw1", "dw", 3, 1, 8, 8),
+    ("pw2", "pw", 1, 1, 8, 16),
+    ("dw3", "dw", 3, 2, 16, 16),
+    ("pw4", "pw", 1, 1, 16, 48),
+    ("dw5", "dw", 3, 1, 48, 48),
+    ("pw6", "pw", 1, 1, 48, 24),
+    ("dw7", "dw", 3, 2, 24, 24),
+    ("pw8", "pw", 1, 1, 24, 64),
+    ("dw9", "dw", 3, 2, 64, 64),
+    ("pw10", "pw", 1, 1, 64, 256),
+    ("pool", "pool", 10, 10, 256, 256),
+    ("fc", "fc", 1, 1, 256, 10),
+]
+H0 = 160
+
+
+def shapes():
+    h, out = H0, []
+    for name, kind, k, s, cin, cout in LAYERS:
+        h_out = 1 if kind in ("pool", "fc") else h // s
+        out.append((h, h_out))
+        h = h_out
+    return out
+
+
+def macs_per_out_pixel(kind, k, cin, cout):
+    if kind == "conv":
+        return k * k * cin * cout
+    if kind == "dw":
+        return k * k * cout
+    if kind in ("pw", "fc"):
+        return cin * cout
+    return k * k * cout  # pooling: count adds as MACs
+
+
+def params(kind, k, cin, cout):
+    if kind == "conv":
+        return k * k * cin * cout + cout
+    if kind == "dw":
+        return k * k * cout + cout
+    if kind in ("pw", "fc"):
+        return cin * cout + cout
+    return 0
+
+
+SH = shapes()
+in_bytes = [hi * hi * L[4] for L, (hi, ho) in zip(LAYERS, SH)]
+out_bytes = [ho * ho * L[5] for L, (hi, ho) in zip(LAYERS, SH)]
+macs = [ho * ho * macs_per_out_pixel(L[1], L[2], L[4], L[5]) for L, (hi, ho) in zip(LAYERS, SH)]
+
+print("check: MobileNetV2 first layer at 224x224, int8:",
+      f"{(3 * 224 * 224 + 32 * 112 * 112) / KB:.1f} kB")
+
+# 1. Layer-by-layer schedule: each layer holds its whole input and output.
+print("\n1) layer-by-layer peak activation memory (int8)")
+peak_naive = []
+peak_inplace = []
+for i, (L, (hi, ho)) in enumerate(zip(LAYERS, SH)):
+    naive = in_bytes[i] + out_bytes[i]
+    if L[1] == "dw" and L[3] == 1:
+        inplace = in_bytes[i] + ho * ho      # overwrite channel by channel, one spare channel
+    else:
+        inplace = naive
+    peak_naive.append(naive)
+    peak_inplace.append(inplace)
+    print(f"{L[0]:>5} {hi:>3}->{ho:<3} c{L[4]:>3}->{L[5]:<3}  in {in_bytes[i] / KB:6.1f} kB"
+          f"  out {out_bytes[i] / KB:6.1f} kB  sum {naive / KB:6.1f} kB  in-place {inplace / KB:6.1f} kB")
+total_params = sum(params(L[1], L[2], L[4], L[5]) for L in LAYERS)
+print(f"peak, layer-by-layer: {max(peak_naive) / KB:.1f} kB at {LAYERS[int(np.argmax(peak_naive))][0]}"
+      f" (budget {SRAM_BUDGET / KB:.0f} kB)")
+print(f"peak with in-place depthwise: {max(peak_inplace) / KB:.1f} kB at {LAYERS[int(np.argmax(peak_inplace))][0]}")
+print(f"weights: {total_params} int8 parameters = {total_params / KB:.1f} kB of {FLASH_BUDGET / KB:.0f} kB flash")
+print(f"total MACs: {sum(macs) / 1e6:.2f} M")
+
+
+# 2. Patch-based schedule for the first STAGE layers (MCUNetV2 idea).
+def patch_stage(n_patch, stage):
+    """Run layers [0, stage) patch by patch; return peak bytes and stage MACs."""
+    h_end = SH[stage - 1][1]
+    edges = np.linspace(0, h_end, n_patch + 1).astype(int)
+    stage_out = h_end * h_end * LAYERS[stage - 1][5]   # full output buffer of the stage
+    peak, total = 0, 0
+    for r in range(n_patch):
+        for c in range(n_patch):
+            rows, cols = (edges[r], edges[r + 1]), (edges[c], edges[c + 1])
+            need = []
+            for i in range(stage - 1, -1, -1):   # walk backwards to find input regions
+                _, kind, k, s, cin, cout = LAYERS[i]
+                hi = SH[i][0]
+                pad = (k - 1) // 2
+                ins = []
+                for a, b in (rows, cols):
+                    ins.append((max(0, a * s - pad), min(hi, (b - 1) * s - pad + k)))
+                need.append((i, rows, cols, ins[0], ins[1]))
+                rows, cols = ins
+            for i, ro, co, ri, ci in need:
+                _, kind, k, s, cin, cout = LAYERS[i]
+                o = (ro[1] - ro[0]) * (co[1] - co[0])
+                n_in = (ri[1] - ri[0]) * (ci[1] - ci[0])
+                total += o * macs_per_out_pixel(kind, k, cin, cout)
+                live = n_in * cin + o * cout
+                if i == stage - 1:
+                    live = n_in * cin          # output goes straight into the stage buffer
+                peak = max(peak, live + stage_out)
+    return peak, total, stage_out
+
+
+STAGE = 4   # conv0, dw1, pw2, dw3: the high-resolution part
+rest_peak = max(peak_naive[STAGE:])
+rest_inplace = max(peak_inplace[STAGE:])
+base_macs = sum(macs[:STAGE])
+print(f"\n2) patch-based inference for the first {STAGE} layers (output {SH[STAGE - 1][1]}x{SH[STAGE - 1][1]}x{LAYERS[STAGE - 1][5]})")
+print(f"peak of the remaining layers: {rest_peak / KB:.1f} kB layer-by-layer, {rest_inplace / KB:.1f} kB with in-place depthwise")
+for n in (2, 4, 8):
+    p, m, so = patch_stage(n, STAGE)
+    both = max(p, rest_inplace)
+    print(f"{n}x{n} patches: patch-stage peak {p / KB:5.1f} kB (incl. {so / KB:.1f} kB stage output),"
+          f" network peak {max(p, rest_peak) / KB:5.1f} kB, with in-place too {both / KB:5.1f} kB"
+          f" ({'fits' if both <= SRAM_BUDGET else 'over'}), stage MACs +{100 * (m / base_macs - 1):4.1f}%,"
+          f" network MACs +{100 * (m - base_macs) / sum(macs):4.1f}%")
+
+# 3. Device-cloud split point (Neurosurgeon-style exhaustive search).
+DEV_MACS_PER_S = 50e6       # invented device throughput
+CLOUD_MACS_PER_S = 20e9     # invented server throughput
+CLOUD_QUEUE_S = 0.010       # invented server-side fixed delay, paid once if any layer runs there
+DEV_POWER_W = 0.10          # invented power while computing
+RADIO_POWER_W = 0.80        # invented power while transmitting
+
+t_dev = np.array(macs) / DEV_MACS_PER_S
+t_cloud = np.array(macs) / CLOUD_MACS_PER_S
+data = [in_bytes[0]] + out_bytes            # D_0 = raw input, D_j = output of layer j
+N = len(LAYERS)
+names = ["input"] + [L[0] for L in LAYERS]
+
+
+def split_costs(mbit_s):
+    B = mbit_s * 1e6 / 8
+    lat, eng = [], []
+    for j in range(N + 1):
+        tu = data[j] / B
+        cloud = t_cloud[j:].sum() + (CLOUD_QUEUE_S if j < N else 0.0)
+        lat.append(t_dev[:j].sum() + tu + cloud)
+        eng.append(t_dev[:j].sum() * DEV_POWER_W + tu * RADIO_POWER_W)
+    return np.array(lat), np.array(eng)
+
+
+print(f"\n3) split point: device {DEV_MACS_PER_S / 1e6:.0f} MMAC/s, cloud {CLOUD_MACS_PER_S / 1e9:.0f} GMAC/s")
+print("split after:", " ".join(f"{n}({d / KB:.1f}kB)" for n, d in zip(names, data)))
+for mbit in (0.25, 1, 4, 16, 64):
+    lat, eng = split_costs(mbit)
+    jl, je = int(np.argmin(lat)), int(np.argmin(eng))
+    print(f"{mbit:>5} Mbit/s: cloud-only {1000 * lat[0]:7.1f} ms, device-only {1000 * lat[N]:6.1f} ms,"
+          f" best latency after {names[jl]:<5} {1000 * lat[jl]:6.1f} ms;"
+          f" best energy after {names[je]:<5} {1000 * eng[je]:6.2f} mJ")
+
+# 4. Why not just stream the camera? Uplink needed for raw frames vs labels.
+fps = 10
+raw = 160 * 160 * 3 * fps * 8 / 1e6
+print(f"\n4) streaming raw 160x160 RGB at {fps} fps needs {raw:.2f} Mbit/s;"
+      f" sending one 1-byte label per frame needs {fps * 8 / 1e3:.2f} kbit/s")
+```
+
+The program prints the numbers discussed below. Here 1 kB means 1024 bytes.
+
+<strong>Check.</strong> The first line reproduces MCUNetV2's figure: MobileNetV2's first layer at 224×224 needs 539.0 kB.
+
+<strong>Two limits.</strong> The toy network has 24,770 parameters, so its 8-bit weights take 24.2 kB of a 1024 kB flash. Its activations peak at 150.0 kB, above the invented 128 kB SRAM budget. The peak occurs twice: at the pointwise layer pw2 and at the depthwise layer dw5.
+
+<strong>In-place alone.</strong> In-place depthwise execution lowers dw1 from 100.0 kB to 56.2 kB and dw5 from 150.0 kB to 76.6 kB. But pw2 is a pointwise layer that mixes channels, so it keeps its 150.0 kB, and the network still does not fit.
+
+<strong>Patches alone.</strong> Running the first four layers in patches lowers that stage's peak to 64.4 kB with 2×2 patches, 35.6 kB with 4×4 and 28.5 kB with 8×8. The 25.0 kB buffer for the stage output is a floor that smaller patches cannot remove. But dw5, later in the network, still needs 150.0 kB.
+
+<strong>Both together.</strong> With patches for the first stage and in-place depthwise for the rest, the peak is 112.5 kB, at pw6, and the model fits. The price is recomputation: the stage does 4.8% more multiply-accumulates with 2×2 patches, 14.7% with 4×4 and 36.5% with 8×8. Over the whole network that is 1.5%, 4.7% and 11.6%.
+
+<strong>The cut moves with bandwidth.</strong> The device computes at an invented 50 million multiply-accumulates per second and the server 400 times faster, plus a fixed 10 ms server delay. At 0.25 and 1 Mbit/s, sending the raw 75.0 kB image is slow (2468.1 ms and 624.9 ms), so running everything on the device, about 182 ms, wins. At 4 Mbit/s the best choice is in the middle: run four layers on the device, send the 25.0 kB after dw3, and finish on the server, for 119.4 ms. At 16 and 64 Mbit/s, cloud-only wins (48.9 ms and 20.1 ms).
+
+<strong>Latency and energy disagree.</strong> At 4 Mbit/s the energy-best choice is device-only, 18.18 mJ, not the latency-best middle cut. At 16 Mbit/s the latency-best choice is cloud-only, but the energy-best is the cut after dw3, 16.03 mJ. The radio's invented 0.80 W is eight times the compute power, so sending a large tensor costs the device more than computing a few layers.
+
+These are sums of invented averages, not measurements. The model ignores scratch buffers, the framework's own memory and any time to send the result back.
+
+<h2 id="limitations">Where edge AI gets hard</h2>
+
+This section lists the main costs and the caveats on the numbers above.
+
+<strong>Fragmentation.</strong> Embedded chips, instruction sets and tool chains are very diverse, and many tool chains need commercial licences. One team can rarely make software run well everywhere. [§2.2][tflm] Optimized kernels must come from each chip vendor, and their benefit depends on the model: over 4 times on one model, 25% on another. [§5.2][tflm]
+
+<strong>Interpreter or code generation.</strong> The two papers measure different things. TFLM reports interpreter overhead under 0.1% of cycles for a long model and about 3 to 4% for a short one. [§5.2][tflm] MCUNet reports that interpreters can take up to 65% of peak memory. [§2][mcunet] Both can be true: one is time, the other is memory. Which matters depends on whether your model is limited by speed or by SRAM.
+
+<strong>Operator coverage.</strong> A model can train fine and still fail to export, because the embedded runtime lacks one of its operations. [§3.3][tflm] Choosing operations the target supports is part of model design. Compilers that generate per-model code shift this problem rather than remove it; see [model compilation](/en/wiki/model-compilation/) and [operator fusion](/en/wiki/operator-fusion/).
+
+<strong>Memory tricks have costs.</strong> Patch-based inference recomputes overlapping regions, 10% extra for MobileNetV2 before redesign. [Table 1][mcunetv2] Splitting a bottleneck into smaller matrix multiplications saves memory but can run slower because of cache misses. [§5.1][mnv2]
+
+<strong>Fixed shapes.</strong> TFLM plans all memory at initialization, so it does not support dynamic shapes. [§4.4.2][tflm] Models whose input size changes at run time do not fit this scheme.
+
+<strong>Splitting depends on the network and the link.</strong> Networks made only of fully connected layers, such as the speech and language models Kang and colleagues tested, have nearly constant layer sizes. For them the best cut is at one end: all device or all cloud. [§4.4][neuro] Bandwidth and server load also change, so a fixed cut can be wrong a minute later. [§5][neuro]
+
+<strong>Dated hardware.</strong> Neurosurgeon's measurements used an NVIDIA Jetson TK1 mobile board and a Tesla K40 server GPU. The links were the 3G, LTE and Wi-Fi networks available when the 2017 paper was written. [§3.1][neuro] The shape of the trade-off carries over; the exact milliseconds do not.
+
+<strong>Privacy is a benefit, not a guarantee.</strong> Keeping raw data on the device means it need not be transmitted. [Broader Impacts][mcunet] A split design still sends intermediate activations, and a device can still leak data in other ways.
+
+<strong>Accuracy has a ceiling.</strong> The record results are on specific boards and benchmarks. Lin and colleagues' 70.7% ImageNet accuracy needed a board with 512 kB of SRAM and 2 MB of flash. [§4.1–§4.2][mcunet] Compression methods such as [pruning](/en/wiki/pruning/) and [knowledge distillation](/en/wiki/knowledge-distillation/) add more room but have their own accuracy costs.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the two memory limits, a peak-memory calculation, a split-point calculation, a counterexample for patches and a choice of cut.
+
+1. Why can a model with fewer parameters still fail to run on a microcontroller?
+   <strong>Answer:</strong> Weights live in flash, activations in SRAM, and they are limited separately. Peak activation memory depends on the resolution and channels of the widest layer, not on parameter count. MobileNetV2 has 4.6 times fewer parameters than ResNet-18 but a 1.8 times larger peak activation (MCUNet §1). In the example the weights take 24.2 kB while activations peak at 150.0 kB.
+2. A 3×3 convolution with stride 2 maps a 96×96×3 int8 image to 48×48×16. What is this layer's peak memory under layer-by-layer execution? Does in-place depthwise execution help?
+   <strong>Answer:</strong> Input $96\times96\times3=27{,}648$ bytes plus output $48\times48\times16=36{,}864$ bytes gives 64,512 bytes, or 63.0 kB. In-place execution does not apply: a standard convolution mixes channels, so no input channel is free until the whole layer is done.
+3. In the example at 4 Mbit/s, verify the 119.4 ms of the cut after dw3. Then compute cloud-only latency at 16 Mbit/s.
+   <strong>Answer:</strong> Device work is $1{,}382{,}400+460{,}800+819{,}200+230{,}400=2{,}892{,}800$ multiply-accumulates, or 57.9 ms at 50 million per second. Sending 25,600 bytes at 500,000 bytes per second takes 51.2 ms. The server needs about 0.3 ms for the remaining 6.19 million plus the 10 ms delay. The total is 119.4 ms. At 16 Mbit/s, cloud-only sends 76,800 bytes at 2,000,000 bytes per second in 38.4 ms; with 0.45 ms of server compute and the 10 ms delay that is 48.9 ms.
+4. Does patch-based inference always lower a network's peak memory?
+   <strong>Answer:</strong> No. It lowers only the peak inside the patch stage. If a later layer is the bottleneck, as dw5 is in the example at 150.0 kB, the network peak does not change. Smaller patches also cost more recomputation (36.5% extra in the stage with 8×8 patches), and the stage's output buffer, 25.0 kB here, stays as a floor.
+5. A speech model made only of fully connected layers has nearly constant layer sizes. Where should you cut it between device and cloud?
+   <strong>Answer:</strong> At one end, all on the device or all in the cloud, depending on bandwidth and device speed. Without layers that shrink the data, a middle cut sends about as much as the input while still paying device compute time. Kang and colleagues found exactly this for their speech and language networks (§4.4).
+
+<h2 id="research">History and further reading</h2>
+
+This section places the main ideas in time and points to related articles.
+
+In 2017 Kang and colleagues showed at ASPLOS that splitting a network at layer granularity beats both cloud-only and device-only processing in many cases. Across eight networks, Neurosurgeon improved latency 3.1 times on average and cut mobile energy by 59.5%, while raising datacenter throughput 1.5 times. [Abstract][neuro]
+
+In 2017 and 2018 the MobileNet family built small vision models from depthwise separable convolutions. With MobileNetV2, Sandler and colleagues also analysed how much memory inference needs. [§5.1][mnv2] See [efficient architectures](/en/wiki/efficient-architectures/).
+
+In 2020 and 2021 TinyML frameworks matured. TensorFlow Lite Micro, presented at MLSys 2021, chose a portable interpreter and fixed arenas, and its benchmarks were adopted by MLPerf. [§5.4][tflm] MCUNet (NeurIPS 2020) and MCUNetV2 (NeurIPS 2021) co-designed the network and the engine, reaching 70.7% and then 71.8% ImageNet accuracy on microcontrollers. [§4.2][mcunet] [Abstract][mcunetv2]
+
+Next steps: [inference latency](/en/wiki/inference-latency/) for how to measure response time, [quantization](/en/wiki/quantization/) and [post-training quantization](/en/wiki/post-training-quantization/) for 8-bit deployment, [MobileNet](/en/wiki/mobilenet/) and [efficient architectures](/en/wiki/efficient-architectures/) for small networks, and [memory bandwidth](/en/wiki/memory-bandwidth/) for why data movement dominates. [Quantization-aware training](/en/wiki/quantization-aware-training/) simulates rounding during training, and [ONNX](/en/wiki/onnx/) is a common exchange format for moving models between frameworks. Later articles will cover `mobile-inference` and `browser-inference`.
+
+[tflm]: https://arxiv.org/pdf/2010.08678v3
+[mcunet]: https://arxiv.org/pdf/2007.10319v2
+[mcunetv2]: https://arxiv.org/pdf/2110.15352v1
+[neuro]: https://doi.org/10.1145/3037697.3037698
+[mnv2]: https://arxiv.org/pdf/1801.04381v4
