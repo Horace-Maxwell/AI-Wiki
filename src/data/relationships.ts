@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "conformal-prediction": ["quantile-regression", "train-test-splits", "expectation-variance"],
+  "deep-ensembles": ["multilayer-perceptron", "maximum-likelihood", "gaussian", "bagging"],
   "activation-patching": ["mechanistic-interpretability", "transformer", "counterfactuals"],
   "mechanistic-interpretability": ["transformer", "self-attention", "residual-connections"],
   "aleatoric-epistemic": ["expectation-variance", "entropy", "mutual-information", "bayes-theorem"],
@@ -884,6 +886,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["conformal-prediction", "confidence-intervals"],
+  ["conformal-prediction", "permutation-tests"],
+  ["conformal-prediction", "domain-adaptation"],
+  ["conformal-prediction", "llm-calibration"],
+  ["conformal-prediction", "deep-ensembles"],
+  ["deep-ensembles", "dropout"],
+  ["deep-ensembles", "random-forests"],
+  ["deep-ensembles", "loss-landscapes"],
+  ["deep-ensembles", "variational-inference"],
+  ["deep-ensembles", "llm-calibration"],
   ["activation-patching", "do-calculus"],
   ["activation-patching", "causal-graphs"],
   ["activation-patching", "integrated-gradients"],

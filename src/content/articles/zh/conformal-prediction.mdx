@@ -1,0 +1,342 @@
+---
+{"topic": "conformal-prediction", "locale": "zh", "title": "保形预测：覆盖率有保证的预测集", "description": "保形预测可以包在任何训练好的模型外面，把它的输出变成预测集或预测区间，使其以选定的比例（例如 90%）包含真实答案；除可交换性外，不需要对模型或数据分布作任何假设。本文介绍分割方法、(n+1) 修正、CQR 与 APS 等自适应分数，并说明为什么这种保证只是平均意义上的，在分布偏移下会失效。", "kind": "concept", "level": "intermediate", "sources": ["angelopoulos-bates-gentle-2021-scoped-017", "lei-distribution-free-2017-scoped-017", "romano-cqr-2019-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017 (gemini-edits-017.json is empty); I did the D012 readability pass on the opening section and section openings myself in both languages. Research and prose came from the same writer subagent, so I checked facts.md claims against the sources directly. I ran example.py with the pinned interpreter (numpy 1.26.4) as OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python example.py (about 0.3 s): output byte-identical to example.stdout.txt; the python blocks in en.mdx and zh.mdx are byte-identical to example.py. I read the code (conformal quantile with the (n+1) rank and infinite fallback, IRLS quantile fits, CQR score, weighted quantile with the test point's weight placed at +infinity and w(x) = (x/8)/(1/4) = x/2, nested randomized APS sets) and verified by my own calculation: k/(n+1) = 161/201 = 0.8010, 181/201 = 0.9005, 191/201 = 0.9502; upper bounds 0.8050/0.9050/0.9550; l = floor(20.1) = 20 and the Beta(181, 20) sd 0.02106; P(Beta(181, 20) < 0.88) = 0.164 (scipy), consistent with the printed 0.199 once 500-point test noise is added; n = 10 gives k = ceil(9.9) = 10 (10/11 = 0.9091) against the naive k = 9 (9/11 = 0.8182); n = 5 gives k = 6 > 5; exercise 2 (k = 18, 18/20; n = 8 gives k = 9 > 8) and exercise 4 ratios (0.1, 1.9). I downloaded and re-read Angelopoulos & Bates arXiv 2107.07511v6 (section 1 incl. footnote 1 on tie-breaking for the upper bound, Theorem 1 and the 'most widely-used' remark, 2.1 APS opening and the tie-breaking sentence after Fig. 3, 3.1 impossibility sentence, 3.2 Beta and 0.88-0.92, 4.5 covariate shift with the infant example and Theorem 3 attributed to ref. [25], section 7 history incl. 1996-1999, 2002 split conformal, Shafer 1 Dec 2003 and 'popularized in the United States', Theorem D.2), Lei et al. arXiv 1604.04173v2 (Remarks 2.2-2.4, Algorithm 2, Theorem 2.2 with 2/(n+2), section 2.3 opening, section 5.2) and Romano et al. arXiv 1905.03222v1 (section 1 'regardless of the choice or accuracy' of the quantile estimator, section 2 undercoverage remark, Fig. 2 lengths 2.91/2.86/1.99, Eq. (9), Theorem 1 and its proof conditional on the proper training set). Tibshirani et al. (2019), the APS source A&B ref. [4], Vovk (2012) and the 2018 journal version of Lei et al. were not read; they are cited only as reported by Angelopoulos & Bates. I compared zh and en section by section, checked data.json IDs, aliases (unique, unowned), links, quiz answer, MDX/KaTeX compilation and the draft prose lint.", "reviewRecord": "conformal-prediction"}
+---
+<h2 id="intuition">在新数据上量出来的安全余量</h2>
+
+保形预测可以接在任何训练好的模型后面，把它的预测变成一组可能的答案。这组答案包含真实答案的频率，至少达到你要求的比例，例如 90%。这个保证不需要对模型或数据分布的形状作任何假设，只要求新数据与用来定余量的数据表现一致。[第1节][ab]
+
+看一个例子。一个模型根据输入 $x$ 预测一个数 $y$。留出 200 个模型从未见过的带标签样本，量出它在每个样本上偏差多大。取误差大约第 90 百分位的值作为余量，再做一个小修正。之后对新输入报告“预测值 ± 余量”。在本文的程序中，这样的区间在 2000 次重复中平均有 90.04% 包含了真实值。
+
+几个术语。留出的样本构成校准集。分数衡量一个候选答案与输入有多不匹配；这里就是绝对误差。覆盖率是预测集包含真实答案的情形所占的比例。可交换性是指数据点的排列顺序不携带任何信息。从同一分布独立抽取的数据是可交换的。[第1节，附录D][ab]
+
+这个保证是平均意义上的。它对所有输入合在一起成立，而不是对每个输入或每个群体分别成立。区间可能对容易的输入太宽，对困难的输入太窄。当测试数据与校准数据来自不同的分布时，它也会失效。本文会展示这两个问题以及主要的补救办法。
+
+<h2 id="theory">保证是怎么来的</h2>
+
+本节先给出分割方法的四个步骤和保证背后的论证。然后说明一个校准集可能有多大的波动、分数的主要选择，以及边缘覆盖与条件覆盖的区别。
+
+### 分割保形预测的四个步骤
+
+Angelopoulos 和 Bates 给出了通用的做法。[第1节][ab] (1) 从一个训练好的模型和它某种启发式的不确定性出发。(2) 定义一个分数 $s(x,y)$，$y$ 与 $x$ 越不匹配，分数越大。(3) 在 $n$ 个校准点上计算分数 $s_1,\dots,s_n$，取一个分位数。(4) 收集所有分数不超过该分位数的候选答案。这个分位数是一个特定的次序统计量，即第 $k$ 小的分数：
+
+$$\hat q=s_{(k)},\qquad k=\big\lceil (n+1)(1-\alpha)\big\rceil$$
+
+用话来说：把校准分数排序，取第 $k$ 小的那个，其中 $\alpha$ 是允许的错误率（90% 时为 0.1）。用 $n+1$ 而不是 $n$，就是那个小修正，它把新的测试点也算了进去。如果 $k>n$，分位数为无穷大，预测集包含所有答案。[第1节，附录D][ab]
+
+$$C(x)=\{\,y:\ s(x,y)\le \hat q\,\}$$
+
+用话来说：新输入的预测集，是所有分数不比 $\hat q$ 差的答案。
+
+模型在一部分数据上训练，在另一部分单独的校准数据上计算分数。这种版本叫分割保形预测，也叫归纳保形预测，是用得最广的版本。[第1节][ab] 使用单独的数据，就像把[测试集](/zh/wiki/train-test-splits/)与训练数据分开一样。
+
+### 为什么成立
+
+假设 $n$ 个校准点和测试点是可交换的。那么在所有分数排好序的列表中，测试分数落在 $n+1$ 个位置中任何一个的可能性都相同。所以它不超过第 $k$ 小校准分数的概率是 $k/(n+1)$。[附录D][ab] [第2.1节][lei] 取上面的 $k$，这个概率至少是 $1-\alpha$。
+
+$$1-\alpha\ \le\ \mathbb{P}\big(Y_{\text{test}}\in C(X_{\text{test}})\big)\ \le\ 1-\alpha+\frac{1}{n+1}$$
+
+用话来说：预测集包含真实答案的概率至少是 $1-\alpha$，最多只比它稍高一点。这里的概率同时针对随机的校准数据和随机的测试点。[式(1)][ab] 下界只需要可交换性。上界还要求分数没有并列，一个随机打破并列的步骤就能做到。[脚注1，定理D.2][ab]
+
+Angelopoulos 和 Bates 把这个保证归功于 Vovk、Gammerman 和 Saunders。[定理1][ab] 它对任何模型、任何分数都成立，哪怕分数很差。完全是噪声的分数仍然给出有效的预测集，只是集合很大、毫无用处。预测集有多大用处，几乎完全取决于分数。[第1节][ab]
+
+### 一个校准集不等于平均
+
+保证是对校准集取平均的。固定一个校准集后，它在无限多新数据上的覆盖率本身是随机的。Angelopoulos 和 Bates 转述了 Vovk 的结果：这个覆盖率服从参数为 $n+1-l$ 和 $l$ 的 Beta 分布，其中 $l=\lfloor (n+1)\alpha\rfloor$。当 $n=1000$、$\alpha=0.1$ 时，它通常在 0.88 到 0.92 之间，所以他们建议用大约 1000 个校准点。[第3.2节][ab]
+
+### 回归的分数
+
+最简单的分数是绝对残差 $|y-\hat\mu(x)|$，其中 $\hat\mu$ 是拟合的回归函数。预测集就是区间 $\hat\mu(x)\pm\hat q$，它在每个 $x$ 处宽度都一样。[算法2][lei] Lei 等人证明，用一半数据做校准的分割保形，覆盖率至少为 $1-\alpha$；残差连续时至多为 $1-\alpha+2/(n+2)$，这里 $n$ 是总样本量。[定理2.2][lei]
+
+当噪声随 $x$ 变化（称为异方差噪声）时，宽度不变就成了问题。一种办法是用 $x$ 处典型误差大小的估计去除残差，让区间在误差大的地方变宽。[第5.2节][lei] 任何对数据点一视同仁的分数都保持这个保证。[注2.4][lei]
+
+Romano、Patterson 和 Candès 提出的保形化分位数回归（CQR）从[分位数回归](/zh/wiki/quantile-regression/)出发。它用 pinball 损失拟合下、上两条条件分位数曲线，例如 5% 和 95%。这两条曲线本身就构成一条宽度随噪声变化的带，但覆盖率没有保证。[第2节][cqr] CQR 再对这条带做校准。无论用哪种分位数回归方法、拟合得多准，它的保证都成立。[第1节][cqr]
+
+$$s(x,y)=\max\big\{\hat q_{\text{lo}}(x)-y,\ y-\hat q_{\text{hi}}(x)\big\},\qquad C(x)=\big[\hat q_{\text{lo}}(x)-\hat q,\ \hat q_{\text{hi}}(x)+\hat q\big]$$
+
+用话来说：分数是 $y$ 落在拟合带外多远，$y$ 在带内时分数为负。最终区间把带的两侧各加宽 $\hat q$；若 $\hat q$ 为负，就是收窄。[第4节][cqr] 在可交换性下，CQR 有同样的覆盖率保证。[定理1][cqr] 在他们 90% 水平的模拟例子中，分割保形区间长度为 2.91，局部加权区间平均 2.86，CQR 为 1.99。[第4节，图2][cqr]
+
+### 分类的分数
+
+对输出 [softmax](/zh/wiki/softmax/) 概率的分类器，一个自然的分数是一减去真实类别的概率。预测集就包含所有概率不低于 $1-\hat q$ 的类别。[第1节][ab] Angelopoulos 和 Bates 说这种方法的平均集合最小，但提醒它往往对困难子群覆盖不足、对容易子群覆盖过度。[第2.1节][ab] 程序把它标为 LAC。
+
+自适应预测集（APS）使用另一种分数。把类别按概率从大到小排序，逐个累加概率，直到加到真实类别为止。分数就是这个累计值。预测集按同样顺序加入类别，直到累计值达到 $\hat q$。[第2.1节][ab] Angelopoulos 和 Bates 指出，要同时满足上界，需要一个随机打破并列的步骤，细节见更早的工作，我们没有读那篇工作。[脚注1，第2.1节][ab] 我们的程序使用自己写的随机化分数：排在真实类别之前的各类别概率之和，加上真实类别概率乘以一个均匀随机数。这是我们的实现选择，不是取自来源的公式。
+
+### 完全保形预测
+
+最初的形式不分割数据。对每个候选答案 $y$，它把标为 $y$ 的测试点加进去重新拟合模型，并检查这个点的残差排在第几。[第2.1节][lei] 它保持同样的保证，并用全部数据拟合，但需要大量重新拟合。[第2.2节][lei] 它可以看作对可交换性的一个[置换检验](/zh/wiki/permutation-tests/)。[第6节][ab]
+
+### 边缘覆盖与条件覆盖
+
+上面的保证是边缘的：它对输入取平均。更强的性质要求每个输入都达到同样的比例。
+
+$$\mathbb{P}\big(Y_{\text{test}}\in C(X_{\text{test}})\mid X_{\text{test}}=x\big)\ \ge\ 1-\alpha\quad\text{for all }x$$
+
+用话来说：无论输入是什么，预测集包含真实答案的频率都至少为 $1-\alpha$。保形预测不承诺这一点。Angelopoulos 和 Bates 引用 Vovk 指出，在最一般的情形下这是不可能实现的。[第3.1节][ab] Lei 等人说，没有正则性和一致性假设，有限长度的区间无法做到。[注2.3][lei] 举个例子：如果预测集总能覆盖占总体 90% 的一个群体，却从不覆盖另外 10%，边缘覆盖率是 90%，而一个群体完全没有被覆盖。[第3.1节][ab]
+
+<h2 id="implementation">覆盖率、修正项与自适应的收益</h2>
+
+本节用模拟检验保证，说明 $(n+1)$ 修正为什么重要，比较常宽度区间与 CQR，施加一个协变量偏移，并比较两种分类分数。所有数据都是合成的。
+
+回归数据中 $x$ 在 $[0,4]$ 上均匀分布，$y=2\sin(x)$ 加上标准差为 $0.1+0.3x$ 的高斯噪声，所以噪声随 $x$ 增大。程序在 1000 个训练点上用最小二乘拟合一个 5 次多项式均值 $\hat\mu$。它还拟合 0.05 和 0.95 两个 5 次线性分位数回归。迭代重加权最小二乘给出的是 pinball 损失的近似最小解。这在这里就够了，因为 CQR 的有效性不依赖分位数模型的好坏。[第1节][cqr] 之后这些模型保持不变。和 CQR 的证明一样，保证在给定训练数据的条件下成立。[第4节][cqr]
+
+第5部分使用一个单独的四分类任务。30% 的输入是困难的：它们的真实类别概率接近均匀。分类器给出的概率恰好就是真实概率，所以它是完美校准的。
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(2107)
+
+
+def noise_sd(x):
+    return 0.1 + 0.3 * x
+
+
+def sample(n, shifted=False):
+    u = rng.random(n)
+    x = 4 * np.sqrt(u) if shifted else 4 * u
+    y = 2 * np.sin(x) + noise_sd(x) * rng.standard_normal(n)
+    return x, y
+
+
+def features(x):
+    return np.vander(x / 4, 6, increasing=True)
+
+
+def fit_mean(x, y):
+    w, *_ = np.linalg.lstsq(features(x), y, rcond=None)
+    return lambda t: features(t) @ w
+
+
+def fit_quantile(x, y, tau, iters=200):
+    a = features(x)
+    w, *_ = np.linalg.lstsq(a, y, rcond=None)
+    for _ in range(iters):
+        r = y - a @ w
+        wt = np.where(r > 0, tau, 1 - tau) / np.maximum(np.abs(r), 1e-4)
+        w = np.linalg.solve(a.T @ (a * wt[:, None]), a.T @ (wt * y))
+    return lambda t: features(t) @ w
+
+
+def conformal_quantile(scores, alpha):
+    n = scores.shape[-1]
+    k = int(np.ceil((n + 1) * (1 - alpha)))
+    if k > n:
+        return np.full(scores.shape[:-1], np.inf)
+    return np.sort(scores, axis=-1)[..., k - 1]
+
+
+x_tr, y_tr = sample(1000)
+mu = fit_mean(x_tr, y_tr)
+q_lo = fit_quantile(x_tr, y_tr, 0.05)
+q_hi = fit_quantile(x_tr, y_tr, 0.95)
+
+print("Part 1: split conformal regression, score |y - mu(x)|")
+n, reps, m = 200, 2000, 500
+for alpha in (0.2, 0.1, 0.05):
+    xc, yc = sample(reps * n)
+    s = np.abs(yc - mu(xc)).reshape(reps, n)
+    qhat = conformal_quantile(s, alpha)
+    xt, yt = sample(reps * m)
+    st = np.abs(yt - mu(xt)).reshape(reps, m)
+    cov = (st <= qhat[:, None]).mean(axis=1)
+    k = int(np.ceil((n + 1) * (1 - alpha)))
+    print(f"alpha = {alpha:.2f}: mean coverage {cov.mean():.4f}, exact k/(n+1) = {k / (n + 1):.4f}, "
+          f"upper bound 1-alpha+1/(n+1) = {1 - alpha + 1 / (n + 1):.4f}")
+    if alpha == 0.1:
+        l = int(np.floor((n + 1) * alpha))
+        a_, b_ = n + 1 - l, l
+        beta_sd = np.sqrt(a_ * b_ / ((a_ + b_) ** 2 * (a_ + b_ + 1)))
+        sd_test = np.sqrt(np.mean(cov * (1 - cov)) / m)
+        print(f"  spread over calibration sets: sd {cov.std():.4f}; Beta({a_},{b_}) sd {beta_sd:.4f}, "
+              f"plus test-set noise -> {np.sqrt(beta_sd ** 2 + sd_test ** 2):.4f}")
+        print(f"  share of calibration sets with coverage below 0.88: {(cov < 0.88).mean():.3f}")
+
+print()
+print("Part 2: the (n+1) correction with n = 10, alpha = 0.1")
+reps2 = 20000
+xc, yc = sample(reps2 * 10)
+s = np.abs(yc - mu(xc)).reshape(reps2, 10)
+xt, yt = sample(reps2)
+st = np.abs(yt - mu(xt))
+srt = np.sort(s, axis=1)
+corrected = (st <= srt[:, 9]).mean()
+naive = (st <= srt[:, 8]).mean()
+print(f"corrected rank k = 10: coverage {corrected:.4f} (theory 10/11 = {10 / 11:.4f})")
+print(f"naive rank k = 9:      coverage {naive:.4f} (theory 9/11 = {9 / 11:.4f})")
+print(f"n = 5, alpha = 0.1: k = {int(np.ceil(6 * 0.9))} > 5, so the interval is the whole real line")
+
+print()
+print("Part 3: constant width versus CQR, alpha = 0.1, n = 1000 calibration points")
+xc, yc = sample(1000)
+q_abs = conformal_quantile(np.abs(yc - mu(xc)), 0.1)
+q_cqr = conformal_quantile(np.maximum(q_lo(xc) - yc, yc - q_hi(xc)), 0.1)
+xt, yt = sample(200000)
+xs, ys = sample(200000, shifted=True)
+
+
+def report(name, x, y):
+    lo_c, hi_c = mu(x) - q_abs, mu(x) + q_abs
+    lo_q, hi_q = q_lo(x) - q_cqr, q_hi(x) + q_cqr
+    cov_c = (y >= lo_c) & (y <= hi_c)
+    cov_q = (y >= lo_q) & (y <= hi_q)
+    print(f"{name}: constant width {cov_c.mean():.3f} (width {2 * q_abs:.2f}), "
+          f"CQR {cov_q.mean():.3f} (mean width {np.mean(hi_q - lo_q):.2f})")
+    return cov_c, cov_q, hi_q - lo_q
+
+
+cov_c, cov_q, wid_q = report("test, same distribution", xt, yt)
+print(f"  CQR adjustment qhat = {q_cqr:+.3f}")
+for a, b in ((0, 1), (1, 2), (2, 3), (3, 4)):
+    sel = (xt >= a) & (xt < b)
+    print(f"  x in [{a},{b}): constant width {cov_c[sel].mean():.3f}, CQR {cov_q[sel].mean():.3f} "
+          f"(width {wid_q[sel].mean():.2f})")
+plug_in = ((yt >= q_lo(xt)) & (yt <= q_hi(xt))).mean()
+print(f"  plug-in quantile band without conformal step: {plug_in:.3f}")
+
+print()
+print("Part 4: covariate shift, test density x/8 on [0,4] instead of uniform")
+report("shifted test", xs, ys)
+s_cal = np.abs(yc - mu(xc))
+order = np.argsort(s_cal)
+cum_w = np.cumsum(xc[order] / 2)
+idx = np.searchsorted(cum_w, 0.9 * (cum_w[-1] + xs / 2))
+q_w = np.append(s_cal[order], np.inf)[idx]
+cov_w = (np.abs(ys - mu(xs)) <= q_w).mean()
+print(f"weighted conformal, weights w(x) = x/2: coverage {cov_w:.3f} (mean width {np.mean(2 * q_w):.2f})")
+
+print()
+print("Part 5: classification, 4 classes, alpha = 0.1, 30% hard inputs")
+K = 4
+
+
+def class_data(n):
+    hard = rng.random(n) < 0.3
+    logits = rng.standard_normal((n, K)) * np.where(hard, 0.7, 4.0)[:, None]
+    p = np.exp(logits) / np.exp(logits).sum(1, keepdims=True)
+    y = (rng.random(n)[:, None] > p.cumsum(1)).sum(1)
+    return p, y, hard, rng.random(n)
+
+
+def aps_scores(p, u):
+    order = np.argsort(-p, axis=1)
+    p_sorted = np.take_along_axis(p, order, 1)
+    before = p_sorted.cumsum(1) - p_sorted
+    s_sorted = before + u[:, None] * p_sorted
+    return np.take_along_axis(s_sorted, np.argsort(order, axis=1), 1)
+
+
+pc, yc_cls, _, uc = class_data(2000)
+rows = np.arange(2000)
+q_lac = conformal_quantile(1 - pc[rows, yc_cls], 0.1)
+q_aps = conformal_quantile(aps_scores(pc, uc)[rows, yc_cls], 0.1)
+pt, yt_cls, hard, ut = class_data(100000)
+for name, sets in (("LAC, score 1 - p_y", pt >= 1 - q_lac), ("APS, randomized", aps_scores(pt, ut) <= q_aps)):
+    covered = sets[np.arange(len(yt_cls)), yt_cls]
+    size = sets.sum(1)
+    print(f"{name}: coverage {covered.mean():.3f}, mean size {size.mean():.2f}; "
+          f"easy {covered[~hard].mean():.3f} (size {size[~hard].mean():.2f}), "
+          f"hard {covered[hard].mean():.3f} (size {size[hard].mean():.2f})")
+```
+
+程序输出：
+
+```text
+Part 1: split conformal regression, score |y - mu(x)|
+alpha = 0.20: mean coverage 0.8002, exact k/(n+1) = 0.8010, upper bound 1-alpha+1/(n+1) = 0.8050
+alpha = 0.10: mean coverage 0.9004, exact k/(n+1) = 0.9005, upper bound 1-alpha+1/(n+1) = 0.9050
+  spread over calibration sets: sd 0.0250; Beta(181,20) sd 0.0211, plus test-set noise -> 0.0249
+  share of calibration sets with coverage below 0.88: 0.199
+alpha = 0.05: mean coverage 0.9500, exact k/(n+1) = 0.9502, upper bound 1-alpha+1/(n+1) = 0.9550
+
+Part 2: the (n+1) correction with n = 10, alpha = 0.1
+corrected rank k = 10: coverage 0.9090 (theory 10/11 = 0.9091)
+naive rank k = 9:      coverage 0.8173 (theory 9/11 = 0.8182)
+n = 5, alpha = 0.1: k = 6 > 5, so the interval is the whole real line
+
+Part 3: constant width versus CQR, alpha = 0.1, n = 1000 calibration points
+test, same distribution: constant width 0.905 (width 2.68), CQR 0.910 (mean width 2.37)
+  CQR adjustment qhat = +0.043
+  x in [0,1): constant width 1.000, CQR 0.920 (width 0.87)
+  x in [1,2): constant width 0.982, CQR 0.909 (width 1.88)
+  x in [2,3): constant width 0.885, CQR 0.901 (width 2.82)
+  x in [3,4): constant width 0.755, CQR 0.908 (width 3.91)
+  plug-in quantile band without conformal step: 0.892
+
+Part 4: covariate shift, test density x/8 on [0,4] instead of uniform
+shifted test: constant width 0.851 (width 2.68), CQR 0.906 (mean width 3.04)
+weighted conformal, weights w(x) = x/2: coverage 0.909 (mean width 3.25)
+
+Part 5: classification, 4 classes, alpha = 0.1, 30% hard inputs
+LAC, score 1 - p_y: coverage 0.903, mean size 1.70; easy 0.939 (size 1.36), hard 0.819 (size 2.47)
+APS, randomized: coverage 0.900, mean size 1.88; easy 0.901 (size 1.38), hard 0.898 (size 3.05)
+```
+
+<strong>第1部分：保证在平均意义上成立。</strong>用 $n=200$ 个校准点，在三个水平上，2000 个校准集的平均覆盖率与精确平均 $k/(n+1)$ 相差都不到 0.001，也都低于上界 $1-\alpha+1/(n+1)$。
+
+<strong>单个校准集会波动。</strong>在 $\alpha=0.1$ 时，单个校准集覆盖率的标准差为 0.0250。Beta(181, 20) 分布预测的是 0.0211，再加上每个校准集 500 个测试点带来的噪声，得到 0.0249。大约每五个校准集就有一个（0.199）覆盖率低于 0.88。所以单次运行低于 90%，并不能证明有错误。
+
+<strong>第2部分：n 较小时修正项很重要。</strong>当 $n=10$、$\alpha=0.1$ 时，修正后的规则取第 10 小的分数，覆盖率为 0.9090，与 $10/11=0.9091$ 一致。直接取第 90 百分位，即第 9 小的分数，覆盖率只有 0.8173，与 $9/11=0.8182$ 一致。当 $n=5$ 时，$k=6$ 超过 $n$，诚实的答案是整条实数轴。
+
+<strong>第3部分：常宽度掩盖了不均匀的覆盖。</strong>当 $n=1000$ 时，常宽度区间总体覆盖 0.905，但 $x$ 在 $[0,1)$ 时覆盖 1.000，在 $[3,4)$ 时只有 0.755。CQR 总体覆盖 0.910，平均宽度更窄（2.37 对 2.68）。它在每个区域的覆盖率都在 0.901 到 0.920 之间，宽度随噪声增大。未经校准的分位数带覆盖 0.892；CQR 的校准把它两侧各加宽了 $\hat q=+0.043$。在这里，CQR 在各区域覆盖均匀是一个经验结果，并不是它的保证的一部分。
+
+<strong>第4部分：协变量偏移。</strong>协变量偏移是指输入的分布改变，而 $x$ 与 $y$ 之间的关系不变。这里测试输入在 $[0,4]$ 上的密度为 $x/8$，噪声大的输入变得更常见。常宽度区间的覆盖率降到 0.851。CQR 仍覆盖 0.906，因为它的宽度本来就跟随噪声；这是这个玩具例子的结果，不是保证，换一种偏移就可能失效。加权保形预测是 Tibshirani 等人的方法，这里按 Angelopoulos 和 Bates 的介绍使用。它用已知的密度比 $w(x)=x/2$ 给每个校准点和测试点加权。它覆盖 0.909，平均宽度 3.25，在这里它的保证确实适用。[第4.5节][ab]
+
+<strong>第5部分：分类。</strong>LAC 总体覆盖 0.903，平均集合大小 1.70。但它对容易输入覆盖 0.939，对困难输入只覆盖 0.819，尽管模型的概率完全正确。APS 总体覆盖 0.900，容易输入 0.901，困难输入 0.898。代价是集合更大：平均 1.88，困难输入上为 3.05 而不是 2.47。这与前面引用的关于 LAC 的提醒一致。[第2.1节][ab]
+
+<h2 id="limitations">保证止步的地方</h2>
+
+本节列出保形预测不承诺的东西，以及通常如何处理每个缺口。
+
+<strong>只有边缘覆盖。</strong>保证对输入、校准数据和测试点取平均。它不对每个输入成立，一般情况下也做不到。[第3.1节][ab] [注2.3][lei] 应按照 Angelopoulos 和 Bates 的建议，按你关心的特征分组检查覆盖率，也按集合大小分组检查。[第3.1节][ab]
+
+<strong>可交换性可能不成立。</strong>时间序列、反馈回路，以及校准与部署之间的任何变化，都会破坏这个假设。Angelopoulos 和 Bates 举的例子是：模型在婴儿和成人各占一半的数据上校准，却用在婴儿只占 5% 的人群上。此时覆盖率不再有保证。[第4.5节][ab]
+
+<strong>已知的协变量偏移可以纠正。</strong>假设输入分布变了，而 $x$ 与 $y$ 的关系没变。如果密度比已知，加权保形预测就能恢复保证。Angelopoulos 和 Bates 介绍的这一结果来自 Tibshirani 等人。[第4.5节，定理3][ab] 如果密度比需要估计，估计本身会带来误差。如果 $x$ 与 $y$ 的关系改变，重加权也无济于事。
+
+<strong>漂移会损失覆盖率。</strong>对缓慢变化的数据，给较旧的校准点较小的权重可以限制损失。此时覆盖率的下界低于 $1-\alpha$，差额随各个加权点的分布与测试分布的距离而增大。大幅降低权重还会缩小有效样本量，使覆盖率波动更大。[第4.6节，定理4][ab]
+
+<strong>集合大小不受控制。</strong>保证对任何分数都成立，所以它不说明预测集有多少信息量。模型或分数不好，区间就宽、集合就大。[第1节][ab] Lei 等人指出，回归估计越好，保形区间越短。[注2.2][lei]
+
+<strong>分割是有代价的。</strong>分割保形只把一部分数据用于校准，结果还取决于随机的划分。[第2.3节][lei] 完全保形避免了划分，但需要大量重新拟合。[第2.2节][lei]
+
+<strong>覆盖率不是校准的概率。</strong>一个 90% 的预测集，并不说明模型给出的 0.7 是否意味着 70%。那是 `uncertainty-calibration` 的问题；[大模型校准](/zh/wiki/llm-calibration/)讨论了语言模型中的这一问题。预测区间也不同于[置信区间](/zh/wiki/confidence-intervals/)：后者针对的是固定的参数，而不是一个新的观测。
+
+<strong>例子只是玩具。</strong>在一个合成输入上的多项式拟合，加上一个知道真实概率的分类器，只用来展示机制。
+
+<h2 id="exercises">习题</h2>
+
+这些习题涉及覆盖率的含义、手算分位数规则、不均匀的覆盖、偏移下的方法选择，以及如何判断一次校准运行。
+
+1. “90% 覆盖率”到底承诺了什么？
+
+   <strong>答案：</strong>在同一个可交换过程中反复抽取校准数据和一个新的测试点，预测集至少有 90% 的时候包含真实答案。它不是对某个特定输入的承诺（那是条件覆盖）。它也不是对一个固定校准集的承诺，后者的覆盖率会围绕平均值波动。
+
+2. 你有 $n=19$ 个校准分数，$\alpha=0.1$。$\hat q$ 是哪个次序统计量？分数连续时精确的平均覆盖率是多少？$n=8$ 时会怎样？
+
+   <strong>答案：</strong>$k=\lceil 20\times0.9\rceil=18$，所以 $\hat q$ 是第 18 小的分数，平均覆盖率为 $18/20=0.90$。当 $n=8$ 时，$k=\lceil 9\times0.9\rceil=\lceil 8.1\rceil=9$，超过了 8。所以 $\hat q=\infty$，预测集是全部答案。在 $\alpha=0.1$ 时，至少需要 $n=9$ 才能得到有限的集合。
+
+3. 某模型的 90% 分割保形区间总体覆盖了 90.5% 的测试点，但对 $x$ 在 $[3,4)$ 的点只覆盖了 75.5%。方法出错了吗？
+
+   <strong>答案：</strong>没有。保证是边缘的。常宽度的残差区间会在容易的区域覆盖过度（例子中 $[0,1)$ 上为 1.000），在困难的区域覆盖不足。一般情况下条件覆盖不可能实现。应使用 CQR 或局部加权残差这样的自适应分数，并单独报告该区域的覆盖率。
+
+4. 你在婴儿占 50% 的医院人群上做了校准，但部署人群中婴儿只占 5%。你认为给定年龄时结果的分布不变。该怎么做？
+
+   <strong>答案：</strong>这是协变量偏移，普通保形预测失去了保证。如果密度比已知或能估计得很好，就用加权保形预测。按年龄组，婴儿的密度比为 $0.05/0.5=0.1$，成人为 $0.95/0.5=1.9$。如果给定年龄时结果也可能改变，任何重加权都无法修正；应收集新的带标签校准数据。
+
+5. 同事用一个 $n=200$ 的校准集、$\alpha=0.1$，在大测试集上观察到 0.884 的覆盖率，就断定代码有误。这个结论站得住吗？
+
+   <strong>答案：</strong>单凭这一点站不住。当 $n=200$ 时，在 Beta(181, 20) 下，一个校准集的覆盖率标准差约为 0.021。按这个分布，大约每六个校准集就有一个低于 0.88（我们自己的计算）；例子中每个校准集还多了 500 个测试点带来的噪声，比例是每五个有一个。应在多次随机划分上重复；平均值应接近 $181/201\approx0.9005$。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节梳理保形预测从起源到在机器学习中普及的过程。
+
+据 Angelopoulos 和 Bates 介绍，这一框架建立于 1996–1999 年间。建立者是 Vladimir Vovk、Alexander Gammerman、Craig Saunders 和 Vladimir Vapnik。2002 年，他们与 Harris Papadopoulos 和 Kostas Proedrou 一起提出了分割保形预测器。2003 年 12 月，Glenn Shafer 在与 Vovk 合写一本书时创造了“保形预测器”这个名称。[第7节][ab] 这些想法源于 Vovk 早年跟随 Kolmogorov 对随机序列的研究。[第7节][ab]
+
+后来，Jing Lei、Larry Wasserman 及其同事让这种方法在美国流行起来。[第7节][ab] 他们的回归论文最早于 2016 年发布，对任意回归估计量阐述了完全保形与分割保形推断，并分析了所得区间的长度。[摘要][lei] Romano、Patterson 和 Candès 在 2019 年提出 CQR，让区间适应异方差噪声。[摘要][cqr] Angelopoulos 和 Bates 2021 年的入门文章汇集了这些方法并附有代码，还介绍了协变量偏移、漂移、异常检测和风险控制等扩展。[第4节][ab]
+
+下一步：[分位数回归](/zh/wiki/quantile-regression/)讲 CQR 所校准的分位数带。`deep-ensembles` 讲一种基于模型的不确定性，它的离散程度可以用作保形分数。`uncertainty-calibration` 讲如何校准概率而不是预测集。[领域自适应](/zh/wiki/domain-adaptation/)讲破坏可交换性的各种偏移问题。
+
+[ab]: https://arxiv.org/pdf/2107.07511v6
+[lei]: https://arxiv.org/pdf/1604.04173v2
+[cqr]: https://arxiv.org/pdf/1905.03222v1
