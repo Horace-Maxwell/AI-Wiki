@@ -1,0 +1,399 @@
+---
+{"topic": "ai-search-products", "locale": "zh", "title": "AI 搜索产品：检索、生成答案以及怎样衡量它们", "description": "AI 搜索产品先用快速检索找文档，再用更强的模型重新排序，还可能写出带引用的答案。本文讲各个阶段怎样配合，怎样用相关性标注和 nDCG 做离线评估，为什么生成的答案需要检查引用召回率和引用精确率，A/B 测试与交错评估在线上怎样比较，以及延迟、成本和点击会在哪里误导人。", "kind": "engineering", "level": "intermediate", "sources": ["monobert-first-2019", "rag-first-2020", "jarvelin-kekalainen-rn2002-2", "liu-verifiability-2023-scoped-019", "chapelle-interleaving-2012-scoped-019", "kohavi-controlled-experiments-2009-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). One writer subagent did the research (facts.md) and the prose; there is no Gemini pass in batch 019. I ran example.py with the pinned interpreter (numpy 1.26.4, OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1 in the environment), confirmed byte-identical stdout, confirmed both code blocks equal example.py and both printed outputs equal example.stdout.txt, and reviewed the code: BM25 (Lucene-style idf, k1 = 1.2, b = 0.75), the idf-weighted embedding retriever, reciprocal rank fusion with k = 60, nDCG@10 with the ideal taken over all documents (as in Jarvelin and Kekalainen's recall-base ideal), the simulated reranker (true grade plus noise, disclosed), citation recall and precision including Liu et al.'s partial-support rule, the single-click cascade model, Team-Draft Interleaving (random pick order per round), Kohavi's 16 sigma^2/Delta^2 per arm and the paired constant 8 (one-sample test, (1.96 + 0.84)^2 is about 7.85, half of the two-sample 16), and the printed power simulation. I re-derived all display equations and exercise answers. Sources fetched and read myself as PDF text: Nogueira and Cho arXiv v1 (§§1-3, Table 1), Lewis et al. arXiv v1 (abstract, §1, §2, §3 opening, BART-large 400M, 21,015,324 chunks, k in 5 and 10), Jarvelin and Kekalainen research note (§2.2 Eq. 2, recall-base ideal, §2.3 normalisation), Liu, Zhang and Liang arXiv v2 (§1, §§2.1-2.5 with footnote 4 and Fig. 2, §3 scraping window and annotators, §§4.1-4.4, Limitations), Chapelle et al. author PDF (abstract, §1, Eq. 4, §3.2, §4.5, §5.4, §6.3, §8.2, §11.1, §12), Kohavi et al. author PDF (§2.4, §3.2 with Eqs. 2-3 and §3.2.2, §6.1.2). Then I ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases, checked that every wiki link points to a published article and the unpublished sibling stays inline code, that aliases are unique against all pending-019 folders and src/data/aliases.json, that the four reused source rows are byte-identical to src/data/sources.ts, and compared en and zh section by section including numbers. Not checked: Liu et al.'s appendices, Chapelle et al. §§9-10 and table values, and the journal versions of the read PDFs.", "reviewRecord": "ai-search-products"}
+---
+<h2 id="intuition">先找、再排，也许再写</h2>
+
+AI 搜索产品接收一个问题，找到可能回答它的文档，并把最好的排在前面。它还可能写一段引用这些文档的简短答案。它分阶段工作，因为最准确的模型太慢，读不完所有内容。比如，一个帮助中心的搜索可以先用快速的词语匹配拉出1000篇候选文章。再让一个更强的模型重排前50篇，最后由语言模型概括前三篇并附上链接。
+
+每个阶段都要单独检查。排序结果可以对照人工的相关性标签打分。生成的答案必须对照它所引用的段落来检查。整个产品还必须在真实用户身上测试，那里速度和成本也很重要。[§2][monobert] [§2][liu] [§1][chapelle]
+
+想象一个图书馆的服务台。一位馆员先把书名里有你所说词语的书全部拿来。一位学科专家再给这堆书排序。最后有人给你写一张附页码的便条。如果馆员漏掉了那本对的书，专家也没法把它排进来。如果便条引错了页，你就无法核对。
+
+本文先逐个讲这些阶段，再讲三类衡量：离线标签、引用检查和线上测试。最后讲预算和失败方式。各个组成部分都有自己的文章，可以从[信息检索](/zh/wiki/information-retrieval/)和[检索增强生成](/zh/wiki/rag/)读起。
+
+<h2 id="theory">阶段、标签、引用与实验</h2>
+
+本节描述整条流水线，再讲每一部分怎样做离线和线上衡量，以及速度的代价。
+
+### 分阶段的流水线
+
+一种常见的设计是漏斗。Nogueira 和 Cho 描述了一条三阶段的问答流水线。第一，用 BM25 这样的标准方法检索出一大批可能相关的文档，比如一千篇。第二，用一个更昂贵的模型给它们重新排序。第三，排在前十或前五十的文档成为答案生成模块的素材。[§2][monobert]
+
+系统也可能在检索之前改写查询，比如纠正错别字或加入相关的词。已发表的[查询扩展](/zh/wiki/query-expansion/)一文介绍了其中一种做法。
+
+<strong>第一阶段检索</strong>必须能在整个文档集合上快速运行。[BM25](/zh/wiki/bm25/) 通过匹配词语给文档打分。用了同义词的文档它会漏掉。[稠密检索](/zh/wiki/dense-retrieval/)把查询和文档编码成向量，叫作嵌入，这样意思相近的内容即使用词不同也会靠得很近。[混合检索](/zh/wiki/hybrid-search/)把两份列表合并起来。
+
+<strong>重排序</strong>把查询和文档放在一起读，更慢但更准。Nogueira 和 Cho 把查询和段落一起输入 BERT，截断到512个词元，并为每一对估计相关的概率。在 MS MARCO 段落任务的开发集上，他们较大的 BERT 重排序器达到了35.8的 MRR@10，而单用 BM25 只有16.7。[§2, Table 1][monobert] 这些是2019年在一个基准上的结果，不是现在的排名。这类模型怎样训练，见[交叉编码器重排序](/zh/wiki/cross-encoder-reranking/)和[排序学习](/zh/wiki/learning-to-rank/)。
+
+<strong>生成的答案</strong>在上面再加一个语言模型。检索增强生成由 Lewis 等人在2020年提出：先为查询检索出排在前面的段落，再把它们交给一个文本生成器。[§2][rag] 在他们的系统中，一个双编码器检索器在维基百科的向量索引上搜索。维基百科被切成21,015,324个100词的片段，训练时把前5或前10个段落交给一个有4亿参数的生成器。[§2.2–2.3, §3][rag]
+
+既然语言模型已经存了知识，为什么还要检索？Lewis 等人指出，只有内置记忆的模型很难更新记忆，很少能说明答案从何而来，还可能“幻觉”，也就是说出不真实的内容。检索索引可以检查，也可以替换，替换后系统所知道的内容就更新了。[§1][rag] 已发表的[大语言模型幻觉](/zh/wiki/llm-hallucinations/)一文深入讨论了这个问题。
+
+### 离线衡量排序
+
+离线评估使用一组固定的查询，它们的结果已经有人标注过。相关性标注是一个标签，说明某篇文档对某个查询有多大用处，常用分级尺度，比如0到3。[相关性标注](/zh/wiki/search-relevance-judgments/)一文讨论了谁来做这些标签、怎样做。
+
+有了分级标签，标准的汇总指标是归一化折损累计增益，即 nDCG。Järvelin 和 Kekäläinen 提出按排名顺序把文档的等级加起来，排名越靠后，按排名的对数打折越多。然后再除以理想排序的得分。[§2.2–2.3][jk] 他们的理想排序由该查询所有已知的相关文档构成，而不只是系统返回的那些。[§2.2][jk]
+
+$$\mathrm{DCG@}k=\sum_{i=1}^{k}\frac{g_i}{\log_2(i+1)},\qquad \mathrm{nDCG@}k=\frac{\mathrm{DCG@}k}{\mathrm{IDCG@}k}$$
+
+用话来说：$g_i$ 是排在第 $i$ 位的文档的等级，位置越靠后，它的分量越轻。DCG@$k$ 把前 $k$ 个加起来，IDCG@$k$ 是最好的可能排序下的同一个和。所以 nDCG@$k$ 在0到1之间，1表示前 $k$ 个完美。这种 $\log_2(i+1)$ 的写法是常见变体；原始定义从第2位起除以 $\log_b i$。[Eq. 2][jk] [排序指标](/zh/wiki/ranking-metrics/)和[检索指标](/zh/wiki/retrieval-metrics/)两文把 nDCG 与其他指标做了比较。
+
+### 检查生成的答案
+
+一个流畅的答案仍可能没有依据。Liu、Zhang 和 Liang 把写出带行内引用答案的搜索引擎叫作生成式搜索引擎。他们认为，这样的系统必须可验证：每个陈述都应得到其引用的完全支持，每条引用都应支持它所附的陈述。[§1][liu]
+
+他们把这一点变成两个指标。引用召回率是得到引用完全支持的陈述所占的比例。引用精确率是支持所附陈述的引用所占的比例。[§2.3–2.4][liu]
+
+$$\mathrm{CR}=\frac{n_{\mathrm{sup}}}{n_{\mathrm{stmt}}},\qquad \mathrm{CP}=\frac{T_{fs}+T_{ps}}{N}$$
+
+用话来说：引用召回率 CR 等于完全得到支持的陈述数 $n_{\mathrm{sup}}$，除以所有需要核对的陈述数 $n_{\mathrm{stmt}}$。引用精确率 CP 等于有用的引用数除以全部 $N$ 条引用。$T_{fs}$ 统计完全支持其陈述的引用。$T_{ps}$ 统计部分支持的引用，但只在这些引用合起来完全支持某个陈述、而没有任何一条单独做到时才算。[§2.4, footnote 4][liu] 两者的调和平均叫引用 F1。[§2.5][liu]
+
+Liu 等人几乎把每个关于外部世界的陈述都视为值得核对，即使是显而易见的陈述。评判者要问：一个普通读者是否会同意“根据所引用的网页”，这个陈述成立。[§2.3][liu] 他们以句子为陈述单位，尽管一个句子可能包含好几个论断。[Limitations][liu]
+
+他们的审计是一个有用的警示，答案收集于2023年2月下旬到3月下旬。他们测试了四个商用生成式搜索引擎：Bing Chat、NeevaAI、perplexity.ai 和 YouChat。每个各测1450个查询，由34位付费标注者评判。[§3][liu] 答案的流畅度得分为4.48（满分5），有用性为4.50。然而平均只有51.5%的句子得到引用的完全支持，只有74.5%的引用支持其所附的句子。[§4.1–4.2][liu] 不同系统之间差别很大。[§4.2][liu] 这些数字描述的是当时的那些系统，而不是今天的情况。
+
+有两个发现对构建者很重要。第一，当检索到的网页不能直接回答查询时，引用召回率偏低，比如开放式论述题上只有44.3%。作者的假设是，召回率取决于检索的相关性。[§4.2][liu] 第二，在各系统之间，感知有用性越高，引用精确率越低，相关系数为−0.96。精确率高的系统常常照抄被引网页的文字，即使那些文字并不回答问题。[§4.3–4.4][liu] 已发表的[RAG 评估](/zh/wiki/rag-evaluation/)一文介绍了忠实性和覆盖率等相关分数。
+
+### 线上衡量：A/B 测试与交错评估
+
+标签又慢又贵，还可能与用户想要的不一致。线上评估观察真实行为，比如点击。[§1][chapelle]
+
+A/B 测试把用户随机分成几组，各组看到不同的版本，然后比较某个指标，比如第一条结果的点击。已发表的[随机对照实验](/zh/wiki/randomized-experiments/)一文解释了为什么随机分配能让比较公平。Kohavi 等人给出了一条经验公式，说明在95%置信度和80%功效下每组需要多少用户。[§3.2][kohavi]
+
+$$n_{\mathrm{AB}}=\frac{16\,\sigma^{2}}{\Delta^{2}},\qquad n_{\mathrm{IL}}\approx\frac{8\,\sigma_s^{2}}{\mu_s^{2}}$$
+
+用话来说：每组用户数 $n_{\mathrm{AB}}$ 随指标方差 $\sigma^{2}$ 增大，随想要检测的差异 $\Delta$ 的平方减小。差异减半，就需要四倍的用户。[§3.2.2][kohavi] 第二个公式是我们为交错评估写的配对版本，下面会解释。这里 $\mu_s$ 和 $\sigma_s^{2}$ 是每个查询结果的均值和方差。背景知识见[统计功效](/zh/wiki/statistical-power/)。
+
+交错评估在同一份结果列表里比较两种排序。Chapelle、Joachims、Radlinski 和 Yue 在大规模数据上研究了它。[Abstract][chapelle] 在组队选秀式交错中，两种排序像两位队长挑选队员。每一轮先抛硬币决定谁先挑，然后各自加入自己排得最高、还没出现的文档。一次点击记在贡献了被点文档的那一队名下。被点击文档更多的那种排序赢得这个查询。[§3.2][chapelle] 他们用一个数字汇总许多查询。[Eq. 4][chapelle]
+
+$$\Delta_{AB}=\frac{\mathrm{wins}(A)+\tfrac12\,\mathrm{ties}(A,B)}{\mathrm{wins}(A)+\mathrm{wins}(B)+\mathrm{ties}(A,B)}-0.5$$
+
+用话来说：在至少有一次点击的查询中，取排序 A 获胜的比例，平局算半场胜利，再减去二分之一。$\Delta_{AB}$ 为正，说明用户更喜欢 A。
+
+每个查询都给出同一位用户的一次直接比较，所以交错评估是配对检验。这就是我们在上面的公式里把常数减半的原因：只有一组结果样本，而不是两组。这是我们的近似，不是 Chapelle 等人的公式。
+
+他们的证据来自 Yahoo!、Bing 和 arXiv.org 的搜索引擎。只要两者都给出显著结果，交错评估就与专家评判一致。[§5.4][chapelle] 许多绝对点击指标并不一致，其中第一条结果的点击一致性最好。[§6.3][chapelle] 交错评估所需的数据大约是绝对指标的十分之一到百分之一，但要检测小差异仍需数千到数万个查询。[§12][chapelle] 大约十个有点击的交错查询，相当于一个由专家评判过的查询。[§8.2][chapelle]
+
+### 延迟与成本预算
+
+每个阶段都会增加延迟和成本。重排序器的成本随它读的候选数增长，生成器的成本随它读和写的长度增长。已发表的[推理延迟](/zh/wiki/inference-latency/)和[AI 成本模型](/zh/wiki/ai-cost-models/)两文讲了怎样估算这两者。
+
+用户会察觉。Kohavi 等人转述的报告称，多出100毫秒让亚马逊损失1%的销售额，Google 多出500毫秒使收入下降20%。他们还报告了让微软 Live Search 结果页变慢的实验。慢一秒时，每位用户的查询数下降1%，广告点击下降1.5%；慢两秒时分别下降2.5%和4.4%。[§6.1.2][kohavi] 他们的建议是：如果一个新功能输了，要查一查它是不是因为更慢才输的。[§6.1.2][kohavi]
+
+排序改进也能以同样的方式带来回报。Kohavi 等人描述了亚马逊的一次对照实验，它把人们搜索某个词之后购买的商品推到前面。后来一次演讲披露，它使收入增加了3%。[§2.4][kohavi]
+
+<h2 id="implementation">一个从词语到点击的玩具搜索引擎</h2>
+
+本节搭建一个很小的搜索系统。文档集合、标签、重排序器、答案撰写器和用户全部是合成的、按脚本运行的。没有使用任何语言模型或网络。
+
+<strong>文档集合。</strong>有300个主题，每个主题有3个概念。每个概念都可以用两个同义词中的任一个来写，每篇文档偏好其中一个。3000篇文档各有40个词，大多是填充词。60个查询各用两个概念词，同义词随机选取。如果文档与查询同一主题，等级记1，每覆盖一个查询概念再加1，所以等级在0到3之间。
+
+<strong>检索器。</strong>BM25 匹配词语。嵌入检索器给同义词几乎相同的向量，所以能跨同义词匹配，但更模糊。混合检索用倒数排名融合合并两份列表。重排序器看到的是真实等级加上随机噪声：它扮演一个强但不完美的交叉编码器，不代表任何真实模型。
+
+<strong>答案与用户。</strong>一个按脚本运行的撰写器根据前三个段落，为每个查询概念写一个陈述。前三个段落中有含该事实的段落时，它有85%的时间引用这个段落，否则引用另一个靠前的段落。它有时会多加一个相关的论断，还会写一个合并两个事实的陈述。我们按 Liu 等人的规则给它打分。模拟用户从上往下浏览结果，最多点击一次，文档越好越常被点击。我们把基于第一条结果点击的 A/B 测试与组队选秀式交错相比较。
+
+```python
+# AI search toy: retrieval stages, nDCG@10, citation checks and interleaving.
+# Corpus, relevance labels, reranker and "generator" are all synthetic and scripted;
+# no language model or network is used.
+import math
+import numpy as np
+
+rng = np.random.default_rng(1906)
+
+# A corpus where each concept has two surface words (synonyms), so word matching can miss.
+N_TOPIC, C_PER, N_FILL, N_DOC, LEN = 300, 3, 300, 3000, 40
+N_CON = N_TOPIC * C_PER
+VOCAB = 2 * N_CON + N_FILL  # word w < 2*N_CON belongs to concept w // 2
+doc_topic = rng.integers(0, N_TOPIC, N_DOC)
+doc_style = rng.integers(0, 2, N_DOC)  # which synonym a document tends to use
+docs, doc_concepts = [], []
+for i in range(N_DOC):
+    t = doc_topic[i]
+    covered = [c for c in range(t * C_PER, t * C_PER + C_PER) if rng.random() < 0.6]
+    words = list(rng.integers(2 * N_CON, VOCAB, LEN))
+    for c in covered:
+        for _ in range(rng.integers(1, 4)):
+            form = doc_style[i] if rng.random() < 0.85 else 1 - doc_style[i]
+            words[rng.integers(0, LEN)] = 2 * c + form
+    for _ in range(3):  # stray mentions of other topics
+        words[rng.integers(0, LEN)] = rng.integers(0, 2 * N_CON)
+    docs.append(np.array(words))
+    doc_concepts.append(set(covered))
+tf = np.zeros((N_DOC, VOCAB))
+for i, w in enumerate(docs):
+    np.add.at(tf[i], w, 1)
+
+N_Q = 60
+q_topic = rng.integers(0, N_TOPIC, N_Q)
+queries, q_concepts = [], []
+for t in q_topic:
+    cs = rng.choice(np.arange(t * C_PER, t * C_PER + C_PER), 2, replace=False)
+    queries.append(np.array([2 * c + rng.integers(0, 2) for c in cs]))
+    q_concepts.append(set(int(c) for c in cs))
+# graded relevance 0..3 by construction: same topic plus concepts covered
+grade = np.zeros((N_Q, N_DOC), int)
+for q in range(N_Q):
+    for i in range(N_DOC):
+        if doc_topic[i] == q_topic[q]:
+            grade[q, i] = 1 + len(q_concepts[q] & doc_concepts[i])
+
+
+def bm25(qw, k1=1.2, b=0.75):
+    dl = tf.sum(1)
+    df = (tf > 0).sum(0)
+    idf = np.log(1 + (N_DOC - df + 0.5) / (df + 0.5))
+    s = np.zeros(N_DOC)
+    for w in qw:
+        s += idf[w] * tf[:, w] * (k1 + 1) / (tf[:, w] + k1 * (1 - b + b * dl / dl.mean()))
+    return s
+
+
+# "Embedding-like" retrieval: synonyms share a concept vector, so they land close together.
+DIM = 32
+con_vec = rng.normal(0, 1, (N_CON, DIM))
+word_vec = np.vstack([con_vec[np.arange(2 * N_CON) // 2] + 0.3 * rng.normal(0, 1, (2 * N_CON, DIM)),
+                      rng.normal(0, 1, (N_FILL, DIM))])
+df_all = (tf > 0).sum(0)
+idf_w = np.log(N_DOC / (1 + df_all))
+doc_emb = (tf * idf_w) @ word_vec  # idf-weighted mean of word vectors
+doc_emb /= np.linalg.norm(doc_emb, axis=1, keepdims=True)
+
+
+def dense(qw):
+    v = (word_vec[qw] * idf_w[qw, None]).sum(0)
+    return doc_emb @ (v / np.linalg.norm(v))
+
+
+def rrf(*score_lists, k=60):
+    out = np.zeros(N_DOC)
+    for s in score_lists:
+        out[np.argsort(-s)] += 1.0 / (k + np.arange(1, N_DOC + 1))
+    return out
+
+
+def ndcg10(q, ranking):
+    disc = 1 / np.log2(np.arange(2, 12))
+    ideal = np.sort(grade[q])[::-1][:10]
+    return float(np.sum(grade[q, ranking[:10]] * disc) / np.sum(ideal * disc))
+
+
+rer_noise = rng.normal(0, 0.6, (N_Q, N_DOC))  # simulated cross-encoder: reads the pair, noisy
+runs = {"BM25": [], "embedding": [], "hybrid (RRF)": [], "hybrid + rerank top 50": []}
+depth = {10: [], 20: [], 50: [], 100: []}
+for q in range(N_Q):
+    sb, sd = bm25(queries[q]), dense(queries[q])
+    hy = np.argsort(-rrf(sb, sd))
+    runs["BM25"].append(np.argsort(-sb))
+    runs["embedding"].append(np.argsort(-sd))
+    runs["hybrid (RRF)"].append(hy)
+    for k in depth:
+        cand = hy[:k]
+        depth[k].append(np.concatenate([cand[np.argsort(-(grade[q, cand] + rer_noise[q, cand]))], hy[k:]]))
+    runs["hybrid + rerank top 50"].append(depth[50][-1])
+
+print("1) mean nDCG@10 over %d queries (graded 0-3, %d documents)" % (N_Q, N_DOC))
+for name, rk in runs.items():
+    print("   %-24s %.3f" % (name, np.mean([ndcg10(q, r) for q, r in enumerate(rk)])))
+print("   rerank depth vs quality and assumed reranker time (1.5 ms per candidate):")
+for k, rk in depth.items():
+    rec = np.mean([np.sum(grade[q, runs["hybrid (RRF)"][q][:k]] >= 2) / max(1, np.sum(grade[q] >= 2))
+                   for q in range(N_Q)])
+    print("     k=%3d  nDCG@10 %.3f  share of grade>=2 docs in candidates %.3f  ~%3.0f ms"
+          % (k, np.mean([ndcg10(q, r) for q, r in enumerate(rk)]), rec, 1.5 * k))
+
+
+# 2) A scripted "generator" writes one statement per query concept, sometimes an extra related
+# claim, and one two-fact statement,
+# citing the top 3 passages; we score citations as in Liu et al. (2023).
+def answer_and_score(q, ranking, r):
+    top = list(ranking[:3])
+    facts = sorted(q_concepts[q])
+    stmts = []  # each statement: (facts it asserts, cited passages)
+    for f in facts:
+        holders = [p for p in top if f in doc_concepts[p]]
+        if holders:
+            cite = holders[0] if r.random() < 0.85 else [p for p in top if p != holders[0]][0]
+            stmts.append(({f}, [cite]))
+        else:  # nothing retrieved supports it, but the generator writes it anyway
+            stmts.append(({f}, [top[0]]))
+    extra = (set(range(q_topic[q] * C_PER, q_topic[q] * C_PER + C_PER)) - q_concepts[q]).pop()
+    if r.random() < 0.3:  # an extra related claim the query did not ask about
+        stmts.append(({extra}, [top[0]]))
+    a = [p for p in top if facts[0] in doc_concepts[p]]
+    b_ = [p for p in top if facts[1] in doc_concepts[p]]
+    pair = [a[0] if a else top[1], b_[0] if b_ else top[2]]
+    stmts.append((set(facts), list(dict.fromkeys(pair))))  # drop a duplicate citation
+    supported, good_cites, n_cites = 0, 0, 0
+    for need, cites in stmts:
+        union = set().union(*[doc_concepts[p] & need for p in cites])
+        full = [need <= doc_concepts[p] for p in cites]
+        part = [bool(need & doc_concepts[p]) and not need <= doc_concepts[p] for p in cites]
+        ok = need <= union
+        supported += ok
+        n_cites += len(cites)
+        good_cites += sum(full) + (sum(part) if ok and not any(full) else 0)
+    return supported, len(stmts), good_cites, n_cites
+
+
+print()
+print("2) citation recall and precision of a scripted answer built from the top 3 passages")
+for name in ("BM25", "hybrid + rerank top 50"):
+    r = np.random.default_rng(7)
+    tot = np.array([answer_and_score(q, runs[name][q], r) for q in range(N_Q)]).sum(0)
+    rec, prec = tot[0] / tot[1], tot[2] / tot[3]
+    print("   %-24s citation recall %.3f  precision %.3f  F1 %.3f" % (name, rec, prec, 2 * rec * prec / (rec + prec)))
+
+
+# 3) Online comparison of A = reranked vs B = BM25 with a cascade click model.
+def attract(g):
+    return np.array([0.05, 0.2, 0.45, 0.7])[g]
+
+
+def click_probs(gr):
+    a = attract(gr)
+    return a * np.concatenate([[1.0], np.cumprod(1 - a)[:-1]])
+
+
+def team_draft(A, B, r, n=10):
+    out, team, used = [], [], set()
+    ia = ib = 0
+    while len(out) < n:
+        order = ("A", "B") if r.random() < 0.5 else ("B", "A")
+        for who in order:
+            src = A if who == "A" else B
+            idx = ia if who == "A" else ib
+            while src[idx] in used:
+                idx += 1
+            out.append(src[idx])
+            team.append(who)
+            used.add(src[idx])
+            if who == "A":
+                ia = idx + 1
+            else:
+                ib = idx + 1
+            if len(out) == n:
+                break
+    return out, team
+
+
+r = np.random.default_rng(11)
+pA1 = np.mean([click_probs(grade[q, runs["hybrid + rerank top 50"][q][:10]])[0] for q in range(N_Q)])
+pB1 = np.mean([click_probs(grade[q, runs["BM25"][q][:10]])[0] for q in range(N_Q)])
+win = np.zeros(3)  # A wins, B wins, no click
+for q in range(N_Q):
+    for _ in range(200):
+        lst, team = team_draft(runs["hybrid + rerank top 50"][q], runs["BM25"][q], r)
+        p = click_probs(grade[q, lst])
+        pa = sum(pi for pi, t in zip(p, team) if t == "A")
+        pb = sum(pi for pi, t in zip(p, team) if t == "B")
+        win += [pa, pb, 1 - pa - pb]
+win /= win.sum()
+delta = pA1 - pB1
+n_ab = 16 * pA1 * (1 - pA1) / delta ** 2  # per arm, Kohavi et al. (2009) rule of thumb
+mu = win[0] - win[1]
+var = win[0] + win[1] - mu ** 2
+n_il = 8 * var / mu ** 2  # paired one-sample analogue of the same rule
+print()
+print("3) A/B test on Clicks@1 vs team-draft interleaving (single-click cascade users)")
+print("   Clicks@1: A %.3f, B %.3f -> about %.0f users per arm, %.0f in total" % (pA1, pB1, n_ab, 2 * n_ab))
+print("   interleaving: A wins %.3f, B wins %.3f, no click %.3f -> about %.0f queries" % (win[0], win[1], win[2], n_il))
+print("   ratio A/B total / interleaving: %.1f" % (2 * n_ab / n_il))
+# check both sizes give roughly 80% power by simulation
+reps = 2000
+x_a = r.binomial(int(n_ab), pA1, reps)
+x_b = r.binomial(int(n_ab), pB1, reps)
+pool = (x_a + x_b) / (2 * int(n_ab))
+z_ab = (x_a - x_b) / int(n_ab) / np.sqrt(pool * (1 - pool) * 2 / int(n_ab))
+m = r.multinomial(int(n_il), win, reps)
+s_mean = (m[:, 0] - m[:, 1]) / int(n_il)
+s_var = (m[:, 0] + m[:, 1]) / int(n_il) - s_mean ** 2
+z_il = s_mean / np.sqrt(s_var / int(n_il))
+print("   simulated power at those sizes: A/B %.2f, interleaving %.2f" % (np.mean(np.abs(z_ab) > 1.96), np.mean(np.abs(z_il) > 1.96)))
+```
+
+程序输出：
+
+```text
+1) mean nDCG@10 over 60 queries (graded 0-3, 3000 documents)
+   BM25                     0.680
+   embedding                0.541
+   hybrid (RRF)             0.704
+   hybrid + rerank top 50   0.865
+   rerank depth vs quality and assumed reranker time (1.5 ms per candidate):
+     k= 10  nDCG@10 0.740  share of grade>=2 docs in candidates 0.585  ~ 15 ms
+     k= 20  nDCG@10 0.814  share of grade>=2 docs in candidates 0.689  ~ 30 ms
+     k= 50  nDCG@10 0.865  share of grade>=2 docs in candidates 0.790  ~ 75 ms
+     k=100  nDCG@10 0.877  share of grade>=2 docs in candidates 0.823  ~150 ms
+
+2) citation recall and precision of a scripted answer built from the top 3 passages
+   BM25                     citation recall 0.903  precision 0.877  F1 0.890
+   hybrid + rerank top 50   citation recall 0.923  precision 0.910  F1 0.916
+
+3) A/B test on Clicks@1 vs team-draft interleaving (single-click cascade users)
+   Clicks@1: A 0.683, B 0.653 -> about 3847 users per arm, 7694 in total
+   interleaving: A wins 0.527, B wins 0.463, no click 0.009 -> about 1927 queries
+   ratio A/B total / interleaving: 4.0
+   simulated power at those sizes: A/B 0.81, interleaving 0.82
+```
+
+<strong>每个阶段都有贡献。</strong>BM25 的 nDCG@10 达到0.680。嵌入检索器单独只有0.541，但两者合并后混合检索升到0.704，因为每一方都能找到另一方漏掉的文档。对混合检索的前50个结果重排序后，达到0.865。
+
+<strong>重排序深度是一个预算决策。</strong>只用10个候选时，好文档（等级2或3）只有0.585进入候选池，nDCG@10 为0.740。从50个候选增加到100个，假设的重排序时间从约75毫秒翻倍到150毫秒，nDCG 却只多0.012。每个候选1.5毫秒是虚构的数字。
+
+<strong>这里更好的检索有助于引用，但这是设计出来的。</strong>基于 BM25 的前三个段落，脚本答案的引用召回率为0.903，精确率为0.877。基于重排序后的前三个段落，分别达到0.923和0.910。我们的撰写器被设计成在没有段落包含某个事实时写出无依据的论断，所以这只是演示 Liu 等人的假设，而不是检验它。
+
+<strong>交错评估需要的查询更少。</strong>重排序系统第一条结果的点击率为0.683，BM25 为0.653。A/B 公式要求每组约3847位用户，共7694位。交错评估中 A 赢得0.527，B 赢得0.463，只需约1927个查询，约为前者的四分之一。按这些规模模拟2000次实验，功效分别为0.81和0.82，接近公式承诺的80%。Chapelle 等人在真实流量上发现的节省要大得多；玩具例子里的倍数完全取决于我们的点击模型。
+
+<h2 id="limitations">失败方式与局限</h2>
+
+本节列出搜索产品怎样失败，以及证据止于何处。
+
+<strong>重排序器找不回检索漏掉的东西。</strong>它只能给收到的候选重新排序，玩具例子中的候选比例说明了这一点。Nogueira 和 Cho 也指出，他们数据中的一些相关段落可能根本没被 BM25 检索到。[§3.1][monobert]
+
+<strong>流畅不等于有依据，有依据也不等于真实。</strong>Liu 等人发现，答案被评为流畅、有用，却只有约一半的句子得到完全支持。[§4.2][liu] 即使完全得到支持，也只说明读者能够核对来源；可验证性不等于真实性，而且用户未必会去核对。[Limitations][liu]
+
+<strong>高引用精确率可能掩盖糟糕的答案。</strong>照抄被引网页的文字会提高精确率，却可能让答案更不切题。[§4.3–4.4][liu] 应把召回率、精确率和有用性放在一起跟踪。
+
+<strong>点击衡量的是摘要，不是网页。</strong>用户点击的是摘要里看起来相关的结果，还可能偏爱知名品牌。专家标签也不是标准答案，因为评判者必须猜测用户的意图。[§11.1][chapelle]
+
+<strong>交错评估有已知的偏差。</strong>假设49%的用户想要文档 a，49%想要 b，2%想要 c。排序 (a, b, …) 的前两位能满足98%的用户。但如果用户只点击第一个相关结果，排序 (b, c, …) 会在51%的比较中获胜。[§3.2][chapelle] 交错评估也只能比较排序；它无法衡量收入、延迟或生成的答案。更广泛的产品测试，另见 `product-experimentation`。
+
+<strong>速度可能拖垮一个更好的模型。</strong>一个更慢的重排序器或生成器可能因为与相关性无关的原因输掉 A/B 测试。[§6.1.2][kohavi] 上面的速度数字是 Kohavi 等人转述的报告，并非每一项都是他们自己做的对照研究。
+
+<strong>审计只是一张快照。</strong>Liu 等人的数字描述的是四个系统在2023年初的样子。[§3.1][liu] 它们说明该衡量什么，而不说明任何产品现在的表现。
+
+<strong>玩具例子只是漫画。</strong>它的同义词、等级、重排序器和用户都是虚构的。重排序器能看到真实等级，答案撰写器也被写成更好的检索会有帮助。这些数字展示的是怎样做这些衡量，而不是实际效应有多大。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及漏斗设计、两道手算题、对一个误导性分数的判断、一道样本量题和一个方法选择。
+
+1. 为什么搜索产品先用便宜的检索器、再用昂贵的重排序器，而不是让最好的模型给每篇文档打分？
+   <strong>答案：</strong>昂贵的模型要读每一对查询和文档，所以成本随它打分的文档数增长。便宜的阶段把集合缩小成一份短名单；Nogueira 和 Cho 对 BM25 的前一千个左右结果重排序。但重排序器只能给收到的东西重新排序：在玩具例子里，深度为10时只有0.585的好文档进入候选。
+2. 一个排序前三位的等级是3、0、2；理想顺序是3、2、0。用 $\log_2(i+1)$ 折损计算 nDCG@3。再给一个答案打分：它有4个陈述，其中3个得到完全支持。它有6条引用：4条完全支持其陈述，1条部分支持一个已被另一条引用完全支持的陈述，1条什么也不支持。
+   <strong>答案：</strong>DCG $=3/1+0/1.585+2/2=4.000$，IDCG $=3/1+2/1.585+0=4.262$，所以 nDCG@3 $\approx0.939$。引用召回率是 $3/4=0.75$。那条部分支持的引用不算数，因为已有一条引用单独完全支持了那个陈述，所以引用精确率是 $4/6\approx0.667$。
+3. 一个团队报告引用精确率为0.95，并称它的答案值得信赖。缺了什么？
+   <strong>答案：</strong>精确率忽略了没有支持性引用的陈述，那正是引用召回率要衡量的。可验证性不等于真实性。而且 Liu 等人发现，高精确率可能来自照抄并不回答问题的文字；在各系统之间，精确率与感知有用性的相关系数为−0.96。
+4. 对照组第一条结果的点击率是0.30。A/B 测试要检测到它升到0.31，每组需要多少用户？升到0.32呢？
+   <strong>答案：</strong>方差约为 $0.30\times0.70=0.21$。差异为0.01时，$n=16\times0.21/0.01^{2}=33{,}600$ 每组。差异为0.02时，只要四分之一：8,400。
+5. 一个小团队想比较两个重排序器，流量很少，也没有请相关性评判者的预算。它该怎么做？
+   <strong>答案：</strong>用交错评估来比较排序。它是配对的；在 Chapelle 等人的研究中，所需数据约为绝对点击指标的十分之一到百分之一（玩具例子中约为四分之一）。但点击反映的是摘要和信任，组队选秀式交错也有已知偏差。上线前，应核对一小份带标签的样本，并在业务指标（包括延迟）上做一次 A/B 测试。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这些做法的发展，并给出下一步阅读。
+
+nDCG 背后的累计增益指标来自 Järvelin 和 Kekäläinen；这里引用的研究简报发表于2002年。[§2][jk] Chapelle 等人把交错评估追溯到 Joachims（2002、2003）。组队选秀式交错则来自 Radlinski 等人（2008）。他们2012年的研究在两个商用网页搜索引擎和 arXiv.org 上检验了这两种方法。[§1][chapelle] Kohavi 等人2009年的综述是一份网页对照实验的实用指南。[§3.2][kohavi]
+
+2019年，Nogueira 和 Cho 认为有两样东西让神经段落排序变得可行。一是带人工标签的真实查询数据集 MS MARCO，二是预训练模型 BERT。[§1][monobert] 检索增强生成在2020年随之出现。[Abstract][rag] Liu 等人2023年的审计把 Rashkin 等人的归因评估框架用在了商用生成式搜索引擎上。[§2.3, §5][liu]
+
+下一步：[隐式反馈](/zh/wiki/implicit-feedback/)解释点击怎样变成训练信号，[人工评估](/zh/wiki/human-evaluation/)和[大模型评审](/zh/wiki/llm-as-judge/)讲怎样大规模地评价答案质量。
+
+[monobert]: https://arxiv.org/pdf/1901.04085v1
+[rag]: https://arxiv.org/pdf/2005.11401v1
+[jk]: https://trepo.tuni.fi/bitstream/handle/10024/65718/cumulated_gain_based_indicators_2002.pdf?sequence=1
+[liu]: https://arxiv.org/pdf/2304.09848v2
+[chapelle]: https://www.cs.cornell.edu/people/tj/publications/chapelle_etal_12a.pdf
+[kohavi]: https://ai.stanford.edu/~ronnyk/2009controlledExperimentsOnTheWebSurvey.pdf

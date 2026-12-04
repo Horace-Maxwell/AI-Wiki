@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ai-search-products": ["information-retrieval", "rag", "ranking-metrics"],
+  "supply-chain-ai": ["demand-forecasting", "constrained-optimization", "markov-decision-processes"],
   "document-intelligence": ["ocr", "information-extraction", "transformer"],
   "customer-support-ai": ["text-classification", "rag", "llm-hallucinations"],
   "industrial-inspection": ["knn", "roc-auc", "transfer-learning"],
@@ -970,6 +972,21 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ai-search-products", "cross-encoder-reranking"],
+  ["ai-search-products", "hybrid-search"],
+  ["ai-search-products", "rag-evaluation"],
+  ["ai-search-products", "search-relevance-judgments"],
+  ["ai-search-products", "randomized-experiments"],
+  ["ai-search-products", "inference-latency"],
+  ["ai-search-products", "implicit-feedback"],
+  ["ai-search-products", "llm-hallucinations"],
+  ["supply-chain-ai", "reinforcement-learning"],
+  ["supply-chain-ai", "time-series-forecasting"],
+  ["supply-chain-ai", "quantile-regression"],
+  ["supply-chain-ai", "cost-sensitive-learning"],
+  ["supply-chain-ai", "planning-uncertainty"],
+  ["supply-chain-ai", "local-search"],
+  ["supply-chain-ai", "policy-gradients"],
   ["document-intelligence", "named-entity-recognition"],
   ["document-intelligence", "vision-language-models"],
   ["document-intelligence", "question-answering"],

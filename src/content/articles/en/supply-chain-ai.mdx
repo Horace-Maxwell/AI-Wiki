@@ -1,0 +1,358 @@
+---
+{"topic": "supply-chain-ai", "locale": "en", "title": "Supply-chain optimization: from forecasts to orders, stock and routes", "description": "Supply-chain optimization turns demand forecasts into decisions about how much to order, where to hold stock and how to route vehicles. Learn why orders swing more than sales (the bullwhip effect), how base-stock and (s, S) policies set orders, why the most accurate forecast is not always the cheapest decision (Smart Predict-then-Optimize), and what deep reinforcement learning has and has not shown for inventory.", "kind": "engineering", "level": "intermediate", "sources": ["lee-bullwhip-1997-scoped-019", "xiang-ss-milp-2018-scoped-019", "gijsbrechts-drl-inventory-2022-scoped-019", "elmachtoub-spo-2022-scoped-019", "kool-attention-routing-2019-scoped-019"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). One writer subagent did the research (facts.md) and the prose; there is no Gemini pass in batch 019. I ran example.py with the pinned interpreter (numpy 1.26.4, OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1 in the environment), confirmed byte-identical stdout, confirmed both code blocks equal example.py and both printed outputs equal example.stdout.txt, and reviewed the code: the bullwhip ratio against Lee et al. Eq. 3.5 divided by Var(D) = sigma^2/(1 - rho^2), the Eq. 3.3 order rule, the order-up-to upstream stages and the shared-demand variant (our design, disclosed), the periodic-review simulation timing (an order arrives after L periods, so S covers L + 1 periods of Poisson demand), the exact newsvendor-type cost, the (s, S) grid (best pair interior), the SPO+ subgradient 2(w*(c) - w*(2c_hat - c)) and the crossing-point formula. I re-derived both display equations and all exercise answers. Sources read myself: Lee, Padmanabhan and Whang 1997 (facts.md elides the course-page URL, so I used the same JSTOR scan the writer had saved in the session scratchpad, whose PDF metadata and JSTOR footer identify the article; I rendered PDF pp. 4-6 as images and read Eqs. 3.1-3.5, Theorem 1 and the model assumptions, plus pdftotext of §§1-2, Table 1, §4.1 and §4.5); Gijsbrechts et al. preprint fetched from Lirias (§1, §2.1, §2.3, §5.1, §6, §7 results, §8 conclusions, the Online Appendix paragraph with b = 98); Elmachtoub and Grigas arXiv v5 (§1.2, §3 Proposition 1, §3.1, §3.2, §4 Assumption 1 and Theorem 1, §6.1 results text, §7); Kool et al. arXiv v3 (§1 and Table 1 rendered as an image: CVRP n = 100 AM greedy 7.34%, AM sampling 3.72%, LKH3 13 h); Xiang et al. arXiv v1 (abstract, §1, §2). Then I ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases, checked that every wiki link points to a published article, that aliases are unique against all pending-019 folders and src/data/aliases.json, that prerequisites and related IDs are in the catalogue, and compared en and zh section by section including numbers. Not checked: the journal versions of the SPO, Gijsbrechts and Xiang papers (details from RePEc or arXiv, as the rows say), the proofs and appendices of those papers, and Gijsbrechts §§3-4.", "reviewRecord": "supply-chain-ai"}
+---
+<h2 id="intuition">A forecast is only the first half of the job</h2>
+
+Supply-chain optimization uses predictions and mathematical optimization to decide how much to order, where to keep stock and how to deliver it. A forecast says how much customers may buy. A policy or a solver then turns that forecast into an order, a stock level or a route. For example, a shop expects to sell about 20 units a day, and deliveries take two days. It must decide how much to hold, so that it rarely runs out but does not pay to store too much.
+
+The decision step has its own traps. Small changes in sales can become large swings in orders as they travel upstream. And a forecast that is more accurate on average can still lead to worse decisions. [§1][lee] [§3.1][spo]
+
+Think of a line of people passing buckets of water. If each person fills the next bucket a little more whenever the last one looked heavy, the swings grow along the line. The person at the far end sees chaos, even though the water at the start flowed evenly.
+
+This article covers four ideas. First, the bullwhip effect: why orders vary more than sales. Second, the standard rules that turn a forecast into orders. Third, how to train a forecast for the decision it feeds. Fourth, routing and reinforcement learning in outline. Forecasting itself is covered in [demand forecasting](/en/wiki/demand-forecasting/) and [time-series forecasting](/en/wiki/time-series-forecasting/).
+
+<h2 id="theory">From demand signals to decisions</h2>
+
+This section explains the bullwhip effect, the main inventory policies, chains with several stock points, decision-focused training, routing and learned policies.
+
+### The bullwhip effect
+
+A supply chain is a series of companies, each ordering from the one above it: a retailer orders from a wholesaler, which orders from a factory. Each member sees only the orders from the member below.
+
+Lee, Padmanabhan and Whang named the problem in 1997. The bullwhip effect is the pattern where orders to a supplier vary more than sales to the buyer, and the distortion grows as it moves upstream. [§1][lee] They report examples from practice. Procter & Gamble saw distributors' diaper orders vary more than consumer demand could explain. At Hewlett-Packard, resellers' orders to the printer division swung more than customer demand, and orders to its chip division swung even more. [§1][lee]
+
+The pattern was known earlier. Forrester described it in industrial case studies in 1961, and Sterman found it in the "Beer Distribution Game", a classroom simulation of a four-stage chain. [§2][lee] Lee and colleagues cite trade estimates that these inefficiencies can add excess costs of 12.5% to 25% (Kurt Salmon Associates, 1993). That figure is a trade estimate they quote, not their own measurement. [§1][lee]
+
+Their main contribution is to show that rational managers can cause the effect. They name four causes. [§1, §4.5][lee]
+
+- **Demand signal processing.** A manager who updates the forecast after a busy week raises the target stock level, so the order is the busy week's sales plus an extra top-up. [§3.1][lee]
+- **The rationing game.** If a supplier may ration scarce goods in proportion to orders, each buyer orders more than it needs. [§3.2][lee]
+- **Order batching.** Buyers who order once a week or once a month send lumpy orders, especially if many order on the same day. [§3.3][lee]
+- **Price variations.** Promotions make it rational to buy ahead when prices are low and stop buying when they are high. [§3.4][lee]
+
+For the first cause they give an exact model. Demand in period $t$ depends on the previous period plus noise, and the retailer orders optimally with a lead time of $v$ periods. Dividing their variance result (Eq. 3.5) by the variance of demand gives the ratio below; the division is our algebra. [§3.1][lee]
+
+$$D_t=d+\rho D_{t-1}+u_t,\qquad \frac{\operatorname{Var}(z)}{\operatorname{Var}(D)}=1+\frac{2\rho\,(1-\rho^{v+1})(1-\rho^{v+2})}{1-\rho}$$
+
+In words: demand $D_t$ is a constant $d$ plus a share $\rho$ of last period's demand plus random noise $u_t$. The retailer's orders $z$ then vary more than demand by the amount after the 1, and this extra grows with the lead time $v$. With $\rho$ between 0 and 1, the ratio is always above 1, even when $v=0$. [Theorem 1][lee]
+
+The optimal order in their model has two parts: the last period's demand, replaced one for one, plus a correction for the change in expected future demand. [Eq. 3.3][lee] The model assumes that surplus stock can be returned at no cost; the authors note that Kahn (1987) makes the same assumption implicitly. [§3.1][lee] They also note that when every stage forecasts from the orders it receives, the effect repeats at each stage. They call this "double forecasting". [§3.1][lee]
+
+Their remedies follow the causes. Share point-of-sale data, meaning the sales recorded at the till, and inventory data with upstream members. Let a single member plan replenishment for others, as in vendor-managed inventory. Shorten lead times, cut ordering costs, allocate shortages by past sales instead of current orders, and keep prices steady. [Table 1, §4][lee] They add that shared data alone is not enough, because different forecasting methods still disagree. [§4.1][lee]
+
+### Turning a forecast into orders
+
+Most stock is managed by simple rules with one or two numbers. The inventory position is stock on hand plus stock on order minus customer backorders. A rule looks at it each period and decides how much to order.
+
+A **base-stock policy**, also called order-up-to, has one number $S$. Each period, order enough to bring the inventory position back up to $S$. Suppose unmet demand waits as a backorder and the lead time is fixed. Then all the state collapses into the inventory position, and a base-stock policy is optimal; this result is due to Arrow and Karlin (1958). [§2.1][gijs] It no longer holds when unmet demand is lost instead of waiting. [§2.1][gijs]
+
+How high should $S$ be? An order placed now arrives after the lead time $L$, and the next chance to order comes one period later. So $S$ must cover demand over $L+1$ periods. In Lee and colleagues' backlog model, the best order-up-to level is a quantile, or fractile, of that demand's distribution. [Eq. 3.1][lee] Gijsbrechts and colleagues use the same fractile the other way round. In an application with real company data, they set the backorder cost at 98 against a holding cost of 1, so that $b/(b+h)$ reflects a desired 99% service level. [Online Appendix][gijs] We write the rule compactly as follows.
+
+$$S^{*}=\min\Big\{S:\;P\big(D^{(L+1)}\le S\big)\ge \frac{b}{b+h}\Big\}$$
+
+In words: pick the smallest stock target $S$ that covers demand over the lead time plus one period, $D^{(L+1)}$, with probability at least $b/(b+h)$. Here $b$ is the cost of one unit of unmet demand per period and $h$ the cost of holding one unit for a period. A higher shortage cost pushes the target up. The [demand forecasting](/en/wiki/demand-forecasting/) article derives the same fractile for a single period, the newsvendor problem.
+
+A base-stock policy orders every period. That is wasteful when each order has a fixed cost, such as a truck that costs the same whether full or half empty. An **(s, S) policy** then waits until the inventory position falls to a reorder point $s$ and then orders up to $S$. [§1][xiang]
+
+$$q_t=\begin{cases}S-y_t, & y_t\le s\\ 0, & y_t>s\end{cases}$$
+
+In words: if the inventory position $y_t$ has fallen to $s$ or below, order the gap $q_t$ up to $S$; otherwise order nothing. The gap between $s$ and $S$ sets how large and how rare orders are.
+
+Scarf proved in 1960 that (s, S) policies are optimal for a class of dynamic inventory models. The model Xiang and colleagues study charges a fixed cost $K$ for each order. [§1–§3][xiang] Computing the best $s$ and $S$ is still computationally intensive. For demand that changes over time, Xiang and colleagues compute near-optimal values with a mixed integer linear program, an optimization problem with some whole-number variables. [Abstract, §1][xiang] See [constrained optimization](/en/wiki/constrained-optimization/) for the basics of such programs.
+
+### Chains with several stock points
+
+A multi-echelon system holds stock at more than one level, such as a central warehouse that supplies several shops. Clark and Scarf (1960) and later Federgruen and Zipkin (1984) found optimal policies only under strong assumptions. Examples are a serial chain with no branching, or no stock at the middle level. [§2.3][gijs] For branching networks, a review cited by Gijsbrechts and colleagues sees little hope of finding the optimal policy structure. [§2.3][gijs] In practice, teams use heuristics such as base-stock levels at each site, tuned by simulation.
+
+Lee and colleagues connect this to the bullwhip effect. If one planner sees end demand and orders for every stage, the chain can run centralized multi-echelon control. They describe this as superior to each site acting alone, citing Clark and Scarf. [§4.1][lee]
+
+### Predict, then optimize, or train for the decision
+
+The usual workflow is predict-then-optimize. A model predicts unknown inputs, such as travel times on roads or demand for each product. A solver then makes the best plan using those predictions. [§1][spo] The model is usually trained to minimise prediction error, such as squared error. That ignores how the prediction will be used. [Abstract][spo]
+
+Elmachtoub and Grigas propose measuring a prediction by the decision it causes. Their SPO loss (for Smart "Predict, then Optimize") is the true cost of the decision made with the prediction, minus the best cost possible with the true values. [§3, Definition 1][spo]
+
+$$\ell_{\mathrm{SPO}}(\hat c,c)=c^{\top}w^{*}(\hat c)-z^{*}(c),\qquad \ell_{\mathrm{SPO+}}(\hat c,c)=\max_{w\in S}\,(c-2\hat c)^{\top}w+2\hat c^{\top}w^{*}(c)-z^{*}(c)$$
+
+In words: $c$ is the true cost vector and $\hat c$ the predicted one. The solver picks $w^{*}(\hat c)$, the best plan for the predicted costs, from the feasible set $S$. The SPO loss is how much more that plan costs under the true costs than the best plan $z^{*}(c)$. SPO+ is a convex stand-in for the SPO loss that can be trained with subgradient methods.
+
+The SPO loss is hard to train with directly. It ignores the scale of the prediction, it can jump suddenly, and in a special case it equals the 0–1 loss of classification. [§3, Proposition 1][spo] So the authors derive SPO+, a convex upper bound on it, using duality from optimization theory. [§3.2, Definition 3, Proposition 3][spo] We call this family "decision-focused training" in plain words; the paper's own names are SPO and SPO+.
+
+Their two-route example shows the idea. A least-squares line fits the noisy costs of each route closely, but the two lines cross at the wrong place. Lines trained for the decision fit the data badly but cross at the right place, so they never pick the wrong route. Only the crossing point matters. [§3.1][spo]
+
+There is a subtlety. Suppose the data are fully known and the model is unrestricted. Then both least squares and SPO+ lead to the right decisions, provided the true costs, given the features, are continuously distributed and symmetric about their mean. [§4, §7][spo] The gain from SPO+ shows up when the model is too simple for the truth, which statisticians call misspecified. In their shortest-path tests, least squares was as good or slightly better when the truth was nearly linear. SPO+ generally won as the truth became more nonlinear. [§6.1][spo]
+
+### Vehicle routing in outline
+
+Routing decides which vehicle visits which customers, in what order. In the capacitated vehicle routing problem, each customer has a demand, and several routes start and end at a depot without exceeding a vehicle's capacity. [Appendix C][kool] Routing problems such as the travelling salesman problem are NP-hard. Exact methods guarantee the best solution, while heuristics trade some optimality for computing time. [§1][kool] The published articles on [local search](/en/wiki/local-search/) and [simulated annealing](/en/wiki/simulated-annealing/) cover general heuristic tools.
+
+Learning can help here too. Kool, van Hoof and Welling trained an attention-based neural network with reinforcement learning to build routes one customer at a time. [Abstract][kool] On random instances with 100 customers, its fastest mode was 7.34% above LKH3, a state-of-the-art routing heuristic, and sampling 1280 solutions brought it to 3.72% above. [Table 1][kool] The authors say their goal was not to beat specialised solvers but to learn good heuristics for many problems with one method. [§1][kool] Predicted travel times feed routing too, which is one of the examples behind SPO. [§1][spo]
+
+### Reinforcement learning for inventory
+
+[Reinforcement learning](/en/wiki/reinforcement-learning/) learns a policy by trial and error in a simulator. An inventory problem can be written as a [Markov decision process](/en/wiki/markov-decision-processes/), with the stock and pipeline as the state and the order as the action.
+
+Gijsbrechts, Boute, Van Mieghem and Zhang tested a deep reinforcement learning method called A3C on three hard inventory problems. [Abstract][gijs] Lost sales: unmet demand disappears. Dual sourcing: a fast, expensive supplier and a slow, cheap one. Multi-echelon: a warehouse supplying several retailers. These are hard because the best order depends on every order still in transit, so exact methods blow up as lead times grow. [§1][gijs]
+
+The results were mixed. On six lost-sales cases, A3C beat simple base-stock and constant-order policies but lost to the best heuristics. [§5.1][gijs] On six dual-sourcing cases it came within 2% of the optimal cost. [§6][gijs] In the multi-echelon case it cut costs by about 9% and 12% against a base-stock policy with fixed levels. [§7][gijs]
+
+<h2 id="implementation">A toy chain, a stock target and two shipping lanes</h2>
+
+This section runs three small simulations. All data are synthetic and every number shows a mechanism, not industry performance.
+
+**Bullwhip.** Customer demand follows Lee and colleagues' model with $d=70$, $\rho=0.3$ and noise standard deviation 4, so demand averages 100. The retailer uses their optimal order rule. We compare the simulated variance ratio with the formula for lead times 0, 1 and 3. Then we add a wholesaler and a factory. Each forecasts with exponential smoothing, a running average that weights recent periods more, with weight 0.3 and a lead time of 1. This three-stage design is ours, not the paper's. Orders may go negative, matching the paper's free-return assumption. Finally the upstream stages forecast shared customer demand instead of the orders they receive.
+
+**Stock target.** Demand is Poisson with mean 20 per period, the lead time is 2, and $h=1$, $b=9$. We pick $S$ by the fractile rule and by simulating every $S$ from 55 to 85. Then we add a fixed cost of 100 per order and search a grid of (s, S) pairs.
+
+**Two lanes.** A shipper picks the cheaper of two lanes from a feature $x$ between 0 and 1. True mean costs are $1+3x^{6}$ and $1.4+0.6x$, plus noise. We fit straight lines to 400 rows by least squares and by SPO+, using the subgradient from the paper, and test on 20,000 rows.
+
+```python
+# Supply-chain toy: bullwhip, base-stock and (s, S) policies, predict-then-optimize.
+# Everything is synthetic; numbers show mechanisms, not industry performance.
+import math
+import numpy as np
+
+rng = np.random.default_rng(2019)
+
+# 1. Bullwhip: AR(1) customer demand D_t = d + rho * D_(t-1) + u_t (Lee et al. 1997, section 3.1).
+T, d, rho, sigma = 100000, 70.0, 0.3, 4.0
+u = rng.normal(0.0, sigma, T)
+D = np.empty(T)
+D[0] = d / (1 - rho)
+for t in range(1, T):
+    D[t] = d + rho * D[t - 1] + u[t]
+D = D[1000:]  # drop warm-up
+
+
+def retailer_orders(D, v):
+    # optimal order-up-to rule under AR(1): z_t = c (D_(t-1) - D_(t-2)) + D_(t-1)
+    c = rho * (1 - rho ** (v + 1)) / (1 - rho)
+    return c * (D[1:-1] - D[:-2]) + D[1:-1]
+
+
+def theory_ratio(v):
+    return 1 + 2 * rho * (1 - rho ** (v + 1)) * (1 - rho ** (v + 2)) / (1 - rho)
+
+
+print("1) bullwhip ratio Var(retailer orders) / Var(customer demand), rho = %.1f" % rho)
+for v in (0, 1, 3):
+    z = retailer_orders(D, v)
+    print("   lead time v=%d: simulated %.3f, formula %.3f" % (v, z.var() / D[2:].var(), theory_ratio(v)))
+
+
+def upstream(x, signal, alpha=0.3, L=1):
+    # order-up-to with exponential smoothing: order = incoming + (L+1) * change in forecast of 'signal'
+    f = np.empty_like(signal)
+    f[0] = signal[0]
+    for t in range(1, len(signal)):
+        f[t] = f[t - 1] + alpha * (signal[t] - f[t - 1])
+    return x[1:] + (L + 1) * (f[1:] - f[:-1])
+
+
+z = retailer_orders(D, 1)
+cust = D[2:]
+wh = upstream(z, z)  # wholesaler forecasts the orders it receives
+fa = upstream(wh, wh)  # factory forecasts the wholesaler's orders
+wh_s = upstream(z, cust)  # with shared point-of-sale data, both forecast customer demand
+fa_s = upstream(wh_s, cust[1:])
+base = cust.var()
+print("   three stages, each forecasting its incoming orders (alpha=0.3, L=1):")
+print("     retailer %.2f  wholesaler %.2f  factory %.2f" % (z.var() / base, wh.var() / base, fa.var() / base))
+print("   same chain, upstream stages forecast shared customer demand instead:")
+print("     retailer %.2f  wholesaler %.2f  factory %.2f" % (z.var() / base, wh_s.var() / base, fa_s.var() / base))
+
+# 2. Base-stock level: critical fractile versus simulation (Poisson demand, backlog).
+lam, L, h, b = 20, 2, 1.0, 9.0
+mu = lam * (L + 1)  # demand over lead time plus one review period
+pmf = [math.exp(-mu)]
+for k in range(1, 200):
+    pmf.append(pmf[-1] * mu / k)
+pmf = np.array(pmf)
+cdf = np.cumsum(pmf)
+frac = b / (b + h)
+S_frac = int(np.argmax(cdf >= frac))
+ks = np.arange(len(pmf))
+
+
+def exact_cost(S):
+    return float(np.sum(pmf * (h * np.maximum(S - ks, 0) + b * np.maximum(ks - S, 0))))
+
+
+def simulate(s_lev, S_lev, K, periods=20000, seed=5):
+    # periodic review; order up to S when inventory position <= s; arrival after L periods
+    r = np.random.default_rng(seed)
+    dem = r.poisson(lam, periods)
+    n = len(S_lev)
+    net = np.array(S_lev, float)
+    pipe = np.zeros((L, n))
+    cost = np.zeros(n)
+    for t in range(periods):
+        net += pipe[0]
+        pipe = np.roll(pipe, -1, axis=0)
+        pipe[-1] = 0
+        pos = net + pipe.sum(axis=0)
+        q = np.where(pos <= s_lev, S_lev - pos, 0.0)
+        pipe[-1] = q
+        net -= dem[t]
+        if t >= 1000:
+            cost += h * np.maximum(net, 0) + b * np.maximum(-net, 0) + K * (q > 0)
+    return cost / (periods - 1000)
+
+
+grid = np.arange(55, 86)
+c_sim = simulate(grid - 1, grid, K=0.0)
+S_sim = int(grid[np.argmin(c_sim)])
+z90 = 1.2815515655446004
+print()
+print("2) base-stock level, Poisson(%d) per period, lead time %d, h=%.0f, b=%.0f" % (lam, L, h, b))
+print("   critical fractile b/(b+h) = %.2f -> S = %d (normal approx %.1f)" % (frac, S_frac, mu + z90 * math.sqrt(mu)))
+print("   best S by simulation over %d..%d: %d" % (grid[0], grid[-1], S_sim))
+for S in (S_frac - 5, S_frac, S_frac + 5):
+    print("   S=%d: exact expected cost %.2f, simulated %.2f" % (S, exact_cost(S), c_sim[grid == S][0]))
+
+K = 100.0
+ss = np.repeat(np.arange(40, 76), 21)
+SS = ss + np.tile(np.arange(1, 106, 5), 36)
+c_ss = simulate(ss, SS, K=K)
+i = int(np.argmin(c_ss))
+c_bs = simulate(grid - 1, grid, K=K)
+j = int(np.argmin(c_bs))
+print("   with a fixed cost K=%.0f per order:" % K)
+print("     best base-stock S=%d costs %.1f per period" % (grid[j], c_bs[j]))
+print("     best (s, S) = (%d, %d) costs %.1f per period" % (ss[i], SS[i], c_ss[i]))
+
+# 3. Predict-then-optimize: pick the cheaper of two shipping lanes from a feature x.
+def lanes(n):
+    x = rng.uniform(0, 1, n)
+    mean = np.stack([1.0 + 3.0 * x ** 6, 1.4 + 0.6 * x], axis=1)
+    return x, mean, mean + rng.normal(0, 0.15, (n, 2))
+
+
+def phi(x):
+    return np.stack([x, np.ones_like(x)], axis=1)
+
+
+def choose(C):
+    w = np.zeros_like(C)
+    w[np.arange(len(C)), np.argmin(C, axis=1)] = 1
+    return w
+
+
+x_tr, _, C_tr = lanes(400)
+x_te, M_te, C_te = lanes(20000)
+B_ls = np.linalg.lstsq(phi(x_tr), C_tr, rcond=None)[0]  # least squares: most accurate line
+B_spo = B_ls.copy()
+for _ in range(3000):  # subgradient descent on the SPO+ loss (Elmachtoub and Grigas)
+    g = 2 * (choose(C_tr) - choose(2 * phi(x_tr) @ B_spo - C_tr))
+    B_spo -= 0.05 * phi(x_tr).T @ g / len(x_tr)
+
+
+def report(name, C_hat):
+    mse = np.mean((C_hat - C_te) ** 2)
+    regret = np.sum(C_te * choose(C_hat)) - np.sum(C_te.min(axis=1))
+    print("   %-28s MSE %.3f  extra cost %.2f%% of optimal" % (name, mse, 100 * regret / np.sum(C_te.min(axis=1))))
+
+
+def boundary(B):
+    return (B[1, 1] - B[1, 0]) / (B[0, 0] - B[0, 1])
+
+
+print()
+print("3) predict-then-optimize, two lanes, linear models fitted on 400 rows")
+report("true mean curve (oracle)", M_te)
+report("least squares", phi(x_te) @ B_ls)
+report("SPO+", phi(x_te) @ B_spo)
+xs = np.linspace(0, 1, 100001)
+print("   switch point: true %.3f, least squares %.3f, SPO+ %.3f"
+      % (xs[np.argmin(np.abs(1 + 3 * xs ** 6 - 1.4 - 0.6 * xs))], boundary(B_ls), boundary(B_spo)))
+```
+
+The program prints:
+
+```text
+1) bullwhip ratio Var(retailer orders) / Var(customer demand), rho = 0.3
+   lead time v=0: simulated 1.545, formula 1.546
+   lead time v=1: simulated 1.758, formula 1.759
+   lead time v=3: simulated 1.847, formula 1.848
+   three stages, each forecasting its incoming orders (alpha=0.3, L=1):
+     retailer 1.76  wholesaler 4.58  factory 12.39
+   same chain, upstream stages forecast shared customer demand instead:
+     retailer 1.76  wholesaler 2.12  factory 3.23
+
+2) base-stock level, Poisson(20) per period, lead time 2, h=1, b=9
+   critical fractile b/(b+h) = 0.90 -> S = 70 (normal approx 69.9)
+   best S by simulation over 55..85: 70
+   S=65: exact expected cost 17.43, simulated 17.40
+   S=70: exact expected cost 13.94, simulated 14.10
+   S=75: exact expected cost 15.97, simulated 16.08
+   with a fixed cost K=100 per order:
+     best base-stock S=70 costs 114.1 per period
+     best (s, S) = (53, 114) costs 63.7 per period
+
+3) predict-then-optimize, two lanes, linear models fitted on 400 rows
+   true mean curve (oracle)     MSE 0.023  extra cost 0.34% of optimal
+   least squares                MSE 0.122  extra cost 3.52% of optimal
+   SPO+                         MSE 0.891  extra cost 0.34% of optimal
+   switch point: true 0.817, least squares 0.680, SPO+ 0.803
+```
+
+**The formula matches the simulation.** For lead time 1 the simulated ratio is 1.758 against 1.759 from the formula. It rises from 1.545 at lead time 0 to 1.847 at lead time 3, as Theorem 1 says.
+
+**Forecasting from orders compounds the swing.** When each upstream stage forecasts the orders it receives, variance grows to 4.58 times customer demand at the wholesaler and 12.39 times at the factory. When they forecast shared customer demand instead, the factory sees 3.23 times. The retailer's own 1.76 does not change, because sharing data does not change its rule.
+
+**The fractile and the simulation agree.** The fractile rule gives $S=70$, and the simulation's best is also 70. The cost curve is flat near the top: 13.94 per period at 70 against 17.43 at 65 and 15.97 at 75. Running short costs more than holding extra, so undershooting hurts more.
+
+**A fixed order cost changes the policy's shape.** With 100 per order, the best base-stock policy costs 114.1 per period, because it orders every period. The best (s, S) policy on the grid, $(53, 114)$, places fewer, larger orders and costs 63.7.
+
+**The more accurate forecast makes worse decisions.** Least squares has lower squared error, 0.122 against 0.891. But its lines cross at $x=0.680$ instead of the true switch point 0.817, so it picks the wrong lane often enough to pay 3.52% above the best possible cost. SPO+ crosses at 0.803 and pays 0.34%, the same as using the true mean curve. This is the paper's two-route lesson in miniature.
+
+<h2 id="limitations">Where these methods fall short</h2>
+
+This section lists the limits of the models, the evidence and the toy.
+
+**The bullwhip formula belongs to one model.** Theorem 1 assumes autocorrelated normal demand, backorders, optimal ordering and free returns. [§3.1][lee] Real chains add capacity limits, batching and promotions, which Lee and colleagues treat separately. [§§3.2–3.4][lee]
+
+**Sharing data is necessary but not sufficient.** Different forecasting methods still disagree, and someone must decide who gains from sharing. Lee and colleagues leave that split of gains and costs open. [§4.1, §4.5][lee]
+
+**Simple policies are optimal only in simple worlds.** Base-stock is optimal with backorders and fixed lead times, but generally performs poorly with lost sales unless shortages are very costly. [§2.1][gijs] Optimal multi-echelon policies are known only under strong assumptions. [§2.3][gijs]
+
+**Decision-focused training needs a decision model.** SPO+ needs the optimization problem's structure, and it applies to linear objectives. [§2, §7][spo] With little data and noise it may overfit, and least squares was sometimes slightly better. [§6.1][spo] Handling unknowns in the constraints and nonlinear objectives was left for future work. [§7][spo]
+
+**Deep reinforcement learning is costly to set up.** Gijsbrechts and colleagues report that initial tuning was computationally and time demanding. Their policies are black boxes, and A3C did not beat all heuristics. [§8][gijs] They recommend testing non-stationary, multi-product settings with demand learned from data before using it in practice. [§8][gijs]
+
+**Learned routing is still behind the best solvers.** The attention model's gaps of 3.72% to 7.34% on 100-customer instances are measured against LKH3 on random uniform instances. [Table 1][kool] Real routing adds time windows, traffic and drivers' rules.
+
+**The toy is tiny.** One item, stationary demand, invented costs and a hand-picked lane cost curve. The upstream forecasting rule is our own. The numbers show the shape of each effect, not its size in any real chain.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the bullwhip mechanism, two hand calculations, a counterexample on policy shape, an evidence judgment and a method choice.
+
+1. Why does a retailer who forecasts from recent demand send orders that vary more than demand? What does sharing point-of-sale data change upstream?
+   <strong>Answer:</strong> A busy period raises her forecast, so she orders the busy period's sales plus an increase in her target level (Lee and colleagues, Eq. 3.3). Upstream stages that forecast from those orders repeat the step. In the toy, the factory's variance falls from 12.39 to 3.23 times customer variance when upstream stages forecast customer demand instead of orders. The retailer's own 1.76 is unchanged.
+2. (a) Use the ratio formula with $\rho=0.5$ and $v=0$. (b) A base-stock item has $h=1$ and $b=4$, and demand over the lead time plus one period is normal with mean 100 and standard deviation 10. What is $S$?
+   <strong>Answer:</strong> (a) $1+2(0.5)(1-0.5)(1-0.25)/(1-0.5)=1+0.75=1.75$. (b) The fractile is $4/5=0.8$, and the 0.8 quantile of a standard normal is about 0.842. So $S\approx100+0.842\times10\approx108.4$.
+3. When is a base-stock policy the wrong shape?
+   <strong>Answer:</strong> When each order carries a fixed cost. In the toy, the best base-stock policy costs 114.1 per period against 63.7 for the (s, S) policy (53, 114), because base-stock orders every period. It is also a poor choice with lost sales unless shortages are very costly, as Gijsbrechts and colleagues summarise.
+4. Two lanes have true costs 1.2 and 1.5. Forecast A says 1.6 and 1.4; forecast B says 2.0 and 2.4. Which is more accurate, and which leads to the better decision?
+   <strong>Answer:</strong> Squared errors: A gives $0.16+0.01=0.17$, B gives $0.64+0.81=1.45$, so A is more accurate. But A picks lane 2 and loses $1.5-1.2=0.3$, while B picks lane 1 and loses nothing. Accuracy and decision quality can disagree, as in the toy's 3.52% against 0.34%.
+5. A company with a branching two-level network already uses tuned base-stock levels. Should it switch to deep reinforcement learning?
+   <strong>Answer:</strong> Not by default. Gijsbrechts and colleagues found that A3C matched but did not always beat strong heuristics, needed heavy initial tuning and produced black-box policies. It looked most promising where good heuristics are missing. Build a simulator, benchmark against the tuned base-stock policy, and test changing demand and many products before deciding.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces where these ideas come from and where to go next.
+
+Several basic results of inventory theory date from around 1960. Arrow and Karlin's work on base-stock optimality dates from 1958, as Gijsbrechts and colleagues recount. [§2.1][gijs] Xiang and colleagues call Scarf's 1960 proof of (s, S) optimality a landmark. [§1][xiang] Gijsbrechts and colleagues describe Clark and Scarf's 1960 paper as seminal for multi-echelon models. [§2.3][gijs]
+
+The bullwhip effect was observed by Forrester in 1961 and in Sterman's beer game experiments, and explained by Lee, Padmanabhan and Whang in 1997 as the result of rational decisions. [§2][lee] Their remedies centre on sharing sales and inventory information. [§4][lee]
+
+Learning entered later. Van Roy and colleagues applied neuro-dynamic programming to a warehouse-and-retailers problem in 1997, with hand-made features, and Gijsbrechts and colleagues revisited it with deep RL. [§2.4, §7][gijs] Kool and colleagues' 2019 attention model is one of several learned routing heuristics. [§2][kool] Earlier, Kao and colleagues (2009) trained models for an unconstrained quadratic decision problem, and Donti and colleagues (2017) also focused on quadratic problems. Elmachtoub and Grigas, first posted in 2017 and published in 2022, handle linear objectives with constraints. [§1.2][spo]
+
+Next steps: [demand forecasting](/en/wiki/demand-forecasting/) and [quantile regression](/en/wiki/quantile-regression/) supply the forecast distribution, and [cost-sensitive learning](/en/wiki/cost-sensitive-learning/) and [Bayesian decision theory](/en/wiki/bayesian-decision-theory/) explain why the cost of each error shapes the decision. [Planning under uncertainty](/en/wiki/planning-uncertainty/) and [policy gradients](/en/wiki/policy-gradients/) cover the sequential side.
+
+[lee]: https://doi.org/10.1287/mnsc.43.4.546
+[xiang]: https://arxiv.org/pdf/1702.08820v1
+[gijs]: https://lirias.kuleuven.be/retrieve/638853
+[spo]: https://arxiv.org/pdf/1710.08005v5
+[kool]: https://arxiv.org/pdf/1803.08475v3

@@ -1,0 +1,399 @@
+---
+{"topic": "ai-search-products", "locale": "en", "title": "AI search products: retrieval, generated answers and how to measure them", "description": "An AI search product finds documents with fast retrieval, reorders them with a stronger model and may write an answer with citations. Learn how the stages fit together, how to measure quality offline with relevance judgments and nDCG, why generated answers need citation recall and precision checks, how A/B tests and interleaving compare online, and where latency, cost and clicks mislead.", "kind": "engineering", "level": "intermediate", "sources": ["monobert-first-2019", "rag-first-2020", "jarvelin-kekalainen-rn2002-2", "liu-verifiability-2023-scoped-019", "chapelle-interleaving-2012-scoped-019", "kohavi-controlled-experiments-2009-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). One writer subagent did the research (facts.md) and the prose; there is no Gemini pass in batch 019. I ran example.py with the pinned interpreter (numpy 1.26.4, OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1 in the environment), confirmed byte-identical stdout, confirmed both code blocks equal example.py and both printed outputs equal example.stdout.txt, and reviewed the code: BM25 (Lucene-style idf, k1 = 1.2, b = 0.75), the idf-weighted embedding retriever, reciprocal rank fusion with k = 60, nDCG@10 with the ideal taken over all documents (as in Jarvelin and Kekalainen's recall-base ideal), the simulated reranker (true grade plus noise, disclosed), citation recall and precision including Liu et al.'s partial-support rule, the single-click cascade model, Team-Draft Interleaving (random pick order per round), Kohavi's 16 sigma^2/Delta^2 per arm and the paired constant 8 (one-sample test, (1.96 + 0.84)^2 is about 7.85, half of the two-sample 16), and the printed power simulation. I re-derived all display equations and exercise answers. Sources fetched and read myself as PDF text: Nogueira and Cho arXiv v1 (§§1-3, Table 1), Lewis et al. arXiv v1 (abstract, §1, §2, §3 opening, BART-large 400M, 21,015,324 chunks, k in 5 and 10), Jarvelin and Kekalainen research note (§2.2 Eq. 2, recall-base ideal, §2.3 normalisation), Liu, Zhang and Liang arXiv v2 (§1, §§2.1-2.5 with footnote 4 and Fig. 2, §3 scraping window and annotators, §§4.1-4.4, Limitations), Chapelle et al. author PDF (abstract, §1, Eq. 4, §3.2, §4.5, §5.4, §6.3, §8.2, §11.1, §12), Kohavi et al. author PDF (§2.4, §3.2 with Eqs. 2-3 and §3.2.2, §6.1.2). Then I ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases, checked that every wiki link points to a published article and the unpublished sibling stays inline code, that aliases are unique against all pending-019 folders and src/data/aliases.json, that the four reused source rows are byte-identical to src/data/sources.ts, and compared en and zh section by section including numbers. Not checked: Liu et al.'s appendices, Chapelle et al. §§9-10 and table values, and the journal versions of the read PDFs.", "reviewRecord": "ai-search-products"}
+---
+<h2 id="intuition">Find, sort, then maybe write</h2>
+
+An AI search product takes a question, finds documents that may answer it, puts the best ones first, and may write a short answer that cites them. It works in stages because the most accurate models are too slow to read everything. For example, a help-centre search might pull 1000 candidate articles with a fast word match. A stronger model then reorders the top 50, and a language model summarises the top three with links.
+
+Each stage needs its own check. A ranking can be scored against human relevance labels. A generated answer must be checked against the passages it cites. And the whole product must be tested on real users, where speed and cost matter too. [§2][monobert] [§2][liu] [§1][chapelle]
+
+Think of a library desk. A clerk first pulls every book whose title matches your words. A subject expert then sorts that pile. Finally, someone writes you a note with page references. If the clerk missed the right book, the expert cannot sort it in. If the note cites the wrong page, you cannot check it.
+
+This article walks through the stages, then the three kinds of measurement: offline labels, citation checks and online tests. It ends with budgets and failure modes. The building blocks have their own articles, starting with [information retrieval](/en/wiki/information-retrieval/) and [retrieval-augmented generation](/en/wiki/rag/).
+
+<h2 id="theory">Stages, labels, citations and experiments</h2>
+
+This section describes the pipeline, then how each part is measured offline and online, and what speed costs.
+
+### The staged pipeline
+
+A common design is a funnel. Nogueira and Cho describe a three-stage question-answering pipeline. First, a standard method such as BM25 retrieves a large set of possibly relevant documents, for example a thousand. Second, a more expensive model re-ranks them. Third, the top ten or fifty become the source for an answer-generation module. [§2][monobert]
+
+A system may also rewrite the query before retrieval, for example by fixing typos or adding related words. The published article on [query expansion](/en/wiki/query-expansion/) covers one such step.
+
+**First-stage retrieval** must be fast over the whole collection. [BM25](/en/wiki/bm25/) scores documents by matching words. It misses documents that use a synonym. [Dense retrieval](/en/wiki/dense-retrieval/) encodes queries and documents as vectors, called embeddings, so similar meanings land close together even with different words. [Hybrid search](/en/wiki/hybrid-search/) merges both lists.
+
+**Reranking** reads each query and document together, which is slower but more accurate. Nogueira and Cho fed the query and passage jointly into BERT, truncated to 512 tokens, and scored each pair's chance of being relevant. On the MS MARCO passage development set, their larger BERT reranker reached an MRR@10 of 35.8, against 16.7 for BM25 alone. [§2, Table 1][monobert] These are 2019 results on one benchmark, not current rankings. See [cross-encoder reranking](/en/wiki/cross-encoder-reranking/) and [learning to rank](/en/wiki/learning-to-rank/) for how such models are trained.
+
+**Generated answers** add a language model on top. Retrieval-augmented generation, introduced by Lewis and colleagues in 2020, retrieves the top passages for a query and passes them to a text generator. [§2][rag] In their system, a bi-encoder retriever searched a vector index of Wikipedia, split into 21,015,324 chunks of 100 words. During training it passed the top 5 or 10 passages to a 400-million-parameter generator. [§2.2–2.3, §3][rag]
+
+Why retrieve at all, if a language model already stores knowledge? Lewis and colleagues note that models with only built-in memory cannot easily update it and give little insight into their answers. They may also "hallucinate", meaning they state things that are not true. A retrieval index can be inspected and replaced, which updates what the system knows. [§1][rag] The published article on [LLM hallucinations](/en/wiki/llm-hallucinations/) covers the problem in depth.
+
+### Measuring rankings offline
+
+Offline evaluation uses a fixed set of queries whose results people have labelled. A relevance judgment is a label saying how useful a document is for a query, often on a graded scale such as 0 to 3. The article on [relevance judgments](/en/wiki/search-relevance-judgments/) discusses who makes these labels and how.
+
+With graded labels, the standard summary is normalised discounted cumulative gain, nDCG. Järvelin and Kekäläinen proposed adding up the grades of the documents in rank order, discounting lower ranks by the logarithm of the rank. The total is then divided by the score of the ideal ordering. [§2.2–2.3][jk] Their ideal ordering is built from all known relevant documents for the query, not only from those the system returned. [§2.2][jk]
+
+$$\mathrm{DCG@}k=\sum_{i=1}^{k}\frac{g_i}{\log_2(i+1)},\qquad \mathrm{nDCG@}k=\frac{\mathrm{DCG@}k}{\mathrm{IDCG@}k}$$
+
+In words: $g_i$ is the grade of the document at rank $i$, and each grade counts less the lower it sits. DCG@$k$ sums the top $k$, and IDCG@$k$ is the same sum for the best possible ordering. So nDCG@$k$ runs from 0 to 1, where 1 means a perfect top $k$. This $\log_2(i+1)$ form is a common variant; the original divides by $\log_b i$ from rank 2 on. [Eq. 2][jk] The [ranking metrics](/en/wiki/ranking-metrics/) and [retrieval metrics](/en/wiki/retrieval-metrics/) articles compare nDCG with other measures.
+
+### Checking generated answers
+
+A fluent answer can still be unsupported. Liu, Zhang and Liang call a search engine that writes answers with in-line citations a generative search engine. They argue that such a system must be verifiable: every statement should be fully supported by its citations, and every citation should support its statement. [§1][liu]
+
+They turn this into two measures. Citation recall is the share of statements fully supported by their citations. Citation precision is the share of citations that support their statement. [§2.3–2.4][liu]
+
+$$\mathrm{CR}=\frac{n_{\mathrm{sup}}}{n_{\mathrm{stmt}}},\qquad \mathrm{CP}=\frac{T_{fs}+T_{ps}}{N}$$
+
+In words: citation recall CR divides the number of fully supported statements $n_{\mathrm{sup}}$ by all statements that need checking, $n_{\mathrm{stmt}}$. Citation precision CP divides the useful citations by all $N$ citations. $T_{fs}$ counts citations that fully support their statement. $T_{ps}$ counts partial ones, but only when the citations together fully support a statement that no single citation supports alone. [§2.4, footnote 4][liu] Their harmonic mean is citation F1. [§2.5][liu]
+
+Liu and colleagues treat nearly every statement about the world as worth checking, even obvious ones. A judge asks whether a generic reader would agree that "according to the cited pages", the statement holds. [§2.3][liu] They use sentences as statements, though one sentence may hold several claims. [Limitations][liu]
+
+Their audit, with answers collected between late February and late March 2023, is a useful warning. They tested four commercial generative search engines (Bing Chat, NeevaAI, perplexity.ai and YouChat) on 1450 queries each, with 34 paid annotators. [§3][liu] Answers were rated fluent (4.48 out of 5) and useful (4.50). Yet on average only 51.5% of sentences were fully supported by their citations, and only 74.5% of citations supported their sentence. [§4.1–4.2][liu] Results varied widely by system. [§4.2][liu] These figures describe those systems at that time, not today.
+
+Two findings matter for builders. First, citation recall was low when retrieved pages did not directly answer the query, for example 44.3% on open essay questions. The authors hypothesise that recall is driven by retrieval relevance. [§4.2][liu] Second, across systems, citation precision fell as perceived usefulness rose, with a correlation of −0.96. The systems with high precision often copied text from cited pages, even when that text did not answer the question. [§4.3–4.4][liu] The published article on [RAG evaluation](/en/wiki/rag-evaluation/) covers related scores for faithfulness and coverage.
+
+### Measuring online: A/B tests and interleaving
+
+Labels are slow and costly, and they may not match what users want. Online evaluation watches real behaviour such as clicks. [§1][chapelle]
+
+An A/B test splits users at random into groups that see different versions, then compares a metric such as clicks on the first result. The published article on [randomized experiments](/en/wiki/randomized-experiments/) explains why random assignment makes the comparison fair. Kohavi and colleagues give a rule of thumb for how many users each group needs, for 95% confidence and 80% power. [§3.2][kohavi]
+
+$$n_{\mathrm{AB}}=\frac{16\,\sigma^{2}}{\Delta^{2}},\qquad n_{\mathrm{IL}}\approx\frac{8\,\sigma_s^{2}}{\mu_s^{2}}$$
+
+In words: users per group $n_{\mathrm{AB}}$ grow with the metric's variance $\sigma^{2}$ and shrink with the square of the difference $\Delta$ you want to detect. Halving $\Delta$ needs four times the users. [§3.2.2][kohavi] The second formula is our paired version for interleaving, explained below. Here $\mu_s$ and $\sigma_s^{2}$ are the mean and variance of each query's outcome. See [statistical power](/en/wiki/statistical-power/) for the background.
+
+Interleaving compares two rankings inside a single result list. Chapelle, Joachims, Radlinski and Yue studied it at scale. [Abstract][chapelle] In Team-Draft Interleaving, the two rankings act like team captains picking players. In each round, a coin decides who picks first, and each adds its best document not yet shown. A click counts for the team that contributed the clicked document. The ranking whose documents get more clicks wins that query. [§3.2][chapelle] They summarise many queries with one number. [Eq. 4][chapelle]
+
+$$\Delta_{AB}=\frac{\mathrm{wins}(A)+\tfrac12\,\mathrm{ties}(A,B)}{\mathrm{wins}(A)+\mathrm{wins}(B)+\mathrm{ties}(A,B)}-0.5$$
+
+In words: among queries with at least one click, take the share that ranking A won, counting ties as half a win, and subtract one half. A positive $\Delta_{AB}$ means users preferred A.
+
+Each query yields a direct comparison by the same user, so interleaving is a paired test. That is why we halve the constant in the formula above: there is one sample of outcomes, not two groups. This is our approximation, not Chapelle and colleagues' formula.
+
+Their evidence comes from Yahoo!, Bing and the arXiv.org search engine. Interleaving agreed with expert judgments whenever both gave a significant result. [§5.4][chapelle] Many absolute click metrics did not agree, and clicks on the first result agreed best. [§6.3][chapelle] Interleaving needed roughly 10 to 100 times less data than absolute metrics, still thousands to tens of thousands of queries for small differences. [§12][chapelle] About ten interleaved queries with clicks were worth one query judged by experts. [§8.2][chapelle]
+
+### Latency and cost budgets
+
+Every stage adds delay and cost. A reranker's cost grows with the number of candidates it reads, and a generator's cost with the length of what it reads and writes. The published articles on [inference latency](/en/wiki/inference-latency/) and [AI cost models](/en/wiki/ai-cost-models/) cover how to estimate both.
+
+Users notice. Kohavi and colleagues relay reports that 100 extra milliseconds cost Amazon 1% of sales and that 500 extra milliseconds at Google cut revenue by 20%. They also report experiments that slowed a Microsoft Live Search results page. One extra second cut queries per user by 1% and ad clicks by 1.5%; two seconds cut them by 2.5% and 4.4%. [§6.1.2][kohavi] Their advice: if a new feature loses, check that it is not losing because it is slower. [§6.1.2][kohavi]
+
+Ranking changes can pay off in the same way. Kohavi and colleagues describe a controlled experiment at Amazon that surfaced items people bought after a given search; a later talk disclosed a 3% revenue increase. [§2.4][kohavi]
+
+<h2 id="implementation">A toy search engine from words to clicks</h2>
+
+This section builds a tiny search system. The corpus, labels, reranker, answer writer and users are all synthetic and scripted. No language model or network is used.
+
+**Corpus.** There are 300 topics with 3 concepts each. Every concept can be written with either of two synonyms, and each document prefers one of them. The 3000 documents have 40 words each, mostly filler. The 60 queries use two concept words, with a random synonym. A document's grade is 1 if it shares the query's topic, plus 1 for each query concept it covers, so grades run from 0 to 3.
+
+**Retrievers.** BM25 matches words. The embedding retriever gives synonyms nearly the same vector, so it can match across synonyms but is fuzzier. Hybrid search merges both lists by reciprocal rank fusion. The reranker sees the true grade plus random noise: it plays the role of a strong but imperfect cross-encoder, not any real model.
+
+**Answers and users.** A scripted writer makes one statement per query concept from the top three passages. When a top passage holds the fact, it cites that passage 85% of the time and otherwise another top passage. It sometimes adds an extra related claim and writes one statement combining two facts. We score it with Liu and colleagues' rules. Simulated users scan results from the top and click at most once, more often on better documents. We compare an A/B test on first-result clicks with Team-Draft Interleaving.
+
+```python
+# AI search toy: retrieval stages, nDCG@10, citation checks and interleaving.
+# Corpus, relevance labels, reranker and "generator" are all synthetic and scripted;
+# no language model or network is used.
+import math
+import numpy as np
+
+rng = np.random.default_rng(1906)
+
+# A corpus where each concept has two surface words (synonyms), so word matching can miss.
+N_TOPIC, C_PER, N_FILL, N_DOC, LEN = 300, 3, 300, 3000, 40
+N_CON = N_TOPIC * C_PER
+VOCAB = 2 * N_CON + N_FILL  # word w < 2*N_CON belongs to concept w // 2
+doc_topic = rng.integers(0, N_TOPIC, N_DOC)
+doc_style = rng.integers(0, 2, N_DOC)  # which synonym a document tends to use
+docs, doc_concepts = [], []
+for i in range(N_DOC):
+    t = doc_topic[i]
+    covered = [c for c in range(t * C_PER, t * C_PER + C_PER) if rng.random() < 0.6]
+    words = list(rng.integers(2 * N_CON, VOCAB, LEN))
+    for c in covered:
+        for _ in range(rng.integers(1, 4)):
+            form = doc_style[i] if rng.random() < 0.85 else 1 - doc_style[i]
+            words[rng.integers(0, LEN)] = 2 * c + form
+    for _ in range(3):  # stray mentions of other topics
+        words[rng.integers(0, LEN)] = rng.integers(0, 2 * N_CON)
+    docs.append(np.array(words))
+    doc_concepts.append(set(covered))
+tf = np.zeros((N_DOC, VOCAB))
+for i, w in enumerate(docs):
+    np.add.at(tf[i], w, 1)
+
+N_Q = 60
+q_topic = rng.integers(0, N_TOPIC, N_Q)
+queries, q_concepts = [], []
+for t in q_topic:
+    cs = rng.choice(np.arange(t * C_PER, t * C_PER + C_PER), 2, replace=False)
+    queries.append(np.array([2 * c + rng.integers(0, 2) for c in cs]))
+    q_concepts.append(set(int(c) for c in cs))
+# graded relevance 0..3 by construction: same topic plus concepts covered
+grade = np.zeros((N_Q, N_DOC), int)
+for q in range(N_Q):
+    for i in range(N_DOC):
+        if doc_topic[i] == q_topic[q]:
+            grade[q, i] = 1 + len(q_concepts[q] & doc_concepts[i])
+
+
+def bm25(qw, k1=1.2, b=0.75):
+    dl = tf.sum(1)
+    df = (tf > 0).sum(0)
+    idf = np.log(1 + (N_DOC - df + 0.5) / (df + 0.5))
+    s = np.zeros(N_DOC)
+    for w in qw:
+        s += idf[w] * tf[:, w] * (k1 + 1) / (tf[:, w] + k1 * (1 - b + b * dl / dl.mean()))
+    return s
+
+
+# "Embedding-like" retrieval: synonyms share a concept vector, so they land close together.
+DIM = 32
+con_vec = rng.normal(0, 1, (N_CON, DIM))
+word_vec = np.vstack([con_vec[np.arange(2 * N_CON) // 2] + 0.3 * rng.normal(0, 1, (2 * N_CON, DIM)),
+                      rng.normal(0, 1, (N_FILL, DIM))])
+df_all = (tf > 0).sum(0)
+idf_w = np.log(N_DOC / (1 + df_all))
+doc_emb = (tf * idf_w) @ word_vec  # idf-weighted mean of word vectors
+doc_emb /= np.linalg.norm(doc_emb, axis=1, keepdims=True)
+
+
+def dense(qw):
+    v = (word_vec[qw] * idf_w[qw, None]).sum(0)
+    return doc_emb @ (v / np.linalg.norm(v))
+
+
+def rrf(*score_lists, k=60):
+    out = np.zeros(N_DOC)
+    for s in score_lists:
+        out[np.argsort(-s)] += 1.0 / (k + np.arange(1, N_DOC + 1))
+    return out
+
+
+def ndcg10(q, ranking):
+    disc = 1 / np.log2(np.arange(2, 12))
+    ideal = np.sort(grade[q])[::-1][:10]
+    return float(np.sum(grade[q, ranking[:10]] * disc) / np.sum(ideal * disc))
+
+
+rer_noise = rng.normal(0, 0.6, (N_Q, N_DOC))  # simulated cross-encoder: reads the pair, noisy
+runs = {"BM25": [], "embedding": [], "hybrid (RRF)": [], "hybrid + rerank top 50": []}
+depth = {10: [], 20: [], 50: [], 100: []}
+for q in range(N_Q):
+    sb, sd = bm25(queries[q]), dense(queries[q])
+    hy = np.argsort(-rrf(sb, sd))
+    runs["BM25"].append(np.argsort(-sb))
+    runs["embedding"].append(np.argsort(-sd))
+    runs["hybrid (RRF)"].append(hy)
+    for k in depth:
+        cand = hy[:k]
+        depth[k].append(np.concatenate([cand[np.argsort(-(grade[q, cand] + rer_noise[q, cand]))], hy[k:]]))
+    runs["hybrid + rerank top 50"].append(depth[50][-1])
+
+print("1) mean nDCG@10 over %d queries (graded 0-3, %d documents)" % (N_Q, N_DOC))
+for name, rk in runs.items():
+    print("   %-24s %.3f" % (name, np.mean([ndcg10(q, r) for q, r in enumerate(rk)])))
+print("   rerank depth vs quality and assumed reranker time (1.5 ms per candidate):")
+for k, rk in depth.items():
+    rec = np.mean([np.sum(grade[q, runs["hybrid (RRF)"][q][:k]] >= 2) / max(1, np.sum(grade[q] >= 2))
+                   for q in range(N_Q)])
+    print("     k=%3d  nDCG@10 %.3f  share of grade>=2 docs in candidates %.3f  ~%3.0f ms"
+          % (k, np.mean([ndcg10(q, r) for q, r in enumerate(rk)]), rec, 1.5 * k))
+
+
+# 2) A scripted "generator" writes one statement per query concept, sometimes an extra related
+# claim, and one two-fact statement,
+# citing the top 3 passages; we score citations as in Liu et al. (2023).
+def answer_and_score(q, ranking, r):
+    top = list(ranking[:3])
+    facts = sorted(q_concepts[q])
+    stmts = []  # each statement: (facts it asserts, cited passages)
+    for f in facts:
+        holders = [p for p in top if f in doc_concepts[p]]
+        if holders:
+            cite = holders[0] if r.random() < 0.85 else [p for p in top if p != holders[0]][0]
+            stmts.append(({f}, [cite]))
+        else:  # nothing retrieved supports it, but the generator writes it anyway
+            stmts.append(({f}, [top[0]]))
+    extra = (set(range(q_topic[q] * C_PER, q_topic[q] * C_PER + C_PER)) - q_concepts[q]).pop()
+    if r.random() < 0.3:  # an extra related claim the query did not ask about
+        stmts.append(({extra}, [top[0]]))
+    a = [p for p in top if facts[0] in doc_concepts[p]]
+    b_ = [p for p in top if facts[1] in doc_concepts[p]]
+    pair = [a[0] if a else top[1], b_[0] if b_ else top[2]]
+    stmts.append((set(facts), list(dict.fromkeys(pair))))  # drop a duplicate citation
+    supported, good_cites, n_cites = 0, 0, 0
+    for need, cites in stmts:
+        union = set().union(*[doc_concepts[p] & need for p in cites])
+        full = [need <= doc_concepts[p] for p in cites]
+        part = [bool(need & doc_concepts[p]) and not need <= doc_concepts[p] for p in cites]
+        ok = need <= union
+        supported += ok
+        n_cites += len(cites)
+        good_cites += sum(full) + (sum(part) if ok and not any(full) else 0)
+    return supported, len(stmts), good_cites, n_cites
+
+
+print()
+print("2) citation recall and precision of a scripted answer built from the top 3 passages")
+for name in ("BM25", "hybrid + rerank top 50"):
+    r = np.random.default_rng(7)
+    tot = np.array([answer_and_score(q, runs[name][q], r) for q in range(N_Q)]).sum(0)
+    rec, prec = tot[0] / tot[1], tot[2] / tot[3]
+    print("   %-24s citation recall %.3f  precision %.3f  F1 %.3f" % (name, rec, prec, 2 * rec * prec / (rec + prec)))
+
+
+# 3) Online comparison of A = reranked vs B = BM25 with a cascade click model.
+def attract(g):
+    return np.array([0.05, 0.2, 0.45, 0.7])[g]
+
+
+def click_probs(gr):
+    a = attract(gr)
+    return a * np.concatenate([[1.0], np.cumprod(1 - a)[:-1]])
+
+
+def team_draft(A, B, r, n=10):
+    out, team, used = [], [], set()
+    ia = ib = 0
+    while len(out) < n:
+        order = ("A", "B") if r.random() < 0.5 else ("B", "A")
+        for who in order:
+            src = A if who == "A" else B
+            idx = ia if who == "A" else ib
+            while src[idx] in used:
+                idx += 1
+            out.append(src[idx])
+            team.append(who)
+            used.add(src[idx])
+            if who == "A":
+                ia = idx + 1
+            else:
+                ib = idx + 1
+            if len(out) == n:
+                break
+    return out, team
+
+
+r = np.random.default_rng(11)
+pA1 = np.mean([click_probs(grade[q, runs["hybrid + rerank top 50"][q][:10]])[0] for q in range(N_Q)])
+pB1 = np.mean([click_probs(grade[q, runs["BM25"][q][:10]])[0] for q in range(N_Q)])
+win = np.zeros(3)  # A wins, B wins, no click
+for q in range(N_Q):
+    for _ in range(200):
+        lst, team = team_draft(runs["hybrid + rerank top 50"][q], runs["BM25"][q], r)
+        p = click_probs(grade[q, lst])
+        pa = sum(pi for pi, t in zip(p, team) if t == "A")
+        pb = sum(pi for pi, t in zip(p, team) if t == "B")
+        win += [pa, pb, 1 - pa - pb]
+win /= win.sum()
+delta = pA1 - pB1
+n_ab = 16 * pA1 * (1 - pA1) / delta ** 2  # per arm, Kohavi et al. (2009) rule of thumb
+mu = win[0] - win[1]
+var = win[0] + win[1] - mu ** 2
+n_il = 8 * var / mu ** 2  # paired one-sample analogue of the same rule
+print()
+print("3) A/B test on Clicks@1 vs team-draft interleaving (single-click cascade users)")
+print("   Clicks@1: A %.3f, B %.3f -> about %.0f users per arm, %.0f in total" % (pA1, pB1, n_ab, 2 * n_ab))
+print("   interleaving: A wins %.3f, B wins %.3f, no click %.3f -> about %.0f queries" % (win[0], win[1], win[2], n_il))
+print("   ratio A/B total / interleaving: %.1f" % (2 * n_ab / n_il))
+# check both sizes give roughly 80% power by simulation
+reps = 2000
+x_a = r.binomial(int(n_ab), pA1, reps)
+x_b = r.binomial(int(n_ab), pB1, reps)
+pool = (x_a + x_b) / (2 * int(n_ab))
+z_ab = (x_a - x_b) / int(n_ab) / np.sqrt(pool * (1 - pool) * 2 / int(n_ab))
+m = r.multinomial(int(n_il), win, reps)
+s_mean = (m[:, 0] - m[:, 1]) / int(n_il)
+s_var = (m[:, 0] + m[:, 1]) / int(n_il) - s_mean ** 2
+z_il = s_mean / np.sqrt(s_var / int(n_il))
+print("   simulated power at those sizes: A/B %.2f, interleaving %.2f" % (np.mean(np.abs(z_ab) > 1.96), np.mean(np.abs(z_il) > 1.96)))
+```
+
+The program prints:
+
+```text
+1) mean nDCG@10 over 60 queries (graded 0-3, 3000 documents)
+   BM25                     0.680
+   embedding                0.541
+   hybrid (RRF)             0.704
+   hybrid + rerank top 50   0.865
+   rerank depth vs quality and assumed reranker time (1.5 ms per candidate):
+     k= 10  nDCG@10 0.740  share of grade>=2 docs in candidates 0.585  ~ 15 ms
+     k= 20  nDCG@10 0.814  share of grade>=2 docs in candidates 0.689  ~ 30 ms
+     k= 50  nDCG@10 0.865  share of grade>=2 docs in candidates 0.790  ~ 75 ms
+     k=100  nDCG@10 0.877  share of grade>=2 docs in candidates 0.823  ~150 ms
+
+2) citation recall and precision of a scripted answer built from the top 3 passages
+   BM25                     citation recall 0.903  precision 0.877  F1 0.890
+   hybrid + rerank top 50   citation recall 0.923  precision 0.910  F1 0.916
+
+3) A/B test on Clicks@1 vs team-draft interleaving (single-click cascade users)
+   Clicks@1: A 0.683, B 0.653 -> about 3847 users per arm, 7694 in total
+   interleaving: A wins 0.527, B wins 0.463, no click 0.009 -> about 1927 queries
+   ratio A/B total / interleaving: 4.0
+   simulated power at those sizes: A/B 0.81, interleaving 0.82
+```
+
+**Each stage adds something.** BM25 reaches an nDCG@10 of 0.680. The embedding retriever alone scores 0.541, but merging both lifts the hybrid to 0.704, because each finds documents the other misses. Reranking the hybrid's top 50 brings 0.865.
+
+**Rerank depth is a budget decision.** With 10 candidates, only 0.585 of the good documents (grade 2 or 3) are even in the pool, and nDCG@10 is 0.740. Going from 50 to 100 candidates doubles the assumed reranker time from about 75 to 150 ms but adds only 0.012 nDCG. The 1.5 ms per candidate is an invented figure.
+
+**Better retrieval helps citations here, by design.** Built on BM25's top three, the scripted answer has citation recall 0.903 and precision 0.877. Built on the reranked top three, it reaches 0.923 and 0.910. Our writer was built to make unsupported claims when no passage holds a fact, so this illustrates Liu and colleagues' hypothesis; it does not test it.
+
+**Interleaving needs fewer queries.** First-result click rates are 0.683 for the reranked system and 0.653 for BM25. The A/B rule asks for about 3847 users per group, 7694 in total. Interleaving gives A 0.527 of wins against 0.463 for B, and needs about 1927 queries, four times fewer. Simulating 2000 experiments at those sizes gives power 0.81 and 0.82, close to the 80% the formulas promise. Chapelle and colleagues found far larger savings on real traffic; the toy's factor depends entirely on our click model.
+
+<h2 id="limitations">Failure modes and limits</h2>
+
+This section lists how search products fail and where the evidence stops.
+
+**A reranker cannot find what retrieval missed.** It only reorders the candidates it receives, as the toy's candidate shares show. Nogueira and Cho also note that some relevant passages in their data might not be retrieved by BM25 at all. [§3.1][monobert]
+
+**Fluent is not supported, and supported is not true.** Liu and colleagues found answers rated fluent and useful with only about half their sentences fully supported. [§4.2][liu] Even full support only means a reader can check the source; verifiability is not factuality, and users may not check. [Limitations][liu]
+
+**High citation precision can hide a poor answer.** Copying text from cited pages raises precision but can make the answer less relevant. [§4.3–4.4][liu] Track recall, precision and usefulness together.
+
+**Clicks measure the snippet, not the page.** Users click on what looks relevant in the summary, and they may favour well-known brands. Expert labels are not ground truth either, since judges must guess what users meant. [§11.1][chapelle]
+
+**Interleaving has known biases.** Suppose 49% of users want document a, 49% want b and 2% want c. The ranking (a, b, …) then satisfies 98% of users in its top two. Yet the ranking (b, c, …) wins 51% of comparisons if users click only the first relevant result. [§3.2][chapelle] Interleaving also compares rankings only; it cannot measure revenue, latency or a generated answer. For broader product tests, see also `product-experimentation`.
+
+**Speed can sink a better model.** A slower reranker or generator can lose an A/B test for reasons unrelated to relevance. [§6.1.2][kohavi] The speed figures above are reports relayed by Kohavi and colleagues, not their own controlled studies in every case.
+
+**The audit is a snapshot.** Liu and colleagues' numbers describe four systems as they were in early 2023. [§3.1][liu] They show what to measure, not how any product performs now.
+
+**The toy is a cartoon.** Its synonyms, grades, reranker and users are invented. The reranker sees the true grade, and the answer writer was scripted so that better retrieval helps. Its numbers show how to run the measurements, not how large the effects are in practice.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the funnel design, two hand calculations, a judgment about a misleading score, a sample-size question and a method choice.
+
+1. Why does a search product use a cheap retriever and then an expensive reranker, instead of running the best model over every document?
+   <strong>Answer:</strong> The expensive model reads each query–document pair, so its cost grows with the number of documents it scores. The cheap stage narrows the collection to a short list; Nogueira and Cho rerank BM25's top thousand or so. But the reranker can only reorder what it receives: in the toy, at depth 10 only 0.585 of the good documents are candidates.
+2. A ranking has grades 3, 0 and 2 in its top three; the ideal order is 3, 2, 0. Compute nDCG@3 with the $\log_2(i+1)$ discount. Then score an answer with 4 statements, 3 of them fully supported. It has 6 citations: 4 fully support their statement, 1 partly supports a statement that another citation already fully supports, and 1 supports nothing.
+   <strong>Answer:</strong> DCG $=3/1+0/1.585+2/2=4.000$ and IDCG $=3/1+2/1.585+0=4.262$, so nDCG@3 $\approx0.939$. Citation recall is $3/4=0.75$. The partial citation does not count, because a single citation already fully supports that statement, so citation precision is $4/6\approx0.667$.
+3. A team reports citation precision of 0.95 and calls its answers trustworthy. What is missing?
+   <strong>Answer:</strong> Precision ignores statements that have no supporting citation; that is what citation recall measures. Verifiability is not factuality. And Liu and colleagues found high precision can come from copying text that does not answer the question; precision and perceived usefulness had a correlation of −0.96 across systems.
+4. The first-result click rate is 0.30 in control. How many users per group does an A/B test need to detect a rise to 0.31? And to 0.32?
+   <strong>Answer:</strong> The variance is about $0.30\times0.70=0.21$. For a difference of 0.01, $n=16\times0.21/0.01^{2}=33{,}600$ per group. For 0.02, it is a quarter of that: 8,400.
+5. A small team wants to compare two rerankers, with little traffic and no budget for relevance judges. What should it do?
+   <strong>Answer:</strong> Use interleaving for the ranking comparison. It is paired, and it needed roughly 10 to 100 times less data than absolute click metrics in Chapelle and colleagues' study (four times less in the toy). But clicks reflect snippets and trust, and Team-Draft has known biases. Check a small labelled sample, and run an A/B test on business metrics, including latency, before launch.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces how these practices developed and what to read next.
+
+The cumulated-gain measures behind nDCG come from Järvelin and Kekäläinen; the research note cited here dates from 2002. [§2][jk] Chapelle and colleagues trace interleaving to Joachims (2002, 2003) and Team-Draft Interleaving to Radlinski and colleagues (2008). Their 2012 study tested both methods on two commercial web search engines and arXiv.org. [§1][chapelle] Kohavi and colleagues' 2009 survey is a practical guide to controlled experiments on the web. [§3.2][kohavi]
+
+In 2019 Nogueira and Cho argued that two ingredients had made neural passage ranking practical: the MS MARCO dataset of real queries with human labels, and the pretrained model BERT. [§1][monobert] Retrieval-augmented generation followed in 2020. [Abstract][rag] Liu and colleagues' 2023 audit applied the attribution framework of Rashkin and colleagues to commercial generative search engines. [§2.3, §5][liu]
+
+Next steps: [implicit feedback](/en/wiki/implicit-feedback/) explains how clicks become training signals, and [human evaluation](/en/wiki/human-evaluation/) and [LLM-as-a-judge](/en/wiki/llm-as-judge/) cover how answer quality is rated at scale.
+
+[monobert]: https://arxiv.org/pdf/1901.04085v1
+[rag]: https://arxiv.org/pdf/2005.11401v1
+[jk]: https://trepo.tuni.fi/bitstream/handle/10024/65718/cumulated_gain_based_indicators_2002.pdf?sequence=1
+[liu]: https://arxiv.org/pdf/2304.09848v2
+[chapelle]: https://www.cs.cornell.edu/people/tj/publications/chapelle_etal_12a.pdf
+[kohavi]: https://ai.stanford.edu/~ronnyk/2009controlledExperimentsOnTheWebSurvey.pdf
