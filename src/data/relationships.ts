@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "protein-structure": ["attention", "transformer", "rigid-transformations"],
+  "drug-discovery": ["graph-neural-networks", "message-passing", "train-test-splits"],
   "climate-ai": ["out-of-distribution", "gaussian-processes", "overfitting"],
   "weather-forecasting": ["time-series-forecasting", "graph-neural-networks", "uncertainty-calibration"],
   "materials-discovery": ["graph-neural-networks", "gaussian-processes", "active-learning"],
@@ -980,6 +982,20 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["protein-structure", "equivariant-networks"],
+  ["protein-structure", "svd"],
+  ["protein-structure", "covariance-correlation"],
+  ["protein-structure", "masked-language-modeling"],
+  ["protein-structure", "self-distillation"],
+  ["protein-structure", "uncertainty-calibration"],
+  ["protein-structure", "benchmark-design"],
+  ["drug-discovery", "data-leakage"],
+  ["drug-discovery", "benchmark-design"],
+  ["drug-discovery", "pr-auc"],
+  ["drug-discovery", "active-learning"],
+  ["drug-discovery", "generative-models"],
+  ["drug-discovery", "multi-task-learning"],
+  ["drug-discovery", "out-of-distribution"],
   ["climate-ai", "random-forests"],
   ["climate-ai", "lstm"],
   ["climate-ai", "super-resolution"],

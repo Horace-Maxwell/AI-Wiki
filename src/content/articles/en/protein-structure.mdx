@@ -1,0 +1,658 @@
+---
+{"topic": "protein-structure", "locale": "en", "title": "Protein structure prediction: from sequence to coordinates", "description": "Protein structure prediction turns a chain of amino acids into 3D coordinates. Learn how CASP tests predictions blind, how RMSD, GDT_TS and lDDT score them, where the evolutionary signal in a sequence alignment comes from, how AlphaFold 2 is built from an MSA representation, a pair representation with triangle updates and a structure module, what pLDDT and the predicted aligned error do and do not mean, and what the predictions still cannot tell you.", "kind": "concept", "level": "intermediate", "sources": ["alphafold2-nature-scoped-019", "casp14-overview-scoped-019", "rosettafold-3track-scoped-019", "alphafold-db-scoped-019"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author). Ran example.py with the pinned CPython 3.12 / numpy 1.26.4 interpreter under single-threaded BLAS and confirmed stdout is byte-identical to example.stdout.txt and to the text block in both languages, and that the python block is byte-identical to example.py in en.mdx and zh.mdx; reviewed the code for the Kabsch superposition and its reflection fix, the RMSD, the GDT_TS-style score, the distance maps, the synthetic confidence score and the covariance versus inverse-covariance contact scores with the average product correction, and re-derived the exercise hand calculation. Re-read the four cited sources myself as full text obtained by ordinary fetches (Jumper et al. in Nature, the main text, the Evoformer and end-to-end sections, the MSA-depth and cross-chain paragraphs, the discussion and the Methods on inputs, training, distillation, timings and metrics; Kryshtafovych et al. CASP14 overview on PMC, the abstract, introduction, three-dimensional modelling results, the sources-of-disagreement sections, the multimer, estimation-of-accuracy and inter-residue contact sections and the discussion; Baek et al. on PMC, the opening, network development, results, costs and complex sections; Varadi et al. on PMC, the abstract, introduction, implementation with the pLDDT bands and the PAE definition, and the conclusion) and checked every number, date, author and attribution against them. Also ran the repository draft checks for MDX and KaTeX compilation, the prose stock-phrase scanner, the content schema and the alias contract, and verified prerequisites and related IDs against the catalogue, that every wiki link points to a published article, and that alias names collide with nothing in src/data/aliases.json or in the other pending-019 folders. Not checked: rendered page layout in a browser, the sources' supplementary material, and ESMFold or any protein language model paper, none of which was read, so the article reports no numbers for them.", "reviewRecord": "protein-structure"}
+---
+<h2 id="intuition">A chain that folds itself</h2>
+
+A protein is a chain of amino acids that folds into one particular shape, and the shape decides what
+the protein does. Protein structure prediction is the problem of computing that shape from the
+sequence alone. In 2020 a blind contest judged it solved for single, ordered proteins.
+[Discussion][casp]
+
+Think of a long beaded necklace that always settles into the same tangle when you drop it. The
+sequence of beads fixes the tangle. Reading the beads is cheap; measuring the tangle in a laboratory
+is slow and expensive.
+
+The scale of that imbalance drove the field. When the AlphaFold database was built, UniProt held
+almost 220 million unique protein sequences, while the Protein Data Bank held just over 180,000
+experimental structures, covering more than 55,000 distinct proteins. [Introduction][varadi]
+
+This article covers how predictions are scored, where the signal comes from, how AlphaFold 2 is put
+together, and what the outputs still cannot tell you. It reports what the cited papers state, and
+gives no medical advice.
+
+<h2 id="theory">Scoring, signal, architecture, limits</h2>
+
+This section starts with the blind test and the metrics, then turns to the coevolution signal, the
+AlphaFold 2 architecture, an independent reproduction, and the database.
+
+### The blind test
+
+CASP is a community experiment held every two years. The organisers choose proteins whose
+experimental structures are about to be released but are not yet public, and hand out the sequences.
+Participants return models within three weeks, automated servers within 72 hours. Independent
+assessors then score every model. [Introduction][casp]
+
+The blindness is the point. A learned predictor is fitted on known structures, so if an answer is
+already in the Protein Data Bank a good score may measure retrieval rather than prediction. See
+[benchmark design](/en/wiki/benchmark-design/) and [benchmark
+contamination](/en/wiki/benchmark-contamination/).
+
+CASP14 ran in 2020. It drew 97 research groups from 19 countries, testing 215 methods and submitting
+over 67,000 predictions. Fifty-two experimental structures arrived in time, released as 68 modelling
+targets and reorganised into 96 evaluation units. [Introduction][casp]
+
+### What the scores mean
+
+Three measures appear throughout the literature, and they disagree in instructive ways.
+
+The oldest is root-mean-square deviation after optimal superposition. A prediction and an
+experimental structure live in different coordinate frames, so you first move one onto the other.
+
+$$\mathrm{RMSD}=\min_{R\in SO(3),\,t\in\mathbb R^3}\sqrt{\frac1N\sum_{i=1}^{N}\lVert Rx_i+t-y_i\rVert^2}$$
+
+In words: $x_i$ is the predicted position of residue $i$ and $y_i$ the experimental one, and the
+minimum runs over all rotations $R$ and translations $t$ of the prediction. Taking the minimum is
+what makes RMSD a measure of shape rather than of where the model happens to sit.
+
+The minimising rotation has a closed form, due to Kabsch, which the example below uses.
+
+$$H=\sum_i (x_i-\bar x)(y_i-\bar y)^{\mathsf T}=U\Sigma V^{\mathsf T},\qquad R=V\,\mathrm{diag}(1,1,\det(VU^{\mathsf T}))\,U^{\mathsf T}$$
+
+In words: centre both point sets, form the 3×3 cross-covariance $H$, and take its singular value
+decomposition; the rotation is read off from the singular vectors, and the determinant term flips
+the last axis when needed so the answer is a rotation and not a reflection. See [rigid
+transformations](/en/wiki/rigid-transformations/) and the [SVD](/en/wiki/svd/).
+
+RMSD has a known weakness: it is a quadratic average, so a few badly placed residues dominate it.
+CASP therefore grades backbone agreement with GDT_TS, a multi-scale count of how many Cα atoms fall
+within a set of distance cutoffs. Above about 50 on that scale the fold is usually correct. [Figure
+1][casp]
+
+$$\mathrm{GDT}=\frac{100}{|\mathcal C|}\sum_{c\in\mathcal C}\frac{1}{N}\big|\{i:\lVert Rx_i+t-y_i\rVert\le c\}\big|,\qquad \mathcal C=\{1,2,4,8\}\ \text{Å}$$
+
+In words: after superposition, count the share of residues within 1 Å, 2 Å, 4 Å and 8 Å, average
+those four shares, and express the result as a percentage. An ångström (Å) is a ten-billionth of a
+metre; a carbon atom is about 1.4 Å wide. [Main][jumper] CASP's own GDT_TS refits the superposition
+for each cutoff, so the formula above, which the example computes, is a simplification. CASP14
+reports that GDT_TS 90 corresponds to roughly 1.5 Å Cα-RMSD and GDT_TS 80 to about 2.5 Å. [RMSD
+comparison][casp]
+
+The third measure is lDDT, which compares interatomic distances rather than superposed positions, so
+it scores regions predicted well locally even when the whole model cannot be aligned at once.
+AlphaFold's authors chose it because it reports domain accuracy without first cutting a chain into
+domains. [Methods][jumper]
+
+### What CASP14 measured
+
+The result was a step change. The best-model trend line started near GDT_TS 95 for easy targets and
+finished near 85 for the hardest, where earlier CASP trend lines had reached only about 90 at the
+easy end — a level the assessors treat as the practical ceiling set by experimental error. About
+two-thirds of the 96 targets passed that ceiling and were judged competitive with experiment. [Figure
+1 text][casp] The assessors attribute this to one group's deep-learning method, AlphaFold2: for only
+four targets did another group obtain a higher GDT_TS. Other groups also improved substantially, and
+CASP14 servers matched the best performance seen in CASP13. [Text][casp]
+
+AlphaFold's own paper reports the numbers differently. On the CASP14 domains its median backbone
+accuracy was 0.96 Å r.m.s.d.95 (the Cα RMSD at 95% residue coverage) against 2.8 Å for the next best
+method, and on a separate set of PDB chains released after its training cut-off the median backbone
+RMSD was 1.46 Å over 3,144 chains. [Main, Fig. 2a][jumper]
+
+### Where the signal comes from
+
+Two programmes preceded this: one simulated physical interactions, the other read evolutionary
+history, and both fell far short of experimental accuracy whenever no close homologue had been
+solved. [Main][jumper]
+
+The evolutionary idea is what the modern networks consume. Line up a protein's sequence with the
+sequences of its relatives across species: that table is a multiple sequence alignment, or MSA. If
+two residues touch in the folded structure, a mutation at one is often compensated by a mutation at
+the other, so those two columns vary together. Correlated columns therefore hint at contacts.
+
+The history of that idea in CASP corrects any story of smooth progress. Accuracy on the most
+confidently predicted long-range contacts sat near 20% from 2000 to 2014. It nearly doubled to just
+under 50% in 2016 with better classical statistics, and reached around 70% in 2018 with deep
+convolutional networks, which produced CASP13's improvement in 3D accuracy. In CASP14 binary contact
+accuracy did not improve further; effort had moved to predicting whole distance distributions.
+[Inter-residue contacts][casp]
+
+Raw correlation has a known flaw. If residue $i$ touches $j$ and $j$ touches $k$, then columns $i$
+and $k$ covary too, even when $i$ and $k$ are far apart. Coevolution methods therefore invert a
+covariance estimate, which conditions each pair on all the other columns, and then subtract a
+correction.
+
+$$S_{ij}=\big\lVert \big(C^{-1}\big)_{ij}\big\rVert_F,\qquad S'_{ij}=S_{ij}-\frac{\bar S_i\,\bar S_j}{\bar S}$$
+
+In words: $C$ is the covariance matrix of one-hot encoded alignment columns, with a small ridge term
+added so it can be inverted. For residues $i$ and $j$, take the corresponding block of the inverse
+and measure its size with the Frobenius norm $\lVert\cdot\rVert_F$. The second step is the average
+product correction: $\bar S_i$ is the mean score in row $i$ and $\bar S$ the overall mean, and
+subtracting their product removes a per-residue bias. See [covariance and
+correlation](/en/wiki/covariance-correlation/).
+
+### How AlphaFold 2 is built
+
+The network takes three inputs: the sequence, an MSA of homologues built with jackhmmer and HHBlits,
+and optional template structures. The searches are tuned for high recall, so spurious matches appear
+in the raw MSA — which matches the conditions the network was trained under. [Methods][jumper]
+
+The trunk keeps two arrays side by side: an $N_{\text{seq}}\times N_{\text{res}}$ MSA
+representation, and an $N_{\text{res}}\times N_{\text{res}}$ pair representation with one entry per
+pair of residues. [The AlphaFold network][jumper] The block that updates them is called the
+Evoformer, and its guiding idea is to treat structure prediction as graph inference in 3D space,
+with edges between residues that are close together. [Evoformer][jumper] Two mechanisms matter.
+
+- **The two arrays talk to each other.** The MSA representation updates the pair representation
+  through an element-wise outer product summed over sequences, in every block rather than once. Pair
+  logits are then projected back to bias the attention inside the MSA, which closes the loop.
+  [Evoformer][jumper]
+- **Pair updates are arranged in triangles.** A pairwise description of a protein can only
+  correspond to one 3D structure if it satisfies constraints such as the triangle inequality on
+  distances, so the updates work on triangles of edges: a triangle self-attention adds an extra
+  logit for the missing edge, and a triangle multiplicative update uses two edges to update the
+  third. Either mechanism alone produces high-accuracy structures; the combination is more accurate.
+  [Evoformer][jumper]
+
+The machinery is attention throughout; see [attention](/en/wiki/attention/),
+[self-attention](/en/wiki/self-attention/) and the [transformer](/en/wiki/transformer/).
+
+The structure module turns that into coordinates. It represents the backbone as one rotation and
+translation per residue with respect to the global frame — the authors call it a residue gas — every
+rotation starting at the identity and every position at the origin. One choice there is
+counter-intuitive: the chain constraint is deliberately broken during refinement, so the network
+never has to solve loop closure while rearranging the structure, and peptide geometry is encouraged
+by a violation loss and enforced only in a final relaxation with the Amber force field.
+[End-to-end][jumper]
+
+Attention inside the structure module is geometric. Invariant point attention augments the usual
+queries, keys and values with 3D points produced in each residue's local frame, so the result is
+invariant to global rotation and translation and biased toward spatial locality. [End-to-end,
+Methods][jumper] [Equivariant networks](/en/wiki/equivariant-networks/) covers why that property is
+designed in rather than learned. The main loss, frame-aligned point error, compares predicted and
+true atom positions under many alignments, one per residue frame, with a clamped L1 penalty; it is
+also AlphaFold's main source of chirality, which a symmetric loss could not supply. Finally the
+whole network is run several times on its own output, which the authors call recycling and which
+adds markedly to accuracy for little extra training time. [End-to-end, The AlphaFold
+network][jumper]
+
+Training used PDB structures released up to 30 April 2018, with several heads trained together: a
+distogram head for binned distances, a BERT-style objective that reconstructs masked parts of the
+input MSA (see [masked language modeling](/en/wiki/masked-language-modeling/)), and a small head
+that predicts per-residue binned lDDT-Cα. [Methods][jumper] Accuracy was then raised further with
+noisy-student [self-distillation](/en/wiki/self-distillation/): a trained network predicted
+structures for 355,993 Uniclust30 sequences, those predictions were filtered to a high-confidence
+subset, and an identical architecture was trained from scratch on a mixture of PDB data and
+predictions. [Training with labelled and unlabelled data][jumper]
+
+### Confidence outputs
+
+AlphaFold reports two kinds of self-assessment, and conflating them causes real mistakes.
+
+pLDDT is a per-residue prediction of lDDT-Cα. Over 10,795 chains the published least-squares fits
+are below, with Pearson correlations 0.76 and 0.85. [Fig. 2c, 2d][jumper]
+
+$$\text{lDDT-C}\alpha \approx 0.997\,\text{pLDDT}-1.17,\qquad \text{TM-score}\approx 0.98\,\text{pTM}+0.07$$
+
+In words: pLDDT tracks the local accuracy it is predicting almost one-for-one, and pTM tracks the
+global TM-score. Neither is a probability. The published articles on [uncertainty
+calibration](/en/wiki/uncertainty-calibration/) and [calibration
+metrics](/en/wiki/calibration-metrics/) cover how such claims are checked.
+
+The AlphaFold database stores pLDDT in the B-factor field and uses four bands: 90 and above is very
+high confidence, 70 to 90 confident, 50 to 70 low, and below 50 very low, with very low scores
+correlating with a high propensity for intrinsic disorder. [pLDDT section][varadi]
+
+Because lDDT is local, a model can keep a high pLDDT everywhere while placing two correct domains at
+the wrong angle to each other. That is why the database documents a second output. The predicted
+aligned error gives the expected positional error at residue $x$ when prediction and truth are
+aligned on residue $y$, so the value depends on which residue the alignment uses. It is measured in
+ångströms and capped at 31.75 Å, and it is the output to consult before trusting a relative domain
+placement. [PAE section][varadi]
+
+### Reproduction, speed and coverage
+
+An independent group reproduced the result outside DeepMind. Baek and colleagues list the five ideas
+AlphaFold2 presented at CASP14: start from MSAs rather than processed covariance features; use
+attention in place of 2D convolution; pass information between a 1D sequence track and a 2D
+distance-map track; refine coordinates directly with an SE(3)-equivariant transformer; and learn end
+to end through all layers. [Opening][baek]
+
+Their best network adds a third track at the 3D coordinate level. By average TM-score on CASP14
+targets it beat the top server groups and the second-ranked human group, but still did not match
+AlphaFold2, which the authors attribute partly to hardware limits on model size. [Results][baek]
+Like AlphaFold2, its accuracy depends less on alignment depth than earlier methods did.
+[Results][baek]
+
+Costs are concrete: after about 1.5 hours of sequence and template search, the end-to-end
+RoseTTAFold needs about 10 minutes on one RTX2080 GPU for a protein under 400 residues.
+[Results][baek] AlphaFold, with ensembling off, needs about 1.1 minutes at 384 residues and 2.1
+hours at 2,500 residues. [Methods][jumper] Feeding the three-track network two or more sequences predicts
+a complex directly, skipping the usual build-then-dock procedure. [Complexes][baek]
+
+Coverage followed. The first release of the AlphaFold Protein Structure Database held over 360,000
+predicted structures across 21 model-organism proteomes, with stated plans to pass one million and
+then more than 100 million UniRef90 representatives. [Abstract, Conclusion][varadi]
+
+<h2 id="implementation">Scoring a toy structure</h2>
+
+The code below builds a synthetic structure, scores a synthetic prediction of it, and prints every
+number quoted after it. Every coordinate, sequence and confidence value is invented. None of it is a
+measurement.
+
+**The structure.** 64 residues, one point each standing in for a Cα atom: residues 0 to 25 form one
+helix, 26 to 29 a turn, 30 to 55 a second helix packed 9.5 Å away and antiparallel, and 56 to 63 a
+wandering tail that stands in for a disordered region.
+
+**The prediction.** It adds 0.45 Å of noise per coordinate, turns everything from residue 30 onward
+by 7° about the turn (a packing error), displaces the tail by 6 Å per coordinate, then moves the
+whole chain by an arbitrary rotation and translation, so superposition is needed before anything can
+be measured.
+
+**The alignment.** Contacts are read off the toy structure: residue pairs at least 6 apart in
+sequence and under 8 Å apart in space. Columns are then coupled along a spanning tree of that
+contact graph, so a child column copies its parent's letter with probability 0.75, and correlation
+leaks to pairs two steps apart — the transitive problem in miniature. The seed is 2102, chosen
+before looking at results and not tuned; one toy run is not an average over seeds.
+
+```python
+# How predicted protein structures are scored, and where the coevolution signal comes from.
+# Part 1: a synthetic two-domain backbone, optimal superposition (Kabsch), RMSD, a
+# GDT_TS-style score, a distance map and a per-residue confidence score.
+# Part 2: a synthetic alignment whose correlated columns reveal contacting residue pairs.
+# Every coordinate, sequence and confidence value here is invented, not measured.
+import numpy as np
+
+rng = np.random.default_rng(2102)
+L = 64  # residues; one point per residue, standing in for a C-alpha atom
+SEG1, SEG2 = np.arange(0, 26), np.arange(30, 56)  # two helices packed against each other
+CORE = np.arange(0, 56)  # the folded part: both helices and the turn between them
+TAIL = np.arange(56, L)  # a floppy tail, the stand-in for a disordered region
+
+
+def helix(n, start, axis, phase=0.0, radius=2.3, rise=1.5):
+    # A regular helix of n points along a unit axis, with an arbitrary perpendicular frame.
+    axis = axis / np.linalg.norm(axis)
+    u = np.cross(axis, [0.0, 0.0, 1.0] if abs(axis[2]) < 0.9 else [1.0, 0.0, 0.0])
+    u /= np.linalg.norm(u)
+    v = np.cross(axis, u)
+    t = np.arange(n) * 1.75 + phase
+    return (np.array(start) + np.outer(np.arange(n) * rise, axis)
+            + radius * (np.outer(np.cos(t), u) + np.outer(np.sin(t), v)))
+
+
+def true_structure():
+    # Two antiparallel helices 9.5 A apart, joined by a turn, plus a wandering tail.
+    a = helix(len(SEG1), [0.0, 0.0, 0.0], [0.0, 0.0, 1.0])
+    turn = a[-1] + np.outer(np.arange(1, 5), [2.4, 0.3, 0.8])
+    b = helix(len(SEG2), [9.5, 1.0, a[-1, 2] + 1.0], [0.0, 0.0, -1.0], phase=0.4)
+    tail = b[-1] + np.cumsum(rng.normal(0, 2.6, (len(TAIL), 3)) + np.array([1.4, 2.0, -0.6]), 0)
+    return np.vstack([a, turn, b, tail])
+
+
+def rotation(angle, axis):
+    axis = np.asarray(axis, dtype=float)
+    axis /= np.linalg.norm(axis)
+    K = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    return np.eye(3) + np.sin(angle) * K + (1 - np.cos(angle)) * (K @ K)
+
+
+def kabsch(P, Q):
+    # Rotation and translation that best map P onto Q in the least-squares sense.
+    pc, qc = P.mean(0), Q.mean(0)
+    U, _, Vt = np.linalg.svd((P - pc).T @ (Q - qc))
+    d = np.sign(np.linalg.det(Vt.T @ U.T))
+    R = Vt.T @ np.diag([1.0, 1.0, d]) @ U.T  # the sign fix keeps this a rotation, not a mirror
+    return R, qc - R @ pc
+
+
+def apply(R, t, P):
+    return P @ R.T + t
+
+
+def rmsd(P, Q):
+    return float(np.sqrt(np.mean(np.sum((P - Q) ** 2, axis=1))))
+
+
+def gdt_ts(P, Q, cutoffs=(1.0, 2.0, 4.0, 8.0)):
+    # A GDT_TS-style score: the mean share of residues within each cutoff after one global
+    # superposition. The CASP measure refits the superposition per cutoff, so this is simpler.
+    d = np.linalg.norm(P - Q, axis=1)
+    return float(np.mean([np.mean(d <= c) for c in cutoffs]) * 100)
+
+
+def distance_map(P):
+    return np.linalg.norm(P[:, None, :] - P[None, :, :], axis=2)
+
+
+truth = true_structure()
+# A prediction: small local error in the core, a 7-degree hinge error at the linker,
+# a badly placed tail, then an arbitrary rigid motion of the whole chain.
+pred = truth.copy()
+pred += rng.normal(0, 0.45, pred.shape)
+hinge, pivot = rotation(np.deg2rad(7.0), [0.3, 0.8, 0.5]), truth[29]
+moving = np.arange(30, L)
+pred[moving] = (pred[moving] - pivot) @ hinge.T + pivot
+pred[TAIL] += rng.normal(0, 6.0, (len(TAIL), 3))
+pred = apply(rotation(1.1, [0.2, -0.7, 0.6]), np.array([18.0, -9.0, 40.0]), pred)
+
+print("toy structure: %d residues, %d in the folded part, %d in the tail" % (L, len(CORE), len(TAIL)))
+print("  RMSD before superposition: %.2f A (it measures the rigid motion, not the prediction)"
+      % rmsd(pred, truth))
+
+R, t = kabsch(pred, truth)
+fit_all = apply(R, t, pred)
+print()
+print("after optimal superposition on all residues:")
+print("  RMSD all residues %.2f A; GDT_TS-style score %.1f" % (rmsd(fit_all, truth), gdt_ts(fit_all, truth)))
+Rc, tc = kabsch(pred[CORE], truth[CORE])
+fit_core = apply(Rc, tc, pred)
+print("after superposition on the folded part only:")
+print("  RMSD on those residues %.2f A; on the tail %.2f A; GDT_TS-style score on them %.1f"
+      % (rmsd(fit_core[CORE], truth[CORE]), rmsd(fit_core[TAIL], truth[TAIL]),
+         gdt_ts(fit_core[CORE], truth[CORE])))
+R1, t1 = kabsch(pred[SEG1], truth[SEG1])
+fit_seg1 = apply(R1, t1, pred)
+print("after superposition on the first helix only:")
+print("  RMSD on helix 1 %.2f A; on helix 2 %.2f A (the turn is modelled at a wrong angle)"
+      % (rmsd(fit_seg1[SEG1], truth[SEG1]), rmsd(fit_seg1[SEG2], truth[SEG2])))
+
+# Distance maps need no superposition at all.
+dm_true, dm_pred = distance_map(truth), distance_map(pred)
+block1, block2 = np.ix_(SEG1, SEG1), np.ix_(SEG2, SEG2)
+cross = np.ix_(SEG1, SEG2)
+print()
+print("mean absolute distance-map error, which no superposition can change:")
+print("  within helix 1 %.2f A; within helix 2 %.2f A; between the helices %.2f A; tail rows %.2f A"
+      % (np.abs(dm_true[block1] - dm_pred[block1]).mean(),
+         np.abs(dm_true[block2] - dm_pred[block2]).mean(),
+         np.abs(dm_true[cross] - dm_pred[cross]).mean(),
+         np.abs(dm_true[TAIL] - dm_pred[TAIL]).mean()))
+
+# A synthetic per-residue confidence score, in the spirit of pLDDT: it is predicted here,
+# not measured, and it only knows about local error, not about domain placement.
+local = np.array([np.abs(dm_true[i] - dm_pred[i])[max(0, i - 8):i + 9].mean() for i in range(L)])
+confidence = np.clip(97.0 - 11.0 * local + rng.normal(0, 2.0, L), 10.0, 99.0)
+keep = confidence >= 70.0
+print()
+print("confidence score (synthetic, standing in for pLDDT):")
+print("  mean %.1f in the folded part, %.1f in the tail; correlation with local error %.2f"
+      % (confidence[CORE].mean(), confidence[TAIL].mean(),
+         float(np.corrcoef(confidence, local)[0, 1])))
+print("  keeping the %d residues scored at least 70: RMSD %.2f A instead of %.2f A"
+      % (int(keep.sum()), rmsd(fit_core[keep], truth[keep]), rmsd(fit_core, truth)))
+
+# Part 2: where the evolutionary signal comes from. Contacts are read off the toy structure.
+SEP, CUTOFF, N_SEQ, Q = 6, 8.0, 1500, 4
+pairs = [(i, j) for i in range(L) for j in range(i + SEP, L)]
+pairs_set = set(pairs)
+contact = {p for p in pairs if dm_true[p] < CUTOFF}
+# Couple residues along a spanning tree of the contact graph: a child column copies its
+# parent's letter with probability 0.75. Correlation then also leaks to pairs two steps apart.
+adj = {i: [] for i in range(L)}
+for i, j in sorted(contact):
+    adj[i].append(j)
+    adj[j].append(i)
+tree, seen = [], set()
+for root in range(L):
+    if root in seen:
+        continue
+    seen.add(root)
+    order = [root]
+    while order:
+        i = order.pop(0)
+        for j in adj[i]:
+            if j not in seen:
+                seen.add(j)
+                tree.append((min(i, j), max(i, j)))
+                order.append(j)
+msa = rng.integers(0, Q, (N_SEQ, L))
+copy = rng.random((N_SEQ, len(tree))) < 0.75
+for k, (i, j) in enumerate(tree):
+    msa[:, j] = np.where(copy[:, k], msa[:, i], msa[:, j])
+
+Z = np.zeros((N_SEQ, L * Q))
+Z[np.arange(N_SEQ)[:, None], np.arange(L) * Q + msa] = 1.0
+Z -= Z.mean(0)
+C = Z.T @ Z / N_SEQ + 0.02 * np.eye(L * Q)
+J = np.linalg.inv(C)
+
+
+def pair_scores(matrix):
+    blocks = matrix.reshape(L, Q, L, Q)
+    S = np.sqrt(np.sum(blocks ** 2, axis=(1, 3)))
+    np.fill_diagonal(S, 0.0)
+    row, total = S.mean(1), S.mean()  # average product correction, as used for coevolution scores
+    return S - np.outer(row, row) / total
+
+
+def precision_at(scores, top):
+    ranked = sorted(pairs, key=lambda p: -scores[p])[:top]
+    return np.mean([p in contact for p in ranked]), ranked
+
+
+direct = set(tree)
+tree_adj = {i: set() for i in range(L)}
+for i, j in tree:
+    tree_adj[i].add(j)
+    tree_adj[j].add(i)
+indirect = {(min(a, c), max(a, c)) for b in range(L) for a in tree_adj[b] for c in tree_adj[b]
+            if a != c}
+indirect = {p for p in indirect if p in pairs_set} - direct - contact
+top_k = L // 5
+print()
+print("synthetic alignment: %d sequences, %d columns, %d letters; %d contacts at least %d apart"
+      % (N_SEQ, L, Q, len(contact), SEP))
+print("  directly coupled column pairs: %d (a spanning tree of the contact graph)" % len(direct))
+print("  pairs two coupling steps apart that are not contacts: %d" % len(indirect))
+print("  for scale: %d candidate pairs, %.3f of them are contacts, which is what random ranking gets"
+      % (len(pairs), len(contact) / len(pairs)))
+for name, matrix in (("covariance", C), ("inverse covariance", J)):
+    S = pair_scores(matrix)
+    prec, _ = precision_at(S, top_k)
+    deep, deep_ranked = precision_at(S, 3 * top_k)
+    print("  %-18s precision at top %d: %.3f; at top %d: %.3f, including %d of the %d indirect pairs"
+          % (name, top_k, prec, 3 * top_k, deep, sum(1 for p in deep_ranked if p in indirect),
+             len(indirect)))
+```
+
+The program prints:
+
+```text
+toy structure: 64 residues, 56 in the folded part, 8 in the tail
+  RMSD before superposition: 41.99 A (it measures the rigid motion, not the prediction)
+
+after optimal superposition on all residues:
+  RMSD all residues 4.87 A; GDT_TS-style score 66.4
+after superposition on the folded part only:
+  RMSD on those residues 1.37 A; on the tail 13.57 A; GDT_TS-style score on them 83.5
+after superposition on the first helix only:
+  RMSD on helix 1 0.66 A; on helix 2 2.48 A (the turn is modelled at a wrong angle)
+
+mean absolute distance-map error, which no superposition can change:
+  within helix 1 0.40 A; within helix 2 0.45 A; between the helices 1.30 A; tail rows 5.70 A
+
+confidence score (synthetic, standing in for pLDDT):
+  mean 90.3 in the folded part, 17.6 in the tail; correlation with local error -0.99
+  keeping the 56 residues scored at least 70: RMSD 1.37 A instead of 4.97 A
+
+synthetic alignment: 1500 sequences, 64 columns, 4 letters; 42 contacts at least 6 apart
+  directly coupled column pairs: 33 (a spanning tree of the contact graph)
+  pairs two coupling steps apart that are not contacts: 9
+  for scale: 1711 candidate pairs, 0.025 of them are contacts, which is what random ranking gets
+  covariance         precision at top 12: 1.000; at top 36: 0.722, including 1 of the 9 indirect pairs
+  inverse covariance precision at top 12: 1.000; at top 36: 0.750, including 0 of the 9 indirect pairs
+```
+
+**Superposition is not optional.** Before it, the RMSD is 41.99 Å. That number measures the
+arbitrary rigid motion we applied, not the quality of the prediction.
+
+**A small bad region dominates RMSD.** Superposed on all 64 residues, the RMSD is 4.87 Å and the
+GDT_TS-style score is 66.4. Superposed on the 56 folded residues, the RMSD over those residues is
+1.37 Å and the score is 83.5, while the 8-residue tail sits 13.57 Å away: one eighth of the chain
+moved the whole-chain RMSD by more than 3 Å. This is why CASP reports domain scores and why lDDT was
+designed to be local. Superposed on the first helix alone, that helix is at 0.66 Å and the second at
+2.48 Å, which is internally fine but placed at the wrong angle.
+
+**A distance map separates those two failures.** Distance maps need no superposition at all, so they
+cannot be made to look better by choosing an alignment. The mean absolute distance error is 0.40 Å
+within helix 1 and 0.45 Å within helix 2, but 1.30 Å between the helices, and 5.70 Å on the tail
+rows. Each helix is right; their relative placement is not. That contrast is exactly what the
+predicted aligned error is for.
+
+**A confidence score can be used to trim a model.** Our synthetic score averages 90.3 in the folded
+part and 17.6 in the tail, and correlates with the local distance error at −0.99 — a property of how
+we built it, not a result, since the score is a noisy linear function of that very error. Keeping
+the 56 residues scored at least 70 gives an RMSD of 1.37 Å instead of 4.97 Å. That 4.97 Å is
+measured over all 64 residues after superposing on the folded part, so it is not the same quantity
+as the 4.87 Å above, which uses a superposition fitted on all 64.
+
+**Correlated columns do find contacts, and the transitive problem shows up deeper in the list.** The
+alignment has 1500 sequences, 64 columns and 4 letters, with 42 contacts at least 6 residues apart
+among 1711 candidate pairs, so random ranking would score 0.025. Both the covariance and the
+inverse-covariance score get the top 12 pairs right, a precision of 1.000 at the top $L/5$. Only 33
+pairs are coupled directly, since the spanning tree has 33 edges, and another 9 are two coupling
+steps apart without being contacts. At the top 36, plain covariance scores 0.722 and includes 1 of
+those 9; the inverse covariance scores 0.750 and includes none. The gap is one or two pairs on a
+64-residue toy, so read it as a mechanism rather than as an effect size.
+
+<h2 id="limitations">What the predictions do not tell you</h2>
+
+This section lists the limits named by the sources, then those of the simulation.
+
+**"Solved" has a scope.** The assessors' claim is that the classical folding problem is solved for
+single, ordered proteins. [Discussion][casp] Their own caveats come in the same paper: progress on
+complexes was small, most targets were obligate assemblies, and conformational change on binding and
+intertwining of chains remain major challenges. At least two CASP14 targets changed conformation
+substantially on complex formation. [Multimers][casp]
+
+**Shallow alignments still hurt.** AlphaFold's accuracy drops substantially when median MSA depth
+falls below roughly 30 sequences, and gains above about 100 sequences are small. [MSA depth][jumper]
+Metagenomic databases matter for thin families: removing BFD cost 0.4 GDT on CASP14 targets,
+removing MGnify 0.7 GDT and removing both 6.1 GDT, with a few targets changing by more than 20 GDT.
+[Methods][jumper] CASP14 itself saw almost no fall-off with alignment depth on the hardest targets,
+and the assessors note the wide spread AlphaFold found below 30 sequences. [Discussion][casp]
+
+**Chains shaped by other chains are weaker.** AlphaFold is much weaker for proteins whose shape is
+made mostly by contacts with other chains, typically bridging domains in larger complexes, though it
+often predicts intertwined homomers well. [MSA depth][jumper] A CASP14 target that scored poorly was
+a subunit of a 52-mer flagellum whose monomer conformation is set by its neighbours, including a
+domain swap; participants modelled it in isolation, so the assessors say this mismatch is not a
+computational failure. [Text][casp]
+
+**A low score can be the experiment's.** Agreement fell with X-ray resolution and was lowest for
+cryo-EM targets, and two of three NMR targets scored very low. In a refinement subset, models
+differed from experiment at 105 residues, 64 of them near crystal lattice contacts, which suggests
+the crystal environment set the local conformation. [Figure 4 text, lattice paragraph][casp]
+
+**Disorder and dynamics are mostly unmeasured.** The assessors say CASP data are limited here: the
+field lacks experimental data to assess performance, and short-timescale dynamics remain the
+business of molecular dynamics. [Discussion][casp]
+
+**A confidence score is not an accuracy.** pLDDT predicts lDDT-Cα, a local measure, with Pearson
+correlation 0.76 in the published fit, and says nothing directly about relative domain placement.
+[Fig. 2c][jumper] On the other side, AlphaFold2's self-reported per-residue errors scored 0.91 on
+CASP14 by the assessors' measure, while general model-accuracy-estimation methods failed to pick
+AlphaFold models as best in a real SARS-CoV-2 exercise. [EMA section][casp]
+
+**One prediction is one structure.** AlphaFold is trained to produce the structure most likely to
+appear in a PDB entry, and it handles underspecified conditions, modelling a haem-binding region
+accurately without the haem present. [Discussion][jumper] That is a limit for anything that depends
+on multiple conformations.
+
+**Some numbers here are dated or unread.** The database figures come from the 2022 paper
+[Abstract][varadi], and later database sizes were not read for this article. Protein language
+models, which replace the alignment with a model trained on sequences alone, are a real direction
+named by the sources, but no paper on them was read here, so no numbers for them appear.
+
+**The simulation is a toy.** Sixty-four points, two helices, a four-letter alphabet, 1500 invented
+sequences, one seed. The synthetic confidence score is built from the local error on purpose, so its
+−0.99 correlation is a construction and not a finding. The GDT_TS-style score uses one global
+superposition, while CASP's GDT_TS refits per cutoff. The coevolution precision figures describe
+this toy, not contact prediction on real alignments.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the blind test, a hand calculation, a counterexample, an evidence judgment and
+the coevolution mechanism.
+
+1. Why does CASP release sequences before the experimental structures are public, and why does that
+   matter more for a learned predictor than for a physics simulation?
+   <strong>Answer:</strong> Because the test has to be blind. A learned predictor is fitted on known
+   structures, so if the answer is already in the Protein Data Bank a good score may measure
+   retrieval rather than prediction. CASP picks proteins whose structures are about to be released,
+   allows three weeks (72 hours for servers), and has independent assessors score the results.
+   AlphaFold's paper makes the same move with a second evaluation on chains released after its
+   training cut-off.
+2. A 100-residue prediction has 90 residues within 0.8 Å of the truth after superposition and 10 at
+   9 Å. Compute the whole-chain RMSD and the GDT_TS-style score with cutoffs 1, 2, 4 and 8 Å. Then
+   recompute both over the 90 good residues only.
+   <strong>Answer:</strong> The mean squared deviation is
+   $(90\times0.8^2+10\times9^2)/100=(57.6+810)/100=8.676$ Å², so the RMSD is
+   $\sqrt{8.676}\approx2.95$ Å. The 10 bad residues fall outside every cutoff and the 90 good ones
+   inside every cutoff, so each of the four terms is 0.90 and the score is 90.0. Over the 90 good
+   residues alone the RMSD is 0.8 Å and the score is 100.0. Ten percent of the chain nearly
+   quadrupled the RMSD while costing the counting measure ten points.
+3. A model of a two-domain protein reports pLDDT above 90 for every residue, yet the two domains sit
+   at the wrong angle to each other. Is the confidence score wrong?
+   <strong>Answer:</strong> No. pLDDT predicts lDDT-Cα, which measures local distance agreement, and
+   the AlphaFold database says it should be used to judge confidence within a single domain, because
+   lDDT can stay high when individual domains are accurate and their relative position is not. The
+   output for relative placement is the predicted aligned error, the expected error at residue $x$
+   when the structures are aligned on residue $y$. The toy shows the same split: 0.40 and 0.45 Å of
+   distance error inside each helix against 1.30 Å between them.
+4. A summary states that CASP14 "solved protein folding". What exactly did the assessors claim, and
+   which of their own caveats would you attach?
+   <strong>Answer:</strong> They wrote that deep-learning methods from one group delivered structures
+   rivalling experimental ones, and that this solves the classical folding problem for single,
+   ordered proteins. Their own caveats: progress on complexes was small, conformational change on
+   binding and intertwined chains remain hard, CASP data on disorder and dynamics are limited, and
+   some low scores reflect experimental uncertainty rather than model error — one poor target was a
+   flagellum subunit whose shape is set by its 52 neighbours. AlphaFold adds that accuracy falls
+   below about 30 aligned sequences and that chains shaped mainly by other chains are much weaker,
+   so for a sequence with only about 15 findable homologues you would expect degraded accuracy,
+   check the per-residue confidence first, and search metagenomic databases.
+5. In the toy alignment, the covariance score and the inverse-covariance score both get the top 12
+   pairs right, but they differ at the top 36. What causes the difference, and why does it matter
+   for contact prediction from real alignments?
+   <strong>Answer:</strong> The toy couples columns along a spanning tree of the contact graph, so a
+   pair two steps apart, $i$ to $j$ to $k$, is correlated even when $i$ and $k$ are far apart in
+   space. Plain covariance cannot tell a direct coupling from a transitive one: it put 1 of the 9
+   such pairs in its top 36 and scored 0.722, while the inverse covariance, which conditions on all
+   other columns, scored 0.750 and included none. Real alignments have the same problem at much
+   larger scale, which is why coevolution methods invert a covariance estimate and apply an average
+   product correction. The toy difference is one or two pairs, so it is a mechanism, not an effect
+   size.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces where the ideas come from and what to read next.
+
+CASP was founded to settle accuracy claims by blind test, and for a long while the record was one of
+slow progress: contact prediction from alignments stalled near 20% accuracy from 2000 to 2014,
+improved with better statistics in 2016, and improved again with convolutional networks in 2018,
+which drove CASP13's jump in 3D accuracy. [Inter-residue contacts][casp]
+
+CASP14 in 2020 was the break. The assessors reported that one group's models rivalled experimental
+structures, and summarised the four changes AlphaFold2 described at the conference: a network stage
+that outputs coordinates rather than distance distributions, attention in place of convolution,
+protein-specific features such as covalent geometry built into the network, and per-residue
+confidence output directly. [Discussion][casp] The full method was published in 2021. [The AlphaFold
+network][jumper] Reproduction followed quickly, with Baek and colleagues' three-track network
+[Results, Complexes][baek], and so did coverage, with the AlphaFold database's first release.
+[Abstract, pLDDT section][varadi]
+
+Next steps: for the model machinery, [attention](/en/wiki/attention/),
+[self-attention](/en/wiki/self-attention/), the [transformer](/en/wiki/transformer/) and [equivariant
+networks](/en/wiki/equivariant-networks/); for the geometry, [rigid
+transformations](/en/wiki/rigid-transformations/) and the [SVD](/en/wiki/svd/); for the signal and
+the training tricks, [covariance and correlation](/en/wiki/covariance-correlation/), [masked language
+modeling](/en/wiki/masked-language-modeling/) and
+[self-distillation](/en/wiki/self-distillation/); for judging the claims, [benchmark
+design](/en/wiki/benchmark-design/), [benchmark contamination](/en/wiki/benchmark-contamination/),
+[out-of-distribution](/en/wiki/out-of-distribution/) and [uncertainty
+calibration](/en/wiki/uncertainty-calibration/). See also `drug-discovery`, `genomics-ai`,
+`materials-discovery` and `scientific-discovery`.
+
+[jumper]: https://www.nature.com/articles/s41586-021-03819-2
+[casp]: https://pmc.ncbi.nlm.nih.gov/articles/PMC8726744/
+[baek]: https://pmc.ncbi.nlm.nih.gov/articles/PMC7612213/
+[varadi]: https://pmc.ncbi.nlm.nih.gov/articles/PMC8728224/

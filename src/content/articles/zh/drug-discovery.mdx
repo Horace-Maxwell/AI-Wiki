@@ -1,0 +1,347 @@
+---
+{"topic": "drug-discovery", "locale": "zh", "title": "AI 药物发现：输入分子，输出基准分数", "description": "药物发现里的机器学习，就是把分子变成数字再预测某个性质。本文讲三种主要表示（SMILES、指纹、分子图）、消息传递网络怎样读分子图、为什么随机划分会高估模型而骨架划分不会、虚拟筛选怎样用富集因子来衡量、从头分子设计必须打败什么基准线，以及为什么基准分数提高离一款获批药物还很远。", "kind": "concept", "level": "intermediate", "sources": ["neural-message-passing-2017", "moleculenet-benchmark-scoped-019", "dude-hidden-bias-scoped-019", "guacamol-benchmark-scoped-019", "clinical-trial-success-scoped-019"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author). Ran example.py with the pinned CPython 3.12 / numpy 1.26.4 interpreter under single-threaded BLAS and confirmed stdout is byte-identical to example.stdout.txt and to the text block in both languages; confirmed the python block is byte-identical to example.py in en.mdx and zh.mdx; reviewed the code for the fingerprint hashing, the fixed sum-aggregation graph readout plus trained logistic layer, the random versus scaffold split, the ROC-AUC implementation and the enrichment factor at one percent, and re-derived the enrichment arithmetic and the exercise answers by hand. Re-read the five cited sources myself as full text obtained by ordinary fetches (Gilmer et al. PMLR PDF, sections 1 to 9 with Table 1 and the DFT footnote; MoleculeNet arXiv v3 PDF, related work, Methods on datasets, splitting, metrics and featurization, the results and conclusion with Table 3, and the BBBP rows of Table 6; Chen et al. PLOS ONE HTML, introduction, results, discussion, pose sensitivity and conclusions, whose tables are images so only running-text numbers were used; GuacaMol arXiv v2 PDF, sections 1, 3, 4, 5.1, 5.2 with Tables 1 and 2 and the quality-filter paragraph; Wong, Siah and Lo PMC HTML, summary, data, methodology, Table 1, the therapeutic-group and biomarker sections and the duration paragraph) and checked every number, date, author and attribution against them. Also ran the repository draft checks for MDX and KaTeX compilation, the prose stock-phrase scanner, the content schema and the alias contract, and verified prerequisites and related IDs against the catalogue, that every wiki link points to a published article, and that alias names collide with nothing in src/data/aliases.json or in the other pending-019 folders. Not checked: rendered page layout in a browser, the sources' own supplementary material, and anything outside the five cited papers.", "reviewRecord": "drug-discovery"}
+---
+<h2 id="intuition">猜下一个该测哪个分子</h2>
+
+一个药物项目的候选分子，远多于它能做实验的数量。机器学习在这里的用处是猜哪些值得去测。把每个分子变成数字，用已知答案的分子拟合模型，再给其余分子排序。真正要紧的问题不是模型准不准，而是这个排序能不能在从没见过的分子上省下实验。
+
+设想一位化学家，冰箱里有两万个化合物，预算只够测两百个。其中大约3%有活性，所以随机挑两百个大约能找到6个。有用的模型会把活性分子挪到名单前面。
+
+下面的全部内容由三件事决定。分子是图而不是向量，所以第一个选择是怎样编码它。分子是按共享的核心成族出现的，所以随机训练／测试划分会夸大模型的能力。而流程的终点是临床试验：进入一期的项目里，大约七分之一最终获批。[表1][wong]
+
+本文只描述所引论文测到了什么。它不提供任何医疗或临床建议，也不对任何公司的化合物作判断。
+
+<h2 id="theory">表示、基准、筛选、生成</h2>
+
+本节沿流程推进：先编码分子，再给基准打分，然后是筛选、生成和临床。
+
+### 把分子变成输入
+
+常见编码有三种，按保留结构的多少递增排列。
+
+<strong>SMILES 字符串</strong>把分子写成文本，就是一串字母和括号。MoleculeNet 里的大多数数据集这样存分子，有些还附带三维坐标。[Datasets][wu]
+
+<strong>指纹</strong>是固定长度的子结构计数向量。扩展连通性指纹从每个重原子出发向外生长出子结构，给每个子结构分配一个标识符，再把它们全部哈希进一个定长的二值向量。MoleculeNet 用的是 RDKit 生成的 ECFP4 指纹。[Featurization][wu] 任何标准分类器都能直接吃这种向量，这也是指纹长期成为该领域主力的原因。
+
+<strong>分子图</strong>把原子作为节点、化学键作为边，两者都带特征。Gilmer 等人用的原子特征是原子类型、原子序数、电子受体与给体标记、芳香性、杂化方式和氢原子数，边上带键类型和原子间距离。[Table 1, §6][gilmer]
+
+指纹只算一次，之后固定不变；图模型则学出自己的特征。MoleculeNet 把后一类叫可学习的特征化，并报告它在多数数据集上有帮助，附带的告诫见下文。[Conclusion][wu]
+
+### 从图预测一个性质
+
+从结构预测活性是化学里最老的机器学习任务。它的经典名字是定量结构活性关系（QSAR）。现代做法是消息传递网络，其一般形式见已出版的[图神经网络](/zh/wiki/graph-neural-networks/)和[消息传递](/zh/wiki/message-passing/)两文。这个框架有两个阶段、三个学到的函数。[§2][gilmer]
+
+$$m_v^{t+1}=\sum_{w\in N(v)}M_t\big(h_v^t,h_w^t,e_{vw}\big),\qquad h_v^{t+1}=U_t\big(h_v^t,m_v^{t+1}\big),\qquad \hat y=R\big(\{h_v^T\mid v\in G\}\big)$$
+
+用文字说：原子 $v$ 从每个与它成键的邻居 $w$ 收一条消息，这条消息由学到的函数 $M_t$ 从两个原子状态和键特征 $e_{vw}$ 造出。学到的更新函数 $U_t$ 把它并入隐状态 $h_v^t$。经过 $T$ 轮后，学到的读出函数 $R$ 把这组原子状态变成一个预测。
+
+$R$ 有一条性质不是可选项。它必须对原子状态的置换保持不变：分子没有标准的原子顺序，重新编号不该改变答案。[§2][gilmer]
+
+Gilmer 等人指出，文献中已有的八个模型都是这一框架的特例。[§2][gilmer] 他们最好的变体在 QM9 上测试：约13.4万个最多九个重原子的类药有机分子，每个分子有13项由密度泛函理论（DFT）算出的性质。[§4][gilmer] 它在其中11项上达到了化学界设定的“化学精度”目标，并在全部13项上取得已发表的最好误差，击败了建立在手工设计表示（如 ECFP4）上的基准方法。[§8, Table 2][gilmer] 它的吸引力在速度：原本每个分子约需一小时的 DFT 计算，换成了一个推理快约30万倍的网络。[§3, 脚注1][gilmer]
+
+这个结果带着两条告诫。那里的“化学精度”是相对 DFT 标签衡量的，不是相对自然；论文自己说，覆盖这些分子真实实验值的数据集并不存在。[§1][gilmer] 而且这些目标是小分子的量子力学性质，不是对某个蛋白的活性。
+
+### 一个基准必须规定什么
+
+MoleculeNet 要解决一个具体问题：各篇论文用的子集、指标和划分都不同，于是两个结果常常无法比较。[Related work][wu] 它汇集了17个数据集集合、70万个以上化合物上的800多个任务，装进开源的 DeepChem 包。[Abstract, Conclusion][wu] 一般原则见已出版的[基准设计](/zh/wiki/benchmark-design/)一文。
+
+每个数据集都配有数据、一个指标和一种划分。指标的选择不是摆设。MoleculeNet 建议正例率低于2%时用精确率—召回率曲线下面积，否则用 ROC 曲线下面积。原因是精确率除以“预测为正”这个很小的池子，而假正例率除以真负例那个很大的池子；活性分子稀少时，几个假正例几乎不动后者，却会毁掉前者——而虚拟筛选的正例率极低。[Metrics][wu] 相关统计见已出版的 [PR-AUC](/zh/wiki/pr-auc/)、[ROC-AUC](/zh/wiki/roc-auc/) 和[类别不平衡学习](/zh/wiki/imbalanced-learning/)三文。
+
+### 划分方式就是那个实验
+
+随机划分是机器学习里的默认做法。MoleculeNet 明确说它对化学数据往往并不正确，并提供了替代方案。[Introduction][wu]
+
+- <strong>随机划分。</strong>把行随机分到训练、验证和测试，比例 80/10/10。
+- <strong>骨架划分。</strong>按分子的二维结构框架，即骨架来分，用 RDKit 的实现。把结构不同的分子分开，使它比随机划分更难。[Dataset splitting][wu]
+- <strong>时间划分与分层划分。</strong>用较早的数据训练、较新的数据测试，用于 PDBbind；或按标签排序分配使每个子集覆盖完整标签范围，用于 QM7。[Dataset splitting][wu]
+
+骨架划分为什么更难，可以讲得很具体。实验数据是成族积累的：一个核心加二十个变体。随机划分把测试分子的表亲留在训练集里，于是模型可以靠认出它所属的族来给它打分。这是一种[数据泄漏](/zh/wiki/data-leakage/)；分组留出的一般处理见[训练测试划分](/zh/wiki/train-test-splits/)。
+
+MoleculeNet 对 HIV、BACE 和 BBBP 推荐骨架划分，并报告恰好在这三个上，训练、验证与测试分数之间的差距越来越大。[Table 1, 结果][wu] 效应很大。BBBP 为两千多个化合物标注了血脑屏障透过性。指纹上的逻辑回归训练 ROC-AUC 为0.986、验证0.958、测试0.699；随机森林则是1.000、0.956、0.714。[Table 6][wu]
+
+### 虚拟筛选与对接
+
+虚拟筛选给已经存在的库排序。对接是给候选分子打分的一种办法：把它放进蛋白的结合口袋，估计契合程度。衡量一次筛选的标准是早期富集，也就是排序顶部比随机好多少。
+
+$$\mathrm{EF}_\alpha=\frac{\text{hits}(\alpha)/(\alpha N)}{H/N}$$
+
+用文字说：取有 $N$ 个分子的库里排名最前的 $\alpha$ 比例，把其中的活性分子数记为 $\text{hits}(\alpha)$，再把这一段的命中率除以整库的命中率 $H/N$，其中 $H$ 是活性分子总数。随机排序得到1。当库里的活性分子比这一刀能装的分子还少时，上限是 $1/\alpha$；当活性分子更多时，这一刀装不下它们，上限就是更小的 $N/H$。
+
+这里也是基准出错最显眼的地方。Chen 等人检查了 DUD-E：一个被广泛使用的数据集，覆盖102个蛋白靶点的活性分子和性质匹配的诱饵分子，卷积网络在上面常常报出高于0.9的 ROC-AUC。[Introduction][chen] 他们给每个靶点训了两个网络：一个用受体—配体复合物，一个只用配体、把受体换成单个虚拟原子。两组分数几乎一样——决定系数0.98，两者平均 ROC-AUC 都是0.98，平均绝对差0.001——所以这些网络并没有在读蛋白。[结果][chen]
+
+两种偏差能解释它。同一靶点的活性分子彼此相似，作者称之为类似物偏差。而诱饵分子是这样挑的：按与每个活性分子的指纹相似度排序，丢掉最相似的75%，只留最不相似的25%，这让它们很容易被区分出来。[讨论][chen] 更惊人的是问题的范围。在102个靶点中的74个上，用另一个靶点的配体训练的模型也能以高于0.9的 ROC-AUC 把活性分子和诱饵分子分开，所以按序列相似度过滤并不能消除这种偏差；而把诱饵分子换成其他靶点的活性分子之后，在功能不相关的靶点上测试的模型平均 ROC-AUC 为0.500，也就是随机水平。[结果][chen] 两个已发表的、在 PDBbind 上训练的网络，在这些靶点上也并不比对接程序 AutoDock Vina 更好。[结果, 讨论][chen]
+
+### 生成分子
+
+从头设计走的是反方向：生成具有所需性质组合的分子，而不是给已有分子排序。动机是规模。当前算力大约能筛 $10^{13}$ 量级的库，而类药化学空间估计在 $10^{24}$ 到 $10^{60}$ 个结构之间。[§1][brown] 相关模型家族见已出版的[生成模型](/zh/wiki/generative-models/)和[变分自编码器](/zh/wiki/variational-autoencoders/)两文。
+
+GuacaMol 是这个任务的基准套件。它的分布学习基准问的是生成的分子是否有效、唯一、新颖，并且分布与训练集相似；它的目标导向基准则要求生成器重新发现一款已知药物、命中某个分子式，或同时优化多项性质。它还包含两条刻意设置的笨基准线：从训练集随机采样，以及直接挑出数据集中已有的最好分子——后者代表纯虚拟筛选。[§3, §4][brown]
+
+它有两个结果值得带走。在目标导向套件上，一个基于图的遗传算法总分最高，17.983，高于 SMILES 语言模型的17.340和“数据集最优”的12.144：一个经典算法追平甚至超过了神经生成器。[Table 2][brown] 而用力优化会损害质量。取每个任务产出的前100个分子：数据集基准线和语言模型各有77%通过了 GuacaMol 的质量过滤器，而基于图的遗传算法是40%，图蒙特卡洛树搜索是22%。[§5.2][brown] 这些过滤器是高精确率、低召回率的替代指标：被拒的分子大概确实不好，但过滤规则并不完整。[§3][brown]
+
+### 一个基准提升能走多远
+
+Wong、Siah 和 Lo 用406,038条试验记录估计了临床成功率，这些记录覆盖185,994次独立试验和21,143个化合物，时间从2000年1月到2015年10月。[摘要, §2][wong] 对工业界发起、覆盖所有适应症的项目，从进入一期到获批的概率是13.8%；这个数字是沿整条研发路径统计出来的，不是各阶段转移率的乘积。[表1, §3][wong]
+
+这个数字要配三条限定。它以项目已进入一期为条件，所以高于常被随口引用的1%到3%。[§4.1][wong] 它随疾病领域差别极大：肿瘤学3.4%，而传染病疫苗33.4%。[§4.1][wong] 而它耗时很长：肿瘤学以外项目在临床阶段的中位总时长为5.9到7.2年，肿瘤学为13.1年。[§4.5][wong]
+
+那篇论文里没有任何内容涉及 AI；它是整条流程所面对的基础比率。分子基准衡量的是某个性质或某次实验测定的结果，而获批取决于在患者身上的疗效与安全性，那是没有任何分子基准在衡量的东西。临床数据确实提示了一件能改变胜率的事：用生物标志物筛选患者的项目，总体成功概率几乎是不用的两倍，10.3%对5.5%，基于2005年以后的数据。[§4.2][wong] 作者自己的敏感性检验对它提出了质疑：把定义放宽到包含仅仅在评估某个新生物标志物的试验，差异就消失了。[§4.2][wong]
+
+<h2 id="implementation">一条可以跑起来的玩具流程</h2>
+
+下面的代码从头到尾跑一条合成的流程，并打印出后文引用的每个数字。其中每个分子、标签和数字都是编的。它们不是化学，也不是性能数据。
+
+<strong>这个世界。</strong>四种假想的原子类型（C、N、O、S）和24个环状“骨架”。每个分子是一个骨架加上1到4个取代原子。活性是三项之和的逻辑函数：每个成键氮—氧对 $+2.2$（玩具里的药效团）、每个硫原子 $-0.9$，以及一个标准差1.8的按骨架偏移。这个偏移让活性部分地取决于核心，而这正是随机划分会掩盖的东西：一个能认出核心的模型，不学那个基序也能拿到好分数。
+
+<strong>两种表示。</strong>第一种是512位的哈希指纹，经两轮原子环境生长。第二种是两轮<strong>固定</strong>求和聚合消息传递的28个数读出：每个原子的状态装着它自己的独热类型、邻居类型之和，以及邻居那些和的和；读出把这三者加总，再加上前两者的外积，而外积数的是成键的类型对。两种表示都不经训练。两者都喂给同一个逻辑回归，这让比较只关于表示本身。种子是1904，在看结果之前就定了，也没有调过；单次玩具运行不是多个种子上的平均。
+
+```python
+# Machine learning across a toy drug-discovery pipeline: two molecular representations
+# (hashed substructure fingerprints and message-passing graph features), random versus
+# scaffold-style splits, and an enrichment factor. All molecules and labels are synthetic.
+from zlib import crc32
+
+import numpy as np
+
+rng = np.random.default_rng(1904)
+ATOMS = ("C", "N", "O", "S")  # four pretend atom types, indices 0-3
+MOTIF = (1, 2)  # the toy pharmacophore: a nitrogen bonded to an oxygen
+N_SCAFFOLDS = 24
+
+
+def sigmoid(z):
+    return 1 / (1 + np.exp(-np.clip(z, -30, 30)))
+
+
+def make_scaffolds():
+    # Each scaffold is a ring with a fixed atom pattern: a core shared by many molecules.
+    cores = []
+    for s in range(N_SCAFFOLDS):
+        size = 5 + s % 4
+        bonds = [(i, (i + 1) % size) for i in range(size)]
+        if s % 2:
+            bonds.append((0, size // 2))
+        cores.append((rng.integers(0, len(ATOMS), size), bonds))
+    return cores
+
+
+def build_dataset(n, scaffolds, offset, base):
+    which = rng.integers(0, N_SCAFFOLDS, n)
+    n_sub = rng.integers(1, 5, n)
+    sub_types = rng.integers(0, len(ATOMS), (n, 4))
+    where = rng.random((n, 4))
+    coin = rng.random(n)
+    mols = []
+    for k in range(n):
+        core_types, core_bonds = scaffolds[which[k]]
+        types, bonds = list(core_types), list(core_bonds)
+        for j in range(n_sub[k]):
+            parent = int(where[k, j] * len(types))
+            types.append(int(sub_types[k, j]))
+            bonds.append((parent, len(types) - 1))
+        types = np.array(types)
+        motif = sum(1 for a, b in bonds if (types[a], types[b]) in (MOTIF, MOTIF[::-1]))
+        sulfur = int(np.sum(types == 3))
+        logit = base + 2.2 * motif - 0.9 * sulfur + offset[which[k]]
+        mols.append({"scaffold": int(which[k]), "types": types, "bonds": bonds,
+                     "motif": motif, "y": float(coin[k] < sigmoid(logit))})
+    return mols
+
+
+def neighbours(mol):
+    adj = [[] for _ in mol["types"]]
+    for a, b in mol["bonds"]:
+        adj[a].append(b)
+        adj[b].append(a)
+    return adj
+
+
+def fingerprint(mol, bits=512):
+    # Hashed substructure counts, in the spirit of an extended-connectivity fingerprint:
+    # every atom environment is hashed into one bit, and environments grow for two rounds.
+    adj = neighbours(mol)
+    ident = [crc32(b"a%d" % int(t)) for t in mol["types"]]
+    vec = np.zeros(bits)
+    for _ in range(3):
+        for i in range(len(ident)):
+            vec[ident[i] % bits] += 1.0
+        ident = [crc32(("%d|%s" % (ident[i], sorted(ident[j] for j in adj[i]))).encode())
+                 for i in range(len(ident))]
+    return vec
+
+
+def graph_features(mol):
+    # Two rounds of message passing with sum aggregation. The state of atom i holds its own
+    # one-hot type x_i, the sum m_i of its neighbours' types, and the sum m2_i of their m.
+    # The readout sums a fixed function of each atom state: x, m, m2 and outer(x, m).
+    adj = neighbours(mol)
+    X = np.zeros((len(mol["types"]), len(ATOMS)))
+    for i, t in enumerate(mol["types"]):
+        X[i, int(t)] = 1.0
+    M = np.array([X[j].sum(axis=0) for j in adj])
+    M2 = np.array([M[j].sum(axis=0) for j in adj])
+    pairs = X.T @ M  # pairs[s, t] counts bonds from an atom of type s to one of type t
+    return np.concatenate([X.sum(0), M.sum(0), M2.sum(0), pairs.ravel()])
+
+
+def logistic_fit(F, y, steps=800, lr=0.4, lam=2e-3):
+    F = np.column_stack([np.ones(len(F)), F])
+    w = np.zeros(F.shape[1])
+    for _ in range(steps):
+        w -= lr * (F.T @ (sigmoid(F @ w) - y) / len(y) + lam * w)
+    return w
+
+
+def logistic_score(w, F):
+    return np.column_stack([np.ones(len(F)), F]) @ w
+
+
+def roc_auc(y, s):
+    order = np.argsort(s, kind="stable")
+    ranks = np.empty(len(s))
+    ranks[order] = np.arange(1, len(s) + 1)
+    pos, neg = int(np.sum(y == 1)), int(np.sum(y == 0))
+    return (ranks[y == 1].sum() - pos * (pos + 1) / 2) / (pos * neg)
+
+
+scaffolds = make_scaffolds()
+# Activity depends partly on the core, not only on the motif: this is what a random split hides.
+offset = rng.normal(0, 1.8, N_SCAFFOLDS)
+data = build_dataset(2000, scaffolds, offset, base=-1.4)
+labels = np.array([m["y"] for m in data])
+groups = np.array([m["scaffold"] for m in data])
+has_motif = np.array([m["motif"] > 0 for m in data])
+print("synthetic set: %d molecules, %d scaffolds, active fraction %.3f"
+      % (len(data), N_SCAFFOLDS, labels.mean()))
+print("  mean atoms %.1f; share with the N-O motif %.3f; active %.3f with it, %.3f without"
+      % (np.mean([len(m["types"]) for m in data]), has_motif.mean(),
+         labels[has_motif].mean(), labels[~has_motif].mean()))
+
+FP = np.array([fingerprint(m) for m in data])
+GF = np.array([graph_features(m) for m in data])
+print("  representation sizes: fingerprint %d bits, graph features %d numbers"
+      % (FP.shape[1], GF.shape[1]))
+
+# Two ways to hold molecules out: by row, and by scaffold (whole cores unseen in training).
+perm = rng.permutation(len(data))
+cut = int(0.75 * len(data))
+test_cores = list(range(0, N_SCAFFOLDS, 4))
+held = np.isin(groups, test_cores)
+splits = (("random", perm[:cut], perm[cut:]),
+          ("scaffold", np.where(~held)[0], np.where(held)[0]))
+print()
+print("split sizes: random %d train / %d test; scaffold %d / %d with %d held-out scaffolds"
+      % (cut, len(data) - cut, int(np.sum(~held)), int(np.sum(held)), len(test_cores)))
+
+fitted = {}
+for name, tr, te in splits:
+    row = []
+    for F in (FP, GF):
+        w = logistic_fit(F[tr], labels[tr])
+        row.append((roc_auc(labels[te], logistic_score(w, F[te])),
+                    roc_auc(labels[tr], logistic_score(w, F[tr])), w))
+    fitted[name] = row
+    print("  %-8s split: fingerprint train %.3f / test %.3f; graph train %.3f / test %.3f"
+          % (name, row[0][1], row[0][0], row[1][1], row[1][0]))
+print("  test ROC-AUC, random minus scaffold: fingerprint %+.3f; graph features %+.3f"
+      % (fitted["random"][0][0] - fitted["scaffold"][0][0],
+         fitted["random"][1][0] - fitted["scaffold"][1][0]))
+
+# The graph model can be read: find the weight on counts of bonded nitrogen-oxygen pairs.
+w_graph = fitted["scaffold"][1][2]
+pair_block = w_graph[1 + 3 * len(ATOMS):]
+motif_cells = (MOTIF[0] * len(ATOMS) + MOTIF[1], MOTIF[1] * len(ATOMS) + MOTIF[0])
+print("  weight on bonded %s-%s counts: %+.3f and %+.3f; largest other pair weight %+.3f"
+      % (ATOMS[MOTIF[0]], ATOMS[MOTIF[1]], pair_block[motif_cells[0]], pair_block[motif_cells[1]],
+         max(pair_block[i] for i in range(len(ATOMS) ** 2) if i not in motif_cells)))
+
+# Virtual screening: rank a large, mostly inactive library and measure early enrichment.
+library = build_dataset(20000, scaffolds, offset, base=-11.0)
+lib_y = np.array([m["y"] for m in library])
+lib_GF = np.array([graph_features(m) for m in library])
+scores = logistic_score(w_graph, lib_GF)
+hit_rate = lib_y.mean()
+k = int(0.01 * len(library))
+top = np.argsort(-scores, kind="stable")[:k]
+print()
+print("virtual screening on %d molecules: hit rate %.4f (%d actives)"
+      % (len(library), hit_rate, int(lib_y.sum())))
+print("  top 1%%: %d molecules, %d actives, precision %.3f, enrichment factor %.1f"
+      % (k, int(lib_y[top].sum()), lib_y[top].mean(), lib_y[top].mean() / hit_rate))
+motif_counts = np.array([m["motif"] for m in library], dtype=float)
+motif_top = np.argsort(-motif_counts, kind="stable")[:k]
+print("  one-rule baseline (rank by motif count): %d actives, enrichment factor %.1f"
+      % (int(lib_y[motif_top].sum()), lib_y[motif_top].mean() / hit_rate))
+print("  to find %d actives you assay %d molecules by model rank, about %.0f at random"
+      % (int(lib_y[top].sum()), k, lib_y[top].sum() / hit_rate))
+```
+
+程序输出：
+
+```text
+synthetic set: 2000 molecules, 24 scaffolds, active fraction 0.376
+  mean atoms 9.0; share with the N-O motif 0.622; active 0.543 with it, 0.102 without
+  representation sizes: fingerprint 512 bits, graph features 28 numbers
+
+split sizes: random 1500 train / 500 test; scaffold 1546 / 454 with 6 held-out scaffolds
+  random   split: fingerprint train 0.960 / test 0.920; graph train 0.886 / test 0.897
+  scaffold split: fingerprint train 0.961 / test 0.874; graph train 0.858 / test 0.917
+  test ROC-AUC, random minus scaffold: fingerprint +0.046; graph features -0.019
+  weight on bonded N-O counts: +7.312 and +7.312; largest other pair weight +2.189
+
+virtual screening on 20000 molecules: hit rate 0.0319 (639 actives)
+  top 1%: 200 molecules, 171 actives, precision 0.855, enrichment factor 26.8
+  one-rule baseline (rank by motif count): 158 actives, enrichment factor 24.7
+  to find 171 actives you assay 200 molecules by model rank, about 5352 at random
+```
+
+<strong>基序是可学的，也确实被学到了。</strong>带 N-O 基序的分子有0.543的比例是活性的，不带的只有0.102；在成键 N-O 对计数上的拟合权重是 $+7.312$，而任何其他成键对上的最大权重是 $+2.189$。
+
+<strong>随机划分讨好了一个模型，却没讨好另一个。</strong>在随机划分下，指纹模型的测试 ROC-AUC 达到0.920；留出整个骨架后它掉到0.874，损失0.046。图特征没有损失：0.897对0.917。机制是看得见的。哈希指纹记录的是完整的原子环境，所以它能认出一个核心并吸收这个核心的偏移；表亲在训练集里时这有用，表亲不在时就什么也不是。那28个图特征是原子和成键对的计数，几乎分不清一个环和另一个环，所以它本来就没有依赖核心的信号可丢。这是关于玩具怎么搭出来的事实——按骨架的偏移是故意放进去的，而图读出是固定的、不是训练出来的——而不是关于指纹与图网络高下的发现。它确实说明的一点是：随机分数与分组分数之间的差，量的是一个模型有多依赖族群归属。训练分数把这件事完全藏住了：两种划分下是0.960和0.961，而测试分数移动了0.046。
+
+<strong>给库排序会把活性分子集中起来。</strong>这个两万分子的库有3.19%是活性的，共639个活性分子。排名最前的1%包含200个分子、171个活性分子：精确率0.855，富集因子26.8。要靠随机做实验找到171个活性分子，大约需要5,352次。由于库里的活性分子（639）比这一刀能装的分子（200）更多，上限不是 $1/\alpha=100$，而是 $N/H=1/0.0319\approx31.3$，所以26.8已经接近上限。只按基序计数排序能找到158个活性分子，富集因子24.7——这就是 GuacaMol 那条“数据集最优”教训的缩影。在同样的数据上跑过一条平凡的基准线之前，基准数字说明不了什么。
+
+<h2 id="limitations">这些数字没能确立什么</h2>
+
+本节列出方法、来源和模拟的局限。
+
+<strong>更好的表示不等于更好的分子。</strong>MoleculeNet 报告图模型在17个数据集中的11个上拿到最好的测试分数，并在同一段里附上告诫：它们在数据稀少的复杂任务上不够稳健；而在严重类别不平衡的分类数据集上，核 SVM 在正例召回上胜过它们。[Conclusion][wu] 单任务数据集样本数在三千以下时，模型之间的差别就不明显了，核 SVM 和树集成在数据稀缺时更稳健——而多数实验测定数据集就是这么小。[结果][wu]
+
+<strong>基准分数可能在衡量数据集，而不是化学。</strong>在一个人工构造的测试集上表现好，不能作为模型学到了蛋白—配体相互作用的证据；Chen 等人建议在方法开发中极其谨慎地使用 DUD-E。[Conclusion][chen] 只要负例是构造出来而非测出来的，同样的风险就会出现；参见已出版的[基准污染](/zh/wiki/benchmark-contamination/)一文。那两个网络和 Vina 也都没能分开两个化学上相似的因子 Xa 配体，它们实测的亲和力分别是1 nM 和7 pM；而把几乎相同的分子区分开，恰恰是药物化学需要的。[Pose sensitivity][chen]
+
+<strong>骨架划分更难，但不等于更真实。</strong>它测的是对未见框架的泛化，时间划分测的是另一回事。两者都没有复现真实的研发过程——在真实过程里，你接下来合成哪些分子取决于上一轮学到了什么。一般问题见[分布外泛化](/zh/wiki/out-of-distribution/)，怎样挑下一个实验见[主动学习](/zh/wiki/active-learning/)和[贝叶斯优化](/zh/wiki/bayesian-optimization/)。
+
+<strong>MoleculeNet 自己对生物学那一端的判断是谨慎的。</strong>生物物理和生理学数据集上的结果弱于其他类别；在数据驱动的生理学变得普遍有用之前，可能需要更好的特征化或更多数据。[Conclusion][wu]
+
+<strong>临床基础比率与 AI 无关。</strong>那个13.8%是逐路径计算的，针对工业界发起方，以进入一期为条件，基于2000到2015年的数据。[表1][wong] 它是候选药物进入的环境，不是对任何方法的测量。本文不对处于试验中的 AI 设计化合物作任何断言，因为这里读过的来源都没有报告这类内容。
+
+<strong>这个模拟是玩具。</strong>四种原子类型、24个环、一条编出来的活性规则、一个种子。那些 AUC、富集因子和权重展示的是算术的形状，不是行业性能。玩具里的图特征化是一个固定的求和聚合读出加一层训练出来的线性层，不是 Gilmer 等人意义上训练出来的消息传递网络。
+
+<h2 id="exercises">习题</h2>
+
+这些习题覆盖划分问题、一次手算、一次证据判断、一个设计选择和一个边界情形。
+
+1. 为什么随机训练／测试划分对活性数据集是乐观的，而骨架划分测的又是什么？
+   <strong>答案：</strong>这类数据集里的分子是按共享核心成族出现的。随机划分把同一族的成员分到两边，于是模型可以靠认出测试分子所属的族来打分，而不是靠驱动活性的化学。骨架划分把整个核心分到一边，正如 MoleculeNet 对 HIV、BACE 和 BBBP 所做的，于是测试衡量的是对未见框架的泛化。MoleculeNet 报告恰好在这三个数据集上训练—验证—测试的差距越来越大，并称骨架划分是更强的检验。
+2. 一个五万分子的库里有250个活性分子。某模型排名前1%中有75个活性分子。请算出命中率、前1%的精确率、1%处的富集因子，以及这个因子最大可能取什么值。
+   <strong>答案：</strong>命中率是 $250/50000=0.005$。前1%是500个分子，所以精确率是 $75/500=0.15$，富集因子是 $0.15/0.005=30$。250个活性分子比500个位置还少，所以上限在所有活性分子都落进这一刀时取到：精确率 $250/500=0.5$，于是 $0.5/0.005=100$，也就是 $1/\alpha$。
+3. 一个卷积网络在某个对接基准上以0.98的 ROC-AUC 把活性分子和诱饵分子分开。哪一个实验能告诉你它是否学到了蛋白—配体相互作用，而这个实验真被做过时结果如何？
+   <strong>答案：</strong>把受体换成一个虚拟原子、只留配体，再训练同一个网络。Chen 等人在全部102个 DUD-E 靶点上这样做了。只用配体的分数和用受体—配体的分数彼此同步，决定系数0.98；两者平均 ROC-AUC 同为0.98，平均绝对差0.001。所以高分来自配体的性质，包括诱饵分子是怎样选出来的，而不是来自相互作用。
+4. 你能做300次实验测定。你的库有十万个分子，历史命中率接近0.3%。你会训练一个生成模型、跑一次虚拟筛选，还是做别的？你会汇报什么？
+   <strong>答案：</strong>只有300次测定时，瓶颈是测哪些分子，所以给现有库排序，把预算花在顶部；期望产出是命中率乘以富集因子再乘以300。生成器是用来提出库外分子的，而正如 GuacaMol 所示，它必须打败“数据集最优”基准线才有价值。它优化出的产物还可能过不了质量过滤器：基于图的遗传算法通过率40%，数据集基准线77%。汇报 PRC-AUC 或早期富集，而不是 ROC-AUC，因为 MoleculeNet 建议正例率低于2%时用 PRC-AUC；另外要在骨架划分或时间划分下评测。
+5. 在玩具运行里，留出骨架让指纹模型损失0.046的 ROC-AUC，而那28个数的图特征化毫无损失。为什么？什么会改变这一点？
+   <strong>答案：</strong>玩具里按骨架的偏移，就是那部分取决于核心的活性。哈希指纹记录完整的原子环境，所以它能认出核心并吸收它的偏移，这在随机划分下有用、在骨架划分下失效。那28个图特征只是原子类型和成键对的计数，几乎分不清一个环与另一个环，所以本来就没有依赖核心的信号可丢。给图这一侧足够的容量去识别核心，例如一个隐状态更宽、真正训练出来的消息传递网络，这个差距就会回来。所以这个对比是这个玩具的性质，不是对两种表示的排名。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这些想法的来处，以及接下来读什么。
+
+从结构预测性质在深度学习之前已有数十年历史，叫 QSAR，用手工设计的描述符喂给标准分类器。转向学到的图表示在2017年被整合起来：Gilmer 等人把已有的八个神经模型统一进消息传递框架。[§2, §8][gilmer] 基准基础设施随后跟上：2018年的 MoleculeNet 固定了数据集、指标和划分，并把它们装进 DeepChem。[Abstract, Dataset splitting][wu] 接着到来的是纠偏的文献，两篇其实都是关于实验设计的：2019年的 GuacaMol，其中一个遗传算法胜过了神经生成器 [Table 2][brown]；以及同在2019年的 Chen 等人，他们把卷积网络在 DUD-E 上的表现归因于类似物偏差和诱饵偏差。[Conclusion][chen] Wong、Siah 和 Lo 在2019年的估计给出了整条流程所面对的基础比率。[表1, §4.1][wong]
+
+接下来：架构这一侧见[图神经网络](/zh/wiki/graph-neural-networks/)、[消息传递](/zh/wiki/message-passing/)和[等变网络](/zh/wiki/equivariant-networks/)。评测这一侧见[训练测试划分](/zh/wiki/train-test-splits/)、[数据泄漏](/zh/wiki/data-leakage/)、[基准设计](/zh/wiki/benchmark-design/)、[基准污染](/zh/wiki/benchmark-contamination/)、[分布外泛化](/zh/wiki/out-of-distribution/)和 [PR-AUC](/zh/wiki/pr-auc/)。关于下一步测什么，见[主动学习](/zh/wiki/active-learning/)和[贝叶斯优化](/zh/wiki/bayesian-optimization/)。关于生成器，见[生成模型](/zh/wiki/generative-models/)和[变分自编码器](/zh/wiki/variational-autoencoders/)。关于稀疏标签，见[多任务学习](/zh/wiki/multi-task-learning/)和[迁移学习](/zh/wiki/transfer-learning/)。另见 `protein-structure`、`genomics-ai`、`materials-discovery` 和 `scientific-discovery`。
+
+[gilmer]: https://proceedings.mlr.press/v70/gilmer17a/gilmer17a.pdf
+[wu]: https://arxiv.org/pdf/1703.00564v3
+[chen]: https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0220113
+[brown]: https://arxiv.org/pdf/1811.09621v2
+[wong]: https://pmc.ncbi.nlm.nih.gov/articles/PMC6409418/

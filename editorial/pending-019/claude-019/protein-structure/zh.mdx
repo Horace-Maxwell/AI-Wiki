@@ -1,0 +1,410 @@
+---
+{"topic": "protein-structure", "locale": "zh", "title": "蛋白质结构预测：从序列到坐标", "description": "蛋白质结构预测把一条氨基酸链变成三维坐标。本文讲 CASP 怎样盲测预测结果、RMSD、GDT_TS 和 lDDT 各自衡量什么、序列比对里的进化信号从何而来、AlphaFold 2 怎样由 MSA 表示、带三角更新的成对表示和结构模块搭起来、pLDDT 与预测对齐误差分别意味着什么和不意味着什么，以及这些预测仍然无法告诉你什么。", "kind": "concept", "level": "intermediate", "sources": ["alphafold2-nature-scoped-019", "casp14-overview-scoped-019", "rosettafold-3track-scoped-019", "alphafold-db-scoped-019"], "version": 1, "review": "written"}
+---
+<h2 id="intuition">一条会自己折叠的链</h2>
+
+蛋白质是一条氨基酸链，它会折叠成一个特定的形状，而形状决定了这个蛋白质做什么。蛋白质结构预测要解决的问题，就是只凭序列算出那个形状。2020年的一次盲测判定：对单体、有序的蛋白质，这个问题已经解决。[Discussion][casp]
+
+设想一条很长的串珠项链，每次扔下去都会落成同一个缠结形状。珠子的顺序决定了这个缠结。读珠子很便宜，而在实验室里测出那个缠结又慢又贵。
+
+正是这种不对称推动了整个领域。AlphaFold 数据库建立时，UniProt 存有近2.2亿条不重复的蛋白质序列，而蛋白质数据库（PDB）只存有略多于18万个实验结构，覆盖5.5万多种不同的蛋白质。[引言][varadi]
+
+本文讲预测怎样被打分、信号从哪里来、AlphaFold 2 是怎样搭起来的，以及它的输出仍然说不了什么。本文只描述所引论文写了什么，不提供任何医疗建议。
+
+<h2 id="theory">打分、信号、架构、限度</h2>
+
+本节先讲盲测和那几个指标，再讲共进化信号、AlphaFold 2 的架构、一次独立复现，以及那个数据库。
+
+### 那场盲测
+
+CASP 是每两年举行一次的社区实验。组织者挑选那些实验结构即将发布、但尚未公开的蛋白质，把序列发给大家。参赛者要在三周内交回模型，自动服务器要在72小时内交回。随后由独立评估者给每个模型打分。[引言][casp]
+
+盲测这件事本身就是关键。一个学出来的预测器是在已知结构上拟合的，所以如果答案已经在蛋白质数据库里，高分可能衡量的是检索而不是预测。参见[基准设计](/zh/wiki/benchmark-design/)和[基准污染](/zh/wiki/benchmark-contamination/)。
+
+CASP14 在2020年举行。它吸引了来自19个国家的97个研究组，测试215种方法，提交了六万七千多份预测。有52个实验结构按时送到，以68个建模目标的形式发布，之后被整理成96个评估单元。[引言][casp]
+
+### 这些分数的含义
+
+文献里反复出现三个度量，而它们的分歧很有启发性。
+
+最老的是最优叠合之后的均方根偏差。预测结构和实验结构处在不同的坐标系里，所以你得先把一个搬到另一个上面。
+
+$$\mathrm{RMSD}=\min_{R\in SO(3),\,t\in\mathbb R^3}\sqrt{\frac1N\sum_{i=1}^{N}\lVert Rx_i+t-y_i\rVert^2}$$
+
+用文字说：$x_i$ 是残基 $i$ 的预测位置，$y_i$ 是它的实验位置，最小值取遍对预测结构的所有旋转 $R$ 和平移 $t$。正是取这个最小值，才让 RMSD 衡量形状，而不是衡量模型碰巧摆在哪里。
+
+使最小值达到的旋转有闭式解，来自 Kabsch，下面的例子就用它。
+
+$$H=\sum_i (x_i-\bar x)(y_i-\bar y)^{\mathsf T}=U\Sigma V^{\mathsf T},\qquad R=V\,\mathrm{diag}(1,1,\det(VU^{\mathsf T}))\,U^{\mathsf T}$$
+
+用文字说：把两组点都中心化，构造3×3的交叉协方差 $H$，再做它的奇异值分解；旋转从奇异向量里读出来，而那个行列式项在需要时翻转最后一个轴，使答案是旋转而不是镜像。参见[刚体变换](/zh/wiki/rigid-transformations/)和[奇异值分解](/zh/wiki/svd/)。
+
+RMSD 有一个已知的弱点：它是平方平均，所以少数几个摆错的残基就能主导它。因此 CASP 用 GDT_TS 来评定主链一致度，那是一个多尺度的计数，数的是有多少 Cα 原子落在一组距离阈值之内。在这个尺度上高于50左右，折叠通常就是对的。[Figure 1][casp]
+
+$$\mathrm{GDT}=\frac{100}{|\mathcal C|}\sum_{c\in\mathcal C}\frac{1}{N}\big|\{i:\lVert Rx_i+t-y_i\rVert\le c\}\big|,\qquad \mathcal C=\{1,2,4,8\}\ \text{Å}$$
+
+用文字说：叠合之后，数出落在1 Å、2 Å、4 Å 和8 Å 之内的残基比例，把这四个比例取平均，再写成百分数。一埃（Å）是一米的百亿分之一；一个碳原子约1.4 Å 宽。[Main][jumper] CASP 自己的 GDT_TS 会对每个阈值重新拟合叠合，所以上面这个公式（也就是例子里算的那个）是简化版。CASP14 报告说，GDT_TS 90大致对应1.5 Å 的 Cα-RMSD，GDT_TS 80对应约2.5 Å。[RMSD comparison][casp]
+
+第三个度量是 lDDT，它比较的是原子间距离而不是叠合后的位置，所以即使整个模型没法一次对齐，局部预测得好的区域也能拿到高分。AlphaFold 的作者选它，是因为它能报告结构域的准确度而不必先把链切成结构域。[Methods][jumper]
+
+### CASP14 测到了什么
+
+结果是一次台阶式变化。最佳模型的趋势线在容易的目标上起点接近 GDT_TS 95，到最难的目标上落到85左右；而此前各届 CASP 的趋势线在容易那一端只到约90——评估者把这个水平看作实验误差设下的实际上限。96个目标中约三分之二越过了那个上限，被判定在主链准确度上可与实验相比。[Figure 1 text][casp] 评估者把这归功于一个研究组的深度学习方法 AlphaFold2：只有四个目标上有别的组拿到更高的 GDT_TS。其他组也有大幅进步，而 CASP14 的服务器达到了 CASP13 中所有组的最好水平。[Text][casp]
+
+AlphaFold 自己的论文用另一种方式报告数字。在 CASP14 的结构域上，它的主链准确度中位数是0.96 Å 的 r.m.s.d.95（即95%残基覆盖下的 Cα RMSD），而次优方法是2.8 Å；在一组训练截止之后发布的 PDB 链上，3,144条链的主链 RMSD 中位数是1.46 Å。[Main, Fig. 2a][jumper]
+
+### 信号从哪里来
+
+在此之前有两条路线：一条模拟物理相互作用，另一条读进化史；只要没有解析过的近缘同源物，两者都远达不到实验精度。[Main][jumper]
+
+进化这个想法正是现代网络所消化的东西。把一个蛋白质的序列与它在各物种中的亲缘序列排在一起：这张表就是多序列比对（MSA）。如果两个残基在折叠结构里相互接触，其中一个发生突变往往会被另一个的突变补偿，于是这两列会一起变化。因此相关的列提示了接触。
+
+这个想法在 CASP 里的历史，能纠正任何“进步是平滑的”叙事。在最有把握的那批长程接触上，准确率从2000到2014年一直停在20%左右。2016年它靠更好的经典统计方法几乎翻倍到接近50%，2018年又靠深度卷积网络升到约70%，而这一跳带来了 CASP13 在三维准确度上的提升。到 CASP14，二值接触准确率没有进一步提高；精力已经转向预测整个距离分布。[Inter-residue contacts][casp]
+
+原始相关有一个已知的缺陷。如果残基 $i$ 接触 $j$、$j$ 接触 $k$，那么即使 $i$ 和 $k$ 离得很远，这两列也会一起变化。所以共进化方法会对协方差估计求逆——这相当于在所有其他列的条件下看每一对——然后再减掉一个校正项。
+
+$$S_{ij}=\big\lVert \big(C^{-1}\big)_{ij}\big\rVert_F,\qquad S'_{ij}=S_{ij}-\frac{\bar S_i\,\bar S_j}{\bar S}$$
+
+用文字说：$C$ 是独热编码后各比对列的协方差矩阵，加了一个小的岭项使它可逆。对残基 $i$ 和 $j$，取逆矩阵中对应的块，用 Frobenius 范数 $\lVert\cdot\rVert_F$ 衡量它的大小。第二步是平均积校正：$\bar S_i$ 是第 $i$ 行的平均分，$\bar S$ 是总平均，减掉它们的积可以去掉按残基的偏置。参见[协方差与相关性](/zh/wiki/covariance-correlation/)。
+
+### AlphaFold 2 是怎样搭起来的
+
+这个网络有三种输入：序列、用 jackhmmer 和 HHBlits 构建的同源序列 MSA，以及可选的模板结构。这些检索是按高召回调的，所以原始 MSA 里会出现虚假匹配——而这与网络训练时的条件一致。[Methods][jumper]
+
+主干并排保存两个数组：一个 $N_{\text{seq}}\times N_{\text{res}}$ 的 MSA 表示，和一个 $N_{\text{res}}\times N_{\text{res}}$ 的成对表示，每对残基一个条目。[The AlphaFold network][jumper] 更新它们的模块叫 Evoformer，它的指导思想是把结构预测当作三维空间中的图推断，边连接空间上靠近的残基。[Evoformer][jumper] 有两个机制要紧。
+
+- <strong>两个数组互相说话。</strong>MSA 表示通过逐元素外积再对序列求和来更新成对表示，而且每一个模块都做一次，不是只做一次。然后成对表示的 logit 被投影回去，给 MSA 内部的注意力加偏置，从而闭合这个回路。[Evoformer][jumper]
+- <strong>成对更新按三角形组织。</strong>一个蛋白质的成对描述只有满足诸如距离三角不等式这样的约束，才可能对应唯一的三维结构，所以更新作用在边的三角形上：三角自注意力为缺失的那条边补一个额外 logit，三角乘性更新用两条边去更新第三条。单用其中任一个机制都能产出高准确度的结构；两者结合更准。[Evoformer][jumper]
+
+整套机制从头到尾都是注意力；见[注意力](/zh/wiki/attention/)、[自注意力](/zh/wiki/self-attention/)和 [Transformer](/zh/wiki/transformer/)。
+
+结构模块把这些变成坐标。它把主链表示为每个残基各一个相对全局坐标系的旋转和平移——作者称之为残基气体——每个旋转从单位矩阵出发，每个位置从原点出发。其中有一个选择违反直觉：细化过程中链的约束是被故意打破的，这样网络在重排结构时就不必解复杂的闭环问题；肽键几何由一个违规损失来鼓励，只在最后用 Amber 力场做一次松弛时才被强制满足。[End-to-end][jumper]
+
+结构模块内部的注意力是几何的。不变点注意力在通常的查询、键、值之外再加上在每个残基局部坐标系里产生的三维点，于是结果对全局旋转和平移不变，并偏向空间局部性。[End-to-end, Methods][jumper] 为什么这种性质是设计进去而不是学出来的，见[等变网络](/zh/wiki/equivariant-networks/)。主损失是坐标系对齐点误差：它在许多种对齐下（每个残基坐标系一种）比较预测与真实的原子位置，用截断的 L1 惩罚；它也是 AlphaFold 手性的主要来源，而一个对称的损失给不了这个。最后，整个网络会在自己的输出上反复跑几遍，作者称之为循环回收，它以很小的额外训练时间显著提升准确度。[End-to-end, The AlphaFold network][jumper]
+
+训练用的是2018年4月30日之前发布的 PDB 结构，并与结构损失一起训练了若干个头：一个预测分箱距离的距离图头，一个重建输入 MSA 被遮盖部分的 BERT 式目标（见[掩码语言建模](/zh/wiki/masked-language-modeling/)），以及一个预测按残基分箱 lDDT-Cα 的小头。[Methods][jumper] 之后又用噪声学生式[自蒸馏](/zh/wiki/self-distillation/)进一步提高准确度：先用训练好的网络为355,993条 Uniclust30 序列预测结构，把这些预测筛成一个高置信子集，再用完全相同的架构在 PDB 数据与这些预测的混合上从头训练。[Training with labelled and unlabelled data][jumper]
+
+### 置信度输出
+
+AlphaFold 报告两种自我评估，把它们混为一谈会造成真实的错误。
+
+pLDDT 是对 lDDT-Cα 的按残基预测。在10,795条链上，已发表的最小二乘拟合如下，皮尔逊相关分别为0.76和0.85。[Fig. 2c, 2d][jumper]
+
+$$\text{lDDT-C}\alpha \approx 0.997\,\text{pLDDT}-1.17,\qquad \text{TM-score}\approx 0.98\,\text{pTM}+0.07$$
+
+用文字说：pLDDT 几乎一比一地跟踪它所预测的那个局部准确度，而 pTM 跟踪全局 TM-score。两者都不是概率。这类说法怎样被检验，见已出版的[不确定性校准](/zh/wiki/uncertainty-calibration/)和[校准指标](/zh/wiki/calibration-metrics/)两文。
+
+AlphaFold 数据库把 pLDDT 存在 B 因子字段里，并用四档：90及以上是很高置信，70到90是置信，50到70是低，低于50是很低；而很低的分数与内在无序的高倾向相关。[pLDDT section][varadi]
+
+因为 lDDT 是局部的，所以一个模型可以处处保持高 pLDDT，却把两个各自正确的结构域摆成错误的相对角度。这正是数据库还记录第二种输出的原因。预测对齐误差给出的是：当预测与真实结构在残基 $y$ 上对齐时，残基 $x$ 处的期望位置误差；所以这个值取决于用哪个残基来对齐。它以埃为单位，上限截在31.75 Å；在相信某个相对结构域位置之前，该看的就是它。[PAE section][varadi]
+
+### 复现、速度与覆盖
+
+有一个独立的研究组在 DeepMind 之外复现了这个结果。Baek 等人列出了 AlphaFold2 在 CASP14 上给出的五个想法：从 MSA 出发而不是从处理过的协方差特征出发；用注意力取代二维卷积；在一维序列轨道和二维距离图轨道之间传递信息；用 SE(3) 等变 Transformer 直接细化坐标；以及贯穿所有层的端到端学习。[Opening][baek]
+
+他们最好的网络在三维坐标层面加了第三条轨道。按 CASP14 目标上的平均 TM-score，它胜过了最好的服务器组和排名第二的人工组，但仍然没有追上 AlphaFold2，作者把这部分归因于硬件对模型规模的限制。[Results][baek] 和 AlphaFold2 一样，它的准确度对比对深度的依赖比早先的方法更小。[Results][baek]
+
+代价是具体的：在约1.5小时的序列与模板检索之后，端到端版的 RoseTTAFold 在一块 RTX2080 GPU 上约需10分钟，可给出400残基以下蛋白质的主链坐标。[Results][baek] AlphaFold 在关掉集成时，384残基约需1.1分钟，2,500残基约需2.1小时。[Methods][jumper] 给这个三轨道网络输入两条或更多序列，就能直接预测一个复合物，跳过通常“先建模再对接”的流程。[Complexes][baek]
+
+覆盖随后到来。AlphaFold 蛋白质结构数据库的首次发布收录了21个模式生物蛋白质组、36万多个预测结构，并声明计划先超过一百万个结构，再覆盖一亿多条 UniRef90 代表序列。[Abstract, Conclusion][varadi]
+
+<h2 id="implementation">给一个玩具结构打分</h2>
+
+下面的代码搭出一个合成结构，给它的一个合成预测打分，并打印出后文引用的每个数字。其中每个坐标、序列和置信度值都是编的。它们都不是测量结果。
+
+<strong>这个结构。</strong>64个残基，每个残基一个点，代表一个 Cα 原子：残基0到25构成一条螺旋，26到29是转角，30到55是第二条螺旋，与第一条相距9.5 Å 且反平行，56到63是一条游走的尾巴，代表一个无序区。
+
+<strong>这个预测。</strong>它给每个坐标加0.45 Å 的噪声，把残基30以后的全部绕转角转7°（这是一个堆积错误），把尾巴每个坐标位移6 Å，然后对整条链施加一个任意的旋转和平移，于是在测量任何东西之前都必须先叠合。
+
+<strong>这个比对。</strong>接触是从玩具结构上读出来的：序列上相隔至少6、空间上相距不足8 Å 的残基对。然后沿这张接触图的一棵生成树耦合各列，子列以0.75的概率复制父列的字母，于是相关性会泄漏到相隔两步的列对上——这就是传递性问题的缩影。种子是2102，在看结果之前就定了，也没有调过；单次玩具运行不是多个种子上的平均。
+
+```python
+# How predicted protein structures are scored, and where the coevolution signal comes from.
+# Part 1: a synthetic two-domain backbone, optimal superposition (Kabsch), RMSD, a
+# GDT_TS-style score, a distance map and a per-residue confidence score.
+# Part 2: a synthetic alignment whose correlated columns reveal contacting residue pairs.
+# Every coordinate, sequence and confidence value here is invented, not measured.
+import numpy as np
+
+rng = np.random.default_rng(2102)
+L = 64  # residues; one point per residue, standing in for a C-alpha atom
+SEG1, SEG2 = np.arange(0, 26), np.arange(30, 56)  # two helices packed against each other
+CORE = np.arange(0, 56)  # the folded part: both helices and the turn between them
+TAIL = np.arange(56, L)  # a floppy tail, the stand-in for a disordered region
+
+
+def helix(n, start, axis, phase=0.0, radius=2.3, rise=1.5):
+    # A regular helix of n points along a unit axis, with an arbitrary perpendicular frame.
+    axis = axis / np.linalg.norm(axis)
+    u = np.cross(axis, [0.0, 0.0, 1.0] if abs(axis[2]) < 0.9 else [1.0, 0.0, 0.0])
+    u /= np.linalg.norm(u)
+    v = np.cross(axis, u)
+    t = np.arange(n) * 1.75 + phase
+    return (np.array(start) + np.outer(np.arange(n) * rise, axis)
+            + radius * (np.outer(np.cos(t), u) + np.outer(np.sin(t), v)))
+
+
+def true_structure():
+    # Two antiparallel helices 9.5 A apart, joined by a turn, plus a wandering tail.
+    a = helix(len(SEG1), [0.0, 0.0, 0.0], [0.0, 0.0, 1.0])
+    turn = a[-1] + np.outer(np.arange(1, 5), [2.4, 0.3, 0.8])
+    b = helix(len(SEG2), [9.5, 1.0, a[-1, 2] + 1.0], [0.0, 0.0, -1.0], phase=0.4)
+    tail = b[-1] + np.cumsum(rng.normal(0, 2.6, (len(TAIL), 3)) + np.array([1.4, 2.0, -0.6]), 0)
+    return np.vstack([a, turn, b, tail])
+
+
+def rotation(angle, axis):
+    axis = np.asarray(axis, dtype=float)
+    axis /= np.linalg.norm(axis)
+    K = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    return np.eye(3) + np.sin(angle) * K + (1 - np.cos(angle)) * (K @ K)
+
+
+def kabsch(P, Q):
+    # Rotation and translation that best map P onto Q in the least-squares sense.
+    pc, qc = P.mean(0), Q.mean(0)
+    U, _, Vt = np.linalg.svd((P - pc).T @ (Q - qc))
+    d = np.sign(np.linalg.det(Vt.T @ U.T))
+    R = Vt.T @ np.diag([1.0, 1.0, d]) @ U.T  # the sign fix keeps this a rotation, not a mirror
+    return R, qc - R @ pc
+
+
+def apply(R, t, P):
+    return P @ R.T + t
+
+
+def rmsd(P, Q):
+    return float(np.sqrt(np.mean(np.sum((P - Q) ** 2, axis=1))))
+
+
+def gdt_ts(P, Q, cutoffs=(1.0, 2.0, 4.0, 8.0)):
+    # A GDT_TS-style score: the mean share of residues within each cutoff after one global
+    # superposition. The CASP measure refits the superposition per cutoff, so this is simpler.
+    d = np.linalg.norm(P - Q, axis=1)
+    return float(np.mean([np.mean(d <= c) for c in cutoffs]) * 100)
+
+
+def distance_map(P):
+    return np.linalg.norm(P[:, None, :] - P[None, :, :], axis=2)
+
+
+truth = true_structure()
+# A prediction: small local error in the core, a 7-degree hinge error at the linker,
+# a badly placed tail, then an arbitrary rigid motion of the whole chain.
+pred = truth.copy()
+pred += rng.normal(0, 0.45, pred.shape)
+hinge, pivot = rotation(np.deg2rad(7.0), [0.3, 0.8, 0.5]), truth[29]
+moving = np.arange(30, L)
+pred[moving] = (pred[moving] - pivot) @ hinge.T + pivot
+pred[TAIL] += rng.normal(0, 6.0, (len(TAIL), 3))
+pred = apply(rotation(1.1, [0.2, -0.7, 0.6]), np.array([18.0, -9.0, 40.0]), pred)
+
+print("toy structure: %d residues, %d in the folded part, %d in the tail" % (L, len(CORE), len(TAIL)))
+print("  RMSD before superposition: %.2f A (it measures the rigid motion, not the prediction)"
+      % rmsd(pred, truth))
+
+R, t = kabsch(pred, truth)
+fit_all = apply(R, t, pred)
+print()
+print("after optimal superposition on all residues:")
+print("  RMSD all residues %.2f A; GDT_TS-style score %.1f" % (rmsd(fit_all, truth), gdt_ts(fit_all, truth)))
+Rc, tc = kabsch(pred[CORE], truth[CORE])
+fit_core = apply(Rc, tc, pred)
+print("after superposition on the folded part only:")
+print("  RMSD on those residues %.2f A; on the tail %.2f A; GDT_TS-style score on them %.1f"
+      % (rmsd(fit_core[CORE], truth[CORE]), rmsd(fit_core[TAIL], truth[TAIL]),
+         gdt_ts(fit_core[CORE], truth[CORE])))
+R1, t1 = kabsch(pred[SEG1], truth[SEG1])
+fit_seg1 = apply(R1, t1, pred)
+print("after superposition on the first helix only:")
+print("  RMSD on helix 1 %.2f A; on helix 2 %.2f A (the turn is modelled at a wrong angle)"
+      % (rmsd(fit_seg1[SEG1], truth[SEG1]), rmsd(fit_seg1[SEG2], truth[SEG2])))
+
+# Distance maps need no superposition at all.
+dm_true, dm_pred = distance_map(truth), distance_map(pred)
+block1, block2 = np.ix_(SEG1, SEG1), np.ix_(SEG2, SEG2)
+cross = np.ix_(SEG1, SEG2)
+print()
+print("mean absolute distance-map error, which no superposition can change:")
+print("  within helix 1 %.2f A; within helix 2 %.2f A; between the helices %.2f A; tail rows %.2f A"
+      % (np.abs(dm_true[block1] - dm_pred[block1]).mean(),
+         np.abs(dm_true[block2] - dm_pred[block2]).mean(),
+         np.abs(dm_true[cross] - dm_pred[cross]).mean(),
+         np.abs(dm_true[TAIL] - dm_pred[TAIL]).mean()))
+
+# A synthetic per-residue confidence score, in the spirit of pLDDT: it is predicted here,
+# not measured, and it only knows about local error, not about domain placement.
+local = np.array([np.abs(dm_true[i] - dm_pred[i])[max(0, i - 8):i + 9].mean() for i in range(L)])
+confidence = np.clip(97.0 - 11.0 * local + rng.normal(0, 2.0, L), 10.0, 99.0)
+keep = confidence >= 70.0
+print()
+print("confidence score (synthetic, standing in for pLDDT):")
+print("  mean %.1f in the folded part, %.1f in the tail; correlation with local error %.2f"
+      % (confidence[CORE].mean(), confidence[TAIL].mean(),
+         float(np.corrcoef(confidence, local)[0, 1])))
+print("  keeping the %d residues scored at least 70: RMSD %.2f A instead of %.2f A"
+      % (int(keep.sum()), rmsd(fit_core[keep], truth[keep]), rmsd(fit_core, truth)))
+
+# Part 2: where the evolutionary signal comes from. Contacts are read off the toy structure.
+SEP, CUTOFF, N_SEQ, Q = 6, 8.0, 1500, 4
+pairs = [(i, j) for i in range(L) for j in range(i + SEP, L)]
+pairs_set = set(pairs)
+contact = {p for p in pairs if dm_true[p] < CUTOFF}
+# Couple residues along a spanning tree of the contact graph: a child column copies its
+# parent's letter with probability 0.75. Correlation then also leaks to pairs two steps apart.
+adj = {i: [] for i in range(L)}
+for i, j in sorted(contact):
+    adj[i].append(j)
+    adj[j].append(i)
+tree, seen = [], set()
+for root in range(L):
+    if root in seen:
+        continue
+    seen.add(root)
+    order = [root]
+    while order:
+        i = order.pop(0)
+        for j in adj[i]:
+            if j not in seen:
+                seen.add(j)
+                tree.append((min(i, j), max(i, j)))
+                order.append(j)
+msa = rng.integers(0, Q, (N_SEQ, L))
+copy = rng.random((N_SEQ, len(tree))) < 0.75
+for k, (i, j) in enumerate(tree):
+    msa[:, j] = np.where(copy[:, k], msa[:, i], msa[:, j])
+
+Z = np.zeros((N_SEQ, L * Q))
+Z[np.arange(N_SEQ)[:, None], np.arange(L) * Q + msa] = 1.0
+Z -= Z.mean(0)
+C = Z.T @ Z / N_SEQ + 0.02 * np.eye(L * Q)
+J = np.linalg.inv(C)
+
+
+def pair_scores(matrix):
+    blocks = matrix.reshape(L, Q, L, Q)
+    S = np.sqrt(np.sum(blocks ** 2, axis=(1, 3)))
+    np.fill_diagonal(S, 0.0)
+    row, total = S.mean(1), S.mean()  # average product correction, as used for coevolution scores
+    return S - np.outer(row, row) / total
+
+
+def precision_at(scores, top):
+    ranked = sorted(pairs, key=lambda p: -scores[p])[:top]
+    return np.mean([p in contact for p in ranked]), ranked
+
+
+direct = set(tree)
+tree_adj = {i: set() for i in range(L)}
+for i, j in tree:
+    tree_adj[i].add(j)
+    tree_adj[j].add(i)
+indirect = {(min(a, c), max(a, c)) for b in range(L) for a in tree_adj[b] for c in tree_adj[b]
+            if a != c}
+indirect = {p for p in indirect if p in pairs_set} - direct - contact
+top_k = L // 5
+print()
+print("synthetic alignment: %d sequences, %d columns, %d letters; %d contacts at least %d apart"
+      % (N_SEQ, L, Q, len(contact), SEP))
+print("  directly coupled column pairs: %d (a spanning tree of the contact graph)" % len(direct))
+print("  pairs two coupling steps apart that are not contacts: %d" % len(indirect))
+print("  for scale: %d candidate pairs, %.3f of them are contacts, which is what random ranking gets"
+      % (len(pairs), len(contact) / len(pairs)))
+for name, matrix in (("covariance", C), ("inverse covariance", J)):
+    S = pair_scores(matrix)
+    prec, _ = precision_at(S, top_k)
+    deep, deep_ranked = precision_at(S, 3 * top_k)
+    print("  %-18s precision at top %d: %.3f; at top %d: %.3f, including %d of the %d indirect pairs"
+          % (name, top_k, prec, 3 * top_k, deep, sum(1 for p in deep_ranked if p in indirect),
+             len(indirect)))
+```
+
+程序输出：
+
+```text
+toy structure: 64 residues, 56 in the folded part, 8 in the tail
+  RMSD before superposition: 41.99 A (it measures the rigid motion, not the prediction)
+
+after optimal superposition on all residues:
+  RMSD all residues 4.87 A; GDT_TS-style score 66.4
+after superposition on the folded part only:
+  RMSD on those residues 1.37 A; on the tail 13.57 A; GDT_TS-style score on them 83.5
+after superposition on the first helix only:
+  RMSD on helix 1 0.66 A; on helix 2 2.48 A (the turn is modelled at a wrong angle)
+
+mean absolute distance-map error, which no superposition can change:
+  within helix 1 0.40 A; within helix 2 0.45 A; between the helices 1.30 A; tail rows 5.70 A
+
+confidence score (synthetic, standing in for pLDDT):
+  mean 90.3 in the folded part, 17.6 in the tail; correlation with local error -0.99
+  keeping the 56 residues scored at least 70: RMSD 1.37 A instead of 4.97 A
+
+synthetic alignment: 1500 sequences, 64 columns, 4 letters; 42 contacts at least 6 apart
+  directly coupled column pairs: 33 (a spanning tree of the contact graph)
+  pairs two coupling steps apart that are not contacts: 9
+  for scale: 1711 candidate pairs, 0.025 of them are contacts, which is what random ranking gets
+  covariance         precision at top 12: 1.000; at top 36: 0.722, including 1 of the 9 indirect pairs
+  inverse covariance precision at top 12: 1.000; at top 36: 0.750, including 0 of the 9 indirect pairs
+```
+
+<strong>叠合不是可选项。</strong>在叠合之前，RMSD 是41.99 Å。这个数字衡量的是我们施加的那个任意刚体运动，不是预测的质量。
+
+<strong>一小块糟糕的区域就能主导 RMSD。</strong>在全部64个残基上叠合，RMSD 是4.87 Å，GDT_TS 式分数是66.4。在56个折叠残基上叠合，这些残基上的 RMSD 是1.37 Å，分数是83.5，而那8个残基的尾巴偏离13.57 Å：八分之一条链就把全链 RMSD 挪动了3 Å 以上。这就是 CASP 为什么报告结构域分数、lDDT 为什么被设计成局部的。只在第一条螺旋上叠合时，这条螺旋是0.66 Å，第二条是2.48 Å——后者内部没问题，只是摆成了错误的角度。
+
+<strong>距离图能把这两种失败分开。</strong>距离图完全不需要叠合，所以没法靠挑一个对齐方式让它看起来更好。平均绝对距离误差在螺旋1内部是0.40 Å，在螺旋2内部是0.45 Å，但两条螺旋之间是1.30 Å，尾巴那些行是5.70 Å。每条螺旋都是对的；它们的相对位置不对。这个对照正是预测对齐误差存在的理由。
+
+<strong>置信度分数可以用来裁剪模型。</strong>我们这个合成分数在折叠部分平均90.3，在尾巴上平均17.6，与局部距离误差的相关系数是−0.99——这是我们怎么造它的性质，不是一个结果，因为这个分数就是那个误差的一个带噪线性函数。只留下得分不低于70的那56个残基，RMSD 是1.37 Å，而不是4.97 Å。那个4.97 Å 是在折叠部分上叠合之后、对全部64个残基测得的，所以它与上面的4.87 Å 不是同一个量——后者用的是在全部64个残基上拟合的叠合。
+
+<strong>相关的列确实能找到接触，而传递性问题出现在名单更深处。</strong>这个比对有1500条序列、64列、4种字母，1711个候选对里有42个是相隔至少6的接触，所以随机排序会得到0.025。协方差分数和逆协方差分数都把排名最前的12对全取对了，在 $L/5$ 处的精确率是1.000。只有33对是直接耦合的，因为生成树有33条边；另有9对相隔两个耦合步却不是接触。在前36对里，普通协方差得0.722，并包含那9对中的1对；逆协方差得0.750，一对也不包含。这个差距在一个64残基的玩具上只有一两对，所以要把它读作一种机制，而不是一个效应量。
+
+<h2 id="limitations">这些预测说不了什么</h2>
+
+本节先列出来源自己指出的限度，再列出模拟的限度。
+
+<strong>“已解决”有适用范围。</strong>评估者的说法是：对单体、有序的蛋白质，经典的折叠问题已经解决。[Discussion][casp] 他们自己的告诫就在同一篇文章里：复合物方面进展很小，多数目标是必然结合的组装体，而结合时的构象变化与链的相互缠绕仍是重大挑战。至少有两个 CASP14 目标在形成复合物时构象发生了大幅变化。[Multimers][casp]
+
+<strong>浅比对仍然伤害准确度。</strong>当 MSA 深度的中位数低于约30条序列时，AlphaFold 的准确度会明显下降；而高于约100条之后的增益很小。[MSA depth][jumper] 宏基因组数据库对序列稀少的家族很重要：去掉 BFD 在 CASP14 目标上损失0.4 GDT，去掉 MGnify 损失0.7 GDT，两个都去掉损失6.1 GDT，其中少数目标的变化超过20 GDT。[Methods][jumper] CASP14 自己在最难的目标上几乎没看到随比对深度下降的衰减，而评估者也提到了 AlphaFold 在30条序列以下发现的那种很大的离散度。[Discussion][casp]
+
+<strong>形状由别的链决定的蛋白质更弱。</strong>对那些形状主要由与其他链的接触造成的蛋白质，AlphaFold 要弱得多，典型情形是大复合物里起桥接作用的结构域；不过它常常能很好地预测相互缠绕的同聚体。[MSA depth][jumper] CASP14 里一个得分很差的目标，是一个52聚体鞭毛的亚基，它的单体构象由邻居决定，还包括一次结构域交换；参赛者是按孤立单体建模的，所以评估者说这种与实验的差异不是计算上的失败。[Text][casp]
+
+<strong>低分有可能是实验那一端的。</strong>一致度随 X 射线分辨率下降，在冷冻电镜目标上最低，而三个核磁共振目标里有两个得分很低。在一个细化子集中，模型与实验在105个残基上存在差异，其中64个靠近晶格接触，这提示局部构象是由晶体环境决定的。[Figure 4 text, lattice paragraph][casp]
+
+<strong>无序与动力学基本上没被衡量。</strong>评估者说 CASP 在这方面的数据有限：整个领域缺少用来评估表现的实验数据，而短时标的动力学仍然是分子动力学的事。[Discussion][casp]
+
+<strong>置信度分数不是准确度。</strong>pLDDT 预测的是 lDDT-Cα 这个局部度量，在已发表的拟合中皮尔逊相关为0.76，而它对相对结构域位置不作任何直接陈述。[Fig. 2c][jumper] 另一方面，AlphaFold2 自己报告的按残基误差在 CASP14 上按评估者的度量得了0.91分；而通用的模型准确度估计方法，在一次真实的 SARS-CoV-2 练习里没能把 AlphaFold 的模型挑为最好。[EMA section][casp]
+
+<strong>一个预测就是一个结构。</strong>AlphaFold 被训练去产出最可能出现在一条 PDB 记录里的那个结构，而且它能处理条件不完整的情形：在没有血红素存在时也能准确建模一个血红素结合区域。[Discussion][jumper] 对任何依赖多个构象的事情，这都是一个限度。
+
+<strong>这里有些数字已经过时或没读过。</strong>数据库那些数字来自2022年那篇论文 [Abstract][varadi]，而更晚的数据库规模本文没有读。用只在序列上训练的模型取代比对的蛋白质语言模型，是来源提到的一个真实方向，但这里没有读过关于它们的任何论文，所以本文不给出它们的任何数字。
+
+<strong>这个模拟是玩具。</strong>64个点、两条螺旋、四字母表、1500条编出来的序列、一个种子。那个合成置信度分数是故意用局部误差造出来的，所以它−0.99的相关性是一种构造，不是一个发现。GDT_TS 式分数只用一次全局叠合，而 CASP 的 GDT_TS 会对每个阈值重新拟合。那些共进化精确率描述的是这个玩具，不是真实比对上的接触预测。
+
+<h2 id="exercises">习题</h2>
+
+这些习题覆盖那场盲测、一次手算、一个反例、一次证据判断，以及共进化的机制。
+
+1. CASP 为什么在实验结构公开之前就发布序列，而这一点对一个学出来的预测器为什么比对物理模拟更要紧？
+   <strong>答案：</strong>因为这个测试必须是盲的。学出来的预测器是在已知结构上拟合的，所以如果答案已经在蛋白质数据库里，高分可能衡量的是检索而不是预测。CASP 挑选那些结构即将发布的蛋白质，给三周时间（服务器72小时），并由独立评估者打分。AlphaFold 的论文做了同一件事：在它训练截止之后发布的链上再做一次评测。
+2. 一个100残基的预测，在叠合之后有90个残基与真实位置相差0.8 Å，另10个相差9 Å。请算出全链 RMSD，以及用1、2、4、8 Å 阈值的 GDT_TS 式分数。然后只在那90个好残基上重算两者。
+   <strong>答案：</strong>均方偏差是 $(90\times0.8^2+10\times9^2)/100=(57.6+810)/100=8.676$ Å²，所以 RMSD 是 $\sqrt{8.676}\approx2.95$ Å。那10个坏残基落在每个阈值之外，90个好残基落在每个阈值之内，所以四项各为0.90，分数是90.0。只在90个好残基上算，RMSD 是0.8 Å，分数是100.0。一成的链几乎把 RMSD 翻了两番，而只让这个计数型度量掉了十分。
+3. 一个双结构域蛋白质的模型，每个残基的 pLDDT 都高于90，但两个结构域之间的相对角度是错的。这个置信度分数错了吗？
+   <strong>答案：</strong>没错。pLDDT 预测的是 lDDT-Cα，它衡量局部距离的一致度；AlphaFold 数据库说它应当用来判断单个结构域内部的置信度，因为各结构域准确而相对位置不准时 lDDT 仍可以很高。管相对位置的输出是预测对齐误差，也就是当两个结构在残基 $y$ 上对齐时、残基 $x$ 处的期望误差。文中玩具显示同样的分裂：两条螺旋内部的距离误差是0.40和0.45 Å，而两者之间是1.30 Å。
+4. 某篇总结说 CASP14“解决了蛋白质折叠”。评估者究竟声称了什么，你会给它加上他们自己的哪些告诫？
+   <strong>答案：</strong>他们写的是：一个研究组的深度学习方法给出了可与实验相比的结构，而这对单体、有序的蛋白质解决了经典的折叠问题。他们自己的告诫是：复合物方面进展很小；结合时的构象变化和相互缠绕的链仍然很难；CASP 关于无序与动力学的数据有限；而有些低分反映的是实验的不确定性而不是模型的错误——一个很差的目标是一个鞭毛亚基，它的形状由52个邻居决定。AlphaFold 还补充说，比对序列少于约30条时准确度会下降，而形状主要由其他链决定的蛋白质要弱得多；所以对一条只能找到约15个同源物的序列，你该预期准确度下降，先看按残基的置信度，再去检索宏基因组数据库。
+5. 在这个玩具比对里，协方差分数和逆协方差分数都把排名最前的12对取对了，但它们在前36对上不同。差别从哪里来，而这对真实比对上的接触预测为什么要紧？
+   <strong>答案：</strong>这个玩具沿接触图的一棵生成树耦合各列，所以相隔两步的一对（$i$ 到 $j$ 再到 $k$）即使在空间上离得很远也会相关。普通协方差分不清直接耦合和传递耦合：它把那9个这样的对中的1个放进了前36，得分0.722；而在所有其他列的条件下看问题的逆协方差得0.750，一个也没放进去。真实比对在大得多的尺度上有同样的问题，这正是共进化方法要对协方差估计求逆并施加平均积校正的原因。玩具上的差别只有一两对，所以它是一种机制，不是一个效应量。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这些想法的来处，以及接下来读什么。
+
+CASP 的创立是为了用盲测来裁决准确度的主张，而在很长一段时间里，记录是缓慢推进的：从比对预测接触的准确率在2000到2014年间停在20%左右，2016年靠更好的统计方法改善，2018年又靠卷积网络再次改善，而后者带来了 CASP13 在三维准确度上的跳跃。[Inter-residue contacts][casp]
+
+2020年的 CASP14 是那个突破。评估者报告说，一个研究组的模型可与实验结构相比，并总结了 AlphaFold2 在会上讲到的四项改变：增加一个直接输出三维坐标而不是以残基间概率分布结尾的网络阶段；用注意力取代卷积；把诸如共价几何这样的蛋白质专有特征放进网络结构；以及直接输出每个残基的置信度估计。[Discussion][casp] 完整方法在2021年发表。[The AlphaFold network][jumper] 复现很快跟上，那就是 Baek 等人的三轨道网络 [Results, Complexes][baek]；覆盖也跟上了，那就是 AlphaFold 数据库的首次发布。[Abstract, pLDDT section][varadi]
+
+接下来：模型机制这一侧见[注意力](/zh/wiki/attention/)、[自注意力](/zh/wiki/self-attention/)、[Transformer](/zh/wiki/transformer/)和[等变网络](/zh/wiki/equivariant-networks/)；几何这一侧见[刚体变换](/zh/wiki/rigid-transformations/)和[奇异值分解](/zh/wiki/svd/)；信号与训练技巧见[协方差与相关性](/zh/wiki/covariance-correlation/)、[掩码语言建模](/zh/wiki/masked-language-modeling/)和[自蒸馏](/zh/wiki/self-distillation/)；判断这些主张见[基准设计](/zh/wiki/benchmark-design/)、[基准污染](/zh/wiki/benchmark-contamination/)、[分布外泛化](/zh/wiki/out-of-distribution/)和[不确定性校准](/zh/wiki/uncertainty-calibration/)。另见 `drug-discovery`、`genomics-ai`、`materials-discovery` 和 `scientific-discovery`。
+
+[jumper]: https://www.nature.com/articles/s41586-021-03819-2
+[casp]: https://pmc.ncbi.nlm.nih.gov/articles/PMC8726744/
+[baek]: https://pmc.ncbi.nlm.nih.gov/articles/PMC7612213/
+[varadi]: https://pmc.ncbi.nlm.nih.gov/articles/PMC8728224/
