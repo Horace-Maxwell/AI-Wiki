@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "document-intelligence": ["ocr", "information-extraction", "transformer"],
+  "customer-support-ai": ["text-classification", "rag", "llm-hallucinations"],
   "industrial-inspection": ["knn", "roc-auc", "transfer-learning"],
   "predictive-maintenance": ["survival-analysis", "logistic-regression", "regression-metrics"],
   "demand-forecasting": ["regression-metrics", "quantile-regression", "time-series-forecasting"],
@@ -968,6 +970,24 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["document-intelligence", "named-entity-recognition"],
+  ["document-intelligence", "vision-language-models"],
+  ["document-intelligence", "question-answering"],
+  ["document-intelligence", "precision-recall"],
+  ["document-intelligence", "swin-transformer"],
+  ["document-intelligence", "calibration-metrics"],
+  ["document-intelligence", "data-labeling"],
+  ["document-intelligence", "application-selection"],
+  ["document-intelligence", "legal-document-analysis"],
+  ["customer-support-ai", "dialogue-systems"],
+  ["customer-support-ai", "rag-evaluation"],
+  ["customer-support-ai", "llm-calibration"],
+  ["customer-support-ai", "conformal-prediction"],
+  ["customer-support-ai", "difference-in-differences"],
+  ["customer-support-ai", "application-selection"],
+  ["customer-support-ai", "human-evaluation"],
+  ["customer-support-ai", "human-ai-teaming"],
+  ["customer-support-ai", "product-experimentation"],
   ["industrial-inspection", "one-class-svm"],
   ["industrial-inspection", "out-of-distribution"],
   ["industrial-inspection", "cost-sensitive-learning"],

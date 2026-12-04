@@ -1,0 +1,327 @@
+---
+{"topic": "document-intelligence", "locale": "zh", "title": "文档智能：把发票、表单和收据变成结构化数据", "description": "文档智能从发票、表单、收据等扫描文档和数字文档中抽取结构化信息。本文讲它的流程（OCR、版面分析、字段与键值抽取、文档分类），LayoutLM 怎样把词的位置和图像加进语言模型，Donut 这类免 OCR 模型怎样直接读取像素，FUNSD、CORD、DocVQA 等基准怎样给抽取打分，以及怎样把低置信度字段交给人工复核。", "kind": "engineering", "level": "intermediate", "sources": ["xu-layoutlm-2020-scoped-019", "kim-donut-2022-scoped-019", "jaume-funsd-2019-scoped-019", "mathew-docvqa-2021-scoped-019"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Ran example.py with the pinned Python and numpy 1.26.4 with one BLAS thread and confirmed stdout is byte-identical to example.stdout.txt; the python and output blocks in both languages are byte-identical to the files, and every number in the prose and exercises appears in the output. Reviewed the code for token-position field extraction in reading order and by layout, field-level precision, recall and F1 (a wrong value counts as both a false positive and a false negative), document exact match, normalized Levenshtein similarity and the review threshold trade-off with perfect reviewers; a separate probe run, not quoted in the article, confirmed that the 8 wrong values accepted at threshold 0.9 are all single-digit swaps, as the text says. Read in full as extracted text LayoutLM (arXiv v5, abstract to section 5 with Tables 1 to 3 and the recoverable part of Table 4), Donut (arXiv v5 main text, Tables 1 to 3 and figure captions), the whole FUNSD paper (arXiv v2) and the DocVQA main paper (arXiv v3, pp. 1 to 8), and checked the arXiv listing pages for venues. Re-derived the exercise arithmetic and the S = 0.9 example. Did a readability pass in both languages. Not checked: the Donut appendix, the DocVQA supplementary material (so ANLS is described but not given as a formula), and LayoutLMv2 or LayoutLMv3, which are mentioned only as Donut's tables report them.", "reviewRecord": "document-intelligence"}
+---
+<h2 id="intuition">像录入员那样读一页纸</h2>
+
+文档智能把发票、表单、收据等文档变成结构化数据，例如一行包含发票号、日期和总额的记录。它既要读出文字，也要弄清文字在页面上的位置。好的系统还知道自己什么时候没把握，并请人来核对。
+
+想象一位把发票录入账本的录入员。录入员不会像读小说那样逐行读页面。他们先找“总额”这个词，再看它的右边或正下方。他们也知道，每家供应商的发票版式都不一样。
+
+Xu 等人把文档 AI，也叫文档智能，描述为自动阅读、理解和分析商业文档的技术。这些文档包括采购单、发票、收据、合同和简历，可能是原生数字文件，也可能是从纸张扫描而来。他们的 LayoutLM 模型把每个词在页面上的位置加进语言模型。Kim 等人的 Donut 则跳过单独的文字识别步骤，直接从图像写出结构化输出。[§1][layoutlm] [abstract][donut]
+
+本文讲这条流程、两类模型、基准与抽取的打分方法，以及怎样决定哪些字段该由人来复核。
+
+<h2 id="theory">从像素到字段</h2>
+
+本节先跟随一份文档走完经典流程，再讲模型、基准和评分。
+
+### 经典流程
+
+典型的系统分三步。光学字符识别（OCR）在扫描页面上找到并读出文字，给出每个词及其边界框，即这个词所占的矩形。已出版的 [OCR](/zh/wiki/ocr/) 一文讲它怎样工作。接着，版面分析把词归成行、段落块、表格和表单字段。最后，抽取步骤挑出业务需要的字段，按固定格式写出。
+
+旁边常有两项相关任务。文档分类判断文档属于哪一类，例如发票、信件或备忘录，以便送到合适的抽取器。键值抽取把页面上的标签（例如“Invoice No:”）和它的值（例如“533”）配成一对。表格抽取则恢复行和列。
+
+为什么这很难？Xu 等人指出，版式和格式差别很大，扫描质量差，模板也复杂。[§1][layoutlm] 许多公司仍靠人工抽取数据，为每类文档手写规则和流程，格式一变就得重写。[§1][layoutlm] Jaume 等人补充说，商用模板工具需要有人为每个模板标出每个答案出现的区域。模板一多，这种做法就难以扩展。[§I][funsd]
+
+早期方法以规则为主：自下而上地把相连的深色像素归组，或自上而下地把页面递归切成栏和块。随后出现了统计学习方法，再后来是用于表格检测和版面分析的深度网络。[§1, §4][layoutlm]
+
+### 位置很重要
+
+在表单里，值通常位于键的右侧或正下方，很少在左侧或上方。Xu 等人正是用这一观察来说明为什么要把位置加进模型。[§2.2][layoutlm] 只看阅读顺序可能会切断这种联系。假设“Invoice No:”“Date:”“Total:”三个键排成一行，值在它们下方。从左上到右下阅读时，三个键会挨在一起，值都排在后面。
+
+### LayoutLM：文本加位置加图像
+
+LayoutLM 以 [BERT](/zh/wiki/bert/) 为起点。BERT 是在文本上预训练的 [Transformer](/zh/wiki/transformer/) 语言模型。LayoutLM 增加了两种输入。第一种是二维位置嵌入：每个词的边界框 $(x_0, y_0, x_1, y_1)$ 分别在一张横坐标表和一张纵坐标表里查找。第二种是图像嵌入，取自扫描页面上这个词所在的区域。[§2.3][layoutlm] 坐标被缩放到0–1000的网格上，让不同尺寸的页面能够对齐。[§3.4][layoutlm] 按照论文的描述和图2，我们把文本输入概括为：
+
+$$\mathbf e_i=\mathbf E_{\text{tok}}(w_i)+\mathbf E_{\text{pos}}(i)+\mathbf X(x_0)+\mathbf Y(y_0)+\mathbf X(x_1)+\mathbf Y(y_1)$$
+
+换句话说：第 $i$ 个词的向量，是它的词嵌入、它在序列中的位置，以及边界框四个坐标的查表结果之和。（这个概括省略了 BERT 的分段嵌入。）于是模型不仅知道一个词说了什么，还知道它在哪里。图像特征是后来针对具体任务微调时才加入的。
+
+预训练采用掩码视觉语言模型：遮住一部分词，但保留它们的位置，让模型根据上下文和版面猜出被遮住的词。[§2.4][layoutlm] 训练集是 IIT-CDIP 文档集，包含600多万份扫描文档、1,100万张页面图像；词的位置来自开源的 Tesseract OCR 引擎。[§3.1, §3.3][layoutlm] 对表单和收据，LayoutLM 给每个词打一个标签，这是一种[命名实体识别](/zh/wiki/named-entity-recognition/)。做分类时，它读取一个汇总标记。[§2.5, §3.5][layoutlm]
+
+结果显示了位置的价值。在 FUNSD 表单基准上，BERT-base 的词级 F1 为0.6026，RoBERTa-large 为0.7072。同时使用文本、版面和图像的 LayoutLM 提高到0.7927。在 SROIE 收据基准上，它达到0.9524，这一结果是用真实文本测得的，排除了 OCR 错误。在 RVL-CDIP 分类基准上，准确率为94.42%。[§3.6, Tables 1, 4, 5][layoutlm] 论文把原生数字文档排除在研究范围之外，视之为不需要 OCR 的特例。[§1][layoutlm]
+
+### Donut：不用单独的 OCR
+
+Kim 等人指出基于 OCR 的流程有三个问题。OCR 运行成本高，难以适应新的语言和文档类型，它的错误还会流入后面每一步。[abstract, §1][donut] 他们的 Donut 模型用 Swin Transformer 编码器读取页面图像。答案由 BART 文本解码器写出。输出是一个标记序列，可以一一对应地转换成 JSON，一种嵌套的键值格式。如果输出结构有误，这个字段就直接算作丢失。[§2.2][donut] 已出版的 [Swin Transformer](/zh/wiki/swin-transformer/) 和[视觉语言模型](/zh/wiki/vision-language-models/)两文介绍了这些组件。
+
+Donut 先学会阅读。预训练要求它按阅读顺序写出页面上的全部文字，相当于没有单独引擎的 OCR。数据是1,100万张 IIT-CDIP 页面，加上他们的生成器 SynthDoG 合成的页面。合成页面中文、日文、韩文和英文各50万张。[§2.3, §3.2][donut] 然后通过微调，教它输出任务需要的字段。
+
+在 CORD 收据基准上，Donut 报告的字段 F1 为84.1，基于树的准确率为90.9。每张图像用时1.2秒。LayoutLMv2 为78.9和82.4，每张1.7秒；LayoutLM 为78.4和81.3。[Table 2][donut] 在 RVL-CDIP 分类上，它报告95.30%，LayoutLMv2 为95.25%。[Table 1][donut] 在 DocVQA 上它得分较低，67.5对 LayoutLMv2 的78.1。作者也展示了，受输入分辨率限制，它可能漏掉大图中的小字。[Table 3, Fig. 6][donut] 他们还报告，基于 OCR 的模型的速度和准确率，很大程度上取决于所用的 OCR 引擎。[§3.4][donut]
+
+### 基准
+
+<strong>FUNSD</strong> 包含199份真实的扫描表单，149份用于训练，50份用于测试。它们取自 RVL-CDIP 文档集的表单类别。图像约100 dpi，噪声较多。[abstract, §II.A][funsd] 两部分合计有31,485个词和9,743个标注实体。[Table I][funsd] LayoutLM 论文描述同一数据集时写的是9,707个实体；本文采用 FUNSD 自己表格中的数字。 每个实体属于问题、答案、标题或其他之一，带有边界框和链接。例如，“Registration No.”是一个问题，链接到答案“533”。[§II.C][funsd] 作者把表单理解拆成词语分组、实体标注和实体链接三项任务。[§III.C][funsd] 他们的简单基线在标注上 F1 为0.57，在链接上只有0.04。[Table VI][funsd]
+
+<strong>CORD</strong> 约有800张训练、100张验证和100张测试收据图像，含30种字段。字段带有嵌套分组，例如每个商品项都包含名称、数量和价格。[§3.1][donut]
+
+<strong>DocVQA</strong> 针对文档图像提问。它在来自 UCSF 产业文档库6,071份文档的12,767张图像上，提出了50,000个问题。答案是从页面上逐字照抄的。[§3.1–3.2][docvqa] 问题被标为九种类型，例如表单、表格或列表、版面和手写。[§3.2][docvqa] 人在测试集上答对94.36%；最好的基线是先在阅读理解数据上、再在 DocVQA 上微调的 BERT 模型，答对55.77%。[Tables 1, 3][docvqa] 已出版的[问答](/zh/wiki/question-answering/)一文介绍阅读理解这一面。
+
+### 给抽取打分
+
+最常见的评分把每个字段判为对或错。只有当预测的字段与标准值完全相同时，才算真阳性（TP）。错误的值是假阳性（FP）；凡是没有被完全正确恢复的标准字段，无论填错还是缺失，都是假阴性（FN）。
+
+$$P=\frac{TP}{TP+FP},\qquad R=\frac{TP}{TP+FN},\qquad F_1=\frac{2PR}{P+R}$$
+
+换句话说：精确率是填出的字段中正确的比例；召回率是全部字段中被正确恢复的比例；F1 在两者之间取平衡。字段留空会降低召回率，但不影响精确率。见已出版的[精确率与召回率](/zh/wiki/precision-recall/)一文。
+
+Kim 等人强调了字段级 F1 漏掉的东西。错一个字符，整个字段就算失败；部分重合得不到分数；它也不考虑结构，例如哪个价格属于哪个商品。[§3.1][donut] 文档精确匹配更严格：只有所有字段都对，一份文档才算对。
+
+编辑距离能给部分分数。Levenshtein 距离 $L(a,b)$ 是把一个字符串变成另一个所需的最少单字符插入、删除和替换次数。Jaume 等人用一个归一化相似度来给 OCR 打分。[§III.B, Eq. 1][funsd]
+
+$$S(a,b)=1-\frac{L(a,b)}{\max(|a|,|b|)}$$
+
+换句话说：用1减去编辑次数除以较长字符串的长度。把“2025-03-18”读成“2025-08-18”，十个字符里需要一次编辑。所以 $S=0.9$，而精确匹配给0分。Jaume 等人用这个分数评估了被正确检测到的 FUNSD 词。Google Vision 约为94.4%，Tesseract 只有7.3%。他们把原因归于分辨率太低：Tesseract 至少需要300 dpi。[Table IV][funsd]
+
+对于嵌套输出，Kim 等人使用树编辑距离（TED），即把一棵树变成另一棵树所需的编辑次数。[§3.1][donut]
+
+$$\text{Acc}=\max\Big(0,\;1-\frac{\mathrm{TED}(\text{pr},\text{gt})}{\mathrm{TED}(\varnothing,\text{gt})}\Big)$$
+
+换句话说：把“预测变成标准树所需的编辑”与“从空树建出标准树所需的编辑”相比。完美的预测得1分，和空答案一样差的预测得0分。
+
+DocVQA 的主要分数是平均归一化 Levenshtein 相似度（ANLS），同样基于编辑距离。作者选择它，是为了让 OCR 错误造成的小偏差不像在精确匹配下那样被重罚。[§5.1][docvqa]
+
+<h2 id="implementation">从合成发票中抽取字段</h2>
+
+本节搭建一个小型抽取实验。所有发票都是虚构的，OCR 步骤也是模拟的。
+
+<strong>文档。</strong>600张发票各有三个目标字段：发票号、日期和总额。每张还有三个形状相同的干扰项：采购单号、到期日和小计。每个词以（文字，x，y，OCR 置信度）的形式给出。
+
+<strong>三种版式。</strong>“键在左”版式中，每个值位于其键的右侧。“表头行”版式中，键排成行，每个值在其键的正下方。第三种版式也是键在左，但发票号的标签换成了没见过的词“Ref:”。
+
+<strong>模拟 OCR。</strong>8%的值会有一个形近字符被替换。一半情况下是数字变成字母，这会破坏字段的形状，置信度降到0.40–0.90。另一半情况下是一个数字变成另一个数字，形状保持不变，置信度为0.55–0.95。干净的值置信度为0.75–1.00。
+
+<strong>两个抽取器。</strong>纯文本抽取器从左上到右下读词，取键后面的那个词。版面抽取器取同一行右侧或正下方最近的非键词。它的置信度等于 OCR 置信度；如果值的形状不对，就减半。
+
+<strong>复核。</strong>最后，我们把置信度低于阈值 $\theta$ 的字段和所有缺失字段交给复核人员，并假设他们能改正看到的每个错误。随机种子是批次号2019；我们没有挑选种子。
+
+```python
+# Field extraction from synthetic "invoices": words with x/y positions from a fake OCR step.
+# Compare a text-only extractor with one that uses layout, score fields, and route
+# low-confidence fields to human review. All documents are invented.
+import re
+import numpy as np
+
+rng = np.random.default_rng(2019)
+FIELDS = ["invoice_no", "date", "total"]
+KEYS = {"invoice_no": ["Invoice No:", "Inv #"], "date": ["Date:", "Issued:"], "total": ["Total:", "Amount Due:"]}
+DISTRACT = {"po": "PO No:", "due": "Due:", "sub": "Subtotal:"}
+TYPE = {"invoice_no": r"^\d{6}$", "date": r"^\d{4}-\d{2}-\d{2}$", "total": r"^\d+\.\d{2}$"}
+LETTER = {"0": "O", "1": "l", "5": "S", "8": "B"}  # breaks the field's shape
+DIGIT = {"3": "8", "8": "3", "1": "7", "7": "1", "5": "6", "6": "5"}  # keeps the shape
+
+
+def ocr(text):
+    """Fake OCR: sometimes swaps one look-alike character; confidence is noisy."""
+    if rng.random() < 0.08:
+        table, conf = (LETTER, rng.uniform(0.40, 0.90)) if rng.random() < 0.5 else (DIGIT, rng.uniform(0.55, 0.95))
+        spots = [i for i, ch in enumerate(text) if ch in table]
+        if spots:
+            i = spots[rng.integers(len(spots))]
+            return text[:i] + table[text[i]] + text[i + 1:], conf
+    return text, rng.uniform(0.75, 1.00)
+
+
+def make_invoice():
+    gold = {"invoice_no": "%06d" % rng.integers(10**5, 10**6),
+            "date": "2025-%02d-%02d" % (rng.integers(1, 13), rng.integers(1, 29)),
+            "total": "%d.%02d" % (rng.integers(100, 5000), rng.integers(0, 100))}
+    other = {"po": "%06d" % rng.integers(10**5, 10**6), "due": "2025-%02d-%02d" % (rng.integers(1, 13), rng.integers(1, 29)),
+             "sub": "%d.%02d" % (rng.integers(50, 4000), rng.integers(0, 100))}
+    style = rng.integers(3)  # 0: value right of key, 1: keys in a header row with values below, 2: unseen key words
+    pairs = [(KEYS[f][int(rng.integers(2))], gold[f]) for f in FIELDS] + [(DISTRACT[k], other[k]) for k in other]
+    if style == 2:
+        pairs[0] = ("Ref:", gold["invoice_no"])
+    order = rng.permutation(len(pairs))
+    words = [("ACME", 40, 20, 1.0), ("Supplies", 120, 20, 1.0)]
+    for slot, j in enumerate(order):
+        key, val = pairs[j]
+        jx, jy = rng.normal(0, 3, 2)
+        t, c = ocr(val)
+        if style == 1:
+            x, y = 40 + 130 * (slot % 3), 80 + 70 * (slot // 3)
+            words += [(key, x + jx, y + jy, 1.0), (t, x + jx, y + 25 + jy, c)]
+        else:
+            x, y = 40 + 260 * (slot % 2), 80 + 30 * (slot // 2)
+            words += [(key, x + jx, y + jy, 1.0), (t, x + 110 + jx, y + jy, c)]
+    return gold, words, style
+
+
+def reading_order(words):
+    return sorted(words, key=lambda w: (round(w[2] / 10), w[1]))
+
+
+def text_only(words):
+    seq = reading_order(words)
+    out = {}
+    for f in FIELDS:
+        out[f] = (None, 0.0)
+        for i, w in enumerate(seq[:-1]):
+            if w[0] in KEYS[f]:
+                out[f] = (seq[i + 1][0], seq[i + 1][3])
+    return out
+
+
+def with_layout(words):
+    out = {}
+    for f in FIELDS:
+        out[f] = (None, 0.0)
+        keys = [w for w in words if w[0] in KEYS[f]]
+        if not keys:
+            continue
+        k = keys[0]
+        best = []
+        for w in words:
+            dx, dy = w[1] - k[1], w[2] - k[2]
+            right = abs(dy) < 8 and 0 < dx < 200
+            below = abs(dx) < 20 and 0 < dy < 45
+            if (right or below) and w[0] not in sum(KEYS.values(), []) + list(DISTRACT.values()):
+                best.append((abs(dx) + abs(dy), w))
+        if best:
+            best.sort(key=lambda t: t[0])
+            w = best[0][1]
+            typed = re.match(TYPE[f], w[0]) is not None
+            out[f] = (w[0], w[3] * (1.0 if typed else 0.5))  # a value of the wrong shape is suspicious
+    return out
+
+
+def lev(a, b):
+    d = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        prev, d[0] = d[0], i
+        for j, cb in enumerate(b, 1):
+            prev, d[j] = d[j], min(d[j] + 1, d[j - 1] + 1, prev + (ca != cb))
+    return d[len(b)]
+
+
+def score(preds, golds):
+    tp = fp = fn = 0
+    nls, docs_ok = [], 0
+    for p, g in zip(preds, golds):
+        ok_all = True
+        for f in FIELDS:
+            v = p[f][0]
+            if v == g[f]:
+                tp += 1
+            else:
+                ok_all = False
+                fn += 1
+                fp += v is not None
+            nls.append(0.0 if v is None else 1 - lev(v, g[f]) / max(len(v), len(g[f])))
+        docs_ok += ok_all
+    prec, rec = tp / (tp + fp), tp / (tp + fn)
+    return prec, rec, 2 * prec * rec / (prec + rec), docs_ok / len(golds), float(np.mean(nls))
+
+
+docs = [make_invoice() for _ in range(600)]
+golds = [d[0] for d in docs]
+styles = np.array([d[2] for d in docs])
+print("600 synthetic invoices: %d key-right, %d header-row, %d unseen key words" % tuple(np.bincount(styles)))
+print("                 precision  recall    F1   doc exact  mean NLS")
+results = {}
+for name, fn_ in (("text only", text_only), ("with layout", with_layout)):
+    preds = [fn_(d[1]) for d in docs]
+    results[name] = preds
+    print("  %-12s     %.3f     %.3f   %.3f    %.3f     %.3f" % ((name,) + score(preds, golds)))
+for s, label in ((0, "key-right"), (1, "header-row")):
+    idx = np.where(styles == s)[0]
+    f1s = [score([results[n][i] for i in idx], [golds[i] for i in idx])[2] for n in results]
+    print("  F1 on %-10s layouts: text only %.3f, with layout %.3f" % (label, *f1s))
+
+# Human review of low-confidence or missing fields (assume reviewers fix every field they see).
+preds = results["with layout"]
+print()
+print("review fields with confidence < theta (missing fields always reviewed):")
+print("  theta  fields reviewed  field accuracy  doc exact  wrong values accepted")
+n_fields = len(docs) * len(FIELDS)
+for theta in (0.0, 0.5, 0.7, 0.8, 0.9):
+    reviewed = wrong_kept = 0
+    docs_ok = 0
+    for p, g in zip(preds, golds):
+        ok_all = True
+        for f in FIELDS:
+            v, c = p[f]
+            if v is None or c < theta:
+                reviewed += 1
+            elif v != g[f]:
+                wrong_kept += 1
+                ok_all = False
+        docs_ok += ok_all
+    print("  %.1f        %5.3f            %.3f        %.3f        %3d"
+          % (theta, reviewed / n_fields, 1 - wrong_kept / n_fields, docs_ok / len(docs), wrong_kept))
+```
+
+程序输出：
+
+```text
+600 synthetic invoices: 205 key-right, 193 header-row, 202 unseen key words
+                 precision  recall    F1   doc exact  mean NLS
+  text only        0.593     0.527   0.558    0.247     0.590
+  with layout      0.899     0.798   0.845    0.525     0.854
+  F1 on key-right  layouts: text only 0.901, with layout 0.901
+  F1 on header-row layouts: text only 0.036, with layout 0.952
+
+review fields with confidence < theta (missing fields always reviewed):
+  theta  fields reviewed  field accuracy  doc exact  wrong values accepted
+  0.0        0.112            0.910        0.743        162
+  0.5        0.142            0.940        0.827        108
+  0.7        0.182            0.980        0.940         36
+  0.8        0.346            0.989        0.968         19
+  0.9        0.684            0.996        0.987          8
+```
+
+<strong>位置挽救了表头行版式。</strong>在键在左的发票上，两个抽取器的 F1 都是0.901，因为键后面的词就是值。在表头行发票上，纯文本抽取器跌到0.036，版面抽取器则为0.952。总体 F1 为0.558对0.845。
+
+<strong>没见过的标签降低召回率。</strong>版面抽取器的精确率为0.899，召回率为0.798。差距来自留空的字段，即那202张把发票号叫作“Ref:”的发票，两个抽取器都不认识这个标签。缺失字段会降低召回率，但不影响精确率。
+
+<strong>精确匹配很严，编辑距离很宽。</strong>即使用了版面信息，也只有52.5%的文档三个字段全对。平均归一化 Levenshtein 相似度为0.854，离满分近得多。原因是一个字符的 OCR 失误仍能拿到大部分分数。哪个分数合适取决于用途：银行转账需要完全正确的号码。
+
+<strong>复核换来准确率，代价越来越高。</strong>只复核缺失字段（θ = 0.0）时，涉及11.2%的字段，仍有162个错误值被接受。θ = 0.7 时，复核18.2%的字段，有36个错误值漏过，文档精确匹配达到0.940。提高到 θ = 0.9 时，要复核68.4%的字段，几乎是前者的四倍，却仍有8个错误值通过。这些都是保持了形状、又带着高 OCR 置信度的数字替换。
+
+<h2 id="limitations">局限与未解决的问题</h2>
+
+本节列出方法、基准和玩具例子的局限。
+
+<strong>基准数字不能直接搬用。</strong>每篇论文报告的都是自己的设置，OCR 引擎、模型规模和训练数据各不相同。LayoutLM 的 SROIE 结果用的是真实文本，排除了 OCR 错误。[§3.6][layoutlm] Donut 的比较取决于为基线选择的 OCR 引擎。[§3.4][donut] 跨论文的排名要谨慎看待。
+
+<strong>基准又小又旧。</strong>FUNSD 只有199份表单，约100 dpi，来自1980至1990年代。作者也指出，其中大部分文字是机器打印的，而真实表单常有手写内容。[§II.A, §II.D][funsd] DocVQA 使用的产业文档横跨数十年。[§3.1][docvqa] 现代发票、手机照片和新语言可能大不相同。
+
+<strong>置信度不等于正确。</strong>在玩具例子中，保持形状的数字替换带着高置信度通过了复核阈值。真实的 OCR 引擎和模型也可能以类似方式自信地出错。应当在有标签的样本上检查校准，见已出版的[校准指标](/zh/wiki/calibration-metrics/)一文。简单的一致性检查，例如小计加税额等于总额，能抓住一部分置信度漏掉的错误。
+
+<strong>来源没有评估人工复核。</strong>本文读过的论文都没有测量对低置信度字段的复核。上面展示的取舍只来自玩具例子，并假设复核人员完全可靠。真实的复核人员会出错，也会疲劳。
+
+<strong>免 OCR 模型有自己的失败方式。</strong>页面缩小到输入分辨率后，Donut 可能漏掉小字。[Fig. 6][donut] 原则上，生成式解码器还可能写出页面上根本没有的值，而抽取式流程只能照抄它识别出的文字，尽管这些文字可能被读错。本文读过的来源都没有测量这种情况有多常见。
+
+<strong>结构不只是字段。</strong>字段级 F1 不管哪个值属于哪个商品行。[§3.1][donut] FUNSD 的基线显示了链接有多难：实体链接的 F1 只有0.04。[Table VI][funsd] 带合并单元格的表格和多页文档又增加了难度。
+
+<strong>模拟只是玩具。</strong>三种版式、一类 OCR 错误和两个手写的抽取器，只展示了问题的形状，不代表真实系统的性能。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及位置的作用、一道手算题、一个反例、一次证据判断和一个设计任务。
+
+1. 为什么模型需要位置信息才能把表单中的键和值配对？LayoutLM 为此给 BERT 加了什么？
+   <strong>答案：</strong>值通常在键的右侧或下方，但串行的阅读顺序可能在两者之间插进别的词。在玩具例子中，表头行版式的 F1，纯文本为0.036，用位置为0.952。LayoutLM 加入了每个词边界框 $(x_0, y_0, x_1, y_1)$ 在0–1000网格上的嵌入，以及该词所在区域的图像嵌入。
+2. 在340个标准字段中，一个抽取器完全答对270个，答错30个，留空40个。计算精确率、召回率和 F1。再问：OCR 把日期“2025-03-18”读成“2025-08-18”。它的精确匹配得分是多少？归一化 Levenshtein 相似度呢？
+   <strong>答案：</strong>$P=270/300=0.900$，$R=270/340=0.794$，所以 $F_1=2(0.900)(0.794)/1.694=0.844$。这个日期在十个字符中有一次替换：精确匹配得0分，算完全错误；而 $S=1-1/10=0.9$。
+3. 一个团队把复核阈值设为0.7，并假设所有被接受的字段都是对的。为什么这可能出错？
+   <strong>答案：</strong>置信度衡量的是 OCR 或模型有多大把握，而不是它对不对。保持字段形状的错误，例如把一个数字读成另一个数字，可能带着高置信度。在玩具例子中，θ = 0.7 时有36个错误值通过；即使在0.9、68.4%的字段都送去复核，仍有8个通过。要在有标签的样本上检查校准，加入一致性检查（例如小计加税额等于总额），并抽查被接受的字段。
+4. 有人说 Donut 胜过基于 OCR 的模型，所以 OCR 流程已经过时。这有依据吗？
+   <strong>答案：</strong>没有。按 Donut 自己的表格，它在 CORD 上领先（F1 84.1，LayoutLMv2 为78.9）。它在 RVL-CDIP 上持平（95.30对95.25），在 DocVQA 上却落后（67.5对78.1）。它在分辨率有限时还可能漏掉小字。而且基线的结果取决于它们用了哪个 OCR 引擎。
+5. 一家银行想从贷款申请 PDF 中抽取字段。大部分是原生数字文件，模板只有几种，每个值都必须能追溯到页面上的位置。什么方案合适？
+   <strong>答案：</strong>原生数字 PDF 通常自带文字和位置，可能根本不需要 OCR；LayoutLM 也把这类文件视为不需要 OCR 的特例。模板只有几种时，用规则，或用记录每个值来源边界框的版面感知抽取器，更简单也便于审计。把低置信度和不一致的字段送去复核。免 OCR 的生成式方法，留给 OCR 错误占主导的各式扫描文档，并记录每个值的来源区域。另见 `legal-document-analysis`。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这一领域，并指出下一步读什么。
+
+文档分析与识别是一个老领域。Xu 等人把这方面的研究追溯到1990年代初，并把方法分为基于规则、传统机器学习和深度学习三类。[§4][layoutlm] 公开基准让进展可以衡量。FUNSD（2019）提供了完整标注的有噪声表单。[abstract][funsd] DocVQA（2020年发布，发表于 WACV 2021）把文档理解改写为针对页面回答开放问题。[§1][docvqa]
+
+预训练带来了下一步。据作者所说，LayoutLM（KDD 2020）是第一个在同一个预训练框架中联合学习文本和版面的模型。[abstract][layoutlm] Donut（ECCV 2022）表明，不用 OCR 的端到端模型，在若干基准上能追平或超过基于 OCR 的流程。[§3.3][donut]
+
+下一步：[OCR](/zh/wiki/ocr/) 讲字符识别本身，[信息抽取](/zh/wiki/information-extraction/)讲抽取事实的模式、记录和出处。[命名实体识别](/zh/wiki/named-entity-recognition/)和[关系抽取](/zh/wiki/relation-extraction/)讲标注与链接，[多模态融合](/zh/wiki/multimodal-fusion/)讲怎样结合文本和图像信号。[数据标注](/zh/wiki/data-labeling/)和[主动学习](/zh/wiki/active-learning/)帮助低成本地构建训练集。[应用选型](/zh/wiki/application-selection/)讨论一个文档流程是否适合用 AI，[信用建模](/zh/wiki/credit-modeling/)和[欺诈检测](/zh/wiki/fraud-detection/)是抽取字段的常见使用方。另见 `legal-document-analysis`、`human-ai-teaming` 和 `roi-measurement`。
+
+[layoutlm]: https://arxiv.org/pdf/1912.13318v5
+[donut]: https://arxiv.org/pdf/2111.15664v5
+[funsd]: https://arxiv.org/pdf/1905.13538v2
+[docvqa]: https://arxiv.org/pdf/2007.00398v3
