@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "regression-discontinuity": ["potential-outcomes", "linear-regression", "bias-variance"],
+  "instrumental-variables": ["randomized-experiments", "confounding", "linear-regression"],
   "heterogeneous-treatment-effects": ["potential-outcomes", "randomized-experiments", "causal-inference", "multiple-testing", "decision-trees"],
   "doubly-robust-estimation": ["inverse-probability-weighting", "propensity-scores", "backdoor-adjustment", "causal-inference"],
   "inverse-probability-weighting": ["propensity-scores", "backdoor-adjustment", "confounding", "importance-sampling"],
@@ -868,6 +870,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["regression-discontinuity", "randomized-experiments"],
+  ["regression-discontinuity", "difference-in-differences"],
+  ["regression-discontinuity", "propensity-scores"],
+  ["instrumental-variables", "regression-discontinuity"],
+  ["instrumental-variables", "difference-in-differences"],
+  ["instrumental-variables", "backdoor-adjustment"],
+  ["instrumental-variables", "causal-graphs"],
+  ["instrumental-variables", "propensity-scores"],
   ["heterogeneous-treatment-effects", "random-forests"],
   ["heterogeneous-treatment-effects", "overfitting"],
   ["heterogeneous-treatment-effects", "propensity-scores"],
