@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "model-extraction": ["logistic-regression", "knowledge-distillation", "model-serving"],
+  "model-inversion": ["logistic-regression", "bayes-theorem", "membership-inference"],
   "backdoor-attacks": ["multilayer-perceptron", "transfer-learning", "svd", "data-poisoning"],
   "data-poisoning": ["logistic-regression", "svm"],
   "membership-inference": ["roc-auc", "overfitting", "hypothesis-testing"],
@@ -1012,6 +1014,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["model-extraction", "active-learning"],
+  ["model-extraction", "inference-latency"],
+  ["model-extraction", "ai-cost-models"],
+  ["model-extraction", "build-buy-decisions"],
+  ["model-extraction", "membership-inference"],
+  ["model-inversion", "membership-inference"],
+  ["model-inversion", "differential-privacy"],
+  ["model-inversion", "ai-privacy"],
+  ["model-inversion", "privacy-engineering"],
+  ["model-inversion", "federated-learning"],
+  ["model-inversion", "model-extraction"],
   ["backdoor-attacks", "federated-learning"],
   ["backdoor-attacks", "secure-aggregation"],
   ["backdoor-attacks", "model-registry"],

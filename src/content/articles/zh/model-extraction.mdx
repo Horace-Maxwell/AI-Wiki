@@ -1,0 +1,225 @@
+---
+{"topic": "model-extraction", "locale": "zh", "title": "模型提取：通过预测接口复制一个模型", "description": "模型提取攻击只用预测接口返回的答案，就构建出一个可用的模型副本。本文介绍它为何重要（收入损失、通往隐私攻击和逃避检测的跳板）、如何衡量一致率、为什么返回的概率能让逻辑回归模型用 d+1 次查询精确解出、仅标签攻击和仿冒式模仿要贵多少、Carlini 等人2024年报告的从生产语言模型中恢复一层参数的结果，以及舍入、只返回标签、速率限制等防御能换来什么。", "kind": "concept", "level": "intermediate", "sources": ["tramer-stealing-models-2016-scoped-020", "orekondy-knockoff-nets-2018-scoped-020", "carlini-stealing-production-lm-2024-scoped-020"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author); not a human or expert review. Ran example.py with the pinned numpy 1.26.4 interpreter (BLAS threads set to 1 in the environment) and confirmed stdout is byte-identical to example.stdout.txt and to every number quoted in both languages; confirmed the python block in en.mdx and zh.mdx is byte-identical to example.py; reviewed the code (d+1 equation solving from full-precision probabilities, least squares on rounded probabilities with 0 and 1 dropped, the underdetermined 7-of-9 case, label-only logistic retraining on uniform queries, agreement on 10,000 fresh inputs) and re-derived Exercise 2 by hand. Re-read in full as pdftotext output: Tramer et al. 2016 arXiv v2 body (sections 1 to 9; appendices not read), Orekondy, Schiele and Fritz arXiv v1 main paper (sections 1 to 7; supplement not read; venue checked on the arXiv abstract page and the CVF open-access page), and Carlini et al. arXiv v2 main paper (sections 1 to 10 and the impact statement; appendices not read). Compared zh and en section by section, checked equations and h2 anchors align, links point only to published articles, aliases are unique against src/data/aliases.json and all pending-020 folders, the shared Tramer source row is identical in both drafts, and ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases (all passed). Did a readability pass in both languages.", "reviewRecord": "model-extraction"}
+---
+<h2 id="intuition">从正门复制一个模型</h2>
+
+模型提取是指只用别人模型给出的答案，构建一个能用的副本。攻击者向模型的预测接口发送输入，记下输出，再拟合一个回答方式相同的副本。不需要入侵，普通的正门就够了。
+
+设想一家面包店卖一种秘制酱料，但任何人付一点钱都能尝。一个执着的顾客可以尝很多批，记下味道，调出一种难以分辨的酱料。如果面包店还在每张标签上印出每种香料的准确用量，顾客只需尝几次就够了。
+
+<strong>预测接口</strong>（API，应用程序编程接口）是接收输入、返回模型答案的服务。许多这类服务会随答案返回<strong>置信度</strong>，即模型给每个类别的概率。Tramèr 等人在2016年证明，这些丰富的输出能让攻击者复制商业机器学习服务上的模型。复制出的模型往往一致率接近完美，所需查询也很少。[Abstract][tramer]
+
+后来的工作走得更远。Orekondy、Schiele 和 Fritz 用深度图像分类器在无关图像上的预测，训练出了它们的“仿冒模型”。[Abstract][knockoff] 2024年，Carlini 等人报告说，他们通过公开接口恢复了生产语言模型的一层参数。[Abstract][carlini] 本文在这些论文的层面讲解：这为何重要、它如何起作用，以及防御的代价。
+
+<h2 id="theory">目标、攻击与防御</h2>
+
+本节先说明攻击者的目标和成功的衡量方式。然后从精确副本讲到仅标签副本、仿冒模型和语言模型，最后讲防御。
+
+### 为什么要偷模型，以及如何给副本打分
+
+Tramèr 等人这样定义这种攻击：攻击者只有黑盒访问，事先不知道模型的参数或训练数据，却试图复制它的功能。[Abstract][tramer] <strong>黑盒</strong>指攻击者只能发送输入、读取输出。目标是一个在感兴趣的输入上与目标模型几乎100%一致的副本。[§1][tramer]
+
+他们给出三个动机。第一，模型所有者可能按查询收费，有了副本就能省掉以后的费用。第二，副本可以作为隐私攻击的跳板，比如模型反演，手里有模型时这类攻击效果更好。第三，对垃圾邮件、恶意软件或欺诈检测器来说，副本能帮攻击者逃避检测。[§3][tramer] 另见 `model-inversion`。
+
+给副本打分的办法是数分歧。<strong>测试误差</strong>是副本和目标在测试集上给出不同标签的比例。<strong>均匀误差</strong>是同样的比例，但输入从整个特征空间均匀抽取；他们用了10,000个这样的输入。提取准确率等于1减去误差。[§3][tramer] 我们把它称为一致率，写成下式。
+
+$$\mathrm{Agree}=\frac{1}{\lvert U\rvert}\sum_{x\in U}\mathbf 1\big[\hat f(x)=f(x)\big]$$
+
+用文字说：抽一组新的输入 $U$，分别向目标 $f$ 和副本 $\hat f$ 要标签，数一数相同的比例。得分为1表示副本在这些输入上从不与目标分歧。与目标一致，不等于在真实任务上准确。
+
+### 从置信度得到精确副本
+
+Tramèr 等人研究的服务返回高精度的置信度，而不只是标签。有几家还接受部分特征留空的查询。[§1][tramer] 对某些模型来说，这让提取变成了代数题。
+
+以[逻辑回归](/zh/wiki/logistic-regression/)为例，它把特征的加权和变成一个概率。
+
+$$f(x)=\sigma(w^\top x+\beta),\qquad \ln\frac{f(x)}{1-f(x)}=w^\top x+\beta$$
+
+用文字说：模型用 sigmoid 函数 $\sigma$ 把 $w^\top x+\beta$ 压成一个概率。对返回的概率取对数几率，就撤销了这次压缩。于是每次查询都给攻击者一个关于未知权重 $w$ 和偏置 $\beta$ 的线性方程。
+
+有 $d$ 个特征就有 $d+1$ 个未知数。把 $d+1$ 次查询叠起来，就得到一个方阵方程组。
+
+$$\begin{bmatrix}x_1^\top & 1\\ \vdots & \vdots\\ x_{d+1}^\top & 1\end{bmatrix}\begin{bmatrix}w\\ \beta\end{bmatrix}=\begin{bmatrix}\ln\frac{p_1}{1-p_1}\\ \vdots\\ \ln\frac{p_{d+1}}{1-p_{d+1}}\end{bmatrix}$$
+
+用文字说：每一行是一次查询的输入，末尾加一个对应偏置的1；右边每一项是返回概率 $p_i$ 的对数几率。如果这些输入线性无关，方程组就恰有一个解，也就是模型自己的参数。
+
+Tramèr 等人指出，$d+1$ 次这样的查询既必要又充分，而且可以全部事先选好，一次批量发出。[§4.1.1][tramer] 在他们的二分类数据集上，这样做的测试误差和均匀误差都是零。副本的概率与目标的差别小于 $10^{-9}$。平均用了41次查询，最多113次。[§4.1.1][tramer] 按某一平台的价格，他们估计这种攻击的花费不到0.10美元（USD）。成本与训练模型用了多少数据无关。[§4.1.1][tramer]
+
+同样的思路还能推广。对多类逻辑回归和小型神经网络，每次查询给出几个非线性方程，他们通过最小化损失来求解。多类模型大约每个未知参数需要一次查询。有20个隐藏单元的网络平均用5,410次查询就达到了99.9%以上的一致率。[§4.1.2][tramer] 决策树则是把返回的置信度当作查询所到叶子的“指纹”来提取的。[§4.2][tramer]
+
+他们还对真实服务做了攻击，目标是用自己账户训练的模型。一棵有26个叶子的 BigML 决策树用1,150次查询被精确复制。Amazon 上的逻辑模型分别用650次和1,485次查询被复制。耗时主要花在查询延迟上，每次约100到500毫秒。[§5, Table 1][tramer] 他们说已在2016年2月通知了受影响的服务。[§1][tramer]
+
+### 只返回标签时
+
+最直接的防御是只返回类别标签。这时提取变成一个学习问题：攻击者自选输入，让目标模型来打标签，再训练副本。这类似学习理论中的成员查询学习。[§6, §8][tramer]
+
+这仍然可行，只是代价更高。对二分类线性模型，Lowd 和 Meek 较早提出的仅标签方法平均需要约2,050次查询，是方程求解的50倍。一种借鉴[主动学习](/zh/wiki/active-learning/)的重训练策略，会在副本当前的决策边界附近挑选查询，平均用827次查询就在99%以上的输入上与目标一致。[§6.1][tramer] 对多类模型，仅标签攻击要达到相近的一致率，需要的查询约为方程求解的100倍。[§6.2][tramer]
+
+### 深度网络的仿冒模型
+
+深度图像分类器有数百万个参数，方程求解行不通。Orekondy 等人换了一个问题：攻击者不知道训练数据、架构，甚至不知道输出类别的含义，能否复制分类器的功能？[§3][knockoff]
+
+他们的做法分两步。先用大量图像查询黑盒，收集它预测的概率。再训练一个“仿冒”网络去复现这些预测。[Abstract][knockoff] 这看起来像[知识蒸馏](/zh/wiki/knowledge-distillation/)；作者把蒸馏称为一个特例，即攻击者知道任务、数据和教师模型的内部。[§3][knockoff]
+
+令人意外的是，查询用的图像几乎不必与任务匹配。他们从大型通用图库中随机取60,000张图像去查询。仿冒模型达到了受害模型准确率的0.81到0.96倍，即使任务的类别在这些图像里很少出现。用受害模型自己的训练图像查询，则达到0.92到1.05倍。[§6.1][knockoff] 针对一个商业人脸属性接口，仿冒模型达到其性能的0.76到0.82倍，查询花费约30美元（USD）。[§6.3][knockoff]
+
+### 生产语言模型的一层参数
+
+2024年3月，Carlini 等人描述了一种针对通过接口提供的大语言模型的攻击。它恢复的是最后一层，即把模型内部向量变成词表中每个词元（一个词或词的一部分）得分的那个矩阵。[Abstract][carlini] 这篇论文发表在 ICML 2024。
+
+这个想法基于一处形状上的不匹配。内部向量有 $h$ 个数，词表有 $l$ 项，而 $h$ 远小于 $l$。所以每个输出得分向量都落在一个只有 $h$ 维的空间里。作者把它写成下式。[§4.1][carlini]
+
+$$Q=W H,\qquad \operatorname{rank}(Q)\le h$$
+
+用文字说：把 $n$ 个输出向量作为 $Q$ 的列。它们等于最后一层 $W$ 乘以对应的隐藏状态 $H$，所以它们的秩，即独立方向的个数，不会超过 $h$。收集多于 $h$ 个输出，数一数大的奇异值，就能知道隐藏维度。同一个分解还能给出相差一个 $h\times h$ 变换的 $W$；作者证明，对带残差连接的 Transformer，不可能精确恢复。[§4.2][carlini]
+
+在事先获得 OpenAI 许可后，他们把攻击用于2024年1月1日可用的五个 OpenAI 模型。他们确认 ada 的隐藏维度是1024，babbage 是2048。恢复这两个模型的整个最后一层，花费不到20美元（USD）。[Abstract, §7.2][carlini] 他们也恢复了 gpt-3.5-turbo 模型的隐藏维度，但应 OpenAI 的要求没有公布。他们估计，恢复 gpt-3.5-turbo 的整个最后一层花费不到2,000美元（USD）。[Abstract, §7.2][carlini]
+
+这种攻击依赖接口中名为“logit 偏置”的设置；如果接口同时返回对数概率，攻击还能便宜约十倍。披露之后，OpenAI 和 Google 修改了接口，阻止这种攻击或让它更昂贵。[§1, §8, §10][carlini] 作者强调了局限：只恢复一层，看不到明显的办法更进一步，而且知道这一层并没有明显的直接实际后果。[§9, §10][carlini]
+
+### 防御及其代价
+
+<strong>少返回一些。</strong>去掉置信度、拒绝不完整的查询，能挡住方程求解，但仅标签攻击仍可进行，只是代价更高。[§7][tramer]
+
+<strong>对输出做舍入。</strong>Tramèr 等人在 softmax 模型上发现，把概率舍入到4或5位小数毫无效果。舍入到2或3位小数会削弱方程求解，但它仍远胜于仅标签重训练。[§7][tramer] 在一个以 Caltech-256 模型为受害者的仿冒实验中，舍入到2位小数后仍保留原性能的0.99倍。只返回最高的那个标签，则保留0.76到0.84倍。[§6.1][knockoff]
+
+<strong>加噪声或限制查询。</strong>Carlini 等人列出了在输出上加噪声的办法，代价是模型的用处会打折扣。他们还列出：对有风险的选项做速率限制、禁止有风险的选项组合、检测可疑的查询模式。[§8][carlini] 速率限制需要记录每个用户的状态，还要能抵御女巫攻击，即一个攻击者使用许多账户。这种跟踪本身也可能带来隐私风险。恶意查询检测器也常常被绕过。[§8][carlini]
+
+<strong>修改产品。</strong>同一篇论文还列出：去掉攻击所用的选项、用屏蔽列表代替它，以及修改模型架构。[§8][carlini] Tramèr 等人指出，对训练数据施加差分隐私并不是为阻止提取设计的。一个完全忽略数据的模型是完全隐私的，却依然容易复制。[§7][tramer]
+
+<strong>事后证明被复制。</strong>水印会给模型或它的输出做标记，让副本能被认出来。我们的来源没有测试它；另见 `provenance-watermarking`。
+
+<h2 id="implementation">提取一个玩具逻辑回归接口</h2>
+
+本节通过一个玩具“接口”复制一个秘密的逻辑模型。一切都是合成的，在本地运行，不涉及任何真实服务。
+
+<strong>秘密模型。</strong>它有8个权重和1个偏置，共9个未知数。输入从 $[-1,1]^8$ 中均匀抽取，与 Tramèr 等人对特征的缩放方式一致。接口返回概率、舍入后的概率，或只返回标签。
+
+<strong>衡量副本。</strong>我们一次性抽取10,000个新输入，报告副本与目标给出相同标签的比例。
+
+<strong>三个攻击者。</strong>第一个用9个全精度答案解线性方程组。第二个看到舍入后的概率，用最小二乘求解，并丢掉恰好舍入成0或1的答案，因为它们的对数几率是无穷大。第三个只看到标签，在随机查询上训练逻辑回归，结果取5次运行的平均。
+
+<strong>一处设计说明。</strong>我们的第一版打印了原始的参数误差。它的末几位取决于数值计算库，所以脚本现在只打印误差是否小于 $10^{-9}$。随机种子是固定的，没有调过。
+
+```python
+# Model extraction against a toy prediction "API" that wraps a secret logistic
+# regression. Everything is synthetic and runs locally; no real service is involved.
+import numpy as np
+
+rng = np.random.default_rng(2016)
+d = 8
+w_secret = rng.normal(0, 1.5, d)
+b_secret = 0.3
+
+
+def api(X, decimals=None, label_only=False):
+    p = 1 / (1 + np.exp(-(X @ w_secret + b_secret)))
+    if label_only:
+        return (p > 0.5).astype(float)
+    return p if decimals is None else np.round(p, decimals)
+
+
+def queries(n):
+    return rng.uniform(-1, 1, (n, d))  # features scaled to [-1, 1]
+
+
+fresh = queries(10000)  # held-out inputs for measuring agreement
+
+
+def agreement(w, b):
+    return np.mean(((fresh @ w + b) > 0) == (api(fresh) > 0.5))
+
+
+def solve(X, p):
+    keep = (p > 0) & (p < 1)  # rounded scores of exactly 0 or 1 carry no usable log-odds
+    A = np.column_stack([X[keep], np.ones(keep.sum())])
+    theta = np.linalg.lstsq(A, np.log(p[keep] / (1 - p[keep])), rcond=None)[0]
+    return theta[:d], theta[d]
+
+
+def fit_labels(X, y, steps=50, lam=1e-4):
+    A = np.column_stack([X, np.ones(len(X))])
+    t = np.zeros(d + 1)
+    for _ in range(steps):
+        q = 1 / (1 + np.exp(-A @ t))
+        H = A.T @ ((q * (1 - q))[:, None] * A) / len(y) + lam * np.eye(d + 1)
+        t -= np.linalg.solve(H, A.T @ (q - y) / len(y) + lam * t)
+    return t[:d], t[d]
+
+
+print(f"secret model: {d} weights and a bias, so {d + 1} unknowns")
+print(f"share of fresh inputs labelled 1: {np.mean(api(fresh) > 0.5):.3f}")
+print()
+print("1. Full-precision probabilities, equation solving")
+X = queries(d + 1)
+w_hat, b_hat = solve(X, api(X))
+err = max(np.max(np.abs(w_hat - w_secret)), abs(b_hat - b_secret))
+print(f"   queries {d + 1}: largest parameter error below 1e-9: {err < 1e-9}, agreement {agreement(w_hat, b_hat):.4f}")
+print()
+print("2. Rounded probabilities, equation solving (least squares)")
+for decimals in [4, 2, 1]:
+    for n in [d + 1, 10 * (d + 1)]:
+        X = queries(n)
+        p = api(X, decimals)
+        w_hat, b_hat = solve(X, p)
+        print(f"   round to {decimals} dp, queries {n:>3}: usable {int(np.sum((p > 0) & (p < 1))):>2}, "
+              f"agreement {agreement(w_hat, b_hat):.4f}")
+print()
+print("3. Labels only, retraining on random queries")
+for n in [9, 30, 100, 300, 1000, 3000, 10000]:
+    scores = []
+    for rep in range(5):
+        X = queries(n)
+        y = api(X, label_only=True)
+        scores.append(agreement(*fit_labels(X, y)))
+    print(f"   queries {n:>5}: mean agreement over 5 runs {np.mean(scores):.4f}")
+```
+
+<strong>九个答案就够了。</strong>用全精度概率时，9次查询就把每个参数恢复到 $10^{-9}$ 以内。副本在全部10,000个新输入上都与目标一致（1.0000）。这些输入中约56%（0.560）被标为1，所以一致率并不是某个类别占绝对多数造成的假象。
+
+<strong>舍入提高了代价，但没有关上门。</strong>舍入到4位小数时，9次查询的一致率为0.9991，90次为1.0000。舍入到2位小数时，9次查询为0.9679，90次为0.9981。舍入到1位小数时，9个答案中只有7个可用，一致率降到0.7160。7个方程定不下9个未知数，最小二乘只能给出众多吻合解中的一个。用90次查询（76个可用）时，它又回升到0.9875。
+
+<strong>只有标签时需要多得多的查询。</strong>仅标签重训练用9次查询达到0.8017，100次达到0.9587，1000次达到0.9931。即使10,000次查询也只有0.9978，仍不及精确副本。在这里达到99%大约需要1000次查询，约为方程求解所需9次的100倍。这与 Tramèr 等人“最多100倍”的量级相符。我们的查询是均匀随机的；Tramèr 等人发现，在决策边界附近挑选查询的重训练明显好于均匀查询。[§6.1][tramer]
+
+<strong>从速率限制的角度看（我们对玩具的解读）。</strong>这一段是我们对玩具数字的解读，不是来源中的结果。假设每个账户最多发100次查询。方程求解只需9次，所以只要还返回概率，这个限制就碰不到它。仅标签重训练则停在0.9587左右。限制查询与少返回信息结合时最有用；而拥有许多账户的攻击者可以把查询分摊开。
+
+<h2 id="limitations">模型提取的结果说明了什么、没说明什么</h2>
+
+<strong>精确恢复有前提。</strong>$d+1$ 的结论需要全精度概率、已知的模型类型和线性无关的查询。[§4.1.1][tramer] 未知的预处理必须先弄清楚，就像 Tramèr 等人对某个服务的特征编码所做的那样。[§5][tramer]
+
+<strong>一致率不是全部。</strong>副本可能在类似测试集的输入上一致，在别处却不同；Tramèr 等人因此同时报告测试误差和均匀误差。[§3][tramer] 仿冒模型的结果是相对于受害模型在其测试集上的准确率而言的，并不衡量功能上的精确等价。[§6][knockoff]
+
+<strong>更大的模型更难精确复制。</strong>对小型神经网络做仅标签重训练，平均约需108,200次查询，测试一致率为99.16%，均匀一致率为98.24%。[§6.3][tramer] Carlini 等人恢复的是语言模型的一层，而且只到相差一个变换的程度，并不是整个模型。[§4.2, §9][carlini]
+
+<strong>所研究的服务已经变化。</strong>2016年的服务和2024年的接口选项都是按当时的状况描述的。其中一些因这些论文而做了修改。[§1][carlini] 我们不对任何现有服务做判断。
+
+<strong>防御很少针对自适应攻击者测试。</strong>舍入、截断和速率限制都是针对特定攻击测量的。Carlini 等人指出，查询检测器常常被绕过。[§8][carlini]
+
+<strong>我们的玩具很小。</strong>它只有一个8个特征的线性模型和均匀分布的输入。它的数字展示的是机制和差距的量级，而不是攻击任何真实系统的成本。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及定义、一道手算题、一个反例、一次证据判断和一项设计任务。
+
+1. 模型提取、知识蒸馏和模型反演有什么区别？
+   <strong>答案：</strong>模型提取是在所有者不配合的情况下，通过接口复制模型的功能。知识蒸馏是用训练者自己掌控的教师模型训练学生模型；Orekondy 等人把它看作攻击者知道任务、数据和教师模型的特例。模型反演是从模型推断出人的敏感输入；Tramèr 等人证明，它可以在提取出的副本上进行。
+2. 一个单特征逻辑回归接口在 $x=0$ 时返回0.5，在 $x=1$ 时返回0.8808。求 $w$ 和 $\beta$。一个有20个特征的模型需要多少次查询？
+   <strong>答案：</strong>$x=0$ 时对数几率为 $\ln(0.5/0.5)=0$，所以 $\beta=0$。$x=1$ 时为 $\ln(0.8808/0.1192)=\ln 7.389\approx2.0$，所以 $w=2.0$。有20个特征就有21个未知数，因此需要21次线性无关的查询。
+3. “我们把所有概率都舍入到一位小数，所以模型无法被提取。”请给出反例。
+   <strong>答案：</strong>概率0.97会舍入成1.0，其对数几率是无穷大，这个答案就没用了。但其他答案仍能给出近似方程。在玩具例子里，舍入到一位小数时9次查询的一致率为0.7160，90次则为0.9875。Tramèr 等人发现，2到3位小数会削弱方程求解，但阻止不了它。仿冒模型在2位小数下仍保留0.99倍的性能。
+4. 一条新闻标题说研究者“偷走了 ChatGPT”。Carlini 等人实际报告了什么？
+   <strong>答案：</strong>他们在 OpenAI 许可下研究了2024年1月1日可用的 OpenAI 模型。他们恢复了最后一层（相差一个 $h\times h$ 变换）和隐藏维度。他们公布了 ada 和 babbage 的维度，没有公布 gpt-3.5-turbo 模型的维度。他们只恢复了一层，也看不到明显的办法更进一步。披露之后接口做了修改。
+5. 你按查询出售一个小型线性欺诈模型的访问权。你会组合哪些防御？玩具例子提示了什么？
+   <strong>答案：</strong>如果客户能接受，就只返回标签或粗略分数，并拒绝不完整的查询。对账户做速率限制和监控。在玩具例子里，100次的上限让仅标签副本停在0.9587的一致率；但只要返回概率，它就挡不住只需9次查询的方程攻击。要为拥有许多账户的攻击者做准备。考虑用水印在事后证明被复制。每一项限制都要和诚实客户因此失去的东西相权衡。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这个想法的来源，并给出下一步读什么。
+
+Tramèr 等人2016年的 USENIX Security 论文研究并测量了针对商业机器学习服务的模型提取。论文把提取与学习理论和逃避检测联系起来，并测试了只返回标签和舍入这两种防御。[§1, §6–§8][tramer] Orekondy 等人的仿冒模型工作（2018年的 arXiv 预印本，发表于 CVPR 2019）表明，深度分类器可以凭它在无关图像上的预测被模仿。[Abstract][knockoff] Carlini 等人2024年的论文把问题带到生产语言模型上，报告了一次局部但精确的提取。[Abstract][carlini]
+
+下一步：[知识蒸馏](/zh/wiki/knowledge-distillation/)解释了提取所利用的模仿，[主动学习](/zh/wiki/active-learning/)解释了仅标签攻击借用的查询策略。[模型服务](/zh/wiki/model-serving/)展示接口会暴露什么，[推理延迟](/zh/wiki/inference-latency/)说明什么限制了查询速度，[AI 系统成本模型](/zh/wiki/ai-cost-models/)讲按查询计费。[自建、微调还是采购](/zh/wiki/build-buy-decisions/)权衡使用接口与拥有模型。[成员推断](/zh/wiki/membership-inference/)和[差分隐私](/zh/wiki/differential-privacy/)讲模型会泄露多少训练数据信息。另见 `model-inversion`、`adversarial-examples`、`provenance-watermarking` 和 `ai-red-teaming`。
+
+[tramer]: https://arxiv.org/abs/1609.02943v2
+[knockoff]: https://arxiv.org/abs/1812.02766v1
+[carlini]: https://arxiv.org/abs/2403.06634v2
