@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "benchmark-design": ["model-evaluation", "statistical-power", "ai-benchmarks-history"],
+  "benchmark-contamination": ["data-leakage", "data-deduplication", "ai-benchmarks-history"],
   "slice-evaluation": ["model-evaluation", "confusion-matrix", "multiple-testing"],
   "ranking-metrics": ["retrieval-metrics", "recommendation-systems", "covariance-correlation"],
   "llm-as-judge": ["human-evaluation", "language-evaluation", "inter-annotator-agreement"],
@@ -952,6 +954,18 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["benchmark-design", "data-labeling"],
+  ["benchmark-design", "inter-annotator-agreement"],
+  ["benchmark-design", "natural-language-inference"],
+  ["benchmark-design", "hypothesis-testing"],
+  ["benchmark-design", "reasoning-evaluation"],
+  ["benchmark-design", "effect-sizes"],
+  ["benchmark-contamination", "language-evaluation"],
+  ["benchmark-contamination", "reasoning-evaluation"],
+  ["benchmark-contamination", "model-evaluation"],
+  ["benchmark-contamination", "membership-inference"],
+  ["benchmark-contamination", "benchmark-design"],
+  ["benchmark-contamination", "pretraining-objectives"],
   ["slice-evaluation", "generalization"],
   ["slice-evaluation", "confidence-intervals"],
   ["slice-evaluation", "dataset-documentation"],
