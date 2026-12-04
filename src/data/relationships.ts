@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ml-ci-cd": ["training-pipelines", "ml-lifecycle"],
+  "ml-testing": ["model-evaluation", "testing-numerical-code"],
   "data-drift": ["hypothesis-testing", "multiple-testing", "domain-adaptation"],
   "ml-monitoring": ["ml-lifecycle", "model-serving", "hypothesis-testing"],
   "canary-shadow": ["model-serving", "statistical-power", "deployment-strategies"],
@@ -926,6 +928,23 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ml-ci-cd", "model-registry"],
+  ["ml-ci-cd", "canary-shadow"],
+  ["ml-ci-cd", "data-versioning"],
+  ["ml-ci-cd", "experiment-tracking"],
+  ["ml-ci-cd", "git-reproducibility"],
+  ["ml-ci-cd", "ml-monitoring"],
+  ["ml-ci-cd", "data-drift"],
+  ["ml-testing", "ml-lifecycle"],
+  ["ml-testing", "training-pipelines"],
+  ["ml-testing", "ml-ci-cd"],
+  ["ml-testing", "data-pipelines"],
+  ["ml-testing", "random-seeds"],
+  ["ml-testing", "sentiment-analysis"],
+  ["ml-testing", "canary-shadow"],
+  ["ml-testing", "stress-testing"],
+  ["ml-testing", "slice-evaluation"],
+  ["ml-testing", "reproducibility"],
   ["data-drift", "statistical-power"],
   ["data-drift", "permutation-tests"],
   ["data-drift", "kl-divergence"],

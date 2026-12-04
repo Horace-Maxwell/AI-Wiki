@@ -1,0 +1,331 @@
+---
+{"topic": "ml-ci-cd", "locale": "en", "title": "CI/CD for machine learning: triggers, gates and continuous training", "description": "Continuous integration and delivery for ML systems: what triggers a pipeline (code, data, schedule, drift alerts), which test stages and gates each trigger runs, continuous training, pinned environments, promotion from test to staging to production with approvals, and Google Cloud's MLOps maturity levels 0 to 2. With Kreuzberger et al.'s MLOps principles and a synthetic simulation comparing lead time, data age and escaped defects across the three levels.", "kind": "engineering", "level": "intermediate", "sources": ["google-cloud-mlops-ct-scoped-017", "kreuzberger-mlops-2022-scoped-018", "github-actions-docs-b27e2fc-scoped-018", "breck-ml-test-score-2017-scoped-017"], "version": 1, "review": "written"}
+---
+<h2 id="intuition">An assembly line with inspection points</h2>
+
+CI/CD for machine learning is the automation that takes every change, whether new code or new data, through a fixed series of tests and into production. Each test is a gate: a change that fails stops there. Google Cloud's MLOps guide argues that rapid and reliable updates of ML pipelines need such a robust automated system. [MLOps level 2][gcp]
+
+**Continuous integration (CI)** means merging small changes often and testing each one automatically. **Continuous delivery (CD)** means every change that passes can be released with little manual work. GitHub's documentation puts the benefit simply: committing more often detects errors sooner and leaves less code to debug when something fails. [About continuous integration][gha]
+
+Think of a factory line with inspection points. A part that fails an inspection never reaches the next station. ML adds a twist: the line has two kinds of raw material. Code changes when engineers push it. Data changes on its own, every day, whether anyone pushes or not.
+
+So ML needs a third practice. **Continuous training (CT)** retrains and redeploys the model automatically when new data arrives or the old model goes stale. Google Cloud's MLOps guide calls CT a property unique to ML systems. [DevOps versus MLOps][gcp] This article covers triggers, gates, promotion and pinning, then simulates three levels of automation.
+
+<h2 id="theory">From a change to a running model</h2>
+
+This section explains what CI and CD mean for ML, what starts a pipeline, which gates run, how a model is promoted, and how maturity levels differ.
+
+### What changes when the product is a model
+
+Google Cloud's guide lists how ML systems differ from other software. Teams include researchers who may not be production engineers. Development is experimental. Testing needs data validation and model validation on top of unit and integration tests. Deployment is a multi-step pipeline. In production, models decay as the data changes. [DevOps versus MLOps][gcp]
+
+That reshapes CI and CD. CI no longer tests only code. It also tests and validates data, data schemas and models. CD no longer ships one package or service. It ships a system, the training pipeline, which then deploys another service, the model's prediction service. [DevOps versus MLOps][gcp] The [training pipelines](/en/wiki/training-pipelines/) article describes that pipeline.
+
+Kreuzberger, Kühl and Hirschl tried to pin down what MLOps, the practice of running ML in production, consists of. They combined a literature review (27 articles selected from 1,864 found), a review of tools and eight expert interviews. [§3, §3.1, §3.3][kreuz] They name nine principles: CI/CD automation, workflow orchestration, reproducibility, versioning of data, model and code, collaboration, continuous training and evaluation, metadata tracking, continuous monitoring and feedback loops. [§4.1][kreuz]
+
+### What triggers a pipeline
+
+A **trigger** is the event that starts a pipeline run. In ML there are several kinds. Google Cloud's guide lists five for retraining: on demand, on a schedule, when new training data arrives, when model performance drops, and when the data distribution changes significantly. [ML pipeline triggers][gcp] Kreuzberger and colleagues describe the same loop. A monitoring alert or detected drift goes back to a scheduler, which restarts the training pipeline. New data or a timetable can also start it. [§5][kreuz]
+
+Code changes are the other kind. When someone commits model code or pipeline code, the CI/CD system notices and starts building and testing. [§5][kreuz] CI services offer several trigger types. GitHub Actions can run a workflow on repository events such as a push, on a schedule, on an external event sent through an API, or by hand. [About continuous integration; repository_dispatch; workflow_dispatch][gha]
+
+Triggers have practical limits. Scheduled GitHub workflows use cron syntax and can run at most every five minutes. They may be delayed when load is high, especially at the start of every hour, and some queued runs may be dropped. [schedule][gha] **Path filters** start a workflow only when matching files change, so a change to documentation need not retrain a model. If branch and path filters are both set, both must match. [on.paths][gha]
+
+### Gates: which tests run where
+
+A **gate** is a test whose failure stops the change. Google Cloud's level 2 lists the CI tests that run on each commit:
+
+- unit tests of feature engineering logic and of model methods;
+- a check that training converges: the loss falls and a few records can be overfitted;
+- a check that training produces no NaN values;
+- checks that each pipeline component produces its expected artifacts, and that components work together. [Continuous integration][gcp]
+
+Data triggers need different gates. **Data validation** runs before training and decides whether to retrain or stop. A **schema skew**, such as a missing or unexpected feature, should stop the pipeline so people can investigate. A **value skew**, a large change in the data's statistics, should instead trigger retraining. [Data and model validation][gcp]
+
+**Model validation** runs after training. It computes metrics on a test set and promotes the new model only if it beats the current one. It also checks segments of the data and tests that the model fits the serving infrastructure and its API. An online check in a canary or an A/B test follows before the model gets full traffic. [Data and model validation][gcp] Breck and colleagues phrase the same gate as an automated system that must bless or veto each model before it serves. [Infra 4, p. 5][breck] What goes inside these tests is the subject of `ml-testing`.
+
+Ordering matters. CI services let a job wait for others: in GitHub Actions, if a job that others `need` fails, the dependent jobs are skipped. [needs][gha] Cheap tests should come first. Breck and colleagues found that canaries catch problems such as models that cannot be served, but usually long after the decision that caused them. Catching them in unit or integration tests is better. [§VII.C, p. 8][breck]
+
+A simple model shows why many gates help. If stage $k$ stops a defect that reaches it with probability $c_k$, and stages act independently, then
+
+$$P_{\text{escape}}=\prod_{k=1}^{K}\left(1-c_k\right)$$
+
+Here $K$ is the number of stages. In words: a defect reaches production only if every gate misses it. Independence is our simplification; real gates often miss the same defects. The expected number of bad releases per year follows directly:
+
+$$\mathbb{E}[\text{escapes per year}]=N\,p_{\text{bad}}\,P_{\text{escape}}$$
+
+Here $N$ is the number of changes per year and $p_{\text{bad}}$ the share that are defective. In words: more changes, or weaker gates, mean more bad releases.
+
+### Promotion through environments
+
+A model is usually **promoted** through several environments: a test environment, a staging or pre-production environment that mirrors production, and production itself. Google Cloud's level 2 sketches one path. A push to the development branch deploys automatically to a test environment. A reviewed merge to the main branch deploys semi-automatically to pre-production. Production deployment is manual, after several successful pipeline runs in pre-production. [Continuous delivery][gcp]
+
+Before deployment, the guide also checks that the target has the packages, memory, compute and accelerators the model needs. It calls the prediction service with expected inputs and load-tests it for queries per second and latency. [Continuous delivery][gcp] In Kreuzberger and colleagues' workflow, the model registry records each model's status as staging or production-ready. Switching the status to production starts a deployment pipeline that builds and tests the model and its serving code. [§5][kreuz] The [model registry](/en/wiki/model-registry/) article covers those statuses.
+
+CI services implement approvals with **protected environments**. In GitHub Actions, an environment such as staging or production can require a reviewer's approval, wait a set time or allow only certain branches. These rules must pass before the job is sent to a machine. Its secrets become available only after approval. [Deployment environments; Deployment protection rules][gha] After promotion, a [deployment strategy](/en/wiki/deployment-strategies/) such as a [canary](/en/wiki/canary-shadow/) limits how many users see a bad model.
+
+### Pinning the environment
+
+A model that passed every test can still fail if production runs different software. Breck and colleagues give an example. A model trained with newer library code may use an operation that an older serving binary lacks, so the server refuses to load it. [Infra 6, Fig. 2, p. 5][breck]
+
+The cure is to pin versions. At level 1, Google Cloud's guide recommends containerised pipeline components. Containers separate the runtime from the code, make code reproducible between development and production, and let each component carry its own library versions. [MLOps level 1][gcp] Kreuzberger and colleagues describe CI that pushes versioned images to an artifact store, and pipeline tasks that run in isolated containers pulled from it. [§5][kreuz] GitHub strongly recommends pinning the version of each action a workflow uses; the commit hash of a released version is safest. [steps uses][gha]
+
+Pinning also supports reproducibility: re-running an experiment and getting exactly the same results. [§4.1][kreuz] Training itself may still be nondeterministic. [Infra 1, p. 4][breck] See [ML containers](/en/wiki/ml-containers/), [data versioning](/en/wiki/data-versioning/) and [Git and reproducibility](/en/wiki/git-reproducibility/).
+
+### Maturity levels
+
+Google Cloud's guide grades teams by how much of this is automated. [Data science steps for ML][gcp] The [ML lifecycle](/en/wiki/ml-lifecycle/) and [training pipelines](/en/wiki/training-pipelines/) articles describe the three levels. In brief: at level 0 everything is manual, a new version ships only a couple of times a year, and there is no CI or CD. [MLOps level 0][gcp] At level 1 the training pipeline runs CT by itself, but the pipeline code is still tested and deployed by hand. That suits new models from new data, not frequent new ideas. [MLOps level 1][gcp]
+
+Level 2 is where CI/CD for the pipeline itself arrives. Changes to pipeline code are built, tested and deployed automatically, through the CI tests and the promotion path described above. Data analysis and model analysis stay manual, and the guide says teams can move up gradually. [MLOps level 2][gcp]
+
+How long a change waits depends on the release rhythm. With releases every $T$ days and a fixed delay $d$ after each release point,
+
+$$\mathbb{E}[\text{wait}]=\frac{T}{2}+d$$
+
+In words: a change waits on average half a cycle, then the fixed delay. Releasing every 28 days with 7 days of extra work gives 21 days on average.
+
+<h2 id="implementation">Simulating three maturity levels</h2>
+
+The program below is a synthetic simulation with invented constants; it models no real team. Each week brings 3 code changes, 10% of them defective, and one data batch, 15% of them broken. Each gate stops a defect that reaches it with a fixed probability. The three levels loosely follow Google Cloud's description, but the cadences, delays and gate lists are our own choices, not the guide's:
+
+- Level 0: a manual check and a canary; releases every 182 days plus 14 days of work; retraining only at releases. The 182-day cycle is our reading of the guide's "a couple of times per year".
+- Level 1: every data batch retrains automatically through data validation, model validation and a canary, going live a day later. Code ships through pipeline releases every 28 days, 7 days after each release point, after unit tests, model validation and a canary. The guide says only that pipeline code is deployed by hand at this level; the monthly rhythm is our assumption.
+- Level 2: as level 1 for data. Each code change runs unit tests, a smoke test, model validation, staging tests and a canary, and goes live 3 days after merge.
+
+We also assume, as in the escape formula, that gates catch defects independently.
+
+The first block routes six example triggers with path filters. The second block simulates 500 years per level.
+
+```python
+import fnmatch
+import numpy as np
+
+# Synthetic CI/CD simulator written for teaching. No real repository, CI service
+# or model is involved; every rate, delay and catch probability is invented.
+
+# 1. Which stages a trigger starts (path filters in the style of CI services).
+ROUTES = [
+    ("src/**", ["unit tests", "training smoke test", "build image", "pipeline to staging"]),
+    ("serving/**", ["unit tests", "build image", "API test in staging", "load test"]),
+    ("docs/**", []),
+]
+CT_STAGES = ["data validation", "train", "model validation", "register", "canary"]
+
+
+def stages_for(trigger, paths=()):
+    if trigger in ("new data", "schedule", "drift alert"):
+        return CT_STAGES
+    run = []
+    for pattern, stages in ROUTES:
+        if any(fnmatch.fnmatch(p, pattern) for p in paths):
+            run += [s for s in stages if s not in run]
+    return run
+
+events = [("push", ["src/features/encode.py"]), ("push", ["docs/README.md"]),
+          ("push", ["serving/api.py"]), ("new data", []), ("schedule", []),
+          ("drift alert", [])]
+for trig, paths in events:
+    label = f"{trig} {paths[0] if paths else ''}".strip()
+    print(f"{label:28s} -> {', '.join(stages_for(trig, paths)) or 'nothing (filtered out)'}")
+
+# 2. One simulated year of changes at three maturity levels, repeated many times.
+YEARS = 500
+CODE_PER_WEEK = 3          # code changes merged per week
+P_BAD_CODE = 0.10          # share of code changes that carry a defect
+P_BAD_DATA = 0.15          # share of weekly data batches that are broken
+CATCH = {                  # chance a stage stops a defect that reaches it
+    "code": {"manual check": 0.5, "unit tests": 0.5, "smoke test": 0.3,
+             "model validation": 0.5, "staging tests": 0.4, "canary": 0.5},
+    "data": {"manual check": 0.5, "data validation": 0.8,
+             "model validation": 0.5, "canary": 0.3},
+}
+LEVELS = {
+    "level 0 manual": dict(code=["manual check", "canary"], data=["manual check", "canary"],
+                           cycle=182, delay=14),
+    "level 1 CT": dict(code=["unit tests", "model validation", "canary"],
+                       data=["data validation", "model validation", "canary"],
+                       cycle=28, delay=7),
+    "level 2 CI/CD + CT": dict(code=["unit tests", "smoke test", "model validation",
+                                     "staging tests", "canary"],
+                               data=["data validation", "model validation", "canary"],
+                               cycle=None, delay=3),
+}
+
+
+def escape(kind, stages):
+    return float(np.prod([1 - CATCH[kind][s] for s in stages]))
+
+
+def simulate(cfg, rng):
+    days, bad_code, bad_data, deploys = [], 0, 0, 0
+    caught, stale = {}, []
+    live, pending = -7.0, []                     # data arrival day in production; queue
+    for year in range(YEARS):
+        n = rng.poisson(CODE_PER_WEEK * 52)
+        for arrive in rng.uniform(0, 364, n):
+            bad = rng.random() < P_BAD_CODE
+            stop = None
+            if bad:
+                for s in cfg["code"]:
+                    if rng.random() < CATCH["code"][s]:
+                        stop = s
+                        break
+            if stop:
+                caught[stop] = caught.get(stop, 0) + 1
+                continue
+            bad_code += bad
+            release = arrive if cfg["cycle"] is None else np.ceil(arrive / cfg["cycle"]) * cfg["cycle"]
+            days.append(release + cfg["delay"] - arrive)
+        for week in range(52):
+            arrive = 364.0 * year + 7.0 * week
+            manual = cfg["cycle"] == 182
+            if not manual or week % 26 == 0:     # level 0 retrains only at releases
+                bad = rng.random() < P_BAD_DATA
+                stop = None
+                if bad:
+                    for s in cfg["data"]:
+                        if rng.random() < CATCH["data"][s]:
+                            stop = s
+                            break
+                if stop:
+                    caught[stop] = caught.get(stop, 0) + 1
+                else:
+                    bad_data += bad
+                    deploys += 1
+                    pending.append((arrive + (cfg["delay"] if manual else 1), arrive))
+            for d in range(7):
+                while pending and pending[0][0] <= arrive + d:
+                    live = pending.pop(0)[1]
+                stale.append(arrive + d - live)
+    return np.mean(days), bad_code / YEARS, bad_data / YEARS, deploys / YEARS, np.mean(stale), caught
+
+print()
+print(f"{YEARS} simulated years per level; {CODE_PER_WEEK} code changes/week, "
+      f"{P_BAD_CODE:.0%} defective; weekly data, {P_BAD_DATA:.0%} broken")
+print("level                code->prod days  data age days  bad code/yr  bad data/yr  retrain releases/yr")
+results = {}
+for i, (name, cfg) in enumerate(LEVELS.items()):
+    res = simulate(cfg, np.random.default_rng(10 + i))
+    results[name] = res
+    print(f"{name:20s} {res[0]:15.1f} {res[4]:14.1f} {res[1]:12.2f} {res[2]:12.2f} {res[3]:20.1f}")
+
+print()
+print("escape probability prod(1 - c_k) and expected escapes per year")
+for name, cfg in LEVELS.items():
+    ec, ed = escape("code", cfg["code"]), escape("data", cfg["data"])
+    data_runs = 2 if cfg["cycle"] == 182 else 52
+    print(f"  {name:20s} code {ec:.4f} -> {CODE_PER_WEEK * 52 * P_BAD_CODE * ec:5.2f}/yr   "
+          f"data {ed:.3f} -> {data_runs * P_BAD_DATA * ed:4.2f}/yr")
+
+print()
+caught = results["level 2 CI/CD + CT"][5]
+total = sum(caught.values())
+print("level 2: where defects were stopped (share of all stops)")
+for s, c in sorted(caught.items(), key=lambda kv: -kv[1]):
+    print(f"  {s:17s} {c / total:6.1%}")
+
+print()
+print("level 0 batches changes: chance a 26-week release holds an escaped code defect")
+per_change = P_BAD_CODE * escape("code", LEVELS["level 0 manual"]["code"])
+print(f"  1 - (1 - {per_change:.3f})^{CODE_PER_WEEK * 26} = {1 - (1 - per_change) ** (CODE_PER_WEEK * 26):.2f}")
+```
+
+The output is:
+
+```text
+push src/features/encode.py  -> unit tests, training smoke test, build image, pipeline to staging
+push docs/README.md          -> nothing (filtered out)
+push serving/api.py          -> unit tests, build image, API test in staging, load test
+new data                     -> data validation, train, model validation, register, canary
+schedule                     -> data validation, train, model validation, register, canary
+drift alert                  -> data validation, train, model validation, register, canary
+
+500 simulated years per level; 3 code changes/week, 10% defective; weekly data, 15% broken
+level                code->prod days  data age days  bad code/yr  bad data/yr  retrain releases/yr
+level 0 manual                 104.9          124.5         3.90         0.08                  1.8
+level 1 CT                      21.0            5.1         1.93         0.56                 44.8
+level 2 CI/CD + CT               3.0            5.1         0.85         0.54                 44.7
+
+escape probability prod(1 - c_k) and expected escapes per year
+  level 0 manual       code 0.2500 ->  3.90/yr   data 0.350 -> 0.10/yr
+  level 1 CT           code 0.1250 ->  1.95/yr   data 0.070 -> 0.55/yr
+  level 2 CI/CD + CT   code 0.0525 ->  0.82/yr   data 0.070 -> 0.55/yr
+
+level 2: where defects were stopped (share of all stops)
+  unit tests         36.0%
+  data validation    28.4%
+  model validation   15.2%
+  smoke test         10.8%
+  staging tests       4.9%
+  canary              4.7%
+
+level 0 batches changes: chance a 26-week release holds an escaped code defect
+  1 - (1 - 0.025)^78 = 0.86
+```
+
+<strong>Routing saves work.</strong> A documentation change runs nothing, and a serving change runs API and load tests instead of training. Data, schedule and drift triggers all start the same CT pipeline.
+
+<strong>Automation cuts lead time.</strong> The level 0 lead time matches the wait formula, $182/2+14=105$ days, and level 1 matches $28/2+7=21$. Continuous training cuts the age of the data behind the live model from about four months to about five days.
+
+<strong>More gates let fewer code defects through.</strong> Escaped code defects fall by more than a factor of four from level 0 to level 2. The simulated rates agree with the escape formula to within sampling noise. For data the formula gives 0.10 per year at level 0 and 0.55 at levels 1 and 2. The simulated 0.08 at level 0 is lower by chance: only about 40 broken batches reach production in 500 simulated years.
+
+<strong>Frequent retraining multiplies exposure.</strong> Level 0 retrains only about twice a year, so it has few chances to ship broken data. Levels 1 and 2 retrain about 45 times a year and ship broken data several times as often, despite much stronger data gates. Staleness and data risk trade against each other.
+
+<strong>Early gates do most of the work.</strong> At level 2, unit tests and data validation make almost two thirds of all stops. Staging tests and the canary make under 5% each, because earlier gates already caught most defects.
+
+<strong>Big batches hide defects.</strong> A level 0 release bundles about 78 code changes. The chance that it carries at least one escaped defect is $1-(1-0.025)^{78}=0.86$, and finding the culprit among 78 changes is slow.
+
+<h2 id="limitations">Limits and trade-offs</h2>
+
+This section lists what CI/CD cannot do and where the simulation is too simple.
+
+<strong>Gates are only as good as their tests.</strong> A pipeline that runs weak tests automatically ships weak models faster. The test design matters more than the plumbing; see `ml-testing`.
+
+<strong>Not every trigger measures quality.</strong> The guide notes that the full performance of an online model can be hard to assess. It then treats significant changes in feature distributions as a sign that the model has gone stale. [ML pipeline triggers][gcp] Such a signal says the data changed; on its own it does not show that the model got worse. See [data drift](/en/wiki/data-drift/) and [ML monitoring](/en/wiki/ml-monitoring/).
+
+<strong>Automation is not free.</strong> Kreuzberger and colleagues report that repeated retraining yields many artifacts that need governance and versioning. Root causes are hard to find because many parties and components are involved. [§7][kreuz] The guide's level 2 needs seven kinds of components, from source control to an orchestrator. [MLOps level 2][gcp]
+
+<strong>Tool behaviour is versioned.</strong> The GitHub details come from its documentation sources at one commit of 31 August 2026 and may change later. [Deployment protection rules][gha] The Google page describes its version last reviewed in August 2024.
+
+<strong>The study base is small.</strong> Kreuzberger and colleagues' definition rests on 27 articles and 8 interviews. It is one proposal, not a standard. [§3][kreuz]
+
+<strong>The simulation is a toy.</strong> All rates are invented. Gates act independently, defects are all-or-nothing, nothing is rolled back and nothing is caught after release. Only the direction of the effects and the formulas carry over.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover what CD delivers, two calculations, a trade-off and a design task.
+
+1. Why does Google Cloud's guide say CD in ML delivers a pipeline rather than a model?
+
+   <strong>Answer:</strong> From level 1 on, the training pipeline retrains on new data by itself. What engineers release is that pipeline, and it delivers models to the prediction service. Releasing only a model file would freeze the model until the next manual handoff.
+
+2. Three gates stop defects with probabilities 0.5, 0.3 and 0.5. What share of defects escapes? With 156 changes a year and 10% defective, how many escapes per year?
+
+   <strong>Answer:</strong> $0.5\times0.7\times0.5=0.175$, and $156\times0.1\times0.175=2.73$ escapes per year.
+
+3. Pipelines are released every 28 days, and each release takes 7 more days. What is the mean lead time for a change?
+
+   <strong>Answer:</strong> $28/2+7=21$ days, matching the level 1 row (21.0).
+
+4. Level 2 has stronger gates than level 0 but more bad data releases per year (0.54 against 0.08). Is level 0 safer?
+
+   <strong>Answer:</strong> Not overall. Level 0 retrains twice a year, so it has few chances to ship broken data. But it serves data about 125 days old and ships 3.90 code defects a year in big batches, and 86% of its releases carry an escaped defect. Frequent retraining multiplies exposure, so data validation must be strong.
+
+5. A fraud model's labels arrive 30 days late. Features come from a feature store, and the team pushes code daily. Which triggers and gates would you choose?
+
+   <strong>Answer:</strong> Code pushes: CI with unit tests, schema checks, a smoke training run and pinned image builds. Retraining: on a schedule or when newly labelled data arrives, gated by data validation and by model validation against the current model and its slices. Accuracy is invisible for 30 days, so drift alerts on input distributions should prompt an investigation or a retrain. Promotion: staging with API and load tests, then a required reviewer and a canary.
+
+<h2 id="research">History and further reading</h2>
+
+This section places the ideas in time and points to related articles.
+
+Continuous integration and delivery come from software engineering. Kreuzberger and colleagues date the DevOps movement, which joined development and operations through automation such as CI/CD, to 2008 and 2009. [§2][kreuz] Breck and colleagues' ML Test Score (2017) turned pipeline integration tests, validation before serving and canaries into checklist items for ML teams. [Infra 3, Infra 4, Infra 6][breck]
+
+Google Cloud's MLOps guide, by Kazmierczak, Salama and Huerta, framed CI, CD and CT as maturity levels; the version described here was last reviewed in August 2024. [Contributors][gcp] Kreuzberger, Kühl and Hirschl's study appeared on arXiv in 2022 and in IEEE Access in 2023. It proposed a definition of MLOps and an end-to-end architecture with roles and components. [§6][kreuz] It names Jenkins and GitHub Actions as examples of CI/CD components. [§4.2][kreuz]
+
+Next steps: [training pipelines](/en/wiki/training-pipelines/) explains the pipeline that CD delivers, and [ML lifecycle](/en/wiki/ml-lifecycle/) places it in the larger loop. The [model registry](/en/wiki/model-registry/), [experiment tracking](/en/wiki/experiment-tracking/) and [feature stores](/en/wiki/feature-stores/) articles cover the stores a level 2 setup needs. [ML monitoring](/en/wiki/ml-monitoring/) and [data drift](/en/wiki/data-drift/) cover the alerts that can trigger retraining. Later articles cover `ml-testing`, `model-rollback` and `reproducibility`.
+
+[gcp]: https://cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning
+[kreuz]: https://arxiv.org/abs/2205.02302
+[gha]: https://github.com/github/docs/tree/b27e2fc8f6ac4dc61f9d8f28108ede6622dc174c/content/actions
+[breck]: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf
