@@ -1,0 +1,288 @@
+---
+{"topic": "ml-incident-response", "locale": "zh", "title": "ML 事故响应：先止损，再从中学习", "description": "团队如何处理已部署机器学习系统的故障：宣布事故，事故指挥官等角色分工，在查明根因之前先缓解（回滚、后备模型、特征关停开关），沟通，无责复盘，以及机器学习特有的事故类型，如静默数据缺陷、标签延迟、反馈回路和公平性伤害。", "kind": "engineering", "level": "intermediate", "sources": ["sre-book-managing-incidents-scoped-018", "sre-book-postmortem-culture-scoped-018", "sre-workbook-incident-response-scoped-018", "sre-workbook-canarying-scoped-018", "shankar-operationalizing-ml-2022-scoped-018", "sculley-hidden-debt-2015-scoped-017", "mcgregor-aiid-2021-scoped-018"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Research was done by a separate research subagent (facts.md) and the prose by a writer subagent; the Gemini style-edit log for batch 018 is empty, so no Gemini edits touched this article before the check. I ran example.py with the pinned interpreter (numpy 1.26.4, BLAS threads pinned to 1 in the environment), confirmed byte-identical stdout, confirmed the code blocks in both languages equal example.py, reviewed the simulator (shared random draws per strategy, mismatched actions adding their execution time before the full fix, residual harm for partial mitigations, the cents-for-dollars range check and the independent false-alarm formula) and found no bugs; I re-derived the harm formula and the exercise 2 hand calculation (2000 against 6032). I fetched and read as converted full text the whole of chapter 14 (Managing Incidents) and chapter 15 (Postmortem Culture) of the SRE book web edition, the whole of chapter 9 (Incident Response, including Case Studies 3 and 4 and Putting Best Practices into Practice) and the opening sections of chapter 16 (Canarying Releases, through Separating Components That Change at Different Rates) of the SRE Workbook web edition, the arXiv 2209.09125v1 PDF of Shankar et al. (sections 3, 4.5 and 5.1), section 4 of the Sculley et al. NeurIPS 2015 PDF, and the whole arXiv 2011.08512v1 PDF of McGregor, whose AAAI 2021 publication I confirmed through Crossref. I compared zh and en section by section, did the D012 readability pass, compared the five shared source rows with src/data/sources.ts, and ran check-draft-mdx, check-draft-prose, check-draft-schema and check-draft-aliases. Not checked: the live AI Incident Database, the AAAI proceedings page itself, the rest of the canarying chapter beyond the two sections cited, and Shankar sections 5.2 onward.", "reviewRecord": "ml-incident-response"}
+---
+<h2 id="intuition">当模型在生产中出错</h2>
+
+事故响应，是线上系统开始造成伤害时团队要做的事。对机器学习（ML）系统来说，步骤和其他服务一样：发现问题，组织人手，止住伤害，再查明原因并从中学习。不同之处在于，机器学习的故障往往很安静。模型可以照常快速作答，答案却越来越差。
+
+设想一个贷款模型突然批准的人少了很多。服务器很健康，也没有任何东西崩溃。原来是上游团队改了某个输入的计算方式，模型现在读错了它。每拖延一分钟，就多出一批错误决策。
+
+Google 的站点可靠性工程师从消防员那里借来了方法。一个人牵头，其他人各司其职，每个人都把尝试过的事记下来。他们的第一要务是止血，而不是弄懂缺陷。[Managing Incidents][mi] [Incident Response][ir]
+
+机器学习还有自己的故障方式。对机器学习工程师的访谈描述了静默缺陷、迟到几周的标签和泛滥的误报。[§5.1][shankar] 有些伤害，比如不公平或不安全的输出，根本不会出现在服务器仪表盘上。[§3][aiid]
+
+本文介绍如何宣布事故、谁做什么。它解释为什么缓解先于诊断，以及哪些预先准备的缓解手段适合哪些故障。最后讲复盘，以及机器学习特有的事故类型。[模型回滚](/zh/wiki/model-rollback/)一文已经讲过回滚必须恢复什么；在这里，回滚只是几种工具之一。
+
+<h2 id="theory">宣布、组织、缓解、学习</h2>
+
+本节跟随一次事故，从第一声告警走到书面复盘。
+
+### 什么算事故
+
+事故是需要协同应对的紧急问题，常常牵涉好几个人或团队。SRE 工作手册把两件事分开。解决事故，是止住影响或恢复服务。管理事故，是协调响应者，让信息保持流动。[Incident Response][ir]
+
+要尽早宣布事故。Google 的 SRE 一书说，宣布之后很快关闭，好过在问题扩大几个小时后才开始组织。[When to Declare an Incident][mi] 那里有个团队用三个问题来判断。需要第二个团队参与吗？客户看得到问题吗？集中排查一小时后还没解决吗？只要有一个答案是“是”，就算事故。[When to Declare an Incident][mi]
+
+很多团队还按严重级别给事故分级，让更大的问题得到更多人手。这里的来源都没有规定分级标准，所以下表只是示意。
+
+| 示意级别 | 机器学习服务的例子 | 典型应对 |
+|---|---|---|
+| 高 | 大量用户得到错误或有害的决策；涉及法律、安全或公平风险 | 立即宣布，呼叫事故指挥官，频繁向相关方通报 |
+| 中 | 某个细分人群或某个市场的质量下降；有变通办法 | 宣布，一个小团队处理，定期通报 |
+| 低 | 某项指标变差，但还没有看得见的用户伤害 | 开工单并观察；扩大时再宣布 |
+
+### 角色：由一个人牵头
+
+Google 的事故方法基于事故指挥体系（ICS）。这是消防员在1968年为扑救山火创立的。[Incident Command System][ir] 它有三个目标，即“3C”：协调响应、沟通、保持控制。[Incident Command System][ir]
+
+主要角色如下。[Main Roles in Incident Response][ir]
+
+- **事故指挥官**（IC）掌握全局，分派工作并做决定。尚未交给别人的角色都由 IC 兼任。通常由宣布事故的人先担任 IC。
+- **运维负责人**（OL）运用运维工具去缓解或修复问题。SRE 一书说，事故期间只有运维团队可以改动系统。[Recursive Separation of Responsibilities][mi]
+- **沟通负责人**（CL）是响应团队的对外窗口。CL 定期向响应者和相关方通报进展，并回答询问。
+- SRE 一书还加了一个**计划**角色。它负责提交缺陷单、安排交接，并记录改动过哪些东西，以便事后撤回。[Recursive Separation of Responsibilities][mi]
+
+为什么要这么多结构？SRE 一书描述了一次失控的、无人管理的事故，并指出三种危险。值班工程师埋头于技术问题，看不到全局。没有人沟通。还有一位好心的同事推送了未经协调的改动，让情况更糟，书里称之为各自为战。[The Anatomy of an Unmanaged Incident][mi]
+
+两个习惯把这套结构维系在一起。IC 维护一份多人可以同时编辑的实时事故文档。IC 交班时，交接要明确说出，并得到对方确认。[Live Incident State Document, Clear, Live Handoff][mi]
+
+### 先缓解，后诊断
+
+SRE 一书的第一条最佳实践是分清轻重：止血，恢复服务，并保留用于查找根因的证据。[Best Practices for Incident Management][mi] 根因，就是故障发生的深层原因。
+
+通用缓解措施，是在根因尚未完全弄清之前就能减少伤害的动作。例子有回滚最近的发布，或把流量从出故障的区域引开。[Case Study 2][ir] 这些是粗糙的工具，可能造成别的扰动。但它们能在团队继续排查时止住伤害。
+
+SRE 工作手册给了一个真实案例。Google Kubernetes Engine 的一项功能在欧洲失效了6小时40分钟。作者估计，如果在大致定位故障之后就把镜像回滚，大约上午10点就能缓解。实际上到中午前后才修好。[Case Study 2][ir] 他们由此给出工作顺序：评估影响，缓解，查找根因，然后彻底修复并写复盘。[Case Study 2][ir]
+
+不过，缓解并不是终点。另一个案例里，一个 Google Home 缺陷被缓解了三次，根因却一直没找到。发布继续推进，在一个周末推到了全部设备，造成了更大的故障。[Case Study 1][ir]
+
+机器学习系统有几种通用缓解措施：
+
+- **回滚**把模型连同其特征和阈值恢复到已知良好的版本。问题出在新发布时，它有效。Google 说，按它的经验，多数事故是由推送新的二进制或配置引发的。[Balancing Release Velocity and Reliability][canary]
+- **后备模型**是随时可以接手的旧模型或简单模型。受访工程师保留这类模型，让主模型坏掉时仍有模型在线。[§4.5.2][shankar] 有些人还在模型输出之上加一层基于规则的过滤。[§4.5.3][shankar]
+- **特征关停开关**关掉某一个输入特征，前提是模型被设计成没有它也能工作。它类似 SRE 工作手册描述的功能开关：出问题的功能可以先关掉，等下一次发布再说。[Separating Components That Change at Different Rates][canary]
+
+关键在于，每种缓解手段只适合一部分故障。旧模型也读同一个坏输入时，回滚修不好它。特征关停开关修不好坏掉的模型权重。缓解工具应当在事故之前建好，而不是事故当中。[Case Study 2][ir]
+
+为了比较各种选择，我们用一个自己设定的简单损失模型。
+
+$$H=h_{\text{bad}}\,t_{\text{mit}}+h_{\text{res}}\,(t_{\text{fix}}-t_{\text{mit}})$$
+
+用文字说：总损失 $H$ 的第一部分，是故障期间每分钟多出的损失 $h_{\text{bad}}$ 乘以到缓解为止的分钟数 $t_{\text{mit}}$。第二部分，是部分缓解后每分钟残留的损失 $h_{\text{res}}$ 乘以剩下的分钟数。$t_{\text{fix}}$ 是到彻底修复的总分钟数。完全回滚时 $h_{\text{res}}=0$。
+
+### 沟通与演练
+
+如果没人告诉，人们会以为什么都没在做。SRE 工作手册建议定期通报状态，准备好联系人名单，并备好两三份现成的公告模板。[Prepare Beforehand][ir] 它还建议事先约定好沟通渠道。
+
+事故处理技能不用就会生疏。[When to Declare an Incident][mi] Google 举办全公司范围的灾难恢复测试。它也做规模较小的角色扮演练习，叫“厄运之轮”（Wheel of Misfortune），由工程师重演一次旧事故。[Drills][ir] [Introducing a Postmortem Culture][pm] 团队也可以把一个小问题当作大问题来处理，借此练习。[Drills][ir]
+
+### 无责复盘
+
+复盘（postmortem）是事故的书面记录：影响、如何缓解、根因，以及防止再次发生的后续行动。[Postmortem Culture][pm] 常见的触发条件包括用户看得到、且超过设定阈值的质量下降，以及任何数据丢失。还有值班人员的干预（比如回滚）、超过设定阈值的解决用时，以及监控失效。[Google's Postmortem Philosophy][pm]
+
+无责复盘寻找促成事故的原因，但不指责任何个人或团队。它假定每个人都是出于好意，并根据手头的信息做了正确的事。这种做法来自医疗和航空业。[Google's Postmortem Philosophy][pm] 如果人们害怕受罚，就会隐瞒问题。复盘还必须经过评审。该章说，没评审过的复盘等于从未存在。[No Postmortem Left Unreviewed][pm]
+
+### 机器学习特有的事故类型
+
+机器学习系统的出错方式，常常是普通仪表盘看不到的。
+
+- <strong>静默数据缺陷。</strong>Shankar 等人描述了一系列数据错误。硬错误，比如列被调换或年龄为负，一眼就能看出。软错误，比如少数几个缺失值，仍会给出看似合理的预测。漂移则是数据的缓慢变化。[§5.1.2][shankar] 工程师描述的缺陷大多是一次性的，有些还是静默的：只表现为准确率的轻微下降。[§5.1.3][shankar] 已发布的[数据漂移](/zh/wiki/data-drift/)和[概念漂移](/zh/wiki/concept-drift/)两文讲的是缓慢的那一类。
+- <strong>迟到的标签。</strong>真实结果往往在预测之后很久才到。工程师报告最多的数据问题就是标签延迟；有人说反馈至少要两周才到。[§5.1.2][shankar] 等待标签的监控，发现问题就晚。
+- <strong>告警疲劳。</strong>工程师常给每一个输入列和输出列都设告警。检查一多，至少有一项失败的概率就很高。泛滥的误报让团队把告警静音，这可能掩盖真正的性能下降。[§5.1.2][shankar]
+- <strong>反馈回路。</strong>模型可以影响自己未来的训练数据，可能是直接影响，也可能经由世界上的其他系统。渐进的回路尤其难以察觉。[§4][sculley] 因此，坏版本的输出可能渗进下一个模型。
+- <strong>公平与安全事故。</strong>AI 事故数据库（AIID）收集 AI 造成伤害的真实案例，供他人借鉴。[§1, §3][aiid] 其中的例子包括：一个儿童视频推荐系统推送了不适宜的内容；一次机器翻译把“早上好”译成了“攻击他们”，导致有人被捕。[§3][aiid] 这两件事都不会触发服务器错误。
+
+对于告警疲劳，一个简单的公式能说明规模。这是我们的形式化，并假设各项检查相互独立。
+
+$$P(\text{at least one false alarm})=1-(1-\alpha)^{C}$$
+
+用文字说：$C$ 项检查中，每一项误报的概率都是 $\alpha$。至少有一项误报的概率，等于一减去全都不误报的概率。
+
+<h2 id="implementation">一次模拟事故，四种处理</h2>
+
+本节在同一个服务上模拟大量事故，并比较各种策略。所有数字都是虚构的。
+
+<strong>服务。</strong>它每分钟做500个决策。健康时有5%是错的。故障时有30%是错的，所以每分钟多出125个错误决策。后备模型的错误率是9%，关掉坏特征之后的模型错误率是7%。
+
+<strong>两种故障。</strong>在 `bad_release` 中，新模型的权重坏了，上一个版本没问题。在 `upstream_bug` 中，另一个团队的特征坏了，两个模型版本都读它。后备模型不使用这个特征。
+
+<strong>时间线。</strong>故障在下一次五分钟检查时被发现。接着，呼叫被确认，团队评估影响并选择动作。彻底修复，即查明根因、打补丁、测试和部署，中位用时180分钟。预先准备的动作只需几分钟。不匹配的动作被尝试后不起作用，团队只能等待彻底修复。每种策略面对的是同样的20000次模拟事故。
+
+```python
+import numpy as np
+
+# Synthetic incident simulator for a model-backed decision service.
+# All rates, delays and costs are invented to show proportions only.
+N = 20000
+TRAFFIC = 500            # decisions per minute
+BASE_ERR = 0.05          # error rate of the healthy system
+
+ERR = {"broken": 0.30, "fallback": 0.09, "kill_switch": 0.07, "healthy": BASE_ERR}
+EXCESS = {k: TRAFFIC * (v - BASE_ERR) for k, v in ERR.items()}
+
+# bad_release: the new model's weights are bad; the previous version is fine.
+# upstream_bug: a feature from another team breaks; old and new models both read it.
+# The fallback is a simple model that does not use that feature; the kill switch
+# turns that feature off for a model trained to tolerate it missing.
+WORKS = {
+    "bad_release": {"rollback": True, "fallback": True, "kill_switch": False},
+    "upstream_bug": {"rollback": False, "fallback": True, "kill_switch": True},
+}
+
+
+def lognormal(rng, median, sigma):
+    return median * np.exp(sigma * rng.standard_normal(N))
+
+
+def simulate(scenario, strategy, detect_delay):
+    """Return minutes to stop most harm, and excess bad decisions until the full fix."""
+    rng = np.random.default_rng(2018)   # same 20000 incidents for every strategy
+    t_detect = detect_delay + rng.uniform(0.0, 5.0, N)   # wait for the next 5-minute check
+    t_ack = lognormal(rng, 4.0, 0.5)                     # page acknowledged
+    t_triage = lognormal(rng, 10.0, 0.5)                 # assess impact, pick an action
+    t_fix = lognormal(rng, 180.0, 0.6)                   # root cause, patch, test, deploy
+    t_act = lognormal(rng, 1.0, 0.4)                     # scale for the prepared action
+    start = t_detect + t_ack + t_triage
+    full_fix = start + t_fix
+
+    if strategy == "roll_forward":
+        return full_fix, EXCESS["broken"] * full_fix, start
+
+    act = {"rollback": (6.0, "healthy"), "fallback": (3.0, "fallback"),
+           "kill_switch": (2.0, "kill_switch")}[strategy]
+    mitigated = start + act[0] * t_act
+    residual = EXCESS[act[1]]
+    if not WORKS[scenario][strategy]:
+        # the action is tried, does not help, and the team falls back to the full fix
+        full_fix = full_fix + (mitigated - start)
+        mitigated, residual = full_fix, 0.0
+
+    mitigated = np.minimum(mitigated, full_fix)
+    harm = EXCESS["broken"] * mitigated + residual * (full_fix - mitigated)
+    return mitigated, harm, start
+
+
+start = simulate("bad_release", "roll_forward", 0.0)[2]
+print(f"median minutes from fault to a chosen action: {np.median(start):.0f}")
+print("excess bad decisions per minute:",
+      {k: round(v, 1) for k, v in EXCESS.items()})
+print()
+print("scenario       strategy      median_TTM  p90_TTM  mean_harm")
+for scenario in ("bad_release", "upstream_bug"):
+    for strategy in ("roll_forward", "rollback", "fallback", "kill_switch"):
+        ttm, harm, _ = simulate(scenario, strategy, detect_delay=0.0)
+        print(f"{scenario:<14} {strategy:<13} {np.median(ttm):>10.0f} "
+              f"{np.percentile(ttm, 90):>8.0f} {harm.mean():>10.0f}")
+
+print()
+print("detection: input check vs outcome monitor with delayed labels (bad_release, rollback)")
+for name, delay in (("input_check", 0.0), ("labels_2h", 120.0), ("labels_24h", 1440.0)):
+    ttm, harm, _ = simulate("bad_release", "rollback", detect_delay=delay)
+    print(f"{name:<12} median_TTM {np.median(ttm):>6.0f}  mean_harm {harm.mean():>8.0f}")
+
+print()
+# A silent unit bug: an upstream service starts sending amounts in cents, not dollars.
+rng = np.random.default_rng(7)
+amount_train = rng.lognormal(3.0, 1.0, 5000)
+lo, hi = np.percentile(amount_train, [0.5, 99.5])
+bucket_ok = rng.lognormal(3.0, 1.0, 1000)
+bucket_bad = 100.0 * rng.lognormal(3.0, 1.0, 1000)
+for name, bucket in (("healthy bucket", bucket_ok), ("cents bucket", bucket_bad)):
+    out = np.mean((bucket < lo) | (bucket > hi))
+    print(f"{name:<15} share outside training range {out:.3f}")
+
+print()
+# Alert fatigue: many independent per-column checks, each with a 1% false-alarm rate.
+for checks in (10, 50, 200):
+    print(f"{checks:>3} checks: chance of at least one false alarm per run {1 - 0.99 ** checks:.3f}")
+```
+
+程序输出：
+
+```text
+median minutes from fault to a chosen action: 17
+excess bad decisions per minute: {'broken': 125.0, 'fallback': 20.0, 'kill_switch': 10.0, 'healthy': 0.0}
+
+scenario       strategy      median_TTM  p90_TTM  mean_harm
+bad_release    roll_forward         199      407      29247
+bad_release    rollback              24       34       3115
+bad_release    fallback              21       30       6955
+bad_release    kill_switch          201      409      29518
+upstream_bug   roll_forward         199      407      29247
+upstream_bug   rollback             205      413      30060
+upstream_bug   fallback              21       30       6955
+upstream_bug   kill_switch           19       29       4707
+
+detection: input check vs outcome monitor with delayed labels (bad_release, rollback)
+input_check  median_TTM     24  mean_harm     3115
+labels_2h    median_TTM    144  mean_harm    18115
+labels_24h   median_TTM   1464  mean_harm   183115
+
+healthy bucket  share outside training range 0.008
+cents bucket    share outside training range 0.983
+
+ 10 checks: chance of at least one false alarm per run 0.096
+ 50 checks: chance of at least one false alarm per run 0.395
+200 checks: chance of at least one false alarm per run 0.866
+```
+
+<strong>在这个玩具里，预先准备且与故障匹配的缓解手段大幅领先。</strong>光是发现故障并选定动作，中位就要17分钟。此后，靠前滚修复要到中位199分钟才止住伤害，第90百分位是407分钟。针对坏发布的回滚在24分钟时就止住伤害，平均损失从29247个多出的错误决策降到3115个。
+
+<strong>不匹配的缓解手段浪费时间。</strong>对上游缺陷，回滚毫无作用，因为旧模型读的是同一个坏特征。它要205分钟，比直接前滚修复还长。特征关停开关要19分钟，后备模型要21分钟。对坏发布，没用的则是特征关停开关。
+
+<strong>部分缓解会持续漏损。</strong>后备模型在两种场景下都能在21分钟内止住大部分伤害。但在修复之前，它每分钟仍多出20个错误决策，所以平均损失是6955。这比匹配的回滚（3115）或特征关停开关（4707）都多。这个差距来自虚构的设定：后备模型以9%的错误率一直顶到彻底修复，大约是三小时后。后备模型更好或修复更快，差距都会缩小。后备模型是好用的通用兜底，却不能代替对症的工具。
+
+<strong>检测速度可能压倒一切。</strong>同样用回滚，如果要等两小时才有标签，中位缓解用时就推迟到144分钟，平均损失升到18115。等一天，则是1464分钟和183115。对输入做简单的范围检查，能立刻抓住一个静默的单位缺陷。金额改用美分而不是美元传过来时，一个桶里有0.983落在训练范围之外，正常时只有0.008。
+
+<strong>检查太多会造成告警疲劳。</strong>假设每项检查的误报率是1%。那么10项检查时，有0.096的运行至少出现一次误报；50项时是0.395；200项时是0.866。这正是 Shankar 的受访者描述的告警泛滥。
+
+<h2 id="limitations">这套做法和这个玩具的局限</h2>
+
+本节列出这些方法和这次模拟没有解决的问题。
+
+<strong>来源反映的是少数几家大公司。</strong>大部分流程来自 Google 和 PagerDuty，“多数事故由推送引发”也是 Google 自己的经验。[Balancing Release Velocity and Reliability][canary] SRE 工作手册说，完整的事故指挥体系可能超出一个团队的需要，并建议挑选对自己重要的部分。[Incident Response Training][ir]
+
+<strong>访谈结论是定性的。</strong>Shankar 等人访谈了18位机器学习工程师。[§3][shankar] 他们的结论描述的是常见痛点，不是测得的比率。
+
+<strong>通用缓解措施很粗糙，问题还可能复发。</strong>回滚可能撤掉好的改动。不查明根因就缓解，问题可能卷土重来，Google Home 的案例就是如此。[Case Study 1][ir]
+
+<strong>有些伤害没有快速开关。</strong>公平或安全问题可能存在于所有可用版本的训练数据里。这时没有已知良好的模型可以回滚，团队可能只能限制或暂停该功能。
+
+<strong>严重级别是各家自定的。</strong>上面的表格只是示意。SRE 工作手册建议事先商定宣布事故的标准，比如参考过去的故障。[Prepare Beforehand][ir] 严重级别也需要同样因地制宜地制定。
+
+<strong>AI 事故数据库是公开收集的。</strong>它依赖提交的报告，来源包括大众媒体、行业媒体和学术出版物。“1000多份报告”是2020年的数字。[§3][aiid] 它说明可能出什么错，而不是出错有多频繁。
+
+<strong>这次模拟只是玩具。</strong>所有比率、延迟和代价都是虚构的。损失模型假设损失与时间成正比，忽略了会不断放大的伤害，比如层层叠加的决策或流失的用户。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及角色分工、一道手算题、一个边界情形、一次证据判断和一个设计任务。
+
+1. 为什么事故指挥官不应该亲自调试系统？
+   <strong>答案：</strong>IC 掌握全局，负责协调、沟通和决策。SRE 一书把埋头技术细节列为失控事故的三种危险之一，因为它会遮住全局。改动系统的是运维负责人及其团队；IC 让所有人按同一个计划行动。
+2. 一个服务每分钟做400个决策。一次故障让错误率从0.04升到0.24。检测和分诊要20分钟。方案 A 是回滚，再要5分钟。方案 B 是后备模型，再要2分钟，在故障后200分钟彻底修复之前错误率为0.10。比较两者的损失。
+   <strong>答案：</strong>故障期间每分钟多出 $400\times0.20=80$ 个错误。方案 A：$80\times25=2000$。方案 B：切换前是 $80\times22=1760$。之后每分钟多出 $400\times0.06=24$ 个，持续 $200-22=178$ 分钟，共4272。合计6032。后备模型切换得更快，但这里的代价约为回滚的三倍。
+3. 延迟和错误率仪表盘都是绿的，但在一次特征流水线改动之后，一个贷款模型对某个地区申请人的批准大幅减少。这算事故吗？
+   <strong>答案：</strong>如果伤害真实存在，就算。这是一次服务器指标看不到的公平性事故。按影响宣布事故，按群体切分批准率加以确认，用回滚或后备模型缓解，再写一份无责复盘。AI 事故数据库表明，这类伤害会在不同组织间反复出现。
+4. 一个团队运行200项逐特征的漂移检查，每项误报率1%。几乎每次运行都有告警，于是团队把告警静音了。哪里出了问题？
+   <strong>答案：</strong>200项相互独立的检查，每次运行至少一次误报的概率约为0.866。这就是 Shankar 等人描述的告警疲劳。对模式和单位错误保留硬性检查，只对少数与结果相关的信号告警，并把许多小检验合并成一个。
+5. 一个推荐系统从另一个团队的服务获取一个新的嵌入特征。请在上线前规划缓解手段。
+   <strong>答案：</strong>为该特征准备一个关停开关，并配一个训练时就能应对该特征缺失的模型。保留一个不使用该特征的后备模型，并为模型本身保留回滚。事先写明哪种故障用哪种工具，因为回滚修不好上游数据缺陷。在玩具例子里，这种故障下回滚的中位用时是205分钟，特征关停开关是19分钟。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节追溯这些做法的来源，并给出下一步读什么。
+
+事故指挥起源于计算领域之外。消防员在1968年创立了事故指挥体系，后来企业把它改造用于系统故障。[Incident Command System][ir] Google 的 SRE 一书（2016）描述了它的事故管理和无责复盘。[Managing Incidents][mi] [Postmortem Culture][pm]《站点可靠性工作手册》（2018）补充了详细的案例研究。其中有一章与 PagerDuty 合写。[Case Study 4][ir]
+
+机器学习带来了新的关切。Sculley 等人2015年关于隐性技术债的论文描述了反馈回路，它们让机器学习系统难以预测。[§4][sculley] Shankar 等人2022年的访谈研究记录了机器学习团队中的后备模型、值班轮换、静默缺陷和告警疲劳。[§4.5, §5.1][shankar] McGregor 在2020年的预印本中介绍了 AI 事故数据库，论文于2021年发表在 AAAI 会议上。它仿照航空业的事件与事故数据库，收集现实中的 AI 故障。[§2][aiid]
+
+下一步：[ML 监控](/zh/wiki/ml-monitoring/)和[ML 可观测性](/zh/wiki/ml-observability/)讲如何发现和调试问题。[模型回滚](/zh/wiki/model-rollback/)、[金丝雀与影子部署](/zh/wiki/canary-shadow/)和[部署策略](/zh/wiki/deployment-strategies/)讲如何限制和撤销坏发布。[特征存储](/zh/wiki/feature-stores/)和[ML 测试](/zh/wiki/ml-testing/)有助于预防许多事故背后的数据缺陷。后续文章将介绍 `fairness-definitions` 和 `slice-evaluation`。
+
+[mi]: https://sre.google/sre-book/managing-incidents/
+[pm]: https://sre.google/sre-book/postmortem-culture/
+[ir]: https://sre.google/workbook/incident-response/
+[canary]: https://sre.google/workbook/canarying-releases/
+[shankar]: https://arxiv.org/abs/2209.09125
+[sculley]: https://papers.nips.cc/paper_files/paper/2015/file/86df7dcfd896fcaf2674f757a2463eba-Paper.pdf
+[aiid]: https://arxiv.org/abs/2011.08512

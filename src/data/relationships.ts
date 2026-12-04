@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "cross-validation": ["train-test-splits", "overfitting", "bias-variance"],
+  "ml-incident-response": ["ml-monitoring", "model-rollback", "deployment-strategies"],
   "privacy-engineering": ["data-pipelines", "generative-memorization", "ml-lifecycle"],
   "energy-efficiency": ["gpu-computing", "distributed-training", "batch-inference"],
   "secure-aggregation": ["federated-learning"],
@@ -936,6 +938,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["cross-validation", "hyperparameter-search"],
+  ["cross-validation", "model-evaluation"],
+  ["cross-validation", "bootstrap"],
+  ["cross-validation", "learning-curves"],
+  ["cross-validation", "data-leakage"],
+  ["ml-incident-response", "ml-observability"],
+  ["ml-incident-response", "canary-shadow"],
+  ["ml-incident-response", "concept-drift"],
+  ["ml-incident-response", "data-drift"],
+  ["ml-incident-response", "feature-stores"],
+  ["ml-incident-response", "ml-testing"],
   ["privacy-engineering", "synthetic-data-generation"],
   ["privacy-engineering", "data-versioning"],
   ["privacy-engineering", "feature-stores"],
