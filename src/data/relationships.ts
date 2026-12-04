@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "credit-modeling": ["logistic-regression", "roc-auc", "calibration-metrics"],
+  "fraud-detection": ["imbalanced-learning", "precision-recall", "concept-drift"],
   "tabular-prediction": ["gradient-boosting", "decision-trees", "cross-validation"],
   "application-selection": ["ml-lifecycle", "cost-sensitive-learning", "model-evaluation"],
   "evaluation-reporting": ["benchmark-design", "slice-evaluation", "confidence-intervals"],
@@ -962,6 +964,25 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["credit-modeling", "sampling-bias"],
+  ["credit-modeling", "interpretable-models"],
+  ["credit-modeling", "shap"],
+  ["credit-modeling", "semi-supervised-learning"],
+  ["credit-modeling", "data-drift"],
+  ["credit-modeling", "survival-analysis"],
+  ["credit-modeling", "fairness-definitions"],
+  ["credit-modeling", "algorithmic-discrimination"],
+  ["credit-modeling", "tabular-prediction"],
+  ["fraud-detection", "cost-sensitive-learning"],
+  ["fraud-detection", "pr-auc"],
+  ["fraud-detection", "data-leakage"],
+  ["fraud-detection", "train-test-splits"],
+  ["fraud-detection", "sampling-bias"],
+  ["fraud-detection", "isolation-forest"],
+  ["fraud-detection", "active-learning"],
+  ["fraud-detection", "ml-monitoring"],
+  ["fraud-detection", "credit-modeling"],
+  ["fraud-detection", "cybersecurity-ai"],
   ["tabular-prediction", "xgboost"],
   ["tabular-prediction", "lightgbm"],
   ["tabular-prediction", "catboost"],

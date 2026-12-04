@@ -1,0 +1,339 @@
+---
+{"topic": "credit-modeling", "locale": "en", "title": "Credit modeling: scorecards, default probabilities and the applicants you never see", "description": "Credit models estimate how likely a loan applicant is to default. Learn what a scorecard is (logistic regression on weight-of-evidence bins), how scorecards are validated for ranking and calibration (AUC, Gini, KS, Brier score), why outcomes exist only for approved applicants and what reject inference tries to do, what a US regulator's circular says about explaining denials made with complex models, and where fairness enters.", "kind": "engineering", "level": "intermediate", "sources": ["lessmann-credit-benchmark-2015-scoped-019", "raymaekers-woe-2021-scoped-019", "kozodoi-reject-inference-2019-scoped-019", "kozodoi-fair-credit-2022-scoped-019", "cfpb-circular-2022-03-scoped-019"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). Ran example.py with the pinned Python and numpy 1.26.4 with one BLAS thread and reviewed the WoE binning, the Newton logistic fit, AUC, Gini, KS, Brier, the label-all-bad variant and the recalibration on the random-approval sample. Found that KS was computed inside groups of tied scores and fixed it (and switched AUC to mid-ranks); KS moved from 0.176 to 0.173, every other number unchanged; stdout, code blocks and prose were updated and re-verified byte for byte. Re-read the Lessmann et al. authors' manuscript (sections 1 to 6), Raymaekers et al. v3 (abstract, sections 1, 2, 3.1), Kozodoi et al. 2019 v1 (whole paper, including Table 2 values 0.39 and 0.66 found in the extracted text), Kozodoi et al. 2022 v4 (sections 1 to 3, 5.1, 5.2, 6.1 to 6.3) and the whole CFPB Circular 2022-03 web page with endnotes, and checked every claim, number, date and section locator. Did a readability pass in both languages. Not checked: the published journal versions and online appendices, Lessmann table values (none quoted), the text of ECOA and Regulation B, and the circular's later legal status, which the article deliberately does not describe.", "reviewRecord": "credit-modeling"}
+---
+<h2 id="intuition">Predicting who repays, from people you said yes to</h2>
+
+A credit model estimates how likely a loan applicant is to default, that is, to fail to repay. Lenders use the estimate to approve or decline applications and to set terms. A classic example is a scorecard: a short table that adds points for income, debts and payment history and turns the total into a probability.
+
+Imagine a lender that receives 60,000 applications. It approves about half and, a year later, knows who repaid among those it approved. It never learns what the declined applicants would have done. Any new model is trained on that half, which is the central trap of credit modeling.
+
+This article explains what scorecards are, how they are validated and why the missing outcomes of declined applicants matter. It also covers the explanation duties a US regulator has spelled out for complex models. [§1][lessmann] [Abstract][kozodoi2019] [Response][cfpb] It describes methods and published findings only; it gives no advice to anyone about their own credit.
+
+<h2 id="theory">Scores, bins, checks and the selection problem</h2>
+
+This section defines the scorecard, then covers validation, benchmark evidence, the selection problem, explanation requirements and fairness.
+
+### What a credit score estimates
+
+Lessmann and colleagues define a credit score as a model-based estimate of the probability that a borrower will show some undesirable behaviour, such as default. [§1][lessmann] In application scoring, the model rates new applicants. The estimate is called the probability of default, or PD.
+
+The decision rule is simple. The lender compares the estimated PD with a threshold and approves the application if the PD is at or below it. [§3][lessmann] Banks also need other quantities. The Basel II capital rules ask them to estimate PD, the exposure at default and the loss given default. [§2][lessmann] Exposure at default is how much is owed when default happens; loss given default is the share of that amount that is lost.
+
+Most PD models are classifiers. Survival models are an alternative that also predict when a default happens. [§2][lessmann] The published [survival analysis](/en/wiki/survival-analysis/) article covers those.
+
+### The scorecard: logistic regression on binned features
+
+Logistic regression is still among the most used methods in industry. Raymaekers, Verbeke and Verdonck suggest one reason is regulation that asks for models that are both interpretable and accurate. [§1][woe] Lessmann and colleagues call it the industry standard. [§5][lessmann] See [logistic regression](/en/wiki/logistic-regression/) for the model itself.
+
+A scorecard first cuts each variable into a few bins, such as five ranges of debt-to-income ratio. Each bin then gets a number called its weight of evidence (WoE). [§2][woe]
+
+$$\mathrm{WoE}_j=\ln\frac{B_j/B}{G_j/G}$$
+
+In words: $B_j$ and $G_j$ are the numbers of defaulters and non-defaulters in bin $j$, and $B$ and $G$ are the totals. A bin holding a larger share of the defaulters than of the non-defaulters gets a positive WoE. With this convention, higher means riskier; some texts flip the ratio, which flips the sign.
+
+WoE equals the bin's observed log-odds of default minus a constant that is the same for every bin. [§3.1][woe] So it puts each bin on the log-odds scale that logistic regression uses. The scorecard is then a logistic regression on the WoE values:
+
+$$\ln\frac{\hat p(x)}{1-\hat p(x)}=\beta_0+\sum_{i=1}^{m}\beta_i\,\mathrm{WoE}_i(x_i)$$
+
+Here $\hat p(x)$ is the estimated PD for applicant $x$, $m$ is the number of variables, and $\beta_i$ is the weight on variable $i$. Each variable adds $\beta_i$ times its bin's WoE to the log-odds, so a reader can see exactly how much each answer moved the score.
+
+Binning handles curved effects and categories with many values, and it keeps the model readable. [§1][woe] It has costs too. A bin with few people gives a noisy WoE, and a bin with no defaulters gives an undefined one. Practitioners merge bins or add a small offset, and the merging is somewhat arbitrary. [§2, §3.1][woe]
+
+### Validation: ranking and calibration
+
+A scorecard can be judged in three ways. Discrimination asks whether it ranks defaulters above non-defaulters. Probability accuracy asks whether a predicted 5% means about 5 defaults in 100. Classification accuracy asks how many approve-or-decline decisions are right. [§2][lessmann] Lessmann and colleagues stress that lenders need PD estimates that are both accurate and well calibrated. [§2][lessmann]
+
+For ranking, the usual measures are AUC and Gini. AUC is the probability that a random defaulter gets a higher PD than a random non-defaulter. [§4][lessmann] Gini is $2\cdot\mathrm{AUC}-1$, as the [ROC-AUC](/en/wiki/roc-auc/) article shows. KS, the Kolmogorov–Smirnov statistic, is also common. It looks at the largest gap between the two groups' score distributions: [§4][lessmann]
+
+$$\mathrm{KS}=\max_t\,\lvert F_B(t)-F_G(t)\rvert$$
+
+Here $F_B(t)$ is the share of defaulters with predicted PD at most $t$, and $F_G(t)$ the same share for non-defaulters. A KS of 0 means the two groups' scores look identical; 1 means a cut point separates them perfectly. Because KS judges a single cut point, Lessmann and colleagues group it with measures of approve-or-decline decisions rather than with ranking measures. [§4][lessmann]
+
+For probabilities, the Brier score is the mean squared gap between predicted PD and the actual outcome, 1 for default and 0 otherwise: [§4][lessmann]
+
+$$\mathrm{BS}=\frac{1}{n}\sum_{i=1}^{n}(\hat p_i-y_i)^2$$
+
+Here $n$ is the number of applicants, $\hat p_i$ the predicted PD and $y_i$ the outcome. Lower is better. A table of predicted versus observed default rates by score band shows the same thing in a form people can read. See [calibration metrics](/en/wiki/calibration-metrics/).
+
+Not all parts of the score range matter equally. Only applicants below the threshold get loans, so accuracy among low-risk applicants matters most; the partial Gini index focuses there. [§4][lessmann]
+
+### What benchmarks say about model choice
+
+Lessmann and colleagues compared 41 classifiers on eight retail credit data sets using six measures. [§1][lessmann] Ensembles that combine different model types took the first eleven places. Random forests had an average rank of 14.8, the best single model (a neural network) 18.8, and logistic regression 19.3. [§5][lessmann]
+
+In a direct comparison, logistic regression was significantly less accurate than the neural network, random forest and best ensemble. The others cut error costs by 3.4% to 5.7% on average relative to logistic regression, and the most accurate model was not always the most profitable. [§5][lessmann] Their recommendation for future studies is to report AUC, partial Gini and Brier score together. [§5][lessmann]
+
+The same authors list caveats. Benchmarks run in the lab may overstate gains in practice, and regulation and organisational acceptance limit which methods lenders use. [§6][lessmann] They note that one type of ensemble, which picks different models for different customers, might break regulatory requirements because customers would effectively be scored by different scorecards. [§3][lessmann] See [gradient boosting](/en/wiki/gradient-boosting/) and [random forests](/en/wiki/random-forests/) for the main alternatives.
+
+### The selection problem and reject inference
+
+Scorecards are trained on past applicants who were approved, because only they have repayment records. Kozodoi and colleagues point out that this sample differs from everyone who applies, so a model trained on it does worse when it screens the whole applicant pool. [§1][kozodoi2019] The published [sampling bias](/en/wiki/sampling-bias/) article covers this kind of problem in general.
+
+Reject inference is the name for techniques that try to fill in labels for declined applicants. [Abstract][kozodoi2019] Simple versions label every declined applicant as a defaulter, or use a model trained on approved applicants to assign labels by a PD cut-off. Others reweight the approved applicants, or model approval and default jointly in a two-stage model. [§2][kozodoi2019] Kozodoi and colleagues report that empirical studies have found little evidence that these classic techniques improve scorecards. [§2][kozodoi2019] Their own variant, a form of self-learning that labels confident cases step by step, gave modest gains. [§4.3.1][kozodoi2019] See [semi-supervised learning](/en/wiki/semi-supervised-learning/) for self-learning in general.
+
+Evaluation is the harder part. The true outcomes of declined applicants are unknown, so studies usually test on approved applicants. In Kozodoi and colleagues' data, ranking models by AUC on approved applicants said almost nothing about their ranking on an unbiased sample. The rank correlations were about 0.01. [§3.2, §4.3.2][kozodoi2019] Their unbiased sample was 1,967 people given loans without any scoring; its default rate, 0.66, was 1.7 times that of approved applicants in that micro-loan data. [§4.1][kozodoi2019] Such a sample is costly, because it means lending to people the lender would normally decline. [§1][kozodoi2019]
+
+### Explaining a denial
+
+In the United States, the Consumer Financial Protection Bureau (CFPB) issued Circular 2022-03 on 26 May 2022 about credit decisions made with complex algorithms. [Response][cfpb] This article describes only what the circular says; it does not track its later status and is not legal advice.
+
+The circular's answer to its question is yes: lenders using complex algorithms must still give applicants against whom they take adverse action a statement of specific reasons. The Equal Credit Opportunity Act and Regulation B require this whatever technology is used. [Question, Response][cfpb] Adverse actions include denying an application, closing an account, changing terms unfavourably and refusing a higher credit limit. [Analysis][cfpb]
+
+The circular quotes Regulation B and its official interpretations on what counts. Reasons must be specific and name the principal reasons. Saying that the applicant did not reach a qualifying score is not enough. Reasons must relate to the factors actually scored, and no principal reason may be left out, even if its link to creditworthiness is not obvious to the applicant. [Analysis][cfpb] A lender does not have to explain how or why a factor counted against the applicant. [endnote 7][cfpb]
+
+The circular makes two points that speak directly to machine learning. A lender's lack of understanding of its own methods is not a defence. And post-hoc explanation methods only approximate a model. So lenders must be able to check those approximations, which the circular says may not be possible with less interpretable models. [Analysis, endnote 1][cfpb] See [SHAP](/en/wiki/shap/), [LIME](/en/wiki/lime/) and [interpretable models](/en/wiki/interpretable-models/).
+
+### Fairness
+
+Credit decisions affect people's lives, and scorecards can treat groups differently. Kozodoi, Jacob and Lessmann compare three statistical fairness criteria. Independence asks for equal approval rates across groups; separation asks for equal error rates; sufficiency asks that approved applicants repay at equal rates. [§2.2][kozodoi2022] They argue separation fits credit best, because it accounts for the unequal costs of the two errors to applicants. [§3.2][kozodoi2022]
+
+Their experiments used seven data sets, with age under 25 as the sensitive attribute. Cutting the separation gap below 0.2 cost on average 4.91% of profit, while removing it entirely cost more than 35%. [§5.1, §6.3][kozodoi2022] They also relay an argument by Liu and colleagues that training only on approved applicants can make scorecards overestimate some groups' creditworthiness and carry existing unfairness forward. [§3.1][kozodoi2022] See also `fairness-definitions`, `fairness-tradeoffs` and `algorithmic-discrimination`.
+
+<h2 id="implementation">A scorecard built from scratch</h2>
+
+This section builds a WoE scorecard on synthetic applicants, validates it, and then uses the simulation's hidden outcomes to measure the selection problem. All people and numbers are synthetic.
+
+**The world.** There are 60,000 applicants with four recorded features: log income, debt ratio, number of past delinquencies and years of credit history. Default risk rises with debt only above a ratio of 0.35, a curved effect. A fifth, hidden variable also affects risk. The old decision process could see it, like information from a manual review, but it was never stored.
+
+**The old policy.** The lender approved the 55% of applicants with the lowest noisy estimate of true risk. It also approved a random 2% regardless of risk, an unbiased sample like the one Kozodoi and colleagues used.
+
+**The new scorecard.** Each continuous feature is cut into five equal-count bins, and delinquencies into 0, 1, 2 and 3 or more. WoE values get a 0.5 offset so empty bins stay defined. A logistic regression is fitted on 70% of policy-approved applicants and checked on the other 30%. The seed, 2019, is arbitrary and was not tuned.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(2019)
+N = 60000
+NAMES = ["log_income", "debt_ratio", "past_delinquencies", "history_years"]
+
+income = rng.normal(0.0, 1.0, N)
+debt = rng.beta(2, 4, N)
+delinq = rng.poisson(0.5, N)
+history = rng.gamma(2.0, 3.0, N)
+hidden = rng.normal(0.0, 1.0, N)
+X = np.column_stack([income, debt, delinq, history])
+
+logit = (-2.4 - 0.8 * income + 8.0 * np.maximum(debt - 0.35, 0) + 0.6 * delinq
+         - 0.08 * history + 0.8 * hidden)
+default = rng.random(N) < 1 / (1 + np.exp(-logit))
+
+old_score = logit + rng.normal(0.0, 0.5, N)
+approved = old_score < np.quantile(old_score, 0.55)
+random_ok = rng.random(N) < 0.02
+approved |= random_ok
+
+
+def bin_edges(x, bins=5):
+    edges = np.unique(np.quantile(x, np.linspace(0, 1, bins + 1)[1:-1]))
+    return edges
+
+
+def woe_table(x, y, edges):
+    idx = np.searchsorted(edges, x, side="right")
+    bad, good = y.sum(), (~y).sum()
+    woe = []
+    for b in range(len(edges) + 1):
+        nb = y[idx == b].sum() + 0.5
+        ng = (~y[idx == b]).sum() + 0.5
+        woe.append(np.log((nb / bad) / (ng / good)))
+    return np.array(woe)
+
+
+def to_woe(X, tables):
+    cols = []
+    for j, (edges, woe) in enumerate(tables):
+        cols.append(woe[np.searchsorted(edges, X[:, j], side="right")])
+    return np.column_stack(cols)
+
+
+def fit_logistic(Z, y, steps=25):
+    A = np.hstack([np.ones((len(Z), 1)), Z])
+    w = np.zeros(A.shape[1])
+    for _ in range(steps):
+        p = 1 / (1 + np.exp(-A @ w))
+        H = (A * (p * (1 - p))[:, None]).T @ A + 1e-6 * np.eye(len(w))
+        w -= np.linalg.solve(H, A.T @ (p - y))
+    return w
+
+
+def predict(w, Z):
+    return 1 / (1 + np.exp(-(w[0] + Z @ w[1:])))
+
+
+def auc(p, y):
+    _, inv, cnt = np.unique(p, return_inverse=True, return_counts=True)
+    ranks = (np.cumsum(cnt) - (cnt - 1) / 2)[inv]
+    n1, n0 = y.sum(), (~y).sum()
+    return (ranks[y].sum() - n1 * (n1 + 1) / 2) / (n1 * n0)
+
+
+def ks(p, y):
+    order = np.argsort(p)
+    cb = np.cumsum(y[order]) / y.sum()
+    cg = np.cumsum(~y[order]) / (~y).sum()
+    last = np.r_[np.diff(p[order]) > 0, True]
+    return np.max(np.abs(cb - cg)[last])
+
+
+def build(rows):
+    tables = []
+    for j in range(X.shape[1]):
+        edges = np.array([0.5, 1.5, 2.5]) if j == 2 else bin_edges(X[rows, j])
+        tables.append((edges, woe_table(X[rows, j], default[rows], edges)))
+    w = fit_logistic(to_woe(X[rows], tables), default[rows].astype(float))
+    return tables, w
+
+
+acc = np.flatnonzero(approved & ~random_ok)
+rng.shuffle(acc)
+train, hold = acc[: int(0.7 * len(acc))], acc[int(0.7 * len(acc)):]
+tables, w = build(train)
+
+print("applicants %d, approved %d (%.0f%%), outcomes seen only for approved" % (N, approved.sum(), 100 * approved.mean()))
+print("\n1) scorecard: WoE bins for debt_ratio (higher WoE = riskier)")
+edges, woe = tables[1]
+lo = np.r_[-np.inf, edges]
+hi = np.r_[edges, np.inf]
+for a, b, v in zip(lo, hi, woe):
+    print("  %6.3f to %6.3f  WoE %+.3f" % (a, b, v))
+print("  coefficients (intercept, then per feature):", np.round(w, 3))
+
+p_hold = predict(w, to_woe(X[hold], tables))
+y_hold = default[hold]
+a = auc(p_hold, y_hold)
+print("\n2) validation on approved holdout (n=%d)" % len(hold))
+print("  AUC %.3f  Gini %.3f  KS %.3f  Brier %.4f" % (a, 2 * a - 1, ks(p_hold, y_hold), np.mean((p_hold - y_hold) ** 2)))
+print("  mean predicted PD %.3f vs observed default rate %.3f" % (p_hold.mean(), y_hold.mean()))
+order = np.argsort(p_hold)
+for q, part in enumerate(np.array_split(order, 5)):
+    print("  quintile %d: predicted %.3f observed %.3f" % (q + 1, p_hold[part].mean(), y_hold[part].mean()))
+
+print("\n3) the selection problem (simulation knows every outcome)")
+rej = ~approved
+print("  default rate: policy-approved %.3f, random-approval sample %.3f, rejected %.3f, everyone %.3f" % (
+    default[acc].mean(), default[random_ok].mean(), default[rej].mean(), default.mean()))
+p_all = predict(w, to_woe(X, tables))
+print("  rejected applicants: model trained on approved predicts %.3f, true rate %.3f" % (p_all[rej].mean(), default[rej].mean()))
+print("  AUC on approved holdout %.3f, AUC on all applicants %.3f" % (a, auc(p_all, default)))
+
+bad_rows = np.r_[train, np.flatnonzero(rej)]
+saved = default.copy()
+default[rej] = True
+tables_b, w_b = build(bad_rows)
+default[:] = saved
+print("  'label all rejects bad' model predicts %.3f for rejected" % predict(w_b, to_woe(X[rej], tables_b)).mean())
+
+rs = np.flatnonzero(random_ok)
+s = np.log(p_all[rs] / (1 - p_all[rs]))
+v = fit_logistic(s[:, None], default[rs].astype(float))
+s_rej = np.log(p_all[rej] / (1 - p_all[rej]))
+p_fix = 1 / (1 + np.exp(-(v[0] + v[1] * s_rej)))
+print("  recalibrated on the %d random approvals: predicts %.3f for rejected" % (len(rs), p_fix.mean()))
+like = p_all >= np.quantile(p_all, 0.55)
+p_like_b = predict(w_b, to_woe(X[like], tables_b))
+s_like = np.log(p_all[like] / (1 - p_all[like]))
+p_like_fix = 1 / (1 + np.exp(-(v[0] + v[1] * s_like)))
+print("  riskiest 45%% by the new score: true %.3f, approved-only %.3f, all-bad %.3f, recalibrated %.3f" % (
+    default[like].mean(), p_all[like].mean(), p_like_b.mean(), p_like_fix.mean()))
+
+print("\n4) reasons for one declined applicant (risk added versus each feature's safest bin)")
+i = np.flatnonzero(rej)[0]
+zi = to_woe(X[i:i + 1], tables)[0]
+added = [w[j + 1] * (zi[j] - tables[j][1].min()) for j in range(4)]
+for j in np.argsort(added)[::-1][:2]:
+    print("  %-20s value %.2f  adds %.2f to the log-odds" % (NAMES[j], X[i, j], added[j]))
+print("  model PD for this applicant %.3f" % predict(w, zi[None, :])[0])
+```
+
+The script prints:
+
+```text
+applicants 60000, approved 33534 (56%), outcomes seen only for approved
+
+1) scorecard: WoE bins for debt_ratio (higher WoE = riskier)
+    -inf to  0.147  WoE -0.149
+   0.147 to  0.229  WoE -0.109
+   0.229 to  0.306  WoE +0.046
+   0.306 to  0.392  WoE -0.126
+   0.392 to    inf  WoE +0.285
+  coefficients (intercept, then per feature): [-2.772  1.199  1.384  1.385  1.607]
+
+2) validation on approved holdout (n=9686)
+  AUC 0.617  Gini 0.234  KS 0.173  Brier 0.0574
+  mean predicted PD 0.059 vs observed default rate 0.062
+  quintile 1: predicted 0.030 observed 0.028
+  quintile 2: predicted 0.044 observed 0.047
+  quintile 3: predicted 0.055 observed 0.066
+  quintile 4: predicted 0.069 observed 0.076
+  quintile 5: predicted 0.098 observed 0.092
+
+3) the selection problem (simulation knows every outcome)
+  default rate: policy-approved 0.060, random-approval sample 0.173, rejected 0.334, everyone 0.183
+  rejected applicants: model trained on approved predicts 0.100, true rate 0.334
+  AUC on approved holdout 0.617, AUC on all applicants 0.745
+  'label all rejects bad' model predicts 0.746 for rejected
+  recalibrated on the 1249 random approvals: predicts 0.256 for rejected
+  riskiest 45% by the new score: true 0.300, approved-only 0.109, all-bad 0.782, recalibrated 0.290
+
+4) reasons for one declined applicant (risk added versus each feature's safest bin)
+  log_income           value -0.91  adds 1.06 to the log-odds
+  history_years        value 3.07  adds 0.33 to the log-odds
+  model PD for this applicant 0.095
+```
+
+**Bins are noisy.** The debt-ratio WoE values do not rise steadily: −0.149, −0.109, +0.046, −0.126, then +0.285 for ratios above 0.392. True risk is flat below 0.35, so the middle bins differ only by noise. This is why practitioners merge bins or force them to be monotone.
+
+**On approved applicants, the scorecard looks fine.** On 9,686 held-out approved applicants, AUC is 0.617, Gini 0.234, KS 0.173 and Brier score 0.0574. The mean predicted PD, 0.059, is close to the observed 0.062, and each fifth of the score range is predicted within about one percentage point.
+
+**The approved sample hides the risk.** Default rates are 0.060 among policy-approved applicants, 0.173 in the random-approval sample, 0.334 among rejected applicants and 0.183 overall. For rejected applicants, the model trained on approved ones predicts 0.100 against a true 0.334.
+
+**The approved holdout even understates ranking power.** AUC is 0.617 on the approved holdout but 0.745 on all applicants. The approved group lacks the riskiest people, so its scores spread less and are harder to rank.
+
+**Simple fixes over- or under-shoot.** Labelling every rejected applicant as a defaulter makes the model predict 0.746 for them. Recalibrating the approved-only score on the 1,249 random approvals gives 0.256. For the riskiest 45% by the new score, the true rate is 0.300; the approved-only model says 0.109, the all-bad model 0.782 and the recalibrated model 0.290. The recalibrated model still falls short for the actually rejected group. The reason is that the old policy used the hidden information, which no model of the four stored features can recover.
+
+**Reasons for one decision.** For one applicant declined by the old policy, we rank features by how much each adds to the log-odds compared with its safest bin. Low income adds 1.06 and a short credit history 0.33. This ranking is our illustration only. The CFPB circular does not prescribe a method; quoting the official interpretations of Regulation B, it says stated reasons must accurately describe the factors actually scored.
+
+<h2 id="limitations">Limits and open problems</h2>
+
+This section lists what the methods, the sources and the toy leave open.
+
+**Reject inference rests on untestable assumptions.** Without outcomes for declined applicants, any method must assume how they would have behaved. Kozodoi and colleagues report that classic techniques have shown little benefit, and that judging methods on approved applicants can mislead. [§2, §4.3.2][kozodoi2019] Unbiased samples help but cost money and mean lending to high-risk applicants. [§1][kozodoi2019]
+
+**Benchmark wins are conditional.** Lessmann and colleagues' rankings come from eight data sets and their tuning choices, and they warn that lab results may overstate real gains. [§6][lessmann] The profit figures in Kozodoi and colleagues' fairness study depend on their profit model and assumptions. [§5.2][kozodoi2022]
+
+**Calibration drifts.** A scorecard calibrated on one period's applicants can drift as the economy or the applicant mix changes. The published [data drift](/en/wiki/data-drift/) article covers population-stability checks used in credit.
+
+**Explanation duties are jurisdiction-specific.** The circular describes US requirements as of its 2022 publication. Other countries have their own rules, which this article does not cover.
+
+**Fairness criteria conflict.** Kozodoi and colleagues note that fairness criteria typically conflict with one another, and that choosing among them should be part of a wider academic and societal debate. [§1, §3.2][kozodoi2022]
+
+**The toy is small.** Four features, one hidden variable and a smooth logistic world only show the direction of each effect. Real data have missing values, many more variables and outcomes that take months or years to arrive.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the selection problem, a hand calculation, a counterexample, an evidence judgment and a transfer task.
+
+1. Why can't a lender check its scorecard's calibration on declined applicants directly?
+   <strong>Answer:</strong> Declined applicants never got loans, so their outcomes are never observed. The lender sees outcomes only for approved applicants, a group chosen by the old policy. It can lend to a random unscored sample, which is costly, or make reject-inference assumptions that cannot be fully checked.
+2. A bin holds 30 of 300 defaulters and 200 of 4,700 non-defaulters. What is its WoE, using defaulters over non-defaulters? If a scorecard has AUC 0.745, what is its Gini?
+   <strong>Answer:</strong> $\mathrm{WoE}=\ln\big((30/300)/(200/4700)\big)=\ln(0.1/0.04255)=\ln 2.35\approx0.854$, so the bin is riskier than average. Gini is $2\times0.745-1=0.490$.
+3. A team reports AUC 0.617 on a holdout of approved applicants and concludes the model is weak. Is that right?
+   <strong>Answer:</strong> Not necessarily. The holdout lacks the riskiest applicants, so scores vary less and AUC is lower; in the toy, the same model has AUC 0.745 on all applicants. The opposite trap also exists: a model can look calibrated on approved applicants and be far off for declined ones, as with 0.100 predicted against 0.334 true.
+4. Lessmann and colleagues find that random forests and ensembles beat logistic regression on eight data sets. Should a lender replace its scorecard on that basis?
+   <strong>Answer:</strong> Not on that basis alone. The benchmark shows logistic regression significantly less accurate, with error-cost savings of a few percent for the alternatives. But the authors warn that lab results may overstate gains, and the most accurate model was not always the most profitable. Regulation, the duty to give specific and accurate reasons, and organisational acceptance also matter. A decision needs out-of-time validation on the lender's own data, calibration checks and a way to state accurate reasons.
+5. A health insurer wants to model claim risk but has outcomes only for people it previously insured. What carries over from credit?
+   <strong>Answer:</strong> The same selection problem. Outcomes exist only for those accepted, so a model trained on them may underestimate risk for those previously declined, and testing on the accepted can mislead. Seek an unbiased sample, state assumptions explicitly, check calibration on any unbiased data, and consider fairness criteria and the explanation rules of that field.
+
+<h2 id="research">History and further reading</h2>
+
+This section points to the work behind these ideas and what to read next.
+
+Lessmann and colleagues note that PD scorecards are routinely built with classification algorithms; their 2015 benchmark updated a 2003 comparison by Baesens and colleagues with newer classifiers, measures and statistical tests. [§1][lessmann] Raymaekers and colleagues (2021) revisit WoE binning with shrinkage and spline-based bins. [Abstract][woe] Kozodoi and colleagues study reject inference with self-learning (2019) and fairness processors under a profit objective (2022). [Abstract][kozodoi2019] [Abstract][kozodoi2022] The CFPB's 2022 circular sets out the bureau's view of how US adverse-action rules apply to complex algorithms. [Response][cfpb]
+
+Next steps: [logistic regression](/en/wiki/logistic-regression/), [ROC-AUC](/en/wiki/roc-auc/) and [calibration metrics](/en/wiki/calibration-metrics/) for the core tools; [sampling bias](/en/wiki/sampling-bias/) and [semi-supervised learning](/en/wiki/semi-supervised-learning/) for the selection problem; [interpretable models](/en/wiki/interpretable-models/), [SHAP](/en/wiki/shap/) and [LIME](/en/wiki/lime/) for explanations; [imbalanced learning](/en/wiki/imbalanced-learning/) and [survival analysis](/en/wiki/survival-analysis/) for related modeling choices. See also `fraud-detection`, `tabular-prediction`, `fairness-definitions`, `fairness-tradeoffs` and `algorithmic-discrimination`.
+
+[lessmann]: https://lirias.kuleuven.be/retrieve/319952
+[woe]: https://arxiv.org/abs/2101.01494v3
+[kozodoi2019]: https://arxiv.org/abs/1909.06108v1
+[kozodoi2022]: https://arxiv.org/abs/2103.01907v4
+[cfpb]: https://www.consumerfinance.gov/compliance/circulars/circular-2022-03-adverse-action-notification-requirements-in-connection-with-credit-decisions-based-on-complex-algorithms/
