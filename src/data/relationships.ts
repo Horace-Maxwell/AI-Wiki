@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "climate-ai": ["out-of-distribution", "gaussian-processes", "overfitting"],
+  "weather-forecasting": ["time-series-forecasting", "graph-neural-networks", "uncertainty-calibration"],
   "materials-discovery": ["graph-neural-networks", "gaussian-processes", "active-learning"],
   "genomics-ai": ["convolution", "roc-auc", "train-test-splits"],
   "clinical-prediction": ["logistic-regression", "roc-auc", "calibration-metrics"],
@@ -978,6 +980,21 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["climate-ai", "random-forests"],
+  ["climate-ai", "lstm"],
+  ["climate-ai", "super-resolution"],
+  ["climate-ai", "generalization"],
+  ["climate-ai", "interpretable-models"],
+  ["climate-ai", "benchmark-design"],
+  ["climate-ai", "time-series-forecasting"],
+  ["weather-forecasting", "diffusion-models"],
+  ["weather-forecasting", "calibration-metrics"],
+  ["weather-forecasting", "deep-ensembles"],
+  ["weather-forecasting", "benchmark-design"],
+  ["weather-forecasting", "out-of-distribution"],
+  ["weather-forecasting", "swin-transformer"],
+  ["weather-forecasting", "message-passing"],
+  ["weather-forecasting", "climate-ai"],
   ["materials-discovery", "bayesian-optimization"],
   ["materials-discovery", "message-passing"],
   ["materials-discovery", "deep-ensembles"],

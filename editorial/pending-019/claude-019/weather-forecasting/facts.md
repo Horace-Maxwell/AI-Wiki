@@ -1,0 +1,121 @@
+# weather-forecasting — research record (batch 019, Claude writer subagent, 2026-12-04)
+
+## Scope
+
+Data-driven global medium-range weather prediction (roughly 1–15 days): numerical weather prediction (NWP) as the baseline, reanalysis (ERA5) as training data and ground truth, machine-learning weather prediction (MLWP) models that are rolled out autoregressively (GraphCast, Pangu-Weather), probabilistic ML ensembles (GenCast), evaluation (RMSE, anomaly correlation, CRPS, spread/skill; WeatherBench 2), and limits (blurring of MSE-trained forecasts, extremes, dependence on NWP data assimilation for initial conditions, reanalysis versus operational inputs).
+
+Neighbours: `time-series-forecasting` (published; general forecasting, naive baselines, intervals), `graph-neural-networks` and `message-passing` (published; GraphCast's architecture family), `transformer`, `vision-transformers`, `swin-transformer` (published; Pangu-Weather's family), `diffusion-models` (published; GenCast), `calibration-metrics`, `uncertainty-calibration` (published; proper scoring rules, spread and calibration), `deep-ensembles` (published), `benchmark-design` (published), `out-of-distribution` (published), `energy-efficiency` (published). Unpublished siblings: `climate-ai` (this batch; long-term climate, emulators, parameterization), `remote-sensing`, `agriculture-ai`, `scientific-discovery`. Not covered here: nowcasting from radar, sub-seasonal prediction, regional/limited-area models, post-processing in depth, station observations.
+
+## Kind and level
+
+concept; intermediate.
+
+## Sources actually read (full text unless noted)
+
+- `lam-graphcast-2023-scoped-019` — Lam et al., "GraphCast: Learning skillful medium-range global weather forecasting", arXiv:2212.12794v2 (4 Aug 2023), PDF via pdftotext. Read: abstract; main text (Introduction, GraphCast, Verification methods, Forecast verification results, Severe event forecasting results, Effect of training data recency, Conclusions incl. limitations); Supplements §1.1 ERA5, §1.2 HRES opening, §5.3 evaluation metrics (Eqs. 20–21 and ACC definition text), §7.3.2 effect of autoregressive training, §7.4.1 optimal blurring opening, §7.5.3 spectra. Not read: rest of supplement (§2–4 architecture and training details, §5.4 statistics, §6, §7.1–7.2, §8, §9). The Science 2023 journal version was not read.
+- `bi-pangu-weather-2023-scoped-019` — Bi et al., "Accurate medium-range global weather forecasting with 3D neural networks", Nature 619, 533–538 (published online 5 July 2023), open-access PDF from nature.com (CC BY 4.0). Read: abstract, main text (pp. 533–536), Methods (problem definition, evaluation metrics incl. RMSE/ACC/CRPS/SSR, ERA5 data, architecture, Earth-specific positional bias, design choices, optimization details incl. MAE loss, inference speed). Not read: Extended Data figures and tables beyond captions in the main PDF, supplementary information (cyclone tracker), and the "Random perturbations" Methods paragraph beyond its first line.
+- `price-gencast-2024-scoped-019` — Price et al., "GenCast: Diffusion-based ensemble forecasting for medium-range weather", arXiv:2312.15796v2 (1 May 2024), PDF via pdftotext. Read: abstract, main text §1 introduction, §2 GenCast, §3 realism of samples, §4 baselines and evaluation protocol, §5 ensemble skill (CRPS scorecard, ensemble-mean RMSE), §6 calibration, §7 extremes (REV, cyclones), §8 joint distribution (pooled CRPS, wind power), §9 conclusion, Appendix E.2.1–E.2.4 (CRPS estimator Eq. E1, ensemble-mean RMSE, spread/skill Eqs. E3–E6, rank histogram). Not read: other appendices (architecture D, training, F results beyond those referenced, G). The later journal version (Nature 2025) was not read.
+- `rasp-weatherbench2-2024-scoped-019` — Rasp et al., "WeatherBench 2: A benchmark for the next generation of data-driven global weather models", arXiv:2308.15560v2 (26 Jan 2024), PDF via pdftotext. Read: abstract; §1 introduction; §2 design principles; §3 datasets (ERA5, ERA5 forecasts, climatology, IFS HRES, analysis, IFS ENS, ML models paragraphs); §4 evaluation (4.1 period, 4.2 regridding and area weighting, 4.3 RMSE/ACC/bias/SEEPS, 4.4 CRPS and spread/skill, 4.5 spectra, 4.6 headline scores); §5 results (5.1 headline scores and the rest of §5 incl. spectra and case studies); §6 discussion (ERA5 as ground truth, ERA5 initialization vs operational, realism/probabilistic/extremes, post-processing); §7 conclusion. Not read: supplementary figures, the equations themselves were garbled in text extraction (only their surrounding text read).
+- `gneiting-raftery-scoring-2007-scoped-017` (shared, row reused unchanged) — re-read 2026-12-04 for this topic: §4.2 CRPS, Eqs. (20)–(21), properness statement, negative-orientation form.
+- `lorenz-predictability-1995-scoped-019` — Lorenz, "Predictability: a problem partly solved", ECMWF Seminar on Predictability, 4–8 September 1995 (ECMWF e-library PDF, scanned; read through OCR of all 18 pages and by viewing page 11 as an image). Read: §1 introduction, pp. 4–7 (Eq. 1, scaling of the time unit to 5 days, K=36 and F=8 doubling time 2.1 days, RK4 with step 0.05 units = 6 hours), pp. 11–12 (two-scale model Eqs. 2–3, K=36, J=10, c=b=10, h=1, F=10, step 0.005). Not read closely: §5 late stages onward beyond skimming the OCR.
+
+Not read: Hersbach et al. 2020, "The ERA5 global reanalysis" (QJRMS): the Wiley PDF and HTML returned a bot check ("Just a moment..."), the Norwegian repository record had no file, and no other legitimate copy was found; ERA5 facts below come only from GraphCast §1.1 and WeatherBench 2 §3.1, which describe ERA5. The ECMWF Confluence page "ERA5: data documentation" was fetched but shows a last modification of 8 Sept 2026 (after the fact cutoff), so it is not used.
+
+## Key claims
+
+1. NWP forecasts by solving the governing equations of the atmosphere on supercomputers; its accuracy scales with compute but it cannot directly use historical data to improve the model. [lam-graphcast-2023-scoped-019 §Introduction]
+2. Global NWP models discretize the fluid-flow and thermodynamic equations; processes smaller than the grid (e.g. cloud physics, radiation) are approximated by parameterizations; forecasts start from an analysis produced by data assimilation, which combines a model forecast with observations. [rasp-weatherbench2-2024-scoped-019 §1]
+3. ECMWF's IFS HRES is a deterministic 10-day forecast at 0.1° (about 9 km); ENS is its ensemble (a control plus 50 perturbed members, initial perturbations from an ensemble of data assimilations plus singular vectors, model uncertainty via stochastically perturbed parameterization tendencies), run to 15 days. [rasp-weatherbench2-2024-scoped-019 §3.3–3.4] [lam-graphcast-2023-scoped-019 §Introduction]
+4. Studies cited by WeatherBench 2 put the intrinsic predictability limit of mid-latitude weather near 15 days and the current practical limit near 10 days. [rasp-weatherbench2-2024-scoped-019 §1]
+5. Weather is chaotic: even with near-perfect models and initial conditions there is a range of outcomes, which led operational centres to ensemble prediction systems in the 1990s (typically 10–100 members with perturbed initial conditions and sometimes physics). [rasp-weatherbench2-2024-scoped-019 §2]
+6. ERA5 is ECMWF's reanalysis: a 0.25° (about 30 km) version of the IFS cycle 42r1 operational in 2016, run inside 4D-Var data assimilation with 12-hour windows (21–09 and 09–21 UTC), available hourly; WeatherBench 2 states it is available from 1940 to present, GraphCast's supplement describes the archive as 1959 to present. [rasp-weatherbench2-2024-scoped-019 §3.1] [lam-graphcast-2023-scoped-019 Suppl. §1.1]
+7. ERA5 is a model simulation kept close to observations, closer to truth for some variables than others; precipitation is not directly assimilated and often differs a lot from rain gauges, so both GraphCast and GenCast excluded precipitation from main results. [rasp-weatherbench2-2024-scoped-019 §6.1] [lam-graphcast-2023-scoped-019 §Verification methods] [price-gencast-2024-scoped-019 §5 footnote 3]
+8. ERA5's assimilation window extends up to 9 hours past 00/12 UTC, while operational analyses look only 3 hours ahead; GraphCast therefore evaluated from 06/18 UTC, and WeatherBench 2 notes forecasts from ERA5 at 00/12 UTC scored better (up to 5% RMSE for GraphCast). [lam-graphcast-2023-scoped-019 §Verification methods] [rasp-weatherbench2-2024-scoped-019 §3.1]
+9. GraphCast predicts the next 6-hour state from the current and previous states on a 0.25° grid (721 × 1440 points, 5 surface and 6 atmospheric variables at 37 levels, 227 variables per point) and is rolled out autoregressively by feeding predictions back in. [lam-graphcast-2023-scoped-019 §GraphCast, Fig. 1]
+10. GraphCast is an encoder–processor–decoder graph neural network with 36.7 million parameters; the processor does 16 rounds of learned message passing on a multi-mesh of 40,962 nodes made by refining an icosahedron six times, and the decoder predicts a residual update to the latest state. [lam-graphcast-2023-scoped-019 §GraphCast]
+11. GraphCast was trained on ERA5 1979–2017 with an MSE objective over N autoregressive steps, N raised from 1 to 12 (6 hours to 3 days); training took about four weeks on 32 TPU v4; a 10-day forecast takes under a minute on one TPU v4. [lam-graphcast-2023-scoped-019 §GraphCast]
+12. Against HRES on 2018 data, GraphCast had better RMSE skill on 90.3% of 1380 targets and significantly better on 89.9%; HRES was better mainly in the stratosphere. [lam-graphcast-2023-scoped-019 §Forecast verification results]
+13. GraphCast was scored against ERA5 and HRES against its own initial conditions (HRES-fc0), so that each starts with zero error; WeatherBench 2 follows the same idea, using the operational analysis as HRES ground truth. [lam-graphcast-2023-scoped-019 §Verification methods] [rasp-weatherbench2-2024-scoped-019 §3.3.1]
+14. More autoregressive steps in GraphCast's MSE loss improved long-lead skill but made forecasts spatially smoother (blurrier) at longer lead times; with optimal blurring fitted to both models, GraphCast still beat HRES on 88.0% of targets. [lam-graphcast-2023-scoped-019 §Forecast verification results, Suppl. §7.4.1, §7.5.3]
+15. GraphCast's authors list deterministic forecasts and MSE-induced blurring as a key limitation, and state that MLWP depends on high-quality data assimilated by NWP and should not be seen as a replacement for traditional forecasting. [lam-graphcast-2023-scoped-019 §Conclusions]
+16. Retraining GraphCast on data up to 2020 improved its 2021 scores over the version trained up to 2017. [lam-graphcast-2023-scoped-019 §Effect of training data recency, Fig. 4]
+17. Pangu-Weather uses a 3D Earth-specific transformer (Swin-based encoder–decoder, about 64 million parameters per network) and four models with lead times of 1, 3, 6 and 24 hours, chained greedily ("hierarchical temporal aggregation") to cut the number of autoregressive steps; for a 56-hour forecast it runs the 24-hour model twice, the 6-hour model once and the 1-hour model twice. [bi-pangu-weather-2023-scoped-019 pp. 533–534, Fig. 1]
+18. Pangu-Weather was trained on ERA5 1979–2017, validated on 2019 and tested on 2018; its 5-day Z500 RMSE was 296.7 versus 333.7 for the operational IFS and 462.5 for FourCastNet, and inference takes 1.4 s on one V100 GPU. [bi-pangu-weather-2023-scoped-019 p. 534]
+19. Pangu-Weather's forecasts are smoother than IFS; the authors attribute this to regression algorithms converging to average values, and list as limitations: trained and tested on reanalysis rather than operational inputs, precipitation not studied, and smoother forecasts risking underestimated extremes. It was trained with a mean-absolute-error loss. [bi-pangu-weather-2023-scoped-019 pp. 534–536, Methods "Optimization details"]
+20. A 100-member Pangu ensemble from 99 random initial perturbations had an ensemble mean slightly worse than the single forecast at 1 day but better at 5–7 days, and a spread-skill ratio below 1 (underdispersive). [bi-pangu-weather-2023-scoped-019 p. 535, Fig. 5]
+21. GenCast is a conditional diffusion model that samples the next 12-hour state given the current and previous states; each sample starts from noise, so repeating with new noise gives an ensemble of 15-day trajectories at 0.25°; trained on ERA5 1979–2018; one 15-day forecast takes about 8 minutes on a TPUv5. [price-gencast-2024-scoped-019 §1–2, Fig. 1]
+22. GenCast is initialised from ERA5 plus perturbations from the ERA5 ensemble of data assimilations, so operational use still needs NWP-based data assimilation. [price-gencast-2024-scoped-019 §2, §9]
+23. Against ENS (50 members) in 2019, GenCast had significantly better CRPS on 97.4% of 1320 targets (99.8% beyond 36 hours) and ensemble-mean RMSE as good or better on 96%; its spread/skill ratios were usually near 1, while a perturbed-GraphCast ensemble was overconfident. [price-gencast-2024-scoped-019 §4–6: §4 baselines, §5 skill, §6 calibration]
+24. MSE-trained ML models tend to produce blurry states, especially at long leads; GenCast's individual samples stay sharp while its ensemble mean is blurry, like GraphCast. [price-gencast-2024-scoped-019 §1, §3, Fig. 2]
+25. CRPS(F, y) = ∫(F(z) − 1{z ≥ y})² dz = E|X − y| − ½E|X − X′|; it is proper and reported in the units of the observation. [gneiting-raftery-scoring-2007-scoped-017 §4.2, Eqs. 20–21] For a single deterministic forecast CRPS reduces to the mean absolute error. [rasp-weatherbench2-2024-scoped-019 §4.4.1]
+26. A well-calibrated ensemble has spread/skill ≈ 1; values below 1 mean underdispersion (overconfidence); GenCast's definition multiplies by √((M+1)/M) to correct for ensemble size M. [price-gencast-2024-scoped-019 App. E.2.3] [rasp-weatherbench2-2024-scoped-019 §4.4]
+27. WeatherBench 2 evaluates 2020 forecasts at 00/12 UTC against ERA5, after regridding to 1.5°, with latitude (area) weights; ACC is the correlation of forecast and observed anomalies from a 1990–2019 climatology, 1 is perfect and a climatological forecast scores 0; it quotes ECMWF that below 0.6 synoptic features cease to be useful. [rasp-weatherbench2-2024-scoped-019 §4.1–4.3, §3.2]
+28. WeatherBench 2 explains blurring: models minimizing a deterministic mean error hedge toward the mean of possible outcomes, which scores well on RMSE/ACC but is not a realistic weather state; evidence includes power spectra, poor precipitation categories (SEEPS), wind-speed biases and weak cyclone intensities. [rasp-weatherbench2-2024-scoped-019 §6.3]
+29. In WeatherBench 2, deterministic ML models had lower RMSE than the IFS ENS mean up to 3–6 days, after which the ensemble mean was lowest; CRPS and spread/skill are univariate and say nothing about spatial correlation or extremes. [rasp-weatherbench2-2024-scoped-019 §5.1, §6.3]
+30. Operational versions of Pangu-Weather and GraphCast initialized from IFS analyses scored very similarly to ERA5-initialized ones, suggesting the shift from ERA5 to operational analyses is manageable for these models. [rasp-weatherbench2-2024-scoped-019 §6.2]
+31. The Lorenz 1996-style ring model dX_k/dt = (X_{k+1} − X_{k−2})X_{k−1} − X_k + F was introduced as a crude one-dimensional atmospheric model; with the time unit read as 5 days, a 0.05 step is 6 hours; for K = 36, F = 8 small errors double in about 2.1 days. [lorenz-predictability-1995-scoped-019 pp. 4–5]
+
+## Equations
+
+Autoregressive roll-out (residual form; GraphCast uses two input states, we show one for simplicity):
+$$\hat{\mathbf x}_{t+1}=\hat{\mathbf x}_{t}+f_\theta(\hat{\mathbf x}_{t}),\qquad \hat{\mathbf x}_{0}=\mathbf x^{\mathrm a}_{0}$$
+x̂_t predicted state after t steps; f_θ learned network; x^a_0 the analysis.
+
+Conditional mean under MSE:
+$$\arg\min_{\hat x}\ \mathbb E\big[(X-\hat x)^2\mid \mathbf x^{\mathrm a}_0\big]=\mathbb E\big[X\mid \mathbf x^{\mathrm a}_0\big]$$
+
+RMSE and ACC (weights w_i: latitude area weights in real verification, equal in the toy; c_i climatology):
+$$\mathrm{RMSE}=\sqrt{\frac{\sum_i w_i(\hat x_i-x_i)^2}{\sum_i w_i}},\qquad \mathrm{ACC}=\frac{\sum_i w_i(\hat x_i-c_i)(x_i-c_i)}{\sqrt{\sum_i w_i(\hat x_i-c_i)^2\,\sum_i w_i(x_i-c_i)^2}}$$
+
+CRPS:
+$$\mathrm{CRPS}(F,y)=\int_{-\infty}^{\infty}\big(F(z)-\mathbf 1[z\ge y]\big)^2\,dz=\mathbb E|X-y|-\tfrac12\,\mathbb E|X-X'|$$
+Ensemble estimator (traditional, GenCast E1):
+$$\widehat{\mathrm{CRPS}}=\frac1M\sum_{m=1}^{M}|x_m-y|-\frac{1}{2M^2}\sum_{m=1}^{M}\sum_{m'=1}^{M}|x_m-x_{m'}|$$
+Spread/skill:
+$$\mathrm{SSR}=\sqrt{\frac{M+1}{M}}\;\frac{\sqrt{\overline{\mathrm{var}_m(x)}}}{\mathrm{RMSE}(\bar x)}$$
+
+## Worked example (example.py; synthetic only)
+
+Lorenz-96 ring with K = 40 sites, F = 8, RK4 (five substeps of 0.01 = one 6-hour step; time unit read as 5 days, following Lorenz's scaling). "Reanalysis" = 24 true trajectories of 300 six-hour steps (75 days) each (the toy reanalysis is perfect; real reanalysis is not). Climatology from that set: mean 2.32, sd 3.63, 99th percentile 10.33. Learned emulator: one shared cubic polynomial of the five neighbours x_{k−2..k+2} (56 coefficients) fitted by least squares to the 6-hour change on 288000 site-steps, then rolled out. Test: 200 new cases, 10 days, analyses = truth + N(0, 0.3²). Physics = the true equations from the same analyses (an idealized NWP with no model error).
+
+Printed numbers to quote:
+- RMSE (persistence / physics / emulator) at 0.5, 1, 2, 3, 5, 7, 10 days: 1.80/0.32/0.37; 3.27/0.40/0.54; 4.90/0.66/0.96; 5.38/1.03/1.48; 5.45/1.95/2.63; 4.91/2.90/3.58; 5.20/3.93/4.42.
+- ACC (persistence / physics / emulator): 0.88/1.00/0.99; 0.60/0.99/0.99; 0.10/0.98/0.97; −0.09/0.96/0.92; −0.12/0.86/0.74; 0.09/0.68/0.52; −0.02/0.42/0.27.
+- Climatology forecast RMSE 3.65 (all leads pooled).
+- Emulator day-3 RMSE with analysis error 0.0 / 0.3 / 0.6: 1.11 / 1.47 / 2.07.
+- Roll-out vs direct MSE regression (a separate cubic fit from the analysis straight to each lead): RMSE 0.54 vs 1.28 (day 1), 1.48 vs 3.26 (3), 2.63 vs 3.52 (5), 3.58 vs 3.58 (7), 4.42 vs 3.64 (10). Activity (sd of forecast anomaly ÷ sd of true anomaly): roll-out 1.00–1.01 throughout; direct 0.94, 0.45, 0.29, 0.19, 0.12. Share of true extremes (> 10.33) also forecast above 10.33: roll-out 0.79, 0.53, 0.23, 0.05, 0.05; direct 0.36, 0, 0, 0, 0 (81, 85, 90, 102, 91 events).
+- Ensembles (20 emulator members, 100 cases), perturbation 0.3: CRPS 0.30/0.78/1.28/1.68 at days 1/3/5/7; ensemble-mean RMSE 0.55/1.47/2.37/2.99; spread/skill 0.76/0.68/0.73/0.77. Perturbation 0.05: CRPS 0.37/0.97/1.71/2.35; RMSE 0.54/1.51/2.63/3.50; spread/skill 0.13/0.12/0.17/0.23. Single emulator run on the same 100 cases: MAE (=CRPS) 0.41/1.04/1.86/2.64, RMSE 0.54/1.51/2.66/3.59.
+
+Readings: persistence loses all skill after about 2 days (ACC 0.10); the physics model and emulator keep ACC above 0.6 until about day 7 (physics 0.68, emulator 0.52 at day 7, so the emulator crosses 0.6 between days 5 and 7); the emulator is worse than the perfect-physics model at every lead (it has model error, the toy physics has none). Sharp forecasts' RMSE tends to √2·σ ≈ 5.1 at long leads, while the MSE-optimal direct forecast tends to σ ≈ 3.6, beating the sharp roll-out at day 10 on RMSE while having activity 0.12 and catching no extremes. Ensembles beat the single run on CRPS and (beyond day 1) on RMSE; the 0.3 ensemble is still underdispersive (0.68–0.77) because it samples only initial-condition error, not the emulator's model error; the 0.05 ensemble is badly underdispersive and its mean is barely better than the single run.
+
+Runtime ≈ 2.4 s with BLAS threads pinned to 1. Seed 2019 was the first and only seed used (not tuned).
+
+## Exercises (with answers)
+
+1. (Understanding) Why do GraphCast and WeatherBench 2 score HRES against HRES's own analysis but ML models against ERA5? — Each model should start with zero error against its own ground truth; scoring HRES against ERA5 would give it non-zero error at step 0 and an unfair handicap.
+2. (Hand calculation) A 4-member ensemble forecasts 1, 2, 3, 6 °C; observed 2 °C. CRPS? — Mean |x−y| = (1+0+1+4)/4 = 1.5. Pairwise |x−x′| over all 16 ordered pairs: differences for unordered pairs: 1,2,5,1,4,3 → sum 16, doubled 32. Second term = 32/(2·16) = 1.0. CRPS = 1.5 − 1.0 = 0.5 °C. A single forecast of 3 °C has CRPS = MAE = 1.0.
+3. (Boundary) A model has the lowest RMSE at day 10 but never forecasts an extreme. How can both be true? — Under MSE the best forecast is the conditional mean; at long leads that is close to climatology, which has low RMSE (σ rather than √2σ) but tiny activity; in the toy, direct regression has RMSE 3.64 vs 4.42 at day 10 but activity 0.12 and catches 0 of 91 extremes.
+4. (Transfer/method choice) A power-grid operator needs the probability that wind over a region exceeds a threshold in 5 days. Deterministic ML model, its ensemble from initial perturbations, or a generative ensemble? — Prefer a calibrated ensemble; check CRPS and spread/skill and, because the quantity is regional, also spatially pooled scores (GenCast's wind-power and pooled CRPS evaluations); a deterministic MSE model gives a blurred mean and no probability; perturbing initial conditions of a deterministic model tends to be underdispersive (Pangu; GraphCast-Perturbed; our toy 0.68–0.77).
+5. (Evidence judgment) "Model X beats HRES on 90% of targets, so it can replace NWP." — Overclaim: X was initialized from and scored against reanalysis built by NWP data assimilation; precipitation was excluded; one test year; deterministic; authors themselves say not a replacement.
+
+## Chinese terminology
+
+numerical weather prediction 数值天气预报 (NWP); medium-range forecast 中期预报; reanalysis 再分析; data assimilation 资料同化; analysis (initial state) 分析场; ensemble forecast 集合预报; ensemble member 集合成员; ensemble mean 集合平均; lead time 预报时效; autoregressive roll-out 自回归滚动预报; residual update 残差更新; persistence forecast 持续性预报; climatology 气候态; anomaly 距平; anomaly correlation coefficient 距平相关系数 (ACC); RMSE 均方根误差; CRPS 连续分级概率评分; spread/skill ratio 离散度/技巧比; underdispersive 离散度不足; proper scoring rule 适当评分规则; blurring 模糊化; activity 活跃度; extreme event 极端事件; graph neural network 图神经网络; message passing 消息传递; multi-mesh 多尺度网格; diffusion model 扩散模型; pressure level 气压层; geopotential 位势; parameterization 参数化; chaos 混沌; predictability 可预报性; emulator 仿真器.
+
+## Pitfalls for the writer
+
+- Do not say ML models "replaced" NWP: GraphCast's authors explicitly say otherwise; all three models need NWP-based analyses to start.
+- Headline percentages are against a specific baseline, year, resolution and protocol (GraphCast 2018 vs HRES on 1380 targets; GenCast 2019 vs ENS on 1320 targets). Pangu's comparison is against reanalysis with IFS from TIGGE. Do not merge them.
+- ERA5 paper (Hersbach 2020) was NOT read; attribute ERA5 facts to GraphCast/WeatherBench 2 descriptions. The two give different start years (1940 vs 1959); say so or avoid.
+- Pangu uses MAE loss, not MSE; its smoothness is explained by its authors as regression averaging. Do not say Pangu was MSE-trained.
+- GenCast numbers are from arXiv v2 (May 2024), not the Nature 2025 version.
+- The toy "physics" model is perfect except for initial error; real NWP has model error, so the toy's ordering (physics better than emulator) is not a claim about real systems.
+- The toy reanalysis is perfect truth; real reanalysis has errors and biases.
+- WB2 uses an unbiased (fair) CRPS estimator; GenCast and our code use the traditional estimator.
+- Lorenz's two-scale Eq. (2) as printed omits +F although the text sets F = 10 (only relevant to climate-ai).
+
+## Checker corrections (independent AI check, 2026-12-04)
+
+- Claims 17–20 (Pangu-Weather): the PDF page footers give journal pages 533–540; the smoother-contour discussion is on p. 535 (not p. 534), and the ensemble paragraph (Fig. 5) and the limitations list are on p. 537 (not pp. 535–536). The main text runs pp. 533–537.
+- Claim 23 support for "calibrated ensembles more skilful than ENS" is GenCast §5–6 (skill and calibration), not §4 (baselines and protocol).
+- The development change from a quadratic to a cubic emulator (recorded only in data.json authorNotes) is now disclosed in the article, without claiming details of the unprinted run.

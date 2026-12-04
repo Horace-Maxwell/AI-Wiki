@@ -1,0 +1,355 @@
+---
+{"topic": "weather-forecasting", "locale": "zh", "title": "AI 天气预测：从再分析资料中学习大气", "description": "GraphCast、Pangu-Weather 和 GenCast 等机器学习天气模型，用几十年的 ERA5 再分析资料训练，再一步步滚动预报，给出最长15天的全球天气预报。本文介绍它们与数值天气预报的关系，如何用均方根误差、距平相关系数、CRPS 和离散度/技巧比（WeatherBench 2）评分，为什么用均方误差训练会让远期预报变模糊、漏掉极端天气，以及为什么这些模型仍然依赖基于物理的资料同化。", "kind": "concept", "level": "intermediate", "sources": ["lam-graphcast-2023-scoped-019", "bi-pangu-weather-2023-scoped-019", "price-gencast-2024-scoped-019", "rasp-weatherbench2-2024-scoped-019", "gneiting-raftery-scoring-2007-scoped-017", "lorenz-predictability-1995-scoped-019"], "version": 1, "review": "checked", "reviewedAt": "2026-12-04", "reviewMethod": "Independent AI check (Claude subagent, not the author); this is not a human or expert review. Ran example.py with the pinned numpy 1.26.4 interpreter and BLAS threads set to 1 in the environment: stdout is byte-identical to example.stdout.txt (about 2.3 s), the python and output blocks in both languages match the files, and every number quoted in the prose, exercises and quiz appears in the output. Reviewed the code: the Lorenz-96 tendency and RK4 substeps, persistence, the cubic emulator fit and roll-out, RMSE and ACC by lead, activity, the extremes count, the ensemble CRPS (the empirical-distribution estimator, matching Gneiting and Raftery 2007 Section 4.2 Eq. 21 and GenCast Eq. E1) and the spread/skill ratio with the ddof=1 variance and the square root of (M+1)/M factor (GenCast Eqs. E3 to E6). Re-derived the CRPS hand calculation and the square root of 2 saturation argument. Fetched and read in full text: GraphCast arXiv v2 (introduction, model, verification methods, results, conclusions, Supplement 1.1), Pangu-Weather Nature PDF (main text pp. 533 to 537 checked against the printed page footers, Methods optimization details), GenCast arXiv v2 (Sections 1 to 6, 9 and Appendix E.2), WeatherBench 2 arXiv v2 (Sections 1 to 6), Gneiting and Raftery 2007 Section 4.2, and the scanned Lorenz 1995 paper through OCR of pp. 4 to 6 and 11 to 12, with the two-scale equations on p. 11 viewed as an image. Ran the draft MDX, prose, schema and alias checks and checked links, catalogue IDs, alias uniqueness across all pending-019 folders and src/data/aliases.json, and the byte-identical reuse of the shared Gneiting and Raftery row. Did the D012 readability pass in both languages. Not checked: the ERA5 paper (Hersbach et al. 2020), which the article says was not read, the GraphCast and GenCast journal versions, and Extended Data or supplementary material beyond what is cited.", "reviewRecord": "weather-forecasting"}
+---
+<h2 id="intuition">向过去学习，预测未来</h2>
+
+AI 天气模型通过研究几十年的历史天气图，学会全球天气在几个小时里怎样变化。然后它反复使用学到的这一步，把每次的预测当作下一步的输入，从而预报未来几天。从2023年起，这类模型在许多标准评分上追平甚至超过了最好的物理预报。它们只需几秒到几分钟，而领先的物理模式大约要一个小时。[Introduction][graphcast]
+
+想象一位研究过几百万盘棋局的棋手。她并不计算物理规律。她认出局面的模式，猜出下一步，再猜下一步。前面几步的小错误会累积，所以远处的局面比近处的更难猜。
+
+传统方法是数值天气预报（NWP）：在超级计算机上求解流体运动和热量的方程。增加算力、改进物理，它就会进步，但它不能直接从庞大的历史天气档案中学习。机器学习天气预报（MLWP）则正是从这些档案中学习。[Introduction][graphcast]
+
+这些历史天气图来自再分析资料。再分析用一个固定不变的天气模式重跑过去几十年，并融合当时的观测，得到一份完整、前后一致的记录。欧洲中期天气预报中心（ECMWF）的 ERA5，几乎是本文所有模型的训练数据。[§3.1][wb2]
+
+本文解释这些模型怎样工作、预报怎样评分、它们还有哪些不足。内容既包括单一的最佳猜测预报，也包括给出概率的集合预报。
+
+<h2 id="theory">从方程到学到的步长</h2>
+
+本节先介绍物理基线，再讲训练数据、三个里程碑模型，以及比较它们所用的评分。
+
+### 物理基线
+
+数值天气预报把大气分成网格，再把流体运动和热力学方程按时间一步步向前推。比网格还小的过程，比如云和辐射，无法直接分辨。它们用叫作参数化的简化公式来近似。[§1][wb2]
+
+每次预报都要从对当前状态的最佳估计出发，这个估计叫分析场。资料同化把一段短期模式预报和最新观测结合起来，得到分析场。[§1][wb2]
+
+ECMWF 主要运行两种配置。HRES 是单一的确定性预报，分辨率0.1°，约9公里，预报10天。ENS 是集合预报：一个控制预报，加上50个从略有不同的初始状态出发、并对模式物理加随机扰动的预报，预报15天。[§3.3–3.4][wb2]
+
+为什么要做集合预报？天气是混沌的，初始状态里极小的误差会不断增长，直到两份预报看起来毫不相干。即使模式近乎完美、分析场近乎完美，结果也仍有一个范围。正因如此，业务中心在1990年代转向了集合预报。[§2][wb2] WeatherBench 2 引用的研究认为，中纬度天气的内在可预报性极限约为15天，目前的实际极限约为10天。[§1][wb2]
+
+### 用再分析资料训练
+
+ERA5 基于 ECMWF 在2016年业务运行的模式，分辨率0.25°（约30公里）。它以12小时为窗口同化观测，提供逐小时的全球场。[§3.1][wb2] WeatherBench 2 说 ERA5 从1940年开始提供；GraphCast 的补充材料则把这份档案描述为从1959年开始。[§3.1][wb2] [Suppl. §1.1][graphcast]（我们没有读 ERA5 论文本身，这些细节来自上述两篇模型论文。）
+
+再分析不是原始的真值。它是一个尽量贴近观测的模式模拟。对气压、高空温度这类大尺度场，它表现很好；对地面变量，尤其是降水，就弱一些，因为 ERA5 并不直接同化降水。[§6.1][wb2] 所以 GraphCast 和 GenCast 的主要结果都没有包括降水。[Verification methods][graphcast] [§5][gencast]
+
+### 学到的一步与滚动预报
+
+机器学习天气模型学习一个函数，把当前状态映射到下一步的状态。反复使用这个函数就得到预报，这叫自回归滚动预报。GraphCast 预测的是相对最新状态的变化量，也就是残差更新：
+
+$$\hat{\mathbf x}_{t+1}=\hat{\mathbf x}_{t}+f_\theta(\hat{\mathbf x}_{t}),\qquad \hat{\mathbf x}_{0}=\mathbf x^{\mathrm a}_{0}$$
+
+用文字说：从分析场 $\mathbf x^{\mathrm a}_0$ 出发，让训练好的网络 $f_\theta$ 预测一步内的变化，加上去，然后重复。GraphCast 实际输入的是最近两个时刻的状态；这里为简单起见只写一个。[GraphCast][graphcast]
+
+<strong>GraphCast（2023年）。</strong>它的状态是一个0.25°的网格，共721 × 1440个格点。每个格点有5个地面变量，以及37个气压层上的6个大气变量，共227个数。它每次前进6小时。[GraphCast, Fig. 1][graphcast] 网络是一个有3670万个参数的[图神经网络](/zh/wiki/graph-neural-networks/)。编码器把网格映射到一个有40,962个节点的“多尺度网格”上，这个网格由正二十面体细分六次得到。处理器在这个网格上做16轮[消息传递](/zh/wiki/message-passing/)，解码器再映射回经纬网格。[GraphCast][graphcast]
+
+GraphCast 用1979–2017年的 ERA5 训练，目标是让若干步滚动后的均方误差（MSE）最小。训练中，滚动步数从1步逐渐增加到12步（3天）。训练在32块 TPU v4 上花了约四周；训练好后，一次10天预报在一块 TPU v4 上不到一分钟。[GraphCast][graphcast] 在2018年的数据上，它与 HRES 比较了1380个变量、气压层和预报时效的组合。其中90.3%的组合它误差更低，89.9%显著更低。HRES 占优的地方主要在平流层高处。[Forecast verification results][graphcast]
+
+<strong>Pangu-Weather（2023年）。</strong>Pangu-Weather 使用三维版本的 [Swin Transformer](/zh/wiki/swin-transformer/)，每个网络约6400万个参数。它训练了四个网络，分别一次跨1、3、6和24小时，再用贪心方式串联，尽量少走几步。例如，56小时的预报先用两次24小时网络，再用一次6小时网络，最后用两次1小时网络。步数越少，累积误差越小。[p. 534, Fig. 1][pangu]
+
+它用1979–2017年的 ERA5 训练，在2018年上测试。常用的检验量是500 hPa 位势（Z500），它反映大尺度气压形势。它的5天 Z500 误差为296.7。ECMWF 业务模式为333.7，较早的 FourCastNet 为462.5。一次预报在一块 GPU 上只需1.4秒。[p. 534][pangu] Pangu-Weather 的训练损失是平均绝对误差，不是均方误差。[Methods][pangu]
+
+<strong>GenCast（2024年）。</strong>GenCast 是一个[扩散模型](/zh/wiki/diffusion-models/)，即通过反复细化，把随机噪声变成逼真样本的生成模型。它在给定当前和前一时刻状态的条件下，采样下一个12小时的状态。每一步都从新的噪声开始，所以换一组噪声再跑一次，就得到另一条同样合理的轨迹。很多次运行合起来，就是一组15天的集合预报。[§1–2, Fig. 1][gencast]
+
+GenCast 用1979–2018年的 ERA5 训练，在一块 TPU 上约8分钟生成一份15天预报。2019年与50个成员的 ENS 相比，它在1320个目标中有97.4%的 CRPS（定义见下文）显著更好。它的集合平均误差在96%的目标上持平或更好。[§1–2, §5][gencast]
+
+### 给单一预报评分
+
+最常用的评分有两个。均方根误差（RMSE）衡量误差的典型大小。距平相关系数（ACC）则看预报是否把高低值放在了正确的位置。距平是相对气候态的偏离，气候态指该地点、该时节的平均天气。[§5.3][graphcast]
+
+$$\mathrm{RMSE}=\sqrt{\frac{\sum_i w_i(\hat x_i-x_i)^2}{\sum_i w_i}},\qquad \mathrm{ACC}=\frac{\sum_i w_i(\hat x_i-c_i)(x_i-c_i)}{\sqrt{\sum_i w_i(\hat x_i-c_i)^2\,\sum_i w_i(x_i-c_i)^2}}$$
+
+用文字说：$\hat x_i$ 是格点 $i$ 上的预报，$x_i$ 是检验用的真值，$c_i$ 是气候态，$w_i$ 是权重。实际检验按格点所占面积加权，因为越靠近两极，网格越小。RMSE 的单位与变量相同；ACC 在1（形势完全正确）和−1之间，一直报气候态的预报得0分。[§4.2–4.3][wb2]
+
+WeatherBench 2 引用了 ECMWF 的经验法则：ACC 一旦低于0.6，大尺度天气系统的位置就不再有预报价值。[§4.3][wb2]
+
+公平比较还需要选对“真值”。如果用 ERA5 给 HRES 打分，它在零时刻就有误差，因为它从另一个分析场出发。所以 GraphCast 用 ERA5 打分，HRES 则用它自己的初始状态打分。[Verification methods][graphcast] 时间也有影响：ERA5 的同化窗口在00时和12时（UTC）之后最多向前看9小时，实时预报只向前看3小时。WeatherBench 2 指出，从这两个时刻的 ERA5 出发，GraphCast 的 RMSE 最多低5%。[§3.1][wb2]
+
+### 为什么均方误差训练会让预报变模糊
+
+未来不确定时，使平方误差最小的预报，是所有可能结果的平均：
+
+$$\arg\min_{\hat x}\ \mathbb E\big[(X-\hat x)^2\mid \mathbf x^{\mathrm a}_0\big]=\mathbb E\big[X\mid \mathbf x^{\mathrm a}_0\big]$$
+
+用文字说：给定分析场 $\mathbf x^{\mathrm a}_0$，期望平方误差最小的猜测 $\hat x$，就是未来值 $X$ 的条件均值。预报时效越长，可能的未来越分散，它们的平均也就越平滑。
+
+GraphCast 的作者发现，训练时滚动步数越多，远期评分越好，但预报也越模糊。他们说，均方误差目标让模型用空间上的模糊来表达不确定性。[Forecast verification results, Conclusions][graphcast] WeatherBench 2 描述了同样的“对冲”：模糊的预报在 RMSE 和 ACC 上得分不错，却不是真实可能出现的天气。迹象包括功率谱里缺少小尺度细节、降水类别出错、风速偏弱、气旋偏弱。[§6.3][wb2] Pangu-Weather 的作者也报告等值线更平滑，并把原因归于回归会向平均值收敛。[p. 535][pangu]
+
+### 给集合预报评分
+
+集合预报给出的是一个分布，所以需要概率评分。连续分级概率评分（CRPS）比较预报的累积分布 $F$ 和观测值 $y$：[§4.2][gr]
+
+$$\mathrm{CRPS}(F,y)=\int_{-\infty}^{\infty}\big(F(z)-\mathbf 1[z\ge y]\big)^2\,dz=\mathbb E|X-y|-\tfrac12\,\mathbb E|X-X'|$$
+
+用文字说：CRPS 是预报分布与观测值处的阶跃函数之间的平方差，在所有阈值上累加。等价地，它等于随机一个成员 $X$ 到观测的平均距离，减去两个独立成员 $X$ 和 $X'$ 之间平均距离的一半。越低越好，单位与变量相同。[§4.2][gr] CRPS 是适当评分规则：平均而言，预报分布等于真实分布时得分最好（见[不确定性校准](/zh/wiki/uncertainty-calibration/)）。对单一确定性预报，CRPS 等于平均绝对误差。[§4.4.1][wb2]
+
+对一个有 $M$ 个成员的集合，GenCast 使用普通估计式：[App. E.2.1][gencast]
+
+$$\widehat{\mathrm{CRPS}}=\frac1M\sum_{m=1}^{M}|x_m-y|-\frac{1}{2M^2}\sum_{m=1}^{M}\sum_{m'=1}^{M}|x_m-x_{m'}|$$
+
+用文字说：第一项奖励靠近真值的成员；第二项奖励离散，所以诚实对冲的集合，胜过自信地报错的集合。WeatherBench 2 用的是一个略有不同的无偏版本。[§4.4.1][wb2]
+
+校准用离散度/技巧比来检查：[App. E.2.3][gencast]
+
+$$\mathrm{SSR}=\sqrt{\frac{M+1}{M}}\;\frac{\sqrt{\overline{\mathrm{var}_m(x)}}}{\mathrm{RMSE}(\bar x)}$$
+
+用文字说：比较成员围绕平均值散开多远（各成员方差的平均，再开方），和这个平均值离真值多远。前面的系数修正有限成员数的影响。比值接近1说明校准良好；低于1说明集合过于自信，即离散度不足。[App. E.2.3][gencast]
+
+用随机初始扰动构造的100个成员的 Pangu-Weather 集合，离散度/技巧比低于1。它的集合平均在1天时略差于单一预报，但在5到7天时更好。[p. 537, Fig. 5][pangu] GenCast 的比值通常接近1，而通过扰动 GraphCast 输入构造的集合则一直过于自信。[§6][gencast]
+
+<h2 id="implementation">在一圈数字上做玩具预报</h2>
+
+本节搭一个整套流程的缩微版。一切都是合成的，没有用任何真实天气数据。
+
+<strong>“大气”。</strong>我们使用 Lorenz-96 环：围成一圈的40个数，每个数受邻居和常数强迫 $F=8$ 的推动。Lorenz 把这个模型当作粗糙的一维大气，并把一个模式时间单位看作5天，所以步长0.05就是6小时。[pp. 4–5][lorenz] 我们用经典的四阶龙格–库塔方法积分。
+
+<strong>“再分析”。</strong>真实方程的24段长时间积分，每6小时取一次，共75天，扮演 ERA5 的角色。和真实再分析不同，我们的再分析是完美的。
+
+<strong>学到的模型。</strong>40个站点共用一个小公式，用每个站点最近的5个邻居（含三次以内的所有乘积项）预测该站点6小时的变化。共56个系数，在288,000个样本上用最小二乘拟合。所有地方共用一个公式，模仿 GraphCast 的消息传递在整个网格上重复使用同一组权重。
+
+<strong>测试。</strong>对200个新个例做10天预报。每个个例从一个分析场出发：真实状态加上标准差为0.3的随机误差。我们比较三种预报：持续性预报（明天等于今天）；从同一分析场出发的真实方程，即没有模式误差的理想化数值预报；以及学到的仿真器。我们还测试了直接均方误差回归和集合预报。
+
+```python
+# Toy medium-range forecasting on the Lorenz-96 ring (synthetic data only).
+# One model time unit is read as 5 days, so a 0.05 step is 6 hours.
+import numpy as np
+
+rng = np.random.default_rng(2019)
+K, F, DT, SUB = 40, 8.0, 0.01, 5   # five RK4 substeps of 0.01 make one 6-hour step
+
+
+def tend(x):
+    return (np.roll(x, -1, -1) - np.roll(x, 2, -1)) * np.roll(x, 1, -1) - x + F
+
+
+def physics(x):
+    for _ in range(SUB):
+        k1 = tend(x)
+        k2 = tend(x + DT / 2 * k1)
+        k3 = tend(x + DT / 2 * k2)
+        k4 = tend(x + DT * k3)
+        x = x + DT / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+    return x
+
+
+def roll_out(model, x, steps):
+    out = [x]
+    for _ in range(steps):
+        x = model(x)
+        out.append(x)
+    return np.stack(out, 1)  # (case, step, site)
+
+
+def attractor_states(n):
+    x = F + rng.normal(0, 1, (n, K))
+    for _ in range(400):
+        x = physics(x)
+    return x
+
+
+# "Reanalysis" for training: 24 trajectories of 75 days, every 6 hours
+reanalysis = roll_out(physics, attractor_states(24), 300)
+clim, sd = reanalysis.mean(), reanalysis.std()
+q99 = np.quantile(reanalysis, 0.99)
+
+
+def features(x):
+    # 1, the 5 neighbours (scaled), and all their products of degree 2 and 3
+    nb = [np.roll(x, s, -1) / sd for s in (2, 1, 0, -1, -2)]
+    deg2 = {(i, j): nb[i] * nb[j] for i in range(5) for j in range(i, 5)}
+    deg3 = [deg2[i, j] * nb[k] for (i, j) in deg2 for k in range(j, 5)]
+    return np.stack([np.ones(x.shape)] + nb + list(deg2.values()) + deg3, -1)
+
+
+PHI = features(reanalysis)  # features of every training state, computed once
+
+
+def fit(lead, targets):
+    A = PHI[:, :-lead].reshape(-1, PHI.shape[-1])
+    return np.linalg.solve(A.T @ A, A.T @ targets.reshape(-1))  # least squares
+
+
+# Learned emulator: one shared cubic map of 5 neighbours, predicting the 6-hour change
+w_step = fit(1, reanalysis[:, 1:] - reanalysis[:, :-1])
+
+
+def emulator(x):
+    return x + features(x) @ w_step
+
+
+# Test: 200 new cases, 10 days ahead, started from analyses with error 0.3
+L, SIG = 40, 0.3
+truth = roll_out(physics, attractor_states(200), L)
+analysis = truth[:, 0] + rng.normal(0, SIG, truth[:, 0].shape)
+runs = {
+    "persistence": np.repeat(analysis[:, None], L + 1, 1),
+    "physics": roll_out(physics, analysis, L),
+    "emulator": roll_out(emulator, analysis, L),
+}
+
+
+def rmse(f, t):
+    return np.sqrt(((f - t) ** 2).mean(axis=(0, 2)))
+
+
+def acc(f, t):
+    fa, ta = f - clim, t - clim
+    return (fa * ta).sum(axis=(0, 2)) / np.sqrt((fa ** 2).sum(axis=(0, 2)) * (ta ** 2).sum(axis=(0, 2)))
+
+
+print(f"climatology: mean {clim:.2f}, standard deviation {sd:.2f}, 99th percentile {q99:.2f}")
+print(f"emulator: {len(w_step)} coefficients fitted on {reanalysis[:, 1:].size} site-steps")
+print("lead(d)  RMSE: persist physics emulator   ACC: persist physics emulator")
+for lead in (2, 4, 8, 12, 20, 28, 40):
+    r = [rmse(runs[k], truth)[lead] for k in runs]
+    a = [acc(runs[k], truth)[lead] for k in runs]
+    print(f"{lead / 4:5.1f}   " + "".join(f"{v:8.2f}" for v in r) + "      " + "".join(f"{v:8.2f}" for v in a))
+
+print(f"climatology forecast (always {clim:.2f}): RMSE {np.sqrt(((truth - clim) ** 2).mean()):.2f} (all leads pooled)")
+
+print("\nemulator RMSE at day 3 by analysis error:")
+for s in (0.0, 0.3, 0.6):
+    start = truth[:, 0] + rng.normal(0, s, truth[:, 0].shape)
+    print(f"  analysis error {s:.1f}: {rmse(roll_out(emulator, start, 12), truth[:, :13])[12]:.2f}")
+
+print("\nsharp roll-out vs a direct MSE regression for each lead:")
+print("lead(d)  RMSE: roll-out direct   activity: roll-out direct   extremes caught: roll-out direct  (n)")
+for lead in (4, 12, 20, 28, 40):
+    w_lead = fit(lead, reanalysis[:, lead:])
+    direct = features(analysis) @ w_lead
+    roll = runs["emulator"][:, lead]
+    t = truth[:, lead]
+    act = [np.std(f - clim) / np.std(t - clim) for f in (roll, direct)]
+    hit = [np.mean(f[t > q99] > q99) for f in (roll, direct)]
+    err = [np.sqrt(((f - t) ** 2).mean()) for f in (roll, direct)]
+    print(f"{lead / 4:5.1f}   {err[0]:13.2f}{err[1]:7.2f}{act[0]:16.2f}{act[1]:7.2f}{hit[0]:22.2f}{hit[1]:7.2f}  ({np.sum(t > q99)})")
+
+
+def crps(members, t):
+    m = members.shape[1]
+    skill = np.abs(members - t[:, None]).mean(axis=1)
+    spread = np.abs(members[:, :, None] - members[:, None, :]).sum(axis=(1, 2)) / (2 * m * m)
+    return (skill - spread).mean()
+
+
+M, N = 20, 100
+print(f"\nensembles of {M} emulator runs from perturbed analyses ({N} cases):")
+print("perturbation lead(d)  CRPS  ens-mean RMSE  spread/skill   (single run: CRPS=MAE, RMSE)")
+t_ens = truth[:N]
+for pert in (0.3, 0.05):
+    start = analysis[:N, None] + rng.normal(0, pert, (N, M, K))
+    ens = roll_out(emulator, start.reshape(N * M, K), L).reshape(N, M, L + 1, K)
+    for lead in (4, 12, 20, 28):
+        e, t = ens[:, :, lead], t_ens[:, lead]
+        mean = e.mean(1)
+        skill = np.sqrt(((mean - t) ** 2).mean())
+        spread = np.sqrt(e.var(1, ddof=1).mean())
+        ssr = np.sqrt((M + 1) / M) * spread / skill
+        single = runs["emulator"][:N, lead]
+        print(f"{pert:8.2f} {lead / 4:8.1f} {crps(e, t):7.2f}{skill:11.2f}{ssr:13.2f}"
+              f"      {np.abs(single - t).mean():5.2f} {np.sqrt(((single - t) ** 2).mean()):5.2f}")
+```
+
+输出：
+
+```
+climatology: mean 2.32, standard deviation 3.63, 99th percentile 10.33
+emulator: 56 coefficients fitted on 288000 site-steps
+lead(d)  RMSE: persist physics emulator   ACC: persist physics emulator
+  0.5       1.80    0.32    0.37          0.88    1.00    0.99
+  1.0       3.27    0.40    0.54          0.60    0.99    0.99
+  2.0       4.90    0.66    0.96          0.10    0.98    0.97
+  3.0       5.38    1.03    1.48         -0.09    0.96    0.92
+  5.0       5.45    1.95    2.63         -0.12    0.86    0.74
+  7.0       4.91    2.90    3.58          0.09    0.68    0.52
+ 10.0       5.20    3.93    4.42         -0.02    0.42    0.27
+climatology forecast (always 2.32): RMSE 3.65 (all leads pooled)
+
+emulator RMSE at day 3 by analysis error:
+  analysis error 0.0: 1.11
+  analysis error 0.3: 1.47
+  analysis error 0.6: 2.07
+
+sharp roll-out vs a direct MSE regression for each lead:
+lead(d)  RMSE: roll-out direct   activity: roll-out direct   extremes caught: roll-out direct  (n)
+  1.0            0.54   1.28            1.00   0.94                  0.79   0.36  (81)
+  3.0            1.48   3.26            1.01   0.45                  0.53   0.00  (85)
+  5.0            2.63   3.52            1.01   0.29                  0.23   0.00  (90)
+  7.0            3.58   3.58            1.01   0.19                  0.05   0.00  (102)
+ 10.0            4.42   3.64            1.00   0.12                  0.05   0.00  (91)
+
+ensembles of 20 emulator runs from perturbed analyses (100 cases):
+perturbation lead(d)  CRPS  ens-mean RMSE  spread/skill   (single run: CRPS=MAE, RMSE)
+    0.30      1.0    0.30       0.55         0.76       0.41  0.54
+    0.30      3.0    0.78       1.47         0.68       1.04  1.51
+    0.30      5.0    1.28       2.37         0.73       1.86  2.66
+    0.30      7.0    1.68       2.99         0.77       2.64  3.59
+    0.05      1.0    0.37       0.54         0.13       0.41  0.54
+    0.05      3.0    0.97       1.51         0.12       1.04  1.51
+    0.05      5.0    1.71       2.63         0.17       1.86  2.66
+    0.05      7.0    2.35       3.50         0.23       2.64  3.59
+```
+
+<strong>技巧随预报时效衰减。</strong>大约2天后，持续性预报就没用了：它的 ACC 降到0.10。物理模型和仿真器到第3天 ACC 都还在0.9以上。第7天时，物理模型的 ACC 是0.68，仿真器是0.52，所以仿真器在第5到7天之间跌破0.6的经验线。一直报气候态的预报 RMSE 为3.65；仿真器的误差在第7到10天之间超过它（先是3.58，后是4.42）。
+
+<strong>仿真器有模式误差。</strong>它在每个时效上都比物理模型差，例如第3天 RMSE 为1.48，物理模型为1.03。在这个玩具里，物理是完美的。真实的数值预报有自己的模式误差，所以这个排序不能说明真实系统的情况。
+
+<strong>初始状态很重要。</strong>分析场完美时，仿真器第3天的 RMSE 是1.11。分析误差为0.3和0.6时，它升到1.47和2.07。分析场里缺失的信息，任何学到的模型都补不回来，这正是机器学习天气预报仍依赖资料同化的原因。
+
+<strong>均方误差回归靠模糊赢得 RMSE。</strong>直接回归针对每个时效单独拟合，使从分析场出发的均方误差最小。第10天时，它的 RMSE 是3.64，好于滚动预报的4.42。但它的活跃度，也就是距平的离散程度相对真值的比例，只有0.12；滚动预报保持在1.00。尖锐却报错的预报会被平方误差加倍惩罚，所以它们的 RMSE 趋向约 $\sqrt2\times3.63\approx5.1$，而模糊的平均值趋向3.6。
+
+<strong>模糊的预报会漏掉极端值。</strong>我们统计超过第99百分位数（10.33）的真实值。第3天时，滚动预报对其中53%也报出了这样的值；直接回归一个也没有。到第7天，连滚动预报也只抓到5%。
+
+<strong>集合预报有用，前提是散得够开。</strong>从扰动0.3的分析场出发跑20次仿真器，第5天 CRPS 为1.28。单次运行为1.86；对单次运行，CRPS 就是平均绝对误差。1天以后，集合平均的 RMSE 也更低：第5天为2.37，单次运行为2.66。但离散度/技巧比只有0.68到0.77。扰动只采样了分析误差，没有采样仿真器自身的模式误差。扰动只有0.05时，比值降到0.12到0.23，好处几乎消失。
+
+随机种子（2019）是我们试的第一个，没有调过。模型形式改过一次：我们先试了二次公式，但它的滚动预报不稳定，于是改用三次公式。那次开发中的运行不在打印的输出里。
+
+<h2 id="limitations">这些模型还做不到什么</h2>
+
+本节列出来源和玩具例子指出的主要局限。
+
+<strong>它们需要数值预报来起步。</strong>GraphCast 的作者强调，机器学习天气预报依赖大量经数值预报同化的高质量数据。他们还说，这项工作不应被看作取代传统预报。[Conclusions][graphcast] GenCast 同样需要来自数值预报集合资料同化系统的初始条件。[§9][gencast]
+
+<strong>再分析不是实时情况。</strong>大多数模型都在 ERA5 上训练、起报和评分，而 ERA5 不能实时获得，同化窗口也看得更远。[§6.2][wb2] Pangu-Weather 的作者把这一点列为第一个局限。[p. 537][pangu] 令人鼓舞的是，在 WeatherBench 2 中，从业务分析场起报的 Pangu-Weather 和 GraphCast 版本，得分非常接近。[§6.2][wb2]
+
+<strong>模糊与极端天气。</strong>用均方误差训练的确定性模型，预报时效越长越平滑。Pangu-Weather 的作者警告，更平滑的预报有低估极端事件的风险。[p. 537][pangu] 在 WeatherBench 2 的一个个例研究中，Pangu-Weather 和 GraphCast 对飓风劳拉的路径报得不错，却低估了它的强度。[§5][wb2]
+
+<strong>降水等薄弱变量。</strong>ERA5 的降水不可靠，所以主要对比通常不包括降水。[§6.1][wb2] GraphCast 还表现出越来越偏向低风速的偏差，但单独看两个风分量时没有这种偏差。[§5][wb2]
+
+<strong>评分只看到一部分。</strong>RMSE 和 ACC 奖励模糊。CRPS 和离散度/技巧比一次只看一个格点，所以忽略空间形态，也不专门关注极端值。[§6.3][wb2] WeatherBench 2 指出，没有哪一个指标能定义什么是好预报。[§2][wb2] GenCast 因此增加了空间汇聚后的评分。[§8][gencast]
+
+<strong>比较结果取决于评测方案。</strong>每个标题数字都对应一个基线、一个测试年份、一种分辨率和一种真值选择。GraphCast 在2018年上测试，GenCast 在2019年，WeatherBench 2 在2020年。不同论文的数字不应混在一起比较。
+
+<strong>我们的玩具很小。</strong>40个数、一份完美的再分析和一个完美的物理模型，说明不了现实中的排名。它只展示机制：误差增长、模糊化、好分析场的价值，以及集合需要足够的离散度。
+
+<h2 id="exercises">练习</h2>
+
+这些练习检查理解、手算、反例、方法选择和证据判断。
+
+1. GraphCast 为什么用 HRES 自己的初始状态给 HRES 打分，却用 ERA5 给自己打分？
+   <strong>答案：</strong>每个模型都应在零时刻对它所比较的真值误差为零。HRES 从 ECMWF 的业务分析场出发，不是从 ERA5 出发，用 ERA5 给它打分，会让它在零时刻就有误差，形成不公平的劣势。用 ERA5 训练的模型则用 ERA5 打分。
+2. 一个4成员集合预报1、2、3和6 °C，观测为2 °C。用集合估计式计算 CRPS，并与3 °C 的单一预报比较。
+   <strong>答案：</strong>到观测的平均距离是 $(1+0+1+4)/4=1.5$。六个不同成员对的差为1、2、5、1、4和3，和为16；对全部16个有序对，和为32。第二项是 $32/(2\times16)=1.0$。所以 CRPS $=1.5-1.0=0.5$ °C。单一预报的 CRPS 就是它的绝对误差，1.0 °C。
+3. 一个模型第10天的 RMSE 在所有对手中最低，却从不报出极端值。两者怎么可能同时成立？
+   <strong>答案：</strong>在平方误差下，最好的预报是条件均值。时效很长时，条件均值接近气候态：很平滑，RMSE 低，但几乎没有活跃度。在玩具例子中，直接回归第10天的 RMSE 是3.64，尖锐的滚动预报是4.42，但前者活跃度只有0.12，91个极端值一个也没抓到。
+4. 一位电网调度员需要知道5天后某区域风速超过某阈值的概率。应该用确定性机器学习模型、扰动其输入得到的集合，还是生成式集合？
+   <strong>答案：</strong>确定性的均方误差模型只给出模糊的平均值，没有概率。扰动输入得到的集合往往过于自信：Pangu-Weather 和 GraphCast-Perturbed 都是如此，玩具例子中离散度/技巧比也只有0.68到0.77。应优先选择校准良好的集合，并检查其 CRPS 和离散度/技巧比。目标是区域量，所以还要检查空间汇聚后的评分，就像 GenCast 对风电所做的那样。
+5. 一篇新闻稿说：“模型 X 在90%的目标上胜过物理模型，所以基于物理的预报已经过时。”请评价这个说法。
+   <strong>答案：</strong>说过头了。这类模型在基于物理的资料同化所产生的分析场上训练、起报，往往也用它来评分。标题结果通常不含降水，只覆盖一个测试年份，并使用奖励模糊的确定性评分。GraphCast 的作者自己也说，他们的模型不能取代传统方法。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节梳理这个领域怎样走到今天，以及下一步读什么。
+
+在1995年 ECMWF 的一次研讨会论文中，Lorenz 用上面的环模型研究可预报性；取36个站点、$F=8$ 时，小误差约2.1天翻一倍。[pp. 4–5][lorenz] 早期用神经网络做全球预报的尝试，网格都较粗，技巧远不及数值预报。2020年的第一版 WeatherBench 为这个领域提供了共享的数据集和基线。[§1][wb2]
+
+2022年和2023年，进展明显加快。图网络和 Transformer 模型逼近了业务预报的技巧，Pangu-Weather 和 GraphCast 报告在多数确定性评分上胜过 HRES。[§1][wb2] 随后 WeatherBench 2 提供了开放的评测代码、数据和排行榜，并且从一开始就包含概率指标。[Abstract, §2][wb2] GenCast 表明，扩散模型能生成校准良好、在多数目标上比 ENS 更有技巧的集合预报。[§5–6][gencast]
+
+相关文章：[时间序列预测](/zh/wiki/time-series-forecasting/)介绍持续性预报等基线和滚动预测的思路。[图神经网络](/zh/wiki/graph-neural-networks/)、[视觉 Transformer](/zh/wiki/vision-transformers/) 和[扩散模型](/zh/wiki/diffusion-models/)介绍相关架构。[校准指标](/zh/wiki/calibration-metrics/)、[不确定性校准](/zh/wiki/uncertainty-calibration/)和[深度集成](/zh/wiki/deep-ensembles/)介绍概率评分。[基准设计](/zh/wiki/benchmark-design/)和[分布外评测](/zh/wiki/out-of-distribution/)解释为什么评测细节很重要。另见 `climate-ai` 和 `remote-sensing`。
+
+[graphcast]: https://arxiv.org/pdf/2212.12794v2
+[pangu]: https://www.nature.com/articles/s41586-023-06185-3
+[gencast]: https://arxiv.org/pdf/2312.15796v2
+[wb2]: https://arxiv.org/pdf/2308.15560v2
+[gr]: https://sites.stat.washington.edu/raftery/Research/PDF/Gneiting2007jasa.pdf
+[lorenz]: https://www.ecmwf.int/sites/default/files/elibrary/1995/10829-predictability-problem-partly-solved.pdf
