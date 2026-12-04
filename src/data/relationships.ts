@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "human-ai-teaming": ["uncertainty-calibration", "calibration-metrics", "bayesian-decision-theory"],
+  "public-sector-ai": ["fraud-detection", "roc-auc", "calibration-metrics"],
   "legal-document-analysis": ["information-extraction", "text-classification", "precision-recall"],
   "accessibility-ai": ["speech-recognition", "speech-metrics", "vision-language-models"],
   "creative-tools": ["diffusion-models", "text-to-image", "generative-models"],
@@ -994,6 +996,22 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["human-ai-teaming", "conformal-prediction"],
+  ["human-ai-teaming", "human-evaluation"],
+  ["human-ai-teaming", "shap"],
+  ["human-ai-teaming", "lime"],
+  ["human-ai-teaming", "clinical-prediction"],
+  ["human-ai-teaming", "fraud-detection"],
+  ["human-ai-teaming", "cost-sensitive-learning"],
+  ["human-ai-teaming", "human-robot-interaction"],
+  ["public-sector-ai", "credit-modeling"],
+  ["public-sector-ai", "clinical-prediction"],
+  ["public-sector-ai", "slice-evaluation"],
+  ["public-sector-ai", "uncertainty-calibration"],
+  ["public-sector-ai", "customer-support-ai"],
+  ["public-sector-ai", "document-intelligence"],
+  ["public-sector-ai", "evaluation-reporting"],
+  ["public-sector-ai", "dataset-documentation"],
   ["legal-document-analysis", "llm-hallucinations"],
   ["legal-document-analysis", "named-entity-recognition"],
   ["legal-document-analysis", "confidence-intervals"],
