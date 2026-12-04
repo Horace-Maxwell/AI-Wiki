@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "learning-analytics": ["logistic-regression", "roc-auc", "precision-recall"],
+  "intelligent-tutoring": ["bayes-theorem", "conditional-probability", "markov-chains"],
   "ai-search-products": ["information-retrieval", "rag", "ranking-metrics"],
   "supply-chain-ai": ["demand-forecasting", "constrained-optimization", "markov-decision-processes"],
   "document-intelligence": ["ocr", "information-extraction", "transformer"],
@@ -972,6 +974,19 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["learning-analytics", "lstm"],
+  ["learning-analytics", "imbalanced-learning"],
+  ["learning-analytics", "slice-evaluation"],
+  ["learning-analytics", "privacy-engineering"],
+  ["learning-analytics", "calibration-metrics"],
+  ["learning-analytics", "confusion-matrix"],
+  ["learning-analytics", "randomized-experiments"],
+  ["intelligent-tutoring", "learning-analytics"],
+  ["intelligent-tutoring", "hmm-speech"],
+  ["intelligent-tutoring", "bayesian-networks"],
+  ["intelligent-tutoring", "effect-sizes"],
+  ["intelligent-tutoring", "randomized-experiments"],
+  ["intelligent-tutoring", "llm-hallucinations"],
   ["ai-search-products", "cross-encoder-reranking"],
   ["ai-search-products", "hybrid-search"],
   ["ai-search-products", "rag-evaluation"],
