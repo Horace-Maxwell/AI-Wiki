@@ -1,0 +1,340 @@
+---
+{"topic": "saliency-maps", "locale": "zh", "title": "显著性图：哪些像素会推动得分", "description": "梯度显著性图针对一张图像和一个类别，显示每个像素稍作改变会让网络得分变化多少。了解原始梯度方法、它为什么看起来充满噪点以及 SmoothGrad 如何把噪点平均掉、梯度饱和、Grad-CAM，以及用随机化做的健全性检查：它们能区分真正的解释和一张输入图的翻版。", "kind": "concept", "level": "intermediate", "sources": ["simonyan-saliency-2014-scoped-017", "smilkov-smoothgrad-2017-scoped-017", "selvaraju-gradcam-v4-scoped-017", "adebayo-sanity-checks-2018-scoped-017", "sundararajan-ig-2017-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening sections myself in both languages and then checked the edited text. Research and prose were done by the same writer subagent, so I checked facts.md claims against the downloaded sources directly. I removed the OPENBLAS_NUM_THREADS line and the os import it needed from example.py and both code blocks (CI already pins BLAS threads), reran the script with the pinned interpreter (numpy 1.26.4) with OPENBLAS_NUM_THREADS=1 set, and diffed against example.stdout.txt (identical, about 1 s); without the variable the output was also identical, but the multi-threaded BLAS on this loaded machine took several minutes, so readers running it without the CI setting may wait much longer. Both code blocks are byte-identical to example.py, the five display equations are identical across languages, and every quoted number matches the output. By hand I re-derived exercise 2 (sigma(3) = 0.9526, p(1 - p) = 0.0452, probability gradient (0.0904, -0.0452, 0.0226), about 22 times smaller), the chance share 9/64 = 0.141, and the one-ReLU counterexample. I downloaded and re-read Simonyan, Vedaldi & Zisserman arXiv 1312.6034v2 in full (pp. 1-8: §2 unnormalised scores, §3 Eqs. 2-4, §3.1, §3.2 with 46.4% vs the 29.9% winner described only as not weakly supervised, §4); Smilkov et al. arXiv 1706.03825v1 pp. 1-6 (§2-§4, including 'continuously differentiable', the conjecture wording, 10%-20% noise, n > 50, 200 images, 'Vanilla'); Selvaraju et al. arXiv 1610.02391v4 abstract, §2 CAM paragraph, §3 Eqs. 1-2, §3.1 opening and §3.2 only, with the 2016 and 2019 dates taken from the arXiv submission history; Adebayo et al. arXiv 1810.03292v3 main text pp. 1-10 (abstract, contribution list, §2, §2.2 metrics, §3.1-3.2 with footnote 5, §4, §5.1-5.4, §6), confirming the stray /2 in the §5.3 linear-model IG expression, which the article does not repeat; and Sundararajan et al. arXiv 1703.01365v2 p. 2. I compared zh and en section by section, checked data.json IDs against src/data/catalogue.txt, aliases against src/data/aliases.json and sibling drafts (no clashes), shared source rows against integrated-gradients/data.json (identical), linked articles exist, and ran scripts/check-draft-prose.mjs (passed). Not checked: Grad-CAM §3.3 onward and its evaluations, Adebayo appendices, papers cited only through these sources (Baehrens, Zeiler & Fergus, Springenberg, Zhou et al.), the figures beyond captions, and the site validator and build on the staged files.", "reviewRecord": "saliency-maps"}
+---
+<h2 id="intuition">一张敏感度热图</h2>
+
+显著性图给图像的每个像素上色，颜色表示这个像素稍微改变时，网络对某个类别的得分会变化多少。它只需一次反向传递就能算出，所以很便宜。人们用它查看分类器似乎依赖图像的哪一部分，也用它发现盯错了地方的模型。
+
+下面是一个设想的情形。一个网络把一张照片标为“狗”。它对“狗”的显著性图照亮了狗头，天空则是暗的。这说明得分对狗头敏感。但这并不证明网络“理解”了狗，后面几节会说明这类图片怎样误导人。
+
+这个想法来自 Simonyan、Vedaldi 和 Zisserman 2013年的论文。对简单的线性得分，每个像素上的权重就说明它有多重要。对深度网络，他们改用梯度：类别得分对每个像素的偏导数组成的向量。[§3][simonyan]
+
+梯度回答的是一个局部问题：如果把这个像素从当前值轻轻推一下，得分变化得有多快？本文介绍这种方法、显著性图为什么看起来颗粒感很重，以及 SmoothGrad 这种修补办法。文章还讨论饱和，即重要的像素却得到接近零的梯度。接着是 Grad-CAM，一种针对卷积网络的较粗的图。最后是健全性检查：检验一张图到底是否依赖模型。[§2][smoothgrad] [§1][adebayo]
+
+<h2 id="theory">梯度、噪点、饱和与 Grad-CAM</h2>
+
+本节定义原始梯度图，解释它的两个弱点，并说明 SmoothGrad 和 Grad-CAM 如何改动它。
+
+### 原始梯度图
+
+设 $S_c(I)$ 是训练好的网络对图像 $I$ 给类别 $c$ 的得分。这个得分是 [softmax](/zh/wiki/softmax/) 之前的原始输出，常称为 logit。在某张图像 $I_0$ 附近，任何光滑函数看起来都像一条直线。这就是一阶[泰勒展开](/zh/wiki/taylor-expansion/)。[§3][simonyan]
+
+$$S_c(I)\approx w^{\top}I+b,\qquad w=\left.\frac{\partial S_c}{\partial I}\right|_{I_0}$$
+
+含义：在 $I_0$ 附近，得分表现得像一个线性模型，它的权重向量 $w$ 就是得分在 $I_0$ 处的梯度，$b$ 是常数。权重大的像素，稍作改变就会让得分变化很多。
+
+梯度用[反向传播](/zh/wiki/backpropagation/)计算，和训练时用的算法相同，只是权重保持不变，而导数是对输入求的。一次反向传递就得到整张图。Simonyan 等人随后取绝对值。彩色图像的每个像素有三个数，每个通道一个，他们保留其中最大的那个。[§3.1][simonyan]
+
+$$M_{ij}=\max_{k}\,\lvert w_{h(i,j,k)}\rvert$$
+
+含义：第 $i$ 行第 $j$ 列像素的显著性 $M_{ij}$，是它各个颜色通道 $k$ 上梯度绝对值的最大者。这里的 $h(i,j,k)$ 只是这个数在长向量 $w$ 中的位置。
+
+这不需要额外的标注。网络只用图像类别训练过，但这张图常常能突出物体。作者用最显著的像素作为种子做颜色分割，参加了 ILSVRC-2013 定位挑战赛。结果的前5定位错误率为46.4%，而挑战赛冠军为29.9%；与他们的方法不同，冠军方法不是弱监督的。[§3.2][simonyan] 他们还证明，较早的 DeconvNet 可视化除 ReLU 层外，与反向传播是同一种计算。[§4][simonyan]
+
+“原始梯度”（vanilla gradient）这个叫法来自后来的 SmoothGrad 论文。那篇论文把这类图称为敏感度图，并指出“显著性图”和“像素归因图”也被用来指类似的想法。[§2, §3.2][smoothgrad]
+
+### 原始图为什么看起来有噪点
+
+原始梯度图常常斑斑点点：一些散落在图中各处的像素无缘无故地亮起来。Smilkov 等人提出了一种解释。深度网络的梯度可能在很小的距离内剧烈摆动。[ReLU](/zh/wiki/relu/) 网络的梯度甚至不是连续的，因为每个单元会在开和关之间切换。在他们的一幅图中，沿着一个人眼看不出的微小噪声步长，偏导数变化很大。他们把这称为一个有一定证据支持的猜想。[§2.2][smoothgrad]
+
+如果某一点的梯度跳来跳去，附近许多点的平均应当更稳。这就是 SmoothGrad。[§2.2][smoothgrad]
+
+$$\hat M_c(x)=\frac{1}{n}\sum_{t=1}^{n}M_c\big(x+\varepsilon_t\big),\qquad \varepsilon_t\sim\mathcal N(0,\sigma^2 I)$$
+
+含义：给图像加 $n$ 次标准差为 $\sigma$ 的高斯噪声，算出每个带噪副本的梯度图 $M_c$，再把这些图平均。
+
+它有两个设置。对他们的 Inception 图像模型，噪声取像素范围的10%到20%，能在图的清晰度和保留图像结构之间取得平衡。样本数超过约50后，他们几乎看不到变化。这两条都是针对他们模型的观察；最佳噪声水平随图像而异。他们的评估是目视的，因为一张图应当显示什么并没有标准答案。[§3.2, §3.3][smoothgrad]
+
+SmoothGrad 可以套在任何梯度方法外面，包括积分梯度。他们还发现，训练时加噪声也会让图更清晰。[§3.4, §3.5][smoothgrad]
+
+### 饱和：重要却平坦
+
+梯度衡量的是你所站位置的斜率。如果得分已经趋于平稳，即使某个输入非常重要，斜率也接近零。这称为饱和。[§2.1][smoothgrad]
+
+积分梯度论文给出了一个干净的例子。取 $f(x)=1-\mathrm{ReLU}(1-x)$。把 $x$ 从0移到2，$f$ 从0升到1，所以 $x$ 显然重要。但 $f$ 在 $x\ge1$ 时是平的，所以 $x=2$ 处的梯度为0。[§2][sundararajan]
+
+饱和常见于概率输出。设 $p=1/(1+e^{-S})$ 是 logit $S$ 的 [sigmoid](/zh/wiki/sigmoid-tanh/)：
+
+$$\frac{\partial p}{\partial x}=p\,(1-p)\,\frac{\partial S}{\partial x},\qquad p=\frac{1}{1+e^{-S}}$$
+
+含义：概率的梯度等于 logit 的梯度乘以 $p(1-p)$，当模型越来越确定、$p\to1$ 时，这个因子趋于0。这是显著性通常对 logit 而不是对概率求导的原因之一。Simonyan 等人在类别可视化中也使用未归一化的得分。[§2][simonyan]
+
+修补办法有两类。梯度乘输入把每个梯度乘以像素的值。积分梯度沿着从参考图像到输入的路径平均梯度，它另有专文 `integrated-gradients`。Adebayo 等人把这两种都描述为应对饱和的尝试。[§2][adebayo]
+
+### Grad-CAM：来自最后一个卷积层的粗略图
+
+像素梯度很精细，但有噪点。Selvaraju 等人的 Grad-CAM 往上走一层，在最后一个[卷积](/zh/wiki/convolution/)层上工作。这一层仍保留空间网格，它的单元对物体的高层部件有反应。[§3][gradcam]
+
+设 $A^k$ 是该层的第 $k$ 个特征图，即一个小的激活网格；$y^c$ 是类别 $c$ 在 softmax 之前的得分。[§3][gradcam]
+
+$$\alpha_k^c=\frac{1}{Z}\sum_{i}\sum_{j}\frac{\partial y^c}{\partial A^k_{ij}},\qquad L^c_{\text{Grad-CAM}}=\mathrm{ReLU}\Big(\sum_k\alpha_k^c A^k\Big)$$
+
+含义：先在特征图 $k$ 的全部 $Z$ 个位置 $(i,j)$ 上平均梯度，每张特征图得到一个权重 $\alpha_k^c$。再用这些权重把特征图加起来，只保留正的部分。
+
+结果的大小与特征图相同，[VGG](/zh/wiki/vgg/) 和 AlexNet 的最后卷积层是14×14，所以很粗。ReLU 保留推高类别得分的区域；作者发现，去掉它时图有时会突出类别以外的东西。[§3][gradcam]
+
+Grad-CAM 不需要改动网络。更早的 CAM 方法只有在全局平均池化紧接在 softmax 之前时才能用，对这类网络，CAM 是 Grad-CAM 的特例。[§2, §3.1][gradcam] 为了得到更清晰的图，Guided Grad-CAM 把图上采样到图像大小，再与引导反向传播逐像素相乘；引导反向传播是一种在 ReLU 处丢掉负信号的修改版梯度。[§3.2][gradcam] 本文只读到 Grad-CAM 论文的这一部分，没有读它的评估。
+
+<h2 id="implementation">合成图像上的显著性</h2>
+
+本节在合成图像上训练一个小网络，测量它的显著性图显示了什么，包括在健全性检查下的表现。这里没有任何真实数据。
+
+每张图像为8×8像素，背景是暗淡的随机值。每张图像的下半部分某处还有一根四个像素长的亮条。亮条是干扰物：它是图中最显眼的东西，却与标签无关。类别1的图像左上角附近有一个固定的3×3小块，亮度略高0.08。只有这个小块决定类别。
+
+网络是只有一个隐藏层、16个 ReLU 单元的[多层感知机](/zh/wiki/multilayer-perceptron/)。训练和输入梯度都用手写的反向传播，不用任何自动微分库。显著性取 logit 的梯度。因为网络没有卷积层，这里不计算 Grad-CAM。
+
+- <strong>第1部分</strong>测量每张图的绝对值总量中有多少落在小块上、多少落在亮条上。这种“份额”是我们自己的玩具度量，不来自论文。
+- <strong>第2部分</strong>把一张类别1图像的小块逐步调亮，比较 logit 的梯度和概率的梯度。
+- <strong>第3部分</strong>运行 SmoothGrad，检查它有多稳定，用的同样是我们自己的度量。
+- <strong>第4、5部分</strong>运行 Adebayo 等人的两种随机化检验：打乱权重和打乱训练标签。
+
+```python
+# Gradient saliency maps on synthetic 8x8 images (original toy model, not real data).
+# A one-hidden-layer ReLU network is trained with hand-written backpropagation.
+import numpy as np
+
+rng = np.random.default_rng(2017)
+SIDE, D, H = 8, 64, 16
+patch = np.zeros((SIDE, SIDE), bool)
+patch[1:4, 1:4] = True
+patch = patch.ravel()  # the 9 pixels that decide the label
+
+
+def make_images(n):
+    X = rng.uniform(0.0, 0.3, (n, SIDE, SIDE))
+    for img in X:  # a bright distractor bar somewhere in the lower half
+        r, c = rng.integers(4, 8), rng.integers(0, 5)
+        img[r, c:c + 4] = rng.uniform(0.8, 1.0)
+    y = rng.integers(0, 2, n)
+    X[y == 1, 1:4, 1:4] += 0.08  # class 1: the patch is a little brighter
+    return X.reshape(n, D), y
+
+
+def init(seed):
+    g = np.random.default_rng(seed)
+    return [g.normal(0, 0.3, (D, H)), np.zeros(H), g.normal(0, 0.3, H), 0.0]
+
+
+def forward(P, X):
+    W1, b1, w2, b2 = P
+    z = X @ W1 + b1
+    return z, np.maximum(z, 0.0) @ w2 + b2  # hidden pre-activations, logit
+
+
+def train(P, X, y, epochs=1500, lr=0.5, wd=0.0):
+    W1, b1, w2, b2 = [np.array(p, dtype=float) for p in P]
+    for _ in range(epochs):
+        z, s = forward([W1, b1, w2, b2], X)
+        h = np.maximum(z, 0.0)
+        ds = (1 / (1 + np.exp(-s)) - y) / len(y)  # d(mean log loss)/d(logit)
+        dz = np.outer(ds, w2) * (z > 0)
+        w2 -= lr * (h.T @ ds + wd * w2)
+        b2 -= lr * ds.sum()
+        W1 -= lr * (X.T @ dz + wd * W1)
+        b1 -= lr * dz.sum(0)
+    return [W1, b1, w2, b2]
+
+
+def grad_logit(P, X):
+    # backward pass of the logit to the input: dS/dx = W1 (w2 * 1[z > 0])
+    z, _ = forward(P, X)
+    return (z > 0) * P[2] @ P[0].T
+
+
+def accuracy(P, X, y):
+    return np.mean((forward(P, X)[1] > 0) == y)
+
+
+def patch_share(M):
+    A = np.abs(M)
+    return np.mean(A[:, patch].sum(1) / A.sum(1))
+
+
+def smoothgrad(P, X, sigma, n, g):
+    return np.mean([grad_logit(P, X + g.normal(0, sigma, X.shape)) for _ in range(n)], 0)
+
+
+def spearman(a, b):
+    ra, rb = a.argsort().argsort(), b.argsort().argsort()
+    return np.corrcoef(ra, rb)[0, 1]
+
+
+def mean_rank_corr(A, B):
+    # average Spearman correlation over images; skip all-zero maps (every ReLU off)
+    keep = [i for i in range(len(A)) if np.ptp(A[i]) > 0 and np.ptp(B[i]) > 0]
+    return np.mean([spearman(A[i], B[i]) for i in keep]), len(A) - len(keep)
+
+
+Xtr, ytr = make_images(600)
+Xte, yte = make_images(200)
+P = train(init(1), Xtr, ytr, wd=0.003)
+print(f"trained network: train accuracy {accuracy(P, Xtr, ytr):.3f}, test accuracy {accuracy(P, Xte, yte):.3f}")
+print(f"chance share of the patch (9 of 64 pixels): {9 / 64:.3f}")
+
+G = grad_logit(P, Xte)
+bar = Xte > 0.75  # pixels of the distractor bar
+
+
+def bar_share(M):
+    A = np.abs(M)
+    return np.mean((A * bar).sum(1) / A.sum(1))
+
+
+print("\n1) Vanilla gradient saliency on 200 test images (share of |map|)")
+print(f"   gradient:          patch {patch_share(G):.3f}  bright bar {bar_share(G):.3f}")
+print(f"   gradient x input:  patch {patch_share(G * Xte):.3f}  bright bar {bar_share(G * Xte):.3f}")
+
+print("\n2) Saturation: brighten the patch of one class-1 image")
+s_te = forward(P, Xte)[1]
+i0 = np.argmin(np.where(yte == 1, np.abs(s_te - 1.0), np.inf))  # a class-1 image with logit near 1
+for k in [0.0, 0.05, 0.1, 0.2, 0.4]:
+    x = Xte[i0].copy()
+    x[patch] += k
+    s = forward(P, x[None])[1][0]
+    p = 1 / (1 + np.exp(-s))
+    gs = np.abs(grad_logit(P, x[None])[0][patch]).sum()
+    print(f"   patch +{k:.2f}: logit {s:6.2f}  p {p:.4f}  patch sum |dS/dx| {gs:6.2f}  patch sum |dp/dx| {p * (1 - p) * gs:.4f}")
+
+print("\n3) SmoothGrad: average the logit gradient over noisy copies (sigma = 0.15)")
+for n in [1, 10, 50, 200]:
+    a = smoothgrad(P, Xte[:20], 0.15, n, np.random.default_rng(100 + n))
+    b = smoothgrad(P, Xte[:20], 0.15, n, np.random.default_rng(200 + n))
+    gap = np.mean(np.linalg.norm(a - b, axis=1) / np.linalg.norm((a + b) / 2, axis=1))
+    print(f"   n = {n:3d}: relative gap between two independent runs {gap:.3f}")
+sg = smoothgrad(P, Xte, 0.15, 50, np.random.default_rng(8))
+print(f"   SmoothGrad n = 50: patch {patch_share(sg):.3f}  bright bar {bar_share(sg):.3f}")
+eps = np.random.default_rng(9).normal(0, 0.05, Xte.shape)
+same_v = mean_rank_corr(np.abs(G), np.abs(grad_logit(P, Xte + eps)))[0]
+sg2 = smoothgrad(P, Xte + eps, 0.15, 50, np.random.default_rng(10))
+same_s = mean_rank_corr(np.abs(sg), np.abs(sg2))[0]
+print(f"   rank correlation of maps for x and x + small noise (sd 0.05): vanilla {same_v:.3f}, SmoothGrad {same_s:.3f}")
+
+print("\n4) Model-parameter randomization (cascading, top layer first)")
+R = init(99)
+models = [("trained", P), ("output layer random", [P[0], P[1], R[2], R[3]]), ("all layers random", R)]
+for name, Q in models:
+    Gq = grad_logit(Q, Xte)
+    rg, z1 = mean_rank_corr(np.abs(G), np.abs(Gq))
+    rgi, z2 = mean_rank_corr(np.abs(G * Xte), np.abs(Gq * Xte))
+    print(f"   {name:20s} test acc {accuracy(Q, Xte, yte):.3f}  rank corr with trained map: "
+          f"gradient {rg:6.3f}  gradient x input {rgi:6.3f}  (zero maps skipped: {max(z1, z2)})")
+rin = mean_rank_corr(np.abs(grad_logit(R, Xte) * Xte), Xte)[0]
+print(f"   all layers random: rank corr of |gradient x input| with the input image itself {rin:.3f}")
+
+print("\n5) Data randomization: retrain on shuffled labels")
+yshuf = rng.permutation(ytr)
+Pr = train(init(1), Xtr, yshuf, epochs=4000)
+Gr = grad_logit(Pr, Xte)
+rg, z1 = mean_rank_corr(np.abs(G), np.abs(Gr))
+rgi, z2 = mean_rank_corr(np.abs(G * Xte), np.abs(Gr * Xte))
+print(f"   train accuracy on shuffled labels {accuracy(Pr, Xtr, yshuf):.3f}, test accuracy on true labels {accuracy(Pr, Xte, yte):.3f}")
+print(f"   rank corr with the true-label map: gradient {rg:.3f}  gradient x input {rgi:.3f}  (zero maps skipped: {max(z1, z2)})")
+```
+
+输出：
+
+```text
+trained network: train accuracy 0.890, test accuracy 0.875
+chance share of the patch (9 of 64 pixels): 0.141
+
+1) Vanilla gradient saliency on 200 test images (share of |map|)
+   gradient:          patch 0.607  bright bar 0.025
+   gradient x input:  patch 0.589  bright bar 0.120
+
+2) Saturation: brighten the patch of one class-1 image
+   patch +0.00: logit   0.97  p 0.7247  patch sum |dS/dx|  77.69  patch sum |dp/dx| 15.4994
+   patch +0.05: logit   4.61  p 0.9901  patch sum |dS/dx|  51.28  patch sum |dp/dx| 0.5025
+   patch +0.10: logit   7.15  p 0.9992  patch sum |dS/dx|  50.66  patch sum |dp/dx| 0.0398
+   patch +0.20: logit  12.11  p 1.0000  patch sum |dS/dx|  49.13  patch sum |dp/dx| 0.0003
+   patch +0.40: logit  21.94  p 1.0000  patch sum |dS/dx|  49.13  patch sum |dp/dx| 0.0000
+
+3) SmoothGrad: average the logit gradient over noisy copies (sigma = 0.15)
+   n =   1: relative gap between two independent runs 0.292
+   n =  10: relative gap between two independent runs 0.087
+   n =  50: relative gap between two independent runs 0.058
+   n = 200: relative gap between two independent runs 0.025
+   SmoothGrad n = 50: patch 0.614  bright bar 0.025
+   rank correlation of maps for x and x + small noise (sd 0.05): vanilla 0.966, SmoothGrad 0.992
+
+4) Model-parameter randomization (cascading, top layer first)
+   trained              test acc 0.875  rank corr with trained map: gradient  1.000  gradient x input  1.000  (zero maps skipped: 0)
+   output layer random  test acc 0.345  rank corr with trained map: gradient  0.752  gradient x input  0.826  (zero maps skipped: 0)
+   all layers random    test acc 0.475  rank corr with trained map: gradient -0.004  gradient x input  0.393  (zero maps skipped: 0)
+   all layers random: rank corr of |gradient x input| with the input image itself 0.634
+
+5) Data randomization: retrain on shuffled labels
+   train accuracy on shuffled labels 0.995, test accuracy on true labels 0.475
+   rank corr with the true-label map: gradient 0.031  gradient x input 0.407  (zero maps skipped: 0)
+```
+
+<strong>图找到了小块。</strong>训练好的网络测试准确率为0.875。如果显著性均匀分布，小块只能分到64个像素中的9个，即0.141。梯度把0.607的权重放在小块上，亮条只有0.025。所以在这个玩具例子里，图确实指向决定标签的东西，并且忽略了最抢眼的物体。
+
+<strong>乘以输入会偏向亮像素。</strong>梯度乘输入在小块上的份额相近（0.589），但在亮条上的份额从0.025升到0.120。亮条很亮，所以那里即使梯度很小，乘积也会变大。这是输入自身的结构渗进了图里。
+
+<strong>饱和。</strong>所选图像起初 logit 为0.97，概率为0.7247。把小块调亮0.05，概率升到0.9901；调亮0.20，保留四位小数时为1.0000。小块上的概率梯度从15.4994跌到0.5025，再跌到0.0003。logit 梯度从77.69降到50左右，之后一直保持在那里（最后为49.13）。概率的显著性图会说小块几乎不重要，而这恰恰是小块最重要的时候。
+
+<strong>SmoothGrad 让图更稳。</strong>对同一张图独立运行两次 SmoothGrad，测量二者之差的相对大小；这个“两次运行的差距”是我们自己的度量。它从1个样本时的0.292降到200个样本时的0.025。差距大致按 $n$ 的平方根的倒数缩小，正如随机抽样的平均应有的样子。把输入稍作扰动（标准差0.05的噪声）后，新旧两张图的秩相关，原始梯度为0.966，SmoothGrad 为0.992。小块上的份额几乎不变，从0.607到0.614。在这个简单的玩具例子里，SmoothGrad 主要换来的是稳定，而不是另一个答案。
+
+<strong>随机化权重。</strong>按照级联检验，先重新初始化输出层，再重新初始化所有层。度量是新图与训练好的图之间的平均 Spearman 秩相关。接近1表示图几乎没变。所有权重随机后，梯度图的秩相关为−0.004：它完全变了，忠实的解释就该如此。梯度乘输入仍为0.393。对随机网络，它的图与输入图像本身的秩相关为0.634。换句话说，梯度乘输入显示的东西有很大一部分是图片本身，而不是模型。
+
+<strong>打乱标签。</strong>在打乱的标签上重新训练的网络把这些标签记住了，训练准确率为0.995。但它在真实测试标签上只是瞎猜水平（0.475）。它的梯度图与真实标签模型的图秩相关为0.031，所以变了。梯度乘输入仍为0.407。这与 Adebayo 等人报告的模式一致：即使模型没有学到任何真实规律，输入乘梯度的图仍保留输入的结构。[§4, §5.2][adebayo]
+
+<h2 id="limitations">显著性图不能告诉你什么</h2>
+
+本节列出显著性图误导人的主要方式，以及有帮助的检查。
+
+<strong>梯度是局部的。</strong>它描述的是当前图像附近微小改变的效果。它不说明移除或替换一个区域会怎样，而且零梯度可能掩盖一个重要输入，饱和的例子就说明了这一点。[§2][sundararajan]
+
+<strong>看起来对不等于证据。</strong>Adebayo 等人发现，有些显著性方法给出的图既不依赖模型参数，也不依赖训练标签。他们把这些图与边缘检测器的输出比较；边缘检测器是一种不用模型也不用数据的简单图像滤波器。结果惊人地相似。人看到物体周围的边缘，可能会把它当成解释；这是确认偏误。[§1, §5.4][adebayo]
+
+<strong>运行随机化检验。</strong>模型参数检验重新初始化权重，可以从顶层往下级联，也可以一次一层，然后比较图。数据检验在随机打乱的标签上重新训练，再比较一次。图几乎不变的方法，无法支持依赖模型的任务，例如调试。在他们的研究中，梯度和 GradCAM 通过了检验。Guided BackProp 和 Guided GradCAM 对高层权重不变，没有通过。论文的当前版本补充说，一旦随机化低层，Guided BackProp 确实会变。[§3, §4][adebayo]
+
+<strong>注意符号。</strong>对梯度乘输入和积分梯度，随机化网络给出的图仍显示出鸟的轮廓。然而，不取绝对值计算的秩相关，几乎在顶层一被随机化就降到接近零。取绝对值的图可能掩盖一个完全的变化：哪些像素推高得分、哪些压低得分。[§3.1][adebayo]
+
+<strong>可视化选择会改变图像。</strong>是否取绝对值、如何截掉极端值、是否乘以输入，都会改变观看者看到的东西。乘以输入意味着值为0的像素，例如黑色，永远不会出现在图中。[§3.1][smoothgrad]
+
+<strong>光靠架构就能画出边缘。</strong>对一个带 ReLU 和求和池化的单层卷积网络，每个像素处的梯度由附近单元的开关模式决定。均匀区域共享同一种模式，边缘处则不同，所以即使权重是随机的，图也会显示边缘。[§5.3][adebayo]
+
+<strong>例子只是玩具。</strong>图像是合成的，网络是一个小 MLP。“小块上的份额”和“两次运行的差距”是本文自己的度量，不是标准指标。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及图测量的是什么、一道带饱和的手算题、一个反例、对一张看似令人信服的图的判断，以及方法的选择。
+
+1. 为什么 Simonyan 等人的图只需要一次反向传递？它回答什么问题？
+
+   <strong>答案：</strong>这张图是一个类别得分对所有像素的梯度，反向传播一次就给出整个梯度。它回答一个局部问题：从这张图像出发，哪些像素稍微推一下最能让得分变化。它不说明移除哪些像素会让得分损失最多。
+
+2. 一个网络输出 logit $S=3$，在 $x=(0.3,0.9,0)$ 处的梯度为 $\partial S/\partial x=(2,-1,0.5)$。(a) 给出原始显著性（绝对值）及排序。(b) 给出梯度乘输入。(c) 概率为 $p=\sigma(3)\approx0.9526$，$p$ 的梯度是多少？
+
+   <strong>答案：</strong>(a) $(2,1,0.5)$，排序为 $x_1$、$x_2$、$x_3$。(b) $(0.6,-0.9,0)$：按大小 $x_2$ 排第一，$x_3$ 得0，因为它的值是0。(c) $p(1-p)\approx0.9526\times0.0474\approx0.0452$，所以 $\partial p/\partial x\approx(0.0904,-0.0452,0.0226)$：方向相同，约小22倍。
+
+3. “像素 $j$ 的梯度为零，所以模型没有用它。”用一个例子反驳。
+
+   <strong>答案：</strong>取 $f(x)=1-\mathrm{ReLU}(1-x)$。从 $x=0$ 到 $x=2$，输出从0升到1，但2处的梯度为0。在本文例子中，调亮之后小块上的概率梯度降到0.0003，尽管小块决定类别。零梯度的意思是“这里是平的”，而不是“没用到”。积分梯度，或者移除、替换该区域的检验，可以处理这个问题。
+
+4. 一位同事展示了一个医学图像分类器的显著性图，图中器官轮廓清晰。这些图是用梯度乘输入做的。你会做什么检查？什么结果会让你担心？
+
+   <strong>答案：</strong>运行模型参数随机化检验（重新初始化权重，从顶层开始级联）和标签随机化检验。假如随机模型或打乱标签模型的图仍然勾勒出器官，并且与训练好的图秩相关很高。那么图主要反映的是输入和架构，而不是模型学到的东西。在玩具例子中，梯度乘输入在两种检验下都保持约0.4的秩相关，而原始梯度降到约0。
+
+5. 下面每种需求适合哪种方法？(a) 快速看一眼 CNN 判断“狗”时用了照片的哪个区域，用于幻灯片。(b) 一张在图像微小变化下保持稳定的像素级图。(c) 每个输入的功劳，加起来等于相对参考图像的得分变化。
+
+   <strong>答案：</strong>(a) Grad-CAM：粗略且针对类别，只需一次前向和一次部分反向传递。(b) SmoothGrad，起点可取像素范围10%到20%的噪声和约50个样本，再加上健全性检查。(c) `integrated-gradients`，它的设计保证功劳能加起来；普通梯度做不到。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节把这些方法放到时间线上，并建议接下来读什么。
+
+Simonyan、Vedaldi 和 Zisserman 在2013年12月发布了论文，并于2014年4月修订。它为 ImageNet 分类器提出了两种可视化：一张为最大化类别得分而生成的图像，以及本文介绍的针对单张图像的显著性图。它还把梯度图与 Zeiler 和 Fergus 的 DeconvNet 方法联系起来。[摘要, §4][simonyan]
+
+此后出现了许多变体。引导反向传播和 DeconvNet 改变信号穿过 ReLU 的方式。SmoothGrad（2017）在带噪副本上取平均。[§2.1][smoothgrad] Grad-CAM 把图移到了最后一个卷积层。[§1][gradcam] 据其 arXiv 页面，它最早于2016年10月发布，一直修订到2019年12月。 积分梯度（2017）提出了归因方法应当满足的公理。[§2][sundararajan]
+
+2018年，Adebayo 等人提出了一个不同的问题：这张图到底依不依赖模型？他们把随机化检验作为信任某种方法之前应做的检查，是“一块垫脚石”，而不是最终裁决。[§6][adebayo]
+
+接下来可以读：`integrated-gradients`，了解基于路径的饱和修补办法；[LIME](/zh/wiki/lime/) 和 [SHAP](/zh/wiki/shap/)，了解解释单次预测的模型无关方法；[特征重要性](/zh/wiki/feature-importance/)，了解全局分数；[可解释模型](/zh/wiki/interpretable-models/)，了解不需要事后显著性图的模型。
+
+[simonyan]: https://arxiv.org/abs/1312.6034v2
+[smoothgrad]: https://arxiv.org/abs/1706.03825v1
+[gradcam]: https://arxiv.org/abs/1610.02391v4
+[adebayo]: https://arxiv.org/abs/1810.03292v3
+[sundararajan]: https://arxiv.org/abs/1703.01365v2

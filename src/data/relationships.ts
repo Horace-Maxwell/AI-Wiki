@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "saliency-maps": ["backpropagation", "multilayer-perceptron", "convolution"],
+  "integrated-gradients": ["backpropagation", "chain-rule", "saliency-maps"],
   "shap": ["game-theory", "expectation-variance", "linear-regression", "lime"],
   "lime": ["linear-regression", "ridge-regression", "lasso"],
   "partial-dependence": ["gradient-boosting", "linear-regression", "covariance-correlation", "knn"],
@@ -878,6 +880,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["saliency-maps", "integrated-gradients"],
+  ["saliency-maps", "feature-importance"],
+  ["saliency-maps", "image-classification"],
+  ["saliency-maps", "relu"],
+  ["integrated-gradients", "feature-importance"],
+  ["integrated-gradients", "game-theory"],
+  ["integrated-gradients", "vanishing-gradients"],
   ["shap", "do-calculus"],
   ["shap", "gradient-boosting"],
   ["shap", "integrated-gradients"],
