@@ -1,0 +1,402 @@
+---
+{"topic": "fsdp", "locale": "zh", "title": "FSDP：用到一层才拼起来，用完就放手", "description": "PyTorch 的完全分片数据并行让每块 GPU 只保存每个参数、梯度和优化器状态的一小片，在某个单元运行前才把它的权重拼起来，算完立刻把梯度分散回去。本文介绍每个单元的调度、为什么结果与普通数据并行相同、包装方式如何在峰值内存与集合通信次数之间取舍、为什么完全分片要多发1.5倍的数据、预取、混合分片和限速器如何工作，以及分片在哪些地方会破坏梯度裁剪这类优化器代码。", "kind": "engineering", "level": "advanced", "sources": ["zhao-pytorch-fsdp-2023-scoped-017", "pytorch-fsdp-2-8-scoped-017", "pytorch-fully-shard-2-8-scoped-017", "rajbhandari-zero-2020-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017 (gemini-edits-017.json has no entries for this topic); I did the D012 readability pass on the opening section and the first paragraphs of the other sections in both languages myself, then checked the edited text. Research and prose were done by the same subagent, so I checked facts.md claims against the sources directly. I reran example.py with the pinned interpreter (numpy 1.26.4, OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1) and diffed it against example.stdout.txt (identical); both python blocks are byte-identical to example.py, the three display equations are identical across languages, and the quoted numbers match the output. By hand I re-derived the peaks (4·3233 + 3·4160 = 25412 values = 203296 bytes for BACKWARD_PRE, matching the docs' 'current params, next params, current grads'; 4·3233 + 2·4160 for POST/no prefetch; 4·3233 + 2·25864 for one unit; SHARD_GRAD_OP's peak while unit 6 runs; hybrid 4·6465 + 3·4160), the traffic (full sharding 3(W−1)/W·Ψ vs DDP 2(W−1)/W·Ψ, exactly 1.5 up to padding; hybrid 3·(3/4) + 2·(1/2)/4 = 2.5Ψ, 1.43×, 0.25Ψ cross-group), the collective counts (24, 3, 16, 32), the forward peak 3233 + 4160 = 7393, exercise 2 and the quiz (21 MB), and checked that the gradient-clipping demo models per-rank torch.nn.utils.clip_grad_norm_ on a shard. I downloaded arXiv:2304.11277v2 (confirmed v2, 12 Sep 2023, PVLDB 16(12)) and read §1, §2.3, §3 intro, §3.2–3.2.2, §3.3.1–3.3.2, §3.4.1–3.4.2, §4.4, §5.2, §5.4, §6, §7.1–7.2.2 as extracted text, and rendered pp. 5–6 as images: Eq. 1, the O(Σψ_i/F + max ψ_i) bound, Fig. 3/4 and the hybrid-sharding passage. That passage sets F = W/G for 'hosts of G accelerators', which contradicts sharding within a host (that needs F = G), and its cross-host traffic 2M(W−1)/(GW) differs from the ring count 2M(W−G)/(GW) except approximately for W ≫ G; the article quotes neither and describes hybrid sharding through Eq. 1 and the docs' HYBRID_SHARD definition, which is correct. I fetched the PyTorch 2.8 pages fsdp.html (Last Updated Jun 11, 2025) and distributed.fsdp.fully_shard.html (Jun 16, 2025) and checked the signature defaults, ShardingStrategy, BackwardPrefetch, clip_grad_norm_, no_sync, limit_all_gathers, MixedPrecision, the FSDP2 comparison with FSDP1, mesh and reshard_after_forward; the GitHub release API dates PyTorch 2.8.0 to 2025-08-06, before the 2026-09-04 cutoff. Not checked: FSDP state-dict APIs, the FSDP2 tutorials and RFC, PyTorch source code, and the paper's plotted figures beyond captions.", "reviewRecord": "fsdp"}
+---
+<h2 id="intuition">借来权重，算完归还</h2>
+
+FSDP（Fully Sharded Data Parallel，完全分片数据并行）是 PyTorch 的一种训练方法。它针对的是大到无法在每块 GPU 上各放一份的模型。每块 GPU 只保存权重、梯度和优化器状态的一小片。某一组层即将运行时，各 GPU 把手里的片段凑起来，还原这组层的权重。算完之后，借来的部分立刻丢掉。
+
+这让[数据并行](/zh/wiki/data-parallelism/)训练能够处理普通复制放不下的模型。PyTorch 普通的数据并行包装器叫 DistributedDataParallel（DDP）。在 FSDP 论文中，T5 模型超过22.8亿参数时，DDP 就显存不足。FSDP 则训练了110亿参数的 T5 和1750亿参数的 GPT 模型。[第5.2节、第5.4节][fsdp]
+
+设想一座图书馆只有一套很长的百科全书，各卷分散在许多阅览室里。你们小组读到第7卷时，每个人把自己手上第7卷的页码拿来拼在一起，读完再送回去。桌上从来不需要整套书，只需要正在读的那一卷。
+
+这个思路来自 ZeRO 的第3阶段，同组文章 `zero-optimization` 会讲到它。FSDP 是一次重新设计，使之契合 PyTorch 自身的组件。本文先介绍 FSDP 怎样拆分模型、按什么次序通信。然后讲它在内存和通信上的代价、可调的开关，以及容易出错的地方。[第1节][fsdp] [简介][docs]
+
+<h2 id="theory">单元、分片与逐单元调度</h2>
+
+本节说明 FSDP 怎样把模型切成分片，以及一步训练中发生了什么。接着解释为什么结果与普通数据并行一致，以及它在内存和通信上的代价。
+
+### 使用分片权重的两种办法
+
+每块 GPU（称为一个进程，rank）只持有一片权重时，就无法照原样运行模型。FSDP 论文给出两条出路。一条是直接在分片上计算，在进程之间传递激活，[张量并行](/zh/wiki/tensor-parallelism/)就是这样做的。另一条是在每次计算之前把缺少的权重取来，然后做与普通训练相同的计算。[第1节、第2.3节][fsdp]
+
+FSDP 走第二条路。取权重不依赖于它前面的那步计算，所以取权重可以与那步计算重叠。代价是：每一块在权重收集齐之后，必须放得进一块 GPU 的内存。[第2.3节][fsdp]
+
+### 单元与 FlatParameter
+
+FSDP 把模型分成若干单元，通常每个 [Transformer](/zh/wiki/transformer/) 块或类似的一组层为一个单元。用户通过包装模块或传入包装策略来决定怎么分。[第3节、第4.1节][fsdp] 文档指出，要让通信与计算重叠，就需要这个策略。[auto_wrap_policy][docs]
+
+在原来的 FSDP 接口中，一个单元的全部参数被展平、拼接成一条长向量，称为扁平参数（FlatParameter）。这条向量在末尾补齐，再切成等长的块，每个进程一块。补齐是为了让长度能被进程数整除，补的元素不会超过进程数减一。[第3.2.1节][fsdp] 论文的例子是一个4×3的线性层，12个权重加3个偏置，分布在16块 GPU 上。每块 GPU 持有一个元素，最后一块持有补齐值。[第3.2.1节、图3][fsdp]
+
+块要等长，是因为 GPU 通信库在输入大小相等时最快。输入要大也很重要：总共约十亿个数时，一旦每次收集少于3300万个，通信时间就急剧上升。每个单元一个 FlatParameter，就得到一条又大又均匀切分的消息。[第3.2.1节、图2][fsdp]
+
+较新的接口 `fully_shard`（FSDP2）不再使用 FlatParameter。它把每个参数单独沿第一维切分。文档说，这样吞吐量相近，却更容易弄清每个进程手里有什么。[fully_shard][fs2]
+
+### 一步训练
+
+看一个单元。在它的前向传播之前，各进程做一次全收集（all-gather）：每个进程贡献自己的块，每个进程都拿到完整的权重。这个单元完成计算后，借来的块被释放。在这个单元的反向传播之前，再收集一次权重。算出梯度后，借来的权重被释放，并做一次归约散射（reduce-scatter）：每个进程贡献完整梯度，各自收到自己那一块的总和。[第3节、图1][fsdp]
+
+所以反向传播结束后，每个进程持有一片权重和一片求和后的梯度。优化器状态始终是分片的。随后每个进程只在自己的那片上运行优化器。[第3节][fsdp] [ShardingStrategy][docs]
+
+这就是 FSDP 与普通数据并行算出相同更新的原因。普通数据并行中，每个进程用全归约（all-reduce）把所有梯度求和，然后更新每一个权重。FSDP 中，每个进程只收到同一个总和中属于自己的那一块，也只更新这一块。对于 [Adam](/zh/wiki/adam/) 这类逐个权重独立更新的优化器，把各片拼回去，就是同一组权重。
+
+### 峰值内存：各片加上最大的单元
+
+FSDP 始终保存每个进程的块，但同一时刻最多只需完整还原一个单元。论文据此给出参数的峰值内存。[第3节、第3.2.1节][fsdp]
+
+$$M_{\text{param}}^{\text{peak}}\approx\sum_{i=1}^{N}\frac{\psi_i}{F}+\max_{i}\psi_i$$
+
+用文字说：一个进程上参数个数的峰值，等于它在各单元中的份额，再加上最大那个单元的一整份。份额是各单元大小 $\psi_i$ 除以共同分担它的进程数 $F$，再对所有单元求和。
+
+这决定了最主要的调优取舍。单元小，第二项就小；但每个单元都要单独收集和散射，单元越多，每步的集合通信次数越多。论文称之为 FSDP 的内存与吞吐量取舍，由用户怎样包装模块来控制。[第3.2.1节][fsdp]
+
+### 通信：DDP 的1.5倍
+
+完全分片要发送每个单元的权重两次（前向前一次，反向前一次），再加一次梯度的归约散射。DDP 发送一次全归约，其代价相当于一次归约散射加一次全收集。[第7.1–7.2节][zero]
+
+$$V_{\text{FSDP}}=\underbrace{\Psi+\Psi}_{\text{all-gather, fwd and bwd}}+\underbrace{\Psi}_{\text{reduce-scatter}}=3\Psi\;=\;1.5\times V_{\text{DDP}}$$
+
+用文字说：模型共有 $\Psi$ 个参数时，完全分片每步做三次模型大小的传输（两次收集权重，一次散射梯度）。DDP 只做两次，所以通信量是1.5倍。
+
+FSDP 论文对环形集合通信给出同样的1.5倍。[第3.2.1节][fsdp] 这是通信量，不是时间。其中有多少会变成等待，取决于它与计算重叠得多好。
+
+### 分片策略
+
+论文用分片因子 $F$ 描述分片，即共同分担一份权重的进程数。$F=1$ 时什么都不分片，FSDP 的行为就像 DDP。$F$ 等于进程总数 $W$ 时，模型被完全分片。介于两者之间的是混合分片。[第3.2节][fsdp]
+
+PyTorch 2.8 的 FSDP 把这些做成具名策略。[ShardingStrategy][docs]
+
+- <strong>FULL_SHARD</strong>（默认）对权重、梯度和优化器状态都分片，前向和反向之后都释放权重。
+- <strong>SHARD_GRAD_OP</strong> 把前向时收集到的权重一直留到反向结束。这省掉了第二次收集，但计算期间占用更多内存。
+- <strong>NO_SHARD</strong> 全部复制并使用全归约，就像 DDP。
+- <strong>HYBRID_SHARD</strong> 在节点内用 FULL_SHARD，在节点之间复制。
+
+混合分片把梯度求和拆成两步。先在每个分片组内做归约散射，再在持有同一块的各组之间做全归约。[第3.2.2节][fsdp]
+
+$$\sum_{r=1}^{W}g_r=\sum_{i=1}^{W/F}\sum_{r\in S_i}g_r$$
+
+用文字说：把 $W$ 个进程的梯度 $g_r$ 一次加起来，与先在每个分片组 $S_i$ 内相加、再把 $W/F$ 个组的和相加，得到的总和相同。
+
+要点在于局部性。同一台服务器里的 GPU 之间通信，通常比跨服务器快得多。混合分片让频繁的收集和散射留在服务器内部，只在服务器之间发送一次小的全归约。论文还推荐把它用于中等规模的模型：这类模型不分片刚好放不下，却又用不着完全分片。[第3.2.2节][fsdp]
+
+在 FSDP2 中，`reshard_after_forward` 起到 FULL_SHARD 与 SHARD_GRAD_OP 之别的作用。它默认对内层模块在前向后释放权重，对根模块则不释放，因为反向传播一开始就要用到根模块。二维设备网格则给出混合分片。[fully_shard][fs2]
+
+### 隐藏通信：CUDA 流与预取
+
+FSDP 在一条单独的 CUDA 流（GPU 工作的另一条队列）上发出全收集。否则每次收集都会排在它本想与之重叠的计算后面。FSDP 还在前向结束后保留最外层单元的权重，因为反向传播马上就要用。[第3.3.1节][fsdp]
+
+在反向传播中，下一个单元的收集和当前单元的散射共用同一条通信队列。反向预取在当前散射之前就发出下一次收集，让下一个单元的权重及时到达。FSDP 把本步记录下来的前向顺序倒过来，作为反向顺序的估计。[第3.3.2节][fsdp] 在论文的 GPT-175B 实验中，反向预取带来约18%的加速。[第5.2节][fsdp]
+
+文档写明了它的内存代价。默认的 BACKWARD_PRE 重叠最多，但峰值时同时持有当前单元的权重、下一个单元的权重和当前的梯度。BACKWARD_POST 重叠较少，峰值时只持有下一个单元的权重和当前梯度。关闭预取能省内存，但可能明显拖慢训练。[BackwardPrefetch][docs] 也有前向预取，用于 CPU 来不及发出工作的场合；它假设模型每一步都按同样的方式运行。[第3.3.3节][fsdp] [forward_prefetch][docs]
+
+### 限速器
+
+PyTorch 通过缓存分配器复用 GPU 内存。CPU 跑在 GPU 前面太远时，单独那条流上的收集会占住普通计算无法复用的内存块。这可能迫使系统做缓慢的内存重置。[第3.4.1节][fsdp]
+
+FSDP 的限速器会阻塞 CPU，让同时进行的收集最多两个。两个是仍能实现重叠的最小数目。[第3.4.2节][fsdp] 在原接口中它默认开启。[limit_all_gathers][docs] 它的效果好坏不一：T5 最多快5倍，RegNet 没有收益，DeepViT 慢了约5%。[第5.3节][fsdp] FSDP2 换了一种内存管理方式，不需要这样阻塞 CPU。[fully_shard][fs2]
+
+### 混合精度及其他细节
+
+FSDP 有自己的[混合精度](/zh/wiki/mixed-precision/)机制。它以全精度保存分片后的权重，以低精度收集它们，所以低精度副本带来的额外内存只出现在正在计算的单元上。集合通信也可以用低精度进行。由于梯度是分片的，FP16 训练需要 FSDP 自己的分片梯度缩放器。[第4.4节][fsdp] [MixedPrecision][docs]
+
+[梯度累积](/zh/wiki/gradient-accumulation/)有两种形式。一种每个微步都归约梯度，保存分片后的梯度。另一种用 `no_sync` 跳过通信，但保存完整未分片的梯度，占用更多内存。[第3.3.4节][fsdp] [no_sync][docs]
+
+FSDP 还改变了训练脚本的写法。文档要求先包装模型、再创建优化器，因为 FSDP 会替换参数对象。[简介][docs]
+
+<h2 id="implementation">模拟八个进程</h2>
+
+下面的程序在一个进程里模拟八个进程，用 Adam 把一个合成数据上的小型[多层感知机](/zh/wiki/multilayer-perceptron/)训练五步。它把 DDP 与几种 FSDP 式调度作比较，检查得到的权重、峰值内存和通信量。它还展示了每个进程只持有部分梯度时，梯度裁剪会出什么问题。所有数据都是合成的，程序也没有计时，所以它衡量的是内存和数据量，不是时间。
+
+```python
+import numpy as np
+
+# A deterministic, single-process simulation of FSDP-style training.
+# W ranks are simulated in one process; collectives are plain numpy sums.
+
+
+def flat_layout(numels, F):
+    total = sum(numels)
+    pad = (-total) % F
+    return total, pad, (total + pad) // F
+
+
+print("1) Flatten, concatenate, pad, chunk")
+total, pad, chunk = flat_layout([4 * 3, 3], 16)
+print(f"   4x3 weight + 3 bias on F = 16 ranks: {total} elements, "
+      f"padding {pad}, {chunk} element(s) per rank")
+
+W = 8
+DIMS = [10] + [64] * 7 + [3]
+L = len(DIMS) - 1
+rng = np.random.default_rng(0)
+layer_init = [np.concatenate([(rng.normal(size=(a, b)) / np.sqrt(a)).ravel(),
+                              np.zeros(b)]) for a, b in zip(DIMS[:-1], DIMS[1:])]
+SIZES = [len(p) for p in layer_init]
+PSI = sum(SIZES)
+X = rng.normal(size=(W * 8, DIMS[0]))
+Y = np.tanh(X @ rng.normal(size=(DIMS[0], DIMS[-1])))
+XS, YS = np.split(X, W), np.split(Y, W)
+print(f"   MLP with {L} linear layers, {PSI} parameters; per-layer numels "
+      f"{SIZES[0]}, {SIZES[1]} (x{L - 2}), {SIZES[-1]}")
+
+
+def layer(i, flat):
+    a, b = DIMS[i], DIMS[i + 1]
+    return flat[:a * b].reshape(a, b), flat[a * b:a * b + b]
+
+
+def forward(i, flat, h):
+    Wm, b = layer(i, flat)
+    z = h @ Wm + b
+    return np.tanh(z) if i < L - 1 else z
+
+
+def backward(i, flat, h_in, h_out, delta):
+    Wm, _ = layer(i, flat)
+    if i < L - 1:
+        delta = delta * (1 - h_out ** 2)
+    grad = np.concatenate([(h_in.T @ delta).ravel(), delta.sum(axis=0)])
+    return grad, delta @ Wm.T
+
+
+def adam(p, m, v, g, t, lr=1e-3, b1=0.9, b2=0.999, eps=1e-8):
+    m[:] = b1 * m + (1 - b1) * g
+    v[:] = b2 * v + (1 - b2) * g * g
+    p -= lr * (m / (1 - b1 ** t)) / (np.sqrt(v / (1 - b2 ** t)) + eps)
+
+
+def ddp_grad(p):
+    grads = [[None] * L for _ in range(W)]
+    for r in range(W):
+        acts = [XS[r]]
+        for i in range(L):
+            acts.append(forward(i, p[i], acts[-1]))
+        delta = 2 * (acts[-1] - YS[r]) / acts[-1].size
+        for i in reversed(range(L)):
+            grads[r][i], delta = backward(i, p[i], acts[i], acts[i + 1], delta)
+    out = []
+    for i in range(L):
+        total = np.zeros(SIZES[i])
+        for r in range(W):
+            total += grads[r][i]
+        out.append(total / W)
+    return out
+
+
+def ddp(steps=5):
+    p = [x.copy() for x in layer_init]
+    m = [np.zeros_like(x) for x in p]
+    v = [np.zeros_like(x) for x in p]
+    for t in range(1, steps + 1):
+        for i, g in enumerate(ddp_grad(p)):
+            adam(p[i], m[i], v[i], g, t)
+    return np.concatenate(p)
+
+
+class Tracker:
+    def __init__(self, base):
+        self.live = self.peak = base
+
+    def alloc(self, n):
+        self.live += n
+        self.peak = max(self.peak, self.live)
+
+    def free(self, n):
+        self.live -= n
+
+
+def fsdp(units, F=W, reshard=True, prefetch="pre", steps=5):
+    R = W // F
+    groups = [list(range(k * F, (k + 1) * F)) for k in range(R)]
+    lay = [flat_layout([SIZES[i] for i in u], F) for u in units]
+    full = [np.concatenate([layer_init[i] for i in u] + [np.zeros(pad)])
+            for u, (_, pad, _) in zip(units, lay)]
+    shard = [[f[j * c:(j + 1) * c].copy() for j in range(F)]
+             for f, (_, _, c) in zip(full, lay)]
+    m = [[np.zeros(c) for _ in range(F)] for (_, _, c) in lay]
+    v = [[np.zeros(c) for _ in range(F)] for (_, _, c) in lay]
+    sharded_numel = sum(c for (_, _, c) in lay)
+    sent, calls, cross = 0.0, 0, 0.0
+    for t in range(1, steps + 1):
+        mem = Tracker(4 * sharded_numel)
+        live = {}
+
+        def gather(k):
+            nonlocal sent, calls
+            if k in live:
+                return
+            live[k] = np.concatenate(shard[k])
+            mem.alloc(len(live[k]))
+            sent += (F - 1) / F * len(live[k])
+            calls += 1
+
+        def release(k):
+            if k in live:
+                mem.free(len(live.pop(k)))
+
+        acts = [[XS[r]] for r in range(W)]
+        fwd_param_peak = 0
+        for k, u in enumerate(units):
+            gather(k)
+            fwd_param_peak = max(fwd_param_peak, mem.live - 3 * sharded_numel)
+            offsets = np.cumsum([0] + [SIZES[i] for i in u])
+            for r in range(W):
+                for j, i in enumerate(u):
+                    acts[r].append(forward(i, live[k][offsets[j]:offsets[j + 1]],
+                                           acts[r][-1]))
+            if reshard:
+                release(k)
+        deltas = [2 * (acts[r][-1] - YS[r]) / acts[r][-1].size for r in range(W)]
+        for k in reversed(range(len(units))):
+            u = units[k]
+            gather(k)
+            if prefetch == "pre" and k > 0:
+                gather(k - 1)
+            mem.alloc(len(live[k]))
+            offsets = np.cumsum([0] + [SIZES[i] for i in u])
+            local = []
+            for r in range(W):
+                g_parts = [None] * len(u)
+                for j in reversed(range(len(u))):
+                    i = u[j]
+                    g_parts[j], deltas[r] = backward(
+                        i, live[k][offsets[j]:offsets[j + 1]],
+                        acts[r][i], acts[r][i + 1], deltas[r])
+                local.append(np.concatenate(g_parts + [np.zeros(lay[k][1])]))
+            if prefetch == "post":
+                release(k)
+                if k > 0:
+                    gather(k - 1)
+            c = lay[k][2]
+            reduced = []
+            for j in range(F):
+                total = np.zeros(c)
+                for grp in groups:
+                    part = np.zeros(c)
+                    for r in grp:
+                        part += local[r][j * c:(j + 1) * c]
+                    total += part
+                reduced.append(total / W)
+            sent += (F - 1) / F * len(local[0]) + 2 * (R - 1) / R * c
+            cross += 2 * (R - 1) / R * c
+            calls += 1 + (R > 1)
+            mem.free(len(local[0]))
+            release(k)
+            for j in range(F):
+                adam(shard[k][j], m[k][j], v[k][j], reduced[j], t)
+    params = np.concatenate([np.concatenate(shard[k])[:lay[k][0]]
+                             for k in range(len(units))])
+    return params, mem.peak, sent / steps, calls // steps, fwd_param_peak, lay, cross / steps
+
+
+p_ddp = ddp()
+ddp_bytes = 4 * PSI * 8
+print(f"\n2) {W} ranks, 8 examples each, 5 Adam steps; float64 states, "
+      f"so 4 states x 8 bytes per parameter")
+print(f"   DDP: peak {ddp_bytes} bytes/rank (params, grads, 2 Adam states), "
+      f"all-reduce sends {2 * (W - 1) / W:.3f} x PSI per rank per step, "
+      f"{L} collectives")
+per_layer = [[i] for i in range(L)]
+configs = [
+    ("FULL_SHARD, per-layer, BACKWARD_PRE", per_layer, W, True, "pre"),
+    ("FULL_SHARD, per-layer, BACKWARD_POST", per_layer, W, True, "post"),
+    ("FULL_SHARD, per-layer, no prefetch", per_layer, W, True, None),
+    ("FULL_SHARD, one unit for the model", [list(range(L))], W, True, "pre"),
+    ("SHARD_GRAD_OP, per-layer, BACKWARD_PRE", per_layer, W, False, "pre"),
+    ("HYBRID_SHARD F=4, per-layer, BACKWARD_PRE", per_layer, 4, True, "pre"),
+]
+print("   strategy                                    max|p-p_ddp|  peak bytes  "
+      "vs DDP  sent/PSI  vs DDP  collectives")
+results = {}
+for name, units, F, reshard, pf in configs:
+    p, peak, sent, calls, fpp, lay, cross = fsdp(units, F, reshard, pf)
+    results[name] = (fpp, lay, F, cross)
+    print(f"   {name:42s} {np.abs(p - p_ddp).max():12.1e} {peak * 8:11d} "
+          f"{peak * 8 / ddp_bytes:7.3f} {sent / PSI:9.3f} "
+          f"{sent / (2 * (W - 1) / W * PSI):7.2f} {calls:8d}")
+
+cross = results["HYBRID_SHARD F=4, per-layer, BACKWARD_PRE"][3]
+print(f"   HYBRID_SHARD: {cross / PSI:.3f} x PSI of that crosses replication groups "
+      f"(all-reduce of gradient shards); the rest stays inside a sharding group")
+fpp, lay, F, _ = results["FULL_SHARD, per-layer, BACKWARD_PRE"]
+share = sum(c for (_, _, c) in lay)
+print(f"\n3) Forward parameter peak, per-layer FULL_SHARD: {fpp} elements; "
+      f"sum(psi_i/F) + max(psi_i) = {share} + {max(SIZES)} = {share + max(SIZES)}; "
+      f"unsharded model = {PSI}")
+print("   padding per unit:", [pad for (_, pad, _) in lay],
+      "(at most F - 1 =", F - 1, "each)")
+
+print("\n4) Global-norm gradient clipping when each rank holds a gradient shard")
+g = np.concatenate(ddp_grad(layer_init))
+max_norm = 0.5 * np.linalg.norm(g)
+clipped = g * max_norm / np.linalg.norm(g)
+pad = (-PSI) % W
+shards = np.split(np.concatenate([g, np.zeros(pad)]), W)
+total_sq = sum(float(s @ s) for s in shards)
+right = np.concatenate([s * max_norm / np.sqrt(total_sq) for s in shards])[:PSI]
+wrong = np.concatenate([s * min(1.0, max_norm / np.linalg.norm(s))
+                        for s in shards])[:PSI]
+print(f"   full-gradient norm {np.linalg.norm(g):.4f}, max_norm {max_norm:.4f}")
+print(f"   norm from summed shard squares: max|diff| vs DDP clip = "
+      f"{np.abs(right - clipped).max():.1e}")
+print(f"   each shard clipped by its own norm: max|diff| = "
+      f"{np.abs(wrong - clipped).max():.1e}, resulting norm "
+      f"{np.linalg.norm(wrong):.4f}")
+```
+
+<strong>补齐的例子。</strong>第1部分重现了论文的图3：每个进程持有一个元素，最后一个进程持有那个补齐值。每层一个单元、8个进程时，只有最后一个单元（195个数）需要补齐，补的5个值没有超过上限 $F-1=7$。
+
+<strong>与 DDP 权重相同。</strong>五步 Adam 之后，所有完全分片的变体得到的权重与 DDP 相比，最大差异为0.0e+00。归约散射按与 DDP 求和相同的顺序把各进程的梯度相加，所以各块逐位相同。混合分片相差6.0e-17。它先在组内相加、再跨组相加，而浮点加法会随顺序略有不同。
+
+<strong>内存。</strong>DDP 在每个进程上保存四份完整数据（权重、梯度和 Adam 的两个矩），在这个 float64 模拟中为827488字节。每层一个单元、BACKWARD_PRE 的完全分片，峰值为203296字节，是 DDP 的0.246。BACKWARD_POST 和不预取的峰值都是170016字节，是 DDP 的0.205。差别在于 BACKWARD_PRE 多持有一层权重；POST 与不预取在这里打平，是因为相邻各层一样大。这个模拟显示不出预取换来的速度。
+
+<strong>单元大小。</strong>把整个模型包成一个单元，每步的集合通信从24次减到3次，但峰值升到517280字节，是 DDP 的0.625。每层一个单元时，前向传播中参数个数的峰值是7393，恰好等于论文的公式：本进程的份额3233，加上最大单元的4160。未分片的模型有25859个。
+
+<strong>通信。</strong>DDP 的全归约每步让每个进程发送1.750倍模型大小的数据。完全分片发送2.626倍，是 DDP 的1.50倍；第三位小数略高，是补齐造成的。SHARD_GRAD_OP 发送1.750倍，与 DDP 相同，集合通信16次而不是24次，但峰值为342048字节，是 DDP 的0.413。分组大小为4的混合分片发送2.500倍模型大小，是 DDP 的1.43倍，但跨组的只有0.250倍模型大小。它的峰值为306720字节，是 DDP 的0.371，因为每个进程持有的是四分之一而不是八分之一的状态。
+
+<strong>梯度裁剪。</strong>完整梯度的范数是1.8223，裁剪阈值设为它的一半，0.9111。用各分片平方和之和来计算范数（每个进程只需贡献一个数参与求和），与 DDP 裁剪后的梯度相差9.7e-17。改为让每个分片按自己的范数裁剪，误差最大达6.2e-02，总范数仍为1.7367，远高于阈值。
+
+<h2 id="limitations">FSDP 需要小心的地方</h2>
+
+本节汇总论文和文档指出的局限，以及这个模拟的局限。
+
+<strong>需要看整个参数的优化器代码。</strong>优化器运行在不顾参数边界的扁平块上。任何需要某个参数完整取值、形状或全体参数上某个量的优化器步骤，不另做处理就会出错。[第7.2.1节][fsdp] [梯度裁剪](/zh/wiki/gradient-clipping/)是最常见的例子：文档要求梯度分片时调用 FSDP 自己的 `clip_grad_norm_`，而不是 PyTorch 的标准版本。[clip_grad_norm_][docs] 模拟显示了误差有多大。
+
+<strong>共享参数。</strong>在两处使用的权重，例如绑定的输入和输出嵌入，必须属于同时包含这两处用途的单元。否则一个单元需要它时，另一个单元可能已经把它释放了。[第7.2.2节][fsdp] [Limitations][docs]
+
+<strong>每个单元都要放得下。</strong>FSDP 在一块 GPU 上还原整个单元。单独一层就大到放不进一块 GPU 时，需要张量并行；FSDP 可以在二维设备网格上与它结合。FSDP 也可以包装[流水线并行](/zh/wiki/pipeline-parallelism/)的各个阶段，但默认的完全分片会为每个微批量重新收集权重，所以改用前向后不重新分片的策略。[第2.3节、第7.1节][fsdp]
+
+<strong>通信随规模增长。</strong>完全分片搬运的数据是 DDP 的1.5倍。在论文中，T5-11B 从8块 GPU 扩到512块时，每块 GPU 的吞吐量下降了7%，作者认为这说明通信开始压过计算。[第5.4节][fsdp] 另一方面，GPT-175B 从128块到512块 GPU，每块 GPU 的吞吐量保持线性扩展。[第5.4节][fsdp]
+
+<strong>精确相等是有条件的。</strong>模拟中逐位相同，依赖于逐个数值独立处理的优化器和固定的相加顺序。真实的通信库可能按别的顺序相加，正如混合分片那次运行在舍入层面显示的那样。
+
+<strong>模拟只是模型。</strong>它计入模型状态和收集来的缓冲区的内存，但不计激活。它没有时钟、没有 CUDA 流、没有限速器，而且像对待其他单元一样释放最外层单元。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及两次收集、一道峰值内存计算、一次错误的裁剪调用、完全分片与混合分片的选择，以及一条关于速度的说法。
+
+1. 在 FULL_SHARD 下，为什么 FSDP 每步训练都要把一个单元的权重收集两次？
+   <strong>答案：</strong>它在单元的前向传播之后释放借来的权重，使同一时刻只还原一个单元。于是反向传播在计算该单元的梯度之前，必须再收集一次。SHARD_GRAD_OP（或 FSDP2 中的 `reshard_after_forward=False`）把权重从前向一直留到反向，省掉第二次收集，代价是内存。
+2. 一个模型包装成四个单元，分别有1、4、4、1百万个参数，在8个进程上用 FULL_SHARD 以 FP32 训练。估计每次只还原一个单元时的峰值参数内存，以及把整个模型作为一个单元时的峰值。
+   <strong>答案：</strong>按层分单元：$10\text{M}/8+4\text{M}=1.25\text{M}+4\text{M}=5.25\text{M}$ 个数，每个4字节，即21 MB。单一单元：$10\text{M}/8+10\text{M}=11.25\text{M}$ 个数，即45 MB。作为交换，每步的集合通信从12次（每个单元三次）降到3次。
+3. 一位用户在 FULL_SHARD 模型的每个进程上用标准的 `torch.nn.utils.clip_grad_norm_` 裁剪梯度。会出什么问题？
+   <strong>答案：</strong>每个进程只看到自己那块梯度，它算出的“总范数”只是一块的范数。各进程用不同的系数缩放自己的块，结果不再是 DDP 会得到的裁剪后梯度。在模拟中，总范数停在1.7367，而没有降到0.9111。FSDP 自己的 `clip_grad_norm_` 会处理分片问题，把所有进程的梯度当作一个向量来计算范数。模拟的做法是把各进程的平方和加起来。
+4. 你有64块 GPU，分布在8台各8块的服务器上，服务器内部链路快，服务器之间网络慢。模型用 DDP 刚好放不下。选 FULL_SHARD 还是 HYBRID_SHARD？
+   <strong>答案：</strong>选 HYBRID_SHARD，在每台服务器内部分片。把状态分成八份，对一个在 DDP 下只是刚好放不下的模型已经够了。所有收集和散射都留在快速链路上，只有梯度块的全归约跨越服务器。FULL_SHARD 会省下用不着的内存，却让每次集合通信都跨越全部64块 GPU。
+5. 一份报告说："FSDP 比 DDP 慢1.5倍，因为它的通信量是1.5倍。"对吗？
+   <strong>答案：</strong>一般不对。1.5倍说的是数据量。借助预取和单独的流，很多通信藏在计算后面。论文发现小型 T5 模型上的性能与 DDP 相近，GPT-175B 从128块到512块 GPU 吞吐量线性扩展。不过 T5-11B 从8块到512块 GPU，每块下降了7%。速度取决于带宽、单元大小、重叠程度，以及 CPU 是否跟得上。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节交代 FSDP 的时间线，并给出相关阅读。
+
+FSDP 源自 ZeRO 一系列工作，论文把它与跨副本分片一并列为灵感来源。作者认为，早先的设计要么切分参数不均匀，要么改动了框架内部，框架一变就会失效。FSDP 则建立在 PyTorch 的张量、自动求导和内存分配器之上。[第1节、第6节][fsdp] 论文描述的是 PyTorch 2.0 时的 FSDP，当时还是测试版功能。它报告了最多512块 A100 GPU 上的实验。GPT-175B 在批量为1和2时，每块 GPU 达到173和186 TFLOPS，约为硬件峰值的55%和60%。[第1节、第5.4节、第8节][fsdp]
+
+到 PyTorch 2.8 时已有两套接口。原来的 `FullyShardedDataParallel` 包装器记载了上面讲到的策略、预取和限速器。[ShardingStrategy、BackwardPrefetch][docs] 较新的 `fully_shard` 对每个参数单独分片，并增加了对预取的手动控制。它的文档把它描述为在数据并行的各进程之间对参数、梯度和优化器状态分片。[fully_shard][fs2]
+
+下一步：同组文章 `zero-optimization` 推导内存花在哪里。[Adam](/zh/wiki/adam/)、[混合精度](/zh/wiki/mixed-precision/)和[激活检查点](/zh/wiki/activation-checkpointing/)是大规模训练中常见的搭档。[反向传播](/zh/wiki/backpropagation/)解释了为什么梯度按单元逆序依次出现。[GPU 计算](/zh/wiki/gpu-computing/)提供硬件背景。[数据并行](/zh/wiki/data-parallelism/)讲解 DDP、分桶与重叠，[分布式训练](/zh/wiki/distributed-training/)把 FSDP 放到其他并行维度之间来看。正在撰写的文章将介绍 `all-reduce` 和 `checkpoint-recovery`。
+
+[fsdp]: https://arxiv.org/pdf/2304.11277v2
+[docs]: https://docs.pytorch.org/docs/2.8/fsdp.html
+[fs2]: https://docs.pytorch.org/docs/2.8/distributed.fsdp.fully_shard.html
+[zero]: https://arxiv.org/pdf/1910.02054v3

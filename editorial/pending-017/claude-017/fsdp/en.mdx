@@ -1,0 +1,403 @@
+---
+{"topic": "fsdp", "locale": "en", "title": "FSDP: gather a layer just in time, then let it go", "description": "PyTorch's Fully Sharded Data Parallel keeps only a slice of every parameter, gradient and optimizer state on each GPU, gathers one unit's weights just before it runs and scatters the gradients right after. Learn the per-unit schedule, why the result equals ordinary data parallelism, how wrapping sets the trade-off between peak memory and number of collectives, why full sharding sends 1.5 times as much data, how prefetching, hybrid sharding and the rate limiter work, and where sharding breaks optimizer code such as gradient clipping.", "kind": "engineering", "level": "advanced", "sources": ["zhao-pytorch-fsdp-2023-scoped-017", "pytorch-fsdp-2-8-scoped-017", "pytorch-fully-shard-2-8-scoped-017", "rajbhandari-zero-2020-scoped-017"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">Borrow the weights, compute, give them back</h2>
+
+FSDP (Fully Sharded Data Parallel) is PyTorch's way to train a model that is too big to copy onto every GPU. Each GPU keeps only a slice of the weights, gradients and optimizer state. Just before a block of layers runs, the GPUs pool their slices to rebuild that block's weights. Right after it runs, they throw the borrowed parts away.
+
+This lets [data-parallel](/en/wiki/data-parallelism/) training reach models that ordinary copying cannot hold. PyTorch's ordinary data-parallel wrapper is called DistributedDataParallel (DDP). In the FSDP paper, DDP ran out of memory on T5 models beyond 2.28 billion parameters. FSDP trained an 11-billion-parameter T5 and a 175-billion-parameter GPT model. [§5.2, §5.4][fsdp]
+
+Picture a library with one copy of a long encyclopedia, its volumes spread over many reading rooms. When your group reaches volume 7, everyone brings their pages of volume 7 together, you read it, and then the pages go back. You never need the whole set on one table, only the volume you are reading.
+
+The idea comes from ZeRO's third stage, which the sibling article `zero-optimization` covers. FSDP is a redesign that fits PyTorch's own building blocks. This article covers how FSDP splits a model and in what order it communicates. It then covers what that costs in memory and traffic, the tuning knobs, and the sharp edges. [§1][fsdp] [intro][docs]
+
+<h2 id="theory">Units, shards and the per-unit schedule</h2>
+
+This section explains how FSDP cuts a model into shards, what happens in one training step, why the result matches ordinary data parallelism, and what that costs in memory and communication.
+
+### Two ways to use sharded weights
+
+Once each GPU (called a rank) holds only a slice of the weights, it cannot run the model as-is. The FSDP paper names two ways out. One is to compute directly on the slices and pass activations between ranks, as [tensor parallelism](/en/wiki/tensor-parallelism/) does. The other is to fetch the missing weights just before each computation and then run the same computation as ordinary training. [§1, §2.3][fsdp]
+
+FSDP takes the second way. Fetching weights does not depend on the computation just before it, so the fetch can overlap with that computation. The cost is that each block must fit in one GPU's memory once its weights have been gathered. [§2.3][fsdp]
+
+### Units and the FlatParameter
+
+FSDP divides the model into units, usually one per [transformer](/en/wiki/transformer/) block or similar layer group. Users choose the split by wrapping modules or by passing a wrapping policy. [§3, §4.1][fsdp] The documentation notes that this policy is needed for communication to overlap with computation. [auto_wrap_policy][docs]
+
+In the original FSDP API, all parameters of one unit are flattened and joined into one long vector called a FlatParameter. The vector is padded at the end and cut into equal chunks, one per rank. The padding makes the length divisible by the number of ranks and is never more than that number minus one. [§3.2.1][fsdp] The paper's example is a 4-by-3 linear layer, 12 weights plus 3 biases, spread over 16 GPUs. Each GPU holds one element and the last holds a padding value. [§3.2.1, Fig. 3][fsdp]
+
+Equal chunks matter because the GPU communication library is fastest with equal-sized inputs. Large inputs matter too: with about a billion values in total, communication time rose sharply once each gather carried fewer than 33 million. One FlatParameter per unit gives one large, evenly split message. [§3.2.1, Fig. 2][fsdp]
+
+The newer API, `fully_shard` (FSDP2), drops the FlatParameter. It cuts each parameter separately along its first dimension. The documentation says this keeps similar throughput while making it easier to reason about what each rank holds. [fully_shard][fs2]
+
+### One training step
+
+Take one unit. Before its forward pass, the ranks run an all-gather: each contributes its chunk and each receives the full weights. The unit computes, and the borrowed chunks are freed. Before the unit's backward pass, the weights are gathered again. After its gradients are computed, the borrowed weights are freed and a reduce-scatter runs: each rank contributes its full gradient and receives the sum for its own chunk. [§3, Fig. 1][fsdp]
+
+So after the backward pass every rank holds a slice of the weights and a slice of the summed gradients. The optimizer state stays sliced the whole time. Each rank then runs the optimizer on its own slice. [§3][fsdp] [ShardingStrategy][docs]
+
+This is why FSDP computes the same update as ordinary data parallelism. In ordinary data parallelism every rank sums all gradients with an all-reduce, then updates every weight. In FSDP each rank receives only its chunk of the same sum and updates only its chunk. For an optimizer such as [Adam](/en/wiki/adam/), which updates each weight on its own, the slices put back together are the same weights.
+
+### Peak memory: the shards plus the biggest unit
+
+FSDP keeps every rank's chunks all the time, but needs at most one unit fully rebuilt at a time. The paper states the peak memory for parameters in those terms. [§3, §3.2.1][fsdp]
+
+$$M_{\text{param}}^{\text{peak}}\approx\sum_{i=1}^{N}\frac{\psi_i}{F}+\max_{i}\psi_i$$
+
+In words: the peak number of parameter values on a rank is its share of every unit plus one whole copy of the largest unit. The share is each unit's size $\psi_i$ divided by $F$, the number of ranks sharing it, summed over units.
+
+This sets the main tuning trade-off. Small units lower the second term, but every unit needs its own gathers and scatters, so more units mean more collectives per step. The paper calls this FSDP's memory-throughput trade-off, controlled by how users wrap their modules. [§3.2.1][fsdp]
+
+### Communication: 1.5 times DDP
+
+Full sharding sends each unit's weights twice, once before forward and once before backward, plus one reduce-scatter of gradients. DDP sends one all-reduce, which costs as much as a reduce-scatter plus an all-gather. [§7.1–7.2][zero]
+
+$$V_{\text{FSDP}}=\underbrace{\Psi+\Psi}_{\text{all-gather, fwd and bwd}}+\underbrace{\Psi}_{\text{reduce-scatter}}=3\Psi\;=\;1.5\times V_{\text{DDP}}$$
+
+In words: with $\Psi$ parameters in all, full sharding makes three model-sized transfers per step, two gathers of weights and one scatter of gradients. DDP makes two, so the volume is 1.5 times larger.
+
+The FSDP paper gives the same 1.5 times figure, for ring-style collectives. [§3.2.1][fsdp] That is a volume, not a time. How much of it shows up as waiting depends on how well it overlaps with computation.
+
+### Sharding strategies
+
+The paper describes sharding with a sharding factor $F$, the number of ranks that share one copy of the weights. With $F=1$ nothing is sharded and FSDP behaves like DDP. With $F$ equal to the total number of ranks $W$, the model is fully sharded. In between is hybrid sharding. [§3.2][fsdp]
+
+PyTorch 2.8's FSDP offers these as named strategies. [ShardingStrategy][docs]
+
+- <strong>FULL_SHARD</strong> (the default) shards weights, gradients and optimizer state, and frees weights after both forward and backward.
+- <strong>SHARD_GRAD_OP</strong> keeps the gathered weights from the forward pass until the backward pass ends. This saves the second gather but holds more memory during computation.
+- <strong>NO_SHARD</strong> replicates everything and uses all-reduce, like DDP.
+- <strong>HYBRID_SHARD</strong> applies FULL_SHARD within a node and replicates across nodes.
+
+Hybrid sharding splits the gradient sum into two steps. First a reduce-scatter runs inside each sharding group, then an all-reduce runs across the groups that hold the same chunk. [§3.2.2][fsdp]
+
+$$\sum_{r=1}^{W}g_r=\sum_{i=1}^{W/F}\sum_{r\in S_i}g_r$$
+
+In words: adding all $W$ ranks' gradients $g_r$ at once gives the same total as first adding within each sharding group $S_i$ and then adding the $W/F$ group totals.
+
+The point is locality. GPUs inside one server usually talk much faster than GPUs in different servers. Hybrid sharding keeps the frequent gathers and scatters inside a server and sends only a small all-reduce between servers. The paper also recommends it for medium-sized models that just fail to fit without sharding but do not need full sharding. [§3.2.2][fsdp]
+
+In FSDP2, `reshard_after_forward` plays the role of FULL_SHARD versus SHARD_GRAD_OP. It defaults to freeing weights after forward for inner modules but not for the root module, which the backward pass needs at once. A two-dimensional device mesh gives hybrid sharding. [fully_shard][fs2]
+
+### Hiding communication: streams and prefetching
+
+FSDP issues its all-gathers on a separate CUDA stream, a separate queue of GPU work. Otherwise each gather would wait behind the computation it is meant to overlap with. FSDP also keeps the outermost unit's weights after the forward pass, since the backward pass needs them immediately. [§3.3.1][fsdp]
+
+In the backward pass the gather for the next unit and the reduce-scatter for the current one share one communication queue. Backward prefetching issues the next gather before the current scatter, so the next unit's weights arrive in time. FSDP guesses the backward order by reversing the forward order it recorded in the current step. [§3.3.2][fsdp] In the paper's GPT-175B runs, backward prefetching gave about 18% speedup. [§5.2][fsdp]
+
+The documentation spells out the memory cost. The default, BACKWARD_PRE, overlaps the most, but at its peak it holds the current unit's weights, the next unit's weights and the current gradients. BACKWARD_POST overlaps less and holds only the next weights and the current gradients. Turning prefetching off saves memory but may slow training a lot. [BackwardPrefetch][docs] Forward prefetching exists too, for workloads where the CPU cannot issue work fast enough; it assumes the model runs the same way every step. [§3.3.3][fsdp] [forward_prefetch][docs]
+
+### The rate limiter
+
+PyTorch reuses GPU memory through a caching allocator. When the CPU races ahead of the GPU, gathers on the separate stream can hold memory blocks that ordinary computation cannot reuse. That can force slow memory resets. [§3.4.1][fsdp]
+
+FSDP's rate limiter blocks the CPU so that at most two gathers are in flight. Two is the minimum that still allows overlap. [§3.4.2][fsdp] It is on by default in the original API. [limit_all_gathers][docs] Its benefit is mixed: up to 5 times faster for T5, no gain for RegNet and about 5% slower for DeepViT. [§5.3][fsdp] FSDP2 manages memory differently and does not need to block the CPU this way. [fully_shard][fs2]
+
+### Mixed precision and other details
+
+FSDP has its own [mixed precision](/en/wiki/mixed-precision/). It keeps the sharded weights in full precision and gathers them in low precision, so the extra memory for low-precision copies applies only to the unit being computed. The collectives can also run in low precision. Because gradients are sharded, fp16 training needs FSDP's own sharded gradient scaler. [§4.4][fsdp] [MixedPrecision][docs]
+
+[Gradient accumulation](/en/wiki/gradient-accumulation/) comes in two forms. One reduces gradients every micro-step and keeps sharded gradients. The other, `no_sync`, skips communication but keeps full unsharded gradients, which uses more memory. [§3.3.4][fsdp] [no_sync][docs]
+
+FSDP also changes how a training script is written. The documentation asks users to wrap the model first and create the optimizer afterwards, because FSDP replaces the parameter objects. [intro][docs]
+
+<h2 id="implementation">Simulating eight ranks</h2>
+
+This program simulates eight ranks in one process and trains a small synthetic [multilayer perceptron](/en/wiki/multilayer-perceptron/) with Adam for five steps. It compares DDP with several FSDP-style schedules and checks the resulting weights, peak memory and communication. It also shows what happens to gradient clipping when each rank holds only part of the gradient. All data are synthetic, and the program has no clock, so it measures memory and data volume, not time.
+
+```python
+import numpy as np
+
+# A deterministic, single-process simulation of FSDP-style training.
+# W ranks are simulated in one process; collectives are plain numpy sums.
+
+
+def flat_layout(numels, F):
+    total = sum(numels)
+    pad = (-total) % F
+    return total, pad, (total + pad) // F
+
+
+print("1) Flatten, concatenate, pad, chunk")
+total, pad, chunk = flat_layout([4 * 3, 3], 16)
+print(f"   4x3 weight + 3 bias on F = 16 ranks: {total} elements, "
+      f"padding {pad}, {chunk} element(s) per rank")
+
+W = 8
+DIMS = [10] + [64] * 7 + [3]
+L = len(DIMS) - 1
+rng = np.random.default_rng(0)
+layer_init = [np.concatenate([(rng.normal(size=(a, b)) / np.sqrt(a)).ravel(),
+                              np.zeros(b)]) for a, b in zip(DIMS[:-1], DIMS[1:])]
+SIZES = [len(p) for p in layer_init]
+PSI = sum(SIZES)
+X = rng.normal(size=(W * 8, DIMS[0]))
+Y = np.tanh(X @ rng.normal(size=(DIMS[0], DIMS[-1])))
+XS, YS = np.split(X, W), np.split(Y, W)
+print(f"   MLP with {L} linear layers, {PSI} parameters; per-layer numels "
+      f"{SIZES[0]}, {SIZES[1]} (x{L - 2}), {SIZES[-1]}")
+
+
+def layer(i, flat):
+    a, b = DIMS[i], DIMS[i + 1]
+    return flat[:a * b].reshape(a, b), flat[a * b:a * b + b]
+
+
+def forward(i, flat, h):
+    Wm, b = layer(i, flat)
+    z = h @ Wm + b
+    return np.tanh(z) if i < L - 1 else z
+
+
+def backward(i, flat, h_in, h_out, delta):
+    Wm, _ = layer(i, flat)
+    if i < L - 1:
+        delta = delta * (1 - h_out ** 2)
+    grad = np.concatenate([(h_in.T @ delta).ravel(), delta.sum(axis=0)])
+    return grad, delta @ Wm.T
+
+
+def adam(p, m, v, g, t, lr=1e-3, b1=0.9, b2=0.999, eps=1e-8):
+    m[:] = b1 * m + (1 - b1) * g
+    v[:] = b2 * v + (1 - b2) * g * g
+    p -= lr * (m / (1 - b1 ** t)) / (np.sqrt(v / (1 - b2 ** t)) + eps)
+
+
+def ddp_grad(p):
+    grads = [[None] * L for _ in range(W)]
+    for r in range(W):
+        acts = [XS[r]]
+        for i in range(L):
+            acts.append(forward(i, p[i], acts[-1]))
+        delta = 2 * (acts[-1] - YS[r]) / acts[-1].size
+        for i in reversed(range(L)):
+            grads[r][i], delta = backward(i, p[i], acts[i], acts[i + 1], delta)
+    out = []
+    for i in range(L):
+        total = np.zeros(SIZES[i])
+        for r in range(W):
+            total += grads[r][i]
+        out.append(total / W)
+    return out
+
+
+def ddp(steps=5):
+    p = [x.copy() for x in layer_init]
+    m = [np.zeros_like(x) for x in p]
+    v = [np.zeros_like(x) for x in p]
+    for t in range(1, steps + 1):
+        for i, g in enumerate(ddp_grad(p)):
+            adam(p[i], m[i], v[i], g, t)
+    return np.concatenate(p)
+
+
+class Tracker:
+    def __init__(self, base):
+        self.live = self.peak = base
+
+    def alloc(self, n):
+        self.live += n
+        self.peak = max(self.peak, self.live)
+
+    def free(self, n):
+        self.live -= n
+
+
+def fsdp(units, F=W, reshard=True, prefetch="pre", steps=5):
+    R = W // F
+    groups = [list(range(k * F, (k + 1) * F)) for k in range(R)]
+    lay = [flat_layout([SIZES[i] for i in u], F) for u in units]
+    full = [np.concatenate([layer_init[i] for i in u] + [np.zeros(pad)])
+            for u, (_, pad, _) in zip(units, lay)]
+    shard = [[f[j * c:(j + 1) * c].copy() for j in range(F)]
+             for f, (_, _, c) in zip(full, lay)]
+    m = [[np.zeros(c) for _ in range(F)] for (_, _, c) in lay]
+    v = [[np.zeros(c) for _ in range(F)] for (_, _, c) in lay]
+    sharded_numel = sum(c for (_, _, c) in lay)
+    sent, calls, cross = 0.0, 0, 0.0
+    for t in range(1, steps + 1):
+        mem = Tracker(4 * sharded_numel)
+        live = {}
+
+        def gather(k):
+            nonlocal sent, calls
+            if k in live:
+                return
+            live[k] = np.concatenate(shard[k])
+            mem.alloc(len(live[k]))
+            sent += (F - 1) / F * len(live[k])
+            calls += 1
+
+        def release(k):
+            if k in live:
+                mem.free(len(live.pop(k)))
+
+        acts = [[XS[r]] for r in range(W)]
+        fwd_param_peak = 0
+        for k, u in enumerate(units):
+            gather(k)
+            fwd_param_peak = max(fwd_param_peak, mem.live - 3 * sharded_numel)
+            offsets = np.cumsum([0] + [SIZES[i] for i in u])
+            for r in range(W):
+                for j, i in enumerate(u):
+                    acts[r].append(forward(i, live[k][offsets[j]:offsets[j + 1]],
+                                           acts[r][-1]))
+            if reshard:
+                release(k)
+        deltas = [2 * (acts[r][-1] - YS[r]) / acts[r][-1].size for r in range(W)]
+        for k in reversed(range(len(units))):
+            u = units[k]
+            gather(k)
+            if prefetch == "pre" and k > 0:
+                gather(k - 1)
+            mem.alloc(len(live[k]))
+            offsets = np.cumsum([0] + [SIZES[i] for i in u])
+            local = []
+            for r in range(W):
+                g_parts = [None] * len(u)
+                for j in reversed(range(len(u))):
+                    i = u[j]
+                    g_parts[j], deltas[r] = backward(
+                        i, live[k][offsets[j]:offsets[j + 1]],
+                        acts[r][i], acts[r][i + 1], deltas[r])
+                local.append(np.concatenate(g_parts + [np.zeros(lay[k][1])]))
+            if prefetch == "post":
+                release(k)
+                if k > 0:
+                    gather(k - 1)
+            c = lay[k][2]
+            reduced = []
+            for j in range(F):
+                total = np.zeros(c)
+                for grp in groups:
+                    part = np.zeros(c)
+                    for r in grp:
+                        part += local[r][j * c:(j + 1) * c]
+                    total += part
+                reduced.append(total / W)
+            sent += (F - 1) / F * len(local[0]) + 2 * (R - 1) / R * c
+            cross += 2 * (R - 1) / R * c
+            calls += 1 + (R > 1)
+            mem.free(len(local[0]))
+            release(k)
+            for j in range(F):
+                adam(shard[k][j], m[k][j], v[k][j], reduced[j], t)
+    params = np.concatenate([np.concatenate(shard[k])[:lay[k][0]]
+                             for k in range(len(units))])
+    return params, mem.peak, sent / steps, calls // steps, fwd_param_peak, lay, cross / steps
+
+
+p_ddp = ddp()
+ddp_bytes = 4 * PSI * 8
+print(f"\n2) {W} ranks, 8 examples each, 5 Adam steps; float64 states, "
+      f"so 4 states x 8 bytes per parameter")
+print(f"   DDP: peak {ddp_bytes} bytes/rank (params, grads, 2 Adam states), "
+      f"all-reduce sends {2 * (W - 1) / W:.3f} x PSI per rank per step, "
+      f"{L} collectives")
+per_layer = [[i] for i in range(L)]
+configs = [
+    ("FULL_SHARD, per-layer, BACKWARD_PRE", per_layer, W, True, "pre"),
+    ("FULL_SHARD, per-layer, BACKWARD_POST", per_layer, W, True, "post"),
+    ("FULL_SHARD, per-layer, no prefetch", per_layer, W, True, None),
+    ("FULL_SHARD, one unit for the model", [list(range(L))], W, True, "pre"),
+    ("SHARD_GRAD_OP, per-layer, BACKWARD_PRE", per_layer, W, False, "pre"),
+    ("HYBRID_SHARD F=4, per-layer, BACKWARD_PRE", per_layer, 4, True, "pre"),
+]
+print("   strategy                                    max|p-p_ddp|  peak bytes  "
+      "vs DDP  sent/PSI  vs DDP  collectives")
+results = {}
+for name, units, F, reshard, pf in configs:
+    p, peak, sent, calls, fpp, lay, cross = fsdp(units, F, reshard, pf)
+    results[name] = (fpp, lay, F, cross)
+    print(f"   {name:42s} {np.abs(p - p_ddp).max():12.1e} {peak * 8:11d} "
+          f"{peak * 8 / ddp_bytes:7.3f} {sent / PSI:9.3f} "
+          f"{sent / (2 * (W - 1) / W * PSI):7.2f} {calls:8d}")
+
+cross = results["HYBRID_SHARD F=4, per-layer, BACKWARD_PRE"][3]
+print(f"   HYBRID_SHARD: {cross / PSI:.3f} x PSI of that crosses replication groups "
+      f"(all-reduce of gradient shards); the rest stays inside a sharding group")
+fpp, lay, F, _ = results["FULL_SHARD, per-layer, BACKWARD_PRE"]
+share = sum(c for (_, _, c) in lay)
+print(f"\n3) Forward parameter peak, per-layer FULL_SHARD: {fpp} elements; "
+      f"sum(psi_i/F) + max(psi_i) = {share} + {max(SIZES)} = {share + max(SIZES)}; "
+      f"unsharded model = {PSI}")
+print("   padding per unit:", [pad for (_, pad, _) in lay],
+      "(at most F - 1 =", F - 1, "each)")
+
+print("\n4) Global-norm gradient clipping when each rank holds a gradient shard")
+g = np.concatenate(ddp_grad(layer_init))
+max_norm = 0.5 * np.linalg.norm(g)
+clipped = g * max_norm / np.linalg.norm(g)
+pad = (-PSI) % W
+shards = np.split(np.concatenate([g, np.zeros(pad)]), W)
+total_sq = sum(float(s @ s) for s in shards)
+right = np.concatenate([s * max_norm / np.sqrt(total_sq) for s in shards])[:PSI]
+wrong = np.concatenate([s * min(1.0, max_norm / np.linalg.norm(s))
+                        for s in shards])[:PSI]
+print(f"   full-gradient norm {np.linalg.norm(g):.4f}, max_norm {max_norm:.4f}")
+print(f"   norm from summed shard squares: max|diff| vs DDP clip = "
+      f"{np.abs(right - clipped).max():.1e}")
+print(f"   each shard clipped by its own norm: max|diff| = "
+      f"{np.abs(wrong - clipped).max():.1e}, resulting norm "
+      f"{np.linalg.norm(wrong):.4f}")
+```
+
+<strong>The padding example.</strong> Part 1 reproduces the paper's Figure 3: one element per rank, with the last rank holding the single padding value. With one unit per layer on 8 ranks, only the last unit (195 values) needs padding, and its 5 padding values stay within the limit of $F-1=7$.
+
+<strong>Same weights as DDP.</strong> After five Adam steps, every full-sharding variant ends with weights that differ from DDP's by a maximum of 0.0e+00. The reduce-scatter adds the ranks' gradients in the same order as DDP's sum, so the chunks are bit-for-bit the same. Hybrid sharding differs by 6.0e-17. It adds within groups first and then across groups, and floating-point addition depends slightly on order.
+
+<strong>Memory.</strong> DDP keeps four full copies per rank (weights, gradients and Adam's two moments), 827488 bytes in this float64 simulation. Full sharding with one unit per layer and BACKWARD_PRE peaks at 203296 bytes, 0.246 of DDP. BACKWARD_POST and no prefetching both peak at 170016 bytes, 0.205 of DDP. The difference is one extra layer of weights held by BACKWARD_PRE; POST and no prefetching tie here because neighbouring layers are the same size. The simulation cannot show the speed that prefetching buys.
+
+<strong>Unit size.</strong> Wrapping the whole model as one unit cuts the collectives per step from 24 to 3 but raises the peak to 517280 bytes, 0.625 of DDP. The forward-pass peak of parameter values with one unit per layer is 7393, exactly the paper's formula: 3233 for the rank's shares plus 4160 for the largest unit. The unsharded model has 25859.
+
+<strong>Communication.</strong> DDP's all-reduce sends 1.750 times the model size per rank per step. Full sharding sends 2.626 times, 1.50 times DDP; the third decimal is a little high because of the padding. SHARD_GRAD_OP sends 1.750, the same as DDP, with 16 collectives instead of 24, but peaks at 342048 bytes, 0.413 of DDP. Hybrid sharding with groups of 4 sends 2.500 times the model size, 1.43 times DDP, but only 0.250 times the model size crosses between groups. It peaks at 306720 bytes, 0.371 of DDP, because each rank holds a quarter rather than an eighth of the states.
+
+<strong>Gradient clipping.</strong> The full gradient has norm 1.8223, and the clipping threshold is set to half of that, 0.9111. Computing the norm from the sum of every shard's squared values, which needs only one number per rank to be summed, matches DDP's clipped gradient to 9.7e-17. Clipping each shard by its own norm instead is off by up to 6.2e-02 and leaves a total norm of 1.7367, far above the threshold.
+
+<h2 id="limitations">Where FSDP needs care</h2>
+
+This section collects the limits that the paper and the documentation state, and the limits of the simulation.
+
+<strong>Optimizer code that looks across a whole parameter.</strong> The optimizer runs on flat chunks that ignore parameter boundaries. Any optimizer step that needs a parameter's full value, its shape or a quantity over all parameters is wrong unless extra work is done. [§7.2.1][fsdp] [Gradient clipping](/en/wiki/gradient-clipping/) is the common case: the documentation tells users to call FSDP's own `clip_grad_norm_` rather than the standard PyTorch one when gradients are sharded. [clip_grad_norm_][docs] The simulation shows the size of the error.
+
+<strong>Shared parameters.</strong> A weight used in two places, such as tied input and output embeddings, must belong to a unit that contains both uses. Otherwise one unit may already have freed it when the other needs it. [§7.2.2][fsdp] [Limitations][docs]
+
+<strong>Each unit must fit.</strong> FSDP rebuilds a whole unit on one GPU. A single layer too large for one GPU needs tensor parallelism, which FSDP can be combined with on a two-dimensional device mesh. FSDP can also wrap [pipeline-parallel](/en/wiki/pipeline-parallelism/) stages, but default full sharding would re-gather weights for every micro-batch, so a strategy that keeps them unsharded after forward is used instead. [§2.3, §7.1][fsdp]
+
+<strong>Communication grows with scale.</strong> Full sharding moves 1.5 times DDP's volume. In the paper, T5-11B lost 7% of per-GPU throughput going from 8 to 512 GPUs, which the authors read as communication starting to outweigh computation. [§5.4][fsdp] GPT-175B, on the other hand, scaled linearly from 128 to 512 GPUs in throughput per GPU. [§5.4][fsdp]
+
+<strong>Exact equality has conditions.</strong> The simulation's bit-for-bit match depends on an optimizer that treats each value separately and on a fixed order of addition. Real communication libraries may add in other orders, as the hybrid run shows at the rounding level.
+
+<strong>The simulation is a model.</strong> It counts memory for model states and gathered buffers but not activations. It has no clock, no streams and no rate limiter, and it frees the outermost unit like the others.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover the double gather, a peak-memory calculation, a broken clipping call, a choice between full and hybrid sharding, and a claim about speed.
+
+1. Under FULL_SHARD, why does FSDP gather a unit's weights twice in every training step?
+   <strong>Answer:</strong> It frees the borrowed weights after the unit's forward pass so that only one unit is rebuilt at a time. The backward pass therefore has to gather them again before it can compute that unit's gradients. SHARD_GRAD_OP, or `reshard_after_forward=False` in FSDP2, keeps them from forward to backward and saves the second gather at the cost of memory.
+2. A model is wrapped as four units of 1, 4, 4 and 1 million parameters and trained with FULL_SHARD on 8 ranks in fp32. Estimate the peak parameter memory with one unit rebuilt at a time, and with the whole model as a single unit.
+   <strong>Answer:</strong> Per-layer units: $10\text{M}/8+4\text{M}=1.25\text{M}+4\text{M}=5.25\text{M}$ values, which is 21 MB at 4 bytes each. A single unit: $10\text{M}/8+10\text{M}=11.25\text{M}$ values, which is 45 MB. In exchange, the collectives per step drop from 12 (three per unit) to 3.
+3. A user clips gradients with the standard `torch.nn.utils.clip_grad_norm_` on every rank of a FULL_SHARD model. What goes wrong?
+   <strong>Answer:</strong> Each rank sees only its chunk of the gradient, so the "total norm" it computes is the norm of a chunk. Ranks scale their chunks by different factors, and the result is no longer the clipped gradient that DDP would produce. In the simulation the total norm stayed at 1.7367 instead of falling to 0.9111. FSDP's own `clip_grad_norm_` handles the sharding and computes the norm over all ranks' gradients as one vector. The simulation does this by summing each rank's squared values.
+4. You have 64 GPUs in 8 servers of 8, with fast links inside each server and a slower network between them. The model just fails to fit with DDP. FULL_SHARD or HYBRID_SHARD?
+   <strong>Answer:</strong> HYBRID_SHARD with sharding inside each server. Splitting the states eight ways is enough for a model that only just fails under DDP. All the gathers and scatters stay on the fast links, and only an all-reduce of gradient chunks crosses servers. FULL_SHARD would save more memory than needed and send every collective across all 64 GPUs.
+5. A report says: "FSDP is 1.5 times slower than DDP because it communicates 1.5 times as much." Is that right?
+   <strong>Answer:</strong> Not in general. The 1.5 times is data volume. With prefetching and separate streams, much of the communication hides behind computation. The paper found DDP-like performance on small T5 models and linear throughput scaling for GPT-175B from 128 to 512 GPUs. T5-11B, though, lost 7% per GPU from 8 to 512 GPUs. Speed depends on bandwidth, unit sizes, overlap and whether the CPU keeps up.
+
+<h2 id="research">History and further reading</h2>
+
+This section places FSDP in time and points to related reading.
+
+FSDP grew out of the ZeRO line of work, which the paper credits together with cross-replica sharding. The authors argue that earlier designs either split parameters unevenly or changed framework internals in ways that broke when the framework changed. FSDP was instead built into PyTorch's tensors, autograd and memory allocator. [§1, §6][fsdp] The paper describes FSDP as of PyTorch 2.0, where it was a beta feature. It reports experiments on up to 512 A100 GPUs. On GPT-175B it reached 173 and 186 teraflops per GPU at batch sizes 1 and 2, about 55% and 60% of the hardware peak. [§1, §5.4, §8][fsdp]
+
+By PyTorch 2.8 there were two interfaces. The original `FullyShardedDataParallel` wrapper documents the strategies, prefetching and rate limiter described above. [ShardingStrategy, BackwardPrefetch][docs] The newer `fully_shard` shards each parameter separately and adds manual control over prefetching. Its documentation describes it as sharding parameters, gradients and optimizer states across data-parallel workers. [fully_shard][fs2]
+
+Next steps: the sibling article `zero-optimization` derives where the memory goes. [Adam](/en/wiki/adam/), [mixed precision](/en/wiki/mixed-precision/) and [activation checkpointing](/en/wiki/activation-checkpointing/) are the usual companions in large training runs. [Backpropagation](/en/wiki/backpropagation/) explains why gradients appear unit by unit in reverse order. [GPU computing](/en/wiki/gpu-computing/) gives hardware background. [Data parallelism](/en/wiki/data-parallelism/) explains DDP, bucketing and overlap, and [distributed training](/en/wiki/distributed-training/) places FSDP among the other parallel axes. Articles in progress will cover `all-reduce` and `checkpoint-recovery`.
+
+[fsdp]: https://arxiv.org/pdf/2304.11277v2
+[docs]: https://docs.pytorch.org/docs/2.8/fsdp.html
+[fs2]: https://docs.pytorch.org/docs/2.8/distributed.fsdp.fully_shard.html
+[zero]: https://arxiv.org/pdf/1910.02054v3

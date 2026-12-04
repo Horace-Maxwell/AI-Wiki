@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "fsdp": ["data-parallelism", "zero-optimization", "backpropagation", "mixed-precision"],
+  "zero-optimization": ["adam", "mixed-precision", "data-parallelism", "activation-checkpointing"],
   "pipeline-parallelism": ["backpropagation", "minibatches", "gradient-accumulation", "activation-checkpointing"],
   "tensor-parallelism": ["matrix-multiplication", "multilayer-perceptron", "multihead-attention", "transformer"],
   "data-parallelism": ["sgd", "minibatches", "warmup", "backpropagation"],
@@ -898,6 +900,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["fsdp", "tensor-parallelism"],
+  ["fsdp", "pipeline-parallelism"],
+  ["fsdp", "gradient-clipping"],
+  ["fsdp", "checkpoint-recovery"],
+  ["fsdp", "all-reduce"],
+  ["fsdp", "activation-checkpointing"],
+  ["zero-optimization", "distributed-training"],
+  ["zero-optimization", "tensor-parallelism"],
+  ["zero-optimization", "pipeline-parallelism"],
+  ["zero-optimization", "gpu-memory"],
+  ["zero-optimization", "all-reduce"],
   ["pipeline-parallelism", "parallel-computing"],
   ["pipeline-parallelism", "gpu-computing"],
   ["pipeline-parallelism", "batch-normalization"],

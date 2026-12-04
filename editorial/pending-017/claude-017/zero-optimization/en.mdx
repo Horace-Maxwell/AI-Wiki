@@ -1,0 +1,306 @@
+---
+{"topic": "zero-optimization", "locale": "en", "title": "ZeRO: stop storing the same training state on every GPU", "description": "ZeRO splits the optimizer state, the gradients and finally the parameters of a data-parallel job across its GPUs instead of copying them everywhere. Learn where the 16 bytes per parameter of mixed-precision Adam go, the memory formula of each of the three stages, why stages 1 and 2 cost no extra communication while stage 3 costs 1.5 times as much, what the original paper actually built and measured, and how ZeRO-Offload and ZeRO-Infinity push the states into CPU and NVMe memory.", "kind": "engineering", "level": "advanced", "sources": ["rajbhandari-zero-2020-scoped-017", "ren-zero-offload-2021-scoped-017", "rajbhandari-zero-infinity-2021-scoped-017"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">One copy of everything is enough</h2>
+
+ZeRO (Zero Redundancy Optimizer) is a way to train a model on many GPUs without every GPU keeping its own full copy of the training state. In ordinary [data parallelism](/en/wiki/data-parallelism/) each GPU stores all the weights, all the gradients and all the optimizer's bookkeeping. ZeRO splits these among the GPUs instead, so with 64 GPUs each one keeps about a 64th.
+
+The waste it removes is large. Training with the [Adam](/en/wiki/adam/) optimizer in [mixed precision](/en/wiki/mixed-precision/), where most arithmetic uses 16-bit numbers and the optimizer keeps 32-bit ones, costs about 16 bytes per parameter. That is before counting activations, the intermediate results saved for the backward pass. A 7.5-billion-parameter model therefore needs 120 GB on every GPU under plain data parallelism. With all three kinds of state split across 64 GPUs, ZeRO brings that under 2 GB per GPU. [§5][zero]
+
+Think of a study group of 64 people who must keep a huge set of notes up to date. Plain data parallelism gives everyone the entire binder. ZeRO gives each person one chapter. When someone needs a chapter they do not own, the owner reads it out just in time, and nobody keeps a copy afterwards.
+
+The price is talk. Splitting the optimizer state and the gradients costs no more communication than plain data parallelism. Splitting the weights too costs 1.5 times as much. This article explains where those numbers come from, what the original paper built, and the offloading variants that followed. [§7][zero]
+
+<h2 id="theory">Where the memory goes and how ZeRO splits it</h2>
+
+This section first counts the memory of training, then walks through the three stages, their communication cost, the extra tricks for the remaining memory, and what the papers report.
+
+### Model states: 16 bytes per parameter
+
+Rajbhandari and colleagues divide training memory into two parts. Model states are the optimizer state, the gradients and the parameters. Residual states are everything else: activations kept for the backward pass, temporary buffers, and memory lost to fragmentation. [§1, §3][zero]
+
+In mixed-precision training the forward and backward passes use 16-bit (fp16) weights. To compute and apply the updates accurately, the optimizer keeps 32-bit (fp32) copies. For Adam with $\Psi$ parameters the paper counts fp16 parameters at $2\Psi$ bytes and fp16 gradients at $2\Psi$. On top come three fp32 arrays of $4\Psi$ bytes each: a master copy of the parameters, the momentum and the variance. [§3.1][zero]
+
+$$M_{\text{DP}}=(2+2+K)\,\Psi=16\,\Psi\quad(K=12)$$
+
+In words: each parameter costs 2 bytes of fp16 weight, 2 bytes of fp16 gradient and $K$ bytes of optimizer state. For mixed-precision Adam $K=12$, so the total is 16 bytes.
+
+The paper's example is GPT-2 with 1.5 billion parameters. Its fp16 weights fit in 3 GB, yet its model states need at least 24 GB, so it could not be trained on one 32 GB GPU with standard frameworks. [§3, §3.1][zero] Plain data parallelism keeps all 16 bytes on every GPU. The authors report it running out of memory above about 1.4 billion parameters on 32 GB GPUs. [§1][zero]
+
+The 16 bytes are the ZeRO paper's accounting. The later ZeRO-Infinity paper counts 20 bytes per parameter, because it also keeps fp32 gradients. [§3][infinity] Other optimizers and precisions give other values of $K$.
+
+### Stage 1: split the optimizer state
+
+The key observation is that data parallelism stores identical model states on every GPU, and that not every state is needed all the time. [§4.1][zero] Let $N_d$ be the number of data-parallel GPUs. Stage 1, which the paper calls $P_{os}$, cuts the optimizer state into $N_d$ equal pieces. GPU $i$ stores and updates only piece $i$, so it updates only its own $1/N_d$ of the parameters. An all-gather at the end of each step then hands every GPU the full updated weights. An all-gather is a collective operation in which every GPU contributes one piece and every GPU receives all pieces. [§5.1][zero]
+
+### Stage 2: split the gradients too
+
+After stage 1, each GPU only needs the averaged gradients for its own piece. So stage 2 ($P_{os+g}$) sums each gradient only on the GPU that owns it and frees it everywhere else. This is a reduce-scatter: every GPU contributes its full gradient, and each receives the sum of one piece. ZeRO does this in buckets as the backward pass produces gradients. [§5.2][zero]
+
+### Stage 3: split the parameters
+
+Stage 3 ($P_{os+g+p}$) also keeps only $1/N_d$ of the weights on each GPU. When a layer is about to run, the missing pieces arrive from their owners; the paper describes this as a broadcast. After the layer has run, the borrowed weights are discarded. [§5.3][zero] This uses the second observation: a layer's weights are needed only during that layer's forward and backward pass. [§4.1][zero]
+
+$$M_{\text{os}}=4\Psi+\frac{K\Psi}{N_d},\qquad M_{\text{os+g}}=2\Psi+\frac{(2+K)\Psi}{N_d},\qquad M_{\text{os+g+p}}=\frac{(4+K)\Psi}{N_d}$$
+
+In words: stage 1 divides only the $K\Psi$ bytes of optimizer state by the number of GPUs $N_d$. Stage 2 also divides the $2\Psi$ of gradients, and stage 3 divides all 16 bytes per parameter.
+
+For large $N_d$ these approach savings of 4 times, 8 times and $N_d$ times. [§1, §5.4][zero] The paper's running example is $\Psi=7.5$ billion on 64 GPUs. It needs 120 GB per GPU with plain data parallelism, 31.4 GB with stage 1, 16.6 GB with stage 2 and 1.9 GB with stage 3. [§5.1–5.3][zero]
+
+The paper's Table 1 extends this to larger models. A trillion parameters on 1024 GPUs would need about 4011, 2013 and 15.6 GB per GPU under the three stages. Without ZeRO the memory stays at the single-GPU figure however many GPUs you add. [Table 1, §5.4][zero] Now take 64 GPUs with 32 GB each. Without ZeRO, the largest model whose states fit has about 2 billion parameters. With stages 1, 2 and 3 it has about 7.6, 14.4 and 128 billion. [Table 2, §5.4][zero]
+
+### Communication: free for stages 1 and 2, 1.5 times for stage 3
+
+Plain data parallelism averages gradients with an all-reduce, in which every GPU ends with the sum of everyone's data. Good implementations build it from a reduce-scatter followed by an all-gather. Each half moves about $\Psi$ elements per GPU, so the step moves $2\Psi$. [§7.1][zero] How these collectives work is covered later in the article `all-reduce`.
+
+$$V_{\text{DP}}=\underbrace{\Psi}_{\text{reduce-scatter}}+\underbrace{\Psi}_{\text{all-gather}}=2\Psi,\qquad V_{\text{os+g+p}}=\underbrace{\Psi+\Psi}_{\text{all-gather, fwd and bwd}}+\underbrace{\Psi}_{\text{reduce-scatter}}=3\Psi$$
+
+In words: plain data parallelism sends one reduce-scatter and one all-gather of the model's size per step. Stage 3 sends two all-gathers of the weights, one per pass, plus the gradient reduce-scatter: three model-sized transfers.
+
+Stage 2 keeps the gradient reduce-scatter and replaces the gradient all-gather with an all-gather of the updated weights. That is $\Psi+\Psi=2\Psi$, the same as plain data parallelism. [§7.2.1][zero] Stage 3 must gather the weights during the forward pass and again, in reverse order, during the backward pass, so it moves $3\Psi$, which is 1.5 times as much. [§7.2.2][zero] These are volumes in a bandwidth-bound model. They say nothing about latency or how well communication overlaps with computation.
+
+### ZeRO-R: the residual memory
+
+ZeRO-R targets the residual states. Partitioned activation checkpointing removes the copies of saved activations that model parallelism keeps on every GPU of a group, and can move them to CPU memory. Constant-size buffers stop fused communication buffers from growing with the model. On-the-fly defragmentation moves long-lived tensors into pre-allocated contiguous memory. [§6.1–6.3][zero] The paper's example is a 100-billion-parameter model with 16-way model parallelism: activation checkpoints drop from about 33 GB to about 2 GB per GPU. [§6.1][zero]
+
+ZeRO-DP itself does nothing for activations. For GPT-2 1.5B with sequence length 1K and batch 32, the paper estimates about 60 GB of activations, or about 8 GB with [activation checkpointing](/en/wiki/activation-checkpointing/). [§3.2][zero]
+
+### What the paper built and measured
+
+The system evaluated in the paper, called ZeRO-100B, implemented stage 2 plus ZeRO-R. Stage 3 was described and analysed but left for a later release. [§1, §10][zero] On 400 V100 GPUs, combined with Megatron model parallelism, it trained models of up to 170 billion parameters. For models of 8 to 100 billion parameters, aggregate throughput averaged about 15 petaflops. The authors report up to 10 times the speed of their Megatron-only baseline. [§10.2][zero] Without any model parallelism it trained models of up to 13 billion parameters on 128 GPUs, against 1.4 billion for plain data parallelism. [§10.4][zero]
+
+The paper also reports super-linear speedup from 64 to 400 GPUs for a 60-billion-parameter model. The explanation is memory: more GPUs means smaller shards, which leaves room for a larger batch per GPU. [§10.3][zero] ZeRO leaves the optimization algorithm itself unchanged. [§2.2.3][zero]
+
+### ZeRO-Offload and ZeRO-Infinity
+
+ZeRO-Offload builds on stage 2 and moves state off the GPU entirely. The fp16 gradients, all fp32 optimizer state and the Adam update itself go to the CPU. The fp16 weights and the forward and backward passes stay on the GPU. [§3.5, §4.2][offload] The authors derive this split from a graph of data flow. It cuts GPU memory for model states by up to 8 times while sending the minimum of $4\Psi$ bytes per step between CPU and GPU. [§3.3–3.4][offload] They report training over 13 billion parameters on a single V100. [Abstract][offload]
+
+For small batches, ZeRO-Offload offers a one-step delayed parameter update so that the CPU's work can overlap with the GPU's. This changes the algorithm slightly, since each update uses gradients one step old. The authors report no loss of accuracy in their experiments. [§5.2][offload]
+
+ZeRO-Infinity builds on stage 3. An offload engine can place all the sharded model states in CPU memory or on NVMe solid-state drives. It also offloads activations to the CPU and splits very large layers into tiles that are fetched one at a time. [§2, §5.1][infinity] Its bandwidth analysis explains why the optimizer step is the hard part. That step cannot overlap with computation, so its state needs far more bandwidth than parameters or gradients do. [§4.2, §5.2][infinity]
+
+<h2 id="implementation">A memory calculator and four simulated GPUs</h2>
+
+This program first reproduces the paper's memory tables from the formulas above. It then simulates four GPUs in one process and trains a tiny network with mixed-precision Adam under plain data parallelism and each ZeRO stage. The data are synthetic and the network is far too small to need ZeRO; the point is the bookkeeping.
+
+```python
+import numpy as np
+
+# Part 1: the ZeRO-DP memory formulas (bytes of model states per device).
+# Mixed-precision Adam: fp16 params (2 bytes), fp16 grads (2 bytes) and
+# K = 12 bytes of fp32 optimizer state (master params, momentum, variance).
+K = 12
+
+
+def per_device_bytes(psi, nd, stage):
+    if stage == 0:
+        return (2 + 2 + K) * psi
+    if stage == 1:
+        return 2 * psi + 2 * psi + K * psi / nd
+    if stage == 2:
+        return 2 * psi + (2 + K) * psi / nd
+    return (2 + 2 + K) * psi / nd
+
+
+print("1) Model-state memory per device (GB = 1e9 bytes)")
+print("   7.5B parameters:")
+print("     Nd   baseline    P_os  P_os+g  P_os+g+p")
+for nd in [1, 4, 16, 64, 256, 1024]:
+    row = [per_device_bytes(7.5e9, nd, s) / 1e9 for s in range(4)]
+    print(f"   {nd:4d} {row[0]:10.2f} {row[1]:7.2f} {row[2]:7.2f} {row[3]:9.3f}")
+for psi, nd in [(128e9, 64), (1e12, 1024)]:
+    row = [per_device_bytes(psi, nd, s) / 1e9 for s in range(1, 4)]
+    print(f"   {psi / 1e9:6.0f}B on {nd:4d} devices: P_os {row[0]:.1f}, "
+          f"P_os+g {row[1]:.1f}, P_os+g+p {row[2]:.1f}")
+print(f"   1.5B GPT-2, no partitioning: {per_device_bytes(1.5e9, 1, 0) / 1e9:.0f} GB "
+      f"of model states vs {2 * 1.5e9 / 1e9:.0f} GB of fp16 weights")
+print("   Largest model whose states fit in 32 GB with Nd = 64:")
+for s, name in enumerate(["baseline", "P_os", "P_os+g", "P_os+g+p"]):
+    psi_max = 32e9 / per_device_bytes(1.0, 64, s)
+    print(f"     {name:9s} {psi_max / 1e9:6.1f}B parameters")
+
+# Part 2: simulate Nd = 4 devices in one process and train a tiny MLP with
+# mixed-precision Adam under the baseline and the three ZeRO stages.
+N = 4
+D_IN, H = 8, 16
+PSI = D_IN * H + H + H
+rng = np.random.default_rng(0)
+X = rng.normal(size=(N * 32, D_IN))
+y = np.sin(X[:, :2].sum(axis=1)) + 0.1 * rng.normal(size=N * 32)
+X_parts = np.split(X, N)
+y_parts = np.split(y, N)
+p_init = (0.3 * rng.normal(size=PSI)).astype(np.float32)
+SL = [slice(r * PSI // N, (r + 1) * PSI // N) for r in range(N)]
+
+
+def loss_and_grad(p16, Xr, yr):
+    p = p16.astype(np.float32).astype(np.float64)
+    W1 = p[:D_IN * H].reshape(D_IN, H)
+    b1 = p[D_IN * H:D_IN * H + H]
+    w2 = p[D_IN * H + H:]
+    h = np.tanh(Xr @ W1 + b1)
+    err = h @ w2 - yr
+    d_out = 2 * err / len(yr)
+    dh = np.outer(d_out, w2) * (1 - h ** 2)
+    g = np.concatenate([(Xr.T @ dh).ravel(), dh.sum(axis=0), h.T @ d_out])
+    return np.mean(err ** 2), g.astype(np.float16)
+
+
+def adam(p32, m, v, g16, t, lr=0.01, b1=0.9, b2=0.999, eps=1e-8):
+    g = g16.astype(np.float32)
+    m[:] = b1 * m + (1 - b1) * g
+    v[:] = b2 * v + (1 - b2) * g * g
+    p32 -= lr * (m / (1 - b1 ** t)) / (np.sqrt(v / (1 - b2 ** t)) + eps)
+
+
+class Net:
+    def __init__(self):
+        self.sent = 0.0
+
+    def reduce_sum(self, bufs):
+        total = np.zeros(PSI, np.float32)
+        for b in bufs:
+            total += b.astype(np.float32)
+        return total / N
+
+    def all_reduce_mean(self, bufs):
+        self.sent += 2 * (N - 1) / N * PSI
+        return self.reduce_sum(bufs)
+
+    def reduce_scatter_mean(self, bufs):
+        self.sent += (N - 1) / N * PSI
+        mean = self.reduce_sum(bufs)
+        return [mean[SL[r]] for r in range(N)]
+
+    def all_gather(self, shards):
+        self.sent += (N - 1) / N * PSI
+        return np.concatenate(shards)
+
+
+def train(stage, steps=30):
+    net = Net()
+    devs = []
+    for r in range(N):
+        full = stage == 0
+        sl = slice(None) if full else SL[r]
+        dev = {"p32": p_init[sl].copy(),
+               "m": np.zeros(PSI if full else PSI // N, np.float32),
+               "v": np.zeros(PSI if full else PSI // N, np.float32)}
+        dev["p16"] = p_init.astype(np.float16) if stage < 3 else dev["p32"].astype(np.float16)
+        dev["g16"] = np.zeros(PSI if stage < 2 else PSI // N, np.float16)
+        devs.append(dev)
+    persistent = sum(a.nbytes for a in devs[0].values())
+    losses = []
+    for t in range(1, steps + 1):
+        if stage == 3:
+            p_fwd = net.all_gather([d["p16"] for d in devs])
+            p_bwd = net.all_gather([d["p16"] for d in devs])
+            assert np.array_equal(p_fwd, p_bwd)
+        out = []
+        for r, d in enumerate(devs):
+            p16 = p_bwd if stage == 3 else d["p16"]
+            out.append(loss_and_grad(p16, X_parts[r], y_parts[r]))
+        losses.append(np.mean([o[0] for o in out]))
+        local = [o[1] for o in out]
+        if stage == 0:
+            g = net.all_reduce_mean(local).astype(np.float16)
+            for d in devs:
+                d["g16"][:] = g
+                adam(d["p32"], d["m"], d["v"], d["g16"], t)
+                d["p16"] = d["p32"].astype(np.float16)
+            continue
+        shards = net.reduce_scatter_mean(local)
+        for r, d in enumerate(devs):
+            if stage == 1:
+                d["g16"][SL[r]] = shards[r]
+                adam(d["p32"], d["m"], d["v"], d["g16"][SL[r]], t)
+            else:
+                d["g16"][:] = shards[r]
+                adam(d["p32"], d["m"], d["v"], d["g16"], t)
+        if stage < 3:
+            full16 = net.all_gather([d["p32"].astype(np.float16) for d in devs])
+            for d in devs:
+                d["p16"] = full16
+        else:
+            for d in devs:
+                d["p16"] = d["p32"].astype(np.float16)
+    if stage == 0:
+        final = devs[0]["p32"]
+    else:
+        final = np.concatenate([d["p32"] for d in devs])
+    return final, persistent, net.sent / steps, losses
+
+
+print(f"\n2) Simulated training: {N} devices, MLP with {PSI} parameters, "
+      f"mixed-precision Adam, 30 steps")
+base, base_bytes, base_sent, base_loss = train(0)
+print(f"   loss {base_loss[0]:.4f} -> {base_loss[-1]:.4f} (baseline data parallelism)")
+print("   stage       bytes/device  formula   max|p - p_baseline|  "
+      "sent/device/step  ratio")
+names = ["baseline", "P_os", "P_os+g", "P_os+g+p"]
+for s in range(4):
+    p, nbytes, sent, _ = train(s)
+    formula = per_device_bytes(PSI, N, s)
+    print(f"   {names[s]:9s} {nbytes:10d} {formula:10.0f} {np.abs(p - base).max():17.1e}"
+          f" {sent:15.0f} {sent / base_sent:8.2f}")
+print(f"   (one ring all-reduce of {PSI} elements sends "
+      f"{2 * (N - 1) / N * PSI:.0f} per device)")
+```
+
+<strong>The memory tables.</strong> Every row of part 1 matches the paper's Table 1 up to its rounding; the paper prints 4011 and 2013 GB where the formula gives 4011.7 and 2013.7. The baseline column stays at 120.00 GB however many GPUs are added, while stage 3 keeps shrinking. The last four lines reproduce the theoretical maxima in the paper's Table 2.
+
+<strong>The stages give the same model.</strong> The simulated network has 160 parameters and its loss falls from 0.3982 to 0.0902 in 30 steps. After those steps, the parameters from stages 1, 2 and 3 differ from plain data parallelism by a maximum of 0.0e+00. They are bit-for-bit identical. Adam updates each parameter on its own, and every variant adds the GPUs' gradients in the same order, so splitting the work changes nothing.
+
+<strong>The memory matches the formulas.</strong> Counting the arrays each simulated GPU keeps between steps gives 2560, 1120, 880 and 640 bytes for plain data parallelism and stages 1, 2 and 3. The formulas give the same four numbers: $16\Psi$, $4\Psi+12\Psi/4$, $2\Psi+14\Psi/4$ and $16\Psi/4$ with $\Psi=160$.
+
+<strong>The communication matches the analysis.</strong> Counted the way a ring algorithm sends data, each GPU sends 240 elements per step under plain data parallelism and under stages 1 and 2. Stage 3 sends 360, a ratio of 1.50. Ring collectives send $(N_d-1)/N_d$ of the data per GPU rather than all of it, which is why the counts are 240 and 360 rather than $2\Psi=320$ and $3\Psi=480$. The ratios are the same.
+
+The simulation leaves out activations, the temporary full gradient that stage 2 holds during the backward pass, buckets, overlap and all timing.
+
+<h2 id="limitations">What ZeRO does not solve</h2>
+
+This section lists the limits of the method and of the evidence.
+
+<strong>Activations are separate.</strong> ZeRO-DP divides model states only. Long sequences or large batches can still exhaust memory through activations, which need activation checkpointing, ZeRO-R with model parallelism, or offloading. [§3.2, §6.1][zero]
+
+<strong>One GPU gains nothing.</strong> With $N_d=1$ every formula equals $16\Psi$. Partitioning helps only when several data-parallel GPUs share the states; a single GPU needs offloading instead, which is what ZeRO-Offload targets. [§1][offload]
+
+<strong>Stage 3 trades memory for traffic.</strong> It moves 1.5 times the data of plain data parallelism, and each layer waits for its weights unless the gathering is overlapped. On slow networks, stage 2 may be the better choice if it fits. [§7.2.2][zero]
+
+<strong>Bytes per parameter depend on the recipe.</strong> The 16 bytes assume fp16 weights and gradients with fp32 Adam state, as the ZeRO paper counts them. ZeRO-Infinity counts 20. [§3.1][zero] [§3][infinity]
+
+<strong>Exactness has conditions.</strong> The identical results in the simulation rely on an optimizer that treats each parameter separately and on a fixed order of addition. Real collective libraries may add in a different order, which changes results at the level of rounding. Any step that needs a quantity over all parameters, such as a global gradient norm for [gradient clipping](/en/wiki/gradient-clipping/), needs an extra reduction across GPUs. This point is our reasoning, not a claim of the ZeRO paper; the sibling article `fsdp` covers the same limit as the PyTorch FSDP paper states it for its own design.
+
+<strong>The headline results come from stage 2.</strong> The 170-billion-parameter and 15-petaflop results were measured with ZeRO-100B, which is stage 2 plus ZeRO-R combined with model parallelism, not with stage 3. [§10][zero] Super-linear speedup came from larger per-GPU batches, and the authors note that batches can become too large for good convergence. [§10.3, footnote 5][zero]
+
+<strong>Offloading has its own costs.</strong> CPU and NVMe bandwidth is far below GPU memory bandwidth, and ZeRO-Offload's delayed update changes the algorithm. [§5.2][offload] [§5.2][infinity] The evaluations of both offload papers were not read for this article.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover why stage 2 is free, a memory calculation, a case where ZeRO cannot help, a choice of stage, and a claim to check.
+
+1. Why does splitting the gradients (stage 2) add no communication compared with plain data parallelism?
+   <strong>Answer:</strong> Plain data parallelism's all-reduce is already a reduce-scatter followed by an all-gather. Stage 2 keeps the reduce-scatter, so each GPU receives only the summed gradients it owns. It replaces the all-gather of gradients with an all-gather of the updated weights, which has the same size. The total stays $2\Psi$ (§7.2.1).
+2. A 10-billion-parameter model is trained with mixed-precision Adam on 16 GPUs. How much model-state memory does each GPU need without ZeRO and with each stage?
+   <strong>Answer:</strong> Without ZeRO: $16\times10=160$ GB. Stage 1: $4\times10+12\times10/16=40+7.5=47.5$ GB. Stage 2: $2\times10+14\times10/16=20+8.75=28.75$ GB. Stage 3: $160/16=10$ GB.
+3. A team has one GPU and asks which ZeRO stage will let it fit a larger model. What do you tell them?
+   <strong>Answer:</strong> None. With one GPU every stage reduces to $16\Psi$, because there is nobody to share the states with. They need offloading to CPU memory, as in ZeRO-Offload, or a smaller state, for example fewer bytes per parameter. If activations are the problem, ZeRO-DP would not help anyway; activation checkpointing would.
+4. You have 32 GPUs with 40 GB each and a slow network between servers. The model has 4 billion parameters and uses Adam. Which stage do you choose?
+   <strong>Answer:</strong> Model states need 64 GB without ZeRO, which does not fit. Stage 1 needs $16+48/32=17.5$ GB, stage 2 needs $8+56/32=9.75$ GB and stage 3 needs 2 GB. Stage 2 leaves plenty of room for activations and adds no communication. Stage 3 would send 50% more data over a slow network to save memory you do not need. Choose stage 2.
+5. A blog post says: "ZeRO-3 trained 170-billion-parameter models on 400 GPUs at 15 petaflops." Is that what the paper reports?
+   <strong>Answer:</strong> No. Those results come from ZeRO-100B, which implements stage 2 and ZeRO-R and was combined with Megatron model parallelism. Stage 3 was analysed in the paper but planned for a later release (§1, §10).
+
+<h2 id="research">History and further reading</h2>
+
+This section places ZeRO in time and points to related reading.
+
+The ZeRO paper first appeared on arXiv in October 2019; version 3, read here, is dated May 2020. Its authors released it as part of their open-source DeepSpeed library, and it was used to train Turing-NLG, a 17-billion-parameter language model. [§1, §10.6][zero] The paper compares ZeRO with model parallelism of the Megatron-LM kind ([tensor parallelism](/en/wiki/tensor-parallelism/)) and with [pipeline parallelism](/en/wiki/pipeline-parallelism/) of the GPipe and PipeDream kind. It argues that partitioning along the data-parallel dimension keeps data parallelism's efficiency while matching model parallelism's memory savings. [§1, §2.1][zero]
+
+Two follow-ups extended the idea beyond GPU memory. ZeRO-Offload (January 2021) moved stage-2 states and the optimizer step to the CPU. [Abstract][offload] ZeRO-Infinity (April 2021) offloaded stage-3 states to CPU and NVMe memory. [Abstract][infinity] The sibling article `fsdp` covers PyTorch's Fully Sharded Data Parallel, a related design.
+
+Next steps: [Adam](/en/wiki/adam/) and [mixed precision](/en/wiki/mixed-precision/) explain the 16 bytes. [Activation checkpointing](/en/wiki/activation-checkpointing/) and [gradient accumulation](/en/wiki/gradient-accumulation/) address activation memory and batch size. [GPU computing](/en/wiki/gpu-computing/) and [floating point](/en/wiki/floating-point/) give hardware and number-format background. [Distributed training](/en/wiki/distributed-training/) gives the overview of all the parallel axes, and [data parallelism](/en/wiki/data-parallelism/) the replicated baseline that ZeRO improves. Articles in progress will cover `fsdp` and `all-reduce`.
+
+[zero]: https://arxiv.org/pdf/1910.02054v3
+[offload]: https://arxiv.org/pdf/2101.06840v1
+[infinity]: https://arxiv.org/pdf/2104.07857v1

@@ -1,0 +1,306 @@
+---
+{"topic": "zero-optimization", "locale": "zh", "title": "ZeRO：别让每块 GPU 都存一份同样的训练状态", "description": "ZeRO 把数据并行训练中的优化器状态、梯度，最后连参数一起分摊到各块 GPU 上，而不是在每块 GPU 上各存一份。本文说明混合精度 Adam 每个参数的16字节花在哪里、三个阶段各自的内存公式、为什么第1、2阶段不增加通信而第3阶段要多1.5倍、原论文实际实现和测量了什么，以及 ZeRO-Offload 和 ZeRO-Infinity 如何把状态挪到 CPU 内存和 NVMe 上。", "kind": "engineering", "level": "advanced", "sources": ["rajbhandari-zero-2020-scoped-017", "ren-zero-offload-2021-scoped-017", "rajbhandari-zero-infinity-2021-scoped-017"], "version": 1, "review": "written"}
+---
+
+<h2 id="intuition">每样东西存一份就够了</h2>
+
+ZeRO（Zero Redundancy Optimizer，零冗余优化器）是一种多 GPU 训练方法。它不让每块 GPU 都保存一整份训练状态。普通[数据并行](/zh/wiki/data-parallelism/)里，每块 GPU 都存全部权重、全部梯度和优化器的全部记账数据。ZeRO 把这些拆开分给各块 GPU，用64块 GPU 时每块只存大约六十四分之一。
+
+省下的浪费很可观。用 [Adam](/zh/wiki/adam/) 优化器做[混合精度](/zh/wiki/mixed-precision/)训练时，大部分运算用16位数，优化器则保存32位数。这样每个参数约要16字节。这还没算激活，即为反向传播保存的中间结果。于是一个75亿参数的模型，在普通数据并行下每块 GPU 都要120 GB。ZeRO 把这三类状态都分摊到64块 GPU 上后，每块不到2 GB。[第5节][zero]
+
+设想一个64人的学习小组，要共同维护一大套笔记。普通数据并行给每人发一整本。ZeRO 给每人一章。有人需要自己没有的那一章时，由保管人及时念给他听，用完谁也不留副本。
+
+代价是通信。拆分优化器状态和梯度，通信量不比普通数据并行多。连权重也拆开，通信量就变成1.5倍。本文解释这些数字从哪里来、原论文实现了什么，以及后来的卸载变体。[第7节][zero]
+
+<h2 id="theory">内存花在哪里，ZeRO 怎样拆分</h2>
+
+本节先清点训练占用的内存，再依次讲三个阶段、它们的通信代价、处理其余内存的额外技巧，以及论文报告的结果。
+
+### 模型状态：每个参数16字节
+
+Rajbhandari 等人把训练内存分成两部分。模型状态是优化器状态、梯度和参数。剩余状态是其余的一切：为反向传播保存的激活、临时缓冲区，以及因碎片而无法使用的内存。[第1节、第3节][zero]
+
+混合精度训练中，前向和反向传播使用16位（FP16）权重。为了准确地计算和应用更新，优化器另存32位（FP32）副本。对有 $\Psi$ 个参数的 Adam，论文把 FP16 参数计为 $2\Psi$ 字节，FP16 梯度计为 $2\Psi$ 字节。此外还有三个各 $4\Psi$ 字节的 FP32 数组：主权重副本、动量和方差。[第3.1节][zero]
+
+$$M_{\text{DP}}=(2+2+K)\,\Psi=16\,\Psi\quad(K=12)$$
+
+用文字说：每个参数需要2字节 FP16 权重、2字节 FP16 梯度和 $K$ 字节优化器状态。混合精度 Adam 的 $K=12$，所以合计16字节。
+
+论文的例子是15亿参数的 GPT-2。它的 FP16 权重只要3 GB，模型状态却至少要24 GB，所以用标准框架无法在一块32 GB 的 GPU 上训练。[第3节、第3.1节][zero] 普通数据并行在每块 GPU 上都保留这16字节。作者报告，在32 GB 的 GPU 上，它超过约14亿参数就会显存不足。[第1节][zero]
+
+16字节是 ZeRO 论文的记账方式。后来的 ZeRO-Infinity 论文按每个参数20字节计，因为它还保存 FP32 梯度。[第3节][infinity] 换用别的优化器或精度，$K$ 也会不同。
+
+### 第1阶段：拆分优化器状态
+
+关键观察是：数据并行在每块 GPU 上存着完全相同的模型状态，而这些状态并非时时都要用。[第4.1节][zero] 设 $N_d$ 为数据并行的 GPU 数。第1阶段（论文记作 $P_{os}$）把优化器状态切成 $N_d$ 等份。第 $i$ 块 GPU 只保存和更新第 $i$ 份，因此只更新自己那 $1/N_d$ 的参数。每步结束时做一次全收集，把完整的新权重交给每块 GPU。全收集（all-gather）是一种集合通信操作：每块 GPU 贡献一份，每块 GPU 都拿到全部份。[第5.1节][zero]
+
+### 第2阶段：梯度也拆开
+
+做了第1阶段之后，每块 GPU 只需要自己那一份参数的平均梯度。于是第2阶段（$P_{os+g}$）只在负责某段梯度的 GPU 上求和，其余 GPU 上的这段梯度直接释放。这就是归约散射（reduce-scatter）：每块 GPU 贡献完整梯度，各自收到其中一段的总和。ZeRO 随着反向传播产生梯度，分桶完成这一步。[第5.2节][zero]
+
+### 第3阶段：参数也拆开
+
+第3阶段（$P_{os+g+p}$）让每块 GPU 也只保存 $1/N_d$ 的权重。某一层即将运行时，缺少的部分由保管它们的 GPU 发来，论文把这描述为广播。这一层算完，借来的权重就被丢弃。[第5.3节][zero] 这用到了第二个观察：一层的权重只在该层的前向和反向传播期间才需要。[第4.1节][zero]
+
+$$M_{\text{os}}=4\Psi+\frac{K\Psi}{N_d},\qquad M_{\text{os+g}}=2\Psi+\frac{(2+K)\Psi}{N_d},\qquad M_{\text{os+g+p}}=\frac{(4+K)\Psi}{N_d}$$
+
+用文字说：第1阶段只把 $K\Psi$ 字节的优化器状态除以 GPU 数 $N_d$。第2阶段再把 $2\Psi$ 的梯度也除掉，第3阶段把每个参数的全部16字节都除以 $N_d$。
+
+$N_d$ 很大时，三者分别趋近于节省4倍、8倍和 $N_d$ 倍。[第1节、第5.4节][zero] 论文贯穿全文的例子是64块 GPU 上的 $\Psi=75$ 亿。普通数据并行每块 GPU 需要120 GB，第1阶段31.4 GB，第2阶段16.6 GB，第3阶段1.9 GB。[第5.1–5.3节][zero]
+
+论文表1把这推广到更大的模型。一万亿参数放在1024块 GPU 上，三个阶段每块 GPU 约需4011、2013和15.6 GB。没有 ZeRO 时，无论加多少块 GPU，内存都停留在单卡的数字上。[表1、第5.4节][zero] 再看64块各32 GB 的 GPU。不用 ZeRO 时，模型状态放得下的最大模型约20亿参数。用第1、2、3阶段，分别约为76亿、144亿和1280亿。[表2、第5.4节][zero]
+
+### 通信：第1、2阶段不加量，第3阶段1.5倍
+
+普通数据并行用全归约（all-reduce）平均梯度，结束时每块 GPU 都拿到所有人数据的总和。好的实现把它拆成一次归约散射加一次全收集。每一半在每块 GPU 上搬运约 $\Psi$ 个元素，所以一步共搬运 $2\Psi$。[第7.1节][zero] 这些集合通信如何实现，留给后续文章 `all-reduce`。
+
+$$V_{\text{DP}}=\underbrace{\Psi}_{\text{reduce-scatter}}+\underbrace{\Psi}_{\text{all-gather}}=2\Psi,\qquad V_{\text{os+g+p}}=\underbrace{\Psi+\Psi}_{\text{all-gather, fwd and bwd}}+\underbrace{\Psi}_{\text{reduce-scatter}}=3\Psi$$
+
+用文字说：普通数据并行每步发送一次归约散射和一次全收集，各为模型大小。第3阶段要发送两次权重全收集（前向、反向各一次），再加梯度的归约散射，共三次模型大小的传输。
+
+第2阶段保留梯度的归约散射，把梯度的全收集换成更新后权重的全收集。合计 $\Psi+\Psi=2\Psi$，与普通数据并行相同。[第7.2.1节][zero] 第3阶段在前向传播时要收集权重，反向传播时还要按相反顺序再收集一次，所以搬运 $3\Psi$，是1.5倍。[第7.2.2节][zero] 这些是按带宽受限模型计算的通信量，不涉及延迟，也不涉及通信能与计算重叠多少。
+
+### ZeRO-R：剩余内存
+
+ZeRO-R 针对剩余状态。分片激活检查点去掉了模型并行在同组每块 GPU 上保存的激活副本，还可以把它们挪到 CPU 内存。固定大小缓冲区让融合的通信缓冲区不再随模型变大。即时碎片整理把长期存在的张量搬进预先分配的连续内存。[第6.1–6.3节][zero] 论文的例子是一个1000亿参数、16路模型并行的模型：激活检查点从每块 GPU 约33 GB 降到约2 GB。[第6.1节][zero]
+
+ZeRO-DP 本身对激活毫无作用。对序列长度1K、批量32的 GPT-2 1.5B，论文估计激活约需60 GB，用[激活检查点](/zh/wiki/activation-checkpointing/)后约8 GB。[第3.2节][zero]
+
+### 论文实现了什么、测到了什么
+
+论文评测的系统叫 ZeRO-100B，实现的是第2阶段加 ZeRO-R。第3阶段只做了描述和分析，留待以后发布。[第1节、第10节][zero] 在400块 V100 GPU 上，配合 Megatron 模型并行，它训练了多达1700亿参数的模型。对80亿到1000亿参数的模型，总吞吐量平均约15 PFLOPS。作者报告，速度最多是只用 Megatron 的基线的10倍。[第10.2节][zero] 完全不用模型并行时，它在128块 GPU 上训练了多达130亿参数的模型，而普通数据并行只能到14亿。[第10.4节][zero]
+
+论文还报告，一个600亿参数的模型从64块 GPU 扩到400块时出现了超线性加速。原因在内存：GPU 越多，每份越小，每块 GPU 就能放下更大的批量。[第10.3节][zero] ZeRO 不改变优化算法本身。[第2.2.3节][zero]
+
+### ZeRO-Offload 与 ZeRO-Infinity
+
+ZeRO-Offload 建立在第2阶段之上，把状态彻底移出 GPU。FP16 梯度、全部 FP32 优化器状态以及 Adam 更新本身都放到 CPU 上。FP16 权重以及前向、反向传播留在 GPU 上。[第3.5节、第4.2节][offload] 作者从一张数据流图推导出这种划分。它把 GPU 上模型状态的内存最多减到八分之一，同时每步在 CPU 和 GPU 之间只传送最少的 $4\Psi$ 字节。[第3.3–3.4节][offload] 他们报告在单块 V100 上训练了超过130亿参数的模型。[摘要][offload]
+
+对小批量，ZeRO-Offload 提供一步延迟参数更新，让 CPU 的计算与 GPU 的计算重叠。这会稍微改变算法，因为每次更新用的是晚一步的梯度。作者报告在他们的实验中精度没有损失。[第5.2节][offload]
+
+ZeRO-Infinity 建立在第3阶段之上。它的卸载引擎可以把全部分片后的模型状态放进 CPU 内存或 NVMe 固态硬盘。它还把激活卸载到 CPU，并把特别大的层切成小块，一块一块地取来计算。[第2节、第5.1节][infinity] 它的带宽分析说明了为什么优化器步骤最难办：这一步无法与计算重叠，所以优化器状态需要的带宽远高于参数和梯度。[第4.2节、第5.2节][infinity]
+
+<h2 id="implementation">一个内存计算器和四块模拟 GPU</h2>
+
+下面的程序先用上面的公式重现论文的内存表。然后在一个进程里模拟四块 GPU，用混合精度 Adam 分别在普通数据并行和 ZeRO 各阶段下训练一个很小的网络。数据是合成的，网络也小到根本用不着 ZeRO；重点在于记账。
+
+```python
+import numpy as np
+
+# Part 1: the ZeRO-DP memory formulas (bytes of model states per device).
+# Mixed-precision Adam: fp16 params (2 bytes), fp16 grads (2 bytes) and
+# K = 12 bytes of fp32 optimizer state (master params, momentum, variance).
+K = 12
+
+
+def per_device_bytes(psi, nd, stage):
+    if stage == 0:
+        return (2 + 2 + K) * psi
+    if stage == 1:
+        return 2 * psi + 2 * psi + K * psi / nd
+    if stage == 2:
+        return 2 * psi + (2 + K) * psi / nd
+    return (2 + 2 + K) * psi / nd
+
+
+print("1) Model-state memory per device (GB = 1e9 bytes)")
+print("   7.5B parameters:")
+print("     Nd   baseline    P_os  P_os+g  P_os+g+p")
+for nd in [1, 4, 16, 64, 256, 1024]:
+    row = [per_device_bytes(7.5e9, nd, s) / 1e9 for s in range(4)]
+    print(f"   {nd:4d} {row[0]:10.2f} {row[1]:7.2f} {row[2]:7.2f} {row[3]:9.3f}")
+for psi, nd in [(128e9, 64), (1e12, 1024)]:
+    row = [per_device_bytes(psi, nd, s) / 1e9 for s in range(1, 4)]
+    print(f"   {psi / 1e9:6.0f}B on {nd:4d} devices: P_os {row[0]:.1f}, "
+          f"P_os+g {row[1]:.1f}, P_os+g+p {row[2]:.1f}")
+print(f"   1.5B GPT-2, no partitioning: {per_device_bytes(1.5e9, 1, 0) / 1e9:.0f} GB "
+      f"of model states vs {2 * 1.5e9 / 1e9:.0f} GB of fp16 weights")
+print("   Largest model whose states fit in 32 GB with Nd = 64:")
+for s, name in enumerate(["baseline", "P_os", "P_os+g", "P_os+g+p"]):
+    psi_max = 32e9 / per_device_bytes(1.0, 64, s)
+    print(f"     {name:9s} {psi_max / 1e9:6.1f}B parameters")
+
+# Part 2: simulate Nd = 4 devices in one process and train a tiny MLP with
+# mixed-precision Adam under the baseline and the three ZeRO stages.
+N = 4
+D_IN, H = 8, 16
+PSI = D_IN * H + H + H
+rng = np.random.default_rng(0)
+X = rng.normal(size=(N * 32, D_IN))
+y = np.sin(X[:, :2].sum(axis=1)) + 0.1 * rng.normal(size=N * 32)
+X_parts = np.split(X, N)
+y_parts = np.split(y, N)
+p_init = (0.3 * rng.normal(size=PSI)).astype(np.float32)
+SL = [slice(r * PSI // N, (r + 1) * PSI // N) for r in range(N)]
+
+
+def loss_and_grad(p16, Xr, yr):
+    p = p16.astype(np.float32).astype(np.float64)
+    W1 = p[:D_IN * H].reshape(D_IN, H)
+    b1 = p[D_IN * H:D_IN * H + H]
+    w2 = p[D_IN * H + H:]
+    h = np.tanh(Xr @ W1 + b1)
+    err = h @ w2 - yr
+    d_out = 2 * err / len(yr)
+    dh = np.outer(d_out, w2) * (1 - h ** 2)
+    g = np.concatenate([(Xr.T @ dh).ravel(), dh.sum(axis=0), h.T @ d_out])
+    return np.mean(err ** 2), g.astype(np.float16)
+
+
+def adam(p32, m, v, g16, t, lr=0.01, b1=0.9, b2=0.999, eps=1e-8):
+    g = g16.astype(np.float32)
+    m[:] = b1 * m + (1 - b1) * g
+    v[:] = b2 * v + (1 - b2) * g * g
+    p32 -= lr * (m / (1 - b1 ** t)) / (np.sqrt(v / (1 - b2 ** t)) + eps)
+
+
+class Net:
+    def __init__(self):
+        self.sent = 0.0
+
+    def reduce_sum(self, bufs):
+        total = np.zeros(PSI, np.float32)
+        for b in bufs:
+            total += b.astype(np.float32)
+        return total / N
+
+    def all_reduce_mean(self, bufs):
+        self.sent += 2 * (N - 1) / N * PSI
+        return self.reduce_sum(bufs)
+
+    def reduce_scatter_mean(self, bufs):
+        self.sent += (N - 1) / N * PSI
+        mean = self.reduce_sum(bufs)
+        return [mean[SL[r]] for r in range(N)]
+
+    def all_gather(self, shards):
+        self.sent += (N - 1) / N * PSI
+        return np.concatenate(shards)
+
+
+def train(stage, steps=30):
+    net = Net()
+    devs = []
+    for r in range(N):
+        full = stage == 0
+        sl = slice(None) if full else SL[r]
+        dev = {"p32": p_init[sl].copy(),
+               "m": np.zeros(PSI if full else PSI // N, np.float32),
+               "v": np.zeros(PSI if full else PSI // N, np.float32)}
+        dev["p16"] = p_init.astype(np.float16) if stage < 3 else dev["p32"].astype(np.float16)
+        dev["g16"] = np.zeros(PSI if stage < 2 else PSI // N, np.float16)
+        devs.append(dev)
+    persistent = sum(a.nbytes for a in devs[0].values())
+    losses = []
+    for t in range(1, steps + 1):
+        if stage == 3:
+            p_fwd = net.all_gather([d["p16"] for d in devs])
+            p_bwd = net.all_gather([d["p16"] for d in devs])
+            assert np.array_equal(p_fwd, p_bwd)
+        out = []
+        for r, d in enumerate(devs):
+            p16 = p_bwd if stage == 3 else d["p16"]
+            out.append(loss_and_grad(p16, X_parts[r], y_parts[r]))
+        losses.append(np.mean([o[0] for o in out]))
+        local = [o[1] for o in out]
+        if stage == 0:
+            g = net.all_reduce_mean(local).astype(np.float16)
+            for d in devs:
+                d["g16"][:] = g
+                adam(d["p32"], d["m"], d["v"], d["g16"], t)
+                d["p16"] = d["p32"].astype(np.float16)
+            continue
+        shards = net.reduce_scatter_mean(local)
+        for r, d in enumerate(devs):
+            if stage == 1:
+                d["g16"][SL[r]] = shards[r]
+                adam(d["p32"], d["m"], d["v"], d["g16"][SL[r]], t)
+            else:
+                d["g16"][:] = shards[r]
+                adam(d["p32"], d["m"], d["v"], d["g16"], t)
+        if stage < 3:
+            full16 = net.all_gather([d["p32"].astype(np.float16) for d in devs])
+            for d in devs:
+                d["p16"] = full16
+        else:
+            for d in devs:
+                d["p16"] = d["p32"].astype(np.float16)
+    if stage == 0:
+        final = devs[0]["p32"]
+    else:
+        final = np.concatenate([d["p32"] for d in devs])
+    return final, persistent, net.sent / steps, losses
+
+
+print(f"\n2) Simulated training: {N} devices, MLP with {PSI} parameters, "
+      f"mixed-precision Adam, 30 steps")
+base, base_bytes, base_sent, base_loss = train(0)
+print(f"   loss {base_loss[0]:.4f} -> {base_loss[-1]:.4f} (baseline data parallelism)")
+print("   stage       bytes/device  formula   max|p - p_baseline|  "
+      "sent/device/step  ratio")
+names = ["baseline", "P_os", "P_os+g", "P_os+g+p"]
+for s in range(4):
+    p, nbytes, sent, _ = train(s)
+    formula = per_device_bytes(PSI, N, s)
+    print(f"   {names[s]:9s} {nbytes:10d} {formula:10.0f} {np.abs(p - base).max():17.1e}"
+          f" {sent:15.0f} {sent / base_sent:8.2f}")
+print(f"   (one ring all-reduce of {PSI} elements sends "
+      f"{2 * (N - 1) / N * PSI:.0f} per device)")
+```
+
+<strong>内存表。</strong>第一部分的每一行都在论文的舍入范围内与表1一致；公式给出4011.7和2013.7 GB 的地方，论文印的是4011和2013。无论加多少块 GPU，基线一列都停在120.00 GB，第3阶段却一直在缩小。最后四行重现了论文表2中的理论最大值。
+
+<strong>各阶段得到同一个模型。</strong>模拟网络有160个参数，30步内损失从0.3982降到0.0902。这30步之后，第1、2、3阶段的参数与普通数据并行相比，最大差异为0.0e+00，逐位相同。Adam 对每个参数单独更新，而且每种方式都按同样的顺序把各 GPU 的梯度相加，所以拆分工作不会改变任何结果。
+
+<strong>内存与公式吻合。</strong>清点每块模拟 GPU 在两步之间保留的数组，普通数据并行和第1、2、3阶段分别是2560、1120、880和640字节。公式给出同样的四个数：$16\Psi$、$4\Psi+12\Psi/4$、$2\Psi+14\Psi/4$ 和 $16\Psi/4$，其中 $\Psi=160$。
+
+<strong>通信与分析吻合。</strong>按环形算法发送数据的方式计数，普通数据并行和第1、2阶段每块 GPU 每步发送240个元素。第3阶段发送360个，比例为1.50。环形集合通信每块 GPU 只发送数据的 $(N_d-1)/N_d$，而不是全部，所以计数是240和360，而不是 $2\Psi=320$ 和 $3\Psi=480$。比例不变。
+
+这个模拟没有包括激活、第2阶段在反向传播期间临时持有的完整梯度、分桶、重叠以及任何计时。
+
+<h2 id="limitations">ZeRO 解决不了的问题</h2>
+
+本节列出这一方法及其证据的局限。
+
+<strong>激活另算。</strong>ZeRO-DP 只分摊模型状态。长序列或大批量仍可能因激活耗尽内存，这需要激活检查点、配合模型并行的 ZeRO-R，或者卸载。[第3.2节、第6.1节][zero]
+
+<strong>单块 GPU 毫无收益。</strong>$N_d=1$ 时每个公式都等于 $16\Psi$。只有几块数据并行的 GPU 共同分担状态时，分片才有用；单块 GPU 需要的是卸载，这正是 ZeRO-Offload 的目标。[第1节][offload]
+
+<strong>第3阶段用通信换内存。</strong>它搬运的数据是普通数据并行的1.5倍，而且除非收集与计算重叠，每一层都要等权重到齐。网络慢时，如果第2阶段放得下，它可能是更好的选择。[第7.2.2节][zero]
+
+<strong>每个参数几个字节取决于配方。</strong>16字节假设 FP16 权重和梯度、FP32 的 Adam 状态，这是 ZeRO 论文的计法。ZeRO-Infinity 计为20字节。[第3.1节][zero] [第3节][infinity]
+
+<strong>精确相等是有条件的。</strong>模拟中结果完全相同，依赖于逐个参数独立更新的优化器和固定的相加顺序。真实的集合通信库可能按别的顺序相加，结果会在舍入误差的层面上不同。任何需要全体参数上某个量的步骤，例如[梯度裁剪](/zh/wiki/gradient-clipping/)用到的全局梯度范数，都需要在各 GPU 之间额外归约一次。这一点是我们的推理，不是 ZeRO 论文的结论；同组文章 `fsdp` 介绍了 PyTorch FSDP 论文为自己的设计指出的同一局限。
+
+<strong>醒目的结果来自第2阶段。</strong>1700亿参数和15 PFLOPS 的结果是用 ZeRO-100B 测得的，即第2阶段加 ZeRO-R 再配合模型并行，而不是第3阶段。[第10节][zero] 超线性加速来自每块 GPU 更大的批量，作者也指出批量可能大到不利于收敛。[第10.3节、脚注5][zero]
+
+<strong>卸载有自己的代价。</strong>CPU 和 NVMe 的带宽远低于 GPU 显存带宽，ZeRO-Offload 的延迟更新还改变了算法。[第5.2节][offload] [第5.2节][infinity] 本文没有阅读两篇卸载论文的评测部分。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及第2阶段为何不加通信、一道内存计算和一个 ZeRO 帮不上忙的情形。最后两题是一次阶段选择和一条需要核对的说法。
+
+1. 为什么拆分梯度（第2阶段）与普通数据并行相比不增加通信？
+   <strong>答案：</strong>普通数据并行的全归约本来就是一次归约散射加一次全收集。第2阶段保留归约散射，于是每块 GPU 只收到自己负责那段梯度的总和。它把梯度的全收集换成更新后权重的全收集，大小相同。总量仍是 $2\Psi$（第7.2.1节）。
+2. 用混合精度 Adam 在16块 GPU 上训练一个100亿参数的模型。不用 ZeRO 以及使用各阶段时，每块 GPU 需要多少模型状态内存？
+   <strong>答案：</strong>不用 ZeRO：$16\times10=160$ GB。第1阶段：$4\times10+12\times10/16=40+7.5=47.5$ GB。第2阶段：$2\times10+14\times10/16=20+8.75=28.75$ GB。第3阶段：$160/16=10$ GB。
+3. 一个团队只有一块 GPU，问开哪个 ZeRO 阶段才能放下更大的模型。你怎么回答？
+   <strong>答案：</strong>哪个都不行。只有一块 GPU 时，每个阶段都退化为 $16\Psi$，因为没有别人来分担状态。他们需要卸载到 CPU 内存（如 ZeRO-Offload），或者让状态变小，比如减少每个参数的字节数。如果问题出在激活上，ZeRO-DP 本来就帮不上忙，应该用激活检查点。
+4. 你有32块各40 GB 的 GPU，服务器之间网络较慢。模型有40亿参数，用 Adam。选哪个阶段？
+   <strong>答案：</strong>不用 ZeRO 时模型状态需要64 GB，放不下。第1阶段需要 $16+48/32=17.5$ GB，第2阶段需要 $8+56/32=9.75$ GB，第3阶段需要2 GB。第2阶段给激活留了充足空间，也不增加通信。第3阶段会在慢网络上多发50%的数据，去省你并不需要的内存。选第2阶段。
+5. 一篇博客说："ZeRO-3 在400块 GPU 上以15 PFLOPS 训练了1700亿参数的模型。"论文是这样报告的吗？
+   <strong>答案：</strong>不是。这些结果来自 ZeRO-100B，它实现的是第2阶段和 ZeRO-R，并配合了 Megatron 模型并行。第3阶段在论文中做了分析，但计划以后发布（第1节、第10节）。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节交代 ZeRO 的时间线，并给出相关阅读。
+
+ZeRO 论文最早于2019年10月发布在 arXiv 上；本文读的第3版日期为2020年5月。作者把它作为自己开源的 DeepSpeed 库的一部分发布，并用它训练了170亿参数的语言模型 Turing-NLG。[第1节、第10.6节][zero] 论文把 ZeRO 与 Megatron-LM 一类的模型并行（[张量并行](/zh/wiki/tensor-parallelism/)）、GPipe 和 PipeDream 一类的[流水线并行](/zh/wiki/pipeline-parallelism/)作了比较。它认为，沿数据并行维度分片，既能保持数据并行的效率，又能达到模型并行的内存节省。[第1节、第2.1节][zero]
+
+两项后续工作把这一思路推到了 GPU 显存之外。ZeRO-Offload（2021年1月）把第2阶段的状态和优化器步骤移到 CPU 上。[摘要][offload] ZeRO-Infinity（2021年4月）把第3阶段的状态卸载到 CPU 内存和 NVMe。[摘要][infinity] 同组文章 `fsdp` 介绍 PyTorch 的完全分片数据并行，这是一种相关的设计。
+
+下一步：[Adam](/zh/wiki/adam/) 和[混合精度](/zh/wiki/mixed-precision/)解释了那16字节。[激活检查点](/zh/wiki/activation-checkpointing/)和[梯度累积](/zh/wiki/gradient-accumulation/)处理激活内存和批量大小。[GPU 计算](/zh/wiki/gpu-computing/)和[浮点数](/zh/wiki/floating-point/)提供硬件与数值格式的背景。[分布式训练](/zh/wiki/distributed-training/)概述了各个并行维度，[数据并行](/zh/wiki/data-parallelism/)介绍 ZeRO 所改进的复制式基线。正在撰写的文章将介绍 `fsdp` 和 `all-reduce`。
+
+[zero]: https://arxiv.org/pdf/1910.02054v3
+[offload]: https://arxiv.org/pdf/2101.06840v1
+[infinity]: https://arxiv.org/pdf/2104.07857v1
