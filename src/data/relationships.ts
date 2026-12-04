@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "reproducibility": ["experiment-tracking", "random-seeds", "statistical-power"],
+  "ablation-studies": ["hypothesis-testing", "statistical-power", "hyperparameter-search"],
   "benchmark-design": ["model-evaluation", "statistical-power", "ai-benchmarks-history"],
   "benchmark-contamination": ["data-leakage", "data-deduplication", "ai-benchmarks-history"],
   "slice-evaluation": ["model-evaluation", "confusion-matrix", "multiple-testing"],
@@ -954,6 +956,19 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["reproducibility", "git-reproducibility"],
+  ["reproducibility", "data-versioning"],
+  ["reproducibility", "bootstrap"],
+  ["reproducibility", "cross-validation"],
+  ["reproducibility", "environments"],
+  ["reproducibility", "hypothesis-testing"],
+  ["ablation-studies", "experiment-tracking"],
+  ["ablation-studies", "randomized-experiments"],
+  ["ablation-studies", "confidence-intervals"],
+  ["ablation-studies", "multiple-testing"],
+  ["ablation-studies", "activation-patching"],
+  ["ablation-studies", "rl-evaluation"],
+  ["ablation-studies", "reproducibility"],
   ["benchmark-design", "data-labeling"],
   ["benchmark-design", "inter-annotator-agreement"],
   ["benchmark-design", "natural-language-inference"],

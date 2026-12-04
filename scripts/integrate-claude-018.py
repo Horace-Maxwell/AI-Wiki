@@ -40,7 +40,7 @@ def stage(topic):
     sources_path = data_dir / 'sources.ts'
     sources = sources_path.read_text()
     rows = ''.join(
-        '\n  ' + json.dumps(row, ensure_ascii=False) + ','
+        '\n  ' + ', '.join('undefined' if v is None else json.dumps(v, ensure_ascii=False) for v in row).join('[]') + ','
         for row in data['sources']
         if not re.search(r'\[\s*["\']' + re.escape(row[0]) + r'["\'],', sources)
     )
