@@ -1,0 +1,316 @@
+---
+{"topic": "activation-patching", "locale": "en", "title": "Activation patching: finding where a model computes something by swapping activations", "description": "Activation patching runs a model on two inputs and copies chosen internal activations from one run into the other to see which components carry a behaviour. Learn causal tracing, path patching and the IOI circuit, and how corruption, metric and patching direction change the answer.", "kind": "concept", "level": "advanced", "sources": ["meng-rome-2022-scoped-017", "wang-ioi-2022-scoped-017", "zhang-nanda-patching-2023-scoped-017", "heimersheim-nanda-patching-2024-scoped-017"], "version": 1, "review": "checked", "reviewedAt": "2026-12-03", "reviewMethod": "Independent AI check (Claude subagent, not the author; not a human or expert review). No Gemini style pass was applied in batch 017; I did the D012 readability pass on the opening section and the first paragraphs of the other sections myself in both languages, then checked the edited text. Research and prose were done by the same writer subagent, so I checked facts.md claims against the sources directly. I reran example.py with the pinned interpreter (numpy 1.26.4; under 0.5 s) and diffed it against example.stdout.txt (identical); both python blocks are byte-identical to example.py, the three display equations are identical across languages, and every quoted number matches the output. By hand I re-derived the clean and corrupted logits (5 vs 1, LD 4, P = 0.924; mirror run P = 0.0169), exercise 2 (LD -6, effect -0.25, P = 1/413.9 = 0.0024, effect -0.016), the path-patching sums (M1 to logits LD 0 so 0.500; M1 to H LD 2 so 0.750; M1 to N LD -6 so -0.250; total 1.000 exactly, because the toy is linear once the subject is fixed, which the article states, adding that real models need not behave so), the noise scale 3 x 0.3307 = 0.992, and equation 3 (P_pt >= 0 and P_cl > P* give E_P >= -P*/(P_cl - P*); the toy floor -0.019 bounds N's -0.016); equation 3 stays labelled as our restatement of Zhang and Nanda's unnormalised argument (P_pt - P* >= -P*). I downloaded and extracted all four PDFs and re-read the cited parts: Meng et al. arXiv 2202.05262v5 pp. 1-4 (§2.1 three runs, footnote 4 noise of 3 sigma, TE/IE, footnote 5; §2.2 1000 statements, ATE 18.6%, AIE 8.7% at layer 15, MLP 6.6% vs attention 1.6%, MLP severing at token i, the causal-tracing-versus-integrated-gradients sentence, which stays reported as the authors' claim; §2.3) and §3.7 on p. 8, plus the Appendix B sentence on IG for context; Wang et al. arXiv 2211.00593v1 abstract, §1, §2 (3.56, 99.3%, 49%), §2.1 (zero vs mean ablation, p_ABC), §3 and §3.1 (path patching, heads 9.6/9.9/10.0 and 10.7/11.10), §4-4.2 opening (0.46 and 87%, random and class samples passing, greedy sets up to 3.09, the minimality definition) and §5 limitations; Zhang and Nanda arXiv 2309.16042v2 §1-§6 (GN vs STR, metric definitions with normalised LD, 2x-5x and layer 16, not illusory, Table 1, 0.58 vs 0.26/0.21, 0.03 and 0.13, 11.10 missed by probability but found by LD under STR, 5e-4 under p_ABC, at least 20% sliding-window inflation, recommendations); Heimersheim and Nanda arXiv 2404.15255v1 §§1-5 in full (names, ablation, Colosseum/Louvre, path patching and attribution patching named only as a fast approximation, denoising vs noising, AND/OR, Gaussian-noise footnote 3, Merkel/Biden, Nobel walkthrough, backup heads 0.7X, negative components, metrics including the +2 logit 1-or-40-points example). All four are dated before the 2026-09-04 cutoff. I compared zh and en section by section, checked data.json prerequisites and related IDs against src/data/catalogue.txt (the prerequisite mechanistic-interpretability is the unpublished sibling in this batch), aliases for case-insensitive uniqueness and against src/data/aliases.json (no clashes), source IDs as new, links only to published articles, and ran scripts/check-draft-prose.mjs (passed). Not checked: ROME §3.1-3.6, appendices and Fig. 16; IOI §3.2-3.5, §4.3 and appendices; Zhang and Nanda appendices; works cited only through these papers (Vig et al., Nanda 2023 attribution patching, McGrath et al.); the site validator and build on the staged files.", "reviewRecord": "activation-patching"}
+---
+<h2 id="intuition">Swap one part and watch the answer</h2>
+
+Activation patching finds which parts of a neural network carry a piece of information. You run the model on two similar inputs, copy some internal activations from one run into the other, and see how the output moves. Activations are the intermediate numbers a network computes on the way to its output. If copying one component's activations flips the answer, that component carries what differs between the inputs. [§1.1][hn]
+
+Here is the standard example. A language model completes "The Eiffel Tower is in" with "Paris" and "The Colosseum is in" with "Rome". Run the Colosseum prompt, but at one layer paste in the activation from the Eiffel Tower run. If the model now says "Paris", that layer's activation was carrying the landmark's identity forward. Repeat for every layer and position, and you get a map of where the fact travels. [§1][zn]
+
+Patching is an intervention, not an observation. A [linear probe](/en/wiki/linear-probes/) can show that information is present in a layer; patching shows whether the model's output depends on it. The idea comes from causal reasoning: set one variable to a value it would have had under another input, keep everything else, and measure the effect. That is the question a [counterfactual](/en/wiki/counterfactuals/) asks. [§2.1][rome]
+
+The method has many names, including causal tracing, interchange intervention, resample ablation and causal mediation analysis. It also has many settings: how to corrupt the input, how to score the output and which way to copy. Different choices can give different maps. [§1.1][hn] [Abstract][zn]
+
+This article covers the method, two landmark uses and those choices. It is a main tool of `mechanistic-interpretability`.
+
+<h2 id="theory">Clean, corrupted and patched runs</h2>
+
+This section defines the procedure and its causal reading, then follows two well-known studies and the later work on how to run patching well.
+
+### The three runs
+
+The basic recipe uses three forward passes. First, run the model on a clean prompt and save the activations of the components you care about, such as MLP outputs or attention-head outputs. Second, run it on a corrupted prompt and record the output. Third, run the corrupted prompt again, but replace one component's activation with its saved clean value. [§2.1][zn]
+
+The patching effect compares the third run with the second. If restoring one component brings back the clean answer, that component matters for the difference between the prompts. Sweeping over all components gives a plot of which ones matter. [§2.1][zn]
+
+Patching differs from ablation, which sets activations to zero or to their average. An activation carries many facts at once: the language, the landmark, that this is a statement about a place. Ablation removes all of them. Patching with a carefully chosen second prompt changes only one. For example, patching from "The Louvre is in" into "The Colosseum is in" changes only the landmark. [§1.2–1.3][hn]
+
+### The causal reading
+
+Meng and colleagues framed patching as causal mediation analysis. The hidden states of a transformer form a grid: one state per token per layer, each computed from earlier ones. This grid is a [causal graph](/en/wiki/causal-graphs/), and a hidden state is a mediator on the paths from input to output. [§2.1][rome]
+
+They define two quantities for an output token $o$ such as "Seattle":
+
+$$\mathrm{IE}=P_{*,\,\mathrm{clean}\,h_i^{(l)}}[o]-P_{*}[o],\qquad \mathrm{TE}=P[o]-P_{*}[o]$$
+
+In words: the total effect TE is how much the corruption lowers the probability of the right answer, clean $P$ minus corrupted $P_*$. The indirect effect IE belongs to one hidden state $h_i^{(l)}$, at token $i$ and layer $l$. It is how much of the lost probability comes back when only that state is restored to its clean value. Averaged over many prompts these become the ATE and the AIE. [§2.1][rome]
+
+Restoring a state is like the do-operator of [do-calculus](/en/wiki/do-calculus/): the state is forced to a value instead of being computed from its inputs, and everything downstream recomputes. The [structural causal models](/en/wiki/structural-causal-models/) article gives the general framework.
+
+### Causal tracing in ROME
+
+Meng and colleagues used this to ask where GPT-2 XL, a model with 1.5 billion parameters, stores facts. Their corruption adds Gaussian noise to the embeddings of the subject tokens, three times as large as the typical spread of embedding values. With "The Space Needle is in downtown" corrupted this way, the model loses track of the subject and usually stops saying "Seattle". [§2.1, footnote 4][rome]
+
+Over 1000 factual prompts, the corruption lowered the probability of the right answer by 18.6 percentage points on average. Restoring a single hidden state at the last subject token in layer 15 brought back 8.7 points. At that token MLP outputs mattered far more than attention outputs: average indirect effects of 6.6 versus 1.6 points. Attention mattered more at the last token of the prompt. [§2.2][rome]
+
+To check the MLP role, they ran a variant in which MLPs at the restored token were frozen in their corrupted state. Restoring low-layer states then lost most of its effect; freezing attention instead made no such difference. [§2.2, Fig. 3][rome] From this they proposed that middle-layer MLPs recall facts about a subject at its last token, and attention later copies the information to the end. [§2.3][rome]
+
+The authors also report that causal tracing was more informative than gradient-based methods such as [integrated gradients](/en/wiki/integrated-gradients/); this is their claim, and we did not view the figure behind it. [§2.2][rome] Their paper then edits these MLP weights to change a fact, a method they call ROME. They note that it edits one fact at a time and that edits are directional. [§3.7][rome]
+
+### Path patching and the IOI circuit
+
+Ordinary patching changes a component's output everywhere downstream. Wang and colleagues needed something finer to map a circuit in GPT-2 small. Their task was indirect object identification, IOI: "When Mary and John went to the store, John gave a drink to" should end with "Mary". The model gets this right well: the logit for Mary beats the logit for John by 3.56 on average, and Mary wins 99.3% of the time. [§2][ioi]
+
+Their measure of success is the logit difference: the logit of the right name minus the logit of the wrong one. A logit is the score a model gives a token before the [softmax](/en/wiki/softmax/) turns scores into probabilities. They also report the probability of the right name, 49% on average. [§2][ioi]
+
+Path patching runs the model on an original input but, for chosen paths leaving one component, uses activations from a different input. Everything after the receiving components is recomputed. This separates a direct effect, from a head straight to the output, from an indirect effect that passes through other heads. [§3.1][ioi]
+
+They worked backwards from the output. Patching each head's direct path to the logits showed that heads 9.6, 9.9 and 10.0 push toward the right name; they called them name mover heads. Heads 10.7 and 11.10 push against it: negative name movers. [§3.1][ioi] Step by step they found 26 attention heads in seven classes, about 1.1% of all head-and-position pairs. [§1][ioi]
+
+Some heads only act when others are removed. Backup name mover heads normally do little, but take over when the main name movers are knocked out. [§1, §3][ioi] To remove components they used mean ablation rather than zeroing, averaging over sentences with three unrelated names, because zero is an arbitrary value. [§2.1][ioi]
+
+They tested the circuit with three criteria. Faithfulness: the circuit alone reaches 87% of the full model's logit difference. Completeness: removing parts of the circuit should hurt the circuit and the full model equally; random tests passed, but greedily chosen removals found gaps as large as 3.09. Minimality: every head should matter. They conclude the circuit passes the easier tests but not the hardest. [§4][ioi]
+
+### What to corrupt, what to measure
+
+Zhang and Nanda compared the settings papers had been using. There are two common corruptions. Gaussian noising (GN) adds noise to the key token embeddings, as in ROME. Symmetric token replacement (STR) swaps the key tokens for similar ones, such as "The Eiffel Tower" for "The Colosseum". [§1, §2.1][zn]
+
+They compared two main metrics, probability and logit difference. Following Wang and colleagues, they normalised the logit difference so that 0 means the corrupted run and 1 means full recovery:
+
+$$\mathrm{LD}=\mathrm{logit}(r)-\mathrm{logit}(r'),\qquad E_{\mathrm{LD}}=\frac{\mathrm{LD}_{\mathrm{pt}}-\mathrm{LD}_{*}}{\mathrm{LD}_{\mathrm{cl}}-\mathrm{LD}_{*}}$$
+
+In words: LD is the logit of the right answer $r$ minus that of the alternative $r'$. Its value in the patched run (pt) is placed on a scale between the corrupted run (*) and the clean run (cl). [§2.1][zn]
+
+The settings changed the results. In GPT-2 XL factual recall, the peak at middle MLP layers was two to five times higher under GN than under STR. The clear peak around layer 16 under GN was not salient under STR. The authors do not claim the GN results are illusory. [§3.1][zn] On IOI, GN and STR flagged different sets of heads. [Table 1][zn]
+
+They give evidence that Gaussian noise puts the model off its training distribution. On clean IOI prompts the name movers put 0.58 of their attention on the right name. Under GN that attention splits, 0.26 and 0.21 between the two names; under STR the pattern stays intact with the names swapped. [§3.2][zn]
+
+Probability has a blind spot. Probability cannot go below zero, so the effect of a patch is at least minus the corrupted-run probability. If the corruption drives the right answer's probability near zero, a harmful component cannot show a large negative effect:
+
+$$E_{P}=\frac{P_{\mathrm{pt}}(r)-P_{*}(r)}{P_{\mathrm{cl}}(r)-P_{*}(r)}\ \ge\ \frac{-P_{*}(r)}{P_{\mathrm{cl}}(r)-P_{*}(r)}$$
+
+In words: with probability as the metric, a patch can lower the normalised score only down to this floor. The floor is close to 0 when $P_*(r)$ is tiny. (This form is our restatement of Zhang and Nanda's argument, not an equation printed in their paper.) In their STR experiment the corrupted probability was 0.03. The negative head 11.10 went undetected with probability but not with logit difference. [§4.2][zn]
+
+They also examined sliding-window patching, which restores several adjacent layers at once, as ROME did. It typically gave at least 20% more peak effect than adding up single-layer patches, so it can make weak localisation look sharp. [§5][zn] Their advice: prefer STR when possible, avoid probability as the metric, and use logit difference; KL divergence, which compares whole output distributions, is also reasonable for finding circuits. [§6][zn] See [KL divergence](/en/wiki/kl-divergence/).
+
+### Which direction to patch
+
+Heimersheim and Nanda point out that patching has two directions, and they are not mirror images. Denoising copies clean activations into a corrupted run and asks what is sufficient to restore the behaviour. Noising copies corrupted activations into a clean run and asks what is necessary to keep it. [§2.3][hn]
+
+The difference shows up in simple logic. Suppose component C computes A AND B. Denoising A alone does nothing, because B is still corrupted; only C restores the output. Noising A alone breaks the output, so noising finds all three. With C = A OR B it is the other way round: denoising finds all three, noising finds only C. [§2.4][hn] Backup heads in IOI behave like OR gates. [§3.2][hn]
+
+The corrupted prompt also decides what you can find. Patching locates components that handle the difference between the two prompts, and nothing else. Swapping "Angela Merkel" for "Joe Biden" finds where the person is handled, not a circuit that knows the answer is a country. [§2.5][hn]
+
+For metrics, they trust logit difference most when metrics disagree. It is roughly linear in the residual stream and ignores components that boost every name equally. But it can rise when a patch merely damages the wrong answer. Probabilities change exponentially with logits: adding 2 to a logit can mean 1 or 40 percentage points, depending on where you start. Log-probability saturates once the answer is the top choice, and accuracy jumps at thresholds. [§4][hn]
+
+They recommend starting coarse, for example with the whole residual stream, then patching finer components, and finally using path patching to see which components interact. For large models they mention attribution patching as a fast approximation to activation patching; this article does not cover it further. [§2.2][hn]
+
+<h2 id="implementation">Patching a hand-built model</h2>
+
+This section patches a tiny model whose wiring we chose, so that we know the right answer. It is a synthetic toy written for this article, not a trained language model.
+
+The model's residual stream has 8 numbers. Positions 0–3 hold the subject; positions 4–7 hold one direction per city. Four components write into it:
+
+- **M1**, a ReLU "fact MLP": for subject $k$ it writes 2.0 onto city $k$.
+- **M2**: writes 1.5 onto every city when any subject is present, meaning "a city comes next".
+- **H**, a layer-2 "mover": reads the city part of the stream, removes its average and writes it back 1.5 times larger.
+- **N**, a layer-2 "negative head": reads the same and writes −0.5 times it, pushing against the answer.
+
+The output logits are the four city scores plus four filler tokens at 0. Subject 0 should give city 0. We score with the logit difference between city 0 and city 1 and with the probability of city 0, both normalised as in the equations above.
+
+- **Part 1** corrupts by symmetric replacement: subject 1 instead of subject 0. We denoise each component, then path-patch M1 into one reader at a time.
+- **Part 2** corrupts by Gaussian noise on all eight numbers of the clean embedding, averaged over 500 draws. The scale follows ROME's rule of three times the spread of the embeddings; unlike ROME, our toy has only one position to noise.
+- **Part 3** compares denoising and noising on an AND gate and an OR gate.
+
+```python
+# Activation patching on a tiny hand-built two-layer model (original toy, not a real LLM).
+# Residual stream: 8 numbers; dims 0-3 hold the subject, dims 4-7 one direction per city.
+# The model "recalls" city k for subject k. Vocabulary: 4 cities + 4 filler tokens.
+import numpy as np
+
+rng = np.random.default_rng(17)
+SUBJ, CITY = slice(0, 4), slice(4, 8)
+
+
+def embed(s):
+    r = np.zeros(8)
+    r[s] = 1.0
+    return r
+
+
+def centred_city(r):
+    out = np.zeros(8)
+    out[CITY] = r[CITY] - r[CITY].mean()
+    return out
+
+
+def run(r0, patch=None, path=None):
+    # patch: component -> output vector used everywhere downstream
+    # path: (component, reader) -> output vector seen only by that reader
+    patch, path = patch or {}, path or {}
+    out = {}
+    hidden = np.maximum(r0[SUBJ], 0)                     # M1: fact-recall MLP
+    out["M1"] = np.concatenate([np.zeros(4), 2.0 * hidden])
+    out["M2"] = np.zeros(8)                              # M2: "a city comes next"
+    out["M2"][CITY] = 1.5 * min(1.0, max(0.0, r0[SUBJ].sum()))
+    out.update({k: v for k, v in patch.items() if k in ("M1", "M2")})
+
+    def seen(comp, reader):
+        return path.get((comp, reader), out[comp])
+
+    out["H"] = 1.5 * centred_city(r0 + seen("M1", "H") + seen("M2", "H"))     # mover
+    out["N"] = -0.5 * centred_city(r0 + seen("M1", "N") + seen("M2", "N"))    # negative head
+    out.update({k: v for k, v in patch.items() if k in ("H", "N")})
+    final = r0 + sum(seen(c, "logits") for c in ("M1", "M2", "H", "N"))
+    logits = np.concatenate([final[CITY], np.zeros(4)])
+    return logits, out
+
+
+def metrics(logits):
+    p = np.exp(logits - logits.max())
+    p /= p.sum()
+    return logits[0] - logits[1], p[0]
+
+
+def report(label, ld, pr, base_c, base_x):
+    nld = round((ld - base_x[0]) / (base_c[0] - base_x[0]), 3) + 0.0
+    npr = (pr - base_x[1]) / (base_c[1] - base_x[1])
+    print(f"  {label:<26} logit-diff effect {nld:6.3f} | probability effect {npr:6.3f}")
+
+
+clean_r0 = embed(0)
+lc, clean = run(clean_r0)
+base_c = metrics(lc)
+print(f"clean run (subject 0): logit diff city0-city1 {base_c[0]:.3f}, P(city0) {base_c[1]:.3f}")
+
+print("\nPart 1: corruption by symmetric replacement (subject 0 -> subject 1)")
+corr_r0 = embed(1)
+base_x = metrics(run(corr_r0)[0])
+print(f"corrupted run: logit diff {base_x[0]:.3f}, P(city0) {base_x[1]:.3f}")
+print("denoising: copy one clean activation into the corrupted run")
+for comp in ("M1", "M2", "H", "N"):
+    report(f"patch {comp} output", *metrics(run(corr_r0, patch={comp: clean[comp]})[0]), base_c, base_x)
+print("path patching: clean M1 output reaches only one reader")
+for reader in ("logits", "H", "N"):
+    report(f"M1 -> {reader}", *metrics(run(corr_r0, path={("M1", reader): clean["M1"]})[0]),
+           base_c, base_x)
+
+print("\nPart 2: corruption by Gaussian noise on the embedding (500 draws)")
+nu = 3 * np.std([embed(s) for s in range(4)])
+noise = rng.normal(scale=nu, size=(500, 8))
+print(f"noise scale nu = 3 x embedding std = {nu:.3f}")
+gn = np.array([metrics(run(clean_r0 + z)[0]) for z in noise])
+base_g = gn.mean(0)
+print(f"corrupted run (mean): logit diff {base_g[0]:.3f}, P(city0) {base_g[1]:.3f}")
+for comp in ("M1", "M2", "H", "N"):
+    vals = np.array([metrics(run(clean_r0 + z, patch={comp: clean[comp]})[0]) for z in noise])
+    report(f"patch {comp} output", *vals.mean(0), base_c, base_g)
+
+print("\nPart 3: denoising vs noising on two-input gates (A, B -> C -> output)")
+print("  clean inputs give A = B = C = 1, corrupted inputs give A = B = C = 0")
+for gate, f in (("AND", lambda a, b: a * b), ("OR", lambda a, b: max(a, b))):
+    for comp in ("A", "B", "C"):
+        a, b = int(comp == "A"), int(comp == "B")            # corrupted run, one node clean
+        den = 1 if comp == "C" else f(a, b)
+        a, b = int(comp != "A"), int(comp != "B")            # clean run, one node corrupted
+        noi = 0 if comp == "C" else f(a, b)
+        print(f"  {gate:<3} patch {comp}: denoised output {den} | noised output {noi}")
+```
+
+The program prints:
+
+```text
+clean run (subject 0): logit diff city0-city1 4.000, P(city0) 0.924
+
+Part 1: corruption by symmetric replacement (subject 0 -> subject 1)
+corrupted run: logit diff -4.000, P(city0) 0.017
+denoising: copy one clean activation into the corrupted run
+  patch M1 output            logit-diff effect  1.000 | probability effect  1.000
+  patch M2 output            logit-diff effect  0.000 | probability effect  0.000
+  patch H output             logit-diff effect  0.750 | probability effect  0.824
+  patch N output             logit-diff effect -0.250 | probability effect -0.016
+path patching: clean M1 output reaches only one reader
+  M1 -> logits               logit-diff effect  0.500 | probability effect  0.428
+  M1 -> H                    logit-diff effect  0.750 | probability effect  0.824
+  M1 -> N                    logit-diff effect -0.250 | probability effect -0.016
+
+Part 2: corruption by Gaussian noise on the embedding (500 draws)
+noise scale nu = 3 x embedding std = 0.992
+corrupted run (mean): logit diff 2.476, P(city0) 0.458
+  patch M1 output            logit-diff effect  0.957 | probability effect  0.542
+  patch M2 output            logit-diff effect  0.000 | probability effect  0.026
+  patch H output             logit-diff effect  0.750 | probability effect  0.767
+  patch N output             logit-diff effect -0.250 | probability effect -0.105
+
+Part 3: denoising vs noising on two-input gates (A, B -> C -> output)
+  clean inputs give A = B = C = 1, corrupted inputs give A = B = C = 0
+  AND patch A: denoised output 0 | noised output 0
+  AND patch B: denoised output 0 | noised output 0
+  AND patch C: denoised output 1 | noised output 0
+  OR  patch A: denoised output 1 | noised output 1
+  OR  patch B: denoised output 1 | noised output 1
+  OR  patch C: denoised output 1 | noised output 0
+```
+
+**The clean and corrupted runs.** By hand: in the clean run city 0 gets $2+1.5+2.25-0.75=5$ and every other city $1.5-0.75+0.25=1$. So the logit difference is 4.000 and $P(\text{city }0)=e^5/(e^5+3e+4)=0.924$. The corrupted run is the mirror image: logit difference −4.000 and probability 0.017.
+
+**Denoising finds M1, H and N.** Restoring M1 restores everything (1.000 on both metrics), because H, N and the output all recompute from the clean value. Restoring H recovers 0.750 of the logit difference. M2 scores 0.000: it writes the same in both runs. N scores −0.250: its clean output pushes against city 0.
+
+**Probability nearly hides the negative head.** N's probability effect is only −0.016. The corrupted probability of city 0 is 0.017, so no patch can lower it by much. This is the blind spot Zhang and Nanda describe. The logit difference shows N clearly.
+
+**Path patching splits M1's effect.** Sending clean M1 only along its direct path to the output gives 0.500. Sending it only into H gives 0.750, and only into N gives −0.250. These add up to 1.000, the effect of patching M1 everywhere. They add up exactly only because this toy is linear once the subject is fixed; real models need not behave so neatly.
+
+**Gaussian noise changes the picture.** The noisy corrupted run still prefers city 0 on average (logit difference 2.476, probability 0.458). The noise often fails to remove the answer, which Heimersheim and Nanda warn about. Restoring M1 now recovers only 0.957 of the logit difference, because noise elsewhere in the embedding still reaches the output. The probability metric now shows N (−0.105), and gives M2 0.026: M2 boosts all cities equally, which the logit difference ignores but the probability does not.
+
+**Direction matters.** In the AND gate, denoising A or B alone leaves the output at 0, and only C restores it. Noising any of A, B or C breaks it. In the OR gate, denoising any one restores the output, while noising A or B alone changes nothing. So "denoising found only C" does not mean A and B are irrelevant.
+
+<h2 id="limitations">What patching can and cannot show</h2>
+
+This section lists the main limits of the method.
+
+**The answer depends on the settings.** Corruption method, metric and window size can change which components look important. Zhang and Nanda found different peaks and different head sets for the same tasks. [§3–5][zn] Report the settings, and check a finding under more than one.
+
+**Off-distribution corruption.** Gaussian noise creates inputs the model never saw, which can break mechanisms rather than remove information. [§3.2][zn] It is also sensitive to the noise level: Heimersheim and Nanda, citing Zhang and Nanda, note that slightly less noise than ROME used lets the model recover. [§2.5, footnote 3][hn] Zero ablation has a related problem: zero is an arbitrary value. [§2.1][ioi]
+
+**Only the difference between the prompts is traced.** A component that behaves the same on both prompts never shows up, however essential it is. [§2.5][hn] Results also hold only for the prompt distribution tested. [§3.2][hn]
+
+**Sufficiency is not necessity.** Denoising finds a set of components that can restore the behaviour, often a cross-section of the circuit. Noising finds components that are needed. Neither finds the smallest circuit. [§3, §5][hn]
+
+**Redundancy and negative parts blur the map.** Backup components take over when a main one is patched, so the main one looks weaker. Heimersheim and Nanda cite a finding that backups recover about 0.7 of the lost effect. [§3.2][hn] Negative components can make a partial circuit look complete; they call this unsolved. [§3.2][hn]
+
+**Circuits are partial.** The IOI circuit leaves MLPs and layer norms unexplained and fails the hardest completeness tests. [§4, §5][ioi] ROME's localisation concerns factual associations in specific models. [§3.7][rome]
+
+**Patching is costly.** A sweep that patches components one at a time needs one forward pass per component. For large models, Heimersheim and Nanda point to fast approximations such as attribution patching. [§2.2][hn]
+
+**The example is a toy.** Our model was built by hand to be easy to read, and it is linear once the subject is fixed. Trained models have nonlinear interactions, so effects need not add up.
+
+<h2 id="exercises">Exercises</h2>
+
+These exercises cover why upstream patches score high, a hand calculation, a counterexample on direction, a judgment about a published result and a choice of method.
+
+1. In Part 1, patching M1 scores 1.000 but patching H scores only 0.750, although H sits after M1 on the same route. Why can the earlier component score higher?
+
+   <strong>Answer:</strong> Restoring M1 lets everything downstream recompute from the clean value: H, N and the direct path to the output. So its effect includes every route through it. Restoring H restores only H's own output. That output already carries M1's influence through H, which is why patching H equals the path M1 → H (0.750). Heimersheim and Nanda describe the same mediation: a clean activation was computed from clean versions of everything before it.
+
+2. Using the model's numbers, compute the corrupted run's logits after N's clean output is patched in. Then compute the normalised logit-difference effect and the normalised probability effect.
+
+   <strong>Answer:</strong> In the corrupted run, city 1 has logit 5, and cities 0, 2 and 3 have logit 1. Clean N writes −0.75 on city 0 and +0.25 on the others; corrupted N wrote +0.25 on city 0 and −0.75 on city 1. After the patch: city 0 has $1-1=0$, city 1 has $5+1=6$, and cities 2 and 3 stay at 1. The logit difference is −6, so the effect is $(-6-(-4))/(4-(-4))=-0.25$. The probability of city 0 is $1/(1+e^6+2e+4)\approx1/413.9\approx0.0024$, so the effect is $(0.0024-0.0169)/(0.9243-0.0169)\approx-0.016$.
+
+3. "We denoised every component and only C restored the behaviour, so A and B play no role." Give a case where this is wrong.
+
+   <strong>Answer:</strong> If C computes A AND B, restoring A alone leaves B corrupted, so nothing is restored, and the same for B. Yet both are necessary. Noising reveals them: corrupting A alone breaks the output. Part 3 shows exactly this. Denoising tests sufficiency, not necessity.
+
+4. A paper corrupts with Gaussian noise, uses probability as the metric and a five-layer sliding window, and reports one sharp peak at the middle MLP layers. What would you re-check?
+
+   <strong>Answer:</strong> Each choice is known to sharpen or shift peaks. Zhang and Nanda found the GN peak two to five times higher than under STR. Sliding windows gave at least about 20% more peak effect than summed single layers, and probability hid negative components. Re-run with symmetric replacement prompts, single-layer patching and logit difference plus a second metric, and see what survives. ROME's own claim also rests on a separate test, freezing MLPs, which is worth checking too.
+
+5. You want to know whether an attention head affects the output directly, or only through a later head. Which experiment answers this?
+
+   <strong>Answer:</strong> Path patching. Patch the head's output only along its direct path to the logits, then only into the later head's input, and compare. Wang and colleagues used this to separate direct from indirect effects in IOI. In the toy, M1's direct path gives 0.500 and its path through H gives 0.750. Ordinary activation patching would mix the two.
+
+<h2 id="research">History and further reading</h2>
+
+This section traces where the method came from and what to read next.
+
+Intervening on a network's internal states builds on causal mediation analysis. Vig and colleagues brought it to language models in 2020. ROME's authors and Wang and colleagues both build on that work. [§2.1][rome] [§3][ioi]
+
+In 2022 two papers made patching central to interpretability. Meng and colleagues' causal tracing localised factual recall in GPT-2 XL and motivated editing facts in MLP weights. [§1][rome] Wang and colleagues introduced path patching and used it to reverse-engineer the IOI circuit in GPT-2 small. To their knowledge, it was the largest end-to-end attempt of its kind at the time. [Abstract][ioi]
+
+As the method spread, so did its variants. Zhang and Nanda (2023) ran the first systematic study of corruption and metric choices and turned the results into recommendations. [§1, §6][zn] Heimersheim and Nanda (2024) wrote practical advice on directions, prompt design and metrics. [§1.4][hn]
+
+Next steps: `mechanistic-interpretability` covers the features and circuits that patching tests. [Counterfactuals](/en/wiki/counterfactuals/) and [do-calculus](/en/wiki/do-calculus/) give the formal language of interventions. The [transformer](/en/wiki/transformer/) and [multi-head attention](/en/wiki/multihead-attention/) articles describe the components being patched. [Integrated gradients](/en/wiki/integrated-gradients/) and [saliency maps](/en/wiki/saliency-maps/) attribute outputs to inputs with gradients rather than interventions.
+
+[rome]: https://arxiv.org/abs/2202.05262v5
+[ioi]: https://arxiv.org/abs/2211.00593v1
+[zn]: https://arxiv.org/abs/2309.16042v2
+[hn]: https://arxiv.org/abs/2404.15255v1

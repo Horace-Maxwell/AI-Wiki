@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "activation-patching": ["mechanistic-interpretability", "transformer", "counterfactuals"],
+  "mechanistic-interpretability": ["transformer", "self-attention", "residual-connections"],
   "aleatoric-epistemic": ["expectation-variance", "entropy", "mutual-information", "bayes-theorem"],
   "concept-activation-vectors": ["linear-probes", "logistic-regression", "partial-derivatives", "hypothesis-testing"],
   "saliency-maps": ["backpropagation", "multilayer-perceptron", "convolution"],
@@ -882,6 +884,15 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["activation-patching", "do-calculus"],
+  ["activation-patching", "causal-graphs"],
+  ["activation-patching", "integrated-gradients"],
+  ["activation-patching", "linear-probes"],
+  ["mechanistic-interpretability", "activation-patching"],
+  ["mechanistic-interpretability", "sparse-autoencoders"],
+  ["mechanistic-interpretability", "in-context-learning"],
+  ["mechanistic-interpretability", "linear-probes"],
+  ["mechanistic-interpretability", "interpretable-models"],
   ["aleatoric-epistemic", "gaussian-processes"],
   ["aleatoric-epistemic", "dropout"],
   ["aleatoric-epistemic", "active-learning"],

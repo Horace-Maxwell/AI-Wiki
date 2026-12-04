@@ -1,0 +1,306 @@
+---
+{"topic": "mechanistic-interpretability", "locale": "zh", "title": "机制可解释性：逆向工程网络内部的计算", "description": "机制可解释性试图找出训练好的网络内部的特征和回路，以此解释网络。了解回路观点、Transformer 回路框架（残差流、QK 与 OV 回路）、归纳头、叠加与稀疏自编码器，以及这些证据能走多远。", "kind": "concept", "level": "advanced", "sources": ["olah-zoom-in-2020-scoped-017", "elhage-transformer-circuits-2021-scoped-017", "olsson-induction-heads-2022-scoped-017", "elhage-toy-superposition-2022-scoped-017", "bricken-monosemanticity-2023-scoped-017"], "version": 1, "review": "written"}
+---
+<h2 id="intuition">打开黑箱</h2>
+
+机制可解释性试图弄清训练好的神经网络内部的算法，以此解释网络。它寻找网络用来计算的部件，即特征，以及权重如何把特征连成回路。目标是得到一种可以检验的解释：改动权重之前，就能预测会发生什么。[引言][olsson] [自然科学][zoomin]
+
+大多数解释方法只看外部。比如显著性图告诉你，某一次预测中哪些输入像素起了作用。机制可解释性问的是另一个问题：网络一步一步到底算了什么？它把模型当作一个编译好的程序，尝试逆向工程，也就是从一个能运行的系统反推出它的设计。[引言][olsson]
+
+下面是一个结果的样子。小型 [Transformer](/zh/wiki/transformer/) 语言模型会学出一对配合工作的注意力头。注意力头是一个小单元，决定看前文中的哪些词元、从它们那里复制什么。第一个头给每个词元标上它前面那个词元。第二个头随后在前文中找到当前词元出现过的位置，并把紧跟其后的词元复制过来。举一个我们自己简化的例子：如果前文中“Mr”后面跟着“Dursley”，那么下一次出现“Mr”时，模型就会预测“Dursley”。研究者是通过读权重找到这个回路的，而不只是观察输出。[归纳头][framework]
+
+有两个障碍让这件事很难。第一，单个神经元常常是多义的：一个神经元会对好几种互不相关的东西放电，比如猫脸和汽车车头。第二，网络存储的特征似乎比它的神经元还多，这种现象叫叠加（superposition）。这个领域近年的大量工作，就是要拆开叠加，让特征能够一个一个地读出来。[多义神经元][zoomin] [引言][toy]
+
+本文介绍回路观点、Transformer 框架、归纳头、叠加和稀疏自编码器，最后说明这些证据能证明什么、不能证明什么。通过干预激活来检验回路主张，另有专文 `activation-patching`。
+
+<h2 id="theory">特征、回路与叠加</h2>
+
+本节按这个领域发展的顺序讲主要思想。内容包括视觉模型中的特征与回路、Transformer 的数学框架、归纳头、叠加和字典学习。
+
+### 特征、回路与普遍性
+
+2020年，Olah 等人提出三条主张，并说明它们是有意写得带推测性的。第一，特征是网络的基本单位，每个特征对应一个方向，即一层中若干神经元的加权组合。第二，由权重连接起来的特征构成回路，回路是网络中的小型子图。第三，在不同任务上训练的不同模型里，会形成相似的特征和回路，他们称之为普遍性。[三条推测性主张][zoomin]
+
+他们的主要例子，是图像模型 InceptionV1 早期一层中的一族曲线检测器。每个单元对某个朝向的曲线有反应，整族合起来覆盖所有朝向。证据来自多个方面。作者生成了能激发该单元的图像，收集了能激发它的真实图像，并测试了合成曲线和旋转后的输入。他们还从权重中读出了一个检测曲线的算法，并检查后面的单元怎样使用它。[主张1][zoomin]
+
+并非每个神经元都这么干净。InceptionV1 中有一个神经元对猫脸、汽车车头和猫腿都有反应。这样的多义神经元让回路很难读：如果一个有五种含义的神经元连到另一个有五种含义的神经元，它们之间那一个权重就混合了25种关系。[多义神经元][zoomin]
+
+同一篇文章展示了一个成因。一个检测汽车的单元，把信号传给下一层的几个单元，而这几个单元主要在检测狗。作者把这叫作叠加，并认为它节省了神经元；只要汽车和狗很少同时出现，这就行得通。[叠加中的汽车][zoomin]
+
+他们还认为，回路让可解释性变得可证伪。如果你理解了一个回路，你应当能预测改动它的权重后会有什么变化。代价是范围：每条结论只覆盖网络的一小部分。[自然科学][zoomin] 当时他们支持普遍性的证据只是零星观察：在几种视觉架构中都看到了少数低层特征。[主张3][zoomin]
+
+### 残差流与注意力头
+
+2021年，Elhage 等人把这套研究方法用到 Transformer 上。为了让数学干净，他们研究小型的纯注意力模型：没有 MLP 层，没有偏置，也不考虑层归一化。他们直说 MLP 层要难理解得多，并称这是一个重大弱点。[模型简化][framework]
+
+核心对象是残差流。在带[残差连接](/zh/wiki/residual-connections/)的 Transformer 中，每一层从一个不断累加的向量读取输入，再把输出加回去。残差流就是这个累加和：词元嵌入加上之前所有层的输出。每一层用一个线性映射从中读取，再以相加的方式写入。所以作者把它看作一条通信信道，各层通过它互相传递信息。[残差流][framework]
+
+由于读和写都是线性的，任意两层之间都可以用一个矩阵乘积联系起来。把前一层的输出权重乘以后一层的输入权重，就得到后一层在多大程度上读取前一层写下的内容。作者把这些乘积称为虚拟权重。[虚拟权重][framework]
+
+注意力层通常写成“先把各个头拼接起来，再乘一个输出矩阵”。这个框架把输出矩阵按头切成块：
+
+$$x_{\mathrm{out}}=x_{\mathrm{in}}+\sum_{h}W_O^{h}r^{h}$$
+
+直白地说：每个头 $h$ 算出一个结果向量 $r^h$，用输出矩阵中属于自己的那一块 $W_O^h$ 映射，结果直接相加进残差流。所以各个头是独立且可加的，可以分开研究。[独立且可加][framework] 标准的写法见[多头注意力](/zh/wiki/multihead-attention/)。
+
+每个头再做两件可以分开的事：决定把信息从哪里搬到哪里，以及决定搬什么。框架把一个头写成：
+
+$$h(x)=\big(A\otimes W_OW_V\big)\,x,\qquad A=\mathrm{softmax}\!\big(x^{\top}W_Q^{\top}W_K\,x\big)$$
+
+直白地说：注意力模式 $A$ 由查询和键的得分经过 [softmax](/zh/wiki/softmax/) 得到，负责在位置之间混合信息。矩阵 $W_OW_V$ 分别作用在每个词元的向量上，决定从源词元读什么、往目标词元写什么。符号 $\otimes$ 表示两者作用在不同的轴上，一个是位置，一个是特征。[信息搬运][framework]
+
+由此得到两个有名字的回路。QK 回路由 $W_Q^{\top}W_K$ 构成，决定哪个词元关注哪个词元。OV 回路由 $W_OW_V$ 构成，决定被关注的词元如何改变输出。这两个乘积都是低秩矩阵，查询、键和值只是计算它们的中间步骤。如果把注意力模式固定住，这个头就是一个线性函数。[观察][framework] 常见的查询、键、值写法见[自注意力](/zh/wiki/self-attention/)。
+
+### 小型 Transformer 算的是什么
+
+有了这个视角，作者逐层读小模型。没有注意力层的 Transformer 通过嵌入和反嵌入把每个词元直接映射到 logit（softmax 之前的得分）。所以它只能学到哪个词元常跟在哪个词元后面，也就是二元组统计。[零层][framework]
+
+单层纯注意力模型多了跳跃三元组（skip-trigram）。一个头可以从当前词元 B 关注回更早的词元 A。它随后提高某个下一个词元 C 的概率，形成“A … B C”这样的模式。对每个头，可以把 QK 和 OV 回路乘开，得到覆盖整个词表的表格，不用运行模型就能读。结果发现很多头在复制：被关注的词元会提高它自己的概率。[单层][framework]
+
+读这些表格仍然很难。词表约有五万个词元时，一张 OV 表约有25亿个元素。[跳跃三元组][framework]
+
+两层模型可以组合注意力头。后面的头可以在它的查询、键或值中，读到前面的头写下的东西。作者称之为 Q 组合、K 组合和 V 组合。Q 组合和 K 组合改变一个头关注哪里；V 组合则产生“虚拟头”，表现得像一个更长的单一头。[三种组合][framework]
+
+### 归纳头
+
+在小型两层纯注意力模型中，组合主要被用来构造归纳头。第一层的一个头关注前一个词元，并把它复制到当前位置。第二层的一个头再用这份错开一位的信息来计算键。于是，当它搜索当前词元时，实际找到的是前文某次出现之后紧跟的那个位置，并把那里的词元复制过来。[归纳头如何工作][framework]
+
+结果就是补全 $[a][b]\ldots[a]\to[b]$ 这样的模式。即使是重复出现的随机词元序列，它也能工作，因为它依靠的是规则，而不是学到的词语统计。作者在权重中检验了这个机制：归纳头有一个负责复制的 OV 回路，以及一个匹配相同词元的 QK 项。[功能；检验理论][framework]
+
+2022年，Olsson 等人按行为来定义归纳头，以便在更大的模型中寻找它们。在一段重复的随机序列上，归纳头会关注前文中后面跟着当前词元的那些词元，这叫前缀匹配。它的输出随后会提高被关注词元的 logit，这叫复制。[关键概念][olsson]
+
+他们把[上下文学习](/zh/wiki/in-context-learning/)量化为：上下文中第500个词元的损失减去第50个词元的损失。在训练早期，大约第25亿到50亿个词元之间，层数多于一层的模型会经历一次急剧的变化。归纳头形成，上下文学习从不到0.15奈特跳到约0.4奈特，训练损失曲线上出现一个小鼓包。单层模型则完全没有这些现象。[论证1][olsson]
+
+他们根据六条证据主张，归纳头可能是大部分上下文学习背后的机制。他们仔细地给证据分了等级：对小型纯注意力模型，证据强且是因果性的；对大模型，证据主要是相关性的。他们称整体论证是间接的。[引言；证据表][olsson]
+
+### 叠加
+
+Elhage 等人2022年关于玩具模型的论文，问的是网络什么时候会存储比维度更多的特征。他们称之为叠加。当特征稀疏，也就是每个特征大多数时候为零时，叠加让模型能压缩到线性模型做不到的程度。代价是干扰：一个特征的方向与其他特征有重叠，于是它看起来部分像其他特征。[引言][toy]
+
+数学上有两个事实让这件事说得通。在 $n$ 维空间中，只有 $n$ 个向量能两两严格正交，但可以有指数多个向量两两几乎正交。压缩感知还表明，稀疏向量往往能从更低维的投影中恢复出来。[叠加假说][toy]
+
+他们的玩具模型把 $n$ 个特征用 $h=Wx$ 压进 $m$ 个隐藏数，再尝试重建：
+
+$$x'=\mathrm{ReLU}\!\big(W^{\top}Wx+b\big),\qquad L=\sum_{x}\sum_{i}I_i\,(x_i-x'_i)^2$$
+
+直白地说：$W$ 的第 $i$ 列 $W_i$ 是存放特征 $i$ 的方向。模型用同一个矩阵把特征读回来，加上偏置 $b$，再过一个 [ReLU](/zh/wiki/relu/)。损失是平方重建误差，特征 $i$ 按它的重要性 $I_i$ 加权。每个特征以一定概率为零，否则在0到1之间均匀分布。[实验设置][toy]
+
+结果很清楚。线性模型（没有 ReLU）总是只存最重要的 $m$ 个特征，很像[主成分分析](/zh/wiki/pca/)。特征稠密时，ReLU 模型也一样。特征越来越稀疏时，它开始用叠加存下额外的特征，先是成对的反向组合（两个特征位于同一方向的两端），然后是其他几何形状。[基本结果][toy]
+
+ReLU 为什么重要？当输入中只有一个特征活跃时，让另一个输出变成负数的干扰是免费的，因为 ReLU 会把它截为零。负偏置还能把小的正干扰压到零以下。[数学理解][toy] 一个特征是被丢掉、以叠加方式存储，还是独占一个维度，会随稀疏度和重要性急剧切换，就像物理中的相变。[相变][toy]
+
+作者预期叠加和多义神经元会出现在真实网络中，但对几何结构和训练动力学的结论把握小得多。[讨论][toy] 他们列出三条出路。一是训练没有叠加的模型：在玩具模型中，对隐藏激活加 L1 惩罚就能去掉叠加，代价是损失变大。二是训练之后找出一组过完备的特征方向，这正是经典的字典学习问题。三是两者结合。[三条出路][toy]
+
+### 稀疏自编码器即字典学习
+
+2023年，Bricken 等人在一个真实但很小的模型上走了第二条路：一个单层 Transformer，MLP 有512个神经元，用1000亿个词元的文本训练。他们在这个 MLP 的80亿个激活样本上训练了一个稀疏自编码器。它的任务是把每个激活向量改写成许多特征方向的稀疏加权和。[问题设定][mono]（[稀疏自编码器](/zh/wiki/sparse-autoencoders/)的一般思想另有专文。）
+
+$$\mathbf{x}\approx\mathbf{b}+\sum_i f_i(\mathbf{x})\,\mathbf{d}_i,\qquad f_i(\mathbf{x})=\mathrm{ReLU}\big(W_e(\mathbf{x}-\mathbf{b}_d)+\mathbf{b}_e\big)_i$$
+
+直白地说：激活向量 $\mathbf{x}$ 被近似为一个偏置加上若干单位方向 $\mathbf{d}_i$（解码器的列）的加权和。特征 $i$ 的权重 $f_i(\mathbf{x})$ 由一个 ReLU 编码器给出。训练时最小化平方重建误差加上 L1 惩罚，让大多数 $f_i$ 保持为零。字典中的方向可以比神经元多得多：他们试过的规模从512个（与神经元一样多）到131,072个。[特征分解；问题设定][mono]
+
+他们报告说，许多学到的特征比神经元容易解释得多。有些特征在神经元基下根本看不到，比如一个在希伯来文字上放电的特征。人为打开一个特征，可以引导模型写出的内容。字典变大时，特征会分裂成一族：一个 base64 特征变成三个，再变成很多个。[结果摘要；特征分裂][mono]
+
+他们还发现，去掉叠加并不能去掉多义性。一个被强制只有独热激活的网络仍有多义神经元，因为在交叉熵损失下，一个覆盖两个特征的神经元可以胜过只覆盖一个特征的神经元。练习3推演了他们的例子。[为何不用架构方法][mono]
+
+<h2 id="implementation">用 numpy 做叠加和稀疏自编码器</h2>
+
+本节用自己的数字搭建叠加玩具模型，再训练一个很小的稀疏自编码器，找回隐藏的特征。一切都是合成的，所以真实特征已知；在真实模型中则未知。
+
+- <strong>第1部分</strong>：五个特征，每个以0.05的概率活跃（稀疏）或总是活跃（稠密），被压进两个隐藏数。重要性按 $0.8^i$ 递减。我们训练三个版本：稀疏数据上的线性模型、稠密数据上的 ReLU 模型、稀疏数据上的 ReLU 模型。梯度手写，优化器用 Adam。
+- <strong>第2部分</strong>：取稀疏 ReLU 模型的两维隐藏向量 $h=Wx$，训练一个有五个隐单元的稀疏自编码器，L1 惩罚取两种强度。再把每个学到的方向与真实特征方向比较。
+
+```python
+# Superposition in a toy model and a sparse autoencoder that recovers the features.
+# Original synthetic experiment (numpy only); no real language model is involved.
+import numpy as np
+
+rng = np.random.default_rng(17)
+
+
+def adam_step(params, grads, state, lr, t, b1=0.9, b2=0.999):
+    for k in params:
+        m, v = state.get(k, (0.0, 0.0))
+        m = b1 * m + (1 - b1) * grads[k]
+        v = b2 * v + (1 - b2) * grads[k] ** 2
+        state[k] = (m, v)
+        params[k] -= lr * (m / (1 - b1 ** t)) / (np.sqrt(v / (1 - b2 ** t)) + 1e-8)
+
+
+def features(batch, n, p_active):
+    # each feature is zero with probability 1 - p_active, else uniform on [0, 1]
+    return rng.random((batch, n)) * (rng.random((batch, n)) < p_active)
+
+
+def train_toy(n, m, p_active, importance, relu, steps=2500):
+    # h = W x (m numbers), x' = ReLU(W^T h + b); loss = importance-weighted squared error
+    P = {"W": rng.normal(scale=0.3, size=(m, n)), "b": np.zeros(n)}
+    state = {}
+    for t in range(1, steps + 1):
+        X = features(512, n, p_active)
+        Z = X @ P["W"].T @ P["W"] + P["b"]
+        dZ = 2 * importance * ((np.maximum(Z, 0) if relu else Z) - X) / len(X)
+        if relu:
+            dZ = dZ * (Z > 0)
+        G = X.T @ dZ
+        adam_step(P, {"W": P["W"] @ (G + G.T), "b": dZ.sum(0)}, state, 0.01, t)
+    return P["W"], P["b"]
+
+
+def train_sae(H, latents, l1, steps=3000):
+    # f = ReLU(We^T (h - bd) + be), h_hat = Wd^T f + bd, unit-norm decoder rows
+    d = H.shape[1]
+    P = {"We": rng.normal(scale=0.5, size=(d, latents)), "be": np.zeros(latents),
+         "bd": H.mean(0)}
+    P["Wd"] = P["We"].T / np.linalg.norm(P["We"].T, axis=1, keepdims=True)
+    state = {}
+    for t in range(1, steps + 1):
+        Hb = H[rng.integers(0, len(H), 256)]
+        Z = (Hb - P["bd"]) @ P["We"] + P["be"]
+        F = np.maximum(Z, 0)
+        dHat = 2 * (F @ P["Wd"] + P["bd"] - Hb) / len(Hb)
+        dZ = (dHat @ P["Wd"].T + l1 / len(Hb)) * (Z > 0)
+        grads = {"Wd": F.T @ dHat, "We": (Hb - P["bd"]).T @ dZ, "be": dZ.sum(0),
+                 "bd": dHat.sum(0) - (dZ @ P["We"].T).sum(0)}
+        adam_step(P, grads, state, 0.01 * (1 - t / (steps + 1)), t)
+        P["Wd"] /= np.linalg.norm(P["Wd"], axis=1, keepdims=True)
+    return P
+
+
+def fmt(v):
+    return " ".join(f"{x:6.2f}" for x in v)
+
+
+n, m = 5, 2
+importance = 0.8 ** np.arange(n)
+print(f"Part 1: {n} features, {m} hidden dimensions, importance {fmt(importance)}")
+for name, p, relu in (("linear, sparse", 0.05, False), ("ReLU, dense   ", 1.0, True),
+                      ("ReLU, sparse  ", 0.05, True)):
+    W, b = train_toy(n, m, p, importance, relu)
+    norms = np.linalg.norm(W, axis=0)
+    print(f"  [{name}] ||W_i||: {fmt(norms)} | represented (norm > 0.5): {int((norms > 0.5).sum())}")
+U = W / np.linalg.norm(W, axis=0)
+angles = np.sort(np.degrees(np.arctan2(W[1], W[0])) % 360)
+print("  sparse ReLU model, angles of the 5 feature directions:", fmt(angles))
+print("  gaps between neighbouring directions (degrees):     ",
+      fmt(np.diff(np.append(angles, angles[0] + 360))))
+interference = [sum((U[:, i] @ W[:, j]) ** 2 for j in range(n) if j != i) for i in range(n)]
+print("  interference sum_j (W_i_hat . W_j)^2 per feature:   ", fmt(interference))
+print("  bias b:                                             ", fmt(b))
+x = np.zeros(n)
+x[0] = 1.0
+pre = x @ W.T @ W + b
+print("  only feature 0 on: before ReLU", fmt(pre))
+print("                      after ReLU", fmt(np.maximum(pre, 0)))
+
+print("\nPart 2: read the 2-number hidden vectors h = W x of the sparse model")
+X = features(50000, n, 0.05)
+H = X @ W.T
+print(f"  true active features per input: {np.mean((X > 0).sum(1)):.2f}")
+print("  |cos| of each feature with hidden axis 1:", fmt(np.abs(U[0])))
+print("  |cos| of each feature with hidden axis 2:", fmt(np.abs(U[1])))
+for l1 in (0.03, 0.3):
+    S = train_sae(H, n, l1)
+    F = np.maximum((H - S["bd"]) @ S["We"] + S["be"], 0)
+    Hhat = F @ S["Wd"] + S["bd"]
+    fve = 1 - np.sum((Hhat - H) ** 2) / np.sum((H - H.mean(0)) ** 2)
+    best = (U.T @ S["Wd"].T).max(1)
+    print(f"  SAE with 5 latents, L1 = {l1}: best cosine per true feature {fmt(best)}")
+    print(f"      variance explained {fve:.3f} | active latents per input {np.mean((F > 0).sum(1)):.2f}")
+```
+
+程序输出：
+
+```text
+Part 1: 5 features, 2 hidden dimensions, importance   1.00   0.80   0.64   0.51   0.41
+  [linear, sparse] ||W_i||:   1.00   1.00   0.01   0.01   0.04 | represented (norm > 0.5): 2
+  [ReLU, dense   ] ||W_i||:   1.00   1.00   0.03   0.01   0.01 | represented (norm > 0.5): 2
+  [ReLU, sparse  ] ||W_i||:   1.13   1.12   1.14   1.12   1.10 | represented (norm > 0.5): 5
+  sparse ReLU model, angles of the 5 feature directions:  22.61  95.20 163.79 234.60 308.79
+  gaps between neighbouring directions (degrees):       72.59  68.59  70.81  74.19  73.82
+  interference sum_j (W_i_hat . W_j)^2 per feature:      1.87   1.90   1.84   1.93   1.92
+  bias b:                                               -0.22  -0.25  -0.25  -0.26  -0.24
+  only feature 0 on: before ReLU   1.06   0.10   0.11  -1.29  -1.28
+                      after ReLU   1.06   0.10   0.11   0.00   0.00
+
+Part 2: read the 2-number hidden vectors h = W x of the sparse model
+  true active features per input: 0.25
+  |cos| of each feature with hidden axis 1:   0.63   0.92   0.58   0.96   0.09
+  |cos| of each feature with hidden axis 2:   0.78   0.38   0.82   0.28   1.00
+  SAE with 5 latents, L1 = 0.03: best cosine per true feature   1.00   0.95   0.97   0.97   0.84
+      variance explained 0.999 | active latents per input 0.40
+  SAE with 5 latents, L1 = 0.3: best cosine per true feature   1.00   0.99   1.00   1.00   1.00
+      variance explained 0.904 | active latents per input 0.27
+```
+
+<strong>只有稀疏特征才会叠加。</strong>范数 $\lVert W_i\rVert$ 说明特征 $i$ 是否被存下。线性模型即使在稀疏数据上也只保留两个特征：1.00、1.00，其余接近零。稠密数据上的 ReLU 模型也一样。只有稀疏数据上的 ReLU 模型存下了全部五个，每个范数约1.1。
+
+<strong>五个方向构成一个五边形。</strong>它们的角度间隔在68.59到74.19度之间，接近正五边形的72度。现在每个特征都与其他特征重叠：干扰分数约为1.9。分数为0表示没有重叠；按 Elhage 等人的解读，达到1或以上就意味着有一组其他特征能像特征 $i$ 本身一样强地激活 $W_i$。[基本结果][toy]五个偏置都是负的，约为 −0.24。
+
+<strong>ReLU 滤掉了一部分干扰。</strong>只打开特征0。ReLU 之前，五边形另一侧的两个特征得到 −1.29 和 −1.28，被 ReLU 截为0。两个邻居得到0.10和0.11，这部分漏了过去。这就是用两个数存五个特征的代价。它之所以小，只是因为两个特征很少同时打开。
+
+<strong>隐藏轴是混合的。</strong>两个隐藏轴各自都与好几个特征部分对齐。例如轴1与两个不同特征的余弦分别是0.92和0.96。所以看一个轴并不能看出一个特征。（这里的 $h$ 没有激活函数，所以它的轴不是特权意义上的神经元；叠加并不需要特权基。）
+
+<strong>自编码器找回了特征，但有取舍。</strong>惩罚弱时（L1 = 0.03），它的重建几乎完美，解释了0.999的方差。但方向更模糊，有一个余弦只有0.84，并且每个输入平均有0.40个活跃隐单元，而真实值是0.25。惩罚强时（L1 = 0.3），每个真实方向都以至少0.99的余弦被找到，活跃隐单元为0.27，接近真实值。代价是重建：只解释了0.904的方差。没有哪个单一数字能说明哪次运行“对”；这与 Bricken 等人的报告一致：他们没有找到令人满意的指标。[如何判断][mono]
+
+<h2 id="limitations">证据还不能说明什么</h2>
+
+本节列出主要局限，其中大多数是原作者自己指出的。
+
+<strong>玩具模型终究是玩具。</strong>Transformer 框架是在没有 MLP 层、偏置和层归一化的纯注意力模型上发展出来的。作者称缺少 MLP 是一个重大弱点。[模型简化][framework] 叠加是在小型 ReLU 网络中演示的，作者说几何和动力学方面的结果未必能推广。[讨论][toy]
+
+<strong>关于大模型的主张多是相关性的。</strong>归纳头驱动大部分上下文学习这一论证，在小模型上很强，在大模型上则主要是相关性的。作者称之为间接论证。[引言][olsson] 2020年时，普遍性只有零星观察支持。[主张3][zoomin]
+
+<strong>特征只解释了模型的一部分。</strong>Bricken 等人用自编码器的重建替换了 MLP 的激活。在他们的主要运行中，这样保留了 MLP 降低损失贡献的79%。131,072个特征、L1 惩罚更小的字典保留了94.5%。作者提醒要对这些数字“大打折扣”：剩下的部分可能藏着一条长尾的特征。[解释了模型多少][mono]
+
+<strong>好字典没有公认的指标。</strong>重建误差、稀疏度和人的判断会拉向不同方向。第2部分在小尺度上展示了这种取舍：重建更好的那次运行，找到的特征更模糊。[如何判断][mono]
+
+<strong>特征可能反映的是数据而不是模型。</strong>激活混合了数据分布和模型对它的变换。Bricken 等人用两种方式做了检查。权重被随机打乱的模型给出了许多单词元特征，其余的大多数作者也解释不通。他们还检验特征在下游的作用：把特征关掉，以及把特征固定为打开。[模型还是数据][mono] 有这类干预支持时，关于特征的主张最有力；相关工具见 `activation-patching`。
+
+<strong>神经元、特征与多义性不是一回事。</strong>在交叉熵损失下，去掉叠加并不保证得到单义神经元。[为何不用架构方法][mono] 反过来，一个在高激活样本上看起来可解释的方向，它的弱激活里仍可能藏着一些多义性，而弱激活恰恰最难解释。[注意事项；解释了模型多少][mono]
+
+<strong>范围狭窄。</strong>一个回路解释的是一个模型在一种输入分布上的一种行为。这让它可检验，也限制了它。[自然科学][zoomin]
+
+<strong>例子是合成的。</strong>玩具只有五个已知特征和两个维度。自编码器的设置（五个隐单元、两种 L1 强度、递减的学习率、每步之后把解码器行重新归一化）是我们自己定的；只有“特征方向取单位长度”这一点沿用了 Bricken 等人的描述。真实激活的特征未知，维度成千上万。
+
+<h2 id="exercises">练习</h2>
+
+这些练习涉及线性模型为何不叠加、两道手算题、一个说过头的主张，以及方法选择。
+
+1. 在第1部分中，为什么线性模型即使在稀疏数据上，也从不存超过两个特征？
+
+   <strong>答案：</strong>没有非线性时，两个存储方向之间的任何重叠都会直接变成重建误差，没有东西能把它滤掉。Elhage 等人解释说，在线性模型中，多存一个特征的好处永远抵不过它带来的干扰。所以模型只保留最重要的 $m$ 个特征，很像主成分分析。第1部分印证了这一点：范数为1.00、1.00，其余三个接近零。
+
+2. 二维平面上有五个单位向量，彼此相隔72°，所有偏置都是 −0.3。只有特征0打开，取值为1。算出 $\mathrm{ReLU}(W^{\top}Wx+b)$ 的五个输出，再算特征0的干扰分数。
+
+   <strong>答案：</strong>用 $\cos72^\circ\approx0.309$ 和 $\cos144^\circ\approx-0.809$。特征0：$1-0.3=0.7$。邻居：$0.309-0.3=0.009$。远处的特征：$-0.809-0.3=-1.109$，被截为0。输出为：0.7、0.009、0.009、0、0。干扰分数：$2\times0.309^2+2\times0.809^2\approx0.191+1.309=1.50$。第1部分打印出约1.9，是因为它的范数约为1.12，而 $1.50\times1.12^2\approx1.88$。
+
+3. Bricken 等人的单神经元例子：四个互斥特征 A–D 出现的可能性相同，每个都预测自己的下一个词元。一个二值神经元要么放电，要么不放电。计算以下两种情况的期望交叉熵：(a) 只在 A 上放电；(b) 在 A 或 B 上放电。
+
+   <strong>答案：</strong>(a) A 出现时（概率1/4），模型确定地预测 A，损失为0；否则它在 B、C、D 上平均分配，损失为 $\ln3$。期望损失为 $\frac34\ln3\approx0.824$。(b) 放电时在 A、B 上平均分配，否则在 C、D 上平均分配：每次损失都是 $\ln2\approx0.693$。(b) 更低，所以即使没有叠加，多义神经元也会胜出。
+
+4. “已经证明归纳头导致了大型语言模型中的大部分上下文学习。”这句话错在哪里？
+
+   <strong>答案：</strong>它夸大了证据。Olsson 等人对小型纯注意力模型有强的因果证据和机制证据。对大模型，他们的证据主要是相关性的：归纳头和上下文学习在同一个训练窗口中出现。他们称这是间接论证。公允的说法是：归纳头可能是大部分上下文学习的机制；对小模型证据强，对大模型只是提示性的。
+
+5. 一个团队想知道某个 MLP 层是否有一个“这段文本是 Python 代码”的特征。他们应当 (a) 查看每个神经元激活最高的样本，(b) 在这一层上训练稀疏自编码器并查看特征，还是 (c) 两者都做，然后再做干预？
+
+   <strong>答案：</strong>(c)。神经元可能是多义的，所以 (a) 可能漏掉分散在许多神经元上的特征；Bricken 等人就发现了在神经元基下看不到的特征。稀疏自编码器能给出候选方向，但结果依赖 L1 强度等设置，第2部分就是例子。最后要做因果检验：关掉这个特征或把它固定为打开，看输出受到什么影响（见 `activation-patching`）。
+
+<h2 id="research">历史与延伸阅读</h2>
+
+本节梳理这个领域的主要思想是怎样出现的，以及接下来读什么。
+
+回路研究源自发表在 Distill 上的视觉模型工作。《Zoom In》（2020）提出了三条推测性主张，并把这个领域比作早期细胞生物学，后者同样始于定性观察。[结语][zoomin]
+
+随后研究转向语言模型。《A Mathematical Framework for Transformer Circuits》（2021年12月）提出了残差流视角、QK 与 OV 回路以及归纳头。[结果摘要][framework]《In-context Learning and Induction Heads》（2022年3月）研究了34个模型，做了五万多次注意力头消融，把这些头与上下文学习联系起来。[引言][olsson]
+
+《Toy Models of Superposition》（2022年9月）直接演示了叠加，并把寻找特征表述为字典学习问题。[引言；三条出路][toy]《Towards Monosemanticity》（2023年10月）把稀疏自编码器用到一个真实的单层 Transformer 上，报告了大量可解释的特征。[结果摘要][mono]
+
+下一步：`activation-patching` 讲如何对回路主张做因果检验，[稀疏自编码器](/zh/wiki/sparse-autoencoders/)讲一般方法。[线性探针](/zh/wiki/linear-probes/)以相关性的方式读取表示，[可解释模型](/zh/wiki/interpretable-models/)本身就可读。[显著性图](/zh/wiki/saliency-maps/)、[积分梯度](/zh/wiki/integrated-gradients/)等输入归因方法回答的是另一个问题：哪些输入起了作用，而不是计算如何进行。
+
+[zoomin]: https://distill.pub/2020/circuits/zoom-in/
+[framework]: https://transformer-circuits.pub/2021/framework/index.html
+[olsson]: https://transformer-circuits.pub/2022/in-context-learning-and-induction-heads/index.html
+[toy]: https://transformer-circuits.pub/2022/toy_model/index.html
+[mono]: https://transformer-circuits.pub/2023/monosemantic-features/index.html
