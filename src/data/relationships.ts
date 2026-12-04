@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "counterfactuals": ["structural-causal-models", "causal-inference", "backdoor-adjustment"],
+  "do-calculus": ["causal-graphs", "backdoor-adjustment", "frontdoor-adjustment"],
   "causal-graphs": ["bayesian-networks", "independence", "causal-inference"],
   "structural-causal-models": ["causal-inference", "conditional-probability", "linear-regression"],
   "frontdoor-adjustment": ["backdoor-adjustment", "structural-causal-models"],
@@ -860,6 +862,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["counterfactuals", "potential-outcomes"],
+  ["counterfactuals", "pearl"],
+  ["counterfactuals", "heterogeneous-treatment-effects"],
+  ["counterfactuals", "randomized-experiments"],
+  ["do-calculus", "causal-graphs"],
+  ["do-calculus", "instrumental-variables"],
+  ["do-calculus", "counterfactuals"],
   ["causal-graphs", "bayesian-networks"],
   ["causal-graphs", "structural-causal-models"],
   ["causal-graphs", "markov-random-fields"],
