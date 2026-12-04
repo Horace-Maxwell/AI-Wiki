@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ai-privacy": ["privacy-engineering", "logistic-regression", "roc-auc"],
+  "algorithmic-discrimination": ["logistic-regression", "hypothesis-testing"],
   "representation-harms": ["word2vec", "distributed-representations", "hypothesis-testing"],
   "dataset-bias": ["sampling-bias", "slice-evaluation", "data-labeling"],
   "fairness-tradeoffs": ["fairness-definitions", "confusion-matrix", "roc-auc"],
@@ -1006,6 +1008,19 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ai-privacy", "federated-learning"],
+  ["ai-privacy", "secure-aggregation"],
+  ["ai-privacy", "face-recognition"],
+  ["ai-privacy", "recommendation-systems"],
+  ["ai-privacy", "differential-privacy"],
+  ["ai-privacy", "membership-inference"],
+  ["ai-privacy", "algorithmic-discrimination"],
+  ["algorithmic-discrimination", "public-sector-ai"],
+  ["algorithmic-discrimination", "responsible-ai"],
+  ["algorithmic-discrimination", "permutation-tests"],
+  ["algorithmic-discrimination", "slice-evaluation"],
+  ["algorithmic-discrimination", "fairness-definitions"],
+  ["algorithmic-discrimination", "dataset-bias"],
   ["representation-harms", "glove"],
   ["representation-harms", "embedding-evaluation"],
   ["representation-harms", "masked-language-modeling"],
