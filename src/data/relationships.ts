@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "misuse-dual-use": ["responsible-ai", "ai-risk-management"],
   "ai-red-teaming": ["stress-testing", "human-evaluation"],
   "jailbreak-evaluation": ["rlhf", "llm-as-judge", "confusion-matrix"],
   "prompt-injection": ["tool-use", "function-calling", "prompt-engineering"],
@@ -1019,6 +1020,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["misuse-dual-use", "open-models-history"],
+  ["misuse-dual-use", "cybersecurity-ai"],
+  ["misuse-dual-use", "statistical-power"],
+  ["misuse-dual-use", "model-extraction"],
+  ["misuse-dual-use", "deepfakes"],
+  ["misuse-dual-use", "provenance-watermarking"],
+  ["misuse-dual-use", "global-ai-governance"],
   ["ai-red-teaming", "llm-as-judge"],
   ["ai-red-teaming", "benchmark-design"],
   ["ai-red-teaming", "inter-annotator-agreement"],
