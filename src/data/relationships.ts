@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "deepfakes": ["generative-models", "autoencoders", "image-classification"],
   "misuse-dual-use": ["responsible-ai", "ai-risk-management"],
   "ai-red-teaming": ["stress-testing", "human-evaluation"],
   "jailbreak-evaluation": ["rlhf", "llm-as-judge", "confusion-matrix"],
@@ -1020,6 +1021,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["deepfakes", "gans"],
+  ["deepfakes", "stylegan"],
+  ["deepfakes", "diffusion-models"],
+  ["deepfakes", "text-to-speech"],
+  ["deepfakes", "face-recognition"],
+  ["deepfakes", "out-of-distribution"],
+  ["deepfakes", "human-evaluation"],
+  ["deepfakes", "creative-tools"],
+  ["deepfakes", "precision-recall"],
+  ["deepfakes", "adversarial-examples"],
   ["misuse-dual-use", "open-models-history"],
   ["misuse-dual-use", "cybersecurity-ai"],
   ["misuse-dual-use", "statistical-power"],
