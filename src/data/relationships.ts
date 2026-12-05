@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "jailbreak-evaluation": ["rlhf", "llm-as-judge", "confusion-matrix"],
+  "prompt-injection": ["tool-use", "function-calling", "prompt-engineering"],
   "adversarial-training": ["adversarial-examples", "gradient-descent", "regularization"],
   "adversarial-examples": ["logistic-regression", "gradient-descent", "multilayer-perceptron"],
   "model-extraction": ["logistic-regression", "knowledge-distillation", "model-serving"],
@@ -1016,6 +1018,18 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["jailbreak-evaluation", "benchmark-design"],
+  ["jailbreak-evaluation", "bootstrap"],
+  ["jailbreak-evaluation", "constitutional-ai"],
+  ["jailbreak-evaluation", "human-evaluation"],
+  ["jailbreak-evaluation", "stress-testing"],
+  ["jailbreak-evaluation", "evaluation-reporting"],
+  ["prompt-injection", "agent-evaluation"],
+  ["prompt-injection", "rag"],
+  ["prompt-injection", "instruction-tuning"],
+  ["prompt-injection", "llm-as-judge"],
+  ["prompt-injection", "jailbreak-evaluation"],
+  ["prompt-injection", "cybersecurity-ai"],
   ["adversarial-training", "vision-robustness"],
   ["adversarial-training", "weight-decay"],
   ["adversarial-training", "visual-data-augmentation"],
