@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ai-red-teaming": ["stress-testing", "human-evaluation"],
   "jailbreak-evaluation": ["rlhf", "llm-as-judge", "confusion-matrix"],
   "prompt-injection": ["tool-use", "function-calling", "prompt-engineering"],
   "adversarial-training": ["adversarial-examples", "gradient-descent", "regularization"],
@@ -1018,6 +1019,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ai-red-teaming", "llm-as-judge"],
+  ["ai-red-teaming", "benchmark-design"],
+  ["ai-red-teaming", "inter-annotator-agreement"],
+  ["ai-red-teaming", "rlhf"],
+  ["ai-red-teaming", "adversarial-examples"],
+  ["ai-red-teaming", "ai-risk-management"],
+  ["ai-red-teaming", "responsible-ai"],
+  ["ai-red-teaming", "prompt-injection"],
+  ["ai-red-teaming", "jailbreak-evaluation"],
+  ["ai-red-teaming", "misuse-dual-use"],
   ["jailbreak-evaluation", "benchmark-design"],
   ["jailbreak-evaluation", "bootstrap"],
   ["jailbreak-evaluation", "constitutional-ai"],
