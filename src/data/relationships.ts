@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "data-consent": ["privacy-engineering", "dataset-documentation"],
   "ai-copyright": ["generative-memorization", "ngram-models", "creative-tools"],
   "ai-labor": ["roi-measurement"],
   "ai-environment": ["energy-efficiency"],
@@ -1025,6 +1026,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["data-consent", "ai-privacy"],
+  ["data-consent", "data-labeling"],
+  ["data-consent", "data-mixtures"],
+  ["data-consent", "data-pipelines"],
+  ["data-consent", "responsible-ai"],
+  ["data-consent", "sampling-bias"],
   ["ai-copyright", "data-deduplication"],
   ["ai-copyright", "membership-inference"],
   ["ai-copyright", "privacy-engineering"],
