@@ -2,6 +2,8 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ai-labor": ["roi-measurement"],
+  "ai-environment": ["energy-efficiency"],
   "provenance-watermarking": ["hypothesis-testing", "softmax", "roc-auc"],
   "deepfakes": ["generative-models", "autoencoders", "image-classification"],
   "misuse-dual-use": ["responsible-ai", "ai-risk-management"],
@@ -1022,6 +1024,17 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ai-labor", "human-ai-teaming"],
+  ["ai-labor", "customer-support-ai"],
+  ["ai-labor", "code-generation"],
+  ["ai-labor", "difference-in-differences"],
+  ["ai-labor", "llm-limitations"],
+  ["ai-environment", "ai-cost-models"],
+  ["ai-environment", "inference-latency"],
+  ["ai-environment", "gpu-computing"],
+  ["ai-environment", "quantization"],
+  ["ai-environment", "knowledge-distillation"],
+  ["ai-environment", "text-to-image"],
   ["provenance-watermarking", "creative-tools"],
   ["provenance-watermarking", "deepfakes"],
   ["provenance-watermarking", "p-values"],
