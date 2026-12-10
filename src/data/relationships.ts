@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "evolutionary-computation": ["local-search", "hill-climbing"],
   "artificial-general-intelligence": ["turing-test", "generalization"],
   "ai-societal-scenarios": ["ai-risk-management"],
   "scalable-oversight": ["rlhf", "human-evaluation"],
@@ -1036,6 +1037,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["evolutionary-computation", "simulated-annealing"],
+  ["evolutionary-computation", "bayesian-optimization"],
+  ["evolutionary-computation", "hyperparameter-search"],
+  ["evolutionary-computation", "neural-architecture-search"],
+  ["evolutionary-computation", "population-based-training"],
+  ["evolutionary-computation", "gradient-descent"],
   ["artificial-general-intelligence", "benchmark-design"],
   ["artificial-general-intelligence", "program-synthesis"],
   ["artificial-general-intelligence", "in-context-learning"],
