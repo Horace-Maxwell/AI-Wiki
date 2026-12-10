@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ai-audits": ["algorithmic-discrimination", "permutation-tests"],
   "model-cards": ["evaluation-reporting", "slice-evaluation"],
   "ai-accountability": ["responsible-ai", "ai-risk-management"],
   "data-consent": ["privacy-engineering", "dataset-documentation"],
@@ -1028,6 +1029,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ai-audits", "responsible-ai"],
+  ["ai-audits", "ai-risk-management"],
+  ["ai-audits", "statistical-power"],
+  ["ai-audits", "ai-red-teaming"],
+  ["ai-audits", "dataset-bias"],
+  ["ai-audits", "public-sector-ai"],
   ["model-cards", "confidence-intervals"],
   ["model-cards", "responsible-ai"],
   ["model-cards", "ai-risk-management"],
