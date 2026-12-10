@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ai-societal-scenarios": ["ai-risk-management"],
   "scalable-oversight": ["rlhf", "human-evaluation"],
   "reward-hacking": ["rewards-returns", "reward-modeling"],
   "alignment-problem": ["reinforcement-learning", "policy-gradients", "out-of-distribution"],
@@ -1034,6 +1035,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ai-societal-scenarios", "misuse-dual-use"],
+  ["ai-societal-scenarios", "scaling-laws"],
+  ["ai-societal-scenarios", "benchmark-design"],
+  ["ai-societal-scenarios", "roi-measurement"],
+  ["ai-societal-scenarios", "human-ai-teaming"],
+  ["ai-societal-scenarios", "uncertainty-calibration"],
   ["scalable-oversight", "reward-modeling"],
   ["scalable-oversight", "competitive-agents"],
   ["scalable-oversight", "llm-as-judge"],
