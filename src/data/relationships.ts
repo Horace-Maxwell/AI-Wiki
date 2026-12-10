@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "alignment-problem": ["reinforcement-learning", "policy-gradients", "out-of-distribution"],
   "global-ai-governance": ["responsible-ai", "ai-risk-management"],
   "eu-ai-act": ["ai-risk-management", "responsible-ai"],
   "ai-audits": ["algorithmic-discrimination", "permutation-tests"],
@@ -1031,6 +1032,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["alignment-problem", "rlhf"],
+  ["alignment-problem", "reward-modeling"],
+  ["alignment-problem", "constitutional-ai"],
+  ["alignment-problem", "mechanistic-interpretability"],
+  ["alignment-problem", "inverse-rl"],
+  ["alignment-problem", "robot-safety"],
+  ["alignment-problem", "reward-hacking"],
+  ["alignment-problem", "scalable-oversight"],
   ["global-ai-governance", "eu-ai-act"],
   ["global-ai-governance", "public-sector-ai"],
   ["global-ai-governance", "ai-red-teaming"],
