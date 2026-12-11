@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "hopfield-networks": ["hebb-history", "mcculloch-pitts", "softmax"],
   "reservoir-computing": ["rnn", "ridge-regression", "eigenvalues"],
   "neuromorphic-computing": ["spiking-neural-networks", "parallel-computing", "memory-bandwidth"],
   "spiking-neural-networks": ["artificial-neuron", "rnn", "bptt"],
@@ -1051,6 +1052,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["hopfield-networks", "energy-based-networks"],
+  ["hopfield-networks", "attention"],
+  ["hopfield-networks", "self-attention"],
+  ["hopfield-networks", "log-sum-exp"],
+  ["hopfield-networks", "connectionism"],
+  ["hopfield-networks", "rnn"],
+  ["hopfield-networks", "boltzmann-machines"],
   ["reservoir-computing", "bptt"],
   ["reservoir-computing", "vanishing-gradients"],
   ["reservoir-computing", "lstm"],
