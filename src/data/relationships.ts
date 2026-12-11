@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "neuroevolution": ["evolutionary-computation", "multilayer-perceptron", "reinforcement-learning"],
   "evolution-strategies": ["evolutionary-computation", "gaussian"],
   "genetic-programming": ["evolutionary-computation", "local-search"],
   "genetic-algorithms": ["evolutionary-computation", "local-search"],
@@ -1040,6 +1041,11 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["neuroevolution", "neural-architecture-search"],
+  ["neuroevolution", "policy-gradients"],
+  ["neuroevolution", "population-based-training"],
+  ["neuroevolution", "exploration-exploitation"],
+  ["neuroevolution", "genetic-algorithms"],
   ["evolution-strategies", "gradient-descent"],
   ["evolution-strategies", "newton-method"],
   ["evolution-strategies", "hill-climbing"],
