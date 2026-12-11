@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "neuromorphic-computing": ["spiking-neural-networks", "parallel-computing", "memory-bandwidth"],
   "spiking-neural-networks": ["artificial-neuron", "rnn", "bptt"],
   "neurosymbolic-ai": ["first-order-logic", "multinomial-logistic"],
   "rough-sets": ["propositional-logic"],
@@ -1049,6 +1050,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["neuromorphic-computing", "energy-efficiency"],
+  ["neuromorphic-computing", "ai-hardware-history"],
+  ["neuromorphic-computing", "gpu-computing"],
+  ["neuromorphic-computing", "edge-ai"],
+  ["neuromorphic-computing", "predictive-coding"],
+  ["neuromorphic-computing", "lasso"],
   ["spiking-neural-networks", "mcculloch-pitts"],
   ["spiking-neural-networks", "hebb-history"],
   ["spiking-neural-networks", "vanishing-gradients"],
