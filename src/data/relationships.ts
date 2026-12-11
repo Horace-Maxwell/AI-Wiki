@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "rough-sets": ["propositional-logic"],
   "fuzzy-control": ["fuzzy-logic", "pid-control"],
   "fuzzy-logic": ["propositional-logic", "probability-axioms"],
   "swarm-intelligence": ["multi-agent-systems", "local-search"],
@@ -1046,6 +1047,10 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["rough-sets", "decision-trees"],
+  ["rough-sets", "interpretable-models"],
+  ["rough-sets", "expert-systems-boom"],
+  ["rough-sets", "fuzzy-logic"],
   ["fuzzy-control", "model-predictive-control"],
   ["fuzzy-control", "optimal-control"],
   ["fuzzy-control", "expert-systems-boom"],
