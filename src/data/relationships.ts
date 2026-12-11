@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "neurosymbolic-ai": ["first-order-logic", "multinomial-logistic"],
   "rough-sets": ["propositional-logic"],
   "fuzzy-control": ["fuzzy-logic", "pid-control"],
   "fuzzy-logic": ["propositional-logic", "probability-axioms"],
@@ -1047,6 +1048,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["neurosymbolic-ai", "prolog"],
+  ["neurosymbolic-ai", "inductive-logic-programming"],
+  ["neurosymbolic-ai", "automated-theorem-proving"],
+  ["neurosymbolic-ai", "distributed-representations"],
+  ["neurosymbolic-ai", "fuzzy-logic"],
+  ["neurosymbolic-ai", "knowledge-graph-embeddings"],
   ["rough-sets", "decision-trees"],
   ["rough-sets", "interpretable-models"],
   ["rough-sets", "expert-systems-boom"],
