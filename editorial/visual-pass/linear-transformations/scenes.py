@@ -135,8 +135,8 @@ def scene_kernel_and_image():
             color=RED, sw=2.4, dash='5 4', o=0)
     sc.text('lbl-img', ax.X(4.1), oy + 20, bi('image (x₂ = 0)', '像 (x₂ = 0)'),
             size=13, color=TEAL, weight=600, o=0)
-    sc.text('lbl-ker', ax.X(-1.35), ax.Y(1.75) - 16, bi('kernel', '核'), size=13, color=RED, weight=600, anchor='start', o=0)
-    sc.text('lbl-ker2', ax.X(-1.35), ax.Y(1.75), 'x₁+x₂=0', size=13, color=RED, weight=600, anchor='start', o=0)
+    sc.text('lbl-ker', ax.X(0.12), ax.Y(1.75) - 16, bi('kernel', '核'), size=13, color=RED, weight=600, anchor='start', o=0)
+    sc.text('lbl-ker2', ax.X(0.12), ax.Y(1.75), 'x₁+x₂=0', size=13, color=RED, weight=600, anchor='start', o=0)
 
     # Dashed collapse tracks
     sc.line('tr-u', pu[0], pu[1], pout[0], pout[1], color=BLUE, sw=1.4, dash='4 3', o=0)

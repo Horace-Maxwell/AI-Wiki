@@ -49,10 +49,44 @@ function states(scene: Scene): Record<string, Attrs>[] {
   return out;
 }
 
+// Subscripts Unicode cannot spell (J_f, vec_F, S_{tλ}): one-letter or Greek base (or "vec"), then _x or _{...}.
+// Keep in step with _SUBPAT in scripts/animkit.py, which writes the same markup into the static SVGs.
+const SUB = /(?<![A-Za-z_])(vec|[A-Za-zα-ωΑ-Ω])_(\{([^{}]+)\}|([A-Za-z0-9]+)(?![A-Za-z0-9_]))/g;
+function runs(s: string): [string, boolean][] {
+  const out: [string, boolean][] = [];
+  let i = 0;
+  for (const m of s.matchAll(SUB)) {
+    out.push([s.slice(i, m.index) + m[1], false], [m[3] ?? m[4], true]);
+    i = m.index! + m[0].length;
+  }
+  out.push([s.slice(i), false]);
+  return out.filter(([x]) => x);
+}
+function setText(node: SVGElement, s: string) {
+  if (node.getAttribute('data-t') === s) return;
+  node.setAttribute('data-t', s);
+  node.textContent = '';
+  let down = false;
+  for (const [x, sub] of runs(s)) {
+    if (!sub && !down) { node.append(x); continue; }
+    const t = document.createElementNS(NS, 'tspan');
+    if (sub) { t.setAttribute('dy', '0.25em'); t.setAttribute('font-size', '75%'); }
+    else t.setAttribute('dy', '-0.1875em');
+    t.textContent = x; node.append(t); down = sub;
+  }
+}
+function setCaption(el: HTMLElement, s: string) {
+  el.textContent = '';
+  for (const [x, sub] of runs(s)) {
+    if (!sub) { el.append(x); continue; }
+    const t = document.createElement('sub'); t.textContent = x; el.append(t);
+  }
+}
+
 function apply(node: SVGElement, a: Attrs, lang: 'en' | 'zh') {
   for (const [k, raw] of Object.entries(a)) {
     const v = isBi(raw) ? raw[lang] : raw;
-    if (k === 'text') { if (node.textContent !== String(v)) node.textContent = String(v); }
+    if (k === 'text') setText(node, String(v));
     else if (k === 'o') node.setAttribute('opacity', String(v));
     else node.setAttribute(k, typeof v === 'number' ? String(Math.round(v * 100) / 100) : String(v));
   }
@@ -100,7 +134,7 @@ async function mount(fig: HTMLElement) {
 
   let k = 0, raf = 0, timer = 0, playing = false;
   const label = () => {
-    cap.textContent = scene.steps[k].cap[lang];
+    setCaption(cap, scene.steps[k].cap[lang]);
     count.textContent = `${k + 1} / ${scene.steps.length}`;
     dotEls.forEach((d, i) => d.classList.toggle('on', i === k));
     prev.disabled = k === 0; next.disabled = k === scene.steps.length - 1;

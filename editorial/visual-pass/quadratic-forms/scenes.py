@@ -125,7 +125,7 @@ def scene_bowl_vs_saddle():
     sc.polyline('ucirc', cpts, color=DIM, sw=1.4, dash='4 3', o=0)
     ang = math.radians(135)
     sc.arrow('vneg', ox, oy, axL.X(math.cos(ang)), axL.Y(math.sin(ang)), color=YELLOW, sw=2.5, o=0)
-    sc.text('lneg', axL.X(-0.74), axL.Y(1.02), '135°', size=13, color=YELLOW, weight=700, anchor='start', o=0)
+    sc.text('lneg', axL.X(-0.74), axL.Y(1.1), '135°', size=13, color=YELLOW, weight=700, anchor='start', o=0)
 
     # Right: q(u) vs angle in [0, 180]
     axR = Axes(sc, 'axR', x=204, y=62, w=176, h=144,

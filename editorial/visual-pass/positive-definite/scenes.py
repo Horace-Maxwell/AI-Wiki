@@ -40,7 +40,7 @@ def scene_definiteness_directions():
     phi_crit = -math.pi / 4
     tip_x, tip_y = axL.X(math.cos(phi_crit)), axL.Y(math.sin(phi_crit))
     sc.arrow('vcrit', ox, oy, tip_x, tip_y, color=YELLOW, sw=2.6, o=0)
-    sc.text('lcrit', tip_x + 12, tip_y + 20, '(1,−1)/√2', size=13, color=YELLOW, weight=700, anchor='start', o=0)
+    sc.text('lcrit', tip_x + 2, tip_y + 14, '(1,−1)/√2', size=13, color=YELLOW, weight=700, anchor='start', o=0)
 
     # Right: x^T A x vs angle deg in [-90, 90] so phi = -45 deg is centered
     axR = Axes(sc, 'axR', x=204, y=66, w=176, h=142,

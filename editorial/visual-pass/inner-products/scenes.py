@@ -55,7 +55,7 @@ def scene_dot_vs_cosine():
     sc.text('lv-10', 163, 50,
             bi('10x (not to scale)', '10x（未按比例）'),
             size=13, color=YELLOW, weight=700, anchor='middle', o=0)
-    sc.text('lv-neg', 88, 231, 'v=−x', size=13, color=YELLOW, weight=600, anchor='start', o=0)
+    sc.text('lv-neg', 90, 200, 'v=−x', size=13, color=YELLOW, weight=600, anchor='end', o=0)
 
     # Right: readout cards for dot(x, v) and cos(theta)
     sc.rect('c1-bg', 236, 62, 144, 68, fill='#172136', stroke=BLUE, sw=1.4, rx=8, o=0)

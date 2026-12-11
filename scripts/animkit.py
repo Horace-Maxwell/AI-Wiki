@@ -69,13 +69,67 @@ def _attrs(tag, a, has_marker=False):
 _NEG = re.compile(r'(?<![\w.])-(?=\d)')
 
 
+_SUB = dict(zip('0123456789+−=()aehijklmnoprstuvxβγρφχ', '₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓᵦᵧᵨᵩᵪ'))
+# A subscript: one-letter (or Greek) base, or the word vec, then _x or _{...}. Code names like sqrt_increment never match.
+# Keep this pattern in step with SUB in src/lib/anim-player.ts.
+_SUBPAT = re.compile(r'(?<![A-Za-z_])(vec|[A-Za-zα-ωΑ-Ω])_(\{([^{}]+)\}|([A-Za-z0-9]+)(?![A-Za-z0-9_]))')
+
+
+def rich_parts(t):
+    """Split label text into (text, is_subscript) runs, for subscripts Unicode cannot spell (J_f, vec_F, S_{tλ})."""
+    out, i = [], 0
+    for m in _SUBPAT.finditer(t):
+        out.append((t[i:m.start()] + m.group(1), False)); out.append((m.group(3) or m.group(4), True)); i = m.end()
+    out.append((t[i:], False))
+    return [(x, sub) for x, sub in out if x]
+
+
+def html_subscripts(t):
+    """Already-escaped caption HTML: subscripts as Unicode where possible, else <sub>."""
+    out = ''.join(f'<sub>{x}</sub>' if sub else x for x, sub in rich_parts(_subscripts(t)))
+    return out.replace('{', '&#123;').replace('}', '&#125;')   # MDX would run {...} as code
+
+
+def svg_text_body(t):
+    """SVG <text> body: plain runs as text, subscripts as a smaller tspan shifted down, then back up."""
+    body, down = '', False
+    for x, sub in rich_parts(t):
+        if sub:
+            body += f'<tspan dy="0.25em" font-size="75%">{escape(x)}</tspan>'; down = True
+        elif down:
+            body += f'<tspan dy="-0.1875em">{escape(x)}</tspan>'; down = False
+        else:
+            body += escape(x)
+    return body
+
+
+def _subscripts(t):
+    """x_k, σ_max, y_{t+1} → real subscript characters, when Unicode has every one of them;
+    otherwise leave the text alone (the lint then asks for a rewrite)."""
+    def one(m):
+        body = m.group(3) or m.group(4)
+        # Unicode only for letters and digits: ₊ ₋ ₌ ₍ ₎ fall back to other fonts and sit unevenly; the tspan path draws those
+        return m.group(1) + ''.join(_SUB[c] for c in body) if all(c in _SUB and c.isalnum() for c in body) else m.group(0)
+    return _SUBPAT.sub(one, t)
+
+
 def _minus(v):
-    """Typeset negative numbers in label text with a true minus sign (U+2212)."""
+    """Typeset negative numbers in label text with a true minus sign (U+2212), and subscripts as real characters."""
     if isinstance(v, str):
-        return _NEG.sub('\u2212', v)
+        return _subscripts(_NEG.sub('\u2212', v))
     if isinstance(v, dict) and set(v) == {'en', 'zh'}:
         return {k: _minus(x) for k, x in v.items()}
     return v
+
+
+_CW = json.loads((Path(__file__).resolve().parent / 'char-widths.json').read_text())
+
+
+def text_width(t, size, bold=False):
+    """Estimated rendered width: per-character widths measured in Chrome (the wider of the system font and Arial),
+    CJK at 1 em, anything unknown at 0.6 em."""
+    tab = _CW['700' if bold else '400']
+    return sum(size * (1.0 if ord(c) > 0x2E80 and c not in tab else tab.get(c, 0.6)) for c in t)
 
 
 def article_ns(topic, block=0):
@@ -290,7 +344,7 @@ class Scene:
                 if isinstance(v, dict):
                     v = v[lang]
                 if key == 'text':
-                    body = escape(str(v)); continue
+                    body = svg_text_body(str(v)); continue
                 if key == 'o':
                     if v != 1:
                         attrs.append(f'opacity="{v}"')
@@ -317,7 +371,7 @@ class Scene:
             t = a.get('text', '')
             t = t[lang] if isinstance(t, dict) else str(t)
             fs = float(a.get('font-size', 14)); bold = str(a.get('font-weight', '400')) >= '600'
-            w = sum(fs * (1.0 if ord(c) > 0x2E80 else 0.5) for c in t) * (1.05 if bold else 1)
+            w = text_width(t, fs, bold)
             x, y = float(a['x']), float(a['y'])
             anc = a.get('text-anchor', 'middle')
             x0 = x - w / 2 if anc == 'middle' else x - w if anc == 'end' else x
@@ -348,8 +402,23 @@ class Scene:
             return a[0] < b[2] - 1 and b[0] < a[2] - 1 and a[1] < b[3] - 1 and b[1] < a[3] - 1
 
         seen, out = set(), list(self.warnings)
+        def _raw(t):
+            return bool(re.search(r'(?<![A-Za-z_])[A-Za-zα-ωΑ-Ω]_|\\[a-z]+|\^\{', _SUBPAT.sub('', t)))
+        for e in self.els:
+            if e['t'] != 'text': continue
+            t = e['a'].get('text', '')
+            for lang, v in ((t.items()) if isinstance(t, dict) else (('', t),)):
+                if _raw(str(v)) and (e['id'], 'raw') not in seen:
+                    seen.add((e['id'], 'raw')); out.append(f'text {e["id"]} {lang} shows raw TeX-style markup ({v!r}); use real characters (xₖ, S_tλ → S with subscript tλ, x²)')
+        for k, st in enumerate(self.steps):
+            cap = st.get('cap', {})
+            for lang, v in (cap.items() if isinstance(cap, dict) else ()):
+                if _raw(str(v)) and ('cap', k, lang) not in seen:
+                    seen.add(('cap', k, lang)); out.append(f'step {k + 1} caption [{lang}] shows raw TeX-style markup; use real characters')
+        if not 4 <= len(self.steps) <= 8:
+            out.append(f'{len(self.steps)} steps; the standard asks for 4 to 8 (one change per step, a takeaway step last)')
         for lang in ('en', 'zh'):   # the static fallback draws the title on one line at size 16, bold
-            tw = sum(16 * (1.0 if ord(c) > 0x2E80 else 0.5) for c in self.title[lang]) * 1.05
+            tw = text_width(self.title[lang], 16, True)
             if tw > W - 36:
                 out.append(f'title [{lang}] is too long for one line (~{tw:.0f} of {W - 36}); shorten it')
         for e in self.els:   # per-element checks over every state
@@ -363,7 +432,7 @@ class Scene:
                     seen.add((e['id'], 'size')); out.append(f'step {k + 1}: text {e["id"]} is smaller than 13')
                 t = a.get('text', '')
                 if isinstance(t, dict) and t.get('en') == t.get('zh') and re.search(r'[A-Za-z]{3,}', str(t.get('zh'))) \
-                        and '=' not in str(t.get('zh')) \
+                        and '=' not in str(t.get('zh')) and not re.fullmatch(r'\S*[_(ᵀ]\S*', str(t.get('zh'))) \
                         and (e['id'], 'zh') not in seen:
                     seen.add((e['id'], 'zh')); out.append(f'step {k + 1}: text {e["id"]} has English words but no Chinese version (use bi())')
         for k, st in enumerate(self.states()):
@@ -387,6 +456,13 @@ class Scene:
                             if over(b, r) and (i, e['id'], 'under') not in seen:
                                 seen.add((i, e['id'], 'under'))
                                 out.append(f'step {k + 1} [{lang}]: text {i} is hidden under box {e["id"]} (drawn later)')
+                        if e['t'] == 'rect' and order[e['id']] < order[i]:   # text drawn on a box must stay inside it
+                            r = (float(a['x']), float(a['y']), float(a['x']) + float(a['width']), float(a['y']) + float(a['height']))
+                            cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+                            inside = r[0] <= cx <= r[2] and r[1] <= cy <= r[3]
+                            if inside and (b[0] < r[0] + 2 or b[2] > r[2] - 2) and (i, e['id'], 'spill') not in seen:
+                                seen.add((i, e['id'], 'spill'))
+                                out.append(f'step {k + 1} [{lang}]: text {i} spills out of box {e["id"]} (shorten it or widen the box)')
                         if e['t'] == 'circle':
                             r = float(a['r']); cx, cy = float(a['cx']), float(a['cy'])
                             if over(b, (cx - r, cy - r, cx + r, cy + r)) and (i, e['id']) not in seen:

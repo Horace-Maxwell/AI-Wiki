@@ -1,0 +1,28 @@
+# Visual and readability pass: batch 03 (2026-12-11)
+
+- **Scope.** Six new math topics, plus corrections to eight topics already live.
+  - **New, each in en and zh:** `derivatives`, `taylor-expansion`, `gradient-descent`, `newton-method`, `coordinate-descent`, `proximal-methods`.
+  - **Corrections to live scenes:** `inner-products`, `linear-transformations`, `positive-definite`, `quadratic-forms`, `hessian`, `hopfield-networks`, `jacobian`, `tensor-products`.
+- **What changed in each new article.** This follows the approved pilot standard and batches 01–02.
+  - The opening intuition section was rewritten in plainer words. Every fact, number, hedge, citation and link is kept.
+  - Two stepped animations were added.
+  - Theory, code and exercises are unchanged.
+- **What changed in the live topics.** No prose changed.
+  - **Label moves:** four labels that a line or another label crossed were moved (see `editorial/visual-pass/fixes/live-touchups.md`).
+  - **Subscripts:** labels and captions used to show raw markup such as `h_a`, `d_k` and `J_f`. They now show real subscripts. Unicode subscript letters are used where they exist (hₐ, dₖ). The rest (J_f, h_b, vec_F) are drawn as a smaller, lowered run in the static SVG and in the player, and as `<sub>` in step and figure captions. The figure captions of hessian and jacobian change only in this way.
+- **Who wrote it.**
+  - The Gemini app (Neon model) wrote the rewrites, the scenes and their placement (`editorial/visual-pass/<topic>/`).
+  - After the checks, Claude made small fixes. These include:
+    - a data bug in newton-method, where the first iterate read the wrong field (x₁ is −0.65, not −4);
+    - restored hedges and terms ("sufficient decrease", "can make useful progress", "helps keep a model sparse", "on this quadratic");
+    - label positions, and the clipping of one model curve.
+  - Claude also changed the tooling:
+    - `scripts/animkit.py` now measures text width from per-character widths taken in Chrome (`scripts/char-widths.json`);
+    - it warns about text that spills out of its box, scenes with fewer than 4 or more than 8 steps, and raw TeX-style markup;
+    - it renders subscripts as described above, and `src/lib/anim-player.ts` and `scripts/apply-visual-pass.py` do the same.
+- **Where the numbers come from.** Every number a scene shows comes from the article's own code, run with the pinned `.venv` (numpy 1.26.4), or is stated in the article.
+- **Check.** Separate Claude subagents checked every topic, following `editorial/visual-pass/CHECKER.md`. This is an AI check, not human review.
+  - Each new topic went through two to four rounds of fixes and re-checks.
+  - A final subagent pass rendered the frames and confirmed Claude's own late fixes. It also compared every live scene against `main` field by field: only the listed label moves and subscript changes differ.
+  - The subscript rendering was checked in the dev server on the jacobian page.
+- **Preservation.** `preservation-report.json` confirms that every other baseline file is byte-identical to `main` (39f041f6). The 47 changed files are exactly `exact.patch`. Every published scene regenerates byte-identically with the current kit.

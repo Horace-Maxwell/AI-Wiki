@@ -12,6 +12,8 @@ Refuses to run if the topic already has data-figure blocks from this pass.
 import json, re, subprocess, sys
 from html import escape
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from animkit import html_subscripts
 
 R = Path(__file__).resolve().parents[1]
 topic = sys.argv[1]
@@ -143,14 +145,14 @@ for lang in ('en', 'zh'):
         if ANIM:
             fig = (f'\n\n<figure data-anim="/anim/{topic}/{p["name"]}.json" data-lang="{lang}">\n'
                    f'  <img src="/anim/{topic}/{p["name"]}-{lang}.svg" alt="{escape(p["alt"][lang], quote=True)}" width="{w}" height="{h}" loading="lazy" />\n'
-                   f'  <figcaption>{escape(p["caption"][lang], quote=False)}</figcaption>\n</figure>')
+                   f'  <figcaption>{html_subscripts(escape(p["caption"][lang], quote=False))}</figcaption>\n</figure>')
             body = body[:pos] + fig + body[pos:]
             continue
         s = f'/figures/{topic}/{p["name"]}-{lang}'
         fig = (f'\n\n<figure data-figure="{topic}/{p["name"]}">\n  <picture>\n'
                f'    <source media="(max-width: 600px)" srcSet="{s}-mobile.svg" />\n'
                f'    <img src="{s}.svg" alt="{escape(p["alt"][lang], quote=True)}" width="{w}" height="{h}" loading="lazy" />\n'
-               f'  </picture>\n  <figcaption>{escape(p["caption"][lang], quote=False)}</figcaption>\n</figure>')
+               f'  </picture>\n  <figcaption>{html_subscripts(escape(p["caption"][lang], quote=False))}</figcaption>\n</figure>')
         body = body[:pos] + fig + body[pos:]
     if dry:
         print(f'--- {lang}: {len(src)} -> {len(fm) + len(body)} bytes')

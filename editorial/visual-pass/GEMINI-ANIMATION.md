@@ -90,3 +90,6 @@ explains the same idea; never inside a list, table, code block, equation or exer
 between a lead-in sentence ("This complete Python program…") and its code block.
 
 When you finish, reply with one short line per topic: the topic and the scene names (or "no scenes").
+
+- Axes that show categories or a sweep get ticks labelled with those values (1/2, 1/4, 1/8 or 10⁻⁸, 10⁻¹²), never 0, 1, 2. Write subscripts as x_k or S_{tλ} (one-letter base); the kit draws them as real subscripts. Never write other TeX (\\frac, ^{…}); the lint flags it.
+- Never write "exactly" or "to full precision" for a floating-point result. Say what the article's check allows ("to within 1e-12").
