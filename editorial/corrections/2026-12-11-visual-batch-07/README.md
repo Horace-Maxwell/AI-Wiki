@@ -1,0 +1,23 @@
+# Visual and readability pass: batch 07 (2026-12-11)
+
+- **Topics.** Ten topics, each in en and zh: `floating-point`, `numerical-stability`, `bernoulli-binomial`, `categorical-multinomial`, `gaussian`, `exponential-poisson`, `likelihood`, `maximum-likelihood`, `map-estimation` and `conjugate-priors`.
+- **What changed in each article.** This follows the approved pilot standard and batches 01–06:
+  - the opening intuition section is rewritten in plainer words, and every fact, number, hedge, citation and link is kept;
+  - two stepped animations are added;
+  - theory, code and exercises are unchanged.
+- **Who wrote it.** The Gemini app (Neon model) wrote the rewrites, the scenes and their placement (`editorial/visual-pass/<topic>/`).
+- **Claude's fixes after the checks.**
+  - Claims stronger than the article, now matched to it:
+    - floating-point: fsum "reduces" summation error;
+    - categorical-multinomial: covariance "vanishes if" a category has p = 0 or 1;
+    - bernoulli-binomial: the means add without independence;
+    - gaussian: the peak is 0.199, not 0.200;
+    - map-estimation: more *independent* data with the same prior;
+    - maximum-likelihood: the variance MLE underestimates on average because it divides by n, not n − 1.
+  - Hand-typed numbers. These are now formatted from computed values or replaced by a checked bound, such as "below 10⁻⁸".
+  - en/zh parity.
+  - Highlight timing.
+- **Check.** Separate Claude subagents checked every topic following `editorial/visual-pass/CHECKER.md`. This is an AI check, not human review.
+  - Each topic went through two to four rounds.
+  - A final subagent pass confirmed Claude's own late fixes against the articles, rendering every step in en and zh.
+- **Preservation.** `preservation-report.json` confirms that every other baseline file is byte-identical to `main` (cfa283c8), and that the 20 changed files are exactly `exact.patch`. Every published scene regenerates byte-identically with the current kit.
