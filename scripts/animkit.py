@@ -428,6 +428,8 @@ class Scene:
                 if t is not None:
                     _texts += [(f'text {eid} (step {i + 1})', v) for v in (t.values() if isinstance(t, dict) else (t,))]
         for where, v in _texts:
+            if re.search(r'(?<![0-9A-Za-z_.])[−-]0(?:\.0+)?(?![0-9]|\.[0-9]|/)', str(v)):
+                out.append(f'{where} shows a negative zero ({v!r}); format with abs() or + 0.0')
             if re.search('[\u0300-\u036f\u20d0-\u20ff]', str(v)):
                 out.append(f'{where} uses a combining mark ({v!r}); it renders misplaced, write e.g. "sample mean" or M instead of X̄')
         if not 4 <= len(self.steps) <= 8:

@@ -1,0 +1,21 @@
+# Visual and readability pass: batch 08 (2026-12-11)
+
+- **Topics.** Thirteen topics, each in en and zh: `beta-dirichlet`, `law-large-numbers`, `central-limit-theorem`, `credible-intervals`, `p-values`, `multiple-testing`, `bootstrap`, `statistical-power`, `posterior-predictive`, `confidence-intervals`, `concentration-inequalities`, `hypothesis-testing` and `conditioning`.
+- **What changed in each article.** This follows the approved pilot standard and batches 01–07:
+  - the opening intuition section is rewritten in plainer words, and every fact, number, hedge, citation and link is kept;
+  - two stepped animations are added;
+  - theory, code and exercises are unchanged.
+- **Who wrote it.** The Gemini app (Neon model) wrote the rewrites, the scenes and their placement (`editorial/visual-pass/<topic>/`).
+- **Claude's fixes after the checks.**
+  - Claims stronger than the article, now matched to it:
+    - multiple-testing: BH's FDR ≤ q "holds under independence or specified positive dependence" (an earlier Claude wording, "needs … PRDS", was too strong);
+    - bootstrap: the uniform-maximum example is hedged "if the data were Uniform[0, θ]"; Efron (1979) "describes" the method;
+    - posterior-predictive (zh): the hedge "p 有可能高于 5/8" and the shared-uncertainty cause are restored;
+    - statistical-power (zh): 真实变化 for "genuine change".
+  - Hand-typed numbers, now formatted from computed values.
+  - Layout: labels kept off curves (leader lines), highlights reset after their step.
+- **Kit.** `scripts/animkit.py` gains two lints: raw markup and combining marks in text, and negative zero ("−0"). Lints only; every scene of batches 01–07 regenerates byte-identically.
+- **Check.** Separate Claude subagents checked every topic following `editorial/visual-pass/CHECKER.md`. This is an AI check, not human review.
+  - Each topic went through two to four rounds.
+  - A final subagent pass confirmed Claude's own late fixes against the articles, rendering every step in en and zh; `conditioning`, drafted in an earlier batch, got a full check in that pass.
+- **Preservation.** `preservation-report.json` confirms that every other baseline file is byte-identical to `main` (5a827e22), and that the 27 changed files are exactly `exact.patch`. Every published scene regenerates byte-identically with the current kit.
