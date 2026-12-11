@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "neural-operators": ["fourier-transform", "physics-informed-networks", "universal-approximation", "differential-equations"],
   "physics-informed-networks": ["differential-equations", "automatic-differentiation", "multilayer-perceptron", "loss-functions"],
   "quantum-machine-learning": ["kernel-trick", "svm", "linear-systems"],
   "boltzmann-machines": ["energy-based-networks", "mcmc", "maximum-likelihood"],
@@ -1055,6 +1056,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["neural-operators", "convolution"],
+  ["neural-operators", "graph-neural-networks"],
+  ["neural-operators", "transformer"],
+  ["neural-operators", "mcmc"],
+  ["neural-operators", "weather-forecasting"],
+  ["neural-operators", "climate-ai"],
+  ["neural-operators", "multilayer-perceptron"],
   ["physics-informed-networks", "neural-odes"],
   ["physics-informed-networks", "finite-differences"],
   ["physics-informed-networks", "constrained-optimization"],
