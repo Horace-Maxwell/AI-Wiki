@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "genetic-programming": ["evolutionary-computation", "local-search"],
   "genetic-algorithms": ["evolutionary-computation", "local-search"],
   "evolutionary-computation": ["local-search", "hill-climbing"],
   "artificial-general-intelligence": ["turing-test", "generalization"],
@@ -1038,6 +1039,14 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["genetic-programming", "scientific-discovery"],
+  ["genetic-programming", "program-synthesis"],
+  ["genetic-programming", "interpretable-models"],
+  ["genetic-programming", "overfitting"],
+  ["genetic-programming", "regularization"],
+  ["genetic-programming", "genetic-algorithms"],
+  ["genetic-programming", "neural-architecture-search"],
+  ["genetic-programming", "code-generation"],
   ["genetic-algorithms", "beam-search"],
   ["genetic-algorithms", "hill-climbing"],
   ["genetic-algorithms", "simulated-annealing"],
