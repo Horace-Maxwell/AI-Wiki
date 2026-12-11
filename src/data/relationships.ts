@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "meta-learning": ["transfer-learning", "gradient-descent", "multilayer-perceptron"],
   "neural-operators": ["fourier-transform", "physics-informed-networks", "universal-approximation", "differential-equations"],
   "physics-informed-networks": ["differential-equations", "automatic-differentiation", "multilayer-perceptron", "loss-functions"],
   "quantum-machine-learning": ["kernel-trick", "svm", "linear-systems"],
@@ -1056,6 +1057,16 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["meta-learning", "multi-task-learning"],
+  ["meta-learning", "few-shot-prompting"],
+  ["meta-learning", "in-context-learning"],
+  ["meta-learning", "hyperparameter-search"],
+  ["meta-learning", "neural-architecture-search"],
+  ["meta-learning", "metric-learning"],
+  ["meta-learning", "nearest-centroid"],
+  ["meta-learning", "domain-adaptation"],
+  ["meta-learning", "hessian"],
+  ["meta-learning", "continual-learning"],
   ["neural-operators", "convolution"],
   ["neural-operators", "graph-neural-networks"],
   ["neural-operators", "transformer"],

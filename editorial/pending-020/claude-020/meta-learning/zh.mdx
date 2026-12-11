@@ -1,0 +1,395 @@
+---
+{"topic":"meta-learning","locale":"zh","title":"元学习：从许多任务中学会如何学习","description":"学会学习：外层循环调整内层学习器的适应方式，以 MAML 和原型网络为例；用合成的五样本正弦回归做测试。","kind":"concept","level":"advanced","sources":["finn-maml-2017-scoped-020","snell-protonets-2017-scoped-020","hospedales-metalearning-survey-2021-scoped-020"],"version":1,"review":"written"}
+---
+
+<h2 id="intuition">直觉理解</h2>
+
+常规机器学习用一套固定、人工设计的算法，从头求解单个任务。<strong>元学习</strong>（又称“学会学习”）则利用许多学习回合的经验来改进学习算法本身，让模型在面对新任务时学得更快或需要更少样本 [Hospedales et al., 2021, p. 1][hospedales21]。外层过程调整学习方案的一部分，例如共享的初始化、嵌入空间或步长，使内层学习器能很好地适应每个新任务 [Hospedales et al., 2021, pp. 2–5][hospedales21]。
+
+设想一族正弦曲线 $y = A\sin(x - \phi)$，每个任务的振幅 $A$ 与相位 $\phi$ 都不同 [Finn et al., 2017, p. 5][finn17]。假设新曲线只给你五个点 $(x, y)$。随机初始化的网络对平滑的周期曲线没有任何先验。把所有曲线的数据混在一起预训练的网络会遇到相互冲突的目标，因为不同相位在同一 $x$ 处给出不同的 $y$。相比之下，元学习学出的初始化在许多早期正弦任务上专门训练过，只要在这五个点上走几步[梯度下降](/zh/wiki/gradient-descent/)，输出就能贴合新曲线 [Finn et al., 2017, pp. 1, 5–6][finn17]。
+
+作为对比，[迁移学习](/zh/wiki/transfer-learning/)通过在源任务上常规训练提取先验，没有外层元目标 [Hospedales et al., 2021, pp. 3–4][hospedales21]。[少样本提示](/zh/wiki/few-shot-prompting/)与[上下文学习](/zh/wiki/in-context-learning/)则把少量例子放进提示词，不更新权重。
+
+<h2 id="theory">理论基础</h2>
+
+### 元学习的三种视角
+
+Hospedales 等人（arXiv 第 2 版，2020 年 11 月 7 日；期刊版发表于 *IEEE TPAMI* 2021 年，未读）指出，“元学习”在文献中用法并不一致 [Hospedales et al., 2021, p. 1][hospedales21]。Thrun 的操作定义——在一族任务上随见过任务数增加而表现提升——过于宽泛，会把如今通常不称为元学习的迁移学习、多任务学习、特征选择与集成学习都囊括进来 [Hospedales et al., 2021, p. 1][hospedales21]。综述还指出，连用交叉验证随机搜索超参数也可能符合这一宽松定义。它自己关注的是：针对显式定义的<strong>元目标</strong>端到端地学习算法 [Hospedales et al., 2021, pp. 1–2][hospedales21]。
+
+按该综述术语，<strong>内层（基础）算法</strong>求解单个任务（如图像分类），<strong>外层（元）算法</strong>更新内层算法，使其学出的模型改善泛化或学习速度等外层目标 [Hospedales et al., 2021, p. 2][hospedales21]。综述给出了三种视角：
+
+- <strong>任务分布视角：</strong>一个任务 $\mathcal{T}$ 大致是一份数据集 $\mathcal{D}$ 加一个损失。元知识 $\omega$（“如何学习”）的选取旨在最小化任务分布 $p(\mathcal{T})$ 上的期望损失 [Hospedales et al., 2021, p. 2][hospedales21]：
+
+$$
+\min_{\omega}\; \mathbb{E}_{\mathcal{T}\sim p(\mathcal{T})}\, \mathcal{L}(\mathcal{D};\omega)
+$$
+
+平白地说：选一组学习设定 $\omega$，使它在从 $p(\mathcal{T})$ 抽出的任务上平均表现最好。每个源任务都含训练划分与验证划分，通常称为<strong>支持集</strong>与<strong>查询集</strong> [Hospedales et al., 2021, p. 2][hospedales21]。<strong>元测试</strong>时面对全新目标任务：用学得的 $\omega^*$ 在目标任务训练集上训练基础模型，再在测试集上测精度 [Hospedales et al., 2021, p. 2][hospedales21]。
+
+- <strong>双层优化视角：</strong>外层问题选取 $\omega$，以最小化内层训练解 $\theta^*(\omega)$ 的验证（元）损失之和；$\omega$ 可以是初始化、正则化强度等超参数或参数化损失 [Hospedales et al., 2021, p. 3][hospedales21]。综述强调其中的主从不对称（内层不能改动 $\omega$），并提醒这一表述“可以说仅对基于优化的方法准确”。综述还指出，任务分布虽常见但非必需：即便只有单个数据集，把训练数据拆成训练/验证回合也能跨回合学习 $\omega$ [Hospedales et al., 2021, p. 3][hospedales21]。
+- <strong>前馈（摊销式）视角：</strong>网络 $g_\omega$ 把支持集直接映成预测器参数，适应新任务只需一次前向传播，无需迭代内层优化 [Hospedales et al., 2021, p. 3][hospedales21]。
+
+### 模型无关元学习（MAML）
+
+Finn、Abbeel 与 Levine（ICML 2017；arXiv 第 3 版，2017 年 7 月 18 日）称 <strong>MAML</strong>（模型无关元学习）为“模型无关”：它适用于任何用梯度下降训练的模型。作者把它用于分类、回归与强化学习（强化学习变体使用[策略梯度](/zh/wiki/policy-gradients/)） [Finn et al., 2017, pp. 1, 4][finn17]。参数 $\theta$ 经训练后，只需在新任务的少量数据上走几步梯度即可泛化良好——作者概括为“把模型训练得易于微调” [Finn et al., 2017, p. 1][finn17]。
+
+在 $K$ 样本学习中，抽样任务 $\mathcal{T}_i \sim p(\mathcal{T})$ 提供 $K$ 个样本用于内层更新；$K$ 样本 $N$ 类分类共用 $NK$ 个。同一任务另行抽样的样本上的误差充当元训练损失，所以作者说这是把整个任务当作训练样本。元测试任务通常留出，不参与元训练 [Finn et al., 2017, pp. 2–4][finn17]。MAML 的单步内层与外层更新为 [Finn et al., 2017, pp. 3–4][finn17]：
+
+$$
+\theta_i' = \theta - \alpha \nabla_\theta \mathcal{L}_{\mathcal{T}_i}^{\text{support}}(\theta),
+\qquad
+\theta \leftarrow \theta - \beta \nabla_\theta \sum_i \mathcal{L}_{\mathcal{T}_i}^{\text{query}}(\theta_i')
+$$
+
+平白地说：先在每个任务的支持样本上，以步长 $\alpha$ 走一步梯度，把共享起点 $\theta$ 的副本适应为 $\theta_i'$。再以元步长 $\beta$ 移动 $\theta$，让适应后的副本 $\theta_i'$ 在新查询样本上表现好 [Finn et al., 2017, pp. 3–4][finn17]。论文允许内层走一步或多步，$\alpha$ 可固定也可元学习。support 与 query 上标是本文对论文中 $D$ 与 $D_i'$ 的命名。
+
+由于 $\theta_i'$ 依赖 $\nabla_\theta \mathcal{L}_{\mathcal{T}_i}^{\text{support}}(\theta)$，外层更新要对梯度再求梯度，涉及标准[自动微分](/zh/wiki/automatic-differentiation/)库支持的[海森矩阵](/zh/wiki/hessian/)–向量积 [Finn et al., 2017, p. 3][finn17]。Finn 等人还比较了<strong>一阶近似</strong>：略去二阶导数项，但仍在更新后的 $\theta_i'$ 处计算查询梯度 [Finn et al., 2017, pp. 3, 7][finn17]。下面用本文自拟的一维二次函数 $L(\theta) = \frac{h}{2}(\theta - c)^2$（并非论文推导）直观展示被略去的部分：
+
+$$
+\theta' - c = (1 - \alpha h)(\theta - c), \qquad \frac{d L(\theta')}{d\theta} = (1 - \alpha h)^2 h(\theta - c), \qquad \nabla L(\theta') = (1 - \alpha h) h(\theta - c)
+$$
+
+平白地说：内层一步把到极小值点 $c$ 的距离缩为 $(1 - \alpha h)$ 倍；穿过内层步求导会多乘一个 $(1 - \alpha h)$，而一阶估计省去这一因子，幅值放大了 $1/(1 - \alpha h)$ 倍。在 MiniImagenet 上，Finn 等人报告一阶近似精度与完整 MAML“几乎相同”：5 类 1 样本为 $48.07 \pm 1.75\%$ 对 $48.70 \pm 1.84\%$，5 类 5 样本为 $63.15 \pm 0.91\%$ 对 $63.11 \pm 0.92\%$。他们报告网络计算快了约 33%。作者认为，ReLU 网络局部近似线性，可能部分解释了一阶近似的良好表现 [Finn et al., 2017, p. 7][finn17]。因 MAML 只产出初始化，作者指出测试适应可用任意数据量和任意步数 [Finn et al., 2017, p. 8][finn17]。
+
+### 原型网络
+
+Snell、Swersky 与 Zemel（arXiv 第 2 版，2017 年 6 月 19 日）面向少样本分类（仅凭每类少量样本泛化到训练未见的类别），采用极简归纳偏置以抑制过拟合 [Snell et al., 2017, pp. 1–2][snell17]。<strong>原型网络</strong>学习嵌入函数 $f_\phi$，用每类支持集 $S_k$ 嵌入向量的均值作为该类<strong>原型</strong> $c_k$，本质上是[度量学习](/zh/wiki/metric-learning/)框架下带学习嵌入的[最近质心](/zh/wiki/nearest-centroid/)分类器 [Snell et al., 2017, pp. 1–2][snell17]：
+
+$$
+c_k = \frac{1}{|S_k|}\sum_{(x_i,y_i)\in S_k} f_\phi(x_i),
+\qquad
+p_\phi(y=k\mid x) = \frac{\exp(-d(f_\phi(x),c_k))}{\sum_{k'}\exp(-d(f_\phi(x),c_{k'}))}
+$$
+
+平白地说：把每类支持样本的嵌入取平均当作原型，再对到各原型的负距离 $d$ 做 [softmax](/zh/wiki/softmax/)，得到查询点 $x$ 属于各类的概率 [Snell et al., 2017, p. 2][snell17]。训练按回合抽样类别子集、支持集与查询集，用 SGD 最小化真实类别的负对数概率（[交叉熵](/zh/wiki/cross-entropy/)） [Snell et al., 2017, pp. 2–3][snell17]。
+
+Snell 等人指出，取欧氏距离平方时该分类器等价于嵌入空间中的线性模型，权重 $w_k = 2c_k$、偏置 $b_k = -c_k^\top c_k$；更一般地，对 Bregman 散度而言类均值是最优聚类代表，作者以此为均值原型提供依据 [Snell et al., 2017, pp. 3–4][snell17]。在 1 样本情形下原型就是单个支持样本，此时原型网络与匹配网络重合（据 Snell 等人描述；Vinyals 等人原文未读） [Snell et al., 2017, p. 4][snell17]。作者报告了三条设计经验：欧氏距离平方远胜余弦距离；训练回合的类别数（way）高于测试时有益；训练与测试的样本数（shot）一致通常最好 [Snell et al., 2017, pp. 2, 4, 6][snell17]。
+
+### 分类法、简史与邻近领域
+
+据 Hospedales 等人的总结，早期综述把元学习方法分为三类 [Hospedales et al., 2021, pp. 4–5][hospedales21]：
+
+- <strong>基于优化：</strong>内层任务按优化问题求解，$\omega$ 是用来改进这一优化的元知识。MAML 是综述举出的“著名例子”：通过穿过内层更新求导来学习 $\omega = \theta_0$ [Hospedales et al., 2021, p. 4][hospedales21]。
+- <strong>基于模型（黑盒）：</strong>把内层学习打包进前向传播，优化更简单，无需二阶导数。但已有观察显示，这类方法对分布外任务泛化较差，且被批评渐近能力较弱 [Hospedales et al., 2021, pp. 4–5][hospedales21]。
+- <strong>基于度量（非参数）：</strong>在学得的特征空间里比较查询点与支持点。综述依次列举[孪生网络](/zh/wiki/siamese-networks/)、匹配网络、原型网络、关系网络与图网络，并称这类方法主要局限于少样本应用 [Hospedales et al., 2021, p. 5][hospedales21]。
+
+Hospedales 等人建议改按三条轴划分：<strong>元表示</strong>（学“什么”）、<strong>元优化器</strong>（外层“怎么”优化）与<strong>元目标</strong>（“为何”优化） [Hospedales et al., 2021, pp. 4–5][hospedales21]。
+
+下面的历史是该综述的叙述，原始论文未读。“元学习”与“学会学习”最早见于 1987 年 Schmidhuber 的自指学习。Bengio 等人提出元学习生物学上合理的学习规则，Thrun 等人把“学会学习”定义得更清楚。基于梯度的元学习提案始于 1991 年，用于强化学习始于 1995 年 [Hospedales et al., 2021, p. 3][hospedales21]。
+
+综述还把元学习与相邻领域区分开。常规[迁移学习](/zh/wiki/transfer-learning/)、[领域自适应](/zh/wiki/domain-adaptation/)与领域泛化没有外层元目标。常规[多任务学习](/zh/wiki/multi-task-learning/)是单层优化，目标是一组固定的已知任务。大多数 `continual-learning` 方法也不显式求解元目标，不过近来少数研究把持续学习表现编入元目标。端到端基于梯度的[超参数优化](/zh/wiki/hyperparameter-search/)与[神经架构搜索](/zh/wiki/neural-architecture-search/)算作元学习；随机搜索与贝叶斯超参数优化很少被视为元学习，因而被排除 [Hospedales et al., 2021, pp. 3–4][hospedales21]。
+
+<h2 id="implementation">代码实现</h2>
+
+### 所读论文中的基准结果
+
+Finn 等人的正弦任务在振幅 $[0.1, 5.0]$、相位 $[0, \pi]$、$x \in [-5, 5]$ 上抽样，用 MSE 损失。网络是两个隐藏层、各 40 个 ReLU 单元的[多层感知机](/zh/wiki/multilayer-perceptron/)。MAML 训练用一步内层更新（$K = 10$，$\alpha = 0.01$），元优化器为 Adam。基线是在所有任务上预训练再微调（步长自动调节），以及给出真实振幅和相位的预言机 [Finn et al., 2017, p. 5][finn17]。作者定性报告：MAML 用 5 个点即可适应，并能推断没有数据点的那半个区间；预训练模型则“无法充分适应”。尽管只按一步训练，MAML 随步数增加仍持续变好 [Finn et al., 2017, pp. 5–6][finn17]。
+
+在 5 类 Omniglot 上，Finn 等人报告 MAML 达 $98.7 \pm 0.4\%$（1 样本）与 $99.9 \pm 0.1\%$（5 样本），并提醒由于先前工作的划分不可得，这些结果“未必严格可比” [Finn et al., 2017, p. 7][finn17]。另据 Snell 等人，在 600 个 5 类 miniImageNet 测试回合上，原型网络达 $49.42 \pm 0.78\%$（1 样本）与 $68.20 \pm 0.66\%$（5 样本）。他们的对比对象是基于 LSTM 的元学习方法（meta-learner LSTM），据 Ravi 与 Larochelle（未读）报告为 $43.44 \pm 0.77\%$ 与 $60.60 \pm 0.71\%$ [Snell et al., 2017, p. 6][snell17]。两篇论文表格与基线不同，这些数字不是直接对比。
+
+### 可运行示例：合成五样本正弦回归上的一阶 MAML
+
+下面这段确定性 `numpy` 脚本分两部分。单线程 CPU 约需 4 秒，用 1、2、4 个 BLAS 线程时输出相同。第 1 部分在一维二次损失（$h = 4, c = 1, \theta = 3, \alpha = 0.1$）上，把完整单步元梯度与数值差分和一阶估计对照。
+
+第 2 部分仿照 Finn 等人的正弦任务族做了一个小型合成再实现，并非论文复现。网络为 1-40-40-1 ReLU，<strong>仅运行一阶 MAML</strong>（不含二阶导数）。元训练每个任务用 $K = 5$ 个支持点和 $10$ 个查询点，内层走一步、$\alpha = 0.03$，外层用 Adam（学习率 $10^{-3}$），共 $8,000$ 轮、每轮 $10$ 个任务。（论文训练时用 $K = 10$。）基线有两个：随机初始化（`scratch`），以及把所有任务的点混在一起训练同一网络的预训练（`pooled pretraining`，更新次数与任务量相同）。测试时各模型用普通梯度下降微调。步长从 `{0.001, 0.003, 0.01, 0.03, 0.1}` 中按 200 个验证任务上的 10 步 MSE 选出。随后在 500 个新测试任务上、各用 100 个查询点测 MSE，并在 $K = 10$ 下再测一次。
+
+<strong>设计变更说明（看到结果后的调整）：</strong>随机种子（1、2、3 与评估集 10、11、12）在首次运行前即已固定。初版采用 $\alpha = 0.01$、$4,000 \times 25$ 及原始输入，微调在步长 $\ge 0.01$ 时发散（NaN），一阶 MAML 仅勉强胜过混合预训练。看到结果后做了三处修改：输入进第一层前除以 5；试了几组设定后改为 $\alpha = 0.03$ 与 $8,000 \times 10$；发散的步长打印为 `diverged`。完整二阶 MAML 未运行。
+
+```python
+import numpy as np
+
+# Synthetic few-shot sine regression (task family as in the MAML paper):
+# y = A sin(x - phase), A in [0.1, 5], phase in [0, pi], x in [-5, 5].
+# Model: MLP 1-40-40-1 with ReLU; inputs are divided by 5 before the first
+# layer. Everything is vectorised over tasks.
+
+H = 40
+K = 5            # support points per task (shots)
+NQ = 10          # query points per task during meta-training
+ALPHA = 0.03     # inner-loop step size during meta-training (one step)
+
+
+def sample_tasks(rng, n):
+    amp = rng.uniform(0.1, 5.0, n)
+    phase = rng.uniform(0.0, np.pi, n)
+    return amp, phase
+
+
+def sample_xy(rng, amp, phase, m):
+    x = rng.uniform(-5.0, 5.0, (len(amp), m, 1))
+    y = amp[:, None, None] * np.sin(x - phase[:, None, None])
+    return x, y
+
+
+def init_params(rng):
+    return {
+        "W1": rng.normal(0, np.sqrt(2.0 / 1), (1, H)), "b1": np.zeros(H),
+        "W2": rng.normal(0, np.sqrt(2.0 / H), (H, H)), "b2": np.zeros(H),
+        "W3": rng.normal(0, np.sqrt(1.0 / H), (H, 1)), "b3": np.zeros(1),
+    }
+
+
+def tile(p, t):
+    return {k: np.repeat(v[None], t, axis=0) for k, v in p.items()}
+
+
+def loss_and_grad(p, x, y):
+    # p: per-task parameters with a leading task axis; x, y: (T, N, 1)
+    x = x / 5.0
+    a1 = x @ p["W1"] + p["b1"][:, None, :]
+    h1 = np.maximum(a1, 0.0)
+    a2 = h1 @ p["W2"] + p["b2"][:, None, :]
+    h2 = np.maximum(a2, 0.0)
+    out = h2 @ p["W3"] + p["b3"][:, None, :]
+    err = out - y
+    n = x.shape[1]
+    loss = np.mean(err ** 2, axis=(1, 2))
+    d = 2.0 * err / n
+    g = {"W3": h2.transpose(0, 2, 1) @ d, "b3": d.sum(1)}
+    d2 = (d @ p["W3"].transpose(0, 2, 1)) * (a2 > 0)
+    g["W2"] = h1.transpose(0, 2, 1) @ d2
+    g["b2"] = d2.sum(1)
+    d1 = (d2 @ p["W2"].transpose(0, 2, 1)) * (a1 > 0)
+    g["W1"] = x.transpose(0, 2, 1) @ d1
+    g["b1"] = d1.sum(1)
+    return loss, g
+
+
+def adapt(p, x, y, lr, steps):
+    for _ in range(steps):
+        _, g = loss_and_grad(p, x, y)
+        p = {k: p[k] - lr * g[k] for k in p}
+    return p
+
+
+class Adam:
+    def __init__(self, p, lr=1e-3):
+        self.lr, self.t = lr, 0
+        self.m = {k: np.zeros_like(v) for k, v in p.items()}
+        self.v = {k: np.zeros_like(v) for k, v in p.items()}
+
+    def step(self, p, g):
+        self.t += 1
+        c1, c2 = 1 - 0.9 ** self.t, 1 - 0.999 ** self.t
+        for k in p:
+            self.m[k] = 0.9 * self.m[k] + 0.1 * g[k]
+            self.v[k] = 0.999 * self.v[k] + 0.001 * g[k] ** 2
+            p[k] = p[k] - self.lr * (self.m[k] / c1) / (np.sqrt(self.v[k] / c2) + 1e-8)
+
+
+def pretrain_pooled(seed, iters, tasks_per_batch):
+    rng = np.random.default_rng(seed)
+    p = init_params(rng)
+    opt = Adam(p)
+    for _ in range(iters):
+        amp, ph = sample_tasks(rng, tasks_per_batch)
+        x, y = sample_xy(rng, amp, ph, K + NQ)
+        # all points of all sampled tasks pooled into one regression batch
+        _, g = loss_and_grad(tile(p, 1), x.reshape(1, -1, 1), y.reshape(1, -1, 1))
+        opt.step(p, {k: v[0] for k, v in g.items()})
+    return p
+
+
+def fomaml(seed, iters, tasks_per_batch):
+    rng = np.random.default_rng(seed)
+    p = init_params(rng)
+    opt = Adam(p)
+    for _ in range(iters):
+        amp, ph = sample_tasks(rng, tasks_per_batch)
+        x, y = sample_xy(rng, amp, ph, K + NQ)
+        fast = adapt(tile(p, tasks_per_batch), x[:, :K], y[:, :K], ALPHA, 1)
+        _, g = loss_and_grad(fast, x[:, K:], y[:, K:])
+        # first-order approximation: the query gradient at the adapted
+        # parameters is used as the meta-gradient (no second derivatives)
+        opt.step(p, {k: v.mean(0) for k, v in g.items()})
+    return p
+
+
+def evaluate(p, amp, ph, xs, ys, xq, yq, lr, steps_list):
+    t = len(amp)
+    fast = tile(p, t)
+    out, done = {}, 0
+    for s in steps_list:
+        fast = adapt(fast, xs, ys, lr, s - done)
+        done = s
+        out[s] = loss_and_grad(fast, xq, yq)[0]
+    return out
+
+
+# --- Part 1: first-order vs full MAML gradient on a 1-D quadratic ---
+print("Part 1: one-step MAML on L(theta) = h/2 (theta - c)^2")
+h, c, theta, alpha = 4.0, 1.0, 3.0, 0.1
+theta_prime = theta - alpha * h * (theta - c)
+full = (1 - alpha * h) ** 2 * h * (theta - c)
+first_order = (1 - alpha * h) * h * (theta - c)
+eps = 1e-6
+f = lambda t: 0.5 * h * (t - alpha * h * (t - c) - c) ** 2
+numeric = (f(theta + eps) - f(theta - eps)) / (2 * eps)
+print(f"theta' = {theta_prime:.3f}")
+print(f"full meta-gradient   = {full:.4f}  (finite difference {numeric:.4f})")
+print(f"first-order estimate = {first_order:.4f}  (ratio {first_order / full:.3f})")
+
+# --- Part 2: sine-wave few-shot regression ---
+ITERS, BATCH = 8000, 10
+p_scratch = init_params(np.random.default_rng(1))
+p_pool = pretrain_pooled(2, ITERS, BATCH)
+p_maml = fomaml(3, ITERS, BATCH)
+models = [("scratch", p_scratch), ("pooled pretraining", p_pool),
+          ("first-order MAML", p_maml)]
+
+rng_val, rng_test = np.random.default_rng(10), np.random.default_rng(11)
+
+
+def make_eval_set(rng, n_tasks, k):
+    amp, ph = sample_tasks(rng, n_tasks)
+    xs, ys = sample_xy(rng, amp, ph, k)
+    xq, yq = sample_xy(rng, amp, ph, 100)
+    return amp, ph, xs, ys, xq, yq
+
+
+val = make_eval_set(rng_val, 200, K)
+test = make_eval_set(rng_test, 500, K)
+print()
+print(f"Part 2: sine regression, meta-training {ITERS} iterations x {BATCH} tasks")
+print(f"mean squared amplitude/2 on test tasks (MSE of predicting 0): "
+      f"{np.mean(test[0] ** 2) / 2:.3f}")
+lrs = [0.001, 0.003, 0.01, 0.03, 0.1]
+steps = [0, 1, 5, 10]
+print(f"step size chosen on 200 validation tasks (MSE after 10 steps, K={K})")
+chosen = {}
+for name, p in models:
+    with np.errstate(all="ignore"):
+        vals = [evaluate(p, *val, lr, [10])[10].mean() for lr in lrs]
+    vals = [v if np.isfinite(v) and v < 1e6 else np.inf for v in vals]
+    chosen[name] = lrs[int(np.argmin(vals))]
+    row = "  ".join(f"{lr:g}:{v:.3f}" if np.isfinite(v) else f"{lr:g}:diverged"
+                    for lr, v in zip(lrs, vals))
+    print(f"  {name:19s} {row}  -> {chosen[name]:g}")
+print()
+print(f"test MSE on 500 new tasks, K={K} support points, 100 query points")
+print(f"  {'model':19s} {'lr':>6s}" + "".join(f"  {s:>2d} steps" for s in steps))
+for name, p in models:
+    res = evaluate(p, *test, chosen[name], steps)
+    cells = "".join(f"  {res[s].mean():8.3f}" for s in steps)
+    print(f"  {name:19s} {chosen[name]:6g}{cells}")
+    se = res[10].std(ddof=1) / np.sqrt(len(res[10]))
+    print(f"  {'':19s} {'':6s}  (standard error after 10 steps: {se:.3f})")
+
+print()
+print("same models, K=10 support points (step size as chosen above)")
+test10 = make_eval_set(np.random.default_rng(12), 500, 10)
+for name, p in models:
+    res = evaluate(p, *test10, chosen[name], [0, 10])
+    print(f"  {name:19s} 0 steps {res[0].mean():.3f}   10 steps {res[10].mean():.3f}")
+```
+
+运行输出：
+
+```text
+Part 1: one-step MAML on L(theta) = h/2 (theta - c)^2
+theta' = 2.200
+full meta-gradient   = 2.8800  (finite difference 2.8800)
+first-order estimate = 4.8000  (ratio 1.667)
+
+Part 2: sine regression, meta-training 8000 iterations x 10 tasks
+mean squared amplitude/2 on test tasks (MSE of predicting 0): 4.029
+step size chosen on 200 validation tasks (MSE after 10 steps, K=5)
+  scratch             0.001:3.982  0.003:3.908  0.01:4.262  0.03:5.299  0.1:6.954  -> 0.003
+  pooled pretraining  0.001:2.548  0.003:2.345  0.01:2.222  0.03:2.507  0.1:diverged  -> 0.01
+  first-order MAML    0.001:1.777  0.003:1.093  0.01:0.723  0.03:0.625  0.1:diverged  -> 0.03
+
+test MSE on 500 new tasks, K=5 support points, 100 query points
+  model                   lr   0 steps   1 steps   5 steps  10 steps
+  scratch              0.003     3.988     3.922     3.790     3.778
+                              (standard error after 10 steps: 0.156)
+  pooled pretraining    0.01     2.834     2.458     2.250     2.177
+                              (standard error after 10 steps: 0.107)
+  first-order MAML      0.03     2.936     0.831     0.664     0.626
+                              (standard error after 10 steps: 0.051)
+
+same models, K=10 support points (step size as chosen above)
+  scratch             0 steps 4.395   10 steps 4.072
+  pooled pretraining  0 steps 3.240   10 steps 1.981
+  first-order MAML    0 steps 3.383   10 steps 0.356
+```
+
+### 结果解读
+
+第 1 部分给出 $\theta' = 2.200$，完整元梯度 $2.8800$（数值差分同为 $2.8800$），一阶估计 $4.8000$（比值 $1.667$）。
+
+第 2 部分中，始终预测 $0$ 的测试 MSE 为 $4.029$（测试振幅平方均值的一半）。按 200 个验证任务的 10 步 MSE 选出步长：随机初始化选 $0.003$（$3.908$），混合预训练选 $0.01$（$2.222$，$0.1$ 发散），一阶 MAML 选 $0.03$（$0.625$，$0.1$ 发散）。在 500 个新测试任务（$K = 5$）上：
+
+- 适应前（0 步），混合预训练略优于一阶 MAML（$2.834$ 对 $2.936$），大概是因为它学出了一条跨相位的平均曲线。
+- 在 5 个支持点上走一步梯度后，一阶 MAML 骤降至 $0.831$，而混合预训练仅为 $2.458$，随机初始化仍停在 $3.922$。
+- 10 步之后差距依然明显：一阶 MAML 为 $0.626$（标准误 $0.051$），混合预训练 $2.177$（标准误 $0.107$），随机初始化 $3.778$（标准误 $0.156$）。
+- 增加到 $K = 10$ 个支持点时，一阶 MAML 10 步后误差仍最低（从 $3.383$ 降至 $0.356$），混合预训练为 $1.981$，随机初始化为 $4.072$。
+
+这在玩具规模上呼应了 Finn 等人的定性发现，但不是他们的数字 [Finn et al., 2017, pp. 5–6][finn17]。这个玩具只有一族合成任务、每个模型一个种子、只跑一阶 MAML，设定也是看过结果后调的。它的 MSE 不应外推，也不应与论文数字比较。
+
+<h2 id="limitations">局限与边界</h2>
+
+- <strong>元过拟合与记忆化：</strong>源任务数量偏少时，学得的元知识 $\omega$ 常无法泛化到目标任务，Hospedales 等人称这种<strong>元过拟合</strong>相当常见 [Hospedales et al., 2021, p. 2][hospedales21]。另一已知失效模式是<strong>记忆化</strong>：任务无需借助支持集就能解出 [Hospedales et al., 2021, pp. 14–15][hospedales21]。
+- <strong>窄任务族与分布偏移：</strong>许多成功案例局限于狭窄的任务族；面对多样或多模态任务分布以及训练与测试任务分布偏移（例如从日常图像转向医学图像）时，泛化仍很困难 [Hospedales et al., 2021, pp. 14–15][hospedales21]。此外，已有观察表明基于模型（黑盒）的方法分布外泛化偏弱 [Hospedales et al., 2021, pp. 4–5][hospedales21]。
+- <strong>算力、显存与二阶导数：</strong>初始化类方法的外层参数量与内层网络相同，在大型卷积网络中可能高达数亿 [Hospedales et al., 2021, p. 5][hospedales21]。对基于梯度的外层优化，综述列出的主要难题有：穿过多个内层步求导、二阶梯度、随内层步数增多而加重的梯度退化，以及不可微环节 [Hospedales et al., 2021, p. 8][hospedales21]。朴素双层优化在时间和显存上都很昂贵，综述认为这是大量工作聚焦少样本场景的原因 [Hospedales et al., 2021, p. 15][hospedales21]。
+- <strong>预训练表现因场景而异：</strong>在 Finn 等人的强化学习运动任务中，MAML 初始化明显优于随机初始化和预训练，而预训练“在部分情形下比随机初始化还差” [Finn et al., 2017, p. 8][finn17]。
+- <strong>基准可比性与监督学习差距：</strong>少样本图像分类是最常见应用，但综述指出其表现仍“远远落后”于全监督方法 [Hospedales et al., 2021, p. 9][hospedales21]。此外，Omniglot 划分缺失导致结果未必严格可比 [Finn et al., 2017, p. 7][finn17]，不同论文的表格与基线各异 [Snell et al., 2017, p. 6][snell17]。
+- <strong>示例自身边界：</strong>本文玩具仅含单一合成正弦族、每模型一个种子、仅跑一阶 MAML，且超参数系看到初版结果后调整。
+
+<h2 id="exercises">练习题</h2>
+
+1. <strong>概念理解。</strong>在 MAML 中，外层循环的“训练样本”指什么？支持集与查询集各自起什么作用？
+
+<details>
+<summary>查看答案</summary>
+
+<strong>答案：</strong>整个任务充当外层循环的训练样本 [Finn et al., 2017, p. 2][finn17]。对每个抽样任务，支持集（$K$ 个样本）驱动内层梯度步，把 $\theta$ 适应为 $\theta_i'$。查询集（同一任务另抽的新样本）衡量 $\theta_i'$ 的好坏。外层更新关于 $\theta$ 最小化这一查询损失 [Finn et al., 2017, pp. 2–4][finn17]；[Hospedales et al., 2021, p. 2][hospedales21]。元测试任务则是留出未见的全新任务 [Finn et al., 2017, p. 2][finn17]。
+
+</details>
+
+2. <strong>手工计算。</strong>设 $L(\theta) = 2(\theta - 1)^2$（即 $h = 4, c = 1$），$\theta = 3$，内层步长 $\alpha = 0.1$。计算 $\theta'$、精确单步 MAML 元梯度与一阶估计。
+
+<details>
+<summary>查看答案</summary>
+
+<strong>答案：</strong>$\nabla L(\theta) = 4(3 - 1) = 8$，故 $\theta' = 3 - 0.1 \times 8 = 2.2$。因 $\theta' - 1 = (1 - 0.4)(\theta - 1) = 0.6(\theta - 1)$，对 $L(\theta')$ 关于 $\theta$ 求导得 $(1 - \alpha h)^2 h(\theta - c) = 0.36 \times 4 \times 2 = 2.88$。一阶估计忽略 $d\theta'/d\theta$，直接取 $\nabla L(\theta') = 4 \times 1.2 = 4.8$，偏大 $1/(1 - \alpha h) = 1.667$ 倍（与脚本输出的 `2.8800`、差分 `2.8800` 与 `4.8000` 一致）。在这个一维二次函数里方向不变、只差尺度；一般网络中被省去的项涉及[海森矩阵](/zh/wiki/hessian/) [Finn et al., 2017, p. 3][finn17]。
+
+</details>
+
+3. <strong>边界与反例。</strong>有同事把所有正弦任务的数据混在一起训练一个网络，说“它见过很多任务，所以是元学习”。结合综述定义与本文示例，说明为何这不算元学习，以及示例显示了什么。
+
+<details>
+<summary>查看答案</summary>
+
+<strong>答案：</strong>混合预训练是单层优化，只最小化混合数据的损失，从未评估模型适应新任务后的表现，缺少显式元目标 [Hospedales et al., 2021, pp. 1–4][hospedales21]。在示例中，混合预训练适应前略好（$2.834$ 对 $2.936$），但在 5 个点上走一步后只降到 $2.458$，远不如一阶 MAML 的 $0.831$。可能的原因是：混合后的正弦任务目标相互冲突，不同相位在同一 $x$ 处给出不同输出。Thrun 的宽泛定义或许会把它算进来，这正是综述收紧定义的原因 [Hospedales et al., 2021, pp. 1–2][hospedales21]。
+
+</details>
+
+4. <strong>方法选择。</strong>你需要凭每类 5 张照片区分 5 个新商品类别，手里还有大量其他类别的标注图库。比较原型网络、MAML 与预训练网络直接微调。
+
+<details>
+<summary>查看答案</summary>
+
+<strong>答案：</strong>原型网络最契合：从图库抽回合训练嵌入（据 Snell 等人建议，训练回合类别数高于测试，样本数与测试 5 样本一致 [Snell et al., 2017, pp. 2, 4, 6][snell17]），测试时按到 5 个类均值的距离分类，无需梯度更新 [Snell et al., 2017, pp. 1–2][snell17]。MAML 也适用，但测试时要走内层梯度步，元训练也更耗算力（要么算二阶导数，要么用一阶近似） [Finn et al., 2017, pp. 3, 7][finn17]。在 25 张图上直接微调易过拟合（Snell 等人据此主张简单归纳偏置 [Snell et al., 2017, p. 1][snell17]），但仍是必报基线。若图库类别偏少须防元过拟合，若新商品外观与图库差异大须防分布偏移 [Hospedales et al., 2021, pp. 2, 14–15][hospedales21]。
+
+</details>
+
+5. <strong>证据判断。</strong>一篇论文称其少样本新方法在 Omniglot 上比 MAML 高 0.2 个百分点。你会核查哪些点？
+
+<details>
+<summary>查看答案</summary>
+
+<strong>答案：</strong>先查训练与测试类别划分是否一致——Finn 等人明确提醒，划分不可得时 Omniglot 结果未必严格可比 [Finn et al., 2017, p. 7][finn17]。再查测试回合置信区间（例如 Finn 等人 1 样本报告 $\pm 0.4\%$ [Finn et al., 2017, p. 7][finn17]，已大于 0.2 个百分点的差距）、主干网络与测试回合数是否相同，以及超参数是否仅在验证类别上调优。
+
+</details>
+
+<h2 id="research">研究脉络</h2>
+
+综述关于元优化器、元目标和开放挑战的章节指向几个方向 [Hospedales et al., 2021, pp. 8, 14–15][hospedales21]：
+
+- <strong>非梯度外层优化器：</strong>当内层步骤或目标不可微时，强化学习与进化算法（[神经进化](/zh/wiki/neuroevolution/)、[进化计算](/zh/wiki/evolutionary-computation/)）可充当外层优化器。进化算法还免去了反向传播，但所需种群规模随参数量迅速增长 [Hospedales et al., 2021, p. 8][hospedales21]。
+- <strong>超越少样本精度的元目标：</strong>回合可以是少样本或多样本、单任务或多任务。验证损失可以只在内层末尾计算，这奖励最终表现；也可以对每个内层步求和，这同时奖励学习速度 [Hospedales et al., 2021, p. 8][hospedales21]。
+- <strong>更难的任务设定与相邻问题：</strong>综述列出的开放挑战包括：双层优化的开销、记忆化、多样或多模态的任务分布，以及元测试任务来自与训练不同的分布 [Hospedales et al., 2021, pp. 14–15][hospedales21]。相关的元层问题还有端到端[超参数优化](/zh/wiki/hyperparameter-search/)、[神经架构搜索](/zh/wiki/neural-architecture-search/)，以及把 `continual-learning` 表现编入元目标 [Hospedales et al., 2021, p. 4][hospedales21]。另见 `open-ended-learning`。
+
+[finn17]: https://arxiv.org/abs/1703.03400v3
+[snell17]: https://arxiv.org/abs/1703.05175v2
+[hospedales21]: https://arxiv.org/abs/2004.05439v2
