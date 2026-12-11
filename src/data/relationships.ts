@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "open-ended-learning": ["curriculum-learning", "exploration-exploitation"],
   "continual-learning": ["multilayer-perceptron", "sgd", "regularization"],
   "meta-learning": ["transfer-learning", "gradient-descent", "multilayer-perceptron"],
   "neural-operators": ["fourier-transform", "physics-informed-networks", "universal-approximation", "differential-equations"],
@@ -1058,6 +1059,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["open-ended-learning", "self-play"],
+  ["open-ended-learning", "multi-agent-rl"],
+  ["open-ended-learning", "population-based-training"],
+  ["open-ended-learning", "generalization"],
+  ["open-ended-learning", "hill-climbing"],
+  ["open-ended-learning", "world-models"],
+  ["open-ended-learning", "transfer-learning"],
   ["continual-learning", "online-learning"],
   ["continual-learning", "experience-replay"],
   ["continual-learning", "multi-task-learning"],
