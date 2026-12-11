@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "continual-learning": ["multilayer-perceptron", "sgd", "regularization"],
   "meta-learning": ["transfer-learning", "gradient-descent", "multilayer-perceptron"],
   "neural-operators": ["fourier-transform", "physics-informed-networks", "universal-approximation", "differential-equations"],
   "physics-informed-networks": ["differential-equations", "automatic-differentiation", "multilayer-perceptron", "loss-functions"],
@@ -1057,6 +1058,13 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["continual-learning", "online-learning"],
+  ["continual-learning", "experience-replay"],
+  ["continual-learning", "multi-task-learning"],
+  ["continual-learning", "transfer-learning"],
+  ["continual-learning", "knowledge-distillation"],
+  ["continual-learning", "hessian"],
+  ["continual-learning", "domain-adaptation"],
   ["meta-learning", "multi-task-learning"],
   ["meta-learning", "few-shot-prompting"],
   ["meta-learning", "in-context-learning"],
