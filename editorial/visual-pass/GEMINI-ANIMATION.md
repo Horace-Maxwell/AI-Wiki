@@ -93,3 +93,5 @@ When you finish, reply with one short line per topic: the topic and the scene na
 
 - Axes that show categories or a sweep get ticks labelled with those values (1/2, 1/4, 1/8 or 10⁻⁸, 10⁻¹²), never 0, 1, 2. Write subscripts as x_k or S_{tλ} (one-letter base); the kit draws them as real subscripts. Never write other TeX (\\frac, ^{…}); the lint flags it.
 - Never write "exactly" or "to full precision" for a floating-point result. Say what the article's check allows ("to within 1e-12").
+- Format every number, count and fraction on stage from the article's computed values (f-strings over its variables). Never type one by hand, even when it is "obvious".
+- Avoid combining characters such as x̄ (the macron renders after the letter). Use X̄ or words.

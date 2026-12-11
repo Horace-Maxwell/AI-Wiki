@@ -1,0 +1,22 @@
+# Visual and readability pass: batch 04 (2026-12-11)
+
+- **Scope.** Nine math topics, each in en and zh:
+  - `lagrange-multipliers`, `kkt`, `duality`, `integration`, `convexity`
+  - `log-sum-exp`, `finite-differences`, `fourier-transform`, `differential-equations`
+- **What changed in each article.** This follows the approved pilot standard and batches 01–03.
+  - The opening intuition section was rewritten in plainer words. Every fact, number, hedge, citation and link is kept.
+  - Two stepped animations were added.
+  - Theory, code and exercises are unchanged.
+- **Who wrote it.**
+  - The Gemini app (Neon model) wrote the rewrites, the scenes and their placement (`editorial/visual-pass/<topic>/`).
+  - After the checks, Claude made small fixes. These include:
+    - restored hedges: kkt ("满足凸性等条件时"), convexity (可能), duality (a zh-only 通常 removed), integration (两者有关);
+    - finite-differences: the captions now say the sweep uses the article's floating-point formula (exp(1+h)−exp(1))/h, not its exact-rational forward-difference function, and the roundoff segment appears with the point it reaches;
+    - wording parity in fourier-transform and differential-equations;
+    - label positions.
+  - Claude also changed `scripts/apply-visual-pass.py`: a figure may now be placed right after a display equation. fourier-transform uses this to keep its figure from splitting "energy satisfies:" from its equation.
+- **Where the numbers come from.** Every number a scene shows comes from the article's own code, run with the pinned `.venv` (numpy 1.26.4), or is stated in the article.
+- **Check.** Separate Claude subagents checked every topic, following `editorial/visual-pass/CHECKER.md`. This is an AI check, not human review.
+  - Each topic went through two to four rounds of fixes and re-checks.
+  - A final subagent pass confirmed Claude's own late fixes, step by step.
+- **Preservation.** `preservation-report.json` confirms that every other baseline file is byte-identical to `main` (14e171cc). The 20 changed files are exactly `exact.patch`. Every published scene regenerates byte-identically with the current kit.
