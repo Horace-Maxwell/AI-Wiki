@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "quantum-machine-learning": ["kernel-trick", "svm", "linear-systems"],
   "boltzmann-machines": ["energy-based-networks", "mcmc", "maximum-likelihood"],
   "hopfield-networks": ["hebb-history", "mcculloch-pitts", "softmax"],
   "reservoir-computing": ["rnn", "ridge-regression", "eigenvalues"],
@@ -1053,6 +1054,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["quantum-machine-learning", "logistic-regression"],
+  ["quantum-machine-learning", "pca"],
+  ["quantum-machine-learning", "recommendation-systems"],
+  ["quantum-machine-learning", "vanishing-gradients"],
+  ["quantum-machine-learning", "tensor-products"],
+  ["quantum-machine-learning", "eigenvalues"],
   ["boltzmann-machines", "markov-random-fields"],
   ["boltzmann-machines", "simulated-annealing"],
   ["boltzmann-machines", "deep-learning-revival"],
