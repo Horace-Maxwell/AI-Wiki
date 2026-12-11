@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "ant-colony": ["swarm-intelligence", "local-search"],
   "particle-swarm": ["swarm-intelligence", "local-search"],
   "neuroevolution": ["evolutionary-computation", "multilayer-perceptron", "reinforcement-learning"],
   "evolution-strategies": ["evolutionary-computation", "gaussian"],
@@ -1042,6 +1043,11 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["ant-colony", "simulated-annealing"],
+  ["ant-colony", "hill-climbing"],
+  ["ant-colony", "supply-chain-ai"],
+  ["ant-colony", "genetic-algorithms"],
+  ["ant-colony", "q-learning"],
   ["particle-swarm", "hill-climbing"],
   ["particle-swarm", "simulated-annealing"],
   ["particle-swarm", "gradient-descent"],
