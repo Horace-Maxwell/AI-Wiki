@@ -92,7 +92,7 @@ def scene_curvature_changes_sign():
 
 
 def scene_quadratic_model_remainder():
-    sc = Scene(bi('Quadratic model matches up to h_a³', '局部二次模型与真值恰好相差 h_a³'), h=308)
+    sc = Scene(bi('Quadratic model matches up to hₐ³', '局部二次模型与真值恰好相差 hₐ³'), h=308)
     ax = Axes(sc, 'ax', x=56, y=50, w=314, h=144,
               xlim=(-0.6, 0.88), ylim=(-0.8, 2.6),
               xticks=[-0.5, 0, 0.5], yticks=[0, 1, 2],

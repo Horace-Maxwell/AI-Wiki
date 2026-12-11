@@ -30,7 +30,7 @@ dims = {}
 
 
 def scene_jacobian_local_step():
-    sc = Scene(bi('Jacobian J_f(1,2) predicts a local step', '雅可比 J_f(1,2) 给出局部线性预测'), h=308)
+    sc = Scene(bi('The Jacobian at (1,2) predicts a local step', '雅可比在 (1,2) 处给出局部线性预测'), h=308)
 
     # 3x2 Jacobian table on the left
     jx0, jy0, cw, ch = 46, 76, 54, 34

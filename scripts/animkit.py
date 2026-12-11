@@ -415,6 +415,21 @@ class Scene:
             for lang, v in (cap.items() if isinstance(cap, dict) else ()):
                 if _raw(str(v)) and ('cap', k, lang) not in seen:
                     seen.add(('cap', k, lang)); out.append(f'step {k + 1} caption [{lang}] shows raw TeX-style markup; use real characters')
+        for lang in ('en', 'zh'):   # titles are drawn as plain text: no subscript conversion
+            if re.search(r'(?<![A-Za-z_])[A-Za-zα-ωΑ-Ω]_[A-Za-z0-9{]|\\[a-z]+|\^\{', self.title[lang]):
+                out.append(f'title [{lang}] shows raw subscript markup ({self.title[lang]!r}); write the subscript character (α₀, xₖ) or reword')
+        _texts = [(f'title [{l}]', self.title[l]) for l in ('en', 'zh')]
+        _texts += [(f'text {e["id"]}', v) for e in self.els if e['t'] == 'text'
+                   for v in ((e['a'].get('text', '').values()) if isinstance(e['a'].get('text', ''), dict) else (e['a'].get('text', ''),))]
+        _texts += [(f'step {i + 1} caption', v) for i, st in enumerate(self.steps) for v in (st.get('cap', {}) or {}).values()]
+        for i, st in enumerate(self.steps):   # text an element takes on in a later step
+            for eid, ch in st.get('set', {}).items():
+                t = ch.get('text')
+                if t is not None:
+                    _texts += [(f'text {eid} (step {i + 1})', v) for v in (t.values() if isinstance(t, dict) else (t,))]
+        for where, v in _texts:
+            if re.search('[\u0300-\u036f\u20d0-\u20ff]', str(v)):
+                out.append(f'{where} uses a combining mark ({v!r}); it renders misplaced, write e.g. "sample mean" or M instead of X̄')
         if not 4 <= len(self.steps) <= 8:
             out.append(f'{len(self.steps)} steps; the standard asks for 4 to 8 (one change per step, a takeaway step last)')
         for lang in ('en', 'zh'):   # the static fallback draws the title on one line at size 16, bold

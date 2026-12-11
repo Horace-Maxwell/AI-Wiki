@@ -155,7 +155,7 @@ def scene_residual_vs_error():
     sc.circle('l-true', p_true[0], p_true[1], 5, fill=YELLOW, o=0)
     sc.text('l-true-t', p_true[0] - 8, p_true[1] - 12, 'x*=(1,1)', size=13, color=YELLOW, weight=600, o=0)
     sc.circle('l-cand', p_cand[0], p_cand[1], 5, fill=YELLOW, o=0)
-    sc.text('l-cand-t', p_cand[0] - 14, p_cand[1] - 12, 'x̂=(1,0)', size=13, color=YELLOW, weight=600, anchor='end', o=0)
+    sc.text('l-cand-t', p_cand[0] - 14, p_cand[1] - 12, 'c=(1,0)', size=13, color=YELLOW, weight=600, anchor='end', o=0)
     sc.line('l-err', p_true[0], p_true[1], p_cand[0], p_cand[1], color=YELLOW, sw=3.0, o=0)
     sc.text('l-err-t', p_true[0] - 12, (p_true[1] + p_cand[1]) / 2,
             bi('err = 1', '误差 = 1'), size=13, color=YELLOW, weight=700, anchor='end', o=0)
@@ -166,7 +166,7 @@ def scene_residual_vs_error():
     sc.circle('r-b', p_b[0], p_b[1], 3, fill=YELLOW, o=0)
     sc.text('r-b-t', p_b[0] - 12, p_b[1] - 20, 'b=(1,ε)', size=13, color=YELLOW, weight=600, anchor='end', o=0)
     sc.circle('r-axh', p_axh[0], p_axh[1], 1.5, fill=YELLOW, o=0)
-    sc.text('r-axh-t', p_axh[0] - 14, p_axh[1] - 4, 'Ax̂=(1,0)', size=13, color=YELLOW, weight=600, anchor='end', o=0)
+    sc.text('r-axh-t', p_axh[0] - 14, p_axh[1] - 4, 'Ac=(1,0)', size=13, color=YELLOW, weight=600, anchor='end', o=0)
     sc.line('r-res', p_b[0], p_b[1], p_axh[0], p_axh[1], color=YELLOW, sw=2.6, o=0)
     sc.line('r-ptr', p_b[0] + 3, (p_b[1] + p_axh[1]) / 2, p_b[0] + 12, p_b[1] - 30, color=YELLOW, sw=1.2, o=0)
     sc.text('r-res-t', p_b[0] + 16, p_b[1] - 36,
@@ -188,8 +188,8 @@ def scene_residual_vs_error():
                  '对 A = diag(1, ε)、b = (1, ε)，唯一真解是 x* = (1, 1)。'), s1)
 
     # Step 2: Candidate xhat = (1, 0) has error 1
-    sc.change(bi('Test candidate x̂ = (1, 0): its distance from the true solution is a full 1 unit.',
-                 '换看候选解 x̂ = (1, 0)：它离真解的误差足有 1 个单位。'), {
+    sc.change(bi('Test candidate c = (1, 0): its distance from the true solution is a full 1 unit.',
+                 '换看候选解 c = (1, 0)：它离真解的误差足有 1 个单位。'), {
         'l-true': {'fill': TEAL}, 'l-true-t': {'fill': TEAL},
         'l-cand': {'o': 1}, 'l-cand-t': {'o': 1},
         'l-err': {'o': 1}, 'l-err-t': {'o': 1},
@@ -207,8 +207,8 @@ def scene_residual_vs_error():
                  '乘上 A = diag(1, ε)：纵坐标乘以 ε，真解落到 b = (1, ε)。'), s3)
 
     # Step 4: Candidate maps to (1, 0) -> tiny residual |eps|
-    sc.change(bi(f'Candidate x̂ maps to (1, 0), so the residual ‖Ax̂ − b‖ is only ε (here ε = {eps:g}).',
-                 f'候选解落到 (1, 0)，残差 ‖Ax̂ − b‖ 只有极小的 ε（此处取 ε = {eps:g}）。'), {
+    sc.change(bi(f'Candidate c maps to (1, 0), so the residual ‖Ac − b‖ is only ε (here ε = {eps:g}).',
+                 f'候选解 c 落到 (1, 0)，残差 ‖Ac − b‖ 只有极小的 ε（此处取 ε = {eps:g}）。'), {
         'mid-arr': {'stroke': GREY}, 'mid-lbl': {'fill': GREY},
         'r-b': {'fill': TEAL}, 'r-b-t': {'fill': TEAL},
         'r-axh': {'o': 1}, 'r-axh-t': {'o': 1}, 'r-res': {'o': 1}, 'r-ptr': {'o': 1}, 'r-res-t': {'o': 1},

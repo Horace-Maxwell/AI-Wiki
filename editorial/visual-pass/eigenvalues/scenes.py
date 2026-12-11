@@ -128,49 +128,49 @@ def scene_power_iteration():
     sc.rect('card', 238, 60, 144, 158, fill='#172136', stroke=YELLOW, sw=1.4, rx=8, o=0)
     sc.text('c-step', 310, 86, bi(f'Step k = {k0}', f'第 {k0} 步'), size=13, color=YELLOW, weight=700, o=0)
     sc.text('c-v', 310, 118, f'v = ({v0[0]:.2f}, {v0[1]:.2f})', size=13, color=WHITE, weight=600, o=0)
-    sc.text('c-rq', 310, 152, f'λ̂ = {rq0:.2f}', size=15, color=TEAL, weight=700, o=0)
-    sc.text('c-res', 310, 186, f'‖Av−λ̂v‖ = {r0:.2f}', size=13, color=RED, weight=600, o=0)
+    sc.text('c-rq', 310, 152, f'ρ = {rq0:.2f}', size=15, color=TEAL, weight=700, o=0)
+    sc.text('c-res', 310, 186, f'‖Av−ρv‖ = {r0:.2f}', size=13, color=RED, weight=600, o=0)
 
     # Step 1: start k = 0 (do not reveal eigenline yet)
     s1 = ax.show(1)
     s1.update({'ax-x0': {'o': 1}, 'ax-y0': {'o': 1}, 'uarc': {'o': 1},
                'vk': {'o': 1}, 'dk': {'o': 1},
                'card': {'o': 1}, 'c-step': {'o': 1}, 'c-v': {'o': 1}, 'c-rq': {'o': 1}, 'c-res': {'o': 1}})
-    sc.change(bi(f'Start at unit vector v₀ = ({v0[0]:.0f}, {v0[1]:.0f}): Rayleigh quotient λ̂ = {rq0:.2f}, residual = {r0:.2f}.',
-                 f'从单位向量 v₀ = ({v0[0]:.0f}, {v0[1]:.0f}) 出发：Rayleigh 商 λ̂ = {rq0:.2f}，残差 {r0:.2f}。'), s1)
+    sc.change(bi(f'Start at unit vector v₀ = ({v0[0]:.0f}, {v0[1]:.0f}): Rayleigh quotient ρ = {rq0:.2f}, residual = {r0:.2f}.',
+                 f'从单位向量 v₀ = ({v0[0]:.0f}, {v0[1]:.0f}) 出发：Rayleigh 商 ρ = {rq0:.2f}，残差 {r0:.2f}。'), s1)
 
     # Step 2: k = 1
-    sc.change(bi(f'Multiply by A and normalize (k = {k1}): v₁ = ({v1[0]:.2f}, {v1[1]:.2f}), λ̂ rises to {rq1:.2f}.',
-                 f'乘一次 A 并归一化（k = {k1}）：v₁ = ({v1[0]:.2f}, {v1[1]:.2f})，λ̂ 升至 {rq1:.2f}。'), {
+    sc.change(bi(f'Multiply by A and normalize (k = {k1}): v₁ = ({v1[0]:.2f}, {v1[1]:.2f}), ρ rises to {rq1:.2f}.',
+                 f'乘一次 A 并归一化（k = {k1}）：v₁ = ({v1[0]:.2f}, {v1[1]:.2f})，ρ 升至 {rq1:.2f}。'), {
         'vk': {'x2': ax.X(v1[0]), 'y2': ax.Y(v1[1])},
         'dk': {'cx': ax.X(v1[0]), 'cy': ax.Y(v1[1])},
         'c-step': {'text': bi(f'Step k = {k1}', f'第 {k1} 步')},
         'c-v': {'text': f'v = ({v1[0]:.2f}, {v1[1]:.2f})'},
-        'c-rq': {'text': f'λ̂ = {rq1:.2f}'},
-        'c-res': {'text': f'‖Av−λ̂v‖ = {r1:.2f}'},
+        'c-rq': {'text': f'ρ = {rq1:.2f}'},
+        'c-res': {'text': f'‖Av−ρv‖ = {r1:.2f}'},
     })
 
     # Step 3: k = 2 (reveal eigenline and λ₁ = 3 here)
-    sc.change(bi(f'After step {k2}, v₂ = ({v2[0]:.2f}, {v2[1]:.2f}) swings closer to the 45° eigenline; λ̂ = {rq2:.2f}.',
-                 f'第 {k2} 步 v₂ = ({v2[0]:.2f}, {v2[1]:.2f}) 进一步贴近 45° 特征线，λ̂ = {rq2:.2f}。'), {
+    sc.change(bi(f'After step {k2}, v₂ = ({v2[0]:.2f}, {v2[1]:.2f}) swings closer to the 45° eigenline; ρ = {rq2:.2f}.',
+                 f'第 {k2} 步 v₂ = ({v2[0]:.2f}, {v2[1]:.2f}) 进一步贴近 45° 特征线，ρ = {rq2:.2f}。'), {
         'eline': {'o': 1}, 'leline': {'o': 1},
         'vk': {'x2': ax.X(v2[0]), 'y2': ax.Y(v2[1])},
         'dk': {'cx': ax.X(v2[0]), 'cy': ax.Y(v2[1])},
         'c-step': {'text': bi(f'Step k = {k2}', f'第 {k2} 步')},
         'c-v': {'text': f'v = ({v2[0]:.2f}, {v2[1]:.2f})'},
-        'c-rq': {'text': f'λ̂ = {rq2:.2f}'},
-        'c-res': {'text': f'‖Av−λ̂v‖ = {r2:.2f}'},
+        'c-rq': {'text': f'ρ = {rq2:.2f}'},
+        'c-res': {'text': f'‖Av−ρv‖ = {r2:.2f}'},
     })
 
     # Step 4: k = 4 -> nearly converged
-    sc.change(bi(f'By step {k4}, v₄ = ({v4[0]:.2f}, {v4[1]:.2f}) aligns with the eigenline; λ̂ = {rq4:.2f}, residual = {r4:.2f}.',
-                 f'到第 {k4} 步，v₄ = ({v4[0]:.2f}, {v4[1]:.2f}) 已对齐特征线，λ̂ = {rq4:.2f}，残差仅 {r4:.2f}。'), {
+    sc.change(bi(f'By step {k4}, v₄ = ({v4[0]:.2f}, {v4[1]:.2f}) aligns with the eigenline; ρ = {rq4:.2f}, residual = {r4:.2f}.',
+                 f'到第 {k4} 步，v₄ = ({v4[0]:.2f}, {v4[1]:.2f}) 已对齐特征线，ρ = {rq4:.2f}，残差仅 {r4:.2f}。'), {
         'vk': {'x2': ax.X(v4[0]), 'y2': ax.Y(v4[1])},
         'dk': {'cx': ax.X(v4[0]), 'cy': ax.Y(v4[1])},
         'c-step': {'text': bi(f'Step k = {k4}', f'第 {k4} 步')},
         'c-v': {'text': f'v = ({v4[0]:.2f}, {v4[1]:.2f})'},
-        'c-rq': {'text': f'λ̂ = {rq4:.2f}'},
-        'c-res': {'text': f'‖Av−λ̂v‖ = {r4:.2f}', 'color': TEAL},
+        'c-rq': {'text': f'ρ = {rq4:.2f}'},
+        'c-res': {'text': f'‖Av−ρv‖ = {r4:.2f}', 'color': TEAL},
     })
 
     # Step 5: converged takeaway
@@ -181,8 +181,8 @@ def scene_power_iteration():
         'card': {'stroke': TEAL},
         'c-step': {'text': bi('Converged', '已收敛'), 'color': TEAL},
         'c-v': {'text': f'v = ({vec_final[0]:.2f}, {vec_final[1]:.2f})'},
-        'c-rq': {'text': f'λ̂ = {val_final:.2f}'},
-        'c-res': {'text': '‖Av−λ̂v‖ ≈ 0'},
+        'c-rq': {'text': f'ρ = {val_final:.2f}'},
+        'c-res': {'text': '‖Av−ρv‖ ≈ 0'},
     })
 
     return sc
