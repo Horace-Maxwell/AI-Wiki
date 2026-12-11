@@ -22,14 +22,19 @@ def sha(lang, topic):
 
 for topic in topics:
     entry = reviews[topic]
-    figs = sorted({p['name'] for p in json.loads((R / 'editorial' / 'visual-pass' / topic / 'placement.json').read_text())})
+    pkg = R / 'editorial' / 'visual-pass' / topic
+    figs = sorted({p['name'] for p in json.loads((pkg / 'placement.json').read_text())})
+    anim = (pkg / 'scenes.py').exists()
+    kind_zh = '分步动画' if anim else '静态示意图'
+    kind_en = 'stepped animations' if anim else 'static figures'
+    src = 'scenes.py' if anim else 'figures.py'
     entry['checks'].append({
         'zh': (f'可读性与图示修订（{date}）：开篇“直觉”一节由 Gemini 应用（Neon 模型）改写得更浅显，事实、数字、限定语、引用与链接保持不变；'
-               f'新增 {len(figs)} 张静态示意图（{"、".join(figs)}），图中数字由文章自带代码或文中给出的算术生成（editorial/visual-pass/{topic}/figures.py）。'
+               f'新增 {len(figs)} 个{kind_zh}（{"、".join(figs)}），其中数字由文章自带代码或文中给出的数据生成（editorial/visual-pass/{topic}/{src}）。'
                f'改动由另一个 Claude 子代理独立核查（AI 核查，非人工审稿）。记录见 editorial/corrections/{record}。'),
         'en': (f'Readability and figure revision ({date}): the opening intuition section was rewritten in plainer words by the Gemini app (Neon model), '
-               f'keeping every fact, number, hedge, citation and link; {len(figs)} static figures were added ({", ".join(figs)}), with every plotted number '
-               f'produced by the article\'s own code or arithmetic the article states (editorial/visual-pass/{topic}/figures.py). '
+               f'keeping every fact, number, hedge, citation and link; {len(figs)} {kind_en} were added ({", ".join(figs)}), with every number shown '
+               f'produced by the article\'s own code or stated in the article (editorial/visual-pass/{topic}/{src}). '
                f'A separate Claude subagent checked the change independently (an AI check, not human review). Record: editorial/corrections/{record}.'),
     })
     entry['files'] = {'en': sha('en', topic), 'zh': sha('zh', topic)}

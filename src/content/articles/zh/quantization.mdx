@@ -7,17 +7,14 @@
 
 可以把这想成一把尺子。精细的尺子刻度多，粗糙的尺子刻度少。量化就是换用粗糙的尺子，每个数都读最近的刻度。每次读数会有一点偏差，但记下来占的空间少得多。
 
+<figure data-anim="/anim/quantization/round-to-grid.json" data-lang="zh">
+  <img src="/anim/quantization/round-to-grid-zh.svg" alt="数轴上文章矩阵的六个权重，先吸附到 7 个刻度的对称 3 位网格，再吸附到 15 个刻度的 4 位网格，红色的舍入误差在 4 位时变小。" width="400" height="259" loading="lazy" />
+  <figcaption>本文代码中的玩具示例：量化把每个权重换成最近的网格刻度，每个权重只存一个小整数，外加一个共享的步长。</figcaption>
+</figure>
+
 这个办法划算，是因为神经网络很能容忍这种细小、分散的误差。大多数训练好的网络在8位下精度损失很小。再往下压到4位或3位，就要多费心思。[摘要][nagel]
 
 看看节省的规模。一个70亿参数的模型，用32位浮点要28 GB，16位浮点要14 GB，8位整数要7 GB，4位整数只要3.5 GB。
-
-<figure data-figure="quantization/memory-savings">
-  <picture>
-    <source media="(max-width: 600px)" srcSet="/figures/quantization/memory-savings-zh-mobile.svg" />
-    <img src="/figures/quantization/memory-savings-zh.svg" alt="柱状图对比 70 亿参数模型在五种格式下的权重存储：FP32 为 28 GB，FP16 为 14 GB，INT8 为 7 GB，每 128 个权重配一个 FP16 缩放因子的 INT4 为 3.609 GB，纯 INT4 为 3.5 GB。" width="640" height="317" loading="lazy" />
-  </picture>
-  <figcaption>70 亿个权重的存储从 FP32 的 28 GB 降至 INT8 的 7 GB 与 INT4 的 3.5 GB（每 128 个权重配一个 FP16 缩放因子时为 3.61 GB）。</figcaption>
-</figure>
 
 本文讲一个数怎样映射成整数再还原回来，哪些选择决定误差大小，以及整个矩阵乘法怎样只用整数完成。如何量化已训练好的模型，以及大语言模型特有的麻烦，见姊妹篇[训练后量化](/zh/wiki/post-training-quantization/)。
 
@@ -56,6 +53,11 @@ $$s=\frac{\beta-\alpha}{2^{b}-1}$$
 上面的一般量化器是非对称的：零点可以落在网格上任何位置。对称量化器固定 $z=0$。这样运算更简单，因为累加时不必处理零点偏移。[§2.2.1][nagel]
 
 代价是网格不够灵活。有符号的对称网格适合大致以0为中心的数据，比如多数权重。无符号的对称网格适合单侧数据，比如 ReLU 的输出。[§2.2.1][nagel] 对于偏向一侧的数据，非对称范围贴合得更紧。[§III-C][gholami]
+
+<figure data-anim="/anim/quantization/asymmetric-grid.json" data-lang="zh">
+  <img src="/anim/quantization/asymmetric-grid-zh.svg" alt="10,000 个类 GELU 激活值的直方图，范围 −0.164 到 3.814；对称 4 位网格有将近一半刻度落在空的负半轴，非对称网格把零点设为 1，16 个刻度全铺在数据上，误差从 21.69% 降到 13.95%。" width="400" height="274" loading="lazy" />
+  <figcaption>本文代码中的玩具示例：数据偏向一侧时，移动零点就能把网格刻度放到数值真正所在的地方。</figcaption>
+</figure>
 
 在8位下，对称网格可以用“完整”范围 $[-128,127]$，也可以用“受限”范围 $[-127,127]$。[§III-C][gholami] Jacob 等人把 int8 权重限制在 $[-127,127]$ 内，以便做一项更快的实现优化。[§3.1][jacob]
 
@@ -96,14 +98,6 @@ $$M=2^{-n}M_0,\qquad M_0\in[0.5,1)$$
 偏置存成32位整数，缩放因子为 $S_1S_2$，零点为0，这样可以直接加进累加器。给它更高精度是有原因的：每个偏置值会加到许多输出上，它的误差会变成一个系统性偏移。[§2.4][jacob]
 
 最后，累加器乘以 $M$ 重新缩放，饱和地转换成8位，再按激活函数裁剪。ReLU 一类的裁剪在这一步不需要额外代价。[§2.4][jacob] 这个8位结果写回内存，作为下一层的输入；这一步叫再量化。[§2.1][nagel]
-
-<figure data-figure="quantization/integer-matmul-pipeline">
-  <picture>
-    <source media="(max-width: 600px)" srcSet="/figures/quantization/integer-matmul-pipeline-zh-mobile.svg" />
-    <img src="/figures/quantization/integer-matmul-pipeline-zh.svg" alt="纯整数层流程图：uint8 输入 q1 与 q2 经 int32 乘积累加，加上 int32 偏置和零点项，按 M = 2^-n M0 做一次整数乘法和移位重缩放，最后加上 Z3、裁剪并饱和转换为 uint8。" width="640" height="429" loading="lazy" />
-  </picture>
-  <figcaption>纯整数矩阵乘法用 32 位整数累加 8 位乘积并加上 32 位偏置，再通过一次定点乘法和移位再量化回 8 位。</figcaption>
-</figure>
 
 批量归一化在这个流程里消失了。它的缩放和平移在量化之前就折叠进前一层的权重和偏置。[§3.2][jacob]（参见[批量归一化](/zh/wiki/batch-normalization/)。）
 
@@ -236,14 +230,6 @@ for name, bits in (("fp32", 32), ("fp16", 16), ("int8", 8), ("int4", 4), ("int4 
 <strong>粒度。</strong>合成权重矩阵各行的范围相差93倍，接近 Jacob 等人所说的“超过100倍”。8位时，逐张量的单个缩放因子带来1.59%的权重误差；逐通道缩放把它降到0.62%。4位时差距是22.43%对11.15%，每32个一组则降到9.35%。3位时即使分组也还剩21.61%的误差。这里层输出误差和权重误差很接近，因为输入是随机的。
 
 <strong>对称性。</strong>类 GELU 激活值的范围是−0.164到3.814，所以对称网格把将近一半的量化级浪费在几乎不出现的负值上。8位时非对称网格把误差减半，0.72%对1.38%，零点为10。4位时是13.95%对21.69%。
-
-<figure data-figure="quantization/granularity-and-symmetry">
-  <picture>
-    <source media="(max-width: 600px)" srcSet="/figures/quantization/granularity-and-symmetry-zh-mobile.svg" />
-    <img src="/figures/quantization/granularity-and-symmetry-zh.svg" alt="左图折线显示合成权重误差从 8 位降至 4 位和 3 位时急剧上升，但逐通道与每 32 个一组明显低于逐张量；右图柱状图显示非对称网格将类 GELU 激活误差在 8 位下从 1.38% 降至 0.72%，在 4 位下从 21.69% 降至 13.95%。" width="640" height="317" loading="lazy" />
-  </picture>
-  <figcaption>本文代码中的玩具示例：在各行范围悬殊的权重上，逐通道与每 32 个一组的缩放大幅降低误差；在偏单侧的类 GELU 激活值上，非对称网格明显更准。</figcaption>
-</figure>
 
 <strong>纯整数乘法。</strong>零点展开得到的 int32 累加器与直接相乘完全相同。最大的累加值是90014，远低于 int32 的上限。乘以 $S_1S_2$ 后，与反量化矩阵乘积的差只有 $3.6\times10^{-15}$，属于 float64 的舍入误差。可见整数运算本身不引入误差；与真实浮点乘积之间0.63%的差距，全部来自输入的量化。
 

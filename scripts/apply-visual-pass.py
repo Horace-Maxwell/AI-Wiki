@@ -26,11 +26,13 @@ def fail(msg):
 # the article numbers come from the pinned project environment (.venv, numpy 1.26.4), single-threaded
 import os
 env = dict(os.environ, OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', MKL_NUM_THREADS='1')
-out = subprocess.run([str(R / '.venv' / 'bin' / 'python3'), str(pkg / 'figures.py')], capture_output=True, text=True, cwd=R, env=env)
+ANIM = (pkg / 'scenes.py').exists()   # animated scenes (ANIMATION-STANDARD.md) replace static figures.py
+script = pkg / ('scenes.py' if ANIM else 'figures.py')
+out = subprocess.run([str(R / '.venv' / 'bin' / 'python3'), str(script)], capture_output=True, text=True, cwd=R, env=env)
 if out.returncode:
-    fail('figures.py failed:\n' + out.stderr[-2000:])
+    fail(f'{script.name} failed:\n' + out.stderr[-2000:])
 place = json.loads((pkg / 'placement.json').read_text())
-figdir = R / 'public' / 'figures' / topic
+figdir = R / 'public' / ('anim' if ANIM else 'figures') / topic
 
 
 def dims(name, lang):
@@ -80,7 +82,7 @@ def is_para(b):
 for lang in ('en', 'zh'):
     f = R / 'src' / 'content' / 'articles' / lang / f'{topic}.mdx'
     src = f.read_text()
-    if 'data-figure="' in src:
+    if 'data-figure="' in src or 'data-anim="' in src:
         fail(f'{lang} already has visual-pass figures')
     fm_end = src.index('\n---', 3) + 4
     fm, body = src[:fm_end], src[fm_end:]
@@ -102,16 +104,28 @@ for lang in ('en', 'zh'):
         sec = body[start:end]
         bl = blocks(sec)
         n, k = 0, None
-        for j, b in enumerate(bl):
-            if is_para(b):
-                n += 1
-                if n == p['after_paragraph']:
-                    k = j; break
+        if 'after_text' in p:   # insert after the paragraph containing this exact snippet
+            hits = [j for j, b in enumerate(bl) if p['after_text'][lang] in b]
+            if len(hits) != 1 or not is_para(bl[hits[0]]):
+                fail(f'{lang}: after_text must match exactly one paragraph in {p["after_heading"]}: {p["after_text"][lang]!r} ({len(hits)} hits)')
+            k = hits[0]
+        else:
+            for j, b in enumerate(bl):
+                if is_para(b):
+                    n += 1
+                    if n == p['after_paragraph']:
+                        k = j; break
         if k is None:
             fail(f'{lang}: section {p["after_heading"]} has fewer than {p["after_paragraph"]} paragraphs')
         anchor = bl[k]
         pos = start + sec.index(anchor) + len(anchor)
         w, h = dims(p['name'], lang)
+        if ANIM:
+            fig = (f'\n\n<figure data-anim="/anim/{topic}/{p["name"]}.json" data-lang="{lang}">\n'
+                   f'  <img src="/anim/{topic}/{p["name"]}-{lang}.svg" alt="{escape(p["alt"][lang], quote=True)}" width="{w}" height="{h}" loading="lazy" />\n'
+                   f'  <figcaption>{escape(p["caption"][lang], quote=False)}</figcaption>\n</figure>')
+            body = body[:pos] + fig + body[pos:]
+            continue
         s = f'/figures/{topic}/{p["name"]}-{lang}'
         fig = (f'\n\n<figure data-figure="{topic}/{p["name"]}">\n  <picture>\n'
                f'    <source media="(max-width: 600px)" srcSet="{s}-mobile.svg" />\n'

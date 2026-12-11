@@ -1,6 +1,6 @@
 <h2 id="intuition">Intuition</h2>
 
-A Hopfield network is a memory made of on/off units wired to one another. It stores a few binary patterns (lists of on/off values) in its connection weights. Give it a damaged or partial cue, and units flip one at a time until it settles. Think of a ball rolling into the nearest valley: the network usually lands on the closest stored pattern.
+A Hopfield network is a memory made of on/off units that are all wired to one another. It stores a few binary patterns (lists of on/off values) in its connection weights. Give it a damaged or partial cue, and units flip one at a time until it settles. Think of a ball rolling into the nearest valley: the network usually lands on the closest stored pattern.
 
 John Hopfield (1982) asked whether useful computation could emerge from many simple interacting units, like magnetic domains in physics. His model is a content-addressable memory, also called an associative memory. Any large enough piece of a stored item brings back the whole item. Each stored item is a stable state that nearby states flow toward [Hopfield 1982, p. 2554][hopfield82].
 
