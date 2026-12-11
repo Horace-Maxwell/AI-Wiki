@@ -27,11 +27,13 @@ def fail(msg):
 import os
 env = dict(os.environ, OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', MKL_NUM_THREADS='1')
 ANIM = (pkg / 'scenes.py').exists()   # animated scenes (ANIMATION-STANDARD.md) replace static figures.py
-script = pkg / ('scenes.py' if ANIM else 'figures.py')
-out = subprocess.run([str(R / '.venv' / 'bin' / 'python3'), str(script)], capture_output=True, text=True, cwd=R, env=env)
-if out.returncode:
-    fail(f'{script.name} failed:\n' + out.stderr[-2000:])
 place = json.loads((pkg / 'placement.json').read_text())
+if place:   # an empty placement list means: rewrite the intuition section only, no scenes
+    script = pkg / ('scenes.py' if ANIM else 'figures.py')
+    out = subprocess.run([str(R / '.venv' / 'bin' / 'python3'), str(script)], capture_output=True, text=True, cwd=R, env=env, timeout=600)
+    if out.returncode:
+        fail(f'{script.name} failed:\n' + out.stderr[-2000:])
+    ANIM = ANIM or not (pkg / 'figures.py').exists()
 figdir = R / 'public' / ('anim' if ANIM else 'figures') / topic
 
 
