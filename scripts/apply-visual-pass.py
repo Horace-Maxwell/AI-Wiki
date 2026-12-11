@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Apply one topic's visual-pass package to the published articles.
+
+Usage: python3 scripts/apply-visual-pass.py <topic> [--dry-run]
+
+Reads editorial/visual-pass/<topic>/{figures.py, placement.json, intuition-en.md, intuition-zh.md}:
+  1. runs figures.py, which writes public/figures/<topic>/<name>-{en,zh}[-mobile].svg;
+  2. replaces the first section of each article with intuition-<lang>.md (heading must match);
+  3. inserts each figure after the requested paragraph of the requested section.
+Refuses to run if the topic already has data-figure blocks from this pass.
+"""
+import json, re, subprocess, sys
+from html import escape
+from pathlib import Path
+
+R = Path(__file__).resolve().parents[1]
+topic = sys.argv[1]
+dry = '--dry-run' in sys.argv
+pkg = R / 'editorial' / 'visual-pass' / topic
+
+
+def fail(msg):
+    sys.exit(f'{topic}: {msg}')
+
+
+# the article numbers come from the pinned project environment (.venv, numpy 1.26.4), single-threaded
+import os
+env = dict(os.environ, OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', MKL_NUM_THREADS='1')
+out = subprocess.run([str(R / '.venv' / 'bin' / 'python3'), str(pkg / 'figures.py')], capture_output=True, text=True, cwd=R, env=env)
+if out.returncode:
+    fail('figures.py failed:\n' + out.stderr[-2000:])
+place = json.loads((pkg / 'placement.json').read_text())
+figdir = R / 'public' / 'figures' / topic
+
+
+def dims(name, lang):
+    svg = (figdir / f'{name}-{lang}.svg').read_text()
+    w, h = re.search(r'viewBox="0 0 ([\d.]+) ([\d.]+)"', svg).groups()
+    return int(float(w)), int(float(h))
+
+
+HEAD = re.compile(r'^(<h2 id="([^"]+)">.*</h2>|## .+)$', re.M)
+
+
+def head_id(m):
+    if m.group(2):
+        return m.group(2)
+    t = m.group(1)[3:].strip()
+    e = re.search(r'\{#([^}]+)\}', t)
+    return e.group(1) if e else re.sub(r'[^\w一-鿿]+', '-', t.lower()).strip('-')
+
+
+def blocks(text):
+    """Split a section body into top-level blocks, keeping code fences, lists, tables, html and math whole."""
+    lines = text.split('\n')
+    out, cur, fence, html = [], [], False, 0
+    for ln in lines:
+        s = ln.strip()
+        if s.startswith('```') or s == '$$' or (s.startswith('$$') and not (len(s) > 2 and s.endswith('$$'))):
+            fence = not fence
+        if not fence and html == 0 and s == '':
+            if cur:
+                out.append('\n'.join(cur)); cur = []
+            continue
+        cur.append(ln)
+        if not fence:
+            html += len(re.findall(r'<(figure|details|div|table|picture)\b', ln)) - len(re.findall(r'</(figure|details|div|table|picture)>', ln))
+    if cur:
+        out.append('\n'.join(cur))
+    return out
+
+
+def is_para(b):
+    s = b.lstrip()
+    if re.match(r'<(?!(strong|em|a|code|b|i|span|sup|sub)\b)', s):
+        return False   # block-level html or a component
+    return not (s.startswith(('```', '$$', '|', '- ', '* ', '>', '#')) or re.match(r'\d+\. ', s))
+
+
+for lang in ('en', 'zh'):
+    f = R / 'src' / 'content' / 'articles' / lang / f'{topic}.mdx'
+    src = f.read_text()
+    if 'data-figure="' in src:
+        fail(f'{lang} already has visual-pass figures')
+    fm_end = src.index('\n---', 3) + 4
+    fm, body = src[:fm_end], src[fm_end:]
+    heads = list(HEAD.finditer(body))
+    if len(heads) < 2:
+        fail(f'{lang}: fewer than two sections')
+    new_intro = (pkg / f'intuition-{lang}.md').read_text().strip('\n')
+    if new_intro.split('\n', 1)[0].strip() != heads[0].group(1).strip():
+        fail(f'{lang}: intuition heading changed:\n  {new_intro.splitlines()[0]}\n  {heads[0].group(1)}')
+    body = body[:heads[0].start()] + new_intro + '\n\n' + body[heads[1].start():]
+    for p in place:
+        heads = list(HEAD.finditer(body))
+        idx = [i for i, m in enumerate(heads) if head_id(m) == p['after_heading']]
+        if not idx:
+            fail(f'{lang}: no section {p["after_heading"]}')
+        i = idx[0]
+        start = heads[i].end()
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(body)
+        sec = body[start:end]
+        bl = blocks(sec)
+        n, k = 0, None
+        for j, b in enumerate(bl):
+            if is_para(b):
+                n += 1
+                if n == p['after_paragraph']:
+                    k = j; break
+        if k is None:
+            fail(f'{lang}: section {p["after_heading"]} has fewer than {p["after_paragraph"]} paragraphs')
+        anchor = bl[k]
+        pos = start + sec.index(anchor) + len(anchor)
+        w, h = dims(p['name'], lang)
+        s = f'/figures/{topic}/{p["name"]}-{lang}'
+        fig = (f'\n\n<figure data-figure="{topic}/{p["name"]}">\n  <picture>\n'
+               f'    <source media="(max-width: 600px)" srcSet="{s}-mobile.svg" />\n'
+               f'    <img src="{s}.svg" alt="{escape(p["alt"][lang], quote=True)}" width="{w}" height="{h}" loading="lazy" />\n'
+               f'  </picture>\n  <figcaption>{escape(p["caption"][lang], quote=False)}</figcaption>\n</figure>')
+        body = body[:pos] + fig + body[pos:]
+    if dry:
+        print(f'--- {lang}: {len(src)} -> {len(fm) + len(body)} bytes')
+    else:
+        f.write_text(fm + body)
+print(f'{topic}: applied {len(place)} figures' + (' (dry run)' if dry else ''))
