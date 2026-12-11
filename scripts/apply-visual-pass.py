@@ -19,6 +19,16 @@ dry = '--dry-run' in sys.argv
 pkg = R / 'editorial' / 'visual-pass' / topic
 
 
+HEDGES = {   # words that limit a claim (synonyms grouped); a plainer rewrite must keep each group at least as often
+    'en': [r'\bmay\b|\bmight\b|\bcan\b|\bcould\b', r'\boften\b|\busually\b|\btypically\b|\bgenerally\b|\bin general\b',
+           r'\bsometimes\b', r'\bsufficiently\b|\benough\b', r'\bapproximately\b|\babout\b|\broughly\b', r'\bsome\b',
+           r'\bnot always\b|\bnot necessarily\b', r'\bif\b|\bwhen\b|\bwhenever\b|\bprovided\b', r'\bunless\b',
+           r'\bonly\b', r'\balmost\b', r'\blikely\b', r'\buseful\b'],
+    'zh': ['可能|或许|也许', '往往|常常|通常|一般', '有时', '足够', '约|大约|左右', '等', '不一定|未必|不见得|不保证|不再保证',
+           '若|如果|假如|要是|只要|当', '只有|仅', '几乎'],
+}
+
+
 def fail(msg):
     sys.exit(f'{topic}: {msg}')
 
@@ -94,6 +104,14 @@ for lang in ('en', 'zh'):
     new_intro = (pkg / f'intuition-{lang}.md').read_text().strip('\n')
     if new_intro.split('\n', 1)[0].strip() != heads[0].group(1).strip():
         fail(f'{lang}: intuition heading changed:\n  {new_intro.splitlines()[0]}\n  {heads[0].group(1)}')
+    old_intro = body[heads[0].start():heads[1].start()]
+    lost = [c for c in re.findall(r'<([A-Z]\w+)', old_intro) if f'<{c}' not in new_intro]
+    if lost:
+        fail(f'{lang}: the rewrite drops components from the original intuition section: {lost}; keep them')
+    for w in HEDGES[lang]:   # warn when a hedge group appears fewer times than in the original
+        n_old, n_new = len(re.findall(w, old_intro, re.I)), len(re.findall(w, new_intro, re.I))
+        if n_new < n_old:
+            print(f'HEDGE {topic} [{lang}]: "{w}" appears {n_old}x in the original, {n_new}x in the rewrite', file=sys.stderr)
     body = body[:heads[0].start()] + new_intro + '\n\n' + body[heads[1].start():]
     for p in place:
         heads = list(HEAD.finditer(body))

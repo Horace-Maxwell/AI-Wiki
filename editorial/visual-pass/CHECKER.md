@@ -31,6 +31,6 @@ Report every problem as: topic, file, exact text, suggested fix.
    - Flag text smaller than size 13 that the reader must read.
 4. **Parity.** en and zh say the same thing, and the Chinese reads naturally.
 5. **Placement.** In both languages, each scene sits after the paragraph about the same idea, never inside a list, code block, equation or exercise.
-6. **Intuition rewrite.** Compare it with the first section of the original article. It must keep every fact, number, hedge, citation and link, and it must be clearly plainer. If the topic is security or governance, also check the rules in GEMINI-ANIMATION.md.
+6. **Intuition rewrite.** Compare it with the first section of the original article. It must keep every fact, number, hedge, citation and link, and it must be clearly plainer. If the topic is security or governance, also check the rules in GEMINI-ANIMATION.md. If the prompt lists `HEDGE` warnings (a hedge word appears fewer times than in the original), judge each one: REAL if the rewrite now claims something stronger or broader (quote both sentences and give a minimal fix), FINE otherwise.
 
 End each topic with a verdict line: PASS, PASS WITH FIXES (numbered list), or FAIL (reason). Keep the whole report under about 300 words per topic.

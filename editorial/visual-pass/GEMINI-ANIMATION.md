@@ -47,6 +47,7 @@ standard; do not shorten later topics to save effort.
 - Colour roles: inputs BLUE, outputs/results TEAL, the caption's focus YELLOW, everything else GREY.
 - Intuition rewrites keep every claim and every step of an argument; add no comparisons.
 - Never reveal an answer before the step whose caption explains it.
+- Keep every component (e.g. `<TaylorFigure />`) and import that the original intuition section has; the apply script refuses a rewrite that drops one. Keep every hedge word (may, can, often, about, if, 可能, 往往, 等…); it warns when one disappears.
 - Every number on stage or in a caption comes from the article's variables (preferably via f-strings). The kit prints `NUMBER` warnings for any it cannot trace to the article text, its code's output, or a scene variable; clear them.
 - One change per step; the final frame must show everything the last caption and the alt mention (it is
   the static fallback). Text inside a box: baseline = box centre + 5.

@@ -1,0 +1,24 @@
+# Visual and readability pass: batch 02 (2026-12-11)
+
+- **Scope.** Thirteen math topics, each in en and zh:
+  - `basis-rank`, `linear-systems`, `norms`, `inner-products`, `quadratic-forms`, `matrix-calculus`
+  - `tensors`, `tensor-products`, `jacobian`, `hessian`
+  - `limits-continuity`, `partial-derivatives`, `chain-rule`
+- **What changed in each article.** This follows the approved pilot standard (`2026-12-11-visual-pass-pilot`) and batch 01.
+  - The opening intuition section was rewritten in plainer words. Every fact, number, hedge, citation and link is kept.
+  - Two stepped animations were added.
+  - Theory, code and exercises are unchanged.
+- **Who wrote it.**
+  - The Gemini app (Neon model) wrote the rewrites, the scenes and their placement (`editorial/visual-pass/<topic>/`).
+  - After the checks, Claude made small fixes:
+    - label positions and dot sizes;
+    - one wrong caption in quadratic-forms ("scaling by √2" is now "on the same line");
+    - restored hedges and terms in some intuition rewrites (matrix-calculus, jacobian, tensor-products, tensors, limits-continuity, partial-derivatives);
+    - a clearer bar text in partial-derivatives.
+  - Claude also added two checks to `scripts/apply-visual-pass.py`. It now refuses a rewrite that drops a component from the original intuition section. It also warns when a hedge word appears fewer times than in the original; every such warning was judged by a checker.
+- **Where the numbers come from.** Every number a scene shows comes from the article's own code, run with the pinned `.venv` (numpy 1.26.4), or is stated in the article. In tensor-products, a first version typed numbers by hand. It failed its check and was rebuilt to format every number from the article's arrays.
+- **Check.** Separate Claude subagents checked every topic, following `editorial/visual-pass/CHECKER.md`. This is an AI check, not human review.
+  - Each topic went through two to four rounds of fixes and re-checks.
+  - A final subagent pass rendered the frames and confirmed Claude's own late fixes. It found one more error (the √2 sign), which was fixed.
+  - All thirteen topics passed.
+- **Preservation.** `preservation-report.json` confirms that every other baseline file is byte-identical to `main` (2231e6fb). The 29 changed files are exactly `exact.patch`. Every published scene, from the pilot and batch 01 too, regenerates byte-identically with the current kit.
