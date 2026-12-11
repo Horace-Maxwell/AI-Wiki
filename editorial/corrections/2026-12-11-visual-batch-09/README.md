@@ -1,0 +1,26 @@
+# Visual and readability pass: batch 09 (2026-12-11)
+
+- **Topics.** Ten topics, each in en and zh: `markov-random-fields`, `factor-graphs`, `belief-propagation`, `expectation-maximization`, `sampling-bias`, `entropy`, `cross-entropy`, `permutation-tests`, `bayesian-networks` and `mutual-information`.
+- **What changed in each article.** This follows the approved pilot standard and batches 01–08:
+  - the opening intuition section is rewritten in plainer words, and every fact, number, hedge, citation and link is kept;
+  - two stepped animations are added;
+  - theory, code and exercises are unchanged.
+- **Who wrote it.** The Gemini app (Neon model) wrote the rewrites, the scenes and their placement (`editorial/visual-pass/<topic>/`).
+- **Claude's fixes after the checks.**
+  - Claims stronger than the article, now matched to it:
+    - expectation-maximization: "can stop at a local optimum or saddle point" (from Claude's own brief) is replaced by the article's limits: no global-optimum guarantee in general, and boundary starts at 0/1 can become fixed points;
+    - markov-random-fields: Hammersley–Clifford stated for strictly positive finite distributions;
+    - factor-graphs: exactness "no longer guaranteed" with a cycle, and Z "at every variable";
+    - belief-propagation: "in our example" restored;
+    - cross-entropy: "argument order matters" instead of "not a distance", and the article's underflow wording;
+    - entropy: the average code length equals H(X) for dyadic probabilities;
+    - permutation-tests: "unequal group sizes" instead of a false "asymmetric two-sided" claim;
+    - sampling-bias: the Horvitz–Thompson result scoped "in this design";
+    - bayesian-networks: edges are "not automatically" causal, and the takeaways are scoped to conditional independence and this example;
+    - mutual-information: "symmetric" dropped where the stage did not show it.
+  - Values computed instead of assumed: mutual-information's H(Y), PMI and I(Y;Z|X) come from the tables, and the chain rule is asserted, not used. Negative zero is removed in entropy.
+  - Layout: labels kept off curves, highlights matched to captions, step-by-step reveal in expectation-maximization.
+- **Check.** Separate Claude subagents checked every topic following `editorial/visual-pass/CHECKER.md`. This is an AI check, not human review.
+  - Each topic went through two to four rounds.
+  - A final subagent pass confirmed Claude's own late fixes against the articles, rendering every step in en and zh.
+- **Preservation.** `preservation-report.json` confirms that every other baseline file is byte-identical to `main` (2fdbed13), and that the 20 changed files are exactly `exact.patch`. Every published scene regenerates byte-identically with the current kit, which is unchanged from batch 08.
