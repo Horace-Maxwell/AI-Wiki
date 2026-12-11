@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "fuzzy-control": ["fuzzy-logic", "pid-control"],
   "fuzzy-logic": ["propositional-logic", "probability-axioms"],
   "swarm-intelligence": ["multi-agent-systems", "local-search"],
   "ant-colony": ["swarm-intelligence", "local-search"],
@@ -1045,6 +1046,10 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["fuzzy-control", "model-predictive-control"],
+  ["fuzzy-control", "optimal-control"],
+  ["fuzzy-control", "expert-systems-boom"],
+  ["fuzzy-control", "linear-systems"],
   ["fuzzy-logic", "boolean-logic-history"],
   ["fuzzy-logic", "aleatoric-epistemic"],
   ["fuzzy-logic", "conditional-probability"],
