@@ -2,6 +2,7 @@ import type { Bilingual } from '../lib/types';
 
 // Editorial learning dependencies, not claims about historical priority.
 export const prerequisites: Record<string, string[]> = {
+  "boltzmann-machines": ["energy-based-networks", "mcmc", "maximum-likelihood"],
   "hopfield-networks": ["hebb-history", "mcculloch-pitts", "softmax"],
   "reservoir-computing": ["rnn", "ridge-regression", "eigenvalues"],
   "neuromorphic-computing": ["spiking-neural-networks", "parallel-computing", "memory-bandwidth"],
@@ -1052,6 +1053,12 @@ export const prerequisites: Record<string, string[]> = {
 };
 
 export const relatedPairs: [string, string][] = [
+  ["boltzmann-machines", "markov-random-fields"],
+  ["boltzmann-machines", "simulated-annealing"],
+  ["boltzmann-machines", "deep-learning-revival"],
+  ["boltzmann-machines", "autoencoders"],
+  ["boltzmann-machines", "kl-divergence"],
+  ["boltzmann-machines", "generative-models"],
   ["hopfield-networks", "energy-based-networks"],
   ["hopfield-networks", "attention"],
   ["hopfield-networks", "self-attention"],
