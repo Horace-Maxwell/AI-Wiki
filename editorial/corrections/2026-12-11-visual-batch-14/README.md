@@ -1,0 +1,25 @@
+# Visual and readability pass: batch 14 (2026-12-11)
+
+- **Topics.** Ten topics, each in en and zh: `kmeans`, `kmeans-initialization`, `hierarchical-clustering`, `dbscan`, `linear-regression`, `spectral-clustering`, `kernel-pca`, `ica`, `nmf` and `catboost`.
+- **What changed in each article.** This follows the approved pilot standard and batches 01–13:
+  - the opening intuition section is rewritten in plainer words, keeping every fact, number, hedge, citation and link;
+  - two stepped animations are added;
+  - theory, code and exercises are unchanged.
+- **Who wrote it.** The Gemini app (Neon model) wrote the rewrites, the scenes and their placement (`editorial/visual-pass/<topic>/`).
+- **Claude's fixes after the checks.**
+  - Overstated or incorrect wording corrected to match the articles:
+    - kmeans: SSE "never increases" (not "decreases monotonically");
+    - dbscan: "at least 4" neighbors, since records 0 and 4 also reach record 8;
+    - kmeans-initialization: the D² caption separates the uniform-pair cost from the optimum;
+    - kernel-pca: "may", and the full-tied-space condition;
+    - ica: no global-optimality claim;
+    - nmf: multiplicative updates "can" keep a factor at zero, and KKT stationarity does not imply optimality;
+    - catboost: the full caveat sentence;
+    - spectral-clustering: 15 bipartitions "up to complement", with en/zh parity.
+  - Numbers built from the code, not typed by hand.
+  - True minus signs in alt text.
+  - en/zh labels aligned.
+- **Check.** Separate Claude subagents checked every topic, following `editorial/visual-pass/CHECKER.md`. These are AI checks, not human review.
+  - Each topic went through two to four rounds.
+  - A final subagent pass checked Claude's own late edits against the articles.
+- **Preservation.** `preservation-report.json` confirms that every other baseline file is byte-identical to `main` (d88578a7), and that the 20 changed files are exactly `exact.patch`. Every published scene regenerates byte-identically with the current kit.
