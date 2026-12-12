@@ -1,0 +1,24 @@
+# Visual and readability pass: batch 15 (2026-12-11)
+
+- **Topics.** Seven topics, each in en and zh: `hdbscan`, `gaussian-mixtures`, `cluster-evaluation`, `tsne`, `isolation-forest`, `quantile-regression` and `survival-analysis`.
+- **What changed in each article.** This follows the approved pilot standard and batches 01–14:
+  - the opening intuition section is rewritten in plainer words, keeping every fact, number, hedge, citation and link;
+  - two stepped animations are added;
+  - theory, code and exercises are unchanged.
+- **Who wrote it.** The Gemini app (Neon model) wrote the rewrites, the scenes and their placement (`editorial/visual-pass/<topic>/`).
+- **Claude's fixes after the checks.**
+  - Hedges and caveats restored verbatim where a rewrite had dropped or strengthened them:
+    - gaussian-mixtures: initialization and fixed-variance conditions;
+    - hdbscan: the article's mutual-reachability wording;
+    - isolation-forest and t-SNE: the caveat sentences.
+  - survival-analysis: the censored-as-failure RMST corrected to 10/3, now computed in code.
+  - Exact replacement wording supplied for the t-SNE, isolation-forest, quantile-regression and survival-analysis captions.
+  - Layout fixes applied by Gemini from Claude's lists:
+    - the HDBSCAN chain strip;
+    - the GMM inset;
+    - a single computed scale with a marked break for the cluster-evaluation number line.
+- **Check.** Separate Claude subagents checked every topic, following `editorial/visual-pass/CHECKER.md`. These are AI checks, not human review.
+  - Each topic went through two to four rounds.
+  - Every step was rendered in en and zh and inspected.
+  - The final re-check passed all seven topics. The one remaining note, a duplicated score in isolation-forest step 2, was fixed by stating the score once, with a code assert that the two computed scores are equal.
+- **Preservation.** `preservation-report.json` confirms that every other baseline file is byte-identical to `main` (9dead81f), and that the 14 changed files are exactly `exact.patch`. Every published scene regenerates byte-identically with the current kit.
