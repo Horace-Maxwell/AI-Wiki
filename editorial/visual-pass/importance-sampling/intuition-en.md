@@ -1,0 +1,5 @@
+<h2 id="intuition">Change where you look, then correct the weights</h2>
+
+Suppose you inspect two kinds of parcels. In the target population, three quarters belong to class 1 and one quarter to class 0, yet your sampling procedure picks each class with probability 1/2. Taking a plain average of those draws answers a question about the sampling procedure, not the target population. Importance weights reweight each draw so the estimate targets the population you actually care about.
+
+Write the target distribution as p = (1/4, 3/4), the proposal distribution as q = (1/2, 1/2), and the quantity of interest as h = (0, 1), whose target mean is 3/4. Because class 0 is oversampled by q, each class 0 draw gets weight p(0)/q(0) = 1/2; because class 1 is undersampled, each class 1 draw gets weight p(1)/q(1) = 3/2. The correction relies on the proposal covering every region where p(x)h(x) contributes, and it needs no learning algorithm to understand. Start with [expectation and variance](/en/wiki/expectation-variance/) and [Monte Carlo integration](/en/wiki/monte-carlo-integration/).

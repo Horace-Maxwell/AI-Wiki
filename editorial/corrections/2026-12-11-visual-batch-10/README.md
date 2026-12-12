@@ -1,0 +1,31 @@
+# Visual and readability pass: batch 10 (2026-12-11)
+
+- **Topics.** Fourteen topics, each in en and zh:
+  - `unsupervised-learning`, `semi-supervised-learning`, `empirical-risk`, `generalization`
+  - `lasso`, `elastic-net`, `polynomial-regression`, `logistic-regression`
+  - `kl-divergence`, `markov-chains`, `importance-sampling`, `regularization`, `maximum-entropy`, `gaussian-processes`
+- **What changed in each article.** This follows the approved pilot standard and batches 01–09:
+  - the opening intuition section is rewritten in plainer words, keeping every fact, number, hedge, citation and link;
+  - two stepped animations are added;
+  - theory, code and exercises are unchanged.
+- **Exception.** For `regularization`, the intuition section is the article's original text, unchanged. The rewrite added claims the article does not make, and dropped its condition that a penalty helps only when its preference suits the task, so Claude kept the original.
+- **Who wrote it.** The Gemini app (Neon model) wrote the rewrites, the scenes and their placement (`editorial/visual-pass/<topic>/`).
+- **Claude's fixes after the checks.**
+  - Hedges and conditions restored to match the articles:
+    - lasso: "exactly at zero", "invented example", and elastic net "can remove" the degeneracy;
+    - elastic-net: "can tie for best", and L1 can "still set coefficients to zero";
+    - polynomial-regression: 可能 and "can describe it"; "rises" instead of "diverges"; scaling "helps the arithmetic";
+    - semi-supervised-learning: "not automatically calibrated posteriors", and "not a classification guarantee";
+    - empirical-risk: absolute risk ≤ 0.20 only when R(h*) = 0;
+    - generalization: a small worst-group training loss need not mean a small worst-group population loss;
+    - gaussian-processes: no coverage guarantee under misspecification;
+  - Values computed instead of assumed: maximum-entropy's KL comes from the article's divergence expression, and its equality to the entropy gap is asserted.
+  - Gaussian-process grid predictions are queried in chunks within the article's 64-input limit.
+  - Layout: highlights now match the captions (bound ceilings, the intercept header, validation points shown before they are cited), and labels are kept off lines.
+- **Check.** Separate Claude subagents checked every topic, following `editorial/visual-pass/CHECKER.md`. This is an AI check, not human review.
+  - Each topic went through two to four rounds.
+  - A final subagent pass checked Claude's own late fixes against the articles, rendering the changed steps in en and zh. Its remaining wording notes were applied before this record.
+- **Preservation.** `preservation-report.json` confirms two things:
+  - every other baseline file is byte-identical to `main` (13149e0b);
+  - the 28 changed files are exactly `exact.patch`.
+  Every published scene regenerates byte-identically with the current kit.
