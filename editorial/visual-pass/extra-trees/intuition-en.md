@@ -1,0 +1,7 @@
+<h2 id="intuition">A random threshold can still compete</h2>
+
+Suppose four test objects have measurements 0, 1, 9, and 10, with responses 0, 0, 10, and 10. Checking every possible training partition finds a zero-error split between 1 and 9. Extra Trees takes a different path: it proposes a threshold at random, scores how well it fits, and compares it with random proposals from other features, skipping exhaustive threshold search while making individual trees more varied.
+
+This distinction is easy to miss. Extra Trees does not normally select a winning split without looking at the targets. The proposals are randomized; competition among them still uses supervised loss. In the original method, this step repeats down each tree and predictions are combined across trees. Geurts, Ernst, and Wehenkel introduced the method in their 2006 paper, whose Table 1 specifies this two-stage choice. [Original paper, section 2.1](https://people.montefiore.uliege.be/ernst/uploads/news/id63/extremely-randomized-trees.pdf#page=3).
+
+Our executable experiment isolates that choice in regression stumps—trees with at most one split—recording every proposed threshold, fitting leaf means, and averaging several stumps. An exact finite-grid calculation then shows what averaging can and cannot remove. For recursive growth and pruning, see [CART](/en/wiki/cart/); for bootstrap sampling and out-of-bag evaluation, see [random forests chapter](/en/wiki/random-forests/).

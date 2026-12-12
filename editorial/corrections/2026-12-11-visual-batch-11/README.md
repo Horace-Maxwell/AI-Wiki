@@ -1,0 +1,26 @@
+# Visual and readability pass: batch 11 (2026-12-11)
+
+- **Topics.** Eleven topics, each in en and zh: `naive-bayes`, `knn`, `nearest-centroid`, `decision-trees`, `cart`, `id3-c45`, `random-forests`, `extra-trees`, `mcmc`, `variational-inference` and `machine-learning`.
+- **What changed in each article.** This follows the approved pilot standard and batches 01–10:
+  - the opening intuition section is rewritten in plainer words, keeping every fact, number, hedge, citation and link;
+  - two stepped animations are added;
+  - theory, code and exercises are unchanged.
+- **Who wrote it.** The Gemini app (Neon model) wrote the rewrites, the scenes and their placement (`editorial/visual-pass/<topic>/`).
+- **Claude's fixes after the checks.**
+  - Hedges and conditions restored to match the articles:
+    - naive-bayes: smoothing does not *automatically* fix a wrong dependence model;
+    - knn: "an exact formula for a random Euclidean kNN ball";
+    - nearest-centroid: a mean minimizes within-class squared error, which does not prove the fewest classification mistakes;
+    - decision-trees: "at a given complexity", with 自动 removed from the zh intuition;
+    - id3-c45: "already presents", and the min_branch rule stated as the article states it;
+    - random-forests: "this particular seeded forest";
+    - extra-trees: only *nonlinear* increasing warps can change the proposal law;
+    - mcmc: "proper share of visits", the article's diagnostics wording, and "asymptotically scaled";
+    - variational-inference: "hidden" and "posterior" weights, and no global-optimum guarantee;
+    - machine-learning: "Fit, predict separately", and the reused-data caveat.
+  - Naming: the zh id3-c45 figures use the article's code names (`serial`, `signal`, `rare`).
+  - Layout: one highlight per step, matched to its caption; labels kept off lines; Gini endpoints shown.
+- **Check.** Separate Claude subagents checked every topic, following `editorial/visual-pass/CHECKER.md`. These are AI checks, not human review.
+  - Each topic went through two to four rounds.
+  - A final subagent pass checked Claude's own late edits against the articles, rendering the changed steps in en and zh.
+- **Preservation.** `preservation-report.json` confirms that every other baseline file is byte-identical to `main` (90cee92e), and that the 22 changed files are exactly `exact.patch`. Every published scene regenerates byte-identically with the current kit.
