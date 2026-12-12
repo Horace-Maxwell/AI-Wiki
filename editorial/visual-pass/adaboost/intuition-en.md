@@ -1,0 +1,9 @@
+<h2 id="intuition">The next learner sees a different set of priorities</h2>
+
+Consider three training records on a line: `(0, -1)`, `(1, +1)`, `(2, -1)`. A single threshold cannot isolate the positive point in the middle; it can get two records right, leaving one wrong. AdaBoost builds a sequence of simple classifiers like this, shifting which training mistakes matter most before fitting each new one.
+
+In our example, the first learner predicts −1 everywhere and misses only the middle record. AdaBoost raises that record's share of the training weight from 1/3 to 1/2, giving the next learner a stronger incentive to get it right even if that introduces a mistake elsewhere. Earlier learners stay in the final combination, each keeping its own vote weight.
+
+Two different weights must be kept apart. A sample weight belongs to a training record and shapes the next fitting problem, whereas a coefficient belongs to an already fitted classifier and controls its share of the final prediction. In [Hedge in online learning](/en/wiki/online-learning/), the maintained distribution instead puts weight on experts or actions, and observed losses adjust how much they are trusted. AdaBoost's distribution sits over examples, making recent mistakes more influential during training. The mathematical connection through multiplicative updates does not make their indices or purposes interchangeable. [Freund and Schapire, *A Decision-Theoretic Generalization of On-Line Learning and an Application to Boosting*](https://www.schapire.net/papers/FreundSc95.pdf)
+
+This chapter treats binary labels −1 and +1, deterministic decision stumps and the unshrunk AdaBoost update. It builds on [decision trees](/en/wiki/decision-trees/) and [empirical risk](/en/wiki/empirical-risk/). It is not a multiclass voting recipe or a regression algorithm.

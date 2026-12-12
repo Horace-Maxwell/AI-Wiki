@@ -1,0 +1,23 @@
+# Visual and readability pass: batch 13 (2026-12-11)
+
+- **Topics.** Eight topics, each in en and zh: `bagging`, `adaboost`, `gradient-boosting`, `xgboost`, `kernel-trick`, `kernel-ridge`, `support-vector-regression` and `one-class-svm`.
+- **What changed in each article.** This follows the approved pilot standard and batches 01–12:
+  - the opening intuition section is rewritten in plainer words, keeping every fact, number, hedge, citation and link;
+  - two stepped animations are added;
+  - theory, code and exercises are unchanged.
+- **Who wrote it.** The Gemini app (Neon model) wrote the rewrites, the scenes and their placement (`editorial/visual-pass/<topic>/`).
+- **Claude's fixes after the checks.**
+  - Hedges and article wording restored:
+    - kernel-trick: "may be too restrictive", "If a model's…";
+    - support-vector-regression: "says nothing by itself about new-data error", and a boundary point may have β = 0;
+    - one-class-svm: ν constrains training counts at an optimum, and boundary points need not be support vectors;
+    - bagging: zh brought back in line with en;
+    - adaboost zh: 分错 (misclassifies), not 改错;
+    - gradient-boosting: "does not mutate or truncate".
+  - Placement: xgboost's later-rounds figure moved after the paragraph that states its numbers.
+  - Notation: kernel-ridge captions say "centered K" in place of a look-alike tone-mark character.
+  - Typography: true minus signs throughout.
+- **Check.** Separate Claude subagents checked every topic, following `editorial/visual-pass/CHECKER.md`. These are AI checks, not human review.
+  - Each topic went through two to three rounds.
+  - A final subagent pass checked Claude's own late edits against the articles, rendering the changed steps in en and zh.
+- **Preservation.** `preservation-report.json` confirms that every other baseline file is byte-identical to `main` (a7aff7d4), and that the 16 changed files are exactly `exact.patch`. Every published scene regenerates byte-identically with the current kit.
