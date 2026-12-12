@@ -206,7 +206,7 @@ def scene_ordered_prefix_constants():
         s1[f'b1-{k}'] = {'o': 1, 'stroke': YELLOW}
         s1[f'l1-{k}'] = {'o': 1, 'fill': YELLOW}
     sc.change(bi(f'On ordered labels (1, 0, 1, 0), starting from zero with unit step η = 1, round 1 residuals {r1_res_s} yield prefix constants {r1_mod_en}.',
-                 f'标签按序为 (1, 0, 1, 0)，从零出发、步长为 1 时，第 1 轮残差 {r1_res_s} 给出前缀常数 {r1_mod_zh}。'), s1)
+                 f'标签按序为 (1, 0, 1, 0)，从零出发、步长 η = 1 时，第 1 轮残差 {r1_res_s} 给出前缀常数 {r1_mod_zh}。'), s1)
 
     # Step 2: Round 2 frozen residuals update prefixes
     s2 = {'lg2': {'o': 1}, 'lg2t': {'o': 1}}
