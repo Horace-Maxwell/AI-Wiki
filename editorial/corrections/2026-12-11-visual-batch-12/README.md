@@ -1,0 +1,24 @@
+# Visual and readability pass: batch 12 (2026-12-11)
+
+- **Topics.** Eleven topics, each in en and zh: `lightgbm`, `multinomial-logistic`, `generalized-linear-models`, `quadratic-discriminant`, `bias-variance`, `ridge-regression`, `bayesian-decision-theory`, `linear-discriminant-analysis`, `supervised-learning`, `stacking` and `svm`.
+- **What changed in each article.** This follows the approved pilot standard and batches 01–11:
+  - the opening intuition section is rewritten in plainer words, keeping every fact, number, hedge, citation and link;
+  - two stepped animations are added;
+  - theory, code and exercises are unchanged.
+- **Who wrote it.** The Gemini app (Neon model) wrote the rewrites, the scenes and their placement (`editorial/visual-pass/<topic>/`).
+- **Claude's fixes after the checks.**
+  - Hedges and article wording restored:
+    - bias-variance: the teaching-experiment disclaimer and the definitions paragraph;
+    - multinomial-logistic: the article's original intuition;
+    - bayesian-decision-theory: net benefit over the best direct action;
+    - generalized-linear-models zh: J decreases, not "to its minimum";
+    - lightgbm: no global-optimum guarantee.
+  - The article's full caveat sentences kept, the stacking sentence "does not beat that ridge model" added, and the stacking and SVM card values built from the code.
+  - Chinese parity: labels translated, titles aligned to en.
+  - Layout:
+    - x-axis titles that read as a second tick line are hidden (the tick labels name the categories);
+    - one highlight per step, matched to its caption.
+- **Check.** Separate Claude subagents checked every topic, following `editorial/visual-pass/CHECKER.md`. These are AI checks, not human review.
+  - Each topic went through two to four rounds.
+  - A final subagent pass checked Claude's own late edits against the articles, rendering the changed steps in en and zh.
+- **Preservation.** `preservation-report.json` confirms that every other baseline file is byte-identical to `main` (b11aed74), and that the 22 changed files are exactly `exact.patch`. Every published scene regenerates byte-identically with the current kit.
