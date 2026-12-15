@@ -1,0 +1,26 @@
+# Visual and readability pass: batch 21 (2026-12-14)
+
+- **Topics.** Thirteen topics, each in en and zh: `skip-connections`, `early-stopping`, `batch-normalization`, `layer-normalization`, `group-normalization`, `exploding-gradients`, `convolution`, `pooling`, `rnn`, `forward-pass`, `backpropagation`, `gradient-checking` and `loss-functions`.
+- **What changed in each article.** This follows the approved pilot standard and batches 01–20:
+  - the opening intuition section is rewritten in plainer words, keeping every fact, number, hedge, citation and link;
+  - two stepped animations are added;
+  - theory, code and exercises are unchanged.
+- **Who wrote it.** The Gemini app (Neon model) wrote the rewrites, the scenes and their placement (`editorial/visual-pass/<topic>/`).
+- **Claude's fixes after the checks.** Fix lists `editorial/visual-pass/fixes/batch-53.md`, `batch-55.md` and `batch-57.md`–`batch-59.md`, applied by Gemini with Claude's exact wording; `batch-60.md` records the final sign-offs. `batch-60.md` ships here; the others are already on `main`.
+  - skip-connections: the value 3325.257 written the same way in card and caption; log₁₀ values dropped from the alt text; the article's own sentence kept in step 4, without an added claim that skip chains can grow or shrink.
+  - early-stopping: "between early stopping and one scalar L2 penalty" restored in the ridge step; the figure that quotes 6561/32768 placed after the code output that prints it; 早停 used as the zh title term.
+  - batch-normalization: the wrong "Corner entries are 0" corrected to entries (0,2) and (2,0); the running-variance factor written as m/(m−1); the Jacobian figure placed after the code output.
+  - layer-normalization: the dropped condition "(if the batch axis is not reduced)" restored; "Both can be written as LayerNorm calls" in the en intuition; the zh causal-mixing step made conditional; ε = 1/3 stated where it is used.
+  - group-normalization: "while a training batch may hold only that one image" in the en intuition; "a general LayerNorm(C, S)" and "This also assumes the same ε and variance convention" restored.
+  - exploding-gradients: "can overshoot without any NaN"; the derivative formula added to the zh step; 常与深度或时间距离有关 restored in the zh intuition.
+  - convolution: a factual error fixed: the sign flip is now stated only for this kernel ("here, flipping [1, −1] gives [2, 5] instead of [−2, −5]"), in en and zh.
+  - pooling: 可能改变输出 in zh, matching "can flip"; 规则 in place of 政策.
+  - rnn: "provided the parameters and all relevant state remain unchanged" added in en and zh; "may still run without a shape error"; h[0] for the coordinate, so it is not confused with the initial state h0; 重置 in zh.
+  - forward-pass: the row permutation is run through the article's `forward` and asserted; the last step keeps the article's limit on stateful or stochastic layers; 调试开始阶段 restored in zh.
+  - backpropagation: the wrong card label "Sum at u" corrected to "Sum at w: (2u+3)x"; ≈ −0.200249 as computed; the enlarged ε labelled as such; the hedge 可能 restored in the zh intuition.
+  - gradient-checking: "not a proof for every function and dtype"; the ReLU-kink figcaption says the mismatch "does not by itself prove a bug"; the rounding-error side of the curve has its own legend entry.
+  - loss-functions: the unsupported "grows linearly for negative z" and "smooth" dropped; "differ" in place of "very different" in the intuition.
+- **Check.** Separate Claude subagents checked every topic, following `editorial/visual-pass/CHECKER.md`. These are AI checks, not human review.
+  - Each topic went through two or more rounds.
+  - The final re-check passed all thirteen topics at commit eb0d71b3 of the drafting branch, the version published here.
+- **Preservation.** `preservation-report.json` confirms that every other baseline file is byte-identical to `main` (08fc9a28), and that the 26 changed files are exactly `exact.patch`. Every published scene regenerates byte-identically with the current kit.
