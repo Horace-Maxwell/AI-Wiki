@@ -4,6 +4,20 @@ import courses from '../src/data/courses.json';
 import { lessonOrder } from '../src/data/lessons';
 import { topicById } from '../src/lib/catalogue';
 import { bowl, curves, dot, drawBag, length, matmul, stepSlope } from '../src/lib/lesson-math';
+import { attend, followers, lossLog, mergePair, mix, pairCounts } from '../src/lib/lesson-llm';
+import {
+  backprop,
+  bendyFit,
+  dots,
+  fade,
+  line,
+  makeNet,
+  oneWeight,
+  runNet,
+  softmax,
+  trainStep,
+  xorNet,
+} from '../src/lib/lesson-nets';
 import { averageMiss, guess, turn } from '../src/lib/one-knob';
 
 const published = (locale: string) =>
@@ -97,5 +111,55 @@ describe('lesson widgets', () => {
     const counts = drawBag([0.5, 0.3, 0.2], 1000, () => (n++ % 1000) / 1000);
     expect(counts.reduce((a, b) => a + b)).toBe(1000);
     expect(counts[0]).toBe(500);
+  });
+});
+
+describe('language-model widgets', () => {
+  it('compute the numbers the lessons teach', () => {
+    expect([...followers('the cat sat on the mat the cat ran').get('the')!]).toEqual([
+      ['cat', 2],
+      ['mat', 1],
+    ]);
+    let words: string[][] = ['low', 'lower', 'lowest'].map((w) => [...w]);
+    while (pairCounts(words)[0]![1] > 1) words = mergePair(words, pairCounts(words)[0]![0]);
+    expect(words).toEqual([['low'], ['lowe', 'r'], ['lowe', 's', 't']]);
+    expect(
+      mix(softmax([2, 1, 0]), [
+        [1, 0],
+        [0, 1],
+        [1, 1],
+      ]).map((v) => Number(v.toFixed(3))),
+    ).toEqual([0.755, 0.335]);
+    const cat = attend(1);
+    expect([cat.q, cat.scores]).toEqual([
+      [1, 2],
+      [3, 5],
+    ]);
+    expect(cat.out.map((v) => Number(v.toFixed(3)))).toEqual([1.196, 2.413]);
+    expect(softmax([2, 1, 0], 0.5).map((v) => Number(v.toFixed(3)))).toEqual([0.867, 0.117, 0.016]);
+    expect(softmax([2, 1, 0], 2).map((v) => Number(v.toFixed(3)))).toEqual([0.506, 0.307, 0.186]);
+  });
+  it('uses the training record of the model that ships', () => {
+    const model = JSON.parse(readFileSync('public/models/mini/model.json', 'utf8'));
+    expect(lossLog.at(-1)).toBeCloseTo(model.heldOutLoss, 3);
+    expect(lossLog.length - 1).toBe(model.steps / 1000);
+  });
+});
+
+describe('learning and network widgets', () => {
+  it('compute the numbers the lessons teach', () => {
+    expect(line.squares(3, 0)).toBeCloseTo(2.8);
+    expect(oneWeight.slope(2)).toBe(-914);
+    expect([0, 1, 2, 3].map((i) => xorNet(i >> 1, i & 1).out)).toEqual([0, 1, 1, 0]);
+    expect(backprop(2, 3, 4, 20)).toMatchObject({ loss: 16, dOut: 8, dW2: 48, dH: 32, dW1: 64 });
+    expect(bendyFit(6).train).toBeCloseTo(0, 6);
+    expect(bendyFit(6).test).toBeGreaterThan(3 * bendyFit(1).test);
+    expect(fade([1, 0, 0], 0.5)).toEqual([1, 0.5, 0.25]);
+    const data = dots('xor');
+    let net = makeNet(8);
+    for (let i = 0; i < 3000; i++) net = trainStep(net, data, 0.5);
+    expect(data.filter((d) => runNet(net, d.x, d.y).out > 0.5 === (d.side === 1))).toHaveLength(
+      120,
+    );
   });
 });

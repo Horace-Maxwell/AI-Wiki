@@ -2,6 +2,10 @@ import type { ReactNode } from 'react';
 import { show } from '../../lib/lesson-math';
 import '../../styles/lessons.css';
 
+const round = (v: number) => Math.round(v * 100) / 100;
+/** A share as a CSS width. */
+export const percent = (share: number) => `${round(share * 100)}%`;
+
 type Range = readonly [number, number];
 export const frame = { width: 560, height: 340, left: 60, right: 20, top: 34, bottom: 54 };
 
@@ -35,8 +39,10 @@ export function Plot({
 }) {
   const { width, left, right, top, bottom } = frame;
   const height = even ? evenHeight(x, y) : frame.height;
-  const X = (v: number) => left + ((v - x[0]) / (x[1] - x[0])) * (width - left - right);
-  const Y = (v: number) => height - bottom - ((v - y[0]) / (y[1] - y[0])) * (height - top - bottom);
+  // Rounded, because servers and browsers can disagree in the last digit.
+  const X = (v: number) => round(left + ((v - x[0]) / (x[1] - x[0])) * (width - left - right));
+  const Y = (v: number) =>
+    round(height - bottom - ((v - y[0]) / (y[1] - y[0])) * (height - top - bottom));
   return (
     <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label}>
       {yTicks.map((v) => (

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { softmax } from '../../lib/lesson-nets';
 import { show } from '../../lib/lesson-math';
 import type { Locale } from '../../lib/types';
-import { Slider } from './kit';
+import { Slider, percent } from './kit';
 
 /** Scores → exp → shares. With `temperature`, the scores are divided first. */
 export default function SoftmaxBars({
@@ -57,7 +57,7 @@ export default function SoftmaxBars({
               <td>{show(Math.exp(scores[i]! / heat), 3)}</td>
               <td>
                 <span className="knob-share">
-                  <i style={{ width: `${shares[i]! * 100}%`, background: 'var(--blue)' }} />
+                  <i style={{ width: percent(shares[i]!), background: 'var(--blue)' }} />
                 </span>
                 <b>{show(shares[i]!, 3)}</b>
               </td>

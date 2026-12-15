@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { drawBag, show } from '../../lib/lesson-math';
 import type { Locale } from '../../lib/types';
-import '../../styles/lessons.css';
+import { percent } from './kit';
 
 const chances = [0.5, 0.3, 0.2];
 
@@ -66,8 +66,8 @@ export default function DrawBag({ locale }: { locale: Locale }) {
                 <td>{counts[i]}</td>
                 <td>
                   <span className="knob-share">
-                    <i className={`ball-${i}`} style={{ width: `${share * 100}%` }} />
-                    <i style={{ left: `${chances[i]! * 100}%` }} />
+                    <i className={`ball-${i}`} style={{ width: percent(share) }} />
+                    <i style={{ left: percent(chances[i]!) }} />
                   </span>
                   {total ? show(share, 3) : '—'}
                 </td>

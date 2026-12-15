@@ -87,7 +87,7 @@ export default function NetTrainer({ locale }: { locale: Locale }) {
                       width={X(1 / 11) - X(0)}
                       height={Y(0) - Y(1 / 11)}
                       className={p > 0.5 ? 'knob-side-1' : 'knob-side-0'}
-                      fillOpacity={Math.abs(p - 0.5) * 0.9}
+                      fillOpacity={(Math.abs(p - 0.5) * 0.9).toFixed(2)}
                     />
                   );
                 }),

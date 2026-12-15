@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { fade } from '../../lib/lesson-nets';
 import { show } from '../../lib/lesson-math';
 import type { Locale } from '../../lib/types';
-import { Slider } from './kit';
+import { Slider, percent } from './kit';
 
 /** new memory = keep × old memory + input, one step per word. */
 export default function MemoryFade({ locale }: { locale: Locale }) {
@@ -39,9 +39,7 @@ export default function MemoryFade({ locale }: { locale: Locale }) {
               </td>
               <td>
                 <span className="knob-share">
-                  <i
-                    style={{ width: `${(memory[i]! / most) * 100}%`, background: 'var(--blue)' }}
-                  />
+                  <i style={{ width: percent(memory[i]! / most), background: 'var(--blue)' }} />
                 </span>
                 {show(keep)} × {show(i ? memory[i - 1]! : 0, 3)} + {input} ={' '}
                 <b>{show(memory[i]!, 3)}</b>

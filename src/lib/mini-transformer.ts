@@ -92,6 +92,25 @@ export class MiniTransformer {
     return this.manifest.tokens[id]!;
   }
 
+  /** Tokens whose learned rows point most nearly the same way. 1 means the same direction. */
+  neighbours(piece: string, count: number) {
+    const id = this.ids.get(piece);
+    if (id === undefined) return [];
+    const { vocab, d } = this.manifest.config;
+    const table = this.w['tok.weight']!;
+    const row = (i: number) => table.subarray(i * d, i * d + d);
+    const own = row(id);
+    const size = norm(own);
+    return Array.from({ length: vocab }, (_, i) => {
+      const other = row(i);
+      const close = other.reduce((s, v, j) => s + v * own[j]!, 0) / (norm(other) * size || 1);
+      return { id: i, close };
+    })
+      .filter((n) => n.id !== id)
+      .sort((a, b) => b.close - a.close)
+      .slice(0, count);
+  }
+
   encode(text: string) {
     const out: number[] = [];
     for (const word of text.toLowerCase().replace(/\s+/g, ' ').match(WORD) ?? []) {
