@@ -46,7 +46,7 @@ shown, a small program you can run, its limits, four exercises with worked answe
 
 | | |
 |---|---|
-| **Learn from zero** | A 45-lesson course for people who have never programmed, from a first line of Python to how LLMs work. Every lesson has something to operate and code that runs on the page. The first 10 lessons are ready. |
+| **Learn from zero** | A 45-lesson course for people who have never programmed, from a first line of Python to how LLMs work. Every lesson has something to operate and code that runs on the page. The first 20 lessons are ready. |
 | **1,000 topics, 2,000 articles** | All 24 volumes complete; each article cites at least two sources it actually read. |
 | **673 runnable examples** | Every Python block in an article is executed in CI, and the numbers in the text come from its output. |
 | **24 browser labs** | Change a parameter, predict the result, then inspect the real computation. |
