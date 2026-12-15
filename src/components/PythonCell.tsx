@@ -33,7 +33,15 @@ const copy = {
 let worker: Worker | undefined;
 let warm = false;
 
-export default function PythonCell({ code, locale }: { code: string; locale: Locale }) {
+export default function PythonCell({
+  code,
+  locale,
+}: {
+  code: string;
+  locale: Locale;
+  /** Marks a cell that is meant to fail, for scripts/check-lesson-code.py. */
+  breaks?: boolean;
+}) {
   const t = copy[locale];
   const start = code.trim();
   const [text, setText] = useState(start);

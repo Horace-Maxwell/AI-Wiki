@@ -15,6 +15,7 @@ onmessage = async ({ data }) => {
   const scope = py.globals.get('dict')();
   let error = '';
   try {
+    await py.loadPackagesFromImports(data.code);
     await py.runPythonAsync(data.code, { globals: scope, filename: 'lesson.py' });
   } catch (e) {
     // Keep the part a learner can act on: the line in their code and the reason.
