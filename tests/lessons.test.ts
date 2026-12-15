@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import courses from '../src/data/courses.json';
 import { lessonOrder } from '../src/data/lessons';
 import { topicById } from '../src/lib/catalogue';
+import { bowl, curves, dot, drawBag, length, matmul, stepSlope } from '../src/lib/lesson-math';
 import { averageMiss, guess, turn } from '../src/lib/one-knob';
 
 const published = (locale: string) =>
@@ -58,5 +59,43 @@ describe('from-zero lessons', () => {
   it('ships Python with the site', () => {
     for (const f of ['pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'python_stdlib.zip'])
       expect(existsSync(`node_modules/pyodide/${f}`), f).toBe(true);
+  });
+});
+
+describe('lesson widgets', () => {
+  it('compute the numbers the lessons teach', () => {
+    const { square, line, exp, log } = curves;
+    expect([0, 1, 2, 3].map(line.f)).toEqual([1, 3, 5, 7]);
+    expect([1, 0.1, 0.01].map((s) => Number(stepSlope(square.f, 3, s).toFixed(4)))).toEqual([
+      7, 6.1, 6.01,
+    ]);
+    expect(exp.f(2)).toBeCloseTo(7.389, 3);
+    expect(log.f(7.389)).toBeCloseTo(2, 3);
+    expect(bowl.height(2, 1)).toBe(5);
+    expect(bowl.gradient(2, 1)).toEqual([4, 2]);
+    expect(bowl.height(...bowl.down(2, 1))).toBeCloseTo(3.2);
+    expect(dot([4, 1], [5, 1])).toBe(21);
+    expect(length([3, 4])).toBe(5);
+    expect(
+      matmul(
+        [
+          [5, 1],
+          [1, 4],
+        ],
+        [
+          [2, 4],
+          [3, 1],
+        ],
+      ),
+    ).toEqual([
+      [13, 21],
+      [14, 8],
+    ]);
+  });
+  it('draws every ball exactly once', () => {
+    let n = 0;
+    const counts = drawBag([0.5, 0.3, 0.2], 1000, () => (n++ % 1000) / 1000);
+    expect(counts.reduce((a, b) => a + b)).toBe(1000);
+    expect(counts[0]).toBe(500);
   });
 });

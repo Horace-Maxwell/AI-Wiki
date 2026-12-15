@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { averageMiss, days, guess, turn } from '../lib/one-knob';
 import type { Locale } from '../lib/types';
-import '../styles/lessons.css';
+import { Plot } from './lesson/kit';
 
 const copy = {
   en: {
@@ -30,9 +30,6 @@ const copy = {
     plot: (k: string, m: string) => `五天的销量，以及旋钮为 ${k} 时的猜测线。平均差 ${m} 杯。`,
   },
 };
-const x = (temp: number) => 56 + (temp / 35) * 480;
-const y = (cups: number) => 276 - (cups / 140) * 250;
-
 export default function OneKnob({ locale }: { locale: Locale }) {
   const t = copy[locale];
   const [knob, setKnob] = useState(1);
@@ -47,38 +44,31 @@ export default function OneKnob({ locale }: { locale: Locale }) {
   const miss = averageMiss(knob).toFixed(1);
   return (
     <div className="knob">
-      <svg viewBox="0 0 560 318" role="img" aria-label={t.plot(knob.toFixed(1), miss)}>
-        {[0, 50, 100].map((v) => (
-          <g key={v}>
-            <path d={`M56 ${y(v)}H540`} className="knob-grid" />
-            <text x="48" y={y(v) + 5} textAnchor="end">
-              {v}
-            </text>
-          </g>
-        ))}
-        {[10, 20, 30].map((v) => (
-          <text key={v} x={x(v)} y="296" textAnchor="middle">
-            {v}
-          </text>
-        ))}
-        <text x="540" y="314" textAnchor="end">
-          {t.x}
-        </text>
-        <text x="56" y="14">
-          {t.y}
-        </text>
-        {days.map((d) => (
-          <path
-            key={d.temp}
-            d={`M${x(d.temp)} ${y(d.cups)}V${y(guess(knob, d.temp))}`}
-            className="knob-miss"
-          />
-        ))}
-        <path d={`M${x(0)} ${y(0)}L${x(35)} ${y(guess(knob, 35))}`} className="knob-line" />
-        {days.map((d) => (
-          <circle key={d.temp} cx={x(d.temp)} cy={y(d.cups)} r="6" />
-        ))}
-      </svg>
+      <Plot
+        x={[0, 35]}
+        y={[0, 140]}
+        xTicks={[0, 10, 20, 30]}
+        yTicks={[0, 50, 100]}
+        xLabel={t.x}
+        yLabel={t.y}
+        label={t.plot(knob.toFixed(1), miss)}
+      >
+        {(x, y) => (
+          <>
+            {days.map((d) => (
+              <path
+                key={d.temp}
+                d={`M${x(d.temp)} ${y(d.cups)}V${y(guess(knob, d.temp))}`}
+                className="knob-miss"
+              />
+            ))}
+            <path d={`M${x(0)} ${y(0)}L${x(35)} ${y(guess(knob, 35))}`} className="knob-line" />
+            {days.map((d) => (
+              <circle key={d.temp} cx={x(d.temp)} cy={y(d.cups)} r="6" />
+            ))}
+          </>
+        )}
+      </Plot>
       <label>
         <span>
           {t.knob} <b>{knob.toFixed(1)}</b>
