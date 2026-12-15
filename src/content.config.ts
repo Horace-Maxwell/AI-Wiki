@@ -19,4 +19,8 @@ const articles = defineCollection({
     lab: z.string().optional(),
   }),
 });
-export const collections = { articles };
+const lessons = defineCollection({
+  loader: glob({ pattern: '**/*.mdx', base: './src/content/lessons' }),
+  schema: z.object({ description: z.string(), remember: z.array(z.string()).min(2).max(4) }),
+});
+export const collections = { articles, lessons };
