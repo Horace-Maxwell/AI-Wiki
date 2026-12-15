@@ -1,0 +1,22 @@
+# Visual and readability pass: batch 20 (2026-12-14)
+
+- **Topics.** Eight topics, each in en and zh: `epochs-steps`, `dropout`, `sigmoid-tanh`, `pac-learning`, `mean-squared-error`, `xavier-initialization`, `he-initialization` and `vanishing-gradients`.
+- **What changed in each article.** This follows the approved pilot standard and batches 01–19:
+  - the opening intuition section is rewritten in plainer words, keeping every fact, number, hedge, citation and link;
+  - two stepped animations are added;
+  - theory, code and exercises are unchanged.
+- **Who wrote it.** The Gemini app (Neon model) wrote the rewrites, the scenes and their placement (`editorial/visual-pass/<topic>/`).
+- **Claude's fixes after the checks.** Fix lists `editorial/visual-pass/fixes/batch-49.md`, `batch-52.md` and `batch-54.md`–`batch-57.md`, applied by Gemini with Claude's exact wording; `batch-58.md` and `batch-59.md` record the final sign-offs. `batch-58.md` and `batch-59.md` ship here, and so do the sections appended to `batch-57.md` since batch 19 (the only change to that file, declared in `exact.patch`); the others are already on `main`.
+  - epochs-steps: "actual" (en) and 真正执行 (zh) restored; "discards 4 examples" (the counter counts examples); the unsupported "overweighting the 2-example tail" and "true" in "true union mean" dropped; the x-axis groups named; the weighted line in a palette colour.
+  - dropout: the dropped hedge "Its basic convention rescales outgoing weights for inference" restored verbatim, with 基本约定是在推理时缩放输出权重 in zh; "generally" / 一般 restored in the ReLU figcaption; "extra uncertainty" instead of "extra spread"; the takeaway says dropout "adds Var(ŷ)/2 to the half squared loss"; one colour per meaning.
+  - sigmoid-tanh: dots drawn at the wrong z removed, the far tails labelled "off-plot, z = ±40"; ≈ written on rounded values; the bar text corrected to "BCE cancels σ′(z); MSE keeps it"; the strong-signal claim limited to this output logit, noting hidden sigmoids can still shrink gradients upstream; the weight-bound sentence in zh no longer overstated; en and zh aligned.
+  - pac-learning: the failure-probability axis zoomed so ≈ 0.0576, ≈ 0.0404 and the δ line separate; "Sufficient bound: m = 15" and 只是充分界 in place of a stronger claim; (1 − q)ᵐ ≤ exp(−mε) shown on stage in the step that cites it; legends for negatives, positives and the critical negative; ≈ on rounded values; alt text matches the plotted range m = 4 to 15; bold restored on the key term.
+  - mean-squared-error: the legend reads "c = 2 (lower MAE)"; the c = 4 curve revealed in step 2, which names it; step 2 says squared loss "accepts two small errors to shrink one large miss"; "twice the pull" dropped; one colour per meaning across both figures.
+  - xavier-initialization: the dashed y = 1 line, legend entries and tick labels revealed in the steps that name them; alt text and figcaption use the same symbols; a zh clause missing from en removed; one colour per meaning.
+  - he-initialization: the wrong formula label fixed to "He sets weight variance v = 2/(n(1+a²)); ReLU output is not zero-mean"; "explicitly separates" and "But the response now has positive mean" restored in the en intuition; "automatically" / 自动 added in step 4; bars highlighted only in the steps that name them; red no longer used for non-errors.
+  - vanishing-gradients: "largest singular direction" (not in the article) dropped; 精确 dropped and 即便每层都居中 and 可能很小 used in zh; the "norm bound: 2¹⁰ = 1024" row highlighted in step 4; x ticks clear of the card border; the shrinking path not in red.
+- **Check.** Separate Claude subagents checked every topic, following `editorial/visual-pass/CHECKER.md`. These are AI checks, not human review.
+  - Each topic went through two or more rounds; sigmoid-tanh and pac-learning took the most.
+  - Every step was rendered in en and zh and inspected.
+  - The final re-check passed all eight topics.
+- **Preservation.** `preservation-report.json` confirms that every other baseline file is byte-identical to `main` (132fb437), and that the 17 changed files (16 articles and `batch-57.md`) are exactly `exact.patch`. Every published scene regenerates byte-identically with the current kit.

@@ -1,0 +1,5 @@
+<h2 id="intuition">ReLU removes half the squared signal, not half its variance</h2>
+
+When a preactivation is symmetric around zero, positive and negative values have the same distribution. ReLU drops the negative half, so the squared output keeps half of the preactivation's second moment. But the response now has positive mean, which makes its variance smaller than its second moment. Treating those two quantities as the same hides where He initialization's factor of two comes from.
+
+[He and colleagues, ICCV 2015, Section 2.2](https://www.cv-foundation.org/openaccess/content_iccv_2015/papers/He_Delving_Deep_into_ICCV_2015_paper.pdf#page=4) explicitly separates the squared expectation from variance, and [Glorot and Bengio,2010, Section 4.2.1](https://proceedings.mlr.press/v9/glorot10a/glorot10a.pdf#page=5) gives the linearized comparison. Read [ReLU](/en/wiki/relu/), [expectation and variance](/en/wiki/expectation-variance/) and [Xavier initialization](/en/wiki/xavier-initialization/) first.
