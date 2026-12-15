@@ -133,14 +133,15 @@ export function seeded(seed: number) {
   };
 }
 export type Dot = { x: number; y: number; side: 0 | 1 };
-export function dots(shape: 'halves' | 'xor' | 'ring', count = 120, seed = 7): Dot[] {
+export type Pattern = 'halves' | 'xor' | 'ring';
+export const sideOf = (shape: Pattern, x: number, y: number): 0 | 1 =>
+  (shape === 'halves' ? x + y > 0 : shape === 'xor' ? x * y < 0 : Math.hypot(x, y) < 0.62) ? 1 : 0;
+export function dots(shape: Pattern, count = 120, seed = 7): Dot[] {
   const random = seeded(seed);
   return Array.from({ length: count }, () => {
     const x = random() * 2 - 1;
     const y = random() * 2 - 1;
-    const inside =
-      shape === 'halves' ? x + y > 0 : shape === 'xor' ? x * y < 0 : Math.hypot(x, y) < 0.62;
-    return { x, y, side: inside ? 1 : 0 } as Dot;
+    return { x, y, side: sideOf(shape, x, y) };
   });
 }
 /** One hidden ReLU layer and a sigmoid output, trained with plain gradient descent. */

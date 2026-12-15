@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import courses from '../src/data/courses.json';
 import { explainers } from '../src/data/explainers';
+import { lessonOrder } from '../src/data/lessons';
 import { topicById } from '../src/lib/catalogue';
 
 describe('courses and explainers', () => {
@@ -18,5 +19,9 @@ describe('courses and explainers', () => {
   it('links only to known topics', () => {
     for (const id of [...courses, ...explainers].flatMap((x) => x.topics))
       expect(topicById.has(id), id).toBe(true);
+  });
+  it('links explainers only to known lessons', () => {
+    const known = new Set(lessonOrder.map((o) => o.lesson.id));
+    for (const id of explainers.flatMap((e) => e.lessons)) expect(known.has(id), id).toBe(true);
   });
 });

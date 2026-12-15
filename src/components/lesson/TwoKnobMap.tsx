@@ -41,7 +41,7 @@ export default function TwoKnobMap({ locale }: { locale: Locale }) {
                   width={X(0.25) - X(0)}
                   height={Y(0) - Y(0.25)}
                   className="knob-heat"
-                  fillOpacity={bowl.height(u, v) / 34}
+                  fillOpacity={(bowl.height(u, v) / 34).toFixed(3)}
                 />
               )),
             )}

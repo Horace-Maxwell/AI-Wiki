@@ -17,6 +17,8 @@ Layout, wording and artwork are our own.
 
 One explainer serves a family of topics and opens at the stage a given article needs. The stepped figures already published stay as the short in-article view.
 
+Published: 1 (`/explainers/transformer`), 2 (`/explainers/backpropagation`; optimizers other than plain gradient descent and regularization are not covered yet), 3 (`/explainers/convolution`).
+
 | Order | Explainer | Families served |
 | --- | --- | --- |
 | 1 | Transformer (a small model trained for this site) | tokens, embeddings, attention, masking, MLP, residuals, normalization, sampling |

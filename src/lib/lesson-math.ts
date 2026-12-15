@@ -44,3 +44,12 @@ export function drawBag(chances: readonly number[], times: number, random = Math
 /** Short numbers for the page: no "-0", at most `digits` decimals, no trailing zeros. */
 export const show = (value: number, digits = 2) =>
   String(Number(value.toFixed(digits)) || 0).replace('-', '−');
+/** Like `show`, but a small number keeps enough decimals for two digits instead of becoming 0. */
+export const showFine = (value: number, digits = 2) => {
+  const size = Math.abs(value);
+  if (size >= 0.1 || size < 1e-9) return show(value, digits);
+  return value
+    .toFixed(Math.max(digits, 1 - Math.floor(Math.log10(size))))
+    .replace(/0+$/, '')
+    .replace('-', '−');
+};
