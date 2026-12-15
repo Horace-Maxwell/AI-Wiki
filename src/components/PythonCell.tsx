@@ -12,7 +12,7 @@ const copy = {
     running: 'Running…',
     failed: 'Python could not start. Reload the page to try again.',
     stopped: 'Stopped.',
-    quiet: 'The code ran. It printed nothing.',
+    quiet: 'The code ran. There was nothing to show.',
     output: 'Output',
   },
   zh: {
@@ -24,7 +24,7 @@ const copy = {
     running: '正在运行……',
     failed: 'Python 启动失败，请刷新页面重试。',
     stopped: '已停止。',
-    quiet: '代码已运行，没有打印任何内容。',
+    quiet: '代码已运行，没有要显示的内容。',
     output: '输出',
   },
 };
