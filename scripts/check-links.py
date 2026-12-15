@@ -10,7 +10,7 @@ class Page(HTMLParser):
     def __init__(self, text):
         super().__init__(); self.ids=set(); self.links=[]; self.visible=[]; self.ignored=0; self.math_count=0; self.math_error=False; self.feed(text)
     def handle_starttag(self, tag, attrs):
-        if tag in {'pre', 'code', 'script', 'style'}: self.ignored += 1
+        if tag in {'pre', 'code', 'script', 'style', 'textarea'}: self.ignored += 1
         attrs=dict(attrs)
         classes=(attrs.get('class') or '').split()
         if 'katex-display' in classes: self.math_count += 1
@@ -18,7 +18,7 @@ class Page(HTMLParser):
         if 'id' in attrs: self.ids.add(attrs['id'])
         if tag == 'a' and 'href' in attrs: self.links.append(attrs['href'])
     def handle_endtag(self, tag):
-        if tag in {'pre', 'code', 'script', 'style'}: self.ignored = max(0, self.ignored-1)
+        if tag in {'pre', 'code', 'script', 'style', 'textarea'}: self.ignored = max(0, self.ignored-1)
     def handle_data(self, data):
         if self.ignored == 0: self.visible.append(data)
 

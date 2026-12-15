@@ -17,5 +17,5 @@ export default defineConfig({
     }),
     shikiConfig: { theme: 'github-light' },
   },
-  vite: { build: { sourcemap: true } },
+  vite: { build: { sourcemap: false } },
 });

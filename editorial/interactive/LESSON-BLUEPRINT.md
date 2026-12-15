@@ -76,3 +76,7 @@ Use the site's own small model in `public/models/mini` wherever a real model is 
 | 43 | chat-assistant | Base model continues text; instruction examples teach answering; people's choices teach preference. The conversation is one long text with roles | RoleTranscript | pretraining, fine-tuning, preference training, prompt | The chat format is text too |
 | 44 | using-llms | It knows only its training text and what is in front of it. Retrieval: find the page by dot product, paste it in. Tools: it writes a request, a program runs it. Agent: repeat until done | RagSteps | context window, retrieval, tool, agent | The model asks for the tool; it does not run it |
 | 45 | limits | It picks likely words, and likely is not the same as true. Four habits: ask for sources and open them, check numbers by running code, keep private data out, keep a person in charge of decisions. Then where to go next: explainer, courses, encyclopedia | TruthGame | hallucination, verification | A confident tone is not evidence |
+
+## Links for lesson 45
+
+Use exactly these: `/zh/explainers/transformer/`, `/en/explainers/transformer/`; `/zh/courses/`, `/en/courses/`; `/zh/catalogue/`, `/en/catalogue/`. Any other address in a request is out of date.
