@@ -9,9 +9,9 @@ test('Transformer explainer computes, reacts and fits a phone', async ({ page })
   await expect(page.locator('.tx-next ol')).not.toHaveText(first);
   await page.getByRole('button', { name: 'Switch all heads on' }).click();
   await page.getByLabel(/^Your text/).fill('a neural network');
-  await expect(page.locator('.tx-math tbody tr')).toHaveCount(
-    await page.locator('.tx-token').count(),
-  );
+  // "a neural network" is three tokens; both counts must settle on it after the page recomputes.
+  await expect(page.locator('.tx-token')).toHaveCount(3);
+  await expect(page.locator('.tx-math tbody tr')).toHaveCount(3);
   await page.getByLabel(/^Your text/).fill('');
   await expect(page.getByText('Type at least one word.')).toBeVisible();
   await page.setViewportSize({ width: 375, height: 812 });
