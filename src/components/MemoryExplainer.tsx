@@ -53,6 +53,16 @@ const copy = {
     listens: ['Pull on the', 'last answer'],
     stage: 'Numbers, answers and memory at every step',
     hint: 'Press any column to choose a step. Yellow columns are marked. The bottom row shows how far the last answer moves for each 1 that step’s number moves. A perfect memory has 1 at the last marked step and 0 elsewhere (all 0 if nothing is marked). In the memory, gate and bottom rows, blue is above 0 and orange is below; a stronger colour is further from 0.',
+    both: 'Reading both ways',
+    bothText:
+      'A network that reads from left to right can only know the past. A bidirectional network adds a second reader that starts at the end. Here the same trained network simply reads the numbers again in reverse order, so its answer is the nearest marked number from this step on. If no mark follows, the right answer is 0. Together, the two readers know what lies on both sides of every step. Their answers are approximate.',
+    bothRows: [
+      'Number',
+      'Forward reader: nearest mark up to here',
+      'Backward reader: nearest mark from here on',
+    ],
+    bothNote:
+      'A real bidirectional network trains two separate sets of weights and joins the two memories. It needs the whole sequence before it can answer, so it suits finished text but not live speech or writing the next word.',
     off: (n: string) => `Average miss here: ${n}`,
     inside: 'Look inside',
     step: 'Step',
@@ -121,6 +131,12 @@ const copy = {
     listens: ['对最后回答', '的影响'],
     stage: '每一步的数字、回答和记忆',
     hint: '点任意一列，选中那一步。黄色的列做了标记。最下面一行表示：那一步的数字每变 1，最后的回答变多少。完美的记忆在最后一个标记处是 1，其他地方是 0；没有标记时全是 0。在记忆、门和最下面一行里，蓝色大于 0，橙色小于 0；颜色越深，离 0 越远。',
+    both: '两个方向都读',
+    bothText:
+      '从左往右读的网络只知道前面的内容。双向网络再加一个从末尾开始读的读者。这里直接让同一个训练好的网络把数字倒过来再读一遍，它的回答就成了从这一步起最近的标记数。后面没有标记时，正确答案是 0。两个读者合起来，就知道每一步两边各有什么。它们的回答只是近似值。',
+    bothRows: ['数字', '正着读：到这一步为止最近的标记数', '倒着读：从这一步起最近的标记数'],
+    bothNote:
+      '真正的双向网络会训练两套不同的权重，再把两份记忆接在一起。它要拿到整段内容才能回答，所以适合已经写完的文字，不适合实时语音，也不适合预测下一个词。',
     off: (n: string) => `这里平均差 ${n}`,
     inside: '看看里面',
     step: '步骤',
@@ -194,6 +210,13 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
     [items],
   );
   const right = useMemo(() => truth(items), [items]);
+  const reversed = useMemo(
+    () =>
+      run(kind, [...items].reverse())
+        .map((s) => s.answer)
+        .reverse(),
+    [kind, items],
+  );
   const pull = useMemo(() => listens(kind, items), [kind, items]);
   const off = (k: Kind) =>
     all[k].reduce((s, step, i) => s + Math.abs(step.answer - right[i]!), 0) / items.length;
@@ -389,7 +412,7 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
                 })}
                 <rect
                   x={X(i) - wide * 0.3}
-                  y={pull[i]! > 0 ? pullTop + 24 - (pull[i]! / pullScale) * 36 : pullTop + 24}
+                  y={(pullTop + 24 - (Math.max(0, pull[i]!) / pullScale) * 36).toFixed(1)}
                   width={wide * 0.6}
                   height={((Math.abs(pull[i]!) / pullScale) * 36).toFixed(1)}
                   fill={pull[i]! < 0 ? '#c2571a' : '#0755ff'}
@@ -593,6 +616,28 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
             {t.bends} {t.names[kind]}
           </p>
         </div>
+      </section>
+
+      <section className="ex-side is-full">
+        <h2>{t.both}</h2>
+        <p>{t.bothText}</p>
+        <div className="ex-table">
+          <table>
+            <tbody>
+              {t.bothRows.map((name, r) => (
+                <tr key={name}>
+                  <th scope="row">{name}</th>
+                  {items.map((x, i) => (
+                    <td key={i} className={x.mark ? 'is-marked' : ''}>
+                      {show(r === 0 ? x.value : r === 1 ? all[kind][i]!.answer : reversed[i]!)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="tx-note">{t.bothNote}</p>
       </section>
 
       <section className="ex-learn">

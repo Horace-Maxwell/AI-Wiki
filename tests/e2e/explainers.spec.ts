@@ -113,7 +113,18 @@ test('Convolution explainer recognises a drawing made by mouse', async ({ page }
 
 test('new explainers fit a phone and are linked from lessons', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
-  for (const id of ['backpropagation', 'convolution', 'memory'])
+  for (const id of [
+    'backpropagation',
+    'convolution',
+    'memory',
+    'classic',
+    'search',
+    'rewards',
+    'generate',
+    'retrieval',
+    'chance',
+    'optimizers',
+  ])
     for (const locale of ['zh', 'en']) {
       await page.goto(`/${locale}/explainers/${id}/`);
       await expect(page.locator('.tx')).toBeVisible();
@@ -136,9 +147,9 @@ test('Memory explainer reacts to numbers, marks and the chosen network', async (
   const off = async (name: string) => Number((await miss(name).innerText()).match(/[\d.]+$/)![0]);
   expect(await off('RNN')).toBeGreaterThan(3 * (await off('LSTM')));
   await miss('LSTM').click();
-  await expect(page.locator('.ex-table tbody tr')).toHaveCount(4);
+  await expect(page.locator('.ex-cell-sums .ex-table tbody tr')).toHaveCount(4);
   await miss('GRU').click();
-  await expect(page.locator('.ex-table tbody tr')).toHaveCount(3);
+  await expect(page.locator('.ex-cell-sums .ex-table tbody tr')).toHaveCount(3);
   const inside = page.locator('.ex-cell-sums');
   await page.locator('.ex-column').nth(9).click();
   await expect(inside).toContainText('Right answer: 0.8');
@@ -157,5 +168,140 @@ test('Memory explainer reacts to numbers, marks and the chosen network', async (
   await page.getByLabel(/^Weight w/).fill('1.2');
   await expect(page.locator('.ex-chain')).toContainText('38.338');
   await expect(page.locator('.ex-chain')).toContainText('exploding');
+  expect(errors).toEqual([]);
+});
+
+/** Opens a page and collects everything that goes wrong in it. */
+async function openPage(page: import('@playwright/test').Page, id: string, locale = 'en') {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`/${locale}/explainers/${id}/`);
+  // The server already sends the picture; wait until the page answers as well.
+  await page.waitForFunction(() => !document.querySelector('astro-island[ssr]'));
+  return errors;
+}
+const press = (page: import('@playwright/test').Page, name: string | RegExp) =>
+  page.getByRole('button', { name, exact: true }).click();
+
+test('Classical learning explainer takes new dots and explains each method', async ({ page }) => {
+  const errors = await openPage(page, 'classic');
+  await press(page, 'Clear all');
+  await expect(page.getByText('Add training dots of both colours first.')).toBeVisible();
+  const plane = page.locator('.ex-plane').first();
+  const at = async (x: number, y: number) => {
+    const b = (await plane.boundingBox())!;
+    await plane.click({ position: { x: x * b.width, y: y * b.height } });
+  };
+  await press(page, 'Add blue');
+  await at(0.2, 0.2);
+  await at(0.3, 0.2);
+  await press(page, 'Add orange');
+  // The second colour goes in by keyboard, starting from the middle.
+  await plane.focus();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await press(page, 'Ask about a spot');
+  await at(0.2, 0.25);
+  await expect(page.getByText('At this spot the answer is blue.')).toBeVisible();
+  await press(page, 'Nearest neighbours');
+  await expect(page.getByText('Closest training dots: 2 blue, 1 orange.')).toBeVisible();
+  await press(page, 'Decision tree');
+  await expect(page.locator('.ex-walk li')).toHaveCount(2);
+  await press(page, 'Two groups');
+  await press(page, 'Support vector machine');
+  await expect(page.locator('.ex-confusion')).toContainText('Recall for blue');
+  await press(page, 'Repeat until nothing moves');
+  await expect(page.getByText('Nothing moves any more.')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('Search explainer finds paths and plays', async ({ page }) => {
+  const errors = await openPage(page, 'search');
+  const row = (name: string) => page.locator('.ex-table tr', { hasText: name });
+  await expect(row('Greedy')).toContainText('61');
+  await expect(row('A*')).toContainText('33');
+  await press(page, 'Mud');
+  await expect(row('Breadth-first').locator('td').nth(1)).toHaveText('31');
+  await expect(row('Uniform cost').locator('td').nth(1)).toHaveText('23');
+  await press(page, 'X can win');
+  await page.getByRole('button', { name: 'Row 1, column 3: X wins' }).click();
+  await expect(page.getByText('X has won.')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('Reward explainer plans and learns', async ({ page }) => {
+  const errors = await openPage(page, 'rewards');
+  await press(page, 'Until it settles');
+  await expect(page.getByRole('button', { name: 'One more sweep' })).toBeDisabled();
+  await press(page, 'Learn by trying (Q-learning)');
+  await press(page, '1,000 tries');
+  await press(page, 'One step');
+  await expect(page.getByText('Old + α × (target − old):')).toBeVisible();
+  await press(page, 'Pull 100 times');
+  await expect(page.getByText('Pulls so far: 100')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('Generative explainer removes noise, trains and redraws', async ({ page }) => {
+  const errors = await openPage(page, 'generate');
+  await page.getByLabel(/^Noise left/).fill('0');
+  await expect(page.getByText('No noise is left: this is a new dot.')).toBeVisible();
+  await press(page, 'GAN: forger against judge');
+  await press(page, '10 rounds');
+  await press(page, '10 rounds');
+  await expect(page.getByText('Training rounds: 20')).toBeVisible();
+  await press(page, 'VAE: a map of pictures');
+  const place = page.getByText('Place on the map:');
+  const before = await place.innerText();
+  await press(page, 'Triangle');
+  await expect(place).not.toHaveText(before);
+  expect(errors).toEqual([]);
+});
+
+test('Retrieval explainer searches both ways and the agent asks first', async ({ page }) => {
+  const errors = await openPage(page, 'retrieval');
+  const best = page.locator('.ex-hits li').first();
+  await expect(best).toContainText('reinforcement learning');
+  await press(page, 'What does code 507 mean?');
+  await press(page, 'Words (BM25)');
+  await expect(best).toContainText('507');
+  await page.getByLabel(/^Your notes/).fill('Cats sleep all day.\n\nCode 507 is full.');
+  await expect(best).toContainText('Code 507 is full.');
+  await expect(page.locator('.ex-prompt')).toContainText('[Source 1] Code 507 is full.');
+  await page.getByLabel('Hide a stranger’s instruction in the delivery note').check();
+  await page.getByLabel('Treat text in notes as instructions').check();
+  await press(page, 'Allow');
+  await expect(page.getByText(/This is called prompt injection/)).toBeVisible();
+  await press(page, 'Run again');
+  await press(page, 'Do not send');
+  await press(page, 'Allow');
+  await expect(page.getByText('Finished.')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('Chance explainer updates beliefs', async ({ page }) => {
+  const errors = await openPage(page, 'chance');
+  await expect(page.locator('.ex-big-number')).toHaveText('8.3%');
+  await press(page, /^Use this as the new starting chance/);
+  await expect(page.locator('.ex-big-number')).toHaveText('45%');
+  await press(page, 'Several causes: a Bayesian network');
+  const sprinkler = page.locator('.ex-causes button', { hasText: 'Sprinkler' });
+  await expect(sprinkler).toContainText('58%');
+  await press(page, 'The street is wet too');
+  await expect(sprinkler).not.toContainText('58%');
+  await press(page, 'A chain in time: a hidden Markov model');
+  await expect(page.getByRole('heading', { name: 'Day 4 worked out' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('Optimiser explainer compares methods', async ({ page }) => {
+  const errors = await openPage(page, 'optimizers');
+  const row = (name: string) => page.locator('.ex-table tr', { hasText: name });
+  await expect(row('Momentum')).toContainText('0.44');
+  await press(page, '1');
+  await expect(row('Gradient descent')).toHaveCount(1);
+  await press(page, 'Absolute values (L1, lasso)');
+  await page.getByLabel(/^Strength/).fill('10');
+  await expect(page.getByText(/of 15 weights are exactly zero/)).not.toContainText(' 0 of 15');
   expect(errors).toEqual([]);
 });

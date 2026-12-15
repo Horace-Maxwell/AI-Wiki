@@ -17,7 +17,7 @@ Layout, wording and artwork are our own.
 
 One explainer serves a family of topics and opens at the stage a given article needs. The stepped figures already published stay as the short in-article view.
 
-Published: 1 (`/explainers/transformer`), 2 (`/explainers/backpropagation`; optimizers other than plain gradient descent and regularization are not covered yet), 3 (`/explainers/convolution`), 4 (`/explainers/memory`; bidirectional networks are not covered yet).
+All ten are published, under `/explainers/`: 1 `transformer`, 2 `backpropagation` and `optimizers` (optimizers and regularization), 3 `convolution`, 4 `memory` (including bidirectional reading), 5 `classic`, 6 `search`, 7 `rewards`, 8 `generate`, 9 `retrieval`, 10 `chance`. They have had AI checks only; no beginner has tried them yet. Weights are made by the scripts in `scripts/interactive/`.
 
 | Order | Explainer | Families served |
 | --- | --- | --- |
