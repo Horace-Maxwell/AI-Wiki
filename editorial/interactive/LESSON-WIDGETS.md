@@ -1,0 +1,27 @@
+# Widgets for lessons 11–33
+
+Import each from `'../../../components/lesson/<Name>'` (default export), always with `client:load locale="zh"` or `"en"`. The widget goes near the top, right after the daily-life opening, with one sentence that says what to do and what to look for. Describe only what is listed here. Refer to buttons by their exact text.
+
+| Widget | Props | What the reader sees and does |
+| --- | --- | --- |
+| FunctionPlot | `show={['triple','line','square']}` (default) or `show={['exp','log']}` | Buttons choose the machine: `3x`, `2x + 1`, `x²` / `exp(x)`, `log(x)`. Slider 放进去的数 x / "Number in, x". Shows 放进去 1 → 3x → 出来 3 and the same pair as a black dot on the blue graph. Starts at 1. |
+| SlopePlot | `mode="line"` | A line through 0. Slider 把线变陡或变平 / "Make the line steeper or flatter", −3 to 3. Green = across 1, orange = height change, and "Slope = 3 ÷ 1 = 3" below. |
+| SlopePlot | `mode="curve"` | The curve x². Slider 站在 x = / "Stand at x =" (starts at 3). Buttons 横走 1, 0.5, 0.1, 0.01 / "Across 1" …. Shows height change and slope: 7, 6.5, 6.1, 6.01. Dashed line = the straight line with that slope. |
+| ChainMachine | | Three boxes: degrees warmer 1 → ×3 → extra cups 3 → ×6 → extra money 18. Three sliders change the degrees, cups per degree, and money per cup. |
+| TwoKnobMap | | Map of height = a² + b², darker is higher, black ball starts at a 2, b 1 (height 5). Orange arrow = gradient (4, 2). Sliders a, b. Button 反着箭头走一步 / "Step against the arrow" moves 0.1 × gradient the other way: a 1.6, b 0.8, height 3.2. 重新开始 / "Start over". |
+| VectorPlane | `mode="add"` | Two arrows, blue a [2, 3] and orange b [4, 1]; drag a tip or use sliders. Black line = the sum [6, 4], dashed lines show one arrow moved to the end of the other. Shows both lengths (3.61, 4.12). |
+| VectorPlane | `mode="dot"`, `names={['柠檬水','顾客']}` | Arrows [2, 3] and [5, 1]. Shows "Score = 2 × 5 + 3 × 1 = 13" and a sentence saying above 0 / exactly 0 / below 0. Arrows go from −5 to 5. |
+| MatrixGrid | | Tables 口味偏好 / "What they like" (Customer A 5, 1; B 1, 4) and 饮料的味道 / "How drinks taste" (sweet 2, 4; sour 3, 1), all editable, and Scores 13, 21 / 14, 8. Press a score to light up its row and column and see the sum. |
+| DrawBag | | Ten balls (5 red, 3 blue, 2 green). Buttons 摸 1 次 / 摸 10 次 / 摸 1000 次 / 清空, "Draw once" / "Draw 10 times" / "Draw 1000 times" / "Clear". Each ball goes back before the next draw. Table: expected, drawn, actual share; the black mark on each bar is the expected share. |
+| LineFit | (none) or `squares` | The five days and a line. Sliders w (starts 2) and b (starts 10). Average miss 10.4 at the start. Button 看看最好的位置 / "Show the best setting" sets w 2.98, b 0.8. With `squares`, every miss is a square and the number is the average square (loss). |
+| DescentPlot | | Bowl-shaped loss over knob w (0 cups at 0°, so cups = w × temperature), ball starts at w = 0. Buttons 学习率 0.0002, 0.001, 0.003 / "Learning rate …"; 走一步 / "Take a step". The next step is written out as a calculation. 0.001 reaches the bottom near 3.0156 in a few steps, 0.0002 creeps, 0.003 jumps further each time and leaves the chart. |
+| SigmoidPlot | | S-curve from score −6…6 to chance 0…1. Slider 得分 / "Score". Buttons 后来：来了 / 后来：没来, "They came back" / "They did not". Shows the chance given to what happened and the loss −log(…). |
+| SoftmaxBars | (none), `names={[…3]}`, `temperature` | Three options with scores 2, 1, 0, a column exp(score) and the share (0.665, 0.245, 0.09). A slider per score, −3…5. With `temperature`, one more slider 0.2–3. |
+| BendyFit | | Seven known days and a line. Slider 允许线弯几次 / "How much the line may bend" 1–6. Button 用新日子检验 / "Test it on new days" shows six new days in orange. Average miss on known days: 4.33, 4.08, 4.08, 3.03, 3.03, 0; on new days: 2.51, 2.51, 2.56, 2.61, 2.85, 9.13. |
+| NeuronPlay | | Temperature 28 × 3 + weekend 1 × 10 + bias 1 = 95 cups. Sliders for temperature, both weights and bias; buttons 平日 / 周末, "Weekday" / "Weekend". |
+| BendBuilder | | Adds three pieces: height × ReLU(x − start). Starts as 1 × ReLU(x − 1) − 2 × ReLU(x − 3): a tent with its top, 2, at x = 3. Third piece is 0 until changed. Buttons 用 ReLU / 不用 ReLU, "With ReLU" / "Without ReLU": without it the sum is always one straight line. |
+| XorNet | | Four buttons for the two switches. Two inputs, two hidden neurons, one output, every number shown: h1 = ReLU(a + b), h2 = ReLU(a + b − 1), out = h1 − 2 × h2. |
+| BackpropGraph | | x 2, w1 3, w2 4, target 20: h 6, out 24, loss 16. Button 往回退一格 / "Go back one link" reveals orange slopes one at a time: out 8, w2 48, h 32, w1 64, each with its calculation. Sliders w1, w2. |
+| NetTrainer | | 120 dots in two colours. Buttons for the pattern (两半, 对角, 圆圈 / Two halves, Opposite corners, Circle) and 1, 2, 4 or 8 neurons. 开始训练 / "Start training", 只走一步 / "One step". Shows epoch, loss, number correct. Opposite corners: 8 neurons get 120 of 120 after 3,000 epochs; 1 neuron gets 71. |
+| ConvPaint | | Paint a 6 × 6 picture (0 dark, 1 bright; right half bright at the start). Window 3 × 3: 找竖边 / 找横边 / 数亮格, "Find upright edges" / "Find flat edges" / "Count bright squares". Result 4 × 4: 0 3 3 0 in every row. Press a result to see its sum. Last grid keeps the largest of each 2 × 2 block. |
+| MemoryFade | | Eight steps; press an input to switch it between 0 and 1. new memory = keep × old + input: 1, 0.5, 0.25, 0.125 …. Slider for how much to keep. |

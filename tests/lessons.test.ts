@@ -36,7 +36,7 @@ describe('from-zero lessons', () => {
       const cells = [...text.matchAll(/code=\{`([\s\S]*?)`\}/g)].map((m) =>
         m[1]!.replace(/"[^"\n]*"?/g, '""').replace(/#.*/g, '#'),
       );
-      return { cells, right: [...text.matchAll(/right: true|text: /g)].map((m) => m[0]) };
+      return { cells, right: [...text.matchAll(/right: true|\{ text: /g)].map((m) => m[0]) };
     };
     for (const id of published('zh')) expect(shape('en', id), id).toEqual(shape('zh', id));
   });
