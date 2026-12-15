@@ -1,0 +1,21 @@
+# Visual and readability pass: batch 18 (2026-12-14)
+
+- **Topics.** Six topics, each in en and zh: `softmax`, `perceptron`, `multilayer-perceptron`, `universal-approximation`, `cost-sensitive-learning` and `multi-label-learning`.
+- **What changed in each article.** This follows the approved pilot standard and batches 01–17:
+  - the opening intuition section is rewritten in plainer words, keeping every fact, number, hedge, citation and link;
+  - two stepped animations are added;
+  - theory, code and exercises are unchanged.
+- **Who wrote it.** The Gemini app (Neon model) wrote the rewrites, the scenes and their placement (`editorial/visual-pass/<topic>/`).
+- **Claude's fixes after the checks.** Fix lists `editorial/visual-pass/fixes/batch-48.md`, `batch-50.md`–`batch-55.md`, applied by Gemini with Claude's exact wording:
+  - softmax: the temperature examples are computed from the article's `probabilities()` function and labelled as worked examples; the unsupported "without altering ranking" claim dropped; ≈ written where values are rounded; the zh step says the gradient is negative on the true class; `log_sm` indexed to match the 1-based class axis; the shift scene moved after the cross-entropy paragraph.
+  - perceptron: the separation check, R² = 3, the scores (3, 1, 1, 1) and the update count are computed from the article's code and shown in the steps that name them; "separated" / "not separated" replace raw Python booleans; the en card header reads "Nonseparability proof"; θ drawn in purple; the bold term and "eventually" restored in the intuition.
+  - multilayer-perceptron: the original sentence about the classical perceptron update and "can" restored in the en intuition; "cleanly" and the unsupported (0, 1/2) claim dropped; W₁, W₂ read from the article's `xor_network`, so "4 + 2 + 2 + 1" is computed; the ReLU-output legend and colours made to agree; the crowded hidden-space step split and its labels moved off the lines.
+  - universal-approximation: "m = 4 intervals", not hinges; 1/(4m²) named as the error bound (the size bound is m > 1/(2√ε)); the x² curve labelled; the m = 8 bar drawn at its true height; the takeaway matches the article and zh; m = 6, 1/100, 2/m = 1 and the slope jump computed from the code.
+  - cost-sensitive-learning: the two points at p = 1/5 drawn; the empirical-threshold condition restored ("tune it on validation data"); the card header and calibration rows given room; the threshold label moved onto its dashed line; the double-counting banner reworded; zh intuition wording restored (预测目标, no 高达).
+  - multi-label-learning: the 0/0 → 0 note now says the convention is not triggered here; a legend and ↓/↑ markers added and the metric names written out; the unlabelled 0.5 line and the training-fit step 0 removed; bar groups spaced evenly with one label each; the en intuition made plainer.
+- **Script change.** `scripts/apply-visual-pass.py` now also accepts a whole code block as a figure anchor, so a figure goes after the code and never between its lead-in sentence and the code. None of these six topics uses it; the change ships here because later topics need it.
+- **Check.** Separate Claude subagents checked every topic, following `editorial/visual-pass/CHECKER.md`. These are AI checks, not human review.
+  - Each topic went through two to four rounds.
+  - Every step was rendered in en and zh and inspected.
+  - The final re-check passed all six topics.
+- **Preservation.** `preservation-report.json` confirms that every other baseline file is byte-identical to `main` (3b2b8130), and that the 13 changed files are exactly `exact.patch`. Every published scene regenerates byte-identically with the current kit.

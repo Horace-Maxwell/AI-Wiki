@@ -128,7 +128,7 @@ for lang in ('en', 'zh'):
         n, k = 0, None
         if 'after_text' in p:   # insert after the paragraph containing this exact snippet
             hits = [j for j, b in enumerate(bl) if p['after_text'][lang] in b]
-            if len(hits) != 1 or not (is_para(bl[hits[0]]) or bl[hits[0]].strip().startswith('$$')):   # a display equation is a fine anchor too
+            if len(hits) != 1 or not (is_para(bl[hits[0]]) or bl[hits[0]].strip().startswith('$$') or bl[hits[0]].strip().startswith('```')):   # a display equation or a whole code block is a fine anchor too (after the code, never between its lead-in and the code)
                 fail(f'{lang}: after_text must match exactly one paragraph in {p["after_heading"]}: {p["after_text"][lang]!r} ({len(hits)} hits)')
             k = hits[0]
         else:
