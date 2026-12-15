@@ -16,7 +16,8 @@ for path in sorted(ROOT.glob('*/*.mdx')):
     for i, (props, code) in enumerate(cells, 1):
         total += 1
         name = f'{path.relative_to(ROOT)} cell {i}'
-        code = re.sub(r'\\(.)', r'\1', code) if '\\`' in code or '\\\\' in code or '\\$' in code else code
+        # The page reads the cell as a JavaScript string, so one backslash + n is already a real line break there.
+        code = re.sub(r'\\(.)', lambda m: {'n': '\n', 't': '\t'}.get(m[1], m[1]), code)
         run = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=60)
         if bool(run.returncode) != ('breaks' in props):
             bad.append(f'{name}: {"should fail but ran" if "breaks" in props else run.stderr.strip()[-300:]}')
