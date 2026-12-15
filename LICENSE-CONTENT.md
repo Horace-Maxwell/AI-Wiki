@@ -8,6 +8,7 @@ The encyclopedia content in this repository is licensed under the
 
 - articles in `src/content/articles/` (Chinese and English);
 - topic guides, knowledge checks, timeline records, learning paths and other editorial data in `src/data/`;
+- the small language model in `public/models/mini/`, trained on these articles;
 - computed figures in `public/examples/` and editorial records in `docs/` and `editorial/`.
 
 Code (site, scripts, tests, project baselines and the example programs, including code blocks inside articles) is
