@@ -113,7 +113,7 @@ test('Convolution explainer recognises a drawing made by mouse', async ({ page }
 
 test('new explainers fit a phone and are linked from lessons', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
-  for (const id of ['backpropagation', 'convolution'])
+  for (const id of ['backpropagation', 'convolution', 'memory'])
     for (const locale of ['zh', 'en']) {
       await page.goto(`/${locale}/explainers/${id}/`);
       await expect(page.locator('.tx')).toBeVisible();
@@ -126,4 +126,36 @@ test('new explainers fit a phone and are linked from lessons', async ({ page }) 
   await expect(page.getByRole('link', { name: '一步步看反向传播' })).toBeVisible();
   await page.goto('/zh/learn/images/');
   await expect(page.getByRole('link', { name: '用你的画看懂卷积' })).toBeVisible();
+});
+
+test('Memory explainer reacts to numbers, marks and the chosen network', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/en/explainers/memory/');
+  const miss = (name: string) => page.getByRole('button', { name: new RegExp(`^${name} Average`) });
+  const off = async (name: string) => Number((await miss(name).innerText()).match(/[\d.]+$/)![0]);
+  expect(await off('RNN')).toBeGreaterThan(3 * (await off('LSTM')));
+  await miss('LSTM').click();
+  await expect(page.locator('.ex-table tbody tr')).toHaveCount(4);
+  await miss('GRU').click();
+  await expect(page.locator('.ex-table tbody tr')).toHaveCount(3);
+  const inside = page.locator('.ex-cell-sums');
+  await page.locator('.ex-column').nth(9).click();
+  await expect(inside).toContainText('Right answer: 0.8');
+  await page.getByLabel('Marked: remember this one').check();
+  await page.getByLabel(/^Number at this step/).fill('-0.5');
+  await expect(inside).toContainText('Right answer: −0.5');
+  await page.locator('.ex-drag').nth(9).scrollIntoViewIfNeeded();
+  const bar = (await page.locator('.ex-drag').nth(9).boundingBox())!;
+  await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bar.x + bar.width / 2, bar.y + 2, { steps: 4 });
+  await page.mouse.up();
+  await expect(inside).toContainText('Right answer: 1');
+  await page.getByRole('group', { name: 'Steps', exact: true }).getByText('40').click();
+  await expect(page.locator('.ex-column')).toHaveCount(40);
+  await page.getByLabel(/^Weight w/).fill('1.2');
+  await expect(page.locator('.ex-chain')).toContainText('38.338');
+  await expect(page.locator('.ex-chain')).toContainText('exploding');
+  expect(errors).toEqual([]);
 });

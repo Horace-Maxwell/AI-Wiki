@@ -77,4 +77,14 @@ export const explainers: {
     ],
     lessons: ['images'],
   },
+  {
+    id: 'memory',
+    title: { en: 'How networks remember', zh: '看网络怎样记住' },
+    description: {
+      en: 'Ask an RNN, a GRU and an LSTM to hold on to one number, open their gates, and see why slopes fade over many steps.',
+      zh: '让 RNN、GRU 和 LSTM 记住同一个数，打开它们的门，再看斜率为什么走远了就会消失。',
+    },
+    topics: ['rnn', 'lstm', 'gru', 'bptt', 'exploding-gradients', 'gradient-clipping'],
+    lessons: ['sequences'],
+  },
 ];

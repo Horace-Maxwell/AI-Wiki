@@ -17,7 +17,7 @@ Layout, wording and artwork are our own.
 
 One explainer serves a family of topics and opens at the stage a given article needs. The stepped figures already published stay as the short in-article view.
 
-Published: 1 (`/explainers/transformer`), 2 (`/explainers/backpropagation`; optimizers other than plain gradient descent and regularization are not covered yet), 3 (`/explainers/convolution`).
+Published: 1 (`/explainers/transformer`), 2 (`/explainers/backpropagation`; optimizers other than plain gradient descent and regularization are not covered yet), 3 (`/explainers/convolution`), 4 (`/explainers/memory`; bidirectional networks are not covered yet).
 
 | Order | Explainer | Families served |
 | --- | --- | --- |

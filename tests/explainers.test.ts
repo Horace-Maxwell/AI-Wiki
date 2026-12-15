@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import reference from './fixtures/shape-cnn.json';
+import memoryNets from './fixtures/memory-nets.json';
 import torchPass from './fixtures/backprop-net.json';
 import {
   backward,
@@ -13,6 +14,7 @@ import {
 } from '../src/lib/backprop-net';
 import { showFine } from '../src/lib/lesson-math';
 import { dots } from '../src/lib/lesson-nets';
+import { chain, listens, run, type Kind } from '../src/lib/memory-nets';
 import { convolve, grid, outSize, recognise, samples } from '../src/lib/shape-cnn';
 
 describe('convolution explainer', () => {
@@ -77,4 +79,25 @@ it('shows small numbers without rounding them to 0', () => {
     '0',
     '0.00000003',
   ]);
+});
+
+describe('memory explainer', () => {
+  it('matches PyTorch answers and autograd slopes', () => {
+    for (const c of memoryNets)
+      c.input.forEach((sequence, n) => {
+        const items = sequence.map(([value, mark]) => ({ value: value!, mark: mark === 1 }));
+        run(c.kind as Kind, items).forEach((s, t) =>
+          expect(s.answer, c.kind).toBeCloseTo(c.answers[n]![t]!, 6),
+        );
+        listens(c.kind as Kind, items).forEach((s, t) =>
+          expect(s, c.kind).toBeCloseTo(c.slopes[n]![t]!, 6),
+        );
+      });
+  });
+  it('multiplies the links of the chain', () => {
+    expect(chain(0.5, 10, false).slopes[0]).toBeCloseTo(0.5 ** 10, 12);
+    const { slopes } = chain(1.3, 8, true, 0.5);
+    const end = (start: number) => chain(1.3, 8, true, start).values.at(-1)!;
+    expect(slopes[0]).toBeCloseTo((end(0.50001) - end(0.49999)) / 0.00002, 6);
+  });
 });
