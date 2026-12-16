@@ -28,6 +28,20 @@ for topic in topics:
     kind_zh = '分步动画' if anim else '静态示意图'
     kind_en = 'stepped animations' if anim else 'static figures'
     src = 'scenes.py' if anim else 'figures.py'
+    if not (pkg / 'intuition-en.md').exists():   # picture-only package
+        n = len(figs)
+        entry['checks'].append({
+            'zh': (f'图示补充（{date}）：新增 {n} 个分步动画（{"、".join(figs)}），正文、公式、代码与练习未改动。'
+                   f'动画由 Gemini（经 Antigravity 应用）编写，其中的数字与说法取自文章正文或文章代码（editorial/visual-pass/{topic}/scenes.py），'
+                   f'并由另一个 Claude 子代理独立核查（AI 核查，非人工审稿）。记录见 editorial/corrections/{record}。'),
+            'en': (f'Picture added ({date}): {n} stepped animation{"s" if n > 1 else ""} ({", ".join(figs)}); text, formulas, code and exercises are unchanged. '
+                   f'Gemini (through the Antigravity app) wrote the animation, taking its numbers and statements from the article text or the article\'s code '
+                   f'(editorial/visual-pass/{topic}/scenes.py). A separate Claude subagent checked it independently (an AI check, not human review). '
+                   f'Record: editorial/corrections/{record}.'),
+        })
+        entry['files'] = {'en': sha('en', topic), 'zh': sha('zh', topic)}
+        print(topic, 'picture only')
+        continue
     entry['checks'].append({
         'zh': (f'可读性与图示修订（{date}）：开篇“直觉”一节由 Gemini 应用（Neon 模型）改写得更浅显，事实、数字、限定语、引用与链接保持不变；'
                f'新增 {len(figs)} 个{kind_zh}（{"、".join(figs)}），其中数字由文章自带代码或文中给出的数据生成（editorial/visual-pass/{topic}/{src}）。'

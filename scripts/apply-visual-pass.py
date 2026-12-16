@@ -103,18 +103,19 @@ for lang in ('en', 'zh'):
     heads = list(HEAD.finditer(body))
     if len(heads) < 2:
         fail(f'{lang}: fewer than two sections')
-    new_intro = (pkg / f'intuition-{lang}.md').read_text().strip('\n')
-    if new_intro.split('\n', 1)[0].strip() != heads[0].group(1).strip():
-        fail(f'{lang}: intuition heading changed:\n  {new_intro.splitlines()[0]}\n  {heads[0].group(1)}')
-    old_intro = body[heads[0].start():heads[1].start()]
-    lost = [c for c in re.findall(r'<([A-Z]\w+)', old_intro) if f'<{c}' not in new_intro]
-    if lost:
-        fail(f'{lang}: the rewrite drops components from the original intuition section: {lost}; keep them')
-    for w in HEDGES[lang]:   # warn when a hedge group appears fewer times than in the original
-        n_old, n_new = len(re.findall(w, old_intro, re.I)), len(re.findall(w, new_intro, re.I))
-        if n_new < n_old:
-            print(f'HEDGE {topic} [{lang}]: "{w}" appears {n_old}x in the original, {n_new}x in the rewrite', file=sys.stderr)
-    body = body[:heads[0].start()] + new_intro + '\n\n' + body[heads[1].start():]
+    if (pkg / f'intuition-{lang}.md').exists():   # a picture-only package leaves the opening section alone
+        new_intro = (pkg / f'intuition-{lang}.md').read_text().strip('\n')
+        if new_intro.split('\n', 1)[0].strip() != heads[0].group(1).strip():
+            fail(f'{lang}: intuition heading changed:\n  {new_intro.splitlines()[0]}\n  {heads[0].group(1)}')
+        old_intro = body[heads[0].start():heads[1].start()]
+        lost = [c for c in re.findall(r'<([A-Z]\w+)', old_intro) if f'<{c}' not in new_intro]
+        if lost:
+            fail(f'{lang}: the rewrite drops components from the original intuition section: {lost}; keep them')
+        for w in HEDGES[lang]:   # warn when a hedge group appears fewer times than in the original
+            n_old, n_new = len(re.findall(w, old_intro, re.I)), len(re.findall(w, new_intro, re.I))
+            if n_new < n_old:
+                print(f'HEDGE {topic} [{lang}]: "{w}" appears {n_old}x in the original, {n_new}x in the rewrite', file=sys.stderr)
+        body = body[:heads[0].start()] + new_intro + '\n\n' + body[heads[1].start():]
     for p in place:
         heads = list(HEAD.finditer(body))
         idx = [i for i, m in enumerate(heads) if head_id(m) == p['after_heading']]
