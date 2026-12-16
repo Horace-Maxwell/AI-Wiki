@@ -1,0 +1,7 @@
+# Pictures for articles: batch 32 (2026-12-16)
+
+- **Topics.** 45 topics, each in en and zh: adversarial-examples, adversarial-training, agriculture-ai, ai-accountability, ai-audits, ai-benchmarks-history, ai-environment, ai-hardware-history, ai-open-problems, alignment-problem, artificial-general-intelligence, bell-labs-ai, chatgpt-history, climate-ai, clinical-prediction, continual-learning, dataset-bias, deepmind-history, drug-discovery, eu-ai-act, fairness-definitions, fairness-tradeoffs, genomics-ai, global-ai-governance, locomotion, materials-discovery, membership-inference, meta-learning, ml-incident-response, model-cards, model-extraction, model-inversion, neural-operators, open-ended-learning, open-models-history, physics-informed-networks, protein-structure, quantum-machine-learning, remote-sensing, reward-hacking, scalable-oversight, sensor-fusion, sim-to-real, visual-servoing, weather-forecasting.
+- **What changed.** Each article, which had no picture before, gained one stepped animation. Text, formulas, code and exercises are unchanged.
+- **Who wrote it.** Gemini wrote the pictures through the Antigravity app, following `editorial/visual-pass/PICTURE-BRIEF.md`.
+- **Check.** `scripts/check-picture.py` passed for every topic. A separate Claude subagent then compared each picture with its article, following `editorial/visual-pass/PICTURE-CHECK.md` (an AI check, not human review).
+- **Preservation.** `preservation-report.json` confirms that every other file is identical to the commit this batch started from.
