@@ -1,0 +1,7 @@
+# Pictures for articles: batch 31 (2026-12-16)
+
+- **Topics.** 44 topics, each in en and zh: ai-art-history, ai-cost-models, ai-historical-method, ai-privacy, ai-societal-scenarios, alexnet-history, algorithmic-discrimination, alphago-history, behavior-cloning, church-lambda-history, cmu-ai, computer-vision-history, cybernetics-history, dagger, dartmouth, deep-blue, deep-learning-revival, differential-privacy, domain-randomization, energy-efficiency, federated-learning, foundation-models-history, hebb-history, imagenet-history, intelligent-tutoring, learning-analytics, logic-theorist, mcculloch-pitts, medical-imaging, mit-ai-lab, ml-ci-cd, ml-observability, neural-translation-history, openai-history, privacy-engineering, representation-harms, secure-aggregation, speech-recognition-history, stanford-ai-lab, statistical-turn, transformer-history, turing-computability, turing-test, watson-history.
+- **What changed.** Each article, which had no picture before, gained one stepped animation. Text, formulas, code and exercises are unchanged.
+- **Who wrote it.** Gemini wrote the pictures through the Antigravity app, following `editorial/visual-pass/PICTURE-BRIEF.md`.
+- **Check.** `scripts/check-picture.py` passed for every topic. A separate Claude subagent then compared each picture with its article, following `editorial/visual-pass/PICTURE-CHECK.md` (an AI check, not human review).
+- **Preservation.** `preservation-report.json` confirms that every other file is identical to the commit this batch started from.
