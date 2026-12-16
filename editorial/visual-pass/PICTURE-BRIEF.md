@@ -57,6 +57,14 @@ be crossed out, be sorted, be compared or change value, because the idea does.
 - Never use red and teal alone to tell two things apart; add a label, tick or cross.
 - `after_text` must be copied exactly from the article paragraph that explains the idea.
 
+## Mistakes checkers keep finding
+
+- A result from one small run told as a general fact. Say "in this small run" / "在这个小例子里", also in the last caption.
+- Invented data not called invented. If the article's own example is made up, the first caption says so too.
+- A quantity named wrongly ("keeping 0.6 of the signal" when 0.6 is the signal's share of the variance).
+- The alt text holding a number that the stage and the code do not show.
+- A last caption about something the stage never showed.
+
 ## Check your work
 
 Read your captions alone, in order, as a beginner would. If one needs the article to make sense, rewrite it.
