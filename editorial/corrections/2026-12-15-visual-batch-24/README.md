@@ -1,0 +1,7 @@
+# Pictures for articles: batch 24 (2026-12-15)
+
+- **Topics.** 44 topics, each in en and zh: activation-patching, adamw, agent-architectures, automated-theorem-proving, backtracking-csp, batch-inference, bayesian-optimization, clustering-self-supervision, common-sense-reasoning, constraint-satisfaction, continuous-batching, contrastive-learning, correlation-causation, cross-validation, data-leakage, diffusion-models, dynamic-batching, embedding-evaluation, htn-planning, hyperparameter-search, inductive-logic-programming, label-smoothing, linear-probes, lottery-ticket, mechanistic-interpretability, mixed-precision, mixup, model-evaluation, multiview-learning, neural-tangent-kernel, pddl, planning-uncertainty, population-based-training, react-agents, sam-optimization, self-attention, self-distillation, siamese-networks, simclr, structural-causal-models, temporal-planning, train-test-splits, transposition-tables, triplet-loss.
+- **What changed.** Each article, which had no picture before, gained one stepped animation. Text, formulas, code and exercises are unchanged.
+- **Who wrote it.** Gemini wrote the pictures through the Antigravity app, following `editorial/visual-pass/PICTURE-BRIEF.md`.
+- **Check.** `scripts/check-picture.py` passed for every topic. A separate Claude subagent then compared each picture with its article, following `editorial/visual-pass/PICTURE-CHECK.md` (an AI check, not human review).
+- **Preservation.** `preservation-report.json` confirms that every other file is identical to the commit this batch started from.
