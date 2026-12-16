@@ -19,4 +19,7 @@ For each topic:
    `PICTURE-BRIEF.md`. Then run `.venv/bin/python3 scripts/check-picture.py <topic>` until it prints READY.
    Do not redesign a picture. If it needs that, leave it and report it.
 
+When a number on the stage and the article differ only by rounding, make the picture show the article's rounding (change `scenes.py`), and never
+settle it with a vaguer or different number in the caption. Do not add "made-up" where the article calls its data something else: use its word.
+
 Report in under 250 words: the topics that are ready; one line per fix (topic: what was wrong → what it says now); the topics that need a redraw, with the reason.
