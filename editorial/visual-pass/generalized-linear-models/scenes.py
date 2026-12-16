@@ -24,23 +24,23 @@ dims = {}
 
 
 def scene_poisson_exposure_offset():
-    sc = Scene(bi('Poisson rates with known exposure offset',
-                  '带已知暴露量偏移的泊松发生率模型'), h=308)
+    sc = Scene(bi('Separating hourly rates from watch time',
+                  '把每小时发生率与观察时长分开'), h=308)
 
-    ax = Axes(sc, 'ax', x=48, y=50, w=178, h=148,
+    ax = Axes(sc, 'ax', x=48, y=50, w=176, h=148,
               xlim=(0.0, 3.3), ylim=(0.0, 10.2),
               xticks=[0, 1, 2, 3], yticks=[0, 3, 6, 9],
-              xlabel=bi('exposure e (hours)', '暴露量 e（小时）'),
-              ylabel=bi('count μ', '预期计数 μ'), shown=False)
+              xlabel=bi('watch time (hours)', '观察时长（小时）'),
+              ylabel=bi('expected count', '预期次数'), shown=False)
 
     # Rays mu = e * rate0 (x=0) and mu = e * rate1 (x=1)
     sc.line('ray0', ax.X(0.0), ax.Y(0.0), ax.X(3.2), ax.Y(3.2 * rate0), color=BLUE, sw=2.2, o=0)
     sc.line('ray1', ax.X(0.0), ax.Y(0.0), ax.X(3.2), ax.Y(3.2 * rate1), color=TEAL, sw=2.2, o=0)
 
     # Clear-space curve labels away from both lines
-    sc.text('lbl0', ax.X(3.15), ax.Y(2.1), bi(f'x=0: {rate0:.0f}e', f'x=0: {rate0:.0f}e'),
+    sc.text('lbl0', ax.X(3.25), ax.Y(1.4), bi(f'mode 0 ({rate0:.0f}/h)', f'模式 0（{rate0:.0f}/时）'),
             size=13, color=BLUE, weight=700, anchor='end', o=0)
-    sc.text('lbl1', ax.X(1.35), ax.Y(8.2), bi(f'x=1: {rate1:.0f}e', f'x=1: {rate1:.0f}e'),
+    sc.text('lbl1', ax.X(0.25), ax.Y(8.6), bi(f'mode 1 ({rate1:.0f}/h)', f'模式 1（{rate1:.0f}/时）'),
             size=13, color=TEAL, weight=700, anchor='start', o=0)
 
     # Observed data points
@@ -52,50 +52,50 @@ def scene_poisson_exposure_offset():
     sc.circle('p21', ax.X(2.0), ax.Y(cnt2_1), r=4.8, fill=YELLOW, stroke=WHITE, sw=1.2, o=0)
 
     # Right summary card
-    sc.rect('card', 238, 50, 148, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 312, 70, bi('μ = e·exp(β₀+β₁x)', 'μ = e·exp(β₀+β₁x)'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 312, 96, f'β₀ = {b0:.3f}', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 312, 120, f'β₁ = {b1:.3f}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 312, 146, bi(f'rates: {rate0:.0f}, {rate1:.0f}/h', f'发生率: {rate0:.0f}, {rate1:.0f}/h'),
+    sc.rect('card', 236, 50, 152, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 312, 70, bi('Fitted rate model', '拟合发生率模型'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 312, 96, bi(f'base log-rate {b0:.3f}', f'基准对数率 {b0:.3f}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 312, 120, bi(f'log-rate jump {b1:.3f}', f'对数率差 {b1:.3f}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 312, 146, bi(f'rates: {rate0:.0f} & {rate1:.0f}/h', f'发生率：{rate0:.0f} 与 {rate1:.0f}/时'),
             size=13, color=WHITE, weight=700, o=0)
-    sc.text('r4', 312, 172, bi(f'exp(β₁) = {rate_ratio:.1f}', f'率比 = {rate_ratio:.1f}'),
+    sc.text('r4', 312, 172, bi(f'rate ratio: {rate_ratio:.1f}×', f'发生率比：{rate_ratio:.1f} 倍'),
             size=13, color=PURPLE, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('log e has fixed slope 1; μ is a mean, not a guarantee',
-               'log e 系数固定为 1；μ 是分布均值，不是必然结果'),
+            bi('Counts scale with watch time; means ≠ guarantees',
+               '预期次数随观察时长成比例变化；均值不等于必然结果'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Raw observations in two settings with different exposures
     s1 = ax.show(1)
     for idx in range(len(data)):
         s1[f'pt-{idx}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi('Raw counts (2, 4) in setting 0 and (3, 9) in setting 1 span 1, 2, and 3 hours, mixing setting with exposure.',
-                 '设置 0 的计数 (2, 4) 与设置 1 的计数 (3, 9) 跨越 1、2、3 小时，原始计数混入了观察时长。'), s1)
+    sc.change(bi('Made-up example: raw event counts in two scanner modes span 1, 2, and 3 hours, mixing each mode’s hourly rate with how long we watched.',
+                 '虚构例子：两种扫描模式下的原始次数横跨 1、2、3 小时，把模式本身的发生率与观察时长混在了一起。'), s1)
 
-    # Step 2: Offset log e fixes slope 1 -> proportional rays through origin
+    # Step 2: Known watch-time multiplier separates hourly rates
     s2 = {'ray0': {'o': 1, 'stroke': YELLOW}, 'ray1': {'o': 1, 'stroke': YELLOW},
           'lbl0': {'o': 1}, 'lbl1': {'o': 1},
           'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW}}
     for idx, (x, _, _) in enumerate(data):
         s2[f'pt-{idx}'] = {'stroke': BLUE if x == 0 else TEAL}
-    sc.change(bi(f'Adding offset o = log e with fixed coefficient 1 fits β₀ = {b0:.3f}, β₁ = {b1:.3f}, separating rates {rate0:.0f}/h and {rate1:.0f}/h.',
-                 f'加入系数固定为 1 的偏移 o = log e，拟合得 β₀ = {b0:.3f}、β₁ = {b1:.3f}，分出发生率 {rate0:.0f}/h 与 {rate1:.0f}/h。'), s2)
+    sc.change(bi(f'Treating watch time as a known multiplier separates the hourly rates into {rate0:.0f} and {rate1:.0f} events per hour (base log-rate {b0:.3f}, jump {b1:.3f}).',
+                 f'把观察时长作为已知比例倍数后，可分出每小时 {rate0:.0f} 次与 {rate1:.0f} 次的发生率（基准对数率 {b0:.3f}，差值 {b1:.3f}）。'), s2)
 
     # Step 3: Two-hour prediction and rate ratio
-    sc.change(bi(f'Doubling exposure doubles expected counts to {cnt2_0:.0f} and {cnt2_1:.0f}; at equal exposure exp(β₁) = {rate_ratio:.1f} is a rate ratio, not a probability or causal effect.',
-                 f'暴露量翻倍使预期计数变为 {cnt2_0:.0f} 和 {cnt2_1:.0f}；同暴露量下 exp(β₁) = {rate_ratio:.1f} 是发生率比，不是概率或因果效应。'), {
+    sc.change(bi(f'At two hours, expected counts double to {cnt2_0:.0f} and {cnt2_1:.0f}; their {rate_ratio:.1f}× ratio compares hourly rates at equal time, not probabilities or causes.',
+                 f'观察两小时时预期次数翻倍为 {cnt2_0:.0f} 和 {cnt2_1:.0f}；同时长下的 {rate_ratio:.1f} 倍只是发生率之比，不是概率或因果效应。'), {
         'ray0': {'stroke': BLUE}, 'ray1': {'stroke': TEAL},
         'r1': {'fill': BLUE}, 'r2': {'fill': TEAL}, 'r3': {'fill': WHITE},
         'pt-1': {'fill': YELLOW, 'stroke': YELLOW},
-        'p21': {'o': 1}, 'r4': {'o': 1, 'fill': YELLOW},
+        'p21': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('The Poisson likelihood accepts y = 0 directly (unlike OLS on log counts); fitted means do not promise the next observation equals μ.',
-                 '泊松似然可直接接受 y = 0（不同于对计数取对数做最小二乘）；拟合均值不保证下次观测恰好等于 μ。'), {
+    sc.change(bi('Unlike fitting a line to log counts, this count model handles zero events directly, and a fitted mean never guarantees the next count.',
+                 '不同于对次数取对数做直线回归，该泊松计数模型可直接处理零次事件；拟合均值也不保证下次观测恰好等于它。'), {
         'pt-1': {'fill': BLUE, 'stroke': BLUE},
         'p21': {'fill': TEAL, 'stroke': WHITE},
         'r4': {'fill': PURPLE},
@@ -106,14 +106,14 @@ def scene_poisson_exposure_offset():
 
 
 def scene_newton_irls_convergence():
-    sc = Scene(bi('Newton / IRLS fit and stopping diagnostics',
-                  'Newton / IRLS 拟合过程与停止诊断'), h=308)
+    sc = Scene(bi('Solver success does not prove the model',
+                  '求解器收敛不代表统计假设成立'), h=308)
 
-    ax = Axes(sc, 'ax', x=52, y=50, w=178, h=148,
+    ax = Axes(sc, 'ax', x=52, y=50, w=174, h=148,
               xlim=(-0.3, n_steps + 0.4), ylim=(1.55, 1.80),
               xticks=[0, 1, 2, 3, 4], yticks=[1.6, 1.7, 1.8],
-              xlabel=bi('accepted Newton step', '接受的 Newton 步数'),
-              ylabel=bi('avg loss J', '平均损失 J'), shown=False)
+              xlabel=bi('accepted step', '接受的更新步数'),
+              ylabel=bi('average loss', '平均损失'), shown=False)
 
     pts = [(ax.X(i), ax.Y(v)) for i, v in enumerate(losses)]
     sc.polyline('curve', pts, color=TEAL, sw=2.3, o=0)
@@ -129,50 +129,50 @@ def scene_newton_irls_convergence():
             size=13, color=TEAL, weight=700, anchor='end', o=0)
 
     # Right summary card
-    sc.rect('card', 240, 50, 146, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 313, 70, bi('Solver record', '求解器记录'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 313, 96, bi(f'stop: {model["stop"]}', f'停止: {model["stop"]}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r2', 313, 120, bi(f'steps: {n_steps}', f'步数: {n_steps}'), size=13, color=WHITE, weight=700, o=0)
-    sc.text('r3', 313, 146, bi(f'max|∇|: {model["gradient"]:.1f}', f'最大|∇|: {model["gradient"]:.1f}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r4', 313, 172, bi(f'0-step: {zero_step["stop"]}', f'0 步: {zero_step["stop"]}'),
+    sc.rect('card', 236, 50, 152, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 312, 70, bi('Solver diagnostics', '求解器诊断记录'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 312, 96, bi('stop: tiny slope', '停止：斜率达标'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r2', 312, 120, bi(f'accepted steps: {n_steps}', f'接受步数：{n_steps}'), size=13, color=WHITE, weight=700, o=0)
+    sc.text('r3', 312, 146, bi(f'max slope: {model["gradient"]:.1f}', f'最大斜率：{model["gradient"]:.1f}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r4', 312, 172, bi('0 steps: limit hit', '零步上限：步数用尽'),
             size=13, color=RED, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('Solver stop reason ≠ statistical validation of Poisson',
-               '求解器停止诊断 ≠ 对泊松假设的统计验证'),
+            bi('Tiny solver slope ≠ proof of Poisson assumption',
+               '求解器斜率达标不等于验证了独立泊松统计假设'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Initial constant-rate model at step 0
     s1 = ax.show(1)
     s1.update({'pt-0': {'o': 1, 'fill': YELLOW, 'stroke': YELLOW}, 'l-init': {'o': 1, 'fill': YELLOW},
                'card': {'o': 1}, 'ch': {'o': 1}, 'r4': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'Starting from a constant-rate fit (J = {losses[0]:.4f}), allowing 0 updates evaluates that model and reports stop = "{zero_step["stop"]}".',
-                 f'从常发生率初值（J = {losses[0]:.4f}）出发，若更新上限为 0，仍会评估初值并报告 stop = "{zero_step["stop"]}"。'), s1)
+    sc.change(bi(f'In this made-up example, starting from a single shared rate gives average loss {losses[0]:.4f}; with no updates allowed it hits the step limit.',
+                 f'在这个虚构例子里，从共用单一发生率出发的平均损失为 {losses[0]:.4f}；若只允许 0 步更新，会报告步数上限已满。'), s1)
 
-    # Step 2: Newton / IRLS steps with Armijo backtracking
+    # Step 2: Reweighted curved-loss steps with line search
     s2 = {'pt-0': {'fill': TEAL, 'stroke': BG}, 'l-init': {'fill': GREY}, 'r4': {'fill': RED},
           'curve': {'o': 1, 'stroke': YELLOW}}
     for i in range(1, len(losses)):
         s2[f'pt-{i}'] = {'o': 1, 'fill': YELLOW, 'stroke': YELLOW}
     s2['r2'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'Each Newton step solves the reweighted system with Armijo line search, lowering J in {n_steps} accepted updates.',
-                 f'每步 Newton 更新求解重加权方程并做 Armijo 线搜索，经 {n_steps} 次接受更新使 J 下降。'), s2)
+    sc.change(bi(f'Each accepted update reweights the data and checks that loss drops; this small example needed {n_steps} steps.',
+                 f'每次接受的更新都会重新加权数据，并检查损失确实下降；这个小例子用了 {n_steps} 步。'), s2)
 
-    # Step 3: Gradient stop at positive loss 1.615615
+    # Step 3: Gradient stop at positive loss 1.6156
     s3 = {'curve': {'stroke': TEAL}, 'r2': {'fill': WHITE},
           'fin-l': {'o': 1}, 'l-fin': {'o': 1, 'fill': YELLOW},
           'r1': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW}}
     for i in range(1, len(losses)):
         s3[f'pt-{i}'] = {'fill': TEAL, 'stroke': BG}
     s3[f'pt-{n_steps}'] = {'fill': YELLOW, 'stroke': YELLOW}
-    sc.change(bi(f'At step {n_steps}, max|∇| prints {model["gradient"]:.1f} (stop = "{model["stop"]}") with positive loss {losses[-1]:.6f}: a distribution need not put mass 1 on its mean.',
-                 f'第 {n_steps} 步最大梯度打印为 {model["gradient"]:.1f}（stop = "{model["stop"]}"），损失仍为正值 {losses[-1]:.6f}：分布不必把全部概率放在均值上。'), s3)
+    sc.change(bi(f'At step {n_steps}, the largest slope reaches {model["gradient"]:.1f} while loss stays positive ({losses[-1]:.4f}), because random counts spread around their mean.',
+                 f'第 {n_steps} 步时最大斜率降至 {model["gradient"]:.1f}，损失仍为正值 {losses[-1]:.4f}，因为随机计数不会把全部概率集中于均值。'), s3)
 
     # Step 4: Takeaway — solver diagnostics != statistical proof
-    sc.change(bi('Neither convergence nor a tiny gradient confirms independent Poisson counts, or guarantees a finite MLE when a setting has only zeros.',
-                 '收敛或极小梯度都不能确认现实事件是独立泊松抽样，某设置全零时也不能保证有限 MLE 存在。'), {
+    sc.change(bi('Reaching zero slope is only a solver check: it does not prove real counts are independent Poisson or ensure finite fits on all-zero groups.',
+                 '斜率归零只是数值求解诊断：既不能证明现实事件服从独立泊松分布，也不能保证全零分组下存在有限解。'), {
         f'pt-{n_steps}': {'fill': TEAL, 'stroke': BG},
         'l-fin': {'fill': TEAL}, 'r1': {'fill': TEAL}, 'r3': {'fill': BLUE},
         'bar': {'o': 1}, 'bt': {'o': 1},

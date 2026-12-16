@@ -33,14 +33,14 @@ dims = {}
 
 
 def scene_local_density_vs_lof_scores():
-    sc = Scene(bi('LOF on (0,1,2, 20,22,24, 60), k = 2',
-                  '(0,1,2, 20,22,24, 60) 在 k = 2 的 LOF'), h=308)
+    sc = Scene(bi('Comparing spacing with nearby neighbors',
+                  '和身边的邻居比疏密，而不是看绝对距离'), h=308)
 
     ax = Axes(sc, 'ax', x=46, y=54, w=184, h=124,
               xlim=(-0.6, 6.6), ylim=(0, 12.2),
               xticks=[], yticks=[0, 4, 8, 12],
-              xlabel='', ylabel=bi('LOF', 'LOF 分数'), shown=False)
-    sc.text('xl-t', 138, ax.Y(0) + 36, bi('coordinate x', '坐标 x'), size=13, color=GREY, o=0)
+              xlabel='', ylabel=bi('score', '离群分数'), shown=False)
+    sc.text('xl-t', 138, ax.Y(0) + 36, bi('position on line', '直线上的位置'), size=13, color=GREY, o=0)
 
     # Reference line at LOF = 1
     sc.line('ref1', ax.X(-0.5), ax.Y(1), ax.X(6.5), ax.Y(1), color=DIM, sw=1.2, dash='4 3', o=0)
@@ -63,19 +63,19 @@ def scene_local_density_vs_lof_scores():
 
     # Right summary card
     sc.rect('card', 236, 48, 152, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 312, 68, bi('Density vs LOF', '局部密度与 LOF'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 312, 94, bi(f'0..2 lrd {dens[0]},{dens[1]},{dens[2]}', f'0..2 密度 {dens[0]},{dens[1]},{dens[2]}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 312, 118, f'20..24 {dens[3]},{dens[4]},{dens[5]}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 312, 140, bi(f'Both: {lofs[0]}, {lofs[1]}, {lofs[2]}', f'两组均为 {lofs[0]},{lofs[1]},{lofs[2]}'),
+    sc.text('ch', 312, 68, bi('Density, then score', '密度，再看分数'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 312, 94, bi(f'0..2: {dens[0]}, {dens[1]}, {dens[2]}', f'0..2 密: {dens[0]},{dens[1]},{dens[2]}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 312, 118, bi(f'20..24: {dens[3]}, {dens[4]}, {dens[5]}', f'20..24: {dens[3]},{dens[4]},{dens[5]}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 312, 140, bi(f'same: {lofs[0]}, {lofs[1]}, {lofs[2]}', f'分数同为 {lofs[0]},{lofs[1]},{lofs[2]}'),
             size=13, color=WHITE, weight=700, o=0)
-    sc.text('r4', 312, 166, bi(f'60: lrd {d_last}', f'60: 密度 {d_last}'), size=13, color=RED, weight=700, o=0)
-    sc.text('r5', 312, 188, bi(f'LOF {lof_last} ({float(lof_last):.2f})', f'LOF 分数 {lof_last}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r4', 312, 166, bi(f'60 density: {d_last}', f'60 密度: {d_last}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r5', 312, 188, bi(f'60 score: {lof_last}', f'60 分数: {lof_last}'), size=13, color=RED, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('LOF compares local scale; > 1 is not a probability',
-               'LOF 比较局部尺度；大于 1 也不是异常概率'),
+            bi('Compares local spacing; > 1 is not a chance',
+               '比较局部疏密；大于 1 也不是有害概率'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Tight triplet (0, 1, 2)
@@ -87,8 +87,8 @@ def scene_local_density_vs_lof_scores():
         s1[f'xtl-{i}'] = {'o': 1}
     for i in range(3):
         s1[f'b-{i}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'The tight triplet (0, 1, 2) has reachability densities ({dens[0]}, {dens[1]}, {dens[2]}) and LOF scores ({lofs[0]}, {lofs[1]}, {lofs[2]}).',
-                 f'紧密三点 (0, 1, 2) 的局部可达密度为 ({dens[0]}, {dens[1]}, {dens[2]})，LOF 分数为 ({lofs[0]}, {lofs[1]}, {lofs[2]})。'), s1)
+    sc.change(bi(f'In an invented seven-point line (using two neighbors), the tight triplet gets relative spacing scores {lofs[0]}, {lofs[1]}, and {lofs[2]}.',
+                 f'在七个虚构点上（各看两个近邻），排得紧的前三点得到的相对疏密分数为 {lofs[0]}、{lofs[1]} 和 {lofs[2]}。'), s1)
 
     # Step 2: Wider triplet (20, 22, 24) has half the density yet identical LOF
     s2 = {'lbl-g1': {'fill': BLUE}, 'r1': {'fill': BLUE},
@@ -98,8 +98,8 @@ def scene_local_density_vs_lof_scores():
         s2[f'b-{i}'] = {'stroke': BLUE}
     for i in range(3, 6):
         s2[f'b-{i}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'The wider triplet (20, 22, 24) has half the density ({dens[3]}, {dens[4]}, {dens[5]}), yet identical LOF ({lofs[3]}, {lofs[4]}, {lofs[5]}) because LOF is a ratio.',
-                 f'较宽三点 (20, 22, 24) 密度减半为 ({dens[3]}, {dens[4]}, {dens[5]})，但因 LOF 是比值，分数仍为 ({lofs[3]}, {lofs[4]}, {lofs[5]})。'), s2)
+    sc.change(bi(f'The middle triplet is spaced twice as wide (half the local density), yet gets the exact same ratio scores: {lofs[3]}, {lofs[4]}, {lofs[5]}.',
+                 f'中间三点的间距翻了一倍（局部密度减半），但与各自邻居一比，分数仍是 {lofs[3]}、{lofs[4]}、{lofs[5]}。'), s2)
 
     # Step 3: Isolated record 60 jumps to 259/24
     s3 = {'lbl-g2': {'fill': TEAL}, 'r2': {'fill': TEAL}, 'r3': {'fill': WHITE},
@@ -107,46 +107,45 @@ def scene_local_density_vs_lof_scores():
           'r4': {'o': 1, 'fill': YELLOW}, 'r5': {'o': 1, 'fill': YELLOW}}
     for i in range(3, 6):
         s3[f'b-{i}'] = {'stroke': TEAL}
-    sc.change(bi(f'Record 60 uses neighbors {pts[nb_last[0]]} and {pts[nb_last[1]]} (mean reach {mr_last}, density {d_last}), producing LOF = {lof_last} (≈ {float(lof_last):.2f}).',
-                 f'记录 60 的邻居为 {pts[nb_last[0]]} 与 {pts[nb_last[1]]}（平均可达 {mr_last}，密度 {d_last}），得到 LOF = {lof_last}（约 {float(lof_last):.2f}）。'), s3)
+    sc.change(bi(f'Far-off point 60 sits {mr_last} units on average from two much tighter neighbors, jumping its score to {lof_last} (about {float(lof_last):.2f}).',
+                 f'远处的 60 离它那两个彼此紧挨的近邻平均差 {mr_last}，分数一下子跳到 {lof_last}（约 {float(lof_last):.2f}）。'), s3)
 
-    # Step 4: Takeaway (highlight center bars b-1 and b-4 in this step only)
-    sc.change(bi(f'Group centers {pts[1]} and {pts[4]} also score {lofs[1]} > 1, and neither {lofs[1]} nor {float(lof_last):.2f} is a probability that a record is harmful.',
-                 f'组中心 {pts[1]} 与 {pts[4]} 的得分也是 {lofs[1]} > 1；{lofs[1]} 和 {float(lof_last):.2f} 都不是记录有害的概率。'), {
+    # Step 4: Takeaway (highlight center bars b-1 and b-4 in this step)
+    sc.change(bi(f'In this small example, even normal group centers score {lofs[1]} > 1: the score compares local spacing, not the chance a point is bad.',
+                 f'在这个小例子里，连正常的组中心得分也是 {lofs[1]} > 1：它衡量的是相对疏密，不是异常概率。'), {
         'b-6': {'stroke': RED}, 'lbl-60': {'fill': RED},
         'r4': {'fill': RED}, 'r5': {'fill': RED},
         'b-1': {'stroke': YELLOW}, 'b-4': {'stroke': YELLOW},
-        'bar': {'o': 1}, 'bt': {'o': 1},
+        'bar': {'o': 1, 'stroke': YELLOW}, 'bt': {'o': 1, 'fill': YELLOW},
     })
 
     return sc
 
 
 def scene_ties_duplicates_and_refit_shift():
-    sc = Scene(bi('LOF edge cases: ties, duplicates & refit',
-                  'LOF 边界情形：并列、重复点与重拟合'), h=308)
+    sc = Scene(bi('Ties, twin points, and adding new data',
+                  '距离并列、重复点与加入新数据的影响'), h=308)
 
     ax = Axes(sc, 'ax', x=44, y=54, w=168, h=124,
               xlim=(-0.6, 2.6), ylim=(0, 4.4),
               xticks=[], yticks=[0, 1, 2, 3, 4],
-              xlabel='', ylabel=bi('value / count', '分数 / 邻居数'), shown=False)
-    sc.text('xl-t', 128, ax.Y(0) + 36, bi('edge case', '边界情形'), size=13, color=GREY, o=0)
+              xlabel='', ylabel=bi('score or count', '分数或邻居数'), shown=False)
+    sc.text('xl-t', 128, ax.Y(0) + 36, bi('three tricky cases', '三种特殊情形'), size=13, color=GREY, o=0)
 
-    # Case 0: Ties on (0, 1, -1, 4), k=1 -> |N_1(0)| = 2
     cx0, cx1, cx2 = ax.X(0), ax.X(1), ax.X(2)
-    labels = [bi('ties', '并列'), bi('dups', '重复'), bi('refit', '重拟合')]
+    labels = [bi('ties', '并列'), bi('twins', '重复'), bi('add 9', '加点')]
     for i, (cx, lbl) in enumerate(zip((cx0, cx1, cx2), labels)):
         sc.line(f'xtk-{i}', cx, ax.Y(0), cx, ax.Y(0) + 4, color=GREY, sw=1.1, o=0)
         sc.text(f'xtl-{i}', cx, ax.Y(0) + 16, lbl, size=13, color=GREY, o=0)
 
-    # Bar 0: |N_1(0)| = 2
+    # Bar 0: 2 neighbors kept
     y_t = ax.Y(len(tie_nbs))
     sc.rect('b-tie', cx0 - 14, y_t, 28, ax.Y(0) - y_t,
             fill=BLUE, fill_opacity=0.80, stroke=BLUE, sw=1.2, rx=2, o=0)
-    sc.text('l-tie', cx0, y_t - 6, f'|N₁|={len(tie_nbs)}', size=13, color=BLUE, weight=700, o=0)
+    sc.text('l-tie', cx0, y_t - 6, bi(f'{len(tie_nbs)} kept', f'留 {len(tie_nbs)} 个'), size=13, color=BLUE, weight=700, o=0)
 
-    # Case 1: Duplicates (0, 0, 5), k=1 -> None (marked explicitly at baseline)
-    sc.text('l-dup', cx1, ax.Y(0.5), bi('None', '缺失'), size=13, color=RED, weight=700, o=0)
+    # Case 1: Duplicates (0, 0, 5), k=1 -> missing
+    sc.text('l-dup', cx1, ax.Y(0.5), bi('missing', '缺失'), size=13, color=RED, weight=700, o=0)
 
     # Case 2: Refit record 8 before (91/24) vs after (8/3)
     yb = ax.Y(float(ref_before))
@@ -162,18 +161,18 @@ def scene_ties_duplicates_and_refit_shift():
 
     # Right summary card
     sc.rect('card', 220, 48, 174, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 307, 68, bi('Exact policy results', '精确规则输出'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 307, 94, bi(f'Ties k=1: {tv0}, {tv1}', f'并列 k=1: {tv0}, {tv1}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 307, 118, bi('Dups k=1: None×3', '重复 k=1: 全缺失'), size=13, color=RED, weight=700, o=0)
-    sc.text('r3', 307, 138, bi('k=2 finite (changes model)', 'k=2 有限（换模型）'), size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 307, 166, f'8: {ref_before} → {ref_after}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r5', 307, 188, bi('Refit ≠ frozen ref', '重拟合 ≠ 固定参照'), size=13, color=GREY, weight=700, o=0)
+    sc.text('ch', 307, 68, bi('Rule choices matter', '具体约定改变结果'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 307, 94, bi(f'ties (k = 1): keeps {tv0}, {tv1}', f'并列 (k = 1): 保留 {tv0} 与 {tv1}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 307, 118, bi('twins (k = 1): missing', '重复 (k = 1): 分数缺失'), size=13, color=RED, weight=700, o=0)
+    sc.text('r3', 307, 138, bi('k = 2 asks a new question', '改 k = 2 已换了问题'), size=13, color=RED, weight=700, o=0)
+    sc.text('r4', 307, 166, bi(f'point 8: {ref_before} → {ref_after}', f'点 8: {ref_before} → {ref_after}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r5', 307, 188, bi('new data shifts old', '重算会改变旧点分数'), size=13, color=GREY, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('Declare tie, duplicate & reference-set conventions',
-               '比较输出前须明确并列、重复点与参照集约定'),
+            bi('State tie, twin, and reference-set rules',
+               '比较结果前，先说明并列、重复与参照集规则'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Ties on (0, 1, -1, 4), k=1 keep both neighbors 1 and -1
@@ -184,19 +183,19 @@ def scene_ties_duplicates_and_refit_shift():
     for i in range(3):
         s1[f'xtk-{i}'] = {'o': 1}
         s1[f'xtl-{i}'] = {'o': 1}
-    sc.change(bi(f'On (0, 1, −1, 4) with k = 1, record 0 ties at radius 1 and keeps both neighbors {tv0} and {tv1}, so |N₁(0)| = {len(tie_nbs)} > k.',
-                 f'在 (0, 1, −1, 4)、k = 1 时，零点在半径 1 处并列，同时保留两个邻居 {tv0} 与 {tv1}，因此 |N₁(0)| = {len(tie_nbs)} > k。'), s1)
+    sc.change(bi(f'In an invented tie test asking for one neighbor, point 0 sits equally close to {tv0} and {tv1}, so it keeps {len(tie_nbs)} neighbors.',
+                 f'在只找一个近邻的虚构并列测试里，点 0 到 {tv0} 和 {tv1} 一样近，因此同时保留 {len(tie_nbs)} 个近邻。'), s1)
 
-    # Step 2: Duplicates (0, 0, 5), k=1 -> None under finite-density policy
-    sc.change(bi(f'On (0, 0, 5) with k = 1, zero average reach yields None for all three records (finite at k = 2, which changes the model).',
-                 f'在 (0, 0, 5)、k = 1 时，零平均可达距离令三条记录全返回缺失（k = 2 虽有限，但已改变模型）。'), {
+    # Step 2: Duplicates (0, 0, 5), k=1 -> missing under finite-density policy
+    sc.change(bi('On (0, 0, 5) with one neighbor, the twin zeros have zero gap, leaving all scores missing (using two neighbors asks a new question).',
+                 '在 (0, 0, 5) 只看一个近邻时，两个重合的零点间距为零，按有限密度规则全部记为缺失（改看两近邻已换了模型）。'), {
         'b-tie': {'stroke': BLUE}, 'l-tie': {'fill': BLUE}, 'r1': {'fill': BLUE},
         'l-dup': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Appending 9 shifts record 8 from 91/24 to 8/3
-    sc.change(bi(f'Appending 9 to (0, 1, 2, 8) at k = 2 shifts record 8 from {ref_before} to {ref_after}: refitting changes the reference set.',
-                 f'向 (0, 1, 2, 8) 加入 9 并按 k = 2 重拟合，记录 8 从 {ref_before} 变为 {ref_after}，因参照集已变化。'), {
+    sc.change(bi(f'Adding a new point 9 next to 8 and recalculating with two neighbors drops that point’s score from {ref_before} to {ref_after}.',
+                 f'在 8 旁边新加一个 9 并按两近邻重新计算，原来那个点的分数就会从 {ref_before} 降到 {ref_after}。'), {
         'l-dup': {'fill': RED}, 'r2': {'fill': RED}, 'r3': {'fill': RED},
         'b-bef': {'o': 1, 'stroke': YELLOW}, 'b-aft': {'o': 1, 'stroke': YELLOW},
         'l-bef': {'o': 1, 'fill': YELLOW}, 'l-aft': {'o': 1, 'fill': YELLOW},
@@ -204,12 +203,12 @@ def scene_ties_duplicates_and_refit_shift():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Always record tie policy, duplicate handling, score sign, and whether queries are scored against a frozen reference or refit.',
-                 '比较 LOF 输出前，务必写清并列处理、重复点约定、分数正负号，以及采用固定参照还是重拟合。'), {
+    sc.change(bi('Before comparing scores across tools, check how they handle ties, twin points, score sign, and whether the reference set stays fixed.',
+                 '比较不同工具的分数前，要先确认并列、重复点、正负号约定，以及参照数据集有没有固定住。'), {
         'b-bef': {'stroke': PURPLE}, 'b-aft': {'stroke': TEAL},
         'l-bef': {'fill': PURPLE}, 'l-aft': {'fill': TEAL},
         'r4': {'fill': TEAL}, 'r5': {'fill': GREY},
-        'bar': {'o': 1}, 'bt': {'o': 1},
+        'bar': {'o': 1, 'stroke': YELLOW}, 'bt': {'o': 1, 'fill': YELLOW},
     })
 
     return sc

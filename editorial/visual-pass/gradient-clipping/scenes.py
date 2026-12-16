@@ -24,25 +24,20 @@ OUT = R / 'public' / 'anim' / 'gradient-clipping'
 dims = {}
 
 
-def sminus(s):
-    return str(s).replace('-', '−')
-
-
 def scene_ball_vs_box_projection():
-    sc = Scene(bi('Global ball vs coordinate box clipping',
-                  '全局球投影与逐坐标方盒投影对比'), h=328)
+    sc = Scene(bi('Shrinking into a circle vs a square box',
+                  '整体缩进圆内与逐项截进方盒的区别'), h=328)
 
-    # Legend at top: TEAL = global (ball), PURPLE = value / separate (box) (revealed per step)
-    sc.rect('leg-g', 20, 20, 10, 10, fill=TEAL, rx=2, o=0)
-    sc.text('leg-gt', 34, 29, bi('global (ball)', '全局裁剪（球）'), size=13, color=TEAL, weight=700, anchor='start', o=0)
-    sc.rect('leg-v', 180, 20, 10, 10, fill=PURPLE, rx=2, o=0)
-    sc.text('leg-vt', 194, 29, bi('value / sep (box)', '逐坐标/分组（盒）'), size=13, color=PURPLE, weight=700, anchor='start', o=0)
+    # Legend at top
+    sc.rect('leg-g', 18, 20, 10, 10, fill=TEAL, rx=2, o=0)
+    sc.text('leg-gt', 32, 29, bi('whole vector (circle)', '整体裁剪（圆）'), size=13, color=TEAL, weight=700, anchor='start', o=0)
+    sc.rect('leg-v', 202, 20, 10, 10, fill=PURPLE, rx=2, o=0)
+    sc.text('leg-vt', 216, 29, bi('per entry (box)', '逐项/分组（盒）'), size=13, color=PURPLE, weight=700, anchor='start', o=0)
 
-    # Equal x and y scales because caption claims Euclidean ball/box geometry and direction
-    ax = Axes(sc, 'ax', x=48, y=54, w=136, h=136,
+    ax = Axes(sc, 'ax', x=48, y=54, w=134, h=134,
               xlim=(-0.3, 4.4), ylim=(-0.3, 4.4),
               xticks=[0, 2, 4], yticks=[0, 2, 4],
-              xlabel='g₁', ylabel='g₂', equal=True, shown=False)
+              xlabel=bi('entry 1', '分量 1'), ylabel=bi('entry 2', '分量 2'), equal=True, shown=False)
 
     # Quarter circle radius 2 (ball)
     angs = [math.pi * 0.5 * k / 40.0 for k in range(41)]
@@ -65,23 +60,23 @@ def scene_ball_vs_box_projection():
     sc.circle('p-val', ax.X(g_val[0]), ax.Y(g_val[1]), 4.5, fill=PURPLE, stroke=WHITE, sw=1.0, o=0)
 
     # Right summary card
-    sc.rect('card', 214, 48, 178, 162, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 303, 66, bi('g=(3,4), ‖g‖₂=5, τ=2', 'g=(3,4), ‖g‖₂=5, τ=2 '), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 303, 90, bi(f'global: ({g_glob[0]:.1f}, {g_glob[1]:.1f})', f'全局: ({g_glob[0]:.1f}, {g_glob[1]:.1f})'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r2', 303, 114, bi(f'norm {g_glob_norm:.1f}, same dir', f'范数 {g_glob_norm:.1f}，方向不变'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 303, 140, bi(f'value: ({g_val[0]:.1f}, {g_val[1]:.1f})', f'逐坐标: ({g_val[0]:.1f}, {g_val[1]:.1f})'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r4', 303, 164, bi(f'norm ≈{g_val_norm:.2f}, dir shifts', f'范数 ≈{g_val_norm:.2f}，方向变'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r5', 303, 188, bi(f'sep [3],[4]→({g_sep[0]:.0f},{g_sep[1]:.0f})', f'分组 [3],[4]→({g_sep[0]:.0f},{g_sep[1]:.0f})'), size=13, color=PURPLE, weight=700, o=0)
+    sc.rect('card', 212, 48, 180, 162, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 302, 66, bi('vector (3, 4), cap 2', '向量 (3, 4)，上限 2'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 302, 90, bi(f'circle: ({g_glob[0]:.1f}, {g_glob[1]:.1f})', f'整体圆：({g_glob[0]:.1f}, {g_glob[1]:.1f})'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r2', 302, 114, bi(f'length {g_glob_norm:.1f}, same aim', f'长度 {g_glob_norm:.1f}，方向不变'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 302, 140, bi(f'box: ({g_val[0]:.1f}, {g_val[1]:.1f})', f'逐项盒：({g_val[0]:.1f}, {g_val[1]:.1f})'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r4', 302, 164, bi(f'length ≈ {g_val_norm:.2f}, turns', f'长度 ≈ {g_val_norm:.2f}，方向偏转'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r5', 302, 188, bi(f'split [3],[4] → ({g_sep[0]:.0f},{g_sep[1]:.0f})', f'分开裁 [3],[4] → ({g_sep[0]:.0f},{g_sep[1]:.0f})'), size=13, color=PURPLE, weight=700, o=0)
 
-    # Bottom takeaway bar (2 lines for clean margin)
+    # Bottom takeaway bar
     sc.rect('bar', 16, 250, 368, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 270,
-            bi('Global norm keeps direction;',
-               '全局范数裁剪保留方向；'),
+            bi('Whole-vector clipping keeps the original direction;',
+               '按整体长度裁剪会保留原来的方向；'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 290,
-            bi('box & separate clip do not keep direction here',
-               '这里逐坐标或分组裁剪会改方向'),
+            bi('per-entry or split clipping changes direction here',
+               '逐项或分开裁剪在这里会改变方向'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Original vector g = (3, 4)
@@ -90,12 +85,12 @@ def scene_ball_vs_box_projection():
         'card': {'o': 1}, 'ch': {'o': 1},
         'v-orig': {'o': 1, 'stroke': YELLOW}, 'p-orig': {'o': 1, 'fill': YELLOW}, 'l-orig': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'Gradient g = (3, 4) has Euclidean norm {g_norm:.0f}, exceeding threshold τ = 2.',
-                 f'梯度向量 g = (3, 4) 的欧氏范数为 {g_norm:.0f}，超过了阈值 τ = 2。'), s1)
+    sc.change(bi(f'In this example, gradient vector (3, 4) has straight-line length {g_norm:.0f}, which exceeds our cap of 2.',
+                 f'在这个例子里，梯度向量 (3, 4) 的整体长度为 {g_norm:.0f}，超过了设定的上限 2。'), s1)
 
-    # Step 2: Global norm clipping onto radius-2 ball (reveal leg-g here)
-    sc.change(bi(f'Global norm clipping multiplies g by 2/5 to ({g_glob[0]:.1f}, {g_glob[1]:.1f}), projecting onto the radius-2 ball while preserving direction.',
-                 f'全局范数裁剪将 g 乘以 2/5 得 ({g_glob[0]:.1f}, {g_glob[1]:.1f})，投影到半径 2 的球面并保持方向不变。'), {
+    # Step 2: Global norm clipping onto radius-2 ball
+    sc.change(bi(f'Whole-vector clipping scales both entries by two-fifths to ({g_glob[0]:.1f}, {g_glob[1]:.1f}), landing on the radius-2 circle without turning.',
+                 f'按整体长度裁剪把两项同乘五分之二得 ({g_glob[0]:.1f}, {g_glob[1]:.1f})，落到半径为 2 的圆周上且方向不变。'), {
         'v-orig': {'stroke': GREY}, 'p-orig': {'fill': GREY}, 'l-orig': {'fill': GREY},
         'leg-g': {'o': 1}, 'leg-gt': {'o': 1},
         'ball': {'o': 1},
@@ -103,9 +98,9 @@ def scene_ball_vs_box_projection():
         'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Coordinate clipping and separate parameter clipping onto box (reveal leg-v here)
-    sc.change(bi(f'Coordinate clipping (or clipping [3] and [4] separately) lands at box corner ({g_val[0]:.1f}, {g_val[1]:.1f}), shifting direction with norm √8 ≈ {g_val_norm:.2f}.',
-                 f'逐坐标裁剪（或分别裁剪 [3] 与 [4]）落到方盒角点 ({g_val[0]:.1f}, {g_val[1]:.1f})，方向改变且范数为 √8 ≈ {g_val_norm:.2f}。'), {
+    # Step 3: Coordinate clipping and separate parameter clipping onto box
+    sc.change(bi(f'Capping each entry at 2, or each as its own group, lands on the box corner ({g_val[0]:.1f}, {g_val[1]:.1f}), turning the arrow and leaving length {g_val_norm:.2f}.',
+                 f'把每一项分别截到 2（或分成两组单独裁）会落到方盒角点 ({g_val[0]:.1f}, {g_val[1]:.1f})，方向偏转且长度约 {g_val_norm:.2f}。'), {
         'v-glob': {'stroke': TEAL}, 'p-glob': {'fill': TEAL},
         'r1': {'fill': TEAL}, 'r2': {'fill': TEAL},
         'leg-v': {'o': 1}, 'leg-vt': {'o': 1},
@@ -115,8 +110,8 @@ def scene_ball_vs_box_projection():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Global clipping constrains one ball over the concatenated gradient; coordinate or separate-group clipping constrains a box or separate balls.',
-                 '全局裁剪约束整个拼接梯度上的同一个球；逐坐标或分组裁剪约束的是盒子或多个独立球。'), {
+    sc.change(bi('Whole-vector clipping caps one shared circle across all weights; per-entry or per-group clipping caps a box or separate circles.',
+                 '整体长度裁剪在全部拼接参数上约束同一个圆；逐项或分组裁剪约束的则是方盒或多个独立的圆。'), {
         'v-val': {'stroke': PURPLE}, 'p-val': {'fill': PURPLE},
         'r3': {'fill': PURPLE}, 'r4': {'fill': PURPLE}, 'r5': {'fill': PURPLE},
         'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1},
@@ -126,26 +121,26 @@ def scene_ball_vs_box_projection():
 
 
 def scene_clipping_and_averaging_order():
-    sc = Scene(bi('Clipping and averaging do not commute',
-                  '裁剪与求平均不能随意交换顺序'), h=318)
+    sc = Scene(bi('Clip before or after averaging?',
+                  '先裁剪再平均，还是先平均再裁剪？'), h=318)
 
-    # Legend at top: TEAL = clip(mean), RED = mean(clip) (revealed per step)
-    sc.rect('leg-cm', 24, 20, 10, 10, fill=TEAL, rx=2, o=0)
-    sc.text('leg-cmt', 38, 29, bi('C₁(E[G]) clip after', '先累积再裁 C₁(E[G])'), size=13, color=TEAL, weight=700, anchor='start', o=0)
-    sc.rect('leg-mc', 206, 20, 10, 10, fill=RED, rx=2, o=0)
-    sc.text('leg-mct', 220, 29, bi('E[C₁(G)] clip before', '先裁再求均 E[C₁(G)]'), size=13, color=RED, weight=700, anchor='start', o=0)
+    # Legend at top
+    sc.rect('leg-cm', 18, 20, 10, 10, fill=TEAL, rx=2, o=0)
+    sc.text('leg-cmt', 32, 29, bi('average, then clip', '先求平均再裁'), size=13, color=TEAL, weight=700, anchor='start', o=0)
+    sc.rect('leg-mc', 202, 20, 10, 10, fill=RED, rx=2, o=0)
+    sc.text('leg-mct', 216, 29, bi('clip each, then mean', '先逐个裁再平均'), size=13, color=RED, weight=700, anchor='start', o=0)
 
-    ax = Axes(sc, 'ax', x=48, y=54, w=168, h=124,
+    ax = Axes(sc, 'ax', x=48, y=54, w=166, h=124,
               xlim=(-0.6, 2.6), ylim=(-0.3, 1.45),
               xticks=[], yticks=[0, 0.5, 1.0],
-              xlabel='', ylabel=bi('value', '数值'), shown=False)
+              xlabel='', ylabel=bi('result', '结果数值'), shown=False)
     y_bot = ax.Y(-0.3)
-    sc.text('xl-t', 132, y_bot + 36, bi('quantity', '量'), size=13, color=GREY, o=0)
+    sc.text('xl-t', 131, y_bot + 36, bi('order of steps', '计算顺序'), size=13, color=GREY, o=0)
 
     cbars = [
-        (0, 'E[G]', mean_g, f'{mean_g:.0f}', GREY),
-        (1, 'C(E)', clip_of_mean, f'{clip_of_mean:.0f}', TEAL),
-        (2, 'E[C]', mean_of_clip, f'{mean_of_clip:.0f}', RED),
+        (0, bi('mean', '原均值'), mean_g, f'{mean_g:.0f}', GREY),
+        (1, bi('clip last', '后裁剪'), clip_of_mean, f'{clip_of_mean:.0f}', TEAL),
+        (2, bi('clip first', '先裁剪'), mean_of_clip, f'{mean_of_clip:.0f}', RED),
     ]
     for i, (xp, lbl, val, txt, col) in enumerate(cbars):
         cx = ax.X(xp)
@@ -161,25 +156,25 @@ def scene_clipping_and_averaging_order():
         sc.text(f'l-{i}', cx, yv - 8, txt, size=13, color=col, weight=700, o=0)
 
     # Right summary card
-    sc.rect('card', 224, 48, 168, 142, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 308, 66, bi('G ∈ {−1, 3} (p=1/2)', 'G ∈ {−1, 3}（等概率）'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 308, 92, f'E[G] = (−1+3)/2 = {mean_g:.0f}', size=13, color=GREY, weight=700, o=0)
-    sc.text('r2', 308, 118, f'C₁(E[G]) = C₁(1) = {clip_of_mean:.0f}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 308, 144, 'C₁(−1)=−1, C₁(3)=1', size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 308, 170, f'E[C₁(G)] = {mean_of_clip:.0f} ≠ 1', size=13, color=RED, weight=700, o=0)
+    sc.rect('card', 222, 48, 170, 142, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 307, 66, bi('Draws: −1 or 3 (50–50)', '等概率取 −1 或 3'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 307, 92, bi(f'true mean: {mean_g:.0f}', f'真实均值：{mean_g:.0f}'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r2', 307, 118, bi(f'mean, then cap: {clip_of_mean:.0f}', f'先平均再裁到 1：{clip_of_mean:.0f}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 307, 144, bi('cap each: −1 and 1', '逐个裁到 1：−1 与 1'), size=13, color=RED, weight=700, o=0)
+    sc.text('r4', 307, 170, bi(f'cap, then mean: {mean_of_clip:.0f} ≠ 1', f'先裁再平均：{mean_of_clip:.0f} ≠ 1'), size=13, color=RED, weight=700, o=0)
 
-    # Bottom takeaway bar (shortened EN for clear margin)
+    # Bottom takeaway bar
     sc.rect('bar', 16, 248, 368, 50, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 267,
-            bi('Clip-then-average generally differs',
-               '先裁每个微批量再累积，'),
+            bi('Clipping each small batch before averaging',
+               '先裁剪每个微批量再求平均，'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 287,
-            bi('from average-then-clip',
-               '与先累积再裁一般不等价'),
+            bi('generally differs from averaging then clipping',
+               '与先累积求平均再裁一次一般不等价'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: Unclipped mean E[G] = 1
+    # Step 1: Unclipped mean = 1
     s1 = ax.show(1)
     s1.update({
         'xl-t': {'o': 1}, 'card': {'o': 1}, 'ch': {'o': 1},
@@ -187,12 +182,12 @@ def scene_clipping_and_averaging_order():
         'b-0': {'o': 1, 'stroke': YELLOW}, 'l-0': {'o': 1, 'fill': YELLOW},
         'r1': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'For a scalar gradient G taking −1 or 3 with probability 1/2 each, the true expectation is E[G] = {mean_g:.0f}.',
-                 f'标量随机梯度 G 以等概率 1/2 取 −1 或 3，其真实期望为 E[G] = {mean_g:.0f}。'), s1)
+    sc.change(bi(f'Made-up example: a random slope is −1 or 3 with equal chance, so its true average is {mean_g:.0f}.',
+                 f'虚构例子：一个随机斜率以相等概率取 −1 或 3，因此它的真实平均值为 {mean_g:.0f}。'), s1)
 
-    # Step 2: Average then clip keeps 1 (reveal leg-cm here)
-    sc.change(bi(f'Accumulating first and clipping once at τ = 1 gives C₁(E[G]) = {clip_of_mean:.0f}.',
-                 f'先求均值再按 τ = 1 裁剪一次，得到 C₁(E[G]) = {clip_of_mean:.0f}。'), {
+    # Step 2: Average then clip keeps 1
+    sc.change(bi(f'Averaging first and then capping the magnitude at 1 keeps the result at {clip_of_mean:.0f}.',
+                 f'如果先求出平均值，再按上限 1 裁剪一次，结果仍保持为 {clip_of_mean:.0f}。'), {
         'b-0': {'stroke': GREY}, 'l-0': {'fill': GREY}, 'r1': {'fill': GREY},
         'leg-cm': {'o': 1}, 'leg-cmt': {'o': 1},
         'xtk-1': {'o': 1}, 'xtl-1': {'o': 1},
@@ -200,9 +195,9 @@ def scene_clipping_and_averaging_order():
         'r2': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Clip each sample then average gives 0 (reveal leg-mc here)
-    sc.change(bi(f'Clipping each sample at τ = 1 first maps −1 → −1 and 3 → 1, so E[C₁(G)] = {mean_of_clip:.0f}, introducing bias.',
-                 f'若先对每个样本按 τ = 1 裁剪，−1 仍为 −1 而 3 被裁成 1，均值变为 E[C₁(G)] = {mean_of_clip:.0f}，引入偏差。'), {
+    # Step 3: Clip each sample then average gives 0
+    sc.change(bi(f'Capping each draw at one first shrinks 3 down to 1 while leaving −1 unchanged, pulling the average down to {mean_of_clip:.0f}.',
+                 f'若先逐个按上限一裁剪，3 被压成 1 而 −1 不变，再求平均就会降成 {mean_of_clip:.0f}，引入偏差。'), {
         'b-1': {'stroke': TEAL}, 'l-1': {'fill': TEAL}, 'r2': {'fill': TEAL},
         'leg-mc': {'o': 1}, 'leg-mct': {'o': 1},
         'xtk-2': {'o': 1}, 'xtl-2': {'o': 1},
@@ -211,8 +206,8 @@ def scene_clipping_and_averaging_order():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Do not silently swap clipping and averaging order; clipping microbatches before averaging can bias the mean.',
-                 '不能随意互换裁剪与求平均的顺序；先裁微批量再平均可能引入偏差。'), {
+    sc.change(bi('Do not quietly swap the order of clipping and averaging: clipping microbatches before combining them can bias the average signal.',
+                 '不能悄悄互换裁剪与求平均的顺序：在合并前先裁每个微批量，可能会给平均方向引入偏差。'), {
         'b-2': {'stroke': RED}, 'l-2': {'fill': RED},
         'r3': {'fill': RED}, 'r4': {'fill': RED},
         'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1},

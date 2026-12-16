@@ -8,13 +8,14 @@ from animkit import *
 ns = article_ns('online-learning')
 hedge = ns['hedge']
 horizon_q = ns['horizon_q']
+ORANGE = '#ffa657'
 
 losses = ((0, 1), (1, 0)) * 6
 r2_two = hedge(losses[:2], 2, 2)
 p1, l1 = r2_two['history'][0]
 p2, l2 = r2_two['history'][1]
 pair_loss = l1 + l2
-lookahead_loss = p2[1]  # applying post-update (2/3, 1/3) to round-1 loss (0, 1) -> 1/3
+lookahead_loss = p2[1]
 
 r2_all = hedge(losses, 2, 2)
 q5 = horizon_q(len(losses))
@@ -26,7 +27,6 @@ bnd2 = math.log(2) / eta2 + eta2 * len(losses) / 8
 eta5 = math.log(q5 / (q5 - 1))
 bnd5 = math.log(2) / eta5 + eta5 * len(losses) / 8
 
-# Cumulative regret traces for t = 0..12
 reg2 = [0.0]
 reg5 = [0.0]
 for t in range(1, len(losses) + 1):
@@ -38,19 +38,19 @@ dims = {}
 
 
 def scene_pre_update_weights_and_timing():
-    sc = Scene(bi('Hedge pre-update timing on (0,1), (1,0)',
-                  'Hedge 在 (0,1)、(1,0) 上的更新前时序'), h=318)
+    sc = Scene(bi('Predict first, score, and only then update',
+                  '在线学习时序：先给预测，揭示后再更新'), h=318)
 
     ax = Axes(sc, 'ax', x=44, y=54, w=186, h=124,
               xlim=(-0.55, 2.55), ylim=(0.0, 0.9),
               xticks=[], yticks=[0, 0.4, 0.8],
               xlabel='', ylabel=bi('round loss', '单轮损失'), shown=False)
-    sc.text('xl-t', 137, ax.Y(0) + 46, bi('round / audit', '轮次 / 核查'), size=13, color=GREY, o=0)
+    sc.text('xl-t', 137, ax.Y(0) + 46, bi('round / timing check', '轮次 / 时序核查'), size=13, color=GREY, o=0)
 
     bars = [
-        (0, bi('R1 valid', '第1轮'), float(l1), f'{l1}', BLUE, 16),
-        (1, bi('R2 valid', '第2轮'), float(l2), f'{l2}', TEAL, 16),
-        (2, bi('lookahead', '偷看未来'), float(lookahead_loss), f'{lookahead_loss}', RED, 28),
+        (0, bi('R1', '第 1 轮'), float(l1), f'{l1}', BLUE, 16),
+        (1, bi('R2', '第 2 轮'), float(l2), f'{l2}', TEAL, 16),
+        (2, bi('peek', '违规偷看'), float(lookahead_loss), f'{lookahead_loss}', ORANGE, 28),
     ]
     for i, lbl, val, txt, col, yoff in bars:
         cx = ax.X(i)
@@ -63,21 +63,21 @@ def scene_pre_update_weights_and_timing():
 
     # Right summary card
     sc.rect('card', 238, 48, 154, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 315, 68, bi('q = 2 exact replay', 'q = 2 精确回放'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 315, 94, bi(f'R1 p=({p1[0]},{p1[1]})', f'R1 分布({p1[0]},{p1[1]})'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 315, 118, bi(f'R2 p=({p2[0]},{p2[1]})', f'R2 分布({p2[0]},{p2[1]})'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 315, 142, bi(f'2-rd sum = {pair_loss}', f'两轮合计 = {pair_loss}'), size=13, color=WHITE, weight=700, o=0)
-    sc.text('r4', 315, 166, bi(f'Leak: p=({p2[0]},{p2[1]})', f'违规: ({p2[0]},{p2[1]})'), size=13, color=RED, weight=700, o=0)
-    sc.text('r5', 315, 188, bi(f'Fake loss = {lookahead_loss}', f'虚报损失 = {lookahead_loss}'), size=13, color=RED, weight=700, o=0)
+    sc.text('ch', 315, 68, bi('Step rate q = 2', '更新步率 q = 2'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 315, 94, bi(f'R1 split ({p1[0]}, {p1[1]})', f'首轮权重 ({p1[0]}, {p1[1]})'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 315, 118, bi(f'R2 split ({p2[0]}, {p2[1]})', f'次轮权重 ({p2[0]}, {p2[1]})'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 315, 142, bi(f'2-round sum = {pair_loss}', f'两轮总损 = {pair_loss}'), size=13, color=WHITE, weight=700, o=0)
+    sc.text('r4', 315, 166, bi('If updated early:', '若先更新再记分：'), size=13, color=ORANGE, weight=700, o=0)
+    sc.text('r5', 315, 188, bi(f'fake loss = {lookahead_loss}', f'虚报损失 = {lookahead_loss}'), size=13, color=ORANGE, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 256, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 256 + 19 + 5,
-            bi('Predict first, reveal feedback, then update',
+            bi('Forecast first, reveal answer, then update',
                '先记录预测，再揭示反馈，最后更新权重'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: Round 1 predicts (1/2, 1/2), pays 1/2 (reveal R2 and lookahead ticks with their bars)
+    # Step 1: Round 1 predicts (1/2, 1/2), pays 1/2
     s1 = ax.show(1)
     s1.update({
         'xl-t': {'o': 1}, 'card': {'o': 1}, 'ch': {'o': 1},
@@ -85,31 +85,31 @@ def scene_pre_update_weights_and_timing():
         'b-0': {'o': 1, 'stroke': YELLOW}, 'l-0': {'o': 1, 'fill': YELLOW},
         'r1': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'Round 1 predicts ({p1[0]}, {p1[1]}) before seeing (0, 1), paying mixture loss {l1}; only afterward do weights update to ({p2[0]}, {p2[1]}).',
-                 f'第 1 轮在见到 (0, 1) 前预测 ({p1[0]}, {p1[1]})，付出混合损失 {l1}；收到反馈后权重才更新为 ({p2[0]}, {p2[1]})。'), s1)
+    sc.change(bi(f'In this made-up two-expert replay, round one forecasts an equal {p1[0]} split before feedback, paying {l1} before weights shift to ({p2[0]}, {p2[1]}).',
+                 f'在这个双专家虚构回放里，首轮在见结果前给出对半权重 {p1[0]}，先承担损失 {l1}，随后权重才调为 ({p2[0]}, {p2[1]})。'), s1)
 
     # Step 2: Round 2 predicts (2/3, 1/3), pays 2/3, pair sum 7/6
-    sc.change(bi(f'Round 2 uses ({p2[0]}, {p2[1]}) before seeing (1, 0), paying {l2}; each pair costs {pair_loss} while either fixed expert costs 1.',
-                 f'第 2 轮在见到 (1, 0) 前用 ({p2[0]}, {p2[1]}) 预测，付出 {l2}；每两轮合计 {pair_loss}，而任一固定专家只损 1。'), {
+    sc.change(bi(f'Round two forecasts with that updated split before feedback flips, paying {l2}; the two-round total is {pair_loss} versus 1 for either fixed expert.',
+                 f'次轮用更新后的权重做预测，恰遇损失反转而付出 {l2}；两轮合计 {pair_loss}，而始终押任一专家只损 1。'), {
         'b-0': {'stroke': BLUE}, 'l-0': {'fill': BLUE}, 'r1': {'fill': BLUE},
         'xtk-1': {'o': 1}, 'xtl-1': {'o': 1},
         'b-1': {'o': 1, 'stroke': YELLOW}, 'l-1': {'o': 1, 'fill': YELLOW},
         'r2': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Look-ahead error (show lookahead tick and bar now)
-    sc.change(bi(f'Updating before scoring round 1 would record ({p2[0]}, {p2[1]}) and loss {lookahead_loss} using hidden feedback—look-ahead leakage, not online learning.',
-                 f'若先更新再评价第 1 轮，就会用未揭示的信息记下 ({p2[0]}, {p2[1]}) 与损失 {lookahead_loss}——这是偷看未来，不是在线决策。'), {
+    # Step 3: Look-ahead error
+    sc.change(bi(f'Updating round one before scoring it would apply ({p2[0]}, {p2[1]}) to today’s answer and report fake loss {lookahead_loss}—peeking at hidden feedback.',
+                 f'若先用当天答案更新权重再给当天算分，就会拿 ({p2[0]}, {p2[1]}) 虚报出 {lookahead_loss} 的低损失——这是偷看未来。'), {
         'b-1': {'stroke': TEAL}, 'l-1': {'fill': TEAL}, 'r2': {'fill': TEAL}, 'r3': {'fill': WHITE},
         'xtk-2': {'o': 1}, 'xtl-2': {'o': 1},
         'b-2': {'o': 1, 'stroke': YELLOW}, 'l-2': {'o': 1, 'fill': YELLOW},
         'r4': {'o': 1, 'fill': YELLOW}, 'r5': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 4: Takeaway
-    sc.change(bi('Keep prediction time, feedback arrival, and update separate; online evaluation only counts losses recorded before feedback arrives.',
-                 '务必把预测时刻、反馈到达与权重更新分开；在线评测只统计反馈到达之前记录下的损失。'), {
-        'b-2': {'stroke': RED}, 'l-2': {'fill': RED}, 'r4': {'fill': RED}, 'r5': {'fill': RED},
+    # Step 4: Takeaway & scope
+    sc.change(bi('In any online evaluation, keep forecast time, answer arrival, and weight update strictly ordered—only pre-feedback losses count.',
+                 '在任何在线评测中，都必须严格区分预测时刻、反馈到达与权重更新，只统计反馈揭示前记录的损失。'), {
+        'b-2': {'stroke': ORANGE}, 'l-2': {'fill': ORANGE}, 'r4': {'fill': ORANGE}, 'r5': {'fill': ORANGE},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
 
@@ -117,66 +117,66 @@ def scene_pre_update_weights_and_timing():
 
 
 def scene_fixed_rate_vs_horizon_tuned_regret():
-    sc = Scene(bi('Static regret: fixed q = 2 vs tuned q = 5',
-                  '静态遗憾：固定 q = 2 vs 预告调参 q = 5'), h=308)
+    sc = Scene(bi('Extra loss vs best expert: fixed vs tuned',
+                  '相对最佳固定专家的额外损失：定步与调参'), h=308)
 
     ax = Axes(sc, 'ax', x=46, y=54, w=182, h=126,
               xlim=(0, 12.6), ylim=(0.0, 1.52),
               xticks=[0, 4, 8, 12], yticks=[0, 0.5, 1, 1.5],
-              xlabel=bi('round t', '轮次 t'), ylabel=bi('regret Rₜ', '静态遗憾 Rₜ'), shown=False)
+              xlabel=bi('round t', '轮次 t'), ylabel=bi('extra loss (regret)', '额外损失（遗憾）'), shown=False)
 
     ts = list(range(len(losses) + 1))
-    sc.polyline('c2', ax.pts(ts, reg2), color=RED, sw=2.3, o=0)
+    sc.polyline('c2', ax.pts(ts, reg2), color=ORANGE, sw=2.3, dash='5 3', o=0)
     sc.polyline('c5', ax.pts(ts, reg5), color=TEAL, sw=2.3, o=0)
-    sc.circle('p2', ax.X(12), ax.Y(reg2[-1]), 4.5, fill=RED, stroke=WHITE, sw=1.0, o=0)
+    sc.circle('p2', ax.X(12), ax.Y(reg2[-1]), 4.5, fill=ORANGE, stroke=WHITE, sw=1.0, o=0)
     sc.circle('p5', ax.X(12), ax.Y(reg5[-1]), 4.5, fill=TEAL, stroke=WHITE, sw=1.0, o=0)
-    sc.text('l2', ax.X(4.2), ax.Y(1.36), f'q=2: {r2_all["regret"]}', size=13, color=RED, weight=700, anchor='middle', o=0)
-    sc.text('l5', ax.X(9.0), ax.Y(0.08), f'q={q5}: {r5_all["regret"]}', size=13, color=TEAL, weight=700, anchor='middle', o=0)
+    sc.text('l2', ax.X(4.2), ax.Y(1.36), f'q = 2: {r2_all["regret"]}', size=13, color=ORANGE, weight=700, anchor='middle', o=0)
+    sc.text('l5', ax.X(9.0), ax.Y(0.08), f'q = {q5}: {r5_all["regret"]}', size=13, color=TEAL, weight=700, anchor='middle', o=0)
 
     # Right summary card
     sc.rect('card', 236, 48, 156, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 314, 68, bi('T = 12 alternating', 'T = 12 轮交替序列'), size=13, color=GREY, weight=700, o=0)
+    sc.text('ch', 314, 68, bi('12 alternating rounds', '12 轮交替损失'), size=13, color=GREY, weight=700, o=0)
     sc.text('r1', 314, 94, bi(f'Best fixed = {best_fixed}', f'最佳固定专家 = {best_fixed}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 314, 118, f'q=2: {r2_all["loss"]}−{best_fixed} = {r2_all["regret"]}', size=13, color=RED, weight=700, o=0)
-    sc.text('r3', 314, 142, f'q={q5}: {r5_all["loss"]}−{best_fixed} = {r5_all["regret"]}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 314, 166, bi(f'Bounds {bnd2:.2f}, {bnd5:.2f}', f'上界 {bnd2:.2f}, {bnd5:.2f}'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r5', 314, 188, bi('Switching = 0 (≠)', '自由切换 = 0 (≠)'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r2', 314, 118, f'q = 2: {r2_all["loss"]} − {best_fixed} = {r2_all["regret"]}', size=13, color=ORANGE, weight=700, o=0)
+    sc.text('r3', 314, 142, f'q = {q5}: {r5_all["loss"]} − {best_fixed} = {r5_all["regret"]}', size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 314, 166, bi(f'Caps: {bnd2:.2f}, {bnd5:.2f}', f'上界: {bnd2:.2f}, {bnd5:.2f}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r5', 314, 188, bi('Free switch = 0 (≠)', '自由切换 = 0 (≠)'), size=13, color=GREY, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('Fixed q = 2 gives linear T/12; O(√T) bound (fixed K)',
-               '固定 q = 2 遗憾线性 T/12；O(√T) 上界（K 固定）'),
+            bi('Fixed rate grows linearly; gentle rate uses T',
+               '固定步率遗憾随 T 线性涨；柔和调参需预知总轮数'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: Fixed q = 2 grows linearly (regret = 7 - 6 = 1 = T/12)
+    # Step 1: Fixed q = 2 grows linearly
     s1 = ax.show(1)
     s1.update({
         'card': {'o': 1}, 'ch': {'o': 1},
         'c2': {'o': 1, 'stroke': YELLOW}, 'p2': {'o': 1, 'fill': YELLOW}, 'l2': {'o': 1, 'fill': YELLOW},
         'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'Over 12 alternating rounds, both fixed experts lose {best_fixed}; fixed q = 2 loses {r2_all["loss"]}, giving static regret {r2_all["regret"]} (= T/12, linear in T).',
-                 f'12 轮交替序列中两位固定专家均损 {best_fixed}；固定 q = 2 损失 {r2_all["loss"]}，静态遗憾为 {r2_all["regret"]}（即 T/12，随 T 线性增长）。'), s1)
+    sc.change(bi(f'Over 12 alternating rounds, either fixed expert loses {best_fixed}. Step rate q = 2 adds {r2_all["regret"]} extra loss (regret), growing with the rounds.',
+                 f'在 12 轮交替序列上，始终跟随任一固定专家共损 {best_fixed}；激进步率 q = 2 会多付出 {r2_all["regret"]} 的额外损失（遗憾），随轮数线性增长。'), s1)
 
     # Step 2: Horizon-tuned q = 5 cuts regret to 1/3
-    sc.change(bi(f'Choosing q = ceil(√12) + 1 = {q5} before feedback lowers loss to {r5_all["loss"]} and static regret to {r5_all["regret"]} (O(√T) for fixed K).',
-                 f'在见反馈前选定 q = ceil(√12) + 1 = {q5}，学习器损失降至 {r5_all["loss"]}，静态遗憾降为 {r5_all["regret"]}（固定 K 下为 O(√T)）。'), {
-        'c2': {'stroke': RED}, 'p2': {'fill': RED}, 'l2': {'fill': RED}, 'r1': {'fill': BLUE}, 'r2': {'fill': RED},
+    sc.change(bi(f'With the 12-round length known upfront, a gentler q = {q5} trims total loss to {r5_all["loss"]} and extra loss to {r5_all["regret"]}.',
+                 f'若事先知道要跑 12 轮，在开局前选更柔和的 q = {q5}，总损失可降到 {r5_all["loss"]}，额外损失缩至 {r5_all["regret"]}。'), {
+        'c2': {'stroke': ORANGE}, 'p2': {'fill': ORANGE}, 'l2': {'fill': ORANGE}, 'r1': {'fill': BLUE}, 'r2': {'fill': ORANGE},
         'c5': {'o': 1, 'stroke': YELLOW}, 'p5': {'o': 1, 'fill': YELLOW}, 'l5': {'o': 1, 'fill': YELLOW},
         'r3': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Upper bounds can be loose, and switching oracle (0) is a different comparator
-    sc.change(bi(f'On this short sequence q = {q5} has a looser upper bound ({bnd5:.2f} vs {bnd2:.2f}); a switching oracle loses 0, which is not the static benchmark.',
-                 f'这条短序列上 q = {q5} 的理论界反而更松（{bnd5:.2f} 对 {bnd2:.2f}）；自由切换比较器损失 0，但不属于静态遗憾基准。'), {
+    # Step 3: Upper bounds can be loose, switching oracle is different
+    sc.change(bi(f'Here the tuned rate’s worst-case cap ({bnd5:.2f}) is looser than the fixed one’s ({bnd2:.2f}). Switching every round (loss 0) is another benchmark.',
+                 f'在这段短序列上，调参后步率的理论最坏上界（{bnd5:.2f}）比固定步率的（{bnd2:.2f}）更松。每轮自由切换、损失为 0，则是另一种比较基准。'), {
         'c5': {'stroke': TEAL}, 'p5': {'fill': TEAL}, 'l5': {'fill': TEAL}, 'r3': {'fill': TEAL},
         'r4': {'o': 1, 'fill': YELLOW}, 'r5': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 4: Takeaway
-    sc.change(bi('Static regret compares against one fixed expert retrospectively; fixed learning rates do not give an indefinite sublinear-regret guarantee.',
-                 '静态遗憾只与整段序列中最佳单一固定专家比较；固定学习率不能提供无限期的次线性遗憾保证。'), {
+    # Step 4: Takeaway & scope
+    sc.change(bi('In this constructed sequence, low regret only matches the best fixed expert—not low absolute error if every expert performs poorly.',
+                 '在这条构造序列里，低遗憾只代表追上最佳单一固定专家；若所有专家都很差，总体误差依然不会低。'), {
         'r4': {'fill': PURPLE}, 'r5': {'fill': GREY},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

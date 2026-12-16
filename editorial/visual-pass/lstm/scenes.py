@@ -27,59 +27,36 @@ ret20 = f_val ** horizon
 f_frac = Fraction(f_val).limit_denominator()
 ret_n_frac = f_frac ** n_steps
 
-SUP = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')
-SUB_D = str.maketrans('0123456789', '₀₁₂₃₄₅⁶⁷⁸⁹'.replace('⁶', '₆').replace('⁷', '₇').replace('⁸', '₈').replace('⁹', '₉'))
-
-
-def sup(k):
-    return str(k).translate(SUP)
-
-
-def sub(k):
-    return str(k).translate(SUB_D)
-
-
-def fmt_bias(b):
-    if b == 0:
-        return '0'
-    n = round(math.exp(b))
-    assert abs(b - math.log(n)) < 1e-12
-    return f'log {n}'
-
-
-bias_str = ', '.join(fmt_bias(b) for b in biases)
-bias_zh_str = ', '.join(fmt_bias(b) for b in biases)
-
 OUT = R / 'public' / 'anim' / 'lstm'
 dims = {}
 
 
 # Shared colour convention across both scenes (one colour per meaning):
-# BLUE = cell state c_t / direct cell sensitivity dc_t/dc_0,
-# TEAL = visible hidden state h_t / hidden sensitivity dh_t/dc_0
+# BLUE = stored memory c / direct memory retention,
+# TEAL = visible output h / effect reaching visible output
 
 
 def scene_cell_vs_hidden_state_growth():
-    sc = Scene(bi('Constant-gate LSTM: cell cₜ vs hidden hₜ',
-                  '恒定门 LSTM：单元状态 cₜ 与隐藏状态 hₜ'), h=322)
+    sc = Scene(bi('Stored memory vs revealed output',
+                  '内部记忆与对外输出的对比'), h=322)
 
     # Legend
     sc.rect('leg-c', 20, 20, 10, 10, fill=BLUE, rx=2, o=0)
-    sc.text('leg-ct', 34, 29, bi('cell state cₜ', '单元状态 cₜ'), size=13, color=BLUE, weight=700, anchor='start', o=0)
-    sc.rect('leg-h', 160, 20, 10, 10, fill=TEAL, rx=2, o=0)
-    sc.text('leg-ht', 174, 29, bi('hidden state hₜ', '隐藏状态 hₜ'), size=13, color=TEAL, weight=700, anchor='start', o=0)
+    sc.text('leg-ct', 34, 29, bi('stored memory c', '内部记忆 c'), size=13, color=BLUE, weight=700, anchor='start', o=0)
+    sc.rect('leg-h', 166, 20, 10, 10, fill=TEAL, rx=2, o=0)
+    sc.text('leg-ht', 180, 29, bi('visible output h', '可见输出 h'), size=13, color=TEAL, weight=700, anchor='start', o=0)
 
     ax = Axes(sc, 'ax', x=48, y=54, w=164, h=124,
               xlim=(0.4, 3.6), ylim=(0.0, 1.05),
               xticks=[], yticks=[0, 0.5, 1],
-              xlabel=bi('time step t', '时间步 t'), ylabel=bi('state value', '状态值'), shown=False)
+              xlabel=bi('time step', '时间步'), ylabel=bi('value', '数值'), shown=False)
 
     y0 = ax.Y(0.0)
     bw = 16
     for idx in range(n_steps):
         cx = ax.X(idx + 1)
         sc.line(f'xtk-{idx}', cx, y0, cx, y0 + 4, color=GREY, sw=1.1, o=0)
-        sc.text(f'xtl-{idx}', cx, y0 + 16, f't={idx + 1}', size=13, color=GREY, weight=700, o=0)
+        sc.text(f'xtl-{idx}', cx, y0 + 16, f'{idx + 1}', size=13, color=GREY, weight=700, o=0)
         yc = ax.Y(cs[idx])
         yh = ax.Y(hs[idx])
         sc.rect(f'bc-{idx}', cx - bw - 1, yc, bw, y0 - yc, fill=BLUE, fill_opacity=0.86, stroke=BLUE, sw=1.2, rx=2, o=0)
@@ -87,25 +64,26 @@ def scene_cell_vs_hidden_state_growth():
 
     # Right summary card
     sc.rect('card', 222, 48, 170, 162, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 307, 66, f'i=o={i_val:g}, f={f_val:g}, g={g_val:g}', size=13, color=GREY, weight=700, o=0)
+    sc.text('ch', 307, 66, bi(f'keep {f_frac}, add +{i_val * g_val:g}', f'保留 {f_frac}，每步 +{i_val * g_val:g}'),
+            size=13, color=GREY, weight=700, o=0)
     for idx in range(n_steps):
         ry = 94 + idx * 26
-        sc.text(f'r{idx + 1}c', 231, ry, f't{idx + 1}: c={cs[idx]:.3g}', size=13, color=WHITE, weight=700, anchor='start', o=0)
-        sc.text(f'r{idx + 1}h', 322, ry, f'h≈{hs[idx]:.3f}', size=13, color=WHITE, weight=700, anchor='start', o=0)
-    sc.text('r4', 307, 178, bi('hₜ = oₜ · tanh(cₜ)', 'hₜ = oₜ · tanh(cₜ)'), size=13, color=TEAL, weight=700, o=0)
+        sc.text(f'r{idx + 1}c', 230, ry, f'{idx + 1}: c = {cs[idx]:.3g}', size=13, color=WHITE, weight=700, anchor='start', o=0)
+        sc.text(f'r{idx + 1}h', 316, ry, f'h ≈ {hs[idx]:.3f}', size=13, color=WHITE, weight=700, anchor='start', o=0)
+    sc.text('r4', 307, 178, bi('half of squashed c', '压缩 c 后再取一半'), size=13, color=TEAL, weight=700, o=0)
 
-    # Bottom takeaway bar (matches step 4 caption)
+    # Bottom takeaway bar
     sc.rect('bar', 12, 250, 376, 46, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 269,
-            bi('Cell state c accumulates additively,',
-               '单元状态 c 按加法累积，而可见隐藏状态 h'),
+            bi('Memory c adds up step by step,',
+               '内部记忆 c 按步累加，而对外输出 h'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 287,
-            bi('while tanh and output gate o keep h smaller',
-               '经 tanh 压缩与输出门 o 门控而保持较小'),
+            bi('while squashing and gating keep h smaller',
+               '先压缩再过门控，始终更小'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: Step 1 with constant gates
+    # Step 1: Step 1 with fixed gates
     s1 = ax.show(1)
     s1.update({
         'leg-c': {'o': 1}, 'leg-ct': {'o': 1}, 'leg-h': {'o': 1}, 'leg-ht': {'o': 1},
@@ -114,12 +92,12 @@ def scene_cell_vs_hidden_state_growth():
         'bc-0': {'o': 1, 'stroke': YELLOW}, 'bh-0': {'o': 1, 'stroke': YELLOW},
         'r1c': {'o': 1, 'fill': YELLOW}, 'r1h': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'With constant gates i = o = {i_val:g}, f = {f_val:g}, g = {g_val:g} from biases ({bias_str}), step 1 writes c₁ = {cs[0]:.3g} and h₁ ≈ {hs[0]:.3f}.',
-                 f'偏置 ({bias_zh_str}) 给出恒定门 i=o={i_val:g}、f={f_val:g}、g={g_val:g}；第 1 步写入 c₁={cs[0]:.3g}、h₁≈ {hs[0]:.3f}。'), s1)
+    sc.change(bi(f'In this made-up run with fixed dials, step 1 stores memory c = {cs[0]:.3g} and reveals a smaller output h ≈ {hs[0]:.3f}.',
+                 f'在这个固定门控的虚构例子里，第 1 步存入内部记忆 c = {cs[0]:.3g}，对外露出较小的输出 h ≈ {hs[0]:.3f}。'), s1)
 
-    # Step 2: Cell state accumulates across steps 2 and 3
-    sc.change(bi(f'Each step retains {f_frac} of c and adds i·g = {i_val * g_val:.3g}, raising cell state c to {cs[1]:.3g} at t = 2 and {cs[2]:.3g} at t = {n_steps}.',
-                 f'每步保留 c 的 {f_frac} 再加 i·g = {i_val * g_val:.3g}，单元状态 c 在第 2、{n_steps} 步依次升至 {cs[1]:.3g} 与 {cs[2]:.3g}。'), {
+    # Step 2: Stored memory c builds up across steps 2 and 3
+    sc.change(bi(f'Each step keeps {f_frac} of memory c and adds {i_val * g_val:.3g} new content, raising c to {cs[1]:.3g} then {cs[2]:.3g}.',
+                 f'每步保留记忆 c 的 {f_frac} 再加 {i_val * g_val:.3g} 新内容，使 c 依次升到 {cs[1]:.3g} 和 {cs[2]:.3g}。'), {
         'bc-0': {'stroke': BLUE}, 'bh-0': {'stroke': TEAL},
         'r1c': {'fill': WHITE}, 'r1h': {'fill': WHITE},
         'xtk-1': {'o': 1}, 'xtl-1': {'o': 1}, 'xtk-2': {'o': 1}, 'xtl-2': {'o': 1},
@@ -127,9 +105,9 @@ def scene_cell_vs_hidden_state_growth():
         'r2c': {'o': 1, 'fill': YELLOW}, 'r3c': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Visible hidden state h stays smaller via o * tanh(c)
-    sc.change(bi(f'Visible hidden state h = o·tanh(c) is squashed and gated, reaching ≈ {hs[1]:.3f} at t = 2 and ≈ {hs[2]:.3f} at t = {n_steps}.',
-                 f'可见隐藏状态 h = o·tanh(c) 经过压缩与门控，第 2、{n_steps} 步分别约为 {hs[1]:.3f} 与 {hs[2]:.3f}。'), {
+    # Step 3: Visible output h stays smaller
+    sc.change(bi(f'To form output h, c is squashed below 1 and an output gate reveals half, giving ≈ {hs[1]:.3f} then ≈ {hs[2]:.3f}.',
+                 f'生成输出 h 时，先把 c 压到 1 以内再由输出门只放出一半，因此仅约 {hs[1]:.3f} 和 {hs[2]:.3f}。'), {
         'bc-1': {'stroke': BLUE}, 'bc-2': {'stroke': BLUE},
         'r2c': {'fill': WHITE}, 'r3c': {'fill': WHITE},
         'bh-1': {'o': 1, 'stroke': YELLOW}, 'bh-2': {'o': 1, 'stroke': YELLOW},
@@ -137,33 +115,33 @@ def scene_cell_vs_hidden_state_growth():
         'r4': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 4: Takeaway (matches bar)
-    sc.change(bi('Cell state c accumulates additively, while tanh and output gate o keep the visible hidden state h smaller.',
-                 '单元状态 c 按加法累积，而 tanh 压缩与输出门 o 让可见隐藏状态 h 保持较小。'), {
+    # Step 4: Takeaway
+    sc.change(bi('In this small example, internal memory c adds up directly while squashing and output gating keep visible output h smaller.',
+                 '在这个小例子里，内部记忆 c 按加法累积，而压缩与输出门控让可见输出 h 始终更小。'), {
         'bh-1': {'stroke': TEAL}, 'bh-2': {'stroke': TEAL},
         'r2h': {'fill': WHITE}, 'r3h': {'fill': WHITE}, 'r4': {'fill': TEAL},
-        'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1},
+        'bar': {'o': 1, 'stroke': YELLOW}, 'bt1': {'o': 1, 'fill': YELLOW}, 'bt2': {'o': 1, 'fill': YELLOW},
     })
 
     return sc
 
 
 def scene_forget_gate_retention_decay():
-    sc = Scene(bi(f'Direct retention ({f_frac})ᵗ over {horizon} steps',
-                  f'直接保留量 ({f_frac})ᵗ 在 {horizon} 步内的衰减'), h=322)
+    sc = Scene(bi(f'Keeping {f_frac} each step still fades',
+                  f'每步保留 {f_frac} 仍会逐渐衰减'), h=322)
 
     # Legend
     sc.line('leg-c', 16, 25, 34, 25, color=BLUE, sw=2.4, o=0)
-    sc.text('leg-ct', 40, 29, bi(f'direct dcₜ/dc₀ = ({f_frac})ᵗ', f'直接导数 dcₜ/dc₀ = ({f_frac})ᵗ'),
+    sc.text('leg-ct', 40, 29, bi(f'memory left ({f_frac})ᵗ', f'记忆保留率 ({f_frac})ᵗ'),
             size=13, color=BLUE, weight=700, anchor='start', o=0)
-    sc.circle('leg-h', 240, 25, 4.2, fill=TEAL, stroke=WHITE, sw=0.8, o=0)
-    sc.text('leg-ht', 250, 29, bi(f'dh{sub(n_steps)}/dc₀', f'隐藏导数 dh{sub(n_steps)}/dc₀'),
+    sc.circle('leg-h', 216, 25, 4.2, fill=TEAL, stroke=WHITE, sw=0.8, o=0)
+    sc.text('leg-ht', 226, 29, bi(f'effect on step {n_steps} output', f'对第 {n_steps} 步输出的影响'),
             size=13, color=TEAL, weight=700, anchor='start', o=0)
 
     ax = Axes(sc, 'ax', x=46, y=54, w=150, h=124,
               xlim=(0.0, float(horizon)), ylim=(0.0, 1.08),
               xticks=list(range(0, horizon + 1, 5)), yticks=[0, 0.5, 1],
-              xlabel=bi('steps t', '步数 t'), ylabel=bi('sensitivity', '敏感度'), shown=False)
+              xlabel=bi('steps', '步数'), ylabel=bi('fraction left', '剩余比例'), shown=False)
 
     ts = list(range(horizon + 1))
     ys = [f_val ** t for t in ts]
@@ -175,56 +153,56 @@ def scene_forget_gate_retention_decay():
 
     # Right summary card
     sc.rect('card', 224, 48, 168, 162, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 308, 66, bi(f'f = {f_frac} constant', f'恒定遗忘门 f = {f_frac}'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 308, 96, f'dc{sub(n_steps)}/dc₀ = {dc3_dc0:.6f}', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 308, 124, f'dh{sub(n_steps)}/dc₀ ≈ {dh3_dc0:.3f}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 308, 156, bi(f'{horizon} steps: ({f_frac}){sup(horizon)}', f'{horizon} 步: ({f_frac}){sup(horizon)}'),
+    sc.text('ch', 308, 66, bi(f'keep {f_frac} per step', f'每步固定保留 {f_frac}'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 308, 96, bi(f'step {n_steps} c: {dc3_dc0:.6f}', f'第 {n_steps} 步记忆: {dc3_dc0:.6f}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 308, 124, bi(f'step {n_steps} h: ≈ {dh3_dc0:.3f}', f'第 {n_steps} 步输出: ≈ {dh3_dc0:.3f}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 308, 156, bi(f'after {horizon} steps:', f'{horizon} 步后记忆保留:'),
             size=13, color=BLUE, weight=700, o=0)
     sc.text('r4', 308, 178, f'≈ {ret20:.9f}', size=13, color=BLUE, weight=700, o=0)
 
-    # Bottom takeaway bar (matches step 4 caption)
+    # Bottom takeaway bar
     sc.rect('bar', 12, 250, 376, 46, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 269,
-            bi('An additive cell state does not remove',
-               '加法单元状态并不会消除'),
+            bi('An additive memory lane still fades away',
+               '即使有加法记忆通道，只要每步保留量'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 287,
-            bi('the decay from repeated forgetting below 1',
-               '小于 1 的遗忘门反复相乘带来的衰减'),
+            bi('when each step keeps less than 1',
+               '小于 1，反复相乘后仍会衰减'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: 3-step direct cell derivative dc3/dc0 = 27/64 = 0.421875
+    # Step 1: 3-step direct memory retention = 0.421875
     s1 = ax.show(1)
     s1.update({
         'leg-c': {'o': 1}, 'leg-ct': {'o': 1},
-        'curve-early': {'o': 1, 'stroke': YELLOW}, 'pt-c3': {'o': 1},
+        'curve-early': {'o': 1, 'stroke': YELLOW}, 'pt-c3': {'o': 1, 'fill': YELLOW},
         'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'Because the gates do not depend on the previous state here, dc{sub(n_steps)}/dc₀ equals ({f_frac}){sup(n_steps)} = {ret_n_frac} = {dc3_dc0:.6f}.',
-                 f'本例门控不依赖前态，因此第 {n_steps} 步直接单元导数 dc{sub(n_steps)}/dc₀ = ({f_frac}){sup(n_steps)} = {ret_n_frac} = {dc3_dc0:.6f}。'), s1)
+    sc.change(bi(f'In this made-up fixed-gate run, gates ignore prior state, so keeping {f_frac} per step leaves {dc3_dc0:.6f} of memory at step {n_steps}.',
+                 f'在这个门控不随前态变化的虚构例子里，每步保留 {f_frac}，第 {n_steps} 步初始记忆还剩 {dc3_dc0:.6f}。'), s1)
 
-    # Step 2: Hidden derivative dh3/dc0 is smaller
-    sc.change(bi(f'The derivative reaching visible h{sub(n_steps)} is smaller (dh{sub(n_steps)}/dc₀ ≈ {dh3_dc0:.3f}) because the output gate and tanh slope also multiply it.',
-                 f'到达可见隐藏状态 h{sub(n_steps)} 的导数更小（dh{sub(n_steps)}/dc₀ ≈ {dh3_dc0:.3f}），因为输出门和 tanh 斜率也参与相乘。'), {
+    # Step 2: Effect reaching visible output h at step 3 is smaller
+    sc.change(bi(f'The share of a tiny initial-memory nudge that reaches visible output at step {n_steps} is smaller (≈ {dh3_dc0:.3f}) after squashing and gating.',
+                 f'初始记忆的微小变化传到第 {n_steps} 步可见输出时，因还要经过压缩和输出门控，只剩约 {dh3_dc0:.3f}。'), {
         'curve-early': {'stroke': BLUE}, 'pt-c3': {'fill': BLUE}, 'r1': {'fill': BLUE},
         'leg-h': {'o': 1}, 'leg-ht': {'o': 1},
-        'pt-h3': {'o': 1}, 'r2': {'o': 1, 'fill': YELLOW},
+        'pt-h3': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: 20-step decay (3/4)^20 ≈ 0.003171212
-    sc.change(bi(f'Over {horizon} steps, repeated forgetting shrinks the direct retention ({f_frac}){sup(horizon)} down to ≈ {ret20:.9f}.',
-                 f'延长到 {horizon} 步，反复遗忘使直接保留量 ({f_frac}){sup(horizon)} 降至约 {ret20:.9f}。'), {
+    # Step 3: 20-step decay ≈ 0.003171212
+    sc.change(bi(f'Repeating that {f_frac} keep fraction across {horizon} steps shrinks the directly retained memory to ≈ {ret20:.9f}.',
+                 f'把保留 {f_frac} 连续重复 {horizon} 步后，直接留存下来的初始记忆只剩约 {ret20:.9f}。'), {
         'pt-h3': {'fill': TEAL}, 'r2': {'fill': TEAL},
-        'curve-full': {'o': 1, 'stroke': YELLOW}, 'pt-c20': {'o': 1},
+        'curve-full': {'o': 1, 'stroke': YELLOW}, 'pt-c20': {'o': 1, 'fill': YELLOW},
         'r3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 4: Takeaway (matches bar)
-    sc.change(bi('The presence of an additive cell state does not remove the decay from repeated forgetting below 1.',
-                 '加法单元状态并不会消除小于 1 的遗忘门反复相乘带来的衰减。'), {
+    # Step 4: Takeaway
+    sc.change(bi('Even with an additive memory path, keeping less than 1 at each step still causes steady decay, as in this small example.',
+                 '从这个小例子可见，即使有加法记忆通道，只要每步保留比例小于 1，反复相乘仍会不断衰减。'), {
         'curve-full': {'stroke': BLUE}, 'pt-c20': {'fill': BLUE},
         'r3': {'fill': BLUE}, 'r4': {'fill': BLUE},
-        'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1},
+        'bar': {'o': 1, 'stroke': YELLOW}, 'bt1': {'o': 1, 'fill': YELLOW}, 'bt2': {'o': 1, 'fill': YELLOW},
     })
 
     return sc

@@ -40,19 +40,19 @@ dims = {}
 
 
 def scene_frozen_bottleneck_vs_aligned():
-    sc = Scene(bi('Frozen z = x₁: bottleneck vs aligned gain',
-                  '冻结 z = x₁：正交目标瓶颈与对齐目标收益'), h=308)
+    sc = Scene(bi('When locking an old feature helps—or blocks',
+                  '锁住旧特征何时省力、何时卡住'), h=308)
 
     ax = Axes(sc, 'ax', x=44, y=56, w=178, h=124,
               xlim=(-0.6, 3.6), ylim=(0.0, 2.4),
               xticks=[], yticks=[0, 1, 2],
-              ylabel=bi('target MSE', '目标 MSE'), shown=False)
+              ylabel=bi('error', '均方误差'), shown=False)
 
     bars = [
-        (0, float(mse_unadapted), RED,    bi('unadapted', '直接沿用'), str(mse_unadapted)),
-        (1, float(mse_zero),      GREY,   bi('zero base', '零基线'),   str(mse_zero)),
-        (2, float(mse_frozen),    BLUE, bi('frozen x₂', '冻结 x₂'),  str(mse_frozen)),
-        (3, float(mse_aligned),   TEAL,   bi('aligned',   '对齐 2x₁'), str(mse_aligned)),
+        (0, float(mse_unadapted), RED,  bi('as-is', '原样搬'), str(mse_unadapted)),
+        (1, float(mse_zero),      GREY, bi('always 0', '全猜 0'), str(mse_zero)),
+        (2, float(mse_frozen),    BLUE, bi('lock x₂', '锁猜 x₂'), str(mse_frozen)),
+        (3, float(mse_aligned),   TEAL, bi('lock 2x₁', '锁猜 2x₁'), str(mse_aligned)),
     ]
     bw = 26
     for i, val, col, lbl, vtxt in bars:
@@ -65,42 +65,42 @@ def scene_frozen_bottleneck_vs_aligned():
 
     # Right summary card
     sc.rect('card', 230, 50, 162, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 311, 70, bi('Source u=(1,0), z=x₁', '源 u=(1,0), z=x₁'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 311, 96, bi(f'Unadapted: MSE={mse_unadapted}', f'直接沿用: MSE={mse_unadapted}'), size=13, color=RED, weight=700, o=0)
-    sc.text('r2', 311, 120, bi(f'Frozen x₂: a*=0', f'冻结 x₂: a*=0'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r3', 311, 142, bi(f'Matches zero: MSE={mse_frozen}', f'同零基线: MSE={mse_frozen}'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r4', 311, 168, bi(f'Aligned 2x₁: 1 pt', f'对齐 2x₁: 仅 1 点'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r5', 311, 190, bi(f'a={aligned_w[0]}, MSE={mse_aligned}', f'a={aligned_w[0]}, MSE={mse_aligned}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('ch', 311, 70, bi('Old feature keeps x₁', '旧模型只保留了 x₁'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 311, 96, bi(f'As-is on x₂: err {mse_unadapted}', f'直接猜 x₂：误差 {mse_unadapted}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r2', 311, 120, bi('Locked on x₂: scale 0', '锁死猜 x₂：乘数 0'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r3', 311, 142, bi(f'Same as 0: err {mse_frozen}', f'同全猜 0：误差 {mse_frozen}'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r4', 311, 168, bi('Match 2x₁: 1 point', '同方向 2x₁：仅需 1 点'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r5', 311, 190, bi(f'scale {aligned_w[0]}, err {mse_aligned}', f'乘数 {aligned_w[0]}，误差 {mse_aligned}'), size=13, color=TEAL, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('Freezing helps aligned tasks, blocks discarded signals',
-               '冻结利好对齐任务，却会锁死被丢弃的目标信号'),
+            bi('Locked features help matching tasks, block lost cues',
+               '任务同向时锁特征省数据；关键信息被丢掉时则卡死'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: Source learns u=(1,0), unadapted on y_T=x_2 gives MSE=2
+    # Step 1: Old task keeps x1, unadapted on x2 gives error 2
     s1 = ax.show(1)
     s1.update({
         'card': {'o': 1}, 'ch': {'o': 1},
         'b-0': {'o': 1, 'fill': YELLOW}, 'v-0': {'o': 1, 'fill': YELLOW}, 'xt-0': {'o': 1},
         'r1': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'Source task y_S = x₁ learns u = ({source_w[0]}, {source_w[1]}), so z = x₁. Applied unadapted to orthogonal target y_T = x₂, four-point MSE is {mse_unadapted}.',
-                 f'源任务 y_S = x₁ 学得 u = ({source_w[0]}, {source_w[1]})，即 z = x₁。直接用于正交目标 y_T = x₂，四点 MSE 为 {mse_unadapted}。'), s1)
+    sc.change(bi(f'In this four-corner example, an old task learns to keep only x₁ and ignore x₂; reusing it as-is to predict x₂ gives error {mse_unadapted}.',
+                 f'在这个四角点例子里，旧任务只保留特征 x₁、丢掉了 x₂；原样搬去预测 x₂ 时误差高达 {mse_unadapted}。'), s1)
 
-    # Step 2: Frozen head on y_T=x_2 gives a*=0, MSE=1 (same as zero baseline)
-    sc.change(bi(f'Freezing z = x₁ restricts predictions to a·x₁; on y_T = x₂ the best head is a* = {frozen_w[0]}, giving MSE = {mse_frozen} — no better than constant zero.',
-                 f'冻结 z = x₁ 使预测限于 a·x₁；在 y_T = x₂ 上最佳头为 a* = {frozen_w[0]}，MSE = {mse_frozen}，与常数零基线持平。'), {
+    # Step 2: Locked head on x2 gives scale 0, error 1 (same as always 0)
+    sc.change(bi(f'Locking that x₁ feature and tuning only a multiplier on task x₂ picks multiplier {frozen_w[0]}, stuck at error {mse_frozen}—no better than always guessing 0.',
+                 f'若锁住 x₁ 只调输出乘数去猜 x₂，最佳乘数只能是 {frozen_w[0]}，误差停在 {mse_frozen}，和全猜 0 没两样。'), {
         'b-0': {'fill': RED}, 'v-0': {'fill': RED}, 'r1': {'fill': RED},
         'b-1': {'o': 1, 'fill': YELLOW}, 'v-1': {'o': 1, 'fill': YELLOW}, 'xt-1': {'o': 1},
         'b-2': {'o': 1, 'fill': YELLOW}, 'v-2': {'o': 1, 'fill': YELLOW}, 'xt-2': {'o': 1},
         'r2': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Aligned target y_T=2x_1 needs 1 labeled point -> a=2, MSE=0
-    sc.change(bi(f'For aligned target y_T = 2x₁, one labeled example at (1, 1), y = 2 fixes a = {aligned_w[0]} and achieves four-point MSE = {mse_aligned}.',
-                 f'对对齐目标 y_T = 2x₁，仅凭 (1, 1)、y = 2 一条样本即可确定 a = {aligned_w[0]}，四点 MSE 降至 {mse_aligned}。'), {
+    # Step 3: Matching task 2x1 needs 1 labeled point -> scale 2, error 0
+    sc.change(bi(f'When the new task matches the kept feature (predicting 2x₁), just 1 labeled point finds multiplier {aligned_w[0]} and hits error {mse_aligned}.',
+                 f'但若新任务与保留特征同向（预测 2x₁），只靠 1 个带标签样本就能算出乘数 {aligned_w[0]}，误差降为 {mse_aligned}。'), {
         'b-1': {'fill': GREY}, 'v-1': {'fill': GREY},
         'b-2': {'fill': BLUE}, 'v-2': {'fill': BLUE},
         'r2': {'fill': BLUE}, 'r3': {'fill': GREY},
@@ -109,8 +109,8 @@ def scene_frozen_bottleneck_vs_aligned():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Freezing reduces trainable capacity to the span of u: it saves labels when tasks align, but cannot recover discarded coordinates.',
-                 '冻结把可训练空间缩至 u 的张成：任务对齐时可省样本，但无法找回已被表示丢弃的坐标。'), {
+    sc.change(bi('In this small example, locking old features saves labeled data when tasks align, yet cannot bring back a signal the old model threw away.',
+                 '在这个小例子里，锁住旧特征在任务同向时很省数据，却找不回旧模型已经丢掉的关键特征。'), {
         'b-3': {'fill': TEAL}, 'v-3': {'fill': TEAL}, 'r4': {'fill': TEAL}, 'r5': {'fill': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -119,10 +119,9 @@ def scene_frozen_bottleneck_vs_aligned():
 
 
 def scene_finetune_vs_scratch_trajectory():
-    sc = Scene(bi('Weight path (w₁, w₂): fine-tune vs target-only',
-                  '权重轨迹 (w₁, w₂)：微调与仅目标训练对比'), h=308)
+    sc = Scene(bi('Starting from an old task vs from zero',
+                  '从旧模型出发微调 vs 从零开始训练'), h=308)
 
-    # Equal x and y scales: xlim=(-0.15, 1.15) span 1.3, ylim=(-0.15, 1.15) span 1.3, w=144, h=144
     ax = Axes(sc, 'ax', x=48, y=50, w=144, h=144,
               xlim=(-0.15, 1.15), ylim=(-0.15, 1.15),
               xticks=[0, 0.5, 1], yticks=[0, 0.5, 1],
@@ -145,7 +144,7 @@ def scene_finetune_vs_scratch_trajectory():
     sc.circle('p-sc1', ax.X(float(scratch_path[1][0])), ax.Y(float(scratch_path[1][1])),
               3.5, fill=TEAL, stroke=WHITE, sw=0.8, o=0)
 
-    sc.text('l-opt', ax.X(0) + 10, ax.Y(1) + 4, bi('opt (0,1)', '最优 (0,1)'),
+    sc.text('l-opt', ax.X(0) + 10, ax.Y(1) + 4, bi('goal (0,1)', '目标 (0,1)'),
             size=13, color=PURPLE, weight=700, anchor='start', o=0)
     sc.text('l-src', ax.X(1) + 7, ax.Y(0) - 2, '(1,0)',
             size=13, color=BLUE, weight=700, anchor='start', o=0)
@@ -154,21 +153,21 @@ def scene_finetune_vs_scratch_trajectory():
 
     # Right summary card
     sc.rect('card', 214, 48, 178, 158, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 303, 68, bi('Rate 1/2, 20 steps', '步长 1/2，20 步'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 303, 94, bi('Fine-tune from (1,0):', '从 (1,0) 微调:'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 303, 114, f'MSE = {mse_tuned_20}', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r3', 303, 142, bi('Target-only from (0,0):', '从 (0,0) 仅目标:'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 303, 162, f'MSE = {mse_scratch_20}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r5', 303, 190, bi('Half the MSE from (0,0)', '零初始化 MSE 仅一半'), size=13, color=GREY, weight=700, o=0)
+    sc.text('ch', 303, 68, bi('20 steps, step size 1/2', '走 20 步，步长 1/2'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 303, 94, bi('From old (1,0):', '从旧模型 (1,0) 微调：'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 303, 114, bi(f'err = {mse_tuned_20}', f'误差 = {mse_tuned_20}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r3', 303, 142, bi('Fresh from (0,0):', '从零点 (0,0) 重训：'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 303, 162, bi(f'err = {mse_scratch_20}', f'误差 = {mse_scratch_20}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r5', 303, 190, bi('Fresh error is half', '从零训练误差仅一半'), size=13, color=GREY, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('Source init shifts the path, not the unique optimum',
-               '源初始化只改优化路径，不改满秩凸问题的最优点'),
+            bi('Old start shifts the path; always test from-scratch',
+               '旧起点只改走法不改终点；务必和从零训练对照'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: Starting points (1,0) vs (0,0) and unique optimum (0,1)
+    # Step 1: Starting points (1,0) vs (0,0) and goal (0,1)
     s1 = ax.show(1)
     s1.update({
         'card': {'o': 1}, 'ch': {'o': 1},
@@ -176,12 +175,12 @@ def scene_finetune_vs_scratch_trajectory():
         'p-zer': {'o': 1, 'fill': YELLOW}, 'l-zer': {'o': 1, 'fill': YELLOW},
         'p-opt': {'o': 1, 'fill': YELLOW}, 'l-opt': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'On orthogonal target y_T = x₂, the unique optimum is (0, 1). Fine-tuning starts at source (1, 0) (MSE = {mse_unadapted}), while target-only starts at (0, 0) (MSE = {mse_zero}).',
-                 f'正交目标 y_T = x₂ 的唯一最优点为 (0, 1)。微调从源 (1, 0) 出发（MSE = {mse_unadapted}），仅目标训练从 (0, 0) 出发（MSE = {mse_zero}）。'), s1)
+    sc.change(bi('Now unlock both weights to learn task x₂, aiming for goal (0, 1): compare starting from the old task at (1, 0) versus starting at zero.',
+                 '现在放开两个权重去学任务 x₂，目标终点是 (0, 1)：对比从旧模型 (1, 0) 出发与从零出发。'), s1)
 
-    # Step 2: Fine-tuning path (2^(-t), 1 - 2^(-t)) -> 20-step MSE = 1/549755813888
-    sc.change(bi(f'At rate 1/2, fine-tuning follows w^(t) = (2^(−t), 1 − 2^(−t)), decaying w₁ while growing w₂; after 20 steps, target MSE is {mse_tuned_20}.',
-                 f'步长 1/2 微调沿 (2^(−t), 1 − 2^(−t)) 走，使 w₁ 衰减、w₂ 增长；20 步 MSE 为 {mse_tuned_20}。'), {
+    # Step 2: Fine-tuning path -> 20-step error = 1/549755813888
+    sc.change(bi(f'Over 20 steps of size 1/2, the old start must shrink w₁ while growing w₂, curving to error {mse_tuned_20}.',
+                 f'按步长 1/2 走 20 步时，旧起点得一边消掉 w₁ 一边拉高 w₂，误差降到 {mse_tuned_20}。'), {
         'p-src': {'fill': BLUE}, 'l-src': {'fill': BLUE},
         'p-zer': {'fill': TEAL}, 'l-zer': {'fill': TEAL},
         'p-opt': {'fill': PURPLE}, 'l-opt': {'fill': PURPLE},
@@ -189,9 +188,9 @@ def scene_finetune_vs_scratch_trajectory():
         'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Target-only path (0, 1 - 2^(-t)) -> 20-step MSE = 1/1099511627776
-    sc.change(bi(f'Target-only keeps w₁ = 0 along (0, 1 − 2^(−t)) and reaches MSE = {mse_scratch_20} at step 20 — half the fine-tuned MSE, so transfer is not faster here.',
-                 f'仅目标训练保持 w₁ = 0 沿 (0, 1 − 2^(−t)) 直行，20 步后 MSE 为 {mse_scratch_20}（仅微调一半），此处并不更快。'), {
+    # Step 3: Fresh path -> 20-step error = 1/1099511627776
+    sc.change(bi(f'Starting fresh from zero already has w₁ = 0: in 20 steps it walks straight up to error {mse_scratch_20}, half as large.',
+                 f'从零重新训练时 w₁ 本来就是 0，走 20 步直奔终点，误差仅 {mse_scratch_20}（只有微调的一半）。'), {
         'path-ft': {'stroke': BLUE}, 'p-ft1': {'fill': BLUE},
         'r1': {'fill': BLUE}, 'r2': {'fill': BLUE},
         'path-sc': {'o': 1, 'stroke': YELLOW}, 'p-sc1': {'o': 1, 'fill': YELLOW},
@@ -199,8 +198,8 @@ def scene_finetune_vs_scratch_trajectory():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('In this full-rank convex problem, source initialization changes the trajectory rather than the optimum; always compare against target-only training.',
-                 '在这个满秩凸问题中，源初始化改变的是优化路径而非最优点；务必与仅目标训练同预算对照。'), {
+    sc.change(bi('In this small unrelated-task example, reusing old weights only adds detour work—always compare against training from scratch.',
+                 '在这个两任务无关的小例子里，搬用旧权重反而绕了远路；微调一定要和同步数的从零训练做对照。'), {
         'path-sc': {'stroke': TEAL}, 'p-sc1': {'fill': TEAL},
         'r3': {'fill': TEAL}, 'r4': {'fill': TEAL}, 'r5': {'fill': GREY},
         'bar': {'o': 1}, 'bt': {'o': 1},

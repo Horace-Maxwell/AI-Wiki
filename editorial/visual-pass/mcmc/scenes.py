@@ -23,27 +23,26 @@ repeats = sum(counts) - changes
 # Wrong invariant distribution when Hastings ratio is omitted: proportional to w_i * q_i
 wq = [F(wi) * qi for wi, qi in zip(w, q[0])]
 pi_wrong = [x / sum(wq, F(0)) for x in wq]
-flow_20 = pi[2] * p_mat[2][0]
 
 OUT = R / 'public' / 'anim' / 'mcmc'
 dims = {}
 
 
 def scene_detailed_balance_and_hastings_ratio():
-    sc = Scene(bi('MH target (1,2,4)/7 vs omitted Hastings ratio',
-                  'MH 目标 (1,2,4)/7 与省略提议比的偏差'), h=308)
+    sc = Scene(bi('Balancing proposals to hit target shares',
+                  '校正提议偏向才能采样出目标比例'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=58, w=332, h=136,
               xlim=(-0.6, 2.6), ylim=(0, 0.72),
               xticks=[], yticks=[0, 0.2, 0.4, 0.6],
-              xlabel=bi('state', '状态'), ylabel=bi('probability', '概率'), shown=False)
+              xlabel=bi('state', '状态'), ylabel=bi('share', '占比'), shown=False)
 
     for i in range(3):
         cx = ax.X(i)
         sc.line(f'xtk-{i}', cx, ax.Y(0), cx, ax.Y(0) + 4, color=GREY, sw=1.1, o=0)
         sc.text(f'xtl-{i}', cx, ax.Y(0) + 17, f'{i}', size=13, color=GREY, o=0)
 
-        # Target pi (left), MH sample freq (middle), Wrong no-Hastings (right)
+        # Target pi (left), MH sample freq (middle), Wrong no-proposal-fix (right)
         y_t = ax.Y(float(pi[i]))
         sc.rect(f'bt-{i}', cx - 33, y_t, 20, ax.Y(0) - y_t,
                 fill=BLUE, fill_opacity=0.72, stroke=BLUE, sw=1.2, rx=2, o=0)
@@ -56,24 +55,24 @@ def scene_detailed_balance_and_hastings_ratio():
         y_w = ax.Y(float(pi_wrong[i]))
         sc.rect(f'bw-{i}', cx + 13, y_w, 20, ax.Y(0) - y_w,
                 fill=RED, fill_opacity=0.72, stroke=RED, sw=1.2, rx=2, o=0)
-        sc.text(f'lw-{i}', cx + 14, y_w - 6, f'{pi_wrong[i]}', size=13, color=RED, weight=700, anchor='start', o=0)
+        sc.text(f'lw-{i}', cx + 23, y_w - 6, f'{pi_wrong[i]}', size=13, color=RED, weight=700, o=0)
 
-    # Legend cleanly to right of ylabel
-    sc.rect('lg1', 120, 41, 10, 10, fill=BLUE, fill_opacity=0.72, stroke=BLUE, sw=1.1, rx=2, o=0)
-    sc.text('lg1t', 134, 50, bi('target', '目标'), size=13, color=BLUE, anchor='start', o=0)
-    sc.rect('lg2', 196, 41, 10, 10, fill=TEAL, fill_opacity=0.72, stroke=TEAL, sw=1.1, rx=2, o=0)
-    sc.text('lg2t', 210, 50, bi('MH run', 'MH 采样'), size=13, color=TEAL, anchor='start', o=0)
-    sc.rect('lg3', 286, 41, 10, 10, fill=RED, fill_opacity=0.72, stroke=RED, sw=1.1, rx=2, o=0)
-    sc.text('lg3t', 300, 50, bi('no q-ratio', '漏提议比'), size=13, color=RED, anchor='start', o=0)
+    # Legend placed cleanly above axes
+    sc.rect('lg1', 52, 25, 10, 10, fill=BLUE, fill_opacity=0.72, stroke=BLUE, sw=1.1, rx=2, o=0)
+    sc.text('lg1t', 66, 34, bi('target', '目标比例'), size=13, color=BLUE, anchor='start', o=0)
+    sc.rect('lg2', 140, 25, 10, 10, fill=TEAL, fill_opacity=0.72, stroke=TEAL, sw=1.1, rx=2, o=0)
+    sc.text('lg2t', 154, 34, bi('sampler run', '实际采样'), size=13, color=TEAL, anchor='start', o=0)
+    sc.rect('lg3', 236, 25, 10, 10, fill=RED, fill_opacity=0.72, stroke=RED, sw=1.1, rx=2, o=0)
+    sc.text('lg3t', 250, 34, bi('no proposal fix', '漏掉提议比'), size=13, color=RED, anchor='start', o=0)
 
     sc.rect('bar', 16, 236, 368, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 257,
-            bi(f'Balance: ({pi[2]})({p_mat[2][0]}) = ({pi[0]})({p_mat[0][2]})',
-               f'详细平衡：({pi[2]})({p_mat[2][0]}) = ({pi[0]})({p_mat[0][2]})'),
+            bi(f'Two-way flow match: ({pi[2]})({p_mat[2][0]}) = ({pi[0]})({p_mat[0][2]})',
+               f'双向流量相等：({pi[2]})({p_mat[2][0]}) = ({pi[0]})({p_mat[0][2]})'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 278,
-            bi('Balance ≠ communication; move graph must connect',
-               '详细平衡不证明互通；双向移动图须连通'),
+            bi('Flow balance still needs connected moves',
+               '流量平衡之外，还须保证状态之间能走通'),
             size=13, color=YELLOW, weight=700, o=0)
 
     s1 = ax.show(1)
@@ -83,51 +82,52 @@ def scene_detailed_balance_and_hastings_ratio():
         s1[f'xtl-{i}'] = {'o': 1}
         s1[f'bt-{i}'] = {'o': 1, 'stroke': YELLOW}
         s1[f'lt-{i}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'Target weights {w} normalize to π = ({pi[0]}, {pi[1]}, {pi[2]}); lower-weight states still need their proper share of visits.',
-                 f'目标权重 {w} 归一化为 π = ({pi[0]}, {pi[1]}, {pi[2]})；低权重状态同样需要恰当访问比例。'), s1)
+    sc.change(bi(f'Three made-up states have target shares {pi[0]}, {pi[1]}, and {pi[2]}; a valid sampler must still visit the smaller-weight states in proportion.',
+                 f'三个虚构状态的目标占比分别为 {pi[0]}、{pi[1]} 与 {pi[2]}；合格的采样器必须按比例访问权重较小的状态。'), s1)
 
-    s2 = {'lg2': {'o': 1}, 'lg2t': {'o': 1}, 'bar': {'o': 1}, 'bt': {'o': 1}}
+    s2 = {'lg2': {'o': 1}, 'lg2t': {'o': 1},
+          'bar': {'o': 1, 'stroke': YELLOW}, 'bt': {'o': 1, 'fill': YELLOW}}
     for i in range(3):
         s2[f'bt-{i}'] = {'stroke': BLUE}
         s2[f'lt-{i}'] = {'fill': BLUE}
         s2[f'bf-{i}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'With asymmetric q = ({q[0][0]}, {q[0][1]}, {q[0][2]}), the Hastings ratio balances flows and {n_steps} retained steps give ({freqs[0]:.3f}, {freqs[1]:.3f}, {freqs[2]:.3f}).',
-                 f'非对称提议 q = ({q[0][0]}, {q[0][1]}, {q[0][2]}) 加入提议比后流量平衡，{n_steps} 步频数为 ({freqs[0]:.3f}, {freqs[1]:.3f}, {freqs[2]:.3f})。'), s2)
+    sc.change(bi(f'Our proposal favors state 0, so the accept rule adds a reverse-proposal correction. Flows balance and {n_steps} steps land near the target.',
+                 f'提议本身偏向状态 0，所以接受规则要加上反向提议比的修正。双向流量配平后，{n_steps} 步的频率接近目标。'), s2)
 
     s3 = {'lg3': {'o': 1}, 'lg3t': {'o': 1}, 'bar': {'stroke': DIM}, 'bt': {'fill': GREY}}
     for i in range(3):
         s3[f'bf-{i}'] = {'stroke': TEAL}
         s3[f'bw-{i}'] = {'o': 1, 'stroke': YELLOW}
         s3[f'lw-{i}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'Omitting q(x|y)/q(y|x) changes the invariant distribution to ({pi_wrong[0]}, {pi_wrong[1]}, {pi_wrong[2]}), proportional to wᵢqᵢ.',
-                 f'省略提议比 q(x|y)/q(y|x) 会把平稳分布改成 ({pi_wrong[0]}, {pi_wrong[1]}, {pi_wrong[2]})，与 wᵢqᵢ 成比例。'), s3)
+    sc.change(bi(f'Dropping that proposal-ratio fix tilts the chain’s steady split to ({pi_wrong[0]}, {pi_wrong[1]}, {pi_wrong[2]}), over-visiting the over-proposed states.',
+                 f'若漏掉提议比修正，链的稳定比例会偏到 ({pi_wrong[0]}, {pi_wrong[1]}, {pi_wrong[2]})，过度访问被频繁提议的状态。'), s3)
 
-    s4 = {'bt': {'fill': GREY}, 'bt2': {'o': 1, 'fill': YELLOW}, 'bar': {'stroke': YELLOW}}
+    s4 = {'bt': {'fill': YELLOW}, 'bt2': {'o': 1, 'fill': YELLOW}, 'bar': {'stroke': YELLOW}}
     for i in range(3):
         s4[f'bw-{i}'] = {'stroke': RED}
         s4[f'lw-{i}'] = {'fill': RED}
-    sc.change(bi('More samples only reduce Monte Carlo noise around the wrong target; detailed balance does not prove that states communicate; the two-way move graph must be connected.',
-                 '增加样本只能减小围绕错误目标的噪声；详细平衡不证明状态互通，双向移动图须连通。'), s4)
+    sc.change(bi('In this small example, a longer run cannot repair the missing ratio. Balanced flows alone do not prove every state can be reached.',
+                 '在这个小例子里，多跑也补不回漏掉的提议比。光有平衡的双向流量，也不能保证每个状态都走得到。'), s4)
 
     return sc
 
 
 def scene_correlated_samples_and_diagnostics():
-    sc = Scene(bi('Correlated MCMC path and diagnostic limits',
-                  'MCMC 相关样本与收敛诊断的局限'), h=308)
+    sc = Scene(bi('Repeated stays link consecutive draws',
+                  '保留原地停留使相邻样本彼此相关'), h=308)
 
     rows = [
-        ('tr', 48, bi('Transitions', '保留转移'),
-         bi(f'{changes} state changes', f'{changes} 次换状态'),
-         bi(f'{repeats} repeats kept', f'{repeats} 次重复保留'),
+        ('tr', 48, bi(f'{n_steps} steps', f'{n_steps} 步'),
+         bi(f'{changes} moves', f'{changes} 次换状态'),
+         bi(f'{repeats} repeats kept', f'{repeats} 次原地保留'),
          TEAL),
-        ('st', 104, bi('Stay prob', '自停留率'),
-         f'P(0,0)={p_mat[0][0]}  P(1,1)={p_mat[1][1]}',
-         f'P(2,2) = {p_mat[2][2]}',
+        ('st', 104, bi('Stay chance', '原地停留率'),
+         bi(f'0: {p_mat[0][0]},  1: {p_mat[1][1]}', f'状态 0: {p_mat[0][0]}, 1: {p_mat[1][1]}'),
+         bi(f'state 2: {p_mat[2][2]}', f'状态 2: {p_mat[2][2]}'),
          BLUE),
-        ('va', 160, bi('Variance', '估计方差'),
-         bi('IID SE ignores ρ_k', 'IID 标准误忽略自相关'),
-         bi('scaled by 1+2Σρ_k', '按 1+2Σρ_k 缩放'),
+        ('va', 160, bi('Error spread', '误差波动'),
+         bi('draws stay linked', '相邻样本彼此相关'),
+         bi('error is wider', '不能套独立误差式'),
          RED),
     ]
 
@@ -135,17 +135,17 @@ def scene_correlated_samples_and_diagnostics():
         cy = y0 + 23
         sc.rect(f'box-{key}', 16, y0, 368, 46, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
         sc.text(f't-{key}', 58, cy + 5, tag, size=13, color=col, weight=700, o=0)
-        sc.text(f'c1-{key}', 176, cy + 5, c1, size=13, color=WHITE, weight=700, o=0)
-        sc.text(f'c2-{key}', 312, cy + 5, c2, size=13, color=col, weight=700, o=0)
+        sc.text(f'c1-{key}', 178, cy + 5, c1, size=13, color=WHITE, weight=700, o=0)
+        sc.text(f'c2-{key}', 310, cy + 5, c2, size=13, color=col, weight=700, o=0)
 
     sc.rect('bar', 16, 224, 368, 56, fill='#172136', stroke=YELLOW, sw=1.3, rx=8, o=0)
     sc.text('bt1', 200, 246,
-            bi('Diagnostics reveal problems; not proofs',
-               '诊断能揭示问题，却不是普遍证明'),
+            bi('Checks spot trouble, not full convergence',
+               '诊断能发现问题，却不是充分混合的普遍证明'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 268,
-            bi('Burn-in, thinning, acceptance: no certificate of mixing',
-               '烧入、稀疏保留或高接受率都不认证混合充分'),
+            bi('Warm-up or thinning cannot guarantee mix',
+               '预热或隔步抽样都不能保证已经充分混合'),
             size=13, color=GREY, o=0)
 
     def show_row(key, col, hl=True):
@@ -157,24 +157,24 @@ def scene_correlated_samples_and_diagnostics():
             f'c2-{key}': {'o': 1, 'fill': st},
         }
 
-    sc.change(bi(f'Across {n_steps} retained steps (after {n_burn} burn-in), only {changes} change state; all {repeats} rejections and self-proposals stay in the sample.',
-                 f'在 {n_burn} 步预热后的 {n_steps} 次保留转移中，仅 {changes} 次换状态，其余 {repeats} 次拒绝与自提议都必须保留。'),
+    sc.change(bi(f'In this simulated run, {n_steps} steps are kept after a warm-up. Only {changes} switch state; {repeats} stay put and are kept too.',
+                 f'在这次模拟运行中，预热之后保留了 {n_steps} 步。只有 {changes} 步换了状态，另外 {repeats} 步原地不动，也都保留。'),
               show_row('tr', TEAL, hl=True))
 
     s2 = show_row('tr', TEAL, hl=False)
     s2.update(show_row('st', BLUE, hl=True))
-    sc.change(bi(f'High self-transition diagonals (P(1,1) = {p_mat[1][1]}, P(2,2) = {p_mat[2][2]}) mean consecutive draws are not independent.',
-                 f'较高的自停留概率（P(1,1) = {p_mat[1][1]}，P(2,2) = {p_mat[2][2]}）使相邻样本并不独立。'), s2)
+    sc.change(bi(f'Because states often stay put (state 1 with chance {p_mat[1][1]}, state 2 with chance {p_mat[2][2]}), consecutive kept draws are linked, not independent.',
+                 f'由于原地停留概率很高（状态 1 为 {p_mat[1][1]}，状态 2 达 {p_mat[2][2]}），前后相邻的保留样本并不独立。'), s2)
 
     s3 = show_row('st', BLUE, hl=False)
     s3.update(show_row('va', RED, hl=True))
-    sc.change(bi('Under stationarity with summable autocorrelation, Var(M_N) is asymptotically scaled by (1 + 2Σρ_k); the IID standard error ignores these autocorrelations.',
-                 '在平稳且自相关可求和时，样本均值方差渐近地约按 (1 + 2Σρ_k) 缩放；IID 标准误忽略这些自相关。'), s3)
+    sc.change(bi('When nearby steps are positively linked, a sample average wiggles more than the independent-sample error formula says.',
+                 '相邻步骤正相关时，样本均值的波动会比独立样本的误差公式所说的更大。'), s3)
 
     s4 = show_row('va', RED, hl=False)
-    s4.update({'bar': {'o': 1}, 'bt1': {'o': 1, 'fill': YELLOW}, 'bt2': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi('Burn-in, thinning or a high acceptance rate do not certify mixing; multiple chains and diagnostics can reveal problems but are not universal proofs.',
-                 '烧入、稀疏保留或高接受率都不认证混合充分；多链和诊断能揭示问题，却不是普遍证明。'), s4)
+    s4.update({'bar': {'o': 1, 'stroke': YELLOW}, 'bt1': {'o': 1, 'fill': YELLOW}, 'bt2': {'o': 1, 'fill': YELLOW}})
+    sc.change(bi('Warm-up, skipping steps or a high accept rate do not prove the chain explored all states fairly. Checks can spot trouble, not prove health.',
+                 '预热、隔步保留或高接受率，都不能证明链已公平地走遍所有状态。诊断只能发现问题，不能证明没有问题。'), s4)
 
     return sc
 

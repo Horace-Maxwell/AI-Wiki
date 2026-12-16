@@ -21,6 +21,7 @@ logz = res['log_normalizer']
 kl = res['kl']
 history = res['history']
 residual = res['residual']
+res_e13 = residual * 1e13
 sweeps = res['sweeps']
 
 z_int = sum(sum(row) for row in weights)
@@ -36,14 +37,14 @@ dims = {}
 
 
 def scene_mean_field_vs_exact_joint():
-    sc = Scene(bi('Exact joint vs mean-field product',
-                  '精确联合后验与均值场乘积分布'), h=308)
+    sc = Scene(bi('Right averages, lost link between A and B',
+                  '各自均值都对，却丢掉了同涨同落的关联'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=58, w=332, h=132,
               xlim=(-0.6, 3.6), ylim=(0, 0.42),
               xticks=[], yticks=[0, 0.1, 0.2, 0.3, 0.4],
-              xlabel=bi('joint state (A, B)', '联合状态 (A, B)'),
-              ylabel=bi('probability', '概率'), shown=False)
+              xlabel=bi('pair (A, B)', '组合状态 (A, B)'),
+              ylabel=bi('chance', '概率'), shown=False)
 
     states = ['00', '01', '10', '11']
     ex_vals = [exact_tbl[0][0], exact_tbl[0][1], exact_tbl[1][0], exact_tbl[1][1]]
@@ -66,19 +67,19 @@ def scene_mean_field_vs_exact_joint():
         sc.text(f'lq-{i}', cx + 12, y_q - 6, f'{q_fracs[i]}',
                 size=13, color=TEAL, weight=700, o=0)
 
-    sc.rect('lg1', 120, 41, 10, 10, fill=BLUE, fill_opacity=0.72, stroke=BLUE, sw=1.1, rx=2, o=0)
-    sc.text('lg1t', 136, 50, bi('exact p', '精确后验 p'), size=13, color=BLUE, anchor='start', o=0)
-    sc.rect('lg2', 228, 41, 10, 10, fill=TEAL, fill_opacity=0.72, stroke=TEAL, sw=1.1, rx=2, o=0)
-    sc.text('lg2t', 244, 50, bi('mean-field q*', '均值场 q*'), size=13, color=TEAL, anchor='start', o=0)
+    sc.rect('lg1', 114, 41, 10, 10, fill=BLUE, fill_opacity=0.72, stroke=BLUE, sw=1.1, rx=2, o=0)
+    sc.text('lg1t', 128, 50, bi('true table p', '真实分布 p'), size=13, color=BLUE, anchor='start', o=0)
+    sc.rect('lg2', 224, 41, 10, 10, fill=TEAL, fill_opacity=0.72, stroke=TEAL, sw=1.1, rx=2, o=0)
+    sc.text('lg2t', 238, 50, bi('two separate coins q*', '两枚独立硬币 q*'), size=13, color=TEAL, anchor='start', o=0)
 
     sc.rect('bar', 16, 236, 368, 54, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 258,
-            bi(f'Means {q_mean_frac}, Var {var_frac} match; Cov: {cov_frac} → 0',
-               f'边缘均值 {q_mean_frac}、方差 {var_frac} 均匹配；协方差 {cov_frac} → 0'),
+            bi(f'Averages {q_mean_frac} & spreads {var_frac} match; link {cov_frac} → 0',
+               f'各自均值 {q_mean_frac} 与方差 {var_frac} 都对；关联 {cov_frac} → 0'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 279,
-            bi(f'KL(q*||p) = {kl:.5f} > 0 (product family error)',
-               f'KL(q*||p) = {kl:.5f} > 0（乘积分布族误差）'),
+            bi(f'Remaining mismatch = {kl:.5f} (separate-coin limit)',
+               f'剩余分布差距 = {kl:.5f}（独立假设本身造成的上限）'),
             size=13, color=GREY, o=0)
 
     # Step 1: exact posterior
@@ -89,10 +90,10 @@ def scene_mean_field_vs_exact_joint():
         s1[f'xtl-{i}'] = {'o': 1}
         s1[f'be-{i}'] = {'o': 1, 'stroke': YELLOW}
         s1[f'le-{i}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'Normalizing [[2,1],[1,2]] by Z = {z_int} gives diagonal {exact_fracs[0]} and off-diagonal {exact_fracs[1]}.',
-                 f'权重表 [[2,1],[1,2]] 除以 Z = {z_int} 后，对角概率为 {exact_fracs[0]}，非对角为 {exact_fracs[1]}。'), s1)
+    sc.change(bi(f'In this made-up two-variable table (total weight six), matching pairs 00 and 11 get chance {exact_fracs[0]} each, while mismatches get {exact_fracs[1]}.',
+                 f'在这个总权重为六的双变量虚构表里，同号组合 00 与 11 概率各为 {exact_fracs[0]}，异号各为 {exact_fracs[1]}。'), s1)
 
-    # Step 2: mean-field optimum
+    # Step 2: separate-coin optimum
     s2 = {'lg2': {'o': 1}, 'lg2t': {'o': 1}}
     for i in range(4):
         s2[f'be-{i}'] = {'stroke': BLUE}
@@ -100,39 +101,42 @@ def scene_mean_field_vs_exact_joint():
     for i in range(4):
         s2[f'bq-{i}'] = {'o': 1, 'stroke': YELLOW}
         s2[f'lq-{i}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'The global mean-field optimum sets r = s = {q_mean_frac}, putting {q_fracs[0]} on every joint state and matching both marginal means ({ex_mean_frac}) and variances ({var_frac}).',
-                 f'均值场全局最优取 r = s = {q_mean_frac}，四种联合状态概率皆为 {q_fracs[0]}，边缘均值（{ex_mean_frac}）与方差（{var_frac}）全部匹配。'), s2)
+    sc.change(bi(f'Approximating with two independent coins picks fair coins ({q_mean_frac} each), flattening all four pairs to {q_fracs[0]} while matching each spread ({var_frac}).',
+                 f'改用两枚独立硬币近似时，最优解是两枚 {q_mean_frac} 的公平硬币：四格全变成 {q_fracs[0]}，各自均值和方差 {var_frac} 都对。'), s2)
 
-    # Step 3: covariance loss & KL
-    s3 = {'bar': {'o': 1}, 'bt1': {'o': 1}}
+    # Step 3: covariance loss
+    s3 = {'bar': {'o': 1}, 'bt1': {'o': 1, 'fill': YELLOW}}
     for i in range(4):
         s3[f'bq-{i}'] = {'stroke': TEAL}
         s3[f'lq-{i}'] = {'fill': TEAL}
-    sc.change(bi(f'Product family q(A)q(B) forces covariance to 0 instead of {cov_frac}, even with exact marginal means and variances.',
-                 f'乘积族 q(A)q(B) 强制协方差为 0（真实为 {cov_frac}），即便边缘均值与方差都已精确。'), s3)
+    sc.change(bi(f'Yet independent coins force co-movement (covariance) to 0 instead of the true {cov_frac}: they miss that A and B tend to match.',
+                 f'但独立硬币强行把两者的协同关联（协方差）压成了 0，丢掉了真实存在的 {cov_frac} 同向倾向。'), s3)
 
     # Step 4: irreducible family error takeaway
-    sc.change(bi(f'An irreducible gap KL(q*||p) ≈ {kl:.5f} remains; more sweeps cannot represent a dependence that the family forbids.',
-                 f'仍留下不可消除的 KL(q*||p) ≈ {kl:.5f}；再多轮扫描也无法表示该分布族禁止的依赖。'), {'bt1': {'fill': GREY}, 'bt2': {'o': 1, 'fill': YELLOW}})
+    sc.change(bi(f'In this small example, a {kl:.5f} mismatch gap stays forever—no extra update rounds can add a link the independent family forbids.',
+                 f'在这个小例子里，{kl:.5f} 的分布差距永远消不掉：再多轮更新也造不出独立假设禁止的关联。'), {
+        'bt1': {'fill': YELLOW}, 'bt2': {'o': 1, 'fill': GREY},
+    })
 
     return sc
 
 
 def scene_elbo_gap_and_cavi_ascent():
-    sc = Scene(bi('CAVI ascent on ELBO and the KL gap',
-                  'CAVI 沿 ELBO 上升与剩余 KL 间隙'), h=308)
+    sc = Scene(bi('Climbing the lower bound stops short',
+                  '沿下界攀升到顶，仍与真实上限留有间隙'), h=308)
 
     ax = Axes(sc, 'ax', x=52, y=54, w=328, h=144,
               xlim=(-0.5, sweeps + 0.8), ylim=(0.65, 1.95),
               xticks=[0, 3, 6, 9, 12, 15], yticks=[0.8, 1.2, 1.6],
-              xlabel=bi('CAVI sweep', 'CAVI 扫描轮数'),
-              ylabel=bi('nats', '自然对数'), shown=False)
+              xlabel=bi('update round', '交替更新轮数'),
+              ylabel=bi('score', '对数得分'), shown=False)
 
     # Dashed log Z ceiling
     y_logz = ax.Y(logz)
     sc.line('logz', ax.X(-0.4), y_logz, ax.X(sweeps + 0.6), y_logz, color=BLUE, sw=1.6, dash='5 3', o=0)
     sc.text('logz-l', ax.X(0.4), y_logz - 8,
-            f'log Z = {logz:.4f}', size=13, color=BLUE, weight=700, anchor='start', o=0)
+            bi(f'ceiling log 6 ≈ {logz:.4f}', f'真实上限 log 6 ≈ {logz:.4f}'),
+            size=13, color=BLUE, weight=700, anchor='start', o=0)
 
     # ELBO curve
     pts = [(ax.X(i), ax.Y(history[i])) for i in range(len(history))]
@@ -142,9 +146,10 @@ def scene_elbo_gap_and_cavi_ascent():
 
     # Curve label in clear space below the flat part
     sc.text('elbo-l', ax.X(7.5), ax.Y(elbo) + 22,
-            f'ELBO = {elbo:.4f}', size=13, color=TEAL, weight=700, o=0)
+            bi(f'lower bound = {elbo:.4f}', f'下界得分 = {elbo:.4f}'),
+            size=13, color=TEAL, weight=700, o=0)
 
-    # Vertical KL gap bracket at x = 13.5 with leader down to clear space
+    # Vertical gap bracket at x = 13.5
     gx = ax.X(13.5)
     gy_t = ax.Y(logz)
     gy_b = ax.Y(elbo)
@@ -152,49 +157,50 @@ def scene_elbo_gap_and_cavi_ascent():
     sc.line('gap-t', gx - 4, gy_t + 1, gx + 4, gy_t + 1, color=RED, sw=1.6, o=0)
     sc.line('gap-b', gx - 4, gy_b - 1, gx + 4, gy_b - 1, color=RED, sw=1.6, o=0)
     sc.line('gap-ld', gx, gy_b + 2, gx, ax.Y(1.22), color=RED, sw=1.1, dash='2,2', o=0)
-    sc.text('gap-l', ax.X(13.5), ax.Y(1.06),
-            f'KL = {kl:.4f}', size=13, color=RED, weight=700, o=0)
+    sc.text('gap-l', ax.X(13.2), ax.Y(1.06),
+            bi(f'gap = {kl:.4f}', f'差距 = {kl:.4f}'),
+            size=13, color=RED, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 240, 368, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 261,
-            bi(f'{sweeps} sweeps: residual {residual:.2e} (converged)',
-               f'{sweeps} 轮收敛：更新残差 {residual:.2e}'),
+            bi(f'{sweeps} rounds: last shift {res_e13:.2f} × 10⁻¹³ (stopped)',
+               f'经 {sweeps} 轮停止：末轮改动仅 {res_e13:.2f} × 10⁻¹³'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 282,
-            bi('ELBO ≤ log Z; the gap is KL(q‖p)',
-               'ELBO ≤ log Z；差距即 KL(q‖p)'),
+            bi('Stopping means coins settled, not zero gap',
+               '参数不再变动只代表收敛，不代表近似没有误差'),
             size=13, color=GREY, o=0)
 
     # Step 1: log Z ceiling
     s1 = ax.show(1)
     s1.update({'logz': {'o': 1, 'stroke': YELLOW}, 'logz-l': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'Since KL(q||p) ≥ 0, the ELBO L(q) is a lower bound on log Z = log {z_int} ≈ {logz:.4f}.',
-                 f'由于 KL(q||p) ≥ 0，ELBO L(q) 始终是 log Z = log {z_int} ≈ {logz:.4f} 的下界。'), s1)
+    sc.change(bi(f'Because distribution mismatch cannot be negative, our fitted lower-bound score always sits at or below ceiling log {z_int} ≈ {logz:.4f}.',
+                 f'由于分布差距不可能是负数，用来拟合的下界得分永远不会超过真实上限 log {z_int} ≈ {logz:.4f}。'), s1)
 
-    # Step 2: CAVI ascent
+    # Step 2: Ascent
     s2 = {'logz': {'stroke': BLUE}, 'logz-l': {'fill': BLUE},
           'elbo': {'o': 1, 'stroke': YELLOW}, 'elbo-l': {'o': 1, 'fill': YELLOW}}
     for i in [0, 1, 2, 4, 8, 15]:
         s2[f'pt-{i}'] = {'o': 1}
     s2['pt-15'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'From ({start_pt[0]}, {start_pt[1]}), exact coordinate updates cannot lower L(q) in exact arithmetic (no global-optimum guarantee in general), reaching {elbo:.4f} in {sweeps} sweeps.',
-                 f'从 ({start_pt[0]}, {start_pt[1]}) 出发，精确算术下坐标更新不会降低 L(q)（不保证所有模型全局最优），经 {sweeps} 轮升至 {elbo:.4f}。'), s2)
+    sc.change(bi(f'Starting the two coin rates at ({start_pt[0]}, {start_pt[1]}), alternating exact updates climb steadily without dropping, reaching {elbo:.4f} in {sweeps} rounds.',
+                 f'从硬币概率 ({start_pt[0]}, {start_pt[1]}) 出发交替更新，下界得分稳步上升不回落，{sweeps} 轮后升到 {elbo:.4f}。'), s2)
 
-    # Step 3: KL gap
+    # Step 3: Leftover gap
     s3 = {'elbo': {'stroke': TEAL}, 'elbo-l': {'fill': TEAL}, 'pt-15': {'fill': TEAL},
           'gap': {'o': 1, 'stroke': YELLOW}, 'gap-t': {'o': 1, 'stroke': YELLOW},
           'gap-b': {'o': 1, 'stroke': YELLOW}, 'gap-ld': {'o': 1, 'stroke': YELLOW},
           'gap-l': {'o': 1, 'fill': YELLOW}}
-    sc.change(bi(f'L(q*) stops {kl:.4f} below log Z: that irreducible gap is KL(q*||p) = log Z − L(q*).',
-                 f'L(q*) 停在低于 log Z 约 {kl:.4f} 处，剩余间隙即 KL(q*||p) = log Z − L(q*)。'), s3)
+    sc.change(bi(f'The climb levels off {kl:.4f} below the ceiling: that leftover vertical gap is the exact mismatch between our two coins and the true table.',
+                 f'攀升停在低于上限 {kl:.4f} 的地方：这段竖直空隙，恰好就是独立硬币与真实分布的差距。'), s3)
 
     # Step 4: converged != exactness
     s4 = {'gap': {'stroke': RED}, 'gap-t': {'stroke': RED}, 'gap-b': {'stroke': RED},
           'gap-ld': {'stroke': RED}, 'gap-l': {'fill': RED},
-          'bar': {'o': 1}, 'bt1': {'o': 1, 'fill': YELLOW}, 'bt2': {'o': 1, 'fill': YELLOW}}
-    sc.change(bi(f'Residual {residual:.2e} only checks parameter change; ELBO ≤ log Z leaves a gap KL(q||p) that convergence alone does not measure.',
-                 f'残差 {residual:.2e} 只衡量参数改变量；ELBO ≤ log Z 的差距即 KL(q||p)，仅靠收敛无法衡量后验准确性。'), s4)
+          'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1}}
+    sc.change(bi(f'In this small example, a tiny last update ({res_e13:.2f} × 10⁻¹³) only means the coins stopped moving—not that the approximation is exact.',
+                 f'在这个小例子里，末轮改动小到 {res_e13:.2f} × 10⁻¹³ 只说明硬币已不再变化，不代表近似完全精确。'), s4)
 
     return sc
 

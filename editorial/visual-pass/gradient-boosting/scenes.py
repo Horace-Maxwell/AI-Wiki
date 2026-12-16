@@ -42,22 +42,22 @@ dims = {}
 
 
 def scene_train_vs_validation_prefix_curve():
-    sc = Scene(bi('Train vs validation MSE across stages',
-                  '梯度提升各前缀阶段的训练 MSE 与验证 MSE'), h=308)
+    sc = Scene(bi('Training vs validation error by round',
+                  '各轮修正的训练误差与验证误差'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=62, w=188, h=136,
+    ax = Axes(sc, 'ax', x=46, y=62, w=180, h=136,
               xlim=(-0.3, 4.3), ylim=(-0.08, 3.05),
               xticks=[0, 1, 2, 3, 4], yticks=[0.0, 1.0, 2.0, 3.0],
-              xlabel=bi('stage t', '阶段 t'),
-              ylabel=bi('MSE', '均方误差'), shown=False)
+              xlabel=bi('correction round', '修正轮次'),
+              ylabel=bi('mean sq error', '均方误差'), shown=False)
 
     # Legend above plot/card (clear of ax-yl)
-    sc.line('lg-tr-l', 176, 39, 194, 39, color=BLUE, sw=2.2, o=0)
-    sc.circle('lg-tr-d', 185, 39, 3.5, fill=BLUE, o=0)
-    sc.text('lg-tr-t', 200, 44, bi('train', '训练'), size=13, color=BLUE, weight=700, anchor='start', o=0)
-    sc.line('lg-val-l', 268, 39, 286, 39, color=RED, sw=2.2, o=0)
-    sc.circle('lg-val-d', 277, 39, 4.8, fill='none', stroke=RED, sw=1.8, o=0)
-    sc.text('lg-val-t', 292, 44, bi('val', '验证'), size=13, color=RED, weight=700, anchor='start', o=0)
+    sc.line('lg-tr-l', 166, 39, 184, 39, color=BLUE, sw=2.2, o=0)
+    sc.circle('lg-tr-d', 175, 39, 3.5, fill=BLUE, o=0)
+    sc.text('lg-tr-t', 190, 44, bi('training', '训练误差'), size=13, color=BLUE, weight=700, anchor='start', o=0)
+    sc.line('lg-val-l', 274, 39, 292, 39, color=RED, sw=2.2, o=0)
+    sc.circle('lg-val-d', 283, 39, 4.8, fill='none', stroke=RED, sw=1.8, o=0)
+    sc.text('lg-val-t', 298, 44, bi('validation', '验证误差'), size=13, color=RED, weight=700, anchor='start', o=0)
 
     ts = [0, 1, 2, 3, 4]
     sc.polyline('tr-line', ax.pts(ts, [float(v) for v in tr_mse]), color=BLUE, sw=2.2, o=0)
@@ -70,18 +70,23 @@ def scene_train_vs_validation_prefix_curve():
         sc.circle(f'val-{t}', ax.X(t), ax.Y(float(val_mse[t])), 5.8, fill='none', stroke=col, sw=1.8, o=0)
 
     # Right summary card
-    sc.rect('card', 244, 62, 148, 136, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 318, 80, f'F₀={model["initial"]}, η={model["learning_rate"]}', size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 318, 105, bi(f'tr: {tr_mse[0]}→{float(tr_mse[4]):.3f}', f'训练: {tr_mse[0]}→{float(tr_mse[4]):.3f}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 318, 130, bi(f'val t={best_stage}: {val_mse[best_stage]}', f'验证 t={best_stage}: {val_mse[best_stage]}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 318, 155, bi(f'val t=4: {float(val_mse[4]):.3f}', f'验证 t=4: {float(val_mse[4]):.3f}'), size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 318, 180, bi(f'pred t={best_stage}: {sel_preds[0]}, {sel_preds[1]}', f'预测 t={best_stage}: {sel_preds[0]}, {sel_preds[1]}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.rect('card', 236, 62, 156, 136, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 314, 80, bi(f'start {model["initial"]}, step {model["learning_rate"]}', f'初值 {model["initial"]}，步长 {model["learning_rate"]}'),
+            size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 314, 105, bi(f'train: {tr_mse[0]} → {float(tr_mse[4]):.3f}', f'训练：{tr_mse[0]} → {float(tr_mse[4]):.3f}'),
+            size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 314, 130, bi(f'best val (2): {val_mse[best_stage]}', f'第 2 轮最佳：{val_mse[best_stage]}'),
+            size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 314, 155, bi(f'round 4 val: {float(val_mse[4]):.3f}', f'第 4 轮验证：{float(val_mse[4]):.3f}'),
+            size=13, color=RED, weight=700, o=0)
+    sc.text('r4', 314, 180, bi(f'predicts {sel_preds[0]}, {sel_preds[1]}', f'所选预测：{sel_preds[0]} 与 {sel_preds[1]}'),
+            size=13, color=PURPLE, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Pass best_stage explicitly; val MSE ≠ final test score',
-               '需显式传入 best_stage；验证 MSE 不是最终测试估计'),
+    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('Request round 2 explicitly; validation ≠ test',
+               '预测须指定所选轮次；参与选型的验证非最终测试'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Training MSE decreases every stage
@@ -92,12 +97,12 @@ def scene_train_vs_validation_prefix_curve():
         'tr-0': {'o': 1}, 'tr-1': {'o': 1}, 'tr-2': {'o': 1}, 'tr-3': {'o': 1}, 'tr-4': {'o': 1},
         'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'Starting at mean F₀ = {model["initial"]} with η = {model["learning_rate"]}, training MSE drops every stage from {tr_mse[0]} to {tr_mse[4]} (≈ {float(tr_mse[4]):.3f}).',
-                 f'从均值 F₀ = {model["initial"]}、η = {model["learning_rate"]} 出发，训练 MSE 每阶段下降，从 {tr_mse[0]} 降至 {tr_mse[4]}（约 {float(tr_mse[4]):.3f}）。'), s1)
+    sc.change(bi(f'Made-up example: starting at average {model["initial"]} with step size {model["learning_rate"]}, each added correction tree lowers training error, from {tr_mse[0]} to {float(tr_mse[4]):.3f}.',
+                 f'虚构例子：从均值 {model["initial"]}、步长 {model["learning_rate"]} 出发，每加一棵修正小树，训练均方误差都下降，从 {tr_mse[0]} 降至约 {float(tr_mse[4]):.3f}。'), s1)
 
     # Step 2: Validation curve bottoms at stage 2 (1/64)
-    sc.change(bi(f'On the two validation records, MSE drops from {val_mse[0]} to {val_mse[1]} and hits its minimum {val_mse[best_stage]} at stage {best_stage} (predictions {sel_preds[0]}, {sel_preds[1]}).',
-                 f'在两条验证记录上，MSE 从 {val_mse[0]} 降至 {val_mse[1]}，在第 {best_stage} 阶段取最低值 {val_mse[best_stage]}（预测 {sel_preds[0]}、{sel_preds[1]}）。'), {
+    sc.change(bi(f'On two separate validation points, error bottoms out at {val_mse[best_stage]} after round {best_stage}, predicting {sel_preds[0]} and {sel_preds[1]}.',
+                 f'在两条独立验证记录上，均方误差在第 {best_stage} 轮降到最低值 {val_mse[best_stage]}，对应预测为 {sel_preds[0]} 与 {sel_preds[1]}。'), {
         'tr-line': {'stroke': BLUE}, 'r1': {'fill': BLUE},
         'lg-val-l': {'o': 1}, 'lg-val-d': {'o': 1}, 'lg-val-t': {'o': 1},
         'val-line-02': {'o': 1, 'stroke': YELLOW},
@@ -105,9 +110,9 @@ def scene_train_vs_validation_prefix_curve():
         'r2': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Later stages overfit validation (449/2304, 36149/82944)
-    sc.change(bi(f'Stages 3 and 4 still lower training MSE, but validation MSE climbs to {val_mse[3]} and {val_mse[4]} (≈ {float(val_mse[4]):.3f}).',
-                 f'第 3、4 阶段继续降低训练 MSE，但验证 MSE 反升至 {val_mse[3]} 与 {val_mse[4]}（约 {float(val_mse[4]):.3f}）。'), {
+    # Step 3: Later stages overfit validation
+    sc.change(bi(f'Rounds three and four keep trimming training error, yet validation error rebounds to {val_mse[3]} and then {float(val_mse[4]):.3f}.',
+                 f'第三、第四轮继续压低训练误差，但验证误差反而回升至 {val_mse[3]}，再到约 {float(val_mse[4]):.3f}。'), {
         'val-line-02': {'stroke': RED}, 'val-2': {'stroke': TEAL}, 'r2': {'fill': TEAL}, 'r4': {'fill': PURPLE},
         'val-line-24': {'o': 1, 'stroke': YELLOW},
         'val-3': {'o': 1, 'stroke': YELLOW}, 'val-4': {'o': 1, 'stroke': YELLOW},
@@ -115,8 +120,8 @@ def scene_train_vs_validation_prefix_curve():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('validation_curve does not mutate or truncate the model: pass stage=2 explicitly to predict, and validation MSE used for selection is not a final test score.',
-                 'validation_curve 不会修改或截断模型：预测须显式传入 stage=2，且参与选型的验证误差不是最终测试结果。'), {
+    sc.change(bi('Choosing round two by validation leaves the model whole: ask for round two explicitly, and do not call that score a final test.',
+                 '按验证误差选第二轮并不会截掉后面的树：预测时要明确指定第二轮，且这个分数不能当作最终测试成绩。'), {
         'val-line-24': {'stroke': RED}, 'val-3': {'stroke': RED}, 'val-4': {'stroke': RED}, 'r3': {'fill': RED},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -125,13 +130,14 @@ def scene_train_vs_validation_prefix_curve():
 
 
 def scene_learning_rate_descent_and_stall():
-    sc = Scene(bi(f'Squared-loss step ΔL(η) = −({step_coef})η(2−η)',
-                  f'平方损失一步变化 ΔL(η) = −({step_coef})η(2−η)'), h=308)
+    sc = Scene(bi('How step size changes squared error',
+                  '步长大小如何影响一步的损失变化'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=50, w=200, h=148,
+    ax = Axes(sc, 'ax', x=48, y=50, w=184, h=148,
               xlim=(0.0, 2.45), ylim=(-1.35, 1.15),
               xticks=[0, 0.5, 1, 1.5, 2], yticks=[-1.0, -0.5, 0.0, 0.5, 1.0],
-              xlabel='η', ylabel='ΔL(η)', shown=False)
+              xlabel=bi('step size', '学习率（步长）'),
+              ylabel=bi('loss change', '损失变化量'), shown=False)
 
     # Zero change reference line
     sc.line('zero', ax.X(0.0), ax.Y(0.0), ax.X(2.4), ax.Y(0.0),
@@ -147,21 +153,21 @@ def scene_learning_rate_descent_and_stall():
     sc.circle('p-over', ax.X(2.3), ax.Y(float(d_over)), 4.8, fill=RED, o=0)
 
     # Right summary card
-    sc.rect('card', 256, 50, 132, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 322, 70, bi('1st stump (ρ*=1)', '第 1 树桩 (ρ*=1)'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 322, 98, f'η=1/2: {d_half}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r2', 322, 124, f'η=1: {d_one}', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r3', 322, 150, bi('η=2: 0 · >2: +', 'η=2: 0 · >2: 升'), size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 322, 176, bi('same x → 0-upd', '同 x: 零更新停'), size=13, color=PURPLE, weight=700, o=0)
+    sc.rect('card', 242, 50, 148, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 316, 70, bi('First tree, one step', '首棵树的一步'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 316, 98, bi(f'step 1/2: {d_half}', f'步长 1/2：{d_half}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r2', 316, 124, bi(f'step 1: {d_one}', f'步长 1：{d_one}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r3', 316, 150, bi('step 2: 0; above 2: up', '步长 2 为 0；>2 反升'), size=13, color=RED, weight=700, o=0)
+    sc.text('r4', 316, 176, bi('same input: no update', '同输入冲突：零更新'), size=13, color=PURPLE, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Full-data squared-loss proof ≠ every variant or loss',
-               '全数据平方损失证明不能推广到任意变体或任意损失'),
+    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('Applies to full-data squared error, not every loss',
+               '仅针对全数据平方损失，不能推广到任意损失或变体'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: 0 < eta <= 1 gives descent (eta=1/2 -> -27/32, eta=1 -> -9/8)
+    # Step 1: 0 < eta <= 1 gives descent
     s1 = ax.show(1)
     s1.update({
         'zero': {'o': 1}, 'curve': {'o': 1},
@@ -169,28 +175,28 @@ def scene_learning_rate_descent_and_stall():
         'card': {'o': 1}, 'ch': {'o': 1},
         'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'For the first stump (Σh²={sum_h2}, n={n_tr}), ΔL(η) = −({step_coef})η(2−η): η=1/2 changes half-MSE by {d_half} and η=1 by {d_one}.',
-                 f'首轮树桩 Σh²={sum_h2}、n={n_tr}，ΔL(η)=−({step_coef})η(2−η)：η=1/2 使半 MSE 变化 {d_half}，η=1 变化 {d_one}。'), s1)
+    sc.change(bi(f'In this made-up example, the first correction tree (one split) changes half the squared error by {d_half} at step size 1/2 and {d_one} at step 1.',
+                 f'在这个虚构例子里，第一棵只分一次的修正树，在步长 1/2 时使平方误差的一半变化 {d_half}，步长 1 时变化 {d_one}。'), s1)
 
     # Step 2: eta = 2 neutral (0), eta > 2 increases loss
-    sc.change(bi(f'At η = 2, ΔL = {d_two} (dashed zero line); for η > 2 (e.g. 2.3 → +{float(d_over):.2f}), the step overshoots and increases training loss.',
-                 f'η = 2 时 ΔL = {d_two}（虚线）；η > 2（如 2.3 得 +{float(d_over):.2f}）会跨过极小点并增大训练损失。'), {
+    sc.change(bi(f'At step size 2 the change is {d_two}, and larger steps (like 2.3 giving +{float(d_over):.2f}) overshoot the bottom and raise training error.',
+                 f'步长为 2 时损失变化为 {d_two}；步长更大（如 2.3 时为 +{float(d_over):.2f}）会跨过谷底，反而增大训练损失。'), {
         'p-half': {'fill': TEAL}, 'p-one': {'fill': BLUE}, 'r1': {'fill': TEAL}, 'r2': {'fill': BLUE},
         'zero': {'stroke': YELLOW},
         'p-two': {'o': 1, 'fill': YELLOW}, 'p-over': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Conflicting responses at identical x -> zero-update stop
-    sc.change(bi(f'On conflicting records (0,0) and (0,2), residuals −1 and +1 cancel in the sole leaf: zero correction stops with MSE = {stalled["train_mse"][-1]}.',
-                 f'冲突样本 (0,0) 与 (0,2) 的残差 −1、+1 在唯一叶内抵消：零修正触发停止，MSE 保持 {stalled["train_mse"][-1]}。'), {
+    sc.change(bi(f'When two items share input 0 with targets 0 and 2, their residuals cancel out in one leaf, stopping immediately with error {stalled["train_mse"][-1]}.',
+                 f'当两条记录同在输入 0 却有目标 0 和 2 时，残差在同一叶内相互抵消，触发零更新停止，误差保持 {stalled["train_mse"][-1]}。'), {
         'zero': {'stroke': GREY},
         'p-two': {'fill': PURPLE}, 'p-over': {'fill': RED}, 'r3': {'fill': RED},
         'r4': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Our code restricts 0 < η ≤ 1; this full-data squared-loss proof does not claim every boosting variant decreases every loss for any η > 0.',
-                 '程序限定 0 < η ≤ 1；该全数据平方损失证明不能推广为“任意提升变体对任意损失都会下降”。'), {
+    sc.change(bi('Our code keeps step sizes up to 1; this full-data squared-error rule does not prove every boosting variant lowers every loss in general.',
+                 '本例程序将步长限制在 1 以内；这一全数据平方损失结论不能推广为任意提升变体在任意损失下都会下降。'), {
         'r4': {'fill': PURPLE},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

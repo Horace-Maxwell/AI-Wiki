@@ -20,7 +20,7 @@ def vector_addition():
     combine, x, y = ns['combine'], ns['x'], ns['y']
     s = combine(1, x, 1, y)   # [4, 6]
 
-    sc = Scene(bi('Adding vectors adds each coordinate', '向量相加就是逐坐标相加'), h=245)
+    sc = Scene(bi('Adding vectors adds matching slots', '向量相加就是把同位置数字相加'), h=245)
     ax = Axes(sc, 'ax', x=112, y=24, w=156, h=156, xlim=(0, 7), ylim=(0, 7),
               xlabel=bi('Apples (x₁)', '苹果（x₁）'),
               ylabel=bi('Bread (x₂)', '面包（x₂）'),
@@ -43,31 +43,31 @@ def vector_addition():
     sc.text('foot', W / 2, 232, '', size=13, fill=WHITE, o=0)
 
     s1 = ax.show(1)
-    s1.update({'vx': {'o': 1}, 'lx': {'o': 1},
+    s1.update({'vx': {'o': 1, 'color': YELLOW}, 'lx': {'o': 1, 'color': YELLOW},
                'foot': {'o': 1, 'text': bi(f'Order x = ({x[0]}, {x[1]}): {x[0]} apples, {x[1]} loaves',
                                            f'订单 x = ({x[0]}, {x[1]})：{x[0]} 个苹果，{x[1]} 条面包')}})
-    sc.change(bi(f'Start with order x = ({x[0]}, {x[1]}): {x[0]} apples along x₁ and {x[1]} loaves along x₂.',
-                 f'先画出订单 x = ({x[0]}, {x[1]})：沿 x₁ 轴 {x[0]} 个苹果，沿 x₂ 轴 {x[1]} 条面包。'), s1)
+    sc.change(bi(f'In a made-up shop order x = ({x[0]}, {x[1]}), the first slot counts {x[0]} apples and the second counts {x[1]} loaves.',
+                 f'在虚构的购物单 x = ({x[0]}, {x[1]}) 里，第一格记 {x[0]} 个苹果，第二格记 {x[1]} 条面包。'), s1)
 
-    sc.change(bi(f'A second order y = ({y[0]}, {y[1]}) arrives on the same apples-first, bread-second axes.',
-                 f'第二张订单 y = ({y[0]}, {y[1]}) 也在同一个“苹果在前、面包在后”的坐标系里。'),
+    sc.change(bi(f'A second order y = ({y[0]}, {y[1]}) uses the exact same slot order: {y[0]} apple first, {y[1]} loaves second.',
+                 f'第二张购物单 y = ({y[0]}, {y[1]}) 按同样顺序记录：{y[0]} 个苹果在前，{y[1]} 条面包在后。'),
               {'vx': {'color': BLUE}, 'lx': {'color': BLUE},
-               'vy': {'o': 1}, 'ly': {'o': 1},
+               'vy': {'o': 1, 'color': YELLOW}, 'ly': {'o': 1, 'color': YELLOW},
                'foot': {'text': bi(f'Order y = ({y[0]}, {y[1]}): {y[0]} apple, {y[1]} loaves',
                                    f'订单 y = ({y[0]}, {y[1]})：{y[0]} 个苹果，{y[1]} 条面包')}})
 
-    sc.change(bi('Slide y to start at the tip of x: its coordinates add directly onto x.',
-                 '把 y 平移到 x 的终点：它的两个坐标直接累加到 x 上。'),
+    sc.change(bi('Slide arrow y so it starts at the tip of x: its apple and bread counts add onto x.',
+                 '把箭头 y 平移到 x 的尖端：它的苹果数和面包数直接叠在 x 后面。'),
               {'vy': {'x1': ax.X(x[0]), 'y1': ax.Y(x[1]), 'x2': ax.X(s[0]), 'y2': ax.Y(s[1]), 'color': YELLOW},
                'ly': {'x': ax.X(s[0]) + 10, 'y': ax.Y(4.2), 'anchor': 'start', 'color': YELLOW}})
 
-    sc.change(bi(f'The combined arrow reaches x + y = ({s[0]}, {s[1]}): {x[0]}+{y[0]} = {s[0]} apples, {x[1]}+{y[1]} = {s[1]} loaves.',
-                 f'合成箭头落在 x + y = ({s[0]}, {s[1]})：{x[0]}+{y[0]} = {s[0]} 个苹果，{x[1]}+{y[1]} = {s[1]} 条面包。'),
-              {'vs': {'o': 1}, 'ls': {'o': 1}, 'gx': {'o': 1}, 'gy': {'o': 1},
+    sc.change(bi(f'The combined arrow lands at x + y = ({s[0]}, {s[1]}): {s[0]} apples in total and {s[1]} loaves in total.',
+                 f'合并后的总箭头落在 x + y = ({s[0]}, {s[1]})：一共 {s[0]} 个苹果、{s[1]} 条面包。'),
+              {'vs': {'o': 1, 'color': YELLOW}, 'ls': {'o': 1, 'color': YELLOW}, 'gx': {'o': 1}, 'gy': {'o': 1},
                'vy': {'color': BLUE, 'o': 0.6}, 'ly': {'color': BLUE, 'o': 0.6}})
 
-    sc.change(bi('Vector addition adds matching slots only: apples with apples, bread with bread.',
-                 '向量加法只把同位坐标相加：苹果配苹果，面包配面包。'),
+    sc.change(bi('Adding two vectors always pairs matching slots—apples with apples, bread with bread—never mixing columns.',
+                 '两个向量相加只把对应格子配对相加：苹果加苹果，面包加面包，绝不错位混加。'),
               {'vs': {'color': TEAL}, 'ls': {'color': TEAL},
                'foot': {'color': YELLOW, 'text': bi(f'({x[0]}, {x[1]}) + ({y[0]}, {y[1]}) = ({s[0]}, {s[1]})',
                                                     f'({x[0]}, {x[1]}) + ({y[0]}, {y[1]}) = ({s[0]}, {s[1]})')}})
@@ -104,31 +104,31 @@ def linear_combination():
     sc.text('foot', W / 2, 232, '', size=13, fill=WHITE, o=0)
 
     s1 = ax.show(1)
-    s1.update({'vx': {'o': 1}, 'lx': {'o': 1},
+    s1.update({'vx': {'o': 1, 'color': YELLOW}, 'lx': {'o': 1, 'color': YELLOW},
                'foot': {'o': 1, 'text': bi(f'Start: x = ({x[0]}, {x[1]})', f'起点：x = ({x[0]}, {x[1]})')}})
-    sc.change(bi(f'Start with x = ({x[0]}, {x[1]}). We will form the linear combination 2x − y.',
-                 f'从 x = ({x[0]}, {x[1]}) 出发，下面构造线性组合 2x − y。'), s1)
+    sc.change(bi(f'Start from our made-up order x = ({x[0]}, {x[1]}); scaling vectors by single numbers and adding them builds a linear combination.',
+                 f'从虚构购物单 x = ({x[0]}, {x[1]}) 出发：把向量按单个数字缩放再相加，就叫线性组合。'), s1)
 
-    sc.change(bi(f'Multiply by scalar 2: both coordinates double, stretching x to 2x = ({x2[0]}, {x2[1]}).',
-                 f'乘以标量 2：两个坐标同时翻倍，x 拉长到 2x = ({x2[0]}, {x2[1]})。'),
+    sc.change(bi(f'Multiply by the single number (scalar) 2: both slots double, stretching x to 2x = ({x2[0]}, {x2[1]}).',
+                 f'乘上单个数字（标量）2：两个格子同时翻倍，箭头拉长到 2x = ({x2[0]}, {x2[1]})。'),
               {'vx': {'x2': ax.X(x2[0]), 'y2': ax.Y(x2[1]), 'color': YELLOW},
                'lx': {'x': ax.X(x2[0]) - 6, 'y': ax.Y(x2[1]) - 10, 'anchor': 'end', 'color': YELLOW,
                       'text': f'2x = ({x2[0]}, {x2[1]})'},
                'foot': {'text': bi(f'2x = ({x2[0]}, {x2[1]})', f'2x = ({x2[0]}, {x2[1]})')}})
 
-    sc.change(bi(f'Now add −y = (−{y[0]}, −{y[1]}) from the tip of 2x, stepping left by {y[0]} and down by {y[1]}.',
-                 f'从 2x 的终点加上 −y = (−{y[0]}, −{y[1]})：向左退 {y[0]}、向下退 {y[1]}。'),
+    sc.change(bi(f'Next add −y = (−{y[0]}, −{y[1]}) from that tip, stepping left by {y[0]} apple and down by {y[1]} loaves.',
+                 f'再从该尖端加上 −y = (−{y[0]}, −{y[1]})：向左退 {y[0]} 个苹果，向下退 {y[1]} 条面包。'),
               {'vx': {'color': BLUE, 'o': 0.55}, 'lx': {'color': BLUE, 'o': 0.55},
                'vny': {'o': 1, 'x2': ax.X(res[0]), 'y2': ax.Y(res[1]), 'color': YELLOW},
                'lny': {'o': 1, 'x': ax.X(x2[0]) + 6, 'y': ax.Y(2.5), 'color': YELLOW}})
 
-    sc.change(bi(f'The result lands at ({res[0]}, {res[1]}): {res[0]} apples and {res[1]} loaves of bread.',
-                 f'结果落在 ({res[0]}, {res[1]})：{res[0]} 个苹果、{res[1]} 条面包。'),
+    sc.change(bi(f'The final arrow lands at ({res[0]}, {res[1]}): {res[0]} apples left and {res[1]} loaves of bread.',
+                 f'最终箭头落在 ({res[0]}, {res[1]})：剩下 {res[0]} 个苹果、{res[1]} 条面包。'),
               {'vr': {'o': 1, 'color': YELLOW}, 'lr': {'o': 1, 'color': YELLOW},
                'vny': {'color': RED, 'o': 0.55}, 'lny': {'color': RED, 'o': 0.55}})
 
-    sc.change(bi('Negative scalars are valid in linear combinations; application rules decide if subtracting an order is allowed.',
-                 '负系数在数学的线性组合里合法；实际业务中能否减单，由应用规则决定。'),
+    sc.change(bi('Negative multipliers work cleanly in math, while real-world rules decide whether subtracting an order makes sense.',
+                 '负倍数在数学里完全合法；至于实际场景能否减掉一张订单，则由业务规则决定。'),
               {'vr': {'color': TEAL}, 'lr': {'color': TEAL},
                'foot': {'color': YELLOW, 'text': bi(f'2({x[0]}, {x[1]}) − ({y[0]}, {y[1]}) = ({res[0]}, {res[1]})',
                                                     f'2({x[0]}, {x[1]}) − ({y[0]}, {y[1]}) = ({res[0]}, {res[1]})')}})

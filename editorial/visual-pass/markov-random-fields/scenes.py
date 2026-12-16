@@ -36,14 +36,14 @@ dims = {}
 
 
 def scene_potentials_and_partition():
-    sc = Scene(bi('Chain A—B—C: unnormalized weights and Z',
-                  '链 A—B—C：未归一化权重与配分函数 Z'), h=308)
+    sc = Scene(bi('Local neighbor scores to probabilities',
+                  '从局部相邻打分到整体概率'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=54, w=332, h=140,
               xlim=(-0.6, 7.6), ylim=(0, 14.5),
               xticks=[], yticks=[0, 4, 8, 12],
-              xlabel=bi('binary state (A, B, C)', '二进制状态 (A, B, C)'),
-              ylabel=bi('weight', '权重'), shown=False)
+              xlabel=bi('three-pixel pattern (A, B, C)', '三格标签组合 (A, B, C)'),
+              ylabel=bi('score', '打分权重'), shown=False)
 
     for i, (s, w) in enumerate(zip(states, weights)):
         cx = ax.X(i)
@@ -55,86 +55,88 @@ def scene_potentials_and_partition():
         sc.rect(f'b-{i}', cx - 13, yv, 26, ax.Y(0) - yv,
                 fill=col, fill_opacity=0.7, stroke=col, sw=1.3, rx=3, o=0)
         sc.text(f'wl-{i}', cx, yv - 6, f'{w}', size=13, color=col, weight=700, o=0)
-        # Stagger normalized fraction labels slightly on adjacent short bars so they never collide
         py_off = 18 if i in (2, 4) else 6
         sc.text(f'pl-{i}', cx, yv - py_off, f'{joint[s]}', size=13, color=PURPLE, weight=700, o=0)
 
-    sc.text('z-lbl', ax.X(3.5), ax.Y(13.3), f'Z = {z}', size=13, color=YELLOW, weight=700, o=0)
+    sc.text('z-lbl', ax.X(3.5), ax.Y(13.3), bi(f'total = {z}', f'总分 Z = {z}'), size=13, color=YELLOW, weight=700, o=0)
 
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi(f'Z = {z}  |  ×{scale_k} potential → Z = {z_scaled}, p(x) unchanged',
-               f'Z = {z}  |  势整体 ×{scale_k} → Z = {z_scaled}，p(x) 不变'),
+            bi(f'×{scale_k} one table → total {z_scaled}, shares same',
+               f'单张打分表 ×{scale_k} → 总分 {z_scaled}，概率不变'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: Show all 8 weights
+    # Step 1: Show all 8 weights highlighted in yellow
     s1 = ax.show(1)
     for i in range(len(states)):
         s1[f'xtk-{i}'] = {'o': 1}
         s1[f'xtl-{i}'] = {'o': 1}
-        s1[f'b-{i}'] = {'o': 1}
+        s1[f'b-{i}'] = {'o': 1, 'stroke': YELLOW}
         s1[f'wl-{i}'] = {'o': 1}
-    sc.change(bi(f'Multiplying ψ_A, ψ_AB, ψ_BC assigns {len(states)} positive weights ({", ".join(str(w) for w in weights)}); potentials need not sum to 1.',
-                 f'将 ψ_A、ψ_AB、ψ_BC 相乘得到 {len(states)} 个正权重（{",".join(str(w) for w in weights)}）；单个势不必和为 1。'), s1)
+    sc.change(bi(f'For three made-up neighbor pixels A—B—C, multiplying local agreement scores gives {len(states)} positive pattern weights that need not add to 1.',
+                 f'对三个虚构的相邻格子 A—B—C，把局部偏好打分相乘会给 {len(states)} 种组合各算出一个正权重，单个打分不必相加为 1。'), s1)
 
     # Step 2: Highlight all-equal states 000 and 111
-    sc.change(bi(f'Agreement potentials favor equal neighbors: 000 gets {weights[0]} and 111 gets {weights[7]} (also boosted by ψ_A(1) = {unary_a[1]}).',
-                 f'相容势偏好相邻标签一致：000 权重为 {weights[0]}，111 因 ψ_A(1) = {unary_a[1]} 加成达到 {weights[7]}。'), {
+    s2 = {
         'b-0': {'stroke': YELLOW}, 'wl-0': {'fill': YELLOW},
         'b-7': {'stroke': YELLOW}, 'wl-7': {'fill': YELLOW},
-    })
+    }
+    for i in range(1, 7):
+        s2[f'b-{i}'] = {'stroke': BLUE}
+    sc.change(bi(f'Neighbor-agreement rules favor matching labels: all-zero 000 gets weight {weights[0]}, while all-one 111 gets {weights[7]} with the extra boost on A.',
+                 f'相邻一致的打分更高：全零 000 权重为 {weights[0]}，全一 111 加上对 A 的额外偏好后权重达到 {weights[7]}。'), s2)
 
-    # Step 3: Normalize by Z=36
+    # Step 3: Normalize by total = 36
     s3 = {'b-0': {'stroke': TEAL}, 'b-7': {'stroke': YELLOW}, 'b-2': {'stroke': YELLOW},
           'z-lbl': {'o': 1, 'fill': YELLOW}}
     for i in range(len(states)):
         s3[f'wl-{i}'] = {'o': 0}
         s3[f'pl-{i}'] = {'o': 1, 'fill': YELLOW if i in (2, 7) else PURPLE}
-    sc.change(bi(f'Dividing every weight by Z = {z} gives exact joint probabilities from {joint[(0, 1, 0)]} (010) up to {joint[(1, 1, 1)]} (111).',
-                 f'把所有权重除以总和 Z = {z}，得到精确联合概率，从 010 的 {joint[(0, 1, 0)]} 到 111 的 {joint[(1, 1, 1)]}。'), s3)
+    sc.change(bi(f'Dividing every weight by the total {z} turns raw scores into probabilities, from {joint[(0, 1, 0)]} on the shortest bar up to {joint[(1, 1, 1)]} on the tallest.',
+                 f'把每个权重都除以总分 Z = {z}，就把原始打分变成概率，从最矮柱的 {joint[(0, 1, 0)]} 到最高柱的 {joint[(1, 1, 1)]}。'), s3)
 
-    # Step 4: Scaling invariance and positivity condition
-    sc.change(bi(f'Scaling ψ_AB by {scale_k} gives Z = {z_scaled}, p(x) unchanged; for strictly positive finite p, Hammersley–Clifford equates factorization and the local Markov property.',
-                 f'若 ψ_AB 乘 {scale_k}，Z 变为 {z_scaled} 而 p(x) 不变；对严格正的有限分布，Hammersley–Clifford 使因子分解与局部马尔可夫性等价。'), {
+    # Step 4: Scaling invariance
+    sc.change(bi(f'In this small example, multiplying one local table by {scale_k} raises the total from {z} to {z_scaled}, leaving every normalized probability unchanged.',
+                 f'在这个小例子里，把某张局部打分表整体乘 {scale_k} 只会把总分从 {z} 变成 {z_scaled}，归一化后的所有概率完全不变。'), {
         'b-2': {'stroke': BLUE}, 'b-7': {'stroke': TEAL},
         'pl-2': {'fill': PURPLE}, 'pl-7': {'fill': PURPLE},
         'z-lbl': {'fill': TEAL},
-        'bar': {'o': 1}, 'bt': {'o': 1},
+        'bar': {'o': 1, 'stroke': YELLOW}, 'bt': {'o': 1, 'fill': YELLOW},
     })
 
     return sc
 
 
 def scene_conditional_vs_marginal_independence():
-    sc = Scene(bi('No AC edge: marginal vs conditional given B',
-                  '没有 AC 边：边缘相关与给定 B 条件独立'), h=308)
+    sc = Scene(bi('Why A and C stay linked until B is known',
+                  '未观察 B 时 A 与 C 仍有关联'), h=308)
 
     rows = [
-        ('m', 48, bi('Marginal', '边缘'), f'P(A=1,C=1) = {p_ac}', f'P(A=1)P(C=1) = {p_a_p_c}',
-         bi('≠', '≠'), RED),
-        ('b0', 104, 'B = 0', f'P(1,1|0) = {p_ac_b0}', f'{p_a_b0} × {p_c_b0} = {p_a_b0 * p_c_b0}',
-         '=', TEAL),
-        ('b1', 160, 'B = 1', f'P(1,1|1) = {p_ac_b1}', f'{p_a_b1} × {p_c_b1} = {p_a_b1 * p_c_b1}',
-         '=', BLUE),
+        ('m', 48, bi('B unknown', '未知 B'), bi(f'both 1: {p_ac}', f'同为 1: {p_ac}'),
+         bi(f'separate: {p_a_p_c}', f'各自乘: {p_a_p_c}'), '≠', RED),
+        ('b0', 104, 'B = 0', bi(f'both 1: {p_ac_b0}', f'同为 1: {p_ac_b0}'),
+         f'{p_a_b0} × {p_c_b0} = {p_a_b0 * p_c_b0}', '=', TEAL),
+        ('b1', 160, 'B = 1', bi(f'both 1: {p_ac_b1}', f'同为 1: {p_ac_b1}'),
+         f'{p_a_b1} × {p_c_b1} = {p_a_b1 * p_c_b1}', '=', BLUE),
     ]
 
     for key, y0, tag, left_txt, right_txt, sym, col in rows:
         cy = y0 + 23
         sc.rect(f'box-{key}', 16, y0, 368, 46, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-        sc.text(f'tag-{key}', 52, cy + 5, tag, size=13, color=col, weight=700, o=0)
-        sc.text(f'l-{key}', 158, cy + 5, left_txt, size=13, color=WHITE, weight=700, o=0)
-        sc.text(f's-{key}', 230, cy + 5, sym, size=14, color=col, weight=700, o=0)
+        sc.text(f'tag-{key}', 54, cy + 5, tag, size=13, color=col, weight=700, o=0)
+        sc.text(f'l-{key}', 156, cy + 5, left_txt, size=13, color=WHITE, weight=700, o=0)
+        sc.text(f's-{key}', 224, cy + 5, sym, size=14, color=col, weight=700, o=0)
         sc.text(f'r-{key}', 308, cy + 5, right_txt, size=13, color=WHITE, weight=700, o=0)
 
-    # Bottom bar: local conditional P(B=1|A=0,C=0) = 1/7
+    # Bottom bar: local conditional when A = 0, C = 0
     sc.rect('bar', 16, 224, 368, 56, fill='#172136', stroke=PURPLE, sw=1.3, rx=8, o=0)
     sc.text('bt1', 200, 246,
-            bi(f'Local Markov: P(B=1 | A=0, C=0) = {p_b1_00}  (ψ_A cancels)',
-               f'局部马尔可夫：P(B=1 | A=0, C=0) = {p_b1_00}（ψ_A 相消）'),
+            bi(f'When A = 0, C = 0: chance B = 1 is {p_b1_00}',
+               f'当 A = 0、C = 0 时：B = 1 概率为 {p_b1_00}'),
             size=13, color=PURPLE, weight=700, o=0)
     sc.text('bt2', 200, 268,
-            bi('Observing B separates A and C along A—B—C',
-               '观察 B 后，链 A—B—C 上的 A 与 C 被分离'),
+            bi('Knowing middle B blocks the link A—B—C',
+               '一旦已知中间的 B，A 与 C 就不再互相牵连'),
             size=13, color=GREY, o=0)
 
     def show_row(key, col, hl=True):
@@ -147,28 +149,28 @@ def scene_conditional_vs_marginal_independence():
             f'r-{key}': {'o': 1},
         }
 
-    # Step 1: Marginal association
-    sc.change(bi(f'Even without an AC edge, A and C are not marginally independent: P(A=1,C=1) = {p_ac} ≠ P(A=1)P(C=1) = {p_a_p_c}.',
-                 f'即使没有 AC 边，A 与 C 边缘并不独立：P(A=1,C=1) = {p_ac} ≠ P(A=1)P(C=1) = {p_a_p_c}。'),
+    # Step 1: Marginal association when B is unknown
+    sc.change(bi(f'Made-up chain A—B—C: no direct A—C link, yet with B unknown, both being 1 has chance {p_ac}, not {p_a_p_c} (separate chances multiplied).',
+                 f'虚构的链 A—B—C：A 与 C 没有直接连边，但未知 B 时两者同为 1 的概率是 {p_ac}，不等于各自概率相乘的 {p_a_p_c}。'),
               show_row('m', RED, hl=True))
 
-    # Step 2: Condition on B=0
+    # Step 2: Condition on B = 0
     s2 = show_row('m', RED, hl=False)
     s2.update(show_row('b0', TEAL, hl=True))
-    sc.change(bi(f'Fixing B = 0 splits the remaining potentials into A-only and C-only parts: P(A=1,C=1|B=0) = {p_ac_b0} = ({p_a_b0})({p_c_b0}).',
-                 f'固定 B = 0 后剩余势拆成 A 与 C 两部分：P(A=1,C=1|B=0) = {p_ac_b0} = ({p_a_b0})({p_c_b0})。'), s2)
+    sc.change(bi(f'Fix the middle at B = 0 and the ends split apart: both ends being one has chance {p_ac_b0}, exactly {p_a_b0} times {p_c_b0}.',
+                 f'固定中间格 B = 0，两端就拆开了：两端都取一的概率为 {p_ac_b0}，恰好等于 {p_a_b0} 乘以 {p_c_b0}。'), s2)
 
-    # Step 3: Condition on B=1
+    # Step 3: Condition on B = 1
     s3 = show_row('b0', TEAL, hl=False)
     s3.update(show_row('b1', BLUE, hl=True))
-    sc.change(bi(f'Fixing B = 1 likewise factorizes exactly: P(A=1,C=1|B=1) = {p_ac_b1} = ({p_a_b1})({p_c_b1}), confirming A ⊥ C | B.',
-                 f'固定 B = 1 同样精确分解：P(A=1,C=1|B=1) = {p_ac_b1} = ({p_a_b1})({p_c_b1})，验证 A ⊥ C | B。'), s3)
+    sc.change(bi(f'Fix B = 1 and they split the same way: both ends being one has chance {p_ac_b1}, exactly {p_a_b1} times {p_c_b1}.',
+                 f'固定 B = 1 也一样：两端都取一的概率为 {p_ac_b1}，恰好等于 {p_a_b1} 乘以 {p_c_b1}。'), s3)
 
     # Step 4: Local conditional of B given neighbors
     s4 = show_row('b1', BLUE, hl=False)
-    s4.update({'bar': {'o': 1, 'stroke': YELLOW}, 'bt1': {'o': 1, 'fill': YELLOW}, 'bt2': {'o': 1}})
-    sc.change(bi(f'Observing B separates A and C; at A=0, C=0, ψ_A cancels and B=0, 1 get weights {weights[0]} and {weights[2]}, giving P(B=1|A=0,C=0) = {p_b1_00}.',
-                 f'观察 B 会把 A 与 C 分离；当 A=0、C=0 时 ψ_A 相消，B=0、1 权重为 {weights[0]} 与 {weights[2]}，得 P(B=1|A=0,C=0) = {p_b1_00}。'), s4)
+    s4.update({'bar': {'o': 1, 'stroke': YELLOW}, 'bt1': {'o': 1, 'fill': YELLOW}, 'bt2': {'o': 1, 'fill': YELLOW}})
+    sc.change(bi(f'In this small example, with both ends zero, B zero weighs {weights[0]} and B one weighs {weights[2]}, so B one has chance {p_b1_00}.',
+                 f'在这个小例子里，两端都为零时，B 取零的权重是 {weights[0]}，取一的权重是 {weights[2]}，所以 B 取一的概率为 {p_b1_00}。'), s4)
 
     return sc
 

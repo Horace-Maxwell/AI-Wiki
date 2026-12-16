@@ -23,10 +23,10 @@ dims = {}
 
 
 def scene_shift_avoids_overflow():
-    sc = Scene(bi('Subtract m = 1001 before exponentiating', '先减去最大值 m = 1001 再取指数'), h=308)
+    sc = Scene(bi('Shift down by the max so exponents fit', '先减去最大值，指数就不会爆表'), h=308)
 
-    # Top lane: Naive log(e^1000 + e^1001)
-    sc.text('h1', 20, 56, bi('Naive: log(e¹⁰⁰⁰ + e¹⁰⁰¹)', '直接计算：log(e¹⁰⁰⁰ + e¹⁰⁰¹)'),
+    # Top lane: Direct way
+    sc.text('h1', 20, 56, bi('Direct way: log(e¹⁰⁰⁰ + e¹⁰⁰¹)', '直接硬算：log(e¹⁰⁰⁰ + e¹⁰⁰¹)'),
             size=13, color=RED, weight=700, anchor='start', o=0)
 
     sc.rect('n1', 20, 68, 96, 48, fill='#172136', stroke=BLUE, sw=1.3, rx=6, o=0)
@@ -36,19 +36,19 @@ def scene_shift_avoids_overflow():
     sc.text('na1', 129, 98, '→', size=16, color=WHITE, weight=700, o=0)
     sc.rect('n2', 142, 68, 104, 48, fill='#172136', stroke=RED, sw=1.3, rx=6, o=0)
     sc.text('n2a', 194, 86, 'e¹⁰⁰⁰, e¹⁰⁰¹', size=13, color=GREY, o=0)
-    sc.text('n2b', 194, 106, bi('Overflow', '直接溢出'), size=13, color=RED, weight=700, o=0)
+    sc.text('n2b', 194, 106, bi('Overflows', '直接溢出'), size=13, color=RED, weight=700, o=0)
 
     sc.text('na2', 259, 98, '→', size=16, color=WHITE, weight=700, o=0)
     sc.rect('n3', 272, 68, 108, 48, fill='#172136', stroke=RED, sw=1.3, rx=6, o=0)
-    sc.text('n3a', 326, 86, bi('Result', '结果'), size=13, color=GREY, o=0)
-    sc.text('n3b', 326, 106, bi('Fails / inf', '失败 / inf'), size=13, color=RED, weight=700, o=0)
+    sc.text('n3a', 326, 86, bi('Result', '计算结果'), size=13, color=GREY, o=0)
+    sc.text('n3b', 326, 106, bi('Fails (∞)', '失败 (∞)'), size=13, color=RED, weight=700, o=0)
 
-    # Bottom lane: Shifted by m = 1001
-    sc.text('h2', 20, 148, bi('Shifted: m + log(e⁻¹ + e⁰)', '平移公式：m + log(e⁻¹ + e⁰)'),
+    # Bottom lane: Safe shift by 1001
+    sc.text('h2', 20, 148, bi('Safe shift: 1001 + log(e⁻¹ + e⁰)', '安全平移：1001 + log(e⁻¹ + e⁰)'),
             size=13, color=TEAL, weight=700, anchor='start', o=0)
 
     sc.rect('s1', 20, 160, 96, 48, fill='#172136', stroke=BLUE, sw=1.3, rx=6, o=0)
-    sc.text('s1a', 68, 178, bi('Subtract 1001', '减去 1001'), size=13, color=GREY, o=0)
+    sc.text('s1a', 68, 178, bi('Minus 1001', '减去 1001'), size=13, color=GREY, o=0)
     sc.text('s1b', 68, 198, '−1, 0', size=13, color=WHITE, weight=700, o=0)
 
     sc.text('sa1', 129, 190, '→', size=16, color=WHITE, weight=700, o=0)
@@ -58,65 +58,65 @@ def scene_shift_avoids_overflow():
 
     sc.text('sa2', 259, 190, '→', size=16, color=WHITE, weight=700, o=0)
     sc.rect('s3', 272, 160, 108, 48, fill='#172136', stroke=TEAL, sw=1.3, rx=6, o=0)
-    sc.text('s3a', 326, 178, bi('Add back m', '补回 m'), size=13, color=GREY, o=0)
+    sc.text('s3a', 326, 178, bi('Add 1001', '加回 1001'), size=13, color=GREY, o=0)
     sc.text('s3b', 326, 198, f'{lse_big:.3f}', size=13, color=TEAL, weight=700, o=0)
 
     # Bottom bar
-    sc.rect('bar', 20, 244, 360, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 16, 244, 368, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 244 + 20 + 5,
-            bi(f'1001 ≤ {lse_big:.3f} ≤ {upper_big:.3f} (m + log 2)',
-               f'1001 ≤ {lse_big:.3f} ≤ {upper_big:.3f}（m + log 2）'),
+            bi(f'Stays between 1001 and {upper_big:.3f}',
+               f'结果落在 1001 与 {upper_big:.3f} 之间'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Raw scores 1000, 1001
-    sc.change(bi('Start with unnormalized log scores 1000 and 1001—the true answer fits, yet e¹⁰⁰⁰ overflows binary64.',
-                 '从对数分数 1000 和 1001 出发：最终答案装得下，但 e¹⁰⁰⁰ 在 binary64 里会直接溢出。'), {
+    sc.change(bi('Take two made-up log scores, 1000 and 1001: their combined log score is near 1001, easy for a computer to store.',
+                 '取两个虚构对数分数 1000 和 1001：合并后的最终结果就在 1001 附近，普通浮点数完全装得下。'), {
         'h1': {'o': 1}, 'n1': {'o': 1, 'stroke': YELLOW}, 'n1a': {'o': 1}, 'n1b': {'o': 1},
     })
 
     # Step 2: Naive path overflows
-    sc.change(bi('Direct exponentiation overflows before log can bring the result back into range.',
-                 '直接取指数在 log 把结果拉回范围之前就已经溢出失败。'), {
+    sc.change(bi('Yet raising e to 1000 first blows past what ordinary floating-point numbers can hold, turning into infinity before log can shrink it.',
+                 '但如果先直接算 e 的 1000 次方，中途就会超出普通浮点数的上限变成无穷大，等不到取对数就失败了。'), {
         'n1': {'stroke': BLUE}, 'n1b': {'fill': WHITE},
         'na1': {'o': 1}, 'n2': {'o': 1, 'stroke': YELLOW}, 'n2a': {'o': 1}, 'n2b': {'o': 1, 'fill': YELLOW},
         'na2': {'o': 1}, 'n3': {'o': 1, 'stroke': YELLOW}, 'n3a': {'o': 1}, 'n3b': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Subtract m = 1001 and sum shifted exponentials in [1, 2]
-    sc.change(bi(f'Subtracting m = 1001 shifts scores to [−1, 0], so e⁻¹ + e⁰ ≈ {sum_shifted:.3f} stays safely in [1, 2].',
-                 f'先减最大值 m = 1001 把分数移到 [−1, 0]，使 e⁻¹ + e⁰ ≈ {sum_shifted:.3f} 安全落在 [1, 2] 内。'), {
+    # Step 3: Subtract 1001 and sum shifted exponentials
+    sc.change(bi(f'Fix: subtract the top score (1001) first to get −1 and 0, so the exponentials add up safely to about {sum_shifted:.3f}.',
+                 f'解决办法：先减去最大分 1001 得到 −1 和 0，指数相加只有约 {sum_shifted:.3f}，非常安全。'), {
         'n2': {'stroke': RED}, 'n2b': {'fill': RED}, 'n3': {'stroke': RED}, 'n3b': {'fill': RED},
         'h2': {'o': 1}, 's1': {'o': 1, 'stroke': YELLOW}, 's1a': {'o': 1}, 's1b': {'o': 1},
         'sa1': {'o': 1}, 's2': {'o': 1, 'stroke': YELLOW}, 's2a': {'o': 1}, 's2b': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 4: Take log and add back m = 1001
-    sc.change(bi(f'Taking log and adding m = 1001 back yields {lse_big:.3f} without any intermediate overflow.',
-                 f'取对数再补回 m = 1001，即可得到 {lse_big:.3f}，全程没有任何中间溢出。'), {
+    # Step 4: Take log and add back 1001
+    sc.change(bi(f'Take the log of that small sum and add 1001 back to recover {lse_big:.3f} with no overflow along the way.',
+                 f'对这个安全的和取对数，再把 1001 加回来，就稳稳算出 {lse_big:.3f}，全程不会溢出。'), {
         's1': {'stroke': BLUE}, 's2': {'stroke': TEAL}, 's2b': {'fill': TEAL},
         'sa2': {'o': 1}, 's3': {'o': 1, 'stroke': YELLOW}, 's3a': {'o': 1}, 's3b': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 5: Bounds m <= L(x) <= m + log n
-    sc.change(bi(f'Every shifted exponent is ≤ 0 and at least one is 0, guaranteeing 1001 ≤ L(x) ≤ {upper_big:.3f}.',
-                 f'所有平移后指数均 ≤ 0 且至少一项为 0，从而保证 1001 ≤ L(x) ≤ {upper_big:.3f}。'), {
+    # Step 5: Bounds
+    sc.change(bi(f'Because shifted scores never exceed 0, the sum stays at least 1—pinning the answer between 1001 and {upper_big:.3f}.',
+                 f'平移后没有正指数且最大项为 0，指数和至少是 1，结果必定落在 1001 与 {upper_big:.3f} 之间。'), {
         's3': {'stroke': TEAL}, 's3b': {'fill': TEAL},
-        'bar': {'o': 1}, 'bt': {'o': 1},
+        'bar': {'o': 1, 'stroke': YELLOW}, 'bt': {'o': 1, 'fill': YELLOW},
     })
 
     return sc
 
 
 def scene_log_softmax_shifted_coords():
-    sc = Scene(bi('Keep log-softmax in shifted coordinates', '在平移后的坐标里直接算 log-softmax'), h=308)
+    sc = Scene(bi('Stay shifted so huge numbers do not cancel', '留在平移坐标里，避免大数相减丢精度'), h=308)
 
-    # Top lane: Naive x - logsumexp(x) for x = [1e16, 1e16]
-    sc.text('h1', 20, 56, bi('Naive: x − logsumexp(x) at x = [10¹⁶, 10¹⁶]', '直接相减：x = [10¹⁶, 10¹⁶] 时算 x − logsumexp(x)'),
+    # Top lane: Add back & subtract at [10^16, 10^16]
+    sc.text('h1', 20, 56, bi('Add back & subtract at [10¹⁶, 10¹⁶]', '先加回再相减（分数同为 10¹⁶）'),
             size=13, color=RED, weight=700, anchor='start', o=0)
 
     sc.rect('n1', 20, 68, 102, 48, fill='#172136', stroke=BLUE, sw=1.3, rx=6, o=0)
     sc.text('n1a', 71, 86, bi('10¹⁶ + log 2', '10¹⁶ 加 log 2'), size=13, color=GREY, o=0)
-    sc.text('n1b', 71, 106, bi('rounds → 10¹⁶', '舍入 → 10¹⁶'), size=13, color=YELLOW, weight=700, o=0)
+    sc.text('n1b', 71, 106, bi('rounds → 10¹⁶', '舍入成 10¹⁶'), size=13, color=YELLOW, weight=700, o=0)
 
     sc.text('na1', 135, 98, '→', size=16, color=WHITE, weight=700, o=0)
     sc.rect('n2', 148, 68, 104, 48, fill='#172136', stroke=RED, sw=1.3, rx=6, o=0)
@@ -125,11 +125,11 @@ def scene_log_softmax_shifted_coords():
 
     sc.text('na2', 265, 98, '→', size=16, color=WHITE, weight=700, o=0)
     sc.rect('n3', 278, 68, 102, 48, fill='#172136', stroke=RED, sw=1.3, rx=6, o=0)
-    sc.text('n3a', 329, 86, bi('Error', '误差'), size=13, color=GREY, o=0)
+    sc.text('n3a', 329, 86, bi('Wrong', '结果错误'), size=13, color=GREY, o=0)
     sc.text('n3b', 329, 106, bi('log 2 lost', '丢失 log 2'), size=13, color=RED, weight=700, o=0)
 
-    # Bottom lane: Shifted log_softmax
-    sc.text('h2', 20, 148, bi('Direct: shifted − log(Σ e^(shifted))', '直接平移：shifted − log(Σ e^(shifted))'),
+    # Bottom lane: Stay shifted
+    sc.text('h2', 20, 148, bi('Stay shifted: subtract log 2 from 0', '留在平移后：直接从 0 减去 log 2'),
             size=13, color=TEAL, weight=700, anchor='start', o=0)
 
     sc.rect('s1', 20, 160, 102, 48, fill='#172136', stroke=BLUE, sw=1.3, rx=6, o=0)
@@ -143,33 +143,33 @@ def scene_log_softmax_shifted_coords():
 
     sc.text('sa2', 265, 190, '→', size=16, color=WHITE, weight=700, o=0)
     sc.rect('s3', 278, 160, 102, 48, fill='#172136', stroke=TEAL, sw=1.3, rx=6, o=0)
-    sc.text('s3a', 329, 178, bi('Correct', '正确'), size=13, color=GREY, o=0)
-    sc.text('s3b', 329, 198, bi('−log 2', '得 −log 2'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('s3a', 329, 178, bi('Kept', '结果准确'), size=13, color=GREY, o=0)
+    sc.text('s3b', 329, 198, bi('−log 2', '保住 −log 2'), size=13, color=TEAL, weight=700, o=0)
 
     # Bottom bar
-    sc.rect('bar', 20, 244, 360, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 16, 244, 368, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 244 + 20 + 5,
-            bi('Never add back a huge m just to subtract it again',
-               '别把巨大的 m 加回去再相减，直接留在平移坐标里'),
+            bi('Stay shifted instead of canceling giants',
+               '留在平移坐标中，别让两个巨数相减'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: 1e16 + log 2 rounds back to 1e16
-    sc.change(bi('For x = [10¹⁶, 10¹⁶], adding log 2 ≈ 0.693 to 10¹⁶ rounds right back to 10¹⁶ in binary64.',
-                 '对 x = [10¹⁶, 10¹⁶]，把 log 2 ≈ 0.693 加到 10¹⁶ 上在 binary64 里会直接舍入回 10¹⁶。'), {
+    sc.change(bi('With two tied made-up scores of 10¹⁶, adding 0.693 (log 2) is too tiny for ordinary floating-point precision and rounds right back.',
+                 '当两个虚构分数同为 10¹⁶ 时，加上 0.693（即 log 2）在普通浮点精度下太微小，会被直接舍掉。'), {
         'h1': {'o': 1}, 'n1': {'o': 1, 'stroke': YELLOW}, 'n1a': {'o': 1}, 'n1b': {'o': 1},
     })
 
-    # Step 2: Subtracting x - logsumexp(x) gives 0 instead of -log 2
-    sc.change(bi('Subtracting x − logsumexp(x) then yields 0 instead of −log 2, erasing the normalization term.',
-                 '再算 x − logsumexp(x) 就会得到 0 而不是 −log 2，归一化项被彻底抹掉。'), {
+    # Step 2: Subtracting gives 0 instead of -log 2
+    sc.change(bi('Subtracting that rounded total from the raw score computes 10¹⁶ − 10¹⁶ = 0, wiping out the true half-and-half log share.',
+                 '再用原始大分数减去这个舍入后的总和，就会算出 10¹⁶ − 10¹⁶ = 0，把对半分的对数概率彻底抹掉。'), {
         'n1': {'stroke': BLUE}, 'n1b': {'fill': WHITE},
         'na1': {'o': 1}, 'n2': {'o': 1, 'stroke': YELLOW}, 'n2a': {'o': 1}, 'n2b': {'o': 1, 'fill': YELLOW},
         'na2': {'o': 1}, 'n3': {'o': 1, 'stroke': YELLOW}, 'n3a': {'o': 1}, 'n3b': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Subtracting log_total from shifted [0, 0] keeps -log 2
-    sc.change(bi(f'log_softmax subtracts log 2 from shifted = [0, 0] and keeps −log 2 ≈ {neg_log2:.3f}.',
-                 f'log_softmax 直接从平移后的 [0, 0] 减去 log 2，保留了 −log 2 ≈ {neg_log2:.3f}。'), {
+    # Step 3: Subtracting from shifted [0, 0] keeps -log 2
+    sc.change(bi(f'Instead, keep the shifted scores [0, 0] and subtract log 2 right there, preserving the true log-probability {neg_log2:.3f}.',
+                 f'正确做法是保留平移后的 [0, 0]，直接减去 log 2，就能完整留住真实的对数概率 {neg_log2:.3f}。'), {
         'n2': {'stroke': RED}, 'n2b': {'fill': RED}, 'n3': {'stroke': RED}, 'n3b': {'fill': RED},
         'h2': {'o': 1}, 's1': {'o': 1, 'stroke': YELLOW}, 's1a': {'o': 1}, 's1b': {'o': 1},
         'sa1': {'o': 1}, 's2': {'o': 1, 'stroke': YELLOW}, 's2a': {'o': 1}, 's2b': {'o': 1, 'fill': YELLOW},
@@ -177,11 +177,11 @@ def scene_log_softmax_shifted_coords():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Staying in shifted coordinates avoids canceling huge rounded numbers in both log-softmax and loss.',
-                 '留在平移坐标中既能保住 log-softmax，也能避免交叉熵损失在相减时丢精度。'), {
+    sc.change(bi('For normalized log-probabilities and losses, finish the subtraction in shifted coordinates instead of adding a giant max back.',
+                 '算对数概率或分类损失时，直接在平移后的小数字上做减法，千万别把巨大的最大值加回去再相减。'), {
         's1': {'stroke': BLUE}, 's2': {'stroke': TEAL}, 's2b': {'fill': TEAL},
         's3': {'stroke': TEAL}, 's3b': {'fill': TEAL},
-        'bar': {'o': 1}, 'bt': {'o': 1},
+        'bar': {'o': 1, 'stroke': YELLOW}, 'bt': {'o': 1, 'fill': YELLOW},
     })
 
     return sc

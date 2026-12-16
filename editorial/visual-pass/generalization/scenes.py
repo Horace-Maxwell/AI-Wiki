@@ -36,13 +36,13 @@ dims = {}
 
 
 def scene_group_mixture_shift_line():
-    sc = Scene(bi('Group-mixture shift with fixed conditionals',
-                  '条件分布固定时的组混合权重迁移'), h=308)
+    sc = Scene(bi('Shifting group mix raises total error',
+                  '花体占比升高会拉高总体错误率'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=54, w=332, h=136,
               xlim=(-4, 106), ylim=(0, 46),
               xticks=[0, 25, 50, 75, 100], yticks=[0, 10, 20, 30, 40],
-              xlabel=bi('ornate group share q (%)', '花体组权重 q (%)'),
+              xlabel=bi('ornate share (%)', '花体占比 (%)'),
               ylabel=bi('error (%)', '错误率 (%)'), shown=False)
 
     # Mixture risk line from (0, 2%) to (100, 40%)
@@ -57,62 +57,64 @@ def scene_group_mixture_shift_line():
     sc.line('ceil', ax.X(0), ax.Y(r_worst), ax.X(100), ax.Y(r_worst),
             color=RED, sw=1.3, dash='4 3', o=0)
     sc.text('ceil-l', ax.X(4), ax.Y(r_worst) - 6,
-            bi(f'max R_g = {r_worst:g}%', f'最坏组上界 = {r_worst:g}%'),
+            bi(f'worst group: {r_worst:g}%', f'最坏组上界：{r_worst:g}%'),
             size=13, color=RED, weight=700, anchor='start', o=0)
 
-    # Marker P at (5%, 3.9%) — label placed cleanly above-left in clear space
+    # Marker P at (5%, 3.9%)
     sc.circle('pP', ax.X(q_P), ax.Y(r_P), r=4.8, fill=TEAL, stroke=TEAL, o=0)
     sc.line('pP-ln', ax.X(q_P) + 2, ax.Y(r_P) - 5, ax.X(12), ax.Y(20), color=TEAL, sw=1.0, o=0)
     sc.text('pP-l', ax.X(8), ax.Y(24),
-            f'P: {r_P:.1f}%', size=13, color=TEAL, weight=700, anchor='start', o=0)
+            bi(f'source mix: {r_P:.1f}%', f'源分布：{r_P:.1f}%'),
+            size=13, color=TEAL, weight=700, anchor='start', o=0)
 
-    # Marker Q at (50%, 21%) — label placed cleanly below-right in clear space
+    # Marker Q at (50%, 21%)
     sc.circle('pQ', ax.X(q_Q), ax.Y(r_Q), r=4.8, fill=PURPLE, stroke=PURPLE, o=0)
-    sc.line('pQ-ln', ax.X(q_Q) + 5, ax.Y(r_Q) + 3, ax.X(68), ax.Y(14), color=PURPLE, sw=1.0, o=0)
-    sc.text('pQ-l', ax.X(70), ax.Y(12),
-            f'Q: {r_Q:g}%', size=13, color=PURPLE, weight=700, anchor='start', o=0)
+    sc.line('pQ-ln', ax.X(q_Q) + 5, ax.Y(r_Q) + 3, ax.X(61), ax.Y(14), color=PURPLE, sw=1.0, o=0)
+    sc.text('pQ-l', ax.X(63), ax.Y(12),
+            bi(f'50–50 mix: {r_Q:g}%', f'对半混合：{r_Q:g}%'),
+            size=13, color=PURPLE, weight=700, anchor='start', o=0)
 
     sc.rect('bar', 16, 236, 368, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 257,
-            bi(f'Any mixture of plain ({r_plain:g}%) & ornate ({r_ornate:g}%) ≤ {r_worst:g}%',
+            bi(f'Any mix of {r_plain:g}% and {r_ornate:g}% groups stays ≤ {r_worst:g}%',
                f'普通（{r_plain:g}%）与花体（{r_ornate:g}%）任意混合 ≤ {r_worst:g}%'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 278,
-            bi('Fixed conditionals only; no new groups or in-group shifts',
-               '仅覆盖已知固定条件分布的混合，不含新组或组内变化'),
+            bi('Only for fixed group error rates—no new groups',
+               '仅适用于组内错误率不变的情形，不含新组'),
             size=13, color=GREY, o=0)
 
     # Step 1: Fixed conditionals & mixture line
     s1 = ax.show(1)
     s1.update({'mix-ln': {'o': 1}, 'p0': {'o': 1, 'stroke': YELLOW}, 'p100': {'o': 1, 'stroke': YELLOW}})
-    sc.change(bi(f'Conditional group errors stay fixed at {r_plain:g}% (plain) and {r_ornate:g}% (ornate); mixture risk R_Q varies linearly with ornate share q.',
-                 f'组内条件错误率固定为普通 {r_plain:g}%、花体 {r_ornate:g}%；混合风险 R_Q 随花体权重 q 线性变化。'), s1)
+    sc.change(bi(f'Made-up example: plain characters have {r_plain:g}% error and fancy (ornate) ones {r_ornate:g}%, so overall error rises in a straight line.',
+                 f'虚构例子：普通字符错误率为 {r_plain:g}%，花体（装饰字体）为 {r_ornate:g}%，总体错误率随花体占比直线上升。'), s1)
 
     # Step 2: Source P (5% ornate -> 3.9%)
-    sc.change(bi(f'Under source P (q = {q_P:g}% ornate), overall error is only {r_P:.1f}% ({report["risk"]}), hiding the {r_ornate:g}% ornate error.',
-                 f'在源分布 P（花体占 {q_P:g}%）下，总体错误率仅 {r_P:.1f}%（{report["risk"]}），遮住了花体 {r_ornate:g}% 的错误。'), {
+    sc.change(bi(f'When ornate characters are only {q_P:g}% of inputs, overall error is {r_P:.1f}%, hiding the {r_ornate:g}% mistake rate on ornate items.',
+                 f'当花体只占输入的 {q_P:g}% 时，总体错误率仅为 {r_P:.1f}%，遮住了花体组高达 {r_ornate:g}% 的错误率。'), {
         'p0': {'stroke': TEAL}, 'p100': {'stroke': RED},
-        'pP': {'o': 1, 'stroke': YELLOW}, 'pP-ln': {'o': 1}, 'pP-l': {'o': 1},
+        'pP': {'o': 1, 'stroke': YELLOW}, 'pP-ln': {'o': 1}, 'pP-l': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Equal-weight Q (50% ornate -> 21%)
-    sc.change(bi(f'Under equal-weight Q (q = {q_Q:g}%), error jumps to {r_Q:g}% ({q_report["risk"]}) — +{shift_pp:.1f} points without changing the rule.',
-                 f'在等权目标 Q（花体占 {q_Q:g}%）下，规则未变而错误率跃升至 {r_Q:g}%（{q_report["risk"]}），上升 {shift_pp:.1f} 个百分点。'), {
-        'pP': {'stroke': TEAL},
-        'pQ': {'o': 1, 'stroke': YELLOW}, 'pQ-ln': {'o': 1}, 'pQ-l': {'o': 1},
+    sc.change(bi(f'If future inputs split {q_Q:g}% ornate and {q_Q:g}% plain, error jumps by {shift_pp:.1f} points to {r_Q:g}% without changing the rule.',
+                 f'若未来花体与普通各占 {q_Q:g}%，即使规则丝毫未变，总体错误率也会跃升 {shift_pp:.1f} 个百分点至 {r_Q:g}%。'), {
+        'pP': {'stroke': TEAL}, 'pP-l': {'fill': TEAL},
+        'pQ': {'o': 1, 'stroke': YELLOW}, 'pQ-ln': {'o': 1}, 'pQ-l': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Worst-group ceiling (40%)
-    sc.change(bi(f'Placing all weight on ornate (q = 100%) attains the worst-group ceiling max R_g = {r_worst:g}% ({report["worst_group_risk"]}).',
-                 f'把全部权重放在花体组（q = 100%）时达到最坏组上界 max R_g = {r_worst:g}%（{report["worst_group_risk"]}）。'), {
-        'pQ': {'stroke': PURPLE},
+    sc.change(bi(f'Putting 100% weight on ornate characters hits the worst-group ceiling of {r_worst:g}% in this small example.',
+                 f'在这个小例子里，把 100% 权重都放在花体组上时，便达到最坏组上界 {r_worst:g}%。'), {
+        'pQ': {'stroke': PURPLE}, 'pQ-l': {'fill': PURPLE},
         'p100': {'stroke': YELLOW},
         'ceil': {'o': 1, 'stroke': YELLOW}, 'ceil-l': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 5: Takeaway
-    sc.change(bi('Covers only mixtures of the fixed conditionals, not new groups or within-group changes; small worst-group training loss needn’t mean small population loss.',
-                 '该最坏情况界只覆盖已指定固定条件分布的混合，不覆盖新组、组内行为变化，训练最坏组损失很小也不自动意味着总体最坏组损失很小。'), {
+    sc.change(bi('This ceiling covers only reweighted mixes of fixed group rates—not new styles or changes inside a group.',
+                 '该上界只覆盖已知固定组内错误率的重新混合，不含新风格或组内变化。'), {
         'p100': {'stroke': RED}, 'ceil': {'stroke': RED}, 'ceil-l': {'fill': RED},
         'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1},
     })
@@ -121,20 +123,20 @@ def scene_group_mixture_shift_line():
 
 
 def scene_sample_vs_population_vs_shift():
-    sc = Scene(bi('Sample score, fresh P risk, and shifted Q risk',
-                  '样本分数、同分布 P 风险与迁移 Q 风险对比'), h=308)
+    sc = Scene(bi('One score cannot answer three questions',
+                  '一个分数答不了三种泛化问题'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=54, w=332, h=136,
               xlim=(-0.55, 3.55), ylim=(0, 48),
               xticks=[], yticks=[0, 10, 20, 30, 40],
-              xlabel=bi('evaluation target', '评估对象'),
+              xlabel=bi('which group mix we check', '所评估的对象'),
               ylabel=bi('error (%)', '错误率 (%)'), shown=False)
 
     items = [
-        ('s', bi('Sample', '构造样本'), r_sample, f'{r_sample:g}%', BLUE),
-        ('p', bi('Source P', '源分布 P'), r_P, f'{r_P:.1f}%', TEAL),
-        ('q', bi('Target Q', '等权 Q'), r_Q, f'{r_Q:g}%', PURPLE),
-        ('w', bi('Ornate', '花体组'), r_worst, f'{r_worst:g}%', RED),
+        ('s', bi('20 plain', '20 个普通'), r_sample, f'{r_sample:g}%', BLUE),
+        ('p', bi('Source mix', '源分布'), r_P, f'{r_P:.1f}%', TEAL),
+        ('q', bi('50–50 mix', '对半混合'), r_Q, f'{r_Q:g}%', PURPLE),
+        ('w', bi('Ornate only', '仅花体组'), r_worst, f'{r_worst:g}%', RED),
     ]
 
     bw = 38
@@ -152,12 +154,12 @@ def scene_sample_vs_population_vs_shift():
 
     sc.rect('bar', 16, 236, 368, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 257,
-            bi(f'Size-{n_sample} IID draw from P misses ornate {p_no_ornate:.1f}%',
-               f'从 P 独立抽 {n_sample} 个样本有 {p_no_ornate:.1f}% 概率不含花体'),
+            bi(f'A random draw of {n_sample} has no ornate {p_no_ornate:.1f}% of the time',
+               f'从源分布随机抽 {n_sample} 个有 {p_no_ornate:.1f}% 概率不含花体'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 278,
-            bi(f'Gap {gap_pp:.1f} pp ≠ overfitting (fixed rule); Q jump +{shift_pp:.1f} pp',
-               f'差 {gap_pp:.1f} 个百分点非过拟合（规则固定）；Q 升 {shift_pp:.1f} 个百分点'),
+            bi(f'Fixed rule: {gap_pp:.1f}-point gap ≠ overfitting; shift +{shift_pp:.1f} points',
+               f'规则固定：差 {gap_pp:.1f} 点非过拟合；换混合升 {shift_pp:.1f} 点'),
             size=13, color=GREY, o=0)
 
     # Step 1: Constructed 20-plain sample
@@ -166,27 +168,27 @@ def scene_sample_vs_population_vs_shift():
         s1[f'xtk-{i}'] = {'o': 1}
         s1[f'xtl-{i}'] = {'o': 1}
     s1.update({'b-s': {'o': 1, 'stroke': YELLOW}, 'l-s': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'The constructed {n_sample}-plain sample has {r_sample:g}% error and {ornate_cnt} ornate examples (ornate sample risk is None, not 0%).',
-                 f'构造的 {n_sample} 个普通字符样本错误率为 {r_sample:g}%，花体计数为 {ornate_cnt}（花体样本风险为 None，而非 0%）。'), s1)
+    sc.change(bi(f'In this made-up example, a hand-picked sample of {n_sample} plain items scores {r_sample:g}% error and has {ornate_cnt} ornate items, so no ornate estimate.',
+                 f'在这个虚构例子里，人为挑选的 {n_sample} 个普通样本错误率为 {r_sample:g}%，含 {ornate_cnt} 个花体，花体错误率无从估计（不是 0）。'), s1)
 
     # Step 2: Source P risk 3.9%
-    sc.change(bi(f'Under source P, risk is {r_P:.1f}% ({report["risk"]}). The {gap_pp:.1f}-point gap does not diagnose overfitting because the rule was fixed.',
-                 f'源分布 P 下风险为 {r_P:.1f}%（{report["risk"]}）；{gap_pp:.1f} 个百分点的间隙不代表过拟合，因预测器事先固定。'), {
+    sc.change(bi(f'On the full source mix, error is {r_P:.1f}%. That {gap_pp:.1f}-point gap is not overfitting: the rule was fixed and never trained.',
+                 f'在完整源分布上错误率为 {r_P:.1f}%；这 {gap_pp:.1f} 个百分点的差距不是过拟合：规则是固定的，没有训练过。'), {
         'b-s': {'stroke': BLUE}, 'l-s': {'fill': BLUE},
         'b-p': {'o': 1, 'stroke': YELLOW}, 'l-p': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Target Q (21%) & worst group ornate (40%)
-    sc.change(bi(f'Under equal-weight Q, error rises by {shift_pp:.1f} points to {r_Q:g}%; the ornate group alone has {r_worst:g}% error.',
-                 f'在等权目标 Q 下错误率上升 {shift_pp:.1f} 个百分点至 {r_Q:g}%；花体组单独错误率为 {r_worst:g}%。'), {
+    sc.change(bi(f'Under a fifty-fifty style mix, error jumps by {shift_pp:.1f} points to {r_Q:g}%, while ornate items alone have {r_worst:g}% error.',
+                 f'在对半混合分布下，错误率上升 {shift_pp:.1f} 个百分点至 {r_Q:g}%；单独看花体组，错误率为 {r_worst:g}%。'), {
         'b-p': {'stroke': TEAL}, 'l-p': {'fill': TEAL},
         'b-q': {'o': 1, 'stroke': YELLOW}, 'l-q': {'o': 1, 'fill': YELLOW},
         'b-w': {'o': 1, 'stroke': YELLOW}, 'l-w': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi(f'One test score cannot answer sample fit, fresh-P risk, and shifted-Q risk; an IID size-{n_sample} draw from P misses ornate {p_no_ornate:.1f}% of the time.',
-                 f'单次分数无法同时回答样本表现、P 风险与迁移 Q 风险；从 P 独立抽 {n_sample} 个样本有 {p_no_ornate:.1f}% 概率不含花体。'), {
+    sc.change(bi(f'In this example, one score cannot cover sample fit, fresh-source risk and shifted risk; a random {n_sample} misses ornate {p_no_ornate:.1f}% of the time.',
+                 f'在这个小例子里，单个分数答不了样本表现、同分布风险与迁移风险；随机抽 {n_sample} 个也有 {p_no_ornate:.1f}% 概率漏掉花体。'), {
         'b-q': {'stroke': PURPLE}, 'l-q': {'fill': PURPLE},
         'b-w': {'stroke': RED}, 'l-w': {'fill': RED},
         'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1},

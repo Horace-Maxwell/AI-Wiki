@@ -58,14 +58,14 @@ dims = {}
 
 
 def scene_two_triangles_fiedler_sweep():
-    sc = Scene(bi('Two-triangle graph: Fiedler scores & Ncut',
-                  '双三角形图：第二特征向量分数与 Ncut'), h=308)
+    sc = Scene(bi('Two linked triangles: scores split the bridge',
+                  '弱桥相连的双三角形：谱分数找到切口'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=54, w=186, h=144,
               xlim=(-0.6, 5.6), ylim=(-1.25, 1.25),
               xticks=[], yticks=[-1.0, -0.5, 0.0, 0.5, 1.0],
-              xlabel=bi('vertex i', '顶点 i'),
-              ylabel=bi('score f_i', '谱分数 f_i'), shown=False)
+              xlabel=bi('node i', '节点 i'),
+              ylabel=bi('score fᵢ', '分数 fᵢ'), shown=False)
 
     # Zero sweep threshold
     sc.line('zero', ax.X(-0.5), ax.Y(0.0), ax.X(5.5), ax.Y(0.0),
@@ -81,17 +81,17 @@ def scene_two_triangles_fiedler_sweep():
 
     # Right summary card
     sc.rect('card', 244, 54, 146, 144, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 317, 72, bi(f'bridge = {bridge6}', f'桥边权 = {bridge6}'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 317, 98, bi(f'vol: {vol6} each', f'组体积: 各 {vol6}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 317, 124, f'Ncut = {fit6["ncut"]}', size=13, color=TEAL, weight=700, o=0)
+    sc.text('ch', 317, 72, bi(f'bridge = {bridge6}', f'弱桥权重 = {bridge6}'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 317, 98, bi(f'side wt: {vol6}', f'单侧总权: {vol6}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 317, 124, bi(f'cut cost = {fit6["ncut"]}', f'平衡切价 = {fit6["ncut"]}'), size=13, color=TEAL, weight=700, o=0)
     sc.text('r3', 317, 150, f'λ₂ ≈ {fit6["eigenvalues"][1]:.6f}', size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r4', 317, 176, bi(f'{len(fit6["cuts"])} sweep cuts', f'{len(fit6["cuts"])} 个扫描候选'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r4', 317, 176, bi(f'{len(fit6["cuts"])} cuts tested', f'扫描 {len(fit6["cuts"])} 个切点'), size=13, color=GREY, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 203, 246 + 19 + 5,
-            bi('λ₂ lower-bounds Ncut; sign has no class meaning',
-               'λ₂ 是离散 Ncut 下界；谱分数正负号无正负类含义'),
+            bi('λ₂ sits below cut cost; ± signs are arbitrary',
+               'λ₂ 是平衡切价的下界；分数正负号无类别含义'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Vertices 0..2 and 3..5 separate across zero
@@ -102,12 +102,12 @@ def scene_two_triangles_fiedler_sweep():
         s1[f'stem-{i}'] = {'o': 1, 'stroke': YELLOW}
         s1[f'pt-{i}'] = {'o': 1, 'stroke': YELLOW, 'sw': 1.8}
     s1.update({'zero': {'o': 1, 'stroke': YELLOW}, 'card': {'o': 1}, 'ch': {'o': 1}, 'r4': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'Degree-adjusted scores f = D⁻¹ᐟ²v place {fit6["groups"][0]} and {fit6["groups"][1]} on opposite sides of zero ({len(fit6["cuts"])} sweep candidates after tie skips).',
-                 f'按度调整后的谱分数 f = D⁻¹ᐟ²v 将 {fit6["groups"][0]} 与 {fit6["groups"][1]} 分置零两侧（跳过并列后有 {len(fit6["cuts"])} 个候选）。'), s1)
+    sc.change(bi(f'In a made-up graph of two tight triangles joined by a {bridge6} bridge, smooth node scores place the two triangles on opposite sides of 0.',
+                 f'在两个紧密三角形由 {bridge6} 弱桥相连的虚构图上，平滑节点分数把两边分在 0 的两侧。'), s1)
 
     # Step 2: Volume 181/10 and exact Ncut 2/181
-    sc.change(bi(f'Each triangle has volume {vol6} (three weight-{tri_w} edges count twice = {tri_int}, plus bridge {bridge6}); cutting the bridge gives Ncut = {fit6["ncut"]}.',
-                 f'每个三点组体积为 {vol6}（三条权重 {tri_w} 内部边计两次得 {tri_int}，加桥 {bridge6}），切桥得 Ncut = {fit6["ncut"]}。'), {
+    sc.change(bi(f'Each triangle holds total edge weight {vol6}, and cutting the {bridge6} bridge gives size-balanced cut cost (Ncut) {fit6["ncut"]}.',
+                 f'每个三角形的总边权为 {vol6}，切断权重 {bridge6} 的弱桥后，按规模平衡的切口代价（Ncut）为 {fit6["ncut"]}。'), {
         'zero': {'stroke': GREY}, 'r4': {'fill': GREY},
         **{f'stem-{i}': {'stroke': BLUE if i < 3 else TEAL} for i in range(6)},
         **{f'pt-{i}': {'stroke': BG, 'sw': 1.0} for i in range(6)},
@@ -115,15 +115,15 @@ def scene_two_triangles_fiedler_sweep():
     })
 
     # Step 3: Relaxation lower bound lambda_2 ≈ 0.010889 < 2/181 ≈ 0.011050
-    sc.change(bi(f'The second eigenvalue λ₂ ≈ {fit6["eigenvalues"][1]:.6f} sits just below Ncut = {fit6["ncut"]} (≈ {float(fit6["ncut"]):.6f}), matching the relaxation bound.',
-                 f'第二特征值 λ₂ ≈ {fit6["eigenvalues"][1]:.6f} 略低于 Ncut = {fit6["ncut"]}（约 {float(fit6["ncut"]):.6f}），符合连续松弛下界。'), {
+    sc.change(bi(f'A smooth, easier version of the cut problem has value λ₂ ≈ {fit6["eigenvalues"][1]:.6f} just below {fit6["ncut"]}, acting as a floor under any cut.',
+                 f'把切分问题放宽成连续形式后，所得下界 λ₂ ≈ {fit6["eigenvalues"][1]:.6f} 略低于 {fit6["ncut"]}，构成离散切口代价的下界。'), {
         'r1': {'fill': BLUE}, 'r2': {'fill': TEAL},
         'r3': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('The sign of f is fixed only for reproducibility; normalized spectral bisection depends on the graph, the relaxation, and the sweep rule.',
-                 '谱分数符号仅为可复现而固定，不代表正负类；归一化谱二分依赖构图、连续松弛与扫描规则三者。'), {
+    sc.change(bi('Flipping every score’s sign describes the exact same split; the final groups depend on the graph, the smooth relaxation, and the sweep rule.',
+                 '把所有分数整体反号代表同一种划分；最终分组同时取决于构图方式、连续松弛和阈值扫描规则。'), {
         'r3': {'fill': PURPLE},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -132,20 +132,20 @@ def scene_two_triangles_fiedler_sweep():
 
 
 def scene_five_vertex_sweep_vs_optimum():
-    sc = Scene(bi('5-vertex graph: relaxation, optimum & sweep',
-                  '五点反例：松弛下界、穷举最优与阈值扫描'), h=308)
+    sc = Scene(bi('5-node graph: sweep misses the best cut',
+                  '五节点反例：阈值扫描错失真正最优切法'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=54, w=186, h=144,
               xlim=(-0.6, 2.6), ylim=(0.0, 1.32),
               xticks=[], yticks=[0.0, 0.4, 0.8, 1.2],
-              ylabel=bi('value', '目标值'), shown=False)
+              ylabel=bi('cut cost', '切口代价'), shown=False)
 
     y0 = ax.Y(0.0)
     bw = 34
     bars = [
         ('b0', 0.0, fit5['eigenvalues'][1], PURPLE, 'λ₂', f'{fit5["eigenvalues"][1]:.4f}'),
-        ('b1', 1.0, float(opt5_ncut), TEAL, bi('opt', '最优'), f'{opt5_ncut}'),
-        ('b2', 2.0, float(fit5['ncut']), RED, bi('sweep', '扫描'), f'{float(fit5["ncut"]):.4f}'),
+        ('b1', 1.0, float(opt5_ncut), TEAL, bi('best', '真最优'), f'{opt5_ncut}'),
+        ('b2', 2.0, float(fit5['ncut']), RED, bi('sweep', '扫描解'), f'{float(fit5["ncut"]):.4f}'),
     ]
     for k, xv, val, col, lbl, vtxt in bars:
         cx = ax.X(xv)
@@ -158,17 +158,17 @@ def scene_five_vertex_sweep_vs_optimum():
 
     # Right summary card
     sc.rect('card', 244, 54, 146, 144, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 317, 72, bi('5-vertex Ncut', '五点图 Ncut'), size=13, color=GREY, weight=700, o=0)
+    sc.text('ch', 317, 72, bi('5-node cut cost', '五节点切口代价'), size=13, color=GREY, weight=700, o=0)
     sc.text('r1', 317, 98, f'λ₂ ≈ {fit5["eigenvalues"][1]:.4f}', size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r2', 317, 124, bi(f'opt: {opt5_ncut}', f'最优: {opt5_ncut}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 317, 150, bi(f'sweep: {fit5["ncut"]}', f'扫描: {fit5["ncut"]}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r2', 317, 124, bi(f'best: {opt5_ncut}', f'真最优: {opt5_ncut}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 317, 150, bi(f'sweep: {fit5["ncut"]}', f'扫描解: {fit5["ncut"]}'), size=13, color=RED, weight=700, o=0)
     sc.text('r4', 317, 176, bi(f'gap: {gap5}', f'差距: {gap5}'), size=13, color=YELLOW, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 203, 246 + 19 + 5,
-            bi('Small eigenpair residual ≠ discrete global optimality',
-               '特征对残差很小，并不保证离散划分全局最优'),
+            bi('Exact eigenvectors still only approximate cuts',
+               '特征向量算得再准，阈值扫描仍是离散近似'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Relaxation lower bound lambda_2
@@ -180,28 +180,28 @@ def scene_five_vertex_sweep_vs_optimum():
         'b0': {'o': 1, 'stroke': YELLOW}, 'b0-v': {'o': 1, 'fill': YELLOW},
         'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'On the 5-vertex graph, the audited Jacobi solve finds λ₂ ≈ {fit5["eigenvalues"][1]:.4f} (eigenpair residual < 1e-10).',
-                 f'在五点图上，通过审计的 Jacobi 求解得到 λ₂ ≈ {fit5["eigenvalues"][1]:.4f}（残差 < 1e-10）。'), s1)
+    sc.change(bi(f'On a 5-node counterexample graph, our verified matrix solver finds smooth lower bound λ₂ ≈ {fit5["eigenvalues"][1]:.4f} with tiny numerical error.',
+                 f'在一个 5 节点反例图上，通过精度校验的特征求解给出连续松弛下界 λ₂ ≈ {fit5["eigenvalues"][1]:.4f}。'), s1)
 
     # Step 2: Exhaustive discrete optimum 17/16
-    sc.change(bi(f'Enumerating all {n_bip} nontrivial bipartitions (up to complement) finds {opt5_groups[0]} vs {opt5_groups[1]} with exact Ncut = {opt5_ncut} (= {float(opt5_ncut):.4f}).',
-                 f'穷举全部 {n_bip} 个非平凡二分（互补视为同一），最优划分为 {opt5_groups[0]} 对 {opt5_groups[1]}，精确 Ncut = {opt5_ncut}（{float(opt5_ncut):.4f}）。'), {
+    sc.change(bi(f'Checking all {n_bip} possible two-way splits directly reveals the true lowest balanced cut cost: {opt5_ncut} (= {float(opt5_ncut):.4f}).',
+                 f'把全部 {n_bip} 种非空二分方案逐一穷举后，真正的最小平衡切口代价为 {opt5_ncut}（即 {float(opt5_ncut):.4f}）。'), {
         'b0': {'stroke': PURPLE}, 'b0-v': {'fill': PURPLE}, 'r1': {'fill': PURPLE},
         'b1': {'o': 1, 'stroke': YELLOW}, 'b1-v': {'o': 1, 'fill': YELLOW},
         'r2': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Eigenvector sweep returns 1156/1075 (gap 221/17200)
-    sc.change(bi(f'Yet the threshold sweep returns {fit5["groups"][0]} vs {fit5["groups"][1]} with Ncut = {fit5["ncut"]} (≈ {float(fit5["ncut"]):.4f}), exceeding {opt5_ncut} by {gap5}.',
-                 f'但阈值扫描返回 {fit5["groups"][0]} 对 {fit5["groups"][1]}，Ncut = {fit5["ncut"]}（约 {float(fit5["ncut"]):.4f}），比最优高 {gap5}。'), {
+    sc.change(bi(f'Yet sweeping thresholds across the second eigenvector picks a different split with cost {fit5["ncut"]}, missing the best cut by {gap5}.',
+                 f'然而沿第二特征向量做阈值扫描却选出另一组切法，代价为 {fit5["ncut"]}，比真最优高出 {gap5}。'), {
         'b1': {'stroke': TEAL}, 'b1-v': {'fill': TEAL}, 'r2': {'fill': TEAL},
         'b2': {'o': 1, 'stroke': YELLOW}, 'b2-v': {'o': 1, 'fill': YELLOW},
         'r3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('An accurate continuous relaxation plus threshold rounding is still an approximation; it identifies a genuine discrete optimization gap.',
-                 '精确求解连续松弛再做阈值离散化仍是近似方法，这展示了真实的离散优化差距。'), {
+    sc.change(bi('Tiny solver error only certifies the continuous eigenvector—rounding smooth scores into two discrete groups remains an approximation.',
+                 '矩阵求解残差极小只证明连续特征向量算对了；把连续分数切成两组离散节点本质上仍是近似。'), {
         'b2': {'stroke': RED}, 'b2-v': {'fill': RED}, 'r3': {'fill': RED}, 'r4': {'fill': YELLOW},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

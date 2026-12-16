@@ -34,25 +34,25 @@ dims = {}
 
 
 def scene_chain_vs_misleading_shortcut():
-    sc = Scene(bi('Unit chain vs weight-10 shortcut (0–3)',
-                  '单位链与权重 10 捷径（0–3）得分对比'), h=308)
+    sc = Scene(bi('Five-node chain vs a misleading shortcut',
+                  '五节点链条与误导性捷径的得分对比'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=58, w=332, h=132,
               xlim=(-0.35, 4.35), ylim=(-0.05, 1.15),
               xticks=[0, 1, 2, 3, 4], yticks=[0.0, 0.5, 1.0],
-              xlabel=bi('node index i', '节点编号 i'),
-              ylabel='f_i', shown=False)
+              xlabel=bi('node i', '节点 i'),
+              ylabel=bi('score fᵢ', '得分 fᵢ'), shown=False)
 
     # Legend above plot
-    sc.line('lgU', 64, 46, 84, 46, color=TEAL, sw=2.2, o=0)
-    sc.text('lgUt', 124, 50, bi('unit chain', '单位链'), size=13, color=TEAL, o=0)
-    sc.line('lgS', 184, 46, 204, 46, color=RED, sw=2.2, o=0)
-    sc.text('lgSt', 268, 50, bi('shortcut (w=10)', '捷径 (w=10)'), size=13, color=RED, o=0)
+    sc.line('lgU', 60, 24, 80, 24, color=TEAL, sw=2.2, o=0)
+    sc.text('lgUt', 86, 28, bi('even chain', '等权链条'), size=13, color=TEAL, anchor='start', o=0)
+    sc.line('lgS', 186, 24, 206, 24, color=RED, sw=2.2, o=0)
+    sc.text('lgSt', 212, 28, bi('0–3 shortcut (w=10)', '0–3 捷径 (w=10)'), size=13, color=RED, anchor='start', o=0)
 
     # Threshold line at 1/2
     y_thr = ax.Y(0.5)
     sc.line('thr', ax.X(-0.2), y_thr, ax.X(4.2), y_thr, color=YELLOW, sw=1.4, dash='4 3', o=0)
-    sc.text('thr-l', ax.X(0.05), y_thr - 7, bi('threshold 1/2', '阈值 1/2'),
+    sc.text('thr-l', ax.X(0.05), y_thr - 7, bi('cutoff 1/2', '分界线 1/2'),
             size=13, color=YELLOW, anchor='start', o=0)
 
     # Clamped endpoints
@@ -89,16 +89,16 @@ def scene_chain_vs_misleading_shortcut():
                f'捷径把节点 3 从 {unit_exact[3]} 拉低到 {short_exact[3]}（错 {err_short} 个）'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 278,
-            bi(f'Nearest-endpoint baseline makes {err_base} errors here',
-               f'最近已标注端点基线在此例中犯 {err_base} 次错'),
+            bi(f'Nearest labeled end makes {err_base} errors here',
+               f'直接按最近已知端点判别在此例犯 {err_base} 次错'),
             size=13, color=GREY, o=0)
 
     # Step 1: Clamped endpoints + threshold
     s1 = ax.show(1)
     s1.update({'ep-0': {'o': 1, 'stroke': YELLOW}, 'ep-4': {'o': 1, 'stroke': YELLOW},
                'thr': {'o': 1}, 'thr-l': {'o': 1}})
-    sc.change(bi('Only node 0 (label 0) and node 4 (label 1) are clamped. Scores strictly above 1/2 predict class 1; ties go to 0.',
-                 '只固定节点 0（标签 0）与节点 4（标签 1）。得分严格大于 1/2 判为类别 1，平局判 0。'), s1)
+    sc.change(bi('In our chain of five nodes, only the two ends are labeled: left end 0, right end 1; scores above 1/2 predict class 1.',
+                 '在我们的五节点链条上，只有两端已知类别：左端为 0、右端为 1；得分超过 1/2 判为类别 1。'), s1)
 
     # Step 2: Unit chain
     s2 = {'ep-0': {'stroke': BLUE}, 'ep-4': {'stroke': BLUE},
@@ -106,8 +106,8 @@ def scene_chain_vs_misleading_shortcut():
           'poly-u': {'o': 1}, 'lu-3': {'o': 1}, 'lu-3-ln': {'o': 1}}
     for i in (1, 2, 3):
         s2[f'pu-{i}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'Unit chain gives interior scores ({", ".join(map(str, unit_exact[1:4]))}), predicting {pred_unit} with {err_unit} errors on hidden labels {hidden}.',
-                 f'单位链给出内部得分 ({", ".join(map(str, unit_exact[1:4]))})，预测 {pred_unit}，在隐藏标签 {hidden} 上犯 {err_unit} 次错。'), s2)
+    sc.change(bi(f'Averaging neighbors along the even chain gives middle scores 1/4, 1/2, and 3/4, matching every hidden true label ({err_unit} errors).',
+                 f'沿等权链条反复取邻居平均后，中间三点得分为 1/4、1/2、3/4，隐藏真标签全部猜对（{err_unit} 错）。'), s2)
 
     # Step 3: Add weight-10 shortcut
     s3 = {'lgS': {'o': 1}, 'lgSt': {'o': 1}, 'poly-s': {'o': 1},
@@ -115,20 +115,20 @@ def scene_chain_vs_misleading_shortcut():
     for i in (1, 2, 3):
         s3[f'pu-{i}'] = {'stroke': TEAL}
         s3[f'ps-{i}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'Adding a weight-10 edge between nodes 0 and 3 pulls interior scores to ({", ".join(map(str, short_exact[1:4]))}), all below 1/2.',
-                 f'加入节点 0 到 3、权重 10 的边后，内部得分降至 ({", ".join(map(str, short_exact[1:4]))})，全部低于 1/2。'), s3)
+    sc.change(bi('Adding a strong weight-10 shortcut from node 0 to node 3 drags all three middle scores below the 1/2 cutoff.',
+                 '在节点 0 与节点 3 之间加上权重 10 的强捷径后，中间三点的得分全被拉到 1/2 分界线以下。'), s3)
 
     # Step 4: Highlight node 3 drop
-    sc.change(bi(f'Node 3 drops from {unit_exact[3]} to {short_exact[3]} and is misclassified as 0 (hidden label is 1): {err_short} error.',
-                 f'节点 3 从 {unit_exact[3]} 跌至 {short_exact[3]}，被误判为 0（隐藏标签为 1），犯 {err_short} 次错。'), {
+    sc.change(bi(f'Node 3 drops from {unit_exact[3]} down to {short_exact[3]}, flipping its prediction to the wrong class ({err_short} error).',
+                 f'节点 3 的得分从 {unit_exact[3]} 跌到 {short_exact[3]}，预测结果翻到错误类别（犯 {err_short} 次错）。'), {
         'ps-1': {'stroke': RED}, 'ps-2': {'stroke': RED},
         'ps-3': {'stroke': YELLOW}, 'pu-3': {'stroke': YELLOW},
         'drop-3': {'o': 1},
     })
 
     # Step 5: Takeaway
-    sc.change(bi(f'More connectivity made the assumed geometry worse for the task; the nearest-endpoint baseline makes {err_base} errors here.',
-                 f'连接更多反而让假设的几何结构更不适合任务；最近已标注端点基线在此例中犯 {err_base} 次错。'), {
+    sc.change(bi(f'Extra graph links hurt when they connect unlike items; picking the nearest labeled end makes {err_base} errors in this example.',
+                 f'把不同类别连在一起的边反而帮倒忙；本例直接按最近已知端点判别犯 {err_base} 次错。'), {
         'ps-3': {'stroke': RED}, 'pu-3': {'stroke': TEAL},
         'drop-3': {'o': 0.55},
         'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1},
@@ -138,22 +138,22 @@ def scene_chain_vs_misleading_shortcut():
 
 
 def scene_convergence_vs_classification_quality():
-    sc = Scene(bi('Convergence is not a classification guarantee',
-                  '迭代收敛不等于分类质量保证'), h=308)
+    sc = Scene(bi('Settling smoothly does not mean right labels',
+                  '迭代平稳收敛，不代表分类结果正确'), h=308)
 
     # Three structured horizontal comparison cards
     rows = [
         ('r0', 48, TEAL,
-         bi('Unit chain', '单位链'),
-         bi(f'{steps_unit} sweeps · residual {res_unit:g}', f'{steps_unit} 轮 · 残差 {res_unit:g}'),
+         bi('Even chain', '等权链条'),
+         bi(f'{steps_unit} rounds · gap {res_unit:g}', f'{steps_unit} 轮收敛 · 步差 {res_unit:g}'),
          bi(f'{err_unit} errors  {pred_unit}', f'{err_unit} 错  {pred_unit}')),
         ('r1', 106, RED,
-         bi('Shortcut (w=10)', '误导捷径 (w=10)'),
-         bi(f'{steps_short} sweeps · residual {res_short:.3g}', f'{steps_short} 轮 · 残差 {res_short:.3g}'),
+         bi('0–3 shortcut (w=10)', '误导捷径 (w=10)'),
+         bi(f'{steps_short} rounds · gap {res_short:.3g}', f'{steps_short} 轮收敛 · 步差 {res_short:.3g}'),
          bi(f'{err_short} error  {pred_short}', f'{err_short} 错  {pred_short}')),
         ('r2', 164, BLUE,
-         bi('Nearest endpoint', '最近端点基线'),
-         bi('positions 0..4, tie → 0', '位置 0..4，平局判 0'),
+         bi('Nearest labeled end', '最近已知端点'),
+         bi('positions 0..4, tie → 0', '按位置 0..4，平局判 0'),
          bi(f'{err_base} errors  {baseline}', f'{err_base} 错  {baseline}')),
     ]
 
@@ -165,37 +165,37 @@ def scene_convergence_vs_classification_quality():
 
     sc.rect('bar', 16, 228, 368, 60, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 250,
-            bi('Harmonic scores ≠ auto-calibrated posteriors',
-               '调和插值得分 ≠ 自动校准的后验概率'),
+            bi('Graph scores are not calibrated probabilities',
+               '图上平滑出的得分，不自动等于校准概率'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 273,
-            bi('Transductive here; each component needs a label',
-               '在给定图上解直推问题；每个连通分量须含已标注节点'),
+            bi('Fixed-graph only; every island needs a label',
+               '只给已有图节点打分；每个连通块都须含已知标签'),
             size=13, color=GREY, o=0)
 
     # Step 1: Unit chain
-    sc.change(bi(f'Unit chain converges in {steps_unit} sweeps (residual {res_unit:g}) and predicts {pred_unit} with {err_unit} errors.',
-                 f'单位链经 {steps_unit} 轮收敛（残差 {res_unit:g}），预测 {pred_unit}，犯 {err_unit} 次错。'), {
+    sc.change(bi(f'In our five-node test, the even chain settles in {steps_unit} averaging rounds (step gap {res_unit:g}) with {err_unit} errors.',
+                 f'在这个五节点测试里，等权链条经 {steps_unit} 轮平均就收敛（步差 {res_unit:g}），犯 {err_unit} 次错。'), {
         'r0-box': {'o': 1, 'stroke': YELLOW}, 'r0-t': {'o': 1}, 'r0-s': {'o': 1}, 'r0-v': {'o': 1},
     })
 
     # Step 2: Misleading shortcut
-    sc.change(bi(f'The misleading shortcut also converges ({steps_short} sweeps, residual {res_short:.3g}), yet makes {err_short} error on node 3.',
-                 f'误导捷径同样收敛（{steps_short} 轮，残差 {res_short:.3g}），但在节点 3 上犯 {err_short} 次错。'), {
+    sc.change(bi(f'The shortcut graph also settles cleanly after {steps_short} rounds, yet still makes {err_short} classification error.',
+                 f'带误导捷径的图在 {steps_short} 轮后同样平稳收敛，却依然犯下 {err_short} 次分类错误。'), {
         'r0-box': {'stroke': TEAL},
         'r1-box': {'o': 1, 'stroke': YELLOW}, 'r1-t': {'o': 1}, 'r1-s': {'o': 1}, 'r1-v': {'o': 1},
     })
 
     # Step 3: Nearest-endpoint baseline
-    sc.change(bi(f'The nearest labeled endpoint baseline (positions 0–4, midpoint tie toward 0) makes {err_base} errors without using graph edges.',
-                 f'仅用位置 0–4、中点平局判 0 的最近端点基线犯 {err_base} 次错，不使用图的边。'), {
+    sc.change(bi(f'Meanwhile, a simple rule picking the nearest labeled end along positions 0 to 4 makes {err_base} errors without any graph.',
+                 f'相比之下，只按位置 0 到 4 找最近已知端点的简单规则不用图也犯 {err_base} 次错。'), {
         'r1-box': {'stroke': RED},
         'r2-box': {'o': 1, 'stroke': YELLOW}, 'r2-t': {'o': 1}, 'r2-s': {'o': 1}, 'r2-v': {'o': 1},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('A small residual is a stopping rule, not a classification guarantee; harmonic scores are transductive (each component needs a label), not auto-calibrated posteriors.',
-                 '单步变化小只是停止条件，不是分类保证；调和得分是直推插值（每个连通分量须含已标注节点），不自动是校准后验概率。'), {
+    sc.change(bi('Convergence only means averaging stopped changing; scores stay tied to this fixed graph and are not calibrated probabilities.',
+                 '收敛只说明反复取平均不再变化；这些分数只针对当前固定图节点，并不自动代表真实概率。'), {
         'r2-box': {'stroke': BLUE},
         'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1},
     })

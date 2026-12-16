@@ -44,19 +44,14 @@ def fmt_f(v, n=3):
 OUT = R / 'public' / 'anim' / 'skip-connections'
 dims = {}
 
-# Shared colour convention across both scenes (one colour per meaning):
-# BLUE = (a=2, b=3), PURPLE = (a=−1, b=3), TEAL = a=1/2 growth, WHITE = a=−1/2 decay, GREY dashed = a=0 baseline
-
 
 def scene_two_block_path_cancellation():
     pos_en = fmt_list(p_pos, ', ')
-    pos_zh = fmt_list(p_pos, '、')
     can_en = fmt_list(p_can, ', ')
-    can_zh = fmt_list(p_can, '、')
     id_val = fmt_frac(p_can[0])
 
-    sc = Scene(bi('Four path contributions: (2, 3) vs (−1, 3)',
-                  '两块四条路径贡献：(2, 3) 与 (−1, 3)'), h=320)
+    sc = Scene(bi('Two shortcut blocks: four routes can cancel',
+                  '两个跳连块的四条路线：相加仍可抵消'), h=320)
 
     # Legend
     sc.rect('lg1-b', 18, 30, 11, 11, fill=BLUE, stroke='none', rx=2, o=0)
@@ -67,7 +62,7 @@ def scene_two_block_path_cancellation():
     ax = Axes(sc, 'ax', x=48, y=72, w=164, h=124,
               xlim=(0.4, 4.6), ylim=(-4.0, 7.0),
               xticks=[], yticks=[-3, 0, 3, 6],
-              xlabel=bi('path', '路径'), ylabel=bi('path term', '路径贡献'), shown=False)
+              xlabel=bi('route', '路线'), ylabel=bi('route slope', '路线斜率'), shown=False)
 
     y0 = ax.Y(0.0)
     y_bot = ax.Y(-4.0)
@@ -95,20 +90,20 @@ def scene_two_block_path_cancellation():
     sc.rect('card', 222, 54, 170, 168, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
     sc.text('ch', 307, 72, '(1+b)(1+a) = 1+a+b+ba', size=13, color=GREY, weight=700, o=0)
     sc.text('r1', 307, 96, f'a=2, b=3: {pos_en}', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 307, 116, bi(f'sum = {fmt_frac(d_pos)}', f'总导数 = {fmt_frac(d_pos)}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 307, 116, bi(f'total slope = {fmt_frac(d_pos)}', f'总斜率 = {fmt_frac(d_pos)}'), size=13, color=BLUE, weight=700, o=0)
     sc.text('r3', 307, 144, f'a=−1, b=3: {can_en}', size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r4', 307, 164, bi(f'sum = {fmt_frac(d_can)}', f'总导数 = {fmt_frac(d_can)}'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r5', 307, 192, bi(f'Identity path still = {id_val}', f'全恒等路径仍贡献 {id_val}'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r4', 307, 164, bi(f'total slope = {fmt_frac(d_can)}', f'总斜率 = {fmt_frac(d_can)}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r5', 307, 192, bi(f'Pure skip route = {id_val}', f'纯跳连路线仍为 {id_val}'), size=13, color=GREY, weight=700, o=0)
 
-    # Bottom takeaway bar (matches step 4 caption)
+    # Bottom takeaway bar
     sc.rect('bar', 16, 250, 368, 46, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 269,
-            bi('Identity skips do not make vanishing',
-               '有恒等跳连并非不可能梯度消失；'),
+            bi('Shortcuts do not guarantee nonzero gradients:',
+               '有直通跳连并不保证梯度绝不消失：'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 287,
-            bi('gradients impossible: total derivative can cancel',
-               '全恒等路径仍在，总导数仍可抵消为零'),
+            bi('the pure skip stays 1, yet routes can sum to 0',
+               '纯跳连路线仍为 1，但各路线之和仍可抵消为 0'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Slopes (2, 3)
@@ -125,12 +120,12 @@ def scene_two_block_path_cancellation():
         'card': {'o': 1}, 'ch': {'o': 1},
         'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'For branch slopes a = 2 and b = 3, the four paths (1, a, b, ba) contribute {pos_en}, giving total derivative {fmt_frac(d_pos)}.',
-                 f'分支斜率 a = 2、b = 3 时，四条路径 (1, a, b, ba) 依次贡献 {pos_zh}，总导数为 {fmt_frac(d_pos)}。'), s1)
+    sc.change(bi(f'In a controlled chain of two shortcut blocks with branch slopes a = 2 and b = 3, the four routes add up to total slope {fmt_frac(d_pos)}.',
+                 f'在两个跳连块串联的受控例子里，分支斜率 a = 2、b = 3 时，四条路线相加得总斜率 {fmt_frac(d_pos)}。'), s1)
 
     # Step 2: Slopes (-1, 3)
-    sc.change(bi(f'For a = −1 and b = 3, the four contributions are {can_en}, which cancel to total derivative {fmt_frac(d_can)}.',
-                 f'斜率改为 a = −1、b = 3 时，四项贡献为 {can_zh}，相加后总导数抵消为 {fmt_frac(d_can)}。'), {
+    sc.change(bi(f'Flipping the first branch to a = −1 while keeping b = 3 turns two routes negative, so all four routes cancel to {fmt_frac(d_can)}.',
+                 f'把第一块分支改成 a = −1、保留 b = 3 后，两条路线变负，四条路线相加恰好抵消为 {fmt_frac(d_can)}。'), {
         'bp-0': {'fill': BLUE}, 'bp-1': {'fill': BLUE}, 'bp-2': {'fill': BLUE}, 'bp-3': {'fill': BLUE},
         'r1': {'fill': BLUE}, 'r2': {'fill': BLUE},
         'lg2-b': {'o': 1}, 'lg2-t': {'o': 1},
@@ -140,16 +135,16 @@ def scene_two_block_path_cancellation():
     })
 
     # Step 3: All-identity path still contributes 1
-    sc.change(bi(f'The all-identity path still contributes {id_val}; it is the total derivative across all routes that vanishes.',
-                 f'全恒等路径本身仍然贡献 {id_val}，被抵消为零的是全部路径相加后的总导数。'), {
+    sc.change(bi(f'Notice the pure pass-through route still carries {id_val} on its own—what vanishes is the combined sum across all four routes.',
+                 f'注意全程直通的那条路线本身仍贡献 {id_val}；真正变成零的是四条路线合在一起的总和。'), {
         'bc-0': {'fill': PURPLE}, 'bc-1': {'fill': PURPLE}, 'bc-2': {'fill': PURPLE}, 'bc-3': {'fill': PURPLE},
         'r3': {'fill': PURPLE}, 'r4': {'fill': PURPLE},
         'r5': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 4: Takeaway (matches bar)
-    sc.change(bi('Identity skips do not make vanishing gradients impossible: the total derivative across paths can still cancel to 0.',
-                 '有恒等跳连并非不可能梯度消失：即使全恒等路径仍在，各路径总导数仍可抵消为零。'), {
+    # Step 4: Takeaway
+    sc.change(bi('Pass-through shortcuts do not make zero gradients impossible: even with an unbroken skip route, parallel branches can cancel it.',
+                 '直通跳连并不能从数学上杜绝零梯度：就算直通路畅通无阻，并行分支仍可能把它抵消。'), {
         'r5': {'fill': GREY},
         'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1},
     })
@@ -162,8 +157,8 @@ def scene_twenty_block_growth_and_decay():
     zero20_str = fmt_frac(d_zero[-1])
     step_str = fmt_frac(step_half)
 
-    sc = Scene(bi('Twenty identical blocks: log₁₀((1+a)ᵏ)',
-                  '二十个相同残差块：log₁₀((1+a)ᵏ) 随深度变化'), h=320)
+    sc = Scene(bi('Twenty shortcut blocks: hold, grow, or shrink',
+                  '二十个相同跳连块：持平、放大与衰减'), h=320)
 
     # Legend
     sc.line('lg1-l', 16, 36, 34, 36, color=GREY, sw=2.0, dash='4 3', o=0)
@@ -185,7 +180,7 @@ def scene_twenty_block_growth_and_decay():
     sc.circle('dh20', ax.X(20), ax.Y(log_half20), 4.4, fill=YELLOW, stroke=WHITE, sw=1.0, o=0)
     sc.circle('dm20', ax.X(20), ax.Y(math.log10(mhalf20_f)), 4.4, fill=YELLOW, stroke=GREY, sw=1.0, o=0)
 
-    # Right summary card (uses ≈ 3325.257 matching caption)
+    # Right summary card
     sc.rect('card', 220, 54, 172, 168, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
     sc.text('ch', 306, 72, bi('Depth k = 20: (1+a)²⁰', '深度 k = 20：(1+a)²⁰'), size=13, color=GREY, weight=700, o=0)
     sc.text('r1', 306, 98, f'a=0: {zero20_str}', size=13, color=GREY, weight=700, o=0)
@@ -194,14 +189,14 @@ def scene_twenty_block_growth_and_decay():
     sc.text('r4', 306, 174, f'≈ {mhalf20_f:.9f}', size=13, color=WHITE, weight=700, o=0)
     sc.text('r5', 306, 202, bi('Controlled linear chain', '受控线性链示例'), size=13, color=GREY, weight=700, o=0)
 
-    # Bottom takeaway bar (matches step 4 verbatim article caveat, no 指数)
+    # Bottom takeaway bar
     sc.rect('bar', 16, 250, 368, 46, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 269,
             bi('Controlled linear examples, not measurements',
                '这是受控线性例子，不测量训练后深层模型'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 287,
-            bi('of how frequently trained models behave this way',
+            bi('of how often trained deep models do this',
                '出现各情形的频率'),
             size=13, color=YELLOW, weight=700, o=0)
 
@@ -213,33 +208,33 @@ def scene_twenty_block_growth_and_decay():
         'card': {'o': 1}, 'ch': {'o': 1},
         'r1': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'With twenty identical blocks, setting branch slope a = 0 preserves the derivative (1 + 0)²⁰ = {zero20_str} across all depths.',
-                 f'二十个相同块中，分支斜率 a = 0 时导数 (1 + 0)²⁰ 在各深度都保持为 {zero20_str}。'), s1)
+    sc.change(bi(f'Across twenty identical shortcut blocks, branch slope a = 0 keeps end-to-end slope at (1 + 0)²⁰ = {zero20_str} at every depth.',
+                 f'在二十个相同跳连块中，分支斜率 a = 0 时总斜率 (1 + 0)²⁰ 在每一层深度都保持为 {zero20_str}。'), s1)
 
-    # Step 2: a = 1/2 grows to ~3325.257 (no log10 in en!)
-    sc.change(bi(f'Setting a = 1/2 multiplies the derivative by {step_str} per block, reaching ({step_str})²⁰ ≈ {half20_str}.',
-                 f'令 a = 1/2，每块乘以 {step_str}，20 块后导数增至 ({step_str})²⁰ ≈ {half20_str}。'), {
+    # Step 2: a = 1/2 grows to ~3325.257
+    sc.change(bi(f'Setting a = 1/2 multiplies total slope by {step_str} at every block, climbing to ({step_str})²⁰ ≈ {half20_str}.',
+                 f'令 a = 1/2，每经过一块就乘上 {step_str}，二十块后总斜率放大到 ({step_str})²⁰ ≈ {half20_str}。'), {
         'c-zero': {'stroke': GREY}, 'r1': {'fill': GREY},
         'lg2-l': {'o': 1}, 'lg2-t': {'o': 1},
-        'c-half': {'o': 1, 'stroke': YELLOW}, 'dh20': {'o': 1},
+        'c-half': {'o': 1, 'stroke': YELLOW}, 'dh20': {'o': 1, 'fill': YELLOW},
         'r2': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: a = -1/2 decays to 1/1048576
-    sc.change(bi(f'Setting a = −1/2 halves the derivative at every block, shrinking it to {fmt_frac(d_mhalf[-1])} ≈ {mhalf20_f:.9f}.',
-                 f'令 a = −1/2，每块将导数减半，20 块后衰减至 {fmt_frac(d_mhalf[-1])} ≈ {mhalf20_f:.9f}。'), {
+    sc.change(bi(f'Setting a = −1/2 halves total slope at every block, shrinking it after twenty blocks to {fmt_frac(d_mhalf[-1])} ≈ {mhalf20_f:.9f}.',
+                 f'令 a = −1/2，每经过一块总斜率减半，二十块后缩小至 {fmt_frac(d_mhalf[-1])} ≈ {mhalf20_f:.9f}。'), {
         'c-half': {'stroke': TEAL}, 'dh20': {'fill': TEAL}, 'r2': {'fill': TEAL},
         'lg3-l': {'o': 1}, 'lg3-t': {'o': 1},
-        'c-mhalf': {'o': 1, 'stroke': YELLOW}, 'dm20': {'o': 1},
+        'c-mhalf': {'o': 1, 'stroke': YELLOW}, 'dm20': {'o': 1, 'fill': YELLOW},
         'r3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 4: Verbatim article caveat (matches bar)
+    # Step 4: Verbatim article caveat
     sc.change(bi('These are controlled linear examples, not measurements of how frequently a trained deep model behaves this way.',
                  '这是受控线性例子，不测量训练后深层模型出现各情形的频率。'), {
         'c-mhalf': {'stroke': WHITE}, 'dm20': {'fill': WHITE},
         'r3': {'fill': WHITE}, 'r4': {'fill': WHITE},
-        'r5': {'o': 1, 'fill': YELLOW},
+        'r5': {'o': 1},
         'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1},
     })
 
