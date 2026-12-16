@@ -1,0 +1,7 @@
+# Pictures for articles: batch 27 (2026-12-15)
+
+- **Topics.** 50 topics, each in en and zh: ablation-studies, advice-taker, ai-china-history, ai-europe-history, alpha-beta, auctions, backdoor-attacks, backward-chaining, benchmark-contamination, chinese-room, code-generation, cybersecurity-ai, data-parallelism, data-poisoning, detr, distributed-training, doubly-robust-estimation, edge-ai, eliza, embodied-evaluation, evolutionary-computation, expectimax, forward-chaining, horn-clauses, human-robot-interaction, inverse-probability-weighting, lisp-history, llm-as-judge, local-search, mask-rcnn, mechanism-design, mobile-inference, model-registry, multi-agent-rl, nash-equilibrium, nonmaximum-suppression, object-detection, prompt-injection, propensity-scores, randomized-experiments, ranking-metrics, rcnn, robot-datasets, robot-safety, ssd, symbolic-connectionist-debate, teleoperation, traffic-optimization, training-pipelines, yolo.
+- **What changed.** Each article, which had no picture before, gained one stepped animation. Text, formulas, code and exercises are unchanged.
+- **Who wrote it.** Gemini wrote the pictures through the Antigravity app, following `editorial/visual-pass/PICTURE-BRIEF.md`.
+- **Check.** `scripts/check-picture.py` passed for every topic. A separate Claude subagent then compared each picture with its article, following `editorial/visual-pass/PICTURE-CHECK.md` (an AI check, not human review).
+- **Preservation.** `preservation-report.json` confirms that every other file is identical to the commit this batch started from.
