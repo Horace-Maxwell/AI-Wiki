@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Check picture packages: python3 scripts/check-picture.py <topic> [<topic> ...]
+"""Check picture packages: python3 scripts/check-picture.py [--reword] <topic> [<topic> ...]
 
 Runs each topic's scenes.py and tries its placement without changing the articles.
-Prints every problem, then READY or NOT READY per topic.
+Prints every problem, then READY or NOT READY per topic. With --reword the pictures are already in the
+articles and only their words change: the placement is not tried, and the plain-words rules apply to all.
 """
 import json, os, re, subprocess, sys
 from pathlib import Path
@@ -13,6 +14,8 @@ ENV = dict(os.environ, OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', MKL_NUM_TH
 YELLOW = '#ffd866'
 NUMBER = re.compile(r'\d+(?:[.,/]\d+)*')
 CODE = re.compile(r'`[^`]+`|\b\w+=(?:True|False|None|\d\w*)|\b[a-z]+(?:_[a-z]+)+\b|\b[a-z_]+\(\)|\b[a-z]+\.[a-z_]+\(')
+
+REWORD = '--reword' in sys.argv
 
 
 def check(topic):
@@ -27,8 +30,9 @@ def check(topic):
         bad.append('placement.json must list 1 to 3 scenes')
     if re.search(r'except (ImportError|ModuleNotFoundError|Exception)|except:', source):
         bad.append('scenes.py must fail loudly: remove the try/except fallback')
-    run = subprocess.run([PY, str(R / 'scripts' / 'apply-visual-pass.py'), topic, '--dry-run'], capture_output=True, text=True, cwd=R, env=ENV)
-    bad += [x for x in run.stderr.splitlines() if x.strip()] if run.returncode else []
+    if not REWORD:
+        run = subprocess.run([PY, str(R / 'scripts' / 'apply-visual-pass.py'), topic, '--dry-run'], capture_output=True, text=True, cwd=R, env=ENV)
+        bad += [x for x in run.stderr.splitlines() if x.strip()] if run.returncode else []
     own = subprocess.run([PY, str(pkg / 'scenes.py')], capture_output=True, text=True, cwd=R, env=ENV)
     bad += [x for x in own.stderr.splitlines() if x.startswith(('LAYOUT', 'NUMBER'))]
     if own.returncode:
@@ -41,7 +45,7 @@ def check(topic):
         for e in data['els']:
             if e['t'] == 'text' and e['a']['y'] < 0.75 * float(e['a'].get('font-size', 14)):
                 bad.append(f'{p["name"]}: the top of text {e["id"]} is cut off; move it (for an axis label, start the axes lower)')
-        plain = not (pkg / 'intuition-en.md').exists()   # older packages follow the older brief
+        plain = REWORD or not (pkg / 'intuition-en.md').exists()   # older packages follow the older brief
         long_en, long_zh = (140, 70) if plain else (190, 95)
         if plain and (len(data['title']['en']) > 48 or len(data['title']['zh']) > 22):
             bad.append(f'{p["name"]}: title too long ({len(data["title"]["en"])} en, {len(data["title"]["zh"])} zh); at most 48 and 22')
@@ -73,7 +77,7 @@ def check(topic):
 
 
 failed = 0
-for topic in sys.argv[1:]:
+for topic in [a for a in sys.argv[1:] if a != '--reword']:
     problems = list(dict.fromkeys(check(topic)))
     for x in problems:
         print(f'{topic}: {x}')
