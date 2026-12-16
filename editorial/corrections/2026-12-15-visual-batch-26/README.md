@@ -1,0 +1,7 @@
+# Pictures for articles: batch 26 (2026-12-15)
+
+- **Topics.** 50 topics, each in en and zh: admissible-heuristics, agent-communication, agent-negotiation, agent-orchestration, agent-workflows, ai-funding-history, autonomous-driving, beam-search, calibration-metrics, cdcl, competitive-agents, confusion-matrix, cooperative-agents, data-pipelines, data-versioning, densenet, diffusion-policy, do-calculus, efficientnet, experiment-tracking, feature-stores, first-order-logic, frontdoor-adjustment, game-theory, general-problem-solver, hill-climbing, human-evaluation, ida-star, inception, knowledge-distillation, ml-lifecycle, mobilenet, multi-agent-systems, onnx, perceptron-history, potential-outcomes, pr-auc, propositional-logic, pruning, quantization-aware-training, regression-metrics, resnet, resolution, robotics-overview, roc-auc, smt, unification, vgg, vision-language-action, vision-transformers.
+- **What changed.** Each article, which had no picture before, gained one stepped animation. Text, formulas, code and exercises are unchanged.
+- **Who wrote it.** Gemini wrote the pictures through the Antigravity app, following `editorial/visual-pass/PICTURE-BRIEF.md`.
+- **Check.** `scripts/check-picture.py` passed for every topic. A separate Claude subagent then compared each picture with its article, following `editorial/visual-pass/PICTURE-CHECK.md` (an AI check, not human review).
+- **Preservation.** `preservation-report.json` confirms that every other file is identical to the commit this batch started from.
