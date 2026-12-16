@@ -38,6 +38,9 @@ def check(topic):
         n = len(data['steps'])
         if not 4 <= n <= 8:
             bad.append(f'{p["name"]}: {n} steps; use 4 to 8')
+        for e in data['els']:
+            if e['t'] == 'text' and e['a']['y'] < 0.75 * float(e['a'].get('font-size', 14)):
+                bad.append(f'{p["name"]}: the top of text {e["id"]} is cut off; move it (for an axis label, start the axes lower)')
         plain = not (pkg / 'intuition-en.md').exists()   # older packages follow the older brief
         long_en, long_zh = (140, 70) if plain else (190, 95)
         if plain and (len(data['title']['en']) > 48 or len(data['title']['zh']) > 22):
