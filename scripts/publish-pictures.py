@@ -20,8 +20,9 @@ if out.exists():
 base = run('git', 'rev-parse', 'HEAD').strip()
 if run('git', 'status', '--porcelain', '--untracked-files=no').strip():
     sys.exit('commit or undo the changes to tracked files first')
-for t in topics:
-    subprocess.run([PY, 'scripts/check-picture.py', t], cwd=R, check=True, stdout=subprocess.DEVNULL)
+check = subprocess.run([PY, 'scripts/check-picture.py', *topics], cwd=R, capture_output=True, text=True)
+if check.returncode:
+    sys.exit('not ready:\n' + '\n'.join(x for x in check.stdout.splitlines() if not x.endswith(': READY')))
 changed = ['src/data/reviews.json']
 for t in topics:
     files = [f'src/content/articles/{lang}/{t}.mdx' for lang in ('en', 'zh')]
