@@ -990,8 +990,8 @@ test('adaptive optimizer state and learning-rate schedules preserve bilingual re
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
@@ -1001,8 +1001,8 @@ test('adaptive optimizer state and learning-rate schedules preserve bilingual re
     await page.locator('[data-language-switch]').click();
     await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
@@ -1041,8 +1041,8 @@ test('search budgets and training workflow semantics preserve bilingual reading 
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
@@ -1052,8 +1052,8 @@ test('search budgets and training workflow semantics preserve bilingual reading 
     await page.locator('[data-language-switch]').click();
     await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
@@ -1092,8 +1092,8 @@ test('augmentation, interpolation and neural architecture experiments preserve b
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
@@ -1103,8 +1103,8 @@ test('augmentation, interpolation and neural architecture experiments preserve b
     await page.locator('[data-language-switch]').click();
     await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
@@ -1143,8 +1143,8 @@ test('efficient architectures, selective scans and graph experiments preserve bi
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
@@ -1154,8 +1154,8 @@ test('efficient architectures, selective scans and graph experiments preserve bi
     await page.locator('[data-language-switch]').click();
     await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
@@ -1207,8 +1207,8 @@ test('geometric structure, neural dynamics and representation experiments preser
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
@@ -1218,8 +1218,8 @@ test('geometric structure, neural dynamics and representation experiments preser
     await page.locator('[data-language-switch]').click();
     await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
@@ -1258,8 +1258,8 @@ test('regularized autoencoders and self-supervised learning experiments preserve
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
@@ -1269,8 +1269,8 @@ test('regularized autoencoders and self-supervised learning experiments preserve
     await page.locator('[data-language-switch]').click();
     await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
@@ -1309,8 +1309,8 @@ test('representation learning, masked reconstruction and metric experiments pres
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
@@ -1320,8 +1320,8 @@ test('representation learning, masked reconstruction and metric experiments pres
     await page.locator('[data-language-switch]').click();
     await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
@@ -1374,8 +1374,8 @@ test('representation audits, multi-view and semi-supervised experiments preserve
     await page.goto(`/zh/wiki/${slug}/`);
     await expect(page.locator('.article-prose h2[id]')).toHaveCount(6);
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
@@ -1385,8 +1385,8 @@ test('representation audits, multi-view and semi-supervised experiments preserve
     await page.locator('[data-language-switch]').click();
     await expect(page).toHaveURL(new RegExp(`/en/wiki/${slug}/$`));
     await expect(page.locator('.article-prose .katex-display')).toHaveCount(formulas);
-    if (await page.locator('.article-prose figure img').count()) {
-      const chart = page.locator('.article-prose figure img');
+    if (await page.locator('.article-prose figure:not([data-anim]) img').count()) {
+      const chart = page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(() => chart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     }
