@@ -46,6 +46,7 @@ be crossed out, be sorted, be compared or change value, because the idea does.
 - No unexplained abbreviations or shorthand on the stage ("bin: 3 | lin: 6"): write "halving: 3 looks", "one by one: 6 looks".
 - The title is a plain phrase or question a beginner understands, English at most 48 characters, Chinese at most 22:
   "Why a sorted list is faster to search", not "Halving [lo, hi) & counting preparation cost".
+- The figure `caption` in `placement.json` follows the same rules: one plain sentence with the lesson (at most 180 / 90 characters).
 - The last caption gives the lesson as you would tell a friend.
 - Both languages say the same thing, each in its own natural wording.
 - Use the space: a side card that only lists numbers teaches little. Put each number next to the thing it belongs to.

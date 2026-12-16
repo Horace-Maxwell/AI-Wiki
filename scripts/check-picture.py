@@ -55,6 +55,13 @@ def check(topic):
                 bad.append(f'{p["name"]} step {i}: nothing changes on the stage')
             elif i < n and YELLOW not in json.dumps(st['set']).lower():
                 bad.append(f'{p["name"]} step {i}: nothing turns yellow; highlight what the caption names')
+        if plain and p.get('caption'):
+            cap = p['caption']
+            if len(cap['en']) > 180 or len(cap['zh']) > 90:
+                bad.append(f'{p["name"]}: figure caption too long ({len(cap["en"])} en, {len(cap["zh"])} zh); at most 180 and 90')
+            for lang in ('en', 'zh'):
+                if len(NUMBER.findall(cap[lang])) > 4 or CODE.search(cap[lang]):
+                    bad.append(f'{p["name"]}: figure caption in {lang} has code or more than four numbers; say the lesson in plain words')
         for key in ('alt', 'caption'):
             for lang in ('en', 'zh'):
                 if not p.get(key, {}).get(lang, '').strip():
