@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
+import { codeKey } from '../lib/code-key.mjs';
+import type { Trace } from '../lib/steps';
 import type { Locale } from '../lib/types';
+import StepView from './StepView';
 import '../styles/lessons.css';
 
 const copy = {
   en: {
     label: 'Python code, editable',
     run: 'Run',
+    steps: 'Watch line by line',
     stop: 'Stop',
     reset: 'Put the code back',
     loading: 'Starting Python. The first time takes a few seconds…',
@@ -18,6 +22,7 @@ const copy = {
   zh: {
     label: '可以修改的 Python 代码',
     run: '运行',
+    steps: '逐行看',
     stop: '停止',
     reset: '恢复原来的代码',
     loading: '正在启动 Python，第一次需要几秒钟……',
@@ -36,11 +41,14 @@ let warm = false;
 export default function PythonCell({
   code,
   locale,
+  steps = false,
 }: {
   code: string;
   locale: Locale;
   /** Marks a cell that is meant to fail, for scripts/check-lesson-code.py. */
   breaks?: boolean;
+  /** Opens the line-by-line view straight away. */
+  steps?: boolean;
 }) {
   const t = copy[locale];
   const start = code.trim();
@@ -48,10 +56,33 @@ export default function PythonCell({
   const [output, setOutput] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [watched, setWatched] = useState<{ code: string; trace: Trace }>();
   const cleanup = useRef<() => void>(() => {});
-  useEffect(() => () => cleanup.current(), []);
+  useEffect(() => {
+    if (steps) void watch();
+    return () => cleanup.current();
+    // Only when the page opens.
+  }, []);
 
-  const run = () => {
+  /** Show the recorded steps, or record them now when the code has been changed. */
+  const watch = async () => {
+    if (text === start) {
+      try {
+        const response = await fetch(`/steps/${codeKey(start)}.json`);
+        if (response.ok) {
+          setError('');
+          setOutput('');
+          setWatched({ code: start, trace: (await response.json()) as Trace });
+          return;
+        }
+      } catch {
+        // Not recorded: let Python do it below.
+      }
+    }
+    if (!steps || text !== start) run(true);
+  };
+  const run = (record = false) => {
+    setWatched(undefined);
     cleanup.current();
     worker ??= new Worker('/py-worker.js', { type: 'module' });
     const current = worker;
@@ -77,7 +108,10 @@ export default function PythonCell({
         cleanup.current();
         setBusy(false);
         setError(data.error);
-        setOutput(data.text || (data.error ? '' : t.quiet));
+        if (data.trace) {
+          setOutput('');
+          setWatched({ code: text, trace: data.trace });
+        } else setOutput(data.text || (data.error ? '' : t.quiet));
       }
     };
     current.addEventListener('message', listen);
@@ -86,7 +120,7 @@ export default function PythonCell({
       current.removeEventListener('message', listen);
       current.removeEventListener('error', fail);
     };
-    current.postMessage({ code: text });
+    current.postMessage({ code: text, steps: record });
   };
   const stop = () => {
     cleanup.current();
@@ -106,21 +140,41 @@ export default function PythonCell({
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          setWatched(undefined);
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !busy) run();
         }}
       />
       <div className="pycell-bar">
-        <button type="button" className="is-main" onClick={busy ? stop : run}>
+        <button type="button" className="is-main" onClick={busy ? stop : () => run()}>
           {busy ? t.stop : t.run}
         </button>
+        <button type="button" disabled={busy} onClick={() => void watch()}>
+          {t.steps}
+        </button>
         {text !== start && (
-          <button type="button" onClick={() => setText(start)}>
+          <button
+            type="button"
+            onClick={() => {
+              setText(start);
+              setWatched(undefined);
+            }}
+          >
             {t.reset}
           </button>
         )}
       </div>
+      {watched && (
+        <StepView
+          key={codeKey(JSON.stringify(watched.trace))}
+          {...watched}
+          locale={locale}
+          onClose={() => setWatched(undefined)}
+        />
+      )}
       <div className="pycell-out" aria-live="polite" aria-label={t.output}>
         {output && <pre>{output}</pre>}
         {error && <pre className="is-error">{error}</pre>}

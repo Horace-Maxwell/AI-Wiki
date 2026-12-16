@@ -63,3 +63,62 @@ test('numpy lesson code runs from this site alone', async ({ page }) => {
   await expect(cell.locator('pre')).toHaveText('[30 45 60 75 90]\n', { timeout: 60000 });
   expect(outside).toEqual([]);
 });
+
+test('a reader can watch code line by line, also after changing it', async ({ page }) => {
+  test.slow();
+  await page.goto('/en/learn/variables/');
+  await expect(page.locator('astro-island[ssr]')).toHaveCount(0);
+  const cell = page.locator('.pycell').first();
+  const next = cell.getByRole('button', { name: 'Next line' });
+  for (let i = 0; i < 3; i++) await next.click();
+  await expect(cell.locator('.step-tell')).toContainText('Put 84 into cups.');
+  await expect(cell.locator('.step-tell')).toContainText('cups = 3 * 28');
+  await expect(cell.locator('.step-code .is-on')).toHaveText('cups = knob * temperature');
+  await cell
+    .locator('textarea')
+    .fill('def double(x):\n    return x * 2\nprint(double(5))\nprint(y)');
+  await expect(cell.locator('.step')).toHaveCount(0);
+  await cell.getByRole('button', { name: 'Watch line by line' }).click();
+  await expect(cell.locator('.step')).toBeVisible({ timeout: 60000 });
+  await next.click();
+  await next.click();
+  await expect(cell.locator('.is-inner')).toContainText('Inside double');
+  for (let i = 0; i < 3; i++) await next.click();
+  await expect(cell.locator('.step-screen pre')).toHaveText('10');
+  await expect(cell.locator('.step-tell')).toContainText("NameError: name 'y' is not defined");
+});
+
+test('lesson code keeps its four-space indents', async ({ page }) => {
+  await page.goto('/zh/learn/functions/');
+  await expect(page.locator('.pycell textarea').first()).toHaveValue(/\n {4}return knob/);
+});
+
+test('pictures in the code lessons answer the reader', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const open = async (id: string) => {
+    await page.goto(`/en/learn/${id}/`);
+    await expect(page.locator('astro-island[ssr]')).toHaveCount(0);
+    return page.locator('.knob').first();
+  };
+  const press = (name: string) => page.getByRole('button', { name, exact: true }).first().click();
+  const first = await open('first-code');
+  await press('With quotation marks');
+  await expect(first.locator('.is-screen b')).toHaveText('3 * 28');
+  const lists = await open('lists');
+  await press('sold[5]');
+  await expect(lists).toContainText('Error: there is no position 5');
+  await press('sold.append(84)');
+  await expect(lists).toContainText('386 ÷ 6 ≈ 64.33');
+  const loops = await open('loops');
+  await press('total = 0 inside the loop');
+  for (let i = 0; i < 5; i++) await press('One more turn');
+  await expect(loops).toContainText('only the last day is left');
+  const words = await open('counting-words');
+  await press('Count what follows “the”');
+  await press('Count them all');
+  await expect(words.locator('tbody tr')).toHaveCount(2);
+  const numpy = await open('numpy');
+  await expect(numpy).toContainText('÷ 5 = 1.6');
+  expect(errors).toEqual([]);
+});

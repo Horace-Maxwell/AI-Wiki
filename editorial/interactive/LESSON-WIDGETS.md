@@ -44,3 +44,22 @@ Import each from `'../../../components/lesson/<Name>'` (default export), always 
 | RoleTranscript | | Buttons 你看到的聊天 / 模型读到的文字, "The chat you see" / "The text the model reads", and three training stages: 只会接着写, 学过回答的例子, 又学过人的偏好 / "Only continues text", "Learned from example answers", "Then learned what people prefer". Replies are written for the lesson, not produced by a model. |
 | RagSteps | | Three questions, three pages with 3 numbers each. Buttons in order: 1. 给每页打分 / "1. Score each page", 2. 贴进最像的一页 / "2. Paste in the best page", 3. 回答 / "3. Answer". First question [3, 0, 0]: scores 15, 0, 0. Second [0, 3, 1]: 0, 16, 8. Third [0, 0, 3]: 0, 3, 15. |
 | TruthGame | | Five confident sentences; the reader chooses 对 / 错 / 光看这句判断不了, "True" / "False" / "Cannot tell from this", and sees how to check each. |
+
+
+# Widgets for the code lessons and the last lessons
+
+Every `PythonCell` also has 逐行看 / "Watch line by line": one step per line run, the line with its values filled in, the boxes (changed ones yellow, list places just read outlined blue), a separate green area inside a function, and the screen. `steps` on a cell opens it straight away. Recorded by `public/py-steps.py`; the first version of each cell is recorded during the build by `scripts/lesson-steps.mjs`, and changed code is recorded by Python in the page. At most 300 steps.
+
+| Widget | Lesson | What the reader sees and does |
+| --- | --- | --- |
+| PrintMachine | first-code | Code → what the computer does → screen, with and without quotation marks. |
+| ListShelf | lists | Press a position, also the missing one after the end; append; len, sum and average follow. |
+| BranchTrack | decisions | Temperature against a dividing line and the path that runs; `mode="miss"` shows a miss as a distance. |
+| TotalStack | loops | Running total, with `total = 0` above or inside the loop. |
+| KnobSearch | functions | `average_miss` called for knobs 1–5 and the record kept so far. |
+| WordTally | counting-words | Fill a dictionary one word at a time from any text. |
+| ErrorReader | errors | Last line, line number, boxes, then choose a repair. |
+| ArrayRows | numpy | Five places computed at once; or a plain list repeated. |
+| PromptGrow | chat-assistant, using-llms (`limit`) | The whole chat is sent again each time; a small window cuts off the start. |
+| ToolLoop | using-llms | Question, request, result and answer in one growing prompt. |
+| SureTone | limits | Any number sounds equally sure; adding up settles it. |
