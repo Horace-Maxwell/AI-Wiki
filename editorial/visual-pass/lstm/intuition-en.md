@@ -1,0 +1,5 @@
+<h2 id="intuition">Keep a cell state and decide what to reveal</h2>
+
+An LSTM keeps two linked states: a cell state c and a visible hidden state h. Gates decide how much of the old cell to keep, how much new content to add and how much to expose through h. Keeping c separate from the squashed output creates a particular route for information and derivatives; it does not guarantee unlimited useful memory.
+
+[Hochreiter and Schmidhuber's 1997 paper, Section 4](https://www.bioinf.jku.at/publications/older/2604.pdf) describes an additive memory cell with input/output gates and a fixed self-connection. A forget gate belongs to later work, including [Gers, Schmidhuber and Cummins' accepted 2000 manuscript](https://sferics.idsia.ch/pub/juergen/FgGates-NC.pdf). We implement a modern no-peephole, no-projection form consistent with the gate equations in the fixed [PyTorch 2.8 LSTM documentation](https://docs.pytorch.org/docs/2.8/generated/torch.nn.LSTM.html), not a reconstruction of every detail of the 1997 architecture.

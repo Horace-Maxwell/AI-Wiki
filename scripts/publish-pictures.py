@@ -41,6 +41,6 @@ changed.sort()
 (out / 'changed-files.txt').write_text('\n'.join(changed) + '\n')
 (out / 'exact.patch').write_bytes(subprocess.run(['git', 'diff', '--no-ext-diff', base, '--', *changed], cwd=R, check=True, capture_output=True).stdout)
 run(PY, 'scripts/verify-correction-preservation.py', '--base', base, *[f'--changed={f}' for f in changed],
-    '--patch', str(out / 'exact.patch'), '--report', str(out / 'preservation-report.json'))
+    '--patch', str((out / 'exact.patch').relative_to(R)), '--report', str(out / 'preservation-report.json'))
 run('git', 'add', str(out), *changed, *[f'editorial/visual-pass/{t}' for t in topics], *[f'public/anim/{t}' for t in topics])
 print(f'{len(topics)} topics staged; record {out.relative_to(R)}')
