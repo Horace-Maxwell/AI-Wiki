@@ -77,28 +77,33 @@ def scene_chord_above_curve():
 
     # Step 1: Plot bowl along segment between y=(-1,3) and x=(2,-1)
     s1 = ax.show(1)
-    s1.update({'curve': {'o': 1}, 'px': {'o': 1}, 'py': {'o': 1},
-               'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1}, 'r2': {'o': 1}})
-    sc.change(bi(f'Evaluate bowl(z) along the segment from y = (−1, 3) (cost {fy}) to x = (2, −1) (cost {fx}).',
-                 f'沿 y = (−1, 3)（成本 {fy}）到 x = (2, −1)（成本 {fx}）的线段计算 bowl(z)。'), s1)
+    s1.update({'curve': {'o': 1, 'stroke': YELLOW}, 'px': {'o': 1}, 'py': {'o': 1},
+               'card': {'o': 1}, 'ch': {'o': 1},
+               'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW}})
+    sc.change(bi(f'Follow a bowl-shaped cost f(z) along the straight segment from y (θ = 0, cost {fy}) to x (θ = 1, cost {fx}).',
+                 f'沿连接两点 y（起点 θ = 0，成本 {fy}）与 x（终点 θ = 1，成本 {fx}）的线段，追踪碗状二次成本曲线 f(z)。'), s1)
 
     # Step 2: Draw chord and check theta = 1/4
-    sc.change(bi(f'Draw the cost-mixing chord: at θ = 1/4, the chord sits +{g14} above the curve.',
-                 f'连出成本混合弦：在 θ = 1/4 处，弦高出曲线 +{g14}。'), {
-        'chord': {'o': 1}, 'g14': {'o': 1}, 'p14c': {'o': 1}, 'p14l': {'o': 1}, 'r3': {'o': 1},
+    sc.change(bi(f'Connect the two endpoint costs with a straight chord: at mix weight θ = 1/4, the chord sits +{g14} above the curve (the Jensen gap).',
+                 f'用直线弦连接两端成本：在混合权重 θ = 1/4 处，弦高出实际曲线 +{g14}（这一差值称为琴生差值）。'), {
+        'curve': {'stroke': BLUE}, 'r1': {'fill': BLUE}, 'r2': {'fill': BLUE},
+        'chord': {'o': 1},
+        'g14': {'o': 1, 'stroke': YELLOW}, 'p14c': {'o': 1, 'fill': YELLOW}, 'p14l': {'o': 1, 'fill': YELLOW},
+        'r3': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Check midpoint theta = 1/2
-    sc.change(bi(f'At the midpoint θ = 1/2, the Jensen gap widens to +{g12}—mixing choices still costs less.',
-                 f'在中点 θ = 1/2 处，琴生差值达到 +{g12}——混合方案依然更省成本。'), {
+    sc.change(bi(f'At the halfway mix θ = 1/2, the gap widens to +{g12}: mixing two valid choices costs less than averaging their separate costs.',
+                 f'在中点混合 θ = 1/2 处，弦高出曲线 +{g12}：把两个方案折中混合后的成本低于两者成本的平均。'), {
         'g14': {'stroke': TEAL, 'o': 0.5}, 'p14c': {'fill': TEAL, 'o': 0.5}, 'p14l': {'fill': TEAL, 'o': 0.5},
         'r3': {'fill': TEAL},
-        'g12': {'o': 1}, 'p12c': {'o': 1}, 'p12l': {'o': 1}, 'r4': {'o': 1},
+        'g12': {'o': 1, 'stroke': YELLOW}, 'p12c': {'o': 1, 'fill': YELLOW}, 'p12l': {'o': 1, 'fill': YELLOW},
+        'r4': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('bowl is a sum of squares, so gap = θ(1−θ)·bowl(x−y) ≥ 0 for every pair and weight.',
-                 'bowl 是平方和，因此对任意点对与权重，差值 = θ(1−θ)·bowl(x−y) ≥ 0。'), {
+    sc.change(bi('A function on a convex set is convex when this chord stays at or above the curve for every pair of points and every mix weight θ.',
+                 '定义在凸集合上的函数，若对任意两点及任意混合比例 θ 都有弦不低于曲线，就称为凸函数。'), {
         'g12': {'stroke': TEAL}, 'p12c': {'fill': TEAL}, 'p12l': {'fill': TEAL},
         'r4': {'fill': TEAL}, 'card': {'stroke': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},
@@ -108,7 +113,7 @@ def scene_chord_above_curve():
 
 
 def scene_saddle_counterexample():
-    sc = Scene(bi('One negative gap disproves convexity', '一个负差值就能推翻凸性'), h=308)
+    sc = Scene(bi('One negative gap disproves convexity', '一个负差值反例就能推翻凸性'), h=308)
 
     # Left: saddle along a-axis (b=0): f(a,0) = a^2 -> chord above, gap = +1
     axL = Axes(sc, 'axL', x=42, y=70, w=136, h=124,
@@ -136,41 +141,42 @@ def scene_saddle_counterexample():
     sc.text('tgr', axR.X(0.14), axR.Y(-0.5) + 4, f'−{abs(sad_neg)}', size=13, color=YELLOW, weight=700, anchor='start', o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 248, 364, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 202, 248 + 19 + 5,
+    sc.rect('bar', 12, 248, 376, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 248 + 19 + 5,
             bi('One negative gap disproves convexity; tests ≠ proof',
-               '通过抽查不能证明凸性；一个负差值就足以推翻它'),
+               '有限次抽查不能证明凸性；只要一个负差值就足以推翻它'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Plot saddle slice along a-axis (b = 0): curve a^2
     s1 = axL.show(1)
     s1.update({'hl': {'o': 1, 'fill': YELLOW}, 'lx0': {'o': 1}, 'cl': {'o': 1, 'stroke': YELLOW}})
-    sc.change(bi('Slice saddle(a, b) = a² − b² along b = 0: the curve is the upward parabola a².',
-                 '沿 b = 0 切开 saddle(a, b) = a² − b²，得到向上开口的抛物线 a²。'), s1)
+    sc.change(bi('Slice the saddle surface a² − b² along b = 0: it looks like an upward-curving bowl a².',
+                 '沿 b = 0 切开马鞍面 a² − b²，这一方向上的截面是向上弯曲的抛物线 a²。'), s1)
 
     # Step 2: Draw chord and gap +1 on b = 0 slice
-    sc.change(bi(f'Connect (−1, 0) and (1, 0): the chord sits above the curve with gap +{sad_pos}.',
-                 f'连接 (−1, 0) 与 (1, 0)：弦位于曲线上方，差值为 +{sad_pos}。'), {
-        'cl': {'stroke': BLUE}, 'chl': {'o': 1}, 'gl': {'o': 1}, 'tgl': {'o': 1},
+    sc.change(bi(f'Connecting a = −1 and a = 1 on this slice puts the chord +{sad_pos} above the curve at the midpoint—passing every test on this axis.',
+                 f'在这一截面上连接 a = −1 与 a = 1，中点处弦高出曲线 +{sad_pos}——光沿这条轴抽查会看似满足凸性。'), {
+        'cl': {'stroke': BLUE}, 'chl': {'o': 1},
+        'gl': {'o': 1, 'stroke': YELLOW}, 'tgl': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Slice along b-axis (a = 0) -> curve -b^2
     s3 = axR.show(1)
     s3.update({'hl': {'fill': TEAL}, 'gl': {'stroke': TEAL}, 'tgl': {'fill': TEAL},
                'hr': {'o': 1, 'fill': YELLOW}, 'rx0': {'o': 1}, 'cr': {'o': 1, 'stroke': YELLOW}})
-    sc.change(bi('Now slice along a = 0: the curve bends downward as −b².',
-                 '换沿 a = 0 切开：曲线向下弯曲为 −b²。'), s3)
+    sc.change(bi('Now slice the same surface along the perpendicular axis a = 0: the curve bends downward as −b².',
+                 '再换到垂直方向沿 a = 0 切开同一个曲面：截面变成向下拱起的 −b²。'), s3)
 
     # Step 4: Draw chord between (0, 1) and (0, -1) -> gap = -1
-    sc.change(bi(f'Connect (0, 1) and (0, −1): the chord drops below the curve with gap −{abs(sad_neg)}.',
-                 f'连接 (0, 1) 与 (0, −1)：弦落到曲线下方，差值为 −{abs(sad_neg)}。'), {
-        'cr': {'stroke': BLUE},
-        'chr': {'o': 1}, 'gr': {'o': 1}, 'tgr': {'o': 1},
+    sc.change(bi(f'Connecting b = −1 and b = 1 drops the chord below the curve with midpoint gap −{abs(sad_neg)}, breaking the convexity rule.',
+                 f'连接 b = −1 与 b = 1 时，直线弦落到曲线下方，中点差值变为 −{abs(sad_neg)}，直接违反凸函数定义。'), {
+        'cr': {'stroke': BLUE}, 'chr': {'o': 1},
+        'gr': {'o': 1, 'stroke': YELLOW}, 'tgr': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 5: Takeaway
-    sc.change(bi('Spot checks can catch a violation in one pair, but finite passing tests never certify every untested pair.',
-                 '抽查只要抓到一个反例就能推翻凸性，但有限次通过绝不能证明所有点对都满足定义。'), {
+    sc.change(bi('A single negative gap disproves convexity right away, whereas passing any finite batch of spot checks never proves every pair works.',
+                 '只要抓到一个负差值反例就能立刻推翻凸性；而有限次抽查通过，绝不能证明所有点对都成立。'), {
         'hr': {'fill': RED}, 'gr': {'stroke': RED}, 'tgr': {'fill': RED},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

@@ -34,13 +34,13 @@ dims = {}
 
 
 def scene_beta42_equal_tail_interval():
-    sc = Scene(bi(f'Beta({a_post},{b_post}): 90% equal-tail credible interval',
-                  f'Beta({a_post},{b_post})：90% 等尾可信区间'), h=308)
+    sc = Scene(bi(f'Beta({a_post}, {b_post}) 90% equal-tail interval',
+                  f'Beta({a_post},{b_post}) 的 90% 等尾区间'), h=308)
 
     ax = Axes(sc, 'ax', x=46, y=50, w=188, h=146,
               xlim=(0.0, 1.0), ylim=(0.0, 2.35),
               xticks=[0, 0.5, 1], yticks=[0, 1, 2],
-              xlabel='θ', ylabel='p(θ|D)', shown=False)
+              xlabel='θ', ylabel=bi('density', '密度'), shown=False)
 
     xs = [i / 100 for i in range(101)]
     pts_all = [(ax.X(x), ax.Y(pdf42(x))) for x in xs]
@@ -76,43 +76,43 @@ def scene_beta42_equal_tail_interval():
 
     # Right summary card
     sc.rect('card', 246, 50, 140, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 316, 70, bi(f'Beta({a_post},{b_post}) | D', f'后验 Beta({a_post},{b_post})'), size=13, color=GREY, weight=700, o=0)
+    sc.text('ch', 316, 70, bi(f'Posterior Beta({a_post},{b_post})', f'后验 Beta({a_post},{b_post})'), size=13, color=GREY, weight=700, o=0)
     sc.text('r1', 316, 98, f'[{q_lo_f:.3f}, {q_hi_f:.3f}]', size=13, color=TEAL, weight=700, o=0)
     sc.text('r2', 316, 124, bi(f'tails: {float(p_tail)*100:g}% each', f'两尾各 {float(p_tail)*100:g}%'), size=13, color=PURPLE, weight=700, o=0)
     sc.text('r3', 316, 150, bi(f'mean = {post_mean}', f'均值 = {post_mean}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r4', 316, 178, f'P(θ>½|D)={p_gt_half}', size=13, color=YELLOW, weight=700, o=0)
+    sc.text('r4', 316, 178, bi(f'chance θ > ½: {p_gt_half}', f'θ > ½ 的概率 {p_gt_half}'), size=13, color=YELLOW, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Given D & prior; bounds rate θ, not next 0/1',
-               '以数据 D 与先验为条件；刻画参数 θ 而非下次 0/1'),
+    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('Given data & prior; summarizes rate θ, not next draw',
+               '以数据与先验为条件；刻画未知成功率 θ 而非下次结果'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Beta(4, 2) posterior density
     s1 = ax.show(1)
     s1.update({'curve': {'o': 1, 'stroke': YELLOW}, 'card': {'o': 1}, 'ch': {'o': 1}})
-    sc.change(bi(f'Uniform Beta(1, 1) prior plus {n_succ} successes and {n_fail} failure yields posterior Beta({a_post}, {b_post}), p(θ|D) = 20θ³(1−θ).',
-                 f'均匀 Beta(1, 1) 先验加上 {n_succ} 次成功、{n_fail} 次失败，得到后验 Beta({a_post}, {b_post})，密度 20θ³(1−θ)。'), s1)
+    sc.change(bi(f'In a made-up run, a flat prior plus three successes and one failure gives the posterior Beta({a_post}, {b_post}) for the success rate θ.',
+                 f'在一次虚构的试验里，均匀先验加上三次成功、一次失败，得到成功率 θ 的后验 Beta({a_post}, {b_post})。'), s1)
 
     # Step 2: 90% equal-tail interval [0.343, 0.924] with 5% in each tail
-    sc.change(bi(f'Cutting {float(p_tail)*100:g}% off each tail gives the {float(target_mass)*100:g}% equal-tail interval [{q_lo_f:.3f}, {q_hi_f:.3f}].',
-                 f'左右两尾各留 {float(p_tail)*100:g}% 概率，得到 {float(target_mass)*100:g}% 等尾可信区间 [{q_lo_f:.3f}, {q_hi_f:.3f}]。'), {
+    sc.change(bi(f'Trimming {float(p_tail)*100:g}% posterior mass from each tail leaves the {float(target_mass)*100:g}% equal-tail credible range [{q_lo_f:.3f}, {q_hi_f:.3f}].',
+                 f'从左右两尾各裁掉 {float(p_tail)*100:g}% 的后验概率，中间留下的就是 {float(target_mass)*100:g}% 等尾可信区间 [{q_lo_f:.3f}, {q_hi_f:.3f}]。'), {
         'curve': {'stroke': BLUE},
         'mid': {'o': 1, 'stroke': YELLOW}, 'tl': {'o': 1}, 'tr': {'o': 1},
         'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Skewness around posterior mean 2/3
-    sc.change(bi(f'Because Beta({a_post}, {b_post}) is skewed, [{q_lo_f:.3f}, {q_hi_f:.3f}] is asymmetric around posterior mean {post_mean}.',
-                 f'由于 Beta({a_post}, {b_post}) 偏斜，区间 [{q_lo_f:.3f}, {q_hi_f:.3f}] 关于后验均值 {post_mean} 并不对称。'), {
+    sc.change(bi(f'Because this posterior curve is skewed, the range [{q_lo_f:.3f}, {q_hi_f:.3f}] sits unevenly around posterior mean {post_mean}.',
+                 f'由于后验密度曲线向左拖尾偏斜，区间 [{q_lo_f:.3f}, {q_hi_f:.3f}] 关于后验均值 {post_mean} 并不左右对称。'), {
         'mid': {'stroke': TEAL}, 'r1': {'fill': TEAL}, 'r2': {'fill': PURPLE},
         'vm': {'o': 1}, 'dm': {'o': 1}, 'r3': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Separate posterior query P(theta > 1/2 | D) = 13/16 shaded under curve
-    sc.change(bi(f'P(θ > 1/2 | D) = {p_gt_half} is a separate posterior probability; the interval describes θ under this model, not the next binary draw.',
-                 f'P(θ > 1/2 | D) = {p_gt_half} 是另一项后验概率；可信区间针对参数 θ 与所选模型，而非下次 0/1 结果。'), {
+    sc.change(bi(f'The shaded area is a different question: the chance θ > 1/2 given the data is {p_gt_half}. A range describes θ, not the next outcome.',
+                 f'阴影面积回答另一个问题：给定数据，θ > 1/2 的概率是 {p_gt_half}。区间描述的是 θ，不是下一次的结果。'), {
         'mid': {'o': 0}, 'tl': {'o': 0}, 'tr': {'o': 0}, 'gt-half': {'o': 1},
         'vm': {'stroke': BLUE}, 'dm': {'fill': BLUE}, 'r3': {'fill': BLUE},
         'r4': {'o': 1}, 'bar': {'o': 1}, 'bt': {'o': 1},
@@ -122,8 +122,8 @@ def scene_beta42_equal_tail_interval():
 
 
 def scene_exact_cdf_bisection_bracket():
-    sc = Scene(bi('Exact CDF F(θ) = 5θ⁴ − 4θ⁵ quantile bracket',
-                  '用精确 CDF F(θ) = 5θ⁴ − 4θ⁵ 夹逼分位数'), h=308)
+    sc = Scene(bi('Exact F(θ) = 5θ⁴ − 4θ⁵ quantile bracket',
+                  '精确分布函数 F(θ) 的二分夹逼'), h=308)
 
     ax = Axes(sc, 'ax', x=46, y=50, w=188, h=146,
               xlim=(0.0, 1.0), ylim=(0.0, 1.05),
@@ -149,28 +149,28 @@ def scene_exact_cdf_bisection_bracket():
 
     # Right summary card
     sc.rect('card', 246, 50, 140, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 316, 70, bi(f'Bisection ({n_steps} steps)', f'精确二分（{n_steps} 步）'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 316, 98, f'q({float(p_tail):g}) ≈ {q_lo_f:.4f}', size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r2', 316, 124, f'q({float(p_hi_q):g}) ≈ {q_hi_f:.4f}', size=13, color=TEAL, weight=700, o=0)
+    sc.text('ch', 316, 70, bi(f'Halving {n_steps} times', f'对半缩小 {n_steps} 次'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 316, 98, bi(f'5% point ≈ {q_lo_f:.4f}', f'5% 分位点 ≈ {q_lo_f:.4f}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r2', 316, 124, bi(f'95% point ≈ {q_hi_f:.4f}', f'95% 分位点 ≈ {q_hi_f:.4f}'), size=13, color=TEAL, weight=700, o=0)
     sc.text('r3', 316, 150, f'F(1/2) = {f_half}', size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 316, 178, bi(f'mass ≥ {target_mass}', f'质量 ≥ {target_mass}'), size=13, color=YELLOW, weight=700, o=0)
+    sc.text('r4', 316, 178, bi(f'inside ≥ {target_mass}', f'区间内 ≥ {target_mass}'), size=13, color=YELLOW, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
+    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
             bi(f'Outer bracket edges keep mass ≥ {target_mass} (width ≤ 2⁻{sup_steps})',
-               f'取外侧括区端点保证精确质量 ≥ {target_mass}（括区宽 ≤ 2⁻{sup_steps}）'),
+               f'取外侧夹逼端点可保证精确后验概率 ≥ {target_mass}（宽 ≤ 2⁻{sup_steps}）'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Monotone polynomial CDF F(theta) = 5 theta^4 - 4 theta^5
     s1 = ax.show(1)
     s1.update({'cdf': {'o': 1, 'stroke': YELLOW}, 'card': {'o': 1}, 'ch': {'o': 1}})
-    sc.change(bi('Integrating 20θ³(1−θ) gives the strictly increasing polynomial CDF F(θ) = 5θ⁴ − 4θ⁵ on [0, 1].',
-                 '对 20θ³(1−θ) 积分得到 [0, 1] 上严格递增的多项式 CDF：F(θ) = 5θ⁴ − 4θ⁵。'), s1)
+    sc.change(bi('Integrating density 20θ³(1 − θ) from zero up to θ gives exact cumulative curve F(θ) = 5θ⁴ − 4θ⁵ across zero to one.',
+                 '把密度 20θ³(1 − θ) 从零积分到 θ，即可得到零到一上严格递增的精确累积分布函数 F(θ) = 5θ⁴ − 4θ⁵。'), s1)
 
     # Step 2: Bisect F(theta) = 0.05 and 0.95
-    sc.change(bi(f'Exact rational bisection brackets F = {float(p_tail):g} near {q_lo_f:.4f} and F = {float(p_hi_q):g} near {q_hi_f:.4f}.',
-                 f'用精确有理数二分夹逼，得到 F = {float(p_tail):g} 约在 {q_lo_f:.4f}、F = {float(p_hi_q):g} 约在 {q_hi_f:.4f}。'), {
+    sc.change(bi(f'Halving the search range again and again with exact fractions pins the 5% point near {q_lo_f:.4f} and the 95% point near {q_hi_f:.4f}.',
+                 f'用精确分数一次次对半缩小范围，把 5% 分位点定在 {q_lo_f:.4f} 附近，95% 分位点定在 {q_hi_f:.4f} 附近。'), {
         'cdf': {'stroke': BLUE},
         'h-lo': {'o': 1, 'stroke': YELLOW}, 'v-lo': {'o': 1, 'stroke': YELLOW}, 'd-lo': {'o': 1, 'fill': YELLOW},
         'h-hi': {'o': 1, 'stroke': YELLOW}, 'v-hi': {'o': 1, 'stroke': YELLOW}, 'd-hi': {'o': 1, 'fill': YELLOW},
@@ -178,8 +178,8 @@ def scene_exact_cdf_bisection_bracket():
     })
 
     # Step 3: Exact F(1/2) = 3/16 -> P(theta > 1/2 | D) = 13/16
-    sc.change(bi(f'Evaluating F(1/2) = {f_half} directly gives P(θ > 1/2 | D) = 1 − {f_half} = {p_gt_half}.',
-                 f'直接代入 F(1/2) = {f_half}，即可得到 P(θ > 1/2 | D) = 1 − {f_half} = {p_gt_half}。'), {
+    sc.change(bi(f'Plugging in halfway point 1/2 gives exact F = {f_half}, so remaining chance P(θ > 1/2 | D) equals {p_gt_half}.',
+                 f'把中点 1/2 直接代入多项式可得精确累积概率 F = {f_half}，因此右侧概率 P(θ > 1/2 | D) 恰为 {p_gt_half}。'), {
         'h-lo': {'stroke': PURPLE}, 'v-lo': {'stroke': PURPLE}, 'd-lo': {'fill': PURPLE}, 'r1': {'fill': PURPLE},
         'h-hi': {'stroke': TEAL}, 'v-hi': {'stroke': TEAL}, 'd-hi': {'fill': TEAL}, 'r2': {'fill': TEAL},
         'h-half': {'o': 1, 'stroke': YELLOW}, 'v-half': {'o': 1, 'stroke': YELLOW},
@@ -187,8 +187,8 @@ def scene_exact_cdf_bisection_bracket():
     })
 
     # Step 4: Outer bracket edges guarantee unrounded mass >= 9/10
-    sc.change(bi(f'Taking the lower edge of the low bracket and upper edge of the high bracket guarantees exact mass ≥ {target_mass}.',
-                 f'下端取低括区左边、上端取高括区右边，可保证未舍入的精确后验质量至少为 {target_mass}。'), {
+    sc.change(bi(f'Picking the outer edges of both tiny brackets guarantees unrounded posterior probability at least {target_mass}.',
+                 f'下端点取低分位夹逼区间的左边界、上端点取高分位区间的右边界，可严格保证未舍入后验概率至少为 {target_mass}。'), {
         'h-half': {'stroke': RED}, 'v-half': {'stroke': RED}, 'd-half': {'fill': RED}, 'r3': {'fill': RED},
         'r4': {'o': 1}, 'bar': {'o': 1}, 'bt': {'o': 1},
     })

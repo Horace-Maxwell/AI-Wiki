@@ -58,15 +58,15 @@ def scene_scale_and_error_averaging():
     sc.text('c2a', 302, 134, bi(f'Scaled ({scale_k}X, Y)', f'缩放 ({scale_k}X, Y)'), size=13, color=GREY, o=0)
     sc.text('c2b', 302, 155, f'Cov = {cov_s},  r = {scaled["r"]:g}', size=13, color=TEAL, weight=700, o=0)
 
-    sc.rect('c3', 222, 176, 160, 54, fill='#172136', stroke=PURPLE, sw=1.3, rx=6, o=0)
-    sc.text('c3a', 302, 196, bi('Avg 2 errors (v, ρ)', '两误差平均（v, ρ）'), size=13, color=GREY, o=0)
+    sc.rect('c3', 216, 176, 172, 54, fill='#172136', stroke=PURPLE, sw=1.3, rx=6, o=0)
+    sc.text('c3a', 302, 196, bi('Mean of 2 errors (v, ρ)', '两误差取平均 (v, ρ)'), size=13, color=GREY, o=0)
     sc.text('c3b', 302, 218, 'v(1+ρ)/2', size=14, color=PURPLE, weight=700, o=0)
 
     # Bottom bar
-    sc.rect('bar', 20, 248, 360, 36, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 16, 248, 368, 36, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 248 + 18 + 5,
             bi('Positive scaling cancels in r (when both variances > 0)',
-               '两个方差均为正时，正比例缩放会在 r 中约去'),
+               '两个方差均为正时，正比例缩放在相关系数 r 中约去'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Plot pairs and mean (1, 1)
@@ -76,34 +76,34 @@ def scene_scale_and_error_averaging():
         'p-0': {'o': 1, 'fill': YELLOW}, 'p-1': {'o': 1, 'fill': YELLOW}, 'p-2': {'o': 1, 'fill': YELLOW},
         'pl-0': {'o': 1, 'fill': YELLOW}, 'pl-1': {'o': 1, 'fill': YELLOW}, 'pl-2': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'Plot three equally weighted pairs {rows[0]}, {rows[1]}, {rows[2]}; both coordinate means equal {mx_i}.',
-                 f'画出三组等权数对 {rows[0]}、{rows[1]}、{rows[2]}，两个坐标的均值都是 {mx_i}。'), s1)
+    sc.change(bi(f'In these three invented, equally weighted pairs, both X and Y center at mean {mx_i} (dashed crosshairs).',
+                 f'在这三组等权重的虚构配对数据中，横纵坐标 X 与 Y 的均值都恰好等于 {mx_i}（图中虚线十字）。'), s1)
 
     # Step 2: Cov = 1/3, r = 0.5
-    sc.change(bi(f'On the three pairs, Cov = {cov_a}; with both variances {var_x}, correlation is r = {a["r"]:g}.',
-                 f'在这三组数对上，Cov = {cov_a}；两个方差均为 {var_x}，因此相关系数 r = {a["r"]:g}。'), {
+    sc.change(bi(f'Multiplying centered deviations averages to covariance Cov = {cov_a}; dividing by spreads (variance {var_x} each) gives correlation r = {a["r"]:g}.',
+                 f'将离均差相乘求平均得协方差 Cov = {cov_a}；再按各自波动尺度（方差均为 {var_x}）标准化得相关系数 r = {a["r"]:g}。'), {
         'p-0': {'fill': BLUE}, 'p-1': {'fill': BLUE}, 'p-2': {'fill': BLUE},
         'pl-0': {'fill': BLUE}, 'pl-1': {'fill': BLUE}, 'pl-2': {'fill': BLUE},
         'c1': {'o': 1, 'stroke': YELLOW}, 'c1a': {'o': 1}, 'c1b': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Scale X by 100
-    sc.change(bi(f'Multiplying X by {scale_k} scales Cov to {cov_s}, while r stays {scaled["r"]:g} because positive scale cancels.',
-                 f'把 X 乘以 {scale_k} 后，Cov 放大为 {cov_s}，但 r 仍为 {scaled["r"]:g}——正比例因子被约去了。'), {
+    sc.change(bi(f'Stretching X by {scale_k} multiplies Cov to {cov_s}, while correlation r stays {scaled["r"]:g} because positive unit changes cancel out.',
+                 f'把横坐标 X 放大 {scale_k} 倍会使协方差跟着变为 {cov_s}，但正比例单位变化在相关系数中被约去，r 仍为 {scaled["r"]:g}。'), {
         'c1': {'stroke': BLUE}, 'c1b': {'fill': BLUE},
         'c2': {'o': 1, 'stroke': YELLOW}, 'c2a': {'o': 1}, 'c2b': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Averaging two unbiased errors
-    sc.change(bi('For two unbiased errors of variance v and correlation ρ, averaging gives v(1 + ρ)/2: v at ρ = 1, v/2 at ρ = 0.',
-                 '方差同为 v、相关系数为 ρ 的两个无偏误差取平均，方差为 v(1 + ρ)/2：ρ = 1 时仍为 v，ρ = 0 时降为 v/2。'), {
+    sc.change(bi('Averaging two unbiased errors (variance v, correlation ρ) gives variance v(1 + ρ)/2: still v at ρ = 1, halved to v/2 when uncorrelated.',
+                 '把方差同为 v、相关度为 ρ 的两个无偏误差取平均，方差为 v(1 + ρ)/2：ρ = 1 时仍为 v，不相关时减半为 v/2。'), {
         'c2': {'stroke': TEAL}, 'c2b': {'fill': TEAL},
         'c3': {'o': 1, 'stroke': YELLOW}, 'c3a': {'o': 1}, 'c3b': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 5: Takeaway
-    sc.change(bi('Covariance carries units; Pearson correlation is scale-free for positive scaling when both variances are finite and positive.',
-                 '协方差带有单位；只要两变量方差有限且为正，皮尔逊相关系数就不受正比例缩放影响。'), {
+    sc.change(bi('Covariance keeps measurement units, whereas Pearson correlation removes positive rescaling whenever both variables have positive spread.',
+                 '协方差保留原始测量单位；只要两个变量都有正的波动方差，皮尔逊相关系数就不受正比例缩放影响。'), {
         'c3': {'stroke': PURPLE}, 'c3b': {'fill': PURPLE},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -112,7 +112,7 @@ def scene_scale_and_error_averaging():
 
 
 def scene_uncorrelated_not_independent():
-    sc = Scene(bi('Zero or undefined r, and ddof = 0 vs. ddof = 1', '相关系数为零或未定义，以及 ddof = 0 与 1'), h=308)
+    sc = Scene(bi('Zero or undefined r, and n vs n − 1', '相关为零、无定义及分母 n 与 n−1'), h=308)
 
     # Left mini-axes: Y = X^2 on {-1, 0, 1}
     ax1 = Axes(sc, 'ax1', x=42, y=68, w=134, h=84,
@@ -121,7 +121,7 @@ def scene_uncorrelated_not_independent():
                xlabel='X', ylabel='Y', shown=False)
     for i, (xv, yv, _) in enumerate(nonlin_pts):
         sc.circle(f'nl-{i}', ax1.X(xv), ax1.Y(yv), 4.8, fill=TEAL, o=0)
-    sc.text('nl-t', 114, 48, bi(f'Y = X²: r = {nonlin["r"]:g}', f'Y = X²：r = {nonlin["r"]:g}'),
+    sc.text('nl-t', 114, 42, bi(f'Y = X²: r = {nonlin["r"]:g}', f'Y = X²：r = {nonlin["r"]:g}'),
             size=13, color=TEAL, weight=700, o=0)
 
     # Right mini-axes: Constant X = 0 at (0, 1), (0, 3)
@@ -132,21 +132,21 @@ def scene_uncorrelated_not_independent():
     sc.line('cx-l', ax2.X(0), ax2.Y(0.2), ax2.X(0), ax2.Y(3.4), color=RED, sw=1.4, dash='4 3', o=0)
     for i, (xv, yv) in enumerate(const_pts):
         sc.circle(f'cx-{i}', ax2.X(xv), ax2.Y(yv), 4.8, fill=RED, o=0)
-    sc.text('cx-t', 310, 48, bi(f'Var(X)={const_var_x}: r = {const_case["r"]}', f'Var(X)={const_var_x}：r 无定义'),
+    sc.text('cx-t', 312, 42, bi(f'Var(X) = {const_var_x}: r undefined', f'Var(X) = {const_var_x}：r 无定义'),
             size=13, color=RED, weight=700, o=0)
 
-    # Middle strip: ddof=0 vs ddof=1 on rows
-    sc.rect('dd', 20, 198, 360, 38, fill='#172136', stroke=BLUE, sw=1.3, rx=6, o=0)
+    # Middle strip: divide by n vs n - 1 on rows
+    sc.rect('dd', 14, 198, 372, 38, fill='#172136', stroke=BLUE, sw=1.3, rx=6, o=0)
     sc.text('ddt', 200, 198 + 19 + 5,
-            bi(f'ddof=0: Cov={cov_a}, r={a["r"]:g}  |  ddof=1: Cov={cov_b}, r={b["r"]:g}',
-               f'ddof=0：Cov={cov_a}, r={a["r"]:g} ｜ ddof=1：Cov={cov_b}, r={b["r"]:g}'),
+            bi(f'÷ n: Cov = {cov_a}, r = {a["r"]:g}  |  ÷ (n−1): Cov = {cov_b}, r = {b["r"]:g}',
+               f'除以 n：Cov = {cov_a}, r = {a["r"]:g} ｜ 除以 n−1：Cov = {cov_b}, r = {b["r"]:g}'),
             size=13, color=BLUE, weight=700, o=0)
 
     # Bottom bar
-    sc.rect('bar', 16, 248, 368, 36, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 12, 248, 376, 36, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 248 + 18 + 5,
-            bi('r = 0 ≠ indep.; ddof=1 needs i.i.d., finite 2nd moments',
-               'r = 0 不推出独立；ddof=1 需 i.i.d. 且有限二阶矩'),
+            bi('r = 0 ≠ independent; n − 1 adjusts sample covariance',
+               'r = 0 不代表相互独立；分母 n − 1 修正样本协方差而不改变 r'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Y = X^2 has r = 0
@@ -155,36 +155,36 @@ def scene_uncorrelated_not_independent():
         'nl-0': {'o': 1, 'fill': YELLOW}, 'nl-1': {'o': 1, 'fill': YELLOW}, 'nl-2': {'o': 1, 'fill': YELLOW},
         'nl-t': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'For uniform X on (−1, 0, 1) and Y = X², symmetric pairs cancel so Cov = {nonlin["covariance"]} and r = {nonlin["r"]:g}.',
-                 f'X 在 −1、0、1 上等概率分布且 Y = X² 时，正负乘积抵消，Cov = {nonlin["covariance"]} 且 r = {nonlin["r"]:g}。'), s1)
+    sc.change(bi(f'When X takes minus one, zero, or one with equal chance and Y = X², left and right products cancel, giving Cov = {nonlin["covariance"]} and r = {nonlin["r"]:g}.',
+                 f'当 X 等概率取负一、零、一且 Y = X² 时，左右两侧乘积相互抵消，协方差为 {nonlin["covariance"]} 且相关系数 r = {nonlin["r"]:g}。'), s1)
 
     # Step 2: Yet Y = 0 determines X = 0
-    sc.change(bi(f'Yet observing Y = 0 determines X = 0: P(X = 0 | Y = 0) = {p_x0_given_y0} ≠ {nonlin_p0}, proving dependence despite r = {nonlin["r"]:g}.',
-                 f'但一旦看到 Y = 0 就能确定 X = 0：P(X = 0 | Y = 0) = {p_x0_given_y0} ≠ {nonlin_p0}，证明 r = {nonlin["r"]:g} 时两者仍不独立。'), {
+    sc.change(bi(f'Yet seeing Y = 0 pins down X = 0 for sure (chance {p_x0_given_y0} instead of {nonlin_p0}), proving zero correlation does not mean independence.',
+                 f'然而一旦看到 Y = 0 就必有 X = 0（概率从 {nonlin_p0} 变为 {p_x0_given_y0}），说明相关系数为零绝不等于两变量相互独立。'), {
         'nl-0': {'fill': TEAL}, 'nl-2': {'fill': TEAL}, 'nl-t': {'fill': TEAL},
         'nl-1': {'fill': YELLOW},
     })
 
-    # Step 3: Constant X -> r is None
+    # Step 3: Constant X -> r is undefined
     s3 = ax2.show(1)
     s3.update({
         'nl-1': {'fill': TEAL},
         'cx-l': {'o': 1}, 'cx-0': {'o': 1, 'fill': YELLOW}, 'cx-1': {'o': 1, 'fill': YELLOW},
         'cx-t': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'On {const_pts[0]} and {const_pts[1]}, X is constant (Var(X) = {const_case["variance"][0]}), so Cov = {const_case["covariance"]} while correlation r is undefined ({const_case["r"]}).',
-                 f'对 {const_pts[0]} 与 {const_pts[1]}，X 为常数（Var(X) = {const_case["variance"][0]}），协方差为 {const_case["covariance"]}，但相关系数 r 无定义（{const_case["r"]}）。'), s3)
+    sc.change(bi(f'When X never varies (Var(X) = {const_var_x} at the two highlighted points), Cov = {const_case["covariance"]}, and correlation r is undefined because it would divide by zero.',
+                 f'当高亮的两点横坐标恒定不变（Var(X) = {const_var_x}）时，协方差为 {const_case["covariance"]}，相关系数因分母为零而无定义。'), s3)
 
-    # Step 4: ddof=0 vs ddof=1
-    sc.change(bi(f'On {", ".join(str(tuple(r)) for r in rows)}, ddof = 1 gives Cov {cov_b}, not {cov_a} (unbiased: i.i.d., finite second moments, n ≥ 2); r stays {b["r"]:g}.',
-                 f'在 {"、".join(f"({r[0]},{r[1]})" for r in rows)} 上，ddof=1 给出 Cov {cov_b} 而非 {cov_a}（i.i.d.、二阶矩有限、n ≥ 2 时无偏）；r 仍为 {b["r"]:g}。'), {
+    # Step 4: n vs n - 1
+    sc.change(bi(f'On the earlier three pairs, dividing by n − 1 instead of n raises sample Cov from {cov_a} to {cov_b}, while r stays {b["r"]:g} as the factor cancels.',
+                 f'在前面那三组数对上，分母由 n 换成 n − 1，样本协方差会从 {cov_a} 升至 {cov_b}，但公因子约去后 r 仍为 {b["r"]:g}。'), {
         'cx-0': {'fill': RED}, 'cx-1': {'fill': RED}, 'cx-t': {'fill': RED},
         'dd': {'o': 1, 'stroke': YELLOW}, 'ddt': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 5: Takeaway
-    sc.change(bi('Inspect paired plots and sampling assumptions: Pearson correlation summarizes linear association, not independence.',
-                 '解释系数前应检查散点图与抽样假设：皮尔逊相关系数只概括线性关联，不等同于独立性。'), {
+    sc.change(bi('Always check the scatter plot and sampling setup: Pearson correlation only measures straight-line co-movement, not general dependence.',
+                 '解读相关系数前先看散点图与抽样前提：皮尔逊相关只衡量直线同向变化，既不代表独立性也不代表因果。'), {
         'dd': {'stroke': BLUE}, 'ddt': {'fill': BLUE},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

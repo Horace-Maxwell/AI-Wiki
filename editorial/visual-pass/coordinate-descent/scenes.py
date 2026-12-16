@@ -80,34 +80,34 @@ def scene_cyclic_vs_simultaneous():
     # Step 1: Start (0, 0) and minimizer (2/3, -1/3)
     s1 = ax.show(1)
     s1.update({'ax-x0': {'o': 1}, 'ax-y0': {'o': 1}, 'p-opt': {'o': 1}, 'l-opt': {'o': 1},
-               'p0': {'o': 1}, 'l0': {'o': 1}})
-    sc.change(bi('Start at (0, 0) on F(x, y) = x² + xy + y² − x; the unique minimizer is (2/3, −1/3).',
-                 '从 (0, 0) 出发最小化 F(x, y) = x² + xy + y² − x，唯一最小点在 (2/3, −1/3)。'), s1)
+               'p0': {'o': 1, 'fill': YELLOW}, 'l0': {'o': 1, 'fill': YELLOW}})
+    sc.change(bi('Start at (0, 0) on coupled bowl F(x, y) = x² + xy + y² − x, whose true bottom sits at (2/3, −1/3).',
+                 '从原点 (0, 0) 出发优化耦合二次函数 F(x, y) = x² + xy + y² − x，它的唯一最低点在 (2/3, −1/3)。'), s1)
 
     # Step 2: Update x first -> (1/2, 0) (note simultaneous stops here)
-    sc.change(bi('Minimize x with y = 0 fixed: x moves to 1/2. A simultaneous update using old x = 0 stops at (1/2, 0).',
-                 '固定 y = 0 最小化 x，得到 x = 1/2。若同时更新仍读旧 x = 0，整轮就停在 (1/2, 0)。'), {
+    sc.change(bi('Hold y at zero and tune x alone: x moves to 1/2. Updating both coordinates from the old values lands at (1/2, 0).',
+                 '先固定 y 为零单独调优 x，x 移至 1/2。若两坐标同时按旧值更新，这一轮就会落在 (1/2, 0)。'), {
         'p0': {'fill': BLUE}, 'l0': {'fill': GREY},
-        'a-x1': {'o': 1}, 'p-sim': {'o': 1}, 'l-sim': {'o': 1},
+        'a-x1': {'o': 1, 'stroke': YELLOW}, 'p-sim': {'o': 1, 'fill': YELLOW}, 'l-sim': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Cyclic y-step reads new x = 1/2 -> (1/2, -1/4)
-    sc.change(bi('Cyclic Gauss–Seidel reads the new x = 1/2 immediately, dropping y to −1/4 to finish sweep 1.',
-                 '循环更新立刻使用新 x = 1/2，把 y 调到 −1/4，完成第 1 轮扫描。'), {
+    sc.change(bi('Cycling on, y is tuned using the brand-new x = 1/2 right away and drops to −1/4, ending one sweep (a pass over x, then y).',
+                 '接着调 y 时立刻用刚算出的新 x = 1/2，y 降到 −1/4，这样就走完一轮扫描（先 x 后 y 各一次）。'), {
         'a-x1': {'stroke': BLUE}, 'p-sim': {'fill': GREY}, 'l-sim': {'fill': GREY},
-        'a-y1': {'o': 1}, 'p1': {'o': 1}, 'l1': {'o': 1},
+        'a-y1': {'o': 1, 'stroke': YELLOW}, 'p1': {'o': 1, 'fill': YELLOW}, 'l1': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Sweeps 2 and 3 stair-step toward (2/3, -1/3)
-    sc.change(bi(f'Sweeps 2 and 3 stair-step to ({rows[2][0]}, {rows[2][1]}) and ({rows[3][0]}, {rows[3][1]}), moving closer to (2/3, −1/3).',
-                 f'第 2、3 轮继续阶梯式推进到 ({rows[2][0]}, {rows[2][1]}) 与 ({rows[3][0]}, {rows[3][1]})，逐步逼近 (2/3, −1/3)。'), {
+    sc.change(bi(f'Sweeps two and three stair-step one axis at a time to ({rows[2][0]}, −{abs(rows[2][1])}) and ({rows[3][0]}, −{abs(rows[3][1])}), closing in on the minimum.',
+                 f'第二、三轮继续一次只走一个坐标轴，阶梯式推进到 ({rows[2][0]}, −{abs(rows[2][1])}) 与 ({rows[3][0]}, −{abs(rows[3][1])})，逼近最低点。'), {
         'a-y1': {'stroke': BLUE}, 'p1': {'fill': BLUE}, 'l1': {'fill': BLUE},
-        'stair23': {'o': 1}, 'p2': {'o': 1, 'fill': YELLOW}, 'p3': {'o': 1, 'fill': YELLOW},
+        'stair23': {'o': 1, 'stroke': YELLOW}, 'p2': {'o': 1, 'fill': YELLOW}, 'p3': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 5: Takeaway bar (gap shrinks 16x per sweep)
-    sc.change(bi(f'On this quadratic, each full cyclic sweep shrinks the objective gap by 16×: {gap1} → {gap2} → {gap3}.',
-                 f'在这个二次式上，每完成一轮循环扫描，目标间隙就缩小为原来的 1/16：{gap1} → {gap2} → {gap3}。'), {
+    sc.change(bi(f'On this quadratic, each full sweep shrinks the remaining gap to the minimum by 16×: {gap1} → {gap2} → {gap3}.',
+                 f'在这个二次函数上，每完成一轮循环扫描，距最低点的函数值差距就缩小为原来的十六分之一：{gap1} → {gap2} → {gap3}。'), {
         'stair23': {'stroke': TEAL}, 'p2': {'fill': BLUE}, 'p3': {'fill': TEAL},
         'bar': {'o': 1}, 'bar-t': {'o': 1},
     })
@@ -116,7 +116,7 @@ def scene_cyclic_vs_simultaneous():
 
 
 def scene_nonsmooth_stuck_origin():
-    sc = Scene(bi('Axis-optimal at (0,0), yet diagonal drops', '沿坐标轴都在原点最小，沿对角线却能下降'), h=308)
+    sc = Scene(bi('Best on each axis, yet diagonal drops', '沿单轴都在原点最小，沿对角线却能下降'), h=308)
     ax = Axes(sc, 'ax', x=56, y=50, w=312, h=148,
               xlim=(-0.6, 0.45), ylim=(-0.38, 0.45),
               xticks=[-0.5, -0.25, 0, 0.25], yticks=[-0.2, 0, 0.2, 0.4],
@@ -135,48 +135,48 @@ def scene_nonsmooth_stuck_origin():
     sc.polyline('c-diag', ax.pts(ss, diag_vals), color=TEAL, sw=2.6, o=0)
 
     sc.circle('p0', ax.X(0), ax.Y(0), 5.0, fill=YELLOW, o=0)
-    sc.text('l-axis', ax.X(-0.56), ax.Y(0.34), bi('Axis H(s,0)', '单轴 H(s,0)'), size=13, color=BLUE, weight=700, anchor='start', o=0)
+    sc.text('l-axis', ax.X(-0.56), ax.Y(0.34), bi('Single axis H(s, 0)', '单轴切片 H(s, 0)'), size=13, color=BLUE, weight=700, anchor='start', o=0)
 
     # Check point s = -1/4
     sc.circle('pa', ax.X(-float(t_val)), ax.Y(float(h_axis)), 4.6, fill=YELLOW, o=0)
-    sc.text('la', ax.X(-0.56), ax.Y(0.23), f'H(−1/4,0)={h_axis}', size=13, color=YELLOW, weight=700, anchor='start', o=0)
+    sc.text('la', ax.X(-0.56), ax.Y(0.23), f'H(−1/4, 0) = {h_axis}', size=13, color=YELLOW, weight=700, anchor='start', o=0)
 
     sc.circle('pd', ax.X(-float(t_val)), ax.Y(float(h_diag)), 5.0, fill=YELLOW, o=0)
-    sc.text('ld', ax.X(-0.56), ax.Y(-0.33), f'H(−1/4,−1/4)={h_diag}', size=13, color=YELLOW, weight=700, anchor='start', o=0)
-    sc.text('l-diag', ax.X(0.08), ax.Y(-0.06), bi('Diag H(s,s)', '对角 H(s,s)'), size=13, color=TEAL, weight=700, anchor='start', o=0)
+    sc.text('ld', ax.X(-0.56), ax.Y(-0.33), f'H(−1/4, −1/4) = −{abs(h_diag)}', size=13, color=YELLOW, weight=700, anchor='start', o=0)
+    sc.text('l-diag', ax.X(0.06), ax.Y(-0.06), bi('Diagonal H(s, s)', '对角切片 H(s, s)'), size=13, color=TEAL, weight=700, anchor='start', o=0)
 
     # Bottom bar
-    sc.rect('bar', 20, 250, 360, 34, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 16, 250, 368, 34, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bar-t', 200, 250 + 17 + 5,
-            bi('Nonsmooth max(x,y) couples axes—stuck at (0,0)',
-               '非光滑 max(x,y) 耦合两轴，单轴搜索卡在 (0,0)'),
+            bi('Sharp corner max(x, y) couples axes—stuck at (0, 0)',
+               '非光滑尖角 max(x, y) 耦合两轴，单轴搜索卡在 (0, 0)'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Axis slice H(s, 0) has unique minimum at s = 0
     s1 = ax.show(1)
     s1.update({'ax-x0': {'o': 1}, 'ax-y0': {'o': 1}, 'c-axis': {'o': 1, 'stroke': YELLOW},
                'l-axis': {'o': 1, 'fill': YELLOW}, 'p0': {'o': 1}})
-    sc.change(bi('For H(x, y) = max(x, y) + (x² + y²)/2, moving along either axis alone gives max(s, 0) + s²/2 ≥ 0.',
-                 '对 H(x, y) = max(x, y) + (x² + y²)/2，单独沿任一坐标轴移动都得到 max(s, 0) + s²/2 ≥ 0。'), s1)
+    sc.change(bi('On H(x, y) = max(x, y) + (x² + y²)/2, moving along either single axis from the origin gives max(s, 0) + s²/2 ≥ 0.',
+                 '对函数 H(x, y)，从原点单独沿任一坐标轴移动 s 都给出 max(s, 0) + s²/2 ≥ 0，原点看似最低。'), s1)
 
     # Step 2: Check s = -1/4 on axis -> +1/32 > 0
-    sc.change(bi(f'Even stepping left to (−1/4, 0) or (0, −1/4) raises H to +{h_axis}, so coordinate descent stays stuck at (0, 0).',
-                 f'即便退到 (−1/4, 0) 或 (0, −1/4)，目标值也升到 +{h_axis}，坐标下降因此卡死在 (0, 0)。'), {
+    sc.change(bi(f'Stepping to s = −1/4 along either axis alone raises H to +{h_axis}, so one-axis-at-a-time search stays stuck at (0, 0).',
+                 f'无论沿哪条轴单独退到 s = −1/4，函数值都会升至 +{h_axis}，导致逐坐标搜索卡死在原点 (0, 0)。'), {
         'c-axis': {'stroke': BLUE}, 'l-axis': {'fill': BLUE},
-        'pa': {'o': 1}, 'la': {'o': 1},
+        'pa': {'o': 1, 'fill': YELLOW}, 'la': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Joint diagonal move H(s, s) = s + s^2 drops to -3/16 at s = -1/4
-    sc.change(bi(f'Move both coordinates together along (s, s): H(−1/4, −1/4) = {h_diag} < 0, proving (0, 0) is not a minimum.',
-                 f'同时沿对角线 (s, s) 移动：H(−1/4, −1/4) = {h_diag} < 0，说明 (0, 0) 根本不是联合最小点。'), {
+    sc.change(bi(f'Yet moving both axes together along the diagonal to (−1/4, −1/4) drops H to −{abs(h_diag)} < 0, proving the origin is not a minimum.',
+                 f'但若同时调整两个坐标沿对角线移到 (−1/4, −1/4)，函数值却降到 −{abs(h_diag)} < 0，说明原点并非真最低点。'), {
         'pa': {'fill': BLUE}, 'la': {'fill': GREY},
         'c-diag': {'o': 1, 'stroke': YELLOW}, 'l-diag': {'o': 1, 'fill': YELLOW},
-        'pd': {'o': 1}, 'ld': {'o': 1},
+        'pd': {'o': 1, 'fill': YELLOW}, 'ld': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Convexity alone is not enough: with a coupled nonsmooth term, coordinate-wise optimality no longer implies a joint minimum.',
-                 '仅有凸性还不够：遇到耦合的非光滑项时，逐坐标最优不再推出联合最小点。'), {
+    sc.change(bi('Convexity alone does not guarantee coordinate descent succeeds when a sharp, non-separable corner like max(x, y) couples the axes.',
+                 '仅有凸性并不足以保证坐标下降奏效：像 max(x, y) 这样把两轴绑在一起的尖角会让单轴最优失灵。'), {
         'c-diag': {'stroke': TEAL}, 'l-diag': {'fill': TEAL},
         'bar': {'o': 1}, 'bar-t': {'o': 1},
     })

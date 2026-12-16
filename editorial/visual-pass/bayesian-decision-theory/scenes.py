@@ -39,14 +39,14 @@ dims = {}
 
 
 def scene_posterior_risk_and_thresholds():
-    sc = Scene(bi('Posterior risk vs defect probability p',
-                  '后验期望损失与缺陷概率 p 的决策阈值'), h=308)
+    sc = Scene(bi('Why the most likely state need not win',
+                  '为什么最可能的状态不直接决定行动'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=54, w=332, h=140,
               xlim=(0.0, 0.72), ylim=(0.0, 1.32),
               xticks=[0.0, 0.2, 0.4, 0.6], yticks=[0.0, 0.5, 1.0],
-              xlabel=bi('defect probability p', '缺陷概率 p'),
-              ylabel=bi('risk', '风险'), shown=False)
+              xlabel=bi('defect chance p', '包裹有缺陷的概率 p'),
+              ylabel=bi('expected cost', '期望损失'), shown=False)
 
     # Ship line: 10p clipped at y=1.30 (p=0.13)
     sc.line('l-ship', ax.X(0), ax.Y(0), ax.X(0.13), ax.Y(1.30), color=RED, sw=2.1, o=0)
@@ -82,10 +82,10 @@ def scene_posterior_risk_and_thresholds():
     sc.text('p-lbl', xp + 4, ax.Y(0.14), f'p={p_def}', size=13, color=GREY, weight=700, anchor='start', o=0)
     sc.text('p-ship', xp, ax.Y(1.30), f'↑ {risks[0]}', size=13, color=RED, weight=700, anchor='start', o=0)
 
-    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 10, 246, 380, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi(f'Optimal: ship < {p_t1}, inspect [{p_t1}, {p_t2}], block > {p_t2}',
-               f'最优：<{p_t1} 发货，[{p_t1},{p_t2}] 检查，>{p_t2} 拦截'),
+            bi(f'Best: ship < {p_t1}, inspect {p_t1}–{p_t2}, block > {p_t2}',
+               f'损失最小：<{p_t1} 发货，{p_t1} 至 {p_t2} 检查，>{p_t2} 拦截'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Direct risks 10p vs 1-p, tie at 1/11, plus posterior p=1/5
@@ -95,12 +95,12 @@ def scene_posterior_risk_and_thresholds():
                'd-dir': {'o': 1, 'fill': YELLOW, 'stroke': YELLOW}, 't-dir': {'o': 1, 'fill': YELLOW},
                'p-v': {'o': 1}, 'p-blk': {'o': 1, 'fill': YELLOW, 'stroke': YELLOW},
                'p-lbl': {'o': 1}, 'p-ship': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'Direct risks 10p (ship) and 1−p (block) tie at p = {p_tie_direct}; at flagged posterior p = {p_def}, blocking ({risks[1]}) beats shipping ({risks[0]}).',
-                 f'直接行动风险 10p（发货）与 1−p（拦截）在 p = {p_tie_direct} 打平；警报后验 p = {p_def} 时拦截（{risks[1]}）优于发货（{risks[0]}）。'), s1)
+    sc.change(bi(f'In this hypothetical case, p is the chance a parcel is defective. Expected cost: ship 10p, block 1−p (tie at {p_tie_direct}). At {p_def}, blocking wins.',
+                 f'在这个假设性例子里，p 是包裹有缺陷的概率。期望损失：发货 10p，拦截 1−p（在 {p_tie_direct} 打平）。p = {p_def} 时拦截更省。'), s1)
 
     # Step 2: Add idealized perfect inspection at cost 1/2
-    sc.change(bi(f'Adding idealized perfect inspection at cost {insp_cost} gives constant risk {insp_cost}, beating both direct actions at p = {p_def}.',
-                 f'加入成本 {insp_cost} 的理想完美检查后，风险恒为 {insp_cost}，在 p = {p_def} 处优于两种直接行动。'), {
+    sc.change(bi(f'Add an idealized perfect inspection costing {insp_cost}: its flat cost {insp_cost} undercuts both shipping and blocking at p = {p_def}.',
+                 f'再加入成本固定为 {insp_cost} 的理想完美检查：在 p = {p_def} 处，它的损失 {insp_cost} 比直接发货和拦截都低。'), {
         'l-ship': {'stroke': RED}, 'l-blk': {'stroke': BLUE},
         'p-blk': {'fill': BLUE, 'stroke': BLUE}, 'p-ship': {'fill': RED},
         'd-dir': {'fill': PURPLE, 'stroke': PURPLE}, 't-dir': {'fill': PURPLE},
@@ -109,16 +109,17 @@ def scene_posterior_risk_and_thresholds():
     })
 
     # Step 3: Exact boundary ties at 1/20 and 1/2
-    sc.change(bi(f'Adjacent actions tie exactly at p = {p_t1} (ship & inspect) and p = {p_t2} (inspect & block); tie-breaking is an extra policy choice.',
-                 f'相邻行动在 p = {p_t1}（发货与检查）及 p = {p_t2}（检查与拦截）精确打平；如何打破平局是额外策略选择。'), {
+    sc.change(bi(f'Neighboring choices tie at p = {p_t1} (ship or inspect) and p = {p_t2} (inspect or block); breaking exact ties is an extra rule.',
+                 f'相邻行动在 p = {p_t1}（发货或检查）和 p = {p_t2}（检查或拦截）处刚好打平；平局怎么选属于额外规定。'), {
         'l-ins': {'stroke': TEAL}, 't-ins': {'fill': TEAL},
         'p-ins': {'fill': TEAL, 'stroke': TEAL},
-        'd-t1': {'o': 1}, 'd-t2': {'o': 1}, 't-t1': {'o': 1}, 't-t2': {'o': 1},
+        'd-t1': {'o': 1, 'fill': YELLOW}, 'd-t2': {'o': 1, 'fill': YELLOW},
+        't-t1': {'o': 1, 'fill': YELLOW}, 't-t2': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 4: Takeaway — loss table changes threshold vs 0-1 MAP rule
-    sc.change(bi(f'Although normal has posterior {p_norm}, minimum risk selects inspection; a largest-posterior rule would instead use a {p_zo} threshold under zero-one loss.',
-                 f'尽管正常后验高达 {p_norm}，最小后验风险仍选择检查；零一损失下的最大后验标签规则则会改用 {p_zo} 门槛。'), {
+    # Step 4: Takeaway
+    sc.change(bi(f'Even though "normal" has {p_norm} probability, mistake costs pick inspection—whereas equal mistake costs would switch at {p_zo}.',
+                 f'虽然包裹“正常”的概率高达 {p_norm}，计入代价后仍该选检查；若各种错误代价相同，分界点才会落在 {p_zo}。'), {
         'd-t1': {'fill': TEAL, 'stroke': TEAL}, 'd-t2': {'fill': TEAL, 'stroke': TEAL},
         't-t1': {'fill': GREY}, 't-t2': {'fill': GREY},
         'p-ins': {'fill': YELLOW, 'stroke': YELLOW},
@@ -129,21 +130,21 @@ def scene_posterior_risk_and_thresholds():
 
 
 def scene_perfect_information_value():
-    sc = Scene(bi(f'Perfect information value at p = {p_def}',
-                  f'p = {p_def} 处的后验风险与完美信息价值'), h=308)
+    sc = Scene(bi('What knowing the truth is worth before cost',
+                  '在付检测费之前，查明真相值多少'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=52, w=332, h=124,
               xlim=(-0.6, 3.6), ylim=(0.0, 2.35),
               xticks=[], yticks=[0.0, 0.5, 1.0, 1.5, 2.0],
               xlabel='',
-              ylabel=bi('loss units', '损失单位'), shown=False)
-    sc.text('xl-t', 214, ax.Y(0) + 36, bi('action or value', '行动或价值'), size=13, color=GREY, o=0)
+              ylabel=bi('expected cost', '期望损失'), shown=False)
+    sc.text('xl-t', 214, ax.Y(0) + 36, bi('action or saving', '行动损失与净节省'), size=13, color=GREY, o=0)
 
     items = [
         (bi('Ship', '发货'), float(risks[0]), str(risks[0]), RED),
         (bi('Block', '拦截'), float(risks[1]), str(risks[1]), BLUE),
         (bi('Inspect', '检查'), float(risks[2]), str(risks[2]), TEAL),
-        (bi('Net benefit', '净收益'), float(net_val), str(net_val), PURPLE),
+        (bi('Net gain', '净节省'), float(net_val), str(net_val), PURPLE),
     ]
 
     for i, (lbl, val, txt, col) in enumerate(items):
@@ -161,18 +162,18 @@ def scene_perfect_information_value():
     # Dashed line at best direct risk = 4/5 = gross value
     y_g = ax.Y(float(gross_val))
     sc.line('g-line', ax.X(0.55), y_g, ax.X(3.5), y_g, color=YELLOW, sw=1.4, dash='4 3', o=0)
-    sc.text('g-lbl', ax.X(2.45), y_g - 8,
-            bi(f'gross value = {gross_val}', f'毛价值 = {gross_val}'),
+    sc.text('g-lbl', ax.X(2.35), y_g - 8,
+            bi(f'saving before fee = {gross_val}', f'扣费前节省 = {gross_val}'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    sc.rect('bar', 16, 234, 368, 54, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 12, 234, 376, 54, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 256,
-            bi(f'Gross {gross_val} − cost {insp_cost} = net benefit {net_val}',
-               f'毛价值 {gross_val} − 成本 {insp_cost} = 净收益 {net_val}'),
+            bi(f'Saving {gross_val} − fee {insp_cost} = net gain {net_val}',
+               f'扣费前节省 {gross_val} − 检测费 {insp_cost} = 净节省 {net_val}'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 277,
-            bi('Under stated assumptions gross EVSI ≥ 0; net can be < 0',
-               '在所述假设下信息毛价值非负，但检测足够贵时净收益为负'),
+            bi('Free information never hurts here; overpriced tests lose',
+               '在所述假设下免费信息不会添乱，但检测太贵会倒贴'),
             size=13, color=GREY, o=0)
 
     # Step 1: Direct risks Ship=2, Block=4/5
@@ -183,28 +184,28 @@ def scene_perfect_information_value():
         s1[f'xtl-{i}'] = {'o': 1}
     s1.update({'b-0': {'o': 1, 'stroke': YELLOW}, 'bl-0': {'o': 1, 'fill': YELLOW},
                'b-1': {'o': 1, 'stroke': YELLOW}, 'bl-1': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'After seeing the flag (event prob {ev}, posterior p = {p_def}), direct risks are {risks[0]} (ship) and {risks[1]} (block).',
-                 f'看到警报后（事件概率 {ev}，缺陷后验 {p_def}），直接行动风险为发货 {risks[0]}、拦截 {risks[1]}。'), s1)
+    sc.change(bi(f'After the warning flag leaves defect chance p = {p_def}, acting immediately has expected cost {risks[0]} for shipping or {risks[1]} for blocking.',
+                 f'警报出现后缺陷概率为 p = {p_def}；若直接行动，发货期望损失为 {risks[0]}，拦截为 {risks[1]}。'), s1)
 
     # Step 2: Gross value of perfect information = 4/5
-    sc.change(bi(f'Revealing θ drops future direct risk to 0, so the gross value of perfect information is {gross_val} − 0 = {gross_val}.',
-                 f'完美揭示 θ 使后续直接行动风险降为 0，因此完美信息的毛价值为 {gross_val} − 0 = {gross_val}。'), {
+    sc.change(bi(f'Learning the true state removes all mistake cost (down from {gross_val} to 0), so perfect knowledge is worth {gross_val} before paying any fee.',
+                 f'若能直接查明真假，后续错误损失就从最佳直接行动的 {gross_val} 降为 0，因此扣费前的价值是 {gross_val}。'), {
         'b-0': {'stroke': RED}, 'bl-0': {'fill': RED},
         'b-1': {'stroke': BLUE}, 'bl-1': {'fill': BLUE},
-        'g-line': {'o': 1}, 'g-lbl': {'o': 1},
+        'g-line': {'o': 1, 'stroke': YELLOW}, 'g-lbl': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Inspection cost 1/2 -> net benefit 3/10
-    sc.change(bi(f'Paying inspection cost {insp_cost} achieves risk {risks[2]}, a net benefit over the best direct action of {gross_val} − {insp_cost} = {net_val}.',
-                 f'支付检查成本 {insp_cost} 使总风险降至 {risks[2]}，相对最佳直接行动净收益为 {gross_val} − {insp_cost} = {net_val}。'), {
+    sc.change(bi(f'Paying the {insp_cost} inspection fee lowers total cost to {risks[2]}, leaving a net gain of {net_val} compared with blocking at {gross_val}.',
+                 f'付掉 {insp_cost} 的检查费后总损失降为 {risks[2]}，相比损失 {gross_val} 的直接拦截净省下 {net_val}。'), {
         'g-line': {'stroke': TEAL}, 'g-lbl': {'fill': TEAL},
         'b-2': {'o': 1, 'stroke': YELLOW}, 'bl-2': {'o': 1, 'fill': YELLOW},
         'b-3': {'o': 1, 'stroke': YELLOW}, 'bl-3': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Scope & cost caveat
-    sc.change(bi('Under stated assumptions gross information value is nonnegative, yet a costly enough test can net a loss; this covers perfect information only, not general EVSI.',
-                 '在所述假设下信息毛价值非负，但检测足够贵时净收益为负；本程序仅算完美信息特例，不算一般 EVSI。'), {
+    sc.change(bi('With consistent probabilities and fixed costs, free information never hurts; an overpriced test loses money. Only perfect tests shown.',
+                 '在概率自洽且损失表固定时，免费信息不会让结果变差；但检测太贵就会倒贴。这里只演示了完美检查。'), {
         'b-2': {'stroke': TEAL}, 'bl-2': {'fill': WHITE},
         'b-3': {'stroke': PURPLE}, 'bl-3': {'fill': PURPLE},
         'bar': {'o': 1}, 'bt1': {'o': 1, 'fill': GREY}, 'bt2': {'o': 1, 'fill': YELLOW},

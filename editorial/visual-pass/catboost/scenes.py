@@ -51,24 +51,24 @@ dims = {}
 
 
 def scene_ordered_vs_full_target_stats():
-    sc = Scene(bi('Ordered vs full-data encoding on red rows',
-                  'red 行的有序前缀编码与全数据编码'), h=308)
+    sc = Scene(bi('Ordered vs full encoding on red records',
+                  'red 记录的有序编码与全表编码'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=54, w=332, h=124,
               xlim=(-0.6, 2.6), ylim=(0.0, 1.05),
               xticks=[], yticks=[0.0, 0.25, 0.5, 0.75, 1.0],
               xlabel='', ylabel=bi('feature value', '编码特征值'), shown=False)
-    sc.text('xl-t', 214, ax.Y(0) + 36, bi('red record index', 'red 记录编号'), size=13, color=GREY, o=0)
+    sc.text('xl-t', 214, ax.Y(0) + 36, bi('red record position', 'red 记录位置'), size=13, color=GREY, o=0)
 
     # Full-data reference lines (original 5/8 and flipped 7/8)
     y_f0 = ax.Y(float(full_red))
     sc.line('full0', ax.X(-0.5), y_f0, ax.X(2.5), y_f0, color=RED, sw=1.5, dash='4 3', o=0)
-    sc.text('full0-l', ax.X(0.0) - 24, y_f0 - 6, bi(f'full {full_red}', f'全量 {full_red}'),
+    sc.text('full0-l', ax.X(0.0) - 24, y_f0 - 6, bi(f'full table {full_red}', f'全表均值 {full_red}'),
             size=13, color=RED, weight=700, anchor='start', o=0)
 
     y_f1 = ax.Y(float(full_red_f))
     sc.line('full1', ax.X(-0.5), y_f1, ax.X(2.5), y_f1, color=PURPLE, sw=1.5, dash='4 3', o=0)
-    sc.text('full1-l', ax.X(0.0) - 24, y_f1 - 6, bi(f'flip full {full_red_f}', f'翻转全量 {full_red_f}'),
+    sc.text('full1-l', ax.X(0.0) - 24, y_f1 - 6, bi(f'flipped full {full_red_f}', f'改后全表 {full_red_f}'),
             size=13, color=PURPLE, weight=700, anchor='start', o=0)
 
     for k, idx in enumerate(red_idx):
@@ -88,19 +88,19 @@ def scene_ordered_vs_full_target_stats():
                 fill=TEAL, fill_opacity=0.75, stroke=TEAL, sw=1.2, rx=2, o=0)
         sc.text(f'lf-{k}', cx + 19, ax.Y(0.22), str(ord_red_f[k]), size=13, color=WHITE, weight=700, o=0)
 
-    sc.rect('lg1', 142, 39, 10, 10, fill=BLUE, fill_opacity=0.75, stroke=BLUE, sw=1.1, rx=2, o=0)
-    sc.text('lg1t', 156, 48, bi('ordered (y₂=0)', '有序 (y₂=0)'), size=13, color=BLUE, anchor='start', o=0)
-    sc.rect('lg2', 260, 39, 10, 10, fill=TEAL, fill_opacity=0.75, stroke=TEAL, sw=1.1, rx=2, o=0)
-    sc.text('lg2t', 274, 48, bi('ordered (y₂=1)', '有序 (y₂=1)'), size=13, color=TEAL, anchor='start', o=0)
+    sc.rect('lg1', 140, 39, 10, 10, fill=BLUE, fill_opacity=0.75, stroke=BLUE, sw=1.1, rx=2, o=0)
+    sc.text('lg1t', 154, 48, bi('ordered: row 2 = 0', '有序：第 2 行为 0'), size=13, color=BLUE, anchor='start', o=0)
+    sc.rect('lg2', 268, 39, 10, 10, fill=TEAL, fill_opacity=0.75, stroke=TEAL, sw=1.1, rx=2, o=0)
+    sc.text('lg2t', 282, 48, bi('ordered: row 2 = 1', '有序：第 2 行为 1'), size=13, color=TEAL, anchor='start', o=0)
 
-    sc.rect('bar', 16, 236, 368, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 12, 236, 376, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 257,
-            bi(f'Row 2 ordered: Δ = {delta_ord} ({ord_red[1]}); full-data: Δ = {delta_full}',
-               f'第 2 行有序编码 Δ = {delta_ord}（保持 {ord_red[1]}）；全量编码 Δ = {delta_full}'),
+            bi(f'Row 2 ordered shift: {delta_ord} (stays {ord_red[1]}); full table: +{delta_full}',
+               f'第 2 行有序编码变化 {delta_ord}（仍为 {ord_red[1]}）；全表编码 +{delta_full}'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 278,
-            bi('Requires fixed prior p; global mean leaks y₂ back',
-               '前提是固定先验 p；全局均值会让 y₂ 通过先验回流'),
+            bi('Needs a fixed guess p; a table-wide mean leaks row 2',
+               '前提是固定的估计 p；全表均值会泄露第 2 行'),
             size=13, color=GREY, o=0)
 
     # Step 1: Original ordered scores on red rows
@@ -111,16 +111,16 @@ def scene_ordered_vs_full_target_stats():
         s1[f'xtl-{k}'] = {'o': 1}
         s1[f'bo-{k}'] = {'o': 1, 'stroke': YELLOW}
         s1[f'lo-{k}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'With fixed prior 1/2 and strength 1, read-emit-update gives red rows 0, 2, 5 ordered scores {ord_red[0]}, {ord_red[1]}, {ord_red[2]}.',
-                 f'固定先验 1/2、强度 1 时，“读取、输出、更新”给 red 的第 0、2、5 行依次赋予有序特征 {ord_red[0]}、{ord_red[1]}、{ord_red[2]}。'), s1)
+    sc.change(bi(f'In made-up inspection records, with a starting guess of {F(1,2)}, each red row sees only earlier red rows: {ord_red[0]}, {ord_red[1]}, {ord_red[2]}.',
+                 f'在虚构的质检记录里，起始估计取 {F(1,2)}，每条 red 记录只参考排在它前面的 red 记录，依次得 {ord_red[0]}、{ord_red[1]}、{ord_red[2]}。'), s1)
 
     # Step 2: Full-data encoding vs ordered
     s2 = {'full0': {'o': 1, 'stroke': YELLOW}, 'full0-l': {'o': 1, 'fill': YELLOW}}
     for k in range(3):
         s2[f'bo-{k}'] = {'stroke': BLUE}
         s2[f'lo-{k}'] = {'fill': WHITE}
-    sc.change(bi(f'By contrast, full-data encoding uses all three red labels (sum {red_sum}), assigning {full_red} to every red row.',
-                 f'相比之下，全数据编码汇总全部三条 red 标签（总和 {red_sum}），给每条 red 记录都赋 {full_red}。'), s2)
+    sc.change(bi(f'Full-table encoding instead pools all three red labels (they add up to {red_sum}) with the prior, giving {full_red} to every red row.',
+                 f'全表编码则把全部三条 red 的标签（加起来是 {red_sum}）连同起始估计一起汇总，给每条 red 记录都赋 {full_red}。'), s2)
 
     # Step 3: Flip row 2 label 0 -> 1
     s3 = {'full0': {'stroke': RED}, 'full0-l': {'fill': RED},
@@ -133,12 +133,12 @@ def scene_ordered_vs_full_target_stats():
     s3['lf-1'] = {'o': 1, 'fill': YELLOW}
     s3['bf-2'] = {'o': 1, 'stroke': YELLOW}
     s3['lf-2'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'Flipping row 2 from 0 to 1 leaves its own ordered score at {ord_red_f[1]}, moves row 5 to {ord_red_f[2]}, and shifts full-data red to {full_red_f}.',
-                 f'把第 2 行标签从 0 翻为 1，它自己的有序特征仍是 {ord_red_f[1]}，第 5 行变为 {ord_red_f[2]}，全数据编码则移到 {full_red_f}。'), s3)
+    sc.change(bi(f'Flipping row 2 from zero to one leaves its own ordered score at {ord_red_f[1]}, moves the later red row to {ord_red_f[2]}, and shifts full-table red to {full_red_f}.',
+                 f'把第 2 行结果从零改为一，它自己的有序编码仍为 {ord_red_f[1]}，后面的 red 行升至 {ord_red_f[2]}，全表编码则跳到 {full_red_f}。'), s3)
 
     # Step 4: Takeaway
-    sc.change(bi('Zero self-sensitivity (fixed prior p) is exact; it does not prove identical train/test feature distributions, low estimation variance or good predictions.',
-                 '零敏感度是精确的依赖陈述，前提是固定先验 p；它不证明训练与测试特征分布相同、估计方差低或预测良好。'), {
+    sc.change(bi('A row’s own label stays out only if the starting guess p is fixed outside the data. That stops peeking, not bad predictions.',
+                 '只有起始估计 p 是从数据外固定的，行自己的标签才不会混进去。这能防偷看，不保证预测更准。'), {
         'full1': {'stroke': PURPLE}, 'full1-l': {'fill': PURPLE},
         'bf-1': {'stroke': TEAL}, 'lf-1': {'fill': WHITE},
         'bf-2': {'stroke': TEAL}, 'lf-2': {'fill': WHITE},
@@ -149,8 +149,8 @@ def scene_ordered_vs_full_target_stats():
 
 
 def scene_ordered_prefix_constants():
-    sc = Scene(bi('Ordered prefix constants across two rounds',
-                  '两轮有序前缀常数模型递推'), h=308)
+    sc = Scene(bi('Prefix constant models over two rounds',
+                  '两轮有序前缀常数模型的更新'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=54, w=332, h=124,
               xlim=(-0.6, 3.6), ylim=(0.0, 2.35),
@@ -187,7 +187,7 @@ def scene_ordered_prefix_constants():
     sc.rect('lg2', 260, 39, 10, 10, fill=TEAL, fill_opacity=0.75, stroke=TEAL, sw=1.1, rx=2, o=0)
     sc.text('lg2t', 274, 48, bi('Round 2', '第 2 轮'), size=13, color=TEAL, anchor='start', o=0)
 
-    sc.rect('bar', 16, 236, 368, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 12, 236, 376, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 257,
             bi(f'Final M₄ = {ord_final} vs ordinary boosting {plain_const}',
                f'两轮后完整前缀 M₄ = {ord_final}，普通提升仍为 {plain_const}'),
@@ -205,8 +205,8 @@ def scene_ordered_prefix_constants():
         s1[f'xtl-{k}'] = {'o': 1}
         s1[f'b1-{k}'] = {'o': 1, 'stroke': YELLOW}
         s1[f'l1-{k}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'On ordered labels (1, 0, 1, 0), starting from zero with unit step η = 1, round 1 residuals {r1_res_s} yield prefix constants {r1_mod_en}.',
-                 f'标签按序为 (1, 0, 1, 0)，从零出发、步长 η = 1 时，第 1 轮残差 {r1_res_s} 给出前缀常数 {r1_mod_zh}。'), s1)
+    sc.change(bi(f'In a made-up list of four labels, round one fits a constant to the first row, the first two rows, and so on: {r1_mod_en}.',
+                 f'在虚构的四个标签上，首轮从开头起每次多用一行来拟合常数：{r1_mod_zh}。'), s1)
 
     # Step 2: Round 2 frozen residuals update prefixes
     s2 = {'lg2': {'o': 1}, 'lg2t': {'o': 1}}
@@ -215,20 +215,20 @@ def scene_ordered_prefix_constants():
         s2[f'l1-{k}'] = {'fill': BLUE}
         s2[f'b2-{k}'] = {'o': 1, 'stroke': YELLOW}
         s2[f'l2-{k}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'Round 2 freezes round 1 so row j uses the prior prefix model: residuals {r2_res_s} shift constants to {r2_mod_en}, {ord_final}.',
-                 f'第 2 轮冻结第 1 轮并以前一前缀模型算残差，得到 {r2_res_s}，前缀常数更新为 {r2_mod_zh}、{ord_final}。'), s2)
+    sc.change(bi(f'Freezing round one so each row’s residual error comes from earlier rows only updates the four prefix models to {r2_mod_en}, {ord_final}.',
+                 f'次轮先冻结首轮结果，每行只用排在它前面的前缀模型计算残差，四个前缀常数更新为 {r2_mod_zh}、{ord_final}。'), s2)
 
     # Step 3: Compare M4 = 11/24 vs ordinary boosting 1/2
     s3 = {'plain': {'o': 1, 'stroke': YELLOW}, 'plain-ld': {'o': 1, 'stroke': YELLOW}, 'plain-l': {'o': 1, 'fill': YELLOW}}
     for k in range(3):
         s3[f'b2-{k}'] = {'stroke': TEAL}
         s3[f'l2-{k}'] = {'fill': TEAL}
-    sc.change(bi(f'Full-prefix constant M₄ moves to {ord_final}, whereas ordinary constant boosting reaches {plain_const} in round 1 and stays there.',
-                 f'完整前缀常数 M₄ 移至 {ord_final}，而普通常数提升在第 1 轮到达均值 {plain_const} 后便保持不变。'), s3)
+    sc.change(bi(f'The four-row constant M₄ lands at {ord_final}, whereas ordinary boosting uses all rows at once, hits {plain_const} in round one, and stays there.',
+                 f'四行完整前缀模型 M₄ 变为 {ord_final}；而普通提升直接用全表均值算残差，首轮到达 {plain_const} 后便不再改变。'), s3)
 
     # Step 4: Takeaway
-    sc.change(bi('Ordered encoding and ordered boosting are separate operations; this difference verifies the recurrence, not which predictor is better on new records.',
-                 '有序编码与有序提升是两个独立操作；这一差异仅验证递推机制，不能据此判断谁在新记录上更好。'), {
+    sc.change(bi('Ordered encoding and ordered boosting are separate rules; this small gap shows how prefix residuals work, not which model predicts better.',
+                 '有序编码与有序提升是两项独立机制；这个小实验只展示前缀残差的递推方式，不证明谁对新数据更准。'), {
         'plain': {'stroke': RED}, 'plain-ld': {'stroke': RED}, 'plain-l': {'fill': RED},
         'b2-3': {'stroke': TEAL}, 'l2-3': {'fill': TEAL},
         'bar': {'o': 1}, 'bt1': {'o': 1, 'fill': YELLOW}, 'bt2': {'o': 1, 'fill': YELLOW},

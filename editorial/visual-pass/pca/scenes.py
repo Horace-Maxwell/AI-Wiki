@@ -42,22 +42,22 @@ dims = {}
 
 
 def scene_centered_projection_and_reconstruction():
-    sc = Scene(bi('Centered PCA on four sensor points',
-                  '四组传感器观测的中心化 PCA 投影'), h=308)
+    sc = Scene(bi('Projecting four points onto one best line',
+                  '把四个点投到保留变化最多的直线上'), h=308)
 
     ax = Axes(sc, 'ax', x=64, y=50, w=144, h=144,
               xlim=(-3.8, 3.8), ylim=(-3.8, 3.8),
               xticks=[-3, -1, 1, 3], yticks=[-3, -1, 1, 3],
-              xlabel='z₁', ylabel='z₂', shown=False)
+              xlabel='z₁', ylabel='z₂', shown=False, equal=True)
 
-    # Leading PC1 line (diagonal) and orthogonal PC2 line
+    # Leading main line (diagonal) and orthogonal second line
     u = model['axes'][0]
     v = model['axes'][1]
     sc.line('pc1', ax.X(-3.5 * u[0]), ax.Y(-3.5 * u[1]),
             ax.X(3.5 * u[0]), ax.Y(3.5 * u[1]), color=TEAL, sw=2.2, o=0)
     sc.line('pc2', ax.X(-2.5 * v[0]), ax.Y(-2.5 * v[1]),
             ax.X(2.5 * v[0]), ax.Y(2.5 * v[1]), color=DIM, sw=1.4, dash='4 3', o=0)
-    sc.text('pc1-l', ax.X(2.4), ax.Y(3.25), 'PC1', size=13, color=TEAL, weight=700, o=0)
+    sc.text('pc1-l', ax.X(1.3), ax.Y(3.35), bi('main line', '主方向线'), size=13, color=TEAL, weight=700, o=0)
 
     # Residual segments and projected points
     for i, ((zx, zy), (rx, ry)) in enumerate(zip(z_pts, z_recon)):
@@ -67,20 +67,24 @@ def scene_centered_projection_and_reconstruction():
         sc.circle(f'pt-{i}', ax.X(zx), ax.Y(zy), r=4.6, fill=BLUE, stroke=BLUE, o=0)
 
     # Right summary card
-    sc.rect('card', 238, 48, 148, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 312, 68, bi(f'Mean ({int(mean[0])}, {int(mean[1])})', f'均值 ({int(mean[0])}, {int(mean[1])})'),
+    sc.rect('card', 230, 48, 158, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 309, 68, bi(f'Average ({int(mean[0])}, {int(mean[1])})', f'均值 ({int(mean[0])}, {int(mean[1])})'),
             size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 312, 94, f'λ₁ = {lam1:.0f}, λ₂ = {lam2:.0f}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r2', 312, 117, bi(f'EVR₁ = {evr1*100:.0f}%', f'保留方差 {evr1*100:.0f}%'), size=13, color=WHITE, weight=700, o=0)
-    sc.text('r3', 312, 141, bi(f'Recon SSE = {sse:.0f}', f'重构误差 SSE = {sse:.0f}'), size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 312, 166, bi(f'n−1: {lam1_s}, {lam2_s}', f'分母 n−1: {lam1_s}, {lam2_s}'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r5', 312, 188, bi('Same EVR & SSE', '比例与重构误差不变'), size=13, color=GREY, o=0)
+    sc.text('r1', 309, 94, bi(f'Spread: {lam1:.0f} vs {lam2:.0f}', f'方差: {lam1:.0f} 与 {lam2:.0f}'),
+            size=13, color=TEAL, weight=700, o=0)
+    sc.text('r2', 309, 117, bi(f'Kept spread: {evr1*100:.0f}%', f'保留方差: {evr1*100:.0f}%'),
+            size=13, color=WHITE, weight=700, o=0)
+    sc.text('r3', 309, 141, bi(f'Error sum: {sse:.0f}', f'平方误差和: {sse:.0f}'),
+            size=13, color=RED, weight=700, o=0)
+    sc.text('r4', 309, 166, bi(f'÷(n−1): {lam1_s}, {lam2_s}', f'除 n−1: {lam1_s}, {lam2_s}'),
+            size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r5', 309, 188, bi('Same share & error', '比例与误差和不变'), size=13, color=GREY, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('Max variance ⇔ min squared reconstruction error',
-               '最大保留方差 ⇔ 最小平方重构误差'),
+            bi('Most spread kept = smallest squared error',
+               '保留最多方差 = 留下最小平方误差'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Centered points after subtracting mean (10, 20)
@@ -88,55 +92,59 @@ def scene_centered_projection_and_reconstruction():
     for i in range(4):
         s1[f'pt-{i}'] = {'o': 1, 'fill': YELLOW, 'stroke': YELLOW}
     s1.update({'card': {'o': 1}, 'ch': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'Subtracting the mean ({int(mean[0])}, {int(mean[1])}) centers the four sensor readings at (3, 1), (1, 3), (−1, −3), and (−3, −1).',
-                 f'减去均值 ({int(mean[0])}, {int(mean[1])}) 后，四组观测中心化为 (3, 1)、(1, 3)、(−1, −3)、(−3, −1)。'), s1)
+    sc.change(bi(f'In this made-up example, subtracting the average ({int(mean[0])}, {int(mean[1])}) centers the 4 readings around zero.',
+                 f'在这个虚构例子里，减去均值 ({int(mean[0])}, {int(mean[1])})，把 4 组读数移到零点周围。'), s1)
 
-    # Step 2: Leading PC1 diagonal retains λ1=8 (80% of variance)
+    # Step 2: Leading diagonal retains variance 8 (80% of spread)
     s2 = {'ch': {'fill': GREY}, 'pc1': {'o': 1, 'stroke': YELLOW}, 'pc2': {'o': 1},
           'pc1-l': {'o': 1, 'fill': YELLOW},
           'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW}}
     for i in range(4):
         s2[f'pt-{i}'] = {'fill': BLUE, 'stroke': BLUE}
         s2[f'pr-{i}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'The leading diagonal PC1 has eigenvalue λ₁ = {lam1:.0f} (vs dashed orthogonal PC2 λ₂ = {lam2:.0f}), retaining {evr1*100:.0f}% of the centered variance.',
-                 f'第一主成分对角线 PC1 的特征值 λ₁ = {lam1:.0f}（正交虚线 PC2 为 λ₂ = {lam2:.0f}），保留了 {evr1*100:.0f}% 的中心化方差。'), s2)
+    sc.change(bi(f'Projecting onto the main diagonal keeps the spread along it ({lam1:.0f}) and drops the spread across it ({lam2:.0f}): {evr1*100:.0f}% is kept.',
+                 f'投到主对角线上：沿线方差为 {lam1:.0f}（垂直方向为 {lam2:.0f}），保留了 {evr1*100:.0f}% 的总方差。'), s2)
 
-    # Step 3: Perpendicular residuals give SSE = 8; n-1 divisor scales eigenvalues only
+    # Step 3: Perpendicular residuals give SSE = 8; n-1 divisor scales variances only
     s3 = {'pc1': {'stroke': TEAL}, 'pc1-l': {'fill': TEAL}, 'r1': {'fill': TEAL}, 'r2': {'fill': WHITE},
           'r3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW}, 'r5': {'o': 1, 'fill': YELLOW}}
     for i in range(4):
         s3[f'pr-{i}'] = {'fill': TEAL}
         s3[f'res-{i}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'Perpendicular residuals each have squared length {sse/n:.0f}, totaling SSE = {sse:.0f}; switching divisor to n − 1 scales variances to {lam1_s} and {lam2_s} without changing EVR or SSE.',
-                 f'四条垂直残差的平方长度各为 {sse/n:.0f}，总重构 SSE = {sse:.0f}；分母改用 n − 1 只把方差缩放到 {lam1_s} 与 {lam2_s}，比例与 SSE 不变。'), s3)
+    sc.change(bi(f'The dashed lines show what is lost: squared error {sse:.0f}. Dividing by n−1 instead of n makes the spreads {lam1_s} and {lam2_s}, not the share or error.',
+                 f'虚线代表丢掉的部分，平方误差和为 {sse:.0f}；改除以 n−1 而不是 n，方差变为 {lam1_s} 和 {lam2_s}，保留比例与误差不变。'), s3)
 
     # Step 4: Takeaway
     s4 = {'r3': {'fill': RED}, 'r4': {'fill': PURPLE}, 'r5': {'fill': GREY},
           'bar': {'o': 1}, 'bt': {'o': 1}}
     for i in range(4):
         s4[f'res-{i}'] = {'stroke': RED}
-    sc.change(bi('Maximizing retained variance and minimizing squared reconstruction error are equivalent for this centered geometry, without saying which features predict a label.',
-                 '最大化保留方差与最小化平方重构误差在这套中心化几何下等价，但本身不说明哪些特征能预测后续标签。'), s4)
+    sc.change(bi('For centered data, keeping the most spread leaves the smallest squared error—yet spread alone does not show what predicts a label.',
+                 '对中心化数据，保留最多方差就是留下最小平方误差，但方差大小本身不说明谁能预测标签。'), s4)
 
     return sc
 
 
 def scene_variance_versus_label_signal():
-    sc = Scene(bi('High variance ≠ label signal on (±10, ±1)',
-                  '(±10, ±1)：高方差方向不一定保留标签信号'), h=308)
+    sc = Scene(bi('Why the widest spread can miss the label',
+                  '变化最大的方向，未必能区分标签'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=52, w=184, h=136,
+    ax = Axes(sc, 'ax', x=46, y=52, w=178, h=136,
               xlim=(-12.5, 12.5), ylim=(-3.2, 3.2),
               xticks=[-10, 0, 10], yticks=[-2, 0, 2],
               xlabel='x₁', ylabel='x₂', shown=False)
 
-    # PC1 horizontal axis and PC2 vertical axis
+    # First horizontal axis and second vertical axis
     sc.line('pc1', ax.X(-12), ax.Y(0), ax.X(12), ax.Y(0), color=BLUE, sw=2.2, o=0)
-    sc.text('pc1-l', ax.X(4.8), ax.Y(0) - 8, 'PC1', size=13, color=BLUE, weight=700, o=0)
+    sc.text('pc1-l', ax.X(-5.2), ax.Y(0) - 8, bi('1st axis', '第一主轴'), size=13, color=BLUE, weight=700, o=0)
     sc.line('pc2', ax.X(0), ax.Y(-2.9), ax.X(0), ax.Y(2.9), color=PURPLE, sw=1.8, dash='4 3', o=0)
-    sc.text('pc2-l', ax.X(0) + 18, ax.Y(2.35), 'PC2', size=13, color=PURPLE, weight=700, o=0)
+    sc.text('pc2-l', ax.X(0) + 6, ax.Y(2.45), bi('2nd axis', '第二主轴'), size=13, color=PURPLE, weight=700, anchor='start', o=0)
 
-    # Projection drops to PC1 and points colored by label (sign of x2)
+    # Explicit +1 / -1 class markers so red and teal are never used alone
+    sc.text('cls-pos', ax.X(10), ax.Y(1) - 10, '+1', size=13, color=TEAL, weight=700, o=0)
+    sc.text('cls-neg', ax.X(10), ax.Y(-1) + 18, '−1', size=13, color=RED, weight=700, o=0)
+
+    # Projection drops to 1st axis and points colored by label (sign of x2)
     for i, ((px, py), (rx, ry)) in enumerate(zip(lbl_pts, l_recon)):
         col = TEAL if py > 0 else RED
         sc.line(f'drop-{i}', ax.X(px), ax.Y(py), ax.X(rx), ax.Y(ry), color=GREY, sw=1.8, dash='3 2', o=0)
@@ -146,30 +154,31 @@ def scene_variance_versus_label_signal():
     sc.circle('col-neg', ax.X(-10), ax.Y(0), r=4.6, fill=WHITE, stroke=BLUE, sw=1.5, o=0)
 
     # Right summary card
-    sc.rect('card', 235, 48, 155, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 312, 68, bi('Label = sign(x₂)', '标签 = sign(x₂)'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 312, 94, f'PC1 {l_rat1_f} ({l_rat1*100:.2f}%)', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 312, 116, bi('Both labels collapse', '两类标签完全重叠'), size=13, color=RED, weight=700, o=0)
-    sc.text('r3', 312, 144, f'PC2 {l_rat2_f} ({l_rat2*100:.2f}%)', size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r4', 312, 166, bi('Separates +1 vs −1', '完整区分两类标签'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r5', 312, 188, bi('Fit PCA on train only', '仅在训练集拟合 PCA'), size=13, color=GREY, o=0)
+    sc.rect('card', 232, 48, 158, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 311, 68, bi('Top +1, bottom −1', '上方 +1，下方 −1'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 311, 94, bi(f'1st axis: {l_rat1*100:.2f}%', f'第一轴: {l_rat1*100:.2f}%'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 311, 116, bi('Mixes +1 and −1', '正负标签重叠'), size=13, color=RED, weight=700, o=0)
+    sc.text('r3', 311, 144, bi(f'2nd axis: {l_rat2*100:.2f}%', f'第二轴: {l_rat2*100:.2f}%'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r4', 311, 166, bi('Splits +1 from −1', '分开 +1 与 −1'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r5', 311, 188, bi('Fit on training only', '只在训练集拟合'), size=13, color=GREY, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('Large variance ≠ signal; small variance ≠ noise',
-               '方差大不等于信号有用；方差小也不等于噪声'),
+            bi('Big spread ≠ signal; small spread ≠ noise',
+               '方差大未必是有用信号；方差小也未必是噪声'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Four points (+/-10, +/-1), label is sign of x2
     s1 = ax.show(1)
     for i in range(4):
         s1[f'pt-{i}'] = {'o': 1, 'stroke': YELLOW}
-    s1.update({'card': {'o': 1}, 'ch': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi('Four equiprobable points at (±10, ±1) carry a label set by the sign of x₂ (top vs bottom).',
-                 '等概率出现的四个点 (±10, ±1) 的标签完全由纵坐标 x₂ 的正负决定（上行与下行）。'), s1)
+    s1.update({'card': {'o': 1}, 'ch': {'o': 1, 'fill': YELLOW},
+               'cls-pos': {'o': 1}, 'cls-neg': {'o': 1}})
+    sc.change(bi('In this made-up example, four points sit at (±10, ±1). Top points have label +1 and bottom points have label −1.',
+                 '在这个虚构例子里，四个点位于 (±10, ±1)：上方标签为 +1，下方标签为 −1。'), s1)
 
-    # Step 2: PC1 keeps 100/101 (99.01%) variance yet collapses both labels
+    # Step 2: 1st axis keeps 100/101 (99.01%) variance yet collapses both labels
     s2 = {'ch': {'fill': GREY}, 'pc1': {'o': 1, 'stroke': YELLOW}, 'pc1-l': {'o': 1, 'fill': YELLOW},
           'col-pos': {'o': 1, 'fill': YELLOW}, 'col-neg': {'o': 1, 'fill': YELLOW},
           'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW}}
@@ -177,10 +186,10 @@ def scene_variance_versus_label_signal():
         col = TEAL if py > 0 else RED
         s2[f'pt-{i}'] = {'stroke': col}
         s2[f'drop-{i}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'PC1 keeps the horizontal coordinate with {l_rat1_f} ({l_rat1*100:.2f}%) of variance, yet projects both labels onto the same scores ±10.',
-                 f'第一主成分沿横轴保留了 {l_rat1_f}（{l_rat1*100:.2f}%）方差，却把正负两类标签投影到相同的 ±10 坐标上。'), s2)
+    sc.change(bi(f'The first axis keeps {l_rat1_f} ({l_rat1*100:.2f}%) of the spread, yet drops top and bottom points onto the same spots.',
+                 f'第一主轴保留了 {l_rat1_f}（{l_rat1*100:.2f}%）的方差，却把上下两类点投到同一位置。'), s2)
 
-    # Step 3: Discarded PC2 holds 1/101 (0.99%) variance and all label info
+    # Step 3: Discarded 2nd axis holds 1/101 (0.99%) variance and all label info
     s3 = {'pc1': {'stroke': BLUE}, 'pc1-l': {'fill': BLUE},
           'col-pos': {'fill': WHITE}, 'col-neg': {'fill': WHITE},
           'r1': {'fill': BLUE}, 'r2': {'fill': RED},
@@ -188,12 +197,12 @@ def scene_variance_versus_label_signal():
           'r3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW}}
     for i in range(4):
         s3[f'drop-{i}'] = {'stroke': GREY}
-    sc.change(bi(f'The discarded vertical direction PC2 holds only {l_rat2_f} ({l_rat2*100:.2f}%) of variance yet carries all the label separation.',
-                 f'被丢弃的纵轴 PC2 仅占 {l_rat2_f}（{l_rat2*100:.2f}%）方差，却包含了全部标签区分信息。'), s3)
+    sc.change(bi(f'The dropped vertical axis holds only {l_rat2_f} ({l_rat2*100:.2f}%) of the spread, yet carries the entire label split.',
+                 f'被丢掉的竖轴只占 {l_rat2_f}（{l_rat2*100:.2f}%）的方差，却装着区分标签的全部信息。'), s3)
 
     # Step 4: Takeaway
-    sc.change(bi('Large variance is not automatically useful signal, small variance is not automatically noise, and for an ordinary held-out evaluation, fit PCA on training data only.',
-                 '方差大不自动等于有用信号，方差小也不自动等于噪声；普通留出评测时 PCA 应只在训练集上拟合。'), {
+    sc.change(bi('In this example, big spread misses the label while small spread holds it—and on held-out tests, fit axes on training data only.',
+                 '在此例中，大方差漏掉标签而小方差保留标签；做留出测试时应只在训练集上拟合主轴。'), {
         'pc2': {'stroke': PURPLE}, 'pc2-l': {'fill': PURPLE},
         'r3': {'fill': PURPLE}, 'r4': {'fill': TEAL}, 'r5': {'o': 1, 'fill': YELLOW},
         'bar': {'o': 1}, 'bt': {'o': 1},

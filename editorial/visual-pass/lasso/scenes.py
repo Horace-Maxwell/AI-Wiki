@@ -41,13 +41,13 @@ dims = {}
 
 
 def scene_soft_thresholding_and_lasso_path():
-    sc = Scene(bi('Soft-thresholding path & zero threshold',
-                  '软阈值收缩路径与全零阈值'), h=308)
+    sc = Scene(bi('How a penalty shrinks small weights to zero',
+                  '惩罚如何把小权重缩成零'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=50, w=200, h=148,
+    ax = Axes(sc, 'ax', x=46, y=50, w=194, h=148,
               xlim=(0, 1.75), ylim=(-0.15, 3.25),
               xticks=[0, 0.5, 1.0, 1.5], yticks=[0, 1, 2, 3],
-              xlabel='λ', ylabel='w_j', shown=False)
+              xlabel=bi('penalty λ', '惩罚 λ'), ylabel=bi('weight', '权重'), shown=False)
 
     # Piecewise-linear paths w1(lam) and w2(lam)
     lams = [0.0, float(lam_cut2), float(lam_mid), float(lam_max), 1.70]
@@ -72,48 +72,48 @@ def scene_soft_thresholding_and_lasso_path():
     sc.circle('pmax', ax.X(float(lam_max)), ax.Y(0.0), 5.0, fill=RED, o=0)
 
     # Right summary card
-    sc.rect('card', 256, 50, 132, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 322, 70, f'd₁=d₂={d}', size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 322, 98, f'λ=0: ({w0_exact[0]}, {w0_exact[1]})', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 322, 124, f'λ={lam_mid}: ({w_mid_exact[0]}, {w_mid_exact[1]})', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 322, 150, f'J = {val_mid_f}', size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r4', 322, 176, f'λ_max = {lam_max}', size=13, color=RED, weight=700, o=0)
+    sc.rect('card', 250, 50, 138, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 319, 70, bi('Two weights', '两个特征权重'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 319, 98, f'λ = 0: ({w0_exact[0]}, {w0_exact[1]})', size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 319, 124, f'λ = {lam_mid}: ({w_mid_exact[0]}, {w_mid_exact[1]})', size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 319, 150, bi(f'cost = {val_mid_f}', f'总代价 = {val_mid_f}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r4', 319, 176, bi(f'both 0: λ ≥ {lam_max}', f'全归零: λ ≥ {lam_max}'), size=13, color=RED, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Zero enters when |c_j| ≤ λ; sparsity ≠ irrelevance',
-               '当 |c_j| ≤ λ 时系数归零；稀疏不证明特征无关'),
+    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('A larger penalty pushes weak weights to zero',
+               '增大惩罚会把较弱的权重一路推到零'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: OLS starting point at lambda = 0 -> (3, 1/2)
+    # Step 1: Starting point at lambda = 0 -> (3, 1/2)
     s1 = ax.show(1)
     s1.update({
         'p0-1': {'o': 1, 'fill': YELLOW}, 'p0-2': {'o': 1, 'fill': YELLOW},
         'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'With d₁ = d₂ = {d} and initial correlations ({c_init[0]}, {c_init[1]}), unpenalized OLS assigns weights ({w0_exact[0]}, {w0_exact[1]}).',
-                 f'在 d₁ = d₂ = {d}、初始相关量 ({c_init[0]}, {c_init[1]}) 下，无惩罚最小二乘给出系数 ({w0_exact[0]}, {w0_exact[1]})。'), s1)
+    sc.change(bi(f'In this made-up four-point example, with no penalty (λ = 0) the two weights start at {w0_exact[0]} and {w0_exact[1]}.',
+                 f'在这个四点虚构例子里，不加惩罚（λ = 0）时，两个权重分别是 {w0_exact[0]} 和 {w0_exact[1]}。'), s1)
 
-    # Step 2: Soft-thresholding paths and lam = 1/2 -> (2, 0), J = 21/16
-    sc.change(bi(f'Soft thresholding clips w₂ to 0 at λ = {lam_cut2}; at λ = {lam_mid}, Lasso selects ({w_mid_exact[0]}, {w_mid_exact[1]}) with objective J = {val_mid_f}.',
-                 f'软阈值在 λ = {lam_cut2} 处将 w₂ 截为零；当 λ = {lam_mid} 时，Lasso 解为 ({w_mid_exact[0]}, {w_mid_exact[1]})，目标值 J = {val_mid_f}。'), {
+    # Step 2: Paths and lam = 1/2 -> (2, 0), cost = 21/16
+    sc.change(bi(f'Raising the penalty shrinks both weights: the smaller one hits zero at {lam_cut2}, leaving ({w_mid_exact[0]}, {w_mid_exact[1]}) at λ = {lam_mid}.',
+                 f'增大惩罚会让两个权重一起缩小：较小的权重在 {lam_cut2} 处归零，λ = {lam_mid} 时只剩 ({w_mid_exact[0]}, {w_mid_exact[1]})。'), {
         'p0-1': {'fill': BLUE}, 'p0-2': {'fill': TEAL}, 'r1': {'fill': BLUE},
         'c-w1': {'o': 1}, 'c-w2': {'o': 1}, 'p-cut2': {'o': 1, 'fill': YELLOW},
         'v-mid': {'o': 1}, 'pm-1': {'o': 1, 'fill': YELLOW}, 'pm-2': {'o': 1, 'fill': YELLOW},
-        'r2': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW},
+        'r2': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1},
     })
 
     # Step 3: lam_max = 3/2 zeros both coefficients
-    sc.change(bi(f'Once λ ≥ λ_max = {lam_max} (largest |c_j|), both centered coefficients are exact zero and KKT conditions hold at (0, 0).',
-                 f'当 λ ≥ λ_max = {lam_max}（最大 |c_j|）时，两个中心化系数全部归零，(0, 0) 满足 KKT 条件。'), {
-        'p-cut2': {'fill': TEAL}, 'pm-1': {'fill': BLUE}, 'pm-2': {'fill': TEAL}, 'r2': {'fill': TEAL}, 'r3': {'fill': PURPLE},
+    sc.change(bi(f'Once the penalty reaches {lam_max}, even the larger weight drops to zero, so both weights stay at 0.',
+                 f'当惩罚达到 {lam_max} 时，较大的权重也降到零，两个权重都停在 0。'), {
+        'p-cut2': {'fill': TEAL}, 'pm-1': {'fill': BLUE}, 'pm-2': {'fill': TEAL}, 'r2': {'fill': TEAL},
         'v-max': {'o': 1, 'stroke': YELLOW}, 'pmax': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Exact zeros come from the L1 subgradient interval |c_j| ≤ λ, not proof that a dropped feature is irrelevant to the world.',
-                 '精确零来自 L1 次梯度区间 |c_j| ≤ λ，并不证明被丢弃的特征在现实中无关紧要。'), {
+    sc.change(bi('In this small example, the penalty drops a small weight to exact zero—which simplifies the model, not proof the feature never mattered.',
+                 '在这个小例子里，惩罚把小权重直接压成零；这只是简化模型，不代表该特征在现实中毫无作用。'), {
         'v-max': {'stroke': RED}, 'pmax': {'fill': RED}, 'r4': {'fill': RED},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -122,13 +122,13 @@ def scene_soft_thresholding_and_lasso_path():
 
 
 def scene_duplicate_columns_nonunique_weights():
-    sc = Scene(bi('Identical columns: unique fit, nonunique w',
-                  '重复列：拟合向量唯一，系数不唯一'), h=308)
+    sc = Scene(bi('Twin features can share weight in many ways',
+                  '两个相同特征可以按任意比例分摊权重'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=50, w=200, h=148,
+    ax = Axes(sc, 'ax', x=46, y=50, w=194, h=148,
               xlim=(-0.25, 2.35), ylim=(-0.25, 2.35),
               xticks=[0, 1, 2], yticks=[0, 1, 2],
-              xlabel='w₁', ylabel='w₂', shown=False)
+              xlabel=bi('first weight', '第一权重'), ylabel=bi('second weight', '第二权重'), shown=False)
 
     # Nonnegative L1 segment w1 + w2 = 2 in first quadrant
     s_f = float(s_dup)
@@ -140,18 +140,18 @@ def scene_duplicate_columns_nonunique_weights():
     sc.circle('p-b', ax.X(0.0), ax.Y(s_f), 5.2, fill=RED, o=0)
 
     # Right summary card
-    sc.rect('card', 256, 50, 132, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 322, 70, f'w₁+w₂={s_dup}, λ=1', size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 322, 98, f'({s_dup},0): J={obj_dup_f}', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 322, 124, f'({s_dup/2},{s_dup/2}): J={obj_dup_f}', size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r3', 322, 150, f'(0,{s_dup}): J={obj_dup_f}', size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 322, 176, bi('Xw unique, not w', 'Xw 唯一，w 不唯一'), size=13, color=TEAL, weight=700, o=0)
+    sc.rect('card', 250, 50, 138, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 319, 70, bi(f'sum = {s_dup}, λ = 1', f'总和 = {s_dup}，λ = 1'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 319, 98, bi(f'({s_dup}, 0): cost {obj_dup_f}', f'({s_dup}, 0)：代价 {obj_dup_f}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 319, 124, bi(f'({s_dup/2}, {s_dup/2}): cost {obj_dup_f}', f'({s_dup/2}, {s_dup/2})：代价 {obj_dup_f}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r3', 319, 150, bi(f'(0, {s_dup}): cost {obj_dup_f}', f'(0, {s_dup})：代价 {obj_dup_f}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r4', 319, 176, bi('same predictions', '预测结果相同'), size=13, color=TEAL, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Lasso fixes the fitted vector, not always the weights',
-               'Lasso 保证拟合向量唯一，但不保证系数向量唯一'),
+    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('Matching features: one fit, many weight splits',
+               '特征相同时，预测结果唯一，但权重分配不唯一'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Coordinate solver returns (2, 0)
@@ -160,28 +160,28 @@ def scene_duplicate_columns_nonunique_weights():
         'p-a': {'o': 1, 'fill': YELLOW},
         'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'With identical columns x = (±1, ±1), y = ±3 at λ = 1, cyclic coordinate descent lands at ({s_dup}, 0) with objective J = {obj_dup_f}.',
-                 f'两列相同特征 x = (±1, ±1)、y = ±3 在 λ = 1 下，循环坐标下降停在 ({s_dup}, 0)，目标值 J = {obj_dup_f}。'), s1)
+    sc.change(bi(f'In a made-up case with two identical features, our solver puts all weight on the first: ({s_dup}, 0), with cost {obj_dup_f}.',
+                 f'在两列特征完全相同的虚构例子里，求解器把权重全放在第一列：({s_dup}, 0)，总代价为 {obj_dup_f}。'), s1)
 
     # Step 2: Equal split (1, 1) and (0, 2) tie exactly
-    sc.change(bi(f'The equal split ({s_dup/2}, {s_dup/2}) and reversed ({0}, {s_dup}) give the exact same fitted vector and L1 norm {s_dup}, tying at J = {obj_dup_f}.',
-                 f'均分 ({s_dup/2}, {s_dup/2}) 与反向 ({0}, {s_dup}) 产生相同的拟合向量和 L1 范数 {s_dup}，目标值同样为 J = {obj_dup_f}。'), {
+    sc.change(bi(f'Splitting evenly at ({s_dup/2}, {s_dup/2}) or moving all weight to (0, {s_dup}) gives the exact same predictions and total cost.',
+                 f'平分成 ({s_dup/2}, {s_dup/2}) 或全放到第二列 (0, {s_dup})，得到的预测和总代价完全一样。'), {
         'p-a': {'fill': BLUE}, 'r1': {'fill': BLUE},
         'p-m': {'o': 1, 'fill': YELLOW}, 'p-b': {'o': 1, 'fill': YELLOW},
         'r2': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Entire segment w1 + w2 = 2 (nonnegative) is optimal
-    sc.change(bi(f'Every nonnegative split along w₁ + w₂ = {s_dup} is globally optimal: strict convexity of squared loss fixes Xw, not w.',
-                 f'w₁ + w₂ = {s_dup} 上所有非负分配都是全局最优：平方损失严格凸只固定拟合向量 Xw，不固定系数 w。'), {
+    sc.change(bi(f'In fact, every non-negative split along the line adding up to {s_dup} ties for the best answer.',
+                 f'事实上，这条总和为 {s_dup} 的线段上，每一种非负分摊方式都并列最优。'), {
         'p-m': {'fill': PURPLE}, 'p-b': {'fill': RED}, 'r2': {'fill': PURPLE}, 'r3': {'fill': RED},
         'l1-q1': {'o': 1, 'stroke': YELLOW},
         'r4': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Exact sparsity does not imply unique selected variables; adding a positive L2 term (elastic net) can remove this degeneracy.',
-                 '精确稀疏不意味着选中变量唯一；加入正的 L2 惩罚项（弹性网络）可消除这种系数退化。'), {
+    sc.change(bi('In this small example, picking one weight and zeroing its twin is arbitrary: the predictions are unique, but the weights are not.',
+                 '在这个小例子里，留哪一列、把哪一列归零只是任意选择：预测是唯一的，权重却不唯一。'), {
         'l1-q1': {'stroke': TEAL}, 'r4': {'fill': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

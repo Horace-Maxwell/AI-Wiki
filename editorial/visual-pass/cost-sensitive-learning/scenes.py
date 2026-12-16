@@ -33,12 +33,12 @@ def scene_action_risks_and_review_interval():
     sc = Scene(bi('Expected risk vs defect probability p',
                   '各行动期望风险随不合格概率 p 的变化'), h=308)
 
-    sc.text('ch', 200, 26, bi('pass 0,9 · flag 1,0 · review 3/10', '放行 0,9 · 标记 1,0 · 复核 3/10'), size=13, color=GREY, weight=700, o=0)
+    sc.text('ch', 200, 26, bi('pass costs 0 or 9; flag 1 or 0; review 3/10', '放行代价 0 或 9；标记 1 或 0；复核 3/10'), size=13, color=GREY, weight=700, o=0)
 
     ax = Axes(sc, 'ax', x=44, y=62, w=156, h=118,
               xlim=(0.0, 1.0), ylim=(0.0, 2.0),
               xticks=[0, 0.5, 1], yticks=[0, 0.5, 1, 1.5, 2],
-              xlabel='p', ylabel=bi('risk r(a|p)', '期望风险'), shown=False)
+              xlabel='p', ylabel=bi('expected risk', '期望风险'), shown=False)
 
     # Risk lines clipped to ylim <= 2.0: r(0) = 9p hits 2.0 at p = 2/9
     sc.line('l-pass', ax.X(0.0), ax.Y(0.0), ax.X(2 / 9), ax.Y(2.0), color=RED, sw=2.3, o=0)
@@ -58,17 +58,17 @@ def scene_action_risks_and_review_interval():
 
     # Right summary card
     sc.rect('card', 210, 56, 182, 144, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('r1', 301, 80, bi(f'Tie p=1/10: r={d_tie["minimum"]}', f'平局 p=1/10: {d_tie["minimum"]}'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r2', 301, 106, bi('Review: (1/30, 7/10)', '复核区间 (1/30,7/10)'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 301, 132, bi(f'p=1/5 → act {d_mid["action"]} ({d_mid["minimum"]})', f'p=1/5 选复核 ({d_mid["minimum"]})'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 301, 158, bi(f'p=1/50 → pass ({d_low["minimum"]})', f'p=1/50 放行 ({d_low["minimum"]})'), size=13, color=RED, weight=700, o=0)
-    sc.text('r5', 301, 184, bi(f'p=4/5 → flag ({d_hi["minimum"]})', f'p=4/5 标记 ({d_hi["minimum"]})'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r1', 301, 80, bi(f'Tie p = 1/10 (risk {d_tie["minimum"]})', f'平局 p = 1/10（风险 {d_tie["minimum"]}）'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r2', 301, 106, bi('Review wins: (1/30, 7/10)', '复核最优: (1/30, 7/10)'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 301, 132, bi(f'p = 1/5 → review ({d_mid["minimum"]})', f'p = 1/5 → 选复核 ({d_mid["minimum"]})'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 301, 158, bi(f'p = 1/50 → pass ({d_low["minimum"]})', f'p = 1/50 → 选放行 ({d_low["minimum"]})'), size=13, color=RED, weight=700, o=0)
+    sc.text('r5', 301, 184, bi(f'p = 4/5 → flag ({d_hi["minimum"]})', f'p = 4/5 → 选标记 ({d_hi["minimum"]})'), size=13, color=BLUE, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 14, 246, 372, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('Threshold follows cost ratio; review adds a middle band',
-               '阈值由代价决定而非 1/2；复核开辟中间最优区间'),
+            bi('Threshold follows cost ratio; review opens a middle band',
+               '决策阈值由代价比例决定；复核选项开辟中间最优区间'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Binary threshold p = 1/10 (tie 9/10); at p = 1/5, flag (4/5) beats pass (9/5)
@@ -79,31 +79,31 @@ def scene_action_risks_and_review_interval():
         'pt-p5': {'o': 1, 'fill': YELLOW}, 'pt-f5': {'o': 1, 'fill': YELLOW},
         'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'Without review, pass (9p) and flag (1−p) tie at p = 1/10 (risk {d_tie["minimum"]}); at p = 1/5, flagging ({d_mid_bin["risks"][1]}) beats passing ({d_mid_bin["risks"][0]}).',
-                 f'无复核时，放行（9p）与标记（1−p）在 p = 1/10 处平局（风险 {d_tie["minimum"]}）；p = 1/5 时标记（{d_mid_bin["risks"][1]}）优于放行（{d_mid_bin["risks"][0]}）。'), s1)
+    sc.change(bi(f'In a toy inspection, a missed defect costs nine, a false alarm one: pass and flag tie at p = 1/10; at p = 1/5, flag ({d_mid_bin["risks"][1]}) beats pass ({d_mid_bin["risks"][0]}).',
+                 f'在这个示意性质检里，漏检罚九分、误报罚一分：放行与标记在 p = 1/10 平局；在 p = 1/5 时标记（{d_mid_bin["risks"][1]}）优于放行（{d_mid_bin["risks"][0]}）。'), s1)
 
     # Step 2: Review row (3/10) wins strictly on (1/30, 7/10); p = 1/5 chooses action 2
-    sc.change(bi(f'Adding a constant review cost 3/10 opens (1/30, 7/10) where review strictly wins: at p = 1/5 it picks action {d_mid["action"]} with risk {d_mid["minimum"]}.',
-                 f'加入恒定代价 3/10 的复核后，在 (1/30, 7/10) 内复核严格最优：p = 1/5 时选行动 {d_mid["action"]}，风险 {d_mid["minimum"]}。'), {
+    sc.change(bi('Adding a human review option with flat cost 3/10 opens middle band (1/30, 7/10) where review beats both—including at p = 1/5.',
+                 '再加入固定代价为 3/10 的人工复核选项后，在中间区间 (1/30, 7/10) 内复核严格最优（含 p = 1/5 处）。'), {
         'l-pass': {'stroke': RED}, 'l-flag': {'stroke': BLUE},
         'pt-tie': {'fill': PURPLE}, 'pt-p5': {'fill': RED}, 'pt-f5': {'fill': BLUE},
         'r1': {'fill': PURPLE},
-        'l-rev': {'o': 1}, 'rev-seg': {'o': 1},
+        'l-rev': {'o': 1}, 'rev-seg': {'o': 1, 'stroke': YELLOW},
         'pt-mid': {'o': 1, 'fill': YELLOW},
         'r2': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Endpoints outside review band: p = 1/50 -> pass (9/50), p = 4/5 -> flag (1/5)
-    sc.change(bi(f'Outside (1/30, 7/10), p = 1/50 picks pass ({d_low["minimum"]} < 3/10) and p = 4/5 picks flag ({d_hi["minimum"]} < 3/10).',
-                 f'在区间外，p = 1/50 选放行（{d_low["minimum"]} < 3/10），p = 4/5 选标记（{d_hi["minimum"]} < 3/10）。'), {
+    sc.change(bi(f'Outside that middle band, tiny risk p = 1/50 chooses pass (expected cost {d_low["minimum"]}), while high risk p = 4/5 chooses flag (cost {d_hi["minimum"]}).',
+                 f'落在该区间之外时，极低概率 p = 1/50 应选放行（期望代价 {d_low["minimum"]}），高概率 p = 4/5 应选标记（代价 {d_hi["minimum"]}）。'), {
         'rev-seg': {'o': 0}, 'pt-mid': {'fill': TEAL}, 'r2': {'fill': TEAL}, 'r3': {'fill': TEAL},
         'pt-low': {'o': 1, 'fill': YELLOW}, 'pt-hi': {'o': 1, 'fill': YELLOW},
         'r4': {'o': 1, 'fill': YELLOW}, 'r5': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Minimum expected risk compares every row of the cost matrix at p; adding a review option changes the optimal action set.',
-                 '最小期望风险按概率 p 对代价矩阵逐行比较；增加复核行会直接改变最优行动集合。'), {
+    sc.change(bi('The best action is the one with the lowest expected cost at p; a new option changes the choice, not the probability.',
+                 '最优行动是在 p 下期望代价最低的那个；多一个选项会改变选择，不改变概率本身。'), {
         'pt-low': {'fill': RED}, 'pt-hi': {'fill': BLUE},
         'r4': {'fill': RED}, 'r5': {'fill': BLUE},
         'bar': {'o': 1}, 'bt': {'o': 1},
@@ -114,17 +114,17 @@ def scene_action_risks_and_review_interval():
 
 def scene_double_counting_class_weights():
     sc = Scene(bi('Weighting trap: p = 1/20 vs q = 9/28',
-                  '加权陷阱：真实 p = 1/20 与加权分数 q = 9/28'), h=308)
+                  '重复加权：p=1/20 与 q=9/28'), h=308)
 
     ax = Axes(sc, 'ax', x=44, y=54, w=146, h=124,
               xlim=(-0.6, 2.6), ylim=(0.0, 0.55),
               xticks=[], yticks=[0, 0.25, 0.5],
-              xlabel='', ylabel=bi('score / prob', '概率 / 分数'), shown=False)
+              xlabel='', ylabel=bi('chance / score', '概率 / 分数'), shown=False)
 
     # Dashed 1/10 binary cost threshold line; legend sits cleanly in top-right open area above bar 2
     sc.line('th10', ax.X(-0.5), ax.Y(0.1), ax.X(2.5), ax.Y(0.1), color=GREY, sw=1.3, dash='4 3', o=0)
-    sc.line('th10-sw', 114, 62, 130, 62, color=GREY, sw=1.4, dash='4 3', o=0)
-    sc.text('th10-l', 134, 66, bi('th 1/10', '阈值 1/10'), size=13, color=GREY, weight=700, anchor='start', o=0)
+    sc.line('th10-sw', 96, 62, 110, 62, color=GREY, sw=1.4, dash='4 3', o=0)
+    sc.text('th10-l', 114, 66, bi('cutoff 1/10', '阈值 1/10'), size=13, color=GREY, weight=700, anchor='start', o=0)
 
     bars = [
         (0, bi('true p', '真实 p'), float(p_ex), f'{p_ex}', TEAL),
@@ -143,18 +143,18 @@ def scene_double_counting_class_weights():
 
     # Right summary card (widened for comfortable margin on "Ideal only; check calibration")
     sc.rect('card', 196, 48, 198, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 295, 68, bi('w₁=9, w₀=1 transform', 'w₁=9, w₀=1 变换'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 295, 94, bi(f'p={p_ex} → act {dec_p["action"]} (pass)', f'p={p_ex} 选 {dec_p["action"]} (放行)'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r2', 295, 118, f'r=({dec_p["risks"][0]}, {dec_p["risks"][1]})', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 295, 144, bi(f'q*={q_ex} → act {dec_q["action"]} (flag!)', f'q*={q_ex} 错选 {dec_q["action"]}!'), size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 295, 168, bi(f'Inverse → {rest_ex}', f'逆变换恢复 {rest_ex}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r5', 295, 188, bi('Ideal only; check calibration', '仅理想情况；需检查校准'), size=13, color=GREY, weight=700, o=0)
+    sc.text('ch', 295, 68, bi('class weights 9 : 1', '类别权重 9 : 1'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 295, 94, bi(f'p = {p_ex} → pass wins', f'p = {p_ex} → 应选放行'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r2', 295, 118, bi(f'pass {dec_p["risks"][0]} vs flag {dec_p["risks"][1]}', f'放行 {dec_p["risks"][0]} 对 标记 {dec_p["risks"][1]}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 295, 144, bi(f'q* = {q_ex} → flips to flag!', f'q* = {q_ex} → 错翻为标记!'), size=13, color=RED, weight=700, o=0)
+    sc.text('r4', 295, 168, bi(f'Inverse restores {rest_ex}', f'逆变换恢复 {rest_ex}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r5', 295, 188, bi('Ideal only; check calibration', '仅理想情况；须核查校准'), size=13, color=GREY, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 12, 246, 376, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi("Don't apply the 9:1 weights and 9:1 threshold twice",
-               '不要同时叠加 9:1 训练权重与 9:1 代价阈值'),
+            bi("Don't apply 9:1 weights and a 9:1 cutoff twice",
+               '不要把 9:1 训练类别权重与 9:1 代价阈值叠加两遍'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: True p = 1/20 < 1/10 -> pass (action 0, risks 9/20 vs 19/20)
@@ -167,28 +167,28 @@ def scene_double_counting_class_weights():
         'b-0': {'o': 1, 'stroke': YELLOW}, 'l-0': {'o': 1, 'fill': YELLOW},
         'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'At true p = {p_ex} (below the 1/10 binary threshold), risks are {dec_p["risks"][0]} vs {dec_p["risks"][1]}, so passing (action {dec_p["action"]}) wins.',
-                 f'真实概率 p = {p_ex} 低于 1/10 阈值，两项风险为 {dec_p["risks"][0]} 对 {dec_p["risks"][1]}，应选放行（行动 {dec_p["action"]}）。'), s1)
+    sc.change(bi(f'At true defect chance p = {p_ex} (below the 1/10 cutoff), expected costs are {dec_p["risks"][0]} for pass vs {dec_p["risks"][1]} for flag, so passing wins.',
+                 f'当真实不合格率 p = {p_ex}（低于 1/10 阈值）时，放行期望代价 {dec_p["risks"][0]} 低于标记的 {dec_p["risks"][1]}，应当放行。'), s1)
 
     # Step 2: Ideal 9:1 weighted log-loss shifts p = 1/20 to q* = 9/28 -> wrongly flips to flag
-    sc.change(bi(f'Under ideal 9:1 class-weighted log loss, p = {p_ex} shifts to q* = {q_ex} (> 1/10); feeding q* into the 9:1 cost matrix double-counts asymmetry and flips to flag ({dec_q["action"]}).',
-                 f'理想 9:1 加权对数损失把 p = {p_ex} 推升为 q* = {q_ex}（> 1/10）；再套 9:1 代价矩阵会重复计算不对称性，错翻为标记（{dec_q["action"]}）。'), {
+    sc.change(bi(f'Training with nine-to-one class weights pushes ideal score q* from {p_ex} to {q_ex} (above 1/10); applying the cost cutoff again wrongly flags.',
+                 f'按九比一做类别加权训练会把理想分数从 {p_ex} 推高到 q* = {q_ex}（高于 1/10）；再套代价阈值会重复加权并错选标记。'), {
         'b-0': {'stroke': TEAL}, 'l-0': {'fill': TEAL}, 'r1': {'fill': TEAL}, 'r2': {'fill': TEAL},
         'b-1': {'o': 1, 'stroke': YELLOW}, 'l-1': {'o': 1, 'fill': YELLOW},
         'r3': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Inverse ideal transform restores 1/20 (caveat: real fitted scores need calibration checks)
-    sc.change(bi(f'Inverting the ideal transform restores {rest_ex}, but real finite or regularized models need calibration checks rather than assuming the ideal formula holds.',
-                 f'逆转理想变换可恢复 {rest_ex}，但有限数据或正则化模型未必达到理想最优，实际分数仍需独立检验校准。'), {
+    sc.change(bi(f'Inverting that ideal formula restores {rest_ex}, though real finite or regularized models still need calibration checks before use.',
+                 f'用理想逆公式虽能恢复 {rest_ex}，但有限样本或带正则化的实际模型未必达到理想解，仍须单独检查概率校准。'), {
         'b-1': {'stroke': RED}, 'l-1': {'fill': RED}, 'r3': {'fill': RED},
         'b-2': {'o': 1, 'stroke': YELLOW}, 'l-2': {'o': 1, 'fill': YELLOW},
         'r4': {'o': 1, 'fill': YELLOW}, 'r5': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway (exact batch-48 condition restored)
-    sc.change(bi('Keep probability estimation and action selection distinct. If a threshold is selected empirically, tune it on validation data, and never double-count class weights.',
-                 '分清概率估计与行动决策两个阶段。若阈值通过经验选定，应在验证数据上调整，避免把类别权重与代价阈值叠加两遍。'), {
+    sc.change(bi('Keep probability estimation separate from action costs: tune empirical cutoffs on validation data, and never apply class weights twice.',
+                 '把概率估计与代价决策分开：经验阈值应在验证集上调节，切勿把九比一的类别权重与代价阈值叠加两遍。'), {
         'b-2': {'stroke': BLUE}, 'l-2': {'fill': BLUE}, 'r4': {'fill': BLUE}, 'r5': {'fill': GREY},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

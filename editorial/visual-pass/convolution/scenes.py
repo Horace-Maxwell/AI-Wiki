@@ -48,9 +48,9 @@ def scene_output_shape_stride_dilation():
 
     # Legend: BLUE = plain, TEAL = padded dilated (zh keeps k=3!)
     sc.rect('leg-p', 12, 20, 10, 10, fill=BLUE, rx=2, o=0)
-    sc.text('leg-pt', 26, 29, bi('H=5, k=3, s=1, d=1', '普通 H=5, k=3'), size=13, color=BLUE, weight=700, anchor='start', o=0)
+    sc.text('leg-pt', 26, 29, bi('plain: step 1', '普通：步幅 1'), size=13, color=BLUE, weight=700, anchor='start', o=0)
     sc.rect('leg-d', 156, 20, 10, 10, fill=TEAL, rx=2, o=0)
-    sc.text('leg-dt', 170, 29, bi('H=7, k=3, p=1, s=2, d=2', '膨胀 H=7, k=3, p=1, s=2, d=2'), size=13, color=TEAL, weight=700, anchor='start', o=0)
+    sc.text('leg-dt', 170, 29, bi('padded, spaced taps, step 2', '填充、拉开采样点、步幅 2'), size=13, color=TEAL, weight=700, anchor='start', o=0)
 
     # Top row: plain H = 5 square cells (28x28)
     sc.text('p-lbl', 24, 60, bi(f'Plain input ({H_PLAIN})', f'普通输入 ({H_PLAIN})'), size=13, color=BLUE, weight=700, anchor='start', o=0)
@@ -80,57 +80,58 @@ def scene_output_shape_stride_dilation():
     for i in range(PAD_LEN):
         cx = 24 + i * 35
         is_pad = (i == 0 or i == PAD_LEN - 1)
-        lbl = 'p' if is_pad else str(i - 1)
+        lbl = bi('pad', '填充') if is_pad else str(i - 1)
         sc.text(f'dt-{i}', cx + 15, 160, lbl, size=13, color=GREY if is_pad else WHITE, weight=700, o=0)
 
     sc.line('eff-l', 24, 180, 24 + 4 * 35 + 30, 180, color=YELLOW, sw=1.6, o=0)
-    sc.text('eff-t', 24 + 2 * 35 + 15, 196, f'k_eff = {D_DIL}({K_DIL}−1)+1 = {EFF_DIL}',
+    sc.text('eff-t', 24 + 2 * 35 + 15, 196,
+            bi(f'span = {D_DIL}({K_DIL}−1)+1 = {EFF_DIL}', f'有效跨度 = {D_DIL}({K_DIL}−1)+1 = {EFF_DIL}'),
             size=13, color=YELLOW, weight=700, o=0)
 
     sc.text('d-out', 24, 224,
-            bi(f'stride {S_DIL} starts: {st_d} → H_out = ⌊({PAD_LEN}−{EFF_DIL})/{S_DIL}⌋ + 1 = {OUT_DIL}',
-               f'步幅 {S_DIL} 起点: {st_d} → 输出高度 = ⌊({PAD_LEN}−{EFF_DIL})/{S_DIL}⌋ + 1 = {OUT_DIL}'),
+            bi(f'stride {S_DIL} starts: {st_d} → output = ⌊({PAD_LEN}−{EFF_DIL})/{S_DIL}⌋ + 1 = {OUT_DIL}',
+               f'步幅 {S_DIL} 起点: {st_d} → 输出长度 = ⌊({PAD_LEN}−{EFF_DIL})/{S_DIL}⌋ + 1 = {OUT_DIL}'),
             size=13, color=TEAL, weight=700, anchor='start', o=0)
 
     # Takeaway bar
     sc.rect('bar', 16, 254, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 254 + 19 + 5,
             bi('Valid starts 0, s, 2s… set output length',
-               '合法起点 0, s, 2s… 决定输出长度'),
+               '合法起点 0, s, 2s… 的个数决定输出长度'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Plain H=5, k=3
     s1 = {'leg-p': {'o': 1}, 'leg-pt': {'o': 1}, 'p-lbl': {'o': 1},
-          'p-win': {'o': 1}, 'p-out': {'o': 1, 'fill': YELLOW}}
+          'p-win': {'o': 1, 'stroke': YELLOW}, 'p-out': {'o': 1, 'fill': YELLOW}}
     for i in range(H_PLAIN):
         s1[f'pc-{i}'] = {'o': 1}
         s1[f'pt-{i}'] = {'o': 1}
-    sc.change(bi(f'With H = {H_PLAIN}, k = {K_PLAIN}, p = {P_PLAIN}, s = {S_PLAIN}, d = {D_PLAIN}, the window fits at starts {fmt_list(STARTS_PLAIN)}, giving output length {OUT_PLAIN}.',
-                 f'H = {H_PLAIN}、k = {K_PLAIN}、无填充、步幅 {S_PLAIN}、膨胀 {D_PLAIN} 时，窗口合法起点为 {fmt_list(STARTS_PLAIN, "、")}，输出长度为 {OUT_PLAIN}。'), s1)
+    sc.change(bi(f'Slide a width-{K_PLAIN} window across a {H_PLAIN}-cell row with no padding and unit step: valid starts zero, one, and two give output length {OUT_PLAIN}.',
+                 f'在长 {H_PLAIN} 的输入上滑动宽 {K_PLAIN} 的窗口（无填充、步幅一）：合法起点零、一、二共给出输出长度 {OUT_PLAIN}。'), s1)
 
     # Step 2: Padded H=7, p=1 -> 9 slots + dilated kernel k_eff = 5
     s2 = {'p-win': {'stroke': BLUE}, 'p-out': {'fill': BLUE},
           'leg-d': {'o': 1}, 'leg-dt': {'o': 1}, 'd-lbl': {'o': 1},
-          'eff-l': {'o': 1}, 'eff-t': {'o': 1}}
+          'eff-l': {'o': 1, 'stroke': YELLOW}, 'eff-t': {'o': 1, 'fill': YELLOW}}
     for i in range(PAD_LEN):
         s2[f'dc-{i}'] = {'o': 1}
         s2[f'dt-{i}'] = {'o': 1}
     for idx in range(3):
-        s2[f'dtap-{idx}'] = {'o': 1}
-    sc.change(bi(f'With H = {H_DIL}, p = {P_DIL}, k = {K_DIL}, d = {D_DIL}, padded length is {PAD_LEN} and the 3 taps span effective kernel width {EFF_DIL}.',
-                 f'H = {H_DIL}、填充 {P_DIL}、k = {K_DIL}、膨胀 {D_DIL} 时，填充后长 {PAD_LEN}，3 个采样点跨出有效核宽 {EFF_DIL}。'), s2)
+        s2[f'dtap-{idx}'] = {'o': 1, 'stroke': YELLOW}
+    sc.change(bi(f'Padding a {H_DIL}-cell input by one cell per end gives {PAD_LEN} slots; spacing three taps {D_DIL} apart (dilation) makes the kernel span {EFF_DIL}.',
+                 f'给长 {H_DIL} 的输入两端各补一格填充，共 {PAD_LEN} 格；把三个采样点间隔拉开到 {D_DIL}（膨胀），核的有效跨度变为 {EFF_DIL}。'), s2)
 
     # Step 3: Stride 2 starts 0, 2, 4 -> output 3
     s3 = {'eff-l': {'stroke': TEAL}, 'eff-t': {'fill': TEAL},
           'd-out': {'o': 1, 'fill': YELLOW}}
     for idx in range(3):
         s3[f'dtap-{idx}'] = {'stroke': TEAL}
-    sc.change(bi(f'Stepping by stride s = {S_DIL} fits the width-{EFF_DIL} span at offsets {st_d}, giving output height {OUT_DIL}.',
-                 f'按步幅 s = {S_DIL} 移动，宽度 {EFF_DIL} 的有效核可落在偏移 {st_d_zh}，输出高度为 {OUT_DIL}。'), s3)
+    sc.change(bi(f'Jumping by stride s = {S_DIL} fits that width-{EFF_DIL} span at starts zero, two, and four—again giving output length {OUT_DIL}.',
+                 f'按步幅 s = {S_DIL} 跳跃时，宽 {EFF_DIL} 的有效窗口可落在起点零、二、四，同样得到输出长度 {OUT_DIL}。'), s3)
 
     # Step 4: Takeaway (matches bar text)
-    sc.change(bi('Valid starting offsets 0, s, 2s… inside the padded input set output length once effective kernel width fits.',
-                 '有效核能放进填充后输入时，合法起点 0, s, 2s… 决定输出长度。'), {
+    sc.change(bi('Once the effective kernel span fits inside the padded input, counting valid starts 0, s, 2s… determines the output size.',
+                 '只要有效核跨度能放进填充后的输入，数清合法起点 0, s, 2s… 的个数就能确定输出长度。'), {
         'd-out': {'fill': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -139,16 +140,16 @@ def scene_output_shape_stride_dilation():
 
 
 def scene_correlate2d_and_kernel_reversal():
-    sc = Scene(bi('2D cross-correlation and 1D kernel reversal',
-                  '二维互相关与一维核翻转对比'), h=322)
+    sc = Scene(bi('Shared 2×2 weights and kernel flipping',
+                  '共享 2×2 核权重与翻转约定对比'), h=322)
 
     # Legend: BLUE = cross-correlation (no flip), TEAL = shared 2x2 kernel, ORANGE = reversed kernel
     sc.rect('leg-b', 18, 20, 10, 10, fill=BLUE, rx=2, o=0)
-    sc.text('leg-bt', 32, 29, bi('cross-corr', '互相关'), size=13, color=BLUE, weight=700, anchor='start', o=0)
+    sc.text('leg-bt', 32, 29, bi('no flip', '不翻转核'), size=13, color=BLUE, weight=700, anchor='start', o=0)
     sc.rect('leg-k', 124, 20, 10, 10, fill=TEAL, rx=2, o=0)
-    sc.text('leg-kt', 138, 29, bi('2×2 kernel', '2×2 核'), size=13, color=TEAL, weight=700, anchor='start', o=0)
+    sc.text('leg-kt', 138, 29, bi('2×2 kernel', '2×2 共享核'), size=13, color=TEAL, weight=700, anchor='start', o=0)
     sc.rect('leg-r', 238, 20, 10, 10, fill=ORANGE, rx=2, o=0)
-    sc.text('leg-rt', 252, 29, bi('reversed kernel', '翻转核'), size=13, color=ORANGE, weight=700, anchor='start', o=0)
+    sc.text('leg-rt', 252, 29, bi('flipped kernel', '翻转核'), size=13, color=ORANGE, weight=700, anchor='start', o=0)
 
     # Left: 3x3 input X2 (square 26x26 cells)
     sc.text('x-lbl', 66, 56, bi('Input X (3×3)', '输入 X (3×3)'), size=13, color=BLUE, weight=700, o=0)
@@ -220,8 +221,8 @@ def scene_correlate2d_and_kernel_reversal():
         for c in range(2):
             s1[f'k-{r}-{c}'] = {'o': 1}
             s1[f'kt-{r}-{c}'] = {'o': 1}
-    sc.change(bi('Multiply the top-left 2×2 window [[1, 2], [4, 5]] by kernel [[1, 0], [0, −1]] elementwise and sum: 1 − 5 = −4.',
-                 '把左上 2×2 窗口 [[1, 2], [4, 5]] 与核 [[1, 0], [0, −1]] 逐元素相乘求和：1 − 5 = −4。'), s1)
+    sc.change(bi('Multiply matching cells of the top-left two-by-two window and the shared kernel without flipping, then add: 1 − 5 = −4.',
+                 '把左上角二乘二窗口与共享核按对应位置相乘求和（不翻转核，即互相关）：1 − 5 = −4。'), s1)
 
     # Step 2: All four windows produce -4
     s2 = {'win0': {'stroke': BLUE}, 'y-0-0': {'stroke': BLUE}, 'yt-0-0': {'fill': WHITE},
@@ -229,8 +230,8 @@ def scene_correlate2d_and_kernel_reversal():
     for r, c in ((0, 1), (1, 0), (1, 1)):
         s2[f'y-{r}-{c}'] = {'o': 1, 'stroke': YELLOW}
         s2[f'yt-{r}-{c}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi('Sliding the same 2×2 kernel across all four valid positions produces [[−4, −4], [−4, −4]].',
-                 '同一个 2×2 核滑过全部四个合法位置，得到输出 [[−4, −4], [−4, −4]]。'), s2)
+    sc.change(bi('Sliding that same two-by-two kernel across all four window positions reuses the same weights and outputs −4 in every cell.',
+                 '把同一个二乘二共享核滑过全部四个窗口位置，复用同一组权重，四个输出格全都得到 −4。'), s2)
 
     # Step 3: 1D reversal on [1, 3, 8]
     s3 = {'leg-r': {'o': 1}, 'leg-rt': {'o': 1},
@@ -241,12 +242,12 @@ def scene_correlate2d_and_kernel_reversal():
     for r, c in ((0, 1), (1, 0), (1, 1)):
         s3[f'y-{r}-{c}'] = {'stroke': BLUE}
         s3[f'yt-{r}-{c}'] = {'fill': WHITE}
-    sc.change(bi(f'On [1, 3, 8], cross-correlation with [1, −1] gives [{sminus(Y1_CORR[0])}, {sminus(Y1_CORR[1])}]; reversing the kernel to [−1, 1] gives [{Y1_REV[0]}, {Y1_REV[1]}].',
-                 f'在 [1, 3, 8] 上，用 [1, −1] 做互相关得 [{sminus(Y1_CORR[0])}, {sminus(Y1_CORR[1])}]；将核翻转为 [−1, 1] 则得 [{Y1_REV[0]}, {Y1_REV[1]}]。'), s3)
+    sc.change(bi(f'On the card’s three-number row, weights one and minus one give [{sminus(Y1_CORR[0])}, {sminus(Y1_CORR[1])}] unflipped, whereas flipping them gives [{Y1_REV[0]}, {Y1_REV[1]}].',
+                 f'在右侧三数序列上，不翻转一和负一的核（互相关）得 [{sminus(Y1_CORR[0])}, {sminus(Y1_CORR[1])}]，翻转核（严格数学卷积）则得 [{Y1_REV[0]}, {Y1_REV[1]}]。'), s3)
 
     # Step 4: Takeaway (factual fix matching bar text)
-    sc.change(bi(f'Keep one convention for hand checks: here, flipping [1, −1] gives [{Y1_REV[0]}, {Y1_REV[1]}] instead of [{sminus(Y1_CORR[0])}, {sminus(Y1_CORR[1])}].',
-                 f'手算或对照公式时务必保持约定一致：这里翻转 [1, −1] 得到 [{Y1_REV[0]}, {Y1_REV[1]}] 而不是 [{sminus(Y1_CORR[0])}, {sminus(Y1_CORR[1])}]。'), {
+    sc.change(bi(f'Frameworks usually skip flipping, so keep one convention in hand checks: flipping that kernel here gives [{Y1_REV[0]}, {Y1_REV[1]}] instead of [{sminus(Y1_CORR[0])}, {sminus(Y1_CORR[1])}].',
+                 f'深度学习框架通常不翻转核，手算对照公式时须统一约定：此处翻转核会得 [{Y1_REV[0]}, {Y1_REV[1]}] 而非 [{sminus(Y1_CORR[0])}, {sminus(Y1_CORR[1])}]。'), {
         'c-1': {'fill': BLUE}, 'c-2': {'fill': BLUE},
         'c-3': {'fill': ORANGE}, 'c-4': {'fill': ORANGE},
         'eq-line2': {'fill': WHITE},

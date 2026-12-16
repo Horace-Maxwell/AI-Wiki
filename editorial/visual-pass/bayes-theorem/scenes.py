@@ -42,8 +42,8 @@ dims = {}
 
 
 def scene_natural_frequencies_10000():
-    sc = Scene(bi(f'Natural frequencies out of {pop:,} machines',
-                  f'{pop:,} 台机器的自然频数拆分'), h=308)
+    sc = Scene(bi('Why false alarms outnumber true ones',
+                  '为什么误报次数会盖过真报警'), h=308)
 
     # Left root box: 10,000 machines
     sc.rect('root', 14, 114, 92, 54, fill='#172136', stroke=BLUE, sw=1.4, rx=7, o=0)
@@ -77,15 +77,15 @@ def scene_natural_frequencies_10000():
     sc.text('fa2', 331, 203, bi(f'{false_alarms} false', f'{false_alarms} 次误报'), size=13, color=RED, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 16, 246, 368, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 12, 246, 376, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 20 + 5,
-            bi(f'P(H|E) = {true_alarms}/{total_alarms} = {post1_frac} ≈ {post_1*100:.1f}% (not {pct_sens}%)',
-               f'P(H|E) = {true_alarms}/{total_alarms} = {post1_frac} ≈ {post_1*100:.1f}%（不是 {pct_sens}%）'),
+            bi(f'Fault given alarm: {true_alarms}/{total_alarms} = {post1_frac} ≈ {post_1*100:.1f}% (not {pct_sens}%)',
+               f'报警时真故障：{true_alarms}/{total_alarms} = {post1_frac} ≈ {post_1*100:.1f}%（不是 {pct_sens}%）'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Split machines by 1% base rate
-    sc.change(bi(f'Start with {pop:,} machines at a {pct_p1}% prior: {n_fault} are faulty and {n_healthy:,} are healthy.',
-                 f'从 {pop:,} 台机器出发，按 {pct_p1}% 先验拆分：{n_fault} 台故障，{n_healthy:,} 台正常。'), {
+    sc.change(bi(f'In this hypothetical example of {pop:,} machines where {pct_p1}% are faulty, {n_fault} have a fault and {n_healthy:,} are healthy.',
+                 f'在这个 {pop:,} 台机器的假设性例子里，假设 {pct_p1}% 有故障，即 {n_fault} 台故障、{n_healthy:,} 台正常。'), {
         'root': {'o': 1}, 'rt1': {'o': 1}, 'rt2': {'o': 1},
         'a-f': {'o': 1}, 'a-h': {'o': 1},
         'mf': {'o': 1, 'stroke': YELLOW}, 'mf1': {'o': 1}, 'mf2': {'o': 1, 'fill': YELLOW},
@@ -93,24 +93,24 @@ def scene_natural_frequencies_10000():
     })
 
     # Step 2: sensitivity on faulty -> true alarms
-    sc.change(bi(f'At {pct_sens}% sensitivity, the {n_fault} faulty machines are expected to produce {true_alarms} true alarms.',
-                 f'在 {pct_sens}% 灵敏度下，{n_fault} 台故障机器预计产生 {true_alarms} 次真报警。'), {
+    sc.change(bi(f'The sensor catches {pct_sens}% of faults, so those {n_fault} faulty machines are expected to set off {true_alarms} true alarms.',
+                 f'传感器能抓出 {pct_sens}% 的故障，因此这 {n_fault} 台故障机器预计会触发 {true_alarms} 次真报警。'), {
         'mf': {'stroke': TEAL}, 'mf2': {'fill': TEAL}, 'mh': {'stroke': RED}, 'mh2': {'fill': WHITE},
         'a-ta': {'o': 1, 'stroke': YELLOW},
         'ta': {'o': 1, 'stroke': YELLOW}, 'ta1': {'o': 1}, 'ta2': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: false-positive rate on healthy -> false alarms
-    sc.change(bi(f'At a {pct_fpr}% false-alarm rate, the {n_healthy:,} healthy machines are expected to produce {false_alarms} false alarms, far more than the true alarms.',
-                 f'按 {pct_fpr}% 误报率，{n_healthy:,} 台正常机器预计产生 {false_alarms} 次误报，远多于真报警。'), {
+    sc.change(bi(f'Even a {pct_fpr}% false-alarm rate across {n_healthy:,} healthy machines is expected to add {false_alarms} false alarms—far more than {true_alarms}.',
+                 f'就算误报率只有 {pct_fpr}%，放在 {n_healthy:,} 台正常机器上预计也会产生 {false_alarms} 次误报，远超 {true_alarms} 次。'), {
         'a-ta': {'stroke': TEAL}, 'ta': {'stroke': TEAL}, 'ta2': {'fill': TEAL},
         'a-fa': {'o': 1, 'stroke': YELLOW},
         'fa': {'o': 1, 'stroke': YELLOW}, 'fa1': {'o': 1}, 'fa2': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Posterior
-    sc.change(bi(f'Conditional on this model and an alarm, only {true_alarms} of {total_alarms} alarms are faults: {post1_frac} ≈ {post_1*100:.1f}%.',
-                 f'在这个模型和报警证据条件下，{total_alarms} 次报警中只有 {true_alarms} 次是故障：{post1_frac} ≈ {post_1*100:.1f}%。'), {
+    sc.change(bi(f'Under this model, only {true_alarms} out of {total_alarms} total alarms come from a real fault—{post1_frac}, or about {post_1*100:.1f}%.',
+                 f'在这个模型下，总共 {total_alarms} 次报警里只有 {true_alarms} 次真有故障，即 {post1_frac}（约 {post_1*100:.1f}%）。'), {
         'a-fa': {'stroke': RED}, 'fa': {'stroke': RED}, 'fa2': {'fill': RED},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -119,78 +119,78 @@ def scene_natural_frequencies_10000():
 
 
 def scene_base_rate_shifts_posterior():
-    sc = Scene(bi(f'Same sensor (LR = {lr}), two base rates',
-                  f'同一传感器（似然比 {lr}），两种基础发生率'), h=308)
+    sc = Scene(bi('Same sensor, different starting rates',
+                  '同一个传感器，起点比例不同结果大不同'), h=308)
 
     # Row 1: Prior 1%
-    sc.text('h1', 18, 56, bi(f'Low base rate: prior = {pct_p1}%', f'低基础发生率：先验 = {pct_p1}%'),
+    sc.text('h1', 18, 56, bi(f'Rare faults: {pct_p1}% before alarm', f'故障罕见：报警前占 {pct_p1}%'),
             size=13, color=BLUE, weight=700, anchor='start', o=0)
 
     sc.rect('a1', 18, 66, 108, 48, fill='#172136', stroke=BLUE, sw=1.3, rx=6, o=0)
-    sc.text('a1a', 72, 84, bi('Prior odds', '先验赔率'), size=13, color=GREY, o=0)
+    sc.text('a1a', 72, 84, bi('Start odds', '起始赔率'), size=13, color=GREY, o=0)
     sc.text('a1b', 72, 104, f'{prior_odds1.numerator} / {prior_odds1.denominator}', size=13, color=WHITE, weight=700, o=0)
 
     sc.text('am1', 141, 96, f'×{lr}', size=13, color=YELLOW, weight=700, o=0)
     sc.rect('a2', 156, 66, 102, 48, fill='#172136', stroke=BLUE, sw=1.3, rx=6, o=0)
-    sc.text('a2a', 207, 84, bi('Post. odds', '后验赔率'), size=13, color=GREY, o=0)
+    sc.text('a2a', 207, 84, bi('New odds', '更新赔率'), size=13, color=GREY, o=0)
     sc.text('a2b', 207, 104, f'{post_odds1.numerator} / {post_odds1.denominator}', size=13, color=BLUE, weight=700, o=0)
 
     sc.text('am2', 268, 96, '→', size=15, color=WHITE, weight=700, o=0)
     sc.rect('a3', 278, 66, 106, 48, fill='#172136', stroke=BLUE, sw=1.4, rx=6, o=0)
-    sc.text('a3a', 331, 84, 'P(H | E)', size=13, color=GREY, o=0)
+    sc.text('a3a', 331, 84, bi('Fault chance', '故障概率'), size=13, color=GREY, o=0)
     sc.text('a3b', 331, 104, f'{post1_frac} ({post_1*100:.1f}%)', size=13, color=BLUE, weight=700, o=0)
 
     # Row 2: Prior 10%
-    sc.text('h2', 18, 146, bi(f'Higher base rate: prior = {pct_p2}%', f'较高基础发生率：先验 = {pct_p2}%'),
+    sc.text('h2', 18, 146, bi(f'More common: {pct_p2}% before alarm', f'故障较常见：报警前占 {pct_p2}%'),
             size=13, color=TEAL, weight=700, anchor='start', o=0)
 
     sc.rect('b1', 18, 156, 108, 48, fill='#172136', stroke=TEAL, sw=1.3, rx=6, o=0)
-    sc.text('b1a', 72, 174, bi('Prior odds', '先验赔率'), size=13, color=GREY, o=0)
+    sc.text('b1a', 72, 174, bi('Start odds', '起始赔率'), size=13, color=GREY, o=0)
     sc.text('b1b', 72, 194, f'{prior_odds2.numerator} / {prior_odds2.denominator}', size=13, color=WHITE, weight=700, o=0)
 
     sc.text('bm1', 141, 186, f'×{lr}', size=13, color=YELLOW, weight=700, o=0)
     sc.rect('b2', 156, 156, 102, 48, fill='#172136', stroke=TEAL, sw=1.3, rx=6, o=0)
-    sc.text('b2a', 207, 174, bi('Post. odds', '后验赔率'), size=13, color=GREY, o=0)
+    sc.text('b2a', 207, 174, bi('New odds', '更新赔率'), size=13, color=GREY, o=0)
     sc.text('b2b', 207, 194, f'{post_odds2.numerator} / {post_odds2.denominator}', size=13, color=TEAL, weight=700, o=0)
 
     sc.text('bm2', 268, 186, '→', size=15, color=WHITE, weight=700, o=0)
     sc.rect('b3', 278, 156, 106, 48, fill='#172136', stroke=TEAL, sw=1.4, rx=6, o=0)
-    sc.text('b3a', 331, 174, 'P(H | E)', size=13, color=GREY, o=0)
+    sc.text('b3a', 331, 174, bi('Fault chance', '故障概率'), size=13, color=GREY, o=0)
     sc.text('b3b', 331, 194, f'{post2_frac} ({post_10*100:.1f}%)', size=13, color=TEAL, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 18, 246, 366, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 201, 246 + 20 + 5,
-            bi('Posterior odds = prior odds × likelihood ratio',
-               '后验赔率 = 先验赔率 × 似然比'),
+    sc.rect('bar', 16, 246, 368, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 20 + 5,
+            bi('Updated odds = starting odds × evidence multiplier',
+               '更新赔率 = 起始赔率 × 证据放大倍数'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: Sensor likelihood ratio = 18 (highlight only am1)
-    sc.change(bi(f'With sensitivity {float(sens):g} and false-positive rate {float(fpr):g}, an alarm multiplies odds by LR = {lr}.',
-                 f'灵敏度 {float(sens):g}、误报率 {float(fpr):g} 时，一次报警的似然比 LR = {float(sens):g} / {float(fpr):g} = {lr}。'), {
-        'am1': {'o': 1},
+    # Step 1: Sensor likelihood ratio = 18
+    sc.change(bi(f'An alarm is {lr} times as likely on a faulty machine ({float(sens):g}) as on a healthy one ({float(fpr):g}), so it multiplies the faulty-to-healthy odds by {lr}.',
+                 f'故障机器报警的概率（{float(sens):g}）是正常机器（{float(fpr):g}）的 {lr} 倍，所以一次报警会把故障对正常的赔率乘上 {lr}。'), {
+        'am1': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 2: Reveal a1 and complete row 1
-    sc.change(bi(f'At {pct_p1}% prior (odds {prior_odds1}), multiplying by {lr} yields posterior odds {post_odds1}, or probability {post1_frac} ≈ {post_1*100:.1f}%.',
-                 f'先验 {pct_p1}%（赔率 {prior_odds1}）乘以 {lr} 后，后验赔率为 {post_odds1}，换算成概率即 {post1_frac} ≈ {post_1*100:.1f}%。'), {
+    # Step 2: Reveal row 1
+    sc.change(bi(f'When faults start at {pct_p1}%, multiplying the starting odds by {lr} gives updated odds {post_odds1}, or about {post_1*100:.1f}% fault chance.',
+                 f'当故障起始只占 {pct_p1}% 时，起始赔率乘上 {lr} 得更新赔率 {post_odds1}，对应故障概率约 {post_1*100:.1f}%。'), {
         'h1': {'o': 1}, 'a1': {'o': 1, 'stroke': YELLOW}, 'a1a': {'o': 1}, 'a1b': {'o': 1},
         'a2': {'o': 1, 'stroke': YELLOW}, 'a2a': {'o': 1}, 'a2b': {'o': 1, 'fill': YELLOW},
         'am2': {'o': 1}, 'a3': {'o': 1, 'stroke': YELLOW}, 'a3a': {'o': 1}, 'a3b': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Prior 10% -> odds 2/1 -> posterior 2/3 ≈ 66.7%
-    sc.change(bi(f'Keep the exact same sensor but raise prevalence to {pct_p2}% (odds {prior_odds2}): posterior jumps to {post2_frac} ≈ {post_10*100:.1f}%.',
-                 f'传感器完全不变，把故障先验提高到 {pct_p2}%（赔率 {prior_odds2}）：后验概率跃升到 {post2_frac} ≈ {post_10*100:.1f}%。'), {
+    sc.change(bi(f'Keep the exact same sensor, but start at {pct_p2}% faults: multiplying by {lr} lifts updated odds to {post_odds2}, or about {post_10*100:.1f}%.',
+                 f'传感器丝毫不变，只把起始故障率提到 {pct_p2}%：乘上 {lr} 后赔率升为 {post_odds2}，故障概率跃升至约 {post_10*100:.1f}%。'), {
         'a1': {'stroke': BLUE}, 'a2': {'stroke': BLUE}, 'a2b': {'fill': BLUE}, 'a3': {'stroke': BLUE}, 'a3b': {'fill': BLUE},
         'h2': {'o': 1}, 'b1': {'o': 1, 'stroke': YELLOW}, 'b1a': {'o': 1}, 'b1b': {'o': 1},
         'bm1': {'o': 1}, 'b2': {'o': 1, 'stroke': YELLOW}, 'b2a': {'o': 1}, 'b2b': {'o': 1, 'fill': YELLOW},
         'bm2': {'o': 1}, 'b3': {'o': 1, 'stroke': YELLOW}, 'b3a': {'o': 1}, 'b3b': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 4: Takeaway (en and zh match; no unshown conditional independence)
-    sc.change(bi('Posterior conclusions depend on the prior: the same likelihood ratio gives different posteriors when base rates differ.',
-                 '后验结论依赖先验：基础发生率不同时，相同的似然比会给出不同的后验。'), {
+    # Step 4: Takeaway
+    sc.change(bi('What an alarm means depends on how common faults were to begin with: the same evidence multiplier lands very differently.',
+                 '同一声警报意味着什么，取决于故障原本有多常见：相同的证据倍数作用在不同起点上，结论截然不同。'), {
         'b1': {'stroke': TEAL}, 'b2': {'stroke': TEAL}, 'b2b': {'fill': TEAL},
         'b3': {'stroke': TEAL}, 'b3b': {'fill': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},

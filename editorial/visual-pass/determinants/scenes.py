@@ -25,7 +25,7 @@ dims = {}
 
 
 def scene_scaling_and_sign():
-    sc = Scene(bi('Scaling, row swaps, and area collapse', '数乘矩阵、换行变号与面积归零'), h=305)
+    sc = Scene(bi('Area scaling, row swaps, and collapse', '矩阵放缩、换行变号与面积坍缩'), h=305)
     ax = Axes(sc, 'ax', x=42, y=48, w=186, h=186,
               xlim=(-0.4, 6.4), ylim=(-0.4, 6.4),
               xticks=[0, 2, 4, 6], yticks=[0, 2, 4, 6],
@@ -69,52 +69,54 @@ def scene_scaling_and_sign():
 
     sc.text('s-a', 314, 174, bi('Area = 6 (+)', '面积 = 6（正向）'), size=13, color=GREY, o=0)
     sc.text('s-2a', 314, 174, bi('2² × 6 = 24', '2² × 6 = 24'), size=13, color=YELLOW, weight=600, o=0)
-    sc.text('s-sw', 314, 174, bi('Area 6, flipped', '面积 6，反向'), size=13, color=RED, o=0)
-    sc.text('s-sg', 314, 174, bi('Flat line → 0', '压成直线 → 0'), size=13, color=RED, o=0)
+    sc.text('s-sw', 314, 174, bi('Area 6, flipped', '面积 6，朝向翻转'), size=13, color=RED, o=0)
+    sc.text('s-sg', 314, 174, bi('Flat line → 0', '压成线段 → 0'), size=13, color=RED, o=0)
 
     # Step 1: unit square stretched by A = [[2,1],[0,3]] -> det = 6
     s1 = ax.show(1)
-    s1.update({'ax-x0': {'o': 1}, 'ax-y0': {'o': 1}, 'usq': {'o': 1},
-               'poly': {'o': 1}, 'e1': {'o': 1}, 'e2': {'o': 1},
-               'card': {'o': 1}, 'm-a': {'o': 1}, 'd-a': {'o': 1}, 's-a': {'o': 1}})
-    sc.change(bi(f'Matrix A = {A} stretches the unit square into a parallelogram of area det(A) = {det_a}.',
-                 f'矩阵 A = {A} 把单位正方形变成平行四边形，面积 det(A) = {det_a}。'), s1)
+    s1.update({
+        'ax-x0': {'o': 1}, 'ax-y0': {'o': 1}, 'usq': {'o': 1},
+        'poly': {'o': 1, 'stroke': YELLOW}, 'e1': {'o': 1, 'color': YELLOW}, 'e2': {'o': 1},
+        'card': {'o': 1, 'stroke': YELLOW}, 'm-a': {'o': 1, 'fill': YELLOW}, 'd-a': {'o': 1}, 's-a': {'o': 1},
+    })
+    sc.change(bi(f'Made-up matrix A maps the unit square’s edges to (2,0) and (1,3), stretching its area to determinant det(A) = {det_a}.',
+                 f'虚构矩阵 A 把单位正方形的两条边映到 (2,0) 与 (1,3)，围成平行四边形的面积即行列式 det(A) = {det_a}。'), s1)
 
     # Step 2: 2A -> det = 24 (2^2 * 6)
-    sc.change(bi(f'Doubling every entry to 2A doubles both edges, multiplying area by 2² = 4 to det(2A) = {det_2a}.',
-                 f'全部元素乘以 2 得到 2A：两条边同时加倍，面积乘以 2² = 4 变为 det(2A) = {det_2a}。'), {
+    sc.change(bi(f'Doubling every entry of this two-by-two matrix doubles both edges, multiplying area by 2² = 4 to det(2A) = {det_2a}.',
+                 f'把该二阶矩阵的所有元素加倍会同时拉长两条边，面积乘以 2² = 4，行列式变为 det(2A) = {det_2a}。'), {
         'usq': {'o': 0.45},
         'poly': {'d': poly_d(*c2a), 'stroke': YELLOW, 'fill': YELLOW},
-        'e1': {'x2': ax.X(c2a[0][0]), 'y2': ax.Y(c2a[0][1])},
+        'e1': {'x2': ax.X(c2a[0][0]), 'y2': ax.Y(c2a[0][1]), 'color': YELLOW},
         'e2': {'x2': ax.X(c2a[1][0]), 'y2': ax.Y(c2a[1][1])},
         'm-a': {'o': 0}, 'd-a': {'o': 0}, 's-a': {'o': 0},
-        'm-2a': {'o': 1}, 'd-2a': {'o': 1}, 's-2a': {'o': 1},
+        'm-2a': {'o': 1, 'fill': YELLOW}, 'd-2a': {'o': 1, 'fill': YELLOW}, 's-2a': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Swapping rows -> det = -6
-    sc.change(bi(f'Swapping the rows of A gives {A_swap}: orientation flips, so det = {det_swap} with area {abs(det_swap)}.',
-                 f'交换 A 的两行得到 {A_swap}：朝向反转，行列式变为 {det_swap}，面积仍为 {abs(det_swap)}。'), {
+    sc.change(bi(f'Swapping the two rows keeps the parallelogram’s area at {abs(det_swap)} but flips its orientation, reversing the determinant to −{abs(det_swap)}.',
+                 f'交换两行后平行四边形的面积仍为 {abs(det_swap)}，但朝向发生翻转，使行列式变号为 −{abs(det_swap)}。'), {
         'poly': {'d': poly_d(*csw), 'stroke': RED, 'fill': RED},
         'e1': {'x2': ax.X(csw[0][0]), 'y2': ax.Y(csw[0][1]), 'color': YELLOW},
         'e2': {'x2': ax.X(csw[1][0]), 'y2': ax.Y(csw[1][1]), 'color': RED},
         'm-2a': {'o': 0}, 'd-2a': {'o': 0}, 's-2a': {'o': 0},
-        'm-sw': {'o': 1}, 'd-sw': {'o': 1}, 's-sw': {'o': 1},
+        'm-sw': {'o': 1, 'fill': YELLOW}, 'd-sw': {'o': 1}, 's-sw': {'o': 1},
         'card': {'stroke': RED},
     })
 
     # Step 4: Singular [[1,2],[2,4]] -> det = 0
-    sc.change(bi(f'For singular {A_sing}, the columns lie on one line—area collapses to det = {det_sing}.',
-                 f'对奇异矩阵 {A_sing}，两列共线，平行四边形压扁成直线，det = {det_sing}。'), {
+    sc.change(bi(f'When one column is double the other (matrix [[1,2],[2,4]]), both edges fall on one line and area collapses to det = {det_sing}.',
+                 f'当两列落在同一直线上（如 [[1,2],[2,4]]）时，正方形被压扁成线段，二维面积归零，det = {det_sing}。'), {
         'poly': {'d': poly_d(*csg), 'stroke': YELLOW, 'fill': RED},
         'e1': {'x2': ax.X(csg[0][0]), 'y2': ax.Y(csg[0][1]), 'color': YELLOW},
         'e2': {'x2': ax.X(csg[1][0]), 'y2': ax.Y(csg[1][1]), 'color': RED},
         'm-sw': {'o': 0}, 'd-sw': {'o': 0}, 's-sw': {'o': 0},
-        'm-sg': {'o': 1}, 'd-sg': {'o': 1}, 's-sg': {'o': 1},
+        'm-sg': {'o': 1, 'fill': YELLOW}, 'd-sg': {'o': 1}, 's-sg': {'o': 1},
     })
 
     # Step 5: Takeaway
-    sc.change(bi('Determinant tracks signed volume: scaling by c multiplies by cⁿ, swaps flip sign, and collapse gives 0.',
-                 '行列式记录有向体积：整体乘 c 变 cⁿ 倍，换行变号，压扁归零。'), {
+    sc.change(bi('A determinant tracks signed area and whether a matrix can be undone, but its size does not show how sensitive solving a system is.',
+                 '行列式反映有向面积以及矩阵能否求逆，但它的大小并不说明解方程组对误差有多敏感。'), {
         'poly': {'stroke': RED}, 'e1': {'color': RED},
     })
 
@@ -127,7 +129,7 @@ def scene_row_elimination_det():
     st2 = [['1', '0', '3'], ['0', '2', '1'], ['0', '1', '−12']]
     st3 = [['1', '0', '3'], ['0', '2', '1'], ['0', '0', '−25/2']]
 
-    sc = Scene(bi('Eliminating to upper triangular form', '消元化成上三角来算行列式'), h=305)
+    sc = Scene(bi('Row elimination to an upper triangle', '用行消元化为上三角计算行列式'), h=305)
     gx, gy, cw, ch = 56, 74, 58, 42
 
     cell_ids = []
@@ -145,7 +147,7 @@ def scene_row_elimination_det():
     sc.rect('hl-r3', gx - 3, gy + 2 * ch - 3, 3 * cw + 2, ch + 2, fill='none', stroke=YELLOW, sw=2.4, rx=6, o=0)
 
     sc.rect('scard', 252, 74, 126, 122, fill='#172136', stroke=DIM, sw=1.4, rx=8, o=0)
-    sc.text('shdr', 315, 96, bi('Row swaps', '换行次数'), size=13, color=GREY, weight=600, o=0)
+    sc.text('shdr', 315, 96, bi('Swap sign', '换行符号'), size=13, color=GREY, weight=600, o=0)
     sc.text('sgn', 315, 126, bi('sign = +1', '符号 = +1'), size=15, color=YELLOW, weight=700, o=0)
     sc.text('op', 315, 162, bi('Start', '初始矩阵'), size=13, color=GREY, weight=600, o=0)
 
@@ -155,39 +157,39 @@ def scene_row_elimination_det():
     # Step 1: initial matrix
     s1 = {i: {'o': 1} for i in cell_ids + ['scard', 'shdr', 'sgn', 'op']}
     s1['b-0-0'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'Start with 3×3 matrix {M3}; the top-left entry is 0, so we need a nonzero pivot.',
-                 f'从 3×3 矩阵 {M3} 出发；左上角是 0，需要先找非零主元。'), s1)
+    sc.change(bi('In this made-up three-by-three matrix, the top-left entry is 0, so we look down column one for a nonzero pivot (lead entry).',
+                 '在这个虚构三阶矩阵中，左上角元素为 0，消元法先在第一列向下寻找非零主元（用作消元基准的数）。'), s1)
 
     # Step 2: swap row 1 and row 2 -> sign = -1
-    s2 = {'b-0-0': {'stroke': BLUE}, 'hl-r12': {'o': 1},
+    s2 = {'b-0-0': {'stroke': BLUE}, 'hl-r12': {'o': 1, 'stroke': YELLOW},
           'sgn': {'text': bi('sign = −1', '符号 = −1'), 'color': YELLOW},
           'op': {'text': bi('Swap R₁ ↔ R₂', '交换 R₁ ↔ R₂'), 'color': YELLOW},
           'scard': {'stroke': YELLOW}}
     for i in range(3):
         for j in range(3):
             s2[f't-{i}-{j}'] = {'text': st1[i][j]}
-    sc.change(bi('Swap rows 1 and 2 to place pivot 1 at top-left; swapping two rows flips sign to −1.',
-                 '交换第 1、2 行把主元 1 放到左上角，换行使符号翻转为 −1。'), s2)
+    sc.change(bi('Swapping the first two rows moves pivot 1 to the top-left corner; a single row swap flips the running sign from +1 to −1.',
+                 '交换前两行把主元 1 移到左上角；每交换一次两行，累积符号就从 +1 翻转为 −1。'), s2)
 
     # Step 3: R3 <- R3 - 4*R1 (sign unchanged; keep sgn GREY instead of RED)
-    s3 = {'hl-r12': {'o': 0}, 'hl-r3': {'o': 1},
+    s3 = {'hl-r12': {'o': 0}, 'hl-r3': {'o': 1, 'stroke': YELLOW},
           'sgn': {'color': GREY}, 'scard': {'stroke': DIM},
           'op': {'text': 'R₃ − 4R₁', 'color': YELLOW}}
     for j in range(3):
         s3[f't-2-{j}'] = {'text': st2[2][j]}
-    sc.change(bi('Subtract 4 × row 1 from row 3: entry (3, 1) becomes 0 and the determinant does not change.',
-                 '第 3 行减去 4 倍第 1 行：(3, 1) 归零，行列式保持不变。'), s3)
+    sc.change(bi('Subtracting 4 times row one from row three clears the bottom-left entry to 0; adding a row multiple leaves the determinant unchanged.',
+                 '从第三行减去第一行的 4 倍，使左下角元素消为 0；把一行的若干倍加到另一行上，行列式不变。'), s3)
 
     # Step 4: R3 <- R3 - 1/2 * R2 -> upper triangular
-    s4 = {'op': {'text': 'R₃ − ½R₂', 'color': YELLOW}}
+    s4 = {'hl-r3': {'stroke': YELLOW}, 'op': {'text': 'R₃ − ½R₂', 'color': YELLOW}}
     for j in range(3):
         s4[f't-2-{j}'] = {'text': st3[2][j]}
-    sc.change(bi('Subtract ½ × row 2 from row 3: the matrix is now upper triangular with diagonal 1, 2, −25/2.',
-                 '第 3 行减去 ½ 倍第 2 行：化为上三角，对角元为 1、2、−25/2。'), s4)
+    sc.change(bi('Subtracting ½ of row two from row three clears the remaining entry below the diagonal, leaving pivots 1, 2, and −25/2.',
+                 '再从第三行减去第二行的 ½，消去对角线下最后一个非零元，得到上三角对角主元 1、2 与 −25/2。'), s4)
 
     # Step 5: Multiply diagonal times sign = 25
-    sc.change(bi(f'Multiply the diagonal pivots and apply sign −1: (−1) × 1 × 2 × (−25/2) = {det_m3}.',
-                 f'把对角主元连乘再乘符号 −1：(−1) × 1 × 2 × (−25/2) = {det_m3}。'), {
+    sc.change(bi(f'Multiplying the diagonal entries (1, 2, and −25/2) with the swap sign gives exact determinant {det_m3}.',
+                 f'把上三角对角线上的 1、2、−25/2 连乘并乘上换行负号，得到精确行列式 {det_m3}。'), {
         'hl-r3': {'o': 0},
         'b-0-0': {'stroke': TEAL}, 'b-1-1': {'stroke': TEAL}, 'b-2-2': {'stroke': TEAL},
         't-0-0': {'color': TEAL}, 't-1-1': {'color': TEAL}, 't-2-2': {'color': TEAL},

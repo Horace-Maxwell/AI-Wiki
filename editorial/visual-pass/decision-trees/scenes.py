@@ -44,10 +44,10 @@ dims = {}
 
 
 def scene_gini_impurity_and_weighted_gain():
-    sc = Scene(bi('Binary Gini impurity & sample weighting',
-                  '二分类 Gini 不纯度与按样本数加权收益'), h=308)
+    sc = Scene(bi('Gini impurity and weighted split gain',
+                  'Gini 不纯度与按样本数加权的分裂收益'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=50, w=200, h=148,
+    ax = Axes(sc, 'ax', x=46, y=50, w=196, h=148,
               xlim=(-0.04, 1.04), ylim=(-0.03, 0.58),
               xticks=[0.0, 0.25, 0.5, 0.75, 1.0], yticks=[0.0, 0.25, 0.5],
               xlabel='p₁', ylabel='G(p)', shown=False)
@@ -71,18 +71,18 @@ def scene_gini_impurity_and_weighted_gain():
             color=YELLOW, sw=2.2, o=0)
 
     # Right summary card
-    sc.rect('card', 256, 50, 132, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 322, 70, '[0,0,0,1,1]', size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 322, 98, bi(f'parent G: {g_parent:.2f}', f'父节点 G: {g_parent:.2f}'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r2', 322, 124, bi(f'weighted: {w_child:.2f}', f'加权子: {w_child:.2f}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 322, 150, bi(f'gain: {gain_w:.2f}', f'正确收益: {gain_w:.2f}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 322, 176, bi(f'unw: {gain_unw:.2f} (×)', f'未加权: {gain_unw:.2f} (×)'), size=13, color=RED, weight=700, o=0)
+    sc.rect('card', 252, 50, 136, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 320, 70, '[0,0,0,1,1]', size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 320, 98, bi(f'parent G: {g_parent:.2f}', f'父节点 G: {g_parent:.2f}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r2', 320, 124, bi(f'weighted: {w_child:.2f}', f'加权子 G: {w_child:.2f}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 320, 150, bi(f'true gain: {gain_w:.2f}', f'真实收益: {gain_w:.2f}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 320, 176, bi(f'unweighted: {gain_unw:.2f} ×', f'简单平均: {gain_unw:.2f} ×'), size=13, color=RED, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Weight children by N_L/N, N_R/N; greedy ≠ global',
-               '子节点须按样本比例加权；贪心最优不保证全局最优'),
+    sc.rect('bar', 12, 246, 376, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('Weight child impurity by size; greedy ≠ global',
+               '子节点不纯度须按样本数加权；贪心不保证全局最优'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Gini curve with pure (0) and balanced (0.5)
@@ -92,12 +92,12 @@ def scene_gini_impurity_and_weighted_gain():
         'p-pure': {'o': 1, 'fill': YELLOW}, 'p-pure1': {'o': 1, 'fill': YELLOW}, 'p-bal': {'o': 1, 'fill': YELLOW},
         'card': {'o': 1}, 'ch': {'o': 1},
     })
-    sc.change(bi('Binary Gini impurity G(p) = 2p(1 − p) is 0 for a pure node (p = 0 or 1) and peaks at 0.5 for a balanced 50/50 split.',
-                 '二分类 Gini 不纯度 G(p) = 2p(1 − p) 在纯节点（p = 0 或 1）为 0，在 50/50 均衡节点达到最大值 0.5。'), s1)
+    sc.change(bi('Gini G measures class mixing; p is the share of one class. G is 0 for a pure node and peaks at 0.5 for an even mix.',
+                 'Gini 不纯度 G 衡量类别混杂程度，p 是某一类的占比：纯节点 G 为 0，两类各占一半时 G 最大，为 0.5。'), s1)
 
     # Step 2: Parent [0,0,0,1,1] (G = 0.48) split into [0] (G = 0) and [0,0,1,1] (G = 0.5) -> weighted child 0.40, gain 0.08
-    sc.change(bi(f'Splitting [0,0,0,1,1] (G = {g_parent:.2f}) into [0] (G = {g_left:.0f}) and [0,0,1,1] (G = {g_right:.1f}) gives weighted child impurity {w_child:.2f} and gain {gain_w:.2f}.',
-                 f'将 [0,0,0,1,1]（G = {g_parent:.2f}）分为 [0]（G = {g_left:.0f}）与 [0,0,1,1]（G = {g_right:.1f}），加权子节点不纯度为 {w_child:.2f}，收益 {gain_w:.2f}。'), {
+    sc.change(bi(f'Splitting made-up [0,0,0,1,1] (G = {g_parent:.2f}) into one pure item and four remaining gives weighted child G = {w_child:.2f} and gain {gain_w:.2f}.',
+                 f'把虚构 [0,0,0,1,1]（G = {g_parent:.2f}）拆成一个纯样本和其余四个样本，加权子 G 为 {w_child:.2f}，真实收益 {gain_w:.2f}。'), {
         'curve': {'stroke': BLUE},
         'p-pure': {'fill': TEAL}, 'p-pure1': {'fill': TEAL}, 'p-bal': {'fill': RED},
         'chord': {'o': 1},
@@ -106,16 +106,16 @@ def scene_gini_impurity_and_weighted_gain():
     })
 
     # Step 3: Unweighted average 0.25 -> misleading gain 0.23
-    sc.change(bi(f'Averaging child impurities without sample weights gives {unw_child:.2f} and a misleading gain of {gain_unw:.2f}, overemphasizing the tiny 1-sample child.',
-                 f'若不按样本数加权直接平均，子节点不纯度为 {unw_child:.2f}，误导性地给出 {gain_unw:.2f} 收益，高估了仅含 1 个样本的子节点。'), {
+    sc.change(bi(f'Unweighted averaging gives child impurity {unw_child:.2f} and a misleading gain of {gain_unw:.2f} by giving the single-item leaf half the weight.',
+                 f'若不按样本数加权而直接平均，子节点不纯度变成 {unw_child:.2f}，误导收益达 {gain_unw:.2f}，高估了只有一个样本的那一份。'), {
         'p-par': {'fill': PURPLE}, 'p-w': {'fill': TEAL}, 'gap-w': {'o': 0.55},
         'r1': {'fill': PURPLE}, 'r2': {'fill': TEAL}, 'r3': {'fill': TEAL},
         'p-u': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Weighting by N_L/N and N_R/N is essential; choosing the best immediate gain is greedy search and need not yield the globally best tree at a given complexity.',
-                 '按 N_L/N 与 N_R/N 加权必不可少；每步选当前最大收益是贪心搜索，不保证整棵树在给定复杂度下全局最优。'), {
+    sc.change(bi('Weighting each child by sample share is essential; picking the best immediate split is greedy search and may miss the globally best tree.',
+                 '按样本占比给子节点加权必不可少；每步只选眼前最大收益属于贪心搜索，未必得到全局最优树。'), {
         'p-u': {'fill': RED}, 'r4': {'fill': RED},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -124,10 +124,10 @@ def scene_gini_impurity_and_weighted_gain():
 
 
 def scene_threshold_scan_decision_stump():
-    sc = Scene(bi('Decision-stump threshold scan & edge cases',
-                  '一维决策桩的候选阈值扫描与边界情形'), h=308)
+    sc = Scene(bi('Scanning thresholds for a one-step split',
+                  '单层决策树如何扫描候选分裂阈值'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=50, w=200, h=148,
+    ax = Axes(sc, 'ax', x=46, y=50, w=196, h=148,
               xlim=(-0.55, 2.55), ylim=(0.0, 0.58),
               xticks=[], yticks=[0.0, 0.25, 0.5],
               xlabel=bi('threshold t', '候选阈值 t'),
@@ -139,7 +139,7 @@ def scene_threshold_scan_decision_stump():
     for i, ((t, g), col) in enumerate(zip(cands, cols)):
         cx = ax.X(i)
         sc.line(f'xtk-{i}', cx, y0, cx, y0 + 4, color=GREY, sw=1.1, o=0)
-        sc.text(f'xtl-{i}', cx, y0 + 18, f't={t:g}', size=13, color=GREY, weight=700, o=0)
+        sc.text(f'xtl-{i}', cx, y0 + 18, f't = {t:g}', size=13, color=GREY, weight=700, o=0)
         yt = ax.Y(g)
         bh = max(2.5, y0 - yt)
         sc.rect(f'b-{i}', cx - bw / 2, y0 - bh, bw, bh,
@@ -148,18 +148,18 @@ def scene_threshold_scan_decision_stump():
                 size=13, color=col, weight=700, o=0)
 
     # Right summary card
-    sc.rect('card', 256, 50, 132, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 322, 70, 'best_split()', size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 322, 98, bi(f'best: ({best_t:g}, {best_g:g})', f'最佳: ({best_t:g}, {best_g:g})'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r2', 322, 124, bi(f'same x: {none_res}', f'同特征: {none_res}'), size=13, color=RED, weight=700, o=0)
-    sc.text('r3', 322, 150, bi(f'pure y: ({zero_t:g}, {zero_g:g})', f'纯标签: ({zero_t:g}, {zero_g:g})'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r4', 322, 176, bi(f'4-cls G: {g_four:.2f}', f'4类 Gini: {g_four:.2f}'), size=13, color=BLUE, weight=700, o=0)
+    sc.rect('card', 252, 50, 136, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 320, 70, bi('Scan results', '阈值扫描结果'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 320, 98, bi(f'best: {best_t:g} ({best_g:g})', f'最佳: {best_t:g} ({best_g:g})'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r2', 320, 124, bi('same x: no split', '特征全同: 无法分'), size=13, color=RED, weight=700, o=0)
+    sc.text('r3', 320, 150, bi(f'pure y: gain {zero_g:g}', f'标签已纯: 收益 {zero_g:g}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r4', 320, 176, bi(f'4 classes: {g_four:.2f}', f'四类均分: {g_four:.2f}'), size=13, color=BLUE, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Stump shows split gain; zero gain ≠ grow tree',
-               '单层决策桩演示分裂准则；零收益分裂仅作检查不自动长树'),
+    sc.rect('bar', 12, 246, 376, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('Ties keep the first split; zero gain stops tree',
+               '收益并列取首个阈值；零收益仅供检查不继续长树'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Candidate midpoints 0.5 and 2.5 -> gain 0.167
@@ -172,12 +172,12 @@ def scene_threshold_scan_decision_stump():
         'b-2': {'o': 1, 'stroke': YELLOW}, 'l-2': {'o': 1, 'fill': YELLOW},
         'card': {'o': 1}, 'ch': {'o': 1},
     })
-    sc.change(bi(f'For xs = [0,1,2,3], ys = [0,0,1,1] (root G = {g_root:.1f}), midpoints t = {cands[0][0]:g} and {cands[2][0]:g} leave one mixed child and yield gain {cands[0][1]:.3f}.',
-                 f'xs=[0,1,2,3]、ys=[0,0,1,1]（根 G={g_root:.1f}）：中点 {cands[0][0]:g} 与 {cands[2][0]:g} 留出一个混合子节点，收益 {cands[0][1]:.3f}。'), s1)
+    sc.change(bi(f'On made-up features [0,1,2,3] with two of each class in order, thresholds {cands[0][0]:g} and {cands[2][0]:g} leave a mixed group and gain {cands[0][1]:.3f}.',
+                 f'对按序两类各半的虚构特征 [0,1,2,3]，候选阈值 {cands[0][0]:g} 与 {cands[2][0]:g} 都会留出混合子节点，收益仅 {cands[0][1]:.3f}。'), s1)
 
     # Step 2: Best midpoint t = 1.5 -> gain 0.500
-    sc.change(bi(f'Midpoint t = {best_t:g} splits [0,0] from [1,1] cleanly into pure children, achieving maximum Gini gain {best_g:.3f}.',
-                 f'中点 t = {best_t:g} 恰好将 [0,0] 与 [1,1] 分为两个纯子节点，达到最大 Gini 收益 {best_g:.3f}。'), {
+    sc.change(bi(f'Midpoint t = {best_t:g} separates [0,0] from [1,1] into two pure leaves, achieving the highest Gini gain of {best_g:.3f}.',
+                 f'中间阈值 t = {best_t:g} 恰好把 [0,0] 与 [1,1] 分进两个纯叶节点，取得最高 Gini 收益 {best_g:.3f}。'), {
         'b-0': {'stroke': BLUE}, 'l-0': {'fill': BLUE},
         'b-2': {'stroke': BLUE}, 'l-2': {'fill': BLUE},
         'b-1': {'o': 1, 'stroke': YELLOW}, 'l-1': {'o': 1, 'fill': YELLOW},
@@ -185,29 +185,29 @@ def scene_threshold_scan_decision_stump():
     })
 
     # Step 3: Identical features -> None
-    sc.change(bi(f'When all features are identical ([1,1,1]), no threshold can partition the data and best_split returns {none_res}.',
-                 f'当特征值全相等（[1,1,1]）时，没有阈值能划分数据，best_split 返回 {none_res}。'), {
+    sc.change(bi('When every example has the exact same feature value ([1,1,1]), no threshold can divide them, so the scan reports no split.',
+                 '当所有样本的特征值完全相同（如 [1,1,1]）时，没有任何阈值能切分数据，扫描结果为空。'), {
         'b-1': {'stroke': TEAL}, 'l-1': {'fill': TEAL}, 'r1': {'fill': TEAL},
         'r2': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Pure labels -> (0.5, 0.0)
-    sc.change(bi(f'When labels are already pure ([0,0,0]), best_split returns ({zero_t:g}, {zero_g:g}) for inspection rather than growing a tree.',
-                 f'当标签已全纯（[0,0,0]）时，best_split 返回 ({zero_t:g}, {zero_g:g}) 供检查，而不继续长树。'), {
+    sc.change(bi(f'When all labels are already identical ([0,0,0]), scanning returns threshold {zero_t:g} with gain {zero_g:g} for inspection rather than growing further.',
+                 f'当所有标签本就相同（[0,0,0]）时，扫描返回阈值 {zero_t:g} 与零收益 {zero_g:g} 仅供检查，不应继续向下长树。'), {
         'r2': {'fill': RED},
         'r3': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 5: 4-class Gini = 0.75
-    sc.change(bi(f'With four equally frequent classes, Gini impurity reaches 1 − 4×(1/4)² = {g_four:.2f}, exceeding the binary cap of 0.5.',
-                 f'四个等频类别的 Gini 不纯度达到 1 − 4×(1/4)² = {g_four:.2f}，高于二分类上限 0.5。'), {
+    sc.change(bi(f'With four equally common classes, Gini impurity reaches {g_four:.2f}—higher than the {g_root:.1f} ceiling of a two-class node.',
+                 f'当四个类别均匀出现时，Gini 不纯度达到 {g_four:.2f}，高于二分类节点的上限 {g_root:.1f}。'), {
         'r3': {'fill': PURPLE},
         'r4': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 6: Takeaway — highlight the two equal 0.167 bars
-    sc.change(bi('Equal gains keep the first threshold, and a zero-gain split is returned for inspection rather than automatically used to grow a tree.',
-                 '收益相同时保留第一个阈值；零收益分裂仅返回供检查，不表示应当继续向下长树。'), {
+    sc.change(bi('Tied gains keep the first threshold scanned, and deep trees must limit depth or minimum gain so they do not memorize noisy single items.',
+                 '收益并列时保留首个候选阈值；实际建树还需限制深度或最小收益，以免死记单个噪声样本。'), {
         'r4': {'fill': BLUE},
         'b-0': {'stroke': YELLOW}, 'l-0': {'fill': YELLOW},
         'b-2': {'stroke': YELLOW}, 'l-2': {'fill': YELLOW},

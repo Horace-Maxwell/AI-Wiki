@@ -31,15 +31,16 @@ dims = {}
 
 
 def scene_surprisal_and_prefix_code():
-    sc = Scene(bi('Surprisal, prefix codes & entropy (bits)',
-                  '自信息量、前缀码与香农熵（比特）'), h=308)
+    sc = Scene(bi('Shorter codes for common messages',
+                  '常见消息用短码，平均更省位'), h=308)
 
-    ax = Axes(sc, 'ax', x=44, y=50, w=196, h=146,
-              xlim=(-0.6, 4.6), ylim=(0, 3.6),
+    ax = Axes(sc, 'ax', x=36, y=50, w=214, h=146,
+              xlim=(-0.55, 4.55), ylim=(0, 3.6),
               xticks=[], yticks=[0, 1, 2, 3],
               xlabel=bi('message', '消息'), ylabel=bi('bits', '比特'), shown=False)
 
-    lbls = [bi('rep', '重复'), bi('add', '新增'), bi('rpl', '替换'), bi('del', '删除'), bi('ins', '查看')]
+    lbls = [bi('repeat', '重复'), bi('add', '新增'), bi('replace', '替换'),
+            bi('delete', '删除'), bi('inspect', '查看')]
     for i, (q, c, s_val) in enumerate(zip(p_proto, codes, surprisals)):
         cx = ax.X(i)
         sc.line(f'xtk-{i}', cx, ax.Y(0), cx, ax.Y(0) + 4, color=GREY, sw=1.1, o=0)
@@ -50,55 +51,55 @@ def scene_surprisal_and_prefix_code():
                 fill=col, fill_opacity=0.65, stroke=col, sw=1.3, rx=2, o=0)
         sc.text(f'cl-{i}', cx, ys - 6, c, size=13, color=col, weight=700, o=0)
 
-    # Horizontal dashed lines for H(X)=2 and uniform log2(5)=2.322
-    sc.line('h-line', ax.X(-0.5), ax.Y(h_proto), ax.X(4.5), ax.Y(h_proto), color=YELLOW, sw=1.6, dash='4 3', o=0)
-    sc.line('u-line', ax.X(-0.5), ax.Y(h_unif), ax.X(4.5), ax.Y(h_unif), color=PURPLE, sw=1.5, dash='3 3', o=0)
+    # Horizontal dashed lines for entropy = 2 and equal-odds ceiling = 2.322
+    sc.line('h-line', ax.X(-0.48), ax.Y(h_proto), ax.X(4.48), ax.Y(h_proto), color=YELLOW, sw=1.6, dash='4 3', o=0)
+    sc.line('u-line', ax.X(-0.48), ax.Y(h_unif), ax.X(4.48), ax.Y(h_unif), color=PURPLE, sw=1.5, dash='3 3', o=0)
 
     # Right summary card
-    sc.rect('card', 250, 50, 138, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 319, 70, bi(f'{k_sym} messages (bits)', f'{k_sym} 种消息（比特）'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 319, 98, bi(f'fixed: {fixed_bits} bits', f'定长: {fixed_bits} 比特'), size=13, color=RED, weight=700, o=0)
-    sc.text('r2', 319, 124, bi(f'H(X) = {h_proto:g} bits', f'H(X) = {h_proto:g} 比特'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 319, 150, bi(f'unif: {h_unif:.3f} bits', f'均匀: {h_unif:.3f} 比特'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r4', 319, 178, f'0 ≤ H ≤ {h_unif:.3f}', size=13, color=YELLOW, weight=700, o=0)
+    sc.rect('card', 258, 50, 132, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 324, 70, bi('Average bits', '平均比特数'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 324, 98, bi(f'fixed code: {fixed_bits}', f'定长码：{fixed_bits}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r2', 324, 124, bi(f'entropy: {h_proto:g}', f'信息熵：{h_proto:g}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 324, 150, bi(f'equal odds: {h_unif:.3f}', f'等概率：{h_unif:.3f}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r4', 324, 178, bi(f'range: 0 to {h_unif:.3f}', f'范围：0 到 {h_unif:.3f}'), size=13, color=YELLOW, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Base-2 log gives bits; dyadic p attains H(X) exactly',
-               '以 2 为底单位为比特；2 的负幂概率下平均码长恰为 H(X)'),
+    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 270,
+            bi(f'Here, entropy ({h_proto:g} bits) matches the code average',
+               f'本例中，信息熵（{h_proto:g} 比特）恰好等于平均码长'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Surprisals & prefix codewords (1 bit vs 3 bits)
     s1 = ax.show(1)
-    s1.update({'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1}})
     for i in range(k_sym):
         s1[f'xtk-{i}'] = {'o': 1}
         s1[f'xtl-{i}'] = {'o': 1}
         s1[f'b-{i}'] = {'o': 1, 'stroke': YELLOW}
         s1[f'cl-{i}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'Surprisal −log₂ p(x) is {surprisals[0]:g} bit for p={p_proto[0]:g} ({codes[0]}) and {surprisals[1]:g} bits for p={p_proto[1]:g} ({codes[1]}..{codes[-1]}).',
-                 f'自信息量 −log₂ p(x) 对 p={p_proto[0]:g} 为 {surprisals[0]:g} 比特（{codes[0]}），对四个 p={p_proto[1]:g} 为 {surprisals[1]:g} 比特（{codes[1]}..{codes[-1]}）。'), s1)
+    sc.change(bi(f'Made-up example: "repeat" is half of all messages and needs {surprisals[0]:g} bit (code {codes[0]}); four rarer ones, an eighth each, need {surprisals[1]:g}.',
+                 f'虚构例子：“重复”占全部消息的一半，只需 {surprisals[0]:g} 比特（码字 {codes[0]}）；四种更罕见的消息各占八分之一，各需 {surprisals[1]:g} 比特。'), s1)
 
-    # Step 2: Average length = H(X) = 2 bits vs fixed 3 bits
-    s2 = {'h-line': {'o': 1}, 'r1': {'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW}}
+    # Step 2: Average length = entropy = 2 bits vs fixed 3 bits
+    s2 = {'card': {'o': 1}, 'ch': {'o': 1}, 'h-line': {'o': 1},
+          'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW}}
     for i in range(k_sym):
         col = TEAL if i == 0 else BLUE
         s2[f'b-{i}'] = {'stroke': col}
         s2[f'cl-{i}'] = {'fill': col}
-    sc.change(bi(f'Averaging surprisal over p gives H(X) = {h_proto:g} bits — matching the prefix code average ({avg_len:g} bits) and beating fixed {fixed_bits} bits.',
-                 f'按概率 p 取平均得 H(X) = {h_proto:g} 比特，与前缀码平均长（{avg_len:g} 比特）一致，优于定长 {fixed_bits} 比特。'), s2)
+    sc.change(bi(f'Entropy (average surprise) is {h_proto:g} bits per message, matching these prefix codes (no code starts another) and beating fixed {fixed_bits} bits.',
+                 f'信息熵（平均惊异度）为 {h_proto:g} 比特，与这套互不为前缀的编码平均长度一致，比定长 {fixed_bits} 比特更省。'), s2)
 
-    # Step 3: Uniform upper bound log2(5) = 2.322 bits
-    sc.change(bi(f'Equal probabilities across {k_sym} symbols attain the upper bound log₂ {k_sym} ≈ {h_unif:.3f} bits; any distribution stays in [0, {h_unif:.3f}].',
-                 f'{k_sym} 种消息等概率时达到上界 log₂ {k_sym} ≈ {h_unif:.3f} 比特，任何分布的熵都在 [0, {h_unif:.3f}] 内。'), {
+    # Step 3: Equal-odds upper bound log2(5) = 2.322 bits
+    sc.change(bi(f'If all {k_sym} messages were equally likely, entropy would hit its ceiling of {h_unif:.3f} bits; unequal chances pull it down to {h_proto:g}.',
+                 f'若 {k_sym} 种消息等概率出现，信息熵会达到上限 {h_unif:.3f} 比特；概率不均把它压低到了 {h_proto:g} 比特。'), {
         'r1': {'fill': RED}, 'h-line': {'stroke': TEAL}, 'r2': {'fill': TEAL},
-        'u-line': {'o': 1, 'stroke': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1},
+        'u-line': {'o': 1, 'stroke': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 4: Takeaway — bits & dyadic prefix coding bound
-    sc.change(bi(f'With base-2 logs (bits), with dyadic probabilities, the prefix code’s average length equals H(X) = {h_proto:g} bits exactly.',
-                 f'以 2 为底（比特）时，2 的负幂概率使前缀码平均码长恰好等于 H(X) = {h_proto:g} 比特。'), {
+    # Step 4: Takeaway
+    sc.change(bi(f'Unequal chances let shorter codes save space: in this small example, average code length hits the {h_proto:g}-bit entropy lower bound.',
+                 f'概率越不均匀，短码越省空间：在这个小例子里，平均码长恰好达到 {h_proto:g} 比特的信息熵下界。'), {
         'u-line': {'stroke': PURPLE}, 'r3': {'fill': PURPLE}, 'r4': {'fill': GREY},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -107,19 +108,19 @@ def scene_surprisal_and_prefix_code():
 
 
 def scene_conditioning_can_raise_entropy():
-    sc = Scene(bi('Conditioning: lower on average, can rise',
-                  '条件化平均降熵，但特定条件可能升熵'), h=308)
+    sc = Scene(bi('A new clue can raise uncertainty',
+                  '得知新线索，有时反而更不确定'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=50, w=206, h=146,
+    ax = Axes(sc, 'ax', x=44, y=50, w=206, h=146,
               xlim=(-0.6, 3.6), ylim=(0, 1.22),
               xticks=[], yticks=[0, 0.5, 1.0],
-              xlabel=bi('regime', '情形'), ylabel=bi('bits', '比特'), shown=False)
+              xlabel=bi('case', '情形'), ylabel=bi('bits', '比特'), shown=False)
 
     items = [
-        (bi('All', '总体'), h_uncond, BLUE, f'{h_uncond:.4f}'),
-        (f'p={p_common:g}', h_common, TEAL, f'{h_common:g}'),
-        (f'p={p_rare:g}', h_rare, RED, f'{h_rare:g}'),
-        (bi('Avg', '平均'), h_cond_avg, PURPLE, f'{h_cond_avg:g}'),
+        (bi('overall', '总体'), h_uncond, BLUE, f'{h_uncond:.4f}'),
+        (bi('common', '常见'), h_common, TEAL, f'{h_common:g}'),
+        (bi('rare', '罕见'), h_rare, RED, f'{h_rare:g}'),
+        (bi('average', '平均'), h_cond_avg, PURPLE, f'{h_cond_avg:g}'),
     ]
     for i, (lbl, val, col, txt) in enumerate(items):
         cx = ax.X(i)
@@ -136,21 +137,21 @@ def scene_conditioning_can_raise_entropy():
             color=BLUE, sw=1.3, dash='4 3', o=0)
 
     # Right summary card
-    sc.rect('card', 262, 50, 126, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 325, 70, bi('Flag entropy', '标记熵（比特）'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 325, 98, f'H(Y) = {h_uncond:.4f}', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 325, 124, bi(f'common: {h_common:g}', f'常见: {h_common:g}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 325, 150, bi(f'rare: {h_rare:g} bit', f'罕见: {h_rare:g} 比特'), size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 325, 178, f'H(Y|C) = {h_cond_avg:g}', size=13, color=PURPLE, weight=700, o=0)
+    sc.rect('card', 258, 50, 132, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 324, 70, bi('Uncertainty (bits)', '不确定性（比特）'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 324, 98, bi(f'overall: {h_uncond:.4f}', f'总体：{h_uncond:.4f}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 324, 124, bi(f'common ({p_common:g}): {h_common:g}', f'常见（{p_common:g}）：{h_common:g}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 324, 150, bi(f'rare ({p_rare:g}): {h_rare:g}', f'罕见（{p_rare:g}）：{h_rare:g}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r4', 324, 178, bi(f'average: {h_cond_avg:g}', f'加权平均：{h_cond_avg:g}'), size=13, color=PURPLE, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi(f'H(Y|C) = {h_cond_avg:g} < H(Y) = {h_uncond:.4f} < {h_rare:g} bit',
-               f'平均条件熵 {h_cond_avg:g} < 无条件 {h_uncond:.4f} < 罕见情形 {h_rare:g} 比特'),
+    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 270,
+            bi(f'Average ({h_cond_avg:g}) < overall ({h_uncond:.4f}) < rare case ({h_rare:g})',
+               f'加权平均（{h_cond_avg:g}）< 总体（{h_uncond:.4f}）< 罕见情形（{h_rare:g}）'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: Unconditional entropy 0.2864 bits
+    # Step 1: Overall entropy 0.2864 bits
     s1 = ax.show(1)
     for i in range(4):
         s1[f'xtk-{i}'] = {'o': 1}
@@ -158,28 +159,34 @@ def scene_conditioning_can_raise_entropy():
     s1.update({'card': {'o': 1}, 'ch': {'o': 1}, 'u-ref': {'o': 1},
                'b-0': {'o': 1, 'stroke': YELLOW}, 'bl-0': {'o': 1, 'fill': YELLOW},
                'r1': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'Unconditionally, the binary flag [{p_flag_0:g}, {p_flag_1:g}] has entropy H(Y) ≈ {h_uncond:.4f} bits.',
-                 f'无条件时，二元标记 [{p_flag_0:g}, {p_flag_1:g}] 的熵约为 H(Y) ≈ {h_uncond:.4f} 比特。'), s1)
+    sc.change(bi(f'In this made-up example, a flag is 0 with chance {p_flag_0:g}, so its overall entropy (average uncertainty) starts low at {h_uncond:.4f} bits.',
+                 f'在这个虚构例子里，一个标记有 {p_flag_0:g} 的概率为 0，因此总体信息熵（平均不确定性）只有 {h_uncond:.4f} 比特。'), s1)
 
-    # Step 2: Common case (prob 0.9) -> 0 bits
-    sc.change(bi(f'In the common case (prob {p_common:g}), the flag is always 0, so conditional entropy drops to {h_common:g} bits.',
-                 f'在概率 {p_common:g} 的常见情形中，标记必为 0，条件熵降为 {h_common:g} 比特。'), {
+    # Step 2: Common case (chance 0.9) -> 0 bits
+    sc.change(bi(f'In the common case (chance {p_common:g}), the flag is always 0, so uncertainty drops to {h_common:g} bits.',
+                 f'在概率为 {p_common:g} 的常见情形下，标记必为 0，不确定性降为 {h_common:g} 比特。'), {
         'b-0': {'stroke': BLUE}, 'bl-0': {'fill': BLUE}, 'r1': {'fill': BLUE},
         'b-1': {'o': 1, 'stroke': YELLOW}, 'bl-1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Rare case (prob 0.1) -> 1 bit (> 0.2864!)
-    sc.change(bi(f'Learning that the rare case (prob {p_rare:g}) occurred makes the flag 50/50, raising its entropy to {h_rare:g} bit.',
-                 f'得知概率 {p_rare:g} 的罕见情形发生后，标记等概率为 0 或 1，熵反而升至 {h_rare:g} 比特。'), {
+    # Step 3: Rare case (chance 0.1) -> 1 bit (> 0.2864!)
+    sc.change(bi(f'If we learn the rare case happened (chance {p_rare:g}), the flag becomes an even coin flip and entropy jumps to {h_rare:g} bit.',
+                 f'一旦得知罕见情形发生（概率 {p_rare:g}），标记变为对半开，信息熵反而跳升到 {h_rare:g} 比特。'), {
         'b-1': {'stroke': TEAL}, 'bl-1': {'fill': TEAL}, 'r2': {'fill': TEAL},
         'b-2': {'o': 1, 'stroke': YELLOW}, 'bl-2': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Weighted average conditional entropy 0.1 bits < 0.2864 bits
-    sc.change(bi(f'Weighted average {p_common:g}×{h_common:g} + {p_rare:g}×{h_rare:g} = {h_cond_avg:g} bits < {h_uncond:.4f} bits: conditioning lowers discrete entropy on average, not for every outcome.',
-                 f'加权平均 {p_common:g}×{h_common:g} + {p_rare:g}×{h_rare:g} = {h_cond_avg:g} 比特 < {h_uncond:.4f} 比特：条件化平均降熵，但不保证每个具体条件都降熵。'), {
+    sc.change(bi(f'Averaging both cases by their chances ({p_common:g} and {p_rare:g}) gives {h_cond_avg:g} bits — well below the starting {h_uncond:.4f} bits.',
+                 f'按两种情形的概率（{p_common:g} 与 {p_rare:g}）加权平均后为 {h_cond_avg:g} 比特，低于最初的 {h_uncond:.4f} 比特。'), {
         'b-2': {'stroke': RED}, 'bl-2': {'fill': RED}, 'r3': {'fill': RED},
         'b-3': {'o': 1, 'stroke': YELLOW}, 'bl-3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW},
+    })
+
+    # Step 5: Takeaway
+    sc.change(bi(f'Extra information lowers discrete entropy on average ({h_cond_avg:g} bits in this small example), yet a single clue can still raise uncertainty.',
+                 f'新信息会让离散信息熵平均下降（在这个小例子里降至 {h_cond_avg:g} 比特），但单个具体情况仍可能更不确定。'), {
+        'b-3': {'stroke': PURPLE}, 'bl-3': {'fill': PURPLE}, 'r4': {'fill': PURPLE},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
 

@@ -42,13 +42,13 @@ dims = {}
 
 
 def scene_exact_27_resamples_and_intervals():
-    sc = Scene(bi(f'Exact {n_res} resamples of {x_str}: intervals',
-                  f'{x_str} 的全部 {n_res} 次精确重采样：均值与区间'), h=308)
+    sc = Scene(bi(f'All {n_res} resamples of {x_str}',
+                  f'{x_str} 的 {n_res} 种重采样'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=50, w=196, h=146,
+    ax = Axes(sc, 'ax', x=46, y=50, w=192, h=146,
               xlim=(-0.45, 6.6), ylim=(0.0, 0.34),
               xticks=[0, 1, 2, 3, 4, 5, 6], yticks=[0, 0.1, 0.2, 0.3],
-              xlabel='m*', ylabel='P*(m*)', shown=False)
+              xlabel=bi('resample mean m*', '重采样均值 m*'), ylabel='P*(m*)', shown=False)
 
     for i, (mv, pv) in enumerate(zip(uniq_m, probs_m)):
         cx = ax.X(float(mv))
@@ -63,26 +63,26 @@ def scene_exact_27_resamples_and_intervals():
     # Interval brackets well above the 6/27 (0.222) bar: percentile [1, 6] and basic [0, 5]
     sc.line('iv-p', ax.X(float(pct_iv[0])), ax.Y(0.305), ax.X(float(pct_iv[1])), ax.Y(0.305),
             color=TEAL, sw=2.6, o=0)
-    sc.text('iv-pl', ax.X(float(pct_iv[1])), ax.Y(0.305) - 5, bi('percentile', '百分位'),
+    sc.text('iv-pl', ax.X(float(pct_iv[1])), ax.Y(0.305) - 5, bi('percentile', '百分位区间'),
             size=13, color=TEAL, weight=700, anchor='end', o=0)
     sc.line('iv-b', ax.X(float(bas_iv[0])), ax.Y(0.255), ax.X(float(bas_iv[1])), ax.Y(0.255),
             color=PURPLE, sw=2.6, o=0)
-    sc.text('iv-bl', ax.X(float(bas_iv[0])), ax.Y(0.255) - 5, bi('basic', '基本'),
+    sc.text('iv-bl', ax.X(float(bas_iv[0])), ax.Y(0.255) - 5, bi('basic', '基本区间'),
             size=13, color=PURPLE, weight=700, anchor='start', o=0)
 
     # Right summary card
-    sc.rect('card', 252, 50, 136, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 320, 70, bi(f'Exact {n_res} draws', f'精确穷举 {n_res} 种'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 320, 98, f'E*[m*] = {theta}', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 320, 124, f'Var* = {var_boot}', size=13, color=RED, weight=700, o=0)
-    sc.text('r3', 320, 150, bi(f'pct: [{pct_iv[0]}, {pct_iv[1]}]', f'百分位: [{pct_iv[0]}, {pct_iv[1]}]'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 320, 178, bi(f'basic: [{bas_iv[0]}, {bas_iv[1]}]', f'基本: [{bas_iv[0]}, {bas_iv[1]}]'), size=13, color=PURPLE, weight=700, o=0)
+    sc.rect('card', 246, 50, 144, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 318, 70, bi(f'All {n_res} resamples', f'穷举全部 {n_res} 种'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 318, 98, bi(f'mean E*[m*] = {theta}', f'均值 E*[m*] = {theta}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 318, 124, bi(f'spread Var* = {var_boot}', f'方差 Var* = {var_boot}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r3', 318, 150, bi(f'percentile [{pct_iv[0]}, {pct_iv[1]}]', f'百分位 [{pct_iv[0]}, {pct_iv[1]}]'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 318, 178, bi(f'basic [{bas_iv[0]}, {bas_iv[1]}]', f'基本区间 [{bas_iv[0]}, {bas_iv[1]}]'), size=13, color=PURPLE, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Larger B shrinks MC error, not F_n − F approx',
-               '增大 B 只减小模拟误差，不消除经验分布近似误差'),
+    sc.rect('bar', 12, 246, 376, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('More draws B cut simulation noise, not sample gap',
+               '多抽 B 次只减模拟噪声，不消除样本与总体差距'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Enumerate all 3^3 = 27 ordered resamples, center at M = 3
@@ -90,19 +90,19 @@ def scene_exact_27_resamples_and_intervals():
     s1.update({'card': {'o': 1}, 'ch': {'o': 1}, 'vm': {'o': 1, 'stroke': YELLOW}, 'r1': {'o': 1, 'fill': YELLOW}})
     for i in range(len(uniq_m)):
         s1[f'b-{i}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'Enumerating all {n_obs}³ = {n_res} ordered resamples with replacement from {x_str} gives the resample mean m* a conditional mean E*[m*] = {theta}.',
-                 f'穷举 {x_str} 有放回抽取的全部 {n_obs}³ = {n_res} 种有序重采样，重采样均值 m* 的条件均值为 E*[m*] = {theta}。'), s1)
+    sc.change(bi(f'In this small sample {x_str}, drawing three values with replacement (bootstrap resampling) in all {n_res} ways centers m* at three.',
+                 f'在这个小样本 {x_str} 中，有放回重抽三个数（自助重采样）共有 {n_res} 种结果，重采样均值 m* 的中心恰为三。'), s1)
 
     # Step 2: Conditional variance 14/9 vs S^2/n = 7/3
     s2 = {'vm': {'stroke': TEAL}, 'r1': {'fill': BLUE}, 'r2': {'o': 1, 'fill': YELLOW}}
     for i in range(len(uniq_m)):
         s2[f'b-{i}'] = {'stroke': BLUE}
-    sc.change(bi(f'Exact conditional variance is {var_boot} (≈ {float(var_boot):.3f}), differing from S²/n = {s2_over_n} by factor (n−1)/n.',
-                 f'精确条件方差为 {var_boot}（约 {float(var_boot):.3f}），与 S²/n = {s2_over_n} 相差因子 (n−1)/n。'), s2)
+    sc.change(bi(f'The exact spread (variance) across resamples is {var_boot} (about {float(var_boot):.3f}), or two-thirds of the usual formula S²/n = {s2_over_n}.',
+                 f'重采样均值的精确方差为 {var_boot}（约 {float(var_boot):.3f}），是常见样本均值方差公式 S²/n = {s2_over_n} 的三分之二。'), s2)
 
     # Step 3: Nominal 95% percentile [1, 6] vs reflected basic [0, 5]
-    sc.change(bi(f'Nominal 95% percentile [{pct_iv[0]}, {pct_iv[1]}] and basic [{bas_iv[0]}, {bas_iv[1]}] disagree; neither guarantees exact 95% coverage.',
-                 f'名义 95% 百分位区间 [{pct_iv[0]}, {pct_iv[1]}] 与基本区间 [{bas_iv[0]}, {bas_iv[1]}] 并不一致，也都不保证精确 95% 覆盖率。'), {
+    sc.change(bi(f'Two common ways to build a nominal ninety-five-percent range disagree: percentile gives [{pct_iv[0]}, {pct_iv[1]}], reflected basic gives [{bas_iv[0]}, {bas_iv[1]}].',
+                 f'两种常见的名义百分之九十五区间做法并不一致：直接取分位数的百分位区间为 [{pct_iv[0]}, {pct_iv[1]}]，对称反射的基本区间为 [{bas_iv[0]}, {bas_iv[1]}]。'), {
         'r2': {'fill': RED},
         'iv-p': {'o': 1}, 'iv-pl': {'o': 1},
         'iv-b': {'o': 1}, 'iv-bl': {'o': 1},
@@ -110,8 +110,8 @@ def scene_exact_27_resamples_and_intervals():
     })
 
     # Step 4: Bootstrap is an approximation (two error sources)
-    sc.change(bi('Increasing Monte Carlo replicates B approximates the bootstrap distribution under F_n more precisely—it does not add new population data.',
-                 '增加模拟次数 B 只会更精确地近似 F_n 下的自助分布，不会带来新的总体观测信息。'), {
+    sc.change(bi('Drawing more random resamples B only estimates this three-point distribution more closely; it cannot add new data from the population.',
+                 '增加随机重采样次数 B 只会更精确地逼近这三个样本点上的分布，并不能补充总体中的新观测信息。'), {
         'r3': {'fill': TEAL}, 'r4': {'fill': PURPLE},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -120,13 +120,13 @@ def scene_exact_27_resamples_and_intervals():
 
 
 def scene_uniform_maximum_failure():
-    sc = Scene(bi(f'If Uniform[0, θ]: {atom_max} atom at M={obs_max}',
-                  f'若为 Uniform[0, θ]：{atom_max} 聚集于 M={obs_max}'), h=308)
+    sc = Scene(bi('Resampling cannot pass its biggest value',
+                  '重采样看不到比最大值更大的值'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=50, w=196, h=146,
+    ax = Axes(sc, 'ax', x=46, y=50, w=192, h=146,
               xlim=(0.0, 7.6), ylim=(0.0, 0.85),
               xticks=[0, 2, 4, 6], yticks=[0, 0.25, 0.5, 0.75],
-              xlabel='M*', ylabel='P*(M*)', shown=False)
+              xlabel=bi('resampled max M*', '重采样最大值 M*'), ylabel='P*(M*)', shown=False)
 
     # Bars for resampled maxima at 1, 2, 6
     for i, (mv, pv) in enumerate(zip(uniq_max, probs_max)):
@@ -147,30 +147,30 @@ def scene_uniform_maximum_failure():
     sc.text('l-th', ax.X(7.1), ax.Y(0.16), 'θ>M', size=13, color=TEAL, weight=700, o=0)
 
     # Right summary card
-    sc.rect('card', 252, 50, 136, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 320, 70, bi('Sample max M', '样本最大值 M'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 320, 98, f'M* ≤ M = {obs_max}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r2', 320, 124, f'P*(M*=M)={atom_max}', size=13, color=RED, weight=700, o=0)
-    sc.text('r3', 320, 150, f'n→∞: ≈{lim_atom:.3f}', size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r4', 320, 178, bi('misses θ > M', '必漏掉 θ > M'), size=13, color=YELLOW, weight=700, o=0)
+    sc.rect('card', 246, 50, 144, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 318, 70, bi('Resampled max M*', '重采样最大值 M*'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 318, 98, f'M* ≤ M = {obs_max}', size=13, color=TEAL, weight=700, o=0)
+    sc.text('r2', 318, 124, f'P*(M* = M) = {atom_max}', size=13, color=RED, weight=700, o=0)
+    sc.text('r3', 318, 150, bi(f'large n: ≈ {lim_atom:.3f}', f'大样本: ≈ {lim_atom:.3f}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r4', 318, 178, bi('never reaches θ > M', '永不到达 θ > M'), size=13, color=YELLOW, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Bootstrap approximates; fails at boundary max',
-               '普通 Bootstrap 只是近似，在均匀分布上界处失效'),
+    sc.rect('bar', 12, 246, 376, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('Resampled max never passes M, missing boundary θ',
+               '重采样最大值永不超过观测值 M，必漏掉真实上界 θ'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Under Uniform[0, theta], observed max M = 6 lies strictly below theta
     s1 = ax.show(1)
     s1.update({'wall': {'o': 1}, 'd-th': {'o': 1, 'fill': YELLOW}, 'l-th': {'o': 1, 'fill': YELLOW},
                'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'If these were continuous Uniform[0, θ] draws, the observed maximum M = {obs_max} lies strictly below θ with probability 1, and every resample has M* ≤ {obs_max}.',
-                 f'若这些数据来自连续 Uniform[0, θ] 抽样，观测最大值 M = {obs_max} 以概率 1 严格小于 θ，而每次普通重采样都满足 M* ≤ {obs_max}。'), s1)
+    sc.change(bi(f'Suppose the sample came from a uniform draw on 0 to θ. The largest value M = {obs_max} is below θ, and no resampled maximum is above {obs_max}.',
+                 f'假设这组样本取自 0 到上界 θ 的连续均匀分布：观测最大值 M = {obs_max} 必严格小于 θ，且每次重采样都有 M* ≤ {obs_max}。'), s1)
 
     # Step 2: Resampled maxima put 19/27 atom right at M = 6
-    sc.change(bi(f'Across the {n_res} resamples of {x_str}, {atom_max} hit M* = {obs_max} exactly, leaving zero mass above M.',
-                 f'在 {x_str} 的 {n_res} 种重采样中，高达 {atom_max} 恰好取到 M* = {obs_max}，M 右侧概率为零。'), {
+    sc.change(bi(f'Across all {n_res} resamples, {atom_max} land right on M* = {obs_max}, leaving zero probability anywhere above M where true θ sits.',
+                 f'在全部 {n_res} 种重采样中，高达 {atom_max} 的结果恰好停在 M* = {obs_max}，而真实 θ 所在的 M 右侧概率为零。'), {
         'd-th': {'fill': TEAL}, 'l-th': {'fill': TEAL}, 'r1': {'fill': TEAL},
         'b-0': {'o': 1}, 'bl-0': {'o': 1}, 'b-1': {'o': 1}, 'bl-1': {'o': 1},
         'b-2': {'o': 1, 'stroke': YELLOW}, 'bl-2': {'o': 1, 'fill': YELLOW},
@@ -178,16 +178,16 @@ def scene_uniform_maximum_failure():
     })
 
     # Step 3: Even as n -> inf, point mass converges to 1 - e^-1 ≈ 0.632
-    sc.change(bi(f'As n grows, Pr*(M* = M) = 1 − (1 − 1/n)ⁿ → 1 − e⁻¹ ≈ {lim_atom:.3f}: a persistent atom at M* = M, unlike the continuous limit.',
-                 f'n 趋于无穷时，Pr*(M* = M) = 1 − (1 − 1/n)ⁿ → 1 − e⁻¹ ≈ {lim_atom:.3f}，M* = M 处始终保留点质量，不同于连续极限。'), {
+    sc.change(bi(f'Even as sample size n grows without bound, the pileup at M* = M approaches 1 − e⁻¹ ≈ {lim_atom:.3f} instead of smoothing out.',
+                 f'即便样本量 n 不断增大，停在 M* = M 处的概率仍趋向 1 − e⁻¹ ≈ {lim_atom:.3f}，不会像真实误差那样平滑散开。'), {
         'r2': {'fill': RED},
         'b-2': {'stroke': YELLOW}, 'bl-2': {'fill': YELLOW},
         'r3': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Percentile intervals built from M* never exceed M and miss θ with probability 1; more replicates B cannot fix this.',
-                 '由 M* 构造的百分位区间上端永不超过 M，以概率 1 漏掉 θ；单纯增大重采样次数 B 无法修复这一失效。'), {
+    sc.change(bi('Because resampled maxima never exceed M, percentile ranges built from M* miss θ every time; drawing more resamples B cannot fix this.',
+                 '由于重采样最大值永不超过 M，由 M* 构造的百分位区间总会漏掉真实上界 θ；增加重采样次数 B 也无法修复。'), {
         'b-2': {'stroke': RED}, 'bl-2': {'fill': RED},
         'r3': {'fill': PURPLE}, 'r4': {'o': 1}, 'bar': {'o': 1}, 'bt': {'o': 1},
     })

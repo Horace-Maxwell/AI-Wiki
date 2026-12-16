@@ -26,7 +26,7 @@ dims = {}
 
 
 def scene_explicit_euler_regimes():
-    sc = Scene(bi('Explicit Euler regimes for y′ = −2y', 'y′ = −2y 下显式 Euler 的四种状态'), h=308)
+    sc = Scene(bi('Four step-size behaviors in explicit Euler', '显式 Euler 随步长变化的四种行为'), h=308)
     ax = Axes(sc, 'ax', x=52, y=50, w=316, h=148,
               xlim=(0, 5.2), ylim=(-4.2, 5.6),
               xticks=[0, 1, 2, 3, 4], yticks=[-4, -2, 0, 2, 4],
@@ -40,48 +40,48 @@ def scene_explicit_euler_regimes():
     sc.polyline('c-1', ax.pts(steps, tr_1), color=GREY, sw=2.0, dash='5 3', o=0)
     sc.polyline('c-54', ax.pts(steps, tr_54), color=RED, sw=2.4, o=0)
 
-    sc.text('l-14', ax.X(4.15), ax.Y(0.55), 'h=1/4', size=13, color=TEAL, weight=700, anchor='start', o=0)
-    sc.text('l-34', ax.X(4.15), ax.Y(-0.6), 'h=3/4', size=13, color=BLUE, weight=700, anchor='start', o=0)
-    sc.text('l-1', ax.X(4.15), ax.Y(1.85), 'h=1', size=13, color=GREY, weight=700, anchor='start', o=0)
-    sc.text('l-54', ax.X(4.15), ax.Y(4.95), 'h=5/4', size=13, color=RED, weight=700, anchor='start', o=0)
+    sc.text('l-14', ax.X(4.15), ax.Y(0.55), 'h = 1/4', size=13, color=TEAL, weight=700, anchor='start', o=0)
+    sc.text('l-34', ax.X(4.15), ax.Y(-0.6), 'h = 3/4', size=13, color=BLUE, weight=700, anchor='start', o=0)
+    sc.text('l-1', ax.X(4.15), ax.Y(1.85), 'h = 1', size=13, color=GREY, weight=700, anchor='start', o=0)
+    sc.text('l-54', ax.X(4.15), ax.Y(4.95), 'h = 5/4', size=13, color=RED, weight=700, anchor='start', o=0)
 
     # Bottom bar
-    sc.rect('bar', 20, 250, 360, 34, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 12, 250, 376, 34, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 250 + 17 + 5,
-            bi('Factor (1 − 2h) decays iff 0 < h < 1 (kh < 2)',
-               '更新因子 (1 − 2h) 当且仅当 0 < h < 1（kh < 2）衰减'),
+            bi('Step factor (1 − kh) shrinks only when 0 < kh < 2',
+               '单步因子 (1 − kh) 只有在 0 < kh < 2 时才会衰减'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: h = 1/4 decays smoothly and stays positive
     s1 = ax.show(1)
     s1.update({'ax-x0': {'o': 1}, 'c-14': {'o': 1, 'stroke': YELLOW}, 'l-14': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi('At h = 1/4 (factor 1/2), explicit Euler decays smoothly and stays positive: 1 → 1/2 → 1/4 → 1/8 → 1/16.',
-                 'h = 1/4（因子 1/2）时，显式 Euler 平滑衰减并始终保持正值：1 → 1/2 → 1/4 → 1/8 → 1/16。'), s1)
+    sc.change(bi('On made-up decay y′ = −2y, explicit Euler steps along the current slope: at h = 1/4 it halves each step down to 1/16.',
+                 '在虚构衰减方程 y′ = −2y 中，显式 Euler 沿当前斜率迈步：步长 h = 1/4 时每步减半，四步后平滑降至 1/16。'), s1)
 
     # Step 2: h = 3/4 alternates signs while shrinking
-    sc.change(bi('At h = 3/4 (factor −1/2), magnitudes still shrink to 1/16, but signs alternate—stable yet not positive.',
-                 'h = 3/4（因子 −1/2）时，绝对值仍缩到 1/16，但每步变号：稳定却不再保正。'), {
+    sc.change(bi('With larger step h = 3/4 (multiplier −1/2), each step overshoots zero and flips sign, though size still shrinks to 1/16.',
+                 '步长加大到 h = 3/4（乘子 −1/2）时，每一步都会冲过零点并正负交替，尽管幅度仍缩至 1/16。'), {
         'c-14': {'stroke': TEAL}, 'l-14': {'fill': TEAL},
         'c-34': {'o': 1, 'stroke': YELLOW}, 'l-34': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: h = 1 oscillates on the stability boundary
-    sc.change(bi('At h = 1 (factor −1, kh = 2), explicit Euler oscillates between +1 and −1 without decaying.',
-                 'h = 1（因子 −1，kh = 2）时，显式 Euler 在 +1 与 −1 之间边界振荡、永不衰减。'), {
+    sc.change(bi('At step h = 1 (multiplier −1), the solver keeps bouncing between +1 and −1 without decaying.',
+                 '当步长取在边界 h = 1（乘子 −1）时，数值解在 +1 与 −1 之间来回跳动，不会衰减。'), {
         'c-34': {'stroke': BLUE}, 'l-34': {'fill': BLUE},
         'c-1': {'o': 1, 'stroke': YELLOW}, 'l-1': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: h = 5/4 blows up to 81/16
-    sc.change(bi('At h = 5/4 (factor −3/2, kh > 2), each step amplifies the state, which reaches 81/16 after 4 steps.',
-                 'h = 5/4（因子 −3/2，kh > 2）时，每一步都在放大状态，4 步后发散到 81/16。'), {
+    sc.change(bi('At step h = 5/4 (multiplier −3/2), a true decay model explodes on the computer, reaching 81/16 after four steps.',
+                 '步长取 h = 5/4（乘子 −3/2）时，原本平滑衰减的模型在计算机上反而发散，四步后冲到 81/16。'), {
         'c-1': {'stroke': GREY}, 'l-1': {'fill': GREY},
         'c-54': {'o': 1, 'stroke': YELLOW}, 'l-54': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 5: Takeaway
-    sc.change(bi('Stability depends on kh: explicit Euler shrinks only for 0 < kh < 2, and stays positive only for kh < 1.',
-                 '稳定性取决于 kh：显式 Euler 仅在 0 < kh < 2 时衰减，仅在 kh < 1 时保持正值。'), {
+    sc.change(bi('Wild swings or blow-up can come from the step size: with decay rate k and step h, explicit Euler shrinks only when 0 < kh < 2.',
+                 '剧烈震荡或发散可能来自步长过大：设衰减率为 k、步长为 h，显式 Euler 仅在 0 < kh < 2 时衰减。'), {
         'c-54': {'stroke': RED}, 'l-54': {'fill': RED},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -90,7 +90,7 @@ def scene_explicit_euler_regimes():
 
 
 def scene_explicit_vs_implicit_T1():
-    sc = Scene(bi('Explicit vs. implicit Euler at T = 1', '固定 T = 1 时显式与隐式 Euler 的收敛'), h=308)
+    sc = Scene(bi('Explicit vs implicit Euler at T = 1', 'T=1 时显式与隐式 Euler 的收敛'), h=308)
     ax = Axes(sc, 'ax', x=56, y=50, w=312, h=148,
               xlim=(-0.4, 2.5), ylim=(0.04, 0.22),
               xticks=[], yticks=[0.05, 0.1, 0.15, 0.2],
@@ -116,31 +116,33 @@ def scene_explicit_vs_implicit_T1():
     sc.text('li', ax.X(0.35), ax.Y(0.195), bi('Implicit (1+2/n)⁻ⁿ', '隐式 (1+2/n)⁻ⁿ'), size=13, color=TEAL, weight=700, anchor='start', o=0)
 
     # Bottom bar
-    sc.rect('bar', 20, 250, 360, 34, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 12, 250, 376, 34, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 250 + 17 + 5,
-            bi('Both O(h) at T = 1; implicit factor stays in (0, 1)',
-               '固定 T = 1 时两者均为 O(h)；隐式因子恒在 (0, 1) 内'),
+            bi('Smaller steps shrink error; implicit factor in (0, 1)',
+               '固定终点加密步长时误差随 h 缩小；隐式乘子恒在 (0, 1)'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Exact value e^-2 at T = 1
     s1 = ax.show(1)
-    s1.update({'xtk-0': {'o': 1}, 'xtk-1': {'o': 1}, 'xtk-2': {'o': 1},
-               'xtl-0': {'o': 1}, 'xtl-1': {'o': 1}, 'xtl-2': {'o': 1},
-               'ref-l': {'o': 1}, 'ref-t': {'o': 1}})
-    sc.change(bi(f'At fixed endpoint T = 1, the exact solution of y′ = −2y with y(0) = 1 is e⁻² ≈ {exact_T1:.3f}.',
-                 f'固定终点 T = 1 时，初值 y(0) = 1 的 y′ = −2y 精确解为 e⁻² ≈ {exact_T1:.3f}。'), s1)
+    s1.update({
+        'xtk-0': {'o': 1}, 'xtk-1': {'o': 1}, 'xtk-2': {'o': 1},
+        'xtl-0': {'o': 1}, 'xtl-1': {'o': 1}, 'xtl-2': {'o': 1},
+        'ref-l': {'o': 1, 'stroke': YELLOW}, 'ref-t': {'o': 1, 'fill': YELLOW},
+    })
+    sc.change(bi(f'At fixed end time T = 1, our made-up decay y′ = −2y starting from one at time zero has exact value e⁻² ≈ {exact_T1:.3f}.',
+                 f'固定终点时刻 T = 1，从初值一出发的虚构衰减方程 y′ = −2y 的精确解为 e⁻² ≈ {exact_T1:.3f}。'), s1)
 
     # Step 2: Explicit Euler approaches from below
-    sc.change(bi('Explicit Euler approaches e⁻² from below as h = 1/n halves: 0.0625 → 0.100 → 0.118.',
-                 '随着步长 h = 1/n 不断减半，显式 Euler 从下方逼近 e⁻²：0.0625 → 0.100 → 0.118。'), {
+    sc.change(bi(f'Explicit Euler (using current slope) approaches from below as step h = 1/n halves: {exp_T1[0]:.4f} → {exp_T1[1]:.3f} → {exp_T1[2]:.3f}.',
+                 f'用当前斜率迈步的显式 Euler 随步长 h = 1/n 减半从下方逼近：{exp_T1[0]:.4f} → {exp_T1[1]:.3f} → {exp_T1[2]:.3f}。'), {
         'ref-l': {'stroke': GREY}, 'ref-t': {'fill': GREY},
         'c-exp': {'o': 1, 'stroke': YELLOW}, 'le': {'o': 1, 'fill': YELLOW},
         'de-0': {'o': 1, 'fill': YELLOW}, 'de-1': {'o': 1, 'fill': YELLOW}, 'de-2': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Implicit Euler approaches from above
-    sc.change(bi('Implicit Euler approaches from above (0.198 → 0.168 → 0.152) and its factor 1/(1+kh) stays in (0, 1) for any kh > 0.',
-                 '隐式 Euler 从上方逼近（0.198 → 0.168 → 0.152），且对任意 kh > 0 因子恒在 (0, 1) 内。'), {
+    sc.change(bi(f'Implicit Euler (using next-step slope) approaches from above ({imp_T1[0]:.3f} → {imp_T1[1]:.3f} → {imp_T1[2]:.3f}) and its step factor stays between zero and one.',
+                 f'用下一步斜率反解的隐式 Euler 从上方逼近（{imp_T1[0]:.3f} → {imp_T1[1]:.3f} → {imp_T1[2]:.3f}），每一步的乘数都在零和一之间。'), {
         'c-exp': {'stroke': BLUE}, 'le': {'fill': BLUE},
         'de-0': {'fill': BLUE}, 'de-1': {'fill': BLUE}, 'de-2': {'fill': BLUE},
         'c-imp': {'o': 1, 'stroke': YELLOW}, 'li': {'o': 1, 'fill': YELLOW},
@@ -148,8 +150,8 @@ def scene_explicit_vs_implicit_T1():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Implicit Euler removes the kh < 2 stability limit for this decay test, though accuracy at T = 1 still improves only at O(h).',
-                 '隐式 Euler 在本衰减测试中消除了 kh < 2 的稳定性限制，但固定 T = 1 的精度仍需靠缩小 h 以 O(h) 提升。'), {
+    sc.change(bi('Implicit Euler stays stable for any positive step on this decay test, but stability is not accuracy—large steps still give rough values.',
+                 '隐式 Euler 在该衰减测试中对任意正步长都稳定，但稳定不等于精确：步长太大时误差依然很大。'), {
         'c-imp': {'stroke': TEAL}, 'li': {'fill': TEAL},
         'di-0': {'fill': TEAL}, 'di-1': {'fill': TEAL}, 'di-2': {'fill': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},

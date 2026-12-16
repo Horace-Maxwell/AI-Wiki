@@ -27,12 +27,12 @@ dims = {}
 
 
 def scene_simplex_projection_vs_clip():
-    sc = Scene(bi('Simplex projection vs. clip & normalize', '单纯形投影对比截断归一化'), h=308)
+    sc = Scene(bi('Closest valid weights vs clip & rescale', '最近可行权重对比截零再按比例缩放'), h=308)
 
-    ax = Axes(sc, 'ax', x=48, y=50, w=186, h=148,
+    ax = Axes(sc, 'ax', x=48, y=50, w=182, h=148,
               xlim=(-0.5, 2.5), ylim=(-0.4, 1.0),
               xticks=[], yticks=[-0.4, 0, 0.4, 0.8],
-              xlabel=bi('coord', '坐标'), ylabel=bi('weight', '权重'), shown=False)
+              xlabel=bi('weight slot', '权重分量'), ylabel=bi('weight', '权重'), shown=False)
     for i, xlbl in enumerate(['x₁', 'x₂', 'x₃']):
         sc.line(f'xtk-{i}', ax.X(i), ax.Y(-0.4), ax.X(i), ax.Y(-0.4) + 4, color=GREY, sw=1.1, o=0)
         sc.text(f'xtl-{i}', ax.X(i), ax.Y(-0.4) + 17, xlbl, size=13, color=GREY, o=0)
@@ -62,18 +62,18 @@ def scene_simplex_projection_vs_clip():
         p_bars.append(f'bp-{i}')
 
     # Right summary card
-    sc.rect('card', 246, 50, 140, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 316, 70, bi('Proposals', '方案对比'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 316, 98, 'a=(0.8,0.3,−0.2)', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 316, 124, bi('clip: 8/11,3/11,0', '截断: 8/11,3/11,0'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r3', 316, 150, bi('proj: 3/4,1/4,0', '投影: 3/4,1/4,0'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 316, 178, f'θ={thr}, +{excess}', size=13, color=YELLOW, weight=700, o=0)
+    sc.rect('card', 240, 50, 150, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 315, 70, bi('Three vectors', '三种结果对比'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 315, 98, 'a = (0.8, 0.3, −0.2)', size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 315, 124, bi('rescale: 8/11,3/11,0', '截零缩放: 8/11,3/11,0'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r3', 315, 150, bi('closest: 3/4, 1/4, 0', '最近投影: 3/4, 1/4, 0'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 315, 178, bi(f'shift θ={thr}, +{excess}', f'平移 θ={thr}, 差 {excess}'), size=13, color=YELLOW, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 248, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 248 + 19 + 5,
-            bi(f'Uniform shift θ={thr} beats clip+norm by {excess}',
-               f'统一平移 θ={thr} 优于截断归一化（少 {excess} 损失）'),
+    sc.rect('bar', 12, 248, 376, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 248 + 19 + 5,
+            bi(f'Equal shift θ = {thr} beats rescaling by {excess} loss',
+               f'统一减去 θ = {thr}，损失比截零缩放少 {excess}'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Infeasible proposal a = (0.8, 0.3, -0.2)
@@ -83,8 +83,8 @@ def scene_simplex_projection_vs_clip():
                'ax-x0': {'o': 1}, 'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW}})
     for oid in a_bars:
         s1[oid] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi('Proposal a = (0.8, 0.3, −0.2) is invalid: its third weight is negative and the sum is 0.9.',
-                 '原提议 a = (0.8, 0.3, −0.2) 不可行：第三项为负，且总和仅为 0.9。'), s1)
+    sc.change(bi('In this made-up mixture, proposed weights a = (0.8, 0.3, −0.2) break the rules: the third entry is negative and the sum is only 0.9.',
+                 '在这组虚构配比中，提议权重 a = (0.8, 0.3, −0.2) 不合约束：第三项为负数，且总和只有 0.9。'), s1)
 
     # Step 2: Clip and renormalize -> (8/11, 3/11, 0)
     s2 = {'r1': {'fill': BLUE}, 'r2': {'o': 1, 'fill': YELLOW}}
@@ -92,8 +92,8 @@ def scene_simplex_projection_vs_clip():
         s2[oid] = {'stroke': BLUE}
     for oid in n_bars:
         s2[oid] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi('Clipping −0.2 to 0 and dividing by 1.1 gives feasible (8/11, 3/11, 0), rescaling multiplicatively.',
-                 '把 −0.2 截成 0 再除以 1.1 得到可行解 (8/11, 3/11, 0)，这是按比例乘法缩放。'), s2)
+    sc.change(bi('Clipping the negative weight to zero and dividing by 1.1 gives valid weights (8/11, 3/11, 0) by rescaling proportionally.',
+                 '把负权重截为零再除以 1.1 按比例缩放，可得合法权重 (8/11, 3/11, 0)，但这并非距离最近的合法解。'), s2)
 
     # Step 3: Euclidean projection subtracts uniform threshold theta = 1/20 -> (3/4, 1/4, 0)
     s3 = {'r2': {'fill': PURPLE}, 'r3': {'o': 1, 'fill': YELLOW}}
@@ -101,21 +101,21 @@ def scene_simplex_projection_vs_clip():
         s3[oid] = {'stroke': PURPLE}
     for oid in p_bars:
         s3[oid] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'Euclidean projection subtracts the same shift θ = {thr} from positive entries, giving (3/4, 1/4, 0) (loss {opt_loss}).',
-                 f'欧氏投影给正坐标减去相同平移 θ = {thr}，得到 (3/4, 1/4, 0)（最优损失 {opt_loss}）。'), s3)
+    sc.change(bi(f'Closest (Euclidean) projection subtracts equal shift θ = {thr} from positive entries, giving {opt[0]}, {opt[1]}, and zero (loss {opt_loss}).',
+                 f'欧氏距离最近投影从两个正分量统一减去 θ = {thr}，得到 {opt[0]}、{opt[1]} 与零（最小损失 {opt_loss}）。'), s3)
 
     # Step 4: Takeaway
     s4 = {'r3': {'fill': TEAL}, 'r4': {'o': 1}, 'bar': {'o': 1}, 'bt': {'o': 1}}
     for oid in p_bars:
         s4[oid] = {'stroke': TEAL}
-    sc.change(bi(f'Clip-and-normalize is feasible yet carries excess loss {excess}: repair is not the same as optimization.',
-                 f'截断归一化虽可行，却多出 {excess} 损失：修成可行并不等于求解约束最优。'), s4)
+    sc.change(bi(f'Clipping and rescaling satisfies the rules yet has {excess} more loss: making a guess valid is not solving for the optimum.',
+                 f'截零再按比例缩放虽满足约束，却比最近投影的损失多出 {excess}：凑出可行解不等于求出最优解。'), s4)
 
     return sc
 
 
 def scene_projected_gradient_path():
-    sc = Scene(bi('Projected gradient stays feasible', '投影梯度每一步都保持可行'), h=308)
+    sc = Scene(bi('Projected gradient stays valid each step', '投影梯度每一步都保持在可行集内'), h=308)
 
     ax = Axes(sc, 'ax', x=52, y=50, w=234, h=148,
               xlim=(0, 4.2), ylim=(0.0, 0.85),
@@ -149,36 +149,36 @@ def scene_projected_gradient_path():
     sc.text('ls', 343, 184, 'Σxᵢ = 1', size=13, color=YELLOW, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 248, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 248 + 19 + 5,
-            bi('Every iterate has xᵢ ≥ 0, Σxᵢ = 1, and decreasing loss',
-               '每一步均满足 xᵢ ≥ 0、Σxᵢ = 1 且损失单调下降'),
+    sc.rect('bar', 16, 248, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 248 + 19 + 5,
+            bi('Weights stay ≥ 0, add to 1, and loss falls each step',
+               '每一步权重都不为负、总和为 1，且损失下降'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Start at uniform (1/3, 1/3, 1/3)
     s1 = ax.show(1)
     s1.update({'d1-0': {'o': 1, 'fill': YELLOW}, 'd2-0': {'o': 1, 'fill': YELLOW}, 'd3-0': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi('Start at the feasible uniform mixture x⁰ = (1/3, 1/3, 1/3), with sum = 1.',
-                 '从可行的均匀混合 x⁰ = (1/3, 1/3, 1/3) 出发，各权重非负且和为 1。'), s1)
+    sc.change(bi('Start from the valid equal mixture (1/3, 1/3, 1/3), where all three weights are nonnegative and add up to 1.',
+                 '从合法的等权重配比 (1/3, 1/3, 1/3) 出发，三个分量均为非负且总和等于 1。'), s1)
 
     # Step 2: Step 1 -> (7/12, 1/3, 1/12)
-    sc.change(bi('Step 1 (t = 1/2) takes a gradient step and projects back to (7/12, 1/3, 1/12).',
-                 '第 1 步（t = 1/2）先走梯度步再投影回单纯形，到达 (7/12, 1/3, 1/12)。'), {
+    sc.change(bi('The first half-step moves toward the target and projects back onto valid weights at (7/12, 1/3, 1/12).',
+                 '第一步取半步梯度移动后再投影回合法配比集合，到达 (7/12, 1/3, 1/12)。'), {
         'd1-0': {'fill': BLUE}, 'd2-0': {'fill': TEAL}, 'd3-0': {'fill': PURPLE},
         'd1-1': {'o': 1, 'fill': YELLOW}, 'd2-1': {'o': 1, 'fill': YELLOW}, 'd3-1': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Step 2 hits x3 = 0 -> (11/16, 5/16, 0)
-    sc.change(bi('At step 2, projection clips the third weight to exact 0 at (11/16, 5/16, 0).',
-                 '第 2 步时，投影把第三项精确截成 0，落到 (11/16, 5/16, 0)。'), {
+    sc.change(bi('On step two, projection snaps the third weight to exact 0, landing on the boundary at (11/16, 5/16, 0).',
+                 '到第二步时，投影把第三个权重精确压到边界 0 上，落点为 (11/16, 5/16, 0)。'), {
         'd1-1': {'fill': BLUE}, 'd2-1': {'fill': TEAL}, 'd3-1': {'fill': PURPLE},
         'd1-2': {'o': 1, 'fill': YELLOW}, 'd2-2': {'o': 1, 'fill': YELLOW}, 'd3-2': {'o': 1},
         'hit2': {'o': 1}, 'l-hit': {'o': 1},
     })
 
     # Step 4: Steps 3–4 converge monotonically along x3 = 0 toward (3/4, 1/4, 0)
-    sc.change(bi('Steps 3–4 reach (47/64, 17/64, 0), approaching (3/4, 1/4, 0) while keeping sum = 1 throughout.',
-                 '第 3–4 步推进到 (47/64, 17/64, 0)，全程保持和为 1 并逼近 (3/4, 1/4, 0)。'), {
+    sc.change(bi('Steps three and four reach (47/64, 17/64, 0), approaching the exact projection while keeping every step nonnegative with sum 1.',
+                 '第三、四步推进到 (47/64, 17/64, 0)，全程保持各项非负且总和为 1，单调逼近精确最优投影。'), {
         'd1-2': {'fill': BLUE}, 'd2-2': {'fill': TEAL}, 'hit2': {'o': 0}, 'l-hit': {'fill': GREY},
         'c1': {'o': 1}, 'c2': {'o': 1}, 'c3': {'o': 1},
         'd1-3': {'o': 1}, 'd2-3': {'o': 1}, 'd3-3': {'o': 1},

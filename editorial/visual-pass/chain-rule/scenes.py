@@ -26,7 +26,7 @@ dims = {}
 
 
 def scene_two_stage_multiply():
-    sc = Scene(bi('Multiply local slopes along a chain', '沿两道工序把局部导数相乘'), h=305)
+    sc = Scene(bi('Multiply step-by-step rates along a chain', '沿两步计算把局部变化率相乘'), h=305)
 
     # Forward nodes: x=2 -> u=3 -> L=27
     sc.rect('nx', 24, 86, 80, 48, fill='#172136', stroke=BLUE, sw=1.5, rx=8, o=0)
@@ -60,8 +60,8 @@ def scene_two_stage_multiply():
             size=14, color=YELLOW, weight=700, o=0)
 
     # Step 1: Forward pass x=2 -> u=3 -> L=27
-    sc.change(bi(f'Forward pass at x = {x0}: first u = 2x − 1 = {u0}, then L = u³ = {L0}.',
-                 f'前向计算 x = {x0}：先得 u = 2x − 1 = {u0}，再得 L = u³ = {L0}。'), {
+    sc.change(bi(f'In this two-step formula, start at x = {x0}: doubling and subtracting one gives inner output u = {u0}, and cubing gives L = {L0}.',
+                 f'在这个两步计算中，从 x = {x0} 出发：第一步先乘二减一得到中间值 u = {u0}，第二步再求立方得到结果 L = {L0}。'), {
         'nx': {'o': 1, 'stroke': YELLOW}, 'tx': {'o': 1},
         'a1': {'o': 1}, 'la1': {'o': 1},
         'nu': {'o': 1, 'stroke': YELLOW}, 'tu': {'o': 1},
@@ -70,16 +70,16 @@ def scene_two_stage_multiply():
     })
 
     # Step 2: Inner local slope du/dx = 2
-    sc.change(bi(f'Stage 1 sensitivity is du/dx = {dudx}: nudging x changes u twice as fast.',
-                 f'第一道工序的局部斜率 du/dx = {dudx}：x 动一点，u 的变化是它的两倍。'), {
+    sc.change(bi(f'The first step has local rate (derivative) du/dx = {dudx}: any tiny nudge to x moves u twice as fast.',
+                 f'第一步的局部变化率（导数）为 du/dx = {dudx}：输入 x 微动一点，中间量 u 的变化速度是它的两倍。'), {
         'nx': {'stroke': BLUE}, 'nu': {'stroke': TEAL}, 'nL': {'stroke': TEAL},
         'a1': {'stroke': YELLOW}, 'la1': {'fill': YELLOW},
         'd1': {'o': 1}, 'td1': {'o': 1},
     })
 
     # Step 3: Outer local slope dL/du = 3u^2 = 27 evaluated at u = 3
-    sc.change(bi(f'Stage 2 sensitivity is evaluated at the inner output u = {u0}: dL/du = 3u² = {dLdu}.',
-                 f'第二道斜率必须在内层输出 u = {u0} 处求值：dL/du = 3u² = {dLdu}。'), {
+    sc.change(bi(f'Measure the second step’s slope at inner output u = {u0} (not at x): dL/du = 3u² = {dLdu}.',
+                 f'第二步的变化率必须在实际中间值 u = {u0}（而非 x）处计算：dL/du = 3u² = {dLdu}。'), {
         'a1': {'stroke': GREY}, 'la1': {'fill': GREY}, 'd1': {'stroke': TEAL}, 'td1': {'fill': TEAL},
         'nu': {'stroke': YELLOW},
         'a2': {'stroke': YELLOW}, 'la2': {'fill': YELLOW},
@@ -87,8 +87,8 @@ def scene_two_stage_multiply():
     })
 
     # Step 4: Multiply local slopes -> 27 * 2 = 54
-    sc.change(bi(f'Multiply both local rates: dL/dx = {dLdu} × {dudx} = {dLdx}.',
-                 f'把两道局部导数相乘：dL/dx = {dLdu} × {dudx} = {dLdx}。'), {
+    sc.change(bi(f'The chain rule multiplies both local rates: dL/dx = {dLdu} × {dudx} = {dLdx} (dropping the inner rate would halve the answer).',
+                 f'链式法则把两步的局部变化率直接相乘：dL/dx = {dLdu} × {dudx} = {dLdx}（若漏乘内层变化率就会少算一半）。'), {
         'nu': {'stroke': TEAL},
         'a2': {'stroke': GREY}, 'la2': {'fill': GREY}, 'd2': {'stroke': TEAL}, 'td2': {'fill': TEAL},
         'mul': {'o': 1}, 'bar': {'o': 1}, 'bar-t': {'o': 1},
@@ -98,7 +98,7 @@ def scene_two_stage_multiply():
 
 
 def scene_branched_sum_paths():
-    sc = Scene(bi('Add sensitivities across branched paths', '多路径分支：把各路径的灵敏度相加'), h=308)
+    sc = Scene(bi('Add rates when an input splits into paths', '输入分叉走多条路径时把影响相加'), h=308)
 
     # Left inputs x=2, y=3
     sc.rect('nx', 22, 74, 72, 40, fill='#172136', stroke=BLUE, sw=1.4, rx=7, o=0)
@@ -137,8 +137,8 @@ def scene_branched_sum_paths():
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Forward graph at (2, 3) -> u=5, v=6, L=31
-    sc.change(bi(f'At (x, y) = ({bx}, {by}), both u = x+y = {bu} and v = xy = {bv} feed into L = u² + v = {bval}.',
-                 f'在 (x, y) = ({bx}, {by}) 处，u = x+y = {bu} 与 v = xy = {bv} 共同汇聚到 L = u² + v = {bval}。'), {
+    sc.change(bi(f'At x = {bx} and y = {by}, input x feeds into two middle values—sum u = {bu} and product v = {bv}—which combine in L = u² + v.',
+                 f'在 x = {bx}、y = {by} 处，输入 x 同时影响两个中间量——和 u = {bu} 与积 v = {bv}——再共同汇入 L = u² + v。'), {
         'nx': {'o': 1}, 'tx': {'o': 1}, 'ny': {'o': 1}, 'ty': {'o': 1},
         'nu': {'o': 1, 'stroke': YELLOW}, 'tu': {'o': 1},
         'nv': {'o': 1, 'stroke': YELLOW}, 'tv': {'o': 1},
@@ -148,24 +148,24 @@ def scene_branched_sum_paths():
     })
 
     # Step 2: Upper path x -> u -> L gives 2u = 10
-    sc.change(bi(f'Along the upper path x → u → L: (∂u/∂x)(∂L/∂u) = 1 · 2u = {path_u_x}.',
-                 f'沿上路 x → u → L：(∂u/∂x)(∂L/∂u) = 1 · 2u = {path_u_x}。'), {
+    sc.change(bi(f'Holding y fixed, the upper path x → u → L multiplies local rates 1 and 2u to contribute {path_u_x}.',
+                 f'固定 y 不变，沿上路 x → u → L 把两段局部变化率 1 与 2u 相乘，贡献为 {path_u_x}。'), {
         'nu': {'stroke': YELLOW}, 'nv': {'stroke': TEAL}, 'nL': {'stroke': TEAL},
         'exu': {'stroke': YELLOW, 'sw': 2.8}, 'euL': {'stroke': YELLOW, 'sw': 2.8},
         'pu': {'o': 1},
     })
 
     # Step 3: Lower path x -> v -> L gives y = 3
-    sc.change(bi(f'Along the lower path x → v → L: (∂v/∂x)(∂L/∂v) = y · 1 = {path_v_x}.',
-                 f'沿下路 x → v → L：(∂v/∂x)(∂L/∂v) = y · 1 = {path_v_x}。'), {
+    sc.change(bi(f'Along the lower path x → v → L, nudging x scales by y = {by} and then by 1, contributing {path_v_x}.',
+                 f'沿下路 x → v → L，x 的微动先乘以 y = {by} 再乘以 1，贡献为 {path_v_x}。'), {
         'nu': {'stroke': TEAL}, 'exu': {'stroke': TEAL, 'sw': 2.0}, 'euL': {'stroke': TEAL, 'sw': 2.0}, 'pu': {'fill': TEAL},
         'nv': {'stroke': YELLOW}, 'exv': {'stroke': YELLOW, 'sw': 2.8}, 'evL': {'stroke': YELLOW, 'sw': 2.8},
         'pv': {'o': 1},
     })
 
     # Step 4: Sum both paths -> dL/dx = 13, dL/dy = 12
-    sc.change(bi(f'Sum both paths for ∂L/∂x = {path_u_x} + {path_v_x} = {bgrad[0]}; symmetrically ∂L/∂y = 2u + x = {bgrad[1]}.',
-                 f'两条路径相加得 ∂L/∂x = {path_u_x} + {path_v_x} = {bgrad[0]}；同理 ∂L/∂y = 2u + x = {bgrad[1]}。'), {
+    sc.change(bi(f'Add every path from x to L: ∂L/∂x = {path_u_x} + {path_v_x} = {bgrad[0]} (and adding y’s two paths gives ∂L/∂y = {bgrad[1]}).',
+                 f'把从 x 到 L 的各条路径影响相加：∂L/∂x = {path_u_x} + {path_v_x} = {bgrad[0]}（同理合并 y 的两条路径得 ∂L/∂y = {bgrad[1]}）。'), {
         'nv': {'stroke': TEAL}, 'exv': {'stroke': TEAL, 'sw': 2.0}, 'evL': {'stroke': TEAL, 'sw': 2.0}, 'pv': {'fill': TEAL},
         'bar': {'o': 1}, 'bar-t': {'o': 1},
     })

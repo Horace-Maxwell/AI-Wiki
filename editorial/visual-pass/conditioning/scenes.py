@@ -20,10 +20,10 @@ dims = {}
 
 
 def scene_diagonal_amplification():
-    sc = Scene(bi('Same input size 10⁻⁶, two directions', '同样大小 10⁻⁶ 的扰动，两个方向'), h=308)
+    sc = Scene(bi('Same 10⁻⁶ input nudge, two directions', '同样大小 10⁻⁶ 的输入扰动，两个方向'), h=308)
 
     # Top lane: worst direction Delta b = (0, 1e-6)
-    sc.text('h1', 20, 56, bi('Weak direction: Δb = (0, 10⁻⁶)', '敏感方向：Δb = (0, 10⁻⁶)'),
+    sc.text('h1', 20, 56, bi('Sensitive direction: Δb = (0, 10⁻⁶)', '敏感方向：Δb = (0, 10⁻⁶)'),
             size=13, color=RED, weight=700, anchor='start', o=0)
 
     sc.rect('t1', 20, 68, 96, 48, fill='#172136', stroke=BLUE, sw=1.3, rx=6, o=0)
@@ -41,7 +41,7 @@ def scene_diagonal_amplification():
     sc.text('t3b', 326, 106, f'{ro_bad:g} (100%)', size=13, color=RED, weight=700, o=0)
 
     # Bottom lane: safe direction Delta b = (1e-6, 0)
-    sc.text('h2', 20, 148, bi('Strong direction: Δb = (10⁻⁶, 0)', '稳健方向：Δb = (10⁻⁶, 0)'),
+    sc.text('h2', 20, 148, bi('Stiff direction: Δb = (10⁻⁶, 0)', '稳健方向：Δb = (10⁻⁶, 0)'),
             size=13, color=TEAL, weight=700, anchor='start', o=0)
 
     sc.rect('b1', 20, 160, 96, 48, fill='#172136', stroke=BLUE, sw=1.3, rx=6, o=0)
@@ -59,29 +59,29 @@ def scene_diagonal_amplification():
     sc.text('b3b', 326, 198, '10⁻⁶', size=13, color=TEAL, weight=700, o=0)
 
     # Bottom bar
-    sc.rect('bar', 20, 244, 360, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 16, 244, 368, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 244 + 20 + 5,
-            bi('κ₂ = 10⁶ is a worst-case bound, not every direction',
-               'κ₂ = 10⁶ 是最坏方向上界，并非每个方向都会达到'),
+            bi('κ₂ = 10⁶ caps worst-case stretch, not every direction',
+               '条件数 κ₂ = 10⁶ 是最坏方向上界，并非每个方向都放大'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: System with A = diag(1, 1e-6), b = (1, 0), perturb second entry
-    sc.change(bi('For A = diag(1, 10⁻⁶) and b = (1, 0), nudging b₂ by 10⁻⁶ is a 10⁻⁶ relative input change.',
-                 '对 A = diag(1, 10⁻⁶) 和 b = (1, 0)，把 b₂ 改动 10⁻⁶，相对输入变化仅为 10⁻⁶。'), {
+    sc.change(bi('With two equations and input b = (1, 0), changing b₂ from 0 to 10⁻⁶ shifts the input by one part in a million.',
+                 '两个方程、输入为 b = (1, 0) 时，把 b₂ 从 0 改成 10⁻⁶，输入只变了百万分之一。'), {
         'h1': {'o': 1}, 't1': {'o': 1, 'stroke': YELLOW}, 't1a': {'o': 1}, 't1b': {'o': 1},
     })
 
     # Step 2: Dividing by 1e-6 amplifies to 100% output change
-    sc.change(bi('Dividing by 10⁻⁶ turns that tiny nudge into Δx = (0, 1)—a 100% relative solution jump (1 = κ₂·10⁻⁶).',
-                 '除以 10⁻⁶ 后，这一微小扰动变成 Δx = (0, 1)，相对解变化高达 100%（恰好达到 κ₂·10⁻⁶）。'), {
+    sc.change(bi('Dividing by 10⁻⁶ blows that tiny nudge up to Δx = (0, 1)—a hundred-percent jump in the answer, hitting worst-case multiplier κ₂ = 10⁶.',
+                 '除以 10⁻⁶ 后，微小输入扰动被放大成解的变化 Δx = (0, 1)——相对原解跳变了整整一倍，触及条件数上界 κ₂ = 10⁶。'), {
         't1': {'stroke': BLUE}, 't1b': {'fill': WHITE},
         'ta1': {'o': 1}, 't2': {'o': 1, 'stroke': YELLOW}, 't2a': {'o': 1}, 't2b': {'o': 1, 'fill': YELLOW},
         'ta2': {'o': 1}, 't3': {'o': 1, 'stroke': YELLOW}, 't3a': {'o': 1}, 't3b': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Perturbing b1 instead gives zero amplification
-    sc.change(bi('Applying the same-size perturbation to b₁ gives Δx = (10⁻⁶, 0): relative output change stays 10⁻⁶.',
-                 '把同样大小的扰动加在 b₁ 上，得到 Δx = (10⁻⁶, 0)，相对输出变化仍只有 10⁻⁶。'), {
+    sc.change(bi('Nudging the first input b₁ by the exact same 10⁻⁶ instead gives Δx = (10⁻⁶, 0): relative answer change stays at 10⁻⁶.',
+                 '若把同样大小的 10⁻⁶ 扰动改加在第一个输入 b₁ 上，解的变化仅为 Δx = (10⁻⁶, 0)，相对变化仍为 10⁻⁶。'), {
         't2': {'stroke': RED}, 't2b': {'fill': RED}, 't3': {'stroke': RED}, 't3b': {'fill': RED},
         'h2': {'o': 1}, 'b1': {'o': 1, 'stroke': YELLOW}, 'b1a': {'o': 1}, 'b1b': {'o': 1},
         'ba1': {'o': 1}, 'b2': {'o': 1, 'stroke': YELLOW}, 'b2a': {'o': 1}, 'b2b': {'o': 1, 'fill': YELLOW},
@@ -89,8 +89,8 @@ def scene_diagonal_amplification():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('κ₂ = 10⁶ bounds the worst-case amplification; other directions can stay near 1.',
-                 'κ₂ = 10⁶ 给出最坏方向的放大上界，其他方向仍可保持在 1 附近。'), {
+    sc.change(bi('Condition number κ₂ = 10⁶ caps the worst-case relative amplification across directions; perturbations along stiffer directions stay calm.',
+                 '条件数 κ₂ = 10⁶ 衡量的是最敏感方向上的相对误差放大上界，并不代表每个方向的扰动都会被放大。'), {
         'b1': {'stroke': BLUE}, 'b2': {'stroke': TEAL}, 'b2b': {'fill': TEAL},
         'b3': {'stroke': TEAL}, 'b3b': {'fill': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},
@@ -100,53 +100,53 @@ def scene_diagonal_amplification():
 
 
 def scene_eigenvalues_vs_singular_values():
-    sc = Scene(bi('Why eigenvalues and det fail for κ₂', '为什么特征值和行列式不能代替 κ₂'), h=308)
+    sc = Scene(bi('Why eigenvalues and determinants mislead', '为什么特征值与行列式不能代替条件数'), h=308)
 
     # Left card: A = [[1, 10], [0, 1]]
-    sc.rect('c1', 20, 56, 172, 168, fill='#172136', stroke=RED, sw=1.4, rx=8, o=0)
-    sc.text('c1-h', 106, 80, 'A = [[1, 10], [0, 1]]', size=13, color=WHITE, weight=700, o=0)
-    sc.text('c1-e1', 106, 108, bi('Eigenvalues: 1, 1', '特征值：1, 1'), size=13, color=GREY, o=0)
-    sc.text('c1-e2', 106, 128, bi('Ratio = 1 (misleads)', '比值 = 1（误导）'), size=13, color=BLUE, weight=700, o=0)
-    sc.line('c1-d', 36, 144, 176, 144, color='#2c3b5c', sw=1.1, o=0)
-    sc.text('c1-s1', 106, 168, f'σ_max ≈ {s_max:.2f}', size=13, color=TEAL, o=0)
-    sc.text('c1-s2', 106, 188, f'σ_min ≈ {s_min:.3f}', size=13, color=TEAL, o=0)
-    sc.text('c1-k', 106, 212, f'κ₂ ≈ {k_tri:.2f}', size=14, color=RED, weight=700, o=0)
+    sc.rect('c1', 18, 56, 174, 168, fill='#172136', stroke=RED, sw=1.4, rx=8, o=0)
+    sc.text('c1-h', 105, 80, 'A = [[1, 10], [0, 1]]', size=13, color=WHITE, weight=700, o=0)
+    sc.text('c1-e1', 105, 108, bi('Eigenvalues: 1, 1', '特征值：1, 1'), size=13, color=GREY, o=0)
+    sc.text('c1-e2', 105, 128, bi('Ratio = 1 (misleads)', '比值 = 1（误导）'), size=13, color=BLUE, weight=700, o=0)
+    sc.line('c1-d', 34, 144, 176, 144, color='#2c3b5c', sw=1.1, o=0)
+    sc.text('c1-s1', 105, 168, bi(f'max stretch σ₁ ≈ {s_max:.2f}', f'最大伸缩 σ₁ ≈ {s_max:.2f}'), size=13, color=TEAL, o=0)
+    sc.text('c1-s2', 105, 188, bi(f'min stretch σ₂ ≈ {s_min:.3f}', f'最小伸缩 σ₂ ≈ {s_min:.3f}'), size=13, color=TEAL, o=0)
+    sc.text('c1-k', 105, 212, f'κ₂ = σ₁/σ₂ ≈ {k_tri:.2f}', size=14, color=RED, weight=700, o=0)
 
     # Right card: 10^-12 I
-    sc.rect('c2', 208, 56, 172, 168, fill='#172136', stroke=TEAL, sw=1.4, rx=8, o=0)
-    sc.text('c2-h', 294, 80, 'B = 10⁻¹² I', size=13, color=WHITE, weight=700, o=0)
-    sc.text('c2-d1', 294, 108, bi('det(B) = 10⁻²⁴', '行列式 = 10⁻²⁴'), size=13, color=GREY, o=0)
-    sc.text('c2-d2', 294, 128, bi('Tiny det (misleads)', '极小行列式（误导）'), size=13, color=BLUE, weight=700, o=0)
-    sc.line('c2-d', 224, 144, 364, 144, color='#2c3b5c', sw=1.1, o=0)
-    sc.text('c2-s1', 294, 168, 'σ_max = 10⁻¹²', size=13, color=TEAL, o=0)
-    sc.text('c2-s2', 294, 188, 'σ_min = 10⁻¹²', size=13, color=TEAL, o=0)
-    sc.text('c2-k', 294, 212, f'κ₂ = {k_scale:g}', size=14, color=TEAL, weight=700, o=0)
+    sc.rect('c2', 208, 56, 174, 168, fill='#172136', stroke=TEAL, sw=1.4, rx=8, o=0)
+    sc.text('c2-h', 295, 80, 'B = 10⁻¹² I', size=13, color=WHITE, weight=700, o=0)
+    sc.text('c2-d1', 295, 108, bi('Determinant = 10⁻²⁴', '行列式 = 10⁻²⁴'), size=13, color=GREY, o=0)
+    sc.text('c2-d2', 295, 128, bi('Tiny size (misleads)', '数值极小（误导）'), size=13, color=BLUE, weight=700, o=0)
+    sc.line('c2-d', 224, 144, 366, 144, color='#2c3b5c', sw=1.1, o=0)
+    sc.text('c2-s1', 295, 168, bi('max stretch σ₁ = 10⁻¹²', '最大伸缩 σ₁ = 10⁻¹²'), size=13, color=TEAL, o=0)
+    sc.text('c2-s2', 295, 188, bi('min stretch σ₂ = 10⁻¹²', '最小伸缩 σ₂ = 10⁻¹²'), size=13, color=TEAL, o=0)
+    sc.text('c2-k', 295, 212, f'κ₂ = σ₁/σ₂ = {k_scale:g}', size=14, color=TEAL, weight=700, o=0)
 
     # Bottom bar
-    sc.rect('bar', 16, 244, 368, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 12, 244, 376, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 244 + 20 + 5,
-            bi('σ_max/σ_min (real symmetric invertible: |λ|)',
-               '一般矩阵看 σ_max/σ_min（实对称可逆阵也可看 |λ|）'),
+            bi('Use singular ratio σ₁/σ₂ (matches |λ| if symmetric)',
+               '一般矩阵看奇异值比 σ₁/σ₂（实对称可逆阵才等于 |λ| 之比）'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Triangular matrix has both eigenvalues = 1
-    sc.change(bi('For the nonsymmetric shear A = [[1, 10], [0, 1]], both eigenvalues equal 1, giving ratio 1.',
-                 '对非对称剪切矩阵 A = [[1, 10], [0, 1]]，两个特征值都是 1，比值看似为 1。'), {
+    sc.change(bi('For the triangular, nonsymmetric matrix A = [[1, 10], [0, 1]], both eigenvalues equal one, so their ratio looks harmless.',
+                 '对于上三角的非对称矩阵 A = [[1, 10], [0, 1]]，它的两个特征值都等于一，特征值之比看似毫无放大风险。'), {
         'c1': {'o': 1, 'stroke': YELLOW}, 'c1-h': {'o': 1},
         'c1-e1': {'o': 1}, 'c1-e2': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 2: True singular values reveal kappa_2 ≈ 101.99
-    sc.change(bi('Yet A stretches directions unevenly: σ_max ≈ 10.10 and σ_min ≈ 0.099, so κ₂(A) ≈ 101.99.',
-                 '但它在不同方向伸缩极不均匀：σ_max ≈ 10.10、σ_min ≈ 0.099，实际 κ₂(A) ≈ 101.99。'), {
+    sc.change(bi(f'Yet A stretches one direction by {s_max:.2f} and pinches another to {s_min:.3f} (its singular values), making κ₂(A) ≈ {k_tri:.2f}.',
+                 f'但该矩阵在最拉伸方向放大约 {s_max:.2f} 倍、最压缩方向缩至 {s_min:.3f}（即奇异值），真实条件数 κ₂(A) 约为 {k_tri:.2f}。'), {
         'c1-e2': {'fill': BLUE},
         'c1-d': {'o': 1}, 'c1-s1': {'o': 1}, 'c1-s2': {'o': 1},
         'c1-k': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Tiny determinant 10^-12 I still has kappa_2 = 1
-    sc.change(bi('Conversely, B = 10⁻¹²I has a tiny determinant 10⁻²⁴, yet equal singular values keep κ₂(B) = 1.',
-                 '反过来，B = 10⁻¹²I 的行列式小到 10⁻²⁴，但奇异值相等，条件数 κ₂(B) 恰好为 1。'), {
+    sc.change(bi('Conversely, scaling the identity to B = 10⁻¹²I gives a tiny determinant 10⁻²⁴, yet equal stretch in all directions keeps κ₂(B) = 1.',
+                 '反过来，均匀缩小的矩阵 B = 10⁻¹²I 行列式小到 10⁻²⁴，但各方向伸缩完全一致，相对条件数 κ₂(B) 仍为 1。'), {
         'c1': {'stroke': RED}, 'c1-k': {'fill': RED},
         'c2': {'o': 1, 'stroke': YELLOW}, 'c2-h': {'o': 1},
         'c2-d1': {'o': 1}, 'c2-d2': {'o': 1},
@@ -155,8 +155,8 @@ def scene_eigenvalues_vs_singular_values():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Always use σ_max / σ_min for κ₂; |λ_max| / |λ_min| works for real symmetric invertible matrices, not in general.',
-                 '计算 κ₂ 应始终用 σ_max / σ_min；特征值绝对值之比对可逆实对称矩阵成立，但不普遍成立。'), {
+    sc.change(bi('Compute κ₂ from largest over smallest singular stretch; eigenvalue ratios match it on real symmetric invertible matrices, not in general.',
+                 '计算条件数 κ₂ 应取最大与最小奇异值（伸缩率）之比；特征值绝对值之比仅适用于可逆实对称矩阵。'), {
         'c2': {'stroke': TEAL}, 'c2-k': {'fill': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

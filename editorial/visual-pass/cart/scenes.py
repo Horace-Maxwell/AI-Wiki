@@ -64,14 +64,14 @@ dims = {}
 
 
 def scene_cost_complexity_pruning_path():
-    sc = Scene(bi('CART cost-complexity pruning path',
-                  'CART 代价复杂度剪枝路径'), h=308)
+    sc = Scene(bi('Pruning a tree as leaf penalty α grows',
+                  '随叶子惩罚 α 增大的回归树剪枝路径'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=50, w=186, h=148,
+    ax = Axes(sc, 'ax', x=46, y=50, w=178, h=148,
               xlim=(-0.5, 7.5), ylim=(0.0, 10.5),
               xticks=[0, 2, 4, 6], yticks=[0, 3, 6, 9],
               xlabel=bi('load x', '负载 x'),
-              ylabel=bi('time y', '冷却时间 y'), shown=False)
+              ylabel=bi('time y', '时间 y'), shown=False)
 
     # Vertical split at root_thr = 7/2
     sc.line('split', ax.X(float(root_thr)), ax.Y(0.0), ax.X(float(root_thr)), ax.Y(10.2),
@@ -103,19 +103,19 @@ def scene_cost_complexity_pruning_path():
         sc.circle(f'pt-{idx}', ax.X(xv), ax.Y(yv), r=4.0, fill=BLUE, stroke=WHITE, sw=0.9, o=0)
 
     # Right summary card
-    sc.rect('card', 242, 50, 144, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 314, 70, bi('α | L | tr / val', 'α | 叶 | 训 / 验'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 314, 98, f'{a0} | {l0} | {tr0} / {va0}', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 314, 124, f'{a1} | {l1} | {tr1} / {va1}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 314, 150, f'{a2} | {l2} | {tr2} / {va2}', size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 314, 178, bi(f'val picks {chosen["alpha"]}', f'验证选 α={chosen["alpha"]}'),
+    sc.rect('card', 232, 50, 158, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 311, 70, bi('α | leaves | train/val', 'α | 叶数 | 训练/验证'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 311, 98, f'{a0} | {l0} | {tr0} / {va0}', size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 311, 124, f'{a1} | {l1} | {tr1} / {va1}', size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 311, 150, f'{a2} | {l2} | {tr2} / {va2}', size=13, color=RED, weight=700, o=0)
+    sc.text('r4', 311, 178, bi(f'chosen: α = {chosen["alpha"]}', f'选中 α = {chosen["alpha"]}'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 12, 246, 376, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi(f'Tied weak links cut together: {l0} → {l1} → {l2} leaves',
-               f'并列最弱分支同时剪去：{l0} → {l1} → {l2} 叶'),
+            bi(f'Tied weakest branches cut at once: {l0} → {l1} → {l2} leaves',
+               f'并列最弱分支同时剪去：叶数从 {l0} 直接跳到 {l1} 再到 {l2}'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Full 8-leaf tree (alpha = 0)
@@ -124,12 +124,12 @@ def scene_cost_complexity_pruning_path():
         s1[f'pt-{idx}'] = {'o': 1}
     s1.update({'fit8': {'o': 1, 'stroke': YELLOW},
                'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'At α = {a0}, the grown tree has {l0} leaves and training MSE {tr0}, memorizing every reading; validation MSE is {va0}.',
-                 f'α = {a0} 时完整树有 {l0} 个叶子，训练 MSE 为 {tr0}，记住了每次读数；验证 MSE 为 {va0}。'), s1)
+    sc.change(bi(f'In this hypothetical cooling-time example, penalty α = {a0} keeps all {l0} leaves: training error (MSE) is {tr0}, validation error {va0}.',
+                 f'在这个假设的冷却时间例子里，叶子惩罚 α = {a0} 时保留全部 {l0} 个叶子：训练误差（MSE）为 {tr0}，验证误差为 {va0}。'), s1)
 
     # Step 2: Weakest-link cut at alpha = 1/24 -> 2 leaves
-    sc.change(bi(f'Both 4-point branches tie at g = (1/8)/3 = {a1}: cutting all ties jumps directly to {l1} leaves ({mean_left}, {mean_right}) with train {tr1}, val {va1}.',
-                 f'两条 4 点分支在 g = (1/8)/3 = {a1} 并列：同时剪去直接跳至 {l1} 叶（{mean_left} 与 {mean_right}），训练 {tr1}、验证 {va1}。'), {
+    sc.change(bi(f'Both four-point branches tie in cost per leaf removed at α = {a1}, collapsing together to {l1} leaves with training MSE {tr1}, validation {va1}.',
+                 f'两侧四点分支的单叶剪枝代价在 α = {a1} 并列最弱，同时剪去后直接跳至 {l1} 叶，训练误差 {tr1}，验证误差 {va1}。'), {
         'fit8': {'stroke': BLUE, 'o': 0.35}, 'r1': {'fill': BLUE},
         'split': {'o': 1, 'stroke': YELLOW}, 'split-l': {'o': 1, 'fill': YELLOW},
         'fit2-l': {'o': 1, 'stroke': YELLOW}, 'fit2-r': {'o': 1, 'stroke': YELLOW},
@@ -137,16 +137,16 @@ def scene_cost_complexity_pruning_path():
     })
 
     # Step 3: Final collapse at alpha = 49/4 -> 1 leaf
-    sc.change(bi(f'Collapsing the root at α = {a2} leaves {l2} leaf predicting {mean_all}, with training MSE {tr2} and validation MSE {va2}.',
-                 f'在 α = {a2} 收缩根节点只剩 {l2} 叶，预测恒为 {mean_all}，训练 MSE {tr2}，验证 MSE {va2}。'), {
+    sc.change(bi(f'Raising the penalty to α = {a2} collapses the root into one single leaf predicting {mean_all}, so training MSE rises to {tr2} and validation to {va2}.',
+                 f'当惩罚升至 α = {a2} 时，根节点也收缩为单个叶子并恒预测 {mean_all}，训练误差升至 {tr2}，验证误差升至 {va2}。'), {
         'split': {'stroke': GREY}, 'split-l': {'fill': GREY},
         'fit2-l': {'stroke': TEAL}, 'fit2-r': {'stroke': TEAL}, 'r2': {'fill': TEAL},
         'fit1': {'o': 1, 'stroke': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Validation selects 2-leaf member without altering path
-    sc.change(bi(f'Validation selects α = {chosen["alpha"]} ({l1} leaves) without recomputing thresholds or training breakpoints; no intermediate leaf counts are required.',
-                 f'验证集选出 α = {chosen["alpha"]}（{l1} 叶），不重算阈值或训练断点；路径不必包含每个中间叶数。'), {
+    sc.change(bi(f'Validation data picks α = {chosen["alpha"]} ({l1} leaves) from this fixed path without refitting splits; intermediate leaf counts need not appear.',
+                 f'验证集直接从这条固定路径中选出 α = {chosen["alpha"]}（{l1} 叶），无需重算分裂点；中间叶数也不必逐一出现。'), {
         'fit1': {'stroke': RED}, 'r3': {'fill': RED},
         'r4': {'o': 1, 'fill': YELLOW}, 'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -155,10 +155,10 @@ def scene_cost_complexity_pruning_path():
 
 
 def scene_greedy_split_vs_optimal_pruning():
-    sc = Scene(bi('Greedy 3-leaf pruning vs alternative partition',
-                  '贪心树三叶剪枝对照另一三叶划分'), h=308)
+    sc = Scene(bi('Pruning one greedy tree vs another split',
+                  '贪心树的最优剪枝与另一三叶树对比'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=50, w=186, h=148,
+    ax = Axes(sc, 'ax', x=46, y=50, w=180, h=148,
               xlim=(-0.5, 4.5), ylim=(-0.3, 3.5),
               xticks=[0, 1, 2, 3, 4], yticks=[0, 1, 2, 3],
               xlabel='x', ylabel='y', shown=False)
@@ -194,26 +194,26 @@ def scene_greedy_split_vs_optimal_pruning():
         sc.circle(f'pt-{idx}', ax.X(xv), ax.Y(yv), r=4.4, fill=BLUE, stroke=WHITE, sw=1.0, o=0)
 
     # Right summary card
-    sc.rect('card', 242, 50, 144, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 314, 70, bi('3-leaf MSE', '三叶训练 MSE'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 314, 98, bi(f'greedy split {g_root}', f'贪心根 {g_root}'), size=13, color=RED, weight=700, o=0)
-    sc.text('r2', 314, 124, bi(f'pruned: {greedy3_mse}', f'剪枝最优: {greedy3_mse}'), size=13, color=RED, weight=700, o=0)
-    sc.text('r3', 314, 152, bi(f'alt: {alt_mse}', f'另一划分: {alt_mse}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 314, 178, f'({alt_preds[0]}, {alt_preds[3]}, {alt_preds[4]})', size=13, color=TEAL, weight=700, o=0)
+    sc.rect('card', 236, 50, 154, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 313, 70, bi('Three-leaf MSE', '三叶树均方误差'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 313, 98, bi(f'greedy root {g_root}', f'贪心首切 {g_root}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r2', 313, 124, bi(f'best pruned: {greedy3_mse}', f'剪枝最佳: {greedy3_mse}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r3', 313, 152, bi(f'other tree: {alt_mse}', f'另一棵树: {alt_mse}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 313, 178, f'({alt_preds[0]}, {alt_preds[3]}, {alt_preds[4]})', size=13, color=TEAL, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 12, 246, 376, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('Optimal pruning covers one tree, not all binary trees',
-               '最优剪枝只覆盖给定树的子族，不覆盖全部二元树'),
+            bi('Pruning searches subtrees of one tree, not all trees',
+               '剪枝只在已长成的那棵树内部寻优，不遍历所有树'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Five observations
     s1 = ax.show(1)
     for idx in range(len(rows2)):
         s1[f'pt-{idx}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi('Five points with x = 0..4 and targets (0, 0, 1, 3, 0) test what cost-complexity pruning can and cannot reach.',
-                 '输入 x = 0..4、目标 (0, 0, 1, 3, 0) 这五个点用来检验代价复杂度剪枝的能力边界。'), s1)
+    sc.change(bi('Five made-up points across x from zero to four, peaking at y = 3 near x = 3, show what pruning an already-grown tree cannot fix.',
+                 '在 x 从零到四的五个虚构观测点（x = 3 处达到峰值 y = 3）上，可以看到仅对已长成的树做剪枝有什么局限。'), s1)
 
     # Step 2: Greedy first split at 3/2 -> best 3-leaf pruning MSE 2/5
     s2 = {'g-split': {'o': 1, 'stroke': YELLOW}, 'g-split-l': {'o': 1, 'fill': YELLOW},
@@ -221,20 +221,20 @@ def scene_greedy_split_vs_optimal_pruning():
           'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW}}
     for idx in range(len(rows2)):
         s2[f'pt-{idx}'] = {'stroke': WHITE}
-    sc.change(bi(f'Greedy growth splits first at x = {g_root}; among all 3-leaf prunings of that tree, the best training MSE is {greedy3_mse}.',
-                 f'贪心生长先在 x = {g_root} 分裂；该树所有三叶剪枝中，最佳训练 MSE 为 {greedy3_mse}。'), s2)
+    sc.change(bi(f'Growing greedily splits first at x = {g_root}; among every three-leaf subtree pruned from this tree, the lowest MSE is {greedy3_mse}.',
+                 f'贪心生长第一步先在 x = {g_root} 切分；把这棵树剪成任意三叶子树，能得到的最低训练均方误差是 {greedy3_mse}。'), s2)
 
     # Step 3: Alternative 3-leaf partition -> MSE 2/15
-    sc.change(bi(f'Grouping (0, 1, 2) together and isolating 3 and 4 gives predictions ({alt_preds[0]}, {alt_preds[3]}, {alt_preds[4]}) and MSE {alt_mse} < {greedy3_mse}.',
-                 f'若把 (0, 1, 2) 归为一组并分别隔离 3 与 4，预测为 ({alt_preds[0]}, {alt_preds[3]}, {alt_preds[4]})，MSE 降至 {alt_mse} < {greedy3_mse}。'), {
+    sc.change(bi(f'A different three-leaf tree groups the first three points and isolates the last two, predicting ({alt_preds[0]}, {alt_preds[3]}, {alt_preds[4]}) with lower MSE {alt_mse}.',
+                 f'另一棵三叶树把前三个点归为一组并分别隔离后两点，预测值为 ({alt_preds[0]}, {alt_preds[3]}, {alt_preds[4]})，误差降至更低的 {alt_mse}。'), {
         'g-split': {'stroke': RED}, 'g-split-l': {'fill': RED}, 'g-fit': {'stroke': RED},
         'r1': {'fill': RED}, 'r2': {'fill': RED},
         'a-fit': {'o': 1, 'stroke': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Scope of optimal pruning
-    sc.change(bi('No pruning of the greedy tree can recover that partition: pruning optimizes over subtrees of the grown tree, not global tree growth.',
-                 '无论怎样剪原来的贪心树都无法得到这一划分：剪枝最优性只针对给定树族，不保证全局最优生长。'), {
+    sc.change(bi('No amount of pruning can turn the greedy tree into that better split: pruning only removes branches from the tree already grown.',
+                 '无论怎样剪枝都无法把原贪心树变成那种更优划分：剪枝只能删去已有分支，不能改写早期的分裂位置。'), {
         'a-fit': {'stroke': TEAL}, 'r3': {'fill': TEAL}, 'r4': {'fill': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

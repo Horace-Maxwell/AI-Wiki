@@ -22,13 +22,13 @@ dims = {}
 
 
 def scene_bias_variance_tradeoff_curve():
-    sc = Scene(bi('Shrinkage: bias², variance & test MSE',
-                  '收缩系数：偏差平方、方差与测试误差'), h=308)
+    sc = Scene(bi('A slight pull toward zero can cut error',
+                  '往零收一点，反而能让新数据更准'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=50, w=206, h=148,
+    ax = Axes(sc, 'ax', x=46, y=50, w=202, h=148,
               xlim=(0, 1.05), ylim=(0, 1.68),
               xticks=[0, 0.5, 1.0], yticks=[0, 0.5, 1.0, 1.5],
-              xlabel='a', ylabel=bi('MSE', '均方误差'), shown=False)
+              xlabel=bi('keep factor a', '保留倍数 a'), ylabel=bi('squared error', '均方误差'), shown=False)
 
     aa = [i / 60 for i in range(61)]
     mu_f = float(mu)
@@ -61,19 +61,19 @@ def scene_bias_variance_tradeoff_curve():
     sc.circle('p1-te', ax.X(1.0), ax.Y(float(r1['test'])), 4.5, fill=BLUE, o=0)
     sc.circle('p1-tr', ax.X(1.0), ax.Y(float(r1['train'])), 4.5, fill=RED, o=0)
 
-    # Right summary card (all values formatted from experiment())
-    sc.rect('card', 262, 50, 126, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 325, 70, f'n={n_obs}, μ={mu}', size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 325, 96, bi(f'a=0: {r0["test"]}', f'a=0: {r0["test"]}'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r2', 325, 122, bi(f'a*={a_opt}: {ro["test"]}', f'a*={a_opt}: {ro["test"]}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 325, 148, bi(f'a=1 test: {r1["test"]}', f'a=1 测试: {r1["test"]}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r4', 325, 174, bi(f'a=1 train: {r1["train"]}', f'a=1 训练: {r1["train"]}'), size=13, color=RED, weight=700, o=0)
+    # Right summary card
+    sc.rect('card', 256, 50, 136, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 324, 70, bi(f'{n_obs} draws, true {mu}', f'{n_obs} 次读数，真值 {mu}'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 324, 96, bi(f'a=0 test: {r0["test"]}', f'a=0 测试：{r0["test"]}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r2', 324, 122, bi(f'a*={a_opt} test: {ro["test"]}', f'a*={a_opt} 测试：{ro["test"]}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 324, 148, bi(f'a=1 test: {r1["test"]}', f'a=1 测试：{r1["test"]}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r4', 324, 174, bi(f'a=1 train: {r1["train"]}', f'a=1 训练：{r1["train"]}'), size=13, color=RED, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi(f'Oracle a*={a_opt} uses true μ; best train has worst test',
-               f'预知真值的 a*={a_opt} 需真实 μ；最优训练拟合测试误差最大'),
+    sc.rect('bar', 12, 246, 376, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi(f'Ideal a*={a_opt} needs true {mu}; best train fit tests worst',
+               f'理想倍数 a*={a_opt} 依赖未知真值；训练最好时测试反而最差'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Bias^2 falls from 1/4 to 0 while Variance rises from 0 to 1/2
@@ -83,12 +83,12 @@ def scene_bias_variance_tradeoff_curve():
         'c-var': {'o': 1, 'stroke': YELLOW}, 'lbl-var': {'o': 1, 'fill': YELLOW},
         'card': {'o': 1}, 'ch': {'o': 1},
     })
-    sc.change(bi(f'As a grows from 0 to 1, Bias² drops from {r0["bias2"]} to {r1["bias2"]} while Variance rises from {r0["variance"]} to {r1["variance"]}.',
-                 f'当 a 从 0 增到 1，偏差平方从 {r0["bias2"]} 降到 {r1["bias2"]}，方差则从 {r0["variance"]} 升到 {r1["variance"]}。'), s1)
+    sc.change(bi(f'Keep a share a of a two-reading average (teaching example). Raising a cuts built-in miss (bias²) to 0 but raises swing (variance) to {r1["variance"]}.',
+                 f'取两次读数平均的一部分 a（教学例子）。a 变大会让固有偏差² 降到 0，但让波动（方差）升到 {r1["variance"]}。'), s1)
 
     # Step 2: Test MSE curve + endpoints a=0 (5/4) and a=1 (3/2)
-    sc.change(bi(f'Adding noise {r0["noise"]} gives expected test MSE: {r0["test"]} at a = 0 and {r1["test"]} at the unbiased mean a = 1.',
-                 f'加上噪声 {r0["noise"]} 得期望测试误差：a = 0 时为 {r0["test"]}，无偏均值 a = 1 时升至 {r1["test"]}。'), {
+    sc.change(bi(f'Adding fresh-reading noise of {r0["noise"]} gives expected test error: {r0["test"]} at zero and {r1["test"]} at the plain sample average.',
+                 f'再加上新读数自带的噪声 {r0["noise"]} 就得到期望测试误差：全压成零时为 {r0["test"]}，直接取样本均值时升为 {r1["test"]}。'), {
         'c-bias': {'stroke': PURPLE}, 'lbl-bias': {'fill': PURPLE},
         'c-var': {'stroke': TEAL}, 'lbl-var': {'fill': TEAL},
         'c-test': {'o': 1, 'stroke': YELLOW}, 'lbl-test': {'o': 1, 'fill': YELLOW},
@@ -97,8 +97,8 @@ def scene_bias_variance_tradeoff_curve():
     })
 
     # Step 3: Expected training MSE drops monotonically to 1/2 at a=1
-    sc.change(bi(f'Expected training MSE drops monotonically to {r1["train"]} at a = 1: the best training fit has the worst test MSE ({r1["test"]}).',
-                 f'期望训练误差单调降至 a = 1 处的 {r1["train"]}：训练拟合最好，期望测试误差（{r1["test"]}）却最大。'), {
+    sc.change(bi(f'Training error falls all the way down to {r1["train"]} at the plain average—so the best training fit of these three has the worst test error ({r1["test"]}).',
+                 f'期望训练误差却一路降到样本均值处的 {r1["train"]}：这三种里训练拟合最好的一端，期望测试误差（{r1["test"]}）反而最大。'), {
         'c-test': {'stroke': BLUE}, 'lbl-test': {'fill': BLUE}, 'p0': {'fill': BLUE},
         'r1': {'fill': PURPLE},
         'c-train': {'o': 1, 'stroke': YELLOW}, 'lbl-train': {'o': 1, 'fill': YELLOW},
@@ -106,8 +106,8 @@ def scene_bias_variance_tradeoff_curve():
     })
 
     # Step 4: Oracle a* = 1/3 minimizes test MSE at 7/6 (train MSE 5/6)
-    sc.change(bi(f'Oracle shrinkage a* = {a_opt} minimizes test MSE at {ro["test"]} (train {ro["train"]}), but choosing it requires the unknown μ = {mu}.',
-                 f'预知真值的收缩 a* = {a_opt} 使测试误差最小为 {ro["test"]}（训练 {ro["train"]}），但计算它需要未知真值 μ = {mu}。'), {
+    sc.change(bi(f'Keeping a = {a_opt} hits the lowest test error ({ro["test"]}, training {ro["train"]}), though picking {a_opt} here used the hidden true value.',
+                 f'保留 a = {a_opt} 时测试误差降到最低的 {ro["test"]}（训练为 {ro["train"]}），但算出这个 {a_opt} 用到了未知的真值。'), {
         'p1-te': {'fill': BLUE}, 'r3': {'fill': BLUE},
         'c-train': {'stroke': RED}, 'lbl-train': {'fill': RED}, 'p1-tr': {'fill': RED}, 'r4': {'fill': RED},
         'v-opt': {'o': 1}, 'lbl-opt': {'o': 1},
@@ -120,18 +120,18 @@ def scene_bias_variance_tradeoff_curve():
 
 
 def scene_error_decomposition_and_scope():
-    sc = Scene(bi('Squared-loss decomposition & its scope',
-                  '平方损失三项分解与适用范围'), h=308)
+    sc = Scene(bi('Three parts of test squared error',
+                  '把新数据上的平方误差拆成三块'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=50, w=200, h=148,
+    ax = Axes(sc, 'ax', x=46, y=50, w=196, h=148,
               xlim=(0, 3.6), ylim=(0, 1.75),
               xticks=[], yticks=[0, 0.5, 1.0, 1.5],
-              ylabel=bi('MSE', '均方误差'), shown=False)
+              ylabel=bi('squared error', '均方误差'), shown=False)
 
     items = [
-        (f'a=0', r0),
+        ('a=0', r0),
         (f'a*={a_opt}', ro),
-        (f'a=1', r1),
+        ('a=1', r1),
     ]
     xs = [0.65, 1.80, 2.95]
     bw = 26
@@ -156,18 +156,18 @@ def scene_error_decomposition_and_scope():
         sc.text(f'xl-{i}', cx, y0 + 18, lbl, size=13, color=GREY, weight=700, o=0)
 
     # Right breakdown card
-    sc.rect('card', 256, 50, 132, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 322, 70, bi('Test = N + B² + V', '测试 = 噪 + 偏² + 方'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 322, 98, bi(f'Noise: {r0["noise"]}', f'噪声: {r0["noise"]}'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r2', 322, 124, f'0: {r0["bias2"]}+{r0["variance"]}', size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r3', 322, 150, f'{a_opt}: {ro["bias2"]}+{ro["variance"]}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 322, 176, f'1: {r1["bias2"]}+{r1["variance"]}', size=13, color=BLUE, weight=700, o=0)
+    sc.rect('card', 252, 50, 140, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 322, 70, bi('Noise + Bias² + Var', '噪声 + 偏差² + 方差'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 322, 98, bi(f'Base noise: {r0["noise"]}', f'固有噪声：{r0["noise"]}'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r2', 322, 124, f'a=0: +{r0["bias2"]} + {r0["variance"]}', size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r3', 322, 150, f'a*={a_opt}: +{ro["bias2"]} + {ro["variance"]}', size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 322, 176, f'a=1: +{r1["bias2"]} + {r1["variance"]}', size=13, color=BLUE, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Squared loss & independent Y only; no forced U-shape',
-               '仅适用于平方损失与独立 Y；不强制 U 形曲线'),
+    sc.rect('bar', 12, 246, 376, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('For squared error on fresh data only; U-shape not forced',
+               '仅适用于独立新数据的平方损失；参数变多未必呈 U 形曲线'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Irreducible noise floor = 1 for all three rules
@@ -176,12 +176,12 @@ def scene_error_decomposition_and_scope():
         s1[f'n-{i}'] = {'o': 1, 'stroke': YELLOW}
         s1[f'xl-{i}'] = {'o': 1}
     s1.update({'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'All three rules share the same irreducible noise floor {r0["noise"]}, relative to the available features and target distribution.',
-                 f'三种规则共享同一不可约噪声下限 {r0["noise"]}（相对当前可用特征与目标分布而言）。'), s1)
+    sc.change(bi(f'All three rules face the same base noise of {r0["noise"]} on a fresh reading—spread that even knowing the true average cannot remove.',
+                 f'面对一条独立的新读数，三种规则都要承受同样大小的固有噪声 {r0["noise"]}——就算知道真值也消不掉。'), s1)
 
     # Step 2: Add Bias^2 and Variance stacks
-    sc.change(bi(f'Adding Bias² + Variance gives test MSE {r0["test"]} at a=0, {ro["test"]} at a*={a_opt}, and {r1["test"]} at a=1.',
-                 f'叠加偏差平方与方差后，期望测试误差在 a=0、{a_opt}、1 处分别为 {r0["test"]}、{ro["test"]} 与 {r1["test"]}。'), {
+    sc.change(bi(f'Stacking squared bias (purple) and variance (teal) on top gives total test error {r0["test"]}, {ro["test"]}, and {r1["test"]}.',
+                 f'在噪声上方叠加上紫色的偏差平方与青色的方差，得到三根柱子的期望测试总误差：{r0["test"]}、{ro["test"]} 和 {r1["test"]}。'), {
         'n-0': {'stroke': GREY}, 'n-1': {'stroke': GREY}, 'n-2': {'stroke': GREY},
         'r1': {'fill': GREY},
         'b-0': {'o': 1, 'stroke': YELLOW}, 'b-1': {'o': 1, 'stroke': YELLOW},
@@ -191,8 +191,8 @@ def scene_error_decomposition_and_scope():
     })
 
     # Step 3: Overlay expected training MSE markers (red)
-    sc.change(bi(f'These lines mark expected training MSE ({r0["train"]}, {ro["train"]}, {r1["train"]}): each training label helped set its own fit, breaking the identity.',
-                 f'这些线标出期望训练误差（{r0["train"]}、{ro["train"]}、{r1["train"]}）：训练标签参与决定了自身的拟合，不满足独立测试假设。'), {
+    sc.change(bi(f'Red lines mark training error: {r0["train"]}, {ro["train"]}, {r1["train"]}. It sits at or below test error because the training data helped set the prediction.',
+                 f'红横线标出期望训练误差（{r0["train"]}、{ro["train"]}、{r1["train"]}）：它不高于测试误差，因为训练数据参与了预测的形成。'), {
         'b-0': {'stroke': PURPLE}, 'b-1': {'stroke': PURPLE},
         'v-1': {'stroke': TEAL}, 'v-2': {'stroke': TEAL},
         'top-0': {'fill': WHITE}, 'top-1': {'fill': WHITE}, 'top-2': {'fill': WHITE},
@@ -200,9 +200,9 @@ def scene_error_decomposition_and_scope():
         'tr-0': {'o': 1, 'stroke': YELLOW}, 'tr-1': {'o': 1, 'stroke': YELLOW}, 'tr-2': {'o': 1, 'stroke': YELLOW},
     })
 
-    # Step 4: Scope takeaway (squared loss only, no forced U-shape)
-    sc.change(bi('The three-term identity is for squared loss (accuracy and 0-1 loss do not automatically share it) and does not force a U-shaped curve in parameter count.',
-                 '三项分解仅针对平方损失（不自动适用于准确率或零一损失），也不强制随参数量呈 U 形曲线。'), {
+    # Step 4: Scope takeaway
+    sc.change(bi('This three-way split holds for squared error on independent test items; it does not apply directly to accuracy or force a U-curve.',
+                 '这套三项拆分针对独立新样本的平方误差，既不能直接套用到分类准确率，也不强迫模型随参数量呈 U 形变化。'), {
         'tr-0': {'stroke': RED}, 'tr-1': {'stroke': RED}, 'tr-2': {'stroke': RED},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

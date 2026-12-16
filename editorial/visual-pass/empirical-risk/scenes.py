@@ -37,24 +37,22 @@ dims = {}
 
 
 def scene_empirical_vs_population_risk():
-    sc = Scene(bi('Empirical risk vs population risk across H',
-                  '假设类 H 上的经验风险与总体风险对比'), h=308)
+    sc = Scene(bi('Best on the sample is not best overall',
+                  '样本上零失误，总体上却未必最好'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=58, w=332, h=132,
               xlim=(-0.55, 3.55), ylim=(0.0, 1.16),
               xticks=[], yticks=[0.0, 0.5, 1.0],
-              xlabel=bi('hypothesis h in H', '假设 h ∈ H'),
-              ylabel=bi('risk', '风险'), shown=False)
+              xlabel=bi('candidate rule', '四条候选规则'),
+              ylabel=bi('error rate', '错误率'), shown=False)
 
-    sc.rect('lgE', 112, 41, 10, 10, fill=BLUE, fill_opacity=0.72, stroke=BLUE, sw=1.1, rx=2, o=0)
-    sc.text('lgEt', 176, 50, bi('empirical R_S', '经验风险 R_S'), size=13, color=BLUE, o=0)
-    sc.rect('lgP', 244, 41, 10, 10, fill=RED, fill_opacity=0.70, stroke=RED, sw=1.1, rx=2, o=0)
-    sc.text('lgPt', 312, 50, bi('population R', '总体风险 R'), size=13, color=RED, o=0)
+    sc.rect('lgE', 136, 41, 10, 10, fill=BLUE, fill_opacity=0.72, stroke=BLUE, sw=1.1, rx=2, o=0)
+    sc.text('lgEt', 152, 50, bi('sample error', '样本错误率'), size=13, color=BLUE, anchor='start', o=0)
+    sc.rect('lgP', 248, 41, 10, 10, fill=RED, fill_opacity=0.70, stroke=RED, sw=1.1, rx=2, o=0)
+    sc.text('lgPt', 264, 50, bi('true overall error', '总体错误率'), size=13, color=RED, anchor='start', o=0)
 
     zh_names = {'none': '全 0', 'high-only': '仅高档', 'from-middle': '中高档', 'all': '全 1'}
     short_labels = [bi(name, zh_names[name]) for name, _ in H]
-    emp_list = [str(emp_map[name]) for name, _ in H]
-    pop_list = [str(pop_map[name]) for name, _ in H]
     bw = 22
     for i, ((name, _), slbl) in enumerate(zip(H, short_labels)):
         cx = ax.X(i)
@@ -79,12 +77,12 @@ def scene_empirical_vs_population_risk():
 
     sc.rect('bar', 16, 236, 368, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 257,
-            bi(f'Opt error 0 · gap {gap_chosen} · excess over H is {excess_chosen}',
-               f'优化误差 0 · 泛化差距 {gap_chosen} · 相对 H 超额 {excess_chosen}'),
+            bi(f'Sample-to-true gap: {gap_chosen} · above best rule: {excess_chosen}',
+               f'样本与总体差距 {gap_chosen} · 高出最佳规则 {excess_chosen}'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 278,
-            bi(f'Best h* ({best_h}) still has risk {r_pop_best}; (0,1,0) is outside H',
-               f'最佳成员 {zh_names[best_h]} 风险仍为 {r_pop_best}；(0,1,0) 不在 H 中'),
+            bi(f'Best allowed rule ({best_h}) still has error {r_pop_best}',
+               f'允许的最佳规则（{zh_names[best_h]}）仍有 {r_pop_best} 错误率'),
             size=13, color=GREY, o=0)
 
     # Step 1: Empirical risks on 4-point sample
@@ -92,41 +90,45 @@ def scene_empirical_vs_population_risk():
     s1.update({'lgE': {'o': 1}, 'lgEt': {'o': 1}})
     for i in range(M):
         s1[f'xtk-{i}'] = {'o': 1}
-        s1[f'xtl-{i}'] = {'o': 1}
+        s1[f'xtl-{i}'] = {'o': 1, 'fill': YELLOW if i == 0 else GREY}
         s1[f'be-{i}'] = {'o': 1, 'stroke': YELLOW if i == 0 else BLUE}
         s1[f'le-{i}'] = {'o': 1, 'fill': YELLOW if i == 0 else BLUE}
-    sc.change(bi(f'On the {m0}-point sample, empirical risks are {", ".join(emp_list)}. Exact ERM selects {chosen} with optimization error 0.',
-                 f'在 {m0} 点样本上，经验风险依次为 {"、".join(emp_list)}；精确 ERM 选中 {zh_names[chosen]}，优化误差为 0。'), s1)
+    sc.change(bi(f'Made-up {m0}-point sample, four rules for guessing a label. "{chosen}" (always 0) makes {r_emp_chosen} mistakes on it, so it wins.',
+                 f'虚构的 {m0} 个样本，四条猜标签的规则。“{zh_names[chosen]}”（总猜 0）在样本上 {r_emp_chosen} 失误，因此胜出。'), s1)
 
     # Step 2: Reveal population risks
     s2 = {'lgP': {'o': 1}, 'lgPt': {'o': 1},
-          'be-0': {'stroke': BLUE}, 'le-0': {'fill': BLUE}}
+          'xtl-0': {'fill': GREY}, 'be-0': {'stroke': BLUE}, 'le-0': {'fill': BLUE}}
     for i in range(M):
         s2[f'bp-{i}'] = {'o': 1, 'stroke': YELLOW}
         s2[f'lp-{i}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'Under the known population P, population risks are {", ".join(pop_list)} — a different ranking from the sample.',
-                 f'在已知总体 P 下，总体风险依次为 {"、".join(pop_list)}，排序与样本不同。'), s2)
+    sc.change(bi('Now reveal each rule’s true overall error rate (red). The sample missed the middle group, so the true ranking flips.',
+                 '再看每条规则在真实总体上的错误率（红柱）。由于样本漏掉了中间档，真实排名变了。'), s2)
 
     # Step 3: Highlight chosen rule gap (1/3)
-    s3 = {'be-0': {'stroke': YELLOW}, 'le-0': {'fill': YELLOW},
+    s3 = {'xtl-0': {'fill': YELLOW},
+          'be-0': {'stroke': YELLOW}, 'le-0': {'fill': YELLOW},
           'bp-0': {'stroke': YELLOW}, 'lp-0': {'fill': YELLOW}}
     for i in (1, 2, 3):
         s3[f'bp-{i}'] = {'stroke': RED}
         s3[f'lp-{i}'] = {'fill': RED}
-    sc.change(bi(f'Selected rule {chosen} has empirical risk {r_emp_chosen} and population risk {r_pop_chosen}: gap {gap_chosen}, because the sample omitted the middle bin.',
-                 f'选中的 {zh_names[chosen]} 经验风险 {r_emp_chosen}、总体风险 {r_pop_chosen}，泛化差距 {gap_chosen}，因样本未含中档。'), s3)
+    sc.change(bi(f'Our chosen rule "{chosen}" rises from {r_emp_chosen} error on the sample to {r_pop_chosen} overall — a gap of {gap_chosen}.',
+                 f'被选中的“{zh_names[chosen]}”在样本上错误率为 {r_emp_chosen}，在总体上却升到 {r_pop_chosen}，差距为 {gap_chosen}。'), s3)
 
     # Step 4: Highlight best_h in H (from-middle, 1/6)
-    sc.change(bi(f'Best allowed rule {best_h} has population risk {r_pop_best}, so {chosen} has excess risk {excess_chosen} over H; the zero-risk rule (0,1,0) is outside H.',
-                 f'类内最佳规则 {zh_names[best_h]} 的总体风险为 {r_pop_best}，故 {zh_names[chosen]} 相对 H 超额 {excess_chosen}；零风险规则 (0,1,0) 不在 H 中。'), {
+    sc.change(bi(f'The best allowed rule, "{best_h}", has overall error {r_pop_best}, so "{chosen}" adds {excess_chosen} extra error above the best choice.',
+                 f'四条规则里最好的“{zh_names[best_h]}”总体错误率只有 {r_pop_best}，因此“{zh_names[chosen]}”比最佳选择多错 {excess_chosen}。'), {
+        'xtl-0': {'fill': GREY},
         'be-0': {'stroke': BLUE}, 'le-0': {'fill': BLUE},
         'bp-0': {'stroke': RED}, 'lp-0': {'fill': RED},
+        'xtl-2': {'fill': YELLOW},
         'bp-2': {'stroke': YELLOW}, 'lp-2': {'fill': YELLOW},
     })
 
     # Step 5: Takeaway
-    sc.change(bi(f'Optimization error (0), population-minus-empirical gap ({gap_chosen}), and excess over H ({excess_chosen}) are three distinct quantities.',
-                 f'优化误差（0）、总体减经验差距（{gap_chosen}）与相对 H 的超额风险（{excess_chosen}）是三个不同的量。'), {
+    sc.change(bi(f'Winning on a small sample does not guarantee winning overall: in this example, {r_emp_chosen} sample error still hid a {r_pop_chosen} overall error rate.',
+                 f'在小样本上夺冠不等于总体最好：在这个小例子里，样本上的 {r_emp_chosen} 错误率仍掩盖了 {r_pop_chosen} 的总体错误率。'), {
+        'xtl-2': {'fill': GREY},
         'bp-2': {'stroke': RED}, 'lp-2': {'fill': RED},
         'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1},
     })
@@ -135,14 +137,14 @@ def scene_empirical_vs_population_risk():
 
 
 def scene_uniform_bound_sample_size():
-    sc = Scene(bi(f'Uniform excess bound 2*ε (M={M}, δ={delta})',
-                  f'超额风险界 2*ε 随样本量变化（M={M}, δ={delta}）'), h=308)
+    sc = Scene(bi('How many samples make the bound useful?',
+                  '需要多少样本，误差上界才有用？'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=54, w=332, h=136,
               xlim=(0, 300), ylim=(0.0, 1.75),
               xticks=[0, 100, 200, 300], yticks=[0.0, 0.5, 1.0, 1.5],
-              xlabel=bi('IID sample size m', 'IID 样本量 m'),
-              ylabel='2*ε', shown=False)
+              xlabel=bi('independent sample size', '独立样本数量'),
+              ylabel=bi('extra-error bound', '额外错误上界'), shown=False)
 
     # Curve 2*eps(m) for m in [4, 296]
     ms = [4, 5, 6, 8, 10, 14, 20, 30, 45, 65, 90, 120, 160, 200, 254, 295]
@@ -152,56 +154,59 @@ def scene_uniform_bound_sample_size():
     # Zero-one excess ceiling at y = 1.0
     y1 = ax.Y(1.0)
     sc.line('ceil', ax.X(0), y1, ax.X(300), y1, color=RED, sw=1.4, dash='4 3', o=0)
-    sc.text('ceil-l', ax.X(292), y1 - 7, bi('0–1 excess ceiling = 1', '零一超额上限 = 1'),
+    sc.text('ceil-l', ax.X(292), y1 - 7, bi('max possible error = 1', '最大可能错误率 = 1'),
             size=13, color=RED, anchor='end', o=0)
 
     # Marker at m = 4
     sc.circle('p4', ax.X(m0), ax.Y(two_eps_0), r=4.8, fill=RED, stroke=RED, o=0)
     sc.line('p4-ln', ax.X(m0) + 6, ax.Y(two_eps_0), ax.X(68), ax.Y(two_eps_0), color=RED, sw=1.1, o=0)
     sc.text('p4-l', ax.X(74), ax.Y(two_eps_0) + 4,
-            f'm={m0}: {two_eps_0:.3f} (>1)', size=13, color=RED, weight=700, anchor='start', o=0)
+            bi(f'{m0} samples: {two_eps_0:.3f} (> 1)', f'{m0} 个样本：{two_eps_0:.3f}（> 1）'),
+            size=13, color=RED, weight=700, anchor='start', o=0)
 
     # Marker at m = 254
     sc.circle('p254', ax.X(m_req), ax.Y(two_eps_req), r=4.8, fill=TEAL, stroke=TEAL, o=0)
     sc.line('p254-ln', ax.X(m_req), ax.Y(two_eps_req) - 6, ax.X(224), ax.Y(0.56), color=TEAL, sw=1.1, o=0)
     sc.text('p254-l', ax.X(218), ax.Y(0.60),
-            f'm={m_req}: ≤0.20', size=13, color=TEAL, weight=700, anchor='end', o=0)
+            bi(f'{m_req} samples: ≤ 0.20', f'{m_req} 个样本：≤ 0.20'),
+            size=13, color=TEAL, weight=700, anchor='end', o=0)
 
     sc.rect('bar', 16, 236, 368, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 257,
-            bi('Bounds excess over R(h*), not absolute accuracy',
-               '约束相对 R(h*) 的超额风险，而非绝对准确率'),
+            bi('Caps extra error over best rule, not accuracy',
+               '只限制相对最佳规则的额外错误，而非准确率'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 278,
-            bi('Requires fixed H, IID draws, and 0–1 bounded loss',
-               '前提：预设 H、IID 抽样与零一有界损失'),
+            bi('Needs rules fixed first and independent 0-or-1 samples',
+               '前提：规则事先选定，且样本独立、错误记 0 或 1'),
             size=13, color=GREY, o=0)
 
     # Step 1: Plot 2*eps curve
     s1 = ax.show(1)
     s1['curve'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'For fixed M={M} and δ={delta}, Hoeffding + union bound gives ERM excess bound 2*ε = 2*sqrt(log(2M/δ)/(2m)).',
-                 f'对预设 M={M}、δ={delta}，Hoeffding 与联合界给出 ERM 超额上界 2*ε = 2*sqrt(log(2M/δ)/(2m))。'), s1)
+    sc.change(bi(f'For {M} preset rules and failure chance {delta}, this curve bounds how much extra error the sample winner can add as sample size grows.',
+                 f'对预先选定的 {M} 条规则（允许失败概率 {delta}），曲线给出样本赢家比最佳规则最多多错多少。'), s1)
 
     # Step 2: Ceiling 1 and m = 4
-    sc.change(bi(f'At m={m0}, ε ≈ {eps_0:.3f} so 2*ε ≈ {two_eps_0:.3f} — above the 0–1 ceiling of 1, so the bound is uninformative on this tiny sample.',
-                 f'在 m={m0} 处 ε ≈ {eps_0:.3f}，2*ε ≈ {two_eps_0:.3f}，高于零一上限 1，对小样本没有实际约束力。'), {
+    sc.change(bi(f'With only {m0} samples, the bound is {two_eps_0:.3f} — above the maximum possible error of 1, so it tells us nothing useful yet.',
+                 f'只有 {m0} 个样本时，上界高达 {two_eps_0:.3f}，超过了错误率上限 1，此时没有任何实际约束力。'), {
         'curve': {'stroke': BLUE},
         'ceil': {'o': 1, 'stroke': YELLOW}, 'ceil-l': {'o': 1, 'fill': YELLOW},
-        'p4': {'o': 1, 'stroke': YELLOW}, 'p4-ln': {'o': 1}, 'p4-l': {'o': 1},
+        'p4': {'o': 1, 'fill': YELLOW, 'stroke': YELLOW}, 'p4-ln': {'o': 1}, 'p4-l': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: m = 254 for 2*eps <= 0.2
-    sc.change(bi(f'Reaching 2*ε ≤ 0.20 requires m ≥ {m_req} IID observations — a sufficient worst-case bound, not a necessary sample count.',
-                 f'要使 2*ε ≤ 0.20，该界需 m ≥ {m_req} 个 IID 样本；这是充分的最坏情况界，并非必要样本数。'), {
-        'p4': {'stroke': RED}, 'ceil': {'stroke': RED}, 'ceil-l': {'fill': RED},
-        'p254': {'o': 1, 'stroke': YELLOW}, 'p254-ln': {'o': 1}, 'p254-l': {'o': 1},
+    sc.change(bi(f'Reaching an extra-error bound of 0.20 takes {m_req} independent samples — a cautious worst-case count, not a strict minimum.',
+                 f'要把额外错误上界压到 0.20 以内，需要 {m_req} 个独立样本；这是最坏情况的保守数量，并非最少需求。'), {
+        'p4': {'fill': RED, 'stroke': RED}, 'p4-l': {'fill': RED},
+        'ceil': {'stroke': RED}, 'ceil-l': {'fill': RED},
+        'p254': {'o': 1, 'fill': YELLOW, 'stroke': YELLOW}, 'p254-ln': {'o': 1}, 'p254-l': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Probability is over repeated IID samples, not a posterior on one trained model; it bounds excess over R(h*), so absolute risk ≤ 0.20 only when R(h*) = 0.',
-                 '概率针对重复 IID 抽样而非单个模型的后验；它约束相对 R(h*) 的超额，仅当 R(h*)=0 时绝对风险才 ≤ 0.20。'), {
-        'p254': {'stroke': TEAL},
+    sc.change(bi('Over repeated random samples, this caps extra error above the best rule: total error is at most 0.20 only if the best rule has 0 error.',
+                 '在重复随机抽样下，该上界只限制比最佳规则多出的错误；仅当最佳规则自身 0 失误时，总错误率才不超过 0.20。'), {
+        'p254': {'fill': TEAL, 'stroke': TEAL}, 'p254-l': {'fill': TEAL},
         'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1},
     })
 

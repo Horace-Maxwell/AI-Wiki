@@ -76,31 +76,33 @@ def scene_same_numerator_two_denominators():
     sc.text('r2b', 315, 195, f'{n_fa}/{tot_f} = {p_a_f}', size=14, color=TEAL, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 18, 248, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 202, 248 + 19 + 5,
+    sc.rect('bar', 16, 248, 370, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 201, 248 + 19 + 5,
             bi(f'The condition picks the denominator: {tot_a} vs {tot_f}',
-               f'给定条件决定分母群体：{tot_a} 与 {tot_f}'),
+               f'给定条件决定分母群体：{tot_a} 台与 {tot_f} 台'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Full 100-machine table
-    sc.change(bi(f'Start with all {tot} machines: {n_fa} faulty+alarm, {n_fn} faulty+quiet, {n_ha} healthy+alarm, {n_hn} healthy+quiet.',
-                 f'先看全部 {tot} 台设备：{n_fa} 台故障且报警，{n_fn} 台故障不报警，{n_ha} 台正常误报，{n_hn} 台正常静默。'), {
+    sc.change(bi(f'In an invented table of machines: {n_fa} are faulty and alarm, {n_fn} faulty and quiet, {n_ha} healthy false alarms, and {n_hn} healthy and quiet.',
+                 f'在一百台虚构设备中：{n_fa} 台故障且报警，{n_fn} 台故障却静默，{n_ha} 台正常却误报，其余 {n_hn} 台正常且静默。'), {
         'ch-a': {'o': 1}, 'ch-n': {'o': 1}, 'rh-f': {'o': 1}, 'rh-h': {'o': 1},
-        'c-fa': {'o': 1}, 't-fa': {'o': 1}, 'c-fn': {'o': 1}, 't-fn': {'o': 1},
+        'c-fa': {'o': 1, 'stroke': YELLOW}, 't-fa': {'o': 1, 'fill': YELLOW},
+        'c-fn': {'o': 1}, 't-fn': {'o': 1},
         'c-ha': {'o': 1}, 't-ha': {'o': 1}, 'c-hn': {'o': 1}, 't-hn': {'o': 1},
     })
 
     # Step 2: Condition on Alarm -> 18 / 26 = 9/13
-    sc.change(bi(f'Given an alarm, restrict to the {tot_a} alarming machines: P(fault | alarm) = {n_fa}/{tot_a} = {p_f_a}.',
-                 f'已知报警后，只看左侧 {tot_a} 台报警设备：P(故障 | 报警) = {n_fa}/{tot_a} = {p_f_a}。'), {
-        'hl-col': {'o': 1}, 'sum-col': {'o': 1},
-        'r1': {'o': 1}, 'r1a': {'o': 1}, 'r1b': {'o': 1},
+    sc.change(bi(f'Once an alarm sounds, count only inside the {tot_a} alarming machines: P(fault | alarm) = {n_fa}/{tot_a} = {p_f_a}.',
+                 f'得知设备报警后，只需在左侧 {tot_a} 台报警设备里计数：P(故障 | 报警) = {n_fa}/{tot_a} = {p_f_a}。'), {
+        'c-fa': {'stroke': BLUE}, 't-fa': {'fill': WHITE},
+        'hl-col': {'o': 1, 'stroke': YELLOW}, 'sum-col': {'o': 1, 'fill': YELLOW},
+        'r1': {'o': 1, 'stroke': YELLOW}, 'r1a': {'o': 1}, 'r1b': {'o': 1, 'fill': YELLOW},
         'c-fn': {'o': 0.35}, 't-fn': {'o': 0.35}, 'c-hn': {'o': 0.35}, 't-hn': {'o': 0.35},
     })
 
     # Step 3: Condition on Faulty -> 18 / 20 = 9/10
-    sc.change(bi(f'Given a fault instead, restrict to the {tot_f} faulty machines: P(alarm | fault) = {n_fa}/{tot_f} = {p_a_f}.',
-                 f'若改为已知故障，则只看上方 {tot_f} 台故障设备：P(报警 | 故障) = {n_fa}/{tot_f} = {p_a_f}。'), {
+    sc.change(bi(f'Knowing a machine is faulty instead restricts to the {tot_f} faulty machines: P(alarm | fault) = {n_fa}/{tot_f} = {p_a_f}.',
+                 f'若改为已知设备故障，则只在上方 {tot_f} 台故障设备里计数：P(报警 | 故障) = {n_fa}/{tot_f} = {p_a_f}。'), {
         'hl-col': {'o': 0.3, 'stroke': BLUE}, 'sum-col': {'fill': BLUE},
         'r1': {'stroke': BLUE}, 'r1b': {'fill': BLUE},
         'c-fn': {'o': 1}, 't-fn': {'o': 1}, 'c-ha': {'o': 0.35}, 't-ha': {'o': 0.35},
@@ -109,8 +111,8 @@ def scene_same_numerator_two_denominators():
     })
 
     # Step 4: Takeaway
-    sc.change(bi(f'Never swap P(fault | alarm) and P(alarm | fault): same numerator {n_fa}, different conditioning sets.',
-                 f'切勿混淆 P(故障 | 报警) 与 P(报警 | 故障)：分子同为 {n_fa}，但条件集合完全不同。'), {
+    sc.change(bi(f'Swapping the condition changes the question: both share numerator {n_fa}, but divide by different reference groups ({tot_a} vs {tot_f}).',
+                 f'交换条件与结果就换了问题：两者虽共享分子 {n_fa}，却除以完全不同的参考群体（{tot_a} 台与 {tot_f} 台）。'), {
         'hl-row': {'stroke': TEAL}, 'sum-row': {'fill': TEAL},
         'r2': {'stroke': TEAL}, 'r2b': {'fill': TEAL},
         'c-ha': {'o': 1}, 't-ha': {'o': 1}, 'c-hn': {'o': 1}, 't-hn': {'o': 1},
@@ -121,7 +123,7 @@ def scene_same_numerator_two_denominators():
 
 
 def scene_weighted_alarm_rate():
-    sc = Scene(bi('Total alarm rate weights groups by size', '总报警率按群体规模加权'), h=308)
+    sc = Scene(bi('Total alarm rate weights groups by size', '总报警率按各群体的规模加权'), h=308)
 
     # Row 1: Faulty group contribution
     sc.rect('f1', 18, 54, 104, 48, fill='#172136', stroke=BLUE, sw=1.3, rx=6, o=0)
@@ -135,7 +137,7 @@ def scene_weighted_alarm_rate():
 
     sc.text('fm2', 260, 84, '=', size=15, color=WHITE, weight=700, o=0)
     sc.rect('f3', 270, 54, 112, 48, fill='#172136', stroke=TEAL, sw=1.3, rx=6, o=0)
-    sc.text('f3a', 326, 72, bi('Contribution', '贡献'), size=13, color=GREY, o=0)
+    sc.text('f3a', 326, 72, bi('Contribution', '加权贡献'), size=13, color=GREY, o=0)
     sc.text('f3b', 326, 92, f'{contrib_f:.2f} ({n_fa}/{tot})', size=13, color=TEAL, weight=700, o=0)
 
     # Row 2: Healthy group contribution
@@ -150,7 +152,7 @@ def scene_weighted_alarm_rate():
 
     sc.text('hm2', 260, 146, '=', size=15, color=WHITE, weight=700, o=0)
     sc.rect('h3', 270, 116, 112, 48, fill='#172136', stroke=TEAL, sw=1.3, rx=6, o=0)
-    sc.text('h3a', 326, 134, bi('Contribution', '贡献'), size=13, color=GREY, o=0)
+    sc.text('h3a', 326, 134, bi('Contribution', '加权贡献'), size=13, color=GREY, o=0)
     sc.text('h3b', 326, 154, f'{contrib_h:.2f} ({n_ha}/{tot})', size=13, color=TEAL, weight=700, o=0)
 
     # Row 3: Weighted sum vs naive average
@@ -159,27 +161,27 @@ def scene_weighted_alarm_rate():
     sc.text('s-okb', 107, 218, f'{contrib_f:.2f} + {contrib_h:.2f} = {p_alarm:.2f}', size=13, color=TEAL, weight=700, o=0)
 
     sc.rect('s-no', 204, 180, 178, 48, fill='#172136', stroke=RED, sw=1.4, rx=7, o=0)
-    sc.text('s-noa', 293, 198, bi('Naive average (wrong)', '直接平均（错误）'), size=13, color=GREY, o=0)
+    sc.text('s-noa', 293, 198, bi('Unweighted (wrong)', '直接平均（错误）'), size=13, color=GREY, o=0)
     sc.text('s-nob', 293, 218, f'({rate_f:.1f} + {rate_h:.1f})/2 = {naive_avg:.2f}', size=13, color=RED, weight=700, o=0)
 
     # Bottom bar
-    sc.rect('bar', 18, 246, 364, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 12, 246, 376, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 20 + 5,
-            bi('Group weights matter; should retain denominators',
-               '分组权重不可省；应当保留分母'),
+            bi('Weight rates by group size; keep denominators visible',
+               '合并分组概率须按组规模加权，并保留原始分母'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Faulty group contribution
-    sc.change(bi(f'Faulty machines make up {tot_f}/{tot} = {share_f:.1f} of the fleet and alarm at rate {rate_f:.1f}, contributing {contrib_f:.2f}.',
-                 f'故障设备占总数的 {tot_f}/{tot} = {share_f:.1f}，报警率 {rate_f:.1f}，贡献 {contrib_f:.2f} 的总报警概率。'), {
+    sc.change(bi(f'Faulty machines are {tot_f}/{tot} = {share_f:.1f} of this invented fleet and alarm at rate {rate_f:.1f}, adding {contrib_f:.2f} to overall alarm chance.',
+                 f'在这批虚构设备中，故障机占 {tot_f}/{tot} = {share_f:.1f} 且报警率为 {rate_f:.1f}，贡献了 {contrib_f:.2f} 的总报警率。'), {
         'f1': {'o': 1, 'stroke': YELLOW}, 'f1a': {'o': 1}, 'f1b': {'o': 1},
         'fm1': {'o': 1}, 'f2': {'o': 1, 'stroke': YELLOW}, 'f2a': {'o': 1}, 'f2b': {'o': 1},
         'fm2': {'o': 1}, 'f3': {'o': 1, 'stroke': YELLOW}, 'f3a': {'o': 1}, 'f3b': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 2: Healthy group contribution
-    sc.change(bi(f'Healthy machines make up {tot_h}/{tot} = {share_h:.1f} and alarm at rate {rate_h:.1f}, contributing {contrib_h:.2f}.',
-                 f'正常设备占总数的 {tot_h}/{tot} = {share_h:.1f}，误报率 {rate_h:.1f}，贡献 {contrib_h:.2f} 的总报警概率。'), {
+    sc.change(bi(f'Healthy machines make up {tot_h}/{tot} = {share_h:.1f} and false-alarm at rate {rate_h:.1f}, adding the remaining {contrib_h:.2f}.',
+                 f'正常机占总数的 {tot_h}/{tot} = {share_h:.1f}，误报率为 {rate_h:.1f}，贡献了其余 {contrib_h:.2f} 的总报警率。'), {
         'f1': {'stroke': BLUE}, 'f2': {'stroke': BLUE}, 'f2b': {'fill': WHITE},
         'f3': {'stroke': TEAL}, 'f3b': {'fill': TEAL},
         'h1': {'o': 1, 'stroke': YELLOW}, 'h1a': {'o': 1}, 'h1b': {'o': 1},
@@ -188,8 +190,8 @@ def scene_weighted_alarm_rate():
     })
 
     # Step 3: Total probability vs naive average
-    sc.change(bi(f'Summing the weighted pieces gives P(alarm) = {p_alarm:.2f}, whereas naively averaging {rate_f:.1f} and {rate_h:.1f} gives a wrong {naive_avg:.2f}.',
-                 f'两项加权求和得 P(报警) = {p_alarm:.2f}；直接把 {rate_f:.1f} 与 {rate_h:.1f} 取平均会得到错误的 {naive_avg:.2f}。'), {
+    sc.change(bi(f'Adding both weighted parts gives overall alarm chance {p_alarm:.2f}, whereas averaging {rate_f:.1f} and {rate_h:.1f} unweighted wrongly gives {naive_avg:.2f}.',
+                 f'两项按占比相加得总报警率 {p_alarm:.2f}；若忽略人数悬殊直接把 {rate_f:.1f} 与 {rate_h:.1f} 平均，会误得 {naive_avg:.2f}。'), {
         'h1': {'stroke': PURPLE}, 'h2': {'stroke': PURPLE}, 'h2b': {'fill': WHITE},
         'h3': {'stroke': TEAL}, 'h3b': {'fill': TEAL},
         's-ok': {'o': 1, 'stroke': YELLOW}, 's-oka': {'o': 1}, 's-okb': {'o': 1, 'fill': YELLOW},
@@ -197,8 +199,8 @@ def scene_weighted_alarm_rate():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Weight conditional rates by group size, and implementations should retain denominators to expose small groups or definition shifts.',
-                 '合并条件概率时须按组规模加权，工程实现也应保留分母以发现小样本组或口径变化。'), {
+    sc.change(bi('Total probability weights each group’s rate by its share of the whole; keeping denominators visible exposes tiny-group traps.',
+                 '全概率公式按各组占比对组内概率加权；保留分母人数还能一眼看出小样本组或统计口径变化。'), {
         's-ok': {'stroke': TEAL}, 's-okb': {'fill': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
