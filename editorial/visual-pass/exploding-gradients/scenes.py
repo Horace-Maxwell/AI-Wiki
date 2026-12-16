@@ -37,25 +37,25 @@ def sminus(s):
 
 
 def scene_shared_weight_growth_and_overshoot():
-    sc = Scene(bi('Shared-weight growth & finite overshoot',
-                  '共享权重梯度增长与有限步过冲'), h=318)
+    sc = Scene(bi('How a shared weight can make a huge update',
+                  '共享权重如何导致一次巨大的更新'), h=318)
 
     # Legend at top: ORANGE = raw gradient, RED = overshoot, TEAL = capped at 1 (revealed per step)
     sc.rect('leg-r', 22, 20, 10, 10, fill=ORANGE, rx=2, o=0)
     sc.text('leg-rt', 36, 29, bi('raw gradient', '原始梯度'), size=13, color=ORANGE, weight=700, anchor='start', o=0)
     sc.rect('leg-c', 208, 20, 10, 10, fill=TEAL, rx=2, o=0)
-    sc.text('leg-ct', 222, 29, bi('capped at 1', '限幅为 1 后更新'), size=13, color=TEAL, weight=700, anchor='start', o=0)
+    sc.text('leg-ct', 222, 29, bi('capped at 1', '梯度限幅为 1'), size=13, color=TEAL, weight=700, anchor='start', o=0)
 
     ax = Axes(sc, 'ax', x=48, y=54, w=168, h=124,
               xlim=(-0.6, 2.6), ylim=(0.0, 4.3),
               xticks=[], yticks=[0, 2, 4],
-              xlabel='', ylabel=bi('log10 dL/dw', 'log10 dL/dw '), shown=False)
-    sc.text('xl-t', 132, ax.Y(0) + 36, bi('depth T (w = 3/2)', '深度 T（w = 3/2）'), size=13, color=GREY, o=0)
+              xlabel='', ylabel=bi('log10 gradient', '梯度（10 的幂）'), shown=False)
+    sc.text('xl-t', 132, ax.Y(0) + 36, bi('repeated steps (weight 3/2)', '重复步数（权重 3/2）'), size=13, color=GREY, o=0)
 
     gbars = [
-        (0, 'T=2', math.log10(float(rec[2][2])), f'{float(rec[2][2]):.2f}'),
-        (1, 'T=4', math.log10(float(rec[4][2])), f'≈{float(rec[4][2]):.1f}'),
-        (2, 'T=8', math.log10(float(rec[8][2])), f'≈{float(rec[8][2]):.0f}'),
+        (0, '2', math.log10(float(rec[2][2])), f'{float(rec[2][2]):.2f}'),
+        (1, '4', math.log10(float(rec[4][2])), f'≈{float(rec[4][2]):.1f}'),
+        (2, '8', math.log10(float(rec[8][2])), f'≈{float(rec[8][2]):.0f}'),
     ]
     for i, (xp, lbl, lval, txt) in enumerate(gbars):
         cx = ax.X(xp)
@@ -71,19 +71,19 @@ def scene_shared_weight_growth_and_overshoot():
 
     # Right summary card
     sc.rect('card', 224, 46, 168, 168, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 308, 64, bi('w = 3/2, T = 8, η = 0.01', 'w = 3/2, T = 8, η = 0.01 '), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 308, 86, f'T=8: g ≈ {float(g8):.0f}', size=13, color=ORANGE, weight=700, o=0)
-    sc.text('r1b', 308, 108, f'L ≈ {float(loss8):.2f}', size=13, color=ORANGE, weight=700, o=0)
-    sc.text('r2', 308, 130, bi(f'raw w′ ≈ {sminus(f"{float(w_raw):.2f}")}', f'原始 w′ ≈ {sminus(f"{float(w_raw):.2f}")}'), size=13, color=RED, weight=700, o=0)
-    sc.text('r3', 308, 152, bi(f'raw L′ ≈ {loss_raw_mant:.2f}×10²⁴', f'原始 L′ ≈ {loss_raw_mant:.2f}×10²⁴'), size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 308, 176, bi(f'cap 1: w′ = {float(w_cap):.2f}', f'限幅 1: w′ = {float(w_cap):.2f}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r5', 308, 198, bi(f'cap 1: L′ ≈ {float(loss_cap):.2f}', f'限幅 1: L′ ≈ {float(loss_cap):.2f}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('ch', 308, 64, bi('8 steps, step size 0.01', '8 步，学习率 0.01'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 308, 86, bi(f'gradient ≈ {float(g8):.0f}', f'梯度 ≈ {float(g8):.0f}'), size=13, color=ORANGE, weight=700, o=0)
+    sc.text('r1b', 308, 108, bi(f'start loss ≈ {float(loss8):.2f}', f'初始损失 ≈ {float(loss8):.2f}'), size=13, color=ORANGE, weight=700, o=0)
+    sc.text('r2', 308, 130, bi(f'raw weight ≈ {sminus(f"{float(w_raw):.2f}")}', f'原始新权重 ≈ {sminus(f"{float(w_raw):.2f}")}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r3', 308, 152, bi(f'raw loss ≈ {loss_raw_mant:.2f}×10²⁴', f'原始新损失 ≈ {loss_raw_mant:.2f}×10²⁴'), size=13, color=RED, weight=700, o=0)
+    sc.text('r4', 308, 176, bi(f'cap 1: weight {float(w_cap):.2f}', f'限幅 1：权重 {float(w_cap):.2f}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r5', 308, 198, bi(f'cap 1: loss ≈ {float(loss_cap):.2f}', f'限幅 1：损失 ≈ {float(loss_cap):.2f}'), size=13, color=TEAL, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 254, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 254 + 19 + 5,
-            bi('Large finite gradients can overshoot without any NaN',
-               '还没溢出成 NaN，巨大有限梯度就足以让更新过冲'),
+            bi('Huge finite gradients can overshoot before any overflow',
+               '不必等到数值溢出，巨大的有限梯度就足以跨过头'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Exponential gradient growth across T = 2, 4, 8 (reveal leg-r only)
@@ -96,12 +96,12 @@ def scene_shared_weight_growth_and_overshoot():
         'xtk-2': {'o': 1}, 'xtl-2': {'o': 1}, 'b-2': {'o': 1, 'stroke': YELLOW}, 'l-2': {'o': 1, 'fill': YELLOW},
         'r1': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'With shared weight w = 3/2, dL/dw = T·w^(2T−1) jumps from {float(rec[2][2]):.2f} (T = 2) to ≈ {float(rec[4][2]):.2f} (T = 4) and ≈ {float(g8):.2f} (T = 8).',
-                 f'共享权重 w=3/2 时，dL/dw = T·w^(2T−1) 从 {float(rec[2][2]):.2f}（T=2）升至约 {float(rec[4][2]):.2f}（T=4）和约 {float(g8):.2f}（T=8）。'), s1)
+    sc.change(bi(f'Made-up example: multiplying by weight 3/2 at every step makes the gradient (slope) jump from {float(rec[2][2]):.2f} at two steps to about {float(g8):.0f} at 8.',
+                 f'虚构例子：每步都乘权重 3/2 时，梯度（斜率）从两步时的 {float(rec[2][2]):.2f} 暴涨到 8 步时的约 {float(g8):.0f}。'), s1)
 
     # Step 2: Raw update overshoots
-    sc.change(bi(f'At T = 8 with η = 0.01, the raw step moves w from 1.5 to ≈ {sminus(f"{float(w_raw):.2f}")}, raising the finite loss from ≈ {float(loss8):.2f} to ≈ {loss_raw_mant:.2f}×10²⁴.',
-                 f'T = 8、η = 0.01 时，原始更新把 w 从 1.5 推到约 {sminus(f"{float(w_raw):.2f}")}，有限损失从约 {float(loss8):.2f} 暴涨至约 {loss_raw_mant:.2f}×10²⁴。'), {
+    sc.change(bi(f'Even with tiny step size 0.01, that huge slope throws the weight to {sminus(f"{float(w_raw):.2f}")}, blowing the loss up to about {loss_raw_mant:.2f}×10²⁴.',
+                 f'哪怕步长只有 0.01，巨大的斜率仍把权重甩到 {sminus(f"{float(w_raw):.2f}")}，让损失暴涨到约 {loss_raw_mant:.2f}×10²⁴。'), {
         'b-0': {'stroke': ORANGE}, 'l-0': {'fill': ORANGE},
         'b-1': {'stroke': ORANGE}, 'l-1': {'fill': ORANGE},
         'b-2': {'stroke': ORANGE}, 'l-2': {'fill': ORANGE}, 'r1': {'fill': ORANGE},
@@ -109,16 +109,16 @@ def scene_shared_weight_growth_and_overshoot():
     })
 
     # Step 3: Capped at 1 lowers this loss (reveal leg-c here)
-    sc.change(bi(f'Capping the scalar gradient magnitude at 1 before the same 0.01 step moves w to {float(w_cap):.2f} and lowers this particular loss to ≈ {float(loss_cap):.2f}.',
-                 f'同样用 0.01 步长，先把梯度幅度限为 1，w 移至 {float(w_cap):.2f}，这个特定损失降至约 {float(loss_cap):.2f}。'), {
+    sc.change(bi(f'Capping the gradient size at 1 before that 0.01 step nudges the weight to {float(w_cap):.2f} and lowers this loss to about {float(loss_cap):.2f}.',
+                 f'在同样的 0.01 步长前先把梯度幅度封顶在 1，权重轻轻移到 {float(w_cap):.2f}，这个损失降到约 {float(loss_cap):.2f}。'), {
         'r1b': {'fill': ORANGE}, 'r2': {'fill': RED}, 'r3': {'fill': RED},
         'leg-c': {'o': 1}, 'leg-ct': {'o': 1},
         'r4': {'o': 1, 'fill': YELLOW}, 'r5': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Exact fractions show no overflow occurred in the raw step; a large finite gradient already overshoots, though capping is not a universal guarantee.',
-                 '精确分数表明原始更新并未溢出；巨大有限梯度已足以过冲，但限幅也不保证总能降低任意目标。'), {
+    sc.change(bi('In this exact example no number overflowed: a huge finite slope already overshoots, and capping helps here (though not on every problem).',
+                 '在这个精确计算的例子里并未发生数值溢出：巨大的有限斜率本身就会跨过头，限幅在此有效（但非万能保证）。'), {
         'r4': {'fill': TEAL}, 'r5': {'fill': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -127,19 +127,19 @@ def scene_shared_weight_growth_and_overshoot():
 
 
 def scene_transient_amplification_stable_eigenvalues():
-    sc = Scene(bi('Transient amplification with eigenvalues 1/2',
-                  '特征值均为 1/2 时的暂态放大'), h=318)
+    sc = Scene(bi('Temporary spikes before eventual decay',
+                  '最终会衰减，中途却可能先放大'), h=318)
 
-    # Legend at top: PURPLE = q_t (2nd comp), TEAL = p_t = (1/2)^t (revealed per step)
+    # Legend at top: PURPLE = coupled part, TEAL = halving part (revealed per step)
     sc.rect('leg-q', 22, 20, 10, 10, fill=PURPLE, rx=2, o=0)
-    sc.text('leg-qt', 36, 29, bi('q_t (2nd comp)', '第二分量 q_t'), size=13, color=PURPLE, weight=700, anchor='start', o=0)
+    sc.text('leg-qt', 36, 29, bi('coupled part', '受耦合的第二项'), size=13, color=PURPLE, weight=700, anchor='start', o=0)
     sc.rect('leg-p', 194, 20, 10, 10, fill=TEAL, rx=2, o=0)
-    sc.text('leg-pt', 208, 29, bi('p_t = (1/2)^t', '第一分量 p_t'), size=13, color=TEAL, weight=700, anchor='start', o=0)
+    sc.text('leg-pt', 208, 29, bi('halving part', '每步减半的第一项'), size=13, color=TEAL, weight=700, anchor='start', o=0)
 
     ax = Axes(sc, 'ax', x=48, y=54, w=156, h=124,
               xlim=(0, 12), ylim=(0.0, 18.5),
               xticks=[0, 4, 8, 12], yticks=[0, 8, 16],
-              xlabel=bi('steps t', '步数 t'), ylabel=bi('component', '分量值'), shown=False)
+              xlabel=bi('steps', '步数'), ylabel=bi('size', '分量大小'), shown=False)
 
     sc.polyline('c-q', ax.pts(ts, q_vals), color=PURPLE, sw=2.3, o=0)
     sc.polyline('c-p', ax.pts(ts, p_vals), color=TEAL, sw=2.1, dash='4 3', o=0)
@@ -149,17 +149,17 @@ def scene_transient_amplification_stable_eigenvalues():
 
     # Right summary card
     sc.rect('card', 224, 48, 168, 158, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 308, 68, bi('λ₁ = λ₂ = 1/2, K = 16', 'λ₁ = λ₂ = 1/2, K = 16 '), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 308, 96, f't=1: ({tr1[0]}, {tr1[1]})', size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r2', 308, 122, f't=2: ({tr2[0]}, {tr2[1]})', size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r3', 308, 148, f't=8: ({tr8[0]}, {tr8[1]})', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 308, 174, f't=32: q = {tr32[1]}', size=13, color=PURPLE, weight=700, o=0)
+    sc.text('ch', 308, 68, bi('decay 1/2, coupling 16', '衰减率 1/2，交叉项 16'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 308, 96, bi(f'step 1: ({tr1[0]}, {tr1[1]})', f'第 1 步：({tr1[0]}, {tr1[1]})'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r2', 308, 122, bi(f'step 2: ({tr2[0]}, {tr2[1]})', f'第 2 步：({tr2[0]}, {tr2[1]})'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r3', 308, 148, bi(f'step 8: ({tr8[0]}, {tr8[1]})', f'第 8 步：({tr8[0]}, {tr8[1]})'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 308, 174, bi(f'step 32: {tr32[1]}', f'32 步：{tr32[1]}'), size=13, color=PURPLE, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 254, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 254 + 19 + 5,
-            bi('Eigenvalues < 1 ensure eventual decay, not step ≤ 1',
-               '特征值小于 1 只保证最终衰减，不限制有限步放大'),
+            bi('Long-run decay (< 1) does not prevent short-run spikes',
+               '长期衰减（特征值 < 1）并不能阻止短期放大'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Transient spike to 16 at t = 1 and t = 2 (reveal leg-q only)
@@ -171,12 +171,12 @@ def scene_transient_amplification_stable_eigenvalues():
         'pt1': {'o': 1, 'fill': YELLOW}, 'pt2': {'o': 1, 'fill': YELLOW},
         'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'Both eigenvalues of A are 1/2, yet with K = 16 the second gradient component jumps to {tr1[1]} at t = 1 and stays {tr2[1]} at t = 2.',
-                 f'A 的两个特征值均为 1/2，但 K = 16 使第二梯度分量在 t = 1 和 t = 2 都跃升到 {tr1[1]}。'), s1)
+    sc.change(bi(f'Made-up example: both long-run scaling rates (eigenvalues) are 1/2, yet side coupling spikes the second part to {tr1[1]} at steps 1 and 2.',
+                 f'虚构例子：两个长期缩放率（特征值）都是 1/2，交叉耦合却让第二分量在第 1 步和第 2 步跳升到 {tr1[1]}。'), s1)
 
     # Step 2: p_t shrinks monotonically and q_t returns to 1 at t = 8 (reveal leg-p here)
-    sc.change(bi(f'While p_t = (1/2)^t decays every step, q_t only drops back to {tr8[1]} at t = 8 (where p₈ = {tr8[0]}).',
-                 f'第一分量 p_t = (1/2)^t 逐步衰减，而 q_t 直到 t = 8 才回到 {tr8[1]}（此时 p₈ = {tr8[0]}）。'), {
+    sc.change(bi(f'While the first part halves every step (reaching {tr8[0]} at step 8), the second part only falls back to {tr8[1]} at step 8.',
+                 f'第一分量每步减半（第 8 步缩至 {tr8[0]}），而第二分量直到第 8 步才回落到 {tr8[1]}。'), {
         'c-q': {'stroke': PURPLE}, 'pt1': {'fill': PURPLE}, 'pt2': {'fill': PURPLE},
         'r1': {'fill': PURPLE}, 'r2': {'fill': PURPLE},
         'leg-p': {'o': 1}, 'leg-pt': {'o': 1},
@@ -185,15 +185,15 @@ def scene_transient_amplification_stable_eigenvalues():
     })
 
     # Step 3: Eventual decay by t = 32
-    sc.change(bi(f'By t = 32, the transported gradient shrinks to ({tr32[0]}, {tr32[1]}), showing eventual decay after transient growth.',
-                 f'到 t = 32 时，传递梯度缩为 ({tr32[0]}, {tr32[1]})，在暂态放大后最终趋于零。'), {
+    sc.change(bi(f'Keep going to step 32 and that second part finally shrinks to {tr32[1]} — decaying in the long run after its early surge.',
+                 f'继续推进到第 32 步，第二分量终于缩到 {tr32[1]}，在短暂冲高后最终趋向于零。'), {
         'c-p': {'stroke': TEAL}, 'pt8': {'fill': PURPLE}, 'r3': {'fill': TEAL},
         'r4': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('For K ≠ 0, A is non-normal: an eigenvalue statement about eventual decay does not bound all finite-time amplification by 1.',
-                 'K ≠ 0 时 A 不是正规矩阵：关于最终衰减的特征值结论，并没有把有限时间放大限制在 1 以内。'), {
+    sc.change(bi('Long-run shrinkage does not cap early steps: in this small example, one-way coupling makes it jump to 16 before decay takes over.',
+                 '长期收敛并不保证每一步都缩小：在这个小例子里，单向耦合先让第二分量冲到 16，随后才开始衰减。'), {
         'r4': {'fill': PURPLE},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

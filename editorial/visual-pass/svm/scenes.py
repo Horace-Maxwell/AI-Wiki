@@ -25,13 +25,13 @@ dims = {}
 
 
 def scene_soft_margin_c_path():
-    sc = Scene(bi('Soft-margin path f(x) = wx as C increases',
-                  'C 增大时的软间隔直线 f(x) = wx'), h=308)
+    sc = Scene(bi('Inside the safety band is still not wrong',
+                  '落在缓冲带内并不等于分错类别'), h=308)
 
     ax = Axes(sc, 'ax', x=46, y=52, w=186, h=136,
               xlim=(-2.5, 2.5), ylim=(-2.4, 2.4),
               xticks=[-2, -1, 0, 1, 2], yticks=[-2, -1, 0, 1, 2],
-              xlabel='x', ylabel='f(x)', shown=False)
+              xlabel='x', ylabel=bi('score f(x)', '得分 f(x)'), shown=False)
 
     # Margin band levels f = +1 and f = -1
     sc.line('m-pos', ax.X(-2.4), ax.Y(1), ax.X(2.4), ax.Y(1), color=DIM, sw=1.2, dash='3 3', o=0)
@@ -52,18 +52,18 @@ def scene_soft_margin_c_path():
 
     # Right summary card
     sc.rect('card', 240, 48, 146, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 313, 68, bi('Origin b = 0 (gap 0)', '固定 b = 0（间隙 0）'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 313, 96, f'C=1/20: w={fit_a["w"]}', size=13, color=RED, weight=700, o=0)
-    sc.text('r2', 313, 115, f'P=D={fit_a["primal"]}', size=13, color=GREY, o=0)
-    sc.text('r3', 313, 141, f'C=1/10: w={fit_b["w"]}', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r4', 313, 160, f'P=D={fit_b["primal"]}', size=13, color=GREY, o=0)
-    sc.text('r5', 313, 186, f'C=2 / hard: w={fit_c["w"]}', size=13, color=TEAL, weight=700, o=0)
+    sc.text('ch', 313, 68, bi('Pinned at b = 0', '固定过原点 b = 0'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 313, 96, bi(f'C=1/20: slope {fit_a["w"]}', f'C=1/20：斜率 {fit_a["w"]}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r2', 313, 115, bi(f'cost = {fit_a["primal"]}', f'总代价 = {fit_a["primal"]}'), size=13, color=GREY, o=0)
+    sc.text('r3', 313, 141, bi(f'C=1/10: slope {fit_b["w"]}', f'C=1/10：斜率 {fit_b["w"]}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r4', 313, 160, bi(f'cost = {fit_b["primal"]}', f'总代价 = {fit_b["primal"]}'), size=13, color=GREY, o=0)
+    sc.text('r5', 313, 186, bi(f'C=2 / strict: {fit_c["w"]}', f'C=2 / 严格：{fit_c["w"]}'), size=13, color=TEAL, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('Positive slack ≠ wrong label; P = D certifies optimum',
-               '松弛量为正 ≠ 分类错误；P = D 证明该目标全局最优'),
+            bi('Band shortfall ≠ wrong label; exact cost match',
+               '进缓冲带不等于分错类；原对偶代价完全吻合'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: C = 1/20 -> w = 3/10, all 4 inside margin yet classified right
@@ -74,26 +74,26 @@ def scene_soft_margin_c_path():
                'ln-a': {'o': 1, 'stroke': YELLOW},
                'card': {'o': 1}, 'ch': {'o': 1},
                'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'At C = 1/20, w = {fit_a["w"]} classifies all 4 points right yet leaves every point inside ±1 (positive slacks), with P = D = {fit_a["primal"]}.',
-                 f'C = 1/20 时 w = {fit_a["w"]} 将四点全部分对，但都落在 ±1 间隔带内（正松弛量），原对偶值均为 {fit_a["primal"]}。'), s1)
+    sc.change(bi(f'In this made-up four-point fit through 0, small penalty C = 1/20 picks slope {fit_a["w"]}: every point sits inside ±1 yet gets the right sign.',
+                 f'在这个过原点 0 的四点虚构例子里，C = 1/20 选出斜率 {fit_a["w"]}：四点都在 ±1 带内，但正负号全对。'), s1)
 
     # Step 2: C = 1/10 -> w = 1/2, outer points hit margin 1
-    sc.change(bi(f'At C = 1/10, w = {fit_b["w"]} pushes outer points x = ±2 to exact margin 1 while x = ±1 remain inside, with P = D = {fit_b["primal"]}.',
-                 f'C = 1/10 时 w = {fit_b["w"]} 让外侧点 x = ±2 达到精确间隔 1，内侧点 x = ±1 仍在带内，P = D = {fit_b["primal"]}。'), {
+    sc.change(bi(f'Raising penalty C to 1/10 steepens the slope to {fit_b["w"]}, pushing the outer points at ±2 onto the ±1 safety lines.',
+                 f'把惩罚调高到 C = 1/10 后，斜率升到 {fit_b["w"]}，外侧 ±2 两点刚好顶到 ±1 缓冲线。'), {
         'ln-a': {'stroke': RED}, 'r1': {'fill': RED}, 'r2': {'fill': GREY},
         'ln-b': {'o': 1, 'stroke': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: C = 2 matches hard margin w = 1
-    sc.change(bi(f'At C = 2, w = {fit_c["w"]} matches the fixed-origin hard-margin optimum (P = D = {fit_h["primal"]}): all slacks are 0 and only x = −1 carries α = {fit_c["alpha"][1]}.',
-                 f'C = 2 时 w = {fit_c["w"]} 与固定原点硬间隔解一致（P = D = {fit_h["primal"]}）：所有松弛量为 0，仅 x = −1 的 α = {fit_c["alpha"][1]}。'), {
+    # Step 3: C = 2 matches strict no-shortfall slope 1
+    sc.change(bi(f'At C = 2, slope {fit_c["w"]} pushes even the inner points onto ±1 (cost {fit_h["primal"]}), matching the strict rule that allows zero shortfall.',
+                 f'到 C = 2 时，斜率 {fit_c["w"]} 让内侧点也顶到 ±1（总代价 {fit_h["primal"]}），与零越界的严格规则结果相同。'), {
         'ln-b': {'stroke': BLUE}, 'r3': {'fill': BLUE}, 'r4': {'fill': GREY},
         'ln-c': {'o': 1, 'stroke': YELLOW}, 'pt-1': {'fill': YELLOW, 'stroke': YELLOW}, 'r5': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Positive hinge slack does not mean misclassification, and every optimal row satisfies primal = dual (gap 0).',
-                 '正的 hinge 松弛量不等于分错标签；每组最优解都满足原目标等于对偶目标（间隙为 0）。'), {
+    sc.change(bi('In this small example, falling short of the ±1 cushion is not a wrong prediction, and matching dual scores certify each best line.',
+                 '在这个小例子里，没够到 ±1 缓冲线不代表分错类别，而原问题与检验值吻合证明每条线都已最优。'), {
         'ln-c': {'stroke': TEAL}, 'pt-1': {'fill': BLUE, 'stroke': BLUE}, 'r5': {'fill': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -102,13 +102,13 @@ def scene_soft_margin_c_path():
 
 
 def scene_primal_dual_and_fixed_intercept():
-    sc = Scene(bi('Fixed b = 0 vs free intercept on (1,−1), (2,+1)',
-                  '(1,−1) 与 (2,+1)：固定截距 b = 0 对自由截距'), h=308)
+    sc = Scene(bi('Why pinning the line at zero can block a fit',
+                  '把直线锁在原点为什么会挡住可行解'), h=308)
 
     ax = Axes(sc, 'ax', x=46, y=52, w=186, h=136,
               xlim=(-0.4, 2.7), ylim=(-2.4, 2.4),
               xticks=[0, 1, 2], yticks=[-2, -1, 0, 1, 2],
-              xlabel='x', ylabel='f(x)', shown=False)
+              xlabel='x', ylabel=bi('score f(x)', '得分 f(x)'), shown=False)
 
     # Margin levels f = ±1
     sc.line('m-pos', ax.X(-0.3), ax.Y(1), ax.X(2.6), ax.Y(1), color=DIM, sw=1.1, dash='3 3', o=0)
@@ -116,11 +116,11 @@ def scene_primal_dual_and_fixed_intercept():
 
     # Origin ray through (0, 0) fails (shown dashed red)
     sc.line('ray', ax.X(0), ax.Y(0), ax.X(2.4), ax.Y(1.2), color=RED, sw=1.8, dash='4 3', o=0)
-    sc.text('ray-l', ax.X(1.3), ax.Y(1.15), 'b=0', size=13, color=RED, weight=700, o=0)
+    sc.text('ray-l', ax.X(1.15), ax.Y(1.42), bi('pinned b=0', '锁在 b=0'), size=13, color=RED, weight=700, o=0)
 
-    # Free-intercept line f(x) = 2x - 3 (clipped to y in [-2.3, 2.2]: x in [0.35, 2.6])
+    # Shifted line f(x) = 2x - 3 (clipped to y in [-2.3, 2.2]: x in [0.35, 2.6])
     sc.line('free', ax.X(0.35), ax.Y(-2.3), ax.X(2.6), ax.Y(2.2), color=TEAL, sw=2.2, o=0)
-    sc.text('free-l', ax.X(1.85), ax.Y(-1.55), '2x−3', size=13, color=TEAL, weight=700, o=0)
+    sc.text('free-l', ax.X(1.95), ax.Y(-1.55), '2x − 3', size=13, color=TEAL, weight=700, o=0)
 
     # Points: (1, -1), conflict partner (1, +1), and (2, +1)
     sc.circle('p0', ax.X(1), ax.Y(-1), r=4.6, fill=BLUE, stroke=BLUE, o=0)
@@ -129,32 +129,32 @@ def scene_primal_dual_and_fixed_intercept():
 
     # Right summary card
     sc.rect('card', 240, 48, 146, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 313, 68, bi('Scope of certificates', '证书的适用范围'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 313, 96, bi('Conflict (1,±1):', '冲突标签 (1,±1)：'), size=13, color=WHITE, weight=700, o=0)
-    sc.text('r2', 313, 115, f'w={conflict["w"]}, gap={conflict["gap"]}', size=13, color=GREY, o=0)
-    sc.text('r3', 313, 143, bi('Hard b = 0:', '硬间隔 b = 0：'), size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 313, 162, bi(f'witness rows {hard_inf["infeasible_witness"]}', f'见证行 {hard_inf["infeasible_witness"]}'), size=13, color=RED, o=0)
-    sc.text('r5', 313, 188, bi('Free: w=2, b=−3', '自由截距 w=2, b=−3'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('ch', 313, 68, bi('Pinned vs shifted', '锁死原点 vs 允许平移'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 313, 96, bi('Clashing x = 1:', '同点冲突 x = 1：'), size=13, color=WHITE, weight=700, o=0)
+    sc.text('r2', 313, 115, bi(f'soft slope = {conflict["w"]}', f'软规则斜率 = {conflict["w"]}'), size=13, color=GREY, o=0)
+    sc.text('r3', 313, 143, bi('Strict b = 0:', '严格锁死 b = 0：'), size=13, color=RED, weight=700, o=0)
+    sc.text('r4', 313, 162, bi('no line works', '无可行直线'), size=13, color=RED, o=0)
+    sc.text('r5', 313, 188, bi('Shifted: 2x − 3', '允许平移：2x − 3'), size=13, color=TEAL, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('A certificate proves only its stated objective',
-               '最优或不可行证书只证明所规定的目标与约束'),
+            bi('A proof covers only the exact rule you solved',
+               '最优或无解证明只针对你设定的那套规则'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: Conflict soft-margin stays feasible with w=0, gap=0
+    # Step 1: Conflict soft-margin stays feasible with w=0
     s1 = ax.show(1)
     s1.update({'m-pos': {'o': 1}, 'm-neg': {'o': 1},
                'p0': {'o': 1, 'stroke': YELLOW}, 'c1': {'o': 1, 'stroke': YELLOW},
                'card': {'o': 1}, 'ch': {'o': 1},
                'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'With conflicting labels (1, −1) and (1, +1) at C = 1, soft margin stays feasible (w = {conflict["w"]}, slacks 1 and 1, gap = {conflict["gap"]}), though geometric margin 1/‖w‖ is invalid at w = 0.',
-                 f'面对冲突标签 (1, −1) 与 (1, +1)（C = 1），软间隔仍可行（w = {conflict["w"]}，松弛量均为 1，间隙 {conflict["gap"]}），但 w = 0 时不能定义几何间隔。'), s1)
+    sc.change(bi(f'In this made-up check, even clashing labels (−1 and +1) at x = 1 still have a valid soft-rule answer: flat line w = {conflict["w"]}.',
+                 f'在这个虚构检验里，就算 x = 1 处同时有 −1 和 +1 冲突标签，软规则仍有解：平线 w = {conflict["w"]}。'), s1)
 
-    # Step 2: Fixed-origin hard margin fails on (1,-1) and (2,+1)
-    sc.change(bi(f'On (1, −1) and (2, +1), any f(x) = wx gives both the same sign, so fixed-origin hard margin is {hard_inf["status"]} (witness {hard_inf["infeasible_witness"]}).',
-                 f'对 (1, −1) 与 (2, +1)，经过原点的 f(x) = wx 给两点同号，故固定原点硬间隔不可行（见证 {hard_inf["infeasible_witness"]}）。'), {
+    # Step 2: Fixed-origin strict separation fails on (1,-1) and (2,+1)
+    sc.change(bi('Now try strict separation on x = 1 (label −1) and x = 2 (label +1): any line pinned through zero gives both positive x the same sign.',
+                 '再试严格分开 x = 1（标签 −1）与 x = 2（标签 +1）：锁在原点的任何直线都会给它们相同符号。'), {
         'r1': {'fill': WHITE}, 'r2': {'fill': GREY},
         'c1': {'o': 0},
         'p0': {'o': 1, 'stroke': YELLOW}, 'p1': {'o': 1, 'stroke': YELLOW},
@@ -162,9 +162,9 @@ def scene_primal_dual_and_fixed_intercept():
         'r3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Free-intercept f(x) = 2x - 3 separates both with margin 1
-    sc.change(bi('Allowing a free intercept gives f(x) = 2x − 3, putting (1, −1) at −1 and (2, +1) at +1 with exact margin 1 for both.',
-                 '放开自由截距即可得到 f(x) = 2x − 3，使 (1, −1) 得分为 −1、(2, +1) 得分为 +1，两点都达到精确间隔 1。'), {
+    # Step 3: Free-intercept f(x) = 2x - 3 separates both cleanly
+    sc.change(bi('Unpin the line so it can shift: f(x) = 2x − 3 puts the two points right on −1 and +1, separating them cleanly.',
+                 '放开原点允许平移后，直线 2x − 3 让两点得分恰好落在 −1 和 +1 上，干净分开。'), {
         'p0': {'stroke': BLUE}, 'p1': {'stroke': TEAL},
         'ray': {'stroke': RED}, 'ray-l': {'fill': RED},
         'r3': {'fill': RED}, 'r4': {'fill': RED},
@@ -173,8 +173,8 @@ def scene_primal_dual_and_fixed_intercept():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('An infeasibility witness or zero-gap certificate proves only the stated problem (here b = 0), not the broader free-intercept or kernel SVM.',
-                 '不可行见证与零间隙证书只证明所规定的受限问题（此处 b = 0），不能直接套用到自由截距或一般核 SVM。'), {
+    sc.change(bi('In this small example, proving “no solution” with shift pinned at 0 says nothing against the ordinary shifted-line model.',
+                 '在这个小例子里，锁死截距 b = 0 时证明“无解”，并不否定允许平移的一般分类直线。'), {
         'free': {'stroke': TEAL}, 'free-l': {'fill': TEAL}, 'r5': {'fill': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

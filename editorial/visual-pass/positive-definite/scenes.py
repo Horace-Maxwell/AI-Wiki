@@ -25,7 +25,8 @@ dims = {}
 
 
 def scene_definiteness_directions():
-    sc = Scene(bi('Check xᵀAx across every unit direction', '检查每个单位方向上的二次型 xᵀAx'), h=305)
+    sc = Scene(bi('Why positive entries can still dip below zero',
+                  '矩阵全是正数，换个方向也可能算出负值'), h=305)
 
     # Left: unit circle showing the article's critical direction (1, -1)/sqrt(2) (phi = -45 deg)
     axL = Axes(sc, 'axL', x=28, y=72, w=116, h=116,
@@ -47,13 +48,12 @@ def scene_definiteness_directions():
                xlim=(-90, 90), ylim=(-1.4, 5.8),
                xticks=[-90, -45, 0, 45, 90],
                yticks=[-1, 0, 1, 2, 3, 4],
-               xlabel=bi('angle φ (°)', '角度 φ (°)'), ylabel='xᵀAx', shown=False)
+               xlabel=bi('angle φ (°)', '方向角 φ (°)'), ylabel='xᵀAx', shown=False)
 
     degs = [-90 + i * 3 for i in range(61)]
     pd_vals = [qform(A_pd, math.radians(d)) for d in degs]
     psd_vals = [qform(A_psd, math.radians(d)) for d in degs]
     ind_vals = [qform(A_ind, math.radians(d)) for d in degs]
-    min_pd = min(pd_vals)
     deg_crit = -45.0
     min_psd = qform(A_psd, math.radians(deg_crit))
     min_ind = qform(A_ind, math.radians(deg_crit))
@@ -66,16 +66,16 @@ def scene_definiteness_directions():
     sc.circle('d-psd', axR.X(deg_crit), axR.Y(min_psd), 5.0, fill=YELLOW, o=0)
     sc.circle('d-ind', axR.X(deg_crit), axR.Y(min_ind), 5.0, fill=YELLOW, o=0)
 
-    # Legend above plot (clear of axR ylabel and each other, size 13, bilingual)
-    sc.text('t-pd', 246, 42, bi('PD > 0', '正定 > 0'), size=13, color=TEAL, weight=700, anchor='start', o=0)
-    sc.text('t-psd', 386, 42, bi('PSD ≥ 0', '半正定 ≥ 0'), size=13, color=GREY, weight=700, anchor='end', o=0)
-    sc.text('t-ind', 386, 58, bi(f'Indef {min_ind:g}', f'不定 {min_ind:g}'), size=13, color=RED, weight=700, anchor='end', o=0)
+    # Legend above plot (plain words, no abbreviations)
+    sc.text('t-pd', 238, 42, bi('always > 0', '处处 > 0'), size=13, color=TEAL, weight=700, anchor='start', o=0)
+    sc.text('t-psd', 386, 42, bi('touches 0', '最低触 0'), size=13, color=GREY, weight=700, anchor='end', o=0)
+    sc.text('t-ind', 386, 58, bi(f'dips to {min_ind:g}', f'跌到 {min_ind:g}'), size=13, color=RED, weight=700, anchor='end', o=0)
 
     # Bottom bar
     sc.rect('bar', 16, 248, 368, 34, fill='#172136', stroke=YELLOW, sw=1.2, rx=7, o=0)
     sc.text('bar-t', 200, 248 + 17 + 5,
-            bi('Definite > 0 · semidefinite touches 0 · indefinite ±',
-               '正定：> 0；半正定：触及 0；不定：有正有负'),
+            bi('Always > 0 · touches 0 · crosses below 0',
+               '正定：处处 > 0；半正定：触及 0；不定：跌破 0'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Positive definite [[4,2],[2,3]] stays strictly above 0
@@ -83,27 +83,27 @@ def scene_definiteness_directions():
     s1.update(axR.show(1))
     s1.update({'lx0': {'o': 1}, 'ly0': {'o': 1}, 'ucirc': {'o': 1},
                'zline': {'o': 1}, 'c-pd': {'o': 1}, 't-pd': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'For positive definite [[4, 2], [2, 3]], xᵀAx stays strictly above 0 in every direction (computed here: smallest value ≈ {min_pd:.2f}).',
-                 f'正定矩阵 [[4, 2], [2, 3]] 的二次型在每个方向都严格大于 0（此处计算：最小值约 {min_pd:.2f}）。'), s1)
+    sc.change(bi('For [[4, 2], [2, 3]], the curve xᵀAx stays strictly above zero all the way around the circle—that is positive definite.',
+                 '对对称矩阵 [[4, 2], [2, 3]]，绕单位圆转一圈，曲线 xᵀAx 在所有方向都严格大于零——这就叫正定。'), s1)
 
     # Step 2: Positive semidefinite [[1,1],[1,1]] touches 0 at (1,-1)/sqrt(2)
-    sc.change(bi(f'For semidefinite [[1, 1], [1, 1]], xᵀAx never goes negative, but hits {min_psd:g} along (1, −1)/√2.',
-                 f'半正定矩阵 [[1, 1], [1, 1]] 虽不为负，但在 (1, −1)/√2 方向降到 {min_psd:g}。'), {
+    sc.change(bi('For the all-ones matrix, xᵀAx never goes negative, yet touches 0 along the yellow arrow—this borderline case is positive semidefinite.',
+                 '换成四个元素全为 1 的矩阵，xᵀAx 从不为负，但沿黄色箭头方向刚好降到 0——这叫半正定。'), {
         'c-pd': {'stroke': TEAL, 'o': 0.75}, 't-pd': {'fill': TEAL},
         'vcrit': {'o': 1}, 'lcrit': {'o': 1},
         'c-psd': {'o': 1}, 'd-psd': {'o': 1}, 't-psd': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Indefinite [[1,2],[2,1]] dips below 0 to -1
-    sc.change(bi(f'Indefinite [[1, 2], [2, 1]] is positive on the axes, yet along (1, −1)/√2 xᵀAx dips to {min_ind:g} < 0.',
-                 f'不定矩阵 [[1, 2], [2, 1]] 在坐标轴上为正，但沿 (1, −1)/√2 时 xᵀAx 跌到 {min_ind:g} < 0。'), {
+    sc.change(bi(f'Even with all positive entries (1s and 2s), this third symmetric matrix dips to {min_ind:g} along the arrow, crossing below zero.',
+                 f'哪怕元素全是正数（对角为 1、其余为 2），第三个对称矩阵沿该箭头也会跌到 {min_ind:g}，穿到零以下。'), {
         'c-psd': {'stroke': GREY, 'o': 0.7}, 't-psd': {'fill': GREY}, 'd-psd': {'fill': GREY},
         'c-ind': {'o': 1}, 'd-ind': {'o': 1}, 't-ind': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Positive definite means strictly > 0 in every nonzero direction; semidefinite touches 0, indefinite crosses 0.',
-                 '正定要求所有非零方向严格大于 0；半正定会触零，不定矩阵会穿到零以下。'), {
+    sc.change(bi('Positive entries are not enough: a symmetric matrix is positive definite only when xᵀAx stays strictly above zero in every direction.',
+                 '光看矩阵里的数全为正并不够：只有所有非零方向上 xᵀAx 都严格大于零，对称矩阵才算正定。'), {
         'c-ind': {'stroke': RED}, 'd-ind': {'fill': RED}, 't-ind': {'fill': RED},
         'bar': {'o': 1}, 'bar-t': {'o': 1},
     })
@@ -113,7 +113,8 @@ def scene_definiteness_directions():
 
 def scene_cholesky_build():
     l00, l10, l11 = L_pd[0][0], L_pd[1][0], L_pd[1][1]  # 2.0, 1.0, 1.4142...
-    sc = Scene(bi('Cholesky A = LLᵀ (exact arithmetic)', 'Cholesky 分解 A = LLᵀ（精确算术）'), h=305)
+    sc = Scene(bi('Testing a matrix by taking its square-root L',
+                  '一步步拆出三角因子 L，顺便检验正定性'), h=305)
 
     cw, ch = 58, 44
     ax0, ay0 = 36, 86
@@ -150,8 +151,8 @@ def scene_cholesky_build():
     sc.text('ft2', 200, 212 + 28 + 5, f'L₁₀ = 2 / L₀₀ = {l10:g}', size=14, color=YELLOW, weight=700, o=0)
     sc.text('ft3', 200, 212 + 28 + 5, f'L₁₁ = √(3 − 1²) = √2 ≈ {l11:.2f}   (det = {det_pd:g})', size=14, color=YELLOW, weight=700, o=0)
     sc.text('ft4', 200, 212 + 28 + 5,
-            bi('Indefinite [[1,2],[2,1]]: L₁₁ = √(1 − 2²) = √(−3)  ✗',
-               '不定矩阵 [[1,2],[2,1]]：L₁₁ = √(1 − 2²) = √(−3) 失败 ✗'),
+            bi('On [[1,2],[2,1]]: L₁₁ = √(1 − 2²) = √(−3)  ✗',
+               '换成 [[1,2],[2,1]]：L₁₁ = √(1 − 2²) = √(−3) 失败 ✗'),
             size=13, color=RED, weight=700, o=0)
 
     # Step 1: L00 = sqrt(4) = 2
@@ -159,12 +160,12 @@ def scene_cholesky_build():
     s1['ab-0-0'] = {'o': 1, 'stroke': YELLOW}
     s1['lb-0-0'] = {'o': 1, 'stroke': YELLOW}
     s1['lt-0-0'] = {'o': 1, 'text': f'{l00:g}', 'fill': YELLOW}
-    sc.change(bi(f'Start with positive definite A = [[4, 2], [2, 3]]: pivot L₀₀ = √4 = {l00:g} > 0.',
-                 f'从正定矩阵 A = [[4, 2], [2, 3]] 出发：主元 L₀₀ = √4 = {l00:g} > 0。'), s1)
+    sc.change(bi(f'We try to split symmetric A into L times Lᵀ (Cholesky factor). Top-left corner comes first: L₀₀ = √4 = {l00:g}, which is positive.',
+                 f'试着把对称矩阵 A 拆成下三角 L 乘 Lᵀ：先算左上角 L₀₀ = √4 = {l00:g}，大于零。'), s1)
 
     # Step 2: L10 = 2 / 2 = 1
-    sc.change(bi(f'Solve the off-diagonal entry: L₁₀ = A₁₀ / L₀₀ = 2 / {l00:g} = {l10:g}.',
-                 f'求下三角非对角元：L₁₀ = A₁₀ / L₀₀ = 2 / {l00:g} = {l10:g}。'), {
+    sc.change(bi(f'Next solve the bottom-left corner by dividing the off-diagonal entry 2 by L₀₀: 2 / {l00:g} = {l10:g}.',
+                 f'再算左下角：用非对角元素 2 除以 L₀₀，得 2 / {l00:g} = {l10:g}。'), {
         'ab-0-0': {'stroke': BLUE}, 'lb-0-0': {'stroke': TEAL}, 'lt-0-0': {'fill': TEAL},
         'ab-1-0': {'stroke': YELLOW}, 'lb-1-0': {'stroke': YELLOW},
         'lt-1-0': {'text': f'{l10:g}', 'fill': YELLOW},
@@ -172,8 +173,8 @@ def scene_cholesky_build():
     })
 
     # Step 3: L11 = sqrt(3 - 1^2) = sqrt(2) -> det = 8
-    sc.change(bi(f'Final pivot L₁₁ = √(3 − 1²) = √2 ≈ {l11:.2f} > 0; Cholesky succeeds and det(A) = (L₀₀L₁₁)² = {det_pd:g}.',
-                 f'最后主元 L₁₁ = √(3 − 1²) = √2 ≈ {l11:.2f} > 0；分解成功，且 det(A) = (L₀₀L₁₁)² = {det_pd:g}。'), {
+    sc.change(bi(f'Bottom-right takes the remaining square root: √(3 − 1²) = √2 ≈ {l11:.2f} (positive), so the split succeeds!',
+                 f'右下角对剩余量开方：√(3 − 1²) = √2 ≈ {l11:.2f}（为正），拆分顺利完成。'), {
         'ab-1-0': {'stroke': BLUE}, 'lb-1-0': {'stroke': TEAL}, 'lt-1-0': {'fill': TEAL},
         'ab-1-1': {'stroke': YELLOW}, 'lb-1-1': {'stroke': YELLOW},
         'lt-1-1': {'text': f'{l11:.2f}', 'fill': YELLOW},
@@ -181,8 +182,8 @@ def scene_cholesky_build():
     })
 
     # Step 4: Show indefinite [[1,2],[2,1]] with L00=1, L10=2, failing L11 = sqrt(-3)
-    sc.change(bi('On indefinite [[1, 2], [2, 1]], L₀₀ = 1 and L₁₀ = 2, then L₁₁ hits √(1 − 2²) = √(−3) and halts.',
-                 '换成不定矩阵 [[1, 2], [2, 1]]，L₀₀ = 1、L₁₀ = 2，但 L₁₁ 遇到 √(1 − 2²) = √(−3) 而报错停止。'), {
+    sc.change(bi('Swap in [[1, 2], [2, 1]]: the last corner asks for a negative square root and stops—this split works only for positive definite matrices.',
+                 '换成 [[1, 2], [2, 1]] 后，右下角遇到负数开方而停下：这套三角拆分只对正定对称矩阵走得通。'), {
         'ah': {'text': 'A = [[1, 2], [2, 1]]', 'fill': RED},
         'at-0-0': {'text': f'{A_ind[0][0]:g}'}, 'at-0-1': {'text': f'{A_ind[0][1]:g}'},
         'at-1-0': {'text': f'{A_ind[1][0]:g}'}, 'at-1-1': {'text': f'{A_ind[1][1]:g}'},

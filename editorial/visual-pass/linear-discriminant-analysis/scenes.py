@@ -45,8 +45,8 @@ def ellipse_pts(ax, cx, cy, r=1.0, n=64):
 
 
 def scene_shared_covariance_and_prior_shift():
-    sc = Scene(bi('Shared covariance and prior-shifted boundary',
-                  '共同协方差与先验平移的直线边界'), h=308)
+    sc = Scene(bi('Same tilted spread gives a straight boundary',
+                  '散布形状相同时，分界线就是直线'), h=308)
 
     # Exact equal aspect ratio: 182 / 7.0 = 26 px/unit, 130 / 5.0 = 26 px/unit
     ax = Axes(sc, 'ax', x=46, y=58, w=182, h=130,
@@ -84,20 +84,20 @@ def scene_shared_covariance_and_prior_shift():
 
     # Right summary card
     sc.rect('card', 238, 52, 148, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 312, 72, bi(f'Query ({query[0]:g}, {query[1]:g})', f'查询 ({query[0]:g}, {query[1]:g})'),
+    sc.text('ch', 312, 72, bi(f'Test ({query[0]:g}, {query[1]:g})', f'测试点 ({query[0]:g}, {query[1]:g})'),
             size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 312, 98, bi('Equal priors:', '等先验：'), size=13, color=WHITE, weight=700, o=0)
-    sc.text('r2', 312, 119, f'{res_eq["label"]} ({res_eq["probabilities"][0]:.3f})',
+    sc.text('r1', 312, 98, bi('50/50 start:', '两类先验相等：'), size=13, color=WHITE, weight=700, o=0)
+    sc.text('r2', 312, 119, bi(f'{res_eq["label"]} wins ({res_eq["probabilities"][0]:.3f})', f'判 {res_eq["label"]}（{res_eq["probabilities"][0]:.3f}）'),
             size=13, color=BLUE, weight=700, o=0)
-    sc.text('r3', 312, 147, bi('B prior 0.8:', 'B 先验 0.8：'), size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 312, 168, f'{res_fb["label"]} ({res_fb["probabilities"][1]:.3f})',
+    sc.text('r3', 312, 147, bi('B at 0.8 start:', 'B 类先验 0.8：'), size=13, color=RED, weight=700, o=0)
+    sc.text('r4', 312, 168, bi(f'{res_fb["label"]} wins ({res_fb["probabilities"][1]:.3f})', f'判 {res_fb["label"]}（{res_fb["probabilities"][1]:.3f}）'),
             size=13, color=TEAL, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('Same Σ cancels quadratic term; priors shift the line',
-               '共同 Σ 消去二次项；先验只平移直线边界'),
+            bi('Shared tilt makes a line; class odds shift it',
+               '同形状点云给出直线边界；先验改变只会平移直线'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Shared-covariance clouds for A and B
@@ -106,28 +106,28 @@ def scene_shared_covariance_and_prior_shift():
         s1[f'pt-{idx}'] = {'o': 1}
     s1.update({'ell-a': {'o': 1, 'stroke': YELLOW}, 'ell-b': {'o': 1, 'stroke': YELLOW},
                'la': {'o': 1}, 'lb': {'o': 1}})
-    sc.change(bi('Classes A at (0, 0) and B at (2, 0) share the same tilted ML covariance ((2, 1), (1, 1)), so features correlate within each class.',
-                 'A 类中心 (0, 0) 与 B 类中心 (2, 0) 共享倾斜的 ML 协方差 ((2, 1), (1, 1))，类内两特征正相关。'), s1)
+    sc.change(bi('In this made-up two-sensor example, groups A at (0, 0) and B at (2, 0) share the same tilted oval spread.',
+                 '在这个双传感器的虚构例子里，中心在 (0, 0) 的 A 类与中心在 (2, 0) 的 B 类有着同样倾斜的散布形状。'), s1)
 
     # Step 2: Equal-prior straight boundary classifies (1.5, 1) as A
-    sc.change(bi(f'With equal priors, the linear boundary 2x₁ − 2x₂ − 2 = 0 places ({query[0]:g}, {query[1]:g}) on A’s side (P(A) ≈ {res_eq["probabilities"][0]:.3f}).',
-                 f'等先验时直线边界 2x₁ − 2x₂ − 2 = 0 把 ({query[0]:g}, {query[1]:g}) 判给 A（P(A) ≈ {res_eq["probabilities"][0]:.3f}）。'), {
+    sc.change(bi(f'Because both ovals tilt the same way, the dividing line is straight: at 50/50 odds, ({query[0]:g}, {query[1]:g}) goes to A ({res_eq["probabilities"][0]:.3f}).',
+                 f'两个椭圆形状一致，分界线就是一条直线：两类机会均等时，({query[0]:g}, {query[1]:g}) 落在 A 侧（概率 {res_eq["probabilities"][0]:.3f}）。'), {
         'ell-a': {'stroke': BLUE}, 'ell-b': {'stroke': TEAL},
         'bnd-eq': {'o': 1, 'stroke': YELLOW}, 'qry': {'o': 1},
         'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1}, 'r2': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Shifting B prior to 0.8 moves boundary parallel; B wins
-    sc.change(bi(f'Raising B’s prior to {freq_b["priors"][1]:g} adds log 4 and shifts the boundary parallel: ({query[0]:g}, {query[1]:g}) flips to B (P(B) ≈ {res_fb["probabilities"][1]:.3f}).',
-                 f'把 B 先验提到 {freq_b["priors"][1]:g} 会加上 log 4 并平行移动边界：({query[0]:g}, {query[1]:g}) 改判为 B（P(B) ≈ {res_fb["probabilities"][1]:.3f}）。'), {
+    sc.change(bi(f'Assuming B starts at {freq_b["priors"][1]:g} shifts that line parallel without touching the ovals, flipping ({query[0]:g}, {query[1]:g}) to B ({res_fb["probabilities"][1]:.3f}).',
+                 f'若把 B 原本出现的比例调高到 {freq_b["priors"][1]:g}，分界线就会平行移动，({query[0]:g}, {query[1]:g}) 改判给 B（概率 {res_fb["probabilities"][1]:.3f}）。'), {
         'bnd-eq': {'stroke': WHITE}, 'r2': {'fill': BLUE},
         'bnd-fb': {'o': 1, 'stroke': YELLOW}, 'q-side': {'o': 1, 'fill': YELLOW},
         'r3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Neither new data nor a new covariance was needed to move the boundary; this is a fitted Gaussian model, not a measured result from a sorting system.',
-                 '移动边界既不需要新样本也不改变协方差；这是在检查拟合概率模型，不是分拣设备的实测结果。'), {
+    sc.change(bi('No data or spread changed, yet the answer flipped—showing how starting class odds move a fitted Gaussian model’s cutoff.',
+                 '数据和散布都没变，分类结果却翻了过来：在拟合的概率模型里，先验比例会直接平移判别边界。'), {
         'bnd-fb': {'stroke': RED}, 'qry': {'fill': TEAL, 'stroke': WHITE}, 'q-side': {'fill': TEAL},
         'r3': {'fill': RED}, 'r4': {'fill': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},
@@ -137,20 +137,20 @@ def scene_shared_covariance_and_prior_shift():
 
 
 def scene_lda_priors_ridge_and_fisher():
-    sc = Scene(bi(f'Posteriors at ({query[0]:g}, {query[1]:g}): priors and ridge',
-                  f'({query[0]:g}, {query[1]:g}) 处后验：先验与岭项'), h=308)
+    sc = Scene(bi('Priors and ridge padding reshape class odds',
+                  '先验比例与对角平滑都会改变类别概率'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=54, w=332, h=124,
               xlim=(-0.6, 2.6), ylim=(0.0, 1.0),
               xticks=[], yticks=[0.0, 0.25, 0.5, 0.75],
               xlabel='',
-              ylabel=bi('posterior', '后验概率'), shown=False)
-    sc.text('xl-t', 214, ax.Y(0) + 36, bi('model setting', '模型设定'), size=13, color=GREY, o=0)
+              ylabel=bi('chance', '概率'), shown=False)
+    sc.text('xl-t', 214, ax.Y(0) + 36, bi('three settings at (1.5, 1)', '测试点 (1.5, 1) 的三种设定'), size=13, color=GREY, o=0)
 
     settings = [
-        (bi('Equal (γ=0)', '等先验 γ=0'), res_eq['probabilities']),
-        (bi('B=0.8 (γ=0)', 'B先验0.8 γ=0'), res_fb['probabilities']),
-        (bi('Equal (γ=0.5)', '等先验 γ=0.5'), res_rg['probabilities']),
+        (bi('50/50', '等先验'), res_eq['probabilities']),
+        (bi('B prior 0.8', 'B 先验 0.8'), res_fb['probabilities']),
+        (bi('50/50 + ridge', '等先验 + 平滑'), res_rg['probabilities']),
     ]
 
     for i, (lbl, (pa, pb)) in enumerate(settings):
@@ -169,52 +169,53 @@ def scene_lda_priors_ridge_and_fisher():
         sc.text(f'lb-{i}', cx + 22, yb - 6, f'{pb:.3f}', size=13, color=TEAL, weight=700, o=0)
 
     sc.rect('lg1', 124, 41, 10, 10, fill=BLUE, fill_opacity=0.75, stroke=BLUE, sw=1.1, rx=2, o=0)
-    sc.text('lg1t', 140, 50, 'P(A|x)', size=13, color=BLUE, anchor='start', o=0)
+    sc.text('lg1t', 140, 50, bi('Class A', 'A 类'), size=13, color=BLUE, anchor='start', o=0)
     sc.rect('lg2', 224, 41, 10, 10, fill=TEAL, fill_opacity=0.75, stroke=TEAL, sw=1.1, rx=2, o=0)
-    sc.text('lg2t', 240, 50, 'P(B|x)', size=13, color=TEAL, anchor='start', o=0)
+    sc.text('lg2t', 240, 50, bi('Class B', 'B 类'), size=13, color=TEAL, anchor='start', o=0)
 
     sc.rect('bar', 16, 236, 368, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 257,
-            bi('Fisher w* ∝ S_W⁻¹Δμ gives a direction, not priors/cut',
-               'Fisher 方向 w* ∝ S_W⁻¹Δμ 只给方向，不给先验与阈值'),
+            bi('Fisher gives a direction, not odds or a cutoff',
+               'Fisher 投影只给出方向，不给先验与切分线'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 278,
-            bi('Ridge γI alters the model; S_W/n vs S_W/(n−K) differ',
-               '岭项 γI 会改变模型；S_W/n 与 S_W/(n−K) 不可互换'),
+            bi('Ridge padding and spread scaling shift odds',
+               '对角平滑与协方差分母约定也会改变概率'),
             size=13, color=GREY, o=0)
 
     # Step 1: Equal priors (gamma = 0)
     s1 = ax.show(1)
     s1.update({'lg1': {'o': 1}, 'lg1t': {'o': 1}, 'lg2': {'o': 1}, 'lg2t': {'o': 1},
+               'xl-t': {'o': 1},
                'ba-0': {'o': 1, 'stroke': YELLOW}, 'la-0': {'o': 1, 'fill': YELLOW},
                'bb-0': {'o': 1, 'stroke': YELLOW}, 'lb-0': {'o': 1, 'fill': YELLOW}})
     for i in range(3):
         s1[f'xtk-{i}'] = {'o': 1}
         s1[f'xtl-{i}'] = {'o': 1}
-    sc.change(bi(f'With equal priors and γ = 0, A wins at ({query[0]:g}, {query[1]:g}) with ({res_eq["probabilities"][0]:.3f}, {res_eq["probabilities"][1]:.3f}).',
-                 f'等先验且 γ = 0 时，({query[0]:g}, {query[1]:g}) 处 A 胜出，后验为 ({res_eq["probabilities"][0]:.3f}, {res_eq["probabilities"][1]:.3f})。'), s1)
+    sc.change(bi(f'In our made-up example at ({query[0]:g}, {query[1]:g}), equal starting odds give class chances {res_eq["probabilities"][0]:.3f} for A and {res_eq["probabilities"][1]:.3f} for B.',
+                 f'在这个虚构例子的 ({query[0]:g}, {query[1]:g}) 处，先验相等时 A 的模型概率为 {res_eq["probabilities"][0]:.3f}，B 为 {res_eq["probabilities"][1]:.3f}。'), s1)
 
     # Step 2: Prior weights A:1, B:4
-    sc.change(bi(f'Changing prior weights to A:1, B:4 flips the winner to B ({res_fb["probabilities"][0]:.3f}, {res_fb["probabilities"][1]:.3f}) without changing Σ.',
-                 f'将先验权重改为 A:1、B:4 后不改协方差，胜者翻转为 B（{res_fb["probabilities"][0]:.3f}, {res_fb["probabilities"][1]:.3f}）。'), {
+    sc.change(bi(f'Raising B’s starting share to 0.8 flips the modeled chances to {res_fb["probabilities"][0]:.3f} and {res_fb["probabilities"][1]:.3f} without refitting the spread.',
+                 f'不重算散布、只把 B 的先验提高到 0.8，两类概率就翻转为 {res_fb["probabilities"][0]:.3f} 和 {res_fb["probabilities"][1]:.3f}。'), {
         'ba-0': {'stroke': BLUE}, 'la-0': {'fill': BLUE}, 'bb-0': {'stroke': TEAL}, 'lb-0': {'fill': TEAL},
         'ba-1': {'o': 1, 'stroke': YELLOW}, 'la-1': {'o': 1, 'fill': YELLOW},
         'bb-1': {'o': 1, 'stroke': YELLOW}, 'lb-1': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Additive ridge gamma = 0.5 changes the fitted covariance and posteriors
-    sc.change(bi(f'Adding diagonal ridge γ = 0.5 changes the covariance to ((2.5, 1), (1, 1.5)) and shifts equal-prior posteriors to ({res_rg["probabilities"][0]:.3f}, {res_rg["probabilities"][1]:.3f}).',
-                 f'加上对角岭项 γ = 0.5 把协方差改为 ((2.5, 1), (1, 1.5))，等先验后验变为 ({res_rg["probabilities"][0]:.3f}, {res_rg["probabilities"][1]:.3f})。'), {
+    sc.change(bi(f'Adding 0.5 of ridge padding to each feature’s variance softens equal-odds chances to {res_rg["probabilities"][0]:.3f} vs {res_rg["probabilities"][1]:.3f}.',
+                 f'给每个特征方差加上 0.5 的平滑项，等先验概率就缓和为 {res_rg["probabilities"][0]:.3f} 对 {res_rg["probabilities"][1]:.3f}。'), {
         'ba-1': {'stroke': BLUE}, 'la-1': {'fill': BLUE}, 'bb-1': {'stroke': TEAL}, 'lb-1': {'fill': TEAL},
         'ba-2': {'o': 1, 'stroke': YELLOW}, 'la-2': {'o': 1, 'fill': YELLOW},
         'bb-2': {'o': 1, 'stroke': YELLOW}, 'lb-2': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway on Fisher projection & denominator convention
-    sc.change(bi('Fisher’s criterion supplies only a direction up to scale; posteriors and cuts depend on priors, ridge γI, and the covariance denominator.',
-                 'Fisher 准则只确定到尺度的方向；后验概率与切分位置还依赖先验、岭项 γI 及协方差分母约定。'), {
+    sc.change(bi('Fisher projection finds a separating direction only; turning it into decisions or probabilities needs priors, cutoffs, and spread rules.',
+                 'Fisher 投影只负责找分离方向；要做出分类或给出概率，还离不开先验、切分位置与方差约定。'), {
         'ba-2': {'stroke': BLUE}, 'la-2': {'fill': BLUE}, 'bb-2': {'stroke': TEAL}, 'lb-2': {'fill': TEAL},
-        'bar': {'o': 1}, 'bt1': {'o': 1, 'fill': YELLOW}, 'bt2': {'o': 1, 'fill': YELLOW},
+        'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1},
     })
 
     return sc

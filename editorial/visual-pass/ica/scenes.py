@@ -40,13 +40,13 @@ dims = {}
 
 
 def scene_whitening_vs_source_recovery():
-    sc = Scene(bi('Whitening vs FastICA source recovery',
-                  '白化消除协方差，FastICA 寻找剩余旋转'), h=308)
+    sc = Scene(bi('Unmixing two signals needs the right rotation',
+                  '分离两条混合信号还要找对旋转方向'), h=308)
 
-    ax = Axes(sc, 'ax', x=64, y=50, w=144, h=144,
+    ax = Axes(sc, 'ax', x=58, y=50, w=144, h=144,
               xlim=(-2.3, 2.3), ylim=(-2.3, 2.3),
               xticks=[-2, -1, 0, 1, 2], yticks=[-2, -1, 0, 1, 2],
-              xlabel='z₁', ylabel='z₂', shown=False)
+              xlabel='z₁', ylabel='z₂', shown=False, equal=True)
 
     # Initial whitened axes (1,0) and (0,1)
     sc.line('init-x', ax.X(-2.1), ax.Y(0), ax.X(2.1), ax.Y(0), color=DIM, sw=1.4, dash='4 3', o=0)
@@ -68,29 +68,30 @@ def scene_whitening_vs_source_recovery():
         sc.circle(f'pt-{i}', ax.X(zx), ax.Y(zy), r=4.3, fill=col, stroke=col, o=0)
 
     # Right summary card
-    sc.rect('card', 238, 48, 148, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 312, 68, bi('Eight-point mixture', '八点混合分布'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 312, 94, 'Cov(z) = I', size=13, color=WHITE, weight=700, o=0)
-    sc.text('r2', 312, 118, bi(f'{model["status"]} ({n_iter} steps)', f'收敛（{n_iter} 步）'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 312, 142, f'κ = ({k1:.0f}, {k2:.2f})'.replace('-', '−'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r4', 312, 166, bi(f'|corr| = {max_corr:.0f} (known)', f'已知源相关 = {max_corr:.0f}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r5', 312, 188, bi('Sign & order free', '符号与顺序不唯一'), size=13, color=GREY, o=0)
+    sc.rect('card', 232, 48, 154, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 309, 68, bi('8 mixed readings', '8 条混合读数'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 309, 94, bi('uncorrelated, tilted', '去相关后仍倾斜'), size=13, color=WHITE, weight=700, o=0)
+    sc.text('r2', 309, 118, bi(f'found in {n_iter} steps', f'迭代 {n_iter} 步停下'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 309, 142, bi(f'shape: {k1:.0f}, {k2:.2f}'.replace('-', '−'),
+                               f'累积量: {k1:.0f}, {k2:.2f}'.replace('-', '−')), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r4', 309, 166, bi(f'source match: {max_corr:.0f}', f'已知源相关: {max_corr:.0f}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r5', 309, 188, bi('sign & order free', '正负与顺序不唯一'), size=13, color=GREY, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('Whitening leaves rotation; 4th cumulant separates',
-               '白化留下正交旋转；四阶累积量进一步找回源轴'),
+            bi('Zero correlation leaves a rotation; shape picks the axes',
+               '零相关仍留有未知旋转；需靠分布形状找回源轴'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: Whitened points have Cov(z) = I, still tilted relative to coordinate axes
+    # Step 1: Whitened points have zero correlation, still tilted relative to coordinate axes
     s1 = ax.show(1)
     s1.update({'init-x': {'o': 1, 'stroke': YELLOW}, 'init-y': {'o': 1, 'stroke': YELLOW},
                'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW}})
     for i in range(8):
         s1[f'pt-{i}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi('Cholesky whitening maps the 8 mixed sensor readings to Cov(z) = I, yet the two source rows remain tilted relative to the whitened axes.',
-                 'Cholesky 白化把 8 条传感器读数映到 Cov(z) = I，但两条源信号的行仍相对白化坐标轴倾斜。'), s1)
+    sc.change(bi('In this made-up 8-point mixture of two hidden signals, rescaling removes correlation (z₁, z₂), yet the two rows stay tilted.',
+                 '在这个双信号合成的 8 点虚构例子里，去相关并标准化（z₁, z₂）后，两排点依然是斜着的。'), s1)
 
     # Step 2: Cubic FastICA converges in 5 steps to orthogonal source axes
     s2 = {'init-x': {'stroke': DIM}, 'init-y': {'stroke': DIM}, 'r1': {'fill': WHITE},
@@ -100,12 +101,12 @@ def scene_whitening_vs_source_recovery():
     for i, (s1_v, _) in enumerate(sources):
         col = BLUE if s1_v < 0 else RED
         s2[f'pt-{i}'] = {'stroke': col}
-    sc.change(bi(f'Cubic FastICA updates using 4th moments and stops as {model["status"]} in {n_iter} steps, aligning w₁, w₂ with cumulants ({k1:.0f}, {k2:.2f}).'.replace('-', '−'),
-                 f'立方 FastICA 利用四阶矩迭代，经 {n_iter} 步达到收敛，找到累积量为 ({k1:.0f}, {k2:.2f}) 的正交轴 w₁、w₂。'.replace('-', '−')), s2)
+    sc.change(bi(f'FastICA rotates the axes toward non-bell-curve shapes (shape scores {k1:.0f} and {k2:.2f}, called fourth cumulants), stopping in {n_iter} steps.'.replace('-1', '−1').replace('-2', '−2'),
+                 f'FastICA 旋转坐标轴以寻找非钟形分布（形状得分，即四阶累积量，为 {k1:.0f} 与 {k2:.2f}），经 {n_iter} 步停在 w₁、w₂。'.replace('-1', '−1').replace('-2', '−2')), s2)
 
     # Step 3: Verification against known sources (not available in blind use)
-    sc.change(bi(f'Checking against the known sources confirms |corr| = {max_corr:.0f} (up to sign and order); a truly blind run lacks those known sources.',
-                 f'与已知源核对确认绝对相关为 {max_corr:.0f}（允许符号与顺序自由）；真正的盲分离应用无法取得这份验证。'), {
+    sc.change(bi(f'Comparing with our hidden signals shows a match (correlation {max_corr:.0f}, up to sign and order)—a check real blind separation lacks.',
+                 f'与预先留存的真实源核对，相关系数达 {max_corr:.0f}（正负与顺序可互换）；真实盲分离无法做此验证。'), {
         'ax-1': {'stroke': TEAL}, 'ax-2': {'stroke': PURPLE},
         'lbl-w1': {'fill': TEAL}, 'lbl-w2': {'fill': PURPLE},
         'r2': {'fill': TEAL}, 'r3': {'fill': PURPLE},
@@ -113,8 +114,8 @@ def scene_whitening_vs_source_recovery():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Whitening removes covariance without identifying the rotation; ICA uses higher-order contrast and distributional assumptions to recover axes up to sign and order.',
-                 '白化只消除协方差而不确定旋转；ICA 借助高阶对比函数与分布假设，在符号与顺序自由下恢复源轴。'), {
+    sc.change(bi('In this small example, zero correlation still leaves an unknown rotation; ICA needs shape assumptions to recover the axes.',
+                 '在这个小例子里，零相关仍留有未知旋转；ICA 必须借助分布形状假设才能找回源轴方向。'), {
         'r4': {'fill': TEAL}, 'r5': {'fill': GREY},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -123,14 +124,16 @@ def scene_whitening_vs_source_recovery():
 
 
 def scene_diagonal_fixed_point_counterexample():
-    sc = Scene(bi('Diagonal fixed point: stopped ≠ independent',
-                  '(±1, ±1) 对角不动点：收敛不等于独立'), h=308)
+    sc = Scene(bi('When the solver stops on mixed signals',
+                  '求解器停下时，信号仍可能混在一起'), h=308)
     tk1_s = f'{tk1:.0f}'.replace('-', '−')
+    bk1_s = f'{bk1:.0f}'.replace('-', '−')
+    bk2_s = f'{bk2:.0f}'.replace('-', '−')
 
-    ax = Axes(sc, 'ax', x=64, y=50, w=144, h=144,
+    ax = Axes(sc, 'ax', x=58, y=50, w=144, h=144,
               xlim=(-1.8, 1.8), ylim=(-1.8, 1.8),
               xticks=[-1, 0, 1], yticks=[-1, 0, 1],
-              xlabel='s₁', ylabel='s₂', shown=False)
+              xlabel='s₁', ylabel='s₂', shown=False, equal=True)
 
     # True source axes (vertical/horizontal)
     sc.line('src-x', ax.X(-1.6), ax.Y(0), ax.X(1.6), ax.Y(0), color=TEAL, sw=1.8, dash='4 3', o=0)
@@ -147,19 +150,19 @@ def scene_diagonal_fixed_point_counterexample():
         sc.circle(f'pt-{i}', ax.X(sx), ax.Y(sy), r=4.8, fill=BLUE, stroke=BLUE, o=0)
 
     # Right summary card
-    sc.rect('card', 238, 48, 148, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 312, 68, bi('Init (1, 1) on (±1,±1)', '初值 (1, 1) 于 (±1,±1)'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 312, 94, bi(f'{bad["status"]} ({bad_it} step)', f'收敛（仅 {bad_it} 步）'), size=13, color=RED, weight=700, o=0)
-    sc.text('r2', 312, 116, f'κ = ({bk1:.0f}, {bk2:.0f})'.replace('-', '−'), size=13, color=RED, weight=700, o=0)
-    sc.text('r3', 312, 142, f'E[u²v²] = {cross:.0f}', size=13, color=WHITE, weight=700, o=0)
-    sc.text('r4', 312, 164, f'E[u²]E[v²] = {prod:.0f}', size=13, color=WHITE, weight=700, o=0)
-    sc.text('r5', 312, 188, bi(f'Source axes: κ = {tk1_s}', f'源轴累积量 κ = {tk1_s}'), size=13, color=TEAL, weight=700, o=0)
+    sc.rect('card', 232, 48, 154, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 309, 68, bi('Four corners (±1, ±1)', '四角点 (±1, ±1)'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 309, 94, bi(f'stops in {bad_it} step', f'仅 {bad_it} 步就停下'), size=13, color=RED, weight=700, o=0)
+    sc.text('r2', 309, 116, bi(f'shape: ({bk1_s}, {bk2_s})', f'累积量: ({bk1_s}, {bk2_s})'), size=13, color=RED, weight=700, o=0)
+    sc.text('r3', 309, 142, f'E[u²v²] = {cross:.0f}', size=13, color=WHITE, weight=700, o=0)
+    sc.text('r4', 309, 164, f'E[u²]E[v²] = {prod:.0f}', size=13, color=WHITE, weight=700, o=0)
+    sc.text('r5', 309, 188, bi(f'true axes: {tk1_s}', f'真实源轴: {tk1_s}'), size=13, color=TEAL, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('Stopping flag ≠ independence; fixed point can mix',
-               '收敛标记不等于独立；不动点仍可能混合源信号'),
+            bi('Stopping means no move, not independent signals',
+               '迭代停下只说明方向不再变，不保证输出独立'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Four symmetric points (+/-1, +/-1) and diagonal start (1, 1)
@@ -170,8 +173,8 @@ def scene_diagonal_fixed_point_counterexample():
                'lbl-u': {'o': 1, 'fill': YELLOW}, 'lbl-v': {'o': 1, 'fill': YELLOW},
                'card': {'o': 1}, 'ch': {'o': 1},
                'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'Starting on the diagonal (1, 1) of (±1, ±1), the cubic step reverses the direction exactly and stops as {bad["status"]} in {bad_it} step with κ = ({bk1:.0f}, {bk2:.0f}).'.replace('-', '−'),
-                 f'在 (±1, ±1) 上从对角线 (1, 1) 出发，立方更新恰好反向，仅 {bad_it} 步即报收敛，累积量为 ({bk1:.0f}, {bk2:.0f})。'.replace('-', '−')), s1)
+    sc.change(bi(f'In a made-up four-corner case (±1, ±1), starting on the diagonal flips sign and stops in {bad_it} step along u and v.',
+                 f'在四角点 (±1, ±1) 虚构例子里，从对角线出发仅 {bad_it} 步就因方向恰好反转而停在 u、v。'), s1)
 
     # Step 2: Zero covariance yet dependent: E[u²v²]=0 vs E[u²]E[v²]=1
     s2 = {'diag-u': {'stroke': RED}, 'diag-v': {'stroke': RED},
@@ -180,20 +183,20 @@ def scene_diagonal_fixed_point_counterexample():
           'r3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW}}
     for i in range(4):
         s2[f'pt-{i}'] = {'stroke': BLUE}
-    sc.change(bi(f'Every point lies on one diagonal, so u ≠ 0 forces v = 0: Cov(u,v) = 0, yet E[u²v²] = {cross:.0f} ≠ E[u²]E[v²] = {prod:.0f}, proving dependence.',
-                 f'每个点都落在两条对角线之一，u ≠ 0 必有 v = 0：虽零协方差，但 E[u²v²] = {cross:.0f} ≠ E[u²]E[v²] = {prod:.0f}，依然相互依赖。'), s2)
+    sc.change(bi(f'Every dot sits on one diagonal, so when u is nonzero, v must be 0 (E[u²v²] = {cross:.0f}, not {prod:.0f}): the outputs remain linked.',
+                 f'每个点都在对角线上，u 非零时 v 必为 0（E[u²v²] = {cross:.0f} 而非 {prod:.0f}），两输出依然相互牵连。'), s2)
 
     # Step 3: True source axes achieve cumulant -2
-    sc.change(bi(f'The true source axes s₁, s₂ give cumulant {tk1:.0f} (stronger than {bk1:.0f}), but a direction change test never checks whether a better contrast exists.'.replace('-', '−'),
-                 f'真正源轴 s₁、s₂ 的累积量为 {tk1:.0f}（强于 {bk1:.0f}），但方向变化检查不会询问是否存在更好的对比值。'.replace('-', '−')), {
+    sc.change(bi(f'The true horizontal and vertical axes s₁, s₂ give a stronger shape score ({tk1_s} vs. {bk1_s}), which the stop check never tests.',
+                 f'水平与竖直真实源轴 s₁、s₂ 的累积量更强（{tk1_s} 对比 {bk1_s}），但停止检查不会寻找更优角度。'), {
         'r3': {'fill': WHITE}, 'r4': {'fill': WHITE},
         'src-x': {'o': 1, 'stroke': YELLOW}, 'src-y': {'o': 1, 'stroke': YELLOW},
         'r5': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('A converged flag only means the direction stopped moving; it does not certify statistical independence.',
-                 '收敛标记只表示方向停止变化，不能证明输出统计独立。'), {
+    sc.change(bi('In this small example, a converged result only means the axis stopped moving—it does not prove the signals are independent.',
+                 '在这个小例子里，迭代停下只代表方向不再变化，并不能证明分离出的信号真正彼此独立。'), {
         'src-x': {'stroke': TEAL}, 'src-y': {'stroke': TEAL}, 'r5': {'fill': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

@@ -35,12 +35,12 @@ dims = {}
 
 
 def scene_same_mean_different_spread():
-    sc = Scene(bi(f'Same mean ({mean_i}), different spread & risk',
-                  f'相同均值（{mean_i}），不同的离散度与超时风险'), h=308)
+    sc = Scene(bi(f'Same average ({mean_i}), different spread',
+                  f'均值同为 {mean_i}，波动与风险却不同'), h=308)
     ax = Axes(sc, 'ax', x=52, y=50, w=320, h=148,
               xlim=(-0.8, 9.2), ylim=(0, 1.15),
               xticks=[0, 2, 4, 6, 8], yticks=[0, 0.25, 0.5, 0.75, 1],
-              xlabel=bi('duration (min)', '耗时（分钟）'), ylabel=bi('prob', '概率'), shown=False)
+              xlabel=bi('duration (minutes)', '耗时（分钟）'), ylabel=bi('chance', '概率'), shown=False)
 
     # Variable task stems
     for i, (xv, pv) in enumerate(points):
@@ -50,16 +50,19 @@ def scene_same_mean_different_spread():
 
     # Mean line at x = mean_f
     sc.line('ml', ax.X(mean_f), ax.Y(0), ax.X(mean_f), ax.Y(1.12), color=YELLOW, sw=1.6, dash='5 3', o=0)
-    sc.text('mt', ax.X(mean_f) + 6, ax.Y(1.06), f'E[X]={mean_i}', size=13, color=YELLOW, weight=700, anchor='start', o=0)
+    sc.text('mt', ax.X(mean_f) + 6, ax.Y(1.06), bi(f'mean = {mean_i}', f'均值 = {mean_i}'),
+            size=13, color=YELLOW, weight=700, anchor='start', o=0)
 
     # Constant model stem at x = const_mean, p = 1
     sc.line('cs', ax.X(float(const_mean)), ax.Y(0), ax.X(float(const_mean)), ax.Y(1), color=TEAL, sw=3.2, o=0)
     sc.circle('cd', ax.X(float(const_mean)), ax.Y(1), 4.8, fill=TEAL, o=0)
-    sc.text('cl', ax.X(2.8), ax.Y(0.88), bi(f'const: Var={int(const_var)}', f'固定：Var={int(const_var)}'),
+    sc.text('cl', ax.X(2.85), ax.Y(0.88),
+            bi(f'steady: variance {int(const_var)}', f'固定：方差 {int(const_var)}'),
             size=13, color=TEAL, weight=700, anchor='end', o=0)
 
     # Spread label for variable model
-    sc.text('vl', ax.X(6.1), ax.Y(0.56), f'Var={var_i}, σ={std_i}',
+    sc.text('vl', ax.X(5.35), ax.Y(0.56),
+            bi(f'variance {var_i} (spread {std_i})', f'方差 {var_i}（标准差 {std_i}）'),
             size=13, color=BLUE, weight=700, anchor='start', o=0)
 
     # 5-minute deadline marker
@@ -72,8 +75,8 @@ def scene_same_mean_different_spread():
     # Bottom bar
     sc.rect('bar', 16, 248, 368, 36, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 248 + 18 + 5,
-            bi(f'{aff_a}X+{aff_b}: E={int(aff_mean)}, Var={int(aff_var)} (shift adds 0 to Var, ×{aff_a}²)',
-               f'{aff_a}X+{aff_b}：E={int(aff_mean)}，Var={int(aff_var)}（平移不改方差，缩放×{aff_a}²）'),
+            bi(f'Mean {mean_i} hides spread: misses {p_miss} vs 0',
+               f'均值 {mean_i} 掩盖波动：超时 {p_miss} 对 0'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Variable model outcomes & mean
@@ -84,12 +87,12 @@ def scene_same_mean_different_spread():
         'vs-2': {'o': 1, 'stroke': YELLOW}, 'vd-2': {'o': 1, 'fill': YELLOW},
         'ml': {'o': 1}, 'mt': {'o': 1},
     })
-    sc.change(bi(f'Outcomes {int(points[0][0])}, {int(points[1][0])}, {int(points[2][0])} with probabilities {points[0][1]}, {points[1][1]}, {points[2][1]} have E[X] = {mean_i}—a value never observed on any single run.',
-                 f'取值 {int(points[0][0])}、{int(points[1][0])}、{int(points[2][0])}（概率 {points[0][1]}、{points[1][1]}、{points[2][1]}）的期望 E[X] = {mean_i}，但单次运行从未恰好等于 {mean_i}。'), s1)
+    sc.change(bi(f'Made-up example: a job finishes in {int(points[0][0])}, {int(points[1][0])}, or {int(points[2][0])} minutes. Its weighted average (expectation) is {mean_i} minutes — a time never seen on one run.',
+                 f'虚构例子：一项任务耗时 {int(points[0][0])}、{int(points[1][0])} 或 {int(points[2][0])} 分钟，按概率加权的平均（期望）是 {mean_i} 分钟，单次运行却从不会取到它。'), s1)
 
     # Step 2: Constant model at 3
-    sc.change(bi(f'A constant {int(const_mean)}-minute model shares E[X] = {int(const_mean)}, but places all probability mass at {int(const_mean)} with Var = {int(const_var)}.',
-                 f'固定耗时 {int(const_mean)} 分钟的系统同样有 E[X] = {int(const_mean)}，但把全部概率集中在 {int(const_mean)} 上，方差 Var = {int(const_var)}。'), {
+    sc.change(bi(f'A steady job that always takes {int(const_mean)} minutes has the same average, yet its variance (average squared gap from the mean) is {int(const_var)}.',
+                 f'每次都固定花 {int(const_mean)} 分钟的任务均值相同，但它的方差（偏离均值的平均平方距离）为 {int(const_var)}。'), {
         'vs-0': {'stroke': BLUE}, 'vd-0': {'fill': BLUE},
         'vs-1': {'stroke': BLUE}, 'vd-1': {'fill': BLUE},
         'vs-2': {'stroke': BLUE}, 'vd-2': {'fill': BLUE},
@@ -98,23 +101,23 @@ def scene_same_mean_different_spread():
     })
 
     # Step 3: Variance = 9, std = 3
-    sc.change(bi(f'Weighted squared deviations around {mean_i} give Var(X) = {var_i} and std σ = {std_i} min, exposing the spread.',
-                 f'围绕 {mean_i} 的加权平方偏差给出 Var(X) = {var_i}、标准差 σ = {std_i} 分钟，清晰区分了离散程度。'), {
+    sc.change(bi(f'For the variable job, squared gaps around {mean_i} average out to variance {var_i}, giving a typical spread (standard deviation) of {std_i} minutes.',
+                 f'可变任务偏离 {mean_i} 分钟的加权平方偏差平均为方差 {var_i}，对应标准差 {std_i} 分钟。'), {
         'cs': {'stroke': TEAL}, 'cd': {'fill': TEAL}, 'cl': {'fill': TEAL},
         'vl': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: 5-minute deadline risk
-    sc.change(bi(f'At a {deadline}-minute deadline, the variable task misses with probability {p_miss} (at {int(points[2][0])}), while the constant model never misses.',
-                 f'设 {deadline} 分钟期限时，可变任务在 {int(points[2][0])} 分钟处有 {p_miss} 概率超时，而固定模型从不超时。'), {
+    sc.change(bi(f'With a {deadline}-minute deadline, the steady job never misses, while the variable job misses {p_miss} of the time (when it takes {int(points[2][0])} minutes).',
+                 f'若设 {deadline} 分钟期限，固定任务从不超时，可变任务却有 {p_miss} 的概率超时（落到 {int(points[2][0])} 分钟时）。'), {
         'vl': {'fill': BLUE},
         'dl': {'o': 1, 'stroke': YELLOW}, 'dt': {'o': 1, 'fill': YELLOW}, 'dm': {'o': 1, 'fill': YELLOW},
         'vs-2': {'stroke': RED}, 'vd-2': {'fill': RED},
     })
 
-    # Step 5: Affine transform 2X + 7
-    sc.change(bi(f'Shifting by +{aff_b} adds 0 to variance, while scaling by {aff_a} multiplies it by {aff_a}²: {aff_a}X + {aff_b} has E = {int(aff_mean)} and Var = {int(aff_var)}.',
-                 f'平移 +{aff_b} 对方差增量为 0，缩放 {aff_a} 倍使方差乘以 {aff_a}²：{aff_a}X + {aff_b} 的均值为 {int(aff_mean)}、方差为 {int(aff_var)}。'), {
+    # Step 5: Takeaway
+    sc.change(bi(f'An average alone hides risk: in this small example, both jobs average {mean_i} minutes, yet only the wider spread misses the deadline.',
+                 f'只看平均数会掩盖风险：在这个小例子里，两项任务均值都是 {mean_i} 分钟，但波动大的那一个才会超时。'), {
         'dl': {'stroke': RED}, 'dt': {'fill': RED}, 'dm': {'fill': RED},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -123,8 +126,8 @@ def scene_same_mean_different_spread():
 
 
 def scene_population_vs_sample_variance():
-    sc = Scene(bi(f'Observed {obs_ints}: divide by n vs. n − 1',
-                  f'观测 {obs_ints}：除以 n 与除以 n − 1'), h=308)
+    sc = Scene(bi('Why sample variance divides by n − 1',
+                  '估计总体方差时为什么要除以 n − 1'), h=308)
 
     # Top number line for [0, 2, 2, 8]
     def nx(v):
@@ -148,26 +151,26 @@ def scene_population_vs_sample_variance():
 
     # Squared deviations label
     sc.text('sq', 200, 138,
-            bi(f'Squared deviations: {sq_sum_str} = {int(centered_sum)}',
-               f'平方偏差和：{sq_sum_str} = {int(centered_sum)}'),
+            bi(f'squared gaps from {int(sample_mean)}: {sq_sum_str} = {int(centered_sum)}',
+               f'距均值 {int(sample_mean)} 的平方和：{sq_sum_str} = {int(centered_sum)}'),
             size=13, color=WHITE, weight=700, o=0)
 
     # Two cards: ÷ n vs ÷ (n-1)
     sc.rect('c1', 20, 156, 172, 74, fill='#172136', stroke=BLUE, sw=1.3, rx=7, o=0)
-    sc.text('c1a', 106, 178, bi(f'Descriptive (÷ n = {n_obs})', f'描述性方差（÷ n = {n_obs}）'), size=13, color=GREY, o=0)
+    sc.text('c1a', 106, 178, bi(f'Describe sample (÷ {n_obs})', f'描述当前样本（÷ {n_obs}）'), size=13, color=GREY, o=0)
     sc.text('c1b', 106, 200, f'{int(centered_sum)} / {n_obs} = {int(desc_var)}', size=15, color=BLUE, weight=700, o=0)
-    sc.text('c1c', 106, 220, bi('Empirical spread', f'描述当前 {n_obs} 个点'), size=13, color=GREY, o=0)
+    sc.text('c1c', 106, 220, bi(f'spread of these {n_obs} points', f'这 {n_obs} 个点的离散度'), size=13, color=GREY, o=0)
 
     sc.rect('c2', 208, 156, 172, 74, fill='#172136', stroke=TEAL, sw=1.3, rx=7, o=0)
-    sc.text('c2a', 294, 178, bi(f'Estimator (÷ n−1 = {n_bessel})', f'校正估计（÷ n−1 = {n_bessel}）'), size=13, color=GREY, o=0)
+    sc.text('c2a', 294, 178, bi(f'Estimate source (÷ {n_bessel})', f'估计总体方差（÷ {n_bessel}）'), size=13, color=GREY, o=0)
     sc.text('c2b', 294, 200, f'{int(centered_sum)} / {n_bessel} = {int(bessel_var)}', size=15, color=TEAL, weight=700, o=0)
-    sc.text('c2c', 294, 220, bi('i.i.d., finite variance', 'i.i.d. 有限方差无偏'), size=13, color=GREY, o=0)
+    sc.text('c2c', 294, 220, bi('independent draws', '独立同分布抽样'), size=13, color=GREY, o=0)
 
     # Bottom bar
     sc.rect('bar', 16, 248, 368, 36, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 248 + 18 + 5,
-            bi('Fitted mean gives (n−1)σ² (i.i.d., finite variance)',
-               '拟合样本均值得 (n−1)σ²（i.i.d. 有限方差）'),
+            bi('Sample mean sits closer, shrinking gaps on average',
+               '用同一批样本算均值会平均压小偏差，故除以 n − 1'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Plot 4 observations and sample mean
@@ -177,33 +180,33 @@ def scene_population_vs_sample_variance():
         s1[f'ntl-{tv}'] = {'o': 1}
     for i in range(n_obs):
         s1[f'd-{i}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'Start with {n_obs} observations {obs_ints}; their sample mean is M = {int(sample_mean)}.',
-                 f'先看 {n_obs} 个观测值 {obs_ints}，它们的样本均值是 M = {int(sample_mean)}。'), s1)
+    sc.change(bi(f'In this made-up {n_obs}-point sample (from {obs_ints[0]} up to {obs_ints[3]}), the sample average lands at {int(sample_mean)}.',
+                 f'在这个从 {obs_ints[0]} 到 {obs_ints[3]} 的 {n_obs} 点虚构样本里，样本均值落在 {int(sample_mean)}。'), s1)
 
     # Step 2: Centered sum of squares = 36
-    s2 = {'sq': {'o': 1, 'fill': YELLOW}}
+    s2 = {'sq': {'o': 1, 'fill': YELLOW}, 'ml': {'stroke': GREY}, 'mt': {'fill': GREY}}
     for i in range(n_obs):
         s2[f'd-{i}'] = {'fill': BLUE}
-    sc.change(bi(f'Squared deviations from sample mean {int(sample_mean)} are {", ".join(str(d) for d in sq_devs)}, giving a centered sum of {int(centered_sum)}.',
-                 f'它们偏离样本均值 {int(sample_mean)} 的平方偏差分别为 {"、".join(str(d) for d in sq_devs)}，中心化平方和为 {int(centered_sum)}。'), s2)
+    sc.change(bi(f'Squaring each point’s distance from that sample average {int(sample_mean)} and adding all {n_obs} squares gives a total of {int(centered_sum)}.',
+                 f'算出每个点到样本均值 {int(sample_mean)} 的距离平方，把 {n_obs} 项相加得到总和 {int(centered_sum)}。'), s2)
 
     # Step 3: Descriptive variance ÷ 4 = 9
-    sc.change(bi(f'Dividing {int(centered_sum)} by n = {n_obs} yields {int(desc_var)}, the descriptive variance of these {n_obs} observed values.',
-                 f'将 {int(centered_sum)} 除以 n = {n_obs} 得到 {int(desc_var)}，用于描述这 {n_obs} 个观测值的经验离散度。'), {
+    sc.change(bi(f'Dividing {int(centered_sum)} by all {n_obs} points gives {int(desc_var)}, which describes the spread of the four numbers in front of us.',
+                 f'把 {int(centered_sum)} 除以样本数 {n_obs} 得到 {int(desc_var)}，它描述眼前这 {n_obs} 个数自身的离散程度。'), {
         'sq': {'fill': WHITE},
         'c1': {'o': 1, 'stroke': YELLOW}, 'c1a': {'o': 1}, 'c1b': {'o': 1, 'fill': YELLOW}, 'c1c': {'o': 1},
     })
 
     # Step 4: Bessel-corrected estimator ÷ 3 = 12
-    sc.change(bi(f'For n ≥ 2 i.i.d. draws with finite variance, dividing by n − 1 = {n_bessel} gives {int(bessel_var)}—an unbiased estimator, not an exact truth.',
-                 f'对有限方差的 i.i.d. 样本（n ≥ 2），除以 n − 1 = {n_bessel} 得到 {int(bessel_var)}；它是无偏估计，不等于总体真值。'), {
+    sc.change(bi(f'To estimate a wider source from independent draws, divide by {n_obs} − 1 ({n_bessel}) to get {int(bessel_var)} — right on average, not guaranteed on one draw.',
+                 f'若这些点独立抽自有限方差的总体，除以 {n_obs} − 1（即 {n_bessel}）得 {int(bessel_var)}：长期平均不偏，但不保证单次等于真值。'), {
         'c1': {'stroke': BLUE}, 'c1b': {'fill': BLUE},
         'c2': {'o': 1, 'stroke': YELLOW}, 'c2a': {'o': 1}, 'c2b': {'o': 1, 'fill': YELLOW}, 'c2c': {'o': 1},
     })
 
     # Step 5: Why n - 1
-    sc.change(bi('Estimating M from the same sample removes n(M − μ)², lowering expected sum of squares from nσ² to (n − 1)σ².',
-                 '同一批数据还要估计 M，会减去 n(M − μ)²，使中心化平方和的期望从 nσ² 降为 (n − 1)σ²。'), {
+    sc.change(bi('Why divide by one less? Because the sample average sits closer to its own points than the true average usually does, shrinking the sum.',
+                 '为什么要少除 1？因为样本均值比真实均值更贴近这批样本点，会平均压小平方和，需要除以 n − 1 补回。'), {
         'c2': {'stroke': TEAL}, 'c2b': {'fill': TEAL},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

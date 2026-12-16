@@ -13,9 +13,6 @@ quantile = ns['quantile']
 
 m_fut, a_post, b_post = 4, 5, 3
 bb_mass = predictive_pmf(m_fut, a_post, b_post)     # [3/66, 10/66, 18/66, 21/66, 14/66]
-bb_den = math.lcm(*(m.denominator for m in bb_mass))  # 66
-bb_nums = ','.join(str(int(m * bb_den)) for m in bb_mass)
-bb_frac_str = f'({bb_nums})/{bb_den}'
 mean_k, var_bb = predictive_moments(m_fut, a_post, b_post)  # 5/2, 5/4
 s_post = a_post + b_post                            # 8
 mu = F(a_post, s_post)                              # 5/8
@@ -38,13 +35,14 @@ dims = {}
 
 
 def scene_betabinom_vs_plugin_pmf():
-    sc = Scene(bi(f'Beta–binomial vs. plug-in binomial (m={m_fut})',
-                  f'Beta–二项预测 vs. 代入均值二项分布（m={m_fut}）'), h=308)
+    sc = Scene(bi('Why plugging in one average hides tail risk',
+                  '只代入平均概率，会低估极端结果的可能'), h=308)
 
-    ax = Axes(sc, 'ax', x=44, y=50, w=178, h=146,
+    ax = Axes(sc, 'ax', x=44, y=50, w=176, h=146,
               xlim=(-0.6, 4.6), ylim=(0.0, 0.42),
               xticks=[0, 1, 2, 3, 4], yticks=[0, 0.2, 0.4],
-              xlabel='k', ylabel='P(K=k|D)', shown=False)
+              xlabel=bi('successes k (out of 4)', '成功次数 k（共 4 次）'),
+              ylabel=bi('chance', '概率'), shown=False)
 
     bw = 10
     for k in range(m_fut + 1):
@@ -58,23 +56,23 @@ def scene_betabinom_vs_plugin_pmf():
 
     # Legend in upper-left of plot
     sc.rect('lg1', 52, 47, 9, 9, fill=BLUE, fill_opacity=0.65, stroke=BLUE, sw=1.1, rx=2, o=0)
-    sc.text('lg1t', 66, 56, bi('Plug-in', '代入均值'), size=13, color=BLUE, weight=700, anchor='start', o=0)
+    sc.text('lg1t', 66, 56, bi('fixed 5/8', '固定取 5/8'), size=13, color=BLUE, weight=700, anchor='start', o=0)
     sc.rect('lg2', 52, 63, 9, 9, fill=TEAL, fill_opacity=0.75, stroke=TEAL, sw=1.1, rx=2, o=0)
-    sc.text('lg2t', 66, 72, bi('Predictive', '后验预测'), size=13, color=TEAL, weight=700, anchor='start', o=0)
+    sc.text('lg2t', 66, 72, bi('uncertain p', '保留 p 不确定'), size=13, color=TEAL, weight=700, anchor='start', o=0)
 
     # Right summary card
-    sc.rect('card', 232, 50, 156, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 310, 70, bi(f'Beta({a_post},{b_post}), m={m_fut}', f'Beta({a_post},{b_post}), m={m_fut}'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 310, 98, bi(f'both E[K] = {mean_k}', f'两者 E[K] = {mean_k}'), size=13, color=WHITE, weight=700, o=0)
-    sc.text('r2', 310, 124, bi(f'plug Var = {var_plug}', f'代入方差 = {var_plug}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r3', 310, 150, bi(f'pred Var = {var_bb}', f'预测方差 = {var_bb}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 310, 178, f'K={m_fut}: {p_all_bb} vs {p_all_plug}', size=13, color=PURPLE, weight=700, o=0)
+    sc.rect('card', 228, 50, 162, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 309, 70, bi(f'Beta({a_post},{b_post}), {m_fut} tries', f'Beta({a_post},{b_post})，未来 {m_fut} 次'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 309, 98, bi(f'both avg = {mean_k}', f'两者均值同为 {mean_k}'), size=13, color=WHITE, weight=700, o=0)
+    sc.text('r2', 309, 124, bi(f'fixed spread = {var_plug}', f'固定代入方差 = {var_plug}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r3', 309, 150, bi(f'full spread = {var_bb}', f'完整预测方差 = {var_bb}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 309, 178, bi(f'all 4: {p_all_bb} vs {p_all_plug}', f'全中: {p_all_bb} 对 {p_all_plug}'), size=13, color=PURPLE, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Integrating p adds m(m−1)Var(p|D): heavier tails',
-               '对 p 积分增加 m(m−1)Var(p|D)：极端计数尾部更厚'),
+    sc.rect('bar', 18, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 202, 246 + 19 + 5,
+            bi('Uncertain shared p widens spread and extreme tails',
+               '共享未知的 p 不会改均值，却会让极端次数更常见'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Plug-in binomial with fixed p = 5/8
@@ -83,17 +81,17 @@ def scene_betabinom_vs_plugin_pmf():
                'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1}, 'r2': {'o': 1, 'fill': YELLOW}})
     for k in range(m_fut + 1):
         s1[f'pl-{k}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'Plugging in fixed p = {mu} gives Binomial({m_fut}, {mu}) with mean {mean_k} and variance {var_plug}.',
-                 f'把固定值 p = {mu} 代入二项分布，均值为 {mean_k}，但方差只有 {var_plug}。'), s1)
+    sc.change(bi(f'In this made-up 4-trial plan, pretending success chance is fixed at its average {mu} gives expected count {mean_k} and variance {var_plug}.',
+                 f'在这个未来 4 次试验的虚构例子里，若把成功率当成固定均值 {mu}，期望次数为 {mean_k}，方差仅 {var_plug}。'), s1)
 
-    # Step 2: Beta-binomial predictive PMF has larger variance 5/4
+    # Step 2: Beta-binomial predictive distribution has larger variance 5/4
     s2 = {'lg2': {'o': 1}, 'lg2t': {'o': 1},
           'r2': {'fill': BLUE}, 'r3': {'o': 1, 'fill': YELLOW}}
     for k in range(m_fut + 1):
         s2[f'pl-{k}'] = {'stroke': BLUE}
         s2[f'bb-{k}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'Averaging over Beta({a_post},{b_post}) keeps mean {mean_k} but widens variance to {var_bb} (exact masses {bb_frac_str}).',
-                 f'对 Beta({a_post},{b_post}) 积分后均值仍为 {mean_k}，但方差扩大到 {var_bb}（精确概率 {bb_frac_str}）。'), s2)
+    sc.change(bi(f'Averaging over the full Beta({a_post}, {b_post}) belief curve keeps expected count {mean_k}, yet widens variance (spread) to {var_bb}.',
+                 f'把 Beta({a_post}, {b_post}) 上所有可能的 p 加权平均后，期望仍是 {mean_k}，方差却扩大到 {var_bb}。'), s2)
 
     # Step 3: Extreme count K = 4 tail jump: 7/33 vs 625/4096
     s3 = {'r3': {'fill': TEAL}, 'r4': {'o': 1, 'fill': YELLOW}}
@@ -101,12 +99,12 @@ def scene_betabinom_vs_plugin_pmf():
         s3[f'bb-{k}'] = {'stroke': TEAL}
     s3[f'pl-{m_fut}'] = {'stroke': YELLOW}
     s3[f'bb-{m_fut}'] = {'stroke': YELLOW}
-    sc.change(bi(f'All {m_fut} succeed with probability {p_all_bb} ({float(p_all_bb):.3f}) under the predictive law vs {p_all_plug} ({float(p_all_plug):.3f}) plug-in.',
-                 f'{m_fut} 次全成功的后验预测概率为 {p_all_bb}（{float(p_all_bb):.3f}），高于代入模型的 {p_all_plug}（{float(p_all_plug):.3f}）。'), s3)
+    sc.change(bi(f'Look at all 4 succeeding: keeping uncertainty in p raises the chance to {p_all_bb}, up from {p_all_plug} under a fixed rate.',
+                 f'看 4 次全中的一端：保留 p 的不确定性后概率升到 {p_all_bb}，明显高于固定概率算出的 {p_all_plug}。'), s3)
 
     # Step 4: Takeaway
-    sc.change(bi('Shared parameter uncertainty links all m future trials together, shifting tail risk without changing the mean.',
-                 '共享参数的不确定性把 m 次未来试验联系在一起，均值不变却改变了尾部风险。'), {
+    sc.change(bi('Because all future tries share the same unknown rate p, its uncertainty pushes them up or down together and thickens both tails.',
+                 '因为未来几次试验共用同一个未知概率 p，它偏高或偏低会带着整批一起走，令两端更厚。'), {
         f'pl-{m_fut}': {'stroke': BLUE}, f'bb-{m_fut}': {'stroke': TEAL}, 'r4': {'fill': PURPLE},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -115,13 +113,14 @@ def scene_betabinom_vs_plugin_pmf():
 
 
 def scene_predictive_quantiles_and_shared_p():
-    sc = Scene(bi('Discrete predictive interval & shared p',
-                  '离散预测区间与共享参数相关性'), h=308)
+    sc = Scene(bi('Count ranges and linked future trials',
+                  '未来次数的区间，与共享概率带来的联动'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=50, w=188, h=146,
+    ax = Axes(sc, 'ax', x=46, y=50, w=182, h=146,
               xlim=(-0.6, 4.6), ylim=(0.0, 0.38),
               xticks=[0, 1, 2, 3, 4], yticks=[0, 0.15, 0.3],
-              xlabel='k', ylabel='P(K=k|D)', shown=False)
+              xlabel=bi('successes k (out of 4)', '成功次数 k（共 4 次）'),
+              ylabel=bi('chance', '概率'), shown=False)
 
     for k in range(m_fut + 1):
         cx = ax.X(k)
@@ -132,38 +131,38 @@ def scene_predictive_quantiles_and_shared_p():
 
     # Bracket over [1, 4]
     sc.line('br', ax.X(q_lo) - 10, ax.Y(0.35), ax.X(q_hi) + 10, ax.Y(0.35), color=YELLOW, sw=1.8, o=0)
-    sc.text('brl', ax.X(2.5), ax.Y(0.35) - 6, bi(f'[{q_lo},{q_hi}]: {q_cov} ({float(q_cov)*100:.1f}%)',
-                                                  f'[{q_lo},{q_hi}]: {q_cov} ({float(q_cov)*100:.1f}%)'),
+    sc.text('brl', ax.X(2.5), ax.Y(0.35) - 6, bi(f'[{q_lo},{q_hi}]: {q_cov} ({float(q_cov)*100:.2f}%)',
+                                                  f'[{q_lo},{q_hi}]: {q_cov} ({float(q_cov)*100:.2f}%)'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Right summary card
-    sc.rect('card', 246, 50, 140, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 316, 70, bi('Shared p effects', '共享 p 的效应'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 316, 98, bi(f'm=1: P(1) = {m1_pmf[1]}', f'm=1: P(1) = {m1_pmf[1]}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 316, 124, f'Cov = {var_p}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 316, 150, f'Corr = {corr_b}', size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r4', 316, 178, bi('count ≠ param CI', '预测计数 ≠ 参数区间'), size=13, color=RED, weight=700, o=0)
+    sc.rect('card', 238, 50, 152, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 314, 70, bi('Sharing one p', '共用一个 p 的影响'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 314, 98, bi(f'1 try: P(1) = {m1_pmf[1]}', f'单次: P(1) = {m1_pmf[1]}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 314, 124, bi(f'Cov = {var_p}', f'协方差 = {var_p}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 314, 150, bi(f'Corr = {corr_b}', f'相关度 = {corr_b}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r4', 314, 178, bi('count ≠ p range', '次数区间 ≠ p 区间'), size=13, color=RED, weight=700, o=0)
 
     # Bottom bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Draw one p per batch; discrete quantiles can overshoot',
-               '抽一次 p 再生成整批；离散分位区间可能含额外概率'),
+    sc.rect('bar', 18, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 202, 246 + 19 + 5,
+            bi('Draw one p per batch; whole-number jumps overshoot',
+               '每批只抽一个 p；整次数分位点往往超出目标比例'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: Full Beta-binomial PMF
+    # Step 1: Full Beta-binomial predictive distribution
     s1 = ax.show(1)
     for k in range(m_fut + 1):
-        s1[f'b-{k}'] = {'o': 1}
-    sc.change(bi(f'Start with the exact Beta–binomial predictive PMF for m={m_fut} trials under Beta({a_post},{b_post}).',
-                 f'先看 Beta({a_post},{b_post}) 后验下 m={m_fut} 次试验的精确 Beta–二项预测分布。'), s1)
+        s1[f'b-{k}'] = {'o': 1, 'stroke': YELLOW}
+    sc.change(bi(f'Here are the exact chances for 0 through {m_fut} successes when p follows the Beta({a_post}, {b_post}) belief curve.',
+                 f'先看未知概率 p 服从 Beta({a_post}, {b_post}) 时，未来 {m_fut} 次试验各个成功次数的精确概率。'), s1)
 
-    # Step 2: 5th to 95th percentile discrete bracket [1, 4] has mass 21/22 (~95.5%)
-    s2 = {'br': {'o': 1}, 'brl': {'o': 1}}
-    for k in range(q_lo, q_hi + 1):
-        s2[f'b-{k}'] = {'stroke': YELLOW}
-    sc.change(bi(f'The 5th–95th discrete quantiles give [{q_lo}, {q_hi}], covering {q_cov} (≈ {float(q_cov)*100:.2f}%), not exact 90%.',
-                 f'第 5 至第 95 离散分位数给出区间 [{q_lo}, {q_hi}]，实际概率为 {q_cov}（约 {float(q_cov)*100:.2f}%），并非恰好 90%。'), s2)
+    # Step 2: 5% cutoff on each tail -> [1, 4] has mass 21/22 (~95.5%)
+    s2 = {'br': {'o': 1, 'stroke': YELLOW}, 'brl': {'o': 1, 'fill': YELLOW}}
+    for k in range(m_fut + 1):
+        s2[f'b-{k}'] = {'stroke': YELLOW if q_lo <= k <= q_hi else GREY}
+    sc.change(bi(f'Cutting 5% from each tail lands on counts {q_lo} through {q_hi}, which hold {q_cov} of the chance—whole-number jumps can exceed the target.',
+                 f'从两端各按 5% 截取落在 {q_lo} 到 {q_hi} 次之间，实际装下 {q_cov} 的概率——离散整次数往往会超出目标比例。'), s2)
 
     # Step 3: Shared p creates Cov = 5/192 and Corr = 1/9 for m > 1 (while m = 1 matches 5/8)
     s3 = {'br': {'stroke': TEAL}, 'brl': {'fill': TEAL},
@@ -171,12 +170,12 @@ def scene_predictive_quantiles_and_shared_p():
           'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW}}
     for k in range(q_lo, q_hi + 1):
         s3[f'b-{k}'] = {'stroke': TEAL}
-    sc.change(bi(f'At m=1 both models give {m1_pmf[1]}; for m>1 sharing p induces Cov = {var_p} and Corr = {corr_b} between trials.',
-                 f'm=1 时两者都得 {m1_pmf[1]}；m>1 时共享 p 在不同试验间引入协方差 {var_p} 与相关系数 {corr_b}。'), s3)
+    sc.change(bi(f'On a single try, both models give {m1_pmf[1]}; across multiple tries, sharing p links them with covariance {var_p} and correlation {corr_b}.',
+                 f'只预测单次时两者都给 {m1_pmf[1]}；预测多次时共用 p 会带来协方差 {var_p} 与相关度 {corr_b}。'), s3)
 
-    # Step 4: Future count interval != credible interval for p
-    sc.change(bi('This interval is for a future count K, not a credible interval for p; sample one p per batch, not per trial.',
-                 '这是未来计数 K 的预测区间，不是参数 p 的可信区间；抽样时应每批抽一个 p，而非每次试验重抽。'), {
+    # Step 4: Future count interval != range for p
+    sc.change(bi('This range predicts a future count, not p itself—and when simulating a batch, draw one p for the whole batch rather than one per try.',
+                 '这个区间预测的是未来成功次数而非参数 p 本身；模拟整批试验时应先抽一个 p 用到底，不能逐次重抽。'), {
         'r1': {'fill': BLUE}, 'r2': {'fill': TEAL}, 'r3': {'fill': PURPLE},
         'r4': {'o': 1, 'fill': YELLOW},
         'bar': {'o': 1}, 'bt': {'o': 1},

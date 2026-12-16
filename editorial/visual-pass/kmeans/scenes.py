@@ -22,11 +22,13 @@ v_c0, v_c1 = vert['centers']
 d_h = math.isqrt(int(h_sse // len(points)))
 d_v = math.isqrt(int(v_sse // len(points)))
 
+
 def _group_sse(idxs):
     m = len(idxs)
     cx = sum((F(points[i][0]) for i in idxs), F()) / m
     cy = sum((F(points[i][1]) for i in idxs), F()) / m
     return sum(((points[i][0] - cx) ** 2 + (points[i][1] - cy) ** 2 for i in idxs), F())
+
 
 part_sses = [
     _group_sse([i for i in range(len(points)) if mask & (1 << i)]) +
@@ -35,18 +37,15 @@ part_sses = [
 ]
 n_parts, min_sse = len(part_sses), min(part_sses)
 
-def _fmt_pt(c):
-    return '(' + ','.join(str(v).replace('-', '−') for v in c) + ')'
-
 OUT = R / 'public' / 'anim' / 'kmeans'
 dims = {}
 
 
 def scene_two_local_solutions_on_four_kiosks():
-    sc = Scene(bi('Four kiosks: two Lloyd stationary solutions',
-                  '四个服务亭：Lloyd 的两个驻点解'), h=308)
+    sc = Scene(bi('Four points, two stable k-means answers',
+                  '同样的四个点，起点不同会停在两种分组'), h=308)
 
-    ax = Axes(sc, 'ax', x=42, y=52, w=186, h=136,
+    ax = Axes(sc, 'ax', x=42, y=52, w=184, h=136,
               xlim=(-3.1, 3.1), ylim=(-2.1, 2.1),
               xticks=[-2, 0, 2], yticks=[-2, 0, 2],
               xlabel='x₁', ylabel='x₂', shown=False)
@@ -70,19 +69,19 @@ def scene_two_local_solutions_on_four_kiosks():
         sc.text(f'pl-{i}', ax.X(xv) + dx, ax.Y(yv) + dy, nm, size=13, color=WHITE, weight=700, o=0)
 
     # Right summary card
-    sc.rect('card', 238, 48, 148, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 312, 68, bi('Two starts, K = 2', '两种起点（K = 2）'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 312, 95, bi('Start A, B (rows):', '起点 A, B（上下）：'), size=13, color=RED, weight=700, o=0)
-    sc.text('r2', 312, 114, f'SSE = {h_sse} (d = {d_h})', size=13, color=WHITE, weight=700, o=0)
-    sc.text('r3', 312, 144, bi('Start A, C (cols):', '起点 A, C（左右）：'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 312, 163, f'SSE = {v_sse} (d = {d_v})', size=13, color=WHITE, weight=700, o=0)
-    sc.text('r5', 312, 188, bi(f'{n_parts} partitions: min {min_sse}', f'{n_parts} 种划分最小为 {min_sse}'), size=13, color=GREY, o=0)
+    sc.rect('card', 236, 48, 150, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 311, 68, bi('Two starts (2 groups)', '两种起点（分 2 组）'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 311, 95, bi('Start A, B (rows):', '起点 A, B（上下排）：'), size=13, color=RED, weight=700, o=0)
+    sc.text('r2', 311, 114, bi(f'err² = {h_sse} (dist {d_h})', f'平方误差 {h_sse}（距 {d_h}）'), size=13, color=WHITE, weight=700, o=0)
+    sc.text('r3', 311, 144, bi('Start A, C (columns):', '起点 A, C（左右列）：'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 311, 163, bi(f'err² = {v_sse} (dist {d_v})', f'平方误差 {v_sse}（距 {d_v}）'), size=13, color=WHITE, weight=700, o=0)
+    sc.text('r5', 311, 188, bi(f'{n_parts} splits: best is {min_sse}', f'{n_parts} 种分法最优为 {min_sse}'), size=13, color=GREY, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi(f'SSE {h_sse} is a local minimum, not an unfinished run',
-               f'SSE = {h_sse} 是局部最小值，不是少算了一轮'),
+            bi(f'Error {h_sse} is a stable trap, not an unfinished run',
+               f'误差 {h_sse} 是稳定的局部最优，不是少算了一轮'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Four kiosks
@@ -91,8 +90,8 @@ def scene_two_local_solutions_on_four_kiosks():
         s1[f'pt-{i}'] = {'o': 1, 'stroke': YELLOW}
         s1[f'pl-{i}'] = {'o': 1, 'fill': YELLOW}
     s1.update({'card': {'o': 1}, 'ch': {'o': 1}})
-    sc.change(bi('Four kiosks sit at A=(−2,−1), B=(−2,1), C=(2,−1), D=(2,1); we place K = 2 centers to minimize squared Euclidean distance.',
-                 '四个服务亭位于 A=(−2,−1)、B=(−2,1)、C=(2,−1)、D=(2,1)，用 K = 2 个中心最小化平方欧氏距离和。'), s1)
+    sc.change(bi('In this made-up map of four kiosks A, B, C, and D, we want 2 group centers with the smallest total squared distance.',
+                 '在这张有 A、B、C、D 四个服务亭的虚构地图上，我们要找 2 个中心，使距离平方和最小。'), s1)
 
     # Step 2: Start A, B -> horizontal grouping, centers (0,-1) & (0,1), SSE = 16
     s2 = {'h-l0': {'o': 1, 'stroke': YELLOW}, 'h-l1': {'o': 1, 'stroke': YELLOW},
@@ -101,14 +100,14 @@ def scene_two_local_solutions_on_four_kiosks():
     for i in range(4):
         s2[f'pt-{i}'] = {'stroke': BLUE}
         s2[f'pl-{i}'] = {'fill': WHITE}
-    sc.change(bi(f'Starting at A and B pairs the bottom and top rows with centers {_fmt_pt(h_c0)} and {_fmt_pt(h_c1)}: every point is {d_h} units away, stopping at SSE = {h_sse}.',
-                 f'从 A、B 出发会按上下两排分组，中心移到 {_fmt_pt(h_c0)} 和 {_fmt_pt(h_c1)}：每点距离为 {d_h}，停在局部最小 SSE = {h_sse}。'), s2)
+    sc.change(bi(f'Starting centers at A and B pairs the bottom and top rows: each kiosk sits {d_h} units from its center, stopping at squared error {h_sse}.',
+                 f'把初始中心放在 A 和 B 会按上下两排分组：每个亭子距中心 {d_h} 个单位，停在平方误差 {h_sse}。'), s2)
 
     # Step 3: Start A, C -> vertical grouping, centers (-2,0) & (2,0), SSE = 4
-    sc.change(bi(f'Starting at A and C pairs left and right columns with centers {_fmt_pt(v_c0)} and {_fmt_pt(v_c1)}: every point is {d_v} unit away, achieving the global best SSE = {v_sse}.',
-                 f'从 A、C 出发按左右两列分组，中心位于 {_fmt_pt(v_c0)} 和 {_fmt_pt(v_c1)}：每点距离为 {d_v}，达到全局最优 SSE = {v_sse}。'), {
-        'h-l0': {'stroke': RED, 'o': 0.35}, 'h-l1': {'stroke': RED, 'o': 0.35},
-        'hc-0': {'fill': RED, 'o': 0.45}, 'hc-1': {'fill': RED, 'o': 0.45},
+    sc.change(bi(f'Starting at A and C pairs the left and right columns instead: each kiosk is {d_v} unit away, reaching the best possible error {v_sse}.',
+                 f'改从 A 和 C 出发则会按左右两列分组：每个亭子距中心仅 {d_v} 个单位，达到全局最小误差 {v_sse}。'), {
+        'h-l0': {'stroke': RED, 'o': 0.45}, 'h-l1': {'stroke': RED, 'o': 0.45},
+        'hc-0': {'fill': RED, 'o': 0.55}, 'hc-1': {'fill': RED, 'o': 0.55},
         'r2': {'fill': WHITE},
         'v-l0': {'o': 1, 'stroke': YELLOW}, 'v-l1': {'o': 1, 'stroke': YELLOW},
         'vc-0': {'o': 1, 'fill': YELLOW}, 'vc-1': {'o': 1, 'fill': YELLOW},
@@ -116,14 +115,14 @@ def scene_two_local_solutions_on_four_kiosks():
     })
 
     # Step 4: Takeaway
-    sc.change(bi(f'At SSE = {h_sse} every nearest-center choice is strict and each center equals its group mean: Lloyd stops because its rule checks stability, not all {n_parts} partitions.',
-                 f'在 SSE = {h_sse} 处每个最近中心选择都严格成立且中心已是均值：Lloyd 停止是因为只检查当前分配是否稳定，不比较全部 {n_parts} 种划分。'), {
+    sc.change(bi(f'In this small example, error {h_sse} is not unfinished: every point has its closest center, and k-means never checks all {n_parts} splits.',
+                 f'在这个小例子里，误差 {h_sse} 并非没算完：每点都已归入最近中心，k-means 不会穷举全部 {n_parts} 种分法。'), {
         'v-l0': {'stroke': TEAL}, 'v-l1': {'stroke': TEAL},
         'vc-0': {'fill': TEAL}, 'vc-1': {'fill': TEAL},
         'r4': {'fill': WHITE},
-        'h-l0': {'stroke': YELLOW, 'o': 1}, 'h-l1': {'stroke': YELLOW, 'o': 1},
-        'hc-0': {'fill': YELLOW, 'o': 1}, 'hc-1': {'fill': YELLOW, 'o': 1},
-        'r2': {'fill': YELLOW}, 'r5': {'o': 1, 'fill': YELLOW},
+        'h-l0': {'stroke': RED, 'o': 1}, 'h-l1': {'stroke': RED, 'o': 1},
+        'hc-0': {'fill': RED, 'o': 1}, 'hc-1': {'fill': RED, 'o': 1},
+        'r5': {'o': 1},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
 
@@ -131,16 +130,16 @@ def scene_two_local_solutions_on_four_kiosks():
 
 
 def scene_monotone_descent_and_empty_cluster():
-    sc = Scene(bi('Monotone SSE traces & empty cluster',
-                  'SSE 单调下降轨迹与空簇边界情形'), h=308)
+    sc = Scene(bi('Downhill error steps and an empty group',
+                  '单调下降的误差轨迹与空簇情形'), h=308)
 
     ax = Axes(sc, 'ax', x=44, y=54, w=182, h=124,
               xlim=(-0.4, 2.4), ylim=(0.0, 36.0),
               xticks=[], yticks=[0, 12, 24, 36],
-              xlabel='', ylabel=bi('SSE', 'SSE 误差'), shown=False)
-    sc.text('xl-t', 135, ax.Y(0) + 36, bi('Lloyd stage', 'Lloyd 步骤'), size=13, color=GREY, o=0)
+              xlabel='', ylabel=bi('error²', '平方误差'), shown=False)
+    sc.text('xl-t', 135, ax.Y(0) + 36, bi('update step', '更新步骤'), size=13, color=GREY, o=0)
 
-    stage_lbls = [bi('init', '初分'), bi('mean', '均值'), bi('check', '复核')]
+    stage_lbls = [bi('assign', '首轮归组'), bi('mean', '移到均值'), bi('recheck', '重新归组')]
     for i, lbl in enumerate(stage_lbls):
         cx = ax.X(i)
         sc.line(f'xtk-{i}', cx, ax.Y(0), cx, ax.Y(0) + 4, color=GREY, sw=1.1, o=0)
@@ -148,7 +147,7 @@ def scene_monotone_descent_and_empty_cluster():
 
     # Horizontal trace (32, 16, 16)
     h_pts = [(ax.X(i), ax.Y(float(v))) for i, v in enumerate(h_tr)]
-    sc.polyline('lh', h_pts, color=RED, sw=2.2, o=0)
+    sc.polyline('lh', h_pts, color=RED, sw=2.2, dash='4 3', o=0)
     for i, v in enumerate(h_tr):
         sc.circle(f'ph-{i}', ax.X(i), ax.Y(float(v)), r=4.2, fill=RED, stroke=RED, o=0)
     sc.text('lh-0', ax.X(0) + 8, ax.Y(float(h_tr[0])) + 2, f'{h_tr[0]}', size=13, color=RED, weight=700, anchor='start', o=0)
@@ -164,18 +163,18 @@ def scene_monotone_descent_and_empty_cluster():
 
     # Right summary card
     sc.rect('card', 236, 48, 150, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 311, 68, bi('Exact program checks', '程序精确核验'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 311, 94, f'A,B: ({h_tr[0]},{h_tr[1]},{h_tr[2]})', size=13, color=RED, weight=700, o=0)
-    sc.text('r2', 311, 117, f'A,C: ({v_tr[0]},{v_tr[1]},{v_tr[2]})', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 311, 146, bi('4×(3,3), 2 same:', '4 个 (3,3)、同中心：'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r4', 311, 166, bi(f'labels {dup["labels"]}', f'标签 {dup["labels"]}'), size=13, color=WHITE, weight=700, o=0)
-    sc.text('r5', 311, 188, bi(f'cluster 1 empty, SSE={dup["sse"]}', f'簇 1 为空，SSE={dup["sse"]}'), size=13, color=GREY, o=0)
+    sc.text('ch', 311, 68, bi('Exact step checks', '每步精确核查'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 311, 94, f'A, B: ({h_tr[0]}, {h_tr[1]}, {h_tr[2]})', size=13, color=RED, weight=700, o=0)
+    sc.text('r2', 311, 117, f'A, C: ({v_tr[0]}, {v_tr[1]}, {v_tr[2]})', size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 311, 146, bi('4 copies of (3, 3):', '4 个重合点 (3, 3)：'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r4', 311, 166, bi('all go to group 0', '全部归入第 0 组'), size=13, color=WHITE, weight=700, o=0)
+    sc.text('r5', 311, 188, bi(f'group 1 empty, err {dup["sse"]}', f'第 1 组为空，误差 {dup["sse"]}'), size=13, color=GREY, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('K ≤ n does not guarantee K occupied clusters',
-               '即使 K ≤ n，也不能保证最终有 K 个非空簇'),
+            bi('Asking for K groups does not guarantee K full groups',
+               '即使要求分 K 组，也不保证最终每一组都有样本'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Horizontal trace (32, 16, 16)
@@ -187,8 +186,8 @@ def scene_monotone_descent_and_empty_cluster():
         s1[f'xtk-{i}'] = {'o': 1}
         s1[f'xtl-{i}'] = {'o': 1}
         s1[f'ph-{i}'] = {'o': 1, 'fill': YELLOW, 'stroke': YELLOW}
-    sc.change(bi(f'Starting at A and B records trace ({h_tr[0]}, {h_tr[1]}, {h_tr[2]}): the mean update drops SSE from {h_tr[0]} to {h_tr[1]}, then reassignment confirms stability.',
-                 f'以 A、B 为起点记录轨迹 ({h_tr[0]}, {h_tr[1]}, {h_tr[2]})：均值更新把 SSE 从 {h_tr[0]} 降到 {h_tr[1]}，再次分配不变而停止。'), s1)
+    sc.change(bi(f'In our made-up kiosk run starting at A and B, moving centers to group averages cuts error from {h_tr[0]} to {h_tr[1]}, then stops at {h_tr[2]}.',
+                 f'在从 A、B 出发的虚构运行中，把中心移到组均值让误差从 {h_tr[0]} 降到 {h_tr[1]}，复核不变后停在 {h_tr[2]}。'), s1)
 
     # Step 2: Vertical trace (8, 4, 4)
     s2 = {'lh': {'stroke': RED}, 'lh-0': {'fill': RED}, 'lh-2': {'fill': RED}, 'r1': {'fill': RED},
@@ -197,20 +196,20 @@ def scene_monotone_descent_and_empty_cluster():
     for i in range(3):
         s2[f'ph-{i}'] = {'fill': RED, 'stroke': RED}
         s2[f'pv-{i}'] = {'o': 1, 'fill': YELLOW, 'stroke': YELLOW}
-    sc.change(bi(f'Starting at A and C records ({v_tr[0]}, {v_tr[1]}, {v_tr[2]}): both traces are nonincreasing, reaching different stationary costs.',
-                 f'以 A、C 为起点记录轨迹 ({v_tr[0]}, {v_tr[1]}, {v_tr[2]})：两条轨迹都单调不增，却到达了不同的驻点代价。'), s2)
+    sc.change(bi(f'Starting at A and C drops from {v_tr[0]} to {v_tr[1]} and holds at {v_tr[2]}: neither path ever climbs uphill, yet they settle at different heights.',
+                 f'从 A、C 出发则从 {v_tr[0]} 降到 {v_tr[1]} 并停在 {v_tr[2]}：两条路径都只降不升，最终停在不同高度。'), s2)
 
     # Step 3: Duplicate centers / identical points -> empty cluster
     s3 = {'lv': {'stroke': TEAL}, 'lv-0': {'fill': TEAL}, 'lv-2': {'fill': TEAL}, 'r2': {'fill': TEAL},
           'r3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW}, 'r5': {'o': 1, 'fill': YELLOW}}
     for i in range(3):
         s3[f'pv-{i}'] = {'fill': TEAL, 'stroke': TEAL}
-    sc.change(bi(f'With four identical points (3,3) and duplicate centers, the first-index tie rule assigns labels {dup["labels"]}, leaving cluster 1 empty at SSE = {dup["sse"]}.',
-                 f'四个相同的点 (3,3) 配上两个相同初始中心时，首索引并列规则给出标签 {dup["labels"]}，簇 1 为空且 SSE = {dup["sse"]}。'), s3)
+    sc.change(bi('Give four copies of (3, 3) two identical starting centers: ties send every point to group 0, leaving group 1 empty at zero error.',
+                 '给四个重合点 (3, 3) 配两个相同初始中心时，并列规则把所有点归入第 0 组，第 1 组为空且误差为零。'), s3)
 
     # Step 4: Takeaway
-    sc.change(bi('Retaining an empty cluster’s old center preserves monotone descent, but even K ≤ n does not guarantee K occupied clusters without extra rules.',
-                 '空簇保留原中心可保持目标单调不增，但即便 K ≤ n，没有额外规则也不能保证最终得到 K 个非空簇。'), {
+    sc.change(bi('In this small example, keeping an empty group’s old center prevents uphill steps, and asking for 2 groups never guarantees 2 occupied ones.',
+                 '在这个小例子里，空簇保留旧中心能保证误差不回升；即使指定分 2 组，也不保证最终两组都有点。'), {
         'r3': {'fill': BLUE}, 'r4': {'fill': WHITE}, 'r5': {'fill': GREY},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

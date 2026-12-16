@@ -41,13 +41,13 @@ dims = {}
 
 
 def scene_ols_fit_and_orthogonal_residuals():
-    sc = Scene(bi('OLS fit & orthogonal residuals',
-                  '最小二乘拟合与正交残差'), h=308)
+    sc = Scene(bi('Fitting a trend line and checking its gaps',
+                  '拟合直线趋势，并检查它的误差'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=50, w=200, h=148,
+    ax = Axes(sc, 'ax', x=46, y=50, w=194, h=148,
               xlim=(0.5, 4.4), ylim=(0.5, 6.6),
               xticks=[1, 2, 3, 4], yticks=[1, 2, 3, 4, 5, 6],
-              xlabel='x', ylabel='y', shown=False)
+              xlabel=bi('job size x', '任务规模 x'), ylabel=bi('minutes y', '耗时 y'), shown=False)
 
     # Constant baseline y = 3
     sc.line('c-const', ax.X(0.6), ax.Y(float(ybar)), ax.X(4.3), ax.Y(float(ybar)),
@@ -71,18 +71,18 @@ def scene_ols_fit_and_orthogonal_residuals():
     sc.circle('ho-pr', ax.X(float(ho_x)), ax.Y(float(ho_pred)), 4.2, fill=BLUE, o=0)
 
     # Right summary card
-    sc.rect('card', 256, 50, 132, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 322, 70, f'b={b}, w={w}', size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 322, 98, bi(f'Const SSE: {sse_const}', f'常数 SSE: {sse_const}'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r2', 322, 124, bi(f'OLS SSE: {sse_ols}', f'最小二乘: {sse_ols}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r3', 322, 150, 'Σr=0, x·r=0', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 322, 176, bi(f'x={ho_x}: pred {ho_pred}', f'x={ho_x}: 预测 {ho_pred}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.rect('card', 250, 50, 138, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 319, 70, bi(f'line: y = ({w})x', f'直线: y = ({w})x'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 319, 98, bi(f'flat avg err: {sse_const}', f'均值线误差: {sse_const}'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r2', 319, 124, bi(f'line err: {sse_ols}', f'直线误差: {sse_ols}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r3', 319, 150, bi('gaps cancel out', '上下误差相抵'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 319, 176, bi(f'at {ho_x}: pred {ho_pred}', f'x = {ho_x}: 预测 {ho_pred}'), size=13, color=PURPLE, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Aᵀr = 0 proves global optimality with no noise model',
-               'Aᵀr = 0 直接证明全局最优，无需任何噪声假设'),
+    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('Best line for these 3 points, not a law at 4',
+               '在这三点上已是最优直线，但不保证外推仍准'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Three jobs + constant baseline y=3 (SSE=6)
@@ -93,47 +93,45 @@ def scene_ols_fit_and_orthogonal_residuals():
         'c-const': {'o': 1, 'stroke': YELLOW},
         'card': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW},
     })
-    jobs_en = ', '.join(f'({xv},{yv})' for xv, yv in zip(xs, ys))
-    jobs_zh = '、'.join(f'({xv},{yv})' for xv, yv in zip(xs, ys))
-    sc.change(bi(f'For jobs {jobs_en}, always predicting the mean y = {ybar} leaves total squared error {sse_const}.',
-                 f'对三项任务 {jobs_zh}，始终预测均值 {ybar} 的总平方误差为 {sse_const}。'), s1)
+    sc.change(bi(f'For three made-up jobs, always guessing the average time of {ybar} minutes leaves a total squared error of {sse_const}.',
+                 f'对三项虚构任务，如果每次都猜平均耗时 {ybar} 分钟，总平方误差为 {sse_const}。'), s1)
 
     # Step 2: OLS line y = (3/2)x cuts training SSE to 3/2
-    sc.change(bi(f'Ordinary least squares fits y = ({w})x (b = {b}), cutting training squared error from {sse_const} to {sse_ols}.',
-                 f'普通最小二乘拟合出 y = ({w})x（截距 {b}），将训练总平方误差从 {sse_const} 降到 {sse_ols}。'), {
+    sc.change(bi(f'Tilting the line to slope {w} (intercept {b}) tracks the upward trend and cuts squared error from {sse_const} down to {sse_ols}.',
+                 f'把直线斜率调为 {w}（截距 {b}）就能顺应上升趋势，将总平方误差从 {sse_const} 降到 {sse_ols}。'), {
         'pt-0': {'fill': RED}, 'pt-1': {'fill': RED}, 'pt-2': {'fill': RED},
         'c-const': {'stroke': GREY}, 'r1': {'fill': GREY},
         'ch': {'o': 1, 'fill': YELLOW}, 'c-ols': {'o': 1, 'stroke': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Residuals (1/2, -1, 1/2) are orthogonal to 1 and x
-    sc.change(bi(f'Residuals ({residuals[0]}, {residuals[1]}, {residuals[2]}) satisfy Σr = 0 and x·r = 0: Aᵀr = 0 certifies global optimality.',
-                 f'残差 ({residuals[0]}, {residuals[1]}, {residuals[2]}) 满足 Σr = 0 与 x·r = 0：正交性 Aᵀr = 0 直接证明全局最优。'), {
+    # Step 3: Residuals (1/2, -1, 1/2) cancel out
+    sc.change(bi(f'The vertical misses ({residuals[0]}, {residuals[1]}, {residuals[2]}) add to zero, even when weighted by x, so no straight line has a smaller squared error.',
+                 f'三段竖直误差（{residuals[0]}、{residuals[1]}、{residuals[2]}）总和为零，按 x 加权后总和也为零，所以没有哪条直线的平方误差更小。'), {
         'ch': {'fill': GREY}, 'c-ols': {'stroke': BLUE}, 'r2': {'fill': BLUE},
         'res-0': {'o': 1, 'stroke': YELLOW}, 'res-1': {'o': 1, 'stroke': YELLOW}, 'res-2': {'o': 1, 'stroke': YELLOW},
         'r3': {'o': 1, 'fill': YELLOW},
-        'bar': {'o': 1}, 'bt': {'o': 1},
     })
 
-    # Step 4: Extrapolation at held-out toy point (4, 5)
-    sc.change(bi(f'At held-out x = {ho_x}, the line predicts {ho_pred} vs y = {ho_y} (squared error {ho_se}); extrapolation needs outside evidence.',
-                 f'在留出点 x = {ho_x} 处直线预测 {ho_pred}（观测 {ho_y}，平方误差 {ho_se}）；外推有效性需要训练点之外的证据。'), {
+    # Step 4: Extrapolation at held-out toy point (4, 5) + takeaway
+    sc.change(bi(f'At new size {ho_x} (actual {ho_y}), the line predicts {ho_pred}: best fit on training points does not prove the trend holds outside them.',
+                 f'在新规模 {ho_x}（实测 {ho_y}）处直线预测 {ho_pred}：训练点上的最优拟合，不能证明范围外趋势依然成立。'), {
         'res-0': {'stroke': TEAL}, 'res-1': {'stroke': TEAL}, 'res-2': {'stroke': TEAL}, 'r3': {'fill': TEAL},
-        'ho-seg': {'o': 1, 'stroke': YELLOW}, 'ho-pt': {'o': 1, 'fill': YELLOW}, 'ho-pr': {'o': 1},
-        'r4': {'o': 1, 'fill': YELLOW},
+        'ho-seg': {'o': 1}, 'ho-pt': {'o': 1}, 'ho-pr': {'o': 1},
+        'r4': {'o': 1},
+        'bar': {'o': 1}, 'bt': {'o': 1},
     })
 
     return sc
 
 
 def scene_interpolation_vs_extrapolation():
-    sc = Scene(bi('More features: train SSE vs extrapolation',
-                  '增加特征：训练误差与外推风险'), h=308)
+    sc = Scene(bi('Zero training error can miss badly later',
+                  '训练误差降为零，预测新点可能更离谱'), h=308)
 
     ax = Axes(sc, 'ax', x=46, y=50, w=186, h=148,
               xlim=(0.5, 4.4), ylim=(0, 12.2),
               xticks=[1, 2, 3, 4], yticks=[0, 3, 6, 9, 12],
-              xlabel='x', ylabel='y', shown=False)
+              xlabel=bi('job size x', '任务规模 x'), ylabel=bi('minutes y', '耗时 y'), shown=False)
 
     # OLS line
     sc.line('c-ols', ax.X(0.6), ax.Y(float(b + w * F(3, 5))),
@@ -159,17 +157,17 @@ def scene_interpolation_vs_extrapolation():
 
     # Right summary card
     sc.rect('card', 242, 50, 146, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 315, 70, bi(f'Train vs x={ho_x}', f'训练 vs x={ho_x}'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 315, 98, bi(f'Line train: {sse_ols}', f'直线训练: {sse_ols}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 315, 124, bi(f'Line held-out: {ho_se}', f'直线留出: {ho_se}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r3', 315, 150, bi(f'Quad train: {quad_sse_tr}', f'二次训练: {quad_sse_tr}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 315, 176, bi(f'Quad held-out: {quad_ho_se}', f'二次留出: {quad_ho_se}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('ch', 315, 70, bi(f'Train vs x = {ho_x}', f'训练集 vs x = {ho_x}'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 315, 98, bi(f'line train: {sse_ols}', f'直线训练: {sse_ols}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 315, 124, bi(f'line new pt: {ho_se}', f'直线新点: {ho_se}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r3', 315, 150, bi(f'curve train: {quad_sse_tr}', f'弯线训练: {quad_sse_tr}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 315, 176, bi(f'curve new pt: {quad_ho_se}', f'弯线新点: {quad_ho_se}'), size=13, color=PURPLE, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('More features never raise train SSE; test error can rise',
-               '增加特征不增训练 SSE，测试误差可能上升'),
+    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('More features help train fit, maybe not new',
+               '加特征不增训练误差，但新点误差可能变大'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: OLS line baseline (train 3/2, held-out 1)
@@ -182,12 +180,12 @@ def scene_interpolation_vs_extrapolation():
         'card': {'o': 1}, 'ch': {'o': 1},
         'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'The linear fit has training SSE {sse_ols} and squared error {ho_se} on the held-out toy point ({ho_x}, {ho_y}).',
-                 f'线性拟合的训练 SSE 为 {sse_ols}，在留出点 ({ho_x}, {ho_y}) 上的平方误差为 {ho_se}。'), s1)
+    sc.change(bi(f'On our three made-up jobs, the straight line has training error {sse_ols} and misses the new point ({ho_x}, {ho_y}) by squared error {ho_se}.',
+                 f'在这三项虚构任务上，直线的训练平方误差是 {sse_ols}，在留出的新点 ({ho_x}, {ho_y}) 上平方误差是 {ho_se}。'), s1)
 
     # Step 2: Adding fixed x^2 feature interpolates all 3 training points (SSE = 0)
-    sc.change(bi(f'Adding a fixed x² column stays linear in (b, w₁, w₂) and interpolates all three training points with SSE = {quad_sse_tr}.',
-                 f'加入固定的 x² 列对 (b, w₁, w₂) 仍是线性回归，且精确穿过三个训练点，训练 SSE 降为 {quad_sse_tr}。'), {
+    sc.change(bi(f'Adding an x² term bends the fit through every training point, dropping training squared error to {quad_sse_tr}.',
+                 f'多加一项 x² 特征后，弯线稳稳穿过全部三个训练点，训练平方误差直接降到 {quad_sse_tr}。'), {
         'c-ols': {'stroke': BLUE}, 'ho-pt': {'fill': PURPLE}, 'err-line': {'stroke': BLUE},
         'r1': {'fill': BLUE}, 'r2': {'fill': BLUE},
         'c-quad': {'o': 1, 'stroke': YELLOW},
@@ -196,8 +194,8 @@ def scene_interpolation_vs_extrapolation():
     })
 
     # Step 3: Extrapolation at x=4 jumps to 11 (squared error 36)
-    sc.change(bi(f'At x = {ho_x}, the quadratic predicts {quad_ho_pred} instead of {ho_y}, jumping held-out squared error from {ho_se} to {quad_ho_se}.',
-                 f'但在 x = {ho_x} 处二次曲线预测 {quad_ho_pred}（观测 {ho_y}），留出平方误差从 {ho_se} 飙升到 {quad_ho_se}。'), {
+    sc.change(bi(f'Yet at x = {ho_x}, that curve shoots up to {quad_ho_pred} instead of {ho_y}, blowing squared error up to {quad_ho_se}.',
+                 f'可一到 x = {ho_x}，这条弯线就冲到了 {quad_ho_pred}（实际为 {ho_y}），平方误差飙升到 {quad_ho_se}。'), {
         'c-quad': {'stroke': TEAL},
         'pt-0': {'fill': RED}, 'pt-1': {'fill': RED}, 'pt-2': {'fill': RED},
         'r3': {'fill': TEAL},
@@ -206,8 +204,8 @@ def scene_interpolation_vs_extrapolation():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Enlarging the column space cannot raise training SSE, but neither low training error nor a large number of observations alone guarantees generalization.',
-                 '扩大列空间不会提高最优训练 SSE，但仅靠低训练误差或大样本量都不能单独保证泛化。'), {
+    sc.change(bi('In this small example, extra features erase training error—yet low training error never guarantees good predictions on new data.',
+                 '在这个小例子里，加特征把训练误差清零了，但训练误差低从来不保证对新数据也预测得准。'), {
         'ho-q': {'fill': TEAL}, 'err-quad': {'stroke': PURPLE}, 'r2': {'fill': BLUE}, 'r4': {'fill': PURPLE},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

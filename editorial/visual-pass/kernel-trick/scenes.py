@@ -35,13 +35,13 @@ dims = {}
 
 
 def scene_psd_gram_vs_invalid_similarity():
-    sc = Scene(bi('PSD Gram matrix vs invalid chain similarity',
-                  '正半定 Gram 矩阵与非法链式相似度对比'), h=308)
+    sc = Scene(bi('When a similarity table fails as a kernel',
+                  '并非任何相似度表都能充当合法核函数'), h=308)
 
-    ax = Axes(sc, 'ax', x=48, y=54, w=186, h=144,
+    ax = Axes(sc, 'ax', x=48, y=54, w=182, h=144,
               xlim=(-0.6, 1.6), ylim=(-5.0, 17.5),
               xticks=[], yticks=[-5, 0, 5, 10, 15],
-              ylabel='cᵀMc', shown=False)
+              ylabel=bi('squared length', '组合平方长度'), shown=False)
 
     # Zero line
     sc.line('zero', ax.X(-0.55), ax.Y(0.0), ax.X(1.55), ax.Y(0.0),
@@ -50,8 +50,8 @@ def scene_psd_gram_vs_invalid_similarity():
     y_zero = ax.Y(0.0)
     bw = 42
     bars = [
-        ('b0', 0.0, float(q_valid), BLUE, bi('valid K', '合法 K'), f'{q_valid}'),
-        ('b1', 1.0, float(q_bad), RED, bi('chain S', '链式 S'), f'{q_bad}'),
+        ('b0', 0.0, float(q_valid), BLUE, bi('valid kernel', '合法多项式核'), f'{q_valid}'),
+        ('b1', 1.0, float(q_bad), RED, bi('chain table', '链式相似度表'), f'{q_bad}'),
     ]
     for k, xv, val, col, lbl, vtxt in bars:
         cx = ax.X(xv)
@@ -65,21 +65,21 @@ def scene_psd_gram_vs_invalid_similarity():
         sc.text(f'{k}-v', cx, ly, vtxt, size=13, color=col, weight=700, o=0)
 
     # Right summary card
-    sc.rect('card', 244, 54, 144, 144, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 316, 72, 'c = (1, −2, 1)', size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 316, 98, bi(f'cᵀKc = {q_valid} ≥ 0', f'cᵀKc = {q_valid} ≥ 0'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 316, 124, bi(f'S: diag {bad[0][0]}, adj {bad[0][1]}', f'S: 对角 {bad[0][0]}, 邻 {bad[0][1]}'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r3', 316, 150, bi(f'ends {bad[0][2]}, 2×2 ≥ 0', f'两端 {bad[0][2]}, 两点 ≥ 0'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r4', 316, 176, bi(f'cᵀSc = {q_bad} < 0', f'cᵀSc = {q_bad} < 0'), size=13, color=RED, weight=700, o=0)
+    sc.rect('card', 240, 54, 148, 144, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 314, 72, bi('Weights (1, −2, 1)', '组合权重 (1, −2, 1)'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 314, 98, bi(f'valid K: {q_valid} ≥ 0', f'合法核 K: {q_valid} ≥ 0'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 314, 124, bi(f'self {bad[0][0]}, next {bad[0][1]}', f'自身 {bad[0][0]}, 相邻 {bad[0][1]}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r3', 314, 150, bi(f'ends {bad[0][2]}, pairs OK', f'两端 {bad[0][2]}，两两合法'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r4', 314, 176, bi(f'3-way: {q_bad} < 0', f'三点合算: {q_bad} < 0'), size=13, color=RED, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('One witness disproves PSD; finite tests ≠ global proof',
-               '一个负见证即否定合法性；有限检查不证全局合法'),
+    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('One negative score breaks a kernel; tests ≠ proof',
+               '只要出现一次负值就不是合法核；有限测试不等于证明'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: Valid quadratic Gram matrix -> cᵀKc = 15
+    # Step 1: Valid quadratic Gram matrix -> 15
     s1 = ax.show(1)
     s1.update({
         'zero': {'o': 1},
@@ -87,19 +87,19 @@ def scene_psd_gram_vs_invalid_similarity():
         'b0': {'o': 1, 'stroke': YELLOW}, 'b0-v': {'o': 1, 'fill': YELLOW},
         'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'For quadratic kernel (1+x·z)² on ((0,0),(1,0),(0,1)), c = (1,−2,1) gives cᵀKc = {q_valid} ≥ 0 — the squared feature norm.',
-                 f'多项式核 (1+x·z)² 在 ((0,0),(1,0),(0,1)) 上对 c = (1,−2,1) 得 cᵀKc = {q_valid} ≥ 0，即特征空间平方范数。'), s1)
+    sc.change(bi(f'In this made-up three-point check with weights (1, −2, 1), a true dot-product kernel gives {q_valid}—a squared feature length cannot be negative.',
+                 f'在这个三点虚构检验里，用权重 (1, −2, 1) 组合真正的内积核得 {q_valid}——特征向量的平方长度绝不会是负数。'), s1)
 
     # Step 2: Chain similarity looks plausible pairwise
-    sc.change(bi(f'The 3-point chain similarity S (neighbors {bad[0][1]}, ends {bad[0][2]}) is symmetric with unit diagonal {bad[0][0]} and every 2-point minor ≥ 0.',
-                 f'三点链式相似度 S（相邻 {bad[0][1]}、两端 {bad[0][2]}）对称且对角线为 {bad[0][0]}，每个两点主子式都非负。'), {
+    sc.change(bi(f'Now try a made-up chain similarity: each point matches itself ({bad[0][0]}), neighbors score {bad[0][1]}, ends score {bad[0][2]}, and every two-point pair passes.',
+                 f'再试一张链式相似度表：自身为 {bad[0][0]}、相邻为 {bad[0][1]}、两端为 {bad[0][2]}，单看任意两个点都毫无破绽。'), {
         'b0': {'stroke': BLUE}, 'b0-v': {'fill': BLUE}, 'r1': {'fill': BLUE},
         'r2': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Negative quadratic form -6/5
-    sc.change(bi(f'Yet cᵀSc = {q_bad} drops below the dashed zero line, ruling out any real inner-product feature map.',
-                 f'但 cᵀSc = {q_bad} 落到零虚线下方，排除了任何实内积特征映射。'), {
+    sc.change(bi(f'Yet combining all three points at once yields {q_bad}—below zero, proving no real feature space can produce these similarities.',
+                 f'但把三个点放在一起合算却得出 {q_bad}（小于零），证明不存在任何实特征空间能产生这组相似度。'), {
         'r2': {'fill': PURPLE}, 'r3': {'fill': PURPLE},
         'zero': {'stroke': YELLOW},
         'b1': {'o': 1, 'stroke': YELLOW}, 'b1-v': {'o': 1, 'fill': YELLOW},
@@ -107,8 +107,8 @@ def scene_psd_gram_vs_invalid_similarity():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('One counterexample disproves kernel validity; testing many sets without finding one does not prove validity over an unlimited domain.',
-                 '找到一个反例就能否定核的合法性；在很多集合上没找到反例，并不能证明它在无限定义域上合法。'), {
+    sc.change(bi('In this small example, one negative combination disproves a kernel, while passing finite spot checks never proves a rule works everywhere.',
+                 '在这个小例子里，找到一个负组合就能推翻核函数；反过来，有限次抽查没出错并不能证明它处处合法。'), {
         'zero': {'stroke': GREY},
         'b1': {'stroke': RED}, 'b1-v': {'fill': RED},
         'r4': {'fill': RED},
@@ -119,19 +119,19 @@ def scene_psd_gram_vs_invalid_similarity():
 
 
 def scene_training_mean_centering():
-    sc = Scene(bi('Query scores: raw, centered & self-centering',
-                  '查询得分：原始、训练中心化与自我中心化'), h=308)
+    sc = Scene(bi('Center new points with the training average',
+                  '新样本必须按保存的训练均值中心化'), h=308)
 
-    ax = Axes(sc, 'ax', x=48, y=62, w=186, h=136,
+    ax = Axes(sc, 'ax', x=48, y=62, w=182, h=136,
               xlim=(-0.55, 1.55), ylim=(-18.5, 3.0),
               xticks=[], yticks=[-15, -10, -5, 0],
               ylabel=bi('score', '得分'), shown=False)
 
-    # Legend above plot/card (clear of ax-yl)
+    # Legend above plot/card
     lg = [
-        ('lg0', 132, BLUE, bi('raw', '原始')),
-        ('lg1', 196, TEAL, bi('train-ctr', '训练中心')),
-        ('lg2', 292, RED, bi('self-ctr', '自中心')),
+        ('lg0', 112, BLUE, bi('raw', '未中心化')),
+        ('lg1', 194, PURPLE, bi('train avg', '训练均值')),
+        ('lg2', 298, RED, bi('own avg', '自身均值')),
     ]
     for k, lx, col, txt in lg:
         sc.rect(f'{k}-b', lx, 34, 9, 9, fill=col, stroke=col, sw=1.0, rx=2, o=0)
@@ -143,10 +143,10 @@ def scene_training_mean_centering():
 
     y_zero = ax.Y(0.0)
     bw = 16
-    q_lbls = ['(1,1)', '(2,0)']
+    q_lbls = ['(1, 1)', '(2, 0)']
     series = [
         ('raw', [float(raw_scores[0]), float(raw_scores[1])], BLUE, -1),
-        ('ctr', [float(ctr_scores[0]), float(ctr_scores[1])], TEAL, 0),
+        ('ctr', [float(ctr_scores[0]), float(ctr_scores[1])], PURPLE, 0),
         ('slf', [0.0, 0.0], RED, 1),
     ]
     for qi, ql in enumerate(q_lbls):
@@ -164,18 +164,18 @@ def scene_training_mean_centering():
                         fill=col, fill_opacity=0.78, stroke=col, sw=1.3, rx=2, o=0)
 
     # Right summary card
-    sc.rect('card', 244, 58, 144, 140, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 316, 76, bi('q = (1,1), (2,0)', '查询 (1,1), (2,0)'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 316, 102, bi(f'raw: {raw_scores[0]}, {raw_scores[1]}', f'原始: {raw_scores[0]}, {raw_scores[1]}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 316, 128, bi(f'ctr: {ctr_scores[0]}, {ctr_scores[1]}', f'中心: {ctr_scores[0]}, {ctr_scores[1]}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 316, 154, bi(f'tr sums: {ctr_row_sums[0]},{ctr_row_sums[1]},{ctr_row_sums[2]}', f'训练行和: {ctr_row_sums[0]},{ctr_row_sums[1]},{ctr_row_sums[2]}'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r4', 316, 180, bi('alone self → 0', '单点自中心 → 0'), size=13, color=RED, weight=700, o=0)
+    sc.rect('card', 240, 58, 148, 140, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 314, 76, bi('Queries (1,1), (2,0)', '新查询 (1,1), (2,0)'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 314, 102, bi(f'raw: {raw_scores[0]}, {raw_scores[1]}', f'未中心: {raw_scores[0]}, {raw_scores[1]}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 314, 128, bi(f'train avg: {ctr_scores[0]}, {ctr_scores[1]}', f'训练均值: {ctr_scores[0]}, {ctr_scores[1]}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r3', 314, 154, bi(f'row sums: {ctr_row_sums[0]}, {ctr_row_sums[1]}, {ctr_row_sums[2]}', f'训练行和: {ctr_row_sums[0]}, {ctr_row_sums[1]}, {ctr_row_sums[2]}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 314, 180, bi('lone own avg → 0', '单点减自身 → 0'), size=13, color=RED, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Always subtract saved training mean; scores ≠ probs',
-               '新查询须减已存训练均值；得分本身不是概率'),
+    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('Reuse the saved training mean; scores are not chances',
+               '单独查询也要减已存训练均值；算出的得分不是概率'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Raw uncentered scores (-3, -16)
@@ -186,22 +186,22 @@ def scene_training_mean_centering():
         'raw-0': {'o': 1, 'stroke': YELLOW}, 'raw-1': {'o': 1, 'stroke': YELLOW},
         'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'Uncentered expansion with α = (1, −2, 1) scores queries (1,1) and (2,0) as {raw_scores[0]} and {raw_scores[1]}.',
-                 f'未中心化展开在 α = (1, −2, 1) 下给查询 (1,1) 与 (2,0) 分别打出 {raw_scores[0]} 和 {raw_scores[1]}。'), s1)
+    sc.change(bi(f'In our made-up three-point model, scoring the two new queries without centering gives {raw_scores[0]} and {raw_scores[1]}.',
+                 f'在这个三点虚构模型里，不做中心化时，两个新查询点的得分分别是 {raw_scores[0]} 和 {raw_scores[1]}。'), s1)
 
     # Step 2: Training-mean centered scores (-2, -15) & row sums (0,0,0)
-    sc.change(bi(f'Subtracting the saved training feature mean shifts query scores to {ctr_scores[0]} and {ctr_scores[1]}, and makes centered training rows sum to 0.',
-                 f'减去已保存的训练特征均值后，查询得分变为 {ctr_scores[0]} 和 {ctr_scores[1]}，中心化训练矩阵各行之和均为 0。'), {
+    sc.change(bi(f'Subtracting the saved training feature average shifts those scores to {ctr_scores[0]} and {ctr_scores[1]}, while centered training rows add up to 0.',
+                 f'减去预先保存的训练特征均值后，两个新点得分移到 {ctr_scores[0]} 和 {ctr_scores[1]}，且训练矩阵每行之和都为 0。'), {
         'raw-0': {'stroke': BLUE}, 'raw-1': {'stroke': BLUE}, 'r1': {'fill': BLUE},
         'lg1-b': {'o': 1}, 'lg1-t': {'o': 1},
         'ctr-0': {'o': 1, 'stroke': YELLOW}, 'ctr-1': {'o': 1, 'stroke': YELLOW},
         'r2': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Self-centering a lone query collapses it to 0 on the dashed zero line
-    sc.change(bi('Centering a lone query around its own mean collapses it to the zero feature vector, forcing its score onto the dashed zero line (0).',
-                 '若把单条查询围绕自身均值中心化，它会坍缩为零特征向量，得分被强行推到零虚线（0）上。'), {
-        'ctr-0': {'stroke': TEAL}, 'ctr-1': {'stroke': TEAL}, 'r2': {'fill': TEAL}, 'r3': {'fill': PURPLE},
+    # Step 3: Self-centering a lone query collapses it to 0
+    sc.change(bi('If you instead center a lone query around itself, you subtract the point from itself—collapsing every lone query score to 0.',
+                 '若把单独送来的查询围绕它自己做中心化，相当于自己减自己，任何单点得分都会归零（0）。'), {
+        'ctr-0': {'stroke': PURPLE}, 'ctr-1': {'stroke': PURPLE}, 'r2': {'fill': PURPLE}, 'r3': {'fill': TEAL},
         'lg2-b': {'o': 1}, 'lg2-t': {'o': 1},
         'zero': {'stroke': YELLOW},
         'slf-0': {'o': 1, 'fill': YELLOW, 'stroke': YELLOW},
@@ -210,8 +210,8 @@ def scene_training_mean_centering():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('A single query submitted alone must still use the saved training mean; neither raw nor centered scores are probabilities.',
-                 '单独提交的查询也必须沿用已保存的训练均值；原始得分与中心化得分都不是概率。'), {
+    sc.change(bi('In this small example, even a lone query must reuse the saved training average, and kernel scores are matching values, not probabilities.',
+                 '在这个小例子里，哪怕只测一个点也必须沿用已存训练均值；算出的核得分只是匹配值，不是概率。'), {
         'zero': {'stroke': GREY},
         'slf-0': {'fill': RED, 'stroke': RED}, 'slf-1': {'fill': RED, 'stroke': RED},
         'r4': {'fill': RED},

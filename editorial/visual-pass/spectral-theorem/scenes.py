@@ -1,16 +1,11 @@
-import contextlib, io, json, math, re, sys
+import json, math, sys
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(R / 'scripts'))
 from animkit import *
 
-mdx = (R / 'src' / 'content' / 'articles' / 'en' / 'spectral-theorem.mdx').read_text()
-code = re.search(r'```python\n(.*?)```', mdx, re.S).group(1)
-ns = {}
-with contextlib.redirect_stdout(io.StringIO()):
-    exec(code, ns)
-
+ns = article_ns('spectral-theorem')
 symmetric_eigen2 = ns['symmetric_eigen2']
 reconstruct = ns['reconstruct']
 values, q = symmetric_eigen2(2.0, 1.0, 2.0)  # values = [3.0, 1.0], q columns = q1, q2
@@ -36,8 +31,9 @@ dims = {}
 
 
 def scene_rotate_scale_rotate():
-    sc = Scene(bi('A = QΛQᵀ: resolve, scale, recombine', '对称分解 A = QΛQᵀ：拆解、缩放、加回'), h=305)
-    ax = Axes(sc, 'ax', x=48, y=52, w=206, h=196,
+    sc = Scene(bi('Turn a mixed rule into simple stretching',
+                  '把混合计算变成沿两根轴的简单拉伸'), h=305)
+    ax = Axes(sc, 'ax', x=44, y=52, w=198, h=196,
               xlim=(-0.9, 2.5), ylim=(-1.0, 2.2),
               xticks=[0, 1, 2], yticks=[-1, 0, 1, 2],
               xlabel='x₁', ylabel='x₂', equal=True, shown=False)
@@ -67,16 +63,17 @@ def scene_rotate_scale_rotate():
 
     # Result vector Ax = (2, 1)
     sc.arrow('vax', ox, oy, ax.X(ax_out[0]), ax.Y(ax_out[1]), color=YELLOW, sw=3.0, o=0)
-    sc.text('lax', ax.X(2.05), ax.Y(0.28),
+    sc.text('lax', ax.X(1.92), ax.Y(0.28),
             f'Ax=({ax_out[0]:g},{ax_out[1]:g})', size=13, color=YELLOW, weight=700, anchor='middle', o=0)
 
     # Right step card
-    sc.rect('card', 266, 62, 118, 166, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('c-h', 325, 86, 'A = QΛQᵀ', size=14, color=GREY, weight=700, o=0)
-    sc.text('c-1', 325, 118, bi('1. Qᵀx: split', '1. Qᵀx：拆分量'), size=13, color=GREY, weight=600, o=0)
-    sc.text('c-2', 325, 152, f'2. ×λ₁={lam1:g}, λ₂={lam2:g}', size=13, color=GREY, weight=600, o=0)
-    sc.text('c-3', 325, 186, bi('3. Q(·): add', '3. Q(·)：加回'), size=13, color=GREY, weight=600, o=0)
-    sc.text('c-r', 325, 214, f'Ax = ({ax_out[0]:g}, {ax_out[1]:g})', size=13, color=TEAL, weight=700, o=0)
+    sc.rect('card', 252, 62, 134, 166, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('c-h', 319, 86, bi('Three steps', '三步完成'), size=14, color=GREY, weight=700, o=0)
+    sc.text('c-1', 319, 118, bi('1. split on axes', '1. 拆到两根轴'), size=13, color=GREY, weight=600, o=0)
+    sc.text('c-2', 319, 152, bi(f'2. stretch ×{lam1:g}, ×{lam2:g}', f'2. 拉伸 ×{lam1:g}、×{lam2:g}'),
+            size=13, color=GREY, weight=600, o=0)
+    sc.text('c-3', 319, 186, bi('3. add back', '3. 重新相加'), size=13, color=GREY, weight=600, o=0)
+    sc.text('c-r', 319, 214, f'Ax = ({ax_out[0]:g}, {ax_out[1]:g})', size=13, color=TEAL, weight=700, o=0)
 
     # Step 1: Input x = (1, 0) and eigenaxes q1, q2
     s1 = ax.show(1)
@@ -85,38 +82,38 @@ def scene_rotate_scale_rotate():
                'lq1': {'o': 1, 'fill': YELLOW}, 'lq2': {'o': 1, 'fill': YELLOW},
                'vx': {'o': 1}, 'lx': {'o': 1},
                'card': {'o': 1}, 'c-h': {'o': 1}})
-    sc.change(bi(f'Start with x = ({x_in[0]:g}, {x_in[1]:g}) and the perpendicular unit eigenaxes q₁, q₂ of A = [[2,1],[1,2]].',
-                 f'从 x = ({x_in[0]:g}, {x_in[1]:g}) 与 A = [[2,1],[1,2]] 的正交单位特征轴 q₁、q₂ 出发。'), s1)
+    sc.change(bi(f'In this made-up example, a symmetric table A acts on arrow x = ({x_in[0]:g}, {x_in[1]:g}); it has two special perpendicular axes, q₁ and q₂.',
+                 f'在这个虚构例子里，一个对称数字表 A 作用在箭头 x = ({x_in[0]:g}, {x_in[1]:g}) 上；它有两条互相垂直的特殊轴 q₁、q₂。'), s1)
 
-    # Step 2: Resolve x onto q1 and q2 (Q^T x)
-    sc.change(bi(f'Resolve x onto q₁ and q₂ (Qᵀx): coordinates are ({c1:.2f}, {c2:.2f}).',
-                 f'把 x 拆到 q₁、q₂ 上（Qᵀx）：坐标分别为 ({c1:.2f}, {c2:.2f})。'), {
+    # Step 2: Split x onto q1 and q2
+    sc.change(bi('First, split the arrow into two perpendicular pieces, one along each tilted axis.',
+                 '第一步，把原来的箭头拆成互相垂直的两段，分别落在两条斜轴上。'), {
         'q1-ax': {'stroke': DIM}, 'q2-ax': {'stroke': DIM},
         'lq1': {'fill': GREY}, 'lq2': {'fill': GREY},
         'vx': {'stroke': BLUE, 'o': 0.55}, 'lx': {'fill': BLUE, 'o': 0.75},
-        'vc1': {'o': 1}, 'vc2': {'o': 1},
+        'vc1': {'o': 1, 'stroke': YELLOW}, 'vc2': {'o': 1, 'stroke': YELLOW},
         'c-1': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Scale q1 component by lam1 = 3
-    sc.change(bi(f'Scale the q₁ component by λ₁ = {lam1:g}; the q₂ component scales by λ₂ = {lam2:g} (unchanged).',
-                 f'沿 q₁ 的分量乘以 λ₁ = {lam1:g}；沿 q₂ 的分量乘以 λ₂ = {lam2:g}（保持不变）。'), {
+    # Step 3: Stretch q1 piece by 3, keep q2 piece at 1x
+    sc.change(bi(f'Next, stretch the q₁ piece to {lam1:g} times its length, while the q₂ piece stays multiplied by {lam2:g}.',
+                 f'第二步，把 q₁ 轴上那一段拉长到 {lam1:g} 倍，q₂ 轴上那一段乘以 {lam2:g} 保持不变。'), {
         'c-1': {'fill': GREY}, 'c-2': {'o': 1, 'fill': YELLOW},
         'vc1': {'x2': ax.X(p1_out[0]), 'y2': ax.Y(p1_out[1]), 'stroke': YELLOW},
         'vc2': {'stroke': TEAL},
     })
 
-    # Step 4: Recombine Q (Lambda Q^T x) = (2, 1)
-    sc.change(bi(f'Add the scaled perpendicular components back together to get Ax = ({ax_out[0]:g}, {ax_out[1]:g}).',
-                 f'把缩放后的两个垂直分量重新相加，得到 Ax = ({ax_out[0]:g}, {ax_out[1]:g})。'), {
+    # Step 4: Add pieces back together -> (2, 1)
+    sc.change(bi(f'Finally, add the two pieces back together to reach the new arrow Ax = ({ax_out[0]:g}, {ax_out[1]:g}).',
+                 f'第三步，把两段重新加起来，就得到变换后的新箭头 Ax = ({ax_out[0]:g}, {ax_out[1]:g})。'), {
         'c-2': {'fill': GREY}, 'c-3': {'o': 1, 'fill': YELLOW}, 'c-r': {'o': 1, 'fill': YELLOW},
         'vc1': {'stroke': TEAL}, 'd1': {'o': 1}, 'd2': {'o': 1},
-        'vax': {'o': 1}, 'lax': {'o': 1},
+        'vax': {'o': 1, 'stroke': YELLOW}, 'lax': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 5: Standalone summary
-    sc.change(bi('Every real symmetric map is: resolve into the eigenaxes, scale each by λᵢ, recombine.',
-                 '任何实对称映射都只是：分解到特征轴，各自乘以 λᵢ，再合成。'), {
+    sc.change(bi('Any symmetric table of numbers works like this example: split along perpendicular axes, stretch each axis, and add back.',
+                 '任何对称数字表都像这个例子一样：拆到垂直轴上，各自拉伸，再加回去。'), {
         'c-3': {'fill': GREY}, 'c-r': {'fill': TEAL},
         'vax': {'stroke': TEAL}, 'lax': {'fill': TEAL},
         'card': {'stroke': TEAL},
@@ -126,7 +123,8 @@ def scene_rotate_scale_rotate():
 
 
 def scene_rayleigh_bounds():
-    sc = Scene(bi('Rayleigh quotient lies in [λmin, λmax]', 'Rayleigh 商始终落在 [λmin, λmax] 之间'), h=305)
+    sc = Scene(bi('Rotating an arrow stays between two limits',
+                  '旋转单位箭头时数值始终夹在上下界之间'), h=305)
 
     # Left: unit circle with rotating unit vector x(phi)
     axL = Axes(sc, 'axL', x=36, y=68, w=124, h=124,
@@ -139,12 +137,12 @@ def scene_rayleigh_bounds():
     cpts = [(axL.X(math.cos(t)), axL.Y(math.sin(t))) for t in [i * 2 * math.pi / 48 for i in range(49)]]
     sc.polyline('ucirc', cpts, color=DIM, sw=1.5, dash='4 3', o=0)
 
-    # Right: Rayleigh quotient curve R(deg) = x^T A x for deg in [0, 180]
+    # Right: directional score curve R(deg) = x^T A x for deg in [0, 180]
     axR = Axes(sc, 'axR', x=204, y=62, w=176, h=144,
                xlim=(0, 180), ylim=(0.4, 3.5),
                xticks=[0, 45, 90, 135, 180],
                yticks=[1, 2, 3],
-               xlabel=bi('angle φ (°)', '角度 φ (°)'), ylabel='xᵀAx', shown=False)
+               xlabel=bi('angle (°)', '角度 (°)'), ylabel=bi('score xᵀAx', '得分 xᵀAx'), shown=False)
 
     def rq(deg):
         phi = math.radians(deg)
@@ -155,10 +153,12 @@ def scene_rayleigh_bounds():
     sc.polyline('rq-curve', axR.pts(degs, [rq(d) for d in degs]), color=BLUE, sw=2.4, o=0)
     sc.line('bnd-max', axR.X(0), axR.Y(lam1), axR.X(180), axR.Y(lam1), color=TEAL, sw=1.4, dash='4 3', o=0)
     sc.line('bnd-min', axR.X(0), axR.Y(lam2), axR.X(180), axR.Y(lam2), color=TEAL, sw=1.4, dash='4 3', o=0)
-    sc.text('t-max', axR.X(180) - 4, axR.Y(lam1) - 8, f'λmax={lam1:g}', size=13, color=TEAL, weight=700, anchor='end', o=0)
-    sc.text('t-min', axR.X(180) - 4, axR.Y(lam2) + 20, f'λmin={lam2:g}', size=13, color=TEAL, weight=700, anchor='end', o=0)
+    sc.text('t-max', axR.X(180) - 4, axR.Y(lam1) - 8,
+            bi(f'top = {lam1:g}', f'上界 = {lam1:g}'), size=13, color=TEAL, weight=700, anchor='end', o=0)
+    sc.text('t-min', axR.X(180) - 4, axR.Y(lam2) + 20,
+            bi(f'bottom = {lam2:g}', f'下界 = {lam2:g}'), size=13, color=TEAL, weight=700, anchor='end', o=0)
 
-    # Animated vector x(deg) and dot on Rayleigh curve
+    # Animated vector x(deg) and dot on curve
     d0, d1, d2 = 0.0, 45.0, 135.0
     r0, r1, r2 = rq(d0), rq(d1), rq(d2)
 
@@ -167,41 +167,49 @@ def scene_rayleigh_bounds():
     sc.text('val-lbl', axR.X(d0) + 10, axR.Y(r0) + 16, f'{r0:g}', size=13, color=YELLOW, weight=700, anchor='start', o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 24, 248, 352, 34, fill='#172136', stroke=YELLOW, sw=1.2, rx=7, o=0)
+    sc.rect('bar', 20, 248, 360, 34, fill='#172136', stroke=YELLOW, sw=1.2, rx=7, o=0)
     sc.text('bar-t', 200, 248 + 17 + 5,
-            bi(f'For every unit vector x:  {lam2:g} ≤ xᵀAx ≤ {lam1:g}',
-               f'对任意单位向量 x：都有 {lam2:g} ≤ xᵀAx ≤ {lam1:g}'),
+            bi(f'Every direction stays between {lam2:g} and {lam1:g}',
+               f'任何方向上的得分都落在 {lam2:g} 到 {lam1:g} 之间'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: Unit vector at phi = 0° -> R = 2
+    # Step 1: Unit vector at 0° -> R = 2
     s1 = axL.show(1)
     s1.update(axR.show(1))
     s1.update({'lx0': {'o': 1}, 'ly0': {'o': 1}, 'ucirc': {'o': 1},
-               'rq-curve': {'o': 1}, 'vx': {'o': 1}, 'dot': {'o': 1}, 'val-lbl': {'o': 1}})
-    sc.change(bi(f'At φ = 0°, unit vector x = (1, 0) gives Rayleigh quotient xᵀAx = {r0:g}, midway between the eigenvalues.',
-                 f'φ = 0° 时单位向量 x = (1, 0) 的 Rayleigh 商为 xᵀAx = {r0:g}，正好落在两个特征值中间。'), s1)
+               'rq-curve': {'o': 1},
+               'vx': {'o': 1, 'stroke': YELLOW},
+               'dot': {'o': 1, 'fill': YELLOW},
+               'val-lbl': {'o': 1, 'fill': YELLOW}})
+    sc.change(bi(f'In this made-up example, spin a length-1 arrow around the circle and track its directional score xᵀAx: at 0°, it equals {r0:g}.',
+                 f'在这个虚构例子里，让长度为 1 的箭头绕圆旋转，观察方向得分 xᵀAx：在 0° 时等于 {r0:g}。'), s1)
 
-    # Step 2: Rotate to q1 (phi = 45°) -> maximum lam1 = 3
-    sc.change(bi(f'Rotate x to the q₁ direction (φ = 45°): xᵀAx reaches its maximum λmax = {r1:g}.',
-                 f'把 x 转到 q₁ 方向（φ = 45°）：xᵀAx 达到最大值 λmax = {r1:g}。'), {
-        'vx': {'x2': axL.X(math.cos(math.radians(d1))), 'y2': axL.Y(math.sin(math.radians(d1)))},
-        'dot': {'cx': axR.X(d1), 'cy': axR.Y(r1)},
-        'val-lbl': {'x': axR.X(d1) + 10, 'y': axR.Y(r1) - 8, 'text': f'max = {r1:g}'},
-        'bnd-max': {'o': 1}, 't-max': {'o': 1},
+    # Step 2: Rotate to 45° -> maximum 3
+    sc.change(bi(f'Turn the arrow to 45°, along the strongest stretch axis: the score climbs to its highest value, {r1:g}.',
+                 f'把箭头转到拉伸最强的 45° 方向：得分升到最高值 {r1:g}。'), {
+        'vx': {'x2': axL.X(math.cos(math.radians(d1))), 'y2': axL.Y(math.sin(math.radians(d1))), 'stroke': YELLOW},
+        'dot': {'cx': axR.X(d1), 'cy': axR.Y(r1), 'fill': YELLOW},
+        'val-lbl': {'x': axR.X(d1) + 8, 'y': axR.Y(r1) - 8, 'fill': YELLOW,
+                    'text': bi(f'high = {r1:g}', f'最高 = {r1:g}')},
+        'bnd-max': {'o': 1, 'stroke': YELLOW}, 't-max': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Rotate to q2 (phi = 135°) -> minimum lam2 = 1
-    sc.change(bi(f'Rotate x to the q₂ direction (φ = 135°): xᵀAx drops to its minimum λmin = {r2:g}.',
-                 f'再把 x 转到 q₂ 方向（φ = 135°）：xᵀAx 降到最小值 λmin = {r2:g}。'), {
-        'vx': {'x2': axL.X(math.cos(math.radians(d2))), 'y2': axL.Y(math.sin(math.radians(d2)))},
-        'dot': {'cx': axR.X(d2), 'cy': axR.Y(r2)},
-        'val-lbl': {'x': axR.X(d2), 'y': axR.Y(r2) - 18, 'anchor': 'middle', 'text': f'min = {r2:g}'},
-        'bnd-min': {'o': 1}, 't-min': {'o': 1},
+    # Step 3: Rotate to 135° -> minimum 1
+    sc.change(bi(f'Turn further to 135°, along the weakest stretch axis: the score drops to its lowest value, {r2:g}.',
+                 f'继续转到拉伸最弱的 135° 方向：得分降到最低值 {r2:g}。'), {
+        'bnd-max': {'stroke': TEAL}, 't-max': {'fill': TEAL},
+        'vx': {'x2': axL.X(math.cos(math.radians(d2))), 'y2': axL.Y(math.sin(math.radians(d2))), 'stroke': YELLOW},
+        'dot': {'cx': axR.X(d2), 'cy': axR.Y(r2), 'fill': YELLOW},
+        'val-lbl': {'x': axR.X(d2), 'y': axR.Y(r2) - 22, 'anchor': 'middle', 'fill': YELLOW,
+                    'text': bi(f'low = {r2:g}', f'最低 = {r2:g}')},
+        'bnd-min': {'o': 1, 'stroke': YELLOW}, 't-min': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi(f'Because xᵀAx = Σ λᵢ(qᵢᵀx)² is a weighted average of eigenvalues, it never leaves [{lam2:g}, {lam1:g}].',
-                 f'由于 xᵀAx = Σ λᵢ(qᵢᵀx)² 是特征值的加权平均，它永远不会越出 [{lam2:g}, {lam1:g}]。'), {
+    sc.change(bi(f'Because every direction blends those two axis stretches, the score in this example never leaves the band from {lam2:g} to {lam1:g}.',
+                 f'因为每个方向都是两根轴拉伸倍数的加权平均，此例得分永远留在 {lam2:g} 到 {lam1:g} 之间。'), {
+        'bnd-min': {'stroke': TEAL}, 't-min': {'fill': TEAL},
+        'vx': {'stroke': TEAL}, 'dot': {'fill': TEAL}, 'val-lbl': {'fill': TEAL},
         'bar': {'o': 1}, 'bar-t': {'o': 1},
     })
 

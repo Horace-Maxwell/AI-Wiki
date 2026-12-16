@@ -24,7 +24,8 @@ dims = {}
 
 
 def scene_circle_to_ellipse():
-    sc = Scene(bi('SVD maps the unit circle to an ellipse', 'SVD 把输入单位圆映射为输出椭圆'), h=305)
+    sc = Scene(bi('How a 3-by-2 table turns a circle into an oval',
+                  '3×2 数字表把圆变成拉伸后的椭圆'), h=305)
 
     # Left: Input R^2 (unit circle + v1, v2)
     axL = Axes(sc, 'axL', x=36, y=62, w=126, h=126,
@@ -34,7 +35,7 @@ def scene_circle_to_ellipse():
     oxL, oyL = axL.X(0), axL.Y(0)
     sc.line('lx0', axL.X(-1.4), oyL, axL.X(1.4), oyL, color=GREY, sw=1.0, o=0)
     sc.line('ly0', oxL, axL.Y(-1.4), oxL, axL.Y(1.4), color=GREY, sw=1.0, o=0)
-    sc.text('hl', 99, 46, bi('Input R²', '输入 R²'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('hl', 99, 46, bi('2D input circle', '二维输入圆'), size=13, color=BLUE, weight=700, o=0)
 
     # Right: Output plane (y3 = 0 slice of R^3)
     axR = Axes(sc, 'axR', x=224, y=58, w=150, h=150,
@@ -44,7 +45,7 @@ def scene_circle_to_ellipse():
     oxR, oyR = axR.X(0), axR.Y(0)
     sc.line('rx0', axR.X(-4.2), oyR, axR.X(4.2), oyR, color=GREY, sw=1.0, o=0)
     sc.line('ry0', oxR, axR.Y(-4.2), oxR, axR.Y(4.2), color=GREY, sw=1.0, o=0)
-    sc.text('hr', 306, 44, bi('Output plane (y₃=0)', '输出平面 (y₃=0)'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('hr', 306, 44, bi('Output oval (y₃=0)', '输出椭圆平面 (y₃=0)'), size=13, color=TEAL, weight=700, o=0)
 
     sc.arrow('mid-arr', 174, 125, 206, 125, color=GREY, sw=2.0, o=0)
     sc.text('mid-t', 190, 113, 'A', size=13, color=GREY, weight=700, o=0)
@@ -65,53 +66,55 @@ def scene_circle_to_ellipse():
 
     # Scaled left singular vectors s1*u1, s2*u2 (output -> TEAL)
     sc.arrow('su1', oxR, oyR, axR.X(s1 * u1[0]), axR.Y(s1 * u1[1]), color=YELLOW, sw=2.8, o=0)
-    sc.text('lsu1', axR.X(2.2), axR.Y(3.75), f'‖σ₁u₁‖={s1:g}',
+    sc.text('lsu1', axR.X(2.1), axR.Y(3.75), f'σ₁ = {s1:g}',
             size=13, color=YELLOW, weight=700, anchor='middle', o=0)
     sc.arrow('su2', oxR, oyR, axR.X(s2 * u2[0]), axR.Y(s2 * u2[1]), color=YELLOW, sw=2.8, o=0)
-    sc.text('lsu2', axR.X(-2.1), axR.Y(2.6), f'‖σ₂u₂‖={s2:g}',
+    sc.text('lsu2', axR.X(-2.1), axR.Y(2.6), f'σ₂ = {s2:g}',
             size=13, color=YELLOW, weight=700, anchor='middle', o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 22, 248, 356, 34, fill='#172136', stroke=YELLOW, sw=1.2, rx=7, o=0)
+    sc.rect('bar', 20, 248, 360, 34, fill='#172136', stroke=YELLOW, sw=1.2, rx=7, o=0)
     sc.text('bar-t', 200, 248 + 17 + 5,
-            bi(f'Av₁ = {s1:g}u₁,   Av₂ = {s2:g}u₂   (perpendicular axes)',
-               f'Av₁ = {s1:g}u₁，Av₂ = {s2:g}u₂（主轴互相垂直）'),
+            bi(f'Perpendicular inputs stretch to {s1:g} and {s2:g}',
+               f'互相垂直的输入方向分别被拉长到 {s1:g} 和 {s2:g}'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Input unit circle
     s1_d = axL.show(1)
-    s1_d.update({'lx0': {'o': 1}, 'ly0': {'o': 1}, 'hl': {'o': 1}, 'ucirc': {'o': 1}})
-    sc.change(bi('Start with the unit circle of inputs in R² before applying the 3×2 matrix A.',
-                 '先看输入空间 R² 中的单位圆，准备施加 3×2 矩阵 A。'), s1_d)
+    s1_d.update({'lx0': {'o': 1}, 'ly0': {'o': 1}, 'hl': {'o': 1}, 'ucirc': {'o': 1, 'stroke': YELLOW}})
+    sc.change(bi('In this made-up example, start with every length-1 input arrow forming a circle on a flat plane, before applying our 3-by-2 table A.',
+                 '在这个虚构例子里，先看平面上所有长度为 1 的输入箭头围成的圆，准备套用 3×2 数字表 A。'), s1_d)
 
     # Step 2: Orthogonal input directions v1, v2
-    sc.change(bi('SVD picks perpendicular unit input directions v₁ and v₂ (right singular vectors).',
-                 'SVD 在输入空间选出互相垂直的单位方向 v₁、v₂（右奇异向量）。'), {
+    sc.change(bi('Inside that circle, the decomposition finds two perpendicular input directions, v₁ and v₂.',
+                 '在这个圆里，分解会找出两个互相垂直的特殊输入方向 v₁ 和 v₂。'), {
         'ucirc': {'stroke': BLUE, 'o': 0.65},
-        'vv1': {'o': 1}, 'lv1': {'o': 1}, 'vv2': {'o': 1}, 'lv2': {'o': 1},
+        'vv1': {'o': 1, 'stroke': YELLOW}, 'lv1': {'o': 1, 'fill': YELLOW},
+        'vv2': {'o': 1, 'stroke': YELLOW}, 'lv2': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Map into output ellipse in R^3 (y3=0 plane)
+    # Step 3: Map into output oval in R^3 (y3=0 plane)
     s3_d = axR.show(1)
     s3_d.update({
         'vv1': {'stroke': BLUE}, 'lv1': {'fill': BLUE},
         'vv2': {'stroke': BLUE}, 'lv2': {'fill': BLUE},
         'rx0': {'o': 1}, 'ry0': {'o': 1}, 'hr': {'o': 1},
-        'mid-arr': {'o': 1}, 'mid-t': {'o': 1}, 'ellip': {'o': 1},
+        'mid-arr': {'o': 1}, 'mid-t': {'o': 1}, 'ellip': {'o': 1, 'stroke': YELLOW},
     })
-    sc.change(bi('A maps the unit circle to an ellipse lying in the y₃ = 0 plane of output space R³.',
-                 'A 把单位圆映射到输出空间 R³ 的 y₃ = 0 平面上，形成一个椭圆。'), s3_d)
+    sc.change(bi('Applying table A sends the circle onto a tilted oval lying flat in three-dimensional output space (where height y₃ = 0).',
+                 '套用数字表 A 后，原来的圆在三维输出空间里（高度 y₃ = 0 的平面上）变成一个椭圆。'), s3_d)
 
-    # Step 4: Principal semi-axes s1*u1 and s2*u2
-    sc.change(bi(f'The ellipse semi-axes are perpendicular: σ₁u₁ of length {s1:g} and σ₂u₂ of length {s2:g}.',
-                 f'椭圆的两条主半轴互相垂直：σ₁u₁ 长度为 {s1:g}，σ₂u₂ 长度为 {s2:g}。'), {
+    # Step 4: Principal semi-axes of length 4 and 2
+    sc.change(bi(f'Our two special arrows land on the oval\'s perpendicular axes, stretched to lengths σ₁ = {s1:g} and σ₂ = {s2:g}.',
+                 f'那两个特殊方向恰好变成椭圆互相垂直的两根半轴，长度分别拉到 σ₁ = {s1:g} 和 σ₂ = {s2:g}。'), {
         'ellip': {'stroke': TEAL, 'o': 0.75},
-        'su1': {'o': 1}, 'lsu1': {'o': 1}, 'su2': {'o': 1}, 'lsu2': {'o': 1},
+        'su1': {'o': 1, 'stroke': YELLOW}, 'lsu1': {'o': 1, 'fill': YELLOW},
+        'su2': {'o': 1, 'stroke': YELLOW}, 'lsu2': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 5: Takeaway
-    sc.change(bi(f'Singular values σ₁ = {s1:g} and σ₂ = {s2:g} measure the principal stretches; u₁, u₂ place them in R³.',
-                 f'奇异值 σ₁ = {s1:g}、σ₂ = {s2:g} 衡量主拉伸倍数，u₁、u₂ 决定它们在 R³ 中的位置。'), {
+    sc.change(bi('In this example—and for any rectangular table—matched perpendicular axes turn the map into nonnegative stretches.',
+                 '就像这个例子一样，任何长方数字表都能配好输入与输出垂直轴，变成纯粹的非负拉伸。'), {
         'su1': {'stroke': TEAL}, 'lsu1': {'fill': TEAL},
         'su2': {'stroke': TEAL}, 'lsu2': {'fill': TEAL},
         'bar': {'o': 1}, 'bar-t': {'o': 1},
@@ -121,11 +124,12 @@ def scene_circle_to_ellipse():
 
 
 def scene_rank_one_truncation():
-    sc = Scene(bi('Rank-1 truncation drops the smallest σ', '秩 1 近似舍去最小的奇异值项'), h=305)
+    sc = Scene(bi('Compress a table by dropping its small layer',
+                  '舍去较小的一层来近似原数字表'), h=305)
 
     def draw_mat(prefix, x0, y0, title, mat, col):
         ids = []
-        sc.text(f'{prefix}-h', x0 + 44, y0 - 10, title, size=13, color=col, weight=700, o=0)
+        sc.text(f'{prefix}-h', x0 + 42, y0 - 10, title, size=13, color=col, weight=700, o=0)
         ids.append(f'{prefix}-h')
         cw, ch = 44, 34
         for i in range(3):
@@ -141,37 +145,39 @@ def scene_rank_one_truncation():
                 ids.extend([bid, tid])
         return ids
 
-    ids_A = draw_mat('mA', 18, 86, bi('A (rank 2)', 'A（秩 2）'), A, BLUE)
+    ids_A = draw_mat('mA', 18, 86, bi('Table A', '原表 A'), A, BLUE)
     sc.text('eq', 118, 140, '=', size=18, color=GREY, weight=700, o=0)
-    ids_A1 = draw_mat('m1', 132, 86, f'σ₁u₁v₁ᵀ (σ₁={s1:g})', rank_one, TEAL)
+    ids_A1 = draw_mat('m1', 132, 86, bi(f'Keep (σ₁={s1:g})', f'保留 (σ₁={s1:g})'), rank_one, TEAL)
     sc.text('pl', 234, 140, '+', size=18, color=GREY, weight=700, o=0)
-    ids_E = draw_mat('mE', 248, 86, f'σ₂u₂v₂ᵀ (σ₂={s2:g})', diff, GREY)
+    ids_E = draw_mat('mE', 248, 86, bi(f'Drop (σ₂={s2:g})', f'舍去 (σ₂={s2:g})'), diff, GREY)
 
-    # Strike / dim label on dropped term
-    sc.text('drop-lbl', 292, 206, bi('Dropped', '舍去此项'), size=13, color=RED, weight=700, o=0)
+    # Dim label on dropped term
+    sc.text('drop-lbl', 290, 206, bi('Dropped', '舍去此层'), size=13, color=RED, weight=700, o=0)
 
     # Bottom error readout bar
     sc.rect('ebar', 16, 232, 368, 44, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('et-1', 200, 232 + 22 + 5,
-            bi(f'‖A−A₁‖₂ = σ₂ = {s2:g}  |  Frobenius error² = {err_f2:g}',
-               f'谱误差 ‖A−A₁‖₂ = σ₂ = {s2:g}  |  Frobenius 误差² = {err_f2:g}'),
+            bi(f'Max stretch gap = {s2:g}  |  Squared entry gap = {err_f2:g}',
+               f'最大拉伸误差 = {s2:g}  |  元素平方误差和 = {err_f2:g}'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Full matrix A
     s1_d = {i: {'o': 1} for i in ids_A}
     s1_d['mA-h'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi('Start with the 3×2 matrix A = [[3, 1], [1, 3], [0, 0]] of rank 2.',
-                 '先看秩为 2 的 3×2 矩阵 A = [[3, 1], [1, 3], [0, 0]]。'), s1_d)
+    sc.change(bi('In this made-up example, start with our 3-by-2 number table A before splitting it into simpler pieces.',
+                 '在这个虚构例子里，先看左边的 3×2 数字表 A，准备把它拆成更简单的两层。'), s1_d)
 
-    # Step 2: Decompose into two rank-1 layers
+    # Step 2: Decompose into two simple layers
     s2_d = {'mA-h': {'fill': BLUE}, 'eq': {'o': 1}, 'pl': {'o': 1}}
     for i in ids_A1 + ids_E:
         s2_d[i] = {'o': 1}
-    sc.change(bi(f'SVD splits A into two rank-1 layers: σ₁u₁v₁ᵀ (σ₁ = {s1:g}) plus σ₂u₂v₂ᵀ (σ₂ = {s2:g}).',
-                 f'SVD 把 A 拆成两个秩 1 矩阵之和：σ₁u₁v₁ᵀ（σ₁ = {s1:g}）加上 σ₂u₂v₂ᵀ（σ₂ = {s2:g}）。'), s2_d)
+    s2_d['m1-h'] = {'o': 1, 'fill': YELLOW}
+    s2_d['mE-h'] = {'o': 1, 'fill': YELLOW}
+    sc.change(bi(f'The decomposition splits A into two simple one-pattern layers: a strong layer (stretch {s1:g}) plus a weaker layer (stretch {s2:g}).',
+                 f'分解把原表拆成两层单模式数字表相加：较强的一层（拉伸 {s1:g}）加上较弱的一层（拉伸 {s2:g}）。'), s2_d)
 
-    # Step 3: Keep rank-1 A1, drop the smaller σ2 layer
-    s3_d = {'drop-lbl': {'o': 1}}
+    # Step 3: Keep strong layer, drop the weaker layer
+    s3_d = {'drop-lbl': {'o': 1, 'fill': YELLOW}}
     for i in ids_E:
         s3_d[i] = {'o': 0.55}
     for i in range(3):
@@ -179,13 +185,13 @@ def scene_rank_one_truncation():
             s3_d[f'mE-b-{i}-{j}'] = {'o': 0.55, 'stroke': RED}
     s3_d['mE-h'] = {'o': 0.9, 'fill': RED}
     s3_d['m1-h'] = {'fill': YELLOW}
-    sc.change(bi(f'Drop the smaller layer (σ₂ = {s2:g}): the best rank-1 approximation (in spectral norm) A₁ has top four entries equal to 2.',
-                 f'舍去较小的那一层（σ₂ = {s2:g}）：谱范数下最优秩 1 近似 A₁ 的前四个元素全为 2。'), s3_d)
+    sc.change(bi(f'Drop the weaker layer (stretch {s2:g}): keeping only the strong layer leaves a simpler table whose top four entries are all 2.',
+                 f'舍去较弱的那一层（拉伸 {s2:g}），只留强层，就得到前四个数全为 2 的简化近似表。'), s3_d)
 
     # Step 4: Exact error norms match σ2 and σ2^2
-    sc.change(bi(f'The dropped layer is exactly the error: spectral error equals σ₂ = {s2:g} and squared Frobenius error equals σ₂² = {err_f2:g}.',
-                 f'被舍去的那一层恰好就是误差：谱范数误差等于 σ₂ = {s2:g}，Frobenius 平方误差等于 σ₂² = {err_f2:g}。'), {
-        'm1-h': {'fill': TEAL},
+    sc.change(bi(f'In this small example, the dropped layer tells the exact loss: worst-direction error is {s2:g}, and squared entry errors add up to {err_f2:g}.',
+                 f'在这个小例子里，舍去层直接给出误差：最坏方向误差为 {s2:g}，各格误差平方和恰好为 {err_f2:g}。'), {
+        'm1-h': {'fill': TEAL}, 'drop-lbl': {'fill': RED},
         'ebar': {'o': 1}, 'et-1': {'o': 1},
     })
 

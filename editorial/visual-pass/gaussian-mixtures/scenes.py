@@ -40,14 +40,14 @@ dims = {}
 
 
 def scene_em_log_likelihood_and_initialization():
-    sc = Scene(bi(f'EM log likelihood: {sep_s} vs {stk_s} start',
-                  f'EM 对数似然：{sep_s} 与 {stk_s} 起点对比'), h=308)
+    sc = Scene(bi('Why starting centers matter in mixtures',
+                  '初始中心不同，混合拟合结果截然不同'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=62, w=186, h=136,
               xlim=(-0.3, 5.3), ylim=(-18.2, -5.8),
               xticks=[0, 1, 2, 3, 4, 5], yticks=[-18, -15, -12, -9, -6],
-              xlabel=bi('EM round', 'EM 轮数'),
-              ylabel=bi('log-lik ℓ', '对数似然 ℓ'), shown=False)
+              xlabel=bi('update round', '更新轮数'),
+              ylabel=bi('fit score', '拟合得分'), shown=False)
 
     # Legend above plot/card (clear of ax-yl)
     sc.line('lg0-l', 152, 39, 170, 39, color=BLUE, sw=2.2, o=0)
@@ -68,19 +68,19 @@ def scene_em_log_likelihood_and_initialization():
 
     # Right summary card
     sc.rect('card', 244, 62, 146, 136, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 317, 80, bi(f'var={int(model["variance"])}, {model["rounds_completed"]} rnds',
-                               f'方差={int(model["variance"])}，{model["rounds_completed"]} 轮'),
+    sc.text('ch', 317, 80, bi(f'var {int(model["variance"])}, {model["rounds_completed"]} rounds',
+                               f'方差 {int(model["variance"])}，共 {model["rounds_completed"]} 轮'),
             size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 317, 105, f'ℓ₀ = {ll_sep[0]:.3f}', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 317, 130, f'ℓ₅ = {ll_sep[-1]:.3f}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r3', 317, 155, f'μ = ±{model["means"][1]:.4f}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 317, 180, bi(f'stuck: {ll_stk[-1]:.3f}', f'驻点: {ll_stk[-1]:.3f}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r1', 317, 105, bi(f'round 0: {ll_sep[0]:.2f}', f'第 0 轮：{ll_sep[0]:.2f}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 317, 130, bi(f'round 5: {ll_sep[-1]:.2f}', f'第 5 轮：{ll_sep[-1]:.2f}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 317, 155, bi(f'centers ±{model["means"][1]:.6f}', f'中心 ±{model["means"][1]:.6f}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 317, 180, bi(f'stuck: {ll_stk[-1]:.2f}', f'卡在 {ll_stk[-1]:.2f}'), size=13, color=RED, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Nondecreasing ℓ ≠ global optimum; initialization matters',
-               '对数似然不降不证全局最优；初始化会产生影响'),
+    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('Rising score ≠ best fit; duplicate starts do not split',
+               '得分不降不代表找到最优；重合的起点不会自动分开'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Initial separated start (-1, 1) at round 0
@@ -90,21 +90,21 @@ def scene_em_log_likelihood_and_initialization():
         'sep-0': {'o': 1, 'fill': YELLOW},
         'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'On {xs_s} with fixed variance {int(model["variance"])}, separated means {sep_s} start at log likelihood {ll_sep[0]:.6f}.',
-                 f'在 {xs_s} 与固定方差 {int(model["variance"])} 下，分开初始均值 {sep_s} 的起始对数似然为 {ll_sep[0]:.6f}。'), s1)
+    sc.change(bi(f'Made-up four-point example: with variance fixed at 1, starting two bell centers apart at −1 and 1 begins at fit score {ll_sep[0]:.2f}.',
+                 f'四点虚构例子：把方差固定为 1，让两个钟形中心从分开的 −1 和 1 起步，初始拟合得分为 {ll_sep[0]:.2f}。'), s1)
 
-    # Step 2: 5 EM rounds raise log likelihood to -6.948251, means to +-2.499908
-    sc.change(bi(f'Five EM rounds raise log likelihood to {ll_sep[-1]:.6f} and move means to ({model["means"][0]:.6f}, {model["means"][1]:.6f}) with equal weights ({model["weights"][0]:.1f}, {model["weights"][1]:.1f}).',
-                 f'五轮 EM 将对数似然升至 {ll_sep[-1]:.6f}，均值移至 ({model["means"][0]:.6f}, {model["means"][1]:.6f})，权重各 {model["weights"][0]:.1f}。'), {
+    # Step 2: 5 EM rounds raise log likelihood
+    sc.change(bi(f'After {model["rounds_completed"]} update rounds, the fit score climbs to {ll_sep[-1]:.2f} as the two centers settle near ±{model["means"][1]:.6f} with equal 0.5 weights.',
+                 f'经过 {model["rounds_completed"]} 轮更新，拟合得分升至 {ll_sep[-1]:.2f}，两个中心移到 ±{model["means"][1]:.6f} 附近，权重各占 0.5。'), {
         'sep-0': {'fill': BLUE}, 'r1': {'fill': BLUE},
         'sep-l': {'o': 1, 'stroke': YELLOW},
         'sep-1': {'o': 1}, 'sep-2': {'o': 1}, 'sep-3': {'o': 1}, 'sep-4': {'o': 1}, 'sep-5': {'o': 1, 'fill': YELLOW},
         'r2': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 3: Identical initialization (0, 0) stays flat at -16.675754
-    sc.change(bi(f'Starting both means at {stk_s} keeps them stuck at {stk_f} across all {stuck["rounds_completed"]} rounds with flat log likelihood {ll_stk[-1]:.6f}.',
-                 f'若两初始均值都设为 {stk_s}，{stuck["rounds_completed"]} 轮后仍停在 {stk_f}，似然恒为 {ll_stk[-1]:.6f}。'), {
+    # Step 3: Identical initialization (0, 0) stays flat
+    sc.change(bi(f'Start both centers together at (0, 0) instead: symmetry keeps them stuck at 0 with a flat fit score of {ll_stk[-1]:.2f}.',
+                 f'若把两个初始中心都放在 (0, 0)，对称性会让它们一直卡在 0，得分横在 {ll_stk[-1]:.2f} 不动。'), {
         'sep-l': {'stroke': BLUE}, 'sep-5': {'fill': BLUE}, 'r2': {'fill': TEAL}, 'r3': {'fill': TEAL},
         'lg1-l': {'o': 1}, 'lg1-t': {'o': 1},
         'stk-l': {'o': 1, 'stroke': YELLOW},
@@ -113,8 +113,8 @@ def scene_em_log_likelihood_and_initialization():
     })
 
     # Step 4: Takeaway
-    sc.change(bi(f'Status "{model["status"]}" only records {model["rounds_completed"]} completed rounds, not convergence or global optimality; identical components need not separate.',
-                 f'状态 "{model["status"]}" 只表示完成了 {model["rounds_completed"]} 轮，不是收敛或全局最优证明；重合成分不会自动分开。'), {
+    sc.change(bi(f'Finishing {model["rounds_completed"]} rounds does not prove convergence or a global peak: in this small example, duplicate starting centers never separate.',
+                 f'跑完 {model["rounds_completed"]} 轮并不证明已收敛或全局最优：在这个小例子里，重合的起点永远不会自己分开。'), {
         'stk-l': {'stroke': RED},
         **{f'stk-{r}': {'fill': RED} for r in rds},
         'r4': {'fill': RED},
@@ -125,13 +125,13 @@ def scene_em_log_likelihood_and_initialization():
 
 
 def scene_soft_responsibilities_and_empty_stop():
-    sc = Scene(bi('Soft responsibilities & numerical empty stop',
-                  '成分 1 软责任度与数值空成分停止'), h=340)
+    sc = Scene(bi('Soft shares vs an empty far component',
+                  '软归属比例与过远成分的下溢停止'), h=340)
 
     ax = Axes(sc, 'ax', x=48, y=48, w=186, h=126,
               xlim=(-0.6, 4.6), ylim=(0.0, 1.15),
               xticks=[], yticks=[0.0, 0.5, 1.0],
-              xlabel='x', ylabel=bi('resp r₁(x)', '责任度 r₁(x)'), shown=False)
+              xlabel=bi('test point', '测试位置'), ylabel=bi('right-bell share', '右侧成分占比'), shown=False)
 
     # Dashed 0.5 line
     sc.line('half', ax.X(-0.5), ax.Y(half_lvl), ax.X(4.5), ax.Y(half_lvl),
@@ -151,31 +151,31 @@ def scene_soft_responsibilities_and_empty_stop():
                 fill=col, fill_opacity=0.78, stroke=col, sw=1.3, rx=2, o=0)
 
     # Separate strip below axes for far-component empty-stop case
-    sc.rect('strip', 20, 218, 366, 44, fill='#172136', stroke=DIM, sw=1.2, rx=7, o=0)
-    fx0, fx1, fy = 58, 174, 246
+    sc.rect('strip', 16, 218, 370, 44, fill='#172136', stroke=DIM, sw=1.2, rx=7, o=0)
+    fx0, fx1, fy = 52, 152, 246
     sc.line('far-l', fx0 + 6, fy, fx1 - 6, fy, color=RED, sw=1.8, dash='3 3', o=0)
     sc.circle('far-p0', fx0, fy, 4.5, fill=RED, stroke=BG, sw=1.0, o=0)
     sc.circle('far-p1', fx1, fy, 4.5, fill=BG, stroke=RED, sw=1.8, o=0)
-    sc.text('far-t0', fx0, fy - 11, f'x={far_x[0]}', size=13, color=RED, weight=700, o=0)
-    sc.text('far-t1', fx1, fy - 11, f'μ={far_means[1]}', size=13, color=RED, weight=700, o=0)
-    sc.text('far-n', 292, 244, bi('N₁ = 0', '计数 = 0'), size=13, color=RED, weight=700, o=0)
+    sc.text('far-t0', fx0, fy - 11, bi(f'point {far_x[0]}', f'观测 {far_x[0]}'), size=13, color=RED, weight=700, o=0)
+    sc.text('far-t1', fx1, fy - 11, bi(f'center {far_means[1]}', f'中心 {far_means[1]}'), size=13, color=RED, weight=700, o=0)
+    sc.text('far-n', 286, 244, bi('count → 0, halts', '有效计数归 0 → 停止'), size=13, color=RED, weight=700, o=0)
 
     # Right summary card
-    sc.rect('card', 244, 48, 146, 126, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 317, 65, bi('soft r = (r₀, r₁)', '软责任度 (r₀, r₁)'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 317, 89, f'x={p1_s}: r₁≈{probe_r[1][1]:.4f}', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 317, 113, f'x={mid_x}: ({mid_resp[0]:.1f}, {mid_resp[1]:.1f})', size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r3', 317, 137, f'x={p3_s}: r₁≈{probe_r[3][1]:.4f}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 317, 161, bi(f'far {far_means[1]}: {empty["rounds_completed"]} rnds', f'远 {far_means[1]}: {empty["rounds_completed"]} 轮停'), size=13, color=RED, weight=700, o=0)
+    sc.rect('card', 242, 48, 148, 126, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 316, 65, bi('Right-bell share', '右侧成分归属度'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 316, 89, bi(f'at {p1_s}: ≈ {probe_r[1][1]:.4f}', f'在 {p1_s}：≈ {probe_r[1][1]:.4f}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 316, 113, bi(f'at {mid_x}: {mid_resp[0]:.1f} / {mid_resp[1]:.1f}', f'在 {mid_x}：{mid_resp[0]:.1f} 对 {mid_resp[1]:.1f}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r3', 316, 137, bi(f'at {p3_s}: ≈ {probe_r[3][1]:.4f}', f'在 {p3_s}：≈ {probe_r[3][1]:.4f}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 316, 161, bi(f'far {far_means[1]}: {empty["rounds_completed"]} rounds', f'远 {far_means[1]}：{empty["rounds_completed"]} 轮即停'), size=13, color=RED, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 272, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 272 + 19 + 5,
-            bi('Soft posterior ≠ verified class; underflow stops cleanly',
-               '软后验不等于核实类别；数值下溢时显式停止'),
+    sc.rect('bar', 16, 272, 370, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 201, 272 + 19 + 5,
+            bi('Soft shares keep uncertainty; 0 count halts',
+               '软归属保留不确定性；计数下溢为 0 时显式停止'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: Highlight ONLY -2 (b-1) and 2 (b-3); show -3 (b-0) and 3 (b-4) in normal color
+    # Step 1: Highlight ONLY -2 (b-1) and 2 (b-3)
     s1 = ax.show(1)
     for i in range(len(probe_xs)):
         s1[f'xtk-{i}'] = {'o': 1}
@@ -187,12 +187,12 @@ def scene_soft_responsibilities_and_empty_stop():
         'card': {'o': 1}, 'ch': {'o': 1},
         'r1': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW},
     })
-    sc.change(bi(f'Under the fitted symmetric means, observations {p1_s} and {p3_s} receive component-1 responsibilities ≈ {probe_r[1][1]:.4f} and {probe_r[3][1]:.4f}.',
-                 f'在对称拟合均值下，观测 {p1_s} 与 {p3_s} 对成分 1 的责任度分别约为 {probe_r[1][1]:.4f} 和 {probe_r[3][1]:.4f}。'), s1)
+    sc.change(bi(f'Under our two fitted bells, each point gets a soft share (responsibility): {p1_s} gives the right bell {probe_r[1][1]:.4f}, while {p3_s} gives it {probe_r[3][1]:.4f}.',
+                 f'在拟合好的两个钟形分布下，每个点都按比例软归属：{p1_s} 归右侧成分约 {probe_r[1][1]:.4f}，{p3_s} 则约 {probe_r[3][1]:.4f}。'), s1)
 
     # Step 2: Midpoint x=0 splits 0.5 / 0.5
-    sc.change(bi(f'At midpoint x = {mid_x}, equal weights and symmetric means give responsibility ({mid_resp[0]:.1f}, {mid_resp[1]:.1f}) on the dashed {half_lvl:.1f} line.',
-                 f'中点 x = {mid_x} 处权重相等且均值对称，责任度恰好落在 {half_lvl:.1f} 虚线上，为 ({mid_resp[0]:.1f}, {mid_resp[1]:.1f})。'), {
+    sc.change(bi(f'Dead center at {mid_x}, both symmetric bells match equally, splitting membership {mid_resp[0]:.1f} and {mid_resp[1]:.1f} instead of forcing a hard choice.',
+                 f'在正中间的 {mid_x} 处，两侧对称成分旗鼓相当，归属度恰好 {mid_resp[0]:.1f} 对 {mid_resp[1]:.1f}，保留了不确定性。'), {
         'b-1': {'stroke': BLUE}, 'b-3': {'stroke': TEAL},
         'r1': {'fill': BLUE}, 'r3': {'fill': TEAL},
         'half': {'stroke': YELLOW},
@@ -200,8 +200,8 @@ def scene_soft_responsibilities_and_empty_stop():
     })
 
     # Step 3: Numerical empty component stop on ([0], [0, 1000])
-    sc.change(bi(f'For x = ({far_x[0]}) with means {far_m_s}, the far component underflows to effective count 0 and stops at {empty["rounds_completed"]} rounds ({empty["status"]}).',
-                 f'观测 ({far_x[0]}) 配均值 {far_m_s} 时，远成分有效计数下溢为零，完成 {empty["rounds_completed"]} 轮即显式停止（{empty["status"]}）。'), {
+    sc.change(bi(f'In a separate boundary test with point {far_x[0]} and a center way out at {far_means[1]}, its effective count rounds to 0 and it halts after {empty["rounds_completed"]} rounds.',
+                 f'在另一个边界例子里，观测在 {far_x[0]} 而某中心远在 {far_means[1]}，其有效计数下溢为 0，在 {empty["rounds_completed"]} 轮就显式停止。'), {
         'half': {'stroke': GREY}, 'b-2': {'stroke': PURPLE}, 'r2': {'fill': PURPLE},
         'strip': {'o': 1},
         'far-l': {'o': 1, 'stroke': YELLOW}, 'far-p0': {'o': 1, 'fill': YELLOW},
@@ -211,8 +211,8 @@ def scene_soft_responsibilities_and_empty_stop():
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Responsibilities reflect model uncertainty under fixed variance, not verified physical modes; an explicit stop records lost numerical resolution.',
-                 '责任度反映固定方差下当前模型的不确定性，而非已核实的物理模式；显式停止记录了数值分辨率的丧失。'), {
+    sc.change(bi('Soft shares reflect uncertainty under this model, not proven real categories; halting on a 0 count avoids silent divide-by-zero.',
+                 '软归属度只反映当前模型下的不确定性，不等于真实类别；计数下溢为 0 时直接停止，可避免静默除零。'), {
         'far-l': {'stroke': RED}, 'far-p0': {'fill': RED}, 'far-p1': {'stroke': RED},
         'far-t0': {'fill': RED}, 'far-t1': {'fill': RED}, 'far-n': {'fill': RED},
         'r4': {'fill': RED},

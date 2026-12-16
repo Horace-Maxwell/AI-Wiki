@@ -25,13 +25,14 @@ dims = {}
 
 
 def scene_inclusion_exclusion_bar():
-    sc = Scene(bi('Subtract overlap when events share blue', '两事件共享蓝色时，相加须扣掉交集'), h=308)
+    sc = Scene(bi('Why overlapping events cannot just be added',
+                  '两个事件有重叠时，相加要扣掉重叠部分'), h=308)
 
-    # Full probability bar [0, 1] from x=28 to x=372 (width=344)
-    bx, bw, by, bh = 28, 344, 118, 44
-    w_red = bw * float(p_red)      # 172
-    w_blue = bw * float(p_blue)    # 114.67
-    w_green = bw * float(p_green)  # 57.33
+    # Full probability bar [0, 1] from x=16 to x=384 (width=368)
+    bx, bw, by, bh = 16, 368, 118, 44
+    w_red = bw * float(p_red)      # 184
+    w_blue = bw * float(p_blue)    # 122.67
+    w_green = bw * float(p_green)  # 61.33
 
     sc.rect('s-red', bx, by, w_red, bh, fill=RED, fill_opacity=0.25, stroke=RED, sw=1.6, rx=4, o=0)
     sc.text('t-red', bx + w_red / 2, by + 27, bi(f'red {p_red}', f'红 {p_red}'), size=13, color=WHITE, weight=700, o=0)
@@ -40,7 +41,7 @@ def scene_inclusion_exclusion_bar():
     sc.text('t-blue', bx + w_red + w_blue / 2, by + 27, bi(f'blue {p_blue}', f'蓝 {p_blue}'), size=13, color=WHITE, weight=700, o=0)
 
     sc.rect('s-green', bx + w_red + w_blue, by, w_green, bh, fill=TEAL, fill_opacity=0.25, stroke=TEAL, sw=1.6, rx=4, o=0)
-    sc.text('t-green', bx + w_red + w_blue + w_green / 2, by + 27, bi(f'grn {p_green}', f'绿 {p_green}'), size=13, color=WHITE, weight=700, o=0)
+    sc.text('t-green', bx + w_red + w_blue + w_green / 2, by - 8, bi(f'green {p_green}', f'绿 {p_green}'), size=13, color=TEAL, weight=700, o=0)
 
     # Bracket above for A = {red, blue}
     ya = by - 22
@@ -59,27 +60,30 @@ def scene_inclusion_exclusion_bar():
             size=13, color=PURPLE, weight=700, o=0)
 
     # Overlap highlight readout
-    sc.text('ov', bx + w_red + w_blue / 2, yb + 42,
-            bi(f'P(A)+P(B) = {pa + pb} > 1!  Subtract A∩B = {pab}', f'P(A)+P(B) = {pa + pb} > 1！扣掉 A∩B = {pab}'),
+    sc.text('ov', 200, yb + 42,
+            bi(f'5/6 + 1/2 = {pa + pb} > 1!  Subtract overlap {pab}',
+               f'5/6 + 1/2 = {pa + pb} > 1！扣掉重叠的蓝 {pab}'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 18, 248, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 202, 248 + 19 + 5,
-            f'P(A∪B) = {pa} + {pb} − {pab} = {paub}',
+    sc.rect('bar', 16, 248, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 248 + 19 + 5,
+            bi(f'Either A or B: {pa} + {pb} − {pab} = {paub}',
+               f'A 或 B 发生：{pa} + {pb} − {pab} = {paub}'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Disjoint outcomes sum to 1
-    sc.change(bi(f'The three disjoint colors have probabilities {p_red}, {p_blue}, and {p_green}, summing to 1.',
-                 f'三种互不相交的颜色概率分别为 {p_red}、{p_blue}、{p_green}，总和恰好为 1。'), {
-        's-red': {'o': 1}, 't-red': {'o': 1},
-        's-blue': {'o': 1}, 't-blue': {'o': 1},
-        's-green': {'o': 1}, 't-green': {'o': 1},
+    sc.change(bi(f'In this made-up uneven spinner, red, blue, and green cannot happen together, and their chances {p_red}, {p_blue}, and {p_green} add up to 1.',
+                 f'在这个虚构的不均匀转盘上，红、蓝、绿一次只会停在一种，概率 {p_red}、{p_blue}、{p_green} 加起来正好是 1。'), {
+        's-red': {'o': 1, 'stroke': YELLOW}, 't-red': {'o': 1},
+        's-blue': {'o': 1, 'stroke': YELLOW}, 't-blue': {'o': 1},
+        's-green': {'o': 1, 'stroke': YELLOW}, 't-green': {'o': 1},
     })
 
     # Step 2: Events A and B
-    sc.change(bi(f'Event A = red or blue has P(A) = {pa}; event B = blue or green has P(B) = {pb}.',
-                 f'事件 A（红或蓝）概率为 {pa}，事件 B（蓝或绿）概率为 {pb}。'), {
+    sc.change(bi(f'Event A ("red or blue") has chance {pa}, and event B ("blue or green") has chance {pb}.',
+                 f'事件 A（“红或蓝”）的概率是 {pa}，事件 B（“蓝或绿”）的概率是 {pb}。'), {
+        's-red': {'stroke': RED}, 's-blue': {'stroke': BLUE}, 's-green': {'stroke': TEAL},
         'br-a': {'o': 1, 'stroke': YELLOW}, 'br-al': {'o': 1, 'stroke': YELLOW}, 'br-ar': {'o': 1, 'stroke': YELLOW},
         'la': {'o': 1, 'fill': YELLOW},
         'br-b': {'o': 1, 'stroke': YELLOW}, 'br-bl': {'o': 1, 'stroke': YELLOW}, 'br-br': {'o': 1, 'stroke': YELLOW},
@@ -87,16 +91,16 @@ def scene_inclusion_exclusion_bar():
     })
 
     # Step 3: Double counting blue
-    sc.change(bi(f'Adding P(A) + P(B) = {pa + pb} counts blue ({pab}) twice and exceeds 1.',
-                 f'直接相加 P(A) + P(B) = {pa + pb} 把蓝色（{pab}）算了两次，总和超过了 1。'), {
+    sc.change(bi(f'Simply adding {pa} + {pb} gives {pa + pb}—over one, impossible—because shared blue ({pab}) got counted twice.',
+                 f'直接算 {pa} + {pb} 会得到 {pa + pb}（超过整条总和），因为重叠的蓝色（{pab}）被算了两次。'), {
         'br-a': {'stroke': BLUE}, 'br-al': {'stroke': BLUE}, 'br-ar': {'stroke': BLUE}, 'la': {'fill': BLUE},
         'br-b': {'stroke': PURPLE}, 'br-bl': {'stroke': PURPLE}, 'br-br': {'stroke': PURPLE}, 'lb': {'fill': PURPLE},
-        's-blue': {'stroke': YELLOW, 'sw': 2.6}, 'ov': {'o': 1},
+        's-blue': {'stroke': YELLOW, 'sw': 2.6}, 'ov': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 4: Subtract intersection once
-    sc.change(bi(f'Subtracting the overlap A∩B once gives P(A∪B) = {pa} + {pb} − {pab} = {paub}.',
-                 f'扣掉一次交集 A∩B，得到并集概率 P(A∪B) = {pa} + {pb} − {pab} = {paub}。'), {
+    # Step 4: Subtract overlap once
+    sc.change(bi(f'Subtracting the shared blue slice once fixes the double count: {pa} + {pb} − {pab} = {paub}, covering the whole spinner.',
+                 f'把重叠的蓝色扣掉一次就不重不漏：{pa} + {pb} − {pab} = {paub}，正好覆盖整个转盘。'), {
         's-blue': {'stroke': BLUE, 'sw': 1.6}, 'ov': {'fill': GREY},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })
@@ -105,55 +109,58 @@ def scene_inclusion_exclusion_bar():
 
 
 def scene_set_deduplication_check():
-    sc = Scene(bi('Finite probability table: three code checks', '有限概率表：代码中的三项检查'), h=308)
+    sc = Scene(bi('Three consistency checks for a chance table',
+                  '一张概率表必须守住的三条规则'), h=308)
 
     # 3 horizontal rule cards
-    sc.rect('c1', 20, 50, 360, 52, fill='#172136', stroke=TEAL, sw=1.3, rx=7, o=0)
-    sc.text('t1a', 34, 72, bi('1. Nonnegative & normalized', '1. 非负且归一'), size=13, color=GREY, weight=700, anchor='start', o=0)
-    sc.text('t1b', 34, 92, bi(f'red {p_red} + blue {p_blue} + green {p_green} = 1, all ≥ 0', f'红 {p_red} + 蓝 {p_blue} + 绿 {p_green} = 1，均 ≥ 0'), size=13, color=TEAL, weight=700, anchor='start', o=0)
+    sc.rect('c1', 16, 50, 368, 52, fill='#172136', stroke=TEAL, sw=1.3, rx=7, o=0)
+    sc.text('t1a', 30, 72, bi('1. No negative chances, total is 1', '1. 每项非负，总和等于 1'), size=13, color=GREY, weight=700, anchor='start', o=0)
+    sc.text('t1b', 30, 92, bi(f'red {p_red} + blue {p_blue} + green {p_green} = 1 (all ≥ 0)',
+                              f'红 {p_red} + 蓝 {p_blue} + 绿 {p_green} = 1（每项 ≥ 0）'),
+            size=13, color=TEAL, weight=700, anchor='start', o=0)
 
-    sc.rect('c2', 20, 114, 360, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('t2a', 34, 136, bi('2. Event is a set (no duplicates)', '2. 事件是集合（重复项去重）'), size=13, color=GREY, weight=700, anchor='start', o=0)
-    sc.text('t2b', 34, 156, bi(f'["blue","blue"] → {{"blue"}} = {p_dup} (not 2/3)',
-                               f'["blue","blue"] → {{"blue"}} = {p_dup}（非 2/3）'),
-            size=13, color=YELLOW, weight=700, anchor='start', o=0)
+    sc.rect('c2', 16, 114, 368, 52, fill='#172136', stroke=PURPLE, sw=1.3, rx=7, o=0)
+    sc.text('t2a', 30, 136, bi('2. Naming an outcome twice counts it once', '2. 同一结果写两遍，也只算一次'), size=13, color=GREY, weight=700, anchor='start', o=0)
+    sc.text('t2b', 30, 156, bi(f'blue listed twice → blue once = {p_dup} (not 2/3)',
+                               f'蓝写两遍 → 仍只算一次蓝 = {p_dup}（不是 2/3）'),
+            size=13, color=PURPLE, weight=700, anchor='start', o=0)
 
-    sc.rect('c3', 20, 178, 360, 52, fill='#172136', stroke=BLUE, sw=1.3, rx=7, o=0)
-    sc.text('t3a', 34, 200, bi('3. Empty & unknown checks', '3. 空事件与未知结果校验'), size=13, color=GREY, weight=700, anchor='start', o=0)
-    sc.text('t3b', 34, 220, bi(f'P(∅) = {p_empty}; unknown outcome → ValueError',
-                               f'P(∅) = {p_empty}；未知结果触发 ValueError'),
+    sc.rect('c3', 16, 178, 368, 52, fill='#172136', stroke=BLUE, sw=1.3, rx=7, o=0)
+    sc.text('t3a', 30, 200, bi('3. Empty event is 0; unlisted color is rejected', '3. 空事件为 0；表外颜色直接拒绝'), size=13, color=GREY, weight=700, anchor='start', o=0)
+    sc.text('t3b', 30, 220, bi(f'empty event = {p_empty}; unlisted outcome → rejected ✗',
+                               f'空事件概率 = {p_empty}；未列出的结果 → 拒绝 ✗'),
             size=13, color=BLUE, weight=700, anchor='start', o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 360, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 16, 246, 368, 40, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 20 + 5,
-            bi('Huge spaces may need structure or approximation',
-               '大型状态空间可能需要结构或近似'),
+            bi('Huge outcome lists may need structure or estimates',
+               '当可能结果极多时，逐项相加往往要靠结构或近似'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Nonnegativity & normalization
-    sc.change(bi('First check the table itself: every weight is ≥ 0 and the three weights sum to exact 1.',
-                 '先核验概率表本身：每项权重 ≥ 0，且所有结果之和严格等于 1。'), {
+    sc.change(bi(f'First check the spinner table itself: no color has a negative chance, and {p_red} + {p_blue} + {p_green} adds up to 1.',
+                 f'先核对转盘概率表：每种颜色都不小于零，且 {p_red} + {p_blue} + {p_green} 恰好等于 1。'), {
         'c1': {'o': 1, 'stroke': YELLOW}, 't1a': {'o': 1}, 't1b': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 2: Deduplication
-    sc.change(bi('Converting an event to a set collapses ["blue", "blue"] to {"blue"}, returning 1/3 instead of 2/3.',
-                 '把事件转为集合会把 ["blue", "blue"] 去重为 {"blue"}，返回 1/3 而非错误地算成 2/3。'), {
+    sc.change(bi(f'An event is a set of outcomes: listing blue twice still means just "lands on blue," with chance {p_dup} rather than 2/3.',
+                 f'事件是一组不重复的结果：把“蓝”写两遍也只是“停在蓝色”，概率仍是 {p_dup} 而不是 2/3。'), {
         'c1': {'stroke': TEAL}, 't1b': {'fill': TEAL},
-        'c2': {'o': 1}, 't2a': {'o': 1}, 't2b': {'o': 1},
+        'c2': {'o': 1, 'stroke': YELLOW}, 't2a': {'o': 1}, 't2b': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Empty event and unknown outcomes
-    sc.change(bi('The empty event sums to 0, while any outcome outside the sample space raises a ValueError.',
-                 '空事件的概率求和为 0，而样本空间之外的未知结果会直接抛出 ValueError。'), {
+    sc.change(bi(f'An empty event has chance {p_empty}, and asking about a color outside the spinner’s list is rejected instead of silently ignored.',
+                 f'空事件的概率为 {p_empty}；若问到转盘列表之外的颜色，这里的做法是直接拒绝，而不是悄悄忽略。'), {
         'c2': {'stroke': PURPLE}, 't2b': {'fill': PURPLE},
         'c3': {'o': 1, 'stroke': YELLOW}, 't3a': {'o': 1}, 't3b': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('For huge state spaces, enumeration may become impractical and needs structure or approximation.',
-                 '当有限状态极大时，逐项枚举可能变得不可行，需要结构或近似。'), {
+    sc.change(bi('Adding outcome weights works cleanly on small tables; when possible states grow huge, listing every one may need structure or estimates.',
+                 '可能结果很少时逐项相加很清晰；一旦状态数量庞大，逐个穷举可能走不通，需要利用结构或近似。'), {
         'c3': {'stroke': BLUE}, 't3b': {'fill': BLUE},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

@@ -66,34 +66,35 @@ def scene_invariant_lines():
 
     # Step 1: non-eigenvector (1, 0)
     s1 = ax.show(1)
-    s1.update({'ax-x0': {'o': 1}, 'ax-y0': {'o': 1}, 'voff-g': {'o': 0.55}, 'voff': {'o': 1}})
-    sc.change(bi(f'Start with ({v_off[0]:.0f}, {v_off[1]:.0f}) on the horizontal axis before applying A = [[2, 1], [1, 2]].',
-                 f'先看横轴上的向量 ({v_off[0]:.0f}, {v_off[1]:.0f})，准备乘上 A = [[2, 1], [1, 2]]。'), s1)
+    s1.update({'ax-x0': {'o': 1}, 'ax-y0': {'o': 1}, 'voff-g': {'o': 0.55}, 'voff': {'o': 1, 'color': YELLOW}})
+    sc.change(bi(f'Start with horizontal arrow ({v_off[0]:.0f},{v_off[1]:.0f}) before multiplying by made-up matrix A = [[2,1],[1,2]].',
+                 f'先看横轴上的单位箭头 ({v_off[0]:.0f},{v_off[1]:.0f})，准备乘上虚构矩阵 A = [[2,1],[1,2]]。'), s1)
 
-    sc.change(bi(f'A turns ({v_off[0]:.0f}, {v_off[1]:.0f}) off its line to ({av_off[0]:.0f}, {av_off[1]:.0f})—not an eigenvector.',
-                 f'A 把 ({v_off[0]:.0f}, {v_off[1]:.0f}) 偏转到 ({av_off[0]:.0f}, {av_off[1]:.0f})，离开了原直线，不是特征向量。'), {
+    sc.change(bi(f'Multiplying by A swings ({v_off[0]:.0f},{v_off[1]:.0f}) off its horizontal line to ({av_off[0]:.0f},{av_off[1]:.0f}), so it is not an eigenvector.',
+                 f'乘上 A 后，箭头 ({v_off[0]:.0f},{v_off[1]:.0f}) 偏转到 ({av_off[0]:.0f},{av_off[1]:.0f})，离开了原先所在的直线，因此不是特征向量。'), {
         'voff': {'x2': ax.X(av_off[0]), 'y2': ax.Y(av_off[1]), 'color': YELLOW},
-        'loff': {'o': 1},
+        'loff': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: eigenvector (1, 1) stretches to (3, 3) along its line
-    sc.change(bi(f'Eigenvector ({v1[0]:.0f}, {v1[1]:.0f}) stays on its line and stretches by λ₁ = 3 to ({av1[0]:.0f}, {av1[1]:.0f}).',
-                 f'特征向量 ({v1[0]:.0f}, {v1[1]:.0f}) 留在原直线上，按 λ₁ = 3 拉长到 ({av1[0]:.0f}, {av1[1]:.0f})。'), {
+    sc.change(bi(f'Diagonal arrow ({v1[0]:.0f},{v1[1]:.0f}) stays on its own line and stretches to ({av1[0]:.0f},{av1[1]:.0f}): an eigenvector with eigenvalue λ₁ = 3.',
+                 f'对角箭头 ({v1[0]:.0f},{v1[1]:.0f}) 仍留在原直线上并拉长到 ({av1[0]:.0f},{av1[1]:.0f})：它是特征向量，缩放倍数（特征值）λ₁ = 3。'), {
         'voff': {'color': RED, 'o': 0.4}, 'loff': {'color': RED, 'o': 0.4}, 'voff-g': {'o': 0.25},
         'line1': {'o': 1}, 'v1-g': {'o': 0.65},
-        'v1': {'o': 1, 'x2': ax.X(av1[0]), 'y2': ax.Y(av1[1])}, 'lv1': {'o': 1},
+        'v1': {'o': 1, 'x2': ax.X(av1[0]), 'y2': ax.Y(av1[1]), 'color': YELLOW},
+        'lv1': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: eigenvector (1, -1) stays fixed with lambda = 1
-    sc.change(bi(f'Eigenvector ({v2[0]:.0f}, {v2[1]:.0f}) stays unchanged at ({av2[0]:.0f}, {av2[1]:.0f}), with eigenvalue λ₂ = 1.',
-                 f'特征向量 ({v2[0]:.0f}, {v2[1]:.0f}) 留在原地 ({av2[0]:.0f}, {av2[1]:.0f})，对应特征值 λ₂ = 1。'), {
+    sc.change(bi(f'Arrow ({v2[0]:.0f},−{abs(v2[1]):.0f}) stays right on its own line without changing length, giving second eigenvalue λ₂ = 1.',
+                 f'另一条对角线上的箭头 ({v2[0]:.0f},−{abs(v2[1]):.0f}) 乘 A 后留在原地不动，对应第二个特征值 λ₂ = 1。'), {
         'v1': {'color': TEAL}, 'lv1': {'color': TEAL},
-        'line2': {'o': 1}, 'v2': {'o': 1}, 'lv2': {'o': 1},
+        'line2': {'o': 1}, 'v2': {'o': 1, 'color': YELLOW}, 'lv2': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 5: takeaway
-    sc.change(bi('Most vectors turn under A; eigenvectors only scale along their own lines by λ.',
-                 '多数向量经 A 作用后会偏转；只有特征向量沿原直线缩放 λ 倍。'), {
+    sc.change(bi('Most arrows swing to a new angle under A; eigenvectors are the special nonzero directions that only scale along their line.',
+                 '大多数箭头经矩阵变换后会改变方向；特征向量则是那些只沿原直线伸缩的非零特殊方向。'), {
         'v2': {'color': TEAL}, 'lv2': {'color': TEAL},
     })
 
@@ -101,7 +102,7 @@ def scene_invariant_lines():
 
 
 def scene_power_iteration():
-    sc = Scene(bi('Power iteration finds the top eigenvector', '幂迭代找到主导特征向量'), h=305)
+    sc = Scene(bi('Power iteration finds the dominant mode', '幂迭代反复相乘找到主导特征方向'), h=305)
     ax = Axes(sc, 'ax', x=46, y=54, w=169, h=169,
               xlim=(-0.15, 1.15), ylim=(-0.15, 1.15),
               xticks=[0, 0.5, 1], yticks=[0, 0.5, 1],
@@ -125,7 +126,7 @@ def scene_power_iteration():
     sc.arrow('vk', ox, oy, ax.X(v0[0]), ax.Y(v0[1]), color=YELLOW, sw=2.8, o=0)
     sc.circle('dk', ax.X(v0[0]), ax.Y(v0[1]), 4.5, fill=YELLOW, o=0)
 
-    sc.rect('card', 238, 60, 144, 158, fill='#172136', stroke=YELLOW, sw=1.4, rx=8, o=0)
+    sc.rect('card', 236, 60, 148, 158, fill='#172136', stroke=YELLOW, sw=1.4, rx=8, o=0)
     sc.text('c-step', 310, 86, bi(f'Step k = {k0}', f'第 {k0} 步'), size=13, color=YELLOW, weight=700, o=0)
     sc.text('c-v', 310, 118, f'v = ({v0[0]:.2f}, {v0[1]:.2f})', size=13, color=WHITE, weight=600, o=0)
     sc.text('c-rq', 310, 152, f'ρ = {rq0:.2f}', size=15, color=TEAL, weight=700, o=0)
@@ -133,49 +134,52 @@ def scene_power_iteration():
 
     # Step 1: start k = 0 (do not reveal eigenline yet)
     s1 = ax.show(1)
-    s1.update({'ax-x0': {'o': 1}, 'ax-y0': {'o': 1}, 'uarc': {'o': 1},
-               'vk': {'o': 1}, 'dk': {'o': 1},
-               'card': {'o': 1}, 'c-step': {'o': 1}, 'c-v': {'o': 1}, 'c-rq': {'o': 1}, 'c-res': {'o': 1}})
-    sc.change(bi(f'Start at unit vector v₀ = ({v0[0]:.0f}, {v0[1]:.0f}): Rayleigh quotient ρ = {rq0:.2f}, residual = {r0:.2f}.',
-                 f'从单位向量 v₀ = ({v0[0]:.0f}, {v0[1]:.0f}) 出发：Rayleigh 商 ρ = {rq0:.2f}，残差 {r0:.2f}。'), s1)
+    s1.update({
+        'ax-x0': {'o': 1}, 'ax-y0': {'o': 1}, 'uarc': {'o': 1},
+        'vk': {'o': 1, 'color': YELLOW}, 'dk': {'o': 1, 'fill': YELLOW},
+        'card': {'o': 1, 'stroke': YELLOW},
+        'c-step': {'o': 1, 'fill': YELLOW}, 'c-v': {'o': 1}, 'c-rq': {'o': 1}, 'c-res': {'o': 1},
+    })
+    sc.change(bi(f'Start power iteration at unit arrow v₀ = ({v0[0]:.0f},{v0[1]:.0f}): stretch estimate (Rayleigh quotient) ρ = {rq0:.2f}, mismatch residual {r0:.2f}.',
+                 f'从单位箭头 v₀ = ({v0[0]:.0f},{v0[1]:.0f}) 开始幂迭代：当前拉伸估计（瑞利商）ρ = {rq0:.2f}，残差为 {r0:.2f}。'), s1)
 
     # Step 2: k = 1
-    sc.change(bi(f'Multiply by A and normalize (k = {k1}): v₁ = ({v1[0]:.2f}, {v1[1]:.2f}), ρ rises to {rq1:.2f}.',
-                 f'乘一次 A 并归一化（k = {k1}）：v₁ = ({v1[0]:.2f}, {v1[1]:.2f})，ρ 升至 {rq1:.2f}。'), {
-        'vk': {'x2': ax.X(v1[0]), 'y2': ax.Y(v1[1])},
-        'dk': {'cx': ax.X(v1[0]), 'cy': ax.Y(v1[1])},
-        'c-step': {'text': bi(f'Step k = {k1}', f'第 {k1} 步')},
+    sc.change(bi(f'Step {k1} multiplies by A and rescales length to one: v₁ = ({v1[0]:.2f},{v1[1]:.2f}), and estimate ρ climbs to {rq1:.2f}.',
+                 f'第 {k1} 步乘 A 并把长度归一化：v₁ = ({v1[0]:.2f},{v1[1]:.2f})，拉伸估计 ρ 升至 {rq1:.2f}。'), {
+        'vk': {'x2': ax.X(v1[0]), 'y2': ax.Y(v1[1]), 'color': YELLOW},
+        'dk': {'cx': ax.X(v1[0]), 'cy': ax.Y(v1[1]), 'fill': YELLOW},
+        'c-step': {'text': bi(f'Step k = {k1}', f'第 {k1} 步'), 'color': YELLOW},
         'c-v': {'text': f'v = ({v1[0]:.2f}, {v1[1]:.2f})'},
         'c-rq': {'text': f'ρ = {rq1:.2f}'},
         'c-res': {'text': f'‖Av−ρv‖ = {r1:.2f}'},
     })
 
     # Step 3: k = 2 (reveal eigenline and λ₁ = 3 here)
-    sc.change(bi(f'After step {k2}, v₂ = ({v2[0]:.2f}, {v2[1]:.2f}) swings closer to the 45° eigenline; ρ = {rq2:.2f}.',
-                 f'第 {k2} 步 v₂ = ({v2[0]:.2f}, {v2[1]:.2f}) 进一步贴近 45° 特征线，ρ = {rq2:.2f}。'), {
+    sc.change(bi(f'By step {k2}, arrow v₂ = ({v2[0]:.2f},{v2[1]:.2f}) swings closer to the diagonal eigenline, lifting ρ to {rq2:.2f}.',
+                 f'到第 {k2} 步，v₂ = ({v2[0]:.2f},{v2[1]:.2f}) 进一步贴近对角特征线，ρ 升至 {rq2:.2f}。'), {
         'eline': {'o': 1}, 'leline': {'o': 1},
-        'vk': {'x2': ax.X(v2[0]), 'y2': ax.Y(v2[1])},
-        'dk': {'cx': ax.X(v2[0]), 'cy': ax.Y(v2[1])},
-        'c-step': {'text': bi(f'Step k = {k2}', f'第 {k2} 步')},
+        'vk': {'x2': ax.X(v2[0]), 'y2': ax.Y(v2[1]), 'color': YELLOW},
+        'dk': {'cx': ax.X(v2[0]), 'cy': ax.Y(v2[1]), 'fill': YELLOW},
+        'c-step': {'text': bi(f'Step k = {k2}', f'第 {k2} 步'), 'color': YELLOW},
         'c-v': {'text': f'v = ({v2[0]:.2f}, {v2[1]:.2f})'},
         'c-rq': {'text': f'ρ = {rq2:.2f}'},
         'c-res': {'text': f'‖Av−ρv‖ = {r2:.2f}'},
     })
 
     # Step 4: k = 4 -> nearly converged
-    sc.change(bi(f'By step {k4}, v₄ = ({v4[0]:.2f}, {v4[1]:.2f}) aligns with the eigenline; ρ = {rq4:.2f}, residual = {r4:.2f}.',
-                 f'到第 {k4} 步，v₄ = ({v4[0]:.2f}, {v4[1]:.2f}) 已对齐特征线，ρ = {rq4:.2f}，残差仅 {r4:.2f}。'), {
-        'vk': {'x2': ax.X(v4[0]), 'y2': ax.Y(v4[1])},
-        'dk': {'cx': ax.X(v4[0]), 'cy': ax.Y(v4[1])},
-        'c-step': {'text': bi(f'Step k = {k4}', f'第 {k4} 步')},
+    sc.change(bi(f'By step {k4}, arrow v₄ = ({v4[0]:.2f},{v4[1]:.2f}) nearly lies on the eigenline, with ρ = {rq4:.2f} and residual {r4:.2f}.',
+                 f'到第 {k4} 步，v₄ = ({v4[0]:.2f},{v4[1]:.2f}) 几乎与特征线重合，ρ = {rq4:.2f}，残差降至 {r4:.2f}。'), {
+        'vk': {'x2': ax.X(v4[0]), 'y2': ax.Y(v4[1]), 'color': YELLOW},
+        'dk': {'cx': ax.X(v4[0]), 'cy': ax.Y(v4[1]), 'fill': YELLOW},
+        'c-step': {'text': bi(f'Step k = {k4}', f'第 {k4} 步'), 'color': YELLOW},
         'c-v': {'text': f'v = ({v4[0]:.2f}, {v4[1]:.2f})'},
         'c-rq': {'text': f'ρ = {rq4:.2f}'},
         'c-res': {'text': f'‖Av−ρv‖ = {r4:.2f}', 'color': TEAL},
     })
 
     # Step 5: converged takeaway
-    sc.change(bi(f'Repeated multiplication suppresses smaller modes by (1/3)ᵏ, converging to λ = {val_final:.0f}.',
-                 f'反复相乘按 (1/3)ᵏ 压低次要分量，最终收敛到主导特征值 λ = {val_final:.0f}。'), {
+    sc.change(bi(f'Repeated multiplication shrinks the weaker mode relative to λ₁ = {val_final:.0f}, though small residual alone never proves an eigenvalue is largest.',
+                 f'反复相乘会压低次要方向并收敛到 λ₁ = {val_final:.0f}；但仅凭残差小并不能证明没有更大的特征值。'), {
         'vk': {'x2': ax.X(vec_final[0]), 'y2': ax.Y(vec_final[1]), 'color': TEAL},
         'dk': {'cx': ax.X(vec_final[0]), 'cy': ax.Y(vec_final[1]), 'fill': TEAL},
         'card': {'stroke': TEAL},

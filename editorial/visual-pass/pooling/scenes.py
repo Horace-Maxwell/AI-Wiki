@@ -32,23 +32,23 @@ def sminus(s):
 
 
 def scene_overlap_gradients_max_vs_mean():
-    sc = Scene(bi('Overlapping windows: max vs mean gradients',
-                  '重叠窗口：最大池化与平均池化梯度'), h=318)
+    sc = Scene(bi('How overlapping windows pass feedback back',
+                  '滑动窗口重叠时，反馈如何往回累加'), h=318)
 
     # Legend: BLUE = max pooling, TEAL = mean pooling
-    sc.rect('leg-m', 24, 20, 10, 10, fill=BLUE, rx=2, o=0)
-    sc.text('leg-mt', 38, 29, bi('max (first-max tie)', '最大池化（首值平局）'), size=13, color=BLUE, weight=700, anchor='start', o=0)
-    sc.rect('leg-a', 214, 20, 10, 10, fill=TEAL, rx=2, o=0)
-    sc.text('leg-at', 228, 29, bi('mean (k = 2)', '平均池化（k = 2）'), size=13, color=TEAL, weight=700, anchor='start', o=0)
+    sc.rect('leg-m', 18, 20, 10, 10, fill=BLUE, rx=2, o=0)
+    sc.text('leg-mt', 32, 29, bi('max (first tie wins)', '取最大值（同分取首项）'), size=13, color=BLUE, weight=700, anchor='start', o=0)
+    sc.rect('leg-a', 210, 20, 10, 10, fill=TEAL, rx=2, o=0)
+    sc.text('leg-at', 224, 29, bi('average (width 2)', '取平均值（窗口宽 2）'), size=13, color=TEAL, weight=700, anchor='start', o=0)
 
-    ax = Axes(sc, 'ax', x=48, y=54, w=164, h=124,
+    ax = Axes(sc, 'ax', x=48, y=54, w=160, h=124,
               xlim=(-0.6, 3.6), ylim=(0, 2.35),
               xticks=[], yticks=[0, 1, 2],
-              xlabel='', ylabel=bi('∂(Σy) / ∂xᵢ', '输出之和梯度'), shown=False)
-    sc.text('xl-t', 130, ax.Y(0) + 34, bi('input x = (1, 3, 3, 0)', '输入 x = (1, 3, 3, 0)'), size=13, color=GREY, o=0)
+              xlabel='', ylabel=bi('feedback to xᵢ', '传回各格的反馈'), shown=False)
+    sc.text('xl-t', 128, ax.Y(0) + 34, bi('input (1, 3, 3, 0)', '输入 (1, 3, 3, 0)'), size=13, color=GREY, o=0)
 
     y0 = ax.Y(0)
-    labels = [f'x{i}={X_OV[i]}' for i in range(4)]
+    labels = [f'x_{i}={X_OV[i]}' for i in range(4)]
     for i in range(4):
         cx = ax.X(i)
         sc.line(f'xtk-{i}', cx, y0, cx, y0 + 4, color=GREY, sw=1.1, o=0)
@@ -66,23 +66,23 @@ def scene_overlap_gradients_max_vs_mean():
                 fill=TEAL, fill_opacity=0.84, stroke=TEAL, sw=1.2, rx=1, o=0)
 
     # Right summary card
-    sc.rect('card', 222, 48, 170, 162, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 307, 66, bi('k = 2, stride = 1', 'k = 2, 步幅 = 1'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 307, 90, bi(f'max out: {", ".join(str(v) for v in r_max["output"])}',
-                              f'最大输出: {", ".join(str(v) for v in r_max["output"])}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 307, 114, bi(f'max grad: {", ".join(str(v) for v in r_max["gradient"])}',
-                              f'最大梯度: {", ".join(str(v) for v in r_max["gradient"])}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r3', 307, 140, bi(f'mean out: {", ".join(str(v) for v in r_mean["output"])}',
-                              f'平均输出: {", ".join(str(v) for v in r_mean["output"])}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 307, 164, bi(f'mean grad: {",".join(str(v) for v in r_mean["gradient"])}',
-                              f'平均梯度: {",".join(str(v) for v in r_mean["gradient"])}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r5', 307, 190, bi('interior adds 2 windows', '内部位置累加两窗口'), size=13, color=WHITE, weight=700, o=0)
+    sc.rect('card', 218, 48, 174, 162, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 305, 66, bi('width 2, step 1', '窗口宽 2，步长 1'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 305, 90, bi(f'max out: {", ".join(str(v) for v in r_max["output"])}',
+                              f'最大值输出: {", ".join(str(v) for v in r_max["output"])}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 305, 114, bi(f'max back: {", ".join(str(v) for v in r_max["gradient"])}',
+                              f'最大值反馈: {", ".join(str(v) for v in r_max["gradient"])}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r3', 305, 140, bi(f'avg out: {", ".join(str(v) for v in r_mean["output"])}',
+                              f'平均值输出: {", ".join(str(v) for v in r_mean["output"])}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 305, 164, bi(f'avg back: {",".join(str(v) for v in r_mean["gradient"])}',
+                              f'平均值反馈: {",".join(str(v) for v in r_mean["gradient"])}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r5', 305, 190, bi('middle adds 2 windows', '中间两项累加两窗口'), size=13, color=WHITE, weight=700, o=0)
 
     # Takeaway bar
     sc.rect('bar', 16, 254, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 254 + 19 + 5,
-            bi('Overlapping windows add gradients; ties need a rule',
-               '重叠窗口须累加梯度，最大值平局需声明规则'),
+            bi('Overlapping windows add feedback; ties need a rule',
+               '重叠窗口必须把反馈相加；并列最大需先定好规则'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Max pooling
@@ -96,8 +96,8 @@ def scene_overlap_gradients_max_vs_mean():
         s1[f'xtk-{i}'] = {'o': 1}
         s1[f'xtl-{i}'] = {'o': 1}
         s1[f'bm-{i}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi('Max pooling on (1, 3, 3, 0) outputs (3, 3, 3). Under the first-max tie rule, x1 wins windows 0 and 1, giving gradient (0, 2, 1, 0).',
-                 '对 (1, 3, 3, 0) 做最大池化输出 (3, 3, 3)。按首最大值规则，x1 赢得前两个窗口，梯度为 (0, 2, 1, 0)。'), s1)
+    sc.change(bi('On this made-up input, a width-2 max window outputs three 3s. Giving ties to the first match sends feedback 2 to x₁ and 1 to x₂.',
+                 '在这组虚构输入上，宽 2 的最大值窗口输出三个 3；同分取靠前项时，传回 x₁ 的反馈为 2，x₂ 为 1。'), s1)
 
     # Step 2: Mean pooling
     s2 = {'r1': {'fill': BLUE}, 'r2': {'fill': BLUE},
@@ -106,8 +106,8 @@ def scene_overlap_gradients_max_vs_mean():
     for i in range(4):
         s2[f'bm-{i}'] = {'stroke': BLUE}
         s2[f'ba-{i}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi('Mean pooling outputs (2, 3, 3/2) and sends 1/2 to each entry of every window, giving input gradient (1/2, 1, 1, 1/2).',
-                 '平均池化输出 (2, 3, 3/2)，每个窗口向两个输入各传 1/2，得到输入梯度 (1/2, 1, 1, 1/2)。'), s2)
+    sc.change(bi('Taking the average instead outputs (2, 3, 3/2) and splits feedback evenly—1/2 per slot in each window—see the teal bars.',
+                 '改取窗口平均值时输出 (2, 3, 3/2)，每个窗口把反馈平分（每格 1/2），见青色柱。'), s2)
 
     # Step 3: Highlight interior overlap accumulation (x1, x2)
     s3 = {'r3': {'fill': TEAL}, 'r4': {'fill': TEAL}, 'r5': {'o': 1, 'fill': YELLOW}}
@@ -115,40 +115,40 @@ def scene_overlap_gradients_max_vs_mean():
         s3[f'ba-{i}'] = {'stroke': YELLOW if i in (1, 2) else TEAL}
         if i == 1:
             s3[f'bm-{i}'] = {'stroke': YELLOW}
-    sc.change(bi('Interior positions x1 and x2 belong to two windows: max accumulates 1 + 1 = 2 at x1, and mean accumulates 1/2 + 1/2 = 1 at both.',
-                 '内部位置 x1 与 x2 各属两个窗口：最大池化在 x1 累加为 2，平均池化在两处各累加为 1。'), s3)
+    sc.change(bi('Middle slots x₁ and x₂ sit inside two overlapping windows, so their feedback adds up: 1 + 1 = 2 for max at x₁, and 1 for average at both.',
+                 '中间的 x₁ 和 x₂ 同时落在两个窗口里，反馈必须相加：最大池化在 x₁ 累成 2，平均池化两处各累成 1。'), s3)
 
-    # Step 4: Takeaway (matches bar text)
+    # Step 4: Takeaway
     s4 = {'r5': {'fill': WHITE}, 'bar': {'o': 1}, 'bt': {'o': 1}}
     for i in range(4):
         s4[f'bm-{i}'] = {'stroke': BLUE}
         s4[f'ba-{i}'] = {'stroke': TEAL}
-    sc.change(bi('Overlapping windows must add backward contributions rather than overwrite them, and max ties require a declared subgradient rule.',
-                 '重叠窗口的反向贡献必须累加而非覆盖，最大值平局还需要声明确定的次梯度规则。'), s4)
+    sc.change(bi('When windows overlap, backward feedback adds rather than overwrites—and tied maximums need an explicit tie-breaking rule.',
+                 '滑动窗口一旦重叠，往回传的反馈就要累加而不能覆盖；遇到并列最大还必须事先定好取舍规则。'), s4)
 
     return sc
 
 
 def scene_boundary_divisor_and_one_pixel_shift():
-    sc = Scene(bi('Boundary divisor rule and one-pixel shift',
-                  '边界分母规则与一像素平移反例'), h=318)
+    sc = Scene(bi('Edge padding rules and a one-step shift',
+                  '边缘补位怎么除，以及移动一格的变化'), h=318)
 
-    # Legend: TEAL = count padding, ORANGE = exclude padding, BLUE = max checks
-    sc.rect('leg-i', 18, 20, 10, 10, fill=TEAL, rx=2, o=0)
-    sc.text('leg-it', 32, 29, bi('count pad (÷3)', '计填充 (÷3)'), size=13, color=TEAL, weight=700, anchor='start', o=0)
-    sc.rect('leg-e', 148, 20, 10, 10, fill=ORANGE, rx=2, o=0)
-    sc.text('leg-et', 162, 29, bi('no pad (÷2)', '不计填充 (÷2)'), size=13, color=ORANGE, weight=700, anchor='start', o=0)
-    sc.rect('leg-b', 274, 20, 10, 10, fill=BLUE, rx=2, o=0)
-    sc.text('leg-bt', 288, 29, bi('max checks', '最大池化核对'), size=13, color=BLUE, weight=700, anchor='start', o=0)
+    # Legend: TEAL = count padding, ORANGE = skip padding, BLUE = max checks
+    sc.rect('leg-i', 16, 20, 10, 10, fill=TEAL, rx=2, o=0)
+    sc.text('leg-it', 30, 29, bi('count pad (÷3)', '算补位 (÷3)'), size=13, color=TEAL, weight=700, anchor='start', o=0)
+    sc.rect('leg-e', 142, 20, 10, 10, fill=ORANGE, rx=2, o=0)
+    sc.text('leg-et', 156, 29, bi('skip pad (÷2)', '不算补位 (÷2)'), size=13, color=ORANGE, weight=700, anchor='start', o=0)
+    sc.rect('leg-b', 268, 20, 10, 10, fill=BLUE, rx=2, o=0)
+    sc.text('leg-bt', 282, 29, bi('max & shift', '最大值与移动'), size=13, color=BLUE, weight=700, anchor='start', o=0)
 
-    ax = Axes(sc, 'ax', x=48, y=54, w=164, h=124,
+    ax = Axes(sc, 'ax', x=48, y=54, w=160, h=124,
               xlim=(-0.6, 1.6), ylim=(0, 3.4),
               xticks=[], yticks=[0, 1, 2, 3],
-              xlabel='', ylabel=bi('value on (2, 4)', '(2, 4) 数值'), shown=False)
-    sc.text('xl-t', 130, ax.Y(0) + 34, bi('metric (k=3, s=1, p=1)', '指标（k=3, s=1, p=1）'), size=13, color=GREY, o=0)
+              xlabel='', ylabel=bi('result on (2, 4)', '(2, 4) 的结果'), shown=False)
+    sc.text('xl-t', 128, ax.Y(0) + 34, bi('width 3, step 1, pad 1', '宽 3，步长 1，补 1 格'), size=13, color=GREY, o=0)
 
     y0 = ax.Y(0)
-    cats = [bi('output', '输出'), bi('grad', '梯度')]
+    cats = [bi('average', '均值'), bi('feedback', '反馈')]
     inc_vals = [float(r_inc['output'][0]), float(r_inc['gradient'][0])]
     exc_vals = [float(r_exc['output'][0]), float(r_exc['gradient'][0])]
     for i in range(2):
@@ -163,22 +163,22 @@ def scene_boundary_divisor_and_one_pixel_shift():
                 fill=ORANGE, fill_opacity=0.84, stroke=ORANGE, sw=1.2, rx=2, o=0)
 
     # Right summary card
-    sc.rect('card', 222, 48, 170, 162, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 307, 66, bi('boundary & shift', '边界与平移结果'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 307, 90, bi(f'÷3: out {r_inc["output"][0]}, grad {r_inc["gradient"][0]}',
-                              f'计填充: 输出 {r_inc["output"][0]}, 梯度 {r_inc["gradient"][0]}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r2', 307, 114, bi(f'÷2: out {r_exc["output"][0]}, grad {r_exc["gradient"][0]}',
-                              f'不计: 输出 {r_exc["output"][0]}, 梯度 {r_exc["gradient"][0]}'), size=13, color=ORANGE, weight=700, o=0)
-    sc.text('r3', 307, 140, bi(f'max(−4,−2) → ({sminus(r_neg["output"][0])},{sminus(r_neg["output"][1])})',
-                              f'负值最大 → ({sminus(r_neg["output"][0])}, {sminus(r_neg["output"][1])})'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r4', 307, 164, f'(0,1,0,0) → ({r_s0["output"][0]}, {r_s0["output"][1]})', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r5', 307, 188, f'(0,0,1,0) → ({r_s1["output"][0]}, {r_s1["output"][1]})', size=13, color=BLUE, weight=700, o=0)
+    sc.rect('card', 218, 48, 174, 162, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 305, 66, bi('edge & shift checks', '边缘与移动核对'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 305, 90, bi(f'÷3: avg {r_inc["output"][0]}, back {r_inc["gradient"][0]}',
+                              f'除 3: 均值 {r_inc["output"][0]}, 反馈 {r_inc["gradient"][0]}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r2', 305, 114, bi(f'÷2: avg {r_exc["output"][0]}, back {r_exc["gradient"][0]}',
+                              f'除 2: 均值 {r_exc["output"][0]}, 反馈 {r_exc["gradient"][0]}'), size=13, color=ORANGE, weight=700, o=0)
+    sc.text('r3', 305, 140, bi(f'max(−4,−2) → ({sminus(r_neg["output"][0])},{sminus(r_neg["output"][1])})',
+                              f'负数取最大 → ({sminus(r_neg["output"][0])}, {sminus(r_neg["output"][1])})'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r4', 305, 164, f'(0,1,0,0) → ({r_s0["output"][0]}, {r_s0["output"][1]})', size=13, color=BLUE, weight=700, o=0)
+    sc.text('r5', 305, 188, f'(0,0,1,0) → ({r_s1["output"][0]}, {r_s1["output"][1]})', size=13, color=BLUE, weight=700, o=0)
 
-    # Takeaway bar (zh: 规则 + 可能改变输出!)
+    # Takeaway bar
     sc.rect('bar', 16, 254, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 254 + 19 + 5,
-            bi('Boundary rules change values; shifts can flip output',
-               '边界规则改变数值，跨窗平移可能改变输出'),
+            bi('Edge rules change values; shifts can flip outputs',
+               '边缘规则会改变数值，跨过窗口边界移一格也可能改结果'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Mean with padding counted (divisor 3)
@@ -192,35 +192,35 @@ def scene_boundary_divisor_and_one_pixel_shift():
         s1[f'xtk-{i}'] = {'o': 1}
         s1[f'xtl-{i}'] = {'o': 1}
         s1[f'bi-{i}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'On (2, 4) with k = 3, stride 1, pad 1, counting padding divides {SUM_BD} by 3: outputs ({r_inc["output"][0]}, {r_inc["output"][1]}) and gradients ({r_inc["gradient"][0]}, {r_inc["gradient"][1]}).',
-                 f'(2, 4) 在 k = 3、步幅 1、填充 1 下计入填充时 {SUM_BD}÷3：输出 ({r_inc["output"][0]}, {r_inc["output"][1]})，梯度 ({r_inc["gradient"][0]}, {r_inc["gradient"][1]})。'), s1)
+    sc.change(bi(f'In each three-slot edge window, counting the padded zero divides sum {SUM_BD} by 3: average {r_inc["output"][0]} and feedback {r_inc["gradient"][0]}.',
+                 f'在三格边缘窗口里，若把补零那格也算进分母，总和 {SUM_BD} 除以 3：均值为 {r_inc["output"][0]}，反馈为 {r_inc["gradient"][0]}。'), s1)
 
     # Step 2: Mean excluding padding (divisor 2)
     s2 = {'r1': {'fill': TEAL}, 'leg-e': {'o': 1}, 'leg-et': {'o': 1}, 'r2': {'o': 1, 'fill': YELLOW}}
     for i in range(2):
         s2[f'bi-{i}'] = {'stroke': TEAL}
         s2[f'be-{i}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'Excluding padding divides {SUM_BD} by 2 observed entries: outputs ({r_exc["output"][0]}, {r_exc["output"][1]}) and gradients ({r_exc["gradient"][0]}, {r_exc["gradient"][1]}).',
-                 f'不计填充时按 2 个观测值相除：输出 ({r_exc["output"][0]}, {r_exc["output"][1]})，梯度 ({r_exc["gradient"][0]}, {r_exc["gradient"][1]})。'), s2)
+    sc.change(bi(f'Skipping the padded slot divides sum {SUM_BD} by the 2 real numbers instead, raising the average to {r_exc["output"][0]} and feedback to {r_exc["gradient"][0]}.',
+                 f'若不把补位算进分母，总和 {SUM_BD} 只除以 2 个真实数值，均值升为 {r_exc["output"][0]}，反馈升为 {r_exc["gradient"][0]}。'), s2)
 
-    # Step 3: Negative max boundary ONLY (one change per step!)
+    # Step 3: Negative max boundary
     s3 = {'r2': {'fill': ORANGE}, 'leg-b': {'o': 1}, 'leg-bt': {'o': 1},
           'r3': {'o': 1, 'fill': YELLOW}}
     for i in range(2):
         s3[f'be-{i}'] = {'stroke': ORANGE}
-    sc.change(bi(f'For max pooling on (−4, −2) with pad 1, omitting padded slots keeps outputs at ({sminus(r_neg["output"][0])}, {sminus(r_neg["output"][1])}) instead of 0.',
-                 f'对 (−4, −2) 做填充 1 的最大池化时，略去填充位置使输出保持 ({sminus(r_neg["output"][0])}, {sminus(r_neg["output"][1])}) 而非 0。'), s3)
+    sc.change(bi(f'On negative inputs (−4, −2), max pooling ignores padded slots so the output stays {sminus(r_neg["output"][0])} instead of turning into 0.',
+                 f'遇到全负输入 (−4, −2) 时，取最大值会忽略补位格，输出保持 {sminus(r_neg["output"][0])} 而不会变成 0。'), s3)
 
-    # Step 4: One-pixel shift ONLY (one change per step!)
-    sc.change(bi(f'With k = 2 and stride 2, a one-pixel shift across a window boundary moves max output from ({r_s0["output"][0]}, {r_s0["output"][1]}) to ({r_s1["output"][0]}, {r_s1["output"][1]}).',
-                 f'在 k = 2、步幅 2 下，跨越窗口边界的一像素平移把最大池化输出从 ({r_s0["output"][0]}, {r_s0["output"][1]}) 变为 ({r_s1["output"][0]}, {r_s1["output"][1]})。'), {
+    # Step 4: One-pixel shift
+    sc.change(bi(f'With width-two windows stepping by two, nudging a lone peak one spot right crosses the cut and flips output from ({r_s0["output"][0]}, {r_s0["output"][1]}) to ({r_s1["output"][0]}, {r_s1["output"][1]}).',
+                 f'窗口宽二、步长二时，把单峰往右挪一格跨过分界，输出就会从 ({r_s0["output"][0]}, {r_s0["output"][1]}) 变成 ({r_s1["output"][0]}, {r_s1["output"][1]})。'), {
         'r3': {'fill': BLUE},
         'r4': {'o': 1, 'fill': YELLOW}, 'r5': {'o': 1, 'fill': YELLOW},
     })
 
-    # Step 5: Takeaway (matches bar text; zh uses 规则 + 可能改变输出!)
-    sc.change(bi('Boundary divisor and padding rules change forward values and gradients, and a one-pixel shift across a window boundary can flip the output.',
-                 '边界分母与填充规则会同时改变前向值与梯度，跨越窗口边界的一像素平移也可能改变输出。'), {
+    # Step 5: Takeaway
+    sc.change(bi('How edges handle padding changes both outputs and feedback, and shifting an input across a window border can still change the summary.',
+                 '边缘补位规则会同时改变输出与反馈，而输入一旦跨过窗口边界平移，汇总结果也可能跟着变。'), {
         'r4': {'fill': BLUE}, 'r5': {'fill': BLUE},
         'bar': {'o': 1}, 'bt': {'o': 1},
     })

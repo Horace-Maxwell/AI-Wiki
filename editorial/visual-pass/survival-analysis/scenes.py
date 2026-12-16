@@ -20,7 +20,7 @@ wrong_events = [1] * len(times)
 w_rows, w_med = kaplan_meier(times, wrong_events)
 w_rmst = restricted_mean(times, wrong_events, 5)
 
-# Step coordinates helper
+
 def step_pts(km_rows):
     pts = [(0.0, 1.0)]
     cur = 1.0
@@ -31,20 +31,21 @@ def step_pts(km_rows):
         cur = sf
     return pts
 
+
 OUT = R / 'public' / 'anim' / 'survival-analysis'
 dims = {}
 
 
 def scene_kaplan_meier_steps_and_risk_sets():
-    sc = Scene(bi('Kaplan–Meier curve, risk sets & RMST',
-                  'Kaplan–Meier 阶梯曲线、风险集与限制平均'), h=308)
+    sc = Scene(bi('Drop the curve only when a machine breaks',
+                  '只在真正故障时才让存活曲线往下降'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=52, w=184, h=136,
+    ax = Axes(sc, 'ax', x=46, y=52, w=182, h=136,
               xlim=(0, 5.4), ylim=(0, 1.12),
               xticks=[0, 1, 2, 3, 4, 5], yticks=[0, 0.5, 1],
-              xlabel=bi('time t', '时间 t'), ylabel='S(t)', shown=False)
+              xlabel=bi('hour t', '时间 t（小时）'), ylabel=bi('still working', '仍在运转比例'), shown=False)
 
-    # Shaded RMST area under step curve (as stacked rectangles)
+    # Shaded area under step curve (as stacked rectangles)
     prev_t, prev_s = 0.0, 1.0
     for i, (t, _, _, _, s) in enumerate(rows):
         tf, sf = float(t), float(s)
@@ -75,37 +76,37 @@ def scene_kaplan_meier_steps_and_risk_sets():
               r=4.6, fill=RED, stroke=WHITE, sw=1.1, o=0)
 
     # Right summary card
-    sc.rect('card', 236, 48, 152, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 312, 68, bi('Exact risk-set table', '精确风险集表'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 312, 93, f't=2 (n={rows[0][1]}): {rows[0][4]}', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r2', 312, 114, f't=3 (n={rows[1][1]}): {rows[1][4]}', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r3', 312, 135, f't=4 (n={rows[2][1]}): {rows[2][4]}', size=13, color=BLUE, weight=700, o=0)
-    sc.text('r4', 312, 158, bi(f't=5 cens: {rows[3][4]}', f't=5 删失: {rows[3][4]}'), size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r5', 312, 184, bi(f'Med {med}, RMST {rmst}', f'中位 {med}, 均值 {rmst}'), size=13, color=TEAL, weight=700, o=0)
+    sc.rect('card', 234, 48, 154, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 311, 68, bi('Watched → survival', '在看台数 → 存活率'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 311, 93, bi(f't=2 ({rows[0][1]} left): {rows[0][4]}', f't=2（{rows[0][1]} 台在看）：{rows[0][4]}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r2', 311, 114, bi(f't=3 ({rows[1][1]} left): {rows[1][4]}', f't=3（{rows[1][1]} 台在看）：{rows[1][4]}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r3', 311, 135, bi(f't=4 ({rows[2][1]} left): {rows[2][4]}', f't=4（{rows[2][1]} 台在看）：{rows[2][4]}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r4', 311, 158, bi(f't=5 stop: {rows[3][4]}', f't=5 停看：{rows[3][4]}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r5', 311, 184, bi(f'halfway {med}, area {rmst}', f'半数点 {med}，面积 {rmst}'), size=13, color=TEAL, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('Censoring shrinks later risk sets, not S(t) itself',
-               '删失减少后续风险集人数，不让曲线当刻下降'),
+            bi('Stopped watching trims later counts, not survival',
+               '停止观察只减少后续在看台数，不压低当前存活率'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Event drops at t=2, 3, 4
     s1 = ax.show(1)
     s1.update({'km': {'o': 1, 'stroke': YELLOW}, 'card': {'o': 1}, 'ch': {'o': 1},
                'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'At t = 2, 3, 4, risk sets ({rows[0][1]}, {rows[1][1]}, {rows[2][1]}) each see 1 failure, stepping survival S(t) to {rows[0][4]}, {rows[1][4]}, and {rows[2][4]}.',
-                 f'在 t = 2、3、4，风险集人数依次为 {rows[0][1]}、{rows[1][1]}、{rows[2][1]}，各发生 1 次故障，存活率依次降至 {rows[0][4]}、{rows[1][4]}、{rows[2][4]}。'), s1)
+    sc.change(bi(f'In this made-up six-machine test, one failure among those still watched at each break steps survival down to {rows[0][4]}, {rows[1][4]}, and {rows[2][4]}.',
+                 f'在这个六台机器虚构测试里，每次故障按当时仍在观察的台数扣减，存活率依次降到 {rows[0][4]}、{rows[1][4]} 和 {rows[2][4]}。'), s1)
 
     # Step 2: Censor ticks at t=2, 4, 5; t=5 stays flat
     s2 = {'km': {'stroke': BLUE}, 'r1': {'fill': BLUE}, 'r2': {'fill': BLUE}, 'r3': {'fill': BLUE},
           'r4': {'o': 1, 'fill': YELLOW}}
     for j in range(c_idx):
         s2[f'ct-{j}'] = {'o': 1, 'stroke': YELLOW}
-    sc.change(bi(f'Censored machines leave after t = 2, 4, and 5 (purple ticks); at censor-only t = 5 (n = {rows[3][1]}), S(t) stays flat at {rows[3][4]}.',
-                 f'删失机器在 t = 2、4、5 离开风险集（紫竖线）；仅删失的 t = 5（n = {rows[3][1]}）存活率保持 {rows[3][4]} 不降。'), s2)
+    sc.change(bi(f'Purple ticks mark machines still working when watching stops (censored); at hour 5 with no failure, survival stays flat at {rows[3][4]}.',
+                 f'紫竖线标出停止观察时仍正常运转的机器（删失）；第 5 小时没有故障，存活率保持 {rows[3][4]} 不变。'), s2)
 
-    # Step 3: Median = 4 and RMST through 5 = 31/8 (area yellow for this step only)
+    # Step 3: Median = 4 and area through 5 = 31/8
     s3 = {'r4': {'fill': PURPLE},
           'med-h': {'o': 1, 'stroke': YELLOW}, 'med-v': {'o': 1, 'stroke': YELLOW},
           'med-pt': {'o': 1, 'fill': YELLOW}, 'r5': {'o': 1, 'fill': YELLOW}}
@@ -113,88 +114,88 @@ def scene_kaplan_meier_steps_and_risk_sets():
         s3[f'ct-{j}'] = {'stroke': PURPLE}
     for i in range(len(rows)):
         s3[f'area-{i}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'The curve first reaches S(t) ≤ 1/2 at median t = {med}, and the shaded area through τ = 5 gives restricted mean {rmst} (no tail extrapolation).',
-                 f'曲线在 t = {med} 首次不高于 1/2（估计中位数），截至 τ = 5 的阴影面积给出限制平均 {rmst}（不外推尾部）。'), s3)
+    sc.change(bi(f'Survival first hits 1/2 at median hour {med}, and the shaded area up to hour 5 gives average watched uptime {rmst}.',
+                 f'曲线在第 {med} 小时首次降到 1/2（中位时间），截至第 5 小时的阴影面积给出受限平均运转时长 {rmst}。'), s3)
 
-    # Step 4: Takeaway (reset area to TEAL and med-pt to RED)
+    # Step 4: Takeaway
     s4 = {
         'med-h': {'stroke': RED}, 'med-v': {'stroke': RED}, 'med-pt': {'fill': RED},
         'r5': {'fill': TEAL}, 'bar': {'o': 1}, 'bt': {'o': 1},
     }
     for i in range(len(rows)):
         s4[f'area-{i}'] = {'fill': TEAL}
-    sc.change(bi('Under independent censoring, Kaplan–Meier keeps censored observations in every risk set up to their follow-up time without turning “still running” into a failure.',
-                 '在独立删失假设下，Kaplan–Meier 让删失记录在随访前留在风险集，不把“仍在运转”当成故障。'), s4)
+    sc.change(bi('In this small example, keeping stopped-watch machines in earlier counts avoids mistaking “still running” for a breakdown.',
+                 '在这个小例子里，让停止观察的机器在离开前继续计入分母，才不会把“还在转”误当成故障。'), s4)
 
     return sc
 
 
 def scene_censoring_as_failure_bias():
-    sc = Scene(bi('True KM vs treating censoring as failure',
-                  '正确 KM 曲线 vs 把删失误作故障'), h=308)
+    sc = Scene(bi('Mistaking “still running” for a failure',
+                  '把“仍在运转”误当成故障会压低曲线'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=52, w=184, h=136,
+    ax = Axes(sc, 'ax', x=46, y=52, w=182, h=136,
               xlim=(0, 5.4), ylim=(0, 1.12),
               xticks=[0, 1, 2, 3, 4, 5], yticks=[0, 0.5, 1],
-              xlabel=bi('time t', '时间 t'), ylabel='S(t)', shown=False)
+              xlabel=bi('hour t', '时间 t（小时）'), ylabel=bi('still working', '仍在运转比例'), shown=False)
 
     # Reference line S = 1/2
     sc.line('half', ax.X(0), ax.Y(0.5), ax.X(5.2), ax.Y(0.5), color=DIM, sw=1.2, dash='4 3', o=0)
 
-    # True KM curve
+    # True curve
     t_pts = step_pts(rows)
     sc.polyline('km-true', [(ax.X(x), ax.Y(y)) for x, y in t_pts], color=TEAL, sw=2.3, o=0)
-    sc.text('lbl-t', ax.X(4.4), ax.Y(0.72), bi('KM', '正确 KM'),
+    sc.text('lbl-t', ax.X(4.3), ax.Y(0.72), bi('proper', '正确曲线'),
             size=13, color=TEAL, weight=700, o=0)
 
     # Wrong curve (censoring treated as failures)
     w_pts = step_pts(w_rows)
     sc.polyline('km-wrong', [(ax.X(x), ax.Y(y)) for x, y in w_pts], color=RED, sw=2.3, dash='5 3', o=0)
-    sc.text('lbl-w', ax.X(3.55), ax.Y(float(w_rows[2][4])) + 14, bi('as fail', '当故障'),
+    sc.text('lbl-w', ax.X(3.35), ax.Y(float(w_rows[2][4])) + 14, bi('as fail', '当故障'),
             size=13, color=RED, weight=700, o=0)
 
     # Right summary card
-    sc.rect('card', 236, 48, 152, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 312, 68, bi('True vs biased', '正确 vs 误作故障'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 312, 94, bi(f'KM end: {rows[-1][4]}', f'KM 末端: {rows[-1][4]}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r2', 312, 114, bi(f'Med {med}, RMST {rmst}', f'中位 {med}, 均值 {rmst}'), size=13, color=TEAL, o=0)
-    sc.text('r3', 312, 142, bi(f'Wrong end: {w_rows[-1][4]}', f'误算末端: {w_rows[-1][4]}'), size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 312, 162, bi(f'Med {w_med}, RMST {w_rmst}', f'中位 {w_med}, 均值 {w_rmst}'), size=13, color=RED, o=0)
-    sc.text('r5', 312, 188, bi('Plateau ≠ immortal', '平台高于零 ≠ 永不坏'), size=13, color=GREY, o=0)
+    sc.rect('card', 234, 48, 154, 152, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 311, 68, bi('Proper vs biased', '正确处理 vs 误当故障'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 311, 94, bi(f'Proper end: {rows[-1][4]}', f'正确末端：{rows[-1][4]}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r2', 311, 114, bi(f'halfway {med}, area {rmst}', f'半数点 {med}，面积 {rmst}'), size=13, color=TEAL, o=0)
+    sc.text('r3', 311, 142, bi(f'As-fail end: {w_rows[-1][4]}', f'误算末端：{w_rows[-1][4]}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r4', 311, 162, bi(f'halfway {w_med}, area {w_rmst}', f'半数点 {w_med}，面积 {w_rmst}'), size=13, color=RED, o=0)
+    sc.text('r5', 311, 188, bi('Flat end ≠ lasts forever', '末端平直 ≠ 永远不坏'), size=13, color=GREY, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi('Censoring as failure drops this curve to 0 at t = 5',
-               '把删失当故障，这条曲线在 t = 5 跌到 0'),
+            bi('Counting censoring as failure drops survival to 0',
+               '把停止观察当成故障，会让第 5 小时存活率跌到 0'),
             size=13, color=YELLOW, weight=700, o=0)
 
-    # Step 1: True KM curve ends at 5/12, median 4, RMST 31/8
+    # Step 1: True curve ends at 5/12, median 4, area 31/8
     s1 = ax.show(1)
     s1.update({'half': {'o': 1}, 'km-true': {'o': 1, 'stroke': YELLOW}, 'lbl-t': {'o': 1, 'fill': YELLOW},
                'card': {'o': 1}, 'ch': {'o': 1},
                'r1': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'Proper Kaplan–Meier steps through {rows[0][4]}, {rows[1][4]}, {rows[2][4]}, ending at {rows[3][4]} (median {med}, RMST {rmst}).',
-                 f'正确的 Kaplan–Meier 依次经过 {rows[0][4]}、{rows[1][4]}、{rows[2][4]}，末端停在 {rows[3][4]}（中位数 {med}，限制平均 {rmst}）。'), s1)
+    sc.change(bi(f'In this six-machine example, handling stopped-watch records properly ends at {rows[3][4]} survival, with halfway time {med} and 5-hour area {rmst}.',
+                 f'在这个六台机器例子里，正确处理停止观察记录时末端存活率为 {rows[3][4]}，半数时间 {med}，5 小时内面积 {rmst}。'), s1)
 
-    # Step 2: Treating all censoring as failures collapses curve to 2/3, 1/2, 1/6, 0
-    sc.change(bi(f'Treating all censored records as failures drops survival to {w_rows[0][4]}, {w_rows[1][4]}, {w_rows[2][4]}, {w_rows[3][4]}, shifting median to {w_med} and RMST to {w_rmst}.',
-                 f'若把删失全部当成故障，存活率跌为 {w_rows[0][4]}、{w_rows[1][4]}、{w_rows[2][4]}、{w_rows[3][4]}，中位数移至 {w_med}，限制平均降至 {w_rmst}。'), {
+    # Step 2: Treating all censoring as failures collapses curve to 0
+    sc.change(bi(f'Counting every stopped-watch machine as broken drags survival down to {w_rows[3][4]} by hour 5, cutting halfway time to {w_med} and area to {w_rmst}.',
+                 f'若把停止观察全都算作故障，第 5 小时存活率会跌到 {w_rows[3][4]}，半数时间缩到 {w_med}，面积也降为 {w_rmst}。'), {
         'km-true': {'stroke': TEAL}, 'lbl-t': {'fill': TEAL}, 'r1': {'fill': TEAL}, 'r2': {'fill': TEAL},
         'km-wrong': {'o': 1, 'stroke': YELLOW}, 'lbl-w': {'o': 1, 'fill': YELLOW},
         'r3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Caveat on right-edge plateau
-    sc.change(bi(f'Conversely, a positive plateau ({rows[3][4]}) does not mean machines last forever; if S(t) never reaches 1/2, the median is None.',
-                 f'反过来，末端高于零的平台（{rows[3][4]}）也不证明机器永不故障；曲线未达 1/2 时，中位数返回 None。'), {
+    sc.change(bi(f'Still, ending flat at {rows[3][4]} does not prove machines last forever—and if a curve never drops to 1/2, no halfway time is observed yet.',
+                 f'反过来，末端停在 {rows[3][4]} 也不代表机器永远不坏；若曲线没降到 1/2，说明观察期内还没测到半数时间。'), {
         'km-wrong': {'stroke': RED}, 'lbl-w': {'fill': RED}, 'r3': {'fill': RED}, 'r4': {'fill': RED},
         'r5': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Always report at-risk counts beside survival curves and keep right-censored follow-up separate from observed events.',
-                 '绘制存活曲线时应附带在险人数，并始终把右删失随访与真实故障区分开来。'), {
+    sc.change(bi('In this small example, always show how many items remain watched and keep incomplete follow-up separate from real failures.',
+                 '在这个小例子里，画存活曲线时要标出仍在观察的台数，把未看完的记录与真实故障严格分开。'), {
         'r5': {'fill': GREY}, 'bar': {'o': 1}, 'bt': {'o': 1},
     })
 

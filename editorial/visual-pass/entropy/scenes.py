@@ -37,14 +37,14 @@ def scene_surprisal_and_prefix_code():
     ax = Axes(sc, 'ax', x=36, y=50, w=214, h=146,
               xlim=(-0.55, 4.55), ylim=(0, 3.6),
               xticks=[], yticks=[0, 1, 2, 3],
-              xlabel=bi('message', '消息'), ylabel=bi('bits', '比特'), shown=False)
+              ylabel=bi('bits', '比特'), shown=False)
 
     lbls = [bi('repeat', '重复'), bi('add', '新增'), bi('replace', '替换'),
             bi('delete', '删除'), bi('inspect', '查看')]
     for i, (q, c, s_val) in enumerate(zip(p_proto, codes, surprisals)):
         cx = ax.X(i)
         sc.line(f'xtk-{i}', cx, ax.Y(0), cx, ax.Y(0) + 4, color=GREY, sw=1.1, o=0)
-        sc.text(f'xtl-{i}', cx, ax.Y(0) + 17, lbls[i], size=13, color=GREY, o=0)
+        sc.text(f'xtl-{i}', cx, ax.Y(0) + (33 if i % 2 else 17), lbls[i], size=13, color=GREY, o=0)
         ys = ax.Y(s_val)
         col = TEAL if i == 0 else BLUE
         sc.rect(f'b-{i}', cx - 10, ys, 20, ax.Y(0) - ys,

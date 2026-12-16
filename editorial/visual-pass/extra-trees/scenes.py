@@ -53,18 +53,18 @@ dims = {}
 
 
 def scene_value_uniform_vs_gap_uniform():
-    sc = Scene(bi('Value-uniform vs rank split probabilities',
-                  '数值均匀与秩变换后的划分概率对比'), h=308)
+    sc = Scene(bi('Wide gaps get more random split points',
+                  '数值间隙越宽，越容易被随机切中'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=58, w=332, h=132,
               xlim=(-0.6, 2.6), ylim=(0.0, 0.96),
               xticks=[], yticks=[0.0, 0.25, 0.5, 0.75],
-              xlabel=bi('partition gap', '切分间隙'),
-              ylabel=bi('probability', '概率'), shown=False)
+              xlabel=bi('gap between sorted values', '相邻数值间的三个间隙'),
+              ylabel=bi('split chance', '切中概率'), shown=False)
 
-    glabels = [bi('gap 1 (after v₁)', '间隙 1 (v₁ 后)'),
-               bi('gap 2 (after v₂)', '间隙 2 (v₂ 后)'),
-               bi('gap 3 (after v₃)', '间隙 3 (v₃ 后)')]
+    glabels = [bi('gap 1', '间隙 1'),
+               bi('gap 2', '间隙 2'),
+               bi('gap 3', '间隙 3')]
 
     for i, lbl in enumerate(glabels):
         cx = ax.X(i)
@@ -90,21 +90,21 @@ def scene_value_uniform_vs_gap_uniform():
         sc.text(f'lg-{i}', cx + 15, yg - 6, str(p_rank_g[i]), size=13, color=PURPLE, weight=700, anchor='start', o=0)
 
     # Legend with anchor='start'
-    sc.rect('lg1', 118, 41, 10, 10, fill=BLUE, fill_opacity=0.75, stroke=BLUE, sw=1.1, rx=2, o=0)
-    sc.text('lg1t', 132, 50, '0,1,9,10', size=13, color=BLUE, anchor='start', o=0)
-    sc.rect('lg2', 202, 41, 10, 10, fill=TEAL, fill_opacity=0.75, stroke=TEAL, sw=1.1, rx=2, o=0)
-    sc.text('lg2t', 216, 50, bi('rank cont.', '秩连续'), size=13, color=TEAL, anchor='start', o=0)
-    sc.rect('lg3', 294, 41, 10, 10, fill=PURPLE, fill_opacity=0.75, stroke=PURPLE, sw=1.1, rx=2, o=0)
-    sc.text('lg3t', 308, 50, bi(f'rank G={G}', f'秩 G={G}'), size=13, color=PURPLE, anchor='start', o=0)
+    sc.rect('lg1', 132, 41, 10, 10, fill=BLUE, fill_opacity=0.75, stroke=BLUE, sw=1.1, rx=2, o=0)
+    sc.text('lg1t', 146, 50, '0,1,9,10', size=13, color=BLUE, anchor='start', o=0)
+    sc.rect('lg2', 216, 41, 10, 10, fill=TEAL, fill_opacity=0.75, stroke=TEAL, sw=1.1, rx=2, o=0)
+    sc.text('lg2t', 230, 50, bi('even 0..3', '等距 0..3'), size=13, color=TEAL, anchor='start', o=0)
+    sc.rect('lg3', 306, 41, 10, 10, fill=PURPLE, fill_opacity=0.75, stroke=PURPLE, sw=1.1, rx=2, o=0)
+    sc.text('lg3t', 320, 50, bi(f'{G}-grid', f'{G} 点网格'), size=13, color=PURPLE, anchor='start', o=0)
 
     sc.rect('bar', 16, 236, 368, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 257,
-            bi('Uniform over value range ≠ uniform across gaps',
-               '数值范围均匀 ≠ 相邻间隙均匀'),
+            bi('Random over value range favors wide gaps',
+               '按数值范围均匀抽切分点，会偏向更宽的间隙'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 278,
-            bi('Nonlinear increasing warps keep ranks, can change law',
-               '非线性递增变换保留顺序，但可能改变极端随机树的提议分布'),
+            bi('Stretching values keeps order, changes split odds',
+               '非线性拉伸虽保留顺序，却会改变各间隙被抽中的概率'),
             size=13, color=GREY, o=0)
 
     # Step 1: Raw (0,1,9,10) -> 1/10, 8/10, 1/10
@@ -115,8 +115,8 @@ def scene_value_uniform_vs_gap_uniform():
         s1[f'xtl-{i}'] = {'o': 1}
         s1[f'br-{i}'] = {'o': 1, 'stroke': YELLOW}
         s1[f'lr-{i}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'On (0, 1, 9, 10), continuous and G = {G} uniform thresholds weight partitions by interval length: ({p_raw[0]}, {p_raw[1]}, {p_raw[2]}).',
-                 f'在 (0, 1, 9, 10) 上，连续均匀与 G = {G} 网格阈值都按区间长度赋权，概率为 ({p_raw[0]}, {p_raw[1]}, {p_raw[2]})。'), s1)
+    sc.change(bi(f'Made-up example: on four points from 0 to 10, the wide middle gap gets {p_raw[1]} of random range cuts, leaving {p_raw[0]} for each narrow end.',
+                 f'虚构例子：在 0 到 10 的四个点上，随机按范围抽切分点有 {p_raw[1]} 落入中间宽间隙，两端窄间隙各占 {p_raw[0]}。'), s1)
 
     # Step 2: Increasing transformation to (0,1,2,3) -> continuous 1/3 each
     s2 = {'lg2': {'o': 1}, 'lg2t': {'o': 1}}
@@ -125,8 +125,8 @@ def scene_value_uniform_vs_gap_uniform():
         s2[f'lr-{i}'] = {'fill': BLUE}
         s2[f'bc-{i}'] = {'o': 1, 'stroke': YELLOW}
         s2[f'lc-{i}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'A monotone map to (0, 1, 2, 3) keeps every rank partition, yet changes ideal continuous probabilities to ({p_rank_c[0]}, {p_rank_c[1]}, {p_rank_c[2]}).',
-                 f'递增映射为 (0, 1, 2, 3) 保留全部排序划分，但把理想连续概率改成 ({p_rank_c[0]}, {p_rank_c[1]}, {p_rank_c[2]})。'), s2)
+    sc.change(bi(f'Respace those four points evenly from 0 to 3: their order stays the same, yet ideal continuous split chances shift to {p_rank_c[0]} for each gap.',
+                 f'把这四个点等距改写为 0 到 3：前后顺序没变，理想连续抽样的切分概率却变成了每个间隙各 {p_rank_c[0]}。'), s2)
 
     # Step 3: Finite G=10 grid on (0,1,2,3) -> 3/10, 4/10, 3/10
     s3 = {'lg3': {'o': 1}, 'lg3t': {'o': 1}}
@@ -135,29 +135,29 @@ def scene_value_uniform_vs_gap_uniform():
         s3[f'lc-{i}'] = {'fill': TEAL}
         s3[f'bg-{i}'] = {'o': 1, 'stroke': YELLOW}
         s3[f'lg-{i}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'With G = {G} midpoint grid locations on (0, 1, 2, 3), the finite probabilities are ({p_rank_g[0]}, {p_rank_g[1]}, {p_rank_g[2]}), approximating thirds.',
-                 f'在 (0, 1, 2, 3) 上使用 G = {G} 个网格中点时，有限概率为 ({p_rank_g[0]}, {p_rank_g[1]}, {p_rank_g[2]})，近似而非等于三等分。'), s3)
+    sc.change(bi(f'Sampling from {G} evenly spaced grid midpoints on those even points gives {p_rank_g[0]}, {p_rank_g[1]}, and {p_rank_g[2]} — close to equal thirds, not identical.',
+                 f'若在这组等距点上改用 {G} 个等距网格中点抽样，三个间隙的概率为 {p_rank_g[0]}、{p_rank_g[1]}、{p_rank_g[2]}，只是近似三等分。'), s3)
 
     # Step 4: Takeaway
-    s4 = {'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1, 'fill': YELLOW}}
+    s4 = {'bar': {'o': 1}, 'bt1': {'o': 1}, 'bt2': {'o': 1}}
     for i in range(3):
         s4[f'bg-{i}'] = {'stroke': PURPLE}
         s4[f'lg-{i}'] = {'fill': PURPLE}
-    sc.change(bi('Positive affine rescaling preserves relative gap widths; general increasing warps or outliers reshape Extra Trees’ proposal distribution.',
-                 '正仿射变换保留相对间隙宽度；一般递增变换或离群值则会改写极端随机树的提议分布。'), s4)
+    sc.change(bi('Uniform across the value range is not uniform across gaps: nonlinear stretching or outliers change which splits Extra Trees proposes most.',
+                 '数值范围均匀不等于间隙均匀：非线性拉伸或离群点都会改变极端随机树优先提议哪些切分。'), s4)
 
     return sc
 
 
 def scene_stump_averaging_mse_limit():
-    sc = Scene(bi('Averaging B stumps: MSE limit vs best split',
-                  '平均 B 个随机树桩：期望 MSE 极限与最优分裂'), h=308)
+    sc = Scene(bi('Why averaging random splits leaves a gap',
+                  '平均随机切分能降波动，却留有偏差'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=50, w=194, h=148,
               xlim=(0.5, 10.5), ylim=(-0.2, 3.8),
               xticks=[2, 4, 6, 8, 10], yticks=[0, 1, 2, 3],
-              xlabel=bi('stumps B', '树桩数 B'),
-              ylabel=bi('expected MSE', '期望 MSE'), shown=False)
+              xlabel=bi('averaged trees', '参与平均的树数量'),
+              ylabel=bi('average error', '平均平方误差'), shown=False)
 
     bs = list(range(1, 11))
     ys = [float(mean_mse + var_comp / b) for b in bs]
@@ -166,7 +166,7 @@ def scene_stump_averaging_mse_limit():
     # Asymptote at mean_mse = 5/9
     y_lim = ax.Y(float(mean_mse))
     sc.line('lim-l', ax.X(0.6), y_lim, ax.X(10.4), y_lim, color=RED, sw=1.6, dash='5 3', o=0)
-    sc.text('lim-t', ax.X(10.2), y_lim + 14, bi(f'limit {mean_mse}', f'极限 {mean_mse}'),
+    sc.text('lim-t', ax.X(10.2), y_lim + 14, bi(f'floor {mean_mse}', f'下限 {mean_mse}'),
             size=13, color=RED, weight=700, anchor='end', o=0)
 
     # Deterministic best_stump MSE = 0
@@ -181,31 +181,31 @@ def scene_stump_averaging_mse_limit():
             size=13, color=TEAL, weight=700, anchor='end', o=0)
 
     # Right summary card
-    sc.rect('card', 250, 50, 136, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 318, 70, bi(f'G={G} exact law', f'G={G} 精确期望'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 318, 96, f'B=1: {single_mse}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r2', 318, 122, f'B=3: {ens3_mse}', size=13, color=YELLOW, weight=700, o=0)
-    sc.text('r3', 318, 148, f'B→∞: {mean_mse}', size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 318, 174, bi(f'best stump: {opt.mse}', f'确定最优: {opt.mse}'),
+    sc.rect('card', 250, 50, 138, 148, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 319, 70, bi(f'{G}-grid average', f'{G} 点网格期望'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 319, 96, bi(f'1 tree: {single_mse}', f'1 棵：{single_mse}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r2', 319, 122, bi(f'3 trees: {ens3_mse}', f'3 棵：{ens3_mse}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r3', 319, 148, bi(f'many: {mean_mse}', f'无穷多棵：{mean_mse}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r4', 319, 174, bi(f'best cut: {opt.mse}', f'最优切分：{opt.mse}'),
             size=13, color=BLUE, weight=700, o=0)
 
     # Bottom takeaway bar
     sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt', 200, 246 + 19 + 5,
-            bi(f'{mean_mse} is mean-predictor discrepancy, not irreducible noise',
-               f'{mean_mse} 是平均预测器平方偏差，不是不可约噪声'),
+            bi(f'Floor {mean_mse} comes from random cuts, not noisy data',
+               f'留下的 {mean_mse} 来自随机切分偏移，而非数据噪声'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Single stump expected MSE = 10/3
     s1 = ax.show(1)
     s1.update({'p1': {'o': 1, 'fill': YELLOW, 'stroke': YELLOW},
                'card': {'o': 1}, 'ch': {'o': 1}, 'r1': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'For one G = {G} stump on (0, 1, 9, 10), expected training MSE over algorithmic draws is {single_mse}.',
-                 f'在 (0, 1, 9, 10) 上，单个 G = {G} 随机树桩对算法抽样取平均的期望训练 MSE 为 {single_mse}。'), s1)
+    sc.change(bi(f'In this made-up four-point example, one random one-split tree (a stump) on the {G}-point grid has average squared error {single_mse}.',
+                 f'在这个四点虚构例子里，{G} 点网格上单棵随机单次切分树（树桩）的期望平方误差为 {single_mse}。'), s1)
 
     # Step 2: Averaging B independent stumps -> 5/9 + 25/(9B), B=3 gives 40/27
-    sc.change(bi(f'Averaging B independent stumps cuts the variance term by 1/B: {mean_mse} + ({var_comp})/B gives {ens3_mse} at B = 3 and {ens10_mse} at B = 10.',
-                 f'平均 B 个独立树桩把方差项缩为 1/B：{mean_mse} + ({var_comp})/B 在 B = 3 时为 {ens3_mse}，B = 10 时为 {ens10_mse}。'), {
+    sc.change(bi(f'Averaging independent random trees shrinks the random-draw swing: average error drops to {ens3_mse} with 3 trees and {ens10_mse} with 10.',
+                 f'把多棵独立随机树取平均可压低抽样波动：3 棵树时期望误差降至 {ens3_mse}，10 棵树时降至 {ens10_mse}。'), {
         'p1': {'fill': TEAL, 'stroke': WHITE}, 'r1': {'fill': TEAL},
         'curve': {'o': 1, 'stroke': YELLOW},
         'p3': {'o': 1, 'fill': YELLOW, 'stroke': YELLOW},
@@ -214,18 +214,18 @@ def scene_stump_averaging_mse_limit():
     })
 
     # Step 3: Limit 5/9 vs deterministic best_stump = 0
-    sc.change(bi(f'As B → ∞, expected MSE stops at {mean_mse}, whereas deterministic best_stump (threshold {opt.threshold}) achieves MSE {opt.mse}.',
-                 f'B → ∞ 时，期望 MSE 停在 {mean_mse}，而确定最优树桩（阈值 {opt.threshold}）的训练 MSE 为 {opt.mse}。'), {
+    sc.change(bi(f'Even with endlessly many random trees, error settles at {mean_mse}, whereas searching every cut finds threshold {opt.threshold} with {opt.mse} error.',
+                 f'就算平均无穷多棵随机树，误差也会停在 {mean_mse}；而穷举搜索在切分点 {opt.threshold} 处能达到 {opt.mse} 误差。'), {
         'curve': {'stroke': TEAL}, 'p3': {'fill': TEAL, 'stroke': WHITE},
-        'p10': {'fill': TEAL, 'stroke': WHITE}, 'l10': {'fill': TEAL}, 'r2': {'fill': WHITE},
+        'p10': {'fill': TEAL, 'stroke': WHITE}, 'l10': {'fill': TEAL}, 'r2': {'fill': TEAL},
         'lim-l': {'o': 1, 'stroke': YELLOW}, 'lim-t': {'o': 1, 'fill': YELLOW},
         'opt-l': {'o': 1, 'stroke': YELLOW},
         'r3': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi(f'The remaining {mean_mse} is the squared discrepancy of this randomization’s mean predictor on fixed data—not irreducible noise.',
-                 f'留下的 {mean_mse} 是该随机机制平均预测器在固定点上的平方偏差，不能叫作不可约噪声。'), {
+    sc.change(bi(f'In this small example, the leftover {mean_mse} is not data noise — it is the gap between the average random tree and these noiseless points.',
+                 f'在这个小例子里，剩下的 {mean_mse} 并非数据噪声，而是随机树的平均预测与这组无噪数据之间的偏差。'), {
         'lim-l': {'stroke': RED}, 'lim-t': {'fill': RED}, 'opt-l': {'stroke': BLUE},
         'r3': {'fill': RED}, 'r4': {'fill': BLUE},
         'bar': {'o': 1}, 'bt': {'o': 1},

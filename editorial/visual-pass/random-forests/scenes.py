@@ -47,18 +47,18 @@ dims = {}
 
 
 def scene_feature_subsampling_root_diversity():
-    sc = Scene(bi(f'Root splits across {n_trees} trees: m = 3 vs m = 1',
-                  f'{n_trees} 棵树的根分裂分布：m = 3 对 m = 1'), h=308)
+    sc = Scene(bi('Showing one column per split varies the trees',
+                  '每次只看部分特征，其他特征才有机会出场'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=58, w=332, h=132,
               xlim=(-0.6, 2.6), ylim=(0, 15.2),
               xticks=[], yticks=[0, 5, 10, 15],
-              xlabel=bi('feature', '特征'),
-              ylabel=bi('root count', '根节点数'), shown=False)
+              xlabel=bi('input column', '输入列'),
+              ylabel=bi('first splits', '首层选用数'), shown=False)
 
-    fnames = [bi('feat 0 (dup)', '特征 0 (重复)'),
-              bi('feat 1 (dup)', '特征 1 (重复)'),
-              bi('feat 2 (noise)', '特征 2 (干扰)')]
+    fnames = [bi('sensor 0 (twin)', '传感器 0 (同源)'),
+              bi('sensor 1 (twin)', '传感器 1 (同源)'),
+              bi('noise col 2', '干扰列 2')]
 
     for i, lbl in enumerate(fnames):
         cx = ax.X(i)
@@ -79,22 +79,22 @@ def scene_feature_subsampling_root_diversity():
                 fill=TEAL, fill_opacity=0.75, stroke=TEAL, sw=1.2, rx=2, o=0)
         sc.text(f'l1-{i}', cx + 14, ax.Y(0) - h1 - 6, f'{v1}', size=13, color=TEAL, weight=700, o=0)
 
-    sc.rect('lg1', 124, 41, 10, 10, fill=BLUE, fill_opacity=0.75, stroke=BLUE, sw=1.1, rx=2, o=0)
-    sc.text('lg1t', 139, 50, bi('m = 3 (all)', 'm = 3（全部）'), size=13, color=BLUE, anchor='start', o=0)
-    sc.rect('lg2', 240, 41, 10, 10, fill=TEAL, fill_opacity=0.75, stroke=TEAL, sw=1.1, rx=2, o=0)
-    sc.text('lg2t', 255, 50, bi('m = 1 (subset)', 'm = 1（单特征）'), size=13, color=TEAL, anchor='start', o=0)
+    sc.rect('lg1', 96, 20, 10, 10, fill=BLUE, fill_opacity=0.75, stroke=BLUE, sw=1.1, rx=2, o=0)
+    sc.text('lg1t', 110, 29, bi('see all 3 cols', '看齐 3 列'), size=13, color=BLUE, anchor='start', o=0)
+    sc.rect('lg2', 228, 20, 10, 10, fill=TEAL, fill_opacity=0.75, stroke=TEAL, sw=1.1, rx=2, o=0)
+    sc.text('lg2t', 242, 29, bi('see 1 random col', '随机抽看 1 列'), size=13, color=TEAL, anchor='start', o=0)
 
     sc.rect('bar', 16, 236, 368, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 257,
-            bi(f'Pair disagreement: {s3["dis"]} → {s1["dis"]}; grid error stays {s1["err"]}',
-               f'树对分歧：{s3["dis"]} → {s1["dis"]}；网格错误仍为 {s1["err"]}'),
+            bi(f'Tree disagreement: {s3["dis"]} → {s1["dis"]}; test error stays {s1["err"]}',
+               f'树间分歧：{s3["dis"]} → {s1["dis"]}；测试错误率仍为 {s1["err"]}'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 278,
-            bi('More diverse trees visible; better accuracy not proved',
-               '看到了树更加多样，但并未证明准确率更高'),
+            bi('More varied trees in this run, not proven more accurate',
+               '在此小例子里树更多样，但并未证明准确率更高'),
             size=13, color=GREY, o=0)
 
-    # Step 1: m = 3 -> all 13 roots pick feature 0
+    # Step 1: all 3 cols -> all 13 roots pick sensor 0
     step1 = ax.show(1)
     step1.update({'lg1': {'o': 1}, 'lg1t': {'o': 1}})
     for i in range(3):
@@ -104,29 +104,29 @@ def scene_feature_subsampling_root_diversity():
         step1[f'l3-{i}'] = {'o': 1}
     step1['b3-0'] = {'o': 1, 'stroke': YELLOW}
     step1['l3-0'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'With m = 3, all {n_trees} roots pick feature 0 (tie rule favors lower index), giving {s3["dis"]} pair disagreement.',
-                 f'm = 3 时全部 {n_trees} 个根都选特征 0（并列规则偏好较小索引），树对分歧为 {s3["dis"]}。'), step1)
+    sc.change(bi(f'In this constructed {n_trees}-tree run with two twin sensors and a noise column, seeing all 3 columns makes every first split pick sensor 0.',
+                 f'在这个含两列相同传感器和一列干扰的 {n_trees} 棵树的构造例子里，看齐 3 列时首层全选传感器 0。'), step1)
 
-    # Step 2: m = 1 -> spreads roots 5, 6, 2
+    # Step 2: 1 random col -> spreads roots 5, 6, 2
     step2 = {'b3-0': {'stroke': BLUE}, 'l3-0': {'fill': BLUE},
              'lg2': {'o': 1}, 'lg2t': {'o': 1}}
     for i in range(3):
         step2[f'b1-{i}'] = {'o': 1, 'stroke': YELLOW}
         step2[f'l1-{i}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'With m = 1 at each node, roots spread to ({s1["roots"][0]}, {s1["roots"][1]}, {s1["roots"][2]}): both duplicate sensors and the nuisance column split roots.',
-                 f'每节点仅抽 m = 1 个特征后，根分裂分散为 ({s1["roots"][0]}, {s1["roots"][1]}, {s1["roots"][2]})：两个重复传感器与干扰列均参与分裂。'), step2)
+    sc.change(bi(f'Showing just 1 random column at each split spreads those first splits to {s1["roots"][0]}, {s1["roots"][1]}, and {s1["roots"][2]} across the two twin sensors and noise.',
+                 f'改成每次只随机抽看 1 列后，首层分裂分散成 {s1["roots"][0]}、{s1["roots"][1]}、{s1["roots"][2]}，两列同源传感器都有机会出场。'), step2)
 
     # Step 3: Pair disagreement rises to 3/65 while grid error stays 0
     step3 = {'bar': {'o': 1}, 'bt1': {'o': 1, 'fill': YELLOW}}
     for i in range(3):
         step3[f'b1-{i}'] = {'stroke': TEAL}
         step3[f'l1-{i}'] = {'fill': TEAL}
-    sc.change(bi(f'On the 10-case grid, pair disagreement rises from {s3["dis"]} to {s1["dis"]}, while majority-vote forest error stays {s1["err"]}.',
-                 f'在 10 样本评估网格上，树对分歧由 {s3["dis"]} 升至 {s1["dis"]}，而多数投票森林错误仍为 {s1["err"]}。'), step3)
+    sc.change(bi(f'Across the 10 test cases, how often tree pairs disagree rises from {s3["dis"]} to {s1["dis"]}, while majority-vote error stays {s1["err"]}.',
+                 f'在 10 个测试样本上，两棵树意见不同的比例从 {s3["dis"]} 升到 {s1["dis"]}，多数投票错误率仍为 {s1["err"]}。'), step3)
 
     # Step 4: Scope caveat
-    sc.change(bi('More diverse trees are visible, but better accuracy is not established; disagreement here is a descriptive count, not Pearson correlation.',
-                 '我们看到了树更加多样，没有证明准确率更高；这里的分歧只是描述性计数，不是 Pearson 相关。'), {
+    sc.change(bi('In this small run, hiding columns makes the trees more varied, yet does not prove higher accuracy—and pair disagreement is just a count.',
+                 '在这个小例子里，抽看部分列让树更多样，但并未证明准确率更高；树间分歧也只是简单计数。'), {
         'bt1': {'fill': GREY}, 'bt2': {'o': 1, 'fill': YELLOW},
     })
 
@@ -134,18 +134,18 @@ def scene_feature_subsampling_root_diversity():
 
 
 def scene_mdi_vs_permutation_on_duplicates():
-    sc = Scene(bi('Raw MDI vs permutation error change (m = 1)',
-                  '未归一化 MDI 与单列置换错误变化（m = 1）'), h=308)
+    sc = Scene(bi('Why two importance scores disagree on twins',
+                  '面对两列相同信号，两种重要性打分为何不同'), h=308)
 
     ax = Axes(sc, 'ax', x=48, y=58, w=332, h=132,
               xlim=(-0.6, 2.6), ylim=(0.0, 0.72),
               xticks=[], yticks=[0.0, 0.2, 0.4, 0.6],
-              xlabel=bi('feature', '特征'),
-              ylabel=bi('score', '评分'), shown=False)
+              xlabel=bi('input column', '输入列'),
+              ylabel=bi('score', '得分'), shown=False)
 
-    fnames = [bi('feat 0 (dup)', '特征 0 (重复)'),
-              bi('feat 1 (dup)', '特征 1 (重复)'),
-              bi('feat 2 (noise)', '特征 2 (干扰)')]
+    fnames = [bi('sensor 0 (twin)', '传感器 0 (同源)'),
+              bi('sensor 1 (twin)', '传感器 1 (同源)'),
+              bi('noise col 2', '干扰列 2')]
 
     for i, lbl in enumerate(fnames):
         cx = ax.X(i)
@@ -166,22 +166,22 @@ def scene_mdi_vs_permutation_on_duplicates():
                 fill=RED, fill_opacity=0.75, stroke=RED, sw=1.2, rx=2, o=0)
         sc.text(f'lp-{i}', cx + 16, ax.Y(0) - hp - 6, f'{vp}', size=13, color=RED, weight=700, o=0)
 
-    sc.rect('lg1', 120, 41, 10, 10, fill=BLUE, fill_opacity=0.75, stroke=BLUE, sw=1.1, rx=2, o=0)
-    sc.text('lg1t', 135, 50, bi('raw MDI (m=1)', '原始 MDI (m=1)'), size=13, color=BLUE, anchor='start', o=0)
-    sc.rect('lg2', 248, 41, 10, 10, fill=RED, fill_opacity=0.75, stroke=RED, sw=1.1, rx=2, o=0)
-    sc.text('lg2t', 263, 50, bi('perm Δerr (m=1)', '置换 Δerr (m=1)'), size=13, color=RED, anchor='start', o=0)
+    sc.rect('lg1', 84, 20, 10, 10, fill=BLUE, fill_opacity=0.75, stroke=BLUE, sw=1.1, rx=2, o=0)
+    sc.text('lg1t', 98, 29, bi('split credit (1 col)', '训练分裂分 (抽1列)'), size=13, color=BLUE, anchor='start', o=0)
+    sc.rect('lg2', 236, 20, 10, 10, fill=RED, fill_opacity=0.75, stroke=RED, sw=1.1, rx=2, o=0)
+    sc.text('lg2t', 250, 29, bi('shuffle err jump', '打乱单列错误增幅'), size=13, color=RED, anchor='start', o=0)
 
     sc.rect('bar', 16, 236, 368, 52, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bt1', 200, 257,
-            bi(f'm=3 perm: ({s3["perm"][0]}, {s3["perm"][1]}, {s3["perm"][2]}) vs m=1: ({s1["perm"][0]}, {s1["perm"][1]}, {s1["perm"][2]})',
-               f'm=3 置换 ({s3["perm"][0]},{s3["perm"][1]},{s3["perm"][2]}) 对 m=1 ({s1["perm"][0]},{s1["perm"][1]},{s1["perm"][2]})'),
+            bi(f'3-col shuffle: ({s3["perm"][0]}, {s3["perm"][1]}, {s3["perm"][2]}) vs 1-col: ({s1["perm"][0]}, {s1["perm"][1]}, {s1["perm"][2]})',
+               f'看3列打乱: ({s3["perm"][0]},{s3["perm"][1]},{s3["perm"][2]}) 对 抽1列: ({s1["perm"][0]},{s1["perm"][1]},{s1["perm"][2]})'),
             size=13, color=YELLOW, weight=700, o=0)
     sc.text('bt2', 200, 278,
-            bi('Measures ensemble response, not intrinsic or causal info',
-               '衡量拟合集合对输入的反应，不是固有信息或因果效应'),
+            bi('Shows how this fitted forest reacts, not causal weight',
+               '反映这组已训好的树如何依赖输入，而非真实因果作用'),
             size=13, color=GREY, o=0)
 
-    # Step 1: Raw MDI on m=1 credits features 0, 1, and nuisance 2
+    # Step 1: Split credit on 1-col forest credits features 0, 1, and noise 2
     step1 = ax.show(1)
     step1.update({'lg1': {'o': 1}, 'lg1t': {'o': 1}})
     for i in range(3):
@@ -189,10 +189,10 @@ def scene_mdi_vs_permutation_on_duplicates():
         step1[f'xtl-{i}'] = {'o': 1}
         step1[f'bm-{i}'] = {'o': 1, 'stroke': YELLOW}
         step1[f'lm-{i}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'Unnormalized MDI for m = 1 gives ({s1["mdi"][0]:.3f}, {s1["mdi"][1]:.3f}, {s1["mdi"][2]:.3f}): even the nuisance column gets positive training impurity credit.',
-                 f'm = 1 的未归一化 MDI 为 ({s1["mdi"][0]:.3f}, {s1["mdi"][1]:.3f}, {s1["mdi"][2]:.3f})：连干扰列也获得正的训练不纯度功劳。'), step1)
+    sc.change(bi(f'Adding up training split gains in the 1-column forest scores ({s1["mdi"][0]:.3f}, {s1["mdi"][1]:.3f}, {s1["mdi"][2]:.3f})—even the noise column gets positive credit.',
+                 f'在每次抽 1 列的森林里累加训练分裂增益，得 ({s1["mdi"][0]:.3f}, {s1["mdi"][1]:.3f}, {s1["mdi"][2]:.3f})：连干扰列也分到了正分数。'), step1)
 
-    # Step 2: Permutation error change on m=1 -> (0, 3/5, 0)
+    # Step 2: Permutation error change on 1-col -> (0, 3/5, 0)
     step2 = {'lg2': {'o': 1}, 'lg2t': {'o': 1}}
     for i in range(3):
         step2[f'bm-{i}'] = {'stroke': BLUE}
@@ -201,19 +201,19 @@ def scene_mdi_vs_permutation_on_duplicates():
         step2[f'lp-{i}'] = {'o': 1}
     step2['bp-1'] = {'o': 1, 'stroke': YELLOW}
     step2['lp-1'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'Shuffling one column at a time in this particular seeded m = 1 forest raises error by ({s1["perm"][0]}, {s1["perm"][1]}, {s1["perm"][2]}): nuisance shuffling changes error by 0.',
-                 f'对这一特定（固定种子）m = 1 森林逐列置换使错误变化 ({s1["perm"][0]}, {s1["perm"][1]}, {s1["perm"][2]})：打乱干扰列没有改变森林错误率。'), step2)
+    sc.change(bi(f'Shuffling one test column at a time in this small run changes error by ({s1["perm"][0]}, {s1["perm"][1]}, {s1["perm"][2]}): scrambling noise adds zero mistakes.',
+                 f'在这轮固定种子的测试中逐列打乱，错误率变化为 ({s1["perm"][0]}, {s1["perm"][1]}, {s1["perm"][2]})：打乱干扰列没有增加错误。'), step2)
 
-    # Step 3: Compare with m=3 permutation (3/5, 0, 0)
-    sc.change(bi(f'Compare m = 3: shuffling feature 0 raised error by {s3["perm"][0]} and feature 1 by {s3["perm"][1]}, even though both columns carry identical information.',
-                 f'对照 m = 3：打乱特征 0 使错误增加 {s3["perm"][0]}、特征 1 为 {s3["perm"][1]}，尽管两列在未打乱网格上信息完全相同。'), {
+    # Step 3: Compare with all-column permutation (3/5, 0, 0)
+    sc.change(bi(f'Yet in the all-column forest, shuffling sensor 0 added {s3["perm"][0]} error while sensor 1 added {s3["perm"][1]}—though both columns carry identical info.',
+                 f'而在看齐全部列的森林里，打乱传感器 0 错误升 {s3["perm"][0]}，传感器 1 却是 {s3["perm"][1]}，尽管两列信息一模一样。'), {
         'bp-1': {'stroke': RED}, 'lp-1': {'fill': RED},
         'bar': {'o': 1}, 'bt1': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway
-    sc.change(bi('Single-column permutation on correlated duplicates creates off-distribution inputs and reflects fitted-ensemble use, not intrinsic or causal importance.',
-                 '对重复特征做单列置换会造出分布外组合，反映的是拟合集合的依赖方式，不是固有或因果重要性。'), {
+    sc.change(bi('In this small run, shuffling one twin column breaks their pairing and shows only which column the fitted forest leaned on, not causation.',
+                 '在这个小例子里，单打乱一列同源特征会拆散配对，测出的只是模型依赖了谁，而非因果作用。'), {
         'bt1': {'fill': GREY}, 'bt2': {'o': 1, 'fill': YELLOW},
     })
 

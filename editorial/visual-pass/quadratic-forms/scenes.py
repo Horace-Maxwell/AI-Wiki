@@ -35,15 +35,16 @@ dims = {}
 
 
 def scene_symmetric_part_only():
-    sc = Scene(bi('Only the symmetric part affects xᵀAx', '只有对称部分影响二次型 xᵀAx'), h=305)
+    sc = Scene(bi('Why only the symmetric half changes xᵀAx',
+                  '为什么只有矩阵的对称部分会影响 xᵀAx'), h=305)
 
     cw, ch = 46, 38
     xs = [32, 156, 280]
     y0 = 84
 
     sc.text('hA', xs[0] + cw - 2, y0 - 12, 'A', size=14, color=BLUE, weight=700, o=0)
-    sc.text('hS', xs[1] + cw - 2, y0 - 12, 'S = ½(A+Aᵀ)', size=13, color=TEAL, weight=700, o=0)
-    sc.text('hK', xs[2] + cw - 2, y0 - 12, 'K = ½(A−Aᵀ)', size=13, color=RED, weight=700, o=0)
+    sc.text('hS', xs[1] + cw - 2, y0 - 12, bi('even part S', '对称部分 S'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('hK', xs[2] + cw - 2, y0 - 12, bi('cancel part K', '抵消部分 K'), size=13, color=RED, weight=700, o=0)
     sc.text('eq', 138, y0 + ch - 2 + 5, '=', size=18, color=WHITE, weight=700, o=0)
     sc.text('pl', 262, y0 + ch - 2 + 5, '+', size=18, color=WHITE, weight=700, o=0)
 
@@ -59,14 +60,15 @@ def scene_symmetric_part_only():
                         f'{M[i][j]:g}', size=14, color=WHITE, weight=700, o=0)
                 mat_ids[tag].extend([bid, tid])
 
-    sc.rect('b1', 20, 182, 360, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('b1', 16, 182, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('t1', 200, 182 + 19 + 5,
-            f'x=(1,−1):   xᵀKx = {val_k:g}   ⇒   xᵀAx = xᵀSx = {val_s:g}',
+            f'x=(1,−1):   xᵀKx = {val_k:g}   →   xᵀAx = xᵀSx = {val_s:g}',
             size=13, color=YELLOW, weight=700, o=0)
 
-    sc.rect('b2', 20, 232, 360, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('b2', 16, 232, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('t2', 200, 232 + 19 + 5,
-            f'∇q(x) = 2Sx = ({grad_s[0]:g}, {grad_s[1]:g})   ≠   2Ax = ({wrong_grad[0]:g}, {wrong_grad[1]:g})',
+            bi(f'slope 2Sx = ({grad_s[0]:g}, {grad_s[1]:g}), not 2Ax = ({wrong_grad[0]:g}, {wrong_grad[1]:g})',
+               f'斜率 2Sx = ({grad_s[0]:g}, {grad_s[1]:g})，不是 2Ax = ({wrong_grad[0]:g}, {wrong_grad[1]:g})'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Split nonsymmetric A into S + K
@@ -78,17 +80,17 @@ def scene_symmetric_part_only():
         for j in range(2):
             s1[f'ab-{i}-{j}'] = {'o': 1, 'stroke': YELLOW}
     s1['hA'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi('Split nonsymmetric A = [[2, 3], [1, 4]] into its symmetric part S and skew-symmetric part K.',
-                 '把非对称矩阵 A = [[2, 3], [1, 4]] 拆成对称部分 S 与反对称部分 K。'), s1)
+    sc.change(bi('Split uneven matrix [[2, 3], [1, 4]] into two halves: a symmetric part S (mirror entries averaged) and an opposite-sign part K.',
+                 '把不对称的矩阵 [[2, 3], [1, 4]] 拆成两半：把镜像位置的数取平均得到的对称部分 S，与正负相反的抵消部分 K。'), s1)
 
     # Step 2: Skew part K vanishes in x^T K x
-    s2 = {'hA': {'fill': BLUE}, 'hK': {'fill': YELLOW}, 'b1': {'o': 1}, 't1': {'o': 1}}
+    s2 = {'hA': {'fill': BLUE}, 'hK': {'fill': YELLOW}, 'b1': {'o': 1, 'stroke': YELLOW}, 't1': {'o': 1, 'fill': YELLOW}}
     for i in range(2):
         for j in range(2):
             s2[f'ab-{i}-{j}'] = {'stroke': BLUE}
             s2[f'kb-{i}-{j}'] = {'stroke': YELLOW}
-    sc.change(bi(f'Because Kᵀ = −K, the skew term cancels identically: xᵀKx = {val_k:g} for every x, including (1, −1).',
-                 f'由于 Kᵀ = −K，反对称项恒为零：对任意 x（包括 (1, −1)）都有 xᵀKx = {val_k:g}。'), s2)
+    sc.change(bi(f'In K, the +1 and −1 cross terms always cancel each other out, so xᵀKx = {val_k:g} for every vector x.',
+                 f'在 K 里，+1 与 −1 两个交叉项永远互相抵消，因此对任何向量 x 都有 xᵀKx = {val_k:g}。'), s2)
 
     # Step 3: Only S determines x^T A x
     s3 = {'hK': {'fill': RED}, 'hS': {'fill': YELLOW}, 'b1': {'stroke': TEAL}, 't1': {'fill': TEAL}}
@@ -96,22 +98,23 @@ def scene_symmetric_part_only():
         for j in range(2):
             s3[f'kb-{i}-{j}'] = {'stroke': RED}
             s3[f'sb-{i}-{j}'] = {'stroke': YELLOW}
-    sc.change(bi(f'Therefore A and S define the exact same quadratic form: at x = (1, −1), xᵀAx = xᵀSx = {val_s:g}.',
-                 f'因此 A 与 S 定义完全相同的二次型：在 x = (1, −1) 处，xᵀAx = xᵀSx = {val_s:g}。'), s3)
+    sc.change(bi(f'Only symmetric S survives: at x = (1, −1), both A and S give the exact same quadratic score, {val_s:g}.',
+                 f'真正起作用的只有对称的 S：在 x = (1, −1) 处，用 A 和用 S 算出的二次得分都是 {val_s:g}。'), s3)
 
     # Step 4: Gradient uses 2Sx, not 2Ax
     s4 = {'hS': {'fill': TEAL}, 'b2': {'o': 1}, 't2': {'o': 1}}
     for i in range(2):
         for j in range(2):
             s4[f'sb-{i}-{j}'] = {'stroke': TEAL}
-    sc.change(bi(f'For the gradient, use 2Sx = (A+Aᵀ)x = ({grad_s[0]:g}, {grad_s[1]:g})—dropping the symmetrization gives 2Ax = ({wrong_grad[0]:g}, {wrong_grad[1]:g}).',
-                 f'求梯度必须用 2Sx = (A+Aᵀ)x = ({grad_s[0]:g}, {grad_s[1]:g})，若忘掉对称化会错算成 2Ax = ({wrong_grad[0]:g}, {wrong_grad[1]:g})。'), s4)
+    sc.change(bi(f'For the steepest-rise slope (gradient), double Sx to get ({grad_s[0]:g}, {grad_s[1]:g}); forgetting to average A first gives ({wrong_grad[0]:g}, {wrong_grad[1]:g}), which is wrong.',
+                 f'求斜率（梯度）时要用 Sx 的两倍，得 ({grad_s[0]:g}, {grad_s[1]:g})；若忘掉先取对称部分，会错算成 ({wrong_grad[0]:g}, {wrong_grad[1]:g})。'), s4)
 
     return sc
 
 
 def scene_bowl_vs_saddle():
-    sc = Scene(bi('Bowl vs. saddle on unit directions', '单位方向上的碗状与鞍状二次型'), h=305)
+    sc = Scene(bi('Bowl vs saddle: checking axes misses dips',
+                  '碗形还是马鞍形：只看坐标轴会漏掉凹谷'), h=305)
 
     # Left: unit circle (equal=True)
     axL = Axes(sc, 'axL', x=36, y=72, w=116, h=116,
@@ -127,61 +130,63 @@ def scene_bowl_vs_saddle():
     sc.arrow('vneg', ox, oy, axL.X(math.cos(ang)), axL.Y(math.sin(ang)), color=YELLOW, sw=2.5, o=0)
     sc.text('lneg', axL.X(-0.74), axL.Y(1.1), '135°', size=13, color=YELLOW, weight=700, anchor='start', o=0)
 
-    # Right: q(u) vs angle in [0, 180]
+    # Right: score vs angle in [0, 180]
     axR = Axes(sc, 'axR', x=204, y=62, w=176, h=144,
                xlim=(0, 180), ylim=(-1.5, 5.6),
                xticks=[0, 45, 90, 135, 180], yticks=[-1, 0, 1, 2, 3, 4],
-               xlabel='φ (°)', ylabel='q(u)', shown=False)
+               xlabel=bi('angle φ (°)', '方向角 φ (°)'), ylabel=bi('score', '得分'), shown=False)
 
     degs = [i * 3 for i in range(61)]
     s_vals = [qdir(S, d) for d in degs]
     m_vals = [qdir(M_ind, d) for d in degs]
-    min_s = 3.0 - math.sqrt(5.0)  # exact minimum eigenvalue of S = [[2,2],[2,4]]
     m_axis = qdir(M_ind, 0)       # 1.0
     m_135 = qdir(M_ind, 135)      # -1.0
 
     sc.line('zline', axR.X(0), axR.Y(0), axR.X(180), axR.Y(0), color=GREY, sw=1.3, dash='4 3', o=0)
-    sc.polyline('c-s', axR.pts(degs, s_vals), color=YELLOW, sw=2.6, o=0)
-    sc.polyline('c-m', axR.pts(degs, m_vals), color=YELLOW, sw=2.6, o=0)
+    sc.polyline('c-s', axR.pts(degs, s_vals), color=TEAL, sw=2.6, o=0)
+    sc.polyline('c-m', axR.pts(degs, m_vals), color=RED, sw=2.6, o=0)
 
-    sc.circle('da0', axR.X(0), axR.Y(m_axis), 4.5, fill=YELLOW, o=0)
-    sc.circle('da90', axR.X(90), axR.Y(m_axis), 4.5, fill=YELLOW, o=0)
-    sc.circle('dm135', axR.X(135), axR.Y(m_135), 5.0, fill=YELLOW, o=0)
+    sc.circle('da0', axR.X(0), axR.Y(m_axis), 4.5, fill=RED, o=0)
+    sc.circle('da90', axR.X(90), axR.Y(m_axis), 4.5, fill=RED, o=0)
+    sc.circle('dm135', axR.X(135), axR.Y(m_135), 5.0, fill=RED, o=0)
 
-    sc.text('leg-s', 252, 48, 'S > 0', size=13, color=TEAL, weight=700, anchor='start', o=0)
-    sc.text('leg-m', 380, 48, f'M → {m_135:g}', size=13, color=RED, weight=700, anchor='end', o=0)
+    sc.text('leg-s', 238, 40, bi('bowl S > 0', '碗形 S > 0'), size=13, color=TEAL, weight=700, anchor='start', o=0)
+    sc.text('leg-m', 386, 56, bi(f'saddle M → {m_135:g}', f'鞍形 M → {m_135:g}'), size=13, color=RED, weight=700, anchor='end', o=0)
 
-    sc.rect('bar', 20, 248, 360, 34, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.rect('bar', 16, 248, 368, 34, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
     sc.text('bar-t', 200, 248 + 17 + 5,
-            bi(f'At (1, −1), M gives {ind_val_pt:g} < 0 despite +1 on axes',
-               f'在 (1, −1) 处 M 给出 {ind_val_pt:g} < 0，尽管两轴均为 +1'),
+            bi(f'At (1, −1), M gives {ind_val_pt:g} despite +1 on both axes',
+               f'两轴上都是 +1，但 M 在 (1, −1) 处跌到 {ind_val_pt:g}'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Bowl S = [[2,2],[2,4]] stays > 0 everywhere
     s1 = axL.show(1)
     s1.update(axR.show(1))
     s1.update({'lx0': {'o': 1}, 'ly0': {'o': 1}, 'ucirc': {'o': 1},
-               'zline': {'o': 1}, 'c-s': {'o': 1}, 'leg-s': {'o': 1, 'fill': YELLOW}})
-    sc.change(bi(f'For S = [[2, 2], [2, 4]], q(u) stays strictly positive across all unit angles (min 3−√5 ≈ {min_s:.2f}): a bowl.',
-                 f'对 S = [[2, 2], [2, 4]]，所有单位方向上的 q(u) 都严格为正（最小值 3−√5 ≈ {min_s:.2f}），呈碗状。'), s1)
+               'zline': {'o': 1}, 'c-s': {'o': 1, 'stroke': YELLOW}, 'leg-s': {'o': 1, 'fill': YELLOW}})
+    sc.change(bi('For S = [[2, 2], [2, 4]], turning across every compass angle keeps the score strictly positive—the surface curves upward like a bowl.',
+                 '对 S = [[2, 2], [2, 4]]，转遍所有方向角得分都严格大于零，曲面像一只朝上开口的碗。'), s1)
 
     # Step 2: Indefinite M = [[1,2],[2,1]] is +1 on both axes
-    sc.change(bi(f'Now test M = [[1, 2], [2, 1]]: on both coordinate axes φ = 0° and 90°, it looks positive ({m_axis:g}).',
-                 f'再看 M = [[1, 2], [2, 1]]：在 φ = 0° 和 90° 两条坐标轴上它都取正值 {m_axis:g}。'), {
+    sc.change(bi('Now check M = [[1, 2], [2, 1]]: right along the horizontal and vertical axes, its score is positive too.',
+                 '再看 M = [[1, 2], [2, 1]]：单沿着横轴与纵轴两个方向检查时，它的得分同样是正数。'), {
         'c-s': {'stroke': TEAL, 'o': 0.7}, 'leg-s': {'fill': TEAL},
-        'c-m': {'o': 1}, 'da0': {'o': 1}, 'da90': {'o': 1}, 'leg-m': {'o': 1, 'fill': YELLOW},
+        'c-m': {'o': 1, 'stroke': YELLOW},
+        'da0': {'o': 1, 'fill': YELLOW}, 'da90': {'o': 1, 'fill': YELLOW},
+        'leg-m': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 3: Along 135 deg, M dips to -1
-    sc.change(bi(f'Along φ = 135° (direction (−1, 1)/√2), the cross term turns negative and q(u) drops to {m_135:g}.',
-                 f'转到 φ = 135°（方向 (−1, 1)/√2）时，交叉项变负，q(u) 跌到 {m_135:g}。'), {
+    sc.change(bi(f'Turn diagonally to 135°, where the two coordinates have opposite signs: the cross term pulls the score down to {m_135:g} (a saddle).',
+                 f'转到 135° 斜对角（两坐标异号）时，交叉项反过来拉低总和，得分跌到 {m_135:g}，呈马鞍形。'), {
         'da0': {'fill': RED, 'o': 0.7}, 'da90': {'fill': RED, 'o': 0.7},
-        'vneg': {'o': 1}, 'lneg': {'o': 1}, 'dm135': {'o': 1},
+        'vneg': {'o': 1, 'stroke': YELLOW}, 'lneg': {'o': 1, 'fill': YELLOW},
+        'dm135': {'o': 1, 'fill': YELLOW},
     })
 
     # Step 4: Takeaway scaling to (1,-1) -> -2
-    sc.change(bi(f'On the same line, x = (1, −1) gives xᵀMx = {ind_val_pt:g}: checking only axes misses saddle directions.',
-                 f'同一条直线上，x = (1, −1) 得 xᵀMx = {ind_val_pt:g}：只检查坐标轴会漏掉鞍点负方向。'), {
+    sc.change(bi(f'Stretch along that same diagonal to (1, −1) and xᵀMx drops to {ind_val_pt:g}—testing only the axes can hide downward directions.',
+                 f'沿同一斜线取 x = (1, −1) 时得分降为 {ind_val_pt:g}：只测坐标轴，很容易漏掉马鞍形的下降方向。'), {
         'c-m': {'stroke': RED}, 'dm135': {'fill': RED}, 'leg-m': {'fill': RED},
         'bar': {'o': 1}, 'bar-t': {'o': 1},
     })

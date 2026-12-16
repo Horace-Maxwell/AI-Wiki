@@ -19,9 +19,7 @@ denom_n = 2 ** n_trials                                 # 4096
 p10 = fair_tail(n_trials, x_obs)                        # 79/4096
 p9 = fair_tail(n_trials, x_prev)                        # 299/4096
 p10_two = fair_tail(n_trials, x_obs, True)              # 158/4096
-p10_two_num = int(p10_two * denom_n)                    # 158
 rejection = ns['rejection']                             # [10, 11, 12]
-rej_set = '{' + ', '.join(str(k) for k in rejection) + '}'
 fp = ns['false_positive']                               # 79/4096
 q_alt = ns['q']                                         # 3/4
 power = ns['power']                                     # ~0.3907
@@ -35,13 +33,13 @@ dims = {}
 
 
 def scene_exact_binomial_pvalues():
-    sc = Scene(bi(f'Exact binomial p-values under H₀ (n={n_trials})',
-                  f'原假设 H₀ 下的精确二项 p 值（n={n_trials}）'), h=308)
+    sc = Scene(bi('How unusual are 10 wins out of 12?',
+                  '12 局赢 10 局有多罕见？'), h=308)
 
-    ax = Axes(sc, 'ax', x=44, y=50, w=198, h=146,
+    ax = Axes(sc, 'ax', x=44, y=50, w=196, h=146,
               xlim=(-0.6, 12.6), ylim=(0.0, 0.26),
               xticks=[0, 3, 6, 9, 12], yticks=[0, 0.1, 0.2],
-              xlabel='k', ylabel='P(X=k)', shown=False)
+              xlabel=bi('wins', '获胜局数'), ylabel=bi('chance', '概率'), shown=False)
 
     for k in range(n_trials + 1):
         cx = ax.X(k)
@@ -53,41 +51,42 @@ def scene_exact_binomial_pvalues():
     # Tail brackets + labels over the short tail bars (k <= 2 and k >= 10)
     y_br = ax.Y(0.055)
     sc.line('br-hi', ax.X(x_obs) - 4, y_br, ax.X(n_trials) + 4, y_br, color=YELLOW, sw=1.8, o=0)
-    sc.text('brl-hi', ax.X((x_obs + n_trials) / 2), y_br - 6, f'X≥{x_obs}',
+    sc.text('brl-hi', ax.X((x_obs + n_trials) / 2), y_br - 6, f'≥ {x_obs}',
             size=13, color=YELLOW, weight=700, o=0)
     sc.line('br-lo', ax.X(0) - 4, y_br, ax.X(x_lo) + 4, y_br, color=YELLOW, sw=1.8, o=0)
-    sc.text('brl-lo', ax.X(x_lo / 2), y_br - 6, f'X≤{x_lo}',
+    sc.text('brl-lo', ax.X(x_lo / 2), y_br - 6, f'≤ {x_lo}',
             size=13, color=YELLOW, weight=700, o=0)
 
     # Right summary card
-    sc.rect('card', 252, 50, 136, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 320, 70, bi('H₀: win prob = 1/2', 'H₀: 胜率 = 1/2'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 320, 98, f'X≥{x_obs}: {float(p10):.4f}', size=13, color=TEAL, weight=700, o=0)
-    sc.text('r2', 320, 124, f'X≥{x_prev}: {float(p9):.4f}', size=13, color=PURPLE, weight=700, o=0)
-    sc.text('r3', 320, 150, bi(f'2-side: {float(p10_two):.4f}', f'双侧: {float(p10_two):.4f}'), size=13, color=RED, weight=700, o=0)
-    sc.text('r4', 320, 178, f'α = {float(alpha):g}', size=13, color=GREY, weight=700, o=0)
+    sc.rect('card', 248, 50, 140, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 318, 70, bi('Fair 1/2 chance', '假定胜率 1/2'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 318, 98, bi(f'≥ {x_obs} wins: {float(p10):.4f}', f'≥ {x_obs} 胜: {float(p10):.4f}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r2', 318, 124, bi(f'≥ {x_prev} wins: {float(p9):.4f}', f'≥ {x_prev} 胜: {float(p9):.4f}'), size=13, color=PURPLE, weight=700, o=0)
+    sc.text('r3', 318, 150, bi(f'both ends: {float(p10_two):.4f}', f'双侧合计: {float(p10_two):.4f}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r4', 318, 178, bi(f'cutoff: {float(alpha):g}', f'阈值: {float(alpha):g}'), size=13, color=GREY, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('p-value is tail prob under H₀, NOT P(H₀ is true)',
-               'p 值是 H₀ 下的尾概率，不是“H₀ 为真”的概率'),
+    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('Rare under 1/2 luck ≠ chance that 1/2 luck is true',
+               '对半运气下很罕见 ≠ “纯靠运气”本身的概率'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Full Binomial(12, 0.5) null distribution
     s1 = ax.show(1)
-    s1.update({'card': {'o': 1}, 'ch': {'o': 1}, 'r4': {'o': 1}})
+    s1.update({'card': {'o': 1}, 'ch': {'o': 1, 'fill': YELLOW}, 'r4': {'o': 1, 'fill': YELLOW}})
     for k in range(n_trials + 1):
         s1[f'b-{k}'] = {'o': 1}
-    sc.change(bi(f'Under the fair-coin null H₀ (n={n_trials}, win prob 1/2), X ~ Binomial({n_trials}, 1/2) defines every outcome probability.',
-                 f'在公平原假设 H₀（n={n_trials}, 胜率 1/2）下，获胜次数 X ~ Binomial({n_trials}, 1/2)。'), s1)
+    sc.change(bi(f'In this made-up {n_trials}-trial contest, suppose each side has a 1/2 chance to win every trial, with a {float(alpha):g} surprise cutoff.',
+                 f'在这个 {n_trials} 局虚构比试里，先假定每局胜率都是 1/2，并把罕见阈值定在 {float(alpha):g}。'), s1)
 
     # Step 2: Upper tail X >= 10 gives 79/4096 = 0.0193 <= 0.05
-    s2 = {'r1': {'o': 1, 'fill': YELLOW}, 'br-hi': {'o': 1}, 'brl-hi': {'o': 1}}
+    s2 = {'ch': {'fill': GREY}, 'r4': {'fill': GREY},
+          'r1': {'o': 1, 'fill': YELLOW}, 'br-hi': {'o': 1}, 'brl-hi': {'o': 1}}
     for k in rejection:
         s2[f'b-{k}'] = {'fill': YELLOW, 'stroke': YELLOW}
-    sc.change(bi(f'For x={x_obs} wins, the prespecified upper-tail p-value is P(X ≥ {x_obs} | H₀) = {p10} ≈ {float(p10):.4f} ≤ {float(alpha):g}.',
-                 f'观测到 {x_obs} 次获胜时，预先指定的上尾 p 值为 P(X ≥ {x_obs} | H₀) = {p10} ≈ {float(p10):.4f} ≤ {float(alpha):g}。'), s2)
+    sc.change(bi(f'Winning {x_obs} or more trials happens only {p10} of the time (about {float(p10):.4f}), which falls below {float(alpha):g}.',
+                 f'赢下 {x_obs} 局及以上的概率只有 {p10}（约 {float(p10):.4f}），低于阈值 {float(alpha):g}。'), s2)
 
     # Step 3: Including k = 9 jumps to 299/4096 = 0.0730 > 0.05
     s3 = {'r1': {'fill': TEAL}, 'r2': {'o': 1, 'fill': YELLOW},
@@ -95,94 +94,105 @@ def scene_exact_binomial_pvalues():
           f'b-{x_prev}': {'fill': YELLOW, 'stroke': YELLOW}}
     for k in rejection:
         s3[f'b-{k}'] = {'fill': TEAL, 'stroke': TEAL}
-    sc.change(bi(f'At {x_prev} wins, the upper tail jumps to {p9} ≈ {float(p9):.4f} > {float(alpha):g}: discreteness keeps the α={float(alpha):g} cutoff at k ≥ {x_obs}.',
-                 f'赢 {x_prev} 次时上尾升至 {p9} ≈ {float(p9):.4f} > {float(alpha):g}：离散性使 α={float(alpha):g} 规则只在 k ≥ {x_obs} 拒绝。'), s3)
+    sc.change(bi(f'With {x_prev} wins, the chance of at least that many jumps to {float(p9):.4f}, above {float(alpha):g}—so whole-number counts keep the cutoff at {x_obs}.',
+                 f'若只赢 {x_prev} 局，赢到这么多或更多的概率就跳到 {float(p9):.4f}，超过 {float(alpha):g}，因此门槛只能设在 {x_obs} 局。'), s3)
 
     # Step 4: Two-sided highlights both tails (X <= 2 and X >= 10) -> 158/4096 = 0.0386
     s4 = {'r2': {'fill': PURPLE}, f'b-{x_prev}': {'fill': BLUE, 'stroke': BLUE},
           'r3': {'o': 1, 'fill': YELLOW},
           'br-hi': {'stroke': YELLOW}, 'brl-hi': {'fill': YELLOW},
-          'br-lo': {'o': 1}, 'brl-lo': {'o': 1},
-          'bar': {'o': 1}, 'bt': {'o': 1}}
+          'br-lo': {'o': 1}, 'brl-lo': {'o': 1}}
     for k in range(x_lo + 1):
         s4[f'b-{k}'] = {'fill': YELLOW, 'stroke': YELLOW}
     for k in rejection:
         s4[f'b-{k}'] = {'fill': YELLOW, 'stroke': YELLOW}
-    sc.change(bi(f'A two-sided test adds X ≤ {x_lo}, giving {p10_two_num}/{denom_n} ≈ {float(p10_two):.4f}; this is a tail prob assuming H₀, not P(H₀ true).',
-                 f'双侧检验加上下尾 X ≤ {x_lo} 得 {p10_two_num}/{denom_n} ≈ {float(p10_two):.4f}；它是 H₀ 成立时的尾概率，并非原假设为真的概率。'), s4)
+    sc.change(bi(f'Counting both extremes too ({x_lo} or fewer wins) gives a two-sided p-value of {float(p10_two):.4f}.',
+                 f'若把两端极端情况都算上（含 {x_lo} 胜及以下），双侧 p 值为 {float(p10_two):.4f}。'), s4)
+
+    # Step 5: Takeaway
+    s5 = {'r3': {'fill': PURPLE},
+          'br-hi': {'stroke': TEAL}, 'brl-hi': {'fill': TEAL},
+          'br-lo': {'stroke': PURPLE}, 'brl-lo': {'fill': PURPLE},
+          'bar': {'o': 1}, 'bt': {'o': 1}}
+    for k in range(x_lo + 1):
+        s5[f'b-{k}'] = {'fill': PURPLE, 'stroke': PURPLE}
+    for k in rejection:
+        s5[f'b-{k}'] = {'fill': TEAL, 'stroke': TEAL}
+    sc.change(bi('In this small example, a p-value measures how rare a score would be under 1/2 luck—never the chance that 1/2 luck is true.',
+                 '在这个小例子里，p 值只衡量假定对半运气时结果有多罕见，绝不是“纯靠运气”本身的概率。'), s5)
 
     return sc
 
 
 def scene_type1_error_vs_power():
-    sc = Scene(bi(f'Type I error vs. power at q = {q_alt} (n={n_trials})',
-                  f'第一类错误率与 q = {q_alt} 时的功效（n={n_trials}）'), h=308)
+    sc = Scene(bi('False alarms vs. catching a real advantage',
+                  '误报风险与识破真实优势的能力'), h=308)
 
-    ax = Axes(sc, 'ax', x=46, y=50, w=206, h=146,
+    ax = Axes(sc, 'ax', x=46, y=50, w=196, h=146,
               xlim=(-0.6, 12.6), ylim=(0.0, 0.28),
               xticks=[0, 3, 6, 9, 12], yticks=[0, 0.1, 0.2],
-              xlabel='k', ylabel='P(X=k)', shown=False)
+              xlabel=bi('wins', '获胜局数'), ylabel=bi('chance', '概率'), shown=False)
 
     # Rejection region shading k >= 10
     sc.rect('rej-bg', ax.X(x_obs - 0.5), ax.Y(0.27), ax.X(n_trials + 0.5) - ax.X(x_obs - 0.5), ax.Y(0) - ax.Y(0.27),
             fill=YELLOW, fill_opacity=0.14, stroke=YELLOW, sw=1.2, dash='3 2', o=0)
-    # outline turns grey after step 1 (set in s2)
 
     # Null curve (q = 1/2) and Alternative curve (q = 3/4)
     ks = list(range(n_trials + 1))
     sc.polyline('c-null', ax.pts(ks, [float(v) for v in pmf_null]), color=BLUE, sw=2.3, o=0)
     sc.polyline('c-alt', ax.pts(ks, [float(v) for v in pmf_alt]), color=TEAL, sw=2.3, o=0)
-    sc.text('l-null', ax.X(4.0), ax.Y(0.245), 'H₀', size=13, color=BLUE, weight=700, o=0)
-    sc.text('l-alt', ax.X(8.2), ax.Y(0.272), f'q = {q_alt}', size=13, color=TEAL, weight=700, anchor='end', o=0)
+    sc.text('l-null', ax.X(3.6), ax.Y(0.245), bi('1/2 luck', '胜率 1/2'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('l-alt', ax.X(8.3), ax.Y(0.272), bi(f'true {q_alt}', f'真实 {q_alt}'), size=13, color=TEAL, weight=700, anchor='end', o=0)
 
     for k in rejection:
         sc.circle(f'dn-{k}', ax.X(k), ax.Y(float(pmf_null[k])), 4.0, fill=RED, o=0)
         sc.circle(f'da-{k}', ax.X(k), ax.Y(float(pmf_alt[k])), 4.2, fill=TEAL, o=0)
 
     # Right summary card
-    sc.rect('card', 262, 50, 126, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
-    sc.text('ch', 325, 70, bi(f'Reject k ≥ {x_obs}', f'拒绝域 k ≥ {x_obs}'), size=13, color=GREY, weight=700, o=0)
-    sc.text('r1', 325, 98, bi(f'FP: {float(fp):.4f}', f'假阳性: {float(fp):.4f}'), size=13, color=RED, weight=700, o=0)
-    sc.text('r2', 325, 124, bi(f'limit α = {float(alpha):g}', f'上限 α = {float(alpha):g}'), size=13, color=BLUE, weight=700, o=0)
-    sc.text('r3', 325, 150, bi(f'power: {float(power):.3f}', f'功效: {float(power):.3f}'), size=13, color=TEAL, weight=700, o=0)
-    sc.text('r4', 325, 178, f'β = {float(beta_err):.3f}', size=13, color=PURPLE, weight=700, o=0)
+    sc.rect('card', 250, 50, 138, 146, fill='#172136', stroke=DIM, sw=1.3, rx=8, o=0)
+    sc.text('ch', 319, 70, bi(f'Rule: ≥ {x_obs} wins', f'规则: ≥ {x_obs} 胜'), size=13, color=GREY, weight=700, o=0)
+    sc.text('r1', 319, 98, bi(f'false alarm: {float(fp):.4f}', f'误报率: {float(fp):.4f}'), size=13, color=RED, weight=700, o=0)
+    sc.text('r2', 319, 124, bi(f'limit: {float(alpha):g}', f'上限: {float(alpha):g}'), size=13, color=BLUE, weight=700, o=0)
+    sc.text('r3', 319, 150, bi(f'caught: {float(power):.3f}', f'检出率: {float(power):.3f}'), size=13, color=TEAL, weight=700, o=0)
+    sc.text('r4', 319, 178, bi(f'missed: {float(beta_err):.3f}', f'漏判率: {float(beta_err):.3f}'), size=13, color=PURPLE, weight=700, o=0)
 
     # Bottom takeaway bar
-    sc.rect('bar', 20, 246, 366, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
-    sc.text('bt', 203, 246 + 19 + 5,
-            bi('Error rates belong to the rule; report effect size too',
-               '两类错误率属于检验规则；还应同时报告效应大小'),
+    sc.rect('bar', 16, 246, 368, 38, fill='#172136', stroke=YELLOW, sw=1.3, rx=7, o=0)
+    sc.text('bt', 200, 246 + 19 + 5,
+            bi('No alarm ≠ no difference; report the win share too',
+               '未过门槛不等于没差别；还应同时报告实际胜率'),
             size=13, color=YELLOW, weight=700, o=0)
 
     # Step 1: Null distribution and rejection region k >= 10
     s1 = ax.show(1)
     s1.update({'c-null': {'o': 1}, 'l-null': {'o': 1}, 'rej-bg': {'o': 1},
-               'card': {'o': 1}, 'ch': {'o': 1}, 'r2': {'o': 1}})
-    sc.change(bi(f'The level-{float(alpha):g} one-sided rule rejects H₀ when k ∈ {rej_set} (shaded right tail).',
-                 f'水平 α = {float(alpha):g} 的单侧检验在 k ∈ {rej_set}（右侧阴影区）拒绝原假设。'), s1)
+               'card': {'o': 1}, 'ch': {'o': 1, 'fill': YELLOW}, 'r2': {'o': 1, 'fill': YELLOW}})
+    sc.change(bi(f'In our made-up {n_trials}-trial test, staying under the {float(alpha):g} false-alarm limit means claiming an edge only at {x_obs} or more wins.',
+                 f'在这个 {n_trials} 局虚构测试里，为把误报控制在 {float(alpha):g} 以内，规定赢够 {x_obs} 局才判有优势。'), s1)
 
     # Step 2: Actual Type I error = 79/4096 = 0.0193 < 0.05
-    s2 = {'r1': {'o': 1, 'fill': YELLOW}, 'rej-bg': {'stroke': GREY}}
+    s2 = {'ch': {'fill': GREY}, 'r2': {'fill': BLUE},
+          'r1': {'o': 1, 'fill': YELLOW}, 'rej-bg': {'stroke': GREY}}
     for k in rejection:
         s2[f'dn-{k}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'Under H₀ (win prob 1/2), actual false-positive rate is {fp} ≈ {float(fp):.4f} — conservative below {float(alpha):g}.',
-                 f'原假设（胜率 1/2）下，实际第一类错误率为 {fp} ≈ {float(fp):.4f}，因离散性低于上限 {float(alpha):g}。'), s2)
+    sc.change(bi(f'If both sides are truly equal (1/2), landing in that shaded zone happens {fp} of the time—a {float(fp):.4f} false-alarm rate.',
+                 f'若双方其实实力相当（胜率 1/2），落入阴影区的概率为 {fp}，即实际误报率仅 {float(fp):.4f}。'), s2)
 
     # Step 3: Alternative q = 3/4 gives power ~0.391
     s3 = {'r1': {'fill': RED}, 'c-alt': {'o': 1, 'stroke': YELLOW}, 'l-alt': {'o': 1, 'fill': YELLOW}, 'r3': {'o': 1, 'fill': YELLOW}}
     for k in rejection:
         s3[f'dn-{k}'] = {'fill': RED}
         s3[f'da-{k}'] = {'o': 1, 'fill': YELLOW}
-    sc.change(bi(f'When true win rate is q = {q_alt}, the same rule rejects with power ≈ {float(power):.3f} (between 0.39 and 0.40).',
-                 f'当真实胜率为 q = {q_alt} 时，同一规则的检验功效约为 {float(power):.3f}（介于 0.39 与 0.40 之间）。'), s3)
+    sc.change(bi(f'If one side truly wins {q_alt} of its trials, this rule catches that advantage only about {float(power):.3f} of the time (power).',
+                 f'若某方真实胜率达 {q_alt}，这条规则也只有约 {float(power):.3f} 的概率能识破它（即检验功效）。'), s3)
 
-    # Step 4: Type II error beta ~0.609; failing to reject != proof of equality
-    s4 = {'c-alt': {'stroke': TEAL}, 'l-alt': {'fill': TEAL}, 'r3': {'fill': TEAL}, 'r4': {'o': 1, 'fill': YELLOW},
+    # Step 4: Takeaway
+    s4 = {'c-alt': {'stroke': TEAL}, 'l-alt': {'fill': TEAL}, 'r3': {'fill': TEAL}, 'r4': {'o': 1},
           'bar': {'o': 1}, 'bt': {'o': 1}}
     for k in rejection:
         s4[f'da-{k}'] = {'fill': TEAL}
-    sc.change(bi(f'Type II error is β ≈ {float(beta_err):.3f}: failing to reject does not prove H₀, and p-values do not measure effect size.',
-                 f'第二类错误率 β ≈ {float(beta_err):.3f}：未拒绝不证明 H₀ 成立，p 值也不衡量效应大小。'), s4)
+    sc.change(bi(f'In this small example, the rule misses a {q_alt} edge {float(beta_err):.3f} of the time—failing to pass a cutoff never proves two methods match.',
+                 f'在这个小例子里，面对 {q_alt} 的真实胜率仍有 {float(beta_err):.3f} 的概率漏判；未过门槛不代表两法无差别。'), s4)
 
     return sc
 
