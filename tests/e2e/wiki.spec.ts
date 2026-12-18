@@ -964,8 +964,8 @@ test('bidirectional context, debugging, learning curves and momentum methods pre
     await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (slug === 'learning-curves') {
-      await page.locator('figure img').scrollIntoViewIfNeeded();
-      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await page.locator('.article-prose figure:not([data-anim]) img').scrollIntoViewIfNeeded();
+      expect(await page.locator('.article-prose figure:not([data-anim]) img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await page.screenshot({ path: '/tmp/ai-wiki-learning-curves-mobile.png' });
     }
     await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
@@ -1117,8 +1117,8 @@ test('augmentation, interpolation and neural architecture experiments preserve b
     await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (slug === 'double-descent') {
-      await page.locator('figure img').scrollIntoViewIfNeeded();
-      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await page.locator('.article-prose figure:not([data-anim]) img').scrollIntoViewIfNeeded();
+      expect(await page.locator('.article-prose figure:not([data-anim]) img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await page.screenshot({ path: '/tmp/ai-wiki-double-descent-mobile.png' });
     }
     await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
@@ -1168,8 +1168,8 @@ test('efficient architectures, selective scans and graph experiments preserve bi
     await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (slug === 'mamba') {
-      await page.locator('figure img').scrollIntoViewIfNeeded();
-      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await page.locator('.article-prose figure:not([data-anim]) img').scrollIntoViewIfNeeded();
+      expect(await page.locator('.article-prose figure:not([data-anim]) img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await page.screenshot({ path: '/tmp/ai-wiki-mamba-mobile.png' });
     }
     await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
@@ -1232,8 +1232,8 @@ test('geometric structure, neural dynamics and representation experiments preser
     await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (slug === 'representation-learning') {
-      await page.locator('figure img').scrollIntoViewIfNeeded();
-      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await page.locator('.article-prose figure:not([data-anim]) img').scrollIntoViewIfNeeded();
+      expect(await page.locator('.article-prose figure:not([data-anim]) img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await page.screenshot({ path: '/tmp/ai-wiki-representation-learning-mobile.png' });
     }
     await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
@@ -1283,8 +1283,8 @@ test('regularized autoencoders and self-supervised learning experiments preserve
     await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (slug === 'barlow-twins') {
-      await page.locator('figure img').scrollIntoViewIfNeeded();
-      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await page.locator('.article-prose figure:not([data-anim]) img').scrollIntoViewIfNeeded();
+      expect(await page.locator('.article-prose figure:not([data-anim]) img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await page.screenshot({ path: '/tmp/ai-wiki-barlow-twins-mobile.png' });
     }
     await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
@@ -1334,9 +1334,9 @@ test('representation learning, masked reconstruction and metric experiments pres
     await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (slug === 'masked-autoencoders') {
-      await page.locator('figure img').scrollIntoViewIfNeeded();
-      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
-      await expect.poll(() => page.locator('figure img').evaluate((img: HTMLImageElement) => img.currentSrc)).toContain('zh-mobile.svg');
+      await page.locator('.article-prose figure:not([data-anim]) img').scrollIntoViewIfNeeded();
+      expect(await page.locator('.article-prose figure:not([data-anim]) img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await expect.poll(() => page.locator('.article-prose figure:not([data-anim]) img').evaluate((img: HTMLImageElement) => img.currentSrc)).toContain('zh-mobile.svg');
       await page.screenshot({ path: '/tmp/ai-wiki-masked-autoencoders-mobile.png' });
     }
     await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
@@ -1399,8 +1399,8 @@ test('representation audits, multi-view and semi-supervised experiments preserve
     await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (slug === 'pseudo-labeling') {
-      await page.locator('figure img').scrollIntoViewIfNeeded();
-      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await page.locator('.article-prose figure:not([data-anim]) img').scrollIntoViewIfNeeded();
+      expect(await page.locator('.article-prose figure:not([data-anim]) img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await page.screenshot({ path: '/tmp/ai-wiki-pseudo-labeling-mobile.png' });
     }
     await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
