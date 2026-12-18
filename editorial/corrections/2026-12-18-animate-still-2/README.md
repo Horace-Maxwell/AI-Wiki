@@ -1,0 +1,7 @@
+# Animations for articles with only a still picture: batch 2 (2026-12-18)
+
+- **Topics.** 35 topics, each in en and zh: in-context-learning, instruction-tuning, kv-cache, learning-curves, learning-rate-schedules, llm-calibration, llm-distillation, llm-hallucinations, actor-critic, advantage-estimation, alphazero, data-deduplication, data-mixtures, ddim, ddpg, ddpm, decoding-constraints, denoising-autoencoders, dependency-parsing, generative-evaluation, generative-memorization, generative-models, graph-attention, graph-neural-networks, graph-rag, hierarchical-rl, hmm-speech, hnsw, hubert, hybrid-search, image-classification, image-editing-models, image-restoration, image-retrieval, imitation-learning.
+- **What changed.** Each article already had a still picture; it gained one stepped animation that builds an idea step by step, placed away from the still picture. Text, formulas, code, exercises and the existing picture are unchanged.
+- **Who wrote it.** Gemini wrote the pictures through the Antigravity app, following `editorial/visual-pass/PICTURE-BRIEF.md` and `editorial/visual-pass/ANIMATE-STATIC.md`.
+- **Check.** `scripts/check-picture.py` passed for every topic. A separate Claude subagent then compared each picture with its article and with the existing still picture, following `editorial/visual-pass/PICTURE-CHECK.md` (an AI check, not human review).
+- **Preservation.** `preservation-report.json` confirms that every other file is identical to the commit this batch started from.
