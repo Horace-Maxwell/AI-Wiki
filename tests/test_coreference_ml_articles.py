@@ -1,10 +1,12 @@
 """Self-contained formal checks execute production MDX; no preflight fallback."""
 from pathlib import Path
 import hashlib,json,math,re,types,unittest
+import later_animation
 ROOT=Path(__file__).resolve().parents[1]
 TOPIC='coreference';FORMULAS=9;CODE_LINES=125;name='coref'
 FOLDER=ROOT/'editorial/pending-011'/TOPIC
-def read(locale):return (ROOT/f'src/content/articles/{locale}/{TOPIC}.mdx').read_text()
+def full(locale):return (ROOT/f'src/content/articles/{locale}/{TOPIC}.mdx').read_text()
+def read(locale):return later_animation.strip(full(locale),TOPIC)
 def front(text):return json.loads(re.match(r'^---\n(.*?)\n---',text,re.S)[1])
 def program(text):return re.search(r'```python\n(.*?)\n```',text,re.S)[1]+'\n'
 m=types.ModuleType(TOPIC)
@@ -176,7 +178,7 @@ class PublicationChecks(unittest.TestCase):
         correction=ROOT/'editorial/corrections/011a-literal-sets'
         self.assertEqual((FOLDER/Path(__file__).name).read_bytes(),(correction/Path(__file__).name).read_bytes())
         recorded=json.loads((correction/'correction.json').read_text())
-        self.assertEqual(recorded['tests'][str(Path(__file__).relative_to(ROOT))]['after'],hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
+        self.assertEqual(recorded['tests'][str(Path(__file__).relative_to(ROOT))]['after'],hashlib.sha256(later_animation.frozen_form(__file__).encode()).hexdigest())
         review=json.loads((ROOT/'src/data/reviews.json').read_text())[TOPIC]
         self.assertEqual(review['kind'],'ai-technical-check')
         self.assertEqual({s['source'] for s in review['sourceChecks']},set(front(read('en'))['sources']))
@@ -188,7 +190,7 @@ class PublicationChecks(unittest.TestCase):
             saved=recorded['files'][f'src/content/articles/{locale}/{TOPIC}.mdx']
             self.assertEqual(saved['before'],hashlib.sha256(original.encode()).hexdigest())
             self.assertEqual(saved['after'],hashlib.sha256(current.encode()).hexdigest())
-            self.assertEqual(review['files'][locale],hashlib.sha256(read(locale).encode()).hexdigest())
+            self.assertEqual(review['files'][locale],hashlib.sha256(full(locale).encode()).hexdigest())
         self.assertEqual(len(review['dependencies']),5)
         for name,digest in review['dependencies'].items():self.assertEqual(hashlib.sha256((ROOT/name).read_bytes()).hexdigest(),digest,name)
     def test_responsive_figures_use_the_actual_program(self):

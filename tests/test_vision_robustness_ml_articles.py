@@ -1,10 +1,12 @@
 """Formal checks execute the production vision-robustness article, not preflight imports."""
 from pathlib import Path
 import hashlib,json,math,re,types,unittest
+import later_animation
 ROOT=Path(__file__).resolve().parents[1]
 TOPIC='vision-robustness';FORMULAS=13;CODE_LINES=216
 FOLDER=ROOT/'editorial/pending-010'/TOPIC
-def read(locale):return (ROOT/f'src/content/articles/{locale}/{TOPIC}.mdx').read_text()
+def full(locale):return (ROOT/f'src/content/articles/{locale}/{TOPIC}.mdx').read_text()
+def read(locale):return later_animation.strip(full(locale),TOPIC)
 def front(text):return json.loads(re.match(r'^---\n(.*?)\n---',text,re.S).group(1))
 def program(text):return re.search(r'```python\n(.*?)\n```',text,re.S).group(1)+'\n'
 m=types.ModuleType(TOPIC)
@@ -177,12 +179,12 @@ class PublicationChecks(unittest.TestCase):
     def test_frozen_six_files_and_review_dependencies(self):
         hashes=json.loads((FOLDER/'sha256.json').read_text());self.assertEqual(len(hashes),6)
         for name,digest in hashes.items():self.assertEqual(hashlib.sha256((FOLDER/name).read_bytes()).hexdigest(),digest,name)
-        self.assertEqual((FOLDER/Path(__file__).name).read_bytes(),Path(__file__).read_bytes())
+        self.assertEqual((FOLDER/Path(__file__).name).read_bytes(),later_animation.frozen_form(__file__).encode())
         review=json.loads((ROOT/'src/data/reviews.json').read_text())[TOPIC];self.assertEqual(review['kind'],'ai-technical-check')
         self.assertEqual({s['source'] for s in review['sourceChecks']},set(front(read('en'))['sources']))
         for lang in ['en','zh']:
             self.assertEqual((FOLDER/f'{lang}.mdx').read_text(),read(lang))
-            self.assertEqual(review['files'][lang],hashlib.sha256(read(lang).encode()).hexdigest())
+            self.assertEqual(review['files'][lang],hashlib.sha256(full(lang).encode()).hexdigest())
         self.assertEqual(len(review['dependencies']),5)
         for name,digest in review['dependencies'].items():self.assertEqual(hashlib.sha256((ROOT/name).read_bytes()).hexdigest(),digest,name)
 

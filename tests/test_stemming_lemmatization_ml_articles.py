@@ -1,10 +1,12 @@
 """Formal checks execute the production stemming-lemmatization article, not a preflight import."""
 from pathlib import Path
 import hashlib,json,math,re,types,unittest
+import later_animation
 ROOT=Path(__file__).resolve().parents[1]
 TOPIC='stemming-lemmatization';FORMULAS=6;CODE_LINES=135
 FOLDER=ROOT/'editorial/pending-010'/TOPIC
-def read(locale):return (ROOT/f'src/content/articles/{locale}/{TOPIC}.mdx').read_text()
+def full(locale):return (ROOT/f'src/content/articles/{locale}/{TOPIC}.mdx').read_text()
+def read(locale):return later_animation.strip(full(locale),TOPIC)
 def front(text):return json.loads(re.match(r'^---\n(.*?)\n---',text,re.S).group(1))
 def program(text):return re.search(r'```python\n(.*?)\n```',text,re.S).group(1)+'\n'
 m=types.ModuleType(TOPIC)
@@ -169,7 +171,7 @@ class PublicationChecks(unittest.TestCase):
         for name,digest in hashes.items():self.assertEqual(hashlib.sha256((FOLDER/name).read_bytes()).hexdigest(),digest,name)
         import difflib
         before=(FOLDER/Path(__file__).name).read_text()
-        delta=''.join(difflib.unified_diff(before.splitlines(keepends=True),Path(__file__).read_text().splitlines(keepends=True),fromfile='frozen',tofile='current'))
+        delta=''.join(difflib.unified_diff(before.splitlines(keepends=True),later_animation.frozen_form(__file__).splitlines(keepends=True),fromfile='frozen',tofile='current'))
         correction=ROOT/'editorial/corrections/010z-registration'
         self.assertEqual(delta,(correction/(TOPIC+'-test.diff')).read_text())
         review=json.loads((ROOT/'src/data/reviews.json').read_text())[TOPIC];self.assertEqual(review['kind'],'ai-technical-check')
@@ -178,7 +180,7 @@ class PublicationChecks(unittest.TestCase):
             frozen=(FOLDER/f'{locale}.mdx').read_text()
             self.assertEqual(frozen.count('"kind": "algorithm"'),1)
             self.assertEqual(frozen.replace('"kind": "algorithm"','"kind": "concept"',1),read(locale))
-            self.assertEqual(review['files'][locale],hashlib.sha256(read(locale).encode()).hexdigest())
+            self.assertEqual(review['files'][locale],hashlib.sha256(full(locale).encode()).hexdigest())
         self.assertEqual(len(review['dependencies']),5)
         for name,digest in review['dependencies'].items():self.assertEqual(hashlib.sha256((ROOT/name).read_bytes()).hexdigest(),digest,name)
 

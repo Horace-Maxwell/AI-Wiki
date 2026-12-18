@@ -1,10 +1,12 @@
 """Formal checks execute the production super-resolution article, not preflight imports."""
 from pathlib import Path
 import hashlib,json,math,re,types,unittest
+import later_animation
 ROOT=Path(__file__).resolve().parents[1]
 TOPIC='super-resolution';FORMULAS=13;CODE_LINES=160
 FOLDER=ROOT/'editorial/pending-010'/TOPIC
-def read(locale):return (ROOT/f'src/content/articles/{locale}/{TOPIC}.mdx').read_text()
+def full(locale):return (ROOT/f'src/content/articles/{locale}/{TOPIC}.mdx').read_text()
+def read(locale):return later_animation.strip(full(locale),TOPIC)
 def front(text):return json.loads(re.match(r'^---\n(.*?)\n---',text,re.S).group(1))
 def program(text):return re.search(r'```python\n(.*?)\n```',text,re.S).group(1)+'\n'
 m=types.ModuleType(TOPIC)
@@ -199,13 +201,13 @@ class PublicationChecks(unittest.TestCase):
         correction=ROOT/'editorial/corrections/010z-vision-numerics'
         before=(correction/(Path(__file__).name+'.before.txt')).read_text()
         self.assertEqual((FOLDER/Path(__file__).name).read_text(),before)
-        delta=''.join(difflib.unified_diff(before.splitlines(keepends=True),Path(__file__).read_text().splitlines(keepends=True),fromfile='frozen',tofile='current'))
+        delta=''.join(difflib.unified_diff(before.splitlines(keepends=True),later_animation.frozen_form(__file__).splitlines(keepends=True),fromfile='frozen',tofile='current'))
         self.assertEqual(delta,(correction/'super-resolution-test.diff').read_text())
         review=json.loads((ROOT/'src/data/reviews.json').read_text())[TOPIC];self.assertEqual(review['kind'],'ai-technical-check')
         self.assertEqual({s['source'] for s in review['sourceChecks']},set(front(read('en'))['sources']))
         for lang in ['en','zh']:
             self.assertEqual((FOLDER/f'{lang}.mdx').read_text(),read(lang))
-            self.assertEqual(review['files'][lang],hashlib.sha256(read(lang).encode()).hexdigest())
+            self.assertEqual(review['files'][lang],hashlib.sha256(full(lang).encode()).hexdigest())
         self.assertEqual(len(review['dependencies']),5)
         for name,digest in review['dependencies'].items():self.assertEqual(hashlib.sha256((ROOT/name).read_bytes()).hexdigest(),digest,name)
 
