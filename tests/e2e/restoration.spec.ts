@@ -93,8 +93,8 @@ for (const topic of [
           await element.scrollIntoViewIfNeeded();
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         }
-        const img = page.locator('.article-prose figure img'); await img.scrollIntoViewIfNeeded();
-        const figureWidth = await page.locator('.article-prose figure').evaluate(node => node.getBoundingClientRect().width);
+        const img = page.locator('.article-prose figure:not([data-anim]) img'); await img.scrollIntoViewIfNeeded();
+        const figureWidth = await page.locator('.article-prose figure:not([data-anim])').evaluate(node => node.getBoundingClientRect().width);
         const proseWidth = await page.locator('.article-prose').evaluate(node => node.getBoundingClientRect().width);
         expect(figureWidth).toBeGreaterThanOrEqual(proseWidth - 1);
         await expect.poll(() => img.evaluate((node: HTMLImageElement) => node.complete && node.naturalWidth > 0)).toBe(true);
@@ -119,7 +119,7 @@ for (const topic of [
         });
         expect(clipped).toEqual([]);
         if (width !== 768) {
-          const figure = page.locator('.article-prose figure');
+          const figure = page.locator('.article-prose figure:not([data-anim])');
           if (width === 390) {
             const height = await figure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
             await page.setViewportSize({ width, height: height + 180 });

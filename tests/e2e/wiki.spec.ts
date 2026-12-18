@@ -1015,8 +1015,8 @@ test('adaptive optimizer state and learning-rate schedules preserve bilingual re
     await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (slug === 'cyclical-learning-rates') {
-      await page.locator('figure img').scrollIntoViewIfNeeded();
-      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await page.locator('.article-prose figure:not([data-anim]) img').scrollIntoViewIfNeeded();
+      expect(await page.locator('.article-prose figure:not([data-anim]) img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await page.screenshot({ path: '/tmp/ai-wiki-cyclical-learning-rates-mobile.png' });
     }
     await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
@@ -1066,8 +1066,8 @@ test('search budgets and training workflow semantics preserve bilingual reading 
     await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (slug === 'activation-checkpointing') {
-      await page.locator('figure img').scrollIntoViewIfNeeded();
-      expect(await page.locator('figure img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await page.locator('.article-prose figure:not([data-anim]) img').scrollIntoViewIfNeeded();
+      expect(await page.locator('.article-prose figure:not([data-anim]) img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await page.screenshot({ path: '/tmp/ai-wiki-activation-checkpointing-mobile.png' });
     }
     await expect(page.locator('astro-error-overlay, .katex-error')).toHaveCount(0);
@@ -1450,7 +1450,7 @@ test('thought history and representation geometry preserve bilingual reading and
     await page.locator('.article-prose h2').first().scrollIntoViewIfNeeded();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     if(slug==='representation-geometry') {
-      const chart=page.locator('.article-prose figure img');
+      const chart=page.locator('.article-prose figure:not([data-anim]) img');
       await chart.scrollIntoViewIfNeeded();
       await expect.poll(()=>chart.evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true);
       await page.screenshot({path:'/tmp/ai-wiki-representation-geometry-mobile.png'});
@@ -3999,13 +3999,13 @@ test('batch-ten U-Net preserves crop geometry and full training and bilingual in
         await page.locator('.article-prose .katex-display').nth(3).scrollIntoViewIfNeeded();
         await page.screenshot({ path: '/tmp/aiwiki-010j-zh-loss-mobile.png' });
       }
-      const figure = page.locator('.article-prose figure img');
+      const figure = page.locator('.article-prose figure:not([data-anim]) img');
       await figure.scrollIntoViewIfNeeded();
       await expect(figure).toBeVisible();
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      if (width !== 768) await page.locator('.article-prose figure').screenshot({ path: `/tmp/aiwiki-010j-${locale}-figure-${width}.png` });
+      if (width !== 768) await page.locator('.article-prose figure:not([data-anim])').screenshot({ path: `/tmp/aiwiki-010j-${locale}-figure-${width}.png` });
       if (locale === 'zh' && width !== 768) {
         await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
         await page.screenshot({ path: `/tmp/aiwiki-010j-unet-${width}.png` });
@@ -4078,13 +4078,13 @@ test('batch-ten semantic segmentation preserves pixel supervision and metrics an
         await page.locator('.article-prose .katex-display').nth(3).scrollIntoViewIfNeeded();
         await page.screenshot({ path: '/tmp/aiwiki-010i-zh-loss-mobile.png' });
       }
-      const figure = page.locator('.article-prose figure img');
+      const figure = page.locator('.article-prose figure:not([data-anim]) img');
       await figure.scrollIntoViewIfNeeded();
       await expect(figure).toBeVisible();
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      if (width !== 768) await page.locator('.article-prose figure').screenshot({ path: `/tmp/aiwiki-010i-${locale}-figure-${width}.png` });
+      if (width !== 768) await page.locator('.article-prose figure:not([data-anim])').screenshot({ path: `/tmp/aiwiki-010i-${locale}-figure-${width}.png` });
       if (locale === 'zh' && width !== 768) {
         await page.locator('.article-prose .katex-display').first().scrollIntoViewIfNeeded();
         await page.screenshot({ path: `/tmp/aiwiki-010i-semantic-${width}.png` });
@@ -4612,11 +4612,11 @@ for (const item of [
         await pre.scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         if (item.topic === 'instance-segmentation') {
-          const figure = page.locator('.article-prose figure img');
+          const figure = page.locator('.article-prose figure:not([data-anim]) img');
           await figure.scrollIntoViewIfNeeded();
           await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
           await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
-          if (width !== 768) await page.locator('.article-prose figure').screenshot({ path: `/tmp/aiwiki-010k-${locale}-figure-${width}.png` });
+          if (width !== 768) await page.locator('.article-prose figure:not([data-anim])').screenshot({ path: `/tmp/aiwiki-010k-${locale}-figure-${width}.png` });
         } else {
           await page.locator('.article-prose table').scrollIntoViewIfNeeded();
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -4687,12 +4687,12 @@ test('batch-ten SAM preserves prompt geometry and version boundaries in both lan
       }
       await pre.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      const figure = page.locator('.article-prose figure img');
+      const figure = page.locator('.article-prose figure:not([data-anim]) img');
       await figure.scrollIntoViewIfNeeded();
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
       if (width !== 768) {
-        const wholeFigure = page.locator('.article-prose figure');
+        const wholeFigure = page.locator('.article-prose figure:not([data-anim])');
         if (width === 390) {
           const height = await wholeFigure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
           await page.setViewportSize({ width, height: height + 180 });
@@ -4770,12 +4770,12 @@ test('batch-ten pose preserves coordinates association and evaluation in both la
       }
       await pre.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      const figure = page.locator('.article-prose figure img');
+      const figure = page.locator('.article-prose figure:not([data-anim]) img');
       await figure.scrollIntoViewIfNeeded();
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
       if (width !== 768) {
-        const wholeFigure = page.locator('.article-prose figure');
+        const wholeFigure = page.locator('.article-prose figure:not([data-anim])');
         if (width === 390) {
           const height = await wholeFigure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
           await page.setViewportSize({ width, height: height + 180 });
@@ -4857,12 +4857,12 @@ test('batch-ten face recognition preserves thresholds margins and unknown reject
       }
       await pre.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      const figure = page.locator('.article-prose figure img');
+      const figure = page.locator('.article-prose figure:not([data-anim]) img');
       await figure.scrollIntoViewIfNeeded();
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
       if (width !== 768) {
-        const wholeFigure = page.locator('.article-prose figure');
+        const wholeFigure = page.locator('.article-prose figure:not([data-anim])');
         if (width === 390) {
           const height = await wholeFigure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
           await page.setViewportSize({ width, height: height + 180 });
@@ -4937,12 +4937,12 @@ test('batch-ten OCR preserves CTC repeats decoding and document scope', async ({
       }
       await pre.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      const figure = page.locator('.article-prose figure img');
+      const figure = page.locator('.article-prose figure:not([data-anim]) img');
       await figure.scrollIntoViewIfNeeded();
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
       if (width !== 768) {
-        const wholeFigure = page.locator('.article-prose figure');
+        const wholeFigure = page.locator('.article-prose figure:not([data-anim])');
         if (width === 390) {
           const height = await wholeFigure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
           await page.setViewportSize({ width, height: height + 180 });
@@ -5017,12 +5017,12 @@ test('batch-ten image retrieval preserves geometry candidates and AP conventions
       }
       await pre.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      const figure = page.locator('.article-prose figure img');
+      const figure = page.locator('.article-prose figure:not([data-anim]) img');
       await figure.scrollIntoViewIfNeeded();
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
       if (width !== 768) {
-        const wholeFigure = page.locator('.article-prose figure');
+        const wholeFigure = page.locator('.article-prose figure:not([data-anim])');
         if (width === 390) {
           const height = await wholeFigure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
           await page.setViewportSize({ width, height: height + 180 });
@@ -5097,12 +5097,12 @@ test('batch-ten video-understanding preserves temporal evidence and evaluation',
       }
       await pre.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      const figure = page.locator('.article-prose figure img');
+      const figure = page.locator('.article-prose figure:not([data-anim]) img');
       await figure.scrollIntoViewIfNeeded();
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
       if (width !== 768) {
-        const wholeFigure = page.locator('.article-prose figure');
+        const wholeFigure = page.locator('.article-prose figure:not([data-anim])');
         if (width === 390) {
           const height = await wholeFigure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
           await page.setViewportSize({ width, height: height + 180 });
@@ -5177,12 +5177,12 @@ test('batch-ten action-recognition preserves temporal evidence and evaluation', 
       }
       await pre.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      const figure = page.locator('.article-prose figure img');
+      const figure = page.locator('.article-prose figure:not([data-anim]) img');
       await figure.scrollIntoViewIfNeeded();
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
       if (width !== 768) {
-        const wholeFigure = page.locator('.article-prose figure');
+        const wholeFigure = page.locator('.article-prose figure:not([data-anim])');
         if (width === 390) {
           const height = await wholeFigure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
           await page.setViewportSize({ width, height: height + 180 });
@@ -5257,7 +5257,7 @@ test('batch-ten object tracking preserves identity association and evaluation', 
       }
       await pre.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      const figure = page.locator('.article-prose figure img');
+      const figure = page.locator('.article-prose figure:not([data-anim]) img');
       await figure.scrollIntoViewIfNeeded();
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
@@ -5288,7 +5288,7 @@ test('batch-ten object tracking preserves identity association and evaluation', 
       });
       expect(clippedText).toEqual([]);
       if (width !== 768) {
-        const wholeFigure = page.locator('.article-prose figure');
+        const wholeFigure = page.locator('.article-prose figure:not([data-anim])');
         if (width === 390) {
           const height = await wholeFigure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
           await page.setViewportSize({ width, height: height + 180 });
@@ -5437,7 +5437,7 @@ for (const topic of depthStereoCases) {
         }
         await pre.scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-        const picture = page.locator('.article-prose figure img');
+        const picture = page.locator('.article-prose figure:not([data-anim]) img');
         await picture.scrollIntoViewIfNeeded();
         await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
         await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.currentSrc)).toContain(`/${locale}${width === 390 ? '-mobile' : ''}.svg`);
@@ -5461,7 +5461,7 @@ for (const topic of depthStereoCases) {
         });
         expect(clipped).toEqual([]);
         if (width !== 768) {
-          const figure = page.locator('.article-prose figure');
+          const figure = page.locator('.article-prose figure:not([data-anim])');
           if (width === 390) {
             const height = await figure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
             await page.setViewportSize({ width, height: height + 180 });
@@ -5547,8 +5547,8 @@ for (const topic of [
           await element.scrollIntoViewIfNeeded();
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         }
-        const img = page.locator('.article-prose figure img'); await img.scrollIntoViewIfNeeded();
-        const figureWidth = await page.locator('.article-prose figure').evaluate(node => node.getBoundingClientRect().width);
+        const img = page.locator('.article-prose figure:not([data-anim]) img'); await img.scrollIntoViewIfNeeded();
+        const figureWidth = await page.locator('.article-prose figure:not([data-anim])').evaluate(node => node.getBoundingClientRect().width);
         const proseWidth = await page.locator('.article-prose').evaluate(node => node.getBoundingClientRect().width);
         expect(figureWidth).toBeGreaterThanOrEqual(proseWidth - 1);
         await expect.poll(() => img.evaluate((node: HTMLImageElement) => node.complete && node.naturalWidth > 0)).toBe(true);
@@ -5573,7 +5573,7 @@ for (const topic of [
         });
         expect(clipped).toEqual([]);
         if (width !== 768) {
-          const figure = page.locator('.article-prose figure');
+          const figure = page.locator('.article-prose figure:not([data-anim])');
           if (width === 390) {
             const height = await figure.evaluate(node => Math.ceil(node.getBoundingClientRect().height));
             await page.setViewportSize({ width, height: height + 180 });
