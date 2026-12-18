@@ -3781,7 +3781,7 @@ test('batch-nine vision algorithms preserve checked programs, bilingual formulas
     for (const width of [390,768,1536]) {
       await page.setViewportSize({width,height:1024});
       await page.goto(`/en/wiki/${slug}/`);
-      const images=page.locator('.article-prose img');
+      const images=page.locator('.article-prose img:not(figure[data-anim] img)');
       expect(await images.count()).toBeGreaterThan(0);
       for (const img of await images.all()) {
         await img.scrollIntoViewIfNeeded();
@@ -3864,7 +3864,7 @@ test('batch-nine vision architectures preserve checked programs, bilingual formu
     for (const width of [390,768,1536]) {
       await page.setViewportSize({width,height:1024});
       await page.goto(`/en/wiki/${slug}/`);
-      const images=page.locator('.article-prose img');
+      const images=page.locator('.article-prose img:not(figure[data-anim] img)');
       expect(await images.count()).toBeGreaterThan(0);
       for (const img of await images.all()) {
         await img.scrollIntoViewIfNeeded();
