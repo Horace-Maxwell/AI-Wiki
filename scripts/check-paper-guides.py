@@ -22,6 +22,14 @@ BANNED = {
 KEYS = ['one', 'stuck', 'idea', 'like', 'found', 'limits', 'read', 'words']
 # Names a beginner has met in the lessons, or that only name a thing.
 KNOWN = r'AI|IQ|GPT(?:-\d(?:\.\d)?)?|ChatGPT|BERT|ImageNet|AlexNet|YouTube|OpenAI|DeepMind|AlphaGo|AlphaZero|AlphaFold|LaTeX|Q|K|V|US|UK|U\.S|PhD|CD|DVD|TV|DNA|3D|2D|I+|IBM|MIT|NASA|IMDb|GitHub|StarCraft|DeepSeek|LLaMA|LoRA|[KMGT]B|iPhone|McDonald|JavaScript|OK'
+# Words that are clear to a researcher only; the list of the plain-words boxes is used as well.
+JARGON = {
+    'en': r'\b(baselines?|zero-shot|few-shot|one-shot|fine-tun\w*|low-rank|batch size|dot products?|benchmarks?|compute(?= |\.|,)(?<!to compute)|converge\w*|exponents?|'
+          r'supervised|unsupervised|downstream|entailment|state-of-the-art|adversarial\w*|checkpoints?|end-to-end|throughput|latency|sequential\w*|'
+          r'architectures?|parameters?|dev|templates?|prompt tuning|residuals?|bound|sampling|autoencoders?|kernels?|corpus|corpora|tokeniz\w*)\b',
+    'zh': r'基线|零样本|少样本|单样本|微调|低秩|批大小|批量大小|点积|内积|基准|收敛|指数幂|有监督|无监督|监督学习|下游|蕴含|端到端|吞吐|延迟|架构|参数量|对抗网络|残差|自编码器|语料',
+}
+SENTENCE = {'en': 24, 'zh': 48}
 WORDS = dict(zip('zero one two three four five six seven eight nine ten eleven twelve'.split(), range(13)))
 
 
@@ -82,11 +90,17 @@ def check(path):
                 n, most = size(value, lang), LIMIT[lang][key]
                 if n > most:
                     say(f'{lang}.{key} has {n}, limit {most}: {value[:50]}')
+                for sentence in re.split(r'(?<=[.!?;:])\s+(?=[A-Z0-9“"a-z])|(?<=[。！？；])', value):
+                    if size(sentence, lang) > SENTENCE[lang]:
+                        say(f'{lang}.{key} has a sentence of {size(sentence, lang)}, limit {SENTENCE[lang]}; split it: {sentence[:44]}')
+                if key == 'found' and len(set(numbers(re.sub(r'[A-Za-z]+-?\d[\w.]*', '', value))) - {'100'}) > 3:
+                    say(f'{lang}.found has more than 3 numbers; keep the ones that make the point: {value[:44]}')
                 if m := re.search(BANNED[lang], value, re.I):
                     say(f'{lang}.{key} uses "{m[0]}"')
                 if re.search(r'[α-ωΑ-Ω\\$]|\w_\w', value):
                     say(f'{lang}.{key} has a formula, a Greek letter or code: {value[:50]}')
                 hard = {m[0].lower() for m in re.finditer(HARD[lang], value, re.I)}
+                hard |= {m[0].lower() for m in re.finditer(JARGON[lang], value, re.I)}
                 if key not in ('one', 'like'):
                     hard = {h for h in hard if h not in terms and h.rstrip('s') not in terms}
                 if hard:
