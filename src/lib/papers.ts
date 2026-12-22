@@ -1,6 +1,6 @@
 import { getCollection } from 'astro:content';
 import data from '../data/papers.json';
-import type { Bilingual, Locale, PaperGuide } from './types';
+import type { Locale, PaperGuide } from './types';
 
 export const papers = data as unknown as PaperGuide[];
 export const paperById = new Map(papers.map((p) => [p.id, p]));
