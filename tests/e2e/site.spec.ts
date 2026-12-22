@@ -41,6 +41,10 @@ for (const locale of ['zh', 'en'])
         'papers/attention-all-you-need/',
         'projects/',
         'projects/text-classification/',
+        'graph/?topic=softmax',
+        'sources/',
+        'catalogue/',
+        'history/',
       ]) {
         await page.goto(`/${locale}/${path}`);
         await ready(page);
