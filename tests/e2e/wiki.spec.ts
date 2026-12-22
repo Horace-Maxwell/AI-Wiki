@@ -3808,9 +3808,10 @@ test('knowledge graph distinguishes dependencies from sourced historical influen
   expect(errors).toEqual([]);
 });
 test('project assessment and versioned progress import/export', async ({ page }) => {
-  await page.goto('/zh/projects/');
-  await page.locator('#tabular').getByRole('checkbox').check();
-  await expect(page.locator('#tabular').getByRole('status')).toContainText('已保存');
+  await page.goto('/zh/projects/tabular/');
+  const mark = page.locator('.project-completion');
+  await mark.getByRole('checkbox').check();
+  await expect(mark.getByRole('status')).toContainText('已保存');
   await page.goto('/zh/learning/');
   await expect(
     page.locator('.lab-stat').filter({ hasText: '自己标记达标的项目' }).locator('strong'),

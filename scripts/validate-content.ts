@@ -316,6 +316,17 @@ for (const p of paths)
   for (const stage of p.stages)
     for (const id of stage.topics) ensure(catalogue.has(id), `Learning path topic missing ${id}`);
 ensure(new Set(timeline.map((e) => e.id)).size === timeline.length, 'Duplicate timeline IDs');
+const plainEvents = JSON.parse(readFileSync('src/data/timeline-plain.json', 'utf8')) as Record<
+  string,
+  { zh: string; en: string }
+>;
+for (const e of timeline)
+  ensure(plainEvents[e.id]?.zh && plainEvents[e.id]?.en, `Event ${e.id} has no plain sentence`);
+for (const id of Object.keys(plainEvents))
+  ensure(
+    timeline.some((e) => e.id === id),
+    `Plain sentence for unknown event ${id}`,
+  );
 ensure(new Set(projects.map((p) => p.id)).size === projects.length, 'Duplicate project IDs');
 const checked = bilingual.filter((id) =>
   articles.filter((a) => a.topic === id).every((a) => a.review === 'checked'),

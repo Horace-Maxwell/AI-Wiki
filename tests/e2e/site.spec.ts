@@ -39,6 +39,8 @@ for (const locale of ['zh', 'en'])
         'words/',
         'papers/',
         'papers/attention-all-you-need/',
+        'projects/',
+        'projects/text-classification/',
       ]) {
         await page.goto(`/${locale}/${path}`);
         await ready(page);
@@ -167,6 +169,30 @@ test('a paper guide says what was found, where it stands and where to go next', 
   await page.locator('[data-language-switch]').click();
   await expect(page).toHaveURL('/zh/papers/attention-all-you-need/');
   await expect(page.locator('.paper-found li').first()).toContainText('见原文表 2，PDF 第 8 页');
+});
+
+test('a project runs step by step and a change in one step reaches the next ones', async ({
+  page,
+}) => {
+  await page.goto('/en/projects/');
+  await page.getByRole('link', { name: /Build a spam filter/ }).click();
+  await ready(page);
+  const cell = (step: number) => page.locator(`#step-${step} .pycell`);
+  const run = (step: number) => cell(step).getByRole('button', { name: 'Run' }).click();
+  await run(5);
+  await expect(cell(5).locator('.pycell-out')).toContainText('5 of 6 right', { timeout: 60_000 });
+  const second = cell(2).getByRole('textbox');
+  await second.fill((await second.inputValue()).replace('return count', 'return cuont'));
+  await run(4);
+  await expect(cell(4).locator('.pycell-out')).toContainText('Step 2 has a mistake now');
+  await cell(2).getByRole('button', { name: 'Put the code back' }).click();
+  await run(4);
+  await expect(cell(4).locator('.pycell-out')).toContainText('free phone -> 10.0');
+  await page.getByRole('checkbox').check();
+  await page.goto('/en/projects/');
+  await expect(page.locator('#text-classification').getByText('Done')).toBeVisible();
+  await page.locator('[data-language-switch]').click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('动手做项目');
 });
 
 test('search engines and shared links get complete information', async ({ page, request }) => {
