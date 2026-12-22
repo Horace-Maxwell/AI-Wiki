@@ -32,6 +32,19 @@ const copy = {
     text: '目前的文字',
   },
 };
+/** Marks a reader could take for a mistake get their name. */
+const marks: Record<string, [en: string, zh: string]> = {
+  '-': ['hyphen', '连字符'],
+  '.': ['full stop', '句号'],
+  ',': ['comma', '逗号'],
+  ':': ['colon', '冒号'],
+  ';': ['semicolon', '分号'],
+  '?': ['question mark', '问号'],
+  '(': ['bracket', '括号'],
+  ')': ['bracket', '括号'],
+  '"': ['quotation mark', '引号'],
+  "'": ['apostrophe', '撇号'],
+};
 export interface Guess {
   text: string;
   p: number;
@@ -119,6 +132,9 @@ export default function HomeModel({
             <button type="button" disabled={full} onClick={() => pick(text)}>
               <span lang="en" title={text.startsWith(' ') ? undefined : t.joins}>
                 {text.startsWith(' ') ? text.trim() : /[a-z0-9]/.test(text) ? `…${text}` : text}
+                {marks[text.trim()] && (
+                  <small lang={locale}> {marks[text.trim()]![locale === 'zh' ? 1 : 0]}</small>
+                )}
               </span>
               <span className="home-model-bar">
                 <b style={{ width: `${(p / biggest) * 100}%` }} />

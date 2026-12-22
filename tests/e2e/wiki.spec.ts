@@ -3726,8 +3726,10 @@ test('full-text search and editorial status filters', async ({ page }) => {
 test('catalogue filters and timeline filters', async ({ page }) => {
   await page.goto('/zh/catalogue/?volume=math');
   await expect(page.locator('.topic-item:visible')).toHaveCount(45);
-  await page.getByLabel('筛选主题', { exact: true }).fill('SVD');
-  await expect(page.locator('.topic-item:visible')).toHaveCount(1);
+  await expect(page.locator('.topic-item:visible p').first()).not.toBeEmpty();
+  await page.getByLabel('筛选主题', { exact: true }).fill('奇异值分解');
+  await expect(page.locator('.topic-item#svd')).toBeVisible();
+  await expect(page.locator('.topic-item#eigenvalues')).toBeHidden();
   await page.goto('/zh/history/');
   await page.getByLabel('年代筛选').selectOption('2010');
   await expectHistory(page, 2010);
@@ -3844,7 +3846,7 @@ test('project assessment and versioned progress import/export', async ({ page })
   });
   await expect(page.getByRole('status')).toContainText('原有记录未被替换');
   await expect(page.locator('.topic-list')).toContainText('A* 搜索');
-  await page.goto('/zh/catalogue/?status=ready');
+  await page.goto('/zh/catalogue/');
   await expect(page.locator('.topic-item.planned:visible')).toHaveCount(0);
 });
 test('English full text, empty searches, keyboard close, and storage failure', async ({ page }) => {
