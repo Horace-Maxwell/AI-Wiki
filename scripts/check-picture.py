@@ -118,8 +118,10 @@ def seen(data):
             top, foot = y + 4 - 0.76 * float(a.get('font-size', 12)), y + 4 + 0.2 * float(a.get('font-size', 12))
             for b in now_boxes(now, kind):
                 bx, by = b['x'] + b.get('tx', 0), b['y'] + b.get('ty', 0)
-                if x > bx - 2 and x + w < bx + b['width'] + 2 and any(top + 2.5 < edge < foot - 2.5 for edge in (by, by + b['height'])):
-                    note = f'step {i}: text {k} ({t}) lies across the border of a box; move one of them'
+                if x > bx - 2 and x + w < bx + b['width'] + 2 and (
+                        any(top + 2.5 < edge < foot - 2.5 for edge in (by, by + b['height']))
+                        or y + 1 > by + b['height'] and top < by + b['height'] + 0.5 or y + 4 < by < y + 5.5):
+                    note = f'step {i}: text {k} ({t}) touches or crosses the border of a box; move one of them'
                     if not any(f'text {k} (' in o and 'border' in o for o in out):
                         out.append(note)
             for b in below:
