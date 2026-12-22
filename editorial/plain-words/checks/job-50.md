@@ -17,3 +17,9 @@
 - ai-open-problems: toy result told as fact; "drift" → made-up test; inputs change
 
 Checked 20 topics, changed 17. AI check, not a human review.
+
+## Last pass
+- fuzzy-control: said all 4 rules add power; in the article only one does → rules such as add power or hold steady
+- ant-colony: 20 of 30 was stated as certain; it is an average, as the Chinese says
+
+Read 20 topics, corrected 2. AI check, not a human review.

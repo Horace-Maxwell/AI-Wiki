@@ -62,7 +62,9 @@ const shortCode = {
 export default defineConfig({
   site: 'https://ai-wiki.horace-maxwell-dong.workers.dev',
   output: 'static',
-  integrations: [react(), mdx()],
+  // Keep the parts that never change as plain HTML: a formula is hundreds of elements, and 2,000 articles
+  // of them as program objects need more memory than the build machine has.
+  integrations: [react(), mdx({ optimize: true })],
   markdown: {
     processor: unified({
       remarkPlugins: [remarkMath, remarkDisplayMath, remarkEnglishSpacing],

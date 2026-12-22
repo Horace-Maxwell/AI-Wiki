@@ -11,3 +11,8 @@
 - activation-patching: Chinese said "the first key step", English "one step" → 某一个
 
 Checked 20 topics, changed 11. AI check, not a human review.
+
+## Last pass
+- interpretable-models: Chinese said 70 or older, article and English say over 70
+
+Read 20 topics, corrected 1. AI check, not a human review.

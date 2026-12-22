@@ -34,3 +34,10 @@ Checked 20 topics, changed 11. AI check, not a human review.
 - smt: switch setting and "-2" start time → times in hours
 
 Checked 20 topics, changed 18. AI check, not a human review.
+
+## Last pass
+
+- local-search: scores 6 and 10 were impossible without link weights -> weights 2, 3, 2, 3 stated
+- minimax: Chinese said tic-tac-toe where English says checkers -> checkers
+
+Read 20 topics, corrected 2. AI check, not a human review.

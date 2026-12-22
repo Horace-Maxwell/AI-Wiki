@@ -11,3 +11,9 @@
 - all-reduce: "exact sum"; example never said every shop ends with the totals → added
 
 Checked 20 topics, changed 11. AI check, not a human review.
+
+## Last pass
+- concept-activation-vectors: Chinese "认知更鸟" misreads → "认出知更鸟"
+- tensor-parallelism: "talk twice per step" is wrong (each layer needs several all-reduces per training step) → the chips keep swapping partial results
+
+Read 20 topics, corrected 2. AI check, not a human review.

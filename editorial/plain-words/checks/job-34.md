@@ -31,3 +31,10 @@ Checked 20 topics, changed 9. AI check, not a human review.
 - ida-star: "4-node graph", letter routes → direct road and longer cheaper road
 
 Checked 20 topics, changed 17. AI check, not a human review.
+
+## Last pass
+
+- gpu-computing: 35 boxes in teams of 16 do not need 4 teams -> 5 by 7 table with 4-by-4 blocks
+- a-star: a total of 6 is seen first only with a high guess at the school -> guess of 4 stated
+
+Read 20 topics, corrected 2. AI check, not a human review.

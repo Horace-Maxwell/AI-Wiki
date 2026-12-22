@@ -37,3 +37,8 @@ Checked 20 topics, changed 14. AI check, not a human review.
 - semantic-parsing: "executable program", "lightweight" and "outputs 2" → instructions a computer can run; a program that always says 2
 
 Second read of 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+
+
+Read 20 topics, corrected 0. AI check, not a human review.

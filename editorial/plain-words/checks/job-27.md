@@ -25,3 +25,10 @@ Checked 20 topics, changed 5. AI check, not a human review.
 - td-lambda: "score targets", "weighted mix", tallies → dial that sets how far to look
 
 Checked 20 topics, changed 15. AI check, not a human review.
+
+## Last pass
+
+- gaussian-splatting: farther stamps were said to show only where front stamps are see-through, even where nothing covers them -> front stamps hide them unless see-through
+- temporal-difference: target 0.9 could not be reached without the discount -> states that later points count 0.9 times
+
+Read 20 topics, corrected 2. AI check, not a human review.

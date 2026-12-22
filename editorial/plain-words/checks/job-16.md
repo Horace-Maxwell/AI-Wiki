@@ -39,3 +39,7 @@ Checked 20 topics, changed 16. AI check, not a human review.
 - coordinate-descent: a lowest point "(2/3, -1/3)" → two radio knobs that affect each other
 
 Second read of 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+
+Read 20 topics, corrected 0. AI check, not a human review.

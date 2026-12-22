@@ -35,3 +35,8 @@ Checked 20 topics, changed 12. AI check, not a human review.
 - scaling-laws: the example was a formula with a square root → a score with a lowest possible value, falling from 4.2 to 2.7
 
 Second read of 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+
+
+Read 20 topics, corrected 0. AI check, not a human review.

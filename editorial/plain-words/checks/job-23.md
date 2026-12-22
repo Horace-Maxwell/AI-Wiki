@@ -40,3 +40,8 @@ Checked 20 topics, changed 15. AI check, not a human review.
 - multi-agent-systems: "autonomous", "concurrency", "partial observability" → plain words
 
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+
+
+Read 20 topics, corrected 0. AI check, not a human review.

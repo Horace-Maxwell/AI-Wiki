@@ -30,3 +30,7 @@ Checked 20 topics, changed 5. AI check, not a human review.
 - dataset-documentation: "datasheet ... lifecycle" meanings → plain
 
 Second read of 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+- build-buy-decisions: the list of options had no "or" and read as a broken sentence
+Read 20 topics, corrected 1. AI check, not a human review.

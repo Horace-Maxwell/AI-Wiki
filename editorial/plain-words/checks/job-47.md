@@ -33,3 +33,9 @@ Checked 20 topics, changed 8. AI check, not a human review.
 - evaluation-reporting: "uncertainty", "Model Card", "error bar" → plain words
 
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+- effect-sizes: 30 g in 100,000 people is not "surely" beyond luck → probably not luck
+- regression-metrics: Chinese meanings of MAE and RMSE only repeated the term → they now say what is done
+- calibration-metrics: Chinese meaning of ECE only repeated the term → it now says what is measured
+Read 20 topics, corrected 3. AI check, not a human review.

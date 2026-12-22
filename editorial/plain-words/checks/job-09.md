@@ -40,3 +40,11 @@ Checked 20 topics, changed 17. AI check, not a human review.
 - graph-attention: "node features" and "first design" → dots choosing whom to listen to
 
 Second read of 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+
+- graph-attention: said the first version always ranks +1 higher (depends on what was learned) -> stated as a supposition
+- graph-convolutions: said the 3 in line drift to alike values; the article shows the middle stays higher -> says so; why and over-smoothing adjusted
+- gradient-accumulation: equal say for group averages is not always wrong -> "can get it wrong"
+
+Read 20 topics, corrected 3. AI check, not a human review.

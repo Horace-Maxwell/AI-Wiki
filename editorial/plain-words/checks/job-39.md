@@ -26,3 +26,8 @@ Checked 20 topics, changed 1. AI check, not a human review.
 - sim-to-real: "1-step motor delay", "system identification" plain; why sentence shortened
 
 Second read of 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+- pid-control: "the arm" appeared from nowhere (the example is a bucket) → "a robot arm" / 机械臂
+- grasping: Chinese definition required friction, which form closure does not need → the fingers together resist any push or twist, as in English
+Read 20 topics, corrected 2. AI check, not a human review.

@@ -30,3 +30,9 @@ Checked 20 topics, changed 7. AI check, not a human review.
 - td3: "target critics", "capped wiggle" → two score judges, blur the next move
 
 Checked 20 topics, changed 18. AI check, not a human review.
+
+## Last pass
+
+- td3: the second case of the twin-critic guesses was garbled -> says the lower guess, 0.7, is too low
+
+Read 20 topics, corrected 1. AI check, not a human review.

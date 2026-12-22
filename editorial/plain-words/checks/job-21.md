@@ -42,3 +42,8 @@ Checked 20 topics, changed 18. AI check, not a human review.
 - bi-encoders: "positive", "negatives", "representations", "cached" → right and wrong documents
 
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+
+
+Read 20 topics, corrected 0. AI check, not a human review.

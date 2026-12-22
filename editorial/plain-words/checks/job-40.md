@@ -29,3 +29,7 @@ Checked 20 topics, changed 4. AI check, not a human review.
 - potential-outcomes: "missing-data problem", "consistency", "SUTVA" meanings → plain
 
 Second read of 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+- confounding: the sum did not fix the outcome: it needs severe cases to recover less often, and the drug can even look harmful → both said
+Read 20 topics, corrected 1. AI check, not a human review.

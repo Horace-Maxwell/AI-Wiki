@@ -39,3 +39,8 @@ Checked 20 topics, changed 16. AI check, not a human review.
 - mixed-precision: two examples at once and "rounds straight to 0" → one tiny subtraction repeated 64 times
 
 Second read of 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+
+
+Read 20 topics, corrected 0. AI check, not a human review.

@@ -27,3 +27,10 @@ Checked 20 topics, changed 4. AI check, not a human review.
 - babbage-lovelace: "separate stored numbers", "symbols beyond numbers encoded" → plainer
 
 Checked 20 topics, changed 18. AI check, not a human review.
+
+## Last pass
+
+- dyna: 0.9 and 0.81 need full-size updates and 0.9 discount -> both stated
+- imitation-learning: 6 steps off lane holds only for a copy of 2 expert runs -> stated
+
+Read 20 topics, corrected 2. AI check, not a human review.

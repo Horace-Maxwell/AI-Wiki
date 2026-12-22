@@ -27,3 +27,6 @@ Checked 20 topics, changed 5. AI check, not a human review.
 - demand-forecasting: example held three unrelated facts and dropped one → one bakery that sells out early
 
 Second read of 20 topics, changed 17. AI check, not a human review.
+
+## Last pass
+Read 20 topics, corrected 0. AI check, not a human review.

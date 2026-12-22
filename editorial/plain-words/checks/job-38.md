@@ -22,3 +22,10 @@
 Several word meanings (spectral subtraction, formant, Griffin-Lim and others) were also reworded.
 
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+- robotics-overview: a single push does not give twice and half the distance (friction changes it); the article uses push then brake with no friction → that case, on very smooth ice
+- text-to-speech: Chinese "读音随意思变" reads as "pronounced at random" → the reading changes with the meaning
+- inverse-kinematics: Chinese said pointing at a spot, which has no reach limit → the fingertip touches it
+
+Read 20 topics, corrected 3. AI check, not a human review.

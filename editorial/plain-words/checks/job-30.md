@@ -28,3 +28,9 @@ Checked 20 topics, changed 8. AI check, not a human review.
 - shakey: "linked... computers" list and "valid paper plan" → plainer
 
 Checked 20 topics, changed 15. AI check, not a human review.
+
+## Last pass
+
+- alpac: made-up timings read as fact -> marked with Suppose
+
+Read 20 topics, corrected 1. AI check, not a human review.

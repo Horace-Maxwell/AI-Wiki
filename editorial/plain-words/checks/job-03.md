@@ -40,3 +40,8 @@ Checked 20 topics, changed 17. AI check, not a human review.
 - llm-limitations: the coin example did not say what "match" meant and used heavy meanings → tossed coins, same side up
 
 Second read of 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+
+
+Read 20 topics, corrected 0. AI check, not a human review.

@@ -36,3 +36,7 @@ Checked 20 topics, changed 11. AI check, not a human review.
 - misuse-dual-use: "marginal risk", "release gradient", "uplift" → plain words
 
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+- algorithmic-discrimination: garbled Chinese "得分群体查结果" (reads as "score groups") → 所以要分群体检查结果
+Read 20 topics, corrected 1. AI check, not a human review.

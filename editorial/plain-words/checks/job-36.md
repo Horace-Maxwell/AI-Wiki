@@ -43,3 +43,9 @@ Checked 20 topics, changed 18. AI check, not a human review.
 - strips: "backward goal regression", "compact add/delete format" → plain words
 
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+
+- horn-clauses: nothing followed because the start was never given as a fact -> the machine has started
+
+Read 20 topics, corrected 1. AI check, not a human review.

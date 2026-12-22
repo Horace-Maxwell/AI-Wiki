@@ -33,3 +33,8 @@ Checked 20 topics, changed 9. AI check, not a human review.
 - edge-ai: "megabits per second" and "0.08 kilobits" → bits each second
 
 Second read of 20 topics, changed 19. AI check, not a human review.
+
+## Last pass
+- dynamic-batching: a lift that waits a few milliseconds is not a real scene → a few seconds
+- edge-ai: 80 bits had no time unit → 80 bits a second
+Read 20 topics, corrected 2. AI check, not a human review.

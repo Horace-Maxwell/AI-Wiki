@@ -18,3 +18,7 @@
 - rnnt: "two axes", "3/81 terminal blank" → stays on one slice and writes aaa
 - whisper: "retries up to 6 times" wrong: 6 tries in all, so 5 retries → corrected; jargon removed
 Checked 20 topics, changed 19. AI check, not a human review.
+
+## Last pass
+
+Read 20 topics, corrected 0. AI check, not a human review.

@@ -31,3 +31,11 @@ Checked 20 topics, changed 9. AI check, not a human review.
 - sutton-barto: sequences (4,0,0) and "weighting future steps" → waiting keeps part of value
 
 Checked 20 topics, changed 17. AI check, not a human review.
+
+## Last pass
+
+- mccarthy: said Lisp was designed in 1960 -> published in 1960
+- newell-simon: 'needs and allows' misstated necessary and sufficient -> needed and enough
+- mit-ai-lab: Chinese sentence garbled the Project MAC relation -> rewritten to match English
+
+Read 20 topics, corrected 3. AI check, not a human review.

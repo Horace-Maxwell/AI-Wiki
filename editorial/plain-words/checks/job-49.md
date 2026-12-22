@@ -19,3 +19,8 @@
 - evolution-strategies: "CMA-ES", "black-box", "slopes" in why → plain
 - neuroevolution: "connection weights", "novelty search" → units and links
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+- eu-ai-act: said any output used in Europe binds you, without exceptions; Chinese overstated more → it can reach outside providers
+
+Read 20 topics, corrected 1. AI check, not a human review.

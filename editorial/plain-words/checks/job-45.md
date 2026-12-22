@@ -28,3 +28,10 @@ Checked 20 topics, changed 4. AI check, not a human review.
 - autonomous-driving: "separate modules", "hard safety overrides", "benchmarks" → plain
 
 Second read of 20 topics, changed 19. AI check, not a human review.
+
+## Last pass
+- medical-imaging: yellow paper marking hard questions gives no way to cheat → it marks the questions whose answer is yes
+- agriculture-ai: "a program named leaf diseases" read as the program's name → "a program identified leaf diseases"
+- protein-structure: "judged solved" overclaimed → largely solved / 基本解决
+- clinical-prediction: Chinese turned "may still rank" into a certainty → 也许仍能
+Read 20 topics, corrected 4. AI check, not a human review.

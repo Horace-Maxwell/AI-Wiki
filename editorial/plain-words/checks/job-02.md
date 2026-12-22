@@ -35,3 +35,9 @@ Checked 20 topics, changed 13. AI check, not a human review.
 - rlhf: "written grading rule" and "leash" meaning → plain wording
 
 Second read of 20 topics, changed 19. AI check, not a human review.
+
+## Last pass
+
+- long-context: en and zh explained different third words (position sweep / 相对位置); en zh now both explain relative position
+
+Read 20 topics, corrected 1. AI check, not a human review.
