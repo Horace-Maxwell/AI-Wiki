@@ -42,7 +42,17 @@ export interface TimelineEvent {
   sources: string[];
   directions: TimelineDirection[];
 }
-export type TimelineDirection = 'foundations' | 'logic' | 'control' | 'learning' | 'vision' | 'language' | 'search' | 'decision' | 'generation' | 'evaluation';
+export type TimelineDirection =
+  | 'foundations'
+  | 'logic'
+  | 'control'
+  | 'learning'
+  | 'vision'
+  | 'language'
+  | 'search'
+  | 'decision'
+  | 'generation'
+  | 'evaluation';
 export interface LearningPath {
   id: string;
   title: Bilingual;
