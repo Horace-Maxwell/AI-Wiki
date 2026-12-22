@@ -164,7 +164,7 @@ def scene_poisoning_and_filter():
     sc.text('acc-hd', 336, 44, bi('Test accuracy', '测试准确率'), size=13, fill=GREY, weight=600, o=0)
     sc.rect('acc-bg', bar_x, bar_bot - bar_max_h, bar_w, bar_max_h, fill='#172136', stroke=DIM, sw=1.2, rx=5, o=0)
     sc.rect('acc-bar', bar_x, y0, bar_w, h0, fill=TEAL, rx=5, o=0)
-    sc.text('acc-val', 336, y0 - 8, f'{acc_clean:.3f}', size=14, fill=TEAL, weight=700, o=0)
+    sc.text('acc-val', 336, bar_bot - bar_max_h - 8, f'{acc_clean:.3f}', size=14, fill=TEAL, weight=700, o=0)
     sc.text('chk-lbl', 336, 222, bi(f'radius {RADIUS:.1f}', f'检查半径 {RADIUS:.1f}'), size=13, fill=TEAL, o=0)
 
     # Bottom takeaway banner
@@ -192,7 +192,7 @@ def scene_poisoning_and_filter():
     s2 = {
         'bdry': {'x1': ax.X(pca[0]), 'y1': ax.Y(pca[1]), 'x2': ax.X(pcb[0]), 'y2': ax.Y(pcb[1]), 'stroke': YELLOW},
         'acc-bar': {'y': yc, 'height': hc, 'fill': RED},
-        'acc-val': {'y': yc - 8, 'text': f'{acc_corner:.3f}', 'fill': YELLOW},
+        'acc-val': {'text': f'{acc_corner:.3f}', 'fill': YELLOW},
         'lbl-corner': {'o': 1, 'fill': YELLOW,
                        'text': bi(f'+1 fake ({n_corner})', f'+1 假点 ({n_corner})')},
     }
@@ -209,7 +209,7 @@ def scene_poisoning_and_filter():
                        'text': bi(f'✗ {drop_corner}/{n_corner} dropped', f'✗ 过滤 {drop_corner}/{n_corner}')},
         'bdry': {'x1': ax.X(pfa[0]), 'y1': ax.Y(pfa[1]), 'x2': ax.X(pfb[0]), 'y2': ax.Y(pfb[1]), 'stroke': WHITE},
         'acc-bar': {'y': yf, 'height': hf, 'fill': TEAL},
-        'acc-val': {'y': yf - 8, 'text': f'{acc_filt:.3f}', 'fill': TEAL},
+        'acc-val': {'text': f'{acc_filt:.3f}', 'fill': TEAL},
     }
     for cid in corner_ids:
         s3[cid] = {'o': 0.3, 'fill': RED}
@@ -222,7 +222,7 @@ def scene_poisoning_and_filter():
         'targ-ring': {'o': 1, 'stroke': YELLOW},
         'bdry': {'x1': ax.X(pta[0]), 'y1': ax.Y(pta[1]), 'x2': ax.X(ptb[0]), 'y2': ax.Y(ptb[1]), 'stroke': YELLOW},
         'acc-bar': {'y': yt, 'height': ht, 'fill': TEAL},
-        'acc-val': {'y': yt - 8, 'text': f'{acc_targ:.3f}', 'fill': YELLOW},
+        'acc-val': {'text': f'{acc_targ:.3f}', 'fill': YELLOW},
         'chk-lbl': {'fill': YELLOW,
                     'text': bi(f'{k_targ}/{k_targ} kept inside', f'{k_targ}/{k_targ} 留在圈内')},
     }

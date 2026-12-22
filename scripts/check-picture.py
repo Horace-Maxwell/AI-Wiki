@@ -83,6 +83,11 @@ def light(rgb):
     return 0.2126 * r[0] + 0.7152 * r[1] + 0.0722 * r[2]
 
 
+def now_boxes(now, kind):
+    return [a for k, a in now.items() if kind[k] == 'rect' and a.get('o', 1) > 0.3 and a.get('stroke', 'none') != 'none'
+            and float(a['width']) > 40 and float(a['height']) > 14]
+
+
 def seen(data):
     """Parts that are given a colour or a text but never made visible, and words that vanish on a filled box."""
     rgb = lambda c: [int(c[i:i + 2], 16) for i in (1, 3, 5)]
@@ -110,6 +115,13 @@ def seen(data):
             x = a['x'] + a.get('tx', 0) - {'middle': w / 2, 'end': w}.get(a.get('text-anchor'), 0)
             y = a['y'] + a.get('ty', 0) - 4
             back = rgb(data['bg'])
+            top, foot = y + 4 - 0.76 * float(a.get('font-size', 12)), y + 4 + 0.2 * float(a.get('font-size', 12))
+            for b in now_boxes(now, kind):
+                bx, by = b['x'] + b.get('tx', 0), b['y'] + b.get('ty', 0)
+                if x > bx - 2 and x + w < bx + b['width'] + 2 and any(top + 2.5 < edge < foot - 2.5 for edge in (by, by + b['height'])):
+                    note = f'step {i}: text {k} ({t}) lies across the border of a box; move one of them'
+                    if not any(f'text {k} (' in o and 'border' in o for o in out):
+                        out.append(note)
             for b in below:
                 bx, by = b['x'] + b.get('tx', 0), b['y'] + b.get('ty', 0)
                 if min(x + w, bx + b['width']) - max(x, bx) > 0.6 * w and by <= y <= by + b['height']:
