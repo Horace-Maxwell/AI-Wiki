@@ -22,3 +22,8 @@
 Word meanings and "what"/"why" full of jargon were reworded in both languages.
 
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+- instance-segmentation: 12 of 25 fails only against a threshold that was not stated → the usual half
+- nerf: 4 photos are far too few for the basic method → 100
+Read 20 topics, corrected 2. AI check, not a human review.

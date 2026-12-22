@@ -22,3 +22,9 @@
 Word meanings and "what"/"why" full of jargon were reworded in both languages.
 
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+- realnvp: zh "另一个发出" made no sense → 后一个换成 …
+- latent-diffusion: zh "少了 48 倍" is wrong Chinese → 原图的量是它的 48 倍
+- clip: "Add ... twice" meant three copies → "List ... twice"
+Read 20 topics, corrected 3. AI check, not a human review.

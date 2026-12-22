@@ -121,8 +121,15 @@ test('an article opens in plain words and its program runs', async ({ page }) =>
 
 test('pointing at a topic link explains it', async ({ page }) => {
   await page.goto('/en/wiki/softmax/');
-  await page.locator('#prerequisites a[href*="/wiki/"]').first().hover();
-  await expect(page.locator('.link-preview strong')).toHaveText('Scalars and vectors');
+  const link = page.locator('#prerequisites a[href*="/wiki/"]').first();
+  // Scrolling hides the card, so point again if the page was still moving.
+  await expect(async () => {
+    await page.mouse.move(0, 0);
+    await link.hover();
+    await expect(page.locator('.link-preview strong')).toHaveText('Scalars and vectors', {
+      timeout: 2000,
+    });
+  }).toPass({ timeout: 20000 });
   await expect(page.locator('.link-preview p')).not.toBeEmpty();
 });
 

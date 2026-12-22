@@ -19,3 +19,8 @@
 - sampling-bias: "(true average 10/3)" and "inverse inclusion odds" → three cases logged unevenly
 - entropy: "lossless binary codes", "cross-entropy loss" in why; "instead of 3" unexplained → five messages with codes
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+- posterior-predictive: zh second half of like was garbled → rewritten to match English
+- likelihood: "parameter" unexplained in a word meaning → "setting"
+Read 20 topics, corrected 2. AI check, not a human review.

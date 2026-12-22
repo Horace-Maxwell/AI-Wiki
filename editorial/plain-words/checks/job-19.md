@@ -22,3 +22,7 @@
 Word meanings and "what"/"why" full of jargon were reworded in both languages.
 
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+- factor-graphs: "friends" appeared from nowhere → "the people"
+Read 20 topics, corrected 1. AI check, not a human review.

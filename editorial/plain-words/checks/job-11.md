@@ -19,3 +19,13 @@
 - semi-supervised-learning: "node", "even links", "weight-10 shortcut" → 5 dots in a chain and a false link
 - empirical-risk: rule names "none"/"from-middle" and "uniform error bounds" unreadable → "always no" rule and plain statement
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Second read
+- masked-autoencoders: spoke of practising on one picture, the article trains on a set → made-up pictures
+- metric-learning: did not say how the 4 dots lie, so the nearest neighbour could be the right one → columns close, dots in a column far apart
+- representation-collapse: "its negative" did not say of which column → the first with a minus sign
+- linear-probes: said a simple sum can only score 50%, the article says that is one fitted probe and not a limit → "in one test, a fitted sum"
+- consistency-regularization: "In the useful number: 8.34" was a fragment → full sentence
+- machine-learning: pairs like (0, 1), "constant offset" and "training error" unreadable → a true clock and yours, take off 2
+- unsupervised-learning: did not say the three stories disagree, or about what → said so
+Second read of 20 topics, changed 7. AI check, not a human review.

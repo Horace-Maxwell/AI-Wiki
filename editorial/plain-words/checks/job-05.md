@@ -21,3 +21,11 @@
 - words: many meanings in this file rewritten in everyday language
 
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Second read
+- batch-normalization: "a sample's normalized output" and 方差根号 unreadable → what the 3 turns into depends on its group; "inside the number being square-rooted" in Chinese
+- group-normalization: Chinese why said 批统计噪声, unlike the English → same plain sentence as the English
+- rnn: "state", "(1, 0)" notation and no starting value → a memory starting at 0 that reads 1 then 0, or 0 then 1
+- parameter-sharing: the step size was missing, so 1.4 and 1.7 did not follow → a twentieth of the total asked
+- gru: Chinese used 打折 for keeping a fraction without saying so → 按比例保留
+Second read of 20 topics, changed 5. AI check, not a human review.

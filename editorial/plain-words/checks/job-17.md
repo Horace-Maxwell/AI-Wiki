@@ -19,3 +19,8 @@
 - categorical-multinomial: "router", "3 different orders... count chance" garbled; "categories compete" → requests sent to three places
 - gaussian: "spread table controls width and tilt" unclear; "68% and 95% rules" → heights under a bell curve
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+- log-sum-exp: zh 把“e 乘这么多次方”说错了 → 算 e 的这么多次方
+- bernoulli-binomial: "any 2 failing" (reads as at least 2) → exactly 2
+Read 20 topics, corrected 2. AI check, not a human review.

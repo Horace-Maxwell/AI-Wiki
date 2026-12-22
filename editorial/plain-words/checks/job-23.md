@@ -15,3 +15,28 @@
 - multi-agent-systems: "10 switch / flip back and forth" and "break symmetry" unclear
 
 Checked 20 topics, changed 15. AI check, not a human review.
+
+## Second read
+
+- cold-start: "held", "attribute", "metadata leakage" → plain words in what and meanings
+- recommendation-diversity: "trading raw relevance", "MMR", "category coverage" → plain words
+- knowledge-graphs: "IDs", "edges", "homonyms", "open-world" → plain words
+- rdf-sparql: "data model", "IDs", "literals", "variable binding" → plain words
+- entity-linking: "abstain", "alias table", "candidates" → plain words
+- knowledge-graph-completion: "endpoints", "triple", "ranks every candidate", "filtering" → plain words
+- transe: "entities", "translation arrow", "margin loss", "unit sphere" → points and arrows
+- knowledge-graph-embeddings: "coordinate lists", "DistMult", "symmetric" → plain words; names kept only in words
+- retrieval-metrics: "precision, recall, reciprocal rank, AP, nDCG" → what each asks
+- search-relevance-judgments: "rubric", "pool", "grade" → graded by people
+- agent-architectures: "sensing, routing, modules", "subsumption", "open-loop" → plain words
+- react-agents: "prompt", "observations", "environment" → plain words
+- tool-use: "the model helps guess the next words even before result" confusing; "loss", "self-supervised" → plain words
+- function-calling: "interface", "arguments", "dispatcher", "schema", "idempotency" → plain words
+- agent-planning: "preconditions", "validator", "classical planner" → plain words
+- agent-memory: "prompt window", "memory stream", "append-only" → plain words
+- agent-reflection: "model weights", "grounded evaluator", "intrinsic" → plain words
+- agent-workflows: "prompt chaining", "routing", "end-to-end", "gates" → steps and checks
+- agent-orchestration: "task graph", "control layer", "critical path" → manager of steps
+- multi-agent-systems: "autonomous", "concurrency", "partial observability" → plain words
+
+Checked 20 topics, changed 20. AI check, not a human review.

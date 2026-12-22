@@ -19,3 +19,8 @@
 - hdbscan: "density hierarchy", "branch survives before splitting" unreadable → cart stops and groups that last over many distance limits
 - spectral-clustering: "graph Laplacian", "normalized cut" unexplained → six museum exhibits joined by one weak link
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Second read
+- kmeans: "4 times worse" holds only for a 2 to 1 rectangle and did not say what was scored → shape and squared distances stated
+- catboost: "mixed with a starting guess of half" did not show how 3/4 comes out → the average of the two
+Second read of 20 topics, changed 2. AI check, not a human review.

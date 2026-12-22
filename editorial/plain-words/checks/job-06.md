@@ -18,3 +18,10 @@
 - named-entity-recognition: "span", "BIO2" in box → where a name starts and ends
 
 Checked 20 topics, changed 18. AI check, not a human review.
+
+## Second read
+- bidirectional-rnn: "which kind is meant" did not say the two meanings, unlike the Chinese → a closing stamp or the animal
+- learning-curves: the 8 numbers and what counted as error were missing, so 0, 8, 3.3 and 4.7 could not be checked → numbers and scoring stated
+- linguistic-structure: said regrouping words always changes who did what → it can
+- smoothing-language-models: "left neighbors", 前接词多样性 and 短上下文 unreadable → plain wording
+Second read of 20 topics, changed 4. AI check, not a human review.

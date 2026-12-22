@@ -14,3 +14,13 @@
 - ai-hardware-history: "bytes", "TPU chips" context made plainer
 
 Checked 20 topics, changed 14. AI check, not a human review.
+
+## Last pass
+- connectionism: zh "无序词袋" is jargon → plain words
+- imagenet-history: zh "接受准确度" unreadable → 留下的图里 95% 正确
+- alphago-history: "solved" Go is false → beat top players
+- transformer-history: zh "暴涨四倍到" (means five times) → 变成原来的四倍
+- chatgpt-history: zh said "shorten politely"; English says polite edits → 改得更有礼貌
+- ai-hardware-history: zh units "100 单位（十亿次）" were wrong/unreadable → same plain steps in both languages
+- ai-benchmarks-history: claimed shared benchmarks "began" with ImageNet (false) → include ImageNet
+Read 20 topics, corrected 7. AI check, not a human review.

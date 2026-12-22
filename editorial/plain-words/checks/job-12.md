@@ -22,3 +22,8 @@
 Word meanings full of jargon (bias, L1/L2, KKT, lazy learning and others) were also reworded.
 
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Second read
+- bias-variance: "scores 1.5" did not say what was scored → the miss times itself, averaged over new readings
+- ridge-regression: seemed to pick one of the perfect answers, but two thirds each does not add to 2 → it accepts a small miss
+Second read of 20 topics, changed 2. AI check, not a human review.

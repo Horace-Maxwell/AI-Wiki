@@ -19,3 +19,10 @@
 - vanishing-gradients: "centered S-curve layers, peak slope, weight 2" and "normalization" jargon → twenty halvings
 - exploding-gradients: "state", "eigenvalue", "clipped" jargon → multiply 1.5 eight times, one step overshoots
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Second read
+- perceptron: said the rule always shifts towards the example (wrong for a "no" point) → it adjusts so the example comes out more right
+- universal-approximation: the gaps 1/16 and 1/64 hold only for one curve, which was not named → "a number times itself", stick ends on the curve
+- sigmoid-tanh: awkward Chinese "-40 等远处" → "-40 这样远的地方"
+- exploding-gradients: the slope 3,503 could not be worked out, the input, goal and error were missing → all three stated
+Second read of 20 topics, changed 4. AI check, not a human review.

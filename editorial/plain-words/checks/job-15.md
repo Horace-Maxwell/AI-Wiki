@@ -19,3 +19,8 @@
 - svd: "low-rank approximation", "stable linear solvers", circle into space → rubber circle becomes an oval
 - pseudoinverse: "singular values", "table inversion" → the article's two clashing measurements with the total said plainly
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Second read
+- matrix-multiplication: the example was one row times one column, which is a dot product → every order with every price list
+- spectral-theorem: the example was written with x, y and 2x → said in words
+Second read of 20 topics, changed 2. AI check, not a human review.

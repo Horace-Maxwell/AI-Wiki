@@ -28,3 +28,18 @@ Correct problems directly in the JSON file by meaning, both languages together, 
 Write what you changed to `editorial/plain-words/checks/job-NN.md`: one line per changed topic, `- topic: what was wrong → what it says now`, and as the last line `Checked 20 topics, changed N. AI check, not a human review.`
 
 Do not start other agents, do not use git, do not run builds or tests (the machine is busy). Reply with at most 10 lines: files done, number changed, and any problem you could not settle or saw again and again.
+
+## The last pass: is it right?
+
+After the readability reads, one more reader goes through every entry and changes **only what is wrong**. Do not
+polish, do not replace an example that works. For every entry, in English and Chinese:
+
+1. Redo every sum and every chance in `like` (a short Python script for the less obvious ones).
+2. Does the scene show THIS idea and not a neighbouring one? Is `what` a correct definition? A simplification may
+   leave things out; it may not be false.
+3. Is each meaning in `words` correct for the term as the article uses it? Search the article.
+4. Names, years, "first", study results: search the article for each one.
+5. Do both languages say the same thing?
+
+Notes go under a heading `## Last pass` in the file's notes, one line per corrected topic, then
+`Read 20 topics, corrected N. AI check, not a human review.`

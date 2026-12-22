@@ -19,3 +19,7 @@
 - cost-sensitive-learning: "expected cost", "expected loss", "weights" unexplained → average points lost, sum shown
 - multi-label-learning: "binary relevance", "predictor", "scores sum" → yes-or-no per tag
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Second read
+- kernel-pca: said "the reading" shows the direction, only its sign does → plus or minus sign
+Second read of 20 topics, changed 1. AI check, not a human review.

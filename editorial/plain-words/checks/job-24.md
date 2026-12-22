@@ -19,3 +19,10 @@
 - agent-protocols: "handshakes", "round trips", "protocol errors" → greet, list, report; using-llms
 - agent-failure-recovery: sum wrong: "retry 3 times" gives 1024, not 243 → each tries up to 3 times; jargon removed; using-llms
 Checked 20 topics, changed 20. AI check, not a human review.
+
+## Last pass
+- nash-equilibrium: payoff of the driver who stops was missing, so stability could not be checked → 0
+- agent-failure-recovery: 5 services in a chain give only 81 calls at the last one → 5 layers above a database, 243 calls to it
+- agent-permissions: what used "tool call" and "argument" unexplained → everyday words
+- agent-protocols: why used "session contract", "host", "isolation" and zh 契约 → plain words; "opaque" explained
+Read 20 topics, corrected 4. AI check, not a human review.

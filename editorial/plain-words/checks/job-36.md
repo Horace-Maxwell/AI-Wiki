@@ -18,3 +18,28 @@
 - strips: example "inspect last dead-ends, seal erases painted" hard to follow
 
 Checked 20 topics, changed 18. AI check, not a human review.
+
+## Second read
+
+- propositional-logic: "statements out of claims", "proposition", "countermodel", "entailment" → plain words
+- first-order-logic: "3-by-3 table", "row", "column" → who asks whom
+- unification: "symbolic patterns" and meanings "unifier", "occurs-check" → blanks
+- resolution: "OR-rules", "switch", "empty rule" → sentences with opposite parts
+- forward-chaining: "fires", "queue", "definite clause", "least model" → plain words
+- backward-chaining: "loops", "subgoal", "ancestor cycle", "proof tree" → plain words
+- horn-clauses: "positive claim", "smallest solution", "negative constraint" → plain words
+- prolog: "recursive/direct rule" already gone; "backtracking", "negation as failure" kept plain
+- description-logics: "formal languages", "concepts", "roles", "OWL" → plain words
+- ontologies: "datasets", "inferring", "axioms", "competency question" → plain words
+- semantic-networks: "nodes", "inherited defaults", "multiple inheritance" → dots and arrows
+- frames-scripts: "slots", "defaults", "script" → form with blanks
+- nonmonotonic-reasoning: "legally withdraw", "stable model", "reduct" → plain words
+- default-logic: "contradiction with final beliefs", "extension", "skeptical" → plain words
+- abductive-reasoning: "minimal explanation", "assumable", "integrity constraint" → plain words
+- case-based-reasoning: "retrieve", "retain", "adaptation" meanings simpler; "why" wording
+- temporal-logic: "deadlock", "system model", "CTL/LTL" meanings → plain words
+- modal-epistemic-logic: "possible worlds", "graph", "common knowledge" → plain words
+- classical-planning: "worlds", "state transition" → situations
+- strips: "backward goal regression", "compact add/delete format" → plain words
+
+Checked 20 topics, changed 20. AI check, not a human review.

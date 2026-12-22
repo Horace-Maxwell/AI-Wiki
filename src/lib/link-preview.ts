@@ -42,8 +42,9 @@ async function show(link: HTMLAnchorElement, topic: string, locale: string) {
 }
 
 export function initLinkPreviews() {
-  if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
   document.addEventListener('pointerover', (e) => {
+    // A finger opens the link; only a mouse can point without pressing.
+    if (e.pointerType !== 'mouse') return;
     const link = (e.target as Element).closest?.<HTMLAnchorElement>('a[href*="/wiki/"]');
     if (link === current) return;
     hide();
