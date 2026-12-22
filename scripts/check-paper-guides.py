@@ -48,9 +48,14 @@ def pages(pid):
     return {int(parts[i] or 1): parts[i + 1] for i in range(1, len(parts), 2)}
 
 
-def numbers(text):
+def numbers(text, plain=False):
     text = re.sub(r'(?<=\d),(?=\d{3})', '', text)
-    return [n.rstrip('.') for n in re.findall(r'\d+(?:\.\d+)?', text)]
+    if plain:
+        return [n.rstrip('.') for n in re.findall(r'\d+(?:\.\d+)?', text)]
+    # 126 million and 1.26 亿 are the same number, so large units are worked out before comparing.
+    units = {'thousand': 1e3, 'million': 1e6, 'billion': 1e9, 'trillion': 1e12, '千': 1e3, '万亿': 1e12, '万': 1e4, '亿': 1e8}
+    return [f'{round(float(n) * units[u], 6):.12g}' if u else n
+            for n, u in re.findall(r'(\d+(?:\.\d+)?)(?:[ -]?(thousand|million|billion|trillion|千|万亿|万|亿))?', text)]
 
 
 def check(path):
@@ -142,8 +147,8 @@ def check(path):
                 on = [n for n, t in text.items() if flat(p['find']) in flat(t)]
                 say(f'{name}: "{p["find"]}" is not on page {p["page"]}' + (f' (it is on {on})' if on else ''))
             if i < len(g['en']['found']) and 'about' not in g['en']['found'][i].lower():
-                have = set(numbers(here)) | {str(v) for w, v in WORDS.items() if re.search(rf'\b{w}\b', here, re.I)}
-                gone = [n for n in numbers(g['en']['found'][i]) if n not in have and n not in {'100'} and not re.fullmatch(r'0\.\d+', n)]
+                have = set(numbers(here, True)) | {str(v) for w, v in WORDS.items() if re.search(rf'\b{w}\b', here, re.I)}
+                gone = [n for n in numbers(g['en']['found'][i], True) if n not in have and n not in {'100'} and not re.fullmatch(r'0\.\d+', n)]
                 if gone: say(f'{name}: {", ".join(gone)} not on page {p["page"]}; name the page it is on, or say "about" if you rounded')
         for r in g['en']['read']:
             m = re.match(r'(Figure|Fig\.?|Table|Section|Page|Algorithm)\s*([\dIVX]+(?:\.\d+)*)', r['at'])
