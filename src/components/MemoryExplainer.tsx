@@ -21,7 +21,7 @@ import '../styles/explainers.css';
 
 const kinds: Kind[] = ['rnn', 'gru', 'lstm'];
 const label: Record<Kind, string> = { rnn: 'RNN', gru: 'GRU', lstm: 'LSTM' };
-const colour: Record<Kind, string> = { rnn: '#c2571a', gru: '#8a3ab9', lstm: '#0755ff' };
+const colour: Record<Kind, string> = { rnn: 'var(--rust)', gru: 'var(--purple)', lstm: 'var(--blue)' };
 const LEFT = 128;
 const TOP = 1.5;
 const n3 = (v: number) => showFine(v, 3);
@@ -366,7 +366,7 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
                     y="12"
                     width={wide}
                     height={pullTop + 36}
-                    fill="#fff3bf"
+                    fill="var(--yellow-soft)"
                   />
                 )}
                 {i === at && (
@@ -383,7 +383,7 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
                   y={Math.min(inputY(x.value), inputY(0))}
                   width={wide * 0.6}
                   height={Math.max(1, Math.abs(inputY(x.value) - inputY(0)))}
-                  fill={x.mark ? '#141c2b' : '#a9b4c6'}
+                  fill={x.mark ? 'var(--ink)' : 'var(--line-strong)'}
                 />
                 {wide >= 34 && (
                   <text x={X(i)} y="126" textAnchor="middle" className="ex-tiny">
@@ -395,7 +395,7 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
                   y={rowsTop}
                   width={wide - 2}
                   height={rows.length * 26 - 4}
-                  fill="#fff"
+                  fill="var(--paper)"
                 />
                 {rows.map((row, n) => {
                   const v = row.of(all[kind][i]!);
@@ -415,7 +415,7 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
                   y={(pullTop + 24 - (Math.max(0, pull[i]!) / pullScale) * 36).toFixed(1)}
                   width={wide * 0.6}
                   height={((Math.abs(pull[i]!) / pullScale) * 36).toFixed(1)}
-                  fill={pull[i]! < 0 ? '#c2571a' : '#0755ff'}
+                  fill={pull[i]! < 0 ? 'var(--rust)' : 'var(--blue)'}
                 />
                 <text x={X(i)} y={pullTop + 58} textAnchor="middle" className="ex-tiny">
                   {i + 1}
@@ -681,7 +681,7 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
                 y={(180 - (v / tall) * 148).toFixed(1)}
                 width={(barWide * 0.75).toFixed(1)}
                 height={((v / tall) * 148).toFixed(1)}
-                fill={i ? '#8fb0ff' : '#0755ff'}
+                fill={i ? 'var(--blue-mid)' : 'var(--blue)'}
               />
             ))}
             <text x="54" y="202">

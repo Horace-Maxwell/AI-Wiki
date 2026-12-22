@@ -1,0 +1,14 @@
+- compute-optimal-training: lesson derivatives does not prepare a budget trade-off along a fitted curve → fit-a-line
+- kv-cache: "key and value number lists", "step-layer calculations" hard → two lists, pieces of work
+- multiquery-attention: "query heads", "width 2", "scalar" jargon → four askers sharing one notebook; word meanings leaned on other hard words → plainer
+- grouped-query-attention: "key head", "KV numbers" unexplained → shared notebooks; word meanings leaned on other hard words → plainer
+- flash-attention: sum could not be redone because the three values were missing → values 1, 3, 8 given
+- speculative-decoding: "accepting up to the overlap" unreadable → accept, reject 0.3, redirect to option 1
+- decoding-constraints: "greedy decoding", "constrained search" jargon → three strategies in words
+- instruction-tuning: "bits", Chinese 2 个位 unnatural → digits
+- lora: "rank-8 update" jargon → thin tables 8 wide
+- qlora: "NormalFloat4", "block scales" unexplained → 4-bit codes and size numbers
+- adapters: "bottleneck", "width 64", "curved bend" jargon; meanings used "vector" → squeezing 768 numbers to 64
+- prompt-tuning: word meanings leaned on other hard words → plainer
+- rlhf: "policy" and "reference model" unexplained in what and like
+Checked 20 topics, changed 13. AI check, not a human review.

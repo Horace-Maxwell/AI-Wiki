@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { runLab, type Point } from '../lib/lab-engine';
 import type { LabDefinition } from '../data/labs';
 import type { Locale } from '../lib/types';
-const colors = ['#0755ff', '#119c77', '#df8b22', '#a653ca', '#e0506b'];
+const colors = ['var(--blue)', 'var(--green)', 'var(--orange-text)', 'var(--purple)', 'var(--red)'];
 const format = (n: number | string) =>
   typeof n === 'number'
     ? Math.abs(n) < 1e-5 && n !== 0
@@ -39,14 +39,14 @@ function Plot({
         locale === 'zh' ? '随参数变化的计算图' : 'Computed plot that updates with parameters'
       }
     >
-      <rect x="40" y="20" width="650" height="280" fill="#fbfcff" rx="5" />
+      <rect x="40" y="20" width="650" height="280" fill="var(--sidebar)" rx="5" />
       {Array.from({ length: 5 }, (_, i) => (
         <g key={i}>
-          <path d={`M52 ${40 + i * 61.25}H672`} stroke="#e4eaf3" />
-          <text x="43" y={44 + i * 61.25} textAnchor="end" fill="#68758a" fontSize="10">
+          <path d={`M52 ${40 + i * 61.25}H672`} stroke="var(--line)" />
+          <text x="43" y={44 + i * 61.25} textAnchor="end" fill="var(--muted)" fontSize="10">
             {format(ymax - (i * dy) / 4)}
           </text>
-          <text x={52 + i * 155} y="317" textAnchor="middle" fill="#68758a" fontSize="10">
+          <text x={52 + i * 155} y="317" textAnchor="middle" fill="var(--muted)" fontSize="10">
             {format(xmin + (i * dx) / 4)}
           </text>
         </g>
@@ -55,7 +55,7 @@ function Plot({
         <polyline
           points={line.map((p) => `${x(p.x)},${y(p.y)}`).join(' ')}
           fill="none"
-          stroke="#0755ff"
+          stroke="var(--blue)"
           strokeWidth="2.2"
           strokeLinejoin="round"
         />
@@ -72,7 +72,7 @@ function Plot({
             <title>{`${p.label ?? i}: (${format(p.x)}, ${format(p.y)})`}</title>
           </circle>
           {p.label && (
-            <text x={x(p.x) + 8} y={y(p.y) - 7} fontSize="11" fill="#46526a">
+            <text x={x(p.x) + 8} y={y(p.y) - 7} fontSize="11" fill="var(--muted)">
               {p.label}
             </text>
           )}
@@ -147,9 +147,9 @@ export default function LabRunner({ lab, locale }: { lab: LabDefinition; locale:
                         style={{
                           background:
                             v < 0
-                              ? '#e1e5ee'
+                              ? 'var(--line)'
                               : `rgba(7,85,255,${0.06 + (0.85 * Math.abs(v)) / max})`,
-                          color: v / max > 0.5 ? 'white' : '#152640',
+                          color: v / max > 0.85 ? 'white' : 'var(--ink)',
                         }}
                       >
                         {format(v)}

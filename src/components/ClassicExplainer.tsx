@@ -34,9 +34,9 @@ type Method = 'line' | 'near' | 'tree' | 'margin';
 type Tool = 'ask' | 'blue' | 'orange' | 'erase';
 const SIDE = 480;
 const CELLS = 48;
-const BLUE = '#0755ff';
-const ORANGE = '#c2571a';
-const groupInk = ['#0755ff', '#c2571a', '#0b7a5c', '#8a3ab9', '#5d687b'];
+const BLUE = 'var(--blue)';
+const ORANGE = 'var(--rust)';
+const groupInk = ['var(--blue)', 'var(--rust)', 'var(--green)', 'var(--purple)', 'var(--muted)'];
 const X = (v: number) => Number((((v + 1) * SIDE) / 2).toFixed(1));
 const Y = (v: number) => Number((((1 - v) * SIDE) / 2).toFixed(1));
 const n2 = (v: number) => showFine(v, 2);
@@ -84,7 +84,7 @@ const copy = {
     plane: 'Dots, the colour each region gets, and the spot being asked about',
     legend:
       'Filled dots are for training. Hollow dots are held back: the method never sees them, so they show how it does on something new. The cross is the spot being asked about.',
-    strip: 'White lines mark the edges of the strip. Ringed dots hold the border in place.',
+    strip: 'Thin lines mark the edges of the strip. Ringed dots hold the border in place.',
     k: 'Neighbours that vote',
     depth: 'Most questions in a row',
     border: 'Border',
@@ -185,7 +185,7 @@ const copy = {
     plane: '数据点、每块区域被判成的颜色，以及正在询问的位置',
     legend:
       '实心点用来训练。空心点是留出来的：方法从没见过它们，所以能看出它面对新数据时表现如何。十字是正在询问的位置。',
-    strip: '白线是空白带的两条边。带圈的点决定了边界的位置。',
+    strip: '细线是空白带的两条边。带圈的点决定了边界的位置。',
     k: '几个邻居投票',
     depth: '最多连问几个问题',
     border: '边界',
@@ -470,14 +470,14 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
                 />
               ))}
             {edges.map((d, i) => (
-              <path key={i} d={d} stroke="#fff" strokeWidth="3" fill="none" />
+              <path key={i} d={d} stroke="var(--paper)" strokeWidth="3" fill="none" />
             ))}
             {model?.method === 'near' &&
               voters.map((m, i) => (
                 <path
                   key={i}
                   d={`M${X(at[0])} ${Y(at[1])}L${X(m.x)} ${Y(m.y)}`}
-                  stroke="#141c2b"
+                  stroke="var(--ink)"
                   strokeWidth="1.5"
                 />
               ))}
@@ -487,8 +487,8 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
                 cx={X(m.x)}
                 cy={Y(m.y)}
                 r={m.test ? 5 : 6}
-                fill={m.test ? '#fff' : m.side ? BLUE : ORANGE}
-                stroke={m.test ? (m.side ? BLUE : ORANGE) : '#fff'}
+                fill={m.test ? 'var(--paper)' : m.side ? BLUE : ORANGE}
+                stroke={m.test ? (m.side ? BLUE : ORANGE) : 'var(--paper)'}
                 strokeWidth={m.test ? 2.5 : 1.5}
               />
             ))}
@@ -500,13 +500,13 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
                   cy={Y(h.mark.y)}
                   r="10"
                   fill="none"
-                  stroke="#141c2b"
+                  stroke="var(--ink)"
                   strokeWidth="2"
                 />
               ))}
             <path
               d={`M${X(at[0]) - 10} ${Y(at[1])}h20M${X(at[0])} ${Y(at[1]) - 10}v20`}
-              stroke="#141c2b"
+              stroke="var(--ink)"
               strokeWidth="4"
             />
           </Plane>
@@ -750,7 +750,7 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
                   <path
                     key={i}
                     d={`M${end(-1)}L${end(1)}`}
-                    stroke={i ? '#7d899c' : BLUE}
+                    stroke={i ? 'var(--faint)' : BLUE}
                     strokeWidth={i ? 3 : 5}
                   />
                 );
@@ -769,7 +769,7 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
                 {slid && (
                   <path
                     d={`M${X(m.x)} ${Y(m.y)}L${X(x)} ${Y(y)}`}
-                    stroke="#c4cbd8"
+                    stroke="var(--line-strong)"
                     strokeWidth="1.5"
                   />
                 )}
@@ -777,8 +777,8 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
                   cx={X(x)}
                   cy={Y(y)}
                   r="5.5"
-                  fill={task === 0 && group ? groupInk[group[i]!] : '#7d899c'}
-                  stroke="#fff"
+                  fill={task === 0 && group ? groupInk[group[i]!] : 'var(--faint)'}
+                  stroke="var(--paper)"
                 />
               </g>
             );
@@ -793,7 +793,7 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
                 height="20"
                 transform={`rotate(45 ${X(c[0])} ${Y(c[1])})`}
                 fill={groupInk[i]}
-                stroke="#141c2b"
+                stroke="var(--ink)"
                 strokeWidth="3"
               />
             ))}

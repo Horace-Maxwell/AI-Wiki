@@ -11,11 +11,13 @@ export default function LearningDashboard({
   entries,
   knownIds,
   projectIds,
+  lessonIds,
 }: {
   locale: Locale;
   entries: Entry[];
   knownIds: string[];
   projectIds: string[];
+  lessonIds: string[];
 }) {
   const zh = locale === 'zh';
   const [p, setP] = useState(emptyProgress),
@@ -48,6 +50,7 @@ export default function LearningDashboard({
       )
         throw Error('topic');
       if (Object.keys(data.projects).some((id) => !projectIds.includes(id))) throw Error('project');
+      if (data.lessons.some((id) => !lessonIds.includes(id))) throw Error('lesson');
       if (!saveProgress(data)) throw Error('storage');
       setP(data);
       setMessage(zh ? '学习记录已导入。' : 'Learning progress imported.');
@@ -65,6 +68,12 @@ export default function LearningDashboard({
     <>
       <div className="lab-stats">
         <div className="lab-stat">
+          <strong>
+            {p.lessons.length} / {lessonIds.length}
+          </strong>
+          <span>{zh ? '学完的课' : 'Lessons done'}</span>
+        </div>
+        <div className="lab-stat">
           <strong>{p.read.length}</strong>
           <span>{zh ? '已读主题' : 'Read topics'}</span>
         </div>
@@ -81,6 +90,11 @@ export default function LearningDashboard({
           <span>{zh ? '自己标记达标的项目' : 'Self-marked project completions'}</span>
         </div>
       </div>
+      <p>
+        <a className="button primary" href={`/${locale}/learn/practice/`}>
+          {zh ? '练一练学过的内容' : 'Practise what you learned'}
+        </a>
+      </p>
       <p className="notice">
         {zh
           ? '记录只保存在当前浏览器里，不会上传到任何服务器，别人看不到。换设备、换浏览器或清除浏览器数据后记录会消失，可以先导出备份，再在新设备上导入。已读、测验与项目分别记录；阅读进度不代表专业资格。导入会替换当前记录。'

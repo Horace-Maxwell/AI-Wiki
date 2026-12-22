@@ -1,0 +1,18 @@
+- reward-modeling: why used "guide policy updates", "flawed proxy" → plain
+- dpo: "dispreferred", "reference model", "normalization", "partition function" unexplained → plain
+- constitutional-ai: four replies but only two described; "harmlessness feedback" → two replies to 2 + 2
+- rlai-feedback: "policy", "distilled into a reward model" unexplained → plain
+- self-consistency: "normalizing", "raw text" unclear; Chinese said voting amplifies shared errors, English did not → same claim
+- tree-of-thoughts: dead-end example compressed, "narrow beam" jargon → steps spelled out
+- process-supervision: "6 then 10" left the steps unclear → both lines written out
+- verifiable-rewards: "policy", "reinforcement learning" jargon in what and why → model, training
+- in-context-learning: "hidden line rule gives 0 -> 1", "slope", "prior/posterior" hard → straight line said in words
+- prompt-engineering: "output contract", "overfit" and Chinese 输出合同 → answer format, lucky winner
+- few-shot-prompting: "recency-sensitive" unexplained; Chinese third word did not match English → 上下文校准
+- structured-output: JSON never explained; "cross-field math" → plain
+- llm-calibration: "rescaling with temperature", "bin confidence" jargon → one setting, group by group
+- llm-distillation: "copy its first bit", "forward/reverse KL" unreadable → second digit matching the first
+- model-merging: "two-unit networks swap hidden units", "aligned coordinates" jargon → parts listed in opposite order
+- reasoning-evaluation: "failure slices", "template robustness" jargon in why → plain
+- llm-limitations: "hidden bits", "task shifts", "finite context" jargon → two hidden coins
+Checked 20 topics, changed 17. AI check, not a human review.

@@ -12,4 +12,9 @@ component. Give each article **one** stepped animation. Follow `PICTURE-BRIEF.md
 4. Leave the existing picture and the article exactly as they are. Write only `scenes.py` and `placement.json`
    in `editorial/visual-pass/<topic>/`.
 
+5. **Something must change because of a cause the reader can follow**: a number is updated, an item moves, a wrong
+   answer becomes right, two cases come out differently. Six earlier drafts (`gpt`, `long-context`,
+   `double-descent` and others) were thrown away because every step only faded in one more part of a finished
+   diagram. Test yourself: if the last step alone tells the reader everything, start again.
+
 The topic is finished when `.venv/bin/python3 scripts/check-picture.py <topic>` prints `<topic>: READY`.

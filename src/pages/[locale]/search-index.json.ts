@@ -2,6 +2,7 @@ import type { GetStaticPaths } from 'astro';
 import { topics } from '../../lib/catalogue';
 import { volumes } from '../../data/volumes';
 import { contentIndex } from '../../lib/content';
+import { plainWords } from '../../lib/plain-words';
 import type { Locale } from '../../lib/types';
 export const getStaticPaths: GetStaticPaths = () => [
   { params: { locale: 'zh' } },
@@ -27,8 +28,10 @@ export async function GET({ params }: { params: { locale: string } }) {
           ? `/${locale}/wiki/${t.id}/`
           : `/${locale}/catalogue/?volume=${t.volume}#${t.id}`,
         description:
+          plainWords[t.id]?.[locale].what ??
           articles.find((a) => a.data.topic === t.id && a.data.locale === locale)?.data
-            .description ?? '',
+            .description ??
+          '',
       })),
     ),
     { headers: { 'Content-Type': 'application/json' } },

@@ -52,7 +52,7 @@ export default function KnobSearch({ locale }: { locale: Locale }) {
                     <i
                       style={{
                         width: `${((r.miss / top) * 100).toFixed(1)}%`,
-                        background: r === best ? 'var(--blue)' : '#9aa6b8',
+                        background: r === best ? 'var(--blue)' : 'var(--line-strong)',
                       }}
                     />
                   </span>

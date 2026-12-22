@@ -21,6 +21,7 @@ const keepCellIndents = {
 };
 
 export default defineConfig({
+  site: 'https://ai-wiki.horace-maxwell-dong.workers.dev',
   output: 'static',
   integrations: [react(), mdx()],
   markdown: {
@@ -28,7 +29,7 @@ export default defineConfig({
       remarkPlugins: [remarkMath, remarkDisplayMath, remarkEnglishSpacing],
       rehypePlugins: [rehypeKatex, rehypeMathFocus],
     }),
-    shikiConfig: { theme: 'github-light' },
+    shikiConfig: { themes: { light: 'github-light-default', dark: 'github-dark-default' } },
   },
   vite: { plugins: [keepCellIndents], build: { sourcemap: false } },
 });

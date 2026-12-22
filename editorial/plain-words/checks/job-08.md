@@ -1,0 +1,17 @@
+- multilingual-nlp: "distorted shapes", "transfer fail" hard → maps that do not match, too few pairs
+- low-resource-languages: "cue", "class 1", prior strength hard to follow → yes/no word, 90% falling only to 60%
+- chinese-nlp: why unreadable ("offsets", "budget shifts") → one rulebook; keep each character's position
+- sgd: "draw", "exact average" unclear and the step was not described → moves halfway to a picked target
+- momentum: coordinates and "loss" → error score, jump to the other wall (same step numbers in both languages)
+- adagrad: "offset", "sparse features" → small safety number, rare clues
+- rmsprop: "decay", "offset" example too technical → old memory halved
+- adam: "decay weights" in the example; "bias correction" in why → plain words
+- adamw: "coupled penalty", "mask", "exempt biases" → mixing the trim into the slope; which weights are left alone
+- learning-rate-schedules: "microbatch" unexplained → small batches, counting updates or batches
+- warmup: "multiplies by -7/5" hard → flips sign and grows 1.4 times
+- cosine-annealing: "horizon" unexplained → planned number of steps
+- cyclical-learning-rates: "shrinks the error by 836/1875" reads as the amount removed; "monotonically" → shrinks it to 836/1875
+- hyperparameter-search: "validation split", "polynomial degree" terms in what → practice-check data
+- bayesian-optimization: "probabilistic model", "uncertainty" → cheap guessing model, how unsure
+- mixed-precision: "master weights, scaled slopes" hard; Chinese said subtractions "累到" 0.9922 → 降到
+Checked 20 topics, changed 16. AI check, not a human review.

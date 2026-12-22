@@ -1,0 +1,19 @@
+- multimodal-fusion: "correlated sensor errors" hard → two sensors make the same mistakes
+- vision-language-models: "bridge module", "frozen", "masked positions" → trained connector, plain words
+- image-editing-models: "denoising", "condition on" → random speckle and redraw
+- controlnet: "zero-initialized connections", "backbone" → locked original, added copy that starts at zero
+- video-generation: "temporal layers" → frames share information
+- multimodal-alignment: wrong, 8 points on a circle cannot lie on one line (the article uses two on the horizontal axis) → 2 pairs, left and right
+- generative-evaluation: "moment distance 0", "0 overlap" → same average and spread, no generated number is real
+- synthetic-data-generation: "matches every single column" overstated for samples; "downstream" → about right shares
+- generative-memorization: "rank climbs fast" vague → 64 extra copies, rank 1st, about 3% per pick
+- information-retrieval: "reranker", "candidate pool" → quick first pass, second pass
+- boolean-retrieval: Chinese did not say bicycle-paint → 自行车喷漆笔记
+- bm25: "k1", "b" unexplained; "factor 2.2" of what unclear → a word's score stays under 2.2 times
+- vector-space-retrieval: "vector", "dot product" unexplained → list of weights, multiply and add
+- dense-retrieval: "representation errors", "cached lists" → quick lookup skipped it or the numbers are poor
+- sparse-neural-retrieval: example unreadable → weights and their penalties spelled out
+- hybrid-search: "gets 2 votes" did not show the problem → it can beat a good item ranked 1st by one system
+- cross-encoder-reranking: "exact 1st match" unclear → the search and the right sentence
+- bi-encoders: "encoding paths", "dot product" → lists of numbers, multiply and add
+Checked 20 topics, changed 18. AI check, not a human review.

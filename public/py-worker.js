@@ -24,6 +24,40 @@ const record = async (py, code) => {
   }
   return JSON.parse(recorder(code));
 };
+// What a program worked out, for programs that print nothing: name and value, at most 16.
+const valuesOf = (py, scope) => {
+  py.globals.set('__scope', scope);
+  const found = py.runPython(`
+def __values(scope):
+    import json, types
+    np = __import__('sys').modules.get('numpy')
+    old = np.get_printoptions() if np else None
+    if np: np.set_printoptions(precision=4, suppress=True, threshold=24, linewidth=70)
+    def short(v, deep=0):
+        if isinstance(v, bool) or v is None: return repr(v)
+        if isinstance(v, float) or (np and isinstance(v, np.floating)): return format(float(v), '.6g')
+        if np and isinstance(v, np.generic): return str(v)
+        if np and isinstance(v, np.ndarray): return str(v)
+        if isinstance(v, (list, tuple, set, frozenset)) and deep < 3:
+            a, b = '[]' if isinstance(v, list) else '()' if isinstance(v, tuple) else '{}'
+            some = [short(x, deep + 1) for x in list(v)[:12]]
+            return a + ', '.join(some) + (', …' if len(v) > 12 else '') + b
+        if isinstance(v, dict) and deep < 3:
+            some = [f'{short(k, 3)}: {short(x, deep + 1)}' for k, x in list(v.items())[:12]]
+            return '{' + ', '.join(some) + (', …' if len(v) > 12 else '') + '}'
+        return repr(v)
+    shown = []
+    for name, v in scope.items():
+        if name.startswith('_') or isinstance(v, (type, types.ModuleType)) or callable(v): continue
+        try: text = short(v)
+        except Exception: continue
+        if ' object at 0x' in text or '<' == text[:1]: continue
+        shown.append([name, text if len(text) <= 240 else text[:240] + '…'])
+    if old: np.set_printoptions(**old)
+    return json.dumps(shown[:16])
+__values(__scope)`);
+  return JSON.parse(found);
+};
 onmessage = async ({ data }) => {
   const py = await ready;
   text = '';
@@ -40,6 +74,14 @@ onmessage = async ({ data }) => {
     const at = lines.findLastIndex((line) => line.includes('"lesson.py"'));
     error = (at < 0 ? lines.slice(-1) : lines.slice(at)).join('\n').trim();
   }
+  let values;
+  if (data.values && !error && !text.trim()) {
+    try {
+      values = valuesOf(py, scope);
+    } catch {
+      // The checks still passed; there is only nothing more to show.
+    }
+  }
   scope.destroy();
-  postMessage({ type: 'done', text, error, trace });
+  postMessage({ type: 'done', text, error, trace, values });
 };

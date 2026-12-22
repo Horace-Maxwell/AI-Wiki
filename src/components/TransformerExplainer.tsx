@@ -7,7 +7,7 @@ const MAX = 14;
 const LEFT = 118;
 const TOP = 62;
 const BAND = 178;
-const HEAD_COLORS = ['#0755ff', '#b4430f', '#0b7a5c', '#8a3ab9'];
+const HEAD_COLORS = ['var(--blue)', 'var(--orange-text)', 'var(--green)', 'var(--purple)'];
 const EXAMPLES = [
   'the gradient of the loss with respect to',
   'a neural network learns from',
@@ -97,7 +97,7 @@ function Strip({ values, label }: { values: ArrayLike<number>; label: string }) 
             key={i}
             title={num(v, 3)}
             style={{
-              background: v < 0 ? '#c2571a' : '#0755ff',
+              background: v < 0 ? 'var(--rust)' : 'var(--blue)',
               opacity: 0.06 + (0.94 * Math.abs(v)) / max,
             }}
           />
@@ -299,7 +299,7 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
                               key={`${r}.${s}`}
                               d={`M${x(s)} ${y0} C${x(s)} ${y0 + 46} ${x(r)} ${y0 + 42} ${x(r)} ${y1}`}
                               fill="none"
-                              stroke={main ? HEAD_COLORS[head % HEAD_COLORS.length] : '#7d899c'}
+                              stroke={main ? HEAD_COLORS[head % HEAD_COLORS.length] : 'var(--faint)'}
                               strokeWidth={0.6 + w * 7}
                               strokeDasharray={main && off.has(key) ? '3 5' : undefined}
                               opacity={main ? (r === at ? 0.95 : 0.16) : 0.6}

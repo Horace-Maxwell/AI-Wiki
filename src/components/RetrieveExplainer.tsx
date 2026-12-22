@@ -461,7 +461,7 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
                     {i === at && (
                       <path
                         d={`M${place(flat[0]!).join(' ')}L${x} ${y}`}
-                        stroke="#c4cbd8"
+                        stroke="var(--line-strong)"
                         strokeWidth="2"
                       />
                     )}
@@ -469,8 +469,8 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
                       cx={x}
                       cy={y}
                       r="12"
-                      fill={i === at ? '#0755ff' : '#fff'}
-                      stroke="#0755ff"
+                      fill={i === at ? 'var(--blue)' : 'var(--paper)'}
+                      stroke="var(--blue)"
                       strokeWidth="2"
                       strokeOpacity={pos < 0 ? 0.35 : 1}
                     />
@@ -480,14 +480,14 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
                       textAnchor="middle"
                       fontSize="13"
                       fontWeight="600"
-                      fill={i === at ? '#fff' : '#141c2b'}
+                      fill={i === at ? 'var(--on-fill)' : 'var(--ink)'}
                     >
                       {pos < 0 ? '–' : pos + 1}
                     </text>
                   </g>
                 );
               })}
-              <circle cx={place(flat[0]!)[0]} cy={place(flat[0]!)[1]} r="9" fill="#c2571a" />
+              <circle cx={place(flat[0]!)[0]} cy={place(flat[0]!)[1]} r="9" fill="var(--rust)" />
             </svg>
             <p className="tx-note">{t.mapNote}</p>
           </section>

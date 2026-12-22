@@ -1,0 +1,13 @@
+- transformer: "weighted mixing at every position", "projection" hard → plain
+- self-attention: "label vector", "permutation equivariance" meaning dense → plain
+- multihead-attention: "query, key, and value projections" in meaning → what a head does
+- causal-masking: Chinese said "guessing position 2 you see words 1 and 2" → position 2 sees 1 and 2 and predicts word 3; word meanings leaned on other hard words → plainer
+- positional-encoding: word meanings leaned on other hard words → plainer
+- rotary-embeddings: word meanings leaned on other hard words → plainer
+- encoder-decoder-llm: "decoder queries read keys and values" meaning unreadable → writing half looks up the reading half
+- bert: "final vector", "a vector added" in meanings → list of numbers
+- pretraining-objectives: word meanings leaned on other hard words → plainer
+- masked-language-modeling: word meanings leaned on other hard words → plainer
+- sentencepiece: "encoding, decoding", "fullwidth", 正规化 unexplained → plain
+- tokenizer-unigram: "best-path decoding", "total string weight" jargon → two ways to cut ab
+Checked 20 topics, changed 12. AI check, not a human review.

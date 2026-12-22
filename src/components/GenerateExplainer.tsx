@@ -37,9 +37,9 @@ import '../styles/explainers.css';
 
 const BOX = 480;
 const REACH = 2.4;
-const BLUE = '#0755ff';
-const ORANGE = '#c2571a';
-const INK = '#141c2b';
+const BLUE = 'var(--blue)';
+const ORANGE = 'var(--rust)';
+const INK = 'var(--ink)';
 const X = (v: number) => Number((((v + REACH) * BOX) / (2 * REACH)).toFixed(1));
 const Y = (v: number) => Number((((REACH - v) * BOX) / (2 * REACH)).toFixed(1));
 const n2 = (v: number) => showFine(v, 2);
@@ -68,9 +68,9 @@ const copy = {
     ],
     way: 'Direction',
     ways: { out: 'Add noise', back: 'Remove noise' } as Record<Way, string>,
-    plane: 'Data dots in pale colours, and the dots at the current step in black',
+    plane: 'Data dots in pale colours, and the dots at the current step in the text colour',
     legend:
-      'Pale dots are the data. Black dots are the ones being made noisy, or being made. The large ring is the dot you follow.',
+      'Pale dots are the data. Strong dots are the ones being made noisy, or being made. The large ring is the dot you follow.',
     legendBack: 'The line shows its way so far, the star its best guess of the clean dot.',
     step: 'Noise left (steps)',
     play: 'Play',
@@ -110,9 +110,9 @@ const copy = {
     ten: '10 rounds',
     judgeSpeed: 'How fast the judge learns',
     speeds: ['Slowly', 'Normally', 'Very fast'],
-    ganPlane: 'Pale data dots, black made dots, and the judge’s opinion as background',
+    ganPlane: 'Pale data dots, strong made dots, and the judge’s opinion as background',
     ganLegend:
-      'The background is the judge’s opinion: blue where it thinks dots are real, orange where it thinks they are made, white where it cannot tell.',
+      'The background is the judge’s opinion: blue where it thinks dots are real, orange where it thinks they are made, no colour where it cannot tell.',
     reach: 'Data dots with a made dot nearby',
     loss: 'Loss of judge and forger',
     judgeLoss: 'judge',
@@ -165,8 +165,8 @@ const copy = {
     ],
     way: '方向',
     ways: { out: '加噪声', back: '去噪声' } as Record<Way, string>,
-    plane: '浅色的是数据点，黑色的是当前这一步的点',
-    legend: '浅色点是数据。黑点是正在被加噪声的点，或正在生成的点。大圆圈是你跟踪的点。',
+    plane: '浅色的是数据点，颜色最重的是当前这一步的点',
+    legend: '浅色点是数据。颜色重的点是正在被加噪声的点，或正在生成的点。大圆圈是你跟踪的点。',
     legendBack: '线是它走过的路，星号是它对干净点的最佳猜测。',
     step: '剩余的噪声（步）',
     play: '播放',
@@ -205,8 +205,9 @@ const copy = {
     ten: '训练 10 轮',
     judgeSpeed: '鉴定者学得多快',
     speeds: ['很慢', '正常', '非常快'],
-    ganPlane: '浅色数据点、黑色的造出来的点，背景是鉴定者的看法',
-    ganLegend: '背景是鉴定者的看法：蓝色表示它觉得是真的，橙色表示它觉得是造的，白色表示分不清。',
+    ganPlane: '浅色数据点、颜色重的造出来的点，背景是鉴定者的看法',
+    ganLegend:
+      '背景是鉴定者的看法：蓝色表示它觉得是真的，橙色表示它觉得是造的，没有颜色表示分不清。',
     reach: '附近有造出来的点的数据点',
     loss: '鉴定者和造假者的损失',
     judgeLoss: '鉴定者',
@@ -543,7 +544,7 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
                     <path
                       d="M0 -11L3 -3L11 -3L5 3L7 11L0 6L-7 11L-5 3L-11 -3L-3 -3Z"
                       transform={`translate(${X(seen.guess[0])} ${Y(seen.guess[1])})`}
-                      fill="#f2b600"
+                      fill="var(--yellow)"
                       stroke={INK}
                       strokeWidth="1.5"
                     />
@@ -743,7 +744,7 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
                 <>
                   <path
                     d={`M${X(fake[0])} ${Y(fake[1])}l${((hint[0] / (Math.hypot(...hint) || 1)) * 36).toFixed(1)} ${((-hint[1] / (Math.hypot(...hint) || 1)) * 36).toFixed(1)}`}
-                    stroke="#f2b600"
+                    stroke="var(--yellow)"
                     strokeWidth="5"
                   />
                   <circle
@@ -803,7 +804,7 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
                     <svg viewBox="0 0 460 160" className="ex-curve" role="img" aria-label={t.loss}>
                       <path
                         d={`M44 ${(150 - (0.693 / highest) * 140).toFixed(1)}H455`}
-                        stroke="#c4cbd8"
+                        stroke="var(--line-strong)"
                         strokeDasharray="5 5"
                       />
                       <text
@@ -811,7 +812,7 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
                         y={Number((155 - (0.693 / highest) * 140).toFixed(1))}
                         textAnchor="end"
                         fontSize="13"
-                        fill="#4d586b"
+                        fill="var(--muted)"
                       >
                         0.69
                       </text>
@@ -820,17 +821,17 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
                           key={k}
                           d={`M${c.map((v, i) => `${(44 + (411 * i) / (c.length - 1)).toFixed(1)} ${(150 - (v / highest) * 140).toFixed(1)}`).join('L')}`}
                           fill="none"
-                          stroke={k ? '#8a3ab9' : '#0b7a5c'}
+                          stroke={k ? 'var(--purple)' : 'var(--green)'}
                           strokeWidth="2.5"
                         />
                       ))}
                     </svg>
                     <p>
-                      <b style={{ color: '#0b7a5c' }}>
+                      <b style={{ color: 'var(--green)' }}>
                         {t.judgeLoss} {show(curves[0].at(-1)!)}
                       </b>{' '}
                       ·{' '}
-                      <b style={{ color: '#8a3ab9' }}>
+                      <b style={{ color: 'var(--purple)' }}>
                         {t.forgerLoss} {show(curves[1].at(-1)!)}
                       </b>
                     </p>
@@ -857,7 +858,7 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
               drag
               onPress={(x, y) => paint(x * SIDE, y * SIDE)}
             >
-              <rect width={SIDE} height={SIDE} fill="#fff" />
+              <rect width={SIDE} height={SIDE} fill="var(--paper)" />
               {picture.map((p, i) => (
                 <rect
                   key={i}
@@ -867,7 +868,7 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
                   height="1"
                   fill={INK}
                   fillOpacity={p.toFixed(3)}
-                  stroke="#e8ecf3"
+                  stroke="var(--soft)"
                   strokeWidth="0.04"
                 />
               ))}
@@ -945,7 +946,7 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
                         y={(Math.floor(j / SIDE) * 3.38).toFixed(2)}
                         width="3.4"
                         height="3.4"
-                        fill="#5d687b"
+                        fill="var(--muted)"
                         fillOpacity={(p * 0.6).toFixed(2)}
                       />
                     ) : null,
@@ -958,8 +959,8 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
                   cx={MX(x)}
                   cy={MY(y)}
                   r="5"
-                  fill={[BLUE, ORANGE, '#0b7a5c'][k]}
-                  stroke="#fff"
+                  fill={[BLUE, ORANGE, 'var(--green)'][k]}
+                  stroke="var(--paper)"
                 />
               ))}
               <ellipse
@@ -967,7 +968,7 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
                 cy={MY(code.middle[1])}
                 rx={Math.max(7, (code.spread[0] * BOX) / 5.4).toFixed(1)}
                 ry={Math.max(7, (code.spread[1] * BOX) / 5.4).toFixed(1)}
-                fill="#f2b600"
+                fill="var(--yellow)"
                 fillOpacity="0.4"
                 stroke={INK}
                 strokeWidth="3"

@@ -22,12 +22,12 @@ const load = () =>
       throw error;
     }));
 
-/** The site's own small language model, downloaded once per page (about 1 MB). */
-export function useMini() {
+/** The site's own small language model, downloaded once per page (about 1 MB) and only when wanted. */
+export function useMini(wanted = true) {
   const [model, setModel] = useState<MiniTransformer>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    load().then(setModel, () => setFailed(true));
-  }, []);
+    if (wanted) load().then(setModel, () => setFailed(true));
+  }, [wanted]);
   return { model, failed };
 }

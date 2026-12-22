@@ -19,9 +19,9 @@ import { Choice, Slider } from './lesson/kit';
 import '../styles/transformer-explainer.css';
 import '../styles/explainers.css';
 
-const BLUE = '#0755ff';
-const ORANGE = '#c2571a';
-const INK = '#141c2b';
+const BLUE = 'var(--blue)';
+const ORANGE = 'var(--rust)';
+const INK = 'var(--ink)';
 const pct = (v: number | undefined) => {
   if (v === undefined) return '–';
   if (v > 0.9995 && v < 1) return '> 99.9%';
@@ -630,7 +630,7 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
                 <small>{t.day(i + 1)}</small>
                 <svg viewBox="0 0 40 40" aria-hidden="true">
                   {d === undefined ? (
-                    <path d="M12 20h16" stroke="#7d899c" strokeWidth="4" />
+                    <path d="M12 20h16" stroke="var(--faint)" strokeWidth="4" />
                   ) : d ? (
                     <>
                       <path d="M4 20a16 15 0 0 1 32 0Z" fill={BLUE} />
@@ -655,15 +655,15 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
               >
                 {[0, 0.5, 1].map((v) => (
                   <g key={v}>
-                    <path d={`M48 ${Y(v)}H672`} stroke="#e0e5ee" />
-                    <text x="42" y={Y(v) + 6} textAnchor="end" fontSize="17" fill="#4d586b">
+                    <path d={`M48 ${Y(v)}H672`} stroke="var(--line)" />
+                    <text x="42" y={Y(v) + 6} textAnchor="end" fontSize="17" fill="var(--muted)">
                       {v * 100}%
                     </text>
                   </g>
                 ))}
                 {(
                   [
-                    [path.now, '#7d899c', '7 6'],
+                    [path.now, 'var(--faint)', '7 6'],
                     [path.later, BLUE, undefined],
                   ] as const
                 ).map(([list, ink, dash]) => (
@@ -681,7 +681,7 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
                   </g>
                 ))}
                 {days.map((_, i) => (
-                  <text key={i} x={X(i)} y="206" textAnchor="middle" fontSize="17" fill="#4d586b">
+                  <text key={i} x={X(i)} y="206" textAnchor="middle" fontSize="17" fill="var(--muted)">
                     {i + 1}
                   </text>
                 ))}
@@ -692,7 +692,7 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
                       y="222"
                       width="76"
                       height="34"
-                      fill={s ? '#dbe6ff' : '#fbeadf'}
+                      fill={s ? 'var(--blue-soft)' : 'var(--orange-soft)'}
                       stroke={i === day ? INK : 'none'}
                       strokeWidth="2"
                     />
@@ -711,7 +711,7 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
               </svg>
               <ul className="ex-votes">
                 <li>
-                  <i style={{ background: '#7d899c' }} /> {t.now}
+                  <i style={{ background: 'var(--faint)' }} /> {t.now}
                 </li>
                 <li>
                   <i style={{ background: BLUE }} /> {t.later}

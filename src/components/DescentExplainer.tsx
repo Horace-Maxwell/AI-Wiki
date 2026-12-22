@@ -27,14 +27,14 @@ import '../styles/explainers.css';
 
 const BOX = 480;
 const CELLS = 60;
-const INK = '#141c2b';
+const INK = 'var(--ink)';
 const ink: Record<Walker, string> = {
-  sgd: '#141c2b',
-  momentum: '#0755ff',
-  nesterov: '#8a3ab9',
-  adagrad: '#0b7a5c',
-  rmsprop: '#b8860b',
-  adam: '#c2571a',
+  sgd: 'var(--ink)',
+  momentum: 'var(--blue)',
+  nesterov: 'var(--purple)',
+  adagrad: 'var(--green)',
+  rmsprop: 'var(--gold)',
+  adam: 'var(--rust)',
 };
 const n3 = (v: number) =>
   Math.abs(v) >= 1e4
@@ -335,7 +335,7 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
                 y={Math.floor(i / CELLS) * 8}
                 width="8"
                 height="8"
-                fill="#5d7fb8"
+                fill="var(--blue)"
                 shapeRendering="crispEdges"
                 fillOpacity={(0.85 * (1 - v) ** 1.5).toFixed(3)}
               />
@@ -345,7 +345,7 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
                 key={i}
                 d="M0 -11L3 -3L11 -3L5 3L7 11L0 6L-7 11L-5 3L-11 -3L-3 -3Z"
                 transform={`translate(${X(b[0])} ${Y(b[1])})`}
-                fill="#f2b600"
+                fill="var(--yellow)"
                 stroke={INK}
               />
             ))}
@@ -366,7 +366,7 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
                       cy={Y(end[1])}
                       r={w === look ? 8 : 6}
                       fill={ink[w]}
-                      stroke="#fff"
+                      stroke="var(--paper)"
                       strokeWidth="2"
                     />
                   )}
@@ -377,7 +377,7 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
               cx={X(start[0])}
               cy={Y(start[1])}
               r="5"
-              fill="#fff"
+              fill="var(--paper)"
               stroke={INK}
               strokeWidth="2.5"
             />
@@ -385,8 +385,8 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
           <p className="tx-note">{t.map}</p>
           <b>{t.height}</b>
           <svg viewBox="0 0 460 160" className="ex-curve" role="img" aria-label={t.height}>
-            <path d="M10 150H455" stroke="#c4cbd8" />
-            <path d={`M${10 + (445 * step) / STEPS} 8V150`} stroke="#c4cbd8" strokeWidth="2" />
+            <path d="M10 150H455" stroke="var(--line-strong)" />
+            <path d={`M${10 + (445 * step) / STEPS} 8V150`} stroke="var(--line-strong)" strokeWidth="2" />
             {visible.map((w) => (
               <path
                 key={w}
@@ -566,18 +566,18 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
           <h2>{t.reg}</h2>
           <p>{t.regText}</p>
           <svg viewBox="0 0 480 300" className="ex-curve ex-flat" role="img" aria-label={t.plot}>
-            <path d="M20 150H460" stroke="#e0e5ee" />
+            <path d="M20 150H460" stroke="var(--line)" />
             <path
               d={`M${line.map((x) => `${PX(x)} ${PY(hidden(x))}`).join('L')}`}
               fill="none"
-              stroke="#7d899c"
+              stroke="var(--faint)"
               strokeWidth="2.5"
               strokeDasharray="7 6"
             />
             <path
               d={`M${line.map((x) => `${PX(x)} ${PY(curve(fitted, x))}`).join('L')}`}
               fill="none"
-              stroke="#0755ff"
+              stroke="var(--blue)"
               strokeWidth="3.5"
             />
             {data.map((d, i) => (
@@ -587,7 +587,7 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
                 cy={PY(d.y)}
                 r="6"
                 fill={INK}
-                stroke="#fff"
+                stroke="var(--paper)"
                 strokeWidth="1.5"
               />
             ))}
@@ -595,7 +595,7 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
           <p className="tx-note">{t.plot}</p>
           <b>{t.weights}</b>
           <svg viewBox="0 0 480 130" className="ex-curve" role="img" aria-label={t.weights}>
-            <path d="M14 65H466" stroke="#c4cbd8" />
+            <path d="M14 65H466" stroke="var(--line-strong)" />
             {fitted.w.map((w, i) => (
               <rect
                 key={i}
@@ -603,7 +603,7 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
                 y={(65 - (Math.max(0, w) / widest) * 60).toFixed(1)}
                 width="22"
                 height={((Math.abs(w) / widest) * 60).toFixed(1)}
-                fill={w < 0 ? '#c2571a' : '#0755ff'}
+                fill={w < 0 ? 'var(--rust)' : 'var(--blue)'}
               />
             ))}
           </svg>

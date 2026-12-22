@@ -191,7 +191,7 @@ const copy = {
   },
 };
 
-/** One map of numbers as pixels. Ink is black, positive is blue, negative is orange. */
+/** One map of numbers as pixels. Ink is black (light on a dark page), positive is blue, negative is orange. */
 function Pixels({ g, top, ink = false }: { g: Grid; top: number; ink?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -204,7 +204,15 @@ function Pixels({ g, top, ink = false }: { g: Grid; top: number; ink?: boolean }
     });
     context.putImageData(image, 0, 0);
   }, [g, top, ink]);
-  return <canvas ref={ref} width={g.size} height={g.size} aria-hidden="true" />;
+  return (
+    <canvas
+      ref={ref}
+      width={g.size}
+      height={g.size}
+      aria-hidden="true"
+      className={ink ? 'is-ink' : undefined}
+    />
+  );
 }
 
 const arrows: Record<string, [number, number]> = {

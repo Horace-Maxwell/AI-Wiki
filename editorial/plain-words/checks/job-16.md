@@ -1,0 +1,17 @@
+- positive-definite: "quadratic score", "spread table", "Cholesky" unreadable → score from the table; one lowest point
+- quadratic-forms: said the errors "cancel" → same or opposite signs
+- tensors: swapping axes "scrambles every value" overstated → positions no longer mean what they did
+- tensor-products: "coordinate roles", "straight-line transforms" hard → keeps both pieces of information
+- limits-continuity: "step classifier" unexplained → a switch
+- partial-derivatives: "Euclidean steps" → step of the same length
+- jacobian: "local linear response"; "predict" overstated → estimates
+- hessian: example was bare jargon → a slice with changing bend
+- integration: "expected value" without saying of what → average of x squared
+- convexity: "straight chord" → straight line
+- lagrange-multipliers: "error slope cancels the sum-line normal" unreadable → other splits change more
+- kkt: "under convexity" → bowl-shaped problems
+- duality: "dual multiplier" unexplained → helper number
+- gradient-descent: "gradient" used unexplained → steepest downhill direction
+- newton-method: "Hessian", "backtracking line search", "tiny curvature" → plain words
+- coordinate-descent: "error" shrinks 16-fold was the height above the bottom; "Lasso" terms in why → plain words
+Checked 20 topics, changed 16. AI check, not a human review.

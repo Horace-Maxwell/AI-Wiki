@@ -32,9 +32,9 @@ import '../styles/explainers.css';
 
 type Mode = 'plan' | Rule;
 type Tool = 'look' | 'wall' | 'pit' | 'goal' | 'open' | 'start';
-const BLUE = '#0755ff';
-const ORANGE = '#c2571a';
-const armInk = [BLUE, ORANGE, '#0b7a5c'];
+const BLUE = 'var(--blue)';
+const ORANGE = 'var(--rust)';
+const armInk = [BLUE, ORANGE, 'var(--green)'];
 const n2 = (v: number) => showFine(v, 2);
 const par = (v: number) => (n2(v).startsWith('−') ? `(${n2(v)})` : n2(v));
 const SIZE = 84;
@@ -80,7 +80,7 @@ const copy = {
     legendPlan:
       'The number is the value of a square, the arrow its best move. A dot means several moves are equally good so far. Green is the goal, orange a pit: both end the try. The ring is the start.',
     legendLearn:
-      'Each square has four numbers, one for each move. Blue is above zero, orange below, white still unknown. The black dot is the robot.',
+      'Each square has four numbers, one for each move. Blue is above zero, orange below, no colour still unknown. The round dot is the robot.',
     slip: 'Chance of slipping sideways',
     step: 'Reward for every step',
     discount: 'Discount γ',
@@ -176,7 +176,7 @@ const copy = {
     legendPlan:
       '数字是格子的价值，箭头是最好的动作，圆点表示目前有几个动作一样好。绿色是目标，橙色是坑，走到哪个都会结束。圆环是起点。',
     legendLearn:
-      '每个格子有四个数，每个动作一个。蓝色大于零，橙色小于零，白色是还不知道。黑点是机器人。',
+      '每个格子有四个数，每个动作一个。蓝色大于零，橙色小于零，没有颜色是还不知道。圆点是机器人。',
     slip: '向两侧打滑的概率',
     step: '每走一步的奖励',
     discount: '折扣 γ',
@@ -407,12 +407,12 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
                     height={SIZE}
                     fill={
                       tile === 'wall'
-                        ? '#2b3445'
+                        ? 'var(--wall)'
                         : tile === 'goal'
-                          ? '#0b7a5c'
+                          ? 'var(--green)'
                           : tile === 'pit'
                             ? ORANGE
-                            : '#fff'
+                            : 'var(--paper)'
                     }
                   />
                   {active(world, s) && mode === 'plan' && (
@@ -424,7 +424,7 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
                         textAnchor="middle"
                         fontSize="19"
                         fontWeight="600"
-                        fill="#141c2b"
+                        fill="var(--ink)"
                       >
                         {n2(v)}
                       </text>
@@ -436,7 +436,7 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
                               : 'M0 11V-9M-7 -3L0 -11L7 -3'
                           }
                           transform={`translate(42 60) rotate(${turns[best ?? 0]})`}
-                          stroke="#141c2b"
+                          stroke="var(--ink)"
                           strokeWidth="3"
                           fill="none"
                         />
@@ -449,9 +449,9 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
                       const q = learner.q[s]![a]!;
                       return (
                         <g key={a}>
-                          <polygon points={points} stroke="#dbe1eb" {...shade(q)} />
+                          <polygon points={points} stroke="var(--line)" {...shade(q)} />
                           {q !== 0 && (
-                            <text x={x} y={y} textAnchor="middle" fontSize="14" fill="#141c2b">
+                            <text x={x} y={y} textAnchor="middle" fontSize="14" fill="var(--ink)">
                               {show(q, 1)}
                             </text>
                           )}
@@ -465,17 +465,31 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
                       textAnchor="middle"
                       fontSize="20"
                       fontWeight="700"
-                      fill="#fff"
+                      fill="var(--on-fill)"
                     >
                       {tile === 'goal' ? '+10' : '−10'}
                     </text>
                   )}
-                  <rect width={SIZE} height={SIZE} fill="none" stroke="#c4cbd8" />
+                  <rect width={SIZE} height={SIZE} fill="none" stroke="var(--line-strong)" />
                   {s === start && (
-                    <circle cx="12" cy="12" r="7" fill="#fff" stroke="#141c2b" strokeWidth="3" />
+                    <circle
+                      cx="12"
+                      cy="12"
+                      r="7"
+                      fill="var(--paper)"
+                      stroke="var(--ink)"
+                      strokeWidth="3"
+                    />
                   )}
                   {mode !== 'plan' && s === learner.s && (
-                    <circle cx="42" cy="42" r="11" fill="#141c2b" stroke="#fff" strokeWidth="2" />
+                    <circle
+                      cx="42"
+                      cy="42"
+                      r="11"
+                      fill="var(--ink)"
+                      stroke="var(--paper)"
+                      strokeWidth="2"
+                    />
                   )}
                   {mode === 'plan' && s === looking && (
                     <rect
@@ -484,7 +498,7 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
                       width={SIZE - 5}
                       height={SIZE - 5}
                       fill="none"
-                      stroke="#f2b600"
+                      stroke="var(--yellow)"
                       strokeWidth="5"
                     />
                   )}
@@ -696,7 +710,7 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
               <>
                 <b>{t.curve}</b>
                 <svg viewBox="0 0 460 160" className="ex-curve" role="img" aria-label={t.curve}>
-                  <path d={`M44 ${curveY(0)}H455`} stroke="#c4cbd8" />
+                  <path d={`M44 ${curveY(0)}H455`} stroke="var(--line-strong)" />
                   {[low, high].map((v) => (
                     <text
                       key={v}
@@ -704,7 +718,7 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
                       y={Number(curveY(v)) + 5}
                       textAnchor="end"
                       fontSize="13"
-                      fill="#4d586b"
+                      fill="var(--muted)"
                     >
                       {show(v, 0)}
                     </text>
@@ -783,8 +797,8 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
           <svg viewBox="0 0 460 170" className="ex-curve" role="img" aria-label={t.history}>
             {[0, 0.5, 1].map((v) => (
               <g key={v}>
-                <path d={`M44 ${160 - v * 150}H455`} stroke="#e0e5ee" />
-                <text x="38" y={165 - v * 150} textAnchor="end" fontSize="13" fill="#4d586b">
+                <path d={`M44 ${160 - v * 150}H455`} stroke="var(--line)" />
+                <text x="38" y={165 - v * 150} textAnchor="end" fontSize="13" fill="var(--muted)">
                   {v * 100}%
                 </text>
               </g>

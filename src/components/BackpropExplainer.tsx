@@ -34,7 +34,7 @@ const nodeName = (l: number, j: number) =>
 const weightName = (l: number, j: number, i: number) => `${nodeName(l - 1, i)} → ${nodeName(l, j)}`;
 const n3 = (v: number) => showFine(v, 3);
 const par = (v: number) => (n3(v).startsWith('−') ? `(${n3(v)})` : n3(v));
-const ink = (v: number) => (v < 0 ? '#c2571a' : '#0755ff');
+const ink = (v: number) => (v < 0 ? 'var(--rust)' : 'var(--blue)');
 const cells = Array.from({ length: 24 }, (_, i) => -1 + (i + 0.5) / 12);
 /** What each step brings into focus. */
 const focus = ['n-0-0', 'n-1-0', 'n-2-0', 'loss', 'n-2-0', 'n-1-0', 'n-0-0'];
@@ -304,13 +304,13 @@ export default function BackpropExplainer({ locale }: { locale: Locale }) {
                     const known = slopeKnown(a);
                     const size = known ? Math.abs(pass.dw[a]![to]![from]!) / most : Math.abs(w) / 2;
                     const colour =
-                      stage < 4 ? ink(w) : known ? ink(pass.dw[a]![to]![from]!) : '#c4cbd8';
+                      stage < 4 ? ink(w) : known ? ink(pass.dw[a]![to]![from]!) : 'var(--line-strong)';
                     const key = `w-${a}-${to}-${from}`;
                     const d = `M${X[a]! + 27} ${Y(row.length, from)}L${X[a + 1]! - 27} ${Y(rows.length, to)}`;
                     return (
                       <g key={key} className="ex-edge" onClick={() => setPicked(key)}>
                         <path d={d} stroke="transparent" strokeWidth="13" />
-                        {key === picked && <path d={d} stroke="#ffd84d" strokeWidth="12" />}
+                        {key === picked && <path d={d} stroke="var(--yellow)" strokeWidth="12" />}
                         <path
                           d={d}
                           stroke={colour}
@@ -322,7 +322,7 @@ export default function BackpropExplainer({ locale }: { locale: Locale }) {
                   }),
                 ),
               )}
-              <path d={`M${X[3]! + 27} 200H${LOSS_X - 34}`} stroke="#7d899c" strokeWidth="2" />
+              <path d={`M${X[3]! + 27} 200H${LOSS_X - 34}`} stroke="var(--faint)" strokeWidth="2" />
               {pass.a.map((values, a) =>
                 values.map((v, n) => {
                   const layer = a - 1;
@@ -403,7 +403,7 @@ export default function BackpropExplainer({ locale }: { locale: Locale }) {
                 y={230 - Math.floor(c / 24) * 10}
                 width="10"
                 height="10"
-                fill={p > 0.5 ? '#0755ff' : '#c2571a'}
+                fill={p > 0.5 ? 'var(--blue)' : 'var(--rust)'}
                 fillOpacity={(Math.abs(p - 0.5) * 0.7).toFixed(3)}
               />
             ))}
@@ -413,16 +413,16 @@ export default function BackpropExplainer({ locale }: { locale: Locale }) {
                 cx={svgX(d.x).toFixed(1)}
                 cy={svgY(d.y).toFixed(1)}
                 r="4"
-                fill={d.side ? '#0755ff' : '#c2571a'}
-                stroke="#fff"
+                fill={d.side ? 'var(--blue)' : 'var(--rust)'}
+                stroke="var(--paper)"
               />
             ))}
             <circle
               cx={svgX(input[0]).toFixed(1)}
               cy={svgY(input[1]).toFixed(1)}
               r="8"
-              fill={side ? '#0755ff' : '#c2571a'}
-              stroke="#141c2b"
+              fill={side ? 'var(--blue)' : 'var(--rust)'}
+              stroke="var(--ink)"
               strokeWidth="3"
             />
           </svg>

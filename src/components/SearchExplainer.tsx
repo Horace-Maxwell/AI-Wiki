@@ -308,8 +308,8 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
                     y={y}
                     width="40"
                     height="40"
-                    fill={g === 1 ? '#2b3445' : g === 2 ? '#e3d3bd' : '#fff'}
-                    stroke="#e0e5ee"
+                    fill={g === 1 ? 'var(--wall)' : g === 2 ? 'var(--sand)' : 'var(--paper)'}
+                    stroke="var(--line)"
                   />
                   {shown && (
                     <rect
@@ -317,12 +317,12 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
                       y={y + 3}
                       width="34"
                       height="34"
-                      fill="#0755ff"
+                      fill="var(--blue)"
                       fillOpacity={(0.6 - (0.45 * at) / result.visits.length).toFixed(3)}
                     />
                   )}
                   {!shown && waiting.has(i) && (
-                    <circle cx={x + 20} cy={y + 20} r="5" fill="#0755ff" />
+                    <circle cx={x + 20} cy={y + 20} r="5" fill="var(--blue)" />
                   )}
                 </g>
               );
@@ -331,7 +331,7 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
               <path
                 d={`M${result.path.map(centre).join('L')}`}
                 fill="none"
-                stroke="#141c2b"
+                stroke="var(--ink)"
                 strokeWidth="6"
                 strokeLinejoin="round"
               />
@@ -340,14 +340,14 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
               cx={(start % WIDE) * 40 + 20}
               cy={Math.floor(start / WIDE) * 40 + 20}
               r="13"
-              fill="#fff"
-              stroke="#141c2b"
+              fill="var(--paper)"
+              stroke="var(--ink)"
               strokeWidth="5"
             />
             <path
               d={`M${(goal % WIDE) * 40 + 12} ${Math.floor(goal / WIDE) * 40 + 35}v-29h18l-6 7l6 7h-18`}
-              fill="#c2571a"
-              stroke="#c2571a"
+              fill="var(--rust)"
+              stroke="var(--rust)"
               strokeWidth="3"
             />
             <rect
@@ -356,7 +356,7 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
               width="37"
               height="37"
               fill="none"
-              stroke="#f2b600"
+              stroke="var(--yellow)"
               strokeWidth="4"
             />
           </Plane>

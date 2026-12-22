@@ -480,14 +480,110 @@ const rows: Row[] = [
     5,
   ],
 ];
+/** What the reader does in each experiment; keep in step with src/lib/lab-engine.ts. */
+const about: Record<string, Bilingual> = {
+  projection: {
+    zh: '转动一条线，看一支箭头落在线上的影子有多长。',
+    en: 'Turn a line and see how long the shadow of an arrow is on it.',
+  },
+  bayes: {
+    zh: '改变患病率和误报率，看阳性结果到底有多可信。',
+    en: 'Change how common an illness is and how often the test is wrong, and see how much a positive result means.',
+  },
+  'gradient-descent': {
+    zh: '换起点和步长，看它稳稳走到谷底，还是越跳越远。',
+    en: 'Pick a start and a step size, and see it settle in the valley or jump out.',
+  },
+  overfitting: {
+    zh: '让曲线越来越弯，看它怎样记住数据点，却猜错新的点。',
+    en: 'Let a curve bend more and more until it memorises its dots and misses new ones.',
+  },
+  search: {
+    zh: '在地图上加墙，看 A* 查看了多少格子才找到最短的路。',
+    en: 'Add walls to a map and see how many squares A* checks to find a way through.',
+  },
+  minimax: {
+    zh: '改动棋局末尾的一个得分，看哪些分支根本不用算。',
+    en: 'Change one score at the end of a game and see which branches never need checking.',
+  },
+  resolution: {
+    zh: '选一组简单的说法，看电脑怎样找出其中的矛盾。',
+    en: 'Pick a few statements and watch the computer hunt for a contradiction.',
+  },
+  constraints: {
+    zh: '定下一个数，看它怎样排除其他位置的选择。',
+    en: 'Fix one number and see which choices it rules out for the others.',
+  },
+  knn: {
+    zh: '移动一个点，改变几个邻居来投票，看答案怎样变。',
+    en: 'Move a point, change how many neighbours vote, and see its answer change.',
+  },
+  kmeans: {
+    zh: '选择分成几组，看中心点一步步移到位。',
+    en: 'Choose how many groups to make and watch their centres move into place.',
+  },
+  'decision-tree': {
+    zh: '移动分界线，看两边的数据是不是更整齐了。',
+    en: 'Move the dividing line and see whether each side becomes tidier.',
+  },
+  svm: {
+    zh: '转动、平移界线，看它和两类数据之间的空隙有多宽。',
+    en: 'Tilt and shift a border and see how wide the gap beside it is.',
+  },
+  backprop: {
+    zh: '改变输入和权重，核对算出来的斜率对不对。',
+    en: 'Change an input and a weight, then check that the computed slope is right.',
+  },
+  convolution: {
+    zh: '选一个 3×3 的小窗口，看它从图里找出了什么。',
+    en: 'Choose a 3×3 filter and see what it picks out of a small picture.',
+  },
+  rnn: {
+    zh: '改变记忆强度，看一个输入能留多久。',
+    en: 'Change how strongly a network remembers and see how long an input lasts.',
+  },
+  attention: {
+    zh: '选谁来提问，看它的注意力怎样分给每一项。',
+    en: 'Choose which item asks the question and see how its attention is shared out.',
+  },
+  bpe: {
+    zh: '一次次合并最常见的相邻字母，看单词怎样变成几块。',
+    en: 'Merge the most common neighbours again and again and see words turn into pieces.',
+  },
+  sampling: {
+    zh: '调高或调低温度，看下一个词变得稳妥还是大胆。',
+    en: 'Turn the temperature up or down and see the next word become safer or bolder.',
+  },
+  diffusion: {
+    zh: '给一群点加噪声，再看电脑猜它们原来在哪里。',
+    en: 'Add noise to a cloud of dots, then see the best guess of where they began.',
+  },
+  embeddings: {
+    zh: '转动查询方向，看哪些点离它最近。',
+    en: 'Turn a query and see which points are closest to it.',
+  },
+  bandits: {
+    zh: '决定多久试一次别的选择，看最后能赢多少。',
+    en: 'Decide how often to try something else and see how much you win.',
+  },
+  qlearning: {
+    zh: '让小机器人反复试路，看每个格子的分数怎样变化。',
+    en: 'Let a small robot try its way again and again and see the score of each square change.',
+  },
+  causal: {
+    zh: '让高风险的人更常接受治疗，看直接比较为什么会骗人。',
+    en: 'Treat high-risk people more often and see why a plain comparison misleads.',
+  },
+  retrieval: {
+    zh: '改变门槛和返回条数，看找得准和找得全怎样此消彼长。',
+    en: 'Change the cut-off and the number of results, and see accuracy trade against completeness.',
+  },
+};
 export const labs: LabDefinition[] = rows.map(
   ([id, zh, en, topic, group, az, ae, amin, amax, astep, av, bz, be, bmin, bmax, bstep, bv]) => ({
     id,
     title: { zh, en },
-    description: {
-      zh: `改变参数，观察${zh}的真实计算结果。`,
-      en: `Change parameters and inspect the actual computation behind ${en.toLowerCase()}.`,
-    },
+    description: about[id]!,
     topic,
     group,
     a: { label: { zh: az, en: ae }, min: amin, max: amax, step: astep, value: av },

@@ -55,7 +55,7 @@ export default function KnowledgeCheck({
       </button>
       {submitted && (
         <p className="quiz-result" role="status">
-          <strong style={{ color: correct ? '#16734a' : '#a35614' }}>
+          <strong style={{ color: correct ? 'var(--green)' : 'var(--orange-text)' }}>
             {correct ? (zh ? '答对了。' : 'Correct. ') : zh ? '再想一步。' : 'Take another look. '}
           </strong>
           {check.explanation[locale]}

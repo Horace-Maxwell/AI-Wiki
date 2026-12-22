@@ -84,7 +84,7 @@ export default function Plane({
           cy={y * height}
           r={size * 0.026}
           fill="none"
-          stroke="#f2b600"
+          stroke="var(--yellow)"
           strokeWidth={size * 0.009}
         />
       )}

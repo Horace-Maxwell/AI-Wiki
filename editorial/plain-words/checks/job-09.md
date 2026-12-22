@@ -1,0 +1,18 @@
+- gradient-accumulation: "weight mass", "microbatch means", "additive error" → importance of groups, plain weighting
+- activation-checkpointing: "boundary layer outputs", "logical slots" → in-between results held at once
+- curriculum-learning: "steeper" unexplained → stronger second example
+- label-smoothing: "one-hot", "calibrated" → all-or-nothing answers, percentages may not match real life
+- mixup: example had no real things → cat and dog photos
+- cutmix: "supervision" → answer matched to the picture
+- sam-optimization: "first-order approximation", circle of radius → peek 0.2 uphill; only an estimate
+- loss-landscapes: did not say which number gets +0.1 → the second; why in plain words
+- neural-tangent-kernel: "linearized", "coupling table", "feature learning" → simplified straight-line copy
+- neural-architecture-search: said 6 networks of widths without the two activations; "seeds" → 3 sizes x 2 ways of bending, each trained twice
+- efficient-architectures: "spatial filtering", "channel mixing", "separable block" → plain description
+- mixture-of-experts: "top-1 sparse gating" → a chooser allowed to pick one
+- state-space-models: "fixed filter" → one fixed pattern of weights; error is "up to" 0.38
+- mamba: "prefix-scan tree" → the work can still run in parallel
+- graph-neural-networks: "node features" → dots joined by lines
+- graph-convolutions: "self-loops" unexplained; link counts 2,3,2 only work with self-links → said so
+- graph-attention: "keys", "bend inside the score", "head" → values, first and revised design
+Checked 20 topics, changed 17. AI check, not a human review.

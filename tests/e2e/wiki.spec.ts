@@ -2828,9 +2828,9 @@ test('home, article, formulas, bilingual navigation, and reading progress', asyn
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/zh/');
-  await expect(page.getByRole('heading', { name: '人工智能，全景知识库' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '从零学会 AI' })).toBeVisible();
   await page.screenshot({ path: '/tmp/ai-wiki-home.png', fullPage: false });
-  await page.getByRole('link', { name: '注意力机制在计算什么？' }).click();
+  await page.getByRole('link', { name: 'Transformer 在计算什么？' }).click();
   await expect(page).toHaveURL(/\/zh\/wiki\/transformer\//);
   await expect(page.locator('.katex').first()).toBeVisible();
   await expect(page.locator('.learning-figure')).toBeVisible();

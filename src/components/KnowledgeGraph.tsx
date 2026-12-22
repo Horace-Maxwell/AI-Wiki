@@ -38,7 +38,7 @@ export default function KnowledgeGraph({
     .map((edge) => nodes.find((n) => n.id === (edge.from === id ? edge.to : edge.from))!)
     .filter(Boolean);
   const sides = [prerequisites, next, related, historical];
-  const colors = ['#0755ff', '#119c77', '#8d62bf', '#b16b16'];
+  const colors = ['var(--blue)', 'var(--green)', 'var(--purple)', 'var(--orange-text)'];
   function select(value: string) {
     setId(value);
     const url = new URL(location.href);
@@ -50,7 +50,12 @@ export default function KnowledgeGraph({
       <div className="toolbar">
         <div>
           <label htmlFor="graph-topic">{zh ? '中心主题' : 'Central topic'}</label>{' '}
-          <select id="graph-topic" className="field" value={id} onChange={(e) => select(e.target.value)}>
+          <select
+            id="graph-topic"
+            className="field"
+            value={id}
+            onChange={(e) => select(e.target.value)}
+          >
             {nodes.map((n) => (
               <option key={n.id} value={n.id}>
                 {n.title}
@@ -102,10 +107,10 @@ export default function KnowledgeGraph({
                       width="224"
                       height="42"
                       rx="5"
-                      fill="white"
+                      fill="var(--on-fill)"
                       stroke={colors[side]}
                     />
-                    <text x={x} y={y + 5} textAnchor="middle" fontSize="14" fill="#263450">
+                    <text x={x} y={y + 5} textAnchor="middle" fontSize="14" fill="var(--ink)">
                       {node.title.length > 28 ? node.title.slice(0, 26) + '…' : node.title}
                     </text>
                   </a>
@@ -113,8 +118,8 @@ export default function KnowledgeGraph({
               );
             }),
           )}
-          <rect x="307" y="228" width="236" height="54" rx="7" fill="#0755ff" />
-          <text x="425" y="260" textAnchor="middle" fontSize="16" fill="white">
+          <rect x="307" y="228" width="236" height="54" rx="7" fill="var(--blue)" />
+          <text x="425" y="260" textAnchor="middle" fontSize="16" fill="var(--on-fill)">
             {selected.title.length > 25 ? selected.title.slice(0, 23) + '…' : selected.title}
           </text>
         </svg>
