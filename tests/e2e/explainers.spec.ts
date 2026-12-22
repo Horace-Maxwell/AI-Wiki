@@ -1,7 +1,11 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+// A click before the page has started its scripts is lost, so wait until every island runs.
+const ready = (page: Page) => expect(page.locator('astro-island[ssr]')).toHaveCount(0);
 
 test('Transformer explainer computes, reacts and fits a phone', async ({ page }) => {
   await page.goto('/en/explainers/transformer/');
+  await ready(page);
   const top = page.locator('.tx-next li').first();
   await expect(top).toBeVisible();
   const first = await page.locator('.tx-next ol').innerText();
@@ -16,6 +20,7 @@ test('Transformer explainer computes, reacts and fits a phone', async ({ page })
   await expect(page.getByText('Type at least one word.')).toBeVisible();
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/zh/explainers/transformer/');
+  await ready(page);
   await expect(page.locator('.tx-next li').first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
@@ -32,6 +37,7 @@ test('Backpropagation explainer walks back, checks a slope and learns', async ({
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/en/explainers/backpropagation/');
+  await ready(page);
   const next = page.getByRole('button', { name: 'Next', exact: true });
   await expect(page.locator('.ex-slope')).toHaveCount(0);
   for (const slopes of [1, 4, 7]) {
@@ -56,6 +62,7 @@ test('Convolution explainer recognises a drawing made by mouse', async ({ page }
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/en/explainers/convolution/');
+  await ready(page);
   const answer = page.locator('.tx-next h2');
   await expect(answer).toContainText('triangle');
   await page.getByRole('button', { name: 'Clear', exact: true }).click();
@@ -134,8 +141,10 @@ test('new explainers fit a phone and are linked from lessons', async ({ page }) 
       ).toBeLessThanOrEqual(375);
     }
   await page.goto('/zh/learn/backprop/');
+  await ready(page);
   await expect(page.getByRole('link', { name: '一步步看反向传播' })).toBeVisible();
   await page.goto('/zh/learn/images/');
+  await ready(page);
   await expect(page.getByRole('link', { name: '用你的画看懂卷积' })).toBeVisible();
 });
 
@@ -143,6 +152,7 @@ test('Memory explainer reacts to numbers, marks and the chosen network', async (
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/en/explainers/memory/');
+  await ready(page);
   const miss = (name: string) => page.getByRole('button', { name: new RegExp(`^${name} Average`) });
   const off = async (name: string) => Number((await miss(name).innerText()).match(/[\d.]+$/)![0]);
   expect(await off('RNN')).toBeGreaterThan(3 * (await off('LSTM')));

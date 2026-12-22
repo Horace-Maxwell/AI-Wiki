@@ -3802,9 +3802,10 @@ test('knowledge graph distinguishes dependencies from sourced historical influen
   await expect(page).toHaveURL(/\/en\/graph\/\?topic=softmax/);
   await expect(page.getByLabel('Central topic', { exact: true })).toHaveValue('softmax');
   await page.setViewportSize({ width: 390, height: 844 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  );
+  // The page needs a moment to lay itself out again after the resize.
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+    .toBe(true);
   expect(errors).toEqual([]);
 });
 test('project assessment and versioned progress import/export', async ({ page }) => {

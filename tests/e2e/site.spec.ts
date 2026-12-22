@@ -15,7 +15,7 @@ test('the model on the home page writes with the reader', async ({ page }) => {
   const before = (await text.innerText()).length;
   await page.getByRole('button', { name: 'Let it write' }).click();
   await expect.poll(async () => (await text.innerText()).length).toBeGreaterThan(before + 8);
-  await page.getByRole('button', { name: 'Stop' }).click();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
   await page.getByRole('button', { name: 'Start over' }).click();
   await expect(text).toHaveText('the model predicts the next');
 });
