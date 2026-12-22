@@ -6,17 +6,20 @@ import { labs } from '../src/data/labs';
 import { timeline, timelineDirections } from '../src/data/timeline';
 import { timelineDateIssue } from '../src/lib/timeline-date';
 import { paths } from '../src/data/paths';
-import projects from '../src/data/projects.json';
 import { edition, type PaperGuide } from '../src/lib/types';
 import { paperThemes } from '../src/data/paper-themes';
 import { lessonOrder } from '../src/data/lessons';
 import { createHash } from 'node:crypto';
 import guides from '../src/data/topic-guides.json';
 import aliases from '../src/data/aliases.json';
+import type { Project } from '../src/lib/projects';
 import paperList from '../src/data/papers.json';
 import reviewRecords from '../src/data/reviews.json';
 import { checks as quizzes } from '../src/data/checks';
 import { prerequisites, relatedPairs, historicalInfluences } from '../src/data/relationships';
+const projects = readdirSync('src/data/projects')
+  .filter((name) => name.endsWith('.json'))
+  .map((name) => JSON.parse(readFileSync(join('src/data/projects', name), 'utf8')) as Project);
 const errors: string[] = [];
 const ensure = (condition: unknown, message: string) => {
   if (!condition) errors.push(message);

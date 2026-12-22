@@ -18,6 +18,7 @@ const copy = {
     stopped: 'Stopped.',
     quiet: 'The code ran. There was nothing to show.',
     output: 'Output',
+    earlier: (n: number) => `Step ${n} has a mistake now. Repair it there, or put its code back:`,
   },
   zh: {
     label: '可以修改的 Python 代码',
@@ -31,17 +32,22 @@ const copy = {
     stopped: '已停止。',
     quiet: '代码已运行，没有要显示的内容。',
     output: '输出',
+    earlier: (n: number) => `第 ${n} 步的代码现在有错。先在那里改好，或者恢复原来的代码：`,
   },
 };
 
 // One Python for the whole page; it starts only when a reader first presses Run.
 let worker: Worker | undefined;
 let warm = false;
+// On a project page: the code of every step as it stands now, so a change in step 1 reaches step 5.
+const parts: string[] = [];
 
 export default function PythonCell({
   code,
   locale,
   steps = false,
+  part,
+  after = 0,
 }: {
   code: string;
   locale: Locale;
@@ -49,6 +55,10 @@ export default function PythonCell({
   breaks?: boolean;
   /** Opens the line-by-line view straight away. */
   steps?: boolean;
+  /** The number of this step on a project page, from 1. */
+  part?: number;
+  /** How many steps of the page run first, unseen. */
+  after?: number;
 }) {
   const t = copy[locale];
   const start = code.trim();
@@ -58,6 +68,7 @@ export default function PythonCell({
   const [busy, setBusy] = useState(false);
   const [watched, setWatched] = useState<{ code: string; trace: Trace }>();
   const cleanup = useRef<() => void>(() => {});
+  if (part) parts[part - 1] = text;
   useEffect(() => {
     if (steps) void watch();
     return () => cleanup.current();
@@ -107,7 +118,7 @@ export default function PythonCell({
         warm = true;
         cleanup.current();
         setBusy(false);
-        setError(data.error);
+        setError(data.step ? `${t.earlier(data.step)}\n${data.error}` : data.error);
         if (data.trace) {
           setOutput('');
           setWatched({ code: text, trace: data.trace });
@@ -120,7 +131,7 @@ export default function PythonCell({
       current.removeEventListener('message', listen);
       current.removeEventListener('error', fail);
     };
-    current.postMessage({ code: text, steps: record });
+    current.postMessage({ code: text, steps: record, before: parts.slice(0, after) });
   };
   const stop = () => {
     cleanup.current();
@@ -152,9 +163,11 @@ export default function PythonCell({
         <button type="button" className="is-main" onClick={busy ? stop : () => run()}>
           {busy ? t.stop : t.run}
         </button>
-        <button type="button" disabled={busy} onClick={() => void watch()}>
-          {t.steps}
-        </button>
+        {!part && !after && (
+          <button type="button" disabled={busy} onClick={() => void watch()}>
+            {t.steps}
+          </button>
+        )}
         {text !== start && (
           <button
             type="button"

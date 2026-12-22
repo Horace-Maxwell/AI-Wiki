@@ -32,9 +32,7 @@ export default function ProjectCompletion({ id, locale }: { id: string; locale: 
             if (saveProgress(p)) {
               setDone(next);
               setMessage(
-                zh
-                  ? '已保存。此记录由你自评，不代表外部认证。'
-                  : 'Saved. This is your self-assessment, not external certification.',
+                zh ? '已保存。记录只在这个浏览器里。' : 'Saved. The mark stays in this browser.',
               );
             } else {
               setMessage(
@@ -46,8 +44,8 @@ export default function ProjectCompletion({ id, locale }: { id: string; locale: 
           }}
         />
         {zh
-          ? '我已运行基线，并完成上述验收任务'
-          : 'I ran the baseline and completed the assessment above'}
+          ? '我做完了这个项目，也试过了“轮到你了”里的任务'
+          : 'I built this project and tried the tasks under “Now you”'}
       </label>
       <p className="small muted" role="status">
         {message}

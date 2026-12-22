@@ -12,7 +12,7 @@
 | 目标、别名、先修、关联 | [topic-guides.json](../../src/data/topic-guides.json)、[aliases.json](../../src/data/aliases.json)、[relationships.ts](../../src/data/relationships.ts) |
 | 引用和事件 | [sources.ts](../../src/data/sources.ts)、[timeline.ts](../../src/data/timeline.ts)；所有 ID 可解析，可选日期缺失用 undefined 而非 null |
 | 审校和测验 | [reviews.json](../../src/data/reviews.json)、[checks.ts](../../src/data/checks.ts)；最终文件 SHA 绑定，双语对应 |
-| 实验、路线、项目 | [labs.ts](../../src/data/labs.ts)、[paths.ts](../../src/data/paths.ts)、[projects.json](../../src/data/projects.json) |
+| 实验、路线、项目 | [labs.ts](../../src/data/labs.ts)、[paths.ts](../../src/data/paths.ts)、[projects/](../../src/data/projects) |
 | 学习记录 | [progress.ts](../../src/lib/progress.ts)；版本化，拒绝错误输入且存储失败不阻塞阅读 |
 | 内容门禁 | [validate-content.ts](../../scripts/validate-content.ts)；不能靠放宽规则让未完成版本通过 |
 

@@ -137,3 +137,12 @@
 - 核对：`scripts/check-paper-guides.py` 要求每个结果里的数字和定位短语都出现在所写的那一页上，并限制句长、数字个数和没有解释的术语；论文全文只存在本机的 `.paper-text/`，不进仓库。撰写和检查都由 AI 完成，页面上已注明。
 - 边界：这些短导读不满足 [配套内容验收模板](templates/companions.md) 对“实质论文导读”的全部要求（没有完整的实验条件，也没有带答案的问题），所以单独计数，不算作 R08 完成。
 - 验证：`python3 scripts/check-paper-guides.py`、`npm run validate:content`、`tests/e2e/site.spec.ts`。
+
+## D016：项目改成在网页里一步一步做
+
+- 状态：已采用（2026-12-22）
+- 背景：原来的 12 个项目是压缩包，运行后只打印几个数字，说明里满是初学者看不懂的词。
+- 决定：每个项目有自己的页面 `/[locale]/projects/[id]/`，分成 4 到 6 步，代码直接在网页里运行；后面的步骤会先运行读者自己改过的前几步。最后是没有步骤的任务，附提示和答案。数据在 `src/data/projects/`，写作规则在 `editorial/projects/BRIEF.md`。原有 12 个 id 不变，读者的完成记录继续有效。
+- 核对：`scripts/check-projects.py` 按读者的顺序运行每一步，页面上的输出由它写入，不靠手抄；中英文程序除了引号里的文字必须相同。加 `--zip` 会重新生成下载包。
+- 影响：旧的 `projects/aiwiki_projects.py`、`src/data/projects.json` 和打包脚本不再使用。
+- 验证：`npm run test:projects`、`npm run package:projects`、`tests/e2e/site.spec.ts`。

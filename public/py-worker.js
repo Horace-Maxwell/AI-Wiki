@@ -64,15 +64,25 @@ onmessage = async ({ data }) => {
   const scope = py.globals.get('dict')();
   let error = '';
   let trace;
+  let at = 0;
   try {
     await py.loadPackagesFromImports(data.code, { messageCallback: () => {} });
+    // The steps before this one on a project page. They run first, and only their mistakes are shown.
+    for (const [i, part] of (data.before ?? []).entries()) {
+      at = i + 1;
+      await py.loadPackagesFromImports(part, { messageCallback: () => {} });
+      await py.runPythonAsync(part, { globals: scope, filename: 'lesson.py' });
+    }
+    at = 0;
+    text = '';
     if (data.steps) trace = await record(py, data.code);
     else await py.runPythonAsync(data.code, { globals: scope, filename: 'lesson.py' });
   } catch (e) {
     // Keep the part a learner can act on: the line in their code and the reason.
     const lines = String(e.message).trimEnd().split('\n');
-    const at = lines.findLastIndex((line) => line.includes('"lesson.py"'));
-    error = (at < 0 ? lines.slice(-1) : lines.slice(at)).join('\n').trim();
+    const line = lines.findLastIndex((l) => l.includes('"lesson.py"'));
+    error = (line < 0 ? lines.slice(-1) : lines.slice(line)).join('\n').trim();
+    if (at) text = '';
   }
   let values;
   if (data.values && !error && !text.trim()) {
@@ -83,5 +93,5 @@ onmessage = async ({ data }) => {
     }
   }
   scope.destroy();
-  postMessage({ type: 'done', text, error, trace, values });
+  postMessage({ type: 'done', text, error, trace, values, step: at });
 };
