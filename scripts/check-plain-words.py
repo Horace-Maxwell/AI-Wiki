@@ -113,13 +113,14 @@ def check(path):
     return [f'{path.name} {p}' for p in problems], len(data)
 
 
-paths = [pathlib.Path(a) for a in sys.argv[1:]] or sorted(OUT.glob('job-*.json'))
-total = 0
-bad = []
-for path in paths:
-    problems, n = check(path)
-    bad += problems
-    total += n
-print('\n'.join(bad))
-print(f'{total} topics in {len(paths)} files, {len(bad)} problems')
-sys.exit(1 if bad else 0)
+if __name__ == '__main__':
+    paths = [pathlib.Path(a) for a in sys.argv[1:]] or sorted(OUT.glob('job-*.json'))
+    total = 0
+    bad = []
+    for path in paths:
+        problems, n = check(path)
+        bad += problems
+        total += n
+    print('\n'.join(bad))
+    print(f'{total} topics in {len(paths)} files, {len(bad)} problems')
+    sys.exit(1 if bad else 0)
