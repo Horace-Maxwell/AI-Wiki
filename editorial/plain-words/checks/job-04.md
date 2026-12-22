@@ -26,3 +26,10 @@ Checked 20 topics, changed 20. AI check, not a human review.
 - sigmoid-tanh: awkward Chinese "-40 等远处" → "-40 这样远的地方"
 - exploding-gradients: the slope 3,503 could not be worked out, the input, goal and error were missing → all three stated
 Second read of 20 topics, changed 4. AI check, not a human review.
+
+## By hand
+
+- backpropagation: example (and definition where it was abstract) rewritten as an everyday scene.
+- perceptron: example (and definition where it was abstract) rewritten as an everyday scene.
+
+AI edit, not a human review.

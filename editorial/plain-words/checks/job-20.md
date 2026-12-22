@@ -28,3 +28,9 @@ Checked 20 topics, changed 20. AI check, not a human review.
 - latent-diffusion: zh "少了 48 倍" is wrong Chinese → 原图的量是它的 48 倍
 - clip: "Add ... twice" meant three copies → "List ... twice"
 Read 20 topics, corrected 3. AI check, not a human review.
+
+## By hand
+
+- gans: example (and definition where it was abstract) rewritten as an everyday scene.
+
+AI edit, not a human review.

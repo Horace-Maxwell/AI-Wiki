@@ -25,3 +25,10 @@ Checked 20 topics, changed 18. AI check, not a human review.
 - linguistic-structure: said regrouping words always changes who did what → it can
 - smoothing-language-models: "left neighbors", 前接词多样性 and 短上下文 unreadable → plain wording
 Second read of 20 topics, changed 4. AI check, not a human review.
+
+## By hand
+
+- attention: example (and definition where it was abstract) rewritten as an everyday scene.
+- tokenization: example (and definition where it was abstract) rewritten as an everyday scene.
+
+AI edit, not a human review.

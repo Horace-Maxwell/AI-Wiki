@@ -45,3 +45,9 @@ Second read of 20 topics, changed 20. AI check, not a human review.
 
 
 Read 20 topics, corrected 0. AI check, not a human review.
+
+## By hand
+
+- in-context-learning: example (and definition where it was abstract) rewritten as an everyday scene.
+
+AI edit, not a human review.

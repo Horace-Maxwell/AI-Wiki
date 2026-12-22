@@ -29,3 +29,16 @@ Checked 20 topics, changed 20. AI check, not a human review.
 - machine-learning: pairs like (0, 1), "constant offset" and "training error" unreadable → a true clock and yours, take off 2
 - unsupervised-learning: did not say the three stories disagree, or about what → said so
 Second read of 20 topics, changed 7. AI check, not a human review.
+
+## By hand
+
+- supervised-learning: example (and definition where it was abstract) rewritten as an everyday scene.
+- unsupervised-learning: example (and definition where it was abstract) rewritten as an everyday scene.
+
+AI edit, not a human review.
+
+## By hand
+
+- machine-learning: example (and definition where it was abstract) rewritten as an everyday scene.
+
+AI edit, not a human review.

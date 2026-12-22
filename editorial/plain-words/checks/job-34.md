@@ -38,3 +38,9 @@ Checked 20 topics, changed 17. AI check, not a human review.
 - a-star: a total of 6 is seen first only with a high guess at the school -> guess of 4 stated
 
 Read 20 topics, corrected 2. AI check, not a human review.
+
+## By hand
+
+- a-star: example (and definition where it was abstract) rewritten as an everyday scene.
+
+AI edit, not a human review.

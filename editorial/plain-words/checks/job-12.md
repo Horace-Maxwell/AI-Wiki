@@ -27,3 +27,11 @@ Checked 20 topics, changed 20. AI check, not a human review.
 - bias-variance: "scores 1.5" did not say what was scored → the miss times itself, averaged over new readings
 - ridge-regression: seemed to pick one of the perfect answers, but two thirds each does not add to 2 → it accepts a small miss
 Second read of 20 topics, changed 2. AI check, not a human review.
+
+## By hand
+
+- bias-variance: example (and definition where it was abstract) rewritten as an everyday scene.
+- regularization: example (and definition where it was abstract) rewritten as an everyday scene.
+- decision-trees: example (and definition where it was abstract) rewritten as an everyday scene.
+
+AI edit, not a human review.

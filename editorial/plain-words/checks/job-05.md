@@ -29,3 +29,10 @@ Checked 20 topics, changed 20. AI check, not a human review.
 - parameter-sharing: the step size was missing, so 1.4 and 1.7 did not follow → a twentieth of the total asked
 - gru: Chinese used 打折 for keeping a fraction without saying so → 按比例保留
 Second read of 20 topics, changed 5. AI check, not a human review.
+
+## By hand
+
+- convolution: example (and definition where it was abstract) rewritten as an everyday scene.
+- gru: example (and definition where it was abstract) rewritten as an everyday scene.
+
+AI edit, not a human review.
