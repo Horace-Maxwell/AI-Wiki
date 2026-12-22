@@ -59,11 +59,28 @@ export interface Lab {
 }
 export interface PaperGuide {
   id: string;
+  theme: string;
+  year: number;
   source: string;
+  url: string;
   topics: string[];
-  question: Bilingual;
-  contribution: Bilingual;
-  limitations: Bilingual;
+  title: string;
+  venue: string;
+  lesson: string | null;
+  /** Where in the paper each result stands; the last entry is for the limits. */
+  where: { at: string; page?: number }[];
+  en: PaperText;
+  zh: PaperText;
+}
+export interface PaperText {
+  one: string;
+  stuck: string;
+  idea: string;
+  like: string;
+  found: string[];
+  limits: string;
+  read: { at: string; why: string }[];
+  words: { term: string; means: string }[];
 }
 export const locales: Locale[] = ['zh', 'en'];
 export const isLocale = (v: string | undefined): v is Locale => v === 'zh' || v === 'en';

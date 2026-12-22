@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { getCollection } from 'astro:content';
 import { explainers } from '../data/explainers';
 import { labs } from '../data/labs';
+import { papers } from '../lib/papers';
 
 /** Every page in both languages, each pointing at its translation. */
 export const GET: APIRoute = async ({ site }) => {
@@ -16,6 +17,8 @@ export const GET: APIRoute = async ({ site }) => {
     ...labs.map((l) => `labs/${l.id}/`),
     'catalogue/',
     'words/',
+    'papers/',
+    ...papers.map((p) => `papers/${p.id}/`),
     'history/',
     'paths/',
     'courses/',

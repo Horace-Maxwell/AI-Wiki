@@ -7,10 +7,13 @@ import { timeline, timelineDirections } from '../src/data/timeline';
 import { timelineDateIssue } from '../src/lib/timeline-date';
 import { paths } from '../src/data/paths';
 import projects from '../src/data/projects.json';
-import { edition } from '../src/lib/types';
+import { edition, type PaperGuide } from '../src/lib/types';
+import { paperThemes } from '../src/data/paper-themes';
+import { lessonOrder } from '../src/data/lessons';
 import { createHash } from 'node:crypto';
 import guides from '../src/data/topic-guides.json';
 import aliases from '../src/data/aliases.json';
+import paperList from '../src/data/papers.json';
 import reviewRecords from '../src/data/reviews.json';
 import { checks as quizzes } from '../src/data/checks';
 import { prerequisites, relatedPairs, historicalInfluences } from '../src/data/relationships';
@@ -41,6 +44,27 @@ for (const v of volumes)
     `Volume ${v.id} does not match its target`,
   );
 const sourceIds = new Set(sources.map((s) => s.id));
+const papers = paperList as PaperGuide[];
+ensure(new Set(papers.map((p) => p.id)).size === papers.length, 'Duplicate paper guide');
+for (const p of papers) {
+  ensure(sourceIds.has(p.source), `Paper guide ${p.id} names unknown source ${p.source}`);
+  ensure(
+    p.topics.length > 0 && p.topics.every((t) => catalogue.has(t)),
+    `Paper guide ${p.id} names an unknown topic`,
+  );
+  ensure(
+    paperThemes.some((t) => t.id === p.theme),
+    `Paper guide ${p.id} has no theme`,
+  );
+  ensure(
+    p.lesson === null || lessonOrder.some((o) => o.lesson.id === p.lesson),
+    `Paper guide ${p.id} names an unknown lesson`,
+  );
+  ensure(
+    p.where.length === p.en.found.length + 1 && p.en.found.length === p.zh.found.length,
+    `Paper guide ${p.id} needs a place in the paper for every result`,
+  );
+}
 for (const [id, names] of Object.entries(aliases)) {
   ensure(catalogue.has(id), `Unknown alias owner ${id}`);
   ensure(
@@ -295,7 +319,7 @@ const report = {
     articles: articles.length,
     technicallyCheckedTopics: checked.length,
     timelineRecords: timeline.length,
-    paperGuides: 0,
+    paperGuides: papers.length,
     labs: labs.length,
     projectBaselines: projects.length,
     projectDownloads: projects.filter((p) => existsSync(`public/projects/${p.id}.zip`)).length,

@@ -20,6 +20,8 @@ BANNED = {
     'zh': plain.BANNED['zh'] + '|开创性|革命性|里程碑',
 }
 KEYS = ['one', 'stuck', 'idea', 'like', 'found', 'limits', 'read', 'words']
+# Names a beginner has met in the lessons, or that only name a thing.
+KNOWN = r'AI|IQ|GPT(?:-\d(?:\.\d)?)?|ChatGPT|BERT|ImageNet|AlexNet|YouTube|OpenAI|DeepMind|AlphaGo|AlphaZero|AlphaFold|LaTeX|Q|K|V|US|UK|U\.S|PhD|CD|DVD|TV|DNA|3D|2D|I+|IBM|MIT|NASA|IMDb|GitHub|StarCraft|DeepSeek|LLaMA|LoRA|[KMGT]B|iPhone|McDonald|JavaScript|OK'
 WORDS = dict(zip('zero one two three four five six seven eight nine ten eleven twelve'.split(), range(13)))
 
 
@@ -89,6 +91,13 @@ def check(path):
                     hard = {h for h in hard if h not in terms and h.rstrip('s') not in terms}
                 if hard:
                     say(f'{lang}.{key} has hard words not explained in "words": {", ".join(sorted(hard))}')
+                if key not in ('why', 'means'):
+                    short = {m[0] for m in re.finditer(r'(?<![\w-])(?:[A-Za-z]*[A-Z][a-z]*[A-Z][A-Za-z]*(?:-?\d+)?)(?![\w])', value)}
+                    named = {m[1] for m in re.finditer(r'(?:called|named|name is|叫作?|称为|名为|取名|命名为)\s*[“"]?([A-Za-z][\w-]*)', part['idea'])}
+                    short -= named
+                    short = {a for a in short if not re.fullmatch(KNOWN, a) and a.lower() not in terms and a.lower().rstrip('s') not in terms and a.lower() not in g['title'].lower()}
+                    if short:
+                        say(f'{lang}.{key} uses unexplained names: {", ".join(sorted(short))}')
                 if lang == 'en' and HAN.search(value):
                     say(f'en.{key} has Chinese characters')
                 if lang == 'zh' and re.search(r'[\u3400-\u9fff][,;:?!]|[,;:?!][\u3400-\u9fff]', value):
