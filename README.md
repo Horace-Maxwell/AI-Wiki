@@ -32,7 +32,8 @@ git clone https://github.com/Horace-Maxwell/AI-Wiki && cd AI-Wiki && npm ci && n
 > prose of the other 42 batch-20 topics by the Gemini app (Neon model) from facts and code prepared by Claude subagents.
 > Codex checked its own 727 topics; each of the other 273 topics was checked by a separate Claude subagent that did not write it. The checks ran the programs,
 > re-derived the math, re-read the cited source pages and compared the two languages; what each check covered is
-> recorded per article in `src/data/reviews.json`. The 200 paper guides are not written yet. Treat the
+> recorded per article in `src/data/reviews.json`. The 200 long paper guides are not written yet; the
+> short ones for beginners are. Treat the
 > site as a study aid and check the cited sources for anything that matters.
 
 ## What you get

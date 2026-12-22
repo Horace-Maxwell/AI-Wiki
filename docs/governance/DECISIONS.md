@@ -128,3 +128,12 @@
 - 背景：Cloudflare 的构建机只有 8 GB 内存。两千篇文章里，每个公式和每个代码词都会变成一个程序对象，加入深色配色后最大进程用到 8.8 GB，构建失败。
 - 决定：文章里不会变的部分由 MDX 的 `optimize` 直接存成 HTML；代码词只带一个字母的类名，两套配色写在 `global.css`；GitHub 的 `site` 检查会打印构建时最大进程占用的内存。
 - 影响：抽查 64 个页面，开启前后逐个元素比较，完全一致。以后给文章增加逐词或逐元素的内联样式之前，先看这个数字。
+
+## D015：给初学者的论文导读
+
+- 状态：已采用（2026-12-21）
+- 背景：很多主题来自某一篇论文，但新手打开原文往往不知从哪里看起。
+- 决定：新增 `/[locale]/papers/` 和 `/[locale]/papers/[id]/`。每篇导读只有一页：一句话结论、当时的困难、做法、比方、两三个带出处的结果、没有说明的事、先看哪三处、几个难词，并接上本站的动画、课程和文章。论文名单在 `editorial/papers/list.json`，写作规则在 `editorial/papers/BRIEF.md`，合并后的数据是 `src/data/papers.json`。
+- 核对：`scripts/check-paper-guides.py` 要求每个结果里的数字和定位短语都出现在所写的那一页上，并限制句长、数字个数和没有解释的术语；论文全文只存在本机的 `.paper-text/`，不进仓库。撰写和检查都由 AI 完成，页面上已注明。
+- 边界：这些短导读不满足 [配套内容验收模板](templates/companions.md) 对“实质论文导读”的全部要求（没有完整的实验条件，也没有带答案的问题），所以单独计数，不算作 R08 完成。
+- 验证：`python3 scripts/check-paper-guides.py`、`npm run validate:content`、`tests/e2e/site.spec.ts`。

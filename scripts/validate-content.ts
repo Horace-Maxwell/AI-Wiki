@@ -89,7 +89,9 @@ const batches: { id: string; target: number; topics: string[] }[] = [];
 for (const file of readdirSync('docs/batches').filter((name) => name.endsWith('.json'))) {
   const batch = JSON.parse(readFileSync(join('docs/batches', file), 'utf8'));
   ensure(
-    batch.target === 50 && batch.topics.length === batch.target && new Set(batch.topics).size === batch.target,
+    batch.target === 50 &&
+      batch.topics.length === batch.target &&
+      new Set(batch.topics).size === batch.target,
     `Invalid batch size ${file}`,
   );
   for (const id of batch.topics) ensure(catalogue.has(id), `Unknown batch topic ${file}/${id}`);
@@ -211,7 +213,9 @@ for (const file of walk('src/content/articles')) {
         `Article changed after its recorded review: ${file}`,
       );
       for (const [path, hash] of Object.entries(record.dependencies ?? {})) {
-        const safePath = (path.startsWith('src/') || path.startsWith('public/examples/')) && !path.split('/').includes('..');
+        const safePath =
+          (path.startsWith('src/') || path.startsWith('public/examples/')) &&
+          !path.split('/').includes('..');
         ensure(safePath && existsSync(path), `Missing review dependency ${file}/${path}`);
         if (safePath && existsSync(path))
           ensure(
@@ -296,10 +300,13 @@ for (const e of timeline) {
   for (const id of e.topics) ensure(catalogue.has(id), `Timeline topic missing ${id}`);
   for (const id of e.sources) ensure(sourceIds.has(id), `Timeline source missing ${id}`);
   ensure(e.sources.length > 0, `Unsourced event ${e.id}`);
-  ensure(Array.isArray(e.directions) && e.directions.length > 0 &&
-    new Set(e.directions).size === e.directions.length &&
-    e.directions.every(direction => Object.hasOwn(timelineDirections, direction)),
-    `Missing or invalid timeline directions ${e.id}`);
+  ensure(
+    Array.isArray(e.directions) &&
+      e.directions.length > 0 &&
+      new Set(e.directions).size === e.directions.length &&
+      e.directions.every((direction) => Object.hasOwn(timelineDirections, direction)),
+    `Missing or invalid timeline directions ${e.id}`,
+  );
   if (e.date) ensure(e.date <= edition.cutoff, `Date beyond cutoff ${e.id}`);
 }
 for (const p of paths)
@@ -319,7 +326,9 @@ const report = {
     articles: articles.length,
     technicallyCheckedTopics: checked.length,
     timelineRecords: timeline.length,
-    paperGuides: papers.length,
+    // The long guides of docs/governance/templates/companions.md; the short ones for beginners are counted apart (D015).
+    paperGuides: 0,
+    shortPaperGuides: papers.length,
     labs: labs.length,
     projectBaselines: projects.length,
     projectDownloads: projects.filter((p) => existsSync(`public/projects/${p.id}.zip`)).length,

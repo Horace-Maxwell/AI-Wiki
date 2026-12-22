@@ -37,6 +37,8 @@ for (const locale of ['zh', 'en'])
         'wiki/softmax/',
         'learning/',
         'words/',
+        'papers/',
+        'papers/attention-all-you-need/',
       ]) {
         await page.goto(`/${locale}/${path}`);
         await ready(page);
@@ -144,6 +146,27 @@ test('the word list explains a word and names its topic', async ({ page }) => {
   await expect(row.getByRole('link').first()).toHaveAttribute('href', /^\/en\/wiki\/.+\/$/);
   await page.getByLabel('Find a word').fill('zzzz');
   await expect(page.getByRole('status').filter({ hasText: 'No such word' })).toBeVisible();
+});
+
+test('a paper guide says what was found, where it stands and where to go next', async ({
+  page,
+}) => {
+  await page.goto('/en/papers/');
+  await page.getByLabel('Find a paper').fill('attention is all');
+  await page
+    .locator('.paper-shelf li:visible')
+    .getByRole('link', { name: 'Attention Is All You Need' })
+    .click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Attention Is All You Need');
+  await expect(page.locator('.paper-found li').first()).toContainText('See Table 2, PDF page 8');
+  await expect(page.locator('.paper-moving').getByRole('button').first()).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open the paper' })).toHaveAttribute(
+    'href',
+    /arxiv\.org/,
+  );
+  await page.locator('[data-language-switch]').click();
+  await expect(page).toHaveURL('/zh/papers/attention-all-you-need/');
+  await expect(page.locator('.paper-found li').first()).toContainText('见原文表 2，PDF 第 8 页');
 });
 
 test('search engines and shared links get complete information', async ({ page, request }) => {
