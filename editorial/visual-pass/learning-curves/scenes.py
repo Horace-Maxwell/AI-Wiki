@@ -27,7 +27,7 @@ def scene_why_train_error_rises():
     def NX(v):
         return nl_x0 + (v + 3.0) / 6.0 * nl_w
 
-    sc.text('nl-lbl', 200, 26, bi('One split of the 8 targets', '8 个目标的一个划分示例'),
+    sc.text('nl-lbl', 200, 16, bi('One split of the 8 targets', '8 个目标的一个划分示例'),
             size=13, color=GREY, weight=700, o=0)
     sc.line('nl-axis', nl_x0, nl_y, nl_x0 + nl_w, nl_y, color=GREY, sw=1.6, o=0)
     for t in (-3, -2, -1, 0, 1, 2, 3):
@@ -88,7 +88,7 @@ def scene_why_train_error_rises():
         mx = NX(mean_val)
         s['mean-ln'] = {'o': 1, 'x1': mx, 'x2': mx, 'stroke': YELLOW}
         s['mean-lbl'] = {'o': 1, 'x': max(40, min(360, mx)), 'fill': YELLOW}
-        s['avg-hdr'] = {'text': bi(f'Average across all {cnt} splits (n = {n_sz})',
+        s['avg-hdr'] = {'o': 1, 'text': bi(f'Average across all {cnt} splits (n = {n_sz})',
                                    f'全部 {cnt} 个划分的平均（n = {n_sz}）')}
         s['tr-bar'] = {'o': 1, 'width': BW(tr_m), 'fill': YELLOW}
         s['tr-val'] = {'o': 1, 'text': str(tr_m), 'fill': YELLOW}
