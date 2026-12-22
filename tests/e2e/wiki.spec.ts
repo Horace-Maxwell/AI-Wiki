@@ -2972,6 +2972,8 @@ test('project assessment and versioned progress import/export', async ({ page })
     read: ['transformer'],
     bookmarks: ['a-star'],
     quizzes: { transformer: true },
+    lessons: ['vectors'],
+    practice: { 'vectors-1': [2, 20000] },
     projects: { tabular: true },
   };
   await input.setInputFiles({

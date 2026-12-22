@@ -20,6 +20,45 @@ const keepCellIndents = {
   },
 };
 
+/**
+ * One letter per kind of word instead of a colour on every word: 2,000 articles with inline colours
+ * for two themes used up the 8 GB of Cloudflare's build machine. The colours are in global.css.
+ */
+const kinds = {
+  keyword: 'k',
+  string: 's',
+  'string-expression': 's',
+  constant: 'n',
+  comment: 'c',
+  function: 'f',
+  parameter: 'p',
+  link: 's',
+};
+const shortCode = {
+  name: 'short-code',
+  span(node) {
+    const kind = /--astro-code-token-([a-z-]+)/.exec(String(node.properties.style ?? ''))?.[1];
+    delete node.properties.style;
+    if (kinds[kind]) node.properties.class = kinds[kind];
+  },
+  // Words without a colour need no tag.
+  line(node) {
+    const parts = [];
+    for (const child of node.children) {
+      const plain = child.properties && !child.properties.class ? child.children : [child];
+      for (const part of plain) {
+        const last = parts.at(-1);
+        if (part.type === 'text' && last?.type === 'text') last.value += part.value;
+        else parts.push(part);
+      }
+    }
+    node.children = parts;
+  },
+  pre(node) {
+    delete node.properties.style;
+  },
+};
+
 export default defineConfig({
   site: 'https://ai-wiki.horace-maxwell-dong.workers.dev',
   output: 'static',
@@ -29,7 +68,7 @@ export default defineConfig({
       remarkPlugins: [remarkMath, remarkDisplayMath, remarkEnglishSpacing],
       rehypePlugins: [rehypeKatex, rehypeMathFocus],
     }),
-    shikiConfig: { themes: { light: 'github-light-default', dark: 'github-dark-default' } },
+    shikiConfig: { theme: 'css-variables', transformers: [shortCode] },
   },
   vite: { plugins: [keepCellIndents], build: { sourcemap: false } },
 });

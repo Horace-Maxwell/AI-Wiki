@@ -9,3 +9,25 @@
 - mit-ai-lab: "alongside 1963's shared-computing" unreadable → AI work 1959, Project MAC 1963, merge 2003
 
 Checked 20 topics, changed 9. AI check, not a human review.
+
+## Second read
+
+- ai-funding-history: "ledger", "commit", "records" → plain money example
+- ai-china-history: second example about split credit removed; "three layers" → parts
+- symbolic-connectionist-debate: number lists (1,0), (2,2) → words added up, slots for helper and helped
+- chinese-room: "thought experiment", "equals understanding" → imagined case and a question
+- frame-problem-history: "logic program", "structured fix for bounded action worlds" → plainer
+- embodied-cognition-history: "sense-and-move loops", "3-wall dead end" → plainer
+- mccarthy: "logic AI, interactive computing" → plainer
+- minsky: "neural simulators", "knowledge frames" unexplained → explained
+- newell-simon: "Physical Symbol System Hypothesis", route letters → plain claim and times
+- rosenblatt: (1,0), (0.2,0.4) coordinates → marks of darkness 2 and 4
+- shannon: "2-bit codes", "bit flip" → digits and an even count
+- wiener: "trend", "target" → a moving dot
+- pearl: (0,0) or (1,1) pairs → switch and lamp in words
+- hinton: "multi-stage neural networks", "(A)/(B)" → units in layers
+- lecun: bracketed decimals and "convolutional" → plain steps
+- bengio: vector scoring example → cat, dog, truck in words
+- sutton-barto: sequences (4,0,0) and "weighting future steps" → waiting keeps part of value
+
+Checked 20 topics, changed 17. AI check, not a human review.

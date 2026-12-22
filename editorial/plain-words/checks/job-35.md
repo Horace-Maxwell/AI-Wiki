@@ -11,3 +11,26 @@
 - smt: formulas and switch tuples in the example → said in words
 
 Checked 20 topics, changed 11. AI check, not a human review.
+
+## Second read
+
+- admissible-heuristics: letter graph with S/A/B/G → one town, guesses 1, 2, 3
+- pattern-databases: bracketed groups and blank "0" → three groups
+- hill-climbing: 256/101/155 statistics removed; "clashes" → attacking pairs
+- simulated-annealing: "spot 10", "greedy search" → hollow, ridge, valley
+- beam-search: "A", "B", "beam width" → sentence starts
+- local-search: edge weights and "0011/0101" → four people in two teams
+- alpha-beta: bracketed score lists → one move compared with another
+- expectimax: "square root" → how good the points feel
+- transposition-tables: second "at most 5 / -9" scene moved out; the limit kept in why
+- constraint-satisfaction: slot numbers and (0,1,1,0) → classes and time slots
+- backtracking-csp: "A = 0", 32 versus 81 checks → shared teacher
+- arc-consistency: 18 combinations with D = 1, B = 2 … unreadable → three children picking numbers
+- forward-checking: "B = 0", "wipes out C = 1" → told as radios
+- constraint-propagation: "[2, 3]", 343 choices → shopping, baking, icing
+- sat: "(not x or z)" code → machines and fan
+- dpll: "simplifying", "branches" → set, guess, go back
+- cdcl: "root cause" sentence → plainer
+- smt: switch setting and "-2" start time → times in hours
+
+Checked 20 topics, changed 18. AI check, not a human review.

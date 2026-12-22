@@ -9,3 +9,25 @@
 - state-spaces: "key bit" and unexplained "4 of 6 combinations" → a yes/no key mark
 
 Checked 20 topics, changed 9. AI check, not a human review.
+
+## Second read
+
+- git-reproducibility: bracket lists, "commit ID", "fingerprints" → numbers in words, explained
+- testing-numerical-code: "shapes", "slope checks", "approximate match" → plain checks
+- debugging-models: five results in one example → two clear symptoms
+- profiling: "rescanning", "count table", sum 2,000 → looking up names
+- parallel-computing: sums of squares below 5, 2, 3 → long and short labelled jobs
+- gpu-computing: "sync points", "tiles", "final save" → teams and boxes
+- automatic-differentiation: example with sine → 2 times 3
+- computational-graphs: x, y and 32 → one number used twice, two routes
+- notebook-practice: code strings → a setting called scale
+- breadth-first-search: S, A, B, G labels → home, shop, park
+- depth-first-search: letter graph → door and long way round
+- uniform-cost-search: letter graph → bus, shop, park
+- iterative-deepening: S-A-X-G paths → park search
+- bidirectional-search: letter map → two homes three streets apart
+- heuristic-search: S-A-G letters → road A and road B
+- a-star: letter graph → shop, school, park
+- ida-star: "4-node graph", letter routes → direct road and longer cheaper road
+
+Checked 20 topics, changed 17. AI check, not a human review.
