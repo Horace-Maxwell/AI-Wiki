@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Interactive explainer index · 2026-12-26 UTC
+
+All 14 routes have a live preview, runnable Python and short worked commentary. The complete training handoff replays 0–24 cat updates in its own session, isolated from the main experiment. 508 files checked, 273 Vitest cases and 12 focused Chrome tests passed, plus 336 responsive checks. See the studio check for numerical parity. The full explainer workspaces and library still need a review together with the final static build.
+
+
 ## Chat, retrieval and verification · 2026-12-26 UTC
 
 Seven placements in lessons 43–45 now have worked controls. All 270 lesson code cells ran. The Astro check covered 498 files, 264 Vitest cases passed, as did six local Chrome tests of the new features and 168 responsive checks. Rebuild the static site after updating the interactive explorer. These changes cover the course, without changing article publication totals.

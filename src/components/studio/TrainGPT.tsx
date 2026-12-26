@@ -164,6 +164,16 @@ export default function TrainGPT({
   return (
     <>
       <Steps sequence={sequence} locale={locale} />
+      {exp.catMode && (
+        <p className="studio-note" data-cats>
+          {zh
+            ? '这份实验从“a small cat”示例开始，和常规训练分开保存。'
+            : 'This run starts from the “a small cat” example and saves separately in this tab.'}{' '}
+          <a href={`/${locale}/explainers/train-gpt/`}>
+            {zh ? '回到常规训练' : 'Return to the main trainer'}
+          </a>
+        </p>
+      )}
       {editing && index !== 0 && (draft.test !== lines.test || draft.train !== lines.train) && (
         <p className="studio-note">
           {zh ? '你修改的句子还没有应用。' : 'Your sentence edits are still a draft.'}{' '}

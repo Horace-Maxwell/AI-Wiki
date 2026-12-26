@@ -88,9 +88,9 @@ export function advance(run: Run, rate: number) {
 }
 export const rates = [0.003, 0.01, 0.03, 0.1, 0.2];
 const sessionKey = 'ai-wiki:tiny-gpt:1';
-function restore() {
+function restore(key: string) {
   try {
-    const value = sessionStorage.getItem(sessionKey);
+    const value = sessionStorage.getItem(key);
     if (!value || value.length > 12000) return;
     const { lines, rate, schedule, query } = JSON.parse(value);
     if (
@@ -132,6 +132,8 @@ export function useRun() {
   const [query, setQuery] = useState(promptFor(initial.data));
   const [remaining, setRemaining] = useState(0);
   const ready = useRef(false);
+  const storage = useRef(sessionKey);
+  const [catMode, setCatMode] = useState(false);
   const [version, setVersion] = useState(0);
   function publish() {
     setHistory([...ref.current.history]);
@@ -144,12 +146,27 @@ export function useRun() {
     setQuery(promptFor(run.data));
   }
   useEffect(() => {
-    const saved = restore();
+    const url = new URL(location.href);
+    const cat = url.searchParams.get('example') === 'cat';
+    setCatMode(cat);
+    storage.current = cat ? sessionKey + ':cat' : sessionKey;
+    const count = url.searchParams.get('updates');
+    if (cat && count !== null && /^\d{1,2}$/.test(count) && +count <= 24) {
+      // A handoff from the gallery always replays exactly its 0–24 updates.
+      // Later language switches restore this sandbox, leaving the main run alone.
+      const next = start(corpora[2]!);
+      for (let i = 0; i < +count; i++) advance(next, 0.03);
+      replace(next);
+      url.searchParams.delete('updates');
+      window.history.replaceState(window.history.state, '', url);
+      return;
+    }
+    const saved = restore(storage.current);
     if (saved) {
       replace(saved.run);
       setRate(saved.rate);
       if (saved.query !== undefined) setQuery(saved.query);
-    }
+    } else if (cat) replace(start(corpora[2]!));
   }, []);
   useEffect(() => {
     if (!ready.current) {
@@ -158,7 +175,7 @@ export function useRun() {
     }
     const { lines, rates: schedule } = ref.current;
     try {
-      sessionStorage.setItem(sessionKey, JSON.stringify({ lines, schedule, rate, query }));
+      sessionStorage.setItem(storage.current, JSON.stringify({ lines, schedule, rate, query }));
     } catch {}
   }, [history, rate, query]);
   useEffect(() => {
@@ -187,6 +204,7 @@ export function useRun() {
   }
   return {
     run: ref.current,
+    catMode,
     history,
     rate,
     setRate,
