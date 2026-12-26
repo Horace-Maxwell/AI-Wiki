@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Formula from './Formula';
 import { convolve, maxPool } from '../../lib/lesson-nets';
 import { show } from '../../lib/lesson-math';
 import type { Locale } from '../../lib/types';
@@ -37,6 +38,9 @@ export default function ConvPaint({ locale }: { locale: Locale }) {
   const map = convolve(picture, windows[kind]);
   const pooled = maxPool(map);
   const win = windows[kind];
+  const subtotals = win.map((weights, i) =>
+    weights.reduce((s, w, j) => s + w * picture[r + i]![c + j]!, 0),
+  );
   const inside = (i: number, j: number) => i >= r && i < r + 3 && j >= c && j < c + 3;
   const colour = (v: number) =>
     v > 0
@@ -166,21 +170,15 @@ export default function ConvPaint({ locale }: { locale: Locale }) {
         })}
       </div>
       <p className="knob-score" aria-live="polite">
-        <strong>
-          {zh ? '输出' : 'Output'} [{r}, {c}]
-        </strong>
-        {' · '}
-        {win
-          .flatMap((row, i) => row.map((w, j) => [picture[r + i]![c + j]!, w] as const))
-          .filter(([v, w]) => v && w)
-          .map(([v, w]) => `${v} × ${w < 0 ? `(${show(w)})` : w}`)
-          .join(' + ') || 0}{' '}
+        <Formula
+          tex={String.raw`Y_{${r},${c}}=${subtotals.map((v, i) => (i === 0 ? v : (v < 0 ? '-' : '+') + Math.abs(v))).join('')}`}
+        />{' '}
         = <b>{show(map[r]![c]!)}</b>
         <br />
         <span className="is-muted">
           {zh
-            ? '上式略去零项，行列从 0 开始。对应的 2 × 2 区域取最大值'
-            : 'Zero products are omitted from the sum. Indices start at 0. Max in the matching 2 × 2 block'}
+            ? '这里加的是三行小计，行列从 0 编号。对应 2 × 2 区域的最大值'
+            : 'Add the three row totals. Indices start at 0. Max in the matching 2 × 2 block'}
           {' = '}
           {show(pooled[Math.floor(r / 2)]![Math.floor(c / 2)]!)}
         </span>

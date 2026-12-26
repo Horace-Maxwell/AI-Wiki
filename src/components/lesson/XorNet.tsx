@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Formula from './Formula';
 import { xorNet } from '../../lib/lesson-nets';
 import type { Locale } from '../../lib/types';
 import XorCircuit from './XorCircuit';
@@ -66,13 +67,13 @@ export default function XorNet({ locale }: { locale: Locale }) {
         <div className="xor-aside">
           <div className="xor-lines">
             <span data-spot={at === 1}>
-              h₁ = ReLU({a} + {b}) = <b>{h1}</b>
+              <Formula tex={String.raw`h_1=\operatorname{ReLU}(${a}+${b})`} /> = <b>{h1}</b>
             </span>
             <span data-spot={at === 2}>
-              h₂ = ReLU({a} + {b} − 1) = <b>{h2}</b>
+              <Formula tex={String.raw`h_2=\operatorname{ReLU}(${a}+${b}-1)`} /> = <b>{h2}</b>
             </span>
             <span data-spot={at === 3}>
-              {zh ? '输出' : 'Out'} = {h1} − 2 × {h2} = <b>{out}</b>
+              <Formula tex={String.raw`o=${h1}-2\cdot${h2}`} /> = <b>{out}</b>
             </span>
           </div>
           <table className="xor-table" aria-label={zh ? '异或真值表' : 'XOR truth table'}>

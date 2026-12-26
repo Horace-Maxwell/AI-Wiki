@@ -41,6 +41,14 @@ async function inspect(lang) {
         continue;
       }
       await page.locator('astro-island[client=load][ssr]').first().waitFor({ state: 'detached' });
+      // Astro removes [ssr] when scheduling hydration. Wait for the annotation
+      // tools, fonts and code-split islands before mutating native <details>.
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll('.lesson .katex-display:not(astro-island *)')].every((node) =>
+          node.closest('.equation-paper'),
+        ),
+      );
+      await page.waitForLoadState('networkidle');
       const count = await page.evaluate(async () => {
         const qa = (s) => [...document.querySelectorAll('.lesson ' + s)];
         for (const el of qa('details')) el.open = true;

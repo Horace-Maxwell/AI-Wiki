@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Formula, { texNumber as num } from './Formula';
 import { tracePoint, hardestPoint } from '../../lib/net-experiments';
 import { show } from '../../lib/lesson-math';
 import type { Dot, Net } from '../../lib/lesson-nets';
@@ -30,7 +31,8 @@ export default function PointInspector({
   const biggest = Math.max(0.01, ...units.map((r) => Math.abs(r.term)));
   const t = (v: number) =>
     v !== 0 && Math.abs(v) < 0.001 ? v.toExponential(1).replaceAll('-', '−') : show(v, 3);
-  const signed = (v: number) => (v < 0 ? '(' + t(v) + ')' : t(v));
+  const plain = (x: number, group = false) => num(x, Math.abs(x) < 0.001 ? 10 : 3, group);
+  const add = (x: number) => (x < 0 ? '-' : '+') + plain(Math.abs(x));
   return (
     <div className="net-observation">
       <div className="net-pick">
@@ -100,25 +102,38 @@ export default function PointInspector({
                 {zh ? '隐藏单元' : 'Hidden unit'} {row + 1}
               </b>
               <div>
-                {zh ? '加权输入' : 'Weighted input'} ≈ {t(p.x)} × {signed(n.x)} + {signed(p.y)} ×{' '}
-                {signed(n.y)} + {signed(n.bias)} ≈ <b>{t(n.pre)}</b>
+                {zh ? '加权输入' : 'Weighted input'}{' '}
+                <Formula
+                  tex={String.raw`z_{${row + 1}}\approx ${plain(p.x)}\cdot${plain(n.x, true)}`}
+                />{' '}
+                <Formula tex={String.raw`${add(p.y)}\cdot${plain(n.y, true)}${add(n.bias)}`} /> ≈{' '}
+                <b>{t(n.pre)}</b>
               </div>
               <div>
-                h{row + 1} ≈ ReLU({t(n.pre)}) ≈ <b>{t(n.hidden)}</b>
+                <Formula
+                  tex={String.raw`h_{${row + 1}}\approx\operatorname{ReLU}(${plain(n.pre)})`}
+                />{' '}
+                ≈ <b>{t(n.hidden)}</b>
               </div>
               <div>
-                {zh ? '贡献' : 'Contribution'} ≈ {t(n.hidden)} × {signed(n.weight)} ≈{' '}
-                <b>{t(n.term)}</b>
+                {zh ? '贡献' : 'Contribution'}{' '}
+                <Formula
+                  tex={String.raw`c_{${row + 1}}\approx ${plain(n.hidden)}\cdot${plain(n.weight, true)}`}
+                />{' '}
+                ≈ <b>{t(n.term)}</b>
               </div>
               <div>
-                {zh ? '所有贡献之和加偏置' : 'Sum of all contributions plus bias'} {signed(net.b)} ≈{' '}
-                <b>{t(logit)}</b>
+                {zh ? '分数' : 'Score'}{' '}
+                <Formula tex={String.raw`s\approx\sum_{i=1}^{${units.length}} c_i${add(net.b)}`} />{' '}
+                ≈ <b>{t(logit)}</b>
               </div>
               <div>
-                p(1) ≈ σ({t(logit)}) ≈ <b>{probabilityLabel(out)}</b>
+                <Formula tex={String.raw`p=\sigma(s)\approx\sigma(${plain(logit)})`} /> ≈{' '}
+                <b>{probabilityLabel(out)}</b>
               </div>
               <div>
-                {zh ? '单点损失' : 'Loss on this point'} = −ln p({p.side}) ≈{' '}
+                {zh ? '单点损失' : 'Loss on this point'}{' '}
+                <Formula tex={String.raw`\ell=-\ln${p.side ? ' p' : '(1-p)'}`} /> ≈{' '}
                 <b>{probabilityLabel(loss)}</b>
               </div>
             </div>

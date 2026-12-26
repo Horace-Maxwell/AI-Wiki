@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Compute each derivative and check the training loss · 2026-12-26 UTC
+
+Lessons 27–33 now connect notation to the diagrams and Python in both languages. The interactive training network uses a different loss and data from the Python XOR loop. Both are now explicit, and every reported count was checked. Astro checked 629 files with zero diagnostics. The preview content and prose checks passed. See the research log for the numerical, browser and code checks. Next follow tokens through a Transformer.
+
+
 ## Read a worked equation, then vary the numbers · 2026-12-26 UTC
 
 Added bilingual worked derivations in the introduction and lessons 11–26. Copy the original LaTeX with the TeX control. The first lesson has a finer step and chain-rule comparisons retain the chosen point across languages. See RESEARCH.md for corrections and checks including 34 pages, 170 layouts and 24 browser tests. Next carry these conventions through backpropagation and language modeling.

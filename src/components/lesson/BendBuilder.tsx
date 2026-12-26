@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Formula from './Formula';
 import { RotateCcw } from 'lucide-react';
 import { hingePlot, hingeRow, tent } from '../../lib/net-experiments';
 import { show } from '../../lib/lesson-math';
@@ -22,8 +23,8 @@ export default function BendBuilder({ locale }: { locale: Locale }) {
     pieces
       .filter((p) => p.height)
       .map((p, i) => {
-        const sign = p.height < 0 ? '−' : i ? '+' : '';
-        return `${sign}${i ? ' ' : ''}${show(Math.abs(p.height))} × ${bend ? 'ReLU' : ''}(x − ${show(p.from)})`;
+        const sign = p.height < 0 ? '-' : i ? '+' : '';
+        return String.raw`${sign}${Math.abs(p.height) === 1 ? '' : Math.abs(p.height)}${bend ? String.raw`\operatorname{ReLU}` : ''}(x-${p.from})`;
       })
       .join(' ') || '0';
   return (
@@ -175,7 +176,7 @@ export default function BendBuilder({ locale }: { locale: Locale }) {
         ))}
       </div>
       <div className="hinge-formula">
-        {zh ? '输出' : 'Output'} = {equation}
+        <Formula tex={'f(x)=' + equation} />
       </div>
       <div className="hinge-caption">
         {bend

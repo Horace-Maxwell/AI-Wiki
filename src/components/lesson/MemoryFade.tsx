@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Formula, { texNumber as num } from './Formula';
 import { RotateCcw, ArrowRight } from 'lucide-react';
 import { fade } from '../../lib/lesson-nets';
 import { show, showFine } from '../../lib/lesson-math';
@@ -102,7 +103,8 @@ export default function MemoryFade({ locale }: { locale: Locale }) {
       <p className="knob-score">
         <b>{stepName(at)}</b>
         {' · '}
-        {show(keep)} × {read(old)} + {inputs[at]} ≈ <b>{read(memory[at]!)}</b>
+        <Formula tex={String.raw`m_{${at + 1}}=${keep}\cdot${num(old, 8)}+${inputs[at]}`} /> ≈{' '}
+        <b>{read(memory[at]!)}</b>
         {zh ? '。' : '. '}
         {zh
           ? `旧记忆减少了 ${read(lost)}。点柱子下面的 0 或 1 可以改输入。`
@@ -154,7 +156,7 @@ export default function MemoryFade({ locale }: { locale: Locale }) {
               <tr key={i} className={at === i ? 'is-on' : ''}>
                 <td>{i + 1}</td>
                 <td>
-                  {show(keep)} × {show(i ? memory[i - 1]! : 0, 8)} + {v}
+                  <Formula tex={String.raw`${keep}\cdot${num(i ? memory[i - 1]! : 0, 8)}+${v}`} />
                 </td>
                 <td>{show(memory[i]!, 8)}</td>
               </tr>

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Formula, { texNumber as num } from './Formula';
 import { gradientProbe, updateBoth } from '../../lib/net-experiments';
 import { show } from '../../lib/lesson-math';
 import { Choice } from './kit';
@@ -90,8 +91,13 @@ export default function GradientInspector({
           </tbody>
         </table>
         <div className="nudge-example">
-          {selected.name} · ({show(selected.raised, 10)} − {show(selected.base)}) ÷ {eps} ≈{' '}
-          <b>{show(selected.estimate, 6)}</b>
+          <Formula
+            tex={String.raw`\dfrac{\Delta L}{\Delta ${['o', 'w_2', 'h', 'w_1'][Math.max(0, index - 1)]}}=`}
+          />{' '}
+          <Formula
+            tex={String.raw`\dfrac{${num(selected.raised, 10)}-${num(selected.base)}}{${num(eps)}}`}
+          />{' '}
+          ≈ <b>{show(selected.estimate, 6)}</b>
         </div>
         <div className="grad-pick">
           <b>
@@ -106,10 +112,12 @@ export default function GradientInspector({
         </div>
         <div className="grad-changes">
           <div>
-            w₁′ = {show(w1)} − {rate} × ({show(old.dW1)}) = <b>{show(left, 5)}</b>
+            <Formula tex={String.raw`w_{1}'=${w1}-${rate}\cdot${num(old.dW1, 6, true)}`} /> ={' '}
+            <b>{show(left, 5)}</b>
           </div>
           <div>
-            w₂′ = {show(w2)} − {rate} × ({show(old.dW2)}) = <b>{show(right, 5)}</b>
+            <Formula tex={String.raw`w_{2}'=${w2}-${rate}\cdot${num(old.dW2, 6, true)}`} /> ={' '}
+            <b>{show(right, 5)}</b>
           </div>
         </div>
         <div className="grad-loss">

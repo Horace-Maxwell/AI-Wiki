@@ -182,3 +182,7 @@ Inspected twelve variants. Gave the word factors their own connector paths, prev
 The equations use the reader’s ink and a light ruled surface. A TeX control reveals the source on request. It does not consume space inside the formula. Equations keep semantic MathML. The interactive panels substitute the same values into the typeset expression. The user preferred a simpler, human-scale treatment for diagrams. Kept the existing artwork and chose a written calculation for each derivation.
 
 Compared chain-rule desktop, Chinese and 320 px screenshots, including a negative slope, and inspected first-lesson navigation, fine increments and the matrix walkthrough. Wrapped long derivations at the equality and set a minimum math size. The first-lesson control moved above the plot so it appears sooner. We split the five misses from their final division and isolated scrolling inside revealed Python code. The full label and checkmark in the quiz remain separate from the explanation.
+
+## Neural network lesson equations
+
+Kept the existing artwork. Read the live branch equations below the signal path on a 1440 px screen and checked the XOR circuit and bilingual derivations at 390 px and the single-point score inspection at 320 px. The active numerical result uses the orange of its arrow. Stacked the two loss comparisons, closed the extra gap between the 3×3 arrays and gave long inline program fragments a line break on narrow phones. The training point's score, sigmoid and selected label loss use the same notation as the paper walkthrough.

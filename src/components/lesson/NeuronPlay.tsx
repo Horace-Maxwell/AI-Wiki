@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Formula, { texNumber as num } from './Formula';
 import { relu } from '../../lib/lesson-nets';
 import { show } from '../../lib/lesson-math';
 import type { Locale } from '../../lib/types';
@@ -115,7 +116,10 @@ export default function NeuronPlay({ locale }: { locale: Locale }) {
         <Slider name={zh ? '偏置' : 'Bias'} value={b} min={-20} max={20} step={1} onChange={setB} />
       </div>
       <p className="knob-score">
-        {show(temp)} × {factor(w1)} + {weekend} × {factor(w2)} + {factor(b)} = <b>{show(out)}</b>
+        <Formula
+          tex={String.raw`z=${temp}\cdot${num(w1, 2, true)}+${weekend}\cdot${num(w2, 2, true)}${b < 0 ? '-' : '+'}${Math.abs(b)}`}
+        />{' '}
+        = <b>{show(out)}</b>
         {out < 0 &&
           (zh
             ? `。销量不可能是负数。用 ReLU 可以把这个预测截到 ${relu(out)}。`

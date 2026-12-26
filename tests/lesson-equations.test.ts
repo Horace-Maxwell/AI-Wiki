@@ -4,6 +4,19 @@ import { renderToString } from 'katex';
 import { days, averageMiss, turn } from '../src/lib/one-knob';
 import { turnOptions, sales } from '../src/lib/drink-fit';
 import { oneWeight, sigmoid, softmax, bendyFit } from '../src/lib/lesson-nets';
+import {
+  backprop,
+  convolve,
+  maxPool,
+  fade,
+  xorNet,
+  netLoss,
+  trainStep,
+  dots,
+  makeNet,
+} from '../src/lib/lesson-nets';
+import { trainingTrace } from '../src/lib/training-trace';
+import { gradientProbe, hingeRow, tent } from '../src/lib/net-experiments';
 import { texNumber } from '../src/components/lesson/Formula';
 import { lessonOrder } from '../src/data/lessons';
 
@@ -122,5 +135,87 @@ describe('Visible course equations', () => {
     expect(actual.map((f) => +f.test.toFixed(2))).toEqual([2.51, 2.51, 2.56, 2.61, 2.85, 9.13]);
     expect(actual[0]!.f(10)).toBeCloseTo(32.61);
     expect(actual[5]!.f(10)).toBeCloseTo(13.77);
+  });
+});
+
+describe('Network walkthroughs', () => {
+  it('checks all switch combinations, the negative tail and the third hinge', () => {
+    for (const a of [0, 1])
+      for (const b of [0, 1]) {
+        const { h1, h2, out } = xorNet(a, b);
+        expect(h1).toBe(a + b);
+        expect(h2).toBe(a * b);
+        expect(out).toBe(a ^ b);
+        expect(h1 - h2).toBe(a | b);
+      }
+    for (let i = 0; i <= 12; i++) {
+      const x = i / 2,
+        y = x < 1 ? 0 : x < 3 ? x - 1 : 5 - x;
+      expect(hingeRow(tent, x, true).sum).toBe(y);
+      expect(hingeRow(tent, x, false).sum).toBe(5 - x);
+      expect(hingeRow([...tent.slice(0, 2), { height: 1, from: 5 }], x, true).sum).toBe(
+        Math.max(0, y),
+      );
+    }
+  });
+  it('predicts the finite difference residual and branch slopes on the whole slider grid', () => {
+    for (let a = 0; a <= 5; a += 0.5)
+      for (let b = 0; b <= 5; b += 0.5) {
+        const change = 2 * (2 * a * b - 20);
+        const multipliers = [1, 2 * a, b, 2 * b];
+        for (const h of [0.1, 0.01, 0.0001]) {
+          gradientProbe(a, b, h).forEach(({ slope, estimate }, i) => {
+            const v = multipliers[i]!;
+            expect(slope).toBe(change * v);
+            expect(estimate).toBeCloseTo(change * v + h * v * v, 6);
+          });
+        }
+      }
+    expect(backprop(2, 2.99, 4, 20).loss).toBeCloseTo(15.3664, 10);
+    expect(backprop(2, 3, 3.99, 20).loss).toBeCloseTo(15.5236, 10);
+    const flat = backprop(2, 0, 0, 20);
+    expect(flat.loss).toBe(400);
+    expect(Math.abs(flat.dW1) + Math.abs(flat.dW2)).toBe(0);
+  });
+  it('separates the independent validation set from training for both widths', () => {
+    for (const [units, fit, check] of [
+      [1, 71, 58],
+      [8, 120, 115],
+    ] as const) {
+      const t = trainingTrace('xor', units);
+      const last = t.advance(t.start, 3000);
+      expect([last.fit.correct, last.check.correct]).toEqual([fit, check]);
+      expect(last.fit.loss).toBeCloseTo(units === 1 ? 0.590705697 : 0.017010185, 7);
+    }
+    expect((1 / 9 + 4 / 9 + 1 / 9) / 4).toBeCloseTo(1 / 6, 10);
+  });
+  it('takes a gradient step for the mean sigmoid loss in the trainer', () => {
+    const net = makeNet(8);
+    const points = dots('xor');
+    const value = (b: number) => netLoss({ ...net, b }, points);
+    const h = 1e-5,
+      d = (value(h) - value(-h)) / (2 * h);
+    expect(trainStep(net, points, 0.5).b).toBeCloseTo(net.b - 0.5 * d, 8);
+  });
+  it('checks both signs of the edge, pooling, and influence through eleven steps', () => {
+    const kernel = Array.from({ length: 3 }, () => [-1, 0, 1]);
+    for (const reverse of [0, 1]) {
+      const rows = Array.from({ length: 6 }, () => [0, 0, 0, 1, 1, 1].map((x) => x ^ reverse));
+      const top = reverse ? -3 : 3;
+      const y = convolve(rows, kernel);
+      expect(y).toEqual(Array.from({ length: 4 }, () => [0, top, top, 0]));
+      expect(maxPool(y)).toEqual(
+        Array.from({ length: 2 }, () => [Math.max(0, top), Math.max(0, top)]),
+      );
+    }
+    for (let i = 0; i <= 10; i++) {
+      const k = i / 10;
+      expect(fade([1, ...Array(10).fill(0)], k).at(-1)).toBeCloseTo(k ** 10, 10);
+      const bits = [1, 0, 0, 1, 0, 1, 0, 1];
+      const expanded = bits.map((_, t) =>
+        bits.slice(0, t + 1).reduce((s, v, j) => s + v * k ** (t - j), 0),
+      );
+      fade(bits, k).forEach((value, t) => expect(value).toBeCloseTo(expanded[t]!, 10));
+    }
   });
 });

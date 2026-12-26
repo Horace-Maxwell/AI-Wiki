@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import Formula from './Formula';
 import { ArrowRight, Pause, Play, RotateCcw, SkipBack } from 'lucide-react';
 import { backprop } from '../../lib/lesson-nets';
 import { show } from '../../lib/lesson-math';
@@ -61,6 +62,44 @@ export default function BackpropGraph({ locale }: { locale: Locale }) {
         `Follow the branch to w₂. Each extra unit of w₂ adds h to out. The loss slope is ${show(n.dOut)} × ${show(n.h)} = ${show(n.dW2)}.`,
         `Go back to out and take the branch to h. Its multiplier is w₂. The slope becomes ${show(n.dOut)} × ${w2} = ${show(n.dH)}.`,
         `Finish at w₁. Its multiplier on the way to h is x. The loss slope is ${show(n.dH)} × ${x} = ${show(n.dW1)}.`,
+      ];
+  const equations = [
+    [
+      String.raw`h=${x}\cdot${w1}=${n.h}`,
+      String.raw`o=${w2}\cdot${n.h}=${n.out}`,
+      String.raw`L=(${n.out}-${target})^2=${n.loss}`,
+    ],
+    [
+      String.raw`\dfrac{\partial L}{\partial o}=2(o-${target})`,
+      String.raw`2(${n.out}-${target})=${n.dOut}`,
+    ],
+    [
+      String.raw`\dfrac{\partial L}{\partial w_2}=\dfrac{\partial L}{\partial o}\,h`,
+      String.raw`${n.dOut}\cdot${n.h}=${n.dW2}`,
+    ],
+    [
+      String.raw`\dfrac{\partial L}{\partial h}=\dfrac{\partial L}{\partial o}\,w_2`,
+      String.raw`${n.dOut}\cdot${w2}=${n.dH}`,
+    ],
+    [
+      String.raw`\dfrac{\partial L}{\partial w_1}=\dfrac{\partial L}{\partial h}\,x`,
+      String.raw`${n.dH}\cdot${x}=${n.dW1}`,
+    ],
+  ];
+  const explain = zh
+    ? [
+        '从左向右算，先记住中间值。目标是 20。',
+        '误差平方后，斜率等于带符号的误差乘二。',
+        '先固定 h。第二个权重每增大一，输出就增加 h。',
+        '回到输出，这次固定第二个权重。两条支路从同一个斜率出发。',
+        '把传到 h 的斜率再乘以输入 x，就得到了第一个权重的梯度。',
+      ]
+    : [
+        'Read left to right. Keep the intermediate values. The target is 20.',
+        'For a squared error, double the signed miss to get the slope.',
+        'Hold h fixed. Each extra unit of the second weight adds h to the output.',
+        'Start from the output again. This time keep the second weight fixed.',
+        'Take the slope at h and multiply by the input x to reach the first weight.',
       ];
   const actions = zh
     ? ['前向计算', '损失对 out 的斜率', '损失对 w₂ 的斜率', '损失对 h 的斜率', '损失对 w₁ 的斜率']
@@ -242,9 +281,14 @@ export default function BackpropGraph({ locale }: { locale: Locale }) {
           ))}
         </svg>
       </div>
-      <p className="bp-caption" aria-live="polite">
-        {notes[step]}
-      </p>
+      <div className="bp-caption" aria-live="polite">
+        <div className="lesson-math-read bp-math">
+          {equations[step]!.map((tex, i) => (
+            <Formula key={i} tex={tex} />
+          ))}
+        </div>
+        {explain[step]}
+      </div>
       <div className="bp-track">
         <button
           type="button"
