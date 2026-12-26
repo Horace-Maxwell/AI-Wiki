@@ -1,3 +1,4 @@
+import { nextLesson } from './study-progress';
 import { finishLesson, loadProgress } from './progress';
 
 /**
@@ -29,9 +30,11 @@ export function showCourseProgress() {
   document.querySelectorAll<HTMLAnchorElement>('[data-continue]').forEach((el) => {
     if (!done.size) return;
     const course = JSON.parse(el.dataset.continue!) as { id: string; title: string }[];
-    // Go on after the lesson finished last; at the end, pick up what was skipped.
-    const from = course.findIndex(({ id }) => id === lessons.at(-1)) + 1;
-    const next = [...course.slice(from), ...course].find(({ id }) => !done.has(id));
+    const key = nextLesson(
+      course.map((row) => row.id),
+      lessons,
+    );
+    const next = course.find((row) => row.id === key);
     const base = el.dataset.base!;
     if (next) {
       el.href = `${base}${next.id}/`;

@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## A shared lesson order and a searchable personal study desk · 2026-12-26 UTC
+
+My learning now links failed checks, programs and repairs directly to the activity. The practice queue opens due questions, saved notes stay searchable across language changes, and the last import or removal can be undone unless the record changes. Verified Astro check (607 files), 25 local unit tests, the 13-test path, dashboard and lesson run plus related reader, notebook and import scenarios. Measured 138 expanded and narrow layouts. No new content totals. Next improve individual study questions and project work.
+
+
 ## Read, predict and test at all 12 stops · 2026-12-26 UTC
 
 Kept the four paths, all 49 positions (40 distinct articles), and their fragment links. Each stop now has a reading aim, diagram, three choices, separate feedback for each, a fixed question with a second adjustable case, reading task and related experiment or source. Four project goals. Scores live under optional pathChecks in version 1, separate from reading and course results. Checked 604 files, 19 unit tests, six Chrome tests plus 336 marked-read layouts and 96 chart views. Mobile, keyboard, locale and unavailable storage exercised. Remaining work includes the personal dashboard and projects. No additional articles or independent human review.

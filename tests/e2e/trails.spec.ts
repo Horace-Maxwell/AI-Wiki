@@ -110,7 +110,9 @@ test('path answers export, reject unknown stop without overwrite and restore', a
   await page.locator('.trail-main').click();
   const saved = await report(page);
   await page.locator('.trail-head a').click();
-  await expect(page.getByText(/Path checks correct/).first()).toContainText('1 / 12');
+  const pathResults = page.getByRole('link', { name: /Path checks correct/ });
+  await expect(pathResults).toContainText('1 / 12');
+  await expect(pathResults).toHaveAttribute('href', '/en/paths/?stop=2#foundations');
   const event = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export progress' }).click();
   const file = await event;

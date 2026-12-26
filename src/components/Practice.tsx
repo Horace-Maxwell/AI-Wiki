@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Question } from '../lib/lesson-questions';
+import { reviewQueue } from '../lib/study-progress';
 import { loadProgress, recordPractice, today } from '../lib/progress';
 import type { Locale } from '../lib/types';
 import '../styles/lessons.css';
@@ -17,14 +18,14 @@ const copy = {
     choose: 'What do you want to practise?',
     due: 'Lessons I have finished',
     dueCount: (n: number) => (n === 1 ? '1 question to ask today' : `${n} questions to ask today`),
-    none: 'Finish a lesson first; its questions then come back here.',
+    none: 'Finish a lesson first. Its questions will appear here.',
     later: 'Nothing is waiting today. Come back tomorrow, or practise a part below.',
     count: (n: number) => `${n} questions`,
     at: (i: number, n: number) => `Question ${i} of ${n}`,
     next: 'Next question',
     end: 'See the result',
     result: (r: number, n: number) => `${r} of ${n} right the first time`,
-    all: 'You remember all of it. These questions come back after a longer break.',
+    all: 'Every first answer was correct. These questions will come back after a longer break.',
     again: 'The ones you missed come back tomorrow at the latest. Read these lessons again:',
     more: 'Practise something else',
     from: 'From the lesson ',
@@ -42,7 +43,7 @@ const copy = {
     next: '下一题',
     end: '看结果',
     result: (r: number, n: number) => `${n} 道题里，第一次就答对 ${r} 道`,
-    all: '全都记得。这些题会隔更久再回来。',
+    all: '每题第一次都答对了。这些题会隔更久再回来。',
     again: '答错的题最晚明天再出现。可以重看这几课：',
     more: '练点别的',
     from: '出自：',
@@ -88,6 +89,10 @@ export default function Practice({ locale, parts }: { locale: Locale; parts: Par
         const part = parts.find((p) => p.id === new URLSearchParams(location.search).get('part'));
         if (part)
           begin(questions.filter((q) => part.lessons.some((lesson) => lesson.id === q.lesson)));
+        else if (new URLSearchParams(location.search).get('due') === '1') {
+          const due = reviewQueue(questions, loadProgress());
+          if (due.length) begin(due);
+        }
       })
       .catch(() => setFailed(true));
   }, []);
@@ -101,7 +106,7 @@ export default function Practice({ locale, parts }: { locale: Locale; parts: Par
   if (!round) {
     const { lessons, practice } = loadProgress();
     const finished = all.filter((q) => lessons.includes(q.lesson));
-    const due = finished.filter((q) => (practice[q.key]?.[1] ?? 0) <= today());
+    const due = reviewQueue(all, { lessons, practice });
     return (
       <div className="practice">
         <h2>{t.choose}</h2>
