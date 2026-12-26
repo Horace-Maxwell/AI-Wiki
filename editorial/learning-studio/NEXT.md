@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Inspect a word’s contribution to the optimizer · 2026-12-26 UTC
+
+Seven trainer steps now use copyable live equations. Select a training pair in Tokens or Loss and inspect that exact term in Backprop. Held-out lines never receive training credit. See RESEARCH.md for 414 unit tests, 27 browser cases and 70 layouts. Next extend notation to caching and the pretrained model.
+
+
 ## Check live equations against final styles · 2026-12-26 UTC
 
 Corrected the ReLU sliders and sigmoid label styles after inspecting the static build. Added a regression check for style collisions and slider bounds. Review details in RESEARCH.md. The full static rerun will include the lab notation changes.

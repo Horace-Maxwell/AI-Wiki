@@ -28,6 +28,8 @@ import { Steps, useStep, StepLinks } from './StudioSteps';
 import { useRun, type Experiment } from './train-state';
 import { TrainPanel, GeneratePanel } from './TrainChart';
 import { DataPanel, TokenPanel } from './TrainData';
+import { MathLine } from './MathLine';
+import { useTrainingLens } from './training-lens';
 import { AttentionPanel, LossPanel, BackwardPanel } from './TrainMath';
 
 const stages = [
@@ -138,28 +140,20 @@ export default function TrainGPT({
     exp = useRun();
   const { run, version } = exp;
   const { data, model, lines } = run;
-  const [current, change] = useState(0);
-  const [selected, pick] = useState(3);
+  const selection = useTrainingLens(exp);
+  const { sentence, pos, which } = selection;
   const [draft, edit] = useState(corpora[0]!);
   const [editing, mark] = useState(false);
   useEffect(() => {
-    change(0);
-    pick(3);
     edit(lines);
     mark(false);
   }, [version, lines]);
   useEffect(() => {
     exp.pause();
   }, [sequence.index]);
-  const which = Math.min(data.train.length + data.test.length - 1, current);
-  const sentence = data.train[which] ?? data.test[which - data.train.length]!;
-  const pos = Math.min(selected, sentence.length - 2);
-  const setWhich = (i: number) => {
-    change(i);
-    pick((data.train[i] ?? data.test[i - data.train.length]!).length - 3);
-  };
+
   const trace = forward(model, sentence.slice(0, -1), sentence.slice(1));
-  const props = { exp, zh, which, setWhich, sentence, pos, setPos: pick, trace };
+  const props = { exp, zh, ...selection, trace, go: sequence.go };
   const { index, go } = sequence;
   return (
     <>
@@ -182,6 +176,52 @@ export default function TrainGPT({
           </button>
         </p>
       )}
+      {index >= 1 && index <= 4 && (
+        <div className="train-chain" data-held={selection.held}>
+          <span>
+            {selection.held ? (zh ? '验证句' : 'Held out') : zh ? '训练句' : 'Train'}{' '}
+            {(selection.held ? which - data.train.length : which) + 1}
+          </span>
+          <span
+            className="chain-prefix"
+            role="group"
+            aria-label={
+              zh
+                ? '选择读到哪个词，虚线框里的词还没读到'
+                : 'Read through a token. Dashed words come later.'
+            }
+          >
+            {sentence.slice(0, -1).map((id, i) => (
+              <button
+                key={i}
+                type="button"
+                aria-pressed={pos === i}
+                data-future={i > pos}
+                onClick={() => selection.setPos(i)}
+                aria-label={
+                  zh
+                    ? `位置 ${i}，读到 ${data.vocab[id]}`
+                    : `Read through position ${i}, ${data.vocab[id]}`
+                }
+              >
+                {data.vocab[id]}
+              </button>
+            ))}
+          </span>
+          <span className="chain-target">
+            {zh ? '预测目标' : 'Target'} · <b>{data.vocab[selection.target]}</b>
+          </span>
+          <small>
+            {selection.held
+              ? zh
+                ? '只打分，更新时跳过'
+                : 'Scored only · excluded from updates'
+              : zh
+                ? `本批第 ${selection.offset! + 1} 个预测`
+                : `Prediction ${selection.offset! + 1} in the batch`}
+          </small>
+        </div>
+      )}
       <section
         key={index + '-' + version}
         className="gpt-workspace"
@@ -193,6 +233,7 @@ export default function TrainGPT({
             exp={exp}
             zh={zh}
             draft={draft}
+            selection={selection}
             setDraft={(v) => {
               edit(v);
               mark(true);
@@ -202,15 +243,14 @@ export default function TrainGPT({
         {index === 1 && <TokenPanel {...props} />}
         {index === 2 && <AttentionPanel {...props} />}
         {index === 3 && <LossPanel {...props} />}
-        {index === 4 && <BackwardPanel exp={exp} zh={zh} />}
+        {index === 4 && <BackwardPanel {...props} />}
         {index === 5 && (
           <TrainPanel
             exp={exp}
             zh={zh}
             example={example}
             inspect={(line, pos) => {
-              change(data.train.length + line);
-              pick(pos);
+              selection.follow({ which: data.train.length + line, pos });
               go(3, true);
             }}
           />
@@ -238,6 +278,16 @@ export default function TrainGPT({
             ? `它是只有一个解码块的语言模型。每个词元有 ${WIDTH} 个数，${HEADS} 个注意力头各读 ${SIZE} 个。每次最多读 9 个位置，含开头的 ↵。词元表和输出矩阵不共享权重。`
             : `This language model has one decoder block. Each token has ${WIDTH} numbers, split into ${HEADS} heads of ${SIZE}. The context holds nine positions including the opening ↵. The token table and output matrix have separate weights.`}
         </p>
+        <MathLine
+          zh={zh}
+          label={
+            zh
+              ? '词表大小 V · 两张词表，位置，注意力，前馈'
+              : 'Vocabulary size V · two word tables, positions, attention, feed-forward'
+          }
+          rule={String.raw`P=16V+72+4\cdot8^2+2\cdot8\cdot16`}
+          value={String.raw`P=16\cdot ${data.vocab.length}+584=${parameters(model)}`}
+        />
         <div className="studio-overflow">
           <table>
             <thead>

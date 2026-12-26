@@ -1,0 +1,138 @@
+/** Real post-hydration checks. Compatible with the preview or a static build. */
+import { chromium } from '@playwright/test';
+const port = Number(process.env.AI_WIKI_READER_PORT ?? 4323);
+if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid preview port');
+const base = 'http://127.0.0.1:' + port;
+const entries = {
+  'train-gpt': ['data', 'tokens', 'attention', 'loss', 'backprop', 'train', 'generate'],
+};
+const requested = process.argv.slice(2);
+for (const name of requested) if (!Object.hasOwn(entries, name)) throw Error(name);
+const browser = await chromium.launch({ channel: process.env.CI ? undefined : 'chrome' });
+const errors = [],
+  scrolls = new Set(),
+  seen = new Map();
+let inspected = 0,
+  layouts = 0,
+  equations = 0;
+function note(...issue) {
+  errors.push(issue);
+  if (errors.length <= 15) console.log(...issue);
+}
+async function visit(lang) {
+  const page = await browser.newPage({
+    reducedMotion: 'reduce',
+    colorScheme: lang === 'zh' ? 'dark' : 'light',
+  });
+  page.setDefaultTimeout(20000);
+  page.on('pageerror', (e) => note(page.url(), e.message.slice(0, 220)));
+  page.on('console', (m) => {
+    if (m.type() === 'error') note(page.url(), m.text().slice(0, 160));
+  });
+  for (const name of requested.length ? requested : Object.keys(entries)) {
+    const route = '/' + lang + '/explainers/' + name + '/';
+    await page.goto(base + route);
+    await page.locator('astro-island[client=load][ssr]').first().waitFor({ state: 'detached' });
+    for (const id of entries[name]) {
+      const step = page.locator('[data-step="' + id + '"]');
+      await step.click();
+      await page.locator('[data-step="' + id + '"][aria-pressed=true]').waitFor();
+      if (id === 'train' && name === 'train-gpt') await page.locator('[data-single]').click();
+      await page.evaluate(() => {
+        for (const d of document.querySelectorAll('details:has(.worked-math)')) d.open = true;
+      });
+      await page.locator('.worked-math:visible').first().waitFor();
+      await page.evaluate(() =>
+        document
+          .querySelectorAll('.worked-math .worked-head button[aria-expanded=false]')
+          .forEach((b) => b.click()),
+      );
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll('.worked-math')].every((n) =>
+          n.querySelector('.worked-source code'),
+        ),
+      );
+      await page.evaluate(() => document.fonts.ready);
+      const result = await page.evaluate(() => {
+        const bad = [],
+          tex = [];
+        for (const line of document.querySelectorAll('.worked-math')) {
+          const source = line.querySelector('.worked-source code').textContent;
+          const expected = [...line.querySelectorAll('.katex annotation')]
+            .map((x) => '\\[' + x.textContent + '\\]')
+            .join('\n');
+          const id = line.querySelector('.worked-head button').getAttribute('aria-controls');
+          if (
+            expected !== source ||
+            !expected ||
+            !line.contains(document.getElementById(id)) ||
+            /(?:NaN|Infinity|undefined)/.test(source)
+          )
+            bad.push(source.slice(0, 90));
+          tex.push(source);
+        }
+        if (document.querySelector('astro-error-overlay,.katex-error')) bad.push('render error');
+        return { bad, tex };
+      });
+      inspected++;
+      const key = name + ' ' + id;
+      if (!result.tex.length || result.bad.length) note(lang, key, result.bad);
+      // Compare authored rules. A localized example can change the values.
+      const rules = result.tex.map((s) => s.split('\n')[0]);
+      if (seen.has(key) && JSON.stringify(seen.get(key)) !== JSON.stringify(rules))
+        note(lang, key, 'rules differ', rules.slice(0, 2));
+      seen.set(key, rules);
+      equations += result.tex.length;
+      for (const width of [320, 390, 740, 1024, 1490]) {
+        await page.setViewportSize({ width, height: 935 });
+        const state = await page.evaluate(async () => {
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const bad = [],
+            scroll = [];
+          if (document.documentElement.scrollWidth > innerWidth) bad.push('page overflow');
+          for (const el of document.querySelectorAll(
+            '.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.gpt-summands button,.train-chain,.train-chain button,.gradient-context',
+          )) {
+            if (!el.getClientRects().length) continue;
+            const over = el.scrollWidth - el.clientWidth;
+            if (over <= 3 || el.clientWidth <= 2) continue;
+            const tex = el.querySelector('annotation')?.textContent;
+            if (el.matches('.live-tex') && getComputedStyle(el).overflowX === 'auto') {
+              scroll.push(tex);
+              continue;
+            }
+            bad.push([el.className || el.tagName, over, (tex || el.innerText).slice(0, 35)]);
+          }
+          for (const el of document.querySelectorAll(
+            '.worked-math :is(.katex-html,.base,.mord,.sqrt svg)',
+          )) {
+            if (!el.getClientRects().length) continue;
+            const d = getComputedStyle(el).display;
+            if ((d.includes('flex') && !el.matches('.vbox,.hbox,.thinbox')) || d.includes('grid'))
+              bad.push('flex collision');
+            if (el.tagName.toLowerCase() === 'svg' && el.getBoundingClientRect().height < 4)
+              bad.push('radical height');
+          }
+          return { bad: bad.slice(0, 3), scroll };
+        });
+        layouts++;
+        if (state.bad.length) note(lang, key, width, JSON.stringify(state.bad));
+        for (const line of state.scroll) scrolls.add(key + ' ' + line?.slice(0, 83));
+      }
+    }
+  }
+  await page.close();
+}
+try {
+  await Promise.all(['en', 'zh'].map(visit));
+} finally {
+  await browser.close();
+}
+console.log({
+  inspected,
+  layouts,
+  equations,
+  scrolls: [...scrolls].slice(0, 10),
+  errors: errors.length,
+});
+if (errors.length) process.exitCode = 1;

@@ -190,3 +190,42 @@ describe('from an example to a gradient and a random draw', () => {
     expect(choose([0, 0.25, 0.5, 0.25], 0.75)).toBe(3);
   });
 });
+
+import { targetAt } from '../src/components/studio/training-lens';
+describe('Selected next token in the full training batch', () => {
+  it('maps all token pairs including the stop marker and uneven lines to the correct contribution', () => {
+    for (const corpus of [
+      ...corpora,
+      { train: 'blue cat\nred dog runs\nred cat runs fast now', test: 'blue dog runs' },
+    ]) {
+      const { data, model } = start(corpus);
+      const all = [...data.train, ...data.test];
+      let offset = 0;
+      for (const [line, sentence] of all.entries()) {
+        for (let pos = 0; pos < sentence.length - 1; pos++) {
+          const selected = targetAt(data, line, pos);
+          expect(selected.target).toBe(sentence[pos + 1]);
+          if (line >= data.train.length) {
+            expect(selected.offset).toBeNull();
+            continue;
+          }
+          expect(selected.offset).toBe(offset);
+          const { rows, n } = outputCredit(model, data, selected.target);
+          const one = rows[offset++]!;
+          expect(one).toMatchObject({ line, pos, target: selected.target, y: 1 });
+          const h = forward(model, sentence.slice(0, pos + 1)).states.x[pos * 8]!;
+          expect(one.value).toBeCloseTo((h * (one.p - 1)) / n, 12);
+        }
+      }
+      expect(offset).toBe(data.train.reduce((sum, row) => sum + row.length - 1, 0));
+      for (const [l, p] of [
+        [0, -1],
+        [2, 0.5],
+        [0, all[0]!.length - 1],
+        [all.length, 0],
+        [-1, 2],
+      ])
+        expect(() => targetAt(data, l!, p!)).toThrow(RangeError);
+    }
+  });
+});

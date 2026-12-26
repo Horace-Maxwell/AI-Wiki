@@ -1,17 +1,18 @@
 import { WeightLedger } from './WeightLedger';
-import { useState } from 'react';
+import { MathLine, numberTex as num, probTex } from './MathLine';
 import { ChevronRight, Inspect, ArrowRight } from 'lucide-react';
 import { SIZE, HEADS, row, probe, parameters, type Parameter } from '../../lib/tiny-gpt';
-import { Controls, WordBars, type TrainProps } from './TrainChart';
+import { Controls, WordBars } from './TrainChart';
 import { Sentence, type Inspection } from './TrainData';
 import { Switches, VisualBar, fine, pct } from './StudioSteps';
 
 export function AttentionPanel(props: Inspection) {
   const { zh, exp, sentence, trace, pos, setPos } = props;
-  const [head, change] = useState(0);
-  const [key, select] = useState(1);
-  const [dim, selectDim] = useState(0);
-  const [mix, setMix] = useState(0);
+  const { head, key, dim, mix } = props.lens;
+  const change = (head: number) => props.patch({ head });
+  const select = (key: number) => props.patch({ key });
+  const selectDim = (dim: number) => props.patch({ dim });
+  const setMix = (mix: number) => props.patch({ mix });
   const { data } = exp.run;
   const labels = sentence.slice(0, -1).map((i) => data.vocab[i]!);
   const entries = trace.heads[head]!,
@@ -21,6 +22,11 @@ export function AttentionPanel(props: Inspection) {
   const q = row(trace.q, pos).slice(base, base + SIZE),
     k = row(trace.k, col).slice(base, base + SIZE);
   const f = (n: number) => Number(n.toFixed(3));
+  const dot = q.reduce((s, v, i) => s + v * k[i]!, 0);
+  const values = Array.from(weights.prob, (_, i) => row(trace.v, i)[base + dim]!);
+  const terms = values.map((v, i) => weights.prob[i]! * v);
+  const input = row(trace.x, pos);
+  const rms = Math.sqrt(input.reduce((sum, v) => sum + v * v, 0) / input.length + 1e-5);
   const largest = Math.max(...weights.scores);
   const denom = weights.scores.reduce((sum, score) => sum + Math.exp(score - largest), 0);
   const stages = [trace.x, trace.mix, trace.residual, trace.ff, trace.states, trace.logits];
@@ -67,8 +73,7 @@ export function AttentionPanel(props: Inspection) {
                     <button
                       key={j}
                       onClick={() => {
-                        setPos(i);
-                        select(j);
+                        setPos(i, j);
                       }}
                       aria-pressed={i === pos && j === col}
                       aria-label={`${labels[i]} (${i}) → ${s} (${j}) · ${pct(prob[j]!)}`}
@@ -107,14 +112,17 @@ export function AttentionPanel(props: Inspection) {
                 </button>
               ))}
             </div>
-            <code>
-              exp({f(weights.scores[col]!)} − ({f(largest)})) / {f(denom)} ≈{' '}
-              {fine(weights.prob[col]!)}
-            </code>
+            <MathLine
+              zh={zh}
+              compact
+              label={zh ? '② 只在能看见的格子里分配权重' : '② Divide among visible positions'}
+              rule={String.raw`\alpha_j=\dfrac{e^{s_j-m}}{\sum_{k\le i}e^{s_k-m}}`}
+              value={String.raw`\dfrac{e^{${num(weights.scores[col]!, 4)}-${num(largest, 4, true)}}}{${num(denom, 4)}}\approx ${probTex(weights.prob[col]!, 5)}`}
+            />
             <small>
               {zh
-                ? '每个分数先减去本行最高分。分母把所有可见位置的指数相加，隐藏位置不参与。'
-                : 'Subtract the largest score in the row first. The denominator adds the exponentials for visible positions only.'}
+                ? 'm 是本行可见的最高分。每个分数先减去 m。分母把所有可见位置的指数相加，隐藏位置不参与。'
+                : 'Subtract m, the largest visible score, from each score first. The denominator adds the exponentials for visible positions only.'}
             </small>
           </div>
         </div>
@@ -141,13 +149,17 @@ export function AttentionPanel(props: Inspection) {
               <span key={i}>{f(n * k[i]!)}</span>
             ))}
           </div>
-          <code>
-            Q · K / √{SIZE} ≈ {f(weights.scores[col]!)}
-          </code>
+          <MathLine
+            zh={zh}
+            compact
+            label={zh ? '① 对应位置相乘，求和，再缩放' : '① Multiply each pair, add and scale'}
+            rule={String.raw`s_j=\dfrac{q_i\cdot k_j}{\sqrt{${SIZE}}}`}
+            value={String.raw`\dfrac{${num(dot, 5)}}{\sqrt{${SIZE}}}\approx ${num(weights.scores[col]!, 5)}`}
+          />
           <p>
             {zh
-              ? '把本行所有可见格子的分数送进 softmax。得到的比例决定每份内容 V 占多少。'
-              : 'Softmax turns all visible scores in this row into shares. Each share scales one value vector V.'}
+              ? '在色块下方看第 ② 步。softmax 把本行可见的得分换成权重。选择 V 的一列，看这个词贡献多少。'
+              : 'Step ② under the grid turns the visible scores into weights with softmax. Pick a column of V to see what this word contributes.'}
           </p>
           <label className="studio-slider">
             {zh ? 'V 的分量' : 'V column'}{' '}
@@ -160,13 +172,37 @@ export function AttentionPanel(props: Inspection) {
             />
             <output>{dim + 1}</output>
           </label>
-          <code>
-            {Array.from(
-              weights.prob,
-              (n, i) => `${f(n)} × (${f(row(trace.v, i)[base + dim]!)})`,
-            ).join(' + ')}{' '}
-            ≈ {f(row(trace.out, pos)[base + dim]!)}
-          </code>
+          <MathLine
+            zh={zh}
+            compact
+            label={zh ? '③ 当前格子的贡献' : '③ Contribution from this cell'}
+            rule={String.raw`c_j=\alpha_j v_{j,${dim}}`}
+            value={String.raw`\left(${probTex(weights.prob[col]!, 4)}\right)\cdot ${num(values[col]!, 4, true)}\approx ${num(terms[col]!, 5)}`}
+          />
+          <div className="gpt-summands">
+            {terms.map((v, i) => (
+              <button type="button" key={i} aria-pressed={i === col} onClick={() => select(i)}>
+                <span>{labels[i]}</span>
+                <b>{fine(v)}</b>
+              </button>
+            ))}
+          </div>
+          <MathLine
+            zh={zh}
+            compact
+            label={
+              zh
+                ? '④ 加上其余位置，得到这个头的一项输出'
+                : '④ Add the other positions for one output'
+            }
+            rule={String.raw`o_{${dim}}=\sum_{j\le i}c_j`}
+            value={String.raw`o_{${dim}}\approx ${num(row(trace.out, pos)[base + dim]!, 6)}`}
+          />
+          <small>
+            {zh
+              ? 'i 是读词位置，j 是所选列。向量下标从 0 开始。数值显示时取近似，求和用完整精度。'
+              : 'i is the reading position and j the selected column. Vector indices start at zero. Only the display is rounded.'}
+          </small>
         </aside>
       </div>
       <details className="studio-detail">
@@ -201,8 +237,21 @@ export function AttentionPanel(props: Inspection) {
         </p>
         <p>
           {zh
-            ? '注意力和前馈层读入向量前，以及输出打分前，都用 RMS 缩放。每项除以 √(各项平方的平均数 + 0.00001)。缩放后的输入各乘一个不同的矩阵，形成 Q、K、V。'
-            : 'Before attention, before the feed-forward network and before scoring, divide each row by √(mean of squared entries + 0.00001). Separate matrices turn the first scaled row representation into Q, K and V.'}
+            ? '注意力层、前馈层和最后的打分层各自先缩放输入。对每行八个数，先求平方的平均数，加一个很小的常数，再开平方。下面只取输入行第一个数验算。'
+            : 'Attention, the feed-forward layer and the final projection each rescale their input first. Square the eight entries, take their mean, add a small constant and take the square root. Try this with the first entry of the input row.'}
+        </p>
+        <MathLine
+          zh={zh}
+          label={
+            zh ? '按均方根缩放 · 不含可训练增益' : 'Root mean square scaling · no learned gain'
+          }
+          rule={String.raw`r=\sqrt{\dfrac18\sum_{k=0}^{7} x_k^2+10^{-5}}`}
+          value={String.raw`\dfrac{${num(input[0]!, 5)}}{${num(rms, 5)}}\approx ${num(row(trace.norm, pos)[0]!, 5)}`}
+        />
+        <p>
+          {zh
+            ? '把缩放后的行分别乘以三张权重矩阵，就得到 Q、K、V。固定这个词，换一个头，比较它分给较早位置的权重。'
+            : 'Multiply that scaled row by three separate weight matrices to get Q, K and V. Keep the reading position fixed, switch heads, and compare the weight given to earlier positions.'}
         </p>
       </details>
       <p className="studio-takeaway">
@@ -248,9 +297,17 @@ export function LossPanel(props: Inspection) {
               </button>
             ))}
           </div>
-          <p>
-            {zh ? '这句平均每个词的损失' : 'Mean loss for this sentence'} <b>{avg.toFixed(4)}</b>
-          </p>
+          <MathLine
+            zh={zh}
+            label={zh ? '这句话的平均损失 · 单位为 nat' : 'Mean loss for this sentence · nats'}
+            rule={String.raw`\bar\ell=\dfrac1T\sum_{t=1}^{T}\ell_t`}
+            value={String.raw`\dfrac{${num(avg * losses.length, 5)}}{${losses.length}}\approx ${num(avg, 4)}`}
+          />
+          <small>
+            {zh
+              ? 'T 是预测次数，包括最后一次预测句尾。'
+              : 'T counts the guesses, including the end marker.'}
+          </small>
         </div>
         <aside className="studio-stack">
           <h2>
@@ -262,9 +319,45 @@ export function LossPanel(props: Inspection) {
               ? '橙色是正确答案，另列出概率最高的三个其他候选。'
               : 'Orange marks the answer alongside its three strongest alternatives.'}
           </small>
-          <code>
-            −ln({fine(prob[target]!)}) ≈ {losses[pos]!.toFixed(4)}
-          </code>
+          <MathLine
+            zh={zh}
+            label={zh ? '一步的损失 · 实际词元 y' : 'One loss · observed token y'}
+            rule={String.raw`\ell=-\ln p_y`}
+            value={
+              prob[target] === 0
+                ? String.raw`\ell\approx ${num(losses[pos]!, 4)}`
+                : String.raw`-\ln(${probTex(prob[target]!, 6)})\approx ${num(losses[pos]!, 4)}`
+            }
+          />
+          <MathLine
+            zh={zh}
+            label={zh ? '提高正确词元的得分，损失会怎么变？' : 'What if the correct score rose?'}
+            rule={String.raw`\dfrac{\partial\ell}{\partial z_y}=p_y-1`}
+            value={String.raw`\approx ${num(prob[target]! - 1, 6)}`}
+          />
+          {props.held ? (
+            <small>
+              {zh
+                ? '这句只用于验证。能算出局部斜率，但训练不会用它更新参数。换一句训练文本就能跟进更新。'
+                : 'This is a validation line. We can calculate its slope, but the model skips it during updates. Pick a training line to follow its gradient.'}
+            </small>
+          ) : (
+            <button
+              type="button"
+              className="studio-action"
+              onClick={() => {
+                props.patch({ matrix: undefined, cell: 0, ledger: undefined, expand: true });
+                props.go(4, true);
+                requestAnimationFrame(() => {
+                  const summary = document.querySelector<HTMLElement>('.credit-detail summary');
+                  summary?.focus({ preventScroll: true });
+                  summary?.scrollIntoView({ block: 'center' });
+                });
+              }}
+            >
+              {zh ? '跟踪这个词的梯度' : 'Follow this token’s gradient'} <ArrowRight size={17} />
+            </button>
+          )}
         </aside>
       </div>
       <p className="studio-takeaway">
@@ -281,9 +374,24 @@ export function LossPanel(props: Inspection) {
             ? '每个分数减去最大值再取指数，避免大数溢出。用目标词的结果除以全部结果的和。'
             : 'Subtract the largest score before exponentiating to avoid overflow. Divide the target’s result by the sum over the whole vocabulary.'}
         </p>
-        <code>
-          exp({fine(z[target]!)} − ({fine(max)})) / {fine(denom)} ≈ {fine(prob[target]!)}
-        </code>
+        <MathLine
+          zh={zh}
+          label={
+            zh ? '从分数 z 得到概率 · m 是最高分' : 'From score z to probability · m is the maximum'
+          }
+          rule={String.raw`p_y=\dfrac{e^{z_y-m}}{\sum_j e^{z_j-m}}`}
+          value={String.raw`\dfrac{e^{${num(z[target]!, 4)}-${num(max, 4, true)}}}{${num(denom, 5)}}\approx ${probTex(prob[target]!, 5)}`}
+        />
+        <MathLine
+          zh={zh}
+          label={
+            zh
+              ? '实际计算顺序 · 先取对数避免小概率下溢'
+              : 'Order used in code · stay in log space for tiny probabilities'
+          }
+          rule={String.raw`\ell=(m-z_y)+\ln\sum_j e^{z_j-m}`}
+          value={String.raw`${num(max - z[target]!, 5)}+\ln(${num(denom, 5)})\approx ${num(losses[pos]!, 5)}`}
+        />
         <p>
           {zh
             ? '用自然对数 ln，把连乘的概率变成相加的损失。这里的交叉熵是所有目标的平均负对数概率，单位为 nat。每个目标占同样的分量，长句会贡献更多目标。'
@@ -294,15 +402,14 @@ export function LossPanel(props: Inspection) {
   );
 }
 
-export function BackwardPanel({ exp, zh }: TrainProps) {
+export function BackwardPanel(props: Inspection) {
+  const { exp, zh, matrix: name, cell: i, patch } = props;
   const {
     run: { model, data },
     rate,
   } = exp;
-  const [name, change] = useState<Parameter>('output');
   const w = model.weights[name];
-  const [selected, set] = useState(4);
-  const i = Math.min(w.x.length - 1, selected);
+  const set = (cell: number) => patch({ matrix: name, cell });
   const a = probe(model, data.train, name, i, rate);
   const names: Record<Parameter, string> = zh
     ? {
@@ -331,6 +438,39 @@ export function BackwardPanel({ exp, zh }: TrainProps) {
   return (
     <>
       <Controls exp={exp} zh={zh} />
+      <div className="gradient-context">
+        <small>
+          {props.held
+            ? zh
+              ? '验证句不会参与更新。下面的梯度都来自训练集。'
+              : 'This validation line contributes nothing to the update. All the slopes below come from the training set.'
+            : zh
+              ? `在下面的逐词计算里找第 ${props.offset! + 1} 项。它是这次预测对梯度的贡献。`
+              : `Look for term ${props.offset! + 1} in the sum below. It’s this prediction’s contribution to the gradient.`}
+        </small>
+        <button
+          type="button"
+          className="studio-action"
+          onClick={() => {
+            if (props.held) {
+              props.setWhich(0);
+              return;
+            }
+            patch({ matrix: undefined, cell: 0, ledger: undefined, expand: true });
+            requestAnimationFrame(() =>
+              document.querySelector('.credit-detail')?.scrollIntoView({ block: 'start' }),
+            );
+          }}
+        >
+          {props.held
+            ? zh
+              ? '查看训练句'
+              : 'Use a training line'
+            : zh
+              ? '查看这一项'
+              : 'Locate this term'}
+        </button>
+      </div>
       <div className="studio-split">
         <div className="studio-stack">
           <h2>
@@ -344,8 +484,7 @@ export function BackwardPanel({ exp, zh }: TrainProps) {
             <select
               value={name}
               onChange={(e) => {
-                change(e.target.value as Parameter);
-                set(0);
+                patch({ matrix: e.target.value as Parameter, cell: 0 });
               }}
             >
               {Object.entries(names).map(([id, label]) => (
@@ -388,7 +527,14 @@ export function BackwardPanel({ exp, zh }: TrainProps) {
                             : 0;
                   if (!delta) return;
                   e.preventDefault();
-                  const newIndex = Math.max(0, Math.min(w.x.length - 1, j + delta));
+                  // Keep keyboard focus in the current row at its left and right edges.
+                  if (
+                    (e.key === 'ArrowRight' && (j + 1) % w.cols === 0) ||
+                    (e.key === 'ArrowLeft' && j % w.cols === 0)
+                  )
+                    return;
+                  const newIndex = j + delta;
+                  if (newIndex < 0 || newIndex >= w.x.length) return;
                   set(newIndex);
                   (e.currentTarget.parentElement!.children[newIndex] as HTMLButtonElement).focus();
                 }}
@@ -437,6 +583,13 @@ export function BackwardPanel({ exp, zh }: TrainProps) {
               </div>
             ))}
           </dl>
+          <MathLine
+            zh={zh}
+            compact
+            label={zh ? '下一次更新' : 'Next update'}
+            rule={String.raw`w_{t}=w_{t-1}+\Delta w_t`}
+            value={String.raw`${num(a.value, 5)}+${num(a.update, 5, true)}\approx ${num(a.next, 5)}`}
+          />
           <p>
             {zh
               ? '记下最后一行，点「走一步」。第一行变成了多少？'
@@ -455,7 +608,10 @@ export function BackwardPanel({ exp, zh }: TrainProps) {
           zh={zh}
           index={i}
           gradient={a.gradient}
-          initial={Math.min(data.train[0]!.length - 3, 3)}
+          cursor={props.cursor}
+          pick={(ledger) => patch({ ledger })}
+          expand={props.lens.expand}
+          toggle={(expand) => patch({ expand })}
         />
       )}
       <details className="studio-detail">
@@ -465,9 +621,17 @@ export function BackwardPanel({ exp, zh }: TrainProps) {
             ? '把这个权重各增减 0.00001，其他参数固定。把两次平均训练损失的差除以两点之间的距离。'
             : 'Add and subtract 0.00001 from this weight, keeping every other weight fixed. Divide the difference in mean training loss by the distance between the two points.'}
         </p>
-        <code>
-          ({a.hi.toFixed(12)} − {a.lo.toFixed(12)}) / 0.00002 ≈ {fine(a.slope)}
-        </code>
+        <MathLine
+          zh={zh}
+          label={zh ? '中心差分 · h 为试探步长' : 'Central difference · h is the nudge'}
+          rule={String.raw`g_{\mathrm{check}}=\dfrac{L(w+h)-L(w-h)}{2h}`}
+          value={String.raw`\dfrac{${num(a.hi - a.lo, 12)}}{${num(2 * a.epsilon, 6)}}\approx ${num(a.slope, 6)}`}
+        />
+        <small>
+          {zh ? '两次损失，先加再减' : 'Two losses, plus then minus'}
+          <br />
+          <code>{a.hi.toFixed(12)}</code> · <code>{a.lo.toFixed(12)}</code>
+        </small>
         <p>
           {zh
             ? '从打分层往回走，单个目标对每个分数的导数等于预测概率减去正确标记（正确为 1，其他为 0）。再乘输入分量，按所有目标取平均，就得到对应输出权重的梯度。'
@@ -475,12 +639,50 @@ export function BackwardPanel({ exp, zh }: TrainProps) {
         </p>
         <p>
           {zh
-            ? 'Adam 分别跟踪梯度和梯度平方的移动平均，旧值权重为 0.9 和 0.999。第 t 步除以 1 − 0.9ᵗ 和 1 − 0.999ᵗ 修正起步偏差。历史方向可能和当前梯度相反。'
-            : 'Adam tracks moving averages of gradients and squared gradients, keeping 0.9 and 0.999 of each previous value. At step t divide by 1 − 0.9ᵗ and 1 − 0.999ᵗ to correct for starting at zero. Momentum can point against today’s gradient.'}
+            ? `下一次是第 ${model.steps + 1} 次更新。Adam 给每个参数记两个数。m 追踪梯度的方向，v 追踪梯度平方的大小。它们从零开始，早期的平均值会偏小，所以下面还要校正。`
+            : `The next update is step ${model.steps + 1}. Adam remembers two numbers per weight. The first, m, tracks the gradient. The second, v, tracks the squared gradient. Both start at zero, so the early averages need a correction.`}
         </p>
-        <code>
-          Δw = −{rate} × ({fine(a.correctedM)}) / (√{fine(a.correctedV)} + 10⁻⁸) ≈ {fine(a.update)}
-        </code>
+        <div className="moment-pair">
+          <MathLine
+            zh={zh}
+            label={zh ? '带方向的平均值' : 'Signed average'}
+            rule={String.raw`m_t=0.9m_{t-1}+0.1g_t`}
+            value={String.raw`m_{${model.steps + 1}}\approx ${num(a.m, 6)}`}
+          />
+          <MathLine
+            zh={zh}
+            label={zh ? '梯度平方的平均值' : 'Average of squared gradients'}
+            rule={String.raw`v_t=0.999v_{t-1}+0.001g_t^2`}
+            value={String.raw`v_{${model.steps + 1}}\approx ${num(a.v, 7)}`}
+          />
+          <MathLine
+            zh={zh}
+            label={zh ? '校正方向' : 'Correct the first moment'}
+            rule={String.raw`\hat m_t=\dfrac{m_t}{1-0.9^t}`}
+            value={String.raw`\hat m_{${model.steps + 1}}\approx ${num(a.correctedM, 6)}`}
+          />
+          <MathLine
+            zh={zh}
+            label={zh ? '校正尺度' : 'Correct the second moment'}
+            rule={String.raw`\hat v_t=\dfrac{v_t}{1-0.999^t}`}
+            value={String.raw`\hat v_{${model.steps + 1}}\approx ${num(a.correctedV, 7)}`}
+          />
+        </div>
+        <MathLine
+          zh={zh}
+          label={
+            zh
+              ? 'η 是学习率 · 分母加小量避免除零'
+              : 'η is the learning rate · the tiny constant guards against division by zero'
+          }
+          rule={String.raw`\Delta w_t=-\eta\,\dfrac{\hat m_t}{\sqrt{\hat v_t}+10^{-8}}`}
+          value={String.raw`-${rate}\cdot\dfrac{${num(a.correctedM, 5, true)}}{\sqrt{${num(a.correctedV, 6)}}+10^{-8}}\approx ${num(a.update, 5)}`}
+        />
+        <small>
+          {zh
+            ? '公式显示近似值。计算用完整精度。过去的梯度也有影响，所以更新方向未必与这一次的梯度相反。'
+            : 'The display rounds values after the calculation. Earlier gradients can still affect the direction, so the step need not oppose the latest gradient.'}
+        </small>
       </details>
     </>
   );

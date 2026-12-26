@@ -1,3 +1,4 @@
+import { MathLine, probTex, numberTex as num } from './MathLine';
 import { useState } from 'react';
 import { Dice5 } from 'lucide-react';
 import { choose } from '../../lib/tiny-gpt';
@@ -6,11 +7,15 @@ import { pct } from './StudioSteps';
 
 export default function TokenDraw({
   p,
+  scores,
+  temperature,
   vocab,
   zh,
   onPick,
 }: {
   p: Float64Array;
+  scores: Float64Array;
+  temperature: number;
   vocab: string[];
   zh: boolean;
   onPick: (i: number) => void;
@@ -19,6 +24,9 @@ export default function TokenDraw({
   const intervals = tokenIntervals(p);
   const i = choose(p, draw);
   const focus = intervals[i]!;
+  const m = Math.max(...scores);
+  const denom =
+    temperature > 0 ? scores.reduce((s, v) => s + Math.exp((v - m) / temperature), 0) : null;
   return (
     <div className="draw-station">
       <h3>{zh ? '随机采样怎么选中一个词？' : 'How does a random draw pick a word?'}</h3>
@@ -61,6 +69,42 @@ export default function TokenDraw({
         <br />
         {zh ? '区间约为' : 'Interval ≈'} [{focus.start.toFixed(4)}, {focus.end.toFixed(4)})
       </p>
+      <details className="draw-equation">
+        <summary>
+          {zh ? '温度怎么改变这一段的长度？' : 'How does temperature change this interval?'}
+        </summary>
+        {denom !== null ? (
+          <>
+            <small>
+              {zh
+                ? 'z 是分数，m 是最高分，T 是温度。分子只取指针指向的词，分母要算上整个词表。'
+                : 'z is a score, m the highest score and T the temperature. The numerator uses the selected token. The denominator uses the full vocabulary.'}
+            </small>
+            <MathLine
+              zh={zh}
+              label={zh ? '所选区间长度' : 'Selected interval length'}
+              compact
+              rule={String.raw`p_i=\dfrac{e^{(z_i-m)/T}}{\sum_j e^{(z_j-m)/T}}`}
+              value={String.raw`\dfrac{e^{${num(scores[i]! - m, 5, true)}/${temperature}}}{${num(denom, 5)}}\approx ${probTex(focus.p, 6)}`}
+            />
+          </>
+        ) : (
+          <>
+            <small>
+              {zh
+                ? '零温度在这里是单独一条规则。选分数最高的词。打平时按词元编号取第一个。'
+                : 'Zero has its own rule. Take the highest score and break ties by the smallest token ID.'}
+            </small>
+            <MathLine
+              zh={zh}
+              label={zh ? '贪心选择' : 'Greedy choice'}
+              compact
+              rule={String.raw`i=\min\arg\max_j z_j`}
+              value={String.raw`i=${i},\quad p_i=1`}
+            />
+          </>
+        )}
+      </details>
       <div className="studio-row">
         <button
           type="button"

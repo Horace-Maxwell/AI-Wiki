@@ -1,12 +1,21 @@
 import { useState } from 'react';
 import { countPairs } from '../../lib/training-examples';
+import type { TrainingLens } from './training-lens';
 import type { Data } from '../../lib/tiny-gpt';
 
 /** Counts endpoints as a quick data audit, even on edited user corpora. */
-export default function DataPairs({ data, zh }: { data: Data; zh: boolean }) {
+export default function DataPairs({
+  data,
+  zh,
+  selection,
+}: {
+  data: Data;
+  zh: boolean;
+  selection?: TrainingLens;
+}) {
   const [selected, select] = useState(0);
   const lines = [...data.train, ...data.test];
-  const i = Math.min(lines.length - 1, selected);
+  const i = Math.min(lines.length - 1, selection?.which ?? selected);
   const line = lines[i]!;
   const first = line[1]!,
     answer = line.at(-2)!;
@@ -18,7 +27,12 @@ export default function DataPairs({ data, zh }: { data: Data; zh: boolean }) {
         <h3>{zh ? '第一个词能猜中结尾吗？' : 'Can the first word give away the ending?'}</h3>
         <label>
           {zh ? '选一句' : 'Choose a line'}
-          <select value={i} onChange={(e) => select(+e.target.value)}>
+          <select
+            value={i}
+            onChange={(e) =>
+              selection ? selection.setWhich(+e.target.value) : select(+e.target.value)
+            }
+          >
             {lines.map((tokens, j) => (
               <option key={j} value={j}>
                 {j < data.train.length ? (zh ? '训练' : 'Train') : zh ? '验证' : 'Held out'}{' '}

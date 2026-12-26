@@ -1,3 +1,4 @@
+import { MathLine, probTex, numberTex as num } from './MathLine';
 import TokenDraw from './TokenDraw';
 import { useEffect, useState } from 'react';
 import {
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   LIMIT_STEPS,
+  countTargets,
   corpora,
   forward,
   promptTokens,
@@ -526,9 +528,19 @@ export function TrainPanel({
           </summary>
           <p>
             {zh
-              ? `第 ${picked} 步，第 ${worst.index + 1} 句验证文本。在「${prefix}」后面，正确答案是「${data.vocab[worst.target]}」。分给它的概率只有 ${pct(worst.prob)}，单个词的损失是 −ln(p) = ${worst.loss.toFixed(3)}。图上是所有验证词元的平均损失 ${current.test.toFixed(3)}。`
-              : `At step ${picked}, in held-out line ${worst.index + 1}, “${prefix}” should lead to “${data.vocab[worst.target]}”. That token got ${pct(worst.prob)}. Its loss is −ln(p) = ${worst.loss.toFixed(3)}. The plotted mean over all held-out targets is ${current.test.toFixed(3)}.`}
+              ? `第 ${picked} 步，第 ${worst.index + 1} 句验证文本。「${prefix}」的下一个词是「${data.vocab[worst.target]}」。模型给它的概率是 ${pct(worst.prob)}。图上橙色虚线表示所有验证词元的平均损失 ${current.test.toFixed(3)}。`
+              : `At step ${picked}, in held-out line ${worst.index + 1}, “${prefix}” should lead to “${data.vocab[worst.target]}”. That token got ${pct(worst.prob)}. The dashed orange line averages the loss over all validation targets, giving ${current.test.toFixed(3)}.`}
           </p>
+          <MathLine
+            zh={zh}
+            label={zh ? '最意外的一个词' : 'One surprising token'}
+            rule={String.raw`\ell=-\ln p_y`}
+            value={
+              worst.prob > 0
+                ? String.raw`-\ln(${probTex(worst.prob, 6)})\approx ${worst.loss.toFixed(3)}`
+                : String.raw`\ell\approx ${worst.loss.toFixed(3)}`
+            }
+          />
           {picked === last ? (
             <button className="studio-action" onClick={() => inspect(worst.index, worst.pos)}>
               {zh ? '查看这个词的损失怎么算' : 'Trace this token in Loss'} →
@@ -548,6 +560,21 @@ export function TrainPanel({
           <ChartLine size={18} />
           {zh ? '学习率和两条曲线怎么看？' : 'What do the learning rate and the curves tell me?'}
         </summary>
+        <MathLine
+          zh={zh}
+          label={
+            zh
+              ? `第 ${picked} 步的验证损失与困惑度`
+              : `Held-out loss and perplexity at step ${picked}`
+          }
+          rule={String.raw`L_{\mathrm{val}}=\frac{1}{${countTargets(data.test)}}\sum_{t=1}^{${countTargets(data.test)}}\ell_t`}
+          value={String.raw`\mathrm{PPL}=e^{L_{\mathrm{val}}}\approx ${num(Math.exp(current.test), 4)}`}
+        />
+        <p>
+          {zh
+            ? '困惑度是模型给正确词元的概率的几何平均数的倒数。若每一步都在十个词元中等概率选一个，困惑度就是 10。比较时要保持验证数据和分词方式一致。'
+            : 'Perplexity is the reciprocal of the geometric mean probability given to the correct tokens. A uniform choice among ten tokens at every step gives 10. Compare runs on the same held-out text with the same tokenizer.'}
+        </p>
         <p>
           {zh
             ? '学习率控制一次更新的幅度。先用 0.003 训练 40 步，重置权重，再试 0.1。重置保留当前句子和学习率，权重回到同一组起点。'
@@ -576,7 +603,8 @@ export function GeneratePanel({ exp, zh }: TrainProps) {
   const tokens = ids ? [...ids, ...added] : [];
   const done = added.at(-1) === 0 || tokens.length > 9;
   const trace = ids && !done ? forward(model, tokens) : null;
-  const p = trace ? distribution(row(trace.logits, tokens.length - 1), temp) : null;
+  const scores = trace ? row(trace.logits, tokens.length - 1) : null;
+  const p = scores ? distribution(scores, temp) : null;
   const pick = (i: number) => append([...added, i]);
   function write() {
     if (!ids) return;
@@ -660,7 +688,16 @@ export function GeneratePanel({ exp, zh }: TrainProps) {
               </button>
             ))}
           </div>
-          {p && <TokenDraw p={p} vocab={data.vocab} zh={zh} onPick={pick} />}
+          {p && scores && (
+            <TokenDraw
+              scores={scores}
+              temperature={temp}
+              p={p}
+              vocab={data.vocab}
+              zh={zh}
+              onPick={pick}
+            />
+          )}
         </div>
         <aside>
           <h2>{zh ? '点一个词来续写' : 'Choose a continuation'}</h2>

@@ -1,3 +1,5 @@
+import { MathLine, numberTex as num } from './MathLine';
+import type { TrainingLens } from './training-lens';
 import DataPairs from './DataPairs';
 import { useMemo, useState } from 'react';
 import { ArrowRight, Check, Database, Hash } from 'lucide-react';
@@ -45,7 +47,8 @@ export function DataPanel({
   zh,
   draft,
   setDraft,
-}: { draft: Corpus; setDraft: (x: Corpus) => void } & TrainProps) {
+  selection,
+}: { selection: TrainingLens; draft: Corpus; setDraft: (x: Corpus) => void } & TrainProps) {
   const result = useMemo(() => readData(draft), [draft]);
   const { run, apply } = exp;
   const same = run.lines.train === draft.train && run.lines.test === draft.test;
@@ -132,7 +135,26 @@ export function DataPanel({
           </small>
         </aside>
       </div>
-      {data && <DataPairs data={data} zh={zh} />}
+      {data && <DataPairs data={data} zh={zh} selection={same ? selection : undefined} />}
+      {data && (
+        <MathLine
+          zh={zh}
+          label={
+            zh
+              ? '训练目标总数 · 每行还要预测一次结束符'
+              : 'Training targets · include one end marker per line'
+          }
+          rule={String.raw`N=\sum_{s=1}^{${data.train.length}}(n_s+1)`}
+          value={String.raw`N=${countTargets(data.train) - data.train.length}+${data.train.length}=${countTargets(data.train)}`}
+        />
+      )}
+      {data && (
+        <small>
+          {zh
+            ? '其中 nₛ 是第 s 行的词数。每次更新都用这 N 个目标。'
+            : 'Here nₛ counts the words on line s. Each update uses all N targets.'}
+        </small>
+      )}
       <p className="studio-takeaway">
         {zh
           ? '先把第一行的最后一个词遮住。你靠哪个词猜到了结尾？试着交换两行的结尾，再用这组句子训练一次。'
@@ -145,14 +167,8 @@ export function DataPanel({
   );
 }
 
-export type Inspection = TrainProps & {
-  which: number;
-  setWhich: (n: number) => void;
-  pos: number;
-  setPos: (n: number) => void;
-  trace: Forward;
-  sentence: number[];
-};
+export type Inspection = TrainProps &
+  TrainingLens & { trace: Forward; go: (i: number, scroll?: boolean) => void };
 export function Sentence({ exp, zh, which, setWhich }: Inspection) {
   const { data } = exp.run;
   return (
@@ -207,7 +223,8 @@ function TokenPair({
 export function TokenPanel(props: Inspection) {
   const { exp, zh, sentence, pos, setPos, trace } = props;
   const { model, data } = exp.run;
-  const [component, pick] = useState(0);
+  const { component } = props.lens;
+  const pick = (component: number) => props.patch({ component, cell: 0, matrix: undefined });
   const [table, show] = useState(false);
   const token = sentence[pos]!;
   const a = row(trace.token, pos),
@@ -269,13 +286,21 @@ export function TokenPanel(props: Inspection) {
               </div>
             ))}
           </div>
-          <p>
-            {zh ? `第 ${component + 1} 列` : `Column ${component + 1}`}
-            <br />
-            <code>
-              {fine(a[component]!)} + ({fine(b[component]!)}) ≈ {fine(c[component]!)}
-            </code>
-          </p>
+          <MathLine
+            zh={zh}
+            label={
+              zh
+                ? `第 ${component + 1} 列 · 词元 ${token}，位置 ${pos}`
+                : `Column ${component + 1} · token ${token}, position ${pos}`
+            }
+            rule={String.raw`x_{${pos},${component}}=E_{${token},${component}}+P_{${pos},${component}}`}
+            value={String.raw`${num(a[component]!, 5)}+${num(b[component]!, 5, true)}\approx ${num(c[component]!, 5)}`}
+          />
+          <small>
+            {zh
+              ? 'E 查词元表，P 查位置表。下标从 0 开始。'
+              : 'E looks up the word, P the position. Indices start at zero.'}
+          </small>
           <small>
             {zh
               ? '蓝色为正，橙色为负。点击色块读数。'

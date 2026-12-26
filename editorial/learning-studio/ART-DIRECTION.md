@@ -202,3 +202,9 @@ Compared 1,340, 390 and 320 px views of the array, 390 px functions and loops, 7
 ## Scope controls to their rows
 
 The first 2,650-page static pass caught a style-order dependency in the ReLU experiment. At 740 and 1,024 pixels the last two sliders projected 38 pixels outside the activity. Explicitly sized the label's grid track inside each fieldset. Compared both screenshots at 740 px. The independent phone reader check also found three excess pixels on each binary-outcome board. At 390 px the loss expression had become a vertical column of symbols. Limited the flexible layout to the outer label spans and removed the duplicate sigmoid text. Confirmed the fraction and logarithm now sit on a single line each.
+
+## The same prediction in seven views
+
+Kept the seven-step lesson tabs, the recorded loss curves and the selected model’s numbers. A strip above the model highlights the position being read and the observed target. The light and navy panels use the same LaTeX notation. Dotted outlines mark future words. The summed head value can be unpacked by selecting signed contributions. Held-out words have an explicit explanation instead of a link implying they update a parameter. Compact equation lines deliberately separate the symbolic expression from the rounded numeric substitution. Source and copy controls use the displayed calculation.
+
+Compared the 1440 px English tokens, attention, loss, backprop and generation views before and after. At 390 px, some contributions wrapped through a decimal. Gave them a minimum character width. At 320 px the detailed gradient fraction needed a second line. Broke it at the approximation, then made the TeX button keep its minimum width. Rechecked the seven stages in each language at 320–1490 px.

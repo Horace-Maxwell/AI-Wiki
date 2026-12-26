@@ -35,7 +35,7 @@ test('a held-out low point plays the prediction at that step without overwriting
   await page.getByRole('button', { name: 'Jump to last step' }).click();
   await page.locator('.gpt-hardest summary').click();
   await expect(page.locator('.gpt-hardest')).toContainText('4.057');
-  await page.locator('.gpt-hardest button').click();
+  await page.getByRole('button', { name: 'Trace this token in Loss' }).click();
   await expect(page.locator('.gpt-cost [aria-pressed=true]')).toContainText('bus');
   await expect(page.locator('.gpt-cost [aria-pressed=true]')).toContainText('4.057');
   await page.locator('[data-step="train"]').click();
@@ -65,7 +65,7 @@ test('one prediction can be followed through data, attention, the output gradien
   await expect(sums.first()).toHaveText((await sums.nth(1).textContent())!);
   await page.locator('.gpt-gradients button[aria-pressed=true]').press('ArrowDown');
   await expect(page.locator('.gpt-gradients button[aria-pressed=true]')).toHaveAccessibleName(
-    /^\[1, 4\]/,
+    /^\[1, 3\]/, // This position predicts “rolls”, vocabulary ID 3.
   );
   await page.getByRole('button', { name: /largest absolute/ }).click();
   await expect(sums.first()).toHaveText((await sums.nth(1).textContent())!);
@@ -138,3 +138,90 @@ for (const [lang, width, theme] of [
     }
   });
 }
+
+test('a chosen target keeps the same batch offset through both languages and Adam', async ({
+  page,
+}) => {
+  await route(page, '/en/explainers/train-gpt/?step=data');
+  await page.locator('.pair-controls select').selectOption('2');
+  const step = (id: string) => page.locator('[data-step=' + id + ']').click();
+  const trail = page.locator('.train-chain');
+  await step('tokens');
+  await expect(trail).toContainText('Train 3');
+  await expect(trail).toContainText('Prediction 14 in the batch');
+  await page.locator('.gpt-vectors button').nth(1).click();
+  await step('attention');
+  await page.getByRole('button', { name: 'Head 2' }).click();
+  await page.locator('.gpt-heatrow').nth(2).getByRole('button').nth(1).click();
+  await expect(trail.locator('.chain-target b')).toHaveText('rolls');
+  await expect(page.locator('.gpt-summands button')).toHaveCount(3);
+  await expect(page.locator('.gpt-summands [aria-pressed=true] span')).toHaveText('red');
+  const alpha = page.locator('.weighted-row annotation').last();
+  const chosen = await alpha.textContent();
+  await step('loss');
+  await expect(page.locator('.gpt-cost [aria-pressed=true]')).toContainText('wheel');
+  await page.getByRole('button', { name: 'Follow this token’s gradient' }).click();
+  const bar = page.locator('.credit-bars [aria-pressed=true]');
+  const cell = page.locator('.gpt-gradients [aria-pressed=true]');
+  await expect(page.locator('.credit-detail')).toHaveAttribute('open', '');
+  await expect(bar).toHaveAccessibleName(/^13 · rolls · /);
+  await expect(cell).toHaveAccessibleName(/^\[1, 3\]/);
+  await expect(page.locator('.credit-math annotation').first()).toHaveText(
+    String.raw`g_{13}=\dfrac{h(p-y)}{30}`,
+  );
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('[data-step=backprop]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(trail.locator('.chain-target b')).toHaveText('rolls');
+  await expect(cell).toHaveAccessibleName(/^\[1, 3\]/);
+  await expect(bar).toHaveAccessibleName(/^13 · rolls · /);
+  await step('attention');
+  await expect(alpha).toHaveText(chosen!);
+  await step('backprop');
+  const w = page.locator('.studio-values dd');
+  const next = await w.last().textContent();
+  await page.locator('[data-single]').click();
+  await expect(w.first()).toHaveText(next!);
+  await expect(bar).toHaveAccessibleName(/^13 · rolls · /);
+});
+test('held-out targets stay outside the batch and the zero-temperature draw never divides by zero', async ({
+  page,
+}) => {
+  await route(page, '/en/explainers/train-gpt/?step=loss');
+  await page.locator('.gpt-query select').selectOption('6');
+  await expect(page.locator('.train-chain')).toHaveAttribute('data-held', 'true');
+  await expect(page.getByRole('button', { name: 'Follow this token’s gradient' })).toHaveCount(0);
+  await page.locator('[data-step=backprop]').click();
+  await expect(page.locator('.gradient-context')).toContainText('nothing to the update');
+  await page.getByRole('button', { name: 'Use a training line' }).click();
+  await expect(page.locator('.train-chain')).toHaveAttribute('data-held', 'false');
+  await page.locator('[data-step=generate]').click();
+  await page.locator('.draw-equation summary').click();
+  const source = page.locator('.draw-equation annotation');
+  await expect(source.first()).toContainText('p_i');
+  await page.locator('.studio-slider input').press('Home');
+  await expect(source.first()).toContainText(String.raw`\arg\max`);
+  await expect(source.last()).toContainText('p_i=1');
+  await expect(page.locator('.katex-error')).toHaveCount(0);
+});
+test('a live TeX source updates, copies and closes with the keyboard', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await route(page, '/en/explainers/train-gpt/?step=tokens');
+  const calc = page.locator('.gpt-workspace .worked-math').first();
+  const reveal = calc.locator('.worked-head button');
+  await reveal.press('Enter');
+  const current = calc.locator('.worked-source code');
+  const a = await current.textContent();
+  await page.locator('.gpt-vectors button').nth(3).click();
+  await expect(current).not.toHaveText(a!);
+  await expect(current).toContainText(String.raw`x_{3,3}=E_{3,3}+P_{3,3}`);
+  await calc.getByRole('button', { name: 'Copy LaTeX' }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(await current.textContent());
+  await page.keyboard.press('Escape');
+  await expect(reveal).toBeFocused();
+  await expect(reveal).toHaveAttribute('aria-expanded', 'false');
+});

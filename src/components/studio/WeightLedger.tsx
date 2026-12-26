@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { MathLine, probTex, numberTex as num } from './MathLine';
+import { useEffect, useRef } from 'react';
 import { ArrowRight, Calculator, ChevronLeft, ChevronRight } from 'lucide-react';
 import { outputCredit } from '../../lib/training-examples';
 import { lineText, type Experiment } from './train-state';
@@ -10,17 +11,22 @@ export function WeightLedger({
   zh,
   index,
   gradient,
-  initial,
+  cursor,
+  pick,
+  expand,
+  toggle,
 }: {
   exp: Experiment;
   zh: boolean;
   index: number;
   gradient: number;
-  initial: number;
+  cursor: number;
+  pick: (value: number) => void;
+  expand: boolean;
+  toggle: (value: boolean) => void;
 }) {
   const { data, model } = exp.run;
   const { rows, mean, n, candidate, component } = outputCredit(model, data, index);
-  const [cursor, pick] = useState(Math.min(initial, n - 1));
   const focus = rows[cursor]!;
   const bars = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -30,13 +36,19 @@ export function WeightLedger({
     const left = bar.offsetLeft - host.scrollLeft;
     if (left < 0 || left + bar.clientWidth > host.clientWidth)
       host.scrollLeft = bar.offsetLeft - host.clientWidth / 2;
-  }, [cursor]);
+  }, [cursor, expand]);
   const prefix = lineText(data, data.train[focus.line]!.slice(0, focus.pos + 1));
   const peak = Math.max(...rows.map((r) => Math.abs(r.value)), 1e-14);
   const name = data.vocab[candidate]!;
   const biggest = rows.findIndex((r) => Math.abs(r.value) === peak);
   return (
-    <details className="studio-detail credit-detail">
+    <details
+      className="studio-detail credit-detail"
+      open={expand}
+      onToggle={(e) => {
+        if (expand !== e.currentTarget.open) toggle(e.currentTarget.open);
+      }}
+    >
       <summary>
         <Calculator size={18} />
         {zh
@@ -127,12 +139,18 @@ export function WeightLedger({
               ? `“${name}” 的概率 p 是 ${pct(focus.p)}。${focus.y ? '它是答案，所以 y = 1。' : '这次答案是另一个词，所以 y = 0。'}`
               : `The model gives “${name}” probability p = ${pct(focus.p)}. ${focus.y ? 'It is the target, so y = 1.' : 'A different token is the target, so y = 0.'}`}
           </p>
-          <code>
-            h × (p − y) / {n}
-            <br />
-            {fine(focus.h)} × ({fine(focus.p)} − {focus.y}) / {n}
-            <br />≈ {fine(focus.value)}
-          </code>
+          <MathLine
+            zh={zh}
+            compact
+            label={zh ? '一个词对这个权重的贡献' : 'One token’s contribution to this weight'}
+            rule={String.raw`g_{${cursor + 1}}=\dfrac{h(p-y)}{${n}}`}
+            value={String.raw`\begin{aligned} &\dfrac{${num(focus.h, 5, true)}(${probTex(focus.p, 5)}-${focus.y})}{${n}}\\[3pt]&\approx ${num(focus.value, 6)}\end{aligned}`}
+          />
+          <small>
+            {zh
+              ? '这里的 h 是这个位置的隐藏向量中被选中的那个数。'
+              : 'Here h is the selected entry of the hidden vector at this position.'}
+          </small>
         </div>
       </div>
       <div className="credit-sum">
@@ -148,9 +166,26 @@ export function WeightLedger({
       </div>
       <p>
         {zh
-          ? `为什么减去 y？单个目标的损失是 ln(Σ exp(z)) − z目标。对候选分数 z 求导，第一项给出它的概率 p。第二项只在候选恰好是答案时贡献 −1。再乘 h，除以全批的 ${n} 个预测目标。图上显示的数经过舍入，求和用完整精度。`
-          : `Why subtract y? For one target, the loss is ln(Σ exp(z)) − z_target. Differentiate with respect to one candidate score. The first term gives its probability p. The second contributes −1 only for the target. Multiply by h and divide by all ${n} targets in the batch. The sum uses full precision even though the labels are rounded.`}
+          ? '为什么会减去 y？对这一个目标，损失由所有词的分数和正确词的分数决定。用 a 表示正确词的编号，用 j 表示选中的候选词。'
+          : 'Why subtract y? The loss for one guess depends on every score and on which answer was observed. Call the observed token a and the selected candidate j.'}
       </p>
+      <MathLine
+        zh={zh}
+        label={zh ? '对候选词的分数求导' : 'Differentiate by the candidate score'}
+        rule={String.raw`\ell=\ln\sum_k e^{z_k}-z_a`}
+        value={String.raw`\dfrac{\partial\ell}{\partial z_j}=p_j-\mathbf 1_{j=a}`}
+      />
+      <p>
+        {zh
+          ? '第一项的导数就是候选词概率。只有候选词正好是答案时，第二项才贡献 −1。这个条件在上面用 y 表示。再乘隐藏向量里的那个数，除以全批目标数。每次预测都会用到同一个权重，所以要把下面这些项加起来。'
+          : 'The log term gives the candidate probability. The second term contributes −1 only for the answer. That condition is y above. Multiply by the hidden entry and divide by the batch target count. Every position uses the same weight, so its contributions add up.'}
+      </p>
+      <MathLine
+        zh={zh}
+        label={zh ? '所有项相加 · 完整精度计算' : 'Sum across positions · computed before rounding'}
+        rule={String.raw`\dfrac{\partial L}{\partial W_{${component},${candidate}}}=\sum_{r=1}^{${n}}g_r`}
+        value={String.raw`\approx ${num(mean, 7)}`}
+      />
     </details>
   );
 }
