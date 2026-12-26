@@ -4,6 +4,7 @@ import type { Locale } from '../../lib/types';
 import { Choice, Plot, Slider, percent } from './kit';
 import { useMini } from './useMini';
 import './learning-traces.css';
+import CoordinatePairs from './CoordinatePairs';
 
 const WORDS = ['cat', 'dog', 'car'];
 const ASK = [' two', ' can', ' before', ' smaller', ' network', ' error'];
@@ -18,6 +19,7 @@ export default function EmbeddingMap({ locale }: { locale: Locale }) {
     [1, 5],
   ]);
   const [held, setHeld] = useState(0);
+  const [compare, select] = useState(0);
   const [ask, setAsk] = useState(ASK[0]!);
   const [mode, scoring] = useState<'dot' | 'cos'>('dot');
   const similarity = (a: Pair, b: Pair) => {
@@ -158,14 +160,19 @@ export default function EmbeddingMap({ locale }: { locale: Locale }) {
         name={zh ? '选一个词' : 'Choose a word'}
         options={ASK.map((w) => [w, w.trim()] as const)}
         value={ask}
-        onChange={setAsk}
+        onChange={(w) => {
+          setAsk(w);
+          select(0);
+        }}
       />
-      <table>
+      <table className="nearby-words">
         <tbody>
-          {near.map((n) => (
+          {near.map((n, j) => (
             <tr key={n.id}>
               <td>
-                <code>{model!.token(n.id).trim()}</code>
+                <button type="button" onClick={() => select(j)} aria-pressed={j === compare}>
+                  {model!.token(n.id).replaceAll(' ', '_')}
+                </button>
               </td>
               <td>
                 <span className="knob-share">
@@ -177,6 +184,9 @@ export default function EmbeddingMap({ locale }: { locale: Locale }) {
           ))}
         </tbody>
       </table>
+      {model && near[compare] && (
+        <CoordinatePairs locale={locale} model={model} left={ask} right={near[compare]!.id} />
+      )}
       <p className="is-muted">
         {failed
           ? zh

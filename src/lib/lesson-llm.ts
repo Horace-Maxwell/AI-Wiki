@@ -68,12 +68,12 @@ export const qkv = {
 };
 const times = (v: readonly number[], w: readonly (readonly number[])[]) =>
   w[0]!.map((_, c) => v.reduce((sum, value, i) => sum + value * w[i]![c]!, 0));
-export function attend(reader: number) {
-  const q = times(qkv.x[reader]!, qkv.Wq);
-  const k = qkv.x.map((x) => times(x, qkv.Wk));
-  const v = qkv.x.map((x) => times(x, qkv.Wv));
+export function attend(reader: number, tables = qkv, scale = true) {
+  const q = times(tables.x[reader]!, tables.Wq);
+  const k = tables.x.map((x) => times(x, tables.Wk));
+  const v = tables.x.map((x) => times(x, tables.Wv));
   const scores = k.map((key) => key.reduce((sum, value, i) => sum + value * q[i]!, 0));
-  const scaled = scores.map((s) => s / Math.SQRT2);
+  const scaled = scores.map((s) => (scale ? s / Math.sqrt(q.length) : s));
   const weights = softmax(scaled);
   return { q, k, v, scores, scaled, weights, out: mix(weights, v) };
 }

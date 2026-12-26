@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Trace a Transformer to its actual numerical output · 2026-12-26 UTC
+
+[This revision](attention.sha256) includes [the provenance of the lesson corrections and the NumPy fixture](RESEARCH.md). Codex checked 495 files, 257 unit tests, all 270 Python lesson cells and the prose scan. The six focused Chrome scenarios passed, including the exact token handoff and the three-by-four worked view on a 320 px phone. Changed states in six lessons had no reported horizontal overflow in 120 preview samples. The final static suite follows later UI work. Guide and article counts are unchanged.
+
+
 ## From a switch to a training example · 2026-12-26 UTC
 
 Five existing lessons now let readers change the inputs and inspect the calculated result. [Sources](networks.sha256) and [review](RESEARCH.md) are scoped to these changes. Codex checked 489 files, six calculation tests and all five new browser cases. The last replay assertion passed on rerun after comparing rendered text consistently. The original 45 lessons and publication counts are unchanged.

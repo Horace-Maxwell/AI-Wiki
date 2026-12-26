@@ -92,6 +92,13 @@ export class MiniTransformer {
     return this.manifest.tokens[id]!;
   }
 
+  /** Return an independent copy. Coordinate probes must not mutate the trained model. */
+  embedding(id: number) {
+    const { d, vocab } = this.manifest.config;
+    if (!Number.isInteger(id) || id < 0 || id >= vocab) throw RangeError('Invalid token id');
+    return this.w['tok.weight']!.slice(id * d, (id + 1) * d);
+  }
+
   /** Tokens whose learned rows point most nearly the same way. 1 means the same direction. */
   neighbours(piece: string, count: number) {
     const id = this.ids.get(piece);

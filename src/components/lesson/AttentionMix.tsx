@@ -4,6 +4,8 @@ import { show } from '../../lib/lesson-math';
 import { softmax } from '../../lib/lesson-nets';
 import type { Locale } from '../../lib/types';
 import { Slider } from './kit';
+import { probabilityLabel as p } from '../../lib/sampling-strip';
+import './mix-lab.css';
 
 const WORDS = ['cat', 'sat', 'because'];
 const VALUES = [
@@ -17,14 +19,17 @@ export default function AttentionMix({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [scores, setScores] = useState([2, 1, 0]);
   const weights = softmax(scores);
-  const out = mix(weights, VALUES);
+  const [mute, zero] = useState(-1);
+  const values = VALUES.map((v, i) => (i === mute ? [0, 0] : v));
+  const out = mix(weights, values);
+  const prior = mix(weights, VALUES);
   return (
     <div className="knob mix-lab">
       <div className="mix-top">
         <svg
           viewBox="0 0 590 176"
           role="img"
-          aria-label={WORDS.map((w, i) => `it → ${w} ${show(weights[i]!, 3)}`).join(', ')}
+          aria-label={WORDS.map((w, i) => `it → ${w} ${p(weights[i]!)}`).join(', ')}
         >
           <defs>
             {['#2eddff', '#aa99ff', '#ffbf45'].map((v, i) => (
@@ -69,7 +74,12 @@ export default function AttentionMix({ locale }: { locale: Locale }) {
                   stroke={`url(#mix-${i})`}
                 />
                 <text x={x} y={y + 6} className="mix-share" textAnchor="middle">
-                  {show(weights[i]! * 100, 1)}%
+                  {weights[i]! < 0.0005
+                    ? '<0.1'
+                    : weights[i]! > 0.9995
+                      ? '>99.9'
+                      : show(weights[i]! * 100, 1)}
+                  %
                 </text>
                 <rect
                   x={x - 59}
@@ -103,10 +113,10 @@ export default function AttentionMix({ locale }: { locale: Locale }) {
         </svg>
         <div className="mix-summary">
           <strong>{zh ? '混合结果' : 'Blended value'}</strong>
-          <output>[{out.map((n) => show(n, 3)).join(', ')}]</output>
+          <output>[{out.map(p).join(', ')}]</output>
           {[0, 1].map((k) => (
             <div className="mix-sum" key={k} aria-hidden="true">
-              {VALUES.map((v, j) => (
+              {values.map((v, j) => (
                 <span key={j} style={{ width: `${100 * weights[j]! * v[k]!}%` }} />
               ))}
             </div>
@@ -115,7 +125,13 @@ export default function AttentionMix({ locale }: { locale: Locale }) {
             <button onClick={() => setScores([1, 1, 1])} type="button">
               {zh ? '同分' : 'Tie scores'}
             </button>
-            <button onClick={() => setScores([2, 1, 0])} type="button">
+            <button
+              onClick={() => {
+                setScores([2, 1, 0]);
+                zero(-1);
+              }}
+              type="button"
+            >
               {zh ? '重置' : 'Reset'}
             </button>
           </div>
@@ -132,11 +148,20 @@ export default function AttentionMix({ locale }: { locale: Locale }) {
         </thead>
         <tbody>
           {WORDS.map((w, i) => (
-            <tr key={w}>
+            <tr key={w} data-removed={mute === i}>
               <td>{w}</td>
               <td>{show(scores[i]!)}</td>
-              <td>{show(weights[i]!, 3)}</td>
-              <td>[{VALUES[i]!.join(', ')}]</td>
+              <td>{p(weights[i]!)}</td>
+              <td>
+                <button
+                  type="button"
+                  aria-pressed={mute === i}
+                  onClick={() => zero(mute === i ? -1 : i)}
+                  aria-label={(zh ? '把值设为零 · ' : 'Zero value for ') + w}
+                >
+                  [{values[i]!.join(', ')}]
+                </button>
+              </td>
             </tr>
           ))}
         </tbody>
@@ -158,11 +183,35 @@ export default function AttentionMix({ locale }: { locale: Locale }) {
         {[0, 1].map((k) => (
           <span key={k} className="knob-line-break">
             {k ? (zh ? '第二个数' : 'Second number') : zh ? '第一个数' : 'First number'} ={' '}
-            {WORDS.map((_, i) => `${show(weights[i]!, 3)} × ${VALUES[i]![k]}`).join(' + ')} ≈{' '}
-            <b>{show(out[k]!, 3)}</b>
+            {WORDS.map((_, i) => `${p(weights[i]!)} × ${values[i]![k]}`).join(' + ')} ≈{' '}
+            <b>{p(out[k]!)}</b>
           </span>
         ))}
       </p>
+      <div className="mix-change">
+        <span>{zh ? '只改值，权重会变吗？' : 'Does changing a value change its weight?'}</span>
+        {mute < 0 ? (
+          <div>
+            {zh
+              ? '点表中任意一对数，把它换成 [0, 0]。再点一次恢复。'
+              : 'Click a pair in the table to replace it with [0, 0]. Click it again to restore it.'}
+          </div>
+        ) : (
+          <>
+            <div>
+              {zh ? '保持得分不变。把' : 'Keep scores fixed. Set'} <b>{WORDS[mute]}</b>{' '}
+              {zh ? '的值换成 [0, 0]，它的权重仍为' : 'to [0, 0]. Its weight stays at'}{' '}
+              <b>{p(weights[mute]!)}</b>.
+            </div>
+            <div>
+              [{prior.map(p).join(', ')}] → <b>[{out.map(p).join(', ')}]</b>
+            </div>
+            <button type="button" onClick={() => zero(-1)}>
+              {zh ? '恢复所有值' : 'Restore values'}
+            </button>
+          </>
+        )}
+      </div>
     </div>
   );
 }

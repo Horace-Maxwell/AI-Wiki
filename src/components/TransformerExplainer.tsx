@@ -3,7 +3,7 @@ import { MiniTransformer, nextTokens, type MiniManifest } from '../lib/mini-tran
 import type { Locale } from '../lib/types';
 import '../styles/transformer-explainer.css';
 
-const MAX = 40;
+const MAX = 48;
 const LEFT = 118;
 const TOP = 62;
 const BAND = 178;
@@ -16,7 +16,14 @@ const EXAMPLES = [
 ];
 const show = (t: string) => t.replace(/^ /, '·');
 const num = (n: number, d = 2) => n.toFixed(d).replace('-', '−');
-const pct = (p: number) => (p >= 0.0005 ? `${(p * 100).toFixed(1)}%` : '<0.1%');
+const pct = (p: number) =>
+  p === 0
+    ? '0%'
+    : p > 0.9995 && p < 1
+      ? '>99.9%'
+      : p >= 0.0005
+        ? `${(p * 100).toFixed(1)}%`
+        : '<0.1%';
 
 const copy = {
   en: {
@@ -127,7 +134,16 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const supplied = params.get('ids');
-    if (params.get('k') === '5') setTopK(5);
+    const k = Number(params.get('k')),
+      temperature = Number(params.get('temperature'));
+    if (Number.isInteger(k) && k >= 1 && k <= 50) setTopK(k);
+    if (
+      params.get('temperature')?.trim() &&
+      temperature >= 0 &&
+      temperature <= 2 &&
+      Number.isInteger(temperature * 10)
+    )
+      setTemperature(temperature);
     const startLayer = Number(params.get('layer'));
     const load = async (name: string) => {
       const response = await fetch(`/models/mini/${name}`);
@@ -142,7 +158,7 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
         if (Number.isInteger(startLayer) && startLayer > 0 && startLayer <= manifest.config.layers)
           setLayer(startLayer - 1);
         const loaded = new MiniTransformer(manifest, weights);
-        if (supplied && /^\d{1,4}(\.\d{1,4}){0,39}$/.test(supplied)) {
+        if (supplied && /^\d{1,4}(\.\d{1,4}){0,47}$/.test(supplied)) {
           const exact = supplied.split('.').map(Number);
           if (exact.every((id) => id < manifest.config.vocab)) {
             setSequence(exact);
@@ -198,8 +214,8 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
     });
   const word = (i: number) => show(model.token(ids[i]!));
   const candidates = trace ? nextTokens(trace.logits, temperature, topK) : [];
-  const full = base ? nextTokens(base.logits, temperature, model.manifest.config.vocab) : [];
-  const before = new Map(full.slice(0, topK).map((c) => [c.id, c.p]));
+  const full = base ? nextTokens(base.logits, temperature, topK) : [];
+  const before = new Map(full.map((c) => [c.id, c.p]));
   const sample = () => {
     let r = Math.random();
     const hit = candidates.find((c) => (r -= c.p) < 0) ?? candidates[0];
@@ -381,9 +397,7 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
                     <b>{show(model.token(c.id))}</b>
                     <span className="tx-bar">
                       <i style={{ width: `${c.p * 100}%` }} />
-                      {off.size > 0 && before.has(c.id) && (
-                        <em style={{ left: `${before.get(c.id)! * 100}%` }} />
-                      )}
+                      {off.size > 0 && <em style={{ left: `${(before.get(c.id) ?? 0) * 100}%` }} />}
                     </span>
                     <span>{pct(c.p)}</span>
                   </li>
@@ -406,7 +420,7 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
                 <input
                   type="range"
                   min="1"
-                  max="40"
+                  max="50"
                   step="1"
                   value={topK}
                   onChange={(e) => setTopK(Number(e.target.value))}

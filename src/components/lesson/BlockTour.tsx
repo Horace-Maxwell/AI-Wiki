@@ -1,48 +1,20 @@
 import Playback from './Playback';
 import { useState } from 'react';
-import { mix } from '../../lib/lesson-llm';
 import { show } from '../../lib/lesson-math';
-import { relu, softmax } from '../../lib/lesson-nets';
 import type { Locale } from '../../lib/types';
-import '../../styles/lessons.css';
+import { traceBlock, tokens as WORDS } from '../../lib/block-trace';
+import { Choice } from './kit';
+import BlockDetail from './BlockDetail';
 
-const WORDS = ['the', 'cat', 'sat'];
-const START = [
-  [1, 0, 1, 0],
-  [0, 2, 0, 1],
-  [1, 1, 0, 2],
-];
-const even = (row: number[]) => {
-  const mean = row.reduce((a, b) => a + b, 0) / row.length;
-  const spread = Math.sqrt(row.reduce((a, b) => a + (b - mean) ** 2, 0) / row.length) || 1;
-  return row.map((v) => (v - mean) / spread);
-};
-const plus = (a: number[][], b: number[][]) => a.map((r, i) => r.map((v, j) => v + b[i]![j]!));
-/** Attention where each token's own (evened-out) numbers serve as Q, K and V. */
-const talk = (x: number[][]) => {
-  const n = x.map(even);
-  return n.map((q, i) =>
-    mix(
-      softmax(n.map((k, j) => (j > i ? -Infinity : q.reduce((s, v, d) => s + v * k[d]!, 0) / 2))),
-      n,
-    ),
-  );
-};
-/** A tiny network applied to each row on its own. */
-const think = (x: number[][]) =>
-  x.map(even).map((r) => r.map((v, d) => 0.5 * relu(v) - 0.5 * relu(r[(d + 1) % 4]!)));
-
-const stages = (() => {
-  const said = talk(START);
-  const a = plus(START, said);
-  const thought = think(a);
-  return [START, said, a, thought, plus(a, thought)];
-})();
-
+const examples = [traceBlock(false), traceBlock(true)];
 /** Follow a 3 × 4 table through one block. Its size never changes. */
 export default function BlockTour({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [step, setStep] = useState(0);
+  const [example, load] = useState(0);
+  const [revision, pause] = useState(0);
+  const trace = examples[example]!,
+    stages = trace.stages;
   const [[r, c], choose] = useState<[number, number]>([1, 0]);
   const names = zh
     ? ['进来', '注意力算出的改动', '加回去', '小网络算出的改动', '再加回去']
@@ -70,10 +42,34 @@ export default function BlockTour({ locale }: { locale: Locale }) {
       ];
   return (
     <div className="knob block-tour">
+      <div className="block-modes">
+        <Choice
+          name={zh ? '输入与参数' : 'Input and weights'}
+          value={example}
+          onChange={(v) => {
+            load(v);
+            pause((t) => t + 1);
+          }}
+          options={[
+            [0, zh ? '手算版' : 'By hand'],
+            [1, zh ? '与 Python 对照' : 'Match Python'],
+          ]}
+        />
+        <span>
+          {zh ? '行数 × 宽度' : 'Rows × width'} <b>3 × 4</b>
+        </span>
+      </div>
       <ol className="knob-steps">
         {names.map((n, i) => (
           <li key={i}>
-            <button type="button" aria-pressed={i === step} onClick={() => setStep(i)}>
+            <button
+              type="button"
+              aria-pressed={i === step}
+              onClick={() => {
+                pause((t) => t + 1);
+                setStep(i);
+              }}
+            >
               {i + 1}. {n}
             </button>
           </li>
@@ -95,7 +91,10 @@ export default function BlockTour({ locale }: { locale: Locale }) {
                     type="button"
                     aria-label={`${WORDS[i]} · ${j + 1} → ${show(v)}`}
                     aria-pressed={i === r && j === c}
-                    onClick={() => choose([i, j])}
+                    onClick={() => {
+                      pause((t) => t + 1);
+                      choose([i, j]);
+                    }}
                   >
                     <span key={step}>
                       {step % 2 && v > 0 ? '+' : ''}
@@ -128,11 +127,30 @@ export default function BlockTour({ locale }: { locale: Locale }) {
           </div>
         ))}
       </div>
+      <BlockDetail trace={trace} r={r} c={c} locale={locale} step={step} />
       <p className="knob-note" aria-live="polite">
         {notes[step]}{' '}
         {step > 0 && (zh ? '表中数值经过四舍五入。' : 'Values are rounded for display.')}
       </p>
-      <Playback locale={locale} at={step} last={4} seek={setStep} names={names} />
+      <Playback
+        locale={locale}
+        at={step}
+        last={4}
+        seek={setStep}
+        names={names}
+        revision={revision}
+        delay={5000}
+      />
+      {trace.python && (
+        <div className="cell-compare">
+          {zh
+            ? `在第一段 Python 末尾加上这行就能核对输出。`
+            : `Append this line to the first Python cell to check the output.`}{' '}
+          <code>
+            print(round(out[{r}, {c}], 4))
+          </code>
+        </div>
+      )}
     </div>
   );
 }
