@@ -1,5 +1,11 @@
 # Learning studio · handoff
 
+## Paper evidence · 2026-12-26 UTC
+
+[Paper review records](paper-reviews/README.md) cover 21 analyses on the existing 200 guide URLs. R08 has 179 analyses outstanding. The [source corrections](paper-reviews/corrections.md) identify two differences between abstracts and result tables. New text and plots are AI self-checked and have no independent review. The other 179 short guides have not been through this deeper process. Prioritize more controlled comparisons across retrieval, optimization, causal inference and coding evaluation as time allows.
+
+The scoped check passed for 455 files, 225 unit tests, 5 browser cases, 2,650 static pages and 8,654 display equations. Both locales of the 21 charts passed width and selector checks at 320, 375, 411, 545, 836, 1090 and 1536. The index and links passed. The final sticky header spacing change is part of the next full browser pass. Guidance and preview passed. As expected, the full release gate still rejects the unfinished edition. Verify the files for this milestone with [evidence.sha256](evidence.sha256) at its commit. The GitHub push still awaits the user’s approval of the exact private destination. No public release.
+
 ## Training and inference · 2026-12-26 UTC
 
 Codex reviewed the [teaching changes](ART-DIRECTION.md) and the [inputs](instruments.sha256) at this commit. The interactive model can inspect every optimizer step in a run, including the top four predictions at a new prompt. The default 40-step batch reaches minimum held-out loss at step 20. Recorded weights are for display only. Rewinding recomputes moments from the original schedule. The optional example at step zero is independently computed at build time using the default corpus, seed 17 and learning rate 0.03. It disappears on the first update or when data or rate differ.

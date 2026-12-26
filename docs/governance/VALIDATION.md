@@ -63,3 +63,7 @@ Astro check/build 不能并行；最终构建完成后再使用 dist 做链接�
 先在构建前检查 `npm run test:studio` 和 `npm test` 的数值与边界。构建后用 `npm run test:studio-index` 核验文章首图、原文锚点、图集、示例和静态资源。再跑 `npm run test:e2e -- tests/e2e/reader.spec.ts`，覆盖聚焦视图、蒙版、课程跳转、代码、练习、进度备份与无脚本大纲。完整验收还要运行全套 Playwright。
 
 `npm run test:reader` 是额外布局检查，需要本机 Chrome 及已确认的本项目服务。默认连接开发端口 4323。验收时可连接本轮 Playwright 启动的静态服务，例如 `AI_WIKI_READER_PORT=4325 npm run test:reader`。仅在该服务确实监听且目录已经核验时使用。脚本依次检查英文 320 像素浅色和中文 390 像素深色两种视窗，检查每一课的文档宽度、图板、标签、代码与小屏溢出。每课只抽一个视窗。关键交互还需按桌面、平板和手机分别走查，含深浅模式、减少动态效果及键盘。
+
+### 论文导读
+
+按 [D019](DECISIONS.md) 和[分篇证据](../../editorial/learning-studio/paper-reviews/README.md)核读新增与改动部分。运行 `npm run validate:preview -- --report` 核对论文 ID、双语内容、原文、后续研究、公式、数值、答案、备查摘要和文件哈希。该命令仅更新覆盖报告，不写审校记录。运行 `npm test -- tests/research.test.ts` 核对算例和异常输入。构建后用 `npm run test:e2e -- tests/e2e/research.spec.ts` 检查对照图、答案、筛选和换语言。图表条形从零起画，若要放大相近结果必须换为有刻度的点图。

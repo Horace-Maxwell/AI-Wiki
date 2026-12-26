@@ -630,8 +630,8 @@ export default function PaperExperiment({
       </div>
       <small>
         {zh
-          ? '数值来自本页的教学例子。论文实测结果列在下方。'
-          : 'The numbers above come from this teaching example. The paper’s measurements follow below.'}
+          ? '这里的数字来自教学算例。往下读，可以核对原文的结论和适用条件。'
+          : 'These numbers come from a teaching example. Below, check what the paper found and under which conditions.'}
       </small>
     </section>
   );

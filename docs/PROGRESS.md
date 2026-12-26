@@ -1,5 +1,9 @@
 # 建设记录
 
+## 2026-12-26 · 对照原文读论文
+
+200 篇双语短导读中有 21 篇增补了[实验或证明、算例、延伸文献与自测](../editorial/learning-studio/paper-reviews/README.md)。R08 计入 21 个论文 ID，余 179 篇。没有新增独立主题。两个短导读的数字与口径有[核对记录](../editorial/learning-studio/paper-reviews/corrections.md)。正式进度仍以[生成报告](coverage.json)为准。
+
 ## 2026-12-26 · 逐步回看训练与缓存
 
 训练页面可回看每一步的预测、验证集上损失最大的词元和单个输出权重的梯度来源。KV 缓存页面新增分组路径与分页历史。原数据、正文数量、论文导读和交互实验口径不变。检查结果见[本轮交接](../editorial/learning-studio/NEXT.md)。

@@ -14,6 +14,8 @@ import guides from '../src/data/topic-guides.json';
 import aliases from '../src/data/aliases.json';
 import type { Project } from '../src/lib/projects';
 import paperList from '../src/data/papers.json';
+import { research } from '../src/data/research';
+import { inspectResearch, type ResearchManifest } from './research-review';
 import reviewRecords from '../src/data/reviews.json';
 import { checks as quizzes } from '../src/data/checks';
 import { prerequisites, relatedPairs, historicalInfluences } from '../src/data/relationships';
@@ -331,6 +333,15 @@ ensure(new Set(projects.map((p) => p.id)).size === projects.length, 'Duplicate p
 const checked = bilingual.filter((id) =>
   articles.filter((a) => a.topic === id).every((a) => a.review === 'checked'),
 );
+const paperReviews = inspectResearch(
+  research,
+  papers,
+  sources,
+  JSON.parse(
+    readFileSync('editorial/learning-studio/paper-reviews/manifest.json', 'utf8'),
+  ) as ResearchManifest,
+);
+errors.push(...paperReviews.errors);
 const report = {
   editionCutoff: edition.cutoff,
   targets: edition,
@@ -341,7 +352,7 @@ const report = {
     technicallyCheckedTopics: checked.length,
     timelineRecords: timeline.length,
     // The long guides of docs/governance/templates/companions.md; the short ones for beginners are counted apart (D015).
-    paperGuides: 0,
+    paperGuides: paperReviews.count,
     shortPaperGuides: papers.length,
     labs: labs.length,
     projectBaselines: projects.length,
