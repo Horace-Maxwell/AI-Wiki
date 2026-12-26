@@ -264,3 +264,7 @@ Keep the short preview lightweight. Set compact expressions on the existing dark
 ### Substitute the selected measurement · 26 December 2026 UTC
 
 The slider beside the derivation shares its value and units with the main chart. This lets a reader change one number on a phone without returning to the top. Opening the formula source pauses playback. Inspected English attention and convolution at 1420 and 320 px and Chinese retrieval and Q-learning at 375 and 1366 px in dark mode. Reflowed SVM, Q-learning and retrieval with aligned rows after detecting overflow at phone widths.
+
+### Find the event and read its evidence · 26 December 2026 UTC
+
+Concept 59 and original transparent art 60. Kept the seven lit markers, navy field, two-line captions, search row, year column and evidence buttons. Used the dataset years and preserved the existing cautious wording for the early thinkers. Horizontal paging, visible arrows, focusable event targets and a reduced motion option keep the small view usable. Enlarged the action gutter after finding a text overlap at 1121 pixels.

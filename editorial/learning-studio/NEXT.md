@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Find the event and read its evidence · 2026-12-26 UTC
+
+300 records per language. Three new regression tests and three existing history groups passed. Continue through the university course links.
+
+
 ## Substitute the selected measurement · 2026-12-26 UTC
 
 Try /en/labs/attention/?b=1&pick=0#experiment-math, change the key, then switch languages. All 24 labs have an equation inspector. npm run test:worked-math -- labs.
