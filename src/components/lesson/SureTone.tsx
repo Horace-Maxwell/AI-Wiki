@@ -1,84 +1,123 @@
 import { useState } from 'react';
+import { RotateCcw, Check, Search } from 'lucide-react';
 import type { Locale } from '../../lib/types';
+import { sales } from '../../lib/lesson-drinks';
+import { MeterCup } from './DrinkDays';
 import { Slider } from './kit';
-import '../../styles/lessons.css';
+import './conversation.css';
+const total = sales.reduce((a, b) => a + b, 0);
 
-const SOLD = [32, 43, 62, 74, 91];
-const REAL = SOLD.reduce((a, b) => a + b, 0);
-
-/** The sentence sounds equally sure whatever number it contains; only adding up settles it. */
 export default function SureTone({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [claim, setClaim] = useState(312);
-  const [open, setOpen] = useState(false);
-  const full = 360;
+  const [open, reveal] = useState(false);
+  const gap = claim - total;
+  const difference = Math.abs(gap);
+  const maximum = 360;
+  const mean = (n: number) => (n / sales.length).toFixed(1);
   return (
-    <div className="knob">
-      <div className="knob-chat">
-        <p>
+    <div className="knob conversation">
+      <div className="claim-text">
+        <img src="/illustrations/coach.webp" width="84" height="84" alt="" />
+        <div>
           {zh ? (
             <>
-              根据这五天的记录，总销量为 <b>{claim}</b> 杯，数据准确无误。
+              根据这五天的记录，总销量为 <b>{claim}</b> 杯，日均 <b>{mean(claim)}</b>{' '}
+              杯，数据准确无误。
             </>
           ) : (
             <>
-              Based on the five days of records, total sales were exactly <b>{claim}</b> cups.
+              Based on five days of records, sales were exactly <b>{claim}</b> cups, averaging{' '}
+              <b>{mean(claim)}</b> cups per day.
             </>
           )}
-        </p>
+        </div>
+      </div>
+      <div className="claim-check">
+        <div className="claim-days">
+          {sales.map((v, i) => (
+            <div key={i} data-glass={i}>
+              <MeterCup
+                title={zh ? '第' + (i + 1) + '天' : 'Day ' + (i + 1)}
+                value={v}
+                limit={100}
+              />
+              <span>{v}</span>
+            </div>
+          ))}
+        </div>
+        {open && (
+          <div className="check-reveal">
+            <div className="claim-readout">
+              <b>
+                {sales.join(' + ')} = {total}
+              </b>
+              <span>
+                {total} ÷ 5 = {mean(total)}
+              </span>
+            </div>
+            <div className="claim-track" aria-hidden>
+              {sales.map((v, i) => (
+                <i key={i} data-glass={i} style={{ width: (100 * v) / maximum + '%' }}>
+                  {v}
+                </i>
+              ))}
+              <span data-hit={!gap} style={{ left: (claim / maximum) * 100 + '%' }} />
+            </div>
+            <div className="claim-diff" role="status" data-hit={!gap}>
+              {!gap ? (
+                <>
+                  <Check />
+                  {zh ? '总数和平均数都对得上。' : 'The total and the mean both match.'}
+                </>
+              ) : zh ? (
+                `橙线标出原句的总数，比实际销量${gap > 0 ? '多' : '少'} ${difference} 杯，日均相差 ${mean(difference)} 杯。`
+              ) : (
+                `The orange mark puts the total ${difference} ${difference === 1 ? 'cup' : 'cups'} too ${gap > 0 ? 'high' : 'low'}. The daily mean is off by ${mean(difference)}.`
+              )}
+            </div>
+          </div>
+        )}
       </div>
       <Slider
         name={zh ? '换掉句子里的数' : 'Change the number in the sentence'}
         value={claim}
         min={240}
-        max={360}
+        max={maximum}
         step={1}
         onChange={setClaim}
       />
-      <div className="pycell-bar">
-        <button type="button" className="is-main" onClick={() => setOpen(!open)}>
+      <div className="fact-turn">
+        <button
+          type="button"
+          className="is-main"
+          onClick={() => reveal(!open)}
+          aria-expanded={open}
+        >
+          <Search />
           {open ? (zh ? '收起' : 'Hide the check') : zh ? '自己加一遍' : 'Add it up yourself'}
         </button>
+        {open && (
+          <button type="button" onClick={() => setClaim(total)}>
+            {zh ? '用实际总数' : 'Use the measured total'}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            setClaim(312);
+            reveal(false);
+          }}
+        >
+          <RotateCcw />
+          {zh ? '重置' : 'Reset'}
+        </button>
       </div>
-      {open && (
-        <>
-          <div
-            className="knob-stack knob-claim"
-            role="img"
-            aria-label={
-              zh
-                ? `真实总数 ${REAL}，句子里说 ${claim}`
-                : `Real total ${REAL}, the sentence says ${claim}`
-            }
-          >
-            {SOLD.map((v, i) => (
-              <i key={i} style={{ width: `${((v / full) * 100).toFixed(2)}%` }}>
-                {v}
-              </i>
-            ))}
-            <span style={{ left: `${((claim / full) * 100).toFixed(2)}%` }} />
-          </div>
-          <p className="knob-score" aria-live="polite">
-            {SOLD.join(' + ')} = <b>{REAL}</b>
-            {zh ? '，句子里说 ' : ', and the sentence says '}
-            <b>{claim}</b>
-            {claim === REAL
-              ? zh
-                ? '。这次对了。'
-                : '. This time it is right.'
-              : zh
-                ? `，差了 ${Math.abs(claim - REAL)}。橙色线是句子说的位置。`
-                : `. It is off by ${Math.abs(claim - REAL)}. The orange mark is where the sentence puts it.`}
-          </p>
-        </>
-      )}
-      {!open && (
-        <p className="knob-note">
-          {zh
-            ? '不管换成哪个数，这句话听起来都一样肯定。'
-            : 'Whatever number you put in, the sentence sounds equally sure.'}
-        </p>
-      )}
+      <div className="conversation-note">
+        {zh
+          ? '两个数字总能互相对上，因为平均数是用句子里的总数算的。请用五天的原始记录核实。'
+          : 'The two numbers always agree with each other because the mean comes from the claimed total. Only the five daily records give you an independent check.'}
+      </div>
     </div>
   );
 }

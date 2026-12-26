@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Chat, retrieval and verification · 2026-12-26 UTC
+
+Seven placements in lessons 43–45 now have worked controls. All 270 lesson code cells ran. The Astro check covered 498 files, 264 Vitest cases passed, as did six local Chrome tests of the new features and 168 responsive checks. Rebuild the static site after updating the interactive explorer. These changes cover the course, without changing article publication totals.
+
+
 ## Trace a Transformer to its actual numerical output · 2026-12-26 UTC
 
 [This revision](attention.sha256) includes [the provenance of the lesson corrections and the NumPy fixture](RESEARCH.md). Codex checked 495 files, 257 unit tests, all 270 Python lesson cells and the prose scan. The six focused Chrome scenarios passed, including the exact token handoff and the three-by-four worked view on a 320 px phone. Changed states in six lessons had no reported horizontal overflow in 120 preview samples. The final static suite follows later UI work. Guide and article counts are unchanged.
