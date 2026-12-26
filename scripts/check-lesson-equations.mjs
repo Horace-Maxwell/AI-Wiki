@@ -96,6 +96,28 @@ async function inspect(lang) {
             qa = (s) => [...document.querySelectorAll(s)];
           if (document.documentElement.scrollWidth > innerWidth)
             failures.push(['page overflow', document.documentElement.scrollWidth]);
+          for (const el of qa(
+            '.lesson .katex .katex-html, .lesson .katex .base, .lesson .katex .mord',
+          )) {
+            if (!el.getClientRects().length) continue;
+            const display = getComputedStyle(el).display;
+            // KaTeX deliberately uses an inline-flex vbox to overlay the diagonal in ≠.
+            if (display === 'inline-flex' && el.matches('.vbox,.hbox,.thinbox')) continue;
+            if (display.includes('flex') || display.includes('grid'))
+              failures.push([
+                'math style collision',
+                display,
+                el.closest('.katex').querySelector('annotation')?.textContent.slice(0, 65),
+              ]);
+          }
+          for (const range of qa('.lesson .knob input[type=range]')) {
+            const bounds = range.getBoundingClientRect(),
+              scope = range.closest('fieldset,label');
+            if (!scope || !bounds.width) continue;
+            const parent = scope.getBoundingClientRect();
+            if (bounds.right > parent.right + 2 || bounds.left < parent.left - 2)
+              failures.push(['slider escaped label', scope.innerText.slice(0, 40)]);
+          }
           for (const svg of qa('.lesson .katex .sqrt svg')) {
             const bounds = svg.getBoundingClientRect();
             if (svg.getClientRects().length && (bounds.width < 4 || bounds.height < 4))

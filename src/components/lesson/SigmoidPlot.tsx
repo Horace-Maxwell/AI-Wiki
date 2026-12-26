@@ -79,8 +79,10 @@ export default function SigmoidPlot({ locale }: { locale: Locale }) {
             <div className="odds-bar" aria-hidden>
               <i style={{ width: percent(chance) }} />
             </div>
-            <div className="odds-formula">
-              σ({show(x, 1)}) = 1 ÷ (1 + exp({show(-x, 1)}))
+            <div className="odds-formula lesson-math-read">
+              <Formula
+                tex={String.raw`\displaystyle p=\sigma(${num(x, 2)})=\frac{1}{1+e^{${num(-x, 2)}}}`}
+              />
             </div>
           </div>
           <Choice
@@ -92,11 +94,6 @@ export default function SigmoidPlot({ locale }: { locale: Locale }) {
             value={came}
             onChange={setCame}
           />
-          <div className="lesson-math-read">
-            <Formula
-              tex={String.raw`\displaystyle p=\sigma(${num(score, 1)})=\frac{1}{1+e^{${num(-score, 1)}}}`}
-            />
-          </div>
           <div className="odds-feedback">
             <span>
               {zh ? '给真实结果的概率' : 'Chance of what happened'} <b>{show(given, 3)}</b>
@@ -152,7 +149,7 @@ export default function SigmoidPlot({ locale }: { locale: Locale }) {
           />
         </div>
         <p>
-          p − y ≈ {show(chance, 3)} − {came} = <b>{show(slope, 3)}</b>.{' '}
+          <Formula tex={String.raw`p-y\approx ${num(chance, 3)}-${came}=${num(slope, 3)}`} />.{' '}
           {came
             ? zh
               ? '斜率为负，增大得分可以降低这一个样本的损失。'

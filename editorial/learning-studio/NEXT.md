@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Check live equations against final styles · 2026-12-26 UTC
+
+Corrected the ReLU sliders and sigmoid label styles after inspecting the static build. Added a regression check for style collisions and slider bounds. Review details in RESEARCH.md. The full static rerun will include the lab notation changes.
+
+
 ## Run the arithmetic behind a line of code · 2026-12-26 UTC
 
 All 45 lessons have now had a bilingual notation and teaching pass. The new NumPy grid can be opened at /en/learn/numpy/?view=broadcast#arrays. All 125 differences and ten averages agree with the reference for the five-day example. See the research log for evidence. Next run the site-wide QA and extend the same conventions to the standalone model labs.
