@@ -4,6 +4,7 @@ const port = Number(process.env.AI_WIKI_READER_PORT ?? 4323);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid preview port');
 const base = 'http://127.0.0.1:' + port;
 const entries = {
+  'kv-cache': ['heads', 'reuse', 'pages', 'compress', 'rounding', 'long'],
   'train-gpt': ['data', 'tokens', 'attention', 'loss', 'backprop', 'train', 'generate'],
 };
 const requested = process.argv.slice(2);
@@ -34,9 +35,13 @@ async function visit(lang) {
     await page.goto(base + route);
     await page.locator('astro-island[client=load][ssr]').first().waitFor({ state: 'detached' });
     for (const id of entries[name]) {
-      const step = page.locator('[data-step="' + id + '"]');
+      const tab = id === 'rounding' ? 'compress' : id;
+      const step = page.locator('[data-step="' + tab + '"]');
       await step.click();
-      await page.locator('[data-step="' + id + '"][aria-pressed=true]').waitFor();
+      await page.locator('[data-step="' + tab + '"][aria-pressed=true]').waitFor();
+      if (id === 'rounding')
+        await page.locator('.kv-lab .studio-tools .studio-switch button').last().click();
+      if (id === 'reuse') await page.locator('.cache-drill').waitFor();
       if (id === 'train' && name === 'train-gpt') await page.locator('[data-single]').click();
       await page.evaluate(() => {
         for (const d of document.querySelectorAll('details:has(.worked-math)')) d.open = true;

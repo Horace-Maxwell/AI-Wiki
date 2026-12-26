@@ -1,3 +1,5 @@
+import { MathLine, numberTex as num, probTex } from './MathLine';
+import { integer, useBoardState } from '../lesson/useBoardState';
 import { useState, useRef, useEffect } from 'react';
 import { Play, RotateCcw } from 'lucide-react';
 import { type MiniTransformer, nextTokens } from '../../lib/mini-transformer';
@@ -15,9 +17,10 @@ function compare(
   ids: number[],
   last: ReturnType<ReturnType<MiniTransformer['decoder']>>,
 ) {
-  const full = model.run(ids).logits;
+  const trace = model.run(ids);
+  const full = trace.logits;
   const gap = full.reduce((n, x, i) => Math.max(n, Math.abs(x - last.logits[i]!)), 0);
-  return { gap, choices: nextTokens(last.logits, 0.8, 5), bytes: last.bytes, full };
+  return { gap, choices: nextTokens(last.logits, 0.8, 5), bytes: last.bytes, full, trace };
 }
 const initial = 'the model predicts';
 function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
@@ -29,7 +32,43 @@ function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
   const [error, show] = useState(false);
   const [which, select] = useState<number | null>(null);
   const { ids, append, choices, gap, bytes, full, last } = state;
-  const { layers, vocab, d } = model.manifest.config;
+  const { layers, vocab, d, heads } = model.manifest.config;
+  const [layer, depth] = useState(0);
+  const [head, switchHead] = useState(0);
+  const [position, point] = useState(0);
+  const [axis, column] = useState(0);
+  const width = d / heads;
+  const selected = Math.min(position, ids.length - 1);
+  const h = state.trace.layers[layer]!.heads[head]!;
+  const sample = last.inspect(layer, head, selected, axis);
+  const key = h.k[selected]![axis]!;
+  const value = h.v[selected]![axis]!;
+  const dot = h.scores.at(-1)![selected]!;
+  const weight = h.weights.at(-1)![selected]!;
+  useBoardState('kv-stream', { ids, layer, head, axis, selected, which, draft }, (s) => {
+    if (
+      Array.isArray(s.ids) &&
+      s.ids.length >= 1 &&
+      s.ids.length <= 16 &&
+      s.ids.every((v) => integer(v, vocab - 1)) &&
+      integer(s.layer, layers - 1) &&
+      integer(s.head, heads - 1) &&
+      integer(s.axis, width - 1) &&
+      integer(s.selected, s.ids.length - 1) &&
+      (s.which === null || integer(s.which, vocab - 1)) &&
+      typeof s.draft === 'string' &&
+      s.draft.length <= 100
+    ) {
+      const data = stream(model, s.ids);
+      save({ ...data, ...compare(model, data.ids, data.last) });
+      point(s.selected);
+      column(s.axis);
+      depth(s.layer);
+      switchHead(s.head);
+      select(s.which);
+      write(s.draft);
+    }
+  });
   const piece = (id: number) => model.token(id).replace(/^ /, '·') || '␣';
   const count = ids.length;
   const panel = useRef<HTMLDivElement>(null);
@@ -48,6 +87,10 @@ function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
     select(null);
     show(false);
     write(clean);
+    point(0);
+    column(0);
+    depth(0);
+    switchHead(0);
     save({ ...data, ...compare(model, data.ids, data.last) });
   }
   function add(id: number) {
@@ -104,7 +147,7 @@ function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
           <div
             ref={panel}
             className="kv-stream"
-            style={{ gridTemplateColumns: `max-content repeat(${count}, minmax(46px,1fr))` }}
+            style={{ gridTemplateColumns: `max-content repeat(${count}, minmax(max-content,1fr))` }}
           >
             <span />
             {ids.map((id, i) => (
@@ -114,10 +157,21 @@ function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
               <div key={kind}>
                 <b>{kind}</b>
                 {ids.map((_, i) => (
-                  <span key={i} data-old={i < count - 1}>
+                  <button
+                    type="button"
+                    key={i}
+                    data-old={i < count - 1}
+                    aria-pressed={selected === i}
+                    aria-label={
+                      zh
+                        ? `查看位置 ${i + 1} 的 ${kind}，${piece(ids[i]!)}`
+                        : `Inspect ${kind} at position ${i + 1}, ${piece(ids[i]!)}`
+                    }
+                    onClick={() => point(i)}
+                  >
                     {kind}
                     {i + 1}
-                  </span>
+                  </button>
                 ))}
               </div>
             ))}
@@ -133,6 +187,86 @@ function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
               ? `最新的查询 Q${count} 对比全部 ${count} 个键，再按比例混合这些值。缓存省掉旧位置的投影，读取旧内容这一步仍然要做。词前的 · 表示空格。`
               : `Query Q${count} compares against all ${count} keys and mixes their values. Caching saves the old projections. We still read the prefix. A leading · represents a space.`}
           </p>
+          <div className="cache-drill">
+            <h3>
+              {zh
+                ? `查看第 ${selected + 1} 行 · ${piece(ids[selected]!)}`
+                : `Inside row ${selected + 1} · ${piece(ids[selected]!)}`}
+            </h3>
+            <small>
+              {selected < count - 1
+                ? zh
+                  ? '这是已保存的行。追加词元，看键和值是否改变。'
+                  : 'This row is already stored. Append a token. Do its key and value change?'
+                : zh
+                  ? '这一行刚写入。再加一个词元，它就成了旧行。'
+                  : 'This row was just written. Append one token to reuse it.'}
+            </small>
+            <div className="cache-coordinate">
+              {(
+                [
+                  [zh ? '层' : 'Layer', layer, layers, depth],
+                  [zh ? '头' : 'Head', head, heads, switchHead],
+                  [zh ? '分量' : 'Entry', axis, width, column],
+                ] as const
+              ).map(([label, n, limit, set]) => (
+                <label key={label}>
+                  {label}
+                  <select value={n} onChange={(e) => set(Number(e.target.value))}>
+                    {Array.from({ length: limit }, (_, i) => (
+                      <option value={i} key={i}>
+                        {i + 1}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+            <table className="kv-proof">
+              <thead>
+                <tr>
+                  <th>{zh ? '读数' : 'Readout'}</th>
+                  <th>{zh ? '缓存' : 'Cached'}</th>
+                  <th>{zh ? '重算' : 'Full pass'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th>K</th>
+                  <td>{sample.key.toFixed(6)}</td>
+                  <td>{key.toFixed(6)}</td>
+                </tr>
+                <tr>
+                  <th>V</th>
+                  <td>{sample.value.toFixed(6)}</td>
+                  <td>{value.toFixed(6)}</td>
+                </tr>
+              </tbody>
+            </table>
+            <MathLine
+              zh={zh}
+              compact
+              label={
+                zh
+                  ? '最新查询与这一行的得分 · 取整头计算'
+                  : 'Score for the newest query · whole head'
+              }
+              rule={String.raw`s_{${selected + 1}}=\dfrac{q_{${count}}\cdot k_{${selected + 1}}}{\sqrt{${width}}}`}
+              value={String.raw`\dfrac{${num(dot, 5)}}{\sqrt{${width}}}\approx ${num(dot / Math.sqrt(width), 5)}`}
+            />
+            <MathLine
+              zh={zh}
+              compact
+              label={zh ? '对该输出分量的贡献' : 'Contribution to the chosen output entry'}
+              rule={String.raw`c_j=\mathrm{softmax}(s)_j\,v_{j,${axis + 1}}`}
+              value={String.raw`\begin{aligned}c_{${selected + 1}}&\approx (${probTex(weight, 5)})\cdot ${num(sample.value, 5, true)}\\ &\approx ${num(weight * sample.value, 6)}\end{aligned}`}
+            />
+            <small>
+              {zh
+                ? `表中是选中的一个分量。得分用到头内全部 ${width} 个分量，分配权重时用到全部 ${count} 行。此图行号、层、头、分量都从 1 开始。`
+                : `The table shows one entry. Scoring uses all ${width} entries of this head. The weights depend on all ${count} visible rows. This diagram counts from one.`}
+            </small>
+          </div>
           <div className="gpt-vocab">
             {choices.map(({ id, p }) => (
               <button key={id} type="button" disabled={count >= 16} onClick={() => add(id)}>
@@ -194,6 +328,17 @@ function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
                 : 'Bars count newly projected KV positions across all layers. Time also depends on memory traffic and other operations.'}
             </small>
           </div>
+          <MathLine
+            zh={zh}
+            label={zh ? '缓存张量的字节数' : 'Cached tensor bytes'}
+            rule={String.raw`B=2LTd\,b`}
+            value={String.raw`2\cdot ${layers}\cdot ${count}\cdot ${d}\cdot4=${bytes}`}
+          />
+          <small>
+            {zh
+              ? `每层保存 K、V 两张表。L 是层数，T 是行数，d 是整层宽度，每个数占 b = 4 字节。每多一行就增加 ${bytes / count} 字节。`
+              : `K and V need two tables per layer. L counts layers, T rows and d all features in one layer. Each number uses b = 4 bytes. Every new row adds ${bytes / count} bytes.`}
+          </small>
           <label className="studio-slider">
             {zh ? '词元编号' : 'Token ID'}{' '}
             <input

@@ -1,3 +1,5 @@
+import { MathLine } from './MathLine';
+import { integer, useBoardState } from '../lesson/useBoardState';
 import { useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { formatNumber, formatBytes, kvBytes, groupOf } from '../../lib/kv-lab';
@@ -233,6 +235,32 @@ export function HeadPanel({ zh }: { zh: boolean }) {
   const [width, setWidth] = useState(64);
   const [precision, setPrecision] = useState(2);
   const [active, setActive] = useState<number | null>(1);
+  useBoardState(
+    'kv-heads',
+    { headIndex, lastGroup, exponent, layers, width, precision, active },
+    (s) => {
+      if (
+        integer(s.headIndex, 3) &&
+        integer(s.lastGroup, 2, 1) &&
+        integer(s.exponent, 18, 8) &&
+        integer(s.layers, 64, 1) &&
+        [1, 8, 16, 32, 64].includes(s.layers) &&
+        integer(s.width, 128, 32) &&
+        [32, 64, 128].includes(s.width) &&
+        integer(s.precision, 4, 1) &&
+        [1, 2, 4].includes(s.precision) &&
+        (s.active === null || integer(s.active, 7))
+      ) {
+        select(s.headIndex);
+        setGroup(s.lastGroup);
+        setExp(s.exponent);
+        setLayers(s.layers);
+        setWidth(s.width);
+        setPrecision(s.precision);
+        setActive(s.active);
+      }
+    },
+  );
   const heads = dims[headIndex]!,
     tokens = 2 ** exponent;
   const cost = (h: number) => kvBytes(tokens, h, layers, width, precision);
@@ -339,10 +367,13 @@ export function HeadPanel({ zh }: { zh: boolean }) {
                     ? 'K 和 V 两份 × 层数 × 词元数 × KV 头数 × 每头维数 × 每项字节'
                     : 'Two tables × layers × tokens × KV heads × head width × bytes per entry'}
                 </span>
-                <code>
-                  2 × {layers} × {formatNumber(tokens)} × {heads} × {width} × {precision} ={' '}
-                  {formatNumber(cost(heads))} B
-                </code>
+                <MathLine
+                  zh={zh}
+                  compact
+                  label={zh ? '两个张量，每层各存一份' : 'Two tensors per layer'}
+                  rule={String.raw`B=2LTH_{\rm KV}d_h b`}
+                  value={String.raw`\begin{aligned}B&=2\cdot ${layers}\cdot ${tokens}\cdot ${heads}\\ &\qquad\cdot ${width}\cdot ${precision}\\&=${cost(heads)}\,\mathrm B\end{aligned}`}
+                />
                 <p>
                   1 MiB = 1,048,576 B.{' '}
                   {zh
@@ -357,6 +388,20 @@ export function HeadPanel({ zh }: { zh: boolean }) {
             </button>
           </div>
         </aside>
+      </div>
+      <div className="kv-equations">
+        <MathLine
+          zh={zh}
+          label={zh ? '缓存相对 MHA 还剩多少？' : 'Fraction of the original MHA cache'}
+          rule={String.raw`\dfrac{B}{B_{\rm MHA}}=\dfrac{H_{\rm KV}}{H_q}`}
+          value={String.raw`\dfrac{${heads}}8=${(100 * heads) / 8}\%`}
+        />
+        <MathLine
+          zh={zh}
+          label={zh ? '增加一个词元的字节数' : 'Bytes for one additional token'}
+          rule={String.raw`\Delta B=2LH_{\rm KV}d_h b`}
+          value={String.raw`\Delta B=${cost(heads) / tokens}\,\mathrm B`}
+        />
       </div>
       <p className="studio-takeaway">
         {zh

@@ -232,11 +232,26 @@ export class MiniTransformer {
         );
         x = x.map((n, j) => n + output[j]!);
       }
-      length++;
+      const end = ++length;
       return {
         logits: this.unembed(x),
         length,
         bytes: length * layers * 2 * d * Float32Array.BYTES_PER_ELEMENT,
+        // A bounded scalar probe for the teaching view. Do not expose mutable arrays or
+        // retain a second set of K/V vectors. Later positions stay outside this snapshot.
+        inspect: (layer: number, head: number, position: number, axis: number) => {
+          const indices = [layer, head, position, axis];
+          if (
+            [layers, heads, end, size].some(
+              (limit, i) =>
+                !Number.isInteger(indices[i]) || indices[i]! < 0 || indices[i]! >= limit,
+            )
+          )
+            throw new RangeError('Invalid KV coordinate');
+          const row = cache[layer]!,
+            c = head * size + axis;
+          return { key: row.keys[position]![c]!, value: row.values[position]![c]! };
+        },
       };
     };
   }

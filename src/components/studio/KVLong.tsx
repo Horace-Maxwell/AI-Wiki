@@ -1,3 +1,5 @@
+import { MathLine, numberTex as num } from './MathLine';
+import { integer, useBoardState } from '../lesson/useBoardState';
 import { useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { hybridCount, poolingWindow } from '../../lib/paper-lab';
@@ -7,6 +9,12 @@ import { Switches, pct, VisualBar } from './StudioSteps';
 function WeightedBlock({ zh }: { zh: boolean }) {
   const [index, show] = useState(0);
   const [last, score] = useState(2);
+  useBoardState('kv-window', { last, index }, (s) => {
+    if (integer(s.index, 2) && typeof s.last === 'number' && integer(2 * s.last, 12, -8)) {
+      show(s.index);
+      score(s.last);
+    }
+  });
   const { values, weights, start, output } = poolingWindow(index, last);
   return (
     <div className="studio-stack kv-pooling">
@@ -52,6 +60,28 @@ function WeightedBlock({ zh }: { zh: boolean }) {
           </div>
         ))}
       </div>
+      <div className="kv-equations">
+        <MathLine
+          zh={zh}
+          label={
+            zh
+              ? '最后一个位置的权重 · 其余七个分数为零'
+              : 'Weight of the last entry · seven other scores are zero'
+          }
+          rule={String.raw`w_8=\dfrac{e^s}{7+e^s}`}
+          value={String.raw`\dfrac{e^{${last}}}{7+e^{${last}}}\approx ${num(weights[7]!, 5)}`}
+        />
+        <MathLine
+          zh={zh}
+          label={
+            zh
+              ? '前七个投影值之和，另加最后一个加权值'
+              : 'Sum the first seven values and weight the last'
+          }
+          rule={String.raw`c=\dfrac{\sum_{j=1}^7 v_j+v_8 e^s}{7+e^s}`}
+          value={String.raw`\dfrac{${values.slice(0, 7).reduce((s, v) => s + v, 0)}+${values[7]}e^{${last}}}{7+e^{${last}}}\approx ${num(output, 4)}`}
+        />
+      </div>
       <p aria-live="polite">
         <b>
           {zh ? '压缩值' : 'Pooled value'} ≈ {fmt(output)}
@@ -74,6 +104,13 @@ export function LongPanel({ zh }: { zh: boolean }) {
   const [pro, model] = useState(0);
   const [power, setPower] = useState(15);
   const [kind, branch] = useState(0);
+  useBoardState('kv-long', { pro, kind, power }, (s) => {
+    if (integer(s.pro, 1) && integer(s.kind, 1) && integer(s.power, 19, 7)) {
+      model(s.pro);
+      branch(s.kind);
+      setPower(s.power);
+    }
+  });
   const prefix = 2 ** power;
   const { short, heavy, limit, recent, selected } = hybridCount(prefix, !!pro);
   const [stored, used, ratio] = kind
@@ -175,6 +212,32 @@ export function LongPanel({ zh }: { zh: boolean }) {
               '两类层都会额外读最近 128 个未压缩的位置，包含当前位置。两路信息可能涉及同一批词元。',
             )}
           </p>
+          <MathLine
+            zh={zh}
+            compact
+            label={t('Entries read by this layer', '这一层要读的条目数')}
+            rule={
+              kind
+                ? String.raw`R=\lfloor N/128\rfloor+128`
+                : String.raw`R=\min(\lfloor N/4\rfloor,k)+128`
+            }
+            value={
+              kind
+                ? String.raw`${heavy}+${recent}=${used + recent}`
+                : String.raw`\min(${short},${limit})+${recent}=${used + recent}`
+            }
+          />
+          <small>
+            {kind
+              ? t(
+                  'N counts previous tokens. This branch reads every compressed entry.',
+                  'N 是前文词元数。这一支读取所有已压缩的条目。',
+                )
+              : t(
+                  `N counts previous tokens. The cap k is ${limit} compressed entries for this configuration.`,
+                  `N 是前文词元数。当前配置最多选 k = ${limit} 条压缩记录。`,
+                )}
+          </small>
           <div className="kv-tally">
             {[selected, heavy].map((u, i) => (
               <div key={i}>

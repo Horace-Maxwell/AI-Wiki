@@ -10,6 +10,8 @@ import {
   newPool,
   pageNumber,
   pageStats,
+  resolveSlot,
+  restorePages,
   updatePages,
 } from '../src/lib/kv-lab';
 const manifest = JSON.parse(readFileSync('public/models/mini/model.json', 'utf8'));
@@ -84,6 +86,80 @@ describe('decoding and KV memory', () => {
       const q = affineQuantize([-0.2, -0.45, 1, 0.7, 4.5, -1], bits);
       expect(q.error).toBeLessThanOrEqual(q.scale / 2 + 1e-12);
       expect(q.bytes).toBe(Math.ceil((6 * bits) / 8) + 8);
+    }
+  });
+});
+
+describe('reading a single key inside a real cache', () => {
+  it('inspects every head and coordinate of every prefix, without leaking writable vectors', () => {
+    const ids = model.encode('the model predicts');
+    const append = model.decoder();
+    const frames = ids.map(append);
+    let count = 0;
+    for (const [t, frame] of frames.entries()) {
+      const { layers } = model.run(ids.slice(0, t + 1));
+      layers.forEach((layer, l) =>
+        layer.heads.forEach((head, h) => {
+          head.k.forEach((key, j) =>
+            key.forEach((k, d) => {
+              const cell = frame.inspect(l, h, j, d);
+              expect(cell).toEqual({ key: k, value: head.v[j]![d]! });
+              count += 2;
+              cell.key += 1;
+              expect(frame.inspect(l, h, j, d).key).toBe(k);
+            }),
+          );
+        }),
+      );
+      expect(() => frame.inspect(0, 0, t + 1, 0)).toThrow(RangeError);
+    }
+    expect(count).toBe((2 * 3 * 96 * ids.length * (ids.length + 1)) / 2);
+    for (const [l, h, j, d] of [
+      [3, 0, 0, 0],
+      [0, 4, 0, 0],
+      [0, 0, 0, 24],
+      [0, 0, -1, 0],
+      [0.5, 0, 0, 1],
+    ]) {
+      expect(() => frames[0]!.inspect(l!, h!, j!, d!)).toThrow(RangeError);
+    }
+  });
+  it('resolves every valid token before and after a fork, write and release', () => {
+    for (const size of [2, 4, 8])
+      for (let n = 1; n <= 16; n++) {
+        const initial = newPool(size, n),
+          fork = updatePages(initial, 0, 'fork'),
+          write = updatePages(fork, 1),
+          end = updatePages(write, 1, 'finish');
+        const timeline = [initial, fork, write, end];
+        expect(restorePages(JSON.parse(JSON.stringify(timeline)))).toEqual(timeline);
+        for (const pool of timeline) {
+          const info = pageStats(pool);
+          for (const r of [0, 1] as const) {
+            for (let j = 0; j < info.logical[r]!; j++) {
+              const pos = resolveSlot(pool, r, j);
+              expect(pos.block).toBe(Math.floor(j / size));
+              expect(pos.offset).toBe(j % size);
+              expect(pos.token).toBe(r && j === n ? -(n + 1) : j + 1);
+              if (pool === fork) expect(pos.shared).toBe(true);
+              if (pool === write) expect(pos.shared).toBe(j < n - (n % size));
+              expect(pool.slots[pos.page]![pos.offset]).toBe(pos.token);
+            }
+            expect(() => resolveSlot(pool, r, info.logical[r]!)).toThrow(RangeError);
+          }
+        }
+      }
+    const template = newPool();
+    for (const bad of [
+      null,
+      [],
+      [{}],
+      [{ ...template, map: [[], []] }],
+      [{ ...template, map: [[991], []] }],
+      [{ ...template, slots: [[1, 4], []] }],
+      Array(122).fill(template),
+    ]) {
+      expect(restorePages(bad)).toBeUndefined();
     }
   });
 });

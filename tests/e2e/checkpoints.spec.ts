@@ -225,3 +225,74 @@ test('a live TeX source updates, copies and closes with the keyboard', async ({
   await expect(reveal).toBeFocused();
   await expect(reveal).toHaveAttribute('aria-expanded', 'false');
 });
+
+test('one cached entry survives appending and language handoff without re-tokenizing the sentence', async ({
+  page,
+}) => {
+  await route(page, '/en/explainers/kv-cache/?step=reuse');
+  const coords = page.locator('.cache-coordinate select');
+  await coords.first().selectOption({ value: '2' });
+  await coords.nth(1).selectOption({ value: '3' });
+  await coords.last().selectOption({ value: '23' });
+  await page.getByRole('button', { name: /Inspect K at position 2,/ }).click();
+  const values = page.locator('.kv-proof td');
+  const initial = await values.allTextContents();
+  expect(initial[0]).toEqual(initial[1]);
+  expect(initial[2]).toEqual(initial[3]);
+  await page.getByRole('button', { name: 'Append top token' }).click();
+  await expect(values).toHaveText(initial);
+  await expect(page.locator('[data-gap]')).toHaveText('0');
+  const words = await page.locator('.kv-sentence').innerText();
+  await page.locator('[data-language-switch]').click();
+  await expect(coords.nth(1)).toHaveValue('3');
+  await expect(values).toHaveText(initial);
+  await expect(page.locator('.kv-sentence')).toHaveText(words);
+  await expect(page.locator('.kv-stream button[aria-pressed=true]')).toHaveText(['K2', 'V2']);
+  await expect(page.locator('[data-gap]')).toHaveText('0');
+  await page.locator('.kv-lab .studio-tools .quiet').click();
+  await expect(coords.first()).toHaveValue('0');
+});
+test('trace a shared token to a physical address, switch language, undo and redo after copying', async ({
+  page,
+}) => {
+  await route(page, '/en/explainers/kv-cache/?step=pages');
+  const address = page.locator('.page-address'),
+    hot = page.locator('.kv-page [data-located=true]');
+  await page.getByRole('button', { name: 'Fork B' }).click();
+  await address.getByRole('button', { name: 'B', exact: true }).click();
+  await address.getByRole('slider').fill('5');
+  await expect(hot).toHaveText('A5');
+  await expect(address).toContainText('P9');
+  await page.getByRole('button', { name: 'Append to B' }).click();
+  await expect(hot).toHaveText('B7');
+  await expect(address).toContainText('P16');
+  await address.getByRole('slider').fill('5');
+  await expect(address).toContainText('P16');
+  await expect(hot).toHaveText('A5');
+  await page.locator('[data-language-switch]').click();
+  await expect(address.getByRole('slider')).toHaveValue('5');
+  await expect(hot).toHaveText('A5');
+  await expect(address).toContainText('P16');
+  await page.locator('.page-history button').first().click();
+  await expect(page.locator('.kv-page[data-shared=true]')).toHaveCount(2);
+  await page.locator('.page-history button').last().click();
+  await expect(hot).toHaveText('B7');
+});
+test('quantization readout follows the selected scalar, outlier and bit depth', async ({
+  page,
+}) => {
+  await route(page, '/en/explainers/kv-cache/?step=compress');
+  const group = page.getByRole('group', { name: 'Compression method' });
+  await group.getByRole('button').last().click();
+  await page.getByRole('slider', { name: /Inspect row/ }).press('End');
+  await page.getByRole('slider', { name: /Largest value/ }).press('End');
+  await page.getByRole('button', { name: '8 bit' }).click();
+  const rule = page.locator('.kv-lab aside .worked-lines annotation').nth(1);
+  await expect(rule).toHaveText(String.raw`x=10,\quad i=255`);
+  await page.locator('[data-language-switch]').click();
+  await expect(rule).toHaveText(String.raw`x=10,\quad i=255`);
+  await expect(page.locator('.quantize-row[data-current=true]')).toHaveAttribute(
+    'transform',
+    'translate(0 250)',
+  );
+});

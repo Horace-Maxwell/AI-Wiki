@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Read an actual cached key and value · 2026-12-26 UTC
+
+Tested all five views, including a full prefix comparison, a copy-on-write trace and a scalar rounding trace. The first full browser rerun caught an article superscript issue. The targeted preview tests now pass. Next trace the same arithmetic through the full Transformer and backpropagation views.
+
+
 ## Inspect a word’s contribution to the optimizer · 2026-12-26 UTC
 
 Seven trainer steps now use copyable live equations. Select a training pair in Tokens or Loss and inspect that exact term in Backprop. Held-out lines never receive training credit. See RESEARCH.md for 414 unit tests, 27 browser cases and 70 layouts. Next extend notation to caching and the pretrained model.

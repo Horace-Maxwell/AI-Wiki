@@ -1,12 +1,29 @@
+import { MathLine, numberTex as num } from './MathLine';
+import { integer, useBoardState } from '../lesson/useBoardState';
+import Formula from '../lesson/Formula';
 import { useState } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { affineQuantize, latentCheck } from '../../lib/kv-lab';
 import { Switches, fine } from './StudioSteps';
 
-const vector = (a: number[]) => '[ ' + a.map(fine).join(', ') + ' ]';
+const vector = (a: number[]) =>
+  String.raw`\begin{bmatrix}${a.map((v) => num(v, 6)).join('&')}\end{bmatrix}`;
+const matrix = (a: number[][]) =>
+  String.raw`\begin{bmatrix}${a.map((r) => r.join('&')).join('\\\\')}\end{bmatrix}`;
 function Latent({ zh }: { zh: boolean }) {
   const [a, first] = useState(1),
     [b, second] = useState(-0.5);
+  useBoardState('kv-latent', { a, b }, (s) => {
+    if (
+      typeof s.a === 'number' &&
+      integer(8 * s.a, 16, -16) &&
+      typeof s.b === 'number' &&
+      integer(8 * s.b, 16, -16)
+    ) {
+      first(s.a);
+      second(s.b);
+    }
+  });
   const { latent, U, V, q, k, v, compressed, direct, absorbed } = latentCheck(a, b);
   return (
     <>
@@ -14,17 +31,23 @@ function Latent({ zh }: { zh: boolean }) {
         <div className="studio-stack">
           <h2>{zh ? '保留两个数，展开两条向量' : 'Store two numbers, recover two vectors'}</h2>
           <div className="kv-latent">
-            <strong>c = {vector(latent)}</strong>
+            <strong>
+              <Formula tex={String.raw`c^\top=${vector(latent)}`} />
+            </strong>
             <div>
               <span>
                 <ArrowDown />
-                {zh ? '用 U 展开' : 'Project with U'}
-                <b>K = {vector(k)}</b>
+                {zh ? '展开键 K' : 'Project key K'}
+                <b>
+                  <Formula tex={String.raw`K^\top=${vector(k)}`} />
+                </b>
               </span>
               <span>
                 <ArrowDown />
-                {zh ? '用 V 的矩阵展开' : 'Value projection'}
-                <b>V = {vector(v)}</b>
+                {zh ? '展开值 V' : 'Project value V'}
+                <b>
+                  <Formula tex={String.raw`V^\top=${vector(v)}`} />
+                </b>
               </span>
             </div>
           </div>
@@ -59,12 +82,7 @@ function Latent({ zh }: { zh: boolean }) {
             <div className="studio-grid">
               {[U, V].map((m, i) => (
                 <div key={i}>
-                  <b>{i ? 'V' : 'K'}</b>
-                  {m.map((r, j) => (
-                    <div key={j}>
-                      <code>{vector(r)}</code>
-                    </div>
-                  ))}
+                  <Formula tex={String.raw`${i ? 'U_V' : 'U_K'}=${matrix(m)}`} />
                 </div>
               ))}
             </div>
@@ -77,18 +95,25 @@ function Latent({ zh }: { zh: boolean }) {
               ? '先把 c 展开成 K，再让查询 q 和它点乘。另一条路把矩阵提前挪到查询那边，直接和 c 点乘。'
               : 'Expand c into a key K and take its dot product with q. Or move the matrix onto the query and use the short vector c directly.'}
           </p>
-          <code>
-            q = {vector(q)}
-            <br />
-            Uᵀq = {vector(compressed)}
-          </code>
+          <MathLine
+            zh={zh}
+            label={zh ? '先把查询投到二维' : 'Project the query down to two entries'}
+            rule={String.raw`q^\top=${vector(q)}`}
+            value={String.raw`q^\top U_K=${vector(compressed)}`}
+          />
+          <MathLine
+            zh={zh}
+            label={zh ? '换个乘法顺序，点积相同' : 'Same score, different order'}
+            rule={String.raw`q^\top(U_Kc)=(U_K^\top q)^\top c`}
+            value={String.raw`${num(compressed[0]!)}\cdot ${num(a, 4, true)}+${num(compressed[1]!)}\cdot ${num(b, 4, true)}=${num(absorbed, 6)}`}
+          />
           <dl className="studio-values">
             <div>
-              <dt>qᵀ(Uc)</dt>
+              <dt>{zh ? '先展开键' : 'Expand key first'}</dt>
               <dd>{fine(direct)}</dd>
             </div>
             <div>
-              <dt>(Uᵀq)ᵀc</dt>
+              <dt>{zh ? '先投影查询' : 'Project query first'}</dt>
               <dd>{fine(absorbed)}</dd>
             </div>
           </dl>
@@ -110,6 +135,19 @@ function Latent({ zh }: { zh: boolean }) {
 function Rounding({ zh }: { zh: boolean }) {
   const [bits, change] = useState(0);
   const [last, edit] = useState(3);
+  const [item, inspect] = useState(1);
+  useBoardState('kv-rounding', { bits, last, item }, (s) => {
+    if (
+      integer(s.bits, 2) &&
+      integer(s.item, 15) &&
+      typeof s.last === 'number' &&
+      integer(4 * s.last, 40, 4)
+    ) {
+      edit(s.last);
+      change(s.bits);
+      inspect(s.item);
+    }
+  });
   const items = [
     -0.5,
     0.125,
@@ -164,7 +202,20 @@ function Rounding({ zh }: { zh: boolean }) {
               );
             })}
             {items.map((n, i) => (
-              <g key={i} transform={`translate(0 ${i * 16 + 10})`}>
+              <g
+                key={i}
+                transform={`translate(0 ${i * 16 + 10})`}
+                data-current={item === i}
+                onClick={() => inspect(i)}
+                className="quantize-row"
+              >
+                <rect
+                  x="0"
+                  y="-8"
+                  width="655"
+                  height="16"
+                  fill={i === item ? '#6de7ff38' : 'transparent'}
+                />
                 <path d={`M${x(n)} 0H${x(recovered[i]!)}`} stroke="var(--muted)" strokeWidth="2" />
                 <circle cx={x(n)} r="5" fill="var(--blue)" />
                 <circle
@@ -177,6 +228,24 @@ function Rounding({ zh }: { zh: boolean }) {
               </g>
             ))}
           </svg>
+          <label className="studio-slider">
+            {zh ? '查看第几行' : 'Inspect row'}
+            <input
+              type="range"
+              min={1}
+              max={items.length}
+              value={item + 1}
+              onChange={(e) => inspect(+e.target.value - 1)}
+            />
+            <output>{item + 1}</output>
+          </label>
+          <MathLine
+            zh={zh}
+            label={zh ? '量化步长 · b 是每个索引用的位数' : 'Spacing · b bits per index'}
+            compact
+            rule={String.raw`s=\dfrac{x_{\max}-x_{\min}}{2^b-1}`}
+            value={String.raw`\dfrac{${last}-(-0.5)}{${2 ** depth - 1}}\approx ${num(scale, 6)}`}
+          />
           <label className="studio-slider">
             {zh ? '最大值' : 'Largest value'}
             <input
@@ -223,10 +292,25 @@ function Rounding({ zh }: { zh: boolean }) {
               </dd>
             </div>
           </dl>
-          <code>
-            {fine(items[1]!)} → {indices[1]} → {fine(low)} + {indices[1]} × {fine(scale)} ≈{' '}
-            {fine(recovered[1]!)}
-          </code>
+          <MathLine
+            zh={zh}
+            label={zh ? `第 ${item + 1} 行 · 取最近的刻度` : `Row ${item + 1} · nearest grid point`}
+            compact
+            rule={String.raw`i=\mathrm{round}\left(\dfrac{x-x_{\min}}{s}\right)`}
+            value={String.raw`x=${items[item]},\quad i=${indices[item]}`}
+          />
+          <MathLine
+            zh={zh}
+            label={zh ? '还原与误差' : 'Reconstruction and error'}
+            compact
+            rule={String.raw`\hat x=x_{\min}+i\,s`}
+            value={String.raw`\begin{aligned}\hat x&\approx ${num(recovered[item]!, 6)}\\ \lvert\hat x-x\rvert&\approx ${num(Math.abs(recovered[item]! - items[item]!), 6)}\end{aligned}`}
+          />
+          <small>
+            {zh
+              ? '恰好在中点时，程序取较大的索引。'
+              : 'An exact midpoint goes to the higher index.'}
+          </small>
           <small>
             {zh
               ? '原来用 16 个 32 位数，合计 64 字节。这里按紧密打包计数，最小值和步长各占 4 字节。误差计算使用双精度。'
@@ -245,6 +329,9 @@ function Rounding({ zh }: { zh: boolean }) {
 
 export function CompressPanel({ zh }: { zh: boolean }) {
   const [mode, choose] = useState(0);
+  useBoardState('kv-compress', { mode }, (s) => {
+    if (integer(s.mode, 1)) choose(s.mode);
+  });
   return (
     <>
       <div className="studio-tools">

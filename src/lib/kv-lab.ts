@@ -99,6 +99,24 @@ export function pageStats(s: PagePool) {
     saved: s.map.flat().length - used.length,
   };
 }
+/** Positions are zero-based. Resolve a logical offset through the live table.
+ * Addresses label the scattered pages, not offsets into a contiguous tensor. */
+export function resolveSlot(pool: PagePool, request: 0 | 1, position: number) {
+  if (!Number.isInteger(position) || position < 0 || (request !== 0 && request !== 1))
+    throw new RangeError('Invalid token position');
+  const block = Math.floor(position / pool.size);
+  const page = pool.map[request]![block];
+  const offset = position % pool.size;
+  if (page === undefined || pool.slots[page]?.[offset] === undefined)
+    throw new RangeError('Unassigned slot');
+  return {
+    block,
+    page,
+    offset,
+    token: pool.slots[page]![offset]!,
+    shared: references(pool, page) === 2,
+  };
+}
 export const pageNumber = (i: number) => (i * 7 + 2) % 29;
 
 /** A single head's content path. The extra positional pair is kept separately.
@@ -150,4 +168,52 @@ export function affineQuantize(values: number[], bits: number) {
     error,
     bytes: Math.ceil((values.length * bits) / 8) + 8,
   };
+}
+
+/** Validate a short page history received from another language in this tab.
+ * The oldest frame might have been trimmed, so validate every frame. */
+export function restorePages(value: unknown): PagePool[] | undefined {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 121) return;
+  const pages: PagePool[] = [];
+  const valid = (n: unknown, lo: number, hi: number): n is number =>
+    Number.isInteger(n) && Number(n) >= lo && Number(n) <= hi;
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') return;
+    const { size, slots, map, event } = raw as PagePool;
+    if (
+      ![2, 4, 8].includes(size) ||
+      !['start', 'fork', 'write', 'copy', 'grow', 'finish'].includes(event) ||
+      (pages.length && size !== pages[0]!.size) ||
+      !Array.isArray(slots) ||
+      slots.length > 2 * Math.ceil(24 / size) ||
+      !Array.isArray(map) ||
+      map.length !== 2 ||
+      !map.every((r) => Array.isArray(r) && new Set(r).size === r.length) ||
+      !map[0]!.length ||
+      !slots.every((r) => Array.isArray(r) && r.length <= size)
+    )
+      return;
+    const frame = { size, slots, map, event };
+    if (slots.some((s, i) => Boolean(s.length) !== Boolean(references(frame, i)))) return;
+    for (const [sequence, row] of map.entries()) {
+      let count = 0;
+      for (const [block, i] of row.entries()) {
+        if (!valid(i, 0, slots.length - 1)) return;
+        const slot = slots[i]!;
+        if (!slot.length || (block < row.length - 1 && slot.length !== size)) return;
+        for (const id of slot) {
+          count++;
+          if (
+            count > 24 ||
+            !valid(id, -24, 24) ||
+            Math.abs(id) !== count ||
+            (sequence === 0 && id < 0)
+          )
+            return;
+        }
+      }
+    }
+    pages.push(frame);
+  }
+  return pages;
 }
