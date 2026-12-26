@@ -1,32 +1,18 @@
-import { useState } from 'react';
-import '../styles/lessons.css';
+import type { Question } from '../lib/lesson-questions';
+import type { Locale } from '../lib/types';
+import WorkedCheck from './lesson/WorkedCheck';
 
-/** One question; every answer explains itself, right or wrong. */
+/** Lesson checks stay ungraded. Only a review round changes the due date. */
 export default function Quiz({
   question,
   options,
+  locale,
+  reviewKey,
 }: {
   question: string;
-  options: { text: string; why: string; right?: boolean }[];
+  options: Question['options'];
+  locale: Locale;
+  reviewKey: string;
 }) {
-  const [picked, setPicked] = useState<number>();
-  return (
-    <fieldset className="quiz">
-      <legend>{question}</legend>
-      {options.map((o, i) => (
-        <button
-          key={o.text}
-          type="button"
-          aria-pressed={picked === i}
-          className={picked === i ? (o.right ? 'is-right' : 'is-wrong') : ''}
-          onClick={() => setPicked(i)}
-        >
-          {o.text}
-        </button>
-      ))}
-      <p aria-live="polite">
-        {picked !== undefined && `${options[picked]!.right ? '✓' : '✗'} ${options[picked]!.why}`}
-      </p>
-    </fieldset>
-  );
+  return <WorkedCheck locale={locale} id={reviewKey} question={question} options={options} />;
 }

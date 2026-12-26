@@ -75,7 +75,13 @@ export function lessonSections(text, path) {
           "import PracticeBench from '../../../components/lesson/PracticeBench';\nimport LessonFrame from",
         ) + tail.replace(exercise[0], () => slot);
   }
-  return bench.replace(/^<([A-Z]\w+) client:load [^\n]*?\/>$/gm, (line, name) => {
+  let count = 0;
+  const decorated = bench.replace(
+    /^<Quiz client:load /gm,
+    () => `<Quiz client:load locale="${locale}" reviewKey="${id}-${++count}" `,
+  );
+  if (count !== 2) throw Error('Check question IDs in ' + id);
+  return decorated.replace(/^<([A-Z]\w+) client:load [^\n]*?\/>$/gm, (line, name) => {
     if (name === 'PythonCell' || name === 'Quiz' || name === 'PracticeBench') return line;
     return `<LessonFrame name="${name}" locale="${locale}">\n\n${line}\n\n</LessonFrame>`;
   });

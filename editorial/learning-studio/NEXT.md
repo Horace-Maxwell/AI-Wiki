@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Work through both checks in every lesson · 2026-12-26 UTC
+
+All 90 course questions and four additional trainer and cache checks have adjustable bilingual examples, ten drawing forms and an ungraded inline mode. Practice can target a single question, lesson or module, due work and first misses. Explanations, input values, keyboard focus and progress remain separate. Revised 17 lesson pairs. Verified 616 files through Astro, 376 unit tests, 270 Python cells, 176 practice programs, the studio calculations, nine Chrome cases, 94 pages at five widths and 1,924 drawing states. The preview gate and prose scan passed. Self-review only. No new publication counts. Next connect the twelve project programs with visual experiments.
+
+
 ## A shared lesson order and a searchable personal study desk · 2026-12-26 UTC
 
 My learning now links failed checks, programs and repairs directly to the activity. The practice queue opens due questions, saved notes stay searchable across language changes, and the last import or removal can be undone unless the record changes. Verified Astro check (607 files), 25 local unit tests, the 13-test path, dashboard and lesson run plus related reader, notebook and import scenarios. Measured 138 expanded and narrow layouts. No new content totals. Next improve individual study questions and project work.

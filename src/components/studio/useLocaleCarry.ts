@@ -8,10 +8,11 @@ export function useLocaleCarry<T>(id: string, get: () => T, restore: (value: unk
     current.current = { get, restore };
   });
   useEffect(() => {
+    if (!id) return;
     const key = 'aiwiki:explainer:locale:1:' + id;
     const url = new URL(location.href);
-    if (url.searchParams.get('resume') === id) {
-      url.searchParams.delete('resume');
+    if (url.searchParams.getAll('resume').includes(id)) {
+      url.searchParams.delete('resume', id);
       history.replaceState(history.state, '', url.href);
       try {
         const value = sessionStorage.getItem(key);
@@ -40,11 +41,13 @@ export function useLocaleCarry<T>(id: string, get: () => T, restore: (value: unk
       )
         return;
       try {
-        const value = JSON.stringify({ at: Date.now(), payload: current.current.get() });
+        const payload = current.current.get();
+        if (payload == null) return;
+        const value = JSON.stringify({ at: Date.now(), payload });
         if (value.length >= 500000) return;
         sessionStorage.setItem(key, value);
         const url = new URL(language.href);
-        url.searchParams.set('resume', id);
+        if (!url.searchParams.getAll('resume').includes(id)) url.searchParams.append('resume', id);
         language.href = url.href;
       } catch {
         /* A browser can block storage. The language link still works. */
