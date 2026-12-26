@@ -18,6 +18,8 @@ export interface HeadTrace {
 }
 export interface LayerTrace {
   heads: HeadTrace[];
+  /** Concatenated, post-intervention attention values entering the output projection. */
+  joined: Float32Array[];
   /** Number of the MLP's hidden units that are above zero, per token. */
   active: number[];
   /** Length of what attention and the MLP each add to the running vector, per token. */
@@ -291,6 +293,7 @@ export class MiniTransformer {
       x = x.map((v, t) => v.map((n, i) => n + mlp[t]![i]!));
       trace.push({
         heads: headTraces,
+        joined,
         active,
         attentionNorm: added.map(norm),
         mlpNorm: mlp.map(norm),

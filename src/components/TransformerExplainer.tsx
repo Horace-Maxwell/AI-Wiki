@@ -1,18 +1,39 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { MiniTransformer, nextTokens, type MiniManifest } from '../lib/mini-transformer';
 import type { Locale } from '../lib/types';
+import TransformerFlow from './TransformerFlow';
+import TransformerValues from './TransformerValues';
+import {
+  normalizeState,
+  normalizedPrompt,
+  keepSelection,
+  restoreSelection,
+} from '../lib/head-analysis';
+import { Dices, Undo2 } from 'lucide-react';
 import '../styles/transformer-explainer.css';
+import '../styles/transformer-flow.css';
 
 const MAX = 48;
-const LEFT = 118;
-const TOP = 62;
-const BAND = 178;
 const HEAD_COLORS = ['var(--blue)', 'var(--orange-text)', 'var(--green)', 'var(--purple)'];
 const EXAMPLES = [
+  'a model can predict the next',
   'the gradient of the loss with respect to',
   'a neural network learns from',
   'the probability of an event is',
   'attention lets each token',
+  'a language model predicts',
+];
+const names = [
+  '#1268ff',
+  '#8853ff',
+  '#e69800',
+  '#049baf',
+  '#4183ee',
+  '#a35dde',
+  '#17a786',
+  '#d68245',
+  '#dc6488',
+  '#6172e9',
 ];
 const show = (t: string) => t.replace(/^ /, '·');
 const num = (n: number, d = 2) => n.toFixed(d).replace('-', '−');
@@ -54,7 +75,7 @@ const copy = {
     strip: (t: string, s: string) => `q of “${t}” times k of “${s}”, number by number`,
     sum: 'sum',
     stage: 'Attention and predictions for the current text, layer by layer',
-    hint: 'Choose a token in any layer to see its numbers. The chosen layer shows one head in colour; the other layers show the average of their heads in grey.',
+    hint: 'Select a source row to see its products. The highlighted layer shows your chosen head. The other two show averages over enabled heads. Turn a head off to compare the next-token probabilities.',
     norms: (a: string, m: string) =>
       `In this layer, attention adds a vector of length ${a} to this token and the MLP adds one of length ${m}.`,
   },
@@ -86,7 +107,7 @@ const copy = {
     strip: (t: string, s: string) => `“${t}”的 q 与“${s}”的 k 逐项相乘`,
     sum: '总和',
     stage: '当前文本在每一层的注意力和预测',
-    hint: '点选任意一层的 token，查看它的数值。选中的层用彩色显示一个头，其他层用灰色显示各头的平均值。',
+    hint: '选择来源行，查看每个坐标的乘积。高亮层显示选中的头，另外两层显示所有启用头的平均权重。关掉一个头，比较下一词元的概率。',
     norms: (a: string, m: string) =>
       `在这一层，注意力给这个 token 加上一个长度为 ${a} 的向量，MLP 再加上一个长度为 ${m} 的向量。`,
   },
@@ -116,6 +137,7 @@ function Strip({ values, label }: { values: ArrayLike<number>; label: string }) 
 
 export default function TransformerExplainer({ locale }: { locale: Locale }) {
   const t = copy[locale];
+  const zh = locale === 'zh';
   const [model, setModel] = useState<MiniTransformer>();
   const [failed, setFailed] = useState(false);
   const [text, setText] = useState(EXAMPLES[0]!);
@@ -126,8 +148,11 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
   const [picked, setPicked] = useState<number>();
   const [source, setSource] = useState<number>();
   const [off, setOff] = useState<ReadonlySet<string>>(new Set());
-  const [room, setRoom] = useState(800);
-  const scroller = useRef<HTMLDivElement>(null);
+  const [mlp, phase] = useState(false);
+  const [added, count] = useState(0);
+  const [initial, original] = useState<string>();
+  const [dim, pick] = useState(0);
+  const [visible, showAll] = useState(false);
   const deferred = useDeferredValue(text);
   const [sequence, setSequence] = useState<number[]>();
 
@@ -144,9 +169,9 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
       Number.isInteger(temperature * 10)
     )
       setTemperature(temperature);
-    const startLayer = Number(params.get('layer'));
+    const controller = new AbortController();
     const load = async (name: string) => {
-      const response = await fetch(`/models/mini/${name}`);
+      const response = await fetch(`/models/mini/${name}`, { signal: controller.signal });
       if (!response.ok) throw new Error(String(response.status));
       return response;
     };
@@ -155,8 +180,12 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
       load('weights.bin').then((r) => r.arrayBuffer()),
     ])
       .then(([manifest, weights]) => {
-        if (Number.isInteger(startLayer) && startLayer > 0 && startLayer <= manifest.config.layers)
-          setLayer(startLayer - 1);
+        const s = normalizeState(params, manifest.config.layers, manifest.config.heads);
+        setLayer(s.start);
+        setHead(s.selected);
+        setOff(s.off);
+        phase(s.mlp);
+        setPicked(s.position);
         const loaded = new MiniTransformer(manifest, weights);
         if (supplied && /^\d{1,4}(\.\d{1,4}){0,47}$/.test(supplied)) {
           const exact = supplied.split('.').map(Number);
@@ -165,9 +194,36 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
             setText(exact.map((id) => loaded.token(id)).join(''));
           }
         }
+        if (params.has('resume')) {
+          try {
+            const data = restoreSelection(
+              sessionStorage,
+              manifest.config.vocab,
+              manifest.config.d / manifest.config.heads,
+            );
+            if (data) {
+              setText(data.text);
+              setSequence(data.sequence);
+              setSource(data.source);
+              pick(data.dim);
+              count(data.added);
+              original(data.initial);
+              showAll(data.visible);
+            }
+          } catch {
+            /* With blocked storage keep the public settings. */
+          }
+          params.delete('resume');
+          const url = new URL(location.href);
+          url.search = params.toString();
+          history.replaceState(history.state, '', url.href);
+        }
         setModel(loaded);
       })
-      .catch(() => setFailed(true));
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true);
+      });
+    return () => controller.abort();
   }, []);
 
   const all = useMemo(() => sequence ?? model?.encode(deferred) ?? [], [sequence, model, deferred]);
@@ -178,19 +234,58 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
     [model, ids, off, base],
   );
 
-  const ready = Boolean(trace);
+  // Keep the language switch tied to this exact sequence and intervention.
+  // Do not expose typed text in browser history while the reader edits it.
   useEffect(() => {
-    const box = scroller.current;
-    if (!box) return;
-    const observer = new ResizeObserver(() => setRoom(box.clientWidth));
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, [ready]);
-
-  // On a narrow screen, start at the end of the sentence, where the prediction is made.
-  useEffect(() => {
-    if (scroller.current) scroller.current.scrollLeft = scroller.current.scrollWidth;
-  }, [ids, room]);
+    const switcher = document.querySelector<HTMLAnchorElement>('[data-language-switch]');
+    if (!switcher || !model) return;
+    const carry = (event: MouseEvent) => {
+      if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const addr = new URL(switcher.href);
+      addr.searchParams.delete('ids');
+      try {
+        keepSelection(sessionStorage, { text, sequence, initial, added, source, dim, visible });
+        addr.searchParams.set('resume', '1');
+      } catch {
+        addr.searchParams.delete('resume');
+      }
+      addr.searchParams.set('head', String(head + 1));
+      addr.searchParams.set('layer', String(layer + 1));
+      addr.searchParams.set('k', String(topK));
+      addr.searchParams.set('temperature', String(temperature));
+      addr.searchParams.set(
+        'position',
+        String(Math.min(picked ?? ids.length - 1, ids.length - 1) + 1),
+      );
+      addr.searchParams.set('phase', mlp ? 'mlp' : 'attention');
+      if (off.size) addr.searchParams.set('off', [...off].join(','));
+      else addr.searchParams.delete('off');
+      switcher.href = addr.href;
+    };
+    // The shell writes locale and URL state first. Follow it during bubbling.
+    const onClick = (e: MouseEvent) => {
+      if (e.target instanceof Node && switcher.contains(e.target)) carry(e);
+    };
+    document.addEventListener('click', onClick);
+    return () => document.removeEventListener('click', onClick);
+  }, [
+    ids,
+    head,
+    layer,
+    temperature,
+    topK,
+    off,
+    model,
+    picked,
+    mlp,
+    text,
+    sequence,
+    initial,
+    added,
+    source,
+    dim,
+    visible,
+  ]);
 
   if (failed) return <p className="tx-state">{t.failed}</p>;
   if (!model) return <p className="tx-state">{t.loading}</p>;
@@ -199,12 +294,7 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
   const size = d / heads;
   const at = Math.min(picked ?? ids.length - 1, ids.length - 1);
   const from = Math.min(source ?? at, at);
-  // Fit the sentence when there is room; below 60px a column, scroll instead.
-  const COL = Math.min(110, Math.max(60, (room - LEFT - 12) / Math.max(ids.length, 1)));
-  const x = (i: number) => LEFT + i * COL + COL / 2;
-  const rowTop = (l: number) => TOP + l * BAND;
-  const width = LEFT + Math.max(ids.length, 1) * COL + 12;
-  const height = TOP + layers * BAND + 8;
+
   const key = `${layer}.${head}`;
   const toggle = () =>
     setOff((now) => {
@@ -217,9 +307,12 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
   const full = base ? nextTokens(base.logits, temperature, topK) : [];
   const before = new Map(full.map((c) => [c.id, c.p]));
   const sample = () => {
+    if (deferred !== text) return;
     let r = Math.random();
     const hit = candidates.find((c) => (r -= c.p) < 0) ?? candidates[0];
     if (hit) {
+      if (!added) original(text);
+      count((n) => n + 1);
       setSequence([...all, hit.id]);
       setText(all.map((id) => model.token(id)).join('') + model.token(hit.id));
       setPicked(undefined);
@@ -227,214 +320,237 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
     }
   };
   const traced = trace?.layers[layer]?.heads[head];
+  const undo = () => {
+    const prior = all.slice(0, -1);
+    setSequence(prior);
+    setText(
+      added === 1 && initial !== undefined ? initial : prior.map((i) => model.token(i)).join(''),
+    );
+    count((n) => Math.max(0, n - 1));
+    setPicked(undefined);
+    setSource(undefined);
+  };
+  const decoded = all.map((i) => model.token(i)).join('');
+  const mismatch = normalizedPrompt(deferred) !== decoded.trimEnd();
+  const changeText = (e: string) => {
+    count(0);
+    original(undefined);
+    setSequence(undefined);
+    setText(e);
+    setPicked(undefined);
+    setSource(undefined);
+    phase(false);
+  };
+  const focus = (l: number, mode: boolean, pos: number) => {
+    setLayer(l);
+    phase(mode);
+    setPicked(pos);
+    if (pos !== at) setSource(undefined);
+  };
 
   return (
-    <div className="tx">
-      <div className="tx-controls">
-        <label className="tx-text">
-          {t.input}
-          <input
-            type="text"
-            value={text}
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(e) => {
-              setSequence(undefined);
-              setText(e.target.value);
-              setPicked(undefined);
-              setSource(undefined);
-            }}
-          />
-        </label>
-        <div className="tx-examples" role="group" aria-label={t.examples}>
-          {EXAMPLES.map((e) => (
-            <button
-              key={e}
-              type="button"
-              aria-pressed={text === e}
-              onClick={() => {
-                setSequence(undefined);
-                setText(e);
-                setPicked(undefined);
-                setSource(undefined);
-              }}
-            >
-              {e}
-            </button>
-          ))}
-        </div>
-        {all.length > MAX && <p className="tx-note">{t.cut}</p>}
-      </div>
-
-      {!trace ? (
-        <p className="tx-state">{t.empty}</p>
-      ) : (
-        <>
-          <div className="tx-main">
-            <div className="tx-scroll" ref={scroller}>
-              <svg
-                viewBox={`0 0 ${width} ${height}`}
-                width={width}
-                height={height}
-                role="img"
-                aria-label={t.stage}
+    <div className="tx tx-transformer">
+      <div className="tx-surface">
+        <div className="tx-controls">
+          <label className="tx-text">
+            <span>{zh ? '输入文本' : 'Your text'}</span>
+            <input
+              aria-label={t.input}
+              type="text"
+              value={text}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(e) => changeText(e.target.value)}
+            />
+          </label>
+          <div className="tx-examples" role="group" aria-label={t.examples}>
+            <span>{t.examples}</span>
+            {EXAMPLES.slice(0, 3).map((e, i) => (
+              <button
+                key={e}
+                type="button"
+                aria-pressed={text === e}
+                onClick={() => changeText(e)}
+                title={e}
               >
-                {ids.map((_, i) => (
-                  <line
-                    key={i}
-                    x1={x(i)}
-                    x2={x(i)}
-                    y1={TOP - 18}
-                    y2={height - 34}
-                    className="tx-stream"
-                  />
-                ))}
-                <text x="8" y={TOP - 34} className="tx-label">
-                  {t.embed}
-                </text>
-                {ids.map((_, i) => (
-                  <text
-                    key={i}
-                    x={x(i)}
-                    y={TOP - 32}
-                    textAnchor="middle"
-                    className={`tx-token${i === at ? ' is-on' : ''}`}
-                    onClick={() => setPicked(i)}
-                  >
-                    {word(i)}
-                  </text>
-                ))}
-                {trace.layers.map((tr, l) => {
-                  const y0 = rowTop(l);
-                  const y1 = y0 + 88;
-                  return (
-                    <g key={l}>
-                      <text x="8" y={y0 + 4} className="tx-layer">
-                        {locale === 'zh' ? `第 ${l + 1} 层` : `Layer ${l + 1}`}
-                      </text>
-                      <text x="8" y={y0 + 50} className="tx-label">
-                        {t.attn}
-                      </text>
-                      <text x="8" y={y1 + 30} className="tx-label">
-                        {t.mlp}
-                      </text>
-                      <text x="8" y={y1 + 56} className="tx-label">
-                        {t.guess}
-                      </text>
-                      {ids.map((_, r) =>
-                        ids.slice(0, r + 1).map((_, s) => {
-                          const main = l === layer;
-                          // Other layers show the average over their working heads, for one token.
-                          const on = tr.heads.filter((_, h) => !off.has(`${l}.${h}`));
-                          const w = main
-                            ? tr.heads[head]!.weights[r]![s]!
-                            : on.reduce((sum, h) => sum + h.weights[r]![s]!, 0) / (on.length || 1);
-                          if (w < 0.04 || (!main && r !== at)) return null;
-                          return (
-                            <path
-                              key={`${r}.${s}`}
-                              d={`M${x(s)} ${y0} C${x(s)} ${y0 + 46} ${x(r)} ${y0 + 42} ${x(r)} ${y1}`}
-                              fill="none"
-                              stroke={
-                                main ? HEAD_COLORS[head % HEAD_COLORS.length] : 'var(--faint)'
-                              }
-                              strokeWidth={0.6 + w * 7}
-                              strokeDasharray={main && off.has(key) ? '3 5' : undefined}
-                              opacity={main ? (r === at ? 0.95 : 0.16) : 0.6}
-                            />
-                          );
-                        }),
-                      )}
-                      {ids.map((_, i) => (
-                        <g
-                          key={i}
-                          className="tx-cell"
-                          onClick={() => {
-                            setLayer(l);
-                            setPicked(i);
-                            setSource(undefined);
-                          }}
-                        >
-                          <rect x={x(i) - COL / 2} y={y0} width={COL} height={BAND - 12} />
-                          <circle
-                            cx={x(i)}
-                            cy={y1}
-                            r={i === at && l === layer ? 7 : 4.5}
-                            className={i === at && l === layer ? 'is-on' : ''}
-                          />
-                          <rect
-                            x={x(i) - 24}
-                            y={y1 + 23}
-                            width="48"
-                            height="7"
-                            rx="3.5"
-                            className="tx-meter"
-                          />
-                          <rect
-                            x={x(i) - 24}
-                            y={y1 + 23}
-                            width={(48 * tr.active[i]!) / (4 * d)}
-                            height="7"
-                            rx="3.5"
-                            className="tx-meter-on"
-                          />
-                          <text x={x(i)} y={y1 + 56} textAnchor="middle" className="tx-guess">
-                            {show(model.token(tr.guess[i]!.id))}
-                          </text>
-                        </g>
-                      ))}
-                    </g>
-                  );
-                })}
-              </svg>
-            </div>
+                {
+                  [
+                    zh ? '预测' : 'Prediction',
+                    zh ? '梯度' : 'Gradient',
+                    zh ? '神经网络' : 'Network',
+                  ][i]
+                }
+              </button>
+            ))}
+            <select
+              aria-label={zh ? '更多示例' : 'More examples'}
+              value={EXAMPLES.slice(3).includes(text) ? text : ''}
+              onChange={(e) => changeText(e.target.value)}
+            >
+              <option disabled value="">
+                {zh ? '更多' : 'More'}
+              </option>
+              {EXAMPLES.slice(3).map((e) => (
+                <option key={e} value={e}>
+                  {e}
+                </option>
+              ))}
+            </select>
+          </div>
+          {all.length > MAX && <p className="tx-note">{t.cut}</p>}
+          {mismatch && (
+            <p className="tx-note" role="status">
+              {zh
+                ? '这个模型的词表以英文为主，未收录的字符会跳过。实际输入为'
+                : 'This English model skips unsupported characters. Its actual input is'}{' '}
+              <strong>{decoded || '∅'}</strong>
+            </p>
+          )}
+        </div>
 
+        {!trace ? (
+          <p className="tx-state">{t.empty}</p>
+        ) : (
+          <div className="tx-main">
+            <TransformerFlow
+              trace={trace}
+              word={(id) => model.token(id)}
+              {...{ at, layer, head, off, mlp, zh, focus }}
+              chooseHead={setHead}
+            />
             <section className="tx-next" aria-label={t.next}>
-              <h2>{t.next}</h2>
+              <div className="next-heading">
+                <h2>{t.next}</h2>
+                <span>
+                  {zh ? '接在' : 'After'} <b>{word(ids.length - 1)}</b>
+                </span>
+              </div>
               <ol>
-                {candidates.slice(0, 10).map((c) => (
+                {candidates.slice(0, visible ? 50 : 10).map((c, i) => (
                   <li key={c.id}>
-                    <b>{show(model.token(c.id))}</b>
+                    <span className="tx-rank">{i + 1}</span>
+                    <b title={show(model.token(c.id))}>{show(model.token(c.id))}</b>
                     <span className="tx-bar">
-                      <i style={{ width: `${c.p * 100}%` }} />
-                      {off.size > 0 && <em style={{ left: `${(before.get(c.id) ?? 0) * 100}%` }} />}
+                      <i
+                        style={{ width: `${c.p * 100}%`, backgroundColor: names[i % names.length] }}
+                      />
+                      {off.size > 0 && (
+                        <em
+                          title={pct(before.get(c.id) ?? 0)}
+                          style={{ left: `${(before.get(c.id) ?? 0) * 100}%` }}
+                        />
+                      )}
                     </span>
                     <span>{pct(c.p)}</span>
                   </li>
                 ))}
               </ol>
+              {candidates.length > 10 && (
+                <button
+                  type="button"
+                  className="tx-show"
+                  aria-expanded={visible}
+                  onClick={() => showAll(!visible)}
+                >
+                  {visible
+                    ? zh
+                      ? '只列前 10 个'
+                      : 'Show top 10'
+                    : zh
+                      ? '查看全部 ' + topK + ' 个候选'
+                      : 'Show all ' + topK + ' choices'}
+                </button>
+              )}
               {off.size > 0 && <p className="tx-note">{t.changed}</p>}
-              <label>
-                {t.temperature} <output>{temperature.toFixed(1)}</output>
-                <input
-                  type="range"
-                  min="0"
-                  max="2"
-                  step="0.1"
-                  value={temperature}
-                  onChange={(e) => setTemperature(Number(e.target.value))}
-                />
-              </label>
-              <label>
-                {t.topk} <output>{topK}</output>
-                <input
-                  type="range"
-                  min="1"
-                  max="50"
-                  step="1"
-                  value={topK}
-                  onChange={(e) => setTopK(Number(e.target.value))}
-                />
-              </label>
-              <button type="button" className="tx-add" onClick={sample}>
-                {t.add}
-              </button>
+              <div className="tx-sample">
+                <label>
+                  {t.temperature} <output>{temperature.toFixed(1)}</output>
+                  <input
+                    type="range"
+                    min="0"
+                    max="2"
+                    step="0.1"
+                    value={temperature}
+                    onChange={(e) => setTemperature(Number(e.target.value))}
+                  />
+                </label>
+                <label>
+                  {t.topk} <output>{topK}</output>
+                  <input
+                    type="range"
+                    min="1"
+                    max="50"
+                    step="1"
+                    value={topK}
+                    onChange={(e) => setTopK(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+              <div className="tx-draw">
+                <button
+                  type="button"
+                  className="tx-add"
+                  onClick={sample}
+                  disabled={text !== deferred}
+                >
+                  <Dices />
+                  {t.add}
+                </button>
+                {added > 0 && (
+                  <button
+                    type="button"
+                    className="tx-undo"
+                    disabled={text !== deferred}
+                    aria-label={zh ? '撤销上一次采样' : 'Undo last sample'}
+                    title={zh ? '撤销上一次采样' : 'Undo last sample'}
+                    onClick={undo}
+                  >
+                    <Undo2 />
+                  </button>
+                )}
+              </div>
             </section>
           </div>
-
+        )}
+      </div>
+      <div className="tx-formula" id="attention-math" tabIndex={-1}>
+        <h2>{t.inspect}</h2>
+        <div
+          className="tx-equation"
+          role="img"
+          aria-label={
+            zh
+              ? '注意力等于 Q 乘 K 转置除以根号 24，再取 softmax 后乘 V'
+              : 'Attention equals softmax of Q times K transpose over square root of 24, times V'
+          }
+        >
+          <i>A</i> = softmax<span>(</span>
+          <div>
+            <i>
+              QK<sup>T</sup>
+            </i>
+            <i>√{size}</i>
+          </div>
+          <span>)</span>
+          <i>V</i>
+        </div>
+        <div className="tx-qkv">
+          <span>
+            <b>Q</b> {zh ? '当前词元提出的查询' : 'Query from this position'}
+          </span>
+          <span>
+            <b>K</b> {zh ? '当前位置和前面位置的键' : 'Keys up to this position'}
+          </span>
+          <span>
+            <b>V</b> {zh ? '按权重混合的值' : 'Values to mix'}
+          </span>
+        </div>
+      </div>
+      {trace && traced && (
+        <>
           <section className="tx-inspect">
             <div className="tx-pick">
-              <h2>{t.inspect}</h2>
+              <h2>{zh ? '检查一个头' : 'Inspect one head'}</h2>
               <p className="tx-note">{t.hint}</p>
               <label>
                 {t.layer}
@@ -490,10 +606,20 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
                   num(trace.layers[layer]!.mlpNorm[at]!, 1),
                 )}
               </p>
+              <p className="tx-note">
+                {zh
+                  ? '图中只画权重不小于 0.004 的弧线。“叠加其他路径”还画其他位置上权重不小于 0.04 的连线。表格列出这个词元能看到的每个位置。'
+                  : 'The plot draws arcs from 0.004 upward. Choose “Overlay paths” to add links of at least 0.04 for other positions. The table includes every visible source for this token.'}
+              </p>
             </div>
-            {traced && (
-              <div className="tx-math">
-                <h3>{t.mix(word(at))}</h3>
+            <div className="tx-math">
+              <h3>{t.mix(word(at))}</h3>
+              <div
+                className="tx-table-wrap"
+                tabIndex={0}
+                role="region"
+                aria-label={t.mix(word(at))}
+              >
                 <table>
                   <thead>
                     <tr>
@@ -506,8 +632,12 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
                     {ids.slice(0, at + 1).map((_, s) => (
                       <tr key={s} className={s === from ? 'is-on' : ''}>
                         <td>
-                          <button type="button" onClick={() => setSource(s)}>
-                            {word(s)}
+                          <button
+                            type="button"
+                            aria-pressed={s === from}
+                            onClick={() => setSource(s)}
+                          >
+                            {s + 1}. {word(s)}
                           </button>
                         </td>
                         <td>{num(traced.scores[at]![s]!)}</td>
@@ -527,20 +657,29 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
                     ))}
                   </tbody>
                 </table>
-                {at < ids.length - 1 && <p className="tx-note">{t.masked}</p>}
-                <h3>{t.strip(word(at), word(from))}</h3>
-                <Strip values={traced.q[at]!} label="q" />
-                <Strip values={traced.k[from]!} label="k" />
-                <Strip
-                  values={traced.q[at]!.map((v, i) => v * traced.k[from]![i]!)}
-                  label="q × k"
-                />
-                <p className="tx-sum">
-                  {t.sum} = <b>{num(traced.scores[at]![from]!)}</b>
-                </p>
               </div>
-            )}
+              {at < ids.length - 1 && <p className="tx-note">{t.masked}</p>}
+              <h3>{t.strip(word(at), word(from))}</h3>
+              <Strip values={traced.q[at]!} label="q" />
+              <Strip values={traced.k[from]!} label="k" />
+              <Strip values={traced.q[at]!.map((v, i) => v * traced.k[from]![i]!)} label="q × k" />
+              <p className="tx-sum">
+                {t.sum} = <b>{num(traced.scores[at]![from]!)}</b>
+              </p>
+            </div>
           </section>
+          <TransformerValues
+            zh={zh}
+            head={traced}
+            dim={dim}
+            pick={pick}
+            actual={trace.layers[layer]!.joined[at]![head * size + dim]!}
+            token={at}
+            source={from}
+            muted={off.has(key)}
+            word={word}
+            select={setSource}
+          />
         </>
       )}
     </div>

@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Inside a Transformer · 2026-12-26 UTC
+
+The full head view, positional keyboard navigation, six snapshots, token sampling, the source ledger and the common focus mode are live. The Astro check covered 513 files. All 276 unit tests and the four studio verification scripts passed. The 34 targeted Chrome cases passed across the first and corrected runs, including a 16-case recheck. The final 264 bilingual width checks passed on all eleven older explainer routes. Next, trace the loss through the 25 parameters of the backpropagation lab. The current local tip still needs the explicitly approved private push and a fresh static build.
+
+
 ## Interactive explainer index · 2026-12-26 UTC
 
 All 14 routes have a live preview, runnable Python and short worked commentary. The complete training handoff replays 0–24 cat updates in its own session, isolated from the main experiment. 508 files checked, 273 Vitest cases and 12 focused Chrome tests passed, plus 336 responsive checks. See the studio check for numerical parity. The full explainer workspaces and library still need a review together with the final static build.
