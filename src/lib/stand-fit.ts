@@ -7,7 +7,7 @@ export function standFit(w: number, b: number) {
   const average = days.reduce((s, d) => s + d.cups, 0) / days.length;
   const sst = days.reduce((s, d) => s + (d.cups - average) ** 2, 0);
   const sse = days.reduce((s, d) => s + (d.cups - predicted(d.temp)) ** 2, 0);
-  return { predicted, mse: sse / days.length, r2: 1 - sse / sst };
+  return { predicted, average, sse, sst, mse: sse / days.length, r2: 1 - sse / sst };
 }
 
 export function standPython(w: number, b: number) {

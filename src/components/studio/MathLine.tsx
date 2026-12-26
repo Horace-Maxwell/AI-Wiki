@@ -57,6 +57,7 @@ export const MathLine = memo(function MathLine({
       data-compact={compact}
       onKeyDown={(e) => {
         if (open && e.key === 'Escape') {
+          e.preventDefault();
           e.stopPropagation();
           close();
         }

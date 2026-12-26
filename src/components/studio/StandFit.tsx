@@ -1,4 +1,6 @@
-import { useState, lazy, Suspense } from 'react';
+import { useId, useState, lazy, Suspense } from 'react';
+import Formula from '../lesson/Formula';
+import { MathLine, numberTex as fmt } from './MathLine';
 import { ArrowRight, CodeXml, RotateCcw } from 'lucide-react';
 import type { Locale } from '../../lib/types';
 import { days } from '../../lib/one-knob';
@@ -11,11 +13,17 @@ export default function StandFit({ locale }: { locale: Locale }) {
   const [w, slope] = useState(2.6),
     [b, intercept] = useState(3);
   const [run, setRun] = useState<string>();
-  const { predicted, mse, r2 } = standFit(w, b);
+  const { predicted, average, sse, sst, mse, r2 } = standFit(w, b);
+  const [inspect, setInspect] = useState(false);
+  const [day, choose] = useState(2);
+  const group = useId();
+  const { temp, cups } = days[day]!;
+  const guess = predicted(temp);
+  const miss = Number((cups - guess).toFixed(2));
   const code = standPython(w, b);
   const x = (t: number) => 54 + t * 17,
     y = (v: number) => 285 - 2.1 * v;
-  const model = `y = ${w.toFixed(1)}x ${b < 0 ? '−' : '+'} ${Math.abs(b)}`;
+  const model = String.raw`\hat y=${w.toFixed(1)}x+${b}`;
   return (
     <>
       <div className="stand">
@@ -84,6 +92,32 @@ export default function StandFit({ locale }: { locale: Locale }) {
               strokeLinecap="round"
               strokeWidth="4"
             />
+            {inspect && (
+              <g pointerEvents="none">
+                <circle
+                  cx={x(temp)}
+                  cy={y(cups)}
+                  r={15}
+                  stroke="var(--blue-strong)"
+                  strokeWidth={2.8}
+                  fill="none"
+                />
+                <path
+                  d={`M${x(temp)} ${y(cups)}V${y(guess)}`}
+                  stroke="var(--orange-text)"
+                  strokeWidth="5"
+                  strokeLinecap="round"
+                />
+                <circle
+                  cx={x(temp)}
+                  cy={y(guess)}
+                  r={6}
+                  stroke="var(--paper)"
+                  strokeWidth="2.2"
+                  fill="var(--orange-text)"
+                />
+              </g>
+            )}
             {days.map((d) => (
               <circle
                 key={d.temp}
@@ -102,14 +136,18 @@ export default function StandFit({ locale }: { locale: Locale }) {
             <dl aria-live="polite">
               <div>
                 <dt>{zh ? '预测线' : 'Your line'}</dt>
-                <dd>{model}</dd>
+                <dd>
+                  <Formula tex={model} />
+                </dd>
               </div>
               <div>
                 <dt>{zh ? '均方误差' : 'Mean squared error'}</dt>
                 <dd>{mse.toFixed(2)}</dd>
               </div>
               <div>
-                <dt>R²</dt>
+                <dt>
+                  <Formula tex="R^2" />
+                </dt>
                 <dd>{r2.toFixed(3)}</dd>
               </div>
             </dl>
@@ -174,7 +212,7 @@ export default function StandFit({ locale }: { locale: Locale }) {
             <RotateCcw size={17} />
           </button>
         </div>
-        <details className="stand-help">
+        <details className="stand-help" onToggle={(e) => setInspect(e.currentTarget.open)}>
           <summary>
             {zh
               ? `28 °C 时，预测卖出 ${predicted(28).toFixed(1)} 杯。怎样判断这条线好不好？`
@@ -185,6 +223,58 @@ export default function StandFit({ locale }: { locale: Locale }) {
               ? '橙线越短，表示那一天猜得越准。把 5 个误差各自平方再取平均，就得到均方误差，越小越好。R² 用每天都猜平均销量作参照。它等于 1 表示完全拟合，小于 0 表示还不如猜平均数。两项都是在这 5 天上算的。要知道明天准不准，还得看没参与调参的新数据。'
               : 'A shorter orange line means a smaller miss that day. Square each of the 5 misses and take the mean. A lower mean squared error is better. R² compares the line with always guessing average sales. A perfect fit gives 1. A negative score is worse than the average guess. These are scores on the same 5 days you adjusted the line on. Save fresh days to test your prediction.'}
           </p>
+          {inspect && (
+            <>
+              <fieldset className="stand-days">
+                <legend>
+                  {zh ? '选一天，核对橙线的长度' : 'Pick a day and check the orange line'}
+                </legend>
+                {days.map(({ temp }, i) => (
+                  <label key={temp}>
+                    <input
+                      type="radio"
+                      name={group}
+                      value={i}
+                      checked={day === i}
+                      onChange={() => choose(i)}
+                    />
+                    {temp}°C
+                  </label>
+                ))}
+              </fieldset>
+              <p aria-live="polite">
+                {zh
+                  ? `当天卖了 ${cups} 杯，直线预测 ${guess.toFixed(1)} 杯。${miss === 0 ? '刚好猜中。' : `${miss > 0 ? '少估' : '多估'}了 ${fmt(Math.abs(miss), 1)} 杯。`}`
+                  : `The stand sold ${cups} cups. Your line predicted ${guess.toFixed(1)}. ${miss === 0 ? 'An exact hit.' : `You ${miss > 0 ? 'underestimated' : 'overestimated'} by ${fmt(Math.abs(miss), 1)} ${Math.abs(miss) === 1 ? 'cup' : 'cups'}.`}`}
+              </p>
+              <MathLine
+                zh={zh}
+                compact
+                label={zh ? '当天的平方误差' : 'Squared miss for this day'}
+                rule={String.raw`e_{${day + 1}}^2=(y_{${day + 1}}-\hat y_{${day + 1}})^2`}
+                value={String.raw`(${cups}-${fmt(guess, 1)})^2=${fmt(miss ** 2, 2)}`}
+              />
+              <MathLine
+                zh={zh}
+                compact
+                label={zh ? '五天的平均值' : 'Average over all five days'}
+                rule={String.raw`\mathrm{MSE}=\dfrac15\sum_{i=1}^{5}e_i^2`}
+                value={String.raw`\dfrac{${fmt(sse, 2)}}5=${fmt(mse, 3)}`}
+              />
+              <p>
+                {zh
+                  ? `如果每天都猜均值 ${fmt(average)} 杯，五天的平方误差加起来是 ${fmt(sst)}。用直线的总误差除以这个数，就知道还剩多少。用 1 减去这个比例，就得到 R²。`
+                  : `Guess ${fmt(average)} cups every day, the five-day mean, and the squared misses add up to ${fmt(sst)}. What fraction of that error remains with your line? Subtract that fraction from 1 to get R².`}
+              </p>
+              <MathLine
+                zh={zh}
+                compact
+                label={zh ? '与每天都猜均值相比' : 'Compared with always guessing the mean'}
+                rule={String.raw`R^2=1-\dfrac{\sum_i e_i^2}{\sum_i(y_i-\bar y)^2}`}
+                value={String.raw`1-\dfrac{${fmt(sse, 2)}}{${fmt(sst)}}\approx ${fmt(r2, 4)}`}
+              />
+            </>
+          )}
         </details>
       </div>
       {run && (

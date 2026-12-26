@@ -3,6 +3,8 @@ import { ArrowRight, CodeXml, Expand, RotateCcw, X } from 'lucide-react';
 import { type MiniQuestion } from '../../data/experiments';
 import type { Locale } from '../../lib/types';
 import { formatNumber } from '../../lib/kv-lab';
+import { MathLine } from './MathLine';
+import { exampleEquation, exampleQuantity } from '../../lib/study-equations';
 import { MiniCaption, QuestionPlot } from './QuestionPlots';
 import ExampleCode, { type Snapshot } from './ExampleCode';
 import '../../styles/questions.css';
@@ -78,6 +80,7 @@ export default function LiveExample({ locale, active }: { locale: Locale; active
         <p className="question-answer" aria-live="polite">
           <MiniCaption id={id} n={value} zh={zh} />
         </p>
+        <MathLine zh={zh} compact label={exampleQuantity(id, zh)} {...exampleEquation(id, value)} />
       </>
     );
   };

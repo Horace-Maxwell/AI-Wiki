@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## From one orange line to a five-day score · 2026-12-26 UTC
+
+Live, labeled TeX for 32 prompts and four phases of every study step. Trace a selected day on the first diagram and compare against the mean. The strict grid, reader and trace suite passed 12 unit tests, 7 development browser tests, and 894 layout checks on 210 equation pairs. Static baseline 995b007b8 passed 2,650 pages, 8,976 display equations, 90 reader pages, worked-math, and review scans. Its full browser run is still in progress. Rebuild after the next changes.
+
+
 ## Compute the examples on question and path pages · 2026-12-26 UTC
 
 Inline prompts and live equations on the 72 quantitative quizzes and nine quantitative path stops. The projection, gradient and QKV example states use the same variables as their diagrams. 421 unit tests and the 94-page formula and label sweep passed. Next verify the latest static output and complete the explainer equations.

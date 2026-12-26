@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import type { MiniQuestion } from '../../data/experiments';
 import { formatNumber } from '../../lib/kv-lab';
+import { MathLine } from './MathLine';
+import { studyEquations, exampleQuantity } from '../../lib/study-equations';
 import { isExample, isGridValue, studyFrames } from '../../lib/study-frames';
 import type { Locale } from '../../lib/types';
 import ExampleCode, { type Snapshot } from './ExampleCode';
@@ -233,6 +235,16 @@ function Trace({
           {frame}
         </p>
       </div>
+      <MathLine
+        zh={zh}
+        label={
+          phase === 3 && (id === 'attention' || id === 'sample')
+            ? exampleQuantity(id, zh)
+            : labels[phase]!
+        }
+        compact
+        {...studyEquations(id, n)[phase]!}
+      />
     </>
   );
 }
