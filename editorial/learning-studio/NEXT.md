@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Twenty-four small experiments with live Python · 2026-12-26 UTC
+
+Try `/en/labs/attention/?a=1&b=1&stage=3&pick=2`, `/zh/labs/causal/?a=0.1&b=4` and `/en/labs/search/`. Each experiment has a numerical animation, a four-stage walkthrough, two trials, reversible comparisons, a prediction, KaTeX and independently editable Python. See `experiments.sha256`. 49 unit tests, 12 browser scenarios, 1,152 layout checks, 579-file Astro diagnostics and 1,858 Python runs passed. Next inspect the library and the shared player on article and paper pages.
+
+
 ## A working link while the model loads · 2026-12-26 UTC
 
 The first 2,650-page pass after the optimizer revision caught two missing static fragments. The formula now exists without the model. Both raw responses, failed-weight rendering and four interactive regression cases passed on preview. Rebuild and rescan before packaging. See `formula-link.sha256`.

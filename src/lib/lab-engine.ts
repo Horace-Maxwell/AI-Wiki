@@ -7,6 +7,36 @@ export interface Point {
 }
 export interface LabResult {
   points?: Point[];
+  /** Intermediate values from the same run as the answer, for interactive inspection. */
+  trace?: {
+    visits?: number[];
+    frontier?: { cell: number; distance: number; estimate: number }[][];
+    solution?: number[];
+    left?: number[][];
+    links?: [number, number, number][];
+    input?: number[][];
+    kernel?: number[][];
+    before?: Point[];
+    assignment?: number[];
+    coefficients?: number[];
+    domains?: number[][][];
+    directions?: number[][];
+    pulls?: { arm: number; reward: number; estimate: number }[];
+    initial?: string[][];
+    pairs?: { pair: string[]; count: number }[][];
+    words?: string[][][];
+    output?: number[][];
+    qUpdate?: {
+      from: number;
+      action: number;
+      to: number;
+      reward: number;
+      old: number;
+      future: number;
+      target: number;
+      value: number;
+    };
+  };
   line?: Point[];
   matrix?: number[][];
   rowLabels?: string[];
@@ -164,6 +194,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
       });
       return {
         points: train,
+        trace: { coefficients: w },
         line,
         stats: [
           stat(
@@ -191,12 +222,16 @@ export function runLab(id: string, a: number, b: number): LabResult {
         open = [0],
         visited = new Set<number>();
       g[0] = 0;
+      const frontier: { cell: number; distance: number; estimate: number }[][] = [];
+      const visits: number[] = [];
       const h = (i: number) => 10 - Math.floor(i / n) - (i % n);
       while (open.length) {
         open.sort((x, y) => g[x] + b * h(x) - (g[y] + b * h(y)));
+        frontier.push(open.map((cell) => ({ cell, distance: g[cell], estimate: h(cell) })));
         const v = open.shift()!;
         if (visited.has(v)) continue;
         visited.add(v);
+        visits.push(v);
         if (v === 35) break;
         for (const next of [v - 1, v + 1, v - n, v + n]) {
           if (
@@ -217,6 +252,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
       const path = new Set<number>();
       if (Number.isFinite(g[35])) for (let p = 35; p !== -1; p = parent[p]) path.add(p);
       return {
+        trace: { frontier, visits, solution: [...path].reverse() },
         matrix: Array.from({ length: n }, (_, r) =>
           Array.from({ length: n }, (_, c) =>
             walls.has(r * n + c) ? -1 : path.has(r * n + c) ? 2 : visited.has(r * n + c) ? 1 : 0,
@@ -234,6 +270,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
     }
     case 'minimax': {
       const leaves = [a, 5, 6, 9, 1, 2, 0, -1];
+      const visits: number[] = [];
       let visited = 0,
         pruned = 0;
       const recurse = (
@@ -245,6 +282,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
       ): number => {
         if (hi - lo === 1) {
           visited++;
+          visits.push(lo);
           return leaves[lo];
         }
         const mid = (lo + hi) / 2,
@@ -275,6 +313,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
       const value = recurse(0, 8, true, -Infinity, Infinity);
       return {
         matrix: [leaves],
+        trace: { visits },
         stats: [
           stat('根节点价值', 'Root value', value),
           stat('访问叶节点', 'Visited leaves', visited),
@@ -300,6 +339,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
             : [[-1, 2], [1]];
       const steps = clauses.map((c) => JSON.stringify(c));
       const known = new Set(steps);
+      const links: [number, number, number][] = [];
       let empty = false;
       for (let round = 0; round < Math.round(b) && !empty; round++) {
         const additions: number[][] = [];
@@ -318,6 +358,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
                 if (!known.has(key)) {
                   known.add(key);
                   additions.push(res);
+                  links.push([i, j, lit]);
                   steps.push(
                     `${JSON.stringify(clauses[i])} + ${JSON.stringify(clauses[j])} → ${key}`,
                   );
@@ -332,6 +373,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
       }
       return {
         steps,
+        trace: { links, left: clauses },
         stats: [
           stat('得到空子句', 'Empty clause derived', empty ? 'yes' : 'no'),
           stat('子句数量', 'Clauses', clauses.length),
@@ -344,6 +386,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
     }
     case 'constraints': {
       const domains = [[Math.round(a)], [1, 2, 3].filter((v) => v !== Math.round(b)), [1, 2, 3]];
+      const changes = [domains.map((d) => [...d])];
       let changed = true;
       while (changed) {
         changed = false;
@@ -353,11 +396,13 @@ export function runLab(id: string, a: number, b: number): LabResult {
               const next = domains[i].filter((x) => domains[j].some((y) => x !== y));
               if (next.length !== domains[i].length) {
                 domains[i] = next;
+                changes.push(domains.map((d) => [...d]));
                 changed = true;
               }
             }
       }
       return {
+        trace: { domains: changes },
         matrix: domains.map((d) => [1, 2, 3].map((v) => Number(d.includes(v)))),
         rowLabels: ['X', 'Y', 'Z'],
         columnLabels: ['1', '2', '3'],
@@ -402,11 +447,15 @@ export function runLab(id: string, a: number, b: number): LabResult {
       let centers: Point[] = Array.from({ length: k }, (_, i) => ({
         ...points[(i * 11) % points.length],
       }));
+      let before = centers,
+        assignment: number[] = [];
       let assignments: number[] = [];
       for (let iter = 0; iter < Math.round(b); iter++) {
         assignments = points.map((p) =>
           centers.reduce((best, c, i) => (squared(p, c) < squared(p, centers[best]) ? i : best), 0),
         );
+        assignment = assignments;
+        before = centers;
         centers = centers.map((c, i) => {
           const ps = points.filter((_, j) => assignments[j] === i);
           return ps.length
@@ -425,6 +474,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
           ...points.map((p, i) => ({ ...p, group: assignments[i] })),
           ...centers.map((p, i) => ({ ...p, group: i, label: `C${i}` })),
         ],
+        trace: { before, assignment },
         stats: [
           stat(
             '簇内平方和',
@@ -544,6 +594,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
         ),
       );
       return {
+        trace: { input, kernel },
         matrix: out,
         steps: [`Input: ${JSON.stringify(input)}`, `Kernel: ${JSON.stringify(kernel)}`],
         stats: [
@@ -589,6 +640,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
       const row = weights[Math.round(b)],
         out = [row[0] + row[2], row[1] + row[2]];
       return {
+        trace: { output: weights.map((row) => [row[0] + row[2], row[1] + row[2]]) },
         matrix: weights,
         rowLabels: ['The', 'cat', 'sat'],
         columnLabels: ['The', 'cat', 'sat'],
@@ -615,6 +667,9 @@ export function runLab(id: string, a: number, b: number): LabResult {
       ];
       let words = texts[Math.round(b)].split(' ').map((w) => [...w, '</w>']);
       const steps: string[] = [];
+      const initial = words;
+      const stages = [words];
+      const history: { pair: string[]; count: number }[][] = [];
       for (let iter = 0; iter < Math.round(a); iter++) {
         const pairs = new Map<string, number>();
         for (const w of words)
@@ -622,7 +677,9 @@ export function runLab(id: string, a: number, b: number): LabResult {
             const key = JSON.stringify([w[i], w[i + 1]]);
             pairs.set(key, (pairs.get(key) ?? 0) + 1);
           }
-        const best = [...pairs].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))[0];
+        const ordered = [...pairs].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0], 'en'));
+        const best = ordered[0];
+        history.push(ordered.map(([key, count]) => ({ pair: JSON.parse(key), count })));
         if (!best) break;
         const [left, right] = JSON.parse(best[0]) as string[];
         words = words.map((w) => {
@@ -635,9 +692,11 @@ export function runLab(id: string, a: number, b: number): LabResult {
           }
           return out;
         });
+        stages.push(words);
         steps.push(`${left} + ${right} → ${left + right} (${best[1]})`);
       }
       return {
+        trace: { initial, pairs: history, words: stages },
         steps: [...steps, ...words.map((w) => w.join(' | '))],
         stats: [
           stat(
@@ -681,7 +740,8 @@ export function runLab(id: string, a: number, b: number): LabResult {
         variance = 0.2 * alpha + 1 - alpha,
         root = Math.sqrt(alpha);
       const noisy: Point[] = [],
-        denoised: Point[] = [];
+        denoised: Point[] = [],
+        before: Point[] = [];
       for (let i = 0; i < 90; i++) {
         const mu = i % 2 ? -2 : 2,
           x0 = { x: mu + Math.sqrt(0.2) * normal(r), y: Math.sqrt(0.2) * normal(r) },
@@ -696,6 +756,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
         const scoreX =
             (ws[0] * (-2 * root - x.x)) / variance + (ws[1] * (2 * root - x.x)) / variance,
           scoreY = -x.y / variance;
+        before.push(x0);
         noisy.push({ ...x, group: 0 });
         denoised.push({
           x: (x.x + (1 - alpha) * scoreX) / root,
@@ -704,6 +765,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
         });
       }
       return {
+        trace: { before },
         points: [...noisy, ...denoised],
         stats: [
           stat('保留信号比例', 'Signal fraction', alpha),
@@ -743,6 +805,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
       let reward = 0,
         regret = 0;
       const line: Point[] = [];
+      const pulls: { arm: number; reward: number; estimate: number }[] = [];
       for (let t = 0; t < Math.round(b); t++) {
         const arm =
           t < 3
@@ -753,12 +816,14 @@ export function runLab(id: string, a: number, b: number): LabResult {
         const outcome = Number(r() < probabilities[arm]);
         counts[arm]++;
         values[arm] += (outcome - values[arm]) / counts[arm];
+        pulls.push({ arm, reward: outcome, estimate: values[arm] });
         reward += outcome;
         regret += 0.7 - probabilities[arm];
         line.push({ x: t + 1, y: regret });
       }
       return {
         line,
+        trace: { pulls },
         matrix: [counts, values],
         rowLabels: ['Pulls', 'Mean reward'],
         columnLabels: ['p=.2', 'p=.4', 'p=.7'],
@@ -776,6 +841,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
       const q = Array.from({ length: 16 }, () => [0, 0, 0, 0]),
         r = seeded(27);
       let success = 0;
+      let qUpdate: NonNullable<LabResult['trace']>['qUpdate'];
       const next = (s: number, action: number) => {
         const row = Math.floor(s / 4),
           col = s % 4;
@@ -798,7 +864,11 @@ export function runLab(id: string, a: number, b: number): LabResult {
             terminal = ns === 15,
             reward = terminal ? 1 : -0.01,
             target = reward + (terminal ? 0 : 0.95 * Math.max(...q[ns]));
+          const old = q[s][action];
+          const future = terminal ? 0 : Math.max(...q[ns]);
           q[s][action] += 0.3 * (target - q[s][action]);
+          if (s === 0)
+            qUpdate = { from: s, action, to: ns, reward, old, future, target, value: q[s][action] };
           s = ns;
           if (terminal) {
             success++;
@@ -807,6 +877,7 @@ export function runLab(id: string, a: number, b: number): LabResult {
         }
       }
       return {
+        trace: { directions: q, qUpdate },
         matrix: Array.from({ length: 4 }, (_, i) =>
           Array.from({ length: 4 }, (_, j) => Math.max(...q[i * 4 + j])),
         ),
@@ -824,8 +895,8 @@ export function runLab(id: string, a: number, b: number): LabResult {
       const observed = 2 + b * (2 * a - 1);
       return {
         matrix: [
-          [1 - a, a],
           [a, 1 - a],
+          [1 - a, a],
         ],
         rowLabels: ['C=0', 'C=1'],
         columnLabels: ['T=0', 'T=1'],
