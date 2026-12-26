@@ -32,7 +32,7 @@ export default function SoftmaxBars({
           onChange={setHeat}
         />
       )}
-      <table>
+      <table className="compact-cards">
         <thead>
           <tr>
             <th>{zh ? '选项' : 'Option'}</th>
@@ -53,9 +53,21 @@ export default function SoftmaxBars({
           {label.map((name, i) => (
             <tr key={name}>
               <td>{name}</td>
-              <td>{show(scores[i]!)}</td>
-              <td>{show(Math.exp(scores[i]! / heat), 3)}</td>
-              <td>
+              <td data-key={zh ? '得分' : 'Score'}>{show(scores[i]!)}</td>
+              <td
+                data-key={
+                  temperature
+                    ? zh
+                      ? 'exp(得分 ÷ 温度)'
+                      : 'exp(score ÷ temperature)'
+                    : zh
+                      ? 'exp(得分)'
+                      : 'exp(score)'
+                }
+              >
+                {show(Math.exp(scores[i]! / heat), 3)}
+              </td>
+              <td data-key={zh ? '占比' : 'Share'}>
                 <span className="knob-share">
                   <i style={{ width: percent(shares[i]!), background: 'var(--blue)' }} />
                 </span>

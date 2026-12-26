@@ -1,5 +1,13 @@
 # Learning studio · handoff
 
+## Reader and course map · 2026-12-26 UTC
+
+The [reader manifest](reader.sha256) identifies the 94 inputs to this pass. Verify a milestone against its own commit, identified with `git log -1 --format=%H -- editorial/learning-studio/reader.sha256`. The previous [studio manifest](studio.sha256) belongs to d38f0875d. Neither file is a list of current hashes after subsequent edits.
+
+Codex compared the [concepts](ART-DIRECTION.md), checked both languages of the questions and prediction answers against the lesson code, and kept every existing MDX file. The technical review of an underlying article applies only to that article. The new prompts and graphics have automated checks and AI review. No new independent reviews or research-guide credits. The regenerated course has 45 lesson pairs. Bookmarks stay separate from completion. The new dark panels keep the original data, with a special live masking example for the Transformer.
+
+`npm run check`, 215 Vitest tests, `validate:preview`, guidance tests, prose scan, static build and Pagefind passed. `test:studio-index` and the static checker covered 2,650 pages, 8,612 display equations and 1,203 diagrams. A first pass of the new targeted browser set had 75 passes and two problems. The course preview now loads immediately. The no-script navigation test uses the managed Playwright page instead of a second context. The rebuilt 13-test reader and phone set passed. A full 90-lesson phone scan passed at 320 px in English and 390 px in Chinese. The lesson toolbar icons were restored after its build started, which requires checking against the next complete build. Continue with checkpoint replay, cache sharing and paper evidence, then rerun the shared release checks.
+
 2026-12-26 UTC. Worktree `AI-Wiki`, branch `codex/learning-studio`, based on `8eeec2d4a54983c186af4525920fd67731ec244b`. The starting point was checked against GitHub main and the second checkout. The archive remote is Horace-Maxwell/AI-Wiki-archive. Only private branch backup is in scope. No deployment or change in visibility. Use `git log -1 --format=%H -- editorial/learning-studio/NEXT.md` to identify the revision of this record. The accompanying [SHA-256 manifest](studio.sha256) names the reviewed teaching and software inputs, independent of build timestamps. Check from the repository root with `shasum -a 256 -c editorial/learning-studio/studio.sha256`.
 
 ## Implemented

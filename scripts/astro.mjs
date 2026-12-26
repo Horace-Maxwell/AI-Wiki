@@ -17,7 +17,7 @@ const result = spawnSync(
   [...heap, resolve(dirname(packagePath), binary), ...process.argv.slice(2)],
   {
     stdio: 'inherit',
-    env: { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' },
+    env: { ...process.env, ASTRO_TELEMETRY_DISABLED:'1', AI_WIKI_DEV_CACHE:process.argv[2]==='dev'?'1':'0' },
   },
 );
 if (result.error) throw result.error;

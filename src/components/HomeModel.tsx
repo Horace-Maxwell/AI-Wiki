@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw, PencilLine, Check, X } from 'lucide-react';
 import { homePrediction, type HomePrediction } from '../lib/home-prediction';
 import type { Locale } from '../lib/types';
+import ModelLayers from './ModelLayers';
 import { useMini } from './lesson/useMini';
 
 const copy = {
@@ -24,8 +25,8 @@ const copy = {
     invalid: 'Use English letters, numbers or punctuation, up to 32 tokens.',
     inspect: 'Inspect layer',
     layer: 'Layer',
-    hint: 'Color shows attention in the first head. Open a layer to inspect its numbers.',
-    end: 'The diagram shows the last seven pieces.',
+    hint: 'Each stack is one layer. From the top down, its four sheets show four attention heads. A brighter, taller tile means a larger attention weight. Open a layer to see the numbers.',
+    end: 'The squares cover the last seven tokens at most. A word can span several tokens. Earlier tokens still count.',
     prompt: 'Prompt',
   },
   zh: {
@@ -47,142 +48,13 @@ const copy = {
     invalid: '请输入英文、数字或英文标点，最多 32 个词元。',
     inspect: '查看第几层的计算',
     layer: '第',
-    hint: '颜色深浅表示第一个注意力头的权重。点开一层就能查看具体数字。',
-    end: '图中展示最后七个词元。',
+    hint: '每叠代表一层，从上到下是四个注意力头。方块越亮、越高，注意力权重越大。点一层查看具体数字。',
+    end: '每个网格最多画出最后七个词元。一个单词可能要拆成几个词元，更早的词元仍然参与计算。',
     prompt: '开头',
   },
 };
 
 const LIMIT = 40;
-
-function LayerStack({ matrix, cx }: { matrix: number[][]; cx: number }) {
-  const cell = 108 / matrix.length;
-  return (
-    <g strokeLinejoin="round">
-      {[30, 15, 0].map((dy) => (
-        <g key={dy} transform={`matrix(1 0 -.79 .69 ${cx - 11} ${61 + dy})`}>
-          <rect width="108" height="108" rx="1.5" fill="var(--paper)" />
-          {matrix.map((row, i) =>
-            row.map((value, j) => (
-              <rect
-                key={i + '-' + j}
-                x={j * cell}
-                y={i * cell}
-                width={cell}
-                height={cell}
-                fill="var(--blue)"
-                opacity={value ? (0.09 + Math.sqrt(value) * 0.91) * (dy ? 0.42 : 1) : 0}
-                stroke="none"
-              />
-            )),
-          )}
-          {matrix.slice(1).map((_, i) => {
-            const v = (i + 1) * cell;
-            return (
-              <path
-                key={i}
-                d={`M0 ${v}h108M${v} 0v108`}
-                stroke="var(--blue)"
-                opacity=".6"
-                strokeWidth="1"
-              />
-            );
-          })}
-          <rect
-            width="108"
-            height="108"
-            rx="1.5"
-            fill="none"
-            stroke="var(--blue-strong)"
-            strokeWidth="1.8"
-          />
-        </g>
-      ))}
-    </g>
-  );
-}
-
-function PredictionDiagram({ sample, locale }: { sample: HomePrediction; locale: Locale }) {
-  const t = copy[locale];
-  const last = sample.pieces.slice(-7);
-  const labels = sample.layers.map((_, i) =>
-    locale === 'zh' ? `第 ${i + 1} 层` : `Layer ${i + 1}`,
-  );
-  return (
-    <div className="model-stage">
-      <div className="model-tokens" aria-hidden="true">
-        {last.map((part, i) => (
-          <span lang="en" key={i} title={part}>
-            {part.trim() || '␣'}
-          </span>
-        ))}
-      </div>
-      <svg className="model-circuit" viewBox="0 0 760 210" aria-hidden="true">
-        <g fill="none" stroke="var(--blue)" strokeWidth="1.35">
-          {last.map((_, i) => {
-            const x = 6 + ((i + 0.5) * 600) / last.length;
-            return (
-              <path key={i} d={`M${x} 0 C${x} ${20 + i * 2} ${123 + i * 3} 18 ${123 + i * 3} 61`} />
-            );
-          })}
-          {[191, 395].map((x) => (
-            <path key={x} strokeWidth="2.6" d={`M${x} 115h27m-7-7 7 7-7 7`} />
-          ))}
-        </g>
-        {sample.layers.map((matrix, i) => (
-          <LayerStack key={i} matrix={matrix} cx={103 + i * 204} />
-        ))}
-        {sample.guesses.map(({ text, p }, i) => {
-          const y = 27 + 35 * i;
-          return (
-            <g key={i} className="stage-guess">
-              <path
-                d={`M${588 - i * 7} ${83 + i * 12} C625 ${83 + i * 12} 605 ${y} 643 ${y}`}
-                stroke="var(--blue)"
-                fill="none"
-                strokeDasharray="3 4"
-                opacity={i ? 0.48 : 1}
-                strokeWidth={1.2 + 2 * p}
-              />
-              <rect
-                x="644"
-                y={y - 14}
-                width="111"
-                height="28"
-                rx="6"
-                fill="var(--paper)"
-                stroke={i ? 'var(--line-strong)' : 'var(--blue)'}
-                strokeWidth="1.35"
-              />
-              <text
-                x="699"
-                y={y + 6}
-                fontSize={text.length > 10 ? 13 : 17}
-                textAnchor="middle"
-                fill="var(--ink)"
-                fontWeight={i ? 500 : 700}
-              >
-                {text.trim().slice(0, 12) || '␣'}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-      <div className="stage-links">
-        {labels.map((label, i) => (
-          <a
-            key={label}
-            aria-label={`${t.inspect} · ${label}`}
-            title={t.hint}
-            href={`/${locale}/explainers/transformer/?ids=${sample.ids.join('.')}&layer=${i + 1}&k=5`}
-          >
-            <span>{label}</span>
-          </a>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 export default function HomeModel({ locale, first }: { locale: Locale; first: HomePrediction }) {
   const t = copy[locale];
@@ -231,12 +103,12 @@ export default function HomeModel({ locale, first }: { locale: Locale; first: Ho
     setInvalid(false);
   };
   return (
-    <div className="home-model">
+    <div className="home-model" data-writing={writing}>
       <div className="model-actions">
         <h2>{t.label}</h2>
-        <button type="button" onClick={reset}>
-          <RotateCcw size={16} />
-          {t.again}
+        <button type="button" onClick={reset} aria-label={t.again}>
+          <RotateCcw size={18} />
+          {locale === 'en' ? 'Reset' : '重置'}
         </button>
       </div>
       <div className="model-plot">
@@ -303,7 +175,9 @@ export default function HomeModel({ locale, first }: { locale: Locale; first: Ho
             <PencilLine size={17} />
           </button>
         )}
-        {!editing && <PredictionDiagram sample={sample} locale={locale} />}
+        {!editing && (
+          <ModelLayers sample={sample} locale={locale} hint={t.hint} inspect={t.inspect} />
+        )}
         <p
           hidden={editing}
           className={`home-model-text ${sample === first ? 'home-initial' : ''}`}
@@ -367,6 +241,13 @@ export default function HomeModel({ locale, first }: { locale: Locale; first: Ho
         <p>
           {t.hint} {t.note} {t.end}
         </p>
+        <div className="native-tokens">
+          {sample.ids.map((id, i) => (
+            <code key={i} lang="en">
+              {sample.pieces[i]!.replaceAll(' ', '␣')} <small>{id}</small>
+            </code>
+          ))}
+        </div>
       </details>
     </div>
   );

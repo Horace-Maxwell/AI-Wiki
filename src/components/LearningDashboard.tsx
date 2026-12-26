@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { stages } from '../data/study';
 import { repairs } from '../data/repairs';
 import {
+  bookmarkLesson,
   emptyProgress,
   exportLimit,
   loadProgress,
@@ -48,7 +49,11 @@ export default function LearningDashboard({
     const refresh = () => setP(loadProgress());
     refresh();
     window.addEventListener('storage', refresh);
-    return () => window.removeEventListener('storage', refresh);
+    window.addEventListener('aiwiki:progress', refresh);
+    return () => {
+      window.removeEventListener('storage', refresh);
+      window.removeEventListener('aiwiki:progress', refresh);
+    };
   }, []);
   function download() {
     const blob = new Blob([JSON.stringify(p, null, 2)], { type: 'application/json' });
@@ -70,7 +75,8 @@ export default function LearningDashboard({
       )
         throw Error('topic');
       if (Object.keys(data.projects).some((id) => !projectIds.includes(id))) throw Error('project');
-      if (data.lessons.some((id) => !lessonIds.includes(id))) throw Error('lesson');
+      if ([...data.lessons, ...(data.lessonBookmarks ?? [])].some((id) => !lessonIds.includes(id)))
+        throw Error('lesson');
       if (Object.keys(data.repairs ?? {}).some((id) => !repairs.some((r) => r.id === id)))
         throw Error('repair');
       if (Object.keys(data.checkpoints ?? {}).some((id) => !stages.some((s) => s.id === id)))
@@ -158,6 +164,32 @@ export default function LearningDashboard({
       <p role="status" className="status-line">
         {message}
       </p>
+      {!!p.lessonBookmarks?.length && (
+        <section id="saved-lessons" className="notebook-list">
+          <h2>
+            {zh ? '收藏的课程' : 'Saved lessons'} <span>({p.lessonBookmarks.length})</span>
+          </h2>
+          {p.lessonBookmarks
+            .filter((id) => lessonIds.includes(id))
+            .map((id) => (
+              <div className="topic-item" key={id}>
+                <a href={`/${locale}/learn/${id}/`}>{noteTitles['learn/' + id]}</a>
+                <button
+                  type="button"
+                  className="button small"
+                  onClick={() => {
+                    if (!bookmarkLesson(id))
+                      setMessage(
+                        zh ? '浏览器未能保存此更改。' : 'The browser could not save this change.',
+                      );
+                  }}
+                >
+                  {zh ? '移除' : 'Remove'}
+                </button>
+              </div>
+            ))}
+        </section>
+      )}
       <section className="notebook-list" id="notes">
         <h2>
           {zh ? '我的笔记' : 'Study notes'} <span>({Object.keys(p.notes ?? {}).length})</span>

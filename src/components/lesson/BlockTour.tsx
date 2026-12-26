@@ -1,3 +1,4 @@
+import Playback from './Playback';
 import { useState } from 'react';
 import { mix } from '../../lib/lesson-llm';
 import { show } from '../../lib/lesson-math';
@@ -42,6 +43,7 @@ const stages = (() => {
 export default function BlockTour({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [step, setStep] = useState(0);
+  const [[r, c], choose] = useState<[number, number]>([1, 0]);
   const names = zh
     ? ['进来', '注意力算出的改动', '加回去', '小网络算出的改动', '再加回去']
     : [
@@ -67,7 +69,7 @@ export default function BlockTour({ locale }: { locale: Locale }) {
         'Add once more. The table going out is still 3 × 4, ready for the next block.',
       ];
   return (
-    <div className="knob">
+    <div className="knob block-tour">
       <ol className="knob-steps">
         {names.map((n, i) => (
           <li key={i}>
@@ -89,30 +91,48 @@ export default function BlockTour({ locale }: { locale: Locale }) {
                     backgroundColor: `rgb(${v < 0 ? '217 115 13' : '7 85 255'} / ${Math.min(0.6, Math.abs(v) / 5).toFixed(2)})`,
                   }}
                 >
-                  {step % 2 && v > 0 ? '+' : ''}
-                  {show(v)}
+                  <button
+                    type="button"
+                    aria-label={`${WORDS[i]} · ${j + 1} → ${show(v)}`}
+                    aria-pressed={i === r && j === c}
+                    onClick={() => choose([i, j])}
+                  >
+                    <span key={step}>
+                      {step % 2 && v > 0 ? '+' : ''}
+                      {show(v)}
+                    </span>
+                  </button>
                 </td>
               ))}
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="knob-note" aria-live="polite">
-        {notes[step]}
-      </p>
-      <div className="pycell-bar">
-        <button
-          type="button"
-          className="is-main"
-          disabled={step === 4}
-          onClick={() => setStep(step + 1)}
-        >
-          {zh ? '下一步' : 'Next step'}
-        </button>
-        <button type="button" disabled={step === 0} onClick={() => setStep(0)}>
-          {zh ? '从头再看' : 'Start over'}
-        </button>
+      <div className="block-trace">
+        <div>
+          <small>{zh ? '选一个数' : 'Select a number'}</small>
+          <b>
+            {WORDS[r]} · {zh ? `第 ${c + 1} 列` : `column ${c + 1}`}
+          </b>
+        </div>
+        {([0, 1, 2, 3, 4] as const).map((k) => (
+          <div key={k} data-current={k === step} data-later={k > step}>
+            <small>
+              {
+                (zh
+                  ? ['输入', '注意力', '相加', '小网络', '再相加']
+                  : ['Input', 'Attention', 'Sum', 'Network', 'Sum'])[k]
+              }
+            </small>
+            <b>{k > step ? '·' : show(stages[k]![r]![c]!, 3)}</b>
+          </div>
+        ))}
       </div>
+      <p className="knob-note" aria-live="polite">
+        {notes[step]}{' '}
+        {step > 0 && (zh ? '表中数值经过四舍五入。' : 'Values are rounded for display.')}
+      </p>
+      <Playback locale={locale} at={step} last={4} seek={setStep} names={names} />
     </div>
   );
 }

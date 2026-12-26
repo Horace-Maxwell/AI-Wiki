@@ -45,7 +45,7 @@ export default function DrawBag({ locale }: { locale: Locale }) {
           {zh ? '清空' : 'Clear'}
         </button>
       </div>
-      <table>
+      <table className="draw-table">
         <thead>
           <tr>
             <th>{zh ? '颜色' : 'Colour'}</th>

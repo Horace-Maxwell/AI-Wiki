@@ -2,6 +2,8 @@ export interface Progress {
   schemaVersion: 1;
   read: string[];
   bookmarks: string[];
+  /** Separate namespace from article IDs. Absent in earlier version 1 exports. */
+  lessonBookmarks?: string[];
   quizzes: Record<string, boolean>;
   projects: Record<string, boolean>;
   /** Latest executed test suite by workshop task. Reading a solution never sets it. */
@@ -79,6 +81,7 @@ export function parseProgress(value: unknown): Progress {
     schemaVersion: 1,
     read: ids(v.read),
     bookmarks: ids(v.bookmarks),
+    ...(v.lessonBookmarks === undefined ? {} : { lessonBookmarks: ids(v.lessonBookmarks) }),
     quizzes: flags(v.quizzes),
     projects: flags(v.projects),
     ...(v.checkpoints === undefined ? {} : { checkpoints: flags(v.checkpoints) }),
@@ -129,6 +132,13 @@ export function toggleProgress(field: 'read' | 'bookmarks', id: string) {
   const p = loadProgress();
   p[field] = p[field].includes(id) ? p[field].filter((x) => x !== id) : [...p[field], id];
   return { progress: p, saved: saveProgress(p) };
+}
+
+export function bookmarkLesson(id: string) {
+  const p = loadProgress();
+  const existing = p.lessonBookmarks ?? [];
+  p.lessonBookmarks = existing.includes(id) ? existing.filter((x) => x !== id) : [...existing, id];
+  return saveProgress(p);
 }
 
 export function finishLesson(id: string, done = true) {

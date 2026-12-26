@@ -3,6 +3,7 @@ import { attend, qkv } from '../../lib/lesson-llm';
 import { show } from '../../lib/lesson-math';
 import type { Locale } from '../../lib/types';
 import { Choice } from './kit';
+import Playback from './Playback';
 
 const WORDS = ['the', 'cat'];
 const list = (v: readonly number[], digits = 3) => `[${v.map((n) => show(n, digits)).join(', ')}]`;
@@ -20,8 +21,9 @@ export default function QkvSteps({ locale }: { locale: Locale }) {
     ['Q · K', (i) => show(a.scores[i]!)],
     ['÷ √2', (i) => show(a.scaled[i]!, 3)],
     ['softmax', (i) => show(a.weights[i]!, 3)],
+    [zh ? '取出的值' : 'Share × V', (i) => list(a.v[i]!.map((n) => n * a.weights[i]!))],
   ];
-  const seen = [1, 3, 4, 5, 6, 6][step]!;
+  const seen = [1, 3, 4, 5, 6, 7][step]!;
   const notes = zh
     ? [
         '每个 token 先有自己的一串数。',
@@ -47,25 +49,59 @@ export default function QkvSteps({ locale }: { locale: Locale }) {
         value={reader}
         onChange={setReader}
       />
-      <p className="knob-flow" aria-live="polite">
-        {zh ? '问题 Q' : 'Query Q'} <b>{step > 0 ? list(a.q) : '?'}</b>
-      </p>
-      <div className="knob-scroll">
-        <table>
+      <div className="qkv-view">
+        <div className="qkv-origin">
+          <strong>
+            <span>{WORDS[reader]}</span> <span>Q</span>
+          </strong>
+          <output>{step ? list(a.q) : '?'}</output>
+          <div className="qkv-trails" aria-hidden="true">
+            <svg viewBox="0 0 160 140" preserveAspectRatio="none">
+              {[0, 1].map((i) => (
+                <g key={i}>
+                  <path
+                    d={`M0 70C76 70 73 ${i ? 118 : 22} 160 ${i ? 118 : 22}`}
+                    stroke={step >= 4 ? 'var(--azure)' : 'var(--line-strong)'}
+                    strokeWidth={step >= 4 ? 1 + 7 * a.weights[i]! : 2}
+                    fill="none"
+                  />
+                  {!!step && (
+                    <path
+                      key={step}
+                      className="qkv-travel"
+                      d={`M0 70C76 70 73 ${i ? 118 : 22} 160 ${i ? 118 : 22}`}
+                      pathLength="100"
+                      strokeDasharray="12 110"
+                      fill="none"
+                      stroke="#ffcd6b"
+                      strokeWidth="4"
+                    />
+                  )}
+                </g>
+              ))}
+            </svg>
+          </div>
+        </div>
+        <table aria-label={zh ? '两组键和值' : 'Two sets of keys and values'}>
           <thead>
             <tr>
               <td />
-              {columns.map(([name]) => (
-                <th key={name}>{name}</th>
+              {WORDS.map((w) => (
+                <th key={w} scope="col">
+                  {w}
+                </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {WORDS.map((w, i) => (
-              <tr key={w}>
-                <th scope="row">{w}</th>
-                {columns.map(([name, value], c) => (
-                  <td key={name}>{c < seen ? value(i) : ''}</td>
+            {columns.map(([title, value], c) => (
+              <tr key={title} className={c === seen - 1 || (step === 1 && c === 1) ? 'is-on' : ''}>
+                <th scope="row">{title}</th>
+                {WORDS.map((w, i) => (
+                  <td key={w}>
+                    {c < seen ? <span key={value(i)}>{value(i)}</span> : '·'}
+                    {c === 5 && step >= 4 && <i style={{ width: `${100 * a.weights[i]!}%` }} />}
+                  </td>
                 ))}
               </tr>
             ))}
@@ -75,19 +111,7 @@ export default function QkvSteps({ locale }: { locale: Locale }) {
       <p className="knob-note" aria-live="polite">
         {notes[step]}
       </p>
-      <div className="pycell-bar">
-        <button
-          type="button"
-          className="is-main"
-          disabled={step === 5}
-          onClick={() => setStep(step + 1)}
-        >
-          {zh ? '下一步' : 'Next step'}
-        </button>
-        <button type="button" disabled={step === 0} onClick={() => setStep(step - 1)}>
-          {zh ? '上一步' : 'Back'}
-        </button>
-      </div>
+      <Playback locale={locale} at={step} last={5} seek={setStep} />
     </div>
   );
 }

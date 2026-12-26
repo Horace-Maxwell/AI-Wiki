@@ -390,7 +390,9 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
                   : 'No matches in the current results. Load more to continue.'
                 : zh
                   ? '没有匹配的百科正文，试试英文名或缩写。'
-                  : 'No matching articles. Try a synonym or acronym.'}
+                  : suggestions.length && !kind
+                    ? 'No matching articles. Try a synonym or acronym.'
+                    : 'No matches. Try a synonym or acronym.'}
           </div>
         ) : (
           matches.map((e) => (

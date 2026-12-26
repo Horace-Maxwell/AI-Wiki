@@ -1,3 +1,4 @@
+import { Bookmark, CircleCheck, BookOpen } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { loadProgress, toggleProgress, emptyProgress } from '../lib/progress';
 import type { Locale } from '../lib/types';
@@ -27,37 +28,45 @@ export default function ArticleActions({ id, locale }: { id: string; locale: Loc
     );
   }
   const localOnly = zh
-    ? '只保存在这个浏览器里，不会上传，别人看不到'
-    : 'Saved only in this browser. Nothing is uploaded and no one else can see it.';
+    ? '保存在当前浏览器中。共用此浏览器配置的人也可以看到。'
+    : 'Saved locally. Anyone using this browser profile can see your progress.';
   return (
     <>
       <div className="article-actions">
         <button onClick={() => document.getElementById('prerequisites')?.scrollIntoView()}>
-          ▱ {zh ? '先修知识' : 'Prerequisites'}
+          <BookOpen size={18} aria-hidden="true" /> <span>{zh ? '先修知识' : 'Prerequisites'}</span>
         </button>
         <button
           aria-pressed={p.bookmarks.includes(id)}
           title={localOnly}
           onClick={() => toggle('bookmarks')}
         >
-          <span aria-hidden="true">{p.bookmarks.includes(id) ? '★' : '☆'}</span>{' '}
-          {zh
-            ? p.bookmarks.includes(id)
-              ? '已收藏'
-              : '收藏'
-            : p.bookmarks.includes(id)
-              ? 'Bookmarked'
-              : 'Bookmark'}
+          <Bookmark
+            fill={p.bookmarks.includes(id) ? 'currentColor' : 'none'}
+            size={20}
+            aria-hidden="true"
+          />{' '}
+          <span>
+            {zh
+              ? p.bookmarks.includes(id)
+                ? '已收藏'
+                : '收藏'
+              : p.bookmarks.includes(id)
+                ? 'Bookmarked'
+                : 'Bookmark'}
+          </span>
         </button>
         <button aria-pressed={p.read.includes(id)} title={localOnly} onClick={() => toggle('read')}>
-          <span aria-hidden="true">{p.read.includes(id) ? '☑' : '☐'}</span>{' '}
-          {zh
-            ? p.read.includes(id)
-              ? '已读'
-              : '标记已读'
-            : p.read.includes(id)
-              ? 'Read'
-              : 'Mark as read'}
+          <CircleCheck size={19} aria-hidden="true" />{' '}
+          <span>
+            {zh
+              ? p.read.includes(id)
+                ? '已读'
+                : '标记已读'
+              : p.read.includes(id)
+                ? 'Read'
+                : 'Mark as read'}
+          </span>
         </button>
       </div>
       {notice && (

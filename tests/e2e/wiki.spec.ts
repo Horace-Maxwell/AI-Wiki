@@ -3710,7 +3710,7 @@ test('full-text search and editorial status filters', async ({ page }) => {
     page.locator('.search-results').getByRole('link').filter({ hasText: 'A* 搜索' }),
   ).toBeVisible();
   await page.getByRole('textbox', { name: '搜索词', exact: true }).fill('Transformer');
-  await page.getByLabel('内容状态', { exact: true }).selectOption('article');
+  await page.getByLabel('内容类型', { exact: true }).selectOption('article');
   await expect(
     page
       .locator('.search-results')

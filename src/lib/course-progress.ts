@@ -17,6 +17,7 @@ export function showCourseProgress() {
   document.querySelectorAll<HTMLElement>('[data-lessons-done]').forEach((el) => {
     const ids = el.dataset.lessonsDone!.split(' ');
     const n = ids.filter((id) => done.has(id)).length;
+    el.toggleAttribute('data-has-progress', n > 0);
     const text = el.querySelector<HTMLElement>('[data-count]');
     if (text) text.textContent = `${n} / ${ids.length}`;
     el.querySelector<HTMLElement>('[data-bar]')?.style.setProperty(

@@ -19,31 +19,108 @@ export default function AttentionMix({ locale }: { locale: Locale }) {
   const weights = softmax(scores);
   const out = mix(weights, VALUES);
   return (
-    <div className="knob">
-      <svg
-        viewBox="0 0 560 190"
-        role="img"
-        aria-label={WORDS.map((w, i) => `it → ${w} ${show(weights[i]!, 3)}`).join(', ')}
-      >
-        {WORDS.map((w, i) => {
-          const x = 80 + i * 130;
-          return (
-            <g key={w}>
-              <path
-                d={`M480 140C480 ${30 + i * 18} ${x} ${30 + i * 18} ${x} 140`}
-                className="knob-look"
-                strokeWidth={(1 + weights[i]! * 14).toFixed(1)}
-              />
-              <text x={x} y="170" textAnchor="middle" className="knob-value">
-                {w}
-              </text>
-            </g>
-          );
-        })}
-        <text x="480" y="170" textAnchor="middle" className="knob-value">
-          it
-        </text>
-      </svg>
+    <div className="knob mix-lab">
+      <div className="mix-top">
+        <svg
+          viewBox="0 0 590 176"
+          role="img"
+          aria-label={WORDS.map((w, i) => `it → ${w} ${show(weights[i]!, 3)}`).join(', ')}
+        >
+          <defs>
+            {['#2eddff', '#aa99ff', '#ffbf45'].map((v, i) => (
+              <linearGradient key={i} id={`mix-${i}`} x2=".9" y2=".2">
+                <stop stopColor={v} />
+                <stop offset="1" stopColor={v} stopOpacity=".55" />
+              </linearGradient>
+            ))}
+          </defs>
+          {WORDS.map((w, i) => {
+            const x = 70 + 145 * i;
+            const y = 29 + i * 25;
+            const d = `M${x} 129V${y + 20}Q${x} ${y} ${x + 20} ${y}H${464 + 13 * i}Q${510 + 13 * i} ${y} ${510 + 13 * i} ${y + 35}V125`;
+            return (
+              <g key={w}>
+                <path
+                  d={d}
+                  stroke={`url(#mix-${i})`}
+                  strokeWidth={(1 + weights[i]! * 15).toFixed(1)}
+                  className="mix-arc"
+                  strokeLinecap="round"
+                  fill="none"
+                />
+                <path
+                  key={scores.join()}
+                  d={d}
+                  className="mix-pulse"
+                  strokeWidth={2 + weights[i]! * 7}
+                  strokeDasharray="4 110"
+                  pathLength="100"
+                  strokeLinecap="round"
+                  fill="none"
+                  stroke="#fff"
+                />
+                <rect
+                  x={x - 42}
+                  y={y - 17}
+                  width="84"
+                  height="32"
+                  rx="11"
+                  fill="#13284d"
+                  stroke={`url(#mix-${i})`}
+                />
+                <text x={x} y={y + 6} className="mix-share" textAnchor="middle">
+                  {show(weights[i]! * 100, 1)}%
+                </text>
+                <rect
+                  x={x - 59}
+                  y="125"
+                  width="118"
+                  height="44"
+                  rx="12"
+                  fill="#13284d"
+                  stroke={`url(#mix-${i})`}
+                  strokeWidth="1.8"
+                />
+                <text x={x} y="154" textAnchor="middle" className="mix-word">
+                  {w}
+                </text>
+              </g>
+            );
+          })}
+          <rect
+            x="467"
+            y="125"
+            width="113"
+            height="44"
+            rx="13"
+            stroke="#80dfff"
+            fill="#1456c8"
+            strokeWidth="2"
+          />
+          <text x="523" y="154" textAnchor="middle" className="mix-word">
+            it
+          </text>
+        </svg>
+        <div className="mix-summary">
+          <strong>{zh ? '混合结果' : 'Blended value'}</strong>
+          <output>[{out.map((n) => show(n, 3)).join(', ')}]</output>
+          {[0, 1].map((k) => (
+            <div className="mix-sum" key={k} aria-hidden="true">
+              {VALUES.map((v, j) => (
+                <span key={j} style={{ width: `${100 * weights[j]! * v[k]!}%` }} />
+              ))}
+            </div>
+          ))}
+          <div className="pycell-bar">
+            <button onClick={() => setScores([1, 1, 1])} type="button">
+              {zh ? '同分' : 'Tie scores'}
+            </button>
+            <button onClick={() => setScores([2, 1, 0])} type="button">
+              {zh ? '重置' : 'Reset'}
+            </button>
+          </div>
+        </div>
+      </div>
       <table>
         <thead>
           <tr>
@@ -64,22 +141,24 @@ export default function AttentionMix({ locale }: { locale: Locale }) {
           ))}
         </tbody>
       </table>
-      {WORDS.map((w, i) => (
-        <Slider
-          key={w}
-          name={zh ? `${w} 的得分` : `Score for ${w}`}
-          value={scores[i]!}
-          min={-3}
-          max={5}
-          step={0.5}
-          onChange={(v) => setScores(scores.map((s, j) => (i === j ? v : s)))}
-        />
-      ))}
+      <div className="mix-sliders">
+        {WORDS.map((w, i) => (
+          <Slider
+            key={w}
+            name={zh ? `${w} 的得分` : `Score for ${w}`}
+            value={scores[i]!}
+            min={-3}
+            max={5}
+            step={0.5}
+            onChange={(v) => setScores(scores.map((s, j) => (i === j ? v : s)))}
+          />
+        ))}
+      </div>
       <p className="knob-score">
         {[0, 1].map((k) => (
           <span key={k} className="knob-line-break">
             {k ? (zh ? '第二个数' : 'Second number') : zh ? '第一个数' : 'First number'} ={' '}
-            {WORDS.map((_, i) => `${show(weights[i]!, 3)} × ${VALUES[i]![k]}`).join(' + ')} ={' '}
+            {WORDS.map((_, i) => `${show(weights[i]!, 3)} × ${VALUES[i]![k]}`).join(' + ')} ≈{' '}
             <b>{show(out[k]!, 3)}</b>
           </span>
         ))}

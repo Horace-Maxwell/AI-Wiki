@@ -1,5 +1,15 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
+import StandFit from './StandFit';
+import {
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Triangle,
+  Layers,
+  SlidersHorizontal,
+  Eye,
+  Database,
+} from 'lucide-react';
 import {
   areas,
   miniQuestions,
@@ -10,7 +20,14 @@ import {
 import type { Locale } from '../../lib/types';
 import LiveExample from './LiveExample';
 
-const defaults = miniQuestions.filter((q) => q.area === 1);
+const favorites = ['fit', 'network', 'attention', 'cache'] as const;
+const front = [
+  ['stand', 'How does a machine learn?', '机器怎么学习？', Triangle],
+  ['fit', 'Can a model memorize?', '模型会死记硬背吗？', Layers],
+  ['network', 'Which weight matters?', '哪个权重影响更大？', SlidersHorizontal],
+  ['attention', 'How does attention work?', '注意力怎样分配？', Eye],
+  ['cache', 'Why cache past words?', '为什么要缓存前文？', Database],
+] as const;
 function Picture({ id }: { id: ExperimentId }) {
   const blue = 'var(--blue)',
     orange = 'var(--orange)',
@@ -183,24 +200,28 @@ function Picture({ id }: { id: ExperimentId }) {
 
 export default function QuestionExplorer({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
-  const [area, filter] = useState(1);
-  const [active, pick] = useState(defaults[0]!);
+  const [area, filter] = useState(-2);
+  const [active, pick] = useState<MiniQuestion>();
   const [offset, move] = useState(0);
-  function select(q: MiniQuestion, group: number = area, remember = true) {
+  function select(q: MiniQuestion | undefined, group: number = area, remember = true) {
     filter(group);
     pick(q);
     if (remember) {
       const url = new URL(location.href);
-      url.searchParams.set('try', q.id);
+      url.searchParams.set('try', q?.id ?? 'stand');
+      if (group === -2 && q) url.searchParams.set('view', 'start');
+      else url.searchParams.delete('view');
       url.hash = 'explore';
       history.replaceState(null, '', url);
     }
   }
   useEffect(() => {
     const sync = () => {
-      const id = new URLSearchParams(location.search).get('try') as ExperimentId;
+      const params = new URLSearchParams(location.search);
+      const id = params.get('try') as ExperimentId;
       const item = questionById.get(id);
-      if (item) select(item, item.area, false);
+      const first = params.get('view') === 'start' && favorites.some((k) => k === id);
+      select(item, first ? -2 : (item?.area ?? -2), false);
     };
     sync();
     window.addEventListener('popstate', sync);
@@ -210,7 +231,7 @@ export default function QuestionExplorer({ locale }: { locale: Locale }) {
     area < 0
       ? miniQuestions.slice(offset, offset + 4)
       : miniQuestions.filter((q) => q.area === area);
-  const id = active.id;
+  const id = active?.id ?? 'stand';
   return (
     <div className="question-explorer">
       <div className="question-filter" role="group" aria-label={zh ? '问题领域' : 'Subject'}>
@@ -230,6 +251,14 @@ export default function QuestionExplorer({ locale }: { locale: Locale }) {
             {item[locale]}
           </button>
         ))}
+        <button
+          className="quick-start"
+          type="button"
+          aria-pressed={area === -2}
+          onClick={() => select(undefined, -2)}
+        >
+          {zh ? '从这开始' : 'Start here'}
+        </button>
       </div>
       <div className="question-body">
         <div className="question-menu">
@@ -238,15 +267,33 @@ export default function QuestionExplorer({ locale }: { locale: Locale }) {
             role="group"
             aria-label={zh ? '选个问题' : 'Choose a question'}
           >
-            {list.map((q) => (
-              <button type="button" key={q.id} aria-pressed={q.id === id} onClick={() => select(q)}>
-                <Picture id={q.id} />
-                <span>{q.title[locale]}</span>
-                <ArrowRight size={24} aria-hidden="true" />
-              </button>
-            ))}
+            {area === -2
+              ? front.map(([k, en, cn, Icon]) => (
+                  <button
+                    type="button"
+                    key={k}
+                    aria-pressed={k === id}
+                    onClick={() => select(k === 'stand' ? undefined : questionById.get(k), -2)}
+                  >
+                    <Icon size={31} strokeWidth={2.4} aria-hidden="true" />
+                    <span>{zh ? cn : en}</span>
+                    <ChevronRight size={22} aria-hidden="true" />
+                  </button>
+                ))
+              : list.map((q) => (
+                  <button
+                    type="button"
+                    key={q.id}
+                    aria-pressed={q.id === id}
+                    onClick={() => select(q)}
+                  >
+                    <Picture id={q.id} />
+                    <span>{q.title[locale]}</span>
+                    <ArrowRight size={24} aria-hidden="true" />
+                  </button>
+                ))}
           </div>
-          {area < 0 && (
+          {area === -1 && (
             <div className="question-pager">
               <button
                 aria-label={zh ? '上一组' : 'Previous four'}
@@ -272,7 +319,11 @@ export default function QuestionExplorer({ locale }: { locale: Locale }) {
             </div>
           )}
         </div>
-        <LiveExample key={id} locale={locale} active={active} />
+        {active ? (
+          <LiveExample key={id} locale={locale} active={active} />
+        ) : (
+          <StandFit locale={locale} />
+        )}
       </div>
     </div>
   );

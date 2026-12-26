@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { codeKey } from '../lib/code-key.mjs';
 import type { Trace } from '../lib/steps';
 import type { Locale } from '../lib/types';
 import StepView from './StepView';
 import '../styles/lessons.css';
+import '../styles/python-editor.css';
+import { Check, Copy, Play, RotateCcw, Square, StepForward } from 'lucide-react';
+import { pythonSpans } from '../lib/python-highlight';
 
 const copy = {
   en: {
@@ -72,33 +75,72 @@ export default function PythonCell({
   const [output, setOutput] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState<'idle' | 'ok' | 'fail'>('idle');
+  const marks = useMemo(() => pythonSpans(text), [text]);
+  const painter = useRef<HTMLElement>(null);
+  const numbers = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const zh = locale === 'zh';
+  const rowCount = text.split('\n').length;
+  const sync = () => {
+    const a = input.current;
+    if (!a || !painter.current || !numbers.current) return;
+    painter.current.style.transform = `translate(${-a.scrollLeft}px,${-a.scrollTop}px)`;
+    numbers.current.style.transform = `translateY(${-a.scrollTop}px)`;
+  };
+  useEffect(() => {
+    sync();
+    setCopied('idle');
+  }, [text]);
+  useEffect(() => {
+    if (copied === 'idle') return;
+    const timer = window.setTimeout(() => setCopied('idle'), 2200);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   const [watched, setWatched] = useState<{ code: string; trace: Trace }>();
   const cleanup = useRef<() => void>(() => {});
+  // A trace request can finish after the learner has edited, run or reset the
+  // cell. Invalidate it before touching the active source or worker.
+  const traceRequest = useRef<AbortController | undefined>(undefined);
+  const cancelTrace = () => {
+    traceRequest.current?.abort();
+    traceRequest.current = undefined;
+  };
   if (part) parts[part - 1] = text;
   useEffect(() => {
     if (steps) void watch();
-    return () => cleanup.current();
+    return () => {
+      cancelTrace();
+      cleanup.current();
+    };
     // Only when the page opens.
   }, []);
 
   /** Show the recorded steps, or record them now when the code has been changed. */
   const watch = async () => {
+    cancelTrace();
     if (text === start) {
+      const request = new AbortController();
+      traceRequest.current = request;
       try {
-        const response = await fetch(`/steps/${codeKey(start)}.json`);
+        const response = await fetch(`/steps/${codeKey(start)}.json`, { signal: request.signal });
         if (response.ok) {
+          const trace = (await response.json()) as Trace;
+          if (request.signal.aborted) return;
           setError('');
           setOutput('');
-          setWatched({ code: start, trace: (await response.json()) as Trace });
+          setWatched({ code: start, trace });
           return;
         }
       } catch {
-        // Not recorded: let Python do it below.
+        // No recording here. The current source can still run in Python.
       }
+      if (request.signal.aborted) return;
     }
     if (!steps || text !== start) run(true);
   };
   const run = (record = false) => {
+    cancelTrace();
     setWatched(undefined);
     cleanup.current();
     const shared = !occupied;
@@ -165,47 +207,129 @@ export default function PythonCell({
 
   return (
     <div className="pycell">
-      <textarea
-        aria-label={t.label}
-        value={text}
-        rows={standalone ? 16 : Math.max(2, text.split('\n').length)}
-        spellCheck={false}
-        autoCapitalize="off"
-        autoCorrect="off"
-        readOnly={busy}
-        onChange={(e) => {
-          setOutput('');
-          setError('');
-          setText(e.target.value);
-          setWatched(undefined);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !busy) run();
-        }}
-      />
-      <div className="pycell-bar">
-        <button type="button" className="is-main" onClick={busy ? stop : () => run()}>
-          {busy ? t.stop : t.run}
-        </button>
-        {!standalone && !part && !after && (
-          <button type="button" disabled={busy} onClick={() => void watch()}>
-            {t.steps}
-          </button>
-        )}
-        {text !== start && (
+      <div className="py-head">
+        <span>
+          <span className="py-icon" aria-hidden="true"></span>Python
+        </span>
+        <div>
           <button
-            disabled={busy}
             type="button"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(text);
+                setCopied('ok');
+              } catch {
+                setCopied('fail');
+                input.current?.select();
+              }
+            }}
+          >
+            {copied === 'ok' ? <Check size={17} /> : <Copy size={17} />}
+            <span aria-live="polite">
+              {copied === 'ok'
+                ? zh
+                  ? '已复制'
+                  : 'Copied'
+                : copied === 'fail'
+                  ? zh
+                    ? '请手动复制'
+                    : 'Copy manually'
+                  : zh
+                    ? '复制'
+                    : 'Copy'}
+            </span>
+          </button>
+          <button
+            disabled={busy || text === start}
+            type="button"
+            title={t.reset}
+            aria-label={t.reset}
             onClick={() => {
+              cancelTrace();
               setText(start);
               setWatched(undefined);
               setError('');
               setOutput('');
+              if (input.current) {
+                input.current.scrollTop = 0;
+                input.current.scrollLeft = 0;
+              }
             }}
           >
-            {t.reset}
+            <RotateCcw size={17} />
+            {zh ? '重置' : 'Reset'}
+          </button>
+        </div>
+      </div>
+      <div className="py-source">
+        <div className="py-gutter" aria-hidden="true">
+          <div ref={numbers}>
+            {Array.from({ length: Math.min(9999, rowCount) }, (_, i) => i + 1).join('\n')}
+          </div>
+        </div>
+        <div className="py-pane">
+          <div className="py-overlay" aria-hidden="true">
+            <code ref={painter}>
+              {marks.map(([type, v], i) => (
+                <span key={i} className={type ? 'py-' + type : undefined}>
+                  {v}
+                </span>
+              ))}
+            </code>
+          </div>
+          <textarea
+            ref={input}
+            onScroll={sync}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            wrap="off"
+            autoComplete="off"
+            aria-label={t.label}
+            value={text}
+            rows={standalone ? 16 : Math.max(2, Math.min(22, rowCount))}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            readOnly={busy}
+            onChange={(e) => {
+              cancelTrace();
+              setOutput('');
+              setError('');
+              setText(e.target.value);
+              setWatched(undefined);
+            }}
+            onKeyDown={(e) => {
+              if (
+                e.key === 'Enter' &&
+                (e.metaKey || e.ctrlKey) &&
+                !busy &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault();
+                run();
+              }
+            }}
+          />
+        </div>
+      </div>
+      <div className="pycell-bar">
+        <button
+          type="button"
+          className="is-main"
+          onClick={busy ? stop : () => run()}
+          title={busy ? t.stop : zh ? '运行 (⌘ / Ctrl + Enter)' : 'Run (⌘ / Ctrl + Enter)'}
+        >
+          {busy ? <Square size={16} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
+          {busy ? t.stop : t.run}
+        </button>
+        {!standalone && !part && !after && (
+          <button type="button" disabled={busy} onClick={() => void watch()}>
+            <StepForward size={18} />
+            {t.steps}
           </button>
         )}
+        <span className="py-key" aria-hidden="true">
+          ⌘ / Ctrl + Enter
+        </span>
       </div>
       {watched && (
         <StepView

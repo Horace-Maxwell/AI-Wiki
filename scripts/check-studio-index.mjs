@@ -37,6 +37,20 @@ for (const lang of languages) {
   for (const item of scenes) {
     const page = check('/' + lang + '/wiki/' + item.topic + '/', item.anchor);
     assert(page.includes('data-anim="' + item.url + '"'), item.url);
+    if (item.anchor === 'diagram') {
+      const opening = page.indexOf('id="diagram"');
+      assert(
+        opening > 0 && opening < page.indexOf('id="plain-title"'),
+        item.topic + ' introductory diagram',
+      );
+      assert.equal(page.match(/\bid="diagram"/g)?.length, 1, item.topic + ' unique diagram id');
+      assert(page.includes('class="article-diagram-recap"'), item.topic + ' original caption');
+      const fragment = page.slice(opening, page.indexOf('</figure>', opening));
+      assert(
+        fragment.includes('src="' + item.image + '"') && /alt="[^"]+"/.test(fragment),
+        item.topic + ' static image',
+      );
+    }
     assert(item.alt.trim() && item.name.trim() && item.count > 0, item.id);
     assert(existsSync(join(base, item.image)), item.image);
     const scene = load(join(base, item.url));

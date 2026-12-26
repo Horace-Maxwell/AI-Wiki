@@ -1,3 +1,4 @@
+import './learning-traces.css';
 import { useState } from 'react';
 import { show } from '../../lib/lesson-math';
 import type { Locale } from '../../lib/types';
@@ -15,14 +16,14 @@ export default function ChainMachine({ locale }: { locale: Locale }) {
     [zh ? '多收' : 'Extra money', show(degrees * cups * price), zh ? '元' : 'dollars'],
   ];
   return (
-    <div className="knob">
+    <div className="knob chain-demo">
       <ol className="knob-chain">
         {boxes.map(([name, value, unit], i) => (
           <li key={name}>
             {i > 0 && <span className="knob-link">× {show(i === 1 ? cups : price)}</span>}
             <span className="knob-box">
               {name}
-              <b>{value}</b>
+              <b key={value}>{value}</b>
               {unit}
             </span>
           </li>
@@ -56,6 +57,19 @@ export default function ChainMachine({ locale }: { locale: Locale }) {
         {zh ? '每热 1 度，多收' : 'One degree warmer brings'} {cups} × {price} ={' '}
         <b>{cups * price}</b> {zh ? '元' : 'dollars more'}
       </p>
+      <div className="chain-back">
+        <span>
+          {zh ? '每多 1 杯，收入增加' : 'One more cup adds'} <b>{price}</b> {zh ? '元' : 'dollars'}
+        </span>
+        <span aria-hidden="true">←</span>
+        <span>
+          {zh ? '每升 1 °C，收入增加' : 'One more °C adds'}{' '}
+          <b>
+            {price} × {cups} = {cups * price}
+          </b>{' '}
+          {zh ? '元' : 'dollars'}
+        </span>
+      </div>
     </div>
   );
 }

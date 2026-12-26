@@ -1,0 +1,63 @@
+/** Build-only navigation for the frozen from-zero lessons. All original
+ * paragraphs and cell bodies are retained, in order. No browser parsing. */
+export function lessonSections(text, path) {
+  const match = path.match(/\/content\/lessons\/(zh|en)\/([a-z0-9-]+)\.mdx$/);
+  if (!match) return text;
+  const [, locale, id] = match;
+  const zh = locale === 'zh';
+  const imports = [...text.matchAll(/^import .+$/gm)];
+  const last = imports.at(-1);
+  if (!last) throw new Error('Missing activity imports in ' + id);
+  const start = last.index + last[0].length;
+  const body = text.slice(start);
+  const first = body.match(/^<[A-Z]\w+ client:load [^\n]*?\/>$/m);
+  if (!first || first.index !== body.search(/^<[A-Z]\w+ client:/m))
+    throw new Error('Missing opening activity in ' + path);
+  const intro = body.slice(0, first.index);
+  const rest = body.slice(first.index + first[0].length);
+  const codeFirst = first[0].startsWith('<PythonCell ');
+  const heads = [...rest.matchAll(/^## (.+)$/gm)];
+  const exercises = heads.findIndex(
+    (m) => m[1] === (zh ? '试一试' : 'Your turn') || m[1] === (zh ? '检查一下' : 'Check yourself'),
+  );
+  const program = codeFirst ? 1 : heads.findIndex((m) => m[1].includes('Python'));
+  if (exercises < 1 || (id !== 'what-ai-does' && (program < 1 || program >= exercises)))
+    throw new Error('Check lesson headings in ' + path);
+  let i = 0;
+  const bodyWithLinks = rest.replace(/^## (.+)$/gm, (line, title) => {
+    const index = i++;
+    const section =
+      index === 0
+        ? 'walkthrough'
+        : index === program
+          ? 'python'
+          : index === exercises
+            ? 'practice'
+            : '';
+    const note = /^(An easy mistake|Two easy mistakes|容易[出想]错|两个容易出错)/.test(title);
+    const insert =
+      section || note
+        ? `<div class="lesson-anchor" ${section ? `id="${section}"` : ''} data-kind="${note ? 'pitfall' : section}" aria-hidden="true"></div>\n\n`
+        : '';
+    return insert + line;
+  });
+  const transformed = [
+    text.slice(0, start),
+    "import LessonFrame from '../../../components/lesson/LessonFrame.astro';",
+    "import CheckPrediction from '../../../components/lesson/CheckPrediction.astro';",
+    '',
+    '<details class="activity-setup">',
+    '<summary>' + (zh ? '查看题目背景和操作说明' : 'Context and instructions') + '</summary>',
+    intro,
+    '</details>',
+    '',
+    first[0],
+    '',
+    `<CheckPrediction lesson="${id}" locale="${locale}" />`,
+    bodyWithLinks,
+  ].join('\n');
+  return transformed.replace(/^<([A-Z]\w+) client:load [^\n]*?\/>$/gm, (line, name) => {
+    if (name === 'PythonCell' || name === 'Quiz') return line;
+    return `<LessonFrame name="${name}" locale="${locale}">\n\n${line}\n\n</LessonFrame>`;
+  });
+}

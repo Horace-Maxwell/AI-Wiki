@@ -1,7 +1,7 @@
 import { nextTokens, type MiniTransformer } from './mini-transformer';
 
 /** The same calculation supplies the initial static page and later reader choices.
- * Keep just the visible corner of one head per block, not the whole trace, in HTML. */
+ * Keep just the visible corner of each head, not the whole trace, in HTML. */
 export function homePrediction(model: MiniTransformer, tokens: number[]) {
   const ids = tokens.slice(-model.manifest.config.context);
   if (!ids.length) return null;
@@ -16,7 +16,7 @@ export function homePrediction(model: MiniTransformer, tokens: number[]) {
       p: round(p),
     })),
     layers: trace.layers.map((layer) =>
-      layer.heads[0]!.weights.slice(-7).map((row) => row.slice(-7).map(round)),
+      layer.heads.map(({ weights }) => weights.slice(-7).map((row) => row.slice(-7).map(round))),
     ),
   };
 }

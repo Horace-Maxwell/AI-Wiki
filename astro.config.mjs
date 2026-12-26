@@ -1,3 +1,4 @@
+import { lessonSections } from './scripts/lesson-sections.mjs';
 import { defineConfig } from 'astro/config';
 import react from '@astrojs/react';
 import mdx from '@astrojs/mdx';
@@ -14,10 +15,11 @@ const keepCellIndents = {
   enforce: 'pre',
   transform(text, id) {
     if (!/\/content\/lessons\/.*\.mdx$/.test(id)) return;
-    return text.replace(
+    const fixed = text.replace(
       /(<PythonCell\b[^`]*code=\{`)((?:[^`\\]|\\.)*)(`\})/g,
       (_, open, code, close) => open + code.replaceAll('\n', '\\n') + close,
     );
+    return lessonSections(fixed, id);
   },
 };
 
@@ -75,5 +77,10 @@ export default defineConfig({
     }),
     shikiConfig: { theme: 'css-variables', transformers: [shortCode] },
   },
-  vite: { plugins: [keepCellIndents], build: { sourcemap: false } },
+  vite: {
+    // A running dev server must not see the production React bundle after a
+    // parallel editor check or static build (jsxDEV is absent in production).
+    cacheDir: process.env.AI_WIKI_DEV_CACHE === '1' ? 'node_modules/.vite-reader-dev' : 'node_modules/.vite',
+    plugins: [keepCellIndents], build: { sourcemap: false },
+  },
 });

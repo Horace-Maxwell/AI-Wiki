@@ -29,6 +29,15 @@ const l = (
   courses,
 });
 
+export const moduleTitle: Record<string, Text> = {
+  start: { en: 'Start here', zh: '从这里开始' },
+  code: { en: 'Python', zh: 'Python 编程' },
+  math: { en: 'Math', zh: '数学基础' },
+  learning: { en: 'Learning', zh: '机器学习' },
+  networks: { en: 'Neural networks', zh: '神经网络' },
+  llm: { en: 'Language models', zh: '语言模型' },
+};
+
 export const parts: LessonPart[] = [
   {
     id: 'start',

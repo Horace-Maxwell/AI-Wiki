@@ -37,9 +37,12 @@ export default function VectorPlane({
     setVectors(which === 0 ? [value, vectors[1]] : [vectors[0], value]);
   const drag = (e: PointerEvent<SVGGElement>) => {
     if (held.current === null) return;
-    const box = e.currentTarget.ownerSVGElement!.getBoundingClientRect();
-    const px = ((e.clientX - box.left) / box.width) * frame.width;
-    const py = ((e.clientY - box.top) / box.height) * tall;
+    // The viewport may letterbox the plot. Map through its actual screen transform.
+    const transform = e.currentTarget.ownerSVGElement?.getScreenCTM();
+    if (!transform) return;
+    const { x: px, y: py } = new DOMPoint(e.clientX, e.clientY).matrixTransform(
+      transform.inverse(),
+    );
     const u = (px - frame.left) / (frame.width - frame.left - frame.right);
     const v = (tall - frame.bottom - py) / (tall - frame.top - frame.bottom);
     move(held.current, [

@@ -72,6 +72,26 @@ export default function MaskGrid({ locale }: { locale: Locale }) {
         value={row}
         onChange={setRow}
       />
+      <div
+        className="mask-flow"
+        aria-label={zh ? '所选词的注意力权重' : 'Attention from selected word'}
+      >
+        {WORDS.map((w, i) => (
+          <div key={w} data-active={i === row} data-cut={!!masked && i > row}>
+            <span>{w}</span>
+            <div>
+              <i style={{ height: `${100 * shares[row]![i]!}%` }} />
+            </div>
+            <b>
+              {masked && i > row
+                ? zh
+                  ? '不可见'
+                  : 'Hidden'
+                : show(shares[row]![i]! * 100, 1) + '%'}
+            </b>
+          </div>
+        ))}
+      </div>
       <div className="knob-matrices">
         {grid(scores, 0, zh ? '得分' : 'Scores')}
         {grid(shares, 2, zh ? '权重（每行加起来是 1）' : 'Weights (each row adds up to 1)')}

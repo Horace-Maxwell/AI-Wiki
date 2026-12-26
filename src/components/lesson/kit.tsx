@@ -21,6 +21,7 @@ export function Plot({
   y,
   xTicks,
   yTicks,
+  yFormat,
   xLabel,
   yLabel,
   label,
@@ -31,6 +32,7 @@ export function Plot({
   y: Range;
   xTicks: readonly number[];
   yTicks: readonly number[];
+  yFormat?: (value: number) => string;
   xLabel: string;
   yLabel: string;
   label: string;
@@ -52,7 +54,7 @@ export function Plot({
             className={v === 0 ? 'knob-axis' : 'knob-grid'}
           />
           <text x={left - 8} y={Y(v) + 5} textAnchor="end">
-            {show(v)}
+            {yFormat ? yFormat(v) : show(v)}
           </text>
         </g>
       ))}

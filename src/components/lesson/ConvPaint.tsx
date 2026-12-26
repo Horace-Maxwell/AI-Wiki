@@ -3,6 +3,8 @@ import { convolve, maxPool } from '../../lib/lesson-nets';
 import { show } from '../../lib/lesson-math';
 import type { Locale } from '../../lib/types';
 import { Choice } from './kit';
+import Playback from './Playback';
+import './transformations.css';
 
 const windows = {
   upright: [
@@ -28,7 +30,10 @@ export default function ConvPaint({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [picture, setPicture] = useState(start);
   const [kind, setKind] = useState<keyof typeof windows>('upright');
-  const [[r, c], pick] = useState([1, 1]);
+  const [at, seek] = useState(1);
+  const [revision, end] = useState(0);
+  const stop = () => end((i) => i + 1);
+  const [r, c] = [Math.floor(at / 4), at % 4];
   const map = convolve(picture, windows[kind]);
   const pooled = maxPool(map);
   const win = windows[kind];
@@ -40,7 +45,7 @@ export default function ConvPaint({ locale }: { locale: Locale }) {
         ? `rgb(217 115 13 / ${Math.min(1, -v / 9) * 0.75 + 0.08})`
         : undefined;
   return (
-    <div className="knob">
+    <div className="knob conv-demo">
       <Choice
         name={zh ? '窗口' : 'Window'}
         options={[
@@ -49,12 +54,22 @@ export default function ConvPaint({ locale }: { locale: Locale }) {
           ['blur', zh ? '数亮格' : 'Count bright squares'],
         ]}
         value={kind}
-        onChange={setKind}
+        onChange={(value) => {
+          stop();
+          setKind(value);
+        }}
       />
       <div className="knob-grids">
         <figure>
           <figcaption>{zh ? '图片（点格子涂色）' : 'Picture (press to paint)'}</figcaption>
           <div className="knob-cells" style={{ gridTemplateColumns: 'repeat(6, 1fr)' }}>
+            <i
+              aria-hidden="true"
+              className="conv-window"
+              style={{
+                transform: `translate(calc(${(c * 100) / 3}% + ${c}px),calc(${(r * 100) / 3}% + ${r}px))`,
+              }}
+            />
             {picture.flatMap((row, i) =>
               row.map((v, j) => (
                 <button
@@ -63,11 +78,12 @@ export default function ConvPaint({ locale }: { locale: Locale }) {
                   aria-label={zh ? `第 ${i + 1} 行第 ${j + 1} 列` : `Row ${i + 1}, column ${j + 1}`}
                   aria-pressed={v === 1}
                   className={`${v ? 'is-bright' : ''} ${inside(i, j) ? 'is-inside' : ''}`}
-                  onClick={() =>
+                  onClick={() => {
+                    stop();
                     setPicture(
                       picture.map((old, a) => old.map((x, b) => (a === i && b === j ? 1 - x : x))),
-                    )
-                  }
+                    );
+                  }}
                 >
                   {v}
                 </button>
@@ -96,9 +112,17 @@ export default function ConvPaint({ locale }: { locale: Locale }) {
                   key={`${i},${j}`}
                   type="button"
                   aria-pressed={i === r && j === c}
+                  aria-label={
+                    zh
+                      ? `输出第 ${i + 1} 行第 ${j + 1} 列，${show(v)}`
+                      : `Output row ${i + 1}, column ${j + 1}, ${show(v)}`
+                  }
                   className={i === r && j === c ? 'is-inside' : ''}
                   style={{ background: colour(v) }}
-                  onClick={() => pick([i, j])}
+                  onClick={() => {
+                    stop();
+                    seek(4 * i + j);
+                  }}
                 >
                   {show(v)}
                 </button>
@@ -111,7 +135,11 @@ export default function ConvPaint({ locale }: { locale: Locale }) {
           <div className="knob-cells" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
             {pooled.flatMap((row, i) =>
               row.map((v, j) => (
-                <span key={`${i},${j}`} style={{ background: colour(v) }}>
+                <span
+                  key={`${i},${j}`}
+                  className={i === Math.floor(r / 2) && j === Math.floor(c / 2) ? 'pool-hit' : ''}
+                  style={{ background: colour(v) }}
+                >
                   {show(v)}
                 </span>
               )),
@@ -119,7 +147,29 @@ export default function ConvPaint({ locale }: { locale: Locale }) {
           </div>
         </figure>
       </div>
+      <div className="conv-products">
+        {win.map((row, i) => {
+          const terms = row.map((w, j) => w * picture[r + i]![c + j]!);
+          return (
+            <div key={i}>
+              <span>{zh ? `第 ${i + 1} 行` : `Row ${i + 1}`}</span>
+              <div>
+                {row.map((w, j) => (
+                  <span key={j} data-nonzero={!!terms[j]}>
+                    {picture[r + i]![c + j]} × {w < 0 ? '(−1)' : w}
+                  </span>
+                ))}
+              </div>
+              <b>{show(terms.reduce((a, b) => a + b, 0))}</b>
+            </div>
+          );
+        })}
+      </div>
       <p className="knob-score" aria-live="polite">
+        <strong>
+          {zh ? '输出' : 'Output'} [{r}, {c}]
+        </strong>
+        {' · '}
         {win
           .flatMap((row, i) => row.map((w, j) => [picture[r + i]![c + j]!, w] as const))
           .filter(([v, w]) => v && w)
@@ -128,14 +178,41 @@ export default function ConvPaint({ locale }: { locale: Locale }) {
         = <b>{show(map[r]![c]!)}</b>
         <br />
         <span className="is-muted">
-          {zh ? '乘以 0 的格子没有写出来。' : 'Squares multiplied by 0 are left out.'}
+          {zh
+            ? '上式略去零项，行列从 0 开始。对应的 2 × 2 区域取最大值'
+            : 'Zero products are omitted from the sum. Indices start at 0. Max in the matching 2 × 2 block'}
+          {' = '}
+          {show(pooled[Math.floor(r / 2)]![Math.floor(c / 2)]!)}
         </span>
       </p>
-      <div className="pycell-bar">
-        <button type="button" onClick={() => setPicture(start)}>
+      <Playback
+        locale={locale}
+        at={at}
+        last={15}
+        seek={seek}
+        key={revision}
+        delay={1150}
+        nextLabel={zh ? '移到下一格' : 'Slide window'}
+      />
+      <div className="pycell-bar conv-buttons">
+        <button
+          type="button"
+          onClick={() => {
+            stop();
+            setPicture(start);
+            seek(1);
+            setKind('upright');
+          }}
+        >
           {zh ? '还原图片' : 'Restore the picture'}
         </button>
-        <button type="button" onClick={() => setPicture(start.map((row) => row.map(() => 0)))}>
+        <button
+          type="button"
+          onClick={() => {
+            stop();
+            setPicture(start.map((row) => row.map(() => 0)));
+          }}
+        >
           {zh ? '清空图片' : 'Clear the picture'}
         </button>
       </div>
