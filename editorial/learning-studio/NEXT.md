@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Move six optimizers over a shared loss surface · 2026-12-26 UTC
+
+Try `/en/explainers/optimizers/?land=saddle&start=zero` or switch to the top view and choose a start. Follow one method, replay its update, and compare the regularized fit on data and the hidden function. Eleven unit tests, four browser cases, 96 responsive states and the first type check passed. See `optimizers.sha256`. Next, give each of the 24 smaller experiments a teaching diagram, a prediction and a worked example.
+
+
 ## The clues behind a probability · 2026-12-26 UTC
 
 Try `/en/explainers/chance/?week=split` for a week whose most likely sequence differs from the modal weather on each day. The population has a separate three-stage replay, the network its own single-clue comparison and sampling check. Thirteen tests, four Chrome cases and 96 responsive combinations passed. Astro checked 559 files before final copy and chart scaling. See `chance.sha256`. Next, compare the six optimizers on the same surface.

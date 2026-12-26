@@ -13,6 +13,7 @@ type PlayProps = TourStep & {
   play: (p: boolean) => void;
   duration?: number;
   scrub?: string;
+  zeroBased?: boolean;
 };
 export function Milestones({ names, at, go, zh }: TourStep) {
   const line = useRef<HTMLDivElement>(null);
@@ -59,7 +60,25 @@ export function Milestones({ names, at, go, zh }: TourStep) {
     </div>
   );
 }
-export function Playback({ names, at, go, playing, play, zh, scrub, duration = 4500 }: PlayProps) {
+export function Playback({
+  names,
+  at,
+  go,
+  playing,
+  play,
+  zh,
+  scrub,
+  zeroBased = false,
+  duration = 4500,
+}: PlayProps) {
+  const origin = zeroBased ? 0 : 1;
+  const reset = zeroBased
+    ? zh
+      ? '回到起点'
+      : 'Return to the start'
+    : zh
+      ? '返回第一步'
+      : 'Return to step 1';
   const actions = useRef({ go, play });
   useEffect(() => {
     actions.current = { go, play };
@@ -134,11 +153,11 @@ export function Playback({ names, at, go, playing, play, zh, scrub, duration = 4
           type="range"
           className="lab-scrub"
           aria-label={scrub}
-          min={1}
-          value={at + 1}
-          max={names.length}
+          min={origin}
+          value={at + origin}
+          max={names.length - 1 + origin}
           step={1}
-          onChange={(e) => jump(e.currentTarget.valueAsNumber - 1)}
+          onChange={(e) => jump(e.currentTarget.valueAsNumber - origin)}
         />
       ) : (
         <div className="lab-rail" style={{ '--at': at, '--n': names.length } as CSSProperties}>
@@ -158,14 +177,9 @@ export function Playback({ names, at, go, playing, play, zh, scrub, duration = 4
         </div>
       )}
       <strong>
-        {at + 1} / {names.length}
+        {at + origin} / {names.length - 1 + origin}
       </strong>
-      <button
-        type="button"
-        title={zh ? '返回第一步' : 'Return to step 1'}
-        aria-label={zh ? '返回第一步' : 'Return to step 1'}
-        onClick={() => jump(0)}
-      >
+      <button type="button" title={reset} aria-label={reset} onClick={() => jump(0)}>
         <RotateCcw />
       </button>
     </div>
