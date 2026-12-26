@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { localizedArticles } from './content';
 import { topicById } from './catalogue';
 import type { Locale } from './types';
+import { explainers } from '../data/explainers';
 import runnable from '../data/runnable.json';
 
 export interface Visual {
@@ -21,8 +22,25 @@ export interface Visual {
   level: string;
   code: boolean;
   anchor: string;
+  demo?: { id: string; title: string };
 }
 
+const questions: Record<string, [string, string]> = {
+  backpropagation: ['Why add both gradients?', '两条路的梯度为什么相加？'],
+  transformer: ['Why hide the next word?', '为什么遮住下一个词？'],
+  'matrix-multiplication': ['What does one entry mean?', '矩阵里的一个数代表什么？'],
+  'gradient-descent': ['Can a downhill step take you uphill?', '明明往下走，怎么反而更高了？'],
+  'bayes-theorem': ['Why are most alarms false?', '为什么多数警报是误报？'],
+  'a-star': ['Why does A* visit a node twice?', 'A* 为什么会重访同一个点？'],
+  convolution: ['How far can the filter slide?', '卷积核能滑多远？'],
+  'kv-cache': ['How do we save 30 K/V pairs?', '怎样省掉 30 次键值投影？'],
+  word2vec: ['Why are “red” and “blue” close?', '为什么“红”和“蓝”挨得近？'],
+  rnn: ['What survives a break in a sequence?', '序列断开了，记忆怎么传下去？'],
+  'decision-trees': ['Which split looks better than it is?', '哪次分裂的收益被高估了？'],
+  'q-learning': ['Why stop halfway to the target?', '为什么向目标只走一半？'],
+};
+const visualQuestion = (id: string, n: number, locale: Locale) =>
+  n === 1 ? questions[id]?.[locale === 'zh' ? 1 : 0] : undefined;
 const picks = [
   'backpropagation',
   'transformer',
@@ -62,17 +80,23 @@ export async function visualLibrary(locale: Locale) {
     for (const [, url, image, alt] of figures) {
       i++;
       const scene = JSON.parse(readFileSync('public' + url, 'utf8'));
+      const demo =
+        explainers.find((e) => e.id === topic.id) ??
+        explainers.find((e) => e.topics.includes(topic.id));
       entries.push({
+        ...(demo ? { demo: { id: demo.id, title: demo.title[locale] } } : {}),
         id: topic.id + '-' + i,
         topic: topic.id,
         title: topic.title[locale],
         description: article.data.description,
         url: url!,
         image: image!,
-        name: scene.title[locale],
+        name: visualQuestion(topic.id, i, locale) ?? scene.title[locale],
         alt: alt!
           .replace(/&#x27;/g, "'")
           .replace(/&quot;/g, '"')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
           .replace(/&amp;/g, '&'),
         w: scene.w,
         h: scene.h,
@@ -81,6 +105,8 @@ export async function visualLibrary(locale: Locale) {
           topic.title.en,
           topic.title.zh,
           ...topic.aliases,
+          visualQuestion(topic.id, i, 'en') ?? '',
+          visualQuestion(topic.id, i, 'zh') ?? '',
           scene.title.en,
           scene.title.zh,
           topic.id,

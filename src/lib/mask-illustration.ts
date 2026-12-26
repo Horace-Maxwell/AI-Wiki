@@ -3,7 +3,12 @@ import { causalExample, maskFrame } from './causal-example';
 /** Visualize exactly the first attention row, from the same three word vectors
  * as the chapter. The bars show unrounded values. The guided labels round them
  * as in the original scene, and the sandbox offers a more precise readout. */
-export function maskIllustration(prefix: string, zh: boolean, pause: () => void) {
+export function maskIllustration(
+  prefix: string,
+  zh: boolean,
+  pause: () => void,
+  report: (values: string) => void,
+) {
   const graph = document.createElement('div');
   graph.className = 'mask-demo';
   const name = zh ? '词' : 'word ';
@@ -87,7 +92,11 @@ export function maskIllustration(prefix: string, zh: boolean, pause: () => void)
           ? zh
             ? '遮住 · 0%'
             : 'Hidden · 0%'
-          : `${(100 * v).toFixed(custom ? 1 : 0)}%`;
+          : v > 0 && v < (custom ? 0.0005 : 0.005)
+            ? custom
+              ? '<0.1%'
+              : '<1%'
+            : `${(100 * v).toFixed(custom ? 1 : 0)}%`;
     });
     title.textContent = zh ? '词 1 的新向量' : 'New vector for word 1';
     result.textContent = `[${out.map((v) => take(v.toFixed(custom ? 3 : 2))).join(', ')}]`;
@@ -99,8 +108,10 @@ export function maskIllustration(prefix: string, zh: boolean, pause: () => void)
         : `First coordinate ≈ ${eq} ≈ ${out[0].toFixed(3)}. ${masked ? 'Word 1 sees only itself. Move the slider and check whether its output changes.' : 'Word 1 queries with [1, 0]. Divide the first number of each word by √2, then apply softmax to get the weights.'}`;
     }
   }
-  const change = () =>
+  const change = () => {
     draw(causalExample(Number(slider.value), other, mask.checked), mask.checked, true);
+    report([slider.value, other, +mask.checked].join(','));
+  };
   const toggle = (active: boolean) => {
     inputs.hidden = !active;
     manual.setAttribute('aria-expanded', String(active));
@@ -115,7 +126,10 @@ export function maskIllustration(prefix: string, zh: boolean, pause: () => void)
   };
   const frame = (i: number) => {
     step = i;
-    if (!inputs.hidden) toggle(false);
+    if (!inputs.hidden) {
+      toggle(false);
+      report('');
+    }
     draw(maskFrame(i), i >= 3);
   };
   manual.onclick = () => {
@@ -140,5 +154,22 @@ export function maskIllustration(prefix: string, zh: boolean, pause: () => void)
     mask.checked = false;
     change();
   };
-  return { graph, frame, panel, manual, inputs };
+  function restore(parts: number[]) {
+    if (
+      parts.length !== 3 ||
+      parts[0] < -4 ||
+      parts[0] > 8 ||
+      !Number.isInteger(parts[0] * 4) ||
+      ![-3, 1].includes(parts[1]) ||
+      ![0, 1].includes(parts[2])
+    )
+      return;
+    pause();
+    slider.value = String(parts[0]);
+    other = parts[1];
+    mask.checked = Boolean(parts[2]);
+    toggle(true);
+    change();
+  }
+  return { graph, frame, panel, manual, inputs, restore };
 }

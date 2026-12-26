@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## A number you can follow through the visual library · 2026-12-26 UTC
+
+Use `/en/visuals/?scene=backpropagation-1&step=3&try=-0.5,3`, then open the article or change language. The attention intervention, first and secondary diagrams, transcript rows, retry and reduced motion have browser coverage. `npm run test:diagrams` checks all saved frames. The two bespoke illustrations also have separate integration tests. The package script and player changes are in `library.sha256`. Next, carry a real preview and saved state into the topic index.
+
+
 ## Twenty-four small experiments with live Python · 2026-12-26 UTC
 
 Try `/en/labs/attention/?a=1&b=1&stage=3&pick=2`, `/zh/labs/causal/?a=0.1&b=4` and `/en/labs/search/`. Each experiment has a numerical animation, a four-stage walkthrough, two trials, reversible comparisons, a prediction, KaTeX and independently editable Python. See `experiments.sha256`. 49 unit tests, 12 browser scenarios, 1,152 layout checks, 579-file Astro diagnostics and 1,858 Python runs passed. Next inspect the library and the shared player on article and paper pages.

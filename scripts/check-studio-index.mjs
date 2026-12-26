@@ -56,6 +56,10 @@ for (const lang of languages) {
     const scene = load(join(base, item.url));
     assert.equal(scene.steps.length, item.count);
     for (const step of scene.steps) assert(step.cap[lang]?.trim(), item.url);
+    if (item.demo) {
+      check('/' + lang + '/explainers/' + item.demo.id + '/');
+      assert(item.demo.title?.trim(), item.id);
+    }
     if (item.code) check('/' + lang + '/wiki/' + item.topic + '/', 'implementation');
     assert(page.includes('data-note-key="wiki/' + item.topic + '"'), item.topic);
   }

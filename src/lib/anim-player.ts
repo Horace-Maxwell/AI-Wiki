@@ -9,32 +9,24 @@
  */
 import '../styles/diagram.css';
 import '../styles/mask-demo.css';
+import { branchIllustration } from './branch-illustration';
+import { branchCaptions } from './branch-example';
 import { maskIllustration } from './mask-illustration';
-type Bi = { en: string; zh: string };
-type Val = number | string | Bi;
-type Attrs = Record<string, Val>;
-interface El {
-  id: string;
-  t: string;
-  a: Attrs;
-}
-interface Step {
-  cap: Bi;
-  set?: Record<string, Attrs>;
-}
-interface Scene {
-  v: number;
-  w: number;
-  h: number;
-  bg: string;
-  title: Bi;
-  els: El[];
-  steps: Step[];
-}
-
-const NS = 'http://www.w3.org/2000/svg';
+import {
+  type Bi,
+  type Val,
+  type Attrs,
+  type Scene,
+  NS,
+  isBi,
+  states,
+  runs,
+  measureFrames,
+  surfaces,
+  apply,
+} from './diagram-frame';
+import { diagramZoom } from './diagram-zoom';
 const reduce = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const isBi = (v: unknown): v is Bi => typeof v === 'object' && v !== null && 'en' in v;
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 function hex(c: string) {
@@ -70,53 +62,6 @@ function lerp(a: Val, b: Val, t: number): Val {
   return t < 0.5 ? a : b;
 }
 
-function states(scene: Scene): Record<string, Attrs>[] {
-  const base: Record<string, Attrs> = {};
-  for (const e of scene.els) base[e.id] = { ...e.a };
-  const out: Record<string, Attrs>[] = [];
-  let cur = base;
-  for (const s of scene.steps) {
-    cur = Object.fromEntries(
-      Object.entries(cur).map(([k, v]) => [k, { ...v, ...(s.set?.[k] || {}) }]),
-    );
-    out.push(cur);
-  }
-  return out;
-}
-
-// Subscripts Unicode cannot spell (J_f, vec_F, S_{tλ}): one-letter or Greek base (or "vec"), then _x or _{...}.
-// Keep in step with _SUBPAT in scripts/animkit.py, which writes the same markup into the static SVGs.
-const SUB = /(?<![A-Za-z_])(vec|[A-Za-zα-ωΑ-Ω])_(\{([^{}]+)\}|([A-Za-z0-9]+)(?![A-Za-z0-9_]))/g;
-function runs(s: string): [string, boolean][] {
-  const out: [string, boolean][] = [];
-  let i = 0;
-  for (const m of s.matchAll(SUB)) {
-    out.push([s.slice(i, m.index) + m[1], false], [m[3] ?? m[4], true]);
-    i = m.index! + m[0].length;
-  }
-  out.push([s.slice(i), false]);
-  return out.filter(([x]) => x);
-}
-function setText(node: SVGElement, s: string) {
-  if (node.getAttribute('data-t') === s) return;
-  node.setAttribute('data-t', s);
-  node.textContent = '';
-  let down = false;
-  for (const [x, sub] of runs(s)) {
-    if (!sub && !down) {
-      node.append(x);
-      continue;
-    }
-    const t = document.createElementNS(NS, 'tspan');
-    if (sub) {
-      t.setAttribute('dy', '0.25em');
-      t.setAttribute('font-size', '75%');
-    } else t.setAttribute('dy', '-0.1875em');
-    t.textContent = x;
-    node.append(t);
-    down = sub;
-  }
-}
 function setCaption(el: HTMLElement, s: string) {
   el.textContent = '';
   for (const [x, sub] of runs(s)) {
@@ -130,41 +75,20 @@ function setCaption(el: HTMLElement, s: string) {
   }
 }
 
-// Keep the seven authored roles and numeric values. Only the interiors of
-// solid shapes get light, so line dimensions, masks and axes stay exact.
-const surfaces: Record<string, [string, string, string]> = {
-  '#172136': ['#273f74', '#16294e', '#122243'],
-  '#6cb6ff': ['#a1edff', '#60baff', '#4597ff'],
-  '#5ad1b3': ['#95ffe0', '#59d4ba', '#30baae'],
-  '#c39bff': ['#e3ccff', '#c69eff', '#ab86f8'],
-  '#ff7a70': ['#ffac8a', '#ff8176', '#ff636a'],
-  '#ffd866': ['#fff59d', '#ffda6d', '#ffb942'],
-};
-function apply(node: SVGElement, a: Attrs, lang: 'en' | 'zh') {
-  for (const [k, raw] of Object.entries(a)) {
-    const v = isBi(raw) ? raw[lang] : raw;
-    if (k === 'text') setText(node, String(v));
-    else if (k === 'o') node.setAttribute('opacity', String(v));
-    else if (
-      k === 'fill' &&
-      typeof v === 'string' &&
-      Object.hasOwn(surfaces, v) &&
-      ['rect', 'circle'].includes(node.tagName)
-    )
-      node.setAttribute('fill', 'url(#' + node.dataset.markerPrefix + 'paint' + v.slice(1) + ')');
-    else if (k === 'fill' && v === '#8b97ad' && node.tagName === 'text')
-      node.setAttribute('fill', '#adc3e6');
-    else
-      node.setAttribute(
-        k,
-        typeof v === 'number'
-          ? String(Math.round(v * 100) / 100)
-          : String(v).replace('url(#ah', 'url(#' + node.dataset.markerPrefix + 'ah'),
-      );
-  }
+export interface DiagramObserver {
+  initial?: number;
+  controls?: string;
+  custom?: (serialized: string) => void;
+  pause?: (handler: () => void) => void;
+  ready?: (captions: string[], jump: (frame: number) => void) => void;
+  change?: (frame: number, playing: boolean) => void;
 }
-
-export async function mountDiagram(fig: HTMLElement, index: number, signal?: AbortSignal) {
+export async function mountDiagram(
+  fig: HTMLElement,
+  index: number,
+  signal?: AbortSignal,
+  observer: DiagramObserver = {},
+) {
   const prefix = 'frame' + index + '-';
   const lang = (fig.dataset.lang === 'zh' ? 'zh' : 'en') as 'en' | 'zh';
   const zh = lang === 'zh';
@@ -183,13 +107,13 @@ export async function mountDiagram(fig: HTMLElement, index: number, signal?: Abo
     retry.textContent = zh ? '重新加载步骤' : 'Retry loading steps';
     retry.onclick = () => {
       retry.remove();
-      mountDiagram(fig, index, signal);
+      mountDiagram(fig, index, signal, observer);
     };
     fig.append(retry);
     return;
   }
   if (signal?.aborted) return;
-  const st = states(scene);
+  const st = states(scene, fig.dataset.anim);
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('viewBox', `0 0 ${scene.w} ${scene.h}`);
   svg.setAttribute('role', 'img');
@@ -200,7 +124,18 @@ export async function mountDiagram(fig: HTMLElement, index: number, signal?: Abo
   svg.classList.add('anim-svg');
   svg.style.setProperty('--scene-height', String(scene.h));
   const defs = document.createElementNS(NS, 'defs');
-  defs.innerHTML = ['#8b97ad', '#ffd866', '#6cb6ff', '#5ad1b3', '#ff7a70', '#c39bff', '#eef2f8']
+  defs.innerHTML = [
+    '#8b97ad',
+    '#ffd866',
+    '#6cb6ff',
+    '#5ad1b3',
+    '#ff7a70',
+    '#c39bff',
+    '#eef2f8',
+    '#3a4866',
+    '#ffa657',
+    '#9bd0ff',
+  ]
     .map(
       (c) =>
         `<marker id="${prefix}ah${c.slice(1)}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`,
@@ -220,10 +155,28 @@ export async function mountDiagram(fig: HTMLElement, index: number, signal?: Abo
     nodes[e.id] = n;
     svg.append(n);
   }
+  const library =
+    index === 0
+      ? fig.parentElement?.querySelector<HTMLAnchorElement>('.reading-tools .library-route')
+      : null;
+  const intervention = (values: string) => {
+    if (!signal?.aborted) observer.custom?.(values);
+    if (library) {
+      const href = new URL(library.href);
+      if (values) href.searchParams.set('try', values);
+      else href.searchParams.delete('try');
+      library.href = href.href;
+    }
+  };
   const mask =
     fig.dataset.anim === '/anim/transformer/causal-mask-blocks-future-leak.json'
-      ? maskIllustration(prefix, zh, () => stop())
+      ? maskIllustration(prefix, zh, stop, intervention)
       : null;
+  const fork =
+    fig.dataset.anim === '/anim/backpropagation/chain-rule-and-branch-sum.json'
+      ? branchIllustration(prefix, zh, stop, intervention)
+      : null;
+  const illustration = mask ?? fork;
   // Some frames introduce an attribute (a new outline, dash pattern, etc.).
   // Going backwards must remove it, even if it is missing from the base record.
   const introduced = Object.entries(st.at(-1)!).flatMap(([id, attrs]) =>
@@ -232,8 +185,8 @@ export async function mountDiagram(fig: HTMLElement, index: number, signal?: Abo
       .map((key) => ({ id, key })),
   );
   const show = (k: number) => {
-    if (mask) {
-      mask.frame(k);
+    if (illustration) {
+      illustration.frame(k);
       return;
     }
     for (const { id, key } of introduced)
@@ -243,7 +196,7 @@ export async function mountDiagram(fig: HTMLElement, index: number, signal?: Abo
 
   const stage = document.createElement('div');
   stage.className = 'anim-stage';
-  stage.append(mask?.graph ?? svg);
+  stage.append(illustration?.graph ?? svg);
   const cap = document.createElement('p');
   cap.className = 'anim-cap';
   cap.setAttribute('aria-live', 'polite');
@@ -361,37 +314,46 @@ export async function mountDiagram(fig: HTMLElement, index: number, signal?: Abo
   speed.setAttribute('aria-label', zh ? '播放速度' : 'Playback speed');
   for (const factor of [0.5, 1, 1.5, 2])
     speed.add(new Option(factor + '×', String(factor), false, factor === 1));
-  const examples = mask
-    ? [
-        zh
-          ? '词 1 要从这三个向量里取信息。它现在能看到所有的词。'
-          : 'Word 1 can use all three vectors. The bars show how much it takes from each word.',
-        zh
-          ? '词 1 和词 3 得分相同，各占约 40%。词 1 的第一个数从 1 变成了 0.80。'
-          : 'Words 1 and 3 tie at about 40% each. The first number of word 1 changes from 1 to 0.80.',
-        zh
-          ? '只把词 3 换成 [8, −3]。词 1 的第一个数就从 0.80 跳到了 7.92。'
-          : 'Change just word 3 to [8, −3]. The first number of word 1 jumps from 0.80 to 7.92.',
-        zh
-          ? '把词 3 换回来，再遮住后文。词 1 只能读到自己，权重是 100%。'
-          : 'Put word 3 back and hide future words. Word 1 now assigns 100% of its attention to itself.',
-        zh
-          ? '再次修改词 3。词 1 的结果还是 [1, 0]。你能找到变化没传过来的原因吗？'
-          : 'Change word 3 again. Word 1 still outputs [1, 0]. Which two weights keep the change out?',
-        zh
-          ? '词 2 和词 3 的权重都为零。训练时把目标错开一位，再遮住未来的位置，模型就看不到要预测的词。'
-          : 'Both later weights are zero. Shift the target one place and mask the future so the answer stays out of view.',
-      ]
-    : null;
+  const examples = fork
+    ? branchCaptions(zh)
+    : mask
+      ? [
+          zh
+            ? '词 1 要从这三个向量里取信息。它现在能看到所有的词。'
+            : 'Word 1 can use all three vectors. The bars show how much it takes from each word.',
+          zh
+            ? '词 1 和词 3 得分相同，各占约 40%。词 1 的第一个数从 1 变成了 0.80。'
+            : 'Words 1 and 3 tie at about 40% each. The first number of word 1 changes from 1 to 0.80.',
+          zh
+            ? '只把词 3 换成 [8, −3]。词 1 的第一个数就从 0.80 跳到了 7.92。'
+            : 'Change just word 3 to [8, −3]. The first number of word 1 jumps from 0.80 to 7.92.',
+          zh
+            ? '把词 3 换回来，再遮住后文。词 1 只能读到自己，权重是 100%。'
+            : 'Put word 3 back and hide future words. Word 1 now assigns 100% of its attention to itself.',
+          zh
+            ? '再次修改词 3。词 1 的结果还是 [1, 0]。你能找到变化没传过来的原因吗？'
+            : 'Change word 3 again. Word 1 still outputs [1, 0]. Which two weights keep the change out?',
+          zh
+            ? '词 2 和词 3 的权重都为零。训练时把目标错开一位，再遮住未来的位置，模型就看不到要预测的词。'
+            : 'Both later weights are zero. Shift the target one place and mask the future so the answer stays out of view.',
+        ]
+      : null;
   if (examples)
     lines.forEach((btn, i) => setCaption(btn.lastElementChild as HTMLElement, examples[i]!));
   let k = 0,
     raf = 0,
     timer = 0,
     playing = false,
-    auto = !reduce();
+    auto = observer.initial === undefined && !reduce();
   const label = () => {
+    if (!signal?.aborted) observer.change?.(k, playing);
     setCaption(cap, examples?.[k] ?? scene.steps[k].cap[lang]);
+    // The first article figure's library shortcut carries the current example.
+    if (library) {
+      const href = new URL(library.href);
+      href.searchParams.set('step', String(k + 1));
+      library.href = href.href;
+    }
     count.textContent = `${k + 1} / ${scene.steps.length}`;
     dotEls.forEach((d, i) => {
       d.classList.toggle('on', i === k);
@@ -435,7 +397,7 @@ export async function mountDiagram(fig: HTMLElement, index: number, signal?: Abo
       from = st[k];
     k = to;
     label();
-    if (mask || reduce() || Math.abs(to - fromIndex) > 1) {
+    if (illustration || reduce() || Math.abs(to - fromIndex) > 1) {
       show(k);
       return;
     }
@@ -497,7 +459,7 @@ export async function mountDiagram(fig: HTMLElement, index: number, signal?: Abo
   };
   const start = () => {
     auto = false;
-    if (mask && !mask.inputs.hidden) mask.frame(k);
+    if (illustration && !illustration.inputs.hidden) illustration.frame(k);
     if (k === scene.steps.length - 1) {
       show(0);
       k = 0;
@@ -513,7 +475,7 @@ export async function mountDiagram(fig: HTMLElement, index: number, signal?: Abo
     playing = false;
     clearTimeout(timer);
     cancelAnimationFrame(raf);
-    if (!mask) show(k);
+    if (!illustration) show(k);
     label();
   }
   speed.onchange = () => {
@@ -536,11 +498,15 @@ export async function mountDiagram(fig: HTMLElement, index: number, signal?: Abo
   const img = fig.querySelector('picture, img');
   const head = document.createElement('p');
   head.className = 'anim-title';
-  head.textContent = mask
+  head.textContent = fork
     ? zh
-      ? '为什么要遮住下一个词？'
-      : 'Why hide the next word?'
-    : scene.title[lang];
+      ? '一个数，两条路'
+      : 'One value, two paths'
+    : mask
+      ? zh
+        ? '为什么要遮住下一个词？'
+        : 'Why hide the next word?'
+      : scene.title[lang];
   const box = document.createElement('div');
   box.className = 'anim-box';
   const top = document.createElement('div');
@@ -573,9 +539,9 @@ export async function mountDiagram(fig: HTMLElement, index: number, signal?: Abo
     : '← → change step · Space plays or pauses · Esc closes';
   top.append(head, expand, speed);
   box.append(top, stage, cap);
-  if (mask) {
-    stage.append(mask.panel);
-    box.classList.add('with-mask');
+  if (illustration) {
+    stage.append(illustration.panel);
+    box.classList.add(mask ? 'with-mask' : 'with-fork');
     dots.querySelectorAll('button').forEach((d, i) => (d.title = examples![i]!));
   }
   box.append(bar, transcript);
@@ -620,6 +586,7 @@ export async function mountDiagram(fig: HTMLElement, index: number, signal?: Abo
   captions.className = 'anim-captions';
   cap.before(captions);
   captions.append(ghost, cap);
+  let lens: ReturnType<typeof diagramZoom> | undefined;
   let wasOpen = false;
   expand.onclick = () => {
     if (modal.open) {
@@ -632,6 +599,7 @@ export async function mountDiagram(fig: HTMLElement, index: number, signal?: Abo
     box.replaceWith(placeholder);
     setExpand(true);
     expand.removeAttribute('aria-haspopup');
+    if (lens) stage.append(lens.wrap);
     box.append(keys);
     modal.append(box);
     modal.showModal();
@@ -642,6 +610,8 @@ export async function mountDiagram(fig: HTMLElement, index: number, signal?: Abo
   modal.onclose = () => {
     stop();
     keys.remove();
+    lens?.reset();
+    lens?.wrap.remove();
     setExpand(false);
     expand.setAttribute('aria-haspopup', 'dialog');
     placeholder.replaceWith(box);
@@ -656,9 +626,31 @@ export async function mountDiagram(fig: HTMLElement, index: number, signal?: Abo
   document.body.append(modal);
   fig.classList.add('anim-live');
 
-  k = 0;
-  show(0);
+  if (!illustration) {
+    const full = measureFrames(svg, scene, st, lang);
+    svg.style.setProperty('--scene-height', String(full.height));
+    lens = diagramZoom(svg, full, zh, stop);
+  }
+  k =
+    Number.isInteger(observer.initial) &&
+    observer.initial! >= 0 &&
+    observer.initial! < scene.steps.length
+      ? observer.initial!
+      : 0;
+  observer.ready?.(examples ?? scene.steps.map((step) => step.cap[lang]), (i) => {
+    if (signal?.aborted || !scene.steps[i]) return;
+    stop();
+    go(i);
+  });
+  show(k);
   label();
+  observer.pause?.(stop);
+  if (
+    illustration &&
+    observer.controls &&
+    /^-?\d+(?:\.\d+)?(?:,-?\d+(?:\.\d+)?){1,2}$/.test(observer.controls)
+  )
+    illustration.restore(observer.controls.split(',').map(Number));
   const io = new IntersectionObserver(
     (entries) => {
       if (modal.open) return;
@@ -710,19 +702,31 @@ export function initAnimations() {
   figs.forEach((f, i) => {
     if (!f.id) f.id = i ? `diagram-${i + 1}` : 'diagram';
   });
+  const attach = (f: HTMLElement, i: number) => {
+    const query = new URLSearchParams(location.search);
+    const step = Number(query.get('step'));
+    const requested = query.get('figure') ?? 'diagram';
+    const shared = f.id === requested && Number.isSafeInteger(step) && step > 0;
+    return mountDiagram(
+      f,
+      i,
+      undefined,
+      shared ? { initial: step - 1, controls: query.get('try') ?? undefined } : {},
+    );
+  };
   const io = new IntersectionObserver(
     (en) => {
       for (const x of en)
         if (x.isIntersecting) {
           io.unobserve(x.target);
-          mountDiagram(x.target as HTMLElement, figs.indexOf(x.target as HTMLElement));
+          attach(x.target as HTMLElement, figs.indexOf(x.target as HTMLElement));
         }
     },
     { rootMargin: '400px 0px' },
   );
   figs.forEach((f, i) => {
     // Readers can reach the first player by keyboard even when the exercise above is tall.
-    if (i === 0) void mountDiagram(f, i);
+    if (i === 0) void attach(f, i);
     else io.observe(f);
     if (location.hash === '#' + f.id) f.scrollIntoView({ block: 'start', behavior: 'instant' });
   });
