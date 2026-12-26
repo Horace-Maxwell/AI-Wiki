@@ -19,6 +19,8 @@ import {
   type Plan,
 } from '../lib/search-lab';
 import type { Locale } from '../lib/types';
+import { treeMath, pathMath } from '../lib/search-equations';
+import { MathLine } from './studio/MathLine';
 import { Choice } from './lesson/kit';
 import Plane from './Plane';
 import '../styles/transformer-explainer.css';
@@ -266,6 +268,7 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
       ? result.visits[mark]!.picked
       : queue.find((p) => p.cell === looking);
   const path = here ? routeTo(result.visits, count, here) : [];
+  const priority = here ? pathMath(ground, path, here, goal, plan) : undefined;
   const pos = t.cell(Math.floor(looking / WIDE) + 1, (looking % WIDE) + 1);
   const winning = done && looking === goal;
   const jump = (i: number) => {
@@ -363,6 +366,7 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
   );
   const full = useMemo(() => minimax(board), [board]);
   const quick = useMemo(() => alphaBeta(board), [board]);
+  const gameWork = treeMath(board, values, full.value, full.count, quick.count);
   const line = useMemo(() => bestLine(board).slice(1), [board]);
   const tree = useMemo(() => (ended ? [] : treeSearch(board, games)), [board, games, ended]);
   const mover = turn(board);
@@ -667,9 +671,46 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
                   {mark !== undefined && mark < count
                     ? tr('Visit ', '第 ') + (mark + 1) + (zh ? ' 个取出' : '')
                     : tr('Waiting', '候选')}{' '}
-                  · {tr('Arrival', '入队序号')} #{here.order + 1} ·{' '}
+                  · {tr('Arrival', '入队序号')} ${here.order + 1} ·{' '}
                   {tr('Steps from start', '距起点步数')} {path.length - 1}
                 </p>
+                {priority && (
+                  <details className="pf-calc">
+                    <summary>
+                      {tr('Check the priority of this square', '核对这一格的优先级')}
+                    </summary>
+                    <p>
+                      {tr(
+                        'Count the squares entered, skipping the start. An ordinary square costs 1 and mud costs 5. The estimate h counts horizontal and vertical steps to the goal, ignoring terrain.',
+                        '从起点走出后才记代价。普通格花 1，泥地花 5。估计 h 只算离终点还差几行、几列，暂时忽略地形。',
+                      )}
+                    </p>
+                    <MathLine
+                      zh={zh}
+                      compact
+                      label={tr('Cost along the route', '沿途已付代价')}
+                      {...priority.cost}
+                    />
+                    <MathLine
+                      zh={zh}
+                      compact
+                      label={tr('Manhattan distance', '曼哈顿距离')}
+                      {...priority.estimate}
+                    />
+                    <p>
+                      {plan === 'dfs' || plan === 'bfs'
+                        ? tr(
+                            'Arrival i counts from 1. With a minus sign, the newest arrival has the smallest priority number. Without it, the oldest goes first.',
+                            '入队序号 i 从 1 算起。取负号后，最新的一项分数最低。直接用序号，最早的一项分数最低。',
+                          )
+                        : tr(
+                            'Take the smallest priority number. Equal scores use the tie rule below the map.',
+                            '取优先级数值最小的格。并列时按地图下方的规则决定。',
+                          )}
+                    </p>
+                    <MathLine zh={zh} compact label={t.plans[plan]} {...priority.priority} />
+                  </details>
+                )}
               </>
             ) : (
               <p>{ground[looking] === 1 ? t.blocked : t.unseen}</p>
@@ -844,6 +885,18 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
             <>
               <b>{t.line}</b>
               <LineBoards key={board} line={[board, ...line]} zh={zh} seek={seek} replay={replay} />
+              <p>
+                {tr(
+                  'X wants the highest score, O the lowest. A win for X scores 1, a draw 0 and a win for O −1. Each distinct value below comes from a legal move followed by perfect play.',
+                  'X 想要最高分，O 想要最低分。X 赢得 1 分，平局 0 分，O 赢记为 −1。下面列出各合法走法在双方都最优时能达到的不同分数。',
+                )}
+              </p>
+              <MathLine
+                zh={zh}
+                compact
+                label={tr(`Best score for ${mover} to move`, `轮到 ${mover} 时的最优分数`)}
+                {...gameWork.minimax}
+              />
               <b>{t.counts}</b>
               <ul className="ex-sizes is-wide">
                 {(
@@ -860,6 +913,12 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
                 ))}
               </ul>
               <p className="tx-note">{t.prune}</p>
+              <MathLine
+                zh={zh}
+                compact
+                label={tr('Fraction of board visits saved by pruning', '剪枝减少的局面访问比例')}
+                {...gameWork.saved}
+              />
               <h3>{t.mcts}</h3>
               <p>{t.mctsText}</p>
               <b>{t.games}</b>

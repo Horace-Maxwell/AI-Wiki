@@ -240,3 +240,7 @@ Checked the paired Adam columns, weather inference and phone-sized test update. 
 ### One dot, one move and one pull · 26 December 2026 UTC
 
 In the unlabeled graph a white outline identifies the point in the equation. Tested selecting a point, advancing, switching to PCA and keeping the position in the other language. Checked a wide nearest-neighbor view, a 1210 px layout for the moving centers and the 360 px Chinese Bellman update. Weighted branches remain independent, with destinations in their headings. The time cursor and last-update display now refer to the same pull.
+
+### Read a search score · 26 December 2026 UTC
+
+The BM25 table opens each word’s arithmetic and the 32 coordinates have matching keyboard and slider controls. A reversible example shows why an irrelevant text can rank first. Inspected English term scoring and Chinese trial 20 on phone. Map priorities expand under the current square. A trial with no previous observations skips the exploration bonus. Five widths across both languages, 100 layout checks, no scrolling.

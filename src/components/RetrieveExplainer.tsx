@@ -13,6 +13,8 @@ import {
 } from '../lib/retrieve-lab';
 import { startNotes, startQuestions } from '../lib/retrieve-notes';
 import { show, showFine } from '../lib/lesson-math';
+import { lexicalMath, similarityMath, fusionMath } from '../lib/retrieve-equations';
+import { MathLine } from './studio/MathLine';
 import type { Locale } from '../lib/types';
 import { Choice, Slider } from './lesson/kit';
 import '../styles/transformer-explainer.css';
@@ -268,6 +270,7 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
   const [excluded, setExcluded] = useState<number[]>([]);
   const [phase, changePhase] = useState(0);
   const [coordinate, setCoordinate] = useState(0);
+  const [focusWord, selectWord] = useState('');
   const [playing, play] = useState(false);
   const [inspect, focus] = useState(-1);
   const [transfer, copied] = useState(false);
@@ -305,6 +308,16 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
     how === 'words' ? found.bm[i]!.score : how === 'meaning' ? found.close[i]! : found.joint[i]!;
   const top = Math.max(1e-9, ...order.map(value));
   const at = chosen !== undefined && order.includes(chosen) ? chosen : order[0];
+  const idx =
+    at === undefined
+      ? 0
+      : Math.max(
+          0,
+          found.bm[at]!.parts.findIndex((x) => x.word === focusWord),
+        );
+  const lexical = how === 'words' && at !== undefined ? lexicalMath(found, at, idx) : undefined;
+  const cosine =
+    how === 'meaning' && at !== undefined ? similarityMath(found, at, coordinate) : undefined;
   const pass = include(order, excluded, take);
   const prompt = makePrompt(t.rules, t.source, t.ask, question, pass, pieces);
   const preset = text === startNotes[locale] ? questions[locale].indexOf(question) : -1;
@@ -379,6 +392,7 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
       setup,
       answers,
       coordinate,
+      focusWord,
       inspect,
     }),
     (s) => {
@@ -398,6 +412,7 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
       setSetup(s.setup);
       setAnswers(s.answers);
       setCoordinate(s.coordinate);
+      selectWord(standard ? '' : (s.focusWord ?? ''));
       focus(s.inspect);
     },
   );
@@ -577,7 +592,7 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
       </div>
       {at !== undefined && (
         <div className="ex-field">
-          <section className="ex-side">
+          <section className="ex-side rt-explain">
             <h2>{t.why}</h2>
             <p>{pieces[at]}</p>
             <button
@@ -589,7 +604,23 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
                 ? tr('Restore this piece', '恢复此片段')
                 : tr('Exclude from prompt', '从提示词排除')}
             </button>
-            {how === 'both' && <Fusion r={found} i={at} zh={zh} />}
+            {how === 'both' && (
+              <>
+                <Fusion r={found} i={at} zh={zh} />
+                <MathLine
+                  zh={zh}
+                  compact
+                  label={tr('Reciprocal rank fusion', '倒数排名融合')}
+                  {...fusionMath(found, at)}
+                />
+                <p className="tx-note">
+                  {tr(
+                    'Each list L contributes only when it ranks this piece. The first position has rank 1. A missing piece adds zero.',
+                    '只有片段进入某份榜单 L 时，这份榜单才贡献分数。第一名的名次为 1，没有入榜就加 0。',
+                  )}
+                </p>
+              </>
+            )}
             {how === 'both' && (
               <p>
                 {t.places(
@@ -601,7 +632,26 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
             )}
             {how === 'words' && (
               <>
-                <div className="ex-table">
+                <p>
+                  {tr(
+                    'Choose a matched word to check its score. Repeated query words count once.',
+                    '点一个命中的词看它如何得分。查询中重复出现的词只算一次。',
+                  )}
+                </p>
+                {muted.length > 0 && (
+                  <button
+                    className="rt-restore"
+                    type="button"
+                    onClick={() => {
+                      setMuted([]);
+                      setChosen(undefined);
+                      play(false);
+                    }}
+                  >
+                    {tr('Restore all query terms', '恢复所有查询词')}
+                  </button>
+                )}
+                <div className="ex-table rt-words">
                   <table>
                     <thead>
                       <tr>
@@ -613,9 +663,17 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
                       </tr>
                     </thead>
                     <tbody>
-                      {found.bm[at]!.parts.map((p) => (
-                        <tr key={p.word}>
-                          <th scope="row">{p.word}</th>
+                      {found.bm[at]!.parts.map((p, j) => (
+                        <tr key={p.word} data-active={j === idx}>
+                          <th scope="row">
+                            <button
+                              type="button"
+                              aria-pressed={j === idx}
+                              onClick={() => selectWord(p.word)}
+                            >
+                              {p.word}
+                            </button>
+                          </th>
                           <td>{p.times}</td>
                           <td>{p.holding}</td>
                           <td>{n2(p.rare)}</td>
@@ -629,6 +687,71 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
                   </table>
                 </div>
                 <p className="tx-note">{t.wordNote}</p>
+                {lexical && (
+                  <>
+                    {preset === 0 &&
+                      size === 2 &&
+                      overlap === 0 &&
+                      !muted.length &&
+                      at === found.ranks.words[0] && (
+                        <aside className="rt-trap">
+                          <b>
+                            {tr('Why did the wrong passage win?', '为什么排在第一的片段答非所问？')}
+                          </b>
+                          <p>
+                            {tr(
+                              '“Which” appears in only one passage, about attention. It earns more points than “the”. Try removing “which” from the search, then switch to embeddings. Can either result tell you which policy wins?',
+                              '“得分”既可以指模型在训练集上的分数，也可以指游戏里的分数。试试把“得分”从检索词里拿掉，再切换到嵌入向量。找到的片段能判断哪种策略获胜吗？',
+                            )}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMuted([zh ? '得分' : 'which']);
+                              setChosen(undefined);
+                              play(false);
+                            }}
+                          >
+                            {tr('Try without “which”', '去掉“得分”试试')}
+                          </button>
+                        </aside>
+                      )}
+                    <b className="rt-token">
+                      {tr('Word', '词')} {idx + 1} · {found.bm[at]!.parts[idx]!.word}
+                    </b>
+                    <p>
+                      {tr(
+                        'Of N pieces, d contain this word. The rarer it is, the greater its weight I.',
+                        '在 N 个片段中，有 d 个包含这个词。出现得越少，权重 I 越大。',
+                      )}
+                    </p>
+                    <MathLine zh={zh} compact label={tr('Rarity', '稀有程度')} {...lexical.rare} />
+                    <p>
+                      {tr(
+                        'Compare the length L of this piece with the mean length. A longer piece generally needs more occurrences f to earn the same weight.',
+                        '先比较当前长度 L 和平均长度。较长的片段通常需要更高的词频 f，才能得到同样的权重。',
+                      )}
+                    </p>
+                    <MathLine
+                      zh={zh}
+                      compact
+                      label={tr('Length adjustment', '长度调整')}
+                      {...lexical.length}
+                    />
+                    <MathLine
+                      zh={zh}
+                      compact
+                      label={tr('Weight for repeated occurrences', '重复出现的权重')}
+                      {...lexical.term}
+                    />
+                    <MathLine
+                      zh={zh}
+                      compact
+                      label={tr('One contribution and the total', '该词的贡献与总分')}
+                      {...lexical.sum}
+                    />
+                  </>
+                )}
               </>
             )}
             {how === 'meaning' && (
@@ -636,6 +759,40 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
                 <p>
                   {t.cosine}: <b>{n2(found.close[at]!)}</b>
                 </p>
+                {cosine && (
+                  <>
+                    <p>
+                      {tr(
+                        'Each coordinate contributes a signed product. Normalize the query q and the passage x by their lengths, then add all 32 products.',
+                        '每个坐标贡献一个带正负号的乘积。查询向量 q 和片段向量 x 分别除以自己的长度，再把 32 个乘积加起来。',
+                      )}
+                    </p>
+                    <Slider
+                      name={tr('Inspect coordinate', '查看坐标')}
+                      min={1}
+                      max={32}
+                      value={coordinate + 1}
+                      step={1}
+                      digits={0}
+                      onChange={(j) => {
+                        play(false);
+                        setCoordinate(j - 1);
+                      }}
+                    />
+                    <MathLine
+                      zh={zh}
+                      compact
+                      label={tr('Contribution of this coordinate', '该坐标的贡献')}
+                      {...cosine.coordinate}
+                    />
+                    <MathLine
+                      zh={zh}
+                      compact
+                      label={tr('Full cosine similarity', '完整余弦相似度')}
+                      {...cosine.score}
+                    />
+                  </>
+                )}
                 <p>{t.pair}</p>
                 <ul className="ex-votes">
                   {pairs(known, found.q, found.each[at]!)
@@ -719,7 +876,7 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
                 <FileText size={16} />
               )}
               {zh ? '片段 ' : 'Piece '}
-              {i + 1} · #{n + 1}
+              {i + 1} · ${n + 1}
             </button>
           ))}
         </div>

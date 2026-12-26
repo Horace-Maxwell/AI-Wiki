@@ -29,9 +29,12 @@ async function run(lang) {
   async function check(id, expected, opener = '') {
     const scope = page.locator(opener || 'body');
     await scope.locator('.worked-head button').first().waitFor();
-    await scope
-      .locator('.worked-head button[aria-expanded="false"]')
-      .evaluateAll((nodes) => nodes.forEach((e) => e.click()));
+    await scope.locator('.worked-head button[aria-expanded="false"]').evaluateAll((nodes) =>
+      nodes.forEach((e) => {
+        if (e instanceof HTMLButtonElement) e.click();
+        else throw Error('Missing TeX button');
+      }),
+    );
     await scope.locator('.worked-source code').first().waitFor();
     const actual = await scope.evaluate((el) =>
       [...el.querySelectorAll('.worked-math')].map((node) => {

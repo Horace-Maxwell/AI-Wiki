@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { trialMath } from '../../lib/search-equations';
+import { MathLine } from './MathLine';
 import { turn, winner, over } from '../../lib/search-lab';
 import { simulatedGame } from '../../lib/path-study';
 import { Playback } from './ExperimentSteps';
@@ -120,7 +122,8 @@ export function GameTrace({
   const data = useMemo(() => simulatedGame(board, trial), [board, trial]);
   const t = (en: string, cn: string) => (zh ? cn : en);
   if (!data) return null;
-  const { seq, pick, reward, votes, newRate, expanded, walk, before } = data;
+  const { seq, pick, reward, expanded, walk, before } = data;
+  const math = trialMath(data, trial);
   return (
     <section className="pf-trial">
       <h3>{t('Follow one trial', '跟着一局模拟走')}</h3>
@@ -144,10 +147,20 @@ export function GameTrace({
               '根节点的每种走法都试过了。给尝试较少的走法加分，选总分最大的。',
             )}
           </p>
-          <p className="ex-math">
-            {before.rate.toFixed(3)} + 1.4 × √(ln {trial - 1} / {before.visits}) ≈{' '}
-            {(before.rate + before.bonus).toFixed(3)}
+          <p className="tx-note">
+            {t(
+              'N counts earlier trials, n counts starts with this move. Q is the average score for the player at the root. Here a draw earns half a point.',
+              'N 是此前的总模拟次数，n 是以前以这一步开局的次数。Q 是根节点一方的平均分。这里平局得半分。',
+            )}
           </p>
+          {math.bonus && (
+            <MathLine
+              zh={zh}
+              compact
+              label={t('Exploration bonus and score', '探索奖励与选择分数')}
+              {...math.bonus}
+            />
+          )}
           <details>
             <summary>{t('All choices before this trial', '本次模拟前的所有选择')}</summary>
             <ol>
@@ -194,10 +207,18 @@ export function GameTrace({
           '更新第一步的平均分。再下一层按对手的视角给同一局打分。',
         )}
       </p>
-      <p className="ex-math">
-        ({((before?.rate ?? 0) * votes).toFixed(1)} + {reward}) / ({votes} + 1) ≈{' '}
-        <b>{newRate.toFixed(3)}</b>
+      <p className="tx-note">
+        {t(
+          'W is the score from all earlier trials of this move. Add this trial’s reward r, then divide by the new visit count.',
+          'W 是此走法此前的累积分数。加上这次的奖励 r，再除以新的访问次数。',
+        )}
       </p>
+      <MathLine
+        zh={zh}
+        compact
+        label={t('Average after this trial', '本次模拟后的平均分')}
+        {...math.mean}
+      />
     </section>
   );
 }

@@ -78,6 +78,7 @@ export interface RetrievalSession {
   setup: Setup;
   answers: boolean[];
   coordinate: number;
+  focusWord?: string;
   inspect: number;
 }
 export function validRetrieval(raw: unknown): raw is RetrievalSession {
@@ -98,6 +99,7 @@ export function validRetrieval(raw: unknown): raw is RetrievalSession {
     (s.chosen === undefined || whole(s.chosen, 0, 59)) &&
     whole(s.phase, 0, 3) &&
     whole(s.coordinate, 0, 31) &&
+    (s.focusWord === undefined || string(s.focusWord, 200)) &&
     whole(s.inspect, -1, 10) &&
     Array.isArray(s.muted) &&
     s.muted.length <= 200 &&

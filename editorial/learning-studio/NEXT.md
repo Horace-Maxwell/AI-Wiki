@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Read a search score · 2026-12-26 UTC
+
+The score of a matched word, normalized coordinate or rank is visible and copyable, as are map costs and game-tree calculations. Passed 25 targeted unit tests, nine Chrome interactions and the worked-equation checks on search and retrieval.
+
+
 ## One dot, one move and one pull · 2026-12-26 UTC
 
 The bilingual classifier and RL walkthroughs use live math, including selectable projection points and historical bandit updates. Passed 30 unit tests, 8 local browser cases and 110 layouts of 90 worked pairs. No new publication claims.

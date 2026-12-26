@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   ShieldAlert,
 } from 'lucide-react';
+import Formula, { texRounded as valueTex } from '../lesson/Formula';
 import { combined, coordinateAdds, type Result, type How } from '../../lib/retrieve-study';
 import { SOFTEN, type Setup, type Step, type Tool, type Known } from '../../lib/retrieve-lab';
 import { showFine } from '../../lib/lesson-math';
@@ -256,7 +257,10 @@ export function Schematic({
                   ))}
                 </div>
                 <p className="rt-factor">
-                  #{coordinate + 1} · {num(adds.q)} × ({num(adds.d)}) ≈ <b>{num(adds.term)}</b>
+                  #{coordinate + 1} ·{' '}
+                  <Formula
+                    tex={String.raw`${valueTex(adds.q, 3)}\cdot${valueTex(adds.d, 3, true)}\approx ${valueTex(adds.term, 4)}`}
+                  />
                 </p>
                 <p>
                   {t(
@@ -368,11 +372,13 @@ export function Fusion({ r, i, zh }: { r: Result; i: number; zh: boolean }) {
       {(['words', 'meaning'] as const).map((k) => (
         <span key={k}>
           <b>{k === 'words' ? 'BM25' : zh ? '余弦' : 'Cosine'}</b>
-          {a[k]
-            ? '1 / (' + SOFTEN + ' + ' + (r.ranks[k].indexOf(i) + 1) + ')'
-            : zh
-              ? '无名次'
-              : 'Unranked'}
+          {a[k] ? (
+            <Formula tex={String.raw`\dfrac{1}{${SOFTEN}+${r.ranks[k].indexOf(i) + 1}}`} />
+          ) : zh ? (
+            '无名次'
+          ) : (
+            'Unranked'
+          )}
           <strong>{showFine(a[k], 6)}</strong>
         </span>
       ))}

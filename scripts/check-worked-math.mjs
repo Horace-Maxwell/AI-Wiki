@@ -4,6 +4,8 @@ const port = Number(process.env.AI_WIKI_READER_PORT ?? 4323);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid preview port');
 const base = 'http://127.0.0.1:' + port;
 const entries = {
+  search: ['bfs', 'dfs', 'ucs', 'greedy', 'astar', 'trial1', 'trial20'],
+  retrieval: ['words', 'meaning', 'both'],
   classic: ['line', 'near', 'tree', 'margin', 'rbf', 'means', 'pca'],
   rewards: ['plan', 'q', 'sarsa', 'arms'],
   chance: ['test', 'negative', 'network', 'weather', 'missing', 'initial'],
@@ -66,7 +68,17 @@ async function visit(lang) {
     for (const id of entries[name]) {
       const tab = id === 'rounding' ? 'compress' : id;
       const step = page.locator('[data-step="' + tab + '"]');
-      if (name === 'classic') {
+      if (name === 'search') {
+        if (id.startsWith('trial')) await page.locator('.pf-trial input').fill(id.slice(5));
+        else {
+          await page.locator('.pf-bar .ex-steps button').nth(entries.search.indexOf(id)).click();
+          await page.locator('.pf-transport input').fill('10');
+        }
+      } else if (name === 'retrieval') {
+        await page.locator('.rt-mode .ex-steps button').nth(entries.retrieval.indexOf(id)).click();
+        if (id === 'words') await page.locator('.rt-words button').last().click();
+        if (id === 'meaning') await page.locator('.rt-vector button').first().press('End');
+      } else if (name === 'classic') {
         const k = entries.classic.indexOf(id);
         if (k < 4) await page.locator('.ml-methods button').nth(k).click();
         else if (id === 'rbf')
@@ -219,7 +231,7 @@ async function visit(lang) {
             scroll = [];
           if (document.documentElement.scrollWidth > innerWidth) bad.push('page overflow');
           for (const el of document.querySelectorAll(
-            '.ml-point-choice,.ml-point-choice select,.ml-lab .ex-votes .live-tex,.rl-lab .rl-pair .live-tex,.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context,.rec-parts,.rec-parts td .live-tex,.rec-derive,.rec-rule,.rec-rule .live-tex,.cv-formula .live-tex,.cv-scan .live-tex',
+            '.ml-point-choice,.ml-point-choice select,.ml-lab .ex-votes .live-tex,.rl-lab .rl-pair .live-tex,.pf-calc,.rt-combo .live-tex,.rt-factor .live-tex,.rt-words button,.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context,.rec-parts,.rec-parts td .live-tex,.rec-derive,.rec-rule,.rec-rule .live-tex,.cv-formula .live-tex,.cv-scan .live-tex',
           )) {
             if (!el.getClientRects().length) continue;
             const over = el.scrollWidth - el.clientWidth;
