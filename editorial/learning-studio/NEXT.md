@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Which model missed this dot? · 2026-12-26 UTC
+
+At `/en/explainers/classic/?layout=ring&method=tree` select an error, switch models, and check the new sample. Compare k-means inertia or scrub the PCA reconstruction. Fourteen targeted unit and four browser checks passed, along with 96 responsive states and Astro diagnostics for 537 files. See `classic.sha256`. Continue with frontier order and game play. No new topic count.
+
+
 ## Recurrent networks · 2026-12-26 UTC
 
 The moving timeline, unit breakdown, forward sensitivity, independent derivative estimate and one-step gate overrides now run in English and Chinese. Passed a 533-file Astro check, 288 unit tests and four local Chrome cases. The 72 responsive sweeps cover the three networks. Next, give the four classifiers linked decision regions on identical data. Publication counts stay unchanged.

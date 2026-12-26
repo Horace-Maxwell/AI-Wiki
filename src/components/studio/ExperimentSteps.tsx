@@ -12,6 +12,7 @@ type PlayProps = TourStep & {
   playing: boolean;
   play: (p: boolean) => void;
   duration?: number;
+  scrub?: string;
 };
 export function Milestones({ names, at, go, zh }: TourStep) {
   const line = useRef<HTMLDivElement>(null);
@@ -58,7 +59,7 @@ export function Milestones({ names, at, go, zh }: TourStep) {
     </div>
   );
 }
-export function Playback({ names, at, go, playing, play, zh, duration = 4500 }: PlayProps) {
+export function Playback({ names, at, go, playing, play, zh, scrub, duration = 4500 }: PlayProps) {
   const actions = useRef({ go, play });
   useEffect(() => {
     actions.current = { go, play };
@@ -128,21 +129,34 @@ export function Playback({ names, at, go, playing, play, zh, duration = 4500 }: 
       >
         <ChevronRight />
       </button>
-      <div className="lab-rail" style={{ '--at': at, '--n': names.length } as CSSProperties}>
-        {names.map((s, i) => (
-          <button
-            type="button"
-            key={i}
-            aria-label={(zh ? '跳到' : 'Go to ') + (i + 1) + ' · ' + s}
-            title={s}
-            aria-pressed={i === at}
-            data-done={i < at}
-            onClick={() => jump(i)}
-          >
-            <span />
-          </button>
-        ))}
-      </div>
+      {scrub ? (
+        <input
+          type="range"
+          className="lab-scrub"
+          aria-label={scrub}
+          min={1}
+          value={at + 1}
+          max={names.length}
+          step={1}
+          onChange={(e) => jump(e.currentTarget.valueAsNumber - 1)}
+        />
+      ) : (
+        <div className="lab-rail" style={{ '--at': at, '--n': names.length } as CSSProperties}>
+          {names.map((s, i) => (
+            <button
+              type="button"
+              key={i}
+              aria-label={(zh ? '跳到' : 'Go to ') + (i + 1) + ' · ' + s}
+              title={s}
+              aria-pressed={i === at}
+              data-done={i < at}
+              onClick={() => jump(i)}
+            >
+              <span />
+            </button>
+          ))}
+        </div>
+      )}
       <strong>
         {at + 1} / {names.length}
       </strong>
