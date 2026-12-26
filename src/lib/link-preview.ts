@@ -49,7 +49,7 @@ export function initLinkPreviews() {
     if (link === current) return;
     hide();
     const found = link?.getAttribute('href')?.match(/^\/(en|zh)\/wiki\/([a-z0-9-]+)\/$/);
-    if (!link || !found || link.closest('.sidebar, .search-dialog')) return;
+    if (!link || !found || link.closest('.sidebar, .search-dialog, .atlas')) return;
     current = link;
     timer = window.setTimeout(() => void show(link, found[2]!, found[1]!), 220);
   });

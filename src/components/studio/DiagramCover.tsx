@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react';
+import { coverColumns } from '../../lib/cover-grid';
 import type { Visual } from '../../lib/visual-library';
 
 /** Cropping a full article figure to 200px makes its type illegible. The twelve
- * starting examples have a short visual summary of the actual calculation. */
+ * starting examples and selected topics have custom pictograms. The rest
+ * use a compact per-volume sheet built from the diagram geometry. */
 function miniature(id: string) {
   const c = '#5be8ff',
     v = '#cb9aff',
@@ -57,6 +59,279 @@ function miniature(id: string) {
     return Array.from({ length: count }, (_, i) => <g key={i}>{fn(i)}</g>);
   }
   switch (id) {
+    case 'ai-origins-1':
+      return (
+        <>
+          {line('M14 80H266', c)}
+          {series(3, (i) => (
+            <>
+              {line(`M${[39, 203, 239][i]} 80V${i === 1 ? 106 : 55}`, [c, v, y][i])}
+              <circle
+                cx={[39, 203, 239][i]}
+                cy={80}
+                r={8}
+                fill={[c, v, y][i]}
+                stroke="white"
+                strokeWidth={2}
+              />
+              {label(
+                [39, 201, 236][i],
+                i === 1 ? 128 : 43,
+                ['1950', '1955', '1956'][i],
+                [c, v, y][i],
+                23,
+              )}
+            </>
+          ))}
+          {series(4, (i) => (
+            <path d={`M${71 + i * 33} 73v14`} stroke={c} strokeWidth="2" />
+          ))}
+        </>
+      );
+    case 'ancient-logic-1':
+      return (
+        <>
+          {series(3, (i) => (
+            <ellipse
+              cx={140 - i * 24}
+              cy={78}
+              rx={115 - 39 * i}
+              ry={65 - 19 * i}
+              stroke={[m, c, v][i]}
+              fill={['#113b58', '#18356a', '#53358b'][i]}
+              strokeWidth={3}
+            />
+          ))}
+          {label(91, 84, 'A')}
+          {label(164, 84, 'B')}
+          {label(222, 84, 'C')}
+          <circle cx="205" cy="50" r="7" fill={y} />
+        </>
+      );
+    case 'leibniz-calculus-1':
+      return (
+        <>
+          {line('M45 35H78Q91 35 91 57V75M45 114H78Q91 114 91 90V75H220', v)}
+          {node(38, 35, '1')}
+          {node(38, 114, '1')}
+          {block(133, 75, '∧', v, 50, 49)}
+          {node(228, 75, '1', m)}
+          {line('M197 68L205 75L197 82', m)}
+        </>
+      );
+    case 'boolean-logic-history-1':
+      return (
+        <>
+          {series(2, (i) => (
+            <circle
+              cx={94 + 83 * i}
+              cy={78}
+              r={63}
+              stroke={[c, v][i]}
+              fill={['#23dfff42', '#b359ff4d'][i]}
+              strokeWidth={3}
+            />
+          ))}
+          {label(74, 84, 'A', c, 27)}
+          {label(196, 84, 'B', v, 27)}
+          <circle cx="136" cy="77" r="9" fill={y} />
+        </>
+      );
+    case 'babbage-lovelace-1':
+      return (
+        <>
+          {line('M22 118H260', c)}
+          {series(5, (i) => (
+            <>
+              {line(`M${24 + i * 57} 118V${118 - [0, 2, 6, 12, 20][i] * 3.6}`, v)}
+              <circle cx={24 + i * 57} cy={118 - [0, 2, 6, 12, 20][i] * 3.6} r="6" fill={y} />
+              {label(
+                24 + i * 57,
+                102 - [0, 2, 6, 12, 20][i] * 3.6,
+                String([0, 2, 6, 12, 20][i]),
+                '#edfaff',
+                22,
+              )}
+            </>
+          ))}
+        </>
+      );
+    case 'hilbert-program-1':
+      return (
+        <>
+          {line('M47 76H102L94 68M102 76L94 84')}
+          {node(36, 76, 'P', c)}
+          {node(129, 76, 'Q', m)}
+          {block(228, 76, '¬ Q', r, 62, 44)}
+          {line('M169 66L188 85M188 66L169 85', r)}
+        </>
+      );
+    case 'godel-incompleteness-1':
+      return (
+        <>
+          {series(2, (i) => (
+            <rect
+              x={19 + 26 * i}
+              y={15 + 23 * i}
+              width={239 - i * 109}
+              height={125 - 46 * i}
+              rx={22}
+              stroke={[c, v][i]}
+              strokeWidth={2.5}
+              fill={['#0e2e51', '#301c61'][i]}
+            />
+          ))}
+          {label(104, 83, 'F', v, 30)}
+          {label(214, 83, 'G', y, 31)}
+          {line('M134 75H191L183 66M191 75L183 85', y)}
+        </>
+      );
+    case 'turing-computability-1':
+      return (
+        <>
+          {series(5, (i) => block(39 + i * 50, 75, i < 3 ? '1' : '', i === 3 ? y : c, 45, 44))}
+          {line('M189 16V45L179 35M189 45L199 35', y)}
+          {label(189, 129, '+ 1', y, 22)}
+        </>
+      );
+    case 'artificial-neuron-1':
+    case 'sigmoid-tanh-1':
+      return (
+        <>
+          {line('M17 125H266M140 136V12', '#6382bf')}
+          {line(
+            Array.from(
+              { length: 101 },
+              (_, i) =>
+                `${i ? 'L' : 'M'}${20 + 2.4 * i} ${125 - 104 / (1 + Math.exp((50 - i) / 11))}`,
+            ).join(' '),
+            c,
+          )}
+          <circle cx="140" cy="73" r="8" fill={y} stroke="#fff" />
+        </>
+      );
+    case 'perceptron-1':
+      return (
+        <>
+          {line('M168 21L247 100', y)}
+          {series(4, (i) =>
+            node(i % 2 ? 218 : 67, i < 2 ? 119 : 34, i === 3 ? '+' : '−', i === 3 ? m : v),
+          )}
+        </>
+      );
+    case 'multilayer-perceptron-1':
+      return (
+        <>
+          {series(6, (i) =>
+            line(`M46 ${i % 2 ? 42 : 111}L140 ${27 + 50 * (i % 3)}L238 76`, i % 2 ? v : c),
+          )}
+          {series(2, (i) => node(46, i ? 42 : 111, i ? 'x₁' : 'x₂'))}
+          {series(3, (i) => node(140, 27 + 50 * i, 'h', v))}
+          {node(238, 76, 'y', m)}
+        </>
+      );
+    case 'relu-1':
+    case 'gelu-silu-1':
+    case 'activation-functions-1':
+    case 'universal-approximation-1':
+    case 'inner-products-1': {
+      if (id === 'relu-1')
+        return (
+          <>
+            {line('M20 121H256M139 137V12', '#5978b2')}
+            {line('M20 121H139L244 16', m)}
+          </>
+        );
+      if (id === 'activation-functions-1' || id === 'gelu-silu-1')
+        return (
+          <>
+            {line('M19 108H256M140 138V8', '#6f8dc2')}
+            {line('M18 110C83 111 97 143 140 108S201 55 249 10', v)}
+          </>
+        );
+      if (id === 'universal-approximation-1')
+        return (
+          <>
+            {line('M21 129Q131 129 258 16', c)}
+            {line('M21 129L135 101L258 16', y)}
+          </>
+        );
+      return (
+        <>
+          {line('M44 9V121H264', '#7e95cb')}
+          {line('M44 121L200 27L174 27M200 27L193 50', c)}
+          {line('M44 121L243 85L225 79M243 85L230 100', v)}
+          {label(125, 41, 'u', c, 25)}
+          {label(175, 126, 'v', v, 23)}
+        </>
+      );
+    }
+    case 'self-attention-1':
+    case 'causal-masking-1': {
+      const n = id === 'self-attention-1' ? 3 : 5,
+        span = 134 / n;
+      return (
+        <>
+          {series(n * n, (i) => {
+            const row = Math.floor(i / n),
+              col = i % n;
+            return (
+              <rect
+                x={75 + col * span}
+                y={13 + row * span}
+                width={span - 6}
+                height={span - 6}
+                rx={6}
+                fill={col > row ? '#152c53' : c}
+                stroke={col > row ? '#5574a3' : c}
+              />
+            );
+          })}
+        </>
+      );
+    }
+    case 'multihead-attention-1':
+      return (
+        <>
+          {line('M45 75H95Q117 75 117 40H226', c)}
+          {line('M45 75H95Q117 75 117 110H226', v)}
+          {node(43, 75, 'x')}
+          {block(184, 40, 'h₁', c, 76)}
+          {block(184, 110, 'h₂', v, 76)}
+        </>
+      );
+    case 'scalars-vectors-1':
+      return (
+        <>
+          {line('M56 10V132H244', '#80a0db')}
+          {line('M56 132L143 98L128 96M143 98L136 110', c)}
+          {line('M143 98L172 30L158 40M172 30L174 46', v)}
+          {line('M56 132L172 30L154 33M172 30L166 49', y)}
+          {label(115, 131, 'x', c)}
+          {label(178, 72, 'y', v)}
+          {label(89, 56, 'x + y', y)}
+        </>
+      );
+    case 'norms-1':
+      return (
+        <>
+          {line('M42 20V122H250', '#86a8df')}
+          {line('M42 122L131 32L113 36M131 32L127 50', c)}
+          {line('M42 122H191L177 112M191 122L177 132', v)}
+          {label(216, 110, '5', v)}
+          {label(180, 43, '(3, 3)', c)}
+        </>
+      );
+    case 'rotary-embeddings-1':
+      return (
+        <>
+          <circle cx="140" cy="76" r="63" stroke="#6a99cf" strokeWidth={2} fill="none" />
+          {line('M140 76L195 45L182 44M195 45L187 58', c)}
+          {line('M140 76L150 14L138 24M150 14L159 28', v)}
+          {line('M146 45A31 31 0 0 1 167 61', y)}
+          {label(168, 32, 'θ', y, 16)}
+        </>
+      );
     case 'backpropagation-1':
       return (
         <>
@@ -294,8 +569,12 @@ function miniature(id: string) {
       );
   }
 }
-export default function DiagramCover({ item }: { item: Visual }) {
+export default function DiagramCover({ item }: { item: Pick<Visual, 'id' | 'cover'> }) {
   const drawing = miniature(item.id);
+  const { volume, index, length } = item.cover,
+    rows = Math.ceil(length / coverColumns);
+  const x = ((index % coverColumns) * 100) / (coverColumns - 1),
+    y = (Math.floor(index / coverColumns) * 100) / Math.max(1, rows - 1);
   return drawing ? (
     <svg
       className="diagram-cover"
@@ -308,6 +587,14 @@ export default function DiagramCover({ item }: { item: Visual }) {
       {drawing}
     </svg>
   ) : (
-    <img src={item.image} loading="lazy" width={item.w} height={item.h} alt="" />
+    <span
+      className="diagram-tile"
+      aria-hidden="true"
+      style={{
+        backgroundImage: `url(/covers/${volume}.svg)`,
+        backgroundSize: `${coverColumns * 100}% ${rows * 100}%`,
+        backgroundPosition: `${x}% ${y}%`,
+      }}
+    />
   );
 }

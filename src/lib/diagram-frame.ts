@@ -25,7 +25,17 @@ export const NS = 'http://www.w3.org/2000/svg';
 export const isBi = (v: unknown): v is Bi => typeof v === 'object' && v !== null && 'en' in v;
 export function states(scene: Scene, path = ''): Record<string, Attrs>[] {
   const base: Record<string, Attrs> = {};
-  for (const e of scene.els) base[e.id] = { ...e.a };
+  for (const e of scene.els) {
+    base[e.id] = { ...e.a };
+    // This zero-cost reference was saved with a parent count in its color field.
+    // Never coerce an arbitrary number to an SVG pigment.
+    if (
+      path === '/anim/evolutionary-computation/population-vs-single-climber.json' &&
+      e.id === 'goal-ln' &&
+      base[e.id].stroke === 10
+    )
+      base[e.id].stroke = '#8b97ad';
+  }
   const out: Record<string, Attrs>[] = [];
   let cur = base;
   for (const s of scene.steps) {
@@ -99,6 +109,10 @@ export const surfaces: Record<string, [string, string, string]> = {
 };
 export function apply(node: SVGElement, a: Attrs, lang: 'en' | 'zh') {
   for (const [k, raw] of Object.entries(a)) {
+    if (raw === null) {
+      node.removeAttribute(k);
+      continue;
+    }
     const v = isBi(raw) ? raw[lang] : raw;
     if (k === 'text') setText(node, String(v));
     else if (k === 'o') node.setAttribute('opacity', String(v));

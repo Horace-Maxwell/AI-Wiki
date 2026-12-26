@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## An index with worked examples and a playable reader · 2026-12-26 UTC
+
+Open `/en/catalogue/?volume=llm&peek=transformer&step=3` or search `反向传播` in English. Switch languages or follow the preview into the reader. Nine illustrated shortcuts, volume, kind, level, saved, read, unread and Python filters are live. Exact topic names take precedence in the preview. The original index stays available with scripts disabled. See `atlas.sha256`. Next, guide readers through the four routes.
+
+
 ## A number you can follow through the visual library · 2026-12-26 UTC
 
 Use `/en/visuals/?scene=backpropagation-1&step=3&try=-0.5,3`, then open the article or change language. The attention intervention, first and secondary diagrams, transcript rows, retry and reduced motion have browser coverage. `npm run test:diagrams` checks all saved frames. The two bespoke illustrations also have separate integration tests. The package script and player changes are in `library.sha256`. Next, carry a real preview and saved state into the topic index.

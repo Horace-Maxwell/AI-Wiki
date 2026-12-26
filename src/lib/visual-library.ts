@@ -12,6 +12,7 @@ export interface Visual {
   description: string;
   url: string;
   image: string;
+  cover: { volume: string; index: number; length: number };
   name: string;
   alt: string;
   w: number;
@@ -91,6 +92,7 @@ export async function visualLibrary(locale: Locale) {
         description: article.data.description,
         url: url!,
         image: image!,
+        cover: { volume: topic.volume, index: 0, length: 0 },
         name: visualQuestion(topic.id, i, locale) ?? scene.title[locale],
         alt: alt!
           .replace(/&#x27;/g, "'")
@@ -125,5 +127,11 @@ export async function visualLibrary(locale: Locale) {
     const index = picks.indexOf(v.topic);
     return index < 0 || v.anchor !== 'diagram' ? 999 : index;
   };
-  return entries.sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id, 'en'));
+  entries.sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id, 'en'));
+  for (const group of Object.values(Object.groupBy(entries, (v) => v.volume))) {
+    group!.forEach((v, index) => {
+      v.cover = { volume: v.volume, index, length: group!.length };
+    });
+  }
+  return entries;
 }

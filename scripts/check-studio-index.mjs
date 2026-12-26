@@ -34,6 +34,26 @@ for (const lang of languages) {
   assert.equal(unique(scenes, 'id'), scenes.length);
   assert.equal(unique(scenes, 'url'), scenes.length);
   assert.equal(unique(scenes, 'topic'), report.bilingualTopics);
+  for (const [volume, entries] of Object.entries(Object.groupBy(scenes, (s) => s.volume))) {
+    const sprite = readFileSync(join(base, 'covers', volume + '.svg'), 'utf8');
+    assert.equal((sprite.match(/<svg x="/g) ?? []).length, entries.length);
+    assert(!/NaN|Infinity|undefined/.test(sprite), volume);
+    const extras = load(join(base, lang, 'catalogue', volume + '.json'));
+    const keys = entries
+      .filter((s) => s.anchor === 'diagram')
+      .map((s) => s.topic)
+      .sort();
+    assert.deepEqual(Object.keys(extras).sort(), keys);
+    for (const key of keys) {
+      const details = extras[key];
+      assert(details.example.trim() && details.why.trim(), key);
+      if (details.lesson) check('/' + lang + '/learn/' + details.lesson.id + '/');
+      for (const [before] of details.before) check('/' + lang + '/wiki/' + before + '/');
+    }
+    entries.forEach(({ cover }, index) =>
+      assert.deepEqual(cover, { volume, index, length: entries.length }),
+    );
+  }
   for (const item of scenes) {
     const page = check('/' + lang + '/wiki/' + item.topic + '/', item.anchor);
     assert(page.includes('data-anim="' + item.url + '"'), item.url);
@@ -91,7 +111,22 @@ for (const lang of languages) {
   byLang.push({
     kind,
     urls: resources.map((r) => r.href.slice(4)).sort(),
-    diagrams: scenes.map((s) => s.id + ' ' + s.url + ' ' + s.anchor + ' ' + s.count).sort(),
+    diagrams: scenes
+      .map(
+        (s) =>
+          s.id +
+          ' ' +
+          s.url +
+          ' ' +
+          s.anchor +
+          ' ' +
+          s.count +
+          ' ' +
+          s.cover.volume +
+          ' ' +
+          s.cover.index,
+      )
+      .sort(),
   });
   console.log(
     lang,
