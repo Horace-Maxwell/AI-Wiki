@@ -1,5 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { timeline } from '../../src/data/timeline';
+import courses from '../../src/data/courses.json' with { type: 'json' };
+import { companion } from '../../src/lib/course-companions';
 
 async function checkPermalink(page: Page, id: string) {
   const button = page.locator(`[data-permalink="${id}"]`);
@@ -108,4 +110,86 @@ test('timeline fits between laptop widths and touch controls reach the last stop
   await expect(page.locator('#chatgpt-research-preview-2022')).toBeInViewport();
   await page.locator('.time-up').click();
   await expect(page.locator('.time-step')).toBeHidden();
+});
+
+for (const lang of ['en', 'zh'] as const) {
+  test('course links, private filters and study companions in ' + lang, async ({ page }) => {
+    await page.goto(`/${lang}/courses/`);
+    const rows = page.locator('.course:visible');
+    await expect(rows).toHaveCount(courses.length);
+    expect(
+      await rows.evaluateAll((items) =>
+        items
+          .map((row) => [
+            row.id.slice('course-'.length),
+            row.querySelector('h3 a')!.getAttribute('href'),
+            row.querySelector('.course-video')!.getAttribute('href'),
+            row.querySelector('.course-fig')!.getAttribute('href'),
+            row.querySelector('.course-task')!.getAttribute('href'),
+            [...row.querySelectorAll('.course-topics a')].map((a) => a.getAttribute('href')),
+          ])
+          .sort(),
+      ),
+    ).toEqual(
+      courses
+        .map((c) => {
+          const figure = `/${lang}/visuals/?scene=${c.topics[0]}-1`;
+          return [
+            c.id,
+            c.url,
+            c.videosUrl || c.url,
+            figure,
+            companion(c.id, lang)?.href ?? figure,
+            c.topics.map((id) => `/${lang}/wiki/${id}/`),
+          ];
+        })
+        .sort(),
+    );
+    await page.locator('[name=subject]').selectOption('nlp-llm');
+    await page.locator('[name=materials]').selectOption('videos');
+    await page.locator('[name=level]').selectOption('advanced');
+    const matched = courses.filter(
+      (c) => c.level === 'advanced' && c.subject === 'nlp-llm' && c.open.includes('videos'),
+    );
+    await expect(rows).toHaveCount(matched.length);
+    await expect(page.locator('.course-nav [aria-current] b')).toHaveText(String(matched.length));
+    await page.locator('[name=q]').fill('Ｐｅｒｃｙ CS336');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveId('course-stanford-cs336');
+    await page.reload();
+    await expect(rows).toHaveCount(1);
+    await page.locator('[data-jump]').nth(1).click();
+    await expect(page).toHaveURL(/\/courses\/#course-karpathy-zero-to-hero$/);
+    await expect(page.locator('#course-karpathy-zero-to-hero')).toBeInViewport();
+    await page.goBack();
+    await expect(rows).toHaveId('course-stanford-cs336');
+    await expect(page.locator('[name=level]')).toHaveValue('advanced');
+    await page.locator('[data-language-switch]').click();
+    await expect(page).toHaveURL(new RegExp('/'+(lang==='en'?'zh':'en')+'/courses/\\?subject=nlp-llm'));
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveId('course-stanford-cs336');
+    await expect(page.locator('[name=q]')).toHaveValue('Ｐｅｒｃｙ CS336');
+    await rows.locator('summary').click();
+    await expect(rows.locator('.course-topics a').first()).toBeVisible();
+    await checkPermalink(page, 'course-stanford-cs336');
+    await rows.locator('.course-task').click();
+    await expect(page).toHaveURL(/\/explainers\/train-gpt\/$/);
+  });
+}
+
+test('course directory on mobile reaches a diagram, even without a demo', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 850 });
+  await page.goto('/en/courses/?subject=robotics');
+  const q = page.locator('[name=q]');
+  await q.fill('不存在的课');
+  await expect(page.locator('[data-empty]')).toBeVisible();
+  await page.locator('[data-empty-reset]').click();
+  await q.fill('slam');
+  const card = page.locator('#course-bonn-msr2');
+  await expect(card).toBeVisible();
+  await card.locator('summary').click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await card.locator('.course-task').click();
+  await expect(page).toHaveURL(/\/en\/visuals\/\?scene=slam-1/);
+  await expect(page.locator('.visual-focus .anim-box')).toBeVisible();
 });

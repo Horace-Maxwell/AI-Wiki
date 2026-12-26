@@ -145,3 +145,19 @@ export function permalinkButtons(root: HTMLElement, zh: boolean) {
     }
   });
 }
+/** If a shortcut points outside the current results, preserve them in browser
+ * history. Modified clicks retain the ordinary link behavior. */
+export function allowJumps(links: Iterable<HTMLAnchorElement>, clear: () => void) {
+  for (const link of links)
+    link.addEventListener('click', (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0)
+        return;
+      const target = document.getElementById(link.hash.slice(1));
+      if (!target?.closest('[hidden]')) return;
+      event.preventDefault();
+      window.history.pushState(null, '', location.pathname + link.hash);
+      clear();
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'start' });
+    });
+}

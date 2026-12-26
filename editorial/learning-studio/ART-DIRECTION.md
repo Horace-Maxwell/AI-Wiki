@@ -268,3 +268,7 @@ The slider beside the derivation shares its value and units with the main chart.
 ### Find the event and read its evidence · 26 December 2026 UTC
 
 Concept 59 and original transparent art 60. Kept the seven lit markers, navy field, two-line captions, search row, year column and evidence buttons. Used the dataset years and preserved the existing cautious wording for the early thinkers. Horizontal paging, visible arrows, focusable event targets and a reduced motion option keep the small view usable. Enlarged the action gutter after finding a text overlap at 1121 pixels.
+
+### Start a course with a worked example · 26 December 2026 UTC
+
+Concept 61. Reused the clear-background surface, code terminal and layer sprites. The first desktop design showed opaque square tiles, replaced after checking the actual app. Display the real syllabus prerequisites and course counts. The navy thumbnail opens the subject’s diagram. Use one column and a native subject picker on small screens.

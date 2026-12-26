@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Start a course with a worked example · 2026-12-26 UTC
+
+Try /en/courses/#course-stanford-cs336 or /zh/courses/?subject=robotics. Both directories are tested. Continue the formula controls into the article reader.
+
+
 ## Find the event and read its evidence · 2026-12-26 UTC
 
 300 records per language. Three new regression tests and three existing history groups passed. Continue through the university course links.
