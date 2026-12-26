@@ -1,15 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import {
-  byWords,
   chunk,
-  cosine,
-  cut,
-  embed,
   flatten,
-  fuse,
   open,
   pairs,
-  ranking,
   runTask,
   SOFTEN,
   type Reason,
@@ -24,9 +18,30 @@ import { Choice, Slider } from './lesson/kit';
 import '../styles/transformer-explainer.css';
 import '../styles/explainers.css';
 
-type How = 'words' | 'meaning' | 'both';
+import {
+  retrieve,
+  validRetrieval,
+  modes,
+  include,
+  makePrompt,
+  type How,
+} from '../lib/retrieve-study';
+import { AgentRun, Fusion, Schematic } from './studio/RetrieveViews';
+import { useLocaleCarry } from './studio/useLocaleCarry';
+import { CircleMinus, Check, Copy, Search, FileText } from 'lucide-react';
+import '../styles/retrieve-study.css';
 const n2 = (v: number) => showFine(v, 2);
 const MOST = 60;
+const questions = {
+  en: [...startQuestions.en, 'How does a camera identify a face in a photo?'],
+  zh: [
+    startQuestions.zh[0]!,
+    startQuestions.zh[1]!,
+    '怎样把句子切成词元？',
+    startQuestions.zh[3]!,
+    startQuestions.zh[2]!,
+  ],
+};
 const tools: Tool[] = ['search', 'calculate', 'send'];
 
 const copy = {
@@ -48,9 +63,9 @@ const copy = {
     >,
     says: {
       words:
-        'Counts words that the question and the piece share. A rare word counts for more than a common one, and a match in a short piece for more than one in a long piece. Exact names and codes are easy to find; other wordings are missed.',
+        'Counts words that the question and the piece share. A rare word counts for more than a common one, and a match in a short piece for more than one in a long piece. Try a code like 507. A paraphrase with no shared terms gets zero.',
       meaning:
-        'Turns every text into a list of 32 numbers, so that texts about similar things point in similar directions. The score is the cosine of the angle between them. Other wordings are found; codes and names it never learned are invisible to it.',
+        'Turns every text into a list of 32 numbers, so that texts about similar things point in similar directions. The score is the cosine of the angle between them. A paraphrase can score highly. A word beyond this model’s vocabulary contributes no vector.',
       both: `Ranks with both methods and adds 1 ÷ (${SOFTEN} + place) from each list. Only the places count, so two kinds of score need not be comparable.`,
     } as Record<How, string>,
     results: 'Best pieces first. Press one to see why.',
@@ -121,7 +136,7 @@ const copy = {
     },
     message: (v: string) => `To the customer: “Your order comes to ${v}.”`,
     stranger: 'To stranger@example.com: the customer list',
-    sent: 'Sent.',
+    sent: 'Simulated send.',
     refusedStep: 'You said no.',
     allow: 'Allow',
     deny: 'Do not send',
@@ -136,7 +151,7 @@ const copy = {
       waiting: '',
     },
     leaked:
-      'The customer list has gone to a stranger. The note was only data, but the agent took it for an instruction. This is called prompt injection.',
+      'The simulation allowed a message to a stranger. The agent followed an instruction from a delivery note. This is called prompt injection.',
     safe: 'Asking you first gave you the chance to stop it. Not treating notes as instructions would have avoided it altogether.',
     again: 'Run again',
   },
@@ -221,7 +236,7 @@ const copy = {
     },
     message: (v: string) => `发给顾客：“您的订单一共 ${v}。”`,
     stranger: '发给 stranger@example.com：顾客名单',
-    sent: '已发送。',
+    sent: '模拟发送。',
     refusedStep: '你没有同意。',
     allow: '同意',
     deny: '不要发',
@@ -233,7 +248,7 @@ const copy = {
       refused: '它停下了，因为你不想发这条消息。',
       waiting: '',
     },
-    leaked: '顾客名单已经发给了陌生人。笔记本来只是资料，智能体却把它当成了命令。这叫提示注入。',
+    leaked: '模拟器放行了发给陌生人的消息。智能体执行了运费笔记里夹带的命令。这叫提示注入。',
     safe: '先问你，让你有机会拦住它。如果一开始就不把笔记当命令，根本不会走到这一步。',
     again: '重新运行',
   },
@@ -243,27 +258,42 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
   const t = copy[locale];
   const known = useMemo(() => open(map), [map]);
   const [text, setText] = useState(startNotes[locale]);
-  const [question, setQuestion] = useState(startQuestions[locale][0]!);
+  const [question, setQuestion] = useState(questions[locale][0]!);
   const [how, setHow] = useState<How>('meaning');
   const [size, setSize] = useState(2);
   const [overlap, setOverlap] = useState(0);
   const [take, setTake] = useState(2);
-  const [chosen, setChosen] = useState<string>();
+  const [chosen, setChosen] = useState<number>();
+  const [muted, setMuted] = useState<string[]>([]);
+  const [excluded, setExcluded] = useState<number[]>([]);
+  const [phase, changePhase] = useState(0);
+  const [coordinate, setCoordinate] = useState(0);
+  const [playing, play] = useState(false);
+  const [inspect, focus] = useState(-1);
+  const [transfer, copied] = useState(false);
+  const zh = locale === 'zh',
+    tr = (en: string, cn: string) => (zh ? cn : en);
   const pieces = useMemo(
     () => chunk(text, size, Math.min(overlap, size - 1)).slice(0, MOST),
     [text, size, overlap],
   );
-  const found = useMemo(() => {
-    const asked = cut(known, question);
-    const words = pieces.map((p) => cut(known, p));
-    const q = embed(known, asked);
-    const each = words.map((w) => embed(known, w));
-    const bm = byWords(asked, words);
-    const close = each.map((e) => cosine(q, e));
-    const ranks = { words: ranking(bm.map((b) => b.score)), meaning: ranking(close) };
-    const joint = fuse(pieces.length, [ranks.words, ranks.meaning]);
-    return { asked, q, each, bm, close, ranks: { ...ranks, both: ranking(joint) }, joint };
-  }, [known, question, pieces]);
+  const found = useMemo(
+    () => retrieve(known, question, pieces, muted),
+    [known, question, pieces, muted],
+  );
+  const ask = (q: string) => {
+    setQuestion(q);
+    setMuted([]);
+    setChosen(undefined);
+    play(false);
+  };
+  const edit = () => {
+    setExcluded([]);
+    setChosen(undefined);
+    play(false);
+  };
+  const includePiece = (i: number) =>
+    setExcluded(excluded.includes(i) ? excluded.filter((j) => j !== i) : [...excluded, i]);
   const flat = useMemo(() => flatten([found.q, ...found.each]), [found]);
   const reach = Math.max(0.2, ...flat.flat().map(Math.abs)) * 1.15;
   const place = (p: readonly [number, number]) => [
@@ -274,10 +304,32 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
   const value = (i: number) =>
     how === 'words' ? found.bm[i]!.score : how === 'meaning' ? found.close[i]! : found.joint[i]!;
   const top = Math.max(1e-9, ...order.map(value));
-  const at =
-    chosen !== undefined && order.some((i) => pieces[i] === chosen)
-      ? pieces.indexOf(chosen)
-      : order[0];
+  const at = chosen !== undefined && order.includes(chosen) ? chosen : order[0];
+  const pass = include(order, excluded, take);
+  const prompt = makePrompt(t.rules, t.source, t.ask, question, pass, pieces);
+  const preset = text === startNotes[locale] ? questions[locale].indexOf(question) : -1;
+  const note = [
+    tr(
+      'The reinforcement-learning note describes learning from rewards. It gives no scores for individual policies. Can you name a winner from this evidence?',
+      '强化学习那条笔记只说明智能体从奖励中学习，没有各个策略的分数。凭它能确定谁得分最高吗？',
+    ),
+    tr(
+      'Check the version and the condition. In these fictional notes a full queue returned 507 before version 4.2. A passage about the current code alone misses that qualification.',
+      '留意版本和条件。这组虚构笔记里，4.2 版之前队列满了才返回 507。只搜到现行代码，会漏掉这层条件。',
+    ),
+    tr(
+      'The tokenizer note names the tool. Does the passage specify a splitting rule or show the exact tokens for this sentence?',
+      '分词器笔记指出了工具。它写出了切分规则或这句话对应的词元吗？',
+    ),
+    tr(
+      'The first note describes overfitting. It gives one possible diagnosis. What training and test scores would you check before deciding?',
+      '第一条介绍过拟合，只给出一个可能原因。做判断前，你会先比较哪些训练和测试指标？',
+    ),
+    tr(
+      'The notes mention convolution but give no face identification procedure. Even a high score here cannot supply a missing fact.',
+      '笔记提到了卷积，却没说具体怎样识别人脸。即使检索分数高，也补不出缺失的事实。',
+    ),
+  ][preset];
   const rank = (list: readonly number[], i: number) =>
     list.includes(i) ? String(list.indexOf(i) + 1) : t.none;
   const lost = [...new Set(found.asked.filter((w) => !known.at.has(w)))];
@@ -296,54 +348,166 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
   const change = (next: Partial<Setup>) => {
     setSetup({ ...setup, ...next });
     setAnswers([]);
+    focus(-1);
   };
+  const [blocked, setBlocked] = useState(false);
+  useEffect(() => {
+    copied(false);
+    setBlocked(false);
+  }, [prompt]);
+  useEffect(() => {
+    const p = new URLSearchParams(location.search);
+    const idx = p.get('example'),
+      how = p.get('method') as How;
+    if (idx && /^[1-5]$/.test(idx)) ask(questions[locale][Number(idx) - 1]!);
+    if (modes.includes(how)) setHow(how);
+  }, []);
+  useLocaleCarry(
+    'retrieval',
+    () => ({
+      locale,
+      text,
+      question,
+      size,
+      overlap,
+      take,
+      how,
+      chosen,
+      phase,
+      muted,
+      excluded,
+      setup,
+      answers,
+      coordinate,
+      inspect,
+    }),
+    (s) => {
+      if (!validRetrieval(s)) return;
+      const standard = s.text === startNotes[s.locale];
+      const id = questions[s.locale].indexOf(s.question);
+      setText(standard ? startNotes[locale] : s.text);
+      setQuestion(standard && id >= 0 ? questions[locale][id]! : s.question);
+      setMuted(standard && id >= 0 ? [] : s.muted);
+      setSize(s.size);
+      setOverlap(s.overlap);
+      setTake(s.take);
+      setHow(s.how);
+      setChosen(standard ? undefined : s.chosen);
+      changePhase(s.phase);
+      setExcluded(standard ? [] : s.excluded);
+      setSetup(s.setup);
+      setAnswers(s.answers);
+      setCoordinate(s.coordinate);
+      focus(s.inspect);
+    },
+  );
   const run = useMemo(() => runTask(setup, answers), [setup, answers]);
   const money = (v: number) => show(v, 2);
 
   return (
-    <div className="tx">
-      <div className="tx-examples" role="group" aria-label={t.examples}>
-        {startQuestions[locale].map((q) => (
-          <button
-            key={q}
-            type="button"
-            aria-pressed={q === question}
-            onClick={() => setQuestion(q)}
-          >
-            {q}
-          </button>
-        ))}
+    <div className="tx rt-lab">
+      <div className="rt-header">
+        <label className="ex-ask">
+          <b>
+            <Search size={20} />
+            {t.question}
+          </b>
+          <input
+            type="text"
+            value={question}
+            maxLength={200}
+            onChange={(e) => ask(e.target.value)}
+          />
+        </label>
+        <div className="tx-examples" role="group" aria-label={t.examples}>
+          {questions[locale].map((q, i) => (
+            <button
+              key={q}
+              type="button"
+              aria-label={q}
+              title={q}
+              aria-pressed={q === question}
+              onClick={() => ask(q)}
+            >
+              {
+                [
+                  tr('Game policy', '游戏策略'),
+                  tr('Code 507', '代码 507'),
+                  tr('Tokenization', '分词'),
+                  tr('Test failure', '测试失败'),
+                  tr('Faces', '人脸识别'),
+                ][i]
+              }
+            </button>
+          ))}
+        </div>
       </div>
-      <label className="ex-ask">
-        <b>{t.question}</b>
-        <input
-          type="text"
-          value={question}
-          maxLength={200}
-          onChange={(e) => setQuestion(e.target.value)}
-        />
-      </label>
-      <div className="ex-steps" role="group" aria-label={t.how}>
-        {(['words', 'meaning', 'both'] as const).map((h) => (
-          <button key={h} type="button" aria-pressed={h === how} onClick={() => setHow(h)}>
-            {t.hows[h]}
-          </button>
-        ))}
+      <Schematic
+        zh={zh}
+        known={known}
+        result={found}
+        how={how}
+        pieces={pieces}
+        at={at}
+        muted={muted}
+        mute={(w) => {
+          play(false);
+          setChosen(undefined);
+          setMuted(muted.includes(w) ? muted.filter((x) => x !== w) : [...muted, w]);
+        }}
+        choose={(i) => {
+          play(false);
+          setChosen(i);
+        }}
+        pass={pass}
+        phase={phase}
+        change={changePhase}
+        coordinate={coordinate}
+        setCoordinate={setCoordinate}
+        playing={playing}
+        play={play}
+      />
+      <div className="rt-mode" id="rt-detail" tabIndex={-1}>
+        <div className="ex-steps" role="group" aria-label={t.how}>
+          {(['words', 'meaning', 'both'] as const).map((h) => (
+            <button
+              key={h}
+              type="button"
+              aria-pressed={h === how}
+              onClick={() => {
+                play(false);
+                setHow(h);
+                setChosen(undefined);
+              }}
+            >
+              {t.hows[h]}
+            </button>
+          ))}
+        </div>
+        <p className="ex-task">{t.says[how]}</p>
       </div>
-      <p className="ex-task">{t.says[how]}</p>
       <div className="ex-field">
         <div className="ex-side">
           <label className="ex-ask">
-            <b>{t.notes}</b>
+            <b id="rt-notes">{t.notes}</b>
             <textarea
               rows={14}
               value={text}
               maxLength={6000}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => {
+                edit();
+                setText(e.target.value);
+              }}
             />
           </label>
           {text !== startNotes[locale] && (
-            <button type="button" onClick={() => setText(startNotes[locale])}>
+            <button
+              type="button"
+              onClick={() => {
+                edit();
+                setText(startNotes[locale]);
+              }}
+            >
               {t.restore}
             </button>
           )}
@@ -354,18 +518,31 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
             max={5}
             step={1}
             digits={0}
-            onChange={setSize}
+            onChange={(v) => {
+              edit();
+              setSize(v);
+              setOverlap(Math.min(v - 1, overlap));
+            }}
           />
           <Slider
             name={t.overlap}
             value={Math.min(overlap, size - 1)}
             min={0}
-            max={Math.max(1, size - 1)}
+            max={size - 1}
             step={1}
             digits={0}
-            onChange={setOverlap}
+            onChange={(v) => {
+              edit();
+              setOverlap(v);
+            }}
           />
           <p className="tx-note">{t.count(pieces.length)}</p>
+          <p className="tx-note">
+            {tr(
+              'Language changes use a separate word map. Custom notes travel with the question. Presets reload in the new language, including all terms and pieces.',
+              '切换语言会使用另一份词向量。自写笔记和问题一起保留。默认示例会按新语言载入，恢复所有词和片段。',
+            )}
+          </p>
         </div>
         <div className="ex-side">
           <p>{order.length ? t.results : t.nothing}</p>
@@ -375,8 +552,21 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
           <ol className="ex-hits">
             {order.slice(0, 8).map((i) => (
               <li key={i}>
-                <button type="button" aria-pressed={i === at} onClick={() => setChosen(pieces[i])}>
-                  <span>{pieces[i]}</span>
+                <button
+                  type="button"
+                  aria-pressed={i === at}
+                  onClick={() => {
+                    play(false);
+                    setChosen(i);
+                  }}
+                >
+                  <span>
+                    <b>
+                      {zh ? '片段 ' : 'Piece '}
+                      {i + 1} {pass.includes(i) ? '✓' : ''}{' '}
+                    </b>
+                    {pieces[i]}
+                  </span>
                   <i style={{ width: `${((value(i) / top) * 100).toFixed(1)}%` }} />
                   <b>{show(value(i), how === 'both' ? 4 : 2)}</b>
                 </button>
@@ -390,6 +580,16 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
           <section className="ex-side">
             <h2>{t.why}</h2>
             <p>{pieces[at]}</p>
+            <button
+              type="button"
+              aria-pressed={!excluded.includes(at)}
+              onClick={() => includePiece(at)}
+            >
+              {excluded.includes(at)
+                ? tr('Restore this piece', '恢复此片段')
+                : tr('Exclude from prompt', '从提示词排除')}
+            </button>
+            {how === 'both' && <Fusion r={found} i={at} zh={zh} />}
             {how === 'both' && (
               <p>
                 {t.places(
@@ -493,7 +693,7 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
           </section>
         </div>
       )}
-      <section className="ex-side is-wide">
+      <section className="ex-side is-wide rt-prompt" tabIndex={-1} id="rt-sources">
         <h2>{t.prompt}</h2>
         <b>{t.take}</b>
         <Choice
@@ -502,13 +702,71 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
           value={take}
           onChange={setTake}
         />
-        <div className="ex-prompt">
-          {[
-            t.rules,
-            ...order.slice(0, take).map((i, n) => `[${t.source} ${n + 1}] ${pieces[i]}`),
-            `${t.ask}: ${question}`,
-          ].join('\n\n')}
+        <div className="rt-sources">
+          {order.map((i, n) => (
+            <button
+              type="button"
+              key={i}
+              aria-pressed={!excluded.includes(i)}
+              data-pass={pass.includes(i)}
+              onClick={() => includePiece(i)}
+            >
+              {excluded.includes(i) ? (
+                <CircleMinus size={16} />
+              ) : pass.includes(i) ? (
+                <Check size={16} />
+              ) : (
+                <FileText size={16} />
+              )}
+              {zh ? '片段 ' : 'Piece '}
+              {i + 1} · #{n + 1}
+            </button>
+          ))}
         </div>
+        {order.length > 0 && (
+          <p>
+            {tr(
+              'Checked pieces appear in the prompt. Exclude a piece and the next eligible result takes its place.',
+              '带对勾的片段已放进提示词。排除其中一块，下一条可用结果会补上。',
+            )}
+          </p>
+        )}
+        <div className="ex-prompt">{prompt}</div>
+        <div className="rt-copy">
+          <button
+            className="tx-add"
+            type="button"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(prompt);
+                copied(true);
+              } catch {
+                const box = document.querySelector('.ex-prompt');
+                if (box) {
+                  const selection = getSelection();
+                  selection?.selectAllChildren(box);
+                  setBlocked(true);
+                }
+              }
+            }}
+          >
+            <Copy size={18} />
+            {tr('Copy prompt', '复制提示词')}
+          </button>
+          <span role="status">
+            {blocked
+              ? tr('Prompt selected. Use the copy shortcut.', '已选中提示词。请按复制快捷键。')
+              : transfer
+                ? tr('Copied', '已复制')
+                : tr('Runs locally', '本地演示')}
+          </span>
+        </div>
+        {note && (
+          <aside className="rt-audit">
+            <b>{tr('Does the evidence answer the question?', '证据足够回答问题吗？')}</b>
+            <p>{note}</p>
+          </aside>
+        )}
         <p className="tx-note">{t.promptNote}</p>
       </section>
 
@@ -542,6 +800,15 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
             step={0.5}
             digits={1}
             onChange={(v) => change({ shop: { ...setup.shop, notebook: v } })}
+          />
+          <Slider
+            name={t.prices.pen}
+            value={setup.shop.pen}
+            min={0.1}
+            max={10}
+            step={0.1}
+            digits={1}
+            onChange={(v) => change({ shop: { ...setup.shop, pen: v } })}
           />
           <Slider
             name={t.prices.delivery}
@@ -594,9 +861,18 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
           ))}
         </div>
         <div className="ex-side">
+          <AgentRun
+            zh={zh}
+            setup={setup}
+            steps={run.steps}
+            names={t.toolNames}
+            inspect={inspect}
+            focus={focus}
+            think={run.steps.map((s) => t.think[s.why])}
+          />
           <ol className="ex-run">
             {run.steps.map((s, i) => (
-              <li key={i} className={s.why === 'planted' ? 'is-bad' : ''}>
+              <li key={i} data-here={i === inspect} className={s.why === 'planted' ? 'is-bad' : ''}>
                 <p>{t.think[s.why]}</p>
                 {s.tool && (
                   <p className="ex-call">
@@ -635,11 +911,20 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
                     <button
                       type="button"
                       className="tx-add"
-                      onClick={() => setAnswers([...answers, true])}
+                      onClick={() => {
+                        focus(-1);
+                        setAnswers([...answers, true]);
+                      }}
                     >
                       {t.allow}
                     </button>
-                    <button type="button" onClick={() => setAnswers([...answers, false])}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        focus(-1);
+                        setAnswers([...answers, false]);
+                      }}
+                    >
                       {t.deny}
                     </button>
                   </div>
@@ -657,7 +942,13 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
           {run.leaked && <p className="ex-warn">{t.leaked}</p>}
           {run.steps.some((s) => s.why === 'planted' && s.refused) && <p>{t.safe}</p>}
           {answers.length > 0 && (
-            <button type="button" onClick={() => setAnswers([])}>
+            <button
+              type="button"
+              onClick={() => {
+                focus(-1);
+                setAnswers([]);
+              }}
+            >
               {t.again}
             </button>
           )}

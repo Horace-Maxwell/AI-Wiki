@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Does the passage support the answer? · 2026-12-26 UTC
+
+At `/en/explainers/retrieval/?example=2&method=both`, mute a term, test the ranking and exclude a source. Inspect the exact prompt or use the simulated agent. Twelve unit tests, three Chrome scenarios, 96 width and content combinations and 555-file Astro diagnostics passed. See `retrieval.sha256`. Next, track uncertainty through observations.
+
+
 ## A track through noise, adversarial training and a learned shape map · 2026-12-26 UTC
 
 Try `/en/explainers/generate/?sampler=ddpm&t=1`. Reconstruct the last step or follow a GAN input. In the VAE, interpolate between codes and reveal pixel differences. Fourteen unit tests, three browser scenarios, 96 viewport states and type checks for 551 files passed. See `generation.sha256`. Next, compare word and vector evidence for retrieval.
