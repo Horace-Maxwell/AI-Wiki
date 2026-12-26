@@ -36,7 +36,6 @@ import {
   smallNetwork,
   walkSlope,
   wave,
-  weights,
 } from '../../lib/question-math';
 import { pct } from './StudioSteps';
 
@@ -813,8 +812,7 @@ function Panel({ id, n, zh }: ExampleProps) {
       );
   }
 }
-export function QuestionPlot(props: ExampleProps & { detailed?: boolean }) {
-  if (props.id === 'network' && props.detailed) return <Forward {...props} />;
+export function QuestionPlot(props: ExampleProps) {
   return (
     <svg viewBox="0 0 640 230" aria-hidden="true" className="sample-plot">
       <Panel {...props} />
@@ -1005,87 +1003,4 @@ export function MiniCaption({ id, n, zh }: ExampleProps) {
 }
 function dataPair(n: number) {
   return questionValue('fair', n);
-}
-
-// The same 2 → 3 → 1 calculation at a larger scale, with all nine weights.
-function Forward({ n, zh }: ExampleProps) {
-  const { hidden, p } = smallNetwork(n);
-  const point = (x: number, y: number, r: number, name: string, v: number) => (
-    <g>
-      <circle cx={x} cy={y} r={r} fill={bg} stroke={blue} strokeWidth={1.6} />
-      {label(x, y - 4, name, ink, 18)}
-      {label(x, y + 16, f(v, 3), ink, 16)}
-    </g>
-  );
-  const edge = (
-    x: number,
-    y: number,
-    X: number,
-    Y: number,
-    w: number,
-    k: string,
-    important = false,
-  ) => {
-    const a = Math.atan2(Y - y, X - x),
-      end = X === 680 ? 40 : 33;
-    const x1 = f(X - end * Math.cos(a)),
-      y1 = f(Y - end * Math.sin(a));
-    const color = w >= 0 ? blue : peach;
-    const dx = X - x,
-      dy = Y - y;
-    const t = x === 88 ? 0.267 : 0.52;
-    const tx = f(x + t * dx),
-      ty = f(y + t * dy);
-    return (
-      <g key={k}>
-        <L path={`M${x} ${y}L${x1} ${y1}`} c={color} w={important ? 4.2 : 1.7} />
-        <path
-          transform={`translate(${x1} ${y1}) rotate(${f((a * 180) / Math.PI)})`}
-          d="M1 0L-10 5V-5Z"
-          fill={color}
-        />
-        <rect
-          x={tx - (important ? 51 : 23)}
-          y={ty - 9.8}
-          width={important ? 102 : 46}
-          height="19.6"
-          fill={bg}
-          rx={5}
-        />
-        {label(
-          tx,
-          ty + 5.6,
-          (important ? 'w = ' : '') + f(w),
-          w >= 0 ? 'var(--blue-strong)' : 'var(--orange-text)',
-          important ? 18 : 16,
-        )}
-      </g>
-    );
-  };
-  return (
-    <svg viewBox="0 0 772 252" className="sample-plot forward-plot" aria-hidden="true">
-      {inputs.map((_, i) =>
-        hidden.map((_, j) =>
-          edge(
-            88,
-            62 + i * 128,
-            364,
-            42 + j * 84,
-            !i && !j ? n : weights[j]![i]!,
-            i + '-' + j,
-            !i && !j,
-          ),
-        ),
-      )}
-      {links.map((w, j) => edge(364, 42 + j * 84, 680, 126, w, 'y' + j))}
-      {inputs.map((v, i) => (
-        <g key={i}>{point(88, 62 + i * 128, 33, 'x' + '₁₂'[i]!, v)}</g>
-      ))}
-      {hidden.map((v, i) => (
-        <g key={i}>{point(364, 42 + i * 84, 33, 'h' + '₁₂₃'[i]!, v)}</g>
-      ))}
-      {point(680, 126, 40, zh ? '预测' : 'ŷ', p)}
-      {label(680, 196, zh ? '目标 1' : 'Target 1', 'var(--muted)', 16)}
-    </svg>
-  );
 }

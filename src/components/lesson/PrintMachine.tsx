@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { pythonNumber } from '../../lib/lesson-code';
 import type { Locale } from '../../lib/types';
 import { Choice, Slider } from './kit';
+import { PyLine } from './DrinkDays';
+import { ArrowRight, Terminal, Calculator, TextCursorInput } from 'lucide-react';
 import '../../styles/lessons.css';
 
 type Sign = '+' | '-' | '*' | '/';
@@ -19,31 +21,41 @@ export default function PrintMachine({ locale }: { locale: Locale }) {
     sign === '/',
   );
   return (
-    <div className="knob">
-      <ol className="knob-belt">
-        <li>
+    <div className="knob day-print">
+      <div className="py-conveyor" data-quoted={quoted}>
+        <div className="print-source">
           <small>{zh ? '你写的代码' : 'The code you write'}</small>
-          <code>
-            print(<mark>{quoted ? `"${sum}"` : sum}</mark>)
-          </code>
-        </li>
-        <li>
-          <small>{zh ? '电脑怎么做' : 'What the computer does'}</small>
-          <span>
+          <PyLine line={`print(${quoted ? '"' + sum + '"' : sum})`} />
+        </div>
+        <ArrowRight aria-hidden />
+        <div className="print-meaning">
+          {quoted ? <TextCursorInput aria-hidden /> : <Calculator aria-hidden />}
+          <small>
             {quoted
               ? zh
-                ? '有引号，是文字：不计算'
-                : 'Quotation marks mean text: no calculation'
+                ? '带引号，读作文字'
+                : 'Quotes make this text'
               : zh
-                ? `没有引号，先算出 ${answer}`
-                : `No quotation marks: work out ${answer}`}
-          </span>
-        </li>
-        <li className="is-screen">
-          <small>{zh ? '屏幕上' : 'On screen'}</small>
-          <b aria-live="polite">{quoted ? sum : answer}</b>
-        </li>
-      </ol>
+                ? '没有引号，先计算'
+                : 'Do the arithmetic'}
+          </small>
+          <strong>{quoted ? `"${sum}"` : answer}</strong>
+        </div>
+        <ArrowRight aria-hidden />
+        <div className="is-screen">
+          <small>
+            <Terminal aria-hidden />
+            {zh ? '屏幕上' : 'On screen'}
+          </small>
+          <b key={quoted ? sum : answer} aria-live="polite">
+            {quoted ? sum : answer}
+          </b>
+        </div>
+      </div>
+      <div className="print-compare">
+        {zh ? '只改引号，屏幕上会变成' : 'Switch the quotes and you would see'}{' '}
+        <code>{quoted ? answer : sum}</code>
+      </div>
       {!quoted && sign === '-' && a < b && (
         <p>
           {zh

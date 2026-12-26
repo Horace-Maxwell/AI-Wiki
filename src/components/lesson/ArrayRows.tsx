@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { show } from '../../lib/lesson-math';
 import type { Locale } from '../../lib/types';
 import { Choice, Slider } from './kit';
 import '../../styles/lessons.css';
 
-const TEMPS = [10, 15, 20, 25, 30];
-const SOLD = [32, 43, 62, 74, 91];
+import { temperatures as TEMPS, sales as SOLD } from '../../lib/lesson-drinks';
+import Playback from './Playback';
+import './drink-days.css';
 const minus = (v: number) => String(v).replace('-', '−');
 
 /** A whole row computed at once, place by place; and what a plain list does instead. */
@@ -14,6 +15,18 @@ export default function ArrayRows({ locale }: { locale: Locale }) {
   const [knob, setKnob] = useState(3);
   const [plain, setPlain] = useState(0);
   const [at, setAt] = useState(0);
+  const [revision, revise] = useState(0);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const port = scrollRef.current;
+    const button = port?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    if (!port || !button) return;
+    const cell = button.getBoundingClientRect(),
+      rect = port.getBoundingClientRect();
+    if (cell.left < rect.left + 3 || cell.right > rect.right - 3) {
+      port.scrollLeft += cell.left - rect.left - port.clientWidth * 0.5 + cell.width * 0.5;
+    }
+  }, [at, plain]);
   const guess = TEMPS.map((t) => t * knob);
   const gap = guess.map((g, i) => g - SOLD[i]!);
   const miss = gap.map(Math.abs);
@@ -25,7 +38,7 @@ export default function ArrayRows({ locale }: { locale: Locale }) {
     [`np.abs(temps * ${knob} - sold)`, miss],
   ] as const;
   return (
-    <div className="knob">
+    <div className="knob day-array">
       <Choice
         name={zh ? '数组还是列表' : 'Array or list'}
         options={[
@@ -57,8 +70,36 @@ export default function ArrayRows({ locale }: { locale: Locale }) {
         </>
       ) : (
         <>
-          <div className="knob-scroll">
+          <div className="array-thread" aria-hidden>
+            {rows.map(([name, values], i) => (
+              <span key={i}>
+                <small>
+                  {
+                    [
+                      zh ? '气温' : 'Temp',
+                      zh ? '预测' : 'Guess',
+                      zh ? '卖出' : 'Sold',
+                      zh ? '相减' : 'Gap',
+                      zh ? '绝对值' : 'Miss',
+                    ][i]
+                  }
+                </small>
+                <b key={at + '-' + name}>{minus(values[at]!)}</b>
+              </span>
+            ))}
+          </div>
+          <div className="knob-scroll" ref={scrollRef} tabIndex={0}>
             <table className="knob-array">
+              <thead>
+                <tr>
+                  <th>{zh ? '位置' : 'Position'}</th>
+                  {TEMPS.map((_, i) => (
+                    <th key={i} scope="col" aria-current={i === at ? 'step' : undefined}>
+                      [{i}]
+                    </th>
+                  ))}
+                </tr>
+              </thead>
               <tbody>
                 {rows.map(([name, values]) => (
                   <tr key={name}>
@@ -71,7 +112,10 @@ export default function ArrayRows({ locale }: { locale: Locale }) {
                           type="button"
                           aria-label={`${name} [${i}] = ${v}`}
                           aria-pressed={i === at}
-                          onClick={() => setAt(i)}
+                          onClick={() => {
+                            revise((r) => r + 1);
+                            setAt(i);
+                          }}
                         >
                           {minus(v)}
                         </button>
@@ -98,6 +142,16 @@ export default function ArrayRows({ locale }: { locale: Locale }) {
             <code>.mean()</code> = ({miss.join(' + ')}) ÷ 5 ={' '}
             <b>{show(miss.reduce((a, b) => a + b, 0) / 5, 2)}</b>
           </p>
+          <Playback
+            revision={revision}
+            at={at}
+            last={4}
+            delay={2250}
+            locale={locale}
+            seek={setAt}
+            nextLabel={zh ? '下一列' : 'Next column'}
+            names={TEMPS.map((_, i) => (zh ? '位置 ' + i : 'Position ' + i))}
+          />
         </>
       )}
       <Slider

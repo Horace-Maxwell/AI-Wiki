@@ -36,7 +36,7 @@ export function enableBoards() {
     };
     toggle.addEventListener('click', () => setOpen(!frame.classList.contains('board-full')));
     frame.addEventListener('keydown', (event) => {
-      if (!frame.classList.contains('board-full')) return;
+      if (!frame.classList.contains('board-full') || frame.querySelector('dialog:modal')) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         setOpen(false);

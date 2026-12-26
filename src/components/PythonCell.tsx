@@ -108,7 +108,7 @@ export default function PythonCell({
   };
   if (part) parts[part - 1] = text;
   useEffect(() => {
-    if (steps) void watch();
+    if (steps) void watch(true);
     return () => {
       cancelTrace();
       cleanup.current();
@@ -117,7 +117,30 @@ export default function PythonCell({
   }, []);
 
   /** Show the recorded steps, or record them now when the code has been changed. */
-  const watch = async () => {
+  const watchButton = useRef<HTMLButtonElement>(null);
+  const requestedFocus = useRef(false);
+  const showSteps = () => {
+    const panel = watchButton.current?.closest('.pycell')?.querySelector<HTMLElement>('.step');
+    if (!panel) return;
+    panel.focus({ preventScroll: true });
+    panel.scrollIntoView({ block: 'nearest' });
+  };
+  useEffect(() => {
+    if (watched && requestedFocus.current) {
+      requestedFocus.current = false;
+      if (
+        watchButton.current === document.activeElement ||
+        document.body === document.activeElement
+      )
+        showSteps();
+    }
+  }, [watched]);
+  const watch = async (auto = false) => {
+    if (watched) {
+      showSteps();
+      return;
+    }
+    requestedFocus.current = !auto;
     cancelTrace();
     if (text === start) {
       const request = new AbortController();
@@ -137,7 +160,7 @@ export default function PythonCell({
       }
       if (request.signal.aborted) return;
     }
-    if (!steps || text !== start) run(true);
+    if (!auto) run(true);
   };
   const run = (record = false) => {
     cancelTrace();
@@ -322,7 +345,13 @@ export default function PythonCell({
           {busy ? t.stop : t.run}
         </button>
         {!standalone && !part && !after && (
-          <button type="button" disabled={busy} onClick={() => void watch()}>
+          <button
+            ref={watchButton}
+            type="button"
+            aria-expanded={Boolean(watched)}
+            disabled={busy}
+            onClick={() => void watch()}
+          >
             <StepForward size={18} />
             {t.steps}
           </button>
@@ -336,7 +365,10 @@ export default function PythonCell({
           key={codeKey(JSON.stringify(watched.trace))}
           {...watched}
           locale={locale}
-          onClose={() => setWatched(undefined)}
+          onClose={() => {
+            setWatched(undefined);
+            watchButton.current?.focus();
+          }}
         />
       )}
       <div className="pycell-out" aria-live="polite" aria-label={t.output}>

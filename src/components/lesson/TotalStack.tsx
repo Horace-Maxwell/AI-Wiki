@@ -1,28 +1,32 @@
-import { useState } from 'react';
-import { runningTotals } from '../../lib/lesson-code';
+import { useState, type CSSProperties } from 'react';
+import { temperatures, sales, drinkLoop, drinkCode } from '../../lib/lesson-drinks';
 import type { Locale } from '../../lib/types';
 import { Choice, Slider } from './kit';
+import { MeterCup, PyTrace } from './DrinkDays';
+import Playback from './Playback';
 import '../../styles/lessons.css';
 
-const TEMPS = [10, 15, 20, 25, 30];
-const SOLD = [32, 43, 62, 74, 91];
-
-/** A running total, built one turn at a time, with total = 0 above or inside the loop. */
+/** A day can be inspected directly or reached by executing the loop. */
 export default function TotalStack({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [knob, setKnob] = useState(3);
   const [inside, setInside] = useState(false);
   const [turn, setTurn] = useState(0);
-  const rows = runningTotals(TEMPS, SOLD, knob, inside);
-  const kept = inside ? rows.slice(Math.max(0, turn - 1), turn) : rows.slice(0, turn);
-  const total = rows[turn - 1]?.total ?? 0;
-  const now = rows[turn - 1];
-  const full = Math.max(...runningTotals(TEMPS, SOLD, knob, false).map((r) => r.total), 1);
-  const lines = inside
-    ? ['for i in range(5):', '    total = 0', '    total = total + miss']
-    : ['total = 0', 'for i in range(5):', '    total = total + miss'];
+  const [edit, setEdit] = useState(0);
+  const { rows, current, total, previous, all, kept, largest } = drinkLoop(knob, inside, turn);
+  const left = inside ? 0 : previous;
+  const line = drinkCode(knob, inside);
+  const target = current ? (100 * (left + current.miss / 2)) / all : 0;
+  const start = (turn - 0.5) * 20;
+  const elbow = Math.sign(target - start) * Math.min(18, Math.abs(target - start) * 5);
+  const day = (i: number) => (zh ? `第 ${i + 1} 天` : `Day ${i + 1}`);
+  const missed = (i: number) => `|${knob} × ${temperatures[i]} − ${sales[i]}|`;
+  const stepNames = [zh ? '开始之前' : 'Before the loop', ...rows.map((r) => day(r.i))];
+  const measure = zh
+    ? `累计差 ${total} 杯，五天合计差 ${all} 杯`
+    : `Running total ${total} cups. All five misses add up to ${all}.`;
   return (
-    <div className="knob">
+    <div className="knob day-loop">
       <Choice
         name={zh ? 'total = 0 写在哪里' : 'Where total = 0 goes'}
         options={[
@@ -31,68 +35,123 @@ export default function TotalStack({ locale }: { locale: Locale }) {
         ]}
         value={inside ? 1 : 0}
         onChange={(v) => {
-          setInside(v === 1);
-          setTurn(0);
+          if (Boolean(v) !== inside) {
+            setInside(v === 1);
+            setTurn(0);
+          }
         }}
       />
-      <pre className="knob-raw">{lines.join('\n')}</pre>
-      <div className="knob-days">
-        {rows.map((r, i) => (
-          <span key={i} className={i === turn - 1 ? 'is-on' : i < turn ? 'is-done' : ''}>
-            <small>i = {i}</small>
-            <span>
-              |{knob} × {TEMPS[i]} − {SOLD[i]}|
+      <div className="loop-display">
+        <div
+          className="drink-shelf"
+          role="group"
+          aria-label={zh ? '每天猜错几杯？' : 'By how many cups did each prediction miss?'}
+        >
+          {rows.map(({ i, miss }) => (
+            <button
+              key={i}
+              type="button"
+              aria-pressed={i === turn - 1}
+              data-glass={i}
+              data-discarded={inside && i < turn - 1}
+              aria-label={day(i) + ' · ' + missed(i) + (i < turn ? ' = ' + miss : '')}
+              onClick={() => {
+                setEdit((e) => e + 1);
+                setTurn(i + 1);
+              }}
+            >
+              <MeterCup value={i < turn ? miss : undefined} title={day(i)} limit={largest} />
+              <small>{missed(i)}</small>
+            </button>
+          ))}
+        </div>
+        <div className="loop-link" aria-hidden>
+          {current && (
+            <svg
+              viewBox="0 0 1000 40"
+              preserveAspectRatio="none"
+              key={turn + ':' + inside + ':' + knob}
+            >
+              <path
+                d={`M${start * 10} 0V6Q${start * 10} 18 ${start * 10 + elbow} 18H${target * 10 - elbow}Q${target * 10} 18 ${target * 10} 26V39`}
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+          )}
+        </div>
+        <div className="loop-total" role="img" aria-label={measure}>
+          {kept.map(({ i, miss }) => (
+            <span
+              key={i}
+              data-glass={i}
+              data-active={i === turn - 1}
+              style={{ '--share': (100 * miss) / all + '%' } as CSSProperties}
+            >
+              {miss / all > 0.068 ? miss : ''}
             </span>
-            <b>{i < turn ? r.miss : '?'}</b>
-          </span>
-        ))}
+          ))}
+          {turn === 0 && <small>{zh ? 'total 从零开始' : 'Start with an empty total'}</small>}
+        </div>
+        <p className="loop-reckon" aria-live="polite">
+          {current ? (
+            <>
+              <span>
+                {day(turn - 1)} · {zh ? '预计' : 'Predicted'} {knob * temperatures[current.i]!} ·{' '}
+                {zh ? '卖出' : 'Sold'} {sales[current.i]}
+              </span>
+              <b>
+                {inside && turn > 1 ? <s>{previous}</s> : null} {left} + {current.miss} = {total}{' '}
+                {zh ? '杯' : 'cups'}
+              </b>
+            </>
+          ) : (
+            <span>
+              {zh
+                ? '每个杯子记录一天的预测差，液面越高，差得越多。选一天，或按“再转一圈”。'
+                : 'Each cup measures one day’s error. The bigger the miss, the higher it fills. Pick a day or press “One more turn”.'}
+            </span>
+          )}
+        </p>
       </div>
-      <div
-        className="knob-stack"
-        role="img"
-        aria-label={zh ? `total 现在是 ${total}` : `total is now ${total}`}
-      >
-        {kept.map((r, i) => (
-          <i
-            key={r.i}
-            className={i === kept.length - 1 ? 'is-new' : ''}
-            style={{ width: `${((r.miss / full) * 100).toFixed(2)}%` }}
-          >
-            {r.miss / full > 0.04 ? r.miss : ''}
-          </i>
-        ))}
-      </div>
-      <p className="knob-score" aria-live="polite">
-        {now
+      <PyTrace locale={locale} lines={line} active={turn ? 3 : 0} changed={inside ? 1 : 0} />
+      <div className="loop-caption">
+        {turn === 0
           ? inside
             ? zh
-              ? `先清零，再加上 ${now.miss}：total = 0 + ${now.miss} = `
-              : `First back to zero, then add ${now.miss}: total = 0 + ${now.miss} = `
-            : `total = ${now.total - now.miss} + ${now.miss} = `
-          : 'total = '}
-        <b>{total}</b>
-        {turn === 5 &&
-          (inside
-            ? zh
-              ? '。前四天的差都没了，只剩最后一天的。'
-              : '. The first four misses are gone; only the last day is left.'
+              ? '看第 2 行。每换一天，前一天的累计值就被清零。'
+              : 'Look at line 2. Each new day erases the previous total.'
             : zh
-              ? `。平均差 ${total} ÷ 5 = ${total / 5}`
-              : `. Average miss: ${total} ÷ 5 = ${total / 5}`)}
-      </p>
-      <div className="pycell-bar">
-        <button
-          type="button"
-          className="is-main"
-          disabled={turn === 5}
-          onClick={() => setTurn(turn + 1)}
-        >
-          {zh ? '再转一圈' : 'One more turn'}
-        </button>
-        <button type="button" disabled={turn === 0} onClick={() => setTurn(0)}>
-          {zh ? '重新开始' : 'Start over'}
-        </button>
+              ? '第 1 行只运行一次。从第 2 行开始，下面缩进的两行每天各运行一次。'
+              : 'Line 1 runs once. Each day, line 2 sends Python through the two indented lines.'
+          : turn === rows.length
+            ? inside
+              ? zh
+                ? `清零了五次，前四天的差都没了，只剩最后一天的 ${total} 杯。`
+                : `After five resets, the first four misses are gone. Now only the last day is left, ${total} ${total === 1 ? 'cup' : 'cups'}.`
+              : zh
+                ? `五天的平均差为 ${total} ÷ 5 = ${total / 5} 杯。`
+                : `Average miss over all five days = ${total} ÷ 5 = ${total / 5} cups.`
+            : inside && turn > 1
+              ? zh
+                ? `第 2 行把 ${previous} 清为 0，再加上当天的差。`
+                : `Line 2 cleared ${previous} to zero before adding today’s miss.`
+              : zh
+                ? `i = ${turn - 1}。第 3 行算出当天差了 ${current!.miss} 杯，第 4 行把它加到累计值上。`
+                : `i = ${turn - 1}. Line 3 finds a miss of ${current!.miss} ${current!.miss === 1 ? 'cup' : 'cups'}. Line 4 adds it to the total.`}
       </div>
+      <Playback
+        revision={edit}
+        reset
+        key={String(inside)}
+        at={turn}
+        last={rows.length}
+        locale={locale}
+        names={stepNames}
+        counter={`${turn} / ${rows.length}`}
+        nextLabel={zh ? '再转一圈' : 'One more turn'}
+        seek={setTurn}
+        delay={2300}
+      />
       <Slider
         name={zh ? '旋钮 knob' : 'knob'}
         value={knob}

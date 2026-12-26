@@ -14,6 +14,9 @@ export default function Playback({
   delay = 3100,
   names,
   sliderLabel,
+  counter,
+  revision,
+  reset = false,
 }: {
   locale: Locale;
   at: number;
@@ -24,15 +27,23 @@ export default function Playback({
   delay?: number;
   names?: string[];
   sliderLabel?: string;
+  counter?: string;
+  revision?: number | string;
+  reset?: boolean;
 }) {
   const zh = locale === 'zh';
   const [auto, play] = useState(false);
+  useEffect(() => play(false), [revision]);
   const jump = (n: number) => {
     play(false);
     seek(n);
   };
   useEffect(() => {
-    if (!auto || at >= last) return;
+    if (!auto) return;
+    if (at >= last) {
+      play(false);
+      return;
+    }
     const pause = () => {
       if (document.hidden) play(false);
     };
@@ -52,6 +63,7 @@ export default function Playback({
       <button
         className="is-main"
         type="button"
+        disabled={!last}
         title={action}
         aria-label={action}
         onClick={() => {
@@ -69,7 +81,18 @@ export default function Playback({
       >
         <ArrowLeft size={18} />
       </button>
-      {last <= 10 ? (
+      {reset && at !== last && (
+        <button
+          type="button"
+          disabled={!at}
+          aria-label={zh ? '重新开始' : 'Start over'}
+          title={zh ? '重新开始' : 'Start over'}
+          onClick={() => jump(0)}
+        >
+          <RotateCcw size={17} />
+        </button>
+      )}
+      {last <= 10 && last > 0 ? (
         <div
           className="motion-timeline"
           role="group"
@@ -93,16 +116,20 @@ export default function Playback({
         <input
           type="range"
           min="0"
+          disabled={!last}
           max={last}
           value={at}
           onChange={(e) => jump(+e.target.value)}
           aria-label={sliderLabel ?? (zh ? '选择步骤' : 'Choose a step')}
         />
       )}
-      <span>
-        {at + 1} / {last + 1}
-      </span>
-      <button type="button" className="is-main" onClick={() => jump(at === last ? 0 : at + 1)}>
+      <span>{counter ?? `${at + 1} / ${last + 1}`}</span>
+      <button
+        type="button"
+        className="is-main"
+        disabled={!last}
+        onClick={() => jump(at === last ? 0 : at + 1)}
+      >
         {at === last ? (
           <>
             <RotateCcw size={16} />

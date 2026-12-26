@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { errorCases } from '../../lib/lesson-code';
 import type { Locale } from '../../lib/types';
 import { Choice } from './kit';
+import { PyTrace, PyLine } from './DrinkDays';
+import PythonCell from '../PythonCell';
 import '../../styles/lessons.css';
 
 /** Read an error in order: last line, line number, boxes, then choose the repair. */
@@ -16,11 +18,15 @@ export default function ErrorReader({ locale }: { locale: Locale }) {
     c.error.slice(0, c.error.indexOf(':')),
     c.error.slice(c.error.indexOf(':')),
   ];
+  const repair = fix === undefined ? undefined : c.fixes[fix];
+  const changed = c.code
+    .split('\n')
+    .map((line, i) => (repair && repair.at === i + 1 ? repair.code : line));
   const asks = zh
     ? ['1. 看最后一行', '2. 找行号', '3. 看那一行的盒子']
     : ['1. Read the last line', '2. Find the line number', '3. Look in the boxes on that line'];
   return (
-    <div className="knob">
+    <div className="knob day-error">
       <Choice
         name={zh ? '选一个报错' : 'Choose an error'}
         options={errorCases.map((e, i) => [i, e.error.split(':')[0]!] as const)}
@@ -31,13 +37,14 @@ export default function ErrorReader({ locale }: { locale: Locale }) {
           setFix(undefined);
         }}
       />
-      <ol className="step-code">
-        {c.code.split('\n').map((line, i) => (
-          <li key={i} className={step > 1 && i + 1 === c.line ? 'is-on is-bad' : ''}>
-            <code>{line}</code>
-          </li>
+      <PyTrace locale={locale} lines={c.code.split('\n')} active={step > 1 ? c.line - 1 : -1} />
+      <div className="error-path" aria-hidden>
+        {asks.map((s, i) => (
+          <span data-found={step > i} key={i}>
+            {s}
+          </span>
         ))}
-      </ol>
+      </div>
       <pre className="knob-raw knob-error">
         {'File "lesson.py", '}
         {step > 1 ? <mark>line {c.line}</mark> : `line ${c.line}`}
@@ -45,7 +52,7 @@ export default function ErrorReader({ locale }: { locale: Locale }) {
         {step > 0 ? <mark>{name}</mark> : name}
         {reason}
       </pre>
-      <div className="knob-chat" aria-live="polite">
+      <div className="error-sequence" aria-live="polite">
         {say.slice(0, step).map((s, i) => (
           <p key={i}>{s}</p>
         ))}
@@ -64,13 +71,23 @@ export default function ErrorReader({ locale }: { locale: Locale }) {
           <div className="pycell-bar">
             {c.fixes.map((f, i) => (
               <button key={i} type="button" aria-pressed={fix === i} onClick={() => setFix(i)}>
-                <code>{f.code}</code>
+                <PyLine line={f.code} />
               </button>
             ))}
           </div>
           <p className="knob-note" aria-live="polite">
             {fix !== undefined && `${fix === c.right ? '✓ ' : '✗ '}${c.fixes[fix]!.why[locale]}`}
           </p>
+          {repair && (
+            <div className="repair-test">
+              <strong>
+                {zh
+                  ? `试跑改过第 ${repair.at} 行的程序`
+                  : `Try the program with line ${repair.at} changed`}
+              </strong>
+              <PythonCell locale={locale} key={pick + ':' + fix} code={changed.join('\n')} />
+            </div>
+          )}
         </>
       )}
     </div>

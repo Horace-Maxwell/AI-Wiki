@@ -1,5 +1,11 @@
 # Learning studio · handoff
 
+## Study, debug and compare · 2026-12-26 UTC
+
+[Source list](walkthroughs.sha256) and [local checks](RESEARCH.md) cover the 12 bilingual study diagrams, optional recording and debugger controls in Python cells, the eight updated Python activities and the shared playback controls. The 90 original course files and 2,000 encyclopedia articles stay intact. No new independent themes or R08 reviews.
+
+Codex checked 466 TypeScript/Astro files, 230 Vitest tests, the prose scanner, the static build, both 751-item resource indexes and 8,654 display equations across 2,650 pages. All 29 scoped Chrome tests passed on the static site. The study suite checked 12 stages × two languages × three widths × four frames. The additional phone audit flagged 3 pixels of decoration on two Chinese activities. Insetting the shelf ends fixed both and a repeat of `npm run test:reader` passed on all 90 live lesson pages. Include this final CSS in the next build and repeat the static audit. Check the writing exercises and the shared controls in the next pass.
+
 ## Paper evidence · 2026-12-26 UTC
 
 [Paper review records](paper-reviews/README.md) cover 21 analyses on the existing 200 guide URLs. R08 has 179 analyses outstanding. The [source corrections](paper-reviews/corrections.md) identify two differences between abstracts and result tables. New text and plots are AI self-checked and have no independent review. The other 179 short guides have not been through this deeper process. Prioritize more controlled comparisons across retrieval, optimization, causal inference and coding evaluation as time allows.

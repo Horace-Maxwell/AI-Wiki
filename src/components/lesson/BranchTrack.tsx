@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Locale } from '../../lib/types';
 import { Choice, Slider } from './kit';
+import { PyLine } from './DrinkDays';
 import '../../styles/lessons.css';
 
 type Sign = '>' | '<' | '==';
@@ -15,7 +16,7 @@ export function Branch({ locale }: { locale: Locale }) {
   const yes = { '>': t > line, '<': t < line, '==': t === line }[sign];
   const text = zh ? ['多放些冰', '正常放冰'] : ['Put out extra ice', 'Regular ice'];
   return (
-    <div className="knob">
+    <div className="knob day-branch">
       <svg
         viewBox="0 -14 560 98"
         role="img"
@@ -35,32 +36,48 @@ export function Branch({ locale }: { locale: Locale }) {
           />
         )}
         <path d={`M${X(line)} 24V56`} className="knob-sum" />
-        <text x={X(line)} y="74" textAnchor="middle">
+        <text className="gate-limit" x={X(line)} y="74" textAnchor="middle">
           {line}
         </text>
-        <circle cx={X(t)} cy="40" r="11" />
+        <circle className="gate-sensor" data-result={yes} cx={X(t)} cy="40" r="11" />
         <text x={X(t)} y="18" textAnchor="middle" className="knob-value">
           {t}
         </text>
       </svg>
-      <div className="knob-branch">
-        <p>
-          <code>
-            if temperature {sign} {line}:
-          </code>
-          <br />
+      <div className="decision-gate">
+        <div className="gate-test" data-test={yes}>
+          <PyLine line={`if temperature ${sign} ${line}:`} />
           <span aria-live="polite">
             {t} {sign} {line} → <b>{yes ? 'True' : 'False'}</b>
           </span>
-        </p>
-        <div className={yes ? 'is-on' : ''}>
-          <small>{zh ? 'True 走这边' : 'True goes here'}</small>
-          <code>print("{text[0]}")</code>
         </div>
-        <div className={yes ? '' : 'is-on'}>
-          <small>{zh ? 'else：False 走这边' : 'else: False goes here'}</small>
-          <code>print("{text[1]}")</code>
-        </div>
+        <svg viewBox="0 0 600 38" preserveAspectRatio="none" aria-hidden>
+          <path data-selected={yes} d="M300 0 Q300 16 282 16H171Q148 16 148 38" />
+          <path data-selected={!yes} d="M300 0Q300 16 318 16H429Q452 16 452 38" />
+        </svg>
+        {[true, false].map((v, i) => (
+          <div key={i} className="gate-option" data-selected={yes === v}>
+            <small>{v ? 'if · True' : 'else · False'}</small>
+            <PyLine line={`print("${text[i]}")`} />
+            <span>{v === yes ? (zh ? '✓ 运行这一行' : '✓ Runs') : zh ? '跳过' : 'Skipped'}</span>
+          </div>
+        ))}
+      </div>
+      <div className="gate-equal">
+        <button type="button" onClick={() => setT(line)}>
+          {zh ? `试试刚好 ${line}°` : `Try exactly ${line}°`}
+        </button>
+        {t === line ? (
+          <span>
+            {sign === '=='
+              ? zh
+                ? '两个数相同，== 成立。'
+                : 'Both numbers match. The equality test passes.'
+              : zh
+                ? '两数相等，既不大于也不小于。'
+                : 'Equal numbers pass neither a strict greater-than nor a strict less-than test.'}
+          </span>
+        ) : null}
       </div>
       <Slider
         name={zh ? '温度 temperature' : 'temperature'}
@@ -92,7 +109,7 @@ export function Branch({ locale }: { locale: Locale }) {
   );
 }
 
-const M = (v: number) => 30 + v * 5;
+const M = (v: number) => 61 + v * 4.38;
 
 /** The miss as a distance between two marks, whichever is bigger. */
 export function Miss({ locale }: { locale: Locale }) {
@@ -101,7 +118,7 @@ export function Miss({ locale }: { locale: Locale }) {
   const [sold, setSold] = useState(32);
   const gap = guess - sold;
   return (
-    <div className="knob">
+    <div className="knob day-branch">
       <svg
         viewBox="0 0 560 120"
         role="img"
@@ -115,10 +132,10 @@ export function Miss({ locale }: { locale: Locale }) {
         <path d={`M${M(guess)} 60H${M(sold)}`} className="knob-miss" />
         <path d={`M${M(guess)} 42V66`} className="knob-sum" />
         <path d={`M${M(sold)} 54V78`} className="knob-sum" />
-        <text x={M(guess)} y="34" textAnchor="middle">
+        <text className="gate-guess" x={M(guess)} y="34" textAnchor="middle">
           guess {guess}
         </text>
-        <text x={M(sold)} y="98" textAnchor="middle">
+        <text className="gate-actual" x={M(sold)} y="98" textAnchor="middle">
           sold {sold}
         </text>
       </svg>

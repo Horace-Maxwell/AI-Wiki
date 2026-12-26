@@ -4,13 +4,15 @@ import type { Locale } from '../../lib/types';
 import { Slider } from './kit';
 import '../../styles/lessons.css';
 
-const START = [32, 43, 62, 74, 91];
+import { sales } from '../../lib/lesson-drinks';
+import { MeterCup } from './DrinkDays';
+const START = [...sales];
 const MOST = 9;
 
 /** A list as a row of places: press a place to read it, add to the end, see the sum change. */
 export default function ListShelf({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
-  const [sold, setSold] = useState(START);
+  const [sold, setSold] = useState<number[]>(START);
   const [at, setAt] = useState(2);
   const [extra, setExtra] = useState(84);
   const n = sold.length;
@@ -19,9 +21,11 @@ export default function ListShelf({ locale }: { locale: Locale }) {
   const total = sold.reduce((a, b) => a + b, 0);
   const tall = Math.max(...sold, 100);
   return (
-    <div className="knob">
+    <div className="knob day-list">
       <div
-        className="knob-shelf"
+        className="drink-shelf"
+        data-long={sold.length > 6}
+        style={{ gridTemplateColumns: `repeat(${n + 1}, minmax(0, 1fr))` }}
         role="group"
         aria-label={zh ? '列表 sold 的每个位置' : 'Every position in the list sold'}
       >
@@ -29,12 +33,16 @@ export default function ListShelf({ locale }: { locale: Locale }) {
           <button
             key={i}
             type="button"
+            data-glass={i}
             aria-pressed={i === real}
             onClick={() => setAt(i)}
             aria-label={`sold[${i}]`}
           >
-            <i style={{ height: `${Math.round((v / tall) * 90)}px` }} />
-            <b>{v}</b>
+            <MeterCup
+              value={v}
+              title={zh ? '第 ' + (i + 1) + ' 天' : 'Day ' + (i + 1)}
+              limit={tall}
+            />
             <small>{i}</small>
           </button>
         ))}
@@ -45,7 +53,9 @@ export default function ListShelf({ locale }: { locale: Locale }) {
           onClick={() => setAt(n)}
           aria-label={`sold[${n}]`}
         >
-          <b>?</b>
+          <span aria-hidden className="empty-cup">
+            ?
+          </span>
           <small>{n}</small>
         </button>
       </div>
@@ -85,6 +95,7 @@ export default function ListShelf({ locale }: { locale: Locale }) {
           onClick={() => {
             setSold(START);
             setAt(2);
+            setExtra(84);
           }}
         >
           {zh ? '重新开始' : 'Start over'}
@@ -98,7 +109,14 @@ export default function ListShelf({ locale }: { locale: Locale }) {
         step={1}
         onChange={setExtra}
       />
-      <p className="knob-score">
+      {sold.length === MOST && (
+        <p>
+          {zh
+            ? '演示架最多放九个数，Python 列表还能继续加。'
+            : 'The display holds nine entries. A Python list can keep growing.'}
+        </p>
+      )}
+      <p className="knob-score list-summary">
         <code>len(sold)</code> = {n}
         <br />
         <code>sum(sold)</code> = {sold.join(' + ')} = {total}

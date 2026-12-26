@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { tally } from '../../lib/lesson-code';
 import type { Locale } from '../../lib/types';
 import { Choice } from './kit';
+import Playback from './Playback';
+import './drink-days.css';
 import '../../styles/lessons.css';
 
 const TEXT = 'the cat sat on the mat the cat ran';
@@ -15,14 +17,22 @@ export default function WordTally({ locale }: { locale: Locale }) {
   const words = text.split(/\s+/).filter(Boolean);
   const target = after ? words[0] : undefined;
   const { counts, key, fresh } = tally(words, at, target);
-  const most = Math.max(...counts.map(([, n]) => n), 1);
+  const most = counts.reduce((max, [, n]) => Math.max(max, n), 1);
+  const sum = counts.reduce((a, [, n]) => a + n, 0);
+  const last = words[at - 1];
+  const prev = words[at - 2];
+  const number = counts.find(([name]) => name === key)?.[1] ?? 0;
   const end = at >= words.length;
-  const reset = () => setAt(0);
+  const [revision, revise] = useState(0);
+  const reset = () => {
+    revise((r) => r + 1);
+    setAt(0);
+  };
   return (
-    <div className="knob">
+    <div className="knob day-tally">
       <label>
         <span>
-          {zh ? '文字（可以改，词之间要有空格）' : 'Text (change it; put a space between words)'}
+          {zh ? '文字（可以改，词之间要有空格）' : 'Edit the text. Separate words with spaces.'}
         </span>
         <textarea
           rows={2}
@@ -45,13 +55,45 @@ export default function WordTally({ locale }: { locale: Locale }) {
           reset();
         }}
       />
-      <p className="knob-words">
+      <div
+        className="tally-tokens"
+        role="group"
+        aria-label={zh ? '数到哪个词？' : 'Count up to a word'}
+      >
         {words.map((w, i) => (
-          <span key={i} className={i === at - 1 ? 'is-on' : i < at ? 'is-done' : ''}>
+          <button
+            key={i}
+            type="button"
+            data-after={target !== undefined && i === at - 2}
+            aria-label={zh ? `数到第 ${i + 1} 个词，${w}` : `Through word ${i + 1}, “${w}”`}
+            onClick={() => {
+              revise((r) => r + 1);
+              setAt(i + 1);
+            }}
+            aria-pressed={i === at - 1}
+            data-counted={i < at && (target === undefined || words[i - 1] === target)}
+          >
             {w}
-          </span>
+          </button>
         ))}
-      </p>
+      </div>
+      <div className="tally-explain">
+        <span>
+          {at ? (target ? `${prev ?? '∅'} → ${last}` : last) : zh ? '下一个词' : 'Next word'}
+        </span>
+        <strong>
+          {key === undefined
+            ? at
+              ? zh
+                ? '跳过'
+                : 'Skip'
+              : '…'
+            : `${number - 1} + 1 = ${number}`}
+        </strong>
+        <span>
+          {zh ? '总计' : 'Counted'} <b>{sum}</b> / {at}
+        </span>
+      </div>
       <table className="knob-dict">
         <thead>
           <tr>
@@ -102,15 +144,27 @@ export default function WordTally({ locale }: { locale: Locale }) {
                   ? `“${key}”已经在字典里：次数加 1。`
                   : `“${key}” is already in the dictionary: add 1 to its count.`}
       </p>
-      <div className="pycell-bar">
-        <button type="button" className="is-main" disabled={end} onClick={() => setAt(at + 1)}>
-          {zh ? '下一个词' : 'Next word'}
-        </button>
-        <button type="button" disabled={end} onClick={() => setAt(words.length)}>
+      <div className="tally-dock">
+        <Playback
+          reset
+          locale={locale}
+          revision={revision}
+          at={at}
+          seek={setAt}
+          last={words.length}
+          delay={1650}
+          counter={`${at} / ${words.length}`}
+          nextLabel={zh ? '下一个词' : 'Next word'}
+        />
+        <button
+          type="button"
+          disabled={end}
+          onClick={() => {
+            revise((r) => r + 1);
+            setAt(words.length);
+          }}
+        >
           {zh ? '直接数完' : 'Count them all'}
-        </button>
-        <button type="button" disabled={!at} onClick={reset}>
-          {zh ? '重新开始' : 'Start over'}
         </button>
       </div>
     </div>
