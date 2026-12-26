@@ -1,7 +1,10 @@
 import { useState } from 'react';
+import { ArrowRight, RotateCcw, ArrowUpDown } from 'lucide-react';
 import { curves, show, type CurveId } from '../../lib/lesson-math';
+import { snapToCurve } from '../../lib/plot-geometry';
 import type { Locale } from '../../lib/types';
-import { Choice, Plot, Slider, curvePath } from './kit';
+import { Choice, Slider } from './kit';
+import { GraphPaper, PlotHandle } from './GraphPaper';
 
 const ticks: Record<CurveId, [number[], number[]]> = {
   triple: [
@@ -26,7 +29,22 @@ const ticks: Record<CurveId, [number[], number[]]> = {
   ],
 };
 
-/** Put a number in, see the number that comes out, and see the same pair as a dot. */
+const visual = (id: CurveId, v: number) => {
+  const p = show(v);
+  switch (id) {
+    case 'line':
+      return `2 × ${p} + 1`;
+    case 'triple':
+      return `3 × ${p}`;
+    case 'square':
+      return `${p} × ${p}`;
+    case 'exp':
+      return `exp(${p})`;
+    case 'log':
+      return `log(${p})`;
+  }
+};
+
 export default function FunctionPlot({
   locale,
   show: ids = ['triple', 'line', 'square'],
@@ -40,60 +58,149 @@ export default function FunctionPlot({
   const c = curves[id];
   const out = c.f(x);
   const fine = id === 'exp' || id === 'log';
+  const inverse = id === 'exp' ? 'log' : 'exp';
+  const rounded = snapToCurve(inverse, out);
+  const fits =
+    out <= curves[inverse].x[1] && out >= (inverse === 'log' ? 0.1 : curves[inverse].x[0]);
+  const min = id === 'log' ? 0.1 : c.x[0],
+    increment = fine ? 0.1 : 0.5;
+  const first = curveWindow(x, min, c.x[1], increment);
+  const input = zh ? '输入' : 'Input',
+    output = zh ? '输出' : 'Output';
+  const label = zh
+    ? `${c.text} 的图。放进 ${show(x)}，出来 ${show(out, 3)}。`
+    : `Graph of ${c.text}. In ${show(x)}, out ${show(out, 3)}.`;
   return (
-    <div className="knob">
+    <div className="knob math-view function-view">
       <Choice
         name={zh ? '选一台机器' : 'Choose a machine'}
-        options={ids.map((i) => [i, curves[i].text] as const)}
+        options={ids.map((k) => [k, curves[k].text] as const)}
         value={id}
         onChange={(next) => {
           setId(next);
-          setX(1);
+          setX((v) => snapToCurve(next, v));
         }}
       />
-      <p className="knob-flow">
-        <span>
-          {zh ? '放进去' : 'In'} <b>{show(x)}</b>
-        </span>
-        <span aria-hidden="true">→</span>
-        <span className="knob-box">{c.text}</span>
-        <span aria-hidden="true">→</span>
-        <span>
-          {zh ? '出来' : 'Out'} <b>{show(out, 3)}</b>
-        </span>
-      </p>
+      <div className="math-split">
+        <div className="math-plane">
+          <GraphPaper
+            x={c.x}
+            y={c.y}
+            f={c.f}
+            label={label}
+            vertical={output}
+            horizontal={input + ' x'}
+            ticks={ticks[id]}
+            resolution={increment}
+            onInput={(v) => setX(snapToCurve(id, v))}
+          >
+            {({ X, Y }) => (
+              <>
+                <path className="paper-run" d={`M${X(x)} ${Y(0)}V${Y(out)}`} />
+                <path className="paper-rise" d={`M${X(x)} ${Y(out)}H${X(c.x[0])}`} />
+                <PlotHandle cx={X(x)} cy={Y(out)} selected />
+              </>
+            )}
+          </GraphPaper>
+          <div className="math-legend" aria-live="polite">
+            <span>
+              {input} <b>{show(x)}</b>
+            </span>
+            <ArrowRight aria-hidden />
+            <span>
+              {output} <b>{show(out, 3)}</b>
+            </span>
+          </div>
+        </div>
+        <div className="math-inspect">
+          <div className="machine-calc">
+            <span>{visual(id, x)}</span>
+            <strong>
+              {out === Number(out.toFixed(3)) ? '=' : '≈'} {show(out, 3)}
+            </strong>
+          </div>
+          <table className="machine-rows">
+            <thead>
+              <tr>
+                <th>x</th>
+                <th>{c.text}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Array.from({ length: 5 }, (_, i) => {
+                const v = Number((first + i * increment).toFixed(2));
+                return (
+                  <tr key={v} data-active={x === v}>
+                    <td>
+                      <button type="button" aria-pressed={x === v} onClick={() => setX(v)}>
+                        x = {show(v)}
+                      </button>
+                    </td>
+                    <td>{show(c.f(v), 3)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
       <Slider
         name={zh ? '放进去的数 x' : 'Number in, x'}
         value={x}
-        min={id === 'log' ? 0.1 : c.x[0]}
+        min={min}
         max={c.x[1]}
-        step={fine ? 0.1 : 0.5}
+        step={increment}
         onChange={setX}
       />
-      <Plot
-        x={c.x}
-        y={c.y}
-        xTicks={ticks[id][0]}
-        yTicks={ticks[id][1]}
-        xLabel={zh ? '放进去的数' : 'number in'}
-        yLabel={zh ? '出来的数' : 'number out'}
-        label={
-          zh
-            ? `${c.text} 的图。放进 ${show(x)}，出来 ${show(out, 3)}。`
-            : `Graph of ${c.text}. In ${show(x)}, out ${show(out, 3)}.`
-        }
-      >
-        {(X, Y) => (
-          <>
-            <path d={curvePath(c.f, c.x, c.y, X, Y)} className="knob-line" />
-            <path
-              d={`M${X(x)} ${Y(Math.max(0, c.y[0]))}V${Y(out)}H${X(c.x[0])}`}
-              className="knob-guide"
-            />
-            <circle cx={X(x)} cy={Y(out)} r="8" />
-          </>
+      <div className="slope-note">
+        {fine ? (
+          fits ? (
+            <button
+              className="flip-curve"
+              type="button"
+              onClick={() => {
+                setId(inverse);
+                setX(rounded);
+              }}
+            >
+              <ArrowUpDown size={17} />
+              {zh ? `把 ${show(rounded)} 送进 ${inverse}` : `Feed ${show(rounded)} into ${inverse}`}
+            </button>
+          ) : (
+            <span>
+              {zh
+                ? `输出超出了 ${inverse} 在此图的输入范围。换个更靠近 1 的输入。`
+                : `The result is outside this ${inverse} slider’s range. Try an input closer to 1.`}
+            </span>
+          )
+        ) : (
+          <span>
+            {zh
+              ? '选表中的另一行，或直接点图上的横坐标，看看输出怎样变。'
+              : 'Choose another row or press a point on the graph to change the input.'}
+          </span>
         )}
-      </Plot>
+        <button
+          type="button"
+          onClick={() => {
+            setId(ids[0]!);
+            setX(1);
+          }}
+        >
+          <RotateCcw size={16} />
+          {zh ? '重置' : 'Reset'}
+        </button>
+      </div>
+      {fine && fits && (
+        <small className="machine-hint">
+          {zh
+            ? `反向试算把输入保留一位小数。${inverse}(${show(rounded)}) ≈ ${show(curves[inverse].f(rounded), 3)}。`
+            : `The reverse calculation takes a one-decimal input. ${inverse}(${show(rounded)}) ≈ ${show(curves[inverse].f(rounded), 3)}.`}
+        </small>
+      )}
     </div>
   );
+}
+function curveWindow(x: number, min: number, max: number, step: number) {
+  return Math.min(max - 4 * step, Math.max(min, x - 2 * step));
 }

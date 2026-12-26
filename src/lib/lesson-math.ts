@@ -3,7 +3,7 @@ export const curves = {
   triple: { f: (x: number) => 3 * x, text: '3x', x: [0, 5], y: [0, 15] },
   line: { f: (x: number) => 2 * x + 1, text: '2x + 1', x: [0, 5], y: [0, 15] },
   square: { f: (x: number) => x * x, text: 'x²', x: [0, 4], y: [0, 16] },
-  exp: { f: Math.exp, text: 'exp(x)', x: [-2, 3], y: [0, 20] },
+  exp: { f: Math.exp, text: 'exp(x)', x: [-2, 3], y: [0, 21] },
   log: { f: Math.log, text: 'log(x)', x: [0.05, 10], y: [-3, 3] },
 } as const;
 export type CurveId = keyof typeof curves;

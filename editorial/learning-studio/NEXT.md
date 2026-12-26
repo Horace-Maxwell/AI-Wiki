@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Visual math and the sales experiment · 2026-12-26 UTC
+
+[These 31 files](geometry.sha256) cover 18 existing activities across the first, math, learning and language-model modules. See [numerical checks](RESEARCH.md) and [the visual review](ART-DIRECTION.md). Codex checked 483 TypeScript and Astro files, 245 unit tests and the prose scanner. All 18 Chrome tests in `lessons.spec.ts` and `lesson-geometry.spec.ts` passed against the live preview, including both mobile course traversals. The final static build and all-site checks follow the lesson refinements. No article, lab or guide count changed.
+
+
 ## Exercise feedback · 2026-12-26 UTC
 
 [Practice coach inputs](coach.sha256) and [D020](../../docs/governance/DECISIONS.md) cover 44 pairs of coding exercises, their starter and example sources, 88 bilingual hints and one transfer question per pair. The first lesson teaches without a code exercise. No editorial total changed. `npm run test:practice` ran all 176 sources with repository Python. Astro checked 473 files. The 13 focused Vitest tests and four checks against the development server passed. They cover changes to answers, separated example and draft, unavailable storage, Chinese NumPy output, reloading the draft and 132 layouts (one language per exercise, alternating between them, three widths). The first layout run exposed a decorative overflow in the guide illustration. Moving its edge inside the panel cleared the same check without changing the allowed width. Final production suite follows the remaining UI work.

@@ -1,9 +1,11 @@
 /** Small, checkable pieces for the language-model lessons. */
 import { softmax } from './lesson-nets';
+import { intervals, selectInterval } from './sampling-strip';
+export const wordsOf = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean);
 
 /** Count which word follows which. */
 export function followers(text: string) {
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = wordsOf(text);
   const table = new Map<string, Map<string, number>>();
   words.slice(0, -1).forEach((word, i) => {
     const row = table.get(word) ?? new Map<string, number>();
@@ -14,9 +16,8 @@ export function followers(text: string) {
   return table;
 }
 export function pickFrom(row: ReadonlyMap<string, number>, random = Math.random) {
-  let left = random() * [...row.values()].reduce((a, b) => a + b, 0);
-  for (const [word, count] of row) if ((left -= count) < 0) return word;
-  return [...row.keys()].at(-1)!;
+  const choice = selectInterval(intervals([...row.values()]), random());
+  return [...row.keys()][choice]!;
 }
 
 /** Byte-pair merging on a handful of words. Ties go to the pair met first. */
