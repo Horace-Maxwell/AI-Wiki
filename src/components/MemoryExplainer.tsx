@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useEffect, useState } from 'react';
 import {
   chain,
   listens,
@@ -18,16 +18,20 @@ import type { Locale } from '../lib/types';
 import { Choice, Slider } from './lesson/kit';
 import '../styles/transformer-explainer.css';
 import '../styles/explainers.css';
+import MemoryTape, { ErrorLine } from './studio/MemoryTape';
+import GateOverride from './studio/GateOverride';
+import MemoryCell from './studio/MemoryCell';
+import { sensitivity, memorySession } from '../lib/memory-trace';
+import { useLocaleCarry } from './studio/useLocaleCarry';
+import '../styles/memory-trace.css';
 
 const kinds: Kind[] = ['rnn', 'gru', 'lstm'];
 const label: Record<Kind, string> = { rnn: 'RNN', gru: 'GRU', lstm: 'LSTM' };
-const colour: Record<Kind, string> = { rnn: 'var(--rust)', gru: 'var(--purple)', lstm: 'var(--blue)' };
-const LEFT = 128;
-const TOP = 1.5;
-const n3 = (v: number) => showFine(v, 3);
+
+const n3 = (v: number) =>
+  v !== 0 && Math.abs(v) < 1e-4 ? v.toExponential(2).replaceAll('-', '−') : showFine(v, 3);
 const par = (v: number) => (n3(v).startsWith('−') ? `(${n3(v)})` : n3(v));
-const tint = (v: number) =>
-  `rgb(${v < 0 ? '194 87 26' : '7 85 255'} / ${(Math.min(1, Math.abs(v)) * 0.75).toFixed(3)})`;
+
 const sub = (i: number) => '₁₂₃₄'[i]!;
 
 function makeItems(length: number, marks: readonly number[], first: number, seed: number): Item[] {
@@ -40,7 +44,7 @@ function makeItems(length: number, marks: readonly number[], first: number, seed
 
 const copy = {
   en: {
-    task: 'Numbers arrive one at a time. After every step, each network must answer with the last marked number. Before any mark, the right answer is 0. The network cannot look back: all it carries forward is a small memory.',
+    task: 'Numbers arrive one at a time. After every step, each network must answer with the last marked number. Before any mark, the right answer is 0. Only a small state carries information between steps.',
     examples: 'Examples',
     example: ['Mark the first', 'Mark two', 'Mark none'],
     shuffle: 'Other numbers',
@@ -52,7 +56,7 @@ const copy = {
     memory: 'Memory',
     listens: ['Pull on the', 'last answer'],
     stage: 'Numbers, answers and memory at every step',
-    hint: 'Press any column to choose a step. Yellow columns are marked. The bottom row shows how far the last answer moves for each 1 that step’s number moves. A perfect memory has 1 at the last marked step and 0 elsewhere (all 0 if nothing is marked). In the memory, gate and bottom rows, blue is above 0 and orange is below; a stronger colour is further from 0.',
+    hint: 'Select a column, drag a bar or edit the number below. Gold marks an input to remember. A brighter cyan or orange cell means a larger positive or negative value. Colors saturate at magnitude 1. The bottom bars show the local derivative of the final answer for each input. A perfect memory would give 1 at the last mark and 0 everywhere else, including when there are no marks.',
     both: 'Reading both ways',
     bothText:
       'A network that reads from left to right can only know the past. A bidirectional network adds a second reader that starts at the end. Here the same trained network simply reads the numbers again in reverse order, so its answer is the nearest marked number from this step on. If no mark follows, the right answer is 0. Together, the two readers know what lies on both sides of every step. Their answers are approximate.',
@@ -71,7 +75,7 @@ const copy = {
     unit: 'Memory number',
     intro: {
       rnn: 'The plain RNN makes its whole memory anew at every step: it mixes the number, the mark and the old memory, then bends the sum. Nothing protects the old memory, so small errors can build up.',
-      gru: 'The GRU first proposes a new memory; a reset gate sets how much old memory goes into that proposal. A keep gate between 0 and 1 then decides how much old memory stays and how much of the proposal replaces it.',
+      gru: 'The GRU forms a new proposal. A reset gate scales the old-state contribution to it. A keep gate between 0 and 1 then decides how much old memory stays and how much of the proposal replaces it.',
       lstm: 'The LSTM carries a long memory c. One gate decides how much of it to keep, another how much of the proposal to write. A third decides how much to show as the output h, which the answer is read from.',
     },
     table: ['Part', 'Weighted sum', 'After the bend'],
@@ -89,11 +93,12 @@ const copy = {
       rnn: '',
     },
     order:
-      'Each sum is: weight × number + weight × mark + weights × old memory + bias. The mark counts as 1 or 0.',
+      'Each sum is: weight × number + weight × mark + weights × old memory + bias. The mark is 1 or 0.',
     orderLstm:
-      'Each sum is: weight × number + weight × mark + weights × old output h + bias. The mark counts as 1 or 0.',
+      'Each sum is: weight × number + weight × mark + weights × old output h + bias. The mark is 1 or 0.',
     orderGru: ' In the proposal, the reset gate multiplies the part in brackets.',
-    bends: ' tanh bends any number into the range −1 to 1; sigmoid bends it into 0 to 1.',
+    bends:
+      ' The tanh function maps inputs to values between −1 and 1. Sigmoid maps them between 0 and 1.',
     pullNow: (n: string) => `Pull of this step’s number on the last answer: ${n}`,
     update: 'New memory',
     shown: 'Output',
@@ -111,9 +116,10 @@ const copy = {
     start: 'first step',
     link: (n: number, v: string) => `Slope after walking back ${n} steps: ${v}`,
     states: {
-      small: 'It has almost vanished: the first step can hardly teach the weight anything.',
-      big: 'It has grown large: one training step could throw the weights far off. This is called exploding.',
-      fine: 'It gets through at a usable size.',
+      small:
+        'The final state barely responds to the starting value. This is vanishing sensitivity.',
+      big: 'Small changes to the starting value grow substantially. Repeated amplification can cause exploding gradients.',
+      fine: 'The final state still responds to a small change in the starting value.',
     },
     gate: 'In an LSTM or GRU, one path back multiplies the slope by just the keep gate at each step. With the gate near 1, the slope fades only slowly along that path. Other paths, through the gates, also affect it.',
   },
@@ -130,7 +136,7 @@ const copy = {
     memory: '记忆',
     listens: ['对最后回答', '的影响'],
     stage: '每一步的数字、回答和记忆',
-    hint: '点任意一列，选中那一步。黄色的列做了标记。最下面一行表示：那一步的数字每变 1，最后的回答变多少。完美的记忆在最后一个标记处是 1，其他地方是 0；没有标记时全是 0。在记忆、门和最下面一行里，蓝色大于 0，橙色小于 0；颜色越深，离 0 越远。',
+    hint: '点一列选中一步，拖动柱子或在下方修改数字。金色表示要记住的输入。青色代表正值，橙色代表负值。颜色越亮，绝对值越大，到 1 时饱和。底部柱子显示最后的回答对每个输入的局部导数。完美记忆在最后一个标记处为 1，其余为 0。没有标记时全部为 0。',
     both: '两个方向都读',
     bothText:
       '从左往右读的网络只知道前面的内容。双向网络再加一个从末尾开始读的读者。这里直接让同一个训练好的网络把数字倒过来再读一遍，它的回答就成了从这一步起最近的标记数。后面没有标记时，正确答案是 0。两个读者合起来，就知道每一步两边各有什么。它们的回答只是近似值。',
@@ -185,9 +191,9 @@ const copy = {
     start: '第一步',
     link: (n: number, v: string) => `往回走 ${n} 步之后的斜率：${v}`,
     states: {
-      small: '斜率几乎消失了：第一步几乎教不了权重任何东西。',
-      big: '斜率变得很大：训练走一步，权重就可能被甩出很远。这叫梯度爆炸。',
-      fine: '斜率传到了开头，大小还能用。',
+      small: '起始值的小变化几乎影响不到末步，传回去的梯度快消失了。',
+      big: '起始值的一点变化传到末步时被大幅放大。反复放大可能造成梯度爆炸。',
+      fine: '起始值稍有改变，末步仍有可见响应。',
     },
     gate: 'LSTM 和 GRU 里有一条往回传的路，每一步只乘以保留门的值。保留门接近 1 时，斜率沿这条路只会慢慢变小。经过各个门的其他路也会影响斜率。',
   },
@@ -197,13 +203,12 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
   const t = copy[locale];
   const [items, setItems] = useState(() => makeItems(LONGEST, [0], 0.8, 2));
   const [seed, setSeed] = useState(2);
-  const [kind, setKind] = useState<Kind>('rnn');
-  const [at, setAt] = useState(1);
+  const [kind, setKind] = useState<Kind>('gru');
+  const [at, setAt] = useState(5);
   const [unit, setUnit] = useState(0);
   const [w, setW] = useState(0.8);
   const [back, setBack] = useState(20);
   const [bent, setBent] = useState(0);
-  const dragging = useRef<number>(undefined);
 
   const all = useMemo(
     () => ({ rnn: run('rnn', items), gru: run('gru', items), lstm: run('lstm', items) }),
@@ -228,6 +233,7 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
   const item = items[at]!;
 
   const resize = (length: number, marks: readonly number[], s = seed) => {
+    play(false);
     setItems(makeItems(length, marks, 0.8, s));
     setAt(Math.min(at, length - 1));
   };
@@ -235,12 +241,6 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
   const change = (i: number, next: Partial<Item>) =>
     setItems((list) => list.map((x, n) => (n === i ? { ...x, ...next } : x)));
 
-  // Rows of the big picture.
-  const wide = Math.max(34, 800 / items.length);
-  const width = LEFT + wide * items.length + 12;
-  const X = (i: number) => LEFT + wide * (i + 0.5);
-  const inputY = (v: number) => 62 - v * 42;
-  const answerY = (v: number) => 210 - (Math.max(-TOP, Math.min(TOP, v)) / TOP) * 74;
   const gates = (Object.keys(now.parts) as Part[]).filter((p) => p !== 'new');
   const rows = [
     ...zeros.map((_, j) => ({
@@ -254,20 +254,60 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
       })),
     ),
   ];
-  const rowsTop = 312;
-  const pullTop = rowsTop + rows.length * 26 + 30;
-  const pullScale = Math.max(1, ...pull.map(Math.abs));
-  const line = (values: number[]) =>
-    values.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${answerY(v).toFixed(1)}`).join('');
-
-  const setFromPointer = (e: React.PointerEvent<SVGRectElement>) => {
-    const i = dragging.current;
-    if (i === undefined) return;
-    const b = e.currentTarget.getBoundingClientRect();
-    const v = 1.2 - ((e.clientY - b.top) / b.height) * 2.4;
-    change(i, { value: Math.round(Math.max(-1, Math.min(1, v)) * 20) / 20 });
+  const [playing, play] = useState(false);
+  const [showTrace, trace] = useState(false);
+  const zh = locale === 'zh';
+  const f = (en: string, cn: string) => (zh ? cn : en);
+  const choose = (i: number) => {
+    play(false);
+    setAt(i);
   };
-
+  const mark = (i: number) => {
+    play(false);
+    change(i, { mark: !items[i]!.mark });
+  };
+  const nr = useMemo(() => sensitivity(kind, all[kind], at), [all, kind, at]);
+  const response = nr.at(-1)!.answer;
+  const radius = Math.max(1e-7, ...nr.map((v) => Math.abs(v.answer)));
+  const lastMark = marked.at(-1);
+  const [synced, start] = useState(false);
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const unit = Number(params.get('unit')),
+      step = Number(params.get('step')),
+      model = params.get('net') as Kind;
+    const n = Number(params.get('length'));
+    const count = [10, 20, 40].includes(n) ? n : LONGEST;
+    if (count !== LONGEST) resize(count, [0]);
+    if (kinds.includes(model)) setKind(model);
+    if (Number.isInteger(step) && step >= 1 && step <= count) setAt(step - 1);
+    if (Number.isInteger(unit) && unit > 0 && unit <= UNITS) setUnit(unit - 1);
+    start(true);
+  }, []);
+  useLocaleCarry(
+    'memory',
+    () => ({ items, kind, unit, at, w, bent, back, seed }),
+    (s) => {
+      if (!memorySession(s)) return;
+      setItems(s.items);
+      setKind(s.kind);
+      setUnit(s.unit);
+      setAt(s.at);
+      setW(s.w);
+      setBent(s.bent);
+      setBack(s.back);
+      setSeed(s.seed);
+    },
+  );
+  useEffect(() => {
+    if (!synced || playing) return;
+    const u = new URL(location.href);
+    u.searchParams.set('step', String(at + 1));
+    u.searchParams.set('net', kind);
+    u.searchParams.set('length', String(items.length));
+    u.searchParams.set('unit', String(unit + 1));
+    if (u.href !== location.href) history.replaceState(history.state, '', u.href);
+  }, [at, kind, items.length, unit, synced, playing]);
   const sumText = (s: Sum, part: Part) => {
     const input = `${par(s.x[0]!)} × ${par(item.value)} + ${par(s.x[1]!)} × ${item.mark ? 1 : 0}`;
     const memory = s.h.map((weight, i) => `${par(weight)} × ${par(oldH[i]!)}`).join(' + ');
@@ -288,8 +328,7 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
   const barWide = 520 / link.slopes.length;
 
   return (
-    <div className="tx">
-      <p className="ex-task">{t.task}</p>
+    <div className="tx rec-lab">
       <div className="tx-examples" role="group" aria-label={t.examples}>
         {t.example.map((name, n) => {
           const marks = [[0], [0, Math.floor(items.length / 2)], []][n]!;
@@ -298,7 +337,10 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
               key={name}
               type="button"
               aria-pressed={marks.join() === marked.join()}
-              onClick={() => resize(items.length, marks)}
+              onClick={() => {
+                play(false);
+                setItems(items.map((q, i) => ({ ...q, mark: marks.includes(i) })));
+              }}
             >
               {name}
             </button>
@@ -325,12 +367,11 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
               ] as const
             }
             value={items.length}
-            onChange={(n: number) =>
-              resize(
-                n,
-                marked.filter((m) => m < n),
-              )
-            }
+            onChange={(n: number) => {
+              play(false);
+              setItems(makeItems(n, marked, items[0]!.value, seed).map((q, i) => items[i] ?? q));
+              setAt(Math.min(at, n - 1));
+            }}
           />
         </span>
       </div>
@@ -341,178 +382,73 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
             key={k}
             type="button"
             aria-pressed={k === kind}
-            style={{ borderBottomColor: colour[k] }}
-            onClick={() => setKind(k)}
+            data-model={k}
+            aria-label={label[k] + ' ' + t.off(show(off(k), 3))}
+            onClick={() => {
+              play(false);
+              setKind(k);
+            }}
           >
-            <b>{label[k]}</b> <span>{t.off(show(off(k), 3))}</span>
+            <b>{label[k]}</b>
+            <ErrorLine target={right} kind={k} answers={all[k]} />
+            <span>
+              {f('Mean abs. error', '平均绝对误差')}
+              <strong>{show(off(k), 3)}</strong>
+            </span>
           </button>
         ))}
       </div>
 
-      <div>
-        <div className="tx-scroll">
-          <svg
-            viewBox={`0 0 ${width.toFixed(0)} ${pullTop + 66}`}
-            className="ex-tape"
-            style={{ minWidth: `${(width * 0.82).toFixed(0)}px` }}
-            role="img"
-            aria-label={t.stage}
-          >
-            {items.map((x, i) => (
-              <g key={i}>
-                {x.mark && (
-                  <rect
-                    x={X(i) - wide / 2}
-                    y="12"
-                    width={wide}
-                    height={pullTop + 36}
-                    fill="var(--yellow-soft)"
-                  />
-                )}
-                {i === at && (
-                  <rect
-                    x={X(i) - wide / 2 + 1}
-                    y="12"
-                    width={wide - 2}
-                    height={pullTop + 36}
-                    className="ex-now"
-                  />
-                )}
-                <rect
-                  x={X(i) - wide * 0.3}
-                  y={Math.min(inputY(x.value), inputY(0))}
-                  width={wide * 0.6}
-                  height={Math.max(1, Math.abs(inputY(x.value) - inputY(0)))}
-                  fill={x.mark ? 'var(--ink)' : 'var(--line-strong)'}
-                />
-                {wide >= 34 && (
-                  <text x={X(i)} y="126" textAnchor="middle" className="ex-tiny">
-                    {show(x.value)}
-                  </text>
-                )}
-                <rect
-                  x={X(i) - wide / 2 + 1}
-                  y={rowsTop}
-                  width={wide - 2}
-                  height={rows.length * 26 - 4}
-                  fill="var(--paper)"
-                />
-                {rows.map((row, n) => {
-                  const v = row.of(all[kind][i]!);
-                  return (
-                    <rect
-                      key={row.name}
-                      x={X(i) - wide / 2 + 1}
-                      y={rowsTop + n * 26}
-                      width={wide - 2}
-                      height="22"
-                      fill={tint(v)}
-                    />
-                  );
-                })}
-                <rect
-                  x={X(i) - wide * 0.3}
-                  y={(pullTop + 24 - (Math.max(0, pull[i]!) / pullScale) * 36).toFixed(1)}
-                  width={wide * 0.6}
-                  height={((Math.abs(pull[i]!) / pullScale) * 36).toFixed(1)}
-                  fill={pull[i]! < 0 ? 'var(--rust)' : 'var(--blue)'}
-                />
-                <text x={X(i)} y={pullTop + 58} textAnchor="middle" className="ex-tiny">
-                  {i + 1}
-                </text>
-              </g>
-            ))}
-            <path d={`M${LEFT} ${inputY(0)}H${width - 12}`} className="ex-zero" />
-            <path d={`M${LEFT} ${answerY(0)}H${width - 12}`} className="ex-zero" />
-            <path d={`M${LEFT} ${pullTop + 24}H${width - 12}`} className="ex-zero" />
-            {[1, -1].map((v) => (
-              <g key={v}>
-                <path d={`M${LEFT} ${answerY(v)}H${width - 12}`} className="ex-faint" />
-                <text x={LEFT - 8} y={answerY(v) + 4} textAnchor="end" className="ex-tiny">
-                  {show(v)}
-                </text>
-              </g>
-            ))}
-            <path d={line(right)} className="ex-right" />
-            {kinds
-              .filter((k) => k !== kind)
-              .concat(kind)
-              .map((k) => (
-                <path
-                  key={k}
-                  d={line(all[k].map((s) => s.answer))}
-                  fill="none"
-                  stroke={colour[k]}
-                  strokeWidth={k === kind ? 3.5 : 1.5}
-                />
-              ))}
-            <text x="0" y="54">
-              {t.inputs}
-            </text>
-            <text x="0" y="72" className="ex-tiny">
-              {t.inputsHint}
-            </text>
-            <text x="0" y="176">
-              {t.answers}
-            </text>
-            {kinds.map((k, n) => (
-              <g key={k}>
-                <path d={`M0 ${190 + n * 18}h16`} stroke={colour[k]} strokeWidth="3" />
-                <text x="22" y={194 + n * 18} className="ex-tiny">
-                  {label[k]}
-                </text>
-              </g>
-            ))}
-            <path d="M0 244h16" className="ex-right" />
-            <text x="22" y="248" className="ex-tiny">
-              {t.right}
-            </text>
-            {rows.map((row, n) => (
-              <text key={row.name} x="0" y={rowsTop + n * 26 + 16}>
-                {row.name}
-              </text>
-            ))}
-            <text x="0" y={pullTop + 18}>
-              {t.listens[0]}
-            </text>
-            <text x="0" y={pullTop + 34}>
-              {t.listens[1]}
-            </text>
-            <text x={LEFT - 8} y={pullTop + 58} textAnchor="end" className="ex-tiny">
-              {t.step}
-            </text>
-            {items.map((_, i) => (
-              <g key={i}>
-                <rect
-                  x={X(i) - wide / 2}
-                  y="12"
-                  width={wide}
-                  height="100"
-                  className="ex-drag"
-                  onPointerDown={(e) => {
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                    dragging.current = i;
-                    setAt(i);
-                  }}
-                  onPointerMove={setFromPointer}
-                  onPointerUp={() => (dragging.current = undefined)}
-                  onPointerCancel={() => (dragging.current = undefined)}
-                />
-                <rect
-                  x={X(i) - wide / 2}
-                  y="112"
-                  width={wide}
-                  height={pullTop - 46}
-                  className="ex-column"
-                  onClick={() => setAt(i)}
-                />
-              </g>
-            ))}
-          </svg>
-        </div>
-        <p className="tx-note">{t.hint}</p>
+      <div className="rec-layout">
+        <MemoryTape
+          zh={zh}
+          kind={kind}
+          items={items}
+          all={all}
+          at={at}
+          target={right}
+          go={setAt}
+          set={(i, value) => {
+            play(false);
+            change(i, { value });
+          }}
+          mark={mark}
+          pull={pull}
+          playing={playing}
+          play={play}
+          rows={rows}
+        />
+        <MemoryCell
+          zh={zh}
+          kind={kind}
+          current={now}
+          old={old}
+          at={at}
+          unit={unit}
+          item={item}
+          truth={right[at]!}
+          change={setUnit}
+        />
       </div>
-
+      <div className="rec-info">
+        <p>{t.task}</p>
+        <p>
+          {f(
+            'The small lines track absolute error. Each has a separate scale with a minimum range of 0.01. The numbers show mean absolute error on this sequence.',
+            '三条小曲线表示每一步的绝对误差，各自缩放，纵轴范围至少为 0.01。数字是整个序列的平均绝对误差。',
+          )}
+        </p>
+      </div>
+      <details className="rec-hint-box">
+        <summary>{f('How to read the colors and slopes', '颜色和斜率怎么看')}</summary>
+        <p>{t.hint}</p>
+        <p>
+          {f(
+            'Each column shows one step. The circuit isolates the highlighted unit’s update. The proposal uses all previous outputs, the input and its mark. See the weighted sums below for every term.',
+            '一列是一步。右侧图解只画出选中单元的更新。候选值取决于上一步所有输出、当前数字和标记。下面展开了每个加权和。',
+          )}
+        </p>
+      </details>
       <section className="ex-inside is-wide">
         <div className="ex-pick">
           <h2>{t.inside}</h2>
@@ -523,7 +459,7 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
             max={items.length}
             step={1}
             digits={0}
-            onChange={(v) => setAt(v - 1)}
+            onChange={(v) => choose(v - 1)}
           />
           <Slider
             name={t.value}
@@ -532,15 +468,13 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
             max={1}
             step={0.05}
             digits={2}
-            onChange={(value) => change(at, { value })}
+            onChange={(value) => {
+              play(false);
+              change(at, { value });
+            }}
           />
           <label className="ex-tick">
-            <input
-              type="checkbox"
-              checked={item.mark}
-              onChange={(e) => change(at, { mark: e.target.checked })}
-            />{' '}
-            {t.mark}
+            <input type="checkbox" checked={item.mark} onChange={() => mark(at)} /> {t.mark}
           </label>
           <b>{t.unit}</b>
           <Choice
@@ -570,7 +504,7 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
                     <tr key={part}>
                       <th scope="row">{kind === 'rnn' ? t.rnnNew : t.parts[part]}</th>
                       <td>
-                        {sumText(s, part)} = <b>{n3(s.z)}</b>
+                        {sumText(s, part)} ≈ <b>{n3(s.z)}</b>
                       </td>
                       <td>
                         <b>{n3(s.out)}</b>
@@ -603,7 +537,7 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
               {reader(kind)
                 .w.map((weight, i) => `${par(weight)} × ${par(now.h[i]!)}`)
                 .join(' + ')}{' '}
-              + {par(reader(kind).b)} = <b>{n3(now.answer)}</b>
+              + {par(reader(kind).b)} ≈ <b>{n3(now.answer)}</b>
             </span>
             <br />
             {t.should}: <b>{show(right[at]!)}</b>
@@ -618,9 +552,122 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
         </div>
       </section>
 
+      {kind !== 'rnn' && (
+        <GateOverride
+          key={kind + '.' + unit + '.' + at}
+          items={items}
+          steps={all[kind]}
+          at={at}
+          zh={zh}
+          kind={kind}
+          unit={unit}
+          target={right}
+          pause={() => play(false)}
+        />
+      )}
+      <section className="rec-trace">
+        <header>
+          <h2>{f('Does this input reach the last step?', '这个数能影响最后一步吗？')}</h2>
+          <button
+            type="button"
+            className="tx-add"
+            aria-expanded={showTrace}
+            onClick={() => {
+              play(false);
+              trace(!showTrace);
+            }}
+          >
+            {showTrace
+              ? f('Hide the derivatives', '收起导数')
+              : f('Trace the derivatives', '追踪导数')}
+          </button>
+        </header>
+        <p>
+          {zh
+            ? '固定所有标记，稍微改变第 ' + (at + 1) + ' 步的数。最后一步的预测会跟着变多少？'
+            : 'Keep all marks fixed. If the input at step ' +
+              (at + 1) +
+              ' moves just a little, how much does the final answer move?'}
+        </p>
+        <div className="rec-gradient">
+          <span>
+            {f('Ideal slope', '理想斜率')}
+            <b>{lastMark === at ? 1 : 0}</b>
+          </span>
+          <span>
+            {f('Through the cell equations', '逐步求导')}
+            <b>{n3(response)}</b>
+          </span>
+          <span>
+            {f('Nudge by ±0.0001', '向两侧各挪 0.0001')}
+            <b>{n3(pull[at]!)}</b>
+          </span>
+          <span>
+            {f('Absolute difference', '两者相差')}
+            <b>{Math.abs(response - pull[at]!).toExponential(2)}</b>
+          </span>
+        </div>
+        <p>
+          {lastMark === undefined
+            ? f(
+                'No number is marked. The desired answer stays at zero.',
+                '没有标记。目标始终是 0。',
+              )
+            : lastMark === at
+              ? f(
+                  'This is the last mark. Perfect recall would carry a small change through one for one.',
+                  '这是最后一个标记。完美记忆会把此处的小变化原样传到最后。',
+                )
+              : f(
+                  'This number is not the last mark. A perfect reader would ignore a change here when giving its final answer.',
+                  '这个数没有最后一个标记。理想模型给出最后的答案时，应忽略这里的变化。',
+                )}
+        </p>
+        {showTrace && (
+          <>
+            <div className="rec-sens-grid">
+              {nr.map((v, i) => (
+                <span key={i} data-active={i === at} data-final={i === nr.length - 1}>
+                  <b>{i + 1}</b>
+                  <i
+                    style={{ width: (100 * Math.abs(v.answer)) / radius + '%' }}
+                    data-negative={v.answer < 0}
+                  />
+                  <output>{n3(v.answer)}</output>
+                </span>
+              ))}
+            </div>
+            <p>
+              {f(
+                'Each number is the derivative of that step’s answer with respect to your selected input. Earlier values are exactly zero. Blue means the changes have the same sign and orange means they have opposite signs.',
+                '每格是这一步输出对所选输入的导数。更早的格子一定为零。蓝色表示同向变化，橙色表示反向变化。',
+              )}
+            </p>
+            <p className="ex-math">Δ = 0.0001 · [ŷ(x + Δ) − ŷ(x − Δ)] / (2Δ) ≈ {n3(pull[at]!)}</p>
+            <p>
+              {f(
+                'The first calculation applies the chain rule in time order. A change to the selected input starts at 1. All other direct input changes are 0. At a product a × b the change is b × da + a × db. At a sum, add the changes. The second calculation runs two whole predictions.',
+                '第一种算法按时间顺序用链式法则。所选输入的初始变化率为 1，其他输入为 0。遇到 a × b 就算 b × da + a × db，遇到加法就把导数相加。第二种算法完整运行两次预测。',
+              )}
+            </p>
+          </>
+        )}
+      </section>
       <section className="ex-side is-full">
         <h2>{t.both}</h2>
         <p>{t.bothText}</p>
+        <div className="rec-both">
+          <span>
+            {f('From the start →', '从开头读 →')} <b>{n3(now.answer)}</b>
+          </span>
+          <span>
+            {f('Step', '第')} {at + 1}
+            {zh ? ' 步' : ''}
+          </span>
+          <span>
+            {f('← From the end', '← 从结尾读')} <b>{n3(reversed[at]!)}</b>
+          </span>
+        </div>
         <div className="ex-table">
           <table>
             <tbody>
@@ -628,7 +675,7 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
                 <tr key={name}>
                   <th scope="row">{name}</th>
                   {items.map((x, i) => (
-                    <td key={i} className={x.mark ? 'is-marked' : ''}>
+                    <td key={i} data-step={at === i} className={x.mark ? 'is-marked' : ''}>
                       {show(r === 0 ? x.value : r === 1 ? all[kind][i]!.answer : reversed[i]!)}
                     </td>
                   ))}
@@ -692,11 +739,33 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
             </text>
           </svg>
           <p aria-live="polite" className="ex-chain">
-            <b>{t.link(back, reached < 10000 ? n3(reached) : short(reached))}</b>
+            <b>
+              {t.link(
+                back,
+                reached < 0.001 || reached >= 10000 ? reached.toExponential(3) : n3(reached),
+              )}
+            </b>
             <br />
             {t.states[state]}
           </p>
           <p className="tx-note">{t.gate}</p>
+          <p className="tx-note">
+            {f(
+              'The chart uses 0.05 and 5 as guide marks for this one-number example. It measures the derivative with respect to the starting value. Training a shared weight also adds contributions from every time it was used.',
+              '这里用 0.05 和 5 作为这个单变量示例的提示线。图中求的是对起始值的导数。计算共享权重的梯度还要加上它每次参与计算时的贡献。',
+            )}
+          </p>
+          <button
+            type="button"
+            className="tx-reset"
+            onClick={() => {
+              setW(0.8);
+              setBack(20);
+              setBent(0);
+            }}
+          >
+            {f('Reset the chain', '重置连乘实验')}
+          </button>
         </div>
       </section>
     </div>

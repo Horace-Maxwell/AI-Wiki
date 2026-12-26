@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Recurrent networks · 2026-12-26 UTC
+
+The moving timeline, unit breakdown, forward sensitivity, independent derivative estimate and one-step gate overrides now run in English and Chinese. Passed a 533-file Astro check, 288 unit tests and four local Chrome cases. The 72 responsive sweeps cover the three networks. Next, give the four classifiers linked decision regions on identical data. Publication counts stay unchanged.
+
+
 ## Vision workbench · 2026-12-26 UTC
 
 A real trained CNN now has five live stages, 28 inspectable feature and pooling maps, independent occlusion tests and a sliding-window control. The 527-file check, 285 unit tests, four Chrome cases and 120 bilingual responsive states passed. Next, work through the gated sequence models. No new article counts.

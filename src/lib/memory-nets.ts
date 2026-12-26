@@ -38,11 +38,18 @@ const blocks: Record<Kind, Part[]> = {
   lstm: ['write', 'keep', 'new', 'show'],
 };
 
-export function run(kind: Kind, items: readonly Item[]): Step[] {
+/** Teaching intervention after the sigmoid, only at one position and unit. */
+export interface GateEdit {
+  step: number;
+  unit: number;
+  gate: Exclude<Part, 'new'>;
+  value: number;
+}
+export function run(kind: Kind, items: readonly Item[], edit?: GateEdit): Step[] {
   const net = model[kind];
   let h = Array<number>(UNITS).fill(0);
   let memory = h;
-  return items.map(({ value, mark }) => {
+  return items.map(({ value, mark }, step) => {
     const input = [value, mark ? 1 : 0];
     const parts: Step['parts'] = {};
     blocks[kind].forEach((part, block) => {
@@ -57,7 +64,10 @@ export function run(kind: Kind, items: readonly Item[]): Step[] {
         const z =
           x.reduce((s, w, i) => s + w * input[i]!, b) +
           (split ? parts.reset![j]!.out : 1) * fromMemory;
-        return { x, h: back, b, b2, z, out: part === 'new' ? Math.tanh(z) : sigmoid(z) };
+        const native = part === 'new' ? Math.tanh(z) : sigmoid(z);
+        const out =
+          edit && edit.step === step && edit.unit === j && edit.gate === part ? edit.value : native;
+        return { x, h: back, b, b2, z, out };
       });
     });
     const fresh = parts.new!.map((p) => p.out);
