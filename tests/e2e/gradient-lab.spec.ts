@@ -74,3 +74,29 @@ test('The vertical circuit keeps all layers and restores the selected parameter 
   await page.locator('.lab-play').click();
   await expect(page.locator('.lab-play')).toHaveAccessibleName('播放讲解');
 });
+
+test('finite difference errors, the localized check and the exported experiment use the same h', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 890 });
+  await page.goto('/en/explainers/backpropagation/?step=dh');
+  await page.locator('#ex-part').selectOption('b-2-0');
+  await page.locator('.bp-sweep summary').click();
+  const rows = page.locator('.bp-h-list button');
+  await expect(rows).toHaveCount(8);
+  const errors = await rows.evaluateAll((els) =>
+    els.map((el) => Number(el.lastElementChild!.textContent!.replace('−', '-'))),
+  );
+  expect(errors[1]!).toBeLessThan(errors[0]!);
+  expect(errors[7]!).toBeGreaterThan(errors[4]!);
+  await rows.last().click();
+  const current = await page.locator('.bp-central b').innerText();
+  const step = page.locator('.bp-delta b annotation');
+  await expect(step).toContainText('10^{-10}');
+  await page.locator('[data-language-switch]').click();
+  await expect(step).toContainText('10^{-10}');
+  await expect(page.locator('.bp-central b')).toHaveText(current);
+  await page.getByRole('button', { name: '用 Python 复算' }).click();
+  await expect(page.locator('.bp-code textarea')).toHaveValue(/h, rate = 1e-10, 0\.5/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});

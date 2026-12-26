@@ -12,6 +12,9 @@ import {
 } from '../../lib/backprop-net';
 import { paramName, short } from './GradientGraph';
 import { gradientProgram } from '../../lib/gradient-program';
+import { MathLine, numberTex as n } from './MathLine';
+import Formula from '../lesson/Formula';
+import { differenceSteps } from '../../lib/backprop-lab';
 import { Choice } from '../lesson/kit';
 const PythonCell = lazy(() => import('../PythonCell'));
 interface GradientProps {
@@ -25,7 +28,10 @@ interface GradientProps {
   code: string;
   inspect: (selection: string) => void;
   pause: () => void;
+  delta: number;
+  change: (x: number) => void;
 }
+const shortError = (x: number) => (x === 0 ? '0' : x.toExponential(2).replace('-', '−'));
 const fine = (a: number) => short(a, 7);
 export default function GradientAudit({
   net,
@@ -38,11 +44,16 @@ export default function GradientAudit({
   code,
   inspect,
   pause,
+  delta,
+  change,
 }: GradientProps) {
-  const [delta, change] = useState(0.001);
   const [answer, choose] = useState<{ key: string; choice: number }>();
   const [snapshot, freeze] = useState<{ code: string; desc: string; version: number }>();
   const [expanded, expand] = useState(false);
+  const [compare, setCompare] = useState(false);
+  const alternatives = compare
+    ? differenceSteps.map((h) => ({ h, ...checkParameter(net, input, side, p, h) }))
+    : [];
   const c = checkParameter(net, input, side, p, delta);
   const w = readWeight(net, p),
     mean = slopeAt(batch, p);
@@ -59,7 +70,7 @@ export default function GradientAudit({
     freeze({
       code: gradientProgram(code, net, input, side, p, delta, rate),
       version: (snapshot?.version ?? 0) + 1,
-      desc: `${name} · y = ${side} · Δ = ${delta} · ∂L = ${fine(c.analytic)}`,
+      desc: `${name} · y = ${side} · h = ${delta} · ∂L/∂θ = ${fine(c.analytic)}`,
     });
   };
   const label = f('Difference step', '差分步长');
@@ -102,6 +113,13 @@ export default function GradientAudit({
               {f('Mean of 60', '60 点平均')} <b>{fine(mean)}</b>
             </span>
           </div>
+          <MathLine
+            zh={zh}
+            compact
+            label={f('Each training dot counts equally', '每个训练点占相同的份额')}
+            rule={String.raw`\overline g=\frac{1}{60}\sum_{i=1}^{60}\frac{\partial L_i}{\partial\theta}`}
+            value={String.raw`\overline g\approx ${n(mean, 7)}`}
+          />
           <p>
             {c.analytic * mean < 0
               ? f(
@@ -154,9 +172,13 @@ export default function GradientAudit({
                 ' Subtract the learning rate times this dot’s gradient.',
                 ' 用原值减去学习率与该点梯度的乘积。',
               )}
-              <p>
-                {short(w, 6)} − {rate} × ({fine(c.analytic)}) ≈ <b>{short(updated, 6)}</b>
-              </p>
+              <MathLine
+                zh={zh}
+                compact
+                label={f('One parameter, one dot', '只用一个点，更新一个参数')}
+                rule={String.raw`\theta'=\theta-\eta\dfrac{\partial L}{\partial\theta}`}
+                value={String.raw`\begin{aligned}\theta&\approx ${n(w, 6)}\\\eta g&\approx ${n(rate)}\cdot ${n(c.analytic, 7, true)}\\\theta'&\approx ${n(updated, 6)}\end{aligned}`}
+              />
               <p>
                 {f(
                   'Change only this parameter and the loss goes from',
@@ -182,11 +204,15 @@ export default function GradientAudit({
             )}
           </p>
           <div className="bp-delta">
-            <b>{label} h</b>
+            <b>
+              {label} <Formula tex={String.raw`h=${n(delta, 4)}`} />
+            </b>
             <Choice
               name={label}
               value={delta}
-              options={[0.1, 0.01, 0.001, 0.0001].map((v) => [v, String(v)] as const)}
+              options={[...differenceSteps.slice(0, 4), ...(delta < 0.0001 ? [delta] : [])].map(
+                (v) => [v, String(v)] as const,
+              )}
               onChange={(h) => {
                 pause();
                 change(h);
@@ -195,18 +221,31 @@ export default function GradientAudit({
           </div>
           <div className="bp-pair">
             <span>
-              L(θ − h)<b>{fine(c.lo)}</b>
+              <Formula tex={String.raw`L(\theta-h)`} />
+              <b>{fine(c.lo)}</b>
             </span>
             <span>
-              L(θ + h)<b>{fine(c.hi)}</b>
+              <Formula tex={String.raw`L(\theta+h)`} />
+              <b>{fine(c.hi)}</b>
             </span>
           </div>
+          <MathLine
+            compact
+            zh={zh}
+            label={f('Central difference', '中心差分')}
+            rule={String.raw`D_c=\frac{L(\theta+h)-L(\theta-h)}{2h}`}
+            value={String.raw`\begin{aligned}D_c&\approx\frac{${n(c.hi - c.lo, 8)}}{${n(2 * delta, 5)}}\\&\approx ${n(c.center, 7)}\end{aligned}`}
+          />
           <p className="bp-central">
-            [L(θ + h) − L(θ − h)] / (2h) ≈ <b>{fine(c.center)}</b>
+            {f('Estimated slope', '斜率估计')} <b>{fine(c.center)}</b>
           </p>
-          <p>
-            {f('Absolute difference', '绝对误差')} <b>{c.error.toExponential(3)}</b>
-          </p>
+          <MathLine
+            zh={zh}
+            compact
+            label={f('Absolute difference', '绝对误差')}
+            rule={String.raw`E_c=\left|D_c-\frac{\partial L}{\partial\theta}\right|`}
+            value={String.raw`E_c\approx ${n(c.error, 7)}`}
+          />
           <p className="tx-note">
             {c.atCorner
               ? f(
@@ -218,6 +257,73 @@ export default function GradientAudit({
                   '试着缩小 h。曲线光滑时，结果通常更接近。h 过小时，舍入会淹没差值。表中数值在计算后才舍入。',
                 )}
           </p>
+          <details
+            className="bp-sweep"
+            open={compare}
+            onToggle={(event) => setCompare(event.currentTarget.open)}
+          >
+            <summary>{f('Does a smaller step always help?', '步长越小，核对得越准吗？')}</summary>
+            {compare && (
+              <>
+                <p>
+                  {f(
+                    'Compare errors on this exact parameter. Pick a row to use its step in the check and the next Python snapshot. At very small h the two losses can round to the same number.',
+                    '比较同一个参数在各步长下的误差。选择一行，核对计算和下一份 Python 快照都会采用该步长。步长极小时，两次损失可能舍入为同一个数。',
+                  )}
+                </p>
+                <MathLine
+                  compact
+                  zh={zh}
+                  label={f('Forward difference versus central difference', '前向差分与中心差分')}
+                  rule={String.raw`D_+=\frac{L(\theta+h)-L(\theta)}{h}`}
+                  value={String.raw`D_+\approx ${n(c.oneSided, 7)}`}
+                />
+                <div
+                  className="bp-h-list"
+                  role="group"
+                  aria-label={f('Select a difference step', '选择差分步长')}
+                >
+                  <div>
+                    <span>h</span>
+                    <span>{f('Forward error', '前向误差')}</span>
+                    <span>{f('Central error', '中心误差')}</span>
+                  </div>
+                  {alternatives.map((a) => (
+                    <button
+                      type="button"
+                      key={a.h}
+                      onClick={() => {
+                        pause();
+                        change(a.h);
+                      }}
+                      aria-pressed={a.h === delta}
+                    >
+                      <span>
+                        {a.h.toExponential(0).replace('-', '−')}
+                        {a.atCorner ? ' *' : ''}
+                      </span>
+                      <span>{shortError(Math.abs(a.oneSided - a.analytic))}</span>
+                      <span>{shortError(a.error)}</span>
+                    </button>
+                  ))}
+                </div>
+                {alternatives.some((a) => a.atCorner) && (
+                  <p>
+                    {f(
+                      '* A ReLU changed state between the sampled points.',
+                      '* 采样点之间有 ReLU 切换了状态。',
+                    )}
+                  </p>
+                )}
+                <p>
+                  {f(
+                    'On a smooth curve the central difference cancels the leading error. Halving h can cut that error by about four until rounding becomes important.',
+                    '在足够光滑的曲线上，对称取点会消去一阶误差。在舍入影响较小的区间，步长减半，中心差分的误差通常会降到原来的四分之一左右。',
+                  )}
+                </p>
+              </>
+            )}
+          </details>
         </div>
       </div>
       <div className="bp-snapshot">

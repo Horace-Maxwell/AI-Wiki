@@ -216,3 +216,7 @@ Compared the live reuse, address, compression and context views with the earlier
 ### A query under a microscope · 26 December 2026 UTC
 
 Kept the trained Transformer drawing, then replaced the imitation fraction with native KaTeX and MathML. The query exercise uses unadorned comparison bars with a fixed original mark. The selected word is tied to both the formula and the source table. Compared light desktop, 805 px tablet, 390 and 320 px phone views with the previous head and projection views. At phone widths percentages sit together above a full-width bar. Both labels remain in reading order. A keyboard slider controls the perturbation.
+
+### Where a derivative is measured · 26 December 2026 UTC
+
+Kept the circuit and colored routes. The two quiet panels below it show forward values and backward derivatives for the selected graph element. Stack product lines so that a narrow phone can show the complete substitution. Compared the live loss, output, first and second layers, and gradient check on light and dark surfaces at 1490, 1440, 1310, 1030, 390 and 320 px. An initial chain-rule substitution was wider than its card at 320 px. It now breaks before the result. The optional difference table fits all three columns on a phone and records the chosen step for both languages.

@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Inspect gradients on both sides of the activation · 2026-12-26 UTC
+
+Added formula sources to all seven stages. The selected output, neuron, bias and weight use the same trace. Eight step sizes compare forward and central differences. Corrected sigmoid tails in the interactive model. The older static run found two more areas to check, paper navigation and practice keyboard focus.
+
+
 ## Change a query and follow one attention row · 2026-12-26 UTC
 
 The seven-line route from the score to the value now uses copyable KaTeX in the full model. Open the query experiment to compare original and edited shares with the same keys. Checked 1,728 coordinates, 60 edits, narrow widths and bilingual state. Next tackle the two gradients on either side of a nonlinearity.

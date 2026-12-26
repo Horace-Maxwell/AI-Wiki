@@ -1,6 +1,10 @@
 import { SHAPE, type Mlp } from './backprop-net';
 import type { Pattern } from './lesson-nets';
+export const differenceSteps: readonly number[] = [
+  0.1, 0.01, 0.001, 0.0001, 1e-5, 1e-6, 1e-8, 1e-10,
+];
 export interface Snapshot {
+  delta?: number;
   seed: number;
   pattern: Pattern;
   net: Mlp;
@@ -35,6 +39,7 @@ export function validSnapshot(v: unknown): v is Snapshot {
     !index(s.count, 4000) ||
     !index(s.seed, 4294967295) ||
     !index(s.side, 1) ||
+    (s.delta !== undefined && !differenceSteps.includes(s.delta)) ||
     !vector(s.input, 2, 1) ||
     !bounded(s.rate, 2) ||
     s.rate < 0.05 ||

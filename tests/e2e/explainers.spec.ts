@@ -46,9 +46,13 @@ test('Backpropagation explainer walks back, checks a slope and learns', async ({
   }
   await expect(next).toBeDisabled();
   await page.getByLabel('Look inside').selectOption({ label: 'x₁ → h₂' });
-  const sums = page.locator('.ex-sums .ex-math');
-  const slope = (await sums.nth(1).locator('b').innerText()).replace('−', '-');
-  const nudged = (await sums.nth(2).innerText()).match(/= (−?[\d.]+)\.$/)![1]!.replace('−', '-');
+  const sums = page.locator('.ex-sums .bp-answer b');
+  await expect(sums).toHaveCount(2);
+  const slope = (await sums.first().innerText()).replaceAll('−', '-');
+  const nudged = (await sums.last().innerText()).replaceAll('−', '-');
+  const tex = page.locator('.ex-sums .worked-lines annotation');
+  await expect(tex.nth(3)).toContainText(slope);
+  await expect(tex.nth(5)).toContainText(nudged);
   expect(Math.abs(Number(slope) - Number(nudged))).toBeLessThan(0.003);
   await page.getByRole('button', { name: 'One step on this dot' }).click();
   await expect(page.locator('.ex-moved')).toContainText('→');

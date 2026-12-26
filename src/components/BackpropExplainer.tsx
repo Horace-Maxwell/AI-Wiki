@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   backward,
-  bends,
   correct,
   forward,
   layerSize,
+  readWeight,
   lossOf,
   makeMlp,
   meanLoss,
@@ -14,7 +14,6 @@ import {
   slopeAt,
   slopes,
   START,
-  withWeight,
   type Bend,
 } from '../lib/backprop-net';
 import { dots, sideOf, type Pattern } from '../lib/lesson-nets';
@@ -25,6 +24,8 @@ import '../styles/transformer-explainer.css';
 import '../styles/explainers.css';
 import GradientGraph, { short, paramName, weightName, nodeName } from './studio/GradientGraph';
 import { Milestones, Playback } from './studio/ExperimentSteps';
+import GradientCalculation from './studio/GradientCalculation';
+import { MathLine, numberTex as n } from './studio/MathLine';
 import GradientAudit from './studio/GradientAudit';
 import '../styles/backprop-lab.css';
 import { useLocaleCarry } from './studio/useLocaleCarry';
@@ -32,10 +33,8 @@ import { validSnapshot } from '../lib/backprop-lab';
 
 const COUNT = 60;
 const LIMIT = 4000;
-const NUDGE = 0.001;
 const steps = ['h', 'g', 'output', 'loss', 'dp', 'dg', 'dh'];
 const n3 = (v: number) => short(v, 3);
-const par = (v: number) => (n3(v).startsWith('−') ? `(${n3(v)})` : n3(v));
 const xCaption = ['x₁', 'x₂'];
 const cells = Array.from({ length: 24 }, (_, i) => -1 + (i + 0.5) / 12);
 /** What each step brings into focus. */
@@ -72,29 +71,7 @@ const copy = {
     part: 'Look inside',
     neurons: 'Neurons',
     weights: 'Weights',
-    forwardHead: 'Going forward',
-    backHead: 'Going backward',
-    later: 'Keep pressing Next until the backward pass reaches this parameter.',
-    bendWord: 'bend',
-    lossRule: (side: number) =>
-      side
-        ? 'The right answer is 1, so the loss is −ln of p. (ln is the log used in the lessons.)'
-        : 'The right answer is 0, so the loss is −ln of 1 − p, the chance given to 0. (ln is the log used in the lessons.)',
-    shares: (name: string) =>
-      `${name} feeds the next layer, so add what comes back along each line. Each share is (slope at the next neuron’s sum z, not the one under its circle) × weight:`,
-    through:
-      'That is the slope shown under the circle. To reach the sum z inside it, multiply by how steep the bend is here:',
-    flat: 'ReLU is flat here, so the slope is 0: for this input, nothing before this neuron learns through it.',
-    bias: 'Nudging the bias moves this sum one for one, so the bias has this same slope.',
-    outSlope: 'Slope of the loss at p:',
-    outBend:
-      'To reach the sum z before the sigmoid, multiply by p × (1 − p). It always simplifies to p − right answer:',
-    weightForward: 'Multiply this weight by the incoming value.',
-    weightBack:
-      'Multiply the gradient at the receiving neuron’s sum z by the incoming value. Select that neuron to compare the gradients before and after activation.',
-    check: 'Check it by adding 0.001 to this weight and running the prediction again.',
-    checkLine: (a: string, b: string, s: string) => `Loss ${a} → ${b}. Change ÷ 0.001 = ${s}.`,
-    weight: 'Change this weight',
+
     learn: 'Use the slopes to learn',
     learnHint:
       'Subtract the learning rate times the gradient from each parameter. Try one dot first. Train uses all 60 dots on every step.',
@@ -145,26 +122,7 @@ const copy = {
     part: '看看里面',
     neurons: '神经元',
     weights: '权重',
-    forwardHead: '前向',
-    backHead: '反向',
-    later: '继续点“下一步”，往回走到这里时，就会显示它的斜率。',
-    bendWord: '弯折',
-    lossRule: (side: number) =>
-      side
-        ? '正确答案是 1，损失就是 p 的 −ln。（ln 就是课程里的 log。）'
-        : '正确答案是 0，损失就是 1 − p（给 0 的概率）的 −ln。（ln 就是课程里的 log。）',
-    shares: (name: string) =>
-      `${name} 连着下一层，所以把每条线传回来的份额加起来。每份 =（下一个神经元总和 z 处的斜率，不是圆圈下方那个数）× 权重：`,
-    through: '这就是圆圈下方显示的斜率。要传到圆圈里的总和 z，再乘以弯折在这里的陡度：',
-    flat: 'ReLU 在这里是平的，所以斜率是 0：对这个输入来说，前面的部分没法通过这个神经元学到东西。',
-    bias: '偏置变多少，这个总和就变多少，所以偏置的斜率也是这个数。',
-    outSlope: '损失在 p 处的斜率：',
-    outBend: '要传到 sigmoid 之前的总和 z，再乘以 p × (1 − p)。化简后总是等于 p − 正确答案：',
-    weightForward: '这个权重乘以来自上一层的数值。',
-    weightBack: '用接收端神经元在加权和 z 处的梯度乘以传入值。选中该神经元可比较激活前后的梯度。',
-    check: '给这个权重加 0.001，重新算一次预测就能核对。',
-    checkLine: (a: string, b: string, s: string) => `损失 ${a} → ${b}。变化 ÷ 0.001 = ${s}。`,
-    weight: '改变这个权重',
+
     learn: '用斜率来学习',
     learnHint:
       '每个参数减去学习率与自身梯度的乘积。先试试只用一个点。点「开始训练」后，每一步都会用到全部 60 个点。',
@@ -200,6 +158,7 @@ export default function BackpropExplainer({ locale, code }: { locale: Locale; co
   const [stage, setStage] = useState(3);
   const [picked, setPicked] = useState('loss');
   const [rate, setRate] = useState(0.5);
+  const [delta, change] = useState(0.001);
   const [running, setRunning] = useState(false);
   const [count, setCount] = useState(0);
   const [reading, scrub] = useState<number>();
@@ -327,7 +286,19 @@ export default function BackpropExplainer({ locale, code }: { locale: Locale; co
   }, []);
   useLocaleCarry(
     'backprop',
-    () => ({ net, input, side, pattern, rate, history, count, pinned, selected: picked, seed }),
+    () => ({
+      net,
+      input,
+      side,
+      pattern,
+      rate,
+      history,
+      count,
+      pinned,
+      selected: picked,
+      seed,
+      delta,
+    }),
     (v) => {
       if (!validSnapshot(v)) return;
       setNet(v.net);
@@ -336,6 +307,7 @@ export default function BackpropExplainer({ locale, code }: { locale: Locale; co
       setSide(v.side as 0 | 1);
       setPattern(v.pattern);
       setRate(v.rate);
+      change(v.delta ?? 0.001);
       scrub(undefined);
       setHistory(v.history);
       setCount(v.count);
@@ -359,7 +331,6 @@ export default function BackpropExplainer({ locale, code }: { locale: Locale; co
   );
   const [kind, ...at] = picked.split('-');
   const [l, j, i] = at.map(Number) as [number, number, number];
-  const slopeKnown = (layer: number) => stage >= 6 - layer;
   const sizes = layerSize(all);
   const tall = Math.ceil(10 * Math.max(...line, 0.1)) / 10;
   const tick = reading === undefined ? count : Math.min(reading, count);
@@ -371,11 +342,7 @@ export default function BackpropExplainer({ locale, code }: { locale: Locale; co
   const slides = { names: t.steps, at: stage, go, zh };
   const label = side ? (zh ? '蓝色' : 'blue') : zh ? '橙色' : 'orange';
   const prob = Math.exp(-pass.loss);
-  const probText = prob < 1e-99 ? (zh ? '小于 10⁻⁹⁹' : '< 10⁻⁹⁹') : n3(prob);
-  const logText =
-    prob < 1e-99
-      ? '−ln(' + (zh ? '目标概率' : 'target probability') + ')'
-      : '−ln(' + probText + ')';
+
   const detail = [
     zh
       ? `两个数进入 h 层。h₁ 把两次乘积相加，再加偏置，经过 ${bend} 得到 ${n3(pass.a[1]![0]!)}。`
@@ -617,157 +584,15 @@ export default function BackpropExplainer({ locale, code }: { locale: Locale; co
             </p>
           </div>
           <div className="ex-sums">
-            {kind === 'loss' && (
-              <div>
-                <h3>{t.forwardHead}</h3>
-                <p>{t.lossRule(side)}</p>
-                <p className="ex-math">
-                  {logText} ≈ <b>{n3(pass.loss)}</b>
-                </p>
-              </div>
-            )}
-            {kind === 'n' && (
-              <>
-                <div>
-                  <h3>{t.forwardHead}</h3>
-                  <p className="ex-math">
-                    z ={' '}
-                    {net.w[l]![j]!.map((w, from) => `${par(w)} × ${par(pass.a[l]![from]!)}`).join(
-                      ' + ',
-                    )}{' '}
-                    + {par(net.b[l]![j]!)} = <b>{n3(pass.z[l]![j]!)}</b>
-                  </p>
-                  <p className="ex-math">
-                    {nodeName(l, j)} = {l === 2 ? 'sigmoid' : bend === 'relu' ? 'ReLU' : bend}(
-                    {n3(pass.z[l]![j]!)}) = <b>{n3(pass.a[l + 1]![j]!)}</b>
-                  </p>
-                </div>
-                <div>
-                  <h3>{t.backHead}</h3>
-                  {!slopeKnown(l) ? (
-                    <p>{t.later}</p>
-                  ) : l === 2 ? (
-                    <>
-                      <p>{t.outSlope}</p>
-                      <p className="ex-math">
-                        {side ? '−1 / p' : '1 / (1 − p)'} ≈ <b>{n3(pass.da[2]![0]!)}</b>
-                      </p>
-                      <p>{t.outBend}</p>
-                      <p className="ex-math">
-                        {n3(pass.out)} − {side} = <b>{n3(pass.dz[2]![0]!)}</b>
-                      </p>
-                      <p className="tx-note">{t.bias}</p>
-                    </>
-                  ) : (
-                    <>
-                      <p>{t.shares(nodeName(l, j))}</p>
-                      <p className="ex-math">
-                        {pass.dz[l + 1]!.map(
-                          (d, k) => `${par(d)} × ${par(net.w[l + 1]![k]![j]!)}`,
-                        ).join(' + ')}{' '}
-                        = <b>{n3(pass.da[l]![j]!)}</b>
-                      </p>
-                      <p>{t.through}</p>
-                      <p className="ex-math">
-                        {par(pass.da[l]![j]!)} × {n3(bends[bend].slope(pass.z[l]![j]!))} ={' '}
-                        <b>{n3(pass.dz[l]![j]!)}</b>
-                      </p>
-                      <p className="tx-note">
-                        {bend === 'relu' && pass.z[l]![j]! <= 0 ? t.flat : t.bias}
-                      </p>
-                    </>
-                  )}
-                </div>
-              </>
-            )}
-            {kind === 'b' && (
-              <>
-                <div>
-                  <h3>{zh ? '偏置加在哪里？' : 'Where does the bias enter?'}</h3>
-                  <p>
-                    {zh
-                      ? '偏置是加权输入之外单独加上的数。即使输入全为零，仍然要加上它。'
-                      : 'Add the bias after the weighted inputs. Even when every input is zero, this term remains.'}
-                  </p>
-                  <p className="ex-math">
-                    z = {n3(pass.z[l]![j]! - net.b[l]![j]!)} + {par(net.b[l]![j]!)} ≈{' '}
-                    <b>{n3(pass.z[l]![j]!)}</b>
-                  </p>
-                  <Slider
-                    name={zh ? '调整偏置' : 'Change this bias'}
-                    value={net.b[l]![j]!}
-                    min={Math.min(-4, Math.floor(net.b[l]![j]!))}
-                    max={Math.max(4, Math.ceil(net.b[l]![j]!))}
-                    step={0.005}
-                    digits={3}
-                    onChange={(v) => edit(l, j, undefined, v)}
-                  />
-                </div>
-                <div>
-                  <h3>{t.backHead}</h3>
-                  {slopeKnown(l) ? (
-                    <>
-                      <p>{t.bias}</p>
-                      <p className="ex-math">
-                        ∂L/∂b = ∂L/∂z × 1 ≈ <b>{n3(pass.dz[l]![j]!)}</b>
-                      </p>
-                    </>
-                  ) : (
-                    <p>{t.later}</p>
-                  )}
-                </div>
-              </>
-            )}
-            {kind === 'w' && (
-              <>
-                <div>
-                  <h3>{t.forwardHead}</h3>
-                  <p>{t.weightForward}</p>
-                  <p className="ex-math">
-                    {par(net.w[l]![j]![i]!)} × {par(pass.a[l]![i]!)} ={' '}
-                    <b>{n3(net.w[l]![j]![i]! * pass.a[l]![i]!)}</b>
-                  </p>
-                  <Slider
-                    name={t.weight}
-                    value={net.w[l]![j]![i]!}
-                    min={Math.min(-4, Math.floor(net.w[l]![j]![i]!))}
-                    max={Math.max(4, Math.ceil(net.w[l]![j]![i]!))}
-                    step={0.01}
-                    digits={3}
-                    onChange={(v) => edit(l, j, i, v)}
-                  />
-                </div>
-                <div>
-                  <h3>{t.backHead}</h3>
-                  {!slopeKnown(l) ? (
-                    <p>{t.later}</p>
-                  ) : (
-                    <>
-                      <p>{t.weightBack}</p>
-                      <p className="ex-math">
-                        {par(pass.dz[l]![j]!)} × {par(pass.a[l]![i]!)} ={' '}
-                        <b>{n3(pass.dw[l]![j]![i]!)}</b>
-                      </p>
-                      <p>{t.check}</p>
-                      <p className="ex-math">
-                        {(() => {
-                          const after = lossOf(
-                            withWeight(net, l, j, i, net.w[l]![j]![i]! + NUDGE),
-                            input,
-                            side,
-                          );
-                          return t.checkLine(
-                            show(pass.loss, 8),
-                            show(after, 8),
-                            n3((after - pass.loss) / NUDGE),
-                          );
-                        })()}
-                      </p>
-                    </>
-                  )}
-                </div>
-              </>
-            )}
+            <GradientCalculation
+              pass={pass}
+              net={net}
+              side={side}
+              selected={picked}
+              stage={stage}
+              zh={zh}
+              edit={edit}
+            />
           </div>
         </section>
         <section className="ex-learn">
@@ -945,6 +770,17 @@ export default function BackpropExplainer({ locale, code }: { locale: Locale; co
               {paramName(p.l, p.j, p.i)} · {zh ? '全批梯度' : 'batch gradient'}{' '}
               {short(slopeAt(all, p), 6)}
             </p>
+            <MathLine
+              zh={zh}
+              compact
+              label={
+                zh
+                  ? '全批更新时，这个参数下一步会变成多少？'
+                  : 'Where would one full batch step put this parameter?'
+              }
+              rule={String.raw`\theta'=\theta-\eta\,\overline g`}
+              value={String.raw`\begin{aligned}\theta&\approx ${n(readWeight(net, p), 6)}\\\theta'&\approx ${n(readWeight(net, p) - rate * slopeAt(all, p), 6)}\end{aligned}`}
+            />
             <h3>{t.sizes}</h3>
             <ul className="ex-sizes">
               {sizes.map((v, n) => (
@@ -969,6 +805,8 @@ export default function BackpropExplainer({ locale, code }: { locale: Locale; co
         input={input}
         side={side}
         selected={p}
+        delta={delta}
+        change={change}
         batch={all}
         rate={rate}
         zh={zh}

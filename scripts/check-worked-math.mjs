@@ -4,6 +4,19 @@ const port = Number(process.env.AI_WIKI_READER_PORT ?? 4323);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid preview port');
 const base = 'http://127.0.0.1:' + port;
 const entries = {
+  backpropagation: [
+    'layer-h',
+    'layer-g',
+    'output',
+    'loss',
+    'dp',
+    'dg',
+    'dh',
+    'w-0-1-0',
+    'b-2-0',
+    'w-1-0-2',
+    'b-0-2',
+  ],
   transformer: ['head', 'shift'],
   'kv-cache': ['heads', 'reuse', 'pages', 'compress', 'rounding', 'long'],
   'train-gpt': ['data', 'tokens', 'attention', 'loss', 'backprop', 'train', 'generate'],
@@ -38,7 +51,21 @@ async function visit(lang) {
     for (const id of entries[name]) {
       const tab = id === 'rounding' ? 'compress' : id;
       const step = page.locator('[data-step="' + tab + '"]');
-      if (name === 'transformer') {
+      if (name === 'backpropagation') {
+        const index = entries[name].indexOf(id);
+        if (index < 7) await page.locator('.lab-phases button').nth(index).click();
+        else {
+          await page.locator('#ex-part').selectOption(id);
+          await page.locator('.bp-sweep').evaluate((el) => (el.open = true));
+          await page.locator('.bp-h-list button').last().click();
+          await page
+            .locator('.bp-compare > div')
+            .first()
+            .locator('.knob-choice button')
+            .first()
+            .click();
+        }
+      } else if (name === 'transformer') {
         await page.locator('.head-probe').waitFor();
         if (id === 'shift') {
           await page.locator('.probe-tools select').selectOption({ value: '23' });
@@ -106,7 +133,7 @@ async function visit(lang) {
             scroll = [];
           if (document.documentElement.scrollWidth > innerWidth) bad.push('page overflow');
           for (const el of document.querySelectorAll(
-            '.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context',
+            '.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context',
           )) {
             if (!el.getClientRects().length) continue;
             const over = el.scrollWidth - el.clientWidth;

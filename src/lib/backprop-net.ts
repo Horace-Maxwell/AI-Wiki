@@ -1,5 +1,11 @@
 /** A small fully connected network that keeps every forward value and every slope. */
-import { seeded, sigmoid, type Dot } from './lesson-nets';
+import { seeded, type Dot } from './lesson-nets';
+
+// Keep the small tail of the probability and its derivative, as in check-gradient.py.
+const sigmoid = (x: number) => {
+  const exp = Math.exp(-Math.abs(x));
+  return (x >= 0 ? 1 : exp) / (1 + exp);
+};
 
 export type Bend = 'tanh' | 'relu' | 'sigmoid';
 export type Mlp = {
@@ -12,7 +18,7 @@ export type Mlp = {
 export const bends: Record<Bend, { f: (z: number) => number; slope: (z: number) => number }> = {
   tanh: { f: Math.tanh, slope: (z) => 1 - Math.tanh(z) ** 2 },
   relu: { f: (z) => Math.max(0, z), slope: (z) => (z > 0 ? 1 : 0) },
-  sigmoid: { f: sigmoid, slope: (z) => sigmoid(z) * (1 - sigmoid(z)) },
+  sigmoid: { f: sigmoid, slope: (z) => sigmoid(z) * sigmoid(-z) },
 };
 export const SHAPE = [2, 3, 3, 1] as const;
 /** Starting weights that learn all three patterns with tanh. */
@@ -43,8 +49,10 @@ export function forward(net: Mlp, input: readonly number[]) {
 /** −ln of the probability given to the right answer, worked out from z so it never overflows. */
 export const lossOf = (net: Mlp, input: readonly number[], side: number) => {
   const z = forward(net, input).z.at(-1)![0]!;
-  return Math.log1p(Math.exp(-Math.abs(z))) + Math.max(side ? -z : z, 0);
+  return lossOfLogit(z, side);
 };
+export const lossOfLogit = (z: number, side: number) =>
+  Math.log1p(Math.exp(-Math.abs(z))) + Math.max(side ? -z : z, 0);
 
 /** Slopes of the loss for one dot, from the output back to the first layer. */
 export function backward(net: Mlp, input: readonly number[], side: number) {
@@ -66,7 +74,7 @@ export function backward(net: Mlp, input: readonly number[], side: number) {
   const dw = net.w.map((rows, l) =>
     rows.map((row, j) => row.map((_, i) => dz[l]![j]! * seen.a[l]![i]!)),
   );
-  return { ...seen, da, dz, dw, loss: lossOf(net, input, side) };
+  return { ...seen, da, dz, dw, loss: lossOfLogit(z, side) };
 }
 export type Pass = ReturnType<typeof backward>;
 
@@ -133,7 +141,7 @@ export function checkParameter(
   const sample = (x: number) => {
     const changed = changeWeight(net, p, base + x);
     const pass = forward(changed, input);
-    return { loss: lossOf(changed, input, side), hidden: pass.z.slice(0, -1).flat() };
+    return { loss: lossOfLogit(pass.z.at(-1)![0]!, side), hidden: pass.z.slice(0, -1).flat() };
   };
   const lo = sample(-delta),
     mid = sample(0),
