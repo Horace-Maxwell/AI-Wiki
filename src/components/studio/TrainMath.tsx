@@ -1,3 +1,4 @@
+import { WeightLedger } from './WeightLedger';
 import { useState } from 'react';
 import { ChevronRight, Inspect, ArrowRight } from 'lucide-react';
 import { SIZE, HEADS, row, probe, parameters, type Parameter } from '../../lib/tiny-gpt';
@@ -20,6 +21,8 @@ export function AttentionPanel(props: Inspection) {
   const q = row(trace.q, pos).slice(base, base + SIZE),
     k = row(trace.k, col).slice(base, base + SIZE);
   const f = (n: number) => Number(n.toFixed(3));
+  const largest = Math.max(...weights.scores);
+  const denom = weights.scores.reduce((sum, score) => sum + Math.exp(score - largest), 0);
   const stages = [trace.x, trace.mix, trace.residual, trace.ff, trace.states, trace.logits];
   const names = zh
     ? ['输入', '注意力输出', '第一次相加', '前馈输出', '再相加并缩放', '打分']
@@ -41,7 +44,7 @@ export function AttentionPanel(props: Inspection) {
           <div
             className="gpt-heatmap"
             style={{
-              gridTemplateColumns: `minmax(40px,auto) repeat(${labels.length},minmax(48px,1fr))`,
+              gridTemplateColumns: `minmax(42px,auto) repeat(${labels.length},minmax(40px,1fr))`,
             }}
           >
             <b aria-hidden="true">↘</b>
@@ -71,7 +74,7 @@ export function AttentionPanel(props: Inspection) {
                       aria-label={`${labels[i]} (${i}) → ${s} (${j}) · ${pct(prob[j]!)}`}
                       style={{
                         background: `color-mix(in srgb, var(--blue) ${10 + 90 * prob[j]!}%, var(--paper))`,
-                        color: prob[j]! > 0.55 ? 'var(--on-fill)' : 'var(--ink)',
+                        color: prob[j]! > 0.47 ? 'var(--on-fill)' : 'var(--ink)',
                       }}
                     >
                       {Math.round(100 * prob[j]!)}%
@@ -86,6 +89,34 @@ export function AttentionPanel(props: Inspection) {
               ? '每一行是一位读者，每一列是它可以参考的词。× 表示遮住的后文。选一个蓝格子看计算。'
               : 'Each row reads from the columns. × hides future words. Pick a blue cell to trace its calculation. Percentages are rounded.'}
           </small>
+          <div className="weighted-row">
+            <h3>
+              {zh
+                ? `“${labels[pos]}” 从每个位置读多少？`
+                : `What does “${labels[pos]}” read from each position?`}
+            </h3>
+            <div className="weight-pieces" aria-hidden="true">
+              {Array.from(weights.prob, (p, j) => (
+                <i key={j} style={{ width: `${p * 100}%` }} data-key={j === col} />
+              ))}
+            </div>
+            <div className="weight-words">
+              {Array.from(weights.prob, (p, j) => (
+                <button type="button" key={j} aria-pressed={j === col} onClick={() => select(j)}>
+                  {labels[j]} <b>{pct(p)}</b>
+                </button>
+              ))}
+            </div>
+            <code>
+              exp({f(weights.scores[col]!)} − ({f(largest)})) / {f(denom)} ≈{' '}
+              {fine(weights.prob[col]!)}
+            </code>
+            <small>
+              {zh
+                ? '每个分数先减去本行最高分。分母把所有可见位置的指数相加，隐藏位置不参与。'
+                : 'Subtract the largest score in the row first. The denominator adds the exponentials for visible positions only.'}
+            </small>
+          </div>
         </div>
         <aside className="studio-stack">
           <h2>
@@ -329,14 +360,38 @@ export function BackwardPanel({ exp, zh }: TrainProps) {
           </label>
           <div
             className="gpt-gradients"
-            aria-hidden="true"
-            style={{ gridTemplateColumns: `repeat(${w.cols},minmax(6px,1fr))` }}
+            role="group"
+            aria-label={
+              zh
+                ? '梯度矩阵，方向键选择行列'
+                : 'Gradient matrix. Use arrow keys to choose a row and column.'
+            }
+            style={{ gridTemplateColumns: `repeat(${w.cols},minmax(18px,1fr))` }}
           >
             {Array.from(w.g, (g, j) => (
               <button
                 type="button"
                 key={j}
-                tabIndex={-1}
+                tabIndex={i === j ? 0 : -1}
+                aria-pressed={i === j}
+                aria-label={`[${Math.floor(j / w.cols)}, ${j % w.cols}] · ${fine(g)}`}
+                onKeyDown={(e) => {
+                  const delta =
+                    e.key === 'ArrowDown'
+                      ? w.cols
+                      : e.key === 'ArrowUp'
+                        ? -w.cols
+                        : e.key === 'ArrowLeft'
+                          ? -1
+                          : e.key === 'ArrowRight'
+                            ? 1
+                            : 0;
+                  if (!delta) return;
+                  e.preventDefault();
+                  const newIndex = Math.max(0, Math.min(w.x.length - 1, j + delta));
+                  set(newIndex);
+                  (e.currentTarget.parentElement!.children[newIndex] as HTMLButtonElement).focus();
+                }}
                 title={`[${Math.floor(j / w.cols)}, ${j % w.cols}] · ${fine(g)}`}
                 data-selected={i === j}
                 onClick={() => set(j)}
@@ -394,6 +449,15 @@ export function BackwardPanel({ exp, zh }: TrainProps) {
           ? '反向传播从损失出发，把每条路径上的局部斜率相乘，多条路径在同一参数碰头时相加。试探法要为每个参数算两遍损失。反向传播可以一次倒推同时得到所有斜率。'
           : 'Backprop starts at the loss. Multiply local slopes along each path, then add contributions where paths meet. Checking one parameter by nudging takes two loss evaluations. A backward sweep gives slopes for every parameter together.'}
       </p>
+      {name === 'output' && (
+        <WeightLedger
+          exp={exp}
+          zh={zh}
+          index={i}
+          gradient={a.gradient}
+          initial={Math.min(data.train[0]!.length - 3, 3)}
+        />
+      )}
       <details className="studio-detail">
         <summary>{zh ? '验算梯度和 Adam 的更新' : 'Verify the gradient and Adam update'}</summary>
         <p>

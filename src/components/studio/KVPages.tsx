@@ -1,10 +1,45 @@
-import { useState } from 'react';
-import { GitFork, Plus, RotateCcw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { GitFork, Plus, RotateCcw, Redo2, Undo2 } from 'lucide-react';
 import { newPool, pageNumber, pageStats, references, updatePages } from '../../lib/kv-lab';
 import { Switches } from './StudioSteps';
 
 export function PagesPanel({ zh }: { zh: boolean }) {
-  const [pool, set] = useState(() => newPool());
+  const [history, record] = useState(() => [newPool()]);
+  const [at, seek] = useState(0);
+  const [selection, focus] = useState<number | null>(null);
+  const rows = useRef<HTMLDivElement>(null);
+  const pool = history[at]!;
+  function move(step: number) {
+    if (step < 0 || step >= history.length) return;
+    focus(null);
+    seek(step);
+  }
+  function set(next: typeof pool) {
+    if (next === pool) return;
+    if (next.event === 'start') {
+      seek(0);
+      focus(null);
+      record([next]);
+      return;
+    }
+    const frames = [...history.slice(0, at + 1), next].slice(-121);
+    record(frames);
+    seek(frames.length - 1);
+    focus(null);
+  }
+  const previous = history[at - 1];
+  const updated = pool.slots.findIndex(
+    (slot, i) => slot.length > 0 && slot.length !== previous?.slots[i]?.length,
+  );
+  const hot = selection ?? (previous ? updated : pool.map[0]!.at(-1)!);
+  useEffect(() => {
+    const host = rows.current;
+    const el = host?.children[hot] as HTMLElement | undefined;
+    if (!host || !el || host.clientHeight >= host.scrollHeight) return;
+    const top = el.offsetTop - host.scrollTop;
+    if (top < 0 || top + el.clientHeight > host.clientHeight)
+      host.scrollTop = el.offsetTop - (host.clientHeight - el.clientHeight) / 2;
+  }, [hot, pool]);
   const { size, map, slots, event } = pool;
   const stats = pageStats(pool);
   const second = !!map[1]!.length;
@@ -69,10 +104,21 @@ export function PagesPanel({ zh }: { zh: boolean }) {
             <div key={j} className="kv-table-row">
               <b>{j ? 'B' : 'A'}</b>
               {pages.length ? (
-                pages.map((i) => (
-                  <code key={i} data-shared={references(pool, i) === 2}>
+                pages.map((i, column) => (
+                  <button
+                    type="button"
+                    key={i}
+                    aria-label={
+                      zh
+                        ? `${j ? 'B' : 'A'} 第 ${column + 1} 块，物理页 P${pageNumber(i)}`
+                        : `${j ? 'B' : 'A'} block ${column + 1}, physical page P${pageNumber(i)}`
+                    }
+                    data-shared={references(pool, i) === 2}
+                    aria-pressed={hot === i}
+                    onClick={() => focus(i)}
+                  >
                     P{pageNumber(i)}
-                  </code>
+                  </button>
                 ))
               ) : (
                 <small>{zh ? '等待分支' : 'No fork yet'}</small>
@@ -80,15 +126,24 @@ export function PagesPanel({ zh }: { zh: boolean }) {
             </div>
           ))}
           <h3>{zh ? '实际存储的页' : 'Physical pages'}</h3>
-          <div className="kv-pages">
+          <div className="kv-pages" ref={rows}>
             {slots.map((slot, i) => (
-              <div key={i} data-shared={references(pool, i) === 2} className="kv-page">
+              <div
+                key={i}
+                data-hot={hot === i}
+                data-shared={references(pool, i) === 2}
+                className="kv-page"
+              >
                 <b>P{pageNumber(i)}</b>
                 <div>
                   {Array.from({ length: size }, (_, j) => {
                     const id = slot[j];
                     return (
-                      <span key={j} data-from={id ? (id > 0 ? 'a' : 'b') : 'free'}>
+                      <span
+                        key={String(j) + ':' + String(id)}
+                        data-new={!!previous && !!id && previous.slots[i]?.[j] !== id}
+                        data-from={id ? (id > 0 ? 'a' : 'b') : 'free'}
+                      >
                         {id ? (id > 0 ? 'A' : 'B') + Math.abs(id) : '·'}
                       </span>
                     );
@@ -98,10 +153,58 @@ export function PagesPanel({ zh }: { zh: boolean }) {
               </div>
             ))}
           </div>
+          <div className="page-history">
+            <button
+              aria-label={zh ? '撤销上一步' : 'Undo page operation'}
+              disabled={at === 0}
+              onClick={() => move(at - 1)}
+            >
+              <Undo2 size={19} />
+            </button>
+            <input
+              type="range"
+              aria-label={zh ? '回看分配过程' : 'Inspect page history'}
+              min={0}
+              max={history.length - 1}
+              value={at}
+              disabled={history.length === 1}
+              onChange={(e) => move(+e.target.value)}
+            />
+            <span>
+              {at} / {history.length - 1}
+            </span>
+            <button
+              aria-label={zh ? '重做下一步' : 'Redo page operation'}
+              disabled={at === history.length - 1}
+              onClick={() => move(at + 1)}
+            >
+              <Redo2 size={19} />
+            </button>
+          </div>
+          <div className="page-links" aria-live="polite">
+            {hot < 0 ? (
+              events[event]
+            ) : (
+              <>
+                <b>P{pageNumber(hot)}</b>
+                {map.map((pages, j) =>
+                  pages.includes(hot) ? (
+                    <span key={j}>
+                      {j ? 'B' : 'A'} ·{' '}
+                      {zh ? `第 ${pages.indexOf(hot) + 1} 块` : `block ${pages.indexOf(hot) + 1}`}
+                    </span>
+                  ) : null,
+                )}
+                <span>
+                  {slots[hot]?.length ?? 0} / {size} {zh ? '格已用' : 'slots filled'}
+                </span>
+              </>
+            )}
+          </div>
           <small>
             {zh
-              ? '双线框表示共享页。× 后是引用次数。每格装一个位置的全部键值，字母标明最初写入者。'
-              : 'A double border marks shared pages. × counts references. Each slot holds one position’s K and V. Its letter identifies the original writer.'}
+              ? '双线框表示共享页。× 后是引用次数。每格装一个位置的全部键值，字母标明最初写入者。点页码查看引用。可回看最近 120 步，在旧位置继续操作会替换后续步骤。'
+              : 'A double border marks shared pages. × counts references. Each slot holds one position’s K and V. Its letter identifies the original writer. Pick a page number to trace its references. Replay the last 120 operations. Editing an earlier state replaces later steps.'}
           </small>
         </div>
         <aside className="studio-stack">

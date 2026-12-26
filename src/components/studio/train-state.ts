@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   promptTokens,
+  forward,
   corpora,
   createModel,
   measure,
@@ -13,18 +14,77 @@ import {
   type TinyModel,
 } from '../../lib/tiny-gpt';
 
-type Run = { model: TinyModel; lines: Corpus; data: Data; history: Measurement[]; rates: number[] };
+type Run = {
+  model: TinyModel;
+  lines: Corpus;
+  data: Data;
+  history: Measurement[];
+  rates: number[];
+  frames: Float64Array[];
+};
+
+/** At most 401 sets of weight values (under 3.6 MiB at maximum vocabulary).
+ * A view is read-only. To resume optimization, reconstruct Adam's state from
+ * the learning-rate schedule rather than storing moments, tapes or activations.
+ */
+export function captureWeights(net: TinyModel) {
+  const tables = Object.values(net.weights);
+  const frame = new Float64Array(tables.reduce((n, t) => n + t.x.length, 0));
+  let offset = 0;
+  for (const { x } of tables) {
+    frame.set(x, offset);
+    offset += x.length;
+  }
+  return frame;
+}
+
+export function previewAt(run: Run, step: number) {
+  if (!Number.isInteger(step) || step < 0 || step >= run.frames.length)
+    throw new RangeError('step');
+  if (step === run.model.steps) return run.model;
+  const view = createModel(run.data.vocab.length);
+  view.steps = step;
+  let offset = 0;
+  for (const param of Object.values(view.weights)) {
+    param.x.set(run.frames[step]!.subarray(offset, offset + param.x.length));
+    offset += param.x.length;
+  }
+  return view;
+}
+
+/** Which held-out target is most expensive at this exact checkpoint? */
+export function hardestGuess(net: TinyModel, data: Data) {
+  let best = { index: 0, pos: 0, loss: -Infinity, prob: 0, target: 0 };
+  data.test.forEach((line, i) => {
+    const pass = forward(net, line.slice(0, -1), line.slice(1));
+    pass.losses.forEach((loss, pos) => {
+      if (loss <= best.loss) return;
+      const target = line[pos + 1]!;
+      best = { index: i, pos, loss, prob: pass.probabilities[pos]![target]!, target };
+    });
+  });
+  return best;
+}
+
 export function start(lines: Corpus) {
   const data = readData(lines);
   if (typeof data === 'string') throw new Error(data);
   const model = createModel(data.vocab.length);
-  return { model, lines, data, history: [measure(model, data)], rates: [] } as Run;
+  return {
+    model,
+    lines,
+    data,
+    history: [measure(model, data)],
+    rates: [],
+    frames: [captureWeights(model)],
+  } as Run;
 }
 export function advance(run: Run, rate: number) {
   if (run.model.steps === LIMIT_STEPS) return;
   trainOne(run.model, run.data.train, rate);
   run.history.push(measure(run.model, run.data));
   run.rates.push(rate);
+  run.frames.push(captureWeights(run.model));
 }
 export const rates = [0.003, 0.01, 0.03, 0.1, 0.2];
 const sessionKey = 'ai-wiki:tiny-gpt:1';

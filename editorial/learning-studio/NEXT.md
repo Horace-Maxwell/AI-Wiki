@@ -1,5 +1,13 @@
 # Learning studio · handoff
 
+## Training and inference · 2026-12-26 UTC
+
+Codex reviewed the [teaching changes](ART-DIRECTION.md) and the [inputs](instruments.sha256) at this commit. The interactive model can inspect every optimizer step in a run, including the top four predictions at a new prompt. The default 40-step batch reaches minimum held-out loss at step 20. Recorded weights are for display only. Rewinding recomputes moments from the original schedule. The optional example at step zero is independently computed at build time using the default corpus, seed 17 and learning rate 0.03. It disappears on the first update or when data or rate differ.
+
+The example sentence analysis, masked attention denominator, gradient contributions, sampler, cache lookup and physical page history are original illustrations of the algorithms referenced in [RESEARCH.md](RESEARCH.md). The output-cell calculation sums the final-state component times probability minus target indicator over every prediction, divided by the batch target count. The direct formula and reverse pass match for every output cell across two corpora and three optimization states per corpus, including unequal sentence lengths. The example teaches failure on held-out combinations. Its validation set cannot serve as untouched test data. The cache memory formula omits dispatch and allocator overhead. Page replay caps at 120 operations.
+
+The local check returned zero errors, warnings and hints. Passed 219 Vitest tests, the 727-setting Python check, 105 repair outcomes and NumPy comparison (5,835 values across four runs, maximum absolute difference 1.610e−15). Static build yielded 2,650 HTML pages. Pagefind, both index checks and all internal links and 8,612 display equations passed. Playwright ran the checkpoints, reader, studio, lessons and site suites with 51 passes. A separate 60-state browser scan covered five widths. The preceding reader milestone and these changes have local commits. The earlier studio milestone is the last confirmed remote commit. Do not infer later backup or CI from this note.
+
 ## Reader and course map · 2026-12-26 UTC
 
 The [reader manifest](reader.sha256) identifies the 94 inputs to this pass. Verify a milestone against its own commit, identified with `git log -1 --format=%H -- editorial/learning-studio/reader.sha256`. The previous [studio manifest](studio.sha256) belongs to d38f0875d. Neither file is a list of current hashes after subsequent edits.

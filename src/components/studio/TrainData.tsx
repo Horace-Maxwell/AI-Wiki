@@ -1,3 +1,4 @@
+import DataPairs from './DataPairs';
 import { useMemo, useState } from 'react';
 import { ArrowRight, Check, Database, Hash } from 'lucide-react';
 import {
@@ -131,6 +132,7 @@ export function DataPanel({
           </small>
         </aside>
       </div>
+      {data && <DataPairs data={data} zh={zh} />}
       <p className="studio-takeaway">
         {zh
           ? '先把第一行的最后一个词遮住。你靠哪个词猜到了结尾？试着交换两行的结尾，再用这组句子训练一次。'

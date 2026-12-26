@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { advance, start } from '../src/components/studio/train-state';
+import {
+  advance,
+  start,
+  hardestGuess,
+  captureWeights,
+  previewAt,
+  promptFor,
+} from '../src/components/studio/train-state';
 import {
   choose,
   corpora,
@@ -16,6 +23,39 @@ import {
 } from '../src/lib/tiny-gpt';
 
 describe('tiny GPT training desk', () => {
+  it('plays back exact predictions without rolling back live parameters or Adam state', () => {
+    for (const source of corpora) {
+      const run = start(source);
+      const saved = run.model.weights.token.x.slice();
+      const schedule = [0.003, 0.03, 0.03, 0.1, 0.003, 0.01, 0.01, 0.03];
+      const ids = promptTokens(run.data, promptFor(run.data))!;
+      const predictions = [Array.from(forward(run.model, ids).probabilities.at(-1)!)];
+      for (const rate of schedule) {
+        advance(run, rate);
+        predictions.push(Array.from(forward(run.model, ids).probabilities.at(-1)!));
+      }
+      const final = captureWeights(run.model);
+      const m = run.model.weights.token.m.slice(),
+        v = run.model.weights.token.v.slice();
+      for (let i = schedule.length; i >= 0; i--) {
+        const net = previewAt(run, i);
+        expect(net.steps).toBe(i);
+        expect(meanLoss(net, run.data.test)).toBeCloseTo(run.history[i]!.test, 11);
+        expect(Array.from(forward(net, ids).probabilities.at(-1)!)).toEqual(predictions[i]);
+        const hard = hardestGuess(net, run.data);
+        const line = run.data.test[hard.index]!;
+        expect(line[hard.pos + 1]).toEqual(hard.target);
+        expect(-Math.log(hard.prob)).toBeCloseTo(hard.loss, 10);
+        expect(hard.loss).toBeGreaterThanOrEqual(run.history[i]!.test);
+      }
+      expect(previewAt(run, 0).weights.token.x).toEqual(saved);
+      expect(captureWeights(run.model)).toEqual(final);
+      expect(run.model.weights.token.m).toEqual(m);
+      expect(run.model.weights.token.v).toEqual(v);
+      for (const i of [NaN, -1, 0.25, schedule.length + 1])
+        expect(() => previewAt(run, i)).toThrow(RangeError);
+    }
+  });
   it('matches the independent NumPy program at several checkpoints, including the validation reversal', () => {
     const run = start(corpora[0]!);
     expect(parameters(run.model)).toBe(744);
@@ -106,5 +146,47 @@ describe('tiny GPT training desk', () => {
     expect(Array.from(distribution([1002, 1002]))).toEqual([0.5, 0.5]);
     expect(choose([0, 0.2, 0.8], 0.15)).toBe(1);
     expect(choose([0, 0.2, 0.8], 0.21)).toBe(2);
+  });
+});
+
+import { outputCredit, countPairs, tokenIntervals } from '../src/lib/training-examples';
+describe('from an example to a gradient and a random draw', () => {
+  it('every output contribution agrees with the tape for the full batch', () => {
+    for (const source of [corpora[0]!, { train: 'x y\nz x y x\nz x', test: 'x y x\nz x x x' }]) {
+      const run = start(source);
+      for (const rate of [0, 0.03, 0.01]) {
+        if (rate) advance(run, rate);
+        const { model, data } = run;
+        meanLoss(model, data.train, true);
+        for (const [i, g] of model.weights.output.g.entries()) {
+          const { n, rows, mean } = outputCredit(model, data, i);
+          expect(mean).toBeCloseTo(g, 12);
+          expect(rows).toHaveLength(n);
+          expect(rows.reduce((a, b) => a + b.value, 0)).toBeCloseTo(g, 12);
+        }
+        expect(() => outputCredit(model, data, -1)).toThrow(RangeError);
+        expect(() => outputCredit(model, data, model.weights.output.x.length)).toThrow(RangeError);
+      }
+    }
+  });
+  it('keeps whole sentences separate from endpoint counts', () => {
+    const { data } = start(corpora[0]!);
+    const red = data.vocab.indexOf('red');
+    expect(countPairs(data, red, data.vocab.indexOf('away'))).toEqual({ train: 3, held: 1 });
+    expect(countPairs(data, red, data.vocab.indexOf('back'))).toEqual({ train: 0, held: 0 });
+  });
+  it('the draw has the displayed endpoint convention, including zero probability', () => {
+    for (const p of [
+      new Float64Array([0, 0.25, 0.5, 0.25]),
+      distribution([1, 2, 3], 0.7),
+      distribution([0.3, 0.1], 0),
+    ]) {
+      const bins = tokenIntervals(p);
+      expect(bins.at(-1)!.end).toBeCloseTo(1, 12);
+      for (const b of bins) if (b.p > 0) expect(choose(p, (b.start + b.end) / 2)).toBe(b.id);
+    }
+    expect(choose([0, 0.25, 0.5, 0.25], 0)).toBe(1);
+    expect(choose([0, 0.25, 0.5, 0.25], 0.25)).toBe(2);
+    expect(choose([0, 0.25, 0.5, 0.25], 0.75)).toBe(3);
   });
 });

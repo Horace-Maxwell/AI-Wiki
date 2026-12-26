@@ -14,7 +14,15 @@ import {
 } from 'lucide-react';
 import type { Locale } from '../../lib/types';
 import { pythonSnapshot } from '../../lib/tiny-snapshot';
-import { forward, parameters, corpora, WIDTH, HEADS, SIZE } from '../../lib/tiny-gpt';
+import {
+  forward,
+  parameters,
+  corpora,
+  WIDTH,
+  HEADS,
+  SIZE,
+  type Measurement,
+} from '../../lib/tiny-gpt';
 import PythonCell from '../PythonCell';
 import { Steps, useStep, StepLinks } from './StudioSteps';
 import { useRun, type Experiment } from './train-state';
@@ -116,7 +124,15 @@ function Reproduce({ locale, code, exp }: { locale: Locale; code: string; exp: E
   );
 }
 
-export default function TrainGPT({ locale, code }: { locale: Locale; code: string }) {
+export default function TrainGPT({
+  locale,
+  code,
+  example,
+}: {
+  locale: Locale;
+  code: string;
+  example: Measurement[];
+}) {
   const zh = locale === 'zh',
     sequence = useStep(stages, 5),
     exp = useRun();
@@ -159,6 +175,7 @@ export default function TrainGPT({ locale, code }: { locale: Locale; code: strin
       <section
         key={index + '-' + version}
         className="gpt-workspace"
+        data-stage={stages[index]!.id}
         aria-label={stages[index]![locale]}
       >
         {index === 0 && (
@@ -176,7 +193,18 @@ export default function TrainGPT({ locale, code }: { locale: Locale; code: strin
         {index === 2 && <AttentionPanel {...props} />}
         {index === 3 && <LossPanel {...props} />}
         {index === 4 && <BackwardPanel exp={exp} zh={zh} />}
-        {index === 5 && <TrainPanel exp={exp} zh={zh} />}
+        {index === 5 && (
+          <TrainPanel
+            exp={exp}
+            zh={zh}
+            example={example}
+            inspect={(line, pos) => {
+              change(data.train.length + line);
+              pick(pos);
+              go(3, true);
+            }}
+          />
+        )}
         {index === 6 && <GeneratePanel exp={exp} zh={zh} />}
       </section>
       <StepLinks

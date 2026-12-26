@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Play, RotateCcw } from 'lucide-react';
 import { type MiniTransformer, nextTokens } from '../../lib/mini-transformer';
 import { formatBytes, formatNumber } from '../../lib/kv-lab';
@@ -32,6 +32,10 @@ function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
   const { layers, vocab, d } = model.manifest.config;
   const piece = (id: number) => model.token(id).replace(/^ /, '·') || '␣';
   const count = ids.length;
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (panel.current) panel.current.scrollLeft = panel.current.scrollWidth;
+  }, [ids]);
   const token = which ?? choices[0]!.id;
   function replace(input: string) {
     const clean = input.toLowerCase().replace(/\s+/g, ' ').trim(),
@@ -98,6 +102,7 @@ function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
           <h2>{zh ? '最后一步新算了什么？' : 'What did the last step compute?'}</h2>
           <p className="kv-sentence">{ids.map((id) => model.token(id)).join('')}</p>
           <div
+            ref={panel}
             className="kv-stream"
             style={{ gridTemplateColumns: `max-content repeat(${count}, minmax(46px,1fr))` }}
           >
@@ -165,6 +170,30 @@ function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
               <dd data-gap>{gap === 0 ? '0' : gap.toExponential(3)}</dd>
             </div>
           </dl>
+          <div
+            className="kv-work"
+            aria-label={zh ? '各层新算的位置数' : 'Positions projected across layers'}
+          >
+            <div>
+              <b>{zh ? '完整重算' : 'Full pass'}</b>
+              <span>
+                <i />
+              </span>
+              <strong>{count * layers}</strong>
+            </div>
+            <div>
+              <b>{zh ? '最后一步' : 'Cached step'}</b>
+              <span>
+                <i style={{ width: `${100 / count}%` }} />
+              </span>
+              <strong>{layers}</strong>
+            </div>
+            <small>
+              {zh
+                ? '条长只表示新算的 K、V 位置数，包含所有层。实际耗时还受读写和其他计算的影响。'
+                : 'Bars count newly projected KV positions across all layers. Time also depends on memory traffic and other operations.'}
+            </small>
+          </div>
           <label className="studio-slider">
             {zh ? '词元编号' : 'Token ID'}{' '}
             <input

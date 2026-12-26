@@ -3,21 +3,88 @@ import { RotateCcw } from 'lucide-react';
 import { formatNumber, formatBytes, kvBytes, groupOf } from '../../lib/kv-lab';
 import { Switches, VisualBar } from './StudioSteps';
 
-function Stack({ x, y, size, warm }: { x: number; y: number; size: number; warm: boolean }) {
-  const color = warm ? 'var(--orange)' : 'var(--blue)';
+/** Oblique projection of a stack of K or V arrays. These planes illustrate
+ * one table. The actual dimensions are in the calculator, not the cell count. */
+function Stack({
+  x,
+  y,
+  size,
+  warm,
+  hot,
+}: {
+  x: number;
+  y: number;
+  size: number;
+  warm: boolean;
+  hot: boolean;
+}) {
+  const name = warm ? 'value' : 'key';
+  const rim = warm ? '#ffd791' : '#90ffff';
   return (
-    <g transform={`translate(${x} ${y}) scale(${size})`} strokeLinejoin="round" stroke={color}>
-      {[3, 2, 1, 0].map((i) => (
-        <g key={i} transform={`matrix(.93 .235 -.62 .57 -15 ${i * 14})`}>
-          <rect width="100" height="100" fill="var(--paper)" strokeWidth={2.5} />
-          <rect width="100" height="100" fill={color} opacity={0.03 + 0.06 * i} />
-          {!i &&
-            [25, 50, 75].map((j) => (
-              <path key={j} d={`M0 ${j}h100 M${j} 0v100`} strokeWidth={1.1} />
-            ))}
-        </g>
-      ))}
+    <g transform={`translate(${x} ${y}) scale(${size})`} className={hot ? 'kv-hot-stack' : ''}>
+      <g strokeLinejoin="round" stroke={rim} strokeWidth="1.8" className={`kv-glass-${name}`}>
+        {[3, 2, 1, 0].map((i) => {
+          let layer = i * 15;
+          // The layer is made from a face plus two visible bevels.
+          return (
+            <g key={i} transform={`translate(-15 ${layer})`}>
+              <path
+                d="M-62 57L31 80.5L93 23.5V29.5L31 86.5L-62 63Z"
+                fill={`url(#kv-${name}-wall)`}
+              />
+              <path d="M31 80.5v6" />
+              <g transform="matrix(.93 .235 -.62 .57 0 0)">
+                <rect
+                  width="100"
+                  height="100"
+                  rx="3"
+                  fill={`url(#kv-${name}-face)`}
+                  strokeWidth={2.35}
+                />
+                {!i &&
+                  [25, 50, 75].map((j) => (
+                    <path
+                      key={j}
+                      d={`M0 ${j}h100 M${j} 0v100`}
+                      stroke="#fff"
+                      strokeOpacity=".87"
+                      strokeWidth="1.42"
+                    />
+                  ))}
+              </g>
+            </g>
+          );
+        })}
+      </g>
     </g>
+  );
+}
+
+function KvGradients() {
+  return (
+    <defs>
+      {(['key', 'value'] as const).map((name) => {
+        const warm = name === 'value';
+        return (
+          <linearGradient key={name} id={`kv-${name}-face`} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor={warm ? '#fff4ae' : '#beffff'} />
+            <stop offset="24%" stopColor={warm ? '#ffaf1d' : '#08d6ed'} />
+            <stop offset="65%" stopColor={warm ? '#cf500d' : '#016dbe'} />
+            <stop offset="100%" stopColor={warm ? '#ffaa26' : '#2ff3ff'} />
+          </linearGradient>
+        );
+      })}
+      <linearGradient id="kv-key-wall">
+        <stop stopColor="#01499c" />
+        <stop offset="60%" stopColor="#1afff4" />
+        <stop offset="100%" stopColor="#0783ad" />
+      </linearGradient>
+      <linearGradient id="kv-value-wall">
+        <stop stopColor="#b44305" />
+        <stop offset="60%" stopColor="#ffdf57" />
+        <stop offset="100%" stopColor="#dd5400" />
+      </linearGradient>
+    </defs>
   );
 }
 
@@ -41,7 +108,7 @@ export function HeadDrawing({
   const scale = Math.min(1.02, 0.266 * count);
   const y = 190 + (1 - scale) * 38;
   return (
-    <div className="kv-fan">
+    <div className="kv-fan" data-groups={heads}>
       <div className="kv-heading">
         {zh ? '查询头' : 'Query heads'}{' '}
         <span>
@@ -75,41 +142,62 @@ export function HeadDrawing({
               : `Groups of ${count} queries share a key and a value head. ${heads} groups in total.`
           }
         >
+          <KvGradients />
           {centers.map((cx, i) => {
             const left = cx - space,
               right = cx + space;
-            const baseline = y + scale * 123 + 33;
+            const baseline = Math.min(363, y + scale * 134 + 34);
+            const selected = active !== null && group === i;
+            const reach = (n: number) =>
+              `M${x(n)} 58V107 Q${x(n)} 119 ${x(n) + (x(n) < cx ? 12 : x(n) > cx ? -12 : 0)} 119 H${cx}`;
+            const branch = (xx: number) =>
+              `M${cx} 119V138 Q${cx} 150 ${cx + (xx < cx ? -12 : 12)} 150 H${xx + (xx < cx ? 10 : -10)} Q${xx} 150 ${xx} 160V${y - 9}`;
             return (
-              <g key={i} opacity={group === null || group === i ? 1 : 0.3}>
+              <g key={i} data-group={i + 1} data-chosen={selected}>
                 <g
-                  stroke="var(--blue)"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   fill="none"
-                  strokeWidth="3"
+                  strokeWidth="2.5"
+                  stroke="#95b6eb"
                 >
                   {queries
                     .filter((n) => groupOf(n, heads) === i)
                     .map((n) => (
-                      <path
-                        key={n}
-                        d={`M${x(n)} 73V110Q${x(n)} 119 ${x(n) + (x(n) < cx ? 8 : x(n) > cx ? -8 : 0)} 119 H${cx}`}
-                      />
+                      <path key={n} d={reach(n)} />
                     ))}
-                  <path
-                    d={`M${cx} 119V150 M${left} ${y - 11}V158 Q${left} 150 ${left + 8} 150 H${right - 8} Q${right} 150 ${right} 158V${y - 11}`}
-                  />
                   {[left, right].map((xx) => (
-                    <path key={xx} fill="var(--blue)" d={`M${xx} ${y - 7}l-5-9h10Z`} />
+                    <g key={xx}>
+                      <path d={branch(xx)} />
+                      <path d={`M${xx} ${y - 6}l-6-10h12Z`} fill="currentColor" color="#95b6eb" />
+                    </g>
                   ))}
+                  {selected && (
+                    <g
+                      key={`${active}-${heads}`}
+                      className="kv-flow"
+                      strokeWidth={3.8}
+                      stroke="#4bf8ff"
+                    >
+                      <path pathLength={1} className="kv-circuit" d={reach(active!)} />
+                      {[left, right].map((xx, j) => (
+                        <g key={xx} stroke={j ? '#ffb73f' : '#4bf8ff'}>
+                          <path pathLength={1} className="kv-circuit kv-branch" d={branch(xx)} />
+                          <path d={`M${xx} ${y - 6}l-6-10h12Z`} fill={j ? '#ffb73f' : '#4bf8ff'} />
+                        </g>
+                      ))}
+                    </g>
+                  )}
                 </g>
-                <Stack x={left} y={y} size={scale} warm={false} />
-                <Stack x={right} y={y} size={scale} warm />
-                <g fontWeight="680" fontSize={heads === 8 ? 21 : 26} textAnchor="middle">
-                  <text x={left} y={baseline} fill="var(--blue-strong)">
+                <g opacity={group === null || selected ? 1 : 0.8}>
+                  <Stack x={left} y={y} size={scale} warm={false} hot={selected} />
+                  <Stack x={right} y={y} size={scale} warm hot={selected} />
+                </g>
+                <g fontWeight="790" fontSize={heads === 8 ? 21 : 26} textAnchor="middle">
+                  <text x={left} y={baseline} fill={selected ? '#74fbff' : '#e7f3ff'}>
                     K{i + 1}
                   </text>
-                  <text x={right} y={baseline} fill="var(--orange-text)">
+                  <text x={right} y={baseline} fill={selected ? '#ffca71' : '#ffeac4'}>
                     V{i + 1}
                   </text>
                 </g>
@@ -144,7 +232,7 @@ export function HeadPanel({ zh }: { zh: boolean }) {
   const [layers, setLayers] = useState(8);
   const [width, setWidth] = useState(64);
   const [precision, setPrecision] = useState(2);
-  const [active, setActive] = useState<number | null>(null);
+  const [active, setActive] = useState<number | null>(1);
   const heads = dims[headIndex]!,
     tokens = 2 ** exponent;
   const cost = (h: number) => kvBytes(tokens, h, layers, width, precision);
@@ -156,7 +244,7 @@ export function HeadPanel({ zh }: { zh: boolean }) {
     setLayers(8);
     setWidth(64);
     setPrecision(2);
-    setActive(null);
+    setActive(1);
   };
   const formats = ['MHA', 'GQA', 'MQA'];
   function choose(i: number) {
@@ -192,6 +280,7 @@ export function HeadPanel({ zh }: { zh: boolean }) {
               max="18"
               step="1"
               value={exponent}
+              style={{ '--track': `${(exponent - 8) * 10}%` } as React.CSSProperties}
               aria-valuetext={formatNumber(tokens)}
               onChange={(e) => setExp(+e.target.value)}
             />
@@ -203,6 +292,7 @@ export function HeadPanel({ zh }: { zh: boolean }) {
               min="0"
               max="3"
               value={headIndex}
+              style={{ '--track': `${(headIndex / 3) * 100}%` } as React.CSSProperties}
               aria-valuetext={String(heads)}
               onChange={(e) => choose(+e.target.value)}
             />
