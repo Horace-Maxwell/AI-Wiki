@@ -1,12 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import {
   actionValue,
   active,
   clearBest,
-  land,
   COLS,
   ends,
-  learn,
   moves,
   newBandit,
   newLearner,
@@ -16,7 +14,6 @@ import {
   ROWS,
   softmax,
   solve,
-  tryStep,
   type LayoutName,
   type Rule,
   type Tile,
@@ -30,22 +27,46 @@ import Plane from './Plane';
 import '../styles/transformer-explainer.css';
 import '../styles/explainers.css';
 
-type Mode = 'plan' | Rule;
-type Tool = 'look' | 'wall' | 'pit' | 'goal' | 'open' | 'start';
+import {
+  tools,
+  rooms,
+  modes,
+  directions,
+  square,
+  replayRewards,
+  validRewards,
+  runOp,
+  runArm,
+  type LearningOp,
+  type BanditOp,
+  type Mode,
+  type Tool,
+} from '../lib/reward-study';
+import { RewardGrid, SIZE } from './studio/RewardGrid';
+import { MoveTable, SameTransition, ArmPointer, PairedLearning } from './studio/RewardSteps';
+import { useLocaleCarry } from './studio/useLocaleCarry';
+import {
+  Play,
+  Pause,
+  ChevronLeft,
+  ChevronRight,
+  Settings2,
+  BrickWall,
+  Flame,
+  Grid2X2,
+  Sigma,
+  Network,
+  Waypoints,
+} from 'lucide-react';
+import '../styles/reward-study.css';
+const mapIcons = { room: BrickWall, bridge: Flame, empty: Grid2X2 };
+const modeIcons = { plan: Sigma, q: Network, sarsa: Waypoints };
 const BLUE = 'var(--blue)';
 const ORANGE = 'var(--rust)';
 const armInk = [BLUE, ORANGE, 'var(--green)'];
 const n2 = (v: number) => showFine(v, 2);
 const par = (v: number) => (n2(v).startsWith('−') ? `(${n2(v)})` : n2(v));
-const SIZE = 84;
-/** The quarter of a square that belongs to each direction, and where its number goes. */
-const wedge = [
-  [`0,0 ${SIZE},0 42,42`, 42, 17],
-  [`${SIZE},0 ${SIZE},${SIZE} 42,42`, 67, 47],
-  [`0,${SIZE} ${SIZE},${SIZE} 42,42`, 42, 77],
-  [`0,0 0,${SIZE} 42,42`, 17, 47],
-] as const;
-const turns = [0, 90, 180, 270];
+
 const pays = [0.3, 0.5, 0.7];
 
 const copy = {
@@ -62,10 +83,10 @@ const copy = {
       sarsa: 'Learn by trying (SARSA)',
     } as Record<Mode, string>,
     says: {
-      plan: 'The rules are known, so nothing has to be tried. Each square gets a value: the reward to expect in total from there when acting as well as possible, with later rewards counting less. Every sweep lets each square look one step ahead at its neighbours’ old values, so news of the goal spreads by one square per sweep.',
+      plan: 'The planner knows the map. Each sweep looks one step further into the future, using the previous estimates for every neighbour. Watch the effect of the goal spread one square at a time.',
       q: 'The rules are not known. The robot tries moves and keeps one number for each move in each square. After every step it nudges that number towards the reward it got plus the best it now expects from the next square.',
       sarsa:
-        'Like Q-learning, with one difference: it looks at the move it will really make next, including random ones, not at the best one. So it learns to keep clear of places where a random move would hurt.',
+        'SARSA uses the next action sampled by the robot, including exploratory moves. Near a pit, the risk of taking one wrong step can change what it learns.',
     } as Record<Mode, string>,
     tool: 'Press the map to',
     tools: {
@@ -78,9 +99,9 @@ const copy = {
     } as Record<Tool, string>,
     grid: 'The map with what is known so far',
     legendPlan:
-      'The number is the value of a square, the arrow its best move. A dot means several moves are equally good so far. Green is the goal, orange a pit: both end the try. The ring is the start.',
+      'The number is the current value. A white arrow marks a best action. A dot means a tie. The cyan outline marks your square. A ring marks the start. A flag or a red pit ends the try.',
     legendLearn:
-      'Each square has four numbers, one for each move. Blue is above zero, orange below, no colour still unknown. The round dot is the robot.',
+      'Each square shows its largest estimate and a leading action. A dash means unvisited. Switch to four values to see each direction. A small dot in a wedge means untried. The dashed outline marks the last update.',
     slip: 'Chance of slipping sideways',
     step: 'Reward for every step',
     discount: 'Discount γ',
@@ -94,9 +115,9 @@ const copy = {
     one: 'One more sweep',
     all: 'Until it settles',
     zero: 'Start from zero',
-    settled: (n: number) => `It settles after ${n} sweeps.`,
+    settled: (n: number) => `Largest change below 0.000001 after ${n} sweeps.`,
     endless:
-      'It never settles: from some squares no ending can be reached, so the cost keeps growing. Lower γ or open a way to the goal.',
+      'The values still changed after 1,999 sweeps. An unreachable exit with a negative step reward and γ = 1 can cause this. Try lowering γ or clearing a route.',
     tied: 'several are equally good',
     inside: (r: number, c: number) => `Row ${r}, column ${c}`,
     dirs: ['Up', 'Right', 'Down', 'Left'],
@@ -113,7 +134,7 @@ const copy = {
     tries: 'Tries finished',
     last: 'The latest step',
     went: (d: string, r: string) => `It chose “${d.toLowerCase()}” and got ${r}.`,
-    slid: 'The floor was slippery, so it slid sideways.',
+    slid: 'It slipped sideways. A wall or the map edge can stop a slip.',
     random: 'The move was picked at random.',
     target: {
       q: 'Reward + γ × best number in the next square:',
@@ -158,10 +179,10 @@ const copy = {
       sarsa: '没地图，边试边学（SARSA）',
     } as Record<Mode, string>,
     says: {
-      plan: '规则都已知道，所以不用去试。每个格子有一个价值：从这里出发，每步都做得最好，预计总共能拿到多少奖励（越晚拿到的算得越少）。每扫一遍，每个格子就往前看一步，参考邻居上一遍的价值，所以目标的消息每遍向外传一格。',
+      plan: '规划器知道地图。每扫一遍，利用邻格上一遍的估值再往前看一步。看看目标的影响怎样每次向外传一格。',
       q: '规则是不知道的。机器人边走边试，给每个格子的每个动作记一个数。每走一步，就把这个数朝“得到的奖励 + 下一格目前最好的预期”挪一点。',
       sarsa:
-        '和 Q 学习几乎一样，只有一处不同：它看的是自己下一步真正要走的动作（可能是随机的），而不是最好的动作。所以它会学着离“随机走一步就出事”的地方远一点。',
+        'SARSA 使用机器人实际抽到的下一个动作，包括随机探索。靠近坑时，走错一步的风险就可能改变学到的策略。',
     } as Record<Mode, string>,
     tool: '点地图时',
     tools: {
@@ -174,9 +195,9 @@ const copy = {
     } as Record<Tool, string>,
     grid: '地图，以及目前知道的东西',
     legendPlan:
-      '数字是格子的价值，箭头是最好的动作，圆点表示目前有几个动作一样好。绿色是目标，橙色是坑，走到哪个都会结束。圆环是起点。',
+      '数字是当前价值，白箭头指向最优动作，圆点表示并列。青框是选中的格子，圆环是起点。到达旗帜或掉进红色的坑就结束。',
     legendLearn:
-      '每个格子有四个数，每个动作一个。蓝色大于零，橙色小于零，没有颜色是还不知道。圆点是机器人。',
+      '格子显示当前最大估值和领先的动作。短横表示还没来过。切到四个估值，查看各方向，三角区内的小点表示这个动作还没试过。虚线标出上次更新。',
     slip: '向两侧打滑的概率',
     step: '每走一步的奖励',
     discount: '折扣 γ',
@@ -189,9 +210,9 @@ const copy = {
     one: '再扫一遍',
     all: '扫到稳定',
     zero: '从零开始',
-    settled: (n: number) => `扫 ${n} 遍后稳定。`,
+    settled: (n: number) => `第 ${n} 遍时最大变化低于百万分之一。`,
     endless:
-      '它不会稳定：有的格子走不到任何终点，代价会一直累加。把 γ 调小，或打开一条通往目标的路。',
+      '扫到第 1,999 遍，价值仍在变化。若每步扣分、γ = 1，有的格子又走不到终点，就可能出现这种情况。试着降低 γ，或清出一条路。',
     tied: '有几个一样好',
     inside: (r: number, c: number) => `第 ${r} 行第 ${c} 列`,
     dirs: ['向上', '向右', '向下', '向左'],
@@ -208,7 +229,7 @@ const copy = {
     tries: '已走完几次',
     last: '最近的一步',
     went: (d: string, r: string) => `它选了“${d}”，得到 ${r}。`,
-    slid: '地面打滑，它滑到了旁边。',
+    slid: '这一步打滑了，墙或地图边缘会挡住侧滑。',
     random: '这个动作是随机选的。',
     target: {
       q: '奖励 + γ × 下一格里最大的数：',
@@ -251,11 +272,20 @@ const smooth = (values: readonly number[]) => {
     out.push(sum / Math.min(i + 1, 50));
   });
   const every = Math.max(1, Math.ceil(out.length / 200));
-  return out.filter((_, i) => i % every === 0 || i === out.length - 1);
+  return out.flatMap((value, i) => (i % every === 0 || i === out.length - 1 ? [{ value, i }] : []));
 };
 
 export default function LearningExplainer({ locale }: { locale: Locale }) {
-  const t = copy[locale];
+  const t = copy[locale],
+    zh = locale === 'zh',
+    tr = (en: string, cn: string) => (zh ? cn : en);
+  const [auto, play] = useState(false);
+  const [showDetails, setDetails] = useState(false);
+  const [armSeed, setArmSeed] = useState(1);
+  const [armTime, setTime] = useState(-1);
+  const [nextChoice, choose] = useState(-1);
+  const ops = useRef<LearningOp[]>([]);
+  const pulls = useRef<BanditOp[]>([]);
   const [layout, setLayout] = useState<LayoutName | undefined>('room');
   const [tiles, setTiles] = useState<Tile[]>(() => readLayout('room').tiles);
   const [start, setStart] = useState(() => readLayout('room').start);
@@ -286,20 +316,57 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
   const [last, setLast] = useState<Try & { rate: number }>();
   const [, redraw] = useState(0);
   const forget = (w: World = world) => {
+    ops.current = [];
+    play(false);
+    choose(-1);
     setLearner(newLearner(w, w.start));
     setLast(undefined);
   };
   const change = (next: Partial<World>) => forget({ ...world, ...next });
   const go = (what: number) => {
-    const rule = mode as Rule;
-    if (what === 0) setLast({ ...tryStep(world, learner, start, rule, rate, explore), rate });
-    else {
-      learn(world, learner, start, rule, rate, explore, [0, 1, 100, 1000][what]!);
-      setLast(undefined);
+    if (mode === 'plan') return;
+    const op: LearningOp = [[0, 1, 100, 1000][what]!, rate, explore];
+    ops.current.push(op);
+    choose(-1);
+    const transition = runOp(world, learner, mode, op);
+    if (transition) {
+      if (transition.done || transition.cutoff) play(false);
+      setLooking(transition.s);
+      setDir(transition.a);
     }
+    setLast(transition);
     redraw((n) => n + 1);
   };
+  const march = () => {
+    if (mode === 'plan') {
+      if (now < history.length - 1) setSweeps(now + 1);
+      else play(false);
+    } else go(0);
+  };
+  const tick = useRef(march);
+  useEffect(() => {
+    tick.current = march;
+  });
+  useEffect(() => {
+    if (!auto) return;
+    const hidden = () => {
+      if (document.hidden) play(false);
+    };
+    document.addEventListener('visibilitychange', hidden);
+    const timer = setInterval(
+      () => {
+        if (!document.hidden) tick.current();
+      },
+      mode === 'plan' ? 565 : 915,
+    );
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', hidden);
+    };
+  }, [auto, mode]);
+
   const press = (s: number) => {
+    play(false);
     if (tool === 'look') return setLooking(s);
     if (tool === 'start') {
       if (tiles[s] !== 'open') return;
@@ -308,6 +375,7 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
       return change({ start: s });
     }
     if (s === start) return;
+    if (tiles[s] === tool) return;
     const next = tiles.map((v, i) => (i === s ? (tool as Tile) : v));
     setTiles(next);
     setLayout(undefined);
@@ -316,19 +384,16 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
   const load = (name: LayoutName) => {
     const m = readLayout(name);
     setLayout(name);
+    setTool('look');
     setTiles(m.tiles);
     setStart(m.start);
     setLooking(m.start);
     change(m);
   };
-  const top = Math.max(1, ...(mode === 'plan' ? values : learner.q.flat()).map(Math.abs));
-  const shade = (v: number) => ({
-    fill: v >= 0 ? BLUE : ORANGE,
-    fillOpacity: ((Math.abs(v) / top) * 0.55).toFixed(3),
-  });
+
   const rewards = smooth(learner.returns);
-  const low = Math.min(0, ...rewards);
-  const high = Math.max(10, ...rewards);
+  const low = Math.min(0, ...rewards.map((x) => x.value));
+  const high = Math.max(10, ...rewards.map((x) => x.value));
   const curveY = (v: number) => (150 - ((v - low) / (high - low)) * 140).toFixed(1);
   const here = active(world, looking);
   const parts = here ? outcomes(world, looking, dir) : [];
@@ -339,259 +404,346 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
   const [speed, setSpeed] = useState(0.2);
   const [drawn, setDrawn] = useState<ReturnType<typeof pull> & { speed: number }>();
   const restart = () => {
-    setBandit(newBandit(3, Math.round(bandit.random() * 1e6)));
+    const random = Math.round(bandit.random() * 1e6);
+    setArmSeed(random);
+    setBandit(newBandit(3, random));
+    setTime(-1);
+    pulls.current = [];
     setDrawn(undefined);
   };
   const pullMany = (n: number) => {
-    let r: ReturnType<typeof pull>;
-    for (let i = 0; i < n; i++) r = pull(bandit, odds, speed);
-    setDrawn({ ...r!, speed });
+    const op: BanditOp = [n, speed];
+    pulls.current.push(op);
+    setTime(-1);
+    setDrawn(runArm(bandit, odds, op));
     redraw((x) => x + 1);
   };
+  useEffect(() => {
+    const p = new URLSearchParams(location.search);
+    const room = p.get('map') as LayoutName;
+    const rule = p.get('mode') as Mode;
+    if (rooms.includes(room)) load(room);
+    else if (rule === 'q' || rule === 'sarsa') setLooking(start);
+    if (modes.includes(rule)) setMode(rule);
+  }, []);
+  useLocaleCarry(
+    'rewards',
+    () => ({
+      world,
+      layout,
+      mode,
+      tool,
+      sweeps: now,
+      looking,
+      dir,
+      rate,
+      explore,
+      odds,
+      speed,
+      armSeed,
+      armTime,
+      nextChoice,
+      showDetails,
+      ops: ops.current,
+      pulls: pulls.current,
+    }),
+    (s) => {
+      if (!validRewards(s)) return;
+      const { l, b, last, drawn } = replayRewards(s);
+      setLayout(s.layout);
+      setTiles(s.world.tiles);
+      setStart(s.world.start);
+      setSlip(s.world.slip);
+      setCost(s.world.step);
+      setDiscount(s.world.discount);
+      setMode(s.mode);
+      setTool(s.tool);
+      setSweeps(s.sweeps);
+      setLooking(s.looking);
+      setDir(s.dir);
+      setRate(s.rate);
+      setExplore(s.explore);
+      setOdds(s.odds);
+      setSpeed(s.speed);
+      setArmSeed(s.armSeed);
+      setTime(s.armTime);
+      setDetails(s.showDetails);
+      choose(s.nextChoice);
+      ops.current = s.ops;
+      pulls.current = s.pulls;
+      setLearner(l);
+      setLast(last);
+      setBandit(b);
+      setDrawn(drawn);
+    },
+  );
   const chances = softmax(bandit.prefs);
   const every = Math.max(1, Math.ceil(bandit.history.length / 250));
-  const shown = bandit.history.filter((_, i) => i % every === 0 || i === bandit.history.length - 1);
+  const shown = bandit.history
+    .map((h, i) => ({ h, i }))
+    .filter(({ i }) => i % every === 0 || i === bandit.history.length - 1);
 
   return (
-    <div className="tx">
-      <div className="tx-examples" role="group" aria-label={t.map}>
-        {(Object.keys(t.maps) as LayoutName[]).map((name) => (
-          <button
-            key={name}
-            type="button"
-            aria-pressed={name === layout}
-            onClick={() => load(name)}
-          >
-            {t.maps[name]}
-          </button>
-        ))}
+    <div className="tx rl-lab">
+      <div className="rl-toolbar">
+        <div className="tx-examples" role="group" aria-label={t.map}>
+          {rooms.map((name) => {
+            const Icon = mapIcons[name];
+            return (
+              <button
+                key={name}
+                type="button"
+                aria-pressed={name === layout}
+                onClick={() => {
+                  load(name);
+                  setTool('look');
+                }}
+              >
+                <Icon />
+                {t.maps[name]}
+              </button>
+            );
+          })}
+        </div>
+        <div className="ex-steps" role="group" aria-label={t.mode}>
+          {modes.map((m) => {
+            const Icon = modeIcons[m];
+            return (
+              <button
+                key={m}
+                type="button"
+                aria-pressed={m === mode}
+                aria-label={t.modes[m]}
+                onClick={() => {
+                  if (m === mode) return;
+                  setMode(m);
+                  if (m !== 'plan') setLooking(start);
+                  setTool('look');
+                  forget();
+                }}
+              >
+                <Icon />
+                {m === 'plan'
+                  ? tr('Value iteration', '价值迭代')
+                  : m === 'q'
+                    ? tr('Q-learning', 'Q 学习')
+                    : 'SARSA'}
+              </button>
+            );
+          })}
+        </div>
       </div>
-      <div className="ex-steps" role="group" aria-label={t.mode}>
-        {(Object.keys(t.modes) as Mode[]).map((m) => (
-          <button
-            key={m}
-            type="button"
-            aria-pressed={m === mode}
-            onClick={() => {
-              setMode(m);
-              setTool(m === 'plan' ? 'look' : 'wall');
-              forget();
-            }}
-          >
-            {t.modes[m]}
-          </button>
-        ))}
-      </div>
-      <p className="ex-task">{t.says[mode]}</p>
       <div className="ex-search">
         <div className="ex-side">
-          <Plane
-            locale={locale}
-            width={COLS * SIZE}
-            height={ROWS * SIZE}
-            steps={[COLS, ROWS]}
-            className="ex-map-grid"
-            label={t.grid}
-            onPress={(x, y) => press(Math.floor(y * ROWS) * COLS + Math.floor(x * COLS))}
-          >
-            {tiles.map((tile, s) => {
-              const v = values[s]!;
-              const best = clearBest(moves.map((_, a) => actionValue(world, previous, s, a)));
-              return (
-                <g
-                  key={s}
-                  transform={`translate(${(s % COLS) * SIZE} ${Math.floor(s / COLS) * SIZE})`}
-                >
-                  <rect
-                    width={SIZE}
-                    height={SIZE}
-                    fill={
-                      tile === 'wall'
-                        ? 'var(--wall)'
-                        : tile === 'goal'
-                          ? 'var(--green)'
-                          : tile === 'pit'
-                            ? ORANGE
-                            : 'var(--paper)'
-                    }
+          <div className="rl-board">
+            <div className="rl-pad">
+              <Plane
+                locale={locale}
+                width={COLS * SIZE}
+                height={ROWS * SIZE}
+                steps={[COLS, ROWS]}
+                className="ex-map-grid"
+                label={t.grid}
+                onPress={(x, y) => press(Math.floor(y * ROWS) * COLS + Math.floor(x * COLS))}
+              >
+                <RewardGrid
+                  world={world}
+                  mode={mode}
+                  learner={learner}
+                  last={last}
+                  values={values}
+                  previous={previous}
+                  now={now}
+                  looking={looking}
+                  dir={dir}
+                  all={showDetails}
+                />
+              </Plane>
+            </div>
+            <div className="rl-play">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!auto && mode === 'plan' && now === history.length - 1) setSweeps(0);
+                  play(!auto);
+                }}
+              >
+                {auto ? (
+                  <Pause size={19} fill="currentColor" />
+                ) : (
+                  <Play size={19} fill="currentColor" />
+                )}
+                {auto ? tr('Pause', '暂停') : tr('Play', '播放')}
+              </button>
+              {mode === 'plan' ? (
+                <>
+                  <button
+                    aria-label={tr('Previous sweep', '上一遍')}
+                    type="button"
+                    disabled={!now}
+                    onClick={() => {
+                      play(false);
+                      setSweeps(now - 1);
+                    }}
+                  >
+                    <ChevronLeft />
+                  </button>
+                  <button
+                    aria-label={tr('Next sweep', '下一遍')}
+                    type="button"
+                    disabled={now >= history.length - 1}
+                    onClick={() => {
+                      play(false);
+                      march();
+                    }}
+                  >
+                    <ChevronRight />
+                  </button>
+                  <input
+                    type="range"
+                    value={now}
+                    min="0"
+                    max={history.length - 1}
+                    step="1"
+                    aria-label={t.sweeps}
+                    onChange={(e) => {
+                      play(false);
+                      setSweeps(e.target.valueAsNumber);
+                    }}
                   />
-                  {active(world, s) && mode === 'plan' && (
-                    <>
-                      <rect width={SIZE} height={SIZE} {...shade(v)} />
-                      <text
-                        x="42"
-                        y="36"
-                        textAnchor="middle"
-                        fontSize="19"
-                        fontWeight="600"
-                        fill="var(--ink)"
-                      >
-                        {n2(v)}
-                      </text>
-                      {now > 0 && (
-                        <path
-                          d={
-                            best === undefined
-                              ? 'M-3 0a3 3 0 1 0 6 0a3 3 0 1 0 -6 0'
-                              : 'M0 11V-9M-7 -3L0 -11L7 -3'
-                          }
-                          transform={`translate(42 60) rotate(${turns[best ?? 0]})`}
-                          stroke="var(--ink)"
-                          strokeWidth="3"
-                          fill="none"
-                        />
-                      )}
-                    </>
-                  )}
-                  {active(world, s) &&
-                    mode !== 'plan' &&
-                    wedge.map(([points, x, y], a) => {
-                      const q = learner.q[s]![a]!;
-                      return (
-                        <g key={a}>
-                          <polygon points={points} stroke="var(--line)" {...shade(q)} />
-                          {q !== 0 && (
-                            <text x={x} y={y} textAnchor="middle" fontSize="14" fill="var(--ink)">
-                              {show(q, 1)}
-                            </text>
-                          )}
-                        </g>
-                      );
-                    })}
-                  {(tile === 'goal' || tile === 'pit') && (
-                    <text
-                      x="42"
-                      y="49"
-                      textAnchor="middle"
-                      fontSize="20"
-                      fontWeight="700"
-                      fill="var(--on-fill)"
-                    >
-                      {tile === 'goal' ? '+10' : '−10'}
-                    </text>
-                  )}
-                  <rect width={SIZE} height={SIZE} fill="none" stroke="var(--line-strong)" />
-                  {s === start && (
-                    <circle
-                      cx="12"
-                      cy="12"
-                      r="7"
-                      fill="var(--paper)"
-                      stroke="var(--ink)"
-                      strokeWidth="3"
-                    />
-                  )}
-                  {mode !== 'plan' && s === learner.s && (
-                    <circle
-                      cx="42"
-                      cy="42"
-                      r="11"
-                      fill="var(--ink)"
-                      stroke="var(--paper)"
-                      strokeWidth="2"
-                    />
-                  )}
-                  {mode === 'plan' && s === looking && (
-                    <rect
-                      x="2.5"
-                      y="2.5"
-                      width={SIZE - 5}
-                      height={SIZE - 5}
-                      fill="none"
-                      stroke="var(--yellow)"
-                      strokeWidth="5"
-                    />
-                  )}
-                </g>
-              );
-            })}
-          </Plane>
-          <p className="tx-note">
-            {mode === 'plan' ? t.legendPlan : t.legendLearn} {t.ends('10', '−10')}
-          </p>
-          <b>{t.tool}</b>
-          <Choice
-            name={t.tool}
-            options={(Object.keys(t.tools) as Tool[])
-              .filter((x) => x !== 'look' || mode === 'plan')
-              .map((x) => [x, t.tools[x]] as const)}
-            value={tool}
-            onChange={setTool}
-          />
+                  <output>
+                    {tr('Sweep', '遍数')} {now} / {history.length - 1}
+                  </output>
+                </>
+              ) : (
+                <>
+                  <output>
+                    {tr('Robot', '机器人')} ({square(learner.s)}) · {tr('Step', '步')}{' '}
+                    {learner.steps}
+                  </output>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={showDetails}
+                      onChange={(e) => setDetails(e.target.checked)}
+                    />{' '}
+                    {tr('Show all four values', '显示四个估值')}
+                  </label>
+                </>
+              )}
+            </div>
+            <div className="rl-key">
+              <span>
+                <i />
+                {tr('Start', '起点')}
+              </span>
+              <span>
+                <i />
+                {tr('Goal', '目标')}
+              </span>
+              <span>
+                <i />
+                {tr('Pit', '坑')}
+              </span>
+              <span>
+                <i />
+                {tr('Selected', '选中')}
+              </span>
+              {mode === 'plan' ? (
+                <span>{tr('× Blocked', '× 被挡住')}</span>
+              ) : (
+                <span>{tr('– Unvisited', '– 没走过')}</span>
+              )}
+            </div>
+          </div>
+          <div className="rl-edits">
+            <Choice
+              name={t.tool}
+              options={tools.map((x) => [x, t.tools[x]] as const)}
+              value={tool}
+              onChange={(v) => {
+                setTool(v);
+                play(false);
+              }}
+            />
+            <p className="tx-note">
+              {mode === 'plan' ? t.legendPlan : t.legendLearn} {t.ends('10', '−10')}
+            </p>
+          </div>
+          <div className="rl-notes">
+            <p>{t.says[mode]}</p>
+            {mode === 'plan' ? (
+              <p className="tx-note">
+                {tr(
+                  'At sweep k, the displayed value is the best expected discounted sum over the next k steps, stopping early at a flag or pit.',
+                  '第 k 遍的估值表示未来 k 步能得到的最大期望折扣回报。到达旗帜或坑则提前结束。',
+                )}
+              </p>
+            ) : (
+              <p className="tx-note">
+                {tr(
+                  'Play pauses after one try. Its total is the sum of rewards. A timeout at step 200 resets the robot and still uses the next estimate for training.',
+                  '播放一轮后自动暂停，回报按本轮得到的奖励求和。到第 200 步超时会把机器人送回起点，本步仍使用下一格的估值训练。',
+                )}
+              </p>
+            )}
+            <p className="tx-note">{t.discountNote}</p>
+            {mode !== 'plan' && (
+              <p className="tx-note">
+                {t.learnNote}{' '}
+                {tr(
+                  'Changing the map, environment or learning rule resets this learner.',
+                  '更改地图、环境或学习方法会重置这台机器人的经验。',
+                )}
+              </p>
+            )}
+          </div>
         </div>
-        <div className="ex-side">
-          <Slider
-            name={t.slip}
-            value={slip}
-            min={0}
-            max={0.6}
-            step={0.1}
-            digits={1}
-            onChange={(v) => {
-              setSlip(v);
-              change({ slip: v });
-            }}
-          />
-          <Slider
-            name={t.step}
-            value={cost}
-            min={-4}
-            max={0}
-            step={0.5}
-            digits={1}
-            onChange={(v) => {
-              setCost(v);
-              change({ step: v });
-            }}
-          />
-          <Slider
-            name={t.discount}
-            value={discount}
-            min={0}
-            max={1}
-            step={0.05}
-            digits={2}
-            onChange={(v) => {
-              setDiscount(v);
-              change({ discount: v });
-            }}
-          />
-          <p className="tx-note">{t.discountNote}</p>
-          {mode === 'plan' ? (
-            <>
-              <Slider
-                name={t.sweeps}
-                value={now}
-                min={0}
-                max={history.length - 1}
-                step={1}
-                digits={0}
-                onChange={setSweeps}
-              />
-              <div className="tx-examples">
-                <button
-                  type="button"
-                  className="tx-add"
-                  disabled={now === history.length - 1}
-                  onClick={() => setSweeps(now + 1)}
-                >
-                  {t.one}
-                </button>
-                <button
-                  type="button"
-                  disabled={now === history.length - 1}
-                  onClick={() => setSweeps(Infinity)}
-                >
-                  {t.all}
-                </button>
-                <button type="button" disabled={!now} onClick={() => setSweeps(0)}>
-                  {t.zero}
-                </button>
-              </div>
-              <p className="tx-note">{calm ? t.settled(history.length - 1) : t.endless}</p>
-            </>
-          ) : (
-            <>
+        <div className="ex-side rl-opts">
+          <section className="rl-options">
+            <h3>
+              <Settings2 size={21} />
+              {tr('Environment', '环境设置')}
+            </h3>
+            <Slider
+              name={t.slip}
+              value={slip}
+              min={0}
+              max={0.6}
+              step={0.1}
+              digits={1}
+              onChange={(v) => {
+                setSlip(v);
+                change({ slip: v });
+              }}
+            />
+            <Slider
+              name={t.step}
+              value={cost}
+              min={-4}
+              max={0}
+              step={0.5}
+              digits={1}
+              onChange={(v) => {
+                setCost(v);
+                change({ step: v });
+              }}
+            />
+            <Slider
+              name={t.discount}
+              value={discount}
+              min={0}
+              max={1}
+              step={0.05}
+              digits={2}
+              onChange={(v) => {
+                setDiscount(v);
+                change({ discount: v });
+              }}
+            />
+          </section>
+          {mode !== 'plan' && (
+            <section className="rl-options">
               <Slider
                 name={t.rate}
                 value={rate}
@@ -599,7 +751,10 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
                 max={1}
                 step={0.05}
                 digits={2}
-                onChange={setRate}
+                onChange={(v) => {
+                  play(false);
+                  setRate(v);
+                }}
               />
               <Slider
                 name={t.explore}
@@ -608,16 +763,75 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
                 max={1}
                 step={0.05}
                 digits={2}
-                onChange={setExplore}
+                onChange={(v) => {
+                  play(false);
+                  setExplore(v);
+                }}
               />
-              <p className="tx-note">{t.learnNote}</p>
+            </section>
+          )}
+          <MoveTable
+            zh={zh}
+            world={world}
+            s={looking}
+            dir={dir}
+            set={setDir}
+            values={mode === 'plan' ? each : learner.q[looking]!}
+            dirs={t.dirs}
+            tries={mode === 'plan' ? undefined : learner.tries[looking]}
+            previous={previous}
+            zero={now === 0}
+          />
+          {mode === 'plan' ? (
+            <>
+              <div className="tx-examples">
+                <button
+                  type="button"
+                  className="tx-add"
+                  disabled={now === history.length - 1}
+                  onClick={() => {
+                    play(false);
+                    setSweeps(now + 1);
+                  }}
+                >
+                  {t.one}
+                </button>
+                <button
+                  type="button"
+                  disabled={now === history.length - 1}
+                  onClick={() => {
+                    play(false);
+                    setSweeps(history.length - 1);
+                  }}
+                >
+                  {t.all}
+                </button>
+                <button
+                  type="button"
+                  disabled={!now}
+                  onClick={() => {
+                    play(false);
+                    setSweeps(0);
+                  }}
+                >
+                  {t.zero}
+                </button>
+              </div>
+              <p className="tx-note">{calm ? t.settled(history.length - 1) : t.endless}</p>
+            </>
+          ) : (
+            <>
               <div className="tx-examples">
                 {t.do.map((label, i) => (
                   <button
                     key={label}
                     type="button"
                     className={i === 0 ? 'tx-add' : ''}
-                    onClick={() => (i === 4 ? forget() : go(i))}
+                    onClick={() => {
+                      play(false);
+                      if (i === 4) forget();
+                      else go(i);
+                    }}
                   >
                     {label}
                   </button>
@@ -631,7 +845,7 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
         </div>
       </div>
       {mode === 'plan' ? (
-        <section className="ex-side is-wide">
+        <section className="ex-side is-wide rl-work">
           <h2>{t.inside(Math.floor(looking / COLS) + 1, (looking % COLS) + 1)}</h2>
           {!here ? (
             <p>{t.closed}</p>
@@ -671,7 +885,7 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
           )}
         </section>
       ) : (
-        <div className="ex-field">
+        <div className="ex-field rl-progress">
           <section className="ex-side">
             <h2>{t.last}</h2>
             {last ? (
@@ -681,16 +895,28 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
                   {t.inside(Math.floor(last.to / COLS) + 1, (last.to % COLS) + 1)}
                   <br />
                   {t.went(t.dirs[last.a]!, n2(last.reward))} {last.explored && t.random}{' '}
-                  {last.to !== land(world, last.s, last.a) && t.slid}
+                  {last.actual !== last.a && t.slid}
                 </p>
+                <p>
+                  {tr('Sampled direction', '实际方向')} · {directions[last.actual]}{' '}
+                  {t.dirs[last.actual]}
+                  {last.s === last.to && tr(' · stayed put', ' · 原地不动')}
+                </p>
+                {last.cutoff && (
+                  <p>
+                    {tr(
+                      'Step 200 reached the training limit. We keep the next-state estimate, then return the robot to the start.',
+                      '第 200 步达到训练上限。这次仍用下一格的估值更新，随后把机器人放回起点。',
+                    )}
+                  </p>
+                )}
                 <p>{last.done ? t.over : t.target[mode]}</p>
                 <p className="ex-math">
                   {last.done ? (
                     <b>{n2(last.target)}</b>
                   ) : (
                     <>
-                      {par(last.reward)} + {n2(discount)} ×{' '}
-                      {par(discount ? (last.target - last.reward) / discount : 0)} ={' '}
+                      {par(last.reward)} + {n2(discount)} × {par(last.future)} ={' '}
                       <b>{n2(last.target)}</b>
                     </>
                   )}
@@ -700,15 +926,28 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
                   {par(last.before)} + {n2(last.rate)} × ({par(last.target)} − {par(last.before)}) ={' '}
                   <b>{n2(last.after)}</b>
                 </p>
+                <SameTransition
+                  last={last}
+                  discount={discount}
+                  nextChoice={nextChoice}
+                  setChoice={choose}
+                  dirs={t.dirs}
+                  zh={zh}
+                />
               </>
             ) : (
               <p>{t.nothing}</p>
             )}
           </section>
           <section className="ex-side">
+            <PairedLearning zh={zh} world={world} rate={rate} explore={explore} />
             {rewards.length > 1 && (
               <>
                 <b>{t.curve}</b>
+                <p>
+                  {tr('Latest running mean', '最新的滑动平均值')}{' '}
+                  <strong>{n2(rewards.at(-1)!.value)}</strong>
+                </p>
                 <svg viewBox="0 0 460 160" className="ex-curve" role="img" aria-label={t.curve}>
                   <path d={`M44 ${curveY(0)}H455`} stroke="var(--line-strong)" />
                   {[low, high].map((v) => (
@@ -724,7 +963,7 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
                     </text>
                   ))}
                   <path
-                    d={`M${rewards.map((v, i) => `${(44 + (411 * i) / (rewards.length - 1)).toFixed(1)} ${curveY(v)}`).join('L')}`}
+                    d={`M${rewards.map(({ value, i }) => `${(44 + (411 * i) / (learner.returns.length - 1)).toFixed(1)} ${curveY(value)}`).join('L')}`}
                     fill="none"
                     stroke={BLUE}
                     strokeWidth="3"
@@ -803,17 +1042,27 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
                 </text>
               </g>
             ))}
+            {shown.length > 1 && (
+              <path
+                className="rl-arm-time"
+                d={`M${44 + 411 * (armTime === -1 ? 1 : armTime / bandit.pulls)} 8v152`}
+                stroke="var(--ink)"
+                strokeDasharray="3 3"
+                strokeWidth={1.6}
+              />
+            )}
             {shown.length > 1 &&
               odds.map((_, arm) => (
                 <path
                   key={arm}
-                  d={`M${shown.map((h, i) => `${(44 + (411 * i) / (shown.length - 1)).toFixed(1)} ${(160 - h[arm]! * 150).toFixed(1)}`).join('L')}`}
+                  d={`M${shown.map(({ h, i }) => `${(44 + (411 * i) / bandit.pulls).toFixed(1)} ${(160 - h[arm]! * 150).toFixed(1)}`).join('L')}`}
                   fill="none"
                   stroke={armInk[arm]}
                   strokeWidth="3"
                 />
               ))}
           </svg>
+          <ArmPointer zh={zh} pays={odds} lines={bandit.history} index={armTime} set={setTime} />
           {drawn && (
             <>
               <p aria-live="polite">{t.pg(drawn.arm, drawn.won, n2(drawn.base))}</p>

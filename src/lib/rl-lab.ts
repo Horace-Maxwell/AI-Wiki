@@ -93,6 +93,8 @@ export function solve(w: World, limit = 2000) {
 export type Rule = 'q' | 'sarsa';
 export type Learner = {
   q: number[][];
+  /** Zero is a valid estimate, so count attempts separately. */
+  tries: number[][];
   random: () => number;
   /** Total reward of every finished try. */
   returns: number[];
@@ -113,9 +115,15 @@ export type Try = {
   after: number;
   done: boolean;
   explored: boolean;
+  actual: number;
+  future: number;
+  next: number;
+  nextValues: number[];
+  cutoff: boolean;
 };
 export const newLearner = (w: World, start: number, seed = 1): Learner => ({
   q: w.tiles.map(() => [0, 0, 0, 0]),
+  tries: w.tiles.map(() => [0, 0, 0, 0]),
   random: seeded(seed),
   returns: [],
   s: start,
@@ -157,7 +165,10 @@ export function tryStep(
   const before = l.q[s]![a]!;
   const target = hit.reward + w.discount * future;
   const after = before + rate * (target - before);
+  const nextValues = [...l.q[hit.to]!];
+  const cutoff = !done && l.steps + 1 >= 200;
   l.q[s]![a] = after;
+  l.tries[s]![a] = l.tries[s]![a]! + 1;
   l.sum += hit.reward;
   l.steps++;
   l.s = hit.to;
@@ -177,6 +188,11 @@ export function tryStep(
     after,
     done,
     explored: picked.explored,
+    actual: hit.dir,
+    future,
+    next,
+    nextValues,
+    cutoff,
   };
 }
 export function learn(

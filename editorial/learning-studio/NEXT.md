@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Plan and learn on the same slippery floor · 2026-12-26 UTC
+
+Open `/en/explainers/rewards/`, inspect an outcome and replay a sweep. Compare two update rules on a single transition, then run repeated trials and inspect historical arm probabilities. Thirteen unit tests, three browser checks and 96 viewport states passed. Astro checked 547 files. See `rewards.sha256`. Next, trace the diffusion, GAN and VAE examples.
+
+
 ## Read the frontier, then predict the next square · 2026-12-26 UTC
 
 Try `/en/explainers/search/?map=maze&plan=astar&step=30`. Predict, edit the map, switch to mud, or hide the outcome hints and play a game. Review a single UCT simulation. Eleven unit checks, three Chrome scenarios, 96 responsive states and Astro diagnostics on 542 files passed. See `search.sha256`. Next, show how expected returns differ from individual samples.
