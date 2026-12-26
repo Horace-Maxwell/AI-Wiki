@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Vision workbench · 2026-12-26 UTC
+
+A real trained CNN now has five live stages, 28 inspectable feature and pooling maps, independent occlusion tests and a sliding-window control. The 527-file check, 285 unit tests, four Chrome cases and 120 bilingual responsive states passed. Next, work through the gated sequence models. No new article counts.
+
+
 ## Backpropagation microscope · 2026-12-26 UTC
 
 The full lab now has a seven-frame signal diagram, all 25 parameters, a 60-dot comparison, one-sided and central checks, Python replication and reversible training. Checks passed on 522 files and 281 unit tests. All five studio programs, 24 responsive states and four targeted Chrome cases passed, including a live Python run. The full convolution workspace is next. The private remote still needs explicit destination approval.
