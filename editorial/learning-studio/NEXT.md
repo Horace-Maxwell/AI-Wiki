@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Try all twelve projects and trace the Python · 2026-12-26 UTC
+
+Each project now has an interactive example, a bilingual experiment, a step-aware Python workspace, same-tab drafts, separate free response cells and an offline download with an output checker. The reproduction adds a measured Double Q comparison. See project-checks.md for 24 packaged runs, 192 Chrome runs and traces, the numerical and layout checks and the two full replications. No new article counts. Next give lesson equations proper typesetting, starting with the chain rule.
+
+
 ## Work through both checks in every lesson · 2026-12-26 UTC
 
 All 90 course questions and four additional trainer and cache checks have adjustable bilingual examples, ten drawing forms and an ungraded inline mode. Practice can target a single question, lesson or module, due work and first misses. Explanations, input values, keyboard focus and progress remain separate. Revised 17 lesson pairs. Verified 616 files through Astro, 376 unit tests, 270 Python cells, 176 practice programs, the studio calculations, nine Chrome cases, 94 pages at five widths and 1,924 drawing states. The preview gate and prose scan passed. Self-review only. No new publication counts. Next connect the twelve project programs with visual experiments.

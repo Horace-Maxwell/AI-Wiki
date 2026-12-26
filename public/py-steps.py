@@ -198,7 +198,7 @@ def names(target):
     return [n.id for n in ast.walk(target) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
 
 
-def steps(code):
+def steps(code, scope=None):
     shown, kept, out = [], sys.stdout, io.StringIO()
     result = {'steps': shown, 'text': '', 'more': False, 'error': ''}
     tree = ast.parse(code, 'lesson.py')
@@ -345,7 +345,7 @@ def steps(code):
     try:
         program = compile(tree, 'lesson.py', 'exec')
         sys.settrace(watch)
-        exec(program, {'__name__': '__main__'})
+        exec(program, {'__name__': '__main__'} if scope is None else scope)
     except Enough:
         pass
     except Exception as e:

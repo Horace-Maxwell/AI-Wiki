@@ -11,18 +11,19 @@ ready.then(
 );
 // Written once for the page: the program that notes what every line does.
 let recorder;
-const record = async (py, code) => {
+const record = async (py, code, initial) => {
   if (!recorder) {
     const response = await fetch('/py-steps.py');
     if (!response.ok) throw new Error('The step recorder could not be loaded.');
     const scope = py.globals.get('dict')();
     py.runPython(await response.text(), { globals: scope });
-    py.runPython('import json\ndef record(code):\n    return json.dumps(steps(code))', {
+    py.runPython('import json\ndef record(code, initial=None):\n    return json.dumps(steps(code, initial))', {
       globals: scope,
     });
     recorder = scope.get('record');
+    scope.destroy();
   }
-  return JSON.parse(recorder(code));
+  return JSON.parse(initial ? recorder(code, initial) : recorder(code));
 };
 // What a program worked out, for programs that print nothing: name and value, at most 16.
 const valuesOf = (py, scope) => {
@@ -71,16 +72,18 @@ onmessage = async ({ data }) => {
     for (const [i, part] of (data.before ?? []).entries()) {
       at = i + 1;
       await py.loadPackagesFromImports(part, { messageCallback: () => {} });
-      await py.runPythonAsync(part, { globals: scope, filename: 'lesson.py' });
+      // Give earlier code its own filename. The tracer records only lines in
+      // the current editor, while earlier functions still use the shared scope.
+      await py.runPythonAsync(part, { globals: scope, filename: `step-${at}.py` });
     }
     at = 0;
     text = '';
-    if (data.steps) trace = await record(py, data.code);
+    if (data.steps) trace = await record(py, data.code, data.before?.length ? scope : undefined);
     else await py.runPythonAsync(data.code, { globals: scope, filename: 'lesson.py' });
   } catch (e) {
     // Keep the part a learner can act on: the line in their code and the reason.
     const lines = String(e.message).trimEnd().split('\n');
-    const line = lines.findLastIndex((l) => l.includes('"lesson.py"'));
+    const line = lines.findLastIndex((l) => /"(?:lesson|step-\d+)\.py"/.test(l));
     error = (line < 0 ? lines.slice(-1) : lines.slice(line)).join('\n').trim();
     if (at) text = '';
   }

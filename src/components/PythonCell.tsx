@@ -7,6 +7,7 @@ import '../styles/lessons.css';
 import '../styles/python-editor.css';
 import { Check, Copy, Play, RotateCcw, Square, StepForward } from 'lucide-react';
 import { pythonSpans } from '../lib/python-highlight';
+import { comparePrint } from '../lib/project-lab';
 
 const copy = {
   en: {
@@ -47,12 +48,20 @@ let warm = false;
 let occupied = false;
 // On a project page: the code of every step as it stands now, so a change in step 1 reaches step 5.
 const parts: string[] = [];
+export type ProjectCell = {
+  project: string;
+  id: string;
+  expected: string;
+  solution?: boolean;
+  task?: boolean;
+};
 
 export default function PythonCell({
   code,
   locale,
   steps = false,
   part,
+  projectCell,
   after = 0,
   standalone = false,
   exercise,
@@ -72,6 +81,7 @@ export default function PythonCell({
   steps?: boolean;
   /** The number of this step on a project page, from 1. */
   part?: number;
+  projectCell?: ProjectCell;
   /** How many steps of the page run first, unseen. */
   after?: number;
   /** A long, standalone program is run as one unit, without step recording. */
@@ -90,6 +100,15 @@ export default function PythonCell({
   const input = useRef<HTMLTextAreaElement>(null);
   const zh = locale === 'zh';
   const rowCount = text.split('\n').length;
+  const [report, compare] = useState<ReturnType<typeof comparePrint>>();
+  const [outdated, dirty] = useState(false);
+  const [awaiting, wait] = useState(!!projectCell && after > 0);
+  const [recovered, loaded] = useState(false);
+  const [blocked, block] = useState(false);
+  const storageKey =
+    projectCell && !projectCell.solution
+      ? 'aiwiki:project-edit:1:' + locale + ':' + projectCell.project + ':' + projectCell.id
+      : '';
   const sync = () => {
     const a = input.current;
     if (!a || !painter.current || !numbers.current) return;
@@ -114,7 +133,55 @@ export default function PythonCell({
     traceRequest.current?.abort();
     traceRequest.current = undefined;
   };
-  if (part) parts[part - 1] = text;
+  function draft(next: string) {
+    if (!storageKey) return;
+    compare(undefined);
+    dirty(false);
+    loaded(false);
+    try {
+      if (next === start || next.length > 64000) sessionStorage.removeItem(storageKey);
+      else sessionStorage.setItem(storageKey, next);
+      block(next.length > 64000);
+    } catch {
+      block(true);
+    }
+    if (part) {
+      parts[part - 1] = next;
+      window.dispatchEvent(new CustomEvent<number>('aiwiki:project-code', { detail: part }));
+    }
+  }
+  useEffect(() => {
+    if (!projectCell) return;
+    let saved = start;
+    if (storageKey)
+      try {
+        const local = sessionStorage.getItem(storageKey);
+        if (local !== null && local.length <= 64000 && local !== start) {
+          saved = local;
+          setText(saved);
+          loaded(true);
+        }
+      } catch {
+        block(true);
+      }
+    const updated = (e: Event) => {
+      wait(!Array.from({ length: after }, (_, i) => parts[i]).every((s) => s !== undefined));
+      const changed = (e as CustomEvent<number>).detail;
+      if (changed <= after) {
+        if (input.current?.closest('.pycell')?.querySelector('.pycell-out pre, .step')) dirty(true);
+        compare(undefined);
+        setWatched(undefined);
+        cancelTrace();
+      }
+    };
+    window.addEventListener('aiwiki:project-code', updated);
+    if (part) parts[part - 1] = saved;
+    window.dispatchEvent(new CustomEvent<number>('aiwiki:project-code', { detail: Infinity }));
+    return () => {
+      window.removeEventListener('aiwiki:project-code', updated);
+      if (part) delete parts[part - 1];
+    };
+  }, [projectCell, storageKey, start, part, after]);
   useEffect(() => {
     if (steps) void watch(true);
     return () => {
@@ -150,7 +217,7 @@ export default function PythonCell({
     }
     requestedFocus.current = !auto;
     cancelTrace();
-    if (text === start) {
+    if (text === start && !projectCell) {
       const request = new AbortController();
       traceRequest.current = request;
       try {
@@ -171,6 +238,10 @@ export default function PythonCell({
     if (!auto) run(true);
   };
   const run = (record = false) => {
+    if (awaiting) return;
+    const before = parts.slice(0, after);
+    dirty(false);
+    compare(undefined);
     cancelTrace();
     exercise?.pending(true);
     setWatched(undefined);
@@ -207,12 +278,23 @@ export default function PythonCell({
       else {
         exercise?.pending(false);
         if (!record) exercise?.report(data.text || '', data.error || '');
+        const stale = before.some((p, i) => p !== parts[i]);
+        if (projectCell && !stale && !record && !data.error && !projectCell.solution) {
+          const result = comparePrint(data.text || '', projectCell.expected);
+          compare(result);
+        }
         finished = true;
         if (shared) warm = true;
         cleanup.current();
         setBusy(false);
         setError(data.step ? `${t.earlier(data.step)}\n${data.error}` : data.error);
-        if (data.trace) {
+        if (stale) {
+          setOutput('');
+          setError('');
+          dirty(true);
+          return;
+        }
+        if (data.trace && data.trace.steps.length) {
           setOutput('');
           setWatched({ code: text, trace: data.trace });
         } else setOutput(data.text || (data.error ? '' : t.quiet));
@@ -233,7 +315,7 @@ export default function PythonCell({
       }
       cleanup.current = () => {};
     };
-    current.postMessage({ code: text, steps: record, before: parts.slice(0, after) });
+    current.postMessage({ code: text, steps: record, before });
   };
   const stop = () => {
     cleanup.current();
@@ -243,19 +325,27 @@ export default function PythonCell({
   };
 
   return (
-    <div className="pycell">
+    <div className="pycell" data-project-cell={projectCell?.id}>
       <div className="py-head">
         <span>
           <span className="py-icon" aria-hidden="true"></span>
-          {exercise
-            ? exercise.reference
+          {projectCell?.solution
+            ? zh
+              ? '参考解法'
+              : 'Solution'
+            : projectCell?.task
               ? zh
-                ? '参考解法'
-                : 'Solution'
-              : zh
-                ? '你的代码'
-                : 'Your code'
-            : 'Python'}
+                ? '你的 Python 代码'
+                : 'Your Python'
+              : exercise
+                ? exercise.reference
+                  ? zh
+                    ? '参考解法'
+                    : 'Solution'
+                  : zh
+                    ? '你的代码'
+                    : 'Your code'
+                : 'Python'}
         </span>
         <div>
           <button
@@ -293,6 +383,7 @@ export default function PythonCell({
             onClick={() => {
               cancelTrace();
               setText(start);
+              draft(start);
               exercise?.edit(start);
               setWatched(undefined);
               setError('');
@@ -348,6 +439,7 @@ export default function PythonCell({
               setOutput('');
               setError('');
               setText(e.target.value);
+              draft(e.target.value);
               exercise?.edit(e.target.value);
               setWatched(undefined);
             }}
@@ -369,18 +461,19 @@ export default function PythonCell({
         <button
           type="button"
           className="is-main"
+          disabled={awaiting && !busy}
           onClick={busy ? stop : () => run()}
           title={busy ? t.stop : zh ? '运行 (⌘ / Ctrl + Enter)' : 'Run (⌘ / Ctrl + Enter)'}
         >
           {busy ? <Square size={16} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
           {busy ? t.stop : t.run}
         </button>
-        {!standalone && !part && !after && (
+        {!standalone && ((!part && !after) || projectCell) && (
           <button
             ref={watchButton}
             type="button"
             aria-expanded={Boolean(watched)}
-            disabled={busy}
+            disabled={busy || awaiting}
             onClick={() => void watch()}
           >
             <StepForward size={18} />
@@ -391,6 +484,59 @@ export default function PythonCell({
           ⌘ / Ctrl + Enter
         </span>
       </div>
+      {projectCell && (
+        <div className="pc-message" role="status">
+          {awaiting && <p>{zh ? '正在准备前面几步…' : 'Preparing earlier steps…'}</p>}
+          {recovered && (
+            <p>{zh ? '已恢复本标签页的草稿。' : 'Restored the draft from this tab.'}</p>
+          )}
+          {blocked && (
+            <p>
+              {zh
+                ? '本次修改无法在标签页中暂存。请复制代码保留。'
+                : 'This tab could not keep the edit. Copy the code to keep it.'}
+            </p>
+          )}
+          {outdated && (
+            <p>
+              {zh
+                ? '前面的步骤已修改。重新运行，查看现在的结果。'
+                : 'An earlier step changed. Run again for a current result.'}
+            </p>
+          )}
+          {report && (
+            <div data-compare={report.match ? 'match' : 'different'}>
+              {report.match ? (
+                <>
+                  <Check size={18} />
+                  {zh ? '输出与原例一致。' : 'Output matches the example.'}
+                </>
+              ) : (
+                <>
+                  <strong>
+                    {zh
+                      ? '第 ' + report.line + ' 行与示例不同。'
+                      : 'Line ' + report.line + ' differs from the example.'}
+                  </strong>
+                  <span>
+                    {zh ? '原例' : 'Expected'} ·{' '}
+                    {report.expected ?? (zh ? '没有这一行' : 'No line here')}
+                  </span>
+                  <span>
+                    {zh ? '本次' : 'Yours'} ·{' '}
+                    {report.actual ?? (zh ? '没有这一行' : 'No line here')}
+                  </span>
+                  <span>
+                    {zh
+                      ? '改了输入或做法，答案也可能随之改变。'
+                      : 'A different input or method can explain a different result.'}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {watched && (
         <StepView
           key={codeKey(JSON.stringify(watched.trace))}
@@ -403,8 +549,8 @@ export default function PythonCell({
         />
       )}
       <div className="pycell-out" aria-live="polite" aria-label={t.output}>
-        {output && <pre>{output}</pre>}
-        {error && <pre className="is-error">{error}</pre>}
+        {output && !outdated && <pre>{output}</pre>}
+        {error && !outdated && <pre className="is-error">{error}</pre>}
       </div>
     </div>
   );

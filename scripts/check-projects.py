@@ -139,45 +139,131 @@ def size_of(line):
     return sum(2 if HAN.match(c) or '\u3000' <= c <= '\u303f' or '\uff00' <= c <= '\uffef' else 1 for c in line)
 
 
-def package(p):
-    """One finished program per language and a page that says how to run it."""
+def contents(p):
+    """The same data, program, output and assessment as the bilingual site."""
+    brief = json.loads((ROOT/'src/data/project-briefs.json').read_text(encoding='utf-8'))[p['id']]
+
     def program(lang):
         parts = [f'# {p["title"][lang]}']
-        for i, s in enumerate(p['steps']): parts.append(f'\n# {i + 1}. {s["title"][lang]}\n' + '\n'.join(s['code'][lang]))
+        for i, s in enumerate(p['steps']):
+            parts.append(f'\n# {i + 1}. {s["title"][lang]}\n' + '\n'.join(s['code'][lang]))
         return '\n'.join(parts) + '\n'
-    def tasks(lang): return '\n'.join(f'{i + 1}. {t["ask"][lang]}' for i, t in enumerate(p['yours']))
-    readme = f"""# {p['title']['en']} / {p['title']['zh']}
 
-{p['build']['en']}
-{p['build']['zh']}
+    def instructions(lang):
+        zh = lang == 'zh'
+        tasks = '\n'.join(f'{i + 1}. {t["ask"][lang]}' for i, t in enumerate(p['yours']))
+        return f"""## {p['title'][lang]}
 
-## Run it / 运行
+{brief['ask'][lang]}
 
-You need Python 3.10 or newer, nothing else.
-需要 Python 3.10 或更新的版本，不用装别的东西。
+{p['build'][lang]}
+
+{p['scene'][lang]}
+
+### {'数据与参考结果' if zh else 'Data and baseline'}
+
+{brief['benchmark'][lang]}
+
+### {'每一步' if zh else 'Step by step'}
+
+""" + '\n'.join(f"""#### {i+1}. {s['title'][lang]}
+
+{s['text'][lang]}
+
+{s['seen'][lang]}
+
+**{'改一改' if zh else 'Change it'}**  {s['try'][lang]}
+""" for i, s in enumerate(p['steps'])) + f"""
+### {'轮到你了' if zh else 'Your tasks'}
+
+{tasks}
+
+### {'自己测试' if zh else 'Run a test'}
+
+{brief['test'][lang]}
+
+{p['limits'][lang]}
+"""
+
+    readme = """# AI Wiki · Python projects / Python 项目
+
+## Run locally / 本地运行
+
+The original data are fictional and included in the program. Use Python 3.10 or later.
+The baseline uses the standard library and a CPU. No network or GPU is required.
+The reference output was tested with CPython 3.12.4. Use that version to compare random draws.
+
+模拟数据写在程序中。基线用 Python 3.10 或更新版本、标准库和 CPU 即可。无需联网或显卡。
+参考输出用 CPython 3.12.4 验证，比较随机抽样时建议使用同一版本。
 
     python3 project-en.py
     python3 project-zh.py
+    python3 check_output.py
+    python3 check_output.py en
+    python3 check_output.py zh
 
-## Now you / 轮到你
+An exit code of zero means the printed lines match. Make a copy before changing a program.
+A different output after an edit can be exactly what you intended. A match measures output only.
+Try larger samples on the same CPU. Repeat timed runs and scale the sample size gradually.
+The optional paper extension in the reproduction project has separate requirements.
 
-{tasks('en')}
+退出码为零表示打印结果一致。修改前先复制一份。改动后输出变化可能符合预期。
+输出核对只检验打印结果。扩展数据量时可先用同一台电脑逐级增加样本并记录时间。
+复现项目的论文扩展另有依赖说明。
 
-{tasks('zh')}
+## Self-assessment / 自评
 
-The steps, with explanations and answers / 每一步的讲解和答案:
-https://ai-wiki.horace-maxwell-dong.workers.dev/en/projects/{p['id']}/
-https://ai-wiki.horace-maxwell-dong.workers.dev/zh/projects/{p['id']}/
+One point per item, five in all. Give evidence for each. / 每项一分，共五分。逐项给出证据。
 
-The data is made up for learning. / 数据是为学习编的。
-Code: MIT. Text: CC BY-SA 4.0. / 代码：MIT。文字：CC BY-SA 4.0。
-"""
+1. Identify inputs, prediction and score. / 指出输入、预测与得分。
+2. Reproduce the baseline and explain the metric. / 复现基线并解释指标。
+3. Compare one change on the same examples. / 只改一处，用同样的例子比较。
+4. Save a minimal failure. / 保留一个最小失败案例。
+5. Report a limit and a next test, with your code and seeds. / 提出一项局限和下一项测试，附代码与种子。
+
+""" + instructions('en') + '\n' + instructions('zh')
+    if p['id'] == 'reproduction':
+        readme += '\nOptional paper replication / 论文复现扩展 · [REPLICATION.md](REPLICATION.md)\n'
+    readme += '\nCode / 代码 · [MIT](LICENSE)\n\nText / 文字 · [CC BY-SA 4.0](LICENSE-CONTENT.md)\n'
+    files = {'README.md': readme, 'LICENSE': (ROOT/'LICENSE').read_text(),
+             'LICENSE-CONTENT.md': (ROOT/'LICENSE-CONTENT.md').read_text(encoding='utf-8'),
+             'check_output.py': (ROOT/'projects/check_output.py').read_text(encoding='utf-8')}
+    for lang in ('en', 'zh'):
+        files[f'project-{lang}.py'] = program(lang)
+        files[f'expected-{lang}.txt'] = ''.join('\n'.join(s['out'][lang])+'\n' for s in p['steps'])
+    if p['id'] == 'reproduction':
+        for name in ('replicate_double_q.py', 'compare_double_q.py', 'REPLICATION.md', 'double-q-results.json'):
+            files[name] = (ROOT/'projects'/name).read_text(encoding='utf-8')
+    return {k: v.encode('utf-8') for k, v in files.items()}
+
+
+def package(p):
+    files = contents(p)
     with ZipFile(ROOT / f'public/projects/{p["id"]}.zip', 'w') as archive:
-        for name, text in (('README.md', readme), ('project-en.py', program('en')), ('project-zh.py', program('zh'))):
-            info = ZipInfo(name, date_time=(2026, 12, 22, 0, 0, 0))
+        for name, text in files.items():
+            info = ZipInfo(name, date_time=(2026, 12, 26, 0, 0, 0))
             info.compress_type = ZIP_DEFLATED
             info.external_attr = 0o644 << 16
             archive.writestr(info, text)
+
+
+def verify_download(p):
+    import tempfile
+    expected = contents(p)
+    with ZipFile(ROOT / f'public/projects/{p["id"]}.zip') as archive:
+        if (sorted(archive.namelist()) != sorted(expected) or
+                any(archive.read(k) != value for k, value in expected.items())):
+            return [f"{p['id']} download needs repackaging"]
+        # Run only the known names and byte-for-byte verified files.
+        with tempfile.TemporaryDirectory() as folder:
+            for name in expected:
+                (pathlib.Path(folder)/name).write_bytes(archive.read(name))
+            result = subprocess.run([sys.executable, '-I', 'check_output.py'], cwd=folder,
+                                    capture_output=True, text=True, timeout=105)
+            if result.returncode:
+                return [f"{p['id']} output check failed: {result.stdout} {result.stderr}"]
+            print(p['id'], '·', ' / '.join(result.stdout.splitlines()))
+    return []
 
 
 if __name__ == '__main__':
@@ -188,5 +274,9 @@ if __name__ == '__main__':
         found = check(f, '--write' in flags, '--draft' in flags); bad += len(found)
         for line in found: print(line)
         if '--zip' in flags and not found: package(json.loads(f.read_text()))
+        if ('--verify-zip' in flags or '--zip' in flags) and not found:
+            errors = verify_download(json.loads(f.read_text()))
+            bad += len(errors)
+            for error in errors: print(error)
     print(f'{len(files)} projects, {bad} problems')
     sys.exit(bool(bad))

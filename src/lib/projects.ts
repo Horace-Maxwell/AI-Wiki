@@ -1,9 +1,10 @@
+import type { ProjectId } from './project-lab';
 import type { Bilingual, Locale } from './types';
 
 type Lines = Record<Locale, string[]>;
 /** One guided project: small steps that build one program, then tasks without help. */
 export interface Project {
-  id: string;
+  id: ProjectId;
   level: 1 | 2 | 3;
   minutes: number;
   /** Lessons that explain what the project uses. */
@@ -26,7 +27,7 @@ export interface Project {
 }
 
 /** Easiest first. */
-const order = [
+const order: ProjectId[] = [
   'text-classification',
   'time-series',
   'recommendation',
