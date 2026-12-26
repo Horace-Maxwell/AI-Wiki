@@ -1,3 +1,5 @@
+import { practiceProgram } from './practice-program.mjs';
+
 /** Build-only navigation for the frozen from-zero lessons. All original
  * paragraphs and cell bodies are retained, in order. No browser parsing. */
 export function lessonSections(text, path) {
@@ -56,8 +58,25 @@ export function lessonSections(text, path) {
     `<CheckPrediction lesson="${id}" locale="${locale}" />`,
     bodyWithLinks,
   ].join('\n');
-  return transformed.replace(/^<([A-Z]\w+) client:load [^\n]*?\/>$/gm, (line, name) => {
-    if (name === 'PythonCell' || name === 'Quiz') return line;
+  let bench = transformed;
+  if (id !== 'what-ai-does') {
+    const task = practiceProgram(text, id, locale);
+    const cut = transformed.indexOf('id="practice"');
+    if (cut < 0) throw Error('Practice anchor missing for ' + id);
+    const tail = transformed.slice(cut);
+    const exercise = tail.match(/^<PythonCell client:load [^\n]*?\/>$/gm);
+    if (exercise?.length !== 1) throw Error('Need one practice editor for ' + id);
+    const slot = `<PracticeBench client:load locale="${locale}" lesson="${id}" starter={${JSON.stringify(task.starter)}} solution={${JSON.stringify(task.solution)}} />`;
+    bench =
+      transformed
+        .slice(0, cut)
+        .replace(
+          'import LessonFrame from',
+          "import PracticeBench from '../../../components/lesson/PracticeBench';\nimport LessonFrame from",
+        ) + tail.replace(exercise[0], () => slot);
+  }
+  return bench.replace(/^<([A-Z]\w+) client:load [^\n]*?\/>$/gm, (line, name) => {
+    if (name === 'PythonCell' || name === 'Quiz' || name === 'PracticeBench') return line;
     return `<LessonFrame name="${name}" locale="${locale}">\n\n${line}\n\n</LessonFrame>`;
   });
 }

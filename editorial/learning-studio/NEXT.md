@@ -1,5 +1,9 @@
 # Learning studio · handoff
 
+## Exercise feedback · 2026-12-26 UTC
+
+[Practice coach inputs](coach.sha256) and [D020](../../docs/governance/DECISIONS.md) cover 44 pairs of coding exercises, their starter and example sources, 88 bilingual hints and one transfer question per pair. The first lesson teaches without a code exercise. No editorial total changed. `npm run test:practice` ran all 176 sources with repository Python. Astro checked 473 files. The 13 focused Vitest tests and four checks against the development server passed. They cover changes to answers, separated example and draft, unavailable storage, Chinese NumPy output, reloading the draft and 132 layouts (one language per exercise, alternating between them, three widths). The first layout run exposed a decorative overflow in the guide illustration. Moving its edge inside the panel cleared the same check without changing the allowed width. Final production suite follows the remaining UI work.
+
 ## Study, debug and compare · 2026-12-26 UTC
 
 [Source list](walkthroughs.sha256) and [local checks](RESEARCH.md) cover the 12 bilingual study diagrams, optional recording and debugger controls in Python cells, the eight updated Python activities and the shared playback controls. The 90 original course files and 2,000 encyclopedia articles stay intact. No new independent themes or R08 reviews.

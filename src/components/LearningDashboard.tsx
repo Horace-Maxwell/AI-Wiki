@@ -77,6 +77,12 @@ export default function LearningDashboard({
       if (Object.keys(data.projects).some((id) => !projectIds.includes(id))) throw Error('project');
       if ([...data.lessons, ...(data.lessonBookmarks ?? [])].some((id) => !lessonIds.includes(id)))
         throw Error('lesson');
+      if (
+        Object.keys(data.outputs ?? {}).some(
+          (id) => !lessonIds.includes(id) || id === 'what-ai-does',
+        )
+      )
+        throw Error('lesson output');
       if (Object.keys(data.repairs ?? {}).some((id) => !repairs.some((r) => r.id === id)))
         throw Error('repair');
       if (Object.keys(data.checkpoints ?? {}).some((id) => !stages.some((s) => s.id === id)))
@@ -95,6 +101,10 @@ export default function LearningDashboard({
     }
     if (file.current) file.current.value = '';
   }
+  const programming = lessonIds.filter((id) => id !== 'what-ai-does');
+  const nextOutput =
+    programming.find((id) => p.outputs?.[id] === false) ??
+    programming.find((id) => !p.outputs?.[id]);
   const visible = entries.filter((e) => p[tab].includes(e.id));
   return (
     <>
@@ -128,6 +138,16 @@ export default function LearningDashboard({
         >
           {zh ? '动手学 AI · 自测答对' : 'Step-by-step checks correct'} ·{' '}
           {Object.values(p.checkpoints ?? {}).filter(Boolean).length} / {stages.length} →
+        </a>
+      </p>
+      <p>
+        <a
+          href={
+            nextOutput ? `/${locale}/learn/${nextOutput}/#practice` : `/${locale}/learn/practice/`
+          }
+        >
+          {zh ? '随堂编程 · 输出相符' : 'Lesson programs with matching output'} ·{' '}
+          {programming.filter((id) => p.outputs?.[id]).length} / {programming.length} →
         </a>
       </p>
       <p>

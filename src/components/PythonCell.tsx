@@ -55,7 +55,15 @@ export default function PythonCell({
   part,
   after = 0,
   standalone = false,
+  exercise,
 }: {
+  exercise?: {
+    initial: string;
+    reference: boolean;
+    edit: (source: string) => void;
+    pending: (busy: boolean) => void;
+    report: (text: string, error: string) => void;
+  };
   code: string;
   locale: Locale;
   /** Marks a cell that is meant to fail, for scripts/check-lesson-code.py. */
@@ -71,7 +79,7 @@ export default function PythonCell({
 }) {
   const t = copy[locale];
   const start = code.trim();
-  const [text, setText] = useState(start);
+  const [text, setText] = useState(exercise?.initial ?? start);
   const [output, setOutput] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -164,6 +172,7 @@ export default function PythonCell({
   };
   const run = (record = false) => {
     cancelTrace();
+    exercise?.pending(true);
     setWatched(undefined);
     cleanup.current();
     const shared = !occupied;
@@ -175,6 +184,7 @@ export default function PythonCell({
         occupied = true;
       }
     } catch {
+      exercise?.pending(false);
       setError(t.failed);
       return;
     }
@@ -186,6 +196,7 @@ export default function PythonCell({
       cleanup.current();
       setBusy(false);
       setOutput('');
+      exercise?.pending(false);
       setError(t.failed);
     };
     const listen = ({ data }: MessageEvent) => {
@@ -194,6 +205,8 @@ export default function PythonCell({
         setOutput(t.running);
       } else if (data.type === 'failed') fail();
       else {
+        exercise?.pending(false);
+        if (!record) exercise?.report(data.text || '', data.error || '');
         finished = true;
         if (shared) warm = true;
         cleanup.current();
@@ -224,6 +237,7 @@ export default function PythonCell({
   };
   const stop = () => {
     cleanup.current();
+    exercise?.pending(false);
     setBusy(false);
     setOutput(t.stopped);
   };
@@ -232,7 +246,16 @@ export default function PythonCell({
     <div className="pycell">
       <div className="py-head">
         <span>
-          <span className="py-icon" aria-hidden="true"></span>Python
+          <span className="py-icon" aria-hidden="true"></span>
+          {exercise
+            ? exercise.reference
+              ? zh
+                ? '参考解法'
+                : 'Solution'
+              : zh
+                ? '你的代码'
+                : 'Your code'
+            : 'Python'}
         </span>
         <div>
           <button
@@ -270,6 +293,7 @@ export default function PythonCell({
             onClick={() => {
               cancelTrace();
               setText(start);
+              exercise?.edit(start);
               setWatched(undefined);
               setError('');
               setOutput('');
@@ -308,7 +332,13 @@ export default function PythonCell({
             autoComplete="off"
             aria-label={t.label}
             value={text}
-            rows={standalone ? 16 : Math.max(2, Math.min(22, rowCount))}
+            rows={
+              standalone
+                ? 16
+                : exercise
+                  ? Math.min(15, Math.max(7, rowCount + 1))
+                  : Math.max(2, Math.min(22, rowCount))
+            }
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"
@@ -318,6 +348,7 @@ export default function PythonCell({
               setOutput('');
               setError('');
               setText(e.target.value);
+              exercise?.edit(e.target.value);
               setWatched(undefined);
             }}
             onKeyDown={(e) => {

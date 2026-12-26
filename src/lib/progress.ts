@@ -10,6 +10,8 @@ export interface Progress {
   repairs?: Record<string, boolean>;
   /** Latest answer for each study checkpoint. */
   checkpoints?: Record<string, boolean>;
+  /** Latest learner output on course challenges. Trying a provided answer is separate. */
+  outputs?: Record<string, boolean>;
   /** Plain text shared by the two translations. Keys are validated section/id pairs. */
   notes?: Record<string, string>;
   /** Finished lessons of the from-zero course. */
@@ -85,6 +87,7 @@ export function parseProgress(value: unknown): Progress {
     quizzes: flags(v.quizzes),
     projects: flags(v.projects),
     ...(v.checkpoints === undefined ? {} : { checkpoints: flags(v.checkpoints) }),
+    ...(v.outputs === undefined ? {} : { outputs: flags(v.outputs) }),
     ...(v.notes === undefined ? {} : { notes: parseNotes(v.notes) }),
     ...(v.repairs === undefined ? {} : { repairs: flags(v.repairs) }),
     // Records saved before the course existed have no lessons.
