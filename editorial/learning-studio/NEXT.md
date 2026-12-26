@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Retain the first key in a practice example · 2026-12-26 UTC
+
+Removed a focus race and an overwide paper backdrop. Explicitly visited lazy plots in the phone test. Targeted browser checks passed. Run the static suite from the new build once the previous run ends.
+
+
 ## Inspect gradients on both sides of the activation · 2026-12-26 UTC
 
 Added formula sources to all seven stages. The selected output, neuron, bias and weight use the same trace. Eight step sizes compare forward and central differences. Corrected sigmoid tails in the interactive model. The older static run found two more areas to check, paper navigation and practice keyboard focus.

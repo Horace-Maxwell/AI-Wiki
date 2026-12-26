@@ -1,6 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const ready = (page: Page) => expect(page.locator('astro-island[ssr]')).toHaveCount(0);
+async function ready(page: Page) {
+  // Trigger intentionally lazy figures on a phone, then require every
+  // island to hydrate, including those below the first viewport.
+  const visible = page.locator('astro-island[client="visible"]');
+  for (const island of await visible.all()) {
+    await island.locator(':scope > :first-child').scrollIntoViewIfNeeded();
+    await expect(island).not.toHaveAttribute('ssr', '');
+  }
+  await expect(page.locator('astro-island[ssr]')).toHaveCount(0);
+}
 
 test('the model on the home page writes with the reader', async ({ page }) => {
   await page.goto('/en/');

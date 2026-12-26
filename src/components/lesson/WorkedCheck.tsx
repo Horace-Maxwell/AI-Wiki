@@ -122,7 +122,9 @@ export default function WorkedCheck({
     play(false);
     reveal(!detail);
     remember?.(tried, work.x, !detail);
-    if (!detail) requestAnimationFrame(() => jump(graph.current));
+    // The working area is always mounted. Move focus now, before the learner
+    // can Tab to a control inside it. A deferred jump can steal its first key.
+    if (!detail) jump(graph.current);
   }
   const tick = useRef(() => {});
   useEffect(() => {

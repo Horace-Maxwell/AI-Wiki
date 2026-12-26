@@ -84,6 +84,8 @@ test('first keyboard attempt controls credit and retry starts clean after a lang
   await expect.poll(() => practice(page)).toEqual({ 'backprop-1': [0, today()] });
   await section.getByRole('button', { name: 'Work it out' }).click();
   await section.getByRole('slider').press('Home');
+  await expect(section.getByRole('slider')).toBeFocused();
+  await expect(section.getByRole('slider')).toHaveValue('1');
   const pos = await correct.getAttribute('aria-keyshortcuts');
   await page.locator('[data-language-switch]').click();
   await expect(page).toHaveURL('/zh/learn/practice/?q=backprop-1');
