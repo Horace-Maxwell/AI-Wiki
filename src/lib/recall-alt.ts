@@ -39,7 +39,15 @@ export function recallAlt(d: WorkPicture, locale: Locale, show: boolean): string
       return join(
         d.labels.map(
           (label, i) =>
-            label + ' = ' + val(d.percent ? small(d.values[i]! * 100) + '%' : small(d.values[i]!)),
+            label +
+            ' = ' +
+            val(
+              d.percent
+                ? d.values[i]! < 1 && d.values[i]! >= 0.99999995
+                  ? '>99.99999%'
+                  : small(d.values[i]! * 100) + '%'
+                : small(d.values[i]!),
+            ),
         ),
       );
     case 'curve': {

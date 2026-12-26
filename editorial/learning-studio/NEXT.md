@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Compute the examples on question and path pages · 2026-12-26 UTC
+
+Inline prompts and live equations on the 72 quantitative quizzes and nine quantitative path stops. The projection, gradient and QKV example states use the same variables as their diagrams. 421 unit tests and the 94-page formula and label sweep passed. Next verify the latest static output and complete the explainer equations.
+
+
 ## Retain the first key in a practice example · 2026-12-26 UTC
 
 Removed a focus race and an overwide paper backdrop. Explicitly visited lazy plots in the phone test. Targeted browser checks passed. Run the static suite from the new build once the previous run ends.

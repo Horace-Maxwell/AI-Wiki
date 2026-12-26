@@ -303,7 +303,9 @@ export default function RecallGraph({
               const value = d.percent
                 ? u > 0 && u < 0.0005
                   ? '<0.1%'
-                  : f(100 * u, 1) + '%'
+                  : u < 1 && u >= 0.9995
+                    ? '>99.9%'
+                    : f(100 * u, 1) + '%'
                 : f(u, 3);
               return (
                 <g key={i}>

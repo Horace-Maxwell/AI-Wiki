@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { renderToString } from 'katex';
 import { paths, pathStops } from '../src/data/paths';
 import { readingQuestions } from '../src/data/path-questions';
 import { challenges, finish, scenarioText } from '../src/data/trails';
 import {
   changes,
+  trailEquation,
   prices,
   mean,
   rankAt,
@@ -53,6 +55,18 @@ describe('reading routes', () => {
       expect(start).toBeLessThanOrEqual(hi);
       for (let j = 0; j <= Math.round((hi - lo) / step); j++) {
         const x = +(lo + step * j).toFixed(5);
+        const math = trailEquation(scene, x, false);
+        if (['hours', 'validation', 'proposal'].includes(scene)) expect(math).toBeUndefined();
+        else {
+          const cn = trailEquation(scene, x, true)!;
+          expect(cn.label).toMatch(/[\u3400-\u9FFF]/);
+          for (const field of ['rule', 'value'] as const) {
+            const tex = math![field];
+            expect(tex).toBe(cn[field]);
+            expect(tex).not.toMatch(/undefined|NaN|Infinity/);
+            expect(renderToString(tex, { strict: 'error', trust: false })).toContain('annotation');
+          }
+        }
         for (const zh of [true, false]) {
           const s = explainChange(scene, x, zh);
           expect(s.length).toBeGreaterThan(8);

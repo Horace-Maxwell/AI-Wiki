@@ -5,7 +5,12 @@ test('a beginner can train the one-knob model', async ({ page }) => {
   await page.goto('/zh/learn/');
   await page.getByRole('link', { name: /从第 1 课开始/ }).click();
   await expect(page.locator('astro-island[ssr]')).toHaveCount(0);
-  await page.getByRole('button', { name: '让电脑自己拧' }).click();
+  const run = page.getByRole('button', { name: '让电脑自己拧' });
+  await run.click();
+  await expect(page.locator('.knob-score')).not.toContainText('20.4');
+  // Reading a neighboring window while this tab is still visible should
+  // leave an explicitly started run alone.
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   await expect(page.locator('.knob-score')).toContainText('1.6', { timeout: 15000 });
   await expect(page.locator('.knob-note')).not.toBeEmpty();
   await page.getByRole('button', { name: '40 杯' }).click();

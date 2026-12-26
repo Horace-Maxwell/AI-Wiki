@@ -1,3 +1,5 @@
+import { texRounded as num, texProbability as chance } from './tex-number';
+import { updatesAt } from './score-tokens';
 import { kvBytes, newPool, updatePages, pageStats } from './kv-lab';
 import { runningTotals } from './lesson-code';
 import { temperatures, sales } from './lesson-drinks';
@@ -41,8 +43,16 @@ export interface Worked {
   x: number;
   value: string;
   proof: string;
+  tex?: { rule: string; value: string };
   hint: string;
 }
+// Plain proofs remain available for announcements, Python examples and exports.
+// Keep each TeX pair beside its calculation, using only fixed labels and computed values.
+const math = (proof: string, rule: string, value: string) => ({ proof, tex: { rule, value } });
+const vec = (xs: readonly (number | string)[]) =>
+  '[' + xs.map((v) => (typeof v === 'number' ? num(v, 3) : v)).join(',') + ']';
+const col = (xs: readonly (number | string)[]) =>
+  String.raw`\begin{bmatrix}${xs.join(String.raw`\\`)}\end{bmatrix}`;
 const clean = (n: number, d = 3) => String(+n.toFixed(d)).replace('-', '−');
 const seq = (v: readonly number[]) => '[' + v.map((a) => clean(a)).join(', ') + ']';
 const range = (n: number) => Array.from({ length: n }, (_, k) => k);
@@ -92,10 +102,18 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
     hint: string,
     text: string,
     picture: WorkPicture,
-    proof: string,
+    proof: string | ReturnType<typeof math>,
     answer: string,
     value = clean(pos.x, 5),
-  ): Worked => ({ ...pos, hint, text, picture, proof, answer, value });
+  ): Worked => ({
+    ...pos,
+    hint,
+    text,
+    picture,
+    ...(typeof proof === 'string' ? { proof } : proof),
+    answer,
+    value,
+  });
   const guessWord = t('Guess', '预测'),
     loss = t('Loss', '损失'),
     score = t('Score', '分数'),
@@ -118,12 +136,20 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
         second
           ? bars([t('Training', '训练'), t('Validation', '验证')], [train, held], 2.5)
           : bars(['red', 'blue'], [red, blue], 1, true),
-        second
-          ? t(
-              `Step ${a.x} · Validation loss ≈ ${clean(held)}`,
-              `第 ${a.x} 步 · 验证损失 ≈ ${clean(held)}`,
-            )
-          : `P(away | red ball rolls) − P(away | blue ball rolls) ≈ ${clean(red - blue)}`,
+        math(
+          second
+            ? t(
+                `Step ${a.x} · Validation loss ≈ ${clean(held)}`,
+                `第 ${a.x} 步 · 验证损失 ≈ ${clean(held)}`,
+              )
+            : `P(away | red ball rolls) − P(away | blue ball rolls) ≈ ${clean(red - blue)}`,
+          second
+            ? String.raw`L_{\rm val}(${a.x})\approx ${num(held, 4)}`
+            : String.raw`\Delta p=p_{\rm red}-p_{\rm blue}`,
+          second
+            ? String.raw`L_{\rm train}(${a.x})\approx ${num(train, 4)}`
+            : String.raw`${num(red, 4)}-${num(blue, 4)}\approx ${num(red - blue, 4)}`,
+        ),
         second
           ? t(
               'A recorded run with the original English corpus, seed 17 and learning rate 0.03. Validation loss rose between steps 20 and 40. Keep independent test data for a final check.',
@@ -144,7 +170,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           t('Pair each token with every KV head in its layer.', '让每个词元和本层所有键值头配对。'),
           t('Tensor payload in MiB', '缓存张量大小（MiB）'),
           bars([a.x + ' × 2', 2 * a.x + ' × 1'], data, 8),
-          `2 × ${a.x} × 2 × 8 × 64 × 2 B = ${data[0]} MiB`,
+          math(
+            `2 × ${a.x} × 2 × 8 × 64 × 2 B = ${data[0]} MiB`,
+            String.raw`B=2LTH_{\rm KV}d_h b`,
+            String.raw`\frac{2\cdot8\cdot ${a.x}\cdot 2\cdot64\cdot2}{2^{20}}=${data[0]}\,\mathrm{MiB}`,
+          ),
           t(
             'Count keys and values in eight layers, width 64, two bytes per number. The second bar doubles tokens and halves KV heads. Both omit padding and metadata.',
             '计算八层里的键和值，每头宽度 64，每个数 2 字节。第二根柱子把词元数翻倍，键值头数减半。两者均未计填充和元数据。',
@@ -167,9 +197,13 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           changed.map.map((m) => m.join(' → ')),
           [1],
         ),
-        t(
-          `Page IDs above · ${data.pages} physical pages · ${data.slots} stored tokens`,
-          `上图为页号 · ${data.pages} 个物理页 · 存储 ${data.slots} 个词元`,
+        math(
+          t(
+            `Page IDs above · ${data.pages} physical pages · ${data.slots} stored tokens`,
+            `上图为页号 · ${data.pages} 个物理页 · 存储 ${data.slots} 个词元`,
+          ),
+          String.raw`N_{\rm pages}=\left\lceil\frac{${a.x}}4\right\rceil+1=${data.pages}`,
+          String.raw`N_{\rm stored}=${a.x}+${a.x % 4}+1=${data.slots}`,
         ),
         changed.event === 'copy'
           ? t(
@@ -195,7 +229,7 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
         ),
         t('One recorded day', '回看一天的记录'),
         flow(['20 °C', '× ' + a.x, v], [temp, knob, guessWord]),
-        `20 × ${a.x} = ${v}`,
+        math(`20 × ${a.x} = ${v}`, String.raw`\hat y=xw`, String.raw`20\cdot ${a.x}=${v}`),
         t(
           `The shop sold 62. The miss is ${Math.abs(v - 62)} cups. Turn the knob and watch the record stay fixed.`,
           `当天卖了 62 杯，差 ${Math.abs(v - 62)} 杯。转动旋钮，销售记录保持不变。`,
@@ -463,7 +497,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
             )
           : slots(['× ' + a.x, '× ' + a.x], [a.x * 10, a.x * 15], [0, 1]),
         second
-          ? `shape = (2, ${a.x})   →   2 × ${a.x} = ${2 * a.x}`
+          ? math(
+              `shape = (2, ${a.x})   →   2 × ${a.x} = ${2 * a.x}`,
+              String.raw`\operatorname{shape}(X)=(2,${a.x})`,
+              String.raw`2\times ${a.x}=${2 * a.x}`,
+            )
           : `[10, 15] * ${a.x} → ${seq(range(a.x).flatMap(() => [10, 15]))}`,
         second
           ? t(
@@ -529,9 +567,15 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           secant: derivative ? h : undefined,
           shift: lesson === 'slope' && second ? -10 : undefined,
         },
-        derivative
-          ? `h = ${clean(h, 4)}   ·   Δy / h ≈ ${clean(stepSlope(f, x, h), 5)}   ·   f′(${x}) = ${m}`
-          : `f(${x}) = ${f(x)}    ·    Δy = ${f(x + 1)} − ${f(x)} = ${f(x + 1) - f(x)}`,
+        math(
+          derivative
+            ? `h = ${clean(h, 4)}   ·   Δy / h ≈ ${clean(stepSlope(f, x, h), 5)}   ·   f′(${x}) = ${m}`
+            : `f(${x}) = ${f(x)}    ·    Δy = ${f(x + 1)} − ${f(x)} = ${f(x + 1) - f(x)}`,
+          derivative ? String.raw`f'(${x})=2\cdot ${x}=${m}` : String.raw`f(${x})=${f(x)}`,
+          derivative
+            ? String.raw`\frac{${num(f(x + h) - f(x), 8)}}{${num(h, 4)}}\approx ${num(stepSlope(f, x, h), 5)}`
+            : String.raw`\Delta y=${f(x + 1)}-${f(x)}=${f(x + 1) - f(x)}`,
+        ),
         derivative
           ? t(
               `The forward difference for x² is 2x + h. It approaches the exact slope ${m} as h shrinks. The purple tangent meets the dashed green secant at the selected point. With a tiny h they look like one line.`,
@@ -565,9 +609,17 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
             ? ['du/dx', 'dy/du', 'dy/dx']
             : [t('Cups / °C', '杯 / °C'), t('$ / cup', '美元 / 杯'), t('$ / °C', '美元 / °C')],
         ),
-        second
-          ? `u = 3 × ${a.x} = ${3 * a.x}    ·    3 × 2u = ${rate * 3}`
-          : `3 × $${a.x} = $${3 * a.x} / °C`,
+        math(
+          second
+            ? `u = 3 × ${a.x} = ${3 * a.x}    ·    3 × 2u = ${rate * 3}`
+            : `3 × $${a.x} = $${3 * a.x} / °C`,
+          second
+            ? String.raw`u=3\cdot ${a.x}=${3 * a.x}`
+            : String.raw`\frac{dR}{dT}=\frac{dR}{dN}\frac{dN}{dT}`,
+          second
+            ? String.raw`\dfrac{dy}{dx}=2u\cdot3=${rate * 3}`
+            : String.raw`${a.x}\cdot3=${3 * a.x}\,\mathrm{USD}/{}^\circ\mathrm C`,
+        ),
         second
           ? t(
               'The outer square sees u. Its slope is twice u, which must still be multiplied by the inner rate 3.',
@@ -607,9 +659,15 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
               x: u,
               slope: 2 * u,
             },
-        second
-          ? `[2, 1] − ${a.x} × [4, 2] = ${seq([u, v])}`
-          : `b = 1   ·   a² + 1 = ${clean(bowl.height(u, 1))}   ·   ∂L/∂a = ${2 * u}`,
+        math(
+          second
+            ? `[2, 1] − ${a.x} × [4, 2] = ${seq([u, v])}`
+            : `b = 1   ·   a² + 1 = ${clean(bowl.height(u, 1))}   ·   ∂L/∂a = ${2 * u}`,
+          second ? String.raw`\nabla L=(4,2)` : String.raw`L(${u},1)=${num(bowl.height(u, 1))}`,
+          second
+            ? String.raw`\binom{2}{1}-${a.x}\binom{4}{2}=\binom{${num(u)}}{${num(v)}}`
+            : String.raw`\frac{\partial L}{\partial a}=2a=${2 * u}`,
+        ),
         second
           ? t(
               `Height changes from 5 to ${clean(bowl.height(u, v))}. A step of 0.5 reaches the bottom here. A step larger than 1 ends higher than the start.`,
@@ -660,11 +718,23 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
               [t('Vector', '向量'), t('Products', '乘积'), score],
             )
           : slots(['x', 'y'], u, [0, 1]),
-        isDot
-          ? `${seq(u)} · [5, 1] = ${products[0]} + (${products[1]}) = ${dot(u, v)}`
-          : second
-            ? `x = ${u[0]}   ·   y = ${u[1]}`
-            : `${seq(u)} + [4, 1] = ${seq(ans)}`,
+        math(
+          isDot
+            ? `${seq(u)} · [5, 1] = ${products[0]} + (${products[1]}) = ${dot(u, v)}`
+            : second
+              ? `x = ${u[0]}   ·   y = ${u[1]}`
+              : `${seq(u)} + [4, 1] = ${seq(ans)}`,
+          isDot
+            ? String.raw`${vec(u)}\cdot ${vec(v)}`
+            : second
+              ? String.raw`\vec u=${vec(u)}`
+              : String.raw`${vec(u)}+${vec(v)}`,
+          isDot
+            ? String.raw`=${products[0]}+(${products[1]})=${dot(u, v)}`
+            : second
+              ? String.raw`x=${u[0]},\quad y=${u[1]}`
+              : String.raw`=${vec(ans)}`,
+        ),
         isDot
           ? t(
               'Scaling one vector scales each product and therefore the sum. Try zero or a negative factor.',
@@ -693,7 +763,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
         ),
         t('Check the inside dimensions', '先对齐内侧维度'),
         { type: 'shape', a: 2, b: 3, c: a.x, d: cols },
-        `(2 × 3) @ (${a.x} × ${cols})   →   ${ok ? '(2 × ' + cols + ')' : '3 ≠ ' + a.x}`,
+        math(
+          `(2 × 3) @ (${a.x} × ${cols})   →   ${ok ? '(2 × ' + cols + ')' : '3 ≠ ' + a.x}`,
+          String.raw`A_{2\times3}\,B_{${a.x}\times${cols}}`,
+          ok ? String.raw`(AB)_{2\times${cols}}` : String.raw`3\ne ${a.x}`,
+        ),
         ok
           ? t(
               `Each entry needs three products. There are 2 rows to choose in A and ${cols} columns to choose in B.`,
@@ -730,9 +804,19 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           max: second ? 1 : 21,
           x: a.x,
         },
-        second
-          ? `log(${a.x})   ${v === null ? t('is undefined', '无定义') : '≈ ' + clean(v)}`
-          : `exp(${clean(a.x)}) ≈ ${clean(v!)}   ·   log(exp(${clean(a.x)})) = ${clean(a.x)}`,
+        math(
+          second
+            ? `log(${a.x})   ${v === null ? t('is undefined', '无定义') : '≈ ' + clean(v)}`
+            : `exp(${clean(a.x)}) ≈ ${clean(v!)}   ·   log(exp(${clean(a.x)})) = ${clean(a.x)}`,
+          second
+            ? v === null
+              ? String.raw`0\notin\operatorname{dom}(\ln)`
+              : String.raw`\ln(${a.x})\approx ${num(v)}`
+            : String.raw`e^{${num(a.x)}}\approx ${num(v!)}`,
+          second
+            ? String.raw`\operatorname{dom}(\ln)=(0,\infty)`
+            : String.raw`\ln(e^{${num(a.x)}})=${num(a.x)}`,
+        ),
         second
           ? t(
               'The natural log is negative between 0 and 1. It has no real value at zero.',
@@ -759,9 +843,15 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           ? t('Replace and mix again', '放回后重新混匀')
           : t('Given a non-red draw', '已知摸出的球不是红色'),
         { type: 'bag', red: r, blue: b, green: g, without: !second },
-        second
-          ? `P(${t('red', '红')}) = 5 / ${r + b + g} ≈ ${clean(r / (r + b + g))}`
-          : `P(${t('blue | non-red', '蓝 | 非红')}) = ${b} / ${b + g} ≈ ${clean(b / (b + g))}`,
+        math(
+          second
+            ? `P(${t('red', '红')}) = 5 / ${r + b + g} ≈ ${clean(r / (r + b + g))}`
+            : `P(${t('blue | non-red', '蓝 | 非红')}) = ${b} / ${b + g} ≈ ${clean(b / (b + g))}`,
+          second ? String.raw`P(R)=\frac{r}{r+b+g}` : String.raw`P(B\mid R^c)=\frac{b}{b+g}`,
+          second
+            ? String.raw`=\frac{5}{${r + b + g}}\approx ${num(r / (r + b + g))}`
+            : String.raw`=\frac{${b}}{${b + g}}\approx ${num(b / (b + g))}`,
+        ),
         second
           ? t(
               'The previous draws leave the mix unchanged. Changing the number of blue balls changes the bag itself.',
@@ -801,7 +891,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           max: 145,
           shift: second ? undefined : -b,
         },
-        `2 × ${x} + (${b}) = ${2 * x + b}`,
+        math(
+          `2 × ${x} + (${b}) = ${2 * x + b}`,
+          String.raw`\hat y=2x+b`,
+          String.raw`2\cdot ${x}+(${b})=${2 * x + b}`,
+        ),
         second
           ? t(
               'Sales were recorded between 10 and 30 °C. You can evaluate the formula at 60 °C, but these data cannot establish its accuracy there.',
@@ -836,7 +930,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           sq,
           Math.max(...sq, 9),
         ),
-        `(${sq.map((s) => clean(s)).join(' + ')}) / ${sq.length} = ${clean(m)}`,
+        math(
+          `(${sq.map((s) => clean(s)).join(' + ')}) / ${sq.length} = ${clean(m)}`,
+          String.raw`L=\frac{1}{${sq.length}}\sum_{i=1}^{${sq.length}}e_i^2`,
+          String.raw`=\dfrac{${num(sum(sq))}}{${sq.length}}=${num(m, 5)}`,
+        ),
         second
           ? t(
               'Each bar is a squared miss. At w = 3 they add to 14 over five days.',
@@ -867,7 +965,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
             [down, 2, up].map((n) => Math.abs(n - at)),
             4,
           ),
-          `w − ηL′ = ${clean(down)}   ·   w + ηL′ = ${clean(up)}`,
+          math(
+            `w − ηL′ = ${clean(down)}   ·   w + ηL′ = ${clean(up)}`,
+            String.raw`w-\eta L'(w)=${num(down, 5)}`,
+            String.raw`w+\eta L'(w)=${num(up, 5)}`,
+          ),
           t(
             'Bar height is the distance to the minimum at w ≈ 3.016. Starting at 2 with slope −914, subtracting a small positive multiple moves right. Make the learning rate too large and you can overshoot.',
             '柱高是到最低点 w ≈ 3.016 的距离。从 2 出发，斜率为 −914。减去斜率乘一个小正数会向右走，学习率太大会走过头。',
@@ -888,7 +990,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
         ),
         t('Three steps from w = 2', '从 w = 2 走三步'),
         slots([0, 1, 2, 3], xs, [1, 2, 3]),
-        `w′ = 2 − ${clean(a.x, 4)} × (−914) = ${clean(xs[1]!)}`,
+        math(
+          `w′ = 2 − ${clean(a.x, 4)} × (−914) = ${clean(xs[1]!)}`,
+          String.raw`w'=w-\eta L'(w)`,
+          String.raw`2-${num(a.x, 4)}(-914)=${num(xs[1]!, 5)}`,
+        ),
         t(
           `The bottom is at 2714 / 900 ≈ 3.016. Each step multiplies the distance to it by ${clean(ratio)}. A factor below 1 draws you closer, above 1 drives you away.`,
           `最低点在 2714 / 900 ≈ 3.016。每走一步，到它的距离就乘 ${clean(ratio)}。系数小于 1 会靠近，大于 1 会远离。`,
@@ -913,7 +1019,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
         ),
         t('Two outcomes, one guess', '两种结果，一次预测'),
         bars([t('Yes', '会来'), t('No', '不来')], [p, 1 - p], 1, true),
-        `p ≈ ${clean(p)}   ·   −log(p) ≈ ${clean(-Math.log(p))}`,
+        math(
+          `p ≈ ${clean(p)}   ·   −log(p) ≈ ${clean(-Math.log(p))}`,
+          second ? String.raw`p=${num(p, 5)}` : String.raw`p=\sigma(${a.x})\approx ${num(p, 5)}`,
+          String.raw`L=-\ln p\approx ${num(-Math.log(p), 5)}`,
+        ),
         t(
           'At score zero both outcomes get 50%. A small probability on the observed outcome makes the loss large.',
           '得分为零，两种结果各占 50%。实际结果分到的概率越小，损失越大。',
@@ -947,7 +1057,13 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           ? t('One set of scores, different draws', '相同分数，不同抽样')
           : t('Shift all the scores', '把分数一起平移'),
         bars(format(scores), probs, 1, true),
-        `softmax(${seq(scores)}) ≈ ${seq(probs)}`,
+        math(
+          `softmax(${seq(scores)}) ≈ ${seq(probs)}`,
+          scale
+            ? String.raw`p_i=\frac{e^{s_i/T}}{\sum_j e^{s_j/T}}`
+            : String.raw`p_i=\frac{e^{s_i+c}}{\sum_j e^{s_j+c}}`,
+          String.raw`\mathbf p\approx ${col(probs.map((p) => chance(p)))}`,
+        ),
         scale
           ? second
             ? t(
@@ -955,8 +1071,8 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
                 '假设第一项的说法有误。在这个例子里，温度越低，这个错误反而越容易被选中。',
               )
             : t(
-                'The starting scores are 2, 1, 0. Raising temperature reduces their gaps after division and softens the distribution. Tiny shares can round to zero.',
-                '原始分数是 2、1、0。温度越高，除完的差距越小，分布越平缓。极小概率显示时可能舍入为零。',
+                'The starting scores are 2, 1, 0. Raising temperature reduces their gaps after division and softens the distribution. Very small probabilities use powers of ten.',
+                '原始分数是 2、1、0。温度越高，除完的差距越小，分布越平缓。极小概率用科学记数法显示。',
               )
           : t(
               'Adding the same number multiplies every exponential by the same factor. It cancels in the fraction. At score zero the numerator is 1.',
@@ -972,9 +1088,13 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
         t('Which days were used to pick the curve?', '哪些日子参与了选曲线？'),
         t('Mean absolute error in cups', '平均绝对误差（杯）'),
         bars([t('7 known', '已知 7 天'), t('6 new', '新 6 天')], [s.train, s.test], 10),
-        t(
-          `Known ≈ ${clean(s.train, 2)}    ·    New ≈ ${clean(s.test, 2)}`,
-          `已知 ≈ ${clean(s.train, 2)}    ·    新数据 ≈ ${clean(s.test, 2)}`,
+        math(
+          t(
+            `Known ≈ ${clean(s.train, 2)}    ·    New ≈ ${clean(s.test, 2)}`,
+            `已知 ≈ ${clean(s.train, 2)}    ·    新数据 ≈ ${clean(s.test, 2)}`,
+          ),
+          String.raw`\mathrm{MAE}_{7}\approx ${num(s.train, 2)}`,
+          String.raw`\mathrm{MAE}_{6}\approx ${num(s.test, 2)}`,
         ),
         second
           ? t(
@@ -1004,7 +1124,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
             x: 20,
             shift: -a.x,
           },
-          `[3, 10] · [20, 1] + (${clean(a.x)}) = ${70 + a.x}`,
+          math(
+            `[3, 10] · [20, 1] + (${clean(a.x)}) = ${70 + a.x}`,
+            String.raw`z=\mathbf w^\top\mathbf x+b`,
+            String.raw`70+(${a.x})=${70 + a.x}`,
+          ),
           t(
             'The first input varies along the horizontal axis. Hold the second at 1. The dashed line uses zero bias. A bias changes every score by the same amount.',
             '横轴是第一个输入，第二个输入固定为 1。虚线的偏置为 0。改变偏置，所有分数都平移相同的量。',
@@ -1021,7 +1145,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
         ),
         t('One linear unit', '一个线性单元'),
         flow([60, 10 * a.x, scoreValue], ['20 × 3', `${a.x} × 10`, t('Sum + 1', '求和 + 1')]),
-        `20 × 3 + ${a.x} × 10 + 1 = ${scoreValue}`,
+        math(
+          `20 × 3 + ${a.x} × 10 + 1 = ${scoreValue}`,
+          String.raw`z=3x_1+10x_2+1`,
+          String.raw`60+10\cdot${a.x}+1=${scoreValue}`,
+        ),
         t(
           'The weekday and weekend differ by ten cups. Add the bias once. A later activation can change this score.',
           '工作日和周末的预测相差十杯。偏置只加一次。后续激活函数还能改变分数。',
@@ -1039,9 +1167,13 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
         ),
         t('Find the bend', '找到转折处'),
         { type: 'curve', f, low: -6, high: 6, min: second ? 0 : -2, max: second ? 45 : 7, x: a.x },
-        second
-          ? `3 × ReLU(2x + 1) + 4 = ${clean(f(a.x))}`
-          : `max(0, ${clean(a.x)}) = ${clean(relu(a.x))}`,
+        math(
+          second
+            ? `3 × ReLU(2x + 1) + 4 = ${clean(f(a.x))}`
+            : `max(0, ${clean(a.x)}) = ${clean(relu(a.x))}`,
+          second ? String.raw`f(x)=3\max(0,2x+1)+4` : String.raw`f(x)=\max(0,x)`,
+          String.raw`f(${a.x})=${num(f(a.x))}`,
+        ),
         second
           ? t(
               'Removing ReLU gives the straight line 6x + 7. Here the left arm is flat until x reaches −0.5.',
@@ -1068,9 +1200,15 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           ? t('Inside a hidden layer', '隐藏层里有什么？')
           : t('An XOR network', '一个异或网络'),
         { type: 'fork', x: left, y: right, h1, h2, out: v },
-        second
-          ? `[a, b] = [${left}, ${right}]  →  [h₁, h₂] = [${h1}, ${h2}]  →  ${v}`
-          : `out = ${h1} − 2 × ${h2} = ${v}`,
+        math(
+          second
+            ? `[a, b] = [${left}, ${right}]  →  [h₁, h₂] = [${h1}, ${h2}]  →  ${v}`
+            : `out = ${h1} − 2 × ${h2} = ${v}`,
+          second
+            ? String.raw`${vec([left, right])}\longrightarrow ${vec([h1, h2])}`
+            : String.raw`y=h_1-2h_2`,
+          String.raw`y=${h1}-2\cdot${h2}=${v}`,
+        ),
         t(
           'h₁ = ReLU(a + b). h₂ = ReLU(a + b − 1). These two intermediate numbers are computed inside the network. The training labels only specify the final result here.',
           'h₁ = ReLU(a + b)，h₂ = ReLU(a + b − 1)。两个中间量由网络算出来，这里的训练标签只指定最终结果。',
@@ -1096,9 +1234,13 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
               '∂L/∂w₂',
             ],
           ),
-          a.x
-            ? t('Read h = 6   →   6 × 8 = 48', '读取 h = 6   →   6 × 8 = 48')
-            : t('Rebuild h = 3 × 2   →   6 × 8 = 48', '重算 h = 3 × 2   →   6 × 8 = 48'),
+          math(
+            a.x
+              ? t('Read h = 6   →   6 × 8 = 48', '读取 h = 6   →   6 × 8 = 48')
+              : t('Rebuild h = 3 × 2   →   6 × 8 = 48', '重算 h = 3 × 2   →   6 × 8 = 48'),
+            a.x ? 'h=6' : String.raw`h=3\cdot2=6`,
+            String.raw`\frac{\partial L}{\partial w_2}=8h=48`,
+          ),
           t(
             'With w₁ = 3, x = 2 and w₂ = 4, the prediction is 24. The loss (24 − 20)² sends back 8. Either way you need h to multiply by 8. Rebuilding h costs one extra multiplication.',
             '取 w₁ = 3、x = 2、w₂ = 4，预测为 24。损失 (24 − 20)² 传回斜率 8。两种做法都要用 h 乘 8，重算 h 多一次乘法。',
@@ -1122,7 +1264,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           back: true,
           weights: [b.dH, b.dOut, 1],
         },
-        `∂L/∂w₂ = 2(${b.out} − 20) × ${b.h} = ${b.dW2}`,
+        math(
+          `∂L/∂w₂ = 2(${b.out} − 20) × ${b.h} = ${b.dW2}`,
+          String.raw`\frac{\partial L}{\partial w_2}=2(\hat y-y)h`,
+          String.raw`=2(${b.out}-20)\cdot ${b.h}=${b.dW2}`,
+        ),
         t(
           `h = 2 × ${a.x}. Then out = 4h. The loss is (out − 20)². Orange numbers give the slope of loss at each node. Save h or recompute it before multiplying.`,
           `h = 2 × ${a.x}，out = 4h，损失为 (out − 20)²。橙色数字是损失对各节点的斜率。乘之前可读取保存的 h，也能重算。`,
@@ -1159,12 +1305,26 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           values: [guessWord, loss, t('Slopes', '斜率'), t('Update', '更新')],
           active: a.x - 1,
         },
-        [
-          `2 × 3 × 4 = ${b.out}`,
-          `(24 − 20)² = ${b.loss}`,
-          `∂L/∂w₂ = 8 × 6 = ${b.dW2}`,
-          `w₂′ = 4 − 0.01 × 48 = ${4 - 0.01 * b.dW2}`,
-        ][a.x - 1]!,
+        math(
+          [
+            `2 × 3 × 4 = ${b.out}`,
+            `(24 − 20)² = ${b.loss}`,
+            `∂L/∂w₂ = 8 × 6 = ${b.dW2}`,
+            `w₂′ = 4 − 0.01 × 48 = ${4 - 0.01 * b.dW2}`,
+          ][a.x - 1]!,
+          [
+            String.raw`\hat y=w_2w_1x`,
+            String.raw`L=(\hat y-y)^2`,
+            String.raw`\dfrac{\partial L}{\partial w_2}=2(\hat y-y)h`,
+            String.raw`w'_2=w_2-\eta\frac{\partial L}{\partial w_2}`,
+          ][a.x - 1]!,
+          [
+            String.raw`4\cdot3\cdot2=${b.out}`,
+            String.raw`(24-20)^2=${b.loss}`,
+            String.raw`8\cdot6=${b.dW2}`,
+            String.raw`4-0.01\cdot48=${4 - 0.01 * b.dW2}`,
+          ][a.x - 1]!,
+        ),
         t(
           'Follow the second weight through one training step. The gradient uses the prediction made before the update.',
           '跟着第二个权重走一轮。梯度计算使用更新之前的预测。',
@@ -1185,7 +1345,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
         ),
         t('One filter across a row', '用一个卷积核扫一行'),
         { type: 'grid', a: patch, b: kernel, accent: a.x, value: String(v) },
-        `3 × (${patch[0]![2]} − ${patch[0]![0]}) = ${v}`,
+        math(
+          `3 × (${patch[0]![2]} − ${patch[0]![0]}) = ${v}`,
+          String.raw`s=\sum_{r,c} K_{rc}X_{rc}`,
+          String.raw`3(${patch[0]![2]}-${patch[0]![0]})=${v}`,
+        ),
         t(
           'In this 6 × 6 image each row is 000111. The same nine weights give 16 values at stride 1 with no padding. Try column 3 to get a solid white patch.',
           '这幅 6 × 6 图的每行都是 000111。步长为 1，不填充，同样的九个权重给出 16 个值。移到第 3 列（从 0 数）看看全白区域。',
@@ -1210,7 +1374,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
             1,
             true,
           ),
-          `0.5 ^ ${a.x} ≈ ${clean(signal, 8)}`,
+          math(
+            `0.5 ^ ${a.x} ≈ ${clean(signal, 8)}`,
+            String.raw`h_{1+k}=h_1\left(\tfrac12\right)^k`,
+            String.raw`2^{-${a.x}}\approx ${num(signal, 8)}`,
+          ),
           t(
             'Bar labels count later steps. With no new input the state halves at each step. A change in the first state also has this diminishing effect on the last. Other recurrent weights can preserve or amplify a signal.',
             '柱子下方是又走了几步。后续输入为零，状态每步减半。最初状态的变动对最后状态的影响也按这个比例减弱。换别的循环权重，信号也可能保留或放大。',
@@ -1227,7 +1395,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
         ),
         t('When does a signal fade?', '什么时候信号会衰减？'),
         bars(['1', '2', '3', '4', '5'], v, Math.max(1, ...v)),
-        `h₃ = ${a.x} × ${a.x} = ${clean(v[2]!)}`,
+        math(
+          `h₃ = ${a.x} × ${a.x} = ${clean(v[2]!)}`,
+          String.raw`h_3=\alpha^2 h_1`,
+          String.raw`${a.x}^2=${num(v[2]!, 4)}`,
+        ),
         t(
           'This toy recurrence keeps one number. Below 1 the signal shrinks, at 1 it persists, above 1 it grows. Real hidden states can mix many such directions.',
           '这个简化递推只存一个数。系数小于 1 时信号减弱，等于 1 时保留，大于 1 时增强。实际隐藏状态可以混合许多方向。',
@@ -1263,7 +1435,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           ),
           t('Feed the choice back in', '把刚抽出的词送回去'),
           slots(range(drawn.length), drawn, [a.x - 1, a.x]),
-          `P(${last} | ${previous}) = ${options.get(last)} / ${sum([...options.values()])}`,
+          math(
+            `P(${last} | ${previous}) = ${options.get(last)} / ${sum([...options.values()])}`,
+            String.raw`P(\mathrm{${last}}\mid\mathrm{${previous}})`,
+            String.raw`=\dfrac{${options.get(last)}}{${sum([...options.values()])}}`,
+          ),
           t(
             'We replay fixed draws from the pair counts in “the cat sat on the mat the cat ran”. Each sampled word selects the next row. A GPT can use much more of the text each time.',
             '这里用固定的随机数，按 the cat sat on the mat the cat ran 中的词对频数逐个抽取。每个新词都决定查表的下一行。GPT 每次可以利用更长的上文。',
@@ -1280,7 +1456,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
         t('Only count positions immediately after “the”.', '只数紧跟在 the 后面的位置。'),
         t('A tiny next-word table', '一张小小的下词表'),
         bars(['cat', 'mat'], [row.get('cat')! / n, hits / n], 1, true),
-        `P(mat | the) = ${hits}/${n} ≈ ${clean(hits / n)}`,
+        math(
+          `P(mat | the) = ${hits}/${n} ≈ ${clean(hits / n)}`,
+          String.raw`P(\mathrm{mat}\mid\mathrm{the})`,
+          String.raw`=\frac{${hits}}{${n}}\approx ${num(hits / n, 4)}`,
+        ),
         t(
           'This model counts adjacent pairs. After choosing a word it can use that word’s row for the next draw. A Transformer can use a longer history.',
           '这个模型数相邻词对。抽出一个词后，就能用它的那一行接着抽。Transformer 能用上更长的历史。',
@@ -1354,7 +1534,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           ),
           t('Shared contexts, different meanings', '语境相似，词义不同'),
           slots(['smaller', 'larger', 'slept'], [seq(start), seq(other), seq(third)], [0, 1]),
-          `‖smaller − larger‖₂ = √((4 − 4)² + (1 − ${a.x})²) = ${Math.abs(1 - a.x)}`,
+          math(
+            `‖smaller − larger‖₂ = √((4 − 4)² + (1 − ${a.x})²) = ${Math.abs(1 - a.x)}`,
+            String.raw`d=\lVert u-v\rVert_2`,
+            String.raw`\sqrt{0^2+(1-${a.x})^2}=${num(Math.abs(1 - a.x))}`,
+          ),
           t(
             'These are invented vectors. Opposites can appear in the same contexts during training. Short distance here only says the two rows are close. It cannot tell you whether their meanings agree.',
             '这里用假设的向量。训练时，反义词也可能常常出现在相似的语境里。这里距离短只表示两行靠近，不能据此判断词义是否相同。',
@@ -1377,7 +1561,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
         ),
         t('Look up one row', '取出一行向量'),
         slots(words, rows.map(seq), [a.x]),
-        `cat · ${words[a.x]} = [4, 1] · ${seq(v)} = ${dot(rows[0], v)}`,
+        math(
+          `cat · ${words[a.x]} = [4, 1] · ${seq(v)} = ${dot(rows[0], v)}`,
+          String.raw`\mathbf e_{\rm cat}^\top \mathbf e_{\rm ${words[a.x]}}`,
+          String.raw`${vec(rows[0])}\cdot${vec(v)}=${dot(rows[0], v)}`,
+        ),
         second
           ? t(
               'These rows are hand-picked. In learned tables even opposites can share contexts, as in “a ___ room”. Similar contexts can lead to nearby vectors.',
@@ -1398,7 +1586,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           t('A large coefficient multiplies what number?', '大权重究竟乘了多大的数？'),
           t('Fixed weights, changing values', '权重不变，值在变'),
           bars(['0.80 × ' + a.x, '0.15 × 4', '0.05 × 10'], parts, 2.4),
-          `0.8 × ${a.x} + 0.15 × 4 + 0.05 × 10 = ${clean(sum(parts))}`,
+          math(
+            `0.8 × ${a.x} + 0.15 × 4 + 0.05 × 10 = ${clean(sum(parts))}`,
+            String.raw`o=\sum_i a_i v_i`,
+            String.raw`0.8\cdot ${a.x}+0.6+0.5=${num(sum(parts), 4)}`,
+          ),
           t(
             'Each bar is a term in one head’s weighted sum. At value 0 the largest weight contributes zero. Later projections and layers can change how this mixture affects a prediction.',
             '每根柱子都是单个头加权和中的一项。值为 0 时，最大的权重贡献也是 0。后续投影和网络层还会改变混合结果对预测的作用。',
@@ -1420,7 +1612,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
         ),
         t('One weighted mixture', '一次加权混合'),
         bars(['cat', 'sat', 'because'], weights, 1, true),
-        `V = [1, 0], [0, 1], [1, 1]   →   ${seq(v)}`,
+        math(
+          `V = [1, 0], [0, 1], [1, 1]   →   ${seq(v)}`,
+          String.raw`o=a^\top\! \begin{bmatrix}1&0\\0&1\\1&1\end{bmatrix}`,
+          String.raw`o\approx ${vec(v)}`,
+        ),
         t(
           'Softmax on three finite scores gives positive weights summing to one before rounding. The mixture describes one head at one step. Later layers can change the prediction.',
           '三个有限分数经 softmax 得到的权重都为正，舍入前之和为 1。图中只描述一个头的一步混合，后面的层还能改变预测。',
@@ -1444,7 +1640,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           ),
           t('One query compares two keys', '一个查询比较两个键'),
           bars(['[1, 1]', '[1, ' + a.x + ']'], weights, 1, true),
-          `Q · K → ${seq(scores)}    ·    ${t('Mixture', '混合结果')} ≈ ${seq(out)}`,
+          math(
+            `Q · K → ${seq(scores)}    ·    ${t('Mixture', '混合结果')} ≈ ${seq(out)}`,
+            String.raw`qK^\top=${vec(scores)}`,
+            String.raw`a^\top V\approx ${vec(out)}`,
+          ),
           t(
             'Match Q = [1, 2] to the two keys below the bars. Divide by √2 and apply softmax. Those weights mix the same two values [2, 0] and [1, 3] each time.',
             '用 Q = [1, 2] 匹配柱子下方两个键。点积除以 √2，再做 softmax。每次用所得权重混合相同的两个值 [2, 0] 和 [1, 3]。',
@@ -1461,7 +1661,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
         ),
         t('One query, two keys', '一个查询，两个键'),
         bars(['the', 'cat'], att.weights, 1, true),
-        `Q · K → ${seq(att.scores)}   ·   softmax(${seq(att.scaled)}) ≈ ${seq(att.weights)}`,
+        math(
+          `Q · K → ${seq(att.scores)}   ·   softmax(${seq(att.scaled)}) ≈ ${seq(att.weights)}`,
+          String.raw`s=${a.x ? String.raw`\dfrac{${vec(att.scores)}}{\sqrt{2}}` : vec(att.scores)}`,
+          String.raw`\operatorname{softmax}(s)\approx ${vec(att.weights)}`,
+        ),
         t(
           'The query [1, 2] meets keys [1, 1] and [1, 2]. Scaling the two scores before softmax makes the result less extreme. The weights mix the values.',
           '查询 [1, 2] 与两个键 [1, 1]、[1, 2] 匹配。先缩放两个分数再做 softmax，分布就没那么极端。权重随后用于混合值。',
@@ -1481,10 +1685,14 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           ),
           t('What leaks past the mask?', '掩码漏掉了多少？'),
           bars(['the', 'cat', 'sat', 'down'], weights, 1, true),
-          t('Future weight', '未来位置总权重') +
-            ' ≈ ' +
-            clean(100 * sum(weights.slice(2)), 2) +
-            '%',
+          math(
+            t('Future weight', '未来位置总权重') +
+              ' ≈ ' +
+              clean(100 * sum(weights.slice(2)), 2) +
+              '%',
+            String.raw`e^{${a.x ? String.raw`-\infty` : 0}}=${a.x ? 0 : 1}`,
+            String.raw`a_3+a_4\approx ${num(100 * sum(weights.slice(2)), 2)}\%`,
+          ),
           t(
             'We are reading cat. A future score of zero still adds exp(0) = 1 to the denominator. The limit of exp(s) as s falls toward −∞ is zero.',
             '读到 cat 时，未来分数填 0 仍会给分母贡献 exp(0) = 1。让 s 趋向 −∞，exp(s) 才趋向 0。',
@@ -1503,7 +1711,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
         ),
         t('Hide only future positions', '只遮住未来位置'),
         bars(['the', 'cat', 'sat', 'down'], weights, 1, true),
-        '[' + scores.map((q) => (q === -Infinity ? '−∞' : q)).join(', ') + '] → ' + seq(weights),
+        math(
+          '[' + scores.map((q) => (q === -Infinity ? '−∞' : q)).join(', ') + '] → ' + seq(weights),
+          String.raw`s=${vec(scores.map((v) => (v === -Infinity ? String.raw`-\infty` : v)))}`,
+          String.raw`a\approx ${col(weights.map((x) => chance(x)))}`,
+        ),
         t(
           'Hold the raw scores [2, 1, 1, 0] fixed to isolate the mask. The current word can see itself. Future slots have zero weight because exp(−∞) = 0.',
           '为单看掩码的作用，这里固定分数 [2, 1, 1, 0]。当前词能看见自己。未来位置权重为零，因为 exp(−∞) = 0。',
@@ -1528,7 +1740,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
             [clean(values[a.x - 1]!), clean(mix), clean(relu(mix - 3))],
             [t('Edited value', '改动后的值'), t('Attention', '注意力'), t('MLP', '前馈')],
           ),
-          `${seq(weights)} · ${seq(values)} = ${clean(mix)}   →   ReLU(${clean(mix)} − 3) = ${clean(relu(mix - 3))}`,
+          math(
+            `${seq(weights)} · ${seq(values)} = ${clean(mix)}   →   ReLU(${clean(mix)} − 3) = ${clean(relu(mix - 3))}`,
+            String.raw`o=a^\top v=${num(mix)}`,
+            String.raw`\max(0,${num(mix)}-3)=${num(relu(mix - 3))}`,
+          ),
           t(
             'Start with values [1, 2, 4] and add 1 to one. One output row mixes all three with fixed weights. The toy feed-forward function works on that row alone. This isolates two operations and omits normalization and residuals.',
             '从 [1, 2, 4] 出发，只给一个值加 1。一个输出行按固定权重混合三行。简化前馈函数只处理该行。为单看这两个操作，这里略去归一化和残差。',
@@ -1547,7 +1763,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           ['6 × 4', '6 × 4', '6 × 4'],
           [t('In', '输入'), t('Attention', '注意力'), t('MLP out', '前馈输出')],
         ),
-        `6 × 4  →  ${a.x} × [${t('block', '块')}]  →  6 × 4`,
+        math(
+          `6 × 4  →  ${a.x} × [${t('block', '块')}]  →  6 × 4`,
+          String.raw`X_0\in\mathbb R^{6\times4}`,
+          String.raw`X_{${a.x}}\in\mathbb R^{6\times4}`,
+        ),
         t(
           'Each of these blocks mixes rows with attention, then applies one feed-forward network separately to every row. Internal widths may expand. Each block returns to width 4 for the residual sum.',
           '这里每个块先用注意力混合行，再对每一行分别应用同一前馈网络。内部宽度可以增大。为了做残差相加，块的输出宽度回到 4。',
@@ -1555,7 +1775,7 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
       );
     }
     case 'train-tiny-gpt': {
-      const a = input(t('Thousands of updates', '千次更新'), second ? 14 : 1, 0, 14),
+      const a = input(t('Updates completed', '已完成的更新次数'), second ? 14 : 1, 0, 14),
         v = lossLog[a.x]!;
       return result(
         a,
@@ -1563,7 +1783,7 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           'Which quantity is averaged before you take the exponential?',
           '取指数之前，先对什么量求了平均？',
         ),
-        t('Recorded held-out loss', '留出损失实测记录'),
+        t('Held-out loss by log entry', '各次记录的留出损失'),
         {
           type: 'curve',
           low: 0,
@@ -1575,11 +1795,16 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
             lossLog[Math.min(14, Math.ceil(n))]! * (n % 1),
           x: a.x,
         },
-        `exp(−${v}) ≈ ${clean(Math.exp(-v), 5)} ≈ 1 / ${clean(Math.exp(v), 1)}`,
-        t(
-          'Each dot in the training log summarizes text set aside for evaluation. This converts the mean loss in natural log units to the geometric mean probability. The line connects recorded points.',
-          '训练记录里的每个点都汇总了特意留作评估的文本。这里将自然对数单位的平均损失换算成几何平均概率，线段连接已记录的点。',
+        math(
+          `exp(−${v}) ≈ ${clean(Math.exp(-v), 5)} ≈ 1 / ${clean(Math.exp(v), 1)}`,
+          String.raw`p_{\rm geom}=e^{-${v}}`,
+          String.raw`\approx ${num(Math.exp(-v), 5)}\approx\dfrac{1}{${num(Math.exp(v), 1)}}`,
         ),
+        t(
+          'Each dot is a log entry. The first follows update 1, then 1,001, 2,001 and so on through 13,001. The last follows update 14,000. Exponentiating the mean loss gives perplexity. Its reciprocal is the geometric mean probability of the observed tokens.',
+          '每个点是一条记录。第一条在更新 1 次后写入，随后是 1,001、2,001 次，依此类推到 13,001 次，最后一条是 14,000 次。平均损失取指数得到困惑度。它的倒数是模型为实际出现的词元分配的概率的几何平均数。',
+        ),
+        String(updatesAt(a.x, lossLog.length)),
       );
     }
     case 'chat-assistant': {
@@ -1619,7 +1844,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           ),
           t('Could the likely answer be wrong?', '高概率答案也会错吗？'),
           bars(['302', '312'], p, 1, true),
-          `P(312) = exp(${a.x}) / (exp(2) + exp(${a.x})) ≈ ${clean(p[1]!)}`,
+          math(
+            `P(312) = exp(${a.x}) / (exp(2) + exp(${a.x})) ≈ ${clean(p[1]!)}`,
+            String.raw`P(312)=\frac{e^{${a.x}}}{e^2+e^{${a.x}}}`,
+            String.raw`\approx ${num(p[1]!, 4)}`,
+          ),
           t(
             'In this invented two-answer model each total is one token. The correct total stays at 302 even when the score for 312 rises. A score measures a preference in this context. Check the arithmetic separately.',
             '这里假设只有两个备选答案，每个合计数各占一个词元。312 的分数再高，正确合计仍是 302。分数反映模型在此处的偏好，计算还得单独核对。',
@@ -1637,7 +1866,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           ),
           t('Three notes and a query', '三条笔记和一个查询'),
           bars([t('Hours', '时间'), t('Price', '价格'), t('Recipe', '配料')], scores, 21),
-          `[0, ${a.x}, 1]  →  ${seq(scores)}`,
+          math(
+            `[0, ${a.x}, 1]  →  ${seq(scores)}`,
+            String.raw`q=${vec([0, a.x, 1])}`,
+            String.raw`Dq^\top=${col(scores)}`,
+          ),
           t(
             'Our note rows are [5,0,0], [0,5,1] and [0,1,5]. The app ranks dot products and puts selected text in the prompt. A price for tea says nothing about delivery charges.',
             '三行分别是 [5,0,0]、[0,5,1]、[0,1,5]。应用按点积排名，再把选中的文字放进提示词。茶价无法说明配送费。',
@@ -1661,7 +1894,11 @@ export function workFor(key: string, locale: Locale, requested?: number): Worked
           [...sales],
           range(a.x),
         ),
-        values.join(' + ') + ' = ' + s,
+        math(
+          values.join(' + ') + ' = ' + s,
+          String.raw`S_{${a.x}}=\sum_{i=1}^{${a.x}}x_i`,
+          String.raw`${values.join('+')}=${s}`,
+        ),
         lesson === 'limits'
           ? t(
               `A confident reply claims the five days total 302. With ${a.x} of the five entries the sum is ${s}. Check the source and all five entries. Tone cannot validate them.`,

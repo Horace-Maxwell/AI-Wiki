@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { renderToString } from 'katex';
 import { compareRun, workFor, type WorkPicture } from '../src/lib/recall';
 import { recallAlt } from '../src/lib/recall-alt';
 import { lessonOrder } from '../src/data/lessons';
@@ -42,6 +43,48 @@ function check(d: WorkPicture) {
   } else if (d.type === 'steps') expect(d.active >= 0 && d.active < 4).toBeTruthy();
 }
 describe('Worked examples in the two languages', () => {
+  it('renders identical, finite TeX in both languages, retaining the plain working for live announcements', () => {
+    let frames = 0,
+      questions = 0;
+    for (const id of all)
+      for (const k of [id + '-1', id + '-2']) {
+        const w = workFor(k, 'en');
+        if (!w.tex) {
+          expect(workFor(k, 'zh').tex).toBeUndefined();
+          continue;
+        }
+        questions++;
+        for (let i = 0; i <= Math.round((w.max - w.min) / w.step); i++) {
+          const x = Number((w.min + i * w.step).toFixed(8));
+          const en = workFor(k, 'en', x),
+            zh = workFor(k, 'zh', x);
+          expect(en.tex, k).toEqual(zh.tex);
+          for (const tex of [en.tex!.rule, en.tex!.value]) {
+            expect(tex, k).not.toMatch(/undefined|NaN|Infinity|[0-9]e[+-]\d|\[object/);
+            const html = renderToString(tex, {
+              strict: 'error',
+              trust: false,
+              maxExpand: 300,
+              maxSize: 15,
+            });
+            expect(html, k).toContain('<annotation');
+          }
+          frames++;
+        }
+      }
+    expect([questions, frames]).toEqual([72, 754]);
+    expect(workFor('backprop-1', 'en', 4).tex!.value).toContain('=192');
+    expect(workFor('no-peeking-2', 'en', 1).tex!.rule).toContain(String.raw`-\infty`);
+    expect(workFor('sampling-2', 'en', 0.1).tex!.value).toContain(String.raw`\times10`);
+    expect(workFor('exp-log-2', 'zh', 0).tex!.rule).toContain(String.raw`\notin`);
+    for (const [i, label] of [
+      [0, 1],
+      [1, 1001],
+      [13, 13001],
+      [14, 14000],
+    ] as const)
+      expect(workFor('train-tiny-gpt-1', 'zh', i).value).toBe(String(label));
+  });
   it('covers distinct paired examples, all slider positions and ten kinds of drawing', () => {
     const kinds = new Set<string>();
     let n = 0;

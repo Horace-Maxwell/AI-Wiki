@@ -17,6 +17,10 @@ export default function OneKnob({ locale }: { locale: Locale }) {
   const [path, setPath] = useState([2]);
   const [day, select] = useState(2);
   const [auto, play] = useState(false);
+  // The initial server render shows the chart. Accept playback only once
+  // React has attached the controls, even on a slow first visit.
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
   const k = path.at(-1)!;
   const next = turn(k, interval);
   const selected = days[day]!;
@@ -65,13 +69,11 @@ export default function OneKnob({ locale }: { locale: Locale }) {
   }, [auto, k, next, done, interval, fine]);
   useEffect(() => {
     if (!auto) return;
-    const pause = () => play(false);
-    document.addEventListener('visibilitychange', pause);
-    window.addEventListener('blur', pause);
-    return () => {
-      document.removeEventListener('visibilitychange', pause);
-      window.removeEventListener('blur', pause);
+    const pause = () => {
+      if (document.hidden) play(false);
     };
+    document.addEventListener('visibilitychange', pause);
+    return () => document.removeEventListener('visibilitychange', pause);
   }, [auto]);
   const change = (values: number[]) => {
     play(false);
@@ -143,11 +145,20 @@ export default function OneKnob({ locale }: { locale: Locale }) {
         </div>
 
         <div className="sales-actions">
-          <button className="is-main" type="button" disabled={done} onClick={() => play(!auto)}>
+          <button
+            className="is-main"
+            type="button"
+            disabled={!ready || done}
+            onClick={() => {
+              if (auto) return play(false);
+              setPath((prev) => [...prev, next]);
+              play(next !== turn(next, interval));
+            }}
+          >
             {auto ? <Pause /> : <Play />}
             {auto ? (zh ? '暂停' : 'Pause') : zh ? '让电脑自己拧' : 'Let the computer turn it'}
           </button>
-          <button type="button" disabled={done} onClick={() => change([...path, next])}>
+          <button type="button" disabled={!ready || done} onClick={() => change([...path, next])}>
             <StepForward />
             {zh ? '走一步' : 'Step'}
           </button>

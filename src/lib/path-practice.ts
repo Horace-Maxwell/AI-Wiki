@@ -1,3 +1,4 @@
+import { texNumber as n } from './tex-number';
 import type { Scenario } from '../data/trails';
 
 export const changes: Record<Scenario, [number, number, number, number, string, string]> = {
@@ -43,6 +44,79 @@ export const scaled = (root: number) => 8 / Math.sqrt(root * root);
 export function avgChange(n: number) {
   return pairs.slice(0, n).reduce((s, [a, b]) => s + b - a, 0) / n;
 }
+/** Keep non-numerical stops focused on the primary evidence. All inputs are
+ * finite stops from changes or the validated, one-use language handoff. */
+export function trailEquation(scene: Scenario, x: number, zh: boolean) {
+  const t = (en: string, cn: string) => (zh ? cn : en);
+  const pair = (label: string, rule: string, value: string) => ({ label, rule, value });
+  switch (scene) {
+    case 'prices': {
+      const [a, b] = prices(x);
+      return pair(
+        t('Price of the same order in dollars', '同一笔订单，两家的金额（美元）'),
+        String.raw`[${x},3]\begin{bmatrix}2&4\\3&2\end{bmatrix}`,
+        String.raw`=[${a},${b}]`,
+      );
+    }
+    case 'slope':
+      return pair(
+        t('Add the two paths', '同一个 w，两条路径相加'),
+        String.raw`L'(w)=2(w-3)+3`,
+        String.raw`L'(${n(x)})=${n(2 * (x - 3))}+3=${n(2 * x - 3)}`,
+      );
+    case 'reward':
+      return pair(
+        t('Move a fraction of the way to the target', '朝目标走一小步'),
+        String.raw`\begin{aligned}y&=r+\gamma\max_{a'}Q(s',a')\\Q'&=Q+\alpha(y-Q)\end{aligned}`,
+        String.raw`2+${n(x)}(4-2)=${n(bellman(x))}`,
+      );
+    case 'center':
+      return pair(
+        t('Fit the mean on training rows only', '均值只用训练数据估计'),
+        String.raw`\bar x=\frac{2+4+6}{3}=4`,
+        String.raw`x_{\rm test}-\bar x=${x}-4=${x - 4}`,
+      );
+    case 'rank': {
+      const { count, p, r } = rankAt(x);
+      return pair(
+        t('Returned versus relevant', '一个分母是返回条数，另一个是全部相关条数'),
+        String.raw`P@${x}=\frac{${count}}{${x}}\approx ${n(p, 1)}\%`,
+        String.raw`R@${x}=\frac{${count}}{6}\approx ${n(r, 1)}\%`,
+      );
+    }
+    case 'canary': {
+      const { failed, requests, pooled } = newVersion(x);
+      return pair(
+        t('Same failures, different denominators', '相同的失败次数，不同的分母'),
+        String.raw`p_{\rm new}=\frac{${failed}}{${requests}}=20\%`,
+        String.raw`p_{\rm all}=\frac{${failed}}{10\,000}=${n(pooled, 3)}\%`,
+      );
+    }
+    case 'scale':
+      return pair(
+        t('Scale one attention score', '缩放一个注意力分数'),
+        String.raw`s=\frac{q^\top k}{\sqrt{d_k}}`,
+        String.raw`s=\dfrac{8}{\sqrt{${x * x}}}\approx ${n(scaled(x), 3)}`,
+      );
+    case 'seeds': {
+      const diff = pairs.slice(0, x).map(([a, b]) => b - a);
+      return pair(
+        t('Mean change in percentage points', '平均变化，单位是百分点'),
+        String.raw`\bar\Delta=\frac1n\sum_{i=1}^n(b_i-a_i)`,
+        String.raw`\bar\Delta=\frac{${diff.map((v) => n(v, 1, true)).join('+')}}{${x}}=${n(avgChange(x))}`,
+      );
+    }
+    case 'shift':
+      return pair(
+        t('Margin above the target, in percentage points', '超出目标的百分点数，负数表示未达标'),
+        String.raw`m=100(p_C-0.90)`,
+        String.raw`m=${x}-90=${x - 90}`,
+      );
+    default:
+      return undefined;
+  }
+}
+
 export function explainChange(id: Scenario, x: number, zh: boolean) {
   const t = (en: string, cn: string) => (zh ? cn : en);
   switch (id) {

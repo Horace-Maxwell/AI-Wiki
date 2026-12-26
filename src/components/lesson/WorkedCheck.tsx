@@ -19,6 +19,8 @@ import { workFor } from '../../lib/recall';
 import { useLocaleCarry } from '../studio/useLocaleCarry';
 import type { Locale } from '../../lib/types';
 import type { Question } from '../../lib/lesson-questions';
+import { MathLine } from '../studio/MathLine';
+import { QuestionText } from './QuestionText';
 import RecallGraph from './RecallGraph';
 import './worked-check.css';
 
@@ -193,8 +195,8 @@ export default function WorkedCheck({
           </div>
         )}
         <div className="quiz wc-quiz" role="group" aria-labelledby={name + '-prompt'}>
-          <h3 id={name + '-prompt'} tabIndex={-1}>
-            {question}
+          <h3 id={name + '-prompt'} tabIndex={-1} aria-label={question}>
+            <QuestionText id={id} text={question} />
           </h3>
           <div className="wc-answers" ref={group}>
             {options.map((o, k) => {
@@ -206,12 +208,15 @@ export default function WorkedCheck({
                   key={k}
                   className={hit ? (correct ? 'is-right' : 'is-wrong') : ''}
                   aria-pressed={hit}
+                  aria-label={o.text}
                   aria-keyshortcuts={String(k + 1)}
                   aria-disabled={solved || hit}
                   onClick={() => pick(k)}
                 >
                   <span aria-hidden="true">{String.fromCharCode(65 + k)}</span>
-                  <span>{o.text}</span>
+                  <span>
+                    <QuestionText id={id} text={o.text} />
+                  </span>
                   {hit ? (
                     correct ? (
                       <CircleCheck size={22} />
@@ -238,7 +243,9 @@ export default function WorkedCheck({
                 {solved ? <Check size={20} /> : <Lightbulb size={19} />}
                 {solved ? t('Correct', '答对了') : t('Try another answer', '换个选项试试')}
               </strong>
-              <p>{options[choice]!.why}</p>
+              <p>
+                <QuestionText id={id} text={options[choice]!.why} />
+              </p>
             </>
           )}
         </div>
@@ -299,7 +306,20 @@ export default function WorkedCheck({
             reveal={show}
           />
           <span className="sr-only">{recallAlt(work.picture, locale, show)}</span>
-          {show && <p className="wc-math">{work.proof}</p>}
+          {show &&
+            (work.tex ? (
+              <div className="wc-math wc-equation">
+                <MathLine
+                  compact
+                  zh={zh}
+                  label={zh ? '代入当前数值' : 'With these values'}
+                  rule={work.tex.rule}
+                  value={work.tex.value}
+                />
+              </div>
+            ) : (
+              <p className="wc-math">{work.proof}</p>
+            ))}
         </figure>
         {show ? (
           <div className="wc-detail">

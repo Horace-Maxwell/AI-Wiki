@@ -1,4 +1,11 @@
-import { useState, useEffect, useRef, type MouseEvent, type SubmitEvent } from 'react';
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type MouseEvent,
+  type SubmitEvent,
+} from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -14,7 +21,8 @@ import {
 } from 'lucide-react';
 import { paths, pathStops } from '../../data/paths';
 import { challenges, finish, scenarioText } from '../../data/trails';
-import { changes, explainChange } from '../../lib/path-practice';
+import { MathLine } from './MathLine';
+import { changes, explainChange, trailEquation } from '../../lib/path-practice';
 import { emptyProgress, loadProgress, saveProgress } from '../../lib/progress';
 import { useLocaleCarry } from './useLocaleCarry';
 import DiagramCover from './DiagramCover';
@@ -95,6 +103,27 @@ export default function Trails({
   const answerFeedback = useRef<HTMLDivElement>(null);
   const currentStop = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const afterAction = useRef<'check' | 'retry' | 'move' | null>(null);
+  const equation = sent ? trailEquation(scene, x, zh) : undefined;
+  // Focus only for an explicit action and only after React mounts its
+  // destination. A delayed animation frame could steal the next slider key.
+  useLayoutEffect(() => {
+    const action = afterAction.current;
+    if (!action) return;
+    afterAction.current = null;
+    if (action === 'move') {
+      const control = currentStop.current;
+      control?.focus({ preventScroll: true });
+      const target = window.innerWidth > 1020 ? control?.closest('.trail-spine') : control;
+      target?.scrollIntoView({ block: 'start' });
+    } else if (action === 'check') {
+      answerFeedback.current?.focus({ preventScroll: true });
+      answerFeedback.current?.scrollIntoView({ block: 'nearest' });
+    } else {
+      input.current?.focus({ preventScroll: true });
+      question.current?.scrollIntoView({ block: 'start' });
+    }
+  }, [id, sent]);
   useLocaleCarry(
     'trails',
     () => attempts,
@@ -130,15 +159,9 @@ export default function Trails({
     else url.searchParams.set('stop', String(b + 1));
     url.hash = paths[a]!.id;
     if (location.href !== url.href) history.pushState(null, '', url.href);
+    if (focus) afterAction.current = 'move';
     go({ route: a, stop: b });
     collapse(false);
-    if (focus)
-      requestAnimationFrame(() => {
-        const control = currentStop.current;
-        control?.focus({ preventScroll: true });
-        const target = window.innerWidth > 1020 ? control?.closest('.trail-spine') : control;
-        target?.scrollIntoView({ block: 'start' });
-      });
   }
   function selectRoute(e: MouseEvent<HTMLAnchorElement>, i: number) {
     if (e.metaKey || e.altKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
@@ -160,22 +183,15 @@ export default function Trails({
       input.current?.focus();
       return;
     }
+    afterAction.current = 'check';
     change({ sent: true });
     const latest = loadProgress();
     latest.pathChecks = { ...latest.pathChecks, [id]: right };
     setUnsaved(!saveProgress(latest));
-    requestAnimationFrame(() => {
-      const panel = answerFeedback.current;
-      panel?.focus({ preventScroll: true });
-      panel?.scrollIntoView({ block: 'nearest' });
-    });
   }
   function retry() {
+    afterAction.current = 'retry';
     change({ choice: -1, sent: false, x: defaultX });
-    requestAnimationFrame(() => {
-      input.current?.focus({ preventScroll: true });
-      question.current?.scrollIntoView({ block: 'start' });
-    });
   }
   const number = (n: number) => t(n + ' topics', n + ' 篇');
   const track = path.stages[stop]!;
@@ -433,6 +449,7 @@ export default function Trails({
                   onChange={(e) => change({ x: e.currentTarget.valueAsNumber })}
                 />
               </label>
+              {equation && <MathLine compact zh={zh} {...equation} />}
               <p aria-live="polite">{explainChange(scene, x, zh)}</p>
             </section>
           )}

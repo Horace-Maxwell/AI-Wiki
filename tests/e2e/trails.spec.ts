@@ -19,7 +19,7 @@ const fits = async (p: Page) =>
         document.documentElement.scrollWidth <= innerWidth &&
         [
           ...document.querySelectorAll(
-            '.trail-practice,.trail-map,.trail-change,.trail-body,.trail-tabs a,.trail-stop,.trail-chart',
+            '.trail-practice,.trail-map,.trail-change,.trail-body,.trail-tabs a,.trail-stop,.trail-chart,.trail-change .worked-lines,.trail-change .live-tex',
           ),
         ].every((e) => e.scrollWidth <= e.clientWidth + 1),
     ),
@@ -58,6 +58,16 @@ for (const locale of ['en', 'zh'] as const)
         await range.press('Home');
         const previous = await panel.locator('.trail-change p').innerText();
         await range.press('End');
+        await expect(range).toBeFocused();
+        if (!['proposal', 'validation', 'hours'].includes(c.scene)) {
+          const box = panel.locator('.trail-change .worked-math');
+          await expect(box.locator('math annotation')).toHaveCount(2);
+          await box.locator('.worked-head button').click();
+          await expect(box.locator('.worked-source code')).toContainText(
+            (await box.locator('annotation').last().textContent())!,
+          );
+          await box.locator('.worked-head button').click();
+        }
         await expect(panel.locator('.trail-change p')).not.toHaveText(previous);
         expect(await panel.locator('legend').innerText()).toBe(initial);
         if (j === 2)
@@ -147,7 +157,12 @@ test('private storage failure leaves the explanation, counterfactual and reading
   await quiz.locator('.trail-main').click();
   await expect(quiz.locator('.trail-feedback')).toContainText('无法保存');
   await quiz.locator('input[type=range]').press('End');
+  await expect(quiz.locator('input[type=range]')).toBeFocused();
+  await expect(quiz.locator('input[type=range]')).toHaveValue('50');
   await expect(quiz.locator('.trail-change p')).toContainText('10%');
+  await expect(quiz.locator('.trail-change annotation').last()).toContainText(
+    String.raw`\frac{1000}{10\,000}=10\%`,
+  );
   await fits(page);
   await expect(page.locator('.trail-article:visible')).toHaveCount(4);
 });
