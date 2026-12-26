@@ -17,6 +17,9 @@ import {
 import type { LabDefinition } from '../data/labs';
 import type { Locale } from '../lib/types';
 import type { ExperimentGuide } from '../data/experiment-guides';
+import Formula from './lesson/Formula';
+import { MathLine } from './studio/MathLine';
+import { labEquations } from '../lib/lab-equations';
 import { runLab } from '../lib/lab-engine';
 import {
   atStart,
@@ -200,6 +203,7 @@ export default function LabRunner({
   const r = useMemo(() => runLab(id, a, b), [id, a, b]);
   const other = useMemo(() => compared && runLab(id, ...compared), [id, compared]);
   const text = guidance.words[locale];
+  const lines = useMemo(() => labEquations(id, frame, r), [id, frame, r]);
   const simulation = useMemo(() => sweep(lab, frame, r), [lab, frame, r]);
   useEffect(() => {
     if (!cycling) return;
@@ -498,6 +502,40 @@ export default function LabRunner({
             {t('Try in Python', '用 Python 试试')}
           </button>
         </section>
+        <section
+          className="xl-work"
+          aria-label={t('Work through this example', '验算当前示例')}
+          onFocusCapture={stop}
+        >
+          <div className="xl-explore">
+            <label>
+              <b>{simulation.name[locale]}</b>
+              <input
+                type="range"
+                min={0}
+                max={simulation.n || 1}
+                disabled={!local || !simulation.n}
+                step={1}
+                value={simulation.at}
+                aria-valuetext={simulation.label(simulation.at)}
+                onChange={(e) => change(e.currentTarget.valueAsNumber)}
+              />
+              <output>{simulation.label(simulation.at)}</output>
+            </label>
+          </div>
+          <div className="xl-substitution">
+            {lines.map(({ en, zh: cn, rule, value }, i) => (
+              <MathLine
+                key={id + '-' + i}
+                zh={zh}
+                compact
+                label={zh ? cn : en}
+                rule={rule}
+                value={value}
+              />
+            ))}
+          </div>
+        </section>
         <div className="xl-check" inert={!local}>
           <div>
             <h3>
@@ -535,7 +573,9 @@ export default function LabRunner({
             )}
           </div>
         </div>
-        <p className="tx-note">{r.note[locale]}</p>
+        <p className="tx-note xl-note">
+          {r.note[locale].split('$').map((s, i) => (i % 2 ? <Formula key={i} tex={s} /> : s))}
+        </p>
         <Numbers {...display} />
       </div>
       <section

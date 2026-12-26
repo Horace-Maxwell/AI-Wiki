@@ -87,7 +87,11 @@ export function readFrame(lab: LabDefinition, value: unknown) {
     v.pick > 500
   )
     return;
-  return { a: v.a, b: v.b, stage: v.stage, pick: v.pick };
+  // A shared value very close to a valid tick can still be a fractional index.
+  // Restore exactly the point representable by the corresponding range input.
+  const tick = (c: LabDefinition['a'], x: number) =>
+    Number((c.min + Math.round((x - c.min) / c.step) * c.step).toFixed(8));
+  return { a: tick(lab.a, v.a), b: tick(lab.b, v.b), stage: v.stage, pick: v.pick };
 }
 export function readUrl(lab: LabDefinition, query: string) {
   const p = new URLSearchParams(query);

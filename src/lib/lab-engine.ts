@@ -164,8 +164,8 @@ export function runLab(id: string, a: number, b: number): LabResult {
           stat('目标函数', 'Objective', x * x),
         ],
         note: note(
-          '对 f(x)=x² 使用 x←x−η·2x。0<η<1 时收敛，η>1 时可能发散。',
-          'For f(x)=x², x←x−η·2x. It converges for 0<η<1; η>1 can diverge.',
+          String.raw`对 $f(x)=x^2$，每步把位置乘以 $1-2\eta$。当 $0<\eta<1$ 时收敛到零。若 $\eta=1$，非零起点会反复变号。若 $\eta>1$，它还会越走越远。`,
+          String.raw`For $f(x)=x^2$, every step multiplies the position by $1-2\eta$. It converges to zero for $0<\eta<1$. At $\eta=1$ a nonzero start alternates signs. For $\eta>1$ its magnitude grows too.`,
         ),
       };
     }
@@ -379,8 +379,8 @@ export function runLab(id: string, a: number, b: number): LabResult {
           stat('子句数量', 'Clauses', clauses.length),
         ],
         note: note(
-          '1=A，2=B，负号表示否定。空子句证明矛盾；尚未找到空子句可能只是推导轮数不足。',
-          '1=A, 2=B; negative values denote negation. An empty clause proves contradiction. No empty clause can also mean the round limit was insufficient.',
+          '用 1 表示 A，2 表示 B，负号表示否定。推出空子句就证明了矛盾。若还没有推出，可能需要更多轮。',
+          'The trace uses 1 for A and 2 for B. A minus sign means negation. An empty clause proves a contradiction. If none appears, the round limit may be too low.',
         ),
       };
     }
@@ -541,8 +541,8 @@ export function runLab(id: string, a: number, b: number): LabResult {
           stat('软间隔目标 C=1', 'Soft-margin objective C=1', 0.5 * norm * norm + hinge),
         ],
         note: note(
-          '这里评估你选择的超平面，并未自动求解 SVM。目标为 ||w||²/2 + Σmax(0,1−y(w·x+b))。',
-          'This evaluates your chosen hyperplane rather than fitting an SVM. The objective is ||w||²/2 + Σmax(0,1−y(w·x+b)).',
+          String.raw`你来选分界线，程序计算软间隔目标。这里 $C=1$，所以每个点的铰链损失都全额计入，加上 $\lVert w\rVert^2/2$。模型没有自动拟合。`,
+          String.raw`You choose the boundary. The program evaluates the soft-margin objective at that line. With $C=1$, each hinge loss contributes in full, plus a single penalty $\lVert w\rVert^2/2$ for the weights. There is no automatic fit.`,
         ),
       };
     }
@@ -562,8 +562,8 @@ export function runLab(id: string, a: number, b: number): LabResult {
           stat('有限差分误差', 'Finite-difference error', Math.abs(gradient - numeric)),
         ],
         note: note(
-          'ŷ=tanh(wx)，目标为 1，损失为 (ŷ−1)²/2。链式法则给出 dL/dw=(ŷ−1)(1−ŷ²)x。',
-          'ŷ=tanh(wx), target 1, loss (ŷ−1)²/2. The chain rule gives dL/dw=(ŷ−1)(1−ŷ²)x.',
+          String.raw`目标是 1。先计算 $\hat y=\tanh(wx)$，再计算 $L=(\hat y-1)^2/2$。把斜率沿这两步传回去，就得到上方三个因子的乘积。`,
+          String.raw`The target is 1. First compute $\hat y=\tanh(wx)$, then $L=(\hat y-1)^2/2$. Following the slopes back through those two operations gives the three factors above.`,
         ),
       };
     }
@@ -603,8 +603,8 @@ export function runLab(id: string, a: number, b: number): LabResult {
           stat('参数数量（无偏置）', 'Parameters (no bias)', 9),
         ],
         note: note(
-          '5×5 输入、3×3 核、步幅 1、无填充。显示的是机器学习框架通常采用的互相关，不翻转核。核依次为边缘、均值、锐化。',
-          '5×5 input, 3×3 kernel, stride 1, no padding. This uses cross-correlation, as ML frameworks typically do, without flipping the kernel. Kernels: edge, mean, sharpen.',
+          String.raw`输入为 $5\times 5$，核为 $3\times 3$，步幅为 1，边界不填充。核按原方向滑动，做的是互相关。三个核分别用于找边缘、求均值和锐化。`,
+          String.raw`Slide the $3\times 3$ kernel over a $5\times 5$ input, one cell at a time with no padding. Keeping the kernel in its original orientation gives cross-correlation. The three kernels detect edges, average and sharpen.`,
         ),
       };
     }
@@ -620,8 +620,8 @@ export function runLab(id: string, a: number, b: number): LabResult {
         points: xs.map((x, i) => ({ x: i, y: x * b, group: 1 })),
         stats: [stat('最终状态', 'Final state', h), stat('时间步', 'Time steps', xs.length)],
         note: note(
-          'hₜ=tanh(bxₜ+ahₜ₋₁)，初始状态为 0。圆点是输入，连线是隐藏状态；参数跨时间共享。',
-          'hₜ=tanh(bxₜ+ahₜ₋₁), starting from zero. Points are inputs and the line is the hidden state; parameters are shared across time.',
+          String.raw`初始状态 $h_0=0$。黄点画的是缩放后的输入 $bx_t$，线画的是隐藏状态 $h_t$。每步都用同一对权重。`,
+          String.raw`Start with $h_0=0$. The amber dots show the scaled inputs $bx_t$. The line follows the hidden state $h_t$. Every step uses the same two weights.`,
         ),
       };
     }
@@ -654,8 +654,8 @@ export function runLab(id: string, a: number, b: number): LabResult {
           stat('输出分量 2', 'Output component 2', out[1]),
         ],
         note: note(
-          '示例 Q=K=V=[[1,0],[0,1],[1,1]]。计算 softmax(QKᵀ/√2/温度)V；未使用因果掩码，也未运行预训练语言模型。',
-          'Toy Q=K=V=[[1,0],[0,1],[1,1]]. Compute softmax(QKᵀ/√2/temperature)V. There is no causal mask and no pretrained language model.',
+          String.raw`这里用同一组向量作查询、键和值，$Q=K=V$。三行依次是 $(1,0)$、$(0,1)$、$(1,1)$。没有因果掩码，三个位置都能互相看见。向量由我们指定，无需预训练模型。`,
+          String.raw`We use the same vectors as queries, keys and values, so $Q=K=V$. Their rows are $(1,0)$, $(0,1)$ and $(1,1)$. All positions are visible without a causal mask. We specify these vectors directly, without a pretrained model.`,
         ),
       };
     }
@@ -729,8 +729,8 @@ export function runLab(id: string, a: number, b: number): LabResult {
           stat('最大词元概率', 'Most likely token probability', ps[0]),
         ],
         note: note(
-          '固定 logits=[4,3,1,0,−1,−2]，先保留 top-k，再按温度归一化。显示精确概率而非随机抽样频数。',
-          'Fixed logits=[4,3,1,0,−1,−2]. Keep top-k, then normalize using temperature. Values are exact probabilities rather than random sample counts.',
+          String.raw`固定原始分数 $(4,3,1,0,-1,-2)$。先保留前 $k$ 个，再按温度归一化。概率由公式直接算出，抽样频率会有随机波动。`,
+          String.raw`Start with fixed logits $(4,3,1,0,-1,-2)$. Keep the top $k$ and normalize using the temperature. The formula gives the probabilities directly. Frequencies from samples would fluctuate.`,
         ),
       };
     }
@@ -772,8 +772,8 @@ export function runLab(id: string, a: number, b: number): LabResult {
           stat('噪声标准差', 'Noise standard deviation', Math.sqrt(1 - alpha)),
         ],
         note: note(
-          '蓝点为二维双高斯混合的加噪样本，绿点为已知分布下的精确条件均值去噪。条件均值不是原样本的恢复，也不是完整生成采样。',
-          'Blue: noisy samples from a two-Gaussian mixture. Green: exact conditional-mean denoising with the known distribution. Conditional means neither recover each original sample nor perform a full generative sampling process.',
+          String.raw`两团云出现的先验概率相同，水平中心分别为 $-2$ 和 $2$，两轴方差均为 $0.2$。蓝点是加噪观测。$w_-$ 与 $w_+$ 是给定观测后属于两团云的概率。绿点是干净位置的条件均值，可能偏离原点。这只演示一次估计。`,
+          String.raw`Both clouds are equally likely, with horizontal centres $-2$ and $2$ and variance $0.2$ along each axis. The blue point is the noisy observation. The probabilities of the two clouds given that point are $w_-$ and $w_+$. The green estimate is a conditional mean and can miss the original. This shows one estimate in isolation.`,
         ),
       };
     }
@@ -832,8 +832,8 @@ export function runLab(id: string, a: number, b: number): LabResult {
           stat('伪遗憾', 'Pseudo-regret', regret),
         ],
         note: note(
-          'ε-greedy 使用经验均值，每个臂先探索一次。曲线是已知教学环境中的累计伪遗憾 Σ(p*−pₐ)，不是逐步观察到的损失。',
-          'ε-greedy uses empirical means after trying each arm once. The curve is cumulative pseudo-regret Σ(p*−pₐ) in this known teaching environment, not an observed per-step loss.',
+          String.raw`每个臂先试一次，再用 $\epsilon$ 贪心策略和观测均值选臂。曲线累加伪遗憾，每步比较最优臂与所选臂的真实成功率。这里已知真实成功率，实际决策中通常只能观察回报。`,
+          String.raw`After trying each arm once, the $\epsilon$-greedy policy uses observed averages. The curve adds up gaps in true success probabilities between the best and the chosen arm. This is pseudo-regret. We know those probabilities in this simulation. A learner typically sees only rewards.`,
         ),
       };
     }
@@ -886,8 +886,8 @@ export function runLab(id: string, a: number, b: number): LabResult {
           stat('起点最大 Q', 'Maximum Q at start', Math.max(...q[0])),
         ],
         note: note(
-          '4×4 网格，从左上到右下。终点奖励 1，其他步 −0.01；α=0.3，γ=0.95。终点不自举。每回合最多 100 步，固定随机种子。',
-          '4×4 grid, top-left start and bottom-right goal. Terminal reward 1; other steps −0.01; α=0.3, γ=0.95. Terminal transitions do not bootstrap. Each episode is capped at 100 steps; seed fixed.',
+          String.raw`在 $4\times 4$ 网格中从左上走到右下。到达终点得 1 分，其余每步得 $-0.01$ 分。取 $\alpha=0.3$，$\gamma=0.95$，到终点后未来价值为零。每回合最多 100 步，种子固定。`,
+          String.raw`Cross a $4\times 4$ grid from the top left to the bottom right. Reaching the goal pays 1. Other moves pay $-0.01$. We use $\alpha=0.3$ and $\gamma=0.95$. Future value is zero at the goal. Episodes stop after at most 100 moves and the seed is fixed.`,
         ),
       };
     }
@@ -905,8 +905,8 @@ export function runLab(id: string, a: number, b: number): LabResult {
           stat('调整后平均处理效应', 'Adjusted average treatment effect', 2),
         ],
         note: note(
-          '教学模型：P(C=1)=0.5，Y=2T+bC，P(T=1|C=1)=a，P(T=1|C=0)=1−a。C 同时影响干预和结果，分层调整恢复真效应 2。',
-          'Toy model: P(C=1)=0.5, Y=2T+bC, P(T=1|C=1)=a, P(T=1|C=0)=1−a. C affects treatment and outcome; adjustment within C strata recovers the true effect of 2.',
+          String.raw`设 $P(C=1)=0.5$，$Y=2T+bC$。当 $C=1$ 时干预概率为 $a$，当 $C=0$ 时为 $1-a$。在各层内比较，$bC$ 项相消，得到真实效果 2。`,
+          String.raw`Set $P(C=1)=0.5$ and $Y=2T+bC$. Treatment probability is $a$ when $C=1$ and $1-a$ when $C=0$. Within each group the $bC$ terms cancel. The true effect is 2.`,
         ),
       };
     }
@@ -933,8 +933,8 @@ export function runLab(id: string, a: number, b: number): LabResult {
           ),
         ],
         note: note(
-          '总共有 5 个相关文档。先按分数阈值过滤，再取前 k 个。没有返回结果时，约定精确率为 0；应在评测规范中说明这一约定。',
-          'There are 5 relevant documents. Filter by score, then keep up to k. When no result is returned, precision is defined as 0; evaluation specifications should state this convention.',
+          String.raw`文档中有 5 条相关。先按分数阈值过滤，再取前 $k$ 条。若一条也没有返回，这里把精确率记为零。比较系统前先确认采用的约定。`,
+          String.raw`Five documents are relevant. Filter by score, then keep up to $k$. We record precision as zero when nothing comes back. Check the convention before comparing systems.`,
         ),
       };
     }

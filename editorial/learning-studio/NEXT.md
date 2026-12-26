@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Substitute the selected measurement · 2026-12-26 UTC
+
+Try /en/labs/attention/?b=1&pick=0#experiment-math, change the key, then switch languages. All 24 labs have an equation inspector. npm run test:worked-math -- labs.
+
+
 ## Open a gallery frame and check the sum · 2026-12-26 UTC
 
 For /en/explainers/?demo=backpropagation&frame=4 expand How do these numbers work? and move to the last step. Raw TeX changes with the highlighted result. Run npm run test:worked-math -- gallery.

@@ -318,7 +318,7 @@ export const experiments: Record<string, ExperimentGuide> = {
   svm: guide(
     'classic',
     7,
-    String.raw`\ell_i=\max(0,1-y_i(x_{i1}+w_2x_{i2}+b))`,
+    String.raw`\begin{aligned}s_i&=x_{i1}+w_2x_{i2}+b\\\ell_i&=\max(0,1-y_i s_i)\end{aligned}`,
     [0, 0],
     [1, 0],
     1,
@@ -558,7 +558,7 @@ export const experiments: Record<string, ExperimentGuide> = {
   qlearning: guide(
     'rewards',
     9,
-    String.raw`Q\gets Q+0.3\,(r+0.95\max_{a'}Q(s',a')-Q)`,
+    String.raw`\begin{aligned}v'&=\max_{a'}Q(s',a')\\y&=r+0.95v'\\Q&\gets Q+0.3(y-Q)\end{aligned}`,
     [10, 0.2],
     [300, 0.2],
     0,
@@ -606,7 +606,7 @@ export const experiments: Record<string, ExperimentGuide> = {
   retrieval: guide(
     'retrieval',
     11,
-    String.raw`P=\frac{TP}{k_{\mathrm{returned}}},\quad R=\frac{TP}{5},\quad F_1=\frac{2PR}{P+R}`,
+    String.raw`\begin{aligned}N&=k_{\mathrm{returned}}\\P&=\frac{TP}{N}\quad (N>0)\\R&=\frac{TP}{5}\\F_1&=\frac{2TP}{N+5}\end{aligned}`,
     [0, 10],
     [0.95, 10],
     1,

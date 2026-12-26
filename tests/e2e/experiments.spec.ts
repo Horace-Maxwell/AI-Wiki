@@ -150,3 +150,39 @@ test('Small experiments separate parameter animation from four-phase playback', 
   await expect(value).toHaveValue('1');
   await expect(page.locator('.xl-board')).toHaveAttribute('data-cycling', 'false');
 });
+
+test('The equation slider follows the selected key and keeps it through translation', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 920 });
+  await page.goto('/en/labs/attention/?b=1.0000000001&pick=0');
+  await ready(page);
+  const math = page.locator('.xl-substitution');
+  const key = page.locator('.xl-explore input');
+  await expect(math).toContainText('Query cat · key The');
+  await key.press('End');
+  await expect(math).toContainText('Query cat · key sat');
+  await expect(page.locator('.xl-matrix td button').nth(5)).toHaveAttribute('aria-pressed', 'true');
+  const answer = await math.locator('annotation').allTextContents();
+  await math.locator('.worked-head button').first().click();
+  await expect(math.locator('.worked-source code')).toContainText(answer[1]!);
+  await page.locator('[data-language-switch]').click();
+  await ready(page);
+  await expect(key).toHaveValue('2');
+  expect(await math.locator('annotation').allTextContents()).toEqual(answer);
+  await page.locator('.xl-matrix td button').nth(3).click();
+  await expect(key).toHaveValue('0');
+  await expect(math).toContainText('查询 cat · 键 The');
+  await expect(page.locator('.xl-note .katex').first()).toBeVisible();
+});
+test('The empty retrieval view uses the defined precision instead of dividing by zero', async ({
+  page,
+}) => {
+  await page.goto('/en/labs/retrieval/?a=1&b=1');
+  await ready(page);
+  const output = page.locator('.xl-substitution');
+  await expect(output).toContainText('Empty set');
+  await page.locator('.xl-settings input').first().press('Home');
+  await expect(output).toContainText('Five relevant items');
+  await expect(output.locator('annotation').last()).toContainText('0.33333');
+});

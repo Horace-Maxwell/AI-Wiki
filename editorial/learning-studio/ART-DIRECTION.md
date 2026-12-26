@@ -260,3 +260,7 @@ After inspecting FlashAttention at 1290 and 1440 px, used two columns for long p
 ### Open a gallery frame and check the sum · 26 December 2026 UTC
 
 Keep the short preview lightweight. Set compact expressions on the existing dark board, then open the numbers below to step through the substitutions. Inspected the 1460 px cache head layout and the 390 px backpropagation and conditional probability layouts. The coach, controls and routes remain in order.
+
+### Substitute the selected measurement · 26 December 2026 UTC
+
+The slider beside the derivation shares its value and units with the main chart. This lets a reader change one number on a phone without returning to the top. Opening the formula source pauses playback. Inspected English attention and convolution at 1420 and 320 px and Chinese retrieval and Q-learning at 375 and 1366 px in dark mode. Reflowed SVM, Q-learning and retrieval with aligned rows after detecting overflow at phone widths.

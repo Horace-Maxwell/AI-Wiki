@@ -17,7 +17,12 @@ const port = Number(process.env.AI_WIKI_READER_PORT ?? 4323);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid preview port');
 const base = 'http://127.0.0.1:' + port;
 const { demos } = await import('../src/data/demos.ts');
+const { labs } = await import('../src/data/labs.ts');
+const exercises = Object.fromEntries(
+  labs.map((x) => ['lab:' + x.id, ['initial', 'max', 'min', 'end']]),
+);
 const entries = {
+  ...exercises,
   gallery: demos.flatMap((d) => [
     d.id + '@0',
     d.id + '@' + Math.floor(d.end / 2),
@@ -63,13 +68,15 @@ const entries = {
 const requested = process.argv
   .slice(2)
   .flatMap((k) =>
-    k === 'projects'
-      ? Object.keys(projects)
-      : k === 'papers'
-        ? Object.keys(papers)
-        : k === 'explainers'
-          ? Object.keys(entries).filter((k) => !k.includes(':') && k !== 'gallery')
-          : [k],
+    k === 'labs'
+      ? Object.keys(exercises)
+      : k === 'projects'
+        ? Object.keys(projects)
+        : k === 'papers'
+          ? Object.keys(papers)
+          : k === 'explainers'
+            ? Object.keys(entries).filter((k) => !k.includes(':') && k !== 'gallery')
+            : [k],
   );
 for (const name of requested) if (!Object.hasOwn(entries, name)) throw Error(name);
 const browser = await chromium.launch({ channel: process.env.CI ? undefined : 'chrome' });
@@ -81,7 +88,7 @@ let inspected = 0,
   equations = 0;
 function note(...issue) {
   errors.push(issue);
-  if (errors.length <= 15) console.log(...issue);
+  if (errors.length <= 35) console.log(...issue);
 }
 async function visit(lang) {
   const page = await browser.newPage({
@@ -95,7 +102,8 @@ async function visit(lang) {
       note(page.url(), m.text().slice(0, 160), m.text().length > 160 ? m.text().slice(-850) : '');
   });
   for (const entry of requested.length ? requested : Object.keys(entries)) {
-    const name = entry.replace(/^(project|paper):/, '');
+    const name = entry.replace(/^(project|paper|lab):/, '');
+    const isLab = Object.hasOwn(exercises, entry);
     const isPaper = Object.hasOwn(papers, entry);
     const isProject = Object.hasOwn(projects, entry);
     const route =
@@ -103,7 +111,7 @@ async function visit(lang) {
         ? '/' + lang + '/explainers/'
         : '/' +
           lang +
-          (isProject ? '/projects/' : isPaper ? '/papers/' : '/explainers/') +
+          (isProject ? '/projects/' : isPaper ? '/papers/' : isLab ? '/labs/' : '/explainers/') +
           name +
           '/';
     const response = await page.goto(base + route);
@@ -111,13 +119,21 @@ async function visit(lang) {
     await page.locator('astro-island[client=load][ssr]').first().waitFor({ state: 'detached' });
     // Astro removes its SSR attribute before React's effects have necessarily committed.
     // Opening native details in that gap can itself change the markup to be hydrated.
+    if (isLab) await page.locator('.xl-lab[data-ready=true]').waitFor();
     if (name === 'generate') await page.locator('.gn-lab[data-ready=true]').waitFor();
     if (isProject) await page.locator('.pt-demo[data-ready=true]').waitFor();
     if (isPaper) await page.locator('.read-demo[data-ready=true]').waitFor();
     for (const id of entries[entry]) {
       const tab = id === 'rounding' ? 'compress' : id;
       const step = page.locator('[data-step="' + tab + '"]');
-      if (name === 'gallery') {
+      if (isLab) {
+        const adjust = page.locator('.xl-settings input[type=range]');
+        const trace = page.locator('.xl-explore input');
+        if (id === 'max' || id === 'min')
+          for (const el of await adjust.all()) await el.press(id === 'min' ? 'Home' : 'End');
+        if (id === 'end' && (await trace.isEnabled())) await trace.press('End');
+        if (id === 'min' && (await trace.isEnabled())) await trace.press('Home');
+      } else if (name === 'gallery') {
         const [demo, at] = id.split('@');
         const panel = page.locator('.demo-panel[data-ready=true]');
         await panel.waitFor();
@@ -338,7 +354,7 @@ async function visit(lang) {
             scroll = [];
           if (document.documentElement.scrollWidth > innerWidth) bad.push('page overflow');
           for (const el of document.querySelectorAll(
-            '.demo-formula,.demo-frames,.demo-stage .live-tex,.demo-stage,.demo-top,.demo-read,.read-choose,.read-tiles,.read-graph,.read-attention button,.read-flow > div,.read-computation,.read-knob,.read-fork,.read-solve,.pt-calc,.pt-ticket,.pt-formula,.pt-calc>div,.pt-bar-control,.pt-demo .pt-screen,.ml-point-choice,.ml-point-choice select,.ml-lab .ex-votes .live-tex,.rl-lab .rl-pair .live-tex,.pf-calc,.rt-combo .live-tex,.rt-factor .live-tex,.rt-words button,.gn-pixel,.gn-tiles figure,.gn-pixel-math,.gn-mean,.gn-equation,.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context,.rec-parts,.rec-parts td .live-tex,.rec-derive,.rec-rule,.rec-rule .live-tex,.cv-formula .live-tex,.cv-scan .live-tex',
+            '.xl-note .live-tex,.xl-tex,.xl-work,.xl-explore,.xl-substitution,.demo-formula,.demo-frames,.demo-stage .live-tex,.demo-stage,.demo-top,.demo-read,.read-choose,.read-tiles,.read-graph,.read-attention button,.read-flow > div,.read-computation,.read-knob,.read-fork,.read-solve,.pt-calc,.pt-ticket,.pt-formula,.pt-calc>div,.pt-bar-control,.pt-demo .pt-screen,.ml-point-choice,.ml-point-choice select,.ml-lab .ex-votes .live-tex,.rl-lab .rl-pair .live-tex,.pf-calc,.rt-combo .live-tex,.rt-factor .live-tex,.rt-words button,.gn-pixel,.gn-tiles figure,.gn-pixel-math,.gn-mean,.gn-equation,.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context,.rec-parts,.rec-parts td .live-tex,.rec-derive,.rec-rule,.rec-rule .live-tex,.cv-formula .live-tex,.cv-scan .live-tex',
           )) {
             if (!el.getClientRects().length) continue;
             const over = el.scrollWidth - el.clientWidth;
