@@ -228,3 +228,7 @@ Kept the interactive drawing as the main feature. The proof on its navy surface 
 ### Equations for short examples · 26 December 2026 UTC
 
 Compared the first exercise, quick attention example and the study ribbon with the existing diagrams at desktop and narrow widths. Each substitution sits under the caption. Chose full-size fractions for thin phone screens, named the word or pixel being measured and kept raw source behind TeX. On the first exercise the blue ring and orange endpoint follow a chosen day. Day controls are radio buttons so left and right arrows also work. In a zoomed sheet the first Escape from an open source closes that source, and the next returns to the main page. Rechecked all 894 sampled layouts with the larger fractions and both languages.
+
+### Gates and filters · 26 December 2026 UTC
+
+Checked the GRU at 1360, the LSTM at 1420 and 330, and the image classifier and scan at 1440, 1180 and 390. The unit diagram shows one symbolic update with the live substitution in cyan. A selectable gate table reveals the matching derivation, with an optional expansion for the individual products. Preserved the diagram colors and the ability to choose any gate for a separate intervention. In vision, the formula uses the same cells and ordering as the matrix views. The custom filter explains one-based positions in the padded image separately from zero-based offsets. The repeat sweep through all five image stages and eight cell rows had no overflow in 130 layouts.

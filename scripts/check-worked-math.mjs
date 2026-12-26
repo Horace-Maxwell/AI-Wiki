@@ -4,6 +4,17 @@ const port = Number(process.env.AI_WIKI_READER_PORT ?? 4323);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid preview port');
 const base = 'http://127.0.0.1:' + port;
 const entries = {
+  memory: [
+    'rnn-new',
+    'gru-reset',
+    'gru-keep',
+    'gru-new',
+    'lstm-write',
+    'lstm-keep',
+    'lstm-new',
+    'lstm-show',
+  ],
+  convolution: ['maps1', 'pool1', 'maps2', 'pool2', 'score'],
   backpropagation: [
     'layer-h',
     'layer-g',
@@ -51,7 +62,24 @@ async function visit(lang) {
     for (const id of entries[name]) {
       const tab = id === 'rounding' ? 'compress' : id;
       const step = page.locator('[data-step="' + tab + '"]');
-      if (name === 'backpropagation') {
+      if (name === 'memory') {
+        const [net, part] = id.split('-');
+        await page.locator('.ex-nets button').nth(['rnn', 'gru', 'lstm'].indexOf(net)).click();
+        await page.locator('[data-gate="' + part + '"]').click();
+        if (!(await page.locator('.rec-sens-grid').count()))
+          await page.locator('.rec-trace header button').click();
+        if (id === 'lstm-show') {
+          await page.locator('.ex-pick .knob-choice button').last().click();
+          await page.locator('.ex-learn .knob-choice button').last().click();
+        }
+      } else if (name === 'convolution') {
+        await page.locator('.cv-layers button').nth(entries.convolution.indexOf(id)).click();
+        if (id === 'score') {
+          for (const group of await page.locator('.ex-slide .knob-choice').all())
+            await group.locator('button').last().click();
+          await page.locator('.cv-scan input').press('End');
+        }
+      } else if (name === 'backpropagation') {
         const index = entries[name].indexOf(id);
         if (index < 7) await page.locator('.lab-phases button').nth(index).click();
         else {
@@ -133,7 +161,7 @@ async function visit(lang) {
             scroll = [];
           if (document.documentElement.scrollWidth > innerWidth) bad.push('page overflow');
           for (const el of document.querySelectorAll(
-            '.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context',
+            '.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context,.rec-parts,.rec-parts td .live-tex,.rec-derive,.rec-rule,.rec-rule .live-tex,.cv-formula .live-tex,.cv-scan .live-tex',
           )) {
             if (!el.getClientRects().length) continue;
             const over = el.scrollWidth - el.clientWidth;

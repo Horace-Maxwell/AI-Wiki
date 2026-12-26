@@ -3,16 +3,17 @@ import {
   chain,
   listens,
   LONGEST,
-  reader,
   run,
   truth,
   UNITS,
   type Item,
   type Kind,
   type Part,
-  type Sum,
 } from '../lib/memory-nets';
 import { seeded } from '../lib/lesson-nets';
+import { gateMath, recurrentMath, memorySymbol, feedbackSlope } from '../lib/recurrent-equations';
+import { MathLine, probTex, numberTex as v } from './studio/MathLine';
+import Formula from './lesson/Formula';
 import { show, showFine } from '../lib/lesson-math';
 import type { Locale } from '../lib/types';
 import { Choice, Slider } from './lesson/kit';
@@ -30,7 +31,6 @@ const label: Record<Kind, string> = { rnn: 'RNN', gru: 'GRU', lstm: 'LSTM' };
 
 const n3 = (v: number) =>
   v !== 0 && Math.abs(v) < 1e-4 ? v.toExponential(2).replaceAll('-', '−') : showFine(v, 3);
-const par = (v: number) => (n3(v).startsWith('−') ? `(${n3(v)})` : n3(v));
 
 const sub = (i: number) => '₁₂₃₄'[i]!;
 
@@ -78,7 +78,7 @@ const copy = {
       gru: 'The GRU forms a new proposal. A reset gate scales the old-state contribution to it. A keep gate between 0 and 1 then decides how much old memory stays and how much of the proposal replaces it.',
       lstm: 'The LSTM carries a long memory c. One gate decides how much of it to keep, another how much of the proposal to write. A third decides how much to show as the output h, which the answer is read from.',
     },
-    table: ['Part', 'Weighted sum', 'After the bend'],
+    table: ['Select a row', 'Sum', 'Output'],
     parts: {
       new: 'Proposal (tanh)',
       keep: 'Keep gate (sigmoid)',
@@ -93,10 +93,9 @@ const copy = {
       rnn: '',
     },
     order:
-      'Each sum is: weight × number + weight × mark + weights × old memory + bias. The mark is 1 or 0.',
-    orderLstm:
-      'Each sum is: weight × number + weight × mark + weights × old output h + bias. The mark is 1 or 0.',
-    orderGru: ' In the proposal, the reset gate multiplies the part in brackets.',
+      'A includes the current value x, the mark m (0 or 1) and a bias. B uses both previous outputs. Each row has its own weights.',
+    orderGru:
+      ' For a GRU proposal the reset gate scales the entire bracket, including the second bias.',
     bends:
       ' The tanh function maps inputs to values between −1 and 1. Sigmoid maps them between 0 and 1.',
     pullNow: (n: string) => `Pull of this step’s number on the last answer: ${n}`,
@@ -154,7 +153,7 @@ const copy = {
       gru: 'GRU 先提出一份新记忆，重置门决定旧记忆有多少进入这份提议。再由一个 0 到 1 之间的保留门决定：旧记忆留多少，新提议换进来多少。',
       lstm: 'LSTM 带着一份长期记忆 c。一个门决定保留多少旧记忆，一个门决定写进多少新提议，还有一个门决定拿出多少作为输出 h，回答就从 h 读出来。',
     },
-    table: ['部分', '加权和', '弯折之后'],
+    table: ['选一行', '加权和', '输出'],
     parts: {
       new: '新提议（tanh）',
       keep: '保留门（sigmoid）',
@@ -169,10 +168,8 @@ const copy = {
       rnn: '',
     },
     order:
-      '每个加权和都是：权重 × 数字 + 权重 × 标记 + 权重 × 旧记忆 + 偏置。有标记算 1，没有算 0。',
-    orderLstm:
-      '每个加权和都是：权重 × 数字 + 权重 × 标记 + 权重 × 旧的输出 h + 偏置。有标记算 1，没有算 0。',
-    orderGru: '在新提议里，重置门会乘以括号里的那一部分。',
+      'A 来自这一步的数值 x、标记 m（0 或 1）和偏置。B 用到两个单元上一步的输出。每行都有自己的一组权重。',
+    orderGru: '计算 GRU 的候选值时，重置门乘的是整个括号，里面还包括第二个偏置。',
     bends: 'tanh 把任何数压到 −1 和 1 之间，sigmoid 压到 0 和 1 之间。',
     pullNow: (n: string) => `这一步的数字对最后回答的影响：${n}`,
     update: '新记忆',
@@ -228,8 +225,11 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
   const now = all[kind][at]!;
   const old = all[kind][at - 1];
   const zeros = Array<number>(UNITS).fill(0);
-  const oldMemory = old?.memory ?? zeros;
-  const oldH = old?.h ?? zeros;
+  const [focusPart, selectPart] = useState<Part>('new');
+  const selectedPart: Part = now.parts[focusPart] ? focusPart : 'new';
+  const gate = gateMath(kind, now, old, items[at]!, unit, selectedPart);
+  const stateRead = recurrentMath(kind, now, old, unit);
+  const rowName = (p: Part) => (kind === 'rnn' ? t.rnnNew : t.parts[p]);
   const item = items[at]!;
 
   const resize = (length: number, marks: readonly number[], s = seed) => {
@@ -273,6 +273,15 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
   const [synced, start] = useState(false);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
+    const selected = params.get('gate');
+    if (
+      selected === 'new' ||
+      selected === 'keep' ||
+      selected === 'show' ||
+      selected === 'reset' ||
+      selected === 'write'
+    )
+      selectPart(selected);
     const unit = Number(params.get('unit')),
       step = Number(params.get('step')),
       model = params.get('net') as Kind;
@@ -306,15 +315,10 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
     u.searchParams.set('net', kind);
     u.searchParams.set('length', String(items.length));
     u.searchParams.set('unit', String(unit + 1));
+    if (selectedPart === 'new') u.searchParams.delete('gate');
+    else u.searchParams.set('gate', selectedPart);
     if (u.href !== location.href) history.replaceState(history.state, '', u.href);
-  }, [at, kind, items.length, unit, synced, playing]);
-  const sumText = (s: Sum, part: Part) => {
-    const input = `${par(s.x[0]!)} × ${par(item.value)} + ${par(s.x[1]!)} × ${item.mark ? 1 : 0}`;
-    const memory = s.h.map((weight, i) => `${par(weight)} × ${par(oldH[i]!)}`).join(' + ');
-    return kind === 'gru' && part === 'new'
-      ? `${input} + ${par(s.b)} + ${n3(now.parts.reset![unit]!.out)} × [${memory} + ${par(s.b2)}]`
-      : `${input} + ${memory} + ${par(s.b)}`;
-  };
+  }, [at, kind, items.length, unit, synced, playing, selectedPart]);
 
   const link = useMemo(() => chain(w, back, bent === 1), [w, back, bent]);
   const reached = link.slopes[0]!;
@@ -486,7 +490,7 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
         </div>
         <div className="ex-cell-sums">
           <p>{t.intro[kind]}</p>
-          <div className="ex-table">
+          <div className="ex-table rec-parts">
             <table>
               <thead>
                 <tr>
@@ -501,13 +505,27 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
                 {(Object.keys(now.parts) as Part[]).map((part) => {
                   const s = now.parts[part]![unit]!;
                   return (
-                    <tr key={part}>
-                      <th scope="row">{kind === 'rnn' ? t.rnnNew : t.parts[part]}</th>
+                    <tr key={part} data-active={part === selectedPart}>
+                      <th scope="row">
+                        <button
+                          type="button"
+                          data-gate={part}
+                          aria-controls="gate-calculation"
+                          aria-pressed={part === selectedPart}
+                          onClick={() => {
+                            play(false);
+                            selectPart(part);
+                          }}
+                        >
+                          <Formula tex={memorySymbol(kind, part) + '_t'} />
+                          <span>{rowName(part)}</span>
+                        </button>
+                      </th>
                       <td>
-                        {sumText(s, part)} ≈ <b>{n3(s.z)}</b>
+                        <Formula tex={v(s.z, 4)} />
                       </td>
                       <td>
-                        <b>{n3(s.out)}</b>
+                        <Formula tex={part === 'new' ? v(s.out, 5) : probTex(s.out, 5)} />
                       </td>
                     </tr>
                   );
@@ -515,39 +533,51 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
               </tbody>
             </table>
           </div>
-          {kind !== 'rnn' && (
-            <p className="ex-math">
-              {t.update} {kind === 'lstm' ? 'c' : 'h'}
-              {sub(unit)} = {n3(now.parts.keep![unit]!.out)} × {par(oldMemory[unit]!)} +{' '}
-              {kind === 'gru'
-                ? `(1 − ${n3(now.parts.keep![unit]!.out)})`
-                : n3(now.parts.write![unit]!.out)}{' '}
-              × {par(now.parts.new![unit]!.out)} = <b>{n3(now.memory[unit]!)}</b>
+          <div className="rec-derive" id="gate-calculation">
+            <p className="rec-caption">
+              {f(`Step ${at + 1}, unit ${unit + 1}`, `第 ${at + 1} 步，第 ${unit + 1} 个单元`)} ·{' '}
+              {rowName(selectedPart)}
             </p>
-          )}
-          {kind === 'lstm' && (
-            <p className="ex-math">
-              {t.shown} h{sub(unit)} = {n3(now.parts.show![unit]!.out)} × tanh(
-              {n3(now.memory[unit]!)}) = <b>{n3(now.h[unit]!)}</b>
+            <p className="tx-note">
+              {t.order}
+              {kind === 'gru' && selectedPart === 'new' && t.orderGru}
             </p>
-          )}
+            <details>
+              <summary>
+                {f('Show the inputs and both previous units', '展开输入项和两个旧状态的乘法')}
+              </summary>
+              <MathLine
+                zh={zh}
+                compact
+                label={f('A from this step', '当前输入贡献 A')}
+                {...gate.input}
+              />
+              <MathLine
+                zh={zh}
+                compact
+                label={f('B from the previous step', '上一步贡献 B')}
+                {...gate.history}
+              />
+            </details>
+            <MathLine zh={zh} compact label={f('Weighted sum', '加权和')} {...gate.combine} />
+            <MathLine zh={zh} compact label={rowName(selectedPart)} {...gate.activate} />
+          </div>
+          <p className="tx-note">
+            {t.bends} {t.names[kind]}
+          </p>
+          {kind !== 'rnn' && <MathLine zh={zh} compact label={t.update} {...stateRead.update} />}
+          {stateRead.output && <MathLine zh={zh} compact label={t.shown} {...stateRead.output} />}
+          <MathLine zh={zh} compact label={t.answer(label[kind])} {...stateRead.answer} />
           <p>
-            {t.answer(label[kind])}:{' '}
-            <span className="ex-math">
-              {reader(kind)
-                .w.map((weight, i) => `${par(weight)} × ${par(now.h[i]!)}`)
-                .join(' + ')}{' '}
-              + {par(reader(kind).b)} ≈ <b>{n3(now.answer)}</b>
-            </span>
-            <br />
             {t.should}: <b>{show(right[at]!)}</b>
             <br />
             {t.pullNow(n3(pull[at]!))}
           </p>
           <p className="tx-note">
-            {kind === 'lstm' ? t.orderLstm : t.order}
-            {kind === 'gru' && t.orderGru}
-            {t.bends} {t.names[kind]}
+            {f(
+              'The prediction uses the outputs of both units. Each calculation keeps the full values and rounds only what you see.',
+              '两个单元的输出一起决定预测值。计算时保留原值，只在显示时四舍五入。',
+            )}
           </p>
         </div>
       </section>
@@ -643,7 +673,19 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
                 '每格是这一步输出对所选输入的导数。更早的格子一定为零。蓝色表示同向变化，橙色表示反向变化。',
               )}
             </p>
-            <p className="ex-math">Δ = 0.0001 · [ŷ(x + Δ) − ŷ(x − Δ)] / (2Δ) ≈ {n3(pull[at]!)}</p>
+            <MathLine
+              zh={zh}
+              label={f('A second check with two predictions', '再用两次预测核对')}
+              compact
+              rule={String.raw`\dfrac{\partial\hat y_T}{\partial x_t}\approx \dfrac{F(+\delta)-F(-\delta)}{2\delta}`}
+              value={String.raw`\begin{aligned}t&=${at + 1},\quad T=${items.length}\\\delta&=10^{-4}\\D&\approx ${v(pull[at]!, 7)}\end{aligned}`}
+            />
+            <p>
+              {f(
+                'F adds the amount in parentheses to this one input and returns the last prediction. D is the estimate from that fraction.',
+                'F 把括号里的数加到选中的输入上，再算出最后一步的预测。D 是用这个分式估出的导数。',
+              )}
+            </p>
             <p>
               {f(
                 'The first calculation applies the chain rule in time order. A change to the selected input starts at 1. All other direct input changes are 0. At a product a × b the change is b × da + a × db. At a sum, add the changes. The second calculation runs two whole predictions.',
@@ -748,6 +790,12 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
             <br />
             {t.states[state]}
           </p>
+          <MathLine
+            zh={zh}
+            compact
+            label={f('How much of a change reaches the end?', '起点变化一点，终点变多少？')}
+            {...feedbackSlope(w, back, bent === 1, reached)}
+          />
           <p className="tx-note">{t.gate}</p>
           <p className="tx-note">
             {f(

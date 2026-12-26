@@ -1,4 +1,6 @@
 import { useId } from 'react';
+import Formula from '../lesson/Formula';
+import { recurrentMath } from '../../lib/recurrent-equations';
 import { splitCell } from '../../lib/memory-trace';
 import { show, showFine } from '../../lib/lesson-math';
 import type { Kind, Step, Item } from '../../lib/memory-nets';
@@ -35,8 +37,7 @@ export default function MemoryCell({
     keep,
     write,
     fresh,
-    retained,
-    proposal,
+
     show: gate,
     h,
     memory,
@@ -105,7 +106,7 @@ export default function MemoryCell({
       />
     </g>
   );
-  const term = (n: number) => (n < 0 ? '(' + f(n) + ')' : f(n));
+  const { update } = recurrentMath(kind, current, old, unit);
   const label = plain ? t('Rebuild h', '重算 h') : t('Mix the state', '合并状态');
   return (
     <aside className="rec-detail">
@@ -218,20 +219,8 @@ export default function MemoryCell({
         )}
       </svg>
       <div className="rec-rule">
-        {plain ? (
-          <p>
-            hₜ = tanh({f(current.parts.new![unit]!.z)}) ≈ <b>{f(h)}</b>
-          </p>
-        ) : (
-          <>
-            <p>
-              {varname} ≈ {f(keep)} × {term(prior)} + {f(write)} × {term(fresh)}
-            </p>
-            <p>
-              ≈ {f(retained)} + {term(proposal)} ≈ <b>{f(memory)}</b>
-            </p>
-          </>
-        )}
+        <Formula tex={update.rule} />
+        <Formula tex={update.value} />
       </div>
       <p>
         {plain
@@ -241,8 +230,8 @@ export default function MemoryCell({
             )
           : lstm
             ? t(
-                `The write gate can open independently of the keep gate. The output gate exposes h = ${f(gate!)} × tanh(c) ≈ ${f(h)}.`,
-                `写入门和保留门可以分别开合。输出门让 h = ${f(gate!)} × tanh(c) ≈ ${f(h)}。`,
+                `The write gate can open independently of the keep gate. The output gate passes ${show(100 * gate!, 1)}% of tanh(c) to the next step as h.`,
+                `写入门和保留门可以分别开合。输出门把 tanh(c) 的 ${show(100 * gate!, 1)}% 作为 h 传到下一步。`,
               )
             : t(
                 `The reset gate r = ${f(reset!)} scales the old-state sum inside the proposal. The keep gate z retains ${show(keep * 100, 1)}% of this unit’s old value.`,

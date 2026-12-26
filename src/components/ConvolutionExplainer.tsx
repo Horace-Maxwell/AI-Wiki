@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import model from '../data/shape-cnn.json';
+
 import {
   at,
-  bias1,
-  bias2,
   brush,
   convolve,
   grid,
@@ -17,6 +15,9 @@ import {
   type Grid,
 } from '../lib/shape-cnn';
 import { showFine } from '../lib/lesson-math';
+import { visionMath, scanningMath } from '../lib/vision-equations';
+import { MathLine, numberTex as num } from './studio/MathLine';
+import Formula from './lesson/Formula';
 import type { Locale } from '../lib/types';
 import { Choice } from './lesson/kit';
 import '../styles/transformer-explainer.css';
@@ -116,8 +117,7 @@ const copy = {
     multiply: 'Multiply each pair and add them up:',
     keep: 'ReLU keeps it, because it is above 0:',
     drop: 'ReLU turns it into 0, because it is not above 0:',
-    sumWord: 'sum',
-    biasWord: 'bias',
+
     largest: 'Keep the largest of the four:',
     each: 'The filter has a separate 3 × 3 set of weights for each of the 6 small maps. Each set gives a sum:',
     from: 'Small map',
@@ -188,8 +188,7 @@ const copy = {
     multiply: '对应的格子相乘，再全部加起来：',
     keep: '大于 0，ReLU 保留它：',
     drop: '不大于 0，ReLU 把它变成 0：',
-    sumWord: '总和',
-    biasWord: '偏置',
+
     largest: '四个数里留最大的：',
     each: '这个滤波器给 6 张小图各配了一组 3 × 3 权重，每组得到一个和：',
     from: '小图',
@@ -506,6 +505,8 @@ export default function ConvolutionExplainer({ locale }: { locale: Locale }) {
   const selected = pick.stage === 'score' ? undefined : seen[pick.stage][pick.map];
   const altBlank = hide && excluded ? !excluded.out.v.some((v) => v > 0) : blank;
   const { map: k, r, c } = pick;
+  const equations = useMemo(() => visionMath(picture, seen, pick), [picture, seen, pick]);
+  const windowMath = scanningMath(slide, cell, at(slid, ...cell));
 
   return (
     <div className="tx cv-lab">
@@ -796,7 +797,15 @@ export default function ConvolutionExplainer({ locale }: { locale: Locale }) {
           <b>{pick.stage === 'score' ? t.scoreHead(t.names[k]!) : t.cell(k, r, c)}</b>
           {field && <span className="tx-note"> {t.sees(field[1])}</span>}
         </p>
-        {pick.stage === 'maps1' && (
+        {hide && excluded && (
+          <p className="tx-note">
+            {t2(
+              'These sums use the uncovered drawing. The two predictions above compare it with the covered version.',
+              '这里用未遮挡的原图计算。上方对比了遮挡前后的预测。',
+            )}
+          </p>
+        )}
+        {pick.stage === 'maps1' && equations.kind === 'filter' && (
           <>
             <div className="ex-pair cv-expression">
               <Numbers values={square(picture, r, c, 3)} caption={t.patch} />
@@ -804,15 +813,19 @@ export default function ConvolutionExplainer({ locale }: { locale: Locale }) {
               <Numbers values={kernel1(k)} caption={t.filter} />
               <span aria-hidden="true">=</span>
               <Numbers
-                values={square(picture, r, c, 3).map((v, i) => v * kernel1(k)[i]!)}
+                values={equations.terms[0]!}
                 caption={t2('Multiply matching cells', '对应位置相乘')}
               />
               <div className="cv-formula">
                 <span>{t2('Sum the nine products', '九项相加')}</span>
-                <b>Σ ≈ {n2(dot(square(picture, r, c, 3), kernel1(k)))}</b>
+                <b>
+                  <Formula tex={String.raw`S\approx ${num(equations.parts[0]!, 4)}`} />
+                </b>
                 <span>{t2('Add bias and apply ReLU', '加偏置，经过 ReLU')}</span>
                 <b>
-                  max(0, {n2(at(seen.raw1[k]!, r, c))}) ≈ {n2(at(seen.maps1[k]!, r, c))}
+                  <Formula
+                    tex={String.raw`\max(0,${num(equations.before, 4)})\approx ${num(equations.after, 4)}`}
+                  />
                 </b>
               </div>
             </div>
@@ -822,9 +835,11 @@ export default function ConvolutionExplainer({ locale }: { locale: Locale }) {
                 '按图中的顺序使用权重，卷积核不翻转。严格地说这是互相关运算，神经网络中通常称为卷积。',
               )}
             </p>
-            <p className="ex-math">
-              {t.sumWord} {n2(dot(square(picture, r, c, 3), kernel1(k)))} + {t.biasWord}{' '}
-              {n2(bias1[k]!)} = {n2(at(seen.raw1[k]!, r, c))}
+            <p className="tx-note">
+              {t2(
+                'S is the sum of the nine products. Add the bias b once, then apply ReLU. The display rounds after calculation.',
+                'S 是九个乘积的和。加一次偏置 b，再经过 ReLU。显示数值时才四舍五入。',
+              )}
             </p>
           </>
         )}
@@ -845,10 +860,28 @@ export default function ConvolutionExplainer({ locale }: { locale: Locale }) {
                 </div>
               ))}
             </div>
-            <p className="ex-math">
-              {t.sumWord} {n2(at(seen.raw2[k]!, r, c) - bias2[k]!)} + {t.biasWord} {n2(bias2[k]!)} ={' '}
-              {n2(at(seen.raw2[k]!, r, c))}
+            <p className="tx-note">
+              {t2(
+                'Each map contributes one sum of nine products. Add those six contributions and one shared bias for this filter.',
+                '每张图各算九个乘积的和。把六张图的贡献加起来，再加一次这个滤波器的偏置。',
+              )}
             </p>
+          </>
+        )}
+        {equations.kind === 'filter' && (
+          <>
+            <MathLine
+              zh={zh}
+              compact
+              label={t2('Weighted sum plus bias', '加上偏置的加权和')}
+              {...equations.weighted}
+            />
+            <MathLine
+              zh={zh}
+              compact
+              label={t2('After ReLU', '经过 ReLU')}
+              {...equations.activation}
+            />
           </>
         )}
         {(pick.stage === 'maps1' || pick.stage === 'maps2') && (
@@ -869,18 +902,40 @@ export default function ConvolutionExplainer({ locale }: { locale: Locale }) {
                 )}
               />
             </div>
+            {equations.kind === 'pool' && (
+              <MathLine
+                zh={zh}
+                compact
+                label={t2('One maximum from four cells', '四个数里选最大值')}
+                {...equations.maximum}
+              />
+            )}
             <p>
               {t.largest} <b>{n2(at(seen[pick.stage][k]!, r, c))}</b>
             </p>
           </>
         )}
-        {pick.stage === 'score' && (
+        {equations.kind === 'score' && (
           <>
             <p>{t.scoreText}</p>
-            <p className="ex-math">
-              {seen.parts[k]!.map((v) => (v < 0 ? `(${n2(v)})` : n2(v))).join(' + ')} + {t.biasWord}{' '}
-              {n2(model.out.b[k]!)}
+            <MathLine
+              zh={zh}
+              compact
+              label={t2('Eight contributions and the class bias', '八张图的贡献加上类别偏置')}
+              {...equations.score}
+            />
+            <p className="tx-note">
+              {t2(
+                'For each class, subtract the highest score M before taking the exponential. This divides every weight by the same number, leaving the shares unchanged.',
+                '每个类别的分数都先减去最高分 M，再取指数。所有权重相当于除以了同一个数，各自的占比不变。',
+              )}
             </p>
+            <MathLine
+              zh={zh}
+              compact
+              label={t2(`Share for ${t.names[k]}`, `${t.names[k]}的占比`)}
+              {...equations.prob}
+            />
             <p>
               {t.scoreTotal} <b>{n2(seen.scores[k]!)}</b> · {t.share} <b>{pct(seen.shares[k]!)}</b>
             </p>
@@ -1079,6 +1134,18 @@ export default function ConvolutionExplainer({ locale }: { locale: Locale }) {
             <br />
             <span className="tx-note">{t.covers}</span>
           </p>
+          <MathLine
+            zh={zh}
+            compact
+            label={t2('Output width, rounded down', '输出宽度，向下取整')}
+            {...windowMath.size}
+          />
+          <p className="tx-note">
+            {t2(
+              'W is the input width. Padding p goes on both sides. D is the span of a filter with dilation d. Stride s is the distance between two window starts.',
+              'W 是输入宽度，两侧各补 p 格。膨胀率为 d 时滤波器横跨 D 格，两个窗口起点的间隔是步长 s。',
+            )}
+          </p>
           <div className="cv-scan">
             <div>
               <button
@@ -1120,8 +1187,22 @@ export default function ConvolutionExplainer({ locale }: { locale: Locale }) {
                   ),
               )}
             />
-            <b>Σ ≈ {n2(at(slid, ...cell))}</b>
+            <b>
+              <Formula tex={String.raw`y\approx${num(at(slid, ...cell), 5)}`} />
+            </b>
           </div>
+          <p className="tx-note">
+            {t2(
+              'In the padded image P, row 1 and column 1 start at the top left. The highlighted window begins at (u, v). In the filter K, count offsets from zero. Each move in K skips forward d cells in P.',
+              '补零后的图 P 从左上角的第 1 行第 1 列开始编号，窗口起点为 (u, v)。滤波器 K 内的偏移从 0 算起。在 K 里走一步，图 P 里就走 d 格。',
+            )}
+          </p>
+          <MathLine
+            zh={zh}
+            compact
+            label={t2('The highlighted output', '选中的输出值')}
+            {...windowMath.pixel}
+          />
         </div>
       </section>
     </div>

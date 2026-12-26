@@ -108,7 +108,7 @@ test('Convolution explainer recognises a drawing made by mouse', async ({ page }
   await expect(label).toHaveText('Filter 3, row 5, column 6');
   await expect(page.locator('.ex-six > div')).toHaveCount(6);
 
-  const size = page.locator('.ex-before > p');
+  const size = page.locator('.ex-before > p[aria-live]');
   await expect(size).toContainText('= 20');
   await page
     .getByRole('group', { name: /^Stride/ })

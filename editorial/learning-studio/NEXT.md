@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Gates, pixels and the operations between them · 2026-12-26 UTC
+
+Memory and convolution now expose 13 interactive calculation states in both languages, including gate links, current activations, an expandable trace and custom filter arithmetic. Ten targeted unit tests and nine development-browser tests passed. The worked math scan covered 170 equation pairs in 130 layouts. The full run on 995b007b8 is in progress.
+
+
 ## From one orange line to a five-day score · 2026-12-26 UTC
 
 Live, labeled TeX for 32 prompts and four phases of every study step. Trace a selected day on the first diagram and compare against the mean. The strict grid, reader and trace suite passed 12 unit tests, 7 development browser tests, and 894 layout checks on 210 equation pairs. Static baseline 995b007b8 passed 2,650 pages, 8,976 display equations, 90 reader pages, worked-math, and review scans. Its full browser run is still in progress. Rebuild after the next changes.
