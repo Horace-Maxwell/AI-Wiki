@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import Formula, { texNumber as num, texProbability, texRounded } from './Formula';
 import { ChevronRight, CodeXml, MessagesSquare, PencilLine, UserRound } from 'lucide-react';
 import type { Locale } from '../../lib/types';
-import { Choice } from './kit';
+import { Choice, Slider } from './kit';
 import Playback from './Playback';
 import './conversation.css';
 
@@ -61,6 +62,10 @@ export default function RoleTranscript({ locale }: { locale: Locale }) {
   const [stage, setStage] = useState(0);
   const [draft, edit] = useState<string | null>(null);
   const [revision, stop] = useState(0);
+  const [a, rateA] = useState(2),
+    [b, rateB] = useState(1);
+  const delta = a - b;
+  const p = 1 / (1 + Math.exp(-delta));
   const current = scripts[locale][example]!;
   const ask = draft ?? current[1];
   const custom = ask !== current[1];
@@ -239,6 +244,81 @@ export default function RoleTranscript({ locale }: { locale: Locale }) {
             <span>{current[i + 2]}</span>
           </div>
         ))}
+      </details>
+      <details className="conv-detail reward-pair">
+        <summary>{zh ? '比较两条回答的偏好分数' : 'Compare two reward scores'}</summary>
+        <p>
+          {zh
+            ? '假设评审选了 A。分数是你指定的。试着给两边都加十分，再交换两边的分数。'
+            : 'Suppose the reviewer chose A. You supply the scores. Add ten to both, then swap them.'}
+        </p>
+        <div className="reward-choices">
+          <div>
+            <b>A</b> {current[4]}
+            <Slider
+              name={zh ? 'A 的分数' : 'Score for A'}
+              value={a}
+              min={-3}
+              max={15}
+              step={1}
+              onChange={rateA}
+            />
+          </div>
+          <div>
+            <b>B</b> {current[3]}
+            <Slider
+              name={zh ? 'B 的分数' : 'Score for B'}
+              value={b}
+              min={-3}
+              max={15}
+              step={1}
+              onChange={rateB}
+            />
+          </div>
+        </div>
+        <div className="reward-actions">
+          <button
+            type="button"
+            disabled={Math.max(a, b) > 5}
+            onClick={() => {
+              rateA(a + 10);
+              rateB(b + 10);
+            }}
+          >
+            {zh ? '两边都加 10' : 'Add 10 to both'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              rateA(b);
+              rateB(a);
+            }}
+          >
+            {zh ? '交换分数' : 'Swap scores'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              rateA(2);
+              rateB(1);
+            }}
+          >
+            {zh ? '重置分数' : 'Reset scores'}
+          </button>
+        </div>
+        <div className="reward-meters" aria-hidden>
+          <span style={{ width: p * 100 + '%' }} />
+        </div>
+        <div className="lesson-math-read" aria-live="polite">
+          <Formula tex={String.raw`r_A-r_B=${a}-${num(b, 2, true)}=${delta}`} />
+          <Formula tex={String.raw`p(A\succ B)=\sigma(${delta})\approx${texProbability(p, 4)}`} />
+          <Formula tex={String.raw`\ell=-\ln p\approx${texRounded(-Math.log(p), 4)}`} />
+        </div>
+        <p>
+          {zh
+            ? '蓝绿色表示预估选择 A 的概率。两边同分时，一人一半。换一个问题时分数沿用当前设置。'
+            : 'Teal shows the estimated probability of choosing A. A tie splits the bar equally. Switching questions keeps your current scores.'}
+        </p>
       </details>
       <div className="conversation-note">
         {zh

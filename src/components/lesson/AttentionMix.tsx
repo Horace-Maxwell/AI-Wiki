@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Formula, { texProbability } from './Formula';
 import { mix } from '../../lib/lesson-llm';
 import { show } from '../../lib/lesson-math';
 import { softmax } from '../../lib/lesson-nets';
@@ -183,8 +184,13 @@ export default function AttentionMix({ locale }: { locale: Locale }) {
         {[0, 1].map((k) => (
           <span key={k} className="knob-line-break">
             {k ? (zh ? '第二个数' : 'Second number') : zh ? '第一个数' : 'First number'} ={' '}
-            {WORDS.map((_, i) => `${p(weights[i]!)} × ${values[i]![k]}`).join(' + ')} ≈{' '}
-            <b>{p(out[k]!)}</b>
+            {WORDS.map((_, i) => (
+              <Formula
+                key={i}
+                tex={String.raw`${i > 0 ? '+' : ''}(${texProbability(weights[i]!)})\cdot${values[i]![k]}`}
+              />
+            ))}{' '}
+            ≈ <b>{p(out[k]!)}</b>
           </span>
         ))}
       </p>

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Formula, { texNumber as num } from './Formula';
 import { show } from '../../lib/lesson-math';
 import { maskedRow } from '../../lib/block-trace';
 
@@ -110,7 +111,9 @@ export default function MaskGrid({ locale }: { locale: Locale }) {
         <span>
           {zh ? '留给后面词的总权重' : 'Share going to later words'} <b>{stamp(blocked)}</b>
         </span>
-        <span>Σ exp ≈ {show(total, 3)}</span>
+        <Formula
+          tex={String.raw`Z_{${row}}=\sum_j e^{S_{${row}j}+M_{${row}j}}\approx${num(total, 3)}`}
+        />
       </div>
       <div className="knob-matrices">
         {grid(scores, 0, zh ? '得分' : 'Scores')}
@@ -169,11 +172,14 @@ export default function MaskGrid({ locale }: { locale: Locale }) {
         <p>
           {zh
             ? '试着把后一个词的得分调到 7。打开遮挡，这个得分会被 −∞ 替换，取指数得到 0，分子分母都不受它影响。若先归一化再把后面几格擦掉，剩下的权重通常加不到 1，还要再归一化一次。'
-            : 'Turn the next word’s score up to 7. With masking it is replaced by −∞. Its exponential is 0 and contributes nothing to either numerator or denominator. If we simply zeroed later probabilities after softmax, the remaining shares would generally sum to less than 1 and need another normalisation.'}
+            : 'Turn the next word’s score up to 7. With masking it is replaced by −∞. Its exponential is 0 and contributes nothing to either numerator or denominator. If we zeroed later probabilities after softmax, the remaining shares would generally sum to less than 1 and need another normalisation.'}
         </p>
         <b>
-          {WORDS[row]} → {WORDS[0]} · exp({show(current[0]!)}) ÷ {show(total, 3)} ≈{' '}
-          {stamp(shares[row]![0]!)}
+          {WORDS[row]} → {WORDS[0]}{' '}
+          <Formula
+            tex={String.raw`A_{${row},0}\approx\dfrac{e^{${current[0]}}}{${num(total, 3)}}`}
+          />{' '}
+          ≈ {stamp(shares[row]![0]!)}
         </b>
       </details>
     </div>

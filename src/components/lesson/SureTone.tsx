@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Formula from './Formula';
 import { RotateCcw, Check, Search } from 'lucide-react';
 import type { Locale } from '../../lib/types';
 import { sales } from '../../lib/lesson-drinks';
@@ -50,10 +51,12 @@ export default function SureTone({ locale }: { locale: Locale }) {
           <div className="check-reveal">
             <div className="claim-readout">
               <b>
-                {sales.join(' + ')} = {total}
+                <Formula tex={sales.join('+') + '=' + total} />
               </b>
               <span>
-                {total} ÷ 5 = {mean(total)}
+                <Formula
+                  tex={String.raw`\bar x=\dfrac{${total}}{${sales.length}}=${mean(total)}`}
+                />
               </span>
             </div>
             <div className="claim-track" aria-hidden>
@@ -63,6 +66,12 @@ export default function SureTone({ locale }: { locale: Locale }) {
                 </i>
               ))}
               <span data-hit={!gap} style={{ left: (claim / maximum) * 100 + '%' }} />
+            </div>
+            <div className="lesson-math-read">
+              <Formula tex={String.raw`\Delta S=${claim}-${total}=${gap}`} />
+              <Formula
+                tex={String.raw`\Delta\bar x=\dfrac{${gap}}{${sales.length}}=${mean(gap)}`}
+              />
             </div>
             <div className="claim-diff" role="status" data-hit={!gap}>
               {!gap ? (

@@ -2,6 +2,7 @@ import { ffFactors, tokens, type BlockResult } from '../../lib/block-trace';
 import { show } from '../../lib/lesson-math';
 import type { Locale } from '../../lib/types';
 import './block-detail.css';
+import Formula, { texRounded as num } from './Formula';
 
 const n = (v: number) => show(v, 4);
 const list = (r: number[]) => '[' + r.map(n).join(', ') + ']';
@@ -27,15 +28,23 @@ export default function BlockDetail({
   const before = (step < 3 ? trace.x : trace.a)[r]!;
   const factors = ffFactors(trace, r, c);
   const axis = zh ? `第 ${c + 1} 列` : `column ${c + 1}`;
+  const cell = (i: number, group = false) => num(stages[i]![r]![c]!, 4, group);
   const calculation = [
-    `X[${r}, ${c}] = ${sums[0]}`,
-    `${trace.probs[r]!.map((w, i) => n(w) + ' × (' + n(trace.v[i]![c]!) + ')').join(' + ')} ≈ ${sums[1]}`,
-    `${sums[0]} + (${sums[1]}) ≈ ${sums[2]}`,
-    `${factors
-      .filter((v) => v.weight !== 0)
-      .map((v) => '(' + n(v.contribution) + ')')
-      .join(' + ')} ≈ ${sums[3]}`,
-    `${sums[2]} + (${sums[3]}) ≈ ${sums[4]}`,
+    [`X_{${r},${c}}=${cell(0)}`],
+    [
+      ...trace.probs[r]!.map(
+        (w, i) => String.raw`${i ? '+' : ''}${num(w, 4)}\cdot${num(trace.v[i]![c]!, 4, true)}`,
+      ),
+      String.raw`\approx ${cell(1)}`,
+    ],
+    [String.raw`${cell(0)}+${cell(1, true)}\approx ${cell(2)}`],
+    [
+      ...factors
+        .filter((v) => v.weight !== 0)
+        .map((t, i) => `${i && t.contribution >= 0 ? '+' : ''}${num(t.contribution, 4)}`),
+      String.raw`\approx ${cell(3)}`,
+    ],
+    [String.raw`${cell(2)}+${cell(3, true)}\approx ${cell(4)}`],
   ];
   const labels = zh
     ? ['选中的输入', '权重乘值，再相加', '第一次残差相加', '各隐藏单元的贡献', '第二次残差相加']
@@ -60,7 +69,11 @@ export default function BlockDetail({
     <>
       <div className="block-arithmetic">
         <span>{labels[step]}</span>
-        <b>{calculation[step]}</b>
+        <b>
+          {calculation[step]!.map((tex, i) => (
+            <Formula key={i} tex={tex} />
+          ))}
+        </b>
       </div>
       <details className="trace-working">
         <summary>
@@ -78,6 +91,14 @@ export default function BlockDetail({
             {trace.python ? '(σ + 0.00001)' : '(σ)'}
           </span>
           <b>{list(row.normalized)}</b>
+          <div className="row-norm-proof">
+            <Formula
+              tex={String.raw`\widehat x_{${c}}=\dfrac{x_{${c}}-\mu}{${trace.python ? String.raw`\sigma+10^{-5}` : row.spread === 0 ? '1' : String.raw`\sigma`}}`}
+            />
+            <Formula
+              tex={String.raw`\approx\dfrac{${num(before[c]!, 4)}-${num(row.mean, 4, true)}}{${num(row.divisor, 6)}}\approx${num(row.normalized[c]!, 4)}`}
+            />
+          </div>
         </div>
         {step < 3 ? (
           <div className="query-matrix">

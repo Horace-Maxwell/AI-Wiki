@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import Formula, { texRounded as num } from './Formula';
 import { show } from '../../lib/lesson-math';
 import type { Locale } from '../../lib/types';
 import type { MiniTransformer } from '../../lib/mini-transformer';
@@ -80,7 +81,8 @@ export default function CoordinatePairs({
         <div>
           <span>{zh ? '第 ' + (column + 1) + ' 对' : 'Pair ' + (column + 1)}</span>
           <b>
-            ({value(a[column]!)}) × ({value(b[column]!)}) ≈ {value(product[column]!)}
+            <Formula tex={String.raw`${num(a[column]!, 5)}\cdot${num(b[column]!, 5, true)}`} /> ≈{' '}
+            {value(product[column]!)}
           </b>
         </div>
         <div>
@@ -90,7 +92,8 @@ export default function CoordinatePairs({
         <div>
           <span>{zh ? '点积 ÷ 两个长度的积' : 'Dot product ÷ product of lengths'}</span>
           <b>
-            {value(dot)} ÷ ({show(la, 3)} × {show(lb, 3)}) ≈ {show(dot / (la * lb), 4)}
+            <Formula tex={String.raw`\dfrac{${num(dot, 5)}}{${num(la)}\cdot${num(lb)}}`} /> ≈{' '}
+            {show(dot / (la * lb), 4)}
           </b>
         </div>
       </div>

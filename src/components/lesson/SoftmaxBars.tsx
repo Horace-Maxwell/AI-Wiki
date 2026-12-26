@@ -1,4 +1,4 @@
-import Formula, { texNumber as num } from './Formula';
+import Formula, { texNumber as num, texProbability } from './Formula';
 import { useState } from 'react';
 import { Dices, RotateCcw } from 'lucide-react';
 import { softmax } from '../../lib/lesson-nets';
@@ -159,7 +159,12 @@ export default function SoftmaxBars({
           }
         />
         {temperature ? (
-          <Formula tex={`T=${num(heat, 2)}`} />
+          <>
+            <Formula tex={String.raw`T=${num(heat, 2)},\quad k=${k}`} />
+            <Formula
+              tex={String.raw`q\approx[${final.map((x) => texProbability(x)).join(', ')}]`}
+            />
+          </>
         ) : (
           <Formula
             tex={String.raw`\displaystyle p_{${actual + 1}}=\frac{e^{${num(raw[actual]!, 2)}}}{Z}\approx ${num(shares[actual]!, 5)}`}

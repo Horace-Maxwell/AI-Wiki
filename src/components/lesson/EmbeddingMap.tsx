@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import Formula from './Formula';
 import { dot, show, type Pair } from '../../lib/lesson-math';
 import type { Locale } from '../../lib/types';
 import { Choice, Plot, Slider, percent } from './kit';
@@ -109,16 +110,24 @@ export default function EmbeddingMap({ locale }: { locale: Locale }) {
                 {WORDS[a!]} · {WORDS[b!]}{' '}
                 {mode === 'dot' ? (
                   <>
-                    {places[a!]![0]} × {places[b!]![0]} + {places[a!]![1]} × {places[b!]![1]} ={' '}
-                    <b>{show(dot(places[a!]!, places[b!]!))}</b>
+                    <Formula
+                      tex={String.raw`${places[a!]![0]}\cdot${places[b!]![0]}+${places[a!]![1]}\cdot${places[b!]![1]}`}
+                    />{' '}
+                    = <b>{show(dot(places[a!]!, places[b!]!))}</b>
                   </>
                 ) : (
                   <b>
-                    {similarity(places[a!]!, places[b!]!) === undefined
-                      ? zh
-                        ? '零向量，方向未定义'
-                        : 'Undefined for a zero vector'
-                      : show(similarity(places[a!]!, places[b!]!)!, 3)}
+                    {similarity(places[a!]!, places[b!]!) === undefined ? (
+                      zh ? (
+                        '零向量，方向未定义'
+                      ) : (
+                        'Undefined for a zero vector'
+                      )
+                    ) : (
+                      <Formula
+                        tex={String.raw`\frac{${dot(places[a!]!, places[b!]!)}}{\sqrt{${dot(places[a!]!, places[a!]!)}}\sqrt{${dot(places[b!]!, places[b!]!)}}}\approx${similarity(places[a!]!, places[b!]!)!.toFixed(3)}`}
+                      />
+                    )}
                   </b>
                 )}
               </span>

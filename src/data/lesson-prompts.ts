@@ -446,8 +446,8 @@ export const lessonPrompts: Record<string, LessonPrompt> = {
     '训练 14,000 步，模型学到了多少？',
     'Move across the training record. Compare the first and last scores on text kept out of training. Where did most of the improvement happen?',
     '沿着训练记录移动，比较起点和终点在留出文本上的分数。进步最大的是哪一段？',
-    'Loss fell from 7.622 to 4.392 in the first 1,000 steps, then to 3.841 by step 14,000. Most of the drop came early. This is the home model’s recorded run. The separate training lab lets you update a much smaller model yourself.',
-    '前 1,000 步损失从 7.622 降到 4.392，到第 14,000 步降至 3.841。大部分下降发生在早期。这里回看的是首页模型的训练记录。另一个训练实验可以让你亲手更新更小的模型。',
+    'Loss fell from 7.622 after the first update to 4.392 after 1,001 updates. It reached 3.841 after 14,000. Compare that curve with one sentence scored by the saved model. The training lab updates a different, smaller model.',
+    '第一次更新后损失为 7.622，第 1,001 次更新后为 4.392，第 14,000 次更新后为 3.841。可以让保存的模型给一句话打分，再与曲线比较。训练实验中更新的是另一个更小的模型。',
   ),
   'chat-assistant': cue(
     'From text to chat',

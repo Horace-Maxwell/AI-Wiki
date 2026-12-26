@@ -186,3 +186,9 @@ Compared chain-rule desktop, Chinese and 320 px screenshots, including a negativ
 ## Neural network lesson equations
 
 Kept the existing artwork. Read the live branch equations below the signal path on a 1440 px screen and checked the XOR circuit and bilingual derivations at 390 px and the single-point score inspection at 320 px. The active numerical result uses the orange of its arrow. Stacked the two loss comparisons, closed the extra gap between the 3×3 arrays and gave long inline program fragments a line break on narrow phones. The training point's score, sigmoid and selected label loss use the same notation as the paper walkthrough.
+
+## Language lesson equations and sentence scoring
+
+Compared the live QKV inspector at 1440, 390 and 320 px with the established attention layout. Found that a general chart rule collapsed the tiny SVG carrying the KaTeX radical. Scoped the rule to charts, verified four painted radical paths and added a structural regression check. Set the evaluated row and the arithmetic in distinct colors. Split long projections and the two residual steps so they remain readable on phones. The receipt from a model prediction uses the full matrix shape and keeps the original rows selectable.
+
+The sentence scorer uses the same navy and cyan surface as the training record. An amber bar indicates a miss, a teal bar and a check mark indicate a hit. Bar height measures loss within one sentence. Each target can be selected by keyboard. The learner can open the largest and smallest losses, see the winning token and the observed token side by side, and inspect the two LaTeX equations for that position. Replaced the single-line text field after seeing the final word clipped at 320 px. The printed record remains independent of model availability.

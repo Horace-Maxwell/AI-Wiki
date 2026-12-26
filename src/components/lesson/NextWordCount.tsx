@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import Formula from './Formula';
 import { Dices, ArrowRight, Undo2 } from 'lucide-react';
 import { followers, pickFrom, wordsOf } from '../../lib/lesson-llm';
 import { probabilityLabel } from '../../lib/sampling-strip';
@@ -128,8 +129,8 @@ export default function NextWordCount({ locale }: { locale: Locale }) {
                       <div className="knob-share">
                         <i style={{ width: percent(p) }} />
                       </div>
-                      {count} ÷ {total} {Number(p.toFixed(3)) === p ? '=' : '≈'}{' '}
-                      {probabilityLabel(p)}
+                      <Formula tex={String.raw`\frac{${count}}{${total}}`} />{' '}
+                      {Number(p.toFixed(3)) === p ? '=' : '≈'} {probabilityLabel(p)}
                     </td>
                   </tr>
                 );

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Formula from './Formula';
 import { ShieldQuestion, Eye, EyeOff, RotateCcw } from 'lucide-react';
 import { retrieveShop } from '../../lib/assistant-examples';
 import type { Locale } from '../../lib/types';
@@ -190,7 +191,13 @@ export default function RagSteps({ locale }: { locale: Locale }) {
               <b>{best ? names[best.i] : zh ? '没有匹配' : 'No match'}</b>
               {best && (
                 <span>
-                  {best.v.map((n, i) => `${n} × ${q[i]}`).join(' + ')} = {best.score}
+                  <Formula
+                    tex={
+                      best.v.map((n, i) => String.raw`${n}\cdot${q[i]}`).join('+') +
+                      '=' +
+                      best.score
+                    }
+                  />
                 </span>
               )}
             </>
@@ -258,11 +265,15 @@ export default function RagSteps({ locale }: { locale: Locale }) {
           <div className="page-sum" key={r.i}>
             <b>{names[r.i]}</b>
             <span>
-              {r.enabled
-                ? r.v.map((n, j) => `${n} × ${q[j]}`).join(' + ') + ' = ' + r.score
-                : zh
-                  ? '已撤下'
-                  : 'Excluded'}
+              {r.enabled ? (
+                <Formula
+                  tex={r.v.map((n, j) => String.raw`${n}\cdot${q[j]}`).join('+') + '=' + r.score}
+                />
+              ) : zh ? (
+                '已撤下'
+              ) : (
+                'Excluded'
+              )}
             </span>
           </div>
         ))}

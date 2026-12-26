@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Read a Transformer one token at a time · 2026-12-26 UTC
+
+Completed the 12 bilingual language lessons’ mathematical pass. The sentence scorer in lesson 42 uses the saved network to measure every target and gradient. A fresh check recovered a matching article snapshot, rebuilt the tokenizer and measured the exported network on the original 2,560 validation windows. Read MODEL-CHECK.md for the split and limitations. 413 unit tests and 28 browser scenarios passed. Next finish the programming lessons and verify the whole course.
+
+
 ## Compute each derivative and check the training loss · 2026-12-26 UTC
 
 Lessons 27–33 now connect notation to the diagrams and Python in both languages. The interactive training network uses a different loss and data from the Python XOR loop. Both are now explicit, and every reported count was checked. Astro checked 629 files with zero diagnostics. The preview content and prose checks passed. See the research log for the numerical, browser and code checks. Next follow tokens through a Transformer.

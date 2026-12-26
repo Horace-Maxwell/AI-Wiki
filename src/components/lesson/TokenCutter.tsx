@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Formula from './Formula';
 import { mergePair, pairCounts } from '../../lib/lesson-llm';
 import type { Locale } from '../../lib/types';
 import { useMini } from './useMini';
@@ -15,6 +16,7 @@ export default function TokenCutter({ locale }: { locale: Locale }) {
   const words = steps.at(-1)!;
   const pairs = pairCounts(words);
   const best = pairs[0];
+  const size = words.reduce((n, w) => n + w.length, 0);
   const pieces = model?.encode(text) ?? [];
   const reduced = pieces.map((id) => model!.token(id)).join('');
   const original = text.toLowerCase().replace(/\s+/g, ' ').trimEnd();
@@ -51,6 +53,16 @@ export default function TokenCutter({ locale }: { locale: Locale }) {
         </div>
       </div>
       <p className="knob-score" aria-live="polite">
+        <span className="merge-ledger">
+          {zh ? '本轮词块数' : 'Pieces this round'}{' '}
+          <Formula tex={String.raw`${words.map((w) => w.length).join('+')}=${size}`} />
+          {best && best[1] > 1 ? (
+            <>
+              {zh ? '合并后' : 'After merge'}{' '}
+              <Formula tex={String.raw`${size}-${best[1]}=${size - best[1]}`} />
+            </>
+          ) : null}
+        </span>
         {best && best[1] > 1
           ? zh
             ? `最常挨在一起的一对是 ${best[0].replace(' ', ' + ')}，出现 ${best[1]} 次。`

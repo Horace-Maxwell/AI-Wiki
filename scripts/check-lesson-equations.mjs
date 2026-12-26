@@ -96,6 +96,14 @@ async function inspect(lang) {
             qa = (s) => [...document.querySelectorAll(s)];
           if (document.documentElement.scrollWidth > innerWidth)
             failures.push(['page overflow', document.documentElement.scrollWidth]);
+          for (const svg of qa('.lesson .katex .sqrt svg')) {
+            const bounds = svg.getBoundingClientRect();
+            if (svg.getClientRects().length && (bounds.width < 4 || bounds.height < 4))
+              failures.push([
+                'collapsed radical',
+                svg.closest('.katex')?.querySelector('annotation')?.textContent,
+              ]);
+          }
           for (const d of qa('.lesson .katex-display')) {
             const delta = d.scrollWidth - d.clientWidth;
             if (delta > 2) {

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Formula, { texProbability, texRounded as num } from './Formula';
 import { RotateCcw } from 'lucide-react';
 import { attend, qkv } from '../../lib/lesson-llm';
 import { show } from '../../lib/lesson-math';
@@ -49,7 +50,6 @@ export default function QkvSteps({ locale }: { locale: Locale }) {
     ? ['输入', '投影', '点积', '缩放', '权重', '加权求和']
     : ['Inputs', 'Project', 'Dot product', 'Scale', 'Softmax', 'Mix values'];
   const terms = v.map((row, i) => row.map((n) => n * shares[i]!));
-  const exp = scaled.map(Math.exp);
   const notes = zh
     ? [
         '从左边选一个提问的词。两条路分别通往 the 和 cat。这一课允许看所有位置。比较金色的两份权重。',
@@ -71,15 +71,27 @@ export default function QkvSteps({ locale }: { locale: Locale }) {
         'Exponentiate both scores, then divide each result by their sum. The two shares add up to one.',
         'Multiply each value by its share, then add matching coordinates. Only the displayed numbers are rounded.',
       ];
+  const pair = (values: readonly number[]) => '[' + values.map((v) => num(v)).join(', ') + ']';
+  const exponent = (i: number) =>
+    scale ? String.raw`\frac{${scores[i]}}{\sqrt2}` : String(scores[i]);
   const equation = [
-    words.map((w, r) => w + ' ' + vec(qkv.x[r]!)).join('     ·     '),
-    `Q = ${vec(q)}    K = ${vec(k[picked]!)}    V = ${vec(v[picked]!)}`,
-    `${vec(q)} · ${vec(k[picked]!)} = ${scores[picked]}`,
-    scale
-      ? `${scores[picked]} ÷ √2 ≈ ${show(scaled[picked]!, 3)}`
-      : `${scores[picked]} ÷ 1 = ${scores[picked]}`,
-    `${p(exp[picked]!)} ÷ (${p(exp[0]!)} + ${p(exp[1]!)}) ≈ ${p(shares[picked]!)}`,
-    `${vec(terms[0]!)} + ${vec(terms[1]!)} ≈ ${vec(out)}`,
+    qkv.x.map((row, r) => String.raw`x_{\mathrm{${words[r]}}}=${pair(row)}`),
+    [
+      `q_{${reader}}=${pair(q)}`,
+      `k_{${picked}}=${pair(k[picked]!)}`,
+      `v_{${picked}}=${pair(v[picked]!)}`,
+    ],
+    [String.raw`${pair(q)}\cdot${pair(k[picked]!)}=${scores[picked]}`],
+    [
+      scale
+        ? String.raw`\dfrac{${scores[picked]}}{\sqrt2}\approx${num(scaled[picked]!)}`
+        : String.raw`\dfrac{${scores[picked]}}{1}=${scores[picked]}`,
+    ],
+    [
+      String.raw`\alpha_{${picked}}=\dfrac{e^{${exponent(picked)}}}{e^{${exponent(0)}}+e^{${exponent(1)}}}`,
+      String.raw`\approx${texProbability(shares[picked]!)}`,
+    ],
+    [pair(terms[0]!), '+' + pair(terms[1]!), String.raw`\approx${pair(out)}`],
   ];
   return (
     <div className="knob query-study" data-step={step}>
@@ -93,7 +105,15 @@ export default function QkvSteps({ locale }: { locale: Locale }) {
             ask(v);
           }}
         />
-        <span>softmax(QKᵀ {scale ? '÷ √2' : ''}) V</span>
+        <span>
+          <Formula
+            tex={
+              scale
+                ? String.raw`\operatorname{softmax}\!\left(\frac{QK^{\mathsf T}}{\sqrt 2}\right)V`
+                : String.raw`\operatorname{softmax}(QK^{\mathsf T})V`
+            }
+          />
+        </span>
         <button type="button" onClick={reset}>
           <RotateCcw />
           {zh ? '重置' : 'Reset'}
@@ -116,7 +136,11 @@ export default function QkvSteps({ locale }: { locale: Locale }) {
           <span>
             {step + 1} · {names[step]}
           </span>{' '}
-          <b>{equation[step]}</b>
+          <b>
+            {equation[step]!.map((tex, i) => (
+              <Formula tex={tex} key={i} />
+            ))}
+          </b>
         </div>
         <p>{notes[step]}</p>
       </div>
@@ -134,7 +158,11 @@ export default function QkvSteps({ locale }: { locale: Locale }) {
         <div className="matrix-tools">
           <Choice
             name={zh ? '选一张表' : 'Projection matrix'}
-            options={matrices.map((v, i) => [v, ['Q = X Wq', 'K = X Wk', 'V = X Wv'][i]!])}
+            options={matrices.map((v, i) => [
+              v,
+              <Formula tex={v[1]!.toUpperCase() + '=XW_' + v[1]!.toUpperCase()} />,
+              ['Q = X Wq', 'K = X Wk', 'V = X Wv'][i]!,
+            ])}
             value={key}
             onChange={(v) => {
               pause();
@@ -198,7 +226,9 @@ export default function QkvSteps({ locale }: { locale: Locale }) {
           <div className="projection-work">
             <span>{zh ? `第 ${j + 1} 列` : `Column ${j + 1}`}</span>
             <b>
-              {x[0]} × ({show(mat[0]![j]!)}) + {x[1]} × ({show(mat[1]![j]!)}) = {show(output[j]!)}
+              <Formula
+                tex={String.raw`${x[0]}\cdot${num(mat[0]![j]!, 2, true)}+${x[1]}\cdot${num(mat[1]![j]!, 2, true)}=${output[j]}`}
+              />
             </b>
             <Slider
               name={`${key}[${i}, ${j}]`}
