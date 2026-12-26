@@ -1,3 +1,4 @@
+import Formula, { texNumber as num } from './Formula';
 import { useState } from 'react';
 import { sigmoid } from '../../lib/lesson-nets';
 import { show } from '../../lib/lesson-math';
@@ -91,12 +92,19 @@ export default function SigmoidPlot({ locale }: { locale: Locale }) {
             value={came}
             onChange={setCame}
           />
+          <div className="lesson-math-read">
+            <Formula
+              tex={String.raw`\displaystyle p=\sigma(${num(score, 1)})=\frac{1}{1+e^{${num(-score, 1)}}}`}
+            />
+          </div>
           <div className="odds-feedback">
             <span>
               {zh ? '给真实结果的概率' : 'Chance of what happened'} <b>{show(given, 3)}</b>
             </span>
             <span>
-              {zh ? '损失' : 'Loss'} = −ln p ≈ <b>{show(loss, 3)}</b>
+              {zh ? '损失' : 'Loss'}{' '}
+              <Formula tex={came ? String.raw`=-\ln p\approx` : String.raw`=-\ln(1-p)\approx`} />{' '}
+              <b>{show(loss, 3)}</b>
             </span>
             <div className="odds-bar" aria-hidden>
               <i style={{ width: percent(loss / -Math.log(sigmoid(-6))) }} />
@@ -130,14 +138,19 @@ export default function SigmoidPlot({ locale }: { locale: Locale }) {
         </summary>
         <p>
           {zh
-            ? '设 s 是得分，p = σ(s) 是会再来的概率。来了记 y = 1，没来记 y = 0。'
-            : 'Write s for the score and p = σ(s) for the chance of returning. A return means y = 1, an absence means y = 0.'}
+            ? '用 z 表示得分，p 是回来的概率。来了记 y = 1，没来记 y = 0。'
+            : 'Let z be the score and p the chance of returning. A return means y = 1 and an absence means y = 0.'}
         </p>
-        <p>
-          {zh
-            ? '对 s 求导。因为 dp/ds = p(1 − p)，所以顾客来了时，−ln p 的斜率为 −(1 − p)。顾客没来时，−ln(1 − p) 的斜率为 p。两种情况合起来就是 p − y。'
-            : 'Differentiate with respect to s. Since dp/ds = p(1 − p), the slope of −ln p for a return is −(1 − p). For an absence the slope of −ln(1 − p) is p. Both fit the rule p − y.'}
-        </p>
+        <div className="lesson-math-read">
+          <Formula tex={String.raw`\dfrac{dp}{dz}=p(1-p)`} />
+          <Formula
+            tex={
+              came
+                ? String.raw`\dfrac{dL}{dz}=-\dfrac{p(1-p)}p=p-1`
+                : String.raw`\dfrac{dL}{dz}=\dfrac{p(1-p)}{1-p}=p`
+            }
+          />
+        </div>
         <p>
           p − y ≈ {show(chance, 3)} − {came} = <b>{show(slope, 3)}</b>.{' '}
           {came

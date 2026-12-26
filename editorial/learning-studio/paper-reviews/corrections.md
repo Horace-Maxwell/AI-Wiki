@@ -4,7 +4,7 @@ Checked and changed on 2026-12-26 UTC by Codex through a scoped PDF and bilingua
 
 ## P20261226-01 · Chinchilla
 
-The short guide used 67.5% from the abstract of [Hoffmann et al. v1](https://arxiv.org/pdf/2203.15556v1#page=1). The results section `4.2.2 and Table 6, [PDF page 11](https://arxiv.org/pdf/2203.15556v1#page=11), list 67.6% and 60.0% in the same five-shot comparison. Both language summaries now identify the table. The longer comparison gives 7.6 percentage points and retains the discrepant number from the abstract. No cause was established. The budget example from Table 3 is a local estimate, with the scope stated in the short guide. Both versions of the supporting locator now point to the matching evidence.
+The short guide used 67.5% from the abstract of [Hoffmann et al. v1](https://arxiv.org/pdf/2203.15556v1#page=1). The results in §4.2.2 and Table 6, [PDF page 11](https://arxiv.org/pdf/2203.15556v1#page=11), list 67.6% and 60.0% in the same five-shot comparison. Both language summaries now identify the table. The longer comparison gives 7.6 percentage points and retains the discrepant number from the abstract. No cause was established. The budget example from Table 3 is a local estimate, with the scope stated in the short guide. Both versions of the supporting locator now point to the matching evidence.
 
 ## P20261226-02 · Codex and HumanEval
 

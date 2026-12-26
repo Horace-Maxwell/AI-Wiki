@@ -1,3 +1,4 @@
+import Formula, { texNumber as num } from './Formula';
 import { useState } from 'react';
 import { Eye, EyeOff, RotateCcw } from 'lucide-react';
 import { bendy, bendyFit } from '../../lib/lesson-nets';
@@ -103,6 +104,20 @@ export default function BendyFit({ locale }: { locale: Locale }) {
             ))}
           </div>
         </div>
+      </div>
+      <div className="lesson-math-read">
+        <Formula
+          tex={
+            bend === 1
+              ? 'f(x)=a_0+a_1x'
+              : bend === 2
+                ? 'f(x)=a_0+a_1x+a_2x^2'
+                : String.raw`f(x)=\sum_{i=0}^{${bend}}a_ix^i`
+          }
+        />
+        {reveal && (
+          <Formula tex={String.raw`\hat y(10)\approx ${num(fit.f(10), 2)},\quad y(10)=29`} />
+        )}
       </div>
       <div className="bend-settings">
         <Slider

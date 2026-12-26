@@ -1,3 +1,4 @@
+import Formula, { texNumber as num } from './Formula';
 import { useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { leastAbsolute, leastSquares, sales } from '../../lib/drink-fit';
@@ -18,7 +19,8 @@ export default function LineFit({
   const [{ w, b }, set] = useState(start);
   const [day, select] = useState(2);
   const [key, reset] = useState(0);
-  const { mae, mse } = sales(w, b);
+  const { mae, mse, rows, absSum, squareSum } = sales(w, b);
+  const selected = rows[day]!;
   const average = (
     <span>
       {zh ? '平均差' : 'Average miss'} <b>{show(mae, 3)}</b>
@@ -43,6 +45,18 @@ export default function LineFit({
         day={day}
         select={select}
       />
+      <div className="lesson-math-read">
+        <Formula
+          tex={String.raw`\hat y=${num(w)}\cdot${selected.temp}${b < 0 ? '-' : '+'}${num(Math.abs(b))}=${num(selected.guess)}`}
+        />
+        <Formula
+          tex={
+            squares
+              ? String.raw`\mathrm{MSE}=\frac{${num(squareSum)}}5=${num(mse)}`
+              : String.raw`\mathrm{MAE}=\frac{${num(absSum)}}5=${num(mae)}`
+          }
+        />
+      </div>
       <div className="sales-sliders">
         <Slider
           name={zh ? '权重 w（每升高 1 度）' : 'Weight w (cups per °C)'}

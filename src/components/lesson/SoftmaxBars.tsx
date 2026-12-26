@@ -1,3 +1,4 @@
+import Formula, { texNumber as num } from './Formula';
 import { useState } from 'react';
 import { Dices, RotateCcw } from 'lucide-react';
 import { softmax } from '../../lib/lesson-nets';
@@ -147,6 +148,22 @@ export default function SoftmaxBars({
                 ? '所有得分 +10'
                 : 'Add 10 to every score'}
           </button>
+        )}
+      </div>
+      <div className="lesson-math-read">
+        <Formula
+          tex={
+            temperature
+              ? String.raw`\displaystyle p_i=\frac{e^{z_i/T}}{\sum_j e^{z_j/T}}`
+              : String.raw`\displaystyle p_i=\frac{e^{z_i}}{\sum_j e^{z_j}}`
+          }
+        />
+        {temperature ? (
+          <Formula tex={`T=${num(heat, 2)}`} />
+        ) : (
+          <Formula
+            tex={String.raw`\displaystyle p_{${actual + 1}}=\frac{e^{${num(raw[actual]!, 2)}}}{Z}\approx ${num(shares[actual]!, 5)}`}
+          />
         )}
       </div>
       <div className="score-sliders">

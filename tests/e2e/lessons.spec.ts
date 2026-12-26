@@ -9,7 +9,11 @@ test('a beginner can train the one-knob model', async ({ page }) => {
   await expect(page.locator('.knob-score')).toContainText('1.6', { timeout: 15000 });
   await expect(page.locator('.knob-note')).not.toBeEmpty();
   await page.getByRole('button', { name: '40 杯' }).click();
-  await expect(page.getByText('✓ 2 × 20 = 40。')).toBeVisible();
+  const feedback = page.locator('#check-what-ai-does-1 .wc-explain');
+  await expect(feedback).toHaveAttribute('data-outcome', 'solved');
+  await expect(feedback.locator('strong')).toHaveText('答对了');
+  await expect(feedback.locator('p')).toHaveText('2 × 20 = 40。');
+  await expect(feedback).toBeVisible();
 });
 
 test('lesson code runs, explains errors and can be stopped', async ({ page }) => {

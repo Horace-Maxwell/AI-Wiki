@@ -1,4 +1,4 @@
-import { days } from './one-knob';
+import { days, turns, type DialStep } from './one-knob';
 
 export const leastSquares = { w: 2.98, b: 0.8 };
 /** One of two tied minima on the w (0.02), b (0.2) input grid. */
@@ -39,9 +39,8 @@ export function closestDay(temperature: number) {
     0,
   );
 }
-export function turnOptions(k: number) {
-  return [-1, 0, 1].map((amount) => {
-    const knob = Math.round(k * 10 + amount) / 10;
+export function turnOptions(k: number, size: DialStep = 0.1) {
+  return turns(k, size).map((knob) => {
     return { knob, miss: sales(knob).mae };
   });
 }

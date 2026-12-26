@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { show } from '../../lib/lesson-math';
+import Formula, { texNumber as num } from './Formula';
 import { chord, curveSteps, microscope, sampleLine } from '../../lib/plot-geometry';
 import type { Locale } from '../../lib/types';
 import { graphFrame, GraphPaper, PlotHandle, EquationPlate } from './GraphPaper';
@@ -258,6 +259,20 @@ export default function SlopePlot({
             onChange={setSteep}
           />
         )}
+      </div>
+      <div className="lesson-math-read">
+        <Formula
+          tex={
+            curve ? String.raw`\frac{(x+h)^2-x^2}h=2x+h` : String.raw`m=\frac{\Delta y}{\Delta x}`
+          }
+        />
+        <Formula
+          tex={
+            curve
+              ? String.raw`2\cdot ${num(x, 2, true)}+${num(step)}=${num(chosen.slope)}`
+              : String.raw`m=\frac{${num(chosen.rise)}}{${num(step)}}=${num(chosen.slope)}`
+          }
+        />
       </div>
       <div className="slope-note">
         <span className="sr-only" aria-live="polite">

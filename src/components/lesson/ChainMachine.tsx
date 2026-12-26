@@ -6,6 +6,8 @@ import { Choice, Slider } from './kit';
 import Playback from './Playback';
 import './learning-traces.css';
 import './chain-machine.css';
+import Formula, { texNumber as n } from './Formula';
+import { useLocaleCarry } from '../studio/useLocaleCarry';
 
 const increments = [1, 0.1, 0.01, 0.001];
 export default function ChainMachine({ locale }: { locale: Locale }) {
@@ -19,6 +21,26 @@ export default function ChainMachine({ locale }: { locale: Locale }) {
   const [at, seek] = useState(0);
   const [rev, bump] = useState(0);
   const stop = () => bump((i) => i + 1);
+  useLocaleCarry(
+    'derivative-chain',
+    () => ({ cups, price, degrees, x, h, example, at }),
+    (v) => {
+      if (!v || typeof v !== 'object') return;
+      const values = v as Record<string, number>;
+      const valid = (key: string, lo: number, hi: number, scale = 1) => {
+        const j = values[key];
+        return typeof j === 'number' && Number.isInteger(j * scale) && j >= lo && j <= hi;
+      };
+      if (valid('cups', 0, 5)) cup(values.cups!);
+      if (valid('price', 0, 10)) pay(values.price!);
+      if (valid('degrees', 0, 5)) heat(values.degrees!);
+      if (valid('x', -3, 3, 2)) change(values.x!);
+      if (increments.includes(values.h!)) delta(values.h!);
+      if (valid('at', 0, 2)) seek(values.at!);
+      if (valid('example', 0, 1)) set(values.example!);
+      stop();
+    },
+  );
   const curve = example === 1;
   const inner = curve ? 3 * x : degrees * cups;
   const y = curve ? inner ** 2 : inner * price;
@@ -83,7 +105,7 @@ export default function ChainMachine({ locale }: { locale: Locale }) {
           }}
           options={[
             [0, zh ? '冷饮摊' : 'Drink stand'],
-            [1, 'y = (3x)²'],
+            [1, <Formula tex="y=(3x)^2" />, 'y = (3x)²'],
           ]}
         />
         <button type="button" onClick={reset}>
@@ -96,36 +118,82 @@ export default function ChainMachine({ locale }: { locale: Locale }) {
           <li key={i} data-active={at === 0 || i === 2 - at}>
             {i > 0 && (
               <span className="knob-link" data-live={at === 0 || at === 3 - i}>
-                {curve && i === 2 ? 'u²' : `× ${i === 1 ? innerRate : outerRate}`}
+                {curve ? (
+                  <Formula tex={i === 2 ? 'u^2' : String.raw`\times 3`} />
+                ) : (
+                  `× ${i === 1 ? innerRate : outerRate}`
+                )}
               </span>
             )}
             <span className="knob-box">
               {title}
               <b key={value}>{value}</b>
-              {unit}
+              {curve ? <Formula tex={['x', 'u=3x', 'y=u^2'][i]!} /> : unit}
             </span>
           </li>
         ))}
       </ol>
       <div className="chain-rates" aria-label={zh ? '反向求变化率' : 'Rates, from right to left'}>
         <div data-active={at === 2}>
-          <span>{curve ? 'dy/dx' : zh ? '每度多收' : 'Dollars per degree'}</span>
+          <span>
+            {curve ? (
+              <Formula tex={String.raw`\dfrac{dy}{dx}`} />
+            ) : zh ? (
+              '每度多收'
+            ) : (
+              'Dollars per degree'
+            )}
+          </span>
           <b>
-            {outerRate} × {innerRate} = {totalRate}
+            <Formula tex={String.raw`${n(outerRate)}\times ${n(innerRate)}=${n(totalRate)}`} />
           </b>
         </div>
         <i aria-hidden>←</i>
         <div data-active={at === 1}>
-          <span>{curve ? 'dy/du' : zh ? '每多卖一杯' : 'Dollars per cup'}</span>
-          <b>{curve ? `2 × ${inner} = ${outerRate}` : price}</b>
+          <span>
+            {curve ? (
+              <Formula tex={String.raw`\dfrac{dy}{du}`} />
+            ) : zh ? (
+              '每多卖一杯'
+            ) : (
+              'Dollars per cup'
+            )}
+          </span>
+          <b>
+            {curve ? (
+              <Formula tex={String.raw`2\times ${n(inner, 3, true)}=${n(outerRate)}`} />
+            ) : (
+              price
+            )}
+          </b>
         </div>
         <i aria-hidden>←</i>
         <div data-active={at > 0}>
-          <span>{curve ? 'dy/dy' : zh ? '收入对自身的变化率' : 'Revenue itself'}</span>
+          <span>
+            {curve ? (
+              <Formula tex={String.raw`\dfrac{dy}{dy}`} />
+            ) : zh ? (
+              '收入对自身的变化率'
+            ) : (
+              'Revenue itself'
+            )}
+          </span>
           <b>1</b>
         </div>
       </div>
       <div role="status" className="chain-read">
+        {curve && (
+          <Formula
+            display
+            tex={
+              [
+                String.raw`y(${n(x)})=(3\cdot ${n(x, 2, true)})^2=${n(y)}`,
+                String.raw`\left.\frac{dy}{du}\right|_{u=${n(inner)}}=2\cdot ${n(inner, 2, true)}=${n(outerRate)}`,
+                String.raw`\frac{dy}{dx}=\frac{dy}{du}\frac{du}{dx}=${n(outerRate)}\cdot 3=${n(totalRate)}`,
+              ][at]!
+            }
+          />
+        )}
         {steps[at]}
       </div>
       <Playback
@@ -182,9 +250,36 @@ export default function ChainMachine({ locale }: { locale: Locale }) {
             </span>
           </div>
           <div className="chain-hint">
-            {zh
-              ? '把 h 缩小十倍。这里的差为什么恰好也缩小十倍？展开 (3x + 3h)² 再除以 h，斜率多出的部分是 9h。'
-              : 'Shrink h by a factor of ten. Why does the gap shrink tenfold too? Expand (3x + 3h)², subtract (3x)² and divide by h. The extra term is 9h.'}
+            <Formula display tex={String.raw`\frac{y(x+h)-y(x)}h=18x+9h`} />
+            <span>
+              {zh ? '把步长缩到十分之一，多出的 ' : 'Divide the step by ten. The extra '}
+              <Formula tex="9h" />
+              {zh
+                ? ' 也缩到十分之一。用下面的推导检查原因。'
+                : ' shrinks tenfold too. The expansion below shows why.'}
+            </span>
+          </div>
+          <div className="chain-compare">
+            <span>{zh ? '换个点比较' : 'Compare points'}</span>
+            <Choice
+              name={zh ? '取值' : 'Evaluate at'}
+              options={[-1, 2, 3].map((v) => [v, <Formula tex={`x=${n(v)}`} />, `x = ${v}`])}
+              value={x}
+              onChange={(v) => {
+                stop();
+                change(v);
+                seek(2);
+              }}
+            />
+            <p>
+              {x === 2
+                ? zh
+                  ? '高度和斜率恰巧都是 36。换到 3 试试。'
+                  : 'Height and slope happen to equal 36 here. Try 3.'
+                : zh
+                  ? `高度 ${show(y)}，斜率 ${show(totalRate)}。${x < 0 ? '从这里向右走一点，高度会下降。' : x === 0 ? '这里是最低点。' : '从这里向右走一点，高度会上升。'}`
+                  : `Height ${show(y)}, slope ${show(totalRate)}. ${x < 0 ? 'The curve falls as you move a little to the right.' : x === 0 ? 'This is the lowest point.' : 'The curve rises as you move a little to the right.'}`}
+            </p>
           </div>
         </div>
       ) : (

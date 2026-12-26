@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Formula from './Formula';
 import { Play, ChevronsRight, RotateCcw } from 'lucide-react';
 import { drawMarbles, bag, type Draw, probabilityLabel } from '../../lib/sampling-strip';
 import type { Locale } from '../../lib/types';
@@ -189,6 +190,13 @@ export default function DrawBag({ locale }: { locale: Locale }) {
               ? '白刻线是理论概率。看一看实际占比会不会暂时离它更远。'
               : 'The white ticks mark expected shares. Watch for draws that move a bar farther from its tick.'}
         </span>
+      </div>
+      <div className="lesson-math-read">
+        <Formula
+          tex={
+            condition ? String.raw`P(B\mid R^c)=\frac{3}{5}=0.6` : String.raw`P(B)=\frac{3}{10}=0.3`
+          }
+        />
       </div>
       {condition && (
         <div className="condition-balls" aria-hidden>

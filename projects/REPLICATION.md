@@ -1,7 +1,7 @@
 # When a better policy gets the value wrong
 # 策略变好，估值却仍然不准
 
-This extension reproduces the grid-world comparison in `4.2, Figure 2 of [Hado van Hasselt, Double Q-learning (NeurIPS 2010)](https://papers.nips.cc/paper_files/paper/2010/file/091d584fced301b442654dd8c23b3fc9-Paper.pdf#page=7). See `3 and Algorithm 1 for the two tables and `4 for the schedules. All program text and observations here are new. The basketball exercise is a warm-up in experimental design and uses separate data.
+This extension reproduces the grid-world comparison in §4.2, Figure 2 of [Hado van Hasselt, Double Q-learning (NeurIPS 2010)](https://papers.nips.cc/paper_files/paper/2010/file/091d584fced301b442654dd8c23b3fc9-Paper.pdf#page=7). See §3 and Algorithm 1 for the two tables and §4 for the schedules. All program text and observations here are new. The basketball exercise is a warm-up in experimental design and uses separate data.
 
 这个扩展复现实验对应 [van Hasselt 的论文](https://papers.nips.cc/paper_files/paper/2010/file/091d584fced301b442654dd8c23b3fc9-Paper.pdf#page=7) 第 4.2 节的图 2。算法见第 3 节和算法 1，学习率见第 4 节。程序独立编写，数值来自本次运行。前面的篮球题练习如何设计实验，两者使用不同的数据。
 

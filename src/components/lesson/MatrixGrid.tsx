@@ -4,6 +4,7 @@ import type { Locale } from '../../lib/types';
 import '../../styles/lessons.css';
 import Playback from './Playback';
 import './transformations.css';
+import Formula, { texNumber } from './Formula';
 
 const start = {
   left: [
@@ -48,6 +49,8 @@ export default function MatrixGrid({ locale }: { locale: Locale }) {
       }}
     />
   );
+  const a = left[r]!.map((n) => texNumber(n)).join('&'),
+    b = right.map((row) => texNumber(row[c]!)).join('\\\\');
   return (
     <div className="knob matrix-demo">
       <div className="knob-matrices">
@@ -154,6 +157,11 @@ export default function MatrixGrid({ locale }: { locale: Locale }) {
             <strong>{show(out[r]![c]!)}</strong>
           </div>
         </div>
+      </div>
+      <div className="lesson-math-read">
+        <Formula
+          tex={String.raw`S_{${r + 1},${c + 1}}=\begin{bmatrix}${a}\end{bmatrix}\begin{bmatrix}${b}\end{bmatrix}=${texNumber(out[r]![c]!)}`}
+        />
       </div>
       <p className="knob-score" aria-live="polite">
         {people[r]} · {drinks[c]}

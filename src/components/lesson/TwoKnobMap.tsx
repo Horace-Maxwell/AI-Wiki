@@ -6,6 +6,7 @@ import type { Locale } from '../../lib/types';
 import { useMotionValue } from './useMotionValue';
 import { Slider } from './kit';
 import './bowl.css';
+import Formula, { texNumber } from './Formula';
 
 const circles = Array.from({ length: 17 }, (_, i) => 3.85 - i * 0.225);
 const wires = Array.from({ length: 35 }, (_, i) => (i - 17) * 0.22);
@@ -331,6 +332,12 @@ export default function TwoKnobMap({ locale }: { locale: Locale }) {
             </div>
           </dl>
         </div>
+      </div>
+      <div className="lesson-math-read">
+        <Formula tex={String.raw`H(a,b)=a^2+b^2`} />
+        <Formula
+          tex={String.raw`\nabla H=(2a,2b)\approx(${texNumber(ga, 3)},${texNumber(gb, 3)})`}
+        />
       </div>
       <div className="bowl-tune">
         <Slider

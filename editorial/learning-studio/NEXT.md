@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Read a worked equation, then vary the numbers · 2026-12-26 UTC
+
+Added bilingual worked derivations in the introduction and lessons 11–26. Copy the original LaTeX with the TeX control. The first lesson has a finer step and chain-rule comparisons retain the chosen point across languages. See RESEARCH.md for corrections and checks including 34 pages, 170 layouts and 24 browser tests. Next carry these conventions through backpropagation and language modeling.
+
+
 ## Try all twelve projects and trace the Python · 2026-12-26 UTC
 
 Each project now has an interactive example, a bilingual experiment, a step-aware Python workspace, same-tab drafts, separate free response cells and an offline download with an output checker. The reproduction adds a measured Double Q comparison. See project-checks.md for 24 packaged runs, 192 Chrome runs and traces, the numerical and layout checks and the two full replications. No new article counts. Next give lesson equations proper typesetting, starting with the chain rule.

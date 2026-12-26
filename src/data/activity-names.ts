@@ -10,7 +10,7 @@ export const activityNames: Record<string, [string, string]> = {
   ArrayRows: ['Calculate by row', '按行计算'],
   FunctionPlot: ['Follow the curve', '沿着曲线走'],
   SlopePlot: ['Rise and run', '上升与平移'],
-  ChainMachine: ['From degrees to sales', '从气温算到收入'],
+  ChainMachine: ['Follow two changes', '两步变化怎么算'],
   TwoKnobMap: ['Follow the slope', '顺着坡度走'],
   VectorPlane: ['Move the arrows', '移动箭头'],
   MatrixGrid: ['One row, one column', '取一行，取一列'],

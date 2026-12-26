@@ -4,6 +4,7 @@ import { vectorExtent, px } from '../../lib/plot-geometry';
 import type { Locale } from '../../lib/types';
 import { Slider } from './kit';
 import './graph-paper.css';
+import Formula, { texNumber as num } from './Formula';
 
 type Directions = [Pair, Pair];
 const recipes: Directions = [
@@ -272,8 +273,9 @@ export default function VectorPlane({
                 />
               ))}
               <small>
-                ‖{i === 0 ? 'a' : 'b'}‖ = √({show(v[0] ** 2)} + {show(v[1] ** 2)}) ≈{' '}
-                {show(length(v))}
+                <Formula
+                  tex={String.raw`\|\mathbf ${i === 0 ? 'a' : 'b'}\|_2=\sqrt{${num(v[0] ** 2)}+${num(v[1] ** 2)}}${length(v) === Number(length(v).toFixed(2)) ? '=' : '\\approx '}${num(length(v), 2)}`}
+                />
               </small>
             </fieldset>
           ))}

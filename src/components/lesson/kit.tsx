@@ -137,14 +137,20 @@ export function Choice<T extends string | number>({
   onChange,
 }: {
   name: string;
-  options: readonly (readonly [T, string])[];
+  options: readonly (readonly [T, ReactNode, string?])[];
   value: T;
   onChange: (value: T) => void;
 }) {
   return (
     <div className="pycell-bar knob-choice" role="group" aria-label={name}>
-      {options.map(([id, text]) => (
-        <button key={id} type="button" aria-pressed={id === value} onClick={() => onChange(id)}>
+      {options.map(([id, text, label]) => (
+        <button
+          key={id}
+          type="button"
+          aria-label={label}
+          aria-pressed={id === value}
+          onClick={() => onChange(id)}
+        >
           {text}
         </button>
       ))}

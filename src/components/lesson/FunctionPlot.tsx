@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Formula, { texNumber } from './Formula';
 import { ArrowRight, RotateCcw, ArrowUpDown } from 'lucide-react';
 import { curves, show, type CurveId } from '../../lib/lesson-math';
 import { snapToCurve } from '../../lib/plot-geometry';
@@ -29,19 +30,26 @@ const ticks: Record<CurveId, [number[], number[]]> = {
   ],
 };
 
+const symbolic: Record<CurveId, string> = {
+  line: '2x+1',
+  triple: '3x',
+  square: 'x^2',
+  exp: String.raw`\exp(x)`,
+  log: String.raw`\log(x)`,
+};
 const visual = (id: CurveId, v: number) => {
-  const p = show(v);
+  const p = texNumber(v);
   switch (id) {
     case 'line':
-      return `2 × ${p} + 1`;
+      return String.raw`2\times ${p}+1`;
     case 'triple':
-      return `3 × ${p}`;
+      return String.raw`3\times ${p}`;
     case 'square':
-      return `${p} × ${p}`;
+      return String.raw`${p}\times ${p}`;
     case 'exp':
-      return `exp(${p})`;
+      return String.raw`e^{${p}}`;
     case 'log':
-      return `log(${p})`;
+      return String.raw`\ln(${p})`;
   }
 };
 
@@ -74,7 +82,7 @@ export default function FunctionPlot({
     <div className="knob math-view function-view">
       <Choice
         name={zh ? '选一台机器' : 'Choose a machine'}
-        options={ids.map((k) => [k, curves[k].text] as const)}
+        options={ids.map((k) => [k, <Formula tex={symbolic[k]} />, curves[k].text] as const)}
         value={id}
         onChange={(next) => {
           setId(next);
@@ -114,7 +122,7 @@ export default function FunctionPlot({
         </div>
         <div className="math-inspect">
           <div className="machine-calc">
-            <span>{visual(id, x)}</span>
+            <Formula tex={visual(id, x)} />
             <strong>
               {out === Number(out.toFixed(3)) ? '=' : '≈'} {show(out, 3)}
             </strong>
@@ -123,7 +131,9 @@ export default function FunctionPlot({
             <thead>
               <tr>
                 <th>x</th>
-                <th>{c.text}</th>
+                <th>
+                  <Formula tex={symbolic[id]} />
+                </th>
               </tr>
             </thead>
             <tbody>

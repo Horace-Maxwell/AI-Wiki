@@ -1,3 +1,4 @@
+import Formula, { texNumber as num } from './Formula';
 import { useEffect, useState } from 'react';
 import { Play, Pause, Undo2, RotateCcw, StepForward } from 'lucide-react';
 import { oneWeight } from '../../lib/lesson-nets';
@@ -261,6 +262,10 @@ export default function DescentPlot({ locale }: { locale: Locale }) {
           <RotateCcw />
           {zh ? '重新开始' : 'Start over'}
         </button>
+      </div>
+      <div className="lesson-math-read">
+        <Formula tex={String.raw`L'(w)=900w-2714\approx ${num(slope, 4)}`} />
+        <Formula tex={String.raw`1-900\eta=${num(1 - 900 * rate, 3)}`} />
       </div>
       <details className="fit-detail">
         <summary>{zh ? '把五天的斜率加起来' : 'Where did that slope come from?'}</summary>
