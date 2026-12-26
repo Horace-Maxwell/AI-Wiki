@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Read the frontier, then predict the next square · 2026-12-26 UTC
+
+Try `/en/explainers/search/?map=maze&plan=astar&step=30`. Predict, edit the map, switch to mud, or hide the outcome hints and play a game. Review a single UCT simulation. Eleven unit checks, three Chrome scenarios, 96 responsive states and Astro diagnostics on 542 files passed. See `search.sha256`. Next, show how expected returns differ from individual samples.
+
+
 ## Which model missed this dot? · 2026-12-26 UTC
 
 At `/en/explainers/classic/?layout=ring&method=tree` select an error, switch models, and check the new sample. Compare k-means inertia or scrub the PCA reconstruction. Fourteen targeted unit and four browser checks passed, along with 96 responsive states and Astro diagnostics for 537 files. See `classic.sha256`. Continue with frontier order and game play. No new topic count.

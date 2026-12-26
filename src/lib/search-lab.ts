@@ -6,7 +6,11 @@ export const TALL = 11;
 export type Ground = 0 | 1 | 2; // open, wall, mud
 export const MUD = 5;
 export type Plan = 'bfs' | 'dfs' | 'ucs' | 'greedy' | 'astar';
+export type FrontierEntry = { cell: number; g: number; from: number; order: number };
 export type Visit = {
+  /** Entry actually removed, and one best entry per waiting cell in priority order. */
+  picked: FrontierEntry;
+  frontier: FrontierEntry[];
   cell: number;
   /** Cost from the start, and the guess of what is left. */
   g: number;
@@ -29,7 +33,7 @@ export function around(cell: number) {
   ];
 }
 export function findPath(ground: readonly Ground[], start: number, goal: number, plan: Plan) {
-  type Entry = { cell: number; g: number; from: number; order: number };
+  type Entry = FrontierEntry;
   let order = 0;
   let waiting: Entry[] = [{ cell: start, g: 0, from: -1, order }];
   const from = new Map<number, number>();
@@ -44,14 +48,13 @@ export function findPath(ground: readonly Ground[], start: number, goal: number,
           : plan === 'greedy'
             ? guess(e.cell, goal)
             : e.g + guess(e.cell, goal);
+  const compare = (e: Entry, best: Entry) =>
+    rank(e) - rank(best) ||
+    (plan === 'astar' ? guess(e.cell, goal) - guess(best.cell, goal) : 0) ||
+    e.order - best.order;
   while (waiting.length) {
     // Lowest rank first; on a tie, the one nearer the goal for A*, then the one that came first.
-    let best = waiting[0]!;
-    for (const e of waiting) {
-      const d = rank(e) - rank(best);
-      const near = plan === 'astar' ? guess(e.cell, goal) - guess(best.cell, goal) : 0;
-      if (d < 0 || (d === 0 && (near < 0 || (near === 0 && e.order < best.order)))) best = e;
-    }
+    const best = waiting.reduce((a, b) => (compare(a, b) <= 0 ? a : b));
     waiting = waiting.filter((e) => e !== best && e.cell !== best.cell);
     from.set(best.cell, best.from);
     const next = around(best.cell).filter((c) => ground[c] !== 1 && !from.has(c));
@@ -61,7 +64,14 @@ export function findPath(ground: readonly Ground[], start: number, goal: number,
         if (plan === 'bfs' && waiting.some((e) => e.cell === cell)) continue;
         waiting.push({ cell, g: best.g + price(ground[cell]!), from: best.cell, order: ++order });
       }
+    const unique = new Map<number, Entry>();
+    for (const e of waiting) {
+      const prior = unique.get(e.cell);
+      if (!prior || compare(e, prior) < 0) unique.set(e.cell, e);
+    }
     visits.push({
+      picked: best,
+      frontier: [...unique.values()].sort(compare),
       cell: best.cell,
       g: best.g,
       h: guess(best.cell, goal),
@@ -204,8 +214,20 @@ export function bestLine(b: string): string[] {
   return [b, ...bestLine(next[values.indexOf(best)]!)];
 }
 
+export interface Rollout {
+  walk: string[];
+  expanded: boolean;
+  simulation: string[];
+  rootMoves: { move: number; visits: number; rate: number; bonus: number }[];
+}
 /** Monte Carlo tree search with the usual UCB rule. Returns visits and win rate for each move. */
-export function treeSearch(board: string, games: number, seed = 1, explore = 1.4) {
+export function treeSearch(
+  board: string,
+  games: number,
+  seed = 1,
+  explore = 1.4,
+  last?: (frame: Rollout) => void,
+) {
   type Node = {
     b: string;
     visits: number;
@@ -225,6 +247,15 @@ export function treeSearch(board: string, games: number, seed = 1, explore = 1.4
   });
   const root = make(board, -1);
   for (let g = 0; g < games; g++) {
+    const observe = g === games - 1 && last;
+    const prior = observe
+      ? root.kids.map(({ move, visits, wins }) => ({
+          move,
+          visits,
+          rate: wins / visits,
+          bonus: explore * Math.sqrt(Math.log(root.visits) / visits),
+        }))
+      : [];
     const path = [root];
     let node = root;
     while (!node.left.length && node.kids.length) {
@@ -238,7 +269,8 @@ export function treeSearch(board: string, games: number, seed = 1, explore = 1.4
       node = pick;
       path.push(node);
     }
-    if (node.left.length) {
+    const expanded = node.left.length > 0;
+    if (expanded) {
       const move = node.left.splice(Math.floor(random() * node.left.length), 1)[0]!;
       const kid = make(play(node.b, move), move);
       node.kids.push(kid);
@@ -246,11 +278,15 @@ export function treeSearch(board: string, games: number, seed = 1, explore = 1.4
       path.push(node);
     }
     let b = node.b;
+    const simulation: string[] = [];
     while (!over(b)) {
       const f = free(b);
       b = play(b, f[Math.floor(random() * f.length)]!);
+      if (observe) simulation.push(b);
     }
     const w = winner(b);
+    if (observe)
+      observe({ walk: path.map((node) => node.b), expanded, simulation, rootMoves: prior });
     // A node's wins count for the player who just moved into it.
     for (const n of path) {
       n.visits++;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import {
   alphaBeta,
   bestLine,
@@ -19,13 +19,53 @@ import {
   type Plan,
 } from '../lib/search-lab';
 import type { Locale } from '../lib/types';
-import { Choice, Slider } from './lesson/kit';
+import { Choice } from './lesson/kit';
 import Plane from './Plane';
 import '../styles/transformer-explainer.css';
 import '../styles/explainers.css';
 
-type Tool = 'look' | 'wall' | 'mud' | 'open' | 'start' | 'goal';
-const plans: Plan[] = ['bfs', 'dfs', 'ucs', 'greedy', 'astar'];
+import {
+  plans,
+  mapNames,
+  tools,
+  initialGame,
+  boards,
+  routeTo,
+  frontierAfter,
+  speeds,
+  validPath,
+  type MapSnapshot,
+  type Tool,
+} from '../lib/path-study';
+import { Terrain, Trace, Queue, Rank, MapKey } from './studio/PathViews';
+import { GameTrace, LineBoards } from './studio/GameTrace';
+import { useLocaleCarry } from './studio/useLocaleCarry';
+import {
+  BrickWall,
+  Waves,
+  OctagonX,
+  Grid2X2,
+  Layers3,
+  Network,
+  Coins,
+  Target,
+  Star,
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
+  Play,
+  Pause,
+  Undo2,
+  Redo2,
+  Pencil,
+  ChartNoAxesColumn,
+  FlagTriangleRight,
+  SkipForward,
+  Search,
+} from 'lucide-react';
+import '../styles/path-study.css';
+const mapArt = { wall: BrickWall, mud: Waves, trap: OctagonX, maze: Grid2X2 };
+const planArt = { bfs: Layers3, dfs: Network, ucs: Coins, greedy: Target, astar: Star };
 const big = (n: number) => n.toLocaleString('en-US');
 
 const copy = {
@@ -61,7 +101,7 @@ const copy = {
     rule: `A step onto open ground costs 1, onto mud ${MUD}. Walls cannot be crossed.`,
     board: 'The map, with the squares looked at so far',
     legend:
-      'Blue squares have been looked at; the darker, the earlier. Light squares with a dot are waiting. The thick line is the path found.',
+      'The line follows the selected square’s parents back to the start. A green line reaches the goal.',
     step: 'Squares looked at',
     run: 'Play',
     pause: 'Pause',
@@ -72,7 +112,7 @@ const copy = {
       `Square ${n} in order. Cost so far ${g}; estimate to the goal ${h}.`,
     total: (g: number, h: number) => `A* ranks it by ${g} + ${h} = ${g + h}.`,
     estimate:
-      'The estimate counts steps across and steps up or down, as if there were no walls or mud. It never exceeds the real cost, and that is what lets A* promise the cheapest path.',
+      'Count horizontal and vertical steps as if there were no walls or mud. One move reduces this estimate by at most 1 and costs at least 1. That consistency lets A* close a square on its first visit and still find a cheapest path.',
     unseen: 'This square has not been looked at yet.',
     blocked: 'This is a wall.',
     cell: (r: number, c: number) => `Row ${r}, column ${c}.`,
@@ -95,12 +135,12 @@ const copy = {
       'Alpha-beta gives the same answer. It skips a branch as soon as it cannot change the choice: if one reply already makes a move worse than another, the remaining replies do not matter.',
     mcts: 'Monte Carlo tree search',
     mctsText:
-      'For games too big to search to the end, play many games at random from here, and spend more of them on moves that have done well. The move played most often is chosen.',
+      'Each trial follows the search tree, tries a new move when possible and plays out the rest at random. We choose the most visited first move.',
     games: 'Random games',
     visits: 'games',
     rate: 'score',
     mctsNote:
-      'Score is the share of those games won by the side to move, a draw counting half. With few games it can pick a bad move; more games usually bring it closer to minimax.',
+      'Score counts a win for the player to move as 1, a draw as ½ and a loss as 0. More trials do not guarantee an improvement on every run.',
     agrees: 'Its choice is as good as minimax’s.',
     differs: 'Its choice is worse than minimax’s. Try more games.',
     square: (i: number) => `Row ${Math.floor(i / 3) + 1}, column ${(i % 3) + 1}`,
@@ -135,7 +175,7 @@ const copy = {
     } as Record<Plan, string>,
     rule: `走到空地花 1，走到泥地花 ${MUD}。墙不能穿过。`,
     board: '地图，以及目前看过的格子',
-    legend: '蓝色格子已经看过，颜色越深看得越早。带点的浅色格子在排队等待。粗线是找到的路。',
+    legend: '沿着父节点回溯，就能从选中格找到起点。绿色路径连到目标。',
     step: '看过的格子数',
     run: '播放',
     pause: '暂停',
@@ -146,7 +186,7 @@ const copy = {
       `第 ${n} 个被看到。已花代价 ${g}，估计离终点还有 ${h}。`,
     total: (g: number, h: number) => `A* 按 ${g} + ${h} = ${g + h} 给它排队。`,
     estimate:
-      '这个估计只数横着和竖着要走几步，当作没有墙也没有泥地。它从不超过真实代价，所以 A* 才能保证找到最便宜的路。',
+      '忽略墙和泥地，把横向和纵向的步数加起来。每走一步，估计最多减少 1，代价至少为 1。这个性质叫一致性。有了它，A* 第一次取出格子后就能将它关闭，仍能找到最低代价的路径。',
     unseen: '这个格子还没看到。',
     blocked: '这是墙。',
     cell: (r: number, c: number) => `第 ${r} 行第 ${c} 列。`,
@@ -169,21 +209,21 @@ const copy = {
       'Alpha-beta 的答案完全一样。一旦某个分支不可能再改变选择，就跳过它：如果对手的一个应法已经让这步棋不如另一步，其余的应法就不用看了。',
     mcts: '蒙特卡洛树搜索',
     mctsText:
-      '有的棋太大，没法算到底。那就从这里随机下很多盘，并把更多盘数花在表现好的走法上，最后选下得最多的那一步。',
+      '每次试下都沿搜索树选择走法。有机会就扩展一步，剩下的棋随机走到终局。最后选择访问次数最多的第一步。',
     games: '随机对局数',
     visits: '盘',
     rate: '得分',
-    mctsNote:
-      '得分是这些盘里，轮到走棋的一方赢的比例，平局算半盘。盘数少时可能选错，盘数多了通常会更接近极小化极大。',
+    mctsNote: '得分从当前走棋方看，胜记 1，平记 ½，负记 0。增加模拟次数不保证每一次都能改善选择。',
     agrees: '它选的这步和极小化极大一样好。',
     differs: '它选的这步不如极小化极大。试试多下几盘。',
     square: (i: number) => `第 ${Math.floor(i / 3) + 1} 行第 ${(i % 3) + 1} 列`,
   },
 };
-const boards = ['.........', 'XX.OO....', 'X...X.O..'];
 
 export default function SearchExplainer({ locale }: { locale: Locale }) {
   const t = copy[locale];
+  const zh = locale === 'zh';
+  const tr = (en: string, cn: string) => (zh ? cn : en);
   const [first] = useState(() => readMap('maze'));
   const [map, setMap] = useState<MapName | undefined>('maze');
   const [ground, setGround] = useState(first.ground);
@@ -193,7 +233,17 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
   const [tool, setTool] = useState<Tool>('look');
   const [seen, setSeen] = useState(30);
   const [running, setRunning] = useState(false);
-  const [looking, setLooking] = useState(first.start);
+  const [pin, focus] = useState<number>();
+  const [speed, pace] = useState(1);
+  const [attempt, ask] = useState<number>();
+  const [past, before] = useState<MapSnapshot[]>([]);
+  const [future, after] = useState<MapSnapshot[]>([]);
+  const stroke = useRef(false);
+  const [fog, hide] = useState(false);
+  const [replay, seek] = useState(0);
+  const [trial, watch] = useState(20);
+  const [row, setRow] = useState(1),
+    [column, setColumn] = useState(1);
   const results = useMemo(
     () => plans.map((p) => findPath(ground, start, goal, p)),
     [ground, start, goal],
@@ -206,43 +256,104 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
     result.visits.forEach((v, i) => at.has(v.cell) || at.set(v.cell, i));
     return at;
   }, [result]);
-  const waiting = new Set(count ? result.visits[count - 1]!.waiting : []);
-  useEffect(() => {
-    if (!running) return;
-    if (done) return setRunning(false);
-    const timer = setTimeout(() => setSeen(count + 1), 60);
-    return () => clearTimeout(timer);
-  }, [running, count, done]);
 
-  const use = (cell: number) => {
-    if (tool === 'look') return setLooking(cell);
-    if (tool === 'start' || tool === 'goal') {
-      if (ground[cell] === 1 || cell === start || cell === goal) return;
-      (tool === 'start' ? setStart : setGoal)(cell);
-    } else {
-      if (cell === start || cell === goal) return;
-      const next: Ground = tool === 'wall' ? 1 : tool === 'mud' ? 2 : 0;
-      setGround((g) => g.map((v, i) => (i === cell ? next : v)));
-    }
-    setMap(undefined);
-    setSeen(Infinity);
+  const queue = frontierAfter(result.visits, count);
+  const looking = pin ?? result.visits[count - 1]?.cell ?? start;
+  const visited = result.visits.slice(0, count);
+  const mark = order.get(looking);
+  const here =
+    mark !== undefined && mark < count
+      ? result.visits[mark]!.picked
+      : queue.find((p) => p.cell === looking);
+  const path = here ? routeTo(result.visits, count, here) : [];
+  const pos = t.cell(Math.floor(looking / WIDE) + 1, (looking % WIDE) + 1);
+  const winning = done && looking === goal;
+  const jump = (i: number) => {
+    setRunning(false);
+    focus(undefined);
+    ask(undefined);
+    setSeen(i);
+  };
+  const startRun = () => {
+    if (!running && done) setSeen(0);
+    focus(undefined);
+    ask(undefined);
+    setRunning(!running);
+  };
+  const snapshot = { ground, start, goal, map };
+  const remember = () => {
+    before((old) => [...old.slice(-49), snapshot]);
+    after([]);
+  };
+  const put = (s: MapSnapshot) => {
+    setMap(s.map);
+    setGround(s.ground);
+    setStart(s.start);
+    setGoal(s.goal);
+    jump(WIDE * TALL);
   };
   const load = (name: MapName) => {
-    const m = readMap(name);
-    setMap(name);
-    setGround(m.ground);
-    setStart(m.start);
-    setGoal(m.goal);
-    setLooking(m.start);
-    setSeen(Infinity);
+    remember();
+    put({ ...readMap(name), map: name });
+    setTool('look');
   };
-  const visit = order.get(looking);
-  const here = visit !== undefined && visit < count ? result.visits[visit] : undefined;
-  const centre = (cell: number) =>
-    `${(cell % WIDE) * 40 + 20} ${Math.floor(cell / WIDE) * 40 + 20}`;
-
+  useEffect(() => {
+    if (!running) return;
+    if (done || document.hidden) return setRunning(false);
+    const stop = () => {
+      if (document.hidden) setRunning(false);
+    };
+    const timer = setTimeout(() => {
+      if (!document.hidden) setSeen(count + 1);
+    }, 260 / speed);
+    document.addEventListener('visibilitychange', stop);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', stop);
+    };
+  }, [running, count, done, speed]);
+  useEffect(() => {
+    const url = new URLSearchParams(location.search);
+    const name = url.get('map') as MapName,
+      p = url.get('plan') as Plan,
+      step = url.get('step');
+    if (mapNames.includes(name)) put({ ...readMap(name), map: name });
+    if (plans.includes(p)) setPlan(p);
+    if (step && /^\d{1,3}$/.test(step)) jump(Math.min(WIDE * TALL, Number(step)));
+    const end = () => {
+      stroke.current = false;
+    };
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+    return () => {
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+    };
+  }, []);
+  const inspect = (cell: number) => {
+    setRunning(false);
+    focus(cell);
+  };
+  const editCell = (cell: number) => {
+    if (tool === 'look') {
+      ask(undefined);
+      return inspect(cell);
+    }
+    if (cell === start || cell === goal) return;
+    const move = tool === 'start' || tool === 'goal';
+    const next: Ground = tool === 'wall' ? 1 : tool === 'mud' ? 2 : 0;
+    if (move ? ground[cell] === 1 : ground[cell] === next) return;
+    if (!stroke.current) {
+      remember();
+      stroke.current = true;
+    }
+    if (move) (tool === 'start' ? setStart : setGoal)(cell);
+    else setGround((g) => g.map((v, i) => (i === cell ? next : v)));
+    setMap(undefined);
+    jump(WIDE * TALL);
+  };
   // The game.
-  const [history, setHistory] = useState<string[]>(['X.......O']);
+  const [history, setHistory] = useState<string[]>([initialGame]);
   const [games, setGames] = useState(200);
   const board = history.at(-1)!;
   const ended = over(board);
@@ -256,201 +367,411 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
   const tree = useMemo(() => (ended ? [] : treeSearch(board, games)), [board, games, ended]);
   const mover = turn(board);
   const top = Math.max(1, ...tree.map((m) => m.visits));
-  const move = (i: number) => setHistory([...history, play(board, i)]);
+  const changeGame = (h: string[]) => {
+    setHistory(h);
+    seek(0);
+  };
+  const move = (i: number) => changeGame([...history, play(board, i)]);
   const tone = (v: number) => (v === 0 ? '' : v > 0 ? 'is-x' : 'is-o');
-
+  useLocaleCarry(
+    'search',
+    () => ({
+      ...snapshot,
+      plan,
+      tool,
+      seen: count,
+      looking,
+      speed,
+      history,
+      games,
+      replay,
+      fog,
+      trial,
+    }),
+    (s) => {
+      if (!validPath(s)) return;
+      put(s);
+      setPlan(s.plan);
+      setTool(s.tool);
+      setSeen(s.seen);
+      focus(s.looking);
+      pace(s.speed);
+      setHistory(s.history);
+      setGames(s.games);
+      seek(s.replay);
+      hide(s.fog);
+      watch(s.trial);
+    },
+  );
   return (
-    <div className="tx">
-      <div className="tx-examples" role="group" aria-label={t.map}>
-        {(Object.keys(t.maps) as MapName[]).map((name) => (
-          <button key={name} type="button" aria-pressed={name === map} onClick={() => load(name)}>
-            {t.maps[name]}
-          </button>
-        ))}
-      </div>
-      <div className="ex-steps" role="group" aria-label={t.plan}>
-        {plans.map((p) => (
-          <button
-            key={p}
-            type="button"
-            aria-pressed={p === plan}
-            onClick={() => {
-              setPlan(p);
-              setSeen(Infinity);
-            }}
-          >
-            {t.plans[p]}
-          </button>
-        ))}
-      </div>
-      <p className="ex-task">{t.says[plan]}</p>
-      <div className="ex-search">
-        <div>
-          <Plane
-            locale={locale}
-            width={WIDE * 40}
-            height={TALL * 40}
-            steps={[WIDE, TALL]}
-            className="ex-map-grid"
-            label={t.board}
-            drag={tool !== 'look'}
-            onPress={(x, y) => use(Math.floor(y * TALL) * WIDE + Math.floor(x * WIDE))}
-          >
-            {ground.map((g, i) => {
-              const at = order.get(i);
-              const shown = at !== undefined && at < count;
-              const x = (i % WIDE) * 40;
-              const y = Math.floor(i / WIDE) * 40;
-              return (
-                <g key={i}>
-                  <rect
-                    x={x}
-                    y={y}
-                    width="40"
-                    height="40"
-                    fill={g === 1 ? 'var(--wall)' : g === 2 ? 'var(--sand)' : 'var(--paper)'}
-                    stroke="var(--line)"
-                  />
-                  {shown && (
-                    <rect
-                      x={x + 3}
-                      y={y + 3}
-                      width="34"
-                      height="34"
-                      fill="var(--blue)"
-                      fillOpacity={(0.6 - (0.45 * at) / result.visits.length).toFixed(3)}
-                    />
-                  )}
-                  {!shown && waiting.has(i) && (
-                    <circle cx={x + 20} cy={y + 20} r="5" fill="var(--blue)" />
-                  )}
-                </g>
-              );
-            })}
-            {done && result.path.length > 0 && (
-              <path
-                d={`M${result.path.map(centre).join('L')}`}
-                fill="none"
-                stroke="var(--ink)"
-                strokeWidth="6"
-                strokeLinejoin="round"
-              />
-            )}
-            <circle
-              cx={(start % WIDE) * 40 + 20}
-              cy={Math.floor(start / WIDE) * 40 + 20}
-              r="13"
-              fill="var(--paper)"
-              stroke="var(--ink)"
-              strokeWidth="5"
-            />
-            <path
-              d={`M${(goal % WIDE) * 40 + 12} ${Math.floor(goal / WIDE) * 40 + 35}v-29h18l-6 7l6 7h-18`}
-              fill="var(--rust)"
-              stroke="var(--rust)"
-              strokeWidth="3"
-            />
-            <rect
-              x={(looking % WIDE) * 40 + 1.5}
-              y={Math.floor(looking / WIDE) * 40 + 1.5}
-              width="37"
-              height="37"
-              fill="none"
-              stroke="var(--yellow)"
-              strokeWidth="4"
-            />
-          </Plane>
-          <p className="tx-note">
-            {t.legend} {t.rule}
-          </p>
+    <div className="tx pf-lab">
+      <div className="pf-bar">
+        <div className="tx-examples" role="group" aria-label={t.map}>
+          {mapNames.map((name) => {
+            const Icon = mapArt[name];
+            return (
+              <button
+                key={name}
+                type="button"
+                aria-pressed={name === map}
+                onClick={() => load(name)}
+              >
+                <Icon size={20} />
+                {t.maps[name]}
+              </button>
+            );
+          })}
         </div>
-        <div className="ex-side">
-          <b>{t.tool}</b>
-          <Choice
-            name={t.tool}
-            options={(Object.keys(t.tools) as Tool[]).map((x) => [x, t.tools[x]] as const)}
-            value={tool}
-            onChange={setTool}
-          />
-          <Slider
-            name={t.step}
-            value={count}
-            min={0}
-            max={result.visits.length}
-            step={1}
-            digits={0}
-            onChange={(v) => {
-              setRunning(false);
-              setSeen(v);
-            }}
-          />
-          <div className="tx-examples">
-            <button
-              type="button"
-              className="tx-add"
-              onClick={() => {
-                if (done && !running) setSeen(0);
-                setRunning(!running);
+        <div className="ex-steps" role="group" aria-label={t.plan}>
+          {plans.map((p) => {
+            const Icon = planArt[p];
+            return (
+              <button
+                key={p}
+                type="button"
+                aria-pressed={p === plan}
+                onClick={() => {
+                  setPlan(p);
+                  jump(WIDE * TALL);
+                }}
+              >
+                <Icon size={20} />
+                {t.plans[p]}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="ex-search">
+        <div className="pf-left">
+          <div className="pf-screen">
+            <div
+              className="pf-pad"
+              onKeyDownCapture={() => {
+                stroke.current = false;
+              }}
+              onPointerDownCapture={() => {
+                stroke.current = false;
               }}
             >
-              {running ? t.pause : t.run}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setRunning(false);
-                setSeen(Infinity);
-              }}
+              <Plane
+                locale={locale}
+                width={WIDE * 40}
+                height={TALL * 40}
+                steps={[WIDE, TALL]}
+                className={'ex-map-grid' + (tool === 'look' ? '' : ' is-drawing')}
+                label={t.board}
+                drag={tool !== 'look'}
+                onPress={(x, y) => editCell(Math.floor(y * TALL) * WIDE + Math.floor(x * WIDE))}
+              >
+                <Terrain ground={ground} />
+                <Trace
+                  path={path}
+                  focus={looking}
+                  visited={visited.map((v) => v.cell)}
+                  queue={done ? [] : queue}
+                  start={start}
+                  goal={goal}
+                  winning={winning}
+                />
+              </Plane>
+            </div>
+            <div
+              className="pf-transport"
+              role="group"
+              aria-label={tr('Search playback', '搜索播放控制')}
             >
-              {t.end}
-            </button>
+              <button
+                type="button"
+                className="pf-play"
+                aria-label={running ? t.pause : t.run}
+                onClick={startRun}
+              >
+                {running ? (
+                  <Pause size={20} fill="currentColor" />
+                ) : (
+                  <Play size={20} fill="currentColor" />
+                )}
+                {running ? t.pause : t.run}
+              </button>
+              <button
+                type="button"
+                aria-label={tr('Back one square', '上一步')}
+                disabled={count === 0}
+                onClick={() => jump(count - 1)}
+              >
+                <ChevronLeft />
+              </button>
+              <button
+                type="button"
+                aria-label={tr('Next square', '下一步')}
+                disabled={done}
+                onClick={() => jump(count + 1)}
+              >
+                <ChevronRight />
+              </button>
+              <input
+                type="range"
+                aria-label={t.step}
+                min="0"
+                max={result.visits.length}
+                value={count}
+                step="1"
+                onChange={(e) => jump(e.target.valueAsNumber)}
+              />
+              <output>
+                {count} / {result.visits.length}
+              </output>
+              <select
+                aria-label={tr('Playback speed', '播放速度')}
+                value={speed}
+                onChange={(e) => pace(Number(e.target.value))}
+              >
+                {speeds.map((x) => (
+                  <option key={x} value={x}>
+                    {x}×
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                title={tr('Back to start', '回到起点')}
+                aria-label={tr('Back to start', '回到起点')}
+                onClick={() => jump(0)}
+              >
+                <RotateCcw size={18} />
+              </button>
+              <button
+                type="button"
+                title={t.end}
+                aria-label={t.end}
+                onClick={() => jump(WIDE * TALL)}
+              >
+                <SkipForward size={18} />
+              </button>
+            </div>
+            <MapKey zh={zh} />
           </div>
-          <p>
-            {t.cell(Math.floor(looking / WIDE) + 1, (looking % WIDE) + 1)}{' '}
-            {ground[looking] === 1 ? (
-              t.blocked
-            ) : here ? (
+          <div className="pf-about">
+            <h2>{t.plans[plan]}</h2>
+            <p>{t.says[plan]}</p>
+            <p className="tx-note">
+              {t.rule} {t.legend}
+            </p>
+            {(plan === 'astar' || plan === 'greedy') && <p className="tx-note">{t.estimate}</p>}
+            <details>
+              <summary>{tr('How we break ties', '并列时怎么选')}</summary>
+              <p>
+                {tr(
+                  'A square can enter the queue by several routes. We show each square once with its highest-priority entry. Arrival numbers count insertions, starting with the start square as #1. A* first favours lower h in a tie. Other ties go to the earlier entry.',
+                  '一个格子可能从不同路径进入队列。这里每格只展示优先级最高的记录。编号表示入队顺序，起点为 #1。A* 总分相同时优先选 h 较小的格子，其余并列情况先到先取。',
+                )}
+              </p>
+            </details>
+          </div>
+        </div>
+        <div className="ex-side pf-right">
+          <section className="pf-tools">
+            <div className="pf-mini-head">
+              <h3>
+                <Pencil size={19} />
+                {tr('Edit the map', '编辑地图')}
+              </h3>
+              <small>
+                {WIDE} × {TALL}
+              </small>
+              <button
+                aria-label={tr('Undo map edit', '撤销地图修改')}
+                type="button"
+                disabled={!past.length}
+                onClick={() => {
+                  after([snapshot, ...future]);
+                  put(past.at(-1)!);
+                  before(past.slice(0, -1));
+                }}
+              >
+                <Undo2 size={19} />
+              </button>
+              <button
+                aria-label={tr('Redo map edit', '恢复地图修改')}
+                type="button"
+                disabled={!future.length}
+                onClick={() => {
+                  before([...past, snapshot]);
+                  put(future[0]!);
+                  after(future.slice(1));
+                }}
+              >
+                <Redo2 size={19} />
+              </button>
+            </div>
+            <Choice
+              name={t.tool}
+              options={tools.map((x) => [x, t.tools[x]] as const)}
+              value={tool}
+              onChange={setTool}
+            />
+            <details className="pf-manual">
+              <summary>{tr('Choose a square by number', '按行列选格子')}</summary>
+              <div>
+                <label>
+                  {tr('Row', '行')}{' '}
+                  <select value={row} onChange={(e) => setRow(Number(e.target.value))}>
+                    {Array.from({ length: TALL }, (_, i) => (
+                      <option key={i}>{i + 1}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {tr('Column', '列')}{' '}
+                  <select value={column} onChange={(e) => setColumn(Number(e.target.value))}>
+                    {Array.from({ length: WIDE }, (_, i) => (
+                      <option key={i}>{i + 1}</option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stroke.current = false;
+                    editCell((row - 1) * WIDE + column - 1);
+                  }}
+                >
+                  {t.tools[tool]}
+                </button>
+              </div>
+            </details>
+          </section>
+          <section className="pf-selected">
+            <div className="pf-mini-head">
+              <h3>
+                <Search size={20} />
+                {pos}
+              </h3>
+              {pin !== undefined && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    focus(undefined);
+                    ask(undefined);
+                  }}
+                >
+                  {tr('Follow search', '跟随搜索')}
+                </button>
+              )}
+            </div>
+            {here ? (
               <>
-                {t.now(visit! + 1, here.g, here.h)} {plan === 'astar' && t.total(here.g, here.h)}
+                <Rank entry={here} plan={plan} goal={goal} zh={zh} />
+                <p>
+                  {mark !== undefined && mark < count
+                    ? tr('Visit ', '第 ') + (mark + 1) + (zh ? ' 个取出' : '')
+                    : tr('Waiting', '候选')}{' '}
+                  · {tr('Arrival', '入队序号')} #{here.order + 1} ·{' '}
+                  {tr('Steps from start', '距起点步数')} {path.length - 1}
+                </p>
               </>
             ) : (
-              t.unseen
+              <p>{ground[looking] === 1 ? t.blocked : t.unseen}</p>
             )}
-          </p>
-          {(plan === 'astar' || plan === 'greedy') && <p className="tx-note">{t.estimate}</p>}
+          </section>
+          {!done ? (
+            <Queue
+              queue={queue}
+              plan={plan}
+              goal={goal}
+              zh={zh}
+              active={looking}
+              choose={inspect}
+              attempt={attempt}
+              ask={(v) => {
+                setRunning(false);
+                focus(undefined);
+                ask(v);
+              }}
+              next={() => jump(count + 1)}
+            />
+          ) : (
+            <section className="pf-final">
+              <h3>
+                {result.path.length ? (
+                  <>
+                    <FlagTriangleRight size={20} />
+                    {tr('Goal reached', '到达目标')} · {tr('cost ', '代价 ')}
+                    {result.cost}
+                  </>
+                ) : (
+                  tr('No path. The queue is empty.', '队列已空，无路可达。')
+                )}
+              </h3>
+              <p>
+                {result.path.length
+                  ? tr(
+                      'Why can the route with the fewest steps cost more? Try Mud, then compare Breadth-first with Uniform cost.',
+                      '为什么步数较少的路径反而更贵？试试泥地，比较广度优先和一致代价。',
+                    )
+                  : tr('Use Clear to open a gap in a wall.', '用清除工具在墙上开个缺口。')}
+              </p>
+            </section>
+          )}
+          <section className="pf-compare">
+            <h3>
+              <ChartNoAxesColumn size={21} />
+              {tr('All five at the finish', '五种方法的最终结果')}
+            </h3>
+            <div className="ex-table">
+              <table>
+                <thead>
+                  <tr>
+                    {t.table.map((h) => (
+                      <th key={h} scope="col">
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {plans.map((p, i) => {
+                    const r = results[i]!;
+                    return (
+                      <tr key={p} className={p === plan ? 'is-on' : ''}>
+                        <th scope="row">{t.plans[p]}</th>
+                        <td>
+                          <div>
+                            <span>
+                              <i
+                                style={{
+                                  width:
+                                    (r.visits.length /
+                                      Math.max(...results.map((v) => v.visits.length))) *
+                                      100 +
+                                    '%',
+                                }}
+                              />
+                            </span>
+                            <b>{r.visits.length}</b>
+                          </div>
+                        </td>
+                        <td>{r.path.length ? r.cost : t.none}</td>
+                        <td>{r.path.length ? r.path.length - 1 : '–'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
-      </div>
-      <div className="ex-table">
-        <table>
-          <thead>
-            <tr>
-              {t.table.map((h) => (
-                <th key={h} scope="col">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {plans.map((p, i) => {
-              const r = results[i]!;
-              return (
-                <tr key={p} className={p === plan ? 'is-on' : ''}>
-                  <th scope="row">{t.plans[p]}</th>
-                  <td>{r.visits.length}</td>
-                  <td>{r.path.length ? r.cost : t.none}</td>
-                  <td>{r.path.length ? r.path.length - 1 : '–'}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
       </div>
 
       <section className="ex-game">
         <div className="ex-side">
           <h2>{t.game}</h2>
           <p>{t.gameText}</p>
+          <label className="pf-hide">
+            <input type="checkbox" checked={fog} onChange={(e) => hide(e.target.checked)} />
+            {tr('Hide the predicted outcomes', '先隐藏结果，我自己试试')}
+          </label>
           <div className="ex-board">
             {[...board].map((c, i) => {
               const v = values.get(i);
@@ -459,11 +780,12 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
                   key={i}
                   type="button"
                   disabled={c !== '.' || ended}
-                  className={v === undefined ? '' : tone(v)}
-                  aria-label={`${t.square(i)}: ${c === '.' ? (v === undefined ? '' : t.results[v]) : c}`}
+                  data-piece={c}
+                  className={v === undefined || fog ? '' : tone(v)}
+                  aria-label={`${t.square(i)}: ${c === '.' ? (v === undefined || fog ? '' : t.results[v]) : c}`}
                   onClick={() => move(i)}
                 >
-                  {c === '.' ? v !== undefined && <small>{t.results[v]}</small> : c}
+                  {c === '.' ? v !== undefined && <small>{fog ? i + 1 : t.results[v]}</small> : c}
                 </button>
               );
             })}
@@ -476,41 +798,52 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
               type="button"
               className="tx-add"
               disabled={ended}
-              onClick={() => setHistory([...history, line[0]!])}
+              onClick={() => changeGame([...history, line[0]!])}
             >
               {t.reply}
             </button>
             <button
               type="button"
               disabled={history.length < 2}
-              onClick={() => setHistory(history.slice(0, -1))}
+              onClick={() => changeGame(history.slice(0, -1))}
             >
               {t.undo}
             </button>
           </div>
           <div className="tx-examples" role="group" aria-label={t.positions}>
             {boards.map((b, i) => (
-              <button key={b} type="button" onClick={() => setHistory([b])}>
+              <button key={b} type="button" onClick={() => changeGame([b])}>
                 {t.starts[i]}
               </button>
             ))}
           </div>
         </div>
         <div className="ex-side">
-          {line.length > 0 && (
+          {ended && (
+            <div className="pf-after">
+              <h3>{tr('Trace the game', '回放对局')}</h3>
+              <LineBoards
+                key={board}
+                line={history}
+                zh={zh}
+                seek={seek}
+                replay={replay}
+                previous={true}
+              />
+            </div>
+          )}
+          {!ended && fog && (
+            <p>
+              {tr(
+                'Play a move, then let the computer reply. Reveal outcomes to inspect what it searched.',
+                '先走一步，再让电脑应对。显示结果就能查看搜索过程。',
+              )}
+            </p>
+          )}
+          {!fog && line.length > 0 && (
             <>
               <b>{t.line}</b>
-              <div className="ex-line-boards">
-                {line.map((b, n) => (
-                  <div key={n} aria-label={b}>
-                    {[...b].map((c, i) => (
-                      <span key={i} className={c !== (line[n - 1] ?? board)[i] ? 'is-new' : ''}>
-                        {c === '.' ? '' : c}
-                      </span>
-                    ))}
-                  </div>
-                ))}
-              </div>
+              <LineBoards key={board} line={[board, ...line]} zh={zh} seek={seek} replay={replay} />
               <b>{t.counts}</b>
               <ul className="ex-sizes is-wide">
                 {(
@@ -534,7 +867,10 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
                 name={t.games}
                 options={[20, 50, 200, 1000, 5000].map((n) => [n, big(n)] as const)}
                 value={games}
-                onChange={setGames}
+                onChange={(v) => {
+                  setGames(v);
+                  watch(v);
+                }}
               />
               <ul className="ex-sizes is-wide">
                 {tree.map((m) => (
@@ -549,6 +885,7 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
               </ul>
               <p>{values.get(tree[0]!.move) === full.value ? t.agrees : t.differs}</p>
               <p className="tx-note">{t.mctsNote}</p>
+              <GameTrace board={board} games={games} trial={trial} watch={watch} zh={zh} />
             </>
           )}
         </div>
