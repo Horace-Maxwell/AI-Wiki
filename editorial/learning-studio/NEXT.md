@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## The clues behind a probability · 2026-12-26 UTC
+
+Try `/en/explainers/chance/?week=split` for a week whose most likely sequence differs from the modal weather on each day. The population has a separate three-stage replay, the network its own single-clue comparison and sampling check. Thirteen tests, four Chrome cases and 96 responsive combinations passed. Astro checked 559 files before final copy and chart scaling. See `chance.sha256`. Next, compare the six optimizers on the same surface.
+
+
 ## Does the passage support the answer? · 2026-12-26 UTC
 
 At `/en/explainers/retrieval/?example=2&method=both`, mute a term, test the ranking and exclude a source. Inspect the exact prompt or use the simulated agent. Twelve unit tests, three Chrome scenarios, 96 width and content combinations and 555-file Astro diagnostics passed. See `retrieval.sha256`. Next, track uncertainty through observations.

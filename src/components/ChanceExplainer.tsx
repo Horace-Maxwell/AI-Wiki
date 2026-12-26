@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import {
   beliefs,
   bestStory,
@@ -18,16 +18,36 @@ import type { Locale } from '../lib/types';
 import { Choice, Slider } from './lesson/kit';
 import '../styles/transformer-explainer.css';
 import '../styles/explainers.css';
+import { Population, Posterior, Evidence, Sequences } from './studio/ChanceViews';
+import { useLocaleCarry } from './studio/useLocaleCarry';
+import {
+  displayChance,
+  cohort,
+  gardenChanges,
+  weatherTrace,
+  scenarios,
+  readSession,
+} from '../lib/chance-study';
+import {
+  ChartNoAxesCombined,
+  Network,
+  Umbrella,
+  SlidersHorizontal,
+  Play,
+  RotateCcw,
+} from 'lucide-react';
+import '../styles/chance-study.css';
 
 const BLUE = 'var(--blue)';
 const ORANGE = 'var(--rust)';
 const INK = 'var(--ink)';
 const pct = (v: number | undefined) => {
   if (v === undefined) return '–';
+  if (v > 0 && v < 1e-6) return '< 0.0001%';
   if (v > 0.9995 && v < 1) return '> 99.9%';
   return `${showFine(v * 100, (v > 0 && v < 0.0995) || (v > 0.99 && v < 1) ? 1 : 0)}%`;
 };
-const n3 = (v: number) => showFine(v, 3);
+const n3 = (v: number) => displayChance(v, 3);
 const spots = [
   [250, 62],
   [95, 178],
@@ -43,7 +63,7 @@ const copy = {
       'A chain in time: a hidden Markov model',
     ],
     intro: [
-      'A test says “yes”. How likely is it to be right? That depends not only on the test, but also on how common the thing is. Count people instead of juggling formulas and the answer is plain to see.',
+      'With these fictional numbers, a reliable-looking test can produce many false alarms. Move the starting chance and watch the two groups change.',
       'Some things cause others. Say what you have seen, and the other chances may change with it, forwards and backwards along the arrows. Sometimes they do not: once you know it rained, the street tells you nothing more about the sprinkler.',
       'Someone works in a room without windows and wants to know the weather. All they see is whether a visitor carries an umbrella. Each day’s weather depends on the day before, so one umbrella can say something about the other days too.',
     ],
@@ -55,19 +75,20 @@ const copy = {
     crowd: 'A thousand people, sorted by health and test result',
     groups: ['ill, positive', 'ill, negative', 'healthy, positive', 'healthy, negative'],
     crowdNote:
-      'Each dot is one of 1,000 people. People with the chosen result keep their full colour. Counts are rounded to whole people.',
+      'One dot per person. First round the group sizes, then round the positive counts within each group. Very small expected counts can disappear from the picture.',
     count: (a: string, b: string, r: string) =>
       `Of the people whose test is ${r}, about ${a} are ill and ${b} are healthy.`,
     positive: 'positive',
     negative: 'negative',
-    so: 'So the chance of being ill, given this result, is',
     impossible: 'With these numbers this result can never happen.',
     rule: 'The same with chances',
-    ruleText: 'common × result if ill ÷ (common × result if ill + not common × result if healthy)',
+    ruleText:
+      'Multiply each group’s starting share by its chance of this result. Divide the first product by the sum of both products.',
     again: 'Use this as the new starting chance (a second test)',
-    againNote: 'Allowed only if the second test makes its mistakes independently of the first.',
+    againNote:
+      'This update assumes the two results are independent given the true condition. Repeating a measurement with the same hidden error can exaggerate the evidence.',
     start: 'Back to the start',
-    was: (v: string) => `The starting chance is now ${v}: what the tests so far left behind.`,
+    was: (v: string) => `The previous test left a ${v} chance. Use it as the new starting point.`,
     net: 'The network: press an item to say whether you have seen it',
     items: ['It rained', 'Sprinkler was on', 'Lawn is wet', 'Street is wet'],
     states: ['not known', 'yes', 'no'],
@@ -121,7 +142,7 @@ const copy = {
   zh: {
     parts: ['一次检测：贝叶斯定理', '好几个原因：贝叶斯网络', '随时间的链：隐马尔可夫模型'],
     intro: [
-      '检测说“是”。它有多大可能说对了？这不光看检测准不准，还要看这件事本来有多常见。别急着套公式，数一数人头，答案就清楚了。',
+      '在这个虚构例子里，看似准确的检测也可能有很多误报。调整初始概率，看两组人数怎样变化。',
       '有的事会引起别的事。说出你看到了什么，其他事的概率也可能跟着变，顺着箭头、逆着箭头都行。有时也不变：已经知道下过雨，街道湿不湿就不再透露洒水器的任何消息。',
       '有个人在没有窗户的房间里上班，想知道外面的天气，却只能看到来访的人带没带伞。每天的天气都和前一天有关，所以一把伞也可能透露另外几天的消息。',
     ],
@@ -132,17 +153,18 @@ const copy = {
     results: ['阳性', '阴性'],
     crowd: '一千个人，按是否患病和检测结果分开',
     groups: ['有病，阳性', '有病，阴性', '健康，阳性', '健康，阴性'],
-    crowdNote: '每个点是 1,000 人里的一个。结果符合所选的人保持原色。人数四舍五入到整数。',
+    crowdNote:
+      '一人一个点。先把两组人数取整，再将每组中的阳性人数取整。很小的期望人数在图中可能看不到。',
     count: (a: string, b: string, r: string) => `检测为${r}的人里，大约 ${a} 人有病，${b} 人健康。`,
     positive: '阳性',
     negative: '阴性',
-    so: '所以看到这个结果之后，有病的概率是',
     impossible: '按这些数，这个结果不可能出现。',
     rule: '用概率算，是同一回事',
     ruleText:
-      '有病的概率 × 有病时出现这结果的概率 ÷（有病的概率 × 有病时出现这结果的概率 + 没病的概率 × 没病时出现这结果的概率）',
+      '把有病和无病两组各自的占比，乘以该组出现这个检测结果的概率。用第一组的乘积除以两组乘积之和。',
     again: '把它当作新的起点（再做一次检测）',
-    againNote: '只有当第二次检测犯的错和第一次无关时，才可以这样做。',
+    againNote:
+      '这样更新假设，给定真实健康状态后，两次结果相互独立。若同一隐藏误差反复出现，会夸大证据的分量。',
     start: '回到最初',
     was: (v: string) => `现在的起点是 ${v}，也就是前面几次检测之后剩下的概率。`,
     net: '网络：点一个方框，说明你看到了什么',
@@ -197,7 +219,10 @@ const copy = {
 };
 
 export default function ChanceExplainer({ locale }: { locale: Locale }) {
-  const t = copy[locale];
+  const t = copy[locale],
+    zh = locale === 'zh',
+    tr = (en: string, cn: string) => (zh ? cn : en);
+  const [auto, play] = useState(false);
   const [part, setPart] = useState(0);
 
   const [before, setBefore] = useState(0.01);
@@ -207,11 +232,18 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
   const [tests, setTests] = useState(0);
   const check = { before, hit, alarm };
   const r = update(check, positive);
-  const ill = Math.round(before * 1000);
-  const illYes = Math.round(ill * hit);
-  const wellYes = Math.round((1000 - ill) * alarm);
-  const groups = [illYes, ill - illYes, wellYes, 1000 - ill - wellYes];
-
+  const c = cohort(check, positive),
+    groups = c.groups;
+  const [stage, go] = useState(0);
+  const [filter, limit] = useState(false);
+  const reset = () => {
+    setBefore(0.01);
+    setHit(0.9);
+    setAlarm(0.1);
+    setPositive(true);
+    setTests(0);
+    go(0);
+  };
   const [net, setNet] = useState(garden);
   const [seen, setSeen] = useState<Seen>([undefined, undefined, true, undefined]);
   const [ask, setAsk] = useState(1);
@@ -238,120 +270,207 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
   const [day, setDay] = useState(3);
   const path = useMemo(() => follow(chain, days), [chain, days]);
   const story = useMemo(() => bestStory(chain, days), [chain, days]);
+  const trace = weatherTrace(chain, days);
+  const changes = gardenChanges(net, seen, ask);
+  useEffect(() => {
+    const page = new URLSearchParams(location.search);
+    const key = scenarios.indexOf(page.get('model') ?? '');
+    if (key >= 0) setPart(key);
+    if (page.get('week') === 'split') {
+      setDays([false, true, false, true, false, false, false]);
+      setDay(1);
+      setPart(2);
+    }
+  }, []);
+  useLocaleCarry(
+    'chance',
+    () => ({
+      part,
+      before,
+      hit,
+      alarm,
+      positive,
+      tests,
+      stage,
+      net,
+      seen,
+      ask,
+      draws,
+      seed,
+      chain,
+      days,
+      day,
+      filter,
+    }),
+    (raw) => {
+      const v = readSession(raw);
+      if (!v) return;
+      setPart(v.part);
+      setBefore(v.before);
+      setHit(v.hit);
+      setAlarm(v.alarm);
+      setPositive(v.positive);
+      setTests(v.tests);
+      go(v.stage);
+      setNet(v.net);
+      setSeen(v.seen);
+      setAsk(v.ask);
+      setDraws(v.draws);
+      setSeed(v.seed);
+      setChain(v.chain);
+      setDays(v.days);
+      setDay(v.day);
+      limit(v.filter);
+    },
+  );
+  useEffect(() => {
+    if (!auto) return;
+    if (day === days.length - 1 || document.hidden) return play(false);
+    const freeze = () => {
+      if (document.hidden) play(false);
+    };
+    const timer = setTimeout(() => {
+      if (!document.hidden) setDay(day + 1);
+    }, 2100);
+    document.addEventListener('visibilitychange', freeze);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', freeze);
+    };
+  }, [auto, day, days]);
+  const visit = (i: number) => {
+    setDay(i);
+    play(false);
+  };
   const X = (i: number) => 92 + i * 88;
   const Y = (v: number) => Number((180 - v * 150).toFixed(1));
 
   return (
-    <div className="tx">
+    <div className="tx pr-lab">
       <div className="ex-steps" role="group">
         {t.parts.map((name, i) => (
-          <button key={name} type="button" aria-pressed={i === part} onClick={() => setPart(i)}>
-            {name}
+          <button
+            key={name}
+            type="button"
+            aria-label={name}
+            aria-pressed={i === part}
+            onClick={() => {
+              play(false);
+              setPart(i);
+            }}
+          >
+            {
+              [<ChartNoAxesCombined key="bayes" />, <Network key="net" />, <Umbrella key="days" />][
+                i
+              ]
+            }
+            {
+              [
+                tr('Bayes’ rule', '贝叶斯定理'),
+                tr('Bayesian network', '贝叶斯网络'),
+                tr('Hidden Markov model', '隐马尔可夫模型'),
+              ][i]
+            }
           </button>
         ))}
       </div>
-      <p className="ex-task">{t.intro[part]}</p>
+      {part !== 0 && <p className="ex-task">{t.intro[part]}</p>}
 
       {part === 0 && (
         <div className="ex-field">
           <div className="ex-side">
-            <svg
-              viewBox="0 0 500 250"
-              className="ex-curve ex-crowd"
-              role="img"
-              aria-label={t.crowd}
-            >
-              {Array.from({ length: 1000 }, (_, i) => {
-                let k = 0;
-                let n = i;
-                while (n >= groups[k]!) n -= groups[k++]!;
-                const on = (k % 2 === 0) === positive;
-                return (
-                  <circle
-                    key={i}
-                    cx={Math.floor(i / 25) * 12.4 + 8}
-                    cy={(i % 25) * 9.8 + 7}
-                    r="4.2"
-                    fill={k < 2 ? ORANGE : BLUE}
-                    fillOpacity={on ? 1 : 0.16}
-                  />
-                );
-              })}
-            </svg>
-            <ul className="ex-votes">
-              {t.groups.map((g, i) => (
-                <li key={g}>
-                  <i
-                    style={{
-                      background: i < 2 ? ORANGE : BLUE,
-                      opacity: (i % 2 === 0) === positive ? 1 : 0.2,
-                    }}
-                  />{' '}
-                  {g}: <b>{groups[i]}</b>
-                </li>
-              ))}
-            </ul>
+            <Population
+              c={c}
+              names={t.groups}
+              positive={positive}
+              label={t.crowd}
+              stage={stage}
+              go={go}
+              zh={zh}
+            />
             <p className="tx-note">{t.crowdNote}</p>
+            <p>{t.intro[0]}</p>
           </div>
-          <div className="ex-side">
-            <Slider
-              name={t.before}
-              value={before}
-              min={0}
-              max={1}
-              step={0.005}
-              digits={3}
-              onChange={(v) => {
-                setBefore(v);
-                setTests(0);
-              }}
-            />
-            <Slider
-              name={t.hit}
-              value={hit}
-              min={0}
-              max={1}
-              step={0.01}
-              digits={2}
-              onChange={setHit}
-            />
-            <Slider
-              name={t.alarm}
-              value={alarm}
-              min={0}
-              max={1}
-              step={0.01}
-              digits={2}
-              onChange={setAlarm}
-            />
-            <b>{t.result}</b>
-            <Choice
-              name={t.result}
-              options={t.results.map((x, i) => [i, x] as const)}
-              value={positive ? 0 : 1}
-              onChange={(v) => setPositive(v === 0)}
-            />
-            {tests > 0 && <p>{t.was(pct(before))}</p>}
+          <div className="ex-side pr-side">
+            <Posterior c={c} zh={zh} positive={positive} fmt={pct} />
+            <div className="pr-check">
+              <h3>
+                <SlidersHorizontal size={20} />
+                {tr('Test settings', '检测设定')}
+              </h3>
+              <Slider
+                name={t.before}
+                value={before}
+                min={0}
+                max={1}
+                step={0.005}
+                digits={3}
+                onChange={(v) => {
+                  setBefore(v);
+                  setTests(0);
+                }}
+              />
+              <Slider
+                name={t.hit}
+                value={hit}
+                min={0}
+                max={1}
+                step={0.01}
+                digits={2}
+                onChange={setHit}
+              />
+              <Slider
+                name={t.alarm}
+                value={alarm}
+                min={0}
+                max={1}
+                step={0.01}
+                digits={2}
+                onChange={setAlarm}
+              />
+              <b>{t.result}</b>
+              <Choice
+                name={t.result}
+                options={t.results.map((x, i) => [i, x] as const)}
+                value={positive ? 0 : 1}
+                onChange={(v) => {
+                  setPositive(v === 0);
+                  go(1);
+                }}
+              />
+            </div>
+            {tests > 0 && (
+              <p>
+                <b>
+                  {tr('Test ', '第 ')}
+                  {tests + 1}
+                  {tr('. ', ' 次检测。')}
+                </b>
+                {t.was(pct(before))}
+              </p>
+            )}
             {r.after === undefined ? (
-              <p>{t.impossible}</p>
+              <button type="button" onClick={reset}>
+                {t.start}
+              </button>
             ) : (
               <>
-                <p>
-                  {t.count(
-                    String(positive ? groups[0] : groups[1]),
-                    String(positive ? groups[2] : groups[3]),
-                    positive ? t.positive : t.negative,
-                  )}
-                </p>
-                <p aria-live="polite">
-                  {t.so} <b className="ex-big-number">{pct(r.after)}</b>
-                </p>
+                {c.selected > 0 && (
+                  <p>
+                    {t.count(
+                      String(positive ? groups[0] : groups[1]),
+                      String(positive ? groups[2] : groups[3]),
+                      positive ? t.positive : t.negative,
+                    )}
+                  </p>
+                )}
+
                 <b>{t.rule}</b>
                 <p className="tx-note">{t.ruleText}</p>
                 <p className="ex-math">
                   {n3(before)} × {n3(positive ? hit : 1 - hit)} ÷ ({n3(before)} ×{' '}
                   {n3(positive ? hit : 1 - hit)} + {n3(1 - before)} ×{' '}
-                  {n3(positive ? alarm : 1 - alarm)}) = {n3(r.yes)} ÷ {n3(r.yes + r.no)} ={' '}
+                  {n3(positive ? alarm : 1 - alarm)}) ≈ {n3(r.yes)} ÷ {n3(r.yes + r.no)} ≈{' '}
                   <b>{n3(r.after)}</b>
                 </p>
                 <div className="tx-examples">
@@ -363,18 +482,9 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
                       setTests(tests + 1);
                     }}
                   >
-                    {t.again}
+                    {tests > 0 ? tr('Apply one more test', '再做一次检测') : t.again}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBefore(0.01);
-                      setHit(0.9);
-                      setAlarm(0.1);
-                      setPositive(true);
-                      setTests(0);
-                    }}
-                  >
+                  <button type="button" onClick={reset}>
                     {t.start}
                   </button>
                 </div>
@@ -390,6 +500,7 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
           <div className="ex-field">
             <div className="ex-side">
               <div className="ex-causes">
+                <div className="pr-net-title">{tr('Garden model', '花园模型')}</div>
                 <svg viewBox="0 0 500 350" aria-hidden="true">
                   <defs>
                     <marker
@@ -401,7 +512,7 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
                       markerHeight="7"
                       orient="auto"
                     >
-                      <path d="M0 0L10 5L0 10Z" fill={INK} />
+                      <path d="M0 0L10 5L0 10Z" fill="#65edff" />
                     </marker>
                   </defs>
                   {net.flatMap((item, i) =>
@@ -414,7 +525,7 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
                         <path
                           key={`${p}${i}`}
                           d={`M${(x1 + ((x2 - x1) * 36) / d).toFixed(1)} ${(y1 + ((y2 - y1) * 36) / d).toFixed(1)}L${(x2 - ((x2 - x1) * trim) / d).toFixed(1)} ${(y2 - ((y2 - y1) * trim) / d).toFixed(1)}`}
-                          stroke={INK}
+                          stroke="#65edff"
                           strokeWidth="2.5"
                           markerEnd="url(#ex-tip)"
                         />
@@ -443,6 +554,29 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
                 ))}
               </div>
               <p className="tx-note">{t.net}</p>
+              {told && belief.all > 0 && (
+                <Evidence
+                  title={t.items[ask]!}
+                  items={t.items.map((title, i) =>
+                    seen[i] === undefined ? '' : title + ' · ' + t.states[seen[i] ? 1 : 2],
+                  )}
+                  zh={zh}
+                  result={changes}
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setNet(garden());
+                  setSeen([undefined, undefined, true, undefined]);
+                  setAsk(1);
+                  setSeed(1);
+                  setDraws(200);
+                  limit(false);
+                }}
+              >
+                {tr('Restore original network', '恢复原始网络')}
+              </button>
             </div>
             <div className="ex-side">
               <div className="tx-examples">
@@ -527,6 +661,11 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
           <section className="ex-side is-wide">
             <h2>{t.worlds}</h2>
             <p>{t.worldsText}</p>
+            <label className="ex-tick">
+              <input type="checkbox" checked={filter} onChange={(e) => limit(e.target.checked)} />
+              {tr('Only show worlds that match', '只显示符合观察的组合')} ·{' '}
+              {all.filter((r) => fits(r.world, seen)).length} / 16
+            </label>
             <div className="ex-table ex-worlds">
               <table>
                 <thead>
@@ -540,21 +679,24 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {all.map(({ world, factors, chance }) => (
-                    <tr
-                      key={world.join()}
-                      className={`${fits(world, seen) ? '' : 'is-out'} ${fits(world, seen) && world[ask] ? 'is-on' : ''}`}
-                    >
-                      {world.map((w, i) => (
-                        <td key={i}>
-                          {w ? t.states[1] : t.states[2]} <small>{showFine(factors[i]!, 2)}</small>
+                  {all
+                    .filter((r) => !filter || fits(r.world, seen))
+                    .map(({ world, factors, chance }) => (
+                      <tr
+                        key={world.join()}
+                        className={`${fits(world, seen) ? '' : 'is-out'} ${fits(world, seen) && world[ask] ? 'is-on' : ''}`}
+                      >
+                        {world.map((w, i) => (
+                          <td key={i}>
+                            {w ? t.states[1] : t.states[2]}{' '}
+                            <small>{showFine(factors[i]!, 2)}</small>
+                          </td>
+                        ))}
+                        <td>
+                          <b>{showFine(chance, 4)}</b>
                         </td>
-                      ))}
-                      <td>
-                        <b>{showFine(chance, 4)}</b>
-                      </td>
-                    </tr>
-                  ))}
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             </div>
@@ -575,6 +717,21 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
                 {t.redraw}
               </button>
             </p>
+            <div
+              className="pr-sample"
+              role="img"
+              aria-label={t.kept(String(drawn.kept), String(draws))}
+            >
+              <i style={{ width: (100 * drawn.kept) / draws + '%' }} />
+            </div>
+            {!drawn.kept && (
+              <p>
+                {tr(
+                  'No sample survived. A missing estimate is different from a probability of zero.',
+                  '没有样本留下。无法估计，并不代表概率为零。',
+                )}
+              </p>
+            )}
             <div className="ex-table">
               <table>
                 <thead>
@@ -610,16 +767,57 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
 
       {part === 2 && (
         <>
-          <p className="tx-note">{t.days}</p>
+          <div className="pr-week">
+            <button
+              type="button"
+              className="tx-add"
+              onClick={() => {
+                if (!auto && day === 6) setDay(0);
+                play(!auto);
+              }}
+            >
+              <Play size={18} />
+              {auto ? tr('Pause week', '暂停') : tr('Play week', '逐日播放')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setChain({ first: 0.5, stay: 0.7, umbrella: [0.2, 0.9] });
+                setDays([false, true, false, true, false, false, false]);
+                visit(1);
+              }}
+            >
+              {tr('Find a disagreement', '看看两种猜法不一致的情况')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setChain({ first: 0.5, stay: 0.7, umbrella: [0.2, 0.9] });
+                setDays([true, true, false, true, undefined, false, false]);
+                visit(3);
+              }}
+            >
+              <RotateCcw size={18} />
+              {tr('Original week', '还原本周')}
+            </button>
+            <p className="tx-note">
+              {t.days}
+              <span className="pr-day-note">
+                {' '}
+                · {t.day(day + 1)} — {t.umbrella[days[day] === undefined ? 2 : days[day] ? 1 : 0]}
+              </span>
+            </p>
+          </div>
           <div className="ex-days">
             {days.map((d, i) => (
               <button
                 key={i}
                 type="button"
+                data-day={i === day}
                 className={d === undefined ? 'is-none' : d ? 'is-umbrella' : ''}
                 aria-label={`${t.day(i + 1)}: ${t.umbrella[d === undefined ? 2 : d ? 1 : 0]}`}
                 onClick={() => {
-                  setDay(i);
+                  visit(i);
                   setDays(
                     days.map((x, j) =>
                       j === i ? (x === undefined ? false : x ? undefined : true) : x,
@@ -628,6 +826,7 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
                 }}
               >
                 <small>{t.day(i + 1)}</small>
+                <strong>{i + 1}</strong>
                 <svg viewBox="0 0 40 40" aria-hidden="true">
                   {d === undefined ? (
                     <path d="M12 20h16" stroke="var(--faint)" strokeWidth="4" />
@@ -646,79 +845,109 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
           </div>
           <div className="ex-field">
             <div className="ex-side">
-              <b>{t.chart}</b>
-              <svg
-                viewBox="0 0 680 270"
-                className="ex-curve ex-weather"
-                role="img"
-                aria-label={t.chart}
-              >
-                {[0, 0.5, 1].map((v) => (
-                  <g key={v}>
-                    <path d={`M48 ${Y(v)}H672`} stroke="var(--line)" />
-                    <text x="42" y={Y(v) + 6} textAnchor="end" fontSize="17" fill="var(--muted)">
-                      {v * 100}%
-                    </text>
-                  </g>
-                ))}
-                {(
-                  [
-                    [path.now, 'var(--faint)', '7 6'],
-                    [path.later, BLUE, undefined],
-                  ] as const
-                ).map(([list, ink, dash]) => (
-                  <g key={ink}>
-                    <path
-                      d={`M${list.map((v, i) => `${X(i)} ${Y(v[1])}`).join('L')}`}
-                      fill="none"
-                      stroke={ink}
-                      strokeWidth="4"
-                      strokeDasharray={dash}
-                    />
-                    {list.map((v, i) => (
-                      <circle key={i} cx={X(i)} cy={Y(v[1])} r={i === day ? 9 : 6} fill={ink} />
-                    ))}
-                  </g>
-                ))}
-                {days.map((_, i) => (
-                  <text key={i} x={X(i)} y="206" textAnchor="middle" fontSize="17" fill="var(--muted)">
-                    {i + 1}
-                  </text>
-                ))}
-                {story.story.map((s, i) => (
-                  <g key={i}>
-                    <rect
-                      x={X(i) - 38}
-                      y="222"
-                      width="76"
-                      height="34"
-                      fill={s ? 'var(--blue-soft)' : 'var(--orange-soft)'}
-                      stroke={i === day ? INK : 'none'}
-                      strokeWidth="2"
-                    />
+              <div className="pr-weather">
+                <b>
+                  {t.chart} · {t.day(day + 1)}
+                </b>
+                <svg
+                  viewBox="0 0 680 270"
+                  className="ex-curve ex-weather"
+                  role="img"
+                  aria-label={t.chart}
+                >
+                  <rect
+                    x={X(day) - 39}
+                    y="14"
+                    width="78"
+                    height="248"
+                    fill="#39dcff"
+                    opacity=".19"
+                    rx="9"
+                  />
+                  {[0, 0.5, 1].map((v) => (
+                    <g key={v}>
+                      <path d={`M48 ${Y(v)}H672`} stroke="var(--line)" />
+                      <text x="42" y={Y(v) + 6} textAnchor="end" fontSize="17" fill="var(--muted)">
+                        {v * 100}%
+                      </text>
+                    </g>
+                  ))}
+                  {(
+                    [
+                      [path.now, '#ffc95b', '7 6'],
+                      [path.later, '#49edff', undefined],
+                    ] as const
+                  ).map(([list, ink, dash]) => (
+                    <g key={ink}>
+                      <path
+                        d={`M${list.map((v, i) => `${X(i)} ${Y(v[1])}`).join('L')}`}
+                        fill="none"
+                        stroke={ink}
+                        strokeWidth="4"
+                        strokeDasharray={dash}
+                      />
+                      {list.map((v, i) => (
+                        <circle key={i} cx={X(i)} cy={Y(v[1])} r={i === day ? 9 : 6} fill={ink} />
+                      ))}
+                    </g>
+                  ))}
+                  {days.map((_, i) => (
                     <text
+                      key={i}
                       x={X(i)}
-                      y="245"
+                      y="206"
                       textAnchor="middle"
-                      fontSize="18"
-                      fontWeight="600"
-                      fill={INK}
+                      fontSize="17"
+                      fill="var(--muted)"
                     >
-                      {t.sky[s]}
+                      {i + 1}
                     </text>
-                  </g>
-                ))}
-              </svg>
-              <ul className="ex-votes">
-                <li>
-                  <i style={{ background: 'var(--faint)' }} /> {t.now}
-                </li>
-                <li>
-                  <i style={{ background: BLUE }} /> {t.later}
-                </li>
-              </ul>
+                  ))}
+                  {story.story.map((s, i) => (
+                    <g key={i}>
+                      <rect
+                        x={X(i) - 38}
+                        y="222"
+                        width="76"
+                        height="34"
+                        fill={s ? 'var(--blue-soft)' : 'var(--orange-soft)'}
+                        stroke={i === day ? INK : 'none'}
+                        strokeWidth="2"
+                      />
+                      <text
+                        x={X(i)}
+                        y="245"
+                        textAnchor="middle"
+                        fontSize="18"
+                        fontWeight="600"
+                        fill={INK}
+                      >
+                        {t.sky[s]}
+                      </text>
+                    </g>
+                  ))}
+                </svg>
+                <ul className="ex-votes">
+                  <li>
+                    <i style={{ background: '#ffc95b' }} /> {t.now}
+                  </li>
+                  <li>
+                    <i style={{ background: '#49edff' }} /> {t.later}
+                  </li>
+                </ul>
+                <div className="pr-stages">
+                  {[tr('Predicted', '预测'), tr('Filtered', '滤波'), tr('Smoothed', '平滑')].map(
+                    (label, i) => (
+                      <span key={label}>
+                        {label}
+                        <b>{pct([path.guess, path.now, path.later][i]![day]![1])}</b>
+                      </span>
+                    ),
+                  )}
+                </div>
+              </div>
               <p className="tx-note">
-                <b>{t.story}</b>: {t.storyNote(showFine(story.chance, 4))}
+                <b>{t.story}</b>: {t.storyNote(displayChance(story.chance, 4))}
               </p>
               <Slider
                 name={t.stay}
@@ -763,7 +992,7 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
                 name={t.inside(day + 1)}
                 options={days.map((_, i) => [i, String(i + 1)] as const)}
                 value={day}
-                onChange={setDay}
+                onChange={visit}
               />
               {day === 0 ? (
                 <p>
@@ -774,7 +1003,7 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
                   <p>{t.predict}</p>
                   <p className="ex-math">
                     {n3(path.now[day - 1]![0])} × {n3(move(chain, 0, 1))} +{' '}
-                    {n3(path.now[day - 1]![1])} × {n3(move(chain, 1, 1))} ={' '}
+                    {n3(path.now[day - 1]![1])} × {n3(move(chain, 1, 1))} ≈{' '}
                     <b>{n3(path.guess[day]![1])}</b>
                   </p>
                 </>
@@ -787,7 +1016,7 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
                   <ul className="ex-rows">
                     {([1, 0] as const).map((s) => (
                       <li key={s} className="ex-math">
-                        {t.sky[s]}: {n3(path.guess[day]![s])} × {n3(see(chain, s, days[day]))} ={' '}
+                        {t.sky[s]}: {n3(path.guess[day]![s])} × {n3(see(chain, s, days[day]))} ≈{' '}
                         {n3(path.guess[day]![s] * see(chain, s, days[day]))}
                       </li>
                     ))}
@@ -798,6 +1027,7 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
                 </>
               )}
               {day < days.length - 1 && <p>{t.back(n3(path.later[day]![1]))}</p>}
+              <Sequences zh={zh} trace={trace} sky={t.sky} at={day} go={visit} />
             </div>
           </div>
         </>
