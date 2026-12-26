@@ -128,6 +128,7 @@ export interface GenState {
   draws: number;
   to: Filled;
   time: number;
+  pixel?: number;
   showLoss: boolean;
   magnify: boolean;
 }
@@ -184,6 +185,7 @@ export function validGen(x: unknown): x is GenState {
     kinds.includes(s.to) &&
     int(s.time, -1, 100) &&
     typeof s.magnify === 'boolean' &&
+    (s.pixel === undefined || int(s.pixel, 0, SIZE ** 2 - 1)) &&
     typeof s.showLoss === 'boolean'
   );
 }

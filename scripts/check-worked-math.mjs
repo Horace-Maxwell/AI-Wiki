@@ -4,6 +4,7 @@ const port = Number(process.env.AI_WIKI_READER_PORT ?? 4323);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid preview port');
 const base = 'http://127.0.0.1:' + port;
 const entries = {
+  generate: ['reverse', 'fresh', 'guided', 'forward', 'gan', 'vae', 'compare', 'interpolate'],
   search: ['bfs', 'dfs', 'ucs', 'greedy', 'astar', 'trial1', 'trial20'],
   retrieval: ['words', 'meaning', 'both'],
   classic: ['line', 'near', 'tree', 'margin', 'rbf', 'means', 'pca'],
@@ -59,16 +60,32 @@ async function visit(lang) {
   page.setDefaultTimeout(20000);
   page.on('pageerror', (e) => note(page.url(), e.message.slice(0, 220)));
   page.on('console', (m) => {
-    if (m.type() === 'error') note(page.url(), m.text().slice(0, 160));
+    if (m.type() === 'error')
+      note(page.url(), m.text().slice(0, 160), m.text().length > 160 ? m.text().slice(-850) : '');
   });
   for (const name of requested.length ? requested : Object.keys(entries)) {
     const route = '/' + lang + '/explainers/' + name + '/';
     await page.goto(base + route);
     await page.locator('astro-island[client=load][ssr]').first().waitFor({ state: 'detached' });
+    // Astro removes its SSR attribute before React's effects have necessarily committed.
+    // Opening native details in that gap can itself change the markup to be hydrated.
+    if (name === 'generate') await page.locator('.gn-lab[data-ready=true]').waitFor();
     for (const id of entries[name]) {
       const tab = id === 'rounding' ? 'compress' : id;
       const step = page.locator('[data-step="' + tab + '"]');
-      if (name === 'search') {
+      if (name === 'generate') {
+        const choose = async (i) => page.locator('.gn-toolbar .ex-steps button').nth(i).click();
+        if (id === 'fresh') await page.locator('.gn-config input[type=checkbox]').check();
+        if (id === 'guided')
+          await page.locator('.gn-config .knob-choice').first().locator('button').last().click();
+        if (id === 'forward') await page.locator('.gn-mode .knob-choice button').first().click();
+        if (id === 'gan') await choose(1);
+        if (['vae', 'compare', 'interpolate'].includes(id)) {
+          await choose(2);
+          if (id !== 'vae') await page.locator('.ex-vae input[type=checkbox]').check();
+          if (id === 'interpolate') await page.locator('.gn-panels button').nth(3).click();
+        }
+      } else if (name === 'search') {
         if (id.startsWith('trial')) await page.locator('.pf-trial input').fill(id.slice(5));
         else {
           await page.locator('.pf-bar .ex-steps button').nth(entries.search.indexOf(id)).click();
@@ -231,7 +248,7 @@ async function visit(lang) {
             scroll = [];
           if (document.documentElement.scrollWidth > innerWidth) bad.push('page overflow');
           for (const el of document.querySelectorAll(
-            '.ml-point-choice,.ml-point-choice select,.ml-lab .ex-votes .live-tex,.rl-lab .rl-pair .live-tex,.pf-calc,.rt-combo .live-tex,.rt-factor .live-tex,.rt-words button,.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context,.rec-parts,.rec-parts td .live-tex,.rec-derive,.rec-rule,.rec-rule .live-tex,.cv-formula .live-tex,.cv-scan .live-tex',
+            '.ml-point-choice,.ml-point-choice select,.ml-lab .ex-votes .live-tex,.rl-lab .rl-pair .live-tex,.pf-calc,.rt-combo .live-tex,.rt-factor .live-tex,.rt-words button,.gn-pixel,.gn-tiles figure,.gn-pixel-math,.gn-mean,.gn-equation,.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context,.rec-parts,.rec-parts td .live-tex,.rec-derive,.rec-rule,.rec-rule .live-tex,.cv-formula .live-tex,.cv-scan .live-tex',
           )) {
             if (!el.getClientRects().length) continue;
             const over = el.scrollWidth - el.clientWidth;

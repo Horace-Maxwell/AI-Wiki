@@ -102,9 +102,13 @@ describe('each snapshot is computed by its model', () => {
       magnify: false,
     };
     expect(validGen(base)).toBe(true);
+    expect(validGen({ ...base, pixel: 195 })).toBe(true);
     for (const patch of [
       { marks: [{}] },
       { time: 101 },
+      { pixel: -1 },
+      { pixel: 0.5 },
+      { pixel: 196 },
       { contest: { ...contest, rounds: 5 } },
       { contest: { ...contest, forger: { ...contest.forger, p: [1] } } },
       { picture: [0] },

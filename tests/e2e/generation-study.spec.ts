@@ -1,4 +1,18 @@
 import { test, expect } from '@playwright/test';
+test('Generation study opens the specified pixel and rejects out of range values', async ({
+  page,
+}) => {
+  await page.goto('/en/explainers/generate/?model=vae&mix=75&pixel=35#pixels');
+  const controls = page.locator('.gn-select-pixel input');
+  await expect(controls.first()).toHaveValue('3');
+  await expect(page.locator('#pixels h3')).toBeInViewport();
+  await expect(controls.last()).toHaveValue('7');
+  await expect(page.locator('.gn-journey input')).toHaveValue('75');
+  await page.goto('/zh/explainers/generate/?model=vae&mix=101&pixel=197');
+  await expect(page.locator('.gn-journey input')).toHaveValue('0');
+  await expect(page.locator('.ex-vae input[type=checkbox]')).not.toBeChecked();
+});
+
 test('Generation study scrubs reverse time, recomputes exact noise and freezes on a dot', async ({
   page,
 }) => {
@@ -9,8 +23,9 @@ test('Generation study scrubs reverse time, recomputes exact noise and freezes o
   });
   await page.goto('/en/explainers/generate/?sampler=ddpm&t=1');
   await expect(page.locator('.gn-config input[type=checkbox]')).toBeChecked();
-  await page.locator('.gn-equation summary').click();
-  await expect(page.locator('.gn-equation')).toContainText('zero weight');
+  await page.locator('.gn-lab[data-ready=true]').waitFor();
+  await page.locator('.gn-follow .gn-equation summary').click();
+  await expect(page.locator('.gn-follow .gn-equation')).toContainText('zero weight');
   await page.getByRole('button', { name: 'Next frame' }).click();
   await expect(page.locator('.gn-transport input')).toHaveValue('0');
   await expect(page.locator('.gn-guess')).toHaveCount(0);
@@ -40,8 +55,28 @@ test('Generation study carries a trained GAN and a decoded interpolation across 
   await page.locator('.gn-panels button').nth(3).click();
   await page.locator('.ex-vae input[type=checkbox]').check();
   const diff = await page.locator('.gn-diff b').textContent();
+  const tile = page.locator('.gn-tiles svg').nth(1);
+  await tile.click({ position: { x: 1, y: 1 } });
+  const controls = page.locator('.gn-select-pixel input');
+  await expect(controls.first()).toHaveValue('1');
+  await controls.last().press('End');
+  await expect(controls.last()).toHaveValue('14');
+  const before = await page.locator('.gn-scores .worked-lines annotation').allTextContents();
+  await page.locator('.gn-mean summary').click();
+  const fixed = await page.locator('.gn-mean annotation').allTextContents();
+  await page.locator('.gn-panels button').last().click();
+  await expect
+    .poll(() => page.locator('.gn-scores .worked-lines annotation').allTextContents())
+    .not.toEqual(before);
+  expect(await page.locator('.gn-mean annotation').allTextContents()).toEqual(fixed);
+  await page.locator('.gn-panels button').nth(3).click();
   await page.locator('[data-language-switch]').click();
   await expect(page.locator('.gn-diff b')).toHaveText(diff!);
+  await expect(controls.first()).toHaveValue('1');
+  await expect(controls.last()).toHaveValue('14');
+  expect(await page.locator('.gn-scores .worked-lines annotation').allTextContents()).toEqual(
+    before,
+  );
   await expect(page.locator('.gn-journey input')).toHaveValue('75');
   await page.locator('.gn-toolbar .ex-steps button').nth(1).click();
   await expect(page.locator('.gn-route strong').nth(1)).toHaveText(fake!);

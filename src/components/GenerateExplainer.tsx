@@ -14,6 +14,10 @@ import {
   steered,
   type Schedule,
 } from '../lib/generate-lab';
+import { AddNoiseMath, CloudMath, PixelMath } from './studio/GenerationMath';
+import Formula from './lesson/Formula';
+import { MathLine } from './studio/MathLine';
+import { latentOffset } from '../lib/generation-equations';
 import { seeded } from '../lib/lesson-nets';
 import { show, showFine } from '../lib/lesson-math';
 import {
@@ -115,18 +119,12 @@ const copy = {
       'At 0 use all examples. At 1 use just the chosen colour. Higher values push the estimate further in that direction, sometimes beyond the cloud. Try 3 steps and compare the spread.',
     need: 'Add at least one data dot first.',
     mix: 'The dot you follow',
-    share: (t: number, k: string) =>
-      `At t = ${t}, the signal variance multiplier ᾱ is ${k}. The individual coordinates use √ᾱ.`,
-    out: '√ᾱ × original + √(1 − ᾱ) × noise:',
+    share: (t: number) => `At step ${t}, the signal variance is scaled by `,
     guessNote:
       'Each example is the centre of a Gaussian cloud. A noisy point gives more weight to the clouds that explain it best. Each cloud’s estimate also shifts a little towards the observation. These are the largest weights before colour guidance.',
     weight: 'weight',
     guess: 'Guess of the clean dot',
-    guided: (c: string) => [
-      `Guess from all dots`,
-      `Guess from ${c} dots only`,
-      'Guided guess = all + strength × (wanted − all)',
-    ],
+    guided: (c: string) => [`Guess from all dots`, `Guess from ${c} dots only`, 'Guided guess'],
     noise: 'Estimated noise',
     next: 'Next position after mixing the estimate and the noise',
     nextNoise: 'This time some of the noise is fresh, so the path jitters.',
@@ -210,17 +208,12 @@ const copy = {
       '取 0 时使用全部样本，取 1 时只用所选颜色。更高的值会沿这个方向继续推，甚至跑到点群外面。试着只用三步生成，比较分布。',
     need: '请先添加至少一个数据点。',
     mix: '你跟踪的点',
-    share: (t: number, k: string) => `当 t = ${t} 时，信号方差乘以 ${k}（ᾱ）。每个坐标乘以 √ᾱ。`,
-    out: '√ᾱ × 原来的点 + √(1 − ᾱ) × 噪声：',
+    share: (t: number) => `第 ${t} 步，信号方差乘以 `,
     guessNote:
       '每个样本是一团高斯云的中心。越能解释当前噪声点的云，权重越大。各云的估计还会朝观测位置挪一点。这里列出加入颜色引导前最大的几项权重。',
     weight: '权重',
     guess: '猜测的干净点',
-    guided: (c: string) => [
-      '用所有点猜',
-      `只用${c}点猜`,
-      '引导后的猜测 = 所有点 + 强度 ×（想要的 − 所有点）',
-    ],
+    guided: (c: string) => ['用所有点猜', `只用${c}点猜`, '引导后的猜测'],
     noise: '估计的噪声',
     next: '把估计和噪声再次混合，得到下一步位置',
     nextNoise: '这里有一部分噪声是新的，所以路线会抖动。',
@@ -297,9 +290,11 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
   const t = copy[locale],
     zh = locale === 'zh',
     tr = (en: string, cn: string) => (zh ? cn : en);
+  const [mounted, setMounted] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [time, setTime] = useState(-1);
   const [to, setTo] = useState<Filled>('triangle');
+  const [pixel, pickPixel] = useState(2 * SIDE + 6);
   const [showLoss, setLoss] = useState(false);
   const [magnify, zoom] = useState(false);
   const [part, setPart] = useState(0);
@@ -484,9 +479,19 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
     setLeft(Math.min(steps, Math.max(0, v)));
   };
   useEffect(() => {
+    setMounted(true);
     const q = new URLSearchParams(location.search);
     const i = choices.indexOf(q.get('model') ?? '');
     if (i >= 0) setPart(i);
+    if (choices[i] === 'vae') {
+      const percent = q.get('mix'),
+        index = q.get('pixel');
+      if (percent && /^\d{1,3}$/.test(percent) && Number(percent) <= 100) setTime(Number(percent));
+      if (index && /^[1-9]\d{0,2}$/.test(index) && Number(index) <= SIDE * SIDE) {
+        pickPixel(Number(index) - 1);
+        setLoss(true);
+      }
+    }
     const k = q.get('t');
     if (k && /^\d+$/.test(k)) seek(Number(k));
     if (q.get('sampler') === 'ddpm') setFresh(true);
@@ -499,6 +504,13 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
     document.addEventListener('visibilitychange', pause);
     return () => document.removeEventListener('visibilitychange', pause);
   }, []);
+  useEffect(() => {
+    if (part !== 2 || !showLoss || location.hash !== '#pixels') return;
+    const id = requestAnimationFrame(() =>
+      document.getElementById('pixels')?.scrollIntoView({ block: 'start' }),
+    );
+    return () => cancelAnimationFrame(id);
+  }, [part, showLoss]);
   useLocaleCarry(
     'generate',
     () => ({
@@ -527,6 +539,7 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
       draws: draws.state(),
       to,
       time,
+      pixel,
       showLoss,
       magnify,
     }),
@@ -557,6 +570,7 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
       setDraws(() => seeded(s.draws));
       setTo(s.to);
       setTime(s.time);
+      pickPixel(s.pixel ?? 2 * SIDE + 6);
       setLoss(s.showLoss);
       zoom(s.magnify);
     },
@@ -621,7 +635,7 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
   );
 
   return (
-    <div className="tx gn-lab">
+    <div className="tx gn-lab" data-ready={mounted}>
       <div className="gn-toolbar">
         <div className="ex-steps" role="group" aria-label={tr('Model', '模型')}>
           {t.parts.map((name, i) => (
@@ -930,14 +944,24 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
                   />
                 </div>
                 <h2>{t.mix}</h2>
-                <p>{t.share(left, `${(keep[left]! * 100).toFixed(1)}%`)}</p>
+                <p>
+                  {t.share(left)}
+                  <Formula
+                    tex={String.raw`A=\bar\alpha_t\approx ${Number(keep[left]!.toFixed(5))}`}
+                  />
+                  {tr('. Each coordinate is scaled by ', '。每个坐标乘以 ')}
+                  <Formula tex={String.raw`\sqrt A`} />
+                  {zh ? '。' : '.'}
+                </p>
                 {way === 'out' && dot && (
                   <>
-                    <p>{t.out}</p>
-                    <p className="ex-math">
-                      {n2(Math.sqrt(keep[left]!))} × {spot([marks[own]!.x, marks[own]!.y])} +{' '}
-                      {n2(Math.sqrt(1 - keep[left]!))} × {spot(noises[own]!)} = <b>{spot(dot)}</b>
-                    </p>
+                    <AddNoiseMath
+                      zh={zh}
+                      k={keep[left]!}
+                      m={marks[own]!}
+                      noise={noises[own]!}
+                      dot={dot}
+                    />
                   </>
                 )}
                 {way === 'back' && dot && !seen && <p>{t.clean}</p>}
@@ -952,6 +976,17 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
                         </li>
                       ))}
                     </ul>
+                    {heavy[0] && (
+                      <CloudMath
+                        zh={zh}
+                        k={keep[left]!}
+                        m={marks[heavy[0][1]]!}
+                        dot={dot}
+                        index={heavy[0][1]}
+                        seen={seen}
+                        strength={strength}
+                      />
+                    )}
                     <p>
                       {seen.own ? (
                         <>
@@ -1399,6 +1434,18 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
               <br />
               {t.vaeLoss[1]}: <b>{show(tidyLoss(code.middle, code.spread), 1)}</b>
             </p>
+            <MathLine
+              zh={zh}
+              compact
+              label={tr('Distance from the mean in standard deviations', '离均值几个标准差？')}
+              {...latentOffset(at, code.middle, code.spread)}
+            />
+            <p className="tx-note">
+              {tr(
+                'Move the cross. Each offset is measured in the encoder’s own units of spread. At the centre both are zero.',
+                '移动十字。两个方向的偏移分别除以各自的标准差。回到中心时它们都为零。',
+              )}
+            </p>
           </div>
           <LatentTravel
             zh={zh}
@@ -1413,6 +1460,17 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
             seek={setTime}
             names={t.shapes}
           />
+          {showLoss && (
+            <PixelMath
+              zh={zh}
+              input={picture}
+              out={output}
+              mean={same}
+              code={code}
+              pixel={pixel}
+              pick={pickPixel}
+            />
+          )}
           <p className="tx-note">
             {t.vaeNote} {t.vaeStrange}{' '}
             {t.facts(facts.trained.toLocaleString('en-US'), facts.params.toLocaleString('en-US'))}

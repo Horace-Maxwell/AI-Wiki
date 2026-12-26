@@ -1,4 +1,6 @@
 import { memo, useMemo } from 'react';
+import { MathLine } from './MathLine';
+import { contestExample, reverseExample, travelExample } from '../../lib/generation-equations';
 import { SlidersHorizontal } from 'lucide-react';
 import { type Mark, type Spot } from '../../lib/classic-ml';
 import { encode, decode, filled, SIZE, type Filled } from '../../lib/shape-vae';
@@ -212,11 +214,31 @@ export function ReverseMath({ step, dot, guess, next, keep, seed, own, fresh, zh
   if (!pieces) return null;
   const e = noiseIn(dot, guess, keep[step]!);
   const tr = (en: string, cn: string) => (zh ? cn : en);
+  const calc = reverseExample(keep[step]!, keep[step - 1]!, pieces, fresh, next);
   return (
     <details className="gn-equation">
       <summary>
         {tr('Rebuild this exact step', '按分量重算这一步')} · t = {step} → {step - 1}
       </summary>
+      <p>
+        {tr(
+          'A belongs to this frame, B to the next cleaner one. Set η to 1 for fresh noise or 0 to reuse the estimate.',
+          'A 对应当前帧，B 对应下一帧更干净的点。η 取 1 时加入新噪声，取 0 时只用已有估计。',
+        )}
+      </p>
+      <MathLine
+        zh={zh}
+        compact
+        label={tr('How much fresh noise?', '加入多少新噪声？')}
+        {...calc.fresh}
+      />
+      <p>
+        {tr(
+          'The squared coefficients on estimated and fresh noise add to 1 − B. The new draw z is an independent standard Gaussian.',
+          '估计噪声与新噪声的系数平方之和是 1 − B。新噪声 z 独立采自标准正态分布。',
+        )}
+      </p>
+      <MathLine zh={zh} compact label={tr('One reverse step', '反向走一步')} {...calc.move} />
       <p>
         {tr(
           'Each row is a scalar times a pair of coordinates. Add down each column. Rounding can change the final digit.',
@@ -263,10 +285,11 @@ export function ReverseMath({ step, dot, guess, next, keep, seed, own, fresh, zh
 export function GeneratorPath({ c, z, zh }: { c: Contest; z: Spot; zh: boolean }) {
   const tr = (en: string, cn: string) => (zh ? cn : en);
   const { fake, logit, loss } = traceGAN(c, z);
+  const calc = contestExample(logit, loss);
   return (
     <section className="gn-route">
       <h3>{tr('One fixed input, two networks', '一个固定输入，两个网络')}</h3>
-      <div>
+      <div className="gn-model-flow">
         <span>
           {tr('Noise z', '噪声 z')}
           <strong>{pair(z)}</strong>
@@ -281,8 +304,23 @@ export function GeneratorPath({ c, z, zh }: { c: Contest; z: Spot; zh: boolean }
           <strong>{n(logit)}</strong>
         </span>
       </div>
+      <MathLine
+        zh={zh}
+        compact
+        label={tr('Judge’s probability of real', '判别器给出的真实概率')}
+        {...calc.score}
+      />
+      <MathLine
+        zh={zh}
+        compact
+        label={tr('Single-point generator loss', '生成器单点损失')}
+        {...calc.loss}
+      />
       <p>
-        {tr('Single-point loss', '单点损失')} · −ln D(G(z)) ≈ <b>{n(loss)}</b>
+        {tr(
+          'At a score of zero the judge is split evenly. The slope is then −½. Raising the score a little lowers the generator’s loss.',
+          '原始分为零时，判别器给真假的概率各一半，斜率是 −½。原始分稍微提高，生成器损失就会下降。',
+        )}
       </p>
       <p className="tx-note">
         {tr(
@@ -348,7 +386,9 @@ export function LatentTravel({
         name={t('Destination', '终点')}
         value={to}
         onChange={setTo}
-        options={(Object.keys(names) as Filled[]).map((k) => [k, (zh?'终点为':'To ')+names[k]] as const)}
+        options={(Object.keys(names) as Filled[]).map(
+          (k) => [k, (zh ? '终点为' : 'To ') + names[k]] as const,
+        )}
       />
       <div className="gn-panels">
         {[0, 25, 50, 75, 100].map((k) => (
@@ -371,6 +411,14 @@ export function LatentTravel({
         {pair(start)} → {pair(target)} ·{' '}
         {time >= 0 ? time + '%' : t('Choose a stop to join the line.', '选一站，回到连线上。')}
       </p>
+      {time >= 0 && (
+        <MathLine
+          zh={zh}
+          compact
+          label={t('From a to b in latent space', '在潜空间里从 a 走向 b')}
+          {...travelExample(start, target, time)}
+        />
+      )}
     </section>
   );
 }

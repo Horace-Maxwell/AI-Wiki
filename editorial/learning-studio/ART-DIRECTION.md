@@ -244,3 +244,7 @@ In the unlabeled graph a white outline identifies the point in the equation. Tes
 ### Read a search score · 26 December 2026 UTC
 
 The BM25 table opens each word’s arithmetic and the 32 coordinates have matching keyboard and slider controls. A reversible example shows why an irrelevant text can rank first. Inspected English term scoring and Chinese trial 20 on phone. Map priorities expand under the current square. A trial with no previous observations skips the exploration bonus. Five widths across both languages, 100 layout checks, no scrolling.
+
+### A point, a logit and a pixel · 26 December 2026 UTC
+
+The existing point clouds and handwritten shape grid are enough. Keep the three small masks side by side and mark one shared cell with a two-tone outline. Compare row 3, column 7 at 75% on the default square-to-triangle path. Inspected the Chinese dark version at 1390 and 390 px and the bilingual audit at 320–1490 px. The foldaway equations below distinguish the fixed centre, sampled latent and cursor.

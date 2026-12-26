@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## A point, a logit and a pixel · 2026-12-26 UTC
+
+Open /en/explainers/generate/?model=vae&mix=75&pixel=35#pixels or the same zh route. The position is one-based, row-major. Move the cursor, then compare the stationary mean and KL. Run npm run test:worked-math -- generate.
+
+
 ## Read a search score · 2026-12-26 UTC
 
 The score of a matched word, normalized coordinate or rank is visible and copyable, as are map costs and game-tree calculations. Passed 25 targeted unit tests, nine Chrome interactions and the worked-equation checks on search and retrieval.
