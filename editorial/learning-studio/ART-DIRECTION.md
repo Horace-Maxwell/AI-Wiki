@@ -276,3 +276,7 @@ Concept 61. Reused the clear-background surface, code terminal and layer sprites
 ### Read, share or copy a numbered equation · 26 December 2026 UTC
 
 Kept the math central in a light or dark reading band. At phone sizes the equation number and source control move below the math to free horizontal space. A native dialog collects the lines next to their actual section titles. Its overflow indicators follow viewport changes. Cloned math keeps the original accessibility layer, and is removed when the dialog closes.
+
+### Follow a formula through the knowledge map · 26 December 2026 UTC
+
+Concept 62. Implemented real HTML labels with curved paths that never carry clipped text. Study order runs from turquoise to violet, the middle shows the source equation with an extra context link, and the third group pages separately. The drawing yields to short labeled lists at tablet size. The moving highlights run once and are stationary under reduced motion. Kept introductory chips and examples independent of claims about historical priority.

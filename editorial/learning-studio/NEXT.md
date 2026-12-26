@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Follow a formula through the knowledge map · 2026-12-26 UTC
+
+Test /en/graph/?topic=transformer and /zh/graph/?topic=softmax. The earlier production snapshot passed 619 browser tests. Recheck the current build, especially bilingual math anchors and topic search.
+
+
 ## Read, share or copy a numbered equation · 2026-12-26 UTC
 
 Try /en/wiki/softmax/#equation-3 or /zh/wiki/transformer/#equation-1. The compiled article links and the paired TeX comparison require the next built-site run. Map previews should use those same lines.
