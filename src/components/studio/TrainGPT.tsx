@@ -8,12 +8,15 @@ import {
   Database,
   Download,
   Network,
+  NotebookPen,
   Play,
   RefreshCw,
   TableProperties,
 } from 'lucide-react';
 import type { Locale } from '../../lib/types';
 import { pythonSnapshot } from '../../lib/tiny-snapshot';
+import { trainingNotebook } from '../../lib/training-notebook';
+import { promptTokens } from '../../lib/tiny-gpt';
 import {
   forward,
   parameters,
@@ -51,6 +54,38 @@ function Reproduce({ locale, code, exp }: { locale: Locale; code: string; exp: E
   });
   const [numbers, show] = useState(false);
   const { run, history, query } = exp;
+  const [copyStatus, setStatus] = useState('');
+  const usable = !!promptTokens(run.data, query);
+  function notebook() {
+    if (exp.remaining || !usable) return;
+    try {
+      const text = pythonSnapshot(code, run.data, query, run.rates);
+      const book = trainingNotebook(text, locale);
+      const target = URL.createObjectURL(
+        new Blob([JSON.stringify(book, null, 1) + '\n'], {
+          type: 'application/x-ipynb+json;charset=utf-8',
+        }),
+      );
+      const link = document.createElement('a');
+      link.href = target;
+      link.download = `tiny-gpt-${locale}-step-${run.rates.length}.ipynb`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(target), 30000);
+      setStatus(
+        zh
+          ? `已生成第 ${run.rates.length} 步的笔记本，请查看下载记录。`
+          : `Created the step ${run.rates.length} notebook. Check your downloads.`,
+      );
+    } catch {
+      setStatus(
+        zh
+          ? '未能生成文件。可以先下载默认版，再替换第一格里的数据。'
+          : 'Could not create the file. Download the starter and replace its first code cell’s data.',
+      );
+    }
+  }
   function capture() {
     const text = pythonSnapshot(code, run.data, query, run.rates);
     freeze({
@@ -62,6 +97,48 @@ function Reproduce({ locale, code, exp }: { locale: Locale; code: string; exp: E
   return (
     <section className="studio-code" id="python">
       <h2>{zh ? '用 Python 复算' : 'Try it in Python'}</h2>
+      <div id="jupyter" className="train-notebook">
+        <NotebookPen size={29} aria-hidden />
+        <div>
+          <h3>{zh ? '分七步跑通 Jupyter 笔记本' : 'Run the seven steps in Jupyter'}</h3>
+          <p>
+            {zh
+              ? '用 Python 3 和 NumPy 逐格运行。先检查模型有没有偷看答案，再用微小扰动核对九张权重表的梯度。'
+              : 'Run each cell with Python 3 and NumPy. Check whether the model can see a future word. Then verify one gradient in each of its nine weight tables.'}
+          </p>
+        </div>
+        <div className="train-downloads">
+          <a
+            className="studio-action"
+            href={`/${locale}/examples/tiny-gpt.ipynb`}
+            download={`tiny-gpt-${locale}.ipynb`}
+          >
+            <Download size={17} aria-hidden />
+            {zh ? '默认 40 步 · .ipynb' : '40-step starter · .ipynb'}
+          </a>
+          <button
+            className="studio-action"
+            type="button"
+            data-book-download
+            disabled={!!exp.remaining || !usable}
+            aria-describedby="train-contents"
+            onClick={notebook}
+          >
+            <Download size={17} aria-hidden />
+            {zh
+              ? `当前实验 · ${run.rates.length} 步`
+              : `My run · ${run.rates.length} ${run.rates.length === 1 ? 'step' : 'steps'}`}
+          </button>
+        </div>
+        <p id="train-contents">
+          {zh
+            ? '“当前实验”保留已应用的句子、提示词和学习率，可从初始权重重放。文件在本机生成，编辑器里的改动不会写入。'
+            : 'My run saves the applied sentences, prompt and learning rates for replay from the seed. Your browser builds the file locally. Edits in the Python box stay out of it.'}
+          {!usable && (zh ? ' 请先在生成页改好提示词。' : ' Fix the prompt in Generate first.')}
+          {exp.remaining > 0 && (zh ? ' 暂停训练后可下载。' : ' Pause training to download.')}
+        </p>
+        <span role="status">{copyStatus}</span>
+      </div>
       <div className="gpt-python">
         <div>
           <PythonCell standalone key={snapshot.version} code={snapshot.source} locale={locale} />

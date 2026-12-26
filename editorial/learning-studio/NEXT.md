@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Trace ten guesses from the browser to NumPy · 2026-12-26 UTC
+
+Open /en/explainers/train-gpt/?step=train#jupyter or the corresponding Chinese route. Rebuild the portable lesson with npm run build:tiny-lesson. Personal notebooks contain local sentences. Keep the 178 existing lesson drafts separate. The 179 remaining full paper reviews are still outstanding. A newer private push still requires explicit confirmation of the archive destination.
+
+
 ## Follow a formula through the knowledge map · 2026-12-26 UTC
 
 Test /en/graph/?topic=transformer and /zh/graph/?topic=softmax. The earlier production snapshot passed 619 browser tests. Recheck the current build, especially bilingual math anchors and topic search.
