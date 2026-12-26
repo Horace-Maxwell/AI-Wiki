@@ -1,0 +1,95 @@
+/** Run after npm run build. Static links do not include client-created
+ * search results, diagram previews, or optional "try Python" destinations. */
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+const load = (path) => JSON.parse(readFileSync(path, 'utf8'));
+const base = process.argv[2] ?? 'dist';
+const report = load('docs/coverage.json').actual;
+const languages = ['en', 'zh'];
+const idSet = new Set(
+  readFileSync('src/data/catalogue.txt', 'utf8')
+    .split(/\n/)
+    .filter((l) => l.includes('|'))
+    .map((l) => l.split('|')[0]),
+);
+const byLang = [];
+for (const lang of languages) {
+  const scenes = load(join(base, lang, 'visual-index.json'));
+  const resources = load(join(base, lang, 'resource-index.json'));
+  const cache = new Map();
+  function check(path, fragment = '') {
+    assert(path.startsWith('/' + lang + '/') && !path.includes('..'), path);
+    if (!cache.has(path)) {
+      const file = join(base, path, 'index.html');
+      assert(existsSync(file), 'Missing file ' + file);
+      cache.set(path, readFileSync(file, 'utf8'));
+    }
+    const page = cache.get(path);
+    if (fragment)
+      assert(page.includes('id="' + fragment + '"'), 'Missing ' + path + '#' + fragment);
+    return page;
+  }
+  const unique = (items, key) => new Set(items.map((x) => x[key])).size;
+  assert.equal(unique(scenes, 'id'), scenes.length);
+  assert.equal(unique(scenes, 'url'), scenes.length);
+  assert.equal(unique(scenes, 'topic'), report.bilingualTopics);
+  for (const item of scenes) {
+    const page = check('/' + lang + '/wiki/' + item.topic + '/', item.anchor);
+    assert(page.includes('data-anim="' + item.url + '"'), item.url);
+    assert(item.alt.trim() && item.name.trim() && item.count > 0, item.id);
+    assert(existsSync(join(base, item.image)), item.image);
+    const scene = load(join(base, item.url));
+    assert.equal(scene.steps.length, item.count);
+    for (const step of scene.steps) assert(step.cap[lang]?.trim(), item.url);
+    if (item.code) check('/' + lang + '/wiki/' + item.topic + '/', 'implementation');
+    assert(page.includes('data-note-key="wiki/' + item.topic + '"'), item.topic);
+  }
+  for (const r of resources) {
+    const url = new URL(r.href, 'https://example.org');
+    assert.equal(url.origin, 'https://example.org', r.href);
+    const page = check(url.pathname, decodeURIComponent(url.hash.slice(1)));
+    assert(r.title?.trim() && r.summary?.trim(), r.href);
+    assert(
+      r.topics.length > 0 && r.topics.every((t) => idSet.has(t)),
+      'Missing topic on ' + r.href,
+    );
+    if (r.kind === 'paper') {
+      assert(page.includes('class="paper-moving"'), r.href + ' lacks illustration');
+      assert(page.includes('/' + lang + '/study/'), r.href + ' lacks study path');
+    }
+    if (['paper', 'lesson', 'lab', 'explainer', 'project'].includes(r.kind)) {
+      assert(
+        page.includes('data-note-key="' + url.pathname.slice(4, -1) + '"'),
+        r.href + ' lacks notes',
+      );
+    }
+  }
+  const kind = Object.fromEntries(
+    [...new Set(resources.map((r) => r.kind))]
+      .sort()
+      .map((k) => [k, resources.filter((r) => r.kind === k).length]),
+  );
+  byLang.push({
+    kind,
+    urls: resources.map((r) => r.href.slice(4)).sort(),
+    diagrams: scenes.map((s) => s.id + ' ' + s.url + ' ' + s.anchor + ' ' + s.count).sort(),
+  });
+  console.log(
+    lang,
+    JSON.stringify({
+      resources: resources.length,
+      ...kind,
+      diagrams: scenes.length,
+      topics: unique(scenes, 'topic'),
+      pythonTopics: unique(
+        scenes.filter((s) => s.code),
+        'topic',
+      ),
+    }),
+  );
+}
+assert.deepEqual(byLang[0], byLang[1]);
+console.log(
+  'Bilingual resource paths, diagram IDs, ordered step counts, fragments and local assets checked.',
+);

@@ -5,6 +5,8 @@ import {
   loadProgress,
   parseProgress,
   recordPractice,
+  writeNote,
+  maxNoteLength,
   today,
 } from '../src/lib/progress';
 describe('learning imports', () => {
@@ -54,6 +56,34 @@ describe('lessons and practice', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it('keeps notes separate from activity and detects stale tab edits', () => {
+    expect(writeNote('learn/vectors', '一条笔记\n<script>', '')).toBe('saved');
+    expect(writeNote('wiki/vectors', 'other', '')).toBe('saved');
+    expect(writeNote('learn/vectors', 'lost', '')).toBe('conflict');
+    expect(loadProgress().notes).toEqual({
+      'learn/vectors': '一条笔记\n<script>',
+      'wiki/vectors': 'other',
+    });
+    expect(loadProgress().read).toHaveLength(0);
+    expect(writeNote('wiki/vectors', '   ', 'other')).toBe('saved');
+    expect(writeNote('learn/vectors', '', '一条笔记\n<script>')).toBe('saved');
+    expect(loadProgress()).toEqual(emptyProgress());
+  });
+  it('rejects unknown notebook shapes and oversize notes', () => {
+    for (const notes of [
+      [],
+      null,
+      { 'wiki/abc': 3 },
+      { '../abc': 'x' },
+      { 'projects/abc': '   ' },
+      { 'learn/loops': 'a'.repeat(maxNoteLength + 1) },
+      Object.fromEntries(
+        Array.from({ length: 80 }, (_, i) => ['papers/article-' + i, '词'.repeat(3000)]),
+      ),
+    ]) {
+      expect(() => parseProgress({ ...emptyProgress(), notes })).toThrow();
+    }
+  });
   it('moves a lesson finished again to the end, and can take it back', () => {
     for (const id of ['a', 'b', 'a']) finishLesson(id);
     expect(loadProgress().lessons).toEqual(['b', 'a']);

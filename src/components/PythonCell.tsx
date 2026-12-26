@@ -39,6 +39,9 @@ const copy = {
 // One Python for the whole page; it starts only when a reader first presses Run.
 let worker: Worker | undefined;
 let warm = false;
+// Only one cell can listen to a given worker. Overlapping runs borrow
+// independent workers, so stopping one cannot cancel another cell's run.
+let occupied = false;
 // On a project page: the code of every step as it stands now, so a change in step 1 reaches step 5.
 const parts: string[] = [];
 
@@ -48,6 +51,7 @@ export default function PythonCell({
   steps = false,
   part,
   after = 0,
+  standalone = false,
 }: {
   code: string;
   locale: Locale;
@@ -59,6 +63,8 @@ export default function PythonCell({
   part?: number;
   /** How many steps of the page run first, unseen. */
   after?: number;
+  /** A long, standalone program is run as one unit, without step recording. */
+  standalone?: boolean;
 }) {
   const t = copy[locale];
   const start = code.trim();
@@ -95,27 +101,36 @@ export default function PythonCell({
   const run = (record = false) => {
     setWatched(undefined);
     cleanup.current();
-    worker ??= new Worker('/py-worker.js', { type: 'module' });
-    const current = worker;
+    const shared = !occupied;
+    let current: Worker;
+    try {
+      current = (shared && worker) || new Worker('/py-worker.js', { type: 'module' });
+      if (shared) {
+        worker = current;
+        occupied = true;
+      }
+    } catch {
+      setError(t.failed);
+      return;
+    }
     setBusy(true);
     setError('');
-    setOutput(warm ? t.running : t.loading);
+    setOutput(shared && warm ? t.running : t.loading);
+    let finished = false;
     const fail = () => {
       cleanup.current();
-      current.terminate();
-      worker = undefined;
-      warm = false;
       setBusy(false);
       setOutput('');
       setError(t.failed);
     };
     const listen = ({ data }: MessageEvent) => {
       if (data.type === 'ready') {
-        warm = true;
+        if (shared) warm = true;
         setOutput(t.running);
       } else if (data.type === 'failed') fail();
       else {
-        warm = true;
+        finished = true;
+        if (shared) warm = true;
         cleanup.current();
         setBusy(false);
         setError(data.step ? `${t.earlier(data.step)}\n${data.error}` : data.error);
@@ -130,14 +145,20 @@ export default function PythonCell({
     cleanup.current = () => {
       current.removeEventListener('message', listen);
       current.removeEventListener('error', fail);
+      if (shared) occupied = false;
+      if (!finished || !shared) {
+        current.terminate();
+        if (shared) {
+          worker = undefined;
+          warm = false;
+        }
+      }
+      cleanup.current = () => {};
     };
     current.postMessage({ code: text, steps: record, before: parts.slice(0, after) });
   };
   const stop = () => {
     cleanup.current();
-    worker?.terminate();
-    worker = undefined;
-    warm = false;
     setBusy(false);
     setOutput(t.stopped);
   };
@@ -147,11 +168,14 @@ export default function PythonCell({
       <textarea
         aria-label={t.label}
         value={text}
-        rows={Math.max(2, text.split('\n').length)}
+        rows={standalone ? 16 : Math.max(2, text.split('\n').length)}
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
+        readOnly={busy}
         onChange={(e) => {
+          setOutput('');
+          setError('');
           setText(e.target.value);
           setWatched(undefined);
         }}
@@ -163,17 +187,20 @@ export default function PythonCell({
         <button type="button" className="is-main" onClick={busy ? stop : () => run()}>
           {busy ? t.stop : t.run}
         </button>
-        {!part && !after && (
+        {!standalone && !part && !after && (
           <button type="button" disabled={busy} onClick={() => void watch()}>
             {t.steps}
           </button>
         )}
         {text !== start && (
           <button
+            disabled={busy}
             type="button"
             onClick={() => {
               setText(start);
               setWatched(undefined);
+              setError('');
+              setOutput('');
             }}
           >
             {t.reset}

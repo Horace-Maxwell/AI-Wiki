@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  resourceMatches,
+  resourceKinds,
+  resourceLabel,
+  type Kind,
+  type Resource,
+} from '../lib/resource-search';
 import { createHanSearch, isHanQuery } from '../lib/han-search';
 import type { Locale } from '../lib/types';
 type Entry = {
@@ -14,16 +21,16 @@ type Entry = {
   description: string;
 };
 type SearchEngine = {
-  search: (
-    query: string,
-  ) => Promise<{
+  search: (query: string) => Promise<{
     results: {
       id: string;
       data: () => Promise<{ url: string; meta: Record<string, string>; excerpt: string }>;
     }[];
   }>;
 };
-type SearchPage = Awaited<ReturnType<Awaited<ReturnType<SearchEngine['search']>>['results'][number]['data']>>;
+type SearchPage = Awaited<
+  ReturnType<Awaited<ReturnType<SearchEngine['search']>>['results'][number]['data']>
+>;
 const PAGE_SIZE = 40;
 export default function SearchDialog({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
@@ -41,6 +48,14 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
     [fullTextFailed, setFullTextFailed] = useState(false),
     [loading, setLoading] = useState(false),
     [error, setError] = useState('');
+  const [resources, setResources] = useState<Resource[]>([]);
+  const [resourceError, unavailable] = useState(false);
+  const otherKind = Object.hasOwn(resourceKinds, kind);
+  const suggestions = useMemo(
+    () =>
+      kind && !otherKind ? [] : resourceMatches(resources, query, kind, entries, volume, level),
+    [resources, query, kind, entries, volume, level, otherKind],
+  );
   const [engineReady, setEngineReady] = useState(false);
   const loaded = useRef(false),
     engine = useRef<SearchEngine | undefined>(undefined),
@@ -54,6 +69,16 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
       dialog.current?.showModal();
       input.current?.focus();
       if (loaded.current) return;
+      unavailable(false);
+      void fetch(`/${locale}/resource-index.json`)
+        .then(async (r) => {
+          if (!r.ok) throw Error('resources');
+          const rows: Resource[] = await r.json();
+          if (alive) setResources(rows);
+        })
+        .catch(() => {
+          if (alive) unavailable(true);
+        });
       loaded.current = true;
       setLoading(true);
       setError('');
@@ -62,7 +87,9 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
         if (!res.ok) throw Error('index');
         const rows: Entry[] = await res.json();
         if (alive) setEntries(rows);
-        const url = '/pagefind/pagefind.js';
+        // Absolute browser URL keeps the dev server from treating Pagefind's
+        // generated public module as a source import.
+        const url = new URL('/pagefind/pagefind.js', location.origin).href;
         try {
           engine.current = await import(/* @vite-ignore */ url);
           if (alive) setEngineReady(true);
@@ -103,6 +130,13 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
   useEffect(() => {
     const token = ++generation.current;
     const q = query.trim().toLocaleLowerCase();
+    if (otherKind) {
+      setSearching(false);
+      setHasMore(false);
+      setFullTextFailed(false);
+      previousSearch.current = '';
+      return;
+    }
     const key = JSON.stringify([locale, q, volume, level, kind]);
     const changed = previousSearch.current !== key;
     previousSearch.current = key;
@@ -124,7 +158,10 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
     }
     setFullTextFailed(false);
     const useHan = locale === 'zh' && isHanQuery(q);
-    if (!q || (!engine.current && !useHan)) { setSearching(false); return; }
+    if (!q || (!engine.current && !useHan)) {
+      setSearching(false);
+      return;
+    }
     setSearching(true);
     const timer = setTimeout(async () => {
       try {
@@ -139,39 +176,71 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
         const results = indexed.status === 'fulfilled' ? indexed.value : { results: [] };
         const hanIds = new Set(han.status === 'fulfilled' ? han.value : []);
         if (generation.current !== token) return;
-        const pages = await Promise.all(results.results.slice(0, limit).map((r) => {
-          const cached = pageCache.current.get(r.id);
-          if (cached) return cached;
-          const request = r.data().catch((error) => {
-            pageCache.current.delete(r.id);
-            throw error;
-          });
-          pageCache.current.set(r.id, request);
-          return request;
-        }));
+        const pages = await Promise.all(
+          results.results.slice(0, limit).map((r) => {
+            const cached = pageCache.current.get(r.id);
+            if (cached) return cached;
+            const request = r.data().catch((error) => {
+              pageCache.current.delete(r.id);
+              throw error;
+            });
+            pageCache.current.set(r.id, request);
+            return request;
+          }),
+        );
         if (generation.current !== token) return;
         const byHref = new Map(entries.map((e) => [e.href, e]));
         const full = pages.flatMap((p) => {
           const e = byHref.get(new URL(p.url, window.location.origin).pathname);
           return e && filter(e) ? [e] : [];
         });
-        const exactHan = entries.filter(e => e.available && filter(e) && hanIds.has(e.id));
+        const exactHan = entries.filter((e) => e.available && filter(e) && hanIds.has(e.id));
         const all = new Map([...direct, ...full, ...exactHan].map((e) => [e.id, e]));
         setMatches([...all.values()].slice(0, limit));
         setHasMore(partialFailure || results.results.length > limit || all.size > limit);
       } catch {
-        if (generation.current === token) { setFullTextFailed(true); setHasMore(true); }
+        if (generation.current === token) {
+          setFullTextFailed(true);
+          setHasMore(true);
+        }
       } finally {
         if (generation.current === token) setSearching(false);
       }
     }, 180);
-    return () => { clearTimeout(timer); if (generation.current === token) generation.current++; };
-  }, [query, volume, level, kind, entries, engineReady, limit, locale]);
+    return () => {
+      clearTimeout(timer);
+      if (generation.current === token) generation.current++;
+    };
+  }, [query, volume, level, kind, entries, engineReady, limit, locale, otherKind]);
+  function navigate(event: React.KeyboardEvent<HTMLDialogElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+    if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLAnchorElement))
+      return;
+    const links = Array.from(
+      dialog.current?.querySelectorAll<HTMLAnchorElement>('a[href]') ?? [],
+    ).filter((link) => link.getClientRects().length);
+    if (!links.length) return;
+    if (event.key === 'Enter' && event.target === input.current) {
+      event.preventDefault();
+      const exact = links.find(
+        (a) => a.querySelector('strong')?.textContent?.toLowerCase() === query.trim().toLowerCase(),
+      );
+      (exact ?? links[0])?.click();
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    const index = links.indexOf(document.activeElement as HTMLAnchorElement);
+    const next = index + (event.key === 'ArrowDown' ? 1 : -1);
+    if (next < 0) input.current?.focus();
+    else links[Math.min(next, links.length - 1)]!.focus();
+  }
   const volumes = [...new Map(entries.map((e) => [e.volume, e.volumeTitle])).entries()];
   return (
     <dialog
       className="search-dialog"
       ref={dialog}
+      onKeyDown={navigate}
       aria-label={zh ? '搜索百科' : 'Search encyclopedia'}
       onClick={(e) => {
         if (e.target === dialog.current) {
@@ -203,7 +272,10 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
           ref={input}
           aria-label={zh ? '搜索词' : 'Search query'}
           value={query}
-          onChange={(e) => { setQuery(e.target.value); setLimit(PAGE_SIZE); }}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setLimit(PAGE_SIZE);
+          }}
           placeholder={zh ? '试试 Transformer、反向传播、A*…' : 'Try Transformer, backprop, A*…'}
         />
         <button
@@ -219,7 +291,10 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
           className="field"
           aria-label={zh ? '领域筛选' : 'Filter by field'}
           value={volume}
-          onChange={(e) => { setVolume(e.target.value); setLimit(PAGE_SIZE); }}
+          onChange={(e) => {
+            setVolume(e.target.value);
+            setLimit(PAGE_SIZE);
+          }}
         >
           <option value="">{zh ? '所有领域' : 'All fields'}</option>
           {volumes.map(([id, title]) => (
@@ -232,7 +307,10 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
           className="field"
           aria-label={zh ? '难度筛选' : 'Filter by level'}
           value={level}
-          onChange={(e) => { setLevel(e.target.value); setLimit(PAGE_SIZE); }}
+          onChange={(e) => {
+            setLevel(e.target.value);
+            setLimit(PAGE_SIZE);
+          }}
         >
           <option value="">{zh ? '所有难度' : 'All levels'}</option>
           <option value="beginner">{zh ? '入门' : 'Beginner'}</option>
@@ -241,25 +319,78 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
         </select>
         <select
           className="field"
-          aria-label={zh ? '内容状态' : 'Content status'}
+          aria-label={zh ? '内容类型' : 'Content type'}
           value={kind}
-          onChange={(e) => { setKind(e.target.value); setLimit(PAGE_SIZE); }}
+          onChange={(e) => {
+            setKind(e.target.value);
+            setLimit(PAGE_SIZE);
+          }}
         >
-          <option value="">{zh ? '所有主题' : 'All topics'}</option>
-          <option value="article">{zh ? '已有正文' : 'Available articles'}</option>
-          <option value="planned">{zh ? '待编写主题' : 'Planned topics'}</option>
+          <option value="">{zh ? '所有类型' : 'All types'}</option>
+          <option value="article">{zh ? '百科正文' : 'Articles'}</option>
+          {(Object.keys(resourceKinds) as Kind[]).map((key) => (
+            <option key={key} value={key}>
+              {resourceLabel(key, locale)}
+            </option>
+          ))}
+          {entries.some((e) => !e.available) && (
+            <option value="planned">{zh ? '待编写主题' : 'Planned topics'}</option>
+          )}
         </select>
       </div>
+      {!loading && !error && !kind && suggestions.length > 0 && (
+        <div className="search-suggest">
+          <span>{zh ? '学习入口' : 'Learn by doing'}</span>
+          {suggestions.slice(0, query.trim() ? 3 : 2).map((r) => (
+            <a key={r.href} href={r.href} onClick={() => dialog.current?.close()}>
+              <b>{resourceLabel(r.kind, locale)}</b>
+              {r.title}
+            </a>
+          ))}
+        </div>
+      )}
       <div className="search-results" aria-live="polite" aria-busy={searching}>
+        {resourceError && (
+          <p role="status">
+            {zh
+              ? '学习资源索引无法加载。仍可搜索百科。'
+              : 'The learning index is unavailable. Article search still works.'}
+          </p>
+        )}
         {loading ? (
           <div className="empty-state">{zh ? '正在加载…' : 'Loading…'}</div>
         ) : error ? (
           <div className="empty-state">{error}</div>
+        ) : otherKind ? (
+          suggestions.length ? (
+            suggestions.slice(0, limit).map((r) => (
+              <a key={r.href} href={r.href} onClick={() => dialog.current?.close()}>
+                <strong>{r.title}</strong>
+                <small>
+                  {resourceLabel(r.kind, locale)}
+                  {r.other && ' · ' + r.other}
+                </small>
+                <p>{r.summary}</p>
+              </a>
+            ))
+          ) : (
+            <div className="empty-state">
+              {zh ? '这个类型里没有匹配的内容。' : 'No matches in this category.'}
+            </div>
+          )
         ) : matches.length === 0 ? (
           <div className="empty-state">
-            {searching ? (zh ? '正在搜索正文…' : 'Searching articles…') : hasMore
-              ? (zh ? '当前结果无匹配，可继续加载。' : 'No matches in the current results. Load more to continue.')
-              : (zh ? '没有匹配结果，试试英文名或缩写。' : 'No matches. Try a synonym or acronym.')}
+            {searching
+              ? zh
+                ? '正在搜索正文…'
+                : 'Searching articles…'
+              : hasMore
+                ? zh
+                  ? '当前结果无匹配，可继续加载。'
+                  : 'No matches in the current results. Load more to continue.'
+                : zh
+                  ? '没有匹配的百科正文，试试英文名或缩写。'
+                  : 'No matching articles. Try a synonym or acronym.'}
           </div>
         ) : (
           matches.map((e) => (
@@ -280,16 +411,55 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
             </a>
           ))
         )}
-        {!loading && !error && <div className="search-pagination" style={{ padding: '12px', borderTop: '1px solid var(--line)' }}>
-          <p>{zh ? `已显示 ${matches.length} 条结果` : `${matches.length} results shown`}</p>
-          <p>{zh ? '将整个查询放入双引号，可按短语匹配。' : 'Wrap the whole query in double quotes for a phrase match.'}</p>
-          {fullTextFailed && <p role="status">{zh ? '正文搜索暂时失败，已保留现有结果。' : 'Full-text search failed. Existing results are still available.'}</p>}
-          {(hasMore || searching) && <button className="button small" disabled={searching}
-            onClick={() => setLimit((value) => value + PAGE_SIZE)}>
-            {searching ? (zh ? '正在加载…' : 'Loading…') : fullTextFailed
-              ? (zh ? '重试正文搜索' : 'Retry full-text search') : (zh ? '加载更多结果' : 'Load more results')}
-          </button>}
-        </div>}
+        {otherKind && !loading && !error && (
+          <div className="search-pagination">
+            <p>{zh ? `共 ${suggestions.length} 项` : `${suggestions.length} results`}</p>
+            {suggestions.length > limit && (
+              <button className="button small" onClick={() => setLimit(limit + PAGE_SIZE)}>
+                {zh ? '加载更多结果' : 'Load more results'}
+              </button>
+            )}
+          </div>
+        )}
+        {!otherKind && !loading && !error && (
+          <div
+            className="search-pagination"
+            style={{ padding: '12px', borderTop: '1px solid var(--line)' }}
+          >
+            <p>{zh ? `已显示 ${matches.length} 条结果` : `${matches.length} results shown`}</p>
+            <p>
+              {zh
+                ? '将整个查询放入双引号，可按短语匹配。'
+                : 'Wrap the whole query in double quotes for a phrase match.'}
+            </p>
+            {fullTextFailed && (
+              <p role="status">
+                {zh
+                  ? '正文搜索暂时失败，已保留现有结果。'
+                  : 'Full-text search failed. Existing results are still available.'}
+              </p>
+            )}
+            {(hasMore || searching) && (
+              <button
+                className="button small"
+                disabled={searching}
+                onClick={() => setLimit((value) => value + PAGE_SIZE)}
+              >
+                {searching
+                  ? zh
+                    ? '正在加载…'
+                    : 'Loading…'
+                  : fullTextFailed
+                    ? zh
+                      ? '重试正文搜索'
+                      : 'Retry full-text search'
+                    : zh
+                      ? '加载更多结果'
+                      : 'Load more results'}
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </dialog>
   );

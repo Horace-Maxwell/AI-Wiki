@@ -5,6 +5,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { unified } from '@astrojs/markdown-remark';
 import remarkDisplayMath, { rehypeMathFocus } from './scripts/remark-display-math.mjs';
+import remarkDiagramAnchors from './scripts/remark-diagram-anchors.mjs';
 import remarkEnglishSpacing from './scripts/remark-english-spacing.mjs';
 
 /** MDX drops two spaces from every line of a code={`…`} cell, and in Python those count. */
@@ -60,6 +61,8 @@ const shortCode = {
 };
 
 export default defineConfig({
+  // The fixed toolbar covers the bottom row of controls on small touch screens.
+  devToolbar: { enabled: false },
   site: 'https://ai-wiki.horace-maxwell-dong.workers.dev',
   output: 'static',
   // Keep the parts that never change as plain HTML: a formula is hundreds of elements, and 2,000 articles
@@ -67,7 +70,7 @@ export default defineConfig({
   integrations: [react(), mdx({ optimize: true })],
   markdown: {
     processor: unified({
-      remarkPlugins: [remarkMath, remarkDisplayMath, remarkEnglishSpacing],
+      remarkPlugins: [remarkMath, remarkDisplayMath, remarkEnglishSpacing, remarkDiagramAnchors],
       rehypePlugins: [rehypeKatex, rehypeMathFocus],
     }),
     shikiConfig: { theme: 'css-variables', transformers: [shortCode] },

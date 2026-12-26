@@ -4,6 +4,12 @@ export interface Progress {
   bookmarks: string[];
   quizzes: Record<string, boolean>;
   projects: Record<string, boolean>;
+  /** Latest executed test suite by workshop task. Reading a solution never sets it. */
+  repairs?: Record<string, boolean>;
+  /** Latest answer for each study checkpoint. */
+  checkpoints?: Record<string, boolean>;
+  /** Plain text shared by the two translations. Keys are validated section/id pairs. */
+  notes?: Record<string, string>;
   /** Finished lessons of the from-zero course. */
   lessons: string[];
   /** Practice questions met: how many times in a row right, and the day (since 1970) to ask again. */
@@ -21,6 +27,27 @@ export const emptyProgress = (): Progress => ({
 });
 const safeId = (v: unknown): v is string =>
   typeof v === 'string' && /^[a-z0-9][a-z0-9-]{0,100}$/.test(v);
+export const maxNoteLength = 4000;
+export const maxNotebookBytes = 640 * 1024;
+export const exportLimit = 1024 * 1024;
+const encodedSize = (v: unknown) => new TextEncoder().encode(JSON.stringify(v, null, 2)).byteLength;
+export function parseNotes(x: unknown): Record<string, string> {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) throw Error('Invalid notebook');
+  const pairs = Object.entries(x);
+  if (
+    pairs.length > 2000 ||
+    pairs.some(
+      ([key, note]) =>
+        !/^(wiki|learn|papers|projects|labs|explainers)\/[a-z0-9][a-z0-9-]{0,100}$/.test(key) ||
+        typeof note !== 'string' ||
+        !note.trim() ||
+        note.length > maxNoteLength,
+    ) ||
+    encodedSize(x) > maxNotebookBytes
+  )
+    throw Error('Invalid note');
+  return Object.fromEntries(pairs) as Record<string, string>;
+}
 export function parseProgress(value: unknown): Progress {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw Error('Invalid progress document');
@@ -54,6 +81,9 @@ export function parseProgress(value: unknown): Progress {
     bookmarks: ids(v.bookmarks),
     quizzes: flags(v.quizzes),
     projects: flags(v.projects),
+    ...(v.checkpoints === undefined ? {} : { checkpoints: flags(v.checkpoints) }),
+    ...(v.notes === undefined ? {} : { notes: parseNotes(v.notes) }),
+    ...(v.repairs === undefined ? {} : { repairs: flags(v.repairs) }),
     // Records saved before the course existed have no lessons.
     lessons: ids(v.lessons ?? []),
     practice: days(v.practice ?? {}),
@@ -68,13 +98,33 @@ export function loadProgress(): Progress {
 }
 export function saveProgress(p: Progress): boolean {
   try {
-    localStorage.setItem(progressKey, JSON.stringify(parseProgress(p)));
+    const checked = parseProgress(p);
+    if (encodedSize(checked) > exportLimit) return false;
+    localStorage.setItem(progressKey, JSON.stringify(checked));
     window.dispatchEvent(new Event('aiwiki:progress'));
     return true;
   } catch {
     return false;
   }
 }
+/** Keep the current value in another tab if the editor started from older text. */
+export function writeNote(id: string, body: string, previous: string) {
+  const p = loadProgress();
+  const notes = { ...p.notes };
+  const current = notes[id] ?? '';
+  if (current !== previous && current !== body) return 'conflict';
+  if (body.trim()) notes[id] = body;
+  else delete notes[id];
+  if (Object.keys(notes).length) p.notes = notes;
+  else delete p.notes;
+  try {
+    parseNotes(notes);
+  } catch {
+    return 'full';
+  }
+  return saveProgress(p) ? 'saved' : 'failed';
+}
+
 export function toggleProgress(field: 'read' | 'bookmarks', id: string) {
   const p = loadProgress();
   p[field] = p[field].includes(id) ? p[field].filter((x) => x !== id) : [...p[field], id];

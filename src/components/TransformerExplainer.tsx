@@ -3,7 +3,7 @@ import { MiniTransformer, nextTokens, type MiniManifest } from '../lib/mini-tran
 import type { Locale } from '../lib/types';
 import '../styles/transformer-explainer.css';
 
-const MAX = 14;
+const MAX = 40;
 const LEFT = 118;
 const TOP = 62;
 const BAND = 178;
@@ -122,8 +122,13 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
   const [room, setRoom] = useState(800);
   const scroller = useRef<HTMLDivElement>(null);
   const deferred = useDeferredValue(text);
+  const [sequence, setSequence] = useState<number[]>();
 
   useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const supplied = params.get('ids');
+    if (params.get('k') === '5') setTopK(5);
+    const startLayer = Number(params.get('layer'));
     const load = async (name: string) => {
       const response = await fetch(`/models/mini/${name}`);
       if (!response.ok) throw new Error(String(response.status));
@@ -133,11 +138,23 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
       load('model.json').then((r) => r.json() as Promise<MiniManifest>),
       load('weights.bin').then((r) => r.arrayBuffer()),
     ])
-      .then(([manifest, weights]) => setModel(new MiniTransformer(manifest, weights)))
+      .then(([manifest, weights]) => {
+        if (Number.isInteger(startLayer) && startLayer > 0 && startLayer <= manifest.config.layers)
+          setLayer(startLayer - 1);
+        const loaded = new MiniTransformer(manifest, weights);
+        if (supplied && /^\d{1,4}(\.\d{1,4}){0,39}$/.test(supplied)) {
+          const exact = supplied.split('.').map(Number);
+          if (exact.every((id) => id < manifest.config.vocab)) {
+            setSequence(exact);
+            setText(exact.map((id) => loaded.token(id)).join(''));
+          }
+        }
+        setModel(loaded);
+      })
       .catch(() => setFailed(true));
   }, []);
 
-  const all = useMemo(() => model?.encode(deferred) ?? [], [model, deferred]);
+  const all = useMemo(() => sequence ?? model?.encode(deferred) ?? [], [sequence, model, deferred]);
   const ids = useMemo(() => all.slice(-MAX), [all]);
   const base = useMemo(() => (model && ids.length ? model.run(ids) : undefined), [model, ids]);
   const trace = useMemo(
@@ -187,7 +204,8 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
     let r = Math.random();
     const hit = candidates.find((c) => (r -= c.p) < 0) ?? candidates[0];
     if (hit) {
-      setText(text + model.token(hit.id));
+      setSequence([...all, hit.id]);
+      setText(all.map((id) => model.token(id)).join('') + model.token(hit.id));
       setPicked(undefined);
       setSource(undefined);
     }
@@ -205,6 +223,7 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
             spellCheck={false}
             autoComplete="off"
             onChange={(e) => {
+              setSequence(undefined);
               setText(e.target.value);
               setPicked(undefined);
               setSource(undefined);
@@ -218,6 +237,7 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
               type="button"
               aria-pressed={text === e}
               onClick={() => {
+                setSequence(undefined);
                 setText(e);
                 setPicked(undefined);
                 setSource(undefined);
@@ -299,7 +319,9 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
                               key={`${r}.${s}`}
                               d={`M${x(s)} ${y0} C${x(s)} ${y0 + 46} ${x(r)} ${y0 + 42} ${x(r)} ${y1}`}
                               fill="none"
-                              stroke={main ? HEAD_COLORS[head % HEAD_COLORS.length] : 'var(--faint)'}
+                              stroke={
+                                main ? HEAD_COLORS[head % HEAD_COLORS.length] : 'var(--faint)'
+                              }
                               strokeWidth={0.6 + w * 7}
                               strokeDasharray={main && off.has(key) ? '3 5' : undefined}
                               opacity={main ? (r === at ? 0.95 : 0.16) : 0.6}

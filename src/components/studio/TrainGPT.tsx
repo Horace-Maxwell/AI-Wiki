@@ -1,0 +1,238 @@
+import { useEffect, useState } from 'react';
+import {
+  BookOpen,
+  Boxes,
+  ChartLine,
+  ChevronRight,
+  Cpu,
+  Database,
+  Download,
+  Network,
+  Play,
+  RefreshCw,
+  TableProperties,
+} from 'lucide-react';
+import type { Locale } from '../../lib/types';
+import { pythonSnapshot } from '../../lib/tiny-snapshot';
+import { forward, parameters, corpora, WIDTH, HEADS, SIZE } from '../../lib/tiny-gpt';
+import PythonCell from '../PythonCell';
+import { Steps, useStep, StepLinks } from './StudioSteps';
+import { useRun, type Experiment } from './train-state';
+import { TrainPanel, GeneratePanel } from './TrainChart';
+import { DataPanel, TokenPanel } from './TrainData';
+import { AttentionPanel, LossPanel, BackwardPanel } from './TrainMath';
+
+const stages = [
+  { id: 'data', icon: Database, en: 'Data', zh: '数据' },
+  { id: 'tokens', icon: Boxes, en: 'Tokens', zh: '词元' },
+  { id: 'attention', icon: Network, en: 'Attention', zh: '注意力' },
+  { id: 'loss', icon: ChartLine, en: 'Loss', zh: '损失' },
+  { id: 'backprop', icon: RefreshCw, en: 'Backprop', zh: '反向传播' },
+  { id: 'train', icon: Cpu, en: 'Train', zh: '训练' },
+  { id: 'generate', icon: Play, en: 'Generate', zh: '生成' },
+];
+
+function Reproduce({ locale, code, exp }: { locale: Locale; code: string; exp: Experiment }) {
+  const zh = locale === 'zh';
+  const [snapshot, freeze] = useState({
+    source: code,
+    name: zh ? '默认例子 · 40 步' : 'Default run · 40 steps',
+    version: 0,
+  });
+  const [numbers, show] = useState(false);
+  const { run, history, query } = exp;
+  function capture() {
+    const text = pythonSnapshot(code, run.data, query, run.rates);
+    freeze({
+      source: text,
+      name: zh ? `当前设置的副本 · ${run.model.steps} 步` : `Snapshot · ${run.model.steps} steps`,
+      version: snapshot.version + 1,
+    });
+  }
+  return (
+    <section className="studio-code" id="python">
+      <h2>{zh ? '用 Python 复算' : 'Try it in Python'}</h2>
+      <div className="gpt-python">
+        <div>
+          <PythonCell standalone key={snapshot.version} code={snapshot.source} locale={locale} />
+        </div>
+        <aside className="studio-stack">
+          <h3>{snapshot.name}</h3>
+          <p>
+            {zh
+              ? '这份 NumPy 程序能独立训练同一个模型。用编辑器下方的按钮运行，或按 Ctrl / ⌘ + Enter。'
+              : 'This NumPy program trains the same model independently. Press Run below the editor, or Ctrl / ⌘ + Enter.'}
+          </p>
+          <button className="studio-button" disabled={!!exp.remaining} onClick={capture}>
+            {zh ? '用当前实验替换代码' : 'Replace code with this run'}
+          </button>
+          <small>
+            {zh
+              ? '这会覆盖编辑框里的改动。程序将从头重放数据和每一步的学习率。'
+              : 'This overwrites editor changes. Python replays the data and every learning rate from scratch.'}
+          </small>
+          <a href="/examples/tiny-gpt.py" download className="studio-action">
+            <Download size={18} />
+            {zh ? '下载默认程序' : 'Download starter file'}
+          </a>
+          <button className="studio-action" aria-expanded={numbers} onClick={() => show(!numbers)}>
+            <TableProperties size={18} />
+            {zh ? '核对网页读数' : 'See the browser numbers'}
+          </button>
+          <a className="studio-action" href="#sources">
+            <BookOpen size={18} />
+            {zh ? '原论文和视频课' : 'Papers & video lessons'}
+          </a>
+        </aside>
+      </div>
+      {numbers && (
+        <div className="studio-overflow">
+          <table>
+            <caption>{zh ? '浏览器模型的每步损失' : 'Loss after each browser update'}</caption>
+            <thead>
+              <tr>
+                {(zh
+                  ? ['步数', '学习率', '训练损失', '验证损失']
+                  : ['Step', 'Rate', 'Training', 'Held out']
+                ).map((c) => (
+                  <th key={c}>{c}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {history.map((point) => (
+                <tr key={point.step}>
+                  <td>{point.step}</td>
+                  <td>{run.rates[point.step - 1] ?? '—'}</td>
+                  <td>{point.train.toFixed(6)}</td>
+                  <td>{point.test.toFixed(6)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export default function TrainGPT({ locale, code }: { locale: Locale; code: string }) {
+  const zh = locale === 'zh',
+    sequence = useStep(stages, 5),
+    exp = useRun();
+  const { run, version } = exp;
+  const { data, model, lines } = run;
+  const [current, change] = useState(0);
+  const [selected, pick] = useState(3);
+  const [draft, edit] = useState(corpora[0]!);
+  const [editing, mark] = useState(false);
+  useEffect(() => {
+    change(0);
+    pick(3);
+    edit(lines);
+    mark(false);
+  }, [version, lines]);
+  useEffect(() => {
+    exp.pause();
+  }, [sequence.index]);
+  const which = Math.min(data.train.length + data.test.length - 1, current);
+  const sentence = data.train[which] ?? data.test[which - data.train.length]!;
+  const pos = Math.min(selected, sentence.length - 2);
+  const setWhich = (i: number) => {
+    change(i);
+    pick((data.train[i] ?? data.test[i - data.train.length]!).length - 3);
+  };
+  const trace = forward(model, sentence.slice(0, -1), sentence.slice(1));
+  const props = { exp, zh, which, setWhich, sentence, pos, setPos: pick, trace };
+  const { index, go } = sequence;
+  return (
+    <>
+      <Steps sequence={sequence} locale={locale} />
+      {editing && index !== 0 && (draft.test !== lines.test || draft.train !== lines.train) && (
+        <p className="studio-note">
+          {zh ? '你修改的句子还没有应用。' : 'Your sentence edits are still a draft.'}{' '}
+          <button className="studio-action" onClick={() => go(0)}>
+            {zh ? '回到数据' : 'Review data'}
+          </button>
+        </p>
+      )}
+      <section
+        key={index + '-' + version}
+        className="gpt-workspace"
+        aria-label={stages[index]![locale]}
+      >
+        {index === 0 && (
+          <DataPanel
+            exp={exp}
+            zh={zh}
+            draft={draft}
+            setDraft={(v) => {
+              edit(v);
+              mark(true);
+            }}
+          />
+        )}
+        {index === 1 && <TokenPanel {...props} />}
+        {index === 2 && <AttentionPanel {...props} />}
+        {index === 3 && <LossPanel {...props} />}
+        {index === 4 && <BackwardPanel exp={exp} zh={zh} />}
+        {index === 5 && <TrainPanel exp={exp} zh={zh} />}
+        {index === 6 && <GeneratePanel exp={exp} zh={zh} />}
+      </section>
+      <StepLinks
+        sequence={sequence}
+        locale={locale}
+        end={
+          <a href={`/${locale}/explainers/kv-cache/?step=reuse`}>
+            {zh ? '下一课 · KV 缓存' : 'Next · KV cache'}
+            <ChevronRight size={18} />
+          </a>
+        }
+      />
+      <details className="studio-detail">
+        <summary>
+          {zh
+            ? `拆开这个小 GPT 的 ${parameters(model)} 个参数`
+            : `Where do all ${parameters(model)} parameters live?`}
+        </summary>
+        <p>
+          {zh
+            ? `它是只有一个解码块的语言模型。每个词元有 ${WIDTH} 个数，${HEADS} 个注意力头各读 ${SIZE} 个。每次最多读 9 个位置，含开头的 ↵。词元表和输出矩阵不共享权重。`
+            : `This language model has one decoder block. Each token has ${WIDTH} numbers, split into ${HEADS} heads of ${SIZE}. The context holds nine positions including the opening ↵. The token table and output matrix have separate weights.`}
+        </p>
+        <div className="studio-overflow">
+          <table>
+            <thead>
+              <tr>
+                <th>{zh ? '矩阵' : 'Matrix'}</th>
+                <th>{zh ? '行 × 列' : 'Rows × columns'}</th>
+                <th>{zh ? '参数' : 'Parameters'}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries(model.weights).map(([key, w], i) => (
+                <tr key={key}>
+                  <td>
+                    {zh
+                      ? ['词元', '位置', '查询', '键', '值', '混合', '扩展', '压缩', '输出'][i]
+                      : key}
+                  </td>
+                  <td>
+                    {w.rows} × {w.cols}
+                  </td>
+                  <td>{w.x.length}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p>
+          {zh
+            ? '为了看清每一项，模型只用空格分词、学得的位置向量、无增益的 RMS 缩放和 tanh 前馈层。没有偏置、随机丢弃或指令微调。它学的是短句的统计规律。'
+            : 'For visibility we use whitespace tokens, learned positions, RMS scaling without a learned gain and a tanh feed-forward layer. We omit biases, dropout and instruction tuning. This experiment teaches the statistics of very short sentences.'}
+        </p>
+      </details>
+      <Reproduce locale={locale} code={code} exp={exp} />
+    </>
+  );
+}

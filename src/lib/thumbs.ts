@@ -276,83 +276,68 @@ function optimizers() {
   return out.join('');
 }
 function partStart() {
-  const pts = [
-    [70, 126],
-    [112, 104],
-    [150, 92],
-    [196, 62],
-    [240, 44],
-  ];
+  const sales = [32, 43, 62, 74, 91];
   return [
-    line(44, 152, 286, 152, 'muted'),
-    line(44, 20, 44, 152, 'muted'),
-    ...pts.map(([x, y]) => line(x!, y!, x!, 146 - (x! - 44) * 0.36, 'orange', 3)),
-    path('M44 146L282 60', 'blue', 4),
-    ...pts.map(([x, y]) => dot(x!, y!, 6, 'ink')),
-    path('M268 96A44 44 0 0 0 284 40', 'muted', 2),
-    path('M276 44L284 39L289 48', 'muted', 2),
+    path('M44 16V154H286', 'ink', 2),
+    path('M65 145L262 17', 'blue', 4),
+    ...sales.map((sold, i) =>
+      dot(76 + 44 * i, 184 - 1.76 * sold, 6.8, i === 3 ? 'orange' : 'blue'),
+    ),
+    line(239, 147, 239, 38, 'muted', 1.6, 'stroke-dasharray="5 6"'),
+    ring(239, 32, 7, 'orange', 3.5),
   ].join('');
 }
+
 function partCode() {
   return [
-    frame(26, 24, 268, 82, 'line', 2, 6),
-    text(
-      42,
-      56,
-      '<tspan style="fill:var(--blue)">for</tspan> day <tspan style="fill:var(--blue)">in</tspan> [1, 2, 3]:',
-      'ink',
-      15,
-      'xml:space="preserve"',
-    ),
-    text(
-      42,
-      84,
-      '    print(day * <tspan style="fill:var(--orange)">10</tspan>)',
-      'ink',
-      15,
-      'xml:space="preserve"',
-    ),
-    path('M44 126L56 135L44 144Z', 'none', 0, 'blue'),
-    text(70, 141, '10  20  30', 'muted', 16, 'xml:space="preserve"'),
+    box(30, 16, 260, 146, 'blue-soft', 0.55, 12),
+    frame(30, 16, 260, 146, 'blue-mid', 2, 12),
+    dot(48, 33, 4, 'blue'),
+    dot(63, 33, 4, 'blue-mid'),
+    dot(78, 33, 4, 'orange'),
+    line(31, 48, 289, 48, 'blue-mid'),
+    text(50, 80, 'def', 'blue', 21),
+    text(101, 80, 'cups(t):', 'ink', 21),
+    text(73, 108, 'return', 'blue', 21),
+    text(162, 108, '3', 'orange-text', 21),
+    text(186, 108, '* t', 'ink', 21),
+    path('M50 126L62 134 50 142Z', 'blue', 1, 'blue'),
+    text(76, 142, 'cups(20)', 'ink', 19),
+    text(235, 142, '60', 'blue', 20),
   ].join('');
 }
+
 function partMath() {
-  const f = (x: number) => 148 - (x - 60) ** 2 / 330;
+  const wave = Array.from({ length: 221 }, (_, i) => [
+    48 + i,
+    87 - 53 * Math.sin((i * Math.PI) / 110),
+  ]);
   return [
-    line(30, 156, 296, 156, 'muted'),
-    line(44, 18, 44, 168, 'muted'),
-    path(
-      `M${Array.from({ length: 24 }, (_, i) => `${60 + i * 9} ${r1(f(60 + i * 9))}`).join('L')}`,
-      'ink',
-      3,
-    ),
-    path('M104 170L262 47', 'blue', 3.5),
-    line(150, f(176) + 20.2, 202, f(176) + 20.2, 'orange', 3),
-    line(202, f(176) + 20.2, 202, f(176) - 20.2, 'orange', 3),
-    dot(176, f(176), 7),
+    path('M48 18V157M28 87H286m-8-6 8 6-8 6M42 26l6-8 6 8', 'ink', 2),
+    line(103, 34, 103, 87, 'blue-mid', 2, 'stroke-dasharray="4 4"'),
+    line(213, 87, 213, 140, 'blue-mid', 2, 'stroke-dasharray="4 4"'),
+    path(wave.map(([x, y], i) => `${i ? 'L' : 'M'}${x} ${r1(y!)}`).join(''), 'blue', 4.5),
+    dot(103, 34, 6, 'orange'),
+    dot(213, 140, 6, 'blue'),
+    text(181, 45, 'sin(x)', 'ink', 19),
+    text(267, 113, 'x', 'ink', 17),
   ].join('');
 }
+
 function partLearn() {
-  const steps = [
-    [56, 34],
-    [84, 74],
-    [112, 101],
-    [142, 120],
-    [174, 132],
-    [208, 140],
-  ];
-  const y = (x: number) => 30 + 118 * (1 - Math.exp(-(x - 48) / 62));
+  const loss = (x: number) => 145 - 0.008 * (x - 167) ** 2;
   return [
-    line(36, 156, 296, 156, 'muted'),
-    line(40, 18, 40, 160, 'muted'),
-    path(
-      `M${Array.from({ length: 26 }, (_, i) => `${48 + i * 9} ${r1(y(48 + i * 9))}`).join('L')}`,
-      'line',
-      5,
-    ),
-    ...steps.map(([x], i) => dot(x!, y(x!), 6.5, 'blue', 0.35 + i * 0.13)),
+    path('M46 28V156H286', 'ink', 2),
+    path('M48 31.712Q167 258.288 286 31.712', 'blue', 4),
+    line(56, loss(105) - 0.992 * 49, 154, loss(105) + 0.992 * 49, 'orange', 3.2),
+    path('M139 134l15 7-7-15', 'orange', 2.8),
+    line(105, loss(105), 105, 155, 'muted', 1.7, 'stroke-dasharray="5 6"'),
+    dot(105, loss(105), 7.5, 'orange'),
+    ring(167, 145, 6, 'blue', 3),
+    text(140, 45, '−∇L', 'orange-text', 22),
   ].join('');
 }
+
 function partNets() {
   const layers = [3, 5, 5, 2].map((n, l) =>
     Array.from({ length: n }, (_, i) => [44 + l * 77, 90 + (i - (n - 1) / 2) * 31] as const),
@@ -380,29 +365,130 @@ function partNets() {
   return out.join('');
 }
 function partLanguage() {
-  const out = [28, 92, 142].map((x, i) => box(x, 26, [58, 44, 74][i]!, 28, 'blue-soft', 1, 5));
-  out.push(
-    text(39, 45, 'the', 'ink', 14),
-    text(101, 45, 'cat', 'ink', 14),
-    text(153, 45, 'sat on', 'ink', 14),
-  );
-  out.push(frame(222, 26, 70, 28, 'blue', 2, 5), text(251, 46, '?', 'blue', 16));
-  [
-    ['the', 0.92],
-    ['a', 0.5],
-    ['my', 0.28],
-  ].forEach(([w, p], i) => {
-    const y = 78 + i * 29;
+  const out: string[] = [];
+  const rng = random(13);
+  for (const offset of [56, 28, 0]) {
     out.push(
-      text(28, y + 14, w as string, 'ink', 14),
-      box(76, y, 216, 18, 'line', 0.6, 3),
-      box(76, y, 216 * (p as number) * 0.8, 18, 'blue', i ? 0.45 : 1, 3),
+      `<g transform="matrix(1 0 -.74 .62 128 ${18 + offset})">`,
+      box(0, 0, 154, 140, 'paper'),
+    );
+    for (let i = 0; i < 7; i++)
+      for (let j = 0; j < 7; j++) {
+        out.push(box(22 * j, 20 * i, 22, 20, 'blue', j > i ? 0.03 : 0.14 + 0.8 * rng(), 0));
+      }
+    for (let i = 1; i < 7; i++)
+      out.push(
+        line(0, 20 * i, 154, 20 * i, 'blue-mid', 1.3),
+        line(22 * i, 0, 22 * i, 140, 'blue-mid', 1.3),
+      );
+    out.push(frame(0, 0, 154, 140, 'blue', 2.35, 0), '</g>');
+  }
+  return out.join('');
+}
+
+function trainGPT() {
+  const train = [2.40062, 1.92158, 1.23819, 0.81027, 0.4876, 0.40438, 0.38143];
+  const hold = [2.39327, 1.90691, 1.36154, 0.98462, 0.74834, 0.84521, 0.96258];
+  const steps = [0, 1, 5, 10, 20, 30, 40];
+  const series = (losses: number[], color: string) =>
+    path(
+      losses
+        .map((l, i) => (i ? 'L' : 'M') + (38 + steps[i]! * 6.1) + ' ' + r1(152 - l * 52))
+        .join(''),
+      color,
+      4,
+    ) + dot(282, 152 - losses.at(-1)! * 52, 6, color);
+  return (
+    [40, 66, 92, 118].map((y) => line(38, y, 282, y)).join('') +
+    path('M38 14V152H290', 'ink', 2) +
+    series(hold, 'orange') +
+    series(train, 'blue') +
+    text(190, 38, 'loss', 'ink', 18)
+  );
+}
+
+function readAttention() {
+  const tokens = ['The', 'cat', 'sat', 'on', 'the', 'mat'];
+  const out: string[] = [];
+  tokens.forEach((t, i) => {
+    const x = 34 + i * 50;
+    if (i < 5) {
+      const w = [1.8, 4.5, 2.5, 1.6, 2.2][i]!;
+      const peak = 108 - (284 - x) * 0.73;
+      out.push(
+        path('M284 110 Q' + (284 + x) / 2 + ' ' + peak + ' ' + x + ' 110', 'blue', w),
+        path('M' + x + ' 110l-1-9m1 9 8-4', 'blue', 2),
+      );
+    }
+    out.push(
+      box(x - 22, 116, 44, 31, i === 5 ? 'blue-soft' : 'paper', 1, 5),
+      frame(x - 22, 116, 44, 31, i === 5 ? 'blue' : 'line-strong', 1.5, 5),
+      text(x, 137, t, 'ink', 15, 'text-anchor="middle"'),
     );
   });
   return out.join('');
 }
+function readScaling() {
+  const linePoints = Array.from({ length: 90 }, (_, i) => [
+    47 + i * 2.65,
+    154 - 129 / (1 + i * 0.12),
+  ]);
+  const q = (i: number) => linePoints[i]!;
+  return (
+    path('M33 14V153H297', 'ink', 2) +
+    path(
+      linePoints.map(([x, y], i) => (i ? 'L' : 'M') + r1(x!) + ' ' + r1(y!)).join(''),
+      'blue',
+      3.8,
+    ) +
+    [3, 14, 51].map((i) => dot(q(i)[0]!, q(i)[1]!, 6, 'orange')).join('') +
+    text(155, 48, 'N × D', 'ink', 21)
+  );
+}
+function kvCache() {
+  const out: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const x = 32 + i * 36;
+    out.push(
+      frame(x - 13, 17, 26, 24, 'blue', 2, 3),
+      text(x - 9, 34, 'Q' + (i + 1), 'ink', 14),
+      line(x, 41, x, 60, 'blue', 2),
+    );
+  }
+  for (const cx of [86, 230]) {
+    out.push(
+      line(cx - 54, 60, cx + 54, 60, 'blue', 2),
+      line(cx, 60, cx, 78, 'blue', 2),
+      line(cx - 32, 78, cx + 32, 78, 'blue', 2),
+    );
+    for (const s of [-1, 1]) {
+      const center = cx + s * 32,
+        c = s < 0 ? 'blue' : 'orange';
+      out.push(line(center, 78, center, 92, 'blue', 2));
+      for (let i = 0; i < 3; i++)
+        out.push(path('M' + center + ' ' + (110 - i * 9) + 'l27 11-27 12-27-12Z', c, 2, 'paper'));
+      out.push(text(center - 6, 155, s < 0 ? 'K' : 'V', s < 0 ? 'blue-strong' : 'orange-text', 18));
+    }
+  }
+  return out.join('');
+}
 
 const thumbs: Record<string, () => string> = {
+  'read-attention': readAttention,
+  'read-scaling': readScaling,
+  'train-gpt': trainGPT,
+  'kv-cache': kvCache,
+  'code-review': () =>
+    frame(28, 15, 264, 150, 'line-strong', 2, 9) +
+    line(28, 46, 292, 46) +
+    dot(48, 30, 4) +
+    dot(64, 30, 4, 'blue-mid') +
+    dot(80, 30, 4, 'orange') +
+    text(44, 78, 'def dot(a, b)', 'ink', 20) +
+    text(61, 109, 'if len(a) …', 'blue', 18) +
+    text(61, 139, 'return …', 'ink', 18) +
+    path('M244 65l23 22m0-22-23 22', 'orange', 4) +
+    path('M240 122l11 10 20-23', 'green', 4),
   transformer,
   backpropagation,
   convolution,

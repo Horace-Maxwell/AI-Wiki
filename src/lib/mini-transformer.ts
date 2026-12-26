@@ -177,6 +177,61 @@ export class MiniTransformer {
     return { id, p: p[id]! };
   }
 
+  /** A separate causal stream. Only the new position runs through the block.
+   * Keep K and V in Float32, as in run(), so the two paths can be compared.
+   */
+  decoder() {
+    const { layers, heads, d, context, vocab } = this.manifest.config;
+    const size = d / heads;
+    const cache = Array.from({ length: layers }, () => ({
+      keys: [] as Float32Array[],
+      values: [] as Float32Array[],
+    }));
+    let length = 0;
+    return (id: number) => {
+      if (!Number.isInteger(id) || id < 0 || id >= vocab || length === context)
+        throw new RangeError('Token or context out of range');
+      let x = Float32Array.from(
+        { length: d },
+        (_, j) => this.w['tok.weight']![id * d + j]! + this.w['pos.weight']![length * d + j]!,
+      );
+      for (let l = 0; l < layers; l++) {
+        const name = 'blocks.' + l;
+        const qkv = this.linear(name + '.qkv', this.layerNorm(name + '.ln1', x));
+        const { keys, values } = cache[l]!;
+        keys.push(qkv.slice(d, 2 * d));
+        values.push(qkv.slice(2 * d));
+        const joined = new Float32Array(d);
+        for (let h = 0; h < heads; h++) {
+          const start = h * size,
+            end = start + size;
+          const scores = keys.map((key) => {
+            let score = 0;
+            for (let j = start; j < end; j++) score += qkv[j]! * key[j]!;
+            return score / Math.sqrt(size);
+          });
+          softmax(scores).forEach((weight, t) => {
+            for (let j = start; j < end; j++) joined[j]! += weight * values[t]![j]!;
+          });
+        }
+        const update = this.linear(name + '.proj', joined);
+        x = x.map((n, j) => n + update[j]!);
+        const activation = this.linear(name + '.up', this.layerNorm(name + '.ln2', x));
+        const output = this.linear(
+          name + '.down',
+          activation.map((n) => Math.max(0, n)),
+        );
+        x = x.map((n, j) => n + output[j]!);
+      }
+      length++;
+      return {
+        logits: this.unembed(x),
+        length,
+        bytes: length * layers * 2 * d * Float32Array.BYTES_PER_ELEMENT,
+      };
+    };
+  }
+
   /** `off` holds "layer.head" keys whose output is replaced by zero. */
   run(ids: number[], off: ReadonlySet<string> = new Set()): Trace {
     const { d, heads, layers, context } = this.manifest.config;

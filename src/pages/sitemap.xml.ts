@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { getCollection } from 'astro:content';
+import { stages } from '../data/study';
 import { explainers } from '../data/explainers';
 import { labs } from '../data/labs';
 import { papers } from '../lib/papers';
@@ -17,12 +18,14 @@ export const GET: APIRoute = async ({ site }) => {
     ...explainers.map((e) => `explainers/${e.id}/`),
     ...labs.map((l) => `labs/${l.id}/`),
     'catalogue/',
+    'visuals/',
     'words/',
     'papers/',
     ...papers.map((p) => `papers/${p.id}/`),
     ...projects.map((p) => `projects/${p.id}/`),
     'history/',
     'paths/',
+    ...stages.map((s) => `study/${s.id}/`),
     'courses/',
     ...articles.map((a) => `wiki/${a.data.topic}/`),
   ];

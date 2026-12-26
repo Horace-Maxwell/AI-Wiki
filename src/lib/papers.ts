@@ -8,6 +8,7 @@ export const paperById = new Map(papers.map((p) => [p.id, p]));
 /** "Table 2" as a reader of this language would look for it. */
 export function placeIn(locale: Locale, at: string) {
   if (locale === 'en') return at;
+  if (at === 'Table 2 and Section 6.1') return '表 2 与第 6.1 节';
   const names: [RegExp, string][] = [
     [/^Tables? (.+)$/, '表 $1'],
     [/^(?:Figures?|Fig\.) (.+)$/, '图 $1'],

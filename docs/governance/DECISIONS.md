@@ -146,3 +146,11 @@
 - 核对：`scripts/check-projects.py` 按读者的顺序运行每一步，页面上的输出由它写入，不靠手抄；中英文程序除了引号里的文字必须相同。加 `--zip` 会重新生成下载包。
 - 影响：旧的 `projects/aiwiki_projects.py`、`src/data/projects.json` 和打包脚本不再使用。
 - 验证：`npm run test:projects`、`npm run package:projects`、`tests/e2e/site.spec.ts`。
+
+## D017 学习路径、计算示例与存储兼容性
+
+2026-12-26 采用。用户希望从零基础动手学习 AI，尤其关注编程、数学、反向传播、Transformer 与推理系统。保留原 24 卷与全部已出版正文。增加 12 步练习路径，在现有文章、课程和论文上连起可检验的例子。短导读里的互动和视频索引不计入 R08，也不改变独立主题、正式实验或项目数。规则和证据见[研究记录](../../editorial/learning-studio/RESEARCH.md)。
+
+学习记录版本仍为 1，新增可选 notes、checkpoints 与 repairs，旧导出可直接导入。旧版程序在重新导出时会丢弃未知字段，应保留原备份。写作草稿和训练状态只存在当前标签页，不并入进度导出。脚本读取和导入都限制笔记键、长度、格式和可导出体积。打开题目、读完或显示答案不能直接设置调试通过。
+
+构建仍使用本地数据。新例子要运行 `npm run test:studio`，构建后还要运行 `npm run test:studio-index`。中央命令清单和 CI 加入这两项，既有验收门槛保留。修改图解时保持原图的文字备选与锚点，不能通过重写受审文章来回填图解 ID。

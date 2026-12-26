@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { emptyProgress, loadProgress, parseProgress, saveProgress } from '../lib/progress';
+import { stages } from '../data/study';
+import { repairs } from '../data/repairs';
+import {
+  emptyProgress,
+  exportLimit,
+  loadProgress,
+  parseProgress,
+  saveProgress,
+} from '../lib/progress';
 import type { Locale } from '../lib/types';
 interface Entry {
   id: string;
@@ -9,12 +17,14 @@ interface Entry {
 export default function LearningDashboard({
   locale,
   entries,
+  noteTitles,
   knownIds,
   projectIds,
   lessonIds,
 }: {
   locale: Locale;
   entries: Entry[];
+  noteTitles: Record<string, string>;
   knownIds: string[];
   projectIds: string[];
   lessonIds: string[];
@@ -23,6 +33,16 @@ export default function LearningDashboard({
   const [p, setP] = useState(emptyProgress),
     [message, setMessage] = useState(''),
     [tab, setTab] = useState<'bookmarks' | 'read'>('bookmarks');
+  const [filter, query] = useState('');
+  const titles = {
+    ...noteTitles,
+    ...Object.fromEntries(entries.map((e) => ['wiki/' + e.id, e.title])),
+  };
+  const found = Object.entries(p.notes ?? {}).filter(
+    ([id, note]) =>
+      Object.hasOwn(titles, id) &&
+      (titles[id] + ' ' + note).toLowerCase().includes(filter.trim().toLowerCase()),
+  );
   const file = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const refresh = () => setP(loadProgress());
@@ -42,7 +62,7 @@ export default function LearningDashboard({
   async function upload(f: File | undefined) {
     if (!f) return;
     try {
-      if (f.size > 1024 * 1024) throw Error('size');
+      if (f.size > exportLimit) throw Error('size');
       const data = parseProgress(JSON.parse(await f.text()));
       const known = new Set(knownIds);
       if (
@@ -51,6 +71,12 @@ export default function LearningDashboard({
         throw Error('topic');
       if (Object.keys(data.projects).some((id) => !projectIds.includes(id))) throw Error('project');
       if (data.lessons.some((id) => !lessonIds.includes(id))) throw Error('lesson');
+      if (Object.keys(data.repairs ?? {}).some((id) => !repairs.some((r) => r.id === id)))
+        throw Error('repair');
+      if (Object.keys(data.checkpoints ?? {}).some((id) => !stages.some((s) => s.id === id)))
+        throw Error('checkpoint');
+      if (Object.keys(data.notes ?? {}).some((id) => !Object.hasOwn(titles, id)))
+        throw Error('note');
       if (!saveProgress(data)) throw Error('storage');
       setP(data);
       setMessage(zh ? '学习记录已导入。' : 'Learning progress imported.');
@@ -91,14 +117,28 @@ export default function LearningDashboard({
         </div>
       </div>
       <p>
+        <a
+          href={`/${locale}/study/${stages.find((s) => !p.checkpoints?.[s.id])?.id ?? stages[0]!.id}/`}
+        >
+          {zh ? '动手学 AI · 自测答对' : 'Step-by-step checks correct'} ·{' '}
+          {Object.values(p.checkpoints ?? {}).filter(Boolean).length} / {stages.length} →
+        </a>
+      </p>
+      <p>
+        <a href={`/${locale}/explainers/code-review/`}>
+          {zh ? '编程练习通过' : 'Code repair tests passed'} ·{' '}
+          {Object.values(p.repairs ?? {}).filter(Boolean).length} / {repairs.length} →
+        </a>
+      </p>
+      <p>
         <a className="button primary" href={`/${locale}/learn/practice/`}>
           {zh ? '练一练学过的内容' : 'Practise what you learned'}
         </a>
       </p>
       <p className="notice">
         {zh
-          ? '记录只保存在当前浏览器里，不会上传到任何服务器，别人看不到。换设备、换浏览器或清除浏览器数据后记录会消失，可以先导出备份，再在新设备上导入。已读、测验与项目分别记录；阅读进度不代表专业资格。导入会替换当前记录。'
-          : 'Progress is saved only in this browser. Nothing is uploaded to any server and no one else can see it. It does not follow you to another device or browser, and clearing browser data removes it, so export a backup and import it where you need it. Reading, checks, and projects are tracked separately; reading progress is not a professional credential. Import replaces current progress.'}
+          ? '学习记录与笔记只保存在当前浏览器，清除网站数据会删除它们。共用这台设备的人也可能看到。导出文件包含笔记，请妥善保管。导入会替换当前记录。阅读、测验和项目分别计数，读完一篇不等于掌握了它。'
+          : 'Progress and notes stay in this browser. Anyone sharing this browser profile can read them. Clearing site data erases them. Exports include your notes, so keep the file private. Import replaces current progress. Reading, checks and projects count separately.'}
       </p>
       <div className="toolbar">
         <button className="button" onClick={download}>
@@ -118,6 +158,37 @@ export default function LearningDashboard({
       <p role="status" className="status-line">
         {message}
       </p>
+      <section className="notebook-list" id="notes">
+        <h2>
+          {zh ? '我的笔记' : 'Study notes'} <span>({Object.keys(p.notes ?? {}).length})</span>
+        </h2>
+        {Object.keys(p.notes ?? {}).length > 0 ? (
+          <>
+            <label>
+              {zh ? '查找标题或笔记内容' : 'Find a title or note'}
+              <input
+                className="field"
+                value={filter}
+                type="search"
+                onChange={(e) => query(e.target.value)}
+              />
+            </label>
+            {!found.length && <p role="status">{zh ? '没有匹配的笔记。' : 'No matching notes.'}</p>}
+            {found.map(([id, note]) => (
+              <div key={id}>
+                <a href={`/${locale}/${id}/#notebook`}>{titles[id]} →</a>
+                <p dir="auto">{note}</p>
+              </div>
+            ))}
+          </>
+        ) : (
+          <p>
+            {zh
+              ? '在课程、图解、文章、实验、项目和论文页打开「记笔记」。中英文页面共用同一条笔记。'
+              : 'Open “Study note” on a lesson, explainer, article, lab, project or paper. The two translations share one note.'}
+          </p>
+        )}
+      </section>
       <nav className="article-tabs">
         <button
           className="button link"
