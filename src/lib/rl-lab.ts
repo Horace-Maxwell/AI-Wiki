@@ -232,6 +232,9 @@ export type Bandit = {
   pulls: number;
   random: () => number;
   history: number[][];
+  // Keep the exact pre-update data for the scrubber. The next probability vector
+  // alone cannot tell us which arm was drawn or what reward it gave.
+  turns: { arm: number; won: number; base: number; rate: number; before: number[] }[];
 };
 export const newBandit = (n: number, seed = 1): Bandit => ({
   prefs: Array(n).fill(0),
@@ -239,6 +242,7 @@ export const newBandit = (n: number, seed = 1): Bandit => ({
   pulls: 0,
   random: seeded(seed),
   history: [Array(n).fill(1 / n)],
+  turns: [],
 });
 /** One pull: pays 1 or 0, then moves every preference along the gradient of log chance. */
 export function pull(b: Bandit, pays: readonly number[], rate: number) {
@@ -252,6 +256,7 @@ export function pull(b: Bandit, pays: readonly number[], rate: number) {
   b.prefs = b.prefs.map((z, i) => z + rate * (won - base) * ((i === arm ? 1 : 0) - chances[i]!));
   b.pulls++;
   b.average += (won - b.average) / b.pulls;
+  b.turns.push({ arm, won, base, rate, before });
   b.history.push(softmax(b.prefs));
   return { arm, won, base, chances, before, after: [...b.prefs] };
 }

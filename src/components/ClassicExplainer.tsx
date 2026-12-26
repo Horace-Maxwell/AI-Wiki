@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  alike,
   far,
   gini,
   layouts,
@@ -18,6 +17,16 @@ import {
 } from '../lib/classic-ml';
 import { seeded } from '../lib/lesson-nets';
 import { show, showFine } from '../lib/lesson-math';
+import {
+  logisticMath,
+  treeMath,
+  kernelMath,
+  clusterMath,
+  nearestMath,
+  projectionMath,
+} from '../lib/boundary-equations';
+import { MathLine, numberTex as num } from './studio/MathLine';
+import Formula from './lesson/Formula';
 import type { Locale } from '../lib/types';
 import { Choice, Slider } from './lesson/kit';
 import Plane from './Plane';
@@ -56,9 +65,7 @@ const BLUE = 'var(--blue)';
 const ORANGE = 'var(--rust)';
 const groupInk = [cyan, amber, '#41faca', '#db93ff', '#ffe75e'];
 const n2 = (v: number) => showFine(v, 2);
-const par = (v: number) => (n2(v).startsWith('−') ? `(${n2(v)})` : n2(v));
-/** Four decimals, because it may be multiplied by a hundred. */
-const close4 = (v: number) => (v < 0 ? `(${showFine(v, 4)})` : showFine(v, 4));
+
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '–');
 
 const copy = {
@@ -122,7 +129,7 @@ const copy = {
     here: (side: string) => `At this spot the answer is ${side}.`,
     blue: 'blue',
     orange: 'orange',
-    lineSum: 'Weight × across + weight × up + bias:',
+    lineSum: 'Weight the two coordinates and add the bias',
     lineBend: 'A sigmoid converts this into the estimated probability of blue,',
     vote: (b: number, o: number) => `Closest training dots: ${b} blue, ${o} orange.`,
     tie: 'A tie counts as orange here.',
@@ -135,9 +142,8 @@ const copy = {
     boxes: (n: number) =>
       `This tree cuts the square into ${n} region${n > 1 ? 's' : ''}. At each step it picks the question that leaves the two sides least mixed. Impurity measures the mix: 0 is one colour only, 0.5 is half and half.`,
     marginSum: 'Add the pulls of all ringed dots and the bias:',
-    pulls: (b: string, o: string, bias: string, sum: string) =>
-      `blue ${b} + orange ${o} + bias ${bias} = ${sum}`,
-    marginSign: 'Above 0 is blue, below 0 is orange. The edges of the strip are at 1 and −1.',
+    marginSign:
+      'Above 0 is blue. A zero or negative score selects orange. The two edges of the strip lie at scores of 1 and −1.',
     holding: (n: number, all: number) =>
       `${n} of ${all} training dots hold the border. The others have zero weight in this fitted score.`,
     strongest: 'Strongest pulls here',
@@ -223,7 +229,7 @@ const copy = {
     here: (side: string) => `这个位置的回答是${side}。`,
     blue: '蓝色',
     orange: '橙色',
-    lineSum: '权重 × 横向 + 权重 × 纵向 + 偏置：',
+    lineSum: '两个坐标加权后加上偏置',
     lineBend: 'Sigmoid 算出的蓝色概率估计为 ',
     vote: (b: number, o: number) => `最近的训练点：蓝 ${b} 个，橙 ${o} 个。`,
     tie: '这里规定，平票算橙色。',
@@ -236,9 +242,7 @@ const copy = {
     boxes: (n: number) =>
       `这棵树把方块切成 ${n} 块。每一步都挑一个问题，让切开后的两边尽量不混杂。不纯度衡量混杂的程度：只有一种颜色是 0，各占一半是 0.5。`,
     marginSum: '把所有带圈的点的拉力和偏置加起来：',
-    pulls: (b: string, o: string, bias: string, sum: string) =>
-      `蓝 ${b} + 橙 ${o} + 偏置 ${bias} = ${sum}`,
-    marginSign: '大于 0 判蓝，小于 0 判橙。空白带的两条边分别是 1 和 −1。',
+    marginSign: '正分判蓝，零分或负分判橙。两条间隔线的分数分别是 1 和 −1。',
     holding: (n: number, all: number) =>
       `${all} 个训练点里，有 ${n} 个决定了边界。其他点在这次拟合的分数中权重为零。`,
     strongest: '这里拉力最大的点',
@@ -385,6 +389,8 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
   const [draw, setDraw] = useState(3);
   const [frame, go] = useState(0);
   const [projection, setProjection] = useState(0);
+  const [pinned, pin] = useState(0);
+  const tracked = Math.max(0, Math.min(pinned, marks.length - 1));
   function reset() {
     play(false);
     slide(false);
@@ -437,6 +443,7 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
       task,
       projection,
       showErrors,
+      tracked,
       fresh,
       sample,
     }),
@@ -457,6 +464,7 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
       setDraw(s.draw);
       setTask(s.task);
       setProjection(s.projection);
+      pin(s.tracked ?? 0);
       setErrors(s.showErrors);
       reveal(s.fresh);
       counter(s.sample);
@@ -487,7 +495,14 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
           ) - 224,
     [task, marks, main],
   );
-
+  const linear = model?.method === 'line' ? logisticMath(model, at) : undefined;
+  const nearestWork = model?.method === 'near' ? nearestMath(voters, at) : undefined;
+  const grouping =
+    task === 0 && marks.length >= 5 ? clusterMath(marks, frames[n]!, tracked) : undefined;
+  const mapping =
+    task === 1 && main && allSpread >= 1e-15
+      ? projectionMath(marks[tracked]!, main, projection)
+      : undefined;
   return (
     <div className="tx ml-lab">
       <div className="tx-examples" role="group" aria-label={t.data}>
@@ -777,19 +792,21 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
               {trainRate < 0.8 && <p>{t.poor}</p>}
               <h2>{t.why}</h2>
               <p aria-live="polite">{t.here(colour(guess(at)))}</p>
-              {model.method === 'line' && (
+              {linear && (
                 <>
-                  <p>{t.lineSum}</p>
-                  <p className="ex-math">
-                    {par(model.w[0])} × {par(at[0])} + {par(model.w[1])} × {par(at[1])} +{' '}
-                    {par(model.b)} = <b>{n2(model.w[0] * at[0] + model.w[1] * at[1] + model.b)}</b>
-                  </p>
+                  <MathLine zh={zh} compact label={t.lineSum} {...linear.dot} />
+                  <MathLine
+                    zh={zh}
+                    compact
+                    label={tr('Estimated probability of blue', '预测为蓝色的概率')}
+                    {...linear.chance}
+                  />
                   <p>
                     {t.lineBend} <b>{blueness(at).toFixed(4)}</b>
                   </p>
                 </>
               )}
-              {model.method === 'near' && (
+              {nearestWork && (
                 <>
                   <p>
                     {t.vote(
@@ -798,6 +815,18 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
                     )}
                     {blueness(at) === 0.5 && ` ${t.tie}`}
                   </p>
+                  <MathLine
+                    zh={zh}
+                    compact
+                    label={tr('Distance to the nearest training dot', '到最近训练点的距离')}
+                    {...nearestWork.distance}
+                  />
+                  <MathLine
+                    zh={zh}
+                    compact
+                    label={tr('Blue votes among the nearest dots', '近邻里的蓝色票占比')}
+                    {...nearestWork.vote}
+                  />
                   <ul className="ex-votes">
                     {voters.slice(0, 8).map((m, i) => (
                       <li key={i}>
@@ -834,39 +863,58 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
                   <p>
                     {t.last} {blueness(at) === 0.5 && t.tie}
                   </p>
+                  <MathLine
+                    zh={zh}
+                    compact
+                    label={tr(
+                      'Blue fraction and Gini impurity in the last box',
+                      '叶节点里的蓝色占比与基尼不纯度',
+                    )}
+                    {...treeMath(model.tree, at)}
+                  />
                   <p className="tx-note">{t.boxes(leaves(model.tree))}</p>
                 </>
               )}
               {model.method === 'margin' &&
                 (() => {
                   const { margin } = model;
-                  const pulls = margin.held
-                    .map((h) => ({
-                      ...h,
-                      here: h.pull * alike(margin.kind, [h.mark.x, h.mark.y], at),
-                    }))
-                    .sort((a, b) => Math.abs(b.here) - Math.abs(a.here));
-                  const total = (side: number) =>
-                    pulls.filter((p) => p.mark.side === side).reduce((s, p) => s + p.here, 0);
+                  const { pulls, kernel, score } = kernelMath(margin, at);
                   return (
                     <>
                       <p>{t.marginSum}</p>
-                      <p className="ex-math">
-                        {t.pulls(
-                          par(total(1)),
-                          par(total(0)),
-                          par(margin.b),
-                          n2(marginAt(margin, at)),
+                      <p className="tx-note">
+                        {tr(
+                          'The bias comes first, followed by the totals for blue and orange support vectors. Each coefficient a already includes its class sign.',
+                          '下式先写偏置，再分别加上蓝、橙两类支持向量的总贡献。系数 a 已经带上类别的正负号。',
                         )}
                       </p>
+                      <MathLine
+                        zh={zh}
+                        compact
+                        label={tr('Signed decision score', '带符号的决策分数')}
+                        {...score}
+                      />
                       <p>{t.marginSign}</p>
                       <b>{t.strongest}</b>
+                      {kernel && (
+                        <MathLine
+                          zh={zh}
+                          compact
+                          label={tr(
+                            'Kernel and contribution of the strongest point',
+                            '贡献最大的点，它的核函数值与贡献',
+                          )}
+                          {...kernel}
+                        />
+                      )}
                       <ul className="ex-votes">
                         {pulls.slice(0, 4).map((p, i) => (
                           <li key={i}>
                             <i style={{ background: p.mark.side ? BLUE : ORANGE }} />{' '}
-                            {colour(p.mark.side)} {par(p.pull)} ×{' '}
-                            {close4(alike(margin.kind, [p.mark.x, p.mark.y], at))} = {n2(p.here)}
+                            {colour(p.mark.side)}{' '}
+                            <Formula
+                              tex={String.raw`${num(p.pull, 4)}\cdot${num(p.k, 4, true)}\approx${num(p.here, 4)}`}
+                            />
                           </li>
                         ))}
                       </ul>
@@ -1005,6 +1053,21 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
                 </g>
               );
             })}
+            {marks.length >= 5 &&
+              (() => {
+                const m = marks[tracked]!,
+                  p =
+                    task === 1 && main
+                      ? projectionAt(m, main.middle, main.way, projection / 100)
+                      : ([m.x, m.y] as Spot);
+                return (
+                  <g className="ml-picked" transform={`translate(${X(p[0])} ${Y(p[1])})`}>
+                    <circle r="13" fill="none" stroke="#00123b" strokeWidth="6" />
+                    <circle r="13" fill="none" stroke="#fff" strokeWidth="3" />
+                    <circle r="2" fill="white" />
+                  </g>
+                );
+              })()}
             {task === 0 &&
               centres.map((c, i) => (
                 <rect
@@ -1051,6 +1114,25 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
                 </div>
               )}
             </>
+          )}
+          {marks.length >= 5 && (
+            <label className="ml-point-choice">
+              <span>{tr('Follow the circled dot', '追踪白圈里的点')}</span>
+              <select
+                value={tracked}
+                onChange={(e) => {
+                  slide(false);
+                  play(false);
+                  pin(+e.target.value);
+                }}
+              >
+                {marks.map((m, i) => (
+                  <option key={i} value={i}>
+                    № {i + 1} · ({n2(m.x)}, {n2(m.y)})
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
         </div>
         <div className="ex-side">
@@ -1132,6 +1214,36 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
                   </>
                 )}
               </p>
+              {grouping && (
+                <>
+                  <MathLine
+                    zh={zh}
+                    compact
+                    label={
+                      group
+                        ? tr('Distance squared to the assigned center', '到所属中心的距离平方')
+                        : tr('Distance squared to the nearest center', '到最近中心的距离平方')
+                    }
+                    {...grouping.placement}
+                  />
+                  {grouping.recenter && (
+                    <MathLine
+                      zh={zh}
+                      compact
+                      label={tr('Mean of the assigned points', '这一组点的均值')}
+                      {...grouping.recenter}
+                    />
+                  )}
+                  {grouping.objective && (
+                    <MathLine
+                      zh={zh}
+                      compact
+                      label={tr('Total squared distance for all points', '所有点的距离平方和')}
+                      {...grouping.objective}
+                    />
+                  )}
+                </>
+              )}
               <p className="tx-note">{t.kmeansNote}</p>
             </>
           ) : (
@@ -1200,6 +1312,34 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
                       </b>
                     </p>
                     <p>{t.pcaNote(pct(main.sizes[0], allSpread), pct(main.sizes[1], allSpread))}</p>
+                    {mapping && (
+                      <>
+                        <p>
+                          {tr(
+                            'The center μ is the mean of all dots. The unit vector u points along the first axis. Slide the circled point from its original position to its projection. The slider sets the fraction t of the journey.',
+                            'μ 是所有点的均值，单位向量 u 沿第一主轴。白圈里的点从原处移向投影位置，滑块 t 控制走完了全程的几分之几。',
+                          )}
+                        </p>
+                        <MathLine
+                          zh={zh}
+                          compact
+                          label={tr(
+                            'The circled point and its squared movement',
+                            '白圈点的位置与移动距离平方',
+                          )}
+                          {...mapping.projected}
+                        />
+                        <MathLine
+                          zh={zh}
+                          compact
+                          label={tr(
+                            'Share of sample variance along this axis',
+                            '这条轴保留的样本方差占比',
+                          )}
+                          {...mapping.explained}
+                        />
+                      </>
+                    )}
                     <p className="tx-note">
                       {tr(
                         'At 100%, each segment runs at right angles to the first axis. Its length squared is the error from storing just one coordinate and reconstructing the dot.',

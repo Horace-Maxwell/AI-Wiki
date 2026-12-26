@@ -66,6 +66,19 @@ export function runOp(w: World, l: Learner, mode: Rule, [attempts, rate, explore
   if (!attempts) return { ...tryStep(w, l, w.start, mode, rate, explore), rate };
   learn(w, l, w.start, mode, rate, explore, attempts);
 }
+export function inspectArm(b: Bandit, n: number) {
+  if (!Number.isInteger(n) || n <= 0 || n > b.pulls) return;
+  const { arm, won, base, rate: speed, before } = b.turns[n - 1]!;
+  return {
+    arm,
+    won,
+    base,
+    speed,
+    before,
+    chances: b.history[n - 1]!,
+    after: b.turns[n]?.before ?? b.prefs,
+  };
+}
 export function runArm(b: Bandit, odds: number[], [pulls, speed]: BanditOp) {
   let result: ReturnType<typeof pull> | undefined;
   for (let i = 0; i < pulls; i++) result = pull(b, odds, speed);

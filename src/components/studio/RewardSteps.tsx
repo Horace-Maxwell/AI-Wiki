@@ -4,6 +4,7 @@ import { show, showFine } from '../../lib/lesson-math';
 import { ChartNoAxesColumn, Calculator } from 'lucide-react';
 import { useState } from 'react';
 import { pairedHistory } from '../../lib/reward-study';
+import Formula, { texRounded as v } from '../lesson/Formula';
 import { Choice, Slider } from '../lesson/kit';
 const n = (x: number) => showFine(x, 3);
 interface Rows {
@@ -178,9 +179,13 @@ export function SameTransition({
         {(['q', 'sarsa'] as const).map((k) => (
           <div key={k}>
             <b>{k === 'q' ? 'Q-learning' : 'SARSA'}</b>
-            <span>
-              {n(last.reward)} + {n(discount)} × ({n(k === 'q' ? pair.best : pair.picked)})
-            </span>
+            <Formula
+              tex={
+                last.done
+                  ? String.raw`Y=${v(last.reward)}`
+                  : String.raw`\begin{aligned}Y&\approx ${v(last.reward)}\\&\quad+${v(discount)}\cdot${v(k === 'q' ? pair.best : pair.picked, 3, true)}\end{aligned}`
+              }
+            />
             <strong>{n(pair[k])}</strong>
           </div>
         ))}

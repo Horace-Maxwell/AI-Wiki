@@ -4,15 +4,11 @@ import {
   active,
   clearBest,
   COLS,
-  ends,
   moves,
   newBandit,
   newLearner,
-  outcomes,
-  pull,
   readLayout,
   ROWS,
-  softmax,
   solve,
   type LayoutName,
   type Rule,
@@ -21,6 +17,8 @@ import {
   type World,
 } from '../lib/rl-lab';
 import { show, showFine } from '../lib/lesson-math';
+import { actionMath, tdMath, armMath } from '../lib/reward-equations';
+import { MathLine } from './studio/MathLine';
 import type { Locale } from '../lib/types';
 import { Choice, Slider } from './lesson/kit';
 import Plane from './Plane';
@@ -37,6 +35,7 @@ import {
   validRewards,
   runOp,
   runArm,
+  inspectArm,
   type LearningOp,
   type BanditOp,
   type Mode,
@@ -65,7 +64,6 @@ const BLUE = 'var(--blue)';
 const ORANGE = 'var(--rust)';
 const armInk = [BLUE, ORANGE, 'var(--green)'];
 const n2 = (v: number) => showFine(v, 2);
-const par = (v: number) => (n2(v).startsWith('−') ? `(${n2(v)})` : n2(v));
 
 const pays = [0.3, 0.5, 0.7];
 
@@ -396,26 +394,25 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
   const high = Math.max(10, ...rewards.map((x) => x.value));
   const curveY = (v: number) => (150 - ((v - low) / (high - low)) * 140).toFixed(1);
   const here = active(world, looking);
-  const parts = here ? outcomes(world, looking, dir) : [];
+
   const each = moves.map((_, a) => actionValue(world, previous, looking, a));
 
   const [bandit, setBandit] = useState(() => newBandit(3, 1));
   const [odds, setOdds] = useState(pays);
   const [speed, setSpeed] = useState(0.2);
-  const [drawn, setDrawn] = useState<ReturnType<typeof pull> & { speed: number }>();
+
   const restart = () => {
     const random = Math.round(bandit.random() * 1e6);
     setArmSeed(random);
     setBandit(newBandit(3, random));
     setTime(-1);
     pulls.current = [];
-    setDrawn(undefined);
   };
   const pullMany = (n: number) => {
     const op: BanditOp = [n, speed];
     pulls.current.push(op);
     setTime(-1);
-    setDrawn(runArm(bandit, odds, op));
+    runArm(bandit, odds, op);
     redraw((x) => x + 1);
   };
   useEffect(() => {
@@ -449,7 +446,7 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
     }),
     (s) => {
       if (!validRewards(s)) return;
-      const { l, b, last, drawn } = replayRewards(s);
+      const { l, b, last } = replayRewards(s);
       setLayout(s.layout);
       setTiles(s.world.tiles);
       setStart(s.world.start);
@@ -474,15 +471,21 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
       setLearner(l);
       setLast(last);
       setBandit(b);
-      setDrawn(drawn);
     },
   );
-  const chances = softmax(bandit.prefs);
+  const turn = armTime === -1 ? bandit.pulls : armTime;
+  const drawn = inspectArm(bandit, turn);
+  const chances = bandit.history[turn]!;
   const every = Math.max(1, Math.ceil(bandit.history.length / 250));
   const shown = bandit.history
     .map((h, i) => ({ h, i }))
     .filter(({ i }) => i % every === 0 || i === bandit.history.length - 1);
-
+  const plan =
+    mode === 'plan' && here && now > 0
+      ? actionMath(world, previous, looking, dir, each)
+      : undefined;
+  const td = last && mode !== 'plan' ? tdMath(mode, discount, last) : undefined;
+  const played = drawn ? armMath(drawn) : undefined;
   return (
     <div className="tx rl-lab">
       <div className="rl-toolbar">
@@ -863,17 +866,39 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
               <p>
                 {t.sum}. {t.old}
               </p>
-              <ul className="ex-rows">
-                {parts.map((o) => (
-                  <li key={o.dir} className="ex-math">
-                    {t.dirs[o.dir]}: {n2(o.chance)} × ({par(o.reward)} + {n2(discount)} ×{' '}
-                    {par(ends(world, o.to) ? 0 : previous[o.to]!)}) ={' '}
-                    {n2(
-                      o.chance * (o.reward + discount * (ends(world, o.to) ? 0 : previous[o.to]!)),
+              {plan && (
+                <>
+                  <p className="tx-note">
+                    {tr(
+                      'Each possible landing has a probability p and immediate reward r. Add the discounted value of that square from the previous sweep. At a terminal square, use zero for the future.',
+                      '每个可能的落点有一个概率 p 和即时奖励 r。再加上上一轮算出的落点价值乘以折扣率。到达终点后，未来价值取零。',
                     )}
-                  </li>
-                ))}
-              </ul>
+                  </p>
+                  <div className="rl-branches">
+                    {plan.partial.map((calc, i) => (
+                      <MathLine
+                        zh={zh}
+                        compact
+                        label={`${t.dirs[plan.branch[i]!.dir]} → (${square(plan.branch[i]!.to)})`}
+                        key={i}
+                        {...calc}
+                      />
+                    ))}
+                  </div>
+                  <MathLine
+                    zh={zh}
+                    compact
+                    label={tr('Add the weighted outcomes', '加总各个落点的加权贡献')}
+                    {...plan.sum}
+                  />
+                  <MathLine
+                    zh={zh}
+                    compact
+                    label={tr('Choose among the four actions', '从四个动作里选最大值')}
+                    {...plan.best}
+                  />
+                </>
+              )}
               <p>
                 {t.total}: <b>{n2(each[dir]!)}</b>
               </p>
@@ -911,21 +936,31 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
                   </p>
                 )}
                 <p>{last.done ? t.over : t.target[mode]}</p>
-                <p className="ex-math">
-                  {last.done ? (
-                    <b>{n2(last.target)}</b>
-                  ) : (
-                    <>
-                      {par(last.reward)} + {n2(discount)} × {par(last.future)} ={' '}
-                      <b>{n2(last.target)}</b>
-                    </>
-                  )}
-                </p>
+                {td && (
+                  <>
+                    <MathLine
+                      zh={zh}
+                      compact
+                      label={tr('Target for this move', '本步更新目标')}
+                      {...td.target}
+                    />
+                    <MathLine
+                      zh={zh}
+                      compact
+                      label={tr('Temporal difference error', '时序差分误差')}
+                      {...td.error}
+                    />
+                  </>
+                )}
                 <p>{t.nudge}</p>
-                <p className="ex-math">
-                  {par(last.before)} + {n2(last.rate)} × ({par(last.target)} − {par(last.before)}) ={' '}
-                  <b>{n2(last.after)}</b>
-                </p>
+                {td && (
+                  <MathLine
+                    zh={zh}
+                    compact
+                    label={tr('New estimate for the intended action', '原计划动作的新估值')}
+                    {...td.value}
+                  />
+                )}
                 <SameTransition
                   last={last}
                   discount={discount}
@@ -1063,20 +1098,44 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
               ))}
           </svg>
           <ArmPointer zh={zh} pays={odds} lines={bandit.history} index={armTime} set={setTime} />
-          {drawn && (
+          {!turn && (
+            <MathLine
+              zh={zh}
+              compact
+              label={tr(
+                'Before any pull, all three preferences are equal',
+                '拉杆前，三台机器的偏好相同',
+              )}
+              rule={String.raw`z_1=z_2=z_3=0`}
+              value={String.raw`p_i=\dfrac{e^0}{3e^0}=\dfrac13`}
+            />
+          )}
+          {drawn && played && (
             <>
               <p aria-live="polite">{t.pg(drawn.arm, drawn.won, n2(drawn.base))}</p>
               <p>{drawn.won > drawn.base ? t.better : drawn.won < drawn.base ? t.worse : t.same}</p>
               <p className="tx-note">{t.formula}</p>
-              <ul className="ex-rows">
-                {drawn.before.map((z, i) => (
-                  <li key={i} className="ex-math">
-                    {t.arm(i)}: {par(z)} + {n2(drawn.speed)} × ({drawn.won} − {n2(drawn.base)}) × (
-                    {i === drawn.arm ? 1 : 0} − {n2(drawn.chances[i]!)}) ={' '}
-                    <b>{n2(drawn.after[i]!)}</b>
-                  </li>
-                ))}
-              </ul>
+              <p className="tx-note">
+                {tr(
+                  `Pull ${turn} used learning rate ${n2(drawn.speed)}. The indicator I is 1 for the selected machine and 0 for the others. Move the timeline to inspect another pull without training again.`,
+                  `第 ${turn} 次使用的学习率为 ${n2(drawn.speed)}。选中的机器指示值 I 为 1，其他为 0。拖动时间轴可以回看任意一次，不会重新训练。`,
+                )}
+              </p>
+              <MathLine
+                zh={zh}
+                label={tr('Reward above the previous average', '奖励超过此前均值多少')}
+                compact
+                {...played.bias}
+              />
+              {played.prefs.map((eq, i) => (
+                <MathLine key={i} zh={zh} compact label={t.arm(i)} {...eq} />
+              ))}
+              <MathLine
+                zh={zh}
+                compact
+                label={tr('Chances for the next pull', '下一次选择的概率')}
+                {...played.next}
+              />
               <p className="tx-note">{t.soft}</p>
             </>
           )}

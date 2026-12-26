@@ -236,3 +236,7 @@ Checked the GRU at 1360, the LSTM at 1420 and 330, and the image classifier and 
 ### When a prediction changes · 26 December 2026 UTC
 
 Checked the paired Adam columns, weather inference and phone-sized test update. A small grid connects the shape of the loss, the two derivatives and the chosen schedule. Kept the existing rotating view. Give the longer Nesterov rate its own row. The weather panel now separates the forecast, observation and filtered probabilities. A disclosure shows how later observations affect the result. No scrolling or errors on the repeated five-width sweep of 172 pairs.
+
+### One dot, one move and one pull · 26 December 2026 UTC
+
+In the unlabeled graph a white outline identifies the point in the equation. Tested selecting a point, advancing, switching to PCA and keeping the position in the other language. Checked a wide nearest-neighbor view, a 1210 px layout for the moving centers and the 360 px Chinese Bellman update. Weighted branches remain independent, with destinations in their headings. The time cursor and last-update display now refer to the same pull.

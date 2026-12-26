@@ -38,6 +38,7 @@ export interface ClassicSession extends ClassicSettings {
   frame: number;
   fresh: number;
   sample: number;
+  tracked?: number;
   tool: string;
 }
 export function validClassic(raw: unknown): raw is ClassicSession {
@@ -63,6 +64,7 @@ export function validClassic(raw: unknown): raw is ClassicSession {
     s.at.every(inside) &&
     Array.isArray(s.marks) &&
     s.marks.length <= 250 &&
+    (s.tracked === undefined || whole(s.tracked, 0, Math.max(0, s.marks.length - 1))) &&
     whole(s.frame, 0, 400) &&
     whole(s.sample, 0, 4294967295) &&
     whole(s.fresh, 0, s.sample) &&

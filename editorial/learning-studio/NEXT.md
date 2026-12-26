@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## One dot, one move and one pull · 2026-12-26 UTC
+
+The bilingual classifier and RL walkthroughs use live math, including selectable projection points and historical bandit updates. Passed 30 unit tests, 8 local browser cases and 110 layouts of 90 worked pairs. No new publication claims.
+
+
 ## When a prediction changes · 2026-12-26 UTC
 
 Six optimizer updates, four surfaces, the regularized curve, conditional probability, a garden network and the weather example use the current numeric state. Passed 28 unit tests, 10 local browser interactions and 120 sampled layouts. The older full static build remains under test.

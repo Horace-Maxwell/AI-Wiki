@@ -4,6 +4,8 @@ const port = Number(process.env.AI_WIKI_READER_PORT ?? 4323);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid preview port');
 const base = 'http://127.0.0.1:' + port;
 const entries = {
+  classic: ['line', 'near', 'tree', 'margin', 'rbf', 'means', 'pca'],
+  rewards: ['plan', 'q', 'sarsa', 'arms'],
   chance: ['test', 'negative', 'network', 'weather', 'missing', 'initial'],
   optimizers: ['sgd', 'momentum', 'nesterov', 'adagrad', 'rmsprop', 'adam'],
   memory: [
@@ -64,7 +66,34 @@ async function visit(lang) {
     for (const id of entries[name]) {
       const tab = id === 'rounding' ? 'compress' : id;
       const step = page.locator('[data-step="' + tab + '"]');
-      if (name === 'chance') {
+      if (name === 'classic') {
+        const k = entries.classic.indexOf(id);
+        if (k < 4) await page.locator('.ml-methods button').nth(k).click();
+        else if (id === 'rbf')
+          await page.locator('.ml-solve .knob-choice').first().locator('button').last().click();
+        else if (id === 'means') {
+          await page.locator('.ml-point-choice select').selectOption('2');
+          await page.locator('.ml-advance button').first().click();
+        } else {
+          await page
+            .locator('.ml-lab .ex-bare .knob-choice')
+            .first()
+            .locator('button')
+            .last()
+            .click();
+          await page.locator('.ml-lab .ex-bare input[type=range]').fill('55');
+        }
+      } else if (name === 'rewards') {
+        if (id === 'arms')
+          await page.locator('.rl-lab .ex-bare .tx-examples button').nth(1).click();
+        else if (id !== 'plan') {
+          await page
+            .locator('.rl-toolbar .ex-steps button')
+            .nth(id === 'q' ? 1 : 2)
+            .click();
+          await page.locator('.rl-opts .tx-examples button').first().click();
+        }
+      } else if (name === 'chance') {
         if (id === 'negative') await page.locator('.pr-check .knob-choice button').last().click();
         else if (id === 'network' || id === 'weather')
           await page
@@ -190,7 +219,7 @@ async function visit(lang) {
             scroll = [];
           if (document.documentElement.scrollWidth > innerWidth) bad.push('page overflow');
           for (const el of document.querySelectorAll(
-            '.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context,.rec-parts,.rec-parts td .live-tex,.rec-derive,.rec-rule,.rec-rule .live-tex,.cv-formula .live-tex,.cv-scan .live-tex',
+            '.ml-point-choice,.ml-point-choice select,.ml-lab .ex-votes .live-tex,.rl-lab .rl-pair .live-tex,.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context,.rec-parts,.rec-parts td .live-tex,.rec-derive,.rec-rule,.rec-rule .live-tex,.cv-formula .live-tex,.cv-scan .live-tex',
           )) {
             if (!el.getClientRects().length) continue;
             const over = el.scrollWidth - el.clientWidth;
