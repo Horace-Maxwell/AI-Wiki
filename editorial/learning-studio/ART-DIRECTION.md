@@ -256,3 +256,7 @@ Use the space below the graphic for two calculations across the width of the wor
 ### Trace one place in a paper experiment · 26 December 2026 UTC
 
 After inspecting FlashAttention at 1290 and 1440 px, used two columns for long pairs on desktop, separated the partial count from both final results and moved definitions next to their traces. The narrow layout remains one column. Checked the attention mask in Chinese dark mode at 390 px, rotary arrows at 390 px, Adam at 390 px and Chinese diffusion at 1280 px. The sticky paper bar leaves reset visible after a real fragment click.
+
+### Open a gallery frame and check the sum · 26 December 2026 UTC
+
+Keep the short preview lightweight. Set compact expressions on the existing dark board, then open the numbers below to step through the substitutions. Inspected the 1460 px cache head layout and the 390 px backpropagation and conditional probability layouts. The coach, controls and routes remain in order.

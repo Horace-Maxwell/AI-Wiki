@@ -16,7 +16,13 @@ const projects = Object.fromEntries(
 const port = Number(process.env.AI_WIKI_READER_PORT ?? 4323);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid preview port');
 const base = 'http://127.0.0.1:' + port;
+const { demos } = await import('../src/data/demos.ts');
 const entries = {
+  gallery: demos.flatMap((d) => [
+    d.id + '@0',
+    d.id + '@' + Math.floor(d.end / 2),
+    d.id + '@' + d.end,
+  ]),
   ...projects,
   ...papers,
   generate: ['reverse', 'fresh', 'guided', 'forward', 'gan', 'vae', 'compare', 'interpolate'],
@@ -62,7 +68,7 @@ const requested = process.argv
       : k === 'papers'
         ? Object.keys(papers)
         : k === 'explainers'
-          ? Object.keys(entries).filter((k) => !k.includes(':'))
+          ? Object.keys(entries).filter((k) => !k.includes(':') && k !== 'gallery')
           : [k],
   );
 for (const name of requested) if (!Object.hasOwn(entries, name)) throw Error(name);
@@ -93,7 +99,13 @@ async function visit(lang) {
     const isPaper = Object.hasOwn(papers, entry);
     const isProject = Object.hasOwn(projects, entry);
     const route =
-      '/' + lang + (isProject ? '/projects/' : isPaper ? '/papers/' : '/explainers/') + name + '/';
+      name === 'gallery'
+        ? '/' + lang + '/explainers/'
+        : '/' +
+          lang +
+          (isProject ? '/projects/' : isPaper ? '/papers/' : '/explainers/') +
+          name +
+          '/';
     const response = await page.goto(base + route);
     if (!response?.ok()) throw Error(route + ' HTTP ' + response?.status());
     await page.locator('astro-island[client=load][ssr]').first().waitFor({ state: 'detached' });
@@ -105,7 +117,21 @@ async function visit(lang) {
     for (const id of entries[entry]) {
       const tab = id === 'rounding' ? 'compress' : id;
       const step = page.locator('[data-step="' + tab + '"]');
-      if (isPaper) {
+      if (name === 'gallery') {
+        const [demo, at] = id.split('@');
+        const panel = page.locator('.demo-panel[data-ready=true]');
+        await panel.waitFor();
+        if ((await panel.getAttribute('data-demo')) !== demo) {
+          const menu = page.locator('.demo-menu');
+          if (await menu.isVisible()) await menu.click();
+          await page.locator('[data-select="' + demo + '"]').click();
+        }
+        const knob = panel.locator('.demo-controls input');
+        await knob.fill(at);
+        await page
+          .locator('.demo-panel[data-demo="' + demo + '"] .demo-equations')
+          .waitFor({ state: 'attached' });
+      } else if (isPaper) {
         if (id !== 'initial') {
           const demo = page.locator('.read-demo');
           const key = id === 'first' ? 'Home' : 'End';
@@ -312,7 +338,7 @@ async function visit(lang) {
             scroll = [];
           if (document.documentElement.scrollWidth > innerWidth) bad.push('page overflow');
           for (const el of document.querySelectorAll(
-            '.read-choose,.read-tiles,.read-graph,.read-attention button,.read-flow > div,.read-computation,.read-knob,.read-fork,.read-solve,.pt-calc,.pt-ticket,.pt-formula,.pt-calc>div,.pt-bar-control,.pt-demo .pt-screen,.ml-point-choice,.ml-point-choice select,.ml-lab .ex-votes .live-tex,.rl-lab .rl-pair .live-tex,.pf-calc,.rt-combo .live-tex,.rt-factor .live-tex,.rt-words button,.gn-pixel,.gn-tiles figure,.gn-pixel-math,.gn-mean,.gn-equation,.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context,.rec-parts,.rec-parts td .live-tex,.rec-derive,.rec-rule,.rec-rule .live-tex,.cv-formula .live-tex,.cv-scan .live-tex',
+            '.demo-formula,.demo-frames,.demo-stage .live-tex,.demo-stage,.demo-top,.demo-read,.read-choose,.read-tiles,.read-graph,.read-attention button,.read-flow > div,.read-computation,.read-knob,.read-fork,.read-solve,.pt-calc,.pt-ticket,.pt-formula,.pt-calc>div,.pt-bar-control,.pt-demo .pt-screen,.ml-point-choice,.ml-point-choice select,.ml-lab .ex-votes .live-tex,.rl-lab .rl-pair .live-tex,.pf-calc,.rt-combo .live-tex,.rt-factor .live-tex,.rt-words button,.gn-pixel,.gn-tiles figure,.gn-pixel-math,.gn-mean,.gn-equation,.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context,.rec-parts,.rec-parts td .live-tex,.rec-derive,.rec-rule,.rec-rule .live-tex,.cv-formula .live-tex,.cv-scan .live-tex',
           )) {
             if (!el.getClientRects().length) continue;
             const over = el.scrollWidth - el.clientWidth;

@@ -26,6 +26,8 @@ import { catExample } from '../../lib/demo-calculations';
 import { reading } from '../../data/demo-reading';
 import { demoNote } from '../../lib/demo-notes';
 import { demoPython } from '../../lib/demo-python';
+import { MathLine } from './MathLine';
+import { galleryMath } from '../../lib/gallery-math';
 import DemoCharts from './DemoCharts';
 const PythonCell = lazy(() => import('../PythonCell'));
 
@@ -57,6 +59,7 @@ type Editor = { at: number; code: string; version: number };
 export default function DemoBrowser({ locale, program }: { locale: Locale; program: string }) {
   const zh = locale === 'zh';
   const [{ index, at }, setView] = useState(defaultState);
+  const [ready, mount] = useState(false);
   const [query, filter] = useState('');
   const [playing, play] = useState(false);
   const [expanded, expand] = useState(false);
@@ -103,6 +106,7 @@ export default function DemoBrowser({ locale, program }: { locale: Locale; progr
       toggle(false);
       filter('');
     };
+    mount(true);
     read();
     window.addEventListener('popstate', read);
     return () => window.removeEventListener('popstate', read);
@@ -282,6 +286,7 @@ export default function DemoBrowser({ locale, program }: { locale: Locale; progr
         tabIndex={-1}
         ref={article}
         aria-labelledby="demo-title"
+        data-ready={ready}
         data-demo={id}
       >
         <div className="demo-titlebar">
@@ -356,6 +361,18 @@ export default function DemoBrowser({ locale, program }: { locale: Locale; progr
             {zh ? '这些数字是怎么算出来的？' : 'How do these numbers work?'}
             <ChevronDown />
           </summary>
+          <div className="demo-equations">
+            {galleryMath(id, at, cats).map((line, i) => (
+              <MathLine
+                key={i}
+                compact
+                zh={zh}
+                label={zh ? line.zh : line.en}
+                rule={line.rule}
+                value={line.value}
+              />
+            ))}
+          </div>
           <ol>
             {reading[id]!.map((line, i) => (
               <li key={i}>

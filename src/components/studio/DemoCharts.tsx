@@ -1,3 +1,5 @@
+import Formula from '../lesson/Formula';
+import { weightExpression } from '../../lib/gallery-math';
 import type { CSSProperties, ReactNode } from 'react';
 import { ArrowRight, Check, ChevronRight, MailCheck, TriangleAlert } from 'lucide-react';
 import {
@@ -404,7 +406,11 @@ export default function DemoCharts({
             </div>
           </div>
           <div className="demo-formula">
-            2 × 2,048 × {heads} × 8 × 64 × 2 = {bytes.toLocaleString('en-US')} {t('bytes', '字节')}
+            <Formula tex={String.raw`2\cdot 2048\cdot ${heads}\cdot8\cdot64\cdot2`} />
+            <wbr />{' '}
+            <span>
+              = {bytes.toLocaleString('en-US')} {t('bytes', '字节')}
+            </span>
           </div>
         </>
       );
@@ -436,7 +442,7 @@ export default function DemoCharts({
           <div className="demo-read">
             <span>{t('Unchecked sum', '直接相加')}</span>
             <b>
-              {terms.length ? terms.join(' + ') : '0'} = {dot}
+              <Formula tex={`${terms.length ? terms.join('+') : '0'}=${dot}`} />
             </b>
             <span>{t('With length check', '检查长度后')}</span>
             <strong data-bad={!valid}>
@@ -459,8 +465,12 @@ export default function DemoCharts({
           </div>
           <div className="demo-read">
             <span>{t('Values', '值向量')}</span>
-            <b>V₁ = [2, 0]</b>
-            <b>V₂ = [1, 3]</b>
+            <b>
+              <Formula tex="v_1=(2,0)" />
+            </b>
+            <b>
+              <Formula tex="v_2=(1,3)" />
+            </b>
             <span>{t('Weighted sum', '加权结果')}</span>
             <strong>[{out.map((v) => d(v)).join(', ')}]</strong>
           </div>
@@ -479,14 +489,7 @@ export default function DemoCharts({
             'Slope at w',
             'Updated loss',
           ];
-      const items = [
-        '2 × 0.5 = 1',
-        '1 × 1.5 = 1.5',
-        '(1.5 − 2)² = 0.25',
-        '2 × (1.5 − 2) = −1',
-        '−1 × 1.5 × 2 = −3',
-        '(1.95 − 2)² = 0.0025',
-      ];
+      const expr = weightExpression(at);
       return (
         <>
           <div className="demo-top">
@@ -523,7 +526,7 @@ export default function DemoCharts({
             ))}
           </div>
           <div className="demo-formula">
-            {labels[at]} · {items[at]}
+            <span>{labels[at]}</span> · <Formula tex={expr.value} />
           </div>
         </>
       );
@@ -537,7 +540,7 @@ export default function DemoCharts({
               5 × 5 <ChevronRight /> 3 × 3
             </div>
             <div>
-              {plus} − {minus} = <strong>{out}</strong>
+              <Formula tex={`${plus}-${minus}=${out}`} />
             </div>
           </div>
           <div className="demo-windows">
@@ -628,7 +631,18 @@ export default function DemoCharts({
     case 'rewards': {
       const { now, later, discount } = returnTrial(at);
       return (
-        <Pair main={<span>γ = {discount}</span>} sub={<span>t = 0, 1, 2</span>}>
+        <Pair
+          main={
+            <span>
+              <Formula tex={String.raw`\gamma=${discount}`} />
+            </span>
+          }
+          sub={
+            <span>
+              <Formula tex="t=0,1,2" />
+            </span>
+          }
+        >
           <div className="demo-read">
             <span>{t('One reward per step', '各步奖励')}</span>
             <div className="demo-rewards">
@@ -648,7 +662,7 @@ export default function DemoCharts({
           </div>
           <div className="demo-read">
             <strong>
-              10 × {discount}² = {d(later)}
+              <Formula tex={String.raw`10\cdot ${discount}^2=${Number(later.toFixed(3))}`} />
             </strong>
             <Bars
               rows={[
@@ -750,13 +764,15 @@ export default function DemoCharts({
           </div>
           <div className="demo-read">
             <b>
-              90% × {spam} = {flaggedSpam}
+              <Formula tex={String.raw`0.9\cdot ${spam}=${flaggedSpam}`} />
             </b>
             <b>
-              5% × {1000 - spam} = {falseAlarms}
+              <Formula tex={String.raw`0.05\cdot ${1000 - spam}=${falseAlarms}`} />
             </b>
             <strong>
-              {flaggedSpam} / {flaggedSpam + falseAlarms} = {percent(after)}
+              <Formula
+                tex={String.raw`\frac{${flaggedSpam}}{${flaggedSpam + falseAlarms}}\approx ${Number((100 * after).toFixed(2))}\%`}
+              />
             </strong>
           </div>
         </Pair>
@@ -765,7 +781,18 @@ export default function DemoCharts({
     case 'optimizers': {
       const { a, b, stable, large } = rateTrial(at);
       return (
-        <Pair main={<b>L(x) = x²</b>} sub={<span>x ← x − η · 2x</span>}>
+        <Pair
+          main={
+            <b>
+              <Formula tex="L(x)=x^2" />
+            </b>
+          }
+          sub={
+            <span>
+              <Formula tex={String.raw`x\leftarrow x-\eta\cdot 2x`} />
+            </span>
+          }
+        >
           <div className="demo-read">
             <span>{t('Loss by learning rate', '各学习率对应的损失')}</span>
             <Bars

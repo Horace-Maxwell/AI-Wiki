@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Open a gallery frame and check the sum · 2026-12-26 UTC
+
+For /en/explainers/?demo=backpropagation&frame=4 expand How do these numbers work? and move to the last step. Raw TeX changes with the highlighted result. Run npm run test:worked-math -- gallery.
+
+
 ## Trace one place in a paper experiment · 2026-12-26 UTC
 
 At /en/papers/flashattention/#try select the last tile. The result for positions 1 through 8 agrees with a dense read. Choose a masked word at /zh/papers/attention-all-you-need/#try then switch mode. Test all 21 with npm run test:worked-math -- papers. The previous static build at 4817ffa76 passed 450 tests, studio checks, build, index and 2,650-page link scan.

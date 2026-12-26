@@ -122,3 +122,22 @@ for (const lang of ['en', 'zh'])
     }
     expect(errors).toEqual([]);
   });
+
+test('The derivation follows the preview frame and the displayed code follows the same step', async ({
+  page,
+}) => {
+  await openDemos(page, '/en/explainers/?demo=backpropagation&frame=4');
+  const panel = page.locator('.demo-panel[data-ready=true][data-demo="backpropagation"]');
+  await expect(panel).toBeVisible();
+  await panel.locator('.demo-understand summary').click();
+  const output = panel.locator('.demo-equations annotation').last();
+  await expect(output).toContainText('=-3');
+  await panel.locator('.demo-controls input').press('End');
+  await expect(output).toContainText('0.0025');
+  await expect(panel.locator('.demo-formula annotation')).toHaveText((await output.textContent())!);
+  await panel.locator('.worked-head button').last().press('Enter');
+  await expect(panel.locator('.worked-source code')).toContainText('0.0025');
+  await panel.locator('.demo-controls input').press('Home');
+  await expect(panel.locator('.worked-source code')).toHaveCount(0);
+  await expect(output).toContainText('=1');
+});

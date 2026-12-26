@@ -1,7 +1,7 @@
 /** Short, inspectable experiments at the door to each full explainer.
  * Every result keeps its original units. UI rounding is display-only.
  */
-import { corpora, createModel, forward, readData, meanLoss, trainOne } from './tiny-gpt';
+import { corpora, createModel, forward, readData, meanLoss, trainOne, row } from './tiny-gpt';
 import { kvBytes, groupOf } from './kv-lab';
 import { attend, qkv } from './lesson-llm';
 import { backprop, convolve, fade } from './lesson-nets';
@@ -20,14 +20,16 @@ export function catExample() {
   const net = createModel(data.vocab.length);
   const epochs = Array.from({ length: catSteps + 1 }, (_, i) => {
     if (i > 0) trainOne(net, data.train, catRate);
-    const all = forward(net, prompt).probabilities.at(-1)!;
+    const trace = forward(net, prompt);
+    const all = trace.probabilities.at(-1)!;
+    const logits = Array.from(row(trace.logits, prompt.length - 1));
     const sleeps = all[data.vocab.indexOf('sleeps')]!;
     const runs = all[data.vocab.indexOf('runs')]!;
     const rest = all.reduce(
       (sum, p, id) => sum + (['sleeps', 'runs'].includes(data.vocab[id]!) ? 0 : p),
       0,
     );
-    return { sleeps, runs, rest, train: meanLoss(net, data.train), tokens: all };
+    return { sleeps, runs, rest, train: meanLoss(net, data.train), tokens: all, logits };
   });
   return { epochs, data };
 }
