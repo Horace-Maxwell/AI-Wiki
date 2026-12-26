@@ -248,3 +248,7 @@ The BM25 table opens each word’s arithmetic and the 32 coordinates have matchi
 ### A point, a logit and a pixel · 26 December 2026 UTC
 
 The existing point clouds and handwritten shape grid are enough. Keep the three small masks side by side and mark one shared cell with a two-tone outline. Compare row 3, column 7 at 75% on the default square-to-triangle path. Inspected the Chinese dark version at 1390 and 390 px and the bilingual audit at 320–1490 px. The foldaway equations below distinguish the fixed centre, sampled latent and cursor.
+
+### Check a project result by hand · 26 December 2026 UTC
+
+Use the space below the graphic for two calculations across the width of the workbench. Keep both visible during scrubbing. A letter’s interval occupies exactly its fraction of the strip. On the faces a two-tone frame points at one cell in both pictures. The game distribution has one selected bar, a range input for keyboard exploration and a distinct message for impossible outcomes. Inspected English and Chinese at 1450, 1370, 1130 and 390 px with light and dark examples.

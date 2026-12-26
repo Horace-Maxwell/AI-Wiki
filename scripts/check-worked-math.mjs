@@ -1,9 +1,16 @@
 /** Real post-hydration checks. Compatible with the preview or a static build. */
 import { chromium } from '@playwright/test';
+import { readdirSync } from 'node:fs';
+const projects = Object.fromEntries(
+  readdirSync('src/data/projects')
+    .filter((x) => x.endsWith('.json'))
+    .map((file) => ['project:' + file.slice(0, -5), ['default', 'changed']]),
+);
 const port = Number(process.env.AI_WIKI_READER_PORT ?? 4323);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid preview port');
 const base = 'http://127.0.0.1:' + port;
 const entries = {
+  ...projects,
   generate: ['reverse', 'fresh', 'guided', 'forward', 'gan', 'vae', 'compare', 'interpolate'],
   search: ['bfs', 'dfs', 'ucs', 'greedy', 'astar', 'trial1', 'trial20'],
   retrieval: ['words', 'meaning', 'both'],
@@ -39,7 +46,9 @@ const entries = {
   'kv-cache': ['heads', 'reuse', 'pages', 'compress', 'rounding', 'long'],
   'train-gpt': ['data', 'tokens', 'attention', 'loss', 'backprop', 'train', 'generate'],
 };
-const requested = process.argv.slice(2);
+const requested = process.argv
+  .slice(2)
+  .flatMap((k) => (k === 'projects' ? Object.keys(projects) : [k]));
 for (const name of requested) if (!Object.hasOwn(entries, name)) throw Error(name);
 const browser = await chromium.launch({ channel: process.env.CI ? undefined : 'chrome' });
 const errors = [],
@@ -63,17 +72,41 @@ async function visit(lang) {
     if (m.type() === 'error')
       note(page.url(), m.text().slice(0, 160), m.text().length > 160 ? m.text().slice(-850) : '');
   });
-  for (const name of requested.length ? requested : Object.keys(entries)) {
-    const route = '/' + lang + '/explainers/' + name + '/';
-    await page.goto(base + route);
+  for (const entry of requested.length ? requested : Object.keys(entries)) {
+    const name = entry.replace(/^project:/, '');
+    const isProject = Object.hasOwn(projects, entry);
+    const route = '/' + lang + (isProject ? '/projects/' : '/explainers/') + name + '/';
+    const response = await page.goto(base + route);
+    if (!response?.ok()) throw Error(route + ' HTTP ' + response?.status());
     await page.locator('astro-island[client=load][ssr]').first().waitFor({ state: 'detached' });
     // Astro removes its SSR attribute before React's effects have necessarily committed.
     // Opening native details in that gap can itself change the markup to be hydrated.
     if (name === 'generate') await page.locator('.gn-lab[data-ready=true]').waitFor();
-    for (const id of entries[name]) {
+    if (isProject) await page.locator('.pt-demo[data-ready=true]').waitFor();
+    for (const id of entries[entry]) {
       const tab = id === 'rounding' ? 'compress' : id;
       const step = page.locator('[data-step="' + tab + '"]');
-      if (name === 'generate') {
+      if (isProject) {
+        if (id === 'changed') {
+          const demo = page.locator('.pt-demo');
+          const edit = demo.locator('.pt-entry input,.pt-entry textarea');
+          const options = demo.locator('.pt-options button');
+          const slider = demo.locator('input[type=range]');
+          if (name === 'model-service') await edit.fill('{"soft":5,"smell":4.99}');
+          else if (name === 'text-classification') await edit.fill('\\pi_1 % $x^2$ \\frac{}{&}');
+          else if (name === 'retrieval') await edit.fill('no-match \\theta %');
+          else if (name === 'generative') await slider.last().press('Home');
+          else if (name === 'reproduction') await slider.last().press('Home');
+          else if (name === 'small-language-model')
+            await demo.locator('.pt-options').first().locator('button').last().click();
+          else if (name === 'image-classification') await slider.first().press('End');
+          else if (name === 'tabular' || name === 'reinforcement-learning')
+            await slider.first().press('Home');
+          else if (name === 'causal') await slider.last().press('End');
+          else if (name === 'recommendation') await options.last().click();
+          else if (name === 'time-series') await options.first().click();
+        }
+      } else if (name === 'generate') {
         const choose = async (i) => page.locator('.gn-toolbar .ex-steps button').nth(i).click();
         if (id === 'fresh') await page.locator('.gn-config input[type=checkbox]').check();
         if (id === 'guided')
@@ -232,7 +265,7 @@ async function visit(lang) {
         return { bad, tex };
       });
       inspected++;
-      const key = name + ' ' + id;
+      const key = entry + ' ' + id;
       if (!result.tex.length || result.bad.length) note(lang, key, result.bad);
       // Compare authored rules. A localized example can change the values.
       const rules = result.tex.map((s) => s.split('\n')[0]);
@@ -248,7 +281,7 @@ async function visit(lang) {
             scroll = [];
           if (document.documentElement.scrollWidth > innerWidth) bad.push('page overflow');
           for (const el of document.querySelectorAll(
-            '.ml-point-choice,.ml-point-choice select,.ml-lab .ex-votes .live-tex,.rl-lab .rl-pair .live-tex,.pf-calc,.rt-combo .live-tex,.rt-factor .live-tex,.rt-words button,.gn-pixel,.gn-tiles figure,.gn-pixel-math,.gn-mean,.gn-equation,.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context,.rec-parts,.rec-parts td .live-tex,.rec-derive,.rec-rule,.rec-rule .live-tex,.cv-formula .live-tex,.cv-scan .live-tex',
+            '.pt-calc,.pt-ticket,.pt-formula,.pt-calc>div,.pt-bar-control,.pt-demo .pt-screen,.ml-point-choice,.ml-point-choice select,.ml-lab .ex-votes .live-tex,.rl-lab .rl-pair .live-tex,.pf-calc,.rt-combo .live-tex,.rt-factor .live-tex,.rt-words button,.gn-pixel,.gn-tiles figure,.gn-pixel-math,.gn-mean,.gn-equation,.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context,.rec-parts,.rec-parts td .live-tex,.rec-derive,.rec-rule,.rec-rule .live-tex,.cv-formula .live-tex,.cv-scan .live-tex',
           )) {
             if (!el.getClientRects().length) continue;
             const over = el.scrollWidth - el.clientWidth;

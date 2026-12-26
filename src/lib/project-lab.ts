@@ -179,9 +179,19 @@ export function advanceRobot(plan: string[], pos: number, dir: number) {
   return r < 0 || r >= 4 || c < 0 || c >= 5 || plan[r]![c] === '#' ? pos : r * 5 + c;
 }
 const greedy = (values: number[]) => values.indexOf(Math.max(...values));
+export type RobotChange = {
+  ep: number;
+  move: number;
+  next: number;
+  old: number;
+  reward: number;
+  future: number;
+  value: number;
+};
 export function trainRobot(ds: ProjectData<'reinforcement-learning'>, walks: number, hole: number) {
   const table = positions(20).map(() => [0, 0, 0, 0]),
     counts: number[] = [];
+  const last = table.map(() => Array<RobotChange | undefined>(4));
   const board = ds.plan.join('');
   let at = 0;
   for (let ep = 0; ep < walks; ep++) {
@@ -197,7 +207,17 @@ export function trainRobot(ds: ProjectData<'reinforcement-learning'>, walks: num
       const reward = board[nxt] === 'E' ? 10 : board[nxt] === 'H' ? hole : -1;
       const row = table[pos]!,
         old = row[dir]!;
-      row[dir] = old + 0.2 * (reward + 0.9 * Math.max(...table[nxt]!) - old);
+      const future = Math.max(...table[nxt]!);
+      row[dir] = old + 0.2 * (reward + 0.9 * future - old);
+      last[pos]![dir] = {
+        ep: ep + 1,
+        move: n + 1,
+        next: nxt,
+        old,
+        reward,
+        future,
+        value: row[dir]!,
+      };
       pos = nxt;
       n++;
     }
@@ -217,6 +237,7 @@ export function trainRobot(ds: ProjectData<'reinforcement-learning'>, walks: num
     counts,
     board,
     route,
+    last,
     policy: table.map(greedy),
     loop,
     reached: board[route.at(-1)!] === 'E',
@@ -227,19 +248,22 @@ export function fruit(ds: ProjectData<'tabular'>, rounds: number) {
   let w = 0,
     v = 0,
     b = 0;
+  let last: { x: number; y: number; target: number; before: number; p: number } | undefined;
   const chance = (x: number, y: number) => sigmoid(x * w + v * y + b);
   for (let r = 0; r < rounds; r++)
     for (const item of ds.mangoes) {
       const x = item[0]!,
         y = item[1]!,
-        err = item[2]! - chance(x, y);
+        p = chance(x, y),
+        err = item[2]! - p;
+      if (r === rounds - 1) last = { x, y, target: item[2]!, before: w, p };
       w += 0.02 * err * x;
       v += 0.02 * err * y;
       b += 0.02 * err;
     }
   const score = (rows: number[][]) =>
     rows.filter((p) => Number(chance(p[0]!, p[1]!) >= 0.5) === p[2]).length;
-  return { chance, w, v, b, train: score(ds.mangoes), test: score(ds.test) };
+  return { last, chance, w, v, b, train: score(ds.mangoes), test: score(ds.test) };
 }
 
 export function school(
@@ -330,10 +354,14 @@ export function service(raw: string, strict: boolean, zh: boolean) {
       return rejected(2, key + t(' out of range', ' 超出范围'));
   }
   const score = 0.6 * Number(obj.soft) + 0.8 * Number(obj.smell) - 7;
-  const p = Number(sigmoid(score).toFixed(2));
+  const rawP = sigmoid(score);
+  const p = Number(rawP.toFixed(2));
   return {
     ok: true as const,
     step: 3,
+    rawP,
+    soft: Number(obj.soft),
+    smell: Number(obj.smell),
     score,
     p,
     label: p >= 0.5 ? t('ripe', '熟了') : t('not ripe', '没熟'),

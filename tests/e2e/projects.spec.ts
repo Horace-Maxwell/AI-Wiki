@@ -199,3 +199,44 @@ test('Compare reward and value, change the exponent, step across the grid and ke
   await page.locator('.dq-controls button').last().click();
   await expect(scrub).toHaveValue('10000');
 });
+
+test('Service rounding changes the label before a type check can help', async ({ page }) => {
+  await ready(page, 'model-service');
+  await page.locator('.pt-samples button').last().click();
+  const eq = page.locator('.pt-calc');
+  await expect(eq).toContainText('raw model says unripe');
+  await expect(page.locator('.pt-formula')).toHaveText('0.50 · ripe');
+  await page.locator('.pt-options button').last().click();
+  await expect(eq).toContainText('raw model says unripe');
+  await page.locator('.pt-entry textarea').fill('{"soft":1}');
+  await expect(eq).toHaveCount(0);
+  await page.locator('.pt-reset').click();
+  await expect(eq.locator('.worked-math')).toHaveCount(2);
+});
+test('Replay one face pixel and one distribution bar with keyboard, pointer and language switch', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 943 });
+  await ready(page, 'generative');
+  const col = page.locator('.pt-slider input').last();
+  const pixels = page.locator('.pt-face i[data-cursor=true]');
+  await expect(pixels).toHaveCount(2);
+  await expect(pixels.first()).toHaveAttribute('data-on', 'false');
+  await expect(pixels.last()).toHaveAttribute('data-on', 'true');
+  await col.press('Home');
+  await expect(pixels.first()).toHaveAttribute('data-on', 'true');
+  await page.locator('[data-language-switch]').click();
+  await expect(page.locator('.pt-demo[data-ready=true]')).toBeVisible();
+  await expect(col).toHaveValue('1');
+  await expect(page.locator('.pt-calc')).toContainText('第 7 行第 1 列');
+  await ready(page, 'reproduction');
+  const bar = page.locator('.pt-bar-control input');
+  await page.locator('.pt-tail>div').nth(12).click();
+  await expect(bar).toHaveValue('12');
+  await expect(page.locator('.pt-bar-control small')).toContainText('Outside');
+  await bar.press('ArrowRight');
+  await expect(page.locator('.pt-bar-control small')).toContainText('Included');
+  await bar.press('Home');
+  await expect(page.locator('.pt-bar-control small')).toContainText('impossible');
+  await expect(page.locator('.pt-calc')).toContainText('Chance A gets 0');
+});

@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Check a project result by hand · 2026-12-26 UTC
+
+All twelve projects now expose worked equations. Try /en/projects/model-service/ with the last sample or /zh/projects/reproduction/ with the second slider. npm run test:worked-math -- projects now includes the project and keeps the separate retrieval explainer.
+
+
 ## A point, a logit and a pixel · 2026-12-26 UTC
 
 Open /en/explainers/generate/?model=vae&mix=75&pixel=35#pixels or the same zh route. The position is one-based, row-major. Move the cursor, then compare the stationary mean and KL. Run npm run test:worked-math -- generate.

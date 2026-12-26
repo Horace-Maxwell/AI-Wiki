@@ -15,6 +15,8 @@ import {
   Check,
   X,
 } from 'lucide-react';
+import { MathLine } from '../studio/MathLine';
+import * as trace from '../../lib/project-equations';
 import { useLocaleCarry } from '../studio/useLocaleCarry';
 import {
   spam,
@@ -73,9 +75,9 @@ function start(id: ProjectId, zh: boolean): Mode {
     case 'causal':
       return { ...base, a: 1 };
     case 'generative':
-      return { ...base, step: 6 };
+      return { ...base, step: 6, b: 7 };
     case 'reproduction':
-      return { ...base, step: 0 };
+      return { ...base, step: 0, a: 13 };
     case 'model-service':
       return { ...base, text: '{"soft": 8, "smell": 7}' };
   }
@@ -115,8 +117,11 @@ const limits: Record<ProjectId, number[][]> = {
     [0, 1],
     [0, 2, 0.25],
   ],
-  generative: [[0, 11]],
-  reproduction: [],
+  generative: [
+    [0, 11],
+    [1, 7],
+  ],
+  reproduction: [[0, 20]],
   'model-service': [[0, 1]],
 };
 export function restoreTrial(id: ProjectId, zh: boolean, value: unknown) {
@@ -162,13 +167,21 @@ function Scale({ rows, limit }: { rows: [string, number, string?][]; limit: numb
     </div>
   );
 }
-function PixelArt({ pixels, accent = -1 }: { pixels: string[]; accent?: number }) {
+function PixelArt({
+  pixels,
+  accent = -1,
+  column = -1,
+}: {
+  pixels: string[];
+  accent?: number;
+  column?: number;
+}) {
   return (
     <div className="pt-face" aria-hidden="true">
       {pixels.map((row, i) => (
         <div key={i} data-line={accent === i}>
           {[...row].map((v, k) => (
-            <i key={k} data-on={v === '#'} />
+            <i key={k} data-on={v === '#'} data-cursor={i === accent && k === column} />
           ))}
         </div>
       ))}
@@ -420,6 +433,11 @@ export default function Experiment({ id, locale, input, aim }: Props) {
     play(false);
     set((s) => ({ ...s, ...d }));
   };
+  let math: trace.Calculation | undefined;
+  let read = '',
+    second = '',
+    how = '';
+
   const controls: ReactNode[] = [];
   let graphic: ReactNode,
     heading = '',
@@ -638,8 +656,15 @@ export default function Experiment({ id, locale, input, aim }: Props) {
       ) : (
         <p>{t('Enter one or more words.', '请写下一个或多个词。')}</p>
       );
+      math = trace.wordMath(v, pos);
+      read = t('Factor and running product', '单词的倍数与累计乘积');
+      second = t('Score of the full message', '整条消息的分数');
+      how = t(
+        'J and N count the junk and normal messages that contain the word. Each message counts once. Repeating a word in your input multiplies by its ratio again. This score can exceed 1.',
+        'J 和 N 分别是含这个词的垃圾消息数和正常消息数。一条消息只计一次。输入里重复一个词，就再乘一次它的比值。总分可以超过 1。',
+      );
       formula = selected
-        ? `${selected.word}  →  (${selected.junk} + 1) / (${selected.normal} + 1) = ${num(selected.ratio)}`
+        ? `${selected.word} × ${num(selected.ratio)}`
         : t('An empty product starts at 1.', '没有词时，乘积从 1 开始。');
       note = selected
         ? t(
@@ -697,7 +722,23 @@ export default function Experiment({ id, locale, input, aim }: Props) {
           ])}
         </div>,
       );
-      formula = `${f.days[pos]}    |${row.predicted} − ${row.actual}| = ${round(row.miss, 1)}`;
+      math = trace.weekMath(f, ds.sales, a, pos);
+      read = t('One day’s forecast and miss', '当天的预测与绝对误差');
+      second = t('Week five’s mean absolute error', '第五周的平均绝对误差');
+      how =
+        a === 2
+          ? t(
+              'Compute 21 changes exactly seven days apart, then average them to get d. Round each forecast to one decimal before comparing with sales. None of these forecasts use week five as input.',
+              '用前四周数据，算出 21 个间隔七天的销量差，平均得到 d。每天的预测先保留一位小数，再与实际销量比较。第五周的数据没有参与预测。',
+            )
+          : t(
+              'The seven forecasts all use data available by day 28. Each miss gets the same weight.',
+              '这七个预测只用截至第 28 天的信息。七天的绝对误差权重相同。',
+            );
+      formula = t(
+        `${f.days[pos]} · off by ${round(row.miss, 1)} cones`,
+        `${f.days[pos]} · 相差 ${round(row.miss, 1)} 个`,
+      );
       note =
         a === 0
           ? t(
@@ -748,10 +789,17 @@ export default function Experiment({ id, locale, input, aim }: Props) {
           ))}
         </div>
       );
+      math = trace.filmMath(f);
+      read = t('Shared films and mean distance', '共同看过的电影与平均分差');
+      second = t('Average of the two closest ratings', '最相近两人的评分均值');
+      how = t(
+        'Compare only films both people rated. Order viewers by their average absolute difference. In a tie the lower rating of the target film comes first.',
+        '只比较两人都评过的电影，按平均绝对分差从小到大排列。并列时，给目标影片评分较低的人排在前面。',
+      );
       formula =
         f.estimate === null
           ? t('No matches  →  None', '没有匹配项 → None')
-          : `${f.film}    (${f.rows[0]!.stars} + ${f.rows[1]!.stars}) / 2 = ${f.estimate} ★`;
+          : `${f.film} · ${f.estimate} ★`;
       note = c
         ? t(
             'Mia has no shared ratings. The program cannot measure a gap. What would you ask her to rate first?',
@@ -819,8 +867,15 @@ export default function Experiment({ id, locale, input, aim }: Props) {
           <Scale rows={v.distance.map((n, i) => [String(i), n])} limit={35} />
         </div>
       );
+      math = trace.digitMath(v);
+      read = t('Mismatch count, row by row', '逐行数出不同的像素');
+      second = t('Ties and fraction of pixels that differ', '并列数与不同像素的比例');
+      how = t(
+        'A bracket adds 1 when the pixels differ and 0 when they agree. T contains every digit tied for the smallest count. The program selects the lowest digit in T.',
+        '像素不同时，方括号记 1，相同记 0。T 包含所有分差最小的数字。程序取 T 里最小的数字。',
+      );
       formula = t(
-        `Fewest differences = ${v.distance[v.best]}   →   ${v.best}`,
+        `${v.distance[v.best]} ${v.distance[v.best] === 1 ? 'difference' : 'differences'} → ${v.best}`,
         `最少相差 ${v.distance[v.best]} 格   →   ${v.best}`,
       );
       note = v.tied
@@ -889,9 +944,24 @@ export default function Experiment({ id, locale, input, aim }: Props) {
               </div>
             ))}
           </div>
+          <div className="pt-ticket" aria-hidden="true">
+            {row.options.map(([ch, n]) => (
+              <i key={ch} data-picked={ch === row.pick} style={{ flex: n }}>
+                {ch}
+              </i>
+            ))}
+            <b style={{ left: `${100 * row.u}%` }} />
+          </div>
         </>
       );
-      formula = `P(${row.pick} | ${row.key}) = ${row.count} / ${row.sum} ≈ ${percent(row.count / row.sum)}`;
+      math = trace.characterMath(row);
+      read = t('Chance of this next character', '这个字符出现的概率');
+      second = t('Which interval caught the draw?', '随机数落在哪一段？');
+      how = t(
+        'Read the strip from left to right in the order the characters first appeared after this context. Each count buys that much width. The pointer is the random draw u. Multiply it by the total N. Include the left endpoint and exclude the right one.',
+        '色带从左到右按各字符在同一上文之后首次出现的顺序排列。出现次数决定宽度。指针对应随机数 u，把它乘以总数 N。每段包含左端点，不包含右端点。',
+      );
+      formula = `${row.key} → ${row.pick} · ${percent(row.count / row.sum)}`;
       note =
         row.pick === '$'
           ? v.copy
@@ -960,17 +1030,23 @@ export default function Experiment({ id, locale, input, aim }: Props) {
           </p>
         </>
       );
-      const terms = selected.hits
-        .slice(0, 4)
-        .map((h) => round(h.value))
-        .join(' + ');
+      math = trace.noteMath(v, pos, !!a, b);
+      read = t('Score of the selected note', '选中笔记的分数');
+      second = t('Compare the highest score to the cutoff', '最高分与门槛的比较');
+      how = t(
+        'H lists the query positions that match the selected note. Repeated words count again. The reply always depends on the top note, even when you inspect a lower one.',
+        'H 记录命中这条笔记的查询词位置。重复的词会再次计分。即使正在看排名靠后的笔记，程序仍根据第一名决定是否答复。',
+      );
       formula = selected.hits.length
-        ? terms + (selected.hits.length > 4 ? ' + …' : '') + ' ≈ ' + round(selected.score)
+        ? t(
+            `${selected.hits.length} ${selected.hits.length === 1 ? 'match' : 'matches'} · ${round(selected.score)} ${selected.score === 1 ? 'point' : 'points'}`,
+            `命中 ${selected.hits.length} 次 · ${round(selected.score)} 分`,
+          )
         : t('No match  →  0', '没有匹配词 → 0');
       note = selected.hits.length
         ? t(
-            `“${selected.hits[0]!.word}” appears in ${selected.hits[0]!.docs} of 8 notes. ${a ? 'Each matching query word adds log(8 / its note count).' : 'Each matching query word adds one.'} The cutoff applies only to the top note.`,
-            `“${selected.hits[0]!.word}”出现在 8 条笔记中的 ${selected.hits[0]!.docs} 条。${a ? '每个命中的查询词加上 log(8 / 含该词的笔记数)。' : '每个命中的查询词加一分。'}只有第一名用于判断是否达到门槛。`,
+            `“${selected.hits[0]!.word}” appears in ${selected.hits[0]!.docs} of 8 notes. ${a ? 'Rare matches count more.' : 'Each matching query word adds one point.'}`,
+            `“${selected.hits[0]!.word}”出现在 8 条笔记中的 ${selected.hits[0]!.docs} 条。${a ? '越稀有的词命中时得分越高。' : '每个命中的查询词加一分。'}`,
           )
         : t(
             'No query words occur in this note. A cutoff of 0 can still admit an unrelated note.',
@@ -1035,12 +1111,28 @@ export default function Experiment({ id, locale, input, aim }: Props) {
           })}
         </div>
       );
+      math = trace.robotMath(v, cell);
+      const change = v.last[cell]![v.policy[cell]!];
+      read =
+        v.board[cell] === 'E'
+          ? t('No future reward at the exit', '出口处没有后续奖励')
+          : t('Best action · ↑ 0, ↓ 1, ← 2, → 3', '最佳动作 · ↑ 0、↓ 1、← 2、→ 3');
+      second = t('Last update of this action', '该动作最近一次更新');
+      how = change
+        ? t(
+            `Walk ${change.ep}, move ${change.move}. Cell ${cell} led to cell ${change.next}. Number cells from zero, left to right. Use the best score the next cell had at that moment. Its value may have changed since.`,
+            `第 ${change.ep} 局，第 ${change.move} 步。从格子 ${cell} 走到 ${change.next}。格子从 0 起按行编号。这里用的是下一格在那一刻的最高分，之后可能又更新过。`,
+          )
+        : '';
       formula =
         pos === v.route.length - 1
           ? v.loop
             ? t('A loop. No exit.', '进入循环，未到终点。')
             : t('Exit reached', '到达出口')
-          : `${motion[v.policy[cell]!]!}   ·   Q = ${round(scores[v.policy[cell]!]!, 3)}`;
+          : t(
+              `Cell ${cell} · ${motion[v.policy[cell]!]!} · ${round(scores[v.policy[cell]!]!, 3)} points`,
+              `格子 ${cell} · ${motion[v.policy[cell]!]!} · ${round(scores[v.policy[cell]!]!, 3)} 分`,
+            );
       note = t(
         `Each training walk explores 20% of the time and stops after at most 200 moves. Here we always follow the largest score, breaking ties in ↑ ↓ ← → order. The hole costs a move and the robot can leave it.`,
         `每局训练时有 20% 的机会随机行动，最多走 200 步。这里总选最高分，并列时按 ↑ ↓ ← → 排序。进坑会得到相应奖励，随后能走出来。`,
@@ -1078,7 +1170,16 @@ export default function Experiment({ id, locale, input, aim }: Props) {
           <Boundary model={f} x={b} y={c} data={ds} zh={zh} />
         </>
       );
-      formula = `σ(${round(f.w)} × ${b} + ${round(f.v)} × ${c} + (${round(f.b)})) ≈ ${percent(p)}`;
+      math = trace.mangoMath(f, b, c);
+      read = t('Your mango · softness x, smell y', '你的芒果 · 软硬度 x、香味 y');
+      second = t('Last update to the softness weight', '软硬度权重的最后一次更新');
+      how = f.last
+        ? t(
+            `The final training fruit has readings (${f.last.x}, ${f.last.y}) and label ${f.last.target}. Its prediction came before the update. Moving your own fruit changes the prediction above and leaves the trained weights alone.`,
+            `最后一颗训练芒果的读数是 (${f.last.x}, ${f.last.y})，标签为 ${f.last.target}。先用更新前的权重预测，再调权重。移动你自己的芒果只改变上方预测，训练好的权重不会变。`,
+          )
+        : '';
+      formula = t(`Chance of ripe · ${percent(p)}`, `成熟概率 · ${percent(p)}`);
       note = t(
         `The full-precision score predicts ${p >= 0.5 ? 'ripe' : 'unripe'}. σ turns a score into a number between 0 and 1. At 0.5 we predict ripe. The white line marks that cutoff when it crosses the plot.`,
         `用未舍入分数预测为${p >= 0.5 ? '熟' : '未熟'}。σ 把分数变成 0 到 1 之间的数。达到 0.5 就判熟。白线标出画面内的分界位置。`,
@@ -1136,7 +1237,14 @@ export default function Experiment({ id, locale, input, aim }: Props) {
         </>
       );
       const row = rows[0]!;
-      formula = `${round(row.a.avg!, 3)} − ${round(row.b.avg!, 3)} ≈ ${round(row.gap!)} s`;
+      math = trace.schoolMath(row, c);
+      read = t('Difference in average times, in seconds', '两组平均用时差（秒）');
+      second = t('How far off is the observed gap?', '观察到的差距偏了多少？');
+      how = t(
+        'We set the effect τ in this simulation. Subtract it from the observed difference to see the error E. A positive value means the raw comparison overstates the benefit. A single experiment can miss even under random assignment.',
+        '模拟中可以设定真实效果 τ。用观察到的差距减去它得到误差 E。正值表示直接比较夸大了效果。随机分组的一次实验也可能有偏差。',
+      );
+      formula = t(`Observed gap · ${round(row.gap!)} s`, `观察到的差距 · ${round(row.gap!)} 秒`);
       note = t(
         'Subtract the average time of recipients from that of nonrecipients. The two counts appear in this order. The team is faster to begin with and, without the coin, more likely to receive the vitamin.',
         '用未领取组平均用时减去领取组平均用时。人数也按这个顺序显示。队员本来就跑得更快，不抛硬币时也更容易领到维生素。',
@@ -1154,6 +1262,14 @@ export default function Experiment({ id, locale, input, aim }: Props) {
       title = t('Draw two faces', '用两种办法画脸');
       slider(t('Python seed', 'Python 种子'), 'a', 0, 11, 1, String(a + 1));
       slider(t('Draw through row', '画到第几行'), 'step', 0, 6, 1, String(pos + 1));
+      slider(t('Inspect column', '查看第几列'), 'b', 1, 7);
+      math = trace.faceMath(ds, r, a, pos, b - 1);
+      read = t(`Row ${pos + 1}, column ${b} · one pixel`, `第 ${pos + 1} 行第 ${b} 列 · 单个像素`);
+      second = t('The same pixel in a whole row', '整行抽取时的同一像素');
+      how = t(
+        'Count how many eligible examples have ink here. The chance of ink is that count divided by the size of the eligible set C. The saved draw selects example j and takes its entire row. The two pictures use different draws.',
+        '数一数候选图中有多少张在这里涂了色。除以候选集合 C 的大小，就是涂色概率。保存的抽签结果选中样本 j，取它的整行。两张图使用不同的随机数。',
+      );
       const crop = (lines: string[]) => lines.map((s, i) => (i <= pos ? s : '.......'));
       heading = t('Same eight examples, two rules', '八张原图，两种规则');
       graphic = (
@@ -1161,7 +1277,7 @@ export default function Experiment({ id, locale, input, aim }: Props) {
           {[r.independent, r.conditional].map((face, i) => (
             <div key={i}>
               <span>{i ? t('Whole row', '整行抽取') : t('One pixel', '逐格抽取')}</span>
-              <PixelArt pixels={crop(face)} accent={pos} />
+              <PixelArt pixels={crop(face)} accent={pos} column={b - 1} />
               <strong>
                 {pos === 6
                   ? (i ? r.right : r.left)
@@ -1178,8 +1294,8 @@ export default function Experiment({ id, locale, input, aim }: Props) {
         `能接上的行 · ${r.eligible[pos]!.length} / 8`,
       );
       note = t(
-        `On the left, each pixel gets its own draw. On the right we can pick a row from examples ${r.eligible[pos]!.map((i) => i + 1).join(', ')}. After row one, only faces matching the preceding row qualify.`,
-        `左边每个格子单独抽。右边可以从第 ${r.eligible[pos]!.map((i) => i + 1).join('、')} 张图里选一行。第一行之后，只有上一行相同的脸才能入选。`,
+        `On the left, a pixel lights up when its draw u is below p. On the right, examples ${r.eligible[pos]!.map((i) => i + 1).join(', ')} match the previous row. The first row admits all eight.`,
+        `左图中，随机数 u 小于 p 时像素亮起。右图中，第 ${r.eligible[pos]!.map((i) => i + 1).join('、')} 张图能接上前一行。首行可选全部八张图。`,
       );
       break;
     }
@@ -1187,6 +1303,17 @@ export default function Experiment({ id, locale, input, aim }: Props) {
       const ds = input as ProjectData<typeof id>;
       const pos = step(10),
         v = matchStats(ds, pos);
+      const bar = v.distribution[a]!;
+      math = trace.matchMath(v, a);
+      read = t(
+        `Chance A gets ${a} of the ${v.a + v.b} hits`,
+        `共命中 ${v.a + v.b} 次，A 分到 ${a} 次的概率`,
+      );
+      second = t('Add the orange bars in both tails', '两端的橙色柱相加');
+      how = t(
+        'H is the total hit count. Choose k hits for A and fill its remaining places with misses. The denominator counts every way to give A 20 throws. Orange bars have a gap at least as large as the observed gap D, in either direction.',
+        'H 是总命中数。给 A 挑 k 次命中，剩下的名额用未命中补齐。分母是给 A 挑出 20 次投篮的全部方式。只要两人差距不小于实际差距 D，无论谁领先，都算进橙色区域。',
+      );
       title = t('Replay a match', '回放一场比赛');
       slider(
         t('Recorded game', '比赛记录'),
@@ -1207,6 +1334,30 @@ export default function Experiment({ id, locale, input, aim }: Props) {
       );
       heading = t('What if we swapped the labels?', '把结果重新分配会怎样？');
       const peak = Math.max(...v.distribution.map((d) => d.p));
+      controls.push(
+        <label key="bar" className="pt-bar-control">
+          <span>
+            {t('Inspect A’s hit count', '查看 A 的命中数')}
+            <b>{a}</b>
+          </span>
+          <input
+            aria-label={t('Inspect A’s hit count', '查看 A 的命中数')}
+            type="range"
+            min={0}
+            max={20}
+            value={a}
+            step={1}
+            onChange={(e) => patch({ a: e.currentTarget.valueAsNumber })}
+          />
+          <small>
+            {bar.p === 0
+              ? t('That count is impossible here.', '这场比赛不可能出现这个数。')
+              : bar.extreme
+                ? t('Included in the orange total', '计入橙色区域')
+                : t('Outside the orange total', '不计入橙色区域')}
+          </small>
+        </label>,
+      );
       graphic = (
         <>
           <div
@@ -1215,7 +1366,12 @@ export default function Experiment({ id, locale, input, aim }: Props) {
             aria-label={t('Possible hit counts for A', 'A 可能的命中数')}
           >
             {v.distribution.map((d, i) => (
-              <div key={i} title={String(i) + ' · ' + percent(d.p, 3)}>
+              <div
+                key={i}
+                data-current={i === a}
+                onClick={() => patch({ a: i })}
+                title={String(i) + ' · ' + percent(d.p, 3)}
+              >
                 <span className="sr-only">{i + ' · ' + percent(d.p, 3)}</span>
                 <i data-hit={d.extreme} style={{ height: (d.p / peak) * 100 + '%' }} />
                 <b>{i % 5 === 0 ? i : ''}</b>
@@ -1232,8 +1388,8 @@ export default function Experiment({ id, locale, input, aim }: Props) {
         </>
       );
       formula = t(
-        `Gap ≥ ${Math.abs(v.a - v.b)} hits   →   ${percent(v.tail, 2)} of splits`,
-        `相差至少 ${Math.abs(v.a - v.b)} 球   →   ${percent(v.tail, 2)} 的分法`,
+        `Gap of ${Math.abs(v.a - v.b)} or more · ${percent(v.tail, 2)} of splits`,
+        `相差至少 ${Math.abs(v.a - v.b)} 球 · ${percent(v.tail, 2)} 的分法`,
       );
       note = t(
         `Keep all ${v.a + v.b} hits. Assign 20 of 40 throws to A uniformly. Bar height gives the probability of each A score. The orange mass is exact, counting both directions. The Python exercise samples new games and 1,000 shuffles.`,
@@ -1252,10 +1408,24 @@ export default function Experiment({ id, locale, input, aim }: Props) {
       title = t('Send a request', '发送一个请求');
       icon = <FileJson size={22} />;
       const result = service(text, !!a, zh);
+      math = trace.serviceMath(result);
+      read = t('Unrounded probability from the model', '模型给出的未舍入概率');
+      second = t('Which probability decides the label?', '判标签用的是哪个概率？');
+      how =
+        result.ok && result.rawP < 0.5 && result.p >= 0.5
+          ? t(
+              'The raw model says unripe. The service rounds to 0.50 first, then calls this fruit ripe. Switching the type check leaves this example unchanged.',
+              '模型原始概率低于一半。服务先舍入到 0.50，再判为成熟。切换类型检查不会改变这个例子。',
+            )
+          : t(
+              'Try softness 5 and smell 4.99. Compare the probability from the model with the two-decimal value used by the service.',
+              '试试软硬度 5、香味 4.99。比较模型原始概率与服务实际使用的两位小数。',
+            );
       entry(t('JSON text', 'JSON 文本'), [
         '{"soft": true, "smell": 7}',
         String(ds.cases[3]![0]),
         String(ds.cases[4]![0]),
+        '{"soft":5,"smell":4.99}',
       ]);
       options(t('Type check', '类型检查'), 'a', [
         t('First version', '初版'),
@@ -1286,9 +1456,7 @@ export default function Experiment({ id, locale, input, aim }: Props) {
           ))}
         </div>
       );
-      formula = result.ok
-        ? `σ(${round(result.score)}) ≈ ${result.p}   →   ${result.label}`
-        : result.why;
+      formula = result.ok ? `${result.p.toFixed(2)} · ${result.label}` : result.why;
       note = t(
         'Each reading must be between 0 and 10. Python considers True an integer, so the first version accepts it as 1. Switch to the stricter rule. The model rounds its probability to two decimals before applying 0.5.',
         '两个读数都要在 0 到 10 之间。Python 把 True 当作整数，初版会按 1 处理。试试严格检查。模型先把概率保留两位小数，再用 0.5 分类。',
@@ -1402,8 +1570,22 @@ export default function Experiment({ id, locale, input, aim }: Props) {
             {t('Reset', '重置')}
           </button>
         </div>
+
         {footer && <div className="pt-foot">{footer}</div>}
       </section>
+      {math && (
+        <div className="pt-calc">
+          <div>
+            <MathLine zh={zh} label={read} compact {...math.rule} />
+          </div>
+          {math.extra && (
+            <div>
+              <MathLine zh={zh} label={second} compact {...math.extra} />
+              {how && <p>{how}</p>}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }
