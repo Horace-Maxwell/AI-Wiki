@@ -2,7 +2,7 @@
 
 人工智能双语百科。用原理、历史证据、可运行的小实验和练习，把一个概念讲清楚，再连接到下一步。
 
-**当前是建设中的预览版，尚未完成千篇百科。** 目录包含 24 卷、1,000 个独立主题；当前有 750 个主题的 1,500 篇中英文正文，均附检查范围明确的 AI 技术记录。目录条目不计作已完成文章，自动检查通过也不等于专家审校完成。实际数量见 [覆盖报告](coverage.json)，后续任务见 [建设记录](PROGRESS.md)。
+**当前版本可公开预览。** 全部 24 卷共有 1,000 个独立主题和 2,000 篇中英文正文。200 份论文短导读中，21 份已有长篇解读，另有 179 份待扩写。技术检查的范围见各文记录，仍需独立审校。以[覆盖报告](coverage.json)为准，后续任务见[建设记录](PROGRESS.md)。
 
 ## 本地运行
 
@@ -57,6 +57,10 @@ Prolog 章另附真实 SWI-Prolog 运行包；在根目录运行 `npm run setup:
 
 CI 使用 Playwright Chromium。首次在 CI 环境安装浏览器时运行 `npx playwright install --with-deps chromium`。端到端测试使用独立的 4322 端口，不占用实时预览。
 
+如需逐条复核浏览器执行，先完成静态构建，在一个终端运行 `npm run preview -- --port 4323`，另一个终端执行 `npm run test:browser-programs`。更换端口时用 `AI_WIKI_READER_PORT` 指定。该检查逐条对照中英文网页、源文件和实际 Worker，拦截外站请求，每 32 条重启解释器。它验证程序能执行，数值正确性仍由独立数学测试和逐题核查覆盖。桌面脚本另用 `requirements-examples.txt` 中的环境验证。
+
+核对线上版本时，先对照 GitHub 的提交 SHA 和 Workers Builds 结果。切到已部署的提交，执行 `npm ci`、`npx playwright install chromium` 和 `npm run test:production`。该命令直接访问 [线上站点](https://ai-wiki.horace-maxwell-dong.workers.dev/en/)，使用独立浏览器上下文，不启动本地服务器。失败截图在 `.cache/production-tests/`。如需定位单一流程，可用 `npm run test:production -- browser-programs.spec.ts` 复测中英文 Python 与下载。
+
 `npm run validate:release` 是完整版门禁：当前**应当失败**，因为全文、审校、时间线和论文导读尚未达到目标。不要删除门禁或降低数量来发布“完整版”。
 
 ## 项目规范与续做
@@ -78,6 +82,6 @@ CI 使用 Playwright Chromium。首次在 CI 环境安装浏览器时运行 `npx
 
 ## English
 
-AI Wiki is a work-in-progress, bilingual reference built with Astro, MDX, React islands, KaTeX, and Pagefind. It currently contains a 1,000-topic directory, 750 bilingual topics (1,500 locale articles), 24 computed teaching labs, and 12 downloadable Python baselines. These counts must not be described as a finished 1,000-article encyclopedia. The full-edition release gate intentionally remains closed.
+AI Wiki is a work-in-progress, bilingual reference built with Astro, MDX, React islands, KaTeX, and Pagefind. Its 24 volumes cover 1,000 topics with 2,000 articles across both languages, 24 interactive labs and 12 downloadable Python baselines. The preview includes 200 short paper guides and 21 extended guides. The full edition still needs 179 extended guides and the final review.
 
 Run `npm ci`, `npm run build`, and `npm run dev`, then open `/en/`. No login or paid API is required. All third-party editorial reference files retain their original licenses; see [third-party notices](../THIRD_PARTY_NOTICES.md).

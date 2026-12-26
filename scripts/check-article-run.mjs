@@ -70,9 +70,19 @@ if (process.argv[2] === '--check') {
     const id = file.replace('.mdx', '');
     const code = program(dir + file);
     if (!code || result[id]) continue;
-    const same = program(`src/content/articles/zh/${file}`);
+    const translated = program(`src/content/articles/zh/${file}`);
+    if (translated !== code) throw Error(`English and Chinese Python must match for ${id}`);
+    // Even num_threads=1 starts a native thread in SentencePieceTrainer.
+    // The Wasm runtime aborts the entire shard before Python can catch that error.
+    if (id === 'sentencepiece' && code.includes('SentencePieceTrainer.train(')) {
+      result[id] = { ms: 0, error: 'The SentencePiece trainer requires native threads' };
+      writeFileSync(partFile(part), JSON.stringify(result));
+      continue;
+    }
     lines.length = 0;
     const scope = py.globals.get('dict')();
+    // Use the same entry point as running the example as a Python script.
+    scope.set('__name__', '__main__');
     const start = process.cpuUsage();
     let error = '';
     stop[0] = 0;
@@ -80,7 +90,6 @@ if (process.argv[2] === '--check') {
     try {
       await py.loadPackagesFromImports(code, { messageCallback: () => {} });
       await py.runPythonAsync(code, { globals: scope, filename: 'article.py' });
-      if (!same) error = 'no Chinese program';
     } catch (e) {
       error = String(e.message).trimEnd().split('\n').at(-1).slice(0, 160);
     }

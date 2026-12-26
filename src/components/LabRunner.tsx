@@ -517,6 +517,7 @@ export default function LabRunner({
                 disabled={!local || !simulation.n}
                 step={1}
                 value={simulation.at}
+                aria-label={zh ? `验算步骤：${simulation.name.zh}` : `Worked example · ${simulation.name.en}`}
                 aria-valuetext={simulation.label(simulation.at)}
                 onChange={(e) => change(e.currentTarget.valueAsNumber)}
               />

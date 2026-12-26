@@ -30,6 +30,18 @@ describe('authored equation rendering', () => {
     expect(result).toContain('$$literal$$');
     expect(result).toContain('$$not an equation$$');
   });
+  it('groups operator names into one MathML operand and preserves the source', async () => {
+    const source = String.raw`x_{\min}+u_i^{\max}+\frac{x}{\max}+\overline{\operatorname{PSNR}}`;
+    const output = await html('$$' + source + '$$');
+    expect(output).toContain(source);
+    expect(output).toContain('<msub><mi>x</mi><mrow><mi>min</mi><mo>\u2061</mo></mrow></msub>');
+    expect(output).toContain('<msubsup><mi>u</mi><mi>i</mi><mrow><mi>max</mi>');
+    expect(output).toContain('<mfrac><mi>x</mi><mrow><mi>max</mi>');
+    expect(output).toMatch(/<mover[^>]*><mrow><mi[^>]*>PSNR<\/mi><mo>\u2061<\/mo><\/mrow><mo/);
+    const plain = await html('$\\max(x,y)+x_i$');
+    expect(plain).toContain('<mi>max</mi><mo>\u2061</mo>');
+    expect(plain).toContain('<msub><mi>x</mi><mi>i</mi></msub>');
+  });
   it.each([
     '$$c_R<1,\\qquadc_R<2$$',
     'Inline $\\qquadc_R$ must fail.',

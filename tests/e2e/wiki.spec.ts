@@ -3736,6 +3736,7 @@ test('catalogue filters and timeline filters', async ({ page }) => {
 });
 test('lab sliders recompute and reset; checks explain answers', async ({ page }) => {
   await page.goto('/zh/labs/bayes/');
+  await expect(page.locator('.xl-lab[data-ready=true]')).toBeVisible();
   const value = page.locator('.lab-stat strong').first();
   const before = await value.textContent();
   const slider = page.getByRole('slider', { name: '先验概率', exact: true });
@@ -3766,9 +3767,9 @@ test('mobile navigation fits the viewport', async ({ page }) => {
   await page.getByRole('button', { name: '打开目录' }).click();
   await page.getByRole('link', { name: '深度学习', exact: true }).click();
   await expect(page).toHaveURL(/volume=neural/);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  );
+  await page.waitForLoadState('load');
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.goto('/zh/wiki/transformer/');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,

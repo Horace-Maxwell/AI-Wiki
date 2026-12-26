@@ -140,10 +140,22 @@ export default function WorkedCheck({
     if (!playing) return;
     const cancel = () => play(false);
     const timer = window.setInterval(() => tick.current(), 1250);
-    const watch = new IntersectionObserver((rows) => {
-      if (rows.some((r) => !r.isIntersecting)) cancel();
-    });
-    if (graph.current) watch.observe(graph.current);
+    // On a short screen the title can remain visible after the example has
+    // gone. Keep playing while either the chart or its controls are in view.
+    const visible = new Set<Element>();
+    const watch = new IntersectionObserver(
+      (rows) => {
+        for (const row of rows) {
+          if (row.intersectionRatio >= 0.1) visible.add(row.target);
+          else visible.delete(row.target);
+        }
+        if (!visible.size) cancel();
+      },
+      { threshold: 0.1 },
+    );
+    graph.current
+      ?.querySelectorAll('.wc-frame, .wc-playback')
+      .forEach((part) => watch.observe(part));
     document.addEventListener('visibilitychange', cancel);
     window.addEventListener('blur', cancel);
     return () => {

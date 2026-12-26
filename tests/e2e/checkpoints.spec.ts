@@ -209,7 +209,8 @@ test('a live TeX source updates, copies and closes with the keyboard', async ({
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await route(page, '/en/explainers/train-gpt/?step=tokens');
-  const calc = page.locator('.gpt-workspace .worked-math').first();
+  // The URL selects the tokens stage after the default training view has hydrated.
+  const calc = page.locator('.gpt-workspace[data-stage="tokens"] .worked-math').first();
   const reveal = calc.locator('.worked-head button');
   await reveal.press('Enter');
   const current = calc.locator('.worked-source code');

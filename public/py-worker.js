@@ -63,6 +63,8 @@ onmessage = async ({ data }) => {
   const py = await ready;
   text = '';
   const scope = py.globals.get('dict')();
+  // Use the same entry point as running the example as a Python script.
+  scope.set('__name__', '__main__');
   let error = '';
   let trace;
   let at = 0;

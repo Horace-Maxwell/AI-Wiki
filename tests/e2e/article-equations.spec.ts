@@ -31,6 +31,8 @@ for (const lang of ['en', 'zh'] as const) {
     await expect(long).toHaveAttribute('tabindex', '0');
     await long.press('ArrowRight');
     await expect.poll(() => long.evaluate((e) => e.scrollLeft)).toBeGreaterThan(0);
+    await long.press('ArrowLeft');
+    await expect.poll(() => long.evaluate((e) => e.scrollLeft)).toBe(0);
     await page.keyboard.press('Escape');
     await expect(list).toBeHidden();
     await expect(opener).toBeFocused();
@@ -42,6 +44,10 @@ for (const lang of ['en', 'zh'] as const) {
     const line = page.locator('#equation-3');
     await expect(line).toBeFocused();
     await expect(line).toBeInViewport();
+    await line.press('ArrowRight');
+    await expect.poll(() => line.evaluate((e) => e.scrollLeft)).toBeGreaterThan(0);
+    await line.press('ArrowLeft');
+    await expect.poll(() => line.evaluate((e) => e.scrollLeft)).toBe(0);
     const sheet = page.locator('.equation-paper').nth(2);
     await expect(sheet.locator('.formula-hint')).toBeVisible();
     await sheet.locator('.equation-toggle').click();

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import runnable from '../../src/data/runnable.json' with { type: 'json' };
 import { volumes } from '../../src/data/volumes';
 import { subjects } from '../../src/lib/subject-families';
 
@@ -54,7 +55,12 @@ test('all 24 original volume links, subject filters, exact match and legacy grou
   await expect(page.locator('#filter-count')).toHaveText('1,000 topics');
   await expect(page.locator('#filter-query')).toBeFocused();
   await page.locator('[data-shelf=code]').click();
-  await expect(page.locator('#filter-count')).toHaveText('920 topics');
+  const ids = Object.keys(runnable).sort();
+  await expect(page.locator('#filter-count')).toHaveText(`${ids.length} topics`);
+  const shown = await page.locator('.topic-item:not([hidden])').evaluateAll((rows) =>
+    rows.map((row) => row.id).sort(),
+  );
+  expect(shown).toEqual(ids);
   await fits(page);
 });
 test('save without marking read and keep saved articles synced with a second tab', async ({

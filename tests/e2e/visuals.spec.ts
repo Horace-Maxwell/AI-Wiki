@@ -6,28 +6,30 @@ const view = async (page: Page, route: string, width = 1280) => {
   await expect(page.locator('.anim-box').first()).toBeVisible();
 };
 async function aligned(page: Page) {
-  expect(
-    await page.locator('.mask-demo').evaluate((graph) => {
-      const cards = [...graph.querySelectorAll('.mask-words>div')].map((n) =>
-        n.getBoundingClientRect(),
-      );
-      const bars = [...graph.querySelectorAll('.mask-bars>div')].map((n) =>
-        n.getBoundingClientRect(),
-      );
-      const labels = [...graph.querySelectorAll('.mask-axis span')].map((n) =>
-        n.getBoundingClientRect(),
-      );
-      return (
-        cards.length === 3 &&
-        cards.every(
-          (r, i) =>
-            Math.abs(r.left + r.width / 2 - (bars[i].left + bars[i].width / 2)) < 1 &&
-            r.bottom < bars[i].top,
-        ) &&
-        labels.every((r) => r.height < 24 && r.left >= 0)
-      );
-    }),
-  ).toBe(true);
+  await expect
+    .poll(() =>
+      page.locator('.mask-demo').evaluate((graph) => {
+        const cards = [...graph.querySelectorAll('.mask-words>div')].map((n) =>
+          n.getBoundingClientRect(),
+        );
+        const bars = [...graph.querySelectorAll('.mask-bars>div')].map((n) =>
+          n.getBoundingClientRect(),
+        );
+        const labels = [...graph.querySelectorAll('.mask-axis span')].map((n) =>
+          n.getBoundingClientRect(),
+        );
+        return (
+          cards.length === 3 &&
+          cards.every(
+            (r, i) =>
+              Math.abs(r.left + r.width / 2 - (bars[i].left + bars[i].width / 2)) < 1 &&
+              r.bottom < bars[i].top,
+          ) &&
+          labels.every((r) => r.height < 24 && r.left >= 0)
+        );
+      }),
+    )
+    .toBe(true);
 }
 test('visual library identifies a step by topic, opens specific frames and shares the same experiment in Chinese', async ({
   page,

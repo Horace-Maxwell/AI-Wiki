@@ -1,0 +1,43 @@
+import { defineConfig } from '@playwright/test';
+
+// Use new browser contexts, without a local server, stored cookies or credentials.
+// Keep the destination explicit so a misspelled production URL cannot test localhost.
+export default defineConfig({
+  testDir: './e2e',
+  testMatch: [
+    'article-equations.spec.ts',
+    'browser-programs.spec.ts',
+    'checkpoints.spec.ts',
+    'desk.spec.ts',
+    'equation-stability.spec.ts',
+    'experiments.spec.ts',
+    'han-search.spec.ts',
+    'review.spec.ts',
+    'site.spec.ts',
+    'studio.spec.ts',
+    'topic-map.spec.ts',
+    'training-notebook.spec.ts',
+    'transformer-flow.spec.ts',
+    'wiki.spec.ts',
+  ],
+  // Limit the shared historical suites to the flows affected by this release.
+  grep: [
+    /(?:article-equations|browser-programs|desk|equation-stability|experiments|han-search|site|studio|topic-map|training-notebook|transformer-flow)\.spec\.ts/,
+    /a live TeX source updates|animation advances on request/,
+    /home, article, formulas|full-text search and editorial|catalogue filters and timeline|lab sliders recompute and reset|mobile navigation fits|project assessment and versioned progress|English full text, empty searches/,
+  ],
+  timeout: 140000,
+  expect: { timeout: 16000 },
+  workers: 2,
+  retries: 0,
+  outputDir: '../.cache/production-tests',
+  reporter: 'list',
+  use: {
+    baseURL: 'https://ai-wiki.horace-maxwell-dong.workers.dev',
+    viewport: { width: 1536, height: 1024 },
+    screenshot: 'only-on-failure',
+    actionTimeout: 24000,
+    navigationTimeout: 48000,
+    acceptDownloads: true,
+  },
+});

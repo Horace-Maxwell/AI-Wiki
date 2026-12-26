@@ -33,7 +33,13 @@ export default function ArticleActions({ id, locale }: { id: string; locale: Loc
   return (
     <>
       <div className="article-actions">
-        <button onClick={() => document.getElementById('prerequisites')?.scrollIntoView()}>
+        <button
+          onClick={() => {
+            const section = document.getElementById('prerequisites');
+            section?.focus({ preventScroll: true });
+            section?.scrollIntoView({ block: 'start', behavior: 'instant' });
+          }}
+        >
           <BookOpen size={18} aria-hidden="true" /> <span>{zh ? '先修知识' : 'Prerequisites'}</span>
         </button>
         <button

@@ -192,7 +192,9 @@ test('animation advances on request, manual input stops it, page scroll stops it
   await expect(player).toHaveAttribute('aria-pressed', 'false');
   await expect(slider).toHaveValue('1');
   await player.click();
+  await expect(player).toHaveAttribute('aria-pressed', 'true');
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await expect(area.locator('.wc-frame')).not.toBeInViewport({ ratio: 0.1 });
   await expect(player).toHaveAttribute('aria-pressed', 'false');
   await area.locator('.wc-reset').click();
   await expect(slider).toHaveValue('3');

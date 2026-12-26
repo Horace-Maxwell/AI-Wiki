@@ -243,7 +243,7 @@ function Rounding({ zh }: { zh: boolean }) {
             zh={zh}
             label={zh ? '量化步长 · b 是每个索引用的位数' : 'Spacing · b bits per index'}
             compact
-            rule={String.raw`s=\dfrac{x_{\max}-x_{\min}}{2^b-1}`}
+            rule={String.raw`s=\dfrac{x_{\mathrm{max}}-x_{\mathrm{min}}}{2^b-1}`}
             value={String.raw`\dfrac{${last}-(-0.5)}{${2 ** depth - 1}}\approx ${num(scale, 6)}`}
           />
           <label className="studio-slider">
@@ -296,14 +296,14 @@ function Rounding({ zh }: { zh: boolean }) {
             zh={zh}
             label={zh ? `第 ${item + 1} 行 · 取最近的刻度` : `Row ${item + 1} · nearest grid point`}
             compact
-            rule={String.raw`i=\mathrm{round}\left(\dfrac{x-x_{\min}}{s}\right)`}
+            rule={String.raw`i=\mathrm{round}\left(\dfrac{x-x_{\mathrm{min}}}{s}\right)`}
             value={String.raw`x=${items[item]},\quad i=${indices[item]}`}
           />
           <MathLine
             zh={zh}
             label={zh ? '还原与误差' : 'Reconstruction and error'}
             compact
-            rule={String.raw`\hat x=x_{\min}+i\,s`}
+            rule={String.raw`\hat x=x_{\mathrm{min}}+i\,s`}
             value={String.raw`\begin{aligned}\hat x&\approx ${num(recovered[item]!, 6)}\\ \lvert\hat x-x\rvert&\approx ${num(Math.abs(recovered[item]! - items[item]!), 6)}\end{aligned}`}
           />
           <small>

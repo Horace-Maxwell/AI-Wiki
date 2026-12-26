@@ -1,5 +1,13 @@
 # Learning studio · handoff
 
+## Release verification · 2026-12-26 UTC
+
+Start with [the regression record](RESEARCH.md#browser-execution-and-math-accessibility) and [the checks](../../docs/DEVELOPMENT.md). The production run for `449151769` succeeded on Cloudflare. GitHub's site and Prolog checks passed. The browser matrix timed out and macOS could not acquire a hosted runner after a retry. The repair must be matched to its own commit, build and test logs. Do not count an old green check against a later tree.
+
+After publishing a revision, compare the full hash on main to the Workers build. Run `npm run test:production` with the matching checkout. Confirm that /en/wiki/dataframes/ and /zh/wiki/dataframes/ load five same-origin wheels from a clean profile. Test both notebook downloads, the keyboard path in the equation index and practice playback after scrolling on a short screen. A nonzero test result needs investigation even if the home page is up.
+
+When the interpreter changes, recheck the six desktop listings, starting with the integer conversions. SentencePiece training needs an isolated process for a fresh portability probe. A prior attempt to start a native thread aborted the WebAssembly process. Keep the desktop handoff until a real run succeeds in the target browser.
+
 ## Trace ten guesses from the browser to NumPy · 2026-12-26 UTC
 
 Open /en/explainers/train-gpt/?step=train#jupyter or the corresponding Chinese route. Rebuild the portable lesson with npm run build:tiny-lesson. Personal notebooks contain local sentences. Keep the 178 existing lesson drafts separate. The 179 remaining full paper reviews are still outstanding. A newer private push still requires explicit confirmation of the archive destination.

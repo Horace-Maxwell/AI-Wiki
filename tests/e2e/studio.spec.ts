@@ -128,6 +128,9 @@ test('decoder, GQA, copy-on-write, compression and alignment of layer counts', a
   await step(page, 'compress');
   await page.getByRole('group', { name: 'Compression method' }).getByRole('button').last().click();
   await expect(page.getByRole('group', { name: 'Bits per code' })).toBeVisible();
+  const indices = page.locator('.worked-math msub');
+  await expect(indices.first()).toBeAttached();
+  expect(await indices.evaluateAll((nodes) => nodes.every((n) => n.childElementCount === 2))).toBe(true);
   await step(page, 'long');
   const total = page.locator('.kv-total');
   await expect(total).toHaveText('640 entries');

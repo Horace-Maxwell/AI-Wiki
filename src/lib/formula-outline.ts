@@ -1,3 +1,15 @@
+// WebKit does not always scroll a focused overflow container with arrow keys.
+export function scrollEquation(event: KeyboardEvent) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented)
+    return;
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  const el = event.currentTarget as HTMLElement;
+  if (event.target !== el || el.scrollWidth <= el.clientWidth + 1) return;
+  event.preventDefault();
+  const step = Math.max(32, Math.round(el.clientWidth / 4));
+  el.scrollLeft += event.key === 'ArrowRight' ? step : -step;
+}
+
 /** Link the article’s own display math to a compact, on-demand equation list.
  * Clone the already typeset lines only while the list is in use. */
 export function formulaIndex(dialog: HTMLDialogElement, lines: HTMLElement[], zh: boolean) {
@@ -13,6 +25,7 @@ export function formulaIndex(dialog: HTMLDialogElement, lines: HTMLElement[], zh
     const normal = label.textContent;
     let timeout: number;
     button.addEventListener('click', async () => {
+      button.focus({ preventScroll: true });
       const text = value();
       clearTimeout(timeout);
       area.hidden = true;
@@ -89,6 +102,7 @@ export function formulaIndex(dialog: HTMLDialogElement, lines: HTMLElement[], zh
         ? '↔ 左右滑动或用方向键查看整行'
         : '↔ Scroll or use arrow keys to see the full line';
       preview.after(hint);
+      preview.addEventListener('keydown', scrollEquation);
       size.observe(preview);
       link.addEventListener('click', (event) => {
         if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.button !== 0)

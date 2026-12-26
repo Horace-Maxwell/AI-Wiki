@@ -318,6 +318,9 @@ test('each course module has a shareable address, questions and times without lo
   await narrow(page);
   await page.locator('[data-language-switch]').click();
   await expect(page).toHaveURL(/\/zh\/learn\/#llm$/);
+  // The no-script course shows all six modules until the picker reads the fragment.
+  await expect(page.locator('.module-picker a[aria-current]')).toHaveAttribute('href', '#llm');
+  await expect(page.locator('.module-list:visible')).toHaveCount(1);
   await expect(page.locator('.module-list:visible')).toHaveId('llm');
   await expect(page.locator('#llm h2')).toHaveText('语言模型');
   await narrow(page);

@@ -436,7 +436,7 @@ export function labEquations(id: string, { a, b, pick, stage }: Frame, r: LabRes
           first ? '第 ' + (k + 1) + ' 轮 · 不重叠替换' : '尚未合并',
           t`N'=N-m`,
           rows(
-            ...(first ? [t`c_{\max}&=${first.count}`] : []),
+            ...(first ? [t`c_{\mathrm{max}}&=${first.count}`] : []),
             t`m&=${merged}`,
             t`N'&=${total(after)}`,
           ),
