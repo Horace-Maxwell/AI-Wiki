@@ -1,5 +1,7 @@
 import { useState, type CSSProperties } from 'react';
+import Formula from './Formula';
 import { temperatures, sales, drinkLoop, drinkCode } from '../../lib/lesson-drinks';
+import { integer, useBoardState } from './useBoardState';
 import type { Locale } from '../../lib/types';
 import { Choice, Slider } from './kit';
 import { MeterCup, PyTrace } from './DrinkDays';
@@ -13,6 +15,13 @@ export default function TotalStack({ locale }: { locale: Locale }) {
   const [inside, setInside] = useState(false);
   const [turn, setTurn] = useState(0);
   const [edit, setEdit] = useState(0);
+  useBoardState('loop', { turn, inside, knob }, (s) => {
+    if (integer(s.turn, sales.length) && typeof s.inside === 'boolean' && integer(s.knob, 5, 1)) {
+      setTurn(s.turn);
+      setInside(s.inside);
+      setKnob(s.knob);
+    }
+  });
   const { rows, current, total, previous, all, kept, largest } = drinkLoop(knob, inside, turn);
   const left = inside ? 0 : previous;
   const line = drinkCode(knob, inside);
@@ -96,12 +105,15 @@ export default function TotalStack({ locale }: { locale: Locale }) {
           {current ? (
             <>
               <span>
-                {day(turn - 1)} · {zh ? '预计' : 'Predicted'} {knob * temperatures[current.i]!} ·{' '}
-                {zh ? '卖出' : 'Sold'} {sales[current.i]}
+                {day(turn - 1)} ·{' '}
+                <Formula
+                  tex={String.raw`\lvert ${knob}\times ${temperatures[current.i]}-${sales[current.i]}\rvert=${current.miss}`}
+                />
               </span>
               <b>
-                {inside && turn > 1 ? <s>{previous}</s> : null} {left} + {current.miss} = {total}{' '}
-                {zh ? '杯' : 'cups'}
+                {inside && turn > 1 ? <s>{previous}</s> : null}{' '}
+                <Formula tex={String.raw`${left}+${current.miss}=${total}`} />{' '}
+                {zh ? '杯' : total === 1 ? 'cup' : 'cups'}
               </b>
             </>
           ) : (

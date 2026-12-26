@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Run the arithmetic behind a line of code · 2026-12-26 UTC
+
+All 45 lessons have now had a bilingual notation and teaching pass. The new NumPy grid can be opened at /en/learn/numpy/?view=broadcast#arrays. All 125 differences and ten averages agree with the reference for the five-day example. See the research log for evidence. Next run the site-wide QA and extend the same conventions to the standalone model labs.
+
+
 ## Read a Transformer one token at a time · 2026-12-26 UTC
 
 Completed the 12 bilingual language lessons’ mathematical pass. The sentence scorer in lesson 42 uses the saved network to measure every target and gradient. A fresh check recovered a matching article snapshot, rebuilt the tokenizer and measured the exported network on the original 2,560 validation windows. Read MODEL-CHECK.md for the split and limitations. 413 unit tests and 28 browser scenarios passed. Next finish the programming lessons and verify the whole course.

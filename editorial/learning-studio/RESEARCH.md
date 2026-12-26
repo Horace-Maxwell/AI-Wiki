@@ -237,3 +237,29 @@ Codex author self-check. [File hashes](language-notation.sha256). Revised lesson
 - [Holtzman et al.](https://arxiv.org/pdf/1904.09751) on top-k and temperature. [Microgpt](https://karpathy.github.io/2026/02/12/microgpt/), [PyTorch cross-entropy](https://docs.pytorch.org/docs/2.7/generated/torch.nn.CrossEntropyLoss.html), [AdamW](https://arxiv.org/abs/1711.05101) and [perplexity](https://huggingface.co/docs/transformers/en/perplexity) for the loss, update and interpretation. The seeded training script, local PyTorch checkpoint and mini decoder determine the model-specific numbers. Confirmed the first label follows one optimizer update. The loading and validation text now distinguishes fitting the tokenizer from updating weights.
 - [InstructGPT equation 1](https://arxiv.org/pdf/2203.02155#page=8) for the log-sigmoid of a single comparison. Our adjustable rewards are teaching inputs. The full paper objective averages over comparisons. [DPO](https://arxiv.org/abs/2305.18290), [chat templates](https://huggingface.co/docs/transformers/v4.45.2/chat_templating), [RAG section 2](https://arxiv.org/pdf/2005.11401#page=3), [ReAct](https://arxiv.org/abs/2210.03629), [TruthfulQA](https://aclanthology.org/2022.acl-long.229/) and [FActScore](https://aclanthology.org/2023.emnlp-main.741/) ground the examples and limitations.
 - Astro checked 633 files. 413 unit tests, 270 Python cells, 28 distinct local Chrome scenarios, the preview gate and prose scan passed after fixes. The last math audit of this module checked 24 pages at five widths, 337 inline, 96 displayed and 78 initially mounted live expressions. An unescaped currency marker in the retrieval story had swallowed a sentence. Escaped it, rechecked the exact sentence and verified that no display needed a horizontal scroll.
+
+## Running an expression by hand and in Python · 26 December 2026 UTC
+
+Codex self-check of the nine programming lesson pairs (2–10). Consulted Python 3.13 [numbers](https://docs.python.org/3.13/tutorial/introduction.html#numbers), [control flow and function definitions](https://docs.python.org/3.13/tutorial/controlflow.html), [list and dictionary operations](https://docs.python.org/3.13/tutorial/datastructures.html), [assignments and returns](https://docs.python.org/3.13/reference/simple_stmts.html), [string split](https://docs.python.org/3.13/library/stdtypes.html#str.split), [built-in functions](https://docs.python.org/3.13/library/functions.html) and the [traceback examples](https://docs.python.org/3.13/tutorial/errors.html#exceptions). Checked the sections corresponding to the links in each lesson. Repeated assignment changes a binding. Previously computed sales do not change. An absolute difference may be zero. A split without arguments collapses whitespace. The counts 2/9 and 2/3 use the same word in different sample spaces. The dictionary counts completed pairs and excludes a trailing word without a successor.
+
+The [array guide](https://numpy.org/doc/2.1/user/absolute_beginners.html#how-do-you-know-the-shape-and-size-of-an-array), [broadcasting](https://numpy.org/doc/2.1/user/basics.broadcasting.html#general-broadcasting-rules), [absolute](https://numpy.org/doc/2.1/reference/generated/numpy.absolute.html) and [mean](https://numpy.org/doc/2.1/reference/generated/numpy.mean.html) were checked against NumPy 2.1 docs. The reference calculation below ran here using NumPy 2.5.5.
+
+```python
+import numpy as np
+t, s = np.arange(10, 31, 5), np.array([32, 43, 62, 74, 91])
+for w in range(1, 6):
+    d = t[:, None] * w - s
+    print(w, abs(d).mean(), abs(d.diagonal()).mean())
+```
+
+| w | All 25 | Same-day 5 |
+|---:|---:|---:|
+| 1 | 40.40 | 40.4 |
+| 2 | 26.64 | 20.4 |
+| 3 | 24.24 | 1.6 |
+| 4 | 33.04 | 19.6 |
+| 5 | 47.04 | 39.6 |
+
+At 1 every prediction falls short of every sale. Averaging the signed shortfalls happens to give identical means even though the shapes differ. At 3 the error is clear. The browser test compares all 125 signed cells to independent subtraction and both means to the values above. The browser uses JavaScript for this five-day trace. Readers can verify the shape directly inside the NumPy cell. No performance measurements are inferred.
+
+Astro checked 635 files with zero diagnostics. 413 unit tests and 270 lesson cells passed. The three local Playwright suites for the first programs, lessons and equations passed all 25 cases. The equation sweep across these 18 pages at five widths saw 66 inline, 32 displayed, and 18 initially visible interactive equations with no reported overflow. Prose scan and preview content checks passed. The final worked explanation of why the two averages coincide for w = 1 and the recap edit about zero are included in the whole-site check.

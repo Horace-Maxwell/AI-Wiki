@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import Formula from './Formula';
 import { tally } from '../../lib/lesson-code';
+import { integer, useBoardState } from './useBoardState';
 import type { Locale } from '../../lib/types';
 import { Choice } from './kit';
 import Playback from './Playback';
@@ -14,6 +16,18 @@ export default function WordTally({ locale }: { locale: Locale }) {
   const [text, setText] = useState(TEXT);
   const [after, setAfter] = useState(0);
   const [at, setAt] = useState(0);
+  useBoardState('tally', { text, after, at }, (s) => {
+    if (
+      typeof s.text === 'string' &&
+      s.text.length <= 12000 &&
+      integer(s.after, 1) &&
+      integer(s.at, s.text.split(/\s+/).filter(Boolean).length)
+    ) {
+      setText(s.text);
+      setAfter(s.after);
+      setAt(s.at);
+    }
+  });
   const words = text.split(/\s+/).filter(Boolean);
   const target = after ? words[0] : undefined;
   const { counts, key, fresh } = tally(words, at, target);
@@ -98,7 +112,8 @@ export default function WordTally({ locale }: { locale: Locale }) {
         <thead>
           <tr>
             <th>{zh ? '键：词' : 'Key: the word'}</th>
-            <th>{zh ? '值：次数' : 'Value: the count'}</th>
+            <th>{zh ? '值：次数' : 'Count'}</th>
+            <th>{zh ? '占比' : 'Share'}</th>
           </tr>
         </thead>
         <tbody>
@@ -110,11 +125,14 @@ export default function WordTally({ locale }: { locale: Locale }) {
                   <i style={{ width: `${((n / most) * 70).toFixed(1)}%` }} /> {n}
                 </span>
               </td>
+              <td>
+                <Formula tex={String.raw`\dfrac{${n}}{${sum}}`} />
+              </td>
             </tr>
           ))}
           {!counts.length && (
             <tr>
-              <td colSpan={2}>{zh ? '空字典 { }' : 'an empty dictionary { }'}</td>
+              <td colSpan={3}>{zh ? '空字典 { }' : 'an empty dictionary { }'}</td>
             </tr>
           )}
         </tbody>

@@ -113,7 +113,9 @@ test('pictures in the code lessons answer the reader', async ({ page }) => {
   await press('sold[5]');
   await expect(lists).toContainText('Error: there is no position 5');
   await press('sold.append(84)');
-  await expect(lists).toContainText('386 ÷ 6 ≈ 64.33');
+  await expect(lists.locator('.shelf-mean annotation')).toHaveText(
+    String.raw`\bar x=\dfrac{386}{6}\approx 64.33`,
+  );
   const loops = await open('loops');
   await press('total = 0 inside the loop');
   for (let i = 0; i < 5; i++) await press('One more turn');
@@ -123,6 +125,8 @@ test('pictures in the code lessons answer the reader', async ({ page }) => {
   await press('Count them all');
   await expect(words.locator('tbody tr')).toHaveCount(2);
   const numpy = await open('numpy');
-  await expect(numpy).toContainText('÷ 5 = 1.6');
+  await expect(numpy.locator('.array-mean annotation')).toHaveText(
+    String.raw`\dfrac{2+2+2+1+1}{5}=\dfrac{8}{5}=1.6`,
+  );
   expect(errors).toEqual([]);
 });

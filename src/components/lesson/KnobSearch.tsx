@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import Formula from './Formula';
 import { testKnobs, sales, temperatures } from '../../lib/lesson-drinks';
+import { integer, useBoardState } from './useBoardState';
 import type { Locale } from '../../lib/types';
 import { MeterCup, PyLine } from './DrinkDays';
 import Playback from './Playback';
@@ -14,6 +16,12 @@ export default function KnobSearch({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [tried, setTried] = useState(0);
   const [day, setDay] = useState(0);
+  useBoardState('search', { tried, day }, (s) => {
+    if (integer(s.tried, results.length) && integer(s.day, sales.length - 1)) {
+      setTried(s.tried);
+      setDay(s.day);
+    }
+  });
   const seen = results.slice(0, tried);
   const best = seen.reduce((a, b) => (b.miss < a.miss ? b : a), results[0]!);
   const now = seen.at(-1);
@@ -24,11 +32,15 @@ export default function KnobSearch({ locale }: { locale: Locale }) {
         <PyLine line={`average_miss(${now?.knob ?? '?'})`} />
         <span>→</span>
         <div>
-          {now
-            ? `(${now.rows.map((r) => r.miss).join(' + ')}) ÷ ${sales.length}`
-            : zh
-              ? '五天的差相加，再除以 5'
-              : 'Add five misses and divide by 5'}
+          {now ? (
+            <Formula
+              tex={String.raw`\dfrac{${now.rows.map((r) => r.miss).join('+')}}{${sales.length}}`}
+            />
+          ) : zh ? (
+            '五天的差相加，再除以 5'
+          ) : (
+            'Add five misses and divide by 5'
+          )}
         </div>
         <span>→</span>
         <PyLine line={`return ${now?.miss ?? '?'}`} />
@@ -66,7 +78,10 @@ export default function KnobSearch({ locale }: { locale: Locale }) {
           <>
             <PyLine line={`guess(${now.knob}, ${temperatures[day]})`} /> ={' '}
             {now.knob * temperatures[day]!}
-            {' · '}|{now.knob * temperatures[day]!} − {sales[day]}| = <b>{latest.miss}</b>
+            {' · '}
+            <Formula
+              tex={String.raw`\lvert ${now.knob * temperatures[day]!}-${sales[day]}\rvert=${latest.miss}`}
+            />
           </>
         ) : zh ? (
           `气温 ${temperatures[day]} 度，卖出 ${sales[day]} 杯。试一个旋钮，算出每天差几杯。`

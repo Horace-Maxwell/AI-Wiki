@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
-import { show } from '../../lib/lesson-math';
+import Formula from './Formula';
+import ArrayPairs from './ArrayPairs';
+import { integer, useBoardState } from './useBoardState';
 import type { Locale } from '../../lib/types';
 import { Choice, Slider } from './kit';
 import '../../styles/lessons.css';
@@ -14,8 +16,21 @@ export default function ArrayRows({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [knob, setKnob] = useState(3);
   const [plain, setPlain] = useState(0);
+  const [col, setCol] = useState(1);
   const [at, setAt] = useState(0);
   const [revision, revise] = useState(0);
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    if (q.get('view') === 'broadcast') setPlain(2);
+  }, []);
+  useBoardState('arrays', { at, plain, knob, col }, (s) => {
+    if (integer(s.at, 4) && integer(s.col, 4) && integer(s.plain, 2) && integer(s.knob, 5, 1)) {
+      setAt(s.at);
+      setPlain(s.plain);
+      setKnob(s.knob);
+      setCol(s.col);
+    }
+  });
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const port = scrollRef.current;
@@ -30,6 +45,7 @@ export default function ArrayRows({ locale }: { locale: Locale }) {
   const guess = TEMPS.map((t) => t * knob);
   const gap = guess.map((g, i) => g - SOLD[i]!);
   const miss = gap.map(Math.abs);
+  const total = miss.reduce((sum, v) => sum + v, 0);
   const rows = [
     ['temps', TEMPS],
     [`temps * ${knob}`, guess],
@@ -40,15 +56,28 @@ export default function ArrayRows({ locale }: { locale: Locale }) {
   return (
     <div className="knob day-array">
       <Choice
-        name={zh ? '数组还是列表' : 'Array or list'}
+        name={zh ? '改变形状' : 'Change the shape'}
         options={[
           [0, zh ? 'NumPy 数组' : 'NumPy array'],
           [1, zh ? '普通列表' : 'Plain list'],
+          [2, zh ? '广播 · 5 × 5' : 'Broadcast · 5 × 5'],
         ]}
         value={plain}
         onChange={setPlain}
       />
-      {plain ? (
+      {plain === 2 ? (
+        <ArrayPairs
+          knob={knob}
+          locale={locale}
+          guess={guess}
+          row={at}
+          col={col}
+          select={(i, j) => {
+            setAt(i);
+            setCol(j);
+          }}
+        />
+      ) : plain === 1 ? (
         <>
           <p>
             <code>[10, 15, 20, 25, 30] * {knob}</code>
@@ -126,22 +155,18 @@ export default function ArrayRows({ locale }: { locale: Locale }) {
               </tbody>
             </table>
           </div>
-          <p className="knob-score" aria-live="polite">
-            {zh ? `位置 ${at}：` : `Position ${at}: `}
-            {TEMPS[at]} × {knob} = {guess[at]}
-            {zh ? '，' : ', '}
-            {guess[at]} − {SOLD[at]} = {minus(gap[at]!)}
-            {gap[at]! < 0
-              ? zh
-                ? `，去掉负号是 ${miss[at]}`
-                : `, without the minus sign ${miss[at]}`
-              : zh
-                ? `，没有负号，还是 ${miss[at]}`
-                : `, no minus sign, so it stays ${miss[at]}`}
-            <br />
-            <code>.mean()</code> = ({miss.join(' + ')}) ÷ 5 ={' '}
-            <b>{show(miss.reduce((a, b) => a + b, 0) / 5, 2)}</b>
-          </p>
+          <div className="array-take" aria-live="polite">
+            <small>{zh ? `位置 ${at}` : `Position ${at}`}</small>
+            <Formula tex={String.raw`${TEMPS[at]}\times ${knob}=${guess[at]}`} />
+            <Formula tex={String.raw`${guess[at]}-${SOLD[at]}=${gap[at]}`} />
+            <Formula tex={String.raw`\lvert ${gap[at]}\rvert=${miss[at]}`} />
+          </div>
+          <div className="array-take array-mean">
+            <code>.mean()</code>
+            <Formula
+              tex={String.raw`\dfrac{${miss.join('+')}}{5}=\dfrac{${total}}{5}=${total / 5}`}
+            />
+          </div>
           <Playback
             revision={revision}
             at={at}

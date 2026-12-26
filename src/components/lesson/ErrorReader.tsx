@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { errorCases } from '../../lib/lesson-code';
+import { integer, useBoardState } from './useBoardState';
 import type { Locale } from '../../lib/types';
 import { Choice } from './kit';
 import { PyTrace, PyLine } from './DrinkDays';
@@ -12,6 +13,18 @@ export default function ErrorReader({ locale }: { locale: Locale }) {
   const [pick, setPick] = useState(0);
   const [step, setStep] = useState(0);
   const [fix, setFix] = useState<number>();
+  useBoardState('error', { pick, step, fix }, (s) => {
+    if (
+      integer(s.pick, errorCases.length - 1) &&
+      integer(s.step, 3) &&
+      (s.fix === undefined ||
+        (s.step === 3 && integer(s.fix, errorCases[s.pick]!.fixes.length - 1)))
+    ) {
+      setPick(s.pick);
+      setStep(s.step);
+      setFix(s.fix);
+    }
+  });
   const c = errorCases[pick]!;
   const say = c.say[locale];
   const [name, reason] = [

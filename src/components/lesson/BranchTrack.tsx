@@ -1,10 +1,12 @@
 import { useState } from 'react';
+import Formula from './Formula';
+import { integer, useBoardState } from './useBoardState';
 import type { Locale } from '../../lib/types';
 import { Choice, Slider } from './kit';
 import { PyLine } from './DrinkDays';
 import '../../styles/lessons.css';
 
-type Sign = '>' | '<' | '==';
+type Sign = '>' | '>=' | '<' | '==';
 const X = (v: number) => 30 + v * 12.5;
 
 /** One question, two paths: only the path that matches the answer runs. */
@@ -13,7 +15,18 @@ export function Branch({ locale }: { locale: Locale }) {
   const [t, setT] = useState(28);
   const [line, setLine] = useState(25);
   const [sign, setSign] = useState<Sign>('>');
-  const yes = { '>': t > line, '<': t < line, '==': t === line }[sign];
+  useBoardState('branch', { t, line, sign }, (s) => {
+    if (
+      integer(s.t, 40) &&
+      integer(s.line, 40) &&
+      (s.sign === '>' || s.sign === '<' || s.sign === '>=' || s.sign === '==')
+    ) {
+      setT(s.t);
+      setLine(s.line);
+      setSign(s.sign);
+    }
+  });
+  const yes = { '>': t > line, '>=': t >= line, '<': t < line, '==': t === line }[sign];
   const text = zh ? ['多放些冰', '正常放冰'] : ['Put out extra ice', 'Regular ice'];
   return (
     <div className="knob day-branch">
@@ -31,15 +44,21 @@ export function Branch({ locale }: { locale: Locale }) {
           <path d={`M${X(line) - 4} 40H${X(line) + 4}`} className="knob-range is-true" />
         ) : (
           <path
-            d={`M${X(line)} 40H${sign === '>' ? X(40) : X(0)}`}
+            d={`M${X(line)} 40H${sign === '<' ? X(0) : X(40)}`}
             className="knob-range is-true"
           />
         )}
-        <path d={`M${X(line)} 24V56`} className="knob-sum" />
+        <circle className="gate-sensor" data-result={yes} cx={X(t)} cy="40" r="12" />
+        <circle
+          className="threshold-end"
+          data-includes={sign === '>=' || sign === '=='}
+          cx={X(line)}
+          cy="40"
+          r="7"
+        />
         <text className="gate-limit" x={X(line)} y="74" textAnchor="middle">
           {line}
         </text>
-        <circle className="gate-sensor" data-result={yes} cx={X(t)} cy="40" r="11" />
         <text x={X(t)} y="18" textAnchor="middle" className="knob-value">
           {t}
         </text>
@@ -48,7 +67,10 @@ export function Branch({ locale }: { locale: Locale }) {
         <div className="gate-test" data-test={yes}>
           <PyLine line={`if temperature ${sign} ${line}:`} />
           <span aria-live="polite">
-            {t} {sign} {line} → <b>{yes ? 'True' : 'False'}</b>
+            <Formula
+              tex={String.raw`${t} ${sign === '==' ? '=' : sign === '>=' ? '\\ge' : sign} ${line}`}
+            />{' '}
+            → <b>{yes ? 'True' : 'False'}</b>
           </span>
         </div>
         <svg viewBox="0 0 600 38" preserveAspectRatio="none" aria-hidden>
@@ -69,13 +91,17 @@ export function Branch({ locale }: { locale: Locale }) {
         </button>
         {t === line ? (
           <span>
-            {sign === '=='
+            {sign === '>='
               ? zh
-                ? '两个数相同，== 成立。'
-                : 'Both numbers match. The equality test passes.'
-              : zh
-                ? '两数相等，既不大于也不小于。'
-                : 'Equal numbers pass neither a strict greater-than nor a strict less-than test.'}
+                ? '气温正好压在分界线上。≥ 包括这个点。'
+                : 'The temperature is on the boundary. ≥ includes this point.'
+              : sign === '=='
+                ? zh
+                  ? '两个数相同，== 成立。'
+                  : 'Both numbers match. The equality test passes.'
+                : zh
+                  ? '两数相等，既不大于也不小于。'
+                  : 'Equal numbers pass neither a strict greater-than nor a strict less-than test.'}
           </span>
         ) : null}
       </div>
@@ -99,6 +125,7 @@ export function Branch({ locale }: { locale: Locale }) {
         name={zh ? '问什么' : 'Which question'}
         options={[
           ['>', zh ? '> 大于' : '> bigger than'],
+          ['>=', zh ? '>= 大于等于' : '>= at least'],
           ['<', zh ? '< 小于' : '< smaller than'],
           ['==', zh ? '== 相等' : '== equal to'],
         ]}
@@ -116,6 +143,12 @@ export function Miss({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [guess, setGuess] = useState(30);
   const [sold, setSold] = useState(32);
+  useBoardState('miss', { guess, sold }, (s) => {
+    if (integer(s.guess, 100) && integer(s.sold, 100)) {
+      setSold(s.sold);
+      setGuess(s.guess);
+    }
+  });
   const gap = guess - sold;
   return (
     <div className="knob day-branch">
@@ -140,9 +173,10 @@ export function Miss({ locale }: { locale: Locale }) {
         </text>
       </svg>
       <p className="knob-score" aria-live="polite">
-        <code>guess - sold</code> = {guess} − {sold} = <b>{String(gap).replace('-', '−')}</b>
+        <code>guess - sold</code> <Formula tex={String.raw`${guess}-${sold}=${gap}`} />
         <br />
-        <code>abs(guess - sold)</code> = <b>{Math.abs(gap)}</b>
+        <code>abs(guess - sold)</code>{' '}
+        <Formula tex={String.raw`\lvert ${gap}\rvert=${Math.abs(gap)}`} />
         {zh ? '，也就是橙色线的长度' : ', the length of the orange line'}
       </p>
       <div className="knob-pair">

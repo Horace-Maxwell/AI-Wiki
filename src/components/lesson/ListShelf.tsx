@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { show } from '../../lib/lesson-math';
+import Formula, { texNumber as num } from './Formula';
+import { integer, useBoardState } from './useBoardState';
 import type { Locale } from '../../lib/types';
 import { Slider } from './kit';
 import '../../styles/lessons.css';
@@ -15,6 +16,21 @@ export default function ListShelf({ locale }: { locale: Locale }) {
   const [sold, setSold] = useState<number[]>(START);
   const [at, setAt] = useState(2);
   const [extra, setExtra] = useState(84);
+  useBoardState('list', { sold, at, extra }, (s) => {
+    const items: unknown = s.sold;
+    if (
+      Array.isArray(items) &&
+      items.length >= START.length &&
+      items.length <= MOST &&
+      items.every((v, i) => (i < START.length ? v === START[i] : integer(v, 100))) &&
+      integer(s.at, items.length, -1) &&
+      integer(s.extra, 100)
+    ) {
+      setSold(items);
+      setAt(s.at);
+      setExtra(s.extra);
+    }
+  });
   const n = sold.length;
   const real = at < 0 ? at + n : at;
   const value = sold[real];
@@ -121,8 +137,12 @@ export default function ListShelf({ locale }: { locale: Locale }) {
         <br />
         <code>sum(sold)</code> = {sold.join(' + ')} = {total}
         <br />
-        <code>sum(sold) / len(sold)</code> = {total} ÷ {n}{' '}
-        {Number.isInteger((total * 100) / n) ? '=' : '≈'} <b>{show(total / n, 2)}</b>
+        <span className="shelf-mean">
+          <code>sum(sold) / len(sold)</code>
+          <Formula
+            tex={String.raw`\bar x=\dfrac{${total}}{${n}}${Number.isInteger((total * 100) / n) ? '=' : '\\approx '}${num(total / n, 2)}`}
+          />
+        </span>
       </p>
     </div>
   );
