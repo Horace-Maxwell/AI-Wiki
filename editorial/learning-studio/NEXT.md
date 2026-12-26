@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## A track through noise, adversarial training and a learned shape map · 2026-12-26 UTC
+
+Try `/en/explainers/generate/?sampler=ddpm&t=1`. Reconstruct the last step or follow a GAN input. In the VAE, interpolate between codes and reveal pixel differences. Fourteen unit tests, three browser scenarios, 96 viewport states and type checks for 551 files passed. See `generation.sha256`. Next, compare word and vector evidence for retrieval.
+
+
 ## Plan and learn on the same slippery floor · 2026-12-26 UTC
 
 Open `/en/explainers/rewards/`, inspect an outcome and replay a sweep. Compare two update rules on a single transition, then run repeated trials and inspect historical arm probabilities. Thirteen unit tests, three browser checks and 96 viewport states passed. Astro checked 547 files. See `rewards.sha256`. Next, trace the diffusion, GAN and VAE examples.

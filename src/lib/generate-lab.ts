@@ -13,7 +13,7 @@ export function bell(random: () => number): [number, number] {
 export const CLOUD = 0.05;
 export type Sample = { x: number; y: number; side: 0 | 1 };
 export type Schedule = 'even' | 'cosine';
-/** keep[t] is the share of the original's variance left after t steps: 1 at the start, near 0 at the end. */
+/** keep[t] scales the signal variance. It is a fraction of total variance only for unit-variance data. */
 export function schedule(kind: Schedule, steps: number) {
   if (kind === 'cosine') {
     const f = (t: number) => Math.cos(((t / steps + 0.008) / 1.008) * (Math.PI / 2)) ** 2;
@@ -70,7 +70,7 @@ export function steered(data: readonly Sample[], at: Spot, keep: number, want: W
     guess: plain.guess.map((p, i) => p + want.strength * (own[i]! - p)) as [number, number],
   };
 }
-/** One step back. Without fresh noise this is DDIM, with it DDPM. */
+/** One step back. Here DDIM uses eta = 0 and DDPM uses the posterior variance. */
 export function stepBack(
   at: Spot,
   guess: Spot,
@@ -192,9 +192,9 @@ export const softLoss = (x: number) => Math.log1p(Math.exp(-Math.abs(x))) + Math
 export type Contest = {
   forger: Small;
   judge: Small;
-  random: () => number;
+  random: ReturnType<typeof seeded>;
   rounds: number;
-  /** Judge's and forger's loss after each round. */
+  /** Minibatch losses measured before each of the two updates. */
   losses: [number, number][];
 };
 export function newContest(seed = 1): Contest {
