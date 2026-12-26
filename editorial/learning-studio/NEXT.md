@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Change a query and follow one attention row · 2026-12-26 UTC
+
+The seven-line route from the score to the value now uses copyable KaTeX in the full model. Open the query experiment to compare original and edited shares with the same keys. Checked 1,728 coordinates, 60 edits, narrow widths and bilingual state. Next tackle the two gradients on either side of a nonlinearity.
+
+
 ## Read an actual cached key and value · 2026-12-26 UTC
 
 Tested all five views, including a full prefix comparison, a copy-on-write trace and a scalar rounding trace. The first full browser rerun caught an article superscript issue. The targeted preview tests now pass. Next trace the same arithmetic through the full Transformer and backpropagation views.

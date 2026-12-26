@@ -4,6 +4,7 @@ const port = Number(process.env.AI_WIKI_READER_PORT ?? 4323);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid preview port');
 const base = 'http://127.0.0.1:' + port;
 const entries = {
+  transformer: ['head', 'shift'],
   'kv-cache': ['heads', 'reuse', 'pages', 'compress', 'rounding', 'long'],
   'train-gpt': ['data', 'tokens', 'attention', 'loss', 'backprop', 'train', 'generate'],
 };
@@ -37,8 +38,17 @@ async function visit(lang) {
     for (const id of entries[name]) {
       const tab = id === 'rounding' ? 'compress' : id;
       const step = page.locator('[data-step="' + tab + '"]');
-      await step.click();
-      await page.locator('[data-step="' + tab + '"][aria-pressed=true]').waitFor();
+      if (name === 'transformer') {
+        await page.locator('.head-probe').waitFor();
+        if (id === 'shift') {
+          await page.locator('.probe-tools select').selectOption({ value: '23' });
+          await page.locator('.probe-edit input').press('End');
+          await page.locator('button.probe-col').first().click();
+        }
+      } else {
+        await step.click();
+        await page.locator('[data-step="' + tab + '"][aria-pressed=true]').waitFor();
+      }
       if (id === 'rounding')
         await page.locator('.kv-lab .studio-tools .studio-switch button').last().click();
       if (id === 'reuse') await page.locator('.cache-drill').waitFor();
@@ -96,7 +106,7 @@ async function visit(lang) {
             scroll = [];
           if (document.documentElement.scrollWidth > innerWidth) bad.push('page overflow');
           for (const el of document.querySelectorAll(
-            '.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.gpt-summands button,.train-chain,.train-chain button,.gradient-context',
+            '.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context',
           )) {
             if (!el.getClientRects().length) continue;
             const over = el.scrollWidth - el.clientWidth;

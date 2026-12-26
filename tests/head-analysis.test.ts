@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { MiniTransformer } from '../src/lib/mini-transformer';
 import {
+  inspectRow,
   weightedValue,
   headShares,
   headArcs,
@@ -39,6 +40,60 @@ describe('Transformer walkthrough', () => {
           });
         }),
       );
+    }
+  });
+  it('rebuilds each causal prefix with the same dot, stable shift, normalization and float32 sum', () => {
+    const trace = model.run(ids);
+    let n = 0;
+    for (const layer of trace.layers)
+      for (const head of layer.heads) {
+        for (const [i, row] of head.weights.entries()) {
+          for (let d = 0; d < 24; d++) {
+            const p = inspectRow(head, i, 0, d);
+            expect(p.dots).toEqual(head.scores[i]!.slice(0, i + 1));
+            expect(p.weights).toEqual(row.slice(0, i + 1));
+            expect(p.result).toBe(weightedValue(head, i, d).raw);
+            expect(p.partition).toBeGreaterThanOrEqual(1);
+            expect(p.partition).toBeLessThanOrEqual(i + 1);
+            n++;
+          }
+        }
+      }
+    expect(n).toBe(1728);
+  });
+  it('a changed query moves all its comparisons without touching the head or leaking the future', () => {
+    const head = model.run(ids).layers[1]!.heads[2]!;
+    const snapshot = structuredClone(head);
+    for (const delta of [-4, -0.1, 0, 1, 4])
+      for (const i of [0, 1, 4, 5])
+        for (const d of [0, 13, 23]) {
+          const p = inspectRow(head, i, i, d, delta);
+          const q = head.q[i]!.slice();
+          q[d]! += delta;
+          const raw = head.k
+            .slice(0, i + 1)
+            .map((k) =>
+              Math.exp(
+                Array.from(k, (x, j) => x * q[j]!).reduce((s, x) => s + x, 0) / Math.sqrt(24),
+              ),
+            );
+          const den = raw.reduce((s, x) => s + x, 0);
+          expect(p.weight).toBeCloseTo(raw[i]! / den, 13);
+          p.weights.forEach((w, j) => expect(w).toBeCloseTo(raw[j]! / den, 13));
+          expect(p.contribution).toBeCloseTo((raw[i]! / den) * head.v[i]![d]!, 12);
+          expect(p.weights).toHaveLength(i + 1);
+          expect(p.weights.reduce((s, x) => s + x, 0)).toBeCloseTo(1, 14);
+        }
+    expect(head).toEqual(snapshot);
+    for (const args of [
+      [0, 1, 0, 0],
+      [0, -1, 0, 0],
+      [1, 0, 24, 0],
+      [2, 0, 0, 5],
+      [2, 0, 0, NaN],
+      [6, 0, 1, 0],
+    ]) {
+      expect(() => inspectRow(head, args[0]!, args[1]!, args[2]!, args[3]!)).toThrow(RangeError);
     }
   });
   it('averages only enabled heads in other layers and shows zero with all muted', () => {
@@ -86,12 +141,16 @@ describe('Transformer walkthrough', () => {
       dim: 23,
       source: 2,
       visible: true,
+      delta: -2.6,
     };
     keepSelection(storage, s);
     expect(restoreSelection(storage, 2048, 24)).toEqual(s);
     expect(restoreSelection(storage, 2048, 24)).toBeUndefined();
     for (const p of [
       { dim: 24 },
+      { delta: 4.1 },
+      { delta: 0.125 },
+      { delta: null },
       { sequence: [-1] },
       { sequence: [2048, 0, 1] },
       { added: ids.length },

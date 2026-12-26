@@ -1,4 +1,5 @@
 import type { HeadTrace } from '../lib/mini-transformer';
+import { MathLine, numberTex as nTex, probTex } from './studio/MathLine';
 import { weightedValue } from '../lib/head-analysis';
 interface Props {
   zh: boolean;
@@ -58,18 +59,22 @@ export default function TransformerValues({
       </div>
       <div className="value-output">
         <div>
-          <strong>
-            {t('One contribution', '其中一项')} · {source + 1}. {word(source)}
-          </strong>
-          <div>
-            {f(head.weights[token]![source]!)} × {f(input)} ≈ <b>{f(contributions[source]!)}</b>
-          </div>
+          <MathLine
+            compact
+            zh={zh}
+            label={`${t('One contribution', '其中一项')} · ${source + 1}. ${word(source)}`}
+            rule={String.raw`a_{ij}v_{jc}`}
+            value={String.raw`(${probTex(head.weights[token]![source]!, 4)})\cdot ${nTex(input, 4, true)}\approx ${nTex(contributions[source]!, 5)}`}
+          />
         </div>
         <div>
-          <strong>
-            {t('Sum for coordinate', '各项相加，坐标')} {dim + 1}
-          </strong>
-          <div>{f(raw)}</div>
+          <MathLine
+            zh={zh}
+            compact
+            label={`${t('Sum for coordinate', '各项相加，坐标')} ${dim + 1}`}
+            rule={String.raw`o_{ic}=\sum_{j=1}^i a_{ij}v_{jc}`}
+            value={String.raw`o_{${token + 1},${dim + 1}}\approx ${nTex(raw, 5)}`}
+          />
         </div>
         <div>
           <strong>{t('Sent to projection', '送入投影的值')}</strong>
@@ -146,9 +151,13 @@ export default function TransformerValues({
               {source + 1}. {word(source)}
             </strong>
           </p>
-          <div className="value-eq">
-            {f(q[dim]!)} × {f(k[dim]!)} ≈ {f(products[dim]!)}
-          </div>
+          <MathLine
+            compact
+            zh={zh}
+            label={t('One of the products in the score', '点积中的一个乘积')}
+            rule={String.raw`q_{${token + 1},${dim + 1}} k_{${source + 1},${dim + 1}}`}
+            value={String.raw`${nTex(q[dim]!, 4)}\cdot ${nTex(k[dim]!, 4, true)}\approx ${nTex(products[dim]!, 5)}`}
+          />
           <div
             className="value-tabs"
             role="group"

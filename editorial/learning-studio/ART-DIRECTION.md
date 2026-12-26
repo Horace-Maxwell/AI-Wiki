@@ -212,3 +212,7 @@ Compared the 1440 px English tokens, attention, loss, backprop and generation vi
 ### Open one cache entry · 26 December 2026 UTC
 
 Compared the live reuse, address, compression and context views with the earlier cache board. Kept the token strip and spatial diagram. Three native selectors choose an exact pair in memory, with a visibly separate reference calculation. The paging exercise ties a selected item to a colored physical cell and retains its identity when a shared block splits. At phone widths, the selected calculation sits below the strip. Checked the two languages down to 320 px. No extra 3D ornament or motion. LaTeX is available as accessible math and source.
+
+### A query under a microscope · 26 December 2026 UTC
+
+Kept the trained Transformer drawing, then replaced the imitation fraction with native KaTeX and MathML. The query exercise uses unadorned comparison bars with a fixed original mark. The selected word is tied to both the formula and the source table. Compared light desktop, 805 px tablet, 390 and 320 px phone views with the previous head and projection views. At phone widths percentages sit together above a full-width bar. Both labels remain in reading order. A keyboard slider controls the perturbation.

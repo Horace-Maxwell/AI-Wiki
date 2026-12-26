@@ -1,6 +1,9 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { MiniTransformer, nextTokens, type MiniManifest } from '../lib/mini-transformer';
 import type { Locale } from '../lib/types';
+import HeadCalculation from './HeadCalculation';
+import { MathLine, numberTex as n, probTex } from './studio/MathLine';
+import Formula from './lesson/Formula';
 import TransformerFlow from './TransformerFlow';
 import TransformerValues from './TransformerValues';
 import {
@@ -70,10 +73,10 @@ const copy = {
     changed: 'Grey marks show the prediction with every head on.',
     inspect: 'What this head computes',
     mix: (t: string) => `How “${t}” splits its attention`,
-    cols: ['Token read', 'q · k', '÷ √dₖ', 'softmax'],
+    source: 'Token read',
     masked: 'Later tokens are masked: their weight is 0.',
     strip: (t: string, s: string) => `q of “${t}” times k of “${s}”, number by number`,
-    sum: 'sum',
+    sum: 'Add the products, then scale',
     stage: 'Attention and predictions for the current text, layer by layer',
     hint: 'Select a source row to see its products. The highlighted layer shows your chosen head. The other two show averages over enabled heads. Turn a head off to compare the next-token probabilities.',
     norms: (a: string, m: string) =>
@@ -102,10 +105,10 @@ const copy = {
     changed: '灰色标记是所有头都打开时的预测。',
     inspect: '这个头在算什么',
     mix: (t: string) => `“${t}”如何分配注意力`,
-    cols: ['被读取的 token', 'q · k', '÷ √dₖ', 'softmax'],
+    source: '读取来源',
     masked: '后面的 token 被掩码，权重为 0。',
     strip: (t: string, s: string) => `“${t}”的 q 与“${s}”的 k 逐项相乘`,
-    sum: '总和',
+    sum: '各项相加，再缩放',
     stage: '当前文本在每一层的注意力和预测',
     hint: '选择来源行，查看每个坐标的乘积。高亮层显示选中的头，另外两层显示所有启用头的平均权重。关掉一个头，比较下一词元的概率。',
     norms: (a: string, m: string) =>
@@ -140,34 +143,31 @@ function HeadFormula({ locale, size }: { locale: Locale; size: number }) {
   return (
     <div className="tx-formula" id="attention-math" tabIndex={-1}>
       <h2>{copy[locale].inspect}</h2>
-      <div
-        className="tx-equation"
-        role="img"
-        aria-label={
-          zh
-            ? `注意力等于 Q 乘 K 转置除以根号 ${size}，再取 softmax 后乘 V`
-            : `Attention equals softmax of Q times K transpose over square root of ${size}, times V`
-        }
-      >
-        <i>A</i> = softmax<span>(</span>
-        <div>
-          <i>
-            QK<sup>T</sup>
-          </i>
-          <i>√{size}</i>
-        </div>
-        <span>)</span>
-        <i>V</i>
+      <div className="tx-equation">
+        <MathLine
+          zh={zh}
+          label={zh ? '只看当前位置 i 及以前的词元' : 'Only tokens up to position i'}
+          rule={String.raw`o_i=\operatorname{softmax}\!\left(\dfrac{q_iK^\top}{\sqrt{${size}}}\right)V`}
+        />
       </div>
       <div className="tx-qkv">
         <span>
-          <b>Q</b> {zh ? '当前词元提出的查询' : 'Query from this position'}
+          <b>
+            <Formula tex="q_i" />
+          </b>{' '}
+          {zh ? '当前词元提出的查询' : 'Query from this position'}
         </span>
         <span>
-          <b>K</b> {zh ? '当前位置和前面位置的键' : 'Keys up to this position'}
+          <b>
+            <Formula tex="K" />
+          </b>{' '}
+          {zh ? '当前位置和前面位置的键' : 'Keys up to this position'}
         </span>
         <span>
-          <b>V</b> {zh ? '按权重混合的值' : 'Values to mix'}
+          <b>
+            <Formula tex="V" />
+          </b>{' '}
+          {zh ? '按权重混合的值' : 'Values to mix'}
         </span>
       </div>
     </div>
@@ -196,6 +196,7 @@ export default function TransformerExplainer({
   const [added, count] = useState(0);
   const [initial, original] = useState<string>();
   const [dim, pick] = useState(0);
+  const [delta, edit] = useState(0);
   const [visible, showAll] = useState(false);
   const deferred = useDeferredValue(text);
   const [sequence, setSequence] = useState<number[]>();
@@ -250,6 +251,7 @@ export default function TransformerExplainer({
               setSequence(data.sequence);
               setSource(data.source);
               pick(data.dim);
+              edit(data.delta ?? 0);
               count(data.added);
               original(data.initial);
               showAll(data.visible);
@@ -288,7 +290,16 @@ export default function TransformerExplainer({
       const addr = new URL(switcher.href);
       addr.searchParams.delete('ids');
       try {
-        keepSelection(sessionStorage, { text, sequence, initial, added, source, dim, visible });
+        keepSelection(sessionStorage, {
+          text,
+          sequence,
+          initial,
+          added,
+          source,
+          dim,
+          visible,
+          delta,
+        });
         addr.searchParams.set('resume', '1');
       } catch {
         addr.searchParams.delete('resume');
@@ -328,13 +339,14 @@ export default function TransformerExplainer({
     added,
     source,
     dim,
+    delta,
     visible,
   ]);
 
   useEffect(() => {
-    if (!model || location.hash !== '#attention-math') return;
+    if (!model || !['#attention-math', '#query-experiment'].includes(location.hash)) return;
     const frame = requestAnimationFrame(() =>
-      document.getElementById('attention-math')?.scrollIntoView({ block: 'start' }),
+      document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: 'start' }),
     );
     return () => cancelAnimationFrame(frame);
   }, [model]);
@@ -578,6 +590,14 @@ export default function TransformerExplainer({
             <div className="tx-pick">
               <h2>{zh ? '检查一个头' : 'Inspect one head'}</h2>
               <p className="tx-note">{t.hint}</p>
+              <p className="tx-note">
+                {zh ? '查询位置' : 'Query position'} <Formula tex={`i=${at + 1}`} /> ·{' '}
+                {zh ? '来源位置' : 'source position'} <Formula tex={`j=${from + 1}`} /> ·{' '}
+                {zh ? '每个头的维度' : 'head width'} <Formula tex={`d_k=${size}`} />
+              </p>
+              <a className="probe-jump" href="#query-experiment">
+                {zh ? '试一试，改变查询里的一个数 ↓' : 'Try changing one number in the query ↓'}
+              </a>
               <label>
                 {t.layer}
                 <select value={layer} onChange={(e) => setLayer(Number(e.target.value))}>
@@ -649,9 +669,14 @@ export default function TransformerExplainer({
                 <table>
                   <thead>
                     <tr>
-                      {t.cols.map((c) => (
-                        <th key={c}>{c}</th>
-                      ))}
+                      <th>{t.source}</th>
+                      <th>
+                        <Formula tex={String.raw`q_i k_j^\top`} />
+                      </th>
+                      <th>
+                        <Formula tex={String.raw`\div\sqrt{d_k}`} />
+                      </th>
+                      <th>softmax</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -689,9 +714,24 @@ export default function TransformerExplainer({
               <Strip values={traced.q[at]!} label="q" />
               <Strip values={traced.k[from]!} label="k" />
               <Strip values={traced.q[at]!.map((v, i) => v * traced.k[from]![i]!)} label="q × k" />
-              <p className="tx-sum">
-                {t.sum} = <b>{num(traced.scores[at]![from]!)}</b>
-              </p>
+              <MathLine
+                zh={zh}
+                label={t.sum}
+                compact
+                rule={String.raw`s_j=\dfrac{q_i k_j^\top}{\sqrt{d_k}}`}
+                value={String.raw`s_{${from + 1}}\approx \dfrac{${n(traced.scores[at]![from]!, 4)}}{\sqrt{${size}}}\approx ${n(traced.scores[at]![from]! / Math.sqrt(size), 4)}`}
+              />
+              <MathLine
+                zh={zh}
+                compact
+                label={
+                  zh
+                    ? `在 ${at + 1} 个可见位置之间分配权重`
+                    : `Split attention across ${at + 1} visible ${at ? 'tokens' : 'token'}`
+                }
+                rule={String.raw`a_{ij}=\dfrac{e^{s_j}}{\sum_{\ell=1}^{i}e^{s_\ell}}`}
+                value={String.raw`a_{${at + 1},${from + 1}}\approx ${probTex(traced.weights[at]![from]!, 5)}`}
+              />
             </div>
           </section>
           <TransformerValues
@@ -705,6 +745,19 @@ export default function TransformerExplainer({
             muted={off.has(key)}
             word={word}
             select={setSource}
+          />
+          <HeadCalculation
+            zh={zh}
+            head={traced}
+            at={at}
+            from={from}
+            dim={dim}
+            delta={delta}
+            muted={off.has(key)}
+            word={word}
+            select={setSource}
+            edit={edit}
+            pick={pick}
           />
         </>
       )}

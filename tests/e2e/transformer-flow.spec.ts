@@ -107,7 +107,56 @@ test('Attention math remains a valid anchor without the model', async ({ page, r
     expect(markup.match(/id="attention-math"/g)).toHaveLength(1);
     await page.route('**/models/mini/weights.bin', (route) => route.abort());
     await page.goto(path + '#attention-math');
-    await expect(page.locator('#attention-math .tx-equation')).toContainText('√24');
+    const equation = page.locator('#attention-math .tx-equation');
+    await expect(equation.locator('math msqrt')).toHaveText('24');
+    await expect(equation.locator('.sqrt svg')).toBeVisible();
+    await expect(equation.locator('annotation')).toContainText(
+      String.raw`\dfrac{q_iK^\top}{\sqrt{24}}`,
+    );
+    await equation.locator('.worked-head button').click();
+    await expect(equation.locator('.worked-source code')).toContainText(String.raw`\sqrt{24}`);
     await expect(page.locator('#attention-math')).toHaveCount(1);
   }
+});
+
+test('edit a shared query feature, see every weight shift without changing the model, then recover it in Chinese', async ({
+  page,
+}) => {
+  await page.goto('/en/explainers/transformer/#query-experiment');
+  const probe = page.locator('.head-probe'),
+    rows = probe.locator('button.probe-col');
+  const compare = () =>
+    rows.evaluateAll((nodes) =>
+      nodes.map((n) =>
+        Array.from(n.children)
+          .slice(-2)
+          .map((el) => el.textContent),
+      ),
+    );
+  await expect(rows).toHaveCount(6);
+  await expect(probe.getByRole('slider')).toBeInViewport();
+  const result = await page.locator('.tx-next li').allTextContents();
+  expect((await compare()).every(([a, b]) => a === b)).toBe(true);
+  await rows.first().click();
+  await probe.locator('select').selectOption({ value: '23' });
+  await probe.locator('.worked-head button').first().click();
+  const source = probe.locator('.worked-source code');
+  const before = await source.textContent();
+  await probe.getByRole('slider').press('End');
+  await expect(source).not.toHaveText(before!);
+  const shifted = await compare();
+  expect(shifted.every(([a, b]) => a !== b)).toBe(true);
+  expect(await page.locator('.tx-next li').allTextContents()).toEqual(result);
+  await page.locator('[data-language-switch]').click();
+  await expect(probe.getByRole('slider')).toHaveValue('4');
+  await expect(probe.locator('select')).toHaveValue('23');
+  await expect(rows.first()).toHaveAttribute('aria-pressed', 'true');
+  expect(await compare()).toEqual(shifted);
+  await probe.getByRole('button', { name: '偏移归零' }).click();
+  expect((await compare()).every(([a, b]) => a === b)).toBe(true);
+  await page.locator('.tx-token').first().click();
+  await probe.getByRole('slider').press('Home');
+  await expect(rows).toHaveCount(1);
+  expect(await compare()).toEqual([['100%', '100%']]);
+  await expect(probe).toContainText('这里只有一个可见的键');
 });

@@ -81,6 +81,7 @@ export interface HeadSelection {
   added: number;
   source?: number;
   dim: number;
+  delta?: number;
   visible: boolean;
 }
 const selectionKey = 'aiwiki:transformer:transfer:1';
@@ -126,6 +127,8 @@ export function restoreSelection(
       !Number.isInteger(s.dim) ||
       s.dim < 0 ||
       s.dim >= width ||
+      (s.delta !== undefined &&
+        (!Number.isFinite(s.delta) || Math.abs(s.delta) > 4 || !Number.isInteger(s.delta * 10))) ||
       (s.source !== undefined && (!Number.isInteger(s.source) || s.source < 0))
     )
       return;
@@ -133,4 +136,49 @@ export function restoreSelection(
   } catch {
     return;
   }
+}
+
+/** Recompute one visible row without mutating the model. The column is a
+ * query feature, shared by every key compared with this query. V stays fixed.
+ * Accumulate as in MiniTransformer.run. The dot-product reduction uses JS
+ * doubles, while each stored activation and partial context sum is float32. */
+export function inspectRow(head: HeadTrace, at: number, source: number, column: number, delta = 0) {
+  const query = head.q[at];
+  if (
+    !query ||
+    !Number.isInteger(source) ||
+    source < 0 ||
+    source > at ||
+    !Number.isInteger(column) ||
+    column < 0 ||
+    column >= query.length ||
+    !Number.isFinite(delta) ||
+    Math.abs(delta) > 4
+  )
+    throw RangeError('Invalid attention probe');
+  const original = query[column]!;
+  const edited = Math.fround(original + delta);
+  const dots = head.k
+    .slice(0, at + 1)
+    .map((key) => query.reduce((sum, q, i) => sum + (i === column ? edited : q) * key[i]!, 0));
+  const scaled = dots.map((v) => v / Math.sqrt(query.length));
+  const max = Math.max(...scaled);
+  const relative = scaled.map((v) => Math.exp(v - max));
+  const partition = relative.reduce((s, v) => s + v, 0);
+  const weights = relative.map((v) => v / partition);
+  const result = weights.reduce((s, p, i) => Math.fround(s + p * head.v[i]![column]!), 0);
+  return {
+    original,
+    edited,
+    dots,
+    scaled,
+    max,
+    relative,
+    partition,
+    weights,
+    result,
+    product: edited * head.k[source]![column]!,
+    weight: weights[source]!,
+    contribution: weights[source]! * head.v[source]![column]!,
+  };
 }
