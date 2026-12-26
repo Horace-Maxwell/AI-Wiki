@@ -135,7 +135,51 @@ function Strip({ values, label }: { values: ArrayLike<number>; label: string }) 
   );
 }
 
-export default function TransformerExplainer({ locale }: { locale: Locale }) {
+function HeadFormula({ locale, size }: { locale: Locale; size: number }) {
+  const zh = locale === 'zh';
+  return (
+    <div className="tx-formula" id="attention-math" tabIndex={-1}>
+      <h2>{copy[locale].inspect}</h2>
+      <div
+        className="tx-equation"
+        role="img"
+        aria-label={
+          zh
+            ? `注意力等于 Q 乘 K 转置除以根号 ${size}，再取 softmax 后乘 V`
+            : `Attention equals softmax of Q times K transpose over square root of ${size}, times V`
+        }
+      >
+        <i>A</i> = softmax<span>(</span>
+        <div>
+          <i>
+            QK<sup>T</sup>
+          </i>
+          <i>√{size}</i>
+        </div>
+        <span>)</span>
+        <i>V</i>
+      </div>
+      <div className="tx-qkv">
+        <span>
+          <b>Q</b> {zh ? '当前词元提出的查询' : 'Query from this position'}
+        </span>
+        <span>
+          <b>K</b> {zh ? '当前位置和前面位置的键' : 'Keys up to this position'}
+        </span>
+        <span>
+          <b>V</b> {zh ? '按权重混合的值' : 'Values to mix'}
+        </span>
+      </div>
+    </div>
+  );
+}
+export default function TransformerExplainer({
+  locale,
+  headWidth,
+}: {
+  locale: Locale;
+  headWidth: number;
+}) {
   const t = copy[locale];
   const zh = locale === 'zh';
   const [model, setModel] = useState<MiniTransformer>();
@@ -287,8 +331,22 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
     visible,
   ]);
 
-  if (failed) return <p className="tx-state">{t.failed}</p>;
-  if (!model) return <p className="tx-state">{t.loading}</p>;
+  useEffect(() => {
+    if (!model || location.hash !== '#attention-math') return;
+    const frame = requestAnimationFrame(() =>
+      document.getElementById('attention-math')?.scrollIntoView({ block: 'start' }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [model]);
+  if (failed || !model)
+    return (
+      <div className="tx tx-transformer">
+        <p className="tx-state" role="status">
+          {failed ? t.failed : t.loading}
+        </p>
+        <HeadFormula locale={locale} size={headWidth} />
+      </div>
+    );
 
   const { heads, layers, d } = model.manifest.config;
   const size = d / heads;
@@ -513,39 +571,7 @@ export default function TransformerExplainer({ locale }: { locale: Locale }) {
           </div>
         )}
       </div>
-      <div className="tx-formula" id="attention-math" tabIndex={-1}>
-        <h2>{t.inspect}</h2>
-        <div
-          className="tx-equation"
-          role="img"
-          aria-label={
-            zh
-              ? '注意力等于 Q 乘 K 转置除以根号 24，再取 softmax 后乘 V'
-              : 'Attention equals softmax of Q times K transpose over square root of 24, times V'
-          }
-        >
-          <i>A</i> = softmax<span>(</span>
-          <div>
-            <i>
-              QK<sup>T</sup>
-            </i>
-            <i>√{size}</i>
-          </div>
-          <span>)</span>
-          <i>V</i>
-        </div>
-        <div className="tx-qkv">
-          <span>
-            <b>Q</b> {zh ? '当前词元提出的查询' : 'Query from this position'}
-          </span>
-          <span>
-            <b>K</b> {zh ? '当前位置和前面位置的键' : 'Keys up to this position'}
-          </span>
-          <span>
-            <b>V</b> {zh ? '按权重混合的值' : 'Values to mix'}
-          </span>
-        </div>
-      </div>
+      <HeadFormula size={size} locale={locale} />
       {trace && traced && (
         <>
           <section className="tx-inspect">

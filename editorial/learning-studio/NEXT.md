@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## A working link while the model loads · 2026-12-26 UTC
+
+The first 2,650-page pass after the optimizer revision caught two missing static fragments. The formula now exists without the model. Both raw responses, failed-weight rendering and four interactive regression cases passed on preview. Rebuild and rescan before packaging. See `formula-link.sha256`.
+
+
 ## Move six optimizers over a shared loss surface · 2026-12-26 UTC
 
 Try `/en/explainers/optimizers/?land=saddle&start=zero` or switch to the top view and choose a start. Follow one method, replay its update, and compare the regularized fit on data and the hidden function. Eleven unit tests, four browser cases, 96 responsive states and the first type check passed. See `optimizers.sha256`. Next, give each of the 24 smaller experiments a teaching diagram, a prediction and a worked example.

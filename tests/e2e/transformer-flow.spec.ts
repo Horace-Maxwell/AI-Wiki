@@ -100,3 +100,14 @@ test('Transformer walkthrough plays, pauses on an edit and steps through 48 posi
   await expect(page.locator('.tx-controls')).toContainText('last 48');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
+test('Attention math remains a valid anchor without the model', async ({ page, request }) => {
+  for (const locale of ['zh', 'en']) {
+    const path = '/' + locale + '/explainers/transformer/';
+    const markup = await (await request.get(path)).text();
+    expect(markup.match(/id="attention-math"/g)).toHaveLength(1);
+    await page.route('**/models/mini/weights.bin', (route) => route.abort());
+    await page.goto(path + '#attention-math');
+    await expect(page.locator('#attention-math .tx-equation')).toContainText('√24');
+    await expect(page.locator('#attention-math')).toHaveCount(1);
+  }
+});
