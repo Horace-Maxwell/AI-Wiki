@@ -2,56 +2,74 @@ import type { LearningPath } from '../lib/types';
 export const paths: LearningPath[] = [
   {
     id: 'foundations',
-    title: { zh: '看懂 AI', en: 'Understand AI' },
+    title: {
+      zh: '看懂 AI',
+      en: 'Understand AI',
+    },
     description: {
-      zh: '不写代码也能走完：AI 从哪里来，机器怎样从例子中学习，今天的模型会做什么、会在哪里出错。',
-      en: 'No code needed: where AI came from, how a machine learns from examples, what today’s models can do and where they fail.',
+      zh: '读一份早期提案，跟着模型学几个例子，再查一条听起来很靠谱的回答。',
+      en: 'Read an early proposal, see a model learn from examples and check a convincing answer.',
     },
     prerequisites: {
-      zh: '什么都不用会。会算百分比就够了。',
-      en: 'Nothing. If you can work out a percentage, you are ready.',
+      zh: '会算百分比就够了，无需写代码。',
+      en: 'Basic percentages. No coding required.',
     },
     stages: [
       {
-        title: { zh: 'AI 从哪里来', en: 'Where AI came from' },
+        title: {
+          zh: 'AI 从哪里来',
+          en: 'Where AI came from',
+        },
         topics: ['ai-origins', 'turing-test', 'symbolic-connectionist-debate'],
         task: {
-          zh: '读一条 AI 新闻，能分清哪句是事实，哪句是看法，哪句只是宣传。',
-          en: 'read a news story about AI and tell the facts from the opinions and the advertising.',
+          zh: '选一条 AI 新闻，把事实、看法和宣传分开。找一份原始资料支持其中一句，标出还缺什么证据。',
+          en: 'Mark facts, opinions and advertising in a news story. Find a source for one claim and name the evidence still missing.',
         },
       },
       {
-        title: { zh: '机器怎样从例子中学习', en: 'How a machine learns from examples' },
+        title: {
+          zh: '机器怎样从例子中学习',
+          en: 'How machines learn',
+        },
         topics: ['bayes-theorem', 'decision-trees', 'model-evaluation'],
         task: {
-          zh: '向朋友讲清楚：为什么要把一部分例子藏起来，留到最后考试用。',
-          en: 'tell a friend why some examples must be hidden from the machine until the final test.',
+          zh: '把十道题分给训练、挑模型和最后测试三个环节。解释为什么根据最后的成绩调了模型后，就得另找新题。',
+          en: 'Divide ten examples among training, selection and a final test. Explain why tuning on the final score uses up your fresh test.',
         },
       },
       {
-        title: { zh: '今天的模型，和它们会犯的错', en: 'Today’s models and their mistakes' },
+        title: {
+          zh: '模型会犯哪些错',
+          en: 'When a model gets it wrong',
+        },
         topics: ['transformer', 'diffusion-models', 'llm-hallucinations', 'responsible-ai'],
         task: {
           zh: '任选一个 AI 工具，说出它读什么、给出什么、会怎样出错，以及你怎样核对。',
-          en: 'take any AI tool and say what goes in, what comes out, how it can go wrong and how you would check.',
+          en: 'Choose an AI tool. Show what goes in, what comes out, one way it can go wrong and how you’d check the result.',
         },
       },
     ],
   },
   {
     id: 'mathematics',
-    title: { zh: '懂它的数学', en: 'Know the math inside' },
+    title: {
+      zh: '数学与算法',
+      en: 'Math & algorithms',
+    },
     description: {
-      zh: '把“大概明白”变成“能自己算出来”：先学几样数学工具，再用它们拆开模型。',
-      en: 'Go from “I roughly get it” to “I can work it out”: a few math tools first, then use them to take models apart.',
+      zh: '从算一张订单的总价开始，接着求一次梯度，最后给机器人的下一步估价。',
+      en: 'Price a shopping basket, trace a gradient and estimate what a robot’s next move is worth.',
     },
     prerequisites: {
-      zh: '会解 2x + 3 = 11 这样的方程；一边走一边学点 Python。',
+      zh: '会解 2x + 3 = 11 这样的方程。Python 可以边做边学。',
       en: 'You can solve 2x + 3 = 11. Pick up some Python along the way.',
     },
     stages: [
       {
-        title: { zh: '几样数学工具', en: 'A few math tools' },
+        title: {
+          zh: '从一张小表开始',
+          en: 'Start with a tiny table',
+        },
         topics: [
           'scalars-vectors',
           'matrix-multiplication',
@@ -64,101 +82,140 @@ export const paths: LearningPath[] = [
         ],
         task: {
           zh: '用纸笔算出两张小数字表相乘的结果、一条曲线在某点的坡度，以及一个“已知……时”的概率。',
-          en: 'work out with pen and paper: two small tables multiplied, the slope of a curve at a point, and a chance “given that…”.',
+          en: 'Multiply two small tables on paper. Find the slope at one point on a curve and work out one conditional probability.',
         },
       },
       {
-        title: { zh: '从写规则到自己变好', en: 'From written rules to learning' },
+        title: {
+          zh: '搜索和学习',
+          en: 'Search and learning',
+        },
         topics: ['a-star', 'decision-trees', 'gradient-descent', 'backpropagation'],
         task: {
-          zh: '说出有提示的搜索为什么少走弯路；把一个数稍微改一点，验证你算的坡度对不对。',
-          en: 'say why a search with a hint takes fewer detours, and check a slope you worked out by nudging one number a little.',
+          zh: '给 A* 两种不同的提示，分别数一数它展开了多少个节点。再对同一输入做正反两次微调，核对导数。',
+          en: 'Compare two A* runs with different hints. Count the nodes each expands. Check a derivative by nudging the same input in both directions.',
         },
       },
       {
-        title: { zh: '拆开今天的模型', en: 'Take today’s models apart' },
+        title: {
+          zh: '拆开今天的模型',
+          en: 'Take today’s models apart',
+        },
         topics: ['convolution', 'transformer', 'diffusion-models', 'q-learning'],
         task: {
           zh: '运行一个小模型，跟着一个数从头走到尾，再找出一个会让它出错的输入。',
-          en: 'run a small model, follow one number from start to end, and find an input that breaks it.',
+          en: 'Run a small model. Follow one number from input to output, then find an input that trips it up.',
         },
       },
     ],
   },
   {
     id: 'engineering',
-    title: { zh: '做出能用的东西', en: 'Build something that works' },
+    title: {
+      zh: '工程实践',
+      en: 'Engineering',
+    },
     description: {
       zh: '从一次靠得住的实验开始，做成别人能用的程序，再让它一直好好运行。',
       en: 'Start with an experiment you can trust, turn it into a program others can use, and keep it running well.',
     },
     prerequisites: {
-      zh: '读得懂 Python；知道“猜类别”和“猜数字”的区别。学完本站课程就够了。',
-      en: 'You can read Python and know the difference between guessing a label and guessing a number. The lessons here are enough.',
+      zh: '读得懂 Python，知道“猜类别”和“猜数字”的区别。',
+      en: 'You can read Python and tell a classification task from a regression task.',
     },
     stages: [
       {
-        title: { zh: '做一次信得过的实验', en: 'Run an experiment you can trust' },
+        title: {
+          zh: '做一次信得过的实验',
+          en: 'A trustworthy experiment',
+        },
         topics: ['model-evaluation', 'data-leakage', 'train-test-splits', 'experiment-tracking'],
         task: {
-          zh: '别人用你的代码能得到同样的结果，而且考试题没有混进练习题。',
-          en: 'hand your code to someone else, they get the same result, and no test question was in the practice data.',
+          zh: '记录数据划分、随机种子和运行命令。请同伴重跑，核对结果，并证明测试样本没有混进训练集。',
+          en: 'Record the split, seed and command. Have someone reproduce the score and verify that test examples stayed out of training.',
         },
       },
       {
-        title: { zh: '做一个应用', en: 'Build an application' },
+        title: {
+          zh: '做一个应用',
+          en: 'Build an application',
+        },
         topics: ['retrieval-metrics', 'rag', 'model-serving', 'ml-testing'],
         task: {
-          zh: '拿出三样东西：它答对多少，它答错的例子，以及一套自动检查。',
-          en: 'show three things: how often it is right, examples where it is wrong, and tests that run by themselves.',
+          zh: '报告答对的比例，找一条答错的例子，为它写一条自动测试。',
+          en: 'Report the fraction of answers it gets right. Pick a mistake and write an automated test for it.',
         },
       },
       {
-        title: { zh: '让它一直好用', en: 'Keep it working' },
+        title: {
+          zh: '让它一直好用',
+          en: 'Keep it working',
+        },
         topics: ['ml-monitoring', 'data-drift', 'ai-cost-models', 'model-rollback'],
         task: {
-          zh: '上线之前写下：什么情况才能上线，每天看哪几个数，坏到什么程度就退回旧版。',
-          en: 'write down before launch: when it may go live, which numbers you watch, and when you go back to the old version.',
+          zh: '写清上线条件、每天要看的指标和回滚阈值。给出一组会触发回滚的数据。',
+          en: 'Write down launch criteria, daily metrics and a rollback threshold. Give an example that would trigger a rollback.',
         },
       },
     ],
   },
   {
     id: 'research',
-    title: { zh: '学会做研究', en: 'Do research' },
+    title: {
+      zh: '研究入门',
+      en: 'Research',
+    },
     description: {
       zh: '读懂论文到底证明了什么，看出实验的漏洞，再提出一个能被检验的新问题。',
       en: 'See what a paper really shows, spot the holes in an experiment, then ask a new question that can be tested.',
     },
     prerequisites: {
       zh: '大学一二年级的线性代数、概率和微积分，并且自己训练过模型。',
-      en: 'First-year university linear algebra, probability and calculus, and you have trained a model yourself.',
+      en: 'First-year linear algebra, probability and calculus. You’ve trained a model yourself.',
     },
     stages: [
       {
-        title: { zh: '弄懂一个方法', en: 'Understand a method' },
+        title: {
+          zh: '弄懂一个方法',
+          en: 'Understand a method',
+        },
         topics: ['backpropagation', 'transformer', 'diffusion-models', 'q-learning'],
         task: {
           zh: '合上论文，从定义出发自己推出它的主要公式。',
-          en: 'close the paper and derive its main formula yourself, starting from the definitions.',
+          en: 'Close the paper and derive its main equation from the definitions.',
         },
       },
       {
-        title: { zh: '检查证据', en: 'Check the evidence' },
+        title: {
+          zh: '检查证据',
+          en: 'Check the evidence',
+        },
         topics: ['ablation-studies', 'benchmark-contamination', 'effect-sizes', 'reproducibility'],
         task: {
-          zh: '对一篇论文问四个问题：和谁比，比得公平吗，是不是运气，考题有没有提前泄漏。',
-          en: 'ask four things of a paper: compared with what, was it fair, could it be luck, and had the test leaked?',
+          zh: '找出论文的对照基线，检查比较是否公平、结果是否靠运气、考题是否泄漏。',
+          en: 'Identify the baseline. Check for an unfair comparison, a lucky run and leaked test examples.',
         },
       },
       {
-        title: { zh: '提出自己的问题', en: 'Ask your own question' },
+        title: {
+          zh: '提出自己的问题',
+          en: 'Ask your own question',
+        },
         topics: ['causal-inference', 'out-of-distribution', 'ai-open-problems'],
         task: {
-          zh: '用一页纸写下：你猜会怎样，什么结果会证明你错了，要花多少资源，什么时候该停。',
-          en: 'write on one page: your guess, the result that would prove you wrong, what it costs and when you will stop.',
+          zh: '写一页研究计划，列出预测、能推翻预测的结果、所需资源和停止条件。',
+          en: 'Write a one-page proposal. Include your prediction, a result that would prove it wrong, a budget and a stopping rule.',
         },
       },
     ],
   },
 ];
+
+export const pathStops = paths.flatMap((path) =>
+  path.stages.map((stage, i) => ({
+    id: path.id + '-' + (i + 1),
+    title: stage.title,
+    path: path.title,
+    href: 'paths/?stop=' + (i + 1) + '#' + path.id,
+  })),
+);

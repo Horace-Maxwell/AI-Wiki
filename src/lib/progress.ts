@@ -10,6 +10,8 @@ export interface Progress {
   repairs?: Record<string, boolean>;
   /** Latest answer for each study checkpoint. */
   checkpoints?: Record<string, boolean>;
+  /** Latest submitted result at each reading path stop, independent of articles. */
+  pathChecks?: Record<string, boolean>;
   /** Latest learner output on course challenges. Trying a provided answer is separate. */
   outputs?: Record<string, boolean>;
   /** Plain text shared by the two translations. Keys are validated section/id pairs. */
@@ -87,6 +89,7 @@ export function parseProgress(value: unknown): Progress {
     quizzes: flags(v.quizzes),
     projects: flags(v.projects),
     ...(v.checkpoints === undefined ? {} : { checkpoints: flags(v.checkpoints) }),
+    ...(v.pathChecks === undefined ? {} : { pathChecks: flags(v.pathChecks) }),
     ...(v.outputs === undefined ? {} : { outputs: flags(v.outputs) }),
     ...(v.notes === undefined ? {} : { notes: parseNotes(v.notes) }),
     ...(v.repairs === undefined ? {} : { repairs: flags(v.repairs) }),

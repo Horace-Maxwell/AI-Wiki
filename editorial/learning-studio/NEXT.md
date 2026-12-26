@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Read, predict and test at all 12 stops · 2026-12-26 UTC
+
+Kept the four paths, all 49 positions (40 distinct articles), and their fragment links. Each stop now has a reading aim, diagram, three choices, separate feedback for each, a fixed question with a second adjustable case, reading task and related experiment or source. Four project goals. Scores live under optional pathChecks in version 1, separate from reading and course results. Checked 604 files, 19 unit tests, six Chrome tests plus 336 marked-read layouts and 96 chart views. Mobile, keyboard, locale and unavailable storage exercised. Remaining work includes the personal dashboard and projects. No additional articles or independent human review.
+
+
 ## An index with worked examples and a playable reader · 2026-12-26 UTC
 
 Open `/en/catalogue/?volume=llm&peek=transformer&step=3` or search `反向传播` in English. Switch languages or follow the preview into the reader. Nine illustrated shortcuts, volume, kind, level, saved, read, unread and Python filters are live. Exact topic names take precedence in the preview. The original index stays available with scripts disabled. See `atlas.sha256`. Next, guide readers through the four routes.

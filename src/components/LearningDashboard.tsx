@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { pathStops } from '../data/paths';
 import { stages } from '../data/study';
 import { repairs } from '../data/repairs';
 import {
@@ -85,6 +86,8 @@ export default function LearningDashboard({
         throw Error('lesson output');
       if (Object.keys(data.repairs ?? {}).some((id) => !repairs.some((r) => r.id === id)))
         throw Error('repair');
+      if (Object.keys(data.pathChecks ?? {}).some((id) => !pathStops.some((s) => s.id === id)))
+        throw Error('path');
       if (Object.keys(data.checkpoints ?? {}).some((id) => !stages.some((s) => s.id === id)))
         throw Error('checkpoint');
       if (Object.keys(data.notes ?? {}).some((id) => !Object.hasOwn(titles, id)))
@@ -132,6 +135,14 @@ export default function LearningDashboard({
           <span>{zh ? '自己标记达标的项目' : 'Self-marked project completions'}</span>
         </div>
       </div>
+      <p>
+        <a
+          href={`/${locale}/${(pathStops.find((s) => !p.pathChecks?.[s.id]) ?? pathStops[0]!).href}`}
+        >
+          {zh ? '路线自测答对' : 'Path checks correct'} ·{' '}
+          {pathStops.filter((s) => p.pathChecks?.[s.id]).length} / {pathStops.length} →
+        </a>
+      </p>
       <p>
         <a
           href={`/${locale}/study/${stages.find((s) => !p.checkpoints?.[s.id])?.id ?? stages[0]!.id}/`}
