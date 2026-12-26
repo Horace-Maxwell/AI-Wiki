@@ -6,6 +6,7 @@ import { show, showFine } from '../../lib/lesson-math';
 import type { Locale } from '../../lib/types';
 import { Choice, Plot } from './kit';
 import './learning-traces.css';
+import PointInspector from './PointInspector';
 
 const grid = Array.from({ length: 30 }, (_, i) => -1 + (i + 0.5) / 15);
 type Split = 'fit' | 'check';
@@ -79,6 +80,11 @@ function NetworkRun({ locale, shape, hidden }: { locale: Locale; shape: Pattern;
   const [at, seek] = useState(0);
   const [running, play] = useState(false);
   const [split, choose] = useState<Split>('fit');
+  const [point, select] = useState<number | null>(null);
+  function inspect(i: number | null) {
+    play(false);
+    select(i);
+  }
   const [previous, keep] = useState<{ name: string; snapshot: Epoch }>();
   const snap = history[at]!;
   const { net, epoch } = snap;
@@ -107,6 +113,7 @@ function NetworkRun({ locale, shape, hidden }: { locale: Locale; shape: Pattern;
     record([trace.start]);
     seek(0);
     choose('fit');
+    select(null);
     keep(undefined);
   };
   const fitName = zh ? '训练集' : 'Training',
@@ -154,7 +161,8 @@ function NetworkRun({ locale, shape, hidden }: { locale: Locale; shape: Pattern;
                 {points.map((d, i) => {
                   const wrong = runNet(net, d.x, d.y).out > 0.5 !== (d.side === 1);
                   return (
-                    <g key={i}>
+                    <g key={i} className="net-pick-dot" onClick={() => inspect(i)}>
+                      <circle className="net-hit" cx={X(d.x)} cy={Y(d.y)} r={10} />
                       {wrong && <circle cx={X(d.x)} cy={Y(d.y)} r="10" className="net-miss" />}
                       {d.side ? (
                         <circle cx={X(d.x)} cy={Y(d.y)} r="5.2" className="knob-dot-1" />
@@ -170,6 +178,16 @@ function NetworkRun({ locale, shape, hidden }: { locale: Locale; shape: Pattern;
                     </g>
                   );
                 })}
+                {point !== null && (
+                  <g
+                    transform={`translate(${X(points[point]!.x)} ${Y(points[point]!.y)})`}
+                    className="point-ring"
+                    aria-hidden
+                  >
+                    <circle r="15" />
+                    <path d="M-22 0h12M22 0H10M0-22v12M0 22V10" />
+                  </g>
+                )}
               </>
             )}
           </Plot>
@@ -186,7 +204,10 @@ function NetworkRun({ locale, shape, hidden }: { locale: Locale; shape: Pattern;
                 className={kind}
                 key={kind}
                 type="button"
-                onClick={() => choose(kind)}
+                onClick={() => {
+                  if (kind !== split) select(null);
+                  choose(kind);
+                }}
                 aria-pressed={split === kind}
               >
                 <span>{kind === 'fit' ? fitName : checkName}</span>
@@ -263,6 +284,14 @@ function NetworkRun({ locale, shape, hidden }: { locale: Locale; shape: Pattern;
           </button>
         </p>
       )}
+      <PointInspector
+        locale={locale}
+        net={net}
+        points={points}
+        name={split === 'fit' ? fitName : checkName}
+        current={point}
+        onPoint={inspect}
+      />
       <details className="net-setup">
         <summary>{zh ? '查看训练设置与符号' : 'Training settings and symbols'}</summary>
         <p>

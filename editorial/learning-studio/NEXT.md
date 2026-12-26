@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## From a switch to a training example · 2026-12-26 UTC
+
+Five existing lessons now let readers change the inputs and inspect the calculated result. [Sources](networks.sha256) and [review](RESEARCH.md) are scoped to these changes. Codex checked 489 files, six calculation tests and all five new browser cases. The last replay assertion passed on rerun after comparing rendered text consistently. The original 45 lessons and publication counts are unchanged.
+
+
 ## Visual math and the sales experiment · 2026-12-26 UTC
 
 [These 31 files](geometry.sha256) cover 18 existing activities across the first, math, learning and language-model modules. See [numerical checks](RESEARCH.md) and [the visual review](ART-DIRECTION.md). Codex checked 483 TypeScript and Astro files, 245 unit tests and the prose scanner. All 18 Chrome tests in `lessons.spec.ts` and `lesson-geometry.spec.ts` passed against the live preview, including both mobile course traversals. The final static build and all-site checks follow the lesson refinements. No article, lab or guide count changed.

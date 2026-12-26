@@ -58,3 +58,9 @@ The grid, compact right-hand instrument and controls in the first example set th
 - **23 · sales.** The wide chart starts at two cups per degree on the 20 °C day, so the first pair reads 62 and 40. Both glasses share a linear scale. Day buttons and the graph select the same row. Weight, day, observed sales and prediction are separate. A negative guess in the two-parameter version appears below zero with a warning. The calculator keeps all five rows and the future 28 °C case separate.
 
 The motion stops at the target in reduced-motion mode. Readers can choose steps, change inputs and undo updates without dragging. Full-screen mode keeps the running React island and its state.
+
+## Hidden units · 24
+
+The XOR instrument pairs two real switches with the four possible input pairs and an accessible truth table. Cyan carries h₁, violet carries h₂ and amber indicates the output. The diagram preserves all six edges, including zero contributions. The circuit is drawn from SVG geometry and CSS, with a short pulse per change. Three numerical readouts stay visible, with five steps for the explanation. On a phone the equation stack follows the circuit. The duplicate title and decorative subtitle in the concept yield to the existing heading, and the proof gets a real input square with crossing diagonals.
+
+The same visual convention pairs a coloured mark with an explicit value in the ReLU, single-neuron, backpropagation and training examples. The ReLU graph includes every hinge and the full extrema of its components. The error inspector follows a selected observation through the live network, with a keyboard alternative to clicking points. Positive and negative logit contributions extend from a common centre. In the backpropagation example the two candidate weights, their loss and the finite differences belong in a disclosure, leaving the original five-step diagram in view on entry.

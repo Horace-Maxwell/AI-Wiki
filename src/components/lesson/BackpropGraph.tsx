@@ -4,6 +4,7 @@ import { backprop } from '../../lib/lesson-nets';
 import { show } from '../../lib/lesson-math';
 import type { Locale } from '../../lib/types';
 import './backprop.css';
+import GradientInspector from './GradientInspector';
 
 interface Box {
   x: number;
@@ -294,6 +295,7 @@ export default function BackpropGraph({ locale }: { locale: Locale }) {
           <ArrowRight size={19} />
         </button>
       </div>
+      <GradientInspector key={revision} locale={locale} w1={w1} w2={w2} index={step} />
       <div className="bp-weights">
         {(
           [
