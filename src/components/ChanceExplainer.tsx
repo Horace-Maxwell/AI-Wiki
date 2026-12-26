@@ -5,15 +5,15 @@ import {
   fits,
   follow,
   garden,
-  move,
   sample,
-  see,
   update,
   worlds,
   type Chain,
   type Seen,
 } from '../lib/chance-lab';
 import { showFine } from '../lib/lesson-math';
+import { bayesMath, gardenMath, weatherMath } from '../lib/chance-equations';
+import { MathLine } from './studio/MathLine';
 import type { Locale } from '../lib/types';
 import { Choice, Slider } from './lesson/kit';
 import '../styles/transformer-explainer.css';
@@ -101,7 +101,7 @@ const copy = {
     worldsText:
       'The chance of one world is the product of one number per item. Cross out the worlds that do not fit what you know. An item’s chance is the sum of the worlds where it is true, divided by the sum of all that are left.',
     world: 'chance',
-    sumOf: (i: string) => `Chance of “${i}”:`,
+    sumOf: (i: string) => `Chance of “${i}”`,
     ask: 'Work out',
     never: 'With these numbers that can never happen.',
     table: 'Change the table of',
@@ -179,7 +179,7 @@ const copy = {
     worldsText:
       '一种情况的概率，是每件事各出一个数，全部乘起来。先划掉和你知道的不符的情况。某件事的概率，等于它为真的那些情况之和，除以剩下所有情况之和。',
     world: '概率',
-    sumOf: (i: string) => `“${i}”的概率：`,
+    sumOf: (i: string) => `“${i}”的概率`,
     ask: '算哪一个',
     never: '按这些数，这不可能发生。',
     table: '修改这张表',
@@ -272,6 +272,9 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
   const story = useMemo(() => bestStory(chain, days), [chain, days]);
   const trace = weatherTrace(chain, days);
   const changes = gardenChanges(net, seen, ask);
+  const resultMath = bayesMath(check, positive);
+  const evidenceMath = gardenMath(belief.all, belief.yes[ask]);
+  const weather = weatherMath(chain, days, day, path);
   useEffect(() => {
     const page = new URLSearchParams(location.search);
     const key = scenarios.indexOf(page.get('model') ?? '');
@@ -467,12 +470,28 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
 
                 <b>{t.rule}</b>
                 <p className="tx-note">{t.ruleText}</p>
-                <p className="ex-math">
-                  {n3(before)} × {n3(positive ? hit : 1 - hit)} ÷ ({n3(before)} ×{' '}
-                  {n3(positive ? hit : 1 - hit)} + {n3(1 - before)} ×{' '}
-                  {n3(positive ? alarm : 1 - alarm)}) ≈ {n3(r.yes)} ÷ {n3(r.yes + r.no)} ≈{' '}
-                  <b>{n3(r.after)}</b>
-                </p>
+                {resultMath && (
+                  <>
+                    <p className="tx-note">
+                      {tr(
+                        'H means the condition is present. A and B count the shares of the whole population with this result, first with the condition, then without it.',
+                        'H 表示有病。A 和 B 分别表示得到该结果的患病者和健康者各占总人群的比例。',
+                      )}
+                    </p>
+                    <MathLine
+                      zh={zh}
+                      compact
+                      label={tr('Two ways to get this result', '得到该结果的两组人')}
+                      {...resultMath.contributions}
+                    />
+                    <MathLine
+                      zh={zh}
+                      compact
+                      label={tr('Among those with this result', '只看得到这个结果的人')}
+                      {...resultMath.share}
+                    />
+                  </>
+                )}
                 <div className="tx-examples">
                   <button
                     type="button"
@@ -614,14 +633,19 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
                 value={ask}
                 onChange={setAsk}
               />
-              {belief.all ? (
-                <p>
-                  {t.sumOf(t.items[ask]!)}{' '}
-                  <span className="ex-math">
-                    {n3(belief.yes[ask]! * belief.all)} ÷ {n3(belief.all)} ={' '}
-                    <b>{pct(belief.yes[ask])}</b>
-                  </span>
-                </p>
+              {evidenceMath ? (
+                <>
+                  <p>
+                    {tr(
+                      'E is everything you observed. Add the probabilities of all matching rows for the denominator. For the numerator, keep just the rows where the chosen event Q is also true.',
+                      'E 代表已知的全部证据。分母加总符合证据的所有行。分子只加其中所选事件 Q 也为真的行。',
+                    )}
+                  </p>
+                  <MathLine zh={zh} compact label={t.sumOf(t.items[ask]!)} {...evidenceMath} />
+                  <p>
+                    {t.sumOf(t.items[ask]!)} <b>{pct(belief.yes[ask])}</b>
+                  </p>
+                </>
               ) : (
                 <p>{t.never}</p>
               )}
@@ -1001,32 +1025,76 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
               ) : (
                 <>
                   <p>{t.predict}</p>
-                  <p className="ex-math">
-                    {n3(path.now[day - 1]![0])} × {n3(move(chain, 0, 1))} +{' '}
-                    {n3(path.now[day - 1]![1])} × {n3(move(chain, 1, 1))} ≈{' '}
-                    <b>{n3(path.guess[day]![1])}</b>
+                  <p className="tx-note">
+                    {tr(
+                      'Here p is the chance of rain after the previous observation, s the chance of unchanged weather and q the new forecast.',
+                      'p 是结合上一次观察后的下雨概率，s 是天气不变的概率，q 是本次的新预测。',
+                    )}
                   </p>
                 </>
               )}
+              <MathLine
+                zh={zh}
+                compact
+                label={tr('Before observing today', '看到今天的证据前')}
+                {...weather.forecast}
+              />
               {days[day] === undefined ? (
-                <p>{t.correctNone}</p>
+                <p>
+                  {t.correctNone}{' '}
+                  {tr(
+                    'We use a likelihood of 1 for both weather states.',
+                    '两种天气的似然都取 1。',
+                  )}
+                </p>
               ) : (
                 <>
                   <p>{t.correct}</p>
-                  <ul className="ex-rows">
-                    {([1, 0] as const).map((s) => (
-                      <li key={s} className="ex-math">
-                        {t.sky[s]}: {n3(path.guess[day]![s])} × {n3(see(chain, s, days[day]))} ≈{' '}
-                        {n3(path.guess[day]![s] * see(chain, s, days[day]))}
-                      </li>
-                    ))}
-                  </ul>
+                  <p className="tx-note">
+                    {tr(
+                      'R means rain, D means dry. Each likelihood ℓ is the chance of today’s observation in that weather. The two weights w still need to be divided by their sum.',
+                      'R 表示下雨，D 表示晴天。似然 ℓ 指对应天气下出现今天这条观察的概率。两个权重 w 还要除以它们的总和。',
+                    )}
+                  </p>
+                  <MathLine
+                    zh={zh}
+                    compact
+                    label={tr('Weight each possibility', '给两种天气加权')}
+                    {...weather.weigh}
+                  />
                   <p>
                     {t.scaled} <b>{n3(path.now[day]![1])}</b>
                   </p>
                 </>
               )}
-              {day < days.length - 1 && <p>{t.back(n3(path.later[day]![1]))}</p>}
+              <MathLine
+                zh={zh}
+                compact
+                label={tr('After observing today', '计入今天的证据后')}
+                {...weather.normalize}
+              />
+              {day < days.length - 1 && (
+                <>
+                  <p>{t.back(n3(path.later[day]![1]))}</p>
+                  <details className="pr-smoothing">
+                    <summary>
+                      {tr('How later observations change this day', '以后的观察怎样改变今天的判断')}
+                    </summary>
+                    <p>
+                      {tr(
+                        'Each β is the probability of all later observations given today’s weather. Start with 1 on the last day, then work backward. At each step, add the contributions of the two possible next states, weighted by their transition and observation probabilities.',
+                        'β 表示给定今天天气时，随后全部证据出现的概率。最后一天没有后续证据，先取 1，再逐日倒推。下一天可能晴，也可能雨，两种情形分别乘上转移概率和观察概率后相加。',
+                      )}
+                    </p>
+                    <MathLine
+                      zh={zh}
+                      compact
+                      label={tr('Rain given the whole week', '结合整周证据的下雨概率')}
+                      {...weather.later}
+                    />
+                  </details>
+                </>
+              )}
               <Sequences zh={zh} trace={trace} sky={t.sky} at={day} go={visit} />
             </div>
           </div>

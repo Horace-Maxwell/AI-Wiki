@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## When a prediction changes · 2026-12-26 UTC
+
+Six optimizer updates, four surfaces, the regularized curve, conditional probability, a garden network and the weather example use the current numeric state. Passed 28 unit tests, 10 local browser interactions and 120 sampled layouts. The older full static build remains under test.
+
+
 ## Gates, pixels and the operations between them · 2026-12-26 UTC
 
 Memory and convolution now expose 13 interactive calculation states in both languages, including gate links, current activations, an expandable trace and custom filter arithmetic. Ten targeted unit tests and nine development-browser tests passed. The worked math scan covered 170 equation pairs in 130 layouts. The full run on 995b007b8 is in progress.

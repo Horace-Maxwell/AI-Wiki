@@ -4,6 +4,8 @@ const port = Number(process.env.AI_WIKI_READER_PORT ?? 4323);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid preview port');
 const base = 'http://127.0.0.1:' + port;
 const entries = {
+  chance: ['test', 'negative', 'network', 'weather', 'missing', 'initial'],
+  optimizers: ['sgd', 'momentum', 'nesterov', 'adagrad', 'rmsprop', 'adam'],
   memory: [
     'rnn-new',
     'gru-reset',
@@ -62,7 +64,34 @@ async function visit(lang) {
     for (const id of entries[name]) {
       const tab = id === 'rounding' ? 'compress' : id;
       const step = page.locator('[data-step="' + tab + '"]');
-      if (name === 'memory') {
+      if (name === 'chance') {
+        if (id === 'negative') await page.locator('.pr-check .knob-choice button').last().click();
+        else if (id === 'network' || id === 'weather')
+          await page
+            .locator('.pr-lab .ex-steps button')
+            .nth(id === 'network' ? 1 : 2)
+            .click();
+        else if (id === 'missing' || id === 'initial')
+          await page
+            .locator('.pr-sequences button')
+            .nth(id === 'missing' ? 4 : 0)
+            .click();
+      } else if (name === 'optimizers') {
+        const i = entries.optimizers.indexOf(id);
+        await page.locator('.op-math .knob-choice button').nth(i).click();
+        if (i % 2)
+          await page
+            .locator('.op-settings .knob-choice')
+            .last()
+            .locator('button')
+            .nth(i % 3)
+            .click();
+        if (i > 3)
+          await page
+            .locator('.op-reg .knob-choice button')
+            .nth(i - 3)
+            .click();
+      } else if (name === 'memory') {
         const [net, part] = id.split('-');
         await page.locator('.ex-nets button').nth(['rnn', 'gru', 'lstm'].indexOf(net)).click();
         await page.locator('[data-gate="' + part + '"]').click();

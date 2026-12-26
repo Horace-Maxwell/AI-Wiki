@@ -7,7 +7,6 @@ import {
   fit,
   hidden,
   KEEP,
-  KEEP2,
   KEEP_RMS,
   lands,
   middles,
@@ -19,6 +18,8 @@ import {
   type Walker,
 } from '../lib/descent-lab';
 import { show, showFine } from '../lib/lesson-math';
+import { scheduleMath, lossMath, curveMath, updateMath } from '../lib/descent-equations';
+import { MathLine } from './studio/MathLine';
 import type { Locale } from '../lib/types';
 import { Choice, Slider } from './lesson/kit';
 import {
@@ -51,7 +52,6 @@ const n3 = (v: number) =>
   Math.abs(v) >= 1e4 || (v !== 0 && Math.abs(v) < 1e-6)
     ? `${v < 0 ? '−' : ''}${Math.abs(v).toExponential(1).replace('e+', '×10^')}`
     : showFine(v, 3);
-const par = (v: number) => (n3(v).startsWith('−') ? `(${n3(v)})` : n3(v));
 
 const copy = {
   en: {
@@ -379,6 +379,8 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
     fitted,
     line.map((x) => ({ x, y: hidden(x) })),
   );
+  const currentLoss = lossMath(name, now?.at ?? current);
+  const regularized = curveMath(fitted, kind, strength, dataError, bump, bumpX);
   return (
     <div className="tx op-lab">
       <div className="tx-examples op-lands" role="group" aria-label={t.land}>
@@ -570,6 +572,38 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
           value={look}
           onChange={select}
         />
+        {!cutoff && (
+          <>
+            <p>
+              {tr(
+                'The surface gives the loss L at a point (x, y). Its two partial derivatives measure how fast the loss changes when you move along just one axis.',
+                '曲面上每一点 (x, y) 的高度对应损失 L。沿任一坐标轴移动一点，损失变化有多快？两个偏导数分别告诉你答案。',
+              )}
+            </p>
+            <div className="op-expression">
+              <MathLine
+                zh={zh}
+                compact
+                label={tr('Loss before the move', '移动前的损失')}
+                {...currentLoss.objective}
+              />
+              <MathLine
+                zh={zh}
+                compact
+                label={tr('Slopes before adding noise', '加噪声前的坡度')}
+                {...currentLoss.derivative}
+              />
+              {now && (
+                <MathLine
+                  zh={zh}
+                  compact
+                  label={tr('Rate for this update', '本步学习率')}
+                  {...scheduleMath(plan, rate, step, STEPS)}
+                />
+              )}
+            </div>
+          </>
+        )}
         {now && (gone(now.at) || gone(now.to)) && <p>{t.lost}</p>}
         {cutoff && (
           <p>
@@ -592,17 +626,16 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
         {now && (
           <p>
             {tr(
-              'The gradient is a pair of slopes, one for each coordinate. Add the two moves to the old coordinates to get the new point.',
-              '梯度包含两个坡度，每个坐标对应一个。将两个位移分别加到原来的坐标上，就得到新位置。',
-            )}{' '}
-            {dir(now.at)} + {dir(now.move)} ≈ {dir(now.to)}
+              'For each coordinate, g is its slope with any simulated noise added. Multiply the direction by the learning rate η and reverse its sign. Add the resulting change Δ to the old coordinate.',
+              '下面按坐标拆开计算。g 是该方向加上模拟噪声后的坡度。把更新方向乘以学习率 η，再取相反数，得到位移 Δ。把它加回原坐标。',
+            )}
           </p>
         )}
         {now && ['adagrad', 'adam', 'rmsprop'].includes(look) && (
           <p className="tx-note">
             {tr(
-              'The denominator adds 10⁻⁸ after taking the square root. This prevents division by zero when the squared gradient history is empty.',
-              '先开平方，再给分母加 10⁻⁸。即使之前的坡度全为零，也不会除以零。',
+              'The denominator d adds ε = 10⁻⁸ after taking the square root. This prevents division by zero when the squared gradient history is empty.',
+              '计算分母 d 时，先开平方，再加 ε = 10⁻⁸。即使之前的坡度全为零，也不会除以零。',
             )}
           </p>
         )}
@@ -612,8 +645,7 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
               const g = now.slope[i];
               const n = Math.min(step, paths[look].length);
               const old = n > 1 ? paths[look][n - 2]! : undefined;
-              const was = { m: old?.m[i] ?? 0, v: old?.v[i] ?? 0 };
-              const r = showFine(now.rate, 4);
+              const calc = updateMath(look, now, old, n, i);
               return (
                 <div key={i}>
                   <b>
@@ -623,47 +655,45 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
                     {t.slope}: {n3(g)}
                     {noise > 0 && ` (${t.noisy})`}
                   </p>
-                  {(look === 'momentum' || look === 'nesterov') && (
-                    <p>
-                      {t.speed}: {KEEP} × {par(was.m)} + {par(g)} = {n3(now.m[i])}
-                    </p>
+                  {calc.speed && (
+                    <MathLine
+                      zh={zh}
+                      label={look === 'adam' ? t.avg : t.speed}
+                      compact
+                      {...calc.speed}
+                    />
                   )}
-                  {look === 'adam' && (
-                    <p>
-                      {t.avg}: {KEEP} × {par(was.m)} + {showFine(1 - KEEP, 1)} × {par(g)} ={' '}
-                      {n3(now.m[i])}
-                      <br />
-                      {t.avg2}: {KEEP2} × {par(was.v)} + {showFine(1 - KEEP2, 3)} × {par(g)}² ={' '}
-                      {showFine(now.v[i], 5)}
-                      <br />
-                      {t.fixed} · {n3(now.m[i])} ÷ (1 − {KEEP}
-                      <sup>{n}</sup>) ≈ {n3(now.m[i] / (1 - KEEP ** n))}
-                      <br />
-                      {n3(now.v[i])} ÷ (1 − {KEEP2}
-                      <sup>{n}</sup>) ≈ {n3(now.v[i] / (1 - KEEP2 ** n))}
-                    </p>
+                  {calc.acc && (
+                    <MathLine
+                      zh={zh}
+                      label={look === 'adagrad' ? t.sum : t.avg2}
+                      compact
+                      {...calc.acc}
+                    />
                   )}
-                  {look === 'adagrad' && (
-                    <p>
-                      {t.sum}: {n3(was.v)} + {par(g)}² = {n3(now.v[i])}
-                    </p>
+                  {calc.correctM && (
+                    <MathLine
+                      zh={zh}
+                      label={tr('Correct the first moment', '一阶矩偏差修正')}
+                      compact
+                      {...calc.correctM}
+                    />
                   )}
-                  {look === 'rmsprop' && (
-                    <p>
-                      {t.avg2}: {KEEP_RMS} × {par(was.v)} + {showFine(1 - KEEP_RMS, 1)} × {par(g)}²
-                      = {n3(now.v[i])}
-                    </p>
+                  {calc.correctV && (
+                    <MathLine
+                      zh={zh}
+                      label={tr('Correct the second moment', '二阶矩偏差修正')}
+                      compact
+                      {...calc.correctV}
+                    />
                   )}
-                  <p className="ex-math">
-                    {t.move}: {look === 'sgd' && `−${r} × ${par(g)}`}
-                    {look === 'momentum' && `−${r} × ${par(now.m[i])}`}
-                    {look === 'nesterov' && `−${r} × (${n3(g)} + ${KEEP} × ${par(now.m[i])})`}
-                    {(look === 'adagrad' || look === 'rmsprop') &&
-                      `−${r} × ${par(g)} ÷ (√${n3(now.v[i])} + 10⁻⁸)`}
-                    {look === 'adam' &&
-                      `−${r} × ${par(now.m[i] / (1 - KEEP ** n))} ÷ (√${n3(now.v[i] / (1 - KEEP2 ** n))} + 10⁻⁸)`}{' '}
-                    ≈ <b>{n3(now.move[i])}</b>
-                  </p>
+                  <MathLine zh={zh} label={t.move} compact {...calc.move} />
+                  <MathLine
+                    zh={zh}
+                    label={tr('New coordinate', '新的坐标')}
+                    compact
+                    {...calc.position}
+                  />
                 </div>
               );
             })}
@@ -824,6 +854,12 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
               {n3(bumpW)}.
             </p>
           </div>
+          <MathLine
+            zh={zh}
+            label={tr('Why the peak contributes its own weight', '为什么峰顶的贡献正好是权重')}
+            compact
+            {...regularized.kernel}
+          />
           <p>
             {t.biggest(show(Math.max(...fitted.w.map(Math.abs))))}{' '}
             {t.off(fitted.w.filter((w) => w === 0).length)}
@@ -885,6 +921,18 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
               <b>{n3(truth)}</b>
             </p>
           </div>
+          <p className="tx-note">
+            {tr(
+              'The fit uses the mean squared error on the dots plus a penalty R on the 15 weights. The intercept b is free. The reference curve is only for evaluation.',
+              '拟合时，把样本点上的均方误差与 15 个权重的惩罚项 R 相加。截距 b 不受惩罚。真实曲线只用来检验拟合结果。',
+            )}
+          </p>
+          <MathLine
+            zh={zh}
+            compact
+            label={tr('What the fit minimizes', '拟合要最小化的量')}
+            {...regularized.objective}
+          />
           <p>
             {tr(
               'The second error uses 121 equally spaced points on the noiseless curve. With the original data, try L2 at level 6 and compare the errors.',

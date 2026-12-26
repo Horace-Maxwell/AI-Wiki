@@ -122,7 +122,7 @@ export function descend(
   return out;
 }
 
-// --- Keeping weights small: a curve made of nine bumps, fitted to a few noisy dots. ---
+// --- Keeping weights small: a curve made of fifteen bumps, fitted to a few noisy dots. ---
 export const hidden = (x: number) => Math.sin(2.6 * x) * 0.8;
 export function dots(count: number, noise: number, seed: number) {
   const random = seeded(seed);

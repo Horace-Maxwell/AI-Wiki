@@ -232,3 +232,7 @@ Compared the first exercise, quick attention example and the study ribbon with t
 ### Gates and filters · 26 December 2026 UTC
 
 Checked the GRU at 1360, the LSTM at 1420 and 330, and the image classifier and scan at 1440, 1180 and 390. The unit diagram shows one symbolic update with the live substitution in cyan. A selectable gate table reveals the matching derivation, with an optional expansion for the individual products. Preserved the diagram colors and the ability to choose any gate for a separate intervention. In vision, the formula uses the same cells and ordering as the matrix views. The custom filter explains one-based positions in the padded image separately from zero-based offsets. The repeat sweep through all five image stages and eight cell rows had no overflow in 130 layouts.
+
+### When a prediction changes · 26 December 2026 UTC
+
+Checked the paired Adam columns, weather inference and phone-sized test update. A small grid connects the shape of the loss, the two derivatives and the chosen schedule. Kept the existing rotating view. Give the longer Nesterov rate its own row. The weather panel now separates the forecast, observation and filtered probabilities. A disclosure shows how later observations affect the result. No scrolling or errors on the repeated five-width sweep of 172 pairs.
