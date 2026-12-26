@@ -47,11 +47,18 @@ export function rehypeMathFocus() {
     // fallback can be mistaken for a successfully rendered formula.
     const failure = file.messages.find((message) => message.source === 'rehype-katex');
     if (failure) file.fail(failure);
+    // Use positions in the published body. Both languages have the same display
+    // lines in the same order. Keep the targets in the HTML for script-free links.
+    const data = file.data?.astro?.frontmatter;
+    let displayed = 0;
     function walk(node) {
-      if (node.type === 'element' && node.properties?.className?.includes('katex-display'))
+      if (node.type === 'element' && node.properties?.className?.includes('katex-display')) {
         node.properties.tabIndex = 0;
+        if (data?.topic) node.properties.id = 'equation-' + ++displayed;
+      }
       for (const child of node.children ?? []) walk(child);
     }
     walk(tree);
+    if (data?.topic) data.equationCount = displayed;
   };
 }

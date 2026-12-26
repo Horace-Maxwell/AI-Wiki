@@ -14,6 +14,7 @@ const idSet = new Set(
     .map((l) => l.split('|')[0]),
 );
 const byLang = [];
+const equations = new Map();
 for (const lang of languages) {
   const scenes = load(join(base, lang, 'visual-index.json'));
   const resources = load(join(base, lang, 'resource-index.json'));
@@ -58,6 +59,32 @@ for (const lang of languages) {
     const page = check('/' + lang + '/wiki/' + item.topic + '/', item.anchor);
     assert(page.includes('data-anim="' + item.url + '"'), item.url);
     if (item.anchor === 'diagram') {
+      const lines = [
+        ...page.matchAll(/<span class="katex-display"([^>]*)>([\s\S]*?)<\/annotation>/g),
+      ];
+      assert.equal(lines.length, (page.match(/class="katex-display"/g) ?? []).length, item.topic);
+      const formulas = lines.map(([, properties, content], i) => {
+        assert(
+          properties.includes('id="equation-' + (i + 1) + '"'),
+          item.topic + ' missing display anchor ' + (i + 1),
+        );
+        const tex = content.split('<annotation encoding="application/x-tex">')[1];
+        assert(tex?.trim(), item.topic + ' empty formula ' + (i + 1));
+        assert(!content.includes('class="katex-display"'), item.topic + ' missing math semantics');
+        return tex;
+      });
+      assert.equal(
+        page.includes('id="formula-index"'),
+        formulas.length > 0,
+        item.topic + ' equation navigator',
+      );
+      if (lang === 'en') equations.set(item.topic, formulas);
+      else
+        assert.deepEqual(
+          formulas,
+          equations.get(item.topic),
+          item.topic + ' bilingual display math',
+        );
       const opening = page.indexOf('id="diagram"');
       assert(
         opening > 0 && opening < page.indexOf('id="plain-title"'),
@@ -143,6 +170,13 @@ for (const lang of languages) {
   );
 }
 assert.deepEqual(byLang[0], byLang[1]);
+const counts = Array.from(equations.values(), (v) => v.length);
+console.log(
+  counts.filter(Boolean).length,
+  'article pairs with math,',
+  counts.reduce((s, n) => s + n, 0),
+  'matching TeX lines with numbered fragments per language.',
+);
 console.log(
   'Bilingual resource paths, diagram IDs, ordered step counts, fragments and local assets checked.',
 );

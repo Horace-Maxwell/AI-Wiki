@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Read, share or copy a numbered equation · 2026-12-26 UTC
+
+Try /en/wiki/softmax/#equation-3 or /zh/wiki/transformer/#equation-1. The compiled article links and the paired TeX comparison require the next built-site run. Map previews should use those same lines.
+
+
 ## Start a course with a worked example · 2026-12-26 UTC
 
 Try /en/courses/#course-stanford-cs336 or /zh/courses/?subject=robotics. Both directories are tested. Continue the formula controls into the article reader.

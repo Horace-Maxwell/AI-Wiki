@@ -272,3 +272,7 @@ Concept 59 and original transparent art 60. Kept the seven lit markers, navy fie
 ### Start a course with a worked example · 26 December 2026 UTC
 
 Concept 61. Reused the clear-background surface, code terminal and layer sprites. The first desktop design showed opaque square tiles, replaced after checking the actual app. Display the real syllabus prerequisites and course counts. The navy thumbnail opens the subject’s diagram. Use one column and a native subject picker on small screens.
+
+### Read, share or copy a numbered equation · 26 December 2026 UTC
+
+Kept the math central in a light or dark reading band. At phone sizes the equation number and source control move below the math to free horizontal space. A native dialog collects the lines next to their actual section titles. Its overflow indicators follow viewport changes. Cloned math keeps the original accessibility layer, and is removed when the dialog closes.
