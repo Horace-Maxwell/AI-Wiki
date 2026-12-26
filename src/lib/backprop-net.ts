@@ -43,7 +43,7 @@ export function forward(net: Mlp, input: readonly number[]) {
 /** −ln of the probability given to the right answer, worked out from z so it never overflows. */
 export const lossOf = (net: Mlp, input: readonly number[], side: number) => {
   const z = forward(net, input).z.at(-1)![0]!;
-  return Math.log1p(Math.exp(-Math.abs(z))) + Math.max(z, 0) - side * z;
+  return Math.log1p(Math.exp(-Math.abs(z))) + Math.max(side ? -z : z, 0);
 };
 
 /** Slopes of the loss for one dot, from the output back to the first layer. */
@@ -53,8 +53,10 @@ export function backward(net: Mlp, input: readonly number[], side: number) {
   const dz: number[][] = [];
   /** da[l] belongs to the outputs of layer l; the last one is the slope at p. */
   const da: number[][] = [];
-  dz[last] = [seen.out - side];
-  da[last] = [side ? -1 / seen.out : 1 / (1 - seen.out)];
+  dz[last] = [side ? -sigmoid(-seen.z[last]![0]!) : seen.out];
+  const z = seen.z[last]![0]!;
+  // Avoid cancellation in the complement when p rounds to 1.
+  da[last] = [side ? -(1 + Math.exp(-z)) : 1 + Math.exp(z)];
   for (let l = last - 1; l >= 0; l--) {
     da[l] = net.w[l]!.map((_, j) =>
       net.w[l + 1]!.reduce((s, row, k) => s + dz[l + 1]![k]! * row[j]!, 0),
@@ -107,3 +109,80 @@ export const withWeight = (net: Mlp, l: number, j: number, i: number, value: num
       : rows.map((row, b) => (b !== j ? row : row.map((w, c) => (c === i ? value : w)))),
   ),
 });
+
+export type Parameter = { l: number; j: number; i?: number };
+export const readWeight = (net: Mlp, { l, j, i }: Parameter) =>
+  i === undefined ? net.b[l]![j]! : net.w[l]![j]![i]!;
+export const changeWeight = (net: Mlp, { l, j, i }: Parameter, value: number): Mlp =>
+  i === undefined
+    ? {
+        ...net,
+        b: net.b.map((row, a) => (a === l ? row.map((v, b) => (j === b ? value : v)) : row)),
+      }
+    : withWeight(net, l, j, i, value);
+export const slopeAt = (s: ReturnType<typeof slopes>, { l, j, i }: Parameter) =>
+  i === undefined ? s.db[l]![j]! : s.dw[l]![j]![i]!;
+export function checkParameter(
+  net: Mlp,
+  input: readonly number[],
+  side: number,
+  p: Parameter,
+  delta: number,
+) {
+  const base = readWeight(net, p);
+  const sample = (x: number) => {
+    const changed = changeWeight(net, p, base + x);
+    const pass = forward(changed, input);
+    return { loss: lossOf(changed, input, side), hidden: pass.z.slice(0, -1).flat() };
+  };
+  const lo = sample(-delta),
+    mid = sample(0),
+    hi = sample(delta);
+  const atCorner =
+    net.bend === 'relu' &&
+    lo.hidden.some((z, i) => {
+      const y = mid.hidden[i]!,
+        x = hi.hidden[i]!;
+      return Math.min(x, y, z) <= 0 && Math.max(x, y, z) > 0;
+    });
+  const center = (hi.loss - lo.loss) / (2 * delta);
+  const oneSided = (hi.loss - mid.loss) / delta;
+  const pass = backward(net, input, side);
+  const analytic = slopeAt({ dw: pass.dw, db: pass.dz }, p);
+  return {
+    analytic,
+    center,
+    oneSided,
+    lo: lo.loss,
+    hi: hi.loss,
+    mid: mid.loss,
+    atCorner,
+    error: Math.abs(analytic - center),
+  };
+}
+/** Preserve true sample indices and sharp spikes when the line is long. */
+export function lossPoints(losses: number[], buckets = 160) {
+  const d = Math.max(1, Math.ceil(losses.length / buckets));
+  const keep = new Set([0, losses.length - 1]);
+  for (let i = 0; i < losses.length; i += d) {
+    let low = i,
+      high = i;
+    for (let j = i + 1; j < Math.min(i + d, losses.length); j++) {
+      if (losses[j]! < losses[low]!) low = j;
+      if (losses[j]! > losses[high]!) high = j;
+    }
+    keep.add(low);
+    keep.add(high);
+  }
+  return losses.length
+    ? [...keep].sort((a, b) => a - b).map((step) => ({ step, loss: losses[step]! }))
+    : [];
+}
+export function singleStep(net: Mlp, data: readonly Dot[], rate: number) {
+  const next = move(net, slopes(net, data), rate);
+  // Very large rates with ReLU can blow up. Keep the last inspectable network.
+  const ok = [...next.w.flat(2), ...next.b.flat()].every(
+    (v) => Number.isFinite(v) && Math.abs(v) <= 100,
+  );
+  return ok ? next : undefined;
+}

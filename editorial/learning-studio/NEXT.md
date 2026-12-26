@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Backpropagation microscope · 2026-12-26 UTC
+
+The full lab now has a seven-frame signal diagram, all 25 parameters, a 60-dot comparison, one-sided and central checks, Python replication and reversible training. Checks passed on 522 files and 281 unit tests. All five studio programs, 24 responsive states and four targeted Chrome cases passed, including a live Python run. The full convolution workspace is next. The private remote still needs explicit destination approval.
+
+
 ## Inside a Transformer · 2026-12-26 UTC
 
 The full head view, positional keyboard navigation, six snapshots, token sampling, the source ledger and the common focus mode are live. The Astro check covered 513 files. All 276 unit tests and the four studio verification scripts passed. The 34 targeted Chrome cases passed across the first and corrected runs, including a 16-case recheck. The final 264 bilingual width checks passed on all eleven older explainer routes. Next, trace the loss through the 25 parameters of the backpropagation lab. The current local tip still needs the explicitly approved private push and a fresh static build.
