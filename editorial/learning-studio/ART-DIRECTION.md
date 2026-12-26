@@ -252,3 +252,7 @@ The existing point clouds and handwritten shape grid are enough. Keep the three 
 ### Check a project result by hand · 26 December 2026 UTC
 
 Use the space below the graphic for two calculations across the width of the workbench. Keep both visible during scrubbing. A letter’s interval occupies exactly its fraction of the strip. On the faces a two-tone frame points at one cell in both pictures. The game distribution has one selected bar, a range input for keyboard exploration and a distinct message for impossible outcomes. Inspected English and Chinese at 1450, 1370, 1130 and 390 px with light and dark examples.
+
+### Trace one place in a paper experiment · 26 December 2026 UTC
+
+After inspecting FlashAttention at 1290 and 1440 px, used two columns for long pairs on desktop, separated the partial count from both final results and moved definitions next to their traces. The narrow layout remains one column. Checked the attention mask in Chinese dark mode at 390 px, rotary arrows at 390 px, Adam at 390 px and Chinese diffusion at 1280 px. The sticky paper bar leaves reset visible after a real fragment click.

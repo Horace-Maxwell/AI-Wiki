@@ -1,4 +1,17 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { MathLine } from './MathLine';
+import Formula from '../lesson/Formula';
+import { useLocaleCarry } from './useLocaleCarry';
+import {
+  paperSolution,
+  readTile,
+  sampleScores as scores,
+  sampleValues as v,
+  paperFocusCount,
+  paperStart,
+  recoverPaper,
+} from '../../lib/paper-equations';
+import { number as f } from '../../lib/worked';
 import { ArrowRight, RotateCcw } from 'lucide-react';
 import type { Locale } from '../../lib/types';
 import type { ExperimentKind, PaperDemo } from '../../data/paper-experiments';
@@ -6,12 +19,12 @@ import * as m from '../../lib/paper-lab';
 import { pct, fine, Switches, VisualBar } from './StudioSteps';
 import { formatNumber } from '../../lib/kv-lab';
 import { range } from '../../lib/question-math';
-import { QuestionPlot, MiniCaption } from './QuestionPlots';
+import { QuestionPlot } from './QuestionPlots';
 import '../../styles/studio.css';
 import '../../styles/paper-examples.css';
 
 const num = (a: number) => String(Number(a.toFixed(3)));
-const vars = (a: number[]) => a.map(num).join(', ');
+
 const fmt = (a: number) => formatNumber(a);
 function Flow({ items }: { items: ReactNode[] }) {
   return (
@@ -50,9 +63,7 @@ function Bars({
     </div>
   );
 }
-function Formula({ children }: { children: ReactNode }) {
-  return <div className="read-formula">{children}</div>;
-}
+
 function Cells({ values, tone }: { values: ReactNode[]; tone: (i: number) => number }) {
   return (
     <div className="read-cells">
@@ -64,12 +75,45 @@ function Cells({ values, tone }: { values: ReactNode[]; tone: (i: number) => num
     </div>
   );
 }
-function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: boolean }) {
-  const [mode, change] = useState(0);
+function Experiment({
+  kind,
+  n,
+  zh,
+  mode,
+  focus,
+  change,
+  pick,
+}: {
+  kind: ExperimentKind;
+  n: number;
+  zh: boolean;
+  mode: number;
+  focus: number;
+  change: (x: number) => void;
+  pick: (i: number) => void;
+}) {
+  const solutions = paperSolution(kind, n, mode, focus);
+  const calc = (
+    <section
+      className="read-solve"
+      aria-live="polite"
+      aria-label={zh ? '公式与代入' : 'Equations with numbers'}
+    >
+      {solutions.map((s, k) => (
+        <MathLine key={k} zh={zh} compact label={zh ? s.zh : s.en} rule={s.rule} value={s.value} />
+      ))}
+    </section>
+  );
+  const inspect = (en: string, cn: string, titles: string[]) => (
+    <div className="read-choose">
+      <span>{zh ? cn : en}</span>
+      <Switches label={zh ? cn : en} items={titles} index={focus} change={pick} />
+    </div>
+  );
   const t = (en: string, cn: string) => (zh ? cn : en);
   switch (kind) {
     case 'attention': {
-      const { logits, weights, values, output } = m.attentionRow(1, mode === 1, n);
+      const { logits, weights, values } = m.attentionRow(1, mode === 1, n);
       return (
         <>
           <Switches
@@ -90,20 +134,32 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
           </p>
           <div className="read-attention">
             {logits.map((s, i) => (
-              <div key={i} data-hidden={!mode && i > 1}>
+              <button
+                key={i}
+                type="button"
+                aria-pressed={focus === i}
+                data-hidden={!mode && i > 1}
+                onClick={() => pick(i)}
+              >
                 <b>
                   {zh ? '词' : 'Word'} {i + 1}
                 </b>
                 <span>{!mode && i > 1 ? '−∞' : num(s)}</span>
                 <VisualBar fraction={weights[i]!} warm={i === 3} />
                 <strong>{pct(weights[i]!)}</strong>
-              </div>
+                <small>
+                  {t('Value', '值')} {values[i]}
+                </small>
+              </button>
             ))}
           </div>
-          <Formula>
-            V = [{vars(values)}] <br />
-            {weights.map((w, i) => num(w) + ' × ' + values[i]).join(' + ')} ≈ <b>{num(output)}</b>
-          </Formula>
+          <small>
+            {t(
+              'Choose any word. S contains the positions the reader can see. The slider gives the score before masking.',
+              '任选一个词。S 是当前位置能看到的词序号集合。滑块给出加遮罩前的分数。',
+            )}
+          </small>
+          {calc}
           <p>
             {mode
               ? t(
@@ -128,15 +184,23 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
       const u = 2 * n;
       return (
         <>
-          <Flow items={[`w = ${n}`, `u = 2w = ${num(u)}`, `L = u² + 3u = ${num(u * u + 3 * u)}`]} />
+          <Flow
+            items={[
+              <Formula tex={`w=${f(n)}`} />,
+              <Formula tex={`u=2w=${f(u)}`} />,
+              <Formula tex={`L=u^2+3u=${f(u * u + 3 * u)}`} />,
+            ]}
+          />
           <div className="read-fork">
-            <span>u² → 2u = {num(2 * u)}</span>
+            <span>
+              <Formula tex={String.raw`u^2\to 2u=${f(2 * u)}`} />
+            </span>
             <b>+</b>
-            <span>3u → 3</span>
+            <span>
+              <Formula tex={String.raw`3u\to 3`} />
+            </span>
           </div>
-          <Formula>
-            dL/dw = ({num(2 * u)} + 3) × 2 = <b>{num(4 * u + 6)}</b>
-          </Formula>
+          {calc}
           <p>
             {t(
               'Both branches use u. Add their slopes at u before multiplying by 2 on the way back to w. Try w = 0. One branch goes quiet but the other still contributes.',
@@ -147,14 +211,24 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
       );
     }
     case 'adam': {
-      const { m: first, v, next } = m.adamFirst(n);
+      const { m: first, v } = m.adamFirst(n);
       return (
         <>
-          <Flow items={['g = ' + n, 'm = ' + fine(first), 'm̂ = ' + n]} />
-          <Flow items={['g² = ' + fine(n * n), 'v = ' + fine(v), 'v̂ = ' + fine(n * n)]} />
-          <Formula>
-            w₁ = 1 − 0.03 × {n} / (|{n}| + 10⁻⁸) ≈ <b>{fine(next)}</b>
-          </Formula>
+          <Flow
+            items={[
+              <Formula tex={`g=${f(n)}`} />,
+              <Formula tex={`m_1=${f(first)}`} />,
+              <Formula tex={String.raw`\hat m_1=${f(n)}`} />,
+            ]}
+          />
+          <Flow
+            items={[
+              <Formula tex={`g^2=${f(n * n)}`} />,
+              <Formula tex={`v_1=${f(v, 8)}`} />,
+              <Formula tex={String.raw`\hat v_1=${f(n * n)}`} />,
+            ]}
+          />
+          {calc}
           <p>
             {t(
               'Both averages start at zero. With decay rates 0.9 and 0.999, the first averages retain only 10% and 0.1% of their inputs. Divide those fractions back out. Later steps also reflect earlier gradients.',
@@ -168,13 +242,15 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
       return (
         <>
           <div className="read-fork">
-            <span>x = 2</span>
+            <span>
+              <Formula tex="x=2" />
+            </span>
             <b>+</b>
-            <span>F(x) = {n}</span>
+            <span>
+              <Formula tex={`F(x)=${f(n)}`} />
+            </span>
           </div>
-          <Formula>
-            y = x + F(x) = <b>{num(2 + n)}</b>
-          </Formula>
+          {calc}
           <p>
             {t(
               'Set the learned change to zero. The shortcut still carries the original 2. This scalar example assumes matching shapes and shows the addition before any following activation.',
@@ -205,12 +281,12 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
             <p>
               224 × 224 px
               <br />
-              {224 / side} × {224 / side} = <b>{count}</b> {t('patches', '个图块')}
+              {count} {t('patches', '个图块')} + 1 {t('class token', '个分类词元')}
               <br />
-              {t('Plus a class token', '再加一个分类词元')}
-              <br />({count} + 1)² = <b>{fmt(scores)}</b>
+              {fmt(scores)} {t('scores', '个分数')}
             </p>
           </div>
+          {calc}
           <p>
             {t(
               'Halve a patch side and you get four times as many patches. The final square counts pairwise scores in one full attention head, including the class token.',
@@ -225,7 +301,9 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
       return (
         <>
           <Bars labels={['A · 0°', 'B · 60°', 'C · 120°']} values={probs} />
-          <Formula>cos = [{vars(scores)}] → softmax(5 × cos)</Formula>
+          {inspect('Trace a caption', '选择描述', ['A', 'B', 'C'])}
+          <small>{scores.map((s, i) => 'ABC'[i] + ' · ' + num(s)).join('   /   ')}</small>
+          {calc}
           <p>
             {t(
               'Imagine an image and three captions as unit arrows. Their angles set the match scores. The toy scale is 5. The paper learns a scale and trains in both image-to-text and text-to-image directions.',
@@ -239,16 +317,19 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
       const words = ['cats', 'sit', 'on', 'windowsills'];
       return (
         <>
-          <small>{t('Fill in a gap', '填空 · 猫坐在窗台上')}</small>
+          <small>
+            {t('Fill in a gap · visible context S', '填空 · 可见上下文 S · 猫坐在窗台上')}
+          </small>
           <Cells
             values={words.map((w, i) => (i === n - 1 ? '?' : w))}
             tone={(i) => (i === n - 1 ? 2 : 1)}
           />
-          <small>{t('Predict the same word from a prefix', '根据前文猜同一个词')}</small>
+          <small>{t('Predict from prefix C', '根据前文 C 猜同一个词')}</small>
           <Cells
             values={words.map((w, i) => (i < n - 1 ? w : i === n - 1 ? '?' : '×'))}
             tone={(i) => (i < n - 1 ? 1 : i === n - 1 ? 2 : 0)}
           />
+          {calc}
           <p>
             {t(
               `The missing word is “${words[n - 1]}”. In this masking example a reader can use ${4 - n} words on its right. A next-word predictor can use none. The paper also tries leaving a selected token unchanged or replacing it at random.`,
@@ -264,9 +345,7 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
       return (
         <>
           <Bars labels={['A', 'B']} values={[a, b]} warm={1} />
-          <Formula>
-            {num(a)} × 0.9 + {num(b)} × 0.2 = <b>{num(0.9 * a + 0.2 * b)}</b>
-          </Formula>
+          {calc}
           <p>
             {t(
               'Suppose the same token gets probability 0.9 given passage A and 0.2 given B. This is one step of a token-level mixture. The retriever can change the answer even with the generator fixed.',
@@ -287,11 +366,7 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
             fmt={fmt}
             warm={1}
           />
-          <Formula>
-            ΔW = BA
-            <br />
-            2,048 × {n} + {n} × 512 = {fmt(adapter)} · <b>{pct(adapter / full)}</b>
-          </Formula>
+          {calc}
           <p>
             {t(
               'A maps 512 inputs to r numbers. B maps those to 2,048 outputs. The original matrix stays fixed. The bars count trainable entries for this layer. Can you find a rank where the two factors cost more?',
@@ -330,9 +405,14 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
               ))}
             </svg>
             <p>
-              Q = [{vars([...q])}]<br />K = [{vars([...k])}]<br />Q · K ≈ <b>{num(dot)}</b>
+              <Formula tex={String.raw`q^\top k\approx ${num(dot)}`} />
+              <br />
+              {t('Blue · query', '蓝色 · 查询')}
+              <br />
+              {t('Orange · key', '橙色 · 键')}
             </p>
           </div>
+          {calc}
           <p>
             {t(
               'Rotate the two unit vectors by another 30° together. Their coordinates change but the dot product stays fixed. One arrow is drawn shorter to keep both visible. Real heads use several frequencies.',
@@ -343,13 +423,10 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
       );
     }
     case 'budget': {
-      const { tokens } = m.trainingBudget(n);
       return (
         <>
           <QuestionPlot id="budget" n={n} zh={zh} />
-          <Formula>
-            6ND ≈ 7.68 × 10²⁰ FLOPs · D/N ≈ <b>{num(tokens / n)}</b>
-          </Formula>
+          {calc}
           <p>
             {t(
               'The curve holds a small illustrative training budget fixed. The authors estimated good allocations by training many models. The reported 70 billion parameters and 1.4 trillion tokens give a ratio of 20 for Chinchilla. Deployment cost and data quality can change the choice.',
@@ -360,28 +437,55 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
       );
     }
     case 'flash': {
-      const scores = [1, 2, -2, 4, -1, 3, 5, 0],
-        v = [4, -2, 1, 5, 3, 9, 2, 6],
-        r = m.blockRead(scores, v, n);
+      const { r, index, now } = readTile(n, focus);
       return (
         <>
-          <Cells values={scores} tone={(i) => 1 + (Math.floor(i / n) % 2)} />
-          <Formula>
-            V = [{vars(v)}]<br />
-            {t('Running result', '逐块更新')} · {r.stages.map((s) => num(s.output)).join(' → ')}
-          </Formula>
+          <p>
+            {t(
+              'Choose a tile. Each cell pairs a score with the value beneath it. The colored cells belong to tile T.',
+              '选中一个分块。每格上方是分数，下方是值。高亮的格子组成分块 T。',
+            )}
+          </p>
+          <div className="read-tiles">
+            {scores.map((s, i) => (
+              <button
+                type="button"
+                key={i}
+                onClick={() => pick(Math.floor(i / n))}
+                aria-pressed={index === Math.floor(i / n)}
+                data-alt={Math.floor(i / n) % 2 === 0}
+                aria-label={t(
+                  'Position ' + (i + 1) + ', score ' + s + ', value ' + v[i],
+                  '位置 ' + (i + 1) + '，分数 ' + s + '，值 ' + v[i],
+                )}
+              >
+                <b>{s}</b>
+                <span>{v[i]}</span>
+              </button>
+            ))}
+          </div>
+          {inspect(
+            'Trace tile',
+            '选择分块',
+            r.stages.map((_, i) => String(i + 1)),
+          )}
+          <small>
+            {t('Running output', '当前累计输出')} · {t('positions', '位置')} 1–
+            {now.start + now.width} / 8 · <b>{fine(now.output)}</b>
+          </small>
+          {calc}
           <div className="read-fork">
             <span>
-              {t('Full', '整行')} {fine(r.naive)}
+              {t('Full row · 8 positions', '整行 · 8 个位置')} {fine(r.naive)}
             </span>
             <span>
-              {t('Tiled', '分块')} {fine(r.output)}
+              {t('All tiles · 8 positions', '全部分块 · 8 个位置')} {fine(r.output)}
             </span>
           </div>
           <p>
             {t(
-              'Colors alternate at tile boundaries. Each new tile updates the running maximum, exponential sum and weighted sum. If the maximum rises, rescale the earlier totals. This checks one row of the math. Hardware traffic and runtime require a separate benchmark.',
-              '颜色交替表示分块边界。每块更新最大值、指数和与加权和。最大值变大时，要把先前的和换到新尺度。这里只核对一行的结果。显存访问量和速度需要另行实测。',
+              'Z is the sum of the exponentials. H weights each value by the same exponentials and adds them up. A higher maximum rescales both sums by c. Both start at zero. Only the final tile has seen the whole row. To measure GPU speed you would need a separate timing experiment.',
+              'Z 累加指数项，H 把这些项乘以对应的值再累加。最大值升高时，两个累计量同时乘以 c。第一块开始前，两者都是零。到最后一块，才算完了整行。GPU 速度需要另行计时。',
             )}
           </p>
           <details>
@@ -390,14 +494,20 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
               <thead>
                 <tr>
                   <th>{t('Tile', '块')}</th>
-                  <th>max</th>
-                  <th>Σ exp</th>
-                  <th>Σ exp × V</th>
+                  <th>
+                    <Formula tex="m'" />
+                  </th>
+                  <th>
+                    <Formula tex="Z'" />
+                  </th>
+                  <th>
+                    <Formula tex="H'" />
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {r.stages.map((s, i) => (
-                  <tr key={i}>
+                  <tr key={i} data-active={i === index}>
                     <td>{i + 1}</td>
                     <td>{s.max}</td>
                     <td>{num(s.total)}</td>
@@ -415,12 +525,13 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
       return (
         <>
           <Bars labels={['A', 'B', 'C']} values={d.q} />
-          <Formula>
-            {t('Target', '目标')} p = [0.5, 0.3, 0.2]
-            <br />Σ min(p, q) = <b>{pct(d.accept)}</b>
+          {inspect('Trace a token', '选择词元', ['A', 'B', 'C'])}
+          <small>
+            {t('Target p', '目标分布 p')} · 0.5 / 0.3 / 0.2
             <br />
-            {t('After correction', '修正后')} = [{vars(d.output)}]
-          </Formula>
+            {t('After correction', '修正后')} · {d.output.map(num).join(' / ')}
+          </small>
+          {calc}
           <p>
             {t(
               'Keep the overlap with the target. On rejection, draw from the remaining positive part of p − q after normalizing it. Changing the draft changes acceptance without changing the final distribution here. This is the one-token case.',
@@ -433,9 +544,7 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
     case 'dpo':
       return (
         <>
-          <Formula>
-            −ln σ(0.2 × {n}) = <b>{num(m.dpoLoss(n))}</b>
-          </Formula>
+          {calc}
           <Bars values={[1 / (1 + Math.exp(-0.2 * n))]} labels={[t('Pair score', '偏好分值')]} />
           <p>
             {t(
@@ -456,9 +565,7 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
               tone={(j) => (i * 8 + j < n ? 1 : 0)}
             />
           ))}
-          <Formula>
-            {pages} × 8 − {n} = <b>{pages * 8 - n}</b> {t('empty slots', '个空位')}
-          </Formula>
+          {calc}
           <p>
             {t(
               'Allocate eight slots per page. Only the last page can be partly filled in this single-request example. Try a multiple of eight, then add one token.',
@@ -473,9 +580,8 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
       return (
         <>
           <Cells values={adv.map((_, i) => (i < n ? '✓' : '×'))} tone={(i) => (i < n ? 1 : 2)} />
-          <Formula>
-            {t('Relative scores', '相对得分')} = [{vars(adv)}]
-          </Formula>
+          <Cells values={adv.map(num)} tone={(i) => (i < n ? 1 : 2)} />
+          {calc}
           <p>
             {n > 0 && n < 8
               ? t(
@@ -495,9 +601,7 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
         <>
           <Cells values={range(10).map((i) => (i < 2 ? '✓' : '×'))} tone={(i) => (i < 2 ? 1 : 0)} />
           <Bars labels={[`pass@${n}`]} values={[m.scorePass(n)]} />
-          <Formula>
-            1 − C(8, {n}) / C(10, {n}) ≈ {num(m.scorePass(n))}
-          </Formula>
+          {calc}
           <p>
             {t(
               'Two of ten candidate programs passed. Draw k different candidates uniformly. Subtract the chance that all fail from one. If k exceeds eight, at least one must pass. A high pass@k can still hide a poor first attempt.',
@@ -510,10 +614,14 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
       const { next, target } = m.valueUpdate(n);
       return (
         <>
-          <Flow items={['Q = 2', '1 + 0.9 × 4 = ' + target, 'Q′ = ' + num(next)]} />
-          <Formula>
-            2 + {n} × ({target} − 2) = <b>{num(next)}</b>
-          </Formula>
+          <Flow
+            items={[
+              <Formula tex="Q=2" />,
+              <Formula tex={`y=${f(target)}`} />,
+              <Formula tex={`Q'=${f(next)}`} />,
+            ]}
+          />
+          {calc}
           <p>
             {t(
               'An action earns 1. The best estimated future action is worth 4 in a nonterminal state. With a 0.9 discount, the target is 4.6. The learning rate sets how far the old estimate moves toward it.',
@@ -534,9 +642,20 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
             change={change}
             label={t('Advantage', '优势')}
           />
-          <Formula>
-            min({num(v.direct)}, {num(v.clipped)}) = <b>{num(v.min)}</b>
-          </Formula>
+          <Bars
+            labels={zh ? ['原始项', '截断项'] : ['Raw term', 'Clipped term']}
+            values={[v.direct, v.clipped].map(Math.abs)}
+            total={1.8}
+            fmt={(x) => num(adv * x)}
+            warm={1}
+          />
+          <small>
+            {t(
+              'Length shows magnitude. The numbers keep their signs.',
+              '长度表示绝对值，数值保留正负号。',
+            )}
+          </small>
+          {calc}
           <p>
             {t(
               'Compare the raw ratio times the advantage with a version using a ratio clipped to [0.8, 1.2]. Maximize the smaller one. Flip the sign. Which side now goes flat? This is a single term of the objective.',
@@ -550,12 +669,20 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
       const { original, updated } = m.graphStep(n);
       return (
         <>
-          <Cells values={original} tone={(i) => (i === 1 ? 2 : 1)} />
-          <Formula>
-            {t('Center after one step', '一步后的中心值')} = 1/√6 + {n}/3 + 0/√6 ≈{' '}
-            <b>{num(updated[1]!)}</b>
-          </Formula>
-          <Cells values={updated.map(num)} tone={(i) => (i === 1 ? 2 : 1)} />
+          <div className="read-graph">
+            {original.map((x, j) => (
+              <button type="button" key={j} aria-pressed={j === focus} onClick={() => pick(j)}>
+                <span>
+                  {t('Node ', '节点 ')}
+                  {j + 1}
+                </span>
+                <b>{num(x)}</b>
+                <span>↓</span>
+                <b>{num(updated[j]!)}</b>
+              </button>
+            ))}
+          </div>
+          {calc}
           <p>
             {t(
               'Three nodes form a chain. Add a self-loop at each node and their degrees become 2, 3, 2. Each neighbor contributes its value divided by the square root of the two degrees multiplied together. Here the learned weight and activation are the identity.',
@@ -568,9 +695,37 @@ function Experiment({ kind, n, zh }: { kind: ExperimentKind; n: number; zh: bool
     case 'diffuse':
       return (
         <>
-          <QuestionPlot id="noise" n={n} zh={zh} />
+          <QuestionPlot id="noise" n={n} zh={zh} point={focus} />
+          <div className="read-axes">
+            {[true, false].map((vertical) => (
+              <label key={String(vertical)}>
+                <b>
+                  {vertical ? t('Row', '行') : t('Column', '列')} ·{' '}
+                  {1 + (vertical ? Math.floor(focus / 9) : focus % 9)}
+                </b>
+                <input
+                  type="range"
+                  min={1}
+                  max={9}
+                  step={1}
+                  value={1 + (vertical ? Math.floor(focus / 9) : focus % 9)}
+                  onChange={(e) =>
+                    pick(
+                      vertical
+                        ? (e.currentTarget.valueAsNumber - 1) * 9 + (focus % 9)
+                        : Math.floor(focus / 9) * 9 + e.currentTarget.valueAsNumber - 1,
+                    )
+                  }
+                />
+              </label>
+            ))}
+          </div>
+          {calc}
           <p>
-            <MiniCaption id="noise" n={n} zh={zh} />
+            {t(
+              'Keep the noise sample fixed. Here t is a fraction of noise power. The original model gets a discrete step with its own schedule. Blue intensity is clipped for display. The calculation uses the unclipped number. Generating a new image also needs a reverse model.',
+              '固定同一份噪声。这里 t 是噪声功率系数。论文按离散时间步查表取得系数。蓝色深浅有显示范围，代入公式时保留原值。要生成新图还需要反向模型。',
+            )}
           </p>
         </>
       );
@@ -585,18 +740,27 @@ export default function PaperExperiment({
   locale: Locale;
 }) {
   const zh = locale === 'zh';
-  const [value, choose] = useState(e.initial);
-  const [version, reset] = useState(0);
+  const [state, set] = useState(() => paperStart(e));
+  const [mounted, ready] = useState(false);
+  useEffect(() => ready(true), []);
+  useLocaleCarry(
+    'paper-' + e.paper,
+    () => state,
+    (v) => set(recoverPaper(e, v)),
+  );
+  const { value, mode, focus } = state;
   const shown = e.kind === 'patch' ? 2 ** value : value;
+  function select(value: number) {
+    set((s) => ({ ...s, value, focus: Math.min(s.focus, paperFocusCount(e.kind, value) - 1) }));
+  }
   return (
-    <section className="read-demo" id="try" data-pagefind-ignore>
+    <section className="read-demo" id="try" data-ready={mounted} data-pagefind-ignore>
       <div className="read-heading">
         <b>{zh ? '动手验算' : 'Try the idea'}</b>
         <button
           type="button"
           onClick={() => {
-            choose(e.initial);
-            reset(version + 1);
+            set(paperStart(e));
           }}
         >
           <RotateCcw size={16} />
@@ -613,12 +777,20 @@ export default function PaperExperiment({
           step={e.step}
           aria-valuetext={String(shown)}
           value={value}
-          onChange={(event) => choose(+event.target.value)}
+          onChange={(event) => select(event.currentTarget.valueAsNumber)}
         />
         <output>{shown}</output>
       </label>
-      <div className="read-computation" aria-live="polite">
-        <Experiment key={version} kind={e.kind} n={value} zh={zh} />
+      <div className="read-computation">
+        <Experiment
+          kind={e.kind}
+          n={value}
+          zh={zh}
+          mode={mode}
+          focus={focus}
+          pick={(focus) => set((s) => ({ ...s, focus }))}
+          change={(mode) => set((s) => ({ ...s, mode }))}
+        />
       </div>
       <div className="read-footer">
         <a href={`/${locale}/${e.path}`}>

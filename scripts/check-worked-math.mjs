@@ -1,6 +1,13 @@
 /** Real post-hydration checks. Compatible with the preview or a static build. */
 import { chromium } from '@playwright/test';
 import { readdirSync } from 'node:fs';
+import { register } from 'tsx/esm/api';
+register();
+const { paperExperiments } = await import('../src/data/paper-experiments.ts');
+const papers = Object.fromEntries(
+  paperExperiments.map((e) => ['paper:' + e.paper, ['initial', 'last', 'first']]),
+);
+
 const projects = Object.fromEntries(
   readdirSync('src/data/projects')
     .filter((x) => x.endsWith('.json'))
@@ -11,6 +18,7 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid
 const base = 'http://127.0.0.1:' + port;
 const entries = {
   ...projects,
+  ...papers,
   generate: ['reverse', 'fresh', 'guided', 'forward', 'gan', 'vae', 'compare', 'interpolate'],
   search: ['bfs', 'dfs', 'ucs', 'greedy', 'astar', 'trial1', 'trial20'],
   retrieval: ['words', 'meaning', 'both'],
@@ -48,7 +56,15 @@ const entries = {
 };
 const requested = process.argv
   .slice(2)
-  .flatMap((k) => (k === 'projects' ? Object.keys(projects) : [k]));
+  .flatMap((k) =>
+    k === 'projects'
+      ? Object.keys(projects)
+      : k === 'papers'
+        ? Object.keys(papers)
+        : k === 'explainers'
+          ? Object.keys(entries).filter((k) => !k.includes(':'))
+          : [k],
+  );
 for (const name of requested) if (!Object.hasOwn(entries, name)) throw Error(name);
 const browser = await chromium.launch({ channel: process.env.CI ? undefined : 'chrome' });
 const errors = [],
@@ -73,9 +89,11 @@ async function visit(lang) {
       note(page.url(), m.text().slice(0, 160), m.text().length > 160 ? m.text().slice(-850) : '');
   });
   for (const entry of requested.length ? requested : Object.keys(entries)) {
-    const name = entry.replace(/^project:/, '');
+    const name = entry.replace(/^(project|paper):/, '');
+    const isPaper = Object.hasOwn(papers, entry);
     const isProject = Object.hasOwn(projects, entry);
-    const route = '/' + lang + (isProject ? '/projects/' : '/explainers/') + name + '/';
+    const route =
+      '/' + lang + (isProject ? '/projects/' : isPaper ? '/papers/' : '/explainers/') + name + '/';
     const response = await page.goto(base + route);
     if (!response?.ok()) throw Error(route + ' HTTP ' + response?.status());
     await page.locator('astro-island[client=load][ssr]').first().waitFor({ state: 'detached' });
@@ -83,10 +101,23 @@ async function visit(lang) {
     // Opening native details in that gap can itself change the markup to be hydrated.
     if (name === 'generate') await page.locator('.gn-lab[data-ready=true]').waitFor();
     if (isProject) await page.locator('.pt-demo[data-ready=true]').waitFor();
+    if (isPaper) await page.locator('.read-demo[data-ready=true]').waitFor();
     for (const id of entries[entry]) {
       const tab = id === 'rounding' ? 'compress' : id;
       const step = page.locator('[data-step="' + tab + '"]');
-      if (isProject) {
+      if (isPaper) {
+        if (id !== 'initial') {
+          const demo = page.locator('.read-demo');
+          const key = id === 'first' ? 'Home' : 'End';
+          await demo.locator('.read-knob input').press(key);
+          for (const extra of await demo.locator('.read-axes input').all()) await extra.press(key);
+          const switches = await demo.locator('.studio-switch,.read-graph,.read-attention').all();
+          for (const s of switches) {
+            const buttons = s.locator('button');
+            await (id === 'first' ? buttons.first() : buttons.last()).click();
+          }
+        }
+      } else if (isProject) {
         if (id === 'changed') {
           const demo = page.locator('.pt-demo');
           const edit = demo.locator('.pt-entry input,.pt-entry textarea');
@@ -281,7 +312,7 @@ async function visit(lang) {
             scroll = [];
           if (document.documentElement.scrollWidth > innerWidth) bad.push('page overflow');
           for (const el of document.querySelectorAll(
-            '.pt-calc,.pt-ticket,.pt-formula,.pt-calc>div,.pt-bar-control,.pt-demo .pt-screen,.ml-point-choice,.ml-point-choice select,.ml-lab .ex-votes .live-tex,.rl-lab .rl-pair .live-tex,.pf-calc,.rt-combo .live-tex,.rt-factor .live-tex,.rt-words button,.gn-pixel,.gn-tiles figure,.gn-pixel-math,.gn-mean,.gn-equation,.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context,.rec-parts,.rec-parts td .live-tex,.rec-derive,.rec-rule,.rec-rule .live-tex,.cv-formula .live-tex,.cv-scan .live-tex',
+            '.read-choose,.read-tiles,.read-graph,.read-attention button,.read-flow > div,.read-computation,.read-knob,.read-fork,.read-solve,.pt-calc,.pt-ticket,.pt-formula,.pt-calc>div,.pt-bar-control,.pt-demo .pt-screen,.ml-point-choice,.ml-point-choice select,.ml-lab .ex-votes .live-tex,.rl-lab .rl-pair .live-tex,.pf-calc,.rt-combo .live-tex,.rt-factor .live-tex,.rt-words button,.gn-pixel,.gn-tiles figure,.gn-pixel-math,.gn-mean,.gn-equation,.worked-math,.worked-lines,.worked-head,.worked-math button,.worked-source code,.worked-lines .live-tex,.bp-h-list,.bp-h-list button,.probe-layout,.probe-edit input,.probe-read,.probe-col,.gpt-summands button,.train-chain,.train-chain button,.gradient-context,.rec-parts,.rec-parts td .live-tex,.rec-derive,.rec-rule,.rec-rule .live-tex,.cv-formula .live-tex,.cv-scan .live-tex',
           )) {
             if (!el.getClientRects().length) continue;
             const over = el.scrollWidth - el.clientWidth;

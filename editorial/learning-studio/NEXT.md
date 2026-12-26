@@ -1,5 +1,10 @@
 # Learning studio · handoff
 
+## Trace one place in a paper experiment · 2026-12-26 UTC
+
+At /en/papers/flashattention/#try select the last tile. The result for positions 1 through 8 agrees with a dense read. Choose a masked word at /zh/papers/attention-all-you-need/#try then switch mode. Test all 21 with npm run test:worked-math -- papers. The previous static build at 4817ffa76 passed 450 tests, studio checks, build, index and 2,650-page link scan.
+
+
 ## Check a project result by hand · 2026-12-26 UTC
 
 All twelve projects now expose worked equations. Try /en/projects/model-service/ with the last sample or /zh/projects/reproduction/ with the second slider. npm run test:worked-math -- projects now includes the project and keeps the separate retrieval explainer.

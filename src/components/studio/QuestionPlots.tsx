@@ -136,7 +136,7 @@ function Bars({
     </>
   );
 }
-export type ExampleProps = { id: ExperimentId; n: number; zh: boolean };
+export type ExampleProps = { id: ExperimentId; n: number; zh: boolean; point?: number };
 
 function Network({ n, zh }: { n: number; zh: boolean }) {
   const { hidden, p, loss } = smallNetwork(n);
@@ -285,7 +285,7 @@ function Heat({
     </g>
   );
 }
-function Panel({ id, n, zh }: ExampleProps) {
+function Panel({ id, n, zh, point }: ExampleProps) {
   const data = questionValue(id, n);
   switch (id) {
     case 'momentum': {
@@ -584,6 +584,17 @@ function Panel({ id, n, zh }: ExampleProps) {
           <Heat values={shape} x={74} y={14} />
           <L path="M274 100h76m-12-10 12 10-12 10" c={peach} w={4} />
           <Heat values={noisy(n)} x={386} y={14} />
+          {point !== undefined &&
+            [74, 386].map((x) => (
+              <g
+                key={x}
+                transform={`translate(${x + 19 * (point % 9)} ${14 + 19 * Math.floor(point / 9)})`}
+                fill="none"
+              >
+                <rect width="18" height="18" stroke="white" strokeWidth="7" />
+                <rect width="18" height="18" stroke="#cd4f00" strokeWidth="4" />
+              </g>
+            ))}
           {label(157, 217, zh ? '原图' : 'Signal')}
           {label(472, 217, zh ? '加噪结果' : 'Noisy sample')}
         </>
