@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useEffect, useMemo, useState, useRef } from 'react';
 import {
   alphaBeta,
@@ -222,7 +223,7 @@ const copy = {
   },
 };
 
-export default function SearchExplainer({ locale }: { locale: Locale }) {
+function SearchExplainer({ locale }: { locale: Locale }) {
   const t = copy[locale];
   const zh = locale === 'zh';
   const tr = (en: string, cn: string) => (zh ? cn : en);
@@ -952,3 +953,5 @@ export default function SearchExplainer({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(SearchExplainer);

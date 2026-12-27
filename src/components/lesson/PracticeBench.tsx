@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -22,7 +23,7 @@ interface Props {
   starter: string;
   solution: string;
 }
-export default function PracticeBench({ locale, lesson, starter, solution }: Props) {
+function PracticeBench({ locale, lesson, starter, solution }: Props) {
   const zh = locale === 'zh';
   const coach = practiceCoach[lesson]![locale];
   const [next, hint] = useState(false);
@@ -226,3 +227,5 @@ export default function PracticeBench({ locale, lesson, starter, solution }: Pro
     </section>
   );
 }
+
+export default withReadyControls(PracticeBench);

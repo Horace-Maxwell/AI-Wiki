@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula, { texNumber as num } from './Formula';
 import { relu } from '../../lib/lesson-nets';
@@ -9,7 +10,7 @@ import { RotateCcw } from 'lucide-react';
 import { Choice, Slider } from './kit';
 
 /** One neuron: inputs times weights, added up, plus a bias. */
-export default function NeuronPlay({ locale }: { locale: Locale }) {
+function NeuronPlay({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [temp, setTemp] = useState(28);
   const [weekend, setWeekend] = useState(1);
@@ -177,3 +178,5 @@ export default function NeuronPlay({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(NeuronPlay);

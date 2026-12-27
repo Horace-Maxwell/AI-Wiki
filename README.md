@@ -38,6 +38,20 @@ git clone https://github.com/Horace-Maxwell/AI-Wiki && cd AI-Wiki && npm ci && n
 
 ## Try the learning studio
 
+Choose **Guide** in the header or press `?` outside a text field. Start with a question. The links below open the relevant part of the guide.
+
+| Question | Try this |
+| --- | --- |
+| [Why do two different years appear in AI’s origin story?](https://ai-wiki.horace-maxwell-dong.workers.dev/en/wiki/ai-origins/?walk=example) | Look for the date on the proposal and the summer it describes. Follow the source link to check your answer. |
+| [Can a treatment help both groups while the combined result looks worse?](https://ai-wiki.horace-maxwell-dong.workers.dev/en/labs/causal/?walk=example) | Compare the two runs. Which number changes sign when the group proportions change? |
+| [How far does the error travel backward?](https://ai-wiki.horace-maxwell-dong.workers.dev/en/learn/backprop/?walk=example&walkStep=3) | Lower the second weight from 4 to 3.5. Open **Calculate with this setting** and compare the new slopes with the worked example. |
+| [What stops a Transformer from looking ahead?](https://ai-wiki.horace-maxwell-dong.workers.dev/en/wiki/transformer/?walk=compare&frames=3.6) | Keep A still and step through B. Watch how much of the third word enters the first. |
+| [Why does one key get 80.4% of the weight?](https://ai-wiki.horace-maxwell-dong.workers.dev/en/learn/qkv/?walk=example&walkStep=2) | Change the second entry of key 2 from 2 to 1. Predict the split before you move the slider. Use **Read the symbols** to explore the equation. |
+
+[![Two-key attention with a worked calculation and an adjustable bar chart](docs/assets/guide-en.png)](https://ai-wiki.horace-maxwell-dong.workers.dev/en/learn/qkv/?walk=example&walkStep=2)
+
+Next, [change a value in the paper’s four-word example](https://ai-wiki.horace-maxwell-dong.workers.dev/en/papers/attention-all-you-need/#qkv). Keep the query and keys fixed. Do the weights move? Does the output move? Then [inspect a trained attention head](https://ai-wiki.horace-maxwell-dong.workers.dev/en/explainers/train-gpt/?step=attention) to see where the vectors come from.
+
 Run `npm ci` and `npm run dev` from this checkout. Open `/en/study/python/` for a guided start or `/en/study/backprop/` to follow a gradient through a network. Change `/en/` to `/zh/` for Chinese.
 
 - Follow 12 hands-on steps, with 32 adjustable examples across the 24 volumes, 18 optional video lessons and 8 Python debugging exercises.
@@ -90,7 +104,7 @@ rules the authors work under are in [`AGENTS.md`](AGENTS.md) and [`docs/governan
 
 ## Quick start
 
-Requires Node.js 26.7.0 (see `.node-version`) and npm. Building and reading the site needs no Python.
+Requires Node.js 26.7.0 (see `.node-version`) and npm. The site builds without a separate Python installation. On a fresh checkout, allow network access for npm packages and the locked Pyodide wheels. After the build, local reading, search and browser examples use the files in `dist/`. External references and videos need an internet connection.
 
 ```sh
 npm ci

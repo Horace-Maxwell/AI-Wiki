@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import Playback from './Playback';
 import { useState } from 'react';
 import { show } from '../../lib/lesson-math';
@@ -8,7 +9,7 @@ import BlockDetail from './BlockDetail';
 
 const examples = [traceBlock(false), traceBlock(true)];
 /** Follow a 3 × 4 table through one block. Its size never changes. */
-export default function BlockTour({ locale }: { locale: Locale }) {
+function BlockTour({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [step, setStep] = useState(0);
   const [example, load] = useState(0);
@@ -154,3 +155,5 @@ export default function BlockTour({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(BlockTour);

@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula from './Formula';
 import { ShieldQuestion, Eye, EyeOff, RotateCcw } from 'lucide-react';
@@ -8,7 +9,7 @@ import Playback from './Playback';
 import './shop-lesson.css';
 
 const icons = ['hours', 'price-tag', 'tea'];
-export default function RagSteps({ locale }: { locale: Locale }) {
+function RagSteps({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const names = zh ? ['营业时间', '价格', '配料'] : ['Opening hours', 'Prices', 'Ingredients'];
   const snippets = zh
@@ -296,3 +297,5 @@ export default function RagSteps({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(RagSteps);

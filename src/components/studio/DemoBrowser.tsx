@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import {
   lazy,
   Suspense,
@@ -56,7 +57,7 @@ function demoUrl(index: number, at: number, push = false) {
 
 const defaultState = () => ({ index: 0, at: demos[0]!.start });
 type Editor = { at: number; code: string; version: number };
-export default function DemoBrowser({ locale, program }: { locale: Locale; program: string }) {
+function DemoBrowser({ locale, program }: { locale: Locale; program: string }) {
   const zh = locale === 'zh';
   const [{ index, at }, setView] = useState(defaultState);
   const [ready, mount] = useState(false);
@@ -427,3 +428,5 @@ export default function DemoBrowser({ locale, program }: { locale: Locale; progr
     </div>
   );
 }
+
+export default withReadyControls(DemoBrowser);

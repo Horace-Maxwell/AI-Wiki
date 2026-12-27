@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useMemo, useState, useEffect, useRef } from 'react';
 import {
   actionValue,
@@ -273,7 +274,7 @@ const smooth = (values: readonly number[]) => {
   return out.flatMap((value, i) => (i % every === 0 || i === out.length - 1 ? [{ value, i }] : []));
 };
 
-export default function LearningExplainer({ locale }: { locale: Locale }) {
+function LearningExplainer({ locale }: { locale: Locale }) {
   const t = copy[locale],
     zh = locale === 'zh',
     tr = (en: string, cn: string) => (zh ? cn : en);
@@ -1145,3 +1146,5 @@ export default function LearningExplainer({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(LearningExplainer);

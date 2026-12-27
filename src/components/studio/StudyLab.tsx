@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import {
   ArrowRight,
@@ -249,7 +250,7 @@ function Trace({
   );
 }
 
-export default function StudyLab({ active, locale, study }: Props) {
+function StudyLab({ active, locale, study }: Props) {
   const zh = locale === 'zh';
   const { initial, id, min, max, step } = active;
   const [n, setN] = useState(initial),
@@ -401,3 +402,5 @@ export default function StudyLab({ active, locale, study }: Props) {
     </div>
   );
 }
+
+export default withReadyControls(StudyLab);

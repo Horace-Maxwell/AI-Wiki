@@ -1,10 +1,11 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import type { Locale } from '../../lib/types';
 import type { Stage } from '../../data/study';
 import { loadProgress, saveProgress } from '../../lib/progress';
 import '../../styles/lessons.css';
 
-export default function StageCheck({
+function StageCheck({
   locale,
   id,
   check,
@@ -65,3 +66,5 @@ export default function StageCheck({
     </section>
   );
 }
+
+export default withReadyControls(StageCheck);

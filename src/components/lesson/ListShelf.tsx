@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula, { texNumber as num } from './Formula';
 import { integer, useBoardState } from './useBoardState';
@@ -11,7 +12,7 @@ const START = [...sales];
 const MOST = 9;
 
 /** A list as a row of places: press a place to read it, add to the end, see the sum change. */
-export default function ListShelf({ locale }: { locale: Locale }) {
+function ListShelf({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [sold, setSold] = useState<number[]>(START);
   const [at, setAt] = useState(2);
@@ -147,3 +148,5 @@ export default function ListShelf({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(ListShelf);

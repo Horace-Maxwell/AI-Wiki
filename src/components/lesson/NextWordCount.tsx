@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useMemo, useState } from 'react';
 import Formula from './Formula';
 import { Dices, ArrowRight, Undo2 } from 'lucide-react';
@@ -12,7 +13,7 @@ const limit = 40;
 
 /** Click a word in the corpus to see all the transitions out of its row.
  * The same empirical distribution drives random and hand-picked draws. */
-export default function NextWordCount({ locale }: { locale: Locale }) {
+function NextWordCount({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [text, setText] = useState(START);
   const [written, setWritten] = useState(['the']);
@@ -194,3 +195,5 @@ export default function NextWordCount({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(NextWordCount);

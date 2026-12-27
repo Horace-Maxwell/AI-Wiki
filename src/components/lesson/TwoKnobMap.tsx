@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { memo, useEffect, useId, useState } from 'react';
 import { Pause, Play, Undo2, RotateCcw } from 'lucide-react';
 import { bowl, showFine as show, type Pair } from '../../lib/lesson-math';
@@ -215,7 +216,7 @@ function Contours({ a, b, path, locale }: { a: number; b: number; path: Pair[]; 
   );
 }
 
-export default function TwoKnobMap({ locale }: { locale: Locale }) {
+function TwoKnobMap({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [path, save] = useState<Pair[]>([[2, 1]]);
   const [playing, play] = useState(false);
@@ -403,3 +404,5 @@ export default function TwoKnobMap({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(TwoKnobMap);

@@ -1,3 +1,5 @@
+import { AttentionCredit } from './AttentionCredit';
+import { ProjectionGlass } from './ProjectionGlass';
 import { WeightLedger } from './WeightLedger';
 import { MathLine, numberTex as num, probTex } from './MathLine';
 import { ChevronRight, Inspect, ArrowRight } from 'lucide-react';
@@ -44,6 +46,7 @@ export function AttentionPanel(props: Inspection) {
           label={zh ? '注意力头' : 'Attention head'}
         />
       </div>
+      <ProjectionGlass inspection={props} words={labels} />
       <div className="studio-split gpt-attend">
         <div className="studio-stack">
           <h2>{zh ? '每个位置能读到哪里？' : 'How far can each word see?'}</h2>
@@ -602,6 +605,7 @@ export function BackwardPanel(props: Inspection) {
           ? '反向传播从损失出发，把每条路径上的局部斜率相乘，多条路径在同一参数碰头时相加。试探法要为每个参数算两遍损失。反向传播可以一次倒推同时得到所有斜率。'
           : 'Backprop starts at the loss. Multiply local slopes along each path, then add contributions where paths meet. Checking one parameter by nudging takes two loss evaluations. A backward sweep gives slopes for every parameter together.'}
       </p>
+      <AttentionCredit view={props} />
       {name === 'output' && (
         <WeightLedger
           exp={exp}

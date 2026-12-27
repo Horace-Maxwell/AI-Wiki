@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula from './Formula';
 import { convolve, maxPool } from '../../lib/lesson-nets';
@@ -27,7 +28,7 @@ const windows = {
 const start = Array.from({ length: 6 }, () => [0, 0, 0, 1, 1, 1]);
 
 /** Paint a 6 × 6 picture; a 3 × 3 window turns it into a 4 × 4 map. */
-export default function ConvPaint({ locale }: { locale: Locale }) {
+function ConvPaint({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [picture, setPicture] = useState(start);
   const [kind, setKind] = useState<keyof typeof windows>('upright');
@@ -217,3 +218,5 @@ export default function ConvPaint({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(ConvPaint);

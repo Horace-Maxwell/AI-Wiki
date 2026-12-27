@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useEffect, useMemo, useState } from 'react';
 import {
   curve,
@@ -240,7 +241,7 @@ const copy = {
   },
 };
 
-export default function DescentExplainer({ locale }: { locale: Locale }) {
+function DescentExplainer({ locale }: { locale: Locale }) {
   const t = copy[locale];
   const [name, setName] = useState<LandName>('valley');
   const land = lands[name];
@@ -959,3 +960,5 @@ export default function DescentExplainer({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(DescentExplainer);

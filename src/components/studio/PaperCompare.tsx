@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState, useEffect } from 'react';
 import { RotateCcw, ArrowLeftRight, Link2, Check } from 'lucide-react';
 import type { Review } from '../../data/research/review';
@@ -10,7 +11,7 @@ import {
   type ViewState,
 } from '../../lib/research-comparison';
 
-export default function PaperCompare({
+function PaperCompare({
   plot,
   locale,
 }: {
@@ -242,3 +243,5 @@ export default function PaperCompare({
     </figure>
   );
 }
+
+export default withReadyControls(PaperCompare);

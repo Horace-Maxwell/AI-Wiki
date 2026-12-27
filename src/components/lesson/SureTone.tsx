@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula from './Formula';
 import { RotateCcw, Check, Search } from 'lucide-react';
@@ -8,7 +9,7 @@ import { Slider } from './kit';
 import './conversation.css';
 const total = sales.reduce((a, b) => a + b, 0);
 
-export default function SureTone({ locale }: { locale: Locale }) {
+function SureTone({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [claim, setClaim] = useState(312);
   const [open, reveal] = useState(false);
@@ -130,3 +131,5 @@ export default function SureTone({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(SureTone);

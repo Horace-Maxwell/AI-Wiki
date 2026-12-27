@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import { matmul, show } from '../../lib/lesson-math';
 import type { Locale } from '../../lib/types';
@@ -18,7 +19,7 @@ const start = {
 };
 
 /** Two tables and their product. Choose an answer cell to see the dot product behind it. */
-export default function MatrixGrid({ locale }: { locale: Locale }) {
+function MatrixGrid({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [left, setLeft] = useState(start.left);
   const [right, setRight] = useState(start.right);
@@ -193,3 +194,5 @@ export default function MatrixGrid({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(MatrixGrid);

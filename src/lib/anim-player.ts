@@ -1,3 +1,4 @@
+import { drawScene } from './diagram-drawing';
 /**
  * Stepped-scene player for AI-Wiki animations (see editorial/visual-pass/ANIMATION-STANDARD.md).
  *
@@ -17,12 +18,10 @@ import {
   type Val,
   type Attrs,
   type Scene,
-  NS,
   isBi,
   states,
   runs,
   measureFrames,
-  surfaces,
   apply,
 } from './diagram-frame';
 import { diagramZoom } from './diagram-zoom';
@@ -114,47 +113,12 @@ export async function mountDiagram(
   }
   if (signal?.aborted) return;
   const st = states(scene, fig.dataset.anim);
-  const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('viewBox', `0 0 ${scene.w} ${scene.h}`);
-  svg.setAttribute('role', 'img');
-  svg.setAttribute(
-    'aria-label',
-    fig.querySelector('img')?.getAttribute('alt') || scene.title[lang],
+  const { svg, nodes } = drawScene(
+    scene,
+    prefix,
+    lang,
+    fig.querySelector('img')?.getAttribute('alt'),
   );
-  svg.classList.add('anim-svg');
-  svg.style.setProperty('--scene-height', String(scene.h));
-  const defs = document.createElementNS(NS, 'defs');
-  defs.innerHTML = [
-    '#8b97ad',
-    '#ffd866',
-    '#6cb6ff',
-    '#5ad1b3',
-    '#ff7a70',
-    '#c39bff',
-    '#eef2f8',
-    '#3a4866',
-    '#ffa657',
-    '#9bd0ff',
-  ]
-    .map(
-      (c) =>
-        `<marker id="${prefix}ah${c.slice(1)}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`,
-    )
-    .join('');
-  defs.innerHTML += Object.entries(surfaces)
-    .map(
-      ([id, [rim, face, shade]]) =>
-        `<linearGradient id="${prefix}paint${id.slice(1)}" x2="0" y2="1"><stop stop-color="${rim}"/><stop offset=".33" stop-color="${face}"/><stop offset="1" stop-color="${shade}"/></linearGradient>`,
-    )
-    .join('');
-  svg.append(defs);
-  const nodes: Record<string, SVGElement> = {};
-  for (const e of scene.els) {
-    const n = document.createElementNS(NS, e.t) as SVGElement;
-    n.dataset.markerPrefix = prefix;
-    nodes[e.id] = n;
-    svg.append(n);
-  }
   const library =
     index === 0
       ? fig.parentElement?.querySelector<HTMLAnchorElement>('.reading-tools .library-route')
@@ -724,10 +688,13 @@ export function initAnimations() {
     },
     { rootMargin: '400px 0px' },
   );
+  // The first player replaces a shorter static figure. A deep link further
+  // down the page can use this promise to check its position after that swap.
+  const first = attach(figs[0]!, 0);
   figs.forEach((f, i) => {
     // Readers can reach the first player by keyboard even when the exercise above is tall.
-    if (i === 0) void attach(f, i);
-    else io.observe(f);
+    if (i !== 0) io.observe(f);
     if (location.hash === '#' + f.id) f.scrollIntoView({ block: 'start', behavior: 'instant' });
   });
+  return first;
 }

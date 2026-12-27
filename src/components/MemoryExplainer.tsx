@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useMemo, useEffect, useState } from 'react';
 import {
   chain,
@@ -196,7 +197,7 @@ const copy = {
   },
 };
 
-export default function MemoryExplainer({ locale }: { locale: Locale }) {
+function MemoryExplainer({ locale }: { locale: Locale }) {
   const t = copy[locale];
   const [items, setItems] = useState(() => makeItems(LONGEST, [0], 0.8, 2));
   const [seed, setSeed] = useState(2);
@@ -819,3 +820,5 @@ export default function MemoryExplainer({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(MemoryExplainer);

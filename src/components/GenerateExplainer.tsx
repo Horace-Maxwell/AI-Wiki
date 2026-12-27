@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useEffect, useMemo, useState } from 'react';
 import { layouts, makeMarks, type Layout, type Mark, type Spot } from '../lib/classic-ml';
 import {
@@ -286,7 +287,7 @@ function Picture({ v, label }: { v: readonly number[]; label: string }) {
   );
 }
 
-export default function GenerateExplainer({ locale }: { locale: Locale }) {
+function GenerateExplainer({ locale }: { locale: Locale }) {
   const t = copy[locale],
     zh = locale === 'zh',
     tr = (en: string, cn: string) => (zh ? cn : en);
@@ -1480,3 +1481,5 @@ export default function GenerateExplainer({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(GenerateExplainer);

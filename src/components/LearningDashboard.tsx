@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useEffect, useMemo, useState, useRef } from 'react';
 import {
   ArrowRight,
@@ -55,7 +56,7 @@ const shelfIds = ['saved', 'notes', 'read'] as const;
 const groups = ['checkpoints', 'outputs', 'repairs', 'pathChecks'] as const;
 const pageSize = 8;
 
-export default function LearningDashboard({
+function LearningDashboard({
   locale,
   articles,
   noteTitles,
@@ -712,3 +713,5 @@ export default function LearningDashboard({
     </div>
   );
 }
+
+export default withReadyControls(LearningDashboard);

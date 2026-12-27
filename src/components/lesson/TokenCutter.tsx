@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula from './Formula';
 import { mergePair, pairCounts } from '../../lib/lesson-llm';
@@ -8,7 +9,7 @@ import '../../styles/lessons.css';
 const WORDS = ['low', 'lower', 'lowest'].map((w) => [...w]);
 
 /** Merge the most common pair again and again; then cut real text with the site's tokenizer. */
-export default function TokenCutter({ locale }: { locale: Locale }) {
+function TokenCutter({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const { model, failed } = useMini();
   const [steps, setSteps] = useState<string[][][]>([WORDS]);
@@ -145,3 +146,5 @@ export default function TokenCutter({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(TokenCutter);

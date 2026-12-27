@@ -1,9 +1,10 @@
+import { withReadyControls } from './withReadyControls';
 import type { Question } from '../lib/lesson-questions';
 import type { Locale } from '../lib/types';
 import WorkedCheck from './lesson/WorkedCheck';
 
 /** Lesson checks stay ungraded. Only a review round changes the due date. */
-export default function Quiz({
+function Quiz({
   question,
   options,
   locale,
@@ -16,3 +17,5 @@ export default function Quiz({
 }) {
   return <WorkedCheck locale={locale} id={reviewKey} question={question} options={options} />;
 }
+
+export default withReadyControls(Quiz);

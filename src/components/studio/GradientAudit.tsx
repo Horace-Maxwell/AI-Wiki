@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Download, RotateCcw, Code2 } from 'lucide-react';
 import {
   checkParameter,
@@ -51,6 +51,10 @@ export default function GradientAudit({
   const [snapshot, freeze] = useState<{ code: string; desc: string; version: number }>();
   const [expanded, expand] = useState(false);
   const [compare, setCompare] = useState(false);
+  const sweep = useRef<HTMLDetailsElement>(null);
+  // A native disclosure can already be open before the island loads.
+  // Read it once, then let the browser own its open state.
+  useEffect(() => setCompare(!!sweep.current?.open), []);
   const alternatives = compare
     ? differenceSteps.map((h) => ({ h, ...checkParameter(net, input, side, p, h) }))
     : [];
@@ -259,7 +263,7 @@ export default function GradientAudit({
           </p>
           <details
             className="bp-sweep"
-            open={compare}
+            ref={sweep}
             onToggle={(event) => setCompare(event.currentTarget.open)}
           >
             <summary>{f('Does a smaller step always help?', '步长越小，核对得越准吗？')}</summary>

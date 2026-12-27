@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import { errorCases } from '../../lib/lesson-code';
 import { integer, useBoardState } from './useBoardState';
@@ -8,7 +9,7 @@ import PythonCell from '../PythonCell';
 import '../../styles/lessons.css';
 
 /** Read an error in order: last line, line number, boxes, then choose the repair. */
-export default function ErrorReader({ locale }: { locale: Locale }) {
+function ErrorReader({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [pick, setPick] = useState(0);
   const [step, setStep] = useState(0);
@@ -106,3 +107,5 @@ export default function ErrorReader({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(ErrorReader);

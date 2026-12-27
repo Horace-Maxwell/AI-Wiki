@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useEffect, useRef, useState, useMemo, type ReactNode, type CSSProperties } from 'react';
 import {
   SlidersHorizontal,
@@ -398,7 +399,7 @@ interface Props {
   input: ProjectData;
   aim: string;
 }
-export default function Experiment({ id, locale, input, aim }: Props) {
+function Experiment({ id, locale, input, aim }: Props) {
   const zh = locale === 'zh',
     t = (e: string, c: string) => (zh ? c : e);
   const defaults = start(id, zh);
@@ -1589,3 +1590,5 @@ export default function Experiment({ id, locale, input, aim }: Props) {
     </section>
   );
 }
+
+export default withReadyControls(Experiment);

@@ -294,3 +294,44 @@ On the six articles that need desktop Python, put the reason and the original fi
 Reserve horizontal scrolling for an equation that will not fit at a readable size. Calculate its scale from the natural width, independently of the last frame. Let the reader pan with the keyboard inside the article or the equation list. Jumping to prerequisites moves focus to the section so keyboard navigation continues at the first reading link. Only count the chart and playback controls when deciding whether a worked example is still on screen.
 
 WebKit on macOS may use Option+Tab for links. The equation copy and share controls explicitly retain focus for Escape when a reader alternates between pointer and keyboard. Keep the first command flush left inside its code block on a 320 px screen.
+
+## Follow one word through the calculation · 27 December 2026 UTC
+
+Start with “it”. Keep the same four words in the same order from the dot products to the sum. Beneath the query, each key sits beside its own value. Read the signed product from the center line. Read a weight from the left edge. Show a blocked position and its zero share explicitly. Changing the value moves the result without changing a route's width. A letter, label and number accompany every role color.
+
+Use the reader's selected step to direct attention. Play only on request. A static frame must still show the query, its available keys and the output. Preserve the same information under reduced motion. On a phone, keep a complete row within reach and move the detailed arithmetic below the controls. The source of every displayed number is the calculation in the page. All diagrams use authored HTML, CSS and SVG. No generated illustration supplies a label, equation or measurement.
+
+In the trainable example, separate positive and negative contributions. At the first token, one available key leaves no choice to change. Show the zero score gradient and the surviving value path together. In the memory view, number each token so repeated words remain distinguishable. For a paper comparison, put both exact readings next to the curve and keep the source evidence separately addressable. Every interaction has a native keyboard control.
+
+## Reading a page in context · 27 December 2026 UTC
+
+The guide stays on the current page. Keep its title, section controls and return button visible while the content scrolls. On small screens give the lesson the full viewport. Pair colour with letters, numbers, labels or arrows. An arrow in the two-run lab compares the signed values. The bars encode absolute magnitude within a row. A tie uses a horizontal stroke. The chart and the numerical readout both stay available in reduced motion.
+
+A and B share the same drawing scale. A reader may hold either frame, move the other, swap, zoom or reset. Rewinding rebuilds a clean snapshot. A newly introduced label, paint server or arrow from a later step must disappear when returning to the start. On a paper page these drawings illustrate a related concept. Only the separate evidence view gives the reported claims and their locations.
+
+The worked lesson uses a fixed derivation alongside an adjustable variant. Preserve the fixed arithmetic when a learner changes the independent control. Give each diagram an accessible account of the current result. A new article may have no equation, or it may open a section with a list. Preserve that distinction. A formula includes the original notation, a selectable TeX source and a return link. Keep the complete text, citations, exercises, editors and checkpoint controls on the page.
+
+Use a single native modal and restore focus to the invoking button. Closing a definition takes the reader back to the triggering term. The keyboard shortcut stays out of editable controls. Guide quizzes are disposable practice. A shared example must never serialize a learner’s answers, code or notes.
+
+### Reading notation in place · 27 December 2026 UTC
+
+The symbol panel answers two questions. Which part of this formula does the sign refer to? What changes if I change one input? It sits below the selected equation, without replacing the article, moving a training slider or editing the code. The choices belong to this disclosure and reset on page reload. Shared guide links still preserve the main step. Print retains the open example and the chosen case. No student inputs, network data or result tracking are involved.
+
+Local SVG and accessibility design pass, before implementation. The source of each value is the pair of small worked cases in [notation-examples.ts](../../src/data/notation-examples.ts). These examples are independent of the paper's reported measurements. The math renderer owns the original formula and its MathML. Only the painted glyphs can be highlighted. The on-demand notation view owns a single compact illustration per expanded panel. Use direct browser SVG and HTML for a handful of marks, with no animation loop or new chart runtime. Closed panels draw nothing until requested. Reuse the selected control through numeric changes when the operator list stays the same.
+
+- For matrices and sequences, show ordered cells. Follow a value by its position and a heavy outline. For a transpose, highlight the original and destination and keep the diagonal visible.
+- For probabilities and counts, anchor bars at zero, show the denominator and print the values. A fixed width represents one whole for shares. For rates of change, keep the graph domain fixed across cases and identify the moving input and slope. For sets and logic, mark members and truth values directly.
+- Keep the source formula and the two worked cases readable without the drawing. A/B buttons select one case. Keyboard and touch need no hover or dragging. Blue identifies the changing value, neutral marks provide context, a border distinguishes selection and an outer outline shows focus. Use a short caption that carries the result in each language.
+- Size evidence to its own container. Aim for 320 and 390 px portrait, 760 px landscape and 1,280–1,440 px desktop. Use short direct labels, with longer descriptions below the drawing. Preserve large controls and scroll wide mathematical expressions locally. Test both themes, keyboard return, contrast, legibility, correct values and lack of clipping. Retain static state under reduced motion. Check the offline handout with network access disabled.
+
+### Checks in the reader
+
+A narrow example could inherit a wide gallery layout from the page behind the reading guide. Giving the panel body its own named size container keeps the chart and labels inside the dialog. The follow-up covered all 28 localized explainer pages and 538 width checks. On the topic map, the small connectors extend beyond the center tile but remain inside the board. They are excluded from the formula's scrolling surface.
+
+In the notation panel, numbers travel with the picture. An early check caught an unlabeled group size in the fraction sketch. The current version labels the groups, shows both numerators and denominators in the example, and gives the conclusion in text. The checks include compact containers, dark and light backgrounds and keyboard focus. The standalone QKV preview was also opened from a local file with HTTP requests blocked. In Chromium, WebKit and Firefox, each run made 40 switches across the five formula panels, two languages and two viewport widths. The weighted output was unchanged by reading the examples.
+
+### Holding the example still while an input moves
+
+The reference stays above the chart on a phone and beside it on a wide screen. Compare the illustrated split in the [English guide](../../docs/assets/guide-en.png) with [the Chinese guide](../../docs/assets/guide-zh.png). These captures come from the site's rendered lesson with the default key and the second step selected. A smaller disclosure below the chart shows each new substitution. We inspected this view again with two equal keys. For backpropagation the same disclosure shows the new prediction, loss and gradients at the selected weight. The original example remains legible beside it when there is space.
+
+On a 320 px preview, the first measurement found 36 overwide lines among the 535 lines of adjustable math. QKV, attention, backpropagation and the two binary losses now use paired rows. Remeasuring with the same 296 px formula container found no overwide line. Wide expressions elsewhere retain their own horizontal scroll area. A separate Chromium check of the shared diagram geometry measured 135,238 text elements in 11,612 localized frames across 1,203 scenes. The geometry screen flagged no clipping or overlap. It does not test all typefaces, device text scaling, speech output or the accuracy of every label.

@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import { Calculator, Check, CircleAlert, RotateCcw } from 'lucide-react';
 import { prepareSum } from '../../lib/assistant-examples';
@@ -6,7 +7,7 @@ import Playback from './Playback';
 import './conversation.css';
 
 const initial = '32 43 62 74 91';
-export default function ToolLoop({ locale }: { locale: Locale }) {
+function ToolLoop({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [text, setText] = useState(initial);
   const [step, seek] = useState(0);
@@ -213,3 +214,5 @@ export default function ToolLoop({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(ToolLoop);

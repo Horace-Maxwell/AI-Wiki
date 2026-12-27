@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useEffect, useState } from 'react';
 import StandFit from './StandFit';
 import {
@@ -198,7 +199,7 @@ function Picture({ id }: { id: ExperimentId }) {
   );
 }
 
-export default function QuestionExplorer({ locale }: { locale: Locale }) {
+function QuestionExplorer({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [area, filter] = useState(-2);
   const [active, pick] = useState<MiniQuestion>();
@@ -328,3 +329,5 @@ export default function QuestionExplorer({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(QuestionExplorer);

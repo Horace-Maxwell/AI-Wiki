@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula, { texNumber as num } from './Formula';
 import { RotateCcw, ArrowRight } from 'lucide-react';
@@ -13,7 +14,7 @@ const read = (v: number) => showFine(v, 4);
 
 /** All eight inputs remain editable. The selected cell uses a scale shared
  * across time, with the exact old and new state available in the ledger. */
-export default function MemoryFade({ locale }: { locale: Locale }) {
+function MemoryFade({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [inputs, setInputs] = useState(first);
   const [keep, setKeep] = useState(0.5);
@@ -167,3 +168,5 @@ export default function MemoryFade({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(MemoryFade);

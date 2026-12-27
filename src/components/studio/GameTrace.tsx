@@ -165,7 +165,10 @@ export function GameTrace({
             <summary>{t('All choices before this trial', '本次模拟前的所有选择')}</summary>
             <ol>
               {[...data.rootMoves]
-                .sort((a, b) => b.rate + b.bonus - a.rate - a.bonus)
+                // Compare complete UCT scores. Subtracting the second term by
+                // term gave a nonzero result even for a move compared to itself.
+                // Stable ties retain the expansion order used by treeSearch.
+                .sort((a, b) => b.rate + b.bonus - (a.rate + a.bonus))
                 .map((e) => (
                   <li key={e.move}>
                     {row(e.move, zh)} · {e.rate.toFixed(3)} + {e.bonus.toFixed(3)} ≈{' '}

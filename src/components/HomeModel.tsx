@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useEffect, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw, PencilLine, Check, X } from 'lucide-react';
 import { homePrediction, type HomePrediction } from '../lib/home-prediction';
@@ -56,7 +57,7 @@ const copy = {
 
 const LIMIT = 40;
 
-export default function HomeModel({ locale, first }: { locale: Locale; first: HomePrediction }) {
+function HomeModel({ locale, first }: { locale: Locale; first: HomePrediction }) {
   const t = copy[locale];
   const [sample, setSample] = useState(first);
   const [writing, setWriting] = useState(false);
@@ -252,3 +253,5 @@ export default function HomeModel({ locale, first }: { locale: Locale; first: Ho
     </div>
   );
 }
+
+export default withReadyControls(HomeModel);

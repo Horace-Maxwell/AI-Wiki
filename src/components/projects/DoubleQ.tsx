@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useEffect, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw, ChevronRight, ArrowRight } from 'lucide-react';
 import report from '../../../projects/double-q-results.json';
@@ -126,7 +127,7 @@ function Plot({
     </section>
   );
 }
-export default function DoubleQ({ locale }: { locale: Locale }) {
+function DoubleQ({ locale }: { locale: Locale }) {
   const zh = locale === 'zh',
     t = (en: string, cn: string) => (zh ? cn : en);
   const [pos, seek] = useState(99),
@@ -377,3 +378,5 @@ export default function DoubleQ({ locale }: { locale: Locale }) {
     </section>
   );
 }
+
+export default withReadyControls(DoubleQ);

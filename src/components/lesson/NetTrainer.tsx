@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useEffect, useMemo, useState } from 'react';
 import { Pause, Play, RotateCcw, StepForward } from 'lucide-react';
 import { runNet, type Pattern } from '../../lib/lesson-nets';
@@ -314,7 +315,7 @@ function NetworkRun({ locale, shape, hidden }: { locale: Locale; shape: Pattern;
   );
 }
 
-export default function NetTrainer({ locale }: { locale: Locale }) {
+function NetTrainer({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [shape, pick] = useState<Pattern>('xor');
   const [hidden, size] = useState(8);
@@ -342,3 +343,5 @@ export default function NetTrainer({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(NetTrainer);

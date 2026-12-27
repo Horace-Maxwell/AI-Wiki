@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { MiniTransformer, nextTokens, type MiniManifest } from '../lib/mini-transformer';
 import type { Locale } from '../lib/types';
@@ -173,7 +174,7 @@ function HeadFormula({ locale, size }: { locale: Locale; size: number }) {
     </div>
   );
 }
-export default function TransformerExplainer({
+function TransformerExplainer({
   locale,
   headWidth,
 }: {
@@ -283,9 +284,8 @@ export default function TransformerExplainer({
   // Keep the language switch tied to this exact sequence and intervention.
   // Do not expose typed text in browser history while the reader edits it.
   useEffect(() => {
-    const switcher = document.querySelector<HTMLAnchorElement>('[data-language-switch]');
-    if (!switcher || !model) return;
-    const carry = (event: MouseEvent) => {
+    if (!model) return;
+    const carry = (event: MouseEvent, switcher: HTMLAnchorElement) => {
       if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       const addr = new URL(switcher.href);
       addr.searchParams.delete('ids');
@@ -319,7 +319,11 @@ export default function TransformerExplainer({
     };
     // The shell writes locale and URL state first. Follow it during bubbling.
     const onClick = (e: MouseEvent) => {
-      if (e.target instanceof Node && switcher.contains(e.target)) carry(e);
+      const link =
+        e.target instanceof Element
+          ? e.target.closest<HTMLAnchorElement>('a[data-language-switch],a[data-guide-language]')
+          : null;
+      if (link && !e.defaultPrevented) carry(e, link);
     };
     document.addEventListener('click', onClick);
     return () => document.removeEventListener('click', onClick);
@@ -764,3 +768,5 @@ export default function TransformerExplainer({
     </div>
   );
 }
+
+export default withReadyControls(TransformerExplainer);

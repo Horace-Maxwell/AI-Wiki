@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import { RotateCcw, StepForward } from 'lucide-react';
 import { show } from '../../lib/lesson-math';
@@ -10,7 +11,7 @@ import Formula, { texNumber as n } from './Formula';
 import { useLocaleCarry } from '../studio/useLocaleCarry';
 
 const increments = [1, 0.1, 0.01, 0.001];
-export default function ChainMachine({ locale }: { locale: Locale }) {
+function ChainMachine({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [cups, cup] = useState(3);
   const [price, pay] = useState(6);
@@ -347,3 +348,5 @@ export default function ChainMachine({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(ChainMachine);

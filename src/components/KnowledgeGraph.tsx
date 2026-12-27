@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -16,6 +17,7 @@ import type { Locale } from '../lib/types';
 import type { HistoricalInfluence } from '../data/relationships';
 import type { TopicSketch } from '../lib/atlas-data';
 import { diagramPage, topicIndex, type MapNode, type Direction } from '../lib/topic-map';
+import { attachSymbols } from '../lib/notation-control';
 import Formula from './lesson/Formula';
 
 interface Influence extends HistoricalInfluence {
@@ -290,26 +292,55 @@ function Branch({
 
 function Preview({ selected, zh }: { selected: MapNode; zh: boolean }) {
   const math = useRef<HTMLDivElement>(null);
+  const reader = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (reader.current && selected.formula)
+      attachSymbols(
+        reader.current,
+        selected.formula,
+        zh,
+        selected.title,
+        'map-notation',
+        math.current,
+      );
+  }, [selected, zh]);
   const [overflow, setOverflow] = useState(false);
   useEffect(() => {
     const el = math.current;
     if (!el) return;
-    const resize = () => {
+    // Measure at the original type size. Feeding a rounded, scaled width
+    // back into the observer can make WebKit alternate between two sizes.
+    let lastWidth = 0;
+    let frame = 0;
+    const fitEquation = () => {
+      frame = 0;
       const formula = el.querySelector<HTMLElement>('.katex-html');
       if (!formula || !el.clientWidth) return;
-      const old = parseFloat(el.style.getPropertyValue('--map-fit')) || 1;
-      const natural = formula.getBoundingClientRect().width / old;
-      const floor = Math.min(1, (17 * old) / parseFloat(getComputedStyle(formula).fontSize));
-      const fit = Math.min(1, Math.max(floor, (el.clientWidth - 12) / Math.max(natural, 1)));
-      if (Math.abs(old - fit) > 0.001) el.style.setProperty('--map-fit', fit.toFixed(4));
-      setOverflow(el.scrollWidth > el.clientWidth + 2);
+      lastWidth = el.clientWidth;
+      el.style.removeProperty('--map-fit');
+      const natural = formula.getBoundingClientRect().width;
+      const floor = Math.min(1, 17 / parseFloat(getComputedStyle(formula).fontSize));
+      const fit = Math.min(1, Math.max(floor, (lastWidth - 12) / Math.max(natural, 1)));
+      if (fit < 1) el.style.setProperty('--map-fit', fit.toFixed(4));
+      setOverflow(el.scrollWidth > lastWidth + 2);
     };
-    const ro = new ResizeObserver(resize);
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(fitEquation);
+    };
+    // Observe the available width, never the glyphs we are resizing.
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth !== lastWidth) schedule();
+    });
     ro.observe(el);
-    const content = el.querySelector('.katex-html');
-    if (content) ro.observe(content);
-    resize();
-    return () => ro.disconnect();
+    window.addEventListener('resize', schedule);
+    document.fonts.addEventListener('loadingdone', schedule);
+    fitEquation();
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', schedule);
+      document.fonts.removeEventListener('loadingdone', schedule);
+      cancelAnimationFrame(frame);
+    };
   }, [selected]);
   return (
     <section className="map-center" aria-labelledby="picked-title">
@@ -333,6 +364,7 @@ function Preview({ selected, zh }: { selected: MapNode; zh: boolean }) {
               {zh ? '↔ 左右滑动查看完整公式' : '↔ Scroll to see the full equation'}
             </span>
           )}
+          <div key={selected.id} ref={reader} className="mr-holder map-notation" />
         </>
       )}
       <div className="map-actions">
@@ -399,7 +431,7 @@ function Example({ node, locale }: { node: MapNode; locale: Locale }) {
 type Trail = { items: string[]; at: number };
 const start = (id: string): Trail => ({ items: [id], at: 0 });
 const stateKey = 'aiWikiMap';
-export default function KnowledgeGraph({
+function KnowledgeGraph({
   locale,
   nodes,
   influences,
@@ -560,3 +592,5 @@ export default function KnowledgeGraph({
     </>
   );
 }
+
+export default withReadyControls(KnowledgeGraph);

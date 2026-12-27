@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import Formula, { texNumber as num } from './Formula';
 import { useEffect, useState } from 'react';
 import { Play, Pause, Undo2, RotateCcw, StepForward } from 'lucide-react';
@@ -36,7 +37,7 @@ const detail = {
 } as const;
 const inside = (v: number, x: readonly [number, number]) => v >= x[0] && v <= x[1];
 
-export default function DescentPlot({ locale }: { locale: Locale }) {
+function DescentPlot({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [playing, play] = useState(false);
   const [path, setPath] = useState([0]);
@@ -300,3 +301,5 @@ export default function DescentPlot({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(DescentPlot);

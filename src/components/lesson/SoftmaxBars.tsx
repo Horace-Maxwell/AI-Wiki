@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import Formula, { texNumber as num, texProbability } from './Formula';
 import { useState } from 'react';
 import { Dices, RotateCcw } from 'lucide-react';
@@ -10,7 +11,7 @@ import ChanceStrip from './ChanceStrip';
 
 const start = [2, 1, 0];
 /** Keep the pre-filter shares in view while a fixed sample tests the new distribution. */
-export default function SoftmaxBars({
+function SoftmaxBars({
   locale,
   names,
   temperature = false,
@@ -201,3 +202,5 @@ export default function SoftmaxBars({
     </div>
   );
 }
+
+export default withReadyControls(SoftmaxBars);

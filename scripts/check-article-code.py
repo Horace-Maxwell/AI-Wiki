@@ -12,8 +12,12 @@ with TemporaryDirectory(prefix='aiwiki-article-programs-') as temporary:
         for index, code in enumerate(re.findall(r'```python\n([\s\S]*?)```', file.read_text())):
             program = Path(temporary)/f'{file.stem}-{index}.py'
             program.write_text(code)
+            # This single program runs five complete resampling experiments,
+            # including 10,000 rare-class trials. Use the lesson runner's
+            # time budget here while retaining the short guard everywhere else.
+            timeout = 60 if (file.stem, index) == ("cross-validation", 0) else 15
             result = subprocess.run([sys.executable, str(program)], cwd=root,
-                                    capture_output=True, text=True, timeout=15)
+                                    capture_output=True, text=True, timeout=timeout)
             if result.returncode:
                 raise SystemExit(f'{file.name} example {index}: {result.stderr}')
             count += 1

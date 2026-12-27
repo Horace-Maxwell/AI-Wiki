@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useState, useEffect } from 'react';
 import { Play, Pause, StepForward, RotateCcw, Undo2 } from 'lucide-react';
 import { turn, averageMiss, guess, days, snapDial, type DialStep } from '../lib/one-knob';
@@ -9,7 +10,7 @@ import '../styles/lessons.css';
 import Formula, { texNumber } from './lesson/Formula';
 import { useLocaleCarry } from './studio/useLocaleCarry';
 
-export default function OneKnob({ locale }: { locale: Locale }) {
+function OneKnob({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [interval, tune] = useState<DialStep>(0.1);
   const fine = interval === 0.01;
@@ -246,3 +247,5 @@ export default function OneKnob({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(OneKnob);

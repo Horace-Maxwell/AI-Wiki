@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useMemo, useState, useEffect } from 'react';
 import {
   chunk,
@@ -256,7 +257,7 @@ const copy = {
   },
 };
 
-export default function RetrieveExplainer({ locale, map }: { locale: Locale; map: WordMap }) {
+function RetrieveExplainer({ locale, map }: { locale: Locale; map: WordMap }) {
   const t = copy[locale];
   const known = useMemo(() => open(map), [map]);
   const [text, setText] = useState(startNotes[locale]);
@@ -1114,3 +1115,5 @@ export default function RetrieveExplainer({ locale, map }: { locale: Locale; map
     </div>
   );
 }
+
+export default withReadyControls(RetrieveExplainer);

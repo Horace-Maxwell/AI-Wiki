@@ -1,3 +1,4 @@
+import { CacheTimeline } from './CacheTimeline';
 import { MathLine, numberTex as num, probTex } from './MathLine';
 import { integer, useBoardState } from '../lesson/useBoardState';
 import { useState, useRef, useEffect } from 'react';
@@ -37,6 +38,7 @@ function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
   const [head, switchHead] = useState(0);
   const [position, point] = useState(0);
   const [axis, column] = useState(0);
+  const [prefix, replay] = useState<number | null>(null);
   const width = d / heads;
   const selected = Math.min(position, ids.length - 1);
   const h = state.trace.layers[layer]!.heads[head]!;
@@ -45,7 +47,7 @@ function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
   const value = h.v[selected]![axis]!;
   const dot = h.scores.at(-1)![selected]!;
   const weight = h.weights.at(-1)![selected]!;
-  useBoardState('kv-stream', { ids, layer, head, axis, selected, which, draft }, (s) => {
+  useBoardState('kv-stream', { ids, layer, head, axis, selected, which, draft, prefix }, (s) => {
     if (
       Array.isArray(s.ids) &&
       s.ids.length >= 1 &&
@@ -67,6 +69,7 @@ function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
       switchHead(s.head);
       select(s.which);
       write(s.draft);
+      replay(integer(s.prefix, s.ids.length - 1) ? s.prefix : null);
     }
   });
   const piece = (id: number) => model.token(id).replace(/^ /, '·') || '␣';
@@ -87,6 +90,7 @@ function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
     select(null);
     show(false);
     write(clean);
+    replay(null);
     point(0);
     column(0);
     depth(0);
@@ -95,6 +99,7 @@ function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
   }
   function add(id: number) {
     if (count >= 16) return;
+    replay(null);
     const next = [...ids, id];
     const step = append(id);
     save({ append, ids: next, last: step, ...compare(model, next, step) });
@@ -140,6 +145,16 @@ function Reuse({ model, zh }: { model: MiniTransformer; zh: boolean }) {
           {zh ? '请用 1 至 12 个英文词元。' : 'Use 1–12 tokens in the small English vocabulary.'}
         </p>
       )}
+      <CacheTimeline
+        cursor={prefix}
+        move={replay}
+        head={h}
+        tokens={ids.map(piece)}
+        zh={zh}
+        axis={axis}
+        layer={layer}
+        index={head}
+      />
       <div className="studio-split">
         <div className="studio-stack">
           <h2>{zh ? '最后一步新算了什么？' : 'What did the last step compute?'}</h2>

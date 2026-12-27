@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { flushSync } from 'react-dom';
 import type { Data, Parameter } from '../../lib/tiny-gpt';
 import { CONTEXT, HEADS, SIZE, WIDTH, countTargets } from '../../lib/tiny-gpt';
 import { integer, useBoardState } from '../lesson/useBoardState';
@@ -27,6 +28,9 @@ export function targetAt(data: Data, line: number, pos: number) {
 
 type Point = { which: number; pos: number };
 type Lens = {
+  project?: import('../../lib/projection').Projection;
+  projectionMath?: boolean;
+  creditMath?: boolean;
   head: number;
   key: number;
   dim: number;
@@ -96,6 +100,9 @@ export function useTrainingLens(exp: Experiment) {
           lines,
           point: { which: p.which, pos: p.pos },
           lens: {
+            project: l.project === 'key' || l.project === 'value' ? l.project : 'query',
+            projectionMath: l.projectionMath === true,
+            creditMath: l.creditMath === true,
             head: l.head,
             key: l.key,
             dim: l.dim,
@@ -139,3 +146,14 @@ export function useTrainingLens(exp: Experiment) {
   };
 }
 export type TrainingLens = ReturnType<typeof useTrainingLens>;
+
+/** Jump directly between the matching forward and backward calculations.
+ * Mount the new section before moving focus. An in-flight page scroll can
+ * otherwise send the very next tap to a different head on small screens. */
+export function followAttention(go: (i: number) => void, destination: 'forward' | 'backward') {
+  const back = destination === 'backward';
+  flushSync(() => go(back ? 4 : 2));
+  const heading = document.getElementById(back ? 'ac-title' : 'pg-title');
+  heading?.focus({ preventScroll: true });
+  heading?.scrollIntoView({ behavior: 'instant', block: 'start' });
+}

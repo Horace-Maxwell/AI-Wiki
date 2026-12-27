@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useEffect, useState } from 'react';
 import { useLocaleCarry } from '../studio/useLocaleCarry';
 import { lossLog } from '../../lib/lesson-llm';
@@ -10,7 +11,7 @@ import Formula from './Formula';
 import { updatesAt } from '../../lib/score-tokens';
 
 /** The real training record of the site's small model. */
-export default function LossCurve({ locale }: { locale: Locale }) {
+function LossCurve({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [at, setAt] = useState(0);
   const [mode, select] = useState<'record' | 'score'>('record');
@@ -154,3 +155,5 @@ export default function LossCurve({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(LossCurve);

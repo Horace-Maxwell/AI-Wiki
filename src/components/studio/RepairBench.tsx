@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -394,7 +395,7 @@ function Editor({
   );
 }
 
-export default function RepairBench({ locale }: { locale: Locale }) {
+function RepairBench({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [current, choose] = useState(0),
     [passed, refresh] = useState<Record<string, boolean>>({});
@@ -453,3 +454,5 @@ export default function RepairBench({ locale }: { locale: Locale }) {
     </>
   );
 }
+
+export default withReadyControls(RepairBench);

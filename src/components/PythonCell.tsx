@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { codeKey } from '../lib/code-key.mjs';
 import type { Trace } from '../lib/steps';
@@ -56,7 +57,7 @@ export type ProjectCell = {
   task?: boolean;
 };
 
-export default function PythonCell({
+function PythonCell({
   code,
   locale,
   steps = false,
@@ -555,3 +556,5 @@ export default function PythonCell({
     </div>
   );
 }
+
+export default withReadyControls(PythonCell);

@@ -93,13 +93,15 @@ test('check each claim, revisit a miss, reset and test a coherent but false repo
   const game = boards.first(),
     tone = boards.last();
   await expect(page.locator('.quiz')).toHaveCount(7);
+  const cards = game.locator('fieldset.fact-card');
+  await expect(cards).toHaveCount(5);
   await game.locator('.fact-head button').click();
   for (const [i, v] of [0, 0, 1, 2, 0].entries())
-    await game.locator('fieldset').nth(i).locator('button').nth(v).click();
+    await cards.nth(i).locator('button').nth(v).click();
   await expect(game.locator('.fact-head')).toContainText('4 correct');
   await expect(game.locator('.fact-letters [data-hit=true]')).toHaveCount(3);
   await game.getByRole('button', { name: /Retry missed/ }).click();
-  await game.locator('fieldset').first().locator('button').nth(1).click();
+  await cards.first().locator('button').nth(1).click();
   await expect(game.locator('.fact-grid')).toContainText('408');
   await expect(game.locator('.fact-head')).toContainText('5 correct');
   await game.locator('.fact-turn button').last().click();

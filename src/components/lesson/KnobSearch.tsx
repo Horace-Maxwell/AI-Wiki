@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula from './Formula';
 import { testKnobs, sales, temperatures } from '../../lib/lesson-drinks';
@@ -12,7 +13,7 @@ const top = Math.max(...results.map((r) => r.miss));
 const largest = Math.max(...results.flatMap((r) => r.rows.map((x) => x.miss)));
 
 /** One function called again and again, while two boxes remember the best result. */
-export default function KnobSearch({ locale }: { locale: Locale }) {
+function KnobSearch({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [tried, setTried] = useState(0);
   const [day, setDay] = useState(0);
@@ -142,3 +143,5 @@ export default function KnobSearch({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(KnobSearch);

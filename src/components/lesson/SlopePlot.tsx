@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useId, useState } from 'react';
 import { show } from '../../lib/lesson-math';
 import Formula, { texNumber as num } from './Formula';
@@ -81,7 +82,7 @@ function Lens({ data, curve, locale }: { data: Chord; curve: boolean; locale: Lo
   );
 }
 
-export default function SlopePlot({
+function SlopePlot({
   locale,
   mode = 'line',
 }: {
@@ -307,3 +308,5 @@ export default function SlopePlot({
     </div>
   );
 }
+
+export default withReadyControls(SlopePlot);

@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula from './Formula';
 import { tally } from '../../lib/lesson-code';
@@ -11,7 +12,7 @@ import '../../styles/lessons.css';
 const TEXT = 'the cat sat on the mat the cat ran';
 
 /** Fill a dictionary one word at a time, from any text. */
-export default function WordTally({ locale }: { locale: Locale }) {
+function WordTally({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [text, setText] = useState(TEXT);
   const [after, setAfter] = useState(0);
@@ -188,3 +189,5 @@ export default function WordTally({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(WordTally);

@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useMemo, useState, useEffect } from 'react';
 import {
   beliefs,
@@ -218,7 +219,7 @@ const copy = {
   },
 };
 
-export default function ChanceExplainer({ locale }: { locale: Locale }) {
+function ChanceExplainer({ locale }: { locale: Locale }) {
   const t = copy[locale],
     zh = locale === 'zh',
     tr = (en: string, cn: string) => (zh ? cn : en);
@@ -1103,3 +1104,5 @@ export default function ChanceExplainer({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(ChanceExplainer);

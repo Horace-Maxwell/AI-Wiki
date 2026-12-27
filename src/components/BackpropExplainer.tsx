@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useEffect, useMemo, useState } from 'react';
 import {
   backward,
@@ -147,7 +148,7 @@ const copy = {
   },
 };
 
-export default function BackpropExplainer({ locale, code }: { locale: Locale; code: string }) {
+function BackpropExplainer({ locale, code }: { locale: Locale; code: string }) {
   const t = copy[locale];
   const [pattern, setPattern] = useState<Pattern>('xor');
   const [bend, setBend] = useState<Bend>('tanh');
@@ -817,3 +818,5 @@ export default function BackpropExplainer({ locale, code }: { locale: Locale; co
     </>
   );
 }
+
+export default withReadyControls(BackpropExplainer);

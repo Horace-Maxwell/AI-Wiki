@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState, useRef, useMemo, useEffect } from 'react';
 import {
   Play,
@@ -303,7 +304,7 @@ function Scene({
   );
 }
 
-export default function VisualLibrary({
+function VisualLibrary({
   locale,
   first,
   total,
@@ -674,3 +675,5 @@ export default function VisualLibrary({
     </div>
   );
 }
+
+export default withReadyControls(VisualLibrary);

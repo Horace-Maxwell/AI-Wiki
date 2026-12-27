@@ -1,4 +1,5 @@
 import { memo, useEffect, useId, useRef, useState } from 'react';
+import { attachSymbols } from '../../lib/notation-control';
 import { scrollEquation } from '../../lib/formula-outline';
 import { Braces, Check, Copy } from 'lucide-react';
 import Formula from '../lesson/Formula';
@@ -28,6 +29,18 @@ export const MathLine = memo(function MathLine({
   const sourceNode = useRef<HTMLElement>(null);
   const lines = useRef<HTMLDivElement>(null);
   const [scrollable, setScrollable] = useState(false);
+  const symbols = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (symbols.current)
+      attachSymbols(
+        symbols.current,
+        [rule, value].filter(Boolean).join(' '),
+        zh,
+        label,
+        id + '-symbols',
+        lines.current,
+      );
+  }, [rule, value, zh, label, id]);
   useEffect(() => {
     const boxes = Array.from(lines.current?.querySelectorAll<HTMLElement>('.live-tex') ?? []);
     function measure() {
@@ -144,6 +157,7 @@ export const MathLine = memo(function MathLine({
           </>
         )}
       </div>
+      <div ref={symbols} className="mr-holder" />
     </div>
   );
 });

@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import { ArrowDownToLine, Check, Minus, RotateCcw, SendHorizontal } from 'lucide-react';
 import { conversationWindow } from '../../lib/assistant-examples';
@@ -6,7 +7,7 @@ import { Slider } from './kit';
 import Playback from './Playback';
 import './conversation.css';
 
-export default function PromptGrow({ locale, limit = false }: { locale: Locale; limit?: boolean }) {
+function PromptGrow({ locale, limit = false }: { locale: Locale; limit?: boolean }) {
   const zh = locale === 'zh';
   const max = zh ? 60 : 40;
   const [at, seek] = useState(limit ? 3 : 0);
@@ -206,3 +207,5 @@ export default function PromptGrow({ locale, limit = false }: { locale: Locale; 
     </div>
   );
 }
+
+export default withReadyControls(PromptGrow);

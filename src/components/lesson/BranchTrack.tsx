@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula from './Formula';
 import { integer, useBoardState } from './useBoardState';
@@ -201,7 +202,7 @@ export function Miss({ locale }: { locale: Locale }) {
   );
 }
 
-export default function BranchTrack({
+function BranchTrack({
   locale,
   mode = 'branch',
 }: {
@@ -210,3 +211,5 @@ export default function BranchTrack({
 }) {
   return mode === 'miss' ? <Miss locale={locale} /> : <Branch locale={locale} />;
 }
+
+export default withReadyControls(BranchTrack);

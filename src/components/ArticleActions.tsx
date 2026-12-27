@@ -4,11 +4,13 @@ import { loadProgress, toggleProgress, emptyProgress } from '../lib/progress';
 import type { Locale } from '../lib/types';
 export default function ArticleActions({ id, locale }: { id: string; locale: Locale }) {
   const [p, setP] = useState(emptyProgress),
-    [notice, setNotice] = useState('');
+    [notice, setNotice] = useState(''),
+    [ready, setReady] = useState(false);
   const zh = locale === 'zh';
   useEffect(() => {
     const update = () => setP(loadProgress());
     update();
+    setReady(true);
     window.addEventListener('aiwiki:progress', update);
     window.addEventListener('storage', update);
     return () => {
@@ -34,6 +36,7 @@ export default function ArticleActions({ id, locale }: { id: string; locale: Loc
     <>
       <div className="article-actions">
         <button
+          disabled={!ready}
           onClick={() => {
             const section = document.getElementById('prerequisites');
             section?.focus({ preventScroll: true });
@@ -43,6 +46,7 @@ export default function ArticleActions({ id, locale }: { id: string; locale: Loc
           <BookOpen size={18} aria-hidden="true" /> <span>{zh ? '先修知识' : 'Prerequisites'}</span>
         </button>
         <button
+          disabled={!ready}
           aria-pressed={p.bookmarks.includes(id)}
           title={localOnly}
           onClick={() => toggle('bookmarks')}
@@ -62,7 +66,12 @@ export default function ArticleActions({ id, locale }: { id: string; locale: Loc
                 : 'Bookmark'}
           </span>
         </button>
-        <button aria-pressed={p.read.includes(id)} title={localOnly} onClick={() => toggle('read')}>
+        <button
+          disabled={!ready}
+          aria-pressed={p.read.includes(id)}
+          title={localOnly}
+          onClick={() => toggle('read')}
+        >
           <CircleCheck size={19} aria-hidden="true" />{' '}
           <span>
             {zh

@@ -1,5 +1,30 @@
 # Learning studio · handoff
 
+## First input · 27 December 2026 UTC
+
+Test the first choice on a cold page. Try the gradient table, attention calculation and lesson editor while delaying the component script. Scroll to a quiz below the fold, then narrow and widen the page. See [the failure and fix](RESEARCH.md#controls-on-a-slow-device) and [how to repeat the checks](../../docs/DEVELOPMENT.md#slow-connections-and-first-input). Keep the separate content and paper review queues open.
+
+## Show the selected calculation · 27 December 2026 UTC
+
+A guide on a lesson keeps the worked example fixed while the adjacent controls let the reader test a different input. Open the lower calculation and check it at both ends of the control. The English and Chinese READMEs include direct examples and screenshots. See [what the checks cover](RESEARCH.md#the-worked-example-and-the-learners-inputs). When a setting changes, review its equation, trace, chart, readout and screen-reader alternative together. Rerun the numerical, browser and small-screen checks from [the development guide](../../docs/DEVELOPMENT.md#本页导读). The two deliberate Python errors are specified in the checker.
+
+## Formula reading · 27 December 2026 UTC
+
+Start with the [notation record](RESEARCH.md#notation-and-geometry). Next time a display or calculation changes, compare the glyph, definition, caption, unit and two worked cases. Run the [development checks](../../docs/DEVELOPMENT.md#符号与算例), then try the article and the same expression in the guide. On a phone, include the longest local formula and check sideways access. The separate article and paper queues retain their original counts. The checksum ledger records this interface pass. The earlier technical review dates describe the original articles.
+
+## Sitewide reading guides · 27 December 2026 UTC
+
+See [Reading a page in context](RESEARCH.md#reading-a-page-in-context) and [development checks](../../docs/DEVELOPMENT.md). Press `?` on a reading page. Use the Guide on a lesson to vary an input without changing the learner’s exercise, or jump from a technical passage to the equation in the article. The 24 labs are listed under the explainer gallery. Both old directory addresses remain redirects. Read receipts, formal quizzes and completed projects retain their separate meanings.
+
+Start future editorial review with the article prompts for each volume. Test them with a reader who has not seen the material. Check displayed terms, ambiguous English or Chinese, code and the actual source location together. Verify reference links against the specific edition before adding page numbers. The [alternate copies](reading-copies.json) are point-in-time checks. Two locators in the extra AlphaFold copy have no confirmed page. Avoid copying offsets between versions. Retain the 179 outstanding detailed paper studies as a separate queue until independently checked.
+
+
+## Follow a query · 27 December 2026 UTC
+
+Start with [the calculation and source record](RESEARCH.md#following-a-query-in-both-directions) and [the content report](../../docs/coverage.json). Run the checks in [Development](../../docs/DEVELOPMENT.md#从图到数值). Keep the author-written guide, the teaching curve and the research comparison distinct. To add a curve, define its scalar response, two reachable inputs, a falsifiable question in both languages and a numerical oracle. Verify the units and note whether the chart shows a slope, a count or a probability.
+
+Next editorial work includes independent review of the new worked examples, assistive-technology checks, and 179 further source-checked extended guides if the full-edition target is retained. The 200 short guides and their bilingual source links already exist. Older release notes below refer to their respective commits.
+
 ## Reader verification · 2026-12-27 UTC
 
 The [reader record](RESEARCH.md#reading-controls-and-accessible-calculations) covers the accessibility follow-up. The earlier [browser-delivery manifest](browser-delivery.sha256) belongs to commit `ac8168d99`. Use [the newer manifest](reader-access.sha256) for the eight changed implementation and test files. The production configuration now includes six additional checks. Run these on the local build first. Match the public commit and deployment before treating any online result as evidence for this revision. Screen-reader navigation, touch devices and the incomplete automated checks still need independent review.

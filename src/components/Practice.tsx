@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useEffect, useState, useRef, useMemo, type CSSProperties } from 'react';
 import {
   ArrowRight,
@@ -47,7 +48,7 @@ function art(i: number) {
   );
 }
 
-export default function Practice({ locale, parts }: { locale: Locale; parts: Part[] }) {
+function Practice({ locale, parts }: { locale: Locale; parts: Part[] }) {
   const zh = locale === 'zh',
     t = (en: string, cn: string) => (zh ? cn : en);
   const [questions, load] = useState<Question[]>([]);
@@ -509,3 +510,5 @@ export default function Practice({ locale, parts }: { locale: Locale; parts: Par
     </div>
   );
 }
+
+export default withReadyControls(Practice);

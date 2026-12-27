@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useId, useRef, useState, type PointerEvent } from 'react';
 import { add, dot, length, show, type Pair } from '../../lib/lesson-math';
 import { vectorExtent, px } from '../../lib/plot-geometry';
@@ -20,7 +21,7 @@ const text = (v: Pair) => `[${show(v[0])}, ${show(v[1])}]`;
 
 /** Equal units keep right angles meaningful. Freeze the transform during
  * a drag. At rest the view can zoom out for a long sum in any direction. */
-export default function VectorPlane({
+function VectorPlane({
   locale,
   mode = 'add',
   names,
@@ -311,3 +312,5 @@ export default function VectorPlane({
     </div>
   );
 }
+
+export default withReadyControls(VectorPlane);

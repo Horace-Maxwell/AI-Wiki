@@ -1,4 +1,4 @@
-import { useId, useState, lazy, Suspense } from 'react';
+import { useEffect, useId, useRef, useState, lazy, Suspense } from 'react';
 import Formula from '../lesson/Formula';
 import { MathLine, numberTex as fmt } from './MathLine';
 import { ArrowRight, CodeXml, RotateCcw } from 'lucide-react';
@@ -15,6 +15,8 @@ export default function StandFit({ locale }: { locale: Locale }) {
   const [run, setRun] = useState<string>();
   const { predicted, average, sse, sst, mse, r2 } = standFit(w, b);
   const [inspect, setInspect] = useState(false);
+  const panel = useRef<HTMLDetailsElement>(null);
+  useEffect(() => setInspect(!!panel.current?.open), []);
   const [day, choose] = useState(2);
   const group = useId();
   const { temp, cups } = days[day]!;
@@ -212,7 +214,11 @@ export default function StandFit({ locale }: { locale: Locale }) {
             <RotateCcw size={17} />
           </button>
         </div>
-        <details className="stand-help" onToggle={(e) => setInspect(e.currentTarget.open)}>
+        <details
+          ref={panel}
+          className="stand-help"
+          onToggle={(e) => setInspect(e.currentTarget.open)}
+        >
           <summary>
             {zh
               ? `28 °C 时，预测卖出 ${predicted(28).toFixed(1)} 杯。怎样判断这条线好不好？`

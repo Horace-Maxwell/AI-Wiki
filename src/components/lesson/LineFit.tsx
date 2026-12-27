@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import Formula, { texNumber as num } from './Formula';
 import { useState } from 'react';
 import { RotateCcw } from 'lucide-react';
@@ -8,7 +9,7 @@ import { Slider } from './kit';
 import SalesChart, { DayErrors } from './SalesChart';
 
 const start = { w: 2, b: 10 };
-export default function LineFit({
+function LineFit({
   locale,
   squares = false,
 }: {
@@ -113,3 +114,5 @@ export default function LineFit({
     </div>
   );
 }
+
+export default withReadyControls(LineFit);

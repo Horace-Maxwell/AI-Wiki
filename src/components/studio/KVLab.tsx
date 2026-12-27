@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { BookOpen, Box, CheckCheck, GitFork, Layers, Network, ScanLine } from 'lucide-react';
 import type { Locale } from '../../lib/types';
 import { Steps, useStep, StepLinks } from './StudioSteps';
@@ -125,7 +126,7 @@ for model, k in [("Flash", 512), ("Pro", 1024)]:
   },
 ];
 
-export default function KVLab({ locale }: { locale: Locale }) {
+function KVLab({ locale }: { locale: Locale }) {
   const zh = locale === 'zh',
     sequence = useStep(tabs, 1),
     i = sequence.index;
@@ -190,3 +191,5 @@ export default function KVLab({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(KVLab);

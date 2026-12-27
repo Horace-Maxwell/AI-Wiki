@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula, { texProbability } from './Formula';
 import { mix } from '../../lib/lesson-llm';
@@ -16,7 +17,7 @@ const VALUES = [
 ];
 
 /** "it" looks back at three words: scores → shares → one blended list. */
-export default function AttentionMix({ locale }: { locale: Locale }) {
+function AttentionMix({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [scores, setScores] = useState([2, 1, 0]);
   const weights = softmax(scores);
@@ -221,3 +222,5 @@ export default function AttentionMix({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(AttentionMix);

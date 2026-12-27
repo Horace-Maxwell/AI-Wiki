@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useMemo, useState } from 'react';
 import { Dices, RotateCcw, Undo2, ArrowUpRight } from 'lucide-react';
 import { nextTokens } from '../../lib/mini-transformer';
@@ -14,7 +15,7 @@ const display = (v: string) => v.replace(/^ /, '␣').replaceAll('\n', '↵');
 
 /** Keep generated IDs intact even if two adjacent pieces could merge when
  * their decoded string is tokenised again. Only the opening is encoded. */
-export default function MiniNext({
+function MiniNext({
   locale,
   controls = false,
 }: {
@@ -253,3 +254,5 @@ export default function MiniNext({
     </div>
   );
 }
+
+export default withReadyControls(MiniNext);

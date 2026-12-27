@@ -1,4 +1,6 @@
+import { withReadyControls } from '../withReadyControls';
 import { useEffect, useState, type ReactNode } from 'react';
+import { ChangePlot } from './ChangePlot';
 import { MathLine } from './MathLine';
 import Formula from '../lesson/Formula';
 import { useLocaleCarry } from './useLocaleCarry';
@@ -732,7 +734,7 @@ function Experiment({
   }
 }
 
-export default function PaperExperiment({
+function PaperExperiment({
   example: e,
   locale,
 }: {
@@ -781,6 +783,7 @@ export default function PaperExperiment({
         />
         <output>{shown}</output>
       </label>
+      <ChangePlot locale={locale} e={e} value={value} focus={focus} mode={mode} select={select} />
       <div className="read-computation">
         <Experiment
           kind={e.kind}
@@ -808,3 +811,5 @@ export default function PaperExperiment({
     </section>
   );
 }
+
+export default withReadyControls(PaperExperiment);

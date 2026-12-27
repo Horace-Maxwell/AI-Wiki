@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula, { texNumber as num } from './Formula';
 import { pythonNumber } from '../../lib/lesson-code';
@@ -11,7 +12,7 @@ import '../../styles/lessons.css';
 type Sign = '+' | '-' | '*' | '/';
 
 /** What print( ) shows, with and without quotation marks. */
-export default function PrintMachine({ locale }: { locale: Locale }) {
+function PrintMachine({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [a, setA] = useState(3);
   const [b, setB] = useState(28);
@@ -133,3 +134,5 @@ export default function PrintMachine({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(PrintMachine);

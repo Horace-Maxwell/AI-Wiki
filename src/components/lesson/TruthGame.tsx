@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, CircleHelp, RotateCcw, X } from 'lucide-react';
 import { sales } from '../../lib/lesson-drinks';
@@ -129,7 +130,7 @@ const resultLines = [
 ];
 const options: Verdict[] = ['true', 'false', 'open'];
 
-export default function TruthGame({ locale }: { locale: Locale }) {
+function TruthGame({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [active, show] = useState(0);
   const [answers, setAnswers] = useState<(Verdict | undefined)[]>(cards.map(() => undefined));
@@ -293,3 +294,5 @@ export default function TruthGame({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(TruthGame);

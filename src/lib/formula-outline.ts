@@ -93,6 +93,7 @@ export function formulaIndex(dialog: HTMLDialogElement, lines: HTMLElement[], zh
       // Keep the MathML, avoid duplicate DOM IDs and avoid affecting the count of displayed equations.
       const math = line.querySelector<HTMLElement>('.katex')!.cloneNode(true) as HTMLElement;
       for (const child of math.querySelectorAll('[id]')) child.removeAttribute('id');
+      for (const mark of math.querySelectorAll('.mr-mark')) mark.classList.remove('mr-mark');
       preview.append(math);
       const hint = document.createElement('p');
       hint.className = 'formula-hint';

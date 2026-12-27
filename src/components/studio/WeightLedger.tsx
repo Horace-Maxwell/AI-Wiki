@@ -173,12 +173,12 @@ export function WeightLedger({
         zh={zh}
         label={zh ? '对候选词的分数求导' : 'Differentiate by the candidate score'}
         rule={String.raw`\ell=\ln\sum_k e^{z_k}-z_a`}
-        value={String.raw`\dfrac{\partial\ell}{\partial z_j}=p_j-\mathbf 1_{j=a}`}
+        value={String.raw`\dfrac{\partial\ell}{\partial z_j}=p_j-[j=a]`}
       />
       <p>
         {zh
-          ? '第一项的导数就是候选词概率。只有候选词正好是答案时，第二项才贡献 −1。这个条件在上面用 y 表示。再乘隐藏向量里的那个数，除以全批目标数。每次预测都会用到同一个权重，所以要把下面这些项加起来。'
-          : 'The log term gives the candidate probability. The second term contributes −1 only for the answer. That condition is y above. Multiply by the hidden entry and divide by the batch target count. Every position uses the same weight, so its contributions add up.'}
+          ? '第一项的导数就是候选词概率。只有候选词正好是答案时，第二项才贡献 −1。方括号里的条件成立时取 1，否则取 0，这就是上面的 y。再乘隐藏向量里的那个数，除以全批目标数。每次预测都会用到同一个权重，所以要把下面这些项加起来。'
+          : 'The log term gives the candidate probability. The second term contributes −1 only for the answer. The brackets give 1 if the condition holds and 0 otherwise. That is y above. Multiply by the hidden entry and divide by the batch target count. Every position uses the same weight, so its contributions add up.'}
       </p>
       <MathLine
         zh={zh}

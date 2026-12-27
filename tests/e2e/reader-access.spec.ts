@@ -1,7 +1,8 @@
 import { expect, test, type Locator } from '@playwright/test';
 
-async function checkContrast(items: Locator) {
-  const ratios = await items.evaluateAll((items) => {
+async function checkContrast(items: Locator, foreground?: string) {
+  await expect(items.first()).toBeVisible();
+  const ratios = await items.evaluateAll((items, nested) => {
     // Convert CSS color-mix() results to sRGB before measuring contrast.
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 1;
@@ -16,11 +17,14 @@ async function checkContrast(items: Locator) {
     }
     return items.map((item) => {
       const style = getComputedStyle(item);
-      const a = luminance(style.color);
+      const a = luminance(
+        nested ? getComputedStyle(item.querySelector(nested)!).color : style.color,
+      );
       const b = luminance(style.backgroundColor);
       return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     });
-  });
+  }, foreground);
+  expect(ratios.length).toBeGreaterThan(0);
   expect(Math.min(...ratios)).toBeGreaterThanOrEqual(4.5);
 }
 
@@ -58,6 +62,10 @@ for (const lang of ['en', 'zh']) {
     await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
     for (const [route, selector] of [
       ['train-gpt/?step=train', '[data-train]'],
+      ['train-gpt/?step=attention', '.pg-tabs button[aria-pressed="true"]'],
+      ['train-gpt/?step=backprop', '.ac-path[aria-pressed="true"]'],
+      ['train-gpt/?step=backprop', '.ac-controls button[aria-pressed="true"]'],
+      ['kv-cache/?step=reuse', '.kt-line[data-phase="now"]'],
       ['kv-cache/', '.kv-options .studio-switch button[aria-pressed="true"]'],
     ] as const) {
       await page.goto('/' + lang + '/explainers/' + route);
@@ -67,6 +75,25 @@ for (const lang of ['en', 'zh']) {
       await expect(control).toHaveCSS('background-image', 'none');
       await expect(control).toHaveCSS('filter', 'none');
       await checkContrast(control);
+    }
+  });
+
+  test(`${lang} token numbers and inactive navigation stay legible in both themes`, async ({
+    page,
+  }) => {
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+      await page.goto('/' + lang + '/explainers/train-gpt/?step=backprop');
+      await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme);
+      await checkContrast(page.locator('.ac-path[aria-pressed="true"]'), 'small');
+      const alternative = page.locator('.ac-path[aria-pressed="false"]').first();
+      await alternative.hover();
+      await checkContrast(alternative, 'small');
+      await page.goto('/' + lang + '/papers/attention-all-you-need/#finding-1');
+      const previous = page.locator('.pr-evidence button:disabled').first();
+      await expect(previous).toBeVisible();
+      await expect(previous).toHaveCSS('opacity', '1');
+      await checkContrast(previous);
     }
   });
 
@@ -110,3 +137,77 @@ for (const lang of ['en', 'zh']) {
     await expect(page.locator('.worked-pan:visible')).toHaveCount(0);
   });
 }
+
+test('A pending article cannot silently drop the first mark as read', async ({ page }) => {
+  let resume!: () => void;
+  const release = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route(/\/ArticleActions[^/]*\.(?:js|tsx)(?:\?.*)?$/, async (route) => {
+    await release;
+    await route.continue();
+  });
+  try {
+    await page.goto('/en/wiki/svd/', { waitUntil: 'commit' });
+    const read = page.locator('.article-actions button').nth(2);
+    await expect(read).toBeDisabled();
+    resume();
+    await read.click();
+    await expect(read).toHaveAttribute('aria-pressed', 'true');
+    await page.goto('/zh/wiki/svd/');
+    await expect(read).toHaveAttribute('aria-pressed', 'true');
+  } finally {
+    resume();
+  }
+});
+
+test('matrix grid lines, signed areas and rotations agree with the labels in both languages', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error' && m.text().includes('<path>')) errors.push(m.text());
+  });
+  for (const lang of ['en', 'zh']) {
+    await page.setViewportSize({ width: lang === 'zh' ? 320 : 1280, height: 850 });
+    await page.goto('/' + lang + '/wiki/determinants/');
+    const matrix = page.locator('[data-matrix-geometry="determinant"]');
+    await expect(matrix.locator('svg')).toHaveCount(3);
+    const grids = await matrix.locator('svg path').evaluateAll((rows) =>
+      rows.map((v) => {
+        const path = v as SVGPathElement;
+        const a = path.getPointAtLength(0),
+          b = path.getPointAtLength(path.getTotalLength());
+        return [a.x, a.y, b.x, b.y, path.getTotalLength()];
+      }),
+    );
+    expect(grids).toEqual(
+      Array.from({ length: 12 }, (_, i) => [35 + 48 * (i % 4), 22, 201, 190 - 48 * (i % 4), 350]),
+    );
+    const signed = await matrix.locator('polygon').evaluateAll((shapes) =>
+      shapes.map((p) => {
+        const [start, u, , v] = Array.from((p as SVGPolygonElement).points);
+        // The y-axis on screen points down. Convert back to square grid units.
+        return (
+          ((v!.x - start!.x) * (u!.y - start!.y) - (u!.x - start!.x) * (v!.y - start!.y)) / 48 ** 2
+        );
+      }),
+    );
+    expect(signed).toEqual([1, 6, -6]);
+    await page.goto('/' + lang + '/wiki/orthogonal-matrices/');
+    const vectors = page.locator('[data-matrix-geometry="orthogonal"] svg line');
+    expect(
+      await vectors.evaluateAll((rows) =>
+        rows.map((e) => [
+          (Number(e.getAttribute('x2')) - 110) / 16,
+          (110 - Number(e.getAttribute('y2'))) / 16,
+        ]),
+      ),
+    ).toEqual([
+      [3, 4],
+      [-4, 3],
+      [-3, 4],
+    ]);
+  }
+  expect(errors).toEqual([]);
+});

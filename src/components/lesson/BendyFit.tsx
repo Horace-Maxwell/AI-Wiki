@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import Formula, { texNumber as num } from './Formula';
 import { useState } from 'react';
 import { Eye, EyeOff, RotateCcw } from 'lucide-react';
@@ -12,7 +13,7 @@ import './curve-fit.css';
 
 const fits = [1, 2, 3, 4, 5, 6].map(bendyFit);
 /** Each integer selects a fresh fit. Only the visual transition is interpolated. */
-export default function BendyFit({ locale }: { locale: Locale }) {
+function BendyFit({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [bend, set] = useState(1);
   const [reveal, test] = useState(false);
@@ -210,3 +211,5 @@ export default function BendyFit({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(BendyFit);

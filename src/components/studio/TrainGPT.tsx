@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useEffect, useState } from 'react';
 import {
   BookOpen,
@@ -203,7 +204,7 @@ function Reproduce({ locale, code, exp }: { locale: Locale; code: string; exp: E
   );
 }
 
-export default function TrainGPT({
+function TrainGPT({
   locale,
   code,
   example,
@@ -401,3 +402,5 @@ export default function TrainGPT({
     </>
   );
 }
+
+export default withReadyControls(TrainGPT);

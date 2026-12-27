@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula, { texNumber } from './Formula';
 import { ArrowRight, RotateCcw, ArrowUpDown } from 'lucide-react';
@@ -53,7 +54,7 @@ const visual = (id: CurveId, v: number) => {
   }
 };
 
-export default function FunctionPlot({
+function FunctionPlot({
   locale,
   show: ids = ['triple', 'line', 'square'],
 }: {
@@ -214,3 +215,5 @@ export default function FunctionPlot({
 function curveWindow(x: number, min: number, max: number, step: number) {
   return Math.min(max - 4 * step, Math.max(min, x - 2 * step));
 }
+
+export default withReadyControls(FunctionPlot);

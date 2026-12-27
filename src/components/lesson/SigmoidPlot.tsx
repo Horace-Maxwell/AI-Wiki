@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import Formula, { texNumber as num } from './Formula';
 import { useState } from 'react';
 import { sigmoid } from '../../lib/lesson-nets';
@@ -8,7 +9,7 @@ import { GraphPaper, PlotHandle } from './GraphPaper';
 import { useMotionValue } from './useMotionValue';
 import './chance.css';
 
-export default function SigmoidPlot({ locale }: { locale: Locale }) {
+function SigmoidPlot({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [score, setScore] = useState(0);
   const [came, setCame] = useState(1);
@@ -162,3 +163,5 @@ export default function SigmoidPlot({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(SigmoidPlot);

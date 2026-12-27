@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useEffect, useState } from 'react';
 import Formula from './Formula';
 import { ArrowRight, Pause, Play, RotateCcw, SkipBack } from 'lucide-react';
@@ -30,7 +31,7 @@ const reverse = [
 
 /** Forward signals propagate left to right. The two branches out of
  * each multiply have different derivatives but share the output adjoint. */
-export default function BackpropGraph({ locale }: { locale: Locale }) {
+function BackpropGraph({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [w1, setW1] = useState(3);
   const [w2, setW2] = useState(4);
@@ -370,3 +371,5 @@ export default function BackpropGraph({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(BackpropGraph);

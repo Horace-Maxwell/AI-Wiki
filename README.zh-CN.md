@@ -35,6 +35,20 @@ git clone https://github.com/Horace-Maxwell/AI-Wiki && cd AI-Wiki && npm ci && n
 
 ## 先动手试试
 
+点页眉的**导读**，或在输入框外按 `?`。也可以选一个感兴趣的问题，直接打开相应的步骤。
+
+| 问题 | 试试看 |
+| --- | --- |
+| [为什么讲 AI 的起源会提到两个年份？](https://ai-wiki.horace-maxwell-dong.workers.dev/zh/wiki/ai-origins/?walk=example) | 找到提案的落款日期，再找提案说的那个夏天。点开原文核对。 |
+| [处理对两组都有帮助，合起来看怎么反倒变差了？](https://ai-wiki.horace-maxwell-dong.workers.dev/zh/labs/causal/?walk=example) | 比较两次运行。人群比例改变后，哪一行的结果变了符号？ |
+| [误差怎样传回前面的权重？](https://ai-wiki.horace-maxwell-dong.workers.dev/zh/learn/backprop/?walk=example&walkStep=3) | 把第二个权重从 4 降到 3.5。点**代入当前数值**，对照原例，看看两个斜率怎么变。 |
+| [Transformer 怎么防止模型偷看后文？](https://ai-wiki.horace-maxwell-dong.workers.dev/zh/wiki/transformer/?walk=compare&frames=3.6) | 固定 A，只动 B。观察第一个词从第三个词那里取走了多少信息。 |
+| [为什么第二个键能分到 80.4% 的权重？](https://ai-wiki.horace-maxwell-dong.workers.dev/zh/learn/qkv/?walk=example&walkStep=2) | 如果把第二个键的第二项从 2 改成 1，权重会怎么分？先猜，再拖滑块。碰到陌生的记号，点**读懂符号**。 |
+
+[![两个键的注意力计算，左边逐步推算，右边拖动滑块观察权重](docs/assets/guide-zh.png)](https://ai-wiki.horace-maxwell-dong.workers.dev/zh/learn/qkv/?walk=example&walkStep=2)
+
+接着去[论文页的四词例子](https://ai-wiki.horace-maxwell-dong.workers.dev/zh/papers/attention-all-you-need/#qkv)，保持查询和键不变，只改一个值。权重变了吗？输出呢？再[拆开训练过的注意力头](https://ai-wiki.horace-maxwell-dong.workers.dev/zh/explainers/train-gpt/?step=attention)，看看这些向量从哪里来。
+
 在当前检出中运行 `npm ci` 和 `npm run dev`。从 `/zh/study/python/` 开始，也可以直接到 `/zh/study/backprop/`，跟着一个权重看梯度怎样往回传。把路径开头的 `/zh/` 换成 `/en/` 即可看英文版。
 
 - 跟着 12 步练习走一遍。24 卷都有能调参数的例子，共 32 个，另有 18 段外部视频课和 8 个 Python 调试任务。
@@ -80,7 +94,7 @@ AI Wiki 是一部静态的人工智能双语百科，从达特茅斯会议提案
 
 ## 快速开始
 
-需要 Node.js 26.7.0（见 `.node-version`）和 npm。构建和阅读网站不需要 Python。
+需要 Node.js 26.7.0（见 `.node-version`）和 npm。构建网站无需另装 Python。首次构建需联网下载 npm 依赖和锁定的 Pyodide 软件包。之后本地阅读、搜索和浏览器内的示例都用 `dist/` 里的文件。查外部资料和观看视频需要联网。
 
 ```sh
 npm ci

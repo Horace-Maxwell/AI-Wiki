@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula, { texNumber as num, texProbability, texRounded } from './Formula';
 import { ChevronRight, CodeXml, MessagesSquare, PencilLine, UserRound } from 'lucide-react';
@@ -55,7 +56,7 @@ const scripts = {
   ],
 } as const;
 
-export default function RoleTranscript({ locale }: { locale: Locale }) {
+function RoleTranscript({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [view, setView] = useState(0);
   const [example, select] = useState(0);
@@ -328,3 +329,5 @@ export default function RoleTranscript({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(RoleTranscript);

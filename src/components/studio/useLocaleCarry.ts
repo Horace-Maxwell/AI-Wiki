@@ -26,9 +26,11 @@ export function useLocaleCarry<T>(id: string, get: () => T, restore: (value: unk
         /* Fall back to this language's defaults. */
       }
     }
-    const language = document.querySelector<HTMLAnchorElement>('[data-language-switch]');
-    if (!language) return;
     function carry(e: MouseEvent) {
+      const language =
+        e.target instanceof Element
+          ? e.target.closest<HTMLAnchorElement>('a[data-language-switch],a[data-guide-language]')
+          : null;
       if (
         !language ||
         e.button ||
@@ -36,8 +38,7 @@ export function useLocaleCarry<T>(id: string, get: () => T, restore: (value: unk
         e.shiftKey ||
         e.altKey ||
         e.metaKey ||
-        !(e.target instanceof Node) ||
-        !language.contains(e.target)
+        e.defaultPrevented
       )
         return;
       try {

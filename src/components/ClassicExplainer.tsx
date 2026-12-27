@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useEffect, useMemo, useState } from 'react';
 import {
   far,
@@ -311,7 +312,7 @@ const startCentres = (marks: readonly Mark[], k: number, seed: number): Spot[] =
   });
 };
 
-export default function ClassicExplainer({ locale }: { locale: Locale }) {
+function ClassicExplainer({ locale }: { locale: Locale }) {
   const t = copy[locale];
   const zh = locale === 'zh';
   const tr = (en: string, cn: string) => (zh ? cn : en);
@@ -1356,3 +1357,5 @@ export default function ClassicExplainer({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(ClassicExplainer);

@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula from './Formula';
 import { Play, ChevronsRight, RotateCcw } from 'lucide-react';
@@ -50,7 +51,7 @@ function Marbles({ item, total, zh }: { item: Draw | undefined; total: number; z
     </div>
   );
 }
-export default function DrawBag({ locale }: { locale: Locale }) {
+function DrawBag({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [counts, setCounts] = useState([0, 0, 0]);
   const [history, setHistory] = useState<Draw[]>([]);
@@ -210,3 +211,5 @@ export default function DrawBag({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(DrawBag);

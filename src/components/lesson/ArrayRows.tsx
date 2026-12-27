@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState, useRef, useEffect } from 'react';
 import Formula from './Formula';
 import ArrayPairs from './ArrayPairs';
@@ -12,7 +13,7 @@ import './drink-days.css';
 const minus = (v: number) => String(v).replace('-', '−');
 
 /** A whole row computed at once, place by place; and what a plain list does instead. */
-export default function ArrayRows({ locale }: { locale: Locale }) {
+function ArrayRows({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [knob, setKnob] = useState(3);
   const [plain, setPlain] = useState(0);
@@ -190,3 +191,5 @@ export default function ArrayRows({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(ArrayRows);

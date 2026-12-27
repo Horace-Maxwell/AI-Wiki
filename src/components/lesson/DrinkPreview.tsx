@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { averageMiss, days, guess } from '../../lib/one-knob';
@@ -5,7 +6,7 @@ import type { Locale } from '../../lib/types';
 
 /** A prediction before lesson one. All three candidate rules use the lesson's
  * five days of observations. Tomorrow's 28 °C is deliberately absent. */
-export default function DrinkPreview({ locale }: { locale: Locale }) {
+function DrinkPreview({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [choice, choose] = useState<number>();
   const miss = choice === undefined ? null : averageMiss(choice);
@@ -69,3 +70,5 @@ export default function DrinkPreview({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(DrinkPreview);

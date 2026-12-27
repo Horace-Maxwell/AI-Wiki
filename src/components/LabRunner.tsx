@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { lazy, Suspense, useState, useEffect, useMemo, useRef } from 'react';
 import {
   FlaskConical,
@@ -174,7 +175,7 @@ function Numbers(props: Display) {
     </details>
   );
 }
-export default function LabRunner({
+function LabRunner({
   lab,
   locale,
   guidance,
@@ -617,3 +618,5 @@ export default function LabRunner({
     </>
   );
 }
+
+export default withReadyControls(LabRunner);

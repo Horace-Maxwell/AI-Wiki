@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState, type CSSProperties } from 'react';
 import Formula from './Formula';
 import { temperatures, sales, drinkLoop, drinkCode } from '../../lib/lesson-drinks';
@@ -9,7 +10,7 @@ import Playback from './Playback';
 import '../../styles/lessons.css';
 
 /** A day can be inspected directly or reached by executing the loop. */
-export default function TotalStack({ locale }: { locale: Locale }) {
+function TotalStack({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [knob, setKnob] = useState(3);
   const [inside, setInside] = useState(false);
@@ -175,3 +176,5 @@ export default function TotalStack({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(TotalStack);

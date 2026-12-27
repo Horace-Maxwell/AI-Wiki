@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula, { texNumber as num } from './Formula';
 import { show } from '../../lib/lesson-math';
@@ -17,7 +18,7 @@ const SCORES = [
 ];
 
 /** Who may look at whom. Hidden scores become −∞, so their share is 0. */
-export default function MaskGrid({ locale }: { locale: Locale }) {
+function MaskGrid({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [masked, setMasked] = useState(0);
   const [row, setRow] = useState(1);
@@ -185,3 +186,5 @@ export default function MaskGrid({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(MaskGrid);

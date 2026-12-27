@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula from './Formula';
 import { xorNet } from '../../lib/lesson-nets';
@@ -12,7 +13,7 @@ const rows = Array.from({ length: 4 }, (_, n) => {
   return { a, b, ...xorNet(a, b) };
 });
 
-export default function XorNet({ locale }: { locale: Locale }) {
+function XorNet({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [input, set] = useState(2);
   const [at, seek] = useState(0);
@@ -173,3 +174,5 @@ export default function XorNet({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(XorNet);

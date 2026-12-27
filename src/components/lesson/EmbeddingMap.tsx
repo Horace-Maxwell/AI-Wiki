@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useMemo, useState } from 'react';
 import Formula from './Formula';
 import { dot, show, type Pair } from '../../lib/lesson-math';
@@ -11,7 +12,7 @@ const WORDS = ['cat', 'dog', 'car'];
 const ASK = [' two', ' can', ' before', ' smaller', ' network', ' error'];
 
 /** Three toy words on a plane, then real neighbours from the small model. */
-export default function EmbeddingMap({ locale }: { locale: Locale }) {
+function EmbeddingMap({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const { model, failed } = useMini();
   const [places, setPlaces] = useState<Pair[]>([
@@ -212,3 +213,5 @@ export default function EmbeddingMap({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(EmbeddingMap);

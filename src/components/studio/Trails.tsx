@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import {
   useState,
   useEffect,
@@ -72,7 +73,7 @@ function checkState(data: unknown) {
   return valid;
 }
 
-export default function Trails({
+function Trails({
   locale,
   entries,
   projectsByPath,
@@ -474,3 +475,5 @@ export default function Trails({
     </div>
   );
 }
+
+export default withReadyControls(Trails);

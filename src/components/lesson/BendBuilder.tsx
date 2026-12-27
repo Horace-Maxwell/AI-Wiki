@@ -1,3 +1,4 @@
+import { withReadyControls } from '../withReadyControls';
 import { useState } from 'react';
 import Formula from './Formula';
 import { RotateCcw } from 'lucide-react';
@@ -8,7 +9,7 @@ import { Choice, Slider } from './kit';
 import { GraphPaper, PlotHandle } from './GraphPaper';
 import './hinges.css';
 
-export default function BendBuilder({ locale }: { locale: Locale }) {
+function BendBuilder({ locale }: { locale: Locale }) {
   const zh = locale === 'zh';
   const [bend, rule] = useState(1);
   const [pieces, set] = useState(tent);
@@ -190,3 +191,5 @@ export default function BendBuilder({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(BendBuilder);

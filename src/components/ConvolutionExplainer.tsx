@@ -1,3 +1,4 @@
+import { withReadyControls } from './withReadyControls';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
 import {
@@ -339,7 +340,7 @@ function Numbers({ values, caption }: { values: number[]; caption?: string }) {
 
 const dot = (a: number[], b: number[]) => a.reduce((s, v, i) => s + v * b[i]!, 0);
 
-export default function ConvolutionExplainer({ locale }: { locale: Locale }) {
+function ConvolutionExplainer({ locale }: { locale: Locale }) {
   const t = copy[locale];
   const [picture, setPicture] = useState(samples[2]!);
   const [tool, setTool] = useState<'pen' | 'eraser'>('pen');
@@ -1208,3 +1209,5 @@ export default function ConvolutionExplainer({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+export default withReadyControls(ConvolutionExplainer);
