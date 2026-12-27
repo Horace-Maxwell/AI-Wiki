@@ -12,6 +12,7 @@ export default defineConfig({
     'equation-stability.spec.ts',
     'experiments.spec.ts',
     'han-search.spec.ts',
+    'reader-access.spec.ts',
     'review.spec.ts',
     'site.spec.ts',
     'studio.spec.ts',
@@ -22,7 +23,7 @@ export default defineConfig({
   ],
   // Limit the shared historical suites to the flows affected by this release.
   grep: [
-    /(?:article-equations|browser-programs|desk|equation-stability|experiments|han-search|site|studio|topic-map|training-notebook|transformer-flow)\.spec\.ts/,
+    /(?:article-equations|browser-programs|desk|equation-stability|experiments|han-search|reader-access|site|studio|topic-map|training-notebook|transformer-flow)\.spec\.ts/,
     /a live TeX source updates|animation advances on request/,
     /home, article, formulas|full-text search and editorial|catalogue filters and timeline|lab sliders recompute and reset|mobile navigation fits|project assessment and versioned progress|English full text, empty searches/,
   ],

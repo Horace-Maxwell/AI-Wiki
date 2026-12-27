@@ -1,5 +1,9 @@
 # Learning studio · handoff
 
+## Reader verification · 2026-12-27 UTC
+
+The [reader record](RESEARCH.md#reading-controls-and-accessible-calculations) covers the accessibility follow-up. The earlier [browser-delivery manifest](browser-delivery.sha256) belongs to commit `ac8168d99`. Use [the newer manifest](reader-access.sha256) for the eight changed implementation and test files. The production configuration now includes six additional checks. Run these on the local build first. Match the public commit and deployment before treating any online result as evidence for this revision. Screen-reader navigation, touch devices and the incomplete automated checks still need independent review.
+
 ## Release verification · 2026-12-26 UTC
 
 Start with [the regression record](RESEARCH.md#browser-execution-and-math-accessibility) and [the checks](../../docs/DEVELOPMENT.md). The production run for `449151769` succeeded on Cloudflare. GitHub's site and Prolog checks passed. The browser matrix timed out and macOS could not acquire a hosted runner after a retry. The repair must be matched to its own commit, build and test logs. Do not count an old green check against a later tree.

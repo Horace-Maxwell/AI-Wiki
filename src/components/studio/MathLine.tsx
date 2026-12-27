@@ -1,4 +1,5 @@
-import { memo, useId, useRef, useState } from 'react';
+import { memo, useEffect, useId, useRef, useState } from 'react';
+import { scrollEquation } from '../../lib/formula-outline';
 import { Braces, Check, Copy } from 'lucide-react';
 import Formula from '../lesson/Formula';
 import '../../styles/worked-math.css';
@@ -25,6 +26,39 @@ export const MathLine = memo(function MathLine({
   const [copied, remember] = useState<{ source: string; done: boolean }>();
   const trigger = useRef<HTMLButtonElement>(null);
   const sourceNode = useRef<HTMLElement>(null);
+  const lines = useRef<HTMLDivElement>(null);
+  const [scrollable, setScrollable] = useState(false);
+  useEffect(() => {
+    const boxes = Array.from(lines.current?.querySelectorAll<HTMLElement>('.live-tex') ?? []);
+    function measure() {
+      let anyWide = false;
+      for (const box of boxes) {
+        const wide = box.clientWidth > 0 && box.scrollWidth > box.clientWidth + 1;
+        if (wide) {
+          box.tabIndex = 0;
+          box.setAttribute('aria-describedby', id + '-pan');
+          anyWide = true;
+        } else {
+          box.removeAttribute('tabindex');
+          box.removeAttribute('aria-describedby');
+        }
+      }
+      setScrollable(anyWide);
+    }
+    // Font loading and a new numeric example can change the width of the inner
+    // KaTeX box while the allocated space for the equation stays the same.
+    const resize = new ResizeObserver(measure);
+    for (const box of boxes) {
+      resize.observe(box);
+      const content = box.querySelector('.katex');
+      if (content) resize.observe(content);
+      box.addEventListener('keydown', scrollEquation);
+    }
+    return () => {
+      resize.disconnect();
+      for (const box of boxes) box.removeEventListener('keydown', scrollEquation);
+    };
+  }, [id, rule, value]);
   const source = [rule, value]
     .filter(Boolean)
     .map((x) => String.raw`\[${x}\]`)
@@ -80,10 +114,13 @@ export const MathLine = memo(function MathLine({
           <Braces size={15} aria-hidden /> TeX
         </button>
       </div>
-      <div className="worked-lines" dir="ltr">
+      <div ref={lines} className="worked-lines" dir="ltr">
         <Formula tex={rule} />
         {value && <Formula tex={value} />}
       </div>
+      <span id={id + '-pan'} className="worked-pan" hidden={!scrollable}>
+        {zh ? '左右滑动或按 ← → 键看完整公式' : 'Swipe or use ← and → to read the full equation.'}
+      </span>
       <div id={id} className="worked-source" hidden={!open}>
         {open && (
           <>

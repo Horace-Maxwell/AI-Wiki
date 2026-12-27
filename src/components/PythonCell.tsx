@@ -548,7 +548,7 @@ export default function PythonCell({
           }}
         />
       )}
-      <div className="pycell-out" aria-live="polite" aria-label={t.output}>
+      <div className="pycell-out" role="group" aria-live="polite" aria-label={t.output}>
         {output && !outdated && <pre>{output}</pre>}
         {error && !outdated && <pre className="is-error">{error}</pre>}
       </div>
