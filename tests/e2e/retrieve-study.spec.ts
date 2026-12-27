@@ -12,6 +12,7 @@ test('Retrieval study traces a coordinate, skips a piece and preserves the origi
   await expect(page.locator('astro-island[ssr]')).toHaveCount(0);
   const vector = page.locator('.rt-vector button');
   await expect(vector).toHaveCount(32);
+  await expect(vector.first()).toBeEnabled();
   await vector.first().press('End');
   await expect(vector.last()).toBeFocused();
   await expect(page.locator('.rt-factor')).toContainText('#32');

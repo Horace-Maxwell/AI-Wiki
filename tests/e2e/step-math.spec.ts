@@ -31,6 +31,7 @@ test('first Adam step corrects both moments and makes a move on both axes', asyn
     await expect(eq.nth(3).locator('annotation').last()).toContainText(String.raw`\approx${v}`);
     await expect(eq.nth(5).locator('annotation').last()).toContainText(String.raw`\approx ${x}`);
   }
+  await expect(page.locator('.op-canvas input')).toBeEnabled();
   await page.locator('.op-canvas input').press('Home');
   await expect(axes).toHaveCount(0);
   await expect(page.locator('.op-expression .worked-lines')).toHaveCount(2);

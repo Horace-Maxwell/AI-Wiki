@@ -7,6 +7,7 @@ async function load(page: Page, slug: string) {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/en/learn/' + slug + '/');
   await expect(page.locator('astro-island[ssr]')).toHaveCount(0);
+  await expect(page.locator('.lesson fieldset.activity-controls:disabled')).toHaveCount(0);
   return page.locator('.lesson-board').first();
 }
 test('scaled dot product, editable value matrix and two reversible paths', async ({ page }) => {

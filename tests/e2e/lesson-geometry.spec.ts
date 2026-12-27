@@ -3,6 +3,7 @@ async function open(page: Page, id: string, lang = 'en') {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(`/${lang}/learn/${id}/`);
   await expect(page.locator('astro-island[ssr]')).toHaveCount(0);
+  await expect(page.locator('.lesson fieldset.activity-controls:disabled')).toHaveCount(0);
   return page.locator('.lesson-board').first();
 }
 async function change(slider: Locator, value: string) {

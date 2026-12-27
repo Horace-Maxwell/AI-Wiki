@@ -230,6 +230,7 @@ test('switching from inside the guide preserves both the QKV lesson and the sele
   const board = page.locator('#qkv');
   await expect(board.locator('.qv-outcome')).toHaveText('[0.277, 1.678]');
   await expect(page.locator('astro-island[client=load][ssr]')).toHaveCount(0);
+  await expect(board.locator('.qv-value').nth(1)).toBeEnabled();
   await board.locator('.qv-value').nth(1).press('Enter');
   await board.getByRole('slider').press('End');
   await expect(board.locator('.qv-outcome')).toHaveText('[2.587, 1.678]');

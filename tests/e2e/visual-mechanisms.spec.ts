@@ -107,6 +107,7 @@ test('Trace Q, K and V with all four queries, every mask, both axes and a biling
   const before = await weights(board);
   expect(before.reduce((a, b) => a + b)).toBeCloseTo(1, 13);
   const slider = board.getByRole('slider');
+  await expect(board.locator('.qv-value').nth(1)).toBeEnabled();
   await board.locator('.qv-value').nth(1).press('Enter');
   await slider.press('End');
   expect(await weights(board)).toEqual(before);
@@ -250,6 +251,7 @@ test('A prefix replay uses only available keys and preserves the actual cache an
   const panel = page.locator('.kt');
   await expect(panel.locator('.kt-line')).toHaveCount(5);
   const live = await page.locator('.kv-proof td').allTextContents();
+  await expect(panel.getByRole('slider')).toBeEnabled();
   await panel.getByRole('slider').press('Home');
   await expect(panel.locator('[data-phase=now]')).toContainText('100.0%');
   await expect(panel.locator('[data-phase=future]')).toHaveCount(4);

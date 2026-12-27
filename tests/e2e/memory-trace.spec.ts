@@ -35,6 +35,7 @@ test('All 40 steps remain selectable on a phone and retain a custom mark in Chin
   await page.goto('/en/explainers/memory/?net=gru&step=1&length=40&unit=2');
   const seek = page.getByRole('slider', { name: 'Position in sequence' });
   await expect(page.locator('.ex-column')).toHaveCount(40);
+  await expect(seek).toBeEnabled();
   await seek.press('End');
   await expect(page.locator('.rec-step h2')).toHaveText('Step 40 · GRU');
   await expect(page.locator('.ex-column').last()).toBeVisible();

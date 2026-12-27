@@ -7,6 +7,7 @@ test('follow the weight, change one value, keep the selected step in Chinese', a
   await page.goto('/en/study/backprop/');
   await expect(page.locator('astro-island[ssr]')).toHaveCount(0);
   const steps = page.locator('.trace-steps button');
+  await expect(steps.first()).toBeEnabled();
   await steps.first().press('End');
   await expect(steps.last()).toHaveAttribute('aria-current', 'step');
   await page.locator('.trace-entry').fill('0.85');

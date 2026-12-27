@@ -8,6 +8,7 @@ test('Chance study keeps selected dots, an exact calculation and the prior disti
   await expect(page.locator('astro-island[ssr]')).toHaveCount(0);
   const circles = page.locator('.ex-crowd circle');
   await expect(circles).toHaveCount(1000);
+  await expect(page.locator('.lab-phases button').first()).toBeEnabled();
   await page.locator('.lab-phases button').first().press('End');
   await expect(page.locator('.ex-crowd circle[opacity="1"]')).toHaveCount(108);
   await expect(page.locator('.pr-cohort>p')).toHaveText(/108.*9/);

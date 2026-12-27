@@ -69,6 +69,24 @@ test('a slow attention diagram keeps the calculation and code opened during load
   await expect(code).toHaveValue('print(71)');
 });
 
+// Astro can remove the ssr attribute before React enables the fieldset.
+// Locator.press sends a key without waiting for that transition. Check the
+// real disabled state, then send one key and verify what the reader sees.
+test('the first keyboard action reaches the word predictor once it is ready', async ({ page }) => {
+  const board = page.locator('.word-view');
+  const pointer = board.getByRole('slider');
+  await coldPage(page, '/en/learn/next-word/', 'NextWordCount', async () => {
+    await expect(pointer).toBeDisabled();
+    await expect(board.locator('.knob-written b')).toHaveText('the');
+  });
+  await expect(pointer).toBeEnabled();
+  await pointer.press('End');
+  await expect(pointer).toBeFocused();
+  await board.getByRole('button', { name: 'Use the pointer' }).click();
+  await expect(board.locator('.knob-written b')).toHaveText('mat');
+  await expect(board.locator('.latest-pick')).toContainText('1 out of 3');
+});
+
 test('the lesson editor accepts its first edit only after initialization', async ({ page }) => {
   const cell = page.locator('.lesson .pycell textarea').first();
   await coldPage(page, '/en/learn/qkv/', 'PythonCell', async () => {

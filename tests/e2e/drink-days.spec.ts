@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 async function visit(page: Page, id: string, locale = 'en') {
   await page.goto(`/${locale}/learn/${id}/`);
   await expect(page.locator('astro-island[ssr]')).toHaveCount(0);
+  await expect(page.locator('.lesson fieldset.activity-controls:disabled')).toHaveCount(0);
   return page.locator('.lesson-board').first();
 }
 test('compare totals, erase history and inspect a different day', async ({ page }) => {
@@ -97,6 +98,7 @@ test('the new axis compares every pair, and changing language keeps the axes ali
   ]);
   const selected = table.locator('[aria-pressed=true]');
   await expect(selected).toHaveText('−13');
+  await expect(selected).toBeEnabled();
   await selected.press('ArrowLeft');
   await expect(selected).toBeFocused();
   await expect(selected).toHaveText('−2');

@@ -12,6 +12,7 @@ test('Reward study exposes the same Bellman sum as the selected action and suppo
   const sum = page.locator('.rl-pick .rl-total strong');
   await expect(sum).toHaveText('3.568');
   await expect(page.locator('.rl-outcomes>div')).toHaveCount(3);
+  await expect(page.locator('.rl-options input').first()).toBeEnabled();
   await page.locator('.rl-options input').first().press('Home');
   await expect(page.locator('.rl-outcomes>div')).toHaveCount(1);
   const left = page.locator('.rl-actions button').last();

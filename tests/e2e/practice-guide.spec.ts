@@ -4,6 +4,7 @@ import { practiceCoach } from '../../src/data/practice-coach';
 async function open(page: Page, id: string, locale = 'en') {
   await page.goto(`/${locale}/learn/${id}/#practice`);
   await expect(page.locator('astro-island[ssr]')).toHaveCount(0);
+  await expect(page.locator('.lesson fieldset.activity-controls:disabled')).toHaveCount(0);
   const bench = page.locator('.practice-guide');
   await expect(bench).toBeVisible();
   return bench;

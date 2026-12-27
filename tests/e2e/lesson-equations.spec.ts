@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 const open = async (page: Page, id: string, lang = 'en') => {
   await page.goto('/' + lang + '/learn/' + id + '/');
   await expect(page.locator('astro-island[ssr]')).toHaveCount(0);
+  await expect(page.locator('.lesson fieldset.activity-controls:disabled')).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready);
   return page.locator('.lesson-frame').first();
 };

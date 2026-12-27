@@ -55,6 +55,7 @@ test('The vertical circuit keeps all layers and restores the selected parameter 
   const svg = page.locator('.bp-glass');
   await expect(svg).toHaveAttribute('data-vertical', 'true');
   await expect(svg.locator('.bp-edge[data-signal=false]')).toHaveCount(18);
+  await expect(page.locator('.lab-phases button[aria-pressed=true]')).toBeEnabled();
   await page.locator('.lab-phases button[aria-pressed=true]').press('End');
   await expect(svg.locator('.ex-slope')).toHaveCount(7);
   await page.locator('#ex-part').selectOption('b-1-1');

@@ -38,6 +38,7 @@ test('visual library identifies a step by topic, opens specific frames and share
   const nth = (n: number) => page.locator('.visual-script button').nth(n - 1);
   await expect(nth(3)).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.fork-math')).toContainText('14');
+  await expect(nth(3)).toBeEnabled();
   await nth(3).press('ArrowDown');
   await expect(nth(4)).toBeFocused();
   await expect(page).toHaveURL(/step=4/);

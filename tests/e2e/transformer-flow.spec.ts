@@ -6,6 +6,7 @@ test('Inspect a Transformer head from dot products through the projection and mu
   const tokens = page.locator('.tx-token'),
     rows = page.locator('.tx-math tbody tr');
   await expect(tokens).toHaveCount(6);
+  await expect(tokens.last()).toBeEnabled();
   await tokens.last().press('Home');
   await expect(tokens.first()).toBeFocused();
   await expect(rows).toHaveCount(1);

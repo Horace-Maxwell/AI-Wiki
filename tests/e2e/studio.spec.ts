@@ -297,6 +297,7 @@ for (const locale of ['en', 'zh'] as const) {
       await page.setViewportSize({ width: [320, 375, 768, 1024, 1440][i++ % 5]!, height: 900 });
       await go(page, `/${locale}/papers/${x.paper}/#try`);
       const slider = page.locator('.read-knob input');
+      await expect(slider).toBeEnabled();
       await slider.press('End');
       await expect(slider).toHaveValue(String(x.max));
       await slider.press('Home');
@@ -309,6 +310,7 @@ for (const locale of ['en', 'zh'] as const) {
       await page.setViewportSize({ width: [390, 710, 1080, 1430][i++ % 4]!, height: 900 });
       await go(page, `/${locale}/study/${s.id}/`);
       const question = page.locator('#example-knob');
+      await expect(question).toBeEnabled();
       await question.press('End');
       await page.locator('.study-check .quiz button').nth(s.check.correct).click();
       await expect(page.locator('.skill-rail a.pass[aria-current]')).toHaveCount(1);
