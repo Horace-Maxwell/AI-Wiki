@@ -1,0 +1,63 @@
+import type { EquationKey } from './types';
+export default {
+  'tutorial-hidden-markov-models-selected': [
+    ['π', 'Starting probability of a hidden state', '隐状态的初始概率'],
+    ['b', 'Likelihood of an observation in a state', '给定状态时观测的似然'],
+    ['o', 'Observation at one time', '某一时刻的观测'],
+    ['a', 'Transition probability from state i to j', '从状态 i 到 j 的转移概率'],
+    [
+      'α',
+      'Joint probability of the observed prefix and the current state',
+      '已观测前缀与当前状态的联合概率',
+    ],
+    ['P', 'Likelihood of the full observation sequence', '整段观测序列的似然'],
+    ['j', 'Destination hidden state in the update', '更新时要到达的隐状态'],
+  ],
+  'connectionist-temporal-classification': [
+    ['x', 'Sequence of input frames', '输入帧序列'],
+    ['π', 'Frame-level path that may include blanks', '可含空白符的逐帧路径'],
+    ['y', 'Output sequence after collapsing the path', '折叠路径后得到的输出序列'],
+    [
+      'p',
+      'Probability at a frame, of a path or of a label sequence',
+      '单帧、整条路径或标签序列的概率',
+    ],
+    [
+      'L',
+      'Negative log of the combined probability of all matching paths',
+      '先把所有匹配路径的概率相加，再取负对数的损失',
+    ],
+  ],
+  wavenet: [
+    ['x', 'Waveform samples in time order', '按时间排列的波形采样值'],
+    ['h', 'Conditioning information', '条件信息'],
+    ['p', 'Probability of samples given the available history', '给定可用历史时各采样值的概率'],
+    ['W', 'Filter or gate convolution weights', '滤波分支或门控分支的卷积权重'],
+    ['z', 'Gated feature output', '门控后的特征输出'],
+    ['R', 'Receptive field measured in sample positions', '以采样位置计的感受野长度'],
+    ['k', 'Filter width', '滤波器宽度'],
+    ['d', 'Dilation of a convolutional layer', '某层卷积的膨胀率'],
+    ['σ', 'Sigmoid gate controlling how much signal passes', '控制信号通过量的 S 形门控函数'],
+  ],
+  'wav2vec-2-0': [
+    ['c', 'Context vector at the masked time', '被遮时间位置的上下文向量'],
+    ['q', 'Candidate quantized speech representation', '候选的量化语音表示'],
+    ['s', 'Cosine similarity of these vectors', '这两个向量的余弦相似度'],
+    ['κ', 'Temperature applied to similarity scores', '相似度分数使用的温度'],
+    ['α', 'Weight of the code diversity loss', '码本多样性损失的权重'],
+    ['L', 'Training loss combining contrast and diversity', '结合对比与多样性的训练损失'],
+  ],
+  'robust-speech-recognition-large-scale': [
+    ['x', 'Audio features to transcribe or translate', '要转写或翻译的音频特征'],
+    ['E', 'Encoder of the audio input', '音频输入的编码器'],
+    ['c', 'Task and language context', '任务与语言条件'],
+    ['y', 'Output tokens', '输出词元'],
+    ['S', 'Word substitutions', '词替换数'],
+    ['D', 'Word deletions', '词删除数'],
+    ['I', 'Word insertions', '词插入数'],
+    ['N', 'Words in the reference', '参考文本的词数'],
+    ['WER', 'Edits per reference word', '每个参考词对应的编辑次数'],
+    ['RER', 'Reduction relative to a nonzero baseline error rate', '相对于非零基线错误率的降幅'],
+    ['p', 'Conditional distribution of output tokens', '输出词元的条件分布'],
+  ],
+} satisfies Record<string, EquationKey>;

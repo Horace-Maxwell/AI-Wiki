@@ -39,9 +39,9 @@ export const whichShelf = (hash: string): Shelf | undefined =>
         ? 'saved'
         : undefined;
 export function initialShelf(p: Progress): Shelf {
-  if (p.bookmarks.length || p.lessonBookmarks?.length) return 'saved';
+  if (p.bookmarks.length || p.lessonBookmarks?.length || p.paperBookmarks?.length) return 'saved';
   if (Object.keys(p.notes ?? {}).length) return 'notes';
-  return p.read.length ? 'read' : 'saved';
+  return p.read.length || p.paperRead?.length ? 'read' : 'saved';
 }
 
 export type BookEntry = [
@@ -63,15 +63,16 @@ export function shelves(p: Progress, titles: Record<string, string>) {
   return {
     saved: [
       ...(p.lessonBookmarks ?? []).map((id) => 'learn/' + id).reverse(),
+      ...(p.paperBookmarks ?? []).map((id) => 'papers/' + id).reverse(),
       ...p.bookmarks.map((id) => 'wiki/' + id).reverse(),
     ].filter(known),
     notes: Object.keys(p.notes ?? {})
       .filter(known)
       .reverse(),
-    read: p.read
-      .map((id) => 'wiki/' + id)
-      .filter(known)
-      .reverse(),
+    read: [
+      ...(p.paperRead ?? []).map((id) => 'papers/' + id).reverse(),
+      ...p.read.map((id) => 'wiki/' + id).reverse(),
+    ].filter(known),
   };
 }
 export function searchShelf(

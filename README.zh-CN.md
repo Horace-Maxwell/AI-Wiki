@@ -20,6 +20,8 @@
 
 </div>
 
+> **[读 200 篇中英双语论文导读](https://ai-wiki.horace-maxwell-dong.workers.dev/zh/papers/)**，也可以[下载离线论文库](https://ai-wiki.horace-maxwell-dong.workers.dev/examples/ai-wiki-papers.zip)。完整解压，打开 `zh.html` 读中文，`index.html` 读英文。算例离线可用，访问论文原文需要联网。
+
 ```sh
 git clone https://github.com/Horace-Maxwell/AI-Wiki && cd AI-Wiki && npm ci && npm run build && npm run preview
 ```
@@ -31,7 +33,8 @@ git clone https://github.com/Horace-Maxwell/AI-Wiki && cd AI-Wiki && npm ci && n
 > 8 个主题由 Claude 子代理于 2026 年 12 月完成；第 20 批其余 42 个主题的正文由 Gemini 应用（Neon 模型）根据 Claude 子代理整理的
 > 事实和代码撰写。前 727 个由 Codex 自己核查；其余 273 个各由一个没有参与撰写的 Claude 子代理核查。
 > 核查运行了程序、重推了公式、回读了引用资料的对应页码，并逐节对照两种语言；每篇核查覆盖了什么记在
-> `src/data/reviews.json`。分步动图、动手项目和 200 篇论文短导读大多由 Gemini 起草、由 Claude 核查，同样没有经过人工审核。请把本站当作学习辅助，重要结论请回到引用资料核对。
+> `src/data/reviews.json`。分步动图、动手项目和 200 篇论文短导读大多由 Gemini 起草、由 Claude 核查，同样没有经过人工审核。
+> 新增的 179 篇论文深读由 Codex 编写并自查，核读范围见[逐篇记录](editorial/learning-studio/paper-reviews/README.md)。请把本站当作学习辅助，重要结论请回到引用资料核对。
 
 ## 先动手试试
 
@@ -54,7 +57,13 @@ git clone https://github.com/Horace-Maxwell/AI-Wiki && cd AI-Wiki && npm ci && n
 - 跟着 12 步练习走一遍。24 卷都有能调参数的例子，共 32 个，另有 18 段外部视频课和 8 个 Python 调试任务。
 - 在 `/zh/explainers/train-gpt/` 训练一个小模型。默认词表下有 744 个参数。换词表，观察参数量如何变化，再用 [NumPy 程序](public/examples/tiny-gpt.py)复算。
 - 在 `/zh/explainers/kv-cache/` 比较增量解码、分组查询、分页、压缩与 DeepSeek-V4 的分层读取量。
-- `/zh/visuals/` 收录 1,203 个可逐步播放的图解。论文目录可以只看带验算的条目。短导读与研究级导读分开计数。
+- `/zh/visuals/` 收录 1,203 个可逐步播放的图解。在 `/zh/papers/` 可以任选一篇论文，也可以跟着路线串读。
+- [第四个词能改变第二个词的输出吗？](https://ai-wiki.horace-maxwell-dong.workers.dev/zh/papers/attention-all-you-need/#predict) 先猜，再点「对照两次计算」。沿着第四个词的权重、贡献和最后的输出往下看。关掉因果掩码，再试同样的分数。
+- [两位专家各占一半权重，贡献也一样吗？](https://ai-wiki.horace-maxwell-dong.workers.dev/zh/papers/outrageously-large-neural-networks/#predict) 看到第 3 步，两位专家分别给出 6 和 2，贡献分别是 3 和 1。选中步骤按钮后，左右方向键切换步骤，Esc 返回题目。
+- 在 `/zh/papers/causal-diagrams-empirical-research/?rows=2-1#research` 看一个反转。没考虑任务难度时，发提醒的那组完成率更低。改为比较第 3、4 行，展开「逐行看怎么算」，再用 Python 改变难题比例。遇到 Bagging 这类引用实测结果的图表，可从图下方的页码跳回论文核对。
+- 到 `/zh/papers/mamba/#compare-task` 先把参数量对齐，再看看最后两个准确率列分别表示什么。点「在图中比较这两行」就能选中较大的模型，展开解答即可验算。148 张原文数据图各有一道[读图练习](editorial/learning-studio/paper-reviews/source-pages.md)，52 张教学图则可逐行检查推算过程。
+- 运行 `npm run build` 后，解压 `dist/examples/ai-wiki-papers.zip`，打开 `zh.html` 或 `index.html` 就能离线阅读。每篇都附中英文图解版 Jupyter 笔记本和 Python 脚本。查看论文原文仍需联网。
+- 喜欢在纸上推算？可以[生成中英文图解练习册](docs/DEVELOPMENT.md#论文配套练习册)。选一条路线，照着图表算一遍，再点页码核对解答和出处。
 
 笔记与进度保存在当前浏览器。到 `/zh/learning/` 可一起导出备份，文件含笔记原文。点击视频链接才会访问 YouTube。核查范围与限制见[交接记录](editorial/learning-studio/NEXT.md)。
 
@@ -74,7 +83,7 @@ AI Wiki 是一部静态的人工智能双语百科，从达特茅斯会议提案
 | **走进 Transformer** | 用本站条目训练的真实小模型，直接在网页里运行：输入句子、展开任意注意力分数、关掉某个头。 |
 | **61 门公开课程** | 斯坦福、CMU、MIT 等，按学科和难度排列，链接到官方页面。 |
 | **每篇文章都有动图** | 1,000 个主题各有至少一张分步展开的图，中英文都配大白话说明。 |
-| **200 篇论文，讲成大白话** | 每篇一页：当时难在哪里、作者怎么做、测到了什么、没有说明什么，以及读原文先看哪三处。 |
+| **200 篇论文深读** | 任选一篇或跟着 32 条路线串读。每篇都有简明导读和深入分析，能先做预测、看图验算、改写 Python 程序，再核对带讲解的题目。[核查记录](editorial/learning-studio/paper-reviews/predictions.md)区分了教学算例与论文报告的数据。 |
 | **12 个动手项目** | 一小步一小步做出能用的程序：垃圾短信过滤器、搜索引擎、会找出口的机器人。代码直接在网页里运行。 |
 | **300 条历史记录** | 带日期和出处，可按年代和研究方向筛选。 |
 | **4 条学习路线** | 按先修关系排好顺序，从基础走到当前方法。 |
@@ -165,7 +174,7 @@ flowchart LR
 - [x] 第 20 批：安全与防护、治理、对齐、进化与软计算、前沿
 - [x] 200 篇给初学者的论文短导读
 - [x] 每篇文章都有分步动图
-- [ ] 200 篇深入的论文导读，含实验条件与带答案的问题
+- [x] 200 篇深入的论文导读，含实验条件与带答案的问题
 - [ ] 人类领域专家审校
 
 当前数字以 [`docs/coverage.json`](docs/coverage.json) 为准。完整版门槛 `npm run validate:release` 在全部目标达成前保持关闭。

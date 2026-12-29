@@ -1,6 +1,6 @@
 """Check paper guides against the brief and against the papers: python3 scripts/check-paper-guides.py [file ...].
 
-Without files: every job in editorial/papers/out. The rules are in editorial/papers/BRIEF.md. A result is only
+Without files: every job and the original Attention example in editorial/papers/out. The rules are in editorial/papers/BRIEF.md. A result is only
 accepted when its locator phrase and its numbers stand on the page it names (needs .paper-text, see
 scripts/fetch-paper-text.py; papers without a local text are reported once and checked for form only).
 """
@@ -160,7 +160,7 @@ def check(path):
 
 
 if __name__ == '__main__':
-    files = [pathlib.Path(a) for a in sys.argv[1:]] or sorted((ROOT / 'editorial/papers/out').glob('job-*.json'))
+    files = [pathlib.Path(a) for a in sys.argv[1:]] or sorted((ROOT / 'editorial/papers/out').glob('*.json'))
     bad = total = 0
     for f in files:
         found, n = check(f); total += n; bad += len(found)

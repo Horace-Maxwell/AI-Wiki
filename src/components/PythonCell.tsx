@@ -65,6 +65,7 @@ function PythonCell({
   projectCell,
   after = 0,
   standalone = false,
+  liveSteps,
   exercise,
 }: {
   exercise?: {
@@ -87,6 +88,8 @@ function PythonCell({
   after?: number;
   /** A long, standalone program is run as one unit, without step recording. */
   standalone?: boolean;
+  /** Interactive paper inputs generate Python at runtime. The local worker records these directly. */
+  liveSteps?: readonly { name: string; label: string }[];
 }) {
   const t = copy[locale];
   const start = code.trim();
@@ -218,7 +221,7 @@ function PythonCell({
     }
     requestedFocus.current = !auto;
     cancelTrace();
-    if (text === start && !projectCell) {
+    if (text === start && !projectCell && !liveSteps) {
       const request = new AbortController();
       traceRequest.current = request;
       try {
@@ -469,7 +472,7 @@ function PythonCell({
           {busy ? <Square size={16} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
           {busy ? t.stop : t.run}
         </button>
-        {!standalone && ((!part && !after) || projectCell) && (
+        {(!standalone || !!liveSteps) && ((!part && !after) || projectCell) && (
           <button
             ref={watchButton}
             type="button"
@@ -542,6 +545,7 @@ function PythonCell({
         <StepView
           key={codeKey(JSON.stringify(watched.trace))}
           {...watched}
+          targets={liveSteps}
           locale={locale}
           onClose={() => {
             setWatched(undefined);

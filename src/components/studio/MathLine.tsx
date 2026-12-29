@@ -124,7 +124,7 @@ export const MathLine = memo(function MathLine({
           }
           onClick={() => (open ? close() : toggle(true))}
         >
-          <Braces size={15} aria-hidden /> TeX
+          <Braces size={15} aria-hidden /> LaTeX
         </button>
       </div>
       <div ref={lines} className="worked-lines" dir="ltr">

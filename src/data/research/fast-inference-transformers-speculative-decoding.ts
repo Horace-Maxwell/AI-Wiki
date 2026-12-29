@@ -45,7 +45,7 @@ export default {
   },
   interpretation: t(
     'With greedy decoding, T5-large gets 0.82 acceptance against 0.75 for T5-small. Yet its own passes take time. Divide the speedups, 3.4/1.7 = 2. In this setting the smaller helper finishes in about half the time of the larger one.',
-    '贪心解码下，大号助手的接受率为 0.82，小号为 0.75。但助手自己也要花时间。把加速比相除，3.4/1.7 = 2。在这组条件下，小号助手用时约为大号的一半。',
+    '贪心解码时，T5-large 的草稿接受率为 0.82，T5-small 为 0.75。起草本身也要花时间。把两种方案的加速比相除，3.4/1.7 = 2。在这组条件下，用 T5-small 起草的总耗时约为用 T5-large 的一半。',
   ),
   caveat: t(
     'Exactness is about the output distribution for the chosen sampler. Different random draws can still produce different sentences. Extra arithmetic can help when memory traffic limits the run. On a busy device with little spare compute, checking tokens you then discard can hurt.',

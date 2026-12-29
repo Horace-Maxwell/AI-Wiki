@@ -3,7 +3,13 @@ import { expect, test, type Page } from '@playwright/test';
 /** Hold one actual island module until the SSR controls have been checked.
  * A reader may open a disclosure in that interval. The eventual React
  * effect must preserve it, and the first parameter edit must survive. */
-async function coldPage(page: Page, path: string, module: string, inspect: () => Promise<void>) {
+async function coldPage(
+  page: Page,
+  path: string,
+  module: string,
+  inspect: () => Promise<void>,
+  reveal?: () => Promise<void>,
+) {
   let release!: () => void;
   const waiting = new Promise<void>((done) => (release = done));
   const pattern = new RegExp('/' + module + '(?:\\.[^/?]+)?\\.(?:js|tsx)(?:\\?.*)?$');
@@ -14,8 +20,10 @@ async function coldPage(page: Page, path: string, module: string, inspect: () =>
   const requested = page.waitForRequest(pattern);
   try {
     await page.goto(path, { waitUntil: 'commit' });
-    await requested;
     await page.waitForLoadState('domcontentloaded');
+    // A visible-only island needs to enter the viewport to request its module.
+    await reveal?.();
+    await requested;
     await inspect();
   } finally {
     release();
@@ -228,4 +236,45 @@ test('the convolution connector and graph formula resize inside their own panels
     }
   }
   expect(errors).toEqual([]);
+});
+
+test('a delayed chart keeps the answer readable before and after activation', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  await page.setViewportSize({ width: 320, height: 568 });
+  const task = page.locator('#compare-task');
+  const load = task.locator('.trial-load');
+  const answer = task.locator('.trial-answer');
+  await coldPage(
+    page,
+    '/en/papers/attention-all-you-need/',
+    'PaperCompare',
+    async () => {
+      await answer.locator('summary').press('Enter');
+      await expect(answer.locator('p')).toBeVisible();
+      await expect(load).toBeDisabled();
+      await expect(load).toHaveCSS('opacity', '1');
+      await expect(load).toHaveCSS('border-top-style', 'dashed');
+      await expect(page.locator('.proof-bars button').first()).toHaveCSS('opacity', '1');
+    },
+    () => task.locator(':scope > summary').press('Enter'),
+  );
+  await expect(load).toBeEnabled();
+  await expect(load).toHaveCSS('border-top-style', 'solid');
+  await expect(answer.locator('p')).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await load.press('Enter');
+  await expect(page.locator('.comparison-controls select').first()).toBeFocused();
+  const rows = page.locator('.proof-bars [aria-pressed=true], .proof-bars [data-ref=true]');
+  await expect(rows).toHaveCount(2);
+  const bounds = await page.evaluate(() => {
+    const nav = document.querySelector('.paper-nav')!.getBoundingClientRect();
+    const selected = document.querySelectorAll(
+      '.proof-bars [aria-pressed=true], .proof-bars [data-ref=true]',
+    );
+    const first = Math.min(...Array.from(selected, (el) => el.getBoundingClientRect().top));
+    const end = document.querySelector('.proof-compare')!.getBoundingClientRect().bottom;
+    return { first, nav: nav.bottom, end, height: innerHeight };
+  });
+  expect(bounds.first).toBeGreaterThanOrEqual(bounds.nav);
+  expect(bounds.end).toBeLessThanOrEqual(bounds.height);
 });

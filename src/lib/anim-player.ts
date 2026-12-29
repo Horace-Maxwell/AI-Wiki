@@ -203,7 +203,7 @@ export async function mountDiagram(
 
   const transcript = document.createElement('div');
   transcript.className = 'anim-transcript';
-  const summary = mk(zh ? '查看每一步的说明' : 'Step-by-step transcript', 'transcript-toggle');
+  const summary = mk(zh ? '逐步说明' : 'Step-by-step transcript', 'transcript-toggle');
   summary.innerHTML =
     icon('M6 3h12a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V5a2 2 0 012-2ZM8 8h8M8 12h8M8 16h4') +
     '<span>' +

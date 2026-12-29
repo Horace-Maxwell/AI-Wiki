@@ -29,13 +29,24 @@ for (const lang of ['en', 'zh'] as const) {
       await expect(button).toContainText('3');
       await expect(notebook.locator('a')).toHaveAttribute('href', href);
       await page.locator('.gpt-python textarea').fill('print("editor scratch")');
-      const [file] = await Promise.all([page.waitForEvent('download'), button.click()]);
-      expect(file.suggestedFilename()).toBe(`tiny-gpt-${lang}-step-3.ipynb`);
-      const actual = JSON.parse(await readFile(await file.path(), 'utf8'));
-      expect(actual).toEqual(trainingNotebook(pythonSnapshot(code, data, prompt, rates), lang));
-      await expect(page.locator('.gpt-python textarea')).toHaveValue('print("editor scratch")');
-      await page.locator('[data-single]').click();
+      const checkDownload = async (schedule: number[]) => {
+        const [file] = await Promise.all([page.waitForEvent('download'), button.click()]);
+        expect(file.suggestedFilename()).toBe(`tiny-gpt-${lang}-step-${schedule.length}.ipynb`);
+        const actual = JSON.parse(await readFile(await file.path(), 'utf8'));
+        expect(actual).toEqual(
+          trainingNotebook(pythonSnapshot(code, data, prompt, schedule), lang),
+        );
+        await expect(page.locator('.gpt-python textarea')).toHaveValue('print("editor scratch")');
+      };
+      await checkDownload(rates);
+      // Move back from the notebook at the bottom of the page before the single training click.
+      const single = page.locator('[data-single]');
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await single.evaluate((el) => el.scrollIntoView({ behavior: 'instant', block: 'center' }));
+      await expect(single).toBeInViewport({ ratio: 1 });
+      await single.click();
       await expect(button).toContainText('4');
+      await checkDownload([...rates, 0.03]);
       for (const width of [1100, 781, 630, 390, 320]) {
         await page.setViewportSize({ width, height: 860 });
         expect(

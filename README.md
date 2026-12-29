@@ -20,6 +20,8 @@
 
 </div>
 
+> **[Explore 200 papers](https://ai-wiki.horace-maxwell-dong.workers.dev/en/papers/)** in English and Chinese. [Download the offline library](https://ai-wiki.horace-maxwell-dong.workers.dev/examples/ai-wiki-papers.zip), extract the whole ZIP and open `index.html` or `zh.html`. The examples work offline. Following a link to a publisher requires a connection.
+
 ```sh
 git clone https://github.com/Horace-Maxwell/AI-Wiki && cd AI-Wiki && npm ci && npm run build && npm run preview
 ```
@@ -33,8 +35,9 @@ git clone https://github.com/Horace-Maxwell/AI-Wiki && cd AI-Wiki && npm ci && n
 > Codex checked its own 727 topics; each of the other 273 topics was checked by a separate Claude subagent that did not write it. The checks ran the programs,
 > re-derived the math, re-read the cited source pages and compared the two languages; what each check covered is
 > recorded per article in `src/data/reviews.json`. The step-by-step pictures, the guided projects and the
-> 200 short paper guides were drafted mostly by Gemini and checked by Claude, also without human review. Treat the
-> site as a study aid and check the cited sources for anything that matters.
+> 200 short paper guides were drafted mostly by Gemini and checked by Claude, also without human review.
+> Codex wrote and checked the 179 additional in-depth analyses. The [paper records](editorial/learning-studio/paper-reviews/README.md) give the scope of each source check.
+> Treat the site as a study aid and check the cited sources for anything that matters.
 
 ## Try the learning studio
 
@@ -57,7 +60,13 @@ Run `npm ci` and `npm run dev` from this checkout. Open `/en/study/python/` for 
 - Follow 12 hands-on steps, with 32 adjustable examples across the 24 volumes, 18 optional video lessons and 8 Python debugging exercises.
 - Train a 744-parameter word model on the default data in `/en/explainers/train-gpt/`. Replay the run with the [NumPy program](public/examples/tiny-gpt.py). Change the vocabulary and see the parameter count change.
 - Compare cached decoding, GQA, paging, compression and DeepSeek-V4 layer counts at `/en/explainers/kv-cache/`.
-- Open `/en/visuals/` for 1,203 step-by-step diagrams. The paper index filters guides with interactive calculations. The short guides and full research reviews have separate counts.
+- Open `/en/visuals/` for 1,203 step-by-step diagrams. Pick a paper in `/en/papers/` or try a reading path.
+- [Can word four affect word two?](https://ai-wiki.horace-maxwell-dong.workers.dev/en/papers/attention-all-you-need/#predict) Predict, then choose **Compare both runs**. Follow the fourth word’s weight, contribution and effect on the output. Try the same scores with the mask off.
+- [What if two experts get equal votes?](https://ai-wiki.horace-maxwell-dong.workers.dev/en/papers/outrageously-large-neural-networks/#predict) Check the third step. The experts predict 6 and 2. Equal weights make their contributions 3 and 1. Select a step and use the arrow keys to move between steps. Escape returns to the question.
+- To see how a comparison can reverse, open `/en/papers/causal-diagrams-empirical-research/?rows=2-1#research`. Without adjusting for task difficulty, reminders appear to hurt. Compare rows 3 and 4, open **How each row is calculated**, and try changing the mix in Python. In a reported chart such as Bagging, the links under the bars take you to the published numbers.
+- Try `/en/papers/mamba/#compare-task`. Match the model sizes and read the last two accuracy columns separately. **Show these rows in chart** selects the larger pair. Open the answer to check the arithmetic. All 148 reported charts have [reading exercises](editorial/learning-studio/paper-reviews/source-pages.md). The 52 teaching charts let you inspect the calculations behind every row.
+- Take all 200 guides with you. After `npm run build`, unzip `dist/examples/ai-wiki-papers.zip` and open `index.html` or `zh.html`. The reader runs without a network connection. Each paper also has an illustrated Jupyter notebook and a Python script in each language. The original papers remain external links.
+- Prefer paper? [Build the illustrated workbooks](docs/DEVELOPMENT.md#illustrated-workbooks) in English and Simplified Chinese. Follow a reading path, work through the figures and use the page links to check your reasoning against the answers.
 
 Notes and progress stay in the browser. Back up both from `/en/learning/`. An export contains your saved notes. Video links open YouTube only on request. See the [verification record](editorial/learning-studio/NEXT.md) for scope and limitations.
 
@@ -80,7 +89,7 @@ shown, a small program you can run, its limits, four exercises with worked answe
 | **Inside a Transformer**              | A small real model, trained on this site's own articles, runs in the page: type a sentence, open any attention score, switch heads off.                                                                                                                                                                                                                                                                                                             |
 | **61 open courses**                   | Stanford, CMU, MIT and others, by subject and level, linked to their official pages.                                                                                                                                                                                                                                                                                                                                                                |
 | **A moving picture in every article** | Each of the 1,000 topics has at least one picture that builds up step by step, with plain captions in both languages.                                                                                                                                                                                                                                                                                                                               |
-| **200 papers in plain words**         | One page per famous paper: what was hard, what the authors did, what they measured, what it does not show, and three places to start reading.                                                                                                                                                                                                                                                                                                       |
+| **200 papers explained** | Follow 32 reading paths or explore on your own. Each paper has a short guide, an analysis, a prediction to test, illustrated math, editable Python and questions with explanations. The [verification record](editorial/learning-studio/paper-reviews/predictions.md) distinguishes teaching examples from reported evidence. |
 | **12 guided projects**                | Small steps that end in a working program: a spam filter, a search engine, a robot that finds the way out. The code runs in the page.                                                                                                                                                                                                                                                                                                               |
 | **300 timeline records**              | Dated, sourced events, filterable by era and research direction.                                                                                                                                                                                                                                                                                                                                                                                    |
 | **4 learning paths**                  | Ordered routes through prerequisites, from the basics to current methods.                                                                                                                                                                                                                                                                                                                                                                           |
@@ -189,7 +198,7 @@ Yes. `npm run build` produces plain static files in `dist/`; serve them from the
 - [x] Batch 20: security and safety, governance, alignment, evolutionary and soft computing, and frontiers
 - [x] 200 short paper guides for beginners
 - [x] A step-by-step picture in every article
-- [ ] 200 in-depth paper guides, with test conditions and answered questions
+- [x] 200 in-depth paper guides, with test conditions and answered questions
 - [ ] Review by human domain experts
 
 Current numbers always come from [`docs/coverage.json`](docs/coverage.json). The full-edition gate,

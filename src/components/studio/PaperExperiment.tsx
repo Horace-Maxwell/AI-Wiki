@@ -1,9 +1,15 @@
+import { flushSync } from 'react-dom';
 import { withReadyControls } from '../withReadyControls';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ChangePlot } from './ChangePlot';
 import { MathLine } from './MathLine';
 import Formula from '../lesson/Formula';
-import { useLocaleCarry } from './useLocaleCarry';
+import { PaperProgram } from './PaperProgram';
+import { studioProgram } from '../../lib/studio-program';
+import { StudioWalk } from './StudioWalk';
+import '../../styles/studio-walk.css';
+import '../../styles/paper-trace.css';
+import { readStudio, readStudioPart, studioURL } from '../../lib/paper-lab-url';
 import {
   paperSolution,
   readTile,
@@ -456,13 +462,13 @@ function Experiment({
                 onClick={() => pick(Math.floor(i / n))}
                 aria-pressed={index === Math.floor(i / n)}
                 data-alt={Math.floor(i / n) % 2 === 0}
-                aria-label={t(
-                  'Position ' + (i + 1) + ', score ' + s + ', value ' + v[i],
-                  '位置 ' + (i + 1) + '，分数 ' + s + '，值 ' + v[i],
+                aria-description={t(
+                  `Score ${s}, value ${v[i]}. Select tile ${Math.floor(i / n) + 1}`,
+                  `分数 ${s}，值 ${v[i]}。选择分块 ${Math.floor(i / n) + 1}`,
                 )}
               >
-                <b>{s}</b>
-                <span>{v[i]}</span>
+                <b>{s}</b> <span>{v[i]}</span>
+                <span className="sr-only">{t(` · Position ${i + 1}`, ` · 位置 ${i + 1}`)}</span>
               </button>
             ))}
           </div>
@@ -734,35 +740,54 @@ function Experiment({
   }
 }
 
-function PaperExperiment({
-  example: e,
-  locale,
-}: {
-  example: PaperDemo;
-  locale: Locale;
-}) {
+function PaperExperiment({ example: e, locale }: { example: PaperDemo; locale: Locale }) {
   const zh = locale === 'zh';
   const [state, set] = useState(() => paperStart(e));
+  const [step, showStep] = useState(0);
   const [mounted, ready] = useState(false);
-  useEffect(() => ready(true), []);
-  useLocaleCarry(
-    'paper-' + e.paper,
-    () => state,
-    (v) => set(recoverPaper(e, v)),
-  );
+  useEffect(() => {
+    const restore = () => {
+      set(readStudio(e, location.search));
+      showStep(readStudioPart(location.search));
+    };
+    restore();
+    ready(true);
+    window.addEventListener('popstate', restore);
+    // A deliberate jump moves focus to this control. Commit the new
+    // value before the browser or a screen reader inspects it.
+    const preset = () => flushSync(restore);
+    window.addEventListener('aiwiki:paper-preset', preset);
+    return () => {
+      window.removeEventListener('popstate', restore);
+      window.removeEventListener('aiwiki:paper-preset', preset);
+    };
+  }, [e]);
+  function change(next: typeof state, part = step, inspect = false) {
+    const valid = recoverPaper(e, next);
+    set(valid);
+    showStep(part);
+    try {
+      const target = studioURL(location.href, e, valid, part);
+      if (inspect) target.hash = 'studio-steps';
+      history.replaceState(history.state, '', target);
+    } catch {
+      /* The lab stays usable in a restricted preview. */
+    }
+  }
   const { value, mode, focus } = state;
+  const current = studioProgram(e, state, locale);
   const shown = e.kind === 'patch' ? 2 ** value : value;
   function select(value: number) {
-    set((s) => ({ ...s, value, focus: Math.min(s.focus, paperFocusCount(e.kind, value) - 1) }));
+    change({ ...state, value, focus: Math.min(state.focus, paperFocusCount(e.kind, value) - 1) });
   }
   return (
-    <section className="read-demo" id="try" data-ready={mounted} data-pagefind-ignore>
+    <section className="read-demo" id="try" tabIndex={-1} data-ready={mounted} data-pagefind-ignore>
       <div className="read-heading">
         <b>{zh ? '动手验算' : 'Try the idea'}</b>
         <button
           type="button"
           onClick={() => {
-            set(paperStart(e));
+            change(paperStart(e), 0);
           }}
         >
           <RotateCcw size={16} />
@@ -791,10 +816,19 @@ function PaperExperiment({
           zh={zh}
           mode={mode}
           focus={focus}
-          pick={(focus) => set((s) => ({ ...s, focus }))}
-          change={(mode) => set((s) => ({ ...s, mode }))}
+          pick={(focus) => change({ ...state, focus })}
+          change={(mode) => change({ ...state, mode })}
         />
       </div>
+      <StudioWalk
+        demo={e}
+        lang={locale}
+        state={state}
+        step={step}
+        setting={current.setting}
+        select={(s) => change(state, s, true)}
+      />
+      <PaperProgram paper={e.paper} current={current} locale={locale} />
       <div className="read-footer">
         <a href={`/${locale}/${e.path}`}>
           {zh ? '继续实验' : 'Go deeper'} <ArrowRight size={17} />

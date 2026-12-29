@@ -9,6 +9,7 @@ import argparse
 import html
 import json
 from pathlib import Path
+from paper_pdf_text import pages_of_pdf, with_page_numbers
 import re
 import subprocess
 from tempfile import TemporaryDirectory
@@ -34,11 +35,11 @@ def pages_of(file, scan):
     if not file.read_bytes()[:1024].lstrip().startswith(b'%PDF'):
         raw = re.sub(r'(?is)<(script|style|nav|header|footer).*?</\1>', ' ', file.read_text(errors='replace'))
         return [html.unescape(re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', raw)))]
-    parts = subprocess.check_output(['pdftotext', '-layout', file, '-']).decode(errors='replace').split('\f')
+    parts = pages_of_pdf(file)
     if not scan and len(''.join(parts).strip()) >= 5000:
         return parts
     print('  Running OCR, verify image against the recognized text', flush=True)
-    for n in range(1, len(parts)):
+    for n in range(1, len(parts) + 1):
         cmd = ['pdftoppm','-f',str(n),'-l',str(n),'-gray','-r','243','-singlefile',file]
         image = subprocess.check_output(cmd)
         parts[n-1] = subprocess.check_output(['tesseract','stdin','stdout','-l','eng'], input=image).decode().strip()
@@ -67,7 +68,7 @@ def obtain(pid):
         subprocess.run(['curl','--fail','--silent','--show-error','--location','--max-time','75',
                         '--proto','=https','--output',file,url],check=True)
         pages = pages_of(file, pid in SCANS or pid=='bootstrap-methods')
-        result = ''.join(f'=== page {n} ===\n{body}\n' for n,body in enumerate(pages,1) if body.strip())
+        result = with_page_numbers(pages)
     if len(result)<5000:
         print('  No usable text')
         return False

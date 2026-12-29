@@ -1,3 +1,4 @@
+import type { Trace } from '../../lib/paper-trace';
 import type { Bilingual } from '../../lib/types';
 
 export const t = (en: string, zh: string): Bilingual => ({ en, zh });
@@ -6,6 +7,8 @@ export interface Review {
   /** Links to the short guide's title, edition URL, authors and topic IDs. */
   id: string;
   edition: string;
+  /** Papers with a standalone studio use their original demo. Other guides carry a local numerical model. */
+  model?: Trace;
   question: Bilingual;
   baseline: Bilingual;
   mechanism: Bilingual;

@@ -22,6 +22,17 @@ For this repository the `main` push starts the Workers build and GitHub Actions 
 
 [The build wrapper](../scripts/astro.mjs) sets a default 4,096 MiB heap limit for Astro unless `NODE_OPTIONS` already sets one. Actual usage varies. To inspect the output before deploying, run `find dist -type f | wc -l` and `du -sh dist`, then compare the result with the hosting account’s limits.
 
+### Check the published paper edition
+
+Check the Workers result on the intended commit first. Use `npm run test:production` to exercise the live reader, including its prediction controls and paper math. To check the files themselves, use the following commands with the same built checkout. The first command expects an existing static preview on the specified loopback port.
+
+```sh
+node scripts/check-paper-delivery.mjs --port=4421
+node scripts/check-paper-delivery.mjs --production
+```
+
+The script reads both indexes, 400 guides, 400 notebooks, their shared offline ZIP and the first-party script and style references. It checks all 32 reading paths, step controls, TeX annotations, notebook identities and the ZIP checksum list. It never executes downloaded code. The comparison script's fingerprint is included in the output. The live notebook must match its own ZIP entry byte for byte. Host-specific PNG encoding can differ from a local build. In that case the check still compares image names and dimensions, text, math, metadata and code against the local version. Use the reported count of byte-identical notebooks to decide whether to compare image pixels separately. Keep the last good deployment while investigating any mismatch.
+
 ## Any other static host
 
 Run `npm ci && npm run build` and upload `dist/` to the root of the site. `npm run preview` serves the build locally.

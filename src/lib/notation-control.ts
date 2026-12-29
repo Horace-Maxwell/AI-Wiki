@@ -25,9 +25,8 @@ export function attachSymbols(
     return;
   }
   const local = zh ? '读懂符号' : 'Read the symbols';
-  const title = local + ' · ' + label;
   if (previous?.dataset.signs === key) {
-    previous.querySelector('button')!.setAttribute('aria-label', title);
+    previous.querySelector('button')!.setAttribute('aria-description', label);
     return;
   }
   const panel = document.createElement('div');
@@ -38,12 +37,11 @@ export function attachSymbols(
   trigger.className = 'mr-trigger';
   trigger.setAttribute('aria-expanded', 'false');
   trigger.setAttribute('aria-controls', id);
-  trigger.setAttribute('aria-label', title);
+  trigger.setAttribute('aria-description', label);
   const tag = document.createElement('span');
   tag.textContent = local;
   const sample = document.createElement('span');
   sample.className = 'mr-sample';
-  sample.setAttribute('aria-hidden', 'true');
   sample.dir = 'ltr';
   sample.textContent =
     items

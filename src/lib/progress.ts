@@ -2,6 +2,10 @@ export interface Progress {
   schemaVersion: 1;
   read: string[];
   bookmarks: string[];
+  /** Manual paper marks and latest prediction, separate from article progress. */
+  paperBookmarks?: string[];
+  paperRead?: string[];
+  paperChecks?: Record<string, boolean>;
   /** Separate namespace from article IDs. Absent in earlier version 1 exports. */
   lessonBookmarks?: string[];
   quizzes: Record<string, boolean>;
@@ -86,6 +90,9 @@ export function parseProgress(value: unknown): Progress {
     read: ids(v.read),
     bookmarks: ids(v.bookmarks),
     ...(v.lessonBookmarks === undefined ? {} : { lessonBookmarks: ids(v.lessonBookmarks) }),
+    ...(v.paperBookmarks === undefined ? {} : { paperBookmarks: ids(v.paperBookmarks) }),
+    ...(v.paperRead === undefined ? {} : { paperRead: ids(v.paperRead) }),
+    ...(v.paperChecks === undefined ? {} : { paperChecks: flags(v.paperChecks) }),
     quizzes: flags(v.quizzes),
     projects: flags(v.projects),
     ...(v.checkpoints === undefined ? {} : { checkpoints: flags(v.checkpoints) }),
@@ -145,6 +152,12 @@ export function bookmarkLesson(id: string) {
   const existing = p.lessonBookmarks ?? [];
   p.lessonBookmarks = existing.includes(id) ? existing.filter((x) => x !== id) : [...existing, id];
   return saveProgress(p);
+}
+
+export function recordPaperCheck(id: string, right: boolean) {
+  const progress = loadProgress();
+  progress.paperChecks = { ...progress.paperChecks, [id]: right };
+  return saveProgress(progress);
 }
 
 export function finishLesson(id: string, done = true) {

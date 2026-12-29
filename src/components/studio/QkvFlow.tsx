@@ -29,8 +29,8 @@ export function QkvFlow({
     type: 'button' as const,
     'aria-pressed': v.role === r && (r === 'Q' || n === j),
     'aria-label': t(
-      `Edit ${roleTitles[r]} of ${tokens[n]} ${label}`,
-      `修改 ${tokens[n]} 的${roleTitles[r]} ${label}`,
+      `${tokens[n]} ${label} · Edit ${roleTitles[r]}`,
+      `${tokens[n]} ${label} · 修改${roleTitles[r]}`,
     ),
     onClick: () => select(r, n),
   });

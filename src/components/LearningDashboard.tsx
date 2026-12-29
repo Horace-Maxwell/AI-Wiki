@@ -89,6 +89,21 @@ function LearningDashboard({
   const [removeStatus, removing] = useState(false);
   const { saved, notes, read } = useMemo(() => shelves(p, titles), [p, titles]);
   const all = { saved, notes, read };
+  const paperStats = useMemo(() => {
+    const ids = Object.keys(noteTitles)
+      .filter((k) => k.startsWith('papers/'))
+      .map((k) => k.slice(7));
+    const checked = ids.filter((id) => Object.hasOwn(p.paperChecks ?? {}, id));
+    const retry = checked.filter((id) => p.paperChecks?.[id] === false);
+    const waiting = ids.find((id) => !Object.hasOwn(p.paperChecks ?? {}, id));
+    return {
+      size: ids.length,
+      attempted: checked.length,
+      retry: retry.length,
+      correct: checked.length - retry.length,
+      next: retry[0] ?? waiting,
+    };
+  }, [noteTitles, p.paperChecks]);
   const found = searchShelf(all[tab], term, p, titles, articles);
   const visible = found.slice(0, limit);
   const due = reviewQueue(questions, p);
@@ -249,6 +264,14 @@ function LearningDashboard({
         )
       )
         throw Error('topic');
+      if (
+        [
+          ...(data.paperBookmarks ?? []),
+          ...(data.paperRead ?? []),
+          ...Object.keys(data.paperChecks ?? {}),
+        ].some((id) => !Object.hasOwn(noteTitles, 'papers/' + id))
+      )
+        throw Error('paper');
       if (Object.keys(data.projects).some((id) => !projectIds.includes(id))) throw Error('project');
       if ([...data.lessons, ...(data.lessonBookmarks ?? [])].some((id) => !course.includes(id)))
         throw Error('lesson');
@@ -274,8 +297,15 @@ function LearningDashboard({
   }
   function remove(item: string) {
     if (tab === 'notes') return;
-    const key =
-      tab === 'read' ? 'read' : item.startsWith('learn/') ? 'lessonBookmarks' : 'bookmarks';
+    const key = item.startsWith('papers/')
+      ? tab === 'read'
+        ? 'paperRead'
+        : 'paperBookmarks'
+      : tab === 'read'
+        ? 'read'
+        : item.startsWith('learn/')
+          ? 'lessonBookmarks'
+          : 'bookmarks';
     const before = loadProgress();
     removing(true);
     if (!sameRecord(before, p)) {
@@ -344,6 +374,12 @@ function LearningDashboard({
             ) : (
               <small>
                 {labels[section]}
+                {section === 'papers' &&
+                  p.paperChecks?.[id] !== undefined &&
+                  ' · ' +
+                    (p.paperChecks[id]
+                      ? t('Prediction correct', '预测正确')
+                      : t('Try the prediction again', '可重试预测'))}
                 {section === 'wiki' &&
                   p.quizzes[id] === true &&
                   ' · ' + t('Check passed', '自测答对')}
@@ -551,7 +587,7 @@ function LearningDashboard({
                 {savedLessons.map(row)}
               </section>
             )}
-            {visible.filter((k) => tab !== 'saved' || k.startsWith('wiki/')).map(row)}
+            {visible.filter((k) => tab !== 'saved' || !k.startsWith('learn/')).map(row)}
             {!hasItems && (
               <div className="desk-empty">
                 {tab === 'notes' ? (
@@ -567,7 +603,7 @@ function LearningDashboard({
                       ? t('Keep a question for later', '把问题记下来')
                       : tab === 'read'
                         ? t('Keep track of your reading', '记下读过的文章')
-                        : t('Save your first lesson or article', '收藏第一节课或第一篇文章')}
+                        : t('Save a lesson, article or paper', '收藏课程、文章或论文')}
                   </h3>
                   <span>
                     {tab === 'notes'
@@ -577,8 +613,8 @@ function LearningDashboard({
                         )
                       : tab === 'read'
                         ? t(
-                            'Choose Mark as read in an article. Reading and answering its question are counted separately.',
-                            '在文章里选择“标记已读”。阅读和答题分别计数。',
+                            'Choose Mark as read on an article or paper. Answers have their own record.',
+                            '在文章或论文里标为已读。阅读和答题分别计数。',
                           )
                         : t(
                             'Use the bookmark beside a title. Your saved pages will appear here in both languages.',
@@ -687,9 +723,51 @@ function LearningDashboard({
               </a>
             );
           })}
+          <section className="desk-papers" aria-labelledby="prediction-progress">
+            <div>
+              <h3 id="prediction-progress">{t('Paper predictions', '论文预测练习')}</h3>
+              <a href={`/${locale}/papers/#browse`}>
+                {t('Library', '论文库')} <ArrowRight size={15} aria-hidden />
+              </a>
+            </div>
+            <p>
+              {t(
+                `${paperStats.attempted} of ${paperStats.size} tried · ${paperStats.correct} correct on the latest attempt`,
+                `已试 ${paperStats.attempted} / ${paperStats.size} 篇 · 最近一次答对 ${paperStats.correct} 篇`,
+              )}
+            </p>
+            <div className="desk-prediction-bar" aria-hidden>
+              <b style={{ width: `${(100 * paperStats.correct) / (paperStats.size || 1)}%` }}></b>
+              <i style={{ width: `${(100 * paperStats.retry) / (paperStats.size || 1)}%` }}></i>
+            </div>
+            {paperStats.next && (
+              <a className="desk-next-paper" href={`/${locale}/papers/${paperStats.next}/#predict`}>
+                <span>
+                  {paperStats.retry
+                    ? t('Try again', '再试一次')
+                    : t('Next prediction', '下一道预测题')}
+                </span>
+                <strong lang="en">{noteTitles['papers/' + paperStats.next]}</strong>
+                <ArrowRight size={17} aria-hidden />
+              </a>
+            )}
+            <footer>
+              <a href={`/${locale}/papers/?list=read#browse`}>
+                {t('Read', '已读')} · {p.paperRead?.length ?? 0}
+              </a>
+              <a href={`/${locale}/papers/?list=saved#browse`}>
+                {t('Saved', '收藏')} · {p.paperBookmarks?.length ?? 0}
+              </a>
+              {paperStats.retry > 0 && (
+                <a href={`/${locale}/papers/?list=retry#browse`}>
+                  {t('Retry', '待重试')} · {paperStats.retry}
+                </a>
+              )}
+            </footer>
+          </section>
           <div className="desk-marks">
             <div className="lab-stat">
-              <strong>{read.length}</strong>
+              <strong>{p.read.length}</strong>
               <span>{t('Read topics', '已读主题')}</span>
             </div>
             <div className="lab-stat">

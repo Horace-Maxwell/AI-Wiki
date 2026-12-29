@@ -24,13 +24,13 @@ export default defineConfig({
     'training-notebook.spec.ts',
     'transformer-flow.spec.ts',
     'visual-mechanisms.spec.ts',
-    'paper-calculations.spec.ts',
+    'paper-*.spec.ts',
     'research.spec.ts',
     'wiki.spec.ts',
   ],
   // Limit the shared historical suites to the flows affected by this release.
   grep: [
-    /(?:article-equations|browser-programs|control-startup|gradient-lab|desk|equation-stability|experiments|han-search|notation|reader-access|reading-guide|site|studio|topic-map|training-notebook|transformer-flow|visual-mechanisms|research|paper-calculations)\.spec\.ts/,
+    /(?:article-equations|browser-programs|control-startup|gradient-lab|desk|equation-stability|experiments|han-search|notation|reader-access|reading-guide|site|studio|topic-map|training-notebook|transformer-flow|visual-mechanisms|research|paper-[a-z-]+)\.spec\.ts/,
     /a live TeX source updates|animation advances on request/,
     /home, article, formulas|full-text search and editorial|catalogue filters and timeline|lab sliders recompute and reset|mobile navigation fits|project assessment and versioned progress|English full text, empty searches/,
   ],

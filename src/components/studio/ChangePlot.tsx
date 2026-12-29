@@ -3,15 +3,9 @@ import { ChevronDown, ArrowRight } from 'lucide-react';
 import type { PaperDemo } from '../../data/paper-experiments';
 import type { Locale } from '../../lib/types';
 import { makePlot } from '../../lib/change-plot';
-import { pct } from './StudioSteps';
+import { pct, plotLabel as fmt } from '../../lib/plot-label';
 import '../../styles/change-plot.css';
 
-function fmt(n: number) {
-  if (Math.abs(n) < 1e-13) return '0';
-  if (Number.isInteger(n)) return n.toLocaleString('en-US');
-  if (Math.abs(n) < 0.001) return n.toExponential(1);
-  return String(Number(n.toFixed(4)));
-}
 export function ChangePlot({
   locale,
   e,
@@ -151,9 +145,9 @@ export function ChangePlot({
               type="button"
               aria-pressed={p.n === now.n}
               onClick={() => select(p.n)}
-              aria-label={`${e.knob[locale]} ${fmt(p.x)}. ${output} ${unit(p.y)}`}
+              aria-description={`${e.knob[locale]} ${fmt(p.x)}. ${output} ${unit(p.y)}`}
             >
-              <span>{i ? 'B' : 'A'}</span> {fmt(p.x)} <ArrowRight size={17} />
+              <span>{i ? 'B' : 'A'}</span> {fmt(p.x)} <ArrowRight size={17} aria-hidden />
               <b>{unit(p.y)}</b>
             </button>
           ))}

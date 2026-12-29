@@ -8,6 +8,7 @@ and keeps no PDF. arXiv gets one request every three seconds.
 """
 import concurrent.futures as cf, json, re, subprocess, sys, tempfile, time, html
 from pathlib import Path
+from paper_pdf_text import pages_of_pdf, with_page_numbers
 R = Path(__file__).resolve().parents[1]; OUT = R / '.paper-text'; OUT.mkdir(exist_ok=True)
 papers = [p for p in json.loads((R / 'editorial/papers/list.json').read_text()) if len(sys.argv) < 2 or p['id'] in sys.argv[1:]]
 
@@ -24,8 +25,10 @@ def get(p):
         r = subprocess.run(['curl', '-sSL', '--fail', '--max-time', '90', '--retry', '2', '-A', 'Mozilla/5.0', '-o', str(raw), u], capture_output=True, text=True)
         if r.returncode: return p['id'], 'FAILED ' + r.stderr.strip()[-80:]
         if raw.read_bytes()[:1024].lstrip()[:4] == b'%PDF':
-            t = subprocess.run(['pdftotext', '-layout', str(raw), '-'], capture_output=True, text=True, errors='replace').stdout
-            t = ''.join(f'=== page {i} ===\n{x}\n' for i, x in enumerate(t.split('\f'), 1) if x.strip())
+            try:
+                t = with_page_numbers(pages_of_pdf(raw))
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                return p['id'], f'FAILED PDF extraction ({exc})'
         else:
             t = raw.read_text(errors='replace'); t = re.sub(r'(?is)<(script|style|nav|header|footer).*?</\1>', ' ', t)
             t = '=== web page ===\n' + html.unescape(re.sub(r'\n\s*\n+', '\n', re.sub(r'<[^>]+>', ' ', t)))

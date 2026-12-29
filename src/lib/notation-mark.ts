@@ -149,6 +149,12 @@ export function markSign(root: HTMLElement, key?: Sign) {
       const str = el.textContent ?? '';
       if (
         !matches.includes(str) &&
+        // KaTeX can combine a bar and the adjacent parenthesis into a single delimiter.
+        !(
+          key === 'abs' &&
+          ((el.classList.contains('mopen') && /^[|∣]\(+$/.test(str)) ||
+            (el.classList.contains('mclose') && /^\)+[|∣]$/.test(str)))
+        ) &&
         !(key === 'transpose' && /^[′]+⊤$/.test(str)) &&
         !(key === 'negate' && str.startsWith('¬') && str.length <= 3)
       )

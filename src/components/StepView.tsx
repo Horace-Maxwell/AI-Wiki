@@ -212,7 +212,14 @@ function AssignmentLinks({ trace, at, full }: { trace: Trace; at: number; full: 
     if (!area || !svg) return;
     const code = area.querySelector<HTMLElement>('.step-code')!;
     const values = area.querySelector<HTMLElement>('.step-values')!;
-    const changed = values.querySelector<HTMLElement>('.step-box.changed');
+    const written = trace.steps[at - 1]?.to?.[0];
+    const assigned =
+      written && trace.steps[at - 1]?.frames.length === 1
+        ? [...values.querySelectorAll<HTMLElement>('[data-assigned]')].find(
+            (el) => el.dataset.assigned === written,
+          )
+        : null;
+    const changed = assigned ?? values.querySelector<HTMLElement>('.step-box.changed');
     if (changed) {
       const box = changed.getBoundingClientRect(),
         port = values.getBoundingClientRect();
@@ -345,10 +352,12 @@ export default function StepView({
   trace,
   locale,
   onClose,
+  targets,
 }: {
   code: string;
   trace: Trace;
   locale: Locale;
+  targets?: readonly { name: string; label: string }[];
   onClose?: () => void;
 }) {
   const zh = locale === 'zh',
@@ -362,6 +371,21 @@ export default function StepView({
   const source = useRef<HTMLOListElement>(null);
   const output = useRef<HTMLPreElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
+  // Locate assignments in the recorded execution, never by source line or
+  // substring. An edited program may rename a variable, skip a branch, or
+  // assign it many times. In that case use the last assignment actually run.
+  const stops = useMemo(
+    () =>
+      targets?.flatMap(({ name, label }, j) => {
+        const frame = trace.steps.findLastIndex(
+          (s) => s.kind === 'line' && s.frames.length === 1 && s.to?.includes(name),
+        );
+        return frame === undefined || frame < 0
+          ? []
+          : [{ name, label, part: j + 1, frame: frame + 1 }];
+      }) ?? [],
+    [targets, trace],
+  );
   const lines = useMemo(() => code.split('\n'), [code]);
   useEffect(() => {
     if (!playing || at >= last) return;
@@ -469,6 +493,30 @@ export default function StepView({
             <span>{zh ? '重置' : 'Reset'}</span>
           </button>
         </div>
+        {stops.length > 0 && (
+          <div
+            className="step-targets"
+            role="group"
+            aria-label={zh ? '跳到计算结果的赋值行' : 'Jump to a calculation'}
+          >
+            {stops.map(({ name, label, part, frame }) => (
+              <button
+                key={name}
+                type="button"
+                data-target-name={name}
+                aria-pressed={at === frame}
+                title={label}
+                aria-label={
+                  zh ? `第 ${part} 步，${label}，${name}` : `Step ${part}, ${label}, ${name}`
+                }
+                onClick={() => go(frame)}
+              >
+                <small>{part}</small>
+                <code>{name}</code>
+              </button>
+            ))}
+          </div>
+        )}
         <div className="step-visual">
           <ol className="step-code" ref={source} aria-label={t.code} tabIndex={0}>
             {lines.map((line, i) => (

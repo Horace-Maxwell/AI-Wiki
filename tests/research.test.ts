@@ -1,3 +1,4 @@
+import { examples } from './paper-examples';
 import { describe, it, expect } from 'vitest';
 import { inspectResearch, type ResearchManifest } from '../scripts/research-review';
 import { research, reviewFor } from '../src/data/research';
@@ -93,12 +94,22 @@ describe('Research edition', () => {
     });
     expect(values('q-learning')).toEqual([...visits, 4 * 0.9]);
     expect(
-      research.filter((rev) => rev.comparison.kind === 'example').map((rev) => rev.id),
-    ).toEqual([
-      'learning-representations-back-propagating-errors',
-      'adam-method-stochastic-optimization',
-      'q-learning',
-    ]);
+      research
+        .filter((rev) => rev.comparison.kind === 'example')
+        .map((rev) => rev.id)
+        .sort(),
+    ).toEqual(
+      [
+        'learning-representations-back-propagating-errors',
+        'adam-method-stochastic-optimization',
+        'q-learning',
+        ...Object.keys(examples),
+      ].sort(),
+    );
+    for (const [id, expected] of Object.entries(examples)) {
+      const { precision } = reviewFor.get(id)!.comparison;
+      expect(values(id), id).toEqual(expected.map((n) => Number(n.toFixed(precision))));
+    }
   });
   it('links result columns to the correct comparison', () => {
     const score = (id: string) => {

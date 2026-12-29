@@ -124,7 +124,6 @@ export function VisualBar({ fraction, warm = false }: { fraction: number; warm?:
     </span>
   );
 }
-export const pct = (p: number) =>
-  p > 0 && p < 0.001 ? '<0.1%' : p < 1 && p > 0.999 ? '>99.9%' : (100 * p).toFixed(1) + '%';
+export { pct } from '../../lib/plot-label';
 export const fine = (n: number) =>
   Math.abs(n) > 0 && Math.abs(n) < 0.0001 ? n.toExponential(3) : String(Number(n.toFixed(6)));

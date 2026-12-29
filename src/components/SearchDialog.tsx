@@ -118,7 +118,13 @@ export default function SearchDialog({ locale }: { locale: Locale }) {
     };
     const button = document.querySelector<HTMLButtonElement>('[data-open-search]');
     button?.addEventListener('click', trigger);
-    if (button) button.disabled = false;
+    if (button) {
+      button.disabled = false;
+      const hint = button.querySelector<HTMLElement>('[data-shortcut]');
+      if (hint && !/Mac|iPhone|iPad|iPod/i.test(navigator.platform)) {
+        hint.dataset.shortcut = 'Ctrl K';
+      }
+    }
     document.addEventListener('keydown', key);
     return () => {
       alive = false;

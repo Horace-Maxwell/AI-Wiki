@@ -1,5 +1,30 @@
 # Learning studio · handoff
 
+## Three illustrated steps and paired runs · 29 December 2026 UTC
+
+Start with [the latest checks](paper-reviews/steps.md) and [P20261229-02](../corrections/2026-12-29-paper-frames/README.md). The previous checkout was `d8a256f35`. Locate the exact source revision with `git log -1 --format=%H -- editorial/corrections/2026-12-29-paper-frames/record.json`. The two workbooks share 888 pages per language. The 667-page build below is historical.
+
+Keep the cited editions, earlier records and source excerpts intact. Use the [delivery checks](../../docs/DEPLOY.md#check-the-published-paper-edition) for the published revision. Independent readers should still check the pedagogical models, Chinese wording and the distinction between measured and illustrative results, including the two manually read PDFs. Rebuild books and notebooks together when a drawing changes. Never replace the audit with unexamined hashes.
+
+## Reader and print checks · 29 December 2026 UTC
+
+The optional [illustrated workbooks](../../docs/DEVELOPMENT.md#illustrated-workbooks) share their 32 paths, calculations and citations with the web reader. Use the build and validation steps there if you change the lessons. Preserve prior exports, verify bilingual page order and recheck crowded answer labels, then record new hashes with the actual review. Test opening an equation on a wide screen, narrowing it to 390 px and dismissing it by pointer and keyboard. See the [browser and print results](paper-reviews/accessibility.md#follow-up-checks).
+
+## Source checks and chart exercises · 29 December 2026 UTC
+
+The 148 reported charts now have bilingual questions and row selectors in addition to the 52 derived tables. See [source evidence](paper-reviews/source-pages.md), [the audit](paper-reviews/accessibility.md) and [the correction record](../corrections/2026-12-29-paper-pages/README.md). The new offline ZIP supersedes the earlier portable edition. Use `git log -1 --format=%H -- editorial/corrections/2026-12-29-paper-pages/record.json` to locate the checkpoint following `9658f5748`.
+
+Next review the matched columns and any changes to editions before updating [chart cells](paper-reviews/chart-cells.json). Run `npm run test:paper-practice`, then `python3 scripts/check-paper-cells.py` if the reviewed source cache is present. In particular, keep the six-task accuracy column separate from WinoGrande and keep human and model samples separate in TruthfulQA. Use `node --import tsx scripts/check-paper-language.mjs --reviewed` to compare the [187 annotated pairs](paper-reviews/numeric-pairs.json) when English and Chinese numbers look different. Retain the earlier extractions and reviews. Do not regenerate current paper files from previous job output. An independent human review and public deployment are separate tasks.
+
+## Research pages · 29 December 2026 UTC
+
+All 200 papers have bilingual analyses, illustration controls, prediction pairs, worked path questions, letter keys, evidence judgments and illustrated notebooks. Start with [the verification record](paper-reviews/predictions.md), [per-paper practice data](paper-reviews/practice.json) and the local [verification commands](../../docs/DEVELOPMENT.md). Each reported chart also has a [PDF page record](paper-reviews/chart-pages.json). Teaching comparisons have per-row derivations and editable Python. Recheck both the arithmetic and context when changing rows. Keep the 179 scoped source checks distinct from the first 21. Human review of scientific accuracy and translation remains open. In particular, verify the scope of claims against the exact edition, the denominator in each comparison and the relationship between the toy example and the paper. Keep the private release separate from any public deployment decision.
+
+## Research pages · 27 December 2026 UTC
+
+200 of the 200 papers have paired long guides. All 179 new pairs have been written, illustrated and paired with Python. The 200 guides now have line-by-line mathematics. Run `npm run test:paper-python` and `npm run test:paper-pictures` when a lesson changes. Verified the static build, all 400 localized routes and every dial setting in Chromium or numerical tests. The tested application revision is `2d1e19a03`. Read [the final checks](paper-reviews/extended.md#verification-of-the-static-edition) before changing it. The next editorial step is independent specialist review. The private archive branch is `editorial/papers-complete`. No production deployment was made for this batch. Keep the original 21 experiments, new three-step controls, source locations, comparison assumptions, companion links and both questions in sync. The [record](paper-reviews/extended.md) and [manifest](paper-reviews/manifest.json) distinguish this pass from the earlier short guides. Regenerate the coverage report after validation.
+
+
 ## First input · 27 December 2026 UTC
 
 Test the first choice on a cold page. Try the gradient table, attention calculation and lesson editor while delaying the component script. Scroll to a quiz below the fold, then narrow and widen the page. See [the failure and fix](RESEARCH.md#controls-on-a-slow-device) and [how to repeat the checks](../../docs/DEVELOPMENT.md#slow-connections-and-first-input). Keep the separate content and paper review queues open.
@@ -319,7 +344,7 @@ Codex compared the [concepts](ART-DIRECTION.md), checked both languages of the q
 
 `npm run check`, 215 Vitest tests, `validate:preview`, guidance tests, prose scan, static build and Pagefind passed. `test:studio-index` and the static checker covered 2,650 pages, 8,612 display equations and 1,203 diagrams. A first pass of the new targeted browser set had 75 passes and two problems. The course preview now loads immediately. The no-script navigation test uses the managed Playwright page instead of a second context. The rebuilt 13-test reader and phone set passed. A full 90-lesson phone scan passed at 320 px in English and 390 px in Chinese. The lesson toolbar icons were restored after its build started, which requires checking against the next complete build. Continue with checkpoint replay, cache sharing and paper evidence, then rerun the shared release checks.
 
-2026-12-26 UTC. Worktree `AI-Wiki`, branch `codex/learning-studio`, based on `8eeec2d4a54983c186af4525920fd67731ec244b`. The starting point was checked against GitHub main and the second checkout. The archive remote is Horace-Maxwell/AI-Wiki-archive. Only private branch backup is in scope. No deployment or change in visibility. Use `git log -1 --format=%H -- editorial/learning-studio/NEXT.md` to identify the revision of this record. The accompanying [SHA-256 manifest](studio.sha256) names the reviewed teaching and software inputs, independent of build timestamps. Check from the repository root with `shasum -a 256 -c editorial/learning-studio/studio.sha256`.
+2026-12-26 UTC. Worktree `AI-Wiki`, branch `codex/learning-studio`, based on `8eeec2d4a54983c186af4525920fd67731ec244b`. The starting point was checked against GitHub main and the second checkout. The archive remote contains the private backup. Only private branch backup is in scope. No deployment or change in visibility. Use `git log -1 --format=%H -- editorial/learning-studio/NEXT.md` to identify the revision of this record. The accompanying [SHA-256 manifest](studio.sha256) names the reviewed teaching and software inputs, independent of build timestamps. Check from the repository root with `shasum -a 256 -c editorial/learning-studio/studio.sha256`.
 
 ## Implemented
 
