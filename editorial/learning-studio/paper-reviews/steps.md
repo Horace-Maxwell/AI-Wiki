@@ -52,4 +52,8 @@ The hashes below refer to the local macOS build. Native rendering libraries and 
 | AI-Wiki-200-en.pdf | `1d61bb81fe0683db6e680d74126da5ab33fef7530d4eb527d6006aa9b0401159` |
 | AI-Wiki-200-zh.pdf | `9bf86781b1ff1e56323215437f8963bd562f12256f9fd54d41e3b110edce6159` |
 
-The [teaching file record](teaching.json) binds 187 sources, including 36 revised files and five new files reviewed in this pass. The previous 667-page artifacts and checks belong to the earlier revision. This record describes local AI assistance and self-checks. Independent scientific, language and accessibility reviews are still open.
+The [teaching file record](teaching.json) at this revision bound 187 sources, including 36 revised files and five new files reviewed in this pass. The previous 667-page artifacts and checks belong to the earlier revision. This record describes local AI assistance and self-checks. Independent scientific, language and accessibility reviews are still open.
+
+## Follow-up on 29 December UTC
+
+The table above identifies the first local release. [P20261229-03](../../corrections/2026-12-29-paper-visibility/README.md) records the subsequent link repair and offline script change. The PDFs remain byte-identical. The expanded [teaching record](teaching.json) also covers the two shared helpers for chart rows and page positioning.

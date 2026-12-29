@@ -12,8 +12,13 @@ for (const lang of ['en', 'zh'] as const) {
       await page.goto(url);
       const panel = page.locator('#row-work');
       const chart = page.locator('.proof-plot');
-      await chart.scrollIntoViewIfNeeded();
+      // No manual scroll. Following the URL must reveal and activate the requested chart.
+      const title = chart.locator('figcaption h3').first();
+      await expect(title).toBeInViewport();
       await expect(chart.locator('select').first()).toBeEnabled();
+      await expect(chart.locator('select').first()).toHaveValue('2');
+      await expect(chart.locator('select').nth(1)).toHaveValue('3');
+      await expect(title).toBeInViewport();
       const summary = panel.locator(':scope > summary');
       await summary.focus();
       await page.keyboard.press('Enter');
@@ -65,6 +70,41 @@ for (const lang of ['en', 'zh'] as const) {
     },
   );
 }
+test('a stale comparison opens the explanation and respects focus while a diagram loads', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 340, height: 900 });
+  const route = '**/anim/backdoor-adjustment/backdoor-valid-and-invalid-sets.json';
+  let release!: () => void;
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+  await page.route(route, async (request) => {
+    await gate;
+    await request.continue();
+  });
+  const summary = page.locator('#row-work > summary');
+  try {
+    await page.goto('/zh/papers/causal-diagrams-empirical-research/?rows=3-999#research');
+    await expect(page.locator('#research-question')).toBeInViewport();
+    // Move focus as an assistive reader can, without sending a pointer or key event.
+    await summary.focus();
+    await expect(summary).toBeFocused();
+    await expect(summary).toBeInViewport();
+  } finally {
+    release();
+  }
+  await expect(page.locator('#diagram')).toHaveClass(/anim-live/);
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => done()));
+      }),
+  );
+  await expect(summary).toBeFocused();
+  await expect(summary).toBeInViewport();
+});
+
 test.describe('calculation fallback', () => {
   test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 780 } });
   test('the unhydrated chart carries every substitution and its original program', async ({

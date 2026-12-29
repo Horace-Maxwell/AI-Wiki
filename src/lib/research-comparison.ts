@@ -39,14 +39,19 @@ export interface ViewState {
 }
 
 /** A link may request a comparison from an older guide. Ignore invalid row numbers. */
-export function readComparison(plot: Plot, search: string): ViewState {
-  const params = new URLSearchParams(search);
+export function comparisonRows(params: URLSearchParams, count: number): [number, number] | null {
   const rows = params.get('rows')?.match(/^(\d{1,3})-(\d{1,3})$/);
-  if (!rows) return { pair: plot.pair, zoom: false };
+  if (!rows) return null;
   const a = Number(rows[1]) - 1,
     b = Number(rows[2]) - 1;
-  if (!plot.rows[a] || !plot.rows[b]) return { pair: plot.pair, zoom: false };
-  return { pair: [a, b], zoom: params.get('scale') === 'dots' && rangeOf(plot).dots };
+  return a >= 0 && a < count && b >= 0 && b < count ? [a, b] : null;
+}
+
+export function readComparison(plot: Plot, search: string): ViewState {
+  const params = new URLSearchParams(search);
+  const pair = comparisonRows(params, plot.rows.length);
+  if (!pair) return { pair: plot.pair, zoom: false };
+  return { pair, zoom: params.get('scale') === 'dots' && rangeOf(plot).dots };
 }
 
 export function comparisonLink(href: string, view: ViewState | null) {

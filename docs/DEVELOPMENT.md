@@ -145,6 +145,10 @@ python3 scripts/check-paper-workbooks.py .cache/paper-print/tmp/pdfs --out .cach
 
 运行 `npm run build` 和搜索索引生成后，先完成静态检查。用 `python3 -m http.server 4386 --bind 127.0.0.1 --directory dist` 打开独立预览，在另一终端执行 `node scripts/check-paper-focus.mjs --all`。脚本把屏幕从窄改成宽或从宽改成窄，逐页检查公式、横向滚动、键盘焦点和关闭后的位置。默认抽查 5 篇论文的两个语言版本，每页切换两次。指定 `ENGINE=webkit` 或 `ENGINE=firefox` 可检查该引擎。若另用端口，传入 `LOCAL_SITE=http://127.0.0.1:端口号`。浏览器二进制也可用 `PLAYWRIGHT_EXECUTABLE` 指定。构建会清空 `dist`，请等静态输出检查结束再重建。
 
+用 `node scripts/check-paper-focus.mjs --shared --all` 复查论文分享链接。脚本在 320 像素宽的窗口直接打开两种语言的 `?rows=2-1#research`，确认图题在导航栏下方、两行选择正确，再以 390 像素宽度检查弹窗初始排版和正文变窄时的排版。只有达到 14 像素的最小字号，才允许在公式内部横向滚动。去掉 `--all` 先抽查 7 篇。普通 `#research` 与过期参数另由 `tests/e2e/research.spec.ts`、`tests/e2e/paper-rows.spec.ts` 检查。
+
+For shared links, run `node scripts/check-paper-focus.mjs --shared --all` against the loopback preview. The script follows a two-row link at 320 px, checks the selected rows and title, then tests the formula at 390 px and after the text area narrows. Horizontal scrolling within an equation is allowed at the 14 px reading floor. Omit `--all` for seven sample papers.
+
 ## 项目规范与续做
 
 从 [AGENTS.md](../AGENTS.md) 与 [元指导文件索引](governance/README.md) 开始。仓库已保存项目章程、研究/双语/架构/出版/验证流程、既有编辑与设计规范，以及研究、交接、纠错和配套内容模板。运行 `npm run validate:guidance` 检查规范文件、相对文件链接、命令和目标一致性。

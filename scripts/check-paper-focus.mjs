@@ -12,12 +12,19 @@ const browser = await { chromium, webkit, firefox }[engine].launch({
   executablePath: process.env.PLAYWRIGHT_EXECUTABLE || undefined,
 });
 const all = process.argv.includes('--all');
+const shared = process.argv.includes('--shared');
+let pairs = 0,
+  fits = 0,
+  pan = 0;
 const sample = [
   'attention-all-you-need',
   'outrageously-large-neural-networks',
   'efficient-memory-management-large-language',
   'switch-transformers',
   'maximum-likelihood-incomplete-data-em',
+  ...(shared
+    ? ['causal-diagrams-empirical-research', 'end-end-object-detection-transformers']
+    : []),
 ];
 const ids = all
   ? JSON.parse(readFileSync('src/data/papers.json', 'utf8')).map((c) => c.id)
@@ -54,8 +61,32 @@ try {
       const start = locale === 'zh' ? big : small;
       const end = locale === 'zh' ? small : big;
       await page.setViewportSize({ width: start, height: 890 });
-      const res = await page.goto(base.href + locale + '/papers/' + id + '/#paper-formula');
-      assert.equal(res?.status(), 200, id);
+      const url = base.href + locale + '/papers/' + id + '/';
+      if (shared) {
+        // A reader can follow the shared table without touching the screen.
+        await page.setViewportSize({ width: 320, height: 900 });
+        const response = await page.goto(url + '?rows=2-1#research');
+        assert.equal(response?.status(), 200, id);
+        await page.locator('.proof-plot select:enabled').first().waitFor({ timeout: 8000 });
+        await page.evaluate(() => document.fonts.ready);
+        await settle();
+        const view = await page.locator('.proof-plot').evaluate((el) => {
+          const title = el.querySelector('figcaption h3').getBoundingClientRect();
+          const top = document.querySelector('.paper-nav').getBoundingClientRect().bottom;
+          return {
+            values: Array.from(el.querySelectorAll('select'), (s) => s.value).slice(0, 2),
+            visible: title.top >= top - 1 && title.bottom <= innerHeight,
+            overflow: document.documentElement.scrollWidth - innerWidth,
+          };
+        });
+        if (!view.visible || view.overflow > 1 || view.values.join() !== '1,0')
+          errors.push([locale, id, 'shared', view]);
+        pairs++;
+        await page.setViewportSize({ width: 390, height: 864 });
+      } else {
+        const res = await page.goto(url + '#paper-formula');
+        assert.equal(res?.status(), 200, id);
+      }
       const trigger = page.locator('.paper-math-open');
       const modal = page.locator('#paper-math-dialog');
       await trigger.waitFor();
@@ -81,15 +112,28 @@ try {
             count: document.querySelectorAll('#paper-display').length,
           };
         });
-      for (let j = 0; j < (all ? 1 : 2); j++) {
-        await trigger.press('Enter');
-        await modal.waitFor();
-        await page.setViewportSize({ width: j ? start : end, height: 820 });
-        await page.evaluate(() => document.fonts.ready);
-        await settle();
+      const checkFit = async (phase) => {
         const d = await rect();
         if (!d.modal || d.over > 1 || d.size < 14 || (d.scroll > 1 && d.size > 14) || d.count !== 1)
-          errors.push([locale, id, 'fit', d]);
+          errors.push([locale, id, phase, d]);
+        fits++;
+        if (d.scroll > 1) pan++;
+      };
+      for (let j = 0; j < (all || shared ? 1 : 2); j++) {
+        await trigger.press('Enter');
+        await modal.waitFor();
+        if (shared) {
+          await page.evaluate(() => document.fonts.ready);
+          await checkFit('initial');
+          await modal.locator('.paper-math-body').evaluate((node) => {
+            node.style.paddingInlineEnd = '35px';
+          });
+        } else {
+          await page.setViewportSize({ width: j ? start : end, height: 820 });
+          await page.evaluate(() => document.fonts.ready);
+        }
+        await settle();
+        await checkFit(shared ? 'narrow' : 'fit');
         if ((i + j) % 2 === 0) await page.keyboard.press('Escape');
         else await modal.locator('[data-dismiss]').click();
         try {
@@ -134,6 +178,8 @@ try {
 } finally {
   await browser.close();
 }
-console.log(engine, runs, 'verified,', errors.length, 'issues');
+console.log(engine, runs, 'verified,', errors.length, 'issues', { pairs, fits, pan });
+assert.equal(fits, shared ? 2 * runs : runs);
+if (shared) assert.equal(pairs, ids.length * 2);
 if (errors.length) console.log(JSON.stringify(errors.slice(0, 15)));
 assert.equal(errors.length, 0);

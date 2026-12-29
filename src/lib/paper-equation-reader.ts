@@ -209,10 +209,21 @@ function installMathFocus(root: HTMLElement, formula: HTMLElement) {
     formula.style.fontSize = base + 'px';
     const width = math.getBoundingClientRect().width;
     if (!width) return;
-    render(Math.min(32, Math.floor((10 * base * (formula.clientWidth - 18)) / width) / 10), true);
+    const down = (size: number) => Math.floor(10 * size) / 10;
+    render(Math.min(32, down((base * (formula.clientWidth - 18)) / width)), true);
+    // The ink bounds of a raised index or a radical can extend past the
+    // measured KaTeX span. Check the laid-out scroll area as well. Stop at
+    // the reading floor, where horizontal scrolling is intentional.
+    for (let i = 0; i < 3; i++) {
+      const available = formula.clientWidth;
+      const used = formula.scrollWidth;
+      const size = parseFloat(formula.style.fontSize);
+      if (!available || used <= available + 1 || size <= minimum) break;
+      render(down((size * (available - 2)) / used), true);
+    }
   }
-  // Measure the fixed header, whose width follows the modal but whose
-  // height stays independent of wrapping and the equation itself.
+  // A vertical scrollbar can narrow the body without changing the header.
+  // Watch the actual equation slot, filtering out height-only changes.
   let fitToken = 0,
     lastWidth = 0;
   const observer = new ResizeObserver(([entry]) => {
@@ -249,7 +260,7 @@ function installMathFocus(root: HTMLElement, formula: HTMLElement) {
     dialog.scrollTop = 0;
     dialog.querySelector('.paper-math-body')!.scrollTop = 0;
     resize();
-    observer.observe(dialog.querySelector('header')!);
+    observer.observe(slot);
     document.fonts.ready.then(resize);
     close.focus({ preventScroll: true });
   });

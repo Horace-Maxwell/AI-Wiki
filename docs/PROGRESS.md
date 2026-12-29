@@ -1,5 +1,9 @@
 # 建设记录
 
+## 2026-12-29 · 分享实验结果，打开就能看到选中的两行
+
+手机上打开[因果图的对比链接](https://ai-wiki.horace-maxwell-dong.workers.dev/zh/papers/causal-diagrams-empirical-research/?rows=3-4#research)，图表会选中第 3、4 行。想从问题读起，使用[章节链接](https://ai-wiki.horace-maxwell-dong.workers.dev/zh/papers/causal-diagrams-empirical-research/#research)。过期行号回到章节开头。读者已经换了焦点时，后加载的插图不会把页面拉走。公式弹窗按实际可用宽度缩放，保留读者手动选定的字号。见[校正记录](../editorial/corrections/2026-12-29-paper-visibility/README.md)。
+
 ## 2026-12-29 · 看两次计算在哪一步分开
 
 [200 篇论文的中英文页面](../editorial/learning-studio/paper-reviews/steps.md)都可以把题设中的两次输入放在一起看。以 FlashAttention 为例，分块大小改变了第一块的结果，到最后一步，两种分法在显示精度内得到同一个数。每一步都有自己的图、数值和说明，网页与离线版使用同一套计算。手机上先看两次读数，再看两幅图。新版中英文练习册各 888 页，保留前一版的记录。论文独立篇数仍为 200，本轮没有重复计数。

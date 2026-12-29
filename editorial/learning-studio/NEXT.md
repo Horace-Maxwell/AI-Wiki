@@ -1,5 +1,9 @@
 # Learning studio · handoff
 
+## Shared comparisons on phones · 29 December 2026 UTC
+
+See [P20261229-03](../corrections/2026-12-29-paper-visibility/README.md) for the link regression on the first public build and the correction. For each new release, test both `?rows=3-4#research` and bare `#research` at phone width. Only valid pairs should land on the plot. Keep the focus and delayed-diagram check. Test the formula at 390 px and narrow its body without changing the dialog header. See the [deployment checks](../../docs/DEPLOY.md#check-the-published-paper-edition) for the public version.
+
 ## Three illustrated steps and paired runs · 29 December 2026 UTC
 
 Start with [the latest checks](paper-reviews/steps.md) and [P20261229-02](../corrections/2026-12-29-paper-frames/README.md). The previous checkout was `d8a256f35`. Locate the exact source revision with `git log -1 --format=%H -- editorial/corrections/2026-12-29-paper-frames/record.json`. The two workbooks share 888 pages per language. The 667-page build below is historical.

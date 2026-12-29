@@ -85,6 +85,46 @@ for (const [locale, id, width] of [
   });
 }
 
+test('automatic fit follows the available width inside a fixed-width dialog', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 864 });
+  await page.goto('/zh/papers/outrageously-large-neural-networks/#paper-formula');
+  await page.locator('.paper-math-open').press('Enter');
+  const modal = page.locator('#paper-math-dialog');
+  const header = modal.locator('header');
+  const body = modal.locator('.paper-math-body');
+  const display = modal.locator('#paper-display');
+  const measure = () =>
+    display.evaluate((element) => ({
+      over: element.scrollWidth - element.clientWidth,
+      size: parseFloat(getComputedStyle(element).fontSize),
+    }));
+  await page.evaluate(() => document.fonts.ready);
+  const before = await measure();
+  const width = await header.evaluate((node) => node.clientWidth);
+  // Reproduce the loss of space with either classic or overlay scrollbars.
+  await body.evaluate((node) => {
+    node.style.paddingInlineEnd = '35px';
+  });
+  await expect.poll(async () => (await measure()).over).toBeLessThanOrEqual(1);
+  const narrow = await measure();
+  expect(narrow.size).toBeLessThan(before.size);
+  expect(narrow.size).toBeGreaterThan(14);
+  expect(await header.evaluate((node) => node.clientWidth)).toBe(width);
+  await modal.locator('[data-larger]').press('Enter');
+  const manual = await measure();
+  expect(manual.size).toBeGreaterThan(narrow.size);
+  await body.evaluate(async (node) => {
+    node.style.removeProperty('padding-inline-end');
+    await new Promise<void>((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => done())),
+    );
+  });
+  expect((await measure()).size).toBe(manual.size);
+  await modal.locator('[data-fit]').press('Enter');
+  await expect.poll(async () => (await measure()).over).toBeLessThanOrEqual(1);
+  await expect(modal.locator('[data-fit]')).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('a letter, formula line and explanation stay together, including keyboard and Escape', async ({
   page,
 }) => {

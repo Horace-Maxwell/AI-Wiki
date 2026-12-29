@@ -1,5 +1,9 @@
 # Corrections for the paper reader
 
+## P20261229-03 · Following a chart link on a narrow screen
+
+[The correction record](../../corrections/2026-12-29-paper-visibility/README.md) covers shared table rows, delayed illustrations, equation width and focus in the paper reader. It preserves the text, equations, cited experiments and measurements.
+
 ## P20261229-02 · Diagrams, two-run comparisons and workbooks
 
 [The correction record](../../corrections/2026-12-29-paper-frames/README.md) explains how repeated pictures obscured intermediate steps. [The checks](steps.md) cover the 179 worked models, 21 labs, both readers and the new workbooks. The previously published chart values and paper citations remain unchanged.
